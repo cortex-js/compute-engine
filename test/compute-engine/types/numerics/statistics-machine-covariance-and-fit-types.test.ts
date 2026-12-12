@@ -53,6 +53,17 @@ describe('LinearRegression and PolynomialFit: the expression form is typed', () 
     ).toBe('list<number>');
   });
 
+  test('a named column or degree selects the coefficient form (CE-2804)', () => {
+    const engine = new ComputeEngine();
+    engine.declare('ys', 'list<real>');
+    engine.declare('k', 'integer');
+    const xs = engine.box(['List', 0, 1, 2]);
+    expect(engine.box(['LinearRegression', xs, 'ys']).type.toString())
+      .toBe('tuple<number, number>');
+    expect(engine.box(['PolynomialFit', xs, 'ys', 'k']).type.toString())
+      .toBe('list<number>');
+  });
+
   test('a trailing variable symbol makes the result a number', () => {
     const lin = ce.parse('\\mathrm{LinearRegression}([1,2,3],[2,4,6],x)');
     expect(lin.type.toString()).toBe('number');

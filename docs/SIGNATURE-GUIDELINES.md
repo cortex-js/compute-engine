@@ -32,6 +32,16 @@ handler-visible and widened before it is stored (ruling O9). So
 precision lost in the declaration is not lost to the machine consumers —
 it is recovered where it is cheap and hidden where it is noise.
 
+### When a parameter maps
+
+Start with a scalar parameter. Use `broadcastable<T>` where applying the
+operation to a list is common or expected. Decide separately for each
+parameter. For example, `IntegerDigits` maps the numbers and takes one
+base and one width. `Quantile` takes a whole sample and maps probabilities.
+In Epsil, an occasional sweep over widths reads clearly as
+`[2, 8] |> w => integerString(5, 2, w)`. For a Boolean result, remember
+that a pipe can filter while a direct broadcast produces a mask.
+
 ## 2. Result types: precision versus readability
 
 1. **Use the narrowest NAMED numeric type, then refine with a range.**

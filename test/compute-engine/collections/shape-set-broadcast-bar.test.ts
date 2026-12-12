@@ -393,7 +393,7 @@ describe('a set at a numeric parameter is an incompatible-type error', () => {
     ['Zeta', 1],
   ];
 
-  const cases: [string, Json][] = [];
+  const cases: [string, Json, string][] = [];
   for (const [name, arity] of OPERATORS) {
     for (let i = 0; i < arity; i++) {
       // The other operands are numbers that fit every parameter: 3 is an
@@ -402,12 +402,21 @@ describe('a set at a numeric parameter is an incompatible-type error', () => {
       const ops: Json[] = Array.from({ length: arity }, (_, j) =>
         j === i ? ['Set', 1, 2] : 3
       );
-      cases.push([`${name} operand ${i + 1} of ${arity}`, [name, ...ops]]);
+      // Scalar controls are checked against their declared integer type
+      // at boxing. A mapped number refuses a set at evaluation.
+      const control =
+        (name === 'ComplexRoots' && i === 1) ||
+        ((name === 'DirichletCharacter' || name === 'DirichletL') && i < 2);
+      cases.push([
+        `${name} operand ${i + 1} of ${arity}`,
+        [name, ...ops],
+        control ? SET_ERROR.replace('"number"', '"integer"') : SET_ERROR,
+      ]);
     }
   }
 
-  test.each(cases)('%s', (_label, json) => {
-    expect(evalString(json)).toBe(SET_ERROR);
+  test.each(cases)('%s', (_label, json, expected) => {
+    expect(evalString(json)).toBe(expected);
   });
 
   test('the three reported cases', () => {

@@ -5,6 +5,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // eslint-disable-next-line import/no-unresolved
 import { getStandardLibrary } from '../../compute-engine/library/library.js';
+import { ComputeEngine } from '../../compute-engine.js';
+import type { Type } from '../../common/type/types.js';
 import { parseType } from '../../common/type/parse.js';
 import { unwrapBroadcastableParams } from '../../compute-engine/boxed-expression/callback-broadcast-admission.js';
 
@@ -76,54 +78,19 @@ function isValueDef(d: unknown): boolean {
   );
 }
 
-function arityFromSignature(sig: unknown): string {
-  if (!sig || typeof sig !== 'string') return 'unknown';
-  // An effect specifier may sit between the argument list and the arrow —
-  // a space-separated word list (`(any) scope -> string`, or `any` for the
-  // any-set; see `effectSetToString()` in common/type/effects.ts).
-  //
-  // A POLYMORPHIC signature (`(collection<T>, …) -> … where T`, the Design D
-  // spelling of every converted collection operator) carries a trailing
-  // `where` clause. The quantifier says nothing about arity, and the arity
-  // regex below is anchored on the LEADING parameter list, so the clause
-  // needs no stripping — the match simply stops before it.
-  const match = sig
-    .trim()
-    .match(/^\((.*)\)\s*(?:[a-z_]+(?:\s+[a-z_]+)*\s*)?->/);
-  if (!match) return 'unknown';
-  const args = match[1].trim();
-  if (args === '') return '0';
-  // Split, and read the optional/variadic markers, at the TOP LEVEL only. A
-  // parameter type can carry commas and markers of its own —
-  // `reducer: (unknown, T) any -> unknown` is ONE parameter, and a naive
-  // `split(',')` counted `Fold` as 4-ary.
-  const params = topLevelParams(args);
-  if (params.some((p) => /[*+]$/.test(p))) return 'variadic';
-  if (params.some((p) => p.endsWith('?'))) return 'optional';
-  return String(params.length);
-}
-
-/** `args` split on the commas that separate PARAMETERS — those outside any
- * `(`, `<` or `[` group. The `>` of an ARROW (`->`) closes nothing: without
- * that exclusion a constructor argument containing an arrow
- * (`list<(unknown, T) any -> unknown>`) reads as unbalanced and every
- * parameter after it merges into one. */
-function topLevelParams(args: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let current = '';
-  for (let i = 0; i < args.length; i++) {
-    const c = args[i];
-    if (c === '(' || c === '<' || c === '[') depth++;
-    else if ((c === '>' && args[i - 1] !== '-') || c === ')' || c === ']')
-      depth--;
-    if (c === ',' && depth === 0) {
-      out.push(current.trim());
-      current = '';
-    } else current += c;
+/** Overloads with different fixed arities accept a choice of argument
+ * counts. Counting commas in their printed form also counts tuple fields. */
+function arityFromSignature(sig: Type | undefined): string {
+  if (!sig || typeof sig === 'string') return 'unknown';
+  if (sig.kind === 'intersection' || sig.kind === 'union') {
+    const arities = sig.types.map(arityFromSignature);
+    if (arities.includes('variadic')) return 'variadic';
+    return arities.every((a) => a === arities[0]) ? arities[0] : 'optional';
   }
-  out.push(current.trim());
-  return out.filter(Boolean);
+  if (sig.kind !== 'signature') return 'unknown';
+  if (sig.variadicArg) return 'variadic';
+  if (sig.optArgs?.length) return 'optional';
+  return String(sig.args?.length ?? 0);
 }
 
 function asDescription(def: DefRecord): string | undefined {
@@ -147,6 +114,8 @@ function asExamples(def: DefRecord): string[] | undefined {
 }
 
 function buildPayload() {
+  // Signatures can refer to types supplied by a library, e.g. distribution.
+  const ce = new ComputeEngine();
   const definitions: { library: string; name: string; def: DefRecord }[] = [];
 
   for (const lib of getStandardLibrary()) {
@@ -166,6 +135,9 @@ function buildPayload() {
   const operators = definitions
     .filter((x) => x.name !== '__unit__' && isOperatorDef(x.def))
     .map(({ library, name, def }) => {
+      const signature = typeof def.signature === 'string'
+        ? parseType(def.signature, ce._typeResolver)
+        : undefined;
       const entry: {
         name: string;
         category: string;
@@ -182,7 +154,7 @@ function buildPayload() {
       } = {
         name,
         category: CATEGORY[library] ?? library,
-        arity: arityFromSignature(def.signature),
+        arity: arityFromSignature(signature),
         signature:
           typeof def.signature === 'string'
             ? def.signature
@@ -196,9 +168,8 @@ function buildPayload() {
         // A parameter of the signature is declared `broadcastable<T>`
         // (`unwrapBroadcastableParams`).
         broadcastable:
-          typeof def.signature === 'string' &&
-          def.signature.includes('broadcastable<') &&
-          unwrapBroadcastableParams(parseType(def.signature)) !== undefined,
+          signature !== undefined &&
+          unwrapBroadcastableParams(signature) !== undefined,
       };
 
       const description = asDescription(def);

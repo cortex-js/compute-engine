@@ -202,6 +202,14 @@ step is `10^-n`:
 // ➔ [220, 230, -220, 230, 157/50]
 ```
 
+The step is a single value shared by every element of the input. To round
+one number at several scales, pipe the steps into a function.
+
+```epsil
+[1, 10, 100] |> step => round(226, step)
+// ➔ [226, 230, 200]
+```
+
 There are two remainders. `a % b` (`Mod`) takes the sign of the divisor `b`.
 `remainder(a, b)` rounds the quotient to the nearest integer, so its result
 can be negative when `b` is positive:

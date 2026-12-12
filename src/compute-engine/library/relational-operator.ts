@@ -2059,6 +2059,7 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
 
   NotApproxEqual: {
     description: 'Negated approximately-equal relation.',
+    signature: '(any, any*) -> boolean',
     complexity: 11100,
     canonical: (args, { engine: ce }) =>
       ce._fn('Not', [canonicalRelational(ce, 'ApproxEqual', args)]),

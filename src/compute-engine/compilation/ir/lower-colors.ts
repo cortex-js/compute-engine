@@ -593,15 +593,14 @@ export function colorLowering(cx: Lowering): ColorLowering {
   };
 
   /** A channel or an alpha operand `x` of the constructor `e`: a real
-   *  number. The interpreter reads the real part of a complex channel
-   *  (`.re` in `library/colors.ts`): `Hsv(Sqrt(z), 1, 1)` of the `complex`
-   *  mode. */
+   *  number. In complex mode a real value can use complex storage.
+   *  A non-real value gives an interpreter error (CE-2836). */
   const channelOf = (e: Fn, x: Expression, alpha = false): V => {
     const v = cx.value(x)!;
     const lane = type(v).lane;
     if (cx.tuples.has(v)) decline(e, `\`${e.operator}\` of a tuple channel`);
-    // The interpreter's alpha of a complex operand is the operand itself
-    // for the field `alpha`, its real part for an operator.
+    // The alpha field exposes its operand directly. Keep a complex
+    // representation out of that field.
     if (lane === 'complex' && alpha)
       decline(e, `\`${e.operator}\` of an alpha that is not a real number`);
     if (lane === 'complex') return cx.apply(e, KERNEL.real, [v]);
@@ -734,9 +733,8 @@ export function colorLowering(cx: Lowering): ColorLowering {
     const i = name === undefined ? -1 : SRGB_FIELDS.indexOf(name);
     const j = name === undefined ? -1 : OKLCH_FIELDS.indexOf(name);
     // The part that the field reads as written, which is the operand: the
-    // real part of a complex operand is not it (a constructor reads a
-    // complex channel as its real part, and the interpreter's field is the
-    // channel as written). So the field declines when its part is computed
+    // constructor stores only a real component. For a channel of
+    // complex type the field conservatively declines when it is computed
     // from a real part (`Rgb255(Sqrt(x), 0, 0).r`), and in the complex mode
     // when the constructor is not in sight (a colour of a call, of a join,
     // of a list), since its channel can be one.

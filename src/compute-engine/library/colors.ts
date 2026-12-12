@@ -1621,7 +1621,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     examples: ['Rgb(1, 0.5, 0)', 'ColorToString(Rgb(1, 0.5, 0, 0.5))'],
     complexity: 8000,
     signature:
-      '(r: broadcastable<number>, g: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color',
+      '(r: broadcastable<real | signed_infinity | nan>, g: broadcastable<real | signed_infinity | nan>, b: broadcastable<real | signed_infinity | nan>, alpha: broadcastable<real | signed_infinity | nan>?) -> color',
     eq: colorEq,
     parameters: {
       r: {
@@ -1644,7 +1644,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     examples: ['AsRgb(Hsv(30, 1, 1))'],
     complexity: 8000,
     signature:
-      '(h: broadcastable<number>, s: broadcastable<number>, v: broadcastable<number>, alpha: broadcastable<number>?) -> color',
+      '(h: broadcastable<real | signed_infinity | nan>, s: broadcastable<real | signed_infinity | nan>, v: broadcastable<real | signed_infinity | nan>, alpha: broadcastable<real | signed_infinity | nan>?) -> color',
     eq: colorEq,
     parameters: {
       h: { description: 'The hue, in degrees, read modulo 360.', sample: '30' },
@@ -1670,7 +1670,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     examples: ['AsRgb(Hsl(120, 1, 0.5))'],
     complexity: 8000,
     signature:
-      '(h: broadcastable<number>, s: broadcastable<number>, l: broadcastable<number>, alpha: broadcastable<number>?) -> color',
+      '(h: broadcastable<real | signed_infinity | nan>, s: broadcastable<real | signed_infinity | nan>, l: broadcastable<real | signed_infinity | nan>, alpha: broadcastable<real | signed_infinity | nan>?) -> color',
     eq: colorEq,
     parameters: {
       h: {
@@ -1698,7 +1698,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     examples: ['AsOklch(Oklab(0.7, 0.1, 0.1))'],
     complexity: 8000,
     signature:
-      '(l: broadcastable<number>, a: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color',
+      '(l: broadcastable<real | signed_infinity | nan>, a: broadcastable<real | signed_infinity | nan>, b: broadcastable<real | signed_infinity | nan>, alpha: broadcastable<real | signed_infinity | nan>?) -> color',
     eq: colorEq,
     parameters: {
       l: {
@@ -1725,7 +1725,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     examples: ['ColorToString(Oklch(0.7, 0.15, 30))'],
     complexity: 8000,
     signature:
-      '(l: broadcastable<number>, c: broadcastable<number>, h: broadcastable<number>, alpha: broadcastable<number>?) -> color',
+      '(l: broadcastable<real | signed_infinity | nan>, c: broadcastable<real | signed_infinity | nan>, h: broadcastable<real | signed_infinity | nan>, alpha: broadcastable<real | signed_infinity | nan>?) -> color',
     eq: colorEq,
     parameters: {
       l: {
@@ -1755,7 +1755,7 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
     ],
     complexity: 8000,
     signature:
-      '(r: broadcastable<number>, g: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color',
+      '(r: broadcastable<real | signed_infinity | nan>, g: broadcastable<real | signed_infinity | nan>, b: broadcastable<real | signed_infinity | nan>, alpha: broadcastable<real | signed_infinity | nan>?) -> color',
     parameters: {
       r: {
         description:

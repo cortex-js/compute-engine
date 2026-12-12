@@ -3,6 +3,25 @@ import { compile } from '../../../src/compute-engine/compilation/compile-express
 
 const ce = new ComputeEngine();
 
+describe('real color channels (CE-2836)', () => {
+  test.each(['Rgb', 'Rgb255', 'Hsl', 'Hsv', 'Oklab', 'Oklch'])(
+    '%s rejects imaginary components and opacity',
+    (head) => {
+      for (let i = 0; i < 4; i++) {
+        const args = [0, 0, 0, 1].map((x, j) => i === j ? 'ImaginaryUnit' : x);
+        expect(ce.box([head, ...args]).isValid).toBe(false);
+      }
+    }
+  );
+
+  test('a complex channel cannot silently turn black', () => {
+    const red = ce.box(['ColorToString', ['Rgb', ['Sqrt', -1], 0, 0]]);
+    expect(red.evaluate().toString()).toContain('incompatible-type');
+    expect(ce.box(['ColorToString', ['Rgb', 0, 0, 0]]).evaluate().string)
+      .toBe('#000000');
+  });
+});
+
 function evaluateColor(input: string) {
   const expr = ce.expr(['Color', `'${input}'`]);
   const result = expr.evaluate();

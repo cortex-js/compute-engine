@@ -276,8 +276,15 @@ function signatureRefusesOperandType(
       genericSignatureRefusesOperand(sig, operands)
     );
   return operands.some((d, i) => {
-    const param = paramAt(sig, i);
-    if (param === undefined) return false;
+    const declared = paramAt(sig, i);
+    if (declared === undefined) return false;
+    // As in checkThreadableOperand, check numeric cells at a mapped
+    // library parameter even when a sibling binds its argument whole.
+    const mapped =
+      def._standardLibrary &&
+      typeof declared === 'object' &&
+      declared.kind === 'broadcastable';
+    const param = mapped ? declared.elements : declared;
     let t = d.type;
     if (def.stripsMissingAt(i)) t = stripMissingFromType(t);
     if (t === 'unknown' || t === 'any' || t === 'error' || t === 'never')
@@ -328,7 +335,7 @@ function signatureRefusesOperandType(
     // The parameter is read without the kind types it names beside its
     // numbers (`complex | quantity` is numeric), and those kinds are cells
     // like numbers, as the boxed route reads them.
-    if (def._mapsEveryOperand && typeCouldBeUnkeyedCollection(t)) {
+    if ((def._mapsEveryOperand || mapped) && typeCouldBeUnkeyedCollection(t)) {
       const kinds = kindTypeNames(engine);
       return (
         isNumericParameter(param, kinds) &&

@@ -14362,7 +14362,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // @todo could accept `0xcafe`, `0b01010` or `(deadbeef)_16` as string formats
       // @todo could accept "roman"... as base
       signature:
-        '(n: broadcastable<integer>, base: broadcastable<integer>?, length: broadcastable<integer>?) -> string',
+        '(n: broadcastable<integer>, base: integer?, length: integer?) -> string',
       parameters: {
         n: {
           description: 'The integer; a negative one keeps its sign.',

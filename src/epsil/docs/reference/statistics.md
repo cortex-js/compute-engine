@@ -417,9 +417,12 @@ kurtosis([1, 2, 3, 4, 10])
 
 ### linearRegression
 
-MathJSON `LinearRegression` · `(any+) -> tuple<number, number>`
+MathJSON `LinearRegression` · `((points: collection<collection<number> | tuple<number, number>>) -> tuple<number, number>) & ((xs: collection<number>, ys: collection<number>) -> tuple<number, number>) & ((points: collection<collection<number> | tuple<number, number>>, variable: number) -> number) & ((xs: collection<number>, ys: collection<number>, variable: number) -> number)`
 
-- arguments 1, … — The data, as two collections of x and y values or one collection of (x, y) pairs with at least two points, then optionally the variable of the fitted line. Sample: `[1, 2, 3]`.
+- `points` — At least two (x, y) pairs. Sample: `[(1, 2), (2, 4), (3, 7)]`.
+- `xs` — The x values of at least two points. Sample: `[1, 2, 3]`.
+- `ys` — One y value for each x. Sample: `[2, 4, 7]`.
+- `variable` — A symbol such as `x` for the variable of the fitted line. Omit it to get the coefficients.
 
 Least-squares linear fit b0 + b1·x. Returns Tuple(b0, b1), or the fitted expression if a trailing variable symbol is given. For the standard errors of the coefficients, fit the line with `FindFit(data, a x + b, [a, b], [x])`.
 
@@ -559,9 +562,13 @@ variance(poissonDistribution(3))
 
 ### polynomialFit
 
-MathJSON `PolynomialFit` · `(any+) -> list<number>`
+MathJSON `PolynomialFit` · `((points: collection<collection<number> | tuple<number, number>>, degree: integer) -> list<number>) & ((xs: collection<number>, ys: collection<number>, degree: integer) -> list<number>) & ((points: collection<collection<number> | tuple<number, number>>, degree: integer, variable: number) -> number) & ((xs: collection<number>, ys: collection<number>, degree: integer, variable: number) -> number)`
 
-- arguments 1, … — The data, as two collections of x and y values or one collection of (x, y) pairs, then the degree, an integer from 0 to 12 and less than the number of points, then optionally the variable of the fitted polynomial. Sample: `[0, 1, 2, 3]`.
+- `points` — The (x, y) pairs to fit. Sample: `[(0, 1), (1, 2), (2, 5), (3, 10)]`.
+- `degree` — An integer from 0 to 12, less than the number of points. Sample: `2`.
+- `xs` — The x values of the points. Sample: `[0, 1, 2, 3]`.
+- `ys` — One y value for each x. Sample: `[1, 2, 5, 10]`.
+- `variable` — A symbol such as `x` for the variable of the fitted polynomial. Omit it to get the coefficients.
 
 Least-squares polynomial fit of the given degree. Returns the ascending coefficient List(c0, …, c_deg), or the fitted expression if a trailing variable symbol is given.
 
@@ -622,12 +629,12 @@ populationVariance([1, 2, 3, 4])
 
 ### quantile
 
-MathJSON `Quantile` · `(collection<any> | distribution, real<0..1>) -> nan | real | signed_infinity`
+MathJSON `Quantile` · `(collection<number> | distribution, broadcastable<real<0..1>>) -> nan | real | signed_infinity`
 
 - argument 1 — The distribution, or a collection of numbers whose empirical quantile agrees with `Quartiles` at 1/4, 1/2 and 3/4. Sample: `normalDistribution(0, 1)`.
 - argument 2 — The probability p, from 0 to 1; 0 and 1 give the ends of the support, or the least and the greatest datum. Sample: `0.975`.
 
-Quantile (inverse CDF): the least x with CDF(x) ≥ p, for p in [0, 1]. The first argument may also be a data collection, in which case the empirical quantile is returned.
+Quantile (inverse CDF): the least x with CDF(x) ≥ p, for p in [0, 1]. The first argument may also be a data collection, in which case the empirical quantile is returned. A list of probabilities returns one quantile per probability for the same sample or distribution.
 
 ```epsil
 quantile(normalDistribution(0, 1), 0.975)
@@ -637,6 +644,11 @@ quantile(normalDistribution(0, 1), 0.975)
 ```epsil
 quantile([1, 2, 3, 4, 5], 1/4)
 // ➔ 3/2
+```
+
+```epsil
+quantile([1, 2, 3], [0, 1/2, 1])
+// ➔ [1,2,3]
 ```
 
 ### quartiles

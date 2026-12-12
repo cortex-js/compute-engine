@@ -94,7 +94,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | — | `Import` | `(any*) -> nothing` | Import names into a program: `Import(source, item, …)`, where `source` is a string or `nothing` (the host) and an item is a name, `Tuple(name, local)` or `all`. |
 | — | `IndexedSequence` | `(any, symbol, any, any?) -> expression` | Indexed sequence `\{a_n\}_{n=1}^{\infty}` — inert head `IndexedSequence(term, index, lower, upper?)`; not evaluated. |
 | `input` | `Input` | `(prompt: string?) console -> nothing \| string` | Read one line of text from the host: the terminal in a command-line host, the `prompt()` dialog in a browser. |
-| `integerString` | `IntegerString` | `(n: broadcastable<integer>, base: broadcastable<integer>?, length: broadcastable<integer>?) -> string` | `integerString(n, base=10, length)` return a string representation of the integer `n` in base `base`. |
+| `integerString` | `IntegerString` | `(n: broadcastable<integer>, base: integer?, length: integer?) -> string` | `integerString(n, base=10, length)` return a string representation of the integer `n` in base `base`. |
 | — | `InvisibleOperator` | `function` | Implicit operator used for juxtapositions such as function application or multiplication. |
 | `isError` | `IsError` | `(any) -> boolean` | True if the expression is an `error` value, or a frozen expression embedding one (`"a" + 1`). |
 | `isMissing` | `IsMissing` | `(any) -> boolean` | True for `missing`, `NaN`, or a point whose coordinates are all `NaN`, regardless of provenance. |
@@ -103,7 +103,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | — | `MatchesType` | `(subject: any, type: string \| type) -> boolean` | True iff the first operand, EVALUATED, is a value of the given type — the engine form of the Epsil `x is T` test and of `match` type patterns, which both lower here. |
 | `missing` | `Missing` | variable `missing` | A value that is absent but whose position is preserved (Julia `missing`, R `NA`); the sole member of the `missing` type. |
 | — | `Module` | `(symbol, string?) -> unknown` | The definition of a name in the standard library, also where a local definition shadows the name, in the file module whose identity is the second operand, or in the namespace that the second operand, a symbol, names |
-| — | `N` | `(any, (integer \| list<number>)?) -> unknown` | N(expr): numerically evaluate an expression. |
+| — | `N` | `(any, (integer \| tuple<+oo \| integer<1..>, +oo \| integer>)?) -> unknown` | N(expr): numerically evaluate an expression. |
 | `nSolve` | `NSolve` | `(any, any*) -> list` | NSolve(equation, unknown): the solutions of an equation as floats. |
 | — | `NamedArgument` | `(string, any) -> nothing` | NamedArgument(name, value): one named argument of a call (Epsil surface syntax: `f(rate: 0.05)`). |
 | `nothing` | `Nothing` | variable `nothing` | The value of an empty block or of a statement with no value; the sole member of the unit type. |
@@ -117,7 +117,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | `parallel` | `Parallel` | `(any, any) -> expression` | Parallelism relation (`AB \parallel CD`) — opaque typed head; not evaluated. |
 | `parse` | `Parse` | `(string) any -> any` | Parse a LaTeX string and evaluate to a corresponding expression |
 | `perpendicular` | `Perpendicular` | `(any, any) -> expression` | Perpendicularity relation (`AB \perp CD`) — opaque typed head; not evaluated. |
-| — | `Pipe` | `(value, function) -> unknown` | Apply a function to a value: `Pipe(x, f)` evaluates to `f(x)`. |
+| — | `Pipe` | `(value, function) -> unknown` | Give a value to a function: `Pipe(x, f)` is `f(x)`. |
 | `prescript` | `Prescript` | `(T, any, any) -> T where T` | Scripts on the left of a base (`{}_{n}C_k`, `{}^{14}_{6}C`) — opaque typed head; not evaluated. |
 | `prime` | `Prime` | `(T, integer?) -> T where T` | Derivative or prime notation (`f'`, `f^{(n)}`) — opaque typed head until a derivative library handler runs. |
 | `print` | `Print` | `(any*) console -> nothing` | Print the operands to the host console, separated by spaces and followed by a newline. |
@@ -282,7 +282,7 @@ The [Collections reference](/epsil/reference/collections/) has the full descript
 | `interval` | `Interval` | `(start: number, end: number) -> set<real>` | A set of real numbers between two endpoints. |
 | `isEmpty` | `IsEmpty` | `(collection<any>) -> boolean` | Return True if the collection is empty, False otherwise. |
 | `iterate` | `Iterate` | `(f: function, initial: any?) -> list` | Produce an infinite sequence by repeatedly applying a function to the previous value, starting with an initial value. |
-| `join` | `Join` | `((T+) -> T where T: string) & ((collection<any>*) -> collection)` | Join the elements of some collections into a flat collection. |
+| `join` | `Join` | `((T+) -> T where T: string) & (((collection<any> \| tuple)*) -> collection) & (((character \| collection<any> \| tuple)*) -> collection)` | Join the elements of some collections into a flat collection. |
 | — | `KeyValuePair` | `(key: string, value: T) -> tuple<string, T> where T` | A key/value pair |
 | `keys` | `Keys` | `(dictionary<any>) -> list<string>` | Return a list of the keys of a dictionary. |
 | `last` | `Last` | `(xs: indexed_collection<any> \| tuple, default: any?) -> any` | The last element of a collection. |
@@ -290,7 +290,7 @@ The [Collections reference](/epsil/reference/collections/) has the full descript
 | `linspace` | `Linspace` | `(start: number, end: number?, count: number?) -> list<number>` | A sequence of evenly spaced numbers between a start and end value, both endpoints included. |
 | — | `List` | `(any*) -> list` | An ordered collection of elements (a list). |
 | `listFrom` | `ListFrom` | `(value*) -> list` | Create a list from the elements of a collection. |
-| — | `ListJoin` | `(collection<any>*) -> list` | Join the elements of some collections into a list. |
+| — | `ListJoin` | `(((collection<any> \| tuple)*) -> list) & (((character \| collection<any> \| tuple)*) -> list)` | Join the elements of some collections into a list. |
 | `map` | `Map` | `(mapping: (T) any -> U, collection<T>+) -> indexed_collection where T, U` | Return the collection where each element has been transformed by the mapping function. |
 | `matrixSpace` | `MatrixSpace` | `(set<number>, integer<1..>, integer<1..>) -> set` | The set of the matrices with `m` rows and `n` columns whose entries are elements of a number set. |
 | `maxBy` | `MaxBy` | `(xs: collection<T>, key: (T) any -> unknown) -> value where T` | Return the element of the collection that maximizes the given key function. |
@@ -387,12 +387,12 @@ The [Colors reference](/epsil/reference/colors/) has the full description and th
 | `colormap` | `Colormap` | `(string, number?) -> color \| list<color>` | Sample colors from a named palette. |
 | `contrastingColor` | `ContrastingColor` | `(background: color \| string \| tuple, a: (color \| string \| tuple)?, b: (color \| string \| tuple)?) -> color` | Choose the foreground color with better APCA contrast against a background, answered as given: the interpreter keeps the color head the candidate was written with, and a compiled target answers the same color in its canonical form |
 | `gamutMap` | `GamutMap` | `(color: color \| string \| tuple, gamut: string?) -> color` | Map a color into a target gamut, "srgb" (the default) or "display-p3", with the CSS Color 4 gamut-mapping algorithm: the OKLCh chroma is reduced, at constant lightness and hue, until the color is inside the gamut or until clipping each… |
-| `hsl` | `Hsl` | `(h: broadcastable<number>, s: broadcastable<number>, l: broadcastable<number>, alpha: broadcastable<number>?) -> color` | HSL color (hue degrees, saturation/lightness 0-1, optional alpha) |
-| `hsv` | `Hsv` | `(h: broadcastable<number>, s: broadcastable<number>, v: broadcastable<number>, alpha: broadcastable<number>?) -> color` | HSV color (hue degrees, saturation/value 0-1, optional alpha) |
-| `oklab` | `Oklab` | `(l: broadcastable<number>, a: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color` | OKLab color (L 0-1, a/b ~ -0.4..0.4, optional alpha) |
-| `oklch` | `Oklch` | `(l: broadcastable<number>, c: broadcastable<number>, h: broadcastable<number>, alpha: broadcastable<number>?) -> color` | OKLCh color (L 0-1, C 0-~0.4, hue degrees, optional alpha) |
-| `rgb` | `Rgb` | `(r: broadcastable<number>, g: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color` | sRGB color (channels 0-1, optional alpha 0-1) |
-| `rgb255` | `Rgb255` | `(r: broadcastable<number>, g: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color` | sRGB color with channels on the scale of 0 to 255 (optional alpha 0-1): `rgb255(r, g, b, alpha)` is `rgb(r/255, g/255, b/255, alpha)` |
+| `hsl` | `Hsl` | `(h: broadcastable<nan \| real \| signed_infinity>, s: broadcastable<nan \| real \| signed_infinity>, l: broadcastable<nan \| real \| signed_infinity>, alpha: broadcastable<nan \| real \| signed_infinity>?) -> color` | HSL color (hue degrees, saturation/lightness 0-1, optional alpha) |
+| `hsv` | `Hsv` | `(h: broadcastable<nan \| real \| signed_infinity>, s: broadcastable<nan \| real \| signed_infinity>, v: broadcastable<nan \| real \| signed_infinity>, alpha: broadcastable<nan \| real \| signed_infinity>?) -> color` | HSV color (hue degrees, saturation/value 0-1, optional alpha) |
+| `oklab` | `Oklab` | `(l: broadcastable<nan \| real \| signed_infinity>, a: broadcastable<nan \| real \| signed_infinity>, b: broadcastable<nan \| real \| signed_infinity>, alpha: broadcastable<nan \| real \| signed_infinity>?) -> color` | OKLab color (L 0-1, a/b ~ -0.4..0.4, optional alpha) |
+| `oklch` | `Oklch` | `(l: broadcastable<nan \| real \| signed_infinity>, c: broadcastable<nan \| real \| signed_infinity>, h: broadcastable<nan \| real \| signed_infinity>, alpha: broadcastable<nan \| real \| signed_infinity>?) -> color` | OKLCh color (L 0-1, C 0-~0.4, hue degrees, optional alpha) |
+| `rgb` | `Rgb` | `(r: broadcastable<nan \| real \| signed_infinity>, g: broadcastable<nan \| real \| signed_infinity>, b: broadcastable<nan \| real \| signed_infinity>, alpha: broadcastable<nan \| real \| signed_infinity>?) -> color` | sRGB color (channels 0-1, optional alpha 0-1) |
+| `rgb255` | `Rgb255` | `(r: broadcastable<nan \| real \| signed_infinity>, g: broadcastable<nan \| real \| signed_infinity>, b: broadcastable<nan \| real \| signed_infinity>, alpha: broadcastable<nan \| real \| signed_infinity>?) -> color` | sRGB color with channels on the scale of 0 to 255 (optional alpha 0-1): `rgb255(r, g, b, alpha)` is `rgb(r/255, g/255, b/255, alpha)` |
 
 ## Regular expressions
 
@@ -423,7 +423,7 @@ The [Relations reference](/epsil/reference/relop/) has the full description and 
 | — | `Less` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Less-than comparison (strictly less than). |
 | — | `LessEqual` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Less-than-or-equal comparison (less than or equal to). |
 | — | `NotApprox` | `(any, any*) -> boolean` | Negated approximate-equality relation (not approximately equal). |
-| — | `NotApproxEqual` | `(any*) -> unknown` | Negated approximately-equal relation. |
+| — | `NotApproxEqual` | `(any, any*) -> boolean` | Negated approximately-equal relation. |
 | — | `NotApproxNotEqual` | `(any, any*) -> boolean` | Negated approximately-not-equal relation. |
 | — | `NotEqual` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Inequality comparison (not equal to). |
 | — | `NotGreater` | `(any, any*) -> boolean` | Negated greater-than relation (not greater than). |
@@ -463,12 +463,12 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 | `besselY` | `BesselY` | `(order: broadcastable<complex>, z: broadcastable<complex \| infinity>) -> number` | Bessel function of the second kind (Neumann function) |
 | `beta` | `Beta` | `(broadcastable<complex \| infinity>, broadcastable<complex \| infinity>, broadcastable<complex \| infinity>?, broadcastable<complex \| infinity>?) -> number` | Euler beta function |
 | `catalanConstant` | `CatalanConstant` | constant `real<0.915965594177219..0.9159655941772191>` = `0.915965594177219015055` | Catalan's constant G ≈ 0.9160. |
-| `ceil` | `Ceil` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: broadcastable<real>?) -> real \| signed_infinity \| ~oo` | Rounds a number up to the next largest integer, or with a step to the least multiple of the step that is at least the number. |
+| `ceil` | `Ceil` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: real?) -> real \| signed_infinity \| ~oo` | Rounds a number up to the next largest integer, or with a step to the least multiple of the step that is at least the number. |
 | `chop` | `Chop` | `(x: broadcastable<T>, tolerance: real<0..>?) -> T where T: number` | Replace tiny numeric values with zero. |
 | `clamp` | `Clamp` | `(x: broadcastable<real \| signed_infinity>, lower: broadcastable<real \| signed_infinity>, upper: broadcastable<real \| signed_infinity>) -> real \| signed_infinity` | Clamp a value to the range [lo, hi] = min(max(x, lo), hi). |
 | `complex` | `Complex` | `(real: nan \| real \| signed_infinity, imaginary: nan \| real \| signed_infinity) -> number` | Construct a complex number from real-valued components. |
 | `complexInfinity` | `ComplexInfinity` | constant `number` = `~oo` | Complex infinity, a single unsigned infinity in the complex plane. |
-| `complexRoots` | `ComplexRoots` | `(broadcastable<complex>, broadcastable<integer>) -> list<number>` | All n-th complex roots of a number. |
+| `complexRoots` | `ComplexRoots` | `(broadcastable<complex>, integer) -> list<number>` | All n-th complex roots of a number. |
 | `conjugate` | `Conjugate` | `(broadcastable<T>) -> T where T: number` | Complex conjugate of a number, or the pointwise conjugate of a function. |
 | — | `ContinuationPlaceholder` | constant `unknown` | This symbol indicates that some elements in a collection have been omitted, for example in a long list of numbers, or in an infinite set |
 | `denominator` | `Denominator` | `(broadcastable<number>) -> nothing \| number` | Denominator of an expression |
@@ -486,7 +486,7 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 | `exponentialE` | `ExponentialE` | constant `real<2.718281828459045..2.718281828459046>` = `2.71828182845904523536` | Euler's number e ≈ 2.71828, the base of the natural logarithm. |
 | — | `Factorial` | `(broadcastable<complex \| infinity>) -> number` | Factorial function: the product of all positive integers less than or equal to n |
 | `factorial2` | `Factorial2` | `(broadcastable<complex \| infinity>) -> number` | Double Factorial Function |
-| `floor` | `Floor` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: broadcastable<real>?) -> real \| signed_infinity \| ~oo` | Rounds a number down to the nearest integer, or with a step to the greatest multiple of the step that is at most the number. |
+| `floor` | `Floor` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: real?) -> real \| signed_infinity \| ~oo` | Rounds a number down to the nearest integer, or with a step to the greatest multiple of the step that is at most the number. |
 | `fract` | `Fract` | `(broadcastable<real \| signed_infinity \| ~oo>) -> real<0..1>` | Fractional part of a number: x - floor(x) |
 | `gcd` | `GCD` | `(any*) -> number` | Greatest Common Divisor |
 | `gamma` | `Gamma` | `(broadcastable<complex \| infinity>, broadcastable<complex \| infinity>?, broadcastable<complex \| infinity>?) -> number` | Gamma function Γ(z); with two arguments, the upper incomplete gamma Γ(s, z) = ∫_z^∞ tˢ⁻¹ e⁻ᵗ dt; with three, Γ(s, z0) − Γ(s, z1). |
@@ -495,7 +495,7 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 | `half` | `Half` | constant `rational` = `1/2` | The rational number one half (1/2). |
 | `harmonicNumber` | `HarmonicNumber` | `(broadcastable<complex \| infinity>, broadcastable<complex \| infinity>?) -> number` | Harmonic number H_n = Σ_&#123;k=1&#125;^n 1/k, exact at a non-negative integer and continued by ψ(n+1) + γ; with a second argument r, the generalized H_n^(r) = Σ_&#123;k=1&#125;^n 1/k^r = ζ(r) − ζ(r, n+1). |
 | `heaviside` | `Heaviside` | `(broadcastable<real \| signed_infinity>) -> rational<0..1>` | Heaviside step function. |
-| `hurwitzZeta` | `HurwitzZeta` | `(broadcastable<complex \| infinity>, broadcastable<complex \| infinity>, broadcastable<integer>?) -> number` | Hurwitz zeta function ζ(s,a) = Σ_&#123;n=0&#125;^∞ (n+a)^&#123;-s&#125; |
+| `hurwitzZeta` | `HurwitzZeta` | `(broadcastable<complex \| infinity>, broadcastable<complex \| infinity>, integer?) -> number` | Hurwitz zeta function ζ(s,a) = Σ_&#123;n=0&#125;^∞ (n+a)^&#123;-s&#125; |
 | `im` | `Im` | `(broadcastable<complex \| infinity>) -> number` | `im` is an alias for `imaginary`, which is the preferred name. |
 | `imaginary` | `Imaginary` | `(broadcastable<complex \| infinity>) -> number` | Imaginary part of a complex number. |
 | `imaginaryUnit` | `ImaginaryUnit` | constant `imaginary` = `i` | The imaginary unit, whose square is −1. |
@@ -507,7 +507,7 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 | `isOdd` | `IsOdd` | `(broadcastable<number>) -> boolean` | `isOdd(n)` returns `True` if `n` is an odd number |
 | `isPrime` | `IsPrime` | `(broadcastable<number>) -> boolean` | `isPrime(n)` returns `True` if `n` is a prime number |
 | `lcm` | `LCM` | `(any*) -> number` | Least Common Multiple |
-| `lambertW` | `LambertW` | `(z: broadcastable<complex \| infinity>, branch: broadcastable<integer>?) -> number` | Lambert W function (product logarithm) |
+| `lambertW` | `LambertW` | `(z: broadcastable<complex \| infinity>, branch: integer?) -> number` | Lambert W function (product logarithm) |
 | `lb` | `Lb` | `(broadcastable<number>) -> number` | Base-2 Logarithm |
 | `lerchPhi` | `LerchPhi` | `(z: broadcastable<complex>, s: broadcastable<complex>, a: broadcastable<complex>) -> number` | Lerch transcendent Φ(z,s,a) = Σ_&#123;k=0&#125;^∞ zᵏ(k+a)^&#123;-s&#125; |
 | `lg` | `Lg` | `(broadcastable<number>) -> number` | Base-10 Logarithm |
@@ -519,7 +519,7 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 | `max` | `Max` | `(value*) -> number` | Maximum of two or more numbers. |
 | `measurement` | `Measurement` | `(value: value, uncertainty: value) -> measurement` | A nominal value carrying a 1σ absolute uncertainty. |
 | `min` | `Min` | `(value+) -> number` | Minimum of two or more numbers. |
-| — | `Mod` | `(broadcastable<real>, broadcastable<real>, broadcastable<real>?) -> real` | Modulo: the remainder of the floored division of x by y. |
+| — | `Mod` | `(broadcastable<real>, broadcastable<real>, real?) -> real` | Modulo: the remainder of the floored division of x by y. |
 | — | `Multiply` | `(broadcastable<number>*) -> number` | Product of two or more values. |
 | — | `NaN` | constant `number` = `NaN` | Not a Number, the result of a floating-point operation that is undefined or unrepresentable, such as 0.0/0.0, or of an exact form with no value, such as 0/0. |
 | — | `Negate` | `(broadcastable<complex \| infinity>) -> number` | Additive Inverse |
@@ -534,12 +534,12 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 | — | `PreIncrement` | `(broadcastable<number>) -> number` | Increment a number by one. |
 | `product` | `Product` | `(any, tuple*) -> number` | `product(f, (k, a, b))` computes the product of `f` for `k` from `a` to `b`; `product(L)` multiplies the elements of a collection `L`. |
 | `rational` | `Rational` | `((integer, integer) -> rational) \| ((real) -> rational)` | Construct a rational number from a numerator and denominator. |
-| `rationalize` | `Rationalize` | `(x: broadcastable<real>, tolerance: broadcastable<real<0..>>?) -> rational` | Approximate a real number by a rational. |
+| `rationalize` | `Rationalize` | `(x: broadcastable<real>, tolerance: real<0..>?) -> rational` | Approximate a real number by a rational. |
 | `re` | `Re` | `(broadcastable<complex \| infinity>) -> number` | `re` is an alias for `real`, which is the preferred name. |
 | `real` | `Real` | `(broadcastable<complex \| infinity>) -> number` | Real part of a complex number. |
 | `remainder` | `Remainder` | `(broadcastable<T>, broadcastable<T>) -> T where T: number` | IEEE remainder: the signed remainder after dividing x by y, with the quotient rounded to the nearest integer (ties round toward +Infinity, matching JavaScript `Math.round`) |
 | `root` | `Root` | `(broadcastable<complex \| infinity>, broadcastable<complex \| infinity>) -> number` | n-th root of a value. |
-| `round` | `Round` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: broadcastable<real>?) -> real \| signed_infinity \| ~oo` | Rounds a number to the nearest integer, or with a step to the nearest multiple of the step. |
+| `round` | `Round` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: real?) -> real \| signed_infinity \| ~oo` | Rounds a number to the nearest integer, or with a step to the nearest multiple of the step. |
 | `sign` | `Sign` | `(broadcastable<complex \| signed_infinity \| ~oo>) -> complex` | Sign of a number: -1, 0, or 1 for a real; `z/\|z\|`, the point of the unit circle in its direction, for a complex `z`. |
 | `smoothstep` | `Smoothstep` | `(edge0: broadcastable<real \| signed_infinity>, edge1: broadcastable<real \| signed_infinity>, x: broadcastable<real \| signed_infinity>) -> nan \| real` | Smooth Hermite interpolation between 0 and 1 as x goes from edge0 to edge1: t²(3 − 2t) with t = Clamp((x − edge0)/(edge1 − edge0), 0, 1). |
 | `sqrt` | `Sqrt` | `(broadcastable<complex \| infinity>) -> complex \| infinity` | Square Root |
@@ -548,7 +548,7 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 | `sum` | `Sum` | `(any, tuple*) -> number` | `sum(f, (k, a, b))` computes the sum of `f` for `k` from `a` to `b`; `sum(L)` sums the elements of a collection `L`. |
 | `supremum` | `Supremum` | `(value*) -> number` | The least upper bound of numbers, collections and intervals: like `max`, but the open end of an interval is a bound too. |
 | `trigamma` | `Trigamma` | `(broadcastable<complex \| infinity>) -> number` | Trigamma function, the derivative of the digamma function |
-| `truncate` | `Truncate` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: broadcastable<real>?) -> real \| signed_infinity \| ~oo` | Rounds a number towards zero (removes the fractional part), or with a step to the multiple of the step nearest to the number in the direction of zero. |
+| `truncate` | `Truncate` | `(x: broadcastable<real \| signed_infinity \| ~oo>, step: real?) -> real \| signed_infinity \| ~oo` | Rounds a number towards zero (removes the fractional part), or with a step to the multiple of the step nearest to the number in the direction of zero. |
 | `zeta` | `Zeta` | `(s: broadcastable<complex \| infinity>, a: broadcastable<complex \| infinity>?) -> number` | Riemann zeta function; with two arguments, Wolfram's generalized zeta: for a real a, ζ(s,a) = Σ_&#123;n=0&#125;^∞ \|n+a\|^&#123;-s&#125; (a term with n+a = 0 omitted, except at s = 0, where ζ(0,a) = 1/2 - a), which is HurwitzZeta(s,a) for a &gt; 0; for a complex… |
 | — | `e` | constant `real<2.718281828459045..2.718281828459046>` = `e` | Euler's number e ≈ 2.71828, the base of the natural logarithm. |
 | — | `i` | constant `imaginary` = `i` | The imaginary unit, whose square is −1. |
@@ -685,7 +685,7 @@ The [Combinatorics reference](/epsil/reference/combinatorics/) has the full desc
 | `choose` | `Choose` | `(n: broadcastable<complex \| infinity>, m: broadcastable<complex \| infinity>) -> number` | Binomial coefficient: number of ways to choose k items from n. |
 | `combinations` | `Combinations` | `((xs: S, k: integer) -> list<string> where S: string) & ((xs: collection, k: integer) -> list<list>)` | Return all k-element combinations of a collection. |
 | `fibonacci` | `Fibonacci` | `(n: broadcastable<integer>, x: broadcastable<number>?) -> number` | Compute the nth Fibonacci number. |
-| `integerPartitions` | `IntegerPartitions` | `(n: integer, k: any?, parts: list<integer>?, count: integer?) -> list<list<integer>>` | Return the partitions of n, each a list of its positive parts in non-increasing order, in reverse lexicographic order. |
+| `integerPartitions` | `IntegerPartitions` | `(n: integer, k: (+oo \| integer \| list<+oo \| integer> \| symbol<All>)?, parts: list<integer>?, count: integer?) -> list<list<integer>>` | Return the partitions of n, each a list of its positive parts in non-increasing order, in reverse lexicographic order. |
 | `multinomial` | `Multinomial` | `(integer+) -> integer` | Compute the multinomial coefficient for multiple integers. |
 | `permutations` | `Permutations` | `((xs: S, k: integer?) -> list<string> where S: string) & ((n: integer<0..>, k: integer?) -> list<list<integer>>) & ((xs: collection, k: integer?) -> list<list>)` | Return all permutations of length k (default full length) of a collection. |
 | `pochhammer` | `Pochhammer` | `(x: broadcastable<complex \| infinity>, n: broadcastable<complex \| infinity>) -> number` | Rising factorial (Pochhammer symbol) (x)_n = x(x+1)…(x+n-1). |
@@ -703,12 +703,12 @@ The [Number theory reference](/epsil/reference/number-theory/) has the full desc
 | `bernoulliB` | `BernoulliB` | `(broadcastable<integer>) -> rational` | Return the nth Bernoulli number Bₙ as an exact rational, using the convention B₁ = -1/2. |
 | `carmichaelLambda` | `CarmichaelLambda` | `(broadcastable<integer>) -> integer` | Return the Carmichael function λ(n) (the reduced totient): the smallest positive integer `m` such that `a^m ≡ 1 (mod n)` for every `a` coprime to `n`. |
 | `catalanNumber` | `CatalanNumber` | `(broadcastable<real>) -> number` | Return the nth Catalan number `C(n) = (2n)! / ((n+1)! · n!)`: 1, 1, 2, 5, 14, 42, … Defined for `n ≥ 0`. |
-| `chineseRemainder` | `ChineseRemainder` | `(residues: collection<any>, moduli: collection<any>, lower: integer?) -> integer` | Solve a system of simultaneous congruences: return the smallest non-negative integer `x` such that `x ≡ residues[i] (mod moduli[i])` for every `i`. |
-| `continuedFraction` | `ContinuedFraction` | `(x: broadcastable<real>, count: broadcastable<integer>?) -> list<integer \| list<integer>>` | Return the continued-fraction expansion of `x` as a list of integer terms `[a0, a1, …]`. |
-| `digitCount` | `DigitCount` | `(n: broadcastable<integer>, base: broadcastable<integer>?, digit: broadcastable<integer>?, length: broadcastable<integer>?) -> integer \| list<integer>` | Count digits of `n` in the given `base` (default 10); the sign of `n` is ignored. |
-| `digitSum` | `DigitSum` | `(n: broadcastable<integer>, base: broadcastable<integer>?, count: broadcastable<integer>?) -> integer` | Return the sum of the digits of `n` in the given `base` (default 10). |
-| `dirichletCharacter` | `DirichletCharacter` | `(k: broadcastable<integer>, j: broadcastable<integer>, n: broadcastable<integer>) -> number` | The Dirichlet character χ_j(n) modulo `k`, the `j`-th of the φ(k) characters (Wolfram's indexing, `j = 1` the principal character). |
-| `dirichletL` | `DirichletL` | `(k: broadcastable<integer>, j: broadcastable<integer>, s: broadcastable<number>) -> number` | The Dirichlet L-function L(s, χ) = Σ χ(n)/nˢ (n ≥ 1) of the character χ_j modulo `k` (`dirichletCharacter(k, j, ·)`): `k^(−s) Σ_{r=1}^{k} χ(r) ζ(s, r/k)`. |
+| `chineseRemainder` | `ChineseRemainder` | `(residues: collection<integer>, moduli: collection<integer>, lower: integer?) -> integer` | Solve a system of simultaneous congruences: return the smallest non-negative integer `x` such that `x ≡ residues[i] (mod moduli[i])` for every `i`. |
+| `continuedFraction` | `ContinuedFraction` | `(x: broadcastable<real>, count: integer?) -> list<integer \| list<integer>>` | Return the continued-fraction expansion of `x` as a list of integer terms `[a0, a1, …]`. |
+| `digitCount` | `DigitCount` | `(n: broadcastable<integer>, base: integer?, digit: broadcastable<integer>?, length: integer?) -> integer \| list<integer>` | Count digits of `n` in the given `base` (default 10); the sign of `n` is ignored. |
+| `digitSum` | `DigitSum` | `(n: broadcastable<integer>, base: integer?, count: broadcastable<integer>?) -> integer` | Return the sum of the digits of `n` in the given `base` (default 10). |
+| `dirichletCharacter` | `DirichletCharacter` | `(k: integer, j: integer, n: broadcastable<integer>) -> number` | The Dirichlet character χ_j(n) modulo `k`, the `j`-th of the φ(k) characters (Wolfram's indexing, `j = 1` the principal character). |
+| `dirichletL` | `DirichletL` | `(k: integer, j: integer, s: broadcastable<number>) -> number` | The Dirichlet L-function L(s, χ) = Σ χ(n)/nˢ (n ≥ 1) of the character χ_j modulo `k` (`dirichletCharacter(k, j, ·)`): `k^(−s) Σ_{r=1}^{k} χ(r) ζ(s, r/k)`. |
 | `divides` | `Divides` | `(broadcastable<integer>, broadcastable<integer>) -> boolean` | `divides(a, b)` returns `True` if `a` divides `b` (i.e. |
 | `divisorSigma` | `DivisorSigma` | `(k: broadcastable<integer>, n: broadcastable<integer>) -> rational` | The divisor function σ_k(n) = Σ_&#123;d \| n&#125; dᵏ over the positive divisors of `n`. σ₀ counts divisors, σ₁ sums them. |
 | `divisors` | `Divisors` | `(broadcastable<integer>) -> list<integer>` | Return the sorted list of positive divisors of an integer `n`. |
@@ -719,7 +719,7 @@ The [Number theory reference](/epsil/reference/number-theory/) has the full desc
 | `factorInteger` | `FactorInteger` | `(broadcastable<rational>) -> list<tuple<integer, integer>>` | Return the prime factorization of an integer `n` as a list of `[prime, exponent]` tuples, ordered by ascending prime. |
 | `fromContinuedFraction` | `FromContinuedFraction` | `(collection<any>) -> number` | Reconstruct the value of a continued fraction given its list of integer terms `[a0, a1, …]`. |
 | `fromDigits` | `FromDigits` | `(digits: collection<any>, base: number?) -> number` | Reconstruct a number from its digits (most-significant first) in the given `base` (default 10). |
-| `integerDigits` | `IntegerDigits` | `(n: broadcastable<integer>, base: broadcastable<integer>?, length: broadcastable<integer>?) -> list<integer>` | Return the digits of `n` in the given `base` (default 10), most-significant first. |
+| `integerDigits` | `IntegerDigits` | `(n: broadcastable<integer>, base: integer?, length: integer?) -> list<integer>` | Return the digits of `n` in the given `base` (default 10), most-significant first. |
 | `integerSqrt` | `IntegerSqrt` | `(broadcastable<integer>) -> integer` | Return the integer square root of `n`, i.e. the largest integer `m` such that `m² ≤ n`. |
 | `isAbundant` | `IsAbundant` | `(broadcastable<integer>) -> boolean` | True if n is an abundant number (sum of divisors &gt; 2n). |
 | `isAlgebraicInteger` | `IsAlgebraicInteger` | `(number) -> boolean` | Whether a is an algebraic integer: a root of a monic polynomial over ℤ. |
@@ -791,7 +791,7 @@ The [Special functions reference](/epsil/reference/special-functions/) has the f
 | `hermiteH` | `HermiteH` | `(degree: broadcastable<real>, x: broadcastable<complex>) -> number` | Hermite polynomial Hₙ(x) of the physicists' convention, with H₀ = 1, H₁ = 2x and Hₙ₊₁ = 2x Hₙ − 2n Hₙ₋₁. |
 | `hypergeometric1F1` | `Hypergeometric1F1` | `(a: broadcastable<complex \| infinity>, b: broadcastable<complex \| infinity>, z: broadcastable<complex \| infinity>) -> number` | Kummer confluent hypergeometric function ₁F₁(a; b; z) = M(a, b, z). |
 | `hypergeometric2F1` | `Hypergeometric2F1` | `(a: broadcastable<complex \| infinity>, b: broadcastable<complex \| infinity>, c: broadcastable<complex \| infinity>, z: broadcastable<complex \| infinity>) -> number` | Gauss hypergeometric function ₂F₁(a, b; c; z). |
-| `jacobiTheta` | `JacobiTheta` | `(j: broadcastable<number>, z: broadcastable<complex \| infinity>, tau: broadcastable<complex \| infinity>, r: broadcastable<number>?) -> number` | Jacobi theta function θⱼ(z, τ), j ∈ &#123;1,2,3,4&#125;, nome q = e^&#123;iπτ&#125; (Fungrim convention). |
+| `jacobiTheta` | `JacobiTheta` | `(j: number, z: broadcastable<complex \| infinity>, tau: broadcastable<complex \| infinity>, r: number?) -> number` | Jacobi theta function θⱼ(z, τ), j ∈ &#123;1,2,3,4&#125;, nome q = e^&#123;iπτ&#125; (Fungrim convention). |
 | `laguerreL` | `LaguerreL` | `(degree: broadcastable<real>, broadcastable<complex>, broadcastable<complex>?) -> number` | Laguerre polynomial Lₙ(x) = Σₖ (−1)ᵏ C(n, k) xᵏ/k!; with three arguments, the generalized Laguerre polynomial Lₙ⁽ᵃ⁾(x) = Σₖ (−1)ᵏ C(n+a, n−k) xᵏ/k!, with LaguerreL(n, 0, x) = LaguerreL(n, x). |
 | `legendreP` | `LegendreP` | `(degree: broadcastable<real>, broadcastable<complex>, broadcastable<complex>?) -> number` | Legendre polynomial Pₙ(x), with P₀ = 1, P₁ = x and (n+1)Pₙ₊₁ = (2n+1)x Pₙ − n Pₙ₋₁. |
 | `logBarnesG` | `LogBarnesG` | `(broadcastable<complex \| infinity>) -> number` | The logarithm of the Barnes G-function, continued analytically with `logGamma`: its imaginary part is not principal on the negative axis. −∞ at the zeros of G, the non-positive integers. |
@@ -885,7 +885,7 @@ The [Statistics reference](/epsil/reference/statistics/) has the full descriptio
 | `hypergeometricDistribution` | `HypergeometricDistribution` | `(draws: integer<0..>, successes: integer<0..>, population: integer<0..>) -> expression<HypergeometricDistribution>` | Hypergeometric distribution: the number of successes in n draws without replacement from a population of N items of which K are successes (0 ≤ n ≤ N, 0 ≤ K ≤ N). |
 | `interquartileRange` | `InterquartileRange` | `((collection<number> \| number)+) -> +oo \| nan \| real<0..>` | Interquartile range (Q3 - Q1) of a collection. |
 | `kurtosis` | `Kurtosis` | `((collection<number> \| number)+) -> nan \| real` | Kurtosis of a collection of numbers. |
-| `linearRegression` | `LinearRegression` | `(any+) -> tuple<number, number>` | Least-squares linear fit b0 + b1·x. |
+| `linearRegression` | `LinearRegression` | `((points: collection<collection<number> \| tuple<number, number>>) -> tuple<number, number>) & ((xs: collection<number>, ys: collection<number>) -> tuple<number, number>) & ((points: collection<collection<number> \| tuple<number, number>>, variable: number) -> number) & ((xs: collection<number>, ys: collection<number>, variable: number) -> number)` | Least-squares linear fit b0 + b1·x. |
 | `mean` | `Mean` | `((collection<number> \| collection<tuple> \| distribution \| number)+) -> number \| tuple` | Arithmetic mean (average) of a collection of numbers, or of a list of points. |
 | `median` | `Median` | `((collection<number> \| number)+) -> nan \| real \| signed_infinity` | Median of a collection of numbers. |
 | `mode` | `Mode` | `((collection<number> \| number)+) -> nan \| real \| signed_infinity` | Most frequently occurring value in a collection. |
@@ -893,11 +893,11 @@ The [Statistics reference](/epsil/reference/statistics/) has the full descriptio
 | `normalDistribution` | `NormalDistribution` | `(mu: real, sigma: real<0<..>) -> expression<NormalDistribution>` | Normal (Gaussian) distribution with mean μ and standard deviation σ. |
 | `pdf` | `PDF` | `(distribution, real \| signed_infinity) -> nan \| real<0..>` | Probability density (continuous) or mass (discrete) function of a distribution, evaluated at x. |
 | `poissonDistribution` | `PoissonDistribution` | `(real<0<..>) -> expression<PoissonDistribution>` | Poisson distribution with rate parameter λ. |
-| `polynomialFit` | `PolynomialFit` | `(any+) -> list<number>` | Least-squares polynomial fit of the given degree. |
+| `polynomialFit` | `PolynomialFit` | `((points: collection<collection<number> \| tuple<number, number>>, degree: integer) -> list<number>) & ((xs: collection<number>, ys: collection<number>, degree: integer) -> list<number>) & ((points: collection<collection<number> \| tuple<number, number>>, degree: integer, variable: number) -> number) & ((xs: collection<number>, ys: collection<number>, degree: integer, variable: number) -> number)` | Least-squares polynomial fit of the given degree. |
 | `populationCovariance` | `PopulationCovariance` | `(xs: collection<number \| tuple>, ys: collection<number>?) -> nan \| real` | Population covariance (n denominator) of paired data, given as two equal-length collections or one collection of (x, y) pairs. |
 | `populationStandardDeviation` | `PopulationStandardDeviation` | `((collection<number> \| number)+) -> nan \| real<0..>` | Population Standard Deviation of a collection of numbers. |
 | `populationVariance` | `PopulationVariance` | `((collection<number> \| number)+) -> nan \| real<0..>` | Population variance of a collection of numbers. |
-| `quantile` | `Quantile` | `(collection<any> \| distribution, real<0..1>) -> nan \| real \| signed_infinity` | Quantile (inverse CDF): the least x with CDF(x) ≥ p, for p in [0, 1]. |
+| `quantile` | `Quantile` | `(collection<number> \| distribution, broadcastable<real<0..1>>) -> nan \| real \| signed_infinity` | Quantile (inverse CDF): the least x with CDF(x) ≥ p, for p in [0, 1]. |
 | `quartiles` | `Quartiles` | `((collection<number> \| number)+) -> tuple<lower: nan \| real \| signed_infinity, mid: nan \| real \| signed_infinity, upper: nan \| real \| signed_infinity>` | Lower quartile, median, and upper quartile of a collection. |
 | `randomSample` | `RandomSample` | `((xs: T, count: number) random -> T where T: string) & ((xs: indexed_collection, count: number) random -> list)` | RandomSample(xs, count): a list of count elements drawn from the indexed collection `xs`, without replacement. "Without replacement" is over POSITIONS, not values: on a multiset, repeats are expected — RandomSample([1, 1, 2], 2) can return… |
 | `skewness` | `Skewness` | `((collection<number> \| number)+) -> nan \| real` | Skewness of a collection of numbers. |

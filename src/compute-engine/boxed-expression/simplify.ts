@@ -1,3 +1,4 @@
+import { hasMappedCollection } from './boxed-operator-definition.js';
 import { withHiddenValues } from './hidden-values.js';
 import { negatedArgument } from './negated-argument.js';
 import {
@@ -1742,11 +1743,7 @@ function propagatedNanOperand(expr: Expression): Expression | undefined {
   const def = expr.operatorDefinition;
   if (!def || def.lazy === true || def.isUserFunctionDefinition)
     return undefined;
-  if (
-    def._mapsEveryOperand === true &&
-    ops.some((x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE))
-  )
-    return undefined;
+  if (hasMappedCollection(def, ops)) return undefined;
   let sawPropagate = false;
   for (let i = 0; i < ops.length; i++) {
     const x = ops[i];
@@ -1806,11 +1803,7 @@ function handledNanOperand(expr: Expression): Expression | undefined {
   // `Map`), so an operand that can have an effect or give an error must not
   // reach it here.
   if (ops.some((x) => operandMayActOrFail(x))) return undefined;
-  if (
-    def._mapsEveryOperand === true &&
-    ops.some((x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE))
-  )
-    return undefined;
+  if (hasMappedCollection(def, ops)) return undefined;
   let handledAt = false;
   for (let i = 0; i < ops.length; i++) {
     const x = ops[i];

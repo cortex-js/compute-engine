@@ -153,6 +153,12 @@ describe('Negated approximate equality operators', () => {
   });
 
   describe('NotApproxEqual', () => {
+    test('the declared relation includes one-operand chains (CE-2838)', () => {
+      expect(ce.lookupDefinition('NotApproxEqual')!.operator!.signature.toString())
+        .toBe('(any, any*) -> boolean');
+      expect(ce.expr(['NotApproxEqual', 1]).evaluate().json).toBe('False');
+    });
+
     test('Different numbers', () => {
       expect(
         ce.expr(['NotApproxEqual', 0, 1]).evaluate().json

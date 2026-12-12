@@ -963,7 +963,7 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
       // a positive integer: `requires` decides it for a literal count and
       // leaves a symbolic count to the handler.
       signature:
-        '(broadcastable<complex>, broadcastable<integer>) -> list<number>',
+        '(broadcastable<complex>, integer) -> list<number>',
       parameters: [
         { description: 'The number whose roots are returned.', sample: '8' },
         {

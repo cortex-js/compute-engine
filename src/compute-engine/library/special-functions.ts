@@ -1506,7 +1506,7 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
       // `complex`); no `canonical` handler, so a proven off-carrier
       // operand is rejected at boxing.
       signature:
-        '(j: broadcastable<number>, z: broadcastable<complex | infinity>, tau: broadcastable<complex | infinity>, r: broadcastable<number>?) -> number',
+        '(j: number, z: broadcastable<complex | infinity>, tau: broadcastable<complex | infinity>, r: number?) -> number',
       parameters: {
         j: {
           description:

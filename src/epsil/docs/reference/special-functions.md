@@ -296,7 +296,7 @@ hypergeometric2F1(1, 2, 2, x)
 
 ### jacobiTheta
 
-MathJSON `JacobiTheta` · `(j: broadcastable<number>, z: broadcastable<complex | infinity>, tau: broadcastable<complex | infinity>, r: broadcastable<number>?) -> number`
+MathJSON `JacobiTheta` · `(j: number, z: broadcastable<complex | infinity>, tau: broadcastable<complex | infinity>, r: number?) -> number`
 
 - `j` — The index j of the function, 1, 2, 3 or 4; another value stays unevaluated. Sample: `3`.
 - `z` — The argument z; θ₃ and θ₄ have period 1 in z. Sample: `0`.

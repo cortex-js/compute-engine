@@ -442,6 +442,28 @@ function parameterTypeAt(signature: Type, i: number): Type | undefined {
   return signature.variadicArg?.type;
 }
 
+/** A whole argument such as the sample of Quantile cannot lift a scalar
+ * marker. Only a collection at a mapped position can do that. */
+function mapsPosition(def: BoxedOperatorDefinition, i: number): boolean {
+  if (def._mapsEveryOperand) return true;
+  const t = def.declaredParameterTypeAt(i);
+  return typeof t === 'object' && t.kind === 'broadcastable';
+}
+
+export function hasMappedCollection(
+  def: BoxedOperatorDefinition,
+  ops: readonly Expression[],
+  includeTuples = false
+): boolean {
+  return ops.some(
+    (x, i) =>
+      mapsPosition(def, i) &&
+      (x.isCollection ||
+        x.type.matches(COLLECTION_SHAPE_TYPE) ||
+        (includeTuples && def._mapsEveryOperand && x.type.matches('tuple')))
+  );
+}
+
 /** The table entry of each library binding whose definition is not built
  * yet (`deferredOperatorBinding()`, `library.ts`). */
 const DEFERRED_LIBRARY_ENTRIES = new WeakMap<object, OperatorDefinition>();
@@ -1884,9 +1906,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     // lift every NaN — a scalar operand's included (`Power(NaN, L)` is a
     // list of NaN cells) — is a per-cell fact. Without a lift the gate
     // answers the bare `NaN` for the whole application.
-    const lifted =
-      this._mapsEveryOperand &&
-      ops.some((x) => x.isCollection || x.type.matches(COLLECTION_SHAPE_TYPE));
+    const lifted = hasMappedCollection(this, ops);
     // The NaN policy row runs BEFORE the domain rows (the derived behavior
     // table of `docs/ERROR-MODEL.md` §4, and the runtime gate order: the
     // NaN gate answers before the partiality gate), so a PROVEN NaN in a
@@ -1957,7 +1977,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // never `is-nan`: a NaN element makes ONE cell NaN, not the whole
       // application, and the widening is applied per cell
       // (`widenNumericCellsWithNan`).
-      if (this._mapsEveryOperand) {
+      if (mapsPosition(this, i)) {
         const elT = broadcastCellType(opT);
         if (
           elT !== opT &&

@@ -1508,15 +1508,14 @@ describe('EPSIL COMPLETION: SNIPPETS', () => {
     // `[1, 2] |> map(f)` is `map(f, [1, 2])`
     expect(snippet('[1, 2] |> map(isPr▮)', 'isPrime')).toBeUndefined();
     expect(complete('[1, 2] |> map(isPr▮)').expectedType).toBe('(T) any -> U');
-    // `Take` is an overload set, `Quantile` has one signature
-    expect(complete('[0.1, 0.5] |> quantile(▮').expectedType).toBe(
-      'real<0..1>'
-    );
+    // A list could supply either the sample or the probabilities.
+    // The placeholder fixes its position.
+    expect(complete('[0.1, 0.5] |> quantile(▮').expectedType).toBeUndefined();
     expect(complete('[0.1, 0.5] |> quantile(_, ▮').expectedType).toBe(
-      'real<0..1>'
+      'broadcastable<real<0..1>>'
     );
     expect(complete('[0.1, 0.5] |> quantile(▮, 0.5)').expectedType).toBe(
-      'collection<any> | distribution'
+      'collection<number> | distribution'
     );
     const K =
       'function k(n: integer, f: (real) -> real) { f(n) }\n' +

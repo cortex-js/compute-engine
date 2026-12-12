@@ -91,7 +91,7 @@ describe('NAMED CALLBACK — DIRECT APPLICATION', () => {
 
   test('an argument that the predicate cannot read is the error of the boxed call', () => {
     expect(run(engine(), 'filter([1, "a", 3], isEven)')).toBe(
-      '[Error(ErrorCode("incompatible-type", "real", "string"), "a")]'
+      '[Error(ErrorCode("incompatible-type", "broadcastable<real>", "string"), "a")]'
     );
   });
 

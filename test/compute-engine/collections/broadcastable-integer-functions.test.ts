@@ -159,7 +159,6 @@ describe('every flagged operator is element-wise over a list', () => {
 
   const binary: [string, number[], number[]][] = [
     ['NextPrime', [10, 20], [1, 2]],
-    ['DigitSum', [1234, 255], [10, 2]],
     ['DivisorSigma', [1, 2], [12, 13]],
     ['JacobiSymbol', [2, 3], [7, 11]],
     ['LegendreSymbol', [2, 3], [7, 11]],

@@ -103,7 +103,7 @@ catalanNumber(1/2)
 
 ### chineseRemainder
 
-MathJSON `ChineseRemainder` · `(residues: collection<any>, moduli: collection<any>, lower: integer?) -> integer`
+MathJSON `ChineseRemainder` · `(residues: collection<integer>, moduli: collection<integer>, lower: integer?) -> integer`
 
 - `residues` — The integer residues, one for each modulus. Sample: `[2, 3, 2]`.
 - `moduli` — The integer moduli, as many as residues; they need not be coprime, and an inconsistent system stays unevaluated. Sample: `[3, 5, 7]`.
@@ -123,7 +123,7 @@ chineseRemainder([2, 3, 2], [3, 5, 7], 100)
 
 ### continuedFraction
 
-MathJSON `ContinuedFraction` · `(x: broadcastable<real>, count: broadcastable<integer>?) -> list<integer | list<integer>>`
+MathJSON `ContinuedFraction` · `(x: broadcastable<real>, count: integer?) -> list<integer | list<integer>>`
 
 - `x` — The finite real number to expand. Sample: `sqrt(2)`.
 - `count` — The largest number of terms, at least 1; a periodic expansion is then written out term by term. Sample: `5`.
@@ -142,7 +142,7 @@ continuedFraction(sqrt(2))
 
 ### digitCount
 
-MathJSON `DigitCount` · `(n: broadcastable<integer>, base: broadcastable<integer>?, digit: broadcastable<integer>?, length: broadcastable<integer>?) -> integer | list<integer>`
+MathJSON `DigitCount` · `(n: broadcastable<integer>, base: integer?, digit: broadcastable<integer>?, length: integer?) -> integer | list<integer>`
 
 - `n` — The integer whose digits are counted; its sign is ignored. Sample: `122`.
 - `base` — The base, at least 2; 10 by default. Sample: `10`.
@@ -163,7 +163,7 @@ digitCount(5, 2, 0, 8)
 
 ### digitSum
 
-MathJSON `DigitSum` · `(n: broadcastable<integer>, base: broadcastable<integer>?, count: broadcastable<integer>?) -> integer`
+MathJSON `DigitSum` · `(n: broadcastable<integer>, base: integer?, count: broadcastable<integer>?) -> integer`
 
 - `n` — The integer whose digits are summed; its sign is ignored. Sample: `1234`.
 - `base` — The base, at least 2; 10 by default. Sample: `10`.
@@ -183,7 +183,7 @@ digitSum(1234, 10, 2)
 
 ### dirichletCharacter
 
-MathJSON `DirichletCharacter` · `(k: broadcastable<integer>, j: broadcastable<integer>, n: broadcastable<integer>) -> number`
+MathJSON `DirichletCharacter` · `(k: integer, j: integer, n: broadcastable<integer>) -> number`
 
 - `k` — The modulus of the character, at least 1. Sample: `5`.
 - `j` — The index of the character, from 1 (the principal character) to φ(k); another one stays unevaluated. Sample: `2`.
@@ -203,7 +203,7 @@ dirichletCharacter(7, 3, 3)
 
 ### dirichletL
 
-MathJSON `DirichletL` · `(k: broadcastable<integer>, j: broadcastable<integer>, s: broadcastable<number>) -> number`
+MathJSON `DirichletL` · `(k: integer, j: integer, s: broadcastable<number>) -> number`
 
 - `k` — The modulus of the character, at least 1. Sample: `4`.
 - `j` — The index of the character, from 1 (the principal character) to φ(k). Sample: `2`.
@@ -409,7 +409,7 @@ fromDigits([a, b, c], x)
 
 ### integerDigits
 
-MathJSON `IntegerDigits` · `(n: broadcastable<integer>, base: broadcastable<integer>?, length: broadcastable<integer>?) -> list<integer>`
+MathJSON `IntegerDigits` · `(n: broadcastable<integer>, base: integer?, length: integer?) -> list<integer>`
 
 - `n` — The integer whose digits are listed; its sign is ignored. Sample: `255`.
 - `base` — The base, at least 2; 10 by default. Sample: `16`.

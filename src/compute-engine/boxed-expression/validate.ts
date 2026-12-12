@@ -1,3 +1,4 @@
+import { literalSymbolNames } from './parameter-defaults.js';
 import { isRestriction, mayHoldRestriction } from './conditional-value.js';
 import {
   broadcastCellTypeOf,
@@ -45,6 +46,7 @@ import { callbackIncompatibility } from '../../common/type/compatibility.js';
 import {
   broadcastAdmitsCollectionElement,
   callbackMapsOperatorWide,
+  signatureTakesNoCollectionWhole,
 } from './callback-broadcast-admission.js';
 import {
   admissionOf,
@@ -404,7 +406,7 @@ export function tupleOperandRefused(
   // declared `broadcastable<T>` (`(broadcastable<T>, value) -> T`), and
   // the evaluation refuses a tuple there (`wholeBoundRefusal`,
   // `boxed-function.ts`).
-  const mapsEvery = def._mapsEveryOperand === true;
+  const mapsEvery = def._mapsEveryOperand || hasScalarControls(def);
   if (!mapsEvery && !hasBroadcastableParameter(def.signature.type))
     return false;
   if (def.broadcastExemptions.includes('tuples')) return false;
@@ -436,6 +438,24 @@ export function tupleOperandRefused(
     );
   });
 }
+
+/** A library operation on scalar cells with one or more unmapped
+ * controls. The ordinary cell kernels apply when the controls are scalar.
+ * A parameter that consumes a collection, such as the sample of Quantile,
+ * needs the per-position handler instead. */
+export function hasScalarControls(def: BoxedOperatorDefinition): boolean {
+  if (!def._standardLibrary || def._mapsEveryOperand) return false;
+  const sig = def.signature.type;
+  if (typeof sig === 'string' || !hasBroadcastableParameter(sig)) return false;
+  let result = SCALAR_CONTROLS.get(sig);
+  if (result === undefined) {
+    result = signatureTakesNoCollectionWhole(sig);
+    SCALAR_CONTROLS.set(sig, result);
+  }
+  return result;
+}
+
+const SCALAR_CONTROLS = new WeakMap<object, boolean>();
 
 /** The answers of {@link hasBroadcastableParameter}, per signature type: a
  * definition holds its signature for its lifetime, so the walk runs once per
@@ -496,7 +516,10 @@ export function setOperandRefused(
   def: BoxedOperatorDefinition,
   operandTypes: ReadonlyArray<Type>
 ): boolean {
-  if (def._mapsEveryOperand !== true || def.isUserFunctionDefinition)
+  if (
+    (!def._mapsEveryOperand && !hasScalarControls(def)) ||
+    def.isUserFunctionDefinition
+  )
     return false;
   if (operandTypes.some((t) => t === 'never')) return false;
   const isSet = (t: Type) => isSubtype(t, BARE_SET_STRUCTURAL_TYPE);
@@ -516,7 +539,13 @@ export function setOperandRefused(
         : i < args.length + optArgs.length
           ? optArgs[i - args.length].type
           : sig.variadicArg?.type;
-    return param !== undefined && isNumericParameter(param, kinds);
+    return (
+      param !== undefined &&
+      isNumericParameter(
+        def._standardLibrary ? elementOfBroadcastable(param) : param,
+        kinds
+      )
+    );
   });
 }
 
@@ -675,7 +704,7 @@ export function readParameterAsBound(
 }
 
 /** The element type `T` of `broadcastable<T>`, or `t` itself. */
-function elementOfBroadcastable(t: Type): Type {
+export function elementOfBroadcastable(t: Type): Type {
   return typeof t === 'object' && t.kind === 'broadcastable' ? t.elements : t;
 }
 
@@ -696,11 +725,18 @@ function checkThreadableOperand(
   internals: ValidateArgumentsInternals | undefined,
   index: number
 ): Expression {
-  if (internals?.checkNumericCollections)
+  if (
+    internals?.checkNumericCollections ||
+    (internals?.operatorDefinition?._standardLibrary &&
+      typeof param === 'object' &&
+      param.kind === 'broadcastable')
+  )
     return validateThreadableOperand(
       ce,
       op,
-      param,
+      internals.operatorDefinition?._standardLibrary
+        ? elementOfBroadcastable(param)
+        : param,
       displayParam,
       internals.operatorDefinition?.broadcastExemptions.includes('tuples') !==
         true,
@@ -5990,6 +6026,15 @@ export function validateArguments(
   ): Type | undefined => {
     const r = resolveTypeAlias(t);
     if (typeof r !== 'object' || r.kind !== 'broadcastable') return t;
+    // A library operation on scalar cells still infers the cell type
+    // inside a function body when a sibling is a scalar control. Otherwise
+    // t in t ↦ Mod(t, 1) would infer a list-capable result.
+    if (
+      isThreadableAt(threadable, idx) &&
+      internals?.operatorDefinition &&
+      hasScalarControls(internals.operatorDefinition)
+    )
+      return r.elements;
     if (
       !isFreeName(op) ||
       (internals?.literalApplication !== true &&
@@ -6533,7 +6578,13 @@ export function validateArguments(
       i += 1;
       continue;
     }
-    if (inferredTupleDeferred(op, threadable, i)) {
+    // A scalar control refuses a tuple too, but a symbol whose type
+    // comes from its current value can still be assigned a number.
+    const checkTuple =
+      internals?.operatorDefinition && hasScalarControls(internals.operatorDefinition)
+        ? true
+        : threadable;
+    if (inferredTupleDeferred(op, checkTuple, i)) {
       result.push(op);
       deferredIdx.add(result.length - 1);
       i += 1;
@@ -6610,6 +6661,18 @@ export function validateArguments(
     // Broadcastable operand: could be a plain scalar at runtime, admit it.
     if (broadcastableBaseMatches(op.type.type, param)) {
       result.push(op);
+      i += 1;
+      continue;
+    }
+    // A literal symbol can also name a library function. Its function
+    // type does not describe the literal All in IntegerPartitions(n, All).
+    if (
+      isSymbol(op) &&
+      typeof param !== 'string' &&
+      literalSymbolNames(param).includes(op.symbol)
+    ) {
+      result.push(op);
+      deferredIdx.add(result.length - 1);
       i += 1;
       continue;
     }

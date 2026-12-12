@@ -22,6 +22,8 @@ A color has the type `color`. You make one with a constructor in one of five
 color spaces (`rgb`, `hsl`, `hsv`, `oklab`, `oklch`), with `rgb255` for sRGB
 channels from 0 to 255, or with `color` from a CSS string. A color keeps the
 space it was written in, and an optional alpha (opacity) from 0 to 1.
+A channel or opacity with a nonzero imaginary part gives an
+`incompatible-type` error. A list of channel values produces a list of colors.
 
 ```epsil
 (rgb(1, 0.5, 0), rgb255(255, 128, 0), color("#ff8000"), color("hsl(120 100% 50%)"))
@@ -426,7 +428,7 @@ gamutMap(oklch(0.7, 0.4, 30), "display-p3")
 
 ### hsl
 
-MathJSON `Hsl` · `(h: broadcastable<number>, s: broadcastable<number>, l: broadcastable<number>, alpha: broadcastable<number>?) -> color`
+MathJSON `Hsl` · `(h: broadcastable<nan | real | signed_infinity>, s: broadcastable<nan | real | signed_infinity>, l: broadcastable<nan | real | signed_infinity>, alpha: broadcastable<nan | real | signed_infinity>?) -> color`
 
 - `h` — The hue, in degrees, read modulo 360. Sample: `120`.
 - `s` — The saturation, from 0 to 1; a value outside is clamped. Sample: `1`.
@@ -442,7 +444,7 @@ asRgb(hsl(120, 1, 0.5))
 
 ### hsv
 
-MathJSON `Hsv` · `(h: broadcastable<number>, s: broadcastable<number>, v: broadcastable<number>, alpha: broadcastable<number>?) -> color`
+MathJSON `Hsv` · `(h: broadcastable<nan | real | signed_infinity>, s: broadcastable<nan | real | signed_infinity>, v: broadcastable<nan | real | signed_infinity>, alpha: broadcastable<nan | real | signed_infinity>?) -> color`
 
 - `h` — The hue, in degrees, read modulo 360. Sample: `30`.
 - `s` — The saturation, from 0 to 1; a value outside is clamped. Sample: `1`.
@@ -458,7 +460,7 @@ asRgb(hsv(30, 1, 1))
 
 ### oklab
 
-MathJSON `Oklab` · `(l: broadcastable<number>, a: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color`
+MathJSON `Oklab` · `(l: broadcastable<nan | real | signed_infinity>, a: broadcastable<nan | real | signed_infinity>, b: broadcastable<nan | real | signed_infinity>, alpha: broadcastable<nan | real | signed_infinity>?) -> color`
 
 - `l` — The perceptual lightness, from 0 (black) to 1 (white). Sample: `0.7`.
 - `a` — The green-red axis, about -0.4 (green) to 0.4 (red). Sample: `0.1`.
@@ -474,7 +476,7 @@ asOklch(oklab(0.7, 0.1, 0.1))
 
 ### oklch
 
-MathJSON `Oklch` · `(l: broadcastable<number>, c: broadcastable<number>, h: broadcastable<number>, alpha: broadcastable<number>?) -> color`
+MathJSON `Oklch` · `(l: broadcastable<nan | real | signed_infinity>, c: broadcastable<nan | real | signed_infinity>, h: broadcastable<nan | real | signed_infinity>, alpha: broadcastable<nan | real | signed_infinity>?) -> color`
 
 - `l` — The perceptual lightness, from 0 (black) to 1 (white). Sample: `0.7`.
 - `c` — The chroma, from 0 (gray) to about 0.4. Sample: `0.15`.
@@ -490,7 +492,7 @@ colorToString(oklch(0.7, 0.15, 30))
 
 ### rgb
 
-MathJSON `Rgb` · `(r: broadcastable<number>, g: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color`
+MathJSON `Rgb` · `(r: broadcastable<nan | real | signed_infinity>, g: broadcastable<nan | real | signed_infinity>, b: broadcastable<nan | real | signed_infinity>, alpha: broadcastable<nan | real | signed_infinity>?) -> color`
 
 - `r` — The red channel, from 0 to 1; a value outside [0, 1] is extended sRGB and is kept. Sample: `1`.
 - `g` — The green channel, from 0 to 1. Sample: `0.5`.
@@ -511,7 +513,7 @@ colorToString(rgb(1, 0.5, 0, 0.5))
 
 ### rgb255
 
-MathJSON `Rgb255` · `(r: broadcastable<number>, g: broadcastable<number>, b: broadcastable<number>, alpha: broadcastable<number>?) -> color`
+MathJSON `Rgb255` · `(r: broadcastable<nan | real | signed_infinity>, g: broadcastable<nan | real | signed_infinity>, b: broadcastable<nan | real | signed_infinity>, alpha: broadcastable<nan | real | signed_infinity>?) -> color`
 
 - `r` — The red channel, from 0 to 255; a value outside [0, 255] is extended sRGB and is kept. Sample: `255`.
 - `g` — The green channel, from 0 to 255. Sample: `128`.

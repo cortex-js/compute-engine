@@ -476,7 +476,7 @@ describe('Contract B — Quantile carrier', () => {
   test('the declared carrier and per-slot NaN policies', () => {
     const def = ce.lookupDefinition('Quantile')!.operator!;
     expect(def.signature.toString()).toBe(
-      '(collection<any> | distribution, real<0..1>) -> nan | real | signed_infinity'
+      '(collection<number> | distribution, broadcastable<real<0..1>>) -> nan | real | signed_infinity'
     );
     expect(def.resolvedNanBehaviorAt(0)).toBe('reject');
     expect(def.resolvedNanBehaviorAt(1)).toBe('propagate');
@@ -610,9 +610,7 @@ describe('Contract B — Quantile carrier', () => {
     expect(err.toString()).toContain('incompatible-type');
   });
 
-  test('the empirical quantile refuses a non-numeric datum by VALUE', () => {
-    // A string IS a `collection<any>`, so the carrier admits it and the
-    // refusal has to come from the handler. It used to stay inert.
+  test('the empirical quantile requires a numeric collection', () => {
     const e = new ComputeEngine();
     for (const mj of [
       ['Quantile', { str: 'abc' }, 0.5],
@@ -622,13 +620,7 @@ describe('Contract B — Quantile carrier', () => {
       const x = e.box(mj as any).evaluate();
       expect([mj.toString(), x.operator]).toEqual([mj.toString(), 'Error']);
       expect(x.toString()).toContain('incompatible-type');
-      // The constraint names `number`, not `real`: the datum is not a number
-      // at all. `real` is for a NUMERIC datum with no finite real reading —
-      // the complex case below. Same split as the statistics heads.
-      expect([mj.toString(), x.toString().includes('"number"')]).toEqual([
-        mj.toString(),
-        true,
-      ]);
+      expect(x.toString()).toContain('collection<number>');
     }
   });
 

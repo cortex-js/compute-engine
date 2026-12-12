@@ -1413,7 +1413,7 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
         'Count(IntegerPartitions(100, 100, [1, 5, 10, 25, 50]))  // 292',
       ],
       signature:
-        '(n: integer, k: any?, parts: list<integer>?, count: integer?) -> list<list<integer>>',
+        '(n: integer, k: (integer | +oo | list<integer | +oo> | symbol<All>)?, parts: list<integer>?, count: integer?) -> list<list<integer>>',
       parameters: {
         n: {
           description:

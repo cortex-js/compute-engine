@@ -184,10 +184,7 @@ describe('the integer functions with a collection result map over a list', () =>
     ],
     [
       'IntegerDigits',
-      [
-        [255, 16],
-        [16, 2],
-      ],
+      [[255, 16]],
       'list<list<integer>>',
     ],
     ['DigitCount', [[122, 10]], 'list<list<integer>>'],

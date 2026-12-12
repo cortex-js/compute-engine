@@ -8,6 +8,8 @@ A color has the type `color`. You make one with a constructor in one of five
 color spaces (`rgb`, `hsl`, `hsv`, `oklab`, `oklch`), with `rgb255` for sRGB
 channels from 0 to 255, or with `color` from a CSS string. A color keeps the
 space it was written in, and an optional alpha (opacity) from 0 to 1.
+A channel or opacity with a nonzero imaginary part gives an
+`incompatible-type` error. A list of channel values produces a list of colors.
 
 ```epsil
 (rgb(1, 0.5, 0), rgb255(255, 128, 0), color("#ff8000"), color("hsl(120 100% 50%)"))

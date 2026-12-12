@@ -289,13 +289,12 @@ describe('Bivariate statistics reject non-real data', () => {
     expect(r.toString()).toMatch(
       /incompatible-type", "collection<number \| tuple>", "list<integer \| string>"/
     );
-    // The least-squares fits share `shapeError`, so they gained the same
-    // diagnosis.
+    // The two-column fit also checks its data at boxing.
     const lr = ce
       .box(['LinearRegression', L([1, { str: 'a' }, 5]), L([2, 3, 9])] as any)
       .evaluate();
     expect(lr.isValid).toBe(false);
-    expect(lr.toString()).toMatch(/incompatible-type", "number", "string"/);
+    expect(lr.toString()).toContain('incompatible-type", "collection<number>"');
   });
 
   test('genuinely constant real data still reports zero variance', () => {
@@ -366,7 +365,7 @@ describe('Bivariate statistics reject non-real data', () => {
       .box(['PolynomialFit', L([1, 2]), L([3, 4]), ['Complex', 1, 2]])
       .evaluate();
     expect(r.isValid).toBe(false);
-    expect(r.toString()).toMatch(/degree must be an integer/);
+    expect(r.toString()).toContain('incompatible-type", "integer"');
     expect(r.toString()).not.toMatch(NON_REAL);
     // A complex DATUM in the same head is still bad data.
     const d = ce
@@ -532,6 +531,15 @@ describe('empirical Quantile', () => {
     expect(ce.box(['Quantile', xs, ['Rational', 1, 4]]).evaluate().toString()).toBe(q1);
     expect(ce.box(['Quantile', xs, ['Rational', 1, 2]]).evaluate().toString()).toBe(q2);
     expect(ce.box(['Quantile', xs, ['Rational', 3, 4]]).evaluate().toString()).toBe(q3);
+  });
+
+  test('Quantile maps only the probabilities, even for equally long lists', () => {
+    const q = ce.box(['Quantile', L([9, 1, 3]), L([0, ['Rational', 1, 2], 1])]);
+    expect(q.count).toBe(3);
+    expect(q.evaluate().json).toEqual(['List', 1, 3, 9]);
+    const u = ce.box(['Quantile', ['UniformDistribution', 0, 10], L([0, 1])]);
+    expect(u.evaluate().json).toEqual(['List', 0, 10]);
+    expect(ce.box(['Quantile', L([1, 3]), L([])]).evaluate().json).toEqual(['List']);
   });
 
   test('p = 0 → min, p = 1 → max', () => {
@@ -1279,7 +1287,7 @@ describe('LinearRegression/PolynomialFit propagate NaN for non-finite data', () 
         .box(['PolynomialFit', L([1, 2, 3, 4]), L([2, 4, 6, 8]), degree] as any)
         .evaluate();
       expect(r.isValid).toBe(false);
-      expect(r.toString()).toMatch(/degree must be an integer in \[0, 12\]/);
+      expect(r.toString()).toContain('incompatible-type", "integer"');
     }
   });
 });

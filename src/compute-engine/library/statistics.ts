@@ -324,10 +324,6 @@ const FINITE_REAL_DATA = parseType('collection<real>')!;
 
 /** The pair form of the same data: one collection of (x, y) points. */
 const FINITE_REAL_PAIRS = parseType('collection<tuple<real, real>>')!;
-/** The declared results of the coefficient forms of `LinearRegression` and
- * `PolynomialFit` (`fitResultType`). */
-const LINEAR_FIT_COEFFICIENTS = parseType('tuple<number, number>')!;
-const POLYNOMIAL_FIT_COEFFICIENTS = parseType('list<number>')!;
 
 /**
  * Result type of `Covariance`, `PopulationCovariance` and `Correlation`,
@@ -2002,21 +1998,25 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'LinearRegression([1, 2, 3], [2, 4, 7])  // (-2/3, 5/2)',
         'LinearRegression([1, 2, 3], [2, 4, 7], x)  // 5/2 x - 2/3',
       ],
-      signature: '(any+) -> tuple<number, number>',
-      // By position: the arguments are read from the end (an optional
-      // variable), so a position has no fixed role.
-      parameters: [
-        {
-          description:
-            'The data, as two collections of x and y values or one collection of (x, y) pairs with at least two points, then optionally the variable of the fitted line.',
-          sample: '[1, 2, 3]',
+      // The fitted variable enters arithmetic, so infer a number for it.
+      // parseFitArgs checks the symbol after named data have evaluated.
+      signature:
+        '((points: collection<tuple<number, number> | collection<number>>) -> tuple<number, number>)' +
+        ' & ((xs: collection<number>, ys: collection<number>) -> tuple<number, number>)' +
+        ' & ((points: collection<tuple<number, number> | collection<number>>, variable: number) -> number)' +
+        ' & ((xs: collection<number>, ys: collection<number>, variable: number) -> number)',
+      parameters: {
+        points: {
+          description: 'At least two (x, y) pairs.',
+          sample: '[(1, 2), (2, 4), (3, 7)]',
         },
-      ],
-      type: (ops, context) =>
-        BoxedType.forResult(
-          fitResultType(ops, LINEAR_FIT_COEFFICIENTS),
-          context.engine._typeResolver
-        ),
+        xs: { description: 'The x values of at least two points.', sample: '[1, 2, 3]' },
+        ys: { description: 'One y value for each x.', sample: '[2, 4, 7]' },
+        variable: {
+          description:
+            'A symbol such as `x` for the variable of the fitted line. Omit it to get the coefficients.',
+        },
+      },
       evaluate: (ops, { engine: ce, numericApproximation }) =>
         hasUnwalkableDataCollection(ops)
           ? undefined
@@ -2033,21 +2033,29 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'PolynomialFit([0, 1, 2, 3], [1, 2, 5, 10], 2)  // [1, 0, 1]',
         'PolynomialFit([0, 1, 2, 3], [1, 2, 5, 10], 2, x)  // x^2 + 1',
       ],
-      signature: '(any+) -> list<number>',
-      // By position: the arguments are read from the end (an optional
-      // variable, then the degree), so a position has no fixed role.
-      parameters: [
-        {
-          description:
-            'The data, as two collections of x and y values or one collection of (x, y) pairs, then the degree, an integer from 0 to 12 and less than the number of points, then optionally the variable of the fitted polynomial.',
-          sample: '[0, 1, 2, 3]',
+      // The fitted variable enters arithmetic, so infer a number for it.
+      // parseFitArgs checks the symbol after named data have evaluated.
+      signature:
+        '((points: collection<tuple<number, number> | collection<number>>, degree: integer) -> list<number>)' +
+        ' & ((xs: collection<number>, ys: collection<number>, degree: integer) -> list<number>)' +
+        ' & ((points: collection<tuple<number, number> | collection<number>>, degree: integer, variable: number) -> number)' +
+        ' & ((xs: collection<number>, ys: collection<number>, degree: integer, variable: number) -> number)',
+      parameters: {
+        points: {
+          description: 'The (x, y) pairs to fit.',
+          sample: '[(0, 1), (1, 2), (2, 5), (3, 10)]',
         },
-      ],
-      type: (ops, context) =>
-        BoxedType.forResult(
-          fitResultType(ops, POLYNOMIAL_FIT_COEFFICIENTS),
-          context.engine._typeResolver
-        ),
+        xs: { description: 'The x values of the points.', sample: '[0, 1, 2, 3]' },
+        ys: { description: 'One y value for each x.', sample: '[1, 2, 5, 10]' },
+        degree: {
+          description: 'An integer from 0 to 12, less than the number of points.',
+          sample: '2',
+        },
+        variable: {
+          description:
+            'A symbol such as `x` for the variable of the fitted polynomial. Omit it to get the coefficients.',
+        },
+      },
       evaluate: (ops, { engine: ce, numericApproximation }) =>
         hasUnwalkableDataCollection(ops)
           ? undefined
@@ -3544,29 +3552,6 @@ type FitArgs =
       variable?: string;
     }
   | { ok: false; dataOps: Expression[]; walked: Expression[] };
-
-/**
- * The result type of `LinearRegression` and `PolynomialFit`.
- *
- * The two heads have an overload their signature cannot distinguish: a
- * trailing variable SYMBOL makes them return the fitted expression in that
- * variable instead of the coefficients (`parseFitArgs`). `coefficients` is
- * the declared result of the coefficient form; the expression form is a
- * polynomial with numeric coefficients, a `number` — `NaN` data give `NaN`
- * coefficients, so no finite tier is claimed. Before this handler the
- * declaration described only the coefficient form, and
- * `LinearRegression([1, 2, 3], [2, 4, 6], x)` was typed `tuple<number,
- * number>` while it evaluates to `2x`.
- */
-function fitResultType(
-  ops: ReadonlyArray<OperandDescriptor>,
-  coefficients: Type
-): Type {
-  const last = ops[ops.length - 1];
-  if (last !== undefined && last.structureOf?.()?.kind === 'symbol')
-    return 'number';
-  return coefficients;
-}
 
 function parseFitArgs(
   ops: ReadonlyArray<Expression>,

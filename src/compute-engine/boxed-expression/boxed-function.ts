@@ -271,7 +271,10 @@ import {
 } from './incomplete-walks.js';
 import { normalizeCount, smallCount } from './collection-count.js';
 import { isRelationalOperator } from '../latex-syntax/utils.js';
-import { _BoxedOperatorDefinition } from './boxed-operator-definition.js';
+import {
+  _BoxedOperatorDefinition,
+  hasMappedCollection,
+} from './boxed-operator-definition.js';
 import {
   validElementMemo,
   peekElementMemo,
@@ -637,6 +640,8 @@ import {
   tupleOperandRefused,
   readParameterAsBound,
   hasBroadcastableParameter,
+  hasScalarControls,
+  elementOfBroadcastable,
 } from './validate.js';
 import {
   admissionOf,
@@ -8126,7 +8131,7 @@ export class BoxedFunction
    * report `false`/`undefined` for a `list<number>` by design, and
    * consumers rely on that. This answers the LENGTH question only.
    *
-   * Gated on `_mapsEveryOperand` (2026-08-12): agreement is the length
+   * Gated on the broadcast plan: agreement is the length
    * rule for a LIFTING operator only. Ungated, it answered the OPERANDS' length
    * for any bound, handler-less, collection-typed operator — so a RESHAPING
    * operator inherited its source's length (`Chunk([1,2,3], 2)` reported 3,
@@ -8159,7 +8164,10 @@ export class BoxedFunction
     // can. A call of a user function binds a collection argument whole, so
     // it has no count here: a call that maps over a `broadcastable<T>`
     // parameter is counted by its evaluation.
-    if (this.operatorDefinition?._mapsEveryOperand !== true) return undefined;
+    const def = this.operatorDefinition;
+    const plan = handlerBroadcastPlan(def);
+    if (!def?._mapsEveryOperand && (!plan || WHOLE_BOUND_CALLS.has(this)))
+      return undefined;
     const ops = this.ops;
     if (ops === undefined) return undefined;
     // A tensor product has a length that the operand counts do not give
@@ -8167,7 +8175,11 @@ export class BoxedFunction
     if (isTensorProductBroadcast(this)) return undefined;
     const tuplesLifted = tupleOperandsAreLifted(this);
     let count: number | bigint | undefined;
-    for (const op of ops) {
+    for (let i = 0; i < ops.length; i++) {
+      // A whole parameter, such as the sample of Quantile, contributes
+      // no dimension to the broadcast.
+      const op = ops[i];
+      if (plan && (!plan.at(i).mappable || isTuple(op))) continue;
       // A scalar operand is a LIFT, not a participant. Broadcast participants
       // are UNKEYED collections only — keyed operands are never admitted.
       if (!typeCouldBeUnkeyedCollection(op.type.type) && !isTuple(op)) continue;
@@ -9604,6 +9616,18 @@ export class BoxedFunction
     bops: ReadonlyArray<Expression>
   ): Expression | undefined {
     if (!this._absorbsEvaluatedOperandError()) return undefined;
+    // A scalar lift can reveal a collection only after evaluation. Refuse
+    // it before the zip pairs it with the data (e.g. a computed step).
+    const def = this.operatorDefinition;
+    if (def && hasScalarControls(def)) {
+      const plan = handlerBroadcastPlan(def);
+      for (let i = 0; i < bops.length; i++) {
+        if (plan?.at(i).mappable || !isCollectionOperand(bops[i])) continue;
+        const param = def.declaredParameterTypeAt(i);
+        if (param !== undefined)
+          return this.engine.typeError(param, bops[i].type, bops[i]);
+      }
+    }
     for (let i = 0; i < bops.length; i++) {
       const lifted = bops[i];
       if (lifted === this._ops[i] || lifted.isValid) continue;
@@ -10186,7 +10210,7 @@ export class BoxedFunction
         def.broadcastExemptions.includes('evaluated-operands') &&
         this.ops!.some((x) => isFunction(x) && !isFiniteIndexedCollection(x));
       const operatorBroadcast =
-        def._mapsEveryOperand &&
+        mapsSuppliedOperands(this, def, this.ops) &&
         // A user function — a function literal, or a multi-clause definition
         // — binds its arguments by its own rules (a `broadcastable<T>`
         // parameter maps by its plan, step 2c), not by this operator
@@ -10724,17 +10748,7 @@ export class BoxedFunction
         // cell. A non-broadcastable operator takes a collection operand as
         // an ordinary whole value, so the policy on its scalar slots still
         // applies.
-        !(
-          def._mapsEveryOperand === true &&
-          tail.some(
-            (x) =>
-              x.isCollection ||
-              x.type.matches(COLLECTION_SHAPE_TYPE) ||
-              // A tuple is not a collection, but the broadcast maps over
-              // its components.
-              x.type.matches('tuple')
-          )
-        )
+        !hasMappedCollection(def, tail, true)
       ) {
         // Per-overload attachment (`docs/ERROR-MODEL.md` §4): the derived
         // per-slot policy reads the RESOLVED arm's carriers when the call
@@ -10790,17 +10804,7 @@ export class BoxedFunction
         def.lazy !== true &&
         !cbIsUserFn &&
         (def.requires !== undefined || def.definedWhen !== undefined) &&
-        !(
-          def._mapsEveryOperand === true &&
-          tail.some(
-            (x) =>
-              x.isCollection ||
-              x.type.matches(COLLECTION_SHAPE_TYPE) ||
-              // A tuple is not a collection, but the broadcast maps over
-              // its components.
-              x.type.matches('tuple')
-          )
-        )
+        !hasMappedCollection(def, tail, true)
       ) {
         // The predicates carry a never-throw purity contract, but a
         // violation must not crash evaluation: a throw reads as
@@ -10883,7 +10887,7 @@ export class BoxedFunction
                   // 2026-09-26).
                   (behavior === 'reject' || def.stripsMissingAt(i)) &&
                   isAbsentScalarSymbol(x)
-              ))
+              ) && !hasMappedCollection(def, tail))
         ) {
           if (behavior === 'reject')
             return this.engine.error([
@@ -10946,7 +10950,7 @@ export class BoxedFunction
         // An `'evaluated-operands'` exemption means the operator's own
         // evaluate handler maps operands that only became collections at
         // evaluation; this generic post-evaluation arm must not re-map them.
-        def._mapsEveryOperand &&
+        mapsSuppliedOperands(this, def, tail) &&
         !def.broadcastExemptions.includes('evaluated-operands') &&
         // A call with an operand past the declared arity is refused whole by
         // its handler, never fanned over a surplus collection operand
@@ -11624,7 +11628,8 @@ export class BoxedFunction
         (def?.broadcastExemptions.includes('evaluated-operands') ?? false) &&
         this.ops!.some((x) => isFunction(x) && !isFiniteIndexedCollection(x));
       const operatorBroadcast =
-        def?._mapsEveryOperand &&
+        def !== undefined &&
+        mapsSuppliedOperands(this, def, this.ops) &&
         // Mirrors the sync path: a user function (a function literal or a
         // multi-clause definition) takes its own step-2b arm.
         !isUserFunctionDef(def) &&
@@ -12136,17 +12141,7 @@ export class BoxedFunction
         // cell. A non-broadcastable operator takes a collection operand as
         // an ordinary whole value, so the policy on its scalar slots still
         // applies.
-        !(
-          def._mapsEveryOperand === true &&
-          tail.some(
-            (x) =>
-              x.isCollection ||
-              x.type.matches(COLLECTION_SHAPE_TYPE) ||
-              // A tuple is not a collection, but the broadcast maps over
-              // its components.
-              x.type.matches('tuple')
-          )
-        )
+        !hasMappedCollection(def, tail, true)
       ) {
         // Per-overload attachment (`docs/ERROR-MODEL.md` §4): the derived
         // per-slot policy reads the RESOLVED arm's carriers when the call
@@ -12193,17 +12188,7 @@ export class BoxedFunction
         def.lazy !== true &&
         !cbIsUserFn &&
         (def.requires !== undefined || def.definedWhen !== undefined) &&
-        !(
-          def._mapsEveryOperand === true &&
-          tail.some(
-            (x) =>
-              x.isCollection ||
-              x.type.matches(COLLECTION_SHAPE_TYPE) ||
-              // A tuple is not a collection, but the broadcast maps over
-              // its components.
-              x.type.matches('tuple')
-          )
-        )
+        !hasMappedCollection(def, tail, true)
       ) {
         // The predicates carry a never-throw purity contract, but a
         // violation must not crash evaluation: a throw reads as
@@ -12276,7 +12261,7 @@ export class BoxedFunction
                   // 2026-09-26).
                   (behavior === 'reject' || def.stripsMissingAt(i)) &&
                   isAbsentScalarSymbol(x)
-              ))
+              ) && !hasMappedCollection(def, tail))
         ) {
           if (behavior === 'reject')
             return this.engine.error([
@@ -12350,7 +12335,7 @@ export class BoxedFunction
         const postEvalBroadcast =
           // As on the sync path: an `'evaluated-operands'` exemption means
           // the operator's own evaluate handler owns this case.
-          def._mapsEveryOperand &&
+          mapsSuppliedOperands(this, def, tail) &&
           !def.broadcastExemptions.includes('evaluated-operands') &&
           // A surplus operand keeps the call whole (mirrors the sync path).
           !hasSurplusOperands(def, tail) &&
@@ -13073,6 +13058,34 @@ export class BoxedFunction
  * once per evaluation. */
 const evaluateInOperation = BoxedFunction.prototype.evaluate;
 
+/** Reuse the cell kernel for a scalar control. A collection at a
+ * control position must never enter the zip, even after evaluation. */
+function mapsSuppliedOperands(
+  expr: Expression,
+  def: BoxedOperatorDefinition,
+  ops: readonly Expression[]
+): boolean {
+  if (def._mapsEveryOperand) return true;
+  if (WHOLE_BOUND_CALLS.has(expr)) return false;
+  if (!hasScalarControls(def)) {
+    // A host copy of a library operator can hold a mapped operand.
+    // With the optional controls omitted, keep the held cells intact.
+    const sig = def.signature.type;
+    if (typeof sig !== 'object' || sig.kind !== 'signature' || !sig.optArgs?.length)
+      return false;
+    const plan = handlerBroadcastPlan(def);
+    return plan !== undefined && ops.every((_, i) => {
+      const t = plan.at(i).elements;
+      return t !== undefined && cannotHoldAList(t) && cannotHoldATuple(t);
+    });
+  }
+  const plan = handlerBroadcastPlan(def);
+  return (
+    plan !== undefined &&
+    ops.every((op, i) => plan.at(i).mappable || !isCollectionOperand(op))
+  );
+}
+
 /**
  * Does `op` supply the CELLS of an element-wise broadcast (rather than being
  * lifted into every cell)? Mirrors the participation test at each broadcast
@@ -13333,7 +13346,7 @@ function evaluatedTupleRefusal(
   // declared `broadcastable<T>` only, as the static type reads them
   // (`tupleOperandRefused`, `validate.ts`): a host operator declared
   // `(x: broadcastable<real>, n: integer) -> real` refuses a tuple at `x`.
-  const mapsEvery = def._mapsEveryOperand === true;
+  const mapsEvery = def._mapsEveryOperand || hasScalarControls(def);
   if (!mapsEvery && !hasBroadcastableParameter(def.signature.type))
     return undefined;
   if (def.broadcastExemptions.includes('tuples')) return undefined;
@@ -17944,7 +17957,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           t,
           absenceTypes(),
           ABSENT_CELLS_STAY_MISSING.has(expr.operator),
-          def._mapsEveryOperand
+          def._mapsEveryOperand || hasMappedCollection(def, expr.ops)
         );
         // An absent cell answered as it is keeps its `missing` arm
         // (`withPresentCellAbsence`).
@@ -23063,6 +23076,10 @@ function declaredMapOf(
   if (plan && literal)
     return { plan, literal, declared: declaredOperatorSignature(def) };
   if (WHOLE_BOUND_CALLS.has(expr)) return {};
+  // The ordinary broadcast handles this application, including a veto
+  // for a set and the exact operands of a rounding operation under N().
+  if (isFunction(expr) && mapsSuppliedOperands(expr, def, expr.ops))
+    return {};
   const handlerPlan = handlerBroadcastPlan(def);
   if (handlerPlan === undefined || !isFunction(expr)) return {};
   return {
@@ -23272,7 +23289,11 @@ function unindexedOperandBroadcast(
     return 'veto';
   for (let i = 0; i < ops.length; i++) {
     if (!isUnindexedCollectionOperand(ops[i])) continue;
-    const param = declaredParameterType(def, i);
+    const declared = declaredParameterType(def, i);
+    const param =
+      def._standardLibrary && declared !== undefined
+        ? elementOfBroadcastable(declared)
+        : declared;
     // A parameter that admits a kind value beside its numbers (the
     // arithmetic operators admit a residue class) is a numeric slot here
     // (`withoutKindArms`).
@@ -23412,7 +23433,8 @@ function unindexedCollectionOperandError(
   ops: ReadonlyArray<Expression>
 ): Expression | undefined {
   if (!(def instanceof _BoxedOperatorDefinition)) return undefined;
-  if (def._mapsEveryOperand !== true || def.lazy === true) return undefined;
+  if (def.lazy === true || (!def._mapsEveryOperand && !hasScalarControls(def)))
+    return undefined;
   if (!ops.some(isUnindexedCollectionOperand)) return undefined;
   const isUserFn: boolean = isUserFunctionDef(def);
   if (isUserFn) return undefined;
@@ -23420,7 +23442,11 @@ function unindexedCollectionOperandError(
     return undefined;
   for (let i = 0; i < ops.length; i++) {
     if (!isUnindexedCollectionOperand(ops[i])) continue;
-    const param = declaredParameterType(def, i);
+    const declared = declaredParameterType(def, i);
+    const param =
+      def._standardLibrary && declared !== undefined
+        ? elementOfBroadcastable(declared)
+        : declared;
     if (param === undefined || !isNumericParameter(param, kindTypeNames(ce)))
       continue;
     const err = nonNumericOperandError(ce, [ops[i]]);
@@ -25020,7 +25046,7 @@ function integerParameterPositions(
     arms.length > 0 &&
     arms.every((arm) => {
       const t = typeAt(arm, i);
-      return t !== undefined && isSubtype(t, 'integer');
+      return t !== undefined && isSubtype(elementOfBroadcastable(t), 'integer');
     });
   // The longest positional list of the arms bounds the positions to test;
   // a variadic parameter extends the last position to every later one.

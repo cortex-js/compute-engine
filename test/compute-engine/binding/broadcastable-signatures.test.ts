@@ -19,7 +19,7 @@ function numeric(json: unknown): unknown {
 }
 
 describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
-  test.each(['Sin', 'Factorial', 'And', 'BesselJ', 'Ceil'])(
+  test.each(['Sin', 'Factorial', 'And', 'BesselJ'])(
     '%s maps every operand',
     (name) => {
       expect(mapsEveryOperand(ce.lookupDefinition(name)?.operator)).toBe(true);
@@ -38,7 +38,7 @@ describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
     );
     expect(declared('And')).toBe('(broadcastable<boolean>+) -> boolean');
     expect(declared('Ceil')).toBe(
-      '(x: broadcastable<real | signed_infinity | ~oo>, step: broadcastable<real>?) -> real | signed_infinity | ~oo'
+      '(x: broadcastable<real | signed_infinity | ~oo>, step: real?) -> real | signed_infinity | ~oo'
     );
     // The type of the symbol is read by typing (`Composition`, `D`), so it
     // is the working signature, as before the migration.
@@ -47,7 +47,7 @@ describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
     );
   });
 
-  test.each(['Power', 'Multiply', 'Floor'])('%s is migrated', (name) => {
+  test.each(['Power', 'Multiply'])('%s is migrated', (name) => {
     const def = ce.lookupDefinition(name)!.operator!;
     expect(mapsEveryOperand(def)).toBe(true);
     expect(def.signature.toString()).not.toContain('broadcastable<');
@@ -106,7 +106,6 @@ describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
     'Equal',
     'And',
     'Not',
-    'Mod',
   ])('mapsEveryOperand: %s maps every operand', (name) => {
     expect(mapsEveryOperand(ce.lookupDefinition(name)?.operator)).toBe(true);
   });
@@ -116,6 +115,9 @@ describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
     'Min',
     'Sum',
     'Chop',
+    'Mod',
+    'Floor',
+    'Ceil',
     'Reverse',
     'Take',
     'At',
@@ -602,15 +604,46 @@ describe('BROADCASTABLE SIGNATURES: acceptance values', () => {
     ]);
   });
 
-  test('Ceil maps the value and the step', () => {
+  test.each<[string, number[], number[]]>([
+    ['Round', [5, 2], [1]],
+    ['Floor', [5, 2], [1]],
+    ['Ceil', [5, 2], [1]],
+    ['Truncate', [5, 2], [1]],
+    ['Rationalize', [3.14, 0.01], [1]],
+    ['IntegerDigits', [5, 2, 8], [1, 2]],
+    ['IntegerString', [5, 2, 8], [1, 2]],
+    ['DigitCount', [5, 2, 1, 8], [1, 3]],
+    ['DigitSum', [5, 2, 1], [1]],
+    ['ContinuedFraction', [1.5, 2], [1]],
+    ['Mod', [5, 3, 1], [2]],
+    ['ComplexRoots', [1, 3], [1]],
+    ['LambertW', [1, 0], [1]],
+    ['HurwitzZeta', [2, 1, 1], [2]],
+    ['JacobiTheta', [3, 0, 1, 1], [0, 3]],
+    ['DirichletCharacter', [3, 2, 1], [0, 1]],
+    ['DirichletL', [3, 2, 2], [0, 1]],
+  ])('%s requires scalar controls', (head, args, controls) => {
+    expect(ce.box([head, ...args]).isValid).toBe(true);
+    const mapped = args.map((x, i) => controls.includes(i) ? x : ['List', x, x]);
+    const call = ce.box([head, ...mapped]);
+    expect(call.count).toBe(2);
+    const scalar = evaluated([head, ...args]);
+    expect(call.evaluate().json).toEqual(['List', scalar, scalar]);
+    for (const index of controls) {
+      const ops = args.map((x, i) => i === index ? ['List', x, x] : x);
+      expect(ce.box([head, ...ops]).toString()).toContain('incompatible-type');
+    }
+  });
+
+  test('Ceil maps the value with a shared step', () => {
     expect(ce.box(['Ceil', ['List', 1.2, 2.5]]).type.toString()).toBe(
       'vector<integer^2>'
     );
     expect(evaluated(['Ceil', ['List', 1.2, 2.5]])).toEqual(['List', 2, 3]);
-    expect(evaluated(['Ceil', ['List', 1.2, 2.5], ['List', 0.5, 2]])).toEqual([
+    expect(evaluated(['Ceil', ['List', 1.2, 2.5], 0.5])).toEqual([
       'List',
       1.5,
-      4,
+      2.5,
     ]);
     expect(
       evaluated(['Ceil', ['List', ['List', 1.2, 2.5], ['List', 3.1, 4]]])
@@ -1260,4 +1293,32 @@ describe('STAGE A: Mandelbrot and Julia do not map', () => {
     ).toContain("'incompatible-type'");
     expect(ce.box(['Mandelbrot', 0, 10]).evaluate().json).toBe(1);
   });
+});
+
+test.each(['Mod', 'Round', 'Floor', 'Ceil', 'Truncate'])(
+  '%s preserves the mapped shape with a scalar marker',
+  async (name) => {
+    for (const marker of ['NaN', 'Missing']) {
+      const expr = ce.box([name, ['List', 1, 2], marker]);
+      const expected = ['List', marker, marker];
+      expect(expr.type.matches('list')).toBe(true);
+      expect(expr.simplify().evaluate().json).toEqual(expected);
+      expect((await expr.evaluateAsync()).json).toEqual(expected);
+    }
+  }
+);
+
+test('a computed rounding step stays exact and must be scalar', async () => {
+  const e = new ComputeEngine();
+  e.assign('step', e.box(['Rational', 1, 3]));
+  const call = e.box(['Floor', ['List', 1], 'step']);
+  expect(call.N().toString()).toBe('[1]');
+  const conditional = e.box([
+    'Floor',
+    ['List', 1, 2],
+    ['If', ['Less', 'u', 0], ['List', 1, 2], 2],
+  ]);
+  e.assign('u', -1);
+  expect(conditional.evaluate().toString()).toContain('incompatible-type');
+  expect((await conditional.evaluateAsync()).toString()).toContain('incompatible-type');
 });

@@ -1391,7 +1391,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       description:
         'Solve a system of simultaneous congruences: return the smallest non-negative integer `x` such that `x ≡ residues[i] (mod moduli[i])` for every `i`. With a third argument `lower`, return the smallest solution `x ≥ lower`. Undefined if the system is inconsistent or the two lists differ in length.',
       signature:
-        '(residues: collection<any>, moduli: collection<any>, lower: integer?) -> integer',
+        '(residues: collection<integer>, moduli: collection<integer>, lower: integer?) -> integer',
       parameters: {
         residues: {
           description: 'The integer residues, one for each modulus.',
@@ -1620,7 +1620,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       // `docs/plans/2026-08-30-error-model-implementation.md`, Phase F
       // batch 10.
       signature:
-        '(x: broadcastable<real>, count: broadcastable<integer>?) -> list<integer | list<integer>>',
+        '(x: broadcastable<real>, count: integer?) -> list<integer | list<integer>>',
       parameters: {
         x: {
           description: 'The finite real number to expand.',
@@ -1780,7 +1780,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       description:
         'Return the digits of `n` in the given `base` (default 10), most-significant first. The sign of `n` is ignored. With a third argument `length`, the result is zero-padded on the left (or truncated to its least-significant digits) to that length.',
       signature:
-        '(n: broadcastable<integer>, base: broadcastable<integer>?, length: broadcastable<integer>?) -> list<integer>',
+        '(n: broadcastable<integer>, base: integer?, length: integer?) -> list<integer>',
       parameters: {
         n: {
           description:
@@ -1870,7 +1870,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       description:
         'Count digits of `n` in the given `base` (default 10); the sign of `n` is ignored. With a third argument `digit`, return how many times that digit occurs. Otherwise return a list `[count of 1, count of 2, …, count of base-1, count of 0]`. With a fourth argument `length`, the digits are first zero-padded on the left (or cut to their last `length`), so `DigitCount(5, 2, 0, 8)` is 6.',
       signature:
-        '(n: broadcastable<integer>, base: broadcastable<integer>?, digit: broadcastable<integer>?, length: broadcastable<integer>?) -> integer | list<integer>',
+        '(n: broadcastable<integer>, base: integer?, digit: broadcastable<integer>?, length: integer?) -> integer | list<integer>',
       parameters: {
         n: {
           description:
@@ -2210,7 +2210,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       description:
         'Return the sum of the digits of `n` in the given `base` (default 10). The sign of `n` is ignored. With a third argument `count`, sum only the first `count` digits (most-significant first), or the last `|count|` when `count` is negative; a `count` past the digit count sums them all.',
       signature:
-        '(n: broadcastable<integer>, base: broadcastable<integer>?, count: broadcastable<integer>?) -> integer',
+        '(n: broadcastable<integer>, base: integer?, count: broadcastable<integer>?) -> integer',
       parameters: {
         n: {
           description:
@@ -2553,7 +2553,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       description:
         "The Dirichlet character χ_j(n) modulo `k`, the `j`-th of the φ(k) characters (Wolfram's indexing, `j = 1` the principal character). Zero where gcd(n, k) > 1; otherwise a root of unity.",
       signature:
-        '(k: broadcastable<integer>, j: broadcastable<integer>, n: broadcastable<integer>) -> number',
+        '(k: integer, j: integer, n: broadcastable<integer>) -> number',
       parameters: {
         k: {
           description: 'The modulus of the character, at least 1.',
@@ -2597,7 +2597,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       description:
         'The Dirichlet L-function L(s, χ) = Σ χ(n)/nˢ (n ≥ 1) of the character χ_j modulo `k` (`DirichletCharacter(k, j, ·)`): `k^(−s) Σ_{r=1}^{k} χ(r) ζ(s, r/k)`. Entire for a non-principal character; the principal one is `ζ(s) Π_{p|k} (1 − p^(−s))`.',
       signature:
-        '(k: broadcastable<integer>, j: broadcastable<integer>, s: broadcastable<number>) -> number',
+        '(k: integer, j: integer, s: broadcastable<number>) -> number',
       parameters: {
         k: {
           description: 'The modulus of the character, at least 1.',

@@ -369,15 +369,8 @@ describe('A HELD OPERAND OF A HOST OPERATOR', () => {
     ['a modulus of 0', [5, 0]],
   ])('%s gives what `Mod` gives', (_, ops) => {
     const { ce } = modEngine();
-    // A host parameter names its declared type in an error
-    // (`broadcastable<real>`); `Mod` names the cell type (`real`).
-    expect(
-      ce
-        .box(['ModH', ...ops])
-        .evaluate()
-        .toString()
-        .replace('"broadcastable<real>"', '"real"')
-    ).toBe(
+    // Both declarations name the broadcastable parameter in the error.
+    expect(ce.box(['ModH', ...ops]).evaluate().toString()).toBe(
       ce
         .box(['Mod', ...ops])
         .evaluate()

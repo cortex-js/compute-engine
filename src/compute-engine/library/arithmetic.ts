@@ -1873,7 +1873,7 @@ function applyRounding(
  * not apply to its arms.
  */
 const ROUNDING_STEP_SIGNATURE =
-  '(x: broadcastable<real | signed_infinity | ~oo>, step: broadcastable<real>?) -> real | signed_infinity | ~oo';
+  '(x: broadcastable<real | signed_infinity | ~oo>, step: real?) -> real | signed_infinity | ~oo';
 
 const INTEGER_NAN_OR_SIGNED_INFINITY = parseType(
   'integer | nan | signed_infinity'
@@ -11171,7 +11171,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // symbolic, but the signature still admits it: those rules box
       // against this same head and must not fail to box.
       signature:
-        '(broadcastable<complex | infinity>, broadcastable<complex | infinity>, broadcastable<integer>?) -> number',
+        '(broadcastable<complex | infinity>, broadcastable<complex | infinity>, integer?) -> number',
       parameters: [
         { description: 'The exponent s; s = 1 is a pole.', sample: '2' },
         {
@@ -11575,7 +11575,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // No `canonical` handler, so a proven off-carrier operand is rejected
       // at boxing.
       signature:
-        '(z: broadcastable<complex | infinity>, branch: broadcastable<integer>?) -> number',
+        '(z: broadcastable<complex | infinity>, branch: integer?) -> number',
       examples: [
         '[LambertW(1), N(LambertW(1))]',
         'N(LambertW(-0.1, branch: -1))',
@@ -12310,7 +12310,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // `d + Mod(m − d, n)` (Mathematica's `Mod[m, n, d]`): `Mod(m, 3, 1)`
       // ranges over `1..3`.
       signature:
-        '(broadcastable<real>, broadcastable<real>, broadcastable<real>?) -> real',
+        '(broadcastable<real>, broadcastable<real>, real?) -> real',
       examples: ['[7 % 3, -7 % 3]', 'Mod(9, 3, 1)'],
       nanBehavior: 'propagate',
       // The named domain condition (Contract B, `docs/ERROR-MODEL.md` §4):
@@ -14769,7 +14769,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // `docs/plans/2026-08-30-error-model-implementation.md`, Phase F
       // batch 10.
       signature:
-        '(x: broadcastable<real>, tolerance: broadcastable<real<0..>>?) -> rational',
+        '(x: broadcastable<real>, tolerance: real<0..>?) -> rational',
       nanBehavior: ['propagate', 'reject'],
       examples: [
         'Rationalize(1.75)  // 7/4',

@@ -2,6 +2,25 @@
 
 ### Breaking Changes
 
+- **Rounding steps, digit bases and widths, and other settings now take a
+  single value.** `round([1.2, 2.5], 0.5)` still rounds both values.
+  To vary a setting, use a pipe such as
+  `[2, 8] |> w => integerString(5, 2, w)` in Epsil. The affected arguments
+  are the step of `Round`, `Floor`, `Ceil` and `Truncate`, the base and
+  length of `IntegerDigits`, `IntegerString` and `DigitCount`, the base of
+  `DigitSum`, the tolerance of `Rationalize`, the term count of
+  `ContinuedFraction`, the offset of `Mod`, the degree of `ComplexRoots`,
+  the branch of `LambertW`, the derivative orders of `HurwitzZeta` and
+  `JacobiTheta`, the index of `JacobiTheta` and the modulus and character
+  index of `DirichletCharacter` and `DirichletL`.
+- **Color constructors reject non-real channels and opacity.**
+  `ColorToString(Rgb(Sqrt(-1), 0, 0))` now reports `incompatible-type`
+  instead of silently returning black (CE-2836).
+- **The signatures of `ChineseRemainder`, `IntegerPartitions`, `Quantile`,
+  `LinearRegression` and `PolynomialFit` check their inputs more closely.**
+  For example, a string in a sample or a fractional polynomial degree can
+  now give an `incompatible-type` error when the expression is built.
+
 - **`Complex` requires real-valued components.**
   `Complex(Complex(1, 2), 3)` previously could give `1 + 3i` and now
   gives an `incompatible-type` error (CE-2824). Use `a + i*b` to combine
@@ -12,6 +31,14 @@
   collection, or map `Chop` explicitly to apply separate tolerances.
 
 ### Improvements
+
+- **`Quantile` accepts a list of probabilities for one sample or distribution.**
+  `Quantile([1, 2, 3], [0, 1/2, 1])` gives `[1, 2, 3]`.
+- **The fit signatures distinguish coefficients from a fitted expression.**
+  With a column `ys: list<real>`, `linearRegression([1, 2, 3], ys)` has
+  type `tuple<number, number>` (CE-2804).
+- **`NotApproxEqual` declares its Boolean result and requires at least one
+  argument** (CE-2838).
 
 - **A correct type on a local variable no longer stops a function from
   compiling.** A local declared with a type that its value satisfies and

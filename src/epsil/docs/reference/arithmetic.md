@@ -216,6 +216,14 @@ step is `10^-n`:
 // ➔ [220, 230, -220, 230, 157/50]
 ```
 
+The step is a single value shared by every element of the input. To round
+one number at several scales, pipe the steps into a function.
+
+```epsil
+[1, 10, 100] |> step => round(226, step)
+// ➔ [226, 230, 200]
+```
+
 There are two remainders. `a % b` (`Mod`) takes the sign of the divisor `b`.
 `remainder(a, b)` rounds the quotient to the nearest integer, so its result
 can be negative when `b` is positive:
@@ -520,7 +528,7 @@ N(catalanConstant)
 
 ### ceil
 
-MathJSON `Ceil` · `(x: broadcastable<real | signed_infinity | ~oo>, step: broadcastable<real>?) -> real | signed_infinity | ~oo`
+MathJSON `Ceil` · `(x: broadcastable<real | signed_infinity | ~oo>, step: real?) -> real | signed_infinity | ~oo`
 
 - `x` — The number to round up. Sample: `2.3`.
 - `step` — The step whose multiple is the result, 1 by default; a negative step acts as its magnitude, and 0 gives NaN. Sample: `10`.
@@ -593,7 +601,7 @@ Complex infinity, a single unsigned infinity in the complex plane.
 
 ### complexRoots
 
-MathJSON `ComplexRoots` · `(broadcastable<complex>, broadcastable<integer>) -> list<number>`
+MathJSON `ComplexRoots` · `(broadcastable<complex>, integer) -> list<number>`
 
 - argument 1 — The number whose roots are returned. Sample: `8`.
 - argument 2 — The number of roots, a positive integer; the list starts at the principal root and goes counterclockwise. Sample: `3`.
@@ -837,7 +845,7 @@ Double Factorial Function
 
 ### floor
 
-MathJSON `Floor` · `(x: broadcastable<real | signed_infinity | ~oo>, step: broadcastable<real>?) -> real | signed_infinity | ~oo`
+MathJSON `Floor` · `(x: broadcastable<real | signed_infinity | ~oo>, step: real?) -> real | signed_infinity | ~oo`
 
 - `x` — The number to round down. Sample: `2.7`.
 - `step` — The step whose multiple is the result, 1 by default; a negative step acts as its magnitude, and 0 gives NaN. Sample: `10`.
@@ -964,7 +972,7 @@ Heaviside step function.
 
 ### hurwitzZeta
 
-MathJSON `HurwitzZeta` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>, broadcastable<integer>?) -> number`
+MathJSON `HurwitzZeta` · `(broadcastable<complex | infinity>, broadcastable<complex | infinity>, integer?) -> number`
 
 - argument 1 — The exponent s; s = 1 is a pole. Sample: `2`.
 - argument 2 — The shift a; 0 or a negative integer is a pole when the real part of s is positive. Sample: `2`.
@@ -1118,7 +1126,7 @@ Least Common Multiple
 
 ### lambertW
 
-MathJSON `LambertW` · `(z: broadcastable<complex | infinity>, branch: broadcastable<integer>?) -> number`
+MathJSON `LambertW` · `(z: broadcastable<complex | infinity>, branch: integer?) -> number`
 
 - `z` — The argument; on the principal branch the value is real for z ≥ -1/e. Sample: `1`.
 - `branch` — The branch: 0, the default, is the principal branch, and -1 the other real branch, for -1/e ≤ z &lt; 0. Sample: `-1`.
@@ -1298,7 +1306,7 @@ Minimum of two or more numbers.
 
 ### Mod
 
-`(broadcastable<real>, broadcastable<real>, broadcastable<real>?) -> real`
+`(broadcastable<real>, broadcastable<real>, real?) -> real`
 
 Modulo: the remainder of the floored division of x by y. The sign of the result follows the sign of the divisor y (floored-division convention, matching most CAS). For a truncated/round-to-nearest remainder, see `remainder`.
 
@@ -1491,7 +1499,7 @@ Construct a rational number from a numerator and denominator.
 
 ### rationalize
 
-MathJSON `Rationalize` · `(x: broadcastable<real>, tolerance: broadcastable<real<0..>>?) -> rational`
+MathJSON `Rationalize` · `(x: broadcastable<real>, tolerance: real<0..>?) -> rational`
 
 - `x` — The real number to approximate. Sample: `sqrt(3)`.
 - `tolerance` — The largest error allowed; by default about 1e-15, the precision of a machine float. Sample: `0.01`.
@@ -1564,7 +1572,7 @@ n-th root of a value.
 
 ### round
 
-MathJSON `Round` · `(x: broadcastable<real | signed_infinity | ~oo>, step: broadcastable<real>?) -> real | signed_infinity | ~oo`
+MathJSON `Round` · `(x: broadcastable<real | signed_infinity | ~oo>, step: real?) -> real | signed_infinity | ~oo`
 
 - `x` — The number to round; a tie rounds away from zero. Sample: `3.14159`.
 - `step` — The step whose nearest multiple is returned; by default 1. Its sign is ignored, and a step of 0 gives NaN. Sample: `1/100`.
@@ -1686,7 +1694,7 @@ N(trigamma(1))
 
 ### truncate
 
-MathJSON `Truncate` · `(x: broadcastable<real | signed_infinity | ~oo>, step: broadcastable<real>?) -> real | signed_infinity | ~oo`
+MathJSON `Truncate` · `(x: broadcastable<real | signed_infinity | ~oo>, step: real?) -> real | signed_infinity | ~oo`
 
 - `x` — The number to truncate. Sample: `2.7`.
 - `step` — The step whose multiple is returned; by default 1. Its sign is ignored, and a step of 0 gives NaN. Sample: `10`.

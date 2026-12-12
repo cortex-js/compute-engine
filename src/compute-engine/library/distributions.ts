@@ -1448,14 +1448,15 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
       description:
         'Quantile (inverse CDF): the least x with CDF(x) ≥ p, for p in [0, 1]. ' +
         'The first argument may also be a data collection, in which case the ' +
-        'empirical quantile is returned.',
+        'empirical quantile is returned. A list of probabilities returns one quantile per probability for the same sample or distribution.',
       complexity: 7500,
       examples: [
         'Quantile(NormalDistribution(0, 1), 0.975)  // 1.96',
         'Quantile([1, 2, 3, 4, 5], 1/4)  // 3/2',
+        'Quantile([1, 2, 3], [0, 1/2, 1])  // [1, 2, 3]',
       ],
       signature:
-        '(distribution | collection<any>, real<0..1>) -> real | signed_infinity | nan',
+        '(distribution | collection<number>, broadcastable<real<0..1>>) -> real | signed_infinity | nan',
       parameters: [
         {
           description:

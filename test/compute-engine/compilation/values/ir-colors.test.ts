@@ -249,7 +249,7 @@ describe('IR profile, colours on JavaScript', () => {
     );
   });
 
-  test('a constructor reads a complex channel as its real part, as the interpreter does (CE-1586)', () => {
+  test('a channel computed in complex mode must have a real value (CE-1586, CE-2836)', () => {
     // Tycho's document: the channel `20√z` is complex in the complex mode.
     const json = [
       'AsOklab',
@@ -268,7 +268,12 @@ describe('IR profile, colours on JavaScript', () => {
     ]) {
       const r = js(program, options);
       expect(r.success).toBe(true);
-      for (const z of [4, 6, -4, -9]) {
+      // A runtime error outside the real domain has no compiled value
+      // contract. The interpreter must reject the complex channel.
+      for (const z of [-4, -9])
+        expect(ce.box(program as never).subs({ z }).evaluate().toString())
+          .toContain('incompatible-type');
+      for (const z of [4, 6]) {
         const v = r.run!({ z } as never) as unknown as Color;
         const want = interpreted(program, { z }, v.space);
         [v.c0, v.c1, v.c2].forEach((x, k) => {

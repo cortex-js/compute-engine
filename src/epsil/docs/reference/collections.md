@@ -1044,13 +1044,15 @@ take(iterate(x => 2x, 1), 5)
 
 ### join
 
-MathJSON `Join` · `((T+) -> T where T: string) & ((collection<any>*) -> collection)`
+MathJSON `Join` · `((T+) -> T where T: string) & (((collection<any> | tuple)*) -> collection) & (((character | collection<any> | tuple)*) -> collection)`
 
 - arguments 1, … — A collection or string whose elements are spliced into the result (strings alone give their concatenation), or another value, such as a tuple, added as one element. Sample: `"ab"`.
 
 Join the elements of some collections into a flat collection.
 
 A tuple operand is appended as a single element, not spliced.
+
+An operand typed as a tuple only because a coordinate is not known yet, such as `pointList(pointX(p), 0, pointY(p))` with `p` not declared, is read by its value: a list of points is spliced.
 
 A scalar operand is appended as a single element too: `join([1, 2], 3)` is `[1, 2, 3]`.
 
@@ -1163,7 +1165,7 @@ listFrom(set(1, 2), 3..4)
 
 ### ListJoin
 
-`(collection<any>*) -> list`
+`(((collection<any> | tuple)*) -> list) & (((character | collection<any> | tuple)*) -> list)`
 
 Join the elements of some collections into a list.
 

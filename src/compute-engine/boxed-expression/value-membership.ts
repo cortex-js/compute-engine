@@ -177,6 +177,7 @@ function valueComponent(
         seen.delete(t);
       }
     }
+    case 'broadcastable':
     case 'list':
       return valueComponent(t.elements, seen);
     case 'tuple':
@@ -297,6 +298,12 @@ function accepts(
   switch (t.kind) {
     case 'value':
       return acceptsValueLiteral(v, t.value);
+
+    case 'broadcastable':
+      // A scalar probability can lie inside [0, 1] even when its rounded
+      // type bounds straddle 1. A mapped list checks each cell on dispatch.
+      if (isFunction(v, 'List')) return isSubtype(v.type.type, t);
+      return accepts(v, t.elements, seen);
 
     case 'numeric': {
       // Bounds are only meaningful over an ordered (real) domain — a

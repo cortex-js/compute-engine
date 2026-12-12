@@ -249,10 +249,8 @@ describe('CE-1952 item C: the fields of a colour, on JavaScript', () => {
   });
 
   test('a field of a colour that reads a complex channel as written declines', () => {
-    // In the complex mode the interpreter's field `r` of `Rgb(√x, 0, 0)` is
-    // the complex channel as written; the compiled colour holds its real
-    // part. A field of another space reads the real part, as the
-    // interpreter's conversion does.
+    // With a negative input the interpreter rejects the channel before
+    // either field access. Compare compiled values on the real domain.
     const options = { ...IR, mode: 'complex', inputs: { x: 'real' } } as never;
     const channel = ['Field', ['Rgb', ['Sqrt', 'x'], 0, 0], { str: 'r' }];
     expect(failure(() => compile(ce.box(channel as never), options))?.message).toMatch(
@@ -260,8 +258,10 @@ describe('CE-1952 item C: the fields of a colour, on JavaScript', () => {
     );
     const converted = ['Field', ['Rgb', ['Sqrt', 'x'], 0, 0], { str: 'l' }];
     const r = compile(ce.box(converted as never), options);
-    for (const x of [0.25, -4])
+    for (const x of [0.25, 4])
       expect(r.run!({ x } as never)).toBe(interpreted(converted, { x }));
+    expect(ce.box(converted as never).subs({ x: -4 }).evaluate().toString())
+      .toContain('incompatible-type');
   });
 
   // The same refusal where the real part is not the part itself, or where
