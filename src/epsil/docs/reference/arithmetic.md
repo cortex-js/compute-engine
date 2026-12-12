@@ -534,10 +534,10 @@ Rounds a number up to the next largest integer, or with a step to the least mult
 
 ### chop
 
-MathJSON `Chop` · `(x: broadcastable<T>, tolerance: broadcastable<real<0..>>?) -> T where T: number`
+MathJSON `Chop` · `(x: broadcastable<T>, tolerance: real<0..>?) -> T where T: number`
 
 - `x` — The number, or a collection of numbers, whose tiny parts are set to zero; the real and imaginary parts of a complex number are chopped separately. Sample: `3 + 1e-15i`.
-- `tolerance` — The largest magnitude that is set to zero; by default the tolerance of the engine, 1e-10. Sample: `0.01`.
+- `tolerance` — One nonnegative real threshold for all elements. By default, the tolerance of the engine is used (1e-10). Sample: `0.01`.
 
 Replace tiny numeric values with zero.
 

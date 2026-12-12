@@ -9318,7 +9318,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // a part whose magnitude is at most `tol` becomes 0. Without it the
       // engine's `ce.tolerance` applies.
       signature:
-        '(x: broadcastable<T>, tolerance: broadcastable<real<0..>>?) -> T where T: number',
+        '(x: broadcastable<T>, tolerance: real<0..>?) -> T where T: number',
       parameters: {
         x: {
           description:
@@ -9327,7 +9327,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         },
         tolerance: {
           description:
-            'The largest magnitude that is set to zero; by default the tolerance of the engine, 1e-10.',
+            'One nonnegative real threshold for all elements. By default, the tolerance of the engine is used (1e-10).',
           sample: '0.01',
         },
       },

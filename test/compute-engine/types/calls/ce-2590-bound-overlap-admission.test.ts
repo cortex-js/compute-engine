@@ -66,7 +66,7 @@ describe('CE-2590: an operand that overlaps the bound of a type variable', () =>
       expect(call.isValid).toBe(true);
       ce.assign('rs', ce.box({ str: 'a' }));
       expect(call.evaluate().toString()).toBe(
-        'Error(ErrorCode("incompatible-type", "number", "string"), "a")'
+        'Error(ErrorCode("incompatible-type", "broadcastable<number>", "string"), "a")'
       );
     } finally {
       ce.popScope();
@@ -124,7 +124,7 @@ describe('CE-2590: an operand that overlaps the bound of a type variable', () =>
 
   test('an operand disjoint from the bound is refused', () => {
     expect(ce.box(['Chop', 's']).toString()).toBe(
-      'Chop(Error(ErrorCode("incompatible-type", "number", "string"), s))'
+      'Chop(Error(ErrorCode("incompatible-type", "broadcastable<number>", "string"), s))'
     );
   });
 

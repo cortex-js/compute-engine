@@ -3621,6 +3621,25 @@ describe('Chop with a tolerance', () => {
   test('the tolerance is a non-negative real', () => {
     expect(ce.expr(['Chop', 0.004, -1]).isValid).toBe(false);
   });
+  test('a collection of tolerances is rejected', () => {
+    const engine = new ComputeEngine();
+    const tolerances = engine.box(['List', 0.01, 0.001]);
+    engine.declare('tolerances', 'list<real>');
+    engine.assign('tolerances', tolerances);
+    for (const call of [
+      engine.box(['Chop', 0.008, tolerances.json]),
+      engine.function('Chop', [
+        engine.box(['List', 0.008, 0.006]),
+        tolerances,
+      ]),
+      engine.parse('\\mathrm{Chop}(0.008,[0.01,0.001])'),
+      engine.box(['Chop', 0.008, 'tolerances']),
+    ]) {
+      const result = call.evaluate();
+      expect(result.operator).toBe('Error');
+      expect(result.toString()).toContain('incompatible-type');
+    }
+  });
   test('Chop(x) keeps the engine tolerance', () => {
     expect(ce.expr(['Chop', 1e-15]).evaluate().toString()).toBe('0');
     expect(ce.expr(['Chop', 1e-5]).evaluate().toString()).toBe('0.00001');

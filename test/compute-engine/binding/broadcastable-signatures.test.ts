@@ -75,7 +75,6 @@ describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
     'String',
     'Remainder',
     'Conjugate',
-    'Chop',
     'Symbol',
   ])(
     '%s declares broadcastable<T> where T can hold a list or is a type variable',
@@ -116,6 +115,7 @@ describe('BROADCASTABLE SIGNATURES: the signature decides what maps', () => {
     'Max',
     'Min',
     'Sum',
+    'Chop',
     'Reverse',
     'Take',
     'At',

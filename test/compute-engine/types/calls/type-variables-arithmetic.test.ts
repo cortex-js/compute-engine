@@ -43,7 +43,7 @@ describe('TYPE VARIABLES / arithmetic — declared signatures', () => {
     const sig = (op: string) =>
       ce.box(op).operatorDefinition!.signature.toString();
     expect(sig('Chop')).toBe(
-      '(x: T, tolerance: real<0..>?) -> T where T: number'
+      '(x: broadcastable<T>, tolerance: real<0..>?) -> T where T: number'
     );
     expect(sig('PlusMinus')).toBe('(value, value) -> list');
     expect(sig('Remainder')).toBe('(T, T) -> T where T: number');

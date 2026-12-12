@@ -1461,7 +1461,7 @@
       "name": "Chop",
       "category": "Arithmetic",
       "arity": "optional",
-      "signature": "(x: broadcastable<T>, tolerance: broadcastable<real<0..>>?) -> T where T: number",
+      "signature": "(x: broadcastable<T>, tolerance: real<0..>?) -> T where T: number",
       "associative": false,
       "commutative": false,
       "idempotent": true,

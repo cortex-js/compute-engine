@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Breaking Changes
+
+- **`Chop` now takes a single nonnegative real tolerance.**
+  `Chop(0.008, [0.01, 0.001])` previously gave `[0, 0.008]` and now
+  gives an `incompatible-type` error. Use one tolerance for a whole input
+  collection, or map `Chop` explicitly to apply separate tolerances.
+
 ### Improvements
 
 - **A correct type on a local variable no longer stops a function from
