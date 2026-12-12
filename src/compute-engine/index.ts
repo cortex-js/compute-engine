@@ -3660,9 +3660,10 @@ export class ComputeEngine implements IComputeEngine {
   _moduleCall(
     name: MathJsonSymbol,
     args: ReadonlyArray<ExpressionInput>,
-    scope: Scope
+    scope: Scope,
+    options?: { metadata?: Metadata }
   ): Expression | undefined {
-    return boxModuleCall(this, name, args, scope);
+    return boxModuleCall(this, name, args, scope, options);
   }
 
   /** @internal */

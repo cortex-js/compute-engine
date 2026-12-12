@@ -2891,11 +2891,13 @@ export interface IComputeEngine {
    * current scope: bound to the operator of the module, or with a free head
    * whose home is `scope` when the scope does not bind `name`. `undefined`
    * when the scope binds `name` to a value (`boxModuleCall()`, `box.ts`).
+   * `metadata` goes on the call.
    * @internal */
   _moduleCall(
     name: MathJsonSymbol,
     args: ReadonlyArray<ExpressionInput>,
-    scope: Scope
+    scope: Scope,
+    options?: { metadata?: Metadata }
   ): Expression | undefined;
 
   /**

@@ -1344,7 +1344,8 @@ function g(t) { t * c }
 export g
 const fv = (t) => t + c
 export const h = (t) => fv(t)
-export const q = u(x)`,
+export const q = u(x)
+export const w = (t) => u(t) + 1`,
     '/offset.epsil': `export const offset = 5`,
     '/renamed.epsil': `from "./offset.epsil" import offset as c
 export const k = (t) => t + c`,
@@ -1432,6 +1433,48 @@ export const k = (t) => t + c`,
     inReaderScope(() =>
       expect(ce.box(value.json).evaluate().toString()).toBe('u(x)')
     );
+  });
+
+  // CE-2694: the MathJSON of a node writes the structural forms of its
+  // operands, and the structural form of the call lost the module.
+  test('a call whose head is a free name of the module keeps the module in a list', () => {
+    const value = valueOf(
+      'from "./poly.epsil" import q, w\nfunction u(t) { t * 1000 }\n[q, q + 0, w(2), w]'
+    );
+    const call = (arg: MathJsonExpression): MathJsonExpression => [
+      'Apply',
+      ['Module', 'u', "'/poly.epsil'"],
+      arg,
+    ];
+    const x: MathJsonExpression = ['Module', 'x', "'/poly.epsil'"];
+    const expected: MathJsonExpression = [
+      'List',
+      call(x),
+      call(x),
+      ['Add', 1, call(2)],
+      ['Function', ['Block', ['Add', call('t'), 1]], 't'],
+    ];
+    expect(value.json).toEqual(expected);
+    // The canonical form of the structural form is the call of the module.
+    expect(value.structural.canonical.json).toEqual(expected);
+    inReaderScope(() => {
+      expect(ce.box(value.json).evaluate().toString()).toBe(
+        '[u(x),u(x),1 + u(2),(t) => u(t) + 1]'
+      );
+      expect(ce.box(['Apply', expected[4], 2]).evaluate().toString()).toBe(
+        '1 + u(2)'
+      );
+    });
+  });
+
+  test('a call of a free name of the module read from MathJSON keeps the module in a list', () => {
+    valueOf('from "./poly.epsil" import p\np');
+    inReaderScope(() => {
+      const call = ['Apply', ['Module', 'u', "'/poly.epsil'"], 'y'];
+      const list = ce.box(['List', call, 1]);
+      expect(list.json).toEqual(['List', call, 1]);
+      expect(list.structural.canonical.json).toEqual(['List', call, 1]);
+    });
   });
 
   test('a name imported under another name is written with its name in the module', () => {

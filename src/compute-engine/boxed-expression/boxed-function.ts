@@ -3198,6 +3198,23 @@ export class BoxedFunction
           this.engine.lookupDefinition(this._operator) !== kept
         )
           return this.engine._callBoundTo(this._operator, ops, kept);
+        // The structural form of a call whose head is a free name of a file
+        // module keeps the home of its head (`_memoizedStructural()`): its
+        // canonical form is that call of the module again, as the boxing of
+        // `["Apply", ["Module", name, id], …]` makes it.
+        const home = this._freeHeadScope;
+        if (
+          home !== undefined &&
+          moduleOfName(this._operator, undefined, home) !== undefined
+        ) {
+          const call = this.engine._moduleCall(
+            this._operator,
+            ops,
+            home,
+            options
+          );
+          if (call !== undefined) return call;
+        }
         const def = this._def;
         if (
           isLibraryCall(this) &&
@@ -3298,6 +3315,26 @@ export class BoxedFunction
           moduleOfName(this._operator, def, undefined) !== undefined
         )
           KEPT_BINDINGS.set(structural, def);
+        // The structural form of a call whose head is a free name of a file
+        // module (`u(x)` in a module that does not define `u`) keeps the
+        // module scope as the home of its head. It is boxed by its name in
+        // the current scope, which gives it no home, or binds it to a
+        // function of the reader of the same name. Without the home, the
+        // MathJSON of a node that holds the call (`[q, 1]`), which writes the
+        // structural forms of its operands, wrote a bare head, and that head
+        // read the reader's binding when the MathJSON was boxed again.
+        const home = this._freeHeadScope;
+        if (
+          structural !== this &&
+          def === undefined &&
+          home !== undefined &&
+          structural instanceof BoxedFunction &&
+          structural._operator === this._operator &&
+          moduleOfName(this._operator, undefined, home) !== undefined
+        ) {
+          structural._def = undefined;
+          structural._freeHeadScope = home;
+        }
         return structural;
       },
       undefined,

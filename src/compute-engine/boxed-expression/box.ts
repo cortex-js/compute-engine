@@ -74,7 +74,10 @@ import { resolveFieldCallee } from './field-callee.js';
 import { constantFieldLiteral } from './constant-field.js';
 import { recordCanonicalFailure } from './canonical-failure.js';
 import { multiClauseState } from '../multi-clause.js';
-import { registeredModuleScope } from '../module-registry.js';
+import {
+  isFileModuleScope,
+  registeredModuleScope,
+} from '../module-registry.js';
 
 import { _BoxedExpression } from './abstract-boxed-expression.js';
 import { evidenceAdmissionOf } from './value-membership.js';
@@ -1751,12 +1754,17 @@ function withDevolveRepair(
   // construction (a binder body's scope) are parented onto these chains but
   // never members of them. Walking at query time sees the same chains that
   // existed at capture time: the engine never changes the parent of a
-  // scope.
+  // scope. The scope of a file module (`isFileModuleScope()`) outlives the
+  // construction too, also when it is not on these chains: a call of a
+  // module rebuilt in the module scope (`withCallableBinding()`) while a
+  // formula of its importer is boxed keeps the module scope as the home of
+  // its free head.
   const bases: Scope[] = [ce.context.lexicalScope];
   if (scope !== undefined) bases.push(scope);
   return ce._boxingState.withRootRepair(
     build,
     (s) => {
+      if (isFileModuleScope(s)) return true;
       for (const base of bases) {
         // A chain may terminate with `parent: undefined` rather than `null`
         // (`pushScope` builds scopes with `ce.context?.lexicalScope`), so test

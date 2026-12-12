@@ -221,6 +221,14 @@
 
 ### Resolved Issues
 
+- **In Epsil, a call of a name that a module uses without defining it keeps
+  its module in a list or in a function** (CE-2694). After
+  `export const q = u(x)` in `m.epsil`, the MathJSON of `[q, 1]` was
+  `["List", ["u", …], 1]`, and read back where the program defines a
+  function `u`, it called that function. It is now
+  `["List", ["Apply", ["Module", "u", "/m.epsil"], …], 1]`, as the MathJSON
+  of `q` alone is. A call in the body of a function of the module, such as
+  `(t) => u(t) + 1`, keeps its module too.
 - **The numeric value of an integral in a call reads the parameter of the
   call, when a function of the integrand reads a global with the same name**
   (CE-2778). After `k := 2`, `g := a ↦ a·k` and `R := k ↦ ∫₀¹ g(k)·y dy`,

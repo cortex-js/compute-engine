@@ -109,6 +109,13 @@ export function moduleOfScope(scope: object): string | undefined {
   return SCOPE_MODULES.get(scope) ?? RECORD_SCOPE_MODULES.get(scope);
 }
 
+/** True when `scope` is the scope of a file module ({@link noteModuleScope}),
+ * the home of the free names of the module ({@link moduleOfName}); false for
+ * the scope of a static pass ({@link noteModuleRecordScope}). */
+export function isFileModuleScope(scope: object): boolean {
+  return SCOPE_MODULES.has(scope);
+}
+
 /** The scope registered under `id` on the engine `ce`, if it lives. */
 export function registeredModuleScope<S extends object>(
   ce: object,
