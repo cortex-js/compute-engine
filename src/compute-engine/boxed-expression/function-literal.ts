@@ -1003,6 +1003,10 @@ export const ANONYMOUS_SLOT_NAMES: ReadonlySet<string> = new Set([
  * from the piped value, so only `value` is walked. In
  * `["Add", "y", ["Pipe", "ys", ["Multiply", "_", 2]]]` the `_` is not free.
  *
+ * A destructuring pattern holds no slot, so the walk does not enter it
+ * (`mapSlotOperands()`): in `["Declare", ["Tuple", "a", "_"], v]` the `_`
+ * skips a component of `v` and is not free.
+ *
  * Every reader that decides "which slots are the parameters of this
  * shorthand body" must use this walk, so that the reading when boxing
  * (`anonymousParameters`, `function-utils.ts`) agrees with the reading when
@@ -1060,9 +1064,51 @@ export function freeAnonymousSlots(expr: Expression): Set<string> {
     // is not walked (walking it would box every element).
     if ((e as { _numericStore?: unknown })._numericStore !== undefined)
       continue;
-    for (const x of e.ops) pending.push([x, bound]);
+    // A destructuring pattern holds no slot (`mapSlotOperands()`).
+    mapSlotOperands(e, (x) => {
+      pending.push([x, bound]);
+      return x;
+    });
   }
   return result;
+}
+
+/**
+ * The operands of the function expression `e`, each operand that can hold
+ * an anonymous slot replaced by `f(operand)`. A destructuring `Tuple`
+ * pattern is kept as it is and `f` does not see it:
+ * - the target of a `Declare` or an `Assign`, as in `let (a, _) = v` or
+ *   `(a, _) := v`;
+ * - the index of an `Element` clause of a `Loop` or a `Comprehension`, as in
+ *   `for (k, _) in v` or `[k for (k, _) in v]`. The clause is rebuilt raw
+ *   when `f` changes its other operands.
+ *
+ * The pattern names the targets of the statement or of the clause and reads
+ * no value, so a walk for the anonymous slots of a shorthand body does not
+ * enter it. Its `_` skips a component of the value: read as a slot, it made
+ * the body of `function f() { let (a, _) = (1, 2); a }` a function of `_1`.
+ * An `Element` elsewhere is a membership test, whose operands are walked.
+ */
+export function mapSlotOperands(
+  e: Expression,
+  f: (operand: Expression) => Expression
+): Expression[] {
+  if (!isFunction(e)) return [];
+  if (
+    (e.operator === 'Declare' || e.operator === 'Assign') &&
+    isFunction(e.ops[0], 'Tuple')
+  )
+    return [e.ops[0], ...e.ops.slice(1).map(f)];
+  if (e.operator !== 'Loop' && e.operator !== 'Comprehension')
+    return e.ops.map(f);
+  // The first operand is the body, not a clause.
+  return e.ops.map((x, i) => {
+    if (i === 0 || !isFunction(x, 'Element') || !isFunction(x.ops[0], 'Tuple'))
+      return f(x);
+    const rest = x.ops.slice(1).map(f);
+    if (rest.every((y, i) => y === x.ops[i + 1])) return x;
+    return x.engine.function('Element', [x.ops[0], ...rest], { form: 'raw' });
+  });
 }
 
 /**

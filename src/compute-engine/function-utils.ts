@@ -115,6 +115,7 @@ import {
   functionLiteralParameterType,
   ANONYMOUS_SLOT_NAMES,
   freeAnonymousSlots,
+  mapSlotOperands,
   isDestructuringParameter,
   isUnknownTypedParameter,
   isRestParameter,
@@ -1232,15 +1233,21 @@ function renameIsCaptured(expr: Expression, insideBinderOf1 = false): boolean {
       insideBinderOf1 || bound.includes('_1')
     );
   }
-  return expr.ops.some((x) => renameIsCaptured(x, insideBinderOf1));
+  let captured = false;
+  mapSlotOperands(expr, (x) => {
+    captured ||= renameIsCaptured(x, insideBinderOf1);
+    return x;
+  });
+  return captured;
 }
 
 /** A raw copy of `expr` in which the bare slot `_` is renamed `_1` where it
  * is free. A nested `Function` literal with no parameter list takes its own
  * slots, so it is not entered. A nested literal with a parameter list is
  * entered only when it does not declare `_`: its other `_` refer to the
- * enclosing literal (`freeAnonymousSlots`). Unchanged subtrees are shared,
- * not copied. */
+ * enclosing literal (`freeAnonymousSlots`). A destructuring pattern is not
+ * entered: its `_` skips a component (`mapSlotOperands()`). Unchanged
+ * subtrees are shared, not copied. */
 function renameBareSlot(expr: Expression): Expression {
   if (isSymbol(expr, '_'))
     return expr.engine.symbol('_1', { canonical: false });
@@ -1256,7 +1263,7 @@ function renameBareSlot(expr: Expression): Expression {
   const ops =
     expr.operator === 'Function'
       ? [renameBareSlot(expr.ops[0]), ...expr.ops.slice(1)]
-      : expr.ops.map(renameBareSlot);
+      : mapSlotOperands(expr, renameBareSlot);
   if (ops.every((x, i) => x === expr.ops[i])) return expr;
   return expr.engine.function(expr.operator, ops, { form: 'raw' });
 }

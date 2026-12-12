@@ -67,6 +67,13 @@
 
 ### Bug Fixes
 
+- **A `_` that skips a component of a destructuring works in a function with
+  no parameters.** In Epsil, `function f() { let (a, _) = (1, 2); a }` made
+  the call `f()` an error ("`_1` is already declared"), and
+  `function f() { let a = 0; (a, _) := (1, 2); a }` made `f()` return a
+  function. Both calls now give `1`. The same applies to the index of a
+  loop or a comprehension, as in `for (k, _) in pairs`.
+
 - **Compile list arguments of function literals element by element.** With
   a parameter declared `broadcastable<number>`, `Apply` now compiles sums
   whose upper bound is the parameter and conditions that read it. Applying

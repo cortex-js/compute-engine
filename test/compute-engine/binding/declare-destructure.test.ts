@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 //
 // `Declare` with a `Tuple` pattern in the name position — the engine form
@@ -718,5 +719,100 @@ describe('Assign with a Tuple pattern: compilation', () => {
       42,
     ] as any);
     expect(compile(expr)?.success).toBe(false);
+  });
+});
+
+//
+// A `_` in the pattern of a destructuring statement skips a component. It is
+// not an anonymous slot of the body around it: a `Function` literal with no
+// parameter list, the form of an Epsil function with no parameters, takes its
+// parameters from the free slots of its body (CE-2904).
+//
+describe('a `_` of a destructuring pattern in a function with no parameters', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value?.json;
+
+  test('a destructuring assignment', () => {
+    expect(run('function f() { let a = 0; (a, _) := (1, 2); a }\nf()')).toBe(1);
+  });
+
+  test('a destructuring declaration', () => {
+    expect(run('function f() { let (a, _) = (1, 2); a }\nf()')).toBe(1);
+  });
+
+  test('a nested pattern', () => {
+    expect(
+      run('function f() { let (a, (_, b)) = (1, (2, 3)); a + b }\nf()')
+    ).toBe(4);
+  });
+
+  test('the index of a `for` loop', () => {
+    expect(
+      run(
+        'function f() { let s = 0; for (k, _) in [(1, 2), (3, 4)] { s := s + k }; s }\nf()'
+      )
+    ).toBe(4);
+  });
+
+  test('the index of a comprehension', () => {
+    expect(
+      run('function f() { [k for (k, _) in [(1, 2), (3, 4)]] }\nf()')
+    ).toEqual(['List', 1, 3]);
+  });
+
+  test('a membership test still reads its `_` as a slot', () => {
+    // `Element` outside a loop or a comprehension is not an index clause.
+    const ce = new ComputeEngine();
+    const f = ce.box(['Function', ['Element', ['Tuple', '_', 1], 'Integers']]);
+    expect(f.json).toEqual([
+      'Function',
+      ['Block', ['Element', ['Tuple', '_1', 1], 'Integers']],
+      '_1',
+    ]);
+    // The body of a comprehension is not an index clause either.
+    const g = ce.box([
+      'Function',
+      [
+        'Comprehension',
+        ['Element', ['Tuple', '_', 1], 'Integers'],
+        ['Element', 'k', ['List', 1, 2]],
+      ],
+    ] as any);
+    expect(g.json).toEqual([
+      'Function',
+      [
+        'Block',
+        [
+          'Comprehension',
+          ['Element', ['Tuple', '_1', 1], 'Integers'],
+          ['Element', 'k', ['List', 1, 2]],
+        ],
+      ],
+      '_1',
+    ]);
+  });
+
+  test('a literal with no parameter list keeps a slot outside the pattern', () => {
+    // The `_` of the pattern skips a component; the `_` of `a + _` is the
+    // parameter of the literal.
+    const ce = new ComputeEngine();
+    const f = ce.box([
+      'Function',
+      [
+        'Block',
+        ['Declare', ['Tuple', 'a', '_'], 'unknown', ['Tuple', 1, 2]],
+        ['Add', 'a', '_'],
+      ],
+    ] as any);
+    expect(f.json).toEqual([
+      'Function',
+      [
+        'Block',
+        ['Declare', ['Tuple', 'a', '_'], 'unknown', ['Tuple', 1, 2]],
+        ['Add', '_1', 'a'],
+      ],
+      '_1',
+    ]);
+    expect(ce.box(['Apply', f.json, 5] as any).evaluate().json).toBe(6);
   });
 });
