@@ -880,8 +880,8 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     ]);
     // A function literal in a variable: the flow of the static check compares
     // the expected type, not its text, which does not parse. The check threw
-    // "Failed to parse type `Point`". The error of `k(p)` is not reported,
-    // as two types of one name are not found disjoint (CE-2816).
+    // "Failed to parse type `Point`". Both checks distinguish the records
+    // even though their displayed names coincide (CE-2816).
     const statics2 = (main: string) => {
       ce = new ComputeEngine();
       const c = createEpsilModuleChecker(ce, memoryHost(files).host);
@@ -890,17 +890,22 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
         resolveImport: c.check(main, { url: '/main.epsil' }).resolveImport,
       }).diagnostics.map((d) => epsilDiagnosticMessage(d));
     };
-    expect(() =>
+    const imports = [
+      'from "./a.epsil" import Point as A',
+      'from "./b.epsil" import Point as B',
+    ];
+    expect(
+      statics2([...imports, 'let p: B = A(7)', 'p'].join('\n'))
+    ).toEqual([
+      expect.stringContaining(
+        'of type `Point (/a.epsil)` is not compatible with the declared type `Point (/b.epsil)`'
+      ),
+    ]);
+    expect(
       statics2(
-        [
-          'from "./a.epsil" import Point as A',
-          'from "./b.epsil" import Point as B',
-          'let k = (q: B) => q.y',
-          'let p: A = A(7)',
-          'k(p)',
-        ].join('\n')
+        [...imports, 'let k = (q: B) => q.y', 'let p: A = A(7)', 'k(p)'].join('\n')
       )
-    ).not.toThrow();
+    ).toEqual(['Expected `Point (/b.epsil)`, got `Point (/a.epsil)`']);
     // An empty list fits both types: no error.
     expect(
       statics2(

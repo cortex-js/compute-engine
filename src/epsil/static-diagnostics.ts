@@ -63,7 +63,7 @@ import {
   programSourceOrder,
   programInterruption,
 } from '../compute-engine/library/control-structures.js';
-import { diagnosticFlow } from './diagnostic-flow.js';
+import { diagnosticFlow, disjointForAssignment } from './diagnostic-flow.js';
 import {
   conditionalConformanceLiterals,
   groundedConformanceLiterals,
@@ -3291,7 +3291,7 @@ function constantDeclarationName(
  * Soundness — no false positives, by construction:
  * - **Disjointness tier.** Evaluation only narrows a value within its static
  *   type, so if the static type is PROVABLY DISJOINT from the annotation
- *   (`BoxedType.isDisjointFrom`, conservative: unproven ⇒ "may overlap" ⇒
+ *   (`disjointForAssignment`, conservative: unproven ⇒ "may overlap" ⇒
  *   silent), every runtime outcome fails too. This catches
  *   `let s: string = 42` (number vs string) and the unnamed-signature
  *   near-miss `const f : (number) -> number = x^2 + 1` (function vs number
@@ -3380,7 +3380,7 @@ function declaredTypeMismatch(
 
   const mismatch = isClosedLiteral
     ? !valueType.matches(declared)
-    : declared.isDisjointFrom(valueType);
+    : disjointForAssignment(valueType.type, declared.type);
   if (!mismatch) {
     // A value that may be `NaN` (`zs[i]` on a `list<real>` is `nan |
     // real`): only `number` (and a union that names `nan`) admits `NaN`;

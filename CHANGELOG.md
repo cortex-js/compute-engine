@@ -112,6 +112,10 @@
 
 ### Behavior Changes
 
+- **Epsil now reports mismatched nominal types before execution** (CE-2816).
+  With `type celsius = number` and `type fahrenheit = number`, the editor
+  flags `let t: celsius = fahrenheit(32)`. If two modules declare types of
+  the same name, the diagnostic identifies both modules.
 - **Setting `ce.latexOptions = { imaginaryUnit: "j" }` frees `i` for use as
   a variable** (CE-2772). A declaration or local index can shadow `j`.
   LaTeX uses `\imaginaryJ` for the constant and Epsil prints `j`.

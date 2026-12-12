@@ -424,6 +424,10 @@ caught. The price is visible in the body: because a `celsius` is not a number,
 the arithmetic needs a [`match`](#values-of-a-new-type-are-opaque) to get at
 the value inside, and the result must be re-tagged on the way out.
 
+The editor also checks declarations. In `let t: celsius = fahrenheit(32)`,
+it reports `incompatible-type` before the program runs. When two modules
+declare types with the same name, the diagnostic names both modules.
+
 Written with aliases instead, the same program computes just as well and
 protects nothing:
 

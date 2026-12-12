@@ -5,6 +5,8 @@ import type {
   BoxedValueDefinition,
 } from '../compute-engine/types-definitions.js';
 import type { Type } from '../common/type/types.js';
+import { referenceKey } from '../common/type/reference.js';
+import { provablyDisjoint } from '../common/type/subtype.js';
 import {
   isDictionary,
   isFunction,
@@ -33,6 +35,26 @@ import { typeErrorExpectedType } from '../compute-engine/engine-validation-entry
 
 type FlowError = { error: Expression; frame: ErrorFrameRef };
 
+/** A store or an argument must have the declared nominal identity even
+ * when the two types have overlapping representations. Only compare the
+ * outer references here. Aliases (including sums) and collections such as
+ * two list types that share the empty list still need the overlap test. */
+export function disjointForAssignment(actual: Type, expected: Type): boolean {
+  if (
+    typeof actual === 'object' &&
+    actual.kind === 'reference' &&
+    !actual.alias &&
+    actual.def !== undefined &&
+    typeof expected === 'object' &&
+    expected.kind === 'reference' &&
+    !expected.alias &&
+    expected.def !== undefined &&
+    referenceKey(actual) !== referenceKey(expected)
+  )
+    return true;
+  return provablyDisjoint(actual, expected);
+}
+
 /** Whether `type` has no value of the type that the `incompatible-type`
  * error `error` expected: the type that `ce.typeError()` recorded, or else
  * the expected text of the error. A text that names the module of a type
@@ -45,7 +67,7 @@ function disjointFromExpected(
   text: string
 ): boolean {
   const expected = typeErrorExpectedType(error);
-  if (expected !== undefined) return type.isDisjointFrom(expected);
+  if (expected !== undefined) return disjointForAssignment(type.type, expected);
   try {
     return type.isDisjointFrom(text);
   } catch {

@@ -15,6 +15,29 @@ describe('checkEpsil', () => {
     ).toEqual(['static-type-error', 'static-type-error', 'static-type-error']);
   });
 
+  test('distinct nominal declarations reject the same shape (CE-2816)', () => {
+    const source = [
+      'type P = tuple<x: real>',
+      'type Q = tuple<x: real>',
+      'let p: Q = P(7)',
+      'p',
+    ].join('\n');
+    const result = checkEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics.map((d) => [d.code, d.args])).toEqual([
+      ['incompatible-type', ['Q', 'P']],
+    ]);
+  });
+
+  test('an alias and a sum still accept their members (CE-2816)', () => {
+    expect(codes([
+      'type shape = circle(r: number) | square(s: number)',
+      'type alias disk = circle',
+      'let c: disk = circle(2)',
+      'let s: shape = c',
+      's',
+    ].join('\n'))).toEqual([]);
+  });
+
   test('a redeclaration retains its specific error code', () => {
     const result = checkEpsil(new ComputeEngine(), 'let a=1;let a=2');
     expect(result.diagnostics.map((d) => d.code)).toEqual(['variable-redeclaration']);
