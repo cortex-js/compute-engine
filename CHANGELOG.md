@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **US fluid ounces and imperial gallons.** Use `flOzUS` and `galImp` in
+  Epsil, LaTeX and MathJSON. The symbol `oz` still measures mass and
+  `gal` still means the US liquid gallon.
+
 - **Pound-force and kilogram-force.** Use `lbf` and `kgf` for force in
   Epsil, LaTeX and MathJSON. The units `lb` and `kg` still measure mass.
 

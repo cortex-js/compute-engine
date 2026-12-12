@@ -46,6 +46,14 @@ describe('Space-separated quantity literals', () => {
     ['unitConvert(1 psi, "lbf/in^2")', '1 lbf/in^2'],
     ['unitConvert(550 ft*lbf/s, hp)', '1 hp'],
     ['1 kgf > 1 lbf', 'true'],
+    ['unitConvert(1 gallon, "flOzUS")', '128 flOzUS'],
+    ['unitConvert(1 cup, flOzUS)', '8 flOzUS'],
+    ['unitConvert(1 galImp, L)', '4.54609 L'],
+    ['unitConvert(1 gal, L)', '3.785411784 L'],
+    ['unitConvert(16 oz, lb)', '1 lb'],
+    ['isCompatibleUnit(oz, flOzUS)', 'false'],
+    ['1 galImp > 1 gal', 'true'],
+    ['1 gal / 8 flOzUS', '16'],
     ['unitConvert(20 degC, "degF")', '68 degF'],
     ['3 kg*m/s^2', '3 kg⋅m/s^2'],
     ['9.81 m/s²', '9.81 m/s^2'],
@@ -122,7 +130,9 @@ describe('Space-separated quantity literals', () => {
     expect(missed).toEqual(['in']);
   });
 
-  test.each(['Wh', 'kWh', 'MWh', 'GWh', 'Ah', 'mAh', 'lbf', 'kgf'])(
+  test.each([
+    'Wh', 'kWh', 'MWh', 'GWh', 'Ah', 'mAh', 'lbf', 'kgf', 'flOzUS', 'galImp',
+  ])(
     'completion, formatting and serialization preserve %s',
     (unit) => {
       const source = '2 ' + unit;

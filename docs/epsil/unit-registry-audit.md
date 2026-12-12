@@ -162,6 +162,6 @@ Since this audit, CE-2886 fixed canonically equivalent Unicode unit input
 and CE-2888 corrected the guide's currency dimension. The [units reference](../../src/epsil/docs/reference/units.md)
 lists the input aliases now supported. Adding `Wh` and `Ah` with SI prefixes
 raised the registry to 878 distinct spellings. The direct `kWh` entry keeps
-its original scale. The addition of `lbf` and `kgf` brings the count to 880
-and leaves `lb` and `kg` as mass. The measurements above describe the
-revision named at the top.
+its original scale. The force units `lbf` and `kgf` and the volume units
+`flOzUS` and `galImp` bring the count to 882. The measurements above
+describe the revision named at the top.

@@ -74,6 +74,22 @@ case-sensitive. Write `miles/hour` or `mph` for miles per hour. A power
 on `mph` or `rpm` applies to the entire rate. The formatter preserves
 your spelling and the result uses canonical symbols.
 
+## US and imperial volume
+
+Use `flOzUS` for a US fluid ounce. The symbol `oz` measures mass.
+The names `gal` and `gallon` mean the US liquid gallon. Use `galImp`
+for the imperial gallon.
+
+```epsil
+unitConvert(128 flOzUS, gal)
+// ➔ 1 gal
+```
+
+```epsil
+unitConvert(1 galImp, L)
+// ➔ 4.54609 L
+```
+
 ## Force and mass
 
 Use `lbf` (pound-force) and `kgf` (kilogram-force) for the weight of one

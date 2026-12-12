@@ -275,12 +275,14 @@ const UNIT_TABLE: Record<string, UnitEntry> = {
   'mi': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 1609.344 },
   'lb': { dimension: [0, 1, 0, 0, 0, 0, 0, 0], scale: 0.45359237 },
   'oz': { dimension: [0, 1, 0, 0, 0, 0, 0, 0], scale: 0.028349523125 },
+  // US liquid measures. One gallon holds exactly 128 US fluid ounces.
   'gal': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 3.785411784e-3 },
-  // Volume: US liquid convention (matching gal = 3.785411784e-3). Imperial
-  // qt/pt differ by ~20%; gal already established the US convention here.
+  'flOzUS': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 2.95735295625e-5 },
   'qt': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 9.46352946e-4 },
   'pt': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 4.73176473e-4 },
   'cup': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 2.365882365e-4 },
+  // The imperial gallon is exactly 4.54609 litres.
+  'galImp': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 4.54609e-3 },
   'atm': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0], scale: 101325 },
   'bar': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0], scale: 1e5 },
   'cal': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 4.184 },

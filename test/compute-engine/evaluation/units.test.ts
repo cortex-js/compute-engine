@@ -9,6 +9,7 @@ import {
   parseUnitDSL,
   convertCompoundUnit,
   convertUnit,
+  exactUnitConversion,
   dimensionsEqual,
   isDimensionless,
 } from '../../../src/compute-engine/library/unit-data';
@@ -431,6 +432,11 @@ describe('A CONVERSION BETWEEN UNITS WITH EXACT SCALES ROUNDS ONCE', () => {
     [1, 'lbf', 'N', 4.4482216152605],
     [4.4482216152605, 'N', 'lbf', 1],
     [1, 'lbf', 'kgf', 0.45359237],
+    [1, 'flOzUS', 'mL', 29.5735295625],
+    [1, 'gal', 'flOzUS', 128],
+    [128, 'flOzUS', 'gal', 1],
+    [1, 'galImp', 'L', 4.54609],
+    [454609, 'mL', 'galImp', 100],
   ])('%p %s is %p %s', (mag, from, to, expected) => {
     const r = convert(['Quantity', mag, from], to);
     expect(r.operator).toBe('Quantity');
@@ -1666,6 +1672,18 @@ describe('ADDED UNITS (yd, qt, pt, cup, wk)', () => {
     expect(convertUnit(1, 'gal', 'qt')).toBe(4);
     expect(convertUnit(1, 'qt', 'pt')).toBe(2);
     expect(convertUnit(1, 'pt', 'cup')).toBe(2);
+    expect(convertUnit(1, 'cup', 'flOzUS')).toBe(8);
+    expect(convertUnit(1, 'flOzUS', 'tbsp')).toBe(2);
+  });
+
+  test('regional volume definitions and the mass ounce stay distinct', () => {
+    expect(exactUnitConversion('flOzUS', 'gal')?.factor).toEqual([1n, 128n]);
+    expect(exactUnitConversion('galImp', 'L')?.factor)
+      .toEqual([454609n, 100000n]);
+    expect(convertUnit(4.54609, 'L', 'galImp')).toBeCloseTo(1, 14);
+    expect(convertUnit(1, 'flOzUS', 'oz')).toBeNull();
+    expect(convertUnit(1, 'galImp', 'lb')).toBeNull();
+    expect(getUnitDimension('flOz')).toBeNull();
   });
 
   test('length relation: 1 yd = 3 ft', () => {
