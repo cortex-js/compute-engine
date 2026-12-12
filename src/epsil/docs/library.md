@@ -527,7 +527,7 @@ The [Arithmetic reference](/epsil/reference/arithmetic/) has the full descriptio
 | `numerator` | `Numerator` | `(broadcastable<number>) -> nothing \| number` | Numerator of an expression |
 | `numeratorDenominator` | `NumeratorDenominator` | `(broadcastable<number>) -> nothing \| tuple<number, number>` | Sequence of Numerator and Denominator of an expression |
 | — | `PlusMinus` | `(value, value) -> list` | Plus or Minus |
-| `polyGamma` | `PolyGamma` | `(order: broadcastable<integer>, broadcastable<complex \| infinity>) -> number` | Polygamma function, the n-th derivative of the digamma function |
+| `polyGamma` | `PolyGamma` | `(order: broadcastable<integer>, broadcastable<complex \| infinity>) -> number` | The n-th derivative of the digamma function for n ≥ 0. |
 | `positiveInfinity` | `PositiveInfinity` | constant `+oo` = `+oo` | Positive infinity (+∞). |
 | — | `Power` | `(broadcastable<complex \| infinity>, broadcastable<complex \| signed_infinity>) -> number` | Exponentiation: raise a base to a power. |
 | — | `PreDecrement` | `(broadcastable<number>) -> number` | Decrement a number by one. |

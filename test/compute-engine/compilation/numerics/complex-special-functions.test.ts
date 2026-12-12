@@ -24,11 +24,11 @@
 
 import { existsSync } from 'node:fs';
 import { Complex } from 'complex.js';
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { GlslDriver } from '../../../../scripts/glsl-check/glsl-driver';
-import { GLSL_COMPLEX_SPECIAL_HELPERS } from '../../../../src/compute-engine/compilation/ir/glsl-complex-special-helpers';
-import { gpuPolyLogModel } from '../../gpu-lerch-f32-model';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { GlslDriver } from '../../../../scripts/glsl-check/glsl-driver.js';
+import { GLSL_COMPLEX_SPECIAL_HELPERS } from '../../../../src/compute-engine/compilation/ir/glsl-complex-special-helpers.js';
+import { gpuPolyLogModel } from '../../gpu-lerch-f32-model.js';
 
 type Json = unknown;
 type Cx = { re: number; im: number };
@@ -168,6 +168,8 @@ describe('CE-1600: PolyGamma of a complex argument on JavaScript', () => {
       [1, -2.5],
       [3, 0.25],
       [-1, 2],
+      [-2, 1],
+      [-5, 2.5],
     ]) {
       const got = f.run({ n, z: ce.complex(x, 0) });
       const value = typeof got === 'number' ? got : got.re;
@@ -189,7 +191,7 @@ describe('CE-1600: PolyGamma of a complex argument on JavaScript', () => {
     expect(Math.abs(got.im - want.im)).toBeLessThan(1e-13);
   });
 
-  test('an order below -1 is NaN', () => {
+  test('an order below -1 is NaN off the real axis', () => {
     const got = f.run({ n: -2, z: ce.complex(1, 1) });
     expect(Number.isNaN(typeof got === 'number' ? got : got.re)).toBe(true);
   });

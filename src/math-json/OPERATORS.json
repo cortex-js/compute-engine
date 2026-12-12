@@ -7584,7 +7584,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": true,
-      "description": "Polygamma function, the n-th derivative of the digamma function",
+      "description": "The n-th derivative of the digamma function for n ≥ 0. Order −1 gives LogGamma. Orders −2 through −5 integrate LogGamma repeatedly from zero on the positive real axis.",
       "wikidata": "Q857956",
       "examples": [
         "N(PolyGamma(2, 1))",

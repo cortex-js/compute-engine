@@ -1413,7 +1413,7 @@ MathJSON `PolyGamma` · `(order: broadcastable<integer>, broadcastable<complex |
 - `order` — The order m of the derivative, 0 for the digamma function; a call with one argument is the digamma of that argument. Sample: `1`.
 - argument 2 — The argument; the function has poles at 0 and at the negative integers. Sample: `2`.
 
-Polygamma function, the n-th derivative of the digamma function
+The n-th derivative of the digamma function for n ≥ 0. Order −1 gives LogGamma. Orders −2 through −5 integrate LogGamma repeatedly from zero on the positive real axis.
 
 ```epsil
 N(polyGamma(2, 1))

@@ -1338,9 +1338,13 @@ describe('Rubi error functions and Fungrim special values', () => {
       checkPrimitive(ce, f);
     checkPrimitive(ce, ce.function('PolyGamma', [ce.symbol('n'), z]).mul(y.pow(3)), { n: 4 });
 
-    // Repeated primitives below order −1 are symbolic. Differentiate
-    // through the ladder to check cancellation of the intermediate orders.
-    for (const f of [log.mul(y), log.mul(y.pow(3)), principal.mul(y.pow(2))]) {
+    // Check the lowered orders both numerically and by cancellation
+    // through the symbolic derivative ladder.
+    for (const f of [
+      log.mul(y), log.mul(y.pow(2)), log.mul(y.pow(3)),
+      principal.mul(y), principal.mul(y.pow(2)),
+    ]) {
+      checkPrimitive(ce, f);
       const p = ce.function('Integrate', [f, x]).evaluate();
       expect(p.has('Integrate')).toBe(false);
       expect(ce.expr(['D', p, 'x']).evaluate().sub(f).simplify().isSame(0)).toBe(true);

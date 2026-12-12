@@ -10,6 +10,7 @@ import {
   isBeyondSafeInteger,
 } from '../numerics/numeric.js';
 import { isPrime as isPrimeNumber } from '../numerics/primes.js';
+import { negativePolygamma } from '../numerics/negative-polygamma.js';
 import { MAX_CHUNK_COUNT } from '../numerics/value-scaled-caps.js';
 import { apca } from '@arnog/colors';
 import {
@@ -790,8 +791,8 @@ export const SYS_HELPERS = {
   // the antiderivative of ψ, `LogGamma`, which the interpreter computes for
   // `PolyGamma(-1, x)`: it is real for x > 0 (the logarithm of the positive
   // Γ(x)) and +∞ at a pole; at a negative non-integer x it is complex, and
-  // this real lane answers `NaN`. Any other negative order is `NaN`, where
-  // the interpreter stays symbolic.
+  // this real lane answers `NaN`. The repeated integrals of ln Γ for
+  // orders −2 through −5 share the interpreter's positive-real kernel.
   digamma: (x: number): number =>
     Number.isInteger(x) && x <= 0 ? Infinity : digamma(x),
   trigamma: (x: number): number =>
@@ -801,6 +802,7 @@ export const SYS_HELPERS = {
       if (Number.isInteger(x) && x <= 0) return Infinity;
       return x > 0 ? lnAbsGamma(x) : NaN;
     }
+    if (n < -1) return negativePolygamma(n, x);
     if (Number.isInteger(n) && n >= 0 && Number.isInteger(x) && x <= 0)
       return Infinity;
     return polygamma(n, x);

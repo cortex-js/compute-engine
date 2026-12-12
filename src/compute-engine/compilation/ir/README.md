@@ -332,7 +332,11 @@ and hyperbolic functions, `Haversine`, ...) are helpers `_gpu_ir_*` ported from
 the earlier GPU target, within single-float precision of the interpreter; their
 reflections and phases use `_gpu_ir_sincospi` and `_gpu_ir_log1p`, since a
 renderer's `sin`, `cos` and `log` near 1 can be wrong by 1e-4 (SwiftShader).
-`PolyGamma` of an integer order, `HurwitzZeta`, `Zeta(s, a)` (Wolfram's
+For orders −2 through −5 and x > 0, `_gpu_ir_negative_polygamma`
+integrates ln Γ from zero with a 16-point Gauss–Legendre rule. A float32
+model over 0.1 ≤ x < 10⁹ gave a maximum observed relative error of
+2.3 × 10⁻⁶ for representable results.
+`PolyGamma` of other integer orders, `HurwitzZeta`, `Zeta(s, a)` (Wolfram's
 generalized zeta; on JavaScript `zetaGeneralized()`), `LerchPhi` and `PolyLog`
 of real operands are the earlier GPU target's helpers (`glsl-zeta-helpers.ts`,
 with their methods and measured accuracy in its source at 384222963), NaN where

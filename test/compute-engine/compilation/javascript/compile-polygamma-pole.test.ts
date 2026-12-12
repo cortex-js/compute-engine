@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
 
 //
 // Compiled JavaScript `Digamma`, `Trigamma` and `PolyGamma` at a pole and at
@@ -45,6 +45,25 @@ describe('COMPILED POLYGAMMA AT A POLE', () => {
       expect(interpreted(head, args)).toBe(Infinity);
     });
   }
+});
+
+describe('COMPILED REPEATED INTEGRALS OF LOGGAMMA', () => {
+  test.each([-2, -3, -4, -5])('order %i at a positive argument', (n) => {
+    for (const x of [0.125, 1, 3.5, 10]) {
+      const want = interpreted('PolyGamma', [n, x]);
+      expect(want).toBeGreaterThan(0);
+      expect(compiledAt('PolyGamma', [n, x]) / want).toBeCloseTo(1, 12);
+    }
+  });
+
+  test('a positive result below the double range rounds to zero', () => {
+    expect(compiledAt('PolyGamma', [-5, 1e-100])).toBe(0);
+  });
+
+  test('outside the supported domain', () => {
+    for (const args of [[-2, 0], [-5, -0.25], [-6, 1]])
+      expect(compiledAt('PolyGamma', args)).toBeNaN();
+  });
 });
 
 describe('COMPILED POLYGAMMA OF ORDER -1 IS LOGGAMMA', () => {

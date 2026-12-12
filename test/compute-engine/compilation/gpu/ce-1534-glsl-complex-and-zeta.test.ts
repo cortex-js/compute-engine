@@ -19,9 +19,9 @@
  */
 
 import { existsSync } from 'node:fs';
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { GlslDriver } from '../../../../scripts/glsl-check/glsl-driver';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { GlslDriver } from '../../../../scripts/glsl-check/glsl-driver.js';
 
 type Json = unknown;
 type Cx = { re: number; im: number };
@@ -105,6 +105,11 @@ describe('CE-1534: the complex functions compile on GLSL', () => {
 });
 
 describe('CE-1534: the zeta family compiles on GLSL', () => {
+  test('a runtime polygamma order includes the repeated log gamma integrals', () => {
+    const result = glsl(['PolyGamma', 'n', 'x']);
+    expect(result.preamble).toContain('return _gpu_ir_negative_polygamma(n, x)');
+  });
+
   test.each([
     ['PolyGamma', ['PolyGamma', 'n', 'x']],
     ['HurwitzZeta', ['HurwitzZeta', 'x', 'y']],
@@ -253,7 +258,8 @@ type RealCase = {
 // prettier-ignore
 const REAL_CASES: RealCase[] = [
   { op: 'PolyGamma', inputs: ['n', 'x'],
-    points: grid([-1, 0, 1, 2, 3, 5, 10], [0.5, 1, 2.5, 10, 100, -0.5, -1.25, -2.75, 0, -3, 1e-3, 7.3]) },
+    points: [...grid([-5, -4, -3, -2], [1e-3, 0.5, 1, 2.5, 7.3, 10, 100]),
+      ...grid([-1, 0, 1, 2, 3, 5, 10], [0.5, 1, 2.5, 10, 100, -0.5, -1.25, -2.75, 0, -3, 1e-3, 7.3])] },
   { op: 'HurwitzZeta', inputs: ['x', 'y'],
     points: [...grid([2, 3.5, 0.5, -1, -2.5, 1.5, 0, 1, 10, -7.5], [0.3, 1, 2.5, 10, 50]),
       // A negative base point: an integer order (another one is complex).

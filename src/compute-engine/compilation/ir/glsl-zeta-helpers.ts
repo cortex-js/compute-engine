@@ -15,7 +15,8 @@
  * and ψ₁ are the printer's `_gpu_ir_gamma`, `_gpu_ir_gammaln`,
  * `_gpu_ir_digamma` and `_gpu_ir_trigamma`, and NaN and +∞ are their bit
  * patterns. `_gpu_ir_polygamma` answers the order -1, ln Γ(x), as the
- * JavaScript kernel. The sine of the reduced argument of
+ * JavaScript kernel. Orders −2 through −5 use positive-real quadrature
+ * in `_gpu_ir_negative_polygamma`. The sine of the reduced argument of
  * `_gpu_ir_riemann_zeta` and `_gpu_ir_zeta_fourier` is `_gpu_ir_sincospi`:
  * a renderer's `sin` is 6e-5 off at π/4 (SwiftShader).
  * `test/compute-engine/gpu-lerch-f32-model.ts` is a float32 model of the
@@ -33,7 +34,47 @@
 
 // prettier-ignore
 export const GLSL_ZETA_HELPERS: Readonly<Record<string, string>> = {
+  // For r = −n−1, convolve ln Γ(t) with (x−t)^(r−1)/(r−1)! on [0,x].
+  // Split off −ln(t), whose contribution is x^r/r! (H_r − ln x).
+  // For ln Γ(1+t), set t = x u⁴. Each pair holds (u⁴, 4u³w) from
+  // a 16-point Gauss–Legendre rule (u,w) on [0,1].
+  _gpu_ir_negative_polygamma: `float _gpu_ir_negative_polygamma(float n, float x) {
+  if (!(x > 0.0) || isinf(x)) return uintBitsToFloat(0x7fc00000u);
+  vec2 rule[16] = vec2[16](
+    vec2(7.8876973933e-10, 8.0826141987e-09),
+    vec2(5.8979637818e-07, 2.6498452491e-06),
+    vec2(2.0373879869e-05, 5.7714234851e-05),
+    vec2(0.00022370439638, 0.00045593706082),
+    vec2(0.0013325888253, 0.0020867579164),
+    vec2(0.005392912677, 0.0067326537076),
+    vec2(0.016647028603, 0.016925497205),
+    vec2(0.041922803834, 0.035104577089),
+    vec2(0.089857915627, 0.062186091271),
+    vec2(0.1686144636, 0.096097039873),
+    vec2(0.28244253672, 0.13107392774),
+    vec2(0.42821434337, 0.15837836384),
+    vec2(0.59345631563, 0.16853518141),
+    vec2(0.75715222675, 0.15447743139),
+    vec2(0.89367339727, 0.11444005517),
+    vec2(0.97896978569, 0.053446114162)
+  );
+  int r = int(-n) - 1;
+  float sum = 0.0;
+  for (int i = 0; i < 16; i++) {
+    vec2 p = rule[i];
+    float v = p.y * _gpu_ir_gammaln(1.0 + x * p.x);
+    for (int j = 1; j < r; j++) v *= 1.0 - p.x;
+    sum += v;
+  }
+  float h = 0.0;
+  for (int j = 1; j <= r; j++) h += 1.0 / float(j);
+  float value = h - log(x) + float(r) * sum;
+  for (int j = 1; j <= r; j++) value *= x / float(j);
+  return value;
+}`,
   _gpu_ir_polygamma: `float _gpu_ir_polygamma(float n, float x) {
+  if (n <= -2.0 && n >= -5.0 && n == floor(n))
+    return _gpu_ir_negative_polygamma(n, x);
   // The order -1 is ln Γ(x) for x > 0, +∞ at a pole, NaN elsewhere.
   if (n == -1.0)
     return x > 0.0 ? _gpu_ir_gammaln(x) : x == floor(x) && x >= -3.4028234663852886e38 ? uintBitsToFloat(0x7f800000u) : uintBitsToFloat(0x7fc00000u);

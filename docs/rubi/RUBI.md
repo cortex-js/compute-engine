@@ -2490,6 +2490,28 @@ npx tsx scripts/rubi/benchmark.ts --shipped --chapter '8 Special functions/8.6 G
 npx tsx scripts/rubi/benchmark.ts --compare-postprocess --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6-pair.json
 ```
 
+### Numerical evaluation of repeated log gamma integrals
+
+For r = −n−1 and n from −2 through −5, the positive-real value is
+the integral of (x−t)^(r−1) ln Γ(t)/(r−1)! from 0 to x. Each primitive
+vanishes at zero by continuity. Exact calls and the endpoint itself
+stay symbolic. Split off −ln(t) and integrate it analytically. The
+machine and JavaScript kernels use 48-point Gauss–Legendre quadrature
+with t=xu⁴ on the remainder, and GLSL uses 16 points. The decimal
+kernel integrates a Taylor series on (0,1] and shifts by the recurrence
+of ln Γ. It bounds the argument at 1024 and working precision at 160
+digits including guard digits.
+
+The paired run from source on Node 26.13.0, seed 5, verified 191 of
+233 problems in §8.6, up from 186 at `c0c3c3a17`. Problems 203–205
+and 212–213 became numerically verifiable. The ten x¹⁰⁰ cases remain
+unevaluable and 32 references contain inert integrals. The optional
+Fungrim pass changed 36 answers and preserved all outcomes.
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --compare-postprocess --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6-pair.json
+```
+
 ## 6. Roadmap Coupling (what to prioritize and why)
 
 > Status (2026-06-13): items 2, 4, 10, 14, 15, and 16 are all **done** (see
