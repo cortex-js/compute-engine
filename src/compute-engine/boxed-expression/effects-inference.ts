@@ -2650,7 +2650,18 @@ function walkBody(
  * name masks them, and the name of an operator applied there is collected.
  */
 function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
-  const topLevel = new Set(topLevelStatements(body));
+  // Without a candidate, there is no need to scan nested literals or
+  // dictionary values for uses of a helper.
+  const statements = topLevelStatements(body);
+  if (
+    !statements.some(
+      (op) =>
+        (isFunction(op, 'Declare') || isFunction(op, 'DefineFunction')) &&
+        localLiteralValue(op) !== undefined
+    )
+  )
+    return new Set();
+  const topLevel = new Set(statements);
   const literals = new Map<string, Expression>();
   const excluded = new Set<string>();
   const seen = new Set<Expression>();
@@ -3912,16 +3923,16 @@ class Walker {
     // literal's latent effects.
     const local = this.localLiterals.get(name);
     if (local !== undefined) {
-      // A declaration whose type STATES an effect set is the contract for the
-      // local, as it is for an annotated parameter: `Declare` refuses a
-      // literal whose effects are not in the stated set, so the stated set
-      // covers every literal the local can hold. A local function that the
-      // body only calls holds one literal, which is walked instead: a write
-      // of it to a name declared before it (`inherited`) changes a binding
-      // of this application, which the call cannot outlive.
-      if (local.stated !== undefined && local.inherited === undefined) {
-        this.noteContributorEffects(local.stated);
-        return;
+      // Confinement can discharge only `scope`. Keep every other stated
+      // effect even when the helper's literal uses fewer than it declares.
+      const stated = local.stated;
+      if (stated !== undefined) {
+        if (!local.inherited?.size || stated === 'any' || !stated.includes('scope')) {
+          this.noteContributorEffects(stated);
+          return;
+        }
+        this.noteContributorEffects(stated.filter((effect) => effect !== 'scope'));
+        // Walk the helper to see whether any write escapes the caller.
       }
       walkLiteral(
         this.ce,

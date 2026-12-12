@@ -1093,9 +1093,7 @@ describe('Confinement: `scope` is inferred only for ESCAPING writes', () => {
     expect(specifier(literal)).toBe('');
   });
 
-  it('APPLYING a nested literal that writes a body local projects its `scope`', () => {
-    // The body declares `n` but never assigns it directly; the write is in
-    // `inc`, and the body receives `inc`'s `scope` where it applies `inc`.
+  it('a helper called only in the body confines its write to a body local (CE-2902)', () => {
     const ce = new ComputeEngine();
     const literal = ce.box([
       'Function',
@@ -1107,7 +1105,7 @@ describe('Confinement: `scope` is inferred only for ESCAPING writes', () => {
         'n',
       ],
     ]);
-    expect(specifier(literal)).toBe('scope');
+    expect(specifier(literal)).toBe('');
   });
 
   // Epsil lowers `let f = v` to `Declare(f, Dictionary(value: v))` and
@@ -1138,7 +1136,7 @@ describe('Confinement: `scope` is inferred only for ESCAPING writes', () => {
       expect(specifier(literal)).toBe('');
     });
 
-    it('applying a `let`-bound lambda that writes a body local gives `scope`', () => {
+    it('a `let`-bound helper used only in calls confines its local write (CE-2902)', () => {
       const ce = new ComputeEngine();
       const literal = ce.box([
         'Function',
@@ -1159,7 +1157,7 @@ describe('Confinement: `scope` is inferred only for ESCAPING writes', () => {
         ],
         'n',
       ] as any);
-      expect(specifier(literal)).toBe('scope');
+      expect(specifier(literal)).toBe('');
     });
 
     it('a `let`-bound lambda that writes a body local un-confines the body’s write', () => {
@@ -1235,6 +1233,26 @@ describe('Confinement: `scope` is inferred only for ESCAPING writes', () => {
           ['f'],
         ],
       ] as any);
+      expect(specifier(literal)).toBe('random');
+    });
+
+    it('confining a helper’s write preserves its declared random effect (CE-2902)', () => {
+      const ce = new ComputeEngine();
+      const literal = ce.box([
+        'Function',
+        [
+          'Block',
+          ['Declare', 'n', "'unknown'", 0],
+          [
+            'Declare',
+            'f',
+            { str: '() random scope -> unknown' },
+            ['Function', ['Assign', 'n', 1]],
+          ],
+          ['f'],
+          'n',
+        ],
+      ]);
       expect(specifier(literal)).toBe('random');
     });
 
