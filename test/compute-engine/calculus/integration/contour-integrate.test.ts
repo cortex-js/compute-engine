@@ -975,6 +975,65 @@ describe('Inputs that must not give a wrong value', () => {
     expect(engine.lookupDefinition('z')).toBeUndefined();
   });
 
+  test('CircularIntegrate reads a contour in a limit of two elements', () => {
+    // `(z, contour)` is read as `(variable, upper)`: the contour moves to the
+    // lower slot, as in `(z, contour, Nothing)`.
+    const flat = ce.expr([
+      'CircularIntegrate',
+      ['Divide', 1, 'z'],
+      ['Tuple', 'z', ['CircleContour', 0, 1]],
+    ]);
+    expect(JSON.stringify(flat.json)).toBe(
+      '["CircularIntegrate",["Divide",1,"z"],["Limits","z",["CircleContour",0,1],"Nothing"]]'
+    );
+    expect(flat.evaluate().toString()).toBe('2i * pi');
+    expect(flat.latex).toBe(
+      '\\oint_{\\operatorname{CircleContour}(0, 1)}\\!\\frac{1}{z}\\, \\differentialD z'
+    );
+    expect(
+      ce
+        .expr([
+          'CircularIntegrate',
+          ['Divide', 1, 'z'],
+          ['Tuple', 'z', ['Equal', ['Abs', 'z'], 2]],
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('2i * pi');
+    expect(
+      ce
+        .expr([
+          'CircularIntegrate',
+          ['Divide', 1, 'z'],
+          'z',
+          ['RectangleContour', ['Complex', -1, -1], ['Complex', 1, 1]],
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('2i * pi');
+    // A bound that is not a contour stays in the upper slot.
+    expect(
+      JSON.stringify(
+        ce.expr(['CircularIntegrate', ['Divide', 1, 'z'], ['Tuple', 'z', 1]])
+          .json
+      )
+    ).toBe('["CircularIntegrate",["Divide",1,"z"],["Limits","z","Nothing",1]]');
+  });
+
+  test('CircularIntegrate reads a symbol whose value is a contour in a limit of two elements', () => {
+    const engine = new ComputeEngine();
+    engine.assign('C', engine.expr(['CircleContour', 0, 1]));
+    const named: MathJsonExpression = [
+      'CircularIntegrate',
+      ['Divide', 1, 'z'],
+      ['Tuple', 'z', 'C'],
+    ];
+    expect(engine.expr(named).evaluate().toString()).toBe('2i * pi');
+    // The value of `C` is read when the integral is evaluated.
+    engine.assign('C', 5);
+    expect(engine.expr(named).evaluate().operator).toBe('CircularIntegrate');
+  });
+
   test('CircularIntegrate reads a Function integrand; a pole on it is NaN under N()', () => {
     expect(
       ce

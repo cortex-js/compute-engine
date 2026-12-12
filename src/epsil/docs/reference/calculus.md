@@ -64,12 +64,12 @@ contourIntegrate(1/z, z, circleContour(0, 1, -1))
 MathJSON `CircularIntegrate` · `(function, limits+) -> number`
 
 - argument 1 — The integrand. Sample: `z => 1 / z`.
-- arguments 2, … — The variable and the contour, as `(z, contour, Nothing)`; a limit of another shape leaves the integral unevaluated, and an operand that is not a limit is an error.
+- arguments 2, … — The variable and the contour, as `(z, contour)` or `(z, contour, Nothing)`; a limit of another shape leaves the integral unevaluated, and an operand that is not a limit is an error.
 
 Closed-path integral. Evaluates supported explicit contours by the residue theorem.
 
 ```epsil
-circularIntegrate(1/z, (z, circleContour(0, 1), nothing))
+circularIntegrate(1/z, (z, circleContour(0, 1)))
 // ➔ 2i * pi
 ```
 

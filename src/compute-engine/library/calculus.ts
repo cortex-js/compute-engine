@@ -1182,6 +1182,16 @@ function guardsContradict(guards: ReadonlyArray<Expression>): boolean {
   return positive.some((p) => negative.some((n) => p.isSame(n)));
 }
 
+/** The operators of a contour in the limits of `CircularIntegrate`: the
+ * constructors, and the equation of a circle (`|z| = 2`) that
+ * `parseContour()` reads. */
+const CONTOUR_OPERATORS: ReadonlySet<string> = new Set([
+  'CircleContour',
+  'PolygonContour',
+  'RectangleContour',
+  'Equal',
+]);
+
 /**
  * The functions of one real argument that have a limit, finite or infinite,
  * at `+∞` and at `−∞`: each one is monotone on the real line, or on each
@@ -8574,13 +8584,13 @@ volumes
       // scope of the caller.
       operands: operandRolesFrom([RAW_ROLE], CLAUSE_ROLE),
       signature: '(function, limits+) -> number',
-      examples: ['CircularIntegrate(1/z, (z, CircleContour(0, 1), Nothing))'],
+      examples: ['CircularIntegrate(1/z, (z, CircleContour(0, 1)))'],
       // By position: the limits are a rest parameter.
       parameters: [
         { description: 'The integrand.', sample: 'z => 1 / z' },
         {
           description:
-            'The variable and the contour, as `(z, contour, Nothing)`; a limit of another shape leaves the integral unevaluated, and an operand that is not a limit is an error.',
+            'The variable and the contour, as `(z, contour)` or `(z, contour, Nothing)`; a limit of another shape leaves the integral unevaluated, and an operand that is not a limit is an error.',
         },
       ],
 
@@ -8593,14 +8603,43 @@ volumes
       // placeholder for an absent index or bound). A single lower limit can
       // name a contour (`\oint_{|z|=2}`): the evaluate handler then applies
       // the residue theorem. Any other limits leave the integral inert.
+      //
+      // A limit with two elements, `(z, CircleContour(0, 1))`, is read as
+      // `(variable, upper)`. A contour is never an upper bound, so the
+      // contour is moved to the lower slot, where the evaluate handler and
+      // the serializer (`\oint_{...}`) read it.
       canonical: (ops, { engine: ce }) => {
         if (!ops[0]) return null;
-        const limits = canonicalLimitsSequence(ops.slice(1), { engine: ce });
+        const limits = canonicalLimitsSequence(ops.slice(1), {
+          engine: ce,
+        }).map((l) => {
+          if (!isFunction(l, 'Limits') || l.nops !== 3) return l;
+          const [variable, lower, upper] = l.ops;
+          if (
+            !isSymbol(variable) ||
+            sym(lower) !== 'Nothing' ||
+            !CONTOUR_OPERATORS.has(upper.operator)
+          )
+            return l;
+          return ce._fn('Limits', [variable, upper, lower]);
+        });
         return ce._fn('CircularIntegrate', [ops[0].canonical, ...limits]);
       },
       evaluate: (ops, { engine: ce, numericApproximation }) => {
         if (ops.length !== 2 || !isFunction(ops[1], 'Limits')) return undefined;
-        const [variable, contour, upper] = ops[1].ops;
+        const variable = ops[1].op1;
+        let [, contour, upper] = ops[1].ops;
+        // A symbol whose value is a contour, `(z, C)`, is in the upper slot:
+        // the canonical handler moves only a literal contour, because the
+        // value of `C` can change.
+        if (
+          sym(contour) === 'Nothing' &&
+          isSymbol(upper) &&
+          CONTOUR_OPERATORS.has(upper.evaluate().operator)
+        ) {
+          contour = upper;
+          upper = ce.Nothing;
+        }
         if (
           !isSymbol(variable) ||
           !contour ||

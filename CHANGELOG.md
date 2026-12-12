@@ -141,6 +141,15 @@
 
 ### Resolved Issues
 
+- **An integral around a closed path written with the variable and the
+  contour only is now computed** (CE-1853).
+  `CircularIntegrate(1/z, (z, CircleContour(0, 1)))` stayed unevaluated,
+  because the contour was read as an upper bound, and only
+  `(z, CircleContour(0, 1), Nothing)` gave `2i * pi`. Both forms now give
+  `2i * pi`. The same applies to `RectangleContour`, `PolygonContour` and
+  the equation of a circle, `|z| = 2`, and to a symbol whose value is a
+  contour.
+
 - **An input that the option `inputs` of `compile()` gives the type
   `unknown` declines** (CE-1546). With
   `compile(ce.box(['Add', 'external', 2]), { inputs: { external: 'unknown' } })`,
