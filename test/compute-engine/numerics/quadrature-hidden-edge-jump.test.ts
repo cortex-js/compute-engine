@@ -165,6 +165,36 @@ describe('THE ERRORS OF INNER INTEGRALS', () => {
     }
   );
 
+  describe('each inner error is compared with its own tolerance', () => {
+    // `∫₀¹ I(y)/y² dy = 4/3`. Next to `y = 0`, `I(y)` is very small, its
+    // tolerance is the absolute `atol`, and the values `I(y)/y²` are large:
+    // the unused tolerance there must not cover the errors of `I` at the
+    // other nodes.
+    const of = (I: (lo: number, hi: number) => number) => (y: number) =>
+      I(0, y) / y ** 1.5 / Math.sqrt(y);
+    const fine = (lo: number, hi: number) =>
+      adaptiveQuadrature((x) => Math.sqrt(x), lo, hi).estimate;
+
+    test.each([false, true])('measured: %s', (measure) => {
+      const run = (f: (y: number) => number) =>
+        adaptiveQuadrature(f, 0, 1, {
+          nestedErrors: true,
+          replayIntegrand: measure ? f : undefined,
+        });
+      // `I` on two panels does not converge.
+      const coarse = run(of(inner));
+      expect(Math.abs(coarse.estimate - 4 / 3)).toBeLessThanOrEqual(
+        coarse.error
+      );
+      expect(coarse.error).toBeGreaterThan(1e-3);
+      expect(coarse.converged).toBe(false);
+      // `I` converges at every node: so does the outer integral.
+      const converged = run(of(fine));
+      expect(Math.abs(converged.estimate - 4 / 3)).toBeLessThan(1e-10);
+      expect(converged.converged).toBe(true);
+    });
+  });
+
   test('an inner integral over (−∞, ∞) is counted once', () => {
     // The two halves `(−∞, 0]` and `[0, ∞)` of the inner integral, on two
     // panels each, do not converge.
@@ -304,7 +334,10 @@ describe('THE ERRORS OF INNER INTEGRALS', () => {
       expect(insideReplay()).toBe(false);
       // A quadrature that runs after it computes its inner integrals, and
       // collects their errors.
-      expectError(errorOf(() => 1e-6 * J().estimate), 1e-6 * e);
+      expectError(
+        errorOf(() => 1e-6 * J().estimate),
+        1e-6 * e
+      );
     });
 
     test('the integrand can tell that it is evaluated for a measure', () => {

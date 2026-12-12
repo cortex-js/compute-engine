@@ -67,6 +67,14 @@
   `Series` has no compiled form, as before
   (#709, contributed by [enumeratio](https://github.com/enumeratio)).
 
+- **A numeric integral of an integral no longer accepts inner integrals
+  that missed their tolerance.** In `NIntegrate`, or in `.N()` of an
+  `Integrate` whose integrand holds another integral, the inner integrals
+  that met their tolerance with a margin could hide the inner integrals
+  that missed it. The outer quadrature then took its result as final, with
+  an error far above its tolerance, and tried no other method. Now each
+  inner integral must meet its own tolerance. (CE-1059)
+
 ## 0.219.0 _2026-12-12_
 
 ### New Features
