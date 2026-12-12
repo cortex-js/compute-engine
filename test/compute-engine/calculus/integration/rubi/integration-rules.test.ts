@@ -1116,6 +1116,38 @@ describe('Rubi error functions and Fungrim special values', () => {
     checkPrimitive(ce, ce.function('LambertW', [x.pow(ce.number([1, 4])).mul(2)]).pow(-3));
   });
 
+  test('Lambert W moments keep independent powers and scales symbolic', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const m = ce.symbol('m');
+    const p = ce.symbol('p');
+    const d = ce.symbol('d');
+    const w = ce.function('LambertW', [x.mul(2)]);
+    const shifted = ce.function('LambertW', [x.mul(2).add(1)]);
+    const power = w.mul(3).pow(p);
+    for (const f of [
+      x.pow(m).mul(power),
+      power.div(x),
+      shifted.mul(3).pow(p),
+      x.pow(m).div(d.add(d.mul(w))),
+      x.pow(3).div(d.add(d.mul(shifted))),
+      x.pow(p.neg().sub(ce.One)).mul(power),
+    ]) {
+      const primitive = ce.function('Integrate', [f, x]).evaluate();
+      expect(primitive.has('Integrate')).toBe(false);
+      for (const params of [{ m: 0.25, p: 0.6, d: 2 }, { m: -2.5, p: 0.3, d: -3 }]) {
+        const at = (t: number) => primitive.subs({ ...params, x: t }).N().re;
+        for (const t of [0.43, 0.89]) {
+          const y = f.subs({ ...params, x: t }).N().re;
+          const error = (at(t + 1e-5) - at(t - 1e-5)) / 2e-5 - y;
+          expect(Math.abs(error)).toBeLessThan(1e-6 * Math.max(1, Math.abs(y)));
+        }
+      }
+    }
+    for (const f of [w.pow(x), w.pow(p.add(x)), ce.One.div(d.add(w.mul(2)))])
+      expect(ce._integrationProvider!(f, 'x')?.has('Integrate') ?? true).toBe(true);
+  }, 30_000);
+
   test('the regular Lambert W primitive differentiates through Kummer M', () => {
     const ce = rubiEngine();
     const x = ce.symbol('x');
@@ -1233,6 +1265,59 @@ describe('guarded Fungrim postprocessing', () => {
     ]]);
     const expected = ce.expr(['CosIntegral', ['Add', 'x', ['Multiply', 2, 'Pi']]]);
     expect(simplifyAntiderivative(shifted).isSame(expected)).toBe(true);
+  });
+
+  test('Kummer products simplify only with a matching factor', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    ce.declare('a', 'real');
+    const x = ce.symbol('x');
+    const kummer = ce.function('Hypergeometric1F1', [ce.One, ce.number(2), x]);
+    expect(simplifyAntiderivative(x.mul(kummer)).isSame(ce.E.pow(x).sub(ce.One))).toBe(true);
+    const transformed = ce.expr(['Multiply', ['Exp', 'x'],
+      ['Hypergeometric1F1', ['Subtract', 3, 'a'], 3, ['Negate', 'x']]]);
+    expect(simplifyAntiderivative(transformed).isSame(
+      ce.expr(['Hypergeometric1F1', 'a', 3, 'x'])
+    )).toBe(true);
+    const erf = ce.function('Erf', [x]);
+    for (const [a, z, scale] of [
+      [ce.Half, x.pow(2).neg(), ce.One],
+      [ce.One, x.pow(2), ce.E.pow(x.pow(2).neg())],
+    ]) {
+      const product = ce.function('Multiply', [
+        x.mul(2).mul(scale).div(ce.Pi.sqrt()),
+        ce.function('Hypergeometric1F1', [a, ce.number([3, 2]), z]),
+      ]);
+      expect(simplifyAntiderivative(product).isSame(erf)).toBe(true);
+    }
+    for (const f of [
+      kummer, kummer.mul(ce.symbol('a')), kummer.mul(x.sqrt()),
+      ce.expr(['Multiply', 'x', ['Hypergeometric1F1', 1, 2.000000000000001, 'x']]),
+      ce.expr(['Multiply', ['Exp', 'x'],
+        ['Hypergeometric1F1', ['Subtract', -1, 'a'], -1, ['Negate', 'x']]]),
+    ]) expect(simplifyAntiderivative(f)).toBe(f);
+  });
+
+  test('the optional Kummer reduction preserves the value at W(0)', () => {
+    const ce = new ComputeEngine();
+    loadIntegrationRules(ce, { postprocess: simplifyAntiderivative });
+    const x = ce.symbol('x');
+    const w = ce.function('LambertW', [x]);
+    const m = ce.function('Hypergeometric1F1', [ce.One, ce.number(2), w.mul(2)]);
+    const reduced = simplifyAntiderivative(w.pow(3).mul(m));
+    expect(reduced.has('Hypergeometric1F1')).toBe(false);
+    expect(reduced.subs({ x: 0 }).N().isSame(0)).toBe(true);
+    const factored = ce.function('Multiply', [w.pow(3), ce.One.sub(m.mul(3))]);
+    const compact = simplifyAntiderivative(factored);
+    expect(compact.has('Hypergeometric1F1')).toBe(false);
+    for (const t of [0, -0.2, 0.5])
+      expect(compact.subs({ x: t }).N().re).toBeCloseTo(factored.subs({ x: t }).N().re, 12);
+    const f = w.pow(2).div(x.pow(2));
+    const p = ce.function('Integrate', [f, x]).evaluate();
+    expect(p.has('Hypergeometric1F1')).toBe(false);
+    expect(p.has('Integrate')).toBe(false);
+    const at = (t: number) => p.subs({ x: t }).N().re;
+    expect((at(0.50001) - at(0.49999)) / 2e-5).toBeCloseTo(f.subs({ x: 0.5 }).N().re, 7);
   });
 
   test('automatically reduces a closed primitive without installing identities', () => {

@@ -1,6 +1,7 @@
 import type { Expression } from '../types-expression.js';
 import type { IComputeEngine } from '../types-engine.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import { subsWithCapture } from '../boxed-expression/subs-capture-mode.js';
 import {
   boxCompiledRule,
@@ -31,6 +32,9 @@ const selected = new Set([
   '3cc884', // square root of a real square
   '4c1e1e', // principal log of an exponential
   'f516e3', // principal arctangent of a tangent
+  '98688d',
+  'abadc7', // Kummer M products equal to erf
+  'be533c', // Kummer transformation
 ]);
 const rules = FUNGRIM_CORE.rules.filter(
   (r) => r.target === 'simplify' && selected.has(r.id.slice('fungrim:'.length))
@@ -86,6 +90,7 @@ const transparent = new Set([
   'FresnelC',
   'ExpIntegralEi',
   'LogIntegral',
+  'Hypergeometric1F1',
 ]);
 
 // Cofunction shifts in Rubi can leave x/2 − π/2 + π/4 + π/4 inside
@@ -116,6 +121,103 @@ function collectPi(e: Expression): Expression {
   return ce.function('Add', rest);
 }
 
+// At a = 1, b = 2 the series in Fungrim a61f01 gives
+// z M(1,2,z) = exp(z) − 1. Consume a matching factor in the product so
+// that no division by z is introduced, including at W(0).
+function kummerProduct(e: Expression): Expression {
+  if (!isFunction(e)) return e;
+  const factors = [...e.ops];
+  let i = factors.findIndex((op) => op.operator === 'Hypergeometric1F1');
+  let m = factors[i];
+  let coefficient: Expression | undefined;
+  // Integration by parts also leaves w^k (1 + c M). Consume one w
+  // across the two terms without expanding the rest of the primitive.
+  if (i < 0) {
+    for (const [j, sum] of factors.entries()) {
+      if (!isFunction(sum) || sum.operator !== 'Add' || sum.nops !== 2)
+        continue;
+      const term = sum.op1.isSame(1)
+        ? sum.op2
+        : sum.op2.isSame(1)
+          ? sum.op1
+          : undefined;
+      if (
+        !term ||
+        !isFunction(term) ||
+        term.operator !== 'Multiply' ||
+        term.nops !== 2 ||
+        !isNumber(term.op1) ||
+        !term.op1.isExact ||
+        term.op2.operator !== 'Hypergeometric1F1'
+      )
+        continue;
+      coefficient = term.op1;
+      m = term.op2;
+      i = j;
+      break;
+    }
+  }
+  if (
+    i < 0 ||
+    !isFunction(m) ||
+    !isLibraryOperator(m, 'Hypergeometric1F1') ||
+    m.nops !== 3 ||
+    !isNumber(m.op1) ||
+    !m.op1.isExact ||
+    !isNumber(m.op2) ||
+    !m.op2.isExact ||
+    !m.op1.isSame(1) ||
+    !m.op2.isSame(2)
+  )
+    return e;
+  const ce = e.engine;
+  const z = m.op3;
+  let base = z;
+  let scale = ce.One;
+  if (
+    isFunction(z) &&
+    z.operator === 'Multiply' &&
+    z.nops === 2 &&
+    isNumber(z.op1) &&
+    z.op1.isExact &&
+    z.op1.isInteger &&
+    !z.op1.isSame(0)
+  ) {
+    scale = z.op1;
+    base = z.op2;
+  }
+  if (
+    base.isFinite === false ||
+    !(
+      base.type.matches('complex') ||
+      (isFunction(base) &&
+        base.nops === 1 &&
+        isLibraryOperator(base, 'LambertW'))
+    )
+  )
+    return e;
+  for (let j = 0; j < factors.length; j++) {
+    if (j === i) continue;
+    const f = factors[j];
+    if (f.isSame(base)) factors[j] = ce.One;
+    else if (
+      isFunction(f) &&
+      f.operator === 'Power' &&
+      f.op1.isSame(base) &&
+      isNumber(f.op2) &&
+      f.op2.isInteger &&
+      f.op2.isExact &&
+      f.op2.re > 1
+    )
+      factors[j] = base.pow(f.op2.sub(ce.One));
+    else continue;
+    const value = ce.E.pow(z).sub(ce.One).div(scale);
+    factors[i] = coefficient ? base.add(coefficient.mul(value)) : value;
+    return ce.function('Multiply', factors);
+  }
+  return e;
+}
+
 // Charge more for functions that a closed form can eliminate. Count the
 // entire tree, even opaque subtrees, before any matching or rebuilding.
 function cost(expr: Expression): number {
@@ -123,7 +225,7 @@ function cost(expr: Expression): number {
   function visit(e: Expression): number {
     if (--remaining < 0) return Infinity;
     let total =
-      e.operator === 'PolyLog'
+      e.operator === 'PolyLog' || e.operator === 'Hypergeometric1F1'
         ? 13
         : ['Gamma', 'Arctan', 'Ln', 'Sin'].includes(e.operator)
           ? 5
@@ -188,6 +290,19 @@ export function simplifyAntiderivative(primitive: Expression): Expression {
       : e;
     const node = collectPi(rebuilt);
     let best = node;
+    if (node.operator === 'Multiply' && isFunction(node)) {
+      const m = node.ops.find((op) => op.operator === 'Hypergeometric1F1');
+      if (
+        !m &&
+        !node.ops.some(
+          (op) => op.operator === 'Add' && op.has('Hypergeometric1F1')
+        )
+      )
+        return node;
+      if (attempts-- <= 0) return node;
+      best = kummerProduct(node);
+      if (!m || !isLibraryOperator(m, 'Hypergeometric1F1')) return best;
+    }
     for (const rule of byHead.get(node.operator) ?? []) {
       if (attempts-- <= 0) break;
       const next = rewrite(node, rule);

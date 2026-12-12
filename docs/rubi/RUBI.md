@@ -2385,6 +2385,33 @@ npx tsx scripts/rubi/benchmark.ts --shipped --seed 5 --chapter '8 Special functi
 npx tsx scripts/rubi/benchmark.ts --shipped --seed 5 --chapter '8 Special functions/8.9 Product logarithm function.m' --report /tmp/8.9.json
 ```
 
+### Symbolic Lambert W powers and Kummer products
+
+For w = W(a xⁿ), write q = (m+1)/n and v = p+q. A primitive of
+xᵐ (c w)ᵖ/(1+w) is x^(m+1) (c w)ᵖ R(v)/n. The substitution requires
+n ≠ 0 and a fixed branch. The series in Fungrim a61f01 gives
+R(v) = ₁F₁(1, v+1, −qw)/v by matching coefficients in
+w R′(v) + (v+qw) R(v) = 1, with the derivative taken in w. Without
+the divisor, use R(v) + w R(v+1) = (1 − p R(v))/q for q ≠ 0.
+The generic formulas assume nonsingular parameters. Substitute exceptional
+values into the integrand first so the q = 0 and nonpositive integer v
+cases can take the logarithm or exponential integral paths.
+
+On all 398 problems of §8.9, seed 5, the shipped engine went from 349
+verified at `56cde3252` to 386. No verified answer was lost. The 12
+unresolved problems all have `CannotIntegrate` in the Rubi reference.
+The paired check gave the same outcomes with the optional postprocessor
+enabled. It eliminated ₁F₁ from 16 answers (#75, 86, 170, 184, 260,
+287–290, 336–338, 382–385). Their combined node count increased from
+469 to 504. The cost function charges more for ₁F₁ than for arithmetic.
+The reduction uses z ₁F₁(1, 2, z) = exp(z) − 1 with an existing factor
+of z, preserving the value at zero. The pass also recognizes the guarded
+Fungrim products 98688d, abadc7 and be533c.
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --compare-postprocess --seed 5 --chapter '8 Special functions/8.9 Product logarithm function.m' --report /tmp/8.9-pair.json
+```
+
 ## 6. Roadmap Coupling (what to prioritize and why)
 
 > Status (2026-06-13): items 2, 4, 10, 14, 15, and 16 are all **done** (see

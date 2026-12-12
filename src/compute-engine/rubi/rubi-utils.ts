@@ -4688,15 +4688,21 @@ function xPowerExponent(t: Expression, x: string): Expression | null {
 // w R′(v) + (v+qw) R(v) = 1, where the derivative is with respect to w.
 // The recurrence v R(v) + qw R(v+1) = 1 raises negative indices.
 // Keep (c w)ᵖ intact so fractional powers keep their original branch.
-function lambertMoment(w: Expression, q: number, v: number): Expression {
+function lambertMoment(
+  w: Expression,
+  q: Expression,
+  index: Expression
+): Expression {
   const ce = w.engine;
-  const index = ce.number([2 * v, 2]);
-  if (q === 0) return v === 0 ? w.ln() : ce.One.div(index);
-  const z = w.mul(ce.number([2 * q, 2]));
-  if (v === 0) return ce.function('ExpIntegralEi', [z]).div(ce.E.pow(z));
-  if (v < 0) return ce.One.sub(z.mul(lambertMoment(w, q, v + 1))).div(index);
-  // The regular solution for v > 0 is ₁F₁(1; v+1; −qw)/v. Unlike
-  // reduction to erf or erfi divided by a root it stays finite at w = 0.
+  if (q.isSame(0)) return index.isSame(0) ? w.ln() : ce.One.div(index);
+  const z = w.mul(q);
+  if (index.isSame(0))
+    return ce.function('ExpIntegralEi', [z]).div(ce.E.pow(z));
+  if (isNumber(index) && index.re < 0)
+    return ce.One.sub(z.mul(lambertMoment(w, q, index.add(1)))).div(index);
+  // Fungrim a61f01 gives R(v) = ₁F₁(1; v+1; −qw)/v. The regular
+  // solution is finite at w = 0. For symbolic v this formula assumes
+  // v is not a nonpositive integer. Literal exceptions use the cases above.
   return ce
     .function('Hypergeometric1F1', [ce.One, index.add(1), z.neg()])
     .div(index);
@@ -4707,7 +4713,8 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
   if (!u.has('LambertW') || !u.isPure) return null;
   const ce = u.engine;
   let weightPower: Expression = ce.Zero;
-  let p = 0;
+  let p: Expression = ce.Zero;
+  let scale: Expression = ce.One;
   let power: Expression = ce.One;
   let w: Expression | undefined;
   let divisor: Expression | undefined;
@@ -4720,13 +4727,19 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
       weightPower = recanonicalize(ce, k);
       continue;
     }
-    if (!isNumber(k) || !k.isExact || Math.abs(k.re) > 8) return null;
+    if (k.has(x)) return null;
+    if (
+      isNumber(k)
+        ? !k.isExact || Math.abs(k.re) > 8 || !k.mul(2).isInteger
+        : k.unknowns.length === 0
+    )
+      return null;
     if (base.operator === 'Add' && k.isSame(-1) && !divisor) {
       if (base.ops?.length !== 2) return null;
       const [a, b] = base.ops;
       divisor = a.isSame(1) ? b : b.isSame(1) ? a : undefined;
       // Multiplication can distribute x^j over 1+w in the denominator.
-      if (!divisor && weightPower.isSame(0)) {
+      if (!divisor) {
         const [weight, product] = a.operator === 'Multiply' ? [b, a] : [a, b];
         const j =
           weight.symbol === x
@@ -4734,33 +4747,33 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
             : weight.operator === 'Power' && weight.op1?.symbol === x
               ? weight.op2
               : null;
-        if (
-          !isNumber(j) ||
-          !j.isInteger ||
-          Math.abs(j.re) > 8 ||
-          product.operator !== 'Multiply' ||
-          product.ops?.length !== 2
-        )
+        if (product.operator !== 'Multiply' || product.ops?.length !== 2)
           return null;
         const [l, r] = product.ops;
         divisor = l.isSame(weight) ? r : r.isSame(weight) ? l : undefined;
-        weightPower = j.neg();
+        if (!weight.has(x)) {
+          if (zeroQ(weight)) return null;
+          scale = recanonicalize(ce, weight);
+        } else {
+          if (
+            !weightPower.isSame(0) ||
+            !isNumber(j) ||
+            !j.isInteger ||
+            Math.abs(j.re) > 8
+          )
+            return null;
+          weightPower = j.neg();
+        }
       }
       if (divisor?.operator !== 'LambertW') return null;
       continue;
     }
     const dep =
       base.operator === 'Multiply' ? base.ops?.filter((f) => f.has(x)) : [base];
-    if (
-      w ||
-      dep?.length !== 1 ||
-      dep[0].operator !== 'LambertW' ||
-      !k.mul(2).isInteger
-    )
-      return null;
+    if (w || dep?.length !== 1 || dep[0].operator !== 'LambertW') return null;
     w = dep[0];
     scaled = base !== w;
-    p = k.re;
+    p = recanonicalize(ce, k);
     power = recanonicalize(ce, t);
   }
   w ??= divisor;
@@ -4777,14 +4790,17 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
   // For positive integral q and v, cancel powers of w analytically.
   // z^q w^p R(v) = exp(qw) Pᵥ(w) with z = w exp(w) and Pᵥ = w^v R(v).
   // This polynomial has no removable division by W(0).
-  const polynomial = (q: number): Expression | null => {
-    const v = p + q;
+  const polynomial = (ratio: Expression): Expression | null => {
+    if (!isNumber(p) || !isNumber(ratio)) return null;
+    const q = ratio.re;
+    const v = p.re + q;
     if (
       scaled ||
       q <= 0 ||
       !Number.isInteger(q) ||
       !Number.isInteger(v) ||
-      v < 1
+      v < 1 ||
+      v > 17
     )
       return null;
     let r = ce.One.div(q);
@@ -4792,29 +4808,34 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
     if (!divisor) r = W.pow(v).sub(r.mul(p)).div(q);
     return ce.E.pow(W.mul(q)).mul(r);
   };
-  const moment = (q: number) => {
-    const r = lambertMoment(W, q, p + q);
+  const moment = (q: Expression) => {
+    const index = p.add(q);
+    // Large opposite symbolic offsets can cancel to a large negative
+    // integer even when neither exponent is a literal.
+    if (isNumber(index) && index.re < -17) return null;
+    const r = lambertMoment(W, q, index);
     if (divisor) return r;
     // Multiplying by 1+w adds w R(p+q+1). Use the recurrence for q ≠ 0.
-    if (q === 0) return r.add(W.mul(lambertMoment(W, 0, p + 1)));
-    return ce.One.sub(r.mul(ce.number([2 * p, 2]))).div(ce.number([2 * q, 2]));
+    if (q.isSame(0)) return r.add(W.mul(lambertMoment(W, q, p.add(1))));
+    return ce.One.sub(r.mul(p)).div(q);
   };
-  const n = xPowerExponent(arg, x);
-  if (n) {
-    // The recurrence needs only q, so x^(2n−1) W(a x^n)^p also
-    // works. Verify the exponent relation exactly before using it.
-    if (n.isSame(0) || !(n.symbol || (isNumber(n) && n.isExact))) return null;
-    const total = weightPower.add(1);
-    const ratio = total.div(n);
-    if (
-      !isNumber(ratio) ||
-      !ratio.isExact ||
-      !ratio.mul(2).isInteger ||
-      Math.abs(ratio.re) > 9 ||
-      !n.mul(ratio).isSame(total)
-    )
+  const exponent = xPowerExponent(arg, x);
+  if (exponent) {
+    const n = recanonicalize(ce, exponent);
+    if (n.isSame(0) || (isNumber(n) ? !n.isExact : n.unknowns.length === 0))
       return null;
-    const q = ratio.re;
+    const total = weightPower.add(1);
+    const q = total.div(n);
+    // Bound the numeric recurrence. Leave independent parameters symbolic.
+    if (isNumber(q)) {
+      if (
+        !q.isExact ||
+        !q.mul(2).isInteger ||
+        Math.abs(q.re) > 9 ||
+        !n.mul(q).isSame(total)
+      )
+        return null;
+    } else if (q.unknowns.length === 0) return null;
     const regular = polynomial(q);
     if (regular) {
       const a =
@@ -4824,9 +4845,11 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
               arg.ops.filter((f) => !f.has(x))
             )
           : ce.One;
-      return regular.div(a.pow(q)).div(n);
+      return regular.div(a.pow(q)).div(n).div(scale);
     }
-    return ce.symbol(x).pow(total).mul(power).mul(moment(q)).div(n);
+    const factor = moment(q);
+    if (!factor) return null;
+    return ce.symbol(x).pow(total).mul(power).mul(factor).div(n).div(scale);
   }
   if (!isNumber(weightPower) || !weightPower.isExact || !weightPower.isInteger)
     return null;
@@ -4839,16 +4862,20 @@ export function lambertIntegral(u: Expression, x: string): Expression | null {
   let sum = ce.Zero;
   let choose = 1;
   for (let j = 0; j <= m; j++) {
-    const term =
-      polynomial(j + 1) ??
-      z
+    const q = ce.number(j + 1);
+    let term = polynomial(q);
+    if (!term) {
+      const factor = moment(q);
+      if (!factor) return null;
+      term = z
         .pow(j + 1)
-        .mul(moment(j + 1))
+        .mul(factor)
         .mul(power);
+    }
     sum = sum.add(term.mul(a.neg().pow(m - j)).mul(choose));
     choose = (choose * (m - j)) / (j + 1);
   }
-  return sum.div(b.pow(m + 1));
+  return sum.div(b.pow(m + 1)).div(scale);
 }
 
 /** Close two residuals of §8.3. Rules 7 and 8 reach E₀ after parts.

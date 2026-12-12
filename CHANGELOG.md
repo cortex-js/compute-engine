@@ -2,6 +2,12 @@
 
 ### New Features
 
+- **Integrate symbolic powers of Lambert W.** The optional Rubi library
+  handles independent powers of x and Lambert W, including products
+  divided by a constant multiple of one plus Lambert W. The optional
+  Fungrim pass can replace matching Kummer products with exponentials
+  or error functions.
+
 - **US fluid ounces and imperial gallons.** Use `flOzUS` and `galImp` in
   Epsil, LaTeX and MathJSON. The symbol `oz` still measures mass and
   `gal` still means the US liquid gallon.
