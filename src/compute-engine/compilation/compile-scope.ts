@@ -18,6 +18,7 @@ import {
   isBlockLocalBinding,
   readsActivation,
 } from '../boxed-expression/binders.js';
+import { optionalParameterDefault } from '../boxed-expression/function-literal.js';
 import { lookup } from '../function-utils.js';
 import { CompileDeclineError } from './diagnostics.js';
 
@@ -166,7 +167,15 @@ export function compilationScope(
         e as unknown as { _resolutionScope?(): Scope | undefined }
       )._resolutionScope?.();
       if (scope === undefined) {
-        if (!bound?.has(e.symbol)) activationsRead.add(e.symbol);
+        // A generated integrand's Block can also carry the enclosing
+        // call's parameter (CE-2778). A read of that very definition
+        // still needs the current activation, even inside the Block.
+        if (
+          !bound?.has(e.symbol) ||
+          (e.valueDefinition !== undefined &&
+            e.valueDefinition === halfOf(lookup(e.symbol, current)))
+        )
+          activationsRead.add(e.symbol);
         continue;
       }
       const def = e.valueDefinition ?? e.operatorDefinition;
@@ -251,6 +260,23 @@ export function compilationScope(
       defs.add(def);
     }
     const op = e.operatorDefinition;
+    // A canonical function's body Block binds its parameters. The other
+    // operands declare those names, so visiting them as reads would pin a
+    // same-named caller input to the current scope (CE-2880). Visit
+    // default expressions separately from their parameter names.
+    if (
+      name === 'Function' &&
+      e.isCanonical &&
+      op !== undefined &&
+      op === halfOf(library?.bindings.get(name))
+    ) {
+      if (e.ops[0]) stack.push([e.ops[0], inner]);
+      for (let i = 1; i < e.ops.length; i++) {
+        const value = optionalParameterDefault(e.ops[i]);
+        if (value) stack.push([value, inner]);
+      }
+      continue;
+    }
     follow(op, () => op?._lambdaLiteral);
     followValue(name, e.valueDefinition);
     // A number reads no name: it is not visited (CE-1946: the cost of a

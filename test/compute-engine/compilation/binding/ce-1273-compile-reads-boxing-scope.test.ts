@@ -64,6 +64,38 @@ describe('CE-1273 a compilation reads the scope the expression was boxed in', ()
 });
 
 describe('CE-1273 a popped scope and operands of two scopes', () => {
+  test.each(['theta', 't'])(
+    'CE-2880: the formal %s leaves the polar angle in its boxing scope',
+    (formal) => {
+      const ce = new ComputeEngine();
+      ce.assign('A', ['Function', ['Cos', formal], formal]);
+      ce.pushScope();
+      ce.declare('theta', 'real');
+      const expr = ce.box(['A', 'theta']);
+      const glsl = () => compile(expr, { to: 'glsl', fallback: false });
+      const active = glsl();
+      expect(active.success).toBe(true);
+      ce.popScope();
+      expect(glsl().code).toBe(active.code);
+      expect(compile(expr, { fallback: false }).run!({ theta: 0.5 })).toBe(
+        Math.cos(0.5)
+      );
+    }
+  );
+
+  test('CE-2880: a free name in the callee still conflicts with the caller', () => {
+    const ce = new ComputeEngine();
+    ce.declare('theta', 'real');
+    ce.assign('theta', 2);
+    ce.assign('A', ['Function', ['Add', 'theta', 't'], 't']);
+    ce.pushScope();
+    ce.declare('theta', 'real');
+    const expr = ce.box(['A', 'theta']);
+    ce.popScope();
+    expect(() => compile(expr, { fallback: false })).toThrow(
+      /the name `theta` is read from scopes that give it different definitions/
+    );
+  });
 
   test('a name that the operands read from two definitions declines', () => {
     const { ce } = shadowedWitness();
