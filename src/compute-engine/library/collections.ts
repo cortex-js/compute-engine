@@ -32597,12 +32597,18 @@ function takeCells(expr: Expression, route: CallbackRoute): ElementSteps {
  * called `keep` 8 times when `keep` counted its calls. When the walk of the
  * source gives up (a `Filter` with a long run of rejected elements), the walk
  * ends, as in `takeCells`.
+ *
+ * The source is opened when the iterator is made, as in `takeCells`: the
+ * cycle guard of `BoxedSymbol.each()` spans only its synchronous body, so a
+ * source opened at the first step escaped it, and the cycle
+ * `a := Take(b, 2)`, `b := Drop(a, 1)` overflowed the stack.
  */
 function walkAfter(xs: Expression, n: number): Iterator<Expression, undefined> {
+  const source = xs.each();
   return (function* () {
     let i = 0;
     try {
-      for (const x of xs.each()) if (i++ >= n) yield x;
+      for (const x of source) if (i++ >= n) yield x;
     } catch (e) {
       if (
         e instanceof CancellationError &&

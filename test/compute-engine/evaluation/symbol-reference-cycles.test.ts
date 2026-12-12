@@ -41,6 +41,15 @@ const CYCLES: [string, (ce: ComputeEngine) => void, (boolean | undefined)[]][] =
       [true],
     ],
     [
+      // `Rest` walks a lazy source in order, as `Drop` does.
+      'a := Take(b, 2), b := Rest(a)',
+      (ce) => {
+        ce.assign('a', ce.box(['Take', 'b', 2]));
+        ce.assign('b', ce.box(['Rest', 'a']));
+      },
+      [true],
+    ],
+    [
       'a := Append(b, 1), b := a',
       (ce) => {
         ce.assign('a', ce.box(['Append', 'b', 1]));
