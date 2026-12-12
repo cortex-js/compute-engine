@@ -37,7 +37,10 @@ import {
   isRecordOrRecordUnionShapedType,
   isTupleOrTupleUnionShapedType,
 } from '../collection-utils.js';
-import { isAssignedLocal } from './declared-local.js';
+import {
+  isAssignedLocal,
+  programVariableStatementsOf,
+} from './declared-local.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { indexedProtocolsWithFunction } from '../protocol-member-index.js';
 import { protocolEdges } from '../conformance-store.js';
@@ -3768,11 +3771,10 @@ class Walker {
         // one, and a stamp of the caller would then keep the effects of the
         // literal it saw: the caller re-derives instead, when
         // `_callableVersion` changes. The literal of a block local comes
-        // from the text of its block, which a write does not change.
-        if (
-          home === undefined &&
-          (stored !== undefined || writableCallableBinding(this.ce, name))
-        )
+        // from the text of its block, which a write does not change; the
+        // literal of a variable of a program holds only until a run or the
+        // host writes it.
+        if (writableCallableBinding(this.ce, name))
           this.state.consultsRegistry = true;
         if (stored !== undefined) {
           // A stored literal already walked into this accumulator at this
@@ -4778,6 +4780,20 @@ function storedFunctionLiteral(
   if (!bindingCouldHoldFunction(def.value.type?.type as Type | undefined))
     return undefined;
   const value = def.value.value;
+  // A variable of a program has no value before a run of the program: the
+  // walk reads the literal that the statements of the program give it. A
+  // canonical literal reads its names from the scope of its body; a literal
+  // of the text, recorded before the program is canonicalized, reads them
+  // from the scope of the program.
+  if (value === undefined && def.value._programVariable) {
+    const statements = programVariableStatementsOf(def.value);
+    if (statements === undefined) return undefined;
+    const literal = textLiteral(name, statements);
+    if (literal === undefined) return undefined;
+    if (literal.isCanonical) return { literal };
+    const home = homeBinding(name, walkHome ?? ce.context.lexicalScope)?.scope;
+    return home === undefined ? undefined : { literal, home };
+  }
   if (value === undefined || !isFunction(value, 'Function')) return undefined;
   return { literal: value };
 }
@@ -4798,11 +4814,11 @@ function writableCallableBinding(ce: ComputeEngine, name: string): boolean {
   return bindingCouldHoldFunction(value.type?.type as Type | undefined);
 }
 
-/** The answers of `blockLocalLiteral()`, for each list of statements that
- * the registry holds (`blockStatementsOf()`) and each name (`null` for
- * none). An entry of the registry that changes is a new list, which starts
- * with no answers. */
-const blockLocalLiterals = new WeakMap<
+/** The answers of `textLiteral()`, for each list of statements that a
+ * registry holds (`blockStatementsOf()`, `programVariableStatementsOf()`)
+ * and each name (`null` for none). An entry of a registry that changes is a
+ * new list, which starts with no answers. */
+const textLiterals = new WeakMap<
   readonly Expression[],
   Map<string, Expression | null>
 >();
@@ -4823,11 +4839,23 @@ const blockLocalLiterals = new WeakMap<
  */
 function blockLocalLiteral(name: string, scope: Scope): Expression | undefined {
   const statements = blockStatementsOf(scope);
-  if (statements === undefined) return undefined;
-  let memo = blockLocalLiterals.get(statements);
+  return statements === undefined ? undefined : textLiteral(name, statements);
+}
+
+/**
+ * The function literal that `statements`, the statements of a block or of a
+ * program as written, give `name`: the literal of the declaration of `name`
+ * when no other node of the statements writes it (`blockLocalLiteral()`), or
+ * `undefined`.
+ */
+function textLiteral(
+  name: string,
+  statements: readonly Expression[]
+): Expression | undefined {
+  let memo = textLiterals.get(statements);
   if (memo === undefined) {
     memo = new Map();
-    blockLocalLiterals.set(statements, memo);
+    textLiterals.set(statements, memo);
   }
   const known = memo.get(name);
   if (known !== undefined) return known ?? undefined;

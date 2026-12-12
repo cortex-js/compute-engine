@@ -34,6 +34,12 @@
 
 ### Bug Fixes
 
+- **`parallel for` refuses a call of a top-level function variable that
+  prints** (CE-2724). With `let f = () => print(1)`, `epsil check` now
+  reports `parallel-effect` for `parallel for i in 1..2 { f() }`, and
+  `epsil check --effects` reports `console` for a function that calls
+  `f`. Previously the check read such a call as pure.
+
 - **A protocol member imported under another name keeps its binding**
   (CE-2702). After importing `area as measure`, a call to `measure`
   reaches the imported member even when the caller defines its own

@@ -1583,7 +1583,15 @@ surface):
   a function literal); a name declared by the host
   (`ce.declare('k', 'function')`), or by a statement run outside a block,
   is not marked, and with no value it keeps the optimistic reading of the
-  next bullets. An unannotated parameter keeps ruling (c).
+  next bullets. A variable of a program (`Program`, an Epsil top-level
+  `let`) with no value, before a run of the program, is read from the
+  statements of the program by the same rule as a local of a block (the
+  canonical statements once the program is canonicalized, so that the walk
+  reads their types); when they give it no literal, it keeps the
+  optimistic reading. From the first write of its value
+  (a run of its declaration, or a write by the host, also of no value), the
+  walk reads the value, and a caller re-derives its effects when a write
+  changes it. An unannotated parameter keeps ruling (c).
   A call head with no definition is a free head with a home scope: it is
   unresolved (`{any}`, next bullets) until a definition of the name is
   made on the chain of that scope, and that definition is then read. The

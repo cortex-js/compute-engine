@@ -1,8 +1,51 @@
 import type { Type } from '../../common/type/types.js';
+import type { Expression } from '../types-expression.js';
 import {
   beforeDefinitionWrite,
   registerDefinitionSideTable,
 } from './definition-restore-point.js';
+
+/**
+ * The statements of the program that declared each variable of a program,
+ * keyed by the value definition of the variable: the statements as written
+ * while the program is canonicalized, then its canonical statements. The
+ * effects of a call of the variable read its literal from them until the
+ * first write of its value (`storedFunctionLiteral()`,
+ * `effects-inference.ts`). A program declares a new definition for each of
+ * its variables, so an entry belongs to one program. A restore point puts
+ * an entry back with its definition.
+ */
+const PROGRAM_VARIABLE_STATEMENTS = new WeakMap<
+  object,
+  readonly Expression[]
+>();
+registerDefinitionSideTable(PROGRAM_VARIABLE_STATEMENTS);
+
+/** Record `statements`, the statements of a program, for the value
+ * definition `def` of a variable that the program declares. */
+export function noteProgramVariableStatements(
+  def: object,
+  statements: readonly Expression[]
+): void {
+  beforeDefinitionWrite(def);
+  PROGRAM_VARIABLE_STATEMENTS.set(def, statements);
+}
+
+/** The statements of the program that declared the variable whose value
+ * definition is `def`, or `undefined` once its value has been written. */
+export function programVariableStatementsOf(
+  def: object
+): readonly Expression[] | undefined {
+  return PROGRAM_VARIABLE_STATEMENTS.get(def);
+}
+
+/** Forget the statements of `def` at a write of its value: from then on,
+ * the value, or its absence, is what the variable holds. */
+export function forgetProgramVariableStatements(def: object): void {
+  if (!PROGRAM_VARIABLE_STATEMENTS.has(def)) return;
+  beforeDefinitionWrite(def);
+  PROGRAM_VARIABLE_STATEMENTS.delete(def);
+}
 
 /** Sequence locals whose types cannot be narrowed by a use. */
 const DECLARED_LOCALS = new WeakSet<object>();

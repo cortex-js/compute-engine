@@ -11,6 +11,9 @@ import {
   hasErrors,
 } from '../../src/cli/format';
 import { main, type CliIo } from '../../src/cli/main';
+import { checkSource } from '../../src/cli/check';
+import { ComputeEngine } from '../../src/compute-engine';
+import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { isRecoverable } from '../../src/cli/repl';
 import {
   mkdirSync,
@@ -673,6 +676,101 @@ describe('Epsil CLI check --effects', () => {
     const { io, stdout } = makeIo();
     expect(await main(['check', '--json', '-e', PROGRAM], io)).toBe(0);
     expect(JSON.parse(stdout()).effects).toBeUndefined();
+  });
+
+  // CE-2724: the check runs before the program, so a variable of a
+  // top-level `let` has no value yet. A call of it is read from the literal
+  // that the program gives the variable, as for the local of a block.
+  describe('a call of a function that a top-level `let` holds (CE-2724)', () => {
+    const codes = (source: string, ce?: ComputeEngine): string[] =>
+      checkSource(source, undefined, { engine: ce }).diagnostics.map((d) =>
+        String(d.message[3] ?? d.message[0])
+      );
+
+    test('a `parallel for` that calls a function that prints is refused', () => {
+      expect(
+        codes('let f = () => print(1)\nparallel for i in 1..2 { f() }')
+      ).toEqual(['parallel-effect']);
+      expect(
+        codes('const f = () => print(1)\nparallel for i in 1..2 { f() }')
+      ).toEqual(['parallel-effect']);
+      expect(
+        codes(
+          'let f = () => print(1)\nfunction g() { f() }\nparallel for i in 1..2 { g() }'
+        )
+      ).toEqual(['parallel-effect']);
+    });
+
+    test('a function that calls it has its effects', async () => {
+      const { io, stdout } = makeIo();
+      const program = 'let f = () => print(1)\nfunction g() { f() }';
+      expect(await main(['check', '--effects', '-e', program], io)).toBe(0);
+      expect(stdout()).toBe('f (line 1): console\ng (line 2): console\n');
+    });
+
+    test('a pure function, a function that draws, and a typed index read are accepted', () => {
+      expect(
+        codes('let f = (x) => 2x\nparallel for i in 1..2 { f(i) }')
+      ).toEqual([]);
+      expect(
+        codes(
+          'let f = () => random()\nlet s = 0\nparallel for i in 1..3 { s += f() }'
+        )
+      ).toEqual([]);
+      expect(
+        codes(
+          'let fs: list<() pure -> number> = [() => 1]\nlet f = () => fs[1]()\nparallel for i in 1..2 { f() }'
+        )
+      ).toEqual([]);
+    });
+
+    test('a variable that the program assigns twice keeps the optimistic reading', () => {
+      expect(
+        codes(
+          'let f = () => print(1)\nf = () => 2\nparallel for i in 1..2 { f() }'
+        )
+      ).toEqual([]);
+    });
+
+    test('the program runs as before', () => {
+      const r = executeEpsil(
+        new ComputeEngine(),
+        'let f = (x) => 2x\nlet s = 0\nparallel for i in 1..3 { s += f(i) }\ns'
+      );
+      expect(r.diagnostics).toEqual([]);
+      expect(r.value.toString()).toBe('12');
+    });
+
+    test('after a run, a later program reads the value of the variable', () => {
+      const ce = new ComputeEngine();
+      executeEpsil(ce, 'let f = () => 2');
+      expect(codes('parallel for i in 1..2 { f() }', ce)).toEqual([]);
+      executeEpsil(ce, 'f = () => print(1)');
+      expect(codes('parallel for i in 1..2 { f() }', ce)).toEqual([
+        'parallel-effect',
+      ]);
+    });
+
+    test('a value cleared by the host is not read from the program again', () => {
+      const ce = new ComputeEngine();
+      executeEpsil(ce, 'let f = () => print(1)');
+      ce.assign('f', undefined);
+      expect(codes('parallel for i in 1..2 { f() }', ce)).toEqual([]);
+    });
+
+    test('a program that has not run: `withValues` keeps the literal, a write of no value ends it', () => {
+      const ce = new ComputeEngine();
+      const program = ce.box([
+        'Program',
+        ['Declare', 'f', ['Function', ['Print', 1]]],
+      ]);
+      const loop = 'parallel for i in 1..2 { f() }';
+      expect(codes(loop, ce)).toEqual(['parallel-effect']);
+      ce.withValues({ f: undefined }, () => program.evaluate());
+      expect(codes(loop, ce)).toEqual(['parallel-effect']);
+      ce.assign('f', undefined);
+      expect(codes(loop, ce)).toEqual([]);
+    });
   });
 });
 

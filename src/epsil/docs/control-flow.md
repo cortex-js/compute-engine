@@ -1398,7 +1398,14 @@ these rules. `epsil check` reports each one with its own code:
   over the functions instead: with `fs: list<() pure -> number>`,
   `parallel for f in fs { f() }` is accepted.
   A top-level `function` statement is prepared before the loop, even when
-  its definition is written after it, so its effects are checked too.
+  its definition is written after it, so its effects are checked too. A
+  top-level `let` or `const` whose value is a function literal has the
+  effects of that literal, when no other statement of the program assigns
+  the name or declares it again, also in an inner block: with
+  `let f = () => print(1)`, `parallel for i in 1..2 { f() }` is
+  `parallel-effect`. A call of any other top-level variable is not seen
+  before the program runs: with `let f` then `f = () => print(1)`, it is
+  inferred `pure`, as above.
 - No `break`, `continue` or `return` leaves the loop (`parallel-exit`). An
   inner loop of the body can use `break` and `continue`.
 

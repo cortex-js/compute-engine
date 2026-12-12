@@ -261,6 +261,7 @@ import {
   markDeclaredLocal,
   markFunctionStatementLocal,
   markSingleFunctionLocal,
+  noteProgramVariableStatements,
   recordSingleFunctionSignature,
 } from '../boxed-expression/declared-local.js';
 import { isProtocolDispatcher } from '../engine-protocols.js';
@@ -5788,6 +5789,8 @@ function canonicalSequence(
   // that name would capture the later reads of the absence marker (a
   // `Missing` operand read as a local of the declared type) or the head of a
   // qualified name.
+  // The value definitions of the variables that this program declares.
+  const programVariables: object[] = [];
   const hoistDeclared = (scope: Scope, name: string): void => {
     if (UNBINDABLE_NAMES.has(name)) return;
     const existing = scope.bindings.get(name);
@@ -5824,8 +5827,15 @@ function canonicalSequence(
     // A block local, not a free symbol: see `_blockLocal`.
     if (isValueDef(hoisted)) {
       hoisted.value._blockLocal = !program || !functions.has(name);
-      if (program && !functions.has(name))
+      if (program && !functions.has(name)) {
         hoisted.value._programVariable = true;
+        // The text of the program, which the effects of a call of the
+        // variable read until a run gives it a value
+        // (`storedFunctionLiteral()`, `effects-inference.ts`). The
+        // canonical statements replace it below.
+        noteProgramVariableStatements(hoisted.value, ops);
+        programVariables.push(hoisted.value);
+      }
       if (program && functions.has(name))
         (
           hoisted as typeof hoisted & { _declaredByStatement?: boolean }
@@ -6104,6 +6114,10 @@ function canonicalSequence(
         )
       );
   }
+  // A canonical literal has the types that its walk reads (the stated
+  // effects of a typed index read, `fs[1]()`), which the text does not.
+  for (const def of programVariables)
+    noteProgramVariableStatements(def, statements);
   const result = ce._fn(head, statements, program ? undefined : { scope });
   if (program) noteProgramSourceOrder(result, order);
   return result;

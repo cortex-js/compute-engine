@@ -88,7 +88,12 @@ import {
   withArrowEffects,
 } from './effects-inference.js';
 import { noteOverlapAdmitted } from './store-admission.js';
-import { recordSingleFunctionSignature } from './declared-local.js';
+import {
+  forgetProgramVariableStatements,
+  noteProgramVariableStatements,
+  programVariableStatementsOf,
+  recordSingleFunctionSignature,
+} from './declared-local.js';
 import { isEffectSubset, unionEffectSets } from '../../common/type/effects.js';
 import { declaredTypeError } from './type-compatibility-error.js';
 import { installParameterDefaults } from './parameter-defaults.js';
@@ -923,6 +928,11 @@ export class _BoxedValueDefinition
         : undefined;
     if (record !== undefined) record.set(this, v);
     else this._value = v;
+    // A variable of a program holds what was written from now on, also no
+    // value, not the literal of the statements of the program
+    // (`storedFunctionLiteral()`).
+    if (record === undefined && this._programVariable)
+      forgetProgramVariableStatements(this);
     // The type of a definition that holds a function literal is inferred
     // from the literal now: record the types of the bindings that its body
     // reads from outside it, so that a call after one of them changed type
@@ -1112,6 +1122,7 @@ export class _BoxedValueDefinition
       inferredType: this.inferredType,
       _blockLocal: this._blockLocal,
       _programVariable: this._programVariable,
+      programStatements: programVariableStatementsOf(this),
       _placeholderSkeleton: this._placeholderSkeleton,
       _signatureSkeleton: this._signatureSkeleton,
       _fixedInitializationType: this._fixedInitializationType,
@@ -1160,6 +1171,10 @@ export class _BoxedValueDefinition
     this.inferredType = s.inferredType as boolean;
     this._blockLocal = s._blockLocal as boolean;
     this._programVariable = s._programVariable as boolean;
+    const programStatements = s.programStatements as
+      readonly Expression[] | undefined;
+    if (programStatements === undefined) forgetProgramVariableStatements(this);
+    else noteProgramVariableStatements(this, programStatements);
     this._placeholderSkeleton = s._placeholderSkeleton as Type | undefined;
     this._signatureSkeleton = s._signatureSkeleton as Type | undefined;
     this._fixedInitializationType = s._fixedInitializationType as boolean;
