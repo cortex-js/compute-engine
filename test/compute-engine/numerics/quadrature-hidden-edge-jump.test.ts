@@ -193,6 +193,27 @@ describe('THE ERRORS OF INNER INTEGRALS', () => {
       expect(Math.abs(converged.estimate - 4 / 3)).toBeLessThan(1e-10);
       expect(converged.converged).toBe(true);
     });
+
+    // Three levels, where each innermost integral converges: the middle
+    // results converge, but their errors, which hold the errors of the
+    // innermost integrals, are larger than their plain tolerances. Only the
+    // part of an error that is larger than the tolerance of each inner
+    // integral counts against the outer result.
+    test.each([false, true])(
+      'a triple integral converges when each level converges, measured: %s',
+      (measure) => {
+        const run = (f: (x: number) => number, lo: number, hi: number) =>
+          adaptiveQuadrature(f, lo, hi, {
+            nestedErrors: true,
+            replayIntegrand: measure ? f : undefined,
+          });
+        const middle = (z: number) => run((y) => fine(0, y * z), 0, 1);
+        expect(middle(0.5).converged).toBe(true);
+        const r = run((z) => middle(z).estimate, 0, 1);
+        expect(Math.abs(r.estimate - 8 / 75)).toBeLessThanOrEqual(r.error);
+        expect(r.converged).toBe(true);
+      }
+    );
   });
 
   test('an inner integral over (−∞, ∞) is counted once', () => {
