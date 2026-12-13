@@ -93,6 +93,29 @@ describe('numeric aggregates over a Nothing element', () => {
     }
   });
 
+  test.each(['Sum', 'Product'])(
+    '%s of a bare Nothing body, or of an empty block, gives the error of a Nothing term',
+    async (op) => {
+      const ce = new ComputeEngine();
+      // The code and the operand of the error; `Product` of a list is a
+      // `Reduce`, which adds a trace frame.
+      const expected = ce.box([op, ['List', 'Nothing']]).evaluate();
+      const sameError = (actual: Expression) => {
+        expect(actual.operator).toBe('Error');
+        expect(actual.op1.json).toEqual(expected.op1.json);
+        expect(actual.op2.json).toEqual('Nothing');
+      };
+      for (const body of ['Nothing', ['Block']]) {
+        const e = ce.box([op, body]);
+        sameError(e.evaluate());
+        sameError(e.N());
+        sameError(await e.evaluateAsync());
+      }
+      // With an indexing set, each term is `Nothing`.
+      sameError(ce.box([op, 'Nothing', ['Limits', 'k', 1, 3]]).evaluate());
+    }
+  );
+
   test.each(['Max', 'Min', 'Supremum', 'Infimum'])(
     '%s: a Nothing datum is an error, which outranks NaN',
     (op) => {

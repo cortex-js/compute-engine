@@ -18518,7 +18518,7 @@ function betaPositiveIntegerArg(
 
 /**
  * Guard for `Sum`/`Product` accumulation over a collection: an already-failed
- * accumulator propagates, and a non-numeric (string) element is rejected with
+ * accumulator propagates, and a string element or `Nothing` is rejected with
  * an `incompatible-type` error rather than silently poisoning the result
  * (`Sum([a, b])` used to fold to `NaN`). Returns the error to short-circuit
  * with, or `undefined` to accumulate normally. Keeps `Sum` and `Product`
@@ -18535,6 +18535,11 @@ function reducerElementError(
   // diagnostic whichever text shape reaches the fold.
   if (isString(term) || isCharacter(term))
     return acc.engine.typeError('number', term.type);
+  // `Nothing` is not skipped: the error is the one that `Multiply` and the
+  // `Sum` fold give for it (`docs/ERROR-MODEL.md`, "`Nothing` is the value of
+  // an empty block", item 3). `ce.One.mul(ce.Nothing)` is `Nothing`.
+  if (isSymbol(term, 'Nothing'))
+    return acc.engine.typeError('number', term.type, term);
   return undefined;
 }
 

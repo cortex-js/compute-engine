@@ -5557,7 +5557,14 @@ export function* reduceBigOp<T>(
       return new UnindexedBody(value);
     // A term that cannot be a number is not its own sum:
     // `Sum(Subset(5, [1, 3, 4]))` answered the `Subset`. `Missing` folds to itself.
-    if (!value.type.matches('number') && !isSymbol(value, 'Missing'))
+    // `Nothing` is folded too, and the fold gives the `incompatible-type`
+    // error that `Add` and `Multiply` give for it (`docs/ERROR-MODEL.md`,
+    // "`Nothing` is the value of an empty block", item 3).
+    if (
+      !value.type.matches('number') &&
+      !isSymbol(value, 'Missing') &&
+      !isSymbol(value, 'Nothing')
+    )
       return NON_ENUMERABLE_DOMAIN;
     let folded = fn(initial, value);
     if (isThenable(folded)) folded = yield folded;

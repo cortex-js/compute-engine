@@ -20,6 +20,13 @@
   `18 deltaF`. Use `deltaC` as an alias for `deltaK`. Shifting a reading
   by a difference keeps the reading's scale.
 
+### Resolved Issues
+
+- **A sum or a product of `Nothing` gives a type error.** `Sum(Nothing)`,
+  `Product(Nothing)` and the sum or product of an empty block stayed
+  unevaluated. They now give the `incompatible-type` error, as
+  `Sum([1, Nothing])` does (CE-1080).
+
 ## 0.220.0 _2026-12-12_
 
 ### New Features
