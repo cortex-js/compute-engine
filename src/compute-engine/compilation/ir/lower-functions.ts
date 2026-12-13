@@ -361,6 +361,22 @@ const SCALAR_LANE_TYPES: Partial<Record<Lane, Type>> = {
   nothing: 'nothing',
 };
 
+/** A stated union needs a proof from the argument of each call. An
+ *  untyped argument proves no arm, even where subtyping accepts it. */
+export function checkUnionArgument(
+  op: Expression,
+  head: string,
+  name: string,
+  actual: Type,
+  union: Type
+): void {
+  if (isUntyped(actual) || !isSubtype(actual, union))
+    decline(
+      op,
+      `an argument of \`${head}\` of type \`${engineTypeToString(actual)}\` for the parameter \`${name}\` of type \`${engineTypeToString(union)}\`, which does not prove an arm of the union`
+    );
+}
+
 /** `t` is a union that settles no IR type (`string | nothing`,
  *  `real | nothing`, `string | color | nothing`; not `integer | nan`,
  *  `present()`): a parameter of that type holds the type of its argument,
@@ -2014,13 +2030,9 @@ export function functionLowering(
           u !== undefined &&
           sig.statedAt[i] &&
           v !== undefined &&
-          s !== undefined &&
-          (isUntyped(s) || !isSubtype(s, u))
+          s !== undefined
         )
-          decline(
-            e.ops[i],
-            `an argument of \`${e.operator}\` of type \`${engineTypeToString(s)}\` for the parameter \`${names[i]}\` of type \`${engineTypeToString(u)}\`, which does not prove an arm of the union`
-          );
+          checkUnionArgument(e.ops[i], e.operator, names[i], s, u);
       };
       // `broadcastable<A | B>` has its own rule, below.
       if (!broadcastable) unproven();

@@ -91,6 +91,26 @@ export function parameterName(p: Expression): string | undefined {
   return isSymbol(p) ? p.symbol : undefined;
 }
 
+/** Use the definition bound to the symbol. Boxing a call by name here
+ *  could pick up a later declaration. */
+function callbackHead(f: Expression & { symbol: string }): Fn {
+  return {
+    operator: f.symbol,
+    operatorDefinition: f.operatorDefinition,
+    valueDefinition: f.valueDefinition,
+    engine: f.engine,
+  } as Fn;
+}
+
+export function namedUser(f: Expression & { symbol: string }) {
+  return userBinding(callbackHead(f));
+}
+
+function callbackArity(g: Expression): 1 | 2 {
+  const user = isSymbol(g) ? namedUser(g) : undefined;
+  return requiredArity((user?.literal ?? g).type.type) === 1 ? 1 : 2;
+}
+
 /** The function literal `(p1, …, pn) ↦ Op(p1, …, pn)` of a symbol `f` that
  *  names a library operator `Op`, which the interpreter applies
  *  as the call `Op(a1, …, an)`, and `(p1, …, pn) ↦ f(p1, …, pn)` of a user
@@ -107,18 +127,13 @@ export function operatorLiteral(
 ): Expression {
   if (!isSymbol(f) || vars?.includes(f.symbol)) return f;
   const name = f.symbol;
-  const node = {
-    operator: name,
-    operatorDefinition: f.operatorDefinition,
-    valueDefinition: f.valueDefinition,
-    engine: f.engine,
-  };
+  const node = callbackHead(f);
   // A user function of `n` parameters (a `Map`, a `Filter`, a quantifier),
   // or of more whose parameters after the `n`th have a default: the
   // interpreter applies it as the call `f(a1, …, an)`, which the canonical
   // form completes with the defaults. The call is boxed here, so its head
   // must resolve to the definition of `f`.
-  const user = userBinding(node as never);
+  const user = userBinding(node);
   if (user !== undefined) {
     const ps = Array.from({ length: n ?? 0 }, (_, i) => `_p${i + 1}`);
     const total = user.literal.nops - 1;
@@ -145,7 +160,7 @@ export function operatorLiteral(
     typeof k !== 'number' ||
     k < 1 ||
     (n !== undefined && k !== n) ||
-    !isLibraryLowering(node as never, name)
+    !isLibraryLowering(node, name)
   )
     return f;
   // Boxing the literal resolves its head in the current scope. A later
@@ -1296,20 +1311,12 @@ export function listLowering(cx: Lowering) {
    *  up to the shortest). */
   const mapLists = (e: Fn): V => {
     const [g, ...ls] = e.ops;
-    const f = operatorLiteral(g, cx.rows, ls.length);
-    const names = isFunction(f, 'Function')
-      ? f.ops.slice(1).map(parameterName)
-      : [];
-    // A name written twice: the interpreter binds the first.
-    if (
-      names.length !== ls.length ||
-      names.includes(undefined) ||
-      new Set(names).size !== names.length
-    )
-      decline(
-        e,
-        `\`Map\` of ${ls.length} lists and a function that is not a literal of ${ls.length} parameters of distinct names`
-      );
+    const { names, site: f } = literalOf(
+      e,
+      g,
+      ls.length,
+      `\`Map\` of ${ls.length} lists and a function that is not a literal of ${ls.length} parameters of distinct names`
+    );
     const sources = cx.readToShortest(e, () => ls.map((l) => source(l)));
     const length = shortest(e, sources);
     // The source's element is the index: `over()` binds it to the first
@@ -1320,7 +1327,7 @@ export function listLowering(cx: Lowering) {
         names.forEach((n, j) =>
           frame.names.set(n!, { v: sources[j].at(k), role: 'index' })
         );
-        return cx.value((f as Fn).ops[0])!;
+        return cx.value(f.ops[0])!;
       });
     return over(e, index, names[0]!, body, false, f);
   };
@@ -2231,18 +2238,24 @@ export function listLowering(cx: Lowering) {
    *  the interpreter holds: of an input, of an element whose list has
    *  doubles, or float and integer literals (the interpreter compares
    *  exact values, and `1/3` is not its double). */
-  const exactDoubles = (x: Expression): boolean => {
+  const compareAsDoubles = (x: Expression, allowHeld: boolean): boolean => {
     if (isSymbol(x)) {
       // A constant (`Pi`, a declared constant of value `1/3`) or a
       // variable with a value holds an exact value, not its double.
       const binding = bindingOf(x.symbol);
       return binding === undefined || binding.role === 'input'
         ? x.isConstant !== true && x.value === undefined
-        : heldElements.get(binding.v) === true;
+        : allowHeld && heldElements.get(binding.v) === true;
     }
     if (isNumber(x)) return x.isExact !== true || x.type.matches('integer');
-    return isFunction(x, 'List') && x.ops.every(exactDoubles);
+    return (
+      isFunction(x, 'List') && x.ops.every((y) => compareAsDoubles(y, allowHeld))
+    );
   };
+  const exactDoubles = (x: Expression) => compareAsDoubles(x, true);
+  // Flat searches admit inputs and literals only. A parameter can hold
+  // an exact value even when declared real.
+  const doubles = (x: Expression) => compareAsDoubles(x, false);
 
   /** The value of `x` is a list whose elements are lists of numbers. */
   const listOfLists = (x: Expression): boolean =>
@@ -2458,25 +2471,6 @@ export function listLowering(cx: Lowering) {
     // A list in a list of lists (CE-646).
     if (listOfLists(l) && needle.type.matches('list<number>'))
       return searchRows(e, l, needle);
-    // The interpreter compares exact values (`1/3` is not its double, and
-    // `3·0.1` in a `Range` is `0.3`): the doubles compare as it does for
-    // integers, and for inputs and float literals.
-    // An input: a name with no binding yet (an input is bound where it is
-    // first read), or bound as an input; a local or a parameter can hold an
-    // exact value (`Declare(q, real, 1/3)`).
-    const input = (name: string): boolean => {
-      for (let i = cx.frames.length - 1; i >= 0; i--) {
-        const binding = cx.frames[i].names.get(name);
-        if (binding !== undefined) return binding.role === 'input';
-      }
-      return true;
-    };
-    const doubles = (x: Expression): boolean =>
-      isSymbol(x)
-        ? x.isConstant !== true && x.value === undefined && input(x.symbol)
-        : isNumber(x)
-          ? x.isExact !== true || x.type.matches('integer')
-          : isFunction(x, 'List') && x.ops.every(doubles);
     // A string in a `List` literal of strings (`k in ["range", "smooth"]`
     // of Tycho's `figureStyled`): the `Or` of its equality to each, which
     // the passes fold for a key known when the code is emitted (CE-1920).
@@ -2564,34 +2558,17 @@ export function listLowering(cx: Lowering) {
     // parameter is optional, is a comparator there).
     if (isSymbol(g) && rowOfHead(cx.rows, g.symbol)?.arity === 'variadic')
       decline(e, '`Sort` by a variadic operator');
-    const user = isSymbol(g)
-      ? userBinding({
-          operator: g.symbol,
-          operatorDefinition: g.operatorDefinition,
-          valueDefinition: g.valueDefinition,
-          engine: g.engine,
-        } as never)
-      : undefined;
-    const n = requiredArity((user?.literal ?? g).type.type) === 1 ? 1 : 2;
-    const f = operatorLiteral(g, cx.rows, n);
-    const params = isFunction(f, 'Function')
-      ? f.ops.slice(1).map(parameterName)
-      : [];
-    if (
-      !isFunction(f, 'Function') ||
-      params.length !== n ||
-      params.includes(undefined) ||
-      new Set(params).size !== params.length
-    )
-      decline(
-        e,
-        '`Sort` by a function that is not a literal of one or two parameters of distinct names'
-      );
+    const { names: params, site: f, body } = literalOf(
+      e,
+      g,
+      callbackArity(g),
+      '`Sort` by a function that is not a literal of one or two parameters of distinct names'
+    );
     const s = source(e.ops[0]);
     const at = (order: V) => (k: V) =>
       b.op('elem', [order, k], elementType(type(order)));
     if (params.length === 1) {
-      const keys = over(e, s, params[0]!, f.ops[0], false, f);
+      const keys = over(e, s, params[0], f.ops[0], false, f);
       const t = type(keys);
       if (
         t.shape.length !== 1 ||
@@ -2608,7 +2585,6 @@ export function listLowering(cx: Lowering) {
       b.newValue(scalarType('integer')),
       b.newValue(scalarType('integer')),
     ];
-    const body = (f as Fn).ops[0];
     const sign = (c: V, then: () => V, otherwise: () => V) =>
       cx.branch(e, c, then, otherwise, true)!;
     const nan = (v: V) => cx.apply(e, op('isnan'), [v]);
@@ -2626,8 +2602,8 @@ export function listLowering(cx: Lowering) {
                 e,
                 '`Sort` by a comparator of elements that are not real numbers'
               );
-          frame.names.set(params[0]!, { v: x, role: 'index' });
-          frame.names.set(params[1]!, { v: y, role: 'index' });
+          frame.names.set(params[0], { v: x, role: 'index' });
+          frame.names.set(params[1], { v: y, role: 'index' });
           const compare = (): V => {
             const r = cx.scalar(body);
             if (type(r).lane === 'boolean')
@@ -2685,89 +2661,42 @@ export function listLowering(cx: Lowering) {
     if (cx.interval) decline(it, '`Iterate` on interval-js');
     if (it.nops > 2) decline(it, `\`Iterate\` of ${it.nops} operands`);
     const g = it.ops[0];
-    const user = isSymbol(g)
-      ? userBinding({
-          operator: g.symbol,
-          operatorDefinition: g.operatorDefinition,
-          valueDefinition: g.valueDefinition,
-          engine: g.engine,
-        } as never)
-      : undefined;
-    const arity = requiredArity((user?.literal ?? g).type.type) === 1 ? 1 : 2;
-    const f = operatorLiteral(g, cx.rows, arity);
-    const params = isFunction(f, 'Function')
-      ? f.ops.slice(1).map(parameterName)
-      : [];
-    if (
-      !isFunction(f, 'Function') ||
-      params.length !== arity ||
-      params.includes(undefined) ||
-      new Set(params).size !== params.length
-    )
-      decline(
-        it,
-        `\`Iterate\` of a function that is not a literal of ${arity} parameters of distinct names`
-      );
+    const arity = callbackArity(g);
+    const { names: params, body } = literalOf(
+      it,
+      g,
+      arity,
+      `\`Iterate\` of a function that is not a literal of ${arity} parameters of distinct names`
+    );
     // With no initial value the accumulator of the first pass is
     // `Nothing`: a function of the index that does not name it (any
     // occurrence of the name, also one bound again inside) is a function
     // of the index alone.
     const names = (x: Expression): boolean =>
       isSymbol(x) ? x.symbol === params[1] : isFunction(x) && x.ops.some(names);
-    if (it.nops !== 2 && (arity === 1 || names((f as Fn).ops[0])))
+    if (it.nops !== 2 && (arity === 1 || names(body)))
       decline(
         it,
         '`Iterate` with no initial value of a function that reads it'
       );
     const effects = b.changes();
-    const real = (v: V) =>
-      type(v).shape.length === 0 && isSubLane(type(v).lane, 'real');
     const init = it.nops === 2 ? cx.scalar(it.ops[1]) : integer(0);
     if (!real(init))
       decline(
         it.ops[1],
         'an initial value of `Iterate` that is not a real number'
       );
-    /** The parameters of a pass whose accumulator is on `lane`, and its
-     *  yield. */
-    const pass = (lane: Lane): [V[], () => V[]] => {
-      const [k, acc] = [
-        b.newValue(scalarType('integer')),
-        b.newValue(scalarType(lane)),
-      ];
-      const yields = () =>
-        cx.withFrame(true, (frame) => {
-          if (arity === 2)
-            frame.names.set(params[0]!, {
-              v: cx.apply(e, 'Add', [k, integer(1)]),
-              role: 'index',
-            });
-          frame.names.set(params[arity - 1]!, { v: acc, role: 'index' });
-          const y = cx.scalar((f as Fn).ops[0]);
-          if (!real(y))
-            decline(
-              it,
-              '`Iterate` of a function whose value is not a real number'
-            );
-          return [y];
-        });
-      return [[k, acc], yields];
-    };
-    // An integer `x0` whose next element is not an integer: the
-    // accumulator is a real. The trial region is not emitted.
-    let lane = type(init).lane;
-    if (lane === 'integer') {
-      const before = b.mark();
-      const [ps, yields] = pass(lane);
-      const r = b.region(ps, yields);
-      b.restore(before);
-      if (type(r.yields[0]).lane !== 'integer') lane = 'real';
-    }
-    const [ps, yields] = pass(lane);
-    const [out] = cx.region('iterate', [n, init], ps, yields, e);
-    // A guard: the trial above lowered the same body on the same lane.
-    if (lane === 'integer' && type(out).lane !== 'integer')
-      decline(it, 'an accumulator that changes lane');
+    const out = scanned(e, it, n, init, (k, acc) =>
+      cx.withFrame(true, (frame) => {
+        if (arity === 2)
+          frame.names.set(params[0], {
+            v: cx.apply(e, 'Add', [k, integer(1)]),
+            role: 'index',
+          });
+        frame.names.set(params[arity - 1], { v: acc, role: 'index' });
+        return cx.scalar(body);
+      })
+    );
     if (b.changes() > effects)
       decline(
         it,
@@ -2939,7 +2868,7 @@ export function listLowering(cx: Lowering) {
   /** The function literal of `n` parameters of distinct names that `g` is
    *  (a literal, a user function or a library operator of that arity,
    *  `operatorLiteral()`): its parameter names, its body and the literal. */
-  const literalOf = (e: Fn, g: Expression, n: number) => {
+  const literalOf = (e: Fn, g: Expression, n: number, reason?: string) => {
     const f = operatorLiteral(g, cx.rows, n);
     const names = isFunction(f, 'Function')
       ? f.ops.slice(1).map(parameterName)
@@ -2952,7 +2881,8 @@ export function listLowering(cx: Lowering) {
     )
       decline(
         e,
-        `\`${e.operator}\` of a function that is not a literal of ${n === 1 ? 'one parameter' : `${n} parameters of distinct names`}`
+        reason ??
+          `\`${e.operator}\` of a function that is not a literal of ${n === 1 ? 'one parameter' : `${n} parameters of distinct names`}`
       );
     return { names: names as string[], body: f.ops[0], site: f };
   };
@@ -3074,8 +3004,6 @@ export function listLowering(cx: Lowering) {
     const [zero, one] = [integer(0), integer(1)];
     const n = s.length;
     const x = elementOf(s);
-    const real = (v: V) =>
-      type(v).shape.length === 0 && isSubLane(type(v).lane, 'real');
     let keys = s;
     if (e.nops === 2) {
       const { names, body, site } = literalOf(e, e.ops[1], 1);
@@ -3432,12 +3360,15 @@ export function listLowering(cx: Lowering) {
    *  `iterate`): the element `k` is `step(k, acc)`, `acc` the element
    *  before, or `x0` at the first pass. Real numbers only; an integer `x0`
    *  keeps the integer lane when every step gives an integer (a trial
-   *  lowering, not emitted). */
-  const scanned = (e: Fn, n: V, x0: V, step: (k: V, acc: V) => V): V => {
-    const real = (v: V) =>
-      type(v).shape.length === 0 && isSubLane(type(v).lane, 'real');
-    if (!real(x0))
-      decline(e, `\`${e.operator}\` from a value that is not a real number`);
+   *  lowering, not emitted). The region belongs to the consuming call
+   *  `e`, while a bad step is diagnosed at `site` (Scan or Iterate). */
+  const scanned = (
+    e: Fn,
+    site: Fn,
+    n: V,
+    x0: V,
+    step: (k: V, acc: V) => V
+  ): V => {
     const pass = (lane: Lane): [V[], () => V[]] => {
       const [k, acc] = [
         b.newValue(scalarType('integer')),
@@ -3447,8 +3378,8 @@ export function listLowering(cx: Lowering) {
         const y = step(k, acc);
         if (!real(y))
           decline(
-            e,
-            `\`${e.operator}\` of a function whose value is not a real number`
+            site,
+            `\`${site.operator}\` of a function whose value is not a real number`
           );
         return [y];
       };
@@ -3465,7 +3396,7 @@ export function listLowering(cx: Lowering) {
     const [ps, yields] = pass(lane);
     const [out] = cx.region('iterate', [n, x0], ps, yields, e);
     if (lane === 'integer' && type(out).lane !== 'integer')
-      decline(e, 'an accumulator that changes lane');
+      decline(site, 'an accumulator that changes lane');
     return out;
   };
 
@@ -3870,19 +3801,6 @@ export function listLowering(cx: Lowering) {
    *  exact values, so the operands are those of `search()`. */
   const sequence = (e: Fn): V => {
     const [l, p] = e.ops;
-    const input = (name: string): boolean => {
-      for (let i = cx.frames.length - 1; i >= 0; i--) {
-        const binding = cx.frames[i].names.get(name);
-        if (binding !== undefined) return binding.role === 'input';
-      }
-      return true;
-    };
-    const doubles = (x: Expression): boolean =>
-      isSymbol(x)
-        ? x.isConstant !== true && x.value === undefined && input(x.symbol)
-        : isNumber(x)
-          ? x.isExact !== true || x.type.matches('integer')
-          : isFunction(x, 'List') && x.ops.every(doubles);
     const integers =
       l.type.matches('list<integer>') && p.type.matches('list<integer>');
     if (!integers && !(doubles(l) && doubles(p)))
@@ -4013,25 +3931,11 @@ export function listLowering(cx: Lowering) {
         const values = args.map((a) => cx.value(a)!);
         return applied(names, values, g.ops[0]);
       }
-      if (
-        isSymbol(g) &&
-        userBinding({
-          operator: g.symbol,
-          operatorDefinition: g.operatorDefinition,
-          valueDefinition: g.valueDefinition,
-          engine: g.engine,
-        } as never) === undefined &&
-        isLibraryLowering(
-          {
-            operator: g.symbol,
-            operatorDefinition: g.operatorDefinition,
-            valueDefinition: g.valueDefinition,
-            engine: g.engine,
-          } as never,
-          g.symbol
-        )
-      )
-        return cx.value(g.engine.function(g.symbol, args))!;
+      if (isSymbol(g)) {
+        const head = callbackHead(g);
+        if (!userBinding(head) && isLibraryLowering(head, g.symbol))
+          return cx.value(g.engine.function(g.symbol, args))!;
+      }
       decline(
         e,
         '`ApplyWhole` of a value that is not a function literal or a library operator'
@@ -4359,7 +4263,9 @@ export function listLowering(cx: Lowering) {
       // element: an initial value with an effect declines, as a body.
       const before = b.changes();
       const init = e.nops === 3 ? cx.scalar(e.ops[2]) : undefined;
-      const v = scanned(e, n, init ?? zero, (k, acc) => {
+      if (init !== undefined && !real(init))
+        decline(e, '`Scan` from a value that is not a real number');
+      const v = scanned(e, e, n, init ?? zero, (k, acc) => {
         const step = () => applied(names, [acc, s.at(k)], body);
         return init !== undefined
           ? step()

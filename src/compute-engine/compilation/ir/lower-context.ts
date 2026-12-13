@@ -42,10 +42,64 @@ import type {
   V,
 } from './ir.js';
 import { scalarType } from './ir.js';
+import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
 import type { OperatorRow } from './operators.js';
 import { STANDARD_LIBRARIES } from '../../library/library.js';
 import { isActivatedDefinition } from '../../boxed-expression/ambient-chain.js';
 import { referencesInForce } from '../references.js';
+
+/** `fold: false` (the `constantFold: false` option of the profile `ir`):
+ *  no closed sub-expression is evaluated with `N()`. `mode: 'complex'`: a
+ *  row that can leave the reals takes its complex signature unless its
+ *  operands prove a real value (`OperatorRow.leaves`). `mode: 'bigint'`:
+ *  every number is an integer, exact at any size (a closed node is the
+ *  exact value of `evaluate()`); a real or complex value declines.
+ *  `mode: 'interval'`: `'strict'`, with a real literal whose double is not
+ *  its value marked `inexact`, and `x^(p/q)` of a literal rational `p/q`
+ *  lowered as `Root(x, q)^p`. `iterationBudget`:
+ *  a `Sum` or a `Product` of more passes than it is NaN (a list of NaN of
+ *  the term's length for a list term). */
+export type LowerOptions = {
+  readonly fold?: boolean;
+  readonly mode?: 'strict' | 'complex' | 'bigint' | 'interval';
+  readonly iterationBudget?: number;
+  /** The `vars` option: a name read as the host's text (`hostVarOp()`). */
+  readonly vars?: readonly string[];
+  /** The names of `vars` whose text reads the inputs object
+   *  (`readsVarsObject()`): a function body reads one as an input. */
+  readonly objectVars?: readonly string[];
+  /** The text of each `vars` name, for the closed form of an integral
+   *  (`integralClosedForm()`). */
+  readonly varsTexts?: Readonly<Record<string, string>>;
+  /** `false` (GLSL): a list parameter of a user function of no stated
+   *  length takes the stated length of its argument at the first call. */
+  readonly runtimeLengths?: boolean;
+  /** A `Sum` or a `Product` of constant bounds of at most this many passes
+   *  is written out, its body lowered once per index (`aggregate()` of
+   *  `lower-lists.ts`). Default 0: none. */
+  readonly unrollSums?: number;
+  /** With `runtimeLengths`: a build, a `Range` or a reduction over a list
+   *  of a constant length of at most this many elements is written out
+   *  (`README.md`, "Lists", the short lists). Default 0: none. */
+  readonly unrollBuilds?: number;
+  /** Called when a sum or a short list starts an attempt to be written
+   *  out (`sliceProgram()` lowers the loops again only after one). */
+  readonly attempted?: () => void;
+  /** The JavaScript target, not the interval mode: the lowerings that only
+   *  JavaScript spells, such as the numeric derivative of a derivative with
+   *  no closed form and the string lane. */
+  readonly javascript?: boolean;
+  /** The GLSL target: an array is an input that the code reads
+   *  (`lower-arrays.ts`). */
+  readonly glsl?: boolean;
+  /** JavaScript (not the interval mode) and GLSL: the closed form of a
+   *  definite integral in place of the quadrature. */
+  readonly closedIntegrals?: boolean;
+  /** JavaScript, whose runtime has a quadrature (GLSL has none): where the
+   *  closed form of an integral is NaN, the quadrature runs. Without it,
+   *  the closed form is the value alone. */
+  readonly quadrature?: boolean;
+};
 
 export type Fn = Expression & FunctionInterface;
 
@@ -734,7 +788,10 @@ export type Lowering = {
     args: V[],
     params: V[],
     f: () => V[],
-    site: Expression
+    site: Expression,
+    pieces?: number,
+    closed?: Region,
+    trig?: TrigPlan
   ): V[];
   /** The list of `elements` (`List(…)`). */
   list(e: Fn, elements: V[]): V;

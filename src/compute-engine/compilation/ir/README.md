@@ -24,10 +24,11 @@ list literal.
 | `operators.ts`                 | One row per operator (arity, signatures, effect, fold); region rows                               | Name a target                            |
 | `lower.ts`                     | The one walk: the head's binding, the constructs, scopes and arms                                 | Optimize; spell                          |
 | `lower-lists.ts`               | List sources (an input, a `Range`, a build), reductions, `Max` and `Min`, the list operators      |                                          |
+| `lower-calculus.ts`            | Integrals, quadrature and numerical derivatives                                                    |                                          |
 | `lower-functions.ts`           | User functions by definition, signatures, the fixed point of their effects                        |                                          |
 | `lower-matrices.ts`            | The matrix operators ("Matrices"): builds of the elements, or a kernel of the runtime             |                                          |
 | `lower-arrays.ts`              | The mutable arrays ("Arrays"): the cells, the store, `Swap`, `ArrayFrom`, the names that hold one |                                          |
-| `lower-context.ts`             | The types the three lowering files share; `Decline`                                               |                                          |
+| `lower-context.ts`             | The types the lowering files share; `Decline`                                                     |                                          |
 | `ir.ts`                        | Types, instructions, functions, the builder, the def-use index                                    | Know a target                            |
 | `effects.ts`                   | The effect of an instruction and of a function; the eligibility queries; trace                    |                                          |
 | `verify.ts`                    | Definitions, dominance (of values and lengths), types from the tables, calls                      | Re-derive a type rule                    |
