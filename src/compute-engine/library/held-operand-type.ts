@@ -3,7 +3,8 @@
  * unbound, whose descriptor carries `unknown` where a bound operand would
  * carry a real type. The type handlers of the lazy operators (`Simplify`,
  * `HoldValues`, `Pipe`, `JacobianMatrix`, …) read the type of what they
- * hold through this module.
+ * hold through this module, and their canonical handlers bind the held
+ * names that must not be read by name (`bindHeldName`, `bindHeldNames`).
  */
 
 import type { Type } from '../../common/type/types.js';
@@ -12,12 +13,86 @@ import {
   functionResult,
   widen,
 } from '../../common/type/utils.js';
-import type { OperandDescriptor, TypeHandlerContext } from '../global-types.js';
+import type {
+  IComputeEngine as ComputeEngine,
+  Expression,
+  OperandDescriptor,
+  TypeHandlerContext,
+} from '../global-types.js';
 import {
   deriveApplicationOf,
   describeType,
+  resolvesToSystemBinding,
 } from '../boxed-expression/operand-descriptor.js';
+import { isFunction, isSymbol } from '../boxed-expression/type-guards.js';
 import { mayCarryDimensions } from '../collection-utils.js';
+
+/**
+ * The held operand `op` of a lazy operator bound in the scope of the
+ * operator, when it is a name that resolves there to a definition that is
+ * not the library's: a user function (`function nr(t) {…}` in Epsil, a
+ * function declared by the host), a variable, a function parameter or a
+ * block local. Otherwise `undefined`, and the operand stays held.
+ *
+ * The type handler reads the type in a scope that is not always the scope of
+ * the operator, and a held name is looked up there
+ * ({@link heldOperandType}). A parameter or a local that has the name of a
+ * global or of a library operator is a different binding: with a global
+ * `xs: list<string>`, `(xs) ↦ Simplify(xs) + 1` and `(xs) ↦ (xs |> Sort) +
+ * 1` were typed from the global and reported an error, and `(Sqrt) ↦ (16 |>
+ * Sqrt)` was typed as the library `Sqrt`. A bound name carries its own type,
+ * and its descriptor says when a lookup by name selects another binding
+ * (`lookupByName`), so the handlers do not read the other binding.
+ *
+ * A library name stays held, and so does a name that resolves to nothing
+ * yet: a definition can still arrive before the evaluation. A name is bound
+ * in the scope where it is written, as an operand of a call is, which is the
+ * binding that the evaluation reads.
+ */
+export function bindHeldName(
+  ce: ComputeEngine,
+  op: Expression
+): Expression | undefined {
+  if (!isSymbol(op) || op.isCanonical) return undefined;
+  // A parameter of a function literal, or a local of a `Block`, that is
+  // being canonicalized is declared at its first bound reference, so it can
+  // have no definition yet, or resolve to the binding it shadows.
+  if (ce._isShadowedParameter(op.symbol)) return op.canonical;
+  if (ce.lookupDefinition(op.symbol) === undefined) return undefined;
+  if (resolvesToSystemBinding(ce, op.symbol)) return undefined;
+  return op.canonical;
+}
+
+/**
+ * The held operand `op` of a lazy operator, with each name in it bound as
+ * {@link bindHeldName} binds a name, or `undefined` when no name is bound.
+ *
+ * The type handler types a held application from the held types of its
+ * operands ({@link heldOperandType}), so a parameter inside it is bound too:
+ * with a global `xs: list<string>`, `(xs) ↦ Simplify(Reverse(xs)) + 1` was
+ * typed from the global. The application itself stays held. The operands of
+ * a `lazy` or `scoped` operator, and of a function literal, are not bound:
+ * a lazy operator decides how its operands are read, and the variable of a
+ * binder (the index of a `Sum`) is not the name of the enclosing scope.
+ */
+export function bindHeldNames(
+  ce: ComputeEngine,
+  op: Expression
+): Expression | undefined {
+  if (isSymbol(op)) return bindHeldName(ce, op);
+  if (!isFunction(op) || op.isCanonical) return undefined;
+  const def = ce.lookupDefinition(op.operator);
+  if (def === undefined || !('operator' in def)) return undefined;
+  if (def.operator.lazy || def.operator.scoped) return undefined;
+  let changed = false;
+  const ops = op.ops.map((x) => {
+    const bound = bindHeldNames(ce, x);
+    if (bound === undefined) return x;
+    changed = true;
+    return bound;
+  });
+  return changed ? ce._fn(op.operator, ops, { canonical: false }) : undefined;
+}
 
 /**
  * The type of the held operand `d`.
@@ -143,7 +218,13 @@ export function heldDenotedType(
     const t = heldOperandType(context, d);
     return t === 'unknown' ? d.type : t;
   }
-  const binding = context.engine.lookupDefinition(structure.name);
+  // A bound symbol whose name selects another binding where the type is read
+  // (a parameter that has the name of a global) is read from the type it
+  // carries only, as in `heldOperandType`.
+  const binding =
+    structure.lookupByName === false
+      ? undefined
+      : context.engine.lookupDefinition(structure.name);
   const def = binding?.value;
   for (const t of [
     d.type,

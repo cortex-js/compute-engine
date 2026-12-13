@@ -195,6 +195,15 @@ The magnitude is a single number. Write `1e3 m` or `quantity(10^3, "m")`
 for a thousand metres. In `1/2 m` the entire quantity `2 m` is the
 divisor. Write `0.5 m` for half a metre.
 
+A leading minus on a temperature reading belongs to the number.
+A temperature difference changes the reading by the same amount
+above and below zero.
+
+```epsil
+-10 degC + 5 deltaK
+// ➔ -5 degC
+```
+
 See [Writing a unit](/epsil/reference/units/#writing-a-unit) for products,
 quotients and the `quantity` function.
 

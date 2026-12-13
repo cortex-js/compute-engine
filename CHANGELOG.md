@@ -2,6 +2,180 @@
 
 ### New Features
 
+- **Compile more derivatives and vector results.** JavaScript can use
+  the interpreter’s numerical method for second and third derivatives of
+  pure real functions when symbolic differentiation leaves the derivative
+  unevaluated. A function declared to return a `tensor` can compile when
+  its body establishes a flat numeric list.
+
+### Behavior Changes
+
+- **`Solve` of an operand with no name stays unevaluated.** With no
+  unknown written, `["Solve", ["Equal", 1, 2]]` gave
+  `["Solve", ["Equal", 1, 2], ["Error", "'missing'"]]`, and its value was
+  the error `missing`. It now stays `["Solve", ["Equal", 1, 2]]`, because
+  the value of such an operand can hold the unknown. A value with several
+  names and none of them `x` also stays unevaluated (CE-2796).
+
+- **UnitDimension now returns nine exponents.** Information follows currency.
+  For example, `unitDimension("MiB/s")` gives `[0,0,-1,0,0,0,0,0,1]`.
+  Bits and bytes support decimal and binary multiples such as `Mbit`, `MB`
+  and `MiB`.
+
+- **Subtracting temperatures gives an explicit difference.** For example,
+  `30 degC - 20 degC` gives `10 deltaK` and `68 degF - 10 degC` gives
+  `18 deltaF`. Use `deltaC` as an alias for `deltaK`. Shifting a reading
+  by a difference keeps the reading's scale.
+
+- **`StringFrom` with an unknown format gives an error.** `StringFrom(65,
+  "bogus")` gave `"65"`. It now gives an `expected-value` error that names
+  the formats: `"default"`, `"unicode-scalars"`, `"utf-8"` and `"utf-16"`.
+  The names are case-sensitive (CE-1845).
+
+- **A qualified protocol call with too few arguments gives an error.** With
+  `protocol Drawable { function update(self: Self, opts: dictionary) -> Self }`,
+  `Drawable.update(fig)` gave a partial application, a function of the
+  missing `opts`. It now gives the `missing` error, as
+  `fig.(Drawable.update)()` does. The canonical form of
+  `["Apply", ["Field", "Drawable", "'update'"], "fig"]` is now
+  `["ProtocolMember", "'Drawable'", "'update'", "fig"]`. A call with no
+  argument, `Drawable.update()`, is not changed (CE-2932).
+
+### Resolved Issues
+
+- **`Simplify` and `JacobianMatrix` of a function parameter read the
+  parameter, not a global of the same name.** With a global
+  `xs: list<string>`, the Epsil program
+  `let f = (xs) => simplify(xs) + 1; f([1, 2, 3])` reported the error
+  `expected number, got list<string>`. It now gives `[2, 3, 4]`, as the
+  same program with the parameter renamed does (CE-2900).
+
+- **`Solve` with no unknown reads the unknown from the value of its
+  operand.** With an operator `Out` declared with an `evaluate` handler
+  that returns `3x^2 - 2x - 4`, `["Solve", ["Out", 2]]` gave the error
+  `missing`, since the operand as written has no name. It now gives
+  `[1/3 + sqrt(13)/3, 1/3 - sqrt(13)/3]`, as `["Solve", ["Out", 2], "x"]`
+  does, and `NSolve` gives the numeric roots (CE-2796).
+
+- **Under `evaluateAsync()`, reads by position of a random view agree.**
+  With `v = Map(u ↦ Random() + AsyncPure(u), [1, 2])`, where `AsyncPure`
+  has only an `evaluateAsync` handler, two reads of `At(v, 1)` gave two
+  numbers, and neither was the first element of the next `Sum(v)`. A read
+  by position now walks the view once and keeps that walk, as `evaluate()`
+  does, so the reads and `Sum(v)` use the same draws (CE-2626).
+
+- **A function takes the type of a function it calls that was removed and
+  declared again.** With `f := x ↦ g(x) + 1` assigned before `g` is
+  declared, `ce.declare('g', '(integer) -> integer')`, then
+  `ce.undeclare('g')` and `ce.declare('g', '(real) -> real')`, the type of
+  `f` stayed `(x: unknown) -> integer`. It is now `(x: unknown) -> real`, as
+  on a new engine. A `ce.loadLibrary()` that fails also removes the result
+  type that its earlier definitions gave such a function (CE-1247).
+
+- **A function with no parameter keeps no parameter when its MathJSON is
+  read again.** The MathJSON of
+  `["Function", ["Add", "_", 1], "'() -> unknown'"]`, a function of no
+  argument, was `["Function", ["Block", ["Add", "_", 1]]]`, which reads back
+  as a function of one argument. It now keeps the parameter operand
+  `"'() -> unknown'"`, and its LaTeX is
+  `\mathrm{Function}(\operatorname{\_}+1, \text{() -> unknown})`. In Epsil,
+  such a function comes from `function f() { _ + 1 }` (CE-2944).
+
+- **Machine `Gamma` is finite up to the largest double.** With
+  `precision: 'machine'`, and in compiled JavaScript, `Gamma(171.624)` gave
+  `Infinity`. It now gives about `1.7942e308`, as the default precision
+  does. Arguments between about 171.6026 and 171.6244 were affected
+  (CE-2340).
+
+- **A sum or a product of `Nothing` gives a type error.** `Sum(Nothing)`,
+  `Product(Nothing)` and the sum or product of an empty block stayed
+  unevaluated. They now give the `incompatible-type` error, as
+  `Sum([1, Nothing])` does (CE-1080).
+
+- **A call of a function literal that refuses the value of a variable is
+  typed `error`.** With `g := (x: integer) ↦ 2x` and `m := 1.5`, the call
+  `g(m)` was typed `integer`, but its value is an `incompatible-type` error.
+  Its type is now `error`, as for a declared function (CE-2469).
+
+- **A call of a protocol function by its qualified name is the qualified
+  member call.** In Epsil, `function h(x) pure { Negatable.negated(x) }`
+  gave the error "expected `pure effects`, got `any effects`", and the
+  type of the call kept `Self`. `Negatable.negated(x)`, and
+  `["Apply", ["Field", "Negatable", "'negated'"], "x"]` in MathJSON, now
+  canonicalize to `["ProtocolMember", "'Negatable'", "'negated'", "x"]`,
+  as `x.(Negatable.negated)()` does: the call has the effects of the
+  member, its type binds `Self` to the type of the receiver, and its
+  arguments are checked (CE-2932).
+
+- **A derivative or a series with no variable that reads a local of a block
+  or a function is worked out.** In Epsil, `do { let y = 3; D(y * t) }` gave
+  `D(3t, t)`, a derivative with its variable chosen and not worked out. It
+  now gives `3`, as `do { let y = 3; D(y * t, t) }` does. The same applies
+  to a parameter (`function f(y) { D(y * t^2) }` gives `6t` for `f(3)`) and
+  to `Series` with no variable. With two unknowns, no variable is chosen
+  and the derivative stays: `do { let y = 3; D(y * t * z) }` gives
+  `D(3t·z)`. A derivative in a branch of an `if` whose condition is not
+  decided yet is worked out when the branch is taken (CE-2515).
+
+- **A predicate with side effects runs once per element under `Slice`**
+  when the slice of a filtered list is assigned. With `keep` counting its
+  calls, `let v = slice(filter(1..5, keep), 2, 3)` now calls `keep` 3
+  times, not 30: the walk stops after the last element of the slice. A
+  negative bound reads every element once (CE-2936).
+
+- **A predicate with side effects runs once per row** when `ReplaceAt`
+  writes an entry inside a row of a filtered list. With `keep` counting
+  its calls, `replaceAt(filter([[1, 2], [3, 4]], keep), 1, 2, 9)` now
+  calls `keep` 2 times, not 5 (CE-2938).
+
+- **`Integrate` finds the antiderivative of an even power of x times
+  `√(c + d·x²)`.** `\int x^2\sqrt{1-x^2}\,dx` stayed unevaluated. It now
+  gives `1/4 * x^3 * sqrt(1 - x^2) - 1/8 * x * sqrt(1 - x^2) + 1/8 *
+  arcsin(x)`. The same applies to a power `(c + d·x²)^(3/2)`,
+  `(c + d·x²)^(5/2)`, …, alone or times an even power of x, such as
+  `\int (1-x^2)^{3/2}\,dx`, and to `\int x^2\sqrt{x^2+1}\,dx` (with `arsinh`)
+  and `\int x^2\sqrt{x^2-1}\,dx` (with `ln(x + sqrt(x^2 - 1))`, valid for
+  `x < -1`, `-1 < x < 1` and `x > 1`). The integral of `LegendreP(3, 1, x)`
+  is now complete (CE-2948).
+
+### Performance
+
+- **Faster contour integrals of `h(z)/(a·zⁿ + b)` when `h` has a degree
+  near `n`.** For a numerator of degree 19 with Gaussian-integer
+  coefficients over `2z²⁰ + (1 + i)`, `ce.contourIntegrate()` spent about
+  35 s to prove that no pole is a zero of `h`, and could give
+  `unsupported`. Certified numeric enclosures of `h` at the poles now
+  prove it, and the call takes about 1 s (CE-2676).
+
+## 0.220.0 _2026-12-12_
+
+### New Features
+
+- **Read the length of a slice before running a function.** For a function
+  literal applied to integer bounds, `staticShape.count` can now count
+  positions in a range selection and combine them across `ListJoin`.
+  The source list can remain unassigned (CE-2946).
+
+- **Integrate logarithmic gamma and polygamma functions.** The optional
+  Rubi library now handles polynomial weights of degree up to eight,
+  products of gamma powers with digamma and selected quotients.
+  For positive real arguments, `.N()` now evaluates `PolyGamma` of orders
+  −2 through −5. JavaScript and GLSL support the same four orders.
+
+- **Integrate more upper incomplete gamma functions.** Rubi handles
+  selected shifted powers, quotients and logarithmic arguments. The
+  optional Fungrim pass reduces orders 1 and ½ to exponentials and
+  complementary error functions.
+
+- **Convert to a preferred metric unit.** Omit the target in Epsil
+  `unitConvert` or MathJSON `UnitConvert`. For example, `unitConvert(5 mi)`
+  gives `8.04672 km` and `unitConvert(60 mph)` gives `96.56064 km/h`.
+
+- **Integrate squares and products of the exponential integral.** The
+  optional Rubi library handles squares of `ExpIntegralEi(a + b x)`,
+  products with exponentials and selected powers of x, and logarithmic
+  arguments such as `ExpIntegralEi(3 + ln(x))`.
+
 - **Read ragged rows and use named collection callbacks in JavaScript.**
   `Map(Length, g)` counts the entries in each row and `Sort(g, Length)`
   orders the rows by size. `First`, `Second`, `Third` and `Last` can
@@ -23,6 +197,22 @@
 - **Pound-force and kilogram-force.** Use `lbf` and `kgf` for force in
   Epsil, LaTeX and MathJSON. The units `lb` and `kg` still measure mass.
 
+### Behavior Changes
+
+- **A qualified protocol call has the effects of its protocol member.** In
+  Epsil, a function that calls a `scope` member as `v.(Drawable.update)(o)`,
+  or as `v.update(o)` where a local variable or a function of its own is
+  named `update`, now must declare `scope`. Before, it ran without the
+  declaration. A call of a member that draws makes its function `random`.
+
+- **`Min()` now returns `NaN`, like `Max()`.** Previously it reported a
+  missing argument. Both empty calls now report an unsigned result.
+
+- **`First`, `Second`, `Third` and `Last` wait for an unresolved source.**
+  For example, `First(x)` and `Last(f(x))` now stay symbolic instead of
+  reporting a type error. Thanks to @enumeratio for reporting both issues
+  in [#708](https://github.com/cortex-js/compute-engine/issues/708).
+
 ### Performance
 
 - **Faster cumulative sums in compiled JavaScript.** In a comprehension
@@ -35,18 +225,62 @@
   contains `N` serializes to LaTeX in about the same time as one with an
   undeclared `N`. Before, it took several times longer.
 
+- **Compiling a chain of variables that read each other is fast again.**
+  When each variable reads the previous one several times, and the first
+  holds a seeded draw such as `WithRandomSeed(7, RandomShuffle(L))`, the
+  compiled JavaScript computes each variable once. Reads in the functions
+  of two different `Map`s, with no read outside them, still compute the
+  variable once in each function. Before, the code and the time to
+  compile it grew exponentially with the length of the chain:
+  a list of colors computed from a chain of four took about 100 ms to
+  compile and gave about 190,000 characters of code. It now takes a few
+  milliseconds and gives about 4,600. (CE-2930)
+
 ### Bug Fixes
 
-- **`Series` and `D` of an orthogonal polynomial of a literal degree give the
-  expansion and the derivative.** `ChebyshevT`, `ChebyshevU`, `HermiteH`,
-  `LegendreP` and `LaguerreL` of an integer degree `0 ≤ n ≤ 64` are their
-  polynomial before `Series` and `D` read them. `Series(ChebyshevT(3, x), x,
-  0, 4)` was unevaluated and is `4x³ − 3x`, with no `O(·)` term;
+- **A callback written with `_` works in an Epsil function with no
+  parameters.** `function f() { map(_ + 1, [1, 2]) }` made the call `f()`
+  return a function of `_`. It now gives `[2, 3]`. The same applies to a
+  lambda `() => …` and to a definition `f() := …`.
+
+- **A `_` in a `Match` pattern is not a parameter of a function literal.**
+  The MathJSON `["Function", ["Match", p, ["MatchCase", "_", 0]]]` was a
+  function of one argument, because the wildcard `_` of the pattern was read
+  as its anonymous parameter. It now has no parameter. A `_` in the guard,
+  in the body or in a `Pin` of the pattern is still a parameter.
+
+- **A `Join` follows a new value of a variable that has no declared type.**
+  After `P := [(1, 2), (3, 4)]`, the expression `Join(At(P, 1), [3])` kept
+  `At(P, 1)` as one element when `P` was later assigned
+  `[[1, 2], [3, 4]]`, and gave `[[1, 2], 3]`. It now gives `[1, 2, 3]`, as a
+  new `Join` does. A point value is still one element: `[(1, 2), 3]`.
+
+- **A `_` that skips a component of a destructuring works in a function with
+  no parameters.** In Epsil, `function f() { let (a, _) = (1, 2); a }` made
+  the call `f()` an error ("`_1` is already declared"), and
+  `function f() { let a = 0; (a, _) := (1, 2); a }` made `f()` return a
+  function. Both calls now give `1`. The same applies to the index of a
+  loop or a comprehension, as in `for (k, _) in pairs`.
+
+- **Compile list arguments of function literals element by element.** With
+  a parameter declared `broadcastable<number>`, `Apply` now compiles sums
+  whose upper bound is the parameter and conditions that read it. Applying
+  `k ↦ Max(0, k)` to `[-1, 2, 3]` gives `[0, 2, 3]`. Previously the compiled
+  function returned the maximum of the entire list.
+
+- **`Series`, `D` and `Integrate` of an orthogonal polynomial of a literal
+  degree give the expansion, the derivative and the integral.** `ChebyshevT`,
+  `ChebyshevU`, `HermiteH`, `LegendreP` and `LaguerreL` of an integer degree
+  `0 ≤ n ≤ 64` are their polynomial before `Series`, `D` and `Integrate` read
+  them. `Series(ChebyshevT(3, x), x, 0, 4)` was unevaluated and is
+  `4x³ − 3x`, with no `O(·)` term;
   `Series(ChebyshevU(5, x), x, 1, 3)` is `6 + 70(x − 1) + 224(x − 1)² +
   288(x − 1)³ + O((x − 1)⁴)`; `D(ChebyshevT(3, x), x)` was
   `Apply(Derivative(ChebyshevT, 0, 1), 3, x)` and is `12x² − 3`, and the
   chain rule runs through the argument (`D(ChebyshevT(3, Cos(x)), x)` is
-  `3 sin x − 12 sin x cos² x`). `evaluate()` and `.N()` agree. A symbolic,
+  `3 sin x − 12 sin x cos² x`). `Integrate(ChebyshevT(3, x), x)` is
+  `x⁴ − 3x²/2`, and `∫₀¹ ChebyshevT(3, x) dx` is `−1/2`. `evaluate()` and
+  `.N()` agree. A symbolic,
   negative or non-integer degree, and a degree past 64, stay unevaluated as
   before. A compiled `D` of one is the compiled derivative polynomial;
   `Series` has no compiled form, as before
@@ -61,6 +295,14 @@
   `[0, 0]`, `[8, 12]`, `[[1, √2], [1, √3]]` and `[[2, 0], [2, 0]]`, as
   `NthPrime` and `IsPrime` already map. A scalar is unchanged
   (#711, contributed by [enumeratio](https://github.com/enumeratio)).
+
+- **A numeric integral of an integral no longer accepts inner integrals
+  that missed their tolerance.** In `NIntegrate`, or in `.N()` of an
+  `Integrate` whose integrand holds another integral, the inner integrals
+  that met their tolerance with a margin could hide the inner integrals
+  that missed it. The outer quadrature then took its result as final, with
+  an error far above its tolerance, and tried no other method. Now each
+  inner integral must meet its own tolerance. (CE-1059)
 
 ## 0.219.0 _2026-12-12_
 
@@ -147,6 +389,14 @@
   the parameter had no type, and `f(1)` gave `1`. The same applies after
   `import all`, and in MathJSON to
   `["Apply", ["Function", "p", ["Typed", "p", "'nosuchtype'"]], 1]`.
+
+- **A call of a function whose return type does not exist is an error**
+  (CE-2898). After `import "./shapes.epsil" as g`, with
+  `function f(p) -> g::Nope { p }`, `f(1)` now gives the
+  `invalid-type-annotation` error ``Unknown type `g::Nope` ``. Previously
+  the return type was ignored, and `f(1)` gave `1`. The same applies after
+  `import all`, and in MathJSON to
+  `["Apply", ["Function", ["Typed", "p", "'nosuchtype'"], "p"], 1]`.
 
 ### Bug Fixes
 
@@ -307,6 +557,13 @@
   `ArrayFrom`, or walked by a loop (CE-1128). With `keep` counting its
   calls, `let v = [i for i in filter(1..3, keep)]` now calls `keep` 3
   times. Previously it called it 6 times, or 9 when no element passed.
+
+- **A predicate with side effects runs once per element under `Take`,
+  `Drop`, `Rest`, `Reverse`, `Most`, the rotations, `Insert`, `DeleteAt`
+  and `ReplaceAt`** when the view is assigned (CE-2896). With `keep`
+  counting its calls, `let v = take(filter(1..3, keep), 5)` now calls `keep`
+  3 times, not 15, and `let v = reverse(filter(1..3, keep))` 3 times, not
+  54.
 
 - **An Epsil program that nests a list or a dictionary in itself many times
   no longer runs out of memory** (CE-2852). After

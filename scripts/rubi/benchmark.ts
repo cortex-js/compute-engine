@@ -100,6 +100,8 @@ type ProblemResult = {
   index: number;
   source: string;
   outcome: Outcome;
+  /** Finite, nonzero integrand but no resolvable change in the primitive. */
+  cancellations?: number;
   decline?: string;
   residual?: string;
   family?: string;
@@ -230,14 +232,18 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function collectSymbols(expr: Json, out: Set<string>): void {
+function collectSymbols(expr: Json, out: Set<string>, orders: Set<string>): void {
   if (typeof expr === 'string') {
     if (!KNOWN_CONSTANTS.has(expr)) out.add(expr);
     return;
   }
   if (Array.isArray(expr)) {
+    // The two-argument PolyGamma requires an integer order. Sampling a
+    // generic real there makes every check of a symbolic order invalid.
+    if (expr[0] === 'PolyGamma' && expr.length === 3 && typeof expr[1] === 'string')
+      orders.add(expr[1]);
     // skip the operator position for known string heads
-    for (let i = 1; i < expr.length; i++) collectSymbols(expr[i], out);
+    for (let i = 1; i < expr.length; i++) collectSymbols(expr[i], out, orders);
   }
 }
 
@@ -295,7 +301,7 @@ function dF(
   x: string,
   xv: number | C,
   h: number
-): C | null {
+): C | 'cancelled' | null {
   const at = (d: number): C | null =>
     complexAt(
       F,
@@ -313,7 +319,8 @@ function dF(
     Math.hypot(Fp.re, Fp.im),
     Math.hypot(Fm.re, Fm.im)
   );
-  if (Math.hypot(Fp.re - Fm.re, Fp.im - Fm.im) < 1e-9 * fMag) return null;
+  if (Math.hypot(Fp.re - Fm.re, Fp.im - Fm.im) < 1e-9 * fMag)
+    return 'cancelled';
   const d1 = { re: (Fp.re - Fm.re) / (2 * h), im: (Fp.im - Fm.im) / (2 * h) };
   const Fp2 = at(h / 2);
   const Fm2 = at(-h / 2);
@@ -322,7 +329,56 @@ function dF(
   return { re: (4 * d2.re - d1.re) / 3, im: (4 * d2.im - d1.im) / 3 };
 }
 
-function runProblem(
+// For xᵐ Γ(n,ax) with a large m, the primitive contains Γ(n+m+1,ax).
+// Near zero this term can swallow the entire change in the primitive.
+// Probe around the transition ax ≈ m+1, keeping n independent of x.
+function gammaMoment(f: BoxedExpression, x: string) {
+  if (f.operator !== 'Multiply' || f.ops?.length !== 2) return undefined;
+  const power = f.ops.find((op) => op.operator === 'Power');
+  const gamma = f.ops.find((op) => op.operator === 'Gamma');
+  if (
+    power?.op1?.symbol !== x ||
+    !isNumber(power.op2) ||
+    !power.op2.isInteger ||
+    power.op2.re <= 0 ||
+    gamma?.ops?.length !== 2 ||
+    gamma.ops[0].has(x)
+  )
+    return undefined;
+  const arg = gamma.ops[1];
+  if (
+    arg.operator !== 'Multiply' ||
+    arg.ops?.length !== 2 ||
+    !arg.ops.some((op) => op.symbol === x)
+  )
+    return undefined;
+  const a = arg.ops.find((op) => op.symbol !== x);
+  if (!a || a.has(x)) return undefined;
+  const base = power.op1;
+  const order = gamma.ops[0];
+  const q = power.op2.re + 1;
+  if (!Number.isSafeInteger(q)) return undefined;
+  return {
+    a,
+    q,
+    // A lower-order error such as an extra x⁵⁰ can be invisible across
+    // the entire scaled grid. Require the exact moment formula as well.
+    matches(result: BoxedExpression) {
+      const ce = f.engine;
+      const shifted = ce.function('Gamma', [order.add(q), arg]);
+      const tail = shifted.div(a.pow(q).mul(q));
+      const primitive = (factor: BoxedExpression) =>
+        factor.mul(base.pow(q)).div(q).sub(tail);
+      if (result.isSame(primitive(gamma))) return true;
+      // Fungrim also writes Γ(1/2,z) as √π erfc(√z).
+      if (!order.isSame(ce.expr(['Rational', 1, 2]))) return false;
+      const erfc = ce.function('Erfc', [arg.sqrt()]);
+      return result.isSame(primitive(ce.symbol('Pi').sqrt().mul(erfc)));
+    },
+  };
+}
+
+export function runProblem(
   p: Problem,
   seed: number,
   rubi?: { ce: ComputeEngine; driver?: RubiDriver },
@@ -331,6 +387,7 @@ function runProblem(
   const start = Date.now();
   let steps: number | undefined;
   let intMs: number | undefined;
+  let cancellations = 0;
   const done = (
     outcome: Outcome,
     extra: Partial<ProblemResult> = {}
@@ -341,6 +398,7 @@ function runProblem(
     outcome,
     ms: Date.now() - start,
     ...(steps !== undefined || capture ? { steps, intMs } : {}),
+    ...(cancellations ? { cancellations } : {}),
     ...extra,
   });
 
@@ -396,10 +454,17 @@ function runProblem(
     // D→simplify pipeline has an unsound x/√(x²) → 1 rewrite (loses
     // sign(x)) that poisons derivative-based checks. (See RUBI.md.)
     const params = new Set<string>();
-    collectSymbols(p.integrand, params);
+    const orders = new Set<string>();
+    collectSymbols(p.integrand, params, orders);
     params.delete(p.variable);
 
     const rand = mulberry32(seed ^ hash(`${p.file}#${p.index}`));
+    const sampleParameters = () => {
+      const assignment: Record<string, number> = {};
+      for (const name of params)
+        assignment[name] = orders.has(name) ? Math.floor(7 * rand()) : 0.5 + 2.5 * rand();
+      return assignment;
+    };
     let passes = 0;
     let fails = 0;
     let worst = 0;
@@ -412,24 +477,34 @@ function runProblem(
     const realSamples: Sample[] = [];
     const exprByAssignment = new Map<
       number,
-      { Fk: BoxedExpression; fk: BoxedExpression }
+      { Fk: BoxedExpression; fk: BoxedExpression; assignment: Record<string, number> }
     >();
     let assignmentIndex = -1;
-    // checks one sample point; returns true when enough evidence gathered
+    let comparisons = 0;
     const checkPoint = (
       Fk: BoxedExpression,
       fk: BoxedExpression,
       assignment: Record<string, number>,
-      xv: number | C
+      xv: number | C,
+      scaled = false
     ): void => {
       const mag =
         typeof xv === 'number' ? Math.abs(xv) : Math.hypot(xv.re, xv.im);
       const h = 1e-4 * Math.max(0.01, mag);
       const lhs = dF(Fk, p.variable, xv, h);
       const rhs = complexAt(fk, p.variable, xv);
-      if (!lhs || !rhs) return;
-      const scale =
-        1 + Math.hypot(rhs.re, rhs.im) + Math.hypot(lhs.re, lhs.im);
+      if (!rhs || !lhs) return;
+      const magnitude = Math.hypot(rhs.re, rhs.im);
+      if (lhs === 'cancelled') {
+        if (magnitude > 0) cancellations++;
+        return;
+      }
+      // Scaled probes must have relative signal. Two tiny or overflowing
+      // values must never count as agreement from the absolute tolerance.
+      if (scaled && !(magnitude >= 1)) return;
+      const scale = 1 + magnitude + Math.hypot(lhs.re, lhs.im);
+      if (scaled && !Number.isFinite(scale)) return;
+      comparisons++;
       const err = Math.hypot(lhs.re - rhs.re, lhs.im - rhs.im) / scale;
       worst = Math.max(worst, err);
       if (typeof xv === 'number')
@@ -452,13 +527,11 @@ function runProblem(
         budgetHit = true;
         break;
       }
-      const assignment: Record<string, number> = {};
-      for (const name of params)
-        assignment[name] = 0.5 + 2.5 * rand(); // generic positive reals
+      const assignment = sampleParameters();
       const Fk = result.subs(assignment);
       const fk = f.subs(assignment);
       assignmentIndex = k;
-      exprByAssignment.set(k, { Fk, fk });
+      exprByAssignment.set(k, { Fk, fk, assignment });
       for (const xv of X_POINTS) {
         checkPoint(Fk, fk, assignment, xv);
         if (passes >= MIN_POINTS && fails === 0 && k >= PARAM_ASSIGNMENTS - 1)
@@ -477,8 +550,7 @@ function runProblem(
     // identity of analytic functions, valid off the branch cuts
     if (passes === 0 && fails === 0 && !overBudget()) {
       for (let k = 0; k < PARAM_ASSIGNMENTS && !overBudget(); k++) {
-        const assignment: Record<string, number> = {};
-        for (const name of params) assignment[name] = 0.5 + 2.5 * rand();
+        const assignment = sampleParameters();
         const Fk = result.subs(assignment);
         const fk = f.subs(assignment);
         for (const xv of COMPLEX_POINTS) {
@@ -496,6 +568,52 @@ function runProblem(
             result: result.toString(),
             detail: `complex-point verification: passes=${passes} worst=${worst.toExponential(2)}`,
           });
+      }
+    }
+
+    // Retry only if the regular real and complex grids gave no evidence.
+    // Reuse both parameter draws and the same time budget. A phase match
+    // or a single productive assignment cannot verify a scaled retry.
+    const moment =
+      comparisons === 0 && cancellations > 0 && !budgetHit && !overBudget()
+        ? gammaMoment(f, p.variable)
+        : undefined;
+    if (moment) {
+      let verified = 0;
+      for (let k = 0; k < PARAM_ASSIGNMENTS; k++) {
+        const pair = exprByAssignment.get(k);
+        if (!pair) break;
+        const a = moment.a.subs(pair.assignment);
+        if (!isNumber(a) || a.im !== 0 || !(a.re > 0)) break;
+        const scale = moment.q / a.re;
+        if (!Number.isFinite(scale) || scale <= 0) break;
+        const before = passes;
+        assignmentIndex = k;
+        for (const factor of [0.85, 1, 1.15, 1.3]) {
+          if (overBudget()) {
+            budgetHit = true;
+            break;
+          }
+          const xv = factor * scale;
+          if (Number.isFinite(xv) && xv > 0)
+            checkPoint(pair.Fk, pair.fk, pair.assignment, xv, true);
+        }
+        if (passes - before >= MIN_POINTS) verified++;
+      }
+      if (passes || fails) {
+        let outcome: Outcome = 'inconclusive';
+        if (fails >= 2) outcome = 'solved-wrong';
+        const checkFormula = !fails && verified === PARAM_ASSIGNMENTS;
+        if (checkFormula && moment.matches(result))
+          outcome = 'solved-correct';
+        const reason =
+          checkFormula && outcome === 'inconclusive'
+            ? 'primitive differs from the moment formula'
+            : failPoints.slice(0, 2).join('; ');
+        return done(outcome, {
+          result: result.toString(),
+          detail: `scaled gamma verification: passes=${passes} fails=${fails} worst=${worst.toExponential(2)} ${reason}`.trim(),
+        });
       }
     }
 
@@ -548,7 +666,7 @@ function runProblem(
           const h = 1e-4 * Math.max(0.01, Math.abs(xq));
           const lhs = dF(exprs.Fk, p.variable, xq, h);
           const rhs = complexAt(exprs.fk, p.variable, xq);
-          if (!lhs || !rhs) continue;
+          if (!lhs || lhs === 'cancelled' || !rhs) continue;
           const q2 = ratio(lhs, rhs);
           if (q2 && Math.hypot(q2.re - q.re, q2.im - q.im) < 2e-3)
             confirmed++;
@@ -879,4 +997,4 @@ function main(): void {
   console.log(`report: ${reportPath}`);
 }
 
-main();
+if (/^benchmark\.(ts|js)$/.test(path.basename(process.argv[1] ?? ''))) main();

@@ -1270,7 +1270,7 @@ MathJSON `Max` · `(value*) -> number`
 
 - arguments 1, … — A number, or a collection or an interval whose elements are compared; with no argument the result is NaN. Sample: `3`.
 
-Maximum of two or more numbers.
+Maximum of the supplied values, or NaN when there are none.
 
 ```epsil
 [max(3, 7, 2), max([3, 7, 2])]
@@ -1298,11 +1298,11 @@ N(measurement(5, 0.2) * measurement(3, 0.4))
 
 ### min
 
-MathJSON `Min` · `(value+) -> number`
+MathJSON `Min` · `(value*) -> number`
 
-- arguments 1, … — A number, or a collection or an interval whose elements are compared. Sample: `3`.
+- arguments 1, … — A number, or a collection or an interval whose elements are compared; with no argument the result is NaN. Sample: `3`.
 
-Minimum of two or more numbers.
+Minimum of the supplied values, or NaN when there are none.
 
 ```epsil
 [min(3, 7, 2), min([3, 7, 2])]
@@ -1413,7 +1413,7 @@ MathJSON `PolyGamma` · `(order: broadcastable<integer>, broadcastable<complex |
 - `order` — The order m of the derivative, 0 for the digamma function; a call with one argument is the digamma of that argument. Sample: `1`.
 - argument 2 — The argument; the function has poles at 0 and at the negative integers. Sample: `2`.
 
-Polygamma function, the n-th derivative of the digamma function
+The n-th derivative of the digamma function for n ≥ 0. Order −1 gives LogGamma. Orders −2 through −5 integrate LogGamma repeatedly from zero on the positive real axis.
 
 ```epsil
 N(polyGamma(2, 1))

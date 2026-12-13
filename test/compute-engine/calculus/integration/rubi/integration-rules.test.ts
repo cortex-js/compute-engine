@@ -1195,8 +1195,73 @@ describe('Rubi error functions and Fungrim special values', () => {
       checkPrimitive(ce, f);
   }, 30_000);
 
-  function checkPrimitive(ce: ComputeEngine, f: Expression): void {
-    const p = ce.function('Integrate', [f, ce.symbol('x')]).evaluate();
+  test('Ei squares, shifted quotients and exponential products', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const z = x.mul(2);
+    const ei = ce.function('ExpIntegralEi', [z]);
+    const shifted = ce.function('ExpIntegralEi', [z.add(1)]);
+    for (const f of [
+      ei.pow(2),
+      x.mul(ei.pow(2)),
+      x.pow(2).mul(shifted.pow(2)),
+      shifted.div(x.pow(2)),
+      shifted.div(x.pow(3)),
+      x.pow(2).mul(ce.E.pow(x.add(1))).mul(shifted),
+      ce.E.pow(z).mul(ei).div(x.pow(3)),
+      ce.E.pow(z.add(1)).mul(ei).div(x),
+    ])
+      checkPrimitive(ce, f);
+
+    // Cancel opposite symbolic slopes before the residual reaches Ei(0).
+    const bx = ce.symbol('b').mul(x);
+    const f = ce.E.pow(bx.neg()).mul(ce.function('ExpIntegralEi', [bx]));
+    checkPrimitive(ce, f, { b: 2 });
+  });
+
+  test('Ei of a logarithm with power weights and vanishing exponents', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const z = x.pow(2).mul(3).ln().add(3);
+    const ei = ce.function('ExpIntegralEi', [z]);
+    for (const f of [ei, x.mul(ei), ei.div(x), ei.div(x.pow(3))])
+      checkPrimitive(ce, f);
+    const f = x.mul(2).pow(ce.symbol('m')).mul(
+      ce.function('ExpIntegralEi', [z.mul(2)])
+    );
+    checkPrimitive(ce, f, { m: 0.5 });
+
+    // A tiny exact q = m+1 still needs the second Ei term.
+    const q = ce.number([1, 10000000000000]);
+    for (const m of [q.sub(ce.One), q.sub(ce.number(3))]) {
+      const near = x.pow(m).mul(ei);
+      const p = ce.function('Integrate', [near, x]).evaluate();
+      expect(p.has('Integrate')).toBe(false);
+      expect(p.toString().match(/ExpIntegralEi/g)).toHaveLength(2);
+    }
+  });
+
+  test('decline Ei reductions outside the substitution hypotheses', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    for (const f of [
+      ce.function('ExpIntegralEi', [x.pow(2).add(x).ln().add(1)]).div(x),
+      ce.function('ExpIntegralEi', [x.mul(3)]).mul(ce.E.pow(x.mul(2))).div(x.pow(2)),
+      ce.function('ExpIntegralEi', [x.mul(2).add(1)]).mul(ce.E.pow(x.mul(2))).div(x),
+    ])
+      expect(ce.function('Integrate', [f, x]).evaluate().has('Integrate')).toBe(true);
+  });
+
+  function checkPrimitive(
+    ce: ComputeEngine,
+    f: Expression,
+    params?: Record<string, number>
+  ): void {
+    let p = ce.function('Integrate', [f, ce.symbol('x')]).evaluate();
+    if (params) {
+      p = p.subs(params);
+      f = f.subs(params);
+    }
     expect(p.has('Integrate')).toBe(false);
     for (const x of [0.43, 0.89]) {
       const h = 1e-5;
@@ -1223,6 +1288,87 @@ describe('Rubi error functions and Fungrim special values', () => {
       expect((at(0.70001) - at(0.69999)) / 2e-5)
         .toBeCloseTo(f.subs({ x: 0.7 }).N().re, 7);
     }
+  });
+
+  test('upper gamma quotients and independent affine factors', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const z = x.mul(2).add(1);
+    const y = x.mul(3).add(4);
+    const g = (n: number, arg = z) => ce.function('Gamma', [ce.number(n), arg]);
+    for (const n of [-3, 0, 1, 3, 0.5]) {
+      checkPrimitive(ce, g(n, x.mul(2)).div(x));
+      checkPrimitive(ce, g(n).mul(y.pow(3)));
+      checkPrimitive(ce, g(n).div(z.mul(2)));
+    }
+    for (const n of [-3, 0, 2, 3])
+      checkPrimitive(ce, g(n).div(y.pow(4)));
+    checkPrimitive(ce, g(2).mul(x.pow(ce.number([1, 3]))));
+    checkPrimitive(ce, g(2).mul(y.pow(ce.symbol('m'))), { m: -0.5 });
+    checkPrimitive(ce, g(0.5).mul(z.mul(2).pow(2)));
+    for (const f of [g(0).div(y), g(-2).mul(y.pow(0.5))])
+      expect(ce.function('Integrate', [f, x]).evaluate().has('Integrate')).toBe(true);
+  });
+
+  test('logarithmic upper gamma, including q=0 and q=h', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const z = x.pow(2).mul(3).ln().add(2);
+    for (const n of [0, 0.5, 2]) {
+      const g = ce.function('Gamma', [ce.number(n), z]);
+      for (const f of [g, g.div(x), g.mul(x), g.div(x.pow(2))])
+        checkPrimitive(ce, f);
+    }
+  });
+
+  test('affine log gamma and polynomial polygamma moments', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const z = x.mul(2).add(1);
+    const y = x.mul(3).add(1);
+    const log = ce.function('LogGamma', [z]);
+    const principal = ce.function('Gamma', [z]).ln();
+    for (const f of [
+      log,
+      principal,
+      ce.function('Digamma', [z]).mul(y),
+      ce.function('Trigamma', [z]).mul(y.pow(2)),
+      ce.function('PolyGamma', [ce.One, z]).mul(x.pow(2)),
+    ])
+      checkPrimitive(ce, f);
+    checkPrimitive(ce, ce.function('PolyGamma', [ce.symbol('n'), z]).mul(y.pow(3)), { n: 4 });
+
+    // Check the lowered orders both numerically and by cancellation
+    // through the symbolic derivative ladder.
+    for (const f of [
+      log.mul(y), log.mul(y.pow(2)), log.mul(y.pow(3)),
+      principal.mul(y), principal.mul(y.pow(2)),
+    ]) {
+      checkPrimitive(ce, f);
+      const p = ce.function('Integrate', [f, x]).evaluate();
+      expect(p.has('Integrate')).toBe(false);
+      expect(ce.expr(['D', p, 'x']).evaluate().sub(f).simplify().isSame(0)).toBe(true);
+    }
+  });
+
+  test('gamma powers and the derivative of a polygamma quotient', () => {
+    const ce = rubiEngine();
+    const x = ce.symbol('x');
+    const z = x.mul(2).add(1);
+    const psi = (n: number) => ce.function('PolyGamma', [ce.number(n), z]);
+    const gamma = ce.function('Gamma', [z]);
+    const factorial = ce.function('Factorial', [x.mul(2)]);
+    for (const base of [gamma, factorial])
+      checkPrimitive(ce, base.pow(ce.symbol('n')).mul(psi(0)), { n: 1.5 });
+    const first = psi(1).div(x.pow(2));
+    checkPrimitive(ce, first.sub(psi(2).mul(2).div(x)));
+    for (const f of [
+      first.sub(psi(2).mul(3).div(x)),
+      psi(0).mul(ce.function('Gamma', [x])),
+      ce.function('PolyGamma', [x, z]),
+      ce.function('LogGamma', [z]).div(x),
+    ])
+      expect(ce.function('Integrate', [f, x]).evaluate().has('Integrate')).toBe(true);
   });
 
   test('Fungrim expands the Rubi primitive at i on request', () => {

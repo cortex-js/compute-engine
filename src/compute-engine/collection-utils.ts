@@ -1,5 +1,5 @@
 import { factsOf } from '../common/type/facts.js';
-import { isLibraryOperator } from './library-shadowing.js';
+import { isLibraryOperator, libraryFn } from './library-shadowing.js';
 import { isAssignedParameter } from './boxed-expression/declared-local.js';
 import {
   widenAll,
@@ -74,6 +74,7 @@ import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
 import {
   appliesAsyncOnlyOperator,
   emptinessAppliesAsyncOnlyOperator,
+  walksAsynchronously,
 } from './boxed-expression/async-only-descendants.js';
 import {
   withErrorFrames,
@@ -484,7 +485,7 @@ export function impureComprehensionElementsAt(
  * passes `engine.maxCollectionSize` elements, stops at the iteration limit,
  * or misses elements (`incomplete-walks.ts`).
  */
-function listedByOneWalk(xs: Expression): Expression[] | undefined {
+export function listedByOneWalk(xs: Expression): Expression[] | undefined {
   const cap = xs.engine.maxCollectionSize;
   const before = incompleteWalkCount();
   const elements: Expression[] = [];
@@ -740,12 +741,15 @@ export function walkedElements(
  * the walk that lists `xs` applies the callbacks a second time:
  * `[i for i in filter(1..3, keep)]` called `keep` six times. A `Map` reads
  * the count of each of its sources, and its count is at most the count of
- * each source (`map((x) => 2x, filter(1..3, keep))`). Such a count is never
- * a `bigint` (a walk counts its elements in a number, a comprehension reads
- * a `bigint` domain count as unknown, and the count of a `Map` is unknown
- * when the count of a source is unknown), so the handler loses no test of
- * size. It loses only the allocation test before the walk of `ArrayFrom`;
- * the walk is tested as it grows.
+ * each source (`map((x) => 2x, filter(1..3, keep))`), and so does a view of
+ * `VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE` (`take(filter(1..3, keep), 5)`),
+ * whose count is at most one more than the count of its source. Such a
+ * count is never a `bigint` (a walk counts its elements in a number, a
+ * comprehension reads a `bigint` domain count as unknown, and the count of
+ * a `Map` or of such a view is unknown when the count of a source is
+ * unknown), so the handler loses no test of size. It loses only the
+ * allocation test before the walk of `ArrayFrom`; the walk is tested as it
+ * grows.
  */
 export function countBeforeListing(
   xs: Expression
@@ -766,8 +770,53 @@ function countIsReadByWalk(xs: Expression): boolean {
     case 'Map':
       return xs.ops.slice(1).some(countIsReadByWalk);
   }
+  if (VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE.has(xs.operator))
+    return countIsReadByWalk(xs.op1);
   return false;
 }
+
+/**
+ * Whether the count of `xs` is read by a walk (`countBeforeListing()`) and
+ * `xs` is not transitively pure, so that the element memo may not keep the
+ * walk (a callback that changes a variable): each read of the count or of
+ * an element by position then walks `xs` again. A reader that needs the
+ * count and the elements lists such a collection by one walk instead
+ * ({@link viewCanListSource}, `eagerElementsOf()` in
+ * `library/collections.ts`).
+ *
+ * The answer is `false` for a collection that gives an asynchronous walk
+ * (`walksAsynchronously()`), because that listing is synchronous: it would
+ * hold the unevaluated calls of an operator with only an `evaluateAsync`
+ * handler where the asynchronous walk of the view awaits them
+ * (`Reverse(Map(x ↦ String(AsyncOnly(x)), Filter(…)))`), and it would read
+ * a collection of the host with its synchronous handlers where the
+ * asynchronous route uses its `asyncIterator` or `atAsync`.
+ */
+export function impureCountIsReadByWalk(xs: Expression): boolean {
+  return (
+    countIsReadByWalk(xs) && !isTransitivelyPure(xs) && !walksAsynchronously(xs)
+  );
+}
+
+/**
+ * The views whose count is read from the count of their source, their `op1`,
+ * and is at most one more than it (`Insert`). Their count is read by a walk
+ * when the count of their source is (`countBeforeListing()`):
+ * `take(filter(1..3, keep), 5)`. It is then never a `bigint`.
+ */
+const VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE = new Set([
+  'Take',
+  'Drop',
+  'Rest',
+  'Most',
+  'Slice',
+  'Reverse',
+  'RotateLeft',
+  'RotateRight',
+  'Insert',
+  'DeleteAt',
+  'ReplaceAt',
+]);
 
 /**
  * The asynchronous form of {@link listedFlatMapView}, for an `evaluateAsync`
@@ -1220,17 +1269,35 @@ const VIEWS_THAT_NEED_THE_SOURCE_COUNT = new Set([
 /**
  * True when `expr` is a view that reads its source by a position computed
  * from the count of the source (`VIEWS_THAT_NEED_THE_SOURCE_COUNT`), and its
- * source is a finite indexed collection with no
- * count whose walk can list it (see `walkCanAnswerCount()`). Such a view
- * reads its elements from the list of the source
+ * source is a finite indexed collection whose walk can list it, and that
+ * either has no count (see `walkCanAnswerCount()`) or has a count that a
+ * walk reads (`countBeforeListing()`, a `Filter`) and is not transitively
+ * pure. Such a view reads its elements from the list of the source
  * ({@link viewOverListedSource}). The test does not walk the source.
+ *
+ * A source whose count a walk reads is listed when it is not transitively
+ * pure because each read of its count and of an element by position walks
+ * it again, and the element memo does not keep a walk whose callback
+ * changes a variable: `reverse(filter(1..3, keep))` called `keep` 54 times
+ * when `keep` counted its calls. The memo keeps the walk of a pure source,
+ * and such a view stays over its source.
  */
 export function viewCanListSource(expr: Expression): boolean {
   if (!isFunction(expr) || expr.nops === 0) return false;
   if (!VIEWS_THAT_NEED_THE_SOURCE_COUNT.has(expr.operator)) return false;
+  // A user function of the same name is not such a view.
+  if (!isLibraryOperator(expr, expr.operator)) return false;
   const source = expr.op1;
-  if (source.count !== undefined) return false;
-  if (!walkCanAnswerCount(source)) return false;
+  if (impureCountIsReadByWalk(source)) {
+    if (
+      source.isFiniteCollection !== true ||
+      source.isEnumerableCollection !== true
+    )
+      return false;
+  } else {
+    if (source.count !== undefined) return false;
+    if (!walkCanAnswerCount(source)) return false;
+  }
   return source.isIndexedCollection === true;
 }
 
@@ -1242,21 +1309,31 @@ export function viewCanListSource(expr: Expression): boolean {
  * over the LIST of the elements of the source, listed once by
  * `listFiniteUncountedCollection()`. So
  * `Reverse(FlatMap([1, 2, 3], x ↦ [x, x]))` materializes as
- * `Reverse([1, 1, 2, 2, 3, 3])`, which is `[3, 3, 2, 2, 1, 1]`.
+ * `Reverse([1, 1, 2, 2, 3, 3])`, which is `[3, 3, 2, 2, 1, 1]`. A source
+ * whose count a walk reads (a `Filter`, see {@link viewCanListSource}) is
+ * listed the same way, by one walk.
  *
  * The answer is `undefined` when `expr` is not such a view, or when its source
- * has a count (the view then reads its source itself). It is `null` when the
- * source cannot be listed (see `listFiniteUncountedCollection()`): the view
- * must then stay in its lazy form.
+ * has a count that no walk reads (the view then reads its source itself). It
+ * is `null` when the source cannot be listed (see
+ * `listFiniteUncountedCollection()`): the view must then stay in its lazy
+ * form.
  */
 export function viewOverListedSource(
   expr: Expression
 ): Expression | null | undefined {
   if (!viewCanListSource(expr) || !isFunction(expr)) return undefined;
-  const listed = listFiniteUncountedCollection(expr.op1);
+  const listed = impureCountIsReadByWalk(expr.op1)
+    ? listedByOneWalk(expr.op1)
+    : listFiniteUncountedCollection(expr.op1);
   if (listed === undefined) return null;
   const ce = expr.engine;
-  return ce._fn(expr.operator, [ce._fn('List', listed), ...expr.ops.slice(1)]);
+  // The library operator, also where a user function shadows its name
+  // (`std::Reverse(…)`): `ce._fn()` binds the name in the current scope.
+  return libraryFn(ce, expr.operator, [
+    ce._fn('List', listed),
+    ...expr.ops.slice(1),
+  ]);
 }
 
 /**

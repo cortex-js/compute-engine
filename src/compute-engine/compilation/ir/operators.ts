@@ -1098,7 +1098,7 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
   {
     op: 'derivative',
     effect: 'may-fail',
-    args: [R],
+    args: [R, I],
     params: [R],
     results: real,
   },

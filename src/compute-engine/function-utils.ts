@@ -109,11 +109,13 @@ import {
 import {
   functionLiteralBoundNames,
   functionLiteralDeclaredSignature,
+  functionLiteralReturnMarker,
   functionLiteralParameterName,
   functionLiteralParameterNames,
   functionLiteralParameterType,
   ANONYMOUS_SLOT_NAMES,
   freeAnonymousSlots,
+  mapSlotOperands,
   isDestructuringParameter,
   isUnknownTypedParameter,
   isRestParameter,
@@ -185,11 +187,14 @@ import {
 import {
   beginProvisionalCapture,
   endProvisionalCapture,
+  noteResolvedDependent,
   provisionalLiteral,
+  refreshResolvedSource,
   registerProvisionalDependents,
   scopeOfBinding,
   setProvisionalLiteral,
   takeProvisionalDependents,
+  takeResolvedDependents,
   type ProvisionalCapture,
   type ProvisionalDependent,
 } from './boxed-expression/provisional-application.js';
@@ -1231,15 +1236,21 @@ function renameIsCaptured(expr: Expression, insideBinderOf1 = false): boolean {
       insideBinderOf1 || bound.includes('_1')
     );
   }
-  return expr.ops.some((x) => renameIsCaptured(x, insideBinderOf1));
+  let captured = false;
+  mapSlotOperands(expr, (x) => {
+    captured ||= renameIsCaptured(x, insideBinderOf1);
+    return x;
+  });
+  return captured;
 }
 
 /** A raw copy of `expr` in which the bare slot `_` is renamed `_1` where it
  * is free. A nested `Function` literal with no parameter list takes its own
  * slots, so it is not entered. A nested literal with a parameter list is
  * entered only when it does not declare `_`: its other `_` refer to the
- * enclosing literal (`freeAnonymousSlots`). Unchanged subtrees are shared,
- * not copied. */
+ * enclosing literal (`freeAnonymousSlots`). A destructuring pattern is not
+ * entered: its `_` skips a component (`mapSlotOperands()`). Unchanged
+ * subtrees are shared, not copied. */
 function renameBareSlot(expr: Expression): Expression {
   if (isSymbol(expr, '_'))
     return expr.engine.symbol('_1', { canonical: false });
@@ -1255,7 +1266,7 @@ function renameBareSlot(expr: Expression): Expression {
   const ops =
     expr.operator === 'Function'
       ? [renameBareSlot(expr.ops[0]), ...expr.ops.slice(1)]
-      : expr.ops.map(renameBareSlot);
+      : mapSlotOperands(expr, renameBareSlot);
   if (ops.every((x, i) => x === expr.ops[i])) return expr;
   return expr.engine.function(expr.operator, ops, { form: 'raw' });
 }
@@ -1322,6 +1333,21 @@ export function canonicalFunctionLiteralArguments(
       inferredParamTypes: known,
       secondBoxing: true,
     });
+
+  // The signature string `"() -> unknown"` as the only parameter operand
+  // states only that the literal has no parameter: the reading of
+  // `["Function", body]` would take the free slots of the body as the
+  // parameters (`canonicalFunctionLiteralOperands`), and the Epsil parser
+  // writes `function f() { map(_ + 1, xs) }` so. It desugars to the body
+  // alone, so it is dropped here, before the E2 pre-pass, which would count
+  // it as a parameter against a full-signature marker in the body slot
+  // (`function f() pure { … }`).
+  if (
+    ops.length === 2 &&
+    isString(ops[1]) &&
+    ops[1].string.replace(/\s+/g, '') === '()->unknown'
+  )
+    ops = [ops[0]];
 
   // ── The E2 pre-pass (generic-literals design §2.3), ordered FIRST ──────────
   //
@@ -2203,6 +2229,11 @@ function installRebuiltLiteral(
     // OPERATOR branch above, whose `_update()` genuinely re-derives and
     // re-stamps the effect set.)
   }
+  // A record of `def` in the registry of resolved definitions follows the
+  // literal installed now, read back from the definition because the install
+  // can box it again (`rederiveResolvedDependents()`).
+  const installed = dependentLiteral(def);
+  if (installed !== undefined) refreshResolvedSource(def, installed);
 }
 
 /**
@@ -2426,6 +2457,61 @@ export function repairProvisionalDependents(
   if (firstError !== undefined) throw firstError.error;
 }
 
+/**
+ * The binding of `name` in `scope` was removed (`ce.undeclare()`): derive
+ * again, from their raw operands, the definitions that a repair re-derived
+ * because `name` gained a definition that they read through `scope`.
+ *
+ * The re-derived literal of such a definition resolved `name` and no longer
+ * waits on it, so without this a later declaration of `name` did not derive
+ * it again, and it kept the result type of the removed definition:
+ * `f := x ↦ g(x) + 1`, then `g` declared `(integer) -> integer`, removed,
+ * and declared `(real) -> real`, left `f` with the result `integer` where a
+ * fresh engine gives `real` (CE-1247). Derived now, the literal reads `name`
+ * as it reads an undeclared name, and waits on it again, as when it was
+ * first made.
+ *
+ * Only a definition whose literal was canonicalized in `scope` or in a scope
+ * under it is derived again: for the others `name` resolves as before.
+ */
+export function rederiveResolvedDependents(
+  ce: ComputeEngine,
+  name: string,
+  scope: Scope
+): void {
+  const taken = takeResolvedDependents(ce, name, (home) => {
+    for (let s: Scope | null | undefined = home; s; s = s.parent)
+      if (s === scope) return true;
+    return false;
+  });
+  if (taken === undefined) return;
+  for (const { def, ops, scope: home, installed } of taken) {
+    // The literal installed on the definition now: mark it as waiting on
+    // `name`, with the raw operands it was derived from, so that the repair
+    // below takes it and derives it from them. A definition that holds
+    // another literal than the one the repair installed was given a new
+    // value since (an assignment writes the value of a function-typed value
+    // definition in place), and the raw operands are not the operands of
+    // that value: it is left as it is.
+    const literal = dependentLiteral(def);
+    if (literal === undefined || literal !== installed) continue;
+    const current =
+      provisionalLiteral(literal) ??
+      (isFunction(literal) ? provisionalLiteral(literal.ops[0]) : undefined);
+    const info = {
+      ops,
+      heads: new Set([...(current?.heads ?? []), name]),
+      ...(current?.follows !== undefined ? { follows: current.follows } : {}),
+      scope: home,
+    };
+    setProvisionalLiteral(literal, info);
+    if (isFunction(literal) && literal.ops[0] !== undefined)
+      setProvisionalLiteral(literal.ops[0], info);
+    registerProvisionalDependents(ce, literal, def);
+  }
+  repairProvisionalDependents(ce, name, undefined, scope);
+}
+
 /** One re-derivation wave. See `repairProvisionalDependents`, which wraps it
  * with the deferred-queue drain. */
 function repairWave(
@@ -2583,6 +2669,33 @@ function repairWave(
             kind: 'binding-repair',
             ...(isScratchBinding(ce, def) ? { scratch: true } : {}),
           });
+          // When the rebuilt literal resolves `name` and no longer waits on
+          // it, a removal of the binding of `name` derives it again
+          // (`rederiveResolvedDependents()`). The literal is read back from
+          // the definition: the install can box it again.
+          const installed = dependentLiteral(def);
+          const waits =
+            installed === undefined
+              ? undefined
+              : (provisionalLiteral(installed) ??
+                (isFunction(installed)
+                  ? provisionalLiteral(installed.ops[0])
+                  : undefined));
+          // A record of `def` under another name already follows the new
+          // literal (`installRebuiltLiteral()`).
+          if (
+            installed !== undefined &&
+            waits?.heads.has(name) !== true &&
+            waits?.follows?.has(name) !== true
+          )
+            noteResolvedDependent(
+              ce,
+              name,
+              def,
+              info.ops,
+              info.scope,
+              installed
+            );
           const installedName = dependentName(def);
           if (installedName !== undefined)
             cascade.push({ name: installedName, def, home: info.scope });
@@ -3363,17 +3476,31 @@ function unresolvedTypedParameters(
 }
 
 /**
- * The error of the first parameter of `params` (see
- * {@link unresolvedTypedParameters}) whose type does not parse in the
- * current scope either, with the message of the type parser
- * (``Unknown type `Nope` ``), as for the type of a `Declare`. Read as no
- * annotation, the parameter would admit every argument.
+ * The return marker of the literal `expr`, `["Typed", statement, type]`
+ * ({@link functionLiteralReturnMarker}), when its type does not resolve
+ * where the literal was boxed, as for a parameter
+ * ({@link unresolvedTypedParameters}). After `import all`, the parser leaves
+ * an unknown name of a return type to the engine.
  */
-function unresolvedParameterTypeError(
+function unresolvedReturnMarker(expr: Expression): Expression | undefined {
+  const marker = functionLiteralReturnMarker(expr);
+  if (marker === undefined || !isString(marker.op2)) return undefined;
+  return parseTypeOperand(marker.op2) === undefined ? marker : undefined;
+}
+
+/**
+ * The error of the first annotation of `annotations`, each a `Typed` node
+ * ({@link unresolvedTypedParameters}, {@link unresolvedReturnMarker}), whose
+ * type does not parse in the current scope either, with the message of the
+ * type parser (``Unknown type `Nope` ``), as for the type of a `Declare`.
+ * Read as no annotation, a parameter would admit every argument and a return
+ * type every value.
+ */
+function unresolvedAnnotationError(
   ce: ComputeEngine,
-  params: ReadonlyArray<Expression>
+  annotations: ReadonlyArray<Expression>
 ): Expression | undefined {
-  for (const p of params) {
+  for (const p of annotations) {
     if (!isFunction(p) || !isString(p.op2)) continue;
     const text = p.op2.string;
     try {
@@ -5658,15 +5785,147 @@ export function snapshotRunVariables(
           : // The rebuilt application keeps the callable its head was bound
             // to: rebuilt in the current scope, `h(b)` would resolve `h` to a
             // different, inner `h` (`withCallableBinding`).
-            withCallableBinding(e, () =>
-              ce.function(e.operator, next, { form, scope: e.localScope })
+            withChosenVariableEvaluated(
+              e,
+              withCallableBinding(e, () =>
+                ce.function(e.operator, next, { form, scope: e.localScope })
+              ),
+              evaluated
             );
     let entry = memo.get(e);
     if (entry === undefined) memo.set(e, (entry = new Map()));
     entry.set(key, result);
     return result;
   };
+  const evaluated = evaluatedCalculusNodesOf(value);
   return walk(value, undefined);
+}
+
+/**
+ * True when `e` is a canonical `D` or `Series` node that writes no variable:
+ * its canonical form chose none (`D(y·t)` keeps two candidates, `y` and
+ * `t`), and the node is its own value.
+ */
+function isCalculusNodeWithNoVariable(e: Expression): boolean {
+  if (!isFunction(e) || !e.isCanonical) return false;
+  if (e.operator === 'D') return e.nops === 1;
+  return e.operator === 'Series' && e.ops[1] === undefined;
+}
+
+/**
+ * The `D` and `Series` nodes that write no variable
+ * (`isCalculusNodeWithNoVariable()`) in the parts of the evaluated value
+ * `root` that were evaluated.
+ *
+ * An operand was evaluated when its operator declares the role `value` for
+ * it (`List`, the condition of an `If`), when the operator is not lazy and
+ * declares no roles, and for each operand of `Add` and `Multiply`, which are
+ * lazy, declare no roles, and evaluate each operand. The values of a
+ * dictionary were evaluated too. The other operands were not (a branch of an
+ * undecided `If`, a `Hold`, the body of a function literal, an operand of a
+ * lazy operator that declares no roles, whose handler alone tells which
+ * operands it evaluated).
+ *
+ * A node that is also in a part that was not evaluated (one node shared by
+ * the two parts) is left out: the rewrite of a node is the same at each of
+ * its occurrences.
+ */
+function evaluatedCalculusNodes(root: Expression): ReadonlySet<Expression> {
+  const found = new Set<Expression>();
+  const held = new Set<Expression>();
+  const seenEvaluated = new Set<Expression>();
+  const seenHeld = new Set<Expression>();
+  const visit = (e: Expression, evaluated: boolean): void => {
+    const seen = evaluated ? seenEvaluated : seenHeld;
+    if (seen.has(e)) return;
+    if (isDictionary(e)) {
+      seen.add(e);
+      for (const key of e.keys) visit(e.get(key)!, evaluated);
+      return;
+    }
+    if (!isFunction(e) || e._numericStore !== undefined) return;
+    seen.add(e);
+    if (isCalculusNodeWithNoVariable(e)) {
+      (evaluated ? found : held).add(e);
+      return;
+    }
+    const def = e.operatorDefinition;
+    const roles = def?.operands?.(e.ops);
+    const allEvaluated =
+      def !== undefined &&
+      roles === undefined &&
+      (!def.lazy ||
+        isLibraryOperator(e, 'Add') ||
+        isLibraryOperator(e, 'Multiply'));
+    e.ops.forEach((op, i) =>
+      visit(op, evaluated && (allEvaluated || roles?.[i]?.kind === 'value'))
+    );
+  };
+  visit(root, true);
+  for (const node of held) found.delete(node);
+  return found;
+}
+
+/**
+ * `rebuilt`, the node `e` with some variables of the run replaced by their
+ * values (`snapshotRunVariables()`, `bindingKeyedSubs()`), evaluated when
+ * `e` is a `D` or a `Series` node that writes no variable, in a part of the
+ * value that was evaluated (`evaluated`, from `evaluatedCalculusNodes()`),
+ * and `rebuilt` writes a variable that holds no value.
+ *
+ * The replacement can make a node whose canonical form chooses a variable:
+ * with a local `y` that holds `3`, `D(y·t)` is the node itself, and `D(3t)`
+ * is `D(3t, t)`, whose value is `3`. Without the evaluation, the value of
+ * `Block(Declare(y, {value: 3}), D(y·t))` was `D(3t, t)`, a derivative with
+ * its variable chosen and not worked out. It is `3`, as the value of
+ * `Block(Declare(y, {value: 3}), D(y·t, t))` is.
+ *
+ * Not evaluated:
+ * - A node in a part that was not evaluated (a branch of an undecided
+ *   `If`): its formula can call a function whose value changes before the
+ *   branch is taken.
+ * - A node whose chosen variable holds a value: in `(t) ↦ D(y·t^2)` with a
+ *   local `y` that holds `3`, the call with `2` replaces `t` first, and
+ *   `D(4y)` chooses `y`, which the program did not choose.
+ */
+function withChosenVariableEvaluated(
+  e: Expression,
+  rebuilt: Expression,
+  evaluated: () => ReadonlySet<Expression>
+): Expression {
+  if (
+    rebuilt === e ||
+    !isFunction(rebuilt, e.operator) ||
+    !isCalculusNodeWithNoVariable(e) ||
+    isCalculusNodeWithNoVariable(rebuilt) ||
+    !evaluated().has(e)
+  )
+    return rebuilt;
+  const variable = rebuilt.ops[1];
+  if (!isSymbol(variable)) return rebuilt;
+  // The variable is looked up where the walk runs: the variable of the
+  // rebuilt node is bound by the node itself. A parameter whose value is the
+  // symbol of its own name (`f(t)` for `f(t) = …`) holds no other value.
+  const def = rebuilt.engine.lookupDefinition(variable.symbol);
+  const value =
+    def !== undefined && 'value' in def ? def.value.storedValue : undefined;
+  if (
+    value !== undefined &&
+    !(isSymbol(value) && value.symbol === variable.symbol)
+  )
+    return rebuilt;
+  return rebuilt.evaluate();
+}
+
+/**
+ * A memo of `evaluatedCalculusNodes(root)`, computed at the first call: most
+ * values have no `D` or `Series` with no variable.
+ */
+function evaluatedCalculusNodesOf(
+  root: Expression
+): () => ReadonlySet<Expression> {
+  let nodes: ReadonlySet<Expression> | undefined;
+  return () => (nodes ??= evaluatedCalculusNodes(root));
 }
 
 /**
@@ -6079,13 +6338,40 @@ function bindingKeyedSubs(
   if (substituted.length === 0) return expr;
   const { visitSymbol, visitApplication } = parameterSubVisitors(substituted);
   const binds = parameterSubBinds(substituted, kept);
+  // A `D` or a `Series` with no variable that the replacement makes choose a
+  // variable is evaluated (`withChosenVariableEvaluated()`). It is a
+  // canonical node of a library operator, rebuilt as `rewriteWithBinders()`
+  // rebuilds such a node. A node that is not evaluated is left to that
+  // rebuild, which keeps its source offsets.
+  const evaluated = evaluatedCalculusNodesOf(expr);
+  const visitCall = (
+    app: Expression,
+    ops: ReadonlyArray<Expression>,
+    shadowed: ReadonlySet<string> | undefined
+  ): Expression | undefined => {
+    const replaced = visitApplication(app, ops, shadowed);
+    if (
+      replaced !== undefined ||
+      !isFunction(app) ||
+      !isCalculusNodeWithNoVariable(app) ||
+      !evaluated().has(app) ||
+      !ops.every((op) => op.isValid) ||
+      ops.every((op, i) => op === app.ops[i])
+    )
+      return replaced;
+    const rebuilt = app.engine.function(app.operator, ops, {
+      scope: app.localScope,
+    });
+    const value = withChosenVariableEvaluated(app, rebuilt, evaluated);
+    return value === rebuilt ? undefined : value;
+  };
   return rewriteWithBinders(
     expr,
     visitSymbol,
     undefined,
     false,
     undefined,
-    visitApplication,
+    visitCall,
     captureAvoidingBinderVisitor(expr, substituted, binds, kept),
     binds,
     true
@@ -10124,6 +10410,18 @@ function makeLambda(
   // expr is a canonical Function expression — it satisfies FunctionInterface
   const fnExpr = expr as Expression & FunctionInterface;
 
+  // Whether a call checks that the annotations of the literal resolve: the
+  // conformance checks the annotations of its implementation literals.
+  const copySource = CANONICAL_COPY_SOURCES.get(expr);
+  const checksAnnotations = !(
+    isConformanceImplementation(expr) ||
+    (copySource !== undefined && isConformanceImplementation(copySource))
+  );
+  // The return marker whose type does not resolve yet (CE-2898).
+  const unresolvedReturn = checksAnnotations
+    ? unresolvedReturnMarker(fnExpr)
+    : undefined;
+
   //
   // No parameters (nullary function). Extra arguments are ignored (historical
   // contract). Two cases:
@@ -10137,6 +10435,12 @@ function makeLambda(
     //     bare-expression bodies).
     if (!onlyBody.isScoped || !onlyBody.localScope)
       return wrapRecursion(ce, (_args, options) => {
+        // A return type that does not resolve where the call is made either
+        // makes the call an error, as on the parameterized `invoke` path.
+        if (unresolvedReturn !== undefined) {
+          const unknownType = unresolvedAnnotationError(ce, [unresolvedReturn]);
+          if (unknownType !== undefined) return unknownType;
+        }
         const value = onlyBody.evaluate(options);
         return keepsLoopControl ? value : strayLoopControl(ce, value);
       });
@@ -10152,6 +10456,10 @@ function makeLambda(
     //     arity-checked, preserving the nullary contract.
     const nullaryBody = onlyBody as Expression & FunctionInterface;
     const nullary = wrapRecursion(ce, (_args, options) => {
+      if (unresolvedReturn !== undefined) {
+        const unknownType = unresolvedAnnotationError(ce, [unresolvedReturn]);
+        if (unknownType !== undefined) return unknownType;
+      }
       // On the asynchronous route (`awaitStatements`), the statements are
       // awaited, as on the parameterized `invoke` path: an application that
       // another suspended application of this literal blocks waits until it
@@ -10273,15 +10581,14 @@ function makeLambda(
   const hasAnnotatedParam = params.some(
     (p) => functionLiteralParameterType(p) !== undefined
   );
-  // The annotated parameters whose type does not resolve yet: each call
-  // reads them again, in its own scope. The conformance checks the
-  // parameters of its implementation literals.
-  const copySource = CANONICAL_COPY_SOURCES.get(expr);
-  const unresolvedParams =
-    isConformanceImplementation(expr) ||
-    (copySource !== undefined && isConformanceImplementation(copySource))
-      ? []
-      : unresolvedTypedParameters(params);
+  // The annotated parameters whose type does not resolve yet, and the return
+  // marker in that case: each call reads them again, in its own scope.
+  const unresolvedAnnotations = checksAnnotations
+    ? [
+        ...unresolvedTypedParameters(params),
+        ...(unresolvedReturn !== undefined ? [unresolvedReturn] : []),
+      ]
+    : [];
 
   // The index of the REST parameter (`(a, ...rest) => …`), or `-1` when the
   // literal has none. Canonicalization guarantees there is at most one and
@@ -11070,11 +11377,11 @@ function makeLambda(
     iterationStatements?: ReadonlyArray<Expression>
   ): Expression | undefined => {
     args = withDefaults(args);
-    // A parameter type that does not resolve where the call is made either
-    // (a misspelled name) makes the call an error, also for a parameter that
-    // the bound-variable route below removes.
-    if (unresolvedParams.length > 0) {
-      const unknownType = unresolvedParameterTypeError(ce, unresolvedParams);
+    // A parameter type or a return type that does not resolve where the call
+    // is made either (a misspelled name) makes the call an error, also for a
+    // parameter that the bound-variable route below removes.
+    if (unresolvedAnnotations.length > 0) {
+      const unknownType = unresolvedAnnotationError(ce, unresolvedAnnotations);
       if (unknownType !== undefined) return unknownType;
     }
     // BOUND-VARIABLE parameters (`bindParameters`) are eliminated first, by

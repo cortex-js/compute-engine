@@ -12,7 +12,9 @@
  * operator checked by its signature (`Sin`), for a user function and for a
  * function literal applied to the symbol, at any depth of the expression.
  * The type and the validity of the boxed call are those of the call as it
- * was boxed. The numeric check of arithmetic (`n - 1`, `Sqrt(n)`) and a
+ * was boxed; for a user function, the type follows a replacement of the
+ * callee or of a callee in an operand, not an assignment to the argument
+ * symbol. The numeric check of arithmetic (`n - 1`, `Sqrt(n)`) and a
  * handler that refuses an operand itself (`Lb(n)`) are not covered
  * (CE-2465).
  */
@@ -127,9 +129,98 @@ describe('A REFUSED CALL IS CHECKED AGAIN AFTER AN ARGUMENT IS ASSIGNED', () => 
     );
     ce.assign('m', 1.5);
     const call = ce.expr(['g', 'm']);
+    expect(call.isValid).toBe(false);
+    expect(call.type.toString()).toBe('error');
+    expect(ce.expr(['Add', ['g', 'm'], 1]).type.toString()).toBe('error');
     expect(value(call)).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
     ce.assign('m', 3);
     expect(value(call)).toBe('6');
+    // The type is the type of the call as it was boxed while the callee
+    // does not change.
+    expect(call.type.toString()).toBe('error');
+
+    // The callee is replaced: the type is the type of the call boxed
+    // against the new function.
+    ce.assign('m', 1.5);
+    ce.assign('g', ce.expr(['Function', ['Multiply', 2, 'x'], 'x']));
+    expect(call.type.toString()).toBe('number');
+    expect(value(call)).toBe('3');
+  });
+
+  test('a user function, the callee of a call in the operand is replaced', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'g',
+      ce.expr(['Function', ['Multiply', 2, 'x'], ['Typed', 'x', 'integer']])
+    );
+    ce.assign('h', ce.expr(['Function', { str: 'a' }, 'u']));
+    const call = ce.expr(['g', ['h', 1]]);
+    expect(call.isValid).toBe(false);
+    expect(call.type.toString()).toBe('error');
+    ce.assign('h', ce.expr(['Function', 1, 'u']));
+    expect(value(call)).toBe('2');
+    expect(call.type.toString()).toBe('integer');
+  });
+
+  test('a user function, the callee of a call in a dictionary operand is replaced', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'g',
+      ce.expr([
+        'Function',
+        ['Length', 'd'],
+        ['Typed', 'd', 'dictionary<integer>'],
+      ])
+    );
+    ce.assign('h', ce.expr(['Function', { str: 'a' }, 'u']));
+    const call = ce.expr([
+      'g',
+      ['Dictionary', ['Tuple', { str: 'a' }, ['h', 1]]],
+    ]);
+    expect(call.type.toString()).toBe('error');
+    ce.assign('h', ce.expr(['Function', 1, 'u']));
+    expect(value(call)).toBe('1');
+    expect(call.type.toString()).toBe('integer | signed_infinity');
+  });
+
+  test('a user function, a declared `function` in the operand is reassigned', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'g',
+      ce.expr(['Function', ['Multiply', 2, 'x'], ['Typed', 'x', 'integer']])
+    );
+    ce.declare('h', 'function');
+    ce.assign('h', ce.expr(['Function', { str: 'a' }, 'u']));
+    const call = ce.expr(['g', ['h', 1]]);
+    expect(call.type.toString()).toBe('error');
+    ce.assign('h', ce.expr(['Function', 3, 'u']));
+    expect(value(call)).toBe('6');
+    expect(call.type.toString()).toBe('integer');
+  });
+
+  test('a user function, a held record at a dictionary parameter', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'g',
+      ce.expr([
+        'Function',
+        ['Length', 'd'],
+        ['Typed', 'd', 'dictionary<integer>'],
+      ])
+    );
+    ce.declare('s', 'record{a: integer, b: string?}');
+    ce.assign(
+      's',
+      ce.expr([
+        'Dictionary',
+        ['Tuple', { str: 'a' }, 1],
+        ['Tuple', { str: 'b' }, { str: 'x' }],
+      ])
+    );
+    const call = ce.expr(['g', 's']);
+    expect(call.isValid).toBe(false);
+    expect(call.type.toString()).toBe('error');
+    expect(value(call)).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
   });
 
   test('a declared operator with a `canonical` handler', () => {

@@ -349,6 +349,144 @@ describe('THE ELEMENT MEMO OF THE ASYNCHRONOUS WALK', () => {
     expect(await read(ce, ['g', 1])).toBe('15');
   });
 
+  // CE-2626: a read by position with no kept walk makes one complete walk,
+  // which the memo keeps, as on the synchronous route.
+  test('reads by position before a walk give one draw set', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    ce.assign('v', ce.box(drawing() as never));
+    const a = await read(ce, ['At', 'v', 1]);
+    expect(counter.calls).toBe(2);
+    expect(await read(ce, ['At', 'v', 1])).toBe(a);
+    const b = await read(ce, ['At', 'v', 2]);
+    const sum = Number(await read(ce, ['Sum', 'v']));
+    expect(Number(a) + Number(b)).toBeCloseTo(sum, 10);
+    expect(counter.calls).toBe(2);
+    // Past the end of the kept walk: no element, as on the synchronous route.
+    const past = ce.box(['At', 'v', 3] as never);
+    expect((await past.evaluateAsync()).toString()).toBe(
+      past.evaluate().toString()
+    );
+  });
+
+  // The memo refuses the walk of a view that runs host code with no stated
+  // purity: the refusal is recorded, and the next read by position computes
+  // its one element, so a loop over the positions does not walk the view at
+  // each position.
+  test('a refused walk is not made again at each read by position', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    ce.assign('v', ce.box(drawing(['List', 1, 2], 'AsyncHost') as never));
+    await read(ce, ['At', 'v', 1]);
+    expect(counter.calls).toBe(2);
+    await read(ce, ['At', 'v', 1]);
+    expect(counter.calls).toBe(3);
+    await read(ce, ['At', 'v', 2]);
+    expect(counter.calls).toBe(4);
+  });
+
+  // A write to a dependency while the first read by position waits for an
+  // operator prevents the store, but records no refusal: the next read by
+  // position walks again, and its walk is kept.
+  test('a write during the first read by position records no refusal', async () => {
+    let release!: () => void;
+    const counter: Counter = {
+      calls: 0,
+      gate: new Promise<void>((resolve) => (release = resolve)),
+    };
+    const ce = engine(counter);
+    ce.assign('a', 1);
+    ce.assign(
+      'v',
+      ce.box([
+        'Map',
+        fn(['Add', ['Random'], ['AsyncPure', ['Add', 'u', 'a']]]),
+        ['List', 1, 2],
+      ] as never)
+    );
+    const first = read(ce, ['At', 'v', 1]);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    ce.assign('a', 2);
+    counter.gate = undefined;
+    release();
+    await first;
+    const a = await read(ce, ['At', 'v', 1]);
+    expect(await read(ce, ['At', 'v', 1])).toBe(a);
+  });
+
+  // A stopped read of a sequence term (`H_500`, too deep before the lower
+  // terms are read) prevents the store, but records no refusal: once the
+  // term can be read, a walk is kept, and the reads by position agree.
+  test('a stopped sequence read during a read by position records no refusal', async () => {
+    const ce = engine();
+    ce.declare('bump', {
+      signature: '(integer) -> integer',
+      pure: false,
+      evaluate: (ops) => (ops[0].isNumberLiteral ? ce.number(1) : undefined),
+    });
+    ce.declareSequence('H', {
+      base: { 0: 0 },
+      recurrence: 'H_{n-1} + \\operatorname{bump}(n)',
+    });
+    ce.assign(
+      'v',
+      ce.box([
+        'Map',
+        fn(['Add', ['Random'], ['AsyncPure', ['Subscript', 'H', 'u']]]),
+        ['List', 3, 500],
+      ] as never)
+    );
+    await read(ce, ['At', 'v', 2]);
+    for (let n = 90; n <= 450; n += 90) ce.parse(`H_{${n}}`).evaluate();
+    // The first walk after the lower terms are read fills the terms up to
+    // `H_500`: it can be refused, and the next walk is kept.
+    await read(ce, ['At', 'v', 2]);
+    const b = await read(ce, ['At', 'v', 2]);
+    expect(Number(b)).toBeGreaterThan(505);
+    expect(await read(ce, ['At', 'v', 2])).toBe(b);
+  });
+
+  // A `Filter` whose count applies such an operator is read by position
+  // from its walk: that walk is complete and kept too.
+  test('reads by position of a filter give one draw set', async () => {
+    const ce = engine();
+    ce.assign(
+      'a',
+      ce.box(['Filter', drawing(), ['Function', 'True', 'x']] as never)
+    );
+    const a = await read(ce, ['At', 'a', 1]);
+    expect(await read(ce, ['At', 'a', 1])).toBe(a);
+    ce.assign(
+      'b',
+      ce.box([
+        'Filter',
+        ['List', 1, 2, 3, 4],
+        [
+          'Function',
+          [
+            'Greater',
+            ['Add', ['Multiply', 4, ['Random']], ['AsyncPure', 'x']],
+            8,
+          ],
+          'x',
+        ],
+      ] as never)
+    );
+    const b = await read(ce, ['At', 'b', 1]);
+    expect(await read(ce, ['At', 'b', 1])).toBe(b);
+    expect(await read(ce, ['At', 'b', 1])).toBe(b);
+  });
+
+  // A view whose count is above the cap of the memo makes no complete walk
+  // for a read by position: it computes its one element.
+  test('a read by position of a view longer than the cap makes no walk', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = engine(counter);
+    ce.assign('v', ce.box(drawing(['Range', 1, 100_001]) as never));
+    await read(ce, ['At', 'v', 1]);
+    expect(counter.calls).toBe(1);
+  });
+
   test('a read by position past the end of the memo', async () => {
     const ce = engine();
     ce.assign('v', ce.box(drawing() as never));

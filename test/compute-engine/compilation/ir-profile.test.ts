@@ -1613,6 +1613,46 @@ describe('a name whose held value is an expression is that expression where it i
     e.popScope();
   });
 
+  test('a held value read several times is lowered once (CE-2930)', () => {
+    // Each name reads the previous one three times, and the first is a
+    // seeded shuffle, which the memo of a node does not share: lowered at
+    // each read, the code of C held 3^4 copies of the shuffle. Tycho's
+    // neyret/frqpa78i6s.
+    const e = new ComputeEngine();
+    e.declare('N', 'integer<1..100>');
+    const max = (prev: Json, a: Json, c: Json): Json => [
+      'Map',
+      ['Function', ['ElementMax', ['At', 'W', 1], ['At', 'W', 2]], 'W'],
+      [
+        'Zip',
+        a,
+        [
+          'Map',
+          ['Function', ['ElementMax', ['At', 'Z', 1], ['At', 'Z', 2]], 'Z'],
+          ['Zip', prev, c],
+        ],
+      ],
+    ];
+    const step = (prev: string): Json =>
+      max(prev, ['At', prev, 'I'], ['At', prev, 'L_1']);
+    for (const [name, value] of [
+      ['L', ['Range', 1, 'N']],
+      ['L_1', ['WithRandomSeed', 339040, ['RandomShuffle', 'L']]],
+      ['I', ['At', 'L', ['Ordering', 'L_1']]],
+      ['L_3', max('L', 'I', 'L_1')],
+      ['L_4', step('L_3')],
+      ['L_5', step('L_4')],
+      ['C', step('L_5')],
+    ] as [string, Json][])
+      e.declare(name, { type: 'list<integer>', value: box(value, e) });
+    const r = againstInterpreter(
+      e,
+      ['Add', 'C', ['Negate', ['Min', 'C']], ['Max', 'L_4']],
+      [{ N: 1 }, { N: 5 }, { N: 20 }, { N: 37 }]
+    );
+    expect(r.code.length).toBeLessThan(5_000);
+  });
+
   test('the index of a clause of a value is not a name of another binding (CE-1566)', () => {
     // The outer j is a list; the j of each clause is the index. Tycho's
     // art/3y0t1f0mo7.

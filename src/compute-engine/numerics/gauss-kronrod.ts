@@ -2387,12 +2387,13 @@ type InnerCall = {
   b: number;
   /** What the call returned. */
   result: { estimate: number; error: number } | null;
-  /** The error of `result`, and the tolerance that it was asked to meet.
+  /** The error of `result`, and the part of it that is larger than the
+   * tolerance that the call was asked to meet (0 when the error meets it).
    * For a routine under `replayableQuadratures`, they are the sums of the
-   * errors and of the tolerances of the quadratures that it ran. A
-   * quadrature with a result that is not finite adds 0. */
+   * errors and of the excesses of the quadratures that it ran. A quadrature
+   * with a result that is not finite adds 0. */
   error: number;
-  tolerance: number;
+  excess: number;
 };
 
 /**
@@ -2541,7 +2542,7 @@ export function replayableQuadratures<
     b,
     result: null,
     error: 0,
-    tolerance: 0,
+    excess: 0,
   };
   sink.routine = call;
   try {
@@ -2565,14 +2566,15 @@ type NestedErrors = {
    * A quadrature that this routine runs is counted in this call, and is not
    * in `calls`. */
   routine: InnerCall | undefined;
-  /** The sums of the errors, and of the tolerances, of the inner results
-   * reported during the current evaluation of the integrand. */
+  /** The sums of the errors, and of the excesses of the errors over their
+   * tolerances (see `InnerCall`), of the inner results reported during the
+   * current evaluation of the integrand. */
   errors: number;
-  tolerances: number;
+  excesses: number;
   /** The same sums, each term divided by the magnitude of the estimate,
    * for the inner results with an estimate that is not 0. */
   relativeErrors: number;
-  relativeTolerances: number;
+  relativeExcesses: number;
   /** Whether an inner result was reported during the current evaluation. */
   reported: boolean;
   /** Whether an inner quadrature ended during any evaluation, also with a
@@ -2581,10 +2583,10 @@ type NestedErrors = {
   /** The number of evaluations of the integrand with a finite value and an
    * inner result. */
   count: number;
-  /** The sums of the errors, and of the tolerances, of these values (see
+  /** The sums of the errors, and of the excesses, of these values (see
    * `withNestedErrors`). */
   errorSum: number;
-  toleranceSum: number;
+  excessSum: number;
   /** The sum of the magnitudes of these values. */
   magnitudeSum: number;
   positive: boolean;
@@ -2606,27 +2608,32 @@ let nestedErrorDepth = -1;
  * not count it: the probes are next to the bounds, and the errors of the
  * inner integrals there are not a sample of the errors over the interval.
  * For example, when the inner integral is over `[0, y]`, its value at a
- * probe next to `y = 0` is very small, and the ratio of its absolute
- * tolerance to its value is very large. When every panel at a bound was
- * probed, this ratio made the result of `∫₀¹ (4/15 − I(y)) dy` converged,
- * with `I(y) = ∫₀^y √x dx` computed on two panels and an error of `3.6e-3`.
- * The same ratio at a node is the issue file `issues/CE-1059.md`. */
+ * probe next to `y = 0` is very small, and so is its error. */
 let boundProbeDepth = -1;
 
 /** Report the result of an inner quadrature over `[a, b]` that started
  * when `activeQuadratures` was `depth` (see `nestedErrorDepth`), with the
- * tolerance that it was asked to meet. */
+ * tolerance that it was asked to meet. `ownExcess` is the excess of a result
+ * that holds the errors of its own inner integrals (see `withNestedErrors`);
+ * without it, the excess is the part of the error that is larger than
+ * `tolerance`. */
 function reportNestedResult(
   depth: number,
   a: number,
   b: number,
   r: { estimate: number; error: number },
-  tolerance: number
+  tolerance: number,
+  ownExcess: number | undefined
 ): void {
   const sink = nestedErrorSink;
   if (sink === undefined || depth !== nestedErrorDepth) return;
   sink.ran = true;
   const finite = Number.isFinite(r.estimate) && Number.isFinite(r.error);
+  const excess = !finite
+    ? 0
+    : ownExcess !== undefined && Number.isFinite(ownExcess)
+      ? Math.min(ownExcess, r.error)
+      : Math.max(0, r.error - tolerance);
   if (sink.routine === undefined)
     sink.calls.push({
       routine: false,
@@ -2634,19 +2641,19 @@ function reportNestedResult(
       b,
       result: r,
       error: finite ? r.error : 0,
-      tolerance: finite ? tolerance : 0,
+      excess,
     });
   else if (finite) {
     sink.routine.error += r.error;
-    sink.routine.tolerance += tolerance;
+    sink.routine.excess += excess;
   }
   if (!finite) return;
   sink.reported = true;
   sink.errors += r.error;
-  sink.tolerances += tolerance;
+  sink.excesses += excess;
   if (r.estimate !== 0) {
     sink.relativeErrors += r.error / Math.abs(r.estimate);
-    sink.relativeTolerances += tolerance / Math.abs(r.estimate);
+    sink.relativeExcesses += excess / Math.abs(r.estimate);
   }
 }
 
@@ -2661,8 +2668,8 @@ const MAX_MEASURED_INNER_CALLS = 4;
 
 /**
  * The error that the errors of the inner integrals give to the value `v` of
- * the integrand at `x`, and the same error when each inner integral has an
- * error equal to the tolerance that it was asked to meet.
+ * the integrand at `x`, and the part of it that the excesses of the inner
+ * errors over their tolerances give (see `InnerCall`).
  *
  * `calls` holds the calls that computed the inner integrals of `v`, made
  * when `activeQuadratures` was `depth`. For each call with a finite estimate
@@ -2673,7 +2680,7 @@ const MAX_MEASURED_INNER_CALLS = 4;
  * gives to `v`, also through a later inner integral that uses it. The
  * result is the sum of these changes: the errors of two inner integrals can
  * have opposite signs, so the changes do not cancel. The change for the
- * tolerance is the change for `e` times `tolerance/e`.
+ * excess is the change for `e` times `excess/e`.
  *
  * With one inner integral, the usual case, no quadrature runs again. With
  * `n` inner integrals at one point, `n·(n − 1)/2` of them run again, where
@@ -2701,10 +2708,10 @@ function measuredValueError(
   v: number,
   depth: number,
   calls: InnerCall[]
-): { error: number; tolerance: number } | undefined {
+): { error: number; excess: number } | undefined {
   if (calls.length > MAX_MEASURED_INNER_CALLS) return undefined;
   let error = 0;
-  let tolerance = 0;
+  let excess = 0;
   for (let k = 0; k < calls.length; k++) {
     const call = calls[k];
     if (
@@ -2750,10 +2757,10 @@ function measuredValueError(
     }
     if (change === undefined) return undefined;
     error += change;
-    // `tolerance/e` can be infinite, and `0·∞` is `NaN`.
-    if (change > 0) tolerance += change * (call.tolerance / call.error);
+    // `excess ≤ e`, so `excess/e` is at most 1.
+    excess += change * (call.excess / call.error);
   }
-  return { error, tolerance };
+  return { error, excess };
 }
 
 /**
@@ -2794,14 +2801,37 @@ function measuredValueError(
  * ratio is large. Otherwise it is the mean error of the values times the
  * length of the interval, or nothing when the interval is infinite.
  *
- * The result is `converged` only when it converged, and the added term is
- * not larger than the same term computed from the tolerances that the inner
- * integrals were asked to meet plus the part of `max(atol, rtol·|estimate|)`
- * that the outer error leaves. So an inner result with an error larger than
- * its tolerance (one that did not converge) makes the outer result not
- * converged. An inner tolerance at the scale of the outer one does not: the
- * outer result cannot be more accurate than its integrand, and requiring
+ * The result is `converged` only when it converged, and the same term
+ * computed from the excesses of the inner errors over the tolerances that
+ * the inner integrals were asked to meet (see `InnerCall`) is not larger
+ * than the part of `max(atol, rtol·|estimate|)` that the outer error leaves.
+ * So an inner result with an error larger than its tolerance (one that did
+ * not converge) makes the outer result not converged, unless its excess is
+ * small at the scale of the outer tolerance. An inner error within its
+ * tolerance does not, also when it is at the scale of the outer tolerance:
+ * the outer result cannot be more accurate than its integrand, and requiring
  * this would make every integral of an integral not converged.
+ *
+ * Each inner result is compared with its own tolerance. A sum of the
+ * tolerances, compared with the sum of the errors, would let the unused
+ * tolerance of some inner integrals cover the errors of others: when the
+ * inner integral is over `[0, y]` and its tolerance is the absolute `atol`,
+ * `atol/|I|` is very large next to `y = 0`, and the integral of
+ * `I(y)/y²` over `[0, 1]`, with `I` computed on two panels, was converged
+ * with an error of `0.016`.
+ *
+ * `excess`, when it is set, is the part of the error of the result that is
+ * larger than its tolerance: the part of the sum of the error of the
+ * quadrature and of the same term computed from the excesses of the inner
+ * errors that is larger than `max(atol, rtol·|estimate|)`. When the error
+ * of the quadrature meets this tolerance, the excess is 0 exactly when the
+ * condition of `converged` above holds: the excesses of the inner errors
+ * can use the tolerance that the quadrature leaves. When this result is an
+ * inner integral of an enclosing quadrature, it is reported with this
+ * excess (`reportNestedResult`). The added error of the inner integrals is
+ * not an excess when each inner integral met its own tolerance: the plain
+ * excess, `max(0, error − max(atol, rtol·|estimate|))`, would count it, and
+ * an integral of such results, each converged, would not be converged.
  */
 function withNestedErrors(
   f: (x: number) => number,
@@ -2811,19 +2841,19 @@ function withNestedErrors(
   rtol: number,
   atol: number,
   run: (g: (x: number) => number) => AdaptiveQuadratureResult
-): AdaptiveQuadratureResult {
+): { result: AdaptiveQuadratureResult; excess?: number } {
   const sink: NestedErrors = {
     calls: [],
     routine: undefined,
     errors: 0,
-    tolerances: 0,
+    excesses: 0,
     relativeErrors: 0,
-    relativeTolerances: 0,
+    relativeExcesses: 0,
     reported: false,
     ran: false,
     count: 0,
     errorSum: 0,
-    toleranceSum: 0,
+    excessSum: 0,
     magnitudeSum: 0,
     positive: false,
     negative: false,
@@ -2839,8 +2869,8 @@ function withNestedErrors(
     const calls: InnerCall[] = [];
     sink.calls = calls;
     sink.routine = undefined;
-    sink.errors = sink.tolerances = 0;
-    sink.relativeErrors = sink.relativeTolerances = 0;
+    sink.errors = sink.excesses = 0;
+    sink.relativeErrors = sink.relativeExcesses = 0;
     sink.reported = false;
     let v: number;
     try {
@@ -2857,15 +2887,15 @@ function withNestedErrors(
           : measuredValueError(again, x, v, depth, calls);
       if (measured !== undefined) {
         sink.errorSum += measured.error;
-        sink.toleranceSum += measured.tolerance;
+        sink.excessSum += measured.excess;
       } else {
         sink.errorSum += Math.max(
           sink.errors,
           Math.abs(v) * sink.relativeErrors
         );
-        sink.toleranceSum += Math.max(
-          sink.tolerances,
-          Math.abs(v) * sink.relativeTolerances
+        sink.excessSum += Math.max(
+          sink.excesses,
+          Math.abs(v) * sink.relativeExcesses
         );
       }
       sink.magnitudeSum += Math.abs(v);
@@ -2875,9 +2905,9 @@ function withNestedErrors(
     return v;
   };
   const quadratureResult = run(g);
-  if (!sink.ran) return quadratureResult;
+  if (!sink.ran) return { result: quadratureResult };
   const r = { ...quadratureResult, innerQuadrature: true as const };
-  if (sink.count === 0 || !Number.isFinite(r.estimate)) return r;
+  if (sink.count === 0 || !Number.isFinite(r.estimate)) return { result: r };
   // The integral of the error of the integrand, from the sum `sum` of the
   // errors of its values.
   const integral = (sum: number): number => {
@@ -2887,14 +2917,16 @@ function withNestedErrors(
     return Number.isFinite(span) ? (sum / sink.count) * span : 0;
   };
   const extra = integral(sink.errorSum);
-  if (!(extra > 0)) return r;
+  if (!(extra > 0)) return { result: r };
   const tolerance = Math.max(atol, rtol * Math.abs(r.estimate));
+  const innerExcess = integral(sink.excessSum);
   return {
-    ...r,
-    error: r.error + extra,
-    converged:
-      r.converged &&
-      extra <= integral(sink.toleranceSum) + Math.max(0, tolerance - r.error),
+    result: {
+      ...r,
+      error: r.error + extra,
+      converged: r.converged && innerExcess <= Math.max(0, tolerance - r.error),
+    },
+    excess: Math.max(0, r.error + innerExcess - tolerance),
   };
 }
 
@@ -3220,9 +3252,10 @@ export function adaptiveQuadrature(
   // the errors of its inner integrals reports its result (see
   // `nestedErrorDepth`). It reports once, here: after the parts of a split
   // interval are combined, after the negation of reversed bounds, and after
-  // the errors of its own inner integrals are added.
+  // the errors of its own inner integrals are added, with the excess that
+  // `withNestedErrors` gives when it added them.
   const entryDepth = activeQuadratures;
-  const result =
+  const { result, excess } =
     options?.nestedErrors === true
       ? withNestedErrors(
           f,
@@ -3233,7 +3266,7 @@ export function adaptiveQuadrature(
           options.atol ?? 1e-12,
           (g) => quadrature(g, a, b, options)
         )
-      : quadrature(f, a, b, options);
+      : { result: quadrature(f, a, b, options), excess: undefined };
   reportNestedResult(
     entryDepth,
     a,
@@ -3242,7 +3275,8 @@ export function adaptiveQuadrature(
     Math.max(
       options?.atol ?? 1e-12,
       (options?.rtol ?? 1e-10) * Math.abs(result.estimate)
-    )
+    ),
+    excess
   );
   return result;
 }

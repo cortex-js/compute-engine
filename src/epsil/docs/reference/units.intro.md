@@ -60,6 +60,66 @@ case-sensitive. Write `miles/hour` or `mph` for miles per hour. A power
 on `mph` or `rpm` applies to the entire rate. The formatter preserves
 your spelling and the result uses canonical symbols.
 
+## Temperature differences
+
+Use `degC`, `degF` or `K` for a temperature reading. Use `deltaK` or
+`deltaF` for a change in temperature. The spellings `deltaC`, `deltaT`,
+`Δ°C` and `ΔK` mean `deltaK`. The spelling `Δ°F` means `deltaF`.
+
+Subtracting two readings gives a difference on the first reading's
+scale. Adding or subtracting a difference keeps the reading's unit.
+Only the size of a degree matters for a difference.
+
+```epsil
+68 degF - 10 degC
+// ➔ 18 deltaF
+```
+
+```epsil
+20 degC + 5 deltaF
+// ➔ 205/9 degC
+```
+
+```epsil
+unitConvert(10 deltaC, deltaF)
+// ➔ 18 deltaF
+```
+
+Adding readings on offset scales still gives a sum in kelvin.
+For conversion, `K` can describe a reading or a difference. Use
+`deltaK` to keep a difference explicit. Converting it directly to
+`degC` or `degF` gives an error.
+
+## Information and data rates
+
+One byte (`B`) is eight bits (`bit`). You can also write `byte`,
+`bytes` and `bits`. Case matters. `Mb` means `Mbit`, while `MB`
+means a million bytes. Decimal multiples start at `k` (1000) and
+binary multiples start at `Ki` (1024). Use `MiB` for 1024² bytes.
+
+```epsil
+unitConvert(1 MiB, MB)
+// ➔ 1.048576 MB
+```
+
+```epsil
+unitConvert(100 Mbit/s, "MB/s")
+// ➔ 12.5 MB/s
+```
+
+```epsil
+1 GiB / (128 MiB/s)
+// ➔ 8 s
+```
+
+Information is the ninth exponent of every dimension vector, after
+currency. A data rate therefore has a different dimension from frequency.
+
+```epsil
+unitDimension("MiB/s")
+// ➔ [0,0,-1,0,0,0,0,0,1]
+```
+
 ## Radians and daltons
 
 Radians (`rad`) and daltons (`Da`) accept SI prefixes. Case matters.
@@ -147,6 +207,54 @@ voltage before converting to watt-hours.
 unitConvert(2500 mAh * 4 V, Wh)
 // ➔ 10 Wh
 ```
+
+## Choosing a conversion target
+
+Omit the second argument of `unitConvert` to use the preferred metric
+unit. The source unit determines the target, so a distance in miles
+always converts to kilometres, even for a symbolic distance.
+
+```epsil
+unitConvert(5 mi)
+// ➔ 8.04672 km
+```
+
+```epsil
+unitConvert(60 mph)
+// ➔ 96.56064 km/h
+```
+
+Give a target to override the default.
+
+```epsil
+unitConvert(5 mi, m)
+// ➔ 8046.72 m
+```
+
+| Source unit | Default target |
+| --- | --- |
+| `in` (inch) | `cm` |
+| `ft`, `yd` | `m` |
+| `mi`, `nmi` | `km` |
+| `kn`, `mi/h` (mph) | `km/h` |
+| `acre` | `ha` |
+| `oz` | `g` |
+| `lb` | `kg` |
+| `gal`, `galImp`, `qt` | `L` |
+| `pt`, `cup`, `flOzUS`, `tbsp`, `tsp` | `mL` |
+| `lbf`, `kgf` | `N` |
+| `psi`, `atm`, `mmHg` | `kPa` |
+| `hp` | `kW` |
+| `cal`, `kcal` | `J`, `kJ` respectively |
+| `degF` | `degC` |
+| `deltaF` | `deltaK` |
+
+In a product, quotient or power, each factor keeps its exponent.
+For example, `ft/s` becomes `m/s` and `ft^2` becomes `m^2`.
+Other registered units keep their spelling, including `km` and `h`.
+Supply a target for currency, compound units containing `degF` or `kn`,
+and ratios whose target factors would cancel completely, such as `ft/yd`.
+An unknown unit has no default.
 
 ## Unit arguments
 

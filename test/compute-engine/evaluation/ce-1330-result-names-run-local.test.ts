@@ -198,4 +198,59 @@ describe('a local named by the result of a call or a block', () => {
       );
     }
   });
+
+  // CE-2515: the canonical form of `D(y * t)` keeps two candidates, the local
+  // `y` and `t`, and chooses no variable. With the value of `y`, it chooses
+  // `t`, and the derivative is worked out, as with `t` written.
+  test.each([
+    ['a local of a block', 'do { let y = 3; D(y * t) }', '3'],
+    ['the variable written', 'do { let y = 3; D(y * t, t) }', '3'],
+    ['a local of a call', 'function f() { let y = 3; D(y * t) }\nf()', '3'],
+    ['a parameter', 'function f(y) { D(y * t^2) }\nf(3)', '6t'],
+    ['in a list', 'do { let y = 3; [D(y * t), 1] }', '[3,1]'],
+    ['in a sum', 'do { let y = 3; D(y * t) + 1 }', '4'],
+    ['in a product', 'do { let y = 3; 2 * D(y * t^2) }', '12t'],
+    ['in a dictionary', 'do { let y = 3; {"a" -> D(y * t)} }', '{"a" -> 3}'],
+    [
+      'a parameter with the name of the argument',
+      'function f(t) { let y = 3; D(y * t) }\nf(t)',
+      '3',
+    ],
+    ['nested blocks', 'do { let z = 2; do { let y = 3; D(y * t * z) } }', '6'],
+    [
+      'a series with the variable written',
+      'do { let y = 3; Series(y * Exp(t), t, 0, 2) }',
+      '3 + 3t + 3/2 * t^2 + BigO(t^3)',
+    ],
+    [
+      'a series',
+      'do { let y = 3; Series(y * Sin(t)) }',
+      '3t - 1/2 * t^3 + 1/40 * t^5 + BigO(t^7)',
+    ],
+    // With two unknowns, no variable is chosen: the local is read, and the
+    // derivative stays.
+    ['two unknowns', 'do { let y = 3; D(y * t * z) }', 'D(3t * z)'],
+    // A branch that was not evaluated keeps the derivative: its formula can
+    // call a function whose value changes before the branch is taken.
+    [
+      'an undecided branch',
+      'do { let y = 3; if u > 0 { D(y * t) } else { 0 } }',
+      'If(0 < u, {D(3t, t)}, {0})',
+    ],
+  ])('a derivative with no variable: %s', (_, src, expected) => {
+    expect(run(src)).toBe(expected);
+  });
+
+  // The call with `2` replaces `t` first, and `D(4y)` chooses `y`, a local
+  // that holds a value: the derivative is not worked out in `y`.
+  test.each([
+    'function f() { let y = 3; (t) => D(y * t^2) }\nf()(2)',
+    'function f(y) { let g = (t) => D(y * t^2); g(2) }\nf(3)',
+  ])('a derivative with no variable in a closure: %s', (src) => {
+    expect(run(src)).not.toBe('4');
+  });
+
+  test('a held derivative with no variable keeps the local', () => {
+    expect(run('do { let y = 3; Hold(D(y * t)) }')).toBe('Hold(D(y * t))');
+  });
 });

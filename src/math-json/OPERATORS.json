@@ -3656,7 +3656,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "The first element of a collection.",
+      "description": "The first element of an indexed collection or tuple.\n\nThe call stays unevaluated while the source could still resolve to an indexed collection or tuple.",
       "examples": [
         "First([7, 8, 9])"
       ]
@@ -5481,7 +5481,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "The last element of a collection.",
+      "description": "The last element of an indexed collection or tuple.\n\nThe call stays unevaluated while the source could still resolve to an indexed collection or tuple.",
       "examples": [
         "Last([7, 8, 9])"
       ]
@@ -6114,7 +6114,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Maximum of two or more numbers.",
+      "description": "Maximum of the supplied values, or NaN when there are none.",
       "examples": [
         "[Max(3, 7, 2), Max([3, 7, 2])]"
       ]
@@ -6198,13 +6198,13 @@
       "name": "Min",
       "category": "Arithmetic",
       "arity": "variadic",
-      "signature": "(value+) -> number",
+      "signature": "(value*) -> number",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Minimum of two or more numbers.",
+      "description": "Minimum of the supplied values, or NaN when there are none.",
       "examples": [
         "[Min(3, 7, 2), Min([3, 7, 2])]"
       ]
@@ -7615,7 +7615,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": true,
-      "description": "Polygamma function, the n-th derivative of the digamma function",
+      "description": "The n-th derivative of the digamma function for n ≥ 0. Order −1 gives LogGamma. Orders −2 through −5 integrate LogGamma repeatedly from zero on the positive real axis.",
       "wikidata": "Q857956",
       "examples": [
         "N(PolyGamma(2, 1))",
@@ -8184,7 +8184,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Invoke a protocol member on a value — the lowering of a QUALIFIED protocol call (`Comparable.compare(x, y)` in Epsil, whose parse, a `MemberCall` on the protocol name, canonicalizes to `Apply(Field(Comparable, \"compare\"), x, y)`). The first two operands name the protocol and the member; the rest are the call arguments. Dispatch is dynamic and restricted to the named protocol: the most specific conformance implementation for the runtime type of the first argument is invoked. Several equally specific implementations are `protocol-call-ambiguous`; none is `protocol-implementation-missing`; an argument whose type cannot decide the question leaves the call symbolic.",
+      "description": "Invoke a protocol member on a value — the lowering of a QUALIFIED protocol call (`Comparable.compare(x, y)` or `x.(Comparable.compare)(y)` in Epsil, and `Apply(Field(Comparable, \"compare\"), x, y)`, which canonicalize to `ProtocolMember(\"Comparable\", \"compare\", x, y)`). The first two operands name the protocol and the member; the rest are the call arguments. Dispatch is dynamic and restricted to the named protocol: the most specific conformance implementation for the runtime type of the first argument is invoked. Several equally specific implementations are `protocol-call-ambiguous`; none is `protocol-implementation-missing`; an argument whose type cannot decide the question leaves the call symbolic.",
       "examples": [
         "protocol Negatable { function negated(self: Self) -> Self }\ntype number is Negatable { function negated(self) -> number { -self } }\nNegatable.negated(5)"
       ]
@@ -9028,7 +9028,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "The second element of a collection.",
+      "description": "The second element of an indexed collection or tuple.\n\nThe call stays unevaluated while the source could still resolve to an indexed collection or tuple.",
       "examples": [
         "Second([7, 8, 9])"
       ]
@@ -9620,7 +9620,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "StringFrom(value, format?): create a string from `value`. With no format, a number or a list of numbers is read as Unicode scalar values (`StringFrom(65)` is `\"A\"`), and any other value is printed (`StringFrom(True)` is `\"True\"`). The formats are `\"default\"` (print the value), `\"unicode-scalars\"`, `\"utf-8\"` and `\"utf-16\"`.",
+      "description": "StringFrom(value, format?): create a string from `value`. With no format, a number or a list of numbers is read as Unicode scalar values (`StringFrom(65)` is `\"A\"`), and any other value is printed (`StringFrom(True)` is `\"True\"`). The formats are `\"default\"` (print the value), `\"unicode-scalars\"`, `\"utf-8\"` and `\"utf-16\"`; another format name is an `expected-value` error.",
       "examples": [
         "StringFrom(65)",
         "StringFrom([72, 105])"
@@ -10110,7 +10110,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "The third element of a collection.",
+      "description": "The third element of an indexed collection or tuple.\n\nThe call stays unevaluated while the source could still resolve to an indexed collection or tuple.",
       "examples": [
         "Third([7, 8, 9])"
       ]
@@ -10628,15 +10628,16 @@
     {
       "name": "UnitConvert",
       "category": "Units",
-      "arity": "2",
-      "signature": "(quantity: value, unit: value) -> value",
+      "arity": "optional",
+      "signature": "(quantity: value, unit: value?) -> value",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Convert a quantity to a different compatible unit",
+      "description": "Convert a quantity to a specified unit or its preferred metric unit",
       "examples": [
+        "UnitConvert(Quantity(5, mi))",
         "UnitConvert(Quantity(5, km), m)",
         "UnitConvert(Quantity(1, h), \"min\")"
       ]

@@ -50,7 +50,7 @@ import {
   exactUnitConversion,
   getExpressionDimension,
   getExpressionScale,
-  sameLogarithmicExponent,
+  compatibleUnitKinds,
 } from './unit-data.js';
 import {
   boxedToUnitExpression,
@@ -63,7 +63,7 @@ import {
 import { isMeasurement } from './measurement-arithmetic.js';
 import { refusedEnclosureOperands } from './arithmetic.js';
 import {
-  isOffsetTemperatureUnit,
+  isTemperatureReading,
   isQuantity,
   type QuantityExpr,
   quantityAdd,
@@ -120,20 +120,16 @@ function numericIf(
   return numericApproximation && x !== undefined ? x.N() : x;
 }
 
-/**
- * True when `q` is a quantity whose unit is a temperature with an offset
- * (`degC`, `degF`): its zero is not the zero of the kelvin scale.
- */
-function isOffsetTemperature(q: Expression): boolean {
-  return isQuantity(q) && isOffsetTemperatureUnit(boxedToUnitExpression(q.op2));
+function isReading(q: Expression): boolean {
+  return isQuantity(q) && isTemperatureReading(boxedToUnitExpression(q.op2));
 }
 
 /**
  * The quantity that the operand `x` of a sum or a product stands for, and
  * whether it is negated: `x` itself, or the quantity `q` of `x = Negate(q)`.
- * A negated temperature with an offset can stay `Negate(q)` in a value that
+ * A negated temperature reading can stay `Negate(q)` in a value that
  * a hook made (`negatedValue()`), since the sum of temperatures reads the
- * sign of each term (`kelvinSum()`, `quantity-arithmetic.ts`).
+ * sign of each term (`temperatureSum()`, `quantity-arithmetic.ts`).
  * `undefined` when `x` is neither.
  */
 function quantityTerm(
@@ -151,7 +147,7 @@ function quantityTerm(
  * a quotient or a product of one such term by values that hold no kind
  * value; `undefined` otherwise.
  *
- * A negated temperature with an offset can stay `Negate(q)` in a value that
+ * A negated temperature reading can stay `Negate(q)` in a value that
  * a hook made (`negatedValue()`), and a term that holds a kind value
  * without being one is read here too: the quantity it stands for, and
  * whether it is negated. The canonical form of `a - b/2` negates the
@@ -218,15 +214,15 @@ function withoutNegations(xs: ReadonlyArray<Expression>): {
 
 /**
  * The negation of `v`, the value of a product or a quotient of quantities:
- * a temperature with an offset stays `Negate(v)`, so that a sum of
+ * a temperature reading stays `Negate(v)`, so that a sum of
  * temperatures reads the sign of the term (`quantityTerm()`):
- * `20 degC − (10 degC)/2` is `15 K`. Another quantity has its magnitude
+ * `20 degC − (10 degC)/2` is `15 deltaK`. Another quantity has its magnitude
  * negated (`quantityNegate()`), and a number (a dimensionless product) is
  * negated.
  */
 function negatedValue(ce: ComputeEngine, v: Expression): Expression {
   if (!isQuantity(v)) return v.neg();
-  if (isOffsetTemperature(v)) return ce._fn('Negate', [v]);
+  if (isReading(v)) return ce._fn('Negate', [v]);
   return quantityNegate(ce, v) ?? ce._fn('Negate', [v]);
 }
 
@@ -244,7 +240,7 @@ function dimensionKey(q: Expression): string | undefined {
 /**
  * The folds of the `add` hook: one fold for each group of two or more
  * quantities whose units have the same dimension, in the order of the
- * first quantity of each group. A negated temperature with an offset
+ * first quantity of each group. A negated temperature reading
  * (`Negate(5 degC)`, `sumTerm()`) is a term of its group. The other
  * operands are not folded: the
  * dispatch sums them as one sub-sum beside the quantities, so
@@ -254,8 +250,8 @@ function dimensionKey(q: Expression): string | undefined {
  * `incompatible-type` error: `2 m + 3 m + 4 s` has no value.
  *
  * The sum of a group is the sum of `quantityAdd()`: in the unit with the
- * largest scale (`2 m + 30 cm` is `2.3 m`), and in kelvin for a
- * temperature with an offset (`20 degC − 5 degC` is `15 K`). The operands
+ * largest scale (`2 m + 30 cm` is `2.3 m`), and in interval units for a
+ * temperature difference (`20 degC − 5 degC` is `15 deltaK`). The operands
  * as written (`ops.written`) tell a difference from a sum for such a
  * temperature: `a − b` is canonically `Add(Negate(b), a)`.
  */
@@ -299,7 +295,7 @@ function quantityAddFolds(
     if (indices.length < 2) continue;
     // A negated term is given to `quantityAdd()` as the quantity with its
     // magnitude negated, written `Negate(q)`, which tells it that the term
-    // is negated (a temperature with an offset is negated in kelvin).
+    // is negated (a temperature reading is negated in kelvin).
     const values: Expression[] = [];
     const written: (Expression | undefined)[] = [];
     for (const i of indices) {
@@ -360,7 +356,7 @@ function quantityMultiplyFolds(
     indices.push(i);
   });
   if (quantities === 0 || indices.length < 2) return undefined;
-  // A negated temperature with an offset is multiplied as the temperature,
+  // A negated temperature reading is multiplied as the temperature,
   // and the product is negated (`negatedValue()`).
   const factors = withoutNegations(indices.map((i) => ops.evaluated[i]));
   const product = quantityMultiply(ce, factors.operands);
@@ -458,7 +454,7 @@ function nonRealQuantityOperands(
   if (!xDim || !yDim || !dimensionsEqual(xDim, yDim)) return undefined;
   // A level and a ratio (`dB` and `percent`, `dB` and a number) do not
   // convert into each other (`compareQuantities()`)
-  if (!sameLogarithmicExponent(xUnit, yUnit)) return undefined;
+  if (!compatibleUnitKinds(xUnit, yUnit)) return undefined;
   const nonReal = (m: Expression): boolean =>
     isNumber(m) && m.im !== 0 && !Number.isNaN(m.im);
   if (!nonReal(xMag) && !nonReal(yMag)) return undefined;
@@ -567,10 +563,10 @@ export const QUANTITY_ARITHMETIC: ArithmeticDefinition = {
   multiply: (ops, { engine, numericApproximation }) =>
     quantityMultiplyFolds(engine, ops, numericApproximation),
   // The negation of a quantity negates its magnitude (`-(2 m)` is `-2 m`,
-  // `Negate(20 degC)` is `-20 degC`). A sum of temperatures with an offset
+  // `Negate(20 degC)` is `-20 degC`). A sum of temperature readings
   // still reads the sign of each term as written (`ops.written`, where the
   // canonical form of `a - b` keeps `Negate(b)`: `.neg()` does not run this
-  // hook), so `20 degC - 5 degC` is `15 K`.
+  // hook), so `20 degC - 5 degC` is `15 deltaK`.
   negate: (x, { engine, numericApproximation }) =>
     isQuantity(x.evaluated)
       ? numericIf(quantityNegate(engine, x.evaluated), numericApproximation)
@@ -578,7 +574,7 @@ export const QUANTITY_ARITHMETIC: ArithmeticDefinition = {
   // A quotient with a quantity, and a quantity or a value that holds no
   // kind value (a number, a symbol) or a measurement: `6 m / 3 m` is `2`,
   // `6 m / 2` is `3 m`, `6 / 2 m` is `3 m⁻¹`.
-  // A negated temperature with an offset is divided as the temperature, and
+  // A negated temperature reading is divided as the temperature, and
   // the quotient is negated (`negatedValue()`).
   divide: (a, b, { engine, numericApproximation }) => {
     const [x, y] = [a.evaluated, b.evaluated];

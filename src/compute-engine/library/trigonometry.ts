@@ -92,7 +92,11 @@ import {
 } from './type-handlers.js';
 import { trigExpand, trigToExp, trigReduce } from '../symbolic/trig-rewrite.js';
 import { angularChainFactor } from '../symbolic/angular-unit.js';
-import { exactUnitConversion, getUnitScale, isAngularUnit } from './unit-data.js';
+import {
+  exactUnitConversion,
+  getUnitScale,
+  isAngularUnit,
+} from './unit-data.js';
 import { isExactConstantExpression } from '../boxed-expression/compare.js';
 import {
   bigFresnelC,

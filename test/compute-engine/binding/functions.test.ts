@@ -201,6 +201,100 @@ describe('Anonymous function with anonymous parameters', () => {
     );
   });
 
+  // CE-2944: a literal with no parameter whose body mentions a slot is
+  // written with the parameter operand `"'() -> unknown'"`. Written
+  // `["Function", body]`, it came back as a function of the slot.
+  test('a literal with no parameter and a slot in its body round-trips', () => {
+    const ce = new ComputeEngine();
+    const f = ce.box(['Function', ['Add', '_', 1], "'() -> unknown'"]);
+    expect(f.type.toString()).toBe('() -> number');
+    expect(JSON.stringify(f.json)).toMatchInlineSnapshot(
+      `["Function",["Block",["Add","_",1]],"'() -> unknown'"]`
+    );
+    expect(JSON.stringify(f.toMathJson())).toMatchInlineSnapshot(
+      `["Function",["Add","_",1],"() -> unknown"]`
+    );
+    for (const json of [
+      f.json,
+      f.toMathJson(),
+      f.toMathJson({ prettify: false }),
+    ])
+      expect(ce.box(json as Expression).type.toString()).toBe('() -> number');
+    expect(ce.rebind(f).type.toString()).toBe('() -> number');
+    expect(ce.rebind(f, { form: 'raw' }).canonical.type.toString()).toBe(
+      '() -> number'
+    );
+    // The LaTeX has no `\mapsto` form: `()\mapsto\operatorname{\_}+1` is the
+    // function of the slot.
+    expect(f.toLatex()).toMatchInlineSnapshot(
+      `\\mathrm{Function}(\\operatorname{\\_}+1, \\text{() -> unknown})`
+    );
+    expect(ce.parse(f.toLatex()).type.toString()).toBe('() -> number');
+  });
+
+  test('a nested literal with no parameter keeps the enclosing one nullary', () => {
+    const ce = new ComputeEngine();
+    const f = ce.box([
+      'Function',
+      ['Function', ['Add', '_', 1], "'() -> unknown'"],
+      "'() -> unknown'",
+    ]);
+    expect(f.type.toString()).toBe('() -> () -> number');
+    expect(JSON.stringify(f.json)).toMatchInlineSnapshot(
+      `["Function",["Block",["Function",["Block",["Add","_",1]],"'() -> unknown'"]],"'() -> unknown'"]`
+    );
+    expect(ce.box(f.json).type.toString()).toBe('() -> () -> number');
+  });
+
+  test('the marker is written only when a slot is free', () => {
+    const ce = new ComputeEngine();
+    // A slot of a nested literal with parameters is not free.
+    const g = ce.box([
+      'Function',
+      ['Apply', ['Function', ['Add', '_1', 1]], 2],
+    ]);
+    expect(JSON.stringify(g.json)).toMatchInlineSnapshot(
+      `["Function",["Block",["Apply",["Function",["Block",["Add","_1",1]],"_1"],2]]]`
+    );
+    // A literal of the slot keeps its shorthand.
+    const h = ce.box(['Function', ['Add', '_1', 1], '_1']);
+    expect(JSON.stringify(h.toMathJson())).toMatchInlineSnapshot(
+      `["Function",["Add","_1",1]]`
+    );
+    // A shorthand literal that is held, or boxed structural, is not
+    // canonical: it keeps its form and its parameter.
+    const held = ce.box(['Hold', ['Function', ['Add', '_', 1]]]);
+    expect(JSON.stringify(held.json)).toMatchInlineSnapshot(
+      `["Hold",["Function",["Add","_",1]]]`
+    );
+    const s = ce.box(['Function', ['Add', '_1', 1]], { form: 'structural' });
+    expect(JSON.stringify(s.json)).toMatchInlineSnapshot(
+      `["Function",["Add","_1",1]]`
+    );
+    expect(ce.box(s.json).type.toString()).toBe('(unknown) -> number');
+    // A call of a user operator named `Function` is not a literal.
+    ce.pushScope();
+    ce.declare('Function', { signature: '(any) -> any' });
+    const call = ce.box(['Function', ['Add', '_', 1]]);
+    expect(JSON.stringify(call.json)).toMatchInlineSnapshot(
+      `["Function",["Add","_",1]]`
+    );
+    ce.popScope();
+  });
+
+  test('a nested literal with no parameter keeps the outer parameter list', () => {
+    const ce = new ComputeEngine();
+    // The `_2` of the nested literal is not a parameter of the outer one.
+    const f = ce.box([
+      'Function',
+      ['Tuple', '_1', ['Function', '_2', "'() -> unknown'"]],
+      '_1',
+    ]);
+    const arity = (x: Expression) => ce.box(x).ops!.slice(1).map(String);
+    expect(arity(f.json)).toEqual(['_1']);
+    expect(arity(f.toMathJson())).toEqual(['_1']);
+  });
+
   test('collection predicates accept the `["Function", body]` spelling', () => {
     const ce = new ComputeEngine();
     const xs: Expression = ['List', 5, 2, 10, 18];

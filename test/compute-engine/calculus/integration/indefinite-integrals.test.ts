@@ -1305,3 +1305,130 @@ describe('INTEGRATE: constant factors of a quotient are split out', () => {
     );
   });
 });
+
+describe('INTEGRATE: an even power of x times a half-integer power of c + d·x² (CE-2948)', () => {
+  const ce = engine;
+  // xᵐ·Q^(n+½) = xᵐ·Qⁿ⁺¹/√Q, a sum of xᵏ/√Q reductions. Each sign pair of c
+  // and d reaches a different base case: arcsin, arsinh or a logarithm. The
+  // logarithm has no absolute value: with the principal branches it is valid
+  // for x < −√(−c/d), between the roots of c + d·x², and for x > √(−c/d).
+  const cases: [string, string, number[]][] = [
+    [
+      'x^2\\sqrt{1-x^2}',
+      '1/4 * x^3 * sqrt(1 - x^2) - 1/8 * x * sqrt(1 - x^2) + 1/8 * arcsin(x)',
+      [-0.7, 0.1, 0.9],
+    ],
+    [
+      'x^2\\sqrt{4-x^2}',
+      '1/4 * x^3 * sqrt(4 - x^2) - 1/2 * x * sqrt(4 - x^2) + 2arcsin(1/2 * x)',
+      [-1.9, 0.3, 1.5],
+    ],
+    [
+      'x^4\\sqrt{1-x^2}',
+      '1/6 * x^5 * sqrt(1 - x^2) - 1/24 * x^3 * sqrt(1 - x^2) - 1/16 * x * sqrt(1 - x^2) + 1/16 * arcsin(x)',
+      [-0.6, 0.2, 0.8],
+    ],
+    [
+      'x^2\\sqrt{x^2+1}',
+      '1/4 * x^3 * sqrt(x^2 + 1) + 1/8 * x * sqrt(x^2 + 1) - 1/8 * arsinh(x)',
+      [-3, 0.3, 2],
+    ],
+    [
+      'x^2\\sqrt{x^2-1}',
+      '1/4 * x^3 * sqrt(x^2 - 1) - 1/8 * x * sqrt(x^2 - 1) - 1/8 * ln(x + sqrt(x^2 - 1))',
+      [-3, -1.2, 1.2, 3],
+    ],
+    [
+      'x^2\\sqrt{2x^2+3}',
+      '1/4 * x^3 * sqrt(2x^2 + 3) + 3/16 * x * sqrt(2x^2 + 3) - 9/32sqrt(2) * arsinh(sqrt(6)/3 * x)',
+      [-1, 0.4, 2],
+    ],
+    [
+      '(1-x^2)^{3/2}',
+      '-1/4 * x^3 * sqrt(1 - x^2) + 5/8 * x * sqrt(1 - x^2) + 3/8 * arcsin(x)',
+      [-0.5, 0.3, 0.9],
+    ],
+    [
+      'x^2(x^2-2)^{3/2}',
+      '1/6 * x^5 * sqrt(x^2 - 2) - 7/12 * x^3 * sqrt(x^2 - 2) + 1/4 * x * sqrt(x^2 - 2) + 1/2 * ln(x + sqrt(x^2 - 2))',
+      [-3, -1.5, 1.5, 3],
+    ],
+    [
+      '-\\frac{5}{3}x^2\\sqrt{1-x^2}',
+      '-5/12 * x^3 * sqrt(1 - x^2) + 5/24 * x * sqrt(1 - x^2) - 5/24 * arcsin(x)',
+      [-0.4, 0.6],
+    ],
+  ];
+  for (const [latex, expected, points] of cases) {
+    test(`∫ ${latex} dx`, () => {
+      const F = ce.parse(`\\int ${latex}\\,dx`).evaluate();
+      expect(F.toString()).toBe(expected);
+      const dF = ce.box(['D', F, 'x']).evaluate();
+      for (const x0 of points) {
+        const lhs = dF.subs({ x: x0 }).N();
+        const rhs = ce.parse(latex).subs({ x: x0 }).N();
+        expect(lhs.re).toBeCloseTo(rhs.re, 10);
+      }
+    });
+  }
+
+  test('the integral of the associated Legendre function P₃¹ is complete', () => {
+    const F = ce.box(['Integrate', ['LegendreP', 3, 1, 'x'], 'x']).evaluate();
+    expect(F.toString()).toBe(
+      '-15/8 * x^3 * sqrt(1 - x^2) + 27/16 * x * sqrt(1 - x^2) - 3/16 * arcsin(x)'
+    );
+  });
+
+  test('the definite integral over [0, 1] is unchanged', () =>
+    expect(
+      ce.parse('\\int_0^1 x^2\\sqrt{1-x^2}\\,dx').evaluate().toString()
+    ).toBe('1/16 * pi'));
+
+  test('the definite integral over a negative interval is right', () => {
+    // The integrand is even, so the integrals over [−3, −2] and [2, 3] agree.
+    const neg = ce.parse('\\int_{-3}^{-2} x^2\\sqrt{x^2-1}\\,dx').evaluate();
+    const pos = ce.parse('\\int_{2}^{3} x^2\\sqrt{x^2-1}\\,dx').evaluate();
+    expect(neg.N().re).toBeCloseTo(pos.N().re, 10);
+  });
+
+  test('between the roots of the radicand the result keeps its imaginary part', () => {
+    // On (−1, 1), x²·√(x² − 1) = i·x²·√(1 − x²), and ∫₀¹ x²·√(1 − x²) = π/16.
+    const I = ce.parse('\\int_0^1 x^2\\sqrt{x^2-1}\\,dx').evaluate().N();
+    expect(I.re).toBeCloseTo(0, 10);
+    expect(I.im).toBeCloseTo(Math.PI / 16, 10);
+    // The slope of the antiderivative at x = 0.5 is the integrand there.
+    const F = ce.parse('\\int x^2\\sqrt{x^2-1}\\,dx').evaluate();
+    const h = 1e-5;
+    const at = (x: number) => F.subs({ x }).N();
+    const f = ce.parse('x^2\\sqrt{x^2-1}').subs({ x: 0.5 }).N();
+    expect((at(0.5 + h).re - at(0.5 - h).re) / (2 * h)).toBeCloseTo(f.re, 8);
+    expect((at(0.5 + h).im - at(0.5 - h).im) / (2 * h)).toBeCloseTo(f.im, 8);
+  });
+
+  test('a symbolic c with d > 0 gives the logarithm', () =>
+    expect(ce.parse('\\int x^2\\sqrt{x^2+a}\\,dx').evaluate().toString()).toBe(
+      '1/4 * x^3 * sqrt(x^2 + a) - 1/8 * ln(x + sqrt(x^2 + a)) * a^2 + 1/8 * a * x * sqrt(x^2 + a)'
+    ));
+
+  // An odd power keeps the reverse-chain-rule form. The sign of a symbolic d
+  // is not known, c < 0 with d < 0 makes √Q not real, and a non-real c is not
+  // handled: these integrals stay unevaluated.
+  test('an odd power, a symbolic d, a non-real c and a radicand with no real value are not handled', () => {
+    expect(ce.parse('\\int x^2\\sqrt{x^2+i}\\,dx').evaluate().operator).toBe(
+      'Integrate'
+    );
+    // With d < 0, the arcsin form needs c > 0, which `a` does not prove.
+    expect(ce.parse('\\int x^2\\sqrt{a-x^2}\\,dx').evaluate().operator).toBe(
+      'Integrate'
+    );
+    expect(ce.parse('\\int x^3\\sqrt{1-x^2}\\,dx').evaluate().toString()).toBe(
+      '-1/3 * (1 - x^2)^(3/2) + 1/5 * (1 - x^2)^(5/2)'
+    );
+    expect(ce.parse('\\int x^2\\sqrt{-1-x^2}\\,dx').evaluate().operator).toBe(
+      'Integrate'
+    );
+    expect(ce.parse('\\int x^2\\sqrt{a+bx^2}\\,dx').evaluate().operator).toBe(
+      'Integrate'
+    );
+  });
+});

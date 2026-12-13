@@ -1,3 +1,4 @@
+import { INTERVAL_ALIASES } from '../numerics/unit-aliases.js';
 import type {
   SymbolDefinitions,
   Expression,
@@ -20,6 +21,8 @@ import {
 import {
   parseUnitDSL,
   convertUnit,
+  exactUnitConversion,
+  isTemperatureInterval,
   unitConversionCoefficients,
   convertCompoundUnit,
   dimensionsEqual,
@@ -27,12 +30,12 @@ import {
   getExpressionScale,
   findNamedUnit,
   logarithmicExponent,
-  sameLogarithmicExponent,
+  compatibleUnitKinds,
   unitCancellationKey,
   type DimensionVector,
   type UnitExpression,
 } from './unit-data.js';
-import { isMeasurement, measurementAffine } from './measurement-arithmetic.js';
+import { isMeasurement, measurementAffine, measurementMultiply } from './measurement-arithmetic.js';
 import { asRational } from '../boxed-expression/numerics.js';
 import { order } from '../boxed-expression/order.js';
 import { gcd as bigGcd } from '../numerics/numeric-bigint.js';
@@ -419,8 +422,19 @@ export function canonicalUnit(ce: ComputeEngine, unit: Expression): Expression {
  * is.
  */
 export function unitOperand(ce: ComputeEngine, unit: Expression): Expression {
+  // Accept the interval spellings in MathJSON too, including rates.
+  if (isSymbol(unit) && INTERVAL_ALIASES[unit.symbol])
+    return ce.symbol(INTERVAL_ALIASES[unit.symbol], { autoDeclare: false });
+  if (isFunction(unit) && ['Divide', 'Multiply', 'Power'].includes(unit.operator)) {
+    const args = unit.ops.map((x, i) =>
+      (unit.operator === 'Power' && i > 0) || isString(x) ? x : unitOperand(ce, x)
+    );
+    return args.every((x, i) => x === unit.ops[i]) ? unit : ce._fn(unit.operator, args);
+  }
   if (!isString(unit)) return unit;
-  const parsed = parseUnitDSL(unit.string);
+  const parsed = parseUnitDSL(unit.string.replace(
+    /Δ°[CF]|[\p{L}\p{N}_]+/gu, (word) => INTERVAL_ALIASES[word] ?? word
+  ));
   if (parsed === null) return ce.error(['unexpected-argument', unit.string]);
   // A unit name is not a variable: it is boxed resolve-only, and is not
   // declared in the current scope.
@@ -623,6 +637,95 @@ export function affineMagnitude(
   return r;
 }
 
+// Choose by source spelling, never by magnitude or dimension alone. For
+// example, an inch goes to centimetres and a mile to kilometres even when
+// the magnitude is symbolic. An hour in mi/h stays an hour.
+const METRIC_TARGETS = new Map<string, string>([
+  ['in', 'cm'],
+  ['ft', 'm'],
+  ['yd', 'm'],
+  ['mi', 'km'],
+  ['nmi', 'km'],
+  ['oz', 'g'],
+  ['lb', 'kg'],
+  ['gal', 'L'],
+  ['galImp', 'L'],
+  ['qt', 'L'],
+  ['pt', 'mL'],
+  ['cup', 'mL'],
+  ['flOzUS', 'mL'],
+  ['tbsp', 'mL'],
+  ['tsp', 'mL'],
+  ['acre', 'ha'],
+  ['lbf', 'N'],
+  ['kgf', 'N'],
+  ['psi', 'kPa'],
+  ['atm', 'kPa'],
+  ['mmHg', 'kPa'],
+  ['hp', 'kW'],
+  ['cal', 'J'],
+  ['kcal', 'kJ'],
+  ['degF', 'degC'],
+  ['deltaF', 'deltaK'],
+]);
+
+/** Return the original unit when no factor needs conversion, or null
+ * when the caller must choose a target. */
+function preferredMetricUnit(
+  ce: ComputeEngine,
+  unit: Expression
+): Expression | null {
+  const factors = unitFactors(ce, unit);
+  if (!factors || !decodedUnit(unit).dimension) return null;
+  let changed = false;
+  for (const [name, factor] of factors) {
+    if (name === 'USD' || name === 'cent') return null;
+    // An offset belongs to a temperature, not to a temperature interval.
+    if (name === 'degF' && !isSymbol(unit)) return null;
+    if (name === 'kn') {
+      if (!isSymbol(unit)) return null;
+      return canonicalUnit(ce, unitOperand(ce, ce.string('km/h')));
+    }
+    const target = METRIC_TARGETS.get(name);
+    if (!target) continue;
+    factor.symbol = ce.symbol(target, { autoDeclare: false });
+    changed = true;
+  }
+  if (!changed) return unit;
+  // Several factors may now share a name. Combine them as in canonicalUnit,
+  // but request a target if they cancel completely (ft/yd → m/m).
+  const mapped = unitFromFactors(ce, factors.values());
+  if (!mapped || isSymbol(mapped)) return mapped;
+  const combined = unitFactors(ce, mapped);
+  return combined ? unitFromFactors(ce, combined.values()) : null;
+}
+
+function someUnitSymbol(
+  unit: UnitExpression,
+  matches: (symbol: string) => boolean
+): boolean {
+  if (typeof unit === 'string') return matches(unit);
+  if (unit[0] === 'Power') return someUnitSymbol(unit[1], matches);
+  return unit.slice(1).some((u) => someUnitSymbol(u, matches));
+}
+
+/** Preserve rational interval scales and integer information counts that
+ * exceed the safe range of a machine number. Other fractional conversions
+ * keep the usual floating-point result of UnitConvert.
+ */
+export function exactLinearFactor(
+  from: UnitExpression,
+  to: UnitExpression
+): [bigint, bigint] | undefined {
+  const interval = someUnitSymbol(from, isTemperatureInterval) ||
+    someUnitSymbol(to, isTemperatureInterval);
+  if (!interval && !someUnitSymbol(from, (u) => getExpressionDimension(u)?.[8] === 1))
+    return undefined;
+  const map = exactUnitConversion(from, to);
+  if (!map || map.piPower !== 0 || map.offset[0] !== 0n) return undefined;
+  return interval || map.factor[1] === 1n ? map.factor : undefined;
+}
+
 /**
  * The conversion of the evaluated `quantity` to the unit `targetUnitExpr`,
  * shared by the synchronous and the asynchronous `UnitConvert` handlers.
@@ -630,18 +733,26 @@ export function affineMagnitude(
 function convertQuantity(
   ce: ComputeEngine,
   quantity: Expression | undefined,
-  targetUnitExpr: Expression,
+  targetUnitExpr: Expression | undefined,
   numericApproximation: boolean | undefined
 ): Expression | undefined {
   if (!quantity || !isFunction(quantity) || quantity.operator !== 'Quantity')
     return undefined;
+
+  if (targetUnitExpr === undefined) {
+    const target = preferredMetricUnit(ce, quantity.op2);
+    if (target === null) return ce.error('missing', 'unit');
+    if (target === quantity.op2)
+      return numericApproximation ? quantity.N() : quantity;
+    targetUnitExpr = target;
+  }
 
   // A Measurement magnitude scales (nominal and error) by the conversion
   // factor; unit conversion is affine, so the linear factor is
   // `convert(1) − convert(0)` and the offset shifts the nominal only. A
   // symbolic magnitude is converted with the same expression arithmetic.
   // An exact magnitude is converted with it too when the conversion is a
-  // multiplication by an integer, so that `evaluate()` keeps `π m` as
+  // multiplication by an integer or a change of interval scale, so that `evaluate()` keeps `π m` as
   // `100π cm` (see `isExactConversion()`). Otherwise the result is a float
   // (the conversion factor is a float), and an exact magnitude is converted
   // numerically, as a float magnitude is. A magnitude that is not real is
@@ -663,6 +774,22 @@ function convertQuantity(
   const fromUnit = quantity.op2;
   const fromSymbol = isSymbol(fromUnit) ? fromUnit.symbol : null;
   const toSymbol = isSymbol(targetUnitExpr) ? targetUnitExpr.symbol : null;
+
+  const fromUE = boxedToUnitExpression(fromUnit);
+  const toUE = boxedToUnitExpression(targetUnitExpr);
+  if (!fromUE || !toUE) return undefined;
+  if (magIsExpression || magIsExact) {
+    const factor = exactLinearFactor(fromUE, toUE);
+    if (factor) {
+      const operands = [magExpr, ce.number(factor)];
+      const magnitude = isMeasurement(magExpr)
+        ? measurementMultiply(ce, operands)
+        : ce.function('Multiply', operands).evaluate();
+      if (!magnitude) return undefined;
+      const result = ce._fn('Quantity', [magnitude, targetUnitExpr]);
+      return numericApproximation ? result.N() : result;
+    }
+  }
 
   if (fromSymbol && toSymbol) {
     const c0 = convertUnit(0, fromSymbol, toSymbol);
@@ -691,11 +818,6 @@ function convertQuantity(
     // If conversion returned null, units are incompatible
     return incompatibleUnits(ce, fromUnit, targetUnitExpr);
   }
-
-  // Fall back to compound unit conversion
-  const fromUE = boxedToUnitExpression(fromUnit);
-  const toUE = boxedToUnitExpression(targetUnitExpr);
-  if (!fromUE || !toUE) return undefined;
 
   const c0 = convertCompoundUnit(0, fromUE, toUE);
   const c1 = convertCompoundUnit(1, fromUE, toUE);
@@ -789,14 +911,16 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
   },
 
   UnitConvert: {
-    description: 'Convert a quantity to a different compatible unit',
+    description:
+      'Convert a quantity to a specified unit or its preferred metric unit',
     examples: [
+      'UnitConvert(Quantity(5, mi))',
       'UnitConvert(Quantity(5, km), m)',
       'UnitConvert(Quantity(1, h), "min")',
     ],
     complexity: 1200,
     lazy: true,
-    signature: '(quantity: value, unit: value) -> value',
+    signature: '(quantity: value, unit: value?) -> value',
     parameters: {
       quantity: {
         description: 'The quantity to convert.',
@@ -804,11 +928,12 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
       },
       unit: {
         description:
-          'The target unit, a unit name or a string such as `"km/h"`; a unit of another dimension is an error.',
+          'A compatible target unit such as `m` or `"km/h"`. Omit it to use the preferred metric unit for the source, for example `km` for `mi`.',
         sample: '"m"',
       },
     },
     canonical: (args, { engine: ce }) => {
+      if (args.length === 1) return ce._fn('UnitConvert', [args[0].canonical]);
       if (args.length !== 2) return ce.error('incompatible-type');
       // Canonicalize the quantity (first arg) but leave the target unit as-is.
       // The target unit is boxed resolve-only, as the unit of a `Quantity`:
@@ -946,7 +1071,7 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
       if (!da || !db) return undefined;
 
       return ce.symbol(
-        dimensionsEqual(da, db) && sameLogarithmicExponent(aUE, bUE)
+        dimensionsEqual(da, db) && compatibleUnitKinds(aUE, bUE)
           ? 'True'
           : 'False'
       );
@@ -959,7 +1084,7 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
     parameters: [
       {
         description:
-          'The unit, a unit name or a string such as `"km/h"`; the result lists its exponents of length, mass, time, current, temperature, amount, luminous intensity and currency.',
+          'The unit, a unit name or a string such as `"km/h"`; the result lists its exponents of length, mass, time, current, temperature, amount, luminous intensity, currency and information.',
         sample: '"N"',
       },
     ],

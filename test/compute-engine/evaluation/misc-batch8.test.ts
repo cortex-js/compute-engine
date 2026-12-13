@@ -37,7 +37,7 @@ describe('A UNIT WITH A FRACTION EXPONENT', () => {
     expect(q.latex).toBe('2\\,\\mathrm{m^{1/2}}');
     const back = ce.parse(q.latex);
     expect(back.operator).toBe('Quantity');
-    expect(unitDimension(back)).toEqual(['List', 0.5, 0, 0, 0, 0, 0, 0, 0]);
+    expect(unitDimension(back)).toEqual(['List', 0.5, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   test('a negative and a non-unit fraction exponent round-trip', () => {
@@ -53,10 +53,11 @@ describe('A UNIT WITH A FRACTION EXPONENT', () => {
     const back1 = ce.parse(q1.latex);
     expect(back1.operator).toBe('Quantity');
     expect(back1.op1.json).toEqual(['Rational', 1, 2]);
-    expect(unitDimension(back1)).toEqual(['List', -0.5, 0, 0, 0, 0, 0, 0, 0]);
+    expect(unitDimension(back1)).toEqual(['List', -0.5, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(unitDimension(ce.parse('3\\,\\mathrm{1/m^{1/2}}'))).toEqual([
       'List',
       -0.5,
+      0,
       0,
       0,
       0,
@@ -89,6 +90,7 @@ describe('A UNIT WITH A FRACTION EXPONENT', () => {
       0,
       0,
       0,
+      0,
     ]);
   });
 
@@ -101,7 +103,7 @@ describe('A UNIT WITH A FRACTION EXPONENT', () => {
   test('an exponent outside the braces can be a fraction', () => {
     const q = ce.parse('3\\,\\text{ft}^{1/2}');
     expect(q.operator).toBe('Quantity');
-    expect(unitDimension(q)).toEqual(['List', 0.5, 0, 0, 0, 0, 0, 0, 0]);
+    expect(unitDimension(q)).toEqual(['List', 0.5, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   test('the square of a unit square root is the unit', () => {
@@ -125,7 +127,7 @@ describe('A UNIT WITH A FRACTION EXPONENT', () => {
   test('a reciprocal unit `1/s` parses', () => {
     const q = ce.parse('3\\,\\mathrm{1/s}');
     expect(q.operator).toBe('Quantity');
-    expect(unitDimension(q)).toEqual(['List', 0, 0, -1, 0, 0, 0, 0, 0]);
+    expect(unitDimension(q)).toEqual(['List', 0, 0, -1, 0, 0, 0, 0, 0, 0]);
   });
 
   test('an exponent followed by text is not a unit', () => {
@@ -140,7 +142,7 @@ describe('A UNIT WITH A FRACTION EXPONENT', () => {
     expect(parseUnitDSL('1/s')).toEqual(['Power', 's', -1]);
     expect(parseUnitDSL('m^2s')).toBe('m^2s');
     expect(getExpressionDimension(['Power', 'm', ['Rational', 1, 2]])).toEqual([
-      0.5, 0, 0, 0, 0, 0, 0, 0,
+      0.5, 0, 0, 0, 0, 0, 0, 0, 0,
     ]);
   });
 });

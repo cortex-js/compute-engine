@@ -1108,4 +1108,26 @@ describe('Annotations naming a SCOPE-LOCAL type survive the scope', () => {
     ce.declareType('nosuchtype', 'integer', { alias: true });
     expect(call("'nosuchtype'")).toEqual(1);
   });
+
+  test('a call of a literal whose return type is unknown is an error (CE-2898)', () => {
+    const ce = new ComputeEngine();
+    const error = [
+      'Error',
+      ['ErrorCode', "'invalid-type-annotation'", "'Unknown type `nosuchtype`'"],
+      `'"nosuchtype"'`,
+    ];
+    const call = () =>
+      ce
+        .box(['Apply', ['Function', ['Typed', 'p', "'nosuchtype'"], 'p'], 1])
+        .evaluate().json;
+    expect(call()).toEqual(error);
+    // A literal with no parameter.
+    expect(
+      ce.box(['Apply', ['Function', ['Typed', 1, "'nosuchtype'"]]]).evaluate()
+        .json
+    ).toEqual(error);
+    // A name declared before the call resolves there.
+    ce.declareType('nosuchtype', 'integer', { alias: true });
+    expect(call()).toEqual(1);
+  });
 });

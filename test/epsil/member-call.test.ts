@@ -491,15 +491,15 @@ let k = 5
   });
 });
 
-describe('the qualified call `Shape.area(c)` is unchanged', () => {
-  test('parses as a member call on the protocol name and canonicalizes to Apply(Field(…))', () => {
+describe('the qualified call `Shape.area(c)`', () => {
+  test('parses as a member call on the protocol name and canonicalizes to the qualified member call (CE-2932)', () => {
     expect(parse('Shape.area(c)')).toEqual({
       fn: ['MemberCall', { sym: 'Shape' }, { str: 'area' }, { sym: 'c' }],
     });
     const ce = engine();
     const [ast] = parseEpsil('Shape.area(c)');
     expect(ce.box(ast!).op1.toString()).toBe(
-      'Apply(Field("Shape", "area"), c)'
+      'ProtocolMember("Shape", "area", c)'
     );
     expect(run('Shape.area(c)').value).toBe('pi');
     expect(run('Shape.scale(c, k: 4)').value).toBe('Circle(4)');

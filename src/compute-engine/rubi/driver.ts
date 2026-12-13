@@ -30,6 +30,7 @@ import {
   getActiveCaches,
   polyCoeffsX,
   polyLogProduct,
+  polygammaIntegral,
   affineErrorSquare,
   exponentialIntegralProduct,
   lambertIntegral,
@@ -952,6 +953,11 @@ export class RubiDriver {
       this.record(entryNode, () => r, 'integrate.variable');
       return r;
     }
+    const polygamma = polygammaIntegral(integrand, variable);
+    if (polygamma !== null) {
+      this.record(entryNode, () => polygamma, 'integrate.by-parts');
+      return polygamma;
+    }
     // ∫ (u + v) dx term-wise; unsolved terms stay inert
     if (integrand.operator === 'Add' && integrand.ops) {
       this.stats.preludeFirings++;
@@ -979,6 +985,16 @@ export class RubiDriver {
         'Add',
         tcs.map((tc) => recurse(tc) ?? inert(tc))
       );
+    }
+    if (
+      integrand.operator === 'ExpIntegralEi' ||
+      integrand.operator === 'Gamma'
+    ) {
+      const special = exponentialIntegralProduct(integrand, variable, recurse);
+      if (special !== null) {
+        this.record(entryNode, () => special, 'integrate.by-parts');
+        return special;
+      }
     }
     // ∫ c·u dx = c·∫u dx
     if (integrand.operator === 'Multiply' && integrand.ops) {

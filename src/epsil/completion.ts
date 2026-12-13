@@ -68,6 +68,7 @@ import {
 } from './describe-name.js';
 import { epsilExamples } from './example-spelling.js';
 import { LIBRARY_NAME_COUNTS } from './library-name-counts.js';
+import { literalParameters } from './utils.js';
 import {
   definitionDocs,
   mergeParameterDocs,
@@ -6129,7 +6130,8 @@ export function collectDeclarations(
     } else if (head === 'DefineFunction') {
       const fn = operand(node, 2);
       if (operator(fn) === 'Function') {
-        const [body, ...params] = operands(fn);
+        const body = operand(fn, 1);
+        const params = literalParameters(fn);
         record(operand(node, 1), {
           kind: 'function',
           params: params.map(typeOf),

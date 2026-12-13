@@ -2,7 +2,7 @@
 
 **Date:** 2026-06-10 (feasibility). Last status update 2026-12-12.
 **Status:** shipped bundle = **Chapters 1, 2, 3, 5, 6, 7 + 4.1 Sine + 4.3 Tangent +
-4.5 Secant + selected §8.1–8.6 rules + §8.8 Polylogarithm** (6,639 rules). Chapter-1 exhaustive
+4.5 Secant + selected §8.1–8.6 rules + §8.8 Polylogarithm** (6,645 rules). Chapter-1 exhaustive
 ≈90–91%; ch2 ≈72% / ch6 ≈60% effective (R30: **71/120** s120 seed5, +9 over the
 R29 baseline via the rational-in-hyperbolic cyclotomic-factored substitution;
 R8: **+3** via the poly×hyperbolic single-exponential PolyLog fallback —
@@ -2411,6 +2411,191 @@ Fungrim products 98688d, abadc7 and be533c.
 ```sh
 npx tsx scripts/rubi/benchmark.ts --compare-postprocess --seed 5 --chapter '8 Special functions/8.9 Product logarithm function.m' --report /tmp/8.9-pair.json
 ```
+
+### Exponential integral products and logarithmic arguments
+
+On all 208 problems of §8.3, seed 5, the shipped engine went from 144
+verified at `f02d6ff07` to 168. Problems 143–145, 158–162, 175–183 and
+186–192 changed from unsolved to verified. No other outcome changed.
+All 40 remaining problems have inert references. The check samples
+derivatives, so it cannot establish identities across branch cuts.
+
+Rules 14–19 reduce squares and products by parts. Simplifying the combined
+slope before recursion lets opposite slopes produce a rational integrand.
+For a shifted Ei divided by xᵏ, partial fractions reduce the remaining
+exponential quotient for integer k from 2 through 8.
+
+For z = d(a + b ln(c xⁿ)), set h = x z′ = dbn and q = m+1.
+The factor x (e x)ᵐ exp(−q z/h) is locally constant. Keeping the
+logarithm intact avoids splitting it across branches. When h+q = 0,
+the residual is ln(z). When q = 0, integrate Ei(z) in z after the
+substitution in rule 21. Specialize singular parameters before integration.
+
+### Upper incomplete gamma products
+
+Section 8.6 rules 2–5 reduce Γ(n,z)/z by the order recurrence or a
+hypergeometric series. For rules 7–9, write y=c+dx, z=a+bx and t=by/d.
+The difference z−t is constant. Expand integer powers after integration
+by parts, or take partial fractions at z=0 and t=0 for inverse powers.
+This avoids changing Rubi's global `$UseGamma` flag. The driver bounds the
+finite expansions and uses the existing rule 6 for unshifted powers.
+
+For rules 20–22 with z=d(a+b ln(c xⁿ)), h=x z′ and q=m+1, the factor
+x (e x)ᵐ exp(−qz/h) is locally constant. Use separate formulas for q=0
+and q=h. Principal powers in the gamma argument preserve its branch.
+
+On Node 26.13.0 from source, the seed 5 derivative check went from 92
+verified at `eecc58dcd` to 175 of 233. All 83 gains were previously
+unsolved. The remaining 48 unsolved are 17 inert references in problems
+1–202 and the 31 later problems. Ten x¹⁰⁰ cases remained unevaluable.
+No wrong or inconclusive answers were observed at the sampled points.
+
+The paired check changed 36 answers with identical outcomes. The pass
+uses the order 1 and ½ identities from Fungrim 16a1f4, 02e3d2 and f8de2e.
+The cost model favors exponentials and erfc over incomplete gamma.
+The changed primitives grew from 1,336 to 1,395 nodes in total.
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --shipped --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6.json
+npx tsx scripts/rubi/benchmark.ts --compare-postprocess --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6-pair.json
+```
+
+### Logarithmic gamma and polygamma
+
+For §8.6 #11–15 the driver integrates by parts up to degree 8, lowering
+the polygamma order with each step. Order −1 gives LogGamma. For the last
+term only, order −2 can use (z−1) LogGamma(z) − LogBarnesG(z) +
+z (ln(2π) − z + 1)/2, since the constant of integration is then free.
+The difference Ln(Gamma(z)) − LogGamma(z) is locally constant. Its
+weighted integral keeps the branch correction. For #16 the driver checks
+the derivative of a quotient before splitting a sum. Rules 18 and 19
+require matching arguments for the gamma or factorial power and digamma.
+
+On Node 26.13.0 from source, using the same integer-order sampler for
+both runs, §8.6 went from 175 verified at `0143580e3` to 186 of 233.
+Only problems 203–206, 212–214, 218–221 and 229–233 changed. Eleven
+became numerically verified and five (203–205, 212–213) returned symbolic
+primitives containing orders below −1. The optional Fungrim pass preserved
+every outcome. The 32 remaining unsolved references all include inert
+integrals. Ten earlier high-power results remain unevaluable.
+
+As a separate check of the five symbolic forms, set z=1+2x and y=1+3x.
+For k=2 through 5 evaluate ψ⁽⁻ᵏ⁾(z) by integrating
+(z−t)^(k−2) LogGamma(t)/(k−2)! from 0 to z using mpmath at 42 digits.
+At x=0.43 and 0.89 the central differences with step 10⁻¹² agreed with
+the integrands within 10⁻²¹. These checks are outside the benchmark count.
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --shipped --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6-base.json
+npx tsx scripts/rubi/benchmark.ts --compare-postprocess --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6-pair.json
+```
+
+### Numerical evaluation of repeated log gamma integrals
+
+For r = −n−1 and n from −2 through −5, the positive-real value is
+the integral of (x−t)^(r−1) ln Γ(t)/(r−1)! from 0 to x. Each primitive
+vanishes at zero by continuity. Exact calls and the endpoint itself
+stay symbolic. Split off −ln(t) and integrate it analytically. The
+machine and JavaScript kernels use 48-point Gauss–Legendre quadrature
+with t=xu⁴ on the remainder, and GLSL uses 16 points. The decimal
+kernel integrates a Taylor series on (0,1] and shifts by the recurrence
+of ln Γ. It bounds the argument at 1024 and working precision at 160
+digits including guard digits.
+
+The paired run from source on Node 26.13.0, seed 5, verified 191 of
+233 problems in §8.6, up from 186 at `c0c3c3a17`. Problems 203–205
+and 212–213 became numerically verifiable. The ten x¹⁰⁰ cases remain
+unevaluable and 32 references contain inert integrals. The optional
+Fungrim pass changed 36 answers and preserved all outcomes.
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --compare-postprocess --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6-pair.json
+```
+
+### Why the ten x¹⁰⁰ gamma moments resist numerical verification
+
+At `daa6d330d` (0.220.0, Node 26.13.0, arm64 macOS, precision 21),
+§8.6 problems 1, 17, 25, 33, 42, 51, 60, 68, 86 and 94 return the
+expected rule 6 primitive for xᵐ Γ(n, ax), with m = 100. Reproduce the
+ten `not-evaluable` results at that revision with
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --shipped --chapter '8 Special functions/8.6 Gamma functions.m' --only 'x^100' --seed 5 --report /tmp/gamma100.json
+```
+
+Write q = m+1. Differentiating [x^q Γ(n,ax) − Γ(n+q,ax)/a^q]/q
+cancels the two exponential terms and leaves xᵐ Γ(n,ax). Near the
+origin the second gamma is almost constant. For n = 0, a = x = 1 the
+primitive is about −9.24 × 10¹⁵⁵ and its derivative is about 0.21938.
+At h = 0.0001 the relative difference between the two samples is
+4.75 × 10⁻¹⁶¹ (mpmath, 205 digits). Both round to the same double.
+
+In a diagnostic copy, all 1,600 real probes (eight assignments, 20 points
+and ten problems) returned finite integrands and primitive samples.
+The largest relative difference was 8.65 × 10⁻⁵². The cancellation
+guard in `dF` correctly discarded every difference below 10⁻⁹.
+
+**Sampling experiment.** In an isolated copy, after the usual real and
+complex probes produced zero passes and zero failures, retry the first
+two assignments for xᵐ Γ(n,ax) with m,a > 0. Use x = c (m+1)/a for
+c in {0.85, 1, 1.15, 1.3}. This samples near the transition of Γ(n+q,ax)
+for these orders. Keep the same step, cancellation guard, tolerance,
+time budget and Richardson calculation. All eight checks per problem
+passed at each seed (1, 5, 17). The worst scaled error was below
+2.1 × 10⁻¹². Multiplying each primitive by 1.01 at seed 5 made all
+ten fail.
+
+The experimental full-section `--compare-postprocess` run at seed 5
+verified 201 of 233 with and without Fungrim. All 32 unsolved cases
+contain inert references. The original verifier reported 191 verified
+and ten unevaluable.
+
+**Verifier update.** The benchmark now uses this retry only after at
+least one cancellation with a finite nonzero integrand and no usable
+comparison on either grid. Even a borderline comparison blocks the
+retry. The integrand must have the two factors above, with positive
+integer m, positive real a and n independent of x. Scaled probes need
+|f(x)| ≥ 1 and a finite comparison scale so that absolute tolerance
+alone cannot verify a vanishing tail. Three of four points must pass
+on each of the first two real parameter draws, with no failures across
+either draw. The eight-second verification budget includes the retry.
+
+At these large arguments the derivative can hide an additive error.
+Adding x⁵⁰ to the first primitive still gives eight numerical passes.
+A positive verdict therefore also requires the original symbolic result
+to match the canonical form of the formula above, built independently
+from the integrand. For problem 60 the check also accepts the identity
+Γ(1/2,z) = √π erfc(√z) used by Fungrim. Other forms yield `inconclusive`
+even if the result differs only by a constant. Multiplying the primitive by 1.01 still
+gives eight numerical failures and `solved-wrong`.
+
+On Node 26.13.0, arm64 macOS, precision 21, the paired command above
+(seed 5, three Γ(1/2) warmups per engine) again verified 201/233.
+Fungrim changed 36 outputs and no verdicts. Only the ten moments used
+the retry. Each had 172 cancellations and eight passes. Repeating the
+`--shipped --only 'x^100'` command with seeds 1 and 17 also gave eight
+passes per moment. The largest reported scaled error across the three
+seeds was 2.01 × 10⁻¹².
+
+**Cancellation survey outside chapter 8.** In each of chapters 1–7,
+sort parsed problems by the hexadecimal SHA-256 of `5:<file>#<index>`
+using suite-relative paths and take the first 24. Include all parsed
+rows where the source before the first `, <variable>,` matches
+`\^(?:[2-9]\d|\d{3,})\b` (127 algebraic and one hyperbolic row).
+This textual filter targets literal powers of at least 20. It misses
+parenthesized exponents. Write one `<file>#<index>` per line and run
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --shipped --chapter "" --keys /tmp/keys.txt --seed 5 --report /tmp/survey.json
+```
+
+One pass from source on the same machine, without warmup, matched
+296/296 keys. Of 245 verified rows, 51 lost between one and 18 probes
+to cancellation (37 algebraic, one exponential, six trigonometric,
+five hyperbolic and two inverse hyperbolic). The other 51 rows were
+unsolved before verification. No sampled primitive lost all usable
+comparisons, so this survey gives no reason to retry at larger arguments
+in those chapters. It covers a sample of parsed problems only.
 
 ## 6. Roadmap Coupling (what to prioritize and why)
 

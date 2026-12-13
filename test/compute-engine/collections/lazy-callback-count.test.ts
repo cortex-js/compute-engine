@@ -811,3 +811,155 @@ describe('Sort reads a lazy source larger than maxCollectionSize once', () => {
     }
   );
 });
+
+//
+// A `Slice` over a `Filter` whose predicate changes a variable (CE-2936).
+// The bounds of the slice read the count of its source, and its walk read
+// each element by position. Each read walked the `Filter` again:
+// `slice(filter(1..5, keep), 2, 3)` called `keep` 30 times.
+//
+
+/**
+ * Run `body` in a block that defines a counter `calls` and a predicate
+ * `keep(j)` that bumps it and returns `predicate`, and return the value of
+ * the block as a string.
+ */
+function runWithKeep(body: string, predicate: string): string {
+  const ce = new ComputeEngine();
+  const { value, diagnostics } = executeEpsil(
+    ce,
+    `do { let calls = 0; function keep(j) scope { calls = calls + 1; ${predicate} }; ${body} }`
+  );
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  return value.toString();
+}
+
+/** An engine with a predicate `keep` that counts its calls in `calls`. */
+function engineWithKeep(predicate: unknown): ComputeEngine {
+  const ce = new ComputeEngine();
+  ce.declare('calls', { type: 'integer', value: 0 });
+  ce.declare('keep', '(integer) scope -> boolean');
+  ce.assign(
+    'keep',
+    ce.box([
+      'Function',
+      ['Block', ['Assign', 'calls', ['Add', 'calls', 1]], predicate],
+      'j',
+    ] as any)
+  );
+  return ce;
+}
+
+describe('a slice of a filter runs the predicate once per element read (CE-2936)', () => {
+  test.each<[string, string, string]>([
+    // The witness of the issue. The walk stops after the last element of the
+    // window.
+    ['slice(filter(1..5, keep), 2, 3)', 'j > 0', '([2,3], 3)'],
+    ['slice(filter(1..5, keep), 2..3)', 'j > 0', '([2,3], 3)'],
+    ['slice(filter(1..5, keep), 2, 3)', 'j > 1', '([3,4], 4)'],
+    // A negative bound needs the count: the source is listed by one walk.
+    ['slice(filter(1..5, keep), -2, -1)', 'j > 1', '([4,5], 5)'],
+    ['slice(filter(1..5, keep), 2, -1)', 'j > 1', '([3,4,5], 5)'],
+    // Bounds outside the source, and an empty window.
+    ['slice(filter(1..5, keep), 9, 12)', 'j > 0', '([], 5)'],
+    ['slice(filter(1..5, keep), 0, 0)', 'j > 0', '([], 0)'],
+    ['slice(filter(1..5, keep), 3, 1)', 'j > 0', '([], 0)'],
+    // A slice over a view, a view over a slice, and a `Map` over the `Filter`.
+    ['slice(take(filter(1..5, keep), 4), 2, 3)', 'j > 1', '([3,4], 4)'],
+    ['reverse(slice(filter(1..5, keep), 2, 4))', 'j > 1', '([5,4,3], 5)'],
+    ['slice(map((x) => 2x, filter(1..5, keep)), 1, 2)', 'j > 1', '([4,6], 3)'],
+    // A consumer of the slice.
+    ['sum(slice(filter(1..5, keep), 2, 3))', 'j > 0', '(5, 3)'],
+    // A source of more than `maxCollectionSize` elements: a window that does
+    // not need the count is read by one walk that stops after it.
+    ['slice(filter(1..20000, keep), 2, 3)', 'j > 0', '([2,3], 3)'],
+    ['sum(slice(filter(1..20000, keep), 2, 3))', 'j > 0', '(5, 3)'],
+  ])('let v = %s with keep(j) = %s', (view, predicate, expected) => {
+    expect(runWithKeep(`let v = ${view}; (v, calls)`, predicate)).toBe(
+      expected
+    );
+  });
+
+  // A negative bound over a source too long to list: the source is read by
+  // position, more than once, but the value is the same.
+  test('slice(filter(1..20000, keep), -2, -1)', () => {
+    expect(
+      runWithKeep('let v = slice(filter(1..20000, keep), -2, -1); v', 'j > 0')
+    ).toBe('[19999,20000]');
+  });
+
+  // A `Map` callback with an effect runs for each element up to the end of
+  // the window, as under `Take`, and the values are those of that walk.
+  test('slice(map(f, filter(1..5, keep)), 2, 3) with an effect in f', () => {
+    expect(
+      runWithKeep(
+        'let n = 0; function f(x) scope { n = n + 1; n }; let v = slice(map(f, filter(1..5, keep)), 2, 3); (v, calls, n)',
+        'j > 0'
+      )
+    ).toBe('([2,3], 3, 3)');
+  });
+
+  const filter = ['Filter', ['Range', 1, 5], 'keep'];
+
+  // A symbolic bound gives no bounds, also over a source that the slice
+  // reads by one walk: the slice is not enumerable. The facets do not apply
+  // the predicate.
+  test('the facets of Slice(Filter(…, keep), …)', () => {
+    const ce = engineWithKeep(['Greater', 'j', 0]);
+    const slice = ce.box(['Slice', filter, 'n', 3] as any);
+    expect(slice.isEnumerableCollection).toBe(false);
+    expect(ce.box('calls').evaluate().toString()).toBe('0');
+    const window = ce.box(['Slice', filter, 2, 3] as any);
+    expect(window.isEnumerableCollection).toBe(true);
+    expect(window.isFiniteCollection).toBe(true);
+    expect(ce.box('calls').evaluate().toString()).toBe('0');
+  });
+
+  // The walk of the `Filter` gives up before the window: the slice is not
+  // read as empty.
+  test('a walk that gives up', () => {
+    const ce = engineWithKeep(['GreaterEqual', 'j', 4]);
+    ce.iterationLimit = 2;
+    const sum = ce.box(['Sum', ['Slice', filter, 1, 1]] as any).evaluate();
+    expect(sum.operator).toBe('Sum');
+  });
+
+  // A negative bound over a source too long to list, whose count is not
+  // known either: the slice is not read as empty.
+  test('a listing that fails with no count', () => {
+    const ce = engineWithKeep(['Greater', 'j', 0]);
+    ce.maxCollectionSize = 2;
+    ce.iterationLimit = 3;
+    const sum = ce.box(['Sum', ['Slice', filter, -1, -1]] as any).evaluate();
+    expect(sum.operator).toBe('Sum');
+  });
+
+  // The listed source is the library `List`, also where a user function
+  // shadows the name.
+  test('a user function List', () => {
+    const ce = engineWithKeep(['Greater', 'j', 0]);
+    ce.declare('List', 'function');
+    ce.assign('List', ce.box(['Function', 42, 'x']));
+    const slice = ce.box(['Slice', filter, -2, -1] as any);
+    expect([...slice.each()].map((x) => x.toString())).toEqual(['4', '5']);
+  });
+
+  // The element memo keeps the walk of a pure `Filter`: the evaluated slice
+  // stays over the `Filter` (its source is not listed).
+  test('a pure filter', () => {
+    const ce = new ComputeEngine();
+    const pure = [
+      'Filter',
+      ['Range', 1, 6],
+      ['Function', ['Greater', 'x', 2], 'x'],
+    ];
+    const expr = ce.box(['Slice', pure, 2, 3] as any);
+    const value = expr.evaluate();
+    expect(value.operator).toBe('Slice');
+    expect(value.op1.operator).toBe('Filter');
+    expect(expr.evaluate({ materialization: true }).toString()).toBe('[4,5]');
+    expect(ce.box(['Slice', pure, 'n', 3] as any).isEnumerableCollection).toBe(
+      false
+    );
+  });
+});

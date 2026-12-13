@@ -1,7 +1,7 @@
 import { describeType } from '../boxed-expression/operand-descriptor.js';
 import { integrateBooleRegion } from './boole-integrate.js';
 import { appliedLiteralResultType } from '../boxed-expression/call-result-type.js';
-import { heldDenotedType } from './held-operand-type.js';
+import { bindHeldNames, heldDenotedType } from './held-operand-type.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import type {
   BoxedDefinition,
@@ -28,6 +28,7 @@ import {
 } from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
 import {
+  checkArity,
   checkType,
   checkOperandType,
   devolveValueElements,
@@ -8554,6 +8555,22 @@ volumes
         if (isSubtype(denoted, 'number'))
           return BoxedType.forResult('vector', context.engine._typeResolver);
         return BoxedType.forResult('value', context.engine._typeResolver);
+      },
+
+      // The operands stay held, except a name in `fs` that resolves to a
+      // definition that is not the library's (`bindHeldNames`): the type
+      // handler reads a held name where the type is read, and a parameter
+      // with the name of a global was typed as the global. The variables
+      // stay held. A lazy operator whose handler returns `null` is inert, so
+      // the handler checks the number of operands and returns the call.
+      canonical: (ops, { engine: ce }) => {
+        if (ops.length === 0)
+          return ce._fn('JacobianMatrix', checkArity(ce, ops, 1));
+        if (ops.length > 2)
+          return ce._fn('JacobianMatrix', checkArity(ce, ops, 2));
+        const fs = bindHeldNames(ce, ops[0]);
+        if (fs === undefined) return ce._fn('JacobianMatrix', ops);
+        return ce._fn('JacobianMatrix', [fs, ...ops.slice(1)]);
       },
 
       evaluate: (ops, { engine: ce }) => {

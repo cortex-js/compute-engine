@@ -925,8 +925,8 @@ describe('VALUE KINDS ACCEPTANCE: the written operands under simplify()', () => 
   test('the library Quantity: 20 degC − 5 degC is 15 K on every route', () => {
     const e = new ComputeEngine();
     const expr = e.parse('20\\,\\mathrm{degC} - 5\\,\\mathrm{degC}');
-    expect(expr.evaluate().toString()).toBe('15 K');
-    expect(expr.N().toString()).toBe('15 K');
-    expect(expr.simplify().toString()).toBe('15 K');
+    expect(expr.evaluate().toString()).toBe('15 deltaK');
+    expect(expr.N().toString()).toBe('15 deltaK');
+    expect(expr.simplify().toString()).toBe('15 deltaK');
   });
 });

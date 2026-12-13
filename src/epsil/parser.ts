@@ -44,10 +44,8 @@ import {
   ParsingDiagnostic,
 } from './diagnostics.js';
 import { unitEnd } from './unit-literal.js';
-import {
-  UNIT_ALIASES,
-  unitSpelling,
-} from '../compute-engine/numerics/unit-aliases.js';
+import { NO_PARAMETER_SIGNATURE } from './utils.js';
+import { unitSpelling } from '../compute-engine/numerics/unit-aliases.js';
 import { getUnitDimension } from '../compute-engine/numerics/unit-data.js';
 import { tokenize } from './lexer.js';
 import {
@@ -3672,7 +3670,7 @@ export class Parser {
     return this.kvPair(
       key,
       this.wrap(
-        ['Function', ascribedBody, ...loweredParams] as MathJsonExpression[],
+        functionLiteralNode(ascribedBody, loweredParams),
         nameTok.start,
         end
       ),
@@ -5848,7 +5846,7 @@ export class Parser {
         : body;
 
     const fnNode = this.wrap(
-      ['Function', ascribedBody, ...loweredParams] as MathJsonExpression[],
+      functionLiteralNode(ascribedBody, loweredParams),
       nameTok.start,
       end
     );
@@ -6761,7 +6759,7 @@ export class Parser {
         : rhs;
 
     const fnNode = this.wrap(
-      ['Function', ascribedBody, ...loweredParams] as MathJsonExpression[],
+      functionLiteralNode(ascribedBody, loweredParams),
       nameTok.start,
       end
     );
@@ -8368,6 +8366,22 @@ export class Parser {
       this.error(['expression-expected'], token.start, token.end);
       return null;
     }
+    // A signed temperature literal is a reading below zero. Keep the
+    // sign on its magnitude so a sum cannot mistake it for subtraction.
+    if (operandToken.type === 'NUMBER' && sigils.length === 1 && sigils[0] === '-') {
+      const args = fnOps(operand);
+      const unit = args?.[3];
+      if (
+        args?.[0] === 'Apply' && typeof unit === 'object' && unit !== null &&
+        'str' in unit && ['degC', 'degF', 'K'].includes(unit.str)
+      ) {
+        const signed = foldSignedNumber(args[2], true);
+        if (signed) return this.wrap(
+          ['Apply', args[1], this.wrap(signed, start, operandToken.end), unit],
+          start, this.previousEnd()
+        );
+      }
+    }
     return this.applyPrefix(sigils, operand, start);
   }
 
@@ -8811,7 +8825,7 @@ export class Parser {
     // Rewrite into the engine `Function` shape `["Function", body, …params]`.
     if (def.name === 'MapsTo')
       return this.wrap(
-        ['Function', right, ...this.mapstoParams(left)] as MathJsonExpression[],
+        functionLiteralNode(right, this.mapstoParams(left)),
         start,
         end
       );
@@ -8827,7 +8841,7 @@ export class Parser {
     if (def.name === 'KeyValuePair' && this.lambdaMistypedAsPair(left)) {
       this.reportMapstoArrowExpected(left, right);
       return this.wrap(
-        ['Function', right, ...this.mapstoParams(left)] as MathJsonExpression[],
+        functionLiteralNode(right, this.mapstoParams(left)),
         start,
         end
       );
@@ -10129,9 +10143,10 @@ export class Parser {
         denominator = false;
       } else if (text === '/') denominator = true;
       if (t.type === 'SYMBOL') {
-        if (UNIT_ALIASES[text] === undefined && !getUnitDimension(text))
+        const spelling = unitSpelling(text, t.start !== from || t.end !== end);
+        if (spelling === text && !getUnitDimension(text))
           this.error(['unknown-unit', text], t.start, t.end);
-        unit += unitSpelling(text, t.start !== from || t.end !== end);
+        unit += spelling;
       } else if (t.type === 'SUPERSCRIPT') unit += '^' + t.value;
       else if (t.type === 'NUMBER') unit += text.replaceAll('_', '');
       else unit += text.replace('**', '^');
@@ -12466,6 +12481,26 @@ function mentionsWildcard(
   for (let i = 1; i < args.length; i++)
     if (mentionsWildcard(args[i], bound)) return true;
   return false;
+}
+
+/** The `Function` node of a literal written with a parameter list,
+ * `params` being the lowered parameters. A literal with an empty parameter
+ * list (`function f() { … }`, `() => …`, `f() := …`) whose body mentions a
+ * free placeholder gets the signature string `"() -> unknown"` as its
+ * parameter operand. Without a parameter operand, the engine reads the free
+ * placeholders of the body as the parameters, as in the shorthand
+ * `["Function", ["Add", "_", 1]]`: the `_` of the callback in
+ * `function f() { map(_ + 1, [1, 2]) }` made `f` a function of one
+ * argument, and `f()` gave a function, not `[2, 3]`. The signature string
+ * states that the literal has no parameter, and an `unknown` result adds no
+ * ascription. */
+function functionLiteralNode(
+  body: MathJsonExpression,
+  params: MathJsonExpression[]
+): MathJsonExpression[] {
+  if (params.length === 0 && mentionsWildcard(body))
+    return ['Function', body, { str: NO_PARAMETER_SIGNATURE }];
+  return ['Function', body, ...params];
 }
 
 /** Render an argument expression as plain text for pragma messages. */

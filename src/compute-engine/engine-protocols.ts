@@ -141,6 +141,7 @@ import {
 } from './boxed-expression/type-guards.js';
 import { deferredLibraryEntry } from './boxed-expression/boxed-operator-definition.js';
 import { noteUncachedHostEvaluation } from './boxed-expression/shared-evaluation-memo.js';
+import { setProtocolMemberEffectsHook } from './boxed-expression/protocol-member-effects-hook.js';
 import {
   functionLiteralReturnMarker,
   markConformanceImplementation,
@@ -3647,14 +3648,15 @@ function groundedImplementationBlockAt(
  * For a conditional edge (`type list<T> is P where T is Q { … }`), the
  * annotation of each declaration and the type of each type test in the body
  * of a function literal (`let a: T = self[1]`, `let s: Self = self`,
- * `x is T`), and each parameter annotation of a function literal nested in
- * the body (`function g(x: T)`), reads each clause variable as
+ * `x is T`), and each parameter annotation and the return type of a function
+ * literal nested in the body (`function g(x: T) -> T`), reads each clause
+ * variable as
  * its solved value at the receiver and `Self` as the instantiated head, as a
  * ground conformance reads `Self` as its target. The block that the edge
  * stores is not grounded ({@link groundedImplementationBlock}), and no scope
  * declares the clause variables, so such an annotation does not otherwise
  * parse when the body runs, and a call of a nested literal with a parameter
- * annotation that does not parse is an error.
+ * annotation or a return type that does not parse is an error.
  *
  * Only these texts change: the parameter annotations and the return
  * marker of the literal itself stay as written, as the implementation check
@@ -3671,34 +3673,45 @@ function implementationAtReceiver(
 ): Expression | JSImplementation {
   if (edge.where === undefined || !isExpressionImplementation(impl))
     return impl;
-  // The slot of the type text of `node`. `param` is true for a parameter of
-  // a function literal nested in the body (`function g(x: T)`): its
-  // annotation is read when that literal is applied, where no scope declares
-  // the clause variables either.
-  const typeSlot = (node: Expression, param: boolean): number | undefined =>
-    param &&
+  // The slot of the type text of `node`. `role` is `param` for a parameter
+  // of a function literal nested in the body (`function g(x: T)`), `body`
+  // for the body of such a literal, and `marker` for the last statement of
+  // that body: a `Typed` there is the return type of the literal (`-> T`),
+  // as is a `Typed` body in the authoring form. The annotation of a
+  // parameter and the return type are read when the nested literal is
+  // applied, where no scope declares the clause variables either.
+  const typeSlot = (
+    node: Expression,
+    role: TypeTextRole
+  ): number | undefined =>
+    role !== 'none' &&
     isFunction(node, 'Typed') &&
     node.nops === 2 &&
     typeTextOf(node.ops[1]) !== undefined
       ? 1
       : bodyTypeTextSlot(node);
-  // Whether the operand `i` of `node` is a parameter of a nested literal,
-  // or the parameter inside its `Optional` wrapper.
-  const isParameterOperand = (
+  // The role of the operand `i` of `node`, whose role is `role`.
+  const operandRole = (
     node: Expression,
     i: number,
-    param: boolean
-  ): boolean =>
-    (isFunction(node, 'Function') && node !== impl && i > 0) ||
-    (param && isFunction(node, 'Optional') && i === 0);
+    role: TypeTextRole
+  ): TypeTextRole => {
+    if (isFunction(node, 'Function') && node !== impl)
+      return i > 0 ? 'param' : 'body';
+    if (role === 'param' && isFunction(node, 'Optional') && i === 0)
+      return 'param';
+    if (role === 'body' && isFunction(node, 'Block') && i === node.nops - 1)
+      return 'marker';
+    return 'none';
+  };
   // Most literals have no such annotation: skip the solve of the clause.
   let hasSlot = literalHasBodyTypeText.get(impl);
   if (hasSlot === undefined) {
-    const walk = (node: Expression, param: boolean): boolean =>
+    const walk = (node: Expression, role: TypeTextRole): boolean =>
       isFunction(node) &&
-      (typeSlot(node, param) !== undefined ||
-        node.ops.some((op, i) => walk(op, isParameterOperand(node, i, param))));
-    hasSlot = walk(impl, false);
+      (typeSlot(node, role) !== undefined ||
+        node.ops.some((op, i) => walk(op, operandRole(node, i, role))));
+    hasSlot = walk(impl, 'none');
     literalHasBodyTypeText.set(impl, hasSlot);
   }
   if (!hasSlot) return impl;
@@ -3742,11 +3755,11 @@ function implementationAtReceiver(
       return undefined;
     }
   };
-  const rewrite = (node: Expression, param: boolean): Expression => {
+  const rewrite = (node: Expression, role: TypeTextRole): Expression => {
     if (!isFunction(node)) return node;
-    const slot = typeSlot(node, param);
+    const slot = typeSlot(node, role);
     const ops = node.ops.map((op, i) =>
-      i === slot ? op : rewrite(op, isParameterOperand(node, i, param))
+      i === slot ? op : rewrite(op, operandRole(node, i, role))
     ) as Expression[];
     if (slot !== undefined) {
       const text = typeTextOf(node.ops[slot]);
@@ -3758,7 +3771,7 @@ function implementationAtReceiver(
     if (ops.every((op, i) => op === node.ops[i])) return node;
     return ce._fn(node.operator, ops, { canonical: false });
   };
-  const result = rewrite(impl, false);
+  const result = rewrite(impl, 'none');
   // The copy keeps the parameter annotations of `impl` as written.
   if (result !== impl) markConformanceImplementation(result);
   // The copy runs where the literal it copies runs. The rewritten texts name
@@ -3788,6 +3801,10 @@ function namesOfSolutions(
   return out;
 }
 
+/** The role of a node of an implementation literal for the type texts that
+ * {@link implementationAtReceiver} rewrites. */
+type TypeTextRole = 'none' | 'param' | 'body' | 'marker';
+
 /** The operand of `node` that holds the type text of a declaration
  * (`["Declare", name, T, …]`, slot 1) or of a type test (`x is T` lowers to
  * `["TypeFrom", T]`, slot 0), or `undefined`. Read by
@@ -3807,7 +3824,8 @@ function bodyTypeTextSlot(node: Expression): number | undefined {
 
 /** Whether a stored literal has a type text that
  * {@link implementationAtReceiver} rewrites (a slot of
- * {@link bodyTypeTextSlot}, or a parameter annotation of a nested literal),
+ * {@link bodyTypeTextSlot}, or a parameter annotation or the return type of
+ * a nested literal),
  * keyed on the literal. */
 const literalHasBodyTypeText = new WeakMap<Expression, boolean>();
 
@@ -5211,45 +5229,156 @@ function derivedDispatcherEffects(
       : operatorOf(ce.lookupDefinition(twin))?.effects;
   if (union === 'any') return 'any';
   for (const record of protocolsWithMember(ce, member)) {
-    const shape = requirementShape(ce, record, member);
-    if (shape === null) continue;
-
-    const declared = signatureEffects(shape);
-    if (declared !== undefined) {
-      union = unionEffectSets(union, declared);
-      if (union === 'any') return 'any';
-      continue;
-    }
-
-    for (const edge of edgesOf(ce, record)) {
-      // A PENDING edge is not a dispatch candidate — `bestCandidates` skips it,
-      // which is what makes a call through one the
-      // `protocol-implementation-missing` runtime error — so its
-      // implementation is never invoked and must not widen the union.
-      if (edge.pending) continue;
-      const impl = edge.impl?.[member];
-      if (impl === undefined) continue;
-      if (!isExpressionImplementation(impl)) continue;
-      try {
-        union = unionEffectSets(
-          union,
-          inferFunctionLiteralEffects(ce, impl).effects
-        );
-        union = unionEffectSets(
-          union,
-          declaredImplementationSignature(
-            impl,
-            selfAwareResolver(ce._typeResolver)
-          )?.effects
-        );
-      } catch {
-        union = 'any';
-      }
-      if (union === 'any') return 'any';
-    }
+    union = unionEffectSets(union, recordMemberEffects(ce, record, member));
+    if (union === 'any') return 'any';
   }
   return union;
 }
+
+/**
+ * The effects of a call of the function member `member` that dispatch
+ * restricted to the protocol `record` can make: the declared effects of the
+ * requirement when it states them, else the union over the implementations
+ * of the conformances of `record`. The rules are those of
+ * {@link derivedDispatcherEffects}, for one protocol.
+ */
+function recordMemberEffects(
+  ce: IComputeEngine,
+  record: ProtocolRecord,
+  member: string
+): EffectSet | undefined {
+  const shape = requirementShape(ce, record, member);
+  if (shape === null) return undefined;
+
+  const declared = signatureEffects(shape);
+  if (declared !== undefined) return declared;
+
+  let union: EffectSet | undefined = undefined;
+  for (const edge of edgesOf(ce, record)) {
+    // A PENDING edge is not a dispatch candidate — `bestCandidates` skips it,
+    // which is what makes a call through one the
+    // `protocol-implementation-missing` runtime error — so its
+    // implementation is never invoked and must not widen the union.
+    if (edge.pending) continue;
+    const impl = edge.impl?.[member];
+    if (impl === undefined) continue;
+    if (!isExpressionImplementation(impl)) continue;
+    try {
+      union = unionEffectSets(
+        union,
+        inferFunctionLiteralEffects(ce, impl).effects
+      );
+      union = unionEffectSets(
+        union,
+        declaredImplementationSignature(
+          impl,
+          selfAwareResolver(ce._typeResolver)
+        )?.effects
+      );
+    } catch {
+      union = 'any';
+    }
+    if (union === 'any') return 'any';
+  }
+  return union;
+}
+
+/** The memo of {@link qualifiedMemberEffects}, per protocol record and
+ * member, stamped as `makeDispatcherDeriver` stamps its memo. */
+const QUALIFIED_MEMBER_EFFECTS = new WeakMap<
+  ProtocolRecord,
+  Map<
+    string,
+    {
+      conformance: number;
+      callable: number;
+      scope: WeakRef<object> | undefined;
+      value: EffectSet | undefined;
+    }
+  >
+>();
+
+/** The `(record, member)` pairs whose effects are being computed. */
+const qualifiedMemberEffectsInFlight: {
+  record: ProtocolRecord;
+  member: string;
+}[] = [];
+
+/**
+ * The effects of a qualified protocol call, `ProtocolMember(P, "m", args…)`
+ * (`x.(P.m)()`, and a dot call `x.m()` whose bare name `m` is taken by a
+ * definition of the author): {@link recordMemberEffects} of the
+ * protocol that `protocol` names in the current scope, or `undefined` when
+ * the scope sees no such protocol. The effect channels read it through
+ * `protocol-member-effects-hook.ts`.
+ *
+ * A request for a pair that is being computed (an implementation that calls
+ * the member again through the same protocol) contributes nothing, as the
+ * in-flight case of `makeDispatcherDeriver` does. A result computed while
+ * another pair or a dispatcher derivation is in flight (either can give a
+ * partial set), or while a result may be discarded, is not kept.
+ */
+function qualifiedMemberEffects(
+  ce: IComputeEngine,
+  protocol: string,
+  member: string
+): EffectSet | undefined {
+  const record = qualifiedProtocolRecord(ce, protocol, member);
+  if (record === undefined) return undefined;
+  if (
+    qualifiedMemberEffectsInFlight.some(
+      (x) => x.record === record && x.member === member
+    )
+  )
+    return undefined;
+  let perRecord = QUALIFIED_MEMBER_EFFECTS.get(record);
+  if (perRecord === undefined) {
+    perRecord = new Map();
+    QUALIFIED_MEMBER_EFFECTS.set(record, perRecord);
+  }
+  // Which edges of the record the scope sees depends on the scope when the
+  // record holds edges of a scope.
+  const scope = hasProtocolHeldEdges(record)
+    ? ce.context?.lexicalScope
+    : undefined;
+  const cached = perRecord.get(member);
+  if (
+    cached !== undefined &&
+    cached.conformance === ce._conformanceVersion &&
+    cached.callable === ce._callableVersion &&
+    cached.scope?.deref() === scope
+  )
+    return cached.value;
+  qualifiedMemberEffectsInFlight.push({ record, member });
+  let value: EffectSet | undefined;
+  try {
+    value = recordMemberEffects(ce, record, member);
+  } finally {
+    qualifiedMemberEffectsInFlight.pop();
+  }
+  if (
+    qualifiedMemberEffectsInFlight.length === 0 &&
+    dispatcherDerivationsInFlight === 0 &&
+    !ce._resultMayBeDiscarded()
+  )
+    perRecord.set(member, {
+      conformance: ce._conformanceVersion,
+      callable: ce._callableVersion,
+      scope: scope === undefined ? undefined : new WeakRef(scope),
+      value,
+    });
+  return value;
+}
+
+setProtocolMemberEffectsHook((ce, protocol, member, scope) => {
+  const engine = ce as IComputeEngine;
+  const run = () => qualifiedMemberEffects(engine, protocol, member);
+  // The scope that the call reads its names from: the protocol and the
+  // conformances that it sees are those of that scope.
+  return scope === undefined || scope === engine.context?.lexicalScope
+    ? run()
+    : engine._inScope(scope as Scope, run);
+});
 
 /**
  * The memoized, re-entrancy-guarded deriver installed on the dispatcher
@@ -5318,9 +5447,16 @@ function makeDispatcherDeriver(
     )
       return memo;
     inFlight = true;
+    dispatcherDerivationsInFlight += 1;
     try {
       memo = derivedDispatcherEffects(ce, member, name);
-      if (!ce._resultMayBeDiscarded()) {
+      // A union that read a qualified call whose effects were in flight
+      // (`qualifiedMemberEffects()`) saw a partial set: it is returned, and
+      // computed again at the next read.
+      if (
+        !ce._resultMayBeDiscarded() &&
+        qualifiedMemberEffectsInFlight.length === 0
+      ) {
         stampedConformance = ce._conformanceVersion;
         stampedCallable = ce._callableVersion;
         stampedRecords = records;
@@ -5331,9 +5467,15 @@ function makeDispatcherDeriver(
       return memo;
     } finally {
       inFlight = false;
+      dispatcherDerivationsInFlight -= 1;
     }
   };
 }
+
+/** The number of dispatcher derivations (`makeDispatcherDeriver()`) in
+ * progress: while one is, a dispatcher read by a nested derivation can give
+ * the partial set of its last memo. */
+let dispatcherDerivationsInFlight = 0;
 
 /**
  * The dispatcher's `OperatorDefinition`.
@@ -6657,7 +6799,10 @@ function boxHostResult(ce: IComputeEngine, value: unknown): Expression {
 // `Comparable.compare(x, y)` reaches the engine as `Apply(Field(Comparable,
 // "compare"), x, y)`: the parse is a `MemberCall` on the protocol name, and
 // its canonical handler (`library/collections.ts`) produces this shape
-// whenever the receiver names a protocol. `Field` recognizes a base symbol that
+// whenever the receiver names a protocol. The canonical handler of `Apply`
+// (`qualifiedMemberCall()`, `library/core.ts`) then makes the call of a
+// function member `ProtocolMember("Comparable", "compare", x, y)`, the form
+// of `x.(Comparable.compare)(y)`. `Field` recognizes a base symbol that
 // names a protocol and hands back a FUNCTION VALUE — a literal whose body is
 // the `ProtocolMember` application that dispatches inside that one protocol.
 // So the qualified name is also a first-class value (`[a, b] |> Map(…)`), and

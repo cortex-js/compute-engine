@@ -9,7 +9,11 @@ import {
   walksAsynchronously,
 } from '../boxed-expression/async-only-descendants.js';
 import { callableBindingInContext } from '../boxed-expression/binders.js';
-import { isLibraryOperator, libraryFunction } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  libraryFn,
+  libraryFunction,
+} from '../library-shadowing.js';
 import {
   COLOR_FIELD_NAMES,
   COLOR_MEMBERS,
@@ -125,6 +129,8 @@ import {
   listedFlatMapViewAsync,
   walkedElements,
   countBeforeListing,
+  impureCountIsReadByWalk,
+  listedByOneWalk,
   uncountedCollectionCount,
   isInfiniteListing,
   markInfiniteListing,
@@ -4845,6 +4851,12 @@ function walkOfListedSource(
  * inner collection that cannot be walked, more than `maxCollectionSize`
  * elements), the answer is `undefined`.
  *
+ * A source whose count is read by a walk that the element memo may not
+ * keep (`impureCountIsReadByWalk()`, a `Filter` whose predicate changes a
+ * variable) is listed by one walk, whatever its length, within
+ * `maxCollectionSize` elements: a read of its count and then a walk applied
+ * the predicate twice for each element.
+ *
  * A larger source with a count is also read when it is a chain of
  * {@link MAX_REBUILD_VIEW_DEPTH} of these views, and either it has at most
  * `maxCollectionSize` elements or the chain is over a `List`, whose elements
@@ -4862,6 +4874,19 @@ function walkOfListedSource(
  * one `Join` (`writesOverRangeAsJoin()`).
  */
 function eagerElementsOf(xs: Expression): Expression[] | undefined {
+  // A source whose count is read by a walk that the element memo may not
+  // keep (`impureCountIsReadByWalk()`) is listed by one walk: a read of its
+  // count and then a walk applied its callback twice for each element
+  // (`insert(filter(1..3, keep), 1, 9)` called `keep` 6 times). The list is
+  // kept whatever its length, within `maxCollectionSize` elements: a view
+  // left lazy over such a source walks it again when it is read, and a loop
+  // that writes it at each turn (`L = replaceAt(L, k, v)`) would wrap one
+  // more view at each turn.
+  if (impureCountIsReadByWalk(xs)) {
+    if (xs.isFiniteCollection !== true || xs.isEnumerableCollection !== true)
+      return undefined;
+    return listedByOneWalk(xs);
+  }
   const size = xs.count;
   if (size === undefined) return listFiniteUncountedCollection(xs);
   if (size <= MAX_SIZE_EAGER_COLLECTION)
@@ -10381,8 +10406,9 @@ function memberCallOfValue(
  * `MemberCall`:
  *
  * 1. The receiver names a PROTOCOL (`Shape.area(c)`): the qualified call,
- *    `Apply(Field(Shape, "area"), c)`, exactly what it has always
- *    canonicalized to.
+ *    `Apply(Field(Shape, "area"), c)`. The canonical handler of `Apply`
+ *    makes the call of a function member the qualified member call
+ *    `ProtocolMember("Shape", "area", c)`, the form of `c.(Shape.area)()`.
  * 2. The receiver's static type declares a field `name` (a record, an object
  *    layout, a named tuple), or is a dictionary: a call of the stored value,
  *    `Apply(Field(receiver, "name"), args…)`. A field wins over a protocol
@@ -11744,7 +11770,9 @@ function componentAt(
     // Those have no positions at all: refuse them the way `Take`/`Drop`/`At`
     // do, rather than answering the position-preserving absence marker, which
     // would read as "that position is empty".
-    if (!xs.isIndexedCollection)
+    if (!xs.isIndexedCollection) {
+      // A view such as Map(f, x) has no positions yet when x is unresolved.
+      if (!isUnindexedCollectionValue(xs)) return undefined;
       return refusedOperandError(
         ce,
         operator,
@@ -11752,6 +11780,7 @@ function componentAt(
         INDEXED_COLLECTION_OR_TUPLE_TYPE,
         xs
       );
+    }
     const walksBefore = incompleteWalkCount();
     const v = xs.at(position);
     if (v !== undefined) return v;
@@ -11791,14 +11820,13 @@ function componentAt(
     if (!isProvablyOutOfRange(xs, position)) return undefined;
     return absenceMarker(ce, xs, expression?.type.type);
   }
-  if (xs.type.matches('indexed_collection<any>')) return undefined;
-  // A symbolic operand that may be absent as a whole — a symbol declared
-  // `missing | tuple<…>`, the type of a restricted point — is an indexed
-  // collection when it is present, so it stays symbolic too.
+  // A symbolic base need only admit a position when present. A free
+  // symbol can have the entire union inferred from the accessor.
   const present = stripMissingFromType(resolveTypeAlias(xs.type.type));
   if (
-    isSubtype(present, INDEXED_COLLECTION_SHAPE_TYPE) ||
-    isSubtype(present, 'tuple')
+    !provablyDisjoint(present, INDEXED_COLLECTION_OR_TUPLE_TYPE) ||
+    mapsOverUntypedOperand(xs, INDEXED_COLLECTION_OR_TUPLE_TYPE) ||
+    isMappedNumberApplication(xs)
   )
     return undefined;
   return refusedOperandError(
@@ -20552,7 +20580,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   // for a point, a row, a string or an element of unknown type.
   First: {
     examples: ['First([7, 8, 9])'],
-    description: 'The first element of a collection.',
+    description: [
+      'The first element of an indexed collection or tuple.',
+      'The call stays unevaluated while the source could still resolve to an indexed collection or tuple.',
+    ],
     complexity: 8200,
     // The optional second operand is the value of an empty collection
     // (Wolfram's `First[expr, def]`): `First([], 0)` is `0`, and a collection
@@ -20583,7 +20614,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 
   Second: {
     examples: ['Second([7, 8, 9])'],
-    description: 'The second element of a collection.',
+    description: [
+      'The second element of an indexed collection or tuple.',
+      'The call stays unevaluated while the source could still resolve to an indexed collection or tuple.',
+    ],
     complexity: 8200,
     signature: '(xs: indexed_collection<any> | tuple) -> any',
     parameters: {
@@ -20607,7 +20641,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 
   Third: {
     examples: ['Third([7, 8, 9])'],
-    description: 'The third element of a collection.',
+    description: [
+      'The third element of an indexed collection or tuple.',
+      'The call stays unevaluated while the source could still resolve to an indexed collection or tuple.',
+    ],
     complexity: 8200,
     signature: '(xs: indexed_collection<any> | tuple) -> any',
     parameters: {
@@ -20781,7 +20818,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 
   Last: {
     examples: ['Last([7, 8, 9])'],
-    description: 'The last element of a collection.',
+    description: [
+      'The last element of an indexed collection or tuple.',
+      'The call stays unevaluated while the source could still resolve to an indexed collection or tuple.',
+    ],
     complexity: 8200,
     // The optional second operand is the value of an empty collection, as for
     // `First`.
@@ -21088,8 +21128,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // safe integer) the walk yields nothing, so the view is not
       // enumerable: answering the source's enumerability let a consumer read
       // the empty walk as an empty collection.
+      // Over a source whose count a walk reads and that is not transitively
+      // pure (`sliceOverImpureSource()`), these facets do not read the count
+      // when the window does not need it: each read of the count walks the
+      // source again.
       isEnumerable: (expr) =>
-        sliceBounds(expr) === undefined ? false : enumerableFromSource(expr),
+        sliceOfImpureSourceIsWalkable(expr) ??
+        (sliceBounds(expr) === undefined ? false : enumerableFromSource(expr)),
       isLazy: (_expr) => true,
       count: (expr) => {
         const bounds = sliceBounds(expr);
@@ -21097,15 +21142,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return Math.max(0, bounds.end - bounds.start + 1);
       },
       isFinite: (expr) => {
+        if (sliceOfImpureSourceIsWalkable(expr) === true) return true;
         const bounds = sliceBounds(expr);
         if (!bounds) return undefined;
         return Number.isFinite(Math.max(0, bounds.end - bounds.start + 1));
       },
       // The walk and the read by position are shared with the asynchronous
-      // route (`sliceCells`, `sliceAtSteps`).
+      // route (`sliceCells`, `sliceAtSteps`). The synchronous walk reads a
+      // source whose count a walk reads and that is not transitively pure by
+      // one walk (`sliceWalkOfImpureSource()`).
       at: (expr, index) => runUnyielding(sliceAtSteps(expr, index, undefined)),
       iterator: (expr) =>
-        sliceCells(expr, undefined) as Iterator<Expression, undefined>,
+        sliceWalkOfImpureSource(expr) ??
+        (sliceCells(expr, undefined) as Iterator<Expression, undefined>),
       // On the asynchronous route, as `Take` (`positionalViewWalks()`).
       walkSteps: (expr, route) =>
         positionalViewWalks(expr) ? sliceCells(expr, route) : undefined,
@@ -25497,7 +25546,12 @@ function evaluateReplaceAtPath(
   // evaluation of the operands, has no value to read. Its handlers would
   // evaluate it again at each level of a chain.
   if (isFunction(xs, 'ReplaceAt') && xs.nops > 3) return undefined;
-  let n = xs.count;
+  // A source whose count is read by a walk that the element memo may not keep
+  // (`impureCountIsReadByWalk()`) is listed first: a read of its count, of
+  // the row and then the write each walked it again
+  // (`replaceAt(filter([[1, 2], [3, 4]], keep), 1, 2, 9)` called `keep` 5
+  // times).
+  let n = impureCountIsReadByWalk(xs) ? undefined : xs.count;
   if (n === undefined) {
     const all = eagerElementsOf(xs);
     if (all === undefined) return undefined;
@@ -28108,14 +28162,17 @@ function wrapScalarJoinOperand(ce: ComputeEngine, op: Expression): Expression {
   // A symbol whose tuple type comes from the value it holds now is not
   // wrapped: it can be assigned a list later, and the canonical form would
   // not follow. The evaluation, which builds the join again from the values
-  // of its operands, wraps a tuple value then. A compound operand is wrapped
-  // (a point expression `(1 - s) At(P, k) + s At(P, k + 1)`): unwrapped, the
-  // validation would refuse it, as it is not a collection.
+  // of its operands, wraps a tuple value then. The same holds for a compound
+  // operand that reads such a symbol when it holds a value
+  // (`readsValueTypedVariable`): `At(P, 1)` after `P := [(1, 2), (3, 4)]`.
+  // Any other compound operand is wrapped (a point expression
+  // `(1 - s) At(P, k) + s At(P, k + 1)` with `P` a parameter).
   if (
     op.isValid &&
     isTupleOrTupleUnionShapedType(op.type.type) &&
     !(isSymbol(op) && op.valueDefinition?.inferredType === true) &&
-    !mayBeListOfPointsJoinOperand(op)
+    !mayBeListOfPointsJoinOperand(op) &&
+    !readsValueTypedVariable(op)
   )
     return ce.function('List', [op]);
   // The same holds for an operand that may be an absent collection
@@ -28146,6 +28203,78 @@ function wrapScalarJoinOperand(ce: ComputeEngine, op: Expression): Expression {
 function mayBeListOfPointsJoinOperand(op: Expression): boolean {
   if (isSymbol(op) || isFunction(op, 'Tuple')) return false;
   return hasUnsettledTupleCoordinate(op.type.type);
+}
+
+/**
+ * True when the `Join` operand `op` is computed (not a symbol and not a
+ * `Tuple` literal) and reads a variable whose type comes from the value it
+ * holds now: a symbol with an inferred type and a value, such as `P` after
+ * `P := [(1, 2), (3, 4)]` with `P` not declared. Then `At(P, 1)` is typed as
+ * a tuple, but after `P := [[1, 2], [3, 4]]` its value is a list, which
+ * `Join` splices. The canonical form does not follow a new assignment, so it
+ * does not wrap such an operand: the evaluation, which builds the join again
+ * from the values of its operands, keeps a tuple value as one element and
+ * splices a list.
+ *
+ * Only a variable whose type holds a tuple (`typeHoldsTuple`) is read: the
+ * tuple type of `s (1, 2)` after `s := 0.5` comes from the `Tuple` literal,
+ * which a new value of `s` does not change, so that operand keeps the wrap
+ * of its canonical form, and compiled code that reads it.
+ *
+ * The test reads the value that the definition shows when the join is boxed.
+ * A parameter of a function, or a local of a block, has no value then, so a
+ * point expression over a parameter (`(1 - s) At(P, k) + s At(P, k + 1)`) is
+ * not read here, and keeps the wrap of its canonical form.
+ */
+function readsValueTypedVariable(op: Expression): boolean {
+  if (isSymbol(op) || isFunction(op, 'Tuple')) return false;
+  const reads = (x: Expression): boolean => {
+    const def = x.valueDefinition;
+    if (
+      def?.inferredType === true &&
+      def.value !== undefined &&
+      typeHoldsTuple(def.type.type)
+    )
+      return true;
+    return isFunction(x) && x.ops.some(reads);
+  };
+  return reads(op);
+}
+
+/**
+ * True when a value of the type `t` can hold a tuple: `t` is a tuple, or a
+ * union with such an arm, or a collection, a record or a dictionary whose
+ * elements or values can hold one, or a function whose result can hold one.
+ * The walk stops at a depth of 16, so a recursive alias (`R = list<R>`)
+ * answers `false`.
+ */
+function typeHoldsTuple(t: Type, depth = 0): boolean {
+  if (depth > 16) return false;
+  const r = resolveTypeAlias(t);
+  if (r === 'tuple') return true;
+  if (typeof r === 'string') return false;
+  const holds = (x: Type) => typeHoldsTuple(x, depth + 1);
+  switch (r.kind) {
+    case 'tuple':
+      return true;
+    case 'union':
+      return r.types.some(holds);
+    case 'list':
+    case 'set':
+    case 'array':
+    case 'collection':
+    case 'indexed_collection':
+    case 'broadcastable':
+      return holds(r.elements);
+    case 'record':
+      return Object.values(r.elements).some(holds);
+    case 'dictionary':
+      return holds(r.values);
+    case 'signature':
+      return holds(r.result);
+    default:
+      return false;
+  }
 }
 
 /**
@@ -28366,9 +28495,10 @@ function canonicalJoin(
   // boxing route admits it: `Join` and `ListJoin` propagate absence, and the
   // evaluation answers `Missing` (`wrapScalarJoinOperand`).
   // An operand typed as a tuple whose value may be a list of points
-  // (`mayBeListOfPointsJoinOperand`) is not wrapped, and the signature, which
-  // admits only collections, would refuse it: it is kept as it is, and the
-  // evaluation reads its value.
+  // (`mayBeListOfPointsJoinOperand`), or which reads a variable typed by its
+  // value (`readsValueTypedVariable`), is not wrapped, and the signature,
+  // which admits only collections, would refuse it: it is kept as it is, and
+  // the evaluation reads its value.
   const args = validateJoinOperands(ce, ops);
   // An invalid operand is kept in place: it is an error operand (a failed
   // validation, a failed computation), or a collection literal that keeps a
@@ -28452,8 +28582,9 @@ function canonicalJoin(
 
 /**
  * The operands `ops` of a `Join` or a `ListJoin`, validated against
- * `JOIN_SIGNATURE`, except each operand that `mayBeListOfPointsJoinOperand`
- * accepts and each operand typed `character | string`
+ * `JOIN_SIGNATURE`, except each operand typed as a tuple that
+ * `mayBeListOfPointsJoinOperand` or `readsValueTypedVariable` accepts, and
+ * each operand typed `character | string`
  * (`isTextJoinOperandType`): it keeps its position and is not validated.
  * The signature is a
  * sequence of one parameter type, so the validation of the other operands
@@ -28467,7 +28598,7 @@ function validateJoinOperands(
     (op) =>
       op.isValid &&
       ((isTupleOrTupleUnionShapedType(op.type.type) &&
-        mayBeListOfPointsJoinOperand(op)) ||
+        (mayBeListOfPointsJoinOperand(op) || readsValueTypedVariable(op))) ||
         isTextJoinOperandType(op.type.type))
   );
   const checked = ops.filter((_, i) => !kept[i]);
@@ -32120,6 +32251,127 @@ const SLICE_BOUNDS_MEMO = new WeakMap<
   }
 >();
 
+/**
+ * The start and end operands of the `Slice` `expr`, as given (`undefined`
+ * for an omitted bound; a negative bound counts from the end), or `null`
+ * when a bound cannot be read (a symbolic bound, a span whose bounds cannot
+ * be read).
+ */
+function sliceParams(
+  expr: Expression
+): [number | undefined, number | undefined] | null {
+  if (!isFunction(expr)) return null;
+  const span = spanBounds(expr.op2);
+  // The `range` arm: `Slice(xs, r)` is `Slice(xs, First(r), Last(r))`. Both
+  // bounds are ≥ 1 by the span's definition, so the negative-index branches
+  // of `computeSliceBounds()` never fire for this arm; the end still clamps
+  // to the source count.
+  if (span !== undefined) return span;
+  const start = integerParam(expr.op2);
+  const end = integerParam(expr.op3);
+  if (start === null || end === null) return null;
+  return [start, end];
+}
+
+/**
+ * The positions of the first and last elements of the `Slice` `expr` in its
+ * source when they do not need the count of the source: an end that is
+ * given and not negative, and a start that is not negative. The answer is
+ * `null` when a bound cannot be read, and `undefined` when a bound counts
+ * from the end or the end is omitted. The last position can be past the end
+ * of the source, and before the first position (an empty window).
+ */
+function sliceWindowWithoutCount(
+  expr: Expression
+): { start: number; end: number } | null | undefined {
+  const params = sliceParams(expr);
+  if (params === null) return null;
+  const [start, end] = params;
+  if (end === undefined || end < 0 || (start !== undefined && start < 0))
+    return undefined;
+  return { start: Math.max(start ?? 1, 1), end };
+}
+
+/**
+ * True when the source of the `Slice` `expr` has a count that a walk reads
+ * and is not transitively pure (`impureCountIsReadByWalk()`, a `Filter`
+ * whose predicate changes a variable), and can be walked. The bounds read
+ * the count of the source, and the walk read each element by position, and
+ * the element memo does not keep a walk whose callback changes a variable,
+ * so each read walked the source again: `slice(filter(1..5, keep), 2, 3)`
+ * called `keep` 30 times. The facets of such a slice read the source by
+ * one walk (`sliceWalkOfImpureSource()`).
+ */
+function sliceOverImpureSource(expr: Expression): boolean {
+  return (
+    isFunction(expr) &&
+    impureCountIsReadByWalk(expr.op1) &&
+    expr.op1.isEnumerableCollection === true
+  );
+}
+
+/**
+ * For the `isEnumerable` and `isFinite` facets of the `Slice` `expr` for
+ * which `sliceOverImpureSource()` is true: `true` when its walk
+ * (`sliceWalkOfImpureSource()`, or the read by position when the list cannot
+ * be made) gives its elements, read without the count of the source when the
+ * window does not need it, and `false` when a bound cannot be read. The
+ * answer is `undefined` for another `Slice`, and when the window needs the
+ * count of a source that is not known to be finite: the facets then read the
+ * bounds (`sliceBounds()`).
+ */
+function sliceOfImpureSourceIsWalkable(expr: Expression): boolean | undefined {
+  if (!isFunction(expr) || !sliceOverImpureSource(expr)) return undefined;
+  const window = sliceWindowWithoutCount(expr);
+  if (window === null) return false;
+  if (window !== undefined) return true;
+  return expr.op1.isFiniteCollection === true ? true : undefined;
+}
+
+/**
+ * The synchronous walk of a `Slice` for which `sliceOverImpureSource()` is
+ * true, by one walk of its source, or `undefined` to read the source by
+ * position (`sliceCells()`).
+ *
+ * When the window does not need the count of the source
+ * (`sliceWindowWithoutCount()`), the walk skips the elements before the
+ * window and stops after its last element, as `Take` and `Drop` do. A bound
+ * that counts from the end, or an omitted end, needs the count: the source
+ * is listed by one walk (`listedByOneWalk()`) and the window is read from
+ * the list. When the list cannot be made (more than `maxCollectionSize`
+ * elements), the source is read by position.
+ *
+ * The facets answer that such a slice is enumerable and finite
+ * (`sliceOfImpureSourceIsWalkable()`), so a walk that misses elements
+ * records it (`noteIncompleteWalk()`), and its consumer stays unevaluated:
+ * a walk of the source that gives up (a `Filter` with a run of more than
+ * `iterationLimit` rejected elements), and a read by position with no
+ * bounds (the count of the source is not known either).
+ */
+function sliceWalkOfImpureSource(
+  expr: Expression
+): Iterator<Expression, undefined> | undefined {
+  if (!isFunction(expr) || !sliceOverImpureSource(expr)) return undefined;
+  const window = sliceWindowWithoutCount(expr);
+  if (window === null) return undefined;
+  if (window !== undefined)
+    return walkAfter(expr.op1, window.start - 1, window.end, true);
+  if (expr.op1.isFiniteCollection !== true) return undefined;
+  const listed = listedByOneWalk(expr.op1);
+  if (listed === undefined) {
+    if (sliceBounds(expr) !== undefined) return undefined;
+    noteIncompleteWalk();
+    return { next: () => ({ value: undefined, done: true }) };
+  }
+  // The library operators, also where a user function shadows their names:
+  // `ce._fn()` binds the name in the current scope.
+  const ce = expr.engine;
+  return libraryFn(ce, 'Slice', [
+    libraryFn(ce, 'List', listed),
+    ...expr.ops.slice(1),
+  ]).each();
+}
+
 /** The uncached body of `sliceBounds()`; call `sliceBounds()`, never this. */
 function computeSliceBounds(
   expr: Expression
@@ -32127,23 +32379,11 @@ function computeSliceBounds(
   if (!isFunction(expr)) return undefined;
   const count = expr.op1.count;
   if (count === undefined) return undefined;
-  let startParam: number | undefined | null;
-  let endParam: number | undefined | null;
-  const span = spanBounds(expr.op2);
-  if (span !== undefined) {
-    // The `range` arm: `Slice(xs, r)` is `Slice(xs, First(r), Last(r))`.
-    // Both bounds are ≥ 1 by the span's definition, so the negative-index
-    // branches below never fire for this arm; the end still clamps to the
-    // source count.
-    if (span === null) return undefined;
-    [startParam, endParam] = span;
-  } else {
-    startParam = integerParam(expr.op2);
-    endParam = integerParam(expr.op3);
-  }
+  const params = sliceParams(expr);
   // A symbolic bound is indeterminate, not a default: every facet that reads
   // `sliceBounds` reports `undefined` when it returns `undefined`.
-  if (startParam === null || endParam === null) return undefined;
+  if (params === null) return undefined;
+  const [startParam, endParam] = params;
   let start = startParam ?? 1;
   // A source count that is not a safe integer (a `bigint`) is larger than
   // every safe integer bound. Explicit bounds that are not negative then need
@@ -32486,11 +32726,15 @@ function takeCells(expr: Expression, route: CallbackRoute): ElementSteps {
   // `Count(Take(…, 2000))` took 4.9 s. Such a source is walked once, in
   // order. A source with a count, and an eager source (`Divisors(12)`, whose
   // `at()` reads one cached evaluation where each walk evaluates it again),
-  // are read by position, as before.
+  // are read by position, as before. The count of a source whose count is read
+  // by a walk (`countBeforeListing()`, a `Filter`) is not read: that walk
+  // applies the callback, and the read by position walks the source again
+  // for each element, so a callback that changes a variable ran many times
+  // for each element (`take(filter(1..3, keep), 5)` called `keep` 15 times).
   const xs = expr.op1;
   if (
     (route !== undefined && facetsApplyAsyncOnlyOperator(xs)) ||
-    (xs.count === undefined && xs.isLazyCollection === true)
+    (countBeforeListing(xs) === undefined && xs.isLazyCollection === true)
   ) {
     // The synchronous iterator opens its source when it is made. The walk
     // opens it at its first step, so that a walk closed before its first
@@ -32549,6 +32793,57 @@ function takeCells(expr: Expression, route: CallbackRoute): ElementSteps {
 }
 
 /**
+ * The elements of the lazy collection `xs` after its first `n` elements,
+ * read by one walk of `xs` in order, for the synchronous iterator of `Drop`
+ * and `Rest` over a source whose count is read by a walk (a `Filter`,
+ * `countBeforeListing()`) or that has no count. The read by position walks
+ * such a source again for each element, and applies its callback again when
+ * the element memo does not keep the walk: `drop(filter(1..3, keep), 1)`
+ * called `keep` 8 times when `keep` counted its calls. When the walk of the
+ * source gives up (a `Filter` with a long run of rejected elements), the walk
+ * ends, as in `takeCells`.
+ *
+ * With `last`, the walk ends after the element at position `last` of `xs`,
+ * for the window of a `Slice` (`sliceWalkOfImpureSource()`). With
+ * `noteGiveUp`, a walk of the source that gives up records that it missed
+ * elements (`noteIncompleteWalk()`), so that a consumer stays unevaluated.
+ *
+ * The source is opened when the iterator is made, as in `takeCells`: the
+ * cycle guard of `BoxedSymbol.each()` spans only its synchronous body, so a
+ * source opened at the first step escaped it, and the cycle
+ * `a := Take(b, 2)`, `b := Drop(a, 1)` overflowed the stack.
+ */
+function walkAfter(
+  xs: Expression,
+  n: number,
+  last = Infinity,
+  noteGiveUp = false
+): Iterator<Expression, undefined> {
+  const source = xs.each();
+  return (function* () {
+    if (last <= n) return undefined;
+    let i = 0;
+    try {
+      for (const x of source) {
+        if (i++ < n) continue;
+        yield x;
+        if (i >= last) return undefined;
+      }
+    } catch (e) {
+      if (
+        e instanceof CancellationError &&
+        e.cause === 'iteration-limit-exceeded'
+      ) {
+        if (noteGiveUp) noteIncompleteWalk();
+        return undefined;
+      }
+      throw e;
+    }
+    return undefined;
+  })();
+}
+
+/**
  * The elements of the `Drop` `expr` on `route` (see `CallbackRoute`): the
  * synchronous iterator, and the asynchronous walk (the `walkSteps`
  * handler), where a source is read with its own walk (`eachSteps`) or its
@@ -32568,6 +32863,10 @@ function dropCells(expr: Expression, route: CallbackRoute): ElementSteps {
   if (n < 0) return windowCells(xs, negativeCountWindow(xs, n, 'Drop'), route);
   if (route === undefined) {
     if (n === 0) return xs.each();
+    // A lazy source whose count is read by a walk (a `Filter`) or that has
+    // no count is walked once, in order, as in `takeCells`.
+    if (countBeforeListing(xs) === undefined && xs.isLazyCollection === true)
+      return walkAfter(xs, n);
   } else if (n === 0 || facetsApplyAsyncOnlyOperator(xs)) {
     return (function* () {
       // Opened at the first step: see `takeCells`.
@@ -32690,6 +32989,14 @@ function restCells(expr: Expression, route: CallbackRoute): ElementSteps {
   // Rest yields the collection without its first element, i.e. starting at
   // the second element.
   const op1 = expr.op1;
+  // A lazy source whose count is read by a walk (a `Filter`) or that has no
+  // count is walked once, in order (`walkAfter()`).
+  if (
+    route === undefined &&
+    op1.isLazyCollection === true &&
+    countBeforeListing(op1) === undefined
+  )
+    return walkAfter(op1, 1);
   const count = op1.count;
   return (function* () {
     for (let index = 2; ; index++) {

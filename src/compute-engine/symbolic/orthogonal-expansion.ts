@@ -11,9 +11,9 @@ const ORTHOGONAL_POLYNOMIALS = new Set([
   'LaguerreL',
 ]);
 
-/** The largest degree written out as a polynomial before `Series` and `D`
- * read it: past it the call stays as it is, so that the expansion does not
- * grow a polynomial with hundreds of terms. */
+/** The largest degree written out as a polynomial before `Series`, `D` and
+ * `Integrate` read it: past it the call stays as it is, so that the expansion
+ * does not grow a polynomial with hundreds of terms. */
 export const MAX_EXPANDED_ORTHOGONAL_DEGREE = 64;
 
 /**
@@ -25,8 +25,9 @@ export const MAX_EXPANDED_ORTHOGONAL_DEGREE = 64;
  * `LegendreP(n, m, x)` is the associated Legendre function, not a
  * polynomial for an odd `m`; its expansion is still its closed form.
  *
- * `Series` and `D` read their operand without evaluating it, so they see the
- * head, which has no Taylor coefficients or derivative of its own.
+ * `Series`, `D` and `Integrate` read their operand without evaluating it, so
+ * they see the head, which has no Taylor coefficients, derivative or
+ * antiderivative of its own.
  */
 export function expandOrthogonalPolynomial(
   e: Expression

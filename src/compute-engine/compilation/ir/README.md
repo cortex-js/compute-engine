@@ -23,11 +23,13 @@ list literal.
 | ------------------------------ | ------------------------------------------------------------------------------------------------- | ---------------------------------------- |
 | `operators.ts`                 | One row per operator (arity, signatures, effect, fold); region rows                               | Name a target                            |
 | `lower.ts`                     | The one walk: the head's binding, the constructs, scopes and arms                                 | Optimize; spell                          |
+| `lower-assignments.ts`         | Assignments, updates and mutable list locals                                                      |                                          |
 | `lower-lists.ts`               | List sources (an input, a `Range`, a build), reductions, `Max` and `Min`, the list operators      |                                          |
+| `lower-calculus.ts`            | Integrals, quadrature and numerical derivatives                                                    |                                          |
 | `lower-functions.ts`           | User functions by definition, signatures, the fixed point of their effects                        |                                          |
 | `lower-matrices.ts`            | The matrix operators ("Matrices"): builds of the elements, or a kernel of the runtime             |                                          |
 | `lower-arrays.ts`              | The mutable arrays ("Arrays"): the cells, the store, `Swap`, `ArrayFrom`, the names that hold one |                                          |
-| `lower-context.ts`             | The types the three lowering files share; `Decline`                                               |                                          |
+| `lower-context.ts`             | The types the lowering files share; `Decline`                                                     |                                          |
 | `ir.ts`                        | Types, instructions, functions, the builder, the def-use index                                    | Know a target                            |
 | `effects.ts`                   | The effect of an instruction and of a function; the eligibility queries; trace                    |                                          |
 | `verify.ts`                    | Definitions, dominance (of values and lengths), types from the tables, calls                      | Re-derive a type rule                    |
@@ -331,28 +333,32 @@ form (`Erf`, `Gamma`, `GammaLn`, `Zeta`, `Beta`, `Digamma`, `Trigamma`,
 and hyperbolic functions, `Haversine`, ...) are helpers `_gpu_ir_*` ported from
 the earlier GPU target, within single-float precision of the interpreter; their
 reflections and phases use `_gpu_ir_sincospi` and `_gpu_ir_log1p`, since a
-renderer's `sin`, `cos` and `log` near 1 can be wrong by 1e-4 (SwiftShader).
-`PolyGamma` of an integer order, `HurwitzZeta`, `Zeta(s, a)` (Wolfram's
-generalized zeta; on JavaScript `zetaGeneralized()`), `LerchPhi` and `PolyLog`
-of real operands are the earlier GPU target's helpers (`glsl-zeta-helpers.ts`,
-with their methods and measured accuracy in its source at 384222963), NaN where
-the value is complex and where their terms cancel or their error estimates
-exceed 3e-5 of the value: `PolyGamma(2, -0.5)` (the terms of both signs at a
-negative half-integer for an even order), `LerchPhi(-1, -1, 0.5)` (next to a
-zero), and an order of `PolyGamma` above 24. `HurwitzZeta(s, a)` of a negative
-`a` is NaN where its terms of both signs cancel (`HurwitzZeta(25, -1.5)`,
-1.1e-10 from terms of 2^25). `HarmonicNumber(n)` is `_gpu_ir_harmonic`:
-ψ(n + 1) + γ, its Taylor series below |n| = 0.1, and below -1 the reflection
-H(n) = H(-n - 1) - π cot(πn). `HarmonicNumber(n, r)` is `_gpu_ir_harmonic2`: the
-sum of an integer n up to 256; from -256.5 to 256.5 (to 1/2 for r >= 2) the
-recurrence to n' in [-1/2, 1/2) and the binomial series of H(n')
-(`_gpu_ir_harmonic_series`, ζ(r) - ζ(r, 1 + n') less its cancelling term ζ(r));
-else ζ(r) - ζ(r, n + 1). At r = +∞, `HarmonicNumber(n, r)` is 1 for n > 0 and -∞
-for -1 < n < 0. Both are NaN where the value is complex (n < -1 and an r that is
-not an integer, also where the interpreter drops an imaginary part below its
-tolerance, `HarmonicNumber(-1.2, -19.5)`) and where their error estimates exceed
-3e-5 of the value: next to the zero of H(n) in each interval (-k - 1, -k), k >=
-1, where |H(n)| is below about 0.8% of |H(-n - 1)| + |π cot πn|
+renderer's `sin`, `cos` and `log` near 1 can be wrong by 1e-4 (SwiftShader). For
+orders −2 through −5 and x > 0, `_gpu_ir_negative_polygamma` integrates ln Γ
+from zero with a 16-point Gauss–Legendre rule. A float32 model over 0.1 ≤ x <
+10⁹ gave a maximum observed relative error of 2.3 × 10⁻⁶ for representable
+results. `PolyGamma` of other integer orders, `HurwitzZeta`, `Zeta(s, a)`
+(Wolfram's generalized zeta; on JavaScript `zetaGeneralized()`), `LerchPhi` and
+`PolyLog` of real operands are the earlier GPU target's helpers
+(`glsl-zeta-helpers.ts`, with their methods and measured accuracy in its source
+at 384222963), NaN where the value is complex and where their terms cancel or
+their error estimates exceed 3e-5 of the value: `PolyGamma(2, -0.5)` (the terms
+of both signs at a negative half-integer for an even order),
+`LerchPhi(-1, -1, 0.5)` (next to a zero), and an order of `PolyGamma` above 24.
+`HurwitzZeta(s, a)` of a negative `a` is NaN where its terms of both signs
+cancel (`HurwitzZeta(25, -1.5)`, 1.1e-10 from terms of 2^25).
+`HarmonicNumber(n)` is `_gpu_ir_harmonic`: ψ(n + 1) + γ, its Taylor series below
+|n| = 0.1, and below -1 the reflection H(n) = H(-n - 1) - π cot(πn).
+`HarmonicNumber(n, r)` is `_gpu_ir_harmonic2`: the sum of an integer n up to
+256; from -256.5 to 256.5 (to 1/2 for r >= 2) the recurrence to n' in [-1/2,
+1/2) and the binomial series of H(n') (`_gpu_ir_harmonic_series`, ζ(r) - ζ(r,
+1 + n') less its cancelling term ζ(r)); else ζ(r) - ζ(r, n + 1). At r = +∞,
+`HarmonicNumber(n, r)` is 1 for n > 0 and -∞ for -1 < n < 0. Both are NaN where
+the value is complex (n < -1 and an r that is not an integer, also where the
+interpreter drops an imaginary part below its tolerance,
+`HarmonicNumber(-1.2, -19.5)`) and where their error estimates exceed 3e-5 of
+the value: next to the zero of H(n) in each interval (-k - 1, -k), k >= 1, where
+|H(n)| is below about 0.8% of |H(-n - 1)| + |π cot πn|
 (`HarmonicNumber(-24.78)`; 12 of 2,117 points from -30 to -1 in steps of
 0.0137); r next to 1 for |n| > 256 (`HarmonicNumber(300, 1.001)`, where each ζ
 is about 1/(r - 1)); the recurrence of a large r below -1
@@ -916,12 +922,12 @@ when negative) reads one. When every part is a flat list of reals or integers,
 (`listPartAt()` of `lower.ts`), whose arms are lists of two lengths; out of
 range it is a build of no element whose `Length` is NaN (`rowLengths`), the
 absent row of `At(g, k)` of a `rows` input, so the row as the result declines as
-that one does (#638). `Length(T)` reads the declared number of parts
-of the tuple (CE-2573). Any other read of the name (`T`, `At(T, n)`
-of other parts, an argument of a call, a read in a user function) declines. The
-entry plan checks the input once, as a list (`plan.lists`), and its `lowered` is
-`point`. GLSL, the interval and the bigint modes, a positional parameter and a
-parameter of a user function of that type decline.
+that one does (#638). `Length(T)` reads the declared number of parts of the
+tuple (CE-2573). Any other read of the name (`T`, `At(T, n)` of other parts, an
+argument of a call, a read in a user function) declines. The entry plan checks
+the input once, as a list (`plan.lists`), and its `lowered` is `point`. GLSL,
+the interval and the bigint modes, a positional parameter and a parameter of a
+user function of that type decline.
 
 A list of strings (CE-1548, CE-1556) is checked by `stringListRefusal()` of
 `index.ts` after the passes: it has rank 1; it is made by a `list` instruction,
@@ -1047,38 +1053,37 @@ of a `Chunk` (`chunks()` of `lower-lists.ts`, #638): the count of the rows is
 (`g[i].length`) elements `rows.get` or `rows.get.int` (`g[i][j]`), each index
 from 0 in range, so `Map` whose value for a row is not a list, `Length`,
 `Count`, `IsEmpty`, `IndexWhere`, `Fold` and `Reduce` over `g` read it; the row
-`At(g, i)` at an index known at run time (`row()` of `chunks()`), also
-when the index is fixed by `First`, `Second`, `Third` or `Last`. These
-accessors share `readRow()` in `lower.ts`. The operation `rows.row`
-(`_rowr`) is the index from 0 of the row, from the end when `i` is negative, -1
-out of range, and the row is the build of `rows.rowlen` (`_lenr`, 0 at -1)
-elements `rows.get`, so `At`, `First` and `Last` of an element of an absent row
-are NaN; `Flatten` of `g` to a depth other than 0 (`flattenRows()` of
-`lower-matrices.ts`, CE-1734): the region `rows.flat` or `rows.flat.int`, whose
-results are the count and a new list of the elements of the rows in order, which
-every reader of a list reads (depth 0 preserves the rows); and an argument of a
-call at a parameter of that lane, which takes it whole. The interpreter's absent
-row is `Missing`, and `Length` of it is `Missing`: `rowLengths` of `lower.ts`
-maps the count of the build to `rows.rowlen.nan` (NaN at -1), which `Length`
-reads (also of a local that holds the row, of its `Reverse`, which keeps the
-count, and of its `Rest`, whose count `lower-lists.ts` maps too) and `absent()`
-tests, so `IsMissing` and `Coalesce` give the interpreter's value. An `If` or a
-`Coalesce` of such a row maps the count that its join makes to the
-`rows.rowlen.nan` of the arm taken (`branch()`). `AssertPresent` of the row and
-the row as the result (`result()`) or as the value of a user function's body
-(`fr := (g, k) ↦ g[k]`), a list of no element where the interpreter gives
-`Missing`, decline; so does a row carried by a loop (`carry` of `loop()`,
-`start` and the step of `reduceBy()`), whose carried count is a new value that
-`rowLengths` does not name; a reducer of an absent row is unspecified (`Sum`
-gives 0). A row of a `Chunk` or a `Partition` is read at a constant index in
-range of a constant count only. Every other read of the name declines
-(`symbol()` of `lower.ts`, which admits only the occurrence that `wholeRows()`
-lowers): arithmetic, an argument of a parameter of another type, and a list that
-the program makes at such a parameter (`sq(sq(g))`). A value whose rows have one
-length is read as a matrix there instead (below, `asMatrix()`). A list of lists
-of booleans, the bigint and the interval modes and GLSL decline the input. The
-entry checks it as a list (a string or a typed array is refused), and a batch
-shares it between its cells.
+`At(g, i)` at an index known at run time (`row()` of `chunks()`), also when the
+index is fixed by `First`, `Second`, `Third` or `Last`. These accessors share
+`readRow()` in `lower.ts`. The operation `rows.row` (`_rowr`) is the index from
+0 of the row, from the end when `i` is negative, -1 out of range, and the row is
+the build of `rows.rowlen` (`_lenr`, 0 at -1) elements `rows.get`, so `At`,
+`First` and `Last` of an element of an absent row are NaN; `Flatten` of `g` to a
+depth other than 0 (`flattenRows()` of `lower-matrices.ts`, CE-1734): the region
+`rows.flat` or `rows.flat.int`, whose results are the count and a new list of
+the elements of the rows in order, which every reader of a list reads (depth 0
+preserves the rows); and an argument of a call at a parameter of that lane,
+which takes it whole. The interpreter's absent row is `Missing`, and `Length` of
+it is `Missing`: `rowLengths` of `lower.ts` maps the count of the build to
+`rows.rowlen.nan` (NaN at -1), which `Length` reads (also of a local that holds
+the row, of its `Reverse`, which keeps the count, and of its `Rest`, whose count
+`lower-lists.ts` maps too) and `absent()` tests, so `IsMissing` and `Coalesce`
+give the interpreter's value. An `If` or a `Coalesce` of such a row maps the
+count that its join makes to the `rows.rowlen.nan` of the arm taken
+(`branch()`). `AssertPresent` of the row and the row as the result (`result()`)
+or as the value of a user function's body (`fr := (g, k) ↦ g[k]`), a list of no
+element where the interpreter gives `Missing`, decline; so does a row carried by
+a loop (`carry` of `loop()`, `start` and the step of `reduceBy()`), whose
+carried count is a new value that `rowLengths` does not name; a reducer of an
+absent row is unspecified (`Sum` gives 0). A row of a `Chunk` or a `Partition`
+is read at a constant index in range of a constant count only. Every other read
+of the name declines (`symbol()` of `lower.ts`, which admits only the occurrence
+that `wholeRows()` lowers): arithmetic, an argument of a parameter of another
+type, and a list that the program makes at such a parameter (`sq(sq(g))`). A
+value whose rows have one length is read as a matrix there instead (below,
+`asMatrix()`). A list of lists of booleans, the bigint and the interval modes
+and GLSL decline the input. The entry checks it as a list (a string or a typed
+array is refused), and a batch shares it between its cells.
 
 A value of a matrix type of no stated dimensions (`matrix`, `matrix<real>`,
 `matrix<integer>`; `isFreeMatrix()` of `lower-functions.ts`) is such an input
@@ -2273,13 +2278,13 @@ each element of the clauses before it).
 
 On JavaScript, `prefixSum()` of `lower-lists.ts` turns a build of consecutive
 scalar sums into an `iterate` (CE-2926). In
-`Comprehension(Sum(t(p), Limits(p, 1, k)), Element(k, Range(1, n)))`, the
-term must read no `k`, including in a nested loop or a conditional. For
-`k > 1` the loop starts at `k` with the previous sum, so the terms are still
-added in order. Each row starts at `k = 1` with zero. If the range descends,
-the remaining sums are empty. The last clause can also use an explicit
-step of one. Other steps, a filter, a finite `iterationBudget`, and the
-interval and bigint modes keep the ordinary lowering.
+`Comprehension(Sum(t(p), Limits(p, 1, k)), Element(k, Range(1, n)))`, the term
+must read no `k`, including in a nested loop or a conditional. For `k > 1` the
+loop starts at `k` with the previous sum, so the terms are still added in order.
+Each row starts at `k = 1` with zero. If the range descends, the remaining sums
+are empty. The last clause can also use an explicit step of one. Other steps, a
+filter, a finite `iterationBudget`, and the interval and bigint modes keep the
+ordinary lowering.
 
 `ListJoin(L1, …, Ln)` of lists and scalars (a scalar is an element) is a build
 over the sum of the lengths, whose element at `k` is read from the first list
@@ -3657,7 +3662,11 @@ tuple; a result that is a tuple of such elements or of real or integer scalars
 point body of that length. With an unconstrained result (no result declaration,
 `any`, `unknown` or `value`), the lowered body can also settle a list under the
 same conditions as `list<unknown>` below. A result declared `number` still
-excludes a list. A result that is a list of elements of no stated type
+excludes a list. A result declared `tensor` has no stated rank. A flat
+numeric list in the lowered body settles the rank and the lane, as in
+`G(t) = H(X(t), Y(t)) / g(t)` in `neyret/37c316659d`. The declaration alone
+does not settle a recursive call or an input.
+A result that is a list of elements of no stated type
 (`list<unknown>`, `list<unknown^3>`, `list<tuple<unknown, unknown>^9>`, as the
 engine infers it for parameters of no stated type: `v(a, b) := [a, b]`) is the
 shape of the body, lowered with the parameter types of the first call: a flat
@@ -3763,31 +3772,32 @@ parameter per argument, each a name or a typed name (`Typed(H, 'list<real>')`),
 is the body with each parameter bound to its argument, the arguments lowered
 once, in order, before the body (as a `Block` of locals); a parameter shadows an
 input or a local of its name, and an argument reads the names outside. At a
-parameter of no stated type whose every use in the body is pointwise
-(`pointwiseUntypedParameters()`), a literal lowers its flat list arguments of
-numbers as a map, which gives the value of the interpreter's whole binding: one
-cell per index, the lists zipped, each scalar argument bound whole in every
-cell, the arguments evaluated once, in order, before the cells, and the body
-once per cell, in order. So one parameter is `Map(literal, list)`
+parameter declared `broadcastable<T>`, a flat list of numbers maps as in the
+interpreter (`literalMappedParameters()`). The parameter is one element even in
+a condition or a summation bound. For example,
+`Apply((k: broadcastable<number>) ↦ Max(0, k), [-1, 2, 3])` gives `[0, 2, 3]`. A
+tuple binds whole. Without a declared map, a parameter of no stated type whose
+every use is pointwise (`pointwiseUntypedParameters()`) can use the same loop
+for a flat numeric list. The loop builds one cell per index, the lists zipped,
+each scalar argument bound whole in every cell, the arguments evaluated once, in
+order, before the cells, and the body once per cell, in order. So one parameter
+is `Map(literal, list)`
 (`Apply(k ↦ Which(k = m, 10^9, True, k), List(x^2, (x - 1)^2))`), and
 `Apply((a, b) ↦ Max(0, a - b), P, t)` is `[0, 1, 4]` at `P = [-1, 2, 5]`,
 `t = 1` (each element, not the maximum of the list);
-`Apply((a, b) ↦ a + b, P, Q)` zips the lists. The build is over the shortest
-length (`shortest()`, as `Map` of several lists): lists of different lengths are
-`incompatible-dimensions` for the interpreter, so different stated lengths
-decline ("Apply of lists of different lengths"), and of different run-time
-lengths the value is unspecified (the static type does not show the error). A
-list argument that is a lazy collection with a draw (`Map(u ↦ u + Random(), P)`)
-is read by the interpreter one element at a time, each after the cell before it,
+`Apply((a, b) ↦ a + b, P, Q)` zips the lists. Different stated lengths decline.
+A declared broadcast checks dynamic lengths for equality on JavaScript
+(`broadcastLength()`), as for a named function. The untyped optimization uses
+the shortest length (`shortest()`, as for `Map` of several lists). A list
+argument that is a lazy collection with a draw (`Map(u ↦ u + Random(), P)`) is
+read by the interpreter one element at a time, each after the cell before it,
 where the code builds the argument first: the frame has several draw sites and
-carries the `seeded-draw-order` warning (as for one parameter before). Another
-list or tuple argument of such a literal declines: a nested list (the
-interpreter maps to the leaves), a tuple and a list of points (atomic), a list
-of booleans or of complex numbers. A literal binds a list or a tuple argument at
-another parameter of no stated type whole, with the shape of the argument, as
-the interpreter does (CE-1909); at an `unknown` parameter beside one that binds
-whole, a list argument still declines: `Apply((a, b) ↦ Length(a) + b, P, t)` is
-`4` at `P = [-1, 2, 5]`, `t = 1`, and
+carries the `seeded-draw-order` warning. Mapping a nested list, a list of points
+or a list of booleans or complex numbers declines. A literal binds a list or a
+tuple argument at another parameter of no stated type whole, with the shape of
+the argument, as the interpreter does (CE-1909); at an `unknown` parameter
+beside one that binds whole, a list argument still declines:
+`Apply((a, b) ↦ Length(a) + b, P, t)` is `4` at `P = [-1, 2, 5]`, `t = 1`, and
 `Apply(v ↦ PointList(v.x + 1, 2 v.y), PointList(p, q))` is a list of points. A
 declared type that settles no shape (`settlesNoShape()`: a type of no settled
 shape as R3 of `docs/COMPILATION-MODEL.md` lists them, or a union of such types
@@ -3806,12 +3816,10 @@ its elements (CE-2272), but the static type `list<real>` does not show the
 error, so the compiled value is unspecified:
 `Apply((H: list<integer>) ↦ H[1], L)` is `2.5` at `L = [2.5, 3, 4]`, also when
 the type of `L` admits NaN or an infinity; so is a list of reals at
-`list<real<0..1>>`. A parameter declared a scalar takes a scalar of its lane,
-or, when the signature is scalar, each element of a flat list that the literal
-maps over (`Apply((k: real) ↦ 2k, L)` is `[4, 6, 8]`). The engine type of a
-scalar argument need not prove the parameter's type: a value outside it is
-unspecified in compiled code (user decision 2026-11-19, CE-1503; "Caveats of
-compiled code" in `docs/COMPILATION-MODEL.md`), so
+`list<real<0..1>>`. A parameter declared a scalar takes a scalar of its lane.
+The engine type of a scalar argument need not prove the parameter's type: a
+value outside it is unspecified in compiled code (user decision 2026-11-19,
+CE-1503; "Caveats of compiled code" in `docs/COMPILATION-MODEL.md`), so
 `a: real | signed_infinity | nan` binds at `p: real` and a value of the real
 lane at `k: integer` keeps its lane (an untyped local, CE-1485), where the
 interpreter checks the value at the call. A call of a named function still
@@ -3848,15 +3856,18 @@ with `vars: { a: '_.a' }` compiles (CE-2924); the same holds for `ND` and for
 `cse` merges it only with an equal visible region, and it moves out of a loop
 only as a whole. `ND(f, x)` of a function literal of one parameter is the same
 region, the parameter bound at the point: the interpreter's `ND` runs the same
-stencil (`stencilDerivativeAt()`). `Apply(Derivative(g, 1), a)` of a literal
-order 1, of a user function or a function literal `g` of one parameter whose
-body is pure, is the same region over the call `g(t)` (CE-1945) when the
-engine's `Derivative(g, 1)` stays whole (the differentiation is over its size
-limit): the interpreter's `N()` then runs the same stencil
-(`numericDerivativeOfApply()`), and the call reads the free names of the body
-where `g` is defined, as every call does. A partial closed form (one that keeps
-`Derivative(Min, 1, 0)`) stays unevaluated in the interpreter and declines, and
-so do an order that is not the literal 1, GLSL and the interval mode.
+stencil (`stencilDerivativeAt()`).
+
+For `Apply(Derivative(g, k), a)`, JavaScript can use the same region over
+`g(t)` with `k` in place of 1 (CE-1945). The order must be a literal 1, 2 or
+3, and `g` must be a pure user function or function literal of one parameter.
+The engine must leave the whole `Derivative(g, k)` unevaluated, as when
+differentiation exceeds its size limit. Then `N()` runs the same stencil
+(`numericDerivativeOfApply()`). As in any call, free names in the body
+resolve where `g` is defined. A partial closed form that still contains
+`Derivative(Min, 1, 0)` stays unevaluated in the interpreter and declines.
+GLSL and interval mode have no numerical fallback.
+
 `EvaluateAt(f, a)` of a function literal of one parameter is `Apply(f, a)`, and
 `EvaluateAt(f, a, b)` is `Apply(f, b) - Apply(f, a)`, on every target; at two
 bounds a function with an effect declines (the interpreter applies `f` at `a`
@@ -3866,8 +3877,8 @@ parameter, index or `vars` name, and its body is pure): it is the number that
 and so does every `Limit` in the interval mode: the interpreter computes a
 symbolic limit at each point first, which no kernel of the runtime reproduces
 (the numeric limit is NaN at a jump near the point: CE-1232). Otherwise the node
-declines: with no closed form (`D(f, (x, 2))` has no stencil, nor has
-`Apply(Derivative(g, 2), a)`), under an angular unit other than radians, when
+declines: with no closed form (`D(f, (x, 2))` has no stencil), under an
+angular unit other than radians, when
 the node or the result has more than `CLOSED_SIZE` nodes counted on every path,
 and when the result reads a name that the walk binds other than as an input and
 that the node does not read, or that a value that the node reaches reads: the
@@ -3875,8 +3886,11 @@ body of a user function that it calls or names, an expression that a name of it
 holds (`foreign()`: `w(t) = a·t²` in
 `Sum(Apply(Derivative(w), a), Limits(a, 1, 3))`). An
 `Apply(Derivative(g, k…), a…)` of a total order of 3 or more of a body that
-`prefersJetDerivative()` selects for forward mode declines before the engine is
-asked. The time of the engine's differentiation is bounded by its own limit
+`prefersJetDerivative()` selects for forward mode skips symbolic expansion.
+For a third derivative, the numerical route first checks that even the
+first derivative stays unevaluated. The engine reuses that failed step for
+higher orders, as for the 37 nested radicals of `neyret/7kn7eakzkd`.
+The time of the engine's differentiation is bounded by its own limit
 (`MAX_DERIVATIVE_NODES`): `D(r(x), x, x, x)` of a radical `r` of four levels
 takes about 4 s, of five about 10 s, and declines; a function whose body applies
 its own derivative declines after about 9 s. There is no forward-mode lowering
@@ -3887,13 +3901,11 @@ or the root is the literal `(p1, …, pn) ↦ Op(p1, …, pn)`, as the interpret
 applies it (`operatorLiteral()`): at the arity of its row, or for a variadic row
 the number of lists of the `Map`, 1 for a `Filter` and 2 for the root (the
 combiner of the `Reduce` of the engine: `Reduce(L, Max, 0)` compiles `Max` as
-`Math.max(a0, a1)`).
-A unary collection callback with a dedicated lowering uses the same
-literal when its arity permits one argument (`unaryCollection()`).
-For example, `Map(Length, g)` counts each row and `Sort(g, Length)`
-uses its length as a key. Boxing a library callback by name must still
-resolve to the definition on the original symbol.
-A name of a user function whose literal has as many
+`Math.max(a0, a1)`). A unary collection callback with a dedicated lowering uses
+the same literal when its arity permits one argument (`unaryCollection()`). For
+example, `Map(Length, g)` counts each row and `Sort(g, Length)` uses its length
+as a key. Boxing a library callback by name must still resolve to the definition
+on the original symbol. A name of a user function whose literal has as many
 parameters as the `Map` has lists (1 for a `Filter`, a `Count`, `Any`, `All` and
 a sort key, 2 for a comparator of `Sort`), or more whose parameters after the
 `n`th have a default value in the literal, is the literal

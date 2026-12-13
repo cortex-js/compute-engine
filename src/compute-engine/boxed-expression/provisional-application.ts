@@ -254,10 +254,32 @@ type Registration = {
    * because they have no function definition yet (`heads`). The others are
    * names of `follows`. */
   applies: Set<string>;
+  /** The names under which `RESOLVED` holds the definition. */
+  resolved: Set<string>;
   ref: WeakRef<ProvisionalDependent>;
 };
 
 const REGISTRATIONS = new WeakMap<object, Registration>();
+
+/** The definitions that a repair re-derived because a name they waited on
+ * gained a definition, by engine and by name, as weak references
+ * (`noteResolvedDependent()`). The re-derived literal resolves the name and
+ * no longer waits on it, so a removal of that binding with `ce.undeclare()`
+ * reads this registry to re-derive them again
+ * (`takeResolvedDependents()`). */
+const RESOLVED = new WeakMap<object, Map<string, Waiting>>();
+
+/** What a definition of `RESOLVED` was re-derived from: the raw operands and
+ * the scope, which are the same for each re-derivation of one definition,
+ * and the literal that the last re-derivation installed. A definition that
+ * holds another literal now was given a new value since. */
+export type ResolvedSource = {
+  ops: ReadonlyArray<Expression>;
+  scope: Scope | undefined;
+  installed: Expression;
+};
+
+const RESOLVED_SOURCE = new WeakMap<object, ResolvedSource>();
 
 /** Register `def` to be re-derived when one of the symbols its body read
  * provisionally gains an operator definition. A no-op for a literal with no
@@ -281,6 +303,7 @@ export function registerProvisionalDependents(
       ce,
       names: new Set(),
       applies: new Set(),
+      resolved: new Set(),
       ref: new WeakRef(def),
     };
     REGISTRATIONS.set(def, registration);
@@ -317,14 +340,97 @@ export function unregisterProvisionalDependent(def: object | undefined): void {
   const registration = REGISTRATIONS.get(def);
   if (registration === undefined) return;
   REGISTRATIONS.delete(def);
-  const byName = DEPENDENTS.get(registration.ce);
+  RESOLVED_SOURCE.delete(def);
+  dropReference(DEPENDENTS.get(registration.ce), registration);
+  dropReference(RESOLVED.get(registration.ce), registration, true);
+}
+
+/** Remove the reference of `registration` from the sets of `byName` under
+ * the names it joined: the names it waits on, or with `resolved`, the names
+ * under which `RESOLVED` holds it. */
+function dropReference(
+  byName: Map<string, Waiting> | undefined,
+  registration: Registration,
+  resolved = false
+): void {
   if (byName === undefined) return;
-  for (const name of registration.names) {
+  for (const name of resolved ? registration.resolved : registration.names) {
     const waiting = byName.get(name);
     if (waiting === undefined) continue;
     waiting.refs.delete(registration.ref);
     if (waiting.refs.size === 0) byName.delete(name);
   }
+}
+
+/** Record that a repair re-derived `def` from the raw operands `ops` in
+ * `scope` because `name` gained a definition, and installed the literal
+ * `installed`, so that a removal of that definition re-derives `def` again
+ * (`takeResolvedDependents()`). A no-op for a definition that was never
+ * registered as waiting. */
+export function noteResolvedDependent(
+  ce: IComputeEngine,
+  name: string,
+  def: ProvisionalDependent,
+  ops: ReadonlyArray<Expression>,
+  scope: Scope | undefined,
+  installed: Expression
+): void {
+  const registration = REGISTRATIONS.get(def);
+  if (registration === undefined || registration.ce !== ce) return;
+  let byName = RESOLVED.get(ce);
+  if (byName === undefined) {
+    byName = new Map();
+    RESOLVED.set(ce, byName);
+  }
+  let resolved = byName.get(name);
+  if (resolved === undefined) {
+    resolved = newWaiting();
+    byName.set(name, resolved);
+  }
+  resolved.refs.add(registration.ref);
+  // As in `registerProvisionalDependents()`: a name that is never removed
+  // is never read, so the references of collected definitions are swept
+  // here.
+  if (resolved.refs.size >= resolved.sweepAt) sweep(resolved);
+  registration.resolved.add(name);
+  RESOLVED_SOURCE.set(def, { ops, scope, installed });
+}
+
+/** A repair installed the literal `installed` on `def`. When `RESOLVED`
+ * holds `def` under a name, the record follows the new literal, also when
+ * this rebuild was for another name and records nothing itself: `def` was
+ * given no new value since. */
+export function refreshResolvedSource(
+  def: ProvisionalDependent,
+  installed: Expression
+): void {
+  const source = RESOLVED_SOURCE.get(def);
+  if (source !== undefined) RESOLVED_SOURCE.set(def, { ...source, installed });
+}
+
+/** Remove from `RESOLVED` the definitions that a repair re-derived because
+ * `name` gained a definition, and return each one with what it was
+ * re-derived from (`ResolvedSource`). With `select`, only the definitions
+ * whose scope it accepts are removed and returned. A definition that was
+ * collected is neither returned nor kept. */
+export function takeResolvedDependents(
+  ce: IComputeEngine,
+  name: string,
+  select?: (scope: Scope | undefined) => boolean
+): ({ def: ProvisionalDependent } & ResolvedSource)[] | undefined {
+  const byName = RESOLVED.get(ce);
+  const resolved = byName?.get(name);
+  if (resolved === undefined) return undefined;
+  const taken: ({ def: ProvisionalDependent } & ResolvedSource)[] = [];
+  for (const { ref, def } of liveDependents(resolved)) {
+    const source = RESOLVED_SOURCE.get(def);
+    if (source !== undefined && select?.(source.scope) === false) continue;
+    resolved.refs.delete(ref);
+    REGISTRATIONS.get(def)?.resolved.delete(name);
+    if (source !== undefined) taken.push({ def, ...source });
+  }
+  if (resolved.refs.size === 0) byName!.delete(name);
+  return taken.length === 0 ? undefined : taken;
 }
 
 /**
@@ -414,42 +520,60 @@ function hasWaitingDefinitions(
 
 /**
  * A rollback point of the registry of `ce`: the definitions waiting on each
- * name and the names each one waits on are copied, and the returned function
+ * name, the definitions a repair re-derived for each name (`RESOLVED`), and
+ * the names each one is held under are copied, and the returned function
  * installs copies of them again, so a second restore of the point is exact.
  * The Epsil static check opens one (`epsil/static-diagnostics.ts`).
  */
 export function provisionalRegistryRollbackPoint(
   ce: IComputeEngine
 ): () => void {
-  const byName = DEPENDENTS.get(ce);
-  const waiting = new Map<string, Waiting>();
   const existing = new Map<ProvisionalDependent, Registration>();
-  const names = new Map<Registration, [string[], string[]]>();
-  for (const [name, w] of byName ?? []) {
-    waiting.set(name, { refs: new Set(w.refs), sweepAt: w.sweepAt });
-    for (const { def } of liveDependents(w)) {
-      const registration = REGISTRATIONS.get(def);
-      if (registration === undefined || existing.has(def)) continue;
-      existing.set(def, registration);
-      names.set(registration, [
-        [...registration.names],
-        [...registration.applies],
-      ]);
+  const names = new Map<Registration, [string[], string[], string[]]>();
+  const sources = new Map<ProvisionalDependent, ResolvedSource | undefined>();
+  const copyRegistry = (
+    registry: WeakMap<object, Map<string, Waiting>>
+  ): (() => void) => {
+    const byName = registry.get(ce);
+    const waiting = new Map<string, Waiting>();
+    for (const [name, w] of byName ?? []) {
+      waiting.set(name, { refs: new Set(w.refs), sweepAt: w.sweepAt });
+      for (const { def } of liveDependents(w)) {
+        const registration = REGISTRATIONS.get(def);
+        if (registration === undefined || existing.has(def)) continue;
+        existing.set(def, registration);
+        names.set(registration, [
+          [...registration.names],
+          [...registration.applies],
+          [...registration.resolved],
+        ]);
+        sources.set(def, RESOLVED_SOURCE.get(def));
+      }
     }
-  }
+    return () => {
+      if (byName === undefined) registry.delete(ce);
+      else {
+        const restored = new Map<string, Waiting>();
+        for (const [name, w] of waiting)
+          restored.set(name, { refs: new Set(w.refs), sweepAt: w.sweepAt });
+        registry.set(ce, restored);
+      }
+    };
+  };
+  const restoreDependents = copyRegistry(DEPENDENTS);
+  const restoreResolved = copyRegistry(RESOLVED);
   return () => {
-    if (byName === undefined) DEPENDENTS.delete(ce);
-    else {
-      const restored = new Map<string, Waiting>();
-      for (const [name, w] of waiting)
-        restored.set(name, { refs: new Set(w.refs), sweepAt: w.sweepAt });
-      DEPENDENTS.set(ce, restored);
-    }
+    restoreDependents();
+    restoreResolved();
     for (const [def, registration] of existing) {
-      const [saved, applies] = names.get(registration)!;
+      const [saved, applies, resolved] = names.get(registration)!;
       registration.names = new Set(saved);
       registration.applies = new Set(applies);
+      registration.resolved = new Set(resolved);
       REGISTRATIONS.set(def, registration);
+      const source = sources.get(def);
+      if (source === undefined) RESOLVED_SOURCE.delete(def);
+      else RESOLVED_SOURCE.set(def, source);
     }
   };
 }

@@ -806,11 +806,11 @@ type string is Comparable {
   function compare(self: Self, other: Self) -> string { "proto" }
 }`);
 
-  test('`Comparable.compare(x, y)` parses as a member call and canonicalizes to Apply(Field(…), …)', () => {
+  test('`Comparable.compare(x, y)` parses as a member call and canonicalizes to ProtocolMember(…)', () => {
     // The parse is the generic member-call node (`c.area(2)` parses the same
     // way); its canonical handler recognizes a receiver that names a
-    // protocol and produces the qualified-call shape everything downstream
-    // reads (`docs/plans/2026-09-04-protocol-member-dot-call.md`).
+    // protocol, and the call of the member is the qualified member call, the
+    // canonical form of `x.(Comparable.compare)(y)` too (CE-2932).
     const [ast] = parseEpsil('Comparable.compare(x, y)');
     expect(JSON.parse(JSON.stringify(operand(ast, 1)))).toMatchObject({
       fn: [
@@ -822,7 +822,7 @@ type string is Comparable {
       ],
     });
     expect(ce().box(ast!).op1.toString()).toBe(
-      'Apply(Field("Comparable", "compare"), x, y)'
+      'ProtocolMember("Comparable", "compare", x, y)'
     );
   });
 

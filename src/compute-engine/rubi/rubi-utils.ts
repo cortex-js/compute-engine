@@ -13,7 +13,7 @@
 import type { Expr as Expression, Json } from './types.js';
 import type { IComputeEngine as ComputeEngine } from '../types-engine.js';
 import { isNumber } from '../boxed-expression/type-guards.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
 import { throwIfCallerCancellation } from '../../common/interruptible.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
 
@@ -4961,16 +4961,409 @@ function generalizedExponentialMoment(
   return ratio.pow(k).mul(integral).div(b);
 }
 
-/** Two residuals of §8.3. A quotient of Ei needs a branch-local log.
- * A moment of li with a nonzero shift needs the powers of the shifted
- * variable expanded before applying the exponential integral. */
+// Return x z′ for z = d(a + b ln(c xⁿ)), without splitting the logarithm.
+function logSlope(z: Expression, x: string): Expression | null {
+  if (!z.ops) return null;
+  if (
+    z.operator === 'Ln' &&
+    z.ops.length === 1 &&
+    isLibraryOperator(z, 'Ln', { calculus: true })
+  )
+    return xPowerExponent(z.ops[0], x);
+  if (z.operator !== 'Add' && z.operator !== 'Multiply') return null;
+  const dep = z.ops.filter((t) => t.has(x));
+  if (dep.length !== 1) return null;
+  let h = logSlope(dep[0], x);
+  if (!h || z.operator === 'Add') return h;
+  for (const t of z.ops)
+    if (t !== dep[0]) h = h.mul(recanonicalize(z.engine, t));
+  return h;
+}
+
+// §8.3 #20–22. For weight (e x)^m, Y = x (e x)^m and q = m+1,
+// Y exp(−q z/h) is locally constant. Keep the original power intact.
+function logarithmicEi(
+  f: Expression,
+  weight: Expression | null,
+  x: string
+): Expression | null {
+  if (
+    !f.isPure ||
+    f.ops?.length !== 1 ||
+    !isLibraryOperator(f, 'ExpIntegralEi', { calculus: true })
+  )
+    return null;
+  const ce = f.engine;
+  const h = logSlope(f.ops[0], x);
+  if (!h || zeroQ(h)) return null;
+  const m =
+    weight === null
+      ? ce.Zero
+      : weight.symbol === x
+        ? ce.One
+        : weight.operator === 'Power' &&
+            weight.ops?.length === 2 &&
+            xPowerExponent(weight.ops[0], x)?.isSame(1) &&
+            !weight.ops[1].has(x)
+          ? recanonicalize(ce, weight.ops[1])
+          : null;
+  if (!m) return null;
+  const z = recanonicalize(ce, f.ops[0]);
+  const ei = ce.function('ExpIntegralEi', [z]);
+  const Y = ce.symbol(x).mul(weight ? recanonicalize(ce, weight) : ce.One);
+  const q = safeSimplify(m.add(1));
+  // The substitution in upstream #21 still needs an integral of Ei.
+  if (q.isSame(0)) return Y.mul(z.mul(ei).sub(ce.E.pow(z))).div(h);
+  const sum = safeSimplify(h.add(q));
+  const residual = sum.isSame(0)
+    ? z.ln()
+    : ce.function('ExpIntegralEi', [z.mul(sum).div(h)]);
+  return Y.mul(ei.sub(ce.E.pow(z.mul(q).div(h).neg()).mul(residual))).div(q);
+}
+
+// Base case of #19 for equal slopes, d(Ei(bx)²)/dx = 2 exp(bx) Ei(bx)/x.
+function exponentialEiQuotient(u: Expression, x: string): Expression | null {
+  const f = u.ops?.find((t) => t.operator === 'ExpIntegralEi');
+  if (
+    !f ||
+    f.ops?.length !== 1 ||
+    !f.isPure ||
+    !isLibraryOperator(f, 'ExpIntegralEi', { calculus: true })
+  )
+    return null;
+  const exp = u.ops!.find(
+    (t) => t.operator === 'Power' && t.op1?.symbol === 'ExponentialE'
+  );
+  if (
+    !exp?.op2 ||
+    !exp.isPure ||
+    !u.ops!.some(
+      (t) => t.operator === 'Power' && t.op1?.symbol === x && t.op2?.isSame(-1)
+    )
+  )
+    return null;
+  const ce = u.engine;
+  const z = recanonicalize(ce, f.ops[0]);
+  if (!xPowerExponent(z, x)?.isSame(1)) return null;
+  const delta = safeSimplify(recanonicalize(ce, exp.op2).sub(z));
+  if (delta.has(x)) return null;
+  return ce.E.pow(delta)
+    .mul(ce.function('ExpIntegralEi', [z]).pow(2))
+    .div(2);
+}
+
+// §8.6 #11–15, 18–19. Repeated integration by parts lowers the
+// polygamma order once per step. Stop at the degree of the weight.
+export function polygammaIntegral(u: Expression, x: string): Expression | null {
+  const ce = u.engine;
+  if (u.operator === 'Add' && u.ops?.length === 2) {
+    // #16 can leave two equal and opposite unsolved integrals. Recognize
+    // −(ψ⁽ⁿ⁾(a+bx)/x)′ before the driver integrates its terms separately.
+    for (const term of u.ops) {
+      if (term.operator !== 'Multiply' || term.ops?.length !== 2) continue;
+      const f = term.ops.find((t) => t.operator === 'PolyGamma');
+      if (
+        !f?.op2 ||
+        !f.op1 ||
+        f.op1.has(x) ||
+        !f.isPure ||
+        !isLibraryOperator(f, 'PolyGamma', { calculus: true })
+      )
+        continue;
+      const X = ce.symbol(x);
+      const z = recanonicalize(ce, f.op2);
+      if (polyDegreeX(z, x) !== 1) continue;
+      const b = polyCoeffsX(z, x)?.[1];
+      if (!b || b.has(x)) continue;
+      const g = recanonicalize(ce, f);
+      const next = ce.function('PolyGamma', [
+        recanonicalize(ce, f.op1).add(1),
+        z,
+      ]);
+      const other = u.ops[0] === term ? u.ops[1] : u.ops[0];
+      if (
+        term.isSame(toTimesPower(ce, g.div(X.pow(2)))) &&
+        other.isSame(toTimesPower(ce, b.mul(next).neg().div(X)))
+      )
+        return g.neg().div(X);
+    }
+    return null;
+  }
+  const factors = u.operator === 'Multiply' ? u.ops : [u];
+  if (!factors || factors.length > 2) return null;
+  const f = factors.find(
+    (t) =>
+      ['PolyGamma', 'LogGamma', 'Digamma', 'Trigamma'].includes(t.operator) ||
+      (t.operator === 'Ln' &&
+        t.op1?.operator === 'Gamma' &&
+        t.op1.ops?.length === 1)
+  );
+  if (
+    !f?.op1 ||
+    !f.isPure ||
+    !isLibraryOperator(f, undefined, { calculus: true })
+  )
+    return null;
+  const principal = f.operator === 'Ln';
+  if (principal && !isLibraryOperator(f.op1, 'Gamma', { calculus: true }))
+    return null;
+  const poly = f.operator === 'PolyGamma';
+  if (f.ops?.length !== (poly ? 2 : 1)) return null;
+  const z = recanonicalize(ce, poly ? f.op2! : principal ? f.op1.op1! : f.op1);
+  const n = poly
+    ? recanonicalize(ce, f.op1)
+    : ce.number(
+        f.operator === 'Trigamma' ? 1 : f.operator === 'Digamma' ? 0 : -1
+      );
+  if (n.has(x) || polyDegreeX(z, x) !== 1) return null;
+  const b = polyCoeffsX(z, x)?.[1];
+  if (!b || b.has(x) || zeroQ(b)) return null;
+  const weight =
+    factors.length === 2 ? factors[factors[0] === f ? 1 : 0] : undefined;
+  const power = weight?.operator === 'Power' && weight.ops?.length === 2;
+  const base = power ? weight.op1! : weight;
+  const m = power ? recanonicalize(ce, weight.op2!) : weight ? ce.One : ce.Zero;
+  if (m.has(x)) return null;
+  if (base && (base.operator === 'Gamma' || base.operator === 'Factorial')) {
+    if (
+      !n.isSame(0) ||
+      base.ops?.length !== 1 ||
+      !isLibraryOperator(base, undefined, { calculus: true }) ||
+      zeroQ(m)
+    )
+      return null;
+    const a = recanonicalize(ce, base.ops[0]);
+    if (!z.isSame(base.operator === 'Gamma' ? a : a.add(1))) return null;
+    return recanonicalize(ce, weight!).div(b.mul(m));
+  }
+  if (!isNumber(m) || !m.isInteger || m.re < 0 || m.re > 8) return null;
+  const y = base ? recanonicalize(ce, base) : ce.One;
+  if (base && polyDegreeX(y, x) !== 1) return null;
+  const d = base ? polyCoeffsX(y, x)?.[1] : ce.One;
+  if (!d || d.has(x) || zeroQ(d)) return null;
+  if (['LogGamma', 'PolyGamma'].some((name) => shadowsLibraryName(ce, name)))
+    return null;
+  const log = ce.function('LogGamma', [z]);
+  // Ln(Gamma(z)) and LogGamma(z) can differ by a locally constant
+  // multiple of 2πi. Integrate that difference with its weight.
+  let sum = principal
+    ? recanonicalize(ce, f)
+        .sub(log)
+        .mul(base ? y.pow(m.re + 1).div(d.mul(m.re + 1)) : ce.symbol(x))
+    : ce.Zero;
+  let coefficient = ce.One.div(b);
+  for (let j = 0; j <= m.re; j++) {
+    const order = n.sub(ce.number(j + 1));
+    let lower: Expression;
+    if (order.isSame(-1)) lower = log;
+    else if (
+      order.isSame(-2) &&
+      j === m.re &&
+      !['LogBarnesG', 'Pi', 'Ln'].some((name) => shadowsLibraryName(ce, name))
+    ) {
+      // (ln G)′ = (z−1)ψ(z) − z + (1+ln(2π))/2. Use this form
+      // only for the final term, where the integration constant is free.
+      lower = z
+        .sub(ce.One)
+        .mul(log)
+        .sub(ce.function('LogBarnesG', [z]))
+        .add(z.mul(ce.Pi.mul(2).ln().sub(z).add(1)).div(2));
+    } else lower = ce.function('PolyGamma', [order, z]);
+    sum = sum.add(coefficient.mul(y.pow(m.re - j)).mul(lower));
+    if (j < m.re)
+      coefficient = coefficient
+        .mul(d)
+        .mul(j - m.re)
+        .div(b);
+  }
+  return sum;
+}
+
+// §8.6 #2–5. Integrate Γ(n,z)/z in z. For integer orders reduce to
+// Γ(1,z) = exp(−z) or the logarithmic series for Γ(0,z).
+function gammaQuotient(n: Expression, z: Expression): Expression | null {
+  const ce = z.engine;
+  const gamma = (j: number) => ce.function('Gamma', [ce.number(j), z]);
+  const series = (a: Expression[], b: Expression[]) =>
+    ce.function('HypergeometricPFQ', [
+      ce.function('List', a),
+      ce.function('List', b),
+      z.neg(),
+    ]);
+  if (!isNumber(n) || !n.isInteger) {
+    const next = n.add(1);
+    return ce
+      .function('Gamma', [n])
+      .mul(z.ln())
+      .sub(
+        cutPower(ce, z, n)
+          .mul(series([n, n], [next, next]))
+          .div(n.pow(2))
+      );
+  }
+  if (Math.abs(n.re) > 12) return null;
+  if (n.re >= 1) {
+    let sum = gamma(0).neg();
+    for (let j = 1; j < n.re; j++) sum = sum.mul(j).sub(gamma(j));
+    return sum;
+  }
+  const two = ce.number(2);
+  let sum = z
+    .mul(series([ce.One, ce.One, ce.One], [two, two, two]))
+    .sub(ce.symbol('EulerGamma').mul(z.ln()))
+    .sub(z.ln().pow(2).div(2));
+  for (let j = -1; j >= n.re; j--) sum = sum.add(gamma(j)).div(j);
+  return sum;
+}
+
+// §8.6 #7–9. Write y=c+dx, z=a+bx and t=by/d=z−A. Integration
+// by parts leaves an exponential times powers of t and z. Bound all
+// finite expansions and retain the original powers on their own branches.
+function gammaMoment(
+  f: Expression,
+  weight: Expression | null,
+  x: string
+): Expression | null {
+  if (
+    f.ops?.length !== 2 ||
+    !f.isPure ||
+    !isLibraryOperator(f, 'Gamma', { calculus: true }) ||
+    f.ops[0].has(x)
+  )
+    return null;
+  const ce = f.engine;
+  const n = recanonicalize(ce, f.ops[0]);
+  const z = recanonicalize(ce, f.ops[1]);
+  const gamma = (s: Expression, arg = z) => ce.function('Gamma', [s, arg]);
+  const power = weight?.operator === 'Power' && weight.ops?.length === 2;
+  const y = power ? weight.op1! : weight;
+  const m = power ? recanonicalize(ce, weight.op2!) : weight ? ce.One : ce.Zero;
+  if (m.has(x)) return null;
+  const q = safeSimplify(m.add(1));
+  const h = logSlope(f.ops[1], x);
+  if (h && !zeroQ(h) && (!y || xPowerExponent(y, x)?.isSame(1))) {
+    // §8.6 #20–22. Y exp(−qz/h) is locally constant for Y=x (ex)^m.
+    const Y = ce.symbol(x).mul(weight ? recanonicalize(ce, weight) : ce.One);
+    if (q.isSame(0)) return Y.mul(z.mul(gamma(n)).sub(gamma(n.add(1)))).div(h);
+    const scale = safeSimplify(h.sub(q));
+    const zp = cutPower(ce, z, n);
+    if (scale.isSame(0)) {
+      const r = n.isSame(0) ? z.ln() : zp.div(n);
+      return Y.mul(gamma(n).add(ce.E.pow(z.neg()).mul(r))).div(q);
+    }
+    const w = z.mul(scale).div(h);
+    const r = ce.E.pow(z.mul(q).div(h).neg())
+      .mul(zp)
+      .mul(gamma(n, w))
+      .div(cutPower(ce, w, n));
+    return Y.mul(gamma(n).sub(r)).div(q);
+  }
+  if (!y || polyDegreeX(z, x) !== 1) return null;
+  const base = recanonicalize(ce, y);
+  if (polyDegreeX(base, x) !== 1) return null;
+  const Z = polyCoeffsX(z, x),
+    B = polyCoeffsX(base, x);
+  if (Z?.length !== 2 || B?.length !== 2 || [...Z, ...B].some((c) => c.has(x)))
+    return null;
+  const [a, b] = Z,
+    [c, d] = B;
+  if (zeroQ(b) || zeroQ(d)) return null;
+  const A = safeSimplify(a.sub(b.mul(c).div(d)));
+  if (A.isSame(0)) {
+    if (q.isSame(0)) return gammaQuotient(n, z)?.div(d) ?? null;
+    // The unshifted case already has a direct rule (#6).
+    if (a.isSame(0) && c.isSame(0)) return null;
+    return base
+      .pow(q)
+      .mul(gamma(n).sub(gamma(n.add(q)).div(cutPower(ce, z, q))))
+      .div(d.mul(q));
+  }
+  const t = b.mul(base).div(d);
+  const exp = ce.E.pow(A.neg());
+  if (isNumber(n) && n.isInteger && n.re >= 1 && n.re <= 8) {
+    // Γ(n,z) = exp(−z) Σ (n−1)! zʲ/j!. Expand z=t+A.
+    let sum = ce.Zero;
+    let factor = 1;
+    for (let j = n.re - 1; j >= 0; j--) {
+      let choose = 1;
+      for (let k = 0; k <= j; k++) {
+        sum = sum.add(
+          gamma(q.add(k), t)
+            .mul(A.pow(j - k))
+            .mul(factor * choose)
+        );
+        choose = (choose * (j - k)) / (k + 1);
+      }
+      factor *= j;
+    }
+    const ratio =
+      isNumber(m) && m.isInteger
+        ? d.div(b).pow(m)
+        : base.pow(m).div(cutPower(ce, t, m));
+    return exp.neg().mul(ratio).mul(sum).div(b);
+  }
+  if (!isNumber(m) || !m.isInteger || Math.abs(m.re) > 8 || m.re === -1)
+    return null;
+  const k = m.re + 1;
+  let residual = ce.Zero;
+  if (k > 0) {
+    // Expand (z−A)^k against z^(n−1) exp(−z).
+    let choose = 1;
+    for (let j = 0; j <= k; j++) {
+      residual = residual.sub(
+        gamma(n.add(j))
+          .mul(A.neg().pow(k - j))
+          .mul(choose)
+      );
+      choose = (choose * (k - j)) / (j + 1);
+    }
+  } else {
+    if (!isNumber(n) || !n.isInteger || n.re > 0 || n.re < -6 || zeroQ(A))
+      return null;
+    // Partial fractions of 1/(tʳ zˢ). Expand (t+A)^(−s) at t=0
+    // and (z−A)^(−r) at z=0, retaining just the negative powers.
+    const r = -k;
+    const s = 1 - n.re;
+    let choose = 1;
+    for (let j = 0; j < r; j++) {
+      residual = residual.sub(
+        exp
+          .mul(gamma(ce.number(1 - r + j), t))
+          .mul(choose)
+          .div(A.pow(s + j))
+      );
+      choose = (-choose * (s + j)) / (j + 1);
+    }
+    choose = r % 2 ? -1 : 1;
+    for (let j = 0; j < s; j++) {
+      residual = residual.sub(
+        gamma(ce.number(1 - s + j))
+          .mul(choose)
+          .div(A.pow(r + j))
+      );
+      choose = (choose * (r + j)) / (j + 1);
+    }
+  }
+  return base
+    .pow(k)
+    .mul(gamma(n))
+    .add(d.div(b).pow(k).mul(residual))
+    .div(d.mul(k));
+}
+
+/** Moments and residual integrals for §8.3 and §8.6. */
 export function exponentialIntegralProduct(
   u: Expression,
   x: string,
   integrate: Hooks['int']
 ): Expression | null {
+  if (u.operator === 'Gamma') return gammaMoment(u, null, x);
+  if (u.operator === 'ExpIntegralEi') return logarithmicEi(u, null, x);
+  if (u.ops?.length === 3) return exponentialEiQuotient(u, x);
   if (u.ops?.length !== 2) return null;
   const [a, b] = u.ops;
+  if (a.operator === 'Gamma') return gammaMoment(a, b, x);
+  if (b.operator === 'Gamma') return gammaMoment(b, a, x);
   if (a.operator === 'ExpIntegralE')
     return generalizedExponentialMoment(a, b, x, integrate);
   if (b.operator === 'ExpIntegralE')
@@ -4986,6 +5379,10 @@ export function exponentialIntegralProduct(
     !isLibraryOperator(f, undefined, { calculus: true })
   )
     return null;
+  if (f.operator === 'ExpIntegralEi') {
+    const result = logarithmicEi(f, weight, x);
+    if (result) return result;
+  }
   const ce = u.engine;
   const X = ce.symbol(x);
   const z = recanonicalize(ce, f.ops[0]);
@@ -5003,6 +5400,27 @@ export function exponentialIntegralProduct(
   const [shift, slope] = coeffs;
   if (shift.has(x) || slope.has(x)) return null;
   if (f.operator === 'ExpIntegralEi') {
+    if (m.re <= -2 && m.re >= -8 && !zeroQ(shift)) {
+      // Integration by parts leaves Jᵣ = ∫ exp(z)/(xʳ z) dx, z = a+bx.
+      // Partial fractions give a Jⱼ = exp(a) Kⱼ − b Jⱼ₋₁, Kⱼ = ∫ exp(bx)/xʲ dx.
+      const r = -m.re - 1;
+      const ei = ce.function('ExpIntegralEi', [z]);
+      const bx = slope.mul(X);
+      let J = ei.div(slope);
+      let K = ce.function('ExpIntegralEi', [bx]);
+      for (let j = 1; j <= r; j++) {
+        J = ce.E.pow(shift).mul(K).sub(slope.mul(J)).div(shift);
+        if (j < r)
+          K = slope
+            .mul(K)
+            .sub(ce.E.pow(bx).div(X.pow(j)))
+            .div(j);
+      }
+      return slope
+        .mul(J)
+        .sub(ei.div(X.pow(r)))
+        .div(r);
+    }
     if (!m.isSame(-1) || !shift.isSame(0)) return null;
     // Sₖ(z) = Σ zⁿ/(n! n^(k−1)), n ≥ 1. For z = bx, S₃′ = S₂/x
     // and (Ei(z) − S₂)′ = 1/x. Retain Ei itself on the negative axis.

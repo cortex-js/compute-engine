@@ -235,10 +235,20 @@ const elementMemoCaches = new WeakMap<Expression, ElementMemoCache>();
  * runs once per instance). These do not change until a dependency of the instance
  * changes, so while the record is valid a read by position computes its one
  * element, and does not walk the whole instance again at each read. */
-const refusedCompleteWalks = new WeakMap<
-  Expression,
-  { worldVersion: number; factsHidden: boolean; deps: ElementMemoDep[] }
->();
+const refusedCompleteWalks = new WeakMap<Expression, RefusedWalk>();
+
+/** The impure instances whose complete asynchronous walk the asynchronous
+ * memo refused (`asyncCompleteWalkCanKeep()`), validated as
+ * `refusedCompleteWalks` is. */
+const refusedAsyncCompleteWalks = new WeakMap<Expression, RefusedWalk>();
+
+/** The stamps that validate a record of a refused complete walk, the same
+ * as those of a cache entry. */
+export type RefusedWalk = {
+  worldVersion: number;
+  factsHidden: boolean;
+  deps: ElementMemoDep[];
+};
 
 /** `CE_DEBUG_DEPS`: log why `snapshotDeps` declares an instance ineligible
  * (which gate, which name). A diagnosis aid for "this instance never
@@ -1910,6 +1920,15 @@ export function _setAsyncElementMemoCapForTest(cap: number | undefined): void {
   asyncElementMemoCap = cap ?? ELEMENT_MEMO_CAP;
 }
 
+/** The number of asynchronous walks that the memo did not keep for a cause
+ * that may not hold for the next walk: a change while the walk was
+ * suspended (another evaluation can run then), a change of the lexical
+ * scope of the reader or of a resolution, a stopped read of a sequence
+ * term, a transient precision window or a type computation. A read by
+ * position records no refusal when it moved during its walk
+ * (`recordRefusedAsyncWalk()`). */
+let transientAsyncRefusals = 0;
+
 /** The state that an asynchronous walk samples when it suspends, and
  * compares when it resumes. Another evaluation can run while the walk is
  * suspended (at the `await` of a callback, or of a time slice of its
@@ -1940,16 +1959,21 @@ function sampleAcrossSuspension(
   };
 }
 
+/** Whether a stamp of `sample` moved. `ignoreHost` leaves out the count of
+ * the uncached host calls. */
 function movedAcrossSuspension(
   ce: IComputeEngine,
   deps: ElementMemoDep[],
-  sample: AcrossSuspension
+  sample: AcrossSuspension,
+  ignoreHost = false
 ): boolean {
   if (
     ce._semanticVersion !== sample.semantic ||
     ce._worldVersion !== sample.world ||
     objectReadCount() !== sample.objectReads ||
-    !sample.guard.movedOnly(...ELEMENT_MEMO_ACCEPTED)
+    !(ignoreHost
+      ? sample.guard.movedOnly(...ELEMENT_MEMO_ACCEPTED, 'host')
+      : sample.guard.movedOnly(...ELEMENT_MEMO_ACCEPTED))
   )
     return true;
   for (let i = 0; i < deps.length; i++)
@@ -2057,19 +2081,29 @@ function* recordingAsyncWalk(
   let across = made;
   let scope: unknown;
   let scoped = false;
+  // Whether a cause of the refusal may not hold for the next walk
+  // (`transientAsyncRefusals`).
+  let transient = false;
   // One synchronous step of the walk. It runs from a resumption to the
   // next `yield`, so no collector and no guard stays open across a
   // suspension (rule 9 of the plan).
   const step = (
     fn: () => IteratorResult<Expression | PromiseLike<unknown>, undefined>
   ): IteratorResult<Expression | PromiseLike<unknown>, undefined> => {
-    if (movedAcrossSuspension(ce, deps, across)) refused = true;
-    if (memoSuspended(ce)) refused = true;
+    // An uncached host call made while the walk was suspended is counted
+    // as the walk's own: a callback runs host code after its first `await`
+    // then. Another evaluation can also make it: a read by position then
+    // records a refusal that a later dependency change removes.
+    if (movedAcrossSuspension(ce, deps, across)) {
+      refused = true;
+      if (movedAcrossSuspension(ce, deps, across, true)) transient = true;
+    }
+    if (memoSuspended(ce)) refused = transient = true;
     const current = ce.context?.lexicalScope;
     if (!scoped) {
       scope = current;
       scoped = true;
-    } else if (current !== scope) refused = true;
+    } else if (current !== scope) refused = transient = true;
     const guard = beginStoreGuard();
     beginObjectDeps();
     try {
@@ -2077,6 +2111,7 @@ function* recordingAsyncWalk(
     } finally {
       objectDeps = accumulateObjectDeps(objectDeps, endObjectDeps());
       if (!guard.movedOnly(...ELEMENT_MEMO_ACCEPTED)) refused = true;
+      if (guard.moved('sequenceStop')) transient = true;
       across = sampleAcrossSuspension(ce, deps);
     }
   };
@@ -2110,12 +2145,21 @@ function* recordingAsyncWalk(
     // deadline, an error of a callback), keeps nothing.
     if (!ended) walk.return?.(undefined);
   }
-  if (refused || memoSuspended(ce) || cacheOff('element')) return undefined;
-  if (engineHasObjects(ce) || buffer.some(containsObject)) return undefined;
-  if (!expr.isPure && validAsyncEntryOf(expr) !== undefined) return undefined;
+  if (memoSuspended(ce) || cacheOff('element')) transient = true;
   const endDeps = snapshotDeps(expr, true);
   if (endDeps === undefined || !sameResolutions(deps, endDeps))
+    transient = true;
+  if (
+    endDeps === undefined ||
+    refused ||
+    transient ||
+    engineHasObjects(ce) ||
+    buffer.some(containsObject) ||
+    (!expr.isPure && validAsyncEntryOf(expr) !== undefined)
+  ) {
+    if (transient) transientAsyncRefusals += 1;
     return undefined;
+  }
   asyncElementMemoCaches.set(expr, {
     worldVersion: ce._worldVersion,
     factsHidden: ce._factsHidden(),
@@ -2340,12 +2384,16 @@ function impureElementFromCompleteWalk(
  * `impureElementFromCompleteWalk()` made, validated as a cache entry is
  * (`validEntryOf()`), and answer `null` for that caller. No record is made
  * when the dependencies of the instance cannot be followed: the next read
- * then makes no walk either (`elementMemoCanKeep()`). */
-function recordRefusedWalk(expr: Expression): null {
+ * then makes no walk either (`elementMemoCanKeep()`). `records` is
+ * `refusedAsyncCompleteWalks` for a walk of the asynchronous route. */
+function recordRefusedWalk(
+  expr: Expression,
+  records: WeakMap<Expression, RefusedWalk> = refusedCompleteWalks
+): null {
   const deps = snapshotDeps(expr, true);
   if (deps === undefined) return null;
   const ce = expr.engine;
-  refusedCompleteWalks.set(expr, {
+  records.set(expr, {
     worldVersion: ce._worldVersion,
     factsHidden: ce._factsHidden(),
     deps,
@@ -2356,9 +2404,13 @@ function recordRefusedWalk(expr: Expression): null {
 /** Whether a valid record says that the memo refused the complete walk of
  * `expr` (`refusedCompleteWalks`). A record that is no longer valid is
  * removed: a dependency of the instance changed, so the next walk can have
- * other content. */
-function refusedWalkIsRecorded(expr: Expression): boolean {
-  const record = refusedCompleteWalks.get(expr);
+ * other content. `records` is `refusedAsyncCompleteWalks` for a walk of the
+ * asynchronous route. */
+function refusedWalkIsRecorded(
+  expr: Expression,
+  records: WeakMap<Expression, RefusedWalk> = refusedCompleteWalks
+): boolean {
+  const record = records.get(expr);
   if (record === undefined) return false;
   const ce = expr.engine;
   if (
@@ -2367,6 +2419,73 @@ function refusedWalkIsRecorded(expr: Expression): boolean {
     memoDepsStillValid(expr, record.deps)
   )
     return true;
-  refusedCompleteWalks.delete(expr);
+  records.delete(expr);
   return false;
+}
+
+/**
+ * Whether a read by position of the impure instance `expr` on the
+ * asynchronous route can make a complete asynchronous walk that the
+ * asynchronous memo keeps (`asyncElementMemoRecordingWalk()`), as
+ * `impureElementFromCompleteWalk()` does on the synchronous route: the
+ * instance is finite by its form, the memo can keep a walk now
+ * (`elementMemoCanKeep()`), the engine has made no mutable object, and no
+ * valid record says that the memo refused such a walk
+ * (`recordRefusedAsyncWalk()`). Call it in the activation of the view.
+ */
+export function asyncCompleteWalkCanKeep(expr: Expression): boolean {
+  if (expr.isFiniteCollection !== true) return false;
+  if (engineHasObjects(expr.engine) || !elementMemoCanKeep(expr)) return false;
+  return !refusedWalkIsRecorded(expr, refusedAsyncCompleteWalks);
+}
+
+/** The stamps of `expr` before a read by position makes its complete
+ * asynchronous walk (`recordRefusedAsyncWalk()`), or `undefined` when its
+ * dependencies cannot be followed. Call it in the activation of the view. */
+export function asyncRefusalBaseline(
+  expr: Expression
+): AsyncRefusalBaseline | undefined {
+  const deps = snapshotDeps(expr, true);
+  if (deps === undefined) return undefined;
+  const ce = expr.engine;
+  return {
+    worldVersion: ce._worldVersion,
+    factsHidden: ce._factsHidden(),
+    deps,
+    transientRefusals: transientAsyncRefusals,
+  };
+}
+
+/** The stamps that `asyncRefusalBaseline()` takes. */
+export type AsyncRefusalBaseline = RefusedWalk & { transientRefusals: number };
+
+/** Record that the asynchronous memo refused the complete walk that a read
+ * by position of `expr` made: while the record is valid, the next read by
+ * position makes no walk (`asyncCompleteWalkCanKeep()`), so that a loop over
+ * the positions of such an instance does not walk it once per position.
+ * `baseline` holds the stamps taken before the walk
+ * (`asyncRefusalBaseline()`). No refusal is recorded when a stamp moved
+ * during the walk (a write to a dependency, a change of the world version),
+ * or when a walk was refused for a cause that may not hold for the next
+ * walk (`transientAsyncRefusals`; a refused walk of another view counts
+ * too, which only makes the next read walk again): the next read then
+ * walks again. Call it in the activation of the view. */
+export function recordRefusedAsyncWalk(
+  expr: Expression,
+  baseline: AsyncRefusalBaseline | undefined
+): void {
+  if (baseline === undefined) return;
+  const ce = expr.engine;
+  if (
+    baseline.transientRefusals !== transientAsyncRefusals ||
+    baseline.worldVersion !== ce._worldVersion ||
+    baseline.factsHidden !== ce._factsHidden() ||
+    !memoDepsStillValid(expr, baseline.deps)
+  )
+    return;
+  refusedAsyncCompleteWalks.set(expr, {
+    worldVersion: baseline.worldVersion,
+    factsHidden: baseline.factsHidden,
+    deps: baseline.deps,
+  });
 }

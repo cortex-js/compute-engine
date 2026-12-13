@@ -1577,6 +1577,32 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     ]);
   });
 
+  test('after `import all`, a misspelled return type is an error (CE-2898)', () => {
+    const files = { '/shapes.epsil': SHAPES };
+    const { problems, diagnostics } = runProgram(
+      files,
+      'from "./shapes.epsil" import all\nfunction f(p) -> Nope { p }\nconst r = f(1)\n2'
+    );
+    expect(problems).toEqual([]);
+    expect(diagnostics).toEqual([
+      'Invalid type annotation: Unknown type `Nope` at `"Nope"`',
+    ]);
+    // A function with no parameter.
+    expect(
+      runProgram(
+        files,
+        'from "./shapes.epsil" import all\nfunction f() -> Nope { 1 }\nconst r = f()\n2'
+      ).diagnostics
+    ).toEqual(['Invalid type annotation: Unknown type `Nope` at `"Nope"`']);
+    // A return type of the module that resolves.
+    expect(
+      runProgram(
+        files,
+        'from "./shapes.epsil" import all\nfunction f(p) -> Point { p }\nf(Point(1, 2))'
+      ).value
+    ).toBe('Point(1, 2)');
+  });
+
   test('a module that fails takes back its records and its imports of types', () => {
     const files = {
       '/shapes.epsil': SHAPES,
@@ -2280,6 +2306,24 @@ describe('NAMESPACE IMPORTS', () => {
     ).toEqual([
       'Invalid type annotation: Unknown type `g::Nope` at `"list<g::Nope>"`',
     ]);
+  });
+
+  test('a misspelled return type of a namespace is an error (CE-2898)', () => {
+    expect(run('function f(p) -> g::Nope { p }\nf(1)')).toEqual({
+      value:
+        'Error(ErrorCode("invalid-type-annotation", "Unknown type `g::Nope`"), "\\"g::Nope\\"")',
+      diagnostics: [],
+    });
+    expect(
+      run('function h(p) -> list<g::Nope> { p }\nconst r = h([1])\n2')
+        .diagnostics
+    ).toEqual([
+      'Invalid type annotation: Unknown type `g::Nope` at `"list<g::Nope>"`',
+    ]);
+    // A return type of the namespace that resolves.
+    expect(
+      run('function f(p) -> g::Point { p }\nf(g::Point(1, 2))').value
+    ).toBe('Point(1, 2)');
   });
 
   test('a protocol of a namespace in a type test', () => {

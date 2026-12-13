@@ -191,6 +191,10 @@ import {
   airyBiPrime,
 } from '../numerics/special-functions.js';
 import {
+  bigNegativePolygamma,
+  negativePolygamma,
+} from '../numerics/negative-polygamma.js';
+import {
   type ComplexPair,
   besselJComplex,
   besselYComplex,
@@ -5740,7 +5744,7 @@ export function infiniteGammaFamilyValue(
  *
  * The order must be a KNOWN non-negative integer for every arm: the value
  * at `+∞` depends on it, and the pole arm holds for the derivative orders
- * only — the kernels reject a negative order, and the generalized
+ * only — the derivative kernels reject a negative order, and the generalized
  * negative-order polygammas do not all keep these poles. A symbolic or
  * negative order leaves the application symbolic at a pole.
  */
@@ -10953,7 +10957,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     // PolyGamma(0, x) = Digamma(x), PolyGamma(1, x) = Trigamma(x)
     PolyGamma: {
       description:
-        'Polygamma function, the n-th derivative of the digamma function',
+        'The n-th derivative of the digamma function for n ≥ 0. ' +
+        'Order −1 gives LogGamma. Orders −2 through −5 integrate LogGamma ' +
+        'repeatedly from zero on the positive real axis.',
       wikidata: 'Q857956',
       complexity: 8500,
       // The order stays `integer` (the kernels are defined for integer
@@ -11042,10 +11048,29 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           const logGamma = engine.function('LogGamma', [x]);
           return numericApproximation ? logGamma.N() : logGamma.evaluate();
         }
-        // The kernels implement the derivative orders only (n ≥ 0): any
-        // other negative literal order is a capability gap, so the
-        // application stays symbolic instead of reporting the kernel's `NaN`.
-        if (order !== null && order < 0) return undefined;
+        // The repeated primitives of LogGamma start at zero. Keep exact
+        // calls symbolic and decline arguments outside the real kernel.
+        if (order !== null && order < 0) {
+          if (
+            order < -5 ||
+            !shouldNumericize(numericApproximation, n, x) ||
+            !isNumber(x) ||
+            x.im !== 0
+          )
+            return undefined;
+          const value = apply2(
+            n,
+            x,
+            negativePolygamma,
+            // A large exact integer can have decimal storage even at
+            // machine precision. Use quadrature beyond the shift limit.
+            (_, t, prec) =>
+              !bignumPreferred(engine) && t.gt(1024)
+                ? negativePolygamma(order, t.toNumber())
+                : bigNegativePolygamma(engine, order, t, prec)
+          );
+          return value?.isFinite === true ? value : undefined;
+        }
         if (!numericApproximation && order !== null) {
           const exact =
             order === 0
@@ -16638,7 +16663,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
   //
   {
     Max: {
-      description: 'Maximum of two or more numbers.',
+      description:
+        'Maximum of the supplied values, or NaN when there are none.',
       complexity: 1200,
       // including collections
       signature: '(value*) -> number',
@@ -16671,6 +16697,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           context.engine._typeResolver
         ),
       sgn: (ops) => {
+        if (ops.length === 0) return 'unsigned';
         if (ops.some((x) => x.isExtendedReal == false || x.isNaN))
           return 'unsigned';
         if (ops.some((x) => x.isExtendedReal == false || x.isNaN !== false))
@@ -16700,15 +16727,16 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     },
 
     Min: {
-      description: 'Minimum of two or more numbers.',
+      description:
+        'Minimum of the supplied values, or NaN when there are none.',
       complexity: 1200,
       // including collections
-      signature: '(value+) -> number',
+      signature: '(value*) -> number',
       examples: ['[Min(3, 7, 2), Min([3, 7, 2])]'],
       parameters: [
         {
           description:
-            'A number, or a collection or an interval whose elements are compared.',
+            'A number, or a collection or an interval whose elements are compared; with no argument the result is NaN.',
           sample: '3',
         },
       ],
@@ -16727,6 +16755,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           context.engine._typeResolver
         ),
       sgn: (ops) => {
+        if (ops.length === 0) return 'unsigned';
         if (ops.some((x) => x.isExtendedReal == false || x.isNaN))
           return 'unsigned';
         if (ops.some((x) => x.isExtendedReal == false || x.isNaN !== false))
@@ -18489,7 +18518,7 @@ function betaPositiveIntegerArg(
 
 /**
  * Guard for `Sum`/`Product` accumulation over a collection: an already-failed
- * accumulator propagates, and a non-numeric (string) element is rejected with
+ * accumulator propagates, and a string element or `Nothing` is rejected with
  * an `incompatible-type` error rather than silently poisoning the result
  * (`Sum([a, b])` used to fold to `NaN`). Returns the error to short-circuit
  * with, or `undefined` to accumulate normally. Keeps `Sum` and `Product`
@@ -18506,6 +18535,11 @@ function reducerElementError(
   // diagnostic whichever text shape reaches the fold.
   if (isString(term) || isCharacter(term))
     return acc.engine.typeError('number', term.type);
+  // `Nothing` is not skipped: the error is the one that `Multiply` and the
+  // `Sum` fold give for it (`docs/ERROR-MODEL.md`, "`Nothing` is the value of
+  // an empty block", item 3). `ce.One.mul(ce.Nothing)` is `Nothing`.
+  if (isSymbol(term, 'Nothing'))
+    return acc.engine.typeError('number', term.type, term);
   return undefined;
 }
 

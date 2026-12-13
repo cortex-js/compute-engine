@@ -13,8 +13,52 @@
  */
 
 import { ComputeEngine } from '../../../../src/compute-engine.js';
-import { loadIdentities, FUNGRIM_CORE } from '../../../../src/identities.js';
+import {
+  loadIdentities,
+  FUNGRIM_CORE,
+  simplifyAntiderivative,
+} from '../../../../src/identities.js';
 import type { FungrimRuleData } from '../../../../src/identities.js';
+
+describe('Fungrim upper incomplete gamma antiderivatives', () => {
+  it('reduces orders 1 and 1/2 while preserving the principal square root', () => {
+    const ce = new ComputeEngine();
+    const z = ce.expr(['Multiply', 'a', 'x']);
+    const first = ce.function('Gamma', [ce.One, z]);
+    expect(simplifyAntiderivative(first).isSame(ce.E.pow(z.neg()))).toBe(true);
+
+    const square = ce.expr(['Power', 'x', 2]);
+    const half = ce.function('Gamma', [ce.number([1, 2]), square]);
+    const p = simplifyAntiderivative(half);
+    expect(p.has('Gamma')).toBe(false);
+    expect(p.has('Erfc')).toBe(true);
+    for (const x of [-1, 0, 1])
+      expect(p.subs({ x }).N().re).toBeCloseTo(half.subs({ x }).N().re, 12);
+  });
+
+  it('leaves other orders, intervals, collections and infinite limits alone', () => {
+    const ce = new ComputeEngine();
+    for (const g of [
+      ce.expr(['Gamma', 1.000000000000001, 'x']),
+      ce.expr(['Gamma', 2, 'x']),
+      ce.expr(['Gamma', 1, 'x', 2]),
+      ce.expr(['Gamma', 1, ['List', 1, 2]]),
+      ce.expr(['Gamma', 1, 'NegativeInfinity']),
+    ])
+      expect(simplifyAntiderivative(g)).toBe(g);
+  });
+
+  it('respects local definitions of Gamma and Erfc', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('Erfc', { signature: '(number) -> number' });
+    const half = ce.expr(['Gamma', ['Rational', 1, 2], 'x']);
+    expect(simplifyAntiderivative(half)).toBe(half);
+    ce.declare('Gamma', { signature: '(number, number) -> number' });
+    const first = ce.expr(['Gamma', 1, 'x']);
+    expect(simplifyAntiderivative(first)).toBe(first);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Import side effects

@@ -91,14 +91,9 @@ import {
   shadowsLibraryName,
 } from '../../library-shadowing.js';
 import { pipeFunctionCall, pipeStageAsCall } from '../../library/core.js';
-import { fixedListIntegrals, trigProductOf } from '../../library/calculus.js';
-import {
-  trigPlanFits,
-  trigSumOfPlan,
-  type TrigPlan,
-} from '../../numerics/oscillatory-quadrature.js';
+import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
 import { COLOR_MEMBERS } from '../../library/colors.js';
-import { pointwiseUntypedParameters } from './pointwise-parameters.js';
+import { literalMappedParameters } from '../../boxed-expression/function-literal.js';
 import {
   Builder,
   elementIndex,
@@ -111,7 +106,6 @@ import {
   withShape,
   isSubLane,
   isSubType,
-  integerAsReal,
   looseRecord,
   joinType,
   widensTo,
@@ -168,7 +162,6 @@ import {
   isDeclaredRecordType,
   isDictionaryType,
   isUntyped,
-  LANE_MISMATCH,
   OUTSIDE_PROFILE,
   typeMismatch,
   listedOf,
@@ -186,6 +179,7 @@ import {
   type Fn,
   type Frame,
   type Lowering,
+  type LowerOptions,
   type Source,
 } from './lower-context.js';
 import { toBigint } from '../../boxed-expression/numerics.js';
@@ -197,6 +191,7 @@ import {
 import { isTransitivelyPure } from '../../boxed-expression/transitive-purity.js';
 import {
   listLowering,
+  namedUser,
   literalList,
   checkIntegerDomains,
   fromDigits,
@@ -226,13 +221,7 @@ import {
   MAX_FOLD_EXPANDED_NODES,
   OVERRIDABLE_CONTROL_FLOW_HEADS,
 } from '../compiler-tables.js';
-import {
-  integralClosedForm,
-  intervalQuadratureRefusal,
-  intervalQuadratureSize,
-} from '../interval-quadrature.js';
 import { derivativeClosedForm } from '../derivative-closed-form.js';
-import { logSpaceProduct } from '../../symbolic/log-space-product.js';
 import {
   hasTypedCompileInput,
   compileInputType,
@@ -243,11 +232,15 @@ import { prefersJetDerivative } from '../jet-derivative.js';
 import {
   COLOR_INPUT,
   functionLowering,
+  listMapsAt,
+  parameterType,
   inputType,
   type EffectAssumption,
   isFreeMatrix,
+  checkUnionArgument,
   isUnionParam,
   rowsElementLane,
+  rowsParameter,
   tupleAxis,
   tupleOrInputType,
   tupleParts,
@@ -260,6 +253,8 @@ import {
   isEnclosureCollection,
   isEnclosureNode,
 } from './lower-enclosure.js';
+import { assignmentLowering } from './lower-assignments.js';
+import { calculusLowering } from './lower-calculus.js';
 import { MATRIX_HEADS, matrixLowering } from './lower-matrices.js';
 import { matchLowering } from './lower-match.js';
 import { protocolLowering } from './lower-protocols.js';
@@ -469,58 +464,7 @@ const NO_CLOSED_FORM = `a derivative with no closed form of at most ${CLOSED_SIZ
  *  exponential in its depth. Over the limit the program declines. */
 const NODE_LIMIT = 50_000;
 
-/** `fold: false` (the `constantFold: false` option of the profile `ir`):
- *  no closed sub-expression is evaluated with `N()`. `mode: 'complex'`: a
- *  row that can leave the reals takes its complex signature unless its
- *  operands prove a real value (`OperatorRow.leaves`). `mode: 'bigint'`:
- *  every number is an integer, exact at any size (a closed node is the
- *  exact value of `evaluate()`); a real or complex value declines.
- *  `mode: 'interval'`: `'strict'`, with a real literal whose double is not
- *  its value marked `inexact`, and `x^(p/q)` of a literal rational `p/q`
- *  lowered as `Root(x, q)^p`. `iterationBudget`:
- *  a `Sum` or a `Product` of more passes than it is NaN (a list of NaN of
- *  the term's length for a list term). */
-export type LowerOptions = {
-  readonly fold?: boolean;
-  readonly mode?: 'strict' | 'complex' | 'bigint' | 'interval';
-  readonly iterationBudget?: number;
-  /** The `vars` option: a name read as the host's text (`hostVarOp()`). */
-  readonly vars?: readonly string[];
-  /** The names of `vars` whose text reads the inputs object
-   *  (`readsVarsObject()`): a function body reads one as an input. */
-  readonly objectVars?: readonly string[];
-  /** The text of each `vars` name, for the closed form of an integral
-   *  (`integralClosedForm()`). */
-  readonly varsTexts?: Readonly<Record<string, string>>;
-  /** `false` (GLSL): a list parameter of a user function of no stated
-   *  length takes the stated length of its argument at the first call. */
-  readonly runtimeLengths?: boolean;
-  /** A `Sum` or a `Product` of constant bounds of at most this many passes
-   *  is written out, its body lowered once per index (`aggregate()` of
-   *  `lower-lists.ts`). Default 0: none. */
-  readonly unrollSums?: number;
-  /** With `runtimeLengths`: a build, a `Range` or a reduction over a list
-   *  of a constant length of at most this many elements is written out
-   *  (`README.md`, "Lists", the short lists). Default 0: none. */
-  readonly unrollBuilds?: number;
-  /** Called when a sum or a short list starts an attempt to be written
-   *  out (`sliceProgram()` lowers the loops again only after one). */
-  readonly attempted?: () => void;
-  /** The JavaScript target, not the interval mode: the lowerings that only
-   *  JavaScript spells, such as the numeric derivative of a derivative with
-   *  no closed form and the string lane. */
-  readonly javascript?: boolean;
-  /** The GLSL target: an array is an input that the code reads
-   *  (`lower-arrays.ts`). */
-  readonly glsl?: boolean;
-  /** JavaScript (not the interval mode) and GLSL: the closed form of a
-   *  definite integral in place of the quadrature. */
-  readonly closedIntegrals?: boolean;
-  /** JavaScript, whose runtime has a quadrature (GLSL has none): where the
-   *  closed form of an integral is NaN, the quadrature runs. Without it,
-   *  the closed form is the value alone. */
-  readonly quadrature?: boolean;
-};
+export type { LowerOptions } from './lower-context.js';
 
 /** The IR operation of the read of the `vars` name of index `k` on the
  *  lane `lane`: an effectful operation, spelled as the host's text. */
@@ -574,12 +518,6 @@ const isNumbersList = (e: Expression): boolean =>
 function isHostDefinition(e: Fn): boolean {
   return isHostFunctionDefinition(e.operatorDefinition);
 }
-
-/** A use of a list local written in place that it cannot have
- *  (`inPlace()` of `lower()`). */
-type Misuse = 'write' | 'read' | undefined;
-const worse = (a: Misuse, b: Misuse): Misuse =>
-  a === 'write' || b === 'write' ? 'write' : (a ?? b);
 
 /** The decline of a call of a function of the host with a list, a tuple
  *  or a record as an argument in a lowering that does not track the
@@ -806,6 +744,11 @@ function lowerOnce(
   // The local scopes of the engine around the node being lowered
   // (`Lowering.scopes`).
   const scopes: Scope[] = [];
+  type SavedValue = {
+    v: V;
+    region: Region;
+    reads: [string, V | undefined][];
+  };
   // The memo of `value()`, keyed by the structural id of a node (`idOf()`),
   // so that equal sub-expressions that the source writes as separate nodes
   // are lowered once.
@@ -814,10 +757,7 @@ function lowerOnce(
   // equal test lowered from the memo is decided as the first one was.
   const memo = new Map<
     number,
-    {
-      v: V;
-      region: Region;
-      reads: [string, V | undefined][];
+    SavedValue & {
       tests?: (boolean | undefined)[];
       sums?: (ReturnType<Lowering['sumTests']['get']> | undefined)[];
     }
@@ -930,16 +870,6 @@ function lowerOnce(
    *  it calls. */
   const calleeKey = (e: Fn): object | undefined =>
     userBinding(e)?.key ?? dispatchedKeys.get(e);
-  /** The user function that the symbol `x` names, as an operand
-   *  (`Map(f, L)`): the binding that its call `f(…)` reads
-   *  (`operatorLiteral()` of `lower-lists.ts`). */
-  const namedUser = (x: Expression & { symbol: string }) =>
-    userBinding({
-      operator: x.symbol,
-      operatorDefinition: x.operatorDefinition,
-      valueDefinition: x.valueDefinition,
-      engine: x.engine,
-    } as never);
   // The bindings that each `Loop` around the node being lowered carries,
   // and the user function whose body has the loop (`loop()`): a write of
   // a variable of the engine by a call in the loop rebinds a carried
@@ -1479,6 +1409,15 @@ function lowerOnce(
     return undefined;
   };
   const bound = (name: string) => lookup(name)?.binding.v;
+
+  const savedReads = (e: Expression): SavedValue['reads'] =>
+    [...facts(e).names].map((n) => [n, bound(n)]);
+
+  // A mixed opaque field is admitted only at a copy into a constructor.
+  // Check it at each read, even when the bindings have not changed.
+  const reusable = (m: SavedValue) =>
+    type(m.v).opaque !== 'mixed' &&
+    m.reads.every(([n, v]) => bound(n) === v);
 
   /** `Lowering.realParams`. */
   const realParams = new Set<V>();
@@ -2432,15 +2371,6 @@ function lowerOnce(
   const heldLiteral = (e: Expression): boolean =>
     readers.has(e) || capturedLiterals.has(e);
 
-  /** The list operands of an integrand integrated element by element, each
-   *  read as its element at the index of the loop, while the loop is
-   *  lowered (`elementIntegral()`). */
-  const elementLeaves = new Map<Expression, V>();
-  /** The integrals of a list integrand lowered as the integral of one
-   *  element (`elementIntegral()`): their integrand is read with
-   *  `elementLeaves`, so neither their closed form nor a split applies. */
-  const elementIntegrals = new Set<Expression>();
-
   /** `v`, the value of `e`. A `List` or a `Tuple` that is not a node of
    *  the program (the elements of a `Range` of constants, as a literal) can
    *  share its value with a literal of the program of the same structure
@@ -2572,14 +2502,7 @@ function lowerOnce(
     const id = shared ? idOf(e) : 0;
     if (shared) {
       const m = memo.get(id);
-      if (
-        m !== undefined &&
-        b.isOpen(m.region) &&
-        // A `mixed` opaque field is lowered at each read, where `field()` of
-        // `lower-records.ts` admits only a copy into a constructor.
-        type(m.v).opaque !== 'mixed' &&
-        m.reads.every(([n, v]) => bound(n) === v)
-      ) {
+      if (m !== undefined && b.isOpen(m.region) && reusable(m)) {
         const tests = m.tests;
         if (tests !== undefined)
           testNodes(e).forEach((x, i) =>
@@ -2621,16 +2544,13 @@ function lowerOnce(
     if (lane === 'string' && (!options.javascript || bigint))
       decline(e, 'a string: text compiles on javascript only');
     if (shared && v !== undefined && b.effects === effects) {
-      const reads = [...facts(e).names].map((n): [string, V | undefined] => [
-        n,
-        bound(n),
-      ]);
-      const tests = testNodes(e).map((x) => typeTests.get(x));
-      const sumsOf = testNodes(e).map((x) => sumTests.get(x));
+      const nodes = testNodes(e);
+      const tests = nodes.map((x) => typeTests.get(x));
+      const sumsOf = nodes.map((x) => sumTests.get(x));
       memo.set(id, {
         v,
         region,
-        reads,
+        reads: savedReads(e),
         tests: tests.some((x) => x !== undefined) ? tests : undefined,
         sums: sumsOf.some((x) => x !== undefined) ? sumsOf : undefined,
       });
@@ -3491,7 +3411,9 @@ function lowerOnce(
         if (lists.isIterate(e.ops[0]) && k > 0)
           return at(e, lists.iterateTo(e, e.ops[0], i), i);
         const rows =
-          rowsLaneOf(e.ops[0]) === undefined ? undefined : lists.chunks(e.ops[0]);
+          rowsLaneOf(e.ops[0]) === undefined
+            ? undefined
+            : lists.chunks(e.ops[0]);
         if (rows !== undefined && typeof rows !== 'number')
           return readRow(e, rows, i);
         return at(e, rows ?? value(e.ops[0])!, i);
@@ -4177,19 +4099,7 @@ function lowerOnce(
         const point = scalar(lookup(name) ? x : ce.box(name));
         if (!isSubLane(type(point).lane, 'real'))
           decline(e, 'the point of a derivative is not real');
-        // A read of a `vars` name in the body is not an effect here: it
-        // gives the same value at each point of the stencil, as the
-        // interpreter's one value of the name (`Builder.changes()`), so a
-        // slider of a plot host can set a coefficient (CE-2924).
-        const effects = b.changes();
-        const [out] = region(
-          'derivative',
-          [point],
-          ...realBody(e, name, body, 'a derivative'),
-          e
-        );
-        if (b.changes() !== effects) decline(e, 'a derivative with an effect');
-        return out;
+        return numericDerivative(e, point, name, body);
       }
       case 'ND': {
         // `ND(f, x)` of a function literal of one parameter whose body is a
@@ -4215,16 +4125,7 @@ function lowerOnce(
         const point = scalar(x);
         if (!isSubLane(type(point).lane, 'real'))
           decline(e, 'the point of a derivative is not real');
-        // A read of a `vars` name is not counted, as for `D` (CE-2924).
-        const effects = b.changes();
-        const [out] = region(
-          'derivative',
-          [point],
-          ...realBody(e, name, f.ops[0], 'a derivative'),
-          e
-        );
-        if (b.changes() !== effects) decline(e, 'a derivative with an effect');
-        return out;
+        return numericDerivative(e, point, name, f.ops[0]);
       }
       case 'Limit': {
         // A closed limit only: its value at compile time, the interpreter's
@@ -4298,12 +4199,9 @@ function lowerOnce(
         // order, before it. (`Apply(g, x)` of a name is the call `g(x)` in
         // the canonical form.) `Apply(Derivative(g, n…), a1, …)` is the
         // application of the function literal of the derivative; with none,
-        // the stencil of a first derivative on JavaScript, or a decline; and
-        // at a total order of 3 or more of a large
-        // body (the rule of the forward mode, `prefersJetDerivative()`)
-        // before the engine is asked. An `Apply` admitted whole passes the
-        // admission to the body (`passesWhole()`): a list of rows as its
-        // value.
+        // a numerical derivative on JavaScript when the interpreter
+        // uses the same stencil. An `Apply` admitted whole passes the
+        // admission to the body (`passesWhole()`): a list of rows.
         const wholeValue = passesWhole(e);
         const [g, ...args] = e.ops;
         if (isFunction(g, 'Field') && g.nops === 2) {
@@ -4317,18 +4215,14 @@ function lowerOnce(
           const k = g.ops
             .slice(1)
             .reduce((n, o) => n + Math.floor(o.N().re), 0);
-          if (!(k >= 3) || lit === undefined || !prefersJetDerivative(lit, k))
+          const large =
+            k >= 3 && lit !== undefined && prefersJetDerivative(lit, k);
+          if (!large)
             f = closedForm(g, () => derivativeClosedForm('Derivative', g.ops));
           if (f === g || f === undefined) {
-            // With no closed form, JavaScript takes the stencil of the
-            // runtime, as for `D(f(x), x)`, at a first derivative of a
-            // function literal of one parameter whose body is a pure real
-            // number: the interpreter's numeric value of `f'(a)` (CE-1945).
-            // The order is the literal 1, and the engine's `Derivative(f, 1)`
-            // stays whole: then the interpreter's `N()` runs the same stencil
-            // (`numericDerivativeOfApply()`). A partial closed form (one that
-            // keeps `Derivative(Min, 1, 0)`) stays unevaluated there, so it
-            // declines.
+            // Only when the derivative stays whole does N() take the
+            // same stencil (numericDerivativeOfApply). A partial closed
+            // form containing another derivative is not such a case.
             const name =
               isFunction(lit, 'Function') && lit.nops === 2
                 ? parameterName(lit.ops[1])
@@ -4338,14 +4232,24 @@ function lowerOnce(
               !options.javascript ||
               g.nops !== 2 ||
               !isNumber(order) ||
-              order.re !== 1 ||
+              ![1, 2, 3].includes(order.re) ||
               args.length !== 1 ||
               name === undefined ||
               !isFunction(lit, 'Function') ||
-              lit.ops[0].isPure !== true ||
-              !isFunction(g.evaluate(), 'Derivative')
+              lit.ops[0].isPure !== true
             )
               decline(g, NO_CLOSED_FORM);
+            if (large) {
+              // Never expand a large third derivative. If even the first
+              // differentiation failed, the engine reuses that failure
+              // for higher orders (the nested radical in 7kn7eakzkd).
+              closedForm(g, () => {
+                const first = ce.function('Derivative', [h, ce.One]);
+                if (!first.evaluate().isSame(first) || !g.evaluate().isSame(g))
+                  decline(g, NO_CLOSED_FORM);
+                return undefined;
+              });
+            } else if (!g.evaluate().isSame(g)) decline(g, NO_CLOSED_FORM);
             const point = scalar(args[0]);
             if (!isSubLane(type(point).lane, 'real'))
               decline(e, 'the point of a derivative is not real');
@@ -4355,17 +4259,7 @@ function lowerOnce(
             // The call holds `h` itself, so its binding is the one the
             // derivative was admitted for, not the one of a name in scope.
             const call = ce.function('Apply', [h, ce.symbol(name)]);
-            // A read of a `vars` name is not counted, as for `D` (CE-2924).
-            const effects = b.changes();
-            const [out] = region(
-              'derivative',
-              [point],
-              ...realBody(e, name, call, 'a derivative'),
-              e
-            );
-            if (b.changes() !== effects)
-              decline(e, 'a derivative with an effect');
-            return out;
+            return numericDerivative(e, point, name, call, order.re);
           }
         }
         // A parameter is a name, or a name with a declared type
@@ -4389,7 +4283,7 @@ function lowerOnce(
         let applied: Fn = f;
         // The IR type of each typed parameter, from the literal's signature:
         // a scalar, or a list or a tuple of numbers, or on JavaScript a list
-        // of lists of two lengths not stated (`rowsInput()`). A union
+        // of lists of two lengths not stated (`rowsParameter()`). A union
         // (`real | list<real>`) is settled by its argument (below); another
         // type declines. A type that
         // settles no shape (`settlesNoShape()`: `collection<any> | tuple`,
@@ -4419,13 +4313,14 @@ function lowerOnce(
             ? s.args?.[i]?.type
             : undefined;
         };
+        const parameterIR = (t: Type) =>
+          tupleOrInputType(t, cx.wide) ??
+          (javascript ? rowsParameter(t, cx.wide) : undefined);
         const settledUnion = (t: Type | undefined): t is Type =>
           t !== undefined &&
-          options.javascript === true &&
-          !bigint &&
-          !interval &&
+          javascript &&
           !settlesNoShape(t) &&
-          (tupleOrInputType(t, cx.wide) ?? rowsInput(t)) === undefined &&
+          parameterIR(t) === undefined &&
           isUnionParam(t, true);
         const unions = names.map((_, i) => {
           const t = statedType(applied, i);
@@ -4434,11 +4329,7 @@ function lowerOnce(
           // the static type of its own argument.
           const own = args[i].valueDefinition;
           const s = (own && cx.appliedParams.get(own)) ?? args[i].type.type;
-          if (isUntyped(s) || !isSubtype(s, t))
-            decline(
-              args[i],
-              `an argument of \`Apply\` of type \`${engineTypeToString(s)}\` for the parameter \`${names[i]}\` of type \`${engineTypeToString(t)}\`, which does not prove an arm of the union`
-            );
+          checkUnionArgument(args[i], 'Apply', names[i], s, t);
           return s;
         });
         if (unions.some((t) => t !== undefined))
@@ -4448,10 +4339,7 @@ function lowerOnce(
           if (!isFunction(p, 'Typed')) return undefined;
           const t = statedType(applied, i);
           if (t !== undefined && settlesNoShape(t)) return undefined;
-          const ir =
-            t === undefined
-              ? undefined
-              : (tupleOrInputType(t, cx.wide) ?? rowsInput(t));
+          const ir = t === undefined ? undefined : parameterIR(t);
           // A proven union (above), of a literal that could not be boxed
           // again.
           if (unions[i] !== undefined && settledUnion(t)) return undefined;
@@ -4465,68 +4353,26 @@ function lowerOnce(
             );
           return { ...ir, tuple: tupleAxis(t), t };
         });
-        // A list argument of a literal is lowered as a map only at a
-        // parameter of no stated type whose every use in the body is
-        // pointwise (`pointwiseUntypedParameters()`): the interpreter binds
-        // the list whole there (P1 of the parameter-binding model), and the
-        // map gives the same value. Of one parameter this is `Map(f, list)`;
-        // of several, the lists are zipped and each scalar is bound whole in
-        // every cell. At such a parameter (`mapsAt`), a nested list or a
-        // tuple argument declines. Every other parameter binds its argument
-        // whole, as the interpreter does: a parameter declared a list or a
-        // tuple needs an argument of that type, and at another parameter of
-        // no stated type the argument binds whole (below). An `Apply` of a
-        // literal with a parameter declared `broadcastable<T>`, which the
-        // interpreter maps (`applyLiteralMaps()`), declines above: its
-        // `Typed` declaration is not a scalar, a list or a tuple of numbers.
-        const pointwise = pointwiseUntypedParameters(applied, sig);
-        const mapsAt = (i: number): boolean => pointwise[i] === true;
-        const maps = pointwise.some((x) => x);
+        // Explicit broadcast maps even when the body reduces or ignores
+        // the parameter, or reads it as a scalar bound or condition. Other
+        // arguments bind whole. With no declared map, a pointwise use of
+        // an untyped parameter permits the same loop as an optimization.
+        const broadcast = literalMappedParameters(sig);
+        const mapsAt = listMapsAt(sig, applied, broadcast);
         const whole = declared.map((d) => (d?.shape.length ?? 0) > 0);
         const values = args.map((a, i) => {
           const d = declared[i];
           // A parameter of the lane `rows` binds a list of lists of
           // run-time length whole, as a parameter of a user function does:
           // of lists of integers, one of lists of integers only.
-          if (d?.lane === 'rows') {
-            // A `List` literal at a parameter of a type other than a matrix
-            // type: `List()` and rows of different lengths are of the lane
-            // `rows` (`rowsArgument()`, CE-2571, CE-2610).
-            const element = isFreeMatrix(d.t)
-              ? undefined
-              : rowsElementLane(d.t, cx.wide);
-            let raw =
-              element === undefined
-                ? wholeRows(a)
-                : lists.rowsArgument(a, element);
-            // A list of rank 2 binds as its rows (`matrixRows()`), whose
-            // rows have its stated length: at a parameter of a matrix
-            // type, and at one of type `list<list<integer>>` (#638).
-            if (type(raw).lane !== 'rows')
-              raw = lists.matrixRows(e, raw) ?? raw;
-            if (type(raw).lane !== 'rows')
-              decline(
-                a,
-                `an argument of \`Apply\` for the parameter \`${names[i]}\`, a list of lists of two lengths not stated, that is not a list of lists of run-time length`
-              );
-            if (
-              rowsElementLane(d.t) === 'integer' &&
-              (rowsElements.get(raw) ?? rowsLaneOf(a)) !== 'integer'
-            )
-              decline(
-                a,
-                `an argument of \`Apply\` of type \`${engineTypeToString(a.type.type)}\` for the parameter \`${names[i]}\` of lists of integers`
-              );
-            // A parameter of a matrix type binds a value whose rows have
-            // one length (`rowWidths`), which the body reads: the
-            // interpreter gives `incompatible-type` for another.
-            if (isFreeMatrix(d.t) && !rowWidths.has(raw))
-              decline(
-                a,
-                `an argument of \`Apply\` for the parameter \`${names[i]}\`, a matrix, whose rows can have different lengths`
-              );
-            return raw;
-          }
+          if (d?.lane === 'rows')
+            return fns.checkRows(
+              e,
+              a,
+              fns.rowsArgument(a, d.t),
+              d,
+              `\`${names[i]}\``
+            );
           // The checks read the argument before it is widened to the lane
           // of its parameter, so a widening cannot hide a mismatch. `List()`
           // at a parameter declared a flat list of integers or reals is the
@@ -4546,10 +4392,7 @@ function lowerOnce(
             );
           if (d !== undefined && whole[i]) {
             const n = t.shape[0];
-            const want: IRType = {
-              lane: d.lane,
-              shape: d.shape.map((m) => (m === 'run-time' ? n : m)),
-            } as IRType;
+            const want = parameterType(d, t);
             // A list parameter (not of tuples) binds a list argument whole,
             // and the interpreter does not check its elements (a `list<real>`
             // argument at a `list<integer>` parameter: CE-1483): a list of
@@ -4566,28 +4409,22 @@ function lowerOnce(
             )
               return isSubLane(t.lane, d.lane) ? v : raw;
             if (
-              tuples.get(raw) !== d.tuple ||
               n === undefined ||
-              !isSubType(t, want, constant) ||
+              !fns.matchesParameter(raw, d, want) ||
               !isSubtype(a.type.type, d.t)
             )
               notDeclared('');
             return v;
           }
-          // A list or a tuple argument at a parameter of no stated type
-          // where the interpreter does not map: bound whole, of the shape of
-          // the argument, as at a parameter of a user function whose body
-          // reads it as a list or a point (`define()`). The body is lowered
-          // with that value.
-          if (d === undefined && t.shape.length > 0 && !mapsAt(i)) {
+          // A tuple is one argument even at a broadcastable parameter.
+          const maps =
+            mapsAt(i, false) &&
+            (broadcast === undefined || tuples.get(raw) !== 0);
+          if (d === undefined && t.shape.length > 0 && !maps) {
             whole[i] = true;
             return raw;
           }
-          const flat =
-            t.shape.length === 1 &&
-            !tuples.has(raw) &&
-            (t.lane === 'real' || t.lane === 'integer');
-          if (t.shape.length > 0 && !(maps && flat))
+          if (t.shape.length > 0 && !(maps && fns.flatNumericList(raw)))
             decline(
               a,
               'a list or a tuple argument of `Apply` (the interpreter may map the function over it)'
@@ -4620,7 +4457,10 @@ function lowerOnce(
         if (new Set(mapped.flatMap((s) => constant(s.length) ?? [])).size > 1)
           decline(e, '`Apply` of lists of different lengths');
         if (mapped.length > 0) {
-          const length = lists.shortest(e, mapped);
+          const length =
+            broadcast === undefined
+              ? lists.shortest(e, mapped)
+              : lists.broadcastLength(e, mapped);
           const cell = (k: V) =>
             withFrame(true, (frame) => {
               names.forEach((n, i) =>
@@ -5536,6 +5376,13 @@ function lowerOnce(
 
   // The names whose held value is being lowered (`expression()`).
   const expanding = new Set<string>();
+  // The lowerings of the held value of each name (`expression()`) whose
+  // region is open, each with the type of the read that lowered it, its
+  // region and the values of the names that it reads there.
+  const expanded = new Map<
+    string,
+    (SavedValue & { expression: Expression; type: string })[]
+  >();
 
   /** The held value `v` of the name `name`, which is not a literal, lowered
    *  where `e` reads it. It declines when `v` reads `name` again, has an
@@ -5629,18 +5476,49 @@ function lowerOnce(
       unreadAsAbsent.clear();
       for (const x of nanAccepted) if (!nanForAbsent(x)) declineNanList(x);
     }
-    // The instructions of `v` are those that its lowering adds to the
-    // region that is open here.
-    const [effects, start] = [b.effects, b.current().body.length];
-    expanding.add(name);
+    // A later read of the name, where the region of an earlier lowering of
+    // `v` is open and the names that `v` reads have the same values, reads
+    // that lowering. The value of `v` depends only on those values: it has
+    // no write, and no draw outside a frame of one draw site (below), whose
+    // draws start at its seed at each read. Without it, the values of a
+    // chain of names that each read the previous one several times are
+    // lowered a number of times exponential in its length (CE-2930: a
+    // seeded shuffle is effectful, so the memo of `value()` does not share
+    // it). A name that `v` reads only through the value of another name
+    // needs no check: the interpreter reads it in the bindings of that
+    // value, and a write to it declines. Reads in two regions that do not
+    // enclose each other (the bodies of two `Map`s) lower `v` once each.
+    const readType = engineTypeToString(e.type.type);
+    const entries = (expanded.get(name) ?? []).filter((m) =>
+      b.isOpen(m.region)
+    );
+    const m = entries.find(
+      (m) => m.expression === v && m.type === readType && reusable(m)
+    );
     let x: V;
-    try {
-      x = value(seededValue(v) ?? v)!;
-    } finally {
-      expanding.delete(name);
+    if (m !== undefined) x = m.v;
+    else {
+      // The instructions of `v` are those that its lowering adds to the
+      // region that is open here.
+      const region = b.current();
+      const [effects, start] = [b.effects, region.body.length];
+      expanding.add(name);
+      try {
+        x = value(seededValue(v) ?? v)!;
+      } finally {
+        expanding.delete(name);
+      }
+      if (b.effects !== effects && drawSites(region.body.slice(start)) > 0)
+        decline(e, `the value of \`${name}\`, which has an effect`);
+      entries.push({
+        expression: v,
+        type: readType,
+        v: x,
+        region,
+        reads: savedReads(v),
+      });
+      expanded.set(name, entries);
     }
-    if (b.effects !== effects && drawSites(b.current().body.slice(start)) > 0)
-      decline(e, `the value of \`${name}\`, which has an effect`);
     // A real value where the name is typed integer is read as it is when
     // the engine types the value `v` itself as integer: the engine can type
     // a value more narrowly than the lowering builds it (the call `f(2)` of
@@ -7789,22 +7667,6 @@ function lowerOnce(
     return lists.built(e, length, at);
   };
 
-  const local = (s: Expression, v: V, lane: Lane): V => {
-    if (!widensTo(type(v).lane, lane))
-      decline(
-        s,
-        `a value that is not ${lane}`,
-        typeMismatch(
-          lane,
-          typeToString(type(v), tuples.get(v) ?? -1),
-          type(v).lane === 'complex' && isSubLane(lane, 'real')
-            ? LANE_MISMATCH
-            : OUTSIDE_PROFILE
-        )
-      );
-    return widen(v, lane);
-  };
-
   /** The names of the pattern `p` (a name, `_`, or a `Tuple` of patterns)
    *  of the statement `s`, each with its value and the expression of that
    *  value when there is one, as the interpreter binds them: a `Tuple`
@@ -7872,61 +7734,6 @@ function lowerOnce(
       );
     };
     return xs.some(power) ? 'real' : t;
-  };
-
-  /** The record `v` at the record type `t`, of the same nominal type and
-   *  fields, where `t` holds a real at a field (at any depth) that is an
-   *  integer in `v` (`looseRecord()` of a widened local, CE-1953): `v`
-   *  itself when it is of a subtype of `t`, else the record of its fields,
-   *  each at the type of its field in `t`. No code converts a field: on
-   *  JavaScript, the one target of record locals, an integer is a number.
-   *  `s` is the site of a decline. */
-  const asRecordType = (s: Expression, v: V, t: FieldType): V => {
-    if (isSubType(type(v), t, constant)) return v;
-    const u = type(v);
-    const mismatch = (): never => {
-      const [expected, actual] = [
-        typeToString(t as IRType, -1),
-        typeToString(u, -1),
-      ];
-      return decline(
-        s,
-        `a value of type \`${actual}\` where a record of type \`${expected}\` is read`,
-        typeMismatch(expected, actual)
-      );
-    };
-    if (
-      !isRecord(u) ||
-      t.lane !== 'record' ||
-      u.fields!.length !== t.fields?.length
-    )
-      mismatch();
-    // An opaque field is copied as it is: its type is not its value's.
-    const values = u.fields!.map((f, k) => {
-      const x = records.copying(s, () => records.field(s, v, k));
-      return f.opaque !== undefined || t.fields![k].opaque !== undefined
-        ? x
-        : asRecordType(s, x, t.fields![k]);
-    });
-    // An opaque field stays opaque (the read of a field whose value is
-    // known is that value, of its own type).
-    const fields = values.map((x, k): IRType | undefined => {
-      const f = type(x);
-      const opaque = u.fields![k].opaque;
-      if (opaque !== undefined) return { ...f, opaque };
-      return f.lane === 'integer' && t.fields![k].lane === 'real'
-        ? { ...f, lane: 'real' }
-        : undefined;
-    });
-    const out = records.make(
-      s,
-      values,
-      { nominal: u.nominal, names: u.names },
-      fields,
-      u.head
-    );
-    if (!isSubType(type(out), t, constant)) mismatch();
-    return out;
   };
 
   const block = (e: Fn, want: boolean, entryResult: boolean): V | undefined => {
@@ -8793,36 +8600,12 @@ function lowerOnce(
     return k;
   };
 
-  /** The interval mode: the pieces of the integral being lowered, and the
-   *  function whose body holds it. */
-  let quadrature: { n: number; fn?: string } | undefined;
-  /** The region of the closed form that `ask()` gives for an integral, or
-   *  `undefined` when there is none, when `ask()` or the lowering declines,
-   *  when it is not real, and when it holds a loop or a call, whose function
-   *  would stay defined after the region is discarded. Its only effects are
-   *  reads of `vars` entries, which in the interval mode read the inputs
-   *  object: they are not counted there; `effects` is the number of its
-   *  effects and `reads` the number of those reads (`Builder.reads`). */
-  const closedRegion = (ask: () => Expression | undefined) => {
-    let [effects, reads] = [0, 0];
-    const r = trial(() => {
-      const c = ask();
-      if (c === undefined || facts(c).loop || !facts(c).slice) return undefined;
-      const [e0, r0] = b.mark();
-      const v = scalar(c);
-      [effects, reads] = [b.effects - e0, b.reads - r0];
-      return v;
-    }, true);
-    return r && isSubLane(type(r.yields[0]).lane, 'real')
-      ? Object.assign(r, { effects, reads })
-      : undefined;
-  };
   /** The region of the value that `f` lowers, which is not emitted, or
    *  `undefined` when `f` gives no value or declines; the counts of `b`
    *  (`mark()`) are restored. A decline after a user function began to be
    *  lowered in `f` is rethrown, unless `any`. */
   const trial = (f: () => V | undefined, any = false): Region | undefined => {
-    const [counts, begun, outer] = [b.mark(), fns.begun(), quadrature];
+    const [counts, begun] = [b.mark(), fns.begun()];
     let v: V | undefined;
     const r = b.region([], () => {
       try {
@@ -8835,669 +8618,17 @@ function lowerOnce(
           (!any && fns.begun() !== begun)
         )
           throw error;
-        quadrature = outer;
       }
       return v === undefined ? [] : [v];
     });
     b.restore(counts);
     return v === undefined ? undefined : r;
   };
-  /** The interval mode: `x` is safe to compute before an integral whose
-   *  integrand holds it (an invariant): every head is a pure row of the
-   *  library, which lowers to operations only (no reduction, loop, call,
-   *  conditional or integral, which can throw or run where the integrand
-   *  would not). */
-  const early = new WeakMap<Expression, boolean>();
   /** The row of `x`, a library head that is not a construct or a reduction. */
   const rowNode = (x: Fn) =>
     isLibrary(x) && !CONSTRUCTS.has(x.operator) && !REDUCTIONS.has(x.operator)
       ? rowOfHead(rows, x.operator)
       : undefined;
-  const speculatable = (x: Expression): boolean => {
-    if (!isFunction(x)) return true;
-    let known = early.get(x);
-    if (known === undefined) {
-      known = rowNode(x)?.effect === 'pure' && x.ops.every(speculatable);
-      early.set(x, known);
-    }
-    return known;
-  };
-  /** The integrals lowered as their quadrature, the arm taken when their
-   *  closed form is NaN. */
-  const quadratureOnly = new WeakSet<Expression>();
-  /** `Integrate(f, Limits(t, a, b))` or `NIntegrate(f, a, b)`, of real
-   *  bounds and a real integrand (a function literal of one parameter, or
-   *  a body in the name of the `Limits`): the region `integrate`, whose
-   *  value is within the tolerance of the engine's quadrature. The
-   *  integrand has no effectful operation: the routine chooses its
-   *  samples. */
-  const integralBounds = (bounds: readonly Expression[]): V[] =>
-    bounds.map((x) => {
-      const v = scalar(x);
-      if (!isSubLane(type(v).lane, 'real'))
-        decline(x, 'a bound that is not real');
-      return v;
-    });
-  const integral = (e: Fn, suppliedBounds?: V[]): V => {
-    const [f, limits] = e.ops;
-    // The interval mode: an indefinite integral (no bounds, or a bound
-    // `Nothing`) is its closed form, as on the earlier interval target;
-    // with none it is a function, not a number.
-    if (
-      interval &&
-      e.operator === 'Integrate' &&
-      (e.nops === 1 ||
-        (e.nops === 2 &&
-          isFunction(limits, 'Limits') &&
-          (limits.nops < 3 ||
-            limits.ops.slice(1).some((x) => isSymbol(x, 'Nothing')))))
-    ) {
-      // The engine would read a draw of the integrand once, at compile time.
-      if (!e.isPure) decline(e, 'an integrand with an effect');
-      const c = integralClosedForm(e.ops, options.varsTexts ?? {});
-      if (c === undefined)
-        decline(
-          e,
-          e.engine.angularUnit !== 'rad'
-            ? 'an indefinite integral with an angular unit other than radians (its closed form is not used)'
-            : 'an indefinite integral with no closed form (a function, not a number)'
-        );
-      // The closed form reads the variable of the integral through the
-      // binding of its `Limits`; the code reads the input of that name, so
-      // its occurrences are read with the binding of the scope of the
-      // compilation (its declared type, or no type).
-      const variable =
-        isFunction(limits, 'Limits') && isSymbol(limits.ops[0])
-          ? limits.ops[0].symbol
-          : undefined;
-      return scalar(
-        variable === undefined
-          ? c
-          : c.subs({ [variable]: e.engine.symbol(variable) })
-      );
-    }
-    const bounds =
-      e.operator === 'NIntegrate'
-        ? e.nops === 3
-          ? e.ops.slice(1)
-          : undefined
-        : e.nops === 2 && isFunction(limits, 'Limits') && limits.nops === 3
-          ? limits.ops.slice(1)
-          : undefined;
-    if (bounds === undefined)
-      decline(e, 'an integral that is not of one variable and two bounds');
-    const literal = isFunction(f, 'Function') ? f : undefined;
-    const name = literal
-      ? literal.nops === 2
-        ? parameterName(literal.ops[1])
-        : undefined
-      : isFunction(limits, 'Limits') && isSymbol(limits.ops[0])
-        ? limits.ops[0].symbol
-        : undefined;
-    if (name === undefined || name === 'Nothing')
-      decline(e, 'an integrand that is not a function of one variable');
-    // The routine binds the parameter of a literal, the interpreter the name
-    // of the `Limits`.
-    const variable = isFunction(limits, 'Limits') ? limits.ops[0] : undefined;
-    if (
-      literal &&
-      isSymbol(variable) &&
-      variable.symbol !== 'Nothing' &&
-      variable.symbol !== name
-    )
-      decline(
-        e,
-        'an integrand whose parameter is not the variable of the integral'
-      );
-    // Read both bounds once. Each upper limit supplies one scalar
-    // integral, whose body still sees the original bindings (CE-2868).
-    if (
-      suppliedBounds === undefined &&
-      options.javascript &&
-      !interval &&
-      !bigint &&
-      e.operator === 'Integrate' &&
-      variable !== undefined &&
-      rankOf(bounds[1]) === 1
-    ) {
-      const [lo] = integralBounds([bounds[0]]);
-      const hi = value(bounds[1]);
-      if (hi === undefined || !numbers(hi) || !isSubLane(type(hi).lane, 'real'))
-        decline(bounds[1], 'an upper bound that is not a list of reals');
-      const source = lists.listSource(hi);
-      const k = b.newValue(scalarType('integer'));
-      return region(
-        'build',
-        [source.length],
-        [k],
-        () => {
-          const upper = source.at(k);
-          if (!options.closedIntegrals || !e.isPure)
-            return [integral(e, [lo, upper])];
-          // Give the scalar closed-form search a name for this element.
-          // Keep literal bounds (including infinity) visible to the solver.
-          // Both the formula and its NaN fallback read the same IR values.
-          return withFrame(false, (frame) => {
-            const bind = (prefix: string, v: V) => {
-              let n = prefix;
-              while (
-                n === name ||
-                facts(e).names.has(n) ||
-                lookup(n) ||
-                ce.lookupDefinition(n)
-              )
-                n += '_';
-              ce.declare(n, 'real');
-              frame.names.set(n, { v, role: 'index' });
-              return ce.symbol(n);
-            };
-            ce.pushScope();
-            try {
-              const a = isNumber(bounds[0])
-                ? bounds[0]
-                : bind('lowerBound', lo);
-              const z = bind('upperBound', upper);
-              const domain = ce._fn('Limits', [variable, a, z]);
-              return [scalar(ce._fn('Integrate', [f, domain]))];
-            } finally {
-              ce.popScope();
-            }
-          });
-        },
-        e
-      )[0];
-    }
-    if (
-      suppliedBounds === undefined &&
-      options.javascript &&
-      !interval &&
-      !bigint &&
-      e.operator === 'Integrate' &&
-      literal !== undefined &&
-      inputIR(e.type.type)?.shape.length === 1
-    ) {
-      const parts = fixedListIntegrals(ce, e, literal, name, (leaf) => {
-        const t = inputIR(leaf.type.type);
-        return t?.shape.length === 1 && typeof t.shape[0] === 'number'
-          ? t.shape[0]
-          : undefined;
-      });
-      if (parts !== undefined) {
-        const domain = integralBounds(bounds);
-        const values = parts.map((p) => {
-          if (!isFunction(p, 'Integrate')) decline(e, 'a list integrand');
-          return integral(p, domain);
-        });
-        return b.list(values, { lane: 'real', shape: [values.length] });
-      }
-    }
-    // JavaScript and GLSL: the closed form that the engine gives at compile
-    // time, with the guards of `closedForm()`; with none, a guard that
-    // fails or a closed form that does not lower, the quadrature (which
-    // GLSL declines). Not with a draw, which the engine would read once, and
-    // not for an indefinite integral, a function of its variable. Not when
-    // the closed form reads the variable that no bound reads (its value
-    // outside), or divides by a name that no divisor of `e` reads: it is
-    // NaN or loses its digits where the divisor is 0 or near it
-    // (`∫₀ˣ cos(a·t) dt` is `sin(a·x)/a`).
-    if (
-      options.closedIntegrals &&
-      suppliedBounds === undefined &&
-      !elementIntegrals.has(e) &&
-      e.operator === 'Integrate' &&
-      e.isPure &&
-      !quadratureOnly.has(e) &&
-      !bounds.some((x) => isSymbol(x, 'Nothing'))
-    ) {
-      const [vars, captures] = [options.varsTexts ?? {}, [...b.captures]];
-      const c = closedRegion(() => {
-        const c = closedForm(e, () => integralClosedForm(e.ops, vars));
-        const own = (x: Expression) => facts(x).names.has(name);
-        const allowed = divisors(e, true);
-        // A factor of a number in effect: its names are library constants.
-        const fixed = (f: Expression) =>
-          [...facts(f).names].every((n) => !lookup(n) && held(n)?.library);
-        const nan = (x: Expression): boolean =>
-          isNumber(x) ? x.isNaN === true : isFunction(x) && x.ops.some(nan);
-        return c === undefined ||
-          nan(c) ||
-          (own(c) && !bounds.some(own)) ||
-          divisors(c).some(
-            (f) => !fixed(f) && !allowed.some((g) => g.isSame(f))
-          )
-          ? undefined
-          : c;
-      });
-      if (c !== undefined) {
-        const [effects, reads] = b.mark();
-        c.body.forEach((i) => b.emit(i));
-        b.restore([effects + c.effects, reads + c.reads]);
-        const v = c.yields[0];
-        // The closed form is NaN at a bound where the integrand has an
-        // integrable singularity (`∫ ln(t) dt` from `a` = 0 is
-        // `a − a·ln(a) − …`): there the quadrature runs. An integral whose
-        // quadrature does not lower, or a target with no quadrature (GLSL),
-        // keeps the closed form alone, NaN there.
-        // A list keeps its closed form: its elements need not all be NaN.
-        if (!options.quadrature || type(v).shape.length > 0) return v;
-        quadratureOnly.add(e);
-        try {
-          if (trial(() => integral(e)) === undefined) return v;
-          const nan = apply(e, ofOp('isnan'), [v]);
-          return branch(
-            e,
-            nan,
-            () => integral(e),
-            () => v,
-            true
-          )!;
-        } finally {
-          quadratureOnly.delete(e);
-        }
-      }
-      b.captures.clear();
-      captures.forEach((n) => b.captures.add(n));
-    }
-    // JavaScript: a list integrand of a length known when the program
-    // runs, one quadrature per element (CE-1910).
-    if (
-      suppliedBounds === undefined &&
-      options.javascript &&
-      lists.checks &&
-      e.operator === 'Integrate' &&
-      literal !== undefined &&
-      !elementIntegrals.has(e) &&
-      rankOf(e) === 1
-    )
-      return elementIntegral(e, literal, name, bounds);
-    // The interval mode: the pieces of the partition, measured by the
-    // outermost integral of a body (`intervalQuadratureSize()`) and taken
-    // by every integral in its bounds and its integrand.
-    const outer = quadrature;
-    if (interval && (outer === undefined || outer.fn !== cx.inFunction)) {
-      const size = intervalQuadratureSize(e.ops, 1, true);
-      const refusal = intervalQuadratureRefusal(size);
-      if (refusal !== undefined) decline(e, refusal);
-      quadrature = { n: size.n, fn: cx.inFunction };
-    }
-    const [lo, hi] = suppliedBounds ?? integralBounds(bounds);
-    // A read of a `vars` name in the integrand is not an effect here: it
-    // gives the same value at each sample, as the interpreter's one value
-    // of the name (`Builder.changes()`), so a slider of a plot host can
-    // set a frequency (CE-2922).
-    const effects = b.changes();
-    // The interval mode: a part of the integrand that does not read its
-    // variable and is safe to compute early (`speculatable()`) is lowered
-    // once before the region, and the memo of `value()` reads it there, as
-    // the earlier interval target computed the invariants of an integrand
-    // once. Only the operands of rows and of calls are searched: a part of
-    // an arm or of a scope stays in place. Not with an infinite bound, where
-    // the integrand never runs.
-    const invariant = (x: Expression): void => {
-      if (!isFunction(x)) return;
-      const k = facts(x);
-      if (!k.names.has(name) && k.writes.size === 0 && speculatable(x))
-        value(x);
-      else if (
-        (x.operator === 'Block' && x.nops === 1) ||
-        userBinding(x) !== undefined ||
-        rowNode(x) !== undefined
-      )
-        x.ops.forEach(invariant);
-    };
-    if (interval && !bounds.some((x) => isNumber(x) && x.isInfinity))
-      invariant(literal?.ops[0] ?? f);
-    // The interval mode: the closed form, as on the earlier interval target,
-    // which `_IA.integrateClosed` gives when its scan of the integrand
-    // finds no pole (`print-interval.ts`); otherwise the enclosure. Not
-    // with a draw in a bound: the engine would read one draw, at compile
-    // time, where the bound encloses every draw.
-    const closed =
-      interval && e.operator === 'Integrate' && e.isPure
-        ? closedRegion(() => integralClosedForm(e.ops, options.varsTexts ?? {}))
-        : undefined;
-    const integrand = literal?.ops[0] ?? f;
-    const product = trigProduct(e, bounds, name, integrand);
-    const [out] =
-      product === undefined
-        ? region(
-            'integrate',
-            [lo, hi],
-            ...realBody(e, name, integrand, 'an integrand', true),
-            e,
-            interval ? quadrature!.n : undefined,
-            closed
-          )
-        : region(
-            'integrate.trig',
-            [lo, hi, ...product.values],
-            ...realBody(
-              e,
-              name,
-              integrand,
-              'an integrand',
-              true,
-              product.envelope
-            ),
-            e,
-            undefined,
-            undefined,
-            product.trig
-          );
-    if (b.changes() !== effects) decline(e, 'an integrand with an effect');
-    quadrature = outer;
-    return out;
-  };
-
-  /** JavaScript: the integrand `body` of the variable `name` of `e` as
-   *  `P(t)·g(t)` (`trigProductOf`, library/calculus.ts), with `P` a
-   *  product of sines and cosines of linear arguments, when one bound is a
-   *  literal infinity and the other is not, the engine reads angles in
-   *  radians, and each coefficient, frequency and phase of `P` is pure and
-   *  lowers to a real. The runtime then integrates each frequency of `P` on
-   *  its own when the lobes of the integrand do not give its integral, as
-   *  the interpreter does: `∫₀^∞ sin t·cos(√2·t)/t dt` was `NaN`
-   *  (CE-2670). `trig` is the plan of `P`, and `values` are the values that
-   *  it reads, lowered before the region: a frequency can read an input or
-   *  a name bound in the program, `cos(a·t)` (CE-2912). */
-  const trigProduct = (
-    e: Fn,
-    bounds: readonly Expression[],
-    name: string,
-    body: Expression
-  ): { trig: TrigPlan; values: V[]; envelope: Expression } | undefined => {
-    if (!options.javascript || interval || bigint || !e.isPure) return;
-    const infinite = (x: Expression) => isNumber(x) && x.isInfinity === true;
-    if (bounds.filter(infinite).length !== 1 || ce.angularUnit !== 'rad')
-      return;
-    // The value of `x` at compile time: it reads no name other than a
-    // constant of the library, and no draw.
-    const real = (x: Expression): number | undefined => {
-      if (
-        !x.isPure ||
-        [...facts(x).names].some(
-          (n) =>
-            lookup(n) ||
-            !held(n)?.library ||
-            // A constant of the library that the host maps to an input
-            // (`vars: { Pi: … }`) is read when the code runs.
-            options.vars?.includes(n) === true
-        )
-      )
-        return undefined;
-      const v = x.N();
-      return isNumber(v) && v.im === 0 && Number.isFinite(v.re)
-        ? v.re
-        : undefined;
-    };
-    // A part of `P` that lowers to a real, which the code computes before
-    // the region.
-    const lowersReal = (x: Expression) =>
-      trial(() => {
-        const v = scalar(x);
-        return isSubLane(type(v).lane, 'real') ? v : undefined;
-      }) !== undefined;
-    const product = trigProductOf(
-      ce,
-      body,
-      name,
-      real,
-      (x) => (x.isPure && lowersReal(x) ? x : undefined),
-      trigPlanFits
-    );
-    if (product === null) return;
-    // With one frequency the lobes have a period, and the runtime would not
-    // use the decomposition (`integrateTrigProduct`). Without the values,
-    // only a plan of one sine or cosine is known to have one frequency.
-    const constants = product.parts.map(real);
-    const cosines = (p: TrigPlan): number =>
-      'cos' in p
-        ? 1
-        : 'k' in p
-          ? 0
-          : 'neg' in p
-            ? cosines(p.neg)
-            : 'div' in p
-              ? cosines(p.div[0])
-              : ('add' in p ? p.add : p.mul).reduce(
-                  (n, x) => n + cosines(x),
-                  0
-                );
-    if (constants.every((c) => c !== undefined)) {
-      const trig = trigSumOfPlan(product.plan, constants);
-      if (trig === null || new Set(trig.map((t) => Math.abs(t.omega))).size < 2)
-        return;
-    } else if (cosines(product.plan) < 2) return;
-    // The envelope is made of new nodes (`Divide(1, d)`, a `Multiply` of
-    // the other factors): when it does not lower to a real, the integral
-    // keeps the plain quadrature rather than declining.
-    const lowers = trial(() =>
-      withFrame(true, (frame) => {
-        frame.names.set(name, {
-          v: b.newValue(scalarType('real')),
-          role: 'index',
-        });
-        const g = scalar(product.envelope);
-        return isSubLane(type(g).lane, 'real') ? g : undefined;
-      })
-    );
-    if (lowers === undefined) return;
-    return {
-      trig: product.plan,
-      values: product.parts.map((x) => scalar(x)),
-      envelope: product.envelope,
-    };
-  };
-
-  /** The rank of the engine type of `x`: 0 for a scalar, 1 for a flat
-   *  list, `undefined` for another type or one not settled. */
-  const rankOf = (x: Expression): number | undefined => {
-    const n = inputIR(x.type.type)?.shape.length;
-    return n === 0 || n === 1 ? n : undefined;
-  };
-
-  /** Whether the body `x` of an integrand, a list, is element by element
-   *  in its list operands (CE-1910): each node of list type that reads a
-   *  name of `vars` (the variables of the integrals around it) is a `Block`
-   *  of one expression, an `If` or a `Which` of scalar conditions, an
-   *  `Integrate` of a function literal of one parameter (added to
-   *  `integrals`), or a row of the library that threads over its operands.
-   *  A list that reads none of `vars` is a list operand (`leaves`); a
-   *  scalar is kept (`scalars`); an `If` or a `Which` sets
-   *  `arms.conditional`. */
-  const elementPlan = (
-    x: Expression,
-    vars: ReadonlySet<string>,
-    leaves: Expression[],
-    integrals: Fn[],
-    scalars: Expression[],
-    arms: { conditional: boolean }
-  ): boolean => {
-    const rank = rankOf(x);
-    if (rank === undefined) return false;
-    if (rank === 0) {
-      scalars.push(x);
-      return true;
-    }
-    if (![...facts(x).names].some((n) => vars.has(n))) {
-      leaves.push(x);
-      return true;
-    }
-    if (!isFunction(x) || !isLibrary(x)) return false;
-    const each = (ys: readonly Expression[], within = vars) =>
-      ys.every((y) => elementPlan(y, within, leaves, integrals, scalars, arms));
-    const scalar = (y: Expression) => {
-      if (rankOf(y) !== 0) return false;
-      scalars.push(y);
-      return true;
-    };
-    switch (x.operator) {
-      case 'Block':
-        return x.nops === 1 && each(x.ops);
-      case 'If':
-        arms.conditional = true;
-        return x.nops >= 2 && scalar(x.ops[0]) && each(x.ops.slice(1));
-      case 'Which':
-        arms.conditional = true;
-        return (
-          x.nops % 2 === 0 &&
-          x.ops.every((y, j) => (j % 2 === 0 ? scalar(y) : each([y])))
-        );
-      case 'Integrate': {
-        const [f, limits] = x.ops;
-        const name =
-          isFunction(f, 'Function') && f.nops === 2
-            ? parameterName(f.ops[1])
-            : undefined;
-        if (
-          x.nops !== 2 ||
-          name === undefined ||
-          !isFunction(limits, 'Limits') ||
-          limits.nops !== 3 ||
-          !isSymbol(limits.ops[0], name) ||
-          !limits.ops.slice(1).every(scalar)
-        )
-          return false;
-        integrals.push(x);
-        return each([(f as Fn).ops[0]], new Set([...vars, name]));
-      }
-    }
-    const row = rowOfHead(rows, x.operator, x.nops);
-    return (
-      row !== undefined &&
-      row.threads &&
-      row.effect === 'pure' &&
-      row.signatures.every(
-        ([args, result]) => !args.includes('list') && result !== 'element'
-      ) &&
-      each(x.ops)
-    );
-  };
-
-  /** `Integrate(f, Limits(t, a, b))` on JavaScript of a function literal
-   *  whose body is a list of a length known when the program runs, element
-   *  by element in its list operands (`elementPlan()`): a build over the
-   *  index of those lists, whose element is the quadrature of the body
-   *  with each list operand read as its element at the index, as the
-   *  interpreter integrates each element of the evaluated integrand. The
-   *  list operands and the bounds are read once, before the build. Two
-   *  lengths that differ throw (`agree()` of `lower-lists.ts`), as the
-   *  interpreter's value is an error (CE-1910). Under an `If` or a `Which`
-   *  the lists must have one length before the program runs: an arm that
-   *  is not taken does not read its lists, so their lengths need not
-   *  agree. */
-  const elementIntegral = (
-    e: Fn,
-    literal: Fn,
-    name: string,
-    bounds: readonly Expression[]
-  ): V => {
-    const leaves: Expression[] = [];
-    const integrals: Fn[] = [];
-    const scalars: Expression[] = [];
-    const arms = { conditional: false };
-    const body = literal.ops[0];
-    const refuse = () =>
-      decline(
-        e,
-        'a list integrand that is not element by element in lists that do not read the variable'
-      );
-    if (
-      !elementPlan(body, new Set([name]), leaves, integrals, scalars, arms) ||
-      leaves.length === 0
-    )
-      refuse();
-    // A scalar part that reads a list operand would read its element.
-    const names = new Set(leaves.flatMap((l) => [...facts(l).names]));
-    if (scalars.some((s) => [...facts(s).names].some((n) => names.has(n))))
-      refuse();
-    const sources = leaves.map((l) => {
-      const v = value(l);
-      if (v === undefined || !numbers(v) || !isSubLane(type(v).lane, 'real'))
-        decline(l, 'a list integrand whose list is not a list of reals');
-      return lists.listSource(v);
-    });
-    if (lists.conflictingLengths(sources.map((s) => s.length)))
-      decline(e, 'lists of different lengths');
-    let length = sources[0].length;
-    for (const s of sources.slice(1)) {
-      const fixed = lists.knownLength(length);
-      if (
-        arms.conditional &&
-        s.length !== length &&
-        (fixed === undefined || fixed !== lists.knownLength(s.length))
-      )
-        decline(
-          e,
-          'a list integrand with a condition whose lists can have different lengths'
-        );
-      length = lists.agreedLength(e, length, s.length)!;
-    }
-    const domain = integralBounds(bounds);
-    const k = b.newValue(scalarType('integer'));
-    return region(
-      'build',
-      [length],
-      [k],
-      () => {
-        const marked = integrals.filter((x) => !elementIntegrals.has(x));
-        marked.forEach((x) => elementIntegrals.add(x));
-        leaves.forEach((l, j) => elementLeaves.set(l, sources[j].at(k)));
-        try {
-          return [integral(e, domain)];
-        } finally {
-          leaves.forEach((l) => elementLeaves.delete(l));
-          marked.forEach((x) => elementIntegrals.delete(x));
-        }
-      },
-      e
-    )[0];
-  };
-
-  /** The parameter and the body of a region of one real parameter, bound to
-   *  `name`: the real value of `body` (`what`: the body, in a decline), and
-   *  with an `envelope`, its real value too, the second yield. */
-  const realBody = (
-    e: Fn,
-    name: string,
-    body: Expression,
-    what: string,
-    log = false,
-    envelope?: Expression
-  ): [V[], () => V[]] => {
-    const t = b.newValue(scalarType('real'));
-    return [
-      [t],
-      () =>
-        withFrame(true, (frame) => {
-          frame.names.set(name, { v: t, role: 'index' });
-          const y = scalar(body);
-          if (!isSubLane(type(y).lane, 'real'))
-            decline(e, `${what} that is not real`);
-          // The second yield: the envelope of `integrate.trig`.
-          const second = (): V[] => {
-            if (envelope === undefined) return [];
-            const g = scalar(envelope);
-            if (!isSubLane(type(g).lane, 'real'))
-              decline(e, `${what} whose envelope is not real`);
-            return [g];
-          };
-          // A sample that is not finite: its finite value in log space, if any.
-          const form =
-            log && options.javascript && logSpaceProduct(body, [name]);
-          if (!form) return [y, ...second()];
-          const big = b.constant(Infinity, 'real');
-          const fin = (v: V) => apply(e, 'Less', [apply(e, 'Abs', [v]), big]);
-          const keep = () => y;
-          const alt = () => {
-            const w = scalar(form);
-            return branch(e, fin(w), () => w, keep, true);
-          };
-          return [branch(e, fin(y), keep, alt, true)!, ...second()];
-        }),
-    ];
-  };
-
   /** The binding of the local that `e` writes as `name`: a local declared
    *  in the walk (not a constant), outside no loop frame around `e`. */
   const writable = (e: Fn, name: Expression): Binding => {
@@ -9596,761 +8727,9 @@ function lowerOnce(
     );
   };
 
-  /** A write other than an assignment of one name to a local declared
-   *  with a union of scalar types (`Binding.sum`) declines. */
-  const sumWrite = (e: Fn): never =>
-    decline(
-      e,
-      'a write other than `=` of one name to a local declared with a union type (`real | string`)'
-    );
-
-  const assign = (e: Fn, want: boolean): V | undefined => {
-    const name = e.ops[0];
-    if (isFunction(name, 'Tuple')) return parallelAssign(e, name, want);
-    // `Assign(At(x, i), v)`: the store of a cell of an array.
-    if (isFunction(name, 'At')) {
-      const stored = arrays.store(e);
-      if (stored !== undefined) return stored;
-    }
-    const owned = isSymbol(name) ? lookup(name.symbol) : undefined;
-    if (owned?.binding.role === 'list') {
-      // `Assign(L, ReplaceAt(L, i, v))`, the only write of `L` that
-      // `inPlace()` admits besides `AddTo`.
-      const r = e.ops[1];
-      if (!isFunction(r, 'ReplaceAt') || r.nops !== 3 || !isSymbol(r.ops[0]))
-        decline(e, 'a write to a list local other than `ReplaceAt`');
-      return listWrite(e, owned, r.ops[1], () => scalar(r.ops[2]), false, want);
-    }
-    const binding = writable(e, name);
-    if (binding.grid !== undefined) {
-      // A list of lists of a variable of the engine (CE-1721), written by a
-      // statement of the body (`assignedNames()`): a list of rank 2 of
-      // numbers of its lane, which the entry returns.
-      const x = value(e.ops[1]);
-      const t = x === undefined ? undefined : type(x);
-      if (
-        t === undefined ||
-        t.shape.length !== 2 ||
-        tuples.has(x!) ||
-        !isSubLane(t.lane, binding.grid)
-      ) {
-        const actual =
-          t === undefined ? 'nothing' : typeToString(t, tuples.get(x!) ?? -1);
-        decline(
-          e,
-          `a value of type \`${actual}\` written to a list of lists of ${binding.grid} elements`,
-          typeMismatch(`list<list<${binding.grid}>>`, actual, OUTSIDE_PROFILE)
-        );
-      }
-      binding.v = x!;
-      return binding.v;
-    }
-    if (binding.known) {
-      // A list local whose elements are known when the code is emitted
-      // (CE-1925): another such list, of any length and elements.
-      const r = e.ops[1];
-      const x = isEmptyList(r) ? emptyKnown(r) : value(r);
-      if (x === undefined || !knownElements.has(x))
-        decline(
-          e,
-          'a write of a list whose elements are not known when the code is emitted to a local that holds such a list'
-        );
-      binding.v = x;
-      binding.lane = type(x).lane;
-      return x;
-    }
-    if (binding.whole !== undefined) {
-      // A list local written whole (`wholeLocal()`).
-      const r = e.ops[1];
-      const x = isEmptyList(r) ? undefined : value(r);
-      if (x === undefined && !isEmptyList(r)) decline(e, 'a write of no value');
-      binding.v = fitWhole(e, x, binding.whole, binding.lane!);
-      return binding.v;
-    }
-    if (binding.rows !== undefined) {
-      // A local that holds a list of lists of run-time length (CE-1736):
-      // the value is another such list. A list of reals written to one of
-      // integers widens it, as the interpreter does: the lowering again
-      // puts the local on the real lane from its declaration (`WidenList`).
-      const x = wholeRows(e.ops[1]);
-      const elements = rowsElements.get(x);
-      if (type(x).lane !== 'rows' || elements === undefined)
-        decline(
-          e,
-          `a value of type \`${typeToString(type(x), tuples.get(x) ?? -1)}\` written to a local that holds a list of lists of run-time length`
-        );
-      if (binding.rows.lane === 'integer' && elements === 'real')
-        try {
-          decline(
-            e,
-            'a list of lists of reals written to a local that holds one of integers'
-          );
-        } catch (d) {
-          throw new WidenList(d as Decline, binding.rows.declaration);
-        }
-      binding.v = x;
-      // The value of the write is read whole only where it is admitted
-      // (`wholeOnly()`): a statement gives none.
-      return want ? x : undefined;
-    }
-    // A record local written whole (CE-1919): a record of a subtype of the
-    // type that a loop carries, of the same nominal type and fields.
-    if (binding.record !== undefined) {
-      const x = value(e.ops[1]);
-      // A string field of another value, or a real where the local holds an
-      // integer (CE-1953): the lowering again drops the constants of the
-      // local's string fields and puts its integer fields on the real lane
-      // from its declaration (`looseRecord()`).
-      if (
-        x !== undefined &&
-        binding.recordDeclaration !== undefined &&
-        !wide.has(binding.recordDeclaration) &&
-        !isSubType(type(x), binding.record, constant) &&
-        isSubType(
-          integerAsReal(type(x)),
-          looseRecord(binding.record, true) as FieldType,
-          constant
-        )
-      )
-        try {
-          decline(
-            e,
-            'a record of another string field, or of a real field where the local holds an integer, written to a local that holds a record'
-          );
-        } catch (d) {
-          throw new WidenList(d as Decline, binding.recordDeclaration);
-        }
-      if (
-        x === undefined ||
-        (!isSubType(type(x), binding.record, constant) &&
-          !isSubType(integerAsReal(type(x)), binding.record, constant))
-      ) {
-        const expected = typeToString(binding.record as IRType, -1);
-        const actual = x === undefined ? 'nothing' : typeToString(type(x), -1);
-        decline(
-          e,
-          `a value of type \`${actual}\` written to a local that holds a record of type \`${expected}\``,
-          typeMismatch(expected, actual)
-        );
-      }
-      // An integer field where the widened local holds a real (CE-1953).
-      const y = asRecordType(e, x, binding.record);
-      binding.v = y;
-      return y;
-    }
-    // A local that holds an array: another array of the same cells.
-    if (binding.lane === 'array') {
-      const x = value(e.ops[1])!;
-      if (!sameFields(type(x), type(binding.v)))
-        decline(
-          e,
-          `a value of type \`${typeToString(type(x))}\` written to a local that holds an \`${typeToString(type(binding.v))}\``,
-          typeMismatch(
-            typeToString(type(binding.v), tuples.get(binding.v) ?? -1),
-            typeToString(type(x), tuples.get(x) ?? -1)
-          )
-        );
-      binding.v = x;
-      stageWrite(name, binding);
-      return x;
-    }
-    // The rows of `Chunk` or `Partition` are the result only.
-    if (binding.lane === 'rows')
-      decline(
-        e,
-        `a write of ${isSymbol(name) ? `\`${name.symbol}\`` : 'a local'}, a local that holds the rows of a \`Chunk\` or a \`Partition\``
-      );
-    // A colour local: a colour of any space, in OKLCh when the local is
-    // (`wide`), marked `mixed` when the local is (`marked`).
-    if (binding.color !== undefined) {
-      const x = scalar(e.ops[1]);
-      if (type(x).lane !== 'color' || type(x).shape.length > 0)
-        decline(
-          e,
-          `a value of type \`${typeToString(type(x))}\` written to a local that holds a colour`,
-          typeMismatch('color', typeToString(type(x), tuples.get(x) ?? -1))
-        );
-      binding.v = binding.color.wide
-        ? colors.mixed(e, x)
-        : binding.color.marked
-          ? colors.marked(e, x)
-          : x;
-      stageWrite(name, binding);
-      return binding.v;
-    }
-    // A local declared with a union of scalar types (`Binding.sum`): a
-    // value of an arm, or of a sum of some of them.
-    if (binding.sum !== undefined) {
-      const x = value(moved(e.ops[1]));
-      if (x === undefined || !isSubType(type(x), binding.sum)) {
-        const expected = typeToString(binding.sum, -1);
-        const actual =
-          x === undefined
-            ? 'nothing'
-            : typeToString(type(x), tuples.get(x) ?? -1);
-        decline(
-          e,
-          `a value of type \`${actual}\` written to a local of type \`${expected}\``,
-          typeMismatch(expected, actual)
-        );
-      }
-      binding.v = x;
-      // The value of the write can be a sum: a statement gives none.
-      return want ? x : undefined;
-    }
-    const v = local(e, scalar(e.ops[1]), binding.lane!);
-    binding.v = v;
-    stageWrite(name, binding);
-    return v;
-  };
-
-  /** `Assign(Tuple(a_1, …, a_n), Tuple(e_1, …, e_n))` of locals: every
-   *  `e_i` is evaluated, then every `a_i` is written. */
-  const parallelAssign = (e: Fn, names: Fn, want: boolean): undefined => {
-    const values = e.ops[1];
-    if (!isFunction(values, 'Tuple') || values.nops !== names.nops)
-      decline(
-        e,
-        'a parallel assignment whose value is not a `Tuple` of the same length'
-      );
-    const seen = names.ops.map((x) => (isSymbol(x) ? x.symbol : ''));
-    if (new Set(seen).size !== seen.length)
-      decline(e, 'a parallel assignment that writes a name twice');
-    const bindings = names.ops.map((x) => writable(e, x));
-    // A local that holds a list of lists of run-time length is written by
-    // `assign()` only, which checks the lane of its elements.
-    bindings.forEach((x, k) => {
-      if (x.record !== undefined)
-        decline(
-          e,
-          `a parallel write of ${seen[k] ? `\`${seen[k]}\`` : 'a local'}, a local that holds a record`
-        );
-      if (x.lane === 'rows')
-        decline(
-          e,
-          `a parallel write of ${seen[k] ? `\`${seen[k]}\`` : 'a local'}, a local that holds a list of lists of run-time length`
-        );
-    });
-    if (bindings.some((x) => x.sum !== undefined)) sumWrite(e);
-    const vs = values.ops.map((x, k) => local(e, scalar(x), bindings[k].lane!));
-    bindings.forEach((x, k) => {
-      x.v = vs[k];
-      stageWrite(names.ops[k], x);
-    });
-    if (want) decline(e, 'the value of a parallel assignment');
-    return undefined;
-  };
-
-  /** `AddTo(s, e)` of a local `s` is `Assign(s, Add(s, e))`; `AddTo(At(L,
-   *  i), e)` of a list local written in place adds `e` to its element `i`,
-   *  `i` evaluated once, before `e`. */
-  const addTo = (e: Fn, want: boolean): V | undefined => {
-    if (e.nops !== 2) decline(e, `AddTo with ${e.nops} operands`);
-    const [target, increment] = e.ops;
-    if (isFunction(target, 'At')) {
-      const owned = isSymbol(target.ops[0])
-        ? lookup(target.ops[0].symbol)
-        : undefined;
-      // A cell of an array (`lower-arrays.ts`).
-      if (
-        owned?.binding.whole === undefined &&
-        owned?.binding.role !== 'list'
-      ) {
-        const stored = arrays.addTo(e);
-        if (stored !== undefined) return stored;
-      }
-      // A list local written whole (a list variable of the engine that the
-      // function assigns, CE-1662): `Assign(L, ReplaceAt(L, i, L[i] + v))`,
-      // `i` evaluated once, before `v`, as the interpreter does. A write
-      // of `L` in `v` would be lost: it declines.
-      if (owned?.binding.whole !== undefined && target.nops === 2) {
-        const name = (target.ops[0] as Expression & { symbol: string }).symbol;
-        if (facts(increment).writes.has(name))
-          decline(
-            e,
-            `\`AddTo\` of an element of \`${name}\` whose value writes it`
-          );
-        const binding = writable(e, target.ops[0]);
-        const v = replaced(e, binding.v, target.ops[1], (old) =>
-          apply(e, 'Add', [old(), scalar(increment)])
-        );
-        binding.v = fitWhole(e, v, binding.whole!, binding.lane!);
-        return binding.v;
-      }
-      if (owned?.binding.role !== 'list' || target.nops !== 2)
-        decline(
-          e,
-          '`AddTo` of an element of a list that is not a list local written in place'
-        );
-      return listWrite(
-        e,
-        owned,
-        target.ops[1],
-        () => scalar(increment),
-        true,
-        want
-      );
-    }
-    const binding = writable(e, target);
-    if (binding.sum !== undefined) sumWrite(e);
-    const before = binding.v;
-    const v = local(
-      e,
-      apply(e, 'Add', [before, scalar(increment)]),
-      binding.lane!
-    );
-    binding.v = v;
-    stageWrite(target, binding);
-    return v;
-  };
-
-  /** The array of each list local of integer elements whose lane comes from
-   *  its value, and its declaration (`listLocal()`). */
-  const widenable = new Map<V, Expression>();
-
-  /** `ReplaceAt(L, i, v)` as a value (a write of a list local is
-   *  `assign()`): the list `L` of numbers or of booleans with its element
-   *  at `i` (from 1, from the end when negative) replaced by `v`, a build
-   *  that copies the others; of an integer list and a real `v`, a list of
-   *  reals, as the interpreter's. The interpreter leaves an index that is 0
-   *  or out of range unevaluated and gives an error for one that is not an
-   *  integer: a constant index declines, one known at run time throws
-   *  (`wix`, JavaScript only). */
-  const replaceAt = (e: Fn): V => {
-    if (e.nops !== 3) decline(e, '`ReplaceAt` with an index for each level');
-    return replaced(e, value(e.ops[0])!, e.ops[1], () => scalar(e.ops[2]));
-  };
-
-  /** The list `l` with its element at the index `index` replaced by the
-   *  value `make(old)`, where `old()` reads the element that it replaces
-   *  (`replaceAt()`; `AddTo(At(L, i), v)` of a list local written whole,
-   *  `addTo()`). The index is evaluated once, before the value. */
-  const replaced = (
-    e: Fn,
-    l: V,
-    index: Expression,
-    make: (old: () => V) => V
-  ): V => {
-    const t = type(l);
-    if (
-      t.shape.length !== 1 ||
-      tuples.has(l) ||
-      !(isSubLane(t.lane, 'real') || t.lane === 'boolean')
-    )
-      decline(
-        e,
-        '`ReplaceAt` of a value that is not a list of reals, integers or booleans'
-      );
-    const i = scalar(index);
-    if (!isSubLane(type(i).lane, 'real'))
-      decline(index, 'an index that is not a number');
-    const n = t.shape[0];
-    const c = constant(i);
-    const source = lists.listSource(l);
-    // The value, after the index is checked: a constant index of a list of
-    // a stated length is the position `at`.
-    const element = (k: V): V => {
-      const x = make(() => source.at(k));
-      if ((type(x).lane === 'boolean') !== (t.lane === 'boolean'))
-        decline(
-          e,
-          `\`ReplaceAt\` of a ${type(x).lane} value in a list of ${t.lane} elements`
-        );
-      if (!isSubLane(type(x).lane, 'real') && type(x).lane !== 'boolean')
-        decline(e, `ReplaceAt of a ${type(x).lane} value`);
-      return x;
-    };
-    let k: V;
-    // A constant index 0 or not an integer: the interpreter leaves the form
-    // unevaluated or gives an error, whatever the length.
-    if (c !== undefined && (c === 0 || !Number.isInteger(c)))
-      decline(
-        e,
-        `the index ${c} of \`ReplaceAt\` (the interpreter gives no list)`
-      );
-    if (c !== undefined && typeof n === 'number') {
-      const at = elementIndex(n, c);
-      if (at === undefined)
-        decline(
-          e,
-          `the index ${c} of \`ReplaceAt\` of a list of ${n} elements (the interpreter leaves it unevaluated)`
-        );
-      k = b.constant(at, 'integer');
-      // A target with no run-time lengths (GLSL) builds no list: the list
-      // of the elements.
-      if (options.runtimeLengths === false) {
-        const x = element(k);
-        return list(
-          e,
-          Array.from({ length: n }, (_, j) =>
-            j === at ? x : source.at(b.constant(j, 'integer'))
-          )
-        );
-      }
-    } else {
-      if (!options.javascript)
-        decline(
-          e,
-          c !== undefined
-            ? '`ReplaceAt` at a constant index of a list of a length known at run time (JavaScript only)'
-            : '`ReplaceAt` at an index known at run time (JavaScript only)'
-        );
-      k = b.op(
-        'wix',
-        [typeof n === 'number' ? b.constant(n, 'integer') : n.v, i],
-        scalarType('integer')
-      );
-    }
-    const x = element(k);
-    return lists.built(e, source.length, (j) =>
-      branch(
-        e,
-        apply(e, 'Equal', [j, k]),
-        () => x,
-        () => source.at(j),
-        true
-      )!
-    );
-  };
-
   /** The binding of the list local whose array is the value of its block
    *  (`block()`), read with no copy (`symbol()`). */
   let whole: Binding | undefined;
-
-  /** A copy of the array `v` on the lane `lane` (effectful: it keeps its
-   *  place among the writes of `v`). */
-  const listCopy = (v: V, lane: Lane): V =>
-    b.op(
-      lane === 'integer'
-        ? 'copy.int'
-        : lane === 'boolean'
-          ? 'copy.bool'
-          : 'copy',
-      [v],
-      { lane, shape: type(v).shape }
-    );
-
-  /** A write of the element `index` of the list local `owned`, in place:
-   *  the value `value()` (`add`: plus the element), evaluated after the
-   *  index. An index that is 0, not an integer or out of range fails at
-   *  run time (`wix`); a constant one out of a stated length declines. */
-  const listWrite = (
-    e: Fn,
-    owned: { binding: Binding; outer: boolean },
-    index: Expression,
-    value: () => V,
-    add: boolean,
-    want: boolean
-  ): undefined => {
-    if (want) decline(e, 'the value of a write to a list local');
-    if (owned.outer)
-      decline(e, 'a write in a loop to a local declared outside it');
-    const l = owned.binding.v;
-    const t = type(l);
-    const i = scalar(index);
-    if (!isSubLane(type(i).lane, 'real'))
-      decline(index, 'an index that is not a number');
-    const [n, c] = [t.shape[0], constant(i)];
-    let k: V;
-    if (c !== undefined && typeof n === 'number') {
-      const at = elementIndex(n, c);
-      if (at === undefined)
-        decline(
-          e,
-          `the index ${c} of a write to a list of ${n} elements (the interpreter gives an error)`
-        );
-      k = b.constant(at, 'integer');
-    } else
-      k = b.op(
-        'wix',
-        [typeof n === 'number' ? b.constant(n, 'integer') : n.v, i],
-        scalarType('integer')
-      );
-    const element = elementType(t);
-    const x = add
-      ? apply(e, 'Add', [b.op('get', [l, k], element), value()])
-      : value();
-    if (type(x).shape.length > 0 || !isSubLane(type(x).lane, t.lane)) {
-      const mismatch = () =>
-        decline(
-          e,
-          `a ${type(x).lane} value written to a list of ${t.lane} elements (the interpreter changes the type of the list)`,
-          typeMismatch(
-            typeToString(element, -1),
-            typeToString(type(x), tuples.get(x) ?? -1),
-            type(x).shape.length === 0 ? LANE_MISMATCH : OUTSIDE_PROFILE
-          )
-        );
-      // A real written to a list of integers of no declared type: the
-      // interpreter widens the list to reals, and the lowering again puts
-      // the local on the real lane from its declaration (`WidenList`).
-      const s = widenable.get(l);
-      if (
-        s !== undefined &&
-        type(x).shape.length === 0 &&
-        type(x).lane === 'real'
-      )
-        try {
-          mismatch();
-        } catch (d) {
-          throw new WidenList(d as Decline, s);
-        }
-      mismatch();
-    }
-    b.op(t.lane === 'boolean' ? 'set.bool' : 'set', [l, k, x], element);
-    return undefined;
-  };
-
-  /** The binding of the list local `name` of the value `v`, which the
-   *  statements of its scope (`scope`, in its block after the declaration)
-   *  write in place: a copy of `v` that the local owns, of the lane that
-   *  its declared type (`typeName`, `listType`) or `v` gives. JavaScript
-   *  only. */
-  const listLocal = (
-    s: Fn,
-    scope: readonly Expression[],
-    name: string,
-    v: V,
-    [typeName, listType]: [string, ReturnType<typeof inputType>]
-  ): Binding => {
-    const misuse = scope.reduce<Misuse>(
-      (m, x) => worse(m, inPlace(x, name)),
-      undefined
-    );
-    if (misuse === 'write')
-      decline(
-        s,
-        'a write to a constant (the interpreter refuses it) or to a list local other than `ReplaceAt` or `AddTo` of an element'
-      );
-    if (!options.javascript || bigint)
-      decline(s, 'a list local that its block writes (JavaScript only)');
-    const t = type(v);
-    if (
-      t.shape.length !== 1 ||
-      tuples.has(v) ||
-      !(isSubLane(t.lane, 'real') || t.lane === 'boolean')
-    )
-      decline(
-        s,
-        'a list local written in place that is not a list of reals, integers or booleans'
-      );
-    let lane = t.lane;
-    if (listType !== undefined) {
-      const [m, n] = [listType.shape[0], t.shape[0]];
-      if (
-        listType.shape.length !== 1 ||
-        !['real', 'integer', 'boolean'].includes(listType.lane) ||
-        !isSubLane(t.lane, listType.lane) ||
-        (typeof m === 'number' && typeof n === 'number' && m !== n)
-      )
-        decline(
-          s,
-          `a value of type \`${typeToString(t, -1)}\` for a list local of type \`${typeName}\``
-        );
-      lane = listType.lane;
-    } else if (lane === 'integer' && typeName === 'unknown' && wide.has(s))
-      lane = 'real';
-    if (misuse === 'read')
-      decline(
-        s,
-        `the list local \`${name}\`, written in place, read in a function literal (a capture)`
-      );
-    const copy = listCopy(v, lane);
-    if (listType === undefined && typeName === 'unknown' && lane === 'integer')
-      widenable.set(copy, s);
-    return { v: copy, lane, role: 'list' };
-  };
-
-  /** The worst use of the list local `name` in `x` (a `write` is worse than
-   *  a `read`), or `undefined` when each write is the target of
-   *  `Assign(name, ReplaceAt(name, i, v))` or of `AddTo(At(name, i), e)`
-   *  and no function literal reads `name`. A `read` is a read in a function
-   *  literal (a capture), which can run after a later write; a `write` any
-   *  other write. Any other read is a copy of the array (`symbol()`), or
-   *  `At(name, i)` and `Length(name)`, in order with the writes. */
-  const inPlace = (x: Expression, name: string): Misuse => {
-    if (isSymbol(x)) return undefined;
-    const all = (ys: readonly Expression[]) =>
-      ys.reduce<Misuse>((m, y) => worse(m, inPlace(y, name)), undefined);
-    if (isDictionary(x)) return all(x.values);
-    if (!isFunction(x)) return undefined;
-    const own = (y: Expression | undefined) => isSymbol(y, name);
-    switch (x.operator) {
-      case 'At':
-        // The interpreter reads the list before the index, so a write to
-        // it in the index is not seen by the read.
-        if (x.nops === 2 && own(x.ops[0]))
-          return facts(x.ops[1]).writes.has(name)
-            ? 'write'
-            : inPlace(x.ops[1], name);
-        break;
-      case 'Assign': {
-        const t = x.ops[0];
-        const r = x.ops[1];
-        if (
-          own(t) &&
-          isFunction(r, 'ReplaceAt') &&
-          r.nops === 3 &&
-          own(r.ops[0])
-        )
-          // The interpreter reads the list before the index and the value:
-          // a write to it there would be lost, not made in place.
-          return r.ops.slice(1).some((y) => facts(y).writes.has(name))
-            ? 'write'
-            : all(r.ops.slice(1));
-        if (own(t) || (isFunction(t, 'Tuple') && t.ops.some(own)))
-          return 'write';
-        break;
-      }
-      case 'AddTo': {
-        const t = x.ops[0];
-        if (isFunction(t, 'At') && t.nops === 2 && own(t.ops[0])) {
-          // The interpreter reads the list before the added value
-          // (`addToSteps()`), so a write to it there is lost. It sees a write
-          // in the index; that one declines too, a crafted case.
-          const ys = [t.ops[1], ...x.ops.slice(1)];
-          return ys.some((y) => facts(y).writes.has(name)) ? 'write' : all(ys);
-        }
-        if (own(t)) return 'write';
-        break;
-      }
-      case 'Declare':
-        if (own(x.ops[0])) return 'write';
-        break;
-      case 'Function':
-        // A capture: the function can read the array after a write.
-        return worse(all(x.ops), mentions(x, name) ? 'read' : undefined);
-    }
-    return all(x.ops);
-  };
-  const mentions = (x: Expression, name: string): boolean =>
-    isSymbol(x, name) ||
-    (isDictionary(x) && x.values.some((y) => mentions(y, name))) ||
-    (isFunction(x) && x.ops.some((y) => mentions(y, name)));
-
-  /** A local `name` of no stated type, declared with the value `init`,
-   *  `List()`, and written whole in `scope` (`rebuiltOnly()`), holds a list
-   *  whose elements are known when the code is emitted (`Binding.known`;
-   *  CE-1925) when a write gives a list that a list local written whole
-   *  (`wholeLocal()`) cannot hold: one that is not a list of numbers, of
-   *  booleans or of points of numbers (pairs of a key and a value). The
-   *  interpreter types such a local `list`, so a write of any list is
-   *  valid; a local declared with another value has the type of that
-   *  value, which a later write must keep. */
-  const knownListLocal = (
-    scope: readonly Expression[],
-    name: string,
-    init: Expression
-  ): boolean => {
-    if (!options.javascript || bigint || !isEmptyList(init)) return false;
-    // An element that a list local written whole cannot hold: a string, a
-    // dictionary or a record, or a tuple with an element that is not a
-    // number (a pair `(k, v)` of a key and a value). The test is positive:
-    // a write whose type states no element (`p = if c { [...p, i] } else
-    // { p }`, `b = [...b, ...a]`) keeps the local a list local written
-    // whole, as before.
-    const unheld = (t: Type): boolean =>
-      isSubtype(t, 'string') ||
-      isSubtype(t, 'dictionary') ||
-      isSubtype(t, 'record') ||
-      (typeof t === 'object' &&
-        t.kind === 'tuple' &&
-        t.elements.some((x) => !isSubtype(x.type, 'number')));
-    // A `List` literal written, or joined to the local.
-    const literal = (y: Expression): boolean =>
-      isFunction(y, 'List') && y.ops.some((x) => unheld(x.type.type));
-    const written = (v: Expression): boolean =>
-      isFunction(v, 'ListJoin') ? v.ops.some(literal) : literal(v);
-    const other = (x: Expression): boolean =>
-      isFunction(x) &&
-      ((x.operator === 'Assign' &&
-        isSymbol(x.ops[0], name) &&
-        written(x.ops[1])) ||
-        x.ops.some(other));
-    return scope.some(other);
-  };
-
-  /** Every write of the local `name` in `scope` (the statements of its block
-   *  after its declaration) is `Assign(name, value)` of a whole value: no
-   *  `ReplaceAt(name, …)` value and no `AddTo` (the forms written in place,
-   *  `listLocal()`), no parallel assignment, no write in a function literal
-   *  and no declaration of `name` again. */
-  const rebuiltOnly = (scope: readonly Expression[], name: string): boolean => {
-    const own = (y: Expression) => isSymbol(y, name);
-    const ok = (x: Expression): boolean => {
-      if (!isFunction(x) || !facts(x).writes.has(name)) return true;
-      if (x.operator === 'Function') return false;
-      const [t, r] = x.ops;
-      if (x.operator === 'Assign' && own(t))
-        return !(isFunction(r, 'ReplaceAt') && own(r.ops[0])) && ok(r);
-      if (
-        (x.operator === 'Assign' &&
-          isFunction(t, 'Tuple') &&
-          t.ops.some(own)) ||
-        (x.operator === 'AddTo' &&
-          (own(t) || (isFunction(t, 'At') && own(t.ops[0]))))
-      )
-        return false;
-      return x.ops.every(ok);
-    };
-    return scope.every(
-      (x) => !(isFunction(x, 'Declare') && own(x.ops[0])) && ok(x)
-    );
-  };
-
-  /** The binding of a list local of the value `v` that its block writes
-   *  whole (`rebuiltOnly()`): an SSA value per write, as a scalar local,
-   *  whose length can change at each write. Its type (`declared`, of the
-   *  stated type `typeName`, or that of `v`) is a list of reals, integers or
-   *  booleans, or a list of points of reals or integers, of a run-time
-   *  length; a write keeps the rest of its shape. A `Loop` carries its
-   *  length and its list (`loop()`), an `if` joins two lengths (`branch()`).
-   *  No array is written in place, so a read of the local can share the
-   *  array (`M = L`, `f(L)`). JavaScript only. */
-  const wholeLocal = (
-    s: Fn,
-    v: V | undefined,
-    declared: ReturnType<typeof inputType>,
-    typeName: string
-  ): Binding => {
-    if (!options.javascript || bigint || !options.runtimeLengths)
-      decline(s, 'a list local that its block writes whole (JavaScript only)');
-    const t = declared ?? type(v!);
-    const points =
-      declared !== undefined
-        ? tupleAxis(ce.type(typeName).type) === 1
-        : tuples.get(v!) === 1;
-    const [n, ...inner] = t.shape;
-    if (
-      (declared === undefined && typeName !== 'unknown') ||
-      (declared !== undefined && n !== 'run-time') ||
-      (declared === undefined && tuples.get(v!) === 0) ||
-      t.shape.length !== (points ? 2 : 1) ||
-      !inner.every((x): x is number => typeof x === 'number') ||
-      !(
-        t.lane === 'real' ||
-        t.lane === 'integer' ||
-        (t.lane === 'boolean' && !points)
-      )
-    )
-      decline(
-        s,
-        `a list local written whole of type \`${typeName === 'unknown' ? typeToString(type(v!), tuples.get(v!) ?? -1) : typeName}\`: only a list of reals, integers or booleans, or of points of reals, of a run-time length`
-      );
-    // A real written to a list of integers of no stated type: the
-    // interpreter widens the list, and the lowering again puts the local on
-    // the real lane (`WidenList`, as for a list local written in place).
-    const lane =
-      declared === undefined && t.lane === 'integer' && wide.has(s)
-        ? 'real'
-        : t.lane;
-    const whole = {
-      inner,
-      points,
-      widen: declared === undefined && lane === 'integer' ? s : undefined,
-    };
-    return { v: fitWhole(s, v, whole, lane), lane, role: 'local', whole };
-  };
 
   /** `List()`, which has no type of its own. */
   const isEmptyList = (x: Expression) => isFunction(x, 'List') && x.nops === 0;
@@ -10576,49 +8955,6 @@ function lowerOnce(
     return records.dictionaryOf(e, Object.keys(fields), Object.values(fields));
   };
 
-  /** The value `x` written to a list local written whole of the lane `lane`
-   *  (`wholeLocal()`): a list of the rank, the lengths after the first and
-   *  the tuple mark of the local, of a sub-lane; an empty list (`undefined`
-   *  for `List()`) is the empty list of that type. Another value declines:
-   *  the interpreter changes the type of the local or gives an error. */
-  const fitWhole = (
-    e: Fn,
-    x: V | undefined,
-    whole: NonNullable<Binding['whole']>,
-    lane: Lane
-  ): V => {
-    const t = x === undefined ? { lane, shape: [0] } : type(x);
-    if (x === undefined || (t.shape.length === 1 && t.shape[0] === 0))
-      return emptyList(e, lane, (zero) =>
-        whole.points ? tuple(e, Array<V>(whole.inner[0]).fill(zero)) : zero
-      );
-    const shaped =
-      t.shape.length === 1 + whole.inner.length &&
-      whole.inner.every((n, k) => t.shape[k + 1] === n) &&
-      (tuples.get(x) === 1) === whole.points &&
-      tuples.get(x) !== 0;
-    if (shaped && isSubLane(t.lane, lane)) return x;
-    const mismatch = () => {
-      const actual = typeToString(t, tuples.get(x) ?? -1);
-      const expected = typeToString(
-        { lane, shape: [{ v: 0 }, ...whole.inner] },
-        whole.points ? 1 : -1
-      );
-      return decline(
-        e,
-        `a value of type \`${actual}\` written to a list local of type \`${expected}\``,
-        typeMismatch(expected, actual, OUTSIDE_PROFILE)
-      );
-    };
-    if (shaped && whole.widen !== undefined && t.lane === 'real')
-      try {
-        mismatch();
-      } catch (d) {
-        throw new WidenList(d as Decline, whole.widen);
-      }
-    return mismatch();
-  };
-
   /** `ParallelLoop(body, Element(x, coll), …)`: the `Loop` of the same
    *  operands, whose passes run in order, as the interpreter runs them. It
    *  declines a body that assigns a name declared outside it other than
@@ -10842,6 +9178,22 @@ function lowerOnce(
     options.glsl === true && cx.wide !== 'complex'
   );
   const fns = functionLowering(cx, lists, records, javascript, assumption);
+  const { integral, numericDerivative, elementLeaves } = calculusLowering(
+    cx,
+    lists,
+    options,
+    {
+      facts,
+      trial,
+      rowNode,
+      closedForm,
+      divisors,
+      numbers,
+      inputShape: (t) => inputIR(t)?.shape,
+      boundName: (n) => lookup(n) !== undefined,
+      libraryName: (n) => held(n)?.library === true,
+    }
+  );
   const matches = matchLowering(cx, records);
   const protocols = protocolLowering(cx);
   // The program reads or makes an enclosure (`Program.valueKinds`).
@@ -10861,6 +9213,14 @@ function lowerOnce(
     colors,
     options.glsl === true && cx.wide !== 'complex'
   );
+
+  const {
+    local, asRecordType, assign, addTo, replaceAt, listCopy,
+    listLocal, knownListLocal, rebuiltOnly, wholeLocal,
+  } = assignmentLowering(cx, {
+    options, wide, arrays, colors, lists, records, lookup, writable,
+    stageWrite, facts, knownElements, isEmptyList, emptyKnown, emptyList, tuple,
+  });
 
   /** The result of the entry, `v` or its parts: a row at an index known at
    *  run time declines, since out of range it is a list of no element where

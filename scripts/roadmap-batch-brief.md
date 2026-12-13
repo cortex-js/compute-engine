@@ -45,8 +45,9 @@ another repo, because the rule that protects the uncommitted work of that repo
 allows only reads and test runs there, and never in the main tree, because a
 file there enters the test runs and commits of the other sessions.
 
-Use the Edit tool for every source and test edit, including import paths,
-because a Python or sed script can silently change an unintended match.
+Use the Edit tool for every source and test edit, including repeated edits
+and import paths, because even a script that checks the number of matches
+can change the wrong occurrence.
 
 Give each Jest test file by its path, never by a glob, because a glob that
 matches no file leaves Jest with no file argument, and Jest then runs the whole
@@ -54,6 +55,9 @@ suite without the box lock. Do not pass `--testMatch`, because Jest takes each
 argument after it as one more pattern, so `--testMatch '**/*.test.ts' <path>`
 runs every test file. When Jest finds no test for a path that exists, stop and
 report it.
+Put every Jest option before `--` (`npx jest -w 2 -t 'name' -- <path>`),
+because Jest treats arguments after it as file patterns and can select
+the entire suite.
 
 The main tree is `{{REPO}}`.{{MACHINE}}
 

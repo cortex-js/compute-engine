@@ -53,6 +53,7 @@ import {
   CONDITIONAL_PRECEDENCE,
   OPERATORS as SHARED_OPERATORS,
 } from './operators.js';
+import { literalParameters } from './utils.js';
 
 export const NUMBER_FORMATTING_OPTIONS: NumberSerializationFormat = {
   // Epsil's literal spelling is unsigned (`x + Infinity`, not
@@ -1863,7 +1864,7 @@ export function serializeEpsil(
       const name = operand(expr, 1);
       const rhs = operand(expr, 2);
       if (name !== null && rhs !== null && operator(rhs) === 'Function') {
-        const params = operands(rhs).slice(1);
+        const params = literalParameters(rhs);
         const op1 = operand(rhs, 1);
         const hasTypedParam = params.some((p) => operator(p) === 'Typed');
         const hasReturn = operator(op1) === 'Typed';
@@ -1895,17 +1896,15 @@ export function serializeEpsil(
         symbol(name) !== null &&
         rhs !== null &&
         operator(rhs) === 'Function' &&
-        paramsAreSpellable(operands(rhs).slice(1)) &&
+        paramsAreSpellable(literalParameters(rhs)) &&
         // A held rest parameter has no spelling: the parser reads a `hold`
         // marker only before a name, not before `...xs`.
-        !operands(rhs)
-          .slice(1)
-          .some(
-            (p) =>
-              operator(p) === 'Spread' &&
-              Array.isArray(attrs?.hold) &&
-              attrs.hold.includes(symbol(operand(p, 1)) ?? '')
-          )
+        !literalParameters(rhs).some(
+          (p) =>
+            operator(p) === 'Spread' &&
+            Array.isArray(attrs?.hold) &&
+            attrs.hold.includes(symbol(operand(p, 1)) ?? '')
+        )
       ) {
         const def = serializeNamedDef(name, rhs, attrs ?? {});
         // The doc comment is re-emitted as `///` lines above the definition
@@ -2425,7 +2424,7 @@ export function serializeEpsil(
   const serializeFunctionLiteral = (
     expr: MathJsonExpression
   ): FormattingBlock => {
-    const params = operands(expr).slice(1);
+    const params = literalParameters(expr);
     const op1 = operand(expr, 1);
     const hasTypedParam = params.some((p) => operator(p) === 'Typed');
     const hasReturn = operator(op1) === 'Typed';
@@ -2452,7 +2451,19 @@ export function serializeEpsil(
     // `(x, k = 2) => x * k` is what the author wrote, and the generic form
     // would spell the default as a call, `Optional(k, 2)`.
     const defaults = params.some((p) => operator(p) === 'Optional');
-    if (!hasTypedParam && !hasReturn && !destructuring && !rest && !defaults)
+    // A literal written with an empty parameter list whose body mentions a
+    // free placeholder carries a signature string in place of parameters
+    // (`literalParameters()`). `() => body` re-parses to it: the generic
+    // form `Function(body)` would make the placeholders its parameters.
+    const noParameter = params.length === 0 && operands(expr).length > 1;
+    if (
+      !noParameter &&
+      !hasTypedParam &&
+      !hasReturn &&
+      !destructuring &&
+      !rest &&
+      !defaults
+    )
       return serializeGenericFunction(expr);
     // A plain return-type ascription has no anonymous-mapsto spelling; drop
     // it (the body is serialized without the ascription), as LaTeX and
@@ -2506,7 +2517,7 @@ export function serializeEpsil(
     member: string,
     fn: MathJsonExpression
   ): FormattingBlock | null => {
-    const params = operands(fn).slice(1);
+    const params = literalParameters(fn);
     if (!paramsAreSpellable(params)) return null;
     const { bodyExpr, retType, specifier, argTypes } = fnLiteralParts(fn);
     const specPart = specifier !== null ? ` ${specifier}` : '';
@@ -2548,7 +2559,7 @@ export function serializeEpsil(
   ): FormattingBlock => {
     const nameSym = symbol(name);
     const nameStr = nameSym !== null ? escapeSymbol(nameSym) : '';
-    const params = operands(fn).slice(1);
+    const params = literalParameters(fn);
     const { bodyExpr, retType, specifier, typeParams, argTypes } =
       fnLiteralParts(fn);
     // The specifier slot: the effect words the ascription carries, then the

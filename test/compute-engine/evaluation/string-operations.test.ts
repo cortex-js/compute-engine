@@ -1012,6 +1012,16 @@ describe('StringFrom with no format decodes numbers as code points', () => {
     ).toBe('128287');
   });
 
+  // CE-1845: an unknown format gave the printed form (`"65"`).
+  test('a format name it does not know is an expected-value error', () => {
+    for (const format of ['bogus', 'UTF-8']) {
+      const expr = ce.box(['StringFrom', 65, { str: format }]).evaluate();
+      expect(expr.operator).toBe('Error');
+      expect(expr.toString()).toContain('expected-value');
+      expect(expr.toString()).toContain(format);
+    }
+  });
+
   // An invalid Unicode scalar value answers what the explicit
   // `"unicode-scalars"` format answers for it: `String.fromCodePoint` throws
   // a `RangeError`, which the evaluation reports as an `internal-error`.

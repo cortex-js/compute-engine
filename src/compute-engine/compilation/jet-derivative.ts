@@ -10,8 +10,9 @@
  * kilobytes of MathJSON and takes tens of seconds to build and emit.
  *
  * `prefersJetDerivative()` tells the bodies whose closed form is of that
- * kind. The compiler (`ir/lower.ts`) declines such an application at an order
- * of 3 or more, before the closed form is asked for. The rule is named for
+ * kind. The compiler (`ir/lower.ts`) skips symbolic expansion at order
+ * 3 or higher. JavaScript can still compute a numerical third derivative
+ * when even the first derivative stays unevaluated. The rule is named for
  * the forward-mode (Taylor-jet) lowering that a body of that size took in
  * the previous compiler.
  */

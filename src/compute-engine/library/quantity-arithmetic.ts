@@ -26,18 +26,22 @@ import {
   canonicalUnitFromFactorMap,
   decodedUnit,
   isExactConversion,
+  exactLinearFactor,
+  incompatibleUnits,
   unitExactlyCancels,
   isSymbolicValue,
   usesExpressionArithmetic,
 } from './units.js';
 import {
   convertUnit,
+  areCompatibleUnits,
   unitConversionCoefficients,
   convertCompoundUnit,
   dimensionsEqual,
   isDimensionless,
   logarithmicExponent,
-  sameLogarithmicExponent,
+  compatibleUnitKinds,
+  isTemperatureInterval,
   getExpressionScale,
   getExpressionDimension,
   exactUnitConversion,
@@ -106,6 +110,10 @@ function convertMagnitude(
 ): Expression | undefined {
   // A magnitude that is not real is converted with expression arithmetic:
   // the numeric conversion reads `.re`, which drops the imaginary part.
+  if (opUE && targetUE) {
+    const factor = exactLinearFactor(opUE, targetUE);
+    if (factor) return multiplyMagnitudes(ce, [mag, ce.number(factor)]);
+  }
   const numeric = !isMeasurement(mag) && !isSymbolicValue(mag) && mag.im === 0;
   // Above machine precision (`bignumPreferred()`), a float magnitude is
   // converted with the exact factor and offset of the conversion
@@ -199,8 +207,7 @@ function divideMagnitudes(
  * compatible dimensions.  The result uses the unit with the largest
  * scale factor (e.g. `m` wins over `cm`, `km` wins over `m`).
  *
- * A sum with a temperature unit that has an offset (`degC`, `degF`) is a
- * sum in kelvin (see `kelvinSum()`).
+ * Temperature readings and differences use `temperatureSum()`.
  *
  * `rawOps`, when given, are the operands as written, one for each operand of
  * `ops`, in order (`undefined` for an operand with no written form). They
@@ -216,7 +223,7 @@ export function quantityAdd(
 
   // Collect all Quantity operands with their UnitExpressions and scales
   const quantities: QuantityExpr[] = [];
-  const unitExprs: ReturnType<typeof boxedToUnitExpression>[] = [];
+  const unitExprs: UnitExpression[] = [];
   const scales: (number | null)[] = [];
   for (const op of ops) {
     if (!isQuantity(op)) return undefined; // non-Quantity mixed in
@@ -228,11 +235,13 @@ export function quantityAdd(
   }
   if (quantities.length === 0) return undefined;
 
-  if (unitExprs.some((ue) => isOffsetTemperatureUnit(ue))) {
+  if (unitExprs.some((ue) => isTemperatureInterval(ue) || isTemperatureReading(ue))) {
     const negated = quantities.map(
       (_, i) => rawOps?.length === ops.length && isNegatedOperand(rawOps[i])
     );
-    return kelvinSum(ce, quantities, unitExprs, negated);
+    if (negated.some(Boolean) || unitExprs.some((u) =>
+      isTemperatureInterval(u) || u === 'degC' || u === 'degF'
+    )) return temperatureSum(ce, quantities, unitExprs, negated);
   }
 
   // Find the unit with the largest scale factor
@@ -309,17 +318,11 @@ export function quantityAdd(
   return ce._fn('Quantity', [asFloat(ce.number(total)), bestQ.op2]);
 }
 
-/**
- * True when `ue` is a unit symbol of temperature with an offset: its zero is
- * not the zero of the kelvin scale (`0 degC` is `273.15 K`). The unit table
- * has two such units, `degC` and `degF`.
- */
-export function isOffsetTemperatureUnit(
-  ue: ReturnType<typeof boxedToUnitExpression>
-): boolean {
-  if (typeof ue !== 'string') return false;
-  const zero = convertUnit(0, ue, 'K');
-  return zero !== null && zero !== 0;
+// A negated reading in a sum denotes subtraction even when its scale
+// has no offset (K or a prefixed kelvin).
+export function isTemperatureReading(ue: UnitExpression | null): boolean {
+  return typeof ue === 'string' && !isTemperatureInterval(ue) &&
+    areCompatibleUnits(ue, 'K');
 }
 
 /**
@@ -352,56 +355,47 @@ function isNegatedOperand(op: Expression | undefined, depth = 0): boolean {
 }
 
 /**
- * The sum of the temperature quantities `quantities`, of which at least one
- * has a unit with an offset (`degC`, `degF`), as a quantity in kelvin.
+ * Add readings in kelvin, except when shifting a single reading by
+ * intervals. Then keep its scale. A difference of readings uses the
+ * positive term's interval scale. Count signs before applying offsets
+ * because Add flattens and reorders its operands.
  *
- * The value of a temperature with an offset depends on the zero of its
- * scale, so the sum of the magnitudes in that scale is not the sum of the
- * temperatures: `0 degC + 0 degF` is not `-17.78 degC`. Each operand is
- * converted to kelvin, with its offset, and the values in kelvin are added:
- * `0 degC + 0 degF` is `273.15 K + 255.372… K`, that is `47567/90 K`. Two
- * temperatures in `degC` give a value in kelvin too: `10 degC + 10 degC` is
- * `566.3 K`.
- *
- * A negated operand (`negated[i]`, see `isNegatedOperand()`) is the negation
- * of a temperature: `Negate(T)`, or `c·T` with a negative number `c`, which
- * is the negation of the temperature `|c|·T` (a scalar multiple of a
- * temperature keeps its unit: `2 · 10 degC` is `20 degC`). Its evaluated
- * magnitude `e` is the negation of the magnitude `m` of that temperature. It
- * is converted to kelvin first and then negated: its value is
- * `−(k·m + c) = k·e − c`, with `k` the factor and `c` the offset of the
- * conversion to kelvin. So a difference of two temperatures is a difference
- * of their values in kelvin: `20 degC − 10 degC` is `10 K`, and
- * `20 degC − 2 · 10 degC` is `0 K`.
- *
- * The value of the sum is `Σ kᵢ·eᵢ + Σ ±cᵢ`. The factors `kᵢ` and the offsets
- * `cᵢ` are exact fractions (`exactUnitConversion()`), and the signed offsets
- * are added as fractions, once: for a difference they cancel exactly. So an
- * exact magnitude stays exact, and for a float magnitude the offsets add no
- * rounding error (`20.1 degC − 10 degC` is `10.1 K`). A `Measurement`
- * magnitude is scaled by the exact factor with the `Measurement` combinators,
- * which scale its error too.
- *
- * Returns `undefined` when an operand is not a temperature.
+ * The magnitudes already carry their signs. Apply those signs to the
+ * offsets too, and sum the offsets exactly before rounding once.
  */
-function kelvinSum(
+function temperatureSum(
   ce: ComputeEngine,
   quantities: ReadonlyArray<QuantityExpr>,
-  unitExprs: ReadonlyArray<ReturnType<typeof boxedToUnitExpression>>,
+  unitExprs: ReadonlyArray<UnitExpression>,
   negated: ReadonlyArray<boolean>
 ): Expression | undefined {
-  // A unit name is not a variable: it must not be declared in the current
-  // scope.
-  const kelvin = ce.symbol('K', { autoDeclare: false });
+  const readings = unitExprs.filter((ue) => !isTemperatureInterval(ue));
+  const positive = unitExprs.filter((ue, i) => !isTemperatureInterval(ue) && !negated[i]);
+  if (readings.length === 1 && positive.length === 0 && quantities.length > 1) {
+    const reading = unitExprs.indexOf(readings[0]);
+    const interval = unitExprs.findIndex(isTemperatureInterval);
+    return incompatibleUnits(ce, quantities[reading].op2, quantities[interval].op2);
+  }
+  let result = 'K';
+  if (readings.length === 0) {
+    result = unitExprs.includes('deltaK') ? 'deltaK' : 'deltaF';
+  } else if (readings.length === 2 * positive.length) {
+    result = positive.length === 1 && positive[0] === 'degF' ? 'deltaF' : 'deltaK';
+  } else if (readings.length === 1 && typeof positive[0] === 'string') {
+    result = positive[0];
+  }
+  const target = result === 'deltaF' ? 'degF' : result === 'deltaK' ? 'K' : result;
+  const intervalTarget = target === 'degF' ? 'deltaF' : target === 'degC' ? 'deltaK' : target;
+  const unit = ce.symbol(result, { autoDeclare: false });
 
-  // The factor of the conversion of each operand to kelvin, and the sum of
-  // the signed offsets, as exact fractions.
+  // For intervals use only the slope of the target scale.
   const factors: [bigint, bigint][] = [];
   let offset: [bigint, bigint] = [0n, 1n];
   for (let i = 0; i < quantities.length; i++) {
     const ue = unitExprs[i];
-    if (!ue) return undefined;
-    const map = exactUnitConversion(ue, 'K');
+    const map = exactUnitConversion(
+      ue, isTemperatureInterval(ue) ? intervalTarget : target
+    );
     if (map === null || map.piPower !== 0) return undefined;
     factors.push(map.factor);
     const [on, od] = map.offset;
@@ -428,7 +422,7 @@ function kelvinSum(
     if (hasOffset) mags.push(ce.number(offset));
     const combined = addMagnitudes(ce, mags);
     if (combined === undefined) return undefined;
-    return ce._fn('Quantity', [combined, kelvin]);
+    return ce._fn('Quantity', [combined, unit]);
   }
 
   let total = 0;
@@ -439,7 +433,7 @@ function kelvinSum(
     total += kn === kd ? mag : (mag * Number(kn)) / Number(kd);
   }
   if (hasOffset) total += Number(offset[0]) / Number(offset[1]);
-  return ce._fn('Quantity', [asFloat(ce.number(total)), kelvin]);
+  return ce._fn('Quantity', [asFloat(ce.number(total)), unit]);
 }
 
 /**
@@ -571,7 +565,7 @@ export function quantityDivide(
         numDim &&
         denDim &&
         dimensionsEqual(numDim, denDim) &&
-        sameLogarithmicExponent(numUnit.unit, denUnit.unit)
+        compatibleUnitKinds(numUnit.unit, denUnit.unit)
       ) {
         // Same dimension — convert to common scale and return scalar
         const numScale = numUnit.scale;
@@ -638,13 +632,15 @@ function quantityDivideMeasurement(
         numDim &&
         denDim &&
         dimensionsEqual(numDim, denDim) &&
-        sameLogarithmicExponent(numUnit.unit, denUnit.unit)
+        compatibleUnitKinds(numUnit.unit, denUnit.unit)
       ) {
         const numScale = numUnit.scale;
         const denScale = denUnit.scale;
         if (numScale !== null && denScale !== null && denScale !== 0) {
           const ratio = divideMagnitudes(ce, numMag, denMag);
           if (ratio === undefined) return undefined;
+          const factor = exactLinearFactor(numUnit.unit, denUnit.unit);
+          if (factor) return multiplyMagnitudes(ce, [ratio, ce.number(factor)]);
           return scaleMagnitude(ce, ratio, numScale / denScale);
         }
       }
@@ -836,7 +832,9 @@ function simplifyQuantityUnitMeasurement(
     )
       return ce._fn('Quantity', [mag, canonicalUnit(ce, unit)]);
     if (cancelled) {
-      mag = scaleMagnitude(ce, mag, cancelled.magnitudeScale);
+      const factor = exactLinearFactor(ue, cancelled.rebuilt ?? 'rad');
+      const scaled = factor && multiplyMagnitudes(ce, [mag, ce.number(factor)]);
+      mag = scaled ?? scaleMagnitude(ce, mag, cancelled.magnitudeScale);
       if (cancelled.rebuilt === null) return mag;
       // Resolve-only, as in `simplifyQuantityUnit`: a unit name is not a
       // variable.

@@ -131,3 +131,65 @@ describe('a tuple is still one element', () => {
     expect(e.json).toEqual(['List', ['PointList', 1, 2], ['PointList', 3, 4]]);
   });
 });
+
+// CE-2690: an operand that reads a variable typed by the value it holds is
+// decided at evaluation, so the join follows a new assignment.
+describe('an operand that reads a variable typed by its value', () => {
+  const ROWS = ['List', ['List', 1, 2], ['List', 3, 4]];
+
+  for (const head of ['Join', 'ListJoin']) {
+    test(`${head} follows a new value of the variable`, () => {
+      const ce = new ComputeEngine();
+      ce.assign('P', ce.box(POINTS));
+      const e = ce.box([head, ['At', 'P', 1], ['List', 3]]);
+      expect(e.operator).toBe(head);
+      expect(e.evaluate().json).toEqual(['List', ['Tuple', 1, 2], 3]);
+      ce.assign('P', ce.box(ROWS));
+      expect(e.evaluate().json).toEqual(['List', 1, 2, 3]);
+    });
+  }
+
+  test('a sum of points of the variable', () => {
+    const ce = new ComputeEngine();
+    ce.assign('P', ce.box(POINTS));
+    const e = ce.box([
+      'Join',
+      ['List', 0],
+      ['Add', ['At', 'P', 1], ['At', 'P', 2]],
+    ]);
+    expect(e.evaluate().json).toEqual(['List', 0, ['Tuple', 4, 6]]);
+    ce.assign('P', ce.box(ROWS));
+    expect(e.evaluate().json).toEqual(['List', 0, 4, 6]);
+  });
+
+  test('a record that holds a point', () => {
+    const ce = new ComputeEngine();
+    ce.assign('D', ce.box(['Dictionary', ['Tuple', "'a'", ['Tuple', 1, 2]]]));
+    const e = ce.box(['Join', ['At', 'D', "'a'"], ['List', 3]]);
+    expect(e.evaluate().json).toEqual(['List', ['Tuple', 1, 2], 3]);
+    ce.assign('D', ce.box(['Dictionary', ['Tuple', "'a'", ['List', 1, 2]]]));
+    expect(e.evaluate().json).toEqual(['List', 1, 2, 3]);
+  });
+
+  test('control: a variable that holds a number folds', () => {
+    // The tuple type of the operand comes from the `Tuple` literal.
+    const ce = new ComputeEngine();
+    ce.assign('s', ce.box(0.5));
+    const e = ce.box([
+      'Join',
+      ['List', ['Tuple', 0, 0]],
+      ['Multiply', 's', ['Tuple', 1, 2]],
+    ]);
+    expect(e.operator).toBe('List');
+    expect(e.N().toString()).toBe('[(0, 0),(0.5, 1)]');
+  });
+
+  test('control: a declared variable folds', () => {
+    const ce = new ComputeEngine();
+    ce.declare('P', 'list<tuple<integer, integer>>');
+    ce.assign('P', ce.box(POINTS));
+    const e = ce.box(['Join', ['At', 'P', 1], ['List', 3]]);
+    expect(e.json).toEqual(['List', ['At', 'P', 1], 3]);
+    expect(e.evaluate().json).toEqual(['List', ['Tuple', 1, 2], 3]);
+  });
+});

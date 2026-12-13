@@ -65,6 +65,33 @@ function g(x: real) -> real { f(x)[2] }`);
     expect(r).toEqual({ compiled: 6, expected: 6 });
   });
 
+  test('a tensor result whose body proves a vector (neyret/37c316659d)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    ce.declare('G', '(real) -> tensor');
+    const scale = ['Add', 1, ['Power', 't', 2]];
+    ce.assign(
+      'G',
+      ce.box(['Function', ['Divide', ['List', 't', 1], scale], 't'] as never)
+    );
+    const e = ce.box(['G', 'x']);
+    const compiled = compile(e, { fallback: false, mode: 'strict' });
+    for (const x of [0, 1, 2]) {
+      const actual = compiled.run!({ x } as never);
+      expect(['List', ...(actual as number[])]).toEqual(e.subs({ x }).N().json);
+    }
+  });
+
+  test('a tensor result whose body does not prove a flat list declines', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    ce.declare('G', '(real) -> tensor');
+    ce.assign('G', ce.box(['Function', 't', 't']));
+    expect(() => compile(ce.box(['G', 'x']), { fallback: false })).toThrow(
+      /a body of `G` that is not `tensor`/
+    );
+  });
+
   test('a declared `-> real` in the bigint mode: the body decides (CE-2726)', () => {
     // The `bigint` mode computes no real value: a declared `-> real` states
     // no lane there, and an integer body gives a `bigint`, as with no

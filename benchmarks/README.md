@@ -8,6 +8,20 @@ The report groups unsolved rows by reference status, search stop reason and
 operator family. The residual is the last failed recursive integral, which
 can belong to a discarded alternative. An inert reference can be partial.
 Neither observation proves that the integral has no closed form.
+A symbol used directly as the order of a two-argument `PolyGamma` is
+sampled at integers from 0 through 6, including when the symbol occurs
+elsewhere in the same problem. Other parameters use generic positive reals.
+
+The optional `cancellations` count records probes where the integrand
+was finite and nonzero but the primitive changed too little to estimate
+its derivative. If cancellation occurs and no ordinary real or complex
+comparison is possible, the verifier retries xᵐ Γ(n, ax) near ax = m+1
+for positive integer m and positive real a. Look for
+`scaled gamma verification` in `detail`. The retry needs three passing
+points for each of two parameter draws, no failures and a structural
+match with the exact moment formula.
+See [the Rubi verification notes](../docs/rubi/RUBI.md#why-the-ten-x¹⁰⁰-gamma-moments-resist-numerical-verification).
+
 Use `--shipped` in place of `--rubi <directory>` to run the public
 integration provider and its native fallback with the default limits.
 The historical chapter comparison calls the driver directly, loads

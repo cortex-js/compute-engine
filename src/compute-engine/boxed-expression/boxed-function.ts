@@ -1,3 +1,4 @@
+import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
 import { typeWithFacts } from './constraint-subject.js';
 import { sameTypeTextBindings } from './type-value-bindings.js';
 import { valueIsHidden } from './hidden-values.js';
@@ -283,6 +284,10 @@ import {
   validAsyncElementMemo,
   asyncElementMemoCount,
   asyncElementMemoRecordingWalk,
+  asyncCompleteWalkCanKeep,
+  asyncRefusalBaseline,
+  recordRefusedAsyncWalk,
+  ELEMENT_MEMO_CAP,
   elementMemoRecordingStream,
   elementMemoWalkBaseline,
   elementMemoAt,
@@ -666,6 +671,7 @@ import {
   optionalParameterTarget,
   capturedTypesWidened,
   resultOutsideCallType,
+  withNoParameterMarker,
 } from './function-literal.js';
 import {
   cannotHoldATuple,
@@ -771,6 +777,13 @@ function takeProbeGuard(): StoreGuard | undefined {
   probeGuard = undefined;
   return guard;
 }
+
+/** The record of the callees in the operands of a refused call
+ * (`BoxedFunction._operandCalleeChanged()`). */
+type OperandCallees = {
+  calls: [BoxedFunction, { _writeVersion: number }, number][];
+  nested: BoxedFunction[];
+};
 
 /** The callee stamp of a call (`BoxedFunction._calleeStamp`). */
 type CalleeStamp = {
@@ -1376,8 +1389,61 @@ export class BoxedFunction
    * boxed, so the evaluation boxes these operands again against the
    * function the name holds now, with the values the symbols hold now
    * (`_recheckedCall()`).
+   *
+   * Setting it also records the callees of the calls in the operands
+   * (`_operandCalleeChanged()`).
    * @internal */
-  _refusedOps: ReadonlyArray<Expression> | undefined = undefined;
+  #refusedOps: ReadonlyArray<Expression> | undefined = undefined;
+  get _refusedOps(): ReadonlyArray<Expression> | undefined {
+    return this.#refusedOps;
+  }
+  set _refusedOps(ops: ReadonlyArray<Expression> | undefined) {
+    this.#refusedOps = ops;
+    this.#operandCallees =
+      ops === undefined ? undefined : this.#recordOperandCallees();
+  }
+
+  /** Each call at any depth of the operands of this call that has a record
+   * of its callee (`_calleeStamp`), with the definition half that the
+   * record compares now (`_calleeHalfNow()`) and the change counter of that
+   * half. The walk goes into an `Error`, which holds a refused operand, and
+   * into the values of a dictionary. It does not go into the operands of a
+   * call that has its own record (a refused call in an operand): that call
+   * is listed in `nested`, and its record is read in its place, so that
+   * boxing a chain of refused calls walks each node once. It uses an
+   * explicit stack, because a tree can be as deep as its input is long, and
+   * visits a shared node once, because a tree that shares its nodes can
+   * have exponentially many paths. */
+  #recordOperandCallees(): OperandCallees {
+    const result: OperandCallees = { calls: [], nested: [] };
+    const visited = new Set<Expression>();
+    const stack: Expression[] = [...this._ops];
+    while (stack.length > 0) {
+      const x = stack.pop()!;
+      if (visited.has(x)) continue;
+      visited.add(x);
+      if (isDictionary(x)) {
+        for (const v of x.values) stack.push(v);
+        continue;
+      }
+      if (!(x instanceof BoxedFunction)) continue;
+      const half = x._calleeHalfNow();
+      if (half !== undefined) result.calls.push([x, half, half._writeVersion]);
+      if (x.#operandCallees !== undefined) result.nested.push(x);
+      else for (const op of x._ops) stack.push(op);
+    }
+    return result;
+  }
+
+  /** For each call at any depth of the operands of this call that has a
+   * record of its callee (`_calleeStamp`) when `_refusedOps` is set: the
+   * call, the definition half that its record compared then and the change
+   * counter of that half (`calls`), and the refused calls in the operands
+   * whose own record stands for their operands (`nested`). The record of
+   * the callee of each call is not used: the evaluation updates it when the
+   * call boxed again against a new callee is the same call
+   * (`_reboxedForCallee()`). */
+  #operandCallees: OperandCallees | undefined = undefined;
 
   /** True when `_refusedOps` is set only because a refused operand reads
    * the value of a symbol: the callee cannot be replaced. The evaluation
@@ -1541,6 +1607,55 @@ export class BoxedFunction
     });
   }
 
+  /** True when the definition that the name of this call holds now is the
+   * one recorded when the call was boxed (`_calleeStamp`), with the same
+   * change counter. False when it is another definition, or the same one
+   * changed. `undefined` when the call has no record, or when its name
+   * holds no definition now.
+   * @internal */
+  _calleeUnchanged(): boolean | undefined {
+    const stamp = this._calleeStamp;
+    if (stamp === undefined) return undefined;
+    const half = this._calleeHalfNow();
+    if (half === undefined) return undefined;
+    return half === stamp.half && half._writeVersion === stamp.version;
+  }
+
+  /** The definition half that a record of the callee of this call
+   * (`_calleeStamp`) compares now: the definition of the receiver when the
+   * record has one, else the definition half of the name of the call.
+   * `undefined` when the call has no record, or when its name holds no
+   * definition. */
+  private _calleeHalfNow(): { _writeVersion: number } | undefined {
+    const stamp = this._calleeStamp;
+    if (stamp === undefined) return undefined;
+    return stamp.receiver ?? calleeHalf(this._def);
+  }
+
+  /** True when the callee of a call in the operands of this call is another
+   * definition, or the same one changed, since `_refusedOps` was set
+   * (`#operandCallees`): the type of that operand can have changed.
+   * @internal */
+  _operandCalleeChanged(): boolean {
+    // The records of the refused calls in the operands are read with an
+    // explicit stack, because a chain of refused calls can be as deep as
+    // its input is long.
+    const visited = new Set<BoxedFunction>();
+    const stack: BoxedFunction[] = [this];
+    while (stack.length > 0) {
+      const x = stack.pop()!;
+      if (visited.has(x)) continue;
+      visited.add(x);
+      const record = x.#operandCallees;
+      if (record === undefined) continue;
+      for (const [call, half, version] of record.calls)
+        if (call._calleeHalfNow() !== half || half._writeVersion !== version)
+          return true;
+      for (const call of record.nested) stack.push(call);
+    }
+    return false;
+  }
+
   /** This call boxed again against the definition that its name holds now,
    * when that definition is not the one the call was boxed against
    * (`_calleeStamp`) and the new call is different from this one.
@@ -1557,14 +1672,9 @@ export class BoxedFunction
    * binding, the call is not boxed again.
    * @internal */
   _reboxedForCallee(): Expression | undefined {
-    const stamp = this._calleeStamp;
-    if (stamp === undefined) return undefined;
-    const half = stamp.receiver ?? calleeHalf(this._def);
-    if (
-      half === undefined ||
-      (half === stamp.half && half._writeVersion === stamp.version)
-    )
-      return undefined;
+    if (this._calleeUnchanged() !== false) return undefined;
+    const stamp = this._calleeStamp!;
+    const half = this._calleeHalfNow()!;
     const memo = stamp.rechecked;
     if (
       memo !== undefined &&
@@ -1733,11 +1843,23 @@ export class BoxedFunction
    *
    * With `forType`, a call refused only on the value of a symbol
    * (`_refusedOnValue`) is not checked again: the type of a call does not
-   * depend on the value of a symbol.
+   * depend on the value of a symbol. Nor is a call whose record of its
+   * callee (`_calleeStamp`) shows that the callee did not change: the type
+   * is read in the static view of the bindings, which does not show the
+   * value of a symbol, so the call boxed again there can accept an operand
+   * that the call refused on its value. With `g := (x: integer) ↦ 2x` and
+   * `m := 1.5`, `g(m)` is typed `error`, not `integer`. The call is checked
+   * again when the callee of a call in its operands changed: with
+   * `h := (u) ↦ "a"`, `g(h(1))` is typed `integer` after `h := (u) ↦ 1`.
    * @internal */
   _recheckedTree(forType = false): Expression {
     if (this._refusedOps !== undefined) {
-      if (forType && this._refusedOnValue) return this;
+      if (
+        forType &&
+        (this._refusedOnValue ||
+          (this._calleeUnchanged() && !this._operandCalleeChanged()))
+      )
+        return this;
       return this._recheckedCall() ?? this;
     }
     if (this.isValid || !this._holdsRefusedCall()) return this;
@@ -3396,8 +3518,10 @@ export class BoxedFunction
     }
     // The operands are made structural outside the scope of
     // `_withLibraryBinding()`: a call of a user function `Floor` among them
-    // must keep its own binding.
-    const structuralOps = this._structuralOps();
+    // must keep its own binding. A canonical `Function` literal with no
+    // parameter whose body has a free slot gets the parameter operand
+    // `"'() -> unknown'"` (`withNoParameterMarker()`).
+    const structuralOps = withNoParameterMarker(this, this._structuralOps());
     return this._withLibraryBinding(() =>
       this.engine.function(this._operator, structuralOps, {
         form: 'structural',
@@ -8292,7 +8416,9 @@ export class BoxedFunction
    * ...) answer the capability question "is a value present that I can walk
    * now", and keep their own rules.
    *
-   * Three sources, in order:
+   * A slice returned by a literal function, or a ListJoin of such calls
+   * and literal lists, can give its count from integer bounds alone
+   * (`staticSliceCount()`, CE-2946). Otherwise:
    *
    * - an application that is a collection now answers from its collection
    *   facets (the base getter);
@@ -8317,7 +8443,19 @@ export class BoxedFunction
    * is checked.
    */
   get staticShape(): StaticShape | undefined {
-    if (this.isCollection) return super.staticShape;
+    if (this.isCollection) {
+      if (this.operator === 'ListJoin') {
+        const count = joinedSliceCount(this);
+        if (count !== undefined)
+          return { ...staticShapeOfType(this.type.type), count };
+      }
+      return super.staticShape;
+    }
+    if (this.operator === 'Apply') {
+      const count = staticSliceCount(this);
+      if (count !== undefined)
+        return { ...staticShapeOfType(this.type.type), count };
+    }
     // A tuple is not a collection, but its components are positional: its
     // shape names their count (`docs/plans/2026-11-29-tuple-as-value.md`).
     if (this.operator === 'Tuple') return staticShapeOfType(this.type.type);
@@ -9037,6 +9175,125 @@ export class BoxedFunction
       const value = yield* steppedCall(inner, step);
       return missed ? undefined : value;
     })();
+  }
+
+  /**
+   * The element at the 1-based position `index` of this impure view on the
+   * asynchronous route, read from one complete asynchronous walk
+   * (`_eachSteps()`) that the asynchronous memo keeps, as a computation that
+   * yields the promise of each callback. This is the rule of the
+   * synchronous route (`impureElementFromCompleteWalk()` in
+   * `collection-element-memo.ts`): one instance has one draw set
+   * (`docs/RANDOMNESS-MODEL.md`, "One instance, one draw set"), so two
+   * reads of `At(v, 1)` give the same element, and it is the first element
+   * of the next walk of `v`.
+   *
+   * Returns `undefined`, with no walk made, when the read is made as
+   * before: the view has no `elementMemo` flag, is pure, has a kept
+   * asynchronous walk (`_atSteps()` reads it), gives no asynchronous walk,
+   * or the memo cannot keep its complete walk (`asyncCompleteWalkCanKeep()`).
+   *
+   * The computation gives the element of the kept walk, or `undefined` past
+   * its end or when the walk missed elements. When the memo did not keep the
+   * walk, the refusal is recorded (`recordRefusedAsyncWalk()`, not when a
+   * dependency moved during the walk) and the element of the walk that was
+   * made is given; it gives `null`, and the
+   * caller makes the read as before, when the walk stopped at the iteration
+   * limit or had more than `ELEMENT_MEMO_CAP` elements before `index`.
+   *
+   * @internal
+   */
+  _impureAtFromCompleteWalk(
+    index: number,
+    route: ApplyOptions
+  ):
+    | Generator<PromiseLike<unknown>, Expression | undefined | null, unknown>
+    | undefined {
+    if (
+      this.operatorDefinition?.collection?.elementMemo !== true ||
+      this._optedOutOfCollection
+    )
+      return undefined;
+    if (!Number.isInteger(index) || index < 1) return undefined;
+    const ce = this.engine;
+    const opens = ce._opensOperation(false);
+    const inView = <T>(fn: () => T): T =>
+      opens
+        ? ce._withOperation(this, () => inLazyViewContext(this, fn))
+        : inLazyViewContext(this, fn);
+    // A view that reads by position (`atSteps`, a `Map`) knows its count
+    // from its sources: a count above the cap of the memo proves that the
+    // walk cannot be kept, as on the synchronous route. The count of a view
+    // with no such handler (a `Filter`), or of a view over a source whose
+    // count applies an operator with only an `evaluateAsync` handler
+    // (`facetsApplyAsyncOnlyOperator()`), is read from a synchronous walk,
+    // which the asynchronous walk cannot use: the walk below stops at the
+    // cap.
+    const atSteps = this.operatorDefinition?.collection?.atSteps;
+    if (
+      !inView(() => {
+        if (this.isPure || asyncElementMemoCount(this) !== undefined)
+          return false;
+        if (!asyncCompleteWalkCanKeep(this)) return false;
+        if (atSteps === undefined || facetsApplyAsyncOnlyOperator(this))
+          return true;
+        const count = this.count;
+        return !(typeof count === 'bigint' || (count ?? 0) > ELEMENT_MEMO_CAP);
+      })
+    )
+      return undefined;
+    const baseline = inView(() => asyncRefusalBaseline(this));
+    const walk = this._eachSteps(route);
+    if (walk === undefined) return undefined;
+    return (function* (
+      view: BoxedFunction
+    ): Generator<PromiseLike<unknown>, Expression | undefined | null, unknown> {
+      let missed = false;
+      const step = <T>(fn: () => T): T => {
+        const before = incompleteWalkCount();
+        try {
+          return fn();
+        } finally {
+          if (incompleteWalkCount() !== before) missed = true;
+        }
+      };
+      // The number of elements pulled, and the element at `index`.
+      let n = 0;
+      let element: Expression | undefined;
+      let ended = false;
+      try {
+        for (;;) {
+          const r = yield* pullElement(walk, step);
+          if (r.done) {
+            ended = true;
+            break;
+          }
+          // A walk that the memo would refuse for its length: closed here.
+          if (n >= ELEMENT_MEMO_CAP) break;
+          n += 1;
+          if (n === index) element = r.value;
+        }
+      } catch (e) {
+        ended = true;
+        if (
+          e instanceof CancellationError &&
+          e.cause === 'iteration-limit-exceeded'
+        )
+          return null;
+        throw e;
+      } finally {
+        // A walk closed before its end keeps nothing.
+        if (!ended) step(() => walk.return?.(undefined));
+      }
+      const kept = inView(() => validAsyncElementMemo(view));
+      if (kept === undefined)
+        inView(() => recordRefusedAsyncWalk(view, baseline));
+      if (missed) return undefined;
+      if (kept !== undefined)
+        return index <= kept.length ? kept[index - 1] : undefined;
+      if (index <= n) return element;
+      return ended ? undefined : null;
+    })(this);
   }
 
   /** A lazy collection is read in the activation it was made in
@@ -25944,6 +26201,12 @@ export function* atSteps(
   if (route === undefined) return expr.at(index);
   const view = lazyCollectionValue(expr);
   if (!(view instanceof BoxedFunction)) return expr.at(index);
+  // An impure view is read from one complete walk that the memo keeps.
+  const fromWalk = view._impureAtFromCompleteWalk(index, route);
+  if (fromWalk !== undefined) {
+    const value = yield* fromWalk;
+    if (value !== null) return value;
+  }
   const steps = view._atSteps(index, route);
   if (steps !== undefined) return yield* steps;
   // A view with a walk and no read by position on this route (a `Filter`,
@@ -26707,6 +26970,15 @@ function* walkedElementSteps(
   route: ApplyOptions,
   marked: boolean
 ): MaterializationSteps<Expression | null | typeof NO_ELEMENT> {
+  // An impure view is read from one complete walk that the memo keeps
+  // (`BoxedFunction._impureAtFromCompleteWalk()`). No element (past the
+  // end, or a walk that missed elements) is answered by the walk below,
+  // which tells the two apart.
+  const fromWalk = view._impureAtFromCompleteWalk(index, route);
+  if (fromWalk !== undefined) {
+    const value = yield* fromWalk;
+    if (value !== null && value !== undefined) return value;
+  }
   const walk = BufferedSteps.of(view, route);
   if (walk === undefined) return null;
   try {

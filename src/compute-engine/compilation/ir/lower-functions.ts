@@ -202,6 +202,19 @@ export function isFreeMatrix(t: Type): boolean {
   );
 }
 
+/** The rows lane carries no element type. A matrix also requires
+ *  proof that all rows have one width. */
+export function rowsParameter(t: Type, wide: 'real' | 'complex') {
+  const element = rowsElementLane(t, wide);
+  if (element === undefined) return undefined;
+  return {
+    lane: 'rows' as const,
+    shape: [],
+    element,
+    ...(isFreeMatrix(t) ? { width: true } : {}),
+  };
+}
+
 /** The type of the elements of a list of lists of two lengths not stated
  *  (also a matrix type of no stated dimensions, `isFreeMatrix()`), or
  *  `undefined`. */
@@ -360,6 +373,22 @@ const SCALAR_LANE_TYPES: Partial<Record<Lane, Type>> = {
   real: 'real',
   nothing: 'nothing',
 };
+
+/** A stated union needs a proof from the argument of each call. An
+ *  untyped argument proves no arm, even where subtyping accepts it. */
+export function checkUnionArgument(
+  op: Expression,
+  head: string,
+  name: string,
+  actual: Type,
+  union: Type
+): void {
+  if (isUntyped(actual) || !isSubtype(actual, union))
+    decline(
+      op,
+      `an argument of \`${head}\` of type \`${engineTypeToString(actual)}\` for the parameter \`${name}\` of type \`${engineTypeToString(union)}\`, which does not prove an arm of the union`
+    );
+}
 
 /** `t` is a union that settles no IR type (`string | nothing`,
  *  `real | nothing`, `string | color | nothing`; not `integer | nan`,
@@ -559,7 +588,9 @@ function pointsOf(t: IRType): TupleType | undefined {
  *  as the engine infers a result for parameters of no stated type): its
  *  length when stated, and the length of a tuple element (a list of
  *  points). Otherwise `undefined`. */
-function openList(t: Type): { length?: number; point?: number } | undefined {
+function openList(
+  t: Type
+): { length?: number; point?: number; numeric?: boolean } | undefined {
   if (typeof t !== 'object' || t.kind !== 'list') return undefined;
   const x = present(t.elements);
   const point = pointLength(x);
@@ -746,16 +777,8 @@ function signatureTypes(
     // A union that the program states (CE-2544); `broadcastable<A | B>` has
     // its own rule (`define()`; CE-2239).
     const union = isUnionParam(t, statedAt[i] && t === d);
-    // A list of lists of two lengths not stated: the host's rows, whole; a
-    // matrix type states that they have one length (`width`).
-    const element = rowsElementLane(t, wide);
-    if (element !== undefined)
-      return {
-        lane: 'rows' as const,
-        shape: [],
-        element,
-        ...(isFreeMatrix(t) ? { width: true } : {}),
-      };
+    const rows = rowsParameter(t, wide);
+    if (rows) return rows;
     // An array type: the parameter takes an array of those cells
     // (`held()`; `lower-arrays.ts`).
     if (arrayCells(t) !== undefined)
@@ -883,8 +906,17 @@ function signatureTypes(
     isScalarSum(r) ||
     refinedComplex;
   const points = list === undefined && r ? pointLength(r) : undefined;
-  // A list of elements of no stated type: the shape of the body.
-  const shaped = list === undefined && r ? openList(r) : undefined;
+  // A numeric tensor result has no stated rank. As for an open list,
+  // require the lowered body to settle it (no recursive assumption).
+  const shaped =
+    typeof r === 'object' &&
+    r.kind === 'list' &&
+    r.dimensions === null &&
+    r.elements === 'number'
+      ? { numeric: true }
+      : list === undefined && r
+        ? openList(r)
+        : undefined;
   // A list of lists of two lengths not stated (`list<list<integer>>`): the
   // body settles both lengths (a list of rank 2, not of the lane `rows`).
   // Of elements of type `any` (`list<list<any>>`, the type that the engine
@@ -899,8 +931,14 @@ function signatureTypes(
         (rowsElement(r) === 'any' ? 'real' : undefined));
   // Where the interpreter maps a call over a list argument: the signature
   // of the binding, or of the literal for a name declared `function`.
-  const mapsAt = listMapsAt(signature ?? literal.type.type, literal);
-  const pointsAt = pointsMapAt(signature ?? literal.type.type);
+  const sig = signature ?? literal.type.type;
+  const broadcast = broadcastableParamSlots(sig);
+  const mapsAt = listMapsAt(
+    sig,
+    literal,
+    broadcast && ((i) => broadcast.at(i).declared === true)
+  );
+  const pointsAt = pointsMapAt(sig);
   // A colour result is on the colour lane, of the space of the body; a
   // colour parameter holds the colour of its argument (`held()`).
   // Another result that is not a scalar (a named tuple type, a list of
@@ -965,12 +1003,12 @@ function signatureTypes(
  *  call that receive a list, read from the static types of its arguments
  *  (`listPositions()`); a parameter at another position receives a scalar
  *  at this call (`pointwiseUntypedParameters()`). */
-function listMapsAt(
+export function listMapsAt(
   sig: Type,
-  literal: Expression
+  literal: Expression,
+  broadcast: ((i: number) => boolean) | undefined
 ): (i: number, points: boolean, lists?: ReadonlySet<number>) => boolean {
-  const declared = broadcastableParamSlots(sig);
-  if (declared !== undefined) return (i) => declared.at(i).declared === true;
+  if (broadcast !== undefined) return broadcast;
   const pointwise = pointwiseUntypedParameters(literal, sig);
   // A list of points binds whole there: the map is over a flat list only.
   return (i, points, lists) =>
@@ -1019,6 +1057,19 @@ function pointsMapAt(sig: Type): (i: number) => boolean {
       holdsPoint(slot.elements)
     );
   };
+}
+
+type ParameterShape = Pick<
+  UserFunction['params'][number],
+  'lane' | 'shape' | 'tuple' | 'type'
+>;
+
+/** A run-time length belongs to the argument. Keep the field types of
+ *  a record parameter when giving it that length. */
+export function parameterType(p: ParameterShape, actual: IRType): IRType {
+  const shape = p.shape.map((m) => (m === 'run-time' ? actual.shape[0] : m));
+  if (p.type === undefined) return { lane: p.lane, shape } as IRType;
+  return p.shape.length > 0 ? withShape(p.type, shape) : p.type;
 }
 
 /** A user function: the IR function, its parameter types and its result
@@ -2003,13 +2054,9 @@ export function functionLowering(
           u !== undefined &&
           sig.statedAt[i] &&
           v !== undefined &&
-          s !== undefined &&
-          (isUntyped(s) || !isSubtype(s, u))
+          s !== undefined
         )
-          decline(
-            e.ops[i],
-            `an argument of \`${e.operator}\` of type \`${engineTypeToString(s)}\` for the parameter \`${names[i]}\` of type \`${engineTypeToString(u)}\`, which does not prove an arm of the union`
-          );
+          checkUnionArgument(e.ops[i], e.operator, names[i], s, u);
       };
       // `broadcastable<A | B>` has its own rule, below.
       if (!broadcastable) unproven();
@@ -2442,6 +2489,7 @@ export function functionLowering(
         if (
           listed &&
           (axis === 0 ||
+            (listed.numeric && (axis !== undefined || t.lane === 'boolean')) ||
             t.shape.length !== (axis === 1 ? 2 : 1) ||
             t.shape[1] !== (listed.point ?? t.shape[1]) ||
             !['real', 'integer', axis ? '' : 'boolean'].includes(t.lane) ||
@@ -2576,6 +2624,64 @@ export function functionLowering(
     return fn;
   };
 
+  const rowsArgument = (op: Expression, declared?: Type): V => {
+    // A `List` literal at a parameter declared a list of lists of two
+    // lengths not stated (`list<list<integer>>`; not a matrix type, whose
+    // rows must have one length): `[]` and rows of different lengths are
+    // of the lane `rows` (`rowsArgument()`, CE-2571, CE-2610).
+    const element =
+      declared === undefined || isFreeMatrix(declared)
+        ? undefined
+        : rowsElementLane(declared, cx.wide);
+    return element === undefined
+      ? cx.wholeRows(op)
+      : lists.rowsArgument(op, element);
+  };
+
+  /** A rank-two list supplies rows of known width. Check the element
+   *  lane separately because the rows lane does not encode it. */
+  const checkRows = (
+    e: Fn,
+    op: Expression,
+    raw: V,
+    p: Pick<UserFunction['params'][number], 'lane' | 'width' | 'element'>,
+    parameter: number | string
+  ): V => {
+    if (!p.width && p.lane !== 'rows') return raw;
+    const v = type(raw).lane === 'rows' ? raw : (lists.matrixRows(e, raw) ?? raw);
+    const label = () =>
+      `an argument of \`${e.operator}\` for the parameter ${parameter}`;
+    if (p.lane === 'rows' && type(v).lane !== 'rows')
+      decline(
+        op,
+        `${label()}, a list of lists of two lengths not stated, that is not a list of lists of run-time length`
+      );
+    if (p.width && !cx.rowWidths.has(v))
+      decline(op, `${label()}, a matrix, whose rows can have different lengths`);
+    if (
+      p.lane === 'rows' &&
+      p.element === 'integer' &&
+      (cx.rowsElements.get(v) ?? cx.rowsLaneOf(op)) !== 'integer'
+    )
+      decline(
+        op,
+        `an argument of \`${e.operator}\` of type \`${engineTypeToString(op.type.type)}\` for the parameter ${parameter} of lists of integers`
+      );
+    return v;
+  };
+
+  const flatNumericList = (v: V): boolean => {
+    const t = type(v);
+    return (
+      t.shape.length === 1 &&
+      !cx.tuples.has(v) &&
+      (t.lane === 'real' || t.lane === 'integer')
+    );
+  };
+
+  const matchesParameter = (v: V, p: ParameterShape, declared: IRType) =>
+    cx.tuples.get(v) === p.tuple && isSubType(type(v), declared, cx.constant);
+
   /** The argument `op` of a call, for a parameter of the lane `lane`: at a
    *  parameter of the lane `rows`, a read that may take a value of that
    *  lane whole (`Lowering.wholeRows()`). */
@@ -2587,19 +2693,7 @@ export function functionLowering(
     // The parameter holds the type of its argument (`held()`), a sum too.
     holds = false
   ): V => {
-    if (lane === 'rows') {
-      // A `List` literal at a parameter declared a list of lists of two
-      // lengths not stated (`list<list<integer>>`; not a matrix type, whose
-      // rows must have one length): `[]` and rows of different lengths are
-      // of the lane `rows` (`rowsArgument()`, CE-2571, CE-2610).
-      const element =
-        declared === undefined || isFreeMatrix(declared)
-          ? undefined
-          : rowsElementLane(declared, cx.wide);
-      return element === undefined
-        ? cx.wholeRows(op)
-        : lists.rowsArgument(op, element);
-    }
+    if (lane === 'rows') return rowsArgument(op, declared);
     // `[]` at a parameter declared a flat list of one lane (`list<string>`,
     // `list<real>`): the empty list of that lane (CE-1949), as at the field
     // of a nominal tuple type.
@@ -2764,15 +2858,13 @@ export function functionLowering(
     e.ops.forEach((op, i) => {
       if (!maps(i) || !hasUnsettledShape(op.type.type)) return;
       const v = values[i];
-      if (isFunction(op, 'List') && op.nops > 0 && cx.isLibrary(op)) {
-        const t = type(v);
-        if (
-          t.shape.length === 1 &&
-          (t.lane === 'real' || t.lane === 'integer') &&
-          !cx.tuples.has(v)
-        )
-          return;
-      }
+      if (
+        isFunction(op, 'List') &&
+        op.nops > 0 &&
+        cx.isLibrary(op) &&
+        flatNumericList(v)
+      )
+        return;
       const beside =
         kind === 'points'
           ? 'a list of points'
@@ -3134,41 +3226,7 @@ export function functionLowering(
           `a list argument of \`${e.operator}\` that the parameter ${i + 1}, a list or a point, would take whole (the interpreter maps the function over the list)`
         );
       if (mapped) return [];
-      // A parameter of a matrix type, or of the lane `rows`, takes a list
-      // of rank 2 as its rows (`matrixRows()`), whose rows have its stated
-      // length (#638).
-      if (
-        (p.width === true || p.lane === 'rows') &&
-        type(values[i]).lane !== 'rows'
-      )
-        values[i] = lists.matrixRows(e, values[i]) ?? values[i];
-      // A parameter of the lane `rows` takes a list of lists of run-time
-      // length only.
-      if (p.lane === 'rows' && type(values[i]).lane !== 'rows')
-        decline(
-          op,
-          `an argument of \`${e.operator}\` for the parameter ${i + 1}, a list of lists of two lengths not stated, that is not a list of lists of run-time length`
-        );
-      // A parameter of a matrix type takes a value whose rows have one
-      // length only: the interpreter gives `incompatible-type` for rows of
-      // different lengths.
-      if (p.width === true && !cx.rowWidths.has(values[i]))
-        decline(
-          op,
-          `an argument of \`${e.operator}\` for the parameter ${i + 1}, a matrix, whose rows can have different lengths`
-        );
-      // The lane does not hold the lane of the elements: a list of lists of
-      // reals at a parameter of lists of integers would put a real on the
-      // integer lane (`rows.at.int`).
-      if (
-        p.lane === 'rows' &&
-        p.element === 'integer' &&
-        (cx.rowsElements.get(values[i]) ?? cx.rowsLaneOf(op)) !== 'integer'
-      )
-        decline(
-          op,
-          `an argument of \`${e.operator}\` of type \`${engineTypeToString(op.type.type)}\` for the parameter ${i + 1} of lists of integers`
-        );
+      values[i] = checkRows(e, op, values[i], p, i + 1);
       const v = cx.widen(values[i], p.lane);
       const t = type(v);
       if (
@@ -3212,15 +3270,7 @@ export function functionLowering(
         p.shape[0] !== 'run-time' || n === undefined
           ? []
           : [typeof n === 'number' ? b.constant(n, 'integer') : n.v];
-      const shape = p.shape.map((m) => (m === 'run-time' ? n : m));
-      // A list of records: of the record type `p.type` (`define()`).
-      const declared = (
-        p.type === undefined
-          ? { lane: p.lane, shape }
-          : p.shape.length > 0
-            ? withShape(p.type, shape as Length[])
-            : p.type
-      ) as IRType;
+      const declared = parameterType(p, t);
       if (p.shape.length === 0 && t.shape.length > 0) {
         // A list at a parameter of scalar shape where the call does not map
         // (`listMapsAt()`): the interpreter binds it whole (no stated type)
@@ -3240,7 +3290,7 @@ export function functionLowering(
         return [];
       }
       // A tuple argument for a tuple parameter only.
-      if (cx.tuples.get(v) !== p.tuple || !isSubType(t, declared, cx.constant))
+      if (!matchesParameter(v, p, declared))
         decline(
           op,
           `an argument of \`${e.operator}\` that is not \`${typeToString(declared, p.tuple ?? -1)}\``,
@@ -3490,23 +3540,10 @@ export function functionLowering(
           `list arguments of \`${e.operator}\` whose lengths are not settled equal, one of them read only in a branch of a conditional (the interpreter compares the lengths only where an element selects the branch)`
         );
     }
-    // Lengths that are not one value are compared at run time
-    // (`agree()`); two constants that differ, and other targets, decline.
-    const length = sources
-      .filter((s) => s !== undefined)
-      .map((s) => s.length)
-      .reduce(
-        (n, m) =>
-          (lists.knownLength(n) !== undefined &&
-          lists.knownLength(m) !== undefined &&
-          lists.knownLength(n) !== lists.knownLength(m)
-            ? undefined
-            : lists.agreedLength(e, n, m)) ??
-          decline(
-            e,
-            `list arguments of \`${e.operator}\` whose lengths are not one value (lists of different lengths give incompatible-dimensions)`
-          )
-      );
+    const length = lists.broadcastLength(
+      e,
+      sources.filter((s) => s !== undefined)
+    );
     const index = { length, at: (k: V) => k };
     return lists.over(
       e,
@@ -3632,6 +3669,10 @@ export function functionLowering(
   return {
     call,
     capture,
+    rowsArgument,
+    checkRows,
+    matchesParameter,
+    flatNumericList,
     /** The function literal `literal` that `Apply` applies at `e`, boxed
      *  again in the scope that holds it with each parameter `i` where
      *  `args[i]` is a type declared `any` (CE-2876), as `asAny()` boxes

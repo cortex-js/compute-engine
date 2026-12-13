@@ -24,6 +24,7 @@ import { isFunction, isString, isSymbol, sym } from './type-guards.js';
 import { tuplePatternNames } from './tuple-pattern.js';
 import { literalParameterDefault } from './parameter-defaults.js';
 import { registerDefinitionSideTable } from './definition-restore-point.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 
 /**
  * Shared accessors for the shape of a `Function` literal so that no call site
@@ -1003,6 +1004,10 @@ export const ANONYMOUS_SLOT_NAMES: ReadonlySet<string> = new Set([
  * from the piped value, so only `value` is walked. In
  * `["Add", "y", ["Pipe", "ys", ["Multiply", "_", 2]]]` the `_` is not free.
  *
+ * A destructuring pattern holds no slot, so the walk does not enter it
+ * (`mapSlotOperands()`): in `["Declare", ["Tuple", "a", "_"], v]` the `_`
+ * skips a component of `v` and is not free.
+ *
  * Every reader that decides "which slots are the parameters of this
  * shorthand body" must use this walk, so that the reading when boxing
  * (`anonymousParameters`, `function-utils.ts`) agrees with the reading when
@@ -1060,9 +1065,121 @@ export function freeAnonymousSlots(expr: Expression): Set<string> {
     // is not walked (walking it would box every element).
     if ((e as { _numericStore?: unknown })._numericStore !== undefined)
       continue;
-    for (const x of e.ops) pending.push([x, bound]);
+    // A destructuring pattern holds no slot (`mapSlotOperands()`).
+    mapSlotOperands(e, (x) => {
+      pending.push([x, bound]);
+      return x;
+    });
   }
   return result;
+}
+
+/**
+ * The parameter operand of a literal with no parameter, the signature
+ * string `"() -> unknown"`. `canonicalFunctionLiteralArguments()`
+ * (`function-utils.ts`) reads it as "no parameter" and drops it.
+ */
+const NO_PARAMETER_MARKER = '() -> unknown';
+
+/**
+ * The operands of the structural form of the `Function` node `node`, from
+ * the structural forms `ops` of its operands: the parameter operand
+ * `"'() -> unknown'"` is appended when `node` is a canonical literal with no
+ * parameter whose body has a free slot. Boxing reads `["Function", body]` as
+ * a shorthand literal whose free slots are its parameters
+ * (`anonymousParameters()`, `function-utils.ts`): without the marker, the
+ * MathJSON of the literal `() -> _ + 1`, which every serializer writes from
+ * the structural form, and the canonical form of its structural form, would
+ * be a function of one argument. `ops` is returned unchanged in every other
+ * case.
+ *
+ * Only a canonical node bound to the library `Function` gets the marker: a
+ * call of a user operator named `Function` is not a literal. A raw or
+ * structural node with a
+ * single operand is a shorthand literal (`["Hold", ["Function", ["Add",
+ * "_", 1]]]`, or a literal boxed with `form: 'structural'`), and keeps its
+ * form. The slots are read in the structural body, as boxing reads the
+ * MathJSON: a nested literal with no parameter has the marker there, so
+ * `freeAnonymousSlots()` enters its body.
+ */
+export function withNoParameterMarker(
+  node: Expression,
+  ops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  if (
+    node.operator !== 'Function' ||
+    ops.length !== 1 ||
+    !node.isCanonical ||
+    !isLibraryOperator(node, 'Function') ||
+    freeAnonymousSlots(ops[0]).size === 0
+  )
+    return ops;
+  return [ops[0], node.engine.string(NO_PARAMETER_MARKER)];
+}
+
+/**
+ * The operands of the function expression `e`, each operand that can hold
+ * an anonymous slot replaced by `f(operand)`. A destructuring `Tuple`
+ * pattern is kept as it is and `f` does not see it:
+ * - the target of a `Declare` or an `Assign`, as in `let (a, _) = v` or
+ *   `(a, _) := v`;
+ * - the index of an `Element` clause of a `Loop` or a `Comprehension`, as in
+ *   `for (k, _) in v` or `[k for (k, _) in v]`. The clause is rebuilt raw
+ *   when `f` changes its other operands.
+ *
+ * The pattern names the targets of the statement or of the clause and reads
+ * no value, so a walk for the anonymous slots of a shorthand body does not
+ * enter it. Its `_` skips a component of the value: read as a slot, it made
+ * the body of `function f() { let (a, _) = (1, 2); a }` a function of `_1`.
+ * An `Element` elsewhere is a membership test, whose operands are walked.
+ *
+ * The pattern of a `MatchCase` (its first operand) is not walked either,
+ * except the operand of each `Pin` in it (`mapPinOperands()`): each `_` of
+ * the pattern is a wildcard, as in `match p { (u, _) => u; _ => 0 }`. The
+ * guard and the body are walked.
+ */
+export function mapSlotOperands(
+  e: Expression,
+  f: (operand: Expression) => Expression
+): Expression[] {
+  if (!isFunction(e)) return [];
+  if (
+    (e.operator === 'Declare' || e.operator === 'Assign') &&
+    isFunction(e.ops[0], 'Tuple')
+  )
+    return [e.ops[0], ...e.ops.slice(1).map(f)];
+  if (e.operator === 'MatchCase' && (e.nops === 2 || e.nops === 3))
+    return [mapPinOperands(e.ops[0], f), ...e.ops.slice(1).map(f)];
+  if (e.operator !== 'Loop' && e.operator !== 'Comprehension')
+    return e.ops.map(f);
+  // The first operand is the body, not a clause.
+  return e.ops.map((x, i) => {
+    if (i === 0 || !isFunction(x, 'Element') || !isFunction(x.ops[0], 'Tuple'))
+      return f(x);
+    const rest = x.ops.slice(1).map(f);
+    if (rest.every((y, i) => y === x.ops[i + 1])) return x;
+    return x.engine.function('Element', [x.ops[0], ...rest], { form: 'raw' });
+  });
+}
+
+/**
+ * The pattern `pattern` of a `MatchCase`, the operand of each `Pin` in it
+ * replaced by `f(operand)`. A `Pin` operand is a value that `Match` evaluates
+ * in the enclosing scope (`matchPatternReferences()`, `pattern-utils.ts`),
+ * so its slots are slots of the enclosing body. The rest of the pattern is
+ * kept as it is. A changed node is rebuilt raw; unchanged subtrees are
+ * shared.
+ */
+function mapPinOperands(
+  pattern: Expression,
+  f: (operand: Expression) => Expression
+): Expression {
+  if (!isFunction(pattern)) return pattern;
+  const ops = pattern.ops.map((x) =>
+    pattern.operator === 'Pin' ? f(x) : mapPinOperands(x, f)
+  );
+  if (ops.every((x, i) => x === pattern.ops[i])) return pattern;
+  return pattern.engine.function(pattern.operator, ops, { form: 'raw' });
 }
 
 /**
@@ -1394,4 +1511,32 @@ export function resultOutsideCallType(
   )
     return undefined;
   return ce.typeError(callType.type, result.type, result);
+}
+
+/**
+ * The parameters of a function literal of signature `sig` at which
+ * `Apply(fn, …args)` maps a list argument through `applyLiteralMapped`: the
+ * parameters declared `broadcastable<T>` (P3 of the parameter-binding
+ * model). `undefined` when there is none: every other parameter binds its
+ * argument whole. Each cell of the map is an `Apply` of the literal to one
+ * row, which checks its element against `T`, and maps an element that is
+ * itself a list again.
+ */
+export function literalMappedParameters(
+  sig: Type
+): ((i: number) => boolean) | undefined {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
+  if (sig.typeParams !== undefined) return undefined;
+  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
+  const at = params.map((p) => literalBroadcastElements(p.type));
+  if (at.every((x) => x === undefined)) return undefined;
+  return (i) => at[i] !== undefined;
+}
+
+/** The element type `T` of a parameter type `broadcastable<T>`, or
+ * `undefined` for any other parameter type. */
+export function literalBroadcastElements(t: Type): Type | undefined {
+  return typeof t === 'object' && t.kind === 'broadcastable'
+    ? t.elements
+    : undefined;
 }

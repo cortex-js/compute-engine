@@ -2,7 +2,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 
 // A sum of quantities where at least one operand is a temperature with an
 // offset (`degC`, `degF`) converts each operand to kelvin, with its offset,
-// and adds the values in kelvin. The result is a quantity in `K`. An exact
+// and adds the values in kelvin. A difference keeps its interval unit. An exact
 // magnitude stays exact: `degF` to `K` is `(F + 459.67)·5/9`, and `degC` to
 // `K` is `C + 27315/100`.
 //
@@ -108,15 +108,15 @@ describe('A SUM WITH A TEMPERATURE THAT HAS AN OFFSET IS A SUM IN KELVIN', () =>
   });
 });
 
-describe('A DIFFERENCE OF TEMPERATURES IS A DIFFERENCE IN KELVIN', () => {
-  test('20 degC - 10 degC is 10 K', () => {
+describe('A DIFFERENCE OF TEMPERATURES IS AN INTERVAL', () => {
+  test('20 degC - 10 degC is 10 deltaK', () => {
     const expr = [
       'Subtract',
       ['Quantity', 20, 'degC'],
       ['Quantity', 10, 'degC'],
     ];
-    expect(evaluate(expr)).toBe('10 K');
-    expect(numeric(expr)).toBe('10 K');
+    expect(evaluate(expr)).toBe('10 deltaK');
+    expect(numeric(expr)).toBe('10 deltaK');
   });
 
   test('20 degC - 10 degF is 293.15 K - 260.927… K', () => {
@@ -125,13 +125,13 @@ describe('A DIFFERENCE OF TEMPERATURES IS A DIFFERENCE IN KELVIN', () => {
       ['Quantity', 20, 'degC'],
       ['Quantity', 10, 'degF'],
     ];
-    expect(evaluate(expr)).toBe('290/9 K');
+    expect(evaluate(expr)).toBe('290/9 deltaK');
   });
 
-  test('20 degC - 10 K is 283.15 K', () => {
+  test('20 degC - 10 K is 283.15 deltaK', () => {
     expect(
       evaluate(['Subtract', ['Quantity', 20, 'degC'], ['Quantity', 10, 'K']])
-    ).toBe('5663/20 K');
+    ).toBe('5663/20 deltaK');
   });
 
   test('a Measurement difference keeps its error', () => {
@@ -141,14 +141,14 @@ describe('A DIFFERENCE OF TEMPERATURES IS A DIFFERENCE IN KELVIN', () => {
         ['Quantity', ['Measurement', 20, 0.5], 'degC'],
         ['Quantity', 10, 'degC'],
       ])
-    ).toBe('(10.00 ± 0.50) K');
+    ).toBe('(10.00 ± 0.50) deltaK');
   });
 
   test('a float difference adds no rounding error from the offsets', () => {
     const r = ce
       .box(['Subtract', ['Quantity', 20.1, 'degC'], ['Quantity', 10, 'degC']])
       .evaluate();
-    expect(r.op2.toString()).toBe('K');
+    expect(r.op2.symbol).toBe('deltaK');
     // The offsets cancel exactly: the result is within one rounding of
     // 20.1 − 10 (adding each offset as a float gave 10.100000000000023).
     expect(Math.abs(r.op1.re - 10.1)).toBeLessThanOrEqual(2e-15);
@@ -162,14 +162,14 @@ describe('A DIFFERENCE OF TEMPERATURES IS A DIFFERENCE IN KELVIN', () => {
         ['Quantity', 20, 'degC'],
         ['Multiply', 2, ['Quantity', 10, 'degC']],
       ])
-    ).toBe('0 K');
+    ).toBe('0 deltaK');
     expect(
       evaluate([
         'Subtract',
         ['Quantity', 20, 'degC'],
         ['Divide', ['Quantity', 10, 'degC'], 2],
       ])
-    ).toBe('15 K');
+    ).toBe('15 deltaK');
   });
 
   test('a subtracted scalar multiple on the parse route', () => {
@@ -178,20 +178,20 @@ describe('A DIFFERENCE OF TEMPERATURES IS A DIFFERENCE IN KELVIN', () => {
         .parse('20\\,\\mathrm{degC}-2\\cdot 10\\,\\mathrm{degC}')
         .evaluate()
         .toString()
-    ).toBe('0 K');
+    ).toBe('0 deltaK');
   });
 
   test('a difference of assigned symbols', () => {
     const ce2 = new ComputeEngine();
     ce2.assign('t', ce2.box(['Quantity', 10, 'degC']));
     ce2.assign('u', ce2.box(['Quantity', 20, 'degC']));
-    expect(ce2.box(['Subtract', 'u', 't']).evaluate().toString()).toBe('10 K');
+    expect(ce2.box(['Subtract', 'u', 't']).evaluate().toString()).toBe('10 deltaK');
     expect(
       ce2
         .box(['Subtract', 'u', ['Multiply', 2, 't']])
         .evaluate()
         .toString()
-    ).toBe('0 K');
+    ).toBe('0 deltaK');
   });
 
   test('a symbolic difference', () => {
@@ -201,13 +201,13 @@ describe('A DIFFERENCE OF TEMPERATURES IS A DIFFERENCE IN KELVIN', () => {
         ['Quantity', 'x', 'degC'],
         ['Quantity', 'y', 'degC'],
       ])
-    ).toBe('(x - y) K');
+    ).toBe('(x - y) deltaK');
   });
 
   test('the parse route', () => {
     expect(
       ce.parse('20\\,\\mathrm{degC}-10\\,\\mathrm{degC}').evaluate().toString()
-    ).toBe('10 K');
+    ).toBe('10 deltaK');
   });
 });
 
@@ -222,5 +222,40 @@ describe('A SUM OF TEMPERATURES WITH NO OFFSET IS UNCHANGED', () => {
     expect(
       evaluate(['Add', ['Quantity', 10, 'degC'], ['Quantity', 10, 'm']])
     ).toBe('Error(ErrorCode("incompatible-type", "degC", "m"))');
+  });
+});
+
+describe('Temperature intervals', () => {
+  test.each([
+    [68, 'degF', 10, 'degC', '18 deltaF'],
+    [10, 'degC', 68, 'degF', '-10 deltaK'],
+    [300, 'K', 290, 'K', '10 deltaK'],
+    [300, 'K', 18, 'deltaF', '290 K'],
+    [68, 'degF', 10, 'deltaC', '50 degF'],
+    [10, 'deltaK', 9, 'deltaF', '5 deltaK'],
+  ] as const)('%s %s minus %s %s', async (a, u, b, v, expected) => {
+    const e = ce.expr(['Subtract', ['Quantity', a, u], ['Quantity', b, v]]);
+    expect(e.evaluate().toString()).toBe(expected);
+    expect(e.N().toString()).toBe(expected);
+    expect(e.simplify().toString()).toBe(expected);
+    expect((await e.evaluateAsync()).toString()).toBe(expected);
+  });
+
+  test('only the scale applies to an interval and its uncertainty', () => {
+    expect(evaluate(['UnitConvert', ['Quantity', ['Measurement', 18, 1], 'deltaF'], 'deltaK']))
+      .toBe('(10 ± 5/9) deltaK');
+    expect(evaluate(['UnitConvert', ['Quantity', 1, 'deltaF'], 'deltaC']))
+      .toBe('5/9 deltaK');
+    expect(evaluate(['Quantity', 3, ['Divide', 'deltaC', 's']])).toBe('3 deltaK/s');
+    expect(evaluate(['Divide', ['Quantity', 10, 'deltaK'], ['Quantity', 18, 'deltaF']])).toBe('1');
+  });
+
+  test('readings and intervals cannot convert directly except through kelvin', () => {
+    for (const [from, to] of [['degF', 'deltaK'], ['deltaF', 'degC']]) {
+      expect(ce.expr(['IsCompatibleUnit', from, to]).evaluate().symbol).toBe('False');
+      expect(evaluate(['UnitConvert', ['Quantity', 10, from], to])).toContain('incompatible-type');
+    }
+    expect(evaluate(['UnitConvert', ['Quantity', 10, 'K'], 'deltaF'])).toBe('18 deltaF');
+    expect(evaluate(['UnitConvert', ['Quantity', 10, 'K'], 'degF'])).toBe('-441.67 degF');
   });
 });

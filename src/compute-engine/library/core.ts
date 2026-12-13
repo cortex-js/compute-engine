@@ -1,6 +1,9 @@
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
 import { lookupRecord } from '../scoped-registry.js';
-import { qualifiedProtocolRecord } from '../protocol-member-index.js';
+import {
+  qualifiedProtocolKey,
+  qualifiedProtocolRecord,
+} from '../protocol-member-index.js';
 import { noteOverlapAdmitted } from '../boxed-expression/store-admission.js';
 import { installAnonymousCalleeDerivation } from '../boxed-expression/callee-type-derivation.js';
 import { mayHoldRestriction } from '../boxed-expression/conditional-value.js';
@@ -135,6 +138,8 @@ import {
   isListReceivingParameter,
   isUnknownParameterType,
   isWideParameterType,
+  literalBroadcastElements,
+  literalMappedParameters,
 } from '../boxed-expression/function-literal.js';
 
 import { flatten, flattenSequence } from '../boxed-expression/flatten.js';
@@ -218,7 +223,11 @@ import {
 } from '../../common/type/parse.js';
 import { canonicalMultiply } from '../boxed-expression/arithmetic-mul-div.js';
 import { withoutExactNumericTuple } from '../boxed-expression/numeric-tuple-source.js';
-import { heldOperandType } from './held-operand-type.js';
+import {
+  bindHeldName,
+  bindHeldNames,
+  heldOperandType,
+} from './held-operand-type.js';
 import {
   canonicalSolve,
   evaluateSolve,
@@ -385,6 +394,7 @@ import {
   ProtocolDeclarationError,
   protocolMemberResultType,
   protocolNamedPropertyRefusal,
+  protocolOfSymbol,
   protocolPropertyStore,
   protocolPropertyWriteRefusal,
   protocolsWithProperty,
@@ -1664,34 +1674,6 @@ function applyLiteralMaps(
     );
 }
 
-/**
- * The parameters of a function literal of signature `sig` at which
- * `Apply(fn, …args)` maps a list argument through `applyLiteralMapped`: the
- * parameters declared `broadcastable<T>` (P3 of the parameter-binding
- * model). `undefined` when there is none: every other parameter binds its
- * argument whole. Each cell of the map is an `Apply` of the literal to one
- * row, which checks its element against `T`, and maps an element that is
- * itself a list again.
- */
-export function literalMappedParameters(
-  sig: Type
-): ((i: number) => boolean) | undefined {
-  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
-  if (sig.typeParams !== undefined) return undefined;
-  const params = [...(sig.args ?? []), ...(sig.optArgs ?? [])];
-  const at = params.map((p) => literalBroadcastElements(p.type));
-  if (at.every((x) => x === undefined)) return undefined;
-  return (i) => at[i] !== undefined;
-}
-
-/** The element type `T` of a parameter type `broadcastable<T>`, or
- * `undefined` for any other parameter type. */
-function literalBroadcastElements(t: Type): Type | undefined {
-  return typeof t === 'object' && t.kind === 'broadcastable'
-    ? t.elements
-    : undefined;
-}
-
 /** Whether the argument `x` at position `i` of a literal of signature
  * `sig` is mapped: an indexed collection (a list, a tensor, a lazy
  * collection; not a tuple, not a string) at a parameter declared
@@ -2131,6 +2113,47 @@ function applyCellsValue(
       listedBroadcastCells(ce, results, numericApproximation)
     )
   );
+}
+
+/**
+ * The qualified member call `ProtocolMember(P, "m", …args)` that the operands
+ * `[Field(P, "m"), …args]` of an `Apply` stand for, when `P` names a protocol
+ * and `m` is one of its function members; `undefined` otherwise.
+ *
+ * `P.m(x)` and `x.(P.m)()` are one call, so they have one canonical form.
+ * The handlers of `ProtocolMember` check the arguments against the
+ * requirement, give the type of the call with `Self` bound to the type of
+ * the receiver, and give the effects of the member: the `Apply` of the value
+ * of `P.m` reads as a call of a computed function, whose effects are not
+ * known and whose type keeps `Self`. A call with no argument has no receiver
+ * and stays an `Apply`, as does a member that the protocol inherits, which
+ * the `ProtocolMember` handlers do not resolve.
+ */
+function qualifiedMemberCall(
+  ce: ComputeEngine,
+  args: ReadonlyArray<Expression>
+): Expression | undefined {
+  const [callee, ...callArgs] = args;
+  if (
+    callArgs.length === 0 ||
+    !isFunction(callee, 'Field') ||
+    callee.nops !== 2 ||
+    !isString(callee.op2) ||
+    !isLibraryOperator(callee, 'Field') ||
+    // A value of the name (a parameter or a local named like the protocol,
+    // with no value until the code runs) is read by the `Field` when the
+    // call is evaluated, not the protocol.
+    callee.op1.valueDefinition !== undefined
+  )
+    return undefined;
+  const record = protocolOfSymbol(ce, callee.op1);
+  const member = callee.op2.string;
+  if (record?.members[member]?.kind !== 'function') return undefined;
+  return libraryFunction(ce, 'ProtocolMember', [
+    ce.string(qualifiedProtocolKey(ce, record)),
+    ce.string(member),
+    ...callArgs,
+  ]);
 }
 
 /**
@@ -3456,81 +3479,9 @@ function qualifiedLibraryCall(
 }
 
 /**
- * The operand `op` of a pipe (its piped value or its stage) bound in the
- * scope of the pipe, when it is a name that resolves there to a definition
- * that is not the library's: a user function (`function nr(t) {…}` in
- * Epsil, a function declared by the host), a variable, a function parameter
- * or a block local. Otherwise `undefined`, and the operand stays held.
- *
- * The type handler reads the type in a scope that is not always the scope of
- * the pipe, and a held name is looked up there. A parameter or a local that
- * has the name of a global or of a library operator is a different binding:
- * with a global `xs: list<string>`, `(xs) ↦ (xs |> Sort) + 1` was typed
- * from the global and reported an error, and `(Sqrt) ↦ (16 |> Sqrt)` was
- * typed as the library `Sqrt`. A bound name carries its own type, and its
- * descriptor says when a lookup by name selects another binding
- * (`lookupByName`), so the handlers do not read the other binding.
- *
- * For a stage, `x |> f` is `f(x)`, and the call `f(x)` binds `f` when it is
- * canonicalized, so the pipe binds it at the same time: the type handler
- * then types the pipe as that call (`pipeNamedStageType`).
- *
- * A library name stays held, and so does a name that resolves to nothing
- * yet: a definition can still arrive before the evaluation. A name is bound
- * in the scope where it is written, as an operand of a call is, which is the
- * binding that the evaluation reads.
- */
-function pipeBoundName(
-  ce: ComputeEngine,
-  op: Expression
-): Expression | undefined {
-  if (!isSymbol(op) || op.isCanonical) return undefined;
-  // A parameter of a function literal, or a local of a `Block`, that is
-  // being canonicalized is declared at its first bound reference, so it can
-  // have no definition yet, or resolve to the binding it shadows.
-  if (ce._isShadowedParameter(op.symbol)) return op.canonical;
-  if (ce.lookupDefinition(op.symbol) === undefined) return undefined;
-  if (resolvesToSystemBinding(ce, op.symbol)) return undefined;
-  return op.canonical;
-}
-
-/**
- * The piped value `topic` of a pipe, with each name in it bound as
- * `pipeBoundName` binds a name, or `undefined` when no name is bound.
- *
- * The type handler types a held application from the held types of its
- * operands (`heldOperandType`), so a parameter inside it is bound too:
- * with a global `xs: list<string>`, `(xs) ↦ (Reverse(xs) |> Sort) + 1` was
- * typed from the global. The application itself stays held. The operands of
- * a `lazy` or `scoped` operator, and of a function literal, are not bound:
- * a lazy operator decides how its operands are read, and the variable of a
- * binder (the index of a `Sum`) is not the name of the enclosing scope.
- */
-function pipeBoundTopic(
-  ce: ComputeEngine,
-  topic: Expression
-): Expression | undefined {
-  if (isSymbol(topic)) return pipeBoundName(ce, topic);
-  if (!isFunction(topic) || topic.isCanonical) return undefined;
-  const def = ce.lookupDefinition(topic.operator);
-  if (def === undefined || !('operator' in def)) return undefined;
-  if (def.operator.lazy || def.operator.scoped) return undefined;
-  let changed = false;
-  const ops = topic.ops.map((x) => {
-    const bound = pipeBoundTopic(ce, x);
-    if (bound === undefined) return x;
-    changed = true;
-    return bound;
-  });
-  return changed
-    ? ce._fn(topic.operator, ops, { canonical: false })
-    : undefined;
-}
-
-/**
  * The static type of a `Pipe` whose stage is the name of a LIBRARY operator
  * (`16 |> Sqrt`, `xs |> Sort`), or the name of a user function that the
- * canonical handler bound (`pipeBoundName`). `x |> f` is `f(x)`, so
+ * canonical handler bound (`bindHeldName`). `x |> f` is `f(x)`, so
  * its type is the type of that call, which `context.derive` gives from the
  * operator's definition and the topic's type, with the operator's own
  * broadcast lift (`[1, 4] |> Sqrt` is a list). This canonicalizes and
@@ -8687,6 +8638,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (args, { engine: ce }) => {
         // A missing callee is an `Error("missing")` operand (`checkArity()`).
         if (args.length === 0) return ce._fn('Apply', checkArity(ce, args, 1));
+        const qualified = qualifiedMemberCall(ce, args);
+        if (qualified !== undefined) return qualified;
         const s = sym(args[0]);
         if (s) {
           // A callee bound to the library definition of its name (the
@@ -9042,7 +8995,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // is accepted under overlap-deferred validation (§D6.2). We do not
         // bind/canonicalize the non-literal operands here, except a name
         // that resolves to a definition that is not the library's, alone or
-        // in the piped value (`pipeBoundName`, `pipeBoundTopic`).
+        // in the piped value (`bindHeldName`, `bindHeldNames`).
         if (ce.strict && isRefutablePipeTarget(ops[1]))
           return ce._fn('Pipe', [
             ops[0],
@@ -9069,16 +9022,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // handler treats a chained topic as plumbing already.
         const topic = isFunction(ops[0], 'Pipe')
           ? ops[0].canonical
-          : (pipeBoundTopic(ce, ops[0]) ?? ops[0]);
+          : (bindHeldNames(ce, ops[0]) ?? ops[0]);
         if (literal !== undefined) return ce._fn('Pipe', [topic, literal]);
-        const stage = pipeBoundName(ce, ops[1]) ?? ops[1];
+        // A stage `f` is bound as the call `f(x)` binds it, so the type
+        // handler types the pipe as that call (`pipeNamedStageType`).
+        const stage = bindHeldName(ce, ops[1]) ?? ops[1];
         if (topic !== ops[0] || stage !== ops[1])
           return ce._fn('Pipe', [topic, stage]);
         return ce._fn('Pipe', ops);
       },
       evaluate: (ops, { engine: ce, numericApproximation }) => {
         // The held operands arrive UNBOUND, except the names that the
-        // canonical handler bound (`pipeBoundName`, `pipeBoundTopic`);
+        // canonical handler bound (`bindHeldName`, `bindHeldNames`);
         // `.canonical` binds their operator definitions (without
         // substituting values). Canonicalizing keeps a bare function
         // reference intact — it is *evaluation*, not binding, that strips it.
@@ -10561,9 +10516,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     ProtocolMember: {
       description:
         'Invoke a protocol member on a value — the lowering of a QUALIFIED ' +
-        'protocol call (`Comparable.compare(x, y)` in Epsil, whose parse, a ' +
-        '`MemberCall` on the protocol name, canonicalizes to ' +
-        '`Apply(Field(Comparable, "compare"), x, y)`). The first two operands ' +
+        'protocol call (`Comparable.compare(x, y)` or ' +
+        '`x.(Comparable.compare)(y)` in Epsil, and ' +
+        '`Apply(Field(Comparable, "compare"), x, y)`, which canonicalize to ' +
+        '`ProtocolMember("Comparable", "compare", x, y)`). The first two operands ' +
         'name the protocol and the member; the rest are the call arguments. ' +
         'Dispatch is dynamic and restricted to the named protocol: the most ' +
         'specific conformance implementation for the runtime type of the ' +
@@ -11666,8 +11622,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (ops, { engine: ce }) => {
         if (ops.length === 0) return ce._fn('Simplify', checkArity(ce, ops, 1));
         if (ops.length > 2) return ce._fn('Simplify', checkArity(ce, ops, 2));
-        // Keep the assumption held (lazy): `x > 0` must not collapse to a
-        // boolean before it is asserted in the simplification scope.
+        // The expression stays held, except a name that resolves to a
+        // definition that is not the library's (`bindHeldNames`): the type
+        // handler reads a held name where the type is read, and a parameter
+        // with the name of a global was typed as the global. Keep the
+        // assumption held (lazy): `x > 0` must not collapse to a boolean
+        // before it is asserted in the simplification scope.
+        const expr = bindHeldNames(ce, ops[0]);
+        if (expr !== undefined)
+          return ce._fn('Simplify', [expr, ...ops.slice(1)]);
         return ce._fn('Simplify', ops);
       },
       evaluate: (ops, { engine: ce }) => {
@@ -14095,7 +14058,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'format, a number or a list of numbers is read as Unicode scalar ' +
         'values (`StringFrom(65)` is `"A"`), and any other value is printed ' +
         '(`StringFrom(True)` is `"True"`). The formats are `"default"` ' +
-        '(print the value), `"unicode-scalars"`, `"utf-8"` and `"utf-16"`.',
+        '(print the value), `"unicode-scalars"`, `"utf-8"` and `"utf-16"`; ' +
+        'another format name is an `expected-value` error.',
       signature: '(any, format:string?) -> string',
       parameters: [
         {
@@ -14105,7 +14069,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         },
         {
           description:
-            'The format: `"default"`, `"unicode-scalars"`, `"utf-8"` or `"utf-16"`.',
+            'The format: `"default"`, `"unicode-scalars"`, `"utf-8"` or `"utf-16"`; another name is an `expected-value` error.',
           sample: '"utf-8"',
         },
       ],
@@ -14213,7 +14177,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return engine.string(String.fromCodePoint(...units));
         }
 
-        return engine.string(value.toString());
+        // A format name that is none of the above is an error, not the
+        // printed form: the caller asked for a conversion this operator does
+        // not have.
+        return engine.error(
+          [
+            'expected-value',
+            'a format: "default", "unicode-scalars", "utf-8" or "utf-16"',
+          ],
+          fmt
+        );
       },
     },
 
