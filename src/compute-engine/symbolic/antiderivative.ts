@@ -25,6 +25,7 @@ import {
 } from '../boxed-expression/polynomials.js';
 import { partialFraction } from '../boxed-expression/factor.js';
 import { asExactSmallInteger } from '../boxed-expression/numerics.js';
+import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
 import {
   rebindEscaping,
   reduceTransformerHead,
@@ -3799,6 +3800,12 @@ function antiderivativeCandidate(fn: Expression, index: string): Expression {
     antiderivative(body, variable)
   );
   if (composed) return composed;
+  // An orthogonal polynomial of a literal degree has no antiderivative rule
+  // of its own: its polynomial (`ChebyshevT(3, x)` is `4x³ − 3x`) has one.
+  // Last, so that an integrand that another route already handles keeps
+  // that route's form.
+  const expanded = expandOrthogonalPolynomials(fn, index);
+  if (expanded !== fn) return antiderivative(expanded, index);
   return established;
 }
 

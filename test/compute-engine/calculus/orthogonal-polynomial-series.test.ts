@@ -2,8 +2,8 @@ import { ComputeEngine } from '../../../src/compute-engine';
 
 //
 // An orthogonal polynomial of a literal degree is its polynomial before
-// `Series` and `D` read it: `ChebyshevT(3, x)` is `4x³ − 3x`. A symbolic,
-// negative or non-integer degree, and a degree past
+// `Series`, `D` and `Integrate` read it: `ChebyshevT(3, x)` is `4x³ − 3x`. A
+// symbolic, negative or non-integer degree, and a degree past
 // MAX_EXPANDED_ORTHOGONAL_DEGREE, stay unevaluated.
 //
 
@@ -191,5 +191,61 @@ describe('DERIVATIVE OF ORTHOGONAL POLYNOMIALS', () => {
     test(`${what} keeps the inert derivative: ${JSON.stringify(f)}`, () => {
       expect(D(f).evaluate().operator).toBe('Apply');
       expect(D(f).N().operator).toBe('Apply');
+    });
+});
+
+describe('INTEGRAL OF ORTHOGONAL POLYNOMIALS', () => {
+  const integrate = (f: unknown, limits: unknown = 'x') =>
+    ce.expr(['Integrate', f, limits] as never).evaluate();
+
+  for (const head of HEADS)
+    for (const n of DEGREES)
+      test(`Integrate(${head}(${n}, x), x) is that of its polynomial`, () => {
+        expect(integrate([head, n, 'x']).json).toEqual(
+          integrate(poly(head, n).json).json
+        );
+      });
+
+  test('Integrate(ChebyshevT(3, x), x) is x⁴ − 3x²/2', () => {
+    expect(
+      integrate(['ChebyshevT', 3, 'x']).isSame(
+        ce.parse('x^4 - \\frac{3}{2}x^2')
+      )
+    ).toBe(true);
+  });
+
+  test('a definite integral: ∫₀¹ ChebyshevT(3, x) dx is −1/2', () => {
+    expect(
+      integrate(['ChebyshevT', 3, 'x'], ['Limits', 'x', 0, 1]).json
+    ).toEqual(['Rational', -1, 2]);
+  });
+
+  test('a parameter: Integrate(LaguerreL(2, a, x), x) differentiates back', () => {
+    const f = ce.expr(['LaguerreL', 2, 'a', 'x']).evaluate();
+    const F = integrate(['LaguerreL', 2, 'a', 'x']);
+    expect(F.has('Integrate')).toBe(false);
+    expect(
+      ce
+        .expr(['Subtract', D(F.json).evaluate().json, f.json] as never)
+        .simplify()
+        .isSame(0)
+    ).toBe(true);
+  });
+
+  test('a composite argument: Integrate(ChebyshevT(3, Cos(x)), x) is sin x − 4/3 sin³ x', () => {
+    expect(
+      integrate(['ChebyshevT', 3, ['Cos', 'x']]).isSame(
+        ce.parse('\\sin x - \\frac{4}{3}\\sin^3 x')
+      )
+    ).toBe(true);
+  });
+
+  const declined: [string, unknown][] = [
+    ['a symbolic degree', ['ChebyshevT', 'n', 'x']],
+    ['a degree past the cap', ['ChebyshevT', 65, 'x']],
+  ];
+  for (const [what, f] of declined)
+    test(`${what} stays unevaluated: ${JSON.stringify(f)}`, () => {
+      expect(integrate(f).operator).toBe('Integrate');
     });
 });
