@@ -10402,8 +10402,9 @@ function memberCallOfValue(
  * `MemberCall`:
  *
  * 1. The receiver names a PROTOCOL (`Shape.area(c)`): the qualified call,
- *    `Apply(Field(Shape, "area"), c)`, exactly what it has always
- *    canonicalized to.
+ *    `Apply(Field(Shape, "area"), c)`. The canonical handler of `Apply`
+ *    makes the call of a function member the qualified member call
+ *    `ProtocolMember("Shape", "area", c)`, the form of `c.(Shape.area)()`.
  * 2. The receiver's static type declares a field `name` (a record, an object
  *    layout, a named tuple), or is a dictionary: a call of the stored value,
  *    `Apply(Field(receiver, "name"), args…)`. A field wins over a protocol

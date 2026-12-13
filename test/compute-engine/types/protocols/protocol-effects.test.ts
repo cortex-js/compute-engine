@@ -629,10 +629,69 @@ g(Fig(1))`)
       'function f(v) { let update = (x) => x; v.update({alpha -> 0.5}) }',
       'function update(x: string) -> string { x }\nfunction f(v) { v.update({alpha -> 0.5}) }',
       'function f(v) { v.(Drawable.update)({alpha -> 0.5}) }',
+      // The call by the qualified name is the same call (CE-2932).
+      'function f(v) { Drawable.update(v, {alpha -> 0.5}) }',
     ])
       expect([source, runWriter(`${source}\nf(Fig(1))`)]).toEqual([
         source,
         { errors: ['scope-not-declared'], value: 'f(Fig(1))', count: '0' },
+      ]);
+  });
+
+  test('a call by the qualified name has the effects and the type of the qualified member call (CE-2932)', () => {
+    expect(
+      runWriter(
+        'function f(v) scope { Drawable.update(v, {alpha -> 0.5}) }\nf(Fig(1))'
+      )
+    ).toEqual({ errors: [], value: 'Fig(2)', count: '1' });
+
+    const ce = new ComputeEngine();
+    const { value, diagnostics } = executeEpsil(
+      ce,
+      `protocol Negatable { function negated(self: Self) -> Self }
+type number is Negatable { function negated(self) -> number { -self } }
+function h(x) pure { Negatable.negated(x) }
+let q = Negatable.negated(3)
+h(5)`
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value.toString()).toBe('-5');
+    expect(opDef(ce, 'h').effects).toEqual([]);
+    // `Self` is bound to the type of the receiver: it is not left in the
+    // type of a call.
+    expect(ce.box('h').type.toString()).not.toContain('Self');
+    expect(ce.box('q').type.toString()).not.toContain('Self');
+    expect(ce.box('q').type.matches('number')).toBe(true);
+
+    // The MathJSON form `Apply(Field(P, "m"), x)` is the qualified call.
+    expect(
+      ce.box(['Apply', ['Field', 'Negatable', { str: 'negated' }], 4] as any)
+        .json
+    ).toEqual(['ProtocolMember', "'Negatable'", "'negated'", 4]);
+  });
+
+  test('a parameter named like the protocol is read, not the protocol (CE-2932)', () => {
+    const ce = new ComputeEngine();
+    const { value, diagnostics } = executeEpsil(
+      ce,
+      `protocol Scaler { function scale(self: Self, k: real) -> real }
+type number is Scaler { function scale(self, k: real) -> real { self * k } }
+function g(a, b) { 100 }
+function f(Scaler) { Scaler.scale(3, 4) }
+f({scale -> g})`
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value.toString()).toBe('100');
+  });
+
+  test('a call by the qualified name checks its arguments as the qualified member call does (CE-2932)', () => {
+    for (const source of [
+      'Drawable.update(Fig(1))',
+      'Fig(1).(Drawable.update)()',
+    ])
+      expect([source, runWriter(source)]).toEqual([
+        source,
+        { errors: ['missing'], value: 'Error("missing")', count: '0' },
       ]);
   });
 

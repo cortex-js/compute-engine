@@ -25,6 +25,15 @@
   the formats: `"default"`, `"unicode-scalars"`, `"utf-8"` and `"utf-16"`.
   The names are case-sensitive (CE-1845).
 
+- **A qualified protocol call with too few arguments gives an error.** With
+  `protocol Drawable { function update(self: Self, opts: dictionary) -> Self }`,
+  `Drawable.update(fig)` gave a partial application, a function of the
+  missing `opts`. It now gives the `missing` error, as
+  `fig.(Drawable.update)()` does. The canonical form of
+  `["Apply", ["Field", "Drawable", "'update'"], "fig"]` is now
+  `["ProtocolMember", "'Drawable'", "'update'", "fig"]`. A call with no
+  argument, `Drawable.update()`, is not changed (CE-2932).
+
 ### Resolved Issues
 
 - **A sum or a product of `Nothing` gives a type error.** `Sum(Nothing)`,
@@ -36,6 +45,16 @@
   typed `error`.** With `g := (x: integer) ↦ 2x` and `m := 1.5`, the call
   `g(m)` was typed `integer`, but its value is an `incompatible-type` error.
   Its type is now `error`, as for a declared function (CE-2469).
+
+- **A call of a protocol function by its qualified name is the qualified
+  member call.** In Epsil, `function h(x) pure { Negatable.negated(x) }`
+  gave the error "expected `pure effects`, got `any effects`", and the
+  type of the call kept `Self`. `Negatable.negated(x)`, and
+  `["Apply", ["Field", "Negatable", "'negated'"], "x"]` in MathJSON, now
+  canonicalize to `["ProtocolMember", "'Negatable'", "'negated'", "x"]`,
+  as `x.(Negatable.negated)()` does: the call has the effects of the
+  member, its type binds `Self` to the type of the receiver, and its
+  arguments are checked (CE-2932).
 
 ### Performance
 

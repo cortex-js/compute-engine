@@ -1,6 +1,9 @@
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
 import { lookupRecord } from '../scoped-registry.js';
-import { qualifiedProtocolRecord } from '../protocol-member-index.js';
+import {
+  qualifiedProtocolKey,
+  qualifiedProtocolRecord,
+} from '../protocol-member-index.js';
 import { noteOverlapAdmitted } from '../boxed-expression/store-admission.js';
 import { installAnonymousCalleeDerivation } from '../boxed-expression/callee-type-derivation.js';
 import { mayHoldRestriction } from '../boxed-expression/conditional-value.js';
@@ -387,6 +390,7 @@ import {
   ProtocolDeclarationError,
   protocolMemberResultType,
   protocolNamedPropertyRefusal,
+  protocolOfSymbol,
   protocolPropertyStore,
   protocolPropertyWriteRefusal,
   protocolsWithProperty,
@@ -2105,6 +2109,47 @@ function applyCellsValue(
       listedBroadcastCells(ce, results, numericApproximation)
     )
   );
+}
+
+/**
+ * The qualified member call `ProtocolMember(P, "m", …args)` that the operands
+ * `[Field(P, "m"), …args]` of an `Apply` stand for, when `P` names a protocol
+ * and `m` is one of its function members; `undefined` otherwise.
+ *
+ * `P.m(x)` and `x.(P.m)()` are one call, so they have one canonical form.
+ * The handlers of `ProtocolMember` check the arguments against the
+ * requirement, give the type of the call with `Self` bound to the type of
+ * the receiver, and give the effects of the member: the `Apply` of the value
+ * of `P.m` reads as a call of a computed function, whose effects are not
+ * known and whose type keeps `Self`. A call with no argument has no receiver
+ * and stays an `Apply`, as does a member that the protocol inherits, which
+ * the `ProtocolMember` handlers do not resolve.
+ */
+function qualifiedMemberCall(
+  ce: ComputeEngine,
+  args: ReadonlyArray<Expression>
+): Expression | undefined {
+  const [callee, ...callArgs] = args;
+  if (
+    callArgs.length === 0 ||
+    !isFunction(callee, 'Field') ||
+    callee.nops !== 2 ||
+    !isString(callee.op2) ||
+    !isLibraryOperator(callee, 'Field') ||
+    // A value of the name (a parameter or a local named like the protocol,
+    // with no value until the code runs) is read by the `Field` when the
+    // call is evaluated, not the protocol.
+    callee.op1.valueDefinition !== undefined
+  )
+    return undefined;
+  const record = protocolOfSymbol(ce, callee.op1);
+  const member = callee.op2.string;
+  if (record?.members[member]?.kind !== 'function') return undefined;
+  return libraryFunction(ce, 'ProtocolMember', [
+    ce.string(qualifiedProtocolKey(ce, record)),
+    ce.string(member),
+    ...callArgs,
+  ]);
 }
 
 /**
@@ -8661,6 +8706,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (args, { engine: ce }) => {
         // A missing callee is an `Error("missing")` operand (`checkArity()`).
         if (args.length === 0) return ce._fn('Apply', checkArity(ce, args, 1));
+        const qualified = qualifiedMemberCall(ce, args);
+        if (qualified !== undefined) return qualified;
         const s = sym(args[0]);
         if (s) {
           // A callee bound to the library definition of its name (the
@@ -10535,9 +10582,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     ProtocolMember: {
       description:
         'Invoke a protocol member on a value — the lowering of a QUALIFIED ' +
-        'protocol call (`Comparable.compare(x, y)` in Epsil, whose parse, a ' +
-        '`MemberCall` on the protocol name, canonicalizes to ' +
-        '`Apply(Field(Comparable, "compare"), x, y)`). The first two operands ' +
+        'protocol call (`Comparable.compare(x, y)` or ' +
+        '`x.(Comparable.compare)(y)` in Epsil, and ' +
+        '`Apply(Field(Comparable, "compare"), x, y)`, which canonicalize to ' +
+        '`ProtocolMember("Comparable", "compare", x, y)`). The first two operands ' +
         'name the protocol and the member; the rest are the call arguments. ' +
         'Dispatch is dynamic and restricted to the named protocol: the most ' +
         'specific conformance implementation for the runtime type of the ' +
