@@ -773,6 +773,13 @@ function takeProbeGuard(): StoreGuard | undefined {
   return guard;
 }
 
+/** The record of the callees in the operands of a refused call
+ * (`BoxedFunction._operandCalleeChanged()`). */
+type OperandCallees = {
+  calls: [BoxedFunction, { _writeVersion: number }, number][];
+  nested: BoxedFunction[];
+};
+
 /** The callee stamp of a call (`BoxedFunction._calleeStamp`). */
 type CalleeStamp = {
   half: { _writeVersion: number };
@@ -1377,8 +1384,61 @@ export class BoxedFunction
    * boxed, so the evaluation boxes these operands again against the
    * function the name holds now, with the values the symbols hold now
    * (`_recheckedCall()`).
+   *
+   * Setting it also records the callees of the calls in the operands
+   * (`_operandCalleeChanged()`).
    * @internal */
-  _refusedOps: ReadonlyArray<Expression> | undefined = undefined;
+  #refusedOps: ReadonlyArray<Expression> | undefined = undefined;
+  get _refusedOps(): ReadonlyArray<Expression> | undefined {
+    return this.#refusedOps;
+  }
+  set _refusedOps(ops: ReadonlyArray<Expression> | undefined) {
+    this.#refusedOps = ops;
+    this.#operandCallees =
+      ops === undefined ? undefined : this.#recordOperandCallees();
+  }
+
+  /** Each call at any depth of the operands of this call that has a record
+   * of its callee (`_calleeStamp`), with the definition half that the
+   * record compares now (`_calleeHalfNow()`) and the change counter of that
+   * half. The walk goes into an `Error`, which holds a refused operand, and
+   * into the values of a dictionary. It does not go into the operands of a
+   * call that has its own record (a refused call in an operand): that call
+   * is listed in `nested`, and its record is read in its place, so that
+   * boxing a chain of refused calls walks each node once. It uses an
+   * explicit stack, because a tree can be as deep as its input is long, and
+   * visits a shared node once, because a tree that shares its nodes can
+   * have exponentially many paths. */
+  #recordOperandCallees(): OperandCallees {
+    const result: OperandCallees = { calls: [], nested: [] };
+    const visited = new Set<Expression>();
+    const stack: Expression[] = [...this._ops];
+    while (stack.length > 0) {
+      const x = stack.pop()!;
+      if (visited.has(x)) continue;
+      visited.add(x);
+      if (isDictionary(x)) {
+        for (const v of x.values) stack.push(v);
+        continue;
+      }
+      if (!(x instanceof BoxedFunction)) continue;
+      const half = x._calleeHalfNow();
+      if (half !== undefined) result.calls.push([x, half, half._writeVersion]);
+      if (x.#operandCallees !== undefined) result.nested.push(x);
+      else for (const op of x._ops) stack.push(op);
+    }
+    return result;
+  }
+
+  /** For each call at any depth of the operands of this call that has a
+   * record of its callee (`_calleeStamp`) when `_refusedOps` is set: the
+   * call, the definition half that its record compared then and the change
+   * counter of that half (`calls`), and the refused calls in the operands
+   * whose own record stands for their operands (`nested`). The record of
+   * the callee of each call is not used: the evaluation updates it when the
+   * call boxed again against a new callee is the same call
+   * (`_reboxedForCallee()`). */
+  #operandCallees: OperandCallees | undefined = undefined;
 
   /** True when `_refusedOps` is set only because a refused operand reads
    * the value of a symbol: the callee cannot be replaced. The evaluation
@@ -1542,6 +1602,55 @@ export class BoxedFunction
     });
   }
 
+  /** True when the definition that the name of this call holds now is the
+   * one recorded when the call was boxed (`_calleeStamp`), with the same
+   * change counter. False when it is another definition, or the same one
+   * changed. `undefined` when the call has no record, or when its name
+   * holds no definition now.
+   * @internal */
+  _calleeUnchanged(): boolean | undefined {
+    const stamp = this._calleeStamp;
+    if (stamp === undefined) return undefined;
+    const half = this._calleeHalfNow();
+    if (half === undefined) return undefined;
+    return half === stamp.half && half._writeVersion === stamp.version;
+  }
+
+  /** The definition half that a record of the callee of this call
+   * (`_calleeStamp`) compares now: the definition of the receiver when the
+   * record has one, else the definition half of the name of the call.
+   * `undefined` when the call has no record, or when its name holds no
+   * definition. */
+  private _calleeHalfNow(): { _writeVersion: number } | undefined {
+    const stamp = this._calleeStamp;
+    if (stamp === undefined) return undefined;
+    return stamp.receiver ?? calleeHalf(this._def);
+  }
+
+  /** True when the callee of a call in the operands of this call is another
+   * definition, or the same one changed, since `_refusedOps` was set
+   * (`#operandCallees`): the type of that operand can have changed.
+   * @internal */
+  _operandCalleeChanged(): boolean {
+    // The records of the refused calls in the operands are read with an
+    // explicit stack, because a chain of refused calls can be as deep as
+    // its input is long.
+    const visited = new Set<BoxedFunction>();
+    const stack: BoxedFunction[] = [this];
+    while (stack.length > 0) {
+      const x = stack.pop()!;
+      if (visited.has(x)) continue;
+      visited.add(x);
+      const record = x.#operandCallees;
+      if (record === undefined) continue;
+      for (const [call, half, version] of record.calls)
+        if (call._calleeHalfNow() !== half || half._writeVersion !== version)
+          return true;
+      for (const call of record.nested) stack.push(call);
+    }
+    return false;
+  }
+
   /** This call boxed again against the definition that its name holds now,
    * when that definition is not the one the call was boxed against
    * (`_calleeStamp`) and the new call is different from this one.
@@ -1558,14 +1667,9 @@ export class BoxedFunction
    * binding, the call is not boxed again.
    * @internal */
   _reboxedForCallee(): Expression | undefined {
-    const stamp = this._calleeStamp;
-    if (stamp === undefined) return undefined;
-    const half = stamp.receiver ?? calleeHalf(this._def);
-    if (
-      half === undefined ||
-      (half === stamp.half && half._writeVersion === stamp.version)
-    )
-      return undefined;
+    if (this._calleeUnchanged() !== false) return undefined;
+    const stamp = this._calleeStamp!;
+    const half = this._calleeHalfNow()!;
     const memo = stamp.rechecked;
     if (
       memo !== undefined &&
@@ -1734,11 +1838,23 @@ export class BoxedFunction
    *
    * With `forType`, a call refused only on the value of a symbol
    * (`_refusedOnValue`) is not checked again: the type of a call does not
-   * depend on the value of a symbol.
+   * depend on the value of a symbol. Nor is a call whose record of its
+   * callee (`_calleeStamp`) shows that the callee did not change: the type
+   * is read in the static view of the bindings, which does not show the
+   * value of a symbol, so the call boxed again there can accept an operand
+   * that the call refused on its value. With `g := (x: integer) ↦ 2x` and
+   * `m := 1.5`, `g(m)` is typed `error`, not `integer`. The call is checked
+   * again when the callee of a call in its operands changed: with
+   * `h := (u) ↦ "a"`, `g(h(1))` is typed `integer` after `h := (u) ↦ 1`.
    * @internal */
   _recheckedTree(forType = false): Expression {
     if (this._refusedOps !== undefined) {
-      if (forType && this._refusedOnValue) return this;
+      if (
+        forType &&
+        (this._refusedOnValue ||
+          (this._calleeUnchanged() && !this._operandCalleeChanged()))
+      )
+        return this;
       return this._recheckedCall() ?? this;
     }
     if (this.isValid || !this._holdsRefusedCall()) return this;

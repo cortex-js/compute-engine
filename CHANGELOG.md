@@ -32,6 +32,11 @@
   unevaluated. They now give the `incompatible-type` error, as
   `Sum([1, Nothing])` does (CE-1080).
 
+- **A call of a function literal that refuses the value of a variable is
+  typed `error`.** With `g := (x: integer) ↦ 2x` and `m := 1.5`, the call
+  `g(m)` was typed `integer`, but its value is an `incompatible-type` error.
+  Its type is now `error`, as for a declared function (CE-2469).
+
 ## 0.220.0 _2026-12-12_
 
 ### New Features
