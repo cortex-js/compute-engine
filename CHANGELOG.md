@@ -78,6 +78,11 @@
   times, not 30: the walk stops after the last element of the slice. A
   negative bound reads every element once (CE-2936).
 
+- **A predicate with side effects runs once per row** when `ReplaceAt`
+  writes an entry inside a row of a filtered list. With `keep` counting
+  its calls, `replaceAt(filter([[1, 2], [3, 4]], keep), 1, 2, 9)` now
+  calls `keep` 2 times, not 5 (CE-2938).
+
 ### Performance
 
 - **Faster contour integrals of `h(z)/(a·zⁿ + b)` when `h` has a degree

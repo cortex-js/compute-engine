@@ -88,3 +88,31 @@ describe('CE-2896: a view of a pure filter', () => {
     expect(expr.evaluate({ materialization: true }).toString()).toBe(listed);
   });
 });
+
+//
+// CE-2938. A write with more than one position read the count of the
+// `Filter`, then the row, then wrote over the `Filter`: each read walked it
+// again, and `keep` ran 5 times for 2 rows.
+//
+describe('CE-2938: a write inside a row of a filter applies the callback once per row', () => {
+  test.each<[string, string, string]>([
+    // The witness of the issue.
+    [
+      'replaceAt(filter([[1, 2], [3, 4]], keep), 1, 2, 9)',
+      'true',
+      '([[1,9],[3,4]], 2)',
+    ],
+    [
+      'replaceAt(filter([[1, 2], [3, 4], [5, 6]], keep), -1, 1, 9)',
+      'j[1] > 1',
+      '([[3,4],[9,6]], 3)',
+    ],
+    [
+      'replaceAt(filter([[[1, 2]], [[3, 4]]], keep), 2, 1, 2, 9)',
+      'true',
+      '([[[1,2]],[[3,9]]], 2)',
+    ],
+  ])('let v = %s with keep(j) = %s', (view, predicate, expected) => {
+    expect(run(`let v = ${view}; (v, calls)`, predicate)).toBe(expected);
+  });
+});

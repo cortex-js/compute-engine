@@ -25546,7 +25546,12 @@ function evaluateReplaceAtPath(
   // evaluation of the operands, has no value to read. Its handlers would
   // evaluate it again at each level of a chain.
   if (isFunction(xs, 'ReplaceAt') && xs.nops > 3) return undefined;
-  let n = xs.count;
+  // A source whose count is read by a walk that the element memo may not keep
+  // (`impureCountIsReadByWalk()`) is listed first: a read of its count, of
+  // the row and then the write each walked it again
+  // (`replaceAt(filter([[1, 2], [3, 4]], keep), 1, 2, 9)` called `keep` 5
+  // times).
+  let n = impureCountIsReadByWalk(xs) ? undefined : xs.count;
   if (n === undefined) {
     const all = eagerElementsOf(xs);
     if (all === undefined) return undefined;
