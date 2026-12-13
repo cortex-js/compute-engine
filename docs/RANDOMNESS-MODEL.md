@@ -659,8 +659,16 @@ there is no partial asynchronous memo, for a pure view either. An engine that
 has made a mutable object keeps no asynchronous walk, so there each
 asynchronous walk of such a view draws again. A read by position of such a
 view under `evaluateAsync()` before any complete asynchronous walk is kept
-draws its own numbers (CE-2626): `At(v, 1)` read twice gives two numbers,
-where the synchronous route reads it from a complete walk.
+makes one complete asynchronous walk, which the memo keeps, and reads the
+element from it, as the synchronous route does: `At(v, 1)` read twice gives
+one number, and it is the first element of the next `Sum(v)`. When the memo
+refuses that walk, the read gives the element of the walk it made. When the
+cause is in the walk itself (host code that states no purity, more elements
+than the cap of the memo), the refusal is recorded, and later reads by
+position compute their one element with draws of their own, until a
+dependency of the view changes. A cause that may not hold for the next walk
+(a write while the walk waited, a stopped read of a sequence term) records
+no refusal, and the next read walks again.
 
 ### Known limitations
 

@@ -940,13 +940,14 @@ not change.
    callback: a reader that writes a dependency or the semantic version
    between two pulls prevents the store, where the synchronous route
    compares the dependency snapshots before and after (`depsUnmoved()`).
-   Not done (CE-2626): the read by position of a view kept by the
-   synchronous memo (`impureElementFromCompleteWalk()`,
-   `refusedCompleteWalks`) has no asynchronous counterpart; a read by
-   position before any complete asynchronous walk computes its one element
-   with its own draws. The synchronous route has the gap that the first
-   pull closes here: an inner view served when the outer iterator is made
-   gives its object stamps to no collector (CE-2624).
+   The read by position of an impure view with no kept asynchronous walk
+   makes one complete asynchronous walk that the memo keeps
+   (`BoxedFunction._impureAtFromCompleteWalk()`), the counterpart of
+   `impureElementFromCompleteWalk()`; a refused walk is recorded in
+   `refusedAsyncCompleteWalks`, unless a dependency moved during the walk
+   (CE-2626). The synchronous route has the gap that the first pull closes
+   here: an inner view served when the outer iterator is made gives its
+   object stamps to no collector (CE-2624).
 
    This stage changes no existing test and no snapshot; the synchronous
    route is not touched (`each()`, `at()` and the synchronous memo

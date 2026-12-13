@@ -284,6 +284,10 @@ import {
   validAsyncElementMemo,
   asyncElementMemoCount,
   asyncElementMemoRecordingWalk,
+  asyncCompleteWalkCanKeep,
+  asyncRefusalBaseline,
+  recordRefusedAsyncWalk,
+  ELEMENT_MEMO_CAP,
   elementMemoRecordingStream,
   elementMemoWalkBaseline,
   elementMemoAt,
@@ -9171,6 +9175,125 @@ export class BoxedFunction
       const value = yield* steppedCall(inner, step);
       return missed ? undefined : value;
     })();
+  }
+
+  /**
+   * The element at the 1-based position `index` of this impure view on the
+   * asynchronous route, read from one complete asynchronous walk
+   * (`_eachSteps()`) that the asynchronous memo keeps, as a computation that
+   * yields the promise of each callback. This is the rule of the
+   * synchronous route (`impureElementFromCompleteWalk()` in
+   * `collection-element-memo.ts`): one instance has one draw set
+   * (`docs/RANDOMNESS-MODEL.md`, "One instance, one draw set"), so two
+   * reads of `At(v, 1)` give the same element, and it is the first element
+   * of the next walk of `v`.
+   *
+   * Returns `undefined`, with no walk made, when the read is made as
+   * before: the view has no `elementMemo` flag, is pure, has a kept
+   * asynchronous walk (`_atSteps()` reads it), gives no asynchronous walk,
+   * or the memo cannot keep its complete walk (`asyncCompleteWalkCanKeep()`).
+   *
+   * The computation gives the element of the kept walk, or `undefined` past
+   * its end or when the walk missed elements. When the memo did not keep the
+   * walk, the refusal is recorded (`recordRefusedAsyncWalk()`, not when a
+   * dependency moved during the walk) and the element of the walk that was
+   * made is given; it gives `null`, and the
+   * caller makes the read as before, when the walk stopped at the iteration
+   * limit or had more than `ELEMENT_MEMO_CAP` elements before `index`.
+   *
+   * @internal
+   */
+  _impureAtFromCompleteWalk(
+    index: number,
+    route: ApplyOptions
+  ):
+    | Generator<PromiseLike<unknown>, Expression | undefined | null, unknown>
+    | undefined {
+    if (
+      this.operatorDefinition?.collection?.elementMemo !== true ||
+      this._optedOutOfCollection
+    )
+      return undefined;
+    if (!Number.isInteger(index) || index < 1) return undefined;
+    const ce = this.engine;
+    const opens = ce._opensOperation(false);
+    const inView = <T>(fn: () => T): T =>
+      opens
+        ? ce._withOperation(this, () => inLazyViewContext(this, fn))
+        : inLazyViewContext(this, fn);
+    // A view that reads by position (`atSteps`, a `Map`) knows its count
+    // from its sources: a count above the cap of the memo proves that the
+    // walk cannot be kept, as on the synchronous route. The count of a view
+    // with no such handler (a `Filter`), or of a view over a source whose
+    // count applies an operator with only an `evaluateAsync` handler
+    // (`facetsApplyAsyncOnlyOperator()`), is read from a synchronous walk,
+    // which the asynchronous walk cannot use: the walk below stops at the
+    // cap.
+    const atSteps = this.operatorDefinition?.collection?.atSteps;
+    if (
+      !inView(() => {
+        if (this.isPure || asyncElementMemoCount(this) !== undefined)
+          return false;
+        if (!asyncCompleteWalkCanKeep(this)) return false;
+        if (atSteps === undefined || facetsApplyAsyncOnlyOperator(this))
+          return true;
+        const count = this.count;
+        return !(typeof count === 'bigint' || (count ?? 0) > ELEMENT_MEMO_CAP);
+      })
+    )
+      return undefined;
+    const baseline = inView(() => asyncRefusalBaseline(this));
+    const walk = this._eachSteps(route);
+    if (walk === undefined) return undefined;
+    return (function* (
+      view: BoxedFunction
+    ): Generator<PromiseLike<unknown>, Expression | undefined | null, unknown> {
+      let missed = false;
+      const step = <T>(fn: () => T): T => {
+        const before = incompleteWalkCount();
+        try {
+          return fn();
+        } finally {
+          if (incompleteWalkCount() !== before) missed = true;
+        }
+      };
+      // The number of elements pulled, and the element at `index`.
+      let n = 0;
+      let element: Expression | undefined;
+      let ended = false;
+      try {
+        for (;;) {
+          const r = yield* pullElement(walk, step);
+          if (r.done) {
+            ended = true;
+            break;
+          }
+          // A walk that the memo would refuse for its length: closed here.
+          if (n >= ELEMENT_MEMO_CAP) break;
+          n += 1;
+          if (n === index) element = r.value;
+        }
+      } catch (e) {
+        ended = true;
+        if (
+          e instanceof CancellationError &&
+          e.cause === 'iteration-limit-exceeded'
+        )
+          return null;
+        throw e;
+      } finally {
+        // A walk closed before its end keeps nothing.
+        if (!ended) step(() => walk.return?.(undefined));
+      }
+      const kept = inView(() => validAsyncElementMemo(view));
+      if (kept === undefined)
+        inView(() => recordRefusedAsyncWalk(view, baseline));
+      if (missed) return undefined;
+      if (kept !== undefined)
+        return index <= kept.length ? kept[index - 1] : undefined;
+      if (index <= n) return element;
+      return ended ? undefined : null;
+    })(this);
   }
 
   /** A lazy collection is read in the activation it was made in
@@ -26078,6 +26201,12 @@ export function* atSteps(
   if (route === undefined) return expr.at(index);
   const view = lazyCollectionValue(expr);
   if (!(view instanceof BoxedFunction)) return expr.at(index);
+  // An impure view is read from one complete walk that the memo keeps.
+  const fromWalk = view._impureAtFromCompleteWalk(index, route);
+  if (fromWalk !== undefined) {
+    const value = yield* fromWalk;
+    if (value !== null) return value;
+  }
   const steps = view._atSteps(index, route);
   if (steps !== undefined) return yield* steps;
   // A view with a walk and no read by position on this route (a `Filter`,
@@ -26841,6 +26970,15 @@ function* walkedElementSteps(
   route: ApplyOptions,
   marked: boolean
 ): MaterializationSteps<Expression | null | typeof NO_ELEMENT> {
+  // An impure view is read from one complete walk that the memo keeps
+  // (`BoxedFunction._impureAtFromCompleteWalk()`). No element (past the
+  // end, or a walk that missed elements) is answered by the walk below,
+  // which tells the two apart.
+  const fromWalk = view._impureAtFromCompleteWalk(index, route);
+  if (fromWalk !== undefined) {
+    const value = yield* fromWalk;
+    if (value !== null && value !== undefined) return value;
+  }
   const walk = BufferedSteps.of(view, route);
   if (walk === undefined) return null;
   try {

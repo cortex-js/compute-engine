@@ -36,6 +36,13 @@
 
 ### Resolved Issues
 
+- **Under `evaluateAsync()`, reads by position of a random view agree.**
+  With `v = Map(u ↦ Random() + AsyncPure(u), [1, 2])`, where `AsyncPure`
+  has only an `evaluateAsync` handler, two reads of `At(v, 1)` gave two
+  numbers, and neither was the first element of the next `Sum(v)`. A read
+  by position now walks the view once and keeps that walk, as `evaluate()`
+  does, so the reads and `Sum(v)` use the same draws (CE-2626).
+
 - **A function takes the type of a function it calls that was removed and
   declared again.** With `f := x ↦ g(x) + 1` assigned before `g` is
   declared, `ce.declare('g', '(integer) -> integer')`, then
