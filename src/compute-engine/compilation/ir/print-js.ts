@@ -606,9 +606,9 @@ export const JS: Syntax = deepFreeze({
       close: ([y]) => [`  ${acc} = ${out}[${k}] = ${y};`, '}'],
     }),
     // The numeric derivative of the runtime (`_SYS.nd`).
-    'derivative': ({ outs: [out], args: [x], params: [t] }) => ({
+    'derivative': ({ outs: [out], args: [x, order], params: [t] }) => ({
       open: [`const ${out} = _SYS.nd((${t}) => {`],
-      close: ([y]) => [`  return ${y};`, `}, 1, 'scalar')(${x});`],
+      close: ([y]) => [`  return ${y};`, `}, ${order}, 'scalar')(${x});`],
     }),
     // Function-scoped so a loop reuses the list after the first read.
     // The seed is constant. The count can depend on a loop parameter.

@@ -559,7 +559,9 @@ function pointsOf(t: IRType): TupleType | undefined {
  *  as the engine infers a result for parameters of no stated type): its
  *  length when stated, and the length of a tuple element (a list of
  *  points). Otherwise `undefined`. */
-function openList(t: Type): { length?: number; point?: number } | undefined {
+function openList(
+  t: Type
+): { length?: number; point?: number; numeric?: boolean } | undefined {
   if (typeof t !== 'object' || t.kind !== 'list') return undefined;
   const x = present(t.elements);
   const point = pointLength(x);
@@ -883,8 +885,17 @@ function signatureTypes(
     isScalarSum(r) ||
     refinedComplex;
   const points = list === undefined && r ? pointLength(r) : undefined;
-  // A list of elements of no stated type: the shape of the body.
-  const shaped = list === undefined && r ? openList(r) : undefined;
+  // A numeric tensor result has no stated rank. As for an open list,
+  // require the lowered body to settle it (no recursive assumption).
+  const shaped =
+    typeof r === 'object' &&
+    r.kind === 'list' &&
+    r.dimensions === null &&
+    r.elements === 'number'
+      ? { numeric: true }
+      : list === undefined && r
+        ? openList(r)
+        : undefined;
   // A list of lists of two lengths not stated (`list<list<integer>>`): the
   // body settles both lengths (a list of rank 2, not of the lane `rows`).
   // Of elements of type `any` (`list<list<any>>`, the type that the engine
@@ -2442,6 +2453,7 @@ export function functionLowering(
         if (
           listed &&
           (axis === 0 ||
+            (listed.numeric && (axis !== undefined || t.lane === 'boolean')) ||
             t.shape.length !== (axis === 1 ? 2 : 1) ||
             t.shape[1] !== (listed.point ?? t.shape[1]) ||
             !['real', 'integer', axis ? '' : 'boolean'].includes(t.lane) ||

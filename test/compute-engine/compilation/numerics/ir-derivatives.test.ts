@@ -356,8 +356,16 @@ describe('IR profile, batch G22: the numeric derivative (JavaScript)', () => {
     expect(r.run!({ x: 0.5 } as never)).toBe(want);
     const sum = js(['Sum', json, ['Limits', 'a', 1, 3]]);
     expect(sum.run!({ x: 0.5 } as never)).toBeCloseTo(3 * want, 12);
-    // An order that is not the literal 1, and the interval mode: a decline.
-    expect(failure(() => js(['Apply', ['Derivative', 'r', 2], 'x']))).toMatch(
+    // The Taylor polynomial in neyret/7kn7eakzkd reads all three
+    // derivatives at the same point. Each order needs its own stencil.
+    const orders = [1, 2, 3].map((k) => ['Apply', ['Derivative', 'r', k], 'x']);
+    const all = js(['List', ...orders], { constantFold: false });
+    for (const x of [0.4, 0.5]) {
+      const expected = orders.map((q) => box(q).subs({ x }).N().re);
+      expect(expected.every(Number.isFinite)).toBe(true);
+      expect(all.run!({ x } as never)).toEqual(expected);
+    }
+    expect(failure(() => js(['Apply', ['Derivative', 'r', 4], 'x']))).toMatch(
       /a derivative with no closed form/
     );
     expect(failure(() => interval(json))).toMatch(
@@ -627,7 +635,7 @@ describe('IR profile, batch G22: the review’s fixes', () => {
     }
   });
 
-  test('F4: an order of 3 or more of a large body declines before the engine is asked', () => {
+  test('F4: a large third derivative declines without expanding the third order', () => {
     // The closed form took 1.9 s to compute and declined.
     expect(fails(['Apply', ['Derivative', 'r4', 3], 'x'])).toMatch(
       /Derivative\("r4", 3\): a derivative with no closed form/

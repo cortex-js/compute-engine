@@ -3660,7 +3660,11 @@ tuple; a result that is a tuple of such elements or of real or integer scalars
 point body of that length. With an unconstrained result (no result declaration,
 `any`, `unknown` or `value`), the lowered body can also settle a list under the
 same conditions as `list<unknown>` below. A result declared `number` still
-excludes a list. A result that is a list of elements of no stated type
+excludes a list. A result declared `tensor` has no stated rank. A flat
+numeric list in the lowered body settles the rank and the lane, as in
+`G(t) = H(X(t), Y(t)) / g(t)` in `neyret/37c316659d`. The declaration alone
+does not settle a recursive call or an input.
+A result that is a list of elements of no stated type
 (`list<unknown>`, `list<unknown^3>`, `list<tuple<unknown, unknown>^9>`, as the
 engine infers it for parameters of no stated type: `v(a, b) := [a, b]`) is the
 shape of the body, lowered with the parameter types of the first call: a flat
@@ -3850,15 +3854,18 @@ with `vars: { a: '_.a' }` compiles (CE-2924); the same holds for `ND` and for
 `cse` merges it only with an equal visible region, and it moves out of a loop
 only as a whole. `ND(f, x)` of a function literal of one parameter is the same
 region, the parameter bound at the point: the interpreter's `ND` runs the same
-stencil (`stencilDerivativeAt()`). `Apply(Derivative(g, 1), a)` of a literal
-order 1, of a user function or a function literal `g` of one parameter whose
-body is pure, is the same region over the call `g(t)` (CE-1945) when the
-engine's `Derivative(g, 1)` stays whole (the differentiation is over its size
-limit): the interpreter's `N()` then runs the same stencil
-(`numericDerivativeOfApply()`), and the call reads the free names of the body
-where `g` is defined, as every call does. A partial closed form (one that keeps
-`Derivative(Min, 1, 0)`) stays unevaluated in the interpreter and declines, and
-so do an order that is not the literal 1, GLSL and the interval mode.
+stencil (`stencilDerivativeAt()`).
+
+For `Apply(Derivative(g, k), a)`, JavaScript can use the same region over
+`g(t)` with `k` in place of 1 (CE-1945). The order must be a literal 1, 2 or
+3, and `g` must be a pure user function or function literal of one parameter.
+The engine must leave the whole `Derivative(g, k)` unevaluated, as when
+differentiation exceeds its size limit. Then `N()` runs the same stencil
+(`numericDerivativeOfApply()`). As in any call, free names in the body
+resolve where `g` is defined. A partial closed form that still contains
+`Derivative(Min, 1, 0)` stays unevaluated in the interpreter and declines.
+GLSL and interval mode have no numerical fallback.
+
 `EvaluateAt(f, a)` of a function literal of one parameter is `Apply(f, a)`, and
 `EvaluateAt(f, a, b)` is `Apply(f, b) - Apply(f, a)`, on every target; at two
 bounds a function with an effect declines (the interpreter applies `f` at `a`
@@ -3868,8 +3875,8 @@ parameter, index or `vars` name, and its body is pure): it is the number that
 and so does every `Limit` in the interval mode: the interpreter computes a
 symbolic limit at each point first, which no kernel of the runtime reproduces
 (the numeric limit is NaN at a jump near the point: CE-1232). Otherwise the node
-declines: with no closed form (`D(f, (x, 2))` has no stencil, nor has
-`Apply(Derivative(g, 2), a)`), under an angular unit other than radians, when
+declines: with no closed form (`D(f, (x, 2))` has no stencil), under an
+angular unit other than radians, when
 the node or the result has more than `CLOSED_SIZE` nodes counted on every path,
 and when the result reads a name that the walk binds other than as an input and
 that the node does not read, or that a value that the node reaches reads: the
@@ -3877,8 +3884,11 @@ body of a user function that it calls or names, an expression that a name of it
 holds (`foreign()`: `w(t) = a·t²` in
 `Sum(Apply(Derivative(w), a), Limits(a, 1, 3))`). An
 `Apply(Derivative(g, k…), a…)` of a total order of 3 or more of a body that
-`prefersJetDerivative()` selects for forward mode declines before the engine is
-asked. The time of the engine's differentiation is bounded by its own limit
+`prefersJetDerivative()` selects for forward mode skips symbolic expansion.
+For a third derivative, the numerical route first checks that even the
+first derivative stays unevaluated. The engine reuses that failed step for
+higher orders, as for the 37 nested radicals of `neyret/7kn7eakzkd`.
+The time of the engine's differentiation is bounded by its own limit
 (`MAX_DERIVATIVE_NODES`): `D(r(x), x, x, x)` of a radical `r` of four levels
 takes about 4 s, of five about 10 s, and declines; a function whose body applies
 its own derivative declines after about 9 s. There is no forward-mode lowering

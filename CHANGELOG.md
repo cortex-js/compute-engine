@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### New Features
+
+- **Compile more derivatives and vector results.** JavaScript can use
+  the interpreter’s numerical method for second and third derivatives of
+  pure real functions when symbolic differentiation leaves the derivative
+  unevaluated. A function declared to return a `tensor` can compile when
+  its body establishes a flat numeric list.
+
 ### Behavior Changes
 
 - **UnitDimension now returns nine exponents.** Information follows currency.

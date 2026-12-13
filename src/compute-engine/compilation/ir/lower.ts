@@ -4180,19 +4180,7 @@ function lowerOnce(
         const point = scalar(lookup(name) ? x : ce.box(name));
         if (!isSubLane(type(point).lane, 'real'))
           decline(e, 'the point of a derivative is not real');
-        // A read of a `vars` name in the body is not an effect here: it
-        // gives the same value at each point of the stencil, as the
-        // interpreter's one value of the name (`Builder.changes()`), so a
-        // slider of a plot host can set a coefficient (CE-2924).
-        const effects = b.changes();
-        const [out] = region(
-          'derivative',
-          [point],
-          ...realBody(e, name, body, 'a derivative'),
-          e
-        );
-        if (b.changes() !== effects) decline(e, 'a derivative with an effect');
-        return out;
+        return numericDerivative(e, point, name, body);
       }
       case 'ND': {
         // `ND(f, x)` of a function literal of one parameter whose body is a
@@ -4218,16 +4206,7 @@ function lowerOnce(
         const point = scalar(x);
         if (!isSubLane(type(point).lane, 'real'))
           decline(e, 'the point of a derivative is not real');
-        // A read of a `vars` name is not counted, as for `D` (CE-2924).
-        const effects = b.changes();
-        const [out] = region(
-          'derivative',
-          [point],
-          ...realBody(e, name, f.ops[0], 'a derivative'),
-          e
-        );
-        if (b.changes() !== effects) decline(e, 'a derivative with an effect');
-        return out;
+        return numericDerivative(e, point, name, f.ops[0]);
       }
       case 'Limit': {
         // A closed limit only: its value at compile time, the interpreter's
@@ -4301,12 +4280,9 @@ function lowerOnce(
         // order, before it. (`Apply(g, x)` of a name is the call `g(x)` in
         // the canonical form.) `Apply(Derivative(g, n…), a1, …)` is the
         // application of the function literal of the derivative; with none,
-        // the stencil of a first derivative on JavaScript, or a decline; and
-        // at a total order of 3 or more of a large
-        // body (the rule of the forward mode, `prefersJetDerivative()`)
-        // before the engine is asked. An `Apply` admitted whole passes the
-        // admission to the body (`passesWhole()`): a list of rows as its
-        // value.
+        // a numerical derivative on JavaScript when the interpreter
+        // uses the same stencil. An `Apply` admitted whole passes the
+        // admission to the body (`passesWhole()`): a list of rows.
         const wholeValue = passesWhole(e);
         const [g, ...args] = e.ops;
         if (isFunction(g, 'Field') && g.nops === 2) {
@@ -4320,18 +4296,14 @@ function lowerOnce(
           const k = g.ops
             .slice(1)
             .reduce((n, o) => n + Math.floor(o.N().re), 0);
-          if (!(k >= 3) || lit === undefined || !prefersJetDerivative(lit, k))
+          const large =
+            k >= 3 && lit !== undefined && prefersJetDerivative(lit, k);
+          if (!large)
             f = closedForm(g, () => derivativeClosedForm('Derivative', g.ops));
           if (f === g || f === undefined) {
-            // With no closed form, JavaScript takes the stencil of the
-            // runtime, as for `D(f(x), x)`, at a first derivative of a
-            // function literal of one parameter whose body is a pure real
-            // number: the interpreter's numeric value of `f'(a)` (CE-1945).
-            // The order is the literal 1, and the engine's `Derivative(f, 1)`
-            // stays whole: then the interpreter's `N()` runs the same stencil
-            // (`numericDerivativeOfApply()`). A partial closed form (one that
-            // keeps `Derivative(Min, 1, 0)`) stays unevaluated there, so it
-            // declines.
+            // Only when the derivative stays whole does N() take the
+            // same stencil (numericDerivativeOfApply). A partial closed
+            // form containing another derivative is not such a case.
             const name =
               isFunction(lit, 'Function') && lit.nops === 2
                 ? parameterName(lit.ops[1])
@@ -4341,14 +4313,24 @@ function lowerOnce(
               !options.javascript ||
               g.nops !== 2 ||
               !isNumber(order) ||
-              order.re !== 1 ||
+              ![1, 2, 3].includes(order.re) ||
               args.length !== 1 ||
               name === undefined ||
               !isFunction(lit, 'Function') ||
-              lit.ops[0].isPure !== true ||
-              !isFunction(g.evaluate(), 'Derivative')
+              lit.ops[0].isPure !== true
             )
               decline(g, NO_CLOSED_FORM);
+            if (large) {
+              // Never expand a large third derivative. If even the first
+              // differentiation failed, the engine reuses that failure
+              // for higher orders (the nested radical in 7kn7eakzkd).
+              closedForm(g, () => {
+                const first = ce.function('Derivative', [h, ce.One]);
+                if (!first.evaluate().isSame(first) || !g.evaluate().isSame(g))
+                  decline(g, NO_CLOSED_FORM);
+                return undefined;
+              });
+            } else if (!g.evaluate().isSame(g)) decline(g, NO_CLOSED_FORM);
             const point = scalar(args[0]);
             if (!isSubLane(type(point).lane, 'real'))
               decline(e, 'the point of a derivative is not real');
@@ -4358,17 +4340,7 @@ function lowerOnce(
             // The call holds `h` itself, so its binding is the one the
             // derivative was admitted for, not the one of a name in scope.
             const call = ce.function('Apply', [h, ce.symbol(name)]);
-            // A read of a `vars` name is not counted, as for `D` (CE-2924).
-            const effects = b.changes();
-            const [out] = region(
-              'derivative',
-              [point],
-              ...realBody(e, name, call, 'a derivative'),
-              e
-            );
-            if (b.changes() !== effects)
-              decline(e, 'a derivative with an effect');
-            return out;
+            return numericDerivative(e, point, name, call, order.re);
           }
         }
         // A parameter is a name, or a name with a declared type
@@ -9503,6 +9475,26 @@ function lowerOnce(
       },
       e
     )[0];
+  };
+
+  // D, ND and an applied Derivative share the runtime stencil. Reading
+  // a vars name gives the same value at each sample (CE-2924).
+  const numericDerivative = (
+    e: Fn,
+    point: V,
+    name: string,
+    body: Expression,
+    order = 1
+  ): V => {
+    const effects = b.changes();
+    const [out] = region(
+      'derivative',
+      [point, b.constant(order, 'integer')],
+      ...realBody(e, name, body, 'a derivative'),
+      e
+    );
+    if (b.changes() !== effects) decline(e, 'a derivative with an effect');
+    return out;
   };
 
   /** The parameter and the body of a region of one real parameter, bound to
