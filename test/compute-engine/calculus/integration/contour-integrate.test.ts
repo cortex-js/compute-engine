@@ -3,6 +3,7 @@ import type {
   ContourInput,
   MathJsonExpression,
 } from '../../../../src/compute-engine';
+import * as polynomials from '../../../../src/compute-engine/boxed-expression/polynomials';
 
 const ce = new ComputeEngine();
 const circle = (radius = 2): ContourInput => ({
@@ -323,6 +324,66 @@ describe('Symbolic contour integration', () => {
       expect(r.status).toBe('pole-on-contour');
       expect(r.poles.filter((p) => p.location === 'boundary')).toHaveLength(1);
     }
+  });
+
+  test('a binomial denominator with a numerator of degree near n is fast (CE-2676)', () => {
+    // The exact resultant of this numerator and 2z²⁰ + (1 + i) took about
+    // 35 s. The enclosures of h at the poles prove that h has no zero there,
+    // and the resultant is not computed.
+    const coefficients = [
+      [-1, 9],
+      [-9, -6],
+      [-6, 9],
+      [1, -8],
+      [5, -1],
+      [5, 6],
+      [3, -8],
+      [-8, 9],
+      [4, 0],
+      [8, 4],
+      [-4, 4],
+      [-1, 5],
+      [6, -1],
+      [5, -2],
+      [-7, 4],
+      [-9, 0],
+      [-3, 9],
+      [-3, -1],
+      [-5, -8],
+      [-7, 7],
+    ];
+    const h: MathJsonExpression = [
+      'Add',
+      ...coefficients.map(([re, im], k): MathJsonExpression => [
+        'Multiply',
+        ['Complex', re, im],
+        ['Power', 'z', k],
+      ]),
+    ];
+    const resultant = jest.spyOn(polynomials, 'polynomialResultant');
+    const r = result(
+      [
+        'Divide',
+        h,
+        ['Add', ['Multiply', 2, ['Power', 'z', 20]], ['Complex', 1, 1]],
+      ],
+      circle(3)
+    );
+    expect(resultant).not.toHaveBeenCalled();
+    // A zero of h at a pole is not proved nonzero: the resultant decides.
+    result(ce.parse('\\frac{z-\\sqrt[3]{2}}{z^3-2}').json);
+    expect(resultant).toHaveBeenCalled();
+    resultant.mockRestore();
+    expect(r.status).toBe('success');
+    expect(r.poles).toHaveLength(20);
+    expect(
+      r.poles.every(
+        (p) => p.kind === 'pole' && p.order === 1 && p.location === 'inside'
+      )
+    ).toBe(true);
+    // The sum of the residues is h₁₉/2 = (−7 + 7i)/2.
+    expect(r.value?.N().re).toBeCloseTo(-7 * Math.PI, 10);
+    expect(r.value?.N().im).toBeCloseTo(-7 * Math.PI, 10);
   });
 
   test('unresolved parameters and nonexact contour coordinates remain explicit', () => {

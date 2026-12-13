@@ -37,6 +37,15 @@
   `g(m)` was typed `integer`, but its value is an `incompatible-type` error.
   Its type is now `error`, as for a declared function (CE-2469).
 
+### Performance
+
+- **Faster contour integrals of `h(z)/(a·zⁿ + b)` when `h` has a degree
+  near `n`.** For a numerator of degree 19 with Gaussian-integer
+  coefficients over `2z²⁰ + (1 + i)`, `ce.contourIntegrate()` spent about
+  35 s to prove that no pole is a zero of `h`, and could give
+  `unsupported`. Certified numeric enclosures of `h` at the poles now
+  prove it, and the call takes about 1 s (CE-2676).
+
 ## 0.220.0 _2026-12-12_
 
 ### New Features

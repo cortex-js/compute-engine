@@ -40,6 +40,7 @@ import {
   isExactConstantExpression,
   refineExactConstants,
 } from '../boxed-expression/compare.js';
+import { BigDecimal } from '../../big-decimal/index.js';
 
 const MAX_DEGREE = 64;
 
@@ -796,9 +797,9 @@ function realOrImaginaryForm(e: Expression): Expression {
  * the status is `pole-on-contour` when it is on the contour.
  *
  * `undefined` when the integrand does not have this form, when a pole may be
- * a zero of h (the resultant of h and the denominator is not proved nonzero),
- * or when the location of a pole is not decided. The general driver then
- * handles the integrand. */
+ * a zero of h (neither `numeratorNonzeroAtPoles()` nor the resultant of h
+ * and the denominator proves that it is not), or when the location of a
+ * pole is not decided. The general driver then handles the integrand. */
 function binomialDenominatorIntegral(
   body: Expression,
   variable: string,
@@ -832,10 +833,6 @@ function binomialDenominatorIntegral(
     !hs.every((c) => exactComplexParts(c))
   )
     return undefined;
-  // A common root of h and the denominator is a removable singularity, not
-  // a pole: the resultant is zero exactly when there is one.
-  const resultant = polynomialResultant(h, q, variable)?.simplify().evaluate();
-  if (!resultant || !nonzero(resultant)) return undefined;
 
   const c = ce.function('Divide', [ce.function('Negate', [b]), a]).simplify();
   const cParts = exactComplexParts(c);
@@ -879,30 +876,37 @@ function binomialDenominatorIntegral(
         n,
       ])
     );
+  // r = exp(ln(x² + y²)/2n), with c = x + iy, for the enclosures of the
+  // poles. The error bound of `Root` in `refineExactConstants()` is the n-th
+  // root of the error of its operand: the enclosure of ¹⁴√(1/2) is 2·10⁻⁸
+  // wide at 122 digits. The bounds of `Exp` and `Ln` are narrow.
+  const enclosedR = ce.function('Exp', [
+    ce.function('Divide', [
+      ce.function('Ln', [
+        ce
+          .function('Add', [
+            ce.function('Power', [cParts.x, 2]),
+            ce.function('Power', [cParts.y, 2]),
+          ])
+          .evaluate(),
+      ]),
+      2 * n,
+    ]),
+  ]);
+  // A common root of h and the denominator is a removable singularity, not
+  // a pole. The enclosures of h at the poles usually prove that there is
+  // none. Otherwise the resultant decides: it is zero exactly when there is
+  // one. It is slow when h has a degree near n (seconds for n = 20).
+  if (!numeratorNonzeroAtPoles(hs, enclosedR, thetas)) {
+    const resultant = polynomialResultant(h, q, variable)
+      ?.simplify()
+      .evaluate();
+    if (!resultant || !nonzero(resultant)) return undefined;
+  }
   const placed =
     location !== undefined
       ? thetas.map(() => location)
-      : binomialPoleLocations(
-          contour,
-          // r = exp(ln(x² + y²)/2n), with c = x + iy. The error bound of
-          // `Root` in `refineExactConstants()` is the n-th root of the
-          // error of its operand: the enclosure of ¹⁴√(1/2) is 2·10⁻⁸ wide
-          // at 122 digits. The bounds of `Exp` and `Ln` are narrow.
-          ce.function('Exp', [
-            ce.function('Divide', [
-              ce.function('Ln', [
-                ce
-                  .function('Add', [
-                    ce.function('Power', [cParts.x, 2]),
-                    ce.function('Power', [cParts.y, 2]),
-                  ])
-                  .evaluate(),
-              ]),
-              2 * n,
-            ]),
-          ]),
-          thetas
-        );
+      : binomialPoleLocations(contour, enclosedR, thetas);
   if (!placed) return undefined;
 
   // pᵐ = c^⌊m/n⌋·rˢ·e^(isθ) with s = m mod n, and sθ is reduced modulo 2π.
@@ -1016,6 +1020,97 @@ function binomialDenominatorIntegral(
       .function('Multiply', [ce.number(direction), ce.Pi, ce.I, sum])
       .simplify(),
   };
+}
+
+/** A disk of the complex plane: the center x + iy and the radius r. */
+type Ball = { x: BigDecimal; y: BigDecimal; r: BigDecimal };
+
+/** True when h(p) ≠ 0 is proved at each pole p = r·e^(iθ) of a binomial
+ * denominator, for the exact coefficients `hs` of h (the constant first)
+ * and the angles `thetas`. False when it is not proved: a coordinate has no
+ * certified enclosure, or h(p) is too near 0 for the enclosures at the
+ * precision limit of `refineExactConstants()`, which is the case when
+ * h(p) = 0.
+ *
+ * The coordinates of the poles and the parts of the coefficients are
+ * enclosed by `refineExactConstants()`. Each value is a disk that contains
+ * it, and h(p) is computed with the Horner scheme in disk arithmetic. The
+ * products and the sums of big decimals are exact. Each center is rounded
+ * to the precision in force, and the rounding error is added to the radius.
+ * A radius is rounded up, and |x| + |y| bounds |x + iy|. Thus the disk of
+ * h(p) contains h(p), and h(p) ≠ 0 when |x| or |y| of its center is more
+ * than its radius. */
+function numeratorNonzeroAtPoles(
+  hs: readonly Expression[],
+  r: Expression,
+  thetas: readonly Expression[]
+): boolean {
+  const ce = r.engine;
+  const coordinates: Expression[] = [];
+  for (const theta of thetas)
+    coordinates.push(
+      ce.function('Multiply', [r, ce.function('Cos', [theta])]),
+      ce.function('Multiply', [r, ce.function('Sin', [theta])])
+    );
+  for (const coefficient of hs) {
+    const parts = exactComplexParts(coefficient);
+    if (!parts) return false;
+    coordinates.push(parts.x, parts.y);
+  }
+  const m = thetas.length;
+  const result = refineExactConstants(coordinates, (enclosures) => {
+    checkDeadline(ce._deadlineFrame);
+    const digits = ce.precision;
+    const half = BigDecimal.HALF;
+    const ball = (i: number): Ball => {
+      const [xlo, xhi] = enclosures[2 * i];
+      const [ylo, yhi] = enclosures[2 * i + 1];
+      return {
+        x: xlo.add(xhi).mul(half),
+        y: ylo.add(yhi).mul(half),
+        // Half the sum of the widths bounds half the diagonal of the box.
+        r: xhi.sub(xlo).add(yhi.sub(ylo)).mul(half),
+      };
+    };
+    const magnitude = (b: Ball) => b.x.abs().add(b.y.abs());
+    // The center rounded to `digits`, with the rounding error added to the
+    // radius, and the radius rounded up.
+    const rounded = (x: BigDecimal, y: BigDecimal, r: BigDecimal): Ball => {
+      const rx = x.toPrecision(digits);
+      const ry = y.toPrecision(digits);
+      return {
+        x: rx,
+        y: ry,
+        r: r
+          .add(x.sub(rx).abs())
+          .add(y.sub(ry).abs())
+          .toPrecisionToward(10, 'ceiling'),
+      };
+    };
+    const coefficients = hs.map((_, j) => ball(m + j));
+    for (let k = 0; k < m; k++) {
+      const p = ball(k);
+      const pMagnitude = magnitude(p);
+      let acc = coefficients[coefficients.length - 1];
+      for (let j = coefficients.length - 2; j >= 0; j--) {
+        // acc·p + hⱼ: for a = a₀ + δ and b = b₀ + ε, with |δ| ≤ ρ and
+        // |ε| ≤ σ, |ab − a₀b₀| ≤ |a₀|σ + ρ|b₀| + ρσ.
+        const c = coefficients[j];
+        acc = rounded(
+          acc.x.mul(p.x).sub(acc.y.mul(p.y)).add(c.x),
+          acc.x.mul(p.y).add(acc.y.mul(p.x)).add(c.y),
+          magnitude(acc)
+            .mul(p.r)
+            .add(acc.r.mul(pMagnitude))
+            .add(acc.r.mul(p.r))
+            .add(c.r)
+        );
+      }
+      if (!(acc.x.abs().gt(acc.r) || acc.y.abs().gt(acc.r))) return undefined;
+    }
+    return true;
+  });
+  return result === true;
 }
 
 /** The margin, relative to the largest coordinate, below which
