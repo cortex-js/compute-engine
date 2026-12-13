@@ -7,10 +7,10 @@
  *
  * The name of a user function (`x |> f`) is bound in the scope of the pipe
  * when the pipe is canonicalized, as in the call `f(x)`, and the pipe is
- * typed as that call (`pipeBoundName`, `library/core.ts`). A name that
- * resolves to a value there, such as a function parameter, is bound too, and
- * is not typed by name: the type is read in another scope, where the name can
- * resolve to another binding.
+ * typed as that call (`bindHeldName`, `library/held-operand-type.ts`). A
+ * name that resolves to a value there, such as a function parameter, is
+ * bound too, and is not typed by name: the type is read in another scope,
+ * where the name can resolve to another binding.
  */
 
 import { ComputeEngine } from '../../../../src/compute-engine';

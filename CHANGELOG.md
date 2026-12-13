@@ -43,6 +43,13 @@
 
 ### Resolved Issues
 
+- **`Simplify` and `JacobianMatrix` of a function parameter read the
+  parameter, not a global of the same name.** With a global
+  `xs: list<string>`, the Epsil program
+  `let f = (xs) => simplify(xs) + 1; f([1, 2, 3])` reported the error
+  `expected number, got list<string>`. It now gives `[2, 3, 4]`, as the
+  same program with the parameter renamed does (CE-2900).
+
 - **`Solve` with no unknown reads the unknown from the value of its
   operand.** With an operator `Out` declared with an `evaluate` handler
   that returns `3x^2 - 2x - 4`, `["Solve", ["Out", 2]]` gave the error

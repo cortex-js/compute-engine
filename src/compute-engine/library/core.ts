@@ -223,7 +223,11 @@ import {
 } from '../../common/type/parse.js';
 import { canonicalMultiply } from '../boxed-expression/arithmetic-mul-div.js';
 import { withoutExactNumericTuple } from '../boxed-expression/numeric-tuple-source.js';
-import { heldOperandType } from './held-operand-type.js';
+import {
+  bindHeldName,
+  bindHeldNames,
+  heldOperandType,
+} from './held-operand-type.js';
 import {
   canonicalSolve,
   evaluateSolve,
@@ -3475,81 +3479,9 @@ function qualifiedLibraryCall(
 }
 
 /**
- * The operand `op` of a pipe (its piped value or its stage) bound in the
- * scope of the pipe, when it is a name that resolves there to a definition
- * that is not the library's: a user function (`function nr(t) {…}` in
- * Epsil, a function declared by the host), a variable, a function parameter
- * or a block local. Otherwise `undefined`, and the operand stays held.
- *
- * The type handler reads the type in a scope that is not always the scope of
- * the pipe, and a held name is looked up there. A parameter or a local that
- * has the name of a global or of a library operator is a different binding:
- * with a global `xs: list<string>`, `(xs) ↦ (xs |> Sort) + 1` was typed
- * from the global and reported an error, and `(Sqrt) ↦ (16 |> Sqrt)` was
- * typed as the library `Sqrt`. A bound name carries its own type, and its
- * descriptor says when a lookup by name selects another binding
- * (`lookupByName`), so the handlers do not read the other binding.
- *
- * For a stage, `x |> f` is `f(x)`, and the call `f(x)` binds `f` when it is
- * canonicalized, so the pipe binds it at the same time: the type handler
- * then types the pipe as that call (`pipeNamedStageType`).
- *
- * A library name stays held, and so does a name that resolves to nothing
- * yet: a definition can still arrive before the evaluation. A name is bound
- * in the scope where it is written, as an operand of a call is, which is the
- * binding that the evaluation reads.
- */
-function pipeBoundName(
-  ce: ComputeEngine,
-  op: Expression
-): Expression | undefined {
-  if (!isSymbol(op) || op.isCanonical) return undefined;
-  // A parameter of a function literal, or a local of a `Block`, that is
-  // being canonicalized is declared at its first bound reference, so it can
-  // have no definition yet, or resolve to the binding it shadows.
-  if (ce._isShadowedParameter(op.symbol)) return op.canonical;
-  if (ce.lookupDefinition(op.symbol) === undefined) return undefined;
-  if (resolvesToSystemBinding(ce, op.symbol)) return undefined;
-  return op.canonical;
-}
-
-/**
- * The piped value `topic` of a pipe, with each name in it bound as
- * `pipeBoundName` binds a name, or `undefined` when no name is bound.
- *
- * The type handler types a held application from the held types of its
- * operands (`heldOperandType`), so a parameter inside it is bound too:
- * with a global `xs: list<string>`, `(xs) ↦ (Reverse(xs) |> Sort) + 1` was
- * typed from the global. The application itself stays held. The operands of
- * a `lazy` or `scoped` operator, and of a function literal, are not bound:
- * a lazy operator decides how its operands are read, and the variable of a
- * binder (the index of a `Sum`) is not the name of the enclosing scope.
- */
-function pipeBoundTopic(
-  ce: ComputeEngine,
-  topic: Expression
-): Expression | undefined {
-  if (isSymbol(topic)) return pipeBoundName(ce, topic);
-  if (!isFunction(topic) || topic.isCanonical) return undefined;
-  const def = ce.lookupDefinition(topic.operator);
-  if (def === undefined || !('operator' in def)) return undefined;
-  if (def.operator.lazy || def.operator.scoped) return undefined;
-  let changed = false;
-  const ops = topic.ops.map((x) => {
-    const bound = pipeBoundTopic(ce, x);
-    if (bound === undefined) return x;
-    changed = true;
-    return bound;
-  });
-  return changed
-    ? ce._fn(topic.operator, ops, { canonical: false })
-    : undefined;
-}
-
-/**
  * The static type of a `Pipe` whose stage is the name of a LIBRARY operator
  * (`16 |> Sqrt`, `xs |> Sort`), or the name of a user function that the
- * canonical handler bound (`pipeBoundName`). `x |> f` is `f(x)`, so
+ * canonical handler bound (`bindHeldName`). `x |> f` is `f(x)`, so
  * its type is the type of that call, which `context.derive` gives from the
  * operator's definition and the topic's type, with the operator's own
  * broadcast lift (`[1, 4] |> Sqrt` is a list). This canonicalizes and
@@ -9063,7 +8995,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // is accepted under overlap-deferred validation (§D6.2). We do not
         // bind/canonicalize the non-literal operands here, except a name
         // that resolves to a definition that is not the library's, alone or
-        // in the piped value (`pipeBoundName`, `pipeBoundTopic`).
+        // in the piped value (`bindHeldName`, `bindHeldNames`).
         if (ce.strict && isRefutablePipeTarget(ops[1]))
           return ce._fn('Pipe', [
             ops[0],
@@ -9090,16 +9022,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // handler treats a chained topic as plumbing already.
         const topic = isFunction(ops[0], 'Pipe')
           ? ops[0].canonical
-          : (pipeBoundTopic(ce, ops[0]) ?? ops[0]);
+          : (bindHeldNames(ce, ops[0]) ?? ops[0]);
         if (literal !== undefined) return ce._fn('Pipe', [topic, literal]);
-        const stage = pipeBoundName(ce, ops[1]) ?? ops[1];
+        // A stage `f` is bound as the call `f(x)` binds it, so the type
+        // handler types the pipe as that call (`pipeNamedStageType`).
+        const stage = bindHeldName(ce, ops[1]) ?? ops[1];
         if (topic !== ops[0] || stage !== ops[1])
           return ce._fn('Pipe', [topic, stage]);
         return ce._fn('Pipe', ops);
       },
       evaluate: (ops, { engine: ce, numericApproximation }) => {
         // The held operands arrive UNBOUND, except the names that the
-        // canonical handler bound (`pipeBoundName`, `pipeBoundTopic`);
+        // canonical handler bound (`bindHeldName`, `bindHeldNames`);
         // `.canonical` binds their operator definitions (without
         // substituting values). Canonicalizing keeps a bare function
         // reference intact — it is *evaluation*, not binding, that strips it.
@@ -11688,8 +11622,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (ops, { engine: ce }) => {
         if (ops.length === 0) return ce._fn('Simplify', checkArity(ce, ops, 1));
         if (ops.length > 2) return ce._fn('Simplify', checkArity(ce, ops, 2));
-        // Keep the assumption held (lazy): `x > 0` must not collapse to a
-        // boolean before it is asserted in the simplification scope.
+        // The expression stays held, except a name that resolves to a
+        // definition that is not the library's (`bindHeldNames`): the type
+        // handler reads a held name where the type is read, and a parameter
+        // with the name of a global was typed as the global. Keep the
+        // assumption held (lazy): `x > 0` must not collapse to a boolean
+        // before it is asserted in the simplification scope.
+        const expr = bindHeldNames(ce, ops[0]);
+        if (expr !== undefined)
+          return ce._fn('Simplify', [expr, ...ops.slice(1)]);
         return ce._fn('Simplify', ops);
       },
       evaluate: (ops, { engine: ce }) => {
