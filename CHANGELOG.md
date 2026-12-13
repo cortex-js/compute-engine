@@ -128,6 +128,16 @@
   its calls, `replaceAt(filter([[1, 2], [3, 4]], keep), 1, 2, 9)` now
   calls `keep` 2 times, not 5 (CE-2938).
 
+- **`Integrate` finds the antiderivative of an even power of x times
+  `√(c + d·x²)`.** `\int x^2\sqrt{1-x^2}\,dx` stayed unevaluated. It now
+  gives `1/4 * x^3 * sqrt(1 - x^2) - 1/8 * x * sqrt(1 - x^2) + 1/8 *
+  arcsin(x)`. The same applies to a power `(c + d·x²)^(3/2)`,
+  `(c + d·x²)^(5/2)`, …, alone or times an even power of x, such as
+  `\int (1-x^2)^{3/2}\,dx`, and to `\int x^2\sqrt{x^2+1}\,dx` (with `arsinh`)
+  and `\int x^2\sqrt{x^2-1}\,dx` (with `ln(x + sqrt(x^2 - 1))`, valid for
+  `x < -1`, `-1 < x < 1` and `x > 1`). The integral of `LegendreP(3, 1, x)`
+  is now complete (CE-2948).
+
 ### Performance
 
 - **Faster contour integrals of `h(z)/(a·zⁿ + b)` when `h` has a degree

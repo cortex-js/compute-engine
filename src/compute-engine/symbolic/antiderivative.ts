@@ -3284,7 +3284,8 @@ function integrateInvSqrtQuadratic(
 /**
  * ∫ xᵐ/√(c + d·x²) dx (no linear term) via the reduction
  *   Iₘ = xᵐ⁻¹·√Q/(m·d) − ((m−1)·c/(m·d))·Iₘ₋₂,
- * with base cases I₀ = ∫1/√Q (closed form) and I₁ = √Q/d.
+ * with base cases I₀ = ∫1/√Q and I₁ = √Q/d. I₀ is `base` when given, and
+ * otherwise the closed form of `integrateInvSqrtQuadratic`.
  * Returns null when the base case has no real closed form.
  */
 function reduceMonomialOverSqrtQuadratic(
@@ -3292,14 +3293,15 @@ function reduceMonomialOverSqrtQuadratic(
   c: Expression,
   d: Expression,
   Q: Expression,
-  index: string
+  index: string,
+  base?: Expression
 ): Expression | null {
   const ce = Q.engine;
   const x = ce.symbol(index);
   const sqrtQ = ce.function('Sqrt', [Q]);
-  if (m === 0) return integrateInvSqrtQuadratic(c, d, index);
+  if (m === 0) return base ?? integrateInvSqrtQuadratic(c, d, index);
   if (m === 1) return sqrtQ.div(d);
-  const lower = reduceMonomialOverSqrtQuadratic(m - 2, c, d, Q, index);
+  const lower = reduceMonomialOverSqrtQuadratic(m - 2, c, d, Q, index, base);
   if (lower === null) return null;
   const md = ce.number(m).mul(d);
   const term1 = x
@@ -3548,6 +3550,132 @@ function tryRadicalDerivative(
     return ratio.mul(Q.pow(p1)).div(p1).evaluate();
   }
   return null;
+}
+
+/**
+ * The largest `m + 2n + 2` that `tryEvenMonomialTimesRadicalQuadratic`
+ * accepts: the reduction recurses once for each step of 2 in the exponent.
+ */
+const MAX_RADICAL_QUADRATIC_DEGREE = 32;
+
+/**
+ * ∫ k·xᵐ·(c + d·x²)^(n+½) dx for an even m ≥ 0, an integer n ≥ 0 and
+ * constants k, c ≠ 0 and d ≠ 0. With Q = c + d·x²,
+ *   xᵐ·Q^(n+½) = xᵐ·Qⁿ⁺¹/√Q = Σⱼ C(n+1, j)·cⁿ⁺¹⁻ʲ·dʲ·x^(m+2j)/√Q,
+ * and each term is a case of `reduceMonomialOverSqrtQuadratic`, which ends at
+ * ∫1/√Q (arcsin, arsinh or a logarithm). Handles e.g. ∫x²·√(1−x²) and
+ * ∫(1−x²)^(3/2). Returns null for an odd m (the reverse chain rule and the
+ * substitution handle it), for `√Q` alone (a dedicated rule handles it), when
+ * d is not a real number (its sign chooses the form of ∫1/√Q), when c is not
+ * real, and for d < 0 when c is not proven positive (√Q is not real for
+ * c ≤ 0).
+ */
+function tryEvenMonomialTimesRadicalQuadratic(
+  fn: Expression,
+  index: string
+): Expression | null {
+  const ce = fn.engine;
+  const factors = isFunction(fn, 'Multiply') ? [...fn.ops] : [fn];
+
+  let Q: Expression | null = null;
+  let n = -1;
+  let m = 0;
+  const constants: Expression[] = [];
+  for (const f of factors) {
+    if (!f.has(index)) {
+      constants.push(f);
+      continue;
+    }
+    if (sym(f) === index) return null; // m = 1, an odd power
+    if (isFunction(f, 'Power') && sym(f.op1) === index) {
+      if (m !== 0) return null;
+      const e = asExactSmallInteger(f.op2);
+      if (e === null || e < 2 || e % 2 !== 0) return null;
+      m = e;
+      continue;
+    }
+    if (Q !== null) return null;
+    if (isFunction(f, 'Sqrt')) {
+      Q = f.op1;
+      n = 0;
+      continue;
+    }
+    if (
+      isFunction(f, 'Power') &&
+      isNumber(f.op2) &&
+      f.op2.isRational === true
+    ) {
+      // The exponent must be (2n + 1)/2 for an integer n ≥ 0.
+      const twice = asExactSmallInteger(f.op2.mul(2));
+      if (twice === null || twice < 1 || twice % 2 !== 1) return null;
+      Q = f.op1;
+      n = (twice - 1) / 2;
+      continue;
+    }
+    return null;
+  }
+  if (Q === null) return null;
+  if (m === 0 && n === 0) return null;
+  if (m + 2 * n + 2 > MAX_RADICAL_QUADRATIC_DEGREE) return null;
+
+  if (polynomialDegree(Q, index) !== 2) return null;
+  const coeffs = getPolynomialCoefficients(Q, index);
+  if (!coeffs || coeffs.length !== 3) return null;
+  const [c, b, d] = coeffs; // Q = d·x² + b·x + c
+  if (!b.isSame(0) || c.isSame(0) || d.isSame(0)) return null;
+  if (c.has(index) || d.has(index)) return null;
+
+  // I₀ = ∫1/√Q. The sign of d chooses the form, so d must be a real number.
+  // For d > 0 and c > 0 it is arsinh. For d > 0 and any other c it is
+  // ln(√d·x + √Q)/√d, with the principal branches. It is continuous on the
+  // real line and its derivative is 1/√Q on each side of the roots of Q: for
+  // x < −√(−c/d) it is ln|√d·x + √Q|/√d + iπ/√d, and between the roots, where
+  // Q < 0, it keeps the imaginary part of the integral. arcosh is wrong for
+  // x < −√(−c/d): the principal arcosh of a negative argument has the real
+  // part arcosh(|x|), which decreases there. ln|…| is wrong between the roots,
+  // where |√d·x + √Q| is constant.
+  // For d < 0 it is arcsin, which needs c > 0 (otherwise √Q is not real): a
+  // symbolic c must be positive for every real value of its symbols.
+  // A c that is not real declines.
+  const dN = d.N();
+  const dVal = dN.re;
+  if (!Number.isFinite(dVal) || dN.im !== 0 || dVal === 0) return null;
+  const cN = c.N();
+  if (isNumber(cN) ? cN.im !== 0 : !symbolsMayBeReal(c)) return null;
+  let base: Expression | null;
+  const cVal = cN.re;
+  if (dVal > 0 && !(Number.isFinite(cVal) && cVal > 0)) {
+    const sqrtD = ce.function('Sqrt', [d]);
+    const x = ce.symbol(index);
+    base = ce
+      .function('Ln', [sqrtD.mul(x).add(ce.function('Sqrt', [Q]))])
+      .div(sqrtD);
+  } else if (dVal < 0 && !isNumber(cN) && !isPositiveForRealArguments(c)) {
+    // The arcsin form needs c > 0, and `integrateInvSqrtQuadratic` reads a
+    // symbolic c as positive.
+    return null;
+  } else base = integrateInvSqrtQuadratic(c, d, index);
+  if (base === null) return null;
+
+  const terms: Expression[] = [];
+  for (let j = 0; j <= n + 1; j++) {
+    const integral = reduceMonomialOverSqrtQuadratic(
+      m + 2 * j,
+      c,
+      d,
+      Q,
+      index,
+      base
+    );
+    if (integral === null) return null;
+    const coef = ce
+      .number(binomialCoefficient(n + 1, j))
+      .mul(c.pow(ce.number(n + 1 - j)))
+      .mul(d.pow(ce.number(j)));
+    terms.push(coef.mul(integral));
+  }
+  const k = constants.length === 0 ? ce.One : mul(...constants);
+  return k.mul(add(...terms)).evaluate();
 }
 
 /**
@@ -3937,6 +4065,11 @@ function establishedAntiderivativeInRadians(
   // examined as a unit.
   const radDeriv = tryRadicalDerivative(fn, index);
   if (radDeriv) return radDeriv;
+
+  // ∫ k·xᵐ·(c + d·x²)^(n+½) for an even m, e.g. ∫x²·√(1−x²) and
+  // ∫(1−x²)^(3/2): a sum of xᵏ/√Q reductions.
+  const evenRadical = tryEvenMonomialTimesRadicalQuadratic(fn, index);
+  if (evenRadical) return evenRadical;
 
   // ∫ N/(√u ± √v)^k — rationalize with the conjugate (√u∓√v clears the radical
   // sum). Tried before the generic Divide branch, which would otherwise route
