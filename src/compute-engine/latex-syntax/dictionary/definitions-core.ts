@@ -2269,8 +2269,19 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       // written `\mathrm{Assign}(k, v)`, as the `Block` serializer writes
       // it: the shorthand of the `Assign` serializer, `g(t)\coloneq t` for
       // a function value, drops the type of a typed parameter `t`.
+      //
+      // A literal with no parameter whose body has a free wildcard has the
+      // parameter operand `"() -> unknown"` (`withNoParameterMarker()`,
+      // `boxed-expression/function-literal.ts`). It is written in the same
+      // form, `\mathrm{Function}(\operatorname{\_}+1, \text{() -> unknown})`:
+      // the parser reads `()\mapsto\operatorname{\_}+1` as the function of
+      // the wildcard.
       const params = args.slice(1);
+      const isNoParameterMarker =
+        params.length === 1 &&
+        stringValue(params[0])?.replace(/\s+/g, '') === '()->unknown';
       if (
+        isNoParameterMarker ||
         params.some(
           (p) =>
             isTuplePattern(p) || ['Spread', 'Optional'].includes(operator(p))

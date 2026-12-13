@@ -667,6 +667,7 @@ import {
   optionalParameterTarget,
   capturedTypesWidened,
   resultOutsideCallType,
+  withNoParameterMarker,
 } from './function-literal.js';
 import {
   cannotHoldATuple,
@@ -3513,8 +3514,10 @@ export class BoxedFunction
     }
     // The operands are made structural outside the scope of
     // `_withLibraryBinding()`: a call of a user function `Floor` among them
-    // must keep its own binding.
-    const structuralOps = this._structuralOps();
+    // must keep its own binding. A canonical `Function` literal with no
+    // parameter whose body has a free slot gets the parameter operand
+    // `"'() -> unknown'"` (`withNoParameterMarker()`).
+    const structuralOps = withNoParameterMarker(this, this._structuralOps());
     return this._withLibraryBinding(() =>
       this.engine.function(this._operator, structuralOps, {
         form: 'structural',

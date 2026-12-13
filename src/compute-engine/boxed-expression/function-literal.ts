@@ -24,6 +24,7 @@ import { isFunction, isString, isSymbol, sym } from './type-guards.js';
 import { tuplePatternNames } from './tuple-pattern.js';
 import { literalParameterDefault } from './parameter-defaults.js';
 import { registerDefinitionSideTable } from './definition-restore-point.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 
 /**
  * Shared accessors for the shape of a `Function` literal so that no call site
@@ -1071,6 +1072,49 @@ export function freeAnonymousSlots(expr: Expression): Set<string> {
     });
   }
   return result;
+}
+
+/**
+ * The parameter operand of a literal with no parameter, the signature
+ * string `"() -> unknown"`. `canonicalFunctionLiteralArguments()`
+ * (`function-utils.ts`) reads it as "no parameter" and drops it.
+ */
+const NO_PARAMETER_MARKER = '() -> unknown';
+
+/**
+ * The operands of the structural form of the `Function` node `node`, from
+ * the structural forms `ops` of its operands: the parameter operand
+ * `"'() -> unknown'"` is appended when `node` is a canonical literal with no
+ * parameter whose body has a free slot. Boxing reads `["Function", body]` as
+ * a shorthand literal whose free slots are its parameters
+ * (`anonymousParameters()`, `function-utils.ts`): without the marker, the
+ * MathJSON of the literal `() -> _ + 1`, which every serializer writes from
+ * the structural form, and the canonical form of its structural form, would
+ * be a function of one argument. `ops` is returned unchanged in every other
+ * case.
+ *
+ * Only a canonical node bound to the library `Function` gets the marker: a
+ * call of a user operator named `Function` is not a literal. A raw or
+ * structural node with a
+ * single operand is a shorthand literal (`["Hold", ["Function", ["Add",
+ * "_", 1]]]`, or a literal boxed with `form: 'structural'`), and keeps its
+ * form. The slots are read in the structural body, as boxing reads the
+ * MathJSON: a nested literal with no parameter has the marker there, so
+ * `freeAnonymousSlots()` enters its body.
+ */
+export function withNoParameterMarker(
+  node: Expression,
+  ops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  if (
+    node.operator !== 'Function' ||
+    ops.length !== 1 ||
+    !node.isCanonical ||
+    !isLibraryOperator(node, 'Function') ||
+    freeAnonymousSlots(ops[0]).size === 0
+  )
+    return ops;
+  return [ops[0], node.engine.string(NO_PARAMETER_MARKER)];
 }
 
 /**

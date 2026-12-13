@@ -36,6 +36,15 @@
 
 ### Resolved Issues
 
+- **A function with no parameter keeps no parameter when its MathJSON is
+  read again.** The MathJSON of
+  `["Function", ["Add", "_", 1], "'() -> unknown'"]`, a function of no
+  argument, was `["Function", ["Block", ["Add", "_", 1]]]`, which reads back
+  as a function of one argument. It now keeps the parameter operand
+  `"'() -> unknown'"`, and its LaTeX is
+  `\mathrm{Function}(\operatorname{\_}+1, \text{() -> unknown})`. In Epsil,
+  such a function comes from `function f() { _ + 1 }` (CE-2944).
+
 - **Machine `Gamma` is finite up to the largest double.** With
   `precision: 'machine'`, and in compiled JavaScript, `Gamma(171.624)` gave
   `Infinity`. It now gives about `1.7942e308`, as the default precision
