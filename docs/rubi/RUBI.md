@@ -2512,6 +2512,45 @@ Fungrim pass changed 36 answers and preserved all outcomes.
 npx tsx scripts/rubi/benchmark.ts --compare-postprocess --chapter '8 Special functions/8.6 Gamma functions.m' --seed 5 --report /tmp/8.6-pair.json
 ```
 
+### Why the ten x¹⁰⁰ gamma moments resist numerical verification
+
+At `daa6d330d` (0.220.0, Node 26.13.0, arm64 macOS, precision 21),
+§8.6 problems 1, 17, 25, 33, 42, 51, 60, 68, 86 and 94 return the
+expected rule 6 primitive for xᵐ Γ(n, ax), with m = 100. Reproduce the
+ten `not-evaluable` results with
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --shipped --chapter '8 Special functions/8.6 Gamma functions.m' --only 'x^100' --seed 5 --report /tmp/gamma100.json
+```
+
+Write q = m+1. Differentiating [x^q Γ(n,ax) − Γ(n+q,ax)/a^q]/q
+cancels the two exponential terms and leaves xᵐ Γ(n,ax). Near the
+origin the second gamma is almost constant. For n = 0, a = x = 1 the
+primitive is about −9.24 × 10¹⁵⁵ and its derivative is about 0.21938.
+At h = 0.0001 the relative difference between the two samples is
+4.75 × 10⁻¹⁶¹ (mpmath, 205 digits). Both round to the same double.
+
+In a diagnostic copy, all 1,600 real probes (eight assignments, 20 points
+and ten problems) returned finite integrands and primitive samples.
+The largest relative difference was 8.65 × 10⁻⁵². The cancellation
+guard in `dF` correctly discarded every difference below 10⁻⁹.
+
+**Sampling experiment.** In an isolated copy, after the usual real and
+complex probes produced zero passes and zero failures, retry the first
+two assignments for xᵐ Γ(n,ax) with m,a > 0. Use x = c (m+1)/a for
+c in {0.85, 1, 1.15, 1.3}. This samples near the transition of Γ(n+q,ax)
+for these orders. Keep the same step, cancellation guard, tolerance,
+time budget and Richardson calculation. All eight checks per problem
+passed at each seed (1, 5, 17). The worst scaled error was below
+2.1 × 10⁻¹². Multiplying each primitive by 1.01 at seed 5 made all
+ten fail.
+
+The experimental full-section `--compare-postprocess` run at seed 5
+verified 201 of 233 with and without Fungrim. All 32 unsolved cases
+contain inert references. The checked-in verifier still reports 191
+verified and ten unevaluable. This experiment covers one family and
+does not establish that larger arguments are safe for other integrands.
+
 ## 6. Roadmap Coupling (what to prioritize and why)
 
 > Status (2026-06-13): items 2, 4, 10, 14, 15, and 16 are all **done** (see
