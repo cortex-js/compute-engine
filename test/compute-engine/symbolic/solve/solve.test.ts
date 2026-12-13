@@ -2331,6 +2331,101 @@ describe('SOLVE OPERATOR (B9)', () => {
       ]);
     });
 
+    // An operand with no name keeps the arity-1 form: its value can hold
+    // the unknown, and the evaluation chooses it from that value (CE-2796).
+    describe('an operand with no name', () => {
+      function engineWithOut(): ComputeEngine {
+        const ce = new ComputeEngine();
+        ce.declare('Out', {
+          signature: '(integer) -> any',
+          evaluate: () => ce.parse('3x^2 - 2x - 4'),
+        });
+        return ce;
+      }
+
+      test('a call of a host operator whose value is a formula', () => {
+        const ce = engineWithOut();
+        const r = ce.expr(['Solve', ['Out', 2]]);
+        expect(r.json).toEqual(['Solve', ['Out', 2]]);
+        expect(r.evaluate().toString()).toBe(
+          '[1/3 + sqrt(13)/3,1/3 - sqrt(13)/3]'
+        );
+        expect(
+          ce.expr(['Solve', ['Equal', ['Out', 2], 1]]).evaluate().json
+        ).toEqual(['List', ['Rational', 5, 3], -1]);
+      });
+
+      test('the parse and Epsil routes', () => {
+        const ce = engineWithOut();
+        const roots = '[1/3 + sqrt(13)/3,1/3 - sqrt(13)/3]';
+        expect(
+          ce
+            .parse('\\mathrm{Solve}(\\operatorname{Out}(2))')
+            .evaluate()
+            .toString()
+        ).toBe(roots);
+        expect(executeEpsil(ce, 'solve(Out(2))').value?.toString()).toBe(roots);
+      });
+
+      test('NSolve of a call of a host operator', () => {
+        const ce = engineWithOut();
+        const r = ce.expr(['NSolve', ['Out', 2]]).evaluate();
+        expect(r.operator).toBe('List');
+        expect(r.ops!.map((v) => v.re)).toEqual([
+          expect.closeTo(1.5351837584879964, 12),
+          expect.closeTo(-0.8685170918213298, 12),
+        ]);
+      });
+
+      test('an equation with no name in its value stays unevaluated', () => {
+        const r = ce.expr(['Solve', ['Equal', 1, 2]]);
+        expect(r.json).toEqual(['Solve', ['Equal', 1, 2]]);
+        expect(r.evaluate().json).toEqual(['Solve', ['Equal', 1, 2]]);
+      });
+
+      // Several names in the value, none of them `x`: no unknown to choose.
+      test('a value with several names and no x stays unevaluated', () => {
+        const ce = new ComputeEngine();
+        ce.declare('F', {
+          signature: '(integer) -> any',
+          evaluate: () => ce.parse('y^2 + b - 1'),
+        });
+        expect(ce.expr(['Solve', ['F', 2]]).evaluate().json).toEqual([
+          'Solve',
+          ['F', 2],
+        ]);
+      });
+
+      // A call that is not inlined (a body of several statements) and reads
+      // the unknown chosen at evaluation: the solver would take it for a
+      // constant, so the `Solve` stays unevaluated.
+      test('a value that calls a function whose body reads x', () => {
+        const ce = new ComputeEngine();
+        ce.declare('h', '(real) -> real');
+        ce.assign(
+          'h',
+          ce.box([
+            'Function',
+            [
+              'Block',
+              ['Declare', 'u', "'real'"],
+              ['Assign', 'u', ['Multiply', 't', ['Power', 'x', 2]]],
+              'u',
+            ],
+            't',
+          ])
+        );
+        ce.declare('Op', {
+          signature: '(integer) -> any',
+          evaluate: () => ce.box(['Subtract', ['h', 2], 8]),
+        });
+        expect(ce.expr(['Solve', ['Op', 2]]).evaluate().json).toEqual([
+          'Solve',
+          ['Op', 2],
+        ]);
+      });
+    });
+
     test('pipeline: eq |> Solve', () => {
       expect(ce.parse('x^2 = 4 \\rhd \\mathrm{Solve}').evaluate().json).toEqual(
         ['List', 2, -2]

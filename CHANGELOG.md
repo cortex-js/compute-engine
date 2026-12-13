@@ -10,6 +10,13 @@
 
 ### Behavior Changes
 
+- **`Solve` of an operand with no name stays unevaluated.** With no
+  unknown written, `["Solve", ["Equal", 1, 2]]` gave
+  `["Solve", ["Equal", 1, 2], ["Error", "'missing'"]]`, and its value was
+  the error `missing`. It now stays `["Solve", ["Equal", 1, 2]]`, because
+  the value of such an operand can hold the unknown. A value with several
+  names and none of them `x` also stays unevaluated (CE-2796).
+
 - **UnitDimension now returns nine exponents.** Information follows currency.
   For example, `unitDimension("MiB/s")` gives `[0,0,-1,0,0,0,0,0,1]`.
   Bits and bytes support decimal and binary multiples such as `Mbit`, `MB`
@@ -35,6 +42,13 @@
   argument, `Drawable.update()`, is not changed (CE-2932).
 
 ### Resolved Issues
+
+- **`Solve` with no unknown reads the unknown from the value of its
+  operand.** With an operator `Out` declared with an `evaluate` handler
+  that returns `3x^2 - 2x - 4`, `["Solve", ["Out", 2]]` gave the error
+  `missing`, since the operand as written has no name. It now gives
+  `[1/3 + sqrt(13)/3, 1/3 - sqrt(13)/3]`, as `["Solve", ["Out", 2], "x"]`
+  does, and `NSolve` gives the numeric roots (CE-2796).
 
 - **Under `evaluateAsync()`, reads by position of a random view agree.**
   With `v = Map(u ↦ Random() + AsyncPure(u), [1, 2])`, where `AsyncPure`

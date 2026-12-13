@@ -269,6 +269,34 @@ function implicitSolveUnknown(
   ce: ComputeEngine,
   eq: Expression
 ): string | undefined {
+  return chooseImplicitUnknown(implicitSolveNames(ce, eq));
+}
+
+/** The unknown that `implicitSolveUnknown()` chooses from these names. */
+function chooseImplicitUnknown({
+  written,
+  names,
+}: {
+  written: Set<string>;
+  names: Set<string>;
+}): string | undefined {
+  if (names.size === 1) return names.values().next().value;
+  if (names.has('x')) return 'x';
+  // With `G := sin(t)`, the unknown of `Solve(G = y)` is `y`, the single
+  // unknown written in the equation.
+  if (written.size === 1) return written.values().next().value;
+  return undefined;
+}
+
+/**
+ * The names from which `implicitSolveUnknown()` chooses the unknown of `eq`:
+ * `written`, the unknowns of `eq`, and `names`, these and the candidates of
+ * `implicitVariableCandidates()` that have no value.
+ */
+function implicitSolveNames(
+  ce: ComputeEngine,
+  eq: Expression
+): { written: Set<string>; names: Set<string> } {
   // The pipe topic `_` is never an unknown (see `canonicalSolve()`).
   const written = new Set<string>();
   for (const name of eq.unknowns) if (name !== '_') written.add(name);
@@ -277,12 +305,7 @@ function implicitSolveUnknown(
     const def = ce.lookupDefinition(name);
     if (!isValueDef(def) || def.value.value === undefined) names.add(name);
   }
-  if (names.size === 1) return names.values().next().value;
-  if (names.has('x')) return 'x';
-  // With `G := sin(t)`, the unknown of `Solve(G = y)` is `y`, the single
-  // unknown written in the equation.
-  if (written.size === 1) return written.values().next().value;
-  return undefined;
+  return { written, names };
 }
 
 /**
@@ -336,7 +359,8 @@ export function canonicalSolve(
     // The unknown may be omitted (`Solve(eq)`, e.g. from `expr |> Solve`).
     // It is chosen by `implicitSolveUnknown()`, and chosen again at
     // evaluation when it then holds a formula (`unknownAtEvaluation()`).
-    const unknown = implicitSolveUnknown(ce, ops[0]);
+    const names = implicitSolveNames(ce, ops[0]);
+    const unknown = chooseImplicitUnknown(names);
     if (unknown !== undefined) {
       const solve = ce._fn('Solve', [ops[0], ce.symbol(unknown)]);
       CHOSEN_UNKNOWN.add(solve);
@@ -351,6 +375,16 @@ export function canonicalSolve(
     // the stage is applied, `_` is *bound* in the call scope (so it is no
     // longer an unknown) but the operand is still the `_` symbol.
     if (ops[0].has('_')) return ce._fn('Solve', [ops[0]]);
+
+    // An operand with no name can have a value that holds one: a call of a
+    // host operator whose value is the formula `3x² − 2x − 4` (`Solve(Out(2))`)
+    // is known only at evaluation. Keep the arity-1 form: the evaluation
+    // chooses the unknown from the reduced equation, which holds that value
+    // (`solveReducedOperands()`). An equation with no name in its value
+    // (`Solve(1 = 2)`) stays unevaluated, and so does a value with several
+    // names and no `x`: the `missing` error marks only an unknown that the
+    // operand as written cannot give (`Solve(y² + a = 1)`).
+    if (names.names.size === 0) return ce._fn('Solve', [ops[0]]);
 
     // A collection/`And` first argument bundling `Element(symbol, collection)`
     // domain constraints (`Solve(\{eq, a ∈ 1..9, b ∈ 0..9\})`) carries its own
