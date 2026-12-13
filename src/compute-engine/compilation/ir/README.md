@@ -23,6 +23,7 @@ list literal.
 | ------------------------------ | ------------------------------------------------------------------------------------------------- | ---------------------------------------- |
 | `operators.ts`                 | One row per operator (arity, signatures, effect, fold); region rows                               | Name a target                            |
 | `lower.ts`                     | The one walk: the head's binding, the constructs, scopes and arms                                 | Optimize; spell                          |
+| `lower-assignments.ts`         | Assignments, updates and mutable list locals                                                      |                                          |
 | `lower-lists.ts`               | List sources (an input, a `Range`, a build), reductions, `Max` and `Min`, the list operators      |                                          |
 | `lower-calculus.ts`            | Integrals, quadrature and numerical derivatives                                                    |                                          |
 | `lower-functions.ts`           | User functions by definition, signatures, the fixed point of their effects                        |                                          |

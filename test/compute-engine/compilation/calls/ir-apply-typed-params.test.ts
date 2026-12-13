@@ -116,6 +116,30 @@ describe('Apply of a function literal with typed parameters', () => {
     expect(run({ ...INPUTS, ...inputs })).toEqual(value);
   });
 
+  test('named calls and Apply map one list and bind the other whole', () => {
+    const ce = engine();
+    ce.declare('M', 'list<real>');
+    const literal = ce.box([
+      'Function',
+      ['Add', 'k', ['At', 'H', 1]],
+      typed('k', 'broadcastable<real>'),
+      typed('H', 'list<real>'),
+    ] as never);
+    ce.assign('g', literal);
+    for (const e of [
+      ce.box(['g', 'L', 'M']),
+      ce.function('Apply', [literal, ce.symbol('L'), ce.symbol('M')]),
+    ]) {
+      const run = compile(e, { fallback: false }).run!;
+      for (const L of [[1, 2, 3], [4]]) {
+        const inputs = { L, M: [0.5, 9] };
+        const expected = L.map((x) => x + 0.5);
+        expect(interpret(e, inputs)).toBe(JSON.stringify(expected));
+        expect(run(inputs as never)).toEqual(expected);
+      }
+    }
+  });
+
   test('a declared broadcast checks lengths even for an unused parameter', () => {
     const ce = engine();
     ce.declare('M', 'list<real>');

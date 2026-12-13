@@ -172,7 +172,7 @@ export class Decline extends Error {
 }
 
 /** The decline of a real written to a list local written in place whose
- *  integer lane comes from its value (`listWrite()` of `lower.ts`), or of
+ *  integer lane comes from its value (`listWrite()` of `lower-assignments.ts`), or of
  *  reals written to a local that holds a list of lists of run-time length
  *  of integers (`assign()`): `lower()` lowers the program again with the
  *  local of the declaration `declaration` on the real lane, as the
