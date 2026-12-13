@@ -45,10 +45,7 @@ import {
 } from './diagnostics.js';
 import { unitEnd } from './unit-literal.js';
 import { NO_PARAMETER_SIGNATURE } from './utils.js';
-import {
-  UNIT_ALIASES,
-  unitSpelling,
-} from '../compute-engine/numerics/unit-aliases.js';
+import { unitSpelling } from '../compute-engine/numerics/unit-aliases.js';
 import { getUnitDimension } from '../compute-engine/numerics/unit-data.js';
 import { tokenize } from './lexer.js';
 import {
@@ -8369,6 +8366,22 @@ export class Parser {
       this.error(['expression-expected'], token.start, token.end);
       return null;
     }
+    // A signed temperature literal is a reading below zero. Keep the
+    // sign on its magnitude so a sum cannot mistake it for subtraction.
+    if (operandToken.type === 'NUMBER' && sigils.length === 1 && sigils[0] === '-') {
+      const args = fnOps(operand);
+      const unit = args?.[3];
+      if (
+        args?.[0] === 'Apply' && typeof unit === 'object' && unit !== null &&
+        'str' in unit && ['degC', 'degF', 'K'].includes(unit.str)
+      ) {
+        const signed = foldSignedNumber(args[2], true);
+        if (signed) return this.wrap(
+          ['Apply', args[1], this.wrap(signed, start, operandToken.end), unit],
+          start, this.previousEnd()
+        );
+      }
+    }
     return this.applyPrefix(sigils, operand, start);
   }
 
@@ -10130,9 +10143,10 @@ export class Parser {
         denominator = false;
       } else if (text === '/') denominator = true;
       if (t.type === 'SYMBOL') {
-        if (UNIT_ALIASES[text] === undefined && !getUnitDimension(text))
+        const spelling = unitSpelling(text, t.start !== from || t.end !== end);
+        if (spelling === text && !getUnitDimension(text))
           this.error(['unknown-unit', text], t.start, t.end);
-        unit += unitSpelling(text, t.start !== from || t.end !== end);
+        unit += spelling;
       } else if (t.type === 'SUPERSCRIPT') unit += '^' + t.value;
       else if (t.type === 'NUMBER') unit += text.replaceAll('_', '');
       else unit += text.replace('**', '^');

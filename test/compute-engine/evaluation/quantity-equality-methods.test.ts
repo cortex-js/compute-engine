@@ -1184,7 +1184,7 @@ describe('Two exact levels of units with no exact conversion', () => {
 
 describe('A unit string with a fraction exponent', () => {
   test.each([
-    [['UnitDimension', { str: 'm^(1/2)' }], '[0.5,0,0,0,0,0,0,0]'],
+    [['UnitDimension', { str: 'm^(1/2)' }], '[0.5,0,0,0,0,0,0,0,0]'],
     [['IsCompatibleUnit', { str: 'm^(1/2)' }, { str: 'm^0.5' }], '"True"'],
   ])('%j', (json, expected) =>
     expect(

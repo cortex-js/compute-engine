@@ -66,25 +66,25 @@ describe('UNITS LIBRARY', () => {
 
 describe('UNIT REGISTRY', () => {
   test('Base SI unit dimension - meter', () => {
-    expect(getUnitDimension('m')).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('m')).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
   test('Base SI unit dimension - kilogram', () => {
-    expect(getUnitDimension('kg')).toEqual([0, 1, 0, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('kg')).toEqual([0, 1, 0, 0, 0, 0, 0, 0, 0]);
   });
   test('Base SI unit dimension - second', () => {
-    expect(getUnitDimension('s')).toEqual([0, 0, 1, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('s')).toEqual([0, 0, 1, 0, 0, 0, 0, 0, 0]);
   });
   test('Named derived unit - newton', () => {
-    expect(getUnitDimension('N')).toEqual([1, 1, -2, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('N')).toEqual([1, 1, -2, 0, 0, 0, 0, 0, 0]);
   });
   test('Named derived unit - joule', () => {
-    expect(getUnitDimension('J')).toEqual([2, 1, -2, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('J')).toEqual([2, 1, -2, 0, 0, 0, 0, 0, 0]);
   });
   test('Named derived unit - hertz', () => {
-    expect(getUnitDimension('Hz')).toEqual([0, 0, -1, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('Hz')).toEqual([0, 0, -1, 0, 0, 0, 0, 0, 0]);
   });
   test('Prefixed unit - kilometer', () => {
-    expect(getUnitDimension('km')).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('km')).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
   test('Prefixed unit scale - kilometer', () => {
     expect(getUnitScale('km')).toBe(1000);
@@ -96,7 +96,7 @@ describe('UNIT REGISTRY', () => {
     expect(getUnitScale('cm')).toBe(0.01);
   });
   test('Prefixed unit - microsecond', () => {
-    expect(getUnitDimension('µs')).toEqual([0, 0, 1, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('µs')).toEqual([0, 0, 1, 0, 0, 0, 0, 0, 0]);
     expect(getUnitScale('µs')).toBe(1e-6);
   });
   test('Compatible units - m and km', () => {
@@ -109,24 +109,24 @@ describe('UNIT REGISTRY', () => {
     expect(areCompatibleUnits('N', 'kg')).toBe(false);
   });
   test('Non-SI unit - liter', () => {
-    expect(getUnitDimension('L')).toEqual([3, 0, 0, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('L')).toEqual([3, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(getUnitScale('L')).toBe(0.001);
   });
   test('Non-SI unit - minute', () => {
-    expect(getUnitDimension('min')).toEqual([0, 0, 1, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('min')).toEqual([0, 0, 1, 0, 0, 0, 0, 0, 0]);
     expect(getUnitScale('min')).toBe(60);
   });
   test('Non-SI unit - electronvolt', () => {
-    expect(getUnitDimension('eV')).toEqual([2, 1, -2, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('eV')).toEqual([2, 1, -2, 0, 0, 0, 0, 0, 0]);
   });
   test('Unknown unit returns null', () => {
     expect(getUnitDimension('xyz')).toBeNull();
   });
   test('Logarithmic unit - dB', () => {
-    expect(getUnitDimension('dB')).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('dB')).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
   test('Angle unit - degree', () => {
-    expect(getUnitDimension('deg')).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('deg')).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 });
 
@@ -617,14 +617,14 @@ describe('A COMPLEX MAGNITUDE KEEPS ITS IMAGINARY PART', () => {
 describe('COMPOUND UNITS', () => {
   test('Dimension of m/s', () => {
     expect(getExpressionDimension(['Divide', 'm', 's'])).toEqual([
-      1, 0, -1, 0, 0, 0, 0, 0,
+      1, 0, -1, 0, 0, 0, 0, 0, 0,
     ]);
   });
 
   test('Dimension of m/s^2', () => {
     expect(
       getExpressionDimension(['Divide', 'm', ['Power', 's', 2]])
-    ).toEqual([1, 0, -2, 0, 0, 0, 0, 0]);
+    ).toEqual([1, 0, -2, 0, 0, 0, 0, 0, 0]);
   });
 
   test('Dimension of kg*m*s^-2 (newton)', () => {
@@ -635,7 +635,7 @@ describe('COMPOUND UNITS', () => {
         'm',
         ['Power', 's', -2],
       ])
-    ).toEqual([1, 1, -2, 0, 0, 0, 0, 0]);
+    ).toEqual([1, 1, -2, 0, 0, 0, 0, 0, 0]);
   });
 
   test('Scale of km/h', () => {
@@ -801,9 +801,9 @@ describe('STRING UNIT OPERANDS', () => {
   test('UnitDimension of a string unit', () => {
     expect(
       engine.box(['UnitDimension', { str: 'km/h' }]).evaluate().json
-    ).toEqual(['List', 1, 0, -1, 0, 0, 0, 0, 0]);
+    ).toEqual(['List', 1, 0, -1, 0, 0, 0, 0, 0, 0]);
     expect(engine.box(['UnitDimension', { str: 'N' }]).evaluate().json).toEqual(
-      ['List', 1, 1, -2, 0, 0, 0, 0, 0]
+      ['List', 1, 1, -2, 0, 0, 0, 0, 0, 0]
     );
   });
 });
@@ -943,7 +943,7 @@ describe('UNIT SIMPLIFY', () => {
     ]).evaluate();
     expect(expr.operator).toBe('Quantity');
     expect(expr.op1.re).toBe(5);
-    // kg/L has dimension [0, 1, 0, 0, 0, 0, 0, 0] - [3, 0, 0, 0, 0, 0, 0, 0] = [-3, 1, 0, 0, 0, 0, 0, 0]
+    // kg/L has dimension [0, 1, 0, 0, 0, 0, 0, 0, 0] - [3, 0, 0, 0, 0, 0, 0, 0, 0] = [-3, 1, 0, 0, 0, 0, 0, 0, 0]
     // which has no named SI unit (it's density), so should remain unchanged
     expect(expr.op2.operator).toBe('Divide');
   });
@@ -1150,7 +1150,7 @@ describe('COMPOUND UNIT QUERIES', () => {
       ['Divide', 'm', ['Power', 's', 2]],
     ]).evaluate();
     expect(expr.operator).toBe('List');
-    // [1, 0, -2, 0, 0, 0, 0, 0] = acceleration
+    // [1, 0, -2, 0, 0, 0, 0, 0, 0] = acceleration
     expect(expr.op1.re).toBe(1);  // length
   });
 });
@@ -1381,7 +1381,7 @@ describe('N SYMBOL AS NEWTON', () => {
   test('UnitDimension(N) returns force dimension', () => {
     const expr = engine.expr(['UnitDimension', 'N']).evaluate();
     expect(expr.operator).toBe('List');
-    // Force: [1, 1, -2, 0, 0, 0, 0, 0]
+    // Force: [1, 1, -2, 0, 0, 0, 0, 0, 0]
     expect(expr.op1.re).toBe(1); // length
   });
 
@@ -1569,19 +1569,19 @@ describe('QUANTITY COMPARISON', () => {
 
 describe('DIMENSIONS EQUAL / IS DIMENSIONLESS', () => {
   test('Same dimension vectors are equal', () => {
-    expect(dimensionsEqual([1, 0, -2, 0, 0, 0, 0, 0], [1, 0, -2, 0, 0, 0, 0, 0])).toBe(true);
+    expect(dimensionsEqual([1, 0, -2, 0, 0, 0, 0, 0, 0], [1, 0, -2, 0, 0, 0, 0, 0, 0])).toBe(true);
   });
 
   test('Different dimension vectors are not equal', () => {
-    expect(dimensionsEqual([1, 0, 0, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0, 0, 0])).toBe(false);
+    expect(dimensionsEqual([1, 0, 0, 0, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0, 0, 0, 0])).toBe(false);
   });
 
   test('Zero vector is dimensionless', () => {
-    expect(isDimensionless([0, 0, 0, 0, 0, 0, 0, 0])).toBe(true);
+    expect(isDimensionless([0, 0, 0, 0, 0, 0, 0, 0, 0])).toBe(true);
   });
 
   test('Non-zero vector is not dimensionless', () => {
-    expect(isDimensionless([1, 0, 0, 0, 0, 0, 0, 0])).toBe(false);
+    expect(isDimensionless([1, 0, 0, 0, 0, 0, 0, 0, 0])).toBe(false);
   });
 });
 
@@ -1704,18 +1704,18 @@ describe('TEMPERATURE ARITHMETIC EDGE CASES', () => {
 
 describe('ADDED UNITS (yd, qt, pt, cup, wk)', () => {
   test('yard is length with scale 0.9144', () => {
-    expect(getUnitDimension('yd')).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('yd')).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(getUnitScale('yd')).toBe(0.9144);
   });
 
   test('quart/pint/cup are volume', () => {
-    expect(getUnitDimension('qt')).toEqual([3, 0, 0, 0, 0, 0, 0, 0]);
-    expect(getUnitDimension('pt')).toEqual([3, 0, 0, 0, 0, 0, 0, 0]);
-    expect(getUnitDimension('cup')).toEqual([3, 0, 0, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('qt')).toEqual([3, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('pt')).toEqual([3, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('cup')).toEqual([3, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   test('week is time with scale 604800', () => {
-    expect(getUnitDimension('wk')).toEqual([0, 0, 1, 0, 0, 0, 0, 0]);
+    expect(getUnitDimension('wk')).toEqual([0, 0, 1, 0, 0, 0, 0, 0, 0]);
     expect(getUnitScale('wk')).toBe(604800);
   });
 
@@ -1792,8 +1792,8 @@ describe('ADDED UNITS (yd, qt, pt, cup, wk)', () => {
 
 describe('CURRENCY (USD, cent)', () => {
   test('USD and cent occupy the 8th (currency) dimension', () => {
-    expect(getUnitDimension('USD')).toEqual([0, 0, 0, 0, 0, 0, 0, 1]);
-    expect(getUnitDimension('cent')).toEqual([0, 0, 0, 0, 0, 0, 0, 1]);
+    expect(getUnitDimension('USD')).toEqual([0, 0, 0, 0, 0, 0, 0, 1, 0]);
+    expect(getUnitDimension('cent')).toEqual([0, 0, 0, 0, 0, 0, 0, 1, 0]);
   });
 
   test('1 USD = 100 cent', () => {
@@ -2281,5 +2281,33 @@ describe('LOGARITHMIC UNITS (dB, Np)', () => {
     expect(
       ev(['UnitSimplify', ['Quantity', 3, ['Divide', 'dB', 's']]]).toString()
     ).toBe('3 dB/s');
+  });
+});
+
+describe('Information and data rates', () => {
+  test('information is independent of frequency, ratios and currency', () => {
+    expect(engine.expr(['UnitDimension', { str: 'MiB/s' }]).evaluate().json)
+      .toEqual(['List', 0, 0, -1, 0, 0, 0, 0, 0, 1]);
+    expect(convertCompoundUnit(1, ['Divide', 'B', 's'], 'Hz')).toBeNull();
+    expect(areCompatibleUnits('bit', 'percent')).toBe(false);
+    expect(areCompatibleUnits('bit', 'USD')).toBe(false);
+    expect(isDimensionless(getUnitDimension('B')!)).toBe(false);
+  });
+
+  test('decimal and binary multiples are case sensitive', () => {
+    expect(convertUnit(1, 'B', 'bit')).toBe(8);
+    expect(convertUnit(1, 'MB', 'B')).toBe(1000000);
+    expect(convertUnit(1, 'MiB', 'B')).toBe(1048576);
+    expect(convertUnit(1, 'Kibit', 'bit')).toBe(1024);
+    expect(convertUnit(1, 'kbit', 'bit')).toBe(1000);
+    expect(convertUnit(1, 'dB', 'B')).toBeNull();
+    for (const name of ['mB', 'KB', 'Kim', 'kMiB'])
+      expect(getUnitDimension(name)).toBeNull();
+  });
+
+  test('large binary multiples keep every bit', () => {
+    expect(exactUnitConversion('YiB', 'bit')?.factor).toEqual([2n ** 83n, 1n]);
+    expect(engine.expr(['UnitConvert', ['Quantity', 1, 'EiB'], 'B'])
+      .evaluate().toString()).toBe('1152921504606846976 B');
   });
 });

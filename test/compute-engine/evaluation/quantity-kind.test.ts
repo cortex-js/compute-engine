@@ -193,10 +193,10 @@ describe('THE `multiply`, `divide`, `power` AND `negate` HOOKS', () => {
 });
 
 describe('TEMPERATURES WITH AN OFFSET (A16)', () => {
-  test('20 degC - 5 degC is 15 K', () => {
+  test('20 degC - 5 degC is 15 deltaK', () => {
     const x: Json = ['Subtract', Q(20, 'degC'), Q(5, 'degC')];
-    expect(evalStr(x)).toBe('15 K');
-    expect(str(box(x).N())).toBe('15 K');
+    expect(evalStr(x)).toBe('15 deltaK');
+    expect(str(box(x).N())).toBe('15 deltaK');
   });
 
   test('20 degC + 5 degC is 571.3 K', () => {
@@ -213,12 +213,12 @@ describe('TEMPERATURES WITH AN OFFSET (A16)', () => {
 
   test('a mix of degC and K', () => {
     expect(evalStr(['Add', Q(20, 'degC'), Q(5, 'K')])).toBe('5963/20 K');
-    expect(evalStr(['Subtract', Q(20, 'degC'), Q(5, 'K')])).toBe('5763/20 K');
+    expect(evalStr(['Subtract', Q(20, 'degC'), Q(5, 'K')])).toBe('5763/20 deltaK');
   });
 
   test('a measured magnitude', () => {
     expect(evalStr(['Subtract', Q(M(20, 0.1), 'degC'), Q(5, 'degC')])).toBe(
-      '(15.00 ± 0.10) K'
+      '(15.00 ± 0.10) deltaK'
     );
   });
 
@@ -232,27 +232,27 @@ describe('TEMPERATURES WITH AN OFFSET (A16)', () => {
     expect(value(['Multiply', 2, x]).json).toEqual(['Quantity', -40, 'degC']);
     expect(str(box(['Multiply', 2, x]).N())).toBe('-40 degC');
     expect(evalStr(['Add', ['Negate', Q(20, 'degC')], Q(30, 'degC')])).toBe(
-      '10 K'
+      '10 deltaK'
     );
   });
 
   test('a subtracted quotient or product', () => {
     expect(
       evalStr(['Subtract', Q(20, 'degC'), ['Divide', Q(10, 'degC'), 2]])
-    ).toBe('15 K');
+    ).toBe('15 deltaK');
     expect(
       evalStr(['Add', Q(20, 'degC'), ['Divide', ['Negate', Q(10, 'degC')], 2]])
-    ).toBe('15 K');
+    ).toBe('15 deltaK');
     expect(
       evalStr([
         'Add',
         Q(30, 'degC'),
         ['Multiply', 2, ['Negate', Q(10, 'degC')]],
       ])
-    ).toBe('10 K');
+    ).toBe('10 deltaK');
     expect(
       evalStr(['Subtract', Q(20, 'degC'), ['Multiply', 2, Q(10, 'degC')]])
-    ).toBe('0 K');
+    ).toBe('0 deltaK');
   });
 });
 

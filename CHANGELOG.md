@@ -1,3 +1,17 @@
+## [Unreleased]
+
+### Behavior Changes
+
+- **UnitDimension now returns nine exponents.** Information follows currency.
+  For example, `unitDimension("MiB/s")` gives `[0,0,-1,0,0,0,0,0,1]`.
+  Bits and bytes support decimal and binary multiples such as `Mbit`, `MB`
+  and `MiB`.
+
+- **Subtracting temperatures gives an explicit difference.** For example,
+  `30 degC - 20 degC` gives `10 deltaK` and `68 degF - 10 degC` gives
+  `18 deltaF`. Use `deltaC` as an alias for `deltaK`. Shifting a reading
+  by a difference keeps the reading's scale.
+
 ## 0.220.0 _2026-12-12_
 
 ### New Features

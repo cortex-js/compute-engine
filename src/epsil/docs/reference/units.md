@@ -74,6 +74,66 @@ case-sensitive. Write `miles/hour` or `mph` for miles per hour. A power
 on `mph` or `rpm` applies to the entire rate. The formatter preserves
 your spelling and the result uses canonical symbols.
 
+## Temperature differences
+
+Use `degC`, `degF` or `K` for a temperature reading. Use `deltaK` or
+`deltaF` for a change in temperature. The spellings `deltaC`, `deltaT`,
+`Δ°C` and `ΔK` mean `deltaK`. The spelling `Δ°F` means `deltaF`.
+
+Subtracting two readings gives a difference on the first reading's
+scale. Adding or subtracting a difference keeps the reading's unit.
+Only the size of a degree matters for a difference.
+
+```epsil
+68 degF - 10 degC
+// ➔ 18 deltaF
+```
+
+```epsil
+20 degC + 5 deltaF
+// ➔ 205/9 degC
+```
+
+```epsil
+unitConvert(10 deltaC, deltaF)
+// ➔ 18 deltaF
+```
+
+Adding readings on offset scales still gives a sum in kelvin.
+For conversion, `K` can describe a reading or a difference. Use
+`deltaK` to keep a difference explicit. Converting it directly to
+`degC` or `degF` gives an error.
+
+## Information and data rates
+
+One byte (`B`) is eight bits (`bit`). You can also write `byte`,
+`bytes` and `bits`. Case matters. `Mb` means `Mbit`, while `MB`
+means a million bytes. Decimal multiples start at `k` (1000) and
+binary multiples start at `Ki` (1024). Use `MiB` for 1024² bytes.
+
+```epsil
+unitConvert(1 MiB, MB)
+// ➔ 1.048576 MB
+```
+
+```epsil
+unitConvert(100 Mbit/s, "MB/s")
+// ➔ 12.5 MB/s
+```
+
+```epsil
+1 GiB / (128 MiB/s)
+// ➔ 8 s
+```
+
+Information is the ninth exponent of every dimension vector, after
+currency. A data rate therefore has a different dimension from frequency.
+
+```epsil
+unitDimension("MiB/s")
+// ➔ [0,0,-1,0,0,0,0,0,1]
+```
+
 ## Radians and daltons
 
 Radians (`rad`) and daltons (`Da`) accept SI prefixes. Case matters.
@@ -201,6 +261,7 @@ unitConvert(5 mi, m)
 | `hp` | `kW` |
 | `cal`, `kcal` | `J`, `kJ` respectively |
 | `degF` | `degC` |
+| `deltaF` | `deltaK` |
 
 In a product, quotient or power, each factor keeps its exponent.
 For example, `ft/s` becomes `m/s` and `ft^2` becomes `m^2`.
@@ -328,18 +389,18 @@ unitConvert(quantity(1, h), "min")
 
 MathJSON `UnitDimension` · `(value) -> value`
 
-- argument 1 — The unit, a unit name or a string such as `"km/h"`; the result lists its exponents of length, mass, time, current, temperature, amount, luminous intensity and currency. Sample: `"N"`.
+- argument 1 — The unit, a unit name or a string such as `"km/h"`; the result lists its exponents of length, mass, time, current, temperature, amount, luminous intensity, currency and information. Sample: `"N"`.
 
 Return the dimension vector of a unit
 
 ```epsil
 unitDimension(N)
-// ➔ [1,1,-2,0,0,0,0,0]
+// ➔ [1,1,-2,0,0,0,0,0,0]
 ```
 
 ```epsil
 unitDimension("km/h")
-// ➔ [1,0,-1,0,0,0,0,0]
+// ➔ [1,0,-1,0,0,0,0,0,0]
 ```
 
 ### unitSimplify

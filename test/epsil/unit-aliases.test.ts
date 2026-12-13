@@ -39,6 +39,17 @@ describe('Unit aliases at the input boundary', () => {
   });
 
   test.each([
+    ['-10 degC + 5 deltaK', '-5 degC'],
+    ['-10 degC - 2 degC', '-12 deltaK'],
+    ['1 deltaK * (1 / 1 deltaF)', '9/5'],
+    ['20 degC + 5 deltaF', '205/9 degC'],
+    ['18 deltaF + 20 degC', '30 degC'],
+    ['68 degF + 5 deltaC', '77 degF'],
+    ['unitConvert(18 deltaF)', '10 deltaK'],
+    ['unitConvert(1 deltaF/s, "deltaK/s")', '5/9 deltaK/s'],
+    ['unitConvert(1 MiB, MB)', '1.048576 MB'],
+    ['unitConvert(100 Mbit/s, "MB/s")', '12.5 MB/s'],
+    ['1 GiB / (128 MiB/s)', '8 s'],
     ['unitConvert(2 inches, "cm")', '5.08 cm'],
     ['unitConvert(60 mph, "km/h")', '96.56064 km/h'],
     ['unitConvert(1 rpm, "deg/s")', '6 deg/s'],
@@ -50,7 +61,7 @@ describe('Unit aliases at the input boundary', () => {
     ['quantity(2, miles/hour)', '2 mi/h'],
     ['std::quantity(2, "miles/hour")', '2 mi/h'],
     ['isCompatibleUnit("inches", feet)', 'true'],
-    ['unitDimension(mph)', '[1,0,-1,0,0,0,0,0]'],
+    ['unitDimension(mph)', '[1,0,-1,0,0,0,0,0,0]'],
     ['2 mph^2', '2 mi^2/h^2'],
     ['quantity(2, mph^2)', '2 mi^2/h^2'],
     ['quantity(2, "mph^2")', '2 mi^2/h^2'],
@@ -104,3 +115,13 @@ describe('Unit aliases at the input boundary', () => {
         .toContainEqual(expect.objectContaining({ label: word, detail: 'unit' }));
   });
 });
+
+test.each([['ΔK', 'deltaK'], ['Δ°C', 'deltaK'], ['Δ°F', 'deltaF']])(
+  'interval spelling %s in a unit position', (name, canonical) => {
+    const ce = new ComputeEngine();
+    const expected = ['Quantity', 2, canonical];
+    expect(evaluate('2 ' + name, ce).json).toEqual(expected);
+    expect(evaluate(`quantity(2, "${name}")`, ce).json).toEqual(expected);
+    expect(ce.parse(`2\\mathrm{${name}}`).json).toEqual(expected);
+  }
+);

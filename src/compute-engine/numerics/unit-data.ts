@@ -1,11 +1,8 @@
 /**
  * Unit registry: dimension vectors, SI base units, prefixes, and conversion.
  *
- * A DimensionVector encodes the exponents for each of the 7 SI base
- * dimensions plus currency: [length, mass, time, current, temperature,
- * amount, luminosity, currency].  Currency (the 8th slot) is not an SI
- * dimension; it is included so monetary quantities (USD) participate in
- * dimensional analysis and cancellation.
+ * The first seven dimensions are SI base dimensions. Currency and
+ * information also participate in dimensional analysis and cancellation.
  *
  * Every unit in the registry stores its dimension vector and a scale factor
  * relative to the coherent SI unit for that dimension.  For example the meter
@@ -16,6 +13,7 @@
  * `parsePrefixedUnit` rather than stored explicitly.
  */
 
+import { INFORMATION_PREFIXES } from './unit-aliases.js';
 import { gcd } from './numeric-bigint.js';
 
 // ---------------------------------------------------------------------------
@@ -23,10 +21,11 @@ import { gcd } from './numeric-bigint.js';
 // ---------------------------------------------------------------------------
 
 /**
- * 8-tuple of exponents over the SI base dimensions plus currency:
- * [length, mass, time, current, temperature, amount, luminosity, currency]
+ * Nine exponents in this order:
+ * [length, mass, time, current, temperature, amount, luminosity, currency, information]
  */
 export type DimensionVector = [
+  number,
   number,
   number,
   number,
@@ -159,171 +158,178 @@ const PREFIXABLE_UNITS: Set<string> = new Set([
 // Unit data tables
 // ---------------------------------------------------------------------------
 
-//                        L  M  T  I  Θ  N  J  $
-// Indices:               0  1  2  3  4  5  6  7
+//                        L  M  T  I  Θ  N  J  $  bit
+// Indices:               0  1  2  3  4  5  6  7  8
 // ($ = currency, non-SI; see DimensionVector doc above)
 
 const UNIT_TABLE: Record<string, UnitEntry> = {
   // Prototype-free — see `SI_PREFIXES` above.
   '__proto__': null as never,
   // ---- SI base units ----
-  'm': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 1 },
-  'kg': { dimension: [0, 1, 0, 0, 0, 0, 0, 0], scale: 1 },
-  'g': { dimension: [0, 1, 0, 0, 0, 0, 0, 0], scale: 1e-3 },
-  's': { dimension: [0, 0, 1, 0, 0, 0, 0, 0], scale: 1 },
-  'A': { dimension: [0, 0, 0, 1, 0, 0, 0, 0], scale: 1 },
-  'K': { dimension: [0, 0, 0, 0, 1, 0, 0, 0], scale: 1 },
-  'mol': { dimension: [0, 0, 0, 0, 0, 1, 0, 0], scale: 1 },
-  'cd': { dimension: [0, 0, 0, 0, 0, 0, 1, 0], scale: 1 },
+  'm': { dimension: [1, 0, 0, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'kg': { dimension: [0, 1, 0, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'g': { dimension: [0, 1, 0, 0, 0, 0, 0, 0, 0], scale: 1e-3 },
+  's': { dimension: [0, 0, 1, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'A': { dimension: [0, 0, 0, 1, 0, 0, 0, 0, 0], scale: 1 },
+  'K': { dimension: [0, 0, 0, 0, 1, 0, 0, 0, 0], scale: 1 },
+  'mol': { dimension: [0, 0, 0, 0, 0, 1, 0, 0, 0], scale: 1 },
+  'cd': { dimension: [0, 0, 0, 0, 0, 0, 1, 0, 0], scale: 1 },
 
   // ---- Named derived SI units ----
-  'Hz': { dimension: [0, 0, -1, 0, 0, 0, 0, 0], scale: 1 },
-  'N': { dimension: [1, 1, -2, 0, 0, 0, 0, 0], scale: 1 },
-  'Pa': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0], scale: 1 },
-  'J': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 1 },
-  'W': { dimension: [2, 1, -3, 0, 0, 0, 0, 0], scale: 1 },
-  'C': { dimension: [0, 0, 1, 1, 0, 0, 0, 0], scale: 1 },
-  'V': { dimension: [2, 1, -3, -1, 0, 0, 0, 0], scale: 1 },
-  'F': { dimension: [-2, -1, 4, 2, 0, 0, 0, 0], scale: 1 },
-  'ohm': { dimension: [2, 1, -3, -2, 0, 0, 0, 0], scale: 1 },
+  'Hz': { dimension: [0, 0, -1, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'N': { dimension: [1, 1, -2, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'Pa': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'J': { dimension: [2, 1, -2, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'W': { dimension: [2, 1, -3, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'C': { dimension: [0, 0, 1, 1, 0, 0, 0, 0, 0], scale: 1 },
+  'V': { dimension: [2, 1, -3, -1, 0, 0, 0, 0, 0], scale: 1 },
+  'F': { dimension: [-2, -1, 4, 2, 0, 0, 0, 0, 0], scale: 1 },
+  'ohm': { dimension: [2, 1, -3, -2, 0, 0, 0, 0, 0], scale: 1 },
   // The symbol of the ohm, the Greek capital omega (U+03A9). The ohm sign
   // U+2126 is the same symbol after NFC normalization.
-  '\u03A9': { dimension: [2, 1, -3, -2, 0, 0, 0, 0], scale: 1 }, // Ω
-  'S': { dimension: [-2, -1, 3, 2, 0, 0, 0, 0], scale: 1 },
-  'Wb': { dimension: [2, 1, -2, -1, 0, 0, 0, 0], scale: 1 },
-  'T': { dimension: [0, 1, -2, -1, 0, 0, 0, 0], scale: 1 },
-  'H': { dimension: [2, 1, -2, -2, 0, 0, 0, 0], scale: 1 },
-  'lm': { dimension: [0, 0, 0, 0, 0, 0, 1, 0], scale: 1 },
-  'lx': { dimension: [-2, 0, 0, 0, 0, 0, 1, 0], scale: 1 },
-  'Bq': { dimension: [0, 0, -1, 0, 0, 0, 0, 0], scale: 1 },
-  'Gy': { dimension: [2, 0, -2, 0, 0, 0, 0, 0], scale: 1 },
-  'Sv': { dimension: [2, 0, -2, 0, 0, 0, 0, 0], scale: 1 },
-  'kat': { dimension: [0, 0, -1, 0, 0, 1, 0, 0], scale: 1 },
+  '\u03A9': { dimension: [2, 1, -3, -2, 0, 0, 0, 0, 0], scale: 1 }, // Ω
+  'S': { dimension: [-2, -1, 3, 2, 0, 0, 0, 0, 0], scale: 1 },
+  'Wb': { dimension: [2, 1, -2, -1, 0, 0, 0, 0, 0], scale: 1 },
+  'T': { dimension: [0, 1, -2, -1, 0, 0, 0, 0, 0], scale: 1 },
+  'H': { dimension: [2, 1, -2, -2, 0, 0, 0, 0, 0], scale: 1 },
+  'lm': { dimension: [0, 0, 0, 0, 0, 0, 1, 0, 0], scale: 1 },
+  'lx': { dimension: [-2, 0, 0, 0, 0, 0, 1, 0, 0], scale: 1 },
+  'Bq': { dimension: [0, 0, -1, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'Gy': { dimension: [2, 0, -2, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'Sv': { dimension: [2, 0, -2, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'kat': { dimension: [0, 0, -1, 0, 0, 1, 0, 0, 0], scale: 1 },
+
+  'deltaK': { dimension: [0, 0, 0, 0, 1, 0, 0, 0, 0], scale: 1 },
+  'deltaF': {
+    dimension: [0, 0, 0, 0, 1, 0, 0, 0, 0],
+    scale: 5 / 9,
+    exact: { scale: [5, 9], offset: [0, 1] },
+  },
 
   // ---- Temperature units with affine offset ----
   // To convert to kelvin: K = (value + offset) * scale
   'degC': {
-    dimension: [0, 0, 0, 0, 1, 0, 0, 0],
+    dimension: [0, 0, 0, 0, 1, 0, 0, 0, 0],
     scale: 1,
     offset: 273.15,
     exact: { scale: [1, 1], offset: [27315, 100] },
   },
   'degF': {
-    dimension: [0, 0, 0, 0, 1, 0, 0, 0],
+    dimension: [0, 0, 0, 0, 1, 0, 0, 0, 0],
     scale: 5 / 9,
     offset: 459.67,
     exact: { scale: [5, 9], offset: [45967, 100] },
   },
 
   // ---- Non-SI accepted for use with SI ----
-  'min': { dimension: [0, 0, 1, 0, 0, 0, 0, 0], scale: 60 },
-  'h': { dimension: [0, 0, 1, 0, 0, 0, 0, 0], scale: 3600 },
-  'd': { dimension: [0, 0, 1, 0, 0, 0, 0, 0], scale: 86400 },
-  'wk': { dimension: [0, 0, 1, 0, 0, 0, 0, 0], scale: 604800 },
-  'ha': { dimension: [2, 0, 0, 0, 0, 0, 0, 0], scale: 1e4 },
-  'L': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 1e-3 },
-  't': { dimension: [0, 1, 0, 0, 0, 0, 0, 0], scale: 1e3 },
-  'eV': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 1.602176634e-19 },
+  'min': { dimension: [0, 0, 1, 0, 0, 0, 0, 0, 0], scale: 60 },
+  'h': { dimension: [0, 0, 1, 0, 0, 0, 0, 0, 0], scale: 3600 },
+  'd': { dimension: [0, 0, 1, 0, 0, 0, 0, 0, 0], scale: 86400 },
+  'wk': { dimension: [0, 0, 1, 0, 0, 0, 0, 0, 0], scale: 604800 },
+  'ha': { dimension: [2, 0, 0, 0, 0, 0, 0, 0, 0], scale: 1e4 },
+  'L': { dimension: [3, 0, 0, 0, 0, 0, 0, 0, 0], scale: 1e-3 },
+  't': { dimension: [0, 1, 0, 0, 0, 0, 0, 0, 0], scale: 1e3 },
+  'eV': { dimension: [2, 1, -2, 0, 0, 0, 0, 0, 0], scale: 1.602176634e-19 },
   // The dalton is a measured value (CODATA 2018). The decimal number
   // written here is its definition in this table: the exact comparison of
   // two quantities reads it as the exact fraction `16605390666/10³⁷`
   // (`decimalFraction()`), so `1 Da` and `1.6605390666e-27 kg` are equal.
-  'Da': { dimension: [0, 1, 0, 0, 0, 0, 0, 0], scale: 1.6605390666e-27 },
-  'au': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 1.495978707e11 },
+  'Da': { dimension: [0, 1, 0, 0, 0, 0, 0, 0, 0], scale: 1.6605390666e-27 },
+  'au': { dimension: [1, 0, 0, 0, 0, 0, 0, 0, 0], scale: 1.495978707e11 },
 
   // Angle units (dimensionless)
   'deg': {
-    dimension: [0, 0, 0, 0, 0, 0, 0, 0],
+    dimension: [0, 0, 0, 0, 0, 0, 0, 0, 0],
     scale: Math.PI / 180,
     piMultiple: { factor: [1, 180], power: 1 },
   },
-  'rad': { dimension: [0, 0, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'rad': { dimension: [0, 0, 0, 0, 0, 0, 0, 0, 0], scale: 1 },
   'grad': {
-    dimension: [0, 0, 0, 0, 0, 0, 0, 0],
+    dimension: [0, 0, 0, 0, 0, 0, 0, 0, 0],
     scale: Math.PI / 200,
     piMultiple: { factor: [1, 200], power: 1 },
   },
   'turn': {
-    dimension: [0, 0, 0, 0, 0, 0, 0, 0],
+    dimension: [0, 0, 0, 0, 0, 0, 0, 0, 0],
     scale: 2 * Math.PI,
     piMultiple: { factor: [2, 1], power: 1 },
   },
   'arcmin': {
-    dimension: [0, 0, 0, 0, 0, 0, 0, 0],
+    dimension: [0, 0, 0, 0, 0, 0, 0, 0, 0],
     scale: Math.PI / 10800,
     piMultiple: { factor: [1, 10800], power: 1 },
   },
   'arcsec': {
-    dimension: [0, 0, 0, 0, 0, 0, 0, 0],
+    dimension: [0, 0, 0, 0, 0, 0, 0, 0, 0],
     scale: Math.PI / 648000,
     piMultiple: { factor: [1, 648000], power: 1 },
   },
 
   // Dimensionless ratios
-  'percent': { dimension: [0, 0, 0, 0, 0, 0, 0, 0], scale: 0.01 },
-  'ppm': { dimension: [0, 0, 0, 0, 0, 0, 0, 0], scale: 1e-6 },
+  'percent': { dimension: [0, 0, 0, 0, 0, 0, 0, 0, 0], scale: 0.01 },
+  'ppm': { dimension: [0, 0, 0, 0, 0, 0, 0, 0, 0], scale: 1e-6 },
 
   // Logarithmic units (`LOGARITHMIC_UNITS`): the scale is relative to the
   // neper. 1 dB = ln(10)/20 Np (ISO 80000-3), for a field level
   // `20·lg(F/F₀) dB = ln(F/F₀) Np` and for a power level
   // `10·lg(P/P₀) dB = ½·ln(P/P₀) Np` alike.
-  'dB': { dimension: [0, 0, 0, 0, 0, 0, 0, 0], scale: Math.LN10 / 20 },
-  'Np': { dimension: [0, 0, 0, 0, 0, 0, 0, 0], scale: 1 },
+  'dB': { dimension: [0, 0, 0, 0, 0, 0, 0, 0, 0], scale: Math.LN10 / 20 },
+  'Np': { dimension: [0, 0, 0, 0, 0, 0, 0, 0, 0], scale: 1 },
 
   // ---- Common non-SI units ----
-  'in': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 0.0254 },
-  'ft': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 0.3048 },
-  'yd': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 0.9144 },
-  'mi': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 1609.344 },
-  'lb': { dimension: [0, 1, 0, 0, 0, 0, 0, 0], scale: 0.45359237 },
-  'oz': { dimension: [0, 1, 0, 0, 0, 0, 0, 0], scale: 0.028349523125 },
+  'in': { dimension: [1, 0, 0, 0, 0, 0, 0, 0, 0], scale: 0.0254 },
+  'ft': { dimension: [1, 0, 0, 0, 0, 0, 0, 0, 0], scale: 0.3048 },
+  'yd': { dimension: [1, 0, 0, 0, 0, 0, 0, 0, 0], scale: 0.9144 },
+  'mi': { dimension: [1, 0, 0, 0, 0, 0, 0, 0, 0], scale: 1609.344 },
+  'lb': { dimension: [0, 1, 0, 0, 0, 0, 0, 0, 0], scale: 0.45359237 },
+  'oz': { dimension: [0, 1, 0, 0, 0, 0, 0, 0, 0], scale: 0.028349523125 },
   // US liquid measures. One gallon holds exactly 128 US fluid ounces.
-  'gal': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 3.785411784e-3 },
-  'flOzUS': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 2.95735295625e-5 },
-  'qt': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 9.46352946e-4 },
-  'pt': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 4.73176473e-4 },
-  'cup': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 2.365882365e-4 },
+  'gal': { dimension: [3, 0, 0, 0, 0, 0, 0, 0, 0], scale: 3.785411784e-3 },
+  'flOzUS': { dimension: [3, 0, 0, 0, 0, 0, 0, 0, 0], scale: 2.95735295625e-5 },
+  'qt': { dimension: [3, 0, 0, 0, 0, 0, 0, 0, 0], scale: 9.46352946e-4 },
+  'pt': { dimension: [3, 0, 0, 0, 0, 0, 0, 0, 0], scale: 4.73176473e-4 },
+  'cup': { dimension: [3, 0, 0, 0, 0, 0, 0, 0, 0], scale: 2.365882365e-4 },
   // The imperial gallon is exactly 4.54609 litres.
-  'galImp': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 4.54609e-3 },
-  'atm': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0], scale: 101325 },
-  'bar': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0], scale: 1e5 },
-  'cal': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 4.184 },
+  'galImp': { dimension: [3, 0, 0, 0, 0, 0, 0, 0, 0], scale: 4.54609e-3 },
+  'atm': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0, 0], scale: 101325 },
+  'bar': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0, 0], scale: 1e5 },
+  'cal': { dimension: [2, 1, -2, 0, 0, 0, 0, 0, 0], scale: 4.184 },
   // An hour is exactly 3600 seconds, so W·h gives 3600 J and A·h gives 3600 C.
-  'Wh': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 3600 },
-  'Ah': { dimension: [0, 0, 1, 1, 0, 0, 0, 0], scale: 3600 },
-  'kWh': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 3.6e6 },
+  'Wh': { dimension: [2, 1, -2, 0, 0, 0, 0, 0, 0], scale: 3600 },
+  'Ah': { dimension: [0, 0, 1, 1, 0, 0, 0, 0, 0], scale: 3600 },
+  'kWh': { dimension: [2, 1, -2, 0, 0, 0, 0, 0, 0], scale: 3.6e6 },
   // The scale of each unit from `kgf` to `ly` is its exact definition, from
   // the international yard and pound (`ft`, `lb`), the standard gravity
   // 9.80665 m/s², the US gallon (`gal`), the Julian year and the speed of
   // light. A scale that is not a decimal number has an `exact` field.
   // A kilogram or international pound under standard gravity.
-  'kgf': { dimension: [1, 1, -2, 0, 0, 0, 0, 0], scale: 9.80665 },
-  'lbf': { dimension: [1, 1, -2, 0, 0, 0, 0, 0], scale: 4.4482216152605 },
+  'kgf': { dimension: [1, 1, -2, 0, 0, 0, 0, 0, 0], scale: 9.80665 },
+  'lbf': { dimension: [1, 1, -2, 0, 0, 0, 0, 0, 0], scale: 4.4482216152605 },
   // Pound-force per square inch: lbf / in².
   'psi': {
-    dimension: [-1, 1, -2, 0, 0, 0, 0, 0],
+    dimension: [-1, 1, -2, 0, 0, 0, 0, 0, 0],
     scale: 44482216152605 / 6451600000,
     exact: { scale: [44482216152605, 6451600000], offset: [0, 1] },
   },
   // Conventional millimetre of mercury: 13595.1 kg/m³ · 9.80665 m/s² · 1 mm.
-  'mmHg': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0], scale: 133.322387415 },
+  'mmHg': { dimension: [-1, 1, -2, 0, 0, 0, 0, 0, 0], scale: 133.322387415 },
   // Kilocalorie (thermochemical): an SI prefix applies to `cal` only here.
-  'kcal': { dimension: [2, 1, -2, 0, 0, 0, 0, 0], scale: 4184 },
+  'kcal': { dimension: [2, 1, -2, 0, 0, 0, 0, 0, 0], scale: 4184 },
   // Mechanical horsepower: 550 ft · lbf/s = 745.69987158227022 W.
   'hp': {
-    dimension: [2, 1, -3, 0, 0, 0, 0, 0],
+    dimension: [2, 1, -3, 0, 0, 0, 0, 0, 0],
     scale: 745.6998715822702,
     exact: { scale: [74569987158227022n, 10n ** 14n], offset: [0, 1] },
   },
   // International acre: 43560 ft².
-  'acre': { dimension: [2, 0, 0, 0, 0, 0, 0, 0], scale: 4046.8564224 },
+  'acre': { dimension: [2, 0, 0, 0, 0, 0, 0, 0, 0], scale: 4046.8564224 },
   // US teaspoon (gal/768) and tablespoon (gal/256).
-  'tsp': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 4.92892159375e-6 },
-  'tbsp': { dimension: [3, 0, 0, 0, 0, 0, 0, 0], scale: 1.478676478125e-5 },
+  'tsp': { dimension: [3, 0, 0, 0, 0, 0, 0, 0, 0], scale: 4.92892159375e-6 },
+  'tbsp': { dimension: [3, 0, 0, 0, 0, 0, 0, 0, 0], scale: 1.478676478125e-5 },
   // Nautical mile, and the knot: one nautical mile per hour.
-  'nmi': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 1852 },
+  'nmi': { dimension: [1, 0, 0, 0, 0, 0, 0, 0, 0], scale: 1852 },
   'kn': {
-    dimension: [1, 0, -1, 0, 0, 0, 0, 0],
+    dimension: [1, 0, -1, 0, 0, 0, 0, 0, 0],
     scale: 1852 / 3600,
     exact: { scale: [463, 900], offset: [0, 1] },
   },
@@ -331,18 +337,38 @@ const UNIT_TABLE: Record<string, UnitEntry> = {
   // (`UNIT_ALIASES` in `unit-aliases.ts`), so a unit `mph` would not
   // survive a round trip through LaTeX. In MathJSON, write `mi/h`.
   // Julian year (365.25 d), and the light-year: c · 1 Julian year.
-  'yr': { dimension: [0, 0, 1, 0, 0, 0, 0, 0], scale: 31557600 },
-  'ly': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 9460730472580800 },
-  '\u00C5': { dimension: [1, 0, 0, 0, 0, 0, 0, 0], scale: 1e-10 }, // Å
+  'yr': { dimension: [0, 0, 1, 0, 0, 0, 0, 0, 0], scale: 31557600 },
+  'ly': { dimension: [1, 0, 0, 0, 0, 0, 0, 0, 0], scale: 9460730472580800 },
+  '\u00C5': { dimension: [1, 0, 0, 0, 0, 0, 0, 0, 0], scale: 1e-10 }, // Å
 
   // ---- Currency (8th dimension) ----
   // Only USD is represented. EUR/GBP/etc. have no fixed exchange rate to USD,
   // so they are deliberately unrepresentable rather than encoded with a wrong
   // (drifting) scale — same principle as the "NO ton(s) alias" note in
   // definitions-units.ts.
-  'USD': { dimension: [0, 0, 0, 0, 0, 0, 0, 1], scale: 1 },
-  'cent': { dimension: [0, 0, 0, 0, 0, 0, 0, 1], scale: 0.01 },
+  'USD': { dimension: [0, 0, 0, 0, 0, 0, 0, 1, 0], scale: 1 },
+  'cent': { dimension: [0, 0, 0, 0, 0, 0, 0, 1, 0], scale: 0.01 },
 };
+
+// Build exact scales in bits. Reading the decimal rendering of a large
+// binary multiple back as an integer would lose its low digits.
+function informationUnit(bits: bigint): UnitEntry {
+  return {
+    dimension: [0, 0, 0, 0, 0, 0, 0, 0, 1],
+    scale: Number(bits),
+    exact: { scale: [bits, 1], offset: [0, 1] },
+  };
+}
+
+for (const [symbol, bits] of [['bit', 1n], ['B', 8n]] as const) {
+  UNIT_TABLE[symbol] = informationUnit(bits);
+  INFORMATION_PREFIXES.forEach((prefix, i) => {
+    const power = BigInt(i + 1);
+    UNIT_TABLE[prefix + symbol] = informationUnit(bits * 1000n ** power);
+    UNIT_TABLE[prefix.toUpperCase() + 'i' + symbol] =
+      informationUnit(bits * 1024n ** power);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -360,7 +386,8 @@ export function dimensionsEqual(
     a[4] === b[4] &&
     a[5] === b[5] &&
     a[6] === b[6] &&
-    a[7] === b[7]
+    a[7] === b[7] &&
+    a[8] === b[8]
   );
 }
 
@@ -373,7 +400,8 @@ export function isDimensionless(dim: DimensionVector): boolean {
     dim[4] === 0 &&
     dim[5] === 0 &&
     dim[6] === 0 &&
-    dim[7] === 0
+    dim[7] === 0 &&
+    dim[8] === 0
   );
 }
 
@@ -422,15 +450,19 @@ export function logarithmicExponent(expr: UnitExpression): number | null {
   return null;
 }
 
-/**
- * True when the unit expressions `a` and `b` have the same logarithmic
- * exponent (`logarithmicExponent()`), a condition of a conversion between
- * them, in addition to the same dimension.
+export function isTemperatureInterval(unit: UnitExpression | null): boolean {
+  return unit === 'deltaK' || unit === 'deltaF';
+}
+
+/** Additional conditions for conversion after matching dimensions.
+ * Kelvin works on both scales. Offsets apply only to standalone readings.
  */
-export function sameLogarithmicExponent(
+export function compatibleUnitKinds(
   a: UnitExpression,
   b: UnitExpression
 ): boolean {
+  if (isTemperatureInterval(a) && (b === 'degC' || b === 'degF')) return false;
+  if (isTemperatureInterval(b) && (a === 'degC' || a === 'degF')) return false;
   const ea = logarithmicExponent(a);
   return ea !== null && ea === logarithmicExponent(b);
 }
@@ -558,7 +590,7 @@ export function areCompatibleUnits(a: string, b: string): boolean {
   const da = getUnitDimension(a);
   const db = getUnitDimension(b);
   if (!da || !db) return false;
-  return dimensionsEqual(da, db) && sameLogarithmicExponent(a, b);
+  return dimensionsEqual(da, db) && compatibleUnitKinds(a, b);
 }
 
 /**
@@ -627,7 +659,7 @@ export function convertUnit(
 
   // Dimensional compatibility check
   if (!dimensionsEqual(from.dimension, to.dimension)) return null;
-  if (!sameLogarithmicExponent(fromUnit, toUnit)) return null;
+  if (!compatibleUnitKinds(fromUnit, toUnit)) return null;
 
   const exact = exactlyConverted(value, fromUnit, toUnit);
   if (exact !== null) return exact;
@@ -660,7 +692,7 @@ export function unitConversionCoefficients(
   const to = resolveUnit(toUnit);
   if (!from || !to) return null;
   if (!dimensionsEqual(from.dimension, to.dimension)) return null;
-  if (!sameLogarithmicExponent(fromUnit, toUnit)) return null;
+  if (!compatibleUnitKinds(fromUnit, toUnit)) return null;
   const map = exactIntegerMap(fromUnit, toUnit);
   if (map) return { factor: map.a / map.d, offset: map.b / map.d };
   const c0 = convertUnit(0, fromUnit, toUnit)!;
@@ -853,11 +885,11 @@ export function getExpressionDimension(
   const op = expr[0];
 
   if (op === 'Multiply') {
-    const result: DimensionVector = [0, 0, 0, 0, 0, 0, 0, 0];
+    const result: DimensionVector = [0, 0, 0, 0, 0, 0, 0, 0, 0];
     for (let i = 1; i < expr.length; i++) {
       const d = getExpressionDimension(expr[i]);
       if (!d) return null;
-      for (let j = 0; j < 8; j++) result[j] += d[j];
+      for (let j = 0; j < result.length; j++) result[j] += d[j];
     }
     return result;
   }
@@ -1075,7 +1107,7 @@ export function exactUnitConversion(
   const fromDim = getExpressionDimension(fromUnit);
   const toDim = getExpressionDimension(toUnit);
   if (!fromDim || !toDim || !dimensionsEqual(fromDim, toDim)) return null;
-  if (!sameLogarithmicExponent(fromUnit, toUnit)) return null;
+  if (!compatibleUnitKinds(fromUnit, toUnit)) return null;
 
   // Two identical units: the conversion is the identity, whatever the data
   // of the unit (`in` to `in`, `Da` to `Da`, `m^(1/2)` to `m^(1/2)`). The
@@ -1522,7 +1554,7 @@ export function convertCompoundUnit(
   if (!fromDim || !toDim) return null;
 
   if (!dimensionsEqual(fromDim, toDim)) return null;
-  if (!sameLogarithmicExponent(fromUnit, toUnit)) return null;
+  if (!compatibleUnitKinds(fromUnit, toUnit)) return null;
 
   const exact = exactlyConverted(value, fromUnit, toUnit);
   if (exact !== null) return exact;

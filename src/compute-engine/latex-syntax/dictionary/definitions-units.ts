@@ -245,7 +245,7 @@ function normalizeUnitText(text: string): string {
   // A compound alias is put in parentheses, so that an exponent applies to
   // all of it: `mph^2` is `(mi/h)^2`, not `mi/h^2`.
   return text.replace(
-    /\$|[A-Za-z.]+/g,
+    /\$|Δ°[CF]|ΔK|[A-Za-z.]+/g,
     (word) => LATEX_UNIT_ALIASES[word] ?? unitSpelling(word, true)
   );
 }

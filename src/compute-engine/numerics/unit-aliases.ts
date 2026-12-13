@@ -1,3 +1,17 @@
+// Only multiples apply to information. In particular dB stays a decibel.
+export const INFORMATION_PREFIXES = [
+  'k', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y', 'R', 'Q',
+] as const;
+
+export const INTERVAL_ALIASES: Readonly<Record<string, string>> = {
+  __proto__: null as never,
+  deltaC: 'deltaK',
+  deltaT: 'deltaK',
+  'ΔK': 'deltaK',
+  'Δ°C': 'deltaK',
+  'Δ°F': 'deltaF',
+};
+
 /**
  * Input spellings shared by Epsil and LaTeX. Resolve these only in a
  * unit position. Keep the registry and MathJSON on canonical symbols.
@@ -73,6 +87,12 @@ export const UNIT_ALIASES: Readonly<Record<string, string>> = {
   // Angle
   degree: 'deg',
   degrees: 'deg',
+  deltaC: 'deltaK',
+  deltaT: 'deltaK',
+  byte: 'B',
+  bytes: 'B',
+  bits: 'bit',
+  ...Object.fromEntries(INFORMATION_PREFIXES.map((prefix) => [prefix + 'b', prefix + 'bit'])),
   // Compound
   mph: 'mi/h',
   rpm: 'turn/min',
@@ -81,7 +101,7 @@ export const UNIT_ALIASES: Readonly<Record<string, string>> = {
 /** An alias used as a factor needs parentheses around a quotient:
  * `mph^2` is `(mi/h)^2`. A standalone alias keeps the plain DSL spelling. */
 export function unitSpelling(name: string, factor: boolean): string {
-  const alias = UNIT_ALIASES[name];
+  const alias = INTERVAL_ALIASES[name] ?? UNIT_ALIASES[name];
   if (alias === undefined) return name;
   return factor && alias.includes('/') ? `(${alias})` : alias;
 }

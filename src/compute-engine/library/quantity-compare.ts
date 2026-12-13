@@ -24,7 +24,7 @@ import {
   isDimensionless,
   exactUnitConversion,
   logarithmicExponent,
-  sameLogarithmicExponent,
+  compatibleUnitKinds,
 } from './unit-data.js';
 
 /** How `compareQuantities()` compares two quantities. */
@@ -117,7 +117,7 @@ export function compareQuantities(
   // A level (`dB`, `Np`) and a ratio (`percent`) have the same dimension but
   // do not convert into each other (`logarithmicExponent()`): they have no
   // order. Two levels compare by value: `20 dB` is about `2.303 Np`.
-  if (!sameLogarithmicExponent(aUE, bUE)) return undefined;
+  if (!compatibleUnitKinds(aUE, bUE)) return undefined;
 
   // A measured magnitude is compared by its nominal value, the first
   // operand of the `Measurement`, as the order of the measurement kind

@@ -15,6 +15,11 @@ locations. The synthetic callee has an empty span at the start of the
 unit. The number and unit string have their own spans. Unit names
 introduce no references to bindings.
 
+A leading minus on a temperature literal belongs to its magnitude.
+For example, `-10 degC` lowers to `std::quantity(-10, "degC")`.
+Subtraction between readings retains its sign on the entire operand
+so the engine can distinguish a difference from an absolute sum.
+
 The parser determines the span from tokens alone, then checks each
 name against the alias table and engine unit registry. A newline or comment cannot
 introduce a unit. Word operators and clause keywords keep their roles.
@@ -32,6 +37,8 @@ Library name resolution also expands free aliases and literal strings in
 the unit arguments of `Quantity`, `UnitConvert`, `IsCompatibleUnit` and
 `UnitDimension`. Bound and verbatim symbols keep their names. The core
 MathJSON registry and string parser remain independent of input aliases.
+The temperature interval spellings are also recognized in MathJSON unit
+operands, where they resolve to `deltaK` or `deltaF`.
 
 The formatter preserves the literal and its internal spacing. The
 serializer writes the qualified call. Neither depends on the names in
