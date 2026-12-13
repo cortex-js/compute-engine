@@ -62,6 +62,16 @@
   member, its type binds `Self` to the type of the receiver, and its
   arguments are checked (CE-2932).
 
+- **A derivative or a series with no variable that reads a local of a block
+  or a function is worked out.** In Epsil, `do { let y = 3; D(y * t) }` gave
+  `D(3t, t)`, a derivative with its variable chosen and not worked out. It
+  now gives `3`, as `do { let y = 3; D(y * t, t) }` does. The same applies
+  to a parameter (`function f(y) { D(y * t^2) }` gives `6t` for `f(3)`) and
+  to `Series` with no variable. With two unknowns, no variable is chosen
+  and the derivative stays: `do { let y = 3; D(y * t * z) }` gives
+  `D(3t·z)`. A derivative in a branch of an `if` whose condition is not
+  decided yet is worked out when the branch is taken (CE-2515).
+
 ### Performance
 
 - **Faster contour integrals of `h(z)/(a·zⁿ + b)` when `h` has a degree

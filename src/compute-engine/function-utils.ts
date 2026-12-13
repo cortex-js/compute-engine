@@ -5695,15 +5695,147 @@ export function snapshotRunVariables(
           : // The rebuilt application keeps the callable its head was bound
             // to: rebuilt in the current scope, `h(b)` would resolve `h` to a
             // different, inner `h` (`withCallableBinding`).
-            withCallableBinding(e, () =>
-              ce.function(e.operator, next, { form, scope: e.localScope })
+            withChosenVariableEvaluated(
+              e,
+              withCallableBinding(e, () =>
+                ce.function(e.operator, next, { form, scope: e.localScope })
+              ),
+              evaluated
             );
     let entry = memo.get(e);
     if (entry === undefined) memo.set(e, (entry = new Map()));
     entry.set(key, result);
     return result;
   };
+  const evaluated = evaluatedCalculusNodesOf(value);
   return walk(value, undefined);
+}
+
+/**
+ * True when `e` is a canonical `D` or `Series` node that writes no variable:
+ * its canonical form chose none (`D(y·t)` keeps two candidates, `y` and
+ * `t`), and the node is its own value.
+ */
+function isCalculusNodeWithNoVariable(e: Expression): boolean {
+  if (!isFunction(e) || !e.isCanonical) return false;
+  if (e.operator === 'D') return e.nops === 1;
+  return e.operator === 'Series' && e.ops[1] === undefined;
+}
+
+/**
+ * The `D` and `Series` nodes that write no variable
+ * (`isCalculusNodeWithNoVariable()`) in the parts of the evaluated value
+ * `root` that were evaluated.
+ *
+ * An operand was evaluated when its operator declares the role `value` for
+ * it (`List`, the condition of an `If`), when the operator is not lazy and
+ * declares no roles, and for each operand of `Add` and `Multiply`, which are
+ * lazy, declare no roles, and evaluate each operand. The values of a
+ * dictionary were evaluated too. The other operands were not (a branch of an
+ * undecided `If`, a `Hold`, the body of a function literal, an operand of a
+ * lazy operator that declares no roles, whose handler alone tells which
+ * operands it evaluated).
+ *
+ * A node that is also in a part that was not evaluated (one node shared by
+ * the two parts) is left out: the rewrite of a node is the same at each of
+ * its occurrences.
+ */
+function evaluatedCalculusNodes(root: Expression): ReadonlySet<Expression> {
+  const found = new Set<Expression>();
+  const held = new Set<Expression>();
+  const seenEvaluated = new Set<Expression>();
+  const seenHeld = new Set<Expression>();
+  const visit = (e: Expression, evaluated: boolean): void => {
+    const seen = evaluated ? seenEvaluated : seenHeld;
+    if (seen.has(e)) return;
+    if (isDictionary(e)) {
+      seen.add(e);
+      for (const key of e.keys) visit(e.get(key)!, evaluated);
+      return;
+    }
+    if (!isFunction(e) || e._numericStore !== undefined) return;
+    seen.add(e);
+    if (isCalculusNodeWithNoVariable(e)) {
+      (evaluated ? found : held).add(e);
+      return;
+    }
+    const def = e.operatorDefinition;
+    const roles = def?.operands?.(e.ops);
+    const allEvaluated =
+      def !== undefined &&
+      roles === undefined &&
+      (!def.lazy ||
+        isLibraryOperator(e, 'Add') ||
+        isLibraryOperator(e, 'Multiply'));
+    e.ops.forEach((op, i) =>
+      visit(op, evaluated && (allEvaluated || roles?.[i]?.kind === 'value'))
+    );
+  };
+  visit(root, true);
+  for (const node of held) found.delete(node);
+  return found;
+}
+
+/**
+ * `rebuilt`, the node `e` with some variables of the run replaced by their
+ * values (`snapshotRunVariables()`, `bindingKeyedSubs()`), evaluated when
+ * `e` is a `D` or a `Series` node that writes no variable, in a part of the
+ * value that was evaluated (`evaluated`, from `evaluatedCalculusNodes()`),
+ * and `rebuilt` writes a variable that holds no value.
+ *
+ * The replacement can make a node whose canonical form chooses a variable:
+ * with a local `y` that holds `3`, `D(y·t)` is the node itself, and `D(3t)`
+ * is `D(3t, t)`, whose value is `3`. Without the evaluation, the value of
+ * `Block(Declare(y, {value: 3}), D(y·t))` was `D(3t, t)`, a derivative with
+ * its variable chosen and not worked out. It is `3`, as the value of
+ * `Block(Declare(y, {value: 3}), D(y·t, t))` is.
+ *
+ * Not evaluated:
+ * - A node in a part that was not evaluated (a branch of an undecided
+ *   `If`): its formula can call a function whose value changes before the
+ *   branch is taken.
+ * - A node whose chosen variable holds a value: in `(t) ↦ D(y·t^2)` with a
+ *   local `y` that holds `3`, the call with `2` replaces `t` first, and
+ *   `D(4y)` chooses `y`, which the program did not choose.
+ */
+function withChosenVariableEvaluated(
+  e: Expression,
+  rebuilt: Expression,
+  evaluated: () => ReadonlySet<Expression>
+): Expression {
+  if (
+    rebuilt === e ||
+    !isFunction(rebuilt, e.operator) ||
+    !isCalculusNodeWithNoVariable(e) ||
+    isCalculusNodeWithNoVariable(rebuilt) ||
+    !evaluated().has(e)
+  )
+    return rebuilt;
+  const variable = rebuilt.ops[1];
+  if (!isSymbol(variable)) return rebuilt;
+  // The variable is looked up where the walk runs: the variable of the
+  // rebuilt node is bound by the node itself. A parameter whose value is the
+  // symbol of its own name (`f(t)` for `f(t) = …`) holds no other value.
+  const def = rebuilt.engine.lookupDefinition(variable.symbol);
+  const value =
+    def !== undefined && 'value' in def ? def.value.storedValue : undefined;
+  if (
+    value !== undefined &&
+    !(isSymbol(value) && value.symbol === variable.symbol)
+  )
+    return rebuilt;
+  return rebuilt.evaluate();
+}
+
+/**
+ * A memo of `evaluatedCalculusNodes(root)`, computed at the first call: most
+ * values have no `D` or `Series` with no variable.
+ */
+function evaluatedCalculusNodesOf(
+  root: Expression
+): () => ReadonlySet<Expression> {
+  let nodes: ReadonlySet<Expression> | undefined;
+  return () => (nodes ??= evaluatedCalculusNodes(root));
 }
 
 /**
@@ -6116,13 +6248,40 @@ function bindingKeyedSubs(
   if (substituted.length === 0) return expr;
   const { visitSymbol, visitApplication } = parameterSubVisitors(substituted);
   const binds = parameterSubBinds(substituted, kept);
+  // A `D` or a `Series` with no variable that the replacement makes choose a
+  // variable is evaluated (`withChosenVariableEvaluated()`). It is a
+  // canonical node of a library operator, rebuilt as `rewriteWithBinders()`
+  // rebuilds such a node. A node that is not evaluated is left to that
+  // rebuild, which keeps its source offsets.
+  const evaluated = evaluatedCalculusNodesOf(expr);
+  const visitCall = (
+    app: Expression,
+    ops: ReadonlyArray<Expression>,
+    shadowed: ReadonlySet<string> | undefined
+  ): Expression | undefined => {
+    const replaced = visitApplication(app, ops, shadowed);
+    if (
+      replaced !== undefined ||
+      !isFunction(app) ||
+      !isCalculusNodeWithNoVariable(app) ||
+      !evaluated().has(app) ||
+      !ops.every((op) => op.isValid) ||
+      ops.every((op, i) => op === app.ops[i])
+    )
+      return replaced;
+    const rebuilt = app.engine.function(app.operator, ops, {
+      scope: app.localScope,
+    });
+    const value = withChosenVariableEvaluated(app, rebuilt, evaluated);
+    return value === rebuilt ? undefined : value;
+  };
   return rewriteWithBinders(
     expr,
     visitSymbol,
     undefined,
     false,
     undefined,
-    visitApplication,
+    visitCall,
     captureAvoidingBinderVisitor(expr, substituted, binds, kept),
     binds,
     true
