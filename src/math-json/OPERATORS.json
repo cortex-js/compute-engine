@@ -203,12 +203,12 @@
       "name": "AlgebraicNumberNorm",
       "category": "Number Theory",
       "arity": "1",
-      "signature": "(number) -> number",
+      "signature": "(broadcastable<number>) -> number",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
-      "broadcastable": false,
+      "broadcastable": true,
       "description": "The norm of a over ℚ in the field ℚ(a): (−1)ᵈ times its minimal polynomial’s constant term over its leading one.",
       "examples": [
         "AlgebraicNumberNorm(1 + Sqrt(2))  // -1",
@@ -219,12 +219,12 @@
       "name": "AlgebraicNumberTrace",
       "category": "Number Theory",
       "arity": "1",
-      "signature": "(number) -> number",
+      "signature": "(broadcastable<number>) -> number",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
-      "broadcastable": false,
+      "broadcastable": true,
       "description": "The trace of a over ℚ in the field ℚ(a): minus its minimal polynomial’s second coefficient over its leading one.",
       "examples": [
         "AlgebraicNumberTrace(1 + Sqrt(2))  // 2",
@@ -1350,12 +1350,12 @@
       "name": "Characters",
       "category": "Core",
       "arity": "1",
-      "signature": "(string | character) -> list<character>",
+      "signature": "(broadcastable<string | character>) -> list<character>",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
-      "broadcastable": false,
+      "broadcastable": true,
       "description": "Characters(s): split a string into a list of user-perceived characters (grapheme clusters). Synonym: GraphemeClusters. For stable integer decompositions see UnicodeScalars, Utf8 and Utf16. A non-string argument leaves the expression unevaluated.",
       "examples": [
         "Characters(\"héllo\")"
@@ -1696,7 +1696,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Sample colors from a named palette. With no second argument, the colors of the palette. With an integer n >= 2, a list of n colors. With a number t in [0, 1] (clamped), the color at position t. A sequential or diverging palette is a gradient: n gives n evenly spaced samples, and t an interpolated color. A categorical palette (such as \"tycho11\" or \"tableau10\") is a list of distinct colors and is never interpolated: n gives its first n colors, repeated from the start past the length of the palette, and t the nearest color, the color at index round(t × (length − 1))",
+      "description": "Sample colors from a named palette. With no second argument, the colors of the palette. With an integer n >= 2, a list of n colors. With a number t in [0, 1] (clamped), the color at position t. The result type is `color` or `list<color>` when the selector determines which form applies. Otherwise it includes both. A sequential or diverging palette is a gradient: n gives n evenly spaced samples, and t an interpolated color. A categorical palette (such as \"tycho11\" or \"tableau10\") is a list of distinct colors and is never interpolated: n gives its first n colors, repeated from the start past the length of the palette, and t the nearest color, the color at index round(t × (length − 1))",
       "examples": [
         "Colormap(\"viridis\", 0.5)",
         "Colormap(\"tableau10\", 3)"
@@ -2151,7 +2151,7 @@
       "name": "Count",
       "category": "Collections",
       "arity": "optional",
-      "signature": "(xs: collection<any>, element: any?, levels: any?) -> integer | infinity",
+      "signature": "(xs: collection<any>, element: any?, levels: (integer<1..> | +oo | list<(integer<0..> | +oo)^1> | list<(integer<0..> | +oo)^2>)?) -> integer | infinity",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -2468,7 +2468,7 @@
       "name": "Derivative",
       "category": "Calculus",
       "arity": "variadic",
-      "signature": "(function, order:number*) -> function",
+      "signature": "(function, order:integer<0..>*) -> function",
       "associative": false,
       "commutative": false,
       "idempotent": false,
@@ -2893,7 +2893,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Symbolic differential equation solver.",
+      "description": "Solve a differential equation symbolically. The independent variable stays symbolic even if it has an assigned value.",
       "examples": [
         "DSolve([D(y(x), x) == y(x), y(0) == 2], y, x)",
         "DSolve(D(y(x), x, x) == -y(x), y, x)"
@@ -3393,6 +3393,22 @@
       "description": "Recursively expand out products and positive integer powers, including those in the arguments of other functions.",
       "examples": [
         "ExpandAll(Sin((x + 1)^2))"
+      ]
+    },
+    {
+      "name": "ExpIntegralE",
+      "category": "special-functions",
+      "arity": "2",
+      "signature": "(n: broadcastable<complex | infinity>, z: broadcastable<complex | infinity>) -> number",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": false,
+      "broadcastable": true,
+      "description": "Generalized exponential integral Eₙ(z) = ∫₁^∞ exp(−zt) t^(−n) dt for positive real z.\n\nNumeric evaluation supports real orders at positive real arguments\n\nand integer orders on the upper edge of the negative real cut.",
+      "examples": [
+        "ExpIntegralE(3, 0)",
+        "N(ExpIntegralE(2, 1))"
       ]
     },
     {
@@ -4308,6 +4324,21 @@
       "examples": [
         "PDF(HypergeometricDistribution(5, 10, 20), 2)",
         "Mean(HypergeometricDistribution(5, 10, 20))"
+      ]
+    },
+    {
+      "name": "HypergeometricPFQ",
+      "category": "special-functions",
+      "arity": "3",
+      "signature": "(upper: list<complex>, lower: list<complex>, z: complex) -> number",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": false,
+      "broadcastable": false,
+      "description": "Generalized hypergeometric function with two parameter lists.\n\nThe series accepts a real or complex argument, real upper parameters\n\nand positive real lower parameters.\n\nWith one more upper than lower parameter, a nonterminating series\n\nrequires |z| < 1. Slower series can stay symbolic.",
+      "examples": [
+        "N(HypergeometricPFQ([1, 1, 1], [2, 2], 1/2))"
       ]
     },
     {
@@ -6386,13 +6417,13 @@
       "name": "N",
       "category": "Core",
       "arity": "optional",
-      "signature": "(any, (integer | tuple<integer<1..> | +oo, integer | +oo>)?) -> unknown",
+      "signature": "(any, (real | tuple<real<1..> | +oo, real | +oo>)?) -> unknown",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "N(expr): numerically evaluate an expression.\n\nN(expr, precision): evaluate to `precision` significant digits.\n\nN(expr, (precision, accuracy)): evaluate with a precision goal and an accuracy goal.",
+      "description": "N(expr): numerically evaluate an expression.\n\nN(expr, precision): truncate the precision to a whole number of\n\nsignificant digits. A precision below 1 uses the engine precision.\n\nN(expr, (precision, accuracy)): truncate precision and round accuracy\n\nup. Precision must be at least 1. Use positive infinity for one goal\n\nto request only the other. An unresolved precision leaves the call unevaluated.",
       "examples": [
         "N(Pi)",
         "N(1/3, 4)",
@@ -6946,12 +6977,12 @@
       "name": "NumberFieldDiscriminant",
       "category": "Number Theory",
       "arity": "1",
-      "signature": "(number) -> integer",
+      "signature": "(broadcastable<number>) -> integer",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
-      "broadcastable": false,
+      "broadcastable": true,
       "description": "The discriminant of the field ℚ(a): of its ring of integers.",
       "examples": [
         "NumberFieldDiscriminant(Sqrt(2))  // 8",
@@ -6962,12 +6993,12 @@
       "name": "NumberFieldIntegralBasis",
       "category": "Number Theory",
       "arity": "1",
-      "signature": "(number) -> list<number>",
+      "signature": "(broadcastable<number>) -> list<number>",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
-      "broadcastable": false,
+      "broadcastable": true,
       "description": "A ℤ-basis of the ring of integers of ℚ(a), written on the powers of the generator read (the radical or root a is written in), as Wolfram writes it.",
       "examples": [
         "NumberFieldIntegralBasis(Sqrt(5))  // [1, 1/2 + sqrt(5)/2]"
@@ -6977,12 +7008,12 @@
       "name": "NumberFieldSignature",
       "category": "Number Theory",
       "arity": "1",
-      "signature": "(number) -> list<integer>",
+      "signature": "(broadcastable<number>) -> list<integer>",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
-      "broadcastable": false,
+      "broadcastable": true,
       "description": "The signature (r₁, r₂) of ℚ(a): its real embeddings and its pairs of complex ones.",
       "examples": [
         "NumberFieldSignature(Root(2, 3))  // [1, 1]"
@@ -9368,7 +9399,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Solve(equation, unknown): the list of solutions of an equation for the\n\nunknown. The equation may be an `Equal` expression or a bare expression\n\n(read as `= 0`), e.g. `Solve(x^2 - 1 == 0, x)` or `Solve(x^2 - 1, x)`.\n\nThe unknown may be omitted: it defaults to the equation's single free\n\nvariable, or to `x` when there are several and one of them is `x`.\n\nThe Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or\n\n`p = a·x^m` and `q = g·x^n + d` (`m` divides `n`), are solved with\n\n`LambertW`: `Solve(x·e^x == 2, x)` → `[LambertW(2)]`. For an unknown\n\ndeclared `real`, the roots are the principal branch `W₀` and, when\n\n`-1/e < z < 0` for the argument `z` of `W`, the branch `W₋₁`, the second\n\nreal root; there is none for `z < -1/e`. For an unknown with no type, a\n\nlinear `q` gives the family `LambertW(z, k)` for an integer `k`.\n\nSolve([eq1, eq2, …], [x, y, …]): solve a system of equations; each\n\nsolution is a tuple of values in the order of the variable list,\n\ne.g. Solve([x + y == 3, x - y == 1], [x, y]) → [(2, 1)].\n\nAn equation that is a polynomial in `u = x^a`, for a real symbol or an\n\nexact constant `a` other than zero, is solved for `u`, then\n\n`x = u^(1/a)`: `Solve(x^(2a) - 3x^a + 2 == 0, x)` → `[2^(1/a), 1]`.\n\nThis substitution gives a root `u` that is not positive only when\n\n`|a| ≥ 1` is known from the type or the assumptions of `a`; otherwise\n\nit does not apply. For an exponent that is not rational (a symbol, or a\n\nconstant such as `π`), the roots are the principal values\n\n`u^(1/a)`: the other complex roots of `x^a = u` are not given.",
+      "description": "Solve(equation, unknown): the list of solutions of an equation for the\n\nunknown. The equation may be an `Equal` expression or a bare expression\n\n(read as `= 0`), e.g. `Solve(x^2 - 1 == 0, x)` or `Solve(x^2 - 1, x)`.\n\nThe unknown may be omitted: it defaults to the equation's single free\n\nvariable, or to `x` when there are several and one of them is `x`.\n\nIf a host function returns an error while reducing a coefficient,\n\nSolve stays unevaluated. An empty list means there are no solutions.\n\nThe Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or\n\n`p = a·x^m` and `q = g·x^n + d` (`m` divides `n`), are solved with\n\n`LambertW`: `Solve(x·e^x == 2, x)` → `[LambertW(2)]`. For an unknown\n\ndeclared `real`, the roots are the principal branch `W₀` and, when\n\n`-1/e < z < 0` for the argument `z` of `W`, the branch `W₋₁`, the second\n\nreal root; there is none for `z < -1/e`. For an unknown with no type, a\n\nlinear `q` gives the family `LambertW(z, k)` for an integer `k`.\n\nSolve([eq1, eq2, …], [x, y, …]): solve a system of equations; each\n\nsolution is a tuple of values in the order of the variable list,\n\ne.g. Solve([x + y == 3, x - y == 1], [x, y]) → [(2, 1)].\n\nAn equation that is a polynomial in `u = x^a`, for a real symbol or an\n\nexact constant `a` other than zero, is solved for `u`, then\n\n`x = u^(1/a)`: `Solve(x^(2a) - 3x^a + 2 == 0, x)` → `[2^(1/a), 1]`.\n\nThis substitution gives a root `u` that is not positive only when\n\n`|a| ≥ 1` is known from the type or the assumptions of `a`; otherwise\n\nit does not apply. For an exponent that is not rational (a symbol, or a\n\nconstant such as `π`), the roots are the principal values\n\n`u^(1/a)`: the other complex roots of `x^a = u` are not given.",
       "examples": [
         "Solve(x^2 - 1 == 0, x)",
         "Solve(x * e^x == 2, x)",
@@ -10200,12 +10231,12 @@
       "name": "ToLowerCase",
       "category": "Core",
       "arity": "1",
-      "signature": "(string | character) -> string",
+      "signature": "(broadcastable<string | character>) -> string",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
-      "broadcastable": false,
+      "broadcastable": true,
       "description": "ToLowerCase(s): the string `s` mapped to lower case using the Unicode default (locale-independent) mappings.",
       "examples": [
         "ToLowerCase(\"Hello World\")"
@@ -10232,12 +10263,12 @@
       "name": "ToUpperCase",
       "category": "Core",
       "arity": "1",
-      "signature": "(string | character) -> string",
+      "signature": "(broadcastable<string | character>) -> string",
       "associative": false,
       "commutative": false,
       "idempotent": false,
       "lazy": false,
-      "broadcastable": false,
+      "broadcastable": true,
       "description": "ToUpperCase(s): the string `s` mapped to upper case using the Unicode default (locale-independent) mappings. The character count can change (\"ß\" uppercases to \"SS\").",
       "examples": [
         "ToUpperCase(\"straße\")"

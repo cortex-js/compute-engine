@@ -557,7 +557,7 @@ characterFrom("é")
 
 ### characters
 
-MathJSON `Characters` · `(character | string) -> list<character>`
+MathJSON `Characters` · `(broadcastable<character | string>) -> list<character>`
 
 - argument 1 — The text to split; an empty string gives `[]`. Sample: `"héllo"`.
 
@@ -1803,7 +1803,7 @@ replaceAll(x^2 + x, to(x, 3))
 
 ### toLowerCase
 
-MathJSON `ToLowerCase` · `(character | string) -> string`
+MathJSON `ToLowerCase` · `(broadcastable<character | string>) -> string`
 
 - argument 1 — The string to convert. Sample: `"Hello World"`.
 
@@ -1816,7 +1816,7 @@ toLowerCase("Hello World")
 
 ### toUpperCase
 
-MathJSON `ToUpperCase` · `(character | string) -> string`
+MathJSON `ToUpperCase` · `(broadcastable<character | string>) -> string`
 
 - argument 1 — The string to convert. Sample: `"straße"`.
 

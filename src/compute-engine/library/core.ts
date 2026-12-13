@@ -13502,7 +13502,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           'stable integer decompositions see UnicodeScalars, Utf8 and Utf16. ' +
           'A non-string argument leaves the expression unevaluated.',
       ],
-      signature: '(string | character) -> list<character>',
+      signature: '(broadcastable<string | character>) -> list<character>',
       parameters: [
         {
           description: 'The text to split; an empty string gives `[]`.',
@@ -13980,7 +13980,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           'Unicode default (locale-independent) mappings. The character ' +
           'count can change ("ß" uppercases to "SS").',
       ],
-      signature: '(string | character) -> string',
+      signature: '(broadcastable<string | character>) -> string',
       parameters: [
         {
           description: 'The string to convert.',
@@ -14000,7 +14000,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'ToLowerCase(s): the string `s` mapped to lower case using the ' +
           'Unicode default (locale-independent) mappings.',
       ],
-      signature: '(string | character) -> string',
+      signature: '(broadcastable<string | character>) -> string',
       parameters: [
         {
           description: 'The string to convert.',

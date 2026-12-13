@@ -52,6 +52,16 @@
   `Series` has no compiled form, as before
   (#709, contributed by [enumeratio](https://github.com/enumeratio)).
 
+- **`Characters`, `ToUpperCase`, `ToLowerCase` and the number-field heads
+  map over a list.** `Characters(["ab", "cd"])` was an `incompatible-type`
+  error and is `[["a", "b"], ["c", "d"]]`; `ToUpperCase(["ab", "cd"])` is
+  `["AB", "CD"]` and `ToLowerCase(["AB"])` is `["ab"]`. `AlgebraicNumberNorm`,
+  `AlgebraicNumberTrace`, `NumberFieldDiscriminant`, `NumberFieldIntegralBasis`
+  and `NumberFieldSignature` of `[√2, √3]` were errors and are `[−2, −3]`,
+  `[0, 0]`, `[8, 12]`, `[[1, √2], [1, √3]]` and `[[2, 0], [2, 0]]`, as
+  `NthPrime` and `IsPrime` already map. A scalar is unchanged
+  (#711, contributed by [enumeratio](https://github.com/enumeratio)).
+
 ## 0.219.0 _2026-12-12_
 
 ### New Features

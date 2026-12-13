@@ -1418,7 +1418,7 @@ export const ALGEBRAIC_NUMBERS_LIBRARY: SymbolDefinitions = {
       'AlgebraicNumberNorm(1 + Sqrt(2))  // -1',
       'AlgebraicNumberNorm(3 + Sqrt(2))  // 7',
     ],
-    signature: '(number) -> number',
+    signature: '(broadcastable<number>) -> number',
     parameters: [
       {
         description:
@@ -1441,7 +1441,7 @@ export const ALGEBRAIC_NUMBERS_LIBRARY: SymbolDefinitions = {
       'AlgebraicNumberTrace(1 + Sqrt(2))  // 2',
       'AlgebraicNumberTrace(1 + Sqrt(3) / 2)  // 2',
     ],
-    signature: '(number) -> number',
+    signature: '(broadcastable<number>) -> number',
     parameters: [
       {
         description:
@@ -1459,7 +1459,7 @@ export const ALGEBRAIC_NUMBERS_LIBRARY: SymbolDefinitions = {
 
   NumberFieldDiscriminant: {
     description: 'The discriminant of the field ℚ(a): of its ring of integers.',
-    signature: '(number) -> integer',
+    signature: '(broadcastable<number>) -> integer',
     parameters: [
       {
         description:
@@ -1491,7 +1491,7 @@ export const ALGEBRAIC_NUMBERS_LIBRARY: SymbolDefinitions = {
   NumberFieldIntegralBasis: {
     description:
       'A ℤ-basis of the ring of integers of ℚ(a), written on the powers of the generator read (the radical or root a is written in), as Wolfram writes it.',
-    signature: '(number) -> list<number>',
+    signature: '(broadcastable<number>) -> list<number>',
     parameters: [
       {
         description:
@@ -1510,7 +1510,7 @@ export const ALGEBRAIC_NUMBERS_LIBRARY: SymbolDefinitions = {
   NumberFieldSignature: {
     description:
       'The signature (r₁, r₂) of ℚ(a): its real embeddings and its pairs of complex ones.',
-    signature: '(number) -> list<integer>',
+    signature: '(broadcastable<number>) -> list<integer>',
     parameters: [
       {
         description:
