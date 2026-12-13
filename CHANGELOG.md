@@ -72,6 +72,12 @@
   `D(3t·z)`. A derivative in a branch of an `if` whose condition is not
   decided yet is worked out when the branch is taken (CE-2515).
 
+- **A predicate with side effects runs once per element under `Slice`**
+  when the slice of a filtered list is assigned. With `keep` counting its
+  calls, `let v = slice(filter(1..5, keep), 2, 3)` now calls `keep` 3
+  times, not 30: the walk stops after the last element of the slice. A
+  negative bound reads every element once (CE-2936).
+
 ### Performance
 
 - **Faster contour integrals of `h(z)/(a·zⁿ + b)` when `h` has a degree

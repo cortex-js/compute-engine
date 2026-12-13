@@ -9,7 +9,11 @@ import {
   walksAsynchronously,
 } from '../boxed-expression/async-only-descendants.js';
 import { callableBindingInContext } from '../boxed-expression/binders.js';
-import { isLibraryOperator, libraryFunction } from '../library-shadowing.js';
+import {
+  isLibraryOperator,
+  libraryFn,
+  libraryFunction,
+} from '../library-shadowing.js';
 import {
   COLOR_FIELD_NAMES,
   COLOR_MEMBERS,
@@ -21124,8 +21128,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // safe integer) the walk yields nothing, so the view is not
       // enumerable: answering the source's enumerability let a consumer read
       // the empty walk as an empty collection.
+      // Over a source whose count a walk reads and that is not transitively
+      // pure (`sliceOverImpureSource()`), these facets do not read the count
+      // when the window does not need it: each read of the count walks the
+      // source again.
       isEnumerable: (expr) =>
-        sliceBounds(expr) === undefined ? false : enumerableFromSource(expr),
+        sliceOfImpureSourceIsWalkable(expr) ??
+        (sliceBounds(expr) === undefined ? false : enumerableFromSource(expr)),
       isLazy: (_expr) => true,
       count: (expr) => {
         const bounds = sliceBounds(expr);
@@ -21133,15 +21142,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return Math.max(0, bounds.end - bounds.start + 1);
       },
       isFinite: (expr) => {
+        if (sliceOfImpureSourceIsWalkable(expr) === true) return true;
         const bounds = sliceBounds(expr);
         if (!bounds) return undefined;
         return Number.isFinite(Math.max(0, bounds.end - bounds.start + 1));
       },
       // The walk and the read by position are shared with the asynchronous
-      // route (`sliceCells`, `sliceAtSteps`).
+      // route (`sliceCells`, `sliceAtSteps`). The synchronous walk reads a
+      // source whose count a walk reads and that is not transitively pure by
+      // one walk (`sliceWalkOfImpureSource()`).
       at: (expr, index) => runUnyielding(sliceAtSteps(expr, index, undefined)),
       iterator: (expr) =>
-        sliceCells(expr, undefined) as Iterator<Expression, undefined>,
+        sliceWalkOfImpureSource(expr) ??
+        (sliceCells(expr, undefined) as Iterator<Expression, undefined>),
       // On the asynchronous route, as `Take` (`positionalViewWalks()`).
       walkSteps: (expr, route) =>
         positionalViewWalks(expr) ? sliceCells(expr, route) : undefined,
@@ -32233,6 +32246,127 @@ const SLICE_BOUNDS_MEMO = new WeakMap<
   }
 >();
 
+/**
+ * The start and end operands of the `Slice` `expr`, as given (`undefined`
+ * for an omitted bound; a negative bound counts from the end), or `null`
+ * when a bound cannot be read (a symbolic bound, a span whose bounds cannot
+ * be read).
+ */
+function sliceParams(
+  expr: Expression
+): [number | undefined, number | undefined] | null {
+  if (!isFunction(expr)) return null;
+  const span = spanBounds(expr.op2);
+  // The `range` arm: `Slice(xs, r)` is `Slice(xs, First(r), Last(r))`. Both
+  // bounds are ≥ 1 by the span's definition, so the negative-index branches
+  // of `computeSliceBounds()` never fire for this arm; the end still clamps
+  // to the source count.
+  if (span !== undefined) return span;
+  const start = integerParam(expr.op2);
+  const end = integerParam(expr.op3);
+  if (start === null || end === null) return null;
+  return [start, end];
+}
+
+/**
+ * The positions of the first and last elements of the `Slice` `expr` in its
+ * source when they do not need the count of the source: an end that is
+ * given and not negative, and a start that is not negative. The answer is
+ * `null` when a bound cannot be read, and `undefined` when a bound counts
+ * from the end or the end is omitted. The last position can be past the end
+ * of the source, and before the first position (an empty window).
+ */
+function sliceWindowWithoutCount(
+  expr: Expression
+): { start: number; end: number } | null | undefined {
+  const params = sliceParams(expr);
+  if (params === null) return null;
+  const [start, end] = params;
+  if (end === undefined || end < 0 || (start !== undefined && start < 0))
+    return undefined;
+  return { start: Math.max(start ?? 1, 1), end };
+}
+
+/**
+ * True when the source of the `Slice` `expr` has a count that a walk reads
+ * and is not transitively pure (`impureCountIsReadByWalk()`, a `Filter`
+ * whose predicate changes a variable), and can be walked. The bounds read
+ * the count of the source, and the walk read each element by position, and
+ * the element memo does not keep a walk whose callback changes a variable,
+ * so each read walked the source again: `slice(filter(1..5, keep), 2, 3)`
+ * called `keep` 30 times. The facets of such a slice read the source by
+ * one walk (`sliceWalkOfImpureSource()`).
+ */
+function sliceOverImpureSource(expr: Expression): boolean {
+  return (
+    isFunction(expr) &&
+    impureCountIsReadByWalk(expr.op1) &&
+    expr.op1.isEnumerableCollection === true
+  );
+}
+
+/**
+ * For the `isEnumerable` and `isFinite` facets of the `Slice` `expr` for
+ * which `sliceOverImpureSource()` is true: `true` when its walk
+ * (`sliceWalkOfImpureSource()`, or the read by position when the list cannot
+ * be made) gives its elements, read without the count of the source when the
+ * window does not need it, and `false` when a bound cannot be read. The
+ * answer is `undefined` for another `Slice`, and when the window needs the
+ * count of a source that is not known to be finite: the facets then read the
+ * bounds (`sliceBounds()`).
+ */
+function sliceOfImpureSourceIsWalkable(expr: Expression): boolean | undefined {
+  if (!isFunction(expr) || !sliceOverImpureSource(expr)) return undefined;
+  const window = sliceWindowWithoutCount(expr);
+  if (window === null) return false;
+  if (window !== undefined) return true;
+  return expr.op1.isFiniteCollection === true ? true : undefined;
+}
+
+/**
+ * The synchronous walk of a `Slice` for which `sliceOverImpureSource()` is
+ * true, by one walk of its source, or `undefined` to read the source by
+ * position (`sliceCells()`).
+ *
+ * When the window does not need the count of the source
+ * (`sliceWindowWithoutCount()`), the walk skips the elements before the
+ * window and stops after its last element, as `Take` and `Drop` do. A bound
+ * that counts from the end, or an omitted end, needs the count: the source
+ * is listed by one walk (`listedByOneWalk()`) and the window is read from
+ * the list. When the list cannot be made (more than `maxCollectionSize`
+ * elements), the source is read by position.
+ *
+ * The facets answer that such a slice is enumerable and finite
+ * (`sliceOfImpureSourceIsWalkable()`), so a walk that misses elements
+ * records it (`noteIncompleteWalk()`), and its consumer stays unevaluated:
+ * a walk of the source that gives up (a `Filter` with a run of more than
+ * `iterationLimit` rejected elements), and a read by position with no
+ * bounds (the count of the source is not known either).
+ */
+function sliceWalkOfImpureSource(
+  expr: Expression
+): Iterator<Expression, undefined> | undefined {
+  if (!isFunction(expr) || !sliceOverImpureSource(expr)) return undefined;
+  const window = sliceWindowWithoutCount(expr);
+  if (window === null) return undefined;
+  if (window !== undefined)
+    return walkAfter(expr.op1, window.start - 1, window.end, true);
+  if (expr.op1.isFiniteCollection !== true) return undefined;
+  const listed = listedByOneWalk(expr.op1);
+  if (listed === undefined) {
+    if (sliceBounds(expr) !== undefined) return undefined;
+    noteIncompleteWalk();
+    return { next: () => ({ value: undefined, done: true }) };
+  }
+  // The library operators, also where a user function shadows their names:
+  // `ce._fn()` binds the name in the current scope.
+  const ce = expr.engine;
+  return libraryFn(ce, 'Slice', [
+    libraryFn(ce, 'List', listed),
+    ...expr.ops.slice(1),
+  ]).each();
+}
+
 /** The uncached body of `sliceBounds()`; call `sliceBounds()`, never this. */
 function computeSliceBounds(
   expr: Expression
@@ -32240,23 +32374,11 @@ function computeSliceBounds(
   if (!isFunction(expr)) return undefined;
   const count = expr.op1.count;
   if (count === undefined) return undefined;
-  let startParam: number | undefined | null;
-  let endParam: number | undefined | null;
-  const span = spanBounds(expr.op2);
-  if (span !== undefined) {
-    // The `range` arm: `Slice(xs, r)` is `Slice(xs, First(r), Last(r))`.
-    // Both bounds are ≥ 1 by the span's definition, so the negative-index
-    // branches below never fire for this arm; the end still clamps to the
-    // source count.
-    if (span === null) return undefined;
-    [startParam, endParam] = span;
-  } else {
-    startParam = integerParam(expr.op2);
-    endParam = integerParam(expr.op3);
-  }
+  const params = sliceParams(expr);
   // A symbolic bound is indeterminate, not a default: every facet that reads
   // `sliceBounds` reports `undefined` when it returns `undefined`.
-  if (startParam === null || endParam === null) return undefined;
+  if (params === null) return undefined;
+  const [startParam, endParam] = params;
   let start = startParam ?? 1;
   // A source count that is not a safe integer (a `bigint`) is larger than
   // every safe integer bound. Explicit bounds that are not negative then need
@@ -32676,23 +32798,40 @@ function takeCells(expr: Expression, route: CallbackRoute): ElementSteps {
  * source gives up (a `Filter` with a long run of rejected elements), the walk
  * ends, as in `takeCells`.
  *
+ * With `last`, the walk ends after the element at position `last` of `xs`,
+ * for the window of a `Slice` (`sliceWalkOfImpureSource()`). With
+ * `noteGiveUp`, a walk of the source that gives up records that it missed
+ * elements (`noteIncompleteWalk()`), so that a consumer stays unevaluated.
+ *
  * The source is opened when the iterator is made, as in `takeCells`: the
  * cycle guard of `BoxedSymbol.each()` spans only its synchronous body, so a
  * source opened at the first step escaped it, and the cycle
  * `a := Take(b, 2)`, `b := Drop(a, 1)` overflowed the stack.
  */
-function walkAfter(xs: Expression, n: number): Iterator<Expression, undefined> {
+function walkAfter(
+  xs: Expression,
+  n: number,
+  last = Infinity,
+  noteGiveUp = false
+): Iterator<Expression, undefined> {
   const source = xs.each();
   return (function* () {
+    if (last <= n) return undefined;
     let i = 0;
     try {
-      for (const x of source) if (i++ >= n) yield x;
+      for (const x of source) {
+        if (i++ < n) continue;
+        yield x;
+        if (i >= last) return undefined;
+      }
     } catch (e) {
       if (
         e instanceof CancellationError &&
         e.cause === 'iteration-limit-exceeded'
-      )
+      ) {
+        if (noteGiveUp) noteIncompleteWalk();
         return undefined;
+      }
       throw e;
     }
     return undefined;
