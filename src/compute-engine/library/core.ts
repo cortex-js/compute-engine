@@ -14069,7 +14069,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'format, a number or a list of numbers is read as Unicode scalar ' +
         'values (`StringFrom(65)` is `"A"`), and any other value is printed ' +
         '(`StringFrom(True)` is `"True"`). The formats are `"default"` ' +
-        '(print the value), `"unicode-scalars"`, `"utf-8"` and `"utf-16"`.',
+        '(print the value), `"unicode-scalars"`, `"utf-8"` and `"utf-16"`; ' +
+        'another format name is an `expected-value` error.',
       signature: '(any, format:string?) -> string',
       parameters: [
         {
@@ -14079,7 +14080,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         },
         {
           description:
-            'The format: `"default"`, `"unicode-scalars"`, `"utf-8"` or `"utf-16"`.',
+            'The format: `"default"`, `"unicode-scalars"`, `"utf-8"` or `"utf-16"`; another name is an `expected-value` error.',
           sample: '"utf-8"',
         },
       ],
@@ -14187,7 +14188,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return engine.string(String.fromCodePoint(...units));
         }
 
-        return engine.string(value.toString());
+        // A format name that is none of the above is an error, not the
+        // printed form: the caller asked for a conversion this operator does
+        // not have.
+        return engine.error(
+          [
+            'expected-value',
+            'a format: "default", "unicode-scalars", "utf-8" or "utf-16"',
+          ],
+          fmt
+        );
       },
     },
 

@@ -20,6 +20,11 @@
   `18 deltaF`. Use `deltaC` as an alias for `deltaK`. Shifting a reading
   by a difference keeps the reading's scale.
 
+- **`StringFrom` with an unknown format gives an error.** `StringFrom(65,
+  "bogus")` gave `"65"`. It now gives an `expected-value` error that names
+  the formats: `"default"`, `"unicode-scalars"`, `"utf-8"` and `"utf-16"`.
+  The names are case-sensitive (CE-1845).
+
 ### Resolved Issues
 
 - **A sum or a product of `Nothing` gives a type error.** `Sum(Nothing)`,
