@@ -2,6 +2,17 @@
 
 ### New Features
 
+- **Read the length of a slice before running a function.** For a function
+  literal applied to integer bounds, `staticShape.count` can now count
+  positions in a range selection and combine them across `ListJoin`.
+  The source list can remain unassigned (CE-2946).
+
+- **Integrate logarithmic gamma and polygamma functions.** The optional
+  Rubi library now handles polynomial weights of degree up to eight,
+  products of gamma powers with digamma and selected quotients.
+  For positive real arguments, `.N()` now evaluates `PolyGamma` of orders
+  −2 through −5. JavaScript and GLSL support the same four orders.
+
 - **Integrate more upper incomplete gamma functions.** Rubi handles
   selected shifted powers, quotients and logarithmic arguments. The
   optional Fungrim pass reduces orders 1 and ½ to exponentials and
