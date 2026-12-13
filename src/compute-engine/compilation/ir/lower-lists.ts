@@ -479,19 +479,21 @@ export function listLowering(cx: Lowering) {
    *  and `Apply`. Different constants decline. JavaScript can compare
    *  dynamic lengths once before the loop. */
   const broadcastLength = (e: Fn, sources: Source[]): V =>
-    sources.map((s) => s.length).reduce((n, m) => {
-      const a = knownLength(n);
-      const b = knownLength(m);
-      return (
-        (a !== undefined && b !== undefined && a !== b
-          ? undefined
-          : agreedLength(e, n, m)) ??
-        decline(
-          e,
-          `list arguments of \`${e.operator}\` whose lengths are not one value (lists of different lengths give incompatible-dimensions)`
-        )
-      );
-    });
+    sources
+      .map((s) => s.length)
+      .reduce((n, m) => {
+        const a = knownLength(n);
+        const b = knownLength(m);
+        return (
+          (a !== undefined && b !== undefined && a !== b
+            ? undefined
+            : agreedLength(e, n, m)) ??
+          decline(
+            e,
+            `list arguments of \`${e.operator}\` whose lengths are not one value (lists of different lengths give incompatible-dimensions)`
+          )
+        );
+      });
 
   /** The list `e` as a source; with `scalars`, a scalar is its value. A
    *  tuple is a source only with `tuple` (`Length`: the value on a tuple is
@@ -555,7 +557,8 @@ export function listLowering(cx: Lowering) {
     const at = (k: V) =>
       cx.apply(e, 'Add', [lo, cx.apply(e, 'Multiply', [k, step])]);
     const unitFromOne =
-      cx.constant(lo) === 1 && (given === undefined || cx.constant(given) === 1);
+      cx.constant(lo) === 1 &&
+      (given === undefined || cx.constant(given) === 1);
     return { length, at, unitFromOne };
   }
 

@@ -16663,7 +16663,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
   //
   {
     Max: {
-      description: 'Maximum of the supplied values, or NaN when there are none.',
+      description:
+        'Maximum of the supplied values, or NaN when there are none.',
       complexity: 1200,
       // including collections
       signature: '(value*) -> number',
@@ -16726,7 +16727,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
     },
 
     Min: {
-      description: 'Minimum of the supplied values, or NaN when there are none.',
+      description:
+        'Minimum of the supplied values, or NaN when there are none.',
       complexity: 1200,
       // including collections
       signature: '(value*) -> number',

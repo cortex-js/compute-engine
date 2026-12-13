@@ -3492,7 +3492,9 @@ function lowerOnce(
         if (lists.isIterate(e.ops[0]) && k > 0)
           return at(e, lists.iterateTo(e, e.ops[0], i), i);
         const rows =
-          rowsLaneOf(e.ops[0]) === undefined ? undefined : lists.chunks(e.ops[0]);
+          rowsLaneOf(e.ops[0]) === undefined
+            ? undefined
+            : lists.chunks(e.ops[0]);
         if (rows !== undefined && typeof rows !== 'number')
           return readRow(e, rows, i);
         return at(e, rows ?? value(e.ops[0])!, i);

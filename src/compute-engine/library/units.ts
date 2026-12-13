@@ -627,13 +627,31 @@ export function affineMagnitude(
 // example, an inch goes to centimetres and a mile to kilometres even when
 // the magnitude is symbolic. An hour in mi/h stays an hour.
 const METRIC_TARGETS = new Map<string, string>([
-  ['in', 'cm'], ['ft', 'm'], ['yd', 'm'], ['mi', 'km'], ['nmi', 'km'],
-  ['oz', 'g'], ['lb', 'kg'],
-  ['gal', 'L'], ['galImp', 'L'], ['qt', 'L'], ['pt', 'mL'],
-  ['cup', 'mL'], ['flOzUS', 'mL'], ['tbsp', 'mL'], ['tsp', 'mL'],
-  ['acre', 'ha'], ['lbf', 'N'], ['kgf', 'N'], ['psi', 'kPa'],
-  ['atm', 'kPa'], ['mmHg', 'kPa'], ['hp', 'kW'],
-  ['cal', 'J'], ['kcal', 'kJ'], ['degF', 'degC'],
+  ['in', 'cm'],
+  ['ft', 'm'],
+  ['yd', 'm'],
+  ['mi', 'km'],
+  ['nmi', 'km'],
+  ['oz', 'g'],
+  ['lb', 'kg'],
+  ['gal', 'L'],
+  ['galImp', 'L'],
+  ['qt', 'L'],
+  ['pt', 'mL'],
+  ['cup', 'mL'],
+  ['flOzUS', 'mL'],
+  ['tbsp', 'mL'],
+  ['tsp', 'mL'],
+  ['acre', 'ha'],
+  ['lbf', 'N'],
+  ['kgf', 'N'],
+  ['psi', 'kPa'],
+  ['atm', 'kPa'],
+  ['mmHg', 'kPa'],
+  ['hp', 'kW'],
+  ['cal', 'J'],
+  ['kcal', 'kJ'],
+  ['degF', 'degC'],
 ]);
 
 /** Return the original unit when no factor needs conversion, or null
