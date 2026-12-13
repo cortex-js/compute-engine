@@ -187,11 +187,14 @@ import {
 import {
   beginProvisionalCapture,
   endProvisionalCapture,
+  noteResolvedDependent,
   provisionalLiteral,
+  refreshResolvedSource,
   registerProvisionalDependents,
   scopeOfBinding,
   setProvisionalLiteral,
   takeProvisionalDependents,
+  takeResolvedDependents,
   type ProvisionalCapture,
   type ProvisionalDependent,
 } from './boxed-expression/provisional-application.js';
@@ -2226,6 +2229,11 @@ function installRebuiltLiteral(
     // OPERATOR branch above, whose `_update()` genuinely re-derives and
     // re-stamps the effect set.)
   }
+  // A record of `def` in the registry of resolved definitions follows the
+  // literal installed now, read back from the definition because the install
+  // can box it again (`rederiveResolvedDependents()`).
+  const installed = dependentLiteral(def);
+  if (installed !== undefined) refreshResolvedSource(def, installed);
 }
 
 /**
@@ -2449,6 +2457,61 @@ export function repairProvisionalDependents(
   if (firstError !== undefined) throw firstError.error;
 }
 
+/**
+ * The binding of `name` in `scope` was removed (`ce.undeclare()`): derive
+ * again, from their raw operands, the definitions that a repair re-derived
+ * because `name` gained a definition that they read through `scope`.
+ *
+ * The re-derived literal of such a definition resolved `name` and no longer
+ * waits on it, so without this a later declaration of `name` did not derive
+ * it again, and it kept the result type of the removed definition:
+ * `f := x ↦ g(x) + 1`, then `g` declared `(integer) -> integer`, removed,
+ * and declared `(real) -> real`, left `f` with the result `integer` where a
+ * fresh engine gives `real` (CE-1247). Derived now, the literal reads `name`
+ * as it reads an undeclared name, and waits on it again, as when it was
+ * first made.
+ *
+ * Only a definition whose literal was canonicalized in `scope` or in a scope
+ * under it is derived again: for the others `name` resolves as before.
+ */
+export function rederiveResolvedDependents(
+  ce: ComputeEngine,
+  name: string,
+  scope: Scope
+): void {
+  const taken = takeResolvedDependents(ce, name, (home) => {
+    for (let s: Scope | null | undefined = home; s; s = s.parent)
+      if (s === scope) return true;
+    return false;
+  });
+  if (taken === undefined) return;
+  for (const { def, ops, scope: home, installed } of taken) {
+    // The literal installed on the definition now: mark it as waiting on
+    // `name`, with the raw operands it was derived from, so that the repair
+    // below takes it and derives it from them. A definition that holds
+    // another literal than the one the repair installed was given a new
+    // value since (an assignment writes the value of a function-typed value
+    // definition in place), and the raw operands are not the operands of
+    // that value: it is left as it is.
+    const literal = dependentLiteral(def);
+    if (literal === undefined || literal !== installed) continue;
+    const current =
+      provisionalLiteral(literal) ??
+      (isFunction(literal) ? provisionalLiteral(literal.ops[0]) : undefined);
+    const info = {
+      ops,
+      heads: new Set([...(current?.heads ?? []), name]),
+      ...(current?.follows !== undefined ? { follows: current.follows } : {}),
+      scope: home,
+    };
+    setProvisionalLiteral(literal, info);
+    if (isFunction(literal) && literal.ops[0] !== undefined)
+      setProvisionalLiteral(literal.ops[0], info);
+    registerProvisionalDependents(ce, literal, def);
+  }
+  repairProvisionalDependents(ce, name, undefined, scope);
+}
+
 /** One re-derivation wave. See `repairProvisionalDependents`, which wraps it
  * with the deferred-queue drain. */
 function repairWave(
@@ -2606,6 +2669,33 @@ function repairWave(
             kind: 'binding-repair',
             ...(isScratchBinding(ce, def) ? { scratch: true } : {}),
           });
+          // When the rebuilt literal resolves `name` and no longer waits on
+          // it, a removal of the binding of `name` derives it again
+          // (`rederiveResolvedDependents()`). The literal is read back from
+          // the definition: the install can box it again.
+          const installed = dependentLiteral(def);
+          const waits =
+            installed === undefined
+              ? undefined
+              : (provisionalLiteral(installed) ??
+                (isFunction(installed)
+                  ? provisionalLiteral(installed.ops[0])
+                  : undefined));
+          // A record of `def` under another name already follows the new
+          // literal (`installRebuiltLiteral()`).
+          if (
+            installed !== undefined &&
+            waits?.heads.has(name) !== true &&
+            waits?.follows?.has(name) !== true
+          )
+            noteResolvedDependent(
+              ce,
+              name,
+              def,
+              info.ops,
+              info.scope,
+              installed
+            );
           const installedName = dependentName(def);
           if (installedName !== undefined)
             cascade.push({ name: installedName, def, home: info.scope });

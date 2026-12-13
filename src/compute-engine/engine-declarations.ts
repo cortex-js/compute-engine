@@ -176,6 +176,7 @@ import {
   isApplicableDef,
   declarationTypedFunctionLiteral,
   lookup,
+  rederiveResolvedDependents,
 } from './function-utils.js';
 import {
   extendedLibraryOperator,
@@ -3044,6 +3045,21 @@ export function undeclare(
   const list = typeof names === 'string' ? [names] : [...new Set(names)];
   for (const name of list) assertUndeclarable(ce, scope, name);
   for (const name of list) removeBinding(ce, scope, name);
+  // A user function that a declaration of one of these names re-derived
+  // (it was made before the name was declared) is derived again, after
+  // every binding is removed, so that it reads each removed name as
+  // undeclared and waits on it again (CE-1247). A rebuild that throws does
+  // not stop the rebuilds for the other names: the first error is thrown
+  // after them.
+  let firstError: { error: unknown } | undefined;
+  for (const name of list) {
+    try {
+      rederiveResolvedDependents(ce, name, scope);
+    } catch (error) {
+      firstError ??= { error };
+    }
+  }
+  if (firstError !== undefined) throw firstError.error;
 }
 
 /** Throw when `undeclare()` must not remove the binding of `name` from

@@ -609,3 +609,98 @@ describe('a constant keeps its type through the type setter', () => {
     expect(ce.symbol('k').evaluate().json).toEqual(3);
   });
 });
+
+describe('undeclare: a function made before the name it calls was declared', () => {
+  // A function made before the name it calls is declared is derived again
+  // when the name is declared. Its type must not keep the declaration that
+  // `undeclare()` removed (CE-1247).
+  const freshType = (): string => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('x \\mapsto g(x) + 1'));
+    return ce.box('f').type.toString();
+  };
+
+  test('a new declaration with another signature gives its result type', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('x \\mapsto g(x) + 1'));
+    ce.declare('g', {
+      signature: '(integer) -> integer',
+      evaluate: ([x]) => x.mul(ce.number(2)),
+    });
+    expect(ce.box('f').type.toString()).toBe('(x: unknown) -> integer');
+
+    ce.undeclare('g');
+    expect(ce.box('f').type.toString()).toBe(freshType());
+    expect(json(ce.parse('f(1.5)').evaluate())).toBe('["Add",1,["g",1.5]]');
+
+    ce.declare('g', {
+      signature: '(real) -> real',
+      evaluate: ([x]) => x.mul(ce.number(3)),
+    });
+    expect(ce.box('f').type.toString()).toBe('(x: unknown) -> real');
+    expect(json(ce.parse('f(1.5)').evaluate())).toBe('5.5');
+  });
+
+  test('two names removed by one call', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('x \\mapsto g(x) + h(x)'));
+    ce.declare('g', '(integer) -> integer');
+    ce.declare('h', '(integer) -> integer');
+    expect(ce.box('f').type.toString()).toBe('(x: unknown) -> integer');
+
+    ce.undeclare(['g', 'h']);
+    ce.declare('g', '(real) -> real');
+    ce.declare('h', '(real) -> real');
+    expect(ce.box('f').type.toString()).toBe('(x: unknown) -> real');
+  });
+
+  test('a rebuild for another name between the declaration and the removal', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('x \\mapsto g(x) + h(x)'));
+    ce.declare('g', '(integer) -> integer');
+    ce.assign('h', 5);
+    ce.undeclare('g');
+    ce.declare('g', '(real) -> real');
+    expect(ce.box('f').type.toString()).toBe('(x: unknown) -> real');
+  });
+
+  test('a value assigned to the function after the declaration stays', () => {
+    const ce = new ComputeEngine();
+    ce.declare('f', '(real) -> real');
+    ce.assign('f', ce.parse('x \\mapsto g(x) + 1'));
+    ce.declare('g', '(real) -> real');
+    ce.assign('f', ce.parse('x \\mapsto 2x'));
+    ce.undeclare('g');
+    expect(json(ce.parse('f(3)').evaluate())).toBe('6');
+  });
+
+  test('a declaration in an inner scope does not change the function', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('x \\mapsto g(x) + 1'));
+    ce.declare('g', '(integer) -> integer');
+    ce.pushScope();
+    ce.declare('g', '(real) -> real');
+    ce.undeclare('g');
+    ce.popScope();
+    expect(ce.box('f').type.toString()).toBe('(x: unknown) -> integer');
+  });
+
+  test('a library load that fails removes the result type it gave', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('x \\mapsto \\operatorname{Gg}(x) + 1'));
+    const before = ce.box('f').type.toString();
+    expect(() =>
+      ce.loadLibrary({
+        name: 'lib',
+        definitions: {
+          Gg: { signature: '(integer) -> integer' },
+          Bb: { signature: '(number) -> number', bogus: 1 },
+        },
+      } as unknown as Parameters<ComputeEngine['loadLibrary']>[0])
+    ).toThrow('Operator Definition `Bb`: unexpected key `bogus`');
+    expect(ce.box('f').type.toString()).toBe(before);
+
+    ce.declare('Gg', '(real) -> real');
+    expect(ce.box('f').type.toString()).toBe('(x: unknown) -> real');
+  });
+});

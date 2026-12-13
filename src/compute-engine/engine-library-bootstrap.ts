@@ -179,8 +179,9 @@ function installLibraryDefinitions(
  * name gets back the binding it had before the call, or none, and the
  * provenance it had; the type registry and the registry of value kinds are
  * put back. The library is not recorded as loaded. A user function whose
- * definition was rebuilt when an earlier name was declared keeps that
- * rebuild, as after `ce.undeclare()` (CE-1247).
+ * definition was derived again when an earlier name was declared is derived
+ * again when the name is removed, as after `ce.undeclare()`: its type no
+ * longer reads the removed declaration.
  */
 export function loadLibraryLate(
   engine: ComputeEngine,

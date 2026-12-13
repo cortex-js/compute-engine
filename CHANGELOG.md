@@ -36,6 +36,14 @@
 
 ### Resolved Issues
 
+- **A function takes the type of a function it calls that was removed and
+  declared again.** With `f := x ↦ g(x) + 1` assigned before `g` is
+  declared, `ce.declare('g', '(integer) -> integer')`, then
+  `ce.undeclare('g')` and `ce.declare('g', '(real) -> real')`, the type of
+  `f` stayed `(x: unknown) -> integer`. It is now `(x: unknown) -> real`, as
+  on a new engine. A `ce.loadLibrary()` that fails also removes the result
+  type that its earlier definitions gave such a function (CE-1247).
+
 - **A function with no parameter keeps no parameter when its MathJSON is
   read again.** The MathJSON of
   `["Function", ["Add", "_", 1], "'() -> unknown'"]`, a function of no
