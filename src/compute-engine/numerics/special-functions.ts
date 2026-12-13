@@ -274,7 +274,15 @@ export function gamma(z: number): number {
   if (z >= 2) {
     const shift = Math.floor(z) - 1;
     const residue = z - shift;
-    return gammaLanczos(residue) * gammaBalancedProduct(residue, shift);
+    const lanczos = gammaLanczos(residue);
+    const product = gammaBalancedProduct(residue, shift);
+    if (Number.isFinite(product)) return lanczos * product;
+    // Near the threshold the product `residue·…·(z − 1)` can overflow while
+    // Γ(z) does not, because Γ(residue) < 1 for a residue in (1, 2):
+    // Γ(171.624) ≈ 1.794e308 but the product is ≈ 2.0e308. Apply Γ(residue)
+    // before the last factor. The first `shift − 1` factors are at most
+    // Γ(z)/(Γ(residue)·(z − 1)) < 1.2e306, so they do not overflow.
+    return lanczos * gammaBalancedProduct(residue, shift - 1) * (z - 1);
   }
   return gammaLanczos(z);
 }

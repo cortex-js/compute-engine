@@ -151,6 +151,26 @@ describe('real Gamma kernel accuracy and range', () => {
       expect(Math.abs(actual / expected - 1)).toBeLessThan(5e-15);
     }
   });
+
+  test('machine Γ(z) is finite up to the overflow threshold (CE-2340)', () => {
+    // The product residue·…·(z − 1) overflows at these points, but Γ(z) does
+    // not. References from the bignum Γ at 40 digits; each argument is exact
+    // in binary.
+    const cases: Array<[number, number]> = [
+      [171.623046875, 1.785439238320852e308],
+      [171.6240234375, 1.7944280199058900478e308],
+      [171.62432861328125, 1.7972462861176822486e308],
+    ];
+    for (const [z, expected] of cases)
+      expect(Math.abs(gamma(z) / expected - 1)).toBeLessThan(5e-15);
+
+    expect(Number.isFinite(gamma(171.6243769563027))).toBe(true);
+    expect(gamma(171.6243769563028)).toBe(Infinity);
+
+    const ce = new ComputeEngine({ precision: 'machine' });
+    const value = ce.expr(['Gamma', 171.624]).N().re;
+    expect(Math.abs(value / 1.7942117599248544e308 - 1)).toBeLessThan(1e-13);
+  });
 });
 
 describe('real bignum trigamma recurrence', () => {

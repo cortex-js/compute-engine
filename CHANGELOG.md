@@ -36,6 +36,12 @@
 
 ### Resolved Issues
 
+- **Machine `Gamma` is finite up to the largest double.** With
+  `precision: 'machine'`, and in compiled JavaScript, `Gamma(171.624)` gave
+  `Infinity`. It now gives about `1.7942e308`, as the default precision
+  does. Arguments between about 171.6026 and 171.6244 were affected
+  (CE-2340).
+
 - **A sum or a product of `Nothing` gives a type error.** `Sum(Nothing)`,
   `Product(Nothing)` and the sum or product of an empty block stayed
   unevaluated. They now give the `incompatible-type` error, as
