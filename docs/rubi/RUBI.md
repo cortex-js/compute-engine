@@ -2517,7 +2517,7 @@ npx tsx scripts/rubi/benchmark.ts --compare-postprocess --chapter '8 Special fun
 At `daa6d330d` (0.220.0, Node 26.13.0, arm64 macOS, precision 21),
 §8.6 problems 1, 17, 25, 33, 42, 51, 60, 68, 86 and 94 return the
 expected rule 6 primitive for xᵐ Γ(n, ax), with m = 100. Reproduce the
-ten `not-evaluable` results with
+ten `not-evaluable` results at that revision with
 
 ```sh
 npx tsx scripts/rubi/benchmark.ts --shipped --chapter '8 Special functions/8.6 Gamma functions.m' --only 'x^100' --seed 5 --report /tmp/gamma100.json
@@ -2547,9 +2547,55 @@ ten fail.
 
 The experimental full-section `--compare-postprocess` run at seed 5
 verified 201 of 233 with and without Fungrim. All 32 unsolved cases
-contain inert references. The checked-in verifier still reports 191
-verified and ten unevaluable. This experiment covers one family and
-does not establish that larger arguments are safe for other integrands.
+contain inert references. The original verifier reported 191 verified
+and ten unevaluable.
+
+**Verifier update.** The benchmark now uses this retry only after at
+least one cancellation with a finite nonzero integrand and no usable
+comparison on either grid. Even a borderline comparison blocks the
+retry. The integrand must have the two factors above, with positive
+integer m, positive real a and n independent of x. Scaled probes need
+|f(x)| ≥ 1 and a finite comparison scale so that absolute tolerance
+alone cannot verify a vanishing tail. Three of four points must pass
+on each of the first two real parameter draws, with no failures across
+either draw. The eight-second verification budget includes the retry.
+
+At these large arguments the derivative can hide an additive error.
+Adding x⁵⁰ to the first primitive still gives eight numerical passes.
+A positive verdict therefore also requires the original symbolic result
+to match the canonical form of the formula above, built independently
+from the integrand. For problem 60 the check also accepts the identity
+Γ(1/2,z) = √π erfc(√z) used by Fungrim. Other forms yield `inconclusive`
+even if the result differs only by a constant. Multiplying the primitive by 1.01 still
+gives eight numerical failures and `solved-wrong`.
+
+On Node 26.13.0, arm64 macOS, precision 21, the paired command above
+(seed 5, three Γ(1/2) warmups per engine) again verified 201/233.
+Fungrim changed 36 outputs and no verdicts. Only the ten moments used
+the retry. Each had 172 cancellations and eight passes. Repeating the
+`--shipped --only 'x^100'` command with seeds 1 and 17 also gave eight
+passes per moment. The largest reported scaled error across the three
+seeds was 2.01 × 10⁻¹².
+
+**Cancellation survey outside chapter 8.** In each of chapters 1–7,
+sort parsed problems by the hexadecimal SHA-256 of `5:<file>#<index>`
+using suite-relative paths and take the first 24. Include all parsed
+rows where the source before the first `, <variable>,` matches
+`\^(?:[2-9]\d|\d{3,})\b` (127 algebraic and one hyperbolic row).
+This textual filter targets literal powers of at least 20. It misses
+parenthesized exponents. Write one `<file>#<index>` per line and run
+
+```sh
+npx tsx scripts/rubi/benchmark.ts --shipped --chapter "" --keys /tmp/keys.txt --seed 5 --report /tmp/survey.json
+```
+
+One pass from source on the same machine, without warmup, matched
+296/296 keys. Of 245 verified rows, 51 lost between one and 18 probes
+to cancellation (37 algebraic, one exponential, six trigonometric,
+five hyperbolic and two inverse hyperbolic). The other 51 rows were
+unsolved before verification. No sampled primitive lost all usable
+comparisons, so this survey gives no reason to retry at larger arguments
+in those chapters. It covers a sample of parsed problems only.
 
 ## 6. Roadmap Coupling (what to prioritize and why)
 
