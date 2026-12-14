@@ -43,6 +43,13 @@
 
 ### Resolved Issues
 
+- **A predicate with side effects runs once per character** when a filtered
+  string, or a `take`, `drop`, `slice`, `reverse` or rotation of it, is
+  assigned. With `keep` counting its calls, `let v = filter("abcde", keep)`
+  now calls `keep` 5 times, not 10, and
+  `let v = take(filter("abcde", keep), 3)` calls it 4 times, not 14
+  (CE-2962).
+
 - **`Solve` solves an equation with a sum whose index has the name of the
   unknown.** `Solve(k + Σ_{k=1}^{3} k = 10, k)` stayed unevaluated, while
   the same equation with the index `j` gave `[4]`. It now gives `[4]`. The

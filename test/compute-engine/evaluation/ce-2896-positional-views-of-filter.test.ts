@@ -116,3 +116,38 @@ describe('CE-2938: a write inside a row of a filter applies the callback once pe
     expect(run(`let v = ${view}; (v, calls)`, predicate)).toBe(expected);
   });
 });
+
+//
+// CE-2962. A `Filter` of a string evaluates to a string
+// (`evaluateStringPreservingCollection()`). That step read the count of the
+// node, or of its `Filter` operand, and then walked the node: each read
+// walked the `Filter` again, and `filter("abcde", keep)` called `keep` 10
+// times.
+//
+describe('CE-2962: a filter of a string applies the callback once per character', () => {
+  test.each<[string, string, string]>([
+    // The witness of the issue.
+    ['filter("abcde", keep)', 'j != "a"', '("bcde", 5)'],
+    ['take(filter("abcde", keep), 3)', 'j != "a"', '("bcd", 4)'],
+    ['slice(filter("abcde", keep), 2, 3)', 'j != "a"', '("cd", 4)'],
+    ['drop(filter("abcde", keep), 1)', 'j != "a"', '("cde", 5)'],
+    ['reverse(filter("abcde", keep))', 'j != "a"', '("edcb", 5)'],
+    ['rotateLeft(filter("abcde", keep), 1)', 'j != "a"', '("cdeb", 5)'],
+    // No character passes.
+    ['filter("abc", keep)', 'false', '("", 3)'],
+  ])('let v = %s with keep(j) = %s', (view, predicate, expected) => {
+    expect(run(`let v = ${view}; (v, calls)`, predicate)).toBe(expected);
+  });
+
+  // A view over an unassigned string is finite and not enumerable: its walk
+  // can end at once without noting a missed element, so the filter stays a
+  // view, and the callback does not run.
+  test('a filter of a view over an unassigned string', () => {
+    expect(
+      run(
+        'let s: string; let v = filter(take(s, 2), keep); (v, calls)',
+        'j != "a"'
+      )
+    ).toMatch(/^\(Filter\(Take\(s, 2\), .*, 0\)$/s);
+  });
+});

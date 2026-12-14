@@ -263,6 +263,7 @@ import {
   collectionTypeBesideAbsence,
   isAbsenceOnlyType,
   staticShapeOfType,
+  impureCountIsReadByWalk,
 } from '../collection-utils.js';
 import {
   failedWalkErrorSince,
@@ -24115,11 +24116,23 @@ function evaluateStringPreservingCollection(
   // A node whose finiteness is definitively `false` is refused under either
   // proof.
   if (expr.isFiniteCollection === false) return undefined;
-  const count = expr.count;
+  // A count that is read by a walk whose callback changes a variable
+  // (`impureCountIsReadByWalk()`: `Filter("abcde", keep)` where `keep`
+  // increments a counter) is not read: the element memo does not keep that
+  // walk, so a read of the count runs the callback once more for each
+  // element. The node is then read when it is finite and enumerable by its
+  // own report, and the walk below is the only one. The count would add no
+  // check either: it is the length of a walk of the same source. A finite
+  // node that is not enumerable (`Filter(Take(s, 2), keep)` with `s` an
+  // unassigned string) can end its walk at once without noting a missed
+  // element, so it is not read.
+  const countIsAWalk = impureCountIsReadByWalk(expr);
+  const count = countIsAWalk ? undefined : expr.count;
   const hasFiniteCount =
     expr.isFiniteCollection === true &&
-    count !== undefined &&
-    Number.isFinite(count);
+    (countIsAWalk
+      ? expr.isEnumerableCollection === true
+      : count !== undefined && Number.isFinite(count));
   // An enumerable or finite operand is walkable only when it states its
   // count too. A finite view with no count over an eager source that is not
   // evaluated yet (`Take(Sort("cab"), 2)`) reads no element of that source
@@ -24131,7 +24144,11 @@ function evaluateStringPreservingCollection(
     isString(op) ||
     ((op.isEnumerableCollection === true || op.isFiniteCollection === true) &&
       op.count !== undefined);
-  const operandsAreWalkableStrings =
+  // This proof is read only when the count does not give one: it reads the
+  // count of each operand, which walks an operand whose count is read by a
+  // walk (`Take(Filter("abcde", keep), 3)` ran `keep` once more for each
+  // character), and it evaluates an eager operand.
+  const operandsAreWalkableStrings = () =>
     expr.ops.length > 0 &&
     expr.ops.every((op) => {
       if (!op.type.matches('string')) return false;
@@ -24163,7 +24180,7 @@ function evaluateStringPreservingCollection(
     expr.ops.length > 0 &&
     isStringValue(expr.ops[0]) &&
     expr.ops.slice(1).every((op) => isNumber(op));
-  if (!hasFiniteCount && !operandsAreWalkableStrings && !readsStringAtNumbers)
+  if (!hasFiniteCount && !readsStringAtNumbers && !operandsAreWalkableStrings())
     return undefined;
 
   // A walk that misses elements declines: the view reads a source that is
@@ -24183,7 +24200,8 @@ function evaluateStringPreservingCollection(
     return parts;
   });
   if (parts === undefined) return undefined;
-  if (hasFiniteCount && parts.length !== count) return undefined;
+  if (count !== undefined && hasFiniteCount && parts.length !== count)
+    return undefined;
   return expr.engine.string(parts.join(''));
 }
 
