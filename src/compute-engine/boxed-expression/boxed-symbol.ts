@@ -2237,13 +2237,27 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // OUTSIDE the fact-blind bracket below, and first: this is a deliberate
     // state mutation (a write to a symbol RETRACTS what was assumed about it),
     // and a fact mutation made from inside the bracket throws.
+    // forget(name) also clears the value in this scope. A rejected
+    // replacement must leave that binding intact.
+    const local = this.engine.context.lexicalScope.bindings.get(this._id);
+    const previous = isValueDef(local) ? local.value.storedValue : undefined;
     this.engine.forget(this._id);
 
     // The derive-and-write phase runs with the assumptions hidden: what it
     // installs — a value, and through it a definition's type or signature — is
     // a contract that must stay true after the next `forget()`
     // (`docs/plans/2026-08-29-assumptions-as-facts-type.md` §2.4).
-    this.engine._withoutFacts(() => this._writeValue(value));
+    try {
+      this.engine._withoutFacts(() => this._writeValue(value));
+    } catch (error) {
+      if (
+        previous !== undefined &&
+        isValueDef(local) &&
+        local.value.storedValue === undefined
+      )
+        local.value.value = previous;
+      throw error;
+    }
   }
 
   private _writeValue(

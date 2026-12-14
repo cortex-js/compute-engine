@@ -1,3 +1,4 @@
+import { recordTypeProvenance } from './type-provenance.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import { inStaticTypingView } from '../static-typing-view.js';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
@@ -916,6 +917,20 @@ export class _BoxedValueDefinition
         : this._value;
     if (v !== undefined && v === prev) return;
     beforeDefinitionWrite(this);
+    // A fresh assignment has no provenance entry. Keep its type evidence
+    // after assign(name, undefined) or forget(name), without keeping the value.
+    if (
+      v === undefined &&
+      prev !== undefined &&
+      record === undefined &&
+      this.inferredType &&
+      !this._typeProvenance?.some((entry) => entry.kind === 'value-derived')
+    )
+      recordTypeProvenance(this, {
+        type: this.declaredType,
+        kind: 'value-derived',
+        axis: 'type',
+      });
     // The static type of an inferred variable that holds a formula is the
     // type of the formula (`declaredType`): compared before and after the
     // write.

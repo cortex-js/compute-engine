@@ -170,11 +170,10 @@ describe('|s| OF A VALUE THAT IS A SET ONLY WHEN IT IS EVALUATED', () => {
     expect((await expr.evaluateAsync()).json).toBe(3);
   });
 
-  // The canonical form does not depend on the value of a symbol whose type
-  // is inferred: `|n|` stays `Abs(n)`, and the evaluation reads the value
-  // that `n` holds then (CE-2467).
+  // Abs reads a variable declared as any at evaluation (CE-2467).
   test('a symbol that holds a string, then a number', async () => {
     const ce2 = new ComputeEngine();
+    ce2.declare('n', 'any');
     ce2.assign('n', ce2.box({ str: 'abc' }));
     const expr = ce2.box(['Abs', 'n']);
     expect(expr.json).toEqual(['Abs', 'n']);
@@ -204,6 +203,7 @@ describe('|s| OF A VALUE THAT IS A SET ONLY WHEN IT IS EVALUATED', () => {
 
   test('a symbol that holds a set, then a number', () => {
     const ce2 = new ComputeEngine();
+    ce2.declare('S', 'set | number');
     ce2.assign('S', ce2.box(['Set', 1, 2, 3]));
     const expr = ce2.parse('|S|');
     expect(expr.json).toEqual(['Abs', 'S']);

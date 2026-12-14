@@ -151,11 +151,11 @@ describe('CE-566: the type of a formula follows the types of the names it reads'
     expect(ce.box(['X', 4]).evaluate().toString()).toBe('3');
   });
 
-  test('a change of C to a value that is not a collection, and back', () => {
+  test('a rejected scalar leaves the collection and its dependents intact', () => {
     const ce = chainEngine();
     expect(ce.box('C_0').type.toString()).toBe('vector<integer^4>');
-    ce.assign('C', 5);
-    expect(ce.box('C_0').type.toString()).toBe('list<any> | number');
+    expect(() => ce.assign('C', 5)).toThrow(/not compatible/);
+    expect(ce.box('C_0').type.toString()).toBe('vector<integer^4>');
     ce.assign('C', ce.box(['List', 7, 8, 7]));
     expect(ce.box('C_0').type.toString()).toBe('vector<integer^3>');
     expect(ce.box('C_0').evaluate().toString()).toBe('[1,2,1]');

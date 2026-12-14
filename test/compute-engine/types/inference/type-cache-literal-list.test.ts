@@ -46,7 +46,7 @@ describe('a literal list tree keeps its type across generation bumps', () => {
   });
 
   test('a list holding a symbol keeps the generation key', () => {
-    ce.assign('y', ce.number(2));
+    ce.declare('y', { type: 'integer', inferred: true });
     const xs = ce.box(['List', 1, 'y']);
     const before = xs.type.toString();
     expect(before).not.toContain('string');
@@ -55,7 +55,7 @@ describe('a literal list tree keeps its type across generation bumps', () => {
   });
 
   test('a list holding an application keeps the generation key', () => {
-    ce.assign('y', ce.number(2));
+    ce.declare('y', { type: 'integer', inferred: true });
     const xs = ce.box(['List', ['Add', 'y', 1]]);
     expect(xs.type.toString()).not.toContain('string');
     ce.assign('y', ce.string('a'));

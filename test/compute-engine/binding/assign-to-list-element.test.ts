@@ -141,7 +141,7 @@ describe('an assignment to a list element rebinds the list', () => {
     (_name, latex) => {
       // `n_{1}` is the local `n_1` of the block (Tycho row 410), so the write
       // goes to `n_1`, and the matrix `n` is unchanged.
-      const ce = engine();
+      const ce = new ComputeEngine();
       ce.assign('n', ce.box(['List', ['List', 1, 2], ['List', 3, 4]]));
       const expr = ce.parse(latex);
       expect(JSON.stringify(expr.json)).toContain(
@@ -375,8 +375,9 @@ describe('a write that does not give a list is an error, and the variable keeps 
       ['List', "'z'", ['CharacterFrom', "'b'"], ['CharacterFrom', "'c'"]],
     ],
   ])('%s gives the list that ReplaceAt gives', (_name, latex, name, list) => {
-    // The rebinding follows `ReplaceAt`: a string gives a list.
-    const ce = values();
+    const ce = new ComputeEngine();
+    ce.declare('s', 'string | list');
+    ce.assign('s', ce.string('abc'));
     expect(ce.parse(latex).evaluate().json).toEqual(list);
     expect(valueOf(ce, name)).toEqual(list);
   });

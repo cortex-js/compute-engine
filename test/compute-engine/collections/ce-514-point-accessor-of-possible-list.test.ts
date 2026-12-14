@@ -153,11 +153,8 @@ describe('the type of a call with a list of points (CE-514)', () => {
   });
 
   test('a function that reads a symbol from outside keeps its inferred result', () => {
-    // The inferred result records the type that `y` had; a call after `y`
-    // changed type is refused against it (ROADMAP CE-473), so it is not
-    // typed from the current value.
     const ce = new ComputeEngine();
-    ce.assign('y', 5);
+    ce.declare('y', { type: 'integer', inferred: true });
     ce.assign('g', ce.parse('x \\mapsto [-x, y]'));
     ce.assign('y', ce.string('abc'));
     expect(ce.box(['g', 3]).type.toString()).toBe('vector<2>');

@@ -418,11 +418,11 @@ describe('a recursive signature derived again', () => {
   });
 
   test('a write to a data symbol that the body reads widens the signature', () => {
-    // a := 5, R(i) := If(i ≤ 0, 0, R(i − 1) + a), then a := [1, 2]: R(2)
+    // a inferred as integer, R(i) := If(i ≤ 0, 0, R(i − 1) + a), then a := [1, 2]: R(2)
     // is the list [2, 4]. The first read after the write is the type of
     // the recursive call in the body.
     const ce = new ComputeEngine();
-    ce.assign('a', 5);
+    ce.declare('a', { type: 'integer', inferred: true });
     ce.declare('R', 'function');
     ce.assign(
       'R',

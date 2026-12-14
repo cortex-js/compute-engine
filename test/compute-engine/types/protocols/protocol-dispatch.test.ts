@@ -1511,6 +1511,7 @@ type U = tuple<kind: string, n: real> is Movable {
     ]) {
       const ce = engineFor(MOVABLE);
       const held = executeEpsil(ce, source).value;
+      ce.declare('q', 'tuple');
       ce.assign('q', ce.expr(['Tuple', 2, 3]));
       expect(held.evaluate().toString()).toBe('U("a", 3)');
       ce.assign('q', ce.expr(['Tuple', { str: 'a' }, { str: 'b' }]));

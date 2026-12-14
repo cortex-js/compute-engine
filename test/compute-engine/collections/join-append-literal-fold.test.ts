@@ -73,9 +73,8 @@ describe('Join over list literals folds into one list literal', () => {
   });
 
   test('a symbol that holds a tuple is one element only while it does', async () => {
-    // Its tuple type comes from its value, so the canonical form does not
-    // wrap it: the evaluation decides from the value it holds then.
     const local = new ComputeEngine();
+    local.declare('p', 'tuple<integer, integer> | list<integer>');
     local.assign('p', local.box(['Tuple', 1, 2]));
     const e = local.box(['Join', 'p', ['List', 3]]);
     expect(e.evaluate().json).toEqual(['List', ['Tuple', 1, 2], 3]);

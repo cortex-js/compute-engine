@@ -132,14 +132,15 @@ describe('a tuple is still one element', () => {
   });
 });
 
-// CE-2690: an operand that reads a variable typed by the value it holds is
-// decided at evaluation, so the join follows a new assignment.
-describe('an operand that reads a variable typed by its value', () => {
+// CE-2690: the value determines whether the join splices a list.
+describe('an operand whose shape can change', () => {
+  const pointsOrRows = 'list<tuple<integer, integer>> | matrix<integer>';
   const ROWS = ['List', ['List', 1, 2], ['List', 3, 4]];
 
   for (const head of ['Join', 'ListJoin']) {
     test(`${head} follows a new value of the variable`, () => {
       const ce = new ComputeEngine();
+      ce.declare('P', pointsOrRows);
       ce.assign('P', ce.box(POINTS));
       const e = ce.box([head, ['At', 'P', 1], ['List', 3]]);
       expect(e.operator).toBe(head);
@@ -151,6 +152,7 @@ describe('an operand that reads a variable typed by its value', () => {
 
   test('a sum of points of the variable', () => {
     const ce = new ComputeEngine();
+    ce.declare('P', pointsOrRows);
     ce.assign('P', ce.box(POINTS));
     const e = ce.box([
       'Join',

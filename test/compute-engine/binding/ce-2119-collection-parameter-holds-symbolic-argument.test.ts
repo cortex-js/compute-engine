@@ -23,8 +23,9 @@ describe('CE-2119: A SYMBOL WITH NO VALUE AT A COLLECTION PARAMETER', () => {
     expect(early.operator).toBe('Apply');
     ce.assign('s', 3);
     expect(early.evaluate().toString()).toMatch(/incompatible-type/);
-    ce.assign('s', ce.box(['List', 1, 2] as never));
-    expect(early.evaluate().json).toEqual(['List', 1, 2]);
+    expect(() => ce.assign('s', ce.box(['List', 1, 2] as never))).toThrow(
+      /not compatible/
+    );
   });
 
   test('a symbol typed real | list<real>: the call stays, and a later scalar is refused', () => {
@@ -34,6 +35,8 @@ describe('CE-2119: A SYMBOL WITH NO VALUE AT A COLLECTION PARAMETER', () => {
     expect(early.operator).toBe('Apply');
     ce.assign('s', 2.5);
     expect(early.evaluate().toString()).toMatch(/incompatible-type/);
+    ce.assign('s', ce.box(['List', 1, 2] as never));
+    expect(early.evaluate().json).toEqual(['List', 1, 2]);
   });
 
   test('a symbol typed with the alias U = real | list<real> is admitted, and its value decides', () => {

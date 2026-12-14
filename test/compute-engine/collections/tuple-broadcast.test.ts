@@ -314,7 +314,7 @@ describe('tuple broadcast — a tuple beside a list is refused, not repeated in 
     }
   );
 
-  test('a tuple type that an assignment can replace', () => {
+  test('a use permits a new type, but clearing an assigned tuple keeps its type', () => {
     // The call infers the type of `x`, and that type does not limit the
     // value that the assignment gives.
     const inferred = new ComputeEngine();
@@ -331,6 +331,8 @@ describe('tuple broadcast — a tuple beside a list is refused, not repeated in 
     forgotten.forget('P');
     const sine = forgotten.box(['Power', ['Sin', 'P'], ['List', 3, 4, 5]]);
     expect(sine.evaluate().toString()).toBe('[sin(P)^3,sin(P)^4,sin(P)^5]');
+    expect(() => forgotten.assign('P', 2)).toThrow(/not compatible/);
+    forgotten.undeclare('P');
     forgotten.assign('P', 2);
     expect(
       forgotten

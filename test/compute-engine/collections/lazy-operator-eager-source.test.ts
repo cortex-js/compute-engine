@@ -429,6 +429,13 @@ describe('A REFUSAL AT BOXING DOES NOT READ THE VALUE OF A SYMBOL', () => {
     ce.assign('n', 5);
     const e = ce.box(input as never);
     expect(e.isValid).toBe(true);
+    if (type === 'unknown') {
+      expect(() => ce.assign('n', ce.box(['List', 1, 2, 2]))).toThrow(
+        /not compatible/
+      );
+      expect(e.evaluate().isValid).toBe(false);
+      return;
+    }
     ce.assign('n', ce.box(['List', 1, 2, 2]));
     expect(json(e.evaluate({ materialization: true }))).toBe(expected);
     expect(json(await e.evaluateAsync({ materialization: true }))).toBe(
@@ -438,7 +445,7 @@ describe('A REFUSAL AT BOXING DOES NOT READ THE VALUE OF A SYMBOL', () => {
 });
 
 describe('A SYMBOL WHOSE VALUE IS NOT A COLLECTION', () => {
-  // The symbol `n` is declared `unknown` and assigned `5`. The call is
+  // The symbol `n` is declared `any` and assigned `5`. The call is
   // canonical (the boxing does not read the value), and its evaluation reads
   // the value: `5` is not a collection, so the value of the call is an
   // `incompatible-type` error. After `n` is assigned a list, the same call
@@ -454,7 +461,7 @@ describe('A SYMBOL WHOSE VALUE IS NOT A COLLECTION', () => {
     [['ArgMax', 'n'], 'indexed_collection', '2'],
   ])('lazy: %j', async (input, expected, afterList) => {
     const ce = new ComputeEngine();
-    ce.declare('n', 'unknown');
+    ce.declare('n', 'any');
     ce.assign('n', 5);
     const e = ce.box(input as never);
     expect(e.isCanonical).toBe(true);
@@ -465,15 +472,13 @@ describe('A SYMBOL WHOSE VALUE IS NOT A COLLECTION', () => {
     expect(e.evaluate({ materialization: true }).toString()).toBe(afterList);
   });
 
-  // An eager operator: the type `integer` of `n` is inferred from its value,
-  // so the boxing does not refuse the call on it. The evaluation reports the
-  // error, and the call follows a later assignment.
   test.each([
     [['Sort', 'n'], '[1,2,2]'],
     [['Count', 'n'], '3'],
     [['Length', 'n'], '3'],
   ])('eager: %j', (input, afterList) => {
     const ce = new ComputeEngine();
+    ce.declare('n', 'any');
     ce.assign('n', 5);
     const e = ce.box(input as never);
     expect(e.isValid).toBe(true);

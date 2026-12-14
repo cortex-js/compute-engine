@@ -96,8 +96,8 @@ describe('A NEW VALUE OF A FORMULA VARIABLE MOVES ITS TYPE', () => {
     ce.assign('y', ce.parse('x + 1'));
     const e = ce.box(['Sin', 'y']);
     expect(e.type.toString()).toBe('real');
-    ce.assign('y', ce.parse('[1, 2]'));
-    expect(e.type.toString()).toBe('vector<2>');
+    expect(() => ce.assign('y', ce.parse('[1, 2]'))).toThrow(/not compatible/);
+    expect(e.type.toString()).toBe('real');
   });
 
   test('formula to formula', () => {
@@ -123,8 +123,8 @@ describe('A NEW VALUE OF A FORMULA VARIABLE MOVES ITS TYPE', () => {
     ce.assign('y', ce.parse('x + 1'));
     const e = ce.box(['Add', 'y', 1]);
     expect(e.type.toString()).toBe('integer');
-    ce.withValues({ y: ce.parse('[1, 2]') }, () => {
-      expect(e.type.toString()).toBe('vector<integer^2>');
+    ce.withValues({ y: 1.5 }, () => {
+      expect(e.type.toString()).toBe('real');
     });
     expect(e.type.toString()).toBe('integer');
   });
@@ -132,7 +132,7 @@ describe('A NEW VALUE OF A FORMULA VARIABLE MOVES ITS TYPE', () => {
 
 describe('AN ALIAS AND A CALL ARE FORMULAS', () => {
   test('an alias follows the type of the name it reads', () => {
-    ce.assign('x', 1);
+    ce.declare('x', { type: 'integer', inferred: true });
     ce.assign('y', ce.box('x'));
     expect(ce.box('y').type.toString()).toBe('integer');
     ce.assign('x', ce.parse('[1, 2]'));
