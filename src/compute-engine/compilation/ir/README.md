@@ -4322,8 +4322,11 @@ JavaScript only, not in the `bigint` or the interval mode (`sums` of
 kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and `integer`,
 `boolean`, `string`, `list`), in that order. A list arm retains its numeric lane
 and either a fixed length or a `carried` length, as for a record field.
-Only list literals and the plain arrays produced by `build` and `filter`
-qualify. Numeric shape alone cannot prove the representation of a host value.
+List literals and the plain arrays produced by `build` and `filter`
+qualify. A conditional qualifies when both branches do (`plainChoices`).
+Numeric shape alone cannot prove the representation of a host value.
+When `sumOf()` merges two list arms it keeps a common width or carries
+the length, and widens the element lane to real if either list needs it.
 A length value local to the producing branch cannot appear in the sum type.
 After narrowing, `sum.length` reads the array length and `sum.take.list`
 uses it as the dimension. The verifier checks that both read the same value.
@@ -4368,8 +4371,9 @@ A callback parameter may retain a provisional type. For `Length`,
 **Two nets refuse every other read.**
 
 1. `value()` declines a node whose value is a sum unless its reader admitted it.
-   Indexing, Length, the slices in `SLICES`, Filter and a seeded fold admit
-   just the list with `listOperand(x)`. A slice uses `reindexed()` to move
+   Indexing, Length, Count, IsEmpty, the slices in `SLICES`, Filter, CountIf,
+   IndexWhere, Any and All with a predicate, and a seeded fold admit just
+   the list with `listOperand(x)`. A slice uses `reindexed()` to move
    each element with its arms and its `mayMiss` flag intact. A reader
    admits one operand with `cx.moved(x)` before it lowers it (the value of a
    local, the body of a function with an open result, an argument of a parameter

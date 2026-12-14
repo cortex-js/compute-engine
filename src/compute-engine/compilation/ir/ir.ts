@@ -279,13 +279,19 @@ function armsOf(t: IRType): readonly FieldType[] | undefined {
 export function sumOf(a: IRType, b: IRType): IRType | undefined {
   const [x, y] = [armsOf(a), armsOf(b)];
   if (x === undefined || y === undefined) return undefined;
-  const lists = [...x, ...y].filter((t) => sumArm(t) === 'list');
-  if (lists.length === 2 && !sameShape(lists[0].shape, lists[1].shape))
-    return undefined;
-  const arms = SUM_ORDER.flatMap((kind) => {
+  const arms = SUM_ORDER.flatMap<FieldType>((kind) => {
     const of = [...x, ...y].filter((t) => sumArm(t) === kind);
     if (of.length === 0) return [];
-    return [of.find((t) => t.lane === 'real') ?? of[0]];
+    const arm = of.find((t) => t.lane === 'real') ?? of[0];
+    // A list test selects the kind. The array carries its length when
+    // the alternatives do not all promise the same width.
+    if (
+      kind === 'list' &&
+      of.length === 2 &&
+      !sameShape(of[0].shape, of[1].shape)
+    )
+      return [{ lane: arm.lane, shape: ['carried'] }];
+    return [arm];
   });
   if (arms.length < 2) return undefined;
   return {

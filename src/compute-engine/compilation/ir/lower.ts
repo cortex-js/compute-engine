@@ -1149,6 +1149,17 @@ function lowerOnce(
   /** The numbers of each list of number literals held whole
    *  (`numbersLiteral()`). */
   const packedLists = new Map<V, readonly number[]>();
+  // A conditional can feed a later list test only if both branches
+  // produce plain arrays. Numeric shape alone cannot exclude host values.
+  const plainChoices = new Set<V>();
+  const plainList = (v: V): boolean => {
+    if (tuples.has(v)) return false;
+    if (plainChoices.has(v)) return true;
+    const p = b.producers.get(v);
+    return p?.k === 'region'
+      ? p.op === 'build' || p.op === 'filter'
+      : p?.k === 'list' && knownElements.has(v);
+  };
   const knownElements = {
     has: (v: V): boolean => knownLists.has(v) || packedLists.has(v),
     /** The elements of a list of number literals held whole are its
@@ -6683,21 +6694,10 @@ function lowerOnce(
       }
       if (sum && t === undefined && !tuples.has(x) && !tuples.has(y))
         t = sumOf(type(x), type(y));
-      // List literals, builds and filters produce plain JavaScript arrays.
-      // A host input can be a typed array with the same numeric shape.
       if (
         t?.lane === 'sum' &&
         t.shape.length === 0 &&
-        [x, y].some(
-          (v) => {
-            if (type(v).shape.length === 0) return false;
-            if (tuples.has(v)) return true;
-            const p = b.producers.get(v);
-            return p?.k === 'region'
-              ? p.op !== 'build' && p.op !== 'filter'
-              : !knownElements.has(v) || p?.k !== 'list';
-          }
-        )
+        [x, y].some((v) => type(v).shape.length > 0 && !plainList(v))
       )
         t = undefined;
       // Arms of two ranks, or a tuple and a list, have no settled shape;
@@ -6725,6 +6725,8 @@ function lowerOnce(
       c.region.yields.push(widenIn(c.region, y, t));
       outs.push(keep(x, b.newValue(t)));
       const out = outs[outs.length - 1];
+      if (sums && t.shape.length === 1 && plainList(x) && plainList(y))
+        plainChoices.add(out);
       if (gated) {
         rowsParams.add(out);
         rowsElements.set(

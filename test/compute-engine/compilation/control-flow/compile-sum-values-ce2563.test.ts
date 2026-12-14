@@ -369,6 +369,18 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       check(['Filter', mixed, ['Function', ['Not', test], 'v']]);
     });
 
+    test('counts and searches bind mixed elements to the predicate', () => {
+      const isBoolean = ['MatchesType', 'v', ['TypeFrom', "'boolean'"]];
+      for (const input of [map, ['Take', map, 0], ['Drop', map, 1]]) {
+        check(['Count', input]);
+        check(['IsEmpty', input]);
+        for (const head of ['Count', 'CountIf', 'Any', 'All', 'IndexWhere']) {
+          check([head, input, ['Function', isBoolean, 'v']]);
+          check([head, input, ['Function', ['If', isBoolean, 'v', ['Equal', 'v', 0]], 'v']]);
+        }
+      }
+    });
+
     test('no implicit narrowing through a predicate or a loop', () => {
       const ce = new ComputeEngine();
       ce.declare('n', 'integer');
@@ -376,6 +388,9 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       const kept = ['Filter', map, predicate];
       for (const expr of [
         ['Sum', kept],
+        ['Any', map],
+        ['All', map],
+        ...['Count', 'Any', 'All'].map((head) => [head, map, ['Function', 'v', 'v']]),
         ['Filter', map, ['Function', 'v', 'v']],
         ['Fold', ['Function', ['Add', 'a', 'v'], 'a', 'v'], 0, kept],
         ['Fold', ['Function', 'v', 'a', 'v'], 0, map],
@@ -524,6 +539,25 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       }
     });
 
+    test('a single list test selects numeric lists of different lengths', () => {
+      const one = ['List', 1];
+      const two = ['List', 2.5, 3];
+      const next = ['Equal', 'n', 1];
+      const test = ['MatchesType', 'v', ['TypeFrom', "'list'"]];
+      for (const value of [
+        ['If', isZero, 'False', ['If', next, one, two]],
+        ['If', isZero, 'False', ['If', next, ['List'], two]],
+        ['If', isZero, two, ['If', next, 'False', one]],
+        ['If', isZero, one, ['If', next, 'False', two]],
+        ['If', isZero, ['If', next, 0, two], ['If', next, 'True', ['Range', 1, 'n']]],
+      ]) {
+        expect(check(value).code).not.toMatch(/typeof|Array\.isArray/);
+        for (const head of ['Length', 'Sum'])
+          check(['Block', ['Declare', 'v', 'unknown', value],
+            ['If', test, [head, 'v'], 0]]);
+      }
+    });
+
     test('each mapped list carries its own length', () => {
       const item = ['If', ['Equal', 'i', 1], 0, ['Range', 1, 'i']];
       const values = ['Map', ['Function', item, 'i'], ['Range', 1, 'n']];
@@ -552,6 +586,7 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       const test = ['MatchesType', 'v', ['TypeFrom', "'list'"]];
       const kept = ['Filter', values, ['Function', test, 'v']];
       check(kept);
+      check(['Count', values, ['Function', test, 'v']]);
       const step = ['Add', 'a', ['If', test, ['First', 'v'], 'v']];
       for (const list of [values, kept])
         check(['Fold', ['Function', step, 'a', 'v'], 0, list]);
@@ -661,7 +696,7 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
         ['If', isZero, 0, ['Tuple', 1, 2]],
         ['If', isZero, 0, ['List', ['List', 1]]],
         ['If', isZero, 0, ['Map', ['Function', ['Greater', 'i', 1], 'i'], ['Range', 1, 'n']]],
-        ['If', isZero, ['List', 1, 2], choice],
+        ['If', isZero, 0, ['If', ['Equal', 'n', 1], 'L', ['List', 1]]],
         ['ReplaceAt', ['List', 1], 2, ['List', 7]],
         [
           'Fold',

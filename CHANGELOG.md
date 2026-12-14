@@ -41,6 +41,14 @@
 - **Callbacks over mixed lists can use `Length`, `StartsWith` and `EndsWith`
   on strings** (#638) after an explicit type test such as `v is string`.
 
+- **JavaScript now compiles predicates over mixed lists** (#638).
+  `Count`, `CountIf`, `Any`, `All` and `IndexWhere` can test each element's
+  type. `Count(L)` and `IsEmpty(L)` also work on mixed lists.
+
+- **A JavaScript conditional can return a scalar or numeric lists of
+  different lengths** (#638). For example,
+  `If(n == 1, False, If(n == 2, [1, 2], [1]))` now compiles.
+
 ## 0.222.0 _2026-12-14_
 
 ### Breaking Changes

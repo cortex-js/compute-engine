@@ -1291,11 +1291,7 @@ export function listLowering(cx: Lowering) {
         `\`${e.operator}\` of a function that is not a literal of one parameter`
       );
     const s = source(
-      isFunction(e, 'Filter')
-        ? cx.listOperand(l)
-        : !filter && isFunction(e, 'Map')
-          ? cx.moved(l)
-          : l
+      filter ? cx.listOperand(l) : isFunction(e, 'Map') ? cx.moved(l) : l
     );
     // The element of a list that the interpreter holds is a value that it
     // holds (`heldList()`): a search can read it as a list (CE-646).
@@ -2435,7 +2431,7 @@ export function listLowering(cx: Lowering) {
    *  declines. */
   const quantifier = (e: Fn): V => {
     const effects = b.changes();
-    const s = source(e.ops[0]);
+    const s = source(e.nops === 1 ? e.ops[0] : cx.listOperand(e.ops[0]));
     let kept: V;
     if (e.nops === 1) kept = over(e, s, '', (x) => x, true, e);
     else {
@@ -4116,6 +4112,7 @@ export function listLowering(cx: Lowering) {
     }
     // The operators of a list.
     const effects = b.changes();
+    const byIndex = h === 'CountIf' || h === 'IndexWhere';
     const s =
       h === 'Append' ||
       h === 'DeleteAt' ||
@@ -4126,16 +4123,15 @@ export function listLowering(cx: Lowering) {
       h === 'DropWhile' ||
       h === 'FlatMap' ||
       h === 'Scan' ||
-      h === 'CountIf' ||
+      byIndex ||
       h === 'Find' ||
-      h === 'IndexWhere' ||
       h === 'Position' ||
       h === 'ArgMax' ||
       h === 'ArgMin' ||
       h === 'MaxBy' ||
       h === 'MinBy' ||
       h === 'RandomSample'
-        ? source(e.ops[0])
+        ? source(byIndex ? cx.listOperand(e.ops[0]) : e.ops[0])
         : undefined;
     if (s === undefined) return undefined;
     // The interpreter's list is lazy: it reads the elements it needs only.
@@ -4571,11 +4567,13 @@ export function listLowering(cx: Lowering) {
     const other = more(e);
     if (other !== undefined) return other;
     const effects = b.changes();
-    // A slice moves whole elements. Its index mapping needs only the
-    // length, so the elements can keep all the arms of a sum.
-    const s = source(SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]);
+    // A slice moves whole elements. A count reads only the length.
+    const lengthOnly = h === 'Count' || h === 'IsEmpty';
+    const s = source(
+      lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]
+    );
     const n = s.length;
-    if (h === 'Count' || h === 'IsEmpty')
+    if (lengthOnly)
       return h === 'Count' ? n : cx.apply(e, 'Equal', [n, integer(0)]);
     // The interpreter's list is lazy: it reads the elements kept only.
     if (b.changes() > effects) decline(e, `${h} of a list with an effect`);

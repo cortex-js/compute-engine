@@ -1888,7 +1888,11 @@ The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
 For the mixed list `L` produced by the `Map` above at `n = 3`,
 `Filter(L, v ↦ v is boolean)` gives `[true, true]` and
 `Fold((a, v) ↦ a + If(v is boolean, 1, 0), 0, L)` gives `2`.
-The predicate must return a boolean. The filtered list keeps the input
+With `p = v ↦ v is boolean`, `Count(L, p)` and `CountIf(L, p)` give 2,
+`Any(L, p)` gives true, `All(L, p)` gives false and `IndexWhere(L, p)`
+gives 2, the first matching position. `Count(L)` and `IsEmpty(L)`
+read only the length. Without a predicate, `Any` and `All` still require
+boolean elements. The predicate must return a boolean. The filtered list keeps the input
 element type, so a subsequent callback must still test an element before
 using it as a number. A seeded fold can bind a mixed element while its
 accumulator keeps a single type. A seedless reduction over the same list
@@ -1899,6 +1903,9 @@ numeric `Range`, `Map` or `Filter` of variable length. For example, after
 `let v = if n == 1 { false } else { 1..n }`, the expression
 `if v is list { length(v) } else { 0 }` gives 0, 2 and 3 at integer inputs
 1, 2 and 3. Only the list branch reads the array length.
+Two numeric lists of different lengths can share one list arm.
+For example, `If(n == 1, False, If(n == 2, [1, 2], [1]))` gives
+`false`, `[1, 2]` and `[1]` at the same inputs.
 A named function can return the same choice, with an inferred result or
 a declaration such as `boolean | list<integer>`. A fixed width in the
 declaration still requires proof of that width in the body.
@@ -1944,8 +1951,7 @@ whose value is an operand is not made such a value at all, and keeps the
 cause "arms of two types". These cases decline too:
 
 - an arm that is a host list, a nested list, a tuple, a record, a complex
-  number, a colour or `Nothing`, or two list alternatives of different
-  widths within one sum (R3);
+  number, a colour or `Nothing` (R3);
 - `v is integer` where the number can be a real (`if x > 0 { x } else
   { "neg" }`): one test does not tell an integer from a real;
 - a write of `v` in the arm that a test of `v` selects, a loop that writes a
