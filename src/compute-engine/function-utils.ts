@@ -5795,14 +5795,14 @@ export function snapshotRunVariables(
               ),
               next,
               shadowed,
-              evaluated
+              stateOf
             );
     let entry = memo.get(e);
     if (entry === undefined) memo.set(e, (entry = new Map()));
     entry.set(key, result);
     return result;
   };
-  const evaluated = evaluatedCalculusNodesOf(value);
+  const stateOf = calculusStateOf(value);
   return walk(value, undefined);
 }
 
@@ -5817,43 +5817,40 @@ function isCalculusNodeWithNoVariable(e: Expression): boolean {
   return e.operator === 'Series' && e.ops[1] === undefined;
 }
 
+type CalculusState = 'evaluated' | 'held' | 'unknown';
+
 /**
- * The `D` and `Series` nodes that write no variable
- * (`isCalculusNodeWithNoVariable()`) in the parts of the evaluated value
- * `root` that were evaluated.
+ * Classify a call result on the first calculus query. Only a definitely
+ * evaluated node may be evaluated again after choosing its variable. Only
+ * a definitely held node may be wrapped at a point: wrapping an evaluated
+ * derivative that stayed symbolic can recurse indefinitely under .N().
  *
- * An operand was evaluated when its operator declares the role `value` for
- * it (`List`, the condition of an `If`), when the operator is not lazy and
- * declares no roles, and for each operand of `Add` and `Multiply`, which are
- * lazy, declare no roles, and evaluate each operand. The values of a
- * dictionary were evaluated too. The other operands were not (a branch of an
- * undecided `If`, a `Hold`, the body of a function literal, an operand of a
- * lazy operator that declares no roles, whose handler alone tells which
- * operands it evaluated).
- *
- * A node that is also in a part that was not evaluated (one node shared by
- * the two parts) is left out: the rewrite of a node is the same at each of
- * its occurrences.
+ * An operator can share a subtree across roles. Visit it once per state
+ * and treat conflicting occurrences as unknown.
  */
-function evaluatedCalculusNodes(root: Expression): ReadonlySet<Expression> {
-  const found = new Set<Expression>();
-  const held = new Set<Expression>();
-  const seenEvaluated = new Set<Expression>();
-  const seenHeld = new Set<Expression>();
-  const visit = (e: Expression, evaluated: boolean): void => {
-    const seen = evaluated ? seenEvaluated : seenHeld;
-    if (seen.has(e)) return;
+function calculusStateOf(root: Expression): (node: Expression) => CalculusState {
+  let states: Map<Expression, number>;
+  const evaluated = 1;
+  const held = 2;
+  const unknown = 4;
+  const visit = (e: Expression, state: number): void => {
+    if (!isDictionary(e) && (!isFunction(e) || e._numericStore !== undefined))
+      return;
+    const seen = states.get(e) ?? 0;
+    if ((seen & state) !== 0) return;
+    states.set(e, seen | state);
     if (isDictionary(e)) {
-      seen.add(e);
-      for (const key of e.keys) visit(e.get(key)!, evaluated);
+      for (const key of e.keys) visit(e.get(key)!, state);
       return;
     }
-    if (!isFunction(e) || e._numericStore !== undefined) return;
-    seen.add(e);
-    if (isCalculusNodeWithNoVariable(e)) {
-      (evaluated ? found : held).add(e);
+    if (state === held) {
+      for (const op of e.ops) visit(op, held);
       return;
     }
+    // An attempted derivative can still contain its original formula.
+    // Its raw operand role does not prove the formula was held.
+    if (isCalculusNodeWithVariable(e) || isCalculusNodeWithNoVariable(e))
+      return;
     const def = e.operatorDefinition;
     const roles = def?.operands?.(e.ops);
     const allEvaluated =
@@ -5862,20 +5859,30 @@ function evaluatedCalculusNodes(root: Expression): ReadonlySet<Expression> {
       (!def.lazy ||
         isLibraryOperator(e, 'Add') ||
         isLibraryOperator(e, 'Multiply'));
-    e.ops.forEach((op, i) =>
-      visit(op, evaluated && (allEvaluated || roles?.[i]?.kind === 'value'))
-    );
+    e.ops.forEach((op, i) => {
+      const role = roles?.[i];
+      if (role !== undefined && role.kind !== 'value') visit(op, held);
+      else if (allEvaluated || role !== undefined) visit(op, state);
+      else visit(op, unknown);
+    });
   };
-  visit(root, true);
-  for (const node of held) found.delete(node);
-  return found;
+  return (node) => {
+    if (states === undefined) {
+      states = new Map();
+      visit(root, evaluated);
+    }
+    const state = states.get(node);
+    if (state === evaluated) return 'evaluated';
+    if (state === held) return 'held';
+    return 'unknown';
+  };
 }
 
 /**
  * `rebuilt`, the node `e` with some variables of the run replaced by their
  * values (`snapshotRunVariables()`, `bindingKeyedSubs()`), evaluated when
  * `e` is a `D` or a `Series` node that writes no variable, in a part of the
- * value that was evaluated (`evaluated`, from `evaluatedCalculusNodes()`),
+ * value that was evaluated (`stateOf`, from `calculusStateOf()`),
  * and `rebuilt` writes a variable that holds no value.
  *
  * The replacement can make a node whose canonical form chooses a variable:
@@ -5918,7 +5925,7 @@ function withChosenVariableEvaluated(
   rebuilt: Expression,
   ops: ReadonlyArray<Expression>,
   shadowed: ReadonlySet<string> | undefined,
-  evaluated: () => ReadonlySet<Expression>
+  stateOf: (node: Expression) => CalculusState
 ): Expression {
   if (
     rebuilt === e ||
@@ -5952,7 +5959,7 @@ function withChosenVariableEvaluated(
       (node as unknown as Inert)._declinedByHandler = true;
     return node;
   }
-  if (!evaluated().has(e)) return rebuilt;
+  if (stateOf(e) !== 'evaluated') return rebuilt;
   return rebuilt.evaluate();
 }
 
@@ -5963,7 +5970,7 @@ function withChosenVariableEvaluated(
  * parameter that `subs` replaces, and every other candidate holds a value;
  * `undefined` otherwise. The node is
  * evaluated when it is in a part of the value that was evaluated
- * (`evaluated`), as the node with the variable written is: the call frame
+ * (`stateOf`), as the node with the variable written is: the call frame
  * still holds the value of the parameter, so the derivative is read at that
  * value. The caller replaces the parameters in the result.
  *
@@ -5992,7 +5999,7 @@ function withParameterAsVariable(
     shadowed: ReadonlySet<string> | undefined
   ) => Expression | undefined,
   shadowed: ReadonlySet<string> | undefined,
-  evaluated: () => ReadonlySet<Expression>
+  stateOf: (node: Expression) => CalculusState
 ): Expression | undefined {
   if (
     !isFunction(app) ||
@@ -6032,8 +6039,14 @@ function withParameterAsVariable(
     [formula, ce.symbol(parameters[0])],
     { scope: app.localScope }
   );
-  return evaluated().has(app) ? rebuilt.evaluate() : rebuilt;
+  return stateOf(app) === 'evaluated' ? rebuilt.evaluate() : rebuilt;
 }
+
+type DerivativePoint = {
+  node: Expression;
+  params: string[];
+  values: Expression[];
+};
 
 /**
  * The derivative or the series `app` at the values of the parameters of the
@@ -6041,7 +6054,7 @@ function withParameterAsVariable(
  * `EvaluateAt(Function(D(f, t), t), 2)`, when `app` is a canonical `D` or
  * `Series` whose variables include a parameter that `subs` replaces;
  * `undefined` otherwise. The caller passes only a node that the call did
- * not evaluate (`heldCalculusNodesOf()`). `ops` are the operands of `app`
+ * not evaluate (`calculusStateOf()`). `ops` are the operands of `app`
  * after the replacement of the other names. `written` is the node before
  * the capture-avoiding replacement renamed its variable (`app` itself when
  * it did not): its variable tells which parameter it is.
@@ -6069,6 +6082,7 @@ function withParameterAsVariable(
  * 2)`, which is `4t`.
  */
 function derivativeAtArgument(
+  points: Map<Expression, DerivativePoint>,
   app: Expression,
   ops: ReadonlyArray<Expression>,
   subs: ReadonlyArray<ParameterSub>,
@@ -6120,6 +6134,22 @@ function derivativeAtArgument(
     values.push(value);
   }
   if (params.length === 0) return undefined;
+  // Keep overlapping derivatives together. In D(D(s*t^2,t,s),t),
+  // applying the inner derivative at s first hides its dependence on t
+  // from the outer derivative. Move that point to the complete derivative.
+  const inner = points.get(ops[0]);
+  if (
+    app.operator === 'D' &&
+    inner !== undefined &&
+    isFunction(inner.node, 'D') &&
+    inner.node.ops.some(
+      (v, i) => i > 0 && isSymbol(v) && params.includes(v.symbol)
+    )
+  ) {
+    params.push(...inner.params);
+    values.push(...inner.values);
+    ops = [inner.node, ...ops.slice(1)];
+  }
   const node = ops.every((op, i) => op === app.ops[i])
     ? app
     : ce.function(app.operator, ops, { scope: app.localScope });
@@ -6128,7 +6158,9 @@ function derivativeAtArgument(
     ...params.map((p) => ce.symbol(p)),
   ]);
   const point = values.length === 1 ? values[0] : ce.function('Tuple', values);
-  return ce.function('EvaluateAt', [literal, point]);
+  const result = ce.function('EvaluateAt', [literal, point]);
+  points.set(result, { node, params, values });
+  return result;
 }
 
 /**
@@ -6171,88 +6203,6 @@ function symbolOccurrences(
   };
   visit(expr);
   return found;
-}
-
-/**
- * A memo of `evaluatedCalculusNodes(root)`, computed at the first call: most
- * values have no `D` or `Series` with no variable.
- */
-function evaluatedCalculusNodesOf(
-  root: Expression
-): () => ReadonlySet<Expression> {
-  let nodes: ReadonlySet<Expression> | undefined;
-  return () => (nodes ??= evaluatedCalculusNodes(root));
-}
-
-/**
- * The `D` and `Series` nodes that write a variable
- * (`isCalculusNodeWithVariable()`) in the parts of the evaluated value
- * `root` that were certainly not evaluated, computed at the first call.
- *
- * A part was not evaluated when it is an operand whose role, declared by
- * its operator, is not `value` (a branch of an `If`), or is inside such an
- * operand. An operand of an operator that declares no roles and is lazy
- * (other than `Add` and `Multiply`), or that has no definition, may have
- * been evaluated: its handler alone tells. A node with an occurrence in a
- * part that was or may have been evaluated is left out.
- *
- * This is the reverse of the choice of `evaluatedCalculusNodes()`: the
- * nodes of this set are rewritten as values at a point
- * (`derivativeAtArgument()`), and the rewrite of a node that was evaluated
- * and stayed as it is makes the evaluation of the point give the same node
- * again, with no end under `.N()`.
- */
-function heldCalculusNodesOf(root: Expression): () => ReadonlySet<Expression> {
-  let nodes: ReadonlySet<Expression> | undefined;
-  return () => {
-    if (nodes !== undefined) return nodes;
-    const EVALUATED = 0;
-    const MAYBE = 1;
-    const HELD = 2;
-    const held = new Set<Expression>();
-    const other = new Set<Expression>();
-    const seen = [new Set<Expression>(), new Set<Expression>(), new Set()];
-    const visit = (e: Expression, state: number): void => {
-      if (seen[state].has(e)) return;
-      if (isDictionary(e)) {
-        seen[state].add(e);
-        for (const key of e.keys) visit(e.get(key)!, state);
-        return;
-      }
-      if (!isFunction(e) || e._numericStore !== undefined) return;
-      seen[state].add(e);
-      if (isCalculusNodeWithVariable(e) || isCalculusNodeWithNoVariable(e)) {
-        (state === HELD ? held : other).add(e);
-        // A node in a held node is held too: in `D(D(t^2·s^2, t), s)`,
-        // each `D` is at the value of its own parameter. The nodes in a
-        // node that was or may have been evaluated are left out.
-        if (state !== HELD) return;
-      }
-      if (state === HELD) {
-        for (const op of e.ops) visit(op, HELD);
-        return;
-      }
-      const def = e.operatorDefinition;
-      const roles = def?.operands?.(e.ops);
-      const allEvaluated =
-        def !== undefined &&
-        roles === undefined &&
-        (!def.lazy ||
-          isLibraryOperator(e, 'Add') ||
-          isLibraryOperator(e, 'Multiply'));
-      e.ops.forEach((op, i) => {
-        const role = roles?.[i];
-        if (role !== undefined && role.kind !== 'value') visit(op, HELD);
-        else if (state === EVALUATED && (allEvaluated || role !== undefined))
-          visit(op, EVALUATED);
-        else visit(op, MAYBE);
-      });
-    };
-    visit(root, EVALUATED);
-    for (const node of other) held.delete(node);
-    nodes = held;
-    return nodes;
-  };
 }
 
 /** True when `e` is a canonical `D` or `Series` that writes a variable. */
@@ -6727,11 +6677,10 @@ function bindingKeyedSubs(
   // that rebuild, which keeps its source offsets, except a node whose
   // variable is a parameter (`withParameterAsVariable()`), which is rebuilt
   // with that variable.
-  const evaluated = evaluatedCalculusNodesOf(expr);
-  // A `D` or a `Series` with a variable that is a parameter, in a part that
-  // was not evaluated, is its value at the argument
-  // (`derivativeAtArgument()`).
-  const held = heldCalculusNodesOf(expr);
+  const stateOf = calculusStateOf(expr);
+  // Only combine points created by this substitution. A point already in
+  // the formula can have a different binding for the same variable name.
+  let points: Map<Expression, DerivativePoint> | undefined;
   // The nodes that the capture-avoiding replacement renamed, keyed by their
   // renames: the variable of a node as written tells which parameter it
   // is. A rename rebuilds the whole node, so each function node in it is
@@ -6790,27 +6739,30 @@ function bindingKeyedSubs(
   ): Expression | undefined => {
     const replaced = visitApplication(app, ops, shadowed);
     if (replaced !== undefined) return replaced;
-    const written = writtenNode(app);
-    if (
-      kept?.has(app) !== true &&
-      kept?.has(written) !== true &&
-      held().has(written)
-    ) {
-      const atArgument = derivativeAtArgument(
+    if (isCalculusNodeWithVariable(app)) {
+      const written = writtenNode(app);
+      if (
+        kept?.has(app) ||
+        kept?.has(written) ||
+        stateOf(written) !== 'held'
+      )
+        return undefined;
+      return derivativeAtArgument(
+        (points ??= new Map()),
         app,
         ops,
         substituted,
         shadowed,
         written
       );
-      if (atArgument !== undefined) return atArgument;
     }
+    if (!isFunction(app) || !isCalculusNodeWithNoVariable(app)) return undefined;
     const inParameter = withParameterAsVariable(
       app,
       substituted,
       symbolValue,
       shadowed,
-      evaluated
+      stateOf
     );
     // The replacement in the rebuilt node keeps the names that a binder
     // around it shadows. A rebuilt node that was not evaluated is a `D` in
@@ -6823,18 +6775,22 @@ function bindingKeyedSubs(
       );
       const result = bindingKeyedSubs(inParameter, remaining, kept);
       if (
-        !held().has(written) ||
+        stateOf(writtenNode(app)) !== 'held' ||
         !isFunction(result) ||
         !isCalculusNodeWithVariable(result)
       )
         return result;
       return (
-        derivativeAtArgument(result, result.ops, remaining, shadowed) ?? result
+        derivativeAtArgument(
+          (points ??= new Map()),
+          result,
+          result.ops,
+          remaining,
+          shadowed
+        ) ?? result
       );
     }
     if (
-      !isFunction(app) ||
-      !isCalculusNodeWithNoVariable(app) ||
       !ops.every((op) => op.isValid) ||
       ops.every((op, i) => op === app.ops[i])
     )
@@ -6847,7 +6803,7 @@ function bindingKeyedSubs(
       rebuilt,
       ops,
       shadowed,
-      evaluated
+      stateOf
     );
     return value === rebuilt ? undefined : value;
   };

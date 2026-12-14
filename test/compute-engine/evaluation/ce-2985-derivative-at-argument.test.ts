@@ -8,8 +8,8 @@
  * 2)` (`derivativeAtArgument()`, `function-utils.ts`). A `Series` in the
  * parameter is kept at the argument the same way.
  */
-import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { executeEpsil } from '../../../src/epsil.js';
 
 function run(src: string): { ce: ComputeEngine; value: any } {
   const ce = new ComputeEngine();
@@ -44,6 +44,18 @@ describe('a derivative in a parameter, at the argument of the call', () => {
       'let g = (t, s) => if u > 0 { D(t^3 * s^2, t, s) } else { 0 }; g(2, 3)',
       'If(0 < u, {((t, s) => D(t^3 * s^2, t, s))|_((2, 3))}, {0})',
       '72',
+    ],
+    [
+      'a mixed derivative differentiated again in one variable',
+      'let g = (t, s) => if u > 0 { D(D(t^2 * s, t, s), t) } else { 0 }; g(2, 3)',
+      'If(0 < u, {((t, s) => D(D(s * t^2, t, s), t))|_((2, 3))}, {0})',
+      '2',
+    ],
+    [
+      'a mixed derivative with a nonconstant result',
+      'let g = (t, s) => if u > 0 { D(D(t^2 * s^2, t, s), s) } else { 0 }; g(2, 3)',
+      'If(0 < u, {((s, t) => D(D(s^2 * t^2, t, s), s))|_((3, 2))}, {0})',
+      '8',
     ],
     [
       'a nested derivative',
