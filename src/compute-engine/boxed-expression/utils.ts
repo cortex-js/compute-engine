@@ -404,13 +404,15 @@ const CLOSED_FORM_HEADS = new Set([
 
 /**
  * Whether `expr` is a call that `reduceClosedFormCall()` evaluates: a call of
- * a library operator of `CLOSED_FORM_HEADS`, with one operand for `Sum`. The
- * test does not evaluate anything.
+ * a library operator of `CLOSED_FORM_HEADS`, with one operand for `Sum`, and
+ * with no call of an operator declared with an effect (`pure: false`) in its
+ * operands: the preparation of an operand does not run a declared effect, as
+ * in `reduceHostCall()`. The test does not evaluate anything.
  */
 export function isClosedFormCandidate(expr: Expression): boolean {
   if (!CLOSED_FORM_HEADS.has(expr.operator) || !isFunction(expr)) return false;
   if (expr.operator === 'Sum' && expr.nops > 1) return false;
-  return isLibraryOperator(expr);
+  return isLibraryOperator(expr) && expr.isPure;
 }
 
 /**

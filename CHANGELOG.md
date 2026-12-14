@@ -98,6 +98,13 @@
   gave `0`. It now stays unevaluated, as the same sum over `Slice` does
   (CE-2966).
 
+- **`Expand` does not run a function declared `pure: false` inside a sum of
+  a list, a determinant, a trace, a dot product, a norm or a mean.** With
+  `Out` declared `pure: false`,
+  `["Expand", ["Sum", ["List", ["Out", 2]]]]` ran the handler of `Out` and
+  gave its value. It now stays unevaluated, as
+  `["Expand", ["Multiply", "x", ["Out", 2]]]` does (CE-2802).
+
 ## 0.221.0 _2026-12-13_
 
 ### New Features
