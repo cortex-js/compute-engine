@@ -130,9 +130,16 @@ describe('Tycho item 249 — Sum/Product over a scalar-or-collection union', () 
   });
 
   it('the witness: `.total` of a helper returning a list or a scalar', () => {
-    // The body of `h` is a `Which` whose branches are a list and a number.
+    // The body of `h` is a `Which` whose branches are a fixed-width numeric
+    // list and a number. On JavaScript `h(x)` compiles to a value whose type
+    // is known only when the code runs, and `Sum` reads it with no test of
+    // its type, so the compilation declines with `outside-profile`
+    // (`docs/COMPILATION-MODEL.md`, "A value of a type known only when the
+    // code runs").
     const expr = ce.box(['Sum', ['h', 'x']]);
-    expectUnsettled(expr);
+    const r = compile(expr, { to: 'javascript' });
+    expect(r.success).toBe(false);
+    expect(r.diagnostic?.code).toBe('outside-profile');
     expect(interpret(expr, true)).toBe(3);
     expect(interpret(expr, false)).toBe(-1);
   });
