@@ -6,9 +6,8 @@ import type { MathJsonExpression } from '../../../src/math-json';
 // variable, the test of "is a collection" read the value the variable held
 // when the expression was boxed. After the variable was assigned a scalar,
 // the outdated `Reduce` form gave an `incompatible-type` error, while the
-// same `Product` boxed after the assignment gave the scalar. A variable that
-// can be assigned a value that is not a collection (an inferred type, or a
-// declared type that is not a collection type) now keeps the `Product` head,
+// same Product boxed after the assignment gave the scalar. A variable
+// declared to admit both kinds of values keeps the Product head,
 // and its value is read at evaluation time. A variable declared with a
 // collection type always holds a collection and is still rewritten.
 
@@ -45,9 +44,9 @@ describe('A big operator boxed before a variable is assigned again', () => {
   });
 
   test('Product: list, then a scalar, with no declaration', () => {
-    expect(
+    expect(() =>
       evaluateAfterReassignment('Product', ['List', 1, 2], 5)
-    ).toEqual({ late: '5', fresh: '5' });
+    ).toThrow(/not compatible/);
   });
 
   test('Product: list, then another list', () => {

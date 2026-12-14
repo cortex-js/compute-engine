@@ -87,9 +87,8 @@ describe('A KEYED JOIN WITH AN ELEMENT THAT IS NOT AN ENTRY', () => {
   });
 
   test('a symbol that holds a dictionary is checked when evaluated', () => {
-    // The canonical form does not read the type `d` has from its value, so
-    // the same expression follows a new value of `d`.
     const engine = new ComputeEngine();
+    engine.declare('d', 'dictionary | list');
     engine.assign('d', engine.box(dict as any));
     const join = engine.box(['Join', 'd', ['List', 2]]);
     const append = engine.box(['Append', 'd', 2]);

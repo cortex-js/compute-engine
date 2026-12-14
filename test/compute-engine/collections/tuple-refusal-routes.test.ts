@@ -33,8 +33,8 @@ describe('A TUPLE WHOSE TYPE WAS INFERRED FROM A VALUE', () => {
     expect(ce.box(['PointX', 'p']).evaluate().toString()).toBe('1');
     expect(ce.box(['Abs', 'p']).evaluate().toString()).toBe('sqrt(5)');
     expect(e.evaluate().toString()).toMatch(REFUSED);
-    ce.assign('p', 1);
-    expect(e.evaluate().toString()).toBe('sin(1)');
+    expect(() => ce.assign('p', 1)).toThrow(/not compatible/);
+    expect(e.evaluate().toString()).toMatch(REFUSED);
   });
 
   test.each([
@@ -46,8 +46,10 @@ describe('A TUPLE WHOSE TYPE WAS INFERRED FROM A VALUE', () => {
     expect(e.isValid).toBe(true);
     expect(e.type.toString()).toBe('error');
     expect(e.evaluate().toString()).toMatch(REFUSED);
-    ce.assign('p', 1);
-    expect(e.evaluate().toString()).toBe(value);
+    expect(() => ce.assign('p', 1)).toThrow(/not compatible/);
+    const fresh = new ComputeEngine();
+    fresh.assign('p', 1);
+    expect(fresh.box(json as any).evaluate().toString()).toBe(value);
   });
 });
 
@@ -104,14 +106,15 @@ describe('A POLYTYPE READS THE BOUND AT THE POSITION OF THE TUPLE', () => {
     expect(e.type.toString()).toBe('error');
     expect(e.evaluate().toString()).toMatch(REFUSED);
     expect((await e.evaluateAsync()).toString()).toMatch(REFUSED);
-    ce.assign('q', 2);
-    expect(e.evaluate().toString()).toBe('7');
+    expect(() => ce.assign('q', 2)).toThrow(/not compatible/);
     // A symbol declared `any` that holds a tuple.
     const ce2 = host(signature);
     ce2.declare('r', 'any');
     const e2 = ce2.box(['H', 'r', 1]);
     ce2.assign('r', ce2.box(['Tuple', 1, 2]));
     expect(e2.evaluate().toString()).toMatch(REFUSED);
+    ce2.assign('r', 2);
+    expect(e2.evaluate().toString()).toBe('7');
   });
 });
 

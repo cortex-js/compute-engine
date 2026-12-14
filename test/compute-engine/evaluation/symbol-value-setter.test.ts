@@ -108,14 +108,15 @@ describe('BoxedSymbol.value setter applies the type rules of assign', () => {
     expect(n.value?.toString()).toBe('5');
   });
 
-  test('a value that does not fit an inferred type widens it, as assign does', () => {
+  test('the setter rejects an incompatible reassignment and allows widening', () => {
     ce.assign('m', 1);
     const m = ce.expr('m');
-    m.value = ce.string('hi');
-    ce.assign('m2', 1);
-    ce.assign('m2', ce.string('hi'));
-    expect(m.type.toString()).toBe(ce.expr('m2').type.toString());
-    expect(m.type.matches('string')).toBe(true);
+    expect(() => {
+      m.value = ce.string('hi');
+    }).toThrow(/not compatible/);
+    expect(m.value?.toString()).toBe('1');
+    m.value = 1.5;
+    expect(m.type.toString()).toBe('real');
   });
 
   test('a value that does not fit a declared type is refused', () => {

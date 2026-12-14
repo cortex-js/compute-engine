@@ -1,6 +1,5 @@
 import type { Expression } from '../global-types.js';
 import { isLibraryOperator, sameOperator } from '../library-shadowing.js';
-import { releaseValueRefusals } from './value-refusal.js';
 import {
   isFoldBarrierProduct,
   isFunction,
@@ -101,15 +100,9 @@ export function flatten<T extends ReadonlyArray<Expression> | Expression[]>(
     const ys: Expression[] = [];
     for (const x of xs) {
       // If the operator matches, flatten the expression
-      if (
-        isFunction(x) &&
-        (x.operator === 'Sequence' || isCallOf(x, operator))
-      ) {
-        // The node that takes the operands of `x` owns its errors in their
-        // place (`releaseValueRefusals()`).
-        releaseValueRefusals(x);
+      if (isFunction(x) && (x.operator === 'Sequence' || isCallOf(x, operator)))
         for (const y of flatten(x.ops, operator, canonicalize)) ys.push(y);
-      } else ys.push(x);
+      else ys.push(x);
     }
     return ys as T;
   }
@@ -157,11 +150,10 @@ export function flattenHoldingBarriers<
       continue;
     }
     // Lift the requested operator and `Sequence`, still holding barriers back
-    if (isFunction(x) && (x.operator === 'Sequence' || isCallOf(x, operator))) {
-      releaseValueRefusals(x);
+    if (isFunction(x) && (x.operator === 'Sequence' || isCallOf(x, operator)))
       for (const y of flattenHoldingBarriers(x.ops, operator, canonicalize))
         ys.push(y);
-    } else ys.push(x);
+    else ys.push(x);
   }
   return ys as T;
 }

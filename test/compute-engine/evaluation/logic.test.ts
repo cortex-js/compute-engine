@@ -1482,13 +1482,13 @@ describe('And/Or are SHORT-CIRCUIT forms (fixed 2026-08-15)', () => {
         return sc.expr(['List', 'True', 'False']);
       },
     });
-    sc.assign('scXs', sc.expr(['List', 'True', 'False']));
+    sc.assign('scFlags', sc.expr(['List', 'True', 'False']));
     expect(run(['And', 'False', ['List', 'True', 'False']])).toEqual([
       'List',
       'False',
       'False',
     ]);
-    expect(run(['And', 'False', 'scXs'])).toEqual(['List', 'False', 'False']);
+    expect(run(['And', 'False', 'scFlags'])).toEqual(['List', 'False', 'False']);
     expect(run(['And', 'False', ['scL']])).toEqual(['List', 'False', 'False']);
     expect(calls).toEqual(['L']);
     expect(sc.expr(['And', 'False', ['scL']]).type.toString()).toBe(

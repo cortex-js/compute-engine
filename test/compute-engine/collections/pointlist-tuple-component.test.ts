@@ -82,9 +82,9 @@ describe('a tuple-typed component is refused when the call is boxed', () => {
 });
 
 describe('a component whose value is a tuple is refused at evaluation', () => {
-  test('a symbol declared unknown that holds a point', () => {
+  test('a symbol that can hold a point or a list', () => {
     const ce = new ComputeEngine();
-    ce.declare('U', 'unknown');
+    ce.declare('U', 'tuple<integer, integer> | list<integer>');
     ce.assign('U', ce.box(['Tuple', 5, 6]));
     const expr = ce.box(['PointList', ['List', 1, 2], 'U']);
     // The canonical form does not read the value of the symbol.

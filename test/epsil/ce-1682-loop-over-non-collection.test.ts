@@ -139,6 +139,7 @@ describe('CE-1682: the run of a loop over a value that is not a collection', () 
     const ce = engine();
     ce.declare('s', 'integer');
     ce.assign('s', 0);
+    ce.declare('y', 'integer | list<integer>');
     ce.assign('y', 5);
     const loop = ce.box(['Loop', ['AddTo', 's', 'i'], ['Element', 'i', 'y']]);
     expect(loop.isValid).toBe(true);

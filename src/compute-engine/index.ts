@@ -4581,7 +4581,10 @@ export class ComputeEngine implements IComputeEngine {
    * The symbol should be a valid MathJSON symbol not a LaTeX string.
    *
    * If the symbol was not previously declared, it will be declared as a
-   * symbol of a type inferred from its value.
+   * symbol of a type inferred from its value. A first assignment can
+   * correct a type inferred from use. Later assignments can widen that
+   * type, but an incompatible value throws and leaves the binding intact.
+   * Declare a union before assigning to allow unrelated kinds of values.
    *
    * To more precisely define the type of the symbol, use `ce.declare()`
    * instead, which allows you to specify the type, value and other

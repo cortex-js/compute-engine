@@ -40,9 +40,11 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     expect(ce.box('a').type.toString()).toBe('integer');
     expect(ce._typeVersion).toBe(typeVersion);
     typeVersion = ce._typeVersion;
-    ce.assign('a', ce.string('hello'));
+    expect(() => ce.assign('a', ce.string('hello'))).toThrow(/not compatible/);
+    expect(ce._typeVersion).toBe(typeVersion);
+    ce.assign('a', 1.5);
     expect(ce._typeVersion).toBeGreaterThan(typeVersion);
-    expect(ce.box('a').type.toString()).toBe('string');
+    expect(ce.box('a').type.toString()).toBe('real');
   });
 
   test('the issue function: the value, and the types are not computed again at each call', () => {

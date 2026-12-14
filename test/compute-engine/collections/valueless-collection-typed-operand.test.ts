@@ -1294,14 +1294,15 @@ describe('a big op over a union with a non-broadcast enumerable branch', () => {
     }
   });
 
-  // The type of `p` is inferred from its value, so the refusal waits for the
+  // The declaration permits a tuple or a list, so the refusal waits for the
   // evaluation: the boxed call reduces the list assigned later.
-  it('refuses a tuple held by an inferred symbol only while it holds one', async () => {
+  it('refuses a tuple held by a union-typed symbol only while it holds one', async () => {
     for (const [operator, value] of [
       ['Sum', '3'],
       ['Product', '2'],
     ]) {
       const ce = new ComputeEngine();
+      ce.declare('p', 'tuple<integer, integer> | list<integer>');
       ce.assign('p', ce.box(['Tuple', 1, 2]));
       const e = ce.box([operator, 'p']);
       expect(e.evaluate().toString()).toMatch(/incompatible-type/);
@@ -1404,9 +1405,7 @@ describe('a big op over a union with a non-broadcast enumerable branch', () => {
     }
   });
 
-  // The type of `p` is inferred from its value: the refusal waits for the
-  // evaluation, and the list assigned later is reduced.
-  it('refuses a tuple held by an inferred symbol in Max and GCD only while it holds one', () => {
+  it('refuses a tuple held by a union-typed symbol in Max and GCD only while it holds one', () => {
     for (const [operator, value] of [
       ['Max', '6'],
       ['Min', '4'],
@@ -1414,6 +1413,7 @@ describe('a big op over a union with a non-broadcast enumerable branch', () => {
       ['LCM', '12'],
     ]) {
       const ce = new ComputeEngine();
+      ce.declare('p', 'tuple<integer, integer> | list<integer>');
       ce.assign('p', ce.box(['Tuple', 4, 6]));
       const e = ce.box([operator, 'p']);
       expect(e.isValid).toBe(true);

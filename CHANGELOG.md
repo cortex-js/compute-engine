@@ -2,6 +2,15 @@
 
 ### Breaking Changes
 
+- **An assignment establishes the type of a variable** (CE-2465).
+  After `n := "abc"`, assigning `n := 4` reports a type error and leaves
+  `n` unchanged. Numeric assignments can still widen the type, as in
+  `n := 1` followed by `n := 1.5`. Declare `n` as `string | number` before
+  the first assignment if both kinds of value are intended.
+- **Boxing preserves argument errors** (CE-2323). If `d` takes an integer
+  and `n := 1.5`, the boxed call `d(n)` keeps its error after `n := 2`.
+  Parse or box the original input again to check it with the new value.
+
 - **Epsil opens a block after a function or case arrow.** `() => {}`
   now returns `nothing`. Write `() => ({})` for an empty dictionary.
   Parenthesize existing dictionary bodies, as in `x => ({value: x})`.
@@ -69,15 +78,6 @@
   chosen, as in `Solve(y^2 + a = 1)` (several names and no `x`), the `Solve`
   now stays unevaluated, as `D` does, in place of a `Solve` with the error
   `missing` as its unknown.
-
-- **Arithmetic on a variable that held a string is checked again after the
-  variable gets a number** (CE-2465). With `n := "abc"`, the expressions
-  `n - 1`, `1 - n`, `\sqrt{n}`, `n + (n + 1)` and `\lb n` are
-  `incompatible-type` errors. After `n := 4`, the same expressions still
-  evaluated to these errors; they now evaluate to `3`, `-3`, `2`, `9` and `2`,
-  as the same expressions made after the assignment do. The `isValid` flag and
-  the type of the expression still describe the expression as it was when it
-  was made. An error that an evaluation gave stays an error.
 
 - **A numeric integral with a power singularity close to `1/x` at a
   nonzero bound has its value.** `\int_0^1 (1-x)^{-0.99993}\,dx` with

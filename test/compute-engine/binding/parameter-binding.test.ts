@@ -1432,6 +1432,7 @@ describe('A late argument beside a mapped parameter', () => {
           evaluate: fn(['Add', 'a', 'b'], 'a', 'b'),
         } as never);
       else define(ce, 'f', annotated);
+      ce.declare('u', 'number | list<number>');
       const x = ce.box([
         'f',
         ['NamedArgument', "'b'", 'u'],

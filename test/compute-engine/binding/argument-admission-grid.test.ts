@@ -56,7 +56,10 @@ const VALUES: [string, Json][] = [
 /** A symbol with no value, its declared type, and values of that type to
  * assign after the call is boxed. */
 const SYMBOLS: [string | undefined, Json[]][] = [
-  [undefined, [3, ['List', 1, 2], "'ab'"]],
+  // Each undeclared symbol gets its own first assignment.
+  [undefined, [3]],
+  [undefined, [['List', 1, 2]]],
+  [undefined, ["'ab'"]],
   ['real', [2.5]],
   ['string', ["'ab'"]],
   ['real | list<real>', [2.5, ['List', 1, 2]]],

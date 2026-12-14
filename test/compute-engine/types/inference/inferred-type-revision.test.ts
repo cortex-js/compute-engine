@@ -100,9 +100,10 @@ describe('an inferred type is revised when its value refutes it', () => {
     ce.assign('x', 2.5);
     expect(ce.box('y').type.toString()).toBe('real');
     ce.assign('z', 5);
-    ce.assign('x', ce.box(['List', 1, 2]));
+    expect(() => ce.assign('x', ce.box(['List', 1, 2]))).toThrow(
+      /not compatible/
+    );
     expect(ce.box('z').type.toString()).toBe('integer');
-    // …but a value that has become a collection is no longer a `number`.
-    expect(ce.box('y').type.matches('collection')).toBe(true);
+    expect(ce.box('y').type.toString()).toBe('real');
   });
 });

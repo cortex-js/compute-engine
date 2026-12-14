@@ -216,6 +216,7 @@ describe('CE-464: a callback stamped from the current value of a symbol', () => 
     ],
   ])('%s', (_name, first, second, fn, fresh) => {
     const ce2 = scopedEngine;
+    if (_name === 'a list symbol') ce2.declare('s', 'list');
     ce2.assign('s', ce2.box(first as any));
     const old = ce2.box(['Map', fn, 's'] as any);
     expect(old.evaluate().type.matches(old.type)).toBe(true);

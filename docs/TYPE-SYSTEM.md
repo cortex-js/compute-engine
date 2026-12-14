@@ -1802,7 +1802,20 @@ With `a = ce.parse('x + 1')`: `a.op1.type` is `number`,
 `a.op1.type` is `string`; after `ce.assign('x', ce.string('ab'))`, it is
 `string` too (the meet is `never`, so the definition wins).
 
-A parameter of a function literal with no annotation follows the same rule
+A first assignment can correct a type inferred from use. Once a value has
+established the type, a later assignment can widen it, as when an integer
+variable gets a real value. Assigning a number to a variable that holds a
+string fails and leaves the value and type unchanged. Clearing the value
+with `ce.assign('n', undefined)` keeps the type. To admit either kind of
+value, use `ce.declare('n', 'string | number')` before assigning.
+
+Boxing preserves the errors it finds. If `d` takes an integer and `n := 1.5`,
+a boxed `d(n)` keeps its argument error after `n := 2`. Box the original
+MathJSON again or parse the original source to repeat the check. Valid
+symbol references still read current values. Replacing a function definition
+can change the signature against which a call is checked.
+
+A parameter of a function literal with no annotation collects requirements
 while the literal is boxed (its body, and the rebinding of a body boxed
 before the literal): a use writes its requirement under the definition of
 the parameter in an environment of the literal, and a later use reads the

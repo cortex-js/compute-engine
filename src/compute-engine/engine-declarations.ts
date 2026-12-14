@@ -147,6 +147,7 @@ import {
   _BoxedValueDefinition,
   prepareValueWhenBoxed,
   refineConstructorPlaceholder,
+  widenLocalType,
 } from './boxed-expression/boxed-value-definition.js';
 import { countDeclaredHolder, uncountRemovedHolder } from './engine-scope.js';
 import {
@@ -3434,8 +3435,6 @@ function removeAssignedValue(ce: IComputeEngine, id: string): void {
       `Cannot remove the value of \`${id}\`: it is defined as a function, and a function definition has no value`
     );
   if (def.value.isConstant) throw new ConstantAssignmentError(id);
-  // The same setter as for any other value, so the cache versions advance as
-  // for any other write.
   setSymbolValue(ce, id, undefined);
   // An assignment gives the variable a value again: no `Declare` that has
   // not run waits to give it one (`_initializedByDeclaration`).
@@ -4244,12 +4243,9 @@ function assignNamedValue(
       ce._declareSymbolValue(id, { value });
       return ce;
     }
-    // The two rejections this install makes on sight of the existing
-    // definition and the new value — a constant target, a value that does not
-    // fit a DECLARED type — live in `assertAssignableValueDef` so the `Assign`
-    // operator's destructuring route can ask the same question WITHOUT writing
-    // (see `assertAssignable`).
-    const verdict = assertAssignableValueDef(ce, id, def.value, value);
+    // Check constraints first. The write below checks inferred types as
+    // it computes their widening, before changing the binding.
+    const verdict = assertAssignableValueDef(ce, id, def.value, value, 'write');
 
     // Everything from here to the value write is the DERIVE-AND-WRITE phase,
     // and it runs with the assumptions hidden. The validation above needed
@@ -4261,7 +4257,7 @@ function assignNamedValue(
     // closed-over variables are listed in
     // `docs/plans/2026-08-30-assumptions-write-audit.md`).
     const valueDef = def.value;
-    ce._withoutFacts(() => deriveAndWriteAssignedType(ce, valueDef, value));
+    ce._withoutFacts(() => deriveAndWriteAssignedType(ce, id, valueDef, value));
 
     // ... and set the value. A value admitted on overlap only is recorded,
     // so that each read of the symbol tests its evaluated value against the
@@ -4510,8 +4506,8 @@ export function withBindingValuesFn<T>(
     ce,
     saved,
     values,
-    (_name, def, value, verdict) => {
-      ce._withoutFacts(() => deriveAndWriteAssignedType(ce, def, value));
+    (name, def, value, verdict) => {
+      ce._withoutFacts(() => deriveAndWriteAssignedType(ce, name, def, value));
       if (verdict === 'overlap') noteOverlapAdmitted(value);
       def.value = value;
     },
@@ -4690,6 +4686,40 @@ function restoreWithValuesBindings(
   return failure;
 }
 
+/** Compute the join once on an ordinary write. A destructuring assignment
+ * or temporary binding also checks it before writing any of its targets.
+ * Called with assumptions hidden. */
+function checkedAssignmentWidening(
+  ce: IComputeEngine,
+  id: string,
+  def: BoxedValueDefinition,
+  value: Expression
+): Type {
+  const current = def.type;
+  const next = value.type;
+  const joined = widen(current.type, next.type);
+  // A loop index gets a fresh binding on each iteration. A type inferred
+  // from use alone is a guess that the first assignment can correct.
+  if (
+    typeof joined !== 'object' ||
+    joined.kind !== 'union' ||
+    ce._ephemeralWriteDepth > 0 ||
+    (def.storedValue === undefined &&
+      !def._typeProvenance?.some((entry) => entry.kind === 'value-derived'))
+  )
+    return joined;
+
+  // The join can be a union even for compatible values, e.g. lists of
+  // different lengths or tuples whose numeric components changed tiers.
+  // Use the same compatibility boundary as an initialized local.
+  if (
+    !next.matches(current) &&
+    !isSubtype(widenLocalType(ce, next.type), widenLocalType(ce, current.type))
+  )
+    throw declaredTypeError(id, value, current);
+  return joined;
+}
+
 /**
  * The type half of an assignment onto an EXISTING value definition: widen or
  * narrow the inferred type to fit the assigned value, then re-refine a
@@ -4701,6 +4731,7 @@ function restoreWithValuesBindings(
  */
 function deriveAndWriteAssignedType(
   ce: IComputeEngine,
+  id: string,
   valueDef: BoxedValueDefinition,
   value: Expression
 ): void {
@@ -4725,15 +4756,14 @@ function deriveAndWriteAssignedType(
   if (valueDef.inferredType || placeholderIncumbent) {
     const current = valueDef.type.type;
     const vt = value.type.type;
-    // Normally widen the inferred type to cover the assigned value (an
-    // `integer` guess refined by a `real` value widens to `real`). But when
-    // the guess is genuinely incompatible with the value — widening yields a
-    // union, e.g. a symbol heuristically auto-declared `function` by the
-    // juxtaposition parser now given a scalar value (`number | function`) —
-    // the guess was simply wrong: adopt the value's own type instead (D11),
-    // promoted as a fresh declaration would be (below).
-    const widened = widen(current, vt);
-    const d11 = typeof widened === 'object' && widened.kind === 'union';
+    const widened = checkedAssignmentWidening(ce, id, valueDef, value);
+    // Keep a union that already admits the value. Otherwise the first
+    // assignment can replace a speculative type (D11), and a compatible
+    // collection can take its new shape.
+    const d11 =
+      typeof widened === 'object' &&
+      widened.kind === 'union' &&
+      !isSubtype(vt, current);
     // The same promotion a FRESH `v := 5` declaration applies
     // (`inferTypeFromValue`, boxed-value-definition.ts): a value's narrow
     // literal type promotes to the natural variable type. Shared by the
@@ -4830,11 +4860,8 @@ function deriveAndWriteAssignedType(
         callableBefore: containsSignatureArm(current),
         callableAfter: containsSignatureArm(adopted),
       });
-    // A placeholder that has now taken a type from its value is in exactly
-    // the state the no-declaration route produces, so it must carry the
-    // same marker: later uses may refine it, and `assertAssignableValueDef`
-    // must keep treating it as a guess rather than a contract to hold the
-    // next assignment to.
+    // A placeholder with a value follows the same assignment rules as
+    // a name introduced by its first assignment.
     if (placeholderIncumbent && !valueDef.type.isUnknown)
       valueDef.inferredType = true;
     // Provenance: an assignment-driven type update (widen, D11 adopt, or
@@ -4889,7 +4916,7 @@ function typeChanged(before: BoxedType, after: BoxedType): boolean {
 /**
  * The rejections the value-install branch of {@link assignFn} makes on sight of
  * an existing value definition and the value being written: a `const` target,
- * and a value that does not fit a DECLARED (non-inferred) type.
+ * and a value incompatible with a declared or assignment-derived type.
  *
  * Factored out of that branch — which is its only caller on the write path — so
  * {@link assertAssignable} can ask the same question without writing anything.
@@ -4905,7 +4932,8 @@ function assertAssignableValueDef(
   ce: IComputeEngine,
   id: string,
   def: BoxedValueDefinition,
-  value: Expression
+  value: Expression,
+  mode: 'check' | 'write' = 'check'
 ): 'match' | 'overlap' {
   if (def.isConstant) throw new ConstantAssignmentError(id);
 
@@ -4939,17 +4967,12 @@ function assertAssignableValueDef(
   if (refuted !== undefined)
     throw assumptionRefusalError(id, value, def.declaredType, refuted);
 
-  // An INFERRED type widens to cover the value (see the caller): nothing to
-  // reject. When the type was DECLARED, hold the assigned value to it — the
-  // same per-axis check the declare-with-value route applies in the
-  // `_BoxedValueDefinition` constructor. Without it a declared type was a
-  // contract only at declaration time: `ce.declare('p', 'point')` followed by
-  // an assignment of a merely structurally-similar value silently installed a
-  // value the `Declare(p, "point", …)` spelling rejects.
-  // `matchesDeclaredTypeAxes` (rather than a bare `matches()`) keeps the
-  // effects axis judged by its own provenance, so a `{scope}`-inferred closure
-  // still fits a bare-specifier declared arrow.
-  if (def.inferredType || def.type.isUnknown) return 'match';
+  if (def.inferredType) {
+    if (mode === 'check')
+      ce._withoutFacts(() => checkedAssignmentWidening(ce, id, def, value));
+    return 'match';
+  }
+  if (def.type.isUnknown) return 'match';
   // A declared PLACEHOLDER SKELETON (`a: list` — bare constructor, elements
   // to be determined) is the contract; the stored type may carry a previous
   // assignment's element REFINEMENT (`list<integer>`), which must not

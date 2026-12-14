@@ -5,7 +5,6 @@ import type {
 import { isNumber, isFunction, isContinuationOperand } from './type-guards.js';
 import { sortAddTerms, sortProductOperands } from './order.js';
 import { isLibraryOperator } from '../library-shadowing.js';
-import { releaseValueRefusals } from './value-refusal.js';
 import {
   couldBeNumericTuple,
   hasAccessibleComponents,
@@ -99,10 +98,8 @@ export function canonicalNegate(expr: Expression): Expression {
     isFunction(expr, 'Multiply') &&
     isLibraryOperator(expr, 'Multiply') &&
     !expr.ops.some((op) => isContinuationOperand(op))
-  ) {
-    releaseValueRefusals(expr);
+  )
     return negateProduct(expr.engine, expr.ops);
-  }
 
   return expr.engine._fn('Negate', [expr]);
 }
@@ -132,16 +129,6 @@ export function negate(expr: Expression): Expression {
   if (negatedTuple !== undefined) return negatedTuple;
 
   if (isFunction(expr)) {
-    // Each branch below builds new nodes from the operands of `expr`, which
-    // own its errors in its place (`releaseValueRefusals()`).
-    if (
-      expr.operator === 'Subtract' ||
-      expr.operator === 'Add' ||
-      expr.operator === 'Multiply' ||
-      expr.operator === 'Divide'
-    )
-      releaseValueRefusals(expr);
-
     // Negate(Subtract(a, b)) -> Subtract(b, a)
     if (expr.operator === 'Subtract') return expr.op2.sub(expr.op1);
 

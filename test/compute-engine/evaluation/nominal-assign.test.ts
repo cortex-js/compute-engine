@@ -208,7 +208,7 @@ describe('STRUCTURAL alias declared type accepts a matching value', () => {
   });
 });
 
-describe('the INFERRED track is untouched', () => {
+describe('assignment to inferred types', () => {
   test('an auto-declared symbol still narrows and widens', () => {
     const ce = new ComputeEngine();
     ce.assign('u', 1);
@@ -219,11 +219,35 @@ describe('the INFERRED track is untouched', () => {
     expect(ce.box('u').evaluate().toString()).toBe('1.5');
   });
 
-  test('an incompatible value REPLACES an inferred guess (D11)', () => {
+  test('an assignment establishes a type even after the value is cleared', () => {
     const ce = new ComputeEngine();
     ce.assign('v', 1);
-    ce.assign('v', ce.string('hello'));
-    expect(ce.box('v').type.toString()).toBe('string');
+    expect(() => ce.assign('v', ce.string('hello'))).toThrow(/not compatible/);
+    expect(ce.box('v').evaluate().re).toBe(1);
+    ce.assign('v', undefined);
+    expect(() => ce.assign('v', ce.string('hello'))).toThrow(/not compatible/);
+    expect(ce.box('v').type.toString()).toBe('integer');
+  });
+
+  test('a first assignment corrects a use, then establishes the type', () => {
+    const ce = new ComputeEngine();
+    ce.infer([ce.parse('v+1')]);
+    ce.assign('v', ce.string('abc'));
+    expect(() => ce.assign('v', true)).toThrow(/not compatible/);
+    expect(() => ce.withValues({ v: 2 }, () => 0)).toThrow(/not compatible/);
+    expect(ce.box('v').evaluate().isSame(ce.string('abc'))).toBe(true);
+    ce.forget('v');
+    expect(() => ce.assign('v', 2)).toThrow(/not compatible/);
+  });
+
+  test('a failed destructuring assignment leaves every target intact', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 1);
+    ce.assign('b', ce.string('abc'));
+    const write = ce.box(['Assign', ['Tuple', 'a', 'b'], ['Tuple', 2, 3]]);
+    expect(write.evaluate().toString()).toMatch(/incompatible-type/);
+    expect(ce.box('a').evaluate().re).toBe(1);
+    expect(ce.box('b').evaluate().isSame(ce.string('abc'))).toBe(true);
   });
 
   test('an explicitly-inferred declaration keeps the lenient behavior', () => {
