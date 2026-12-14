@@ -1,7 +1,8 @@
 # Run-time sum values in compiled JavaScript
 
 **Status**: stages 2a and 2b APPROVED by the user on 2026-12-07 and
-implemented for scalar arms (section 11); the rest is not started ·
+implemented for scalar arms (section 11). Section 12 investigates collections
+and recursive values. No extension is approved or shipped. ·
 **Date**: 2026-12-07 ·
 Follows the decision on CE-2544 (a union parameter settled at each call, done) · Extends
 Part B of `2026-08-12-sum-type-sugar-and-compilation.md` · Corpus witness:
@@ -129,7 +130,7 @@ Stage 2a needs no change to the rule on control flow. It compiles the first
 two rows of the table of section 1 when the host only receives the value, and
 the first form of #638.
 
-Open, decided by the reporter's answer (section 10): a sum as an element of a
+Question at the time of delivery (answered in section 12): a sum as an element of a
 list (`Map(i ↦ If(i < 2, 0, True), Range(1, n))`). A list of numbers is a
 typed array or an array of numbers on the real lane; a list of sums is a plain
 array of another lane, and every consumer of a list would have to refuse it.
@@ -280,3 +281,168 @@ Not delivered, each a decline today:
   holds one;
 - a recursive function whose result is a sum;
 - the timing row of section 7.
+
+## 12. What it takes to compose sums and lists (2026-12-13)
+
+**Recommendation.** Start with a list of scalar sums on ordinary JavaScript.
+Require a complete round trip from construction through selection to an
+explicit test and a typed use. Keep a single list arm as a separate decision.
+For unbounded nesting, investigate a declared recursive type before inferring
+one from a loop. These are proposals. The [compilation contract](../COMPILATION-MODEL.md)
+still applies.
+
+### What the census measures
+
+The [December 9 answer](https://github.com/cortex-js/compute-engine/issues/638#issuecomment-7567374256)
+accounts for the 51 first declines in section 1. Two membership definitions
+return a boolean or a number directly to the host. The rest join empty and
+nonempty lists of rows (CE-2569). Neither membership definition needs a
+comparison with a literal or a list of these values. The host had already
+encoded the outcomes as integers and worked around 19 empty seeds by
+inserting and dropping a row. A census after those rewrites would miss both
+needs. Count the definitions helped by a fix separately from the operations
+that a value can participate in. For a proposed extension, name the natural
+program, the workaround, the common rule that would replace it and the
+operations that must still decline.
+
+### Three different types
+
+Use `n: integer`, JavaScript and `fallback: false`. These results were
+checked on `78007a989` (0.221.0). The letters refer to the
+[December 7 examples](https://github.com/cortex-js/compute-engine/issues/638#issuecomment-7499132264).
+
+| Program | What the compiler needs | Today |
+| --- | --- | --- |
+| `[0, True]`, `[1, [2]]` | A different type at each fixed position | Compile as unnamed records |
+| `[If(n == 0, 0, True)]` | One position can hold either scalar | Declines at the conditional |
+| `M = Map(i ↦ If(i < 2, 0, True), Range(1, n))` | Every position has the same union type | The engine gives `list<boolean \| integer>`. Compilation of M, Length(M) and At(M, 1) declines |
+| A, `If(n == 0, 0, [1])` | One value with a scalar arm and a list arm | Declines at the conditional |
+| C and D, replace the second zero by either zero or `[s[1]]`, or always by `[s[1]]` | The resulting list has a wider element type than the input | C declines at the conditional. D requires a scalar replacement even without a conditional |
+| F, append either zero or `[i]` to an initially empty list | A stable accumulator of type `list<integer \| list<integer>>` | Cannot establish the seed's element type |
+
+None of A, C, D or F requires unbounded depth. F never puts a previous
+element inside a new node. This variation does:
+
+```text
+Fold((a: list<any>, i) ↦ ReplaceAt(a, 1, [At(a, 1)]), [0], Range(1, n))
+```
+
+At `n = 3` the interpreter gives `[[[[0]]]]`. Compilation declines at the
+replacement. Each step adds a level. No finite number of attempts to widen
+the accumulator to a deeper list type will settle it for all n.
+
+### Experiment with scalar elements
+
+In a disposable copy of `6c9ac3402`, I admitted scalar sums at list
+construction and a one-source Map body, let the build region yield one,
+allowed rank one in the sum verifier and target profile, compared outer
+shapes in subtyping, and admitted selected Length and At paths. I reused
+`atu` for selection. These experimental permissions were broader than a
+safe implementation. No printer change was needed. The emitted loop allocated
+one `new Array(count)` and stored the selected scalar directly at each index.
+There was no tag, box or type test per element.
+
+With `CE_IR_CHECKS=1` and fallback off, I compared against the interpreter
+at `n = -2, 0, 1, 2, 3, 4, 12, 33`. I enumerated lazy results and compared
+each scalar by `Object.is`, reading an absent selection as `undefined`.
+
+| Body over Range(1, n) | Results that agreed | Still declined in this experiment |
+| --- | --- | --- |
+| `If(i < 2, 0, True)` | Map, Length, At at −1, 1, 2 and 4 (48 comparisons) | A variable index, a direct read of a short literal Map, IsMissing and Coalesce of a selection |
+| `If(i == 1, "a", If(i == 2, 0, False))` | Map and Length (16 comparisons) | All four At forms |
+
+For the first body, binding `At(M, 2)` to a local v and evaluating
+`if v is boolean { 0 } else { v + 1 }` gave 1 and 0 at n = 0 and 3, as
+interpreted (`Range(1, 0)` descends). The equivalent Apply still declined.
+So did `Sum(M)` and unguarded addition, as required. These are feasibility
+checks. They establish neither complete coverage nor a speedup.
+
+### First extension and its acceptance criteria
+
+1. **Keep the shape of the container separate from the arms.** Use
+   `lane: 'sum', shape: [n], arms: …` for a list of scalar sums. In
+   `ir.ts`, `withShape` already keeps the arms and `elementType` removes
+   the outer length. Check lengths before comparing element arms. Retain
+   the current fixed-position record path and homogeneous numeric paths.
+   `typeToString` prints only the arms today and `lower-functions.ts`
+   uses it in `laneKey`. Distinguish a scalar, a list and its length class
+   before specializing a function. Drop any unproved element refinement.
+2. **Admit moves explicitly.** In `lower.ts` and `lower-lists.ts`, admit
+   List, Map, Length and single-position selection. Cover both unrolled
+   and region builds, direct lazy reads and materialized lists. Preserve
+   evaluation order and the count of effects. Permit an element to move
+   through a local or a held argument and the existing explicit test.
+   Keep `sumTest` in `lower-match.ts` restricted to scalar subjects.
+   A test of the list must never narrow its elements.
+3. **Keep two checks.** Replace blanket refusals in `value` and `b.check`
+   only for the admitted operand positions. In `verify.ts` check the
+   rank, arms, build result and index result independently, including
+   after optimization. Reject a whole list as the operand of scalar
+   `sum.*`. Limit the profile change to ordinary JavaScript in `index.ts`.
+   Keep batches, host callbacks, union inputs, other targets and modes out.
+4. **Preserve absence.** A read outside the list must not turn into zero,
+   false or the other arm of a test. Reuse the JavaScript helper that
+   returns `undefined`. Check both that spelling and numeric `NaN` at
+   discharges. Carry possible absence through selection and moves. Decline
+   narrowing of a possibly absent value until discharged or proved present.
+   Test `IsMissing`, `Coalesce` and `AssertPresent` on each read path.
+5. **Check the boundary.** Extend `compile-sum-values-ce2563.test.ts`,
+   separating the list case from the tuple and record refusals. Compare
+   all scalar arms, empty results, negative and variable indices, arrays
+   returned through functions and two specializations of the same function.
+   Keep arithmetic, sorting and reductions on untested elements declined.
+   Compare emitted numeric code before and after. Measure compile time,
+   throughput and allocation against homogeneous Map and an equivalent
+   hand-written mixed array loop. Mixed arrays can lose numeric storage
+   optimizations even with identical loop text.
+
+### A list as one arm
+
+Keep the outer sum scalar and retain the list's **full type** in one arm.
+Today `sumArm` rejects a shape and `armsOf` constructs a scalar from its
+lane. Simply accepting another kind would erase the element and length.
+Start with a fixed-length flat numeric list. Use `Array.isArray` only for
+an explicit test and only for a representation guaranteed to be a plain
+array. Exclude tuples, typed arrays, records and competing list arms.
+For a variable length, bind the length inside the selected branch from the
+array itself. A length computed inside one branch cannot be referenced
+outside it. Test returning A, then selecting and reading the list after
+narrowing. This alone does not implement C, D or F.
+
+For C and D, `lower-assignments.ts` must allow a value replacement and
+join its type with the old element type. Build a fresh array when widening.
+Writing a list into numeric storage can coerce it or change an aliased
+input. For F, check Join and the Fold back edge against one invariant,
+including the empty seed. Prefer a declared element type or a single
+inference from the step followed by a checked second lowering. Decline
+if it grows again. Repeatedly copying a growing accumulator costs quadratic
+time. Measure that separately before proposing an in-place optimization.
+
+### Unbounded depth
+
+An Epsil probe on `78007a989` accepted these declarations without diagnostics:
+
+```epsil
+type alias tree = integer | list<type tree>
+function wrap(a: tree) -> tree { [a] }
+```
+
+`wrap(wrap(0))` evaluated to `[[0]]`. Compilation declined at the parameter
+of `wrap`. The integer arm permits more leaves than the reporter's zero.
+This tests a declaration and construction, not recursive dispatch.
+
+| Approach | Benefit | Cost or limit |
+| --- | --- | --- |
+| Declared recursive alias | One stable element type for the stack, with a known child type after narrowing | Intern a reference in the IR. Guard subtype, equality, formatting and function keys against cycles. Check each constructor and loop edge against that reference |
+| Opaque cells restricted to immutable compiler-built values | Can move arbitrary depth without proving a recursive type | No precise child type on extraction. Needs its own rules for provenance, escape, missing values and permitted reads. A `list<any>` input supplies no such proof |
+| Tagged variants | Distinguish two variants with the same representation | Adds allocation or a new host representation and conversion. The number/list distinction alone needs no tag |
+
+Prefer the declared alias for a second experiment. Keep the recursive
+reference folded as in [the type model](../TYPE-SYSTEM.md). Validate the
+finite program at compile time, with no traversal of a tree per move.
+Use the depth-growing fold above and a stack that combines two previous
+children, keeps a sibling and returns the root. Check that older versions
+remain unchanged and that code size is independent of depth. Compare with a
+flat parent array and ask for a real unrank program to assess the cost of
+the workaround. Compiling tree construction does not solve self-application
+([#639](https://github.com/cortex-js/compute-engine/issues/639)).
