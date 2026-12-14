@@ -301,7 +301,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
         e,
         'a type test of a possibly absent element: use AssertPresent or Coalesce first'
       );
-    const top: Record<SumKind, Type> = {
+    const top: Partial<Record<SumKind, Type>> = {
       number: 'number',
       boolean: 'boolean',
       string: 'string',
@@ -310,7 +310,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       dictionary: 'dictionary',
     };
     const kindOf = (m: Type): SumKind | undefined =>
-      (Object.keys(top) as SumKind[]).find((k) => isSubtype(m, top[k]));
+      (Object.keys(top) as SumKind[]).find((k) => isSubtype(m, top[k]!));
     // Follow a residual sum back to the producer or parameter whose
     // static type describes all the original arms.
     const proven = (u: V): Type | undefined => {
@@ -331,7 +331,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     const armType = (k: SumKind): Type => {
       const of = split ? members.filter((m) => kindOf(m) === k) : [];
       return of.length === 0
-        ? top[k]
+        ? top[k]!
         : of.length === 1
           ? of[0]
           : { kind: 'union', types: of };
@@ -360,15 +360,23 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     }
     const yes = kinds.filter((_, i) => verdicts[i] === true);
     cx.sumTests.set(e, { name, v, kinds: yes });
-    const tuple = arms.find((a) => sumArm(a) === 'tuple');
+    const tuple = kinds.includes('tuple');
+    const objects = arms.filter((a) => a.names).length;
     const test = (k: SumKind) => {
-      if (k === 'dictionary' || (k === 'tuple' && tuple?.names)) return 'object';
-      if (k === 'tuple') return kinds.includes('list') ? 'tuple' : 'list';
-      if (k === 'list' && tuple && !tuple.names) return 'untagged';
-      return k;
+      const arm = arms[kinds.indexOf(k)];
+      const bool = scalarType('boolean');
+      if (arm.names) {
+        if (objects === 1) return b.op('sum.is.object', [v], bool);
+        if (arm.nominal === undefined) return b.op('sum.is.dictionary', [v], bool);
+        const key = b.constant(arm.nominal, 'string');
+        return b.op('sum.is.nominal', [v, key], bool);
+      }
+      if (k === 'tuple' && !kinds.includes('list')) k = 'list';
+      else if (k === 'list' && tuple) return b.op('sum.is.untagged', [v], bool);
+      return b.op(`sum.is.${k}`, [v], bool);
     };
     return yes
-      .map((k) => b.op(`sum.is.${test(k)}`, [v], scalarType('boolean')))
+      .map(test)
       .reduce((x, y) => b.op('or', [x, y], scalarType('boolean')));
   };
 

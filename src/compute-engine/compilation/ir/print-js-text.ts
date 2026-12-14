@@ -77,6 +77,11 @@ export const SUMS = {
   'sum.is.string': "(typeof $0 === 'string')",
   'sum.is.list': 'Array.isArray($0)',
   'sum.is.object': "(typeof $0 === 'object' && $0 !== null && !Array.isArray($0))",
+  'sum.is.nominal': { text: '(_recordTags.get($0) === $1)', helpers: ['_recordTags'] },
+  'sum.is.dictionary': {
+    text: "(typeof $0 === 'object' && $0 !== null && !Array.isArray($0) && !_recordTags.has($0))",
+    helpers: ['_recordTags'],
+  },
   'sum.is.tuple': { text: '_tupleTags.has($0)', helpers: ['_tupleTags'] },
   'sum.is.untagged': {
     text: '(Array.isArray($0) && !_tupleTags.has($0))',

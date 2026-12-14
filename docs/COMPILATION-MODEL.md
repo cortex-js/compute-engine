@@ -1865,9 +1865,12 @@ The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
 
 **Records.** A tuple literal has positional fields, a dictionary has named
 fields and a nominal tuple retains its declared type. Each field must be
-a number, boolean or string. A choice can carry one layout of each kind,
-provided the layouts can be distinguished. A named tuple and a dictionary
-that both use JavaScript objects cannot occur together.
+a number, boolean or string. A choice can carry one positional tuple
+layout, one dictionary layout and several distinct nominal types with
+named fields. Two such types can have identical fields. For example,
+`v is Pt` distinguishes `Pt(1, 3)` from `Vec(1, 3)` even when both types
+declare `x` and `y`. The compiled program tracks the constructor identity
+privately when a test needs it. The result is an ordinary JavaScript object.
 
 A positional tuple and a list both return ordinary JavaScript arrays.
 When a test must tell them apart, the compiled program privately tracks
@@ -4512,7 +4515,7 @@ nominal types, also of the same fields (`P2` and
 `type V2 = tuple<x: real, y: real>`: "Equal of P2(x: real, y: real),
 V2(x: real, y: real)"), or of such a value and an unnamed tuple ("Equal of a
 tuple: its value on a tuple is not its value on a list", "arms of two
-types") decline, as on JavaScript, and so do arithmetic on a whole value
+types") decline on GLSL, and so do arithmetic on a whole value
 (`p + 1`, an `incompatible-type` error in the interpreter), a list of such
 values ("a list of records") and a dictionary. A host input of such a type
 with named fields is one uniform of the corresponding `vecN` type. Its
@@ -5511,7 +5514,7 @@ r.code;
 // return v26;
 ```
 
-The value keeps its type, and these decline, as on JavaScript: `Equal` or
+The value keeps its type. GLSL declines `Equal` or
 `NotEqual` of a `Pixel` and an unnamed tuple (the interpreter gives `False`
 for `px[i] == (255, 255, 255, 255)`, CE-1872: "Equal of a tuple: its value on
 a tuple is not its value on a list") or of two nominal types; an `If` of a

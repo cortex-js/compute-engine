@@ -665,6 +665,8 @@ export const JS: Syntax = deepFreeze({
     }),
   },
   helpers: {
+    _recordTags:
+      'const _recordTags = new WeakMap(), _markRecord = (x, k) => { _recordTags.set(x, k); return x; };',
     _tupleTags:
       'const _tupleTags = new WeakSet(), _markTuple = (x) => { _tupleTags.add(x); return x; };',
     _round: 'const _round = (x) => (x < 0 ? -Math.round(-x) : Math.round(x));',
@@ -759,10 +761,16 @@ export const JS: Syntax = deepFreeze({
   // with none the array of its fields, and a list of records the array of
   // the records (README, "Records").
   list: (elements, t, tagTuple) => {
-    if (isRecord(t) && t.names !== undefined)
-      return `{ ${t.names.map((name, k) => `${key(name)}: ${elements[k]}`).join(', ')} }`;
+    if (isRecord(t) && t.names !== undefined) {
+      const record = `{ ${t.names.map((name, k) => `${key(name)}: ${elements[k]}`).join(', ')} }`;
+      return tagTuple ? `_markRecord(${record}, ${JSON.stringify(t.nominal)})` : record;
+    }
     const array = `[${elements.join(', ')}]`;
     return tagTuple ? `_markTuple(${array})` : array;
+  },
+  tagRecord: (value, t) => {
+    const fields = t.names!.map((n, k) => `${key(n)}: ${fieldOf('r', k, t)}`);
+    return `((r) => _markRecord({ ${fields.join(', ')} }, ${JSON.stringify(t.nominal)}))(${value})`;
   },
   field: fieldOf,
   // An array of the length, filled in index order by a `for` loop: an

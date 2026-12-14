@@ -4324,7 +4324,8 @@ JavaScript only, not in the `bigint` or the interval mode (`sums` of
 
 **The type.** The lane `sum`, with `IRType.arms`: two or more arms of distinct
 kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and `integer`,
-`boolean`, `string`, `list`, `tuple`, `dictionary`), in that order. A list arm retains its element lane
+`boolean`, `string`, `list`, `tuple`, `dictionary`, then named tuple types
+ordered by registry key). A list arm retains its element lane
 and either a fixed length or a `carried` length, as for a record field.
 A flat list of numbers, booleans or text qualifies when it is a literal
 or a plain array produced by `build`, `filter` or a text list maker.
@@ -4341,8 +4342,14 @@ uses it as the dimension. The verifier checks that both read the same value.
 At a join with another kind, a tuple literal becomes a record even if its
 fields fit a vector. Each record arm has a single layout of numeric,
 boolean or string fields. `sum.take.record` recovers it after a test.
-`sum.is.object` recognizes a named tuple or a dictionary. A choice of
-both object layouts declines. A positional tuple alone among arrays uses
+With one object arm, `sum.is.object` recognizes it. When a test must
+distinguish object arms, `sum.is.nominal` compares the registry key in a
+private JavaScript `WeakMap`. A dictionary has no key (`sum.is.dictionary`).
+A constructor tags its fresh object. When a named record from another
+source enters a sum, `useAsArm` copies the declared fields before tagging
+the copy. The host can pass the same object at two nominal types.
+
+A positional tuple alone among arrays uses
 `sum.is.list`. When a list is also possible, `sum.is.tuple` and
 `sum.is.untagged` use a private JavaScript `WeakSet`. The printer marks
 positional tuples at construction only in programs with such tests.

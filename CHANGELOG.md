@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **JavaScript can distinguish named tuple types with identical fields**
+  (#638). If a function returns `Pt(1, 3)` or `Vec(1, 3)`, `v is Pt`
+  recognizes only the point, even when both types use the names `x` and
+  `y`. A choice can also include a dictionary with those same keys.
+
 - **JavaScript now compiles choices between a scalar and a list of
   booleans or strings** (#638). For example, a function can return
   `0` or `["a", "b"]`. After testing `v is list`, a caller can join

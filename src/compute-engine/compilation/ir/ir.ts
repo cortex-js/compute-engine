@@ -245,7 +245,8 @@ export type SumKind =
   | 'string'
   | 'list'
   | 'tuple'
-  | 'dictionary';
+  | 'dictionary'
+  | `nominal:${string}`;
 
 export function sumArm(t: FieldType): SumKind | undefined {
   if (t.opaque !== undefined || t.engine !== undefined) return undefined;
@@ -260,6 +261,7 @@ export function sumArm(t: FieldType): SumKind | undefined {
       )
     )
       return undefined;
+    if (t.nominal !== undefined && t.names) return `nominal:${t.nominal}`;
     if (t.head === 'Dictionary') return 'dictionary';
     return t.head === 'Tuple' || t.nominal !== undefined ? 'tuple' : undefined;
   }
@@ -301,18 +303,20 @@ export function sumOf(a: IRType, b: IRType): IRType | undefined {
   const m = y.find((r) => sumArm(r) === 'list');
   if (l && m && !isSubLane(l.lane, m.lane) && !isSubLane(m.lane, l.lane))
     return undefined;
-  // One record layout per kind. A named tuple and a dictionary both
-  // print as objects, so a test of their representation cannot separate them.
+  // Each named tuple has its own kind, even when two constructors
+  // declare the same fields. Keep the order independent of branch order.
+  const all = [...x, ...y];
+  const named = new Set<SumKind>();
+  for (const r of all)
+    if (r.nominal !== undefined && r.names) named.add(sumArm(r)!);
   for (const r of x) {
     if (!isRecord(r)) continue;
-    for (const s of y) {
-      if (!isRecord(s)) continue;
-      if (sumArm(r) === sumArm(s) ? !sameFields(r, s) : r.names && s.names)
-        return undefined;
-    }
+    const s = y.find((a) => sumArm(a) === sumArm(r));
+    if (s && !sameFields(r, s)) return undefined;
   }
-  const arms = SUM_ORDER.flatMap<FieldType>((kind) => {
-    const of = [...x, ...y].filter((t) => sumArm(t) === kind);
+  const order = named.size ? [...SUM_ORDER, ...[...named].sort()] : SUM_ORDER;
+  const arms = order.flatMap<FieldType>((kind) => {
+    const of = all.filter((t) => sumArm(t) === kind);
     if (of.length === 0) return [];
     const arm = of.find((t) => t.lane === 'real') ?? of[0];
     // A list test selects the kind. The array carries its length when

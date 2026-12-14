@@ -13,6 +13,7 @@
 
 import { declaredSum } from '../../../../src/compute-engine/compilation/ir/lower-context';
 import { compile } from '../../../../src/compile';
+import { createJavaScriptRuntime } from '../../../../src/runtime';
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil';
 import type { Expression } from '../../../../src/compute-engine/global-types';
@@ -731,6 +732,49 @@ function firstValue(n: integer) { let v = pair(n); if v is boolean { 0 } else { 
             );
         }
       }
+    });
+
+    test('distinguish nominal records and dictionaries with identical fields', () => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(engine, `
+type Pt = tuple<x: integer, y: integer>
+type Vec = tuple<x: integer, y: integer>
+function pick(n: integer) { if n == 1 { Pt(1,3) } else { Vec(1,3) } }
+function coord(n: integer) { let v = pick(n); if v is Pt { v.x } else { v.y } }
+function plainRecord(n: integer) { if n == 1 { {x:1,y:3} } else { Pt(1,3) } }
+function read(n: integer) { let v = plainRecord(n); if v is dictionary { v.x } else { v.y } }
+`);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      const rt = createJavaScriptRuntime();
+      for (const name of ['coord', 'read']) {
+        const e = engine.expr([name, 'n']);
+        const r = compile(e, { fallback: false });
+        const loaded = rt.load(JSON.parse(JSON.stringify(r)));
+        for (const n of [1, 2]) {
+          const expected = plain(e.subs({ n: engine.number(n) }).evaluate());
+          expect(r.run!({ n } as never)).toBe(expected);
+          expect(loaded({ n })).toBe(expected);
+        }
+      }
+      const move = compile(engine.expr(['pick', 'n']), { fallback: false });
+      expect(move.preamble ?? '').not.toContain('WeakMap');
+      expect(move.run!({ n: 1 } as never)).toEqual({ x: 1, y: 3 });
+
+      // The caller can supply the same frozen object at both types.
+      engine.declare('p', 'Pt');
+      engine.declare('q', 'Vec');
+      const list = engine.box([
+        'Map',
+        ['Function', ['MatchesType', 'v', ['TypeFrom', "'Pt'"]], 'v'],
+        ['List', ['If', ['Equal', 'n', 1], 'p', 'q'], 'q', 'p'],
+      ]);
+      const classify = compile(list, { fallback: false });
+      const obj = Object.freeze({ x: 1, y: 3 });
+      for (const n of [1, 2])
+        expect(classify.run!({ n, p: obj, q: obj } as never)).toEqual([
+          n === 1, false, true,
+        ]);
     });
 
     test('narrow boolean and string lists before reading them', () => {
