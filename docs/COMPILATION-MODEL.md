@@ -1850,7 +1850,7 @@ host input still declines.
 On `javascript` (not in the `bigint` mode), an `If` or a `Which` whose arms
 belong to distinct kinds compiles when the program only moves or tests
 its value. The kinds are number (integer or real), boolean, string and
-one flat numeric list literal of known width. The value in the code is the value of the arm taken, with no box and
+one flat numeric list. The code uses the value of the arm taken, with no box and
 no tag. With `x: real` and
 
 ```
@@ -1893,6 +1893,12 @@ element type, so a subsequent callback must still test an element before
 using it as a number. A seeded fold can bind a mixed element while its
 accumulator keeps a single type. A seedless reduction over the same list
 declines because its first element would become the accumulator.
+
+A list arm can be a literal or an array the compiler builds, including a
+numeric `Range`, `Map` or `Filter` of variable length. For example, after
+`let v = if n == 1 { false } else { 1..n }`, the expression
+`if v is list { length(v) } else { 0 }` gives 0, 2 and 3 at integer inputs
+1, 2 and 3. Only the list branch reads the array length.
 
 A list arm takes one position in the enclosing list. For example,
 `If(n == 0, 0, [1])` gives `0` or `[1]`. A copying `ReplaceAt` can introduce
@@ -4777,6 +4783,13 @@ host call or a random draw. The source is computed first, then the callback
 runs once. For example, `First(Map(x ↦ hostSq(x t), [1, 2, 3]))` calls
 `hostSq` once. When the bounds are unknown, an effectful callback can still
 run for every position instead of just the one read.
+
+On GLSL a pure predicate over a source of known length can feed a count
+directly. `Count(A, p)`, `Length(Filter(A, p))`, `Count(Filter(A, p))` and
+`IsEmpty(Filter(A, p))` scan the source without allocating the filtered
+list. This also works for `Any`, `All`, `Contains` and `Element` on a
+fixed-length numeric list. These tests can scan every element. Returning
+the filtered list still requires a run-time length and declines.
 
 Where one reader
 reads it, a view whose callback has no effect and cannot fail builds no array:

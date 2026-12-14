@@ -77,6 +77,7 @@ export const SUMS = {
   'sum.is.string': "(typeof $0 === 'string')",
   'sum.is.list': 'Array.isArray($0)',
   'sum.take.list': '$0',
+  'sum.length': '$0.length',
   'tree.length': '$0.length',
   'tree.fold': '$0',
   'sum.take.real': '$0',

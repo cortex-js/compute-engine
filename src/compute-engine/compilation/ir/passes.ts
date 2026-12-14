@@ -2420,8 +2420,9 @@ const filters = (
       for (const s of counts) renamed.set(s.i, found);
       continue;
     }
-    if (!staticOnly && lists.length === 0 && (counts.length > 0 || yielded)) {
-      // A count.
+    // A count needs only the source bounds, also on a shader. Unlike
+    // the search above, its loop has no early exit.
+    if (lists.length === 0 && (counts.length > 0 || yielded)) {
       const { zero, one, hi } = bounds(n, out);
       const [c, next, more] = [
         fresh(p, scalarType('integer')),

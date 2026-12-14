@@ -6674,17 +6674,20 @@ function lowerOnce(
       }
       if (sum && t === undefined && !tuples.has(x) && !tuples.has(y))
         t = sumOf(type(x), type(y));
-      // Only an immutable list literal is known to be a plain JS array.
+      // List literals, builds and filters produce plain JavaScript arrays.
       // A host input can be a typed array with the same numeric shape.
       if (
         t?.lane === 'sum' &&
         t.shape.length === 0 &&
         [x, y].some(
-          (v) =>
-            type(v).shape.length > 0 &&
-            (tuples.has(v) ||
-              !knownElements.has(v) ||
-              b.producers.get(v)?.k !== 'list')
+          (v) => {
+            if (type(v).shape.length === 0) return false;
+            if (tuples.has(v)) return true;
+            const p = b.producers.get(v);
+            return p?.k === 'region'
+              ? p.op !== 'build' && p.op !== 'filter'
+              : !knownElements.has(v) || p?.k !== 'list';
+          }
         )
       )
         t = undefined;
@@ -7349,16 +7352,21 @@ function lowerOnce(
         continue;
       }
       const arms = type(n.v).arms!.filter((a) => n.kinds.includes(sumArm(a)!));
-      const v =
-        arms.length === 1
-          ? b.op(
-              sumArm(arms[0]) === 'list'
-                ? 'sum.take.list'
-                : `sum.take.${arms[0].lane}`,
-              [n.v],
-              arms[0]
-            )
-          : b.op('sum.rest', [n.v], { lane: 'sum', shape: [], arms });
+      let v: V;
+      if (arms.length !== 1)
+        v = b.op('sum.rest', [n.v], { lane: 'sum', shape: [], arms });
+      else {
+        const arm = arms[0];
+        const op = sumArm(arm) === 'list' ? 'list' : arm.lane;
+        // Read the selected array's own length only inside this branch.
+        const view =
+          arm.shape[0] === 'carried'
+            ? withShape(scalarType(arm.lane), [
+                { v: b.op('sum.length', [n.v], scalarType('integer')) },
+              ])
+            : fieldValueType(arm);
+        v = b.op(`sum.take.${op}`, [n.v], view);
+      }
       taken.push([x, n.v, v]);
       x.v = v;
     }

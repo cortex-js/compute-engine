@@ -544,6 +544,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[[SUM], B, 'sum.is.boolean']], list),
   row(undefined,      1,          [[[SUM], B, 'sum.is.string']],  list),
   row(undefined,      1,          [[[SUM], B, 'sum.is.list']],    list),
+  row(undefined,      1,          [[[SUM], I, 'sum.length']],     list),
   row(undefined,      1,          [[['held'], I, 'tree.length']], list),
   row(undefined,      1,          [[['held'], 'held', 'tree.fold'], [[I], 'held', 'tree.fold']], list),
   // The output SUM is a placeholder. The instruction carries the list

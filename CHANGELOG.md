@@ -23,6 +23,17 @@
   `Filter(L, v ↦ v is boolean)` returns `[true, true]` and
   `Fold((a, v) ↦ a + If(v is boolean, 1, 0), 0, L)` returns `2`.
 
+- **JavaScript now compiles a choice between a scalar and a generated
+  numeric list of variable length** (#638). For example, you can return
+  `If(n == 1, False, Range(1, n))` or test the result with `is list`
+  before reading its length.
+
+- **GLSL now counts matches without building a filtered list.** For a
+  fixed-length input and a pure predicate, `Count(A, p)`,
+  `Length(Filter(A, p))` and `IsEmpty(Filter(A, p))` use one loop.
+  The same change lets GLSL compile `Any`, `All`, `Contains` and `Element`
+  on fixed-length numeric lists.
+
 ## 0.222.0 _2026-12-14_
 
 ### Breaking Changes

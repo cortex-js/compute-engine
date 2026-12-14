@@ -2026,6 +2026,8 @@ only `0 < count` reads the count, a loop that stops at the first element kept;
 when one loop of the same region reduces the list (`Sum`, `Product`, `Mean`,
 `Max`, `Min`, `Reduce`), that loop over the source, its body in the arm where an
 element is kept, counting them where the count is read after it.
+On GLSL the static pass also handles a count alone when the source has
+a known, bounded length. It leaves searches with an early exit alone.
 `first(map(x => x * 2, L))` is `2 * L[0]` where `L` has an element, and
 `sum(filter(map(x => x * 2, L), c => c > 2))` is one loop over `L`. The guard of
 a build refuses 2^32 elements, where the guard of a loop accepts 2^32 passes, so
@@ -2644,8 +2646,10 @@ interpreter's value for every length, also 0:
   literals and lists of them; another operand declines. The interpreter stops at
   the first element that decides, so a list or a predicate with an effect
   declines; the compiled code tests every element (a predicate that fails after
-  the deciding element is a known limitation). GLSL (a filter) and the interval
-  mode decline them.
+  the deciding element is a known limitation). GLSL can count matches on
+  a fixed-length list for `Any`, `All`, `Contains` and `Element`. `IndexOf`
+  needs the first matching index and still declines. The interval mode
+  declines these searches.
 - `Contains(L, v)`, `IndexOf(L, v)` and `Element(v, L)` of a list of lists of
   real numbers and a list `v`, and `Unique(L)` of a list of lists (CE-646), are
   the searches above with a row for an element: a row is the same as `v` when it
@@ -4317,8 +4321,13 @@ JavaScript only, not in the `bigint` or the interval mode (`sums` of
 **The type.** The lane `sum`, with `IRType.arms`: two to four arms of distinct
 kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and `integer`,
 `boolean`, `string`, `list`), in that order. A list arm retains its numeric lane
-and one fixed dimension. Lowering requires a plain list literal so a tuple or a
-host array cannot enter through its numeric shape. The value of a sum is the
+and either a fixed length or a `carried` length, as for a record field.
+Only list literals and the plain arrays produced by `build` and `filter`
+qualify. Numeric shape alone cannot prove the representation of a host value.
+A length value local to the producing branch cannot appear in the sum type.
+After narrowing, `sum.length` reads the array length and `sum.take.list`
+uses it as the dimension. The verifier checks that both read the same value.
+The value of a sum is the
 value of its arm: the printers emit nothing for it. An arm is a subtype of its
 sum and a sum of the sums that have its arms (`isSubType()`), and `joinType()`
 of a sum and a subtype is the sum; so a move needs no operation. `sumOf()` makes

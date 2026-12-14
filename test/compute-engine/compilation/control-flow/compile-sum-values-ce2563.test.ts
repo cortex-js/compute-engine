@@ -1,6 +1,6 @@
 /**
  * CE-2563: a value whose type is known only when the code runs (a number, a
- * boolean, a string or a fixed numeric list) compiles to
+ * boolean, a string or a flat numeric list) compiles to
  * JavaScript. The value of such a sum is the value of its arm. The program
  * moves it (the result of a block or of a function, a local, an argument of
  * a parameter that holds the type of its argument) or tests it (`v is T`);
@@ -492,6 +492,29 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       }
     });
 
+    test('a generated list carries its length into the selected arm', () => {
+      const range = ['Range', 1, 'n'];
+      const test = ['MatchesType', 'v', ['TypeFrom', "'list'"]];
+      for (const list of [
+        range,
+        ['Map', ['Function', ['Add', 'i', 1], 'i'], range],
+        ['Filter', range, ['Function', ['Greater', 'i', 1], 'i']],
+      ]) {
+        const value = ['If', isZero, 'False', list];
+        expect(check(value).code).not.toContain('Array.isArray');
+        for (const read of [['Length', 'v'], ['Sum', 'v']])
+          check(['Block', ['Declare', 'v', 'unknown', value], ['If', test, read, 0]]);
+      }
+    });
+
+    test('each mapped list carries its own length', () => {
+      const item = ['If', ['Equal', 'i', 1], 0, ['Range', 1, 'i']];
+      const values = ['Map', ['Function', item, 'i'], ['Range', 1, 'n']];
+      check(values);
+      const test = ['MatchesType', 'v', ['TypeFrom', "'list'"]];
+      check(['Map', ['Function', ['If', test, ['Length', 'v'], 0], 'v'], values]);
+    });
+
     test('a slice keeps a list arm in one position without a type test', () => {
       const values = replace(['If', isZero, 0, row]);
       const reversed = ['Reverse', values];
@@ -577,7 +600,7 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
         ['If', isZero, 0, 'L'],
         ['If', isZero, 0, ['Tuple', 1, 2]],
         ['If', isZero, 0, ['List', ['List', 1]]],
-        ['If', isZero, 0, ['Range', 1, 'n']],
+        ['If', isZero, 0, ['Map', ['Function', ['Greater', 'i', 1], 'i'], ['Range', 1, 'n']]],
         ['If', isZero, ['List', 1, 2], choice],
         ['ReplaceAt', ['List', 1], 2, ['List', 7]],
         [

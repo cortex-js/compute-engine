@@ -555,6 +555,10 @@ const G3: [label: string, json: Json, options: object, points: PointValue[]][] =
   ['At(L6, ix)', ['At', 'L6', 'ix'], {}, [1, 6, -1, -6, 0, 7, -7, 2.5].map((ix) => ({ L6, ix }))],
   ['At(P3, ix)', ['At', 'P3', 'ix'], {}, [1, 3, -2, 0, 4, 1.5].map((ix) => ({ P3: [0.5, 1, -2], ix }))],
   ['Sum(L6)', ['Sum', 'L6'], {}, [{ L6 }]],
+  ['Contains(L6, x)', ['Boole', ['Contains', 'L6', 'x']], {}, [2, 7].map((x) => ({ L6, x }))],
+  ['Element(x, L6)', ['Boole', ['Element', 'x', 'L6']], {}, [2, 7].map((x) => ({ L6, x }))],
+  ['Any above x', ['Boole', ['Any', 'L6', ['Function', ['Greater', 'a', 'x'], 'a']]], {}, [1, 2, 7].map((x) => ({ L6, x }))],
+  ['All above x', ['Boole', ['All', 'L6', ['Function', ['Greater', 'a', 'x'], 'a']]], {}, [1, 2, 7].map((x) => ({ L6, x }))],
   ['Max(L6)', ['Max', 'L6'], {}, [{ L6 }, { L6: [-1, -2, -3, -4, -5, -0.5] }]],
   ['2·L6', ['Multiply', 2, 'L6'], {}, [{ L6 }]],
   ['Length(L6) + x', ['Add', ['Length', 'L6'], 'x'], {}, [{ x: 0.5, L6 }]],
@@ -673,6 +677,16 @@ describe('IR profile on GLSL: arrays, At, the cap, point parameters', () => {
       expect(r.code).toContain('A24[int(');
     }
     expect(() => glsl(filter)).toThrow();
+    for (const expr of [
+      ['Count', 'A24', filter[2]],
+      ['Length', filter],
+      ['Count', filter],
+      ['IsEmpty', filter],
+    ]) {
+      const r = glsl(expr);
+      expect(r.code?.match(/for \(int /g)).toHaveLength(1);
+      expect(r.code).not.toContain('float[24](');
+    }
   });
 
   test('an array input is a float[6]; At with a run-time index reads the array in range only', () => {
@@ -796,6 +810,10 @@ describe('IR profile on GLSL: arrays, At, the cap, point parameters', () => {
         ce.box(['Sum', ['Filter', 'A24', ['Function', ['Greater', 'a', 'x'], 'a']]]),
         IR
       );
+      const count = compile(
+        ce.box(['Count', 'A24', ['Function', ['Greater', 'a', 'x'], 'a']]),
+        IR
+      );
       const A24 = Array.from({ length: 24 }, (_, i) => i - 12);
       const uniforms = Object.fromEntries(A24.map((v, j) => [`u_A24_${j}`, v]));
       const results = await driver.evaluate([
@@ -803,6 +821,11 @@ describe('IR profile on GLSL: arrays, At, the cap, point parameters', () => {
           name: `paired sum ${j}`,
           source,
           uniforms: { u_x_0: x },
+        })),
+        ...[-20, 0, 20].map((x) => ({
+          name: `count at ${x}`,
+          source: pointShaders(count, {}, 0)[0],
+          uniforms: { ...uniforms, u_x_0: x },
         })),
         ...[-20, 0, 20].map((x) => ({
           name: `filter at ${x}`,
@@ -813,6 +836,7 @@ describe('IR profile on GLSL: arrays, At, the cap, point parameters', () => {
       const expected = [
         phases.reduce((a, b) => a + Math.cos(b), 0),
         phases.reduce((a, b) => a + Math.sin(b), 0),
+        ...[-20, 0, 20].map((x) => A24.filter((a) => a > x).length),
         ...[-20, 0, 20].map((x) => A24.filter((a) => a > x).reduce((a, b) => a + b, 0)),
       ];
       results.forEach((result, i) => {
