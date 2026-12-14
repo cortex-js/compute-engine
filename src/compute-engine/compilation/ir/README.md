@@ -4354,7 +4354,9 @@ fixed width. The body must prove the declared result.
 **Two nets refuse every other read.**
 
 1. `value()` declines a node whose value is a sum unless its reader admitted it.
-   Indexing and Length admit just the list with `listOperand(x)`. A reader
+   Indexing, Length and the slices in `SLICES` admit just the list with
+   `listOperand(x)`. A slice uses `reindexed()` to move each element with
+   its arms and its `mayMiss` flag intact. A reader
    admits one operand with `cx.moved(x)` before it lowers it (the value of a
    local, the body of a function with an open result, an argument of a parameter
    that holds the type of its argument, the subject of `x is T`), or forwards

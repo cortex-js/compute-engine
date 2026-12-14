@@ -11,6 +11,13 @@
   previously fell back to the interpreter. It now compiles and returns
   `[[0, 0], [0, 0]]` for a tree with two leaves.
 
+### Improvements
+
+- **JavaScript now compiles `Reverse`, `Take`, `Drop`, `Rest` and `Most` on
+  lists of mixed results** (#638). For example, let `L` be
+  `Map(i ↦ If(i < 2, 0, True), Range(1, n))`. At `n = 3`, `Reverse(L)`
+  now returns `[true, true, 0]` without falling back to the interpreter.
+
 ## 0.222.0 _2026-12-14_
 
 ### Breaking Changes

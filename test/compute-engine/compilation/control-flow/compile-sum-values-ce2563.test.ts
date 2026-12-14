@@ -310,6 +310,24 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       check(['IsMissing', ['First', ['List', ['If', ['Equal', 'n', 0], 'NaN', 'True']]]]);
     });
 
+    test('slices move mixed elements and preserve their types for a later Map', () => {
+      const mixed = [
+        'Map', ['Function', ['If', ['Equal', 'i', 2], "'two'",
+          ['If', ['Equal', 'i', 1], 0, 'False']], 'i'], map[2],
+      ];
+      const count = ['Subtract', 'n', 3];
+      for (const slice of [
+        ['Reverse', mixed], ['Rest', mixed], ['Most', mixed],
+        ['Take', mixed, count], ['Drop', mixed, count],
+        ['Take', mixed, -2], ['Drop', mixed, -2],
+      ]) check(slice);
+      const reversed = ['Reverse', ['Take', map, -2]];
+      const score = ['If', ['MatchesType', 'v', ['TypeFrom', "'boolean'"]],
+        1, ['Add', 'v', 2]];
+      check(['Map', ['Function', score, 'v'], reversed]);
+      check(['IsMissing', ['At', reversed, 2]]);
+    });
+
     test('materialized and direct reads of a Map', () => {
       for (const list of [
         map,
@@ -337,6 +355,10 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       const build = (v: unknown) =>
         compile(box(ce, tested(v)), { fallback: false });
       expect(() => build(at)).toThrow('possibly absent');
+      // A known position can still contain a missing value after a slice.
+      const selected = ['First', ['Reverse', ['List', at]]];
+      check(['IsMissing', selected]);
+      expect(() => build(selected)).toThrow('possibly absent');
       const r = build(['AssertPresent', at]);
       expect(r.run!({ n: 3 } as never)).toBe(0);
       expect(() => r.run!({ n: 1 } as never)).toThrow('expected-present');
@@ -368,6 +390,7 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       ce.declare('n', 'integer');
       for (const expr of [
         ['Add', ['At', map, 1], 1], ['Sort', map], ['Sum', map], ['List', map],
+        ['Sum', ['Reverse', map]], ['Add', ['First', ['Rest', map]], 1],
       ])
         expect(() => compile(box(ce, expr), { fallback: false })).toThrow();
       for (const options of [
@@ -424,6 +447,21 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
         const r = check(x);
         expect(r.code).not.toMatch(/typeof|Array\.isArray/);
       }
+    });
+
+    test('a slice keeps a list arm in one position without a type test', () => {
+      const values = replace(['If', isZero, 0, row]);
+      const reversed = ['Reverse', values];
+      for (const slice of [
+        reversed, ['Rest', values], ['Most', reversed],
+        ['Take', values, -1], ['Drop', values, 1],
+      ])
+        expect(check(slice).code).not.toMatch(/typeof|Array\.isArray/);
+      check([
+        'Block',
+        ['Declare', 'v', 'unknown', ['First', reversed]],
+        ['If', ['MatchesType', 'v', ['TypeFrom', "'list'"]], ['Length', 'v'], 0],
+      ]);
     });
 
     test('the explicit test restores the selected list and its width', () => {

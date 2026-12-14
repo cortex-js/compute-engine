@@ -4563,7 +4563,9 @@ export function listLowering(cx: Lowering) {
     const other = more(e);
     if (other !== undefined) return other;
     const effects = b.changes();
-    const s = source(e.ops[0]);
+    // A slice moves whole elements. Its index mapping needs only the
+    // length, so the elements can keep all the arms of a sum.
+    const s = source(SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]);
     const n = s.length;
     if (h === 'Count' || h === 'IsEmpty')
       return h === 'Count' ? n : cx.apply(e, 'Equal', [n, integer(0)]);

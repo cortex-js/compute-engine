@@ -1876,7 +1876,9 @@ The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
   `[0, true, true]` at `n = 3`. The list can be returned, held in a local,
   passed to a function that holds it whole, mapped over, counted with
   `Length` or read at one position with `At`, `First`, `Second`, `Third`
-  or `Last`. A selection outside the list gives `undefined`. A selection
+  or `Last`. `Reverse`, `Take`, `Drop`, `Rest` and `Most` move whole elements
+  and preserve their alternatives for a later test. A list-valued element
+  stays in one position. A selection outside the list gives `undefined`. A selection
   that can miss needs `AssertPresent` or a present fallback with `Coalesce`
   before a type test. `IsMissing` tests for absence directly.
 - an argument of a parameter of a user function that holds the type of its
