@@ -1272,7 +1272,7 @@ export function listLowering(cx: Lowering) {
         e,
         `\`${e.operator}\` of a function that is not a literal of one parameter`
       );
-    const s = source(l);
+    const s = source(!filter && isFunction(e, 'Map') ? cx.moved(l) : l);
     // The element of a list that the interpreter holds is a value that it
     // holds (`heldList()`): a search can read it as a list (CE-646).
     const held = heldList(l);
@@ -1290,7 +1290,7 @@ export function listLowering(cx: Lowering) {
       const j = elementIndex(n, read.index);
       if (n !== undefined && n < 2 ** 32 && j !== undefined) {
         const x = at(integer(j));
-        return indexed(param, x, () => cx.value(f.ops[0])!);
+        return indexed(param, x, () => cx.value(cx.moved(f.ops[0]))!);
       }
     }
     const list = over(
@@ -1432,7 +1432,9 @@ export function listLowering(cx: Lowering) {
     site: Expression
   ): V => {
     const element = (x: V, k: V) =>
-      typeof body === 'function' ? body(x, k) : cx.value(body)!;
+      typeof body === 'function'
+        ? body(x, k)
+        : cx.value(!filter && isFunction(e, 'Map') ? cx.moved(body) : body)!;
     // A target with no list of a run-time length has no build (GLSL): a
     // build of a constant length of at most `SCALARIZE_LIMIT` is the list
     // of its elements, the body lowered once per element, in order; so is a

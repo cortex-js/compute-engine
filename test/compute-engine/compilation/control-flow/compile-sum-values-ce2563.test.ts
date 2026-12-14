@@ -38,6 +38,8 @@ function plain(x: Expression): unknown {
   if (json === 'True') return true;
   if (json === 'False') return false;
   if (isString(x)) return x.string;
+  if (x.symbol === 'Missing') return undefined;
+  if (x.isCollection) return [...x.each()].map(plain);
   return x.re;
 }
 
@@ -250,6 +252,121 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
     });
   });
 
+  describe('lists of scalar sums (#638)', () => {
+    test('move and select through a function with scalar and list specializations', () => {
+      same('[g(x), 2]', [[1, 2], [1, 2], [true, 2]]);
+      same('idAny([g(x), "a", false])', [
+        [1, 'a', false], [1, 'a', false], [true, 'a', false],
+      ]);
+      same(
+        'let a = idAny([g(x), 2]); let b = idAny(g(x)); if b is boolean { length(a) } else { b + 2 }',
+        [3, 3, 2], true
+      );
+      same(
+        'let v = idAny([g(x), 2])[1]; if v is boolean { 0 } else { v + 1 }',
+        [2, 2, 0], true
+      );
+    });
+
+    const map = [
+      'Map',
+      ['Function', ['If', ['Less', 'i', 2], 0, 'True'], 'i'],
+      ['Range', 1, 'n'],
+    ];
+
+    const box = (ce: ComputeEngine, expr: unknown) =>
+      ce.box(expr as Parameters<ComputeEngine['box']>[0]);
+
+    function check(expr: unknown) {
+      const ce = new ComputeEngine();
+      ce.declare('n', 'integer');
+      const e = box(ce, expr);
+      const r = compile(e, { fallback: false });
+      for (const n of [-2, 0, 1, 2, 3, 4, 33]) {
+        const expected = plain(e.subs({ n: ce.number(n) }).evaluate());
+        expect(r.run!({ n } as never)).toEqual(expected);
+      }
+    }
+
+    test('a callback tests the element before using it as a number', () => {
+      const body = [
+        'If', ['MatchesType', 'v', ['TypeFrom', "'boolean'"]], 0, ['Add', 'v', 1],
+      ];
+      check(['Map', ['Function', body, 'v'], map]);
+      check(['Map', ['Function', 'v', 'v'], map]);
+      check(['Apply', ['Function', body, 'v'], ['AssertPresent', ['At', map, 1]]]);
+      check(['IsMissing', ['First', ['List', ['If', ['Equal', 'n', 0], 'NaN', 'True']]]]);
+    });
+
+    test('materialized and direct reads of a Map', () => {
+      for (const list of [
+        map,
+        ['Map', ['Function', ['If', ['Equal', 'i', 1], "'a'",
+          ['If', ['Equal', 'i', 2], 0, 'False']], 'i'], map[2]],
+        ['Map', map[1], ['List', 1, 2, 3]],
+        ['Map', map[1], ['List']],
+      ]) {
+        check(list);
+        for (const op of ['Length', 'First', 'Last']) check([op, list]);
+        for (const k of [-1, 1, 2, 4, 'n']) check(['At', list, k]);
+      }
+    });
+
+    test('discharge a possibly absent element before narrowing', () => {
+      const at = ['At', map, 2];
+      const tested = (v: unknown) => [
+        'Block', ['Declare', 'v', 'unknown', v],
+        ['If', ['MatchesType', 'v', ['TypeFrom', "'boolean'"]], 0, ['Add', 'v', 1]],
+      ];
+      check(['IsMissing', at]);
+      check(tested(['Coalesce', at, 42]));
+      const ce = new ComputeEngine();
+      ce.declare('n', 'integer');
+      const build = (v: unknown) =>
+        compile(box(ce, tested(v)), { fallback: false });
+      expect(() => build(at)).toThrow('possibly absent');
+      const r = build(['AssertPresent', at]);
+      expect(r.run!({ n: 3 } as never)).toBe(0);
+      expect(() => r.run!({ n: 1 } as never)).toThrow('expected-present');
+    });
+
+    test('a complex result on the real lane is not missing', () => {
+      const ce = new ComputeEngine();
+      ce.declare('x', 'real');
+      const choice = ['If', ['Less', 'x', 0], ['Sqrt', 'x'], 'False'];
+      for (const value of [
+        choice,
+        ['First', ['List', choice]],
+        ['At', ['Map', ['Function', choice, 'i'], ['Range', 1, 3]], 1],
+        ['Apply', ['Function', 'v', 'v'], choice],
+      ]) {
+        const missing = box(ce, ['IsMissing', value]);
+        expect(missing.subs({ x: ce.number(-4) }).evaluate().json).toBe('False');
+        for (const expr of [
+          missing,
+          box(ce, ['Coalesce', value, 42]),
+          box(ce, ['AssertPresent', value]),
+        ])
+          expect(() => compile(expr, { fallback: false })).toThrow();
+      }
+    });
+
+    test('no implicit arithmetic, sorting, reduction, nested lists or other modes', () => {
+      const ce = new ComputeEngine();
+      ce.declare('n', 'integer');
+      for (const expr of [
+        ['Add', ['At', map, 1], 1], ['Sort', map], ['Sum', map], ['List', map],
+      ])
+        expect(() => compile(box(ce, expr), { fallback: false })).toThrow();
+      for (const options of [
+        { to: 'glsl' }, { to: 'interval-js' }, { mode: 'bigint' },
+      ] as const)
+        expect(() =>
+          compile(box(ce, map), { ...options, fallback: false })
+        ).toThrow();
+    });
+  });
+
   describe('every other read declines', () => {
     test('arithmetic', () => {
       declines('g(x) + 1', READ);
@@ -262,8 +379,7 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       declines('if g(x) { 1 } else { 2 }', READ);
       declines('!g(x)', READ);
     });
-    test('an element of a list, of a tuple or of a dictionary', () => {
-      declines('[g(x), 2]', READ);
+    test('an element of a tuple or of a dictionary', () => {
       declines('(g(x), 2)', READ);
       declines('{a -> g(x)}', READ);
     });

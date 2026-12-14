@@ -116,13 +116,13 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         ].includes(t.lane)
       )
         fail(`v${v}: lane ${t.lane}`);
-      // A sum: two or more arms of different kinds, and no list of sums.
+      // A sum: two or more arms of different kinds, scalar or in a flat list.
       if ((t.lane === 'sum') !== (t.arms !== undefined))
         fail(`v${v}: arms of ${typeToString(t)}`);
       if (t.lane === 'sum') {
         const kinds = t.arms!.map(sumArm);
         if (
-          t.shape.length > 0 ||
+          t.shape.length > 1 ||
           kinds.length < 2 ||
           kinds.includes(undefined) ||
           new Set(kinds).size !== kinds.length
@@ -304,10 +304,23 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         // of a sum, or of a value of one arm (a pass can replace the sum
         // with the value of the arm taken); `sum.rest` gives a sum of
         // arms of its operand.
+        if (i.op === 'sum.present') {
+          const out = type(i.out);
+          if (
+            i.args.length !== 2 ||
+            out.lane !== 'sum' ||
+            out.shape.length !== 0 ||
+            !equal(type(i.args[0]), scalarType('boolean')) ||
+            !isSubType(type(i.args[1]), out, constant)
+          )
+            fail('sum.present: expected a boolean and a scalar sum');
+          return;
+        }
         if (i.op.startsWith('sum.')) {
           const [t, out] = [type(i.args[0]), type(i.out)];
           if (
             i.args.length !== 1 ||
+            t.shape.length !== 0 ||
             (t.lane !== 'sum' && sumArm(t) === undefined)
           )
             fail(`${i.op}: its operand is ${typeToString(t)}`);

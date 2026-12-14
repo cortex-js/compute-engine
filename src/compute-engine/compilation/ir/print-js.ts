@@ -420,6 +420,9 @@ export const JS: Syntax = deepFreeze({
     'isundef': '($0 === undefined)',
     ...Object.fromEntries(
       [
+        // `sum.present` shares `_present` because its first argument already
+        // says whether the value is absent.
+        'sum.present',
         'present.int',
         'present',
         'cpresent',

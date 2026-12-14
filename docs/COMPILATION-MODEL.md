@@ -1808,6 +1808,14 @@ The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
   (`let v = g(x)`), or of a local declared with the union
   (`let v: real | string = 0`), which an arm of a conditional can write
   (`if x > 0 { v = "pos" }`);
+- an element of a flat `List` or the result of a callback of a one-source
+  `Map`. For example, `Map(i ↦ If(i < 2, 0, True), Range(1, n))` gives
+  `[0, true, true]` at `n = 3`. The list can be returned, held in a local,
+  passed to a function that holds it whole, mapped over, counted with
+  `Length` or read at one position with `At`, `First`, `Second`, `Third`
+  or `Last`. A selection outside the list gives `undefined`. A selection
+  that can miss needs `AssertPresent` or a present fallback with `Coalesce`
+  before a type test. `IsMissing` tests for absence directly.
 - an argument of a parameter of a user function that holds the type of its
   argument: a parameter of no stated type, of type `any`, or of a union type
   (R4). The function is compiled once for the value.
@@ -1833,7 +1841,7 @@ follow an assignment or a test stored in a local:
 
 **Every other read declines**, so the program can compile where it tests the
 value first: an operand of an operator (`g(x) + 1`, `g(x) == 1`, `!g(x)`,
-`sin(g(x))`), a condition, an element of a list, of a tuple or of a
+`sin(g(x))`), a condition, an element of a tuple or of a
 dictionary, an index, an argument of a parameter of a declared scalar type
 or of a function of the host. The cause names the type and the remedy: "a
 value of type `integer | boolean`, known only when the code runs, read by an

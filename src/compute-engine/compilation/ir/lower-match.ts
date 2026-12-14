@@ -43,7 +43,7 @@ import {
   type SumKind,
   type V,
 } from './ir.js';
-import type { Type, TypeReference } from '../../../common/type/types.js';
+import type { Type } from '../../../common/type/types.js';
 
 /** The engine type of the values of the IR type `t` of a parameter that
  *  holds the type of its argument (`Lowering.heldParams`): a scalar of the
@@ -293,6 +293,13 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     s: Type,
     settled: { readonly type: Type; readonly canonicalText: string }
   ): V => {
+    if (cx.type(v).shape.length > 0)
+      decline(e, 'a type test of a list of sums');
+    if (cx.type(v).mayMiss)
+      decline(
+        e,
+        'a type test of a possibly absent element: use AssertPresent or Coalesce first'
+      );
     const top: Record<SumKind, Type> = {
       number: 'number',
       boolean: 'boolean',
@@ -396,6 +403,13 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
           ? false
           : undefined;
     cx.sumTests.delete(e);
+    // A callback parameter can have a provisional scalar type (number)
+    // even when the list supplies a sum. Its arms decide the test.
+    if (isSymbol(subject)) {
+      const v = cx.bound(subject.symbol);
+      if (v !== undefined && cx.type(v).lane === 'sum')
+        return sumTest(e, subject.symbol, v, s, settled);
+    }
     const verdict = decide(s);
     if (verdict !== undefined) {
       if (subject.isPure !== true) cx.value(cx.moved(subject), false);
@@ -411,10 +425,6 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       (isUntyped(s) || (typeof s === 'object' && s.kind === 'union'))
     ) {
       const p = cx.value(cx.moved(subject))!;
-      // A name that holds a sum (`IRType.arms`; CE-2563): the test of the
-      // kind of its value, which the code runs.
-      if (cx.type(p).lane === 'sum')
-        return sumTest(e, subject.symbol, p, s, settled);
       // A parameter of a stated union type of a function literal that
       // `Apply` applies (CE-2876): the static type of its argument, which
       // proves the union.

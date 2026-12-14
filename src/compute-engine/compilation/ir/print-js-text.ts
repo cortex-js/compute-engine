@@ -71,6 +71,7 @@ export const TEXT = {
  *  its arm, so the test of a kind is `typeof`, and the value as an arm or
  *  as the sum of the arms left is the value. */
 export const SUMS = {
+  'sum.absent': '($0 === undefined || Number.isNaN($0))',
   'sum.is.number': "(typeof $0 === 'number')",
   'sum.is.boolean': "(typeof $0 === 'boolean')",
   'sum.is.string': "(typeof $0 === 'string')",

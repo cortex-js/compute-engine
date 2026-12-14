@@ -573,6 +573,8 @@ export type Lowering = {
   /** Finite bounds from effective declarations of scalar inputs to GLSL. */
   readonly inputBounds: ReadonlyMap<V, readonly [number, number]>;
   readonly frames: Frame[];
+  /** The current value of a bound name, including a callback parameter. */
+  bound(name: string): V | undefined;
   /** The local scopes of the engine around the node being lowered, the
    *  innermost last: the scope of each node with one (a `Block`), of a
    *  function literal whose body is lowered, and of the root literal. A

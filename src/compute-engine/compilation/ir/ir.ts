@@ -218,12 +218,15 @@ export type IRType = {
    *  per value. Only the argument of a call reads it (`engineArgument()`
    *  of `lower.ts`). */
   readonly engine?: number;
-  /** A value of the lane `sum` (shape `[]`; CE-2563, `README.md`, "Sum
+  /** A value of the lane `sum` (scalar or flat list; CE-2563, `README.md`, "Sum
    *  values"): the types of which its value is one, known only when the
    *  code runs. Two or more, in the order of `sumOf()`, each a scalar that
    *  JavaScript tells apart from the others in constant time (`sumArm()`).
    *  The value is the value of its arm, unchanged. */
   readonly arms?: readonly IRType[];
+  /** A sum selected at an index that can be out of range. A type test
+   *  cannot discharge absence. On a list this describes its elements. */
+  readonly mayMiss?: true;
 };
 
 /** The kind of an arm of a sum (`IRType.arms`), by which the code tells it
@@ -250,7 +253,7 @@ const SUM_ORDER: readonly SumKind[] = ['number', 'boolean', 'string'];
 /** The arms of the type `t`: those of a sum, or `t` when it is an arm
  *  itself; `undefined` for any other type. */
 function armsOf(t: IRType): readonly IRType[] | undefined {
-  if (t.lane === 'sum') return t.arms;
+  if (t.lane === 'sum') return t.shape.length === 0 ? t.arms : undefined;
   return sumArm(t) === undefined ? undefined : [scalarType(t.lane)];
 }
 
@@ -265,7 +268,13 @@ export function sumOf(a: IRType, b: IRType): IRType | undefined {
     if (of.length === 0) return [];
     return [of.find((t) => t.lane === 'real') ?? of[0]];
   });
-  return arms.length < 2 ? undefined : { lane: 'sum', shape: [], arms };
+  if (arms.length < 2) return undefined;
+  return {
+    lane: 'sum',
+    shape: [],
+    arms,
+    ...(a.mayMiss || b.mayMiss ? { mayMiss: true } : {}),
+  };
 }
 
 /** A typed literal. An integer beyond the safe integers is a `bigint`
@@ -697,7 +706,13 @@ export function withShape(t: IRType, shape: readonly Length[]): IRType {
       ...(t.space === undefined ? {} : { space: t.space }),
       ...(t.mixed === undefined ? {} : { mixed: t.mixed }),
     };
-  if (t.lane === 'sum') return { lane: t.lane, shape, arms: t.arms };
+  if (t.lane === 'sum')
+    return {
+      lane: t.lane,
+      shape,
+      arms: t.arms,
+      ...(t.mayMiss ? { mayMiss: true } : {}),
+    };
   if (t.lane !== 'record')
     return t.proven === undefined || shape.length !== t.shape.length
       ? { lane: t.lane, shape }
@@ -773,7 +788,7 @@ export function isSubType(
   // A sum (`IRType.arms`): a value of one of its arms, or of a sum of some
   // of them. A sum stands only where a sum is read.
   if (b.lane === 'sum' || a.lane === 'sum') {
-    if (b.lane !== 'sum' || b.shape.length > 0 || a.shape.length > 0)
+    if (b.lane !== 'sum' || !subShape(a.shape, b.shape, constant))
       return false;
     const arms = a.lane === 'sum' ? (a.arms ?? []) : [a];
     return arms.every((x) =>
@@ -1027,7 +1042,9 @@ export function joinType(a: IRType, b: IRType): IRType | undefined {
   // object: two equal types lose it, and a test that it would decide
   // declines).
   if (a.lane === 'sum' || b.lane === 'sum') {
-    const t = isSubType(a, b) ? b : isSubType(b, a) ? a : undefined;
+    let t = isSubType(a, b) ? b : isSubType(b, a) ? a : undefined;
+    if (t && !t.mayMiss && (a.mayMiss || b.mayMiss))
+      t = { ...t, mayMiss: true };
     if (t === undefined || t.proven === undefined || a.proven === b.proven)
       return t;
     const { proven: _, ...rest } = t;
@@ -1107,8 +1124,10 @@ export function typeToString(
   if (t.constant !== undefined) return JSON.stringify(t.constant);
   if (t.array !== undefined) return `array<${t.array.cell}>`;
   if (t.engine !== undefined) return `function value ${t.engine}`;
-  if (t.lane === 'sum')
-    return (t.arms ?? []).map((a) => typeToString(a, axis)).join(' | ');
+  if (t.lane === 'sum') {
+    const arms = (t.arms ?? []).map((a) => typeToString(a, axis)).join(' | ');
+    return t.shape.length === 0 ? arms : `list<${arms}>`;
+  }
   // A record: its fields, named or not; a list of records, the record
   // and its lengths (`Fig[3]`).
   if (t.lane === 'record')

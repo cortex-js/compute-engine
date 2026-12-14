@@ -4213,6 +4213,18 @@ a sum of the sums that have its arms (`isSubType()`), and `joinType()` of a sum
 and a subtype is the sum; so a move needs no operation. `sumOf()` makes the sum
 of two types that do not join.
 
+Shape `[]` holds one such value and `[n]` holds a flat list of them. The
+arms describe one element in both cases. A literal with a sum element
+joins all its scalar alternatives. A mixed literal without one keeps
+its positional record. A one-source Map can yield or read a sum in a
+build region or an unrolled body. The JavaScript representation is an
+ordinary array. A selection (`atu`) can return `undefined`. The
+`mayMiss` flag follows a possibly absent selection through list elements,
+joins and function specialization. A type test requires a present value.
+`sum.absent` tests for `undefined` or NaN, and `sum.present` asserts
+presence. A callback parameter uses the arms of its binding even when
+the engine initially inferred a numeric parameter.
+
 **The operations** (`operators.ts`, spelled in `print-js-text.ts`):
 `sum.is.number`, `sum.is.boolean`, `sum.is.string` (`typeof $0 === '…'`),
 `sum.take.<lane>` (the value as its arm of that lane) and `sum.rest` (the value
@@ -4232,6 +4244,7 @@ decides.
 **Two nets refuse every other read.**
 
 1. `value()` declines a node whose value is a sum unless its reader admitted it.
+   Indexing and Length admit just the list with `listOperand(x)`.
    A reader admits one operand with `cx.moved(x)` before it lowers it (the value
    of a local, the body of a function with an open result, an argument of a
    parameter that holds the type of its argument, the subject of `x is T`), or
@@ -4239,8 +4252,9 @@ decides.
    the last statement of a block, the operand of `Typed`). The entry result is
    admitted. The admission is for one node: `value()` clears it.
 2. `Builder.check` (`b.check` of `lower.ts`) declines, where an instruction is
-   emitted, an operation other than `sum.*` with a sum operand, a list or a
-   tuple with a sum element, and a loop or a region that carries or yields one.
+   emitted, operations on a sum other than `sum.*`, selection (`atu`) and
+   a read in bounds (`elem`). Only a flat list or a build of scalar elements
+   can collect sums. A loop that carries one declines.
    A handler that reads a value without `value()` meets this net.
 
 **The test.** `matchesType()` of `lower-match.ts` gives `sumTest()` a name whose

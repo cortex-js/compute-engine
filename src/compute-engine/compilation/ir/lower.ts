@@ -2288,6 +2288,19 @@ function lowerOnce(
   const at = (e: Expression, l: V, i: V): V => {
     const t = type(l);
     if (isRecord(t)) return records.at(e, l, i);
+    if (t.lane === 'sum') {
+      if (t.shape.length !== 1 || !isSubLane(type(i).lane, 'real'))
+        decline(e, 'a sum list needs a single numeric index');
+      const n = t.shape[0];
+      const length = typeof n === 'number' ? n : constant(n.v);
+      const element = elementType(t);
+      const known = elementIndex(length, constant(i)) !== undefined;
+      return b.op(
+        'atu',
+        [l, i],
+        known ? element : { ...element, mayMiss: true }
+      );
+    }
     if (t.lane === 'record') {
       const n = t.shape[0];
       const length = typeof n === 'number' ? n : constant(n.v);
@@ -2398,6 +2411,12 @@ function lowerOnce(
   // whether each node being lowered was admitted, innermost last.
   const sums = options.javascript === true && !bigint && !interval;
   let sumRead: Expression | undefined;
+  // Length and indexing admit the container, never a scalar sum.
+  let sumListRead: Expression | undefined;
+  const listOperand = (x: Expression): Expression => {
+    sumListRead = x;
+    return x;
+  };
   const sumAdmitted: boolean[] = [];
   const sumNodes: Expression[] = [];
   /** `x`, whose value the caller reads even when it is a sum. */
@@ -2414,7 +2433,12 @@ function lowerOnce(
   const sumDecline = (e: Expression, t: IRType, how: string): never =>
     decline(
       e,
-      `a value of type \`${typeToString(t, -1)}\`, known only when the code runs, ${how}: test its type first (\`if v is ${typeToString(t.arms![t.arms!.length - 1], -1)} { … }\`)`
+      t.shape.length > 0
+        ? `a list of type \`${typeToString(t, -1)}\` ${how}: ` +
+          'select an element and test its type first'
+        : `a value of type \`${typeToString(t, -1)}\`, known only when the ` +
+          `code runs, ${how}: test its type first ` +
+          `(\`if v is ${typeToString(t.arms!.at(-1)!, -1)} { … }\`)`
     );
   b.check = (i: Instr): void => {
     const sum = (v: V) => type(v).lane === 'sum';
@@ -2423,16 +2447,31 @@ function lowerOnce(
       if (v !== undefined) sumDecline(at, type(v), how);
     };
     if (i.k === 'op') {
+      if ((i.op === 'atu' || i.op === 'elem') && sum(i.args[0])) {
+        refuse(i.args.slice(1).find(sum), 'used as an index');
+        return;
+      }
       if (!i.op.startsWith('sum.'))
         refuse(i.args.find(sum), `read by the operation \`${i.op}\``);
-    } else if (i.k === 'list') refuse(i.args.find(sum), 'in a list or a tuple');
-    else if (i.k === 'loop')
+    } else if (i.k === 'list') {
+      if (!sum(i.out) || type(i.out).shape.length !== 1)
+        refuse(i.args.find(sum), 'in a list or a tuple');
+    } else if (i.k === 'loop')
       refuse([...i.init, ...i.body.yields].find(sum), 'carried by a loop');
-    else if (i.k === 'region')
+    else if (i.k === 'region') {
+      if (
+        i.op === 'build' &&
+        i.regions[0].yields.length === 1 &&
+        type(i.regions[0].yields[0]).shape.length === 0
+      ) {
+        refuse(i.args.find(sum), 'used as a length');
+        return;
+      }
       refuse(
         [...i.args, ...i.regions.flatMap((r) => r.yields)].find(sum),
         'made at each element of a list'
       );
+    }
   };
 
   /** Lower `e`. With `want` false its value is not used (a statement).
@@ -2443,6 +2482,8 @@ function lowerOnce(
     want = true,
     entryResult = false
   ): V | undefined => {
+    const listRead = sumListRead === e;
+    sumListRead = undefined;
     const admitted = entryResult || sumRead === e;
     sumRead = undefined;
     sumAdmitted.push(admitted);
@@ -2457,7 +2498,8 @@ function lowerOnce(
       sumNodes.pop();
     }
     if (v !== undefined && type(v).lane === 'sum') {
-      if (!admitted) sumDecline(e, type(v), 'read by an operator');
+      if (!admitted && !(listRead && type(v).shape.length === 1))
+        sumDecline(e, type(v), 'read by an operator');
       // The static type of the node is a type of the value
       // (`Lowering.sumProven`).
       // Only of a node that made the value: the static type of a node that
@@ -3151,8 +3193,10 @@ function lowerOnce(
         if (packed !== undefined) return literalListed(e, [], packed);
         const elements = oneSpace(
           e,
-          e.ops.map((op) => value(op)!)
+          e.ops.map((op) => value(moved(op))!)
         );
+        if (elements.some((v) => type(v).lane === 'sum'))
+          return literalListed(e, elements, list(e, elements));
         // (JavaScript only, outside the interval and the bigint modes:
         // `rowLane()` declines elsewhere).
         const rowsValue = lists.rowsLiteral(e, elements);
@@ -3349,10 +3393,11 @@ function lowerOnce(
         // constant count only. Of an input or a parameter of the lane
         // `rows`, also at another index (`row()`), where `Length` of the
         // row is NaN out of range (`rowLengths`).
-        const rows = lists.chunks(e.ops[0]);
+        const rows = lists.chunks(listOperand(e.ops[0]));
         if (rows !== undefined && typeof rows !== 'number')
           return readRow(e, rows);
-        const [l, i] = [rows ?? value(e.ops[0])!, value(e.ops[1])!];
+        const l = rows ?? value(listOperand(e.ops[0]))!;
+        const i = value(e.ops[1])!;
         const t = type(l);
         // A list of indexes into a list of numbers: the list of the `At` of
         // each index, as the interpreter's.
@@ -3415,7 +3460,7 @@ function lowerOnce(
             : lists.chunks(e.ops[0]);
         if (rows !== undefined && typeof rows !== 'number')
           return readRow(e, rows, i);
-        return at(e, rows ?? value(e.ops[0])!, i);
+        return at(e, rows ?? value(listOperand(e.ops[0]))!, i);
       }
       case 'PointX':
       case 'PointY':
@@ -3720,7 +3765,7 @@ function lowerOnce(
           return apply(e, ofOp('text.length'), [s]);
         }
         // Of a row at an index known at run time: NaN where it is absent.
-        const s = lists.source(e.ops[0], true, true);
+        const s = lists.source(listOperand(e.ops[0]), true, true);
         if (typeof s !== 'number') return rowLengths.get(s.length) ?? s.length;
         // Read the dictionary once, including effects in its fields.
         const t = type(s);
@@ -4378,7 +4423,9 @@ function lowerOnce(
           // empty list of that lane.
           const empty = d === undefined ? undefined : emptyListLane(a, d.t);
           const raw =
-            empty === undefined ? value(a)! : emptyList(a as Fn, empty);
+            empty === undefined
+              ? value(d === undefined ? moved(a) : a)!
+              : emptyList(a as Fn, empty);
           const v = d === undefined ? raw : widen(raw, d.lane);
           const t = type(raw);
           // An argument at a list or a tuple parameter must have its
@@ -4484,8 +4531,8 @@ function lowerOnce(
             frame.names.set(n, { v: values[i], role: 'index' })
           );
           return wholeValue
-            ? wholeRows(applied.ops[0])
-            : value(applied.ops[0], want);
+            ? wholeRows(passed(applied.ops[0]))
+            : value(passed(applied.ops[0]), want);
         });
       }
       // An order of two strings or two characters (CE-1574): the order of
@@ -4557,12 +4604,12 @@ function lowerOnce(
       // The discharges (`absent()`).
       case 'IsMissing':
         if (e.nops !== 1) break;
-        return absent(e, e.ops[0], value(e.ops[0])!);
+        return absent(e, e.ops[0], value(moved(e.ops[0]))!);
       case 'Coalesce':
         return coalesce(e, 0, passesWhole(e));
       case 'AssertPresent':
         if (e.nops !== 1) break;
-        return present(e, value(e.ops[0])!);
+        return present(e, value(moved(e.ops[0]))!);
       // `lower-match.ts`.
       case 'N':
         return matches.numeric(e, want);
@@ -7358,6 +7405,7 @@ function lowerOnce(
    *  input must be real). */
   const absent = (node: Expression, operand: Expression, v: V): V => {
     const t = type(v);
+    const scalarSum = t.lane === 'sum' && t.shape.length === 0;
     if (t.lane === 'nothing') decline(node, `\`${node.operator}\` of Nothing`);
     if (isRecord(t)) {
       recordDischarge ??= node;
@@ -7391,11 +7439,13 @@ function lowerOnce(
         `\`${node.operator}\` of \`${operand.operator}\` (the interpreter leaves it unevaluated where it has no value)`
       );
     if (
-      isSubLane(t.lane, 'real') &&
-      !(
-        isSymbol(operand) &&
-        frames[0].names.get(operand.symbol) === lookup(operand.symbol)?.binding
-      )
+      (scalarSum && t.arms!.some((a) => sumArm(a) === 'number')) ||
+      (isSubLane(t.lane, 'real') &&
+        !(
+          isSymbol(operand) &&
+          frames[0].names.get(operand.symbol) ===
+            lookup(operand.symbol)?.binding
+        ))
     ) {
       const ot = operand.type.type;
       const kinds =
@@ -7408,6 +7458,7 @@ function lowerOnce(
           `\`${node.operator}\` of a value of type \`${operand.type.toString()}\` on the real lane`
         );
     }
+    if (scalarSum) return b.op('sum.absent', [v], scalarType('boolean'));
     if (t.shape.length === 0 && isSubLane(t.lane, 'real')) return nan(v);
     if (t.shape.length === 0 && t.lane === 'complex')
       return apply(node, 'Or', [
@@ -7470,18 +7521,25 @@ function lowerOnce(
     return completed?.topicAt !== undefined ? completed.call : undefined;
   };
 
+  const presentSum = ({ mayMiss: _mayMiss, ...t }: IRType): IRType => t;
+
   /** `Coalesce(a, b, …)`: the first operand that is not absent, or the
    *  last; each operand after the first is lowered in an arm, only when
    *  the operands before it are absent. Arms of two shapes decline.
    *  `whole`: each operand is admitted whole (`passesWhole()`). */
   const coalesce = (e: Fn, i: number, whole: boolean): V => {
-    const v = whole ? wholeRows(e.ops[i]) : value(e.ops[i])!;
+    const op = moved(e.ops[i]);
+    const v = whole ? wholeRows(op) : value(op)!;
     if (i === e.nops - 1) return v;
+    const t = type(v);
     return branch(
       e,
       absent(e, e.ops[i], v),
       () => coalesce(e, i + 1, whole),
-      () => v,
+      () =>
+        t.lane === 'sum' && t.shape.length === 0 && t.mayMiss
+          ? b.op('sum.rest', [v], presentSum(t))
+          : v,
       true
     )!;
   };
@@ -7497,6 +7555,8 @@ function lowerOnce(
     if (!options.javascript && !interval)
       decline(e, '`AssertPresent` of a value that can be absent');
     const t = type(v);
+    if (t.lane === 'sum' && t.shape.length === 0)
+      return b.op('sum.present', [m, v], presentSum(t));
     if (t.shape.length === 0) return apply(e, ofOp('present'), [m, v]);
     // A point: each coordinate.
     return tuple(
@@ -7596,6 +7656,23 @@ function lowerOnce(
     if (elements.some((v) => tuples.get(v) !== tuples.get(elements[0])))
       decline(e, 'a list of tuples and lists');
     elements = oneSpace(e, elements);
+    // Preserve positional records for mixed literals. Only a scalar sum
+    // needs every position to have the same set of possible arms.
+    if (elements.some((v) => type(v).lane === 'sum')) {
+      if (!isFunction(e, 'List') && !isFunction(e, 'Map'))
+        decline(e, 'a sum outside a list or Map');
+      let item = type(elements[0]);
+      for (const v of elements) {
+        if (type(v).shape.length !== 0 || tuples.has(v))
+          decline(e, 'a collection in a list of sums');
+        item =
+          sumOf(item, type(v)) ??
+          joinType(item, type(v)) ??
+          decline(e, 'incompatible elements in a list of sums');
+      }
+      if (item.lane !== 'sum') decline(e, 'a list with no scalar sum');
+      return b.list(elements, withShape(item, [elements.length]));
+    }
     let t: IRType | undefined = type(elements[0]);
     for (const v of elements) {
       t = joinType(t, type(v));
@@ -9087,6 +9164,7 @@ function lowerOnce(
     typeTests,
     sumTests,
     sumProven,
+    bound,
     listed: new Map(),
     trackListed,
     known: (v) => {

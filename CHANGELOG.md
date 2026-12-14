@@ -1,3 +1,13 @@
+## Unreleased
+
+### Behavior Changes
+
+- **JavaScript compiles lists whose elements can be numbers, booleans or
+  strings** (#638). With `n: integer`,
+  `Map(i ↦ If(i < 2, 0, True), Range(1, n))` used to fall back to the
+  interpreter. It now gives `[0, true, true]` at `n = 3`. A callback can
+  test an element's type before using it in arithmetic.
+
 ## 0.221.0 _2026-12-13_
 
 ### New Features

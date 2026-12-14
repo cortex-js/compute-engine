@@ -1281,11 +1281,15 @@ export function functionLowering(
         // A parameter that holds the type of its argument: one function
         // per type, a record by its nominal type and each field.
         const h = held(p, args?.[i], ops?.[i], name && `${name}#${i}`);
-        // A list of records by its record type and its stated length.
-        if (h !== undefined)
-          return h.lane === 'record' && h.shape.length > 0
-            ? `{${typeToString(withShape(h, []))}[${typeof h.shape[0] === 'number' ? h.shape[0] : ''}]${provenKey(h)}}`
-            : `{${typeToString(h)}${provenKey(h)}}`;
+        // A list of records or sums by element type and stated length.
+        // A possibly absent selection cannot reuse a narrowing of a present one.
+        if (h !== undefined) {
+          const key =
+            (h.lane === 'record' || h.lane === 'sum') && h.shape.length > 0
+              ? `${typeToString(withShape(h, []))}[${typeof h.shape[0] === 'number' ? h.shape[0] : ''}]`
+              : typeToString(h);
+          return `{${key}${provenKey(h)}${h.mayMiss ? '?' : ''}}`;
+        }
         // A point, or a flat list that binds whole, at a parameter that
         // takes the shape of its argument (`define()`): one function per
         // shape, beside the one of a scalar (CE-1652, step 4b).
@@ -2004,7 +2008,7 @@ export function functionLowering(
         // stated type or of type `any`, which binds it whole: of its stated
         // length, or of a run-time length; `type` is the type of its
         // records.
-        if (h.lane === 'record' && h.shape.length > 0) {
+        if ((h.lane === 'record' || h.lane === 'sum') && h.shape.length > 0) {
           if (typeof nominal === 'object')
             decline(
               e.ops[i] ?? e,
@@ -2371,13 +2375,19 @@ export function functionLowering(
         }
         // A list of lists of two lengths not stated is read whole: a body of
         // run-time inner lengths is of the lane `rows` (CE-1736).
+        const sumList =
+          typeof r === 'object' && r.kind === 'list'
+            ? scalarSumOf(r.elements)
+            : undefined;
         const made =
           grid !== undefined
             ? cx.wholeRows(literal.ops[0])
             : list || open || points !== undefined || shaped || record
               ? // The value of the body can be a sum (`IRType.arms`) where
                 // no result type settles it.
-                cx.value(open ? cx.moved(literal.ops[0]) : literal.ops[0])!
+                cx.value(
+                  open || sumList ? cx.moved(literal.ops[0]) : literal.ops[0]
+                )!
               : cx.scalar(literal.ops[0]);
         // The constructor function of a declared record type: the
         // dictionary of its body, of that type (README, "Records").
@@ -2392,20 +2402,21 @@ export function functionLowering(
         // the union, and its value is of the kinds of the union. The
         // interpreter gives an `incompatible-type` error for another value
         // (`"bad"` or `0.5` at `-> integer | boolean`).
+        const unascribed = (x: Expression): Expression =>
+          isFunction(x, 'Block') && x.nops > 0
+            ? unascribed(x.ops[x.nops - 1])
+            : isFunction(x, 'Typed')
+              ? unascribed(x.ops[0])
+              : x;
         const union = r === undefined ? undefined : scalarSumOf(r);
         if (union !== undefined) {
-          const unascribed = (x: Expression): Expression =>
-            isFunction(x, 'Block') && x.nops > 0
-              ? unascribed(x.ops[x.nops - 1])
-              : isFunction(x, 'Typed')
-                ? unascribed(x.ops[0])
-                : x;
           const s = unascribed(literal.ops[0]).type.type;
           const kinds = union.arms!.map((a) => sumArm(a));
           const arms = t.lane === 'sum' ? t.arms! : [t];
           if (
             isUntyped(s) ||
             !isSubtype(s, r!) ||
+            t.shape.length > 0 ||
             !arms.every((a) => kinds.includes(sumArm(a)))
           )
             decline(
@@ -2416,7 +2427,19 @@ export function functionLowering(
         }
         // A result that is not a scalar: a record, of the nominal type of
         // the result type when it is one.
-        if (record) {
+        if (sumList && t.lane === 'sum') {
+          const s = unascribed(literal.ops[0]).type.type;
+          if (
+            t.shape.length !== 1 ||
+            !isSubType(withShape(t, []), sumList) ||
+            isUntyped(s) ||
+            !isSubtype(s, r!)
+          )
+            decline(
+              literal,
+              'a body outside its declared list of scalar alternatives'
+            );
+        } else if (record) {
           // A list of records where a list type is declared only. A list
           // type that settles no IR type (`list`) also takes a flat list
           // whose lanes it admits, and a record of no names (a list of
@@ -2492,7 +2515,8 @@ export function functionLowering(
             (listed.numeric && (axis !== undefined || t.lane === 'boolean')) ||
             t.shape.length !== (axis === 1 ? 2 : 1) ||
             t.shape[1] !== (listed.point ?? t.shape[1]) ||
-            !['real', 'integer', axis ? '' : 'boolean'].includes(t.lane) ||
+            (!(unconstrained && t.lane === 'sum') &&
+              !['real', 'integer', axis ? '' : 'boolean'].includes(t.lane)) ||
             (listed.length !== undefined &&
               !sameShape([t.shape[0]], [listed.length], cx.constant)))
         )

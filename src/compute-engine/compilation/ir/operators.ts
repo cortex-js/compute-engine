@@ -538,6 +538,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // the value as the sum of the arms left, where it does not (`sum.rest`,
   // whose result type the verifier reads from the value). The last two
   // emit no code.
+  row(undefined,      1,          [[[SUM], B, 'sum.absent']],     list),
+  row(undefined,      2,          [[[B, SUM], SUM, 'sum.present']], { ...list, effect: 'may-fail' }),
   row(undefined,      1,          [[[SUM], B, 'sum.is.number']],  list),
   row(undefined,      1,          [[[SUM], B, 'sum.is.boolean']], list),
   row(undefined,      1,          [[[SUM], B, 'sum.is.string']],  list),

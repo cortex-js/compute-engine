@@ -1,8 +1,9 @@
 # Run-time sum values in compiled JavaScript
 
 **Status**: stages 2a and 2b APPROVED by the user on 2026-12-07 and
-implemented for scalar arms (section 11). Section 12 investigates collections
-and recursive values. No extension is approved or shipped. ·
+implemented for scalar arms (section 11). Flat lists of scalar sums are
+implemented (section 13). A collection arm and recursive values remain
+design work (sections 14 and 15). ·
 **Date**: 2026-12-07 ·
 Follows the decision on CE-2544 (a union parameter settled at each call, done) · Extends
 Part B of `2026-08-12-sum-type-sugar-and-compilation.md` · Corpus witness:
@@ -284,7 +285,7 @@ Not delivered, each a decline today:
 
 ## 12. What it takes to compose sums and lists (2026-12-13)
 
-**Recommendation.** Start with a list of scalar sums on ordinary JavaScript.
+**Original recommendation.** Start with a list of scalar sums on ordinary JavaScript.
 Require a complete round trip from construction through selection to an
 explicit test and a typed use. Keep a single list arm as a separate decision.
 For unbounded nesting, investigate a declared recursive type before inferring
@@ -446,3 +447,116 @@ remain unchanged and that code size is independent of depth. Compare with a
 flat parent array and ask for a real unrank program to assess the cost of
 the workaround. Compiling tree construction does not solve self-application
 ([#639](https://github.com/cortex-js/compute-engine/issues/639)).
+
+## 13. Flat lists of scalar sums
+
+The [contract](../COMPILATION-MODEL.md#a-value-of-a-type-known-only-when-the-code-runs)
+and [IR notes](../../src/compute-engine/compilation/ir/README.md#sum-values)
+describe the implementation. The regression tests use a one-source Map
+both to make a list and to read it. They include the first experiment's
+string case, an empty source, a variable index and explicit discharges
+before narrowing. The interpreter infers a provisional numeric type for
+some callback parameters. The bound sum must take precedence when the
+callback explicitly tests an element.
+
+On the change against `7afbf35e0`, the emitted JavaScript for M in
+section 12 and for the same Map with 1 in place of True each had one
+`new Array` and no type test. Length(M) had no allocation in its emitted
+body, and At(M, 1) had one. The preamble and body were byte-identical
+to the baseline for a numeric Map, a boolean Map, a Range read, a numeric
+list literal and a numeric conditional. These are code observations only.
+They do not measure storage inside the JavaScript engine.
+
+In a local timing probe (`CE_IR_CHECKS=0 node --import tsx --input-type=module`
+reading the probe on stdin, Node 26.13.0, source, precision 21, box lock,
+load 4.7 on 18 cores), the median times in microseconds were:
+
+| Program | Compile | Run with n = 10,000 |
+| --- | ---: | ---: |
+| M | 440 | 19.0 |
+| M with 1 in place of True | 456 | 16.0 |
+| Hand-written array loop | — | 7.7 |
+
+Box the two expressions once, then time `compile(expr, { fallback: false })`
+separately from `run({ n })`. For the control allocate `new Array(n)` and
+write `i < 1 ? 0 : true` at each zero-based index. Check each entire array
+against the expected values before timing. Rotate the starting program,
+warm up three rounds and take nine rounds of 30 compiles or 500 runs per
+program with `performance.now()`. The hand-written loop omits the compiled
+entry checks, range setup and iteration budget. The difference between
+the two compiled loops includes the cost of storing different values.
+These figures describe one workload and do not establish a general
+slowdown for mixed arrays.
+
+## 14. Design for one list arm
+
+Separate two changes so that the cost and the supported programs of each
+are visible.
+
+1. **Make, return and test A.** Add one kind to the arm table in section 3.
+   Accept only a compiler-built, immutable flat numeric list of known width
+   and plain array representation. Keep its full IR type in the arm.
+   Preserve the outer rank, so an array arm adds no axis to the sum itself.
+   Two array arms must agree on their element lane and width or have an
+   existing homogeneous join. Otherwise decline. Keep a tuple, record,
+   mutable array and input of unknown representation out. On an explicit
+   test of a name, partition the arms by static subtype and disjointness
+   first. Only then emit the array test when the partition needs it.
+   Reuse the selected array without copying. A test that needs a scan
+   of the elements declines. If widths must vary later, carry the length
+   with the array and obtain it inside the selected arm. No branch-local
+   length may escape into a specialization key.
+2. **Move A through collections.** The new element type can live in
+   `shape: [n]`. For C and D join the original element type with the
+   replacement before emitting the update, retaining the original length.
+   Preserve evaluation of the index and the replacement and the existing
+   out-of-range behavior. Start with a copying update. For F specialize
+   Join on an empty seed and one appended element. Lower the step with
+   the declared invariant, or infer one from the append and lower once
+   more. Check that both the seed and the result of the step fit it.
+   Keep the changing outer length separate from the element invariant.
+   An accumulator read as a number, or one whose depth increases on the
+   second lowering, declines. Do not infer a recursive type by iteration.
+
+First compare A, C, D and F to the interpreter, including a selection
+followed by Length in the array arm. Include a read of the old list after
+replacement, an empty iteration, an invalid index, and negative tests for
+two indistinguishable array arms. A bare `list<any>` host input remains
+outside the profile. The literal argument in C and D supplies much more
+information than that declaration alone.
+
+## 15. Recursive alias experiment
+
+A disposable Node prototype read the engine's type for `stack: list<tree>`
+after the declaration in section 12. The element of the alias's list arm
+was the same reference object as the alias itself. The prototype accepted
+that one equation and checked a small MathJSON subset against it. It
+generated a JavaScript loop independently of the production IR. It neither
+compiled an arbitrary Epsil function nor added a compiler target.
+
+The programs were `Fold((a, i) ↦ ReplaceAt(a, 1, child), seed, Range(1, n))`.
+The check admitted an integer literal, the index i, a statically in-bounds
+read of the old stack, or a list of admitted children. Each iteration
+copied the outer stack and read all children from the previous version.
+
+| Seed | Child | At n = 2 |
+| --- | --- | --- |
+| `[0]` | `[a[1]]` | `[[[0]]]` |
+| `[0, 7]` | `[a[1], a[2]]` | `[[[0, 7], 7], 7]` |
+| `[0, 7]` | `[a[1], a[2], i]` | `[[[0, 7, 1], 7, 2], 7]` |
+
+All 21 comparisons with the engine agreed at n = −1, 0, 1, 2, 3, 7 and
+16. With the same generated functions at n = 10,000, an iterative walk
+down the first child measured depth 10,000 and both two-cell stacks
+retained 7. Only the small cases were compared with the interpreter.
+A boolean leaf, a boolean inside a list and position 3 of a two-cell
+stack all declined during construction of the loop.
+
+The useful result is a finite check for a growing value. Give a declared
+alias one local identifier, compare references at the back edge and check
+each constructor against one unfolding. This prototype assumed a fixed
+stack width and an explicit invariant supplied to the checker. Integrating
+it still requires handling aliases in IR equality, specialization and the
+verifier, and settling how a real program supplies the invariant. The
+next test should use a varying-width stack and a complete unrank operation
+before deciding whether the extra machinery justifies a production change.
