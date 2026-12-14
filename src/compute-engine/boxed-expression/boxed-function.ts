@@ -27883,6 +27883,51 @@ function walkDecidesEmptiness(expr: Expression): RepeatableWalk | undefined {
   }
 }
 
+/**
+ * A walk of a view that has pulled the elements of the view, and what the
+ * pulls found: `count` is the number of elements when the walk reached the
+ * end, and `undefined` when it gave up at the iteration limit after `pulls`
+ * elements. A later walk of `walk` gives the same elements, and then gives
+ * up at the same place.
+ */
+type PulledWalk = {
+  walk: RepeatableWalk;
+  pulls: number;
+  count: number | undefined;
+};
+
+/**
+ * For `materializationSteps()`: the elements of `expr` pulled by one walk,
+ * or `undefined` when the materialization keeps the lazy form: the walk
+ * passes `engine.maxCollectionSize` elements, or misses elements
+ * (`RepeatableWalk.incomplete`). A walk that gives up with
+ * `iteration-limit-exceeded` is kept: the loop of the materialization meets
+ * the same cancellation and handles it, as it does on its own walk (a list
+ * that ends with a placeholder, the type error of a keyed merge, or the lazy
+ * form when no element was pulled). Every other exception is thrown again.
+ */
+function pulledByOneWalk(expr: Expression): PulledWalk | undefined {
+  const cap = expr.engine.maxCollectionSize;
+  const walk = RepeatableWalk.of(expr);
+  let pulls = 0;
+  let complete = true;
+  try {
+    for (const _ of walk.walk()) {
+      pulls += 1;
+      if (pulls > cap) return undefined;
+    }
+  } catch (e) {
+    if (
+      !(e instanceof CancellationError) ||
+      e.cause !== 'iteration-limit-exceeded'
+    )
+      throw e;
+    complete = false;
+  }
+  if (walk.incomplete) return undefined;
+  return { walk, pulls, count: complete ? pulls : undefined };
+}
+
 /** The steps of `materialize()`: see `MaterializationSteps`. */
 function* materializationSteps(
   expr: BoxedFunction,
@@ -27907,6 +27952,29 @@ function* materializationSteps(
   if (listedView instanceof BoxedFunction)
     return yield* materializationSteps(listedView, def, options, route);
 
+  // A full materialization, on the synchronous route, of a view whose count
+  // is read by a walk that the element memo may not keep
+  // (`impureCountIsReadByWalk()`: `Take(Filter(1..5, keep), 3)` where `keep`
+  // changes a variable) pulls every element of the view by one walk of its
+  // iterator (`pulledByOneWalk()`), and the loop below reads that walk
+  // again. The loop would otherwise read the emptiness, the count and the
+  // elements of the view, and each read walks the source again: the `Take`
+  // called `keep` 21 times, `Filter(1..5, keep)` 19 times. On the
+  // asynchronous route, `impureCountIsReadByWalk()` is `false` for a view
+  // with an asynchronous walk, and the buffered walk reads the others once.
+  let pulled: PulledWalk | undefined;
+  if (
+    route === undefined &&
+    options?.materialization === true &&
+    !expr.type.matches('string') &&
+    impureCountIsReadByWalk(expr) &&
+    expr.isFiniteCollection === true &&
+    expr.isEnumerableCollection === true
+  ) {
+    pulled = pulledByOneWalk(expr);
+    if (pulled === undefined) return expr;
+  }
+
   // Emptiness indeterminate (e.g. Range(1, n) with a symbolic bound): the
   // collection cannot be enumerated, so fabricating a literal would collapse
   // it (previously to the 1-element list [1]). Keep the lazy form, unless a
@@ -27929,20 +27997,31 @@ function* materializationSteps(
       ? undefined
       : BufferedSteps.of(expr, route);
   try {
-    return yield* materializationLoop(expr, def, options, route, stepped);
+    return yield* materializationLoop(
+      expr,
+      def,
+      options,
+      route,
+      stepped,
+      pulled
+    );
   } finally {
     stepped?.close();
   }
 }
 
 /** The steps of `materializationSteps()` after the view over a listed
- * source: `stepped` is the buffered asynchronous walk of `expr`, if any. */
+ * source: `stepped` is the buffered asynchronous walk of `expr`, if any, and
+ * `pulled` the walk that has pulled the elements of `expr`, if any. The
+ * facets of the view are then not read: its emptiness and its count are
+ * what that walk found, and the walks below read it again. */
 function* materializationLoop(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition,
   options: Partial<EvaluateOptions> | undefined,
   route: ApplyOptions | undefined,
-  stepped: BufferedSteps | undefined
+  stepped: BufferedSteps | undefined,
+  pulled?: PulledWalk
 ): MaterializationSteps {
   const callbackFacets =
     stepped !== undefined && facetsApplyAsyncOnlyOperator(expr);
@@ -27962,11 +28041,26 @@ function* materializationLoop(
   // Otherwise the emptiness is what the walk has found, and the count is
   // `walkedCount`, set below.
   let walkedCount: number | undefined;
+  // A pulled walk that gave up before its first element does not decide the
+  // emptiness, as `walkDecidesEmptiness()` does not.
   const isEmpty = (): boolean | undefined =>
-    callbackFacets ? stepped.emptiness() : expr.isEmptyCollection;
+    pulled !== undefined
+      ? pulled.pulls > 0
+        ? false
+        : pulled.count === 0
+          ? true
+          : undefined
+      : callbackFacets
+        ? stepped.emptiness()
+        : expr.isEmptyCollection;
   const countOf = (): number | bigint | undefined =>
-    callbackFacets ? walkedCount : expr.count;
-  let walk: RepeatableWalk | undefined;
+    pulled !== undefined
+      ? pulled.count
+      : callbackFacets
+        ? walkedCount
+        : expr.count;
+  let walk: RepeatableWalk | undefined = pulled?.walk;
+  if (pulled !== undefined && isEmpty() === undefined) return expr;
   if (isEmpty() === undefined) {
     if (stepped !== undefined) {
       const decided = yield* stepped.decidesEmptiness(expr, callbackFacets);

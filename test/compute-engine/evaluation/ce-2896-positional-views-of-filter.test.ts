@@ -151,3 +151,87 @@ describe('CE-2962: a filter of a string applies the callback once per character'
     ).toMatch(/^\(Filter\(Take\(s, 2\), .*, 0\)$/s);
   });
 });
+
+//
+// CE-2964. A full materialization from JavaScript
+// (`evaluate({ materialization: true })`) of a view whose count is read by a
+// walk of a `Filter` read the emptiness and the count of the view, and then
+// each element by position. Each read walked the `Filter` again:
+// `Take(Filter(1..5, keep), 3)` called `keep` 21 times. The view is now
+// listed by one walk.
+//
+describe('CE-2964: a full materialization of a view of a filter applies the callback once per element', () => {
+  // The view, materialized in full, and the number of calls of `keep`.
+  function materialize(
+    view: (filter: unknown) => unknown,
+    predicate: unknown = ['Greater', 'j', 0],
+    source: unknown = ['Range', 1, 5]
+  ): [string, string] {
+    const ce = new ComputeEngine();
+    ce.declare('calls', { type: 'integer', value: 0 });
+    ce.declare('keep', '(integer) scope -> boolean');
+    ce.assign(
+      'keep',
+      ce.box([
+        'Function',
+        ['Block', ['Assign', 'calls', ['Add', 'calls', 1]], predicate],
+        'j',
+      ] as any)
+    );
+    const value = ce
+      .box(view(['Filter', source, 'keep']) as any)
+      .evaluate({ materialization: true });
+    return [value.toString(), ce.box('calls').evaluate().toString()];
+  }
+
+  test.each<[string, (f: unknown) => unknown, string, string]>([
+    // The witness of the issue.
+    ['Take(f, 3)', (f) => ['Take', f, 3], '[1,2,3]', '3'],
+    ['Slice(f, 2, 3)', (f) => ['Slice', f, 2, 3], '[2,3]', '3'],
+    ['Filter', (f) => f, '[1,2,3,4,5]', '5'],
+    ['Take(f, 9)', (f) => ['Take', f, 9], '[1,2,3,4,5]', '5'],
+    ['Slice(f, -2, -1)', (f) => ['Slice', f, -2, -1], '[4,5]', '5'],
+    ['Drop(f, 2)', (f) => ['Drop', f, 2], '[3,4,5]', '5'],
+    ['Rest(f)', (f) => ['Rest', f], '[2,3,4,5]', '5'],
+    ['Reverse(f)', (f) => ['Reverse', f], '[5,4,3,2,1]', '5'],
+  ])('%s', (_, view, value, calls) => {
+    expect(materialize(view)).toEqual([value, calls]);
+  });
+
+  test('no element passes', () => {
+    expect(materialize((f) => ['Take', f, 2], ['Greater', 'j', 10])).toEqual([
+      '[]',
+      '5',
+    ]);
+  });
+
+  test('a filter of a set is a set', () => {
+    expect(
+      materialize((f) => f, ['Greater', 'j', 1], ['Set', 1, 2, 3])
+    ).toEqual(['Set(2, 3)', '3']);
+  });
+
+  // A walk that gives up at the iteration limit (a long run of rejected
+  // elements) gives the result it gave before, and walks the filter once:
+  // the lazy form when no element was found, and a list that ends with a
+  // placeholder otherwise.
+  test('a walk that gives up at the iteration limit', () => {
+    const [value, calls] = materialize(
+      (f) => ['Take', f, 2],
+      ['Greater', 'j', 2999],
+      ['Range', 1, 3000]
+    );
+    expect(value).toMatch(/^Take\(Filter\(/);
+    expect(Number(calls)).toBeLessThan(1100);
+  });
+
+  test('a walk that finds an element and then gives up at the iteration limit', () => {
+    const [value, calls] = materialize(
+      (f) => f,
+      ['Or', ['Equal', 'j', 1], ['Greater', 'j', 2999]],
+      ['Range', 1, 3000]
+    );
+    expect(value).toBe('[1,...]');
+    expect(Number(calls)).toBeLessThan(1100);
+  });
+});

@@ -50,6 +50,12 @@
   `let v = take(filter("abcde", keep), 3)` calls it 4 times, not 14
   (CE-2962).
 
+- **A predicate with side effects runs once per element** when a filtered
+  list, or a `Take`, `Drop`, `Rest` or `Slice` of it, is evaluated with
+  `evaluate({ materialization: true })`. With `keep` counting its calls,
+  `Take(Filter(Range(1, 5), keep), 3)` now calls `keep` 3 times, not 21,
+  and `Slice(Filter(Range(1, 5), keep), 2, 3)` 3 times, not 33 (CE-2964).
+
 - **`Solve` solves an equation with a sum whose index has the name of the
   unknown.** `Solve(k + Σ_{k=1}^{3} k = 10, k)` stayed unevaluated, while
   the same equation with the index `j` gave `[4]`. It now gives `[4]`. The
