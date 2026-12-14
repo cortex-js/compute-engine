@@ -390,7 +390,8 @@ function nothingRefusal(p: Program): Refusal | undefined {
  * `print-js.ts`; CE-1906), and so does an argument of a user function,
  * whose parameter is read under these rules (CE-1949). An element-wise
  * operation, another order (`Max`, `Ordering`, a `Sort` by a key or a
- * comparator), an arm or a carried value refuses. The
+ * comparator) or a carried value refuses. A branch can yield its list
+ * into a sum. After narrowing, the same read rules apply. The
  * passes run before, so a list of constant length whose reads they fold is
  * a `list` of its elements.
  *
@@ -462,7 +463,11 @@ function stringListRefusal(p: Program): Refusal | undefined {
   // The bodies of the user functions: a parameter there holds the list of
   // strings of its argument, read under the same rules (CE-1949).
   const bodies = new Set(p.functions.map((f) => f.body));
-  const walk = (r: Region, guard?: V): Refusal | undefined => {
+  const walk = (
+    r: Region,
+    guard?: V,
+    outputs?: readonly V[]
+  ): Refusal | undefined => {
     if (!bodies.has(r) && r.params.some(listOf)) return refusal;
     for (const i of r.body) {
       const made = outsOf(i).filter(listOf);
@@ -470,7 +475,7 @@ function stringListRefusal(p: Program): Refusal | undefined {
         made.some((v) => p.types[v].shape.length !== 1) ||
         (made.length > 0 &&
           i.k !== 'list' &&
-          !(i.k === 'op' && i.op === 'field') &&
+          !(i.k === 'op' && (i.op === 'field' || i.op === 'sum.take.list')) &&
           !(i.k === 'region' && TEXT_LIST_MAKERS.includes(i.op)))
       )
         return refusal;
@@ -502,14 +507,18 @@ function stringListRefusal(p: Program): Refusal | undefined {
       for (const x of regions) {
         const m = walk(
           x,
-          i.k === 'if' && x === i.else ? tested.get(i.cond) : undefined
+          i.k === 'if' && x === i.else ? tested.get(i.cond) : undefined,
+          i.k === 'if' ? i.outs : undefined
         );
         if (m !== undefined) return m;
       }
     }
     if (
       r.yields.some(
-        (v) => listOf(v) && (r !== entry.body || r.params.includes(v))
+        (v, k) =>
+          listOf(v) &&
+          (r !== entry.body || r.params.includes(v)) &&
+          !(outputs && p.types[outputs[k]].lane === 'sum')
       )
     )
       return refusal;

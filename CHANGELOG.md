@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **JavaScript now compiles choices between a scalar and a list of
+  booleans or strings** (#638). For example, a function can return
+  `0` or `["a", "b"]`. After testing `v is list`, a caller can join
+  the strings or read the list length.
+
 - **JavaScript now compiles choices involving tuples and dictionaries**
   (#638). A function can return a point or `false`, and callers can test
   the result before reading a field. Even when `(1, 3)` and `[1, 3]` both

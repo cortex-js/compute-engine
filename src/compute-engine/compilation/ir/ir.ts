@@ -264,7 +264,8 @@ export function sumArm(t: FieldType): SumKind | undefined {
     return t.head === 'Tuple' || t.nominal !== undefined ? 'tuple' : undefined;
   }
   if (t.shape.length > 0)
-    return t.shape.length === 1 && isSubLane(t.lane, 'real')
+    return t.shape.length === 1 &&
+      (isSubLane(t.lane, 'real') || t.lane === 'boolean' || t.lane === 'string')
       ? 'list'
       : undefined;
   if (t.lane === 'real' || t.lane === 'integer') return 'number';
@@ -294,6 +295,12 @@ function armsOf(t: IRType): readonly FieldType[] | undefined {
 export function sumOf(a: IRType, b: IRType): IRType | undefined {
   const [x, y] = [armsOf(a), armsOf(b)];
   if (x === undefined || y === undefined) return undefined;
+  // A list test cannot tell element types apart (even an empty list
+  // has to select one arm). Only integer and real share a representation.
+  const l = x.find((r) => sumArm(r) === 'list');
+  const m = y.find((r) => sumArm(r) === 'list');
+  if (l && m && !isSubLane(l.lane, m.lane) && !isSubLane(m.lane, l.lane))
+    return undefined;
   // One record layout per kind. A named tuple and a dictionary both
   // print as objects, so a test of their representation cannot separate them.
   for (const r of x) {

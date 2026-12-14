@@ -212,6 +212,7 @@ import {
   stringOf,
   textList,
   textOrder,
+  TEXT_LIST_MAKERS,
 } from './lower-strings.js';
 import {
   COLOR_CONSTRUCTORS,
@@ -1158,7 +1159,9 @@ function lowerOnce(
     if (plainChoices.has(v)) return true;
     const p = b.producers.get(v);
     return p?.k === 'region'
-      ? p.op === 'build' || p.op === 'filter'
+      ? p.op === 'build' ||
+          p.op === 'filter' ||
+          (type(v).lane === 'string' && TEXT_LIST_MAKERS.includes(p.op))
       : p?.k === 'list' && knownElements.has(v);
   };
   const knownElements = {

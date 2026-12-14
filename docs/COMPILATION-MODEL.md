@@ -801,6 +801,8 @@ interpreter's value. A line is removed when the case declines or is fixed.
   compiles through the passes and declines with `constantFold: false`.
 - `javascript` (crafted), `L: list<string>`, `b: boolean`: a list of strings
   in an `If`, a `Loop` or a user function that is not inlined declines
+  outside the conditional choices described under "A value of a type known
+  only when the code runs"
   (`If(b, L, ["x"])`), and so do a list of lists of strings (`Chunk(L, 2)`)
   and an input list of strings returned as the result (`L`).
 - `javascript` (crafted), `f: string`: `ColorToString(c, f)` of a format that
@@ -1434,7 +1436,7 @@ follow the paths of control flow to find a shape. The rule has six parts.
 
 On JavaScript the code can test a type where the program writes the test.
 This applies to a conditional that selects a number, boolean, string,
-flat numeric list, tuple or dictionary (`v is boolean`) and to a present tree
+flat list of scalars, tuple or dictionary (`v is boolean`) and to a present tree
 built by a fold (`root is list`). No operator chooses its code from a
 run-time type. See "Building a recursive value in a fold" and "A value of
 a type known only when the code runs" below.
@@ -1850,7 +1852,7 @@ host input still declines.
 On `javascript` (not in the `bigint` mode), an `If` or a `Which` whose arms
 belong to distinct kinds compiles when the program only moves or tests
 its value. The kinds are number (integer or real), boolean, string, flat
-numeric list, tuple and dictionary. The code uses the value of the arm
+list of scalars, tuple and dictionary. The code uses the value of the arm
 taken. With `x: real` and
 
 ```
@@ -1922,7 +1924,15 @@ numeric `Range`, `Map` or `Filter` of variable length. For example, after
 `let v = if n == 1 { false } else { 1..n }`, the expression
 `if v is list { length(v) } else { 0 }` gives 0, 2 and 3 at integer inputs
 1, 2 and 3. Only the list branch reads the array length.
-Two numeric lists of different lengths can share one list arm.
+
+The list can contain numbers, booleans or text. For example,
+`function items(n: integer) -> integer | list<string> { if n == 1 { 0 } else { ["a", "b"] } }`
+returns `0` at 1 and `["a", "b"]` at 2. After a test of `v is list`,
+the ordinary rules for string list reads apply. All list branches must
+have compatible element types. An empty list gives no evidence of its
+element type at run time.
+
+Lists of different lengths can share one list arm.
 For example, `If(n == 1, False, If(n == 2, [1, 2], [1]))` gives
 `false`, `[1, 2]` and `[1]` at the same inputs.
 A named function can return the same choice, with an inferred result or
