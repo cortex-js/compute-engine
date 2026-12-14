@@ -491,7 +491,7 @@ export function recordLowering(
           fields.push(undefined);
           return cx.emptyList(op, list.lane);
         }
-        const w = cx.value(op)!;
+        const w = cx.value(op, true, d)!;
         const t = type(w);
         if (
           !isSubLane(t.lane, list.lane) ||
@@ -509,7 +509,7 @@ export function recordLowering(
       if (opaque) copied = op;
       let v: V;
       try {
-        v = cx.value(op)!;
+        v = cx.value(op, true, d)!;
       } finally {
         copied = outer;
       }

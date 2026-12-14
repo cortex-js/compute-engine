@@ -54,6 +54,12 @@ describe('a local of a stated list type that no statement writes', () => {
     'do { let b: list = [1]; length(b) + t }',
     'do { const b: list<real> = [1]; length(b) + t }',
     'do { let b: list<real> = 1..3; sum(b) + t }',
+    // A list use supplies context through a join, a conditional and the
+    // final expression of a block. Equal conditionals can have different uses.
+    'do { let xs: list<string> = [...(if t > 0 { [] } else { [] }), "x"]; length(xs) + t }',
+    'do { let xs: list<string> = if t > 0 { [] } else { [] }; let ys: list<real> = if t > 0 { [] } else { [] }; length([...xs, "x"]) + sum(ys) + t }',
+    // Both arms produce the same empty list, but the branch still writes n.
+    'do { let n = 0; let xs: list<string> = if t > 0 { n = 3; [] } else { n = 5; [] }; length([...xs, "a"]) + n }',
     // The local as the value of the block.
     'do { let b: list<real> = [t, 2]; b }',
     'do { let b: list<real> = []; [...b, t] }',
@@ -61,6 +67,47 @@ describe('a local of a stated list type that no statement writes', () => {
     const ce = engine(body);
     const f = compiled(ce);
     for (const t of [1, -0.5]) expect(f.run({ t })).toEqual(interpreted(ce, t));
+  });
+
+  test.each([
+    ['string', 'real', 1, 2],
+    ['real', 'string', 2, 1],
+  ] as const)('one literal used as list<%s> and list<%s>', (a, b, text, nums) => {
+    const ce = new ComputeEngine();
+    const empty = ce.box(['List']);
+    const pair = ce.function('Tuple', [empty, empty]);
+    expect(pair.op1).toBe(pair.op2);
+    const e = ce.expr([
+      'Block',
+      ['Declare', 'p', `'tuple<list<${a}>, list<${b}>>'`, pair],
+      [
+        'Add',
+        ['Length', ['ListJoin', ['At', 'p', text], ['List', "'x'"]]],
+        ['Sum', ['At', 'p', nums]],
+      ],
+    ]);
+    const r = compile(e, { fallback: false, constantFold: false });
+    expect(r.run!()).toBe(1);
+    expect(r.run!()).toBe(e.evaluate().re);
+  });
+
+  test.each(['If', 'Which'])('%s with bare empty arms', (head) => {
+    const ce = new ComputeEngine();
+    ce.declare('c', 'boolean');
+    const choice =
+      head === 'If'
+        ? ['If', 'c', ['List'], ['List']]
+        : ['Which', 'c', ['List'], 'True', ['List']];
+    const e = ce.expr([
+      'Block',
+      ['Declare', 'xs', "'list<boolean>'", choice],
+      ['Length', ['ListJoin', 'xs', ['List', 'True']]],
+    ]);
+    const r = compile(e, { fallback: false, constantFold: false });
+    for (const c of [true, false]) {
+      const expected = e.subs({ c: c ? ce.True : ce.False }).evaluate();
+      expect(r.run!({ c } as never)).toBe(expected.re);
+    }
   });
 
   test.each(['glsl', 'interval-js'])(

@@ -11,6 +11,7 @@
  * interpreter's.
  */
 
+import { declaredSum } from '../../../../src/compute-engine/compilation/ir/lower-context';
 import { compile } from '../../../../src/compile';
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil';
@@ -163,6 +164,17 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       same('id(g(x))', [1, 1, true]);
       same('idAny(g(x))', [1, 1, true]);
       same('idUnion(g(x))', [1, 1, true]);
+    });
+    test('an identity call preserves what the producer proves about numbers', () => {
+      same(
+        'let v = idAny(g(x)); if v is integer { v + 1 } else { 0 }',
+        [2, 2, 0],
+        true
+      );
+      declines(
+        'let v = idAny(gs(x)); if v is integer { 1 } else { 2 }',
+        'of which an arm neither proves nor excludes `integer`'
+      );
     });
     test('a local declared with a union', () => {
       same('let v: real | string = if x > 0 { x } else { "neg" }; v', [
@@ -430,6 +442,15 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
         ['If', ['MatchesType', 'v', ['TypeFrom', "'list'"]], ['First', 'v'], 42],
       ]);
       expect(r.code).toContain('Array.isArray');
+    });
+
+    test('a bottom member cannot add boolean or string arms to a list result', () => {
+      const t = ce.type('integer | never | list<integer^2>').type;
+      expect(declaredSum(t, 'result')?.arms).toEqual([
+        { lane: 'integer', shape: [] },
+        { lane: 'integer', shape: [2] },
+      ]);
+      expect(declaredSum(t, 'scalar')).toBeUndefined();
     });
 
     test('a declared list arm must have the promised width', () => {

@@ -1787,23 +1787,36 @@ type `list<integer>`; arms that are all `List()`, of type `list<never>`, take
 the integer lane); so is `List()` at a parameter of `Apply` declared such a list
 (`Typed(xs, 'list<integer>')`). A `List()` in the value of a free name
 (`captured()`) takes the lane of its place in the type of the name
-(`placeEmptyLists()`; CE-1808): the value itself where the type is a list of
-rank 1 of no stated length, of integers, reals, booleans or strings
+(`contextualLane()` in `lower.ts`, CE-1808). The place can be a flat list
+of no stated length, of integers, reals, booleans or strings
 (`let x: list<string> = []`), an operand of a `Tuple` at the type of its
 position, and an operand of the constructor of a nominal tuple type at the type
 of its field (`Figure("circle", [])`), even when the constructor is inside a
 list literal (CE-1891). A list of no stated element type (`let pts = []`, of
-type `list<unknown>`) takes the integer lane. The same placement
-(`withPlacedEmptyLists()`) runs for the operands of a constructor of a nominal
-tuple type in the code (`Figure(kind, geom, [])` in a function body), and for
-the value of a block local at its stated type, or at the type of its value
-(`let b = []`; CE-1918). The memo of `value()` takes no node that holds such a
-`List()`: its key does not have the place of the node. No value has a stated
+type `list<unknown>`) takes the integer lane.
+
+`value()` takes an optional expected CE type for this use of the expression.
+A declaration, a captured name or a nominal constructor supplies it. A tuple
+passes each field's own type, and a list passes its element type. A flat list
+expectation reaches the last expression of a block, each arm of an ordinary
+conditional and the list operands of a join. In a fold from an empty list,
+the declared accumulator parameter supplies the expectation for the step.
+The expected type guides construction only. The existing checks on nonempty
+values, the join of the arms and the loop invariant still apply. When both
+arms produce an empty list of the same lane, the result is one empty build
+outside the branch. The branch still runs any effects of the selected arm.
+
+The memo compares the expected type by identity. One shared `[]` can occupy
+both positions of a `tuple<list<string>, list<real>>` (CE-1918, #638).
+An operator that does not use the expectation drops it before memo lookup.
+This keeps ordinary subexpressions shareable across typed uses.
+
+No value has a stated
 length of 0: the result of a function whose length is the constant 0 keeps its
 length value, and the read of a record field of the stated length 0 (the type of
 a field states a constant length) is an empty build of the lane of the field. A
 `List()` at a place whose type gives no such lane (a list of points, a union
-type) declines ("an empty list"; `placeEmptyLists()` records it as `null`). A
+type) declines ("an empty list"). A
 `List()` that no place reaches (an operand of a `Tuple` of the program,
 `First(Tuple(List(), n))`, an argument of `Apply` of no declared type; #638)
 takes the integer lane, as arms that are all `List()` do: it has no element to
@@ -4198,6 +4211,36 @@ program whose last statement is a definition is `Nothing` and declines.
   body `Typed(…, "boolean")`; a signature that the host declares) is kept, and a
   body that contradicts it declines.
 
+## Immutable recursive values
+
+The JavaScript `held` lane keeps a CE alias T folded. Shape `[]` carries a
+single opaque T (a leaf or a list of children), and shape `[n]` carries
+a stack of n such values. `IRType.proven` records T or list<T>. The length
+belongs to the outer stack alone. `heldCell()` recovers the same reference
+through changes of shape. Substitution, joining and common subexpression
+elimination distinguish aliases by identity, including for two empty seeds.
+
+`reduceBy()` introduces this representation for a fold from an empty list
+whose accumulator parameter declares an unsized list of an alias. The CE
+subtype relation must prove both that the seed fits the parameter and that
+the parameter fits the alias. The latter allows a prefix to be one child.
+The CE type system owns alias validity. No IR pass walks the alias graph.
+
+The `held-list` expectation follows the same paths as flat list context.
+Each nested constructor has to prove each child independently, even if CE
+widened the type of the whole literal. `fitsHeldCell()` accepts present
+values of the same alias, their stacks and safe integer constants whose
+singleton types fit. Lowering and verification use the same rule. A read
+that can miss carries `mayMiss` until discharged by `AssertPresent`.
+The fold step must return a stack with the original alias.
+
+The outer stack supports slicing, joining and selecting an element. A
+selected element can be returned or stored as one child. Directly splicing
+it declines because its width is unknown. A tuple, arithmetic on a child
+or a recursive host input also declines. Ordinary arrays, builds and
+counted loops implement both examples in section 16 of the #638 plan.
+Updates copy the stack so an earlier prefix may safely escape as a child.
+
 ## Sum values
 
 A value whose type is known only when the code runs (CE-2563; the contract is in
@@ -4239,10 +4282,10 @@ a subtype of its operand.
 value of the conditional is admitted (below): `join()` then gives `sumOf()` of
 the two arms where `joinType()` gives nothing. A conditional that is not
 admitted declines as before ("arms of two types"). A local declared with a union
-of the kinds (`Binding.sum`, from `scalarSumOf()` of `lower-context.ts`) joins
-the same way after a conditional that writes it. A user function whose declared
-result is such a union has an open result (`signatureTypes()`): its body
-decides.
+of scalar kinds (`Binding.sum`, from `declaredSum(t, 'scalar')` in
+`lower-context.ts`) joins the same way after a conditional that writes it.
+For function results, `declaredSum(t, 'result')` also allows one numeric
+list of a fixed width. The body must prove the declared result.
 
 **Two nets refuse every other read.**
 
@@ -4262,12 +4305,15 @@ decides.
 
 **The test.** `matchesType()` of `lower-match.ts` gives `sumTest()` a name whose
 value is a sum. The type of the value at each arm is the members of its static
-type of the kind of the arm; the static type is the narrowest of the types of
-the nodes that had this value (`Lowering.sumProven`, recorded by `value()`), of
-the argument that a parameter holds (`IRType.proven` of the sum, a part of the
-lane key of the function) and of the subject. A test decided the same at every
-arm is a constant; an arm that neither proves nor excludes the type declines;
-otherwise the test is the `or` of `sum.is.<kind>` of the arms where it holds,
+type that match that kind. `IRType.proven` records the type of the producer
+or argument and contributes to the function's lane key. When it gives no
+usable union, the test uses the subject's type. `value()` records evidence
+only on values the expression creates. A read of an existing value may
+have a narrower type on its path.
+
+A test decided the same at every arm is a constant. If an arm neither
+proves nor excludes the type, compilation declines. Otherwise the test is
+the `or` of `sum.is.<kind>` of the arms where it holds,
 and `Lowering.sumTests` records the node.
 
 **The narrowing.** `conditional()` reads the condition of each clause

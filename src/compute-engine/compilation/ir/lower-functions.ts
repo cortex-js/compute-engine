@@ -44,7 +44,6 @@ import {
   isSubType,
   sameArrayCells,
   sumArm,
-  sumOf,
   sameShape,
   scalarType,
   typeToString,
@@ -60,10 +59,10 @@ import { functionEffects, type Effect } from './effects.js';
 import { arrayCells } from './lower-arrays.js';
 import {
   coversListed,
+  declaredSum,
   decline,
   hasUnsettledShape,
   isScalarSum,
-  scalarSumOf,
   isUntyped,
   LANE_MISMATCH,
   OUTSIDE_PROFILE,
@@ -600,39 +599,6 @@ function openList(
   if ((point === undefined && x !== 'any' && x !== 'unknown') || d.length !== 1)
     return undefined;
   return { length: d[0] > 0 ? d[0] : undefined, point };
-}
-
-/** A result can include one numeric list of stated length. The body
- *  still has to supply an ordinary array and prove the declaration. */
-function resultSum(t: Type): IRType | undefined {
-  if (typeof t !== 'object' || t.kind !== 'union') return undefined;
-  const lists = t.types.filter(
-    (x) => typeof x === 'object' && x.kind === 'list'
-  );
-  if (lists.length === 0) return scalarSumOf(t);
-  if (lists.length !== 1) return undefined;
-  const list = lists[0];
-  if (typeof list !== 'object' || list.kind !== 'list') return undefined;
-  const dim = list.dimensions;
-  if (!dim || dim.length !== 1 || !(dim[0] > 0)) return undefined;
-  const lane = isSubtype(list.elements, 'integer')
-    ? 'integer'
-    : isSubtype(list.elements, 'real')
-      ? 'real'
-      : undefined;
-  if (!lane) return undefined;
-  const rest = t.types.filter((x) => x !== list);
-  let result: IRType = { lane, shape: [dim[0]] };
-  for (const x of rest) {
-    const kind = (['integer', 'real', 'boolean', 'string'] as const).find(
-      (k) => isSubtype(x, k)
-    );
-    if (!kind) return undefined;
-    const joined = sumOf(result, scalarType(kind));
-    if (!joined) return undefined;
-    result = joined;
-  }
-  return result.lane === 'sum' ? result : undefined;
 }
 
 /** The result type of the function literal `literal` of the declared
@@ -1488,9 +1454,8 @@ export function functionLowering(
     // A sum (`IRType.arms`; CE-2563), at a parameter of no stated type, of
     // type `any` or of a union type: the parameter holds the value, which
     // the body moves or tests (`x is T`). One function per sum.
-    // Its static type (`Lowering.sumProven`, or that of the argument) is a
-    // part of its type (`IRType.proven`, `provenKey()`): a test in the body
-    // reads it.
+    // A type test in the body reads the evidence in `IRType.proven`,
+    // so the function key includes it (`provenKey()`).
     if (t.lane === 'sum') {
       if (!javascript || !('record' in p) || p.record !== true)
         return undefined;
@@ -1499,7 +1464,7 @@ export function functionLowering(
       // narrowed on this path: the function lowered for it is called with
       // such a value only (the type is a part of the lane key).
       const { proven: _, ...sum } = t;
-      const s = t.proven ?? cx.sumProven.get(v) ?? op?.type.type;
+      const s = t.proven ?? op?.type.type;
       return s === undefined || isUntyped(s) ? sum : { ...sum, proven: s };
     }
     // A parameter of a list type that settles no IR type (`list`): a
@@ -2411,7 +2376,7 @@ export function functionLowering(
         // run-time inner lengths is of the lane `rows` (CE-1736).
         const sumList =
           typeof r === 'object' && r.kind === 'list'
-            ? resultSum(r.elements)
+            ? declaredSum(r.elements, 'result')
             : undefined;
         const made =
           grid !== undefined
@@ -2442,7 +2407,7 @@ export function functionLowering(
             : isFunction(x, 'Typed')
               ? unascribed(x.ops[0])
               : x;
-        const union = r === undefined ? undefined : resultSum(r);
+        const union = r === undefined ? undefined : declaredSum(r, 'result');
         // A list arm must also have the declared width and element lane.
         // A declared union that gives no such proof cannot admit it.
         const listArm =

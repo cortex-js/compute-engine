@@ -121,6 +121,11 @@ describe('A CONSTANT CONDITION TAKES ITS ARM (CE-1560)', () => {
     ).toEqual(['List', 1, 2]);
   });
 
+  test('a tuple arm still declines even when it is not taken', () => {
+    const json = ['If', ['Less', 2, 3], 'x', ['Tuple', 1, 2]];
+    expect(compiled(json).success).toBe(false);
+  });
+
   test('a complex arm not taken keeps the complex lane of the result', () => {
     const ce = engine();
     ce.declare('z', 'complex');

@@ -118,19 +118,29 @@ describe('the call task of the kernel pool', () => {
     expect(value).toEqual([3, 5, 7]);
     expect(L).toEqual([1, 2, 3]);
 
-    // A lambda that falls back to the interpreter (branches of two shapes: a
-    // nested list and a number) has no stored code: the pool refuses it, and
-    // the caller makes the call itself.
+    // A lambda whose branches are a fixed-width numeric list and a number
+    // compiles on JavaScript, and the pool runs it.
+    const choice = compile(
+      ce.parse(
+        '(n: integer) \\mapsto \\begin{cases} [n] & n > 1 \\\\ n & \\text{otherwise}\\end{cases}'
+      )
+    );
+    expect(choice.success).toBe(true);
+    expect(await calls.runCall(choice, [4], undefined, undefined)).toEqual([4]);
+    expect(await calls.runCall(choice, [1], undefined, undefined)).toBe(1);
+
+    // A variable-length range still requires the interpreter. The pool
+    // refuses a lambda without stored code and the caller runs it locally.
     const unsettled = compile(
       ce.parse(
-        '(n: integer) \\mapsto \\begin{cases} [[n]] & n > 1 \\\\ n & \\text{otherwise}\\end{cases}'
+        '(n: integer) \\mapsto \\begin{cases} 1..n & n > 1 \\\\ n & \\text{otherwise}\\end{cases}'
       )
     );
     expect(unsettled.success).toBe(false);
     await expect(
       calls.runCall(unsettled, [4], undefined, undefined)
     ).rejects.toThrow(/no runtimeVersion/);
-    expect(unsettled.run!(4)).toEqual([[4]]);
+    expect(unsettled.run!(4)).toEqual([1, 2, 3, 4]);
 
     // A boolean and a string argument, and a value that holds a
     // `Float64Array` at the top level of an array and deeper.

@@ -8,29 +8,12 @@
  * operators, which return wrong values behind `success: true` (`2 * [1, 2]`
  * is `NaN`, `[1, 2] + 1` is the string `"1,21"`).
  *
- * A `Which` whose branches are a list and a number now declines with
- * `unsettled-shape` (`docs/COMPILATION-MODEL.md`, "Fail closed"): the
- * compiled code gives each value one shape. The tests check that decline for
- * the `Which`, and check the run-time dispatch with the symbol `v`, declared
- * with the same union type, `integer | vector<integer^2>`.
+ * JavaScript can return a scalar or a fixed numeric list from a helper.
+ * An operator that consumes this choice requires a type test first.
+ * A declared union input still declines.
  *
- * Two mechanisms:
- *
- * 1. The compile-side possibly-collection predicates
- *    (`isPossiblyCollectionTypedJS`, `isBoundPossiblyCollectionTyped`) admit
- *    such a union through the shared `unionAdmitsIndexedCollection`, so the
- *    operand takes the run-time-dispatching lowerings: the `Array.isArray`
- *    guarded reduce for `Sum`/`Product`, one `Array.isArray` test of the
- *    union symbol for arithmetic and comparisons, with one body for each
- *    member of the union, the element-wise fold for an indexed big op whose body is
- *    such a union. A scalar at run time answers as a scalar, an array
- *    element-wise, as the interpreter does.
- * 2. The TYPING of arithmetic over a union whose collection branch is a
- *    dimensioned list (`integer | vector<integer^2>`) fell through to the
- *    scalar tiers — `2·u` and `sin(u)` typed `number` — because a fixed shape
- *    is left to the tensor handlers, which never see a union. Inside a union
- *    the branch now counts as a broadcast collection and keeps its dimensions
- *    (`integer | vector<integer^2>` for `2·u`).
+ * When arithmetic broadcasts over a dimensioned list in a union, the
+ * result retains the dimensions (`integer | vector<integer^2>` for `2·v`).
  */
 
 import { ComputeEngine } from '../../../src/compute-engine';
@@ -62,11 +45,7 @@ function js(expr: Expression) {
   return r as { code: string; run: (vars: Record<string, unknown>) => any };
 }
 
-/** Expect the compilation of `expr` to decline because a `Which` in it has
- * branches of different shapes (a list and a number), so the shape of its
- * value is known only at run time. The symbol `v`, declared with the same
- * union type, `integer | vector<integer^2>`, takes the run-time dispatch that
- * the `Which` took before this decline. */
+/** The enclosing operation requires a settled shape. */
 function expectUnsettled(expr: Expression): void {
   const r = compile(expr, { to: 'javascript' });
   expect(r.success).toBe(false);
@@ -132,14 +111,19 @@ describe('Tycho item 249 — Sum/Product over a scalar-or-collection union', () 
   it('the witness: `.total` of a helper returning a list or a scalar', () => {
     // The body of `h` is a `Which` whose branches are a fixed-width numeric
     // list and a number. On JavaScript `h(x)` compiles to a value whose type
-    // is known only when the code runs, and `Sum` reads it with no test of
-    // its type, so the compilation declines with `outside-profile`
-    // (`docs/COMPILATION-MODEL.md`, "A value of a type known only when the
-    // code runs").
+    // is known only when the code runs.
+    const { run } = js(ce.box(['h', 'x']));
+    expect(run({ x: 2 })).toEqual([2, 1]);
+    expect(run({ x: -2 })).toBe(-1);
+
+    // `Sum` reads that value with no test of its type, so the compilation
+    // declines with `outside-profile` (`docs/COMPILATION-MODEL.md`, "A value
+    // of a type known only when the code runs").
     const expr = ce.box(['Sum', ['h', 'x']]);
     const r = compile(expr, { to: 'javascript' });
     expect(r.success).toBe(false);
     expect(r.diagnostic?.code).toBe('outside-profile');
+    expect(String(r.error)).toContain('test its type first');
     expect(interpret(expr, true)).toBe(3);
     expect(interpret(expr, false)).toBe(-1);
   });

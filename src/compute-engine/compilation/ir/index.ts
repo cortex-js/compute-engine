@@ -144,6 +144,7 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
       'nothing',
       'array',
       'sum',
+      'held',
     ],
     rank: Infinity,
     runtimeLengths: true,

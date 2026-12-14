@@ -342,7 +342,7 @@ describe('A list local written whole (CE-1481)', () => {
       )
     ).toBeDefined();
     // An empty list of no stated type takes the integer lane, which a write
-    // of reals widens (`placeEmptyLists()`; CE-1918).
+    // of reals widens (`contextualLane()`; CE-1918).
     agrees(
       'function f(n: integer) { let L = []; for k in 1..n { L = [...L, k*k] }; L }',
       ['f', 4]

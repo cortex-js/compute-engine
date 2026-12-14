@@ -104,6 +104,7 @@ import {
   elementType,
   isRecord,
   withShape,
+  fitsHeldCell,
   isSubLane,
   isSubType,
   looseRecord,
@@ -152,13 +153,13 @@ import {
   Decline,
   WidenList,
   BIGINT_LANE,
+  declaredSum,
   decline,
   fullyListed,
   handlerAnswer,
   hasOwnLowering,
   hasUnsettledShape,
   settlesNoShape,
-  scalarSumOf,
   isDeclaredRecordType,
   isDictionaryType,
   isUntyped,
@@ -166,6 +167,7 @@ import {
   typeMismatch,
   listedOf,
   POSSIBLE_NOTHING,
+  type Expected,
   type DeclineReason,
   declaredRecord,
   STATIC_TYPE_ERROR,
@@ -758,6 +760,7 @@ function lowerOnce(
   const memo = new Map<
     number,
     SavedValue & {
+      expected?: Expected;
       tests?: (boolean | undefined)[];
       sums?: (ReturnType<Lowering['sumTests']['get']> | undefined)[];
     }
@@ -1172,8 +1175,6 @@ function lowerOnce(
   const typeTests = new Map<Expression, boolean>();
   /** `Lowering.sumTests`. */
   const sumTests: Lowering['sumTests'] = new Map();
-  /** `Lowering.sumProven`. */
-  const sumProven = new Map<V, Type>();
   /** The values that are a known string other than a constant (a
    *  parameter, the read of a field), and the place of each
    *  (`Lowering.holdKnown()`). */
@@ -2288,9 +2289,9 @@ function lowerOnce(
   const at = (e: Expression, l: V, i: V): V => {
     const t = type(l);
     if (isRecord(t)) return records.at(e, l, i);
-    if (t.lane === 'sum') {
+    if (t.lane === 'sum' || t.lane === 'held') {
       if (t.shape.length !== 1 || !isSubLane(type(i).lane, 'real'))
-        decline(e, 'a sum list needs a single numeric index');
+        decline(e, 'a list of alternatives needs a single numeric index');
       const n = t.shape[0];
       const length = typeof n === 'number' ? n : constant(n.v);
       const element = elementType(t);
@@ -2480,45 +2481,103 @@ function lowerOnce(
   const value = (
     e: Expression,
     want = true,
+    expected?: Expected,
     entryResult = false
   ): V | undefined => {
+    // Only constructors and operators that pass their result through
+    // depend on an expected type. Keep sharing all other expressions.
+    if (interval || !options.runtimeLengths) expected = undefined;
+    const recursive =
+      typeof expected === 'object' && expected.kind === 'held-list';
+    if (expected !== undefined) {
+      switch (e.operator) {
+        case 'List':
+          break;
+        case 'Tuple':
+          if (recursive) expected = undefined;
+          break;
+        case 'Block':
+        case 'Typed':
+        case 'If':
+        case 'Which':
+        case 'Join':
+        case 'ListJoin':
+          // A type with no flat lane must leave the existing inference
+          // for rows and mixed shapes alone.
+          if (!recursive && contextualLane(expected) === undefined)
+            expected = undefined;
+          break;
+        default:
+          expected = undefined;
+      }
+    }
     const listRead = sumListRead === e;
     sumListRead = undefined;
     const admitted = entryResult || sumRead === e;
     sumRead = undefined;
     sumAdmitted.push(admitted || listRead);
     sumNodes.push(e);
-    // The values made from here on are those of this node (`sumProven`).
     const first = b.types.length;
     let v: V | undefined;
     try {
-      v = valueOfNode(e, want, entryResult);
+      v = valueOfNode(e, want, entryResult, expected);
     } finally {
       sumAdmitted.pop();
       sumNodes.pop();
     }
+    if (
+      v !== undefined &&
+      type(v).lane === 'held' &&
+      !entryResult &&
+      !recursive
+    ) {
+      // A folded value can only be returned, placed in a checked
+      // constructor, or read by an accessor of its known outer shape.
+      const parent = sumNodes.at(-1);
+      const reads = type(v).shape.length
+        ? [
+            'At',
+            'First',
+            'Second',
+            'Third',
+            'Last',
+            'Rest',
+            'Take',
+            'Drop',
+            'Length',
+          ]
+        : ['AssertPresent', 'IsMissing'];
+      if (
+        !parent ||
+        !isFunction(parent) ||
+        parent.ops[0] !== e ||
+        !reads.includes(parent.operator) ||
+        !isLibrary(parent)
+      )
+        decline(e, 'an unsupported read of an immutable recursive value');
+    }
     if (v !== undefined && type(v).lane === 'sum') {
       if (!admitted && !(listRead && type(v).shape.length === 1))
         sumDecline(e, type(v), 'read by an operator');
-      // The static type of the node is a type of the value
-      // (`Lowering.sumProven`).
-      // Only of a node that made the value: the static type of a node that
-      // reads a value made before it (a name, a block that ends with one)
-      // can hold on its path only, and the table is read on every path.
-      const [t, known] = [e.type.type, sumProven.get(v)];
-      if (
-        v >= first &&
-        !isUntyped(t) &&
-        (known === undefined || isSubtype(t, known))
-      )
-        sumProven.set(v, t);
+      // Only the producer can supply evidence valid on every path. A
+      // reference to an earlier value may be narrower on this path alone.
+      if (v >= first) {
+        const t = e.type.type;
+        const known = type(v).proven;
+        if (
+          !isUntyped(t) &&
+          (known === undefined || (t !== known && isSubtype(t, known)))
+        )
+          b.types[v] = { ...type(v), proven: t };
+      }
     }
     return v;
   };
   const valueOfNode = (
     e: Expression,
     want: boolean,
-    entryResult: boolean
+    entryResult: boolean,
+    expected?: Expected
   ): V | undefined => {
     // A list operand of an integrand integrated element by element: its
     // element at the index of the loop (`elementIntegral()`).
@@ -2529,6 +2588,8 @@ function lowerOnce(
     const admitted = !isSymbol(e) && rowsRead === e;
     if (!isSymbol(e)) rowsRead = undefined;
     rowsNode = admitted ? e : undefined;
+    // A shared literal can occur at two different expected types. Reuse
+    // requires the very same type, including any bound alias references.
     // The root `Tuple` is lowered where it is (`rootParts`), and a literal
     // at a parameter of the lane `rows` (`rowsArgument()`) is of that lane
     // there only: its value is not shared with an equal node elsewhere.
@@ -2538,12 +2599,16 @@ function lowerOnce(
       isFunction(e) &&
       e !== rootTuple &&
       facts(e).writes.size === 0 &&
-      !emptyLanes.has(e) &&
       !lists.isRowsArgument(e);
     const id = shared ? idOf(e) : 0;
     if (shared) {
       const m = memo.get(id);
-      if (m !== undefined && b.isOpen(m.region) && reusable(m)) {
+      if (
+        m !== undefined &&
+        m.expected === expected &&
+        b.isOpen(m.region) &&
+        reusable(m)
+      ) {
         const tests = m.tests;
         if (tests !== undefined)
           testNodes(e).forEach((x, i) =>
@@ -2570,7 +2635,7 @@ function lowerOnce(
     if (scope !== undefined) scopes.push(scope);
     let v: V | undefined;
     try {
-      v = wholeOnly(e, node(e, want, entryResult), admitted);
+      v = wholeOnly(e, node(e, want, entryResult, expected), admitted);
     } finally {
       if (scope !== undefined) scopes.pop();
       rowsNode = undefined;
@@ -2589,6 +2654,7 @@ function lowerOnce(
       const tests = nodes.map((x) => typeTests.get(x));
       const sumsOf = nodes.map((x) => sumTests.get(x));
       memo.set(id, {
+        expected,
         v,
         region,
         reads: savedReads(e),
@@ -2812,13 +2878,17 @@ function lowerOnce(
 
   /** The value of `e`, where a name of the lane `rows` may be read whole
    *  (`symbol()`). */
-  const wholeRows = (e: Expression, entryResult = false): V => {
+  const wholeRows = (
+    e: Expression,
+    expected?: Expected,
+    entryResult = false
+  ): V => {
     rowsRead = e;
     try {
       // A matrix of run-time size is read as its rows where a value of the
       // lane `rows` is read whole (a reader of the rows, a local, an arm,
       // the result).
-      const v = value(e, true, entryResult)!;
+      const v = value(e, true, expected, entryResult)!;
       return freeMatrix(v) ? rowsOfMatrix(v) : v;
     } finally {
       rowsRead = undefined;
@@ -2965,7 +3035,8 @@ function lowerOnce(
   const node = (
     e: Expression,
     want: boolean,
-    entryResult: boolean
+    entryResult: boolean,
+    expected?: Expected
   ): V | undefined => {
     if (++lowered > NODE_LIMIT)
       decline(root, `more than ${NODE_LIMIT} nodes to lower`);
@@ -3064,7 +3135,7 @@ function lowerOnce(
     const answer = handled(e);
     if (typeof answer === 'string') decline(e, answer);
     if (answer !== undefined)
-      return entryResult ? wholeRows(answer, true) : value(answer, want);
+      return entryResult ? wholeRows(answer, undefined, true) : value(answer, want);
     // A closed form is computed with the library's operators.
     if ((e.operator === 'D' || e.operator === 'Integrate') && facts(e).answered)
       decline(
@@ -3086,15 +3157,11 @@ function lowerOnce(
           );
         return records.payload(e, d);
       }
-      // The constructor of a named tuple type: a record. A `List()`
-      // operand has the lane of the type of its field (`list<string>`;
-      // `placeEmptyLists()`, CE-1918).
-      const construct = () =>
-        withPlacedEmptyLists(e, 'unknown', () => records.construct(e));
+      // A named tuple constructor supplies each field's expected type.
       if (d !== undefined && recordConstructor(e) !== undefined)
-        return construct();
+        return records.construct(e);
       if (isHostDefinition(e)) return hostCall(e, want);
-      if (recordConstructor(e) !== undefined) return construct();
+      if (recordConstructor(e) !== undefined) return records.construct(e);
       decline(
         e,
         e.operatorDefinition === undefined && e.valueDefinition === undefined
@@ -3131,7 +3198,8 @@ function lowerOnce(
           want,
           undefined,
           undefined,
-          whole
+          whole,
+          expected
         );
       }
       case 'Which': {
@@ -3156,7 +3224,8 @@ function lowerOnce(
             want,
             undefined,
             undefined,
-            whole
+            whole,
+            expected
           );
         return conditional(
           e,
@@ -3165,35 +3234,46 @@ function lowerOnce(
           want,
           undefined,
           undefined,
-          whole
+          whole,
+          expected
         );
       }
       case 'Block':
-        return block(e, want, entryResult);
+        return block(e, want, entryResult, expected);
       case 'List': {
         // A list, or a record of elements of several lanes; a list of
         // lists of run-time length is of the lane `rows` (CE-1736).
         // The interpreter holds it as `List()`, so it is listed when the
         // literal is held as written (`literalListed()`; CE-1906).
-        // A `List()` that no place gives a lane (`placeEmptyLists()`, an
-        // arm, a parameter) takes the integer lane, as a conditional whose
-        // arms are all `List()` does: it has no element that an operator
-        // can read, and a join with a list of another lane widens it or
-        // declines (`First(Tuple(List(), n))`, #638).
-        const empty =
-          e.nops !== 0
-            ? undefined
-            : (emptyLanes.get(e) ??
-              (!interval && options.runtimeLengths && !emptyLanes.has(e)
-                ? 'integer'
-                : undefined));
+        if (typeof expected === 'object' && expected.kind === 'held-list') {
+          const cell = expected.elements;
+          const elements = e.ops.map((x) => {
+            const v = value(x, true, expected)!;
+            if (!fitsHeldCell(cell, type(v), constant(v)))
+              decline(x, 'an element outside the declared recursive type');
+            return v;
+          });
+          const n = elements.length || { v: b.constant(0, 'integer') };
+          return b.list(elements, {
+            lane: 'held',
+            shape: [n],
+            proven: { kind: 'list', elements: cell },
+          });
+        }
+        const empty = isEmptyList(e) ? contextualLane(expected) : undefined;
         if (empty != null) return literalListed(e, [], emptyList(e, empty));
         // A long list of numbers: each element is listed.
         const packed = numbersLiteral(e);
         if (packed !== undefined) return literalListed(e, [], packed);
+        const itemType =
+          typeof expected === 'object' && expected.kind === 'list'
+            ? expected.elements
+            : expected === undefined
+              ? undefined
+              : 'unknown';
         const elements = oneSpace(
           e,
-          e.ops.map((op) => value(moved(op))!)
+          e.ops.map((op) => value(moved(op), true, itemType)!)
         );
         if (elements.some((v) => type(v).lane === 'sum'))
           return literalListed(e, elements, list(e, elements));
@@ -3213,16 +3293,25 @@ function lowerOnce(
         // Missing))` is False).
         if (e.ops.some((op) => isSymbol(op, 'Missing')))
           decline(e, 'Missing as a coordinate of a tuple');
+        const fields =
+          expected === undefined ||
+          (typeof expected === 'object' && expected.kind === 'held-list')
+            ? undefined
+            : typeof expected === 'object' && expected.kind === 'tuple'
+              ? expected.elements
+              : tupleBody(expected);
+        const part = (op: Expression, i: number) =>
+          value(op, true, fields?.length === e.nops ? fields[i].type : undefined)!;
         const parts =
           e === rootTuple
             ? withMaterializedMatrices((keep) =>
-                e.ops.map((op) => {
-                  const v = value(op)!;
+                e.ops.map((op, i) => {
+                  const v = part(op, i);
                   keep(v);
                   return v;
                 })
               )
-            : e.ops.map((op) => value(op)!);
+            : e.ops.map(part);
         const t = parts.map(type);
         // A root `Tuple` (or the last operand of a root `Block`) of tuples
         // or of elements not of one shape (`Tuple(H)` of a list of run-time
@@ -3259,7 +3348,7 @@ function lowerOnce(
       case 'Zip':
         return readToShortest(e, () => pointList(e));
       case 'ListJoin':
-        return knownJoin(e) ?? lists.join(e);
+        return knownJoin(e) ?? lists.join(e, expected);
       case 'DictionaryFrom':
         return dictionaryFrom(e);
       case 'Keys': {
@@ -3276,7 +3365,7 @@ function lowerOnce(
             );
       }
       case 'Join':
-        return lists.joinLists(e);
+        return lists.joinLists(e, expected);
       case 'RandomChoice': {
         // Of the unit interval only: the interpreter's draws are its own
         // (`_SYS.randomChoice`), `lo + u·(hi − lo)` of each draw `u`.
@@ -4038,8 +4127,8 @@ function lowerOnce(
       case 'Typed':
         // The value of the operand: a sum where the node is admitted.
         return passesWhole(e) && want
-          ? wholeRows(passed(e.ops[0]))
-          : value(passed(e.ops[0]), want);
+          ? wholeRows(passed(e.ops[0]), expected)
+          : value(passed(e.ops[0]), want, expected);
       case 'WithRandomSeed': {
         // The value of the frame, admitted whole where the frame is.
         const whole = passesWhole(e);
@@ -5550,7 +5639,7 @@ function lowerOnce(
       const [effects, start] = [b.effects, region.body.length];
       expanding.add(name);
       try {
-        x = value(seededValue(v) ?? v)!;
+        x = value(seededValue(v) ?? v, true, e.type.type)!;
       } finally {
         expanding.delete(name);
       }
@@ -5631,12 +5720,8 @@ function lowerOnce(
           ? `a symbol whose colour value is not \`${(v as Fn).operator}\` of three real numbers and an optional alpha`
           : 'a symbol with a value that is not a number or a list of numbers (or a tuple of numbers), or a colour of three numbers'
       );
-    // After `expression()`: a decline in it leaves no capture behind. A
-    // `List()` of `v` has the lane of its place in the type of the name
-    // while `v` is lowered (`placeEmptyLists()`).
-    const x = literal
-      ? undefined
-      : withPlacedEmptyLists(v, e.type.type, () => expression(e, name, v));
+    // A decline in `expression()` leaves no capture behind.
+    const x = literal ? undefined : expression(e, name, v);
     if (!library && !local) b.captures.add(name);
     if (x !== undefined) return x;
     // The interval mode: a constant of the library whose value is not exact
@@ -6424,6 +6509,17 @@ function lowerOnce(
       // in sRGB, and an `Rgb`) join in that space, marked `mixed`: the
       // parts of each arm are already the colour in that space (CE-2078).
       const [tx, ty] = [type(x), type(y)];
+      // Empty constructors in both arms have the same value even when
+      // each arm made its own length. Keep the branch for its effects.
+      if (
+        cause === ARMS_OF_TWO_TYPES &&
+        emptyLists.has(x) &&
+        emptyLists.has(y) &&
+        tx.shape.length === 1 &&
+        ty.shape.length === 1 &&
+        tx.lane === ty.lane
+      )
+        return emptyList(node, tx.lane);
       const colours = tx.lane === 'color' && ty.lane === 'color';
       const mixed = colours && (tx.space !== ty.space || tx.mixed !== ty.mixed);
       if (colours && tx.space !== ty.space) {
@@ -6479,7 +6575,10 @@ function lowerOnce(
       // list local written whole, `wholeLocal()`), lists of points of one
       // stated length too. JavaScript also joins flat boolean masks.
       const [n, m] = [type(x).shape, type(y).shape];
-      const lane = joinType(scalarType(type(x).lane), scalarType(type(y).lane));
+      const lane =
+        tx.lane === 'held' && ty.lane === 'held'
+          ? joinType(elementType(tx), elementType(ty))
+          : joinType(scalarType(type(x).lane), scalarType(type(y).lane));
       const stated = (l: Length) => (typeof l === 'number' ? l : constant(l.v));
       const inner = n.slice(1);
       if (
@@ -6492,7 +6591,8 @@ function lowerOnce(
         m.length === n.length &&
         inner.every((l, k) => l === m[k + 1]) &&
         tuples.get(x) === tuples.get(y) &&
-        (isSubLane(lane?.lane ?? 'boolean', 'real') ||
+        (lane?.lane === 'held' ||
+          isSubLane(lane?.lane ?? 'boolean', 'real') ||
           ((whole !== undefined ||
             (javascript && cause === ARMS_OF_TWO_TYPES)) &&
             n.length === 1 &&
@@ -6508,7 +6608,7 @@ function lowerOnce(
           p === undefined &&
           q === undefined
         )
-          t = { lane: lane!.lane, shape: [k, ...inner] };
+          t = withShape(lane!, [k, ...inner]);
         else {
           if (interval || !options.runtimeLengths)
             decline(node, 'arms that are lists of two lengths');
@@ -6535,7 +6635,7 @@ function lowerOnce(
             outs.push(b.newValue(scalarType('integer')));
             rowLengths.set(l, outs[outs.length - 1]);
           }
-          t = { lane: lane!.lane, shape: [{ v: l }, ...inner] };
+          t = withShape(lane!, [{ v: l }, ...inner]);
         }
       }
       if (sum && t === undefined && !tuples.has(x) && !tuples.has(y))
@@ -7243,14 +7343,17 @@ function lowerOnce(
     want: boolean,
     first?: V,
     start = b.types.length,
-    whole = false
+    whole = false,
+    expected?: Expected
   ): V | undefined => {
     // `whole`: the conditional is admitted whole (`passesWhole()`), and so
     // is each arm (a list of lists of run-time length, CE-1736).
     // The value of an arm is the value of the conditional: a sum where
     // the conditional is admitted (`passed()`).
     const lowered = (x: Expression): V | undefined =>
-      whole && want ? wholeRows(passed(x)) : value(passed(x), want);
+      whole && want
+        ? wholeRows(passed(x), expected)
+        : value(passed(x), want, expected);
     const makeSum =
       sums && want && sumAdmitted[sumAdmitted.length - 1] === true;
     // An arm `List()` of a conditional whose type is a flat list of
@@ -7258,6 +7361,9 @@ function lowerOnce(
     // `If(n < 1, [], Range(1, n))`): the empty list of that lane, which
     // `branch()` joins with the other arms as lists of two lengths.
     const arm = (x: Expression): V | undefined => {
+      // A concrete outer list type takes precedence over the default
+      // integer lane inferred for a conditional of empty arms.
+      if (expected !== undefined) return lowered(x);
       const lane = want ? emptyListLane(x, node.type.type) : undefined;
       return lane === undefined ? lowered(x) : emptyList(x as Fn, lane);
     };
@@ -7381,7 +7487,7 @@ function lowerOnce(
       decided === false &&
       (rest.length > 0 || otherwise !== undefined || first !== undefined)
     )
-      return conditional(node, rest, otherwise, want, first, start, whole);
+      return conditional(node, rest, otherwise, want, first, start, whole, expected);
     // A test decided false by IR types, with no arm after it and no value
     // read (a statement `if` of no `else`, in a loop over the keys of a
     // dictionary literal): nothing is evaluated, as in the interpreter.
@@ -7397,7 +7503,7 @@ function lowerOnce(
       () => narrowed(node, narrows.then, () => (first = arm(then))),
       () =>
         narrowed(node, narrows.else, () =>
-          conditional(node, rest, otherwise, want, first, at, whole)
+          conditional(node, rest, otherwise, want, first, at, whole, expected)
         ),
       want,
       makeSum
@@ -7478,7 +7584,8 @@ function lowerOnce(
           `\`${node.operator}\` of a value of type \`${operand.type.toString()}\` on the real lane`
         );
     }
-    if (scalarSum) return b.op('sum.absent', [v], scalarType('boolean'));
+    if (scalarSum || (t.lane === 'held' && t.shape.length === 0))
+      return b.op('sum.absent', [v], scalarType('boolean'));
     if (t.shape.length === 0 && isSubLane(t.lane, 'real')) return nan(v);
     if (t.shape.length === 0 && t.lane === 'complex')
       return apply(node, 'Or', [
@@ -7575,7 +7682,7 @@ function lowerOnce(
     if (!options.javascript && !interval)
       decline(e, '`AssertPresent` of a value that can be absent');
     const t = type(v);
-    if (t.lane === 'sum' && t.shape.length === 0)
+    if ((t.lane === 'sum' || t.lane === 'held') && t.shape.length === 0)
       return b.op('sum.present', [m, v], presentSum(t));
     if (t.shape.length === 0) return apply(e, ofOp('present'), [m, v]);
     // A point: each coordinate.
@@ -7836,7 +7943,12 @@ function lowerOnce(
     return xs.some(power) ? 'real' : t;
   };
 
-  const block = (e: Fn, want: boolean, entryResult: boolean): V | undefined => {
+  const block = (
+    e: Fn,
+    want: boolean,
+    entryResult: boolean,
+    expected?: Expected
+  ): V | undefined => {
     // A block that ends in a declaration or an assignment is `Nothing`
     // (below). Where the code does not read that value (`nothingPlace()`:
     // `do { if t > 1 { k = 4 } }`), the statements, and NaN for it.
@@ -8049,6 +8161,7 @@ function lowerOnce(
           // no stated type can take (`widenLocalType()`, `number` for
           // `x + 1`): otherwise a write that the interpreter refuses
           // (`let u: integer<0..5> = 3`, then `u = u + 4`) would compile.
+          let tupleContext: Type | undefined;
           if (
             typeName !== 'unknown' &&
             !['real', 'integer', 'boolean', 'complex'].includes(typeName)
@@ -8065,15 +8178,20 @@ function lowerOnce(
               isDeclaredRecordType(stated) ||
               isDictionaryType(stated) ||
               isSubtype(stated, 'list') ||
-              (sums && scalarSumOf(stated) !== undefined) ||
+              (sums && declaredSum(stated, 'scalar') !== undefined) ||
               (tupleOrInputType(stated)?.shape.length ?? 0) > 0;
             if (
               !lowered &&
               isSubtype(value.type.type, stated) &&
               (!written ||
                 isSubtype(widenLocalType(ce, value.type.type), stated))
-            )
+            ) {
+              // The binding needs no declaration, but the constructor can
+              // still use each position's type, e.g. ([], []).
+              if (typeof stated === 'object' && stated.kind === 'tuple')
+                tupleContext = stated;
               typeName = 'unknown';
+            }
           }
           const scalarLocal = [
             'real',
@@ -8134,7 +8252,7 @@ function lowerOnce(
                 `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
                 typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
               );
-            const v = cx.value(value)!;
+            const v = cx.value(value, true, stated)!;
             if (type(v).lane !== 'record')
               decline(
                 s,
@@ -8154,9 +8272,7 @@ function lowerOnce(
                 `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
                 typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
               );
-            const v = withPlacedEmptyLists(value, stated, () =>
-              wholeRows(value)
-            );
+            const v = wholeRows(value, stated);
             bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
             return;
           }
@@ -8185,7 +8301,9 @@ function lowerOnce(
           // type, whose value proves the stated type; one that a statement
           // writes holds a value of the sum of its type (`Binding.sum`).
           const sum =
-            sums && stated !== undefined ? scalarSumOf(stated) : undefined;
+            sums && stated !== undefined
+              ? declaredSum(stated, 'scalar')
+              : undefined;
           if (sum !== undefined) {
             if (!isSubtype(value.type.type, stated!))
               decline(
@@ -8226,10 +8344,11 @@ function lowerOnce(
           // type (`let b: list<string> = []`, `Figure(…, [])`; CE-1918).
           // The value of a local of no stated type can be a sum
           // (`moved()`).
-          const v = withPlacedEmptyLists(
-            value,
-            typeName === 'unknown' ? value.type.type : ce.type(typeName).type,
-            () => wholeRows(typeName === 'unknown' ? moved(value) : value)
+          const v = wholeRows(
+            typeName === 'unknown' ? moved(value) : value,
+            typeName === 'unknown'
+              ? tupleContext ?? value.type.type
+              : ce.type(typeName).type
           );
           if (rebuilt && (!scalarLocal || type(v).shape.length > 0)) {
             if (isSymbol(constant, 'True'))
@@ -8311,12 +8430,13 @@ function lowerOnce(
           if (own?.role === 'list') whole = own;
           // The value of the last statement is the value of the block: a
           // sum where the block is admitted (`passed()`).
-          if (want && i === e.nops - 1) passed(s);
+          const last = want && i === e.nops - 1;
+          if (last) passed(s);
           try {
             result =
-              wholeValue && want && i === e.nops - 1
-                ? wholeRows(s, entryResult)
-                : value(s, want && i === e.nops - 1);
+              wholeValue && last
+                ? wholeRows(s, expected, entryResult)
+                : value(s, last, last ? expected : undefined);
           } finally {
             whole = before;
           }
@@ -8851,91 +8971,24 @@ function lowerOnce(
     return ir.lane === 'integer' || ir.lane === 'real' ? ir.lane : undefined;
   };
 
-  /** The lane of each `List()` in the value of a free name that
-   *  `captured()` is lowering (`placeEmptyLists()`), and `null` for each
-   *  node that holds one: the memo of `value()`, whose key does not have
-   *  the place of a node, takes none of them. */
-  const emptyLanes = new Map<Expression, Lane | null>();
-
-  /** Adds to `out` each `List()` of `v`, the value of a free name of the
-   *  type `t`, with the lane of its place, and each node that holds one
-   *  with `null`; returns whether it added one. The places: `v` where `t`
-   *  is a list of rank
-   *  1 of no stated length, of integers, reals, booleans or strings
-   *  (`let x: list<string> = []`); an operand of a `Tuple` at the type of
-   *  its position in a tuple type `t`, and an operand of the constructor of
-   *  a nominal tuple type at the type of its field (`Figure("circle", [])`).
-   *  Walk through nonempty list literals to reach such constructors.
-   *  A list of no stated element type (`let pts = []`, `list<unknown>`)
-   *  takes the integer lane, as a conditional whose arms are all `List()`
-   *  does: it has no element that an operator can read. In any other place,
-   *  on a target with no run-time length and in the interval mode, `List()`
-   *  declines. */
-  const placeEmptyLists = (
-    v: Expression,
-    t: Type,
-    out: Map<Expression, Lane | null>
-  ): boolean => {
-    if (interval || !options.runtimeLengths || !isFunction(v)) return false;
-    // A `List()` whose place gives no lane (a list of points, a union type)
-    // is `null`: it declines, where a `List()` that no place reached takes
-    // the integer lane (`value()`, #638).
-    if (isEmptyList(v)) {
-      const open =
-        typeof t === 'object' &&
-        t.kind === 'list' &&
-        (t.elements === 'unknown' || t.elements === 'never');
-      const ir =
-        typeof t === 'object' && t.kind === 'list' && t.dimensions === undefined
-          ? inputType(t, cx.wide, true)
-          : undefined;
-      const lane = open ? 'integer' : ir?.shape.length === 1 ? ir.lane : null;
-      out.set(
-        v,
-        lane === 'integer' ||
-          lane === 'real' ||
-          lane === 'boolean' ||
-          lane === 'string'
-          ? lane
-          : null
-      );
-      return true;
-    }
-    const fields =
-      recordConstructor(v)?.types ??
-      (!isFunction(v, 'Tuple')
-        ? undefined
-        : typeof t === 'object' && t.kind === 'tuple'
-          ? t.elements.map((x) => x.type)
-          : tupleBody(t)?.map((x) => x.type));
-    const held =
-      fields?.length === v.nops
-        ? v.ops.map((op, k) => placeEmptyLists(op, fields[k], out))
-        : isLibraryLowering(v as never, 'List')
-          ? v.ops.map((op) => placeEmptyLists(op, 'unknown', out))
-          : [];
-    if (held.includes(true)) out.set(v, null);
-    return out.has(v);
-  };
-
-  /** The value of `f()`, while each `List()` of `v`, the value of a place
-   *  of the type `t`, has the lane of its place (`placeEmptyLists()`); the
-   *  lanes are restored after, since a node of the canonical form can be
-   *  at more than one place. */
-  const withPlacedEmptyLists = <T>(v: Expression, t: Type, f: () => T): T => {
-    const placed = new Map<Expression, Lane | null>();
-    placeEmptyLists(v, t, placed);
-    const before = [...placed.keys()].map(
-      (k) => [k, emptyLanes.get(k)] as const
-    );
-    for (const [k, lane] of placed) emptyLanes.set(k, lane);
-    try {
-      return f();
-    } finally {
-      for (const [k, lane] of before)
-        if (lane === undefined) emptyLanes.delete(k);
-        else emptyLanes.set(k, lane);
-    }
+  /** A placed empty list takes the lane of the expected element type.
+   *  With no context or an open element type it has the default integer
+   *  lane. A context we cannot represent (points, unions) still declines. */
+  const contextualLane = (t?: Expected): Lane | undefined => {
+    if (interval || !options.runtimeLengths) return undefined;
+    if (t === undefined) return 'integer';
+    if (typeof t !== 'object' || t.kind !== 'list') return undefined;
+    if (t.elements === 'unknown' || t.elements === 'never') return 'integer';
+    if (t.dimensions !== undefined) return undefined;
+    const ir = inputType(t, cx.wide, true);
+    if (ir?.shape.length !== 1) return undefined;
+    const lane = ir.lane;
+    return lane === 'integer' ||
+      lane === 'real' ||
+      lane === 'boolean' ||
+      lane === 'string'
+      ? lane
+      : undefined;
   };
 
   /** The values that `emptyList()` made: a list of no element, which an
@@ -9188,7 +9241,6 @@ function lowerOnce(
     revokeReal,
     typeTests,
     sumTests,
-    sumProven,
     bound,
     listed: new Map(),
     trackListed,
@@ -10672,7 +10724,7 @@ function lowerOnce(
       // The result is read whole: a list of lists of run-time length is the
       // host's array of arrays (CE-1736).
       if (states.length === 0) {
-        if (want) return result(wholeRows(body, true));
+        if (want) return result(wholeRows(body, undefined, true));
         value(body, false);
         return b.constant(NaN, 'real');
       }
@@ -10745,7 +10797,7 @@ function lowerOnce(
       known = new WeakMap();
       const hidden = Object.fromEntries(states.map((s) => [s.name, true]));
       const v = withVarsValuesHidden(root, hidden, () =>
-        want ? wholeRows(body, true) : value(body, false)
+        want ? wholeRows(body, undefined, true) : value(body, false)
       );
       return [
         want && v !== undefined ? result(v) : b.constant(NaN, 'real'),
@@ -10760,7 +10812,7 @@ function lowerOnce(
     });
   }
   return program(() => {
-    const v = wholeRows(root, true);
+    const v = wholeRows(root, undefined, true);
     return result(rootParts ?? v);
   });
 }

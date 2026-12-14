@@ -606,9 +606,11 @@ function compileIr(
   let strings = entry.results.some(
     (t) => t.lane === 'string' || t.lane === 'sum'
   );
-  // A list of rows of different lengths as the result: no batch either;
-  // nor a record input or result (README, "Records").
-  const rows = entry.results.some((t) => t.lane === 'rows');
+  // Both ragged rows and recursive values can return nested arrays.
+  // The batch loaders read the same flag as the local runner.
+  const rows = entry.results.some(
+    (t) => t.lane === 'rows' || t.lane === 'held'
+  );
   // A list of records is of the lane `record` too.
   let records = entry.results.some((t) => t.lane === 'record');
   entry.paramNames.forEach((name, k) => {
