@@ -9,6 +9,7 @@
  */
 
 import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
+import { prefixPlan, type PrefixUpdate } from './prefix.js';
 import { effects, type Effects, type TraceEntry } from './effects.js';
 import { rowOfOp, type OperatorRow } from './operators.js';
 import {
@@ -102,6 +103,17 @@ export type Syntax = {
    *  lengths, `body` gives the text of one element from its index
    *  variables. Absent: the target has no element-wise operations. */
   map?(lengths: string[], body: (index: string[]) => string): string;
+  /** A private list with its first element at the end of storage. */
+  prefix?: {
+    start(seed: string): string;
+    update(
+      stack: string,
+      kept: string,
+      drop: number,
+      items: string[]
+    ): string[];
+    finish(stack: string): string;
+  };
   /** Update a private flat list, in the same order as `map`. */
   updateList?(
     list: string,
@@ -323,6 +335,8 @@ export function printProgram(
   const fx = effects(p, rows);
   const inlined = inlinedValues(p, syntax, rows, fx, index);
   once?.forEach((v) => inlined.delete(v));
+  const reversed = new Set<V>();
+  const prefixes = new Map<Instr, PrefixUpdate | null>();
   const onceText = new Map<V, readonly [string, string]>();
   const names = new Map<V, string>();
   const helpers = new Set<string>();
@@ -569,6 +583,14 @@ export function printProgram(
       case 'call':
         return syntax.call(i.fn, i.args.map(use), i.args.map(type));
       case 'op': {
+        // In a reversed list the same one-based read counts from the
+        // opposite end. Zero and out-of-range indices still miss.
+        if ((i.op === 'at' || i.op === 'atu') && reversed.has(i.args[0]))
+          return spell(
+            i.op,
+            (k) => (k === 0 ? use(i.args[0]) : `(-(${use(i.args[1])}))`),
+            i
+          );
         const shape = type(i.out);
         if (
           (i.op === 'field' || i.op === 'field.len') &&
@@ -737,6 +759,11 @@ export function printProgram(
         nested(i.else, i.outs.map(name), false);
         line('}');
       } else if (i.k === 'loop') {
+        const plan = syntax.prefix && prefixPlan(i, p, index);
+        if (plan) {
+          reversed.add(i.body.params[2]);
+          plan.forEach((step, instr) => prefixes.set(instr, step));
+        }
         const result = type(i.outs[0]);
         const update = index.def.get(i.body.yields[0]);
         const width = result?.shape[0];
@@ -776,7 +803,8 @@ export function printProgram(
         // the body reads as its parameter.
         i.outs.forEach((v, j) => {
           names.set(i.body.params[j + 1], name(v));
-          const initial = use(i.init[j]);
+          const seed = use(i.init[j]);
+          const initial = plan && j === 1 ? syntax.prefix!.start(seed) : seed;
           line(
             syntax.declare(
               type(v),
@@ -836,6 +864,7 @@ export function printProgram(
         } else nested(i.body, i.outs.map(name), true, waiting && !i.parallel);
         line('}');
         if (short?.close !== undefined) line(short.close);
+        if (plan) line(syntax.prefix!.finish(name(i.outs[1])));
         if (pooled !== undefined) {
           line('} else {');
           line(`  const ${k}_s = ${awaited(`${k}_p`)};`);
@@ -849,6 +878,20 @@ export function printProgram(
           line(`_run.finishLoop(${pooled.id});`);
         }
       } else if (i.k === 'region') {
+        const step = prefixes.get(i);
+        if (step === null) continue; // A tail consumed by the update.
+        if (step) {
+          const list = name(step.stack);
+          const items = Array.from(
+            { length: step.width },
+            (_, j) => `${use(step.prefix)}[${j}]`
+          );
+          syntax.prefix!
+            .update(list, use(step.kept), step.drop, items)
+            .forEach((s) => line(s));
+          line(syntax.declare(type(i.outs[0]), name(i.outs[0]), list));
+          continue;
+        }
         const [inner] = i.regions;
         const pooled = waiting ? wait?.loops.get(i) : undefined;
         const out = name(i.outs[0]);

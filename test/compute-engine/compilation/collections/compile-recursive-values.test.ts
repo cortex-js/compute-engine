@@ -89,6 +89,24 @@ test('recursive results cannot enter numeric batches', async () => {
   }
 });
 
+test('only a stack that cannot escape is updated privately', () => {
+  const build = (body: Json) =>
+    compile(ce.box(stack(body)), { fallback: false });
+  expect(build(binary).code).toContain('.push(');
+  expect(build(ordered).code).not.toContain('.push(');
+  const capture = step(push('s'));
+  expect(build(capture).code).not.toContain('.push(');
+  check(stack(capture), [
+    [0, 1, 1],
+    [1, 1, 0],
+  ]);
+  // CSE can share the slice used as both a child and the remaining tail.
+  const rest: Json = ['Rest', 's'];
+  const shared = step(join(list(rest), rest));
+  expect(build(shared).code).not.toContain('.push(');
+  check(stack(shared), [[0, 0, 0, 1, 1]]);
+});
+
 test('prefixes support negative and clipped counts', () => {
   check(stack(ordered), [
     [],

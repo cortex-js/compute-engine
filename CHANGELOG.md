@@ -332,6 +332,10 @@
 
 ### Performance
 
+- **Faster JavaScript folds that replace a fixed prefix** (#638).
+  A step such as `Join([x], s)` can push onto a private stack. Building
+  a list this way takes linear time even when every step grows the list.
+  The input and any earlier list kept as a child retain their values.
 - **Faster contour integrals of `h(z)/(a·zⁿ + b)` when `h` has a degree
   near `n`.** For a numerator of degree 19 with Gaussian-integer
   coefficients over `2z²⁰ + (1 + i)`, `ce.contourIntegrate()` spent about

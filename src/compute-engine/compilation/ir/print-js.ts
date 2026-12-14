@@ -771,6 +771,19 @@ export const JS: Syntax = deepFreeze({
       body(index)
     );
   },
+  prefix: {
+    // The seed can be shared, hoisted or supplied by the host.
+    start: (seed) => `Array.from(${seed}).reverse()`,
+    update: (stack, kept, drop, items) => [
+      guard(`(${kept} + ${items.length})`, 'a list'),
+      // pop() on an empty array is a no-op, as for a clipped Drop.
+      ...(drop <= 2
+        ? Array<string>(drop).fill(`${stack}.pop();`)
+        : [`${stack}.length = ${kept};`]),
+      `${stack}.push(${items.reverse().join(', ')});`,
+    ],
+    finish: (stack) => `${stack}.reverse();`,
+  },
   updateList: (list, length, body) => {
     const k = `${list}_j`;
     return [
@@ -811,6 +824,7 @@ export const JS: Syntax = deepFreeze({
 export const JS_BIGINT: Syntax = deepFreeze({
   ...JS,
   updateList: undefined,
+  prefix: undefined,
   shortLoop: undefined,
   ops: {
     'add.int': '($0 + $1)',

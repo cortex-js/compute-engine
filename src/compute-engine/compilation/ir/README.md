@@ -4239,7 +4239,31 @@ selected element can be returned or stored as one child. Directly splicing
 it declines because its width is unknown. A tuple, arithmetic on a child
 or a recursive host input also declines. Ordinary arrays, builds and
 counted loops implement both examples in section 16 of the #638 plan.
-Updates copy the stack so an earlier prefix may safely escape as a child.
+Updates normally copy the stack so an earlier stack can escape as a child.
+
+## Fixed prefix updates
+
+On JavaScript, `prefixPlan()` matches the final builds of `joined()`
+after the passes have shared values and moved invariant computations.
+A loop carries a length and a flat numeric list or stack of held values.
+Each path must end in a two-part join of a short literal (1 to 16 items)
+and the old accumulator, optionally after a chain of `Rest` or fixed
+nonnegative `Drop` operations. The cap bounds emitted push arguments.
+The proof checks the index and count of each build it removes. Each
+removed slice must be local to the path and have exactly one use.
+
+Only the tail and one-based element reads may use the old list. The
+count of these reads must equal the IR use count, including yields.
+For instance, `Join([s], s)` would make the list its own child. The
+extra use rules out the optimization for the whole loop.
+
+The printer copies the seed into a private array in reverse order, even
+when two loops share it. Negating an index reads from the opposite end
+with the same absence semantics. Each prefix is already materialized
+when the update removes cells and pushes the new items in reverse order.
+A final reversal restores list order. The immutable IR and its length
+computations remain unchanged. In particular `Join([Take(s,d)], Drop(s,d))`
+still uses ordinary builds.
 
 ## Sum values
 

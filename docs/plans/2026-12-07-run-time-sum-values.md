@@ -843,7 +843,39 @@ With fallback disabled and IR checks enabled, the two builders matched
 4,112 enumerated trees and 394 interpreter evaluations. Neither emitted a
 type test. The 25 existing emission checks matched `a4c2b19e2`.
 
-Each update still copies the stack. The copying cost in section 16 remains.
-Any future private storage optimization must preserve prefixes captured
-as children. Recursive functions and arbitrary recursive host inputs
-remain separate questions.
+At this stage each update still copied the stack. Recursive functions
+and arbitrary recursive host inputs remain separate questions.
+
+## 19. Fixed prefix replacement
+
+The numeric encoder in section 16 replaces two cells with three. The
+binary decoder replaces zero cells with one or two cells with one.
+Both now use the same private array optimization in JavaScript. The
+printer checks every use of the old stack after the passes. A previous
+stack kept as a child, a shared slice or a variable count keeps the
+immutable implementation (IR README, "Fixed prefix updates").
+
+On 2026-12-14 the two builders agreed with independent enumeration for
+4,112 trees. In 5,120 generated numeric cases, enabling the optimization
+gave the same results as disabling it. The variable-arity decoder emitted
+identical code in the two runs. Its numeric encoder benefited too.
+
+Median microseconds per call, using the same final IR printed with and
+without prefix updates, from source at `3f41dfb9f` plus this change.
+
+| Input | Ordinary | Private |
+| --- | ---: | ---: |
+| Binary chain, 4,096 branches, peak width 4,097 | 28,945 | 68.6 |
+| Binary chain, 4,096 branches, peak width 2 | 93.2 | 62.7 |
+| Balanced binary, 4,095 branches | 155.4 | 59.4 |
+| Ordered star, 4,096 children (unchanged control) | 9,957 | 9,977 |
+| Complete binary unranking, n = 29 | 9.30 | 4.24 |
+| Complete ordered unranking, n = 29 | 10.00 | 6.16 |
+
+The first four rows only decode synthetic words. The last two average a
+batch of 32 ranks from first to last, with the degree conversion for
+ordered trees. Each variant ran through the stored JavaScript loader in
+strict mode. Compilation, loading and checks were outside the timer.
+Four warmups, batches doubled to 5 ms or 65,536 calls, nine alternating
+samples. Node 26.13.0 arm64 on an Apple M5 Max, CE precision 21. The box
+lock covered the run, with load 3.3/6.3/6.0 to 3.5/6.3/6.0 on 18 cores.
