@@ -20,6 +20,7 @@ import type { IComputeEngine } from '../types-engine.js';
 import type { Expression, ExpressionInput } from '../types-expression.js';
 import { typeWithFacts } from '../boxed-expression/constraint-subject.js';
 import { isNonRealNumber } from '../../common/type/utils.js';
+import { BARE_SET_STRUCTURAL_TYPE } from '../../common/type/primitive.js';
 import type { FunctionProperties, FunctionPropertyRecord } from './types.js';
 
 export type { FunctionProperties, FunctionPropertyRecord } from './types.js';
@@ -217,10 +218,22 @@ export function onBranchCut(
  * matches `complex` but not `real` is a two-valued test that reliably
  * identifies declared/inferred complex operands, which is what D4 targets.
  *
+ * A set or a string is not a number either: `|w|` of a symbol that holds a
+ * string is its length, so `|w|² → w²` would give an error.
+ *
  * @returns `false` (bail) when `x`'s type admits genuinely non-real complex
- *   values — that is, `complex` or `imaginary`; `true` otherwise.
+ *   values — that is, `complex` or `imaginary` — or when it is a set or a
+ *   string; `true` otherwise.
  */
 export function isEligibleRealRewrite(x: Expression): boolean {
+  // The test of a set or a string is the one of `isCardinalityOperand`
+  // (`collection-utils.ts`). `never` matches every type, and stays eligible.
+  const type = x.type;
+  if (
+    !type.matches('never') &&
+    (type.matches(BARE_SET_STRUCTURAL_TYPE) || type.matches('string'))
+  )
+    return false;
   return !isNonRealNumber(typeWithFacts(x).type);
 }
 

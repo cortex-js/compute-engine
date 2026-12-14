@@ -15,6 +15,7 @@ import {
   acceptsAbsentOrNaNValueAt,
   isTupleOrTupleUnionShapedType,
   collectionCellsAreTuples,
+  isCardinalityOperand,
 } from '../collection-utils.js';
 
 import {
@@ -5514,6 +5515,29 @@ function kindOperandAdmitted(
   );
 }
 
+/**
+ * True when `op` is the one operand of the library `Abs` and is a symbol
+ * whose type is inferred from its value, a set or a string. `|n|` is then
+ * the count of the value of `n` when it is evaluated: boxing does not write
+ * it as `Count(n)`, because the canonical form must not depend on the value
+ * of a symbol, which a later assignment can change (`n := "abc"`, then
+ * `n := 4`).
+ */
+function isCountedAbsOperand(
+  op: Expression,
+  count: number,
+  internals: ValidateArgumentsInternals | undefined
+): boolean {
+  const def = internals?.operatorDefinition;
+  return (
+    count === 1 &&
+    internals?.operatorName === 'Abs' &&
+    def?._standardLibrary === true &&
+    op.valueDefinition?.inferredType === true &&
+    isCardinalityOperand(op)
+  );
+}
+
 export function validateArguments(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
@@ -6344,6 +6368,14 @@ export function validateArguments(
       // `acceptsNaNArgument`. Deferred like the other admissions: the final
       // inference pass must not narrow a `nan`-typed symbol to the parameter.
       if (acceptsNaNArgument(op, param, internals)) {
+        result.push(op);
+        deferredIdx.add(result.length - 1);
+        continue;
+      }
+      // `|n|` of a symbol whose type is inferred from a string value: boxing
+      // keeps `Abs` (`makeCanonicalFunctionCore`, `box.ts`), and the `Abs`
+      // evaluate handler gives the count of the value it reads.
+      if (isCountedAbsOperand(op, ops.length, internals)) {
         result.push(op);
         deferredIdx.add(result.length - 1);
         continue;

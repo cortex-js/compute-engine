@@ -43,6 +43,12 @@
 
 ### Resolved Issues
 
+- **`|n|` follows a new value of `n`.** After `n := "abc"`, `|n|` was
+  boxed as `Count(n)`, so it gave an error once `n` held a number. It now
+  stays `Abs(n)`: it is 3 while `n` holds `"abc"`, and 4 after `n := 4`. A
+  symbol declared as a set or a string still gives `Count`. `f(s) := |s|`
+  applied to a string now gives its length (CE-2467).
+
 - **A range whose step holds a random draw draws at each evaluation.** The
   canonical form of `["Range", 0, 3, ["Add", 0.5, ["Random"]]]` replaced
   the step with one number, drawn when the expression was boxed, so each

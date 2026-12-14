@@ -23943,6 +23943,17 @@ function genericRuntimeConformance(
 ): Expression | undefined {
   if (!(def instanceof _BoxedOperatorDefinition)) return undefined;
   if (def.lazy === true || def.inferredSignature) return undefined;
+  // `|w|` of a string is its length: the `Abs` evaluate handler gives
+  // `Count(w)` (`evaluateAbs`). Boxing writes `Abs` of a string as `Count`,
+  // except for a symbol whose type is inferred from its value
+  // (`isCountedAbsOperand`, `validate.ts`), whose value arrives here.
+  if (
+    def.name === 'Abs' &&
+    def._standardLibrary &&
+    ops.length === 1 &&
+    isCardinalityOperand(ops[0])
+  )
+    return undefined;
   // `Sqrt`, `Ln` and `Log` are checked here although their library
   // definitions have a `canonical` handler (`numericCanonicalHandler`,
   // `canonical-numeric.ts`). They got that handler on 2026-10-01 only so

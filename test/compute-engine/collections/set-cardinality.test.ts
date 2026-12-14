@@ -170,10 +170,60 @@ describe('|s| OF A VALUE THAT IS A SET ONLY WHEN IT IS EVALUATED', () => {
     expect((await expr.evaluateAsync()).json).toBe(3);
   });
 
+  // The canonical form does not depend on the value of a symbol whose type
+  // is inferred: `|n|` stays `Abs(n)`, and the evaluation reads the value
+  // that `n` holds then (CE-2467).
+  test('a symbol that holds a string, then a number', async () => {
+    const ce2 = new ComputeEngine();
+    ce2.assign('n', ce2.box({ str: 'abc' }));
+    const expr = ce2.box(['Abs', 'n']);
+    expect(expr.json).toEqual(['Abs', 'n']);
+    expect(expr.isValid).toBe(true);
+    expect(expr.evaluate().json).toBe(3);
+    expect((await expr.evaluateAsync()).json).toBe(3);
+    expect(expr.N().json).toBe(3);
+    ce2.assign('n', 4);
+    expect(expr.evaluate().json).toBe(4);
+    ce2.assign('n', -2.5);
+    expect(expr.evaluate().json).toBe(2.5);
+  });
+
+  // `|n|² → n²` is a rule for numbers: it would give an error for a string.
+  test('simplify() keeps the absolute value of a string or a set', () => {
+    const ce2 = new ComputeEngine();
+    ce2.assign('w', ce2.box({ str: 'abc' }));
+    ce2.assign('S', ce2.box(['Set', 1, 2]));
+    const square = ce2.box(['Power', ['Abs', 'w'], 2]).simplify();
+    expect(square.json).toEqual(['Power', ['Abs', 'w'], 2]);
+    expect(square.evaluate().json).toBe(9);
+    const product = ce2.box(['Multiply', ['Abs', 'w'], ['Abs', 'w']]);
+    expect(product.simplify().evaluate().json).toBe(9);
+    const set = ce2.box(['Power', ['Abs', 'S'], 2]).simplify();
+    expect(set.evaluate().json).toBe(4);
+  });
+
+  test('a symbol that holds a set, then a number', () => {
+    const ce2 = new ComputeEngine();
+    ce2.assign('S', ce2.box(['Set', 1, 2, 3]));
+    const expr = ce2.parse('|S|');
+    expect(expr.json).toEqual(['Abs', 'S']);
+    expect(expr.evaluate().json).toBe(3);
+    ce2.assign('S', -7);
+    expect(expr.evaluate().json).toBe(7);
+  });
+
+  test('a symbol declared as a string is still a Count', () => {
+    const ce2 = new ComputeEngine();
+    ce2.declare('w', 'string');
+    ce2.assign('w', 'xy');
+    expect(ce2.box(['Abs', 'w']).json).toEqual(['Count', 'w']);
+  });
+
   test('the parameter of a function applied to a set', () => {
     const ce2 = new ComputeEngine();
     ce2.parse('f(s) := |s|').evaluate();
     expect(ce2.parse('f(\\{1,2\\})').evaluate().json).toBe(2);
+    expect(ce2.parse('f("abc")').evaluate().json).toBe(3);
     expect(ce2.parse('f(-3)').evaluate().json).toBe(3);
     expect(ce2.parse('f([-1, 2])').evaluate().json).toEqual(['List', 1, 2]);
   });

@@ -5745,11 +5745,16 @@ function applyOperatorDefinition(
   // LaTeX, MathJSON and `ce.function()` routes give the same expression. An
   // operand that is a list or a tuple keeps `Abs` (the absolute value of
   // each element, or the norm of a point). A definition of `Abs` that
-  // replaces the library one is not affected.
+  // replaces the library one is not affected. A symbol whose type is
+  // inferred from its value keeps `Abs`: the canonical form must not depend
+  // on the value of a symbol, which can change (a string, then a number).
+  // The `Abs` evaluate handler gives `Count` when the value is a set or a
+  // string (`evaluateAbs`).
   if (
     name === 'Abs' &&
     xs.length === 1 &&
     isCardinalityOperand(xs[0]) &&
+    xs[0].valueDefinition?.inferredType !== true &&
     !shadowsLibraryName(ce, name)
   )
     return ce.function('Count', xs, { metadata, scope });
