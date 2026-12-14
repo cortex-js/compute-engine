@@ -13465,7 +13465,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           'stable integer decompositions see UnicodeScalars, Utf8 and Utf16. ' +
           'A non-string argument leaves the expression unevaluated.',
       ],
-      signature: '(string | character) -> list<character>',
+      signature: '(broadcastable<string | character>) -> list<character>',
       parameters: [
         {
           description: 'The text to split; an empty string gives `[]`.',
@@ -13719,7 +13719,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           'whose elements each contribute their own characters.',
       ],
       signature:
-        '(string | character, chars: (string | character | collection<string | character>)?) -> string',
+        '(broadcastable<string | character>, chars: (string | character | collection<string | character>)?) -> string',
       parameters: [
         { description: 'The string to trim.', sample: '"  hi  "' },
         {
@@ -13747,7 +13747,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           '`chars` — a SET of characters, as for Trim.',
       ],
       signature:
-        '(string | character, chars: (string | character | collection<string | character>)?) -> string',
+        '(broadcastable<string | character>, chars: (string | character | collection<string | character>)?) -> string',
       parameters: [
         { description: 'The string to trim.', sample: '"  hi  "' },
         {
@@ -13775,7 +13775,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           '`chars` — a SET of characters, as for Trim.',
       ],
       signature:
-        '(string | character, chars: (string | character | collection<string | character>)?) -> string',
+        '(broadcastable<string | character>, chars: (string | character | collection<string | character>)?) -> string',
       parameters: [
         { description: 'The string to trim.', sample: '"  hi  "' },
         {
@@ -13943,7 +13943,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           'Unicode default (locale-independent) mappings. The character ' +
           'count can change ("ß" uppercases to "SS").',
       ],
-      signature: '(string | character) -> string',
+      signature: '(broadcastable<string | character>) -> string',
       parameters: [
         {
           description: 'The string to convert.',
@@ -13963,7 +13963,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'ToLowerCase(s): the string `s` mapped to lower case using the ' +
           'Unicode default (locale-independent) mappings.',
       ],
-      signature: '(string | character) -> string',
+      signature: '(broadcastable<string | character>) -> string',
       parameters: [
         {
           description: 'The string to convert.',
@@ -14001,7 +14001,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           'comparison — `CaseFold(a) == CaseFold(b)` tests equality ' +
           'ignoring case. An approximation of Unicode full case folding.',
       ],
-      signature: '(string | character) -> string',
+      signature: '(broadcastable<string | character>) -> string',
       parameters: [{ description: 'The text to fold.', sample: '"Straße"' }],
       examples: [
         'CaseFold("Straße")',
@@ -14192,7 +14192,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 
     Utf8: {
       description: 'A collection of UTF-8 code units from a string.',
-      signature: '(string | character) -> list<integer>',
+      signature: '(broadcastable<string | character>) -> list<integer>',
       parameters: [
         {
           description: 'The string to encode.',
@@ -14223,7 +14223,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 
     Utf16: {
       description: 'A collection of UTF-16 code units from a string.',
-      signature: '(string | character) -> list<integer>',
+      signature: '(broadcastable<string | character>) -> list<integer>',
       parameters: [
         {
           description: 'The string to encode.',
@@ -14254,7 +14254,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     UnicodeScalars: {
       description:
         'A collection of Unicode scalars from a string, same as UTF-32',
-      signature: '(string | character) -> list<integer>',
+      signature: '(broadcastable<string | character>) -> list<integer>',
       parameters: [
         {
           description: 'The string to decompose.',
@@ -14281,7 +14281,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     GraphemeClusters: {
       description:
         'A collection of grapheme clusters from a string. Synonym of Characters.',
-      signature: '(string | character) -> list<character>',
+      signature: '(broadcastable<string | character>) -> list<character>',
       parameters: [
         {
           description: 'The text to split; an empty string gives `[]`.',

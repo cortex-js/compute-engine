@@ -308,6 +308,19 @@
   `Series` has no compiled form, as before
   (#709, contributed by [enumeratio](https://github.com/enumeratio)).
 
+- **The string heads of one string and the number-field heads map over a
+  list.** `Characters(["ab", "cd"])` was an `incompatible-type` error and is
+  `[["a", "b"], ["c", "d"]]`; `ToUpperCase(["ab", "cd"])` is `["AB", "CD"]`
+  and `ToLowerCase(["AB"])` is `["ab"]`. `CaseFold`, `GraphemeClusters`,
+  `Utf8`, `Utf16` and `UnicodeScalars` map the same way, and so do `Trim`,
+  `TrimStart` and `TrimEnd`, whose characters to remove stay one set:
+  `Trim(["-a+", "+b-"], ["-", "+"])` is `["a", "b"]`. `AlgebraicNumberNorm`,
+  `AlgebraicNumberTrace`, `NumberFieldDiscriminant`, `NumberFieldIntegralBasis`
+  and `NumberFieldSignature` of `[√2, √3]` were errors and are `[−2, −3]`,
+  `[0, 0]`, `[8, 12]`, `[[1, √2], [1, √3]]` and `[[2, 0], [2, 0]]`, as
+  `NthPrime` and `IsPrime` already map. A scalar is unchanged
+  (#711, contributed by [enumeratio](https://github.com/enumeratio)).
+
 - **A numeric integral of an integral no longer accepts inner integrals
   that missed their tolerance.** In `NIntegrate`, or in `.N()` of an
   `Integrate` whose integrand holds another integral, the inner integrals

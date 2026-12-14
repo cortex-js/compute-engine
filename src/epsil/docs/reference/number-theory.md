@@ -23,7 +23,7 @@ category.
 
 ### algebraicNumberNorm
 
-MathJSON `AlgebraicNumberNorm` · `(number) -> number`
+MathJSON `AlgebraicNumberNorm` · `(broadcastable<number>) -> number`
 
 - argument 1 — The algebraic number, a polynomial in one generator (a radical of a rational, `i`, the golden ratio or a `PolynomialRoot`); another value stays unevaluated. Sample: `1 + sqrt(2)`.
 
@@ -41,7 +41,7 @@ algebraicNumberNorm(3 + sqrt(2))
 
 ### algebraicNumberTrace
 
-MathJSON `AlgebraicNumberTrace` · `(number) -> number`
+MathJSON `AlgebraicNumberTrace` · `(broadcastable<number>) -> number`
 
 - argument 1 — The algebraic number, a polynomial in one generator (a radical of a rational, `i`, the golden ratio or a `PolynomialRoot`); another value stays unevaluated. Sample: `1 + sqrt(2)`.
 
@@ -781,7 +781,7 @@ nthPrime(10)
 
 ### numberFieldDiscriminant
 
-MathJSON `NumberFieldDiscriminant` · `(number) -> integer`
+MathJSON `NumberFieldDiscriminant` · `(broadcastable<number>) -> integer`
 
 - argument 1 — The algebraic number that generates the field, a polynomial in one generator (a radical of a rational, `i`, the golden ratio or a `PolynomialRoot`); another value stays unevaluated. Sample: `sqrt(2)`.
 
@@ -799,7 +799,7 @@ numberFieldDiscriminant(sqrt(5))
 
 ### numberFieldIntegralBasis
 
-MathJSON `NumberFieldIntegralBasis` · `(number) -> list<number>`
+MathJSON `NumberFieldIntegralBasis` · `(broadcastable<number>) -> list<number>`
 
 - argument 1 — The algebraic number that generates the field, a polynomial in one generator (a radical of a rational, `i`, the golden ratio or a `PolynomialRoot`); another value stays unevaluated. Sample: `sqrt(2)`.
 
@@ -812,7 +812,7 @@ numberFieldIntegralBasis(sqrt(5))
 
 ### numberFieldSignature
 
-MathJSON `NumberFieldSignature` · `(number) -> list<integer>`
+MathJSON `NumberFieldSignature` · `(broadcastable<number>) -> list<integer>`
 
 - argument 1 — The algebraic number that generates the field, a polynomial in one generator (a radical of a rational, `i`, the golden ratio or a `PolynomialRoot`); another value stays unevaluated. Sample: `sqrt(2)`.
 

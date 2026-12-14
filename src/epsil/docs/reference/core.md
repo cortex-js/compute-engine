@@ -303,6 +303,22 @@ toUpperCase("abc"[1])
 // ➔ "A"
 ```
 
+An operation on one string maps over a list of strings: `characters`,
+`graphemeClusters`, `toUpperCase`, `toLowerCase`, `caseFold`, `trim`,
+`trimStart`, `trimEnd`, `unicodeScalars`, `utf8` and `utf16`. A string is
+never split into its characters by this mapping, and the characters to remove
+of `trim` stay one set:
+
+```epsil
+toUpperCase(["ab", "cd"])
+// ➔ ["AB", "CD"]
+```
+
+```epsil
+trim(["-a+", "+b-"], ["-", "+"])
+// ➔ ["a", "b"]
+```
+
 A string literal can include the value of an expression with `\(…)`:
 
 ```epsil
@@ -526,7 +542,7 @@ canonicalForm(Hold(1 + x), "Order")
 
 ### caseFold
 
-MathJSON `CaseFold` · `(character | string) -> string`
+MathJSON `CaseFold` · `(broadcastable<character | string>) -> string`
 
 - argument 1 — The text to fold. Sample: `"Straße"`.
 
@@ -557,7 +573,7 @@ characterFrom("é")
 
 ### characters
 
-MathJSON `Characters` · `(character | string) -> list<character>`
+MathJSON `Characters` · `(broadcastable<character | string>) -> list<character>`
 
 - argument 1 — The text to split; an empty string gives `[]`. Sample: `"héllo"`.
 
@@ -825,7 +841,7 @@ A parameter is a symbol, `Typed(symbol, type)`, a rest parameter `Spread(symbol)
 
 ### graphemeClusters
 
-MathJSON `GraphemeClusters` · `(character | string) -> list<character>`
+MathJSON `GraphemeClusters` · `(broadcastable<character | string>) -> list<character>`
 
 - argument 1 — The text to split; an empty string gives `[]`. Sample: `"héllo"`.
 
@@ -1349,7 +1365,7 @@ scale(5, shift: 1)
 
 `(protocol: string, member: string, arguments: any*) -> unknown`
 
-Invoke a protocol member on a value — the lowering of a QUALIFIED protocol call (`Comparable.compare(x, y)` in Epsil, whose parse, a `MemberCall` on the protocol name, canonicalizes to `apply(field(Comparable, "compare"), x, y)`). The first two operands name the protocol and the member; the rest are the call arguments. Dispatch is dynamic and restricted to the named protocol: the most specific conformance implementation for the runtime type of the first argument is invoked. Several equally specific implementations are `protocol-call-ambiguous`; none is `protocol-implementation-missing`; an argument whose type cannot decide the question leaves the call symbolic.
+Invoke a protocol member on a value — the lowering of a QUALIFIED protocol call (`Comparable.compare(x, y)` or `x.(Comparable.compare)(y)` in Epsil, and `apply(field(Comparable, "compare"), x, y)`, which canonicalize to `ProtocolMember("Comparable", "compare", x, y)`). The first two operands name the protocol and the member; the rest are the call arguments. Dispatch is dynamic and restricted to the named protocol: the most specific conformance implementation for the runtime type of the first argument is invoked. Several equally specific implementations are `protocol-call-ambiguous`; none is `protocol-implementation-missing`; an argument whose type cannot decide the question leaves the call symbolic.
 
 ```epsil
 protocol Negatable { function negated(self: Self) -> Self }
@@ -1622,9 +1638,9 @@ stringCompare("apple", "banana")
 MathJSON `StringFrom` · `(any, format: string?) -> string`
 
 - argument 1 — The value to convert; with no format, an integer or a list of integers is read as Unicode scalar values. Sample: `65`.
-- `format` — The format: `"default"`, `"unicode-scalars"`, `"utf-8"` or `"utf-16"`. Sample: `"utf-8"`.
+- `format` — The format: `"default"`, `"unicode-scalars"`, `"utf-8"` or `"utf-16"`; another name is an `expected-value` error. Sample: `"utf-8"`.
 
-StringFrom(value, format?): create a string from `value`. With no format, a number or a list of numbers is read as Unicode scalar values (`stringFrom(65)` is `"A"`), and any other value is printed (`stringFrom(True)` is `"True"`). The formats are `"default"` (print the value), `"unicode-scalars"`, `"utf-8"` and `"utf-16"`.
+StringFrom(value, format?): create a string from `value`. With no format, a number or a list of numbers is read as Unicode scalar values (`stringFrom(65)` is `"A"`), and any other value is printed (`stringFrom(True)` is `"True"`). The formats are `"default"` (print the value), `"unicode-scalars"`, `"utf-8"` and `"utf-16"`; another format name is an `expected-value` error.
 
 ```epsil
 stringFrom(65)
@@ -1803,7 +1819,7 @@ replaceAll(x^2 + x, to(x, 3))
 
 ### toLowerCase
 
-MathJSON `ToLowerCase` · `(character | string) -> string`
+MathJSON `ToLowerCase` · `(broadcastable<character | string>) -> string`
 
 - argument 1 — The string to convert. Sample: `"Hello World"`.
 
@@ -1816,7 +1832,7 @@ toLowerCase("Hello World")
 
 ### toUpperCase
 
-MathJSON `ToUpperCase` · `(character | string) -> string`
+MathJSON `ToUpperCase` · `(broadcastable<character | string>) -> string`
 
 - argument 1 — The string to convert. Sample: `"straße"`.
 
@@ -1842,7 +1858,7 @@ triangle(A, B, C)
 
 ### trim
 
-MathJSON `Trim` · `(character | string, chars: (character | collection<character | string> | string)?) -> string`
+MathJSON `Trim` · `(broadcastable<character | string>, chars: (character | collection<character | string> | string)?) -> string`
 
 - argument 1 — The string to trim. Sample: `"  hi  "`.
 - `chars` — The characters to remove at both ends, as a character, a string or a collection of them; by default, whitespace. Sample: `"-"`.
@@ -1863,7 +1879,7 @@ trim("--hi--", "-")
 
 ### trimEnd
 
-MathJSON `TrimEnd` · `(character | string, chars: (character | collection<character | string> | string)?) -> string`
+MathJSON `TrimEnd` · `(broadcastable<character | string>, chars: (character | collection<character | string> | string)?) -> string`
 
 - argument 1 — The string to trim. Sample: `"  hi  "`.
 - `chars` — The characters to remove at the end, as a character, a string or a collection of them; by default, whitespace. Sample: `"-"`.
@@ -1879,7 +1895,7 @@ trimEnd("hi!!", "!")
 
 ### trimStart
 
-MathJSON `TrimStart` · `(character | string, chars: (character | collection<character | string> | string)?) -> string`
+MathJSON `TrimStart` · `(broadcastable<character | string>, chars: (character | collection<character | string> | string)?) -> string`
 
 - argument 1 — The string to trim. Sample: `"  hi  "`.
 - `chars` — The characters to remove at the start, as a character, a string or a collection of them; by default, whitespace. Sample: `"-"`.
@@ -1943,7 +1959,7 @@ Prevent an expression from being evaluated
 
 ### unicodeScalars
 
-MathJSON `UnicodeScalars` · `(character | string) -> list<integer>`
+MathJSON `UnicodeScalars` · `(broadcastable<character | string>) -> list<integer>`
 
 - argument 1 — The string to decompose. Sample: `"A😀"`.
 
@@ -1956,7 +1972,7 @@ unicodeScalars("A😀")
 
 ### utf16
 
-MathJSON `Utf16` · `(character | string) -> list<integer>`
+MathJSON `Utf16` · `(broadcastable<character | string>) -> list<integer>`
 
 - argument 1 — The string to encode. Sample: `"A😀"`.
 
@@ -1969,7 +1985,7 @@ utf16("A😀")
 
 ### utf8
 
-MathJSON `Utf8` · `(character | string) -> list<integer>`
+MathJSON `Utf8` · `(broadcastable<character | string>) -> list<integer>`
 
 - argument 1 — The string to encode. Sample: `"A€"`.
 

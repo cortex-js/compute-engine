@@ -289,6 +289,22 @@ toUpperCase("abc"[1])
 // ➔ "A"
 ```
 
+An operation on one string maps over a list of strings: `characters`,
+`graphemeClusters`, `toUpperCase`, `toLowerCase`, `caseFold`, `trim`,
+`trimStart`, `trimEnd`, `unicodeScalars`, `utf8` and `utf16`. A string is
+never split into its characters by this mapping, and the characters to remove
+of `trim` stay one set:
+
+```epsil
+toUpperCase(["ab", "cd"])
+// ➔ ["AB", "CD"]
+```
+
+```epsil
+trim(["-a+", "+b-"], ["-", "+"])
+// ➔ ["a", "b"]
+```
+
 A string literal can include the value of an expression with `\(…)`:
 
 ```epsil

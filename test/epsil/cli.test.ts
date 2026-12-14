@@ -1066,9 +1066,9 @@ describe('Epsil CLI runtime error reporting', () => {
     const { io, stderr } = makeIo();
     // The footer names the most SPECIFIC code with an entry — the engine's
     // `incompatible-type`, not the `runtime-error` wrapper.
-    expect(await main(['-e', 'let s = ["a"]\nLength(Characters(s))'], io)).toBe(
-      1
-    );
+    expect(
+      await main(['-e', 'let s = ["a"]\nLength(CharacterFrom(s))'], io)
+    ).toBe(1);
     expect(stderr()).toContain(
       '= note: `epsil doc incompatible-type` explains this error'
     );
@@ -1094,19 +1094,22 @@ describe('Epsil CLI runtime error reporting', () => {
 
   test('narrows the span to the innermost source-mapped frame', async () => {
     const { io, stderr } = makeIo();
-    // The error happens at the `s` inside `Characters(s)` — the report
+    // The error happens at the `s` inside `CharacterFrom(s)` — the report
     // points there, not at the whole statement. The breadcrumb chain is
     // data-only: the caret says it more clearly, so it is not rendered.
     expect(
       await main(
-        ['-e', 'let s = ["a", "b"]\ns |> Map(_ => Length(Characters(s)), _)'],
+        [
+          '-e',
+          'let s = ["a", "b"]\ns |> Map(_ => Length(CharacterFrom(s)), _)',
+        ],
         io
       )
     ).toBe(1);
-    expect(stderr()).not.toContain('in Characters argument');
-    expect(stderr()).toContain('--> 2:33');
+    expect(stderr()).not.toContain('in CharacterFrom argument');
+    expect(stderr()).toContain('--> 2:36');
     // A single-character span: one caret, not a statement-wide underline.
-    expect(stderr()).toMatch(/\n\s*\| {33}\^\n/);
+    expect(stderr()).toMatch(/\n\s*\| {36}\^\n/);
   });
 });
 

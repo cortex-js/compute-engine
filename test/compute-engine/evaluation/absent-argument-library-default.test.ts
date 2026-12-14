@@ -44,7 +44,7 @@ function run(source: string): { value: string; diagnostics: string[] } {
 describe('the evaluation default', () => {
   test.each([
     ['ToUpperCase', 'om', 'character | string'],
-    ['Trim', 'om', 'character | string'],
+    ['Trim', 'om', 'broadcastable<character | string>'],
     ['Parse', 'om', 'string'],
     ['Boole', 'ob', 'boolean'],
     ['IsSatisfiable', 'ob', 'boolean'],
