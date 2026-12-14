@@ -29,7 +29,9 @@ const step = (branch: Json): Json => ['If', ['Equal', 'd', 0], push(0), branch];
 const binary = step(
   join(list(list(child(1), child(2))), ['Rest', ['Rest', 's']])
 );
-const ordered = step(join(list(['Take', 's', 'd']), ['Drop', 's', 'd']));
+const group = (d: Json): Json =>
+  join(list(['Take', 's', 'd']), ['Drop', 's', d]);
+const ordered = step(group('d'));
 const stack = (body: Json, name = 'tree'): Json => [
   'Fold',
   ['Function', body, ['Typed', 's', `'list<${name}>'`], 'd'],
@@ -93,7 +95,7 @@ test('only a stack that cannot escape is updated privately', () => {
   const build = (body: Json) =>
     compile(ce.box(stack(body)), { fallback: false });
   expect(build(binary).code).toContain('.push(');
-  expect(build(ordered).code).not.toContain('.push(');
+  expect(build(ordered).code).toContain('.push(');
   const capture = step(push('s'));
   expect(build(capture).code).not.toContain('.push(');
   check(stack(capture), [
@@ -105,6 +107,49 @@ test('only a stack that cannot escape is updated privately', () => {
   const shared = step(join(list(rest), rest));
   expect(build(shared).code).not.toContain('.push(');
   check(stack(shared), [[0, 0, 0, 1, 1]]);
+});
+
+test('only paired slices can use the live suffix of the stack', () => {
+  const mixed = (arm: Json) =>
+    step(['If', ['Equal', 'd', 1], arm, group('d')]);
+  for (const body of [
+    step(group(['Negate', 'd'])),
+    mixed(push(child(1))),
+    mixed(join(list(0), ['Rest', 's'])),
+  ]) {
+    const r = compile(ce.box(stack(body)), { fallback: false });
+    expect(r.code).not.toContain('.push(');
+    check(stack(body), [[0, 0, 0, 2, -1, 1]]);
+  }
+});
+
+test('signed groups preserve order across compaction and later pushes', () => {
+  // Unlike the traversal step, this callback groups even at zero.
+  check(stack(group('d')), [[0, 0, 2, 0, -2], [0, -1, 0, 0, -2, 2]]);
+  const body = stack(ordered);
+  const r = compile(ce.box(body), { fallback: false });
+  const stored = createJavaScriptRuntime().load(JSON.parse(JSON.stringify(r)));
+  for (const word of [
+    [0, 0, 2, 0, 0, -1, 0, 2],
+    [0, 0, 1, 0, 0, -2, -1, -1, 0, 3, -9],
+    [0, 0, 0, 0, -1, -1, -1, -1, -1, 2, 0, 3],
+    [0, 1, 0, 0, Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER],
+  ]) {
+    const expected: unknown[] = [];
+    for (const d of word) {
+      if (d === 0) expected.unshift(0);
+      else expected.unshift(d < 0 ? expected.splice(d) : expected.splice(0, d));
+    }
+    const inputs = { word } as never;
+    expect(r.run!(inputs)).toEqual(expected);
+    expect(stored(inputs)).toEqual(expected);
+  }
+});
+
+test('a node can capture more than one block of children', () => {
+  const r = compile(ce.box(first(stack(ordered))), { fallback: false });
+  const word = [0, 1, ...Array(2048).fill(0), 2049];
+  expect(r.run!({ word } as never)).toEqual([...Array(2048).fill(0), [0]]);
 });
 
 test('prefixes support negative and clipped counts', () => {

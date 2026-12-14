@@ -1,9 +1,9 @@
 /**
  * Prove a private prefix update on the final IR, after sharing and
  * hoisting. A fold carries the length and the list. Each path ends in
- * Join(prefix, tail), where tail drops a fixed number of elements from
- * the front. The list is stored backwards so the unchanged tail stays
- * put. The only other allowed uses are one-based element reads.
+ * Join(prefix, tail). Storage is reversed, so a prefix update leaves
+ * the tail in place. A matched Take and Drop may also consume cells
+ * from the other end.
  */
 import type { Instr, Program, Region, UseIndex, V } from './ir.js';
 
@@ -12,6 +12,7 @@ export type PrefixUpdate = {
   prefix: V;
   width: number;
   kept: V;
+  /** Fixed cells still to remove after building the prefix. */
   drop: number;
 };
 
@@ -49,41 +50,103 @@ export function prefixPlan(
     i?.k === 'op' && i.op === name ? i : undefined;
   const steps = new Map<Instr, PrefixUpdate | null>();
   let reads = 0;
+  let indexed = false;
+  // The element read of a matched Take and its zero-based start.
+  const takes = new Map<V, V>();
+
+  // A slice is a local, single-use build reading source[j + offset]
+  // or source[offset + j]. Check every instruction before erasing it.
+  function slice(v: V, arm: Region) {
+    const i = def.get(v);
+    if (
+      i?.k !== 'region' ||
+      i.op !== 'build' ||
+      !arm.body.includes(i) ||
+      uses.get(v) !== 1
+    )
+      return;
+    const r = i.regions[0];
+    const add = op(r.body[0], 'add.int');
+    const read = op(r.body[1], 'elem');
+    if (
+      r.body.length !== 2 ||
+      !add ||
+      !read ||
+      read.out !== r.yields[0] ||
+      read.args[1] !== add.out
+    )
+      return;
+
+    return { i, add, source: read.args[0], j: r.params[0] };
+  }
+
+  function signedSlice(v: V, arm: Region, test: 'lt' | 'ge') {
+    const part = slice(v, arm);
+    if (!part || part.source !== stack || part.add.args[1] !== part.j)
+      return;
+    const { i, add } = part;
+    // start = (d < 0 for Take, d >= 0 for Drop) ? length - size : 0.
+    const start = add.args[0];
+    const choice = def.get(start);
+    if (choice?.k !== 'if' || choice.outs.length !== 1) return;
+    const cond = op(def.get(choice.cond), test);
+    const offset = op(def.get(choice.then.yields[0]), 'sub.int');
+    const size = i.args[0];
+    if (
+      !cond ||
+      constant(cond.args[1]) !== 0 ||
+      constant(choice.else.yields[0]) !== 0 ||
+      offset?.args[0] !== length ||
+      offset.args[1] !== size
+    )
+      return;
+    return { i, start, size, count: cond.args[0] };
+  }
+
+  // Keep the Take build and its deadline checks. The Drop build
+  // needs only its existing start and length. Require the same count.
+  function partition(child: V, rest: V, kept: V, arm: Region) {
+    const take = signedSlice(child, arm, 'lt');
+    const drop = signedSlice(rest, arm, 'ge');
+    if (!take || !drop || drop.size !== kept || take.count !== drop.count)
+      return;
+    // Take has min(abs(d), length) cells, Drop max(length - abs(d), 0).
+    const min = op(def.get(take.size), 'min.int');
+    const max = op(def.get(kept), 'max.int');
+    if (!min || !max || min.args[1] !== length || constant(max.args[1]) !== 0)
+      return;
+    const abs = op(def.get(min.args[0]), 'abs.int');
+    const sub = op(def.get(max.args[0]), 'sub.int');
+    if (
+      !abs ||
+      abs.args[0] !== take.count ||
+      sub?.args[0] !== length ||
+      sub.args[1] !== abs.out
+    )
+      return;
+    steps.set(drop.i, null);
+    takes.set(take.i.regions[0].yields[0], take.start);
+    reads += 2;
+    // Take now consumes the prefix as it reads it. A suffix removal
+    // needs only the new logical length. Neither leaves a fixed drop.
+    return 0;
+  }
 
   // Rest(a) indexes a at j+1. Drop(a,k) indexes it at (n-kept)+j.
   // Both build max(n-k,0) cells. A shared slice cannot be erased.
   function tail(v: V, count: V, arm: Region): number | undefined {
     let drop = 0;
     while (v !== stack) {
-      const i = def.get(v);
-      if (
-        i?.k !== 'region' ||
-        i.op !== 'build' ||
-        i.args[0] !== count ||
-        !arm.body.includes(i) ||
-        uses.get(v) !== 1
-      )
-        return undefined;
-      const r = i.regions[0];
-      const add = op(r.body[0], 'add.int');
-      const read = op(r.body[1], 'elem');
+      const part = slice(v, arm);
+      if (!part || part.i.args[0] !== count) return undefined;
+      const { i, add, j, source } = part;
       const max = op(def.get(count), 'max.int');
-      if (
-        r.body.length !== 2 ||
-        !add ||
-        !read ||
-        read.out !== r.yields[0] ||
-        read.args[1] !== add.out ||
-        !max ||
-        constant(max.args[1]) !== 0
-      )
-        return undefined;
+      if (!max || constant(max.args[1]) !== 0) return undefined;
       const sub = op(def.get(max.args[0]), 'sub.int');
       if (!sub) return undefined;
       const k = constant(sub.args[1]);
       if (k === undefined || !Number.isSafeInteger(k) || k < 0)
         return undefined;
-      const j = r.params[0];
       const offset = op(def.get(add.args[0]), 'sub.int');
       if (
         !(add.args[0] === j && constant(add.args[1]) === k) &&
@@ -97,7 +160,7 @@ export function prefixPlan(
       drop += k;
       steps.set(i, null);
       count = sub.args[0];
-      v = read.args[0];
+      v = source;
     }
     reads++;
     return count === length ? drop : undefined;
@@ -111,8 +174,10 @@ export function prefixPlan(
         i.k === 'op' &&
         (i.op === 'at' || i.op === 'atu') &&
         i.args[0] === stack
-      )
+      ) {
+        indexed = true;
         reads++;
+      }
     if (last?.k === 'if')
       return (
         last.outs.length === 2 &&
@@ -177,7 +242,10 @@ export function prefixPlan(
       width > 16
     )
       return false;
-    const drop = tail(rest.args[0], kept, r);
+    let drop: number | undefined;
+    if (t.lane === 'held' && width === 1)
+      drop = partition(literal.args[0], rest.args[0], kept, r);
+    drop ??= tail(rest.args[0], kept, r);
     if (drop === undefined) return false;
     steps.set(last, { stack, prefix, width, kept, drop });
     return true;
@@ -185,5 +253,13 @@ export function prefixPlan(
 
   // useIndex counts yields too. Storing the old list as a child, even
   // inside a nested constructor, adds a read that we did not account for.
-  return path(loop.body) && reads === uses.get(stack) ? steps : undefined;
+  if (!path(loop.body) || reads !== uses.get(stack)) return;
+  // Negative counts leave unused cells before the live suffix. Only
+  // Take reads that suffix by index. A normal At would see stale cells.
+  if (takes.size > 0) {
+    if (indexed) return;
+    for (const step of steps.values())
+      if (step && step.drop !== 0) return;
+  }
+  return { steps, takes };
 }

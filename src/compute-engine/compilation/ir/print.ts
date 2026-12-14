@@ -110,9 +110,11 @@ export type Syntax = {
       stack: string,
       kept: string,
       drop: number,
-      items: string[]
+      items: string[],
+      variable: boolean
     ): string[];
-    finish(stack: string): string;
+    take(stack: string, start: string, index: string): string;
+    finish(stack: string, length?: string): string;
   };
   /** Update a private flat list, in the same order as `map`. */
   updateList?(
@@ -335,7 +337,7 @@ export function printProgram(
   const fx = effects(p, rows);
   const inlined = inlinedValues(p, syntax, rows, fx, index);
   once?.forEach((v) => inlined.delete(v));
-  const reversed = new Set<V>();
+  const reversed = new Map<V, ReadonlyMap<V, V>>();
   const prefixes = new Map<Instr, PrefixUpdate | null>();
   const onceText = new Map<V, readonly [string, string]>();
   const names = new Map<V, string>();
@@ -591,6 +593,17 @@ export function printProgram(
             (k) => (k === 0 ? use(i.args[0]) : `(-(${use(i.args[1])}))`),
             i
           );
+        // The Take build reads this element exactly once, in index
+        // order. The printer can consume a cell at that read.
+        if (i.op === 'elem') {
+          const start = reversed.get(i.args[0])?.get(i.out);
+          if (start !== undefined)
+            return syntax.prefix!.take(
+              use(i.args[0]),
+              use(start),
+              use(i.args[1])
+            );
+        }
         const shape = type(i.out);
         if (
           (i.op === 'field' || i.op === 'field.len') &&
@@ -761,8 +774,8 @@ export function printProgram(
       } else if (i.k === 'loop') {
         const plan = syntax.prefix && prefixPlan(i, p, index);
         if (plan) {
-          reversed.add(i.body.params[2]);
-          plan.forEach((step, instr) => prefixes.set(instr, step));
+          reversed.set(i.body.params[2], plan.takes);
+          plan.steps.forEach((step, instr) => prefixes.set(instr, step));
         }
         const result = type(i.outs[0]);
         const update = index.def.get(i.body.yields[0]);
@@ -864,7 +877,13 @@ export function printProgram(
         } else nested(i.body, i.outs.map(name), true, waiting && !i.parallel);
         line('}');
         if (short?.close !== undefined) line(short.close);
-        if (plan) line(syntax.prefix!.finish(name(i.outs[1])));
+        if (plan)
+          line(
+            syntax.prefix!.finish(
+              name(i.outs[1]),
+              plan.takes.size > 0 ? name(i.outs[0]) : undefined
+            )
+          );
         if (pooled !== undefined) {
           line('} else {');
           line(`  const ${k}_s = ${awaited(`${k}_p`)};`);
@@ -887,7 +906,13 @@ export function printProgram(
             (_, j) => `${use(step.prefix)}[${j}]`
           );
           syntax.prefix!
-            .update(list, use(step.kept), step.drop, items)
+            .update(
+              list,
+              use(step.kept),
+              step.drop,
+              items,
+              reversed.get(step.stack)!.size > 0
+            )
             .forEach((s) => line(s));
           line(syntax.declare(type(i.outs[0]), name(i.outs[0]), list));
           continue;

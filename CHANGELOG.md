@@ -332,6 +332,10 @@
 
 ### Performance
 
+- **JavaScript folds can group a variable number of children** (#638).
+  In a tree builder, `Join([Take(s, d)], Drop(s, d))` can reuse the
+  stack while keeping each group as a separate list. Negative counts
+  take children from the opposite end in their original order.
 - **Faster JavaScript folds that replace a fixed prefix** (#638).
   A step such as `Join([x], s)` can push onto a private stack. Building
   a list this way takes linear time even when every step grows the list.

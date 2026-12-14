@@ -4262,8 +4262,30 @@ when two loops share it. Negating an index reads from the opposite end
 with the same absence semantics. Each prefix is already materialized
 when the update removes cells and pushes the new items in reverse order.
 A final reversal restores list order. The immutable IR and its length
-computations remain unchanged. In particular `Join([Take(s,d)], Drop(s,d))`
-still uses ordinary builds.
+computations remain unchanged.
+
+## Grouping a variable number of children
+
+For a stack of held values, `Join([Take(s,d)], Drop(s,d))` builds a
+single child and keeps the rest. The printer requires both slices to use
+the same stack and the same signed count. It checks their clipped lengths,
+opposite start conditions and exact index expressions. Each slice must be
+local to the arm with one use. Other arms may push without dropping cells.
+A different count, a separate element read or a fixed nonzero drop in
+another arm keeps the whole loop immutable.
+
+The live stack occupies the last n cells in a reversed private array.
+The Take build still allocates a fresh child, in logical order, and
+checks the deadline between blocks. Starting at zero, each read pops a
+cell. This includes a negative count large enough to take the whole
+stack. For a partial negative count the build reads the low end of the
+live cells. Reducing the logical length then excludes those cells without
+shifting the rest. In both cases the printer omits the Drop build.
+
+When discarded cells outnumber live ones, the next push copies the live
+suffix once. This bounds storage and spreads the cost of copying over the
+discarded cells. The printer also compacts before a push would exceed the
+array limit. A final reversal and truncation expose only the live cells.
 
 ## Sum values
 
