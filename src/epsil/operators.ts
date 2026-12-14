@@ -362,7 +362,13 @@ export const OPERATORS: OperatorDef[] = [
     kind: 'infix',
     relational: true,
   },
-  { name: 'NotElement', symbol: '!in', precedence: 60, kind: 'infix', relational: true },
+  {
+    name: 'NotElement',
+    symbol: '!in',
+    precedence: 60,
+    kind: 'infix',
+    relational: true,
+  },
 
   // Range `a..b` → `Range(a, b, 1)`, the ascending range, which is empty when
   // `a > b` (in a pattern, `lo..hi` → `Range(lo, hi)`, a membership test).

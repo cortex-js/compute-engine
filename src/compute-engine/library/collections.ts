@@ -21431,10 +21431,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   // Elixir `List.delete_at/2`: return a copy with the element at the 1-based
   // `index` removed. Eager on finite indexed collections; inert otherwise.
   DeleteAt: {
-    examples: [
-      'DeleteAt([1, 2, 3, 4], 2)',
-      'DeleteAt({a: 1, b: "x"}, "b")',
-    ],
+    examples: ['DeleteAt([1, 2, 3, 4], 2)', 'DeleteAt({a: 1, b: "x"}, "b")'],
     description: [
       'Return a copy of the indexed collection with the element at the 1-based `index` removed.',
       'A negative index counts from the end. An out-of-range, zero, or non-integer index leaves the expression unevaluated.',

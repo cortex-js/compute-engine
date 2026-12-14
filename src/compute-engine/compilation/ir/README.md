@@ -1787,45 +1787,44 @@ type `list<integer>`; arms that are all `List()`, of type `list<never>`, take
 the integer lane); so is `List()` at a parameter of `Apply` declared such a list
 (`Typed(xs, 'list<integer>')`). A `List()` in the value of a free name
 (`captured()`) takes the lane of its place in the type of the name
-(`contextualLane()` in `lower.ts`, CE-1808). The place can be a flat list
-of no stated length, of integers, reals, booleans or strings
+(`contextualLane()` in `lower.ts`, CE-1808). The place can be a flat list of no
+stated length, of integers, reals, booleans or strings
 (`let x: list<string> = []`), an operand of a `Tuple` at the type of its
 position, and an operand of the constructor of a nominal tuple type at the type
 of its field (`Figure("circle", [])`), even when the constructor is inside a
 list literal (CE-1891). A list of no stated element type (`let pts = []`, of
 type `list<unknown>`) takes the integer lane.
 
-`value()` takes an optional expected CE type for this use of the expression.
-A declaration, a captured name or a nominal constructor supplies it. A tuple
+`value()` takes an optional expected CE type for this use of the expression. A
+declaration, a captured name or a nominal constructor supplies it. A tuple
 passes each field's own type, and a list passes its element type. A flat list
 expectation reaches the last expression of a block, each arm of an ordinary
-conditional and the list operands of a join. In a fold from an empty list,
-the declared accumulator parameter supplies the expectation for the step.
-The expected type guides construction only. The existing checks on nonempty
-values, the join of the arms and the loop invariant still apply. When both
-arms produce an empty list of the same lane, the result is one empty build
-outside the branch. The branch still runs any effects of the selected arm.
+conditional and the list operands of a join. In a fold from an empty list, the
+declared accumulator parameter supplies the expectation for the step. The
+expected type guides construction only. The existing checks on nonempty values,
+the join of the arms and the loop invariant still apply. When both arms produce
+an empty list of the same lane, the result is one empty build outside the
+branch. The branch still runs any effects of the selected arm.
 
-The memo compares the expected type by identity. One shared `[]` can occupy
-both positions of a `tuple<list<string>, list<real>>` (CE-1918, #638).
-An operator that does not use the expectation drops it before memo lookup.
-This keeps ordinary subexpressions shareable across typed uses.
+The memo compares the expected type by identity. One shared `[]` can occupy both
+positions of a `tuple<list<string>, list<real>>` (CE-1918, #638). An operator
+that does not use the expectation drops it before memo lookup. This keeps
+ordinary subexpressions shareable across typed uses.
 
-No value has a stated
-length of 0: the result of a function whose length is the constant 0 keeps its
-length value, and the read of a record field of the stated length 0 (the type of
-a field states a constant length) is an empty build of the lane of the field. A
-`List()` at a place whose type gives no such lane (a list of points, a union
-type) declines ("an empty list"). A
-`List()` that no place reaches (an operand of a `Tuple` of the program,
-`First(Tuple(List(), n))`, an argument of `Apply` of no declared type; #638)
-takes the integer lane, as arms that are all `List()` do: it has no element to
-read, and a join with a list of another lane widens it or declines. An empty
-list (a value that `emptyList()` made, `emptyLists`) that `branch()` joins with
-a list of lists of reals or integers (a value of the lane `rows`, or a list of
-rank 2 that is not a list of points) makes both values of the lane `rows`, on
-JavaScript outside the bigint and interval modes: the empty list is the list of
-no row (`rowsList()`), and the list of rank 2 is its rows (`asRows()`; CE-2569,
+No value has a stated length of 0: the result of a function whose length is the
+constant 0 keeps its length value, and the read of a record field of the stated
+length 0 (the type of a field states a constant length) is an empty build of the
+lane of the field. A `List()` at a place whose type gives no such lane (a list
+of points, a union type) declines ("an empty list"). A `List()` that no place
+reaches (an operand of a `Tuple` of the program, `First(Tuple(List(), n))`, an
+argument of `Apply` of no declared type; #638) takes the integer lane, as arms
+that are all `List()` do: it has no element to read, and a join with a list of
+another lane widens it or declines. An empty list (a value that `emptyList()`
+made, `emptyLists`) that `branch()` joins with a list of lists of reals or
+integers (a value of the lane `rows`, or a list of rank 2 that is not a list of
+points) makes both values of the lane `rows`, on JavaScript outside the bigint
+and interval modes: the empty list is the list of no row (`rowsList()`), and the
+list of rank 2 is its rows (`asRows()`; CE-2569,
 `If(n < 0, List(), [[1], [2]])`). A literal of rows of different constant
 lengths (`[[1, 2], [3]]`) is a record of lists, not a list of rank 2, and still
 declines. The joined value has no row length, so a reader of a matrix
@@ -4214,78 +4213,77 @@ program whose last statement is a definition is `Nothing` and declines.
 ## Immutable recursive values
 
 The JavaScript `held` lane keeps a CE alias T folded. Shape `[]` carries a
-single opaque T (a leaf or a list of children), and shape `[n]` carries
-a stack of n such values. `IRType.proven` records T or list<T>. The length
-belongs to the outer stack alone. `heldCell()` recovers the same reference
-through changes of shape. Substitution, joining and common subexpression
-elimination distinguish aliases by identity, including for two empty seeds.
+single opaque T (a leaf or a list of children), and shape `[n]` carries a stack
+of n such values. `IRType.proven` records T or list<T>. The length belongs to
+the outer stack alone. `heldCell()` recovers the same reference through changes
+of shape. Substitution, joining and common subexpression elimination distinguish
+aliases by identity, including for two empty seeds.
 
-`reduceBy()` introduces this representation for a fold from an empty list
-whose accumulator parameter declares an unsized list of an alias. The CE
-subtype relation must prove both that the seed fits the parameter and that
-the parameter fits the alias. The latter allows a prefix to be one child.
-The CE type system owns alias validity. No IR pass walks the alias graph.
+`reduceBy()` introduces this representation for a fold from an empty list whose
+accumulator parameter declares an unsized list of an alias. The CE subtype
+relation must prove both that the seed fits the parameter and that the parameter
+fits the alias. The latter allows a prefix to be one child. The CE type system
+owns alias validity. No IR pass walks the alias graph.
 
-The `held-list` expectation follows the same paths as flat list context.
-Each nested constructor has to prove each child independently, even if CE
-widened the type of the whole literal. `fitsHeldCell()` accepts present
-values of the same alias, their stacks and safe integer constants whose
-singleton types fit. Lowering and verification use the same rule. A read
-that can miss carries `mayMiss` until discharged by `AssertPresent`.
-The fold step must return a stack with the original alias.
+The `held-list` expectation follows the same paths as flat list context. Each
+nested constructor has to prove each child independently, even if CE widened the
+type of the whole literal. `fitsHeldCell()` accepts present values of the same
+alias, their stacks and safe integer constants whose singleton types fit.
+Lowering and verification use the same rule. A read that can miss carries
+`mayMiss` until discharged by `AssertPresent`. The fold step must return a stack
+with the original alias.
 
-The outer stack supports slicing, joining and selecting an element. A
-selected element can be returned or stored as one child. Directly splicing
-it declines because its width is unknown. A tuple, arithmetic on a child
-or a recursive host input also declines. Ordinary arrays, builds and
-counted loops implement both examples in section 16 of the #638 plan.
-Updates normally copy the stack so an earlier stack can escape as a child.
+The outer stack supports slicing, joining and selecting an element. A selected
+element can be returned or stored as one child. Directly splicing it declines
+because its width is unknown. A tuple, arithmetic on a child or a recursive host
+input also declines. Ordinary arrays, builds and counted loops implement both
+examples in section 16 of the #638 plan. Updates normally copy the stack so an
+earlier stack can escape as a child.
 
 ## Fixed prefix updates
 
-On JavaScript, `prefixPlan()` matches the final builds of `joined()`
-after the passes have shared values and moved invariant computations.
-A loop carries a length and a flat numeric list or stack of held values.
-Each path must end in a two-part join of a short literal (1 to 16 items)
-and the old accumulator, optionally after a chain of `Rest` or fixed
-nonnegative `Drop` operations. The cap bounds emitted push arguments.
-The proof checks the index and count of each build it removes. Each
-removed slice must be local to the path and have exactly one use.
+On JavaScript, `prefixPlan()` matches the final builds of `joined()` after the
+passes have shared values and moved invariant computations. A loop carries a
+length and a flat numeric list or stack of held values. Each path must end in a
+two-part join of a short literal (1 to 16 items) and the old accumulator,
+optionally after a chain of `Rest` or fixed nonnegative `Drop` operations. The
+cap bounds emitted push arguments. The proof checks the index and count of each
+build it removes. Each removed slice must be local to the path and have exactly
+one use.
 
-Only the tail and one-based element reads may use the old list. The
-count of these reads must equal the IR use count, including yields.
-For instance, `Join([s], s)` would make the list its own child. The
-extra use rules out the optimization for the whole loop.
+Only the tail and one-based element reads may use the old list. The count of
+these reads must equal the IR use count, including yields. For instance,
+`Join([s], s)` would make the list its own child. The extra use rules out the
+optimization for the whole loop.
 
-The printer copies the seed into a private array in reverse order, even
-when two loops share it. Negating an index reads from the opposite end
-with the same absence semantics. Each prefix is already materialized
-when the update removes cells and pushes the new items in reverse order.
-A final reversal restores list order. The immutable IR and its length
-computations remain unchanged.
+The printer copies the seed into a private array in reverse order, even when two
+loops share it. Negating an index reads from the opposite end with the same
+absence semantics. Each prefix is already materialized when the update removes
+cells and pushes the new items in reverse order. A final reversal restores list
+order. The immutable IR and its length computations remain unchanged.
 
 ## Grouping a variable number of children
 
-For a stack of held values, `Join([Take(s,d)], Drop(s,d))` builds a
-single child and keeps the rest. The printer requires both slices to use
-the same stack and the same signed count. It checks their clipped lengths,
-opposite start conditions and exact index expressions. Each slice must be
-local to the arm with one use. Other arms may push without dropping cells.
-A different count, a separate element read or a fixed nonzero drop in
-another arm keeps the whole loop immutable.
+For a stack of held values, `Join([Take(s,d)], Drop(s,d))` builds a single child
+and keeps the rest. The printer requires both slices to use the same stack and
+the same signed count. It checks their clipped lengths, opposite start
+conditions and exact index expressions. Each slice must be local to the arm with
+one use. Other arms may push without dropping cells. A different count, a
+separate element read or a fixed nonzero drop in another arm keeps the whole
+loop immutable.
 
-The live stack occupies the last n cells in a reversed private array.
-The Take build still allocates a fresh child, in logical order, and
-checks the deadline between blocks. Starting at zero, each read pops a
-cell. This includes a negative count large enough to take the whole
-stack. For a partial negative count the build reads the low end of the
-live cells. Reducing the logical length then excludes those cells without
-shifting the rest. In both cases the printer omits the Drop build.
+The live stack occupies the last n cells in a reversed private array. The Take
+build still allocates a fresh child, in logical order, and checks the deadline
+between blocks. Starting at zero, each read pops a cell. This includes a
+negative count large enough to take the whole stack. For a partial negative
+count the build reads the low end of the live cells. Reducing the logical length
+then excludes those cells without shifting the rest. In both cases the printer
+omits the Drop build.
 
-When discarded cells outnumber live ones, the next push copies the live
-suffix once. This bounds storage and spreads the cost of copying over the
-discarded cells. The printer also compacts before a push would exceed the
-array limit. A final reversal and truncation expose only the live cells.
+When discarded cells outnumber live ones, the next push copies the live suffix
+once. This bounds storage and spreads the cost of copying over the discarded
+cells. The printer also compacts before a push would exceed the array limit. A
+final reversal and truncation expose only the live cells.
 
 ## Sum values
 
@@ -4294,73 +4292,71 @@ A value whose type is known only when the code runs (CE-2563; the contract is in
 JavaScript only, not in the `bigint` or the interval mode (`sums` of
 `lower.ts`).
 
-**The type.** The lane `sum`, with `IRType.arms`: two to four arms of
-distinct kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and
-`integer`, `boolean`, `string`, `list`), in that order. A list arm retains
-its numeric lane and one fixed dimension. Lowering requires a plain list
-literal so a tuple or a host array cannot enter through its numeric shape. The value of a sum is the value
-of its arm: the printers emit nothing for it. An arm is a subtype of its sum and
-a sum of the sums that have its arms (`isSubType()`), and `joinType()` of a sum
-and a subtype is the sum; so a move needs no operation. `sumOf()` makes the sum
-of two types that do not join.
+**The type.** The lane `sum`, with `IRType.arms`: two to four arms of distinct
+kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and `integer`,
+`boolean`, `string`, `list`), in that order. A list arm retains its numeric lane
+and one fixed dimension. Lowering requires a plain list literal so a tuple or a
+host array cannot enter through its numeric shape. The value of a sum is the
+value of its arm: the printers emit nothing for it. An arm is a subtype of its
+sum and a sum of the sums that have its arms (`isSubType()`), and `joinType()`
+of a sum and a subtype is the sum; so a move needs no operation. `sumOf()` makes
+the sum of two types that do not join.
 
-Shape `[]` holds one such value and `[n]` holds a flat list of them. The
-arms describe one element in both cases. A literal with a sum element
-joins its alternatives. A mixed literal without one keeps
-its positional record. A one-source Map can yield or read a sum in a
-build region or an unrolled body. The JavaScript representation is an
-ordinary array. A selection (`atu`) can return `undefined`. The
-`mayMiss` flag follows a possibly absent selection through list elements,
-joins and function specialization. A type test requires a present value.
-`sum.absent` tests for `undefined` or NaN, and `sum.present` asserts
-presence. A callback parameter uses the arms of its binding even when
+Shape `[]` holds one such value and `[n]` holds a flat list of them. The arms
+describe one element in both cases. A literal with a sum element joins its
+alternatives. A mixed literal without one keeps its positional record. A
+one-source Map can yield or read a sum in a build region or an unrolled body.
+The JavaScript representation is an ordinary array. A selection (`atu`) can
+return `undefined`. The `mayMiss` flag follows a possibly absent selection
+through list elements, joins and function specialization. A type test requires a
+present value. `sum.absent` tests for `undefined` or NaN, and `sum.present`
+asserts presence. A callback parameter uses the arms of its binding even when
 the engine initially inferred a numeric parameter.
 
 **The operations** (`operators.ts`, spelled in `print-js-text.ts`):
 `sum.is.number`, `sum.is.boolean`, `sum.is.string` (`typeof $0 === '…'`),
-`sum.is.list` (`Array.isArray($0)`),
-`sum.take.<lane>` (the value as its arm of that lane) and `sum.rest` (the value
-as the sum of some of its arms); the last two print their operand. The verifier
-checks that the operand is a sum or an arm, and that the result of `sum.rest` is
-a subtype of its operand.
+`sum.is.list` (`Array.isArray($0)`), `sum.take.<lane>` (the value as its arm of
+that lane) and `sum.rest` (the value as the sum of some of its arms); the last
+two print their operand. The verifier checks that the operand is a sum or an
+arm, and that the result of `sum.rest` is a subtype of its operand.
 
 **Where a sum is made.** `conditional()` passes `makeSum` to `branch()` when the
 value of the conditional is admitted (below): `join()` then gives `sumOf()` of
 the two arms where `joinType()` gives nothing. A conditional that is not
 admitted declines as before ("arms of two types"). A local declared with a union
 of scalar kinds (`Binding.sum`, from `declaredSum(t, 'scalar')` in
-`lower-context.ts`) joins the same way after a conditional that writes it.
-For function results, `declaredSum(t, 'result')` also allows one numeric
-list of a fixed width. The body must prove the declared result.
+`lower-context.ts`) joins the same way after a conditional that writes it. For
+function results, `declaredSum(t, 'result')` also allows one numeric list of a
+fixed width. The body must prove the declared result.
 
 **Two nets refuse every other read.**
 
 1. `value()` declines a node whose value is a sum unless its reader admitted it.
-   Indexing and Length admit just the list with `listOperand(x)`.
-   A reader admits one operand with `cx.moved(x)` before it lowers it (the value
-   of a local, the body of a function with an open result, an argument of a
-   parameter that holds the type of its argument, the subject of `x is T`), or
-   forwards its own admission with `cx.passed(x)` (the arms of a conditional,
-   the last statement of a block, the operand of `Typed`). The entry result is
-   admitted. The admission is for one node: `value()` clears it.
+   Indexing and Length admit just the list with `listOperand(x)`. A reader
+   admits one operand with `cx.moved(x)` before it lowers it (the value of a
+   local, the body of a function with an open result, an argument of a parameter
+   that holds the type of its argument, the subject of `x is T`), or forwards
+   its own admission with `cx.passed(x)` (the arms of a conditional, the last
+   statement of a block, the operand of `Typed`). The entry result is admitted.
+   The admission is for one node: `value()` clears it.
 2. `Builder.check` (`b.check` of `lower.ts`) declines, where an instruction is
-   emitted, operations on a sum other than `sum.*`, selection (`atu`) and
-   a read in bounds (`elem`). Only a flat list or a build of scalar elements
-   can collect sums. A loop that carries one declines.
-   A handler that reads a value without `value()` meets this net.
+   emitted, operations on a sum other than `sum.*`, selection (`atu`) and a read
+   in bounds (`elem`). Only a flat list or a build of scalar elements can
+   collect sums. A loop that carries one declines. A handler that reads a value
+   without `value()` meets this net.
 
 **The test.** `matchesType()` of `lower-match.ts` gives `sumTest()` a name whose
 value is a sum. The type of the value at each arm is the members of its static
-type that match that kind. `IRType.proven` records the type of the producer
-or argument and contributes to the function's lane key. When it gives no
-usable union, the test uses the subject's type. `value()` records evidence
-only on values the expression creates. A read of an existing value may
-have a narrower type on its path.
+type that match that kind. `IRType.proven` records the type of the producer or
+argument and contributes to the function's lane key. When it gives no usable
+union, the test uses the subject's type. `value()` records evidence only on
+values the expression creates. A read of an existing value may have a narrower
+type on its path.
 
-A test decided the same at every arm is a constant. If an arm neither
-proves nor excludes the type, compilation declines. Otherwise the test is
-the `or` of `sum.is.<kind>` of the arms where it holds,
-and `Lowering.sumTests` records the node.
+A test decided the same at every arm is a constant. If an arm neither proves nor
+excludes the type, compilation declines. Otherwise the test is the `or` of
+`sum.is.<kind>` of the arms where it holds, and `Lowering.sumTests` records the
+node.
 
 **The narrowing.** `conditional()` reads the condition of each clause
 (`narrowing()`: a test of `sumTests`, its `Not`, an `And` where it holds, an

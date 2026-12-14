@@ -82,8 +82,7 @@ export function prefixPlan(
 
   function signedSlice(v: V, arm: Region, test: 'lt' | 'ge') {
     const part = slice(v, arm);
-    if (!part || part.source !== stack || part.add.args[1] !== part.j)
-      return;
+    if (!part || part.source !== stack || part.add.args[1] !== part.j) return;
     const { i, add } = part;
     // start = (d < 0 for Take, d >= 0 for Drop) ? length - size : 0.
     const start = add.args[0];
@@ -258,8 +257,7 @@ export function prefixPlan(
   // Take reads that suffix by index. A normal At would see stale cells.
   if (takes.size > 0) {
     if (indexed) return;
-    for (const step of steps.values())
-      if (step && step.drop !== 0) return;
+    for (const step of steps.values()) if (step && step.drop !== 0) return;
   }
   return { steps, takes };
 }

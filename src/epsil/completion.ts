@@ -654,7 +654,8 @@ export function epsilCompletions(
     // A protocol is not a type (`protocol-in-type-position`, ruling P8),
     // but a type test takes one (`x is Comparable`).
     const lastToken = before[before.length - 1];
-    const typeTest = lastToken?.type === 'SYMBOL' &&
+    const typeTest =
+      lastToken?.type === 'SYMBOL' &&
       (lastToken.text === 'is' || lastToken.text === 'not');
     if (typeTest && lastToken.text === 'is')
       items.push({ label: 'not', kind: 'keyword', rank: 6, tier: 0 });
@@ -1810,7 +1811,8 @@ function isTypePosition(
     last?.type === 'COMMA'
   ) {
     const isOperand = (t: Token) =>
-      (t.type === 'SYMBOL' && t.text !== 'is' && t.text !== 'not') || t.type === 'NUMBER';
+      (t.type === 'SYMBOL' && t.text !== 'is' && t.text !== 'not') ||
+      t.type === 'NUMBER';
     const isOperator = (t: Token) =>
       t.type === 'COMMA' ||
       (t.type === 'OPERATOR' &&
@@ -1855,7 +1857,10 @@ function isAnnotationStart(before: readonly Token[], source: string): boolean {
     before[i]?.type === 'SYMBOL' ? before[i].text : undefined;
   const n = before.length;
   if (word(n - 1) === 'not' && word(n - 2) === 'is')
-    return !last.precededByLinebreak && isAnnotationStart(before.slice(0, -1), source);
+    return (
+      !last.precededByLinebreak &&
+      isAnnotationStart(before.slice(0, -1), source)
+    );
   // The type test `x is T`; after `type T is` come protocols.
   if (last?.type === 'SYMBOL' && last.text === 'is')
     return (
@@ -2876,7 +2881,11 @@ function inAnnotation(source: string, before: readonly Token[]): boolean {
       depth -= 1;
     }
     if (depth === 0) {
-      if (t.text !== 'is' && t.text !== 'not' && isAnnotationStart(before.slice(0, j + 1), source))
+      if (
+        t.text !== 'is' &&
+        t.text !== 'not' &&
+        isAnnotationStart(before.slice(0, j + 1), source)
+      )
         return true;
       if (t.type === 'SEMICOLON' || (t.type === 'OPERATOR' && t.text === '='))
         return false;

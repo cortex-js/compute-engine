@@ -720,7 +720,8 @@ const FUNCTIONS: Record<
     // routing it through `serialize()` and then quoting the result would
     // double-quote a multi-character symbol (`serializeSymbol` already
     // quotes those) and would mislabel a numeric key as a string key.
-    const quoteKey = (k: string) => `"${escapeStringLiteral(k, options?.epsilLiterals)}"`;
+    const quoteKey = (k: string) =>
+      `"${escapeStringLiteral(k, options?.epsilLiterals)}"`;
     const entries: string[] = [];
     if (isDictionary(expr)) {
       for (const [k, v] of expr.entries)

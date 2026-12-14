@@ -3487,7 +3487,14 @@ export function listLowering(cx: Lowering) {
           const before = unrolled;
           const result = cx.attempt(
             () =>
-              over(e, s, names[1], () => cx.value(cx.moved(item))!, false, body),
+              over(
+                e,
+                s,
+                names[1],
+                () => cx.value(cx.moved(item))!,
+                false,
+                body
+              ),
             (r) => type(r.yields[0]).lane === 'sum',
             () => (unrolled = before)
           );

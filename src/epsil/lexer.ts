@@ -737,7 +737,8 @@ export class Lexer {
     // The triple quote opens a multiline string only at the end of its line.
     if (this.source.startsWith('"""', this.pos)) {
       let after = this.pos + 3;
-      while (this.codeAt(after) === SPACE || this.codeAt(after) === TAB) after++;
+      while (this.codeAt(after) === SPACE || this.codeAt(after) === TAB)
+        after++;
       if (after === this.source.length || isLinebreak(this.codeAt(after)))
         return this.scanMultilineString(prefixLen);
     }
@@ -844,7 +845,11 @@ export class Lexer {
   }
 
   /** The highlighter can enter a multiline string partway through. */
-  static interpolationAt(source: string, start: number, inLine: boolean): SourceSpan {
+  static interpolationAt(
+    source: string,
+    start: number,
+    inLine: boolean
+  ): SourceSpan {
     const lexer = new Lexer(source);
     lexer.pos = start;
     return lexer.scanInterpolationSpan([], inLine);
@@ -1011,7 +1016,10 @@ export class Lexer {
       // Unterminated: flush the pending line and report.
       if (text) segments.push(text);
       if (segments.length > 0) lines.push({ segments, continues: false });
-      diagnostics.push(['string-literal-closing-delimiter-expected', hashes + '"""']);
+      diagnostics.push([
+        'string-literal-closing-delimiter-expected',
+        hashes + '"""',
+      ]);
     }
 
     // Validate the closing indentation and strip it from each nonblank line.

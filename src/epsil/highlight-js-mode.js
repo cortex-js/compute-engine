@@ -339,13 +339,14 @@ const STRING = {
     },
     // Match the same run of hashes even if the body includes triple quotes.
     {
-      begin: /(#+)"""(?=[ \t]*$)/,
-      end: /"""(#+)/,
+      'begin': /(#+)"""(?=[ \t]*$)/,
+      'end': /"""(#+)/,
       'on:begin': (match, response) => {
         response.data.hashes = match[1];
       },
       'on:end': (match, response) => {
-        if (match[1].length < response.data.hashes.length) response.ignoreMatch();
+        if (match[1].length < response.data.hashes.length)
+          response.ignoreMatch();
       },
     },
     // Extended raw string `#"…"#` / `##"…"##` (no escape processing). The

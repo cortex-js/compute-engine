@@ -1270,7 +1270,10 @@ export class Parser {
           if (this.source[part.end] === ')') {
             // An empty interpolation used to contribute no text.
             diagnostic.fixits = this.source.slice(part.start, part.end).trim()
-              ? [[start, start + 2, '{'], [end, end + 1, '}']]
+              ? [
+                  [start, start + 2, '{'],
+                  [end, end + 1, '}'],
+                ]
               : [[start, end + 1, '']];
           }
         }
@@ -1662,7 +1665,8 @@ export class Parser {
           this.current.text === 'parallel';
         const bareColon =
           isValueColon(this.tokens[startPos + 1]) &&
-          (stmt === null || (operator(stmt) === 'Declare' && operand(stmt, 3) === null));
+          (stmt === null ||
+            (operator(stmt) === 'Declare' && operand(stmt, 3) === null));
         const pair =
           stmt !== null &&
           operator(stmt) === 'KeyValuePair' &&
@@ -1677,7 +1681,9 @@ export class Parser {
         if (
           isValueColon(this.current) ||
           continuesValue ||
-          (this.check('COMMA') && stmt !== null && symbolNameOf(stmt) !== null) ||
+          (this.check('COMMA') &&
+            stmt !== null &&
+            symbolNameOf(stmt) !== null) ||
           (entryEnd && (bareColon || pair))
         ) {
           this.diagnostics.length = diagBefore;
@@ -5663,8 +5669,10 @@ export class Parser {
     if (
       dictionary &&
       (isValueColon(this.peek()) || this.operatorText(this.peek()) === '->') &&
-      (this.check('SYMBOL') || this.check('VERBATIM_SYMBOL') ||
-        this.check('STRING') || this.check('NUMBER'))
+      (this.check('SYMBOL') ||
+        this.check('VERBATIM_SYMBOL') ||
+        this.check('STRING') ||
+        this.check('NUMBER'))
     ) {
       const start = this.current.start;
       const key = this.parsePrimary();
@@ -8019,10 +8027,17 @@ export class Parser {
           next.type === 'SYMBOL' &&
           next.text === 'not' &&
           !next.precededByLinebreak;
-        const test = this.parseTypeTestTail(left, negative ? this.advance() : kw);
+        const test = this.parseTypeTestTail(
+          left,
+          negative ? this.advance() : kw
+        );
         if (test === null) break;
         left = negative
-          ? this.wrap(['Not', test], this.outerStart(left) ?? kw.start, this.previousEnd())
+          ? this.wrap(
+              ['Not', test],
+              this.outerStart(left) ?? kw.start,
+              this.previousEnd()
+            )
           : test;
         continue;
       }
@@ -8484,7 +8499,9 @@ export class Parser {
     const token = this.current;
     if (token.type === 'SYMBOL' && token.text === 'not') {
       this.advance();
-      const operand = this.parseExpression(prefixOperatorForSymbol('not')!.precedence);
+      const operand = this.parseExpression(
+        prefixOperatorForSymbol('not')!.precedence
+      );
       if (operand === null) {
         this.error(['expression-expected'], token.start, token.end);
         return null;
@@ -10257,7 +10274,10 @@ export class Parser {
         return this.parseList();
       case 'OPEN_BRACE':
         // Function literals, pipeline stages and match cases share this rule.
-        if (this.pos > 0 && this.operatorText(this.tokens[this.pos - 1]) === '=>')
+        if (
+          this.pos > 0 &&
+          this.operatorText(this.tokens[this.pos - 1]) === '=>'
+        )
           return this.parseBlock(true);
         return this.parseBrace();
       case 'LATEX_ISLAND':
@@ -10287,7 +10307,8 @@ export class Parser {
     // it can suggest the missing comma, even when the key names a unit.
     if (
       this.brackets.at(-1)?.type === 'OPEN_BRACE' &&
-      (this.tokens[this.pos - 2]?.text === ':' || this.tokens[this.pos - 2]?.text === '->') &&
+      (this.tokens[this.pos - 2]?.text === ':' ||
+        this.tokens[this.pos - 2]?.text === '->') &&
       (isValueColon(this.peek()) || this.peek().text === '->')
     )
       return number;
@@ -10623,7 +10644,10 @@ export class Parser {
       this.diagnostics.push({
         severity: 'error',
         message: ['expression-expected'],
-        range: [this.baseOffset + span.start - 1, this.baseOffset + span.end + 1],
+        range: [
+          this.baseOffset + span.start - 1,
+          this.baseOffset + span.end + 1,
+        ],
       });
     for (const d of sub.diagnostics) this.diagnostics.push(d);
     return value;
@@ -10845,16 +10869,15 @@ export class Parser {
       const close = this.advance(); // `}`
       return this.wrap(['Dictionary'], open.start, close.end);
     }
-    const { values, open, end, comprehension } =
-      this.parseBracketedList(
-        'CLOSE_BRACE',
-        '}',
-        false,
-        /* allowSpread */ true,
-        false,
-        /* dictionary */ true,
-        /* allowComprehension */ true
-      );
+    const { values, open, end, comprehension } = this.parseBracketedList(
+      'CLOSE_BRACE',
+      '}',
+      false,
+      /* allowSpread */ true,
+      false,
+      /* dictionary */ true,
+      /* allowComprehension */ true
+    );
 
     // A brace comprehension: `{k: v for …}` builds a DICTIONARY from the
     // `(key, value)` pairs the comprehension produces (the key is an
@@ -11025,7 +11048,11 @@ export class Parser {
           operator(computed) === 'Spread' ||
           operands(key).length !== 1
         ) {
-          this.error(['computed-key-expression-expected'], from, this.localEnd(key) ?? to);
+          this.error(
+            ['computed-key-expression-expected'],
+            from,
+            this.localEnd(key) ?? to
+          );
           continue;
         }
         const pair = this.wrap(['Tuple', computed, value], from, to);
@@ -11082,7 +11109,11 @@ export class Parser {
           edits.push(this.dictionaryArrowEdit(t, i === first));
           if (i === first && this.tokens[i + 1]?.type === 'COMMA') {
             const comma = this.tokens[++i];
-            edits.push([this.baseOffset + comma.start, this.baseOffset + comma.end, '']);
+            edits.push([
+              this.baseOffset + comma.start,
+              this.baseOffset + comma.end,
+              '',
+            ]);
           } else key = false;
         }
       }
@@ -11103,7 +11134,11 @@ export class Parser {
     const fixits: Fixit[] = [this.dictionaryArrowEdit(arrow, marker)];
     if (marker && this.check('COMMA')) {
       const comma = this.advance();
-      fixits.push([this.baseOffset + comma.start, this.baseOffset + comma.end, '']);
+      fixits.push([
+        this.baseOffset + comma.start,
+        this.baseOffset + comma.end,
+        '',
+      ]);
     }
     this.diagnostics.push({
       severity: 'error',
@@ -11295,7 +11330,8 @@ export class Parser {
         // loose operators such as `??`, `|>` and `=>`.
         if (
           dictionary &&
-          (isValueColon(this.current) || this.operatorText(this.current) === '->')
+          (isValueColon(this.current) ||
+            this.operatorText(this.current) === '->')
         ) {
           const colon = this.current;
           this.consumeDictionarySeparator();
@@ -12289,10 +12325,12 @@ function unpatternizeKey(key: MathJsonExpression): MathJsonExpression {
 /** Maximal munch joins `:` to a prefix operator in `a:-1`. Assignment and
  * qualified names keep their own tokens. */
 function isValueColon(token: Token): boolean {
-  return token.type === 'OPERATOR' &&
+  return (
+    token.type === 'OPERATOR' &&
     token.text.startsWith(':') &&
     !token.text.startsWith(':=') &&
-    !token.text.startsWith('::');
+    !token.text.startsWith('::')
+  );
 }
 
 /** A dictionary key: an unquoted symbol key (`one`) becomes a string

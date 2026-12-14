@@ -120,8 +120,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         ].includes(t.lane)
       )
         fail(`v${v}: lane ${t.lane}`);
-      if (t.lane === 'held' && !heldCell(t))
-        fail(`v${v}: invalid folded type`);
+      if (t.lane === 'held' && !heldCell(t)) fail(`v${v}: invalid folded type`);
       // A sum: two or more arms of different kinds, scalar or in a flat list.
       if ((t.lane === 'sum') !== (t.arms !== undefined))
         fail(`v${v}: arms of ${typeToString(t)}`);

@@ -905,8 +905,8 @@ export function printProgram(
             { length: step.width },
             (_, j) => `${use(step.prefix)}[${j}]`
           );
-          syntax.prefix!
-            .update(
+          syntax
+            .prefix!.update(
               list,
               use(step.kept),
               step.drop,

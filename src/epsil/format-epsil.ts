@@ -1576,8 +1576,13 @@ function mergeTokens(source: string, tokens: Token[]): Token[] {
     if (t.type === 'OPERATOR' && /^:[^:=]/.test(t.text)) {
       result.push(
         { ...t, text: ':', end: t.start + 1 },
-        { ...t, text: t.text.slice(1), start: t.start + 1,
-          precededByWhitespace: false, precededByLinebreak: false }
+        {
+          ...t,
+          text: t.text.slice(1),
+          start: t.start + 1,
+          precededByWhitespace: false,
+          precededByLinebreak: false,
+        }
       );
       continue;
     }

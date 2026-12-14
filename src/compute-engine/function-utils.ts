@@ -5828,7 +5828,9 @@ type CalculusState = 'evaluated' | 'held' | 'unknown';
  * An operator can share a subtree across roles. Visit it once per state
  * and treat conflicting occurrences as unknown.
  */
-function calculusStateOf(root: Expression): (node: Expression) => CalculusState {
+function calculusStateOf(
+  root: Expression
+): (node: Expression) => CalculusState {
   let states: Map<Expression, number>;
   const evaluated = 1;
   const held = 2;
@@ -6741,11 +6743,7 @@ function bindingKeyedSubs(
     if (replaced !== undefined) return replaced;
     if (isCalculusNodeWithVariable(app)) {
       const written = writtenNode(app);
-      if (
-        kept?.has(app) ||
-        kept?.has(written) ||
-        stateOf(written) !== 'held'
-      )
+      if (kept?.has(app) || kept?.has(written) || stateOf(written) !== 'held')
         return undefined;
       return derivativeAtArgument(
         (points ??= new Map()),
@@ -6756,7 +6754,8 @@ function bindingKeyedSubs(
         written
       );
     }
-    if (!isFunction(app) || !isCalculusNodeWithNoVariable(app)) return undefined;
+    if (!isFunction(app) || !isCalculusNodeWithNoVariable(app))
+      return undefined;
     const inParameter = withParameterAsVariable(
       app,
       substituted,

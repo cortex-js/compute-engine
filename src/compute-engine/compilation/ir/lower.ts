@@ -2436,10 +2436,10 @@ function lowerOnce(
       e,
       t.shape.length > 0
         ? `a list of type \`${typeToString(t, -1)}\` ${how}: ` +
-          'select an element and test its type first'
+            'select an element and test its type first'
         : `a value of type \`${typeToString(t, -1)}\`, known only when the ` +
-          `code runs, ${how}: test its type first ` +
-          `(\`if v is ${typeToString(t.arms!.at(-1)!, -1)} { … }\`)`
+            `code runs, ${how}: test its type first ` +
+            `(\`if v is ${typeToString(t.arms!.at(-1)!, -1)} { … }\`)`
     );
   b.check = (i: Instr): void => {
     const sum = (v: V) => type(v).lane === 'sum';
@@ -3135,7 +3135,9 @@ function lowerOnce(
     const answer = handled(e);
     if (typeof answer === 'string') decline(e, answer);
     if (answer !== undefined)
-      return entryResult ? wholeRows(answer, undefined, true) : value(answer, want);
+      return entryResult
+        ? wholeRows(answer, undefined, true)
+        : value(answer, want);
     // A closed form is computed with the library's operators.
     if ((e.operator === 'D' || e.operator === 'Integrate') && facts(e).answered)
       decline(
@@ -3301,7 +3303,11 @@ function lowerOnce(
               ? expected.elements
               : tupleBody(expected);
         const part = (op: Expression, i: number) =>
-          value(op, true, fields?.length === e.nops ? fields[i].type : undefined)!;
+          value(
+            op,
+            true,
+            fields?.length === e.nops ? fields[i].type : undefined
+          )!;
         const parts =
           e === rootTuple
             ? withMaterializedMatrices((keep) =>
@@ -7487,7 +7493,16 @@ function lowerOnce(
       decided === false &&
       (rest.length > 0 || otherwise !== undefined || first !== undefined)
     )
-      return conditional(node, rest, otherwise, want, first, start, whole, expected);
+      return conditional(
+        node,
+        rest,
+        otherwise,
+        want,
+        first,
+        start,
+        whole,
+        expected
+      );
     // A test decided false by IR types, with no arm after it and no value
     // read (a statement `if` of no `else`, in a loop over the keys of a
     // dictionary literal): nothing is evaluated, as in the interpreter.
@@ -8347,7 +8362,7 @@ function lowerOnce(
           const v = wholeRows(
             typeName === 'unknown' ? moved(value) : value,
             typeName === 'unknown'
-              ? tupleContext ?? value.type.type
+              ? (tupleContext ?? value.type.type)
               : ce.type(typeName).type
           );
           if (rebuilt && (!scalarLocal || type(v).shape.length > 0)) {
