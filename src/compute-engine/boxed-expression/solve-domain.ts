@@ -32,6 +32,7 @@ import {
   readValuesAndCalls,
   reduceSolveEquation,
   reduceStructuralIndex,
+  renameBindersOfUnknowns,
   withValueShield,
 } from './utils.js';
 import {
@@ -1118,12 +1119,13 @@ function solveReducedOperands(
   // turn (`readValuesAndCalls()`). When the call is not inlined (a body of
   // several statements), the `Solve` stays unevaluated: the solver would
   // otherwise take the call for a constant.
-  const read = readValuesAndCalls(
-    ceq,
-    specs.map((spec) => spec.unknown)
-  );
+  //
+  // A value can bring in a binder whose index has the name of an unknown
+  // (`S := Σ_{k=1}^{n} sin(k)`): it is renamed (`renameBindersOfUnknowns()`).
+  const unknownNames = specs.map((spec) => spec.unknown);
+  const read = readValuesAndCalls(ceq, unknownNames);
   if (read === null) return undefined;
-  ceq = read;
+  ceq = renameBindersOfUnknowns(read, unknownNames);
 
   // Indexing into a computed list hides the unknown the same way: project
   // `At(List(…), k)` structurally so the solver can see through `roots[1]`.
@@ -1436,9 +1438,11 @@ function reduceWithUnknownsShielded(
   specs: ReadonlyArray<SolveSpec>
 ): Expression | undefined {
   const names = solveUnknownNames(eq, specs);
-  return withValueShield(ce, names, () =>
-    reduceSolveEquation(eq.canonical, names)
-  );
+  // The index of a binder with the name of an unknown is renamed first
+  // (`renameBindersOfUnknowns()`): `k + Σ_{k=1}^{3} k = 10` is solved as
+  // `k + Σ_{k_1=1}^{3} k_1 = 10`, whose root is `4`.
+  const renamed = renameBindersOfUnknowns(eq.canonical, [...names]);
+  return withValueShield(ce, names, () => reduceSolveEquation(renamed, names));
 }
 
 /**

@@ -43,6 +43,12 @@
 
 ### Resolved Issues
 
+- **`Solve` solves an equation with a sum whose index has the name of the
+  unknown.** `Solve(k + Σ_{k=1}^{3} k = 10, k)` stayed unevaluated, while
+  the same equation with the index `j` gave `[4]`. It now gives `[4]`. The
+  `solve()` method and an integral variable with the name of the unknown
+  (`Solve(x + ∫_0^2 x dx = 5, x)` → `[3]`) are fixed too (CE-2784).
+
 - **`|n|` follows a new value of `n`.** After `n := "abc"`, `|n|` was
   boxed as `Count(n)`, so it gave an error once `n` held a number. It now
   stays `Abs(n)`: it is 3 while `n` holds `"abc"`, and 4 after `n := 4`. A

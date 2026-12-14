@@ -370,6 +370,89 @@ describe('a body that binds a name of an argument or of the variable', () => {
   });
 });
 
+// The index of a binder of the equation is a bound name: the solver renames
+// it when it has the name of an unknown, and the name does not change the
+// roots. With `T := n ↦ Σ_{k=1}^{n} k`.
+describe('a binder of the equation with the name of the unknown', () => {
+  function tEngine() {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'T',
+      ce.box(['Function', ['Sum', 'k', ['Limits', 'k', 1, 'n']], 'n'])
+    );
+    return ce;
+  }
+  test.each([
+    // k + 6 = 10
+    [
+      'Solve(k + Σ_{k=1}^{3} k = 10, k)',
+      ['Add', 'k', ['Sum', 'k', ['Limits', 'k', 1, 3]]],
+      10,
+      ['List', 4],
+    ],
+    // k + m + 6 = 10
+    [
+      'Solve(k + m + Σ_{k=1}^{3} k = 10, k)',
+      ['Add', 'k', 'm', ['Sum', 'k', ['Limits', 'k', 1, 3]]],
+      10,
+      ['List', ['Add', ['Negate', 'm'], 4]],
+    ],
+    // k + (1 + 3 + 6) = 12
+    [
+      'Solve(Σ_{k=1}^{3} T(k) + k = 12, k)',
+      ['Add', ['Sum', ['T', 'k'], ['Limits', 'k', 1, 3]], 'k'],
+      12,
+      ['List', 2],
+    ],
+    // k + 2 = 5
+    [
+      'Solve(k + ∫_0^2 k dk = 5, k)',
+      ['Add', 'k', ['Integrate', 'k', ['Limits', 'k', 0, 2]]],
+      5,
+      ['List', 3],
+    ],
+  ])('%s', (_, lhs, rhs, expected) => {
+    expect(
+      tEngine()
+        .box(['Solve', ['Equal', lhs, rhs], 'k'] as never)
+        .evaluate().json
+    ).toEqual(expected);
+  });
+
+  test('the solve() method', () => {
+    const ce = tEngine();
+    const roots = ce
+      .box([
+        'Equal',
+        ['Add', 'k', ['Sum', 'k', ['Limits', 'k', 1, 3]]],
+        10,
+      ] as never)
+      .solve('k') as ReadonlyArray<{ json: unknown }> | null;
+    expect(roots?.map((r) => r.json)).toEqual([4]);
+  });
+
+  // The value of `S` brings in the binder: it is renamed after the value is
+  // read. With `S := Σ_{k=1}^{n} sin(k)`, `k + S = 10`.
+  test('a binder in the value of a symbol', () => {
+    const ce = new ComputeEngine();
+    ce.assign('S', ce.box(['Sum', ['Sin', 'k'], ['Limits', 'k', 1, 'n']]));
+    const root = [
+      'Add',
+      ['Negate', ['Sum', ['Sin', 'k_1'], ['Limits', 'k_1', 1, 'n']]],
+      10,
+    ];
+    const eq = ['Equal', ['Add', 'k', 'S'], 10];
+    expect(ce.box(['Solve', eq, 'k'] as never).evaluate().json).toEqual([
+      'List',
+      root,
+    ]);
+    const roots = ce.box(eq as never).solve('k') as ReadonlyArray<{
+      json: unknown;
+    }> | null;
+    expect(roots?.map((r) => r.json)).toEqual([root]);
+  });
+});
+
 // The variable of a nested `D`, `Integrate` or `Limit` reads the body by name
 // too: it does not keep the call opaque.
 describe('a call under a nested formula operator', () => {
@@ -632,7 +715,9 @@ describe('a body with a derivative', () => {
     const ce = ddEngine();
     expect(ce.box(['D', ['dd', 'x'], 'x']).evaluate().operator).toBe('D');
     expect(ce.box(['D', ['dd', 2], 'x']).evaluate().json).toEqual([
-      'Multiply', 12, 'x',
+      'Multiply',
+      12,
+      'x',
     ]);
     expect(ce.box(['D', ['fp', 'x'], 'x']).evaluate().operator).toBe('D');
     expect(ce.box(['D', ['fp', 2], 'x']).evaluate().json).toBe(0);
@@ -640,18 +725,25 @@ describe('a body with a derivative', () => {
       ce.box(['D', ['Add', ['fp', 'x'], ['dd', 2]], 'x']).evaluate().operator
     ).toBe('D');
     expect(ce.box(['D', ['fp', 'y'], 'y']).evaluate().json).toEqual([
-      'Multiply', 6, 'y',
+      'Multiply',
+      6,
+      'y',
     ]);
   });
 
   test('a point variable in an indefinite integral through another call', () => {
     const ce = ddEngine();
-    ce.assign('ii', ce.box(['Function', ['Integrate', ['Multiply', 'a', 'x'], 'x'], 'a']));
+    ce.assign(
+      'ii',
+      ce.box(['Function', ['Integrate', ['Multiply', 'a', 'x'], 'x'], 'a'])
+    );
     ce.assign('h', ce.box(['Function', ['ii', 'a'], 'a']));
     for (const name of ['ii', 'h']) {
       expect(ce.box(['D', [name, 'x'], 'x']).evaluate().operator).toBe('D');
       expect(ce.box(['D', [name, 2], 'x']).evaluate().json).toEqual([
-        'Multiply', 2, 'x',
+        'Multiply',
+        2,
+        'x',
       ]);
     }
   });
@@ -1174,15 +1266,20 @@ describe('CE-2794: a called function reads the variable through a formula', () =
 
   test.each(['g(2)', 'G'])('%s', (call) => {
     expect(ce.box(['D', ce.parse(call), 'x']).evaluate().json).toEqual([
-      'Multiply', 4, 'x',
+      'Multiply',
+      4,
+      'x',
     ]);
     expect(ce.parse(`\\int_0^1 ${call}\\,dx`).evaluate().json).toEqual([
-      'Rational', 2, 3,
+      'Rational',
+      2,
+      3,
     ]);
     expect(ce.parse(`\\lim_{x\\to 3} ${call}`).evaluate().json).toBe(18);
     const roots = ce.parse(`${call} + x = 3`).solve('x');
     expect(Array.isArray(roots) && roots.map((root) => root.json)).toEqual([
-      1, ['Rational', -3, 2],
+      1,
+      ['Rational', -3, 2],
     ]);
   });
 
@@ -1195,7 +1292,9 @@ describe('CE-2794: a called function reads the variable through a formula', () =
     engine.assign('g', engine.parse('a \\mapsto a Q'));
     expect(engine.parse('\\lim_{x\\to 3} g(2)').evaluate().json).toBe(36);
     expect(engine.box(['D', ['g', 2], 'x']).evaluate().json).toEqual([
-      'Multiply', 8, 'x',
+      'Multiply',
+      8,
+      'x',
     ]);
   });
 

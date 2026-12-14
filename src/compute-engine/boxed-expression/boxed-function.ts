@@ -518,6 +518,7 @@ import {
   isValueDef,
   normalizedUnknownsForSolve,
   readValuesAndCalls,
+  renameBindersOfUnknowns,
   withOwnHead,
 } from './utils.js';
 import {
@@ -7868,9 +7869,22 @@ export class BoxedFunction
     // constant, and the evaluation of a root would then read its value
     // (`3 − G` would give `3 − 2x²`). Another symbol keeps its name. The
     // values of an inlined body are read in turn (`readValuesAndCalls()`).
-    const read = readValuesAndCalls(this, varNames, 'method');
-    return read instanceof BoxedFunction
-      ? read._solveWithValuesRead(varNames)
+    //
+    // The index of a binder of the equation with the name of an unknown is
+    // renamed: the solver reads the unknowns by name, and took the `k` of
+    // `Σ_{k=1}^{3} k` for the unknown `k` (`renameBindersOfUnknowns()`). It
+    // is renamed before the values are read, so that a value of the
+    // equation is not read into a binder of an unknown, and after, for a
+    // binder that a value brings in (`S := Σ_{k=1}^{n} sin(k)`).
+    const read = readValuesAndCalls(
+      renameBindersOfUnknowns(this, varNames),
+      varNames,
+      'method'
+    );
+    if (read === null) return null;
+    const renamed = renameBindersOfUnknowns(read, varNames);
+    return renamed instanceof BoxedFunction
+      ? renamed._solveWithValuesRead(varNames)
       : null;
   }
 

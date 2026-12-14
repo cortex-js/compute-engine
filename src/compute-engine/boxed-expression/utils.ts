@@ -873,6 +873,36 @@ function renameBodyBinders(
 }
 
 /**
+ * `expr` with each binder that binds one of the `unknowns` renamed to a
+ * fresh name that is not an unknown (`renameBodyBinders()`), or `expr` when
+ * it has no such binder or a rename cannot be decided.
+ *
+ * The index of a binder is a bound name: its name does not change the value
+ * of the binder. The solver reads the unknowns by name, so it takes the
+ * index of `Σ_{k=1}^{3} k` for the unknown `k`. Renamed, `k + Σ_{k=1}^{3} k
+ * = 10` is `k + Σ_{k_1=1}^{3} k_1 = 10`, whose root is `4`. The variable of
+ * a `D`, a `Series` or an indefinite `Integrate` is free
+ * (`pointVariableNames()`), and is not renamed.
+ */
+export function renameBindersOfUnknowns(
+  expr: Expression,
+  unknowns: ReadonlyArray<string>
+): Expression {
+  if (unknowns.length === 0) return expr;
+  const { renamable } = bodyBinderNames(expr);
+  const clash = new Set(unknowns.filter((name) => renamable.has(name)));
+  if (clash.size === 0) return expr;
+  const ce = expr.engine;
+  return (
+    renameBodyBinders(
+      expr,
+      clash,
+      unknowns.map((name) => ce.symbol(name, { canonical: false }))
+    ) ?? expr
+  );
+}
+
+/**
  * Whether `expr`, at any depth, holds a call whose operator is one of
  * `names`. A node that occurs more than once in the tree is walked once.
  */
