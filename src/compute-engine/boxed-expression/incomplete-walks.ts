@@ -13,7 +13,7 @@
  * A consumer that must know whether its walk listed every element reads the
  * count before and after the walk, and declines when the count is different:
  * `listFiniteUncountedCollection()` (`collection-utils.ts`), the
- * materialization (`RepeatableWalk`, `boxed-function.ts`), and the element
+ * materialization (`BufferedSteps`, `boxed-function.ts`), and the element
  * memo (`collection-element-memo.ts`), which must not keep such a walk as the
  * elements of the collection: a later walk would read the memo and would not
  * see that elements are missing. A read of one element by position

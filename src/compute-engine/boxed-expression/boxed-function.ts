@@ -26451,62 +26451,9 @@ function asyncWalkRoute(
 }
 
 /**
- * The head of a materialization read from the buffered asynchronous walk
- * `stepped` of `expr` (`materializationSteps`, the branch that reads only a
- * head): at most `last` elements, each yielded to be evaluated, then the
- * `ContinuationPlaceholder` when the walk goes on. `undefined` when the
- * lazy form stays (a full materialization past `last`, a walk that missed
- * elements), and an expression when the walk gives up on an element that a
- * keyed merge cannot take, as on the synchronous walk.
- */
-function* steppedHeadSteps(
-  expr: BoxedFunction,
-  stepped: BufferedSteps,
-  last: number,
-  full: boolean
-): Generator<
-  Expression | PromiseLike<unknown>,
-  Expression[] | Expression | undefined,
-  Expression
-> {
-  const xs: Expression[] = [];
-  try {
-    for (let i = 0; ; i++) {
-      const r = yield* stepped.at(i);
-      if (r.done) break;
-      if (xs.length === last) {
-        if (full) return undefined;
-        xs.push(expr.engine.symbol('ContinuationPlaceholder'));
-        break;
-      }
-      xs.push(yield r.value);
-    }
-  } catch (e) {
-    // As on the synchronous walk of `materializationSteps`.
-    if (
-      !(e instanceof CancellationError) ||
-      e.cause !== 'iteration-limit-exceeded'
-    )
-      throw e;
-    if (isExpression(e.value))
-      return expr.engine.typeError(
-        parseType('tuple<string, any>'),
-        e.value.type,
-        e.value
-      );
-    xs.push(expr.engine.symbol('ContinuationPlaceholder'));
-  } finally {
-    stepped.close();
-  }
-  if (stepped.incomplete) return undefined;
-  return xs;
-}
-
-/**
- * The asynchronous walk of a view (`BoxedFunction._eachSteps()`), kept as
- * it is read, as `RepeatableWalk` keeps a synchronous walk: the emptiness
- * decision, the count to the cap and the element loop of
- * `materializationSteps()` read one walk, so each callback is applied once
+ * Materialization reads the same walk to decide emptiness, check the size
+ * and evaluate the elements. Both routes replay the buffered prefix and
+ * resume the original iterator, so the view applies each callback once
  * per position. An error of the walk is given again to each later read at
  * the same place.
  *
@@ -26523,11 +26470,20 @@ class BufferedSteps {
   private error: unknown;
   incomplete = false;
 
-  private constructor(private readonly steps: ElementSteps) {}
+  private constructor(
+    private readonly expr: BoxedFunction,
+    private readonly steps?: ElementSteps
+  ) {}
 
-  /** The buffered asynchronous walk of `expr` on `route`, or `undefined`
-   * when `expr` is read with `each()` on that route too. The call that makes
-   * the walk is measured, as in `RepeatableWalk.of()`. */
+  // Opening each() can itself pull elements. Defer it until the first read
+  // so a symbolic or oversized collection can stay lazy.
+  private iterator?: Iterator<Expression>;
+
+  static synchronous(expr: BoxedFunction): BufferedSteps {
+    return new BufferedSteps(expr);
+  }
+
+  /** The asynchronous walk, when the view supplies one. */
   static of(
     expr: BoxedFunction,
     route: ApplyOptions
@@ -26535,7 +26491,7 @@ class BufferedSteps {
     const before = incompleteWalkCount();
     const steps = expr._eachSteps(route);
     if (steps === undefined) return undefined;
-    const buffered = new BufferedSteps(steps);
+    const buffered = new BufferedSteps(expr, steps);
     if (incompleteWalkCount() !== before) buffered.incomplete = true;
     return buffered;
   }
@@ -26564,9 +26520,16 @@ class BufferedSteps {
     if (this.ended) return { done: true, value: undefined };
     let r: IteratorResult<Expression, undefined>;
     try {
-      r = yield* pullElement(this.steps, <T>(fn: () => T): T =>
-        this.measured(fn)
-      );
+      if (this.steps) {
+        r = yield* pullElement(this.steps, <T>(fn: () => T): T =>
+          this.measured(fn)
+        );
+      } else {
+        r = this.measured(() => {
+          this.iterator ??= this.expr.each();
+          return this.iterator.next();
+        });
+      }
     } catch (e) {
       this.ended = this.failed = true;
       this.error = e;
@@ -26580,16 +26543,16 @@ class BufferedSteps {
     return r;
   }
 
-  /** Whether a pull of the first element decides the emptiness of `expr`,
-   * the view of this walk: the rule of `walkDecidesEmptiness()`. When the
-   * emptiness of `expr` applies a callback (`byWalk`), the pull decides it
-   * as the `isEmpty` facet of `Filter` does, also for an infinite view. */
+  /** An enumerable view must yield every element even with no known count.
+   * An immediate end therefore proves emptiness, unless the walk missed
+   * elements (for example, a FlatMap over an unassigned collection).
+   * Async predicates need this pull even on infinite views because the
+   * synchronous emptiness handler cannot await them. */
   *decidesEmptiness(
-    expr: Expression,
     byWalk: boolean
   ): Generator<PromiseLike<unknown>, boolean, unknown> {
-    if (!byWalk && expr.isFiniteCollection !== true) return false;
-    if (expr.isEnumerableCollection !== true) return false;
+    if (!byWalk && this.expr.isFiniteCollection !== true) return false;
+    if (this.expr.isEnumerableCollection !== true) return false;
     try {
       yield* this.at(0);
     } catch (e) {
@@ -26610,13 +26573,12 @@ class BufferedSteps {
   *countsWithin(
     cap: number
   ): Generator<PromiseLike<unknown>, boolean, unknown> {
-    let n = 0;
+    if (this.pulled.length > cap) return false;
     try {
-      for (;;) {
-        const r = yield* this.at(n);
+      while (!this.ended) {
+        const r = yield* this.at(this.pulled.length);
         if (r.done) break;
-        n += 1;
-        if (n > cap) return false;
+        if (this.pulled.length > cap) return false;
       }
     } catch (e) {
       if (
@@ -26641,29 +26603,23 @@ class BufferedSteps {
   *countUpTo(
     limit: number
   ): Generator<PromiseLike<unknown>, number | undefined, unknown> {
-    let n = 0;
-    try {
-      for (;;) {
-        const r = yield* this.at(n);
-        if (r.done) break;
-        if (++n > limit) return undefined;
-      }
-    } catch (e) {
-      if (
-        e instanceof CancellationError &&
-        e.cause === 'iteration-limit-exceeded'
-      )
-        return undefined;
-      throw e;
-    }
-    return this.incomplete ? undefined : n;
+    if (!(yield* this.countsWithin(limit))) return undefined;
+    return this.count;
+  }
+
+  get count(): number | undefined {
+    return this.ended && !this.failed && !this.incomplete
+      ? this.pulled.length
+      : undefined;
   }
 
   /** Close the walk, when it has not ended. */
   close(): void {
     if (this.ended) return;
     this.ended = true;
-    this.measured(() => this.steps.return?.(undefined));
+    const steps = this.steps;
+    if (steps) this.measured(() => steps.return?.(undefined));
+    else this.iterator?.return?.(undefined);
   }
 }
 
@@ -27740,219 +27696,6 @@ function handlerWalkFailure(
   return isExpression(error) ? error : undefined;
 }
 
-/**
- * A walk of a collection that can be started again: a new walk gives first
- * the elements that the earlier walks pulled from the iterator, then pulls
- * the next ones from the same iterator. So the callbacks of the collection
- * (the function of a `Map` or of a `FlatMap`) are applied once for each
- * element, even when the materialization walks the collection more than
- * once. An error of the iterator is given again to each later walk at the
- * same place.
- *
- * Ending a walk before the end (a `break`) closes the iterator, so a walk
- * that is ended this way must be the last one.
- *
- * `incomplete` is true when a pull from the iterator met an inner collection
- * that the iterator could not walk (`incomplete-walks.ts`): the walk then
- * misses elements, and its elements are not the elements of the collection.
- * Only the pulls are measured, so an evaluation of an element between two
- * pulls does not count.
- */
-class RepeatableWalk {
-  private readonly pulled: Expression[] = [];
-  private ended = false;
-  private failed = false;
-  private error: unknown;
-  incomplete = false;
-
-  constructor(private readonly iter: Iterator<Expression>) {}
-
-  /**
-   * A walk of `expr`. The call of `expr.each()` is measured too, because the
-   * iterator of some views pulls from its source when it is made (the
-   * iterator of `Differences` reads the first element of its source).
-   */
-  static of(expr: Expression): RepeatableWalk {
-    const before = incompleteWalkCount();
-    const walk = new RepeatableWalk(expr.each());
-    if (incompleteWalkCount() !== before) walk.incomplete = true;
-    return walk;
-  }
-
-  walk(): IterableIterator<Expression> {
-    let i = 0;
-    const next = (): IteratorResult<Expression> => {
-      if (i < this.pulled.length)
-        return { done: false, value: this.pulled[i++] };
-      if (this.failed) throw this.error;
-      if (this.ended) return { done: true, value: undefined };
-      let step: IteratorResult<Expression>;
-      const before = incompleteWalkCount();
-      try {
-        step = this.iter.next();
-      } catch (e) {
-        this.ended = this.failed = true;
-        this.error = e;
-        throw e;
-      } finally {
-        if (incompleteWalkCount() !== before) this.incomplete = true;
-      }
-      if (step.done) {
-        this.ended = true;
-        return { done: true, value: undefined };
-      }
-      this.pulled.push(step.value);
-      i += 1;
-      return step;
-    };
-    const walk: IterableIterator<Expression> = {
-      next,
-      return: () => {
-        this.close();
-        return { done: true, value: undefined };
-      },
-      [Symbol.iterator]: () => walk,
-    };
-    return walk;
-  }
-
-  /** Close the iterator, when it has not ended. */
-  close(): void {
-    if (this.ended) return;
-    this.ended = true;
-    this.iter.return?.(undefined);
-  }
-}
-
-/**
- * When the materialization of a collection whose `isEmpty` facet gives no
- * answer can go on, because a walk of the collection decides the emptiness:
- * the walk, which has pulled the first element. Otherwise, `undefined`.
- *
- * Some facets give no answer because the answer needs a callback, and a
- * facet does not apply one: the emptiness of `FlatMap([1, 2, 3], x ↦ [x, x])`
- * depends on the results of its callback, so the emptiness of
- * `Take(FlatMap([1, 2, 3], x ↦ [x, x]), 3)` is not known either, and the
- * `Take` stayed unevaluated. Materialization applies the callbacks anyway, so
- * it can pull the first element itself. It then continues the same walk
- * (`RepeatableWalk`), so a callback that is not pure is not applied again to
- * the first element.
- *
- * This is done only for a collection that is known to be finite and
- * enumerable. A first element decides that the collection is not empty. An
- * iterator that ends at once decides that the collection is empty
- * (`Take(FlatMap([1, 2], x ↦ []), 1)` is `[]`): a collection that claims to
- * be enumerable yields all its elements. Each view must keep this contract
- * also over a finite source with no count, or with a `bigint` count:
- * - a view that reads its source by a position computed from the count of
- *   the source (`Reverse`, `Most`, `RotateLeft`, `RotateRight`) yields
- *   nothing then, so it claims not to be enumerable then
- *   (`enumerableFromSmallSource()`, `library/collections.ts`). `Cycle`
- *   reads its source in order instead (`cycleWalk()`, same file);
- * - a view that reads its source at a positive position (`Take`, `Drop`,
- *   `Rest` read their source with `at()`) needs an `at()` that gives each
- *   element with no count. The windows of `Partition` and `SlidingWindow`
- *   (`windowedCollectionOps()`, `collection-utils.ts`) are read from the
- *   positions of the source for this reason: when they needed the count,
- *   `Take(Partition(FlatMap([1, 2, 3], x ↦ [x, x]), 2), 1)` was `[]`.
- *
- * The walk does not decide, and the lazy form stays, when:
- * - the walk met an inner collection that it could not walk
- *   (`RepeatableWalk.incomplete`): the `FlatMap` of a callback that returns
- *   `Join([x], v)` for a valueless `v`. Its walk misses the elements of `v`,
- *   so an empty walk is not an empty collection;
- * - the walk gives up with `iteration-limit-exceeded` (a `Filter` with a long
- *   run of rejected elements).
- */
-function walkDecidesEmptiness(expr: Expression): RepeatableWalk | undefined {
-  if (expr.isFiniteCollection !== true) return undefined;
-  if (expr.isEnumerableCollection !== true) return undefined;
-  const walk = RepeatableWalk.of(expr);
-  try {
-    walk.walk().next();
-    if (walk.incomplete) {
-      walk.close();
-      return undefined;
-    }
-    return walk;
-  } catch (e) {
-    if (
-      e instanceof CancellationError &&
-      e.cause === 'iteration-limit-exceeded'
-    )
-      return undefined;
-    throw e;
-  }
-}
-
-/**
- * A walk of a view that has pulled the elements of the view, and what the
- * pulls found: `count` is the number of elements when the walk reached the
- * end, and `undefined` when it gave up at the iteration limit after `pulls`
- * elements. A later walk of `walk` gives the same elements, and then gives
- * up at the same place.
- */
-type PulledWalk = {
-  walk: RepeatableWalk;
-  pulls: number;
-  count: number | undefined;
-};
-
-/**
- * For `materializationSteps()`: the elements of `expr` pulled by one walk,
- * or `undefined` when the materialization keeps the lazy form: the walk
- * passes `engine.maxCollectionSize` elements, or misses elements
- * (`RepeatableWalk.incomplete`). A walk that gives up with
- * `iteration-limit-exceeded` is kept: the loop of the materialization meets
- * the same cancellation and handles it, as it does on its own walk (a list
- * that ends with a placeholder, the type error of a keyed merge, or the lazy
- * form when no element was pulled). Every other exception is thrown again.
- */
-function pulledByOneWalk(expr: Expression): PulledWalk | undefined {
-  const walk = RepeatableWalk.of(expr);
-  const pulled = pullsWithinCap(walk, expr.engine.maxCollectionSize);
-  if (pulled === undefined) return undefined;
-  return {
-    walk,
-    pulls: pulled.pulls,
-    count: pulled.complete ? pulled.pulls : undefined,
-  };
-}
-
-/**
- * Pulls the elements of `walk`, without evaluating them, and stops after
- * `cap` elements. The result is `undefined` when the walk passes `cap`
- * elements or misses elements (`RepeatableWalk.incomplete`). Otherwise it is
- * the number of elements pulled, and whether the walk reached its end:
- * `complete` is `false` for a walk that gave up with
- * `iteration-limit-exceeded` (an unbroken run of duplicates or of rejected
- * elements, a keyed merge over an element that is not an entry). That is not
- * a size result: a later walk of `walk` meets the same cancellation. Every
- * other exception is thrown again.
- */
-function pullsWithinCap(
-  walk: RepeatableWalk,
-  cap: number
-): { pulls: number; complete: boolean } | undefined {
-  let pulls = 0;
-  let complete = true;
-  try {
-    for (const _ of walk.walk()) {
-      pulls += 1;
-      if (pulls > cap) return undefined;
-    }
-  } catch (e) {
-    if (
-      !(e instanceof CancellationError) ||
-      e.cause !== 'iteration-limit-exceeded'
-    )
-      throw e;
-    complete = false;
-  }
-  if (walk.incomplete) return undefined;
-  return { pulls, complete };
-}
-
 /** The steps of `materialize()`: see `MaterializationSteps`. */
 function* materializationSteps(
   expr: BoxedFunction,
@@ -27977,134 +27720,75 @@ function* materializationSteps(
   if (listedView instanceof BoxedFunction)
     return yield* materializationSteps(listedView, def, options, route);
 
-  // A full materialization of a view whose count is read by a walk that the
-  // element memo may not keep (`impureCountIsReadByWalk()`:
-  // `Take(Filter(1..5, keep), 3)` where `keep` changes a variable) pulls
-  // every element of the view by one walk of its iterator
-  // (`pulledByOneWalk()`), and the loop below reads that walk again. The loop
-  // would otherwise read the emptiness, the count and the elements of the
-  // view, and each read walks the source again: the `Take` called `keep` 21
-  // times, `Filter(1..5, keep)` 19 times. This is the same on the
-  // asynchronous route: `impureCountIsReadByWalk()` is `false` for a view
-  // with an asynchronous walk, so such a view has the same elements on both
-  // routes, and the buffered asynchronous walk is not made for it.
-  //
-  // Only a view whose walk evaluates what the read of its count evaluates
-  // is pulled (`countWalkEvaluatesElements()`). The walk of a `Map` over a
-  // `Filter` also applies the callback of the `Map`, and the walk of a
-  // comprehension evaluates its body: with more elements than
-  // `maxCollectionSize`, the materialization keeps the lazy form, and the
-  // pull would have evaluated them for elements that are then discarded.
-  // Such a view is read by its count and then its elements, and each read
-  // walks the `Filter` (CE-3011).
-  let pulled: PulledWalk | undefined;
-  if (
+  // A count that walks an impure filter would repeat its effects. Read the
+  // whole view once, but only if the count already runs every callback of
+  // the walk. A Map or comprehension must leave its body unevaluated when
+  // the result exceeds maxCollectionSize (CE-3011).
+  const preflight =
     options?.materialization === true &&
     !expr.type.matches('string') &&
     impureCountIsReadByWalk(expr) &&
     countWalkEvaluatesElements(expr) &&
     expr.isFiniteCollection === true &&
-    expr.isEnumerableCollection === true
-  ) {
-    pulled = pulledByOneWalk(expr);
-    if (pulled === undefined) return expr;
-  }
+    expr.isEnumerableCollection === true;
 
-  // Emptiness indeterminate (e.g. Range(1, n) with a symbolic bound): the
-  // collection cannot be enumerated, so fabricating a literal would collapse
-  // it (previously to the 1-element list [1]). Keep the lazy form, unless a
-  // walk can decide the emptiness (`walkDecidesEmptiness`). The walks below
-  // then continue that walk.
-  //
-  // On the asynchronous route, a view with an asynchronous walk
-  // (`_eachSteps()`) is read with one buffered walk (`BufferedSteps`): the
-  // emptiness decision, the count to the cap and the element loop read it,
-  // so its callback is applied once per position, and awaited. When the
-  // emptiness or the count of the view applies a callback that can apply
-  // an operator with only an `evaluateAsync` handler (a `Filter` in its
-  // tree, `facetsApplyAsyncOnlyOperator()`), these facets are not read:
-  // they would apply the callback synchronously. They are decided by the
-  // walk. A view whose value is a string (a `Filter` over a string) is
-  // joined, not listed (`evaluateStringPreservingCollection()`), which
-  // does not read this walk yet: it is read as before.
-  const stepped =
-    pulled !== undefined || route === undefined || expr.type.matches('string')
+  // A string view is joined separately. A preflight walk is synchronous
+  // even in evaluateAsync() because impureCountIsReadByWalk excludes
+  // collections with an asynchronous iterator.
+  const asyncWalk =
+    preflight || route === undefined || expr.type.matches('string')
       ? undefined
       : BufferedSteps.of(expr, route);
+  const walk = asyncWalk ?? BufferedSteps.synchronous(expr);
   try {
-    return yield* materializationLoop(
-      expr,
-      def,
-      options,
-      route,
-      stepped,
-      pulled
-    );
+    const facets = preflight
+      ? 'preflight'
+      : asyncWalk && facetsApplyAsyncOnlyOperator(expr)
+        ? 'async'
+        : 'direct';
+    return yield* materializationLoop(expr, def, options, route, walk, facets);
   } finally {
-    stepped?.close();
+    walk.close();
   }
 }
 
-/** The steps of `materializationSteps()` after the view over a listed
- * source: `stepped` is the buffered asynchronous walk of `expr`, if any, and
- * `pulled` the walk that has pulled the elements of `expr`, if any. The
- * facets of the view are then not read: its emptiness and its count are
- * what that walk found, and the walks below read it again. */
+/** Direct reads use the collection handlers. A preflight reads both facets
+ * from the completed walk. Async predicates need the walk to await their
+ * callbacks even for a preview. */
 function* materializationLoop(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition,
   options: Partial<EvaluateOptions> | undefined,
   route: ApplyOptions | undefined,
-  stepped: BufferedSteps | undefined,
-  pulled?: PulledWalk
+  walk: BufferedSteps,
+  facets: 'direct' | 'preflight' | 'async'
 ): MaterializationSteps {
-  const callbackFacets =
-    stepped !== undefined && facetsApplyAsyncOnlyOperator(expr);
-  // A view over such a view (a `Map` over a `Filter`) has no count from
+  if (facets === 'preflight') {
+    if (!(yield* walk.countsWithin(expr.engine.maxCollectionSize))) return expr;
+    // An iteration limit before the first element leaves emptiness unknown.
+    if (walk.emptiness() === undefined) return expr;
+  }
+
+  // A view over an async predicate (a `Map` over a `Filter`) has no count from
   // its walk: that walk applies the callback of the `Map` at each position,
   // which the count does not read. A head or a tail would then be read at
   // positions that the synchronous route does not read (rule 2 of the
   // spec), so only a full read is done; otherwise the view is kept.
   if (
-    callbackFacets &&
+    facets === 'async' &&
     !CALLBACK_FACET_VIEWS.has(expr.operator) &&
     !(options?.materialization === true && expr.isFiniteCollection === true)
   )
     return expr;
-  // The facets, read as on the synchronous route unless they apply such a
-  // callback. Each read is a read of the facet, as before this change.
-  // Otherwise the emptiness is what the walk has found, and the count is
-  // `walkedCount`, set below.
-  let walkedCount: number | undefined;
-  // A pulled walk that gave up before its first element does not decide the
-  // emptiness, as `walkDecidesEmptiness()` does not.
-  const isEmpty = (): boolean | undefined =>
-    pulled !== undefined
-      ? pulled.pulls > 0
-        ? false
-        : pulled.count === 0
-          ? true
-          : undefined
-      : callbackFacets
-        ? stepped.emptiness()
-        : expr.isEmptyCollection;
-  const countOf = (): number | bigint | undefined =>
-    pulled !== undefined
-      ? pulled.count
-      : callbackFacets
-        ? walkedCount
-        : expr.count;
-  let walk: RepeatableWalk | undefined = pulled?.walk;
-  if (pulled !== undefined && isEmpty() === undefined) return expr;
-  if (isEmpty() === undefined) {
-    if (stepped !== undefined) {
-      const decided = yield* stepped.decidesEmptiness(expr, callbackFacets);
-      if (!decided) return expr;
-    } else {
-      walk = walkDecidesEmptiness(expr);
-      if (walk === undefined) return expr;
-    }
-  }
+  let walkedCount = walk.count;
+  const isEmpty = () =>
+    facets === 'direct' ? expr.isEmptyCollection : walk.emptiness();
+  const countOf = () => (facets === 'direct' ? expr.count : walkedCount);
+  if (
+    isEmpty() === undefined &&
+    !(yield* walk.decidesEmptiness(facets === 'async'))
+  )
+    return expr;
 
   // A source that provably cannot be walked yet — a collection-typed symbol
   // with no value (`Join([1], v)` for a declared, unassigned `v`) — yields
@@ -28162,14 +27846,14 @@ function* materializationLoop(
   // is not empty): a walk here would apply the callback at positions that
   // the synchronous route does not read.
   if (
-    callbackFacets &&
+    facets === 'async' &&
     CALLBACK_FACET_VIEWS.has(expr.operator) &&
     expr.operator !== 'FlatMap' &&
     isIndexed &&
     isFinite &&
     isEmpty() === false
   )
-    walkedCount = yield* stepped.countUpTo(expr.engine.iterationLimit);
+    walkedCount = yield* walk.countUpTo(expr.engine.iterationLimit);
 
   // `true` asks for EVERY element of a finite collection (issue #380: it
   // used to give the 5 + 5 display preview, which the option's documentation
@@ -28187,33 +27871,19 @@ function* materializationLoop(
   // can detect the size via `.count` without risking OOM.
   if (isIndexed && isFinite) {
     const count = countOf();
-    if (count !== undefined && count > expr.engine.maxCollectionSize) {
-      walk?.close();
+    if (count !== undefined && count > expr.engine.maxCollectionSize)
       return expr;
-    }
   }
 
-  // A full materialization of a collection with no known count must not
-  // evaluate up to `maxCollectionSize` elements and then discard them when
-  // the collection turns out to be larger. Count the elements first, without
-  // evaluating them, and stop at the cap. The walk below gives the same
-  // elements again, without pulling them from the iterator again
-  // (`RepeatableWalk`), and evaluates them. A walk that gives up with `iteration-limit-exceeded` (an
-  // unbroken run of duplicates, or a keyed merge over an element that is not
-  // an entry) is not a size result: the walk below meets the same
-  // cancellation and handles it.
-  if (full && !isEmpty() && countOf() === undefined) {
-    const cap = expr.engine.maxCollectionSize;
-    if (stepped !== undefined) {
-      // The same count on the buffered asynchronous walk.
-      if (!(yield* stepped.countsWithin(cap))) return expr;
-    } else {
-      // A walk that passes the cap, or that missed elements, cannot give the
-      // full list.
-      walk ??= RepeatableWalk.of(expr);
-      if (pullsWithinCap(walk, cap) === undefined) return expr;
-    }
-  }
+  // Check the size before evaluating any elements that might be discarded.
+  if (
+    full &&
+    facets !== 'preflight' &&
+    !isEmpty() &&
+    countOf() === undefined &&
+    !(yield* walk.countsWithin(expr.engine.maxCollectionSize))
+  )
+    return expr;
 
   const xs: Expression[] = [];
 
@@ -28234,74 +27904,39 @@ function* materializationLoop(
         typeof materialization === 'number'
           ? materialization
           : materialization[0];
-      // On the asynchronous route, a view with an asynchronous walk is read
-      // with it (`steppedHeadSteps`).
-      if (stepped !== undefined) {
-        const head = yield* steppedHeadSteps(expr, stepped, last, full);
-        if (!Array.isArray(head)) return head ?? expr;
-        xs.push(...head);
-      }
-      // The walk is a `RepeatableWalk` also when no walk was started above,
-      // so that a walk that missed elements is detected below.
-      else {
-        walk ??= RepeatableWalk.of(expr);
-        const iter = walk.walk();
-        try {
-          for (const x of iter) {
-            if (xs.length === last) {
-              // A full materialization that reaches the size cap leaves the
-              // collection lazy rather than returning a truncated list.
-              if (full) return expr;
-              // Reaching another element with the head already full means the
-              // collection continues past the preview, so mark the tail. `x`
-              // ITSELF is that element — testing `iter.next()` instead asked
-              // about the element AFTER `x`, so a collection of exactly
-              // `last + 1` elements dropped its final one and reported no
-              // continuation at all (a 6-element lazy set previewed as 5
-              // elements with no `...`).
-              xs.push(expr.engine.symbol('ContinuationPlaceholder'));
-              break;
-            }
-            xs.push(yield x);
+      try {
+        for (let i = 0; ; i++) {
+          const r = yield* walk.at(i);
+          if (r.done) break;
+          // This element proves the preview has a continuation. A further
+          // pull would skip that evidence for a view of length last + 1.
+          if (xs.length === last) {
+            if (full) return expr;
+            xs.push(expr.engine.symbol('ContinuationPlaceholder'));
+            break;
           }
-        } catch (e) {
-          // A deduplicating enumeration gives up on an unbroken run of
-          // duplicates (`Join(Set(1), Repeat(1))`, `Map(x -> 1, Integers)`) by
-          // throwing `iteration-limit-exceeded`. A walk that cannot get past
-          // such a run IS a continuation, which is exactly what the placeholder
-          // means, so the preview ends with `...` rather than propagating the
-          // cancellation. Letting it escape made `evaluate()` THROW and
-          // `toString()` render an error string for expressions that had
-          // previewed fine — and reaching this walk at all is new, because the
-          // explicit `isEmpty`/`isFinite` handlers these operators now declare
-          // stopped `materialize()` bailing early on an undefined emptiness.
-          // Any other cancellation (deadline/timeout) still propagates.
-          if (
-            !(e instanceof CancellationError) ||
-            e.cause !== 'iteration-limit-exceeded'
-          )
-            throw e;
-          // A keyed merge (a `Join` or `Append` that adopts the dictionary kind
-          // of an operand) gives up on an element that is not a key-value
-          // entry, and attaches that element as the error's `value`
-          // (`keyedMergeIterator`, `library/collections.ts`). That is not a
-          // continuation: the collection cannot be formed at all. Answer a
-          // type error that names the element. A placeholder here made the
-          // `Dictionary` built below report the internal
-          // `ContinuationPlaceholder` symbol as the offending entry.
-          if (isExpression(e.value))
-            return expr.engine.typeError(
-              parseType('tuple<string, any>'),
-              e.value.type,
-              e.value
-            );
-          xs.push(expr.engine.symbol('ContinuationPlaceholder'));
+          xs.push(yield r.value);
         }
-        // A walk that missed elements gives the wrong elements: the
-        // `FlatMap` of a callback that returns `Join([x], v)` for a valueless
-        // `v` listed `[1, 2]` for the elements of `v` too. Keep the lazy form.
-        if (walk.incomplete) return expr;
+      } catch (e) {
+        if (
+          !(e instanceof CancellationError) ||
+          e.cause !== 'iteration-limit-exceeded'
+        )
+          throw e;
+        // A keyed merge attaches the invalid entry to its cancellation.
+        // A long run of duplicates or rejected elements has no such entry
+        // and leaves the rest of the view unknown.
+        if (isExpression(e.value))
+          return expr.engine.typeError(
+            parseType('tuple<string, any>'),
+            e.value.type,
+            e.value
+          );
+        xs.push(expr.engine.symbol('ContinuationPlaceholder'));
+      } finally {
+        walk.close();
       }
+      if (walk.incomplete) return expr;
     } else {
       //
       // We are indexed and finite, so we can materialize the head and tail
@@ -28314,32 +27949,23 @@ function* materializationLoop(
             ]
           : materialization;
 
-      // Materialize the head
+      // Close the head iterator before reading the tail by position.
       let i = 1;
-      if (stepped !== undefined) {
-        for (;;) {
-          const r = yield* stepped.at(i - 1);
-          if (r.done) break;
-          xs.push(yield r.value);
-          i += 1;
-          if (i > headSize) break;
-        }
-        stepped.close();
-      } else {
-        const iter = walk?.walk() ?? expr.each();
-        for (const x of iter) {
-          xs.push(yield x);
-          i += 1;
-          if (i > headSize) break;
-        }
+      for (;;) {
+        const r = yield* walk.at(i - 1);
+        if (r.done) break;
+        xs.push(yield r.value);
+        i += 1;
+        if (i > headSize) break;
       }
+      walk.close();
 
       // Nothing enumerable despite claiming elements (e.g. Linspace with a
       // symbolic endpoint: concrete count, but its iterator declines): keep
       // the lazy form rather than fabricate a placeholder literal.
       if (xs.length === 0) return expr;
 
-      const count = callbackFacets ? walkedCount : smallCount(expr);
+      const count = facets === 'direct' ? smallCount(expr) : walkedCount;
       if (count === undefined || count <= headSize) {
         // If the collection is smaller than the head, we don't need to evaluate the tail
         if (count === undefined || xs.length < count)
@@ -28362,8 +27988,8 @@ function* materializationLoop(
           const x =
             route === undefined
               ? expr.at(i)
-              : callbackFacets
-                ? (yield* stepped.at(i - 1)).value
+              : facets === 'async'
+                ? (yield* walk.at(i - 1)).value
                 : yield* atSteps(expr, i, route);
           if (!x) break;
           xs.push(yield x);
