@@ -56,6 +56,12 @@
   `Take(Filter(Range(1, 5), keep), 3)` now calls `keep` 3 times, not 21,
   and `Slice(Filter(Range(1, 5), keep), 2, 3)` 3 times, not 33 (CE-2964).
 
+- **A view of a filtered list is correct where a program defines its own
+  function `List`.** With `keep` a predicate with side effects and a user
+  function `List`, `Reverse(Filter(Range(1, 5), keep))` gave an empty list.
+  It now gives `[5, 4, 3, 2, 1]`. `Most`, `RotateLeft` and `RotateRight` of
+  such a list are fixed too (CE-2968).
+
 - **`Solve` solves an equation with a sum whose index has the name of the
   unknown.** `Solve(k + Σ_{k=1}^{3} k = 10, k)` stayed unevaluated, while
   the same equation with the index `j` gave `[4]`. It now gives `[4]`. The

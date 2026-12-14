@@ -1328,10 +1328,10 @@ export function viewOverListedSource(
     : listFiniteUncountedCollection(expr.op1);
   if (listed === undefined) return null;
   const ce = expr.engine;
-  // The library operator, also where a user function shadows its name
-  // (`std::Reverse(…)`): `ce._fn()` binds the name in the current scope.
+  // The library operators, also where a user function shadows the name of the
+  // view or of `List`: `ce._fn()` binds the name in the current scope.
   return libraryFn(ce, expr.operator, [
-    ce._fn('List', listed),
+    libraryFn(ce, 'List', listed),
     ...expr.ops.slice(1),
   ]);
 }

@@ -61,6 +61,47 @@ describe('CE-2896: a view of a filter applies the callback once per element', ()
       )
     ).toBe('([3,2,1], 3)');
   });
+
+  // A user function shadows `List`: the listed source is the library `List`
+  // (CE-2968). The value of `DeleteAt` and `ReplaceAt` is a call of the user
+  // `List`, also over a `Range` (CE-3007): the test reads only their walk.
+  test.each<[string, unknown, string[], boolean]>([
+    ['Reverse', [], ['5', '4', '3', '2', '1'], true],
+    ['Most', [], ['1', '2', '3', '4'], true],
+    ['RotateLeft', [2], ['3', '4', '5', '1', '2'], true],
+    ['RotateRight', [1], ['5', '1', '2', '3', '4'], true],
+    ['DeleteAt', [2], ['1', '3', '4', '5'], false],
+    ['ReplaceAt', [2, 9], ['1', '9', '3', '4', '5'], false],
+  ])('%s with a user function List', (view, args, expected, readValue) => {
+    const ce = new ComputeEngine();
+    ce.declare('calls', { type: 'integer', value: 0 });
+    ce.declare('keep', '(integer) scope -> boolean');
+    ce.assign(
+      'keep',
+      ce.box([
+        'Function',
+        [
+          'Block',
+          ['Assign', 'calls', ['Add', 'calls', 1]],
+          ['Greater', 'j', 0],
+        ],
+        'j',
+      ])
+    );
+    ce.declare('List', 'function');
+    ce.assign('List', ce.box(['Function', 42, 'x']));
+    const expr = ce.box([
+      view,
+      ['Filter', ['Range', 1, 5], 'keep'],
+      ...(args as number[]),
+    ]);
+    expect([...expr.each()].map((x) => x.toString())).toEqual(expected);
+    expect(ce.box('calls').evaluate().toString()).toBe('5');
+    if (readValue)
+      expect([...expr.evaluate().each()].map((x) => x.toString())).toEqual(
+        expected
+      );
+  });
 });
 
 describe('CE-2896: a view of a pure filter', () => {
