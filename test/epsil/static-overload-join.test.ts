@@ -28,6 +28,17 @@ describe('EPSIL — overloaded result type on an untyped parameter', () => {
     expect(value.toString()).toBe('["a","b"]');
   });
 
+  test('a mapping text head binds a string slice whole', () => {
+    // `toUpperCase` maps over a list of strings. The slice of a string is a
+    // string, which it takes whole, not character by character.
+    expect(
+      run('g(s) = toUpperCase(slice(s, 1, 2))\ng("abc")').value.toString()
+    ).toBe('"AB"');
+    expect(
+      run('g(s) = toUpperCase(slice(s, 1, 2))\ng(["ab", "c", "d"])').value.toString()
+    ).toBe('["AB","C"]');
+  });
+
   test('the same function applied to a list slices the list', () => {
     const { value, diagnostics } = run(
       'firstTwo(s) = slice(s, 1, 2)\nfirstTwo([7, 8, 9])'

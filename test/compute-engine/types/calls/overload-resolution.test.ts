@@ -134,7 +134,11 @@ describe('overload resolution: result join on an undecided operand', () => {
     ce.declare('u', 'unknown');
     const expr = ce.box(['Characters', ['Slice', 'u', 1, 2]]);
     expect(expr.isValid).toBe(true);
-    expect(expr.type.toString()).toBe('list<character>');
+    // `Characters` maps over a list of strings, so the list arm of the
+    // slice gives a list of lists.
+    expect(expr.type.toString()).toBe(
+      'list<character> | list<list<character>>'
+    );
     ce.assign('u', { str: 'abc' });
     expect(expr.evaluate().toString()).toBe('["a","b"]');
   });

@@ -94,22 +94,18 @@ describe('345 Beta, Zeta and Lb write conventional notation when applied', () =>
     expect(ce.parse('\\Beta').json).toBe('Beta');
   });
 
-  // `\mathrm{B}` is otherwise the generic upright-roman spelling for a
-  // single-letter symbol (`\mathrm{B}` alone reads as a variable `B`); only
-  // the *applied* form is claimed for `Beta`.
+  // Only the *applied* form with two to four arguments is claimed for
+  // `Beta`. Otherwise `\mathrm{B}` reads as the symbol `B`, the name of the
+  // unit byte, as `\mathrm{C}` reads as `C`.
   test('\\mathrm{B} without a call is still a plain symbol', () => {
-    expect(ce.parse('\\mathrm{B}').json).toEqual('B_upright');
-    expect(ce.parse('\\mathrm{B}x').json).toEqual([
-      'Multiply',
-      'B_upright',
-      'x',
-    ]);
+    expect(ce.parse('\\mathrm{B}').json).toEqual('B');
+    expect(ce.parse('\\mathrm{B}x').json).toEqual(['Multiply', 'B', 'x']);
     expect(ce.parse('\\mathrm{B}(2, 3)').json).toEqual(['Beta', 2, 3]);
     // A fresh engine: in the shared one, the product `\\mathrm{B}x` above
-    // made `B_upright` a number (ROADMAP CE-32), and a number followed by
+    // made `B` a number (ROADMAP CE-32), and a number followed by
     // parentheses is a product, as after `\\mathrm{B}\\cdot x`.
     expect(new ComputeEngine().parse('\\mathrm{B}(x+1)').json).toEqual([
-      'B_upright',
+      'B',
       ['Add', 'x', 1],
     ]);
   });

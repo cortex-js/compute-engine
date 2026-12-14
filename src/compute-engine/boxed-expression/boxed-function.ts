@@ -10525,6 +10525,21 @@ export class BoxedFunction
         if (lifted !== undefined) return lifted.evaluate(options);
       }
 
+      // 1d/ An operand at a slot that maps (`stringableSlotPlan`) that can
+      // evaluate to a string is evaluated before a broadcast decides to walk
+      // it: the elements of a string are its characters, and
+      // `ToUpperCase(Slice(s, 1, 2))` over `"abc"` gave `["A", "B"]`.
+      const stringablePlan = stringableSlotPlan(def);
+      const stringableValues =
+        stringablePlan &&
+        withValuesOfStringableOperands(this.ops!, stringablePlan, (x) =>
+          x.evaluate(operandOptions(options))
+        );
+      if (stringableValues !== undefined)
+        return this._withParseScope(() =>
+          this.engine.function(this._operator, stringableValues)
+        ).evaluate(options);
+
       //
       // 2/ Broadcast if applicable
       // Skip broadcasting for Add/Multiply with tensors - they have their own
@@ -11948,6 +11963,30 @@ export class BoxedFunction
             .evaluateAsync(options);
         }
         return lifted.evaluateAsync(options);
+      }
+
+      // 1d/ An operand that can evaluate to a string, as in the sync step 1d.
+      const stringablePlan = stringableSlotPlan(def);
+      if (stringablePlan !== undefined) {
+        const ops = this.ops!;
+        const stringable = ops.map((_, i) =>
+          isStringableParticipant(stringablePlan, ops, i)
+        );
+        if (stringable.some(Boolean)) {
+          const values = await Promise.all(
+            ops.map((x, i) =>
+              stringable[i] ? x.evaluateAsync(operandOptions(options)) : x
+            )
+          );
+          if (
+            !values.some((_, i) =>
+              isStringableParticipant(stringablePlan, values, i)
+            )
+          )
+            return this._withParseScope(() =>
+              this.engine.function(this._operator, values)
+            ).evaluateAsync(options);
+        }
       }
 
       //
@@ -22066,6 +22105,69 @@ function someMappableCollection(
   isCollection: (x: Expression) => boolean
 ): boolean {
   return ops.some((x, i) => plan.at(i).mappable && isCollection(x));
+}
+
+/** The plan of an operator that maps every operand. */
+const EVERY_SLOT_MAPS: BroadcastSlotPlan = { at: () => ({ mappable: true }) };
+
+/**
+ * The slots of `def` that a broadcast walks: every slot of an operator that
+ * maps every operand (`_mapsEveryOperand`, whose stored signature no longer
+ * says `broadcastable<T>`), else the slots its signature declares
+ * `broadcastable<T>` (`broadcastableParamSlots`), or `undefined` when it
+ * declares none.
+ */
+function stringableSlotPlan(
+  def: BoxedOperatorDefinition
+): BroadcastSlotPlan | undefined {
+  if (def._mapsEveryOperand) return EVERY_SLOT_MAPS;
+  return broadcastableParamSlots(def);
+}
+
+/**
+ * Whether operand `i` of `ops` sits at a mappable slot of `plan` and is an
+ * application (not a symbol, whose value the broadcast reads) that is a
+ * collection whose static type does not rule out a string
+ * (`Slice(s, 1, 2)` with `s` untyped is `list<any> | string`). A broadcast
+ * walks such an operand by its elements, which are the characters of a
+ * string value, so it is evaluated first (`withValuesOfStringableOperands`).
+ */
+function isStringableParticipant(
+  plan: BroadcastSlotPlan,
+  ops: ReadonlyArray<Expression>,
+  i: number
+): boolean {
+  const x = ops[i];
+  return (
+    plan.at(i).mappable &&
+    isFunction(x) &&
+    isBroadcastableCollection(x) &&
+    !provablyDisjoint(x.type.type, 'string')
+  );
+}
+
+/**
+ * The operands of a broadcast with each stringable participant
+ * (`isStringableParticipant`) replaced by its value, or `undefined` when
+ * there is none or a value is still one. The caller evaluates the call
+ * again over these operands: a string value then binds whole, and a list
+ * value maps.
+ */
+function withValuesOfStringableOperands(
+  ops: ReadonlyArray<Expression>,
+  plan: BroadcastSlotPlan,
+  evaluate: (x: Expression) => Expression
+): Expression[] | undefined {
+  if (!ops.some((_, i) => isStringableParticipant(plan, ops, i)))
+    return undefined;
+  const values = ops.map((x, i) =>
+    isStringableParticipant(plan, ops, i) ? evaluate(x) : x
+  );
+  // A value that is still stringable (a slice of a symbol with no value)
+  // would bring the evaluation back here: leave the operands as they are.
+  return values.some((_, i) => isStringableParticipant(plan, values, i))
+    ? undefined
+    : values;
 }
 
 /** The type of one cell of a result declared `broadcastable<T>`: `T`. */

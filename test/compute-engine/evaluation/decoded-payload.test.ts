@@ -81,7 +81,7 @@ describe('The decoded unit of a quantity', () => {
     expect(decodedUnit(unit)).toBe(first);
     expect(boxedToUnitExpression(unit)).toBe(first.unit);
     expect(first.unit).toEqual(['Divide', 'm', 's']);
-    expect(first.dimension).toEqual([1, 0, -1, 0, 0, 0, 0, 0]);
+    expect(first.dimension).toEqual([1, 0, -1, 0, 0, 0, 0, 0, 0]);
     expect(first.scale).toBe(1);
   });
 
