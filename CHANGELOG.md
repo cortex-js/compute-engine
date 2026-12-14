@@ -76,6 +76,14 @@
   matching element keeps its original value, including `false` or zero.
   Use `Coalesce(Find(L, p), fallback)` to handle a search with no match.
 
+### Resolved Issues
+
+- **Epsil now reports a typed variable whose value has another type inside
+  a block or a function body before the program runs** (CE-3020). For
+  example, `do { let n: integer = "a"; n }` now has an `incompatible-type`
+  error at `let n: integer = "a"`. Previously, only a declaration at the top
+  level of the program was checked, and this one failed only when it ran.
+
 ## 0.222.0 _2026-12-14_
 
 ### Breaking Changes

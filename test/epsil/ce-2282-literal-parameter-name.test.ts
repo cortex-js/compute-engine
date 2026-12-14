@@ -55,8 +55,10 @@ f(n: 0)`)
     const diagnostics = check(`function f(0) { 1 }
 function f(n) { let y: string = 1; n * f(m: n - 1) }
 f(4)`);
-    expect(diagnostics).toHaveLength(2);
-    expect(diagnostics[1][0]).toBe('argument-names-unavailable');
+    // The unused `y`, the type of `y` (CE-3020) and the named self-call.
+    expect(diagnostics).toHaveLength(3);
+    expect(diagnostics[1][0]).toBe('incompatible-type');
+    expect(diagnostics[2][0]).toBe('argument-names-unavailable');
   });
 
   test('a second read still reports an error about another name', () => {

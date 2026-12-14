@@ -770,6 +770,58 @@ function listForTupleAssignmentFixits(
   );
 }
 
+/**
+ * The declared-type mismatches (`declaredTypeMismatch`) of the `Declare`
+ * nodes inside the boxed statement `boxed`, other than the statement itself:
+ * the declarations of its blocks, function bodies and function literals.
+ * Each comes with its written `Declare`, found in `statement` by its source
+ * range. A declaration whose source range is not known is not reported.
+ */
+function nestedDeclaredTypeMismatches(
+  ce: ComputeEngine,
+  boxed: ReturnType<ComputeEngine['box']>,
+  statement: MathJsonExpression
+): {
+  mismatch: DeclaredTypeMismatch;
+  written: MathJsonExpression;
+  range: [number, number];
+}[] {
+  const written = new Map<string, MathJsonExpression>();
+  const index = (expr: MathJsonExpression | null): void => {
+    if (expr === null || operator(expr) === '') return;
+    if (operator(expr) === 'Declare') {
+      const range = sourceRangeOf(expr);
+      if (range !== undefined) written.set(`${range[0]}:${range[1]}`, expr);
+    }
+    for (const op of operands(expr)) index(op);
+  };
+  index(statement);
+
+  const result: ReturnType<typeof nestedDeclaredTypeMismatches> = [];
+  const reported = new Set<string>();
+  const visit = (expr: ReturnType<ComputeEngine['box']>): void => {
+    // The values of a dictionary: the initializer of a `let` is one.
+    const values = (expr as { values?: readonly (typeof expr)[] }).values;
+    if (Array.isArray(values)) for (const value of values) visit(value);
+    if (!isFunction(expr)) return;
+    if (expr !== boxed && expr.operator === 'Declare') {
+      const range = sourceOffsetsOfBoxed(expr);
+      const key = range === undefined ? '' : `${range[0]}:${range[1]}`;
+      const node = written.get(key);
+      if (range !== undefined && node !== undefined && !reported.has(key)) {
+        const mismatch = declaredTypeMismatch(ce, expr);
+        if (mismatch !== undefined) {
+          reported.add(key);
+          result.push({ mismatch, written: node, range });
+        }
+      }
+    }
+    for (const op of expr.ops) visit(op);
+  };
+  visit(boxed);
+  return result;
+}
+
 /** The fixit of a declaration whose annotation is a tuple and whose value
  * is written as a list literal: `let p: tuple<real, real> = [1, 2]`. */
 function listForTupleDeclaration(
@@ -1570,24 +1622,52 @@ function canonicalizationDiagnostics(
         pipeStageFrames.set(json, site.frame);
         boxedErrorsByJson.set(JSON.stringify(json), [site.error]);
       }
-      if (errors.length === 0 && declMismatch === undefined) continue;
+      // The declarations of the blocks, the function bodies and the function
+      // literals of the statement, checked as the statement is (CE-3020).
+      const nestedDeclMismatches = nestedDeclaredTypeMismatches(
+        ce,
+        boxed,
+        statement
+      );
+      if (
+        errors.length === 0 &&
+        declMismatch === undefined &&
+        nestedDeclMismatches.length === 0
+      )
+        continue;
 
       const [start, end] = statementRange(statement, source);
       const snippet = epsilSnippet(statement);
-      if (declMismatch !== undefined)
+      const declarations: {
+        mismatch: DeclaredTypeMismatch;
+        written: MathJsonExpression;
+        range: [number, number];
+      }[] = [
+        ...(declMismatch === undefined
+          ? []
+          : [
+              {
+                mismatch: declMismatch,
+                written: statement,
+                range: [start, end] as [number, number],
+              },
+            ]),
+        ...nestedDeclMismatches,
+      ];
+      for (const { mismatch, written, range } of declarations)
         diagnostics.push({
           severity: 'error',
           message: [
             'static-type-error',
-            declMismatch.message,
-            snippet,
+            mismatch.message,
+            epsilSnippet(written),
             'incompatible-type',
           ],
           code: 'incompatible-type',
-          args: declMismatch.args,
-          range: [start, end, start],
+          args: mismatch.args,
+          range: [range[0], range[1], range[0]],
           // `let p: tuple<real, real> = [1, 2]`.
-          ...listForTupleDeclaration(declMismatch, statement, source),
+          ...listForTupleDeclaration(mismatch, written, source),
         });
       // One diagnostic per distinct problem: every error in a statement shares
       // the statement's range, so identical descriptions would be N copies of
