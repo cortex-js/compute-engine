@@ -2490,7 +2490,10 @@ function lowerOnce(
     // depend on an expected type. Keep sharing all other expressions.
     if (interval || !options.runtimeLengths) expected = undefined;
     const recursive =
-      typeof expected === 'object' && expected.kind === 'held-list';
+      typeof expected === 'object' && expected.kind === 'held-list'
+        ? expected
+        : undefined;
+    const tree = recursive?.single ? recursive.elements : undefined;
     if (expected !== undefined) {
       switch (e.operator) {
         case 'List':
@@ -2498,12 +2501,18 @@ function lowerOnce(
         case 'Tuple':
           if (recursive) expected = undefined;
           break;
+        case 'Join':
+        case 'ListJoin':
+          // Join concatenates stacks before folding the result as one child.
+          if (tree) {
+            expected = { kind: 'held-list', elements: tree };
+            break;
+          }
+          // fall through
         case 'Block':
         case 'Typed':
         case 'If':
         case 'Which':
-        case 'Join':
-        case 'ListJoin':
           // A type with no flat lane must leave the existing inference
           // for rows and mixed shapes alone.
           if (!recursive && contextualLane(expected) === undefined)
@@ -2528,6 +2537,17 @@ function lowerOnce(
     } finally {
       sumAdmitted.pop();
       sumNodes.pop();
+    }
+    // The two sides of a conditional must already have the folded
+    // type when they join. An existing scalar keeps its presence flag.
+    if (
+      tree &&
+      v !== undefined &&
+      (type(v).lane !== 'held' || type(v).shape.length !== 0)
+    ) {
+      if (!fitsHeldCell(tree, type(v), constant(v)))
+        decline(e, 'a value outside the declared recursive type');
+      return b.op('tree.fold', [v], { lane: 'held', shape: [], proven: tree });
     }
     if (
       v !== undefined &&

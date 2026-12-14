@@ -1827,11 +1827,23 @@ function leaves(t: tree) -> integer {
 ```
 
 The alias does not promise two children. Each `?!` asserts presence at
-the read. An unchecked call such as `leaves(t[1])` declines. A tree
-result can be the original value, a selected present child or another
-call's tree result. A distinct alias with the same definition, a stack
-of trees or a new list literal such as `[t, t]` cannot stand in for one
-tree at a call boundary. A recursive host input still declines.
+the read. An unchecked call such as `leaves(t[1])` declines.
+
+At a typed argument or result, a list of trees can stand for one node.
+The compiler checks each child against the same alias and each constant
+leaf against the declared refinement. This applies separately in each
+arm of a conditional. For the binary tree above, the following function
+returns `[[0, 0], 0]`.
+
+```epsil
+function mirror(t: tree) -> tree {
+  if t is list { [mirror(t[2]?!), mirror(t[1]?!)] } else { 0 }
+}
+```
+
+The result `[t, t]` can share a child. An unproven leaf, a possibly
+absent child, a distinct alias with the same definition or a recursive
+host input still declines.
 
 ### A value of a type known only when the code runs
 

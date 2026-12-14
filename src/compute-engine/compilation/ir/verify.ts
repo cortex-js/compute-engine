@@ -307,6 +307,17 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           });
           return;
         }
+        if (i.op === 'tree.fold') {
+          const cell = treeCell(type(i.out));
+          const [v] = i.args;
+          if (
+            !cell ||
+            i.args.length !== 1 ||
+            !fitsHeldCell(cell, type(v), constant(v))
+          )
+            fail('tree.fold: expected a proven leaf or list of children');
+          return;
+        }
         // The list view must use the length of this very tree.
         if (
           i.op === 'tree.length' ||

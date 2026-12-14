@@ -859,16 +859,17 @@ function signatureTypes(
     isFunction(literal.ops[0], 'Typed') ||
     (isFunction(literal.ops[0], 'Block') &&
       isFunction(literal.ops[0].ops.at(-1), 'Typed'));
-  const r = bodyResult(
-    literal,
-    implementation
-      ? typedBody && typeof own === 'object' && own.kind === 'signature'
-        ? present(own.result)
-        : undefined
-      : signature?.result && present(signature.result),
-    wide,
-    bigint
-  );
+  const declaredResult = implementation
+    ? typedBody && typeof own === 'object' && own.kind === 'signature'
+      ? present(own.result)
+      : undefined
+    : signature?.result && present(signature.result);
+  // Keep the declared tree even when the body is a more specific list.
+  // A recursive call must see the same alias as the outer call.
+  const tree = treeType(declaredResult);
+  const r = tree
+    ? declaredResult
+    : bodyResult(literal, declaredResult, wide, bigint);
   // The result is the type that the engine inferred from the body, not a
   // stated one: the signature of a literal that declares none, or a result
   // written `unknown`. The engine types the body with each parameter of no
@@ -962,7 +963,6 @@ function signatureTypes(
   // several lanes) is the type of the body when the body is a record
   // (`record`), and declines otherwise (`define()`).
   const scalarResult = r === undefined ? undefined : inputType(r, 'real', true);
-  const tree = treeType(r);
   const record =
     !tree &&
     !nothing &&
@@ -2412,7 +2412,7 @@ export function functionLowering(
                 cx.value(
                   open || sumList ? cx.moved(literal.ops[0]) : literal.ops[0],
                   true,
-                  cell ? { kind: 'held-list', elements: cell } : undefined
+                  cell ? { kind: 'held-list', elements: cell, single: true } : undefined
                 )!
               : cx.scalar(literal.ops[0]);
         // The constructor function of a declared record type: the
@@ -2763,7 +2763,11 @@ export function functionLowering(
       typeof declared === 'object' &&
       declared.kind === 'reference'
     )
-      return cx.value(op, true, { kind: 'held-list', elements: declared })!;
+      return cx.value(op, true, {
+        kind: 'held-list',
+        elements: declared,
+        single: true,
+      })!;
     if (lane === 'rows') return rowsArgument(op, declared);
     // `[]` at a parameter declared a flat list of one lane (`list<string>`,
     // `list<real>`): the empty list of that lane (CE-1949), as at the field

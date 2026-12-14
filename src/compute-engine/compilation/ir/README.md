@@ -4254,8 +4254,13 @@ scalar `held` type with its declared alias. This type is available before
 lowering the body, including at a self-call. Arguments and results use
 the child context of a fold through `Typed`, `Block` and `If`. The usual
 `isSubType()` checks enforce presence, rank zero and alias identity.
-A call passes the value as it stands. It needs no length parameter or
-walk of the tree.
+Where the context expects a single T, `tree.fold` takes a stack or a
+constant leaf proven by `fitsHeldCell()` and gives it the scalar type T.
+Each conditional arm does this before the join. A concatenation keeps
+its operands as stacks until it has built the whole list. The operation
+emits the operand unchanged. CSE distinguishes the target aliases even
+when both take the same constant leaf. A call needs no length parameter
+or walk of the tree.
 
 ## Fixed prefix updates
 

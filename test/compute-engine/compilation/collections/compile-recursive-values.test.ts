@@ -309,6 +309,14 @@ describe('named functions on folded trees', () => {
        }
        function firstTree(t: tree) -> tree { if t is list { t[1]?! } else { t } }
        function unchecked(t: tree) -> tree { if t is list { t[1] } else { t } }
+       function doubled(t: tree) -> tree { [t, t] }
+       function nestedNode(t: tree) -> tree { [0, [t, t]] }
+       function mirror(t: tree) -> tree {
+         if t is list { [mirror(t[2]?!), mirror(t[1]?!)] } else { 0 }
+       }
+       function invalidNode(t: tree) -> tree { [1, t] }
+       function badChild(t: tree) -> tree { if t is list { [t[1]] } else { t } }
+       function otherArity(t: other) -> integer { if t is list { length(t) } else { 0 } }
        function relabel(t: tree) -> other { t }`
     );
     expect(defs.diagnostics).toEqual([]);
@@ -321,6 +329,11 @@ describe('named functions on folded trees', () => {
   test('the declared alias survives calls and recursive results', () => {
     for (const body of [
       ['arity', echo],
+      ['mirror', root],
+      ['mirror', ['mirror', root]],
+      ['leaves', ['doubled', root]],
+      ['arity', list(root, 0)],
+      ['arity', ['echoTree', list()]],
       ['firstTree', echo],
       ['arity', ['firstTree', echo]],
       ['leaves', echo],
@@ -339,11 +352,32 @@ describe('named functions on folded trees', () => {
     }
   });
 
+  test('constructing a node needs no implicit tests or child copies', () => {
+    check(['doubled', root], words);
+    check(['nestedNode', root], words);
+    const r = compile(ce.box(['doubled', root]), { fallback: false });
+    const pair = r.run!({ word: [0, 0, 1] } as never);
+    expect(Array.isArray(pair) && pair[0] === pair[1]).toBe(true);
+  });
+
+  test('a shared leaf can be folded under different aliases', () => {
+    const leaf = ['If', ['Equal', ['Length', 'word'], 1], 0, list(0)];
+    const body = ['Add', ['arity', leaf], ['otherArity', leaf]];
+    const r = compile(ce.box(body), { fallback: false });
+    expect(r.success).toBe(true);
+    expect(r.run!({ word: [0] } as never)).toBe(0);
+    expect(r.run!({ word: [0, 0] } as never)).toBe(2);
+  });
+
   test('a call requires the same alias and a present argument and result', () => {
     declines(['echoTree', first(stack(binary))]);
     declines(['echoTree', ['AssertPresent', first(stack(binary, 'other'))]]);
     declines(['unchecked', root]);
     declines(['relabel', root]);
+    declines(['invalidNode', root]);
+    declines(['badChild', root]);
+    const invalid = compile(ce.box(['arity', list(root, 1)]));
+    expect(invalid.diagnostic?.code).toBe('static-type-error');
     const unary = ['AssertPresent', first(stack(ordered))];
     const r = compile(ce.box(['leaves', unary]), { fallback: false });
     expect(r.success).toBe(true);

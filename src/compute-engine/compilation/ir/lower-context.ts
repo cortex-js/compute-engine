@@ -599,8 +599,11 @@ export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
 }
 
 /** A fold can expect a stack whose element T also admits list<T>.
- *  The same expectation reaches each nested list constructor. */
-export type Expected = Type | { kind: 'held-list'; elements: TypeReference };
+ *  A typed call expects a single T, so each arm must fold its list
+ *  or leaf into T before the arms join. */
+export type Expected =
+  | Type
+  | { kind: 'held-list'; elements: TypeReference; single?: true };
 
 export type Lowering = {
   /** Lower the sources of Zip or multi-list Map, which stop at the shortest. */

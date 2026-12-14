@@ -78,6 +78,7 @@ export const SUMS = {
   'sum.is.list': 'Array.isArray($0)',
   'sum.take.list': '$0',
   'tree.length': '$0.length',
+  'tree.fold': '$0',
   'sum.take.real': '$0',
   'sum.take.integer': '$0',
   'sum.take.boolean': '$0',
