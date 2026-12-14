@@ -502,7 +502,7 @@ export class Parser {
 
   /** Absolute offset in the *original* source of position 0 of `source`.
    * Non-zero only for the recursive sub-parse of a string interpolation
-   * (`\(…)`) span, so its diagnostics and `sourceOffsets` land at the right
+   * (`{…}`) span, so its diagnostics and `sourceOffsets` land at the right
    * absolute position. */
   readonly baseOffset: number;
 
@@ -673,7 +673,7 @@ export class Parser {
    * function of the program, not the library function of the same name, so
    * `function Sin(x) { 5 }` followed by `Sin(0) := 7` adds a clause, and the
    * same definition in a nested block defines a local function
-   * (`parseMathFunctionDef()`). A `\(…)` interpolation starts with a copy of
+   * (`parseMathFunctionDef()`). A `{…}` interpolation starts with a copy of
    * the names of the blocks around it. A `function` statement later in the block does
    * not count: the refusal is then reported, and no value is wrong. */
   private functionNameScopes: Set<string>[];
@@ -851,20 +851,20 @@ export class Parser {
       deadline?: DeadlineFrame;
       isLibraryFunction?: (name: string) => boolean;
       /** The names that `function` statements of the enclosing parser defined
-       * in the blocks around a `\(…)` interpolation (`functionNameScopes`). */
+       * in the blocks around a `{…}` interpolation (`functionNameScopes`). */
       functionNames?: ReadonlySet<string>;
       /** Expression-nesting depth already consumed by an enclosing parser
        * whose stack this one runs on (see `expressionNesting`). */
       nestingDepth?: number;
       /** The namespaces that the imports of the enclosing parser bind
-       * (`namespaceNames`), for a `\(…)` interpolation. */
+       * (`namespaceNames`), for a `{…}` interpolation. */
       namespaceNames?: ReadonlySet<string>;
-      /** The source is a span of an enclosing parser's source (a `\(…)`
+      /** The source is a span of an enclosing parser's source (a `{…}`
        * hole, the ASCII translation of a script run): the end of this source
        * is not the end of the input (see `closingBracketFixit`). */
       span?: boolean;
       /** A span that runs to the end of the input of the enclosing parser
-       * (an unclosed `\(` hole at the end of the source): the end of this
+       * (an unclosed `{` hole at the end of the source): the end of this
        * source is the end of the input (see `isIncomplete`). */
       endsInput?: boolean;
     }
@@ -1124,7 +1124,7 @@ export class Parser {
    * space and comments (`f(1 // note` gives `f(1) // note`). It is given only
    * when the parser reached the end of the input: for a bracket missing
    * before another token (`f(1]`), the insertion at the end would leave the
-   * error. A parser of a span (a `\(…)` hole, a script run) gives none: the
+   * error. A parser of a span (a `{…}` hole, a script run) gives none: the
    * end of its source is not the end of the input, and the source of a script
    * run is a translation. A fixit of an error is a guess
    * (`ParsingDiagnostic.fixits`). */
@@ -1146,7 +1146,7 @@ export class Parser {
    * A single-line string (`"…`, `#"…`) runs to the end of its line, so the
    * delimiter goes after the last character that is neither white space nor
    * a closing bracket (`{ "Buzz }` gives `{ "Buzz" }`), but not before the
-   * end of its last `\(…)` hole, or at the end of the line when no such
+   * end of its last `{…}` hole, or at the end of the line when no such
    * character follows the opening delimiter. A multiline string (`"""`) gets
    * its delimiter on a new line after its last line of text, and a LaTeX
    * island (`$`) after its last character that is not white space.
@@ -1181,7 +1181,7 @@ export class Parser {
       // whose reverse is the closing one (`"##`).
       text = [...delimiter].reverse().join('');
       const contentStart = start + delimiter.length;
-      // The `)` that closes the last hole is not a bracket that the string
+      // The delimiter that closes the last hole is not a bracket that the string
       // ran over.
       let floor = contentStart;
       for (const part of token.parts ?? [])
@@ -1204,6 +1204,20 @@ export class Parser {
         return undefined;
     }
     const offset = this.baseOffset;
+    // Escape only bare braces kept inside the string. Braces in a hole
+    // or after the inserted quote still belong to the surrounding code.
+    const braces = token.unmatchedBraces;
+    if (braces && braces[0] < at) {
+      let previous = braces[0];
+      let replacement = '';
+      for (const brace of braces) {
+        if (brace >= at) break;
+        replacement += source.slice(previous, brace) + '\\';
+        previous = brace;
+      }
+      replacement += source.slice(previous, at) + text;
+      return [offset + braces[0], offset + at, replacement];
+    }
     if (caret === undefined) return [offset + at, offset + at, text];
     return [
       offset + at,
@@ -1213,13 +1227,9 @@ export class Parser {
     ];
   }
 
-  /** Collect any lexical diagnostics carried by a token. A lexical
-   * `closing-bracket-expected` is an unclosed `\(` hole of a string: the
-   * fixits of the parser do not apply to it, and the string then gets none.
-   * The diagnostic of the hole names its `\(`; when the string is closed
-   * (`"n = \(n"`) and the brackets inside the hole are balanced, its fixit
-   * inserts the `)` at the end of the hole (one `)` would not close
-   * `"\(f(x"`). */
+  /** A lexical `closing-bracket-expected` marks an interpolation. Point
+   * to the opening delimiter and offer its mate at the end of the hole
+   * when the string is closed and its inner brackets balance. */
   private harvest(token: Token): void {
     const diagnostics = token.diagnostics;
     if (!diagnostics) return;
@@ -1229,7 +1239,8 @@ export class Parser {
     const hole = openHole
       ? (token.parts ?? []).find(
           (part): part is { start: number; end: number } =>
-            typeof part !== 'string' && this.source[part.end] !== ')'
+            typeof part !== 'string' &&
+            this.source[part.end] !== (this.source[part.start - 1] === '{' ? '}' : ')')
         )
       : undefined;
     const stringClosed = !diagnostics.some(
@@ -1243,22 +1254,37 @@ export class Parser {
         range: [this.baseOffset + token.start, this.baseOffset + token.end],
       };
       if (
+        token.unmatchedBraces !== undefined &&
+        Array.isArray(message) &&
+        message[0] === 'unexpected-symbol'
+      ) {
+        const at = this.baseOffset + token.unmatchedBraces[0];
+        diagnostic.range = [at, at + 1];
+        diagnostic.fixits = token.unmatchedBraces.map((brace) => [
+          this.baseOffset + brace,
+          this.baseOffset + brace + 1,
+          '\\}',
+        ]);
+      }
+      if (
         hole !== undefined &&
         Array.isArray(message) &&
         message[0] === 'closing-bracket-expected'
       ) {
+        const open = this.source[hole.start - 1];
+        const close = open === '{' ? '}' : ')';
         diagnostic.range = [
-          this.baseOffset + hole.start - 2,
+          this.baseOffset + hole.start - (open === '{' ? 1 : 2),
           this.baseOffset + hole.start,
         ];
         let depth = 0;
         for (const ch of this.source.slice(hole.start, hole.end)) {
-          if (ch === '(') depth += 1;
-          else if (ch === ')') depth -= 1;
+          if (ch === open) depth += 1;
+          else if (ch === close) depth -= 1;
         }
         if (stringClosed && depth === 0)
           diagnostic.fixits = [
-            [this.baseOffset + hole.end, this.baseOffset + hole.end, ')'],
+            [this.baseOffset + hole.end, this.baseOffset + hole.end, close],
           ];
       }
       if (
@@ -1572,15 +1598,9 @@ export class Parser {
   //
   // ─── Statement blocks (keyword-introduced `{ … }`) ────────────────────────
   //
-  // A block is a brace-delimited sequence of statements (separated by a
-  // linebreak or `;`), parsed only in keyword position (after
-  // `function`/`if`/`else`/`while`/`for`). It is distinct from the Phase 2
-  // `{…}` collection grammar (`Set`/`Dictionary`), which is a *primary*. The
-  // block's value is its last expression (`Block` semantics). An empty
-  // block is `["Block"]`.
-  //
-
-  private parseBlock(): MathJsonExpression {
+  // A block follows a keyword or a body arrow. Its value is its last
+  // expression. The empty block is `["Block"]`.
+  private parseBlock(arrowBody = false): MathJsonExpression {
     const open = this.advance(); // '{'
     this.brackets.push(open);
 
@@ -1590,12 +1610,59 @@ export class Parser {
     this.functionNameScopes.push(new Set());
 
     const stmts: MathJsonExpression[] = [];
+    let dictionaryBody = false;
     for (;;) {
       if (this.check('CLOSE_BRACE') || this.check('EOF')) break;
+      const firstInBody = arrowBody && stmts.length === 0;
+      if (
+        firstInBody &&
+        this.check('OPERATOR') &&
+        (this.current.text === '...' || this.current.text === '->')
+      ) {
+        dictionaryBody = true;
+        this.recoverInBracket();
+        break;
+      }
       const startPos = this.pos;
       const diagBefore = this.diagnostics.length;
       this.statementRecovered = false;
       const stmt = this.parseStatement();
+      // A sole `name: value` can parse as a declaration with a literal
+      // type. A lone pair used to return a dictionary. In both cases,
+      // suggest parentheses. Initializers and later statements still
+      // distinguish a declaration in a block.
+      if (firstInBody) {
+        const entryEnd =
+          this.check('COMMA') ||
+          this.check('CLOSE_BRACE') ||
+          this.current.text === 'for' ||
+          this.current.text === 'parallel';
+        const bareColon =
+          isValueColon(this.tokens[startPos + 1]) &&
+          (stmt === null || (operator(stmt) === 'Declare' && operand(stmt, 3) === null));
+        const pair =
+          stmt !== null &&
+          operator(stmt) === 'KeyValuePair' &&
+          this.outerStart(stmt) === this.localStart(stmt);
+        // A literal type can also be just the start of a value, as in
+        // `{total: 2 + 3}`. A declaration would need a statement boundary.
+        const continuesValue =
+          bareColon &&
+          !this.check('SEMICOLON') &&
+          !this.check('EOF') &&
+          !this.current.precededByLinebreak;
+        if (
+          isValueColon(this.current) ||
+          continuesValue ||
+          (entryEnd && (bareColon || pair))
+        ) {
+          this.diagnostics.length = diagBefore;
+          this.statementRecovered = false;
+          dictionaryBody = true;
+          this.recoverInBracket();
+          break;
+        }
+      }
       if (stmt === null) {
         if (this.diagnostics.length === diagBefore)
           this.reportUnexpected(this.current);
@@ -1647,6 +1714,17 @@ export class Parser {
     this.blockDepth -= 1;
     this.functionNameScopes.pop();
 
+    if (dictionaryBody) {
+      const start = this.baseOffset + open.start;
+      const finish = this.baseOffset + end;
+      this.diagnostics.push({
+        severity: 'error',
+        message: ['dictionary-body-parentheses'],
+        range: [start, start + 1],
+        fixits: [[start, start, '('], [finish, finish, ')']],
+      });
+    }
+
     return this.wrap(
       ['Block', ...stmts] as MathJsonExpression[],
       open.start,
@@ -1655,7 +1733,7 @@ export class Parser {
   }
 
   /** `function(x) { … }` in expression position: reported, with a fixit
-   * to `(x) => do { … }` when a block follows the parameters. */
+   * to `(x) => { … }` when a block follows the parameters. */
   private parseFunctionKeywordLiteral(): MathJsonExpression {
     const kw = this.advance(); // 'function'
     const paren = this.current;
@@ -1667,7 +1745,7 @@ export class Parser {
       const brace = this.current;
       fixits.push(
         [this.baseOffset + kw.start, this.baseOffset + paren.start, ''],
-        [this.baseOffset + brace.start, this.baseOffset + brace.start, '=> do ']
+        [this.baseOffset + brace.start, this.baseOffset + brace.start, '=> ']
       );
       body = this.inLoopContext(0, () => this.parseBlock());
       end = this.localEnd(body) ?? this.previousEnd();
@@ -1678,8 +1756,8 @@ export class Parser {
 
   /** `do { … }`: a statement block in expression position. The `do` keyword
    * turns the brace-delimited block (otherwise the `{…}` collection grammar)
-   * into a `Block`, so it can appear anywhere an expression can (a lambda body
-   * `x => do { … }`, an assignment RHS, an argument). A `do` not followed by
+   * into a `Block`, so it can appear anywhere an expression can (an assignment
+   * RHS or an argument). A `do` not followed by
    * `{` is a diagnostic (with a fix-it suggesting `{`). */
   private parseDoBlock(): MathJsonExpression | null {
     const kw = this.advance(); // 'do'
@@ -5476,7 +5554,7 @@ export class Parser {
     );
   }
 
-  /** A brace pattern is a dictionary pattern: `{k -> p, …}` → `Dictionary`
+  /** A brace pattern is a dictionary pattern: `{k: p, …}` → `Dictionary`
    * (keys literal, values patternized); `{}` and `{->}` → the empty
    * `Dictionary`. A set pattern is the call pattern `set(p, …)`: `{p, …}`
    * is a `brace-set-literal` error with that fixit, recovered as the `Set`
@@ -5513,7 +5591,7 @@ export class Parser {
 
   /** Parse a comma-separated list of pattern elements delimited by the current
    * opening bracket and `closeType`. Each element is a full pattern (so pins
-   * and nested alternatives-free patterns nest). A `k -> p` element is a
+   * and nested alternatives-free patterns nest). A `k: p` element is a
    * dictionary entry: the key stays literal, the value is patternized. */
   private parsePatternElements(
     closeType: TokenType,
@@ -5525,7 +5603,7 @@ export class Parser {
     const values: MathJsonExpression[] = [];
     if (!this.check(closeType)) {
       for (;;) {
-        const element = this.parsePatternEntry();
+        const element = this.parsePatternEntry(closeType === 'CLOSE_BRACE');
         if (element === null) {
           this.reportUnexpected(this.current);
           this.recoverInBracket();
@@ -5557,7 +5635,27 @@ export class Parser {
    * (KeyValuePair) is an infix operator, so `parsePattern` already folds
    * `key -> value` into a `KeyValuePair` node with *both* sides patternized;
    * here the key is reverted to its literal written form. */
-  private parsePatternEntry(): MathJsonExpression | null {
+  private parsePatternEntry(dictionary: boolean): MathJsonExpression | null {
+    // Claim the key before a binding can consume the colon as a type
+    // annotation. In `{x: n: integer}` only the second colon introduces a type.
+    if (
+      dictionary &&
+      isValueColon(this.peek()) &&
+      (this.check('SYMBOL') || this.check('VERBATIM_SYMBOL') ||
+        this.check('STRING') || this.check('NUMBER'))
+    ) {
+      const start = this.current.start;
+      const key = this.parsePrimary();
+      if (key === null) return null;
+      this.consumeValueColon();
+      const value = this.parsePattern();
+      if (value === null) return null;
+      return this.wrap(
+        ['KeyValuePair', key, value],
+        start,
+        this.outerEnd(value) ?? this.previousEnd()
+      );
+    }
     const pat = this.parsePattern();
     if (pat === null) return null;
     if (operator(pat) === 'KeyValuePair') {
@@ -6510,7 +6608,8 @@ export class Parser {
    * function `At`, so that a later `[7, 8][2]` gives `5`. */
   private isMathFunctionDef(): boolean {
     if (this.current.type !== 'SYMBOL') return false;
-    if (this.current.text === 'At') return false;
+    // The parenthesis in `not(x) = y` groups an operand of the comparison.
+    if (this.current.text === 'At' || this.current.text === 'not') return false;
     const paren = this.peek(1);
     if (paren.type !== 'OPEN_PAREN' || paren.precededByWhitespace) return false;
 
@@ -7888,9 +7987,17 @@ export class Parser {
         this.current.text === 'is' &&
         !this.current.precededByLinebreak
       ) {
-        const test = this.parseTypeTestTail(left);
+        const kw = this.advance();
+        const next = this.current;
+        const negative =
+          next.type === 'SYMBOL' &&
+          next.text === 'not' &&
+          !next.precededByLinebreak;
+        const test = this.parseTypeTestTail(left, negative ? this.advance() : kw);
         if (test === null) break;
-        left = test;
+        left = negative
+          ? this.wrap(['Not', test], this.outerStart(left) ?? kw.start, this.previousEnd())
+          : test;
         continue;
       }
 
@@ -8161,9 +8268,9 @@ export class Parser {
    * protocol names no test.
    */
   private parseTypeTestTail(
-    subject: MathJsonExpression
+    subject: MathJsonExpression,
+    kw: Token
   ): MathJsonExpression | null {
-    const kw = this.advance(); // 'is'
     const start = this.outerStart(subject) ?? kw.start;
     const tok = this.current;
 
@@ -8346,6 +8453,15 @@ export class Parser {
   /** A prefix-operator run followed by its operand, or a primary. */
   private parseUnary(): MathJsonExpression | null {
     const token = this.current;
+    if (token.type === 'SYMBOL' && token.text === 'not') {
+      this.advance();
+      const operand = this.parseExpression(prefixOperatorForSymbol('not')!.precedence);
+      if (operand === null) {
+        this.error(['expression-expected'], token.start, token.end);
+        return null;
+      }
+      return this.wrap(['Not', operand], token.start, this.previousEnd());
+    }
     const rootDegree = this.rootSignDegree(token);
     if (rootDegree !== null) return this.parseRoot(rootDegree);
     const sigils = this.prefixSigils(token);
@@ -8507,8 +8623,17 @@ export class Parser {
     let def: OperatorDef | undefined;
     let tokenCount = 1;
 
-    // `!in` (NotElement) is two tokens: `!` immediately followed by `in`.
+    // Both spellings of NotElement are two tokens.
     if (
+      token.type === 'SYMBOL' &&
+      token.text === 'not' &&
+      this.peek().type === 'SYMBOL' &&
+      this.peek().text === 'in' &&
+      !this.peek().precededByLinebreak
+    ) {
+      def = infixOperatorForSymbol('not in');
+      tokenCount = 2;
+    } else if (
       token.type === 'OPERATOR' &&
       token.text === '!' &&
       this.peek().type === 'SYMBOL' &&
@@ -10061,7 +10186,7 @@ export class Parser {
         // scoping and the final-statement value come from the engine unchanged.
         if (token.text === 'do') return this.parseDoBlock();
         // `function(x) { … }`, the function literal of JavaScript: the
-        // fixit makes it `(x) => do { … }`. The body is parsed so that its
+        // fixit makes it `(x) => { … }`. The body is parsed so that its
         // own errors show.
         if (
           token.text === 'function' &&
@@ -10103,6 +10228,9 @@ export class Parser {
       case 'OPEN_BRACKET':
         return this.parseList();
       case 'OPEN_BRACE':
+        // Function literals, pipeline stages and match cases share this rule.
+        if (this.pos > 0 && this.operatorText(this.tokens[this.pos - 1]) === '=>')
+          return this.parseBlock(true);
         return this.parseBrace();
       case 'LATEX_ISLAND':
         return this.parseLatexIsland();
@@ -10430,7 +10558,7 @@ export class Parser {
     );
   }
 
-  /** Recursively parse a `\(…)` interpolation span (offset-shifted so its
+  /** Recursively parse a `{…}` interpolation span (offset-shifted so its
    * diagnostics and `sourceOffsets` are absolute). Returns `null` for an empty
    * interpolation. */
   private parseInterpolation(span: SourceSpan): MathJsonExpression | null {
@@ -10451,13 +10579,24 @@ export class Parser {
       ),
       // The sub-parser recurses on THIS parser's JavaScript stack, so it
       // continues the enclosing expression descent rather than starting a
-      // fresh one: seeding it with the current depth makes nested `\(…)`
+      // fresh one: seeding it with the current depth makes nested `{…}`
       // spans share the single `MAX_EXPRESSION_NESTING` budget instead of
       // each level restarting at zero and overflowing the real stack.
       nestingDepth: this.expressionNesting,
       namespaceNames: new Set(this.namespaceNames),
     });
     const value = sub.parseProgram();
+    if (
+      value === null &&
+      sub.diagnostics.length === 0 &&
+      this.source[span.start - 1] === '{' &&
+      this.source[span.end] === '}'
+    )
+      this.diagnostics.push({
+        severity: 'error',
+        message: ['expression-expected'],
+        range: [this.baseOffset + span.start - 1, this.baseOffset + span.end + 1],
+      });
     for (const d of sub.diagnostics) this.diagnostics.push(d);
     return value;
   }
@@ -10654,7 +10793,7 @@ export class Parser {
    * `setFrom([…])`, and is recovered as that set.
    */
   private parseBrace(): MathJsonExpression {
-    // A brace whose first word heads a statement (`x => { let s = 0 … }`) is
+    // A brace whose first word heads a statement (`let y = { let s = 0 … }`) is
     // the block of another language: no dictionary or set starts with such a
     // word. It is parsed as the `do` block it means, so the statements in it
     // parse, and the fixit inserts `do`.
@@ -10877,7 +11016,7 @@ export class Parser {
     );
   }
 
-  /** Consume the `:` that introduces a named argument's value. `:` is not in
+  /** Consume the `:` that introduces a named argument or dictionary value. `:` is not in
    * Epsil's operator table, so the lexer's maximal munch glues it to any
    * following operator characters (the `:-` of `f(a:-1)` is ONE token). When
    * that happened, rewrite the current token in place to drop the leading `:`,
@@ -10885,7 +11024,7 @@ export class Parser {
    * token's `start` advances by one so diagnostics still point at the right
    * character. Mirrors `consumeAlternativeSeparator()`, which splits a munched
    * `|` the same way. */
-  private consumeNamedArgumentColon(): void {
+  private consumeValueColon(): void {
     const t = this.current;
     if (t.text === ':') {
       this.advance();
@@ -11010,7 +11149,7 @@ export class Parser {
         // operator table, so the lexer's maximal munch glues it to a following
         // operator character: the `:-` of `f(a:-1)` is one token. An OPERATOR
         // token merely STARTING with `:` therefore also opens a named
-        // argument, and `consumeNamedArgumentColon()` splits the leading `:`
+        // argument, and `consumeValueColon()` splits the leading `:`
         // off it so the remainder (`-`) starts the value expression — valid
         // syntax must not depend on the space in `f(a: -1)`. A token starting
         // with `:=` is excluded so `f(a := 1)` keeps its assignment reading,
@@ -11019,13 +11158,10 @@ export class Parser {
         if (
           allowNamedArgs &&
           (this.check('SYMBOL') || this.check('VERBATIM_SYMBOL')) &&
-          this.peek(1).type === 'OPERATOR' &&
-          this.peek(1).text.startsWith(':') &&
-          !this.peek(1).text.startsWith(':=') &&
-          !this.peek(1).text.startsWith('::')
+          isValueColon(this.peek())
         ) {
           const nameTok = this.advance();
-          this.consumeNamedArgumentColon();
+          this.consumeValueColon();
           const name =
             nameTok.type === 'VERBATIM_SYMBOL'
               ? (nameTok.value ?? '')
@@ -11059,68 +11195,17 @@ export class Parser {
           this.recoverInBracket();
           break;
         }
-        // `key: value` in a brace literal, the spelling of JSON and Python: a
-        // `dictionary-arrow-expected` error with a fixit to `key -> value`,
-        // read as that pair. As for a named argument, a token that starts
-        // with `:` opens it (`{a:-1}`), but not `:=` or `::`.
-        if (
-          allowDictionaryMarker &&
-          this.check('OPERATOR') &&
-          this.current.text.startsWith(':') &&
-          !this.current.text.startsWith(':=') &&
-          !this.current.text.startsWith('::')
-        ) {
+        // The entire expression after `:` belongs to the entry, including
+        // loose operators such as `??`, `|>` and `=>`.
+        if (allowDictionaryMarker && isValueColon(this.current)) {
           const colon = this.current;
-          // `->` is spaced on both sides, as an infix operator must be.
-          const arrow =
-            (colon.precededByWhitespace ? '' : ' ') +
-            '->' +
-            (/\s/.test(this.source[colon.start + 1] ?? ' ') ? '' : ' ');
-          const fixits: Fixit[] = [
-            [
-              this.baseOffset + colon.start,
-              this.baseOffset + colon.start + 1,
-              arrow,
-            ],
-          ];
-          this.diagnostics.push({
-            severity: 'error',
-            message: ['dictionary-arrow-expected'],
-            range: [
-              this.baseOffset + colon.start,
-              this.baseOffset + colon.start + 1,
-            ],
-            fixits,
-          });
-          this.consumeNamedArgumentColon();
+          this.consumeValueColon();
           const value = this.parseExpression(0);
           if (value === null) {
             this.reportUnexpected(this.current);
             this.recoverInBracket();
             break;
           }
-          // A value that binds as loosely as `->` or more (`x => x + 1`,
-          // `xs |> sort`) is parenthesized by the fixit: `{"f" -> x => x}`
-          // would read the pair as the parameters of the lambda.
-          const valueStart = this.outerStart(value);
-          const valueEnd = this.outerEnd(value);
-          const looseness = operatorDefByName(
-            operator(value) === 'Function' ? 'MapsTo' : operator(value)
-          )?.precedence;
-          if (
-            valueStart === this.localStart(value) &&
-            valueStart !== undefined &&
-            valueEnd !== undefined &&
-            looseness !== undefined &&
-            looseness <= operatorDefByName('KeyValuePair')!.precedence
-          )
-            fixits.push(
-              [this.baseOffset + valueStart, this.baseOffset + valueStart, '('],
-              [this.baseOffset + valueEnd, this.baseOffset + valueEnd, ')']
-            );
-          // The pair is the element, and the body of a comprehension that
-          // follows (`{k: v for k in ks}`, Python's dictionary
-          // comprehension).
           expr = this.wrap(
             ['KeyValuePair', expr, value] as MathJsonExpression[],
             this.outerStart(expr) ?? colon.start,
@@ -12101,6 +12186,15 @@ function unpatternizeKey(key: MathJsonExpression): MathJsonExpression {
     return offsets ? { sym: name, sourceOffsets: offsets } : { sym: name };
   }
   return key;
+}
+
+/** Maximal munch joins `:` to a prefix operator in `a:-1`. Assignment and
+ * qualified names keep their own tokens. */
+function isValueColon(token: Token): boolean {
+  return token.type === 'OPERATOR' &&
+    token.text.startsWith(':') &&
+    !token.text.startsWith(':=') &&
+    !token.text.startsWith('::');
 }
 
 /** A dictionary key: an unquoted symbol key (`one`) becomes a string

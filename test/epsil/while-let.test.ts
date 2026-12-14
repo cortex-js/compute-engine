@@ -385,7 +385,7 @@ describe('EPSIL WHILE LET — serialize (the lowering spells back as while let)'
         ['MatchCase', 1, ['Block', ['Assign', 'k', 2]]],
         ['MatchCase', '_', ['Break']],
       ])
-    ).toBe('match k {\n  1 => do {k := 2}\n  _ => Break()\n}');
+    ).toBe('match k {\n  1 => {k := 2}\n  _ => Break()\n}');
   });
 
   test('a plain while and an if let are unchanged', () => {

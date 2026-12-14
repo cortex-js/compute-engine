@@ -150,8 +150,8 @@ export function dictionaryAt(
         : token.type === 'VERBATIM_SYMBOL' || token.type === 'STRING'
           ? (token.value ?? undefined)
           : undefined;
-  const isArrow = (token: Token | undefined) =>
-    token?.type === 'OPERATOR' && token.text === '->';
+  const isSeparator = (token: Token | undefined) =>
+    token?.type === 'OPERATOR' && (/^:(?![:=])/.test(token.text) || token.text === '->');
   // The keys of the entries of the literal, up to its closing brace.
   const written: string[] = [];
   let depth = 0;
@@ -191,14 +191,14 @@ export function dictionaryAt(
       tokens[j].type !== 'OPERATOR'
     )
       break;
-    if (depth === 0 && j === entryStart && isArrow(tokens[j + 1])) {
+    if (depth === 0 && j === entryStart && isSeparator(tokens[j + 1])) {
       const key = keyOf(tokens[j]);
       if (key !== undefined) written.push(key);
     }
   }
-  // The entry that holds the offset: in its value once its `->` is written.
+  // The entry that holds the offset: in its value once the separator is written.
   const arrow = tokens[activeEntry + 1];
-  if (isArrow(arrow) && arrow.end <= start) {
+  if (isSeparator(arrow) && arrow.end <= start) {
     const key = keyOf(tokens[activeEntry]);
     return {
       open: tokens[open].start,

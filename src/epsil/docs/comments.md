@@ -67,7 +67,7 @@ the line; a following line that starts with a space continues it:
 /// @key options.grid: boolean -- whether to draw a grid
 /// @default options.grid false
 /// @key options.theme: "light" | "dark" -- the colors
-/// @example plot(x => sin(x), {grid -> true})
+/// @example plot(x => sin(x), {grid: true})
 function plot(series, options = {}) { series }
 ```
 
@@ -95,7 +95,7 @@ Use `@key name: type -- text`, `@sample name source`, and
 type alias Style = dictionary
 
 function draw(series: tuple<any, Style>) { series }
-draw((1, {color -> "crimson"}))
+draw((1, {color: "crimson"}))
 ```
 
 While typing `draw((1, {`, completion offers `color` and `width` with their

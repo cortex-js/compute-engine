@@ -64,8 +64,11 @@ claims.
 
 **Words the grammar claims** — the only ones a plain symbol may not spell —
 are the literals `true`, `false`, `Infinity`, `oo`, `NaN`, `Indeterminate`, and the active
-keywords and word operators `break`, `const`, `continue`, `do`, `else`,
+keywords and word operators `and`, `not`, `or`, `break`, `const`, `continue`, `do`, `else`,
 `export`, `for`, `function`, `if`, `import`, `in`, `match`, `protocol`, `while`.
+
+To keep a name that now spells an operator, enclose it in backticks,
+as in ``let `and` = 2``.
 
 Every other reserved word listed below is an ordinary identifier today: it can
 name a binding, be assigned to, be a `=>` parameter, and be called. The words
@@ -224,6 +227,7 @@ RETURN**, **U+2028 LINE SEPARATOR** or **U+2029 PARAGRAPH SEPARATOR**).
 Inside a string, backslash `\` (**U+005C REVERSE SOLIDUS**) is the escape
 character:
 
+- `\{` and `\}` are literal braces
 - `\0` is the NULL character (**U+0000**)
 - `\\` is a backslash character
 - `\'` is a single quote character
@@ -300,18 +304,16 @@ excluded from all the lines before it.
 
 ### Interpolated Strings
 
-A single-line string or a multiline string can include interpolated expressions
-that are indicated by an expression in parentheses after a backslash (**U+005C
-REVERSE SOLIDUS**). The interpolated expression can contain a string literal,
-but can’t contain an unescaped backslash, or a **new line character** (**U+000A
-LINE FEED**, **U+000D CARRIAGE RETURN**, **U+2028 LINE SEPARATOR**, **U+2029
-PARAGRAPH SEPARATOR**)
+In a single-line or multiline string, enclose an expression in braces
+to insert its value. Keep each expression on one line. It can include nested strings and balanced
+braces. Write `\{` and `\}` for literal braces, or use an extended string
+such as `#"x^{2}"#`. The older `\(expression)` spelling is still accepted.
 
 ```epsil
 "1 2 3"
-"1 2 \("3")"
-"1 2 \(3)"
-"1 2 \(1 + 2)"
+"1 2 {"3"}"
+"1 2 {3}"
+"1 2 {1 + 2}"
 ```
 
 ### Extended String Literal

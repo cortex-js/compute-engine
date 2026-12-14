@@ -133,6 +133,7 @@ export const KEYWORDS_LIST = [
   // an identifier everywhere else, like `type`.
   'parallel',
   // ACTIVE_WORDS — the heads and word operators the parser claims.
+  'and',
   'break',
   'const',
   'continue',
@@ -145,6 +146,8 @@ export const KEYWORDS_LIST = [
   'import',
   'in',
   'match',
+  'not',
+  'or',
   'protocol',
   'while',
 ];
@@ -284,7 +287,7 @@ const NUMBER = {
 // A unit shares the number style. Keep spaced operators and word
 // operators outside the literal, as in `36 km / h` and `2 in xs`.
 const UNIT_FACTOR =
-  /(?!in\b|if\b|is\b|else\b|for\b|where\b|otherwise\b|parallel\b|do\b|while\b|match\b|break\b|continue\b|const\b|function\b|protocol\b|import\b|export\b|true\b|false\b|oo\b|NaN\b|Infinity\b|Indeterminate\b)(?:A\u030A|[a-zA-ZµμΩÅΩÅ])+(?:(?:\^|\*\*)-?[0-9][0-9_]*|⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?/;
+  /(?!and\b|not\b|or\b|in\b|if\b|is\b|else\b|for\b|where\b|otherwise\b|parallel\b|do\b|while\b|match\b|break\b|continue\b|const\b|function\b|protocol\b|import\b|export\b|true\b|false\b|oo\b|NaN\b|Infinity\b|Indeterminate\b)(?:A\u030A|[a-zA-ZµμΩÅΩÅ])+(?:(?:\^|\*\*)-?[0-9][0-9_]*|⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)?/;
 const QUANTITY = {
   className: 'number',
   relevance: 0,
@@ -304,17 +307,19 @@ const QUANTITY = {
 const ESCAPED_CHARACTER = {
   className: 'char.escape',
   variants: [
-    { match: /\\[0\\tnr"']/ },
+    { match: /\\[0\\bfnrst"'{}]/ },
     { match: /\\u\{[0-9a-fA-F]{1,8}\}/ },
     { match: /\\u[0-9a-fA-F]{4}/ },
   ],
 };
 
-// A `\(…)` interpolation embeds an expression inside a string.
+// Accept the older `\(…)` spelling alongside `{…}`.
 const INTERPOLATION = {
   className: 'subst',
-  begin: /\\\(/,
-  end: /\)/,
+  variants: [
+    { begin: /\{/, end: /\}/ },
+    { begin: /\\\(/, end: /\)/ },
+  ],
   contains: ['self'],
 };
 

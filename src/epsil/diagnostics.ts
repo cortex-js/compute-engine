@@ -10,7 +10,7 @@ export type DiagnosticCode =
   | 'decimal-number-expected'
   | 'dictionary-key-value-expected'
   | 'dictionary-entry-expected'
-  | 'dictionary-arrow-expected' // a `key: value` entry in a brace literal (`{a: 1}`, `{"a": 1}`), the spelling of JSON and Python; carries a fixit replacing `:` by `->` and is recovered as the pair `key -> value`
+  | 'dictionary-body-parentheses' // braces after an arrow open a block; wrap a returned dictionary in parentheses
   | 'brace-set-literal' // %0 = the spelling that replaces the opening brace (`set(`, `setFrom([`, or `do {` for a brace that holds one `name = value`, the block of another language) — a set written with braces (`{1, 2}`, `{x for x in xs}`, the pattern `{a, b}`): braces make a dictionary. Carries a fixit and is recovered as the set
   | 'duplicate-dictionary-key' // %0 = key
   | 'eof-expected' // %0 = unexpected symbol
@@ -49,7 +49,7 @@ export type DiagnosticCode =
   | 'misplaced-export' // an `export` statement that is not a direct statement of a program; exports are declarations of the program
   | 'import-not-first' // an `import` statement after a statement that is not an import (comments and pragmas excepted): the imports of a program come first
   | 'import-all-without-from' // `import all` with no `from "…"`: an import of the names that the host supplies names each name
-  | 'invalid-import-specifier' // %0 = `multiline` or `interpolated` — the specifier of `from "…" import` is a single-line string with no `\(…)` interpolation
+  | 'invalid-import-specifier' // %0 = `multiline` or `interpolated` — the specifier of `from "…" import` is a single-line string with no `{…}` interpolation
   | 'empty-import-list' // an `import` statement that names nothing (`import`, `import ()`)
   | 'empty-export-list' // an `export` statement that names nothing
   | 'invalid-export' // %0 = `conformance` — `export` before a conformance (`type T is P { … }`), which declares no name: it goes with its type
@@ -165,7 +165,7 @@ export class FatalParsingError extends Error {
  * included) where an editor inserts `value` at the caret in place of the
  * range, when the caret is in it as the fixit is applied. The fixit of an
  * unclosed single-line string has one: it covers the text of the string
- * after its opening delimiter and after its last `\(…)` hole, so a user who
+ * after its opening delimiter and after its last `{…}` hole, so a user who
  * typed `"Buzz` and stopped closes the string where they stopped. A host
  * without a caret ignores it.
  */

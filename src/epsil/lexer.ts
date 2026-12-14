@@ -301,7 +301,7 @@ export class Lexer {
   }
 
   /** At `/*`. Returns true if the (possibly nested) comment was closed. */
-  private skipBlockComment(): boolean {
+  private skipBlockComment(inLine = false): boolean {
     this.pos += 2; // consume `/*`
     let level = 1;
     while (level > 0 && !this.atEnd()) {
@@ -313,7 +313,10 @@ export class Lexer {
         level -= 1;
         this.pos += 2;
       } else {
-        if (isLinebreak(c)) this._precededByLinebreak = true;
+        if (isLinebreak(c)) {
+          if (inLine) return false;
+          this._precededByLinebreak = true;
+        }
         this.pos += codePointLength(c);
       }
     }
@@ -728,30 +731,13 @@ export class Lexer {
    */
   private scanExtendedString(): Token {
     const start = this.pos;
-    let prefixLen = 0;
-    while (this.cp() === HASH) {
-      prefixLen += 1;
-      this.pos += 1;
-    }
-    this.pos += 1; // opening quote (guaranteed by the caller)
-
-    let value = '';
-    let found = false;
-    while (!this.atEnd()) {
-      const c = this.cp();
-      if (isLinebreak(c)) break;
-      if (c === QUOTE) {
-        let k = 0;
-        while (k < prefixLen && this.codeAt(this.pos + 1 + k) === HASH) k += 1;
-        if (k === prefixLen) {
-          found = true;
-          this.pos += 1 + prefixLen;
-          break;
-        }
-      }
-      value += String.fromCodePoint(c);
-      this.pos += codePointLength(c);
-    }
+    while (this.cp() === HASH) this.pos += 1;
+    const prefixLen = this.pos - start;
+    const found = this.skipExtendedString(prefixLen);
+    const value = this.source.slice(
+      start + prefixLen + 1,
+      found ? this.pos - prefixLen - 1 : this.pos
+    );
 
     const diagnostics: DiagnosticMessage[] = [];
     if (!found)
@@ -763,6 +749,20 @@ export class Lexer {
       parts: [value],
       diagnostics: diagnostics.length > 0 ? diagnostics : undefined,
     });
+  }
+
+  /** At the opening quote after the hashes. Stop before a line break. */
+  private skipExtendedString(prefixLen: number): boolean {
+    this.pos += 1;
+    const suffix = '"' + '#'.repeat(prefixLen);
+    while (!this.atEnd() && !this.atLinebreak()) {
+      if (this.source.startsWith(suffix, this.pos)) {
+        this.pos += suffix.length;
+        return true;
+      }
+      this.pos += codePointLength(this.cp());
+    }
+    return false;
   }
 
   //
@@ -778,13 +778,14 @@ export class Lexer {
 
   /**
    * A single-line string. Produces a `STRING` token whose `parts` are cooked
-   * text segments interleaved with raw `\(…)` interpolation spans.
+   * text segments interleaved with raw `{…}` interpolation spans.
    */
   private scanSingleLineString(): Token {
     const start = this.pos;
     this.pos += 1; // opening quote
 
     const diagnostics: DiagnosticMessage[] = [];
+    let unmatchedBraces: number[] | undefined;
     const parts: StringPart[] = [];
     let current = '';
     let found = false;
@@ -797,14 +798,14 @@ export class Lexer {
         break;
       }
       if (isLinebreak(c)) break;
-      if (c === BACKSLASH && this.cp(1) === LPAREN) {
-        // Interpolation `\(…)`
+      if (c === LBRACE || (c === BACKSLASH && this.cp(1) === LPAREN)) {
         parts.push(current);
         current = '';
         parts.push(this.scanInterpolationSpan(diagnostics, true));
       } else if (c === BACKSLASH) {
         current += this.scanEscapeSequence(diagnostics);
       } else {
+        if (c === RBRACE) (unmatchedBraces ??= []).push(this.pos);
         current += String.fromCodePoint(c);
         this.pos += codePointLength(c);
       }
@@ -824,50 +825,91 @@ export class Lexer {
     // Represent the empty string as a single empty cooked segment.
     if (parts.length === 0) parts.push('');
 
+    // Report a bare brace only for a closed, otherwise valid string.
+    if (unmatchedBraces !== undefined && diagnostics.length === 0)
+      diagnostics.push(['unexpected-symbol', '}']);
     return this.makeToken('STRING', start, {
       parts,
+      unmatchedBraces,
       diagnostics: diagnostics.length > 0 ? diagnostics : undefined,
     });
   }
 
+  /** The highlighter can enter a multiline string partway through. */
+  static interpolationAt(source: string, start: number, inLine: boolean): SourceSpan {
+    const lexer = new Lexer(source);
+    lexer.pos = start;
+    return lexer.scanInterpolationSpan([], inLine);
+  }
+
   /**
-   * At the `\` of a `\(…)` interpolation. Consumes through the matching `)` and
-   * returns the raw span of the inner expression (parsed later, offset-shifted,
-   * by the Phase 2 parser).
-   *
-   * Limitation: the closing `)` is located by paren-depth counting, which does
-   * not skip over a `)` that appears inside a nested string literal within the
-   * interpolation. The Phase 2 sub-parse tolerates this; a nested-string-aware
-   * scan can be added then if needed.
-   *
-   * In a single-line string (`inLine`), a hole that reaches the end of its
-   * line without its `)` ends before the last `"` of the line, which then
-   * closes the string: `"n = \(n"` misses one `)`, not a `)` and a `"`.
+   * Find the matching brace (or parenthesis for the older `\(…)` spelling).
+   * Use a stack so strings inside expressions can themselves interpolate
+   * without recursing on the JavaScript stack. A hole ends on the same line.
    */
   private scanInterpolationSpan(
     diagnostics: DiagnosticMessage[],
     inLine = false
   ): SourceSpan {
-    this.pos += 2; // consume `\(`
+    const braced = this.cp() === LBRACE;
+    const closer = braced ? RBRACE : RPAREN;
+    this.pos += braced ? 1 : 2;
     const start = this.pos;
-    let depth = 1;
+    const stack = [closer];
     while (!this.atEnd()) {
       const c = this.cp();
-      if (isLinebreak(c)) break; // interpolation cannot cross a line
-      if (c === LPAREN) depth += 1;
-      else if (c === RPAREN) {
-        depth -= 1;
-        if (depth === 0) break;
+      if (isLinebreak(c)) break;
+      const end = stack[stack.length - 1];
+      if (c === end) {
+        if (stack.length === 1) break;
+        stack.pop();
+      } else if (end === QUOTE) {
+        if (c === LBRACE) stack.push(RBRACE);
+        else if (c === BACKSLASH) {
+          if (this.cp(1) === LPAREN) {
+            stack.push(RPAREN);
+            this.pos += 2;
+          } else this.scanEscapeSequence([]);
+          continue;
+        }
+      } else if (end === DOLLAR) {
+        if (c === BACKSLASH && this.cp(1) === DOLLAR) this.pos += 1;
+      } else if (end !== BACKTICK) {
+        if (c === QUOTE || c === BACKTICK || c === DOLLAR) stack.push(c);
+        else if (c === HASH) {
+          const prefix = this.pos;
+          while (this.cp() === HASH) this.pos += 1;
+          if (this.cp() === QUOTE) this.skipExtendedString(this.pos - prefix);
+          continue;
+        } else if (c === SLASH && this.cp(1) === SLASH) {
+          this.skipUntilLinebreak();
+          break;
+        } else if (c === SLASH && this.cp(1) === STAR) {
+          const comment = this.pos;
+          if (!this.skipBlockComment(true)) {
+            // Recover at the delimiter so the sub-parser can report the
+            // unterminated comment without losing the rest of the string.
+            this.pos = comment + 2;
+            while (!this.atEnd() && !this.atLinebreak() && this.cp() !== end)
+              this.pos += codePointLength(this.cp());
+          }
+          continue;
+        } else if (
+          (end === RBRACE && c === LBRACE) ||
+          (end === RPAREN && c === LPAREN)
+        )
+          stack.push(end);
       }
       this.pos += codePointLength(c);
     }
-    if (this.cp() !== RPAREN && inLine) {
+    if (this.cp() !== closer && inLine) {
+      // Keep the final quote for the enclosing string in `"value {x"`.
       const lastQuote = this.source.lastIndexOf('"', this.pos - 1);
       if (lastQuote >= start) this.pos = lastQuote;
     }
     const span: SourceSpan = { start, end: this.pos };
-    if (this.cp() === RPAREN) this.pos += 1;
-    else diagnostics.push(['closing-bracket-expected', ')']);
+    if (this.cp() === closer) this.pos += 1;
+    else diagnostics.push(['closing-bracket-expected', braced ? '}' : ')']);
     return span;
   }
 
@@ -893,6 +935,7 @@ export class Lexer {
     this.skipLinebreak();
 
     const diagnostics: DiagnosticMessage[] = [];
+    let unmatchedBraces: number[] | undefined;
 
     // Collect lines. Each line is an ordered list of segments (cooked string /
     // interpolation span) plus a `continues` flag (line ended with `\`).
@@ -934,7 +977,7 @@ export class Lexer {
         continue;
       }
 
-      if (c === BACKSLASH && this.cp(1) === LPAREN) {
+      if (c === LBRACE || (c === BACKSLASH && this.cp(1) === LPAREN)) {
         if (text) segments.push(text);
         text = '';
         segments.push(this.scanInterpolationSpan(diagnostics));
@@ -946,6 +989,7 @@ export class Lexer {
         continue;
       }
 
+      if (c === RBRACE) (unmatchedBraces ??= []).push(this.pos);
       text += String.fromCodePoint(c);
       this.pos += codePointLength(c);
     }
@@ -997,8 +1041,12 @@ export class Lexer {
     }
     if (acc || parts.length === 0) parts.push(acc);
 
+    // Report a bare brace only for a closed, otherwise valid string.
+    if (unmatchedBraces !== undefined && diagnostics.length === 0)
+      diagnostics.push(['unexpected-symbol', '}']);
     return this.makeToken('STRING', start, {
       parts,
+      unmatchedBraces,
       diagnostics: diagnostics.length > 0 ? diagnostics : undefined,
     });
   }

@@ -14759,9 +14759,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   },
 
   Dictionary: {
-    examples: ['{"a" -> 1, "b" -> 2}["b"]'],
+    examples: ['{"a": 1, "b": 2}["b"]'],
     description:
-      'A collection of key -> value entries with string keys (`{x -> 1, y -> 2}` in Epsil).',
+      'A collection of entries with string keys (`{x: 1, y: 2}` in Epsil).',
     // Boxing intercepts `["Dictionary", …]` structurally and constructs the
     // dictionary VALUE directly (`box.ts`), BEFORE definition lookup — so no
     // handler on this definition ever runs. It exists so `Dictionary` is a
@@ -14849,7 +14849,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   },
 
   Keys: {
-    examples: ['Keys({"a" -> 1, "b" -> 2})'],
+    examples: ['Keys({"a": 1, "b": 2})'],
     description: 'Return a list of the keys of a dictionary.',
     complexity: 8200,
     // A restricted collection, `[1,2]{c}`, is ONE held restriction over the list
@@ -14863,7 +14863,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     parameters: [
       {
         description: 'The dictionary whose keys are listed.',
-        sample: '{"a" -> 1, "b" -> 2}',
+        sample: '{"a": 1, "b": 2}',
       },
     ],
     // Complete precondition: the evaluate guard (`isDictionary`) is the
@@ -14885,7 +14885,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   },
 
   Values: {
-    examples: ['Values({"a" -> 1, "b" -> 2})'],
+    examples: ['Values({"a": 1, "b": 2})'],
     description: 'Return a list of the values of a dictionary.',
     complexity: 8200,
     // A restricted collection, `[1,2]{c}`, is ONE held restriction over the list
@@ -14900,7 +14900,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       {
         description:
           'The dictionary whose values are listed, in the order of its entries.',
-        sample: '{"a" -> 1, "b" -> 2}',
+        sample: '{"a": 1, "b": 2}',
       },
     ],
     type: ([dict], context) => {
@@ -18794,7 +18794,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   //
 
   Field: {
-    examples: ['{x -> 1, y -> 2}.y'],
+    examples: ['{x: 1, y: 2}.y'],
     description: [
       'Return the named field of a value: `p.x` in Epsil.',
       'On a record or dictionary value, `Field(d, "x")` behaves exactly as `d["x"]` (`At` semantics, including the absence marker for a key a dictionary may not have).',
@@ -18808,7 +18808,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       value: {
         description:
           'The record, the dictionary, or the value of a nominal type with named fields.',
-        sample: '{x -> 1, y -> 2}',
+        sample: '{x: 1, y: 2}',
       },
       field: { description: 'The name of the field.', sample: '"y"' },
     },
@@ -21427,7 +21427,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   DeleteAt: {
     examples: [
       'DeleteAt([1, 2, 3, 4], 2)',
-      'DeleteAt({a -> 1, b -> "x"}, "b")',
+      'DeleteAt({a: 1, b: "x"}, "b")',
     ],
     description: [
       'Return a copy of the indexed collection with the element at the 1-based `index` removed.',
@@ -21609,7 +21609,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     examples: [
       'ReplaceAt([1, 2, 3], 2, 20)',
       'ReplaceAt([[1, 2], [3, 4]], 2, 1, 9)',
-      'ReplaceAt({a -> 1}, "b", 2)',
+      'ReplaceAt({a: 1}, "b", 2)',
     ],
     description: [
       'Return a copy of the indexed collection with the element at the 1-based `index` replaced by `element`.',

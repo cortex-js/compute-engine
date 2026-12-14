@@ -36,7 +36,7 @@ export type TokenType =
 
 /**
  * A raw source span, used for the interpolation holes of a {@link STRING}
- * token (`\(…)`) and for the inner content of a {@link LATEX_ISLAND}.
+ * token (`{…}`) and for the inner content of a {@link LATEX_ISLAND}.
  *
  * `start`/`end` are offsets into the original source (half-open: the slice is
  * `source.slice(start, end)`). The parser re-parses this span, offset-shifted,
@@ -53,8 +53,8 @@ export interface SourceSpan {
  * - A `string` is a **cooked** text segment: escape sequences have already
  *   been resolved and (for multiline strings) indentation stripped and line
  *   breaks normalized to `\n`.
- * - A {@link SourceSpan} is the raw span of a `\(…)` interpolation hole (the
- *   expression source between the parentheses), to be parsed later.
+ * - A {@link SourceSpan} is the raw span of a `{…}` interpolation hole (the
+ *   expression source between the delimiters), to be parsed later.
  */
 export type StringPart = string | SourceSpan;
 
@@ -102,9 +102,12 @@ export interface Token {
 
   /**
    * For `STRING` tokens: the cooked text segments interleaved with the raw
-   * spans of `\(…)` interpolation holes. See {@link StringPart}.
+   * spans of `{…}` interpolation holes. See {@link StringPart}.
    */
   parts?: StringPart[];
+
+  /** Offsets of unescaped closing braces in the text of a string. */
+  unmatchedBraces?: number[];
 
   /**
    * For `LATEX_ISLAND` tokens: the span of the inner LaTeX content (between

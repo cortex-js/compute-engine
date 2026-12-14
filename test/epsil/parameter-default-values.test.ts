@@ -330,7 +330,7 @@ describe('PARAMETER DEFAULT VALUES — invalid defaults', () => {
     ).toEqual([
       'static-type-error',
       'expected `string`, got `2` at `2`',
-      '(k: string = c) => do {k}',
+      '(k: string = c) => {k}',
       'incompatible-type',
     ]);
   });
@@ -1195,7 +1195,7 @@ describe('PARAMETER DEFAULT VALUES — print', () => {
       ['Optional', 's', "'hi'"],
     ]);
     expect(serializeEpsil(literal.json)).toBe(
-      '(x, k: number = 2, d = {}, s = "hi") => do {k * x}'
+      '(x, k: number = 2, d = {}, s = "hi") => {k * x}'
     );
   });
 

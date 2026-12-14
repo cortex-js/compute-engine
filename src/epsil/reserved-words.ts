@@ -60,6 +60,7 @@ export const LITERAL_WORDS: ReadonlySet<string> = new Set<string>([
  * reserved words at all.
  */
 export const ACTIVE_WORDS: ReadonlySet<string> = new Set<string>([
+  'and',
   'break',
   'const',
   'continue',
@@ -72,6 +73,8 @@ export const ACTIVE_WORDS: ReadonlySet<string> = new Set<string>([
   'import',
   'in',
   'match',
+  'not',
+  'or',
   'protocol',
   'while',
 ]);
@@ -107,7 +110,7 @@ export const CONTEXTUAL_STATEMENT_WORDS: ReadonlySet<string> = new Set<string>([
 export const RESERVED_WORDS = new Set<string>([
   'abstract', // Not in use
   'at', // Not in use
-  'and', // Not in use
+  'and', // ACTIVE — logical operator
   'as', // CONTEXTUAL — `name as local` in an `import` or `export` list
   'async', // Not in use
   'assert', // Not in use
@@ -159,12 +162,12 @@ export const RESERVED_WORDS = new Set<string>([
   'NaN', // LITERAL — numeric literal (Not a Number)
   'native', // Not in use
   'new', // Not in use
-  'not', // Not in use
+  'not', // ACTIVE — logical operator
   'of', // Not in use
   'on', // Not in use
   'oo', // LITERAL — numeric literal, input alias for `Infinity`
   'optional', // Not in use
-  'or', // Not in use
+  'or', // ACTIVE — logical operator
   'package', // Not in use
   'private', // Not in use
   'protected', // Not in use

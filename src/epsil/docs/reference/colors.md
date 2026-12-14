@@ -74,7 +74,7 @@ its space.
 
 ```epsil
 let c = rgb(1, 0, 0)
-(c.update({g -> 0.5}), c.update({alpha -> 0.5}), c.update({l -> 0.8}).hex)
+(c.update({g: 0.5}), c.update({alpha: 0.5}), c.update({l: 0.8}).hex)
 // ➔ (Rgb(1, 0.5, 0), Rgb(1, 0, 0, 0.5), "#ff9989")
 ```
 
@@ -110,7 +110,7 @@ look almost alike.
 are also the library functions `colorMatches(c, d, tolerance)` and
 `colorUpdate(c, {…})`. They work on a color also when your program declares
 a protocol function named `matches` or `update` for its own types: in a
-function whose parameter has no type, `c => c.update({alpha -> 0.5})` reaches
+function whose parameter has no type, `c => c.update({alpha: 0.5})` reaches
 the member of a color for a color, and the protocol function for a value of
 one of your types.
 
@@ -354,17 +354,17 @@ colorToString(oklch(0.7, 0.15, 30), "oklch")
 MathJSON `ColorUpdate` · `(color: color, channels: dictionary) -> color`
 
 - `color` — The color to copy. Sample: `rgb(1, 0, 0)`.
-- `channels` — The channels to replace and their values: `{l -> 0.8}`, `{r -> 0, b -> 1}`, `{alpha -> 0.5}`. Sample: `{l -> 0.8}`.
+- `channels` — The channels to replace and their values: `{l: 0.8}`, `{r: 0, b: 1}`, `{alpha: 0.5}`. Sample: `{l: 0.8}`.
 
 A copy of a color with some channels replaced. The keys of the dictionary are of one model: `r`, `g`, `b` (sRGB, the result is an Rgb color) or `l`, `c`, `h` (OKLCh, the result is an Oklch color); `alpha` goes with either, or alone, and then the result is in the color space of the color. Keys of the two models together are an `expected-value` error, a key that is not a channel is an `unknown-field` error, and a value that is not a number is an `incompatible-type` error
 
 ```epsil
-colorUpdate(rgb(1, 0, 0), {l -> 0.8})
+colorUpdate(rgb(1, 0, 0), {l: 0.8})
 // ➔ Oklch(0.8, 0.25768330773615683, 29.2338851923426)
 ```
 
 ```epsil
-colorUpdate(rgb(1, 0, 0), {alpha -> 0.5})
+colorUpdate(rgb(1, 0, 0), {alpha: 0.5})
 // ➔ Rgb(1, 0, 0, 0.5)
 ```
 

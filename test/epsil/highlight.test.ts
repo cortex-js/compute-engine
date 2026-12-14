@@ -335,6 +335,20 @@ describe('EPSIL HIGHLIGHT', () => {
     expect(run('let y')).toEqual(['definitionKeyword', null, 'variableName']);
   });
 
+  test('brace interpolation distinguishes code and escaped text', () => {
+    expect(styles(String.raw`"\{a\} {x}"`)).toEqual([
+      ['"', 'string'],
+      ['\\{', 'escape'],
+      ['a', 'string'],
+      ['\\}', 'escape'],
+      [' ', 'string'],
+      ['{', 'escape'],
+      ['x', 'variableName'],
+      ['}', 'escape'],
+      ['"', 'string'],
+    ]);
+  });
+
   test('strings nested in interpolations, many levels deep', () => {
     let source = 'x';
     for (let i = 0; i < 200; i++) source = `"\\(${source})"`;

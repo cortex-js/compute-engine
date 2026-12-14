@@ -319,11 +319,11 @@ trim(["-a+", "+b-"], ["-", "+"])
 // ➔ ["a", "b"]
 ```
 
-A string literal can include the value of an expression with `\(…)`:
+A string literal can include the value of an expression with `{…}`:
 
 ```epsil
 let n = 7
-"n = \(n)"
+"n = {n}"
 // ➔ "n = 7"
 ```
 
@@ -360,7 +360,7 @@ Return information about an expression as a dictionary: its kind (symbol, consta
 
 ```epsil
 about(pi)
-// ➔ {"name" -> "Pi", "kind" -> "constant", "type" -> "real<3.141592653589793..3.141592653589794>", "description" -> "The constant π ≈ 3.14159, the ratio of a circle's circumference to its diameter.", "examples" -> ["N(Pi)","Cos(Pi)"], "wikidata" -> "Q167"}
+// ➔ {"name": "Pi", "kind": "constant", "type": "real<3.141592653589793..3.141592653589794>", "description": "The constant π ≈ 3.14159, the ratio of a circle's circumference to its diameter.", "examples": ["N(Pi)","Cos(Pi)"], "wikidata": "Q167"}
 ```
 
 ### angle
@@ -383,7 +383,7 @@ angle(A, B, C)
 Attach metadata or style annotations to an expression.
 
 ```epsil
-Annotated(x^2, {"color" -> "blue"})
+Annotated(x^2, {"color": "blue"})
 // ➔ x^2
 ```
 
@@ -805,8 +805,8 @@ MathJSON `FindRoot` · `(equations: any, params: any, options: dictionary?) -> d
 
 - `equations` — An equation, a residual expression read as `= 0`, or a list of either. Sample: `x^2 - 2`.
 - `params` — The list of parameter specs: a symbol, `(a, a0)` with a start value, or `(a, a0, lo, hi)` with bounds. Sample: `[(x, 1)]`.
-- `options` — The options of the search; an unknown key is an error. Sample: `{global -> {x -> [0, 2]}}`.
-  - `global` (`dictionary<list<real>>`) — The parameters (at most two) to search over a range `[lo, hi]` or `[lo, hi, step]` for the lowest sum of squared residuals. Sample: `{x -> [0, 2]}`.
+- `options` — The options of the search; an unknown key is an error. Sample: `{global: {x: [0, 2]}}`.
+  - `global` (`dictionary<list<real>>`) — The parameters (at most two) to search over a range `[lo, hi]` or `[lo, hi, step]` for the lowest sum of squared residuals. Sample: `{x: [0, 2]}`.
 
 FindRoot(equations, params): numerically find parameter values that zero the residuals. `equations` is an equation (`lhs == rhs`), a bare residual expression (read as `= 0`), or a list of either. `params` is a list of specs (a bare symbol, `(a, a0)`, or `(a, a0, lo, hi)` with box constraints), matching `findFit`. Returns a record &#123;parameters, converged, stationary, residualNorm, iterations&#125;.
 
@@ -818,7 +818,7 @@ When the residual is above `tolerance`, the residual itself must confirm the Jac
 
 ```epsil
 findRoot(x^2 - 2, [(x, 1)])
-// ➔ {"parameters" -> {"x" -> 1.4142135624638652}, "converged" -> true, "residualNorm" -> 2.567368539985182e-10, "iterations" -> 4, "stationary" -> true}
+// ➔ {"parameters": {"x": 1.4142135624638652}, "converged": true, "residualNorm": 2.567368539985182e-10, "iterations": 4, "stationary": true}
 ```
 
 ### Function

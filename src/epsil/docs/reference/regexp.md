@@ -76,7 +76,7 @@ The record holds `match`, `range`, `groups` and `names`; the result is `nothing`
 
 ```epsil
 stringMatch("abc123def", regExp("[0-9]+"))
-// ➔ {"match" -> "123", "range" -> Range(4, 6), "groups" -> [], "names" -> {->}}
+// ➔ {"match": "123", "range": Range(4, 6), "groups": [], "names": {}}
 ```
 
 ### stringMatchAll
@@ -92,5 +92,5 @@ Each record has the same shape as `stringMatch`.
 
 ```epsil
 stringMatchAll("a1b22c333", regExp("[0-9]+"))
-// ➔ [{"match" -> "1", "range" -> Range(2, 2), "groups" -> [], "names" -> {->}},{"match" -> "22", "range" -> Range(4, 5), "groups" -> [], "names" -> {->}},{"match" -> "333", "range" -> Range(7, 9), "groups" -> [], "names" -> {->}}]
+// ➔ [{"match": "1", "range": Range(2, 2), "groups": [], "names": {}},{"match": "22", "range": Range(4, 5), "groups": [], "names": {}},{"match": "333", "range": Range(7, 9), "groups": [], "names": {}}]
 ```

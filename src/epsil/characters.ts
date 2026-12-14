@@ -241,6 +241,8 @@ const INVISIBLE_CHARS: (number | [number, number])[] = expand([
 // When escaped, these characters are escaped to the specified special escape
 // sequence
 export const ESCAPED_CHARS = new Map([
+  [0x007b, '\\{'],
+  [0x007d, '\\}'],
   [0x0000, '\\0'],
   // [    // 0x0007,  '\\a'], // Alert
   [0x0008, '\\b'], // Backspace
@@ -256,6 +258,8 @@ export const ESCAPED_CHARS = new Map([
 ]);
 
 export const REVERSED_ESCAPED_CHARS = new Map([
+  [0x007b, 0x007b],
+  [0x007d, 0x007d],
   [0x0030, 0x0000], // "\0"
   [0x005c, 0x005c], // "\\"
   [0x0027, 0x0027], // "\'"

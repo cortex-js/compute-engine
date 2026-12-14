@@ -486,7 +486,7 @@ describe('EPSIL LOOP SPELLING', () => {
     ['while c { x }', 'while c {x}'],
     ['while x > 0 { x - 1 }', 'while x > 0 {x - 1}'],
     // A negated condition survives the guard's own `Not`.
-    ['while !done { step() }', 'while !done {step()}'],
+    ['while !done { step() }', 'while not done {step()}'],
     ['for x in xs { }', 'for x in xs {}'],
     ['while c { }', 'while c {}'],
     // Several statements, inline: `;`-separated, as in any brace block.

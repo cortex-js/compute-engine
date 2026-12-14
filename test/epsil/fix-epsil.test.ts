@@ -24,14 +24,20 @@ function fix(source: string): string {
 
 describe('fixEpsil: the rewrites', () => {
   test.each([
-    ['And(p, Not(q))', 'p && !q'],
+    ['"ok: {p && !q}"', '"ok: {p and not q}"'],
+    ['!a == b && !f(t)', '(not a) == b and not f(t)'],
+    ['a !in xs || b!', 'a not in xs or b!'],
+    ['x => do { 1 }', 'x => { 1 }'],
+    ['x => ({value -> x})', 'x => ({value: x})'],
+    ['"Hello \\(name)"', '"Hello {name}"'],
+    ['And(p, Not(q))', 'p and not q'],
     ['Element(x, [1, 2, 3])', 'x in [1, 2, 3]'],
     ['Coalesce(d.missing, 0)', 'd.missing ?? 0'],
-    ['Not(false)', '!false'],
+    ['Not(false)', 'not false'],
     ['List(1, 2, 3)', '[1, 2, 3]'],
     [
       'Dictionary(KeyValuePair("a", 1), KeyValuePair("b", 2))',
-      '{"a" -> 1, "b" -> 2}',
+      '{"a": 1, "b": 2}',
     ],
     ['Pipe([3, 1, 2], sort)', '[3, 1, 2] |> sort'],
     ['Length(xs) + Abs(x - phi)', 'length(xs) + abs(x - phi)'],
@@ -336,9 +342,9 @@ describe('epsilIdioms', () => {
         start: 0,
         end: 14,
         text: 'And(p, Not(q))',
-        replacement: '(p && Not(q))',
+        replacement: '(p and Not(q))',
       },
-      { start: 7, end: 13, text: 'Not(q)', replacement: '!q' },
+      { start: 7, end: 13, text: 'Not(q)', replacement: 'not q' },
     ]);
   });
 });

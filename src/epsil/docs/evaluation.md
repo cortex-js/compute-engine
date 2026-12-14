@@ -102,20 +102,20 @@ does. The entry is added when `d` has no key `k`, and its value is replaced
 otherwise. Another name that holds the old dictionary keeps it:
 
 ```epsil
-let d = {"a" -> 1}
+let d = {"a": 1}
 let e = d
 d["b"] = 2
 d["a"] = 5
 (d, e)
-// ➔ ({"a" -> 5, "b" -> 2}, {"a" -> 1})
+// ➔ ({"a": 5, "b": 2}, {"a": 1})
 ```
 
 A local whose first value is a dictionary holds a dictionary of any keys
 later, with values of the widened type of its first values: after
-`let d = {"a" -> 1}`, `d["b"] = "x"` is an error, and `d` keeps its value.
+`let d = {"a": 1}`, `d["b"] = "x"` is an error, and `d` keeps its value.
 Declare the type (`let d: dictionary<number | string> = …`) to hold values of
 more types. A local whose first value is a record with values of several
-types (`{ok -> true, x -> 1}`) keeps its fields, and a write of another key
+types (`{ok: true, x: 1}`) keeps its fields, and a write of another key
 is an error too. A key in a nested target (`d["a"][1] = 9`), and a key with
 no value when the write runs, are the error `assignment-to-list-element`. Each write copies the dictionary, so a write
 costs time in proportion to the number of entries.
@@ -605,11 +605,11 @@ function step() {
       let n = 0
       for dy in -1..1 {
         for dx in -1..1 {
-          if dx != 0 || dy != 0 { n += cur[cell(x + dx, y + dy)] }
+          if dx != 0 or dy != 0 { n += cur[cell(x + dx, y + dy)] }
         }
       }
       let alive = cur[cell(x, y)]
-      next[cell(x, y)] = if n == 3 || (alive == 1 && n == 2) { 1 } else { 0 }
+      next[cell(x, y)] = if n == 3 or (alive == 1 and n == 2) { 1 } else { 0 }
     }
   }
   swap(cur, next)

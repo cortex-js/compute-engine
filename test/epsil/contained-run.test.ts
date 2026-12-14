@@ -41,7 +41,7 @@ describe('CONTAINED RUN — writes outside the run are refused', () => {
   test('a definition built at run time does not write the root', () => {
     const r = contained(
       'let draw = 1',
-      String.raw`Evaluate(Parse("\\mathrm{draw} := 43"))`,
+      String.raw`Evaluate(Parse(#"\mathrm{draw} := 43"#))`,
       'draw'
     );
     expect(r.value).toEqual(refused('draw'));

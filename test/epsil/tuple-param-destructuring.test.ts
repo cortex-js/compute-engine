@@ -273,7 +273,7 @@ describe('EPSIL TUPLE PARAMETER DESTRUCTURING — serialization', () => {
   };
 
   test('a destructuring lambda serializes with the doubled parentheses', () => {
-    expect(roundTrip('((p, q)) => p && q')).toBe('((p, q)) => p && q');
+    expect(roundTrip('((p, q)) => p && q')).toBe('((p, q)) => p and q');
   });
 
   test('mixed and nested patterns serialize', () => {

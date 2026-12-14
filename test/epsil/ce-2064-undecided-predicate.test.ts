@@ -54,7 +54,7 @@ describe('CE-2064: undecided predicate warning', () => {
         'undecided-predicate',
         'filter',
         '(x ^ 3, z ^ 2 + y)',
-        '!(z ^ 2 + y == 0)',
+        'not z ^ 2 + y == 0',
         '0',
       ],
     ]);

@@ -70,7 +70,7 @@ describe('CE-1303: while with an undecided condition', () => {
     const r = run('let i = 0\nwhile !done { i = i + 1 }\ni');
     expect(r.value).toBe('0');
     expect(r.diagnostics).toHaveLength(1);
-    expect(r.diagnostics[0]).toContain('incompatible type: boolean at `!done`');
+    expect(r.diagnostics[0]).toContain('incompatible type: boolean at `not done`');
   });
 
   test('a body of two statements', () => {

@@ -1,12 +1,12 @@
 A proposition can name a condition on data or stand for a truth value.
 The question you ask determines how to test it.
 
-**Does this value pass?** Combine comparisons with `&&` for “and”, `||`
-for “or” and a prefix `!` for “not”.
+**Does this value pass?** Combine comparisons with `and` and `or`.
+Use `not` to negate a condition.
 
 ```epsil
 let n = 7
-n > 0 && n < 10
+n > 0 and n < 10
 // ➔ true
 ```
 
@@ -25,6 +25,6 @@ to test every assignment. The formula below holds only when `p` is true
 and `q` is false.
 
 ```epsil
-[isSatisfiable(p && !q), isTautology(p && !q)]
+[isSatisfiable(p and not q), isTautology(p and not q)]
 // ➔ [true,false]
 ```

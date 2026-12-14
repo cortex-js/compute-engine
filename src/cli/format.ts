@@ -191,6 +191,8 @@ export function epsilValueText(value: Expression): string {
     for (const name of CALL_FORM_FUNCTIONS)
       functions[name] = serializeEpsil(name, spelling);
     return toAsciiMath(shown, {
+      epsilLiterals: true,
+      operators: { And: ['and', 4], Or: ['or', 3], Not: ['not ', 5] },
       symbols,
       functions,
       numbers: explicitProductText,

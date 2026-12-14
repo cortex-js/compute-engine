@@ -202,7 +202,7 @@ type NameAt = {
  * it (``std::`pi` `` names the raw symbol `pi`).
  *
  * The result is `null` in the text of a string (a name in an interpolation
- * hole, `"\(x + 1)"`, is code), in a LaTeX island or in a comment, on a name
+ * hole, `"{x + 1}"`, is code), in a LaTeX island or in a comment, on a name
  * that nothing defines, and on a name that is not a use of a binding: a type
  * name of the engine (`real`), a field name after `.`, a field label in a
  * type (`tuple<x: real>`), the label of a named argument of a library
@@ -373,7 +373,7 @@ function nameAt(
 }
 
 /** The tokens of `source` between `from` and `to`, in source order and with
- * offsets of `source`. A string with interpolation holes (`"\(x + 1)"`) is
+ * offsets of `source`. A string with interpolation holes (`"{x + 1}"`) is
  * replaced by the tokens of its holes: a hole is code, and the parser reads
  * it from the same span. */
 function codeTokens(

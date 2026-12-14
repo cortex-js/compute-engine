@@ -1848,8 +1848,8 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       '`unknown-field` error, and a value that is not a number is an ' +
       '`incompatible-type` error',
     examples: [
-      'ColorUpdate(Rgb(1, 0, 0), {l -> 0.8})',
-      'ColorUpdate(Rgb(1, 0, 0), {alpha -> 0.5})',
+      'ColorUpdate(Rgb(1, 0, 0), {l: 0.8})',
+      'ColorUpdate(Rgb(1, 0, 0), {alpha: 0.5})',
     ],
     complexity: 8000,
     signature: COLOR_UPDATE_SIGNATURE,
@@ -1857,8 +1857,8 @@ export const COLORS_LIBRARY: SymbolDefinitions = {
       color: { description: 'The color to copy.', sample: 'rgb(1, 0, 0)' },
       channels: {
         description:
-          'The channels to replace and their values: `{l -> 0.8}`, `{r -> 0, b -> 1}`, `{alpha -> 0.5}`.',
-        sample: '{l -> 0.8}',
+          'The channels to replace and their values: `{l: 0.8}`, `{r: 0, b: 1}`, `{alpha: 0.5}`.',
+        sample: '{l: 0.8}',
       },
     },
     evaluate: ([color, channels], { engine: ce }) =>

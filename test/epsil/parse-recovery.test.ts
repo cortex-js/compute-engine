@@ -21,20 +21,30 @@ function fixed(source: string): string | undefined {
   return source.slice(0, start) + text + source.slice(end);
 }
 
-describe('EPSIL RECOVERY — a block written without `do`', () => {
+describe('EPSIL RECOVERY — braces after an arrow', () => {
   test.each([
-    [
-      'timer(100, t => { let s = 0\nwhile true { s = s + 1 } })',
-      'timer(100, t => do { let s = 0\nwhile true { s = s + 1 } })',
-    ],
-    ['f(t => { let s = 0\n s })', 'f(t => do { let s = 0\n s })'],
-    [
-      'let g = t => { if t > 0 { 1 } else { 2 } }',
-      'let g = t => do { if t > 0 { 1 } else { 2 } }',
-    ],
-  ])('%j', (source, result) => {
+    ['let x = { let t = 2; t }', 'let x = do { let t = 2; t }'],
+    ['f({ if t > 0 { 1 } else { 2 } })', 'f(do { if t > 0 { 1 } else { 2 } })'],
+  ])('a block in expression position needs do: %j', (source, result) => {
     expect(diagnosticsOf(source)).toEqual([['brace-set-literal', '{']]);
     expect(fixed(source)).toBe(result);
+    expect(diagnosticsOf(result)).toEqual([]);
+  });
+
+  test.each([
+    ['x => {a -> x}', 'x => ({a -> x})'],
+    ['x => {a: x}', 'x => ({a: x})'],
+    ['x => {total: 2 + 3}', 'x => ({total: 2 + 3})'],
+    ['x => {ok: true and x}', 'x => ({ok: true and x})'],
+    ['x => {id: f(x)}', 'x => ({id: f(x)})'],
+    ['x => {a: 42}', 'x => ({a: 42})'],
+    ['x => {a: 2, b: x}', 'x => ({a: 2, b: x})'],
+    ['x => {...x}', 'x => ({...x})'],
+    ['x => {a -> x, b -> 3}', 'x => ({a -> x, b -> 3})'],
+    ['match y { x => {a: x} }', 'match y { x => ({a: x}) }'],
+  ])('parenthesize a dictionary body: %j', (source, result) => {
+    expect(diagnosticsOf(source)).toEqual([['dictionary-body-parentheses', '{']]);
+    expect(allFixed(source)).toBe(result);
     expect(diagnosticsOf(result)).toEqual([]);
   });
 });
@@ -139,7 +149,7 @@ describe('EPSIL RECOVERY — the syntax of another language', () => {
     [
       'let f = function(x) { x + 1 }',
       'function',
-      'let f = (x) => do { x + 1 }',
+      'let f = (x) => { x + 1 }',
     ],
   ])('%j', (source, key, result) => {
     const diagnostics = keyedOf(source);
@@ -194,6 +204,25 @@ describe('EPSIL RECOVERY — a missing `=` or `in`', () => {
     expect(diagnosticsOf('let f(x) = x + 1')).toEqual([
       ['unexpected-symbol', '('],
     ]);
+  });
+});
+
+describe('EPSIL RECOVERY — brace interpolation', () => {
+  test('the missing closing brace goes before the quote', () => {
+    const source = '"a {x} b {y"';
+    expect(diagnosticsOf(source)).toEqual([['closing-bracket-expected', '{']]);
+    expect(fixed(source)).toBe('"a {x} b {y}"');
+  });
+
+  test('a closing brace in the text can be escaped', () => {
+    const source = '"x {x} }"';
+    expect(diagnosticsOf(source)).toEqual([['unexpected-symbol', '}']]);
+    expect(fixed(source)).toBe('"x {x} \\}"');
+    expect(diagnosticsOf(fixed(source)!)).toEqual([]);
+  });
+
+  test('an empty hole needs an expression', () => {
+    expect(diagnosticsOf('"a { } b"')).toEqual([['expression-expected', '{ }']]);
   });
 });
 

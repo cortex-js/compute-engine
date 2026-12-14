@@ -38,6 +38,8 @@ const BRACKET = 'closing-bracket-expected';
 
 describe('EPSIL FIXIT — unclosed string', () => {
   test.each([
+    ['let s = "a}b}c', 'let s = "a\\}b\\}c"'],
+    ['let s = "a}{x}b}c', 'let s = "a\\}{x}b\\}c"'],
     ['let s = "abc', 'let s = "abc"'],
     ['let s = "abc   ', 'let s = "abc"   '],
     // The string ran over the `}` that closes the block.
@@ -45,7 +47,7 @@ describe('EPSIL FIXIT — unclosed string', () => {
     ['f("a)', 'f("a")'],
     // No text after the opening quote: the delimiter goes at the end of the
     // line.
-    ['let s = " }', 'let s = " }"'],
+    ['let s = " }', 'let s = " \\}"'],
     ['let s = "abc\nlet t = 1', 'let s = "abc"\nlet t = 1'],
     ['let t = #"abc ', 'let t = #"abc"# '],
     ['let t = ##"abc', 'let t = ##"abc"##'],

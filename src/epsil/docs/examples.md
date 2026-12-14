@@ -43,7 +43,7 @@ accumulating into a variable:
 ```epsil
 let total = 0
 for k in 1..99 {
-  if k % 3 == 0 || k % 5 == 0 { total = total + k }
+  if k % 3 == 0 or k % 5 == 0 { total = total + k }
 }
 total
 // ➔ 2318
@@ -152,7 +152,7 @@ total
 ```
 
 **Chained comparisons.** A chain like `1 < x <= 4` reads as the conjunction
-`1 < x && x <= 4`:
+`1 < x and x <= 4`:
 
 ```epsil
 let x = 4
@@ -166,7 +166,7 @@ to each pair, and `p[1]` and `p[2]` read its two components:
 
 ```epsil
 [(True, True), (True, False), (False, True), (False, False)] 
-  |> map(p => p[1] && p[2])
+  |> map(p => p[1] and p[2])
 // ➔ [true, false, false, false]
 ```
 
@@ -177,7 +177,7 @@ ONE parameter taking a pair, rather than two parameters:
 
 ```epsil
 [(True, True), (True, False), (False, True), (False, False)]
-  |> map(((p, q)) => p && q, _)
+  |> map(((p, q)) => p and q, _)
 // ➔ [true, false, false, false]
 ```
 
@@ -297,14 +297,14 @@ let h = compose(sq, inc)
 ```
 
 **A counter factory.** `makeCounter` returns a zero-parameter function
-(`() => …`) whose **block body** (`do { … }`) runs several statements and
+(`() => …`) whose **block body** (`{ … }`) runs several statements and
 yields the last one. The function closes over `count` and mutates it on each
 call:
 
 ```epsil
 function makeCounter() {
   let count = 0
-  () => do { count = count + 1; count }
+  () => { count = count + 1; count }
 }
 let c = makeCounter()
 c()
@@ -313,10 +313,8 @@ c()
 // ➔ 3
 ```
 
-`do { … }` opens a statement block in expression position: it evaluates its
-statements in order and its value is the final one (a bare `{ … }` there is a
-set/dictionary literal instead). `() => …` is a function literal that takes no
-parameters.
+The braces after `=>` open a block. In other expression positions,
+write `do { … }` for a block.
 
 Each `makeCounter()` call captures its own `count`, so counters are
 independent:
@@ -324,7 +322,7 @@ independent:
 ```epsil
 function makeCounter() {
   let count = 0
-  () => do { count = count + 1; count }
+  () => { count = count + 1; count }
 }
 let a = makeCounter()
 let b = makeCounter()
@@ -595,12 +593,12 @@ family of roots: `ArbitraryInteger(1)` is any integer.
 
 ## Strings
 
-**String interpolation.** A `\( … )` escape splices any expression's value
+**String interpolation.** A `{ … }` escape splices any expression's value
 into a string:
 
 ```epsil
 let x = 2^11 - 1
-"\(x) has type \(type(x))"
+"{x} has type {type(x)}"
 // ➔ "2047 has type number"
 ```
 
@@ -612,7 +610,7 @@ accumulator as its characters):
 
 ```epsil
 let header = "n\tn^2\tn^3\n"
-1..5 |> n => "\(n)\t\(n^2)\t\(n^3)\n" |> fold(join, header)
+1..5 |> n => "{n}\t{n^2}\t{n^3}\n" |> fold(join, header)
 ```
 
 produces (tabs aligned, newline-separated rows):
@@ -820,13 +818,13 @@ A dictionary maps keys to values; index it with `d[key]`.
 symbol-value table and the subtractive rule:
 
 ```epsil
-let value = {"I" -> 1, "V" -> 5, "X" -> 10, "L" -> 50, "C" -> 100, "D" -> 500, "M" -> 1000}
+let value = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
 let s = ["M","C","M","X","C","I","V"]
 let n = length(s)
 let total = 0
 for i in 1..n {
   let cur = value[s[i]]
-  total = total - cur if i < n && cur < value[s[i + 1]] else total + cur
+  total = total - cur if i < n and cur < value[s[i + 1]] else total + cur
 }
 total
 // ➔ 1994
@@ -848,7 +846,7 @@ let freq = dictionaryFrom(zip(t[1], t[2]))
 **Enumerating a dictionary** with `keys` and `values`:
 
 ```epsil
-let scores = {"alice" -> 90, "bob" -> 85, "carol" -> 95}
+let scores = {"alice": 90, "bob": 85, "carol": 95}
 (keys(scores), max(values(scores)))
 // ➔ (["alice", "bob", "carol"], 95)
 ```
@@ -857,7 +855,7 @@ let scores = {"alice" -> 90, "bob" -> 85, "carol" -> 95}
 usable directly in an expression — here summing the values over the keys:
 
 ```epsil
-let d = {"a" -> 1, "b" -> 2, "c" -> 3}
+let d = {"a": 1, "b": 2, "c": 3}
 let s = 0
 for k in keys(d) { s = s + d[k] }
 s
@@ -920,12 +918,12 @@ type alias json = number | string | boolean | list<json> | dictionary
 
 let digits = characters("0123456789")
 isDigit(c: character) = c in digits
-isWs(c: character) = c == " " || c == "\n" || c == "\t" || c == "\r"
+isWs(c: character) = c == " " or c == "\n" or c == "\t" or c == "\r"
 
 // Index of the first non-whitespace character at or after i
 function skipWs(cs: list<character>, i: integer) -> integer {
   let j = i
-  while j <= length(cs) && isWs(cs[j]) { j = j + 1 }
+  while j <= length(cs) and isWs(cs[j]) { j = j + 1 }
   j
 }
 
@@ -933,7 +931,7 @@ function skipWs(cs: list<character>, i: integer) -> integer {
 function parseDigits(cs: list<character>, i: integer) -> tuple<integer, integer> {
   let j = i
   let n = 0
-  while j <= length(cs) && isDigit(cs[j]) {
+  while j <= length(cs) and isDigit(cs[j]) {
     n = 10 * n + indexOf(digits, cs[j]) - 1
     j = j + 1
   }
@@ -956,7 +954,7 @@ function parseNumber(cs: list<character>, i: integer) -> tuple<json, integer> {
     (f, j) := parseDigits(cs, start)
     n = n + f / 10^(j - start)
   }
-  if cs[j] == "e" || cs[j] == "E" {
+  if cs[j] == "e" or cs[j] == "E" {
     j = j + 1
     let esign = 1
     if cs[j] == "+" { j = j + 1 }
@@ -1021,7 +1019,7 @@ function parseObject(cs: list<character>, i: integer) -> tuple<json, integer> {
   let j = skipWs(cs, i + 1)
   let keys = []
   let vals = []
-  if cs[j] == "}" { j = j + 1 }
+  if cs[j] == "\}" { j = j + 1 }
   else {
     let more = true
     while more {
@@ -1047,7 +1045,7 @@ function parseValue(cs: list<character>, i: integer) -> tuple<json, integer> {
   match cs[j] {
     "\"" => parseString(cs, j)
     "[" => parseArray(cs, j)
-    "{" => parseObject(cs, j)
+    "\{" => parseObject(cs, j)
     "t" => (True, j + 4) // true
     "f" => (False, j + 5) // false
     "n" => (missing, j + 4) // null
@@ -1062,14 +1060,14 @@ function jsonParse(s: string) -> json {
 
 // A multiline string ("""…""") holds the JSON without escaping its quotes.
 let src = """
-{
+\{
   "name": "Ada Lovelace",
   "born": 1815,
   "tags": ["math", "computing"],
   "ratio": 2.5e-1,
   "active": true,
   "note": null
-}
+\}
 """
 let doc = jsonParse(src)
 (doc.name, doc.tags[2], doc.born + 1, doc.ratio, doc.active, isMissing(doc.note))

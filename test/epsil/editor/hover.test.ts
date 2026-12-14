@@ -112,14 +112,14 @@ describe('EPSIL HOVER: LIBRARY NAMES', () => {
   });
 
   test('a name in an interpolation hole of a string is code', () => {
-    const source = 'let x: real = 2\n"twice sin: \\(2 * sin(x))"';
+    const source = 'let x: real = 2\n"twice sin: {2 * sin(x)}"';
     const call = source.indexOf('sin(x)');
     expect(epsilHover(ce, source, call)).toMatchObject({
       range: [call, call + 3],
       name: 'sin',
       kind: 'library-function',
     });
-    const use = source.indexOf('x))');
+    const use = source.indexOf('x)}');
     expect(epsilHover(ce, source, use)).toEqual({
       range: [use, use + 1],
       name: 'x',

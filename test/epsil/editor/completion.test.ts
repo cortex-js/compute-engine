@@ -117,7 +117,7 @@ describe('EPSIL COMPLETION: CONTEXT', () => {
     const result = complete('let k = 1\nlet y = 1 if ▮');
     expect(result.expectedType).toBeUndefined();
     expect(labels(result, 'variable')).toContain('k');
-    expect(labels(result, 'keyword')).toEqual(['false', 'if', 'match', 'true']);
+    expect(labels(result, 'keyword')).toEqual(['false', 'if', 'match', 'not', 'true']);
   });
 
   test('a condition with no block yet is parsed with an empty block', () => {
@@ -125,7 +125,7 @@ describe('EPSIL COMPLETION: CONTEXT', () => {
     expect(result.expectedType).toBe('boolean');
     expect(labels(result, 'value')).toEqual(['false', 'true']);
     expect(item(result, 'k')?.fit).toBe('never');
-    expect(labels(result, 'keyword')).toEqual(['if', 'match']);
+    expect(labels(result, 'keyword')).toEqual(['if', 'match', 'not']);
     // The word typed after `if` is still matched against the keywords.
     expect(labels(complete('let k = 1\nif i▮'), 'keyword')).toEqual(['if']);
     expect(complete('let b = true\nwhile b && ▮').expectedType).toBe('boolean');
@@ -198,7 +198,7 @@ describe('EPSIL COMPLETION: LIKELY VALUES', () => {
     ['let a: string = ▮', ['""']],
     ['let a: list<integer> = ▮', ['[]']],
     ['let a: tuple<integer, real> = ▮', ['(0, 0)']],
-    ['let a: record{x: real, y: string} = ▮', ['{x -> 0, y -> ""}']],
+    ['let a: record{x: real, y: string} = ▮', ['{x: 0, y: ""}']],
     ['type light = red | green\nlet a: light = ▮', ['green()', 'red()']],
     [
       'type shape = circle(real) | square\nlet a: shape = ▮',
@@ -504,19 +504,19 @@ describe('EPSIL COMPLETION: SPELLING', () => {
 
   test('a record key that is not a plain name is a string', () => {
     const source = 'let a: record{`while`: integer, y: real} = ▮';
-    expect(values(source)).toEqual(['{"while" -> 0, y -> 0}']);
+    expect(values(source)).toEqual(['{"while": 0, y: 0}']);
     expect(
       executeEpsil(
         new ComputeEngine(),
-        source.replace('▮', '{"while" -> 0, y -> 0}')
+        source.replace('▮', '{"while": 0, y: 0}')
       ).diagnostics
     ).toEqual([]);
     const hyphen = 'let a: record{`first-name`: integer} = ▮';
-    expect(values(hyphen)).toEqual(['{"first-name" -> 0}']);
+    expect(values(hyphen)).toEqual(['{"first-name": 0}']);
     expect(
       executeEpsil(
         new ComputeEngine(),
-        hyphen.replace('▮', '{"first-name" -> 0}')
+        hyphen.replace('▮', '{"first-name": 0}')
       ).diagnostics
     ).toEqual([]);
     // A dictionary refuses the empty key: no likely value
@@ -571,6 +571,7 @@ describe('EPSIL COMPLETION: ONLY WHAT THE GRAMMAR ADMITS', () => {
     ['do ▮', []],
     // A keyword that the construct needs next.
     ['for i ▮', ['in']],
+    ['x not ▮', ['in']],
     ['for (i, j) ▮', ['in']],
     ['parallel ▮', ['for']],
     ['type ▮', ['alias']],
@@ -583,28 +584,28 @@ describe('EPSIL COMPLETION: ONLY WHAT THE GRAMMAR ADMITS', () => {
     ['if x { 1 } else { 2 } ▮', []],
     ['while x { 1 } ▮', []],
     // After a complete expression on its line.
-    ['f(1) ▮', ['if', 'in', 'is']],
-    ['let a = 1 ▮', ['if', 'in', 'is']],
-    ['a if c ▮', ['else', 'if', 'in', 'is']],
+    ['f(1) ▮', ['and', 'if', 'in', 'is', 'not', 'or']],
+    ['let a = 1 ▮', ['and', 'if', 'in', 'is', 'not', 'or']],
+    ['a if c ▮', ['and', 'else', 'if', 'in', 'is', 'not', 'or']],
     ['match x { y ▮', ['if']],
     // In a guard, the `if` of the case is not a postfix `if`.
-    ['match x { n if n ▮', ['if', 'in', 'is']],
+    ['match x { n if n ▮', ['and', 'if', 'in', 'is', 'not', 'or']],
     // The `if` of a statement is not a postfix `if`.
-    ['let a = 1\nif a ▮', ['if', 'in', 'is']],
+    ['let a = 1\nif a ▮', ['and', 'if', 'in', 'is', 'not', 'or']],
     // A set ends an operand; a type test is an expression.
-    ['let s = {1} ▮', ['if', 'in', 'is']],
-    ['x is integer ▮', ['if', 'in', 'is']],
+    ['let s = {1} ▮', ['and', 'if', 'in', 'is', 'not', 'or']],
+    ['x is integer ▮', ['and', 'if', 'in', 'is', 'not', 'or']],
     ['let f: (integer) -> real ▮', []],
     ['protocol P { readonly x ▮', []],
     ['continue ▮', []],
-    ['let b = x in {1, 2} ▮', ['if', 'in', 'is']],
+    ['let b = x in {1, 2} ▮', ['and', 'if', 'in', 'is', 'not', 'or']],
     // The `>` of a type argument list ends a type, not an operand.
     ['function f(x) -> list<integer> { [x] } ▮', []],
     ['if x is list<integer> { 1 } ▮', ['else']],
     ['if x is list<integer> { 1 } else ▮', ['if']],
     // A literal parameter admits no default value before it.
     ['function f(x: integer = 1, ▮', []],
-    ['let a = do { 1 } ▮', ['if', 'in', 'is']],
+    ['let a = do { 1 } ▮', ['and', 'if', 'in', 'is', 'not', 'or']],
     ['let is ▮', []],
     ['let a: integer |\n  real ▮', []],
   ])('%j offers %j', (source, expected) => {
@@ -638,8 +639,10 @@ describe('EPSIL COMPLETION: ONLY WHAT THE GRAMMAR ADMITS', () => {
 
   test('a type test is a type position', () => {
     const result = complete('x is ▮');
-    expect(new Set(result.items.map((i) => i.kind))).toEqual(new Set(['type']));
-    expect(labels(result)).toContain('integer');
+    expect(labels(result, 'keyword')).toEqual(['not']);
+    expect(labels(result, 'type')).toContain('integer');
+    expect(labels(complete('x is not ▮'), 'type')).toContain('integer');
+    expect(labels(complete('x is not list<▮'), 'type')).toContain('integer');
   });
 
   test('a list of protocols offers the protocols', () => {
@@ -1603,8 +1606,8 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
 
   test('a key of a declared record offers its fields, and no other name', () => {
     expect(fields('const r: record{x: real, y: real} = {▮')).toEqual([
-      ['x', 'x -> ', 'real'],
-      ['y', 'y -> ', 'real'],
+      ['x', 'x: ', 'real'],
+      ['y', 'y: ', 'real'],
     ]);
     expect(complete('const r: record{x: real} = {▮').expectedType).toBe(
       undefined
@@ -1613,10 +1616,10 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
 
   test('the fields already written are left out', () => {
     expect(fields('const r: record{x: real, y: real} = {x -> 1, ▮')).toEqual([
-      ['y', 'y -> ', 'real'],
+      ['y', 'y: ', 'real'],
     ]);
     expect(fields('const r: record{x: real, y: real} = {▮, y -> 2}')).toEqual([
-      ['x', 'x -> ', 'real'],
+      ['x', 'x: ', 'real'],
     ]);
     expect(
       fields('const r: record{x: real, y: real} = {x -> 1, y -> 2, ▮')
@@ -1625,8 +1628,8 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
 
   test('an optional field is listed last, with a `?`', () => {
     expect(fields('const r: record{y: string?, x: real} = {▮')).toEqual([
-      ['x', 'x -> ', 'real'],
-      ['y', 'y -> ', 'string?'],
+      ['x', 'x: ', 'real'],
+      ['y', 'y: ', 'string?'],
     ]);
   });
 
@@ -1638,7 +1641,7 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
 
   test('the value of a field expects the type of the field', () => {
     const result = complete(
-      'const n = 2\nconst s = "a"\nconst r: record{x: real, y: real} = {x -> ▮'
+      'const n = 2\nconst s = "a"\nconst r: record{x: real, y: real} = {x: ▮'
     );
     expect(result.expectedType).toBe('real');
     expect(item(result, 'n')?.fit).toBe('match');
@@ -1675,8 +1678,8 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
         'const r: record{p: record{a: real, b: integer}, q: real} = {p -> {▮'
       )
     ).toEqual([
-      ['a', 'a -> ', 'real'],
-      ['b', 'b -> ', 'integer'],
+      ['a', 'a: ', 'real'],
+      ['b', 'b: ', 'integer'],
     ]);
     expect(
       complete('const r: record{p: record{a: real}} = {p -> {a -> ▮')
@@ -1687,8 +1690,8 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
   test('an argument of a call expects the record type of the parameter', () => {
     const source = 'function f(r: record{x: real, w: string}) { r.x }\n';
     expect(fields(`${source}f({▮`)).toEqual([
-      ['x', 'x -> ', 'real'],
-      ['w', 'w -> ', 'string'],
+      ['x', 'x: ', 'real'],
+      ['w', 'w: ', 'string'],
     ]);
     expect(complete(`${source}f({x -> 1, w -> ▮`).expectedType).toBe('string');
   });
@@ -1700,7 +1703,7 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
 
   test('an alias of a record type offers its fields', () => {
     expect(fields('type alias P = record{x: real}\nconst r: P = {▮')).toEqual([
-      ['x', 'x -> ', 'real'],
+      ['x', 'x: ', 'real'],
     ]);
   });
 

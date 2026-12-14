@@ -92,15 +92,10 @@ describe('a body that is only `name = value`, with its value unread', () => {
     ]);
   });
 
-  test('a brace that holds the equation, the block body of another language, is a parse error that asks for `do {`', () => {
+  test('a brace after the case arrow makes assignment a statement', () => {
     const source = 'let a = 0; match 1 { 1 => { a = 2 } }; a';
     expect(codes(source)).toEqual([]);
-    expect(run(source).diagnostics.map((d) => d.message)).toEqual([
-      ['brace-set-literal', 'do {'],
-    ]);
-    expect(
-      checkSource(source).diagnostics.map((d) => d.message)
-    ).toContainEqual(['brace-set-literal', 'do {']);
+    expect(run(source).value).toBe(2);
   });
 
   test('a parenthesized equation', () => {
@@ -256,7 +251,7 @@ listFrom(p.pixels)`,
     // Not the whole body.
     'let a = 0; match 1 { 1 => (a = 2) && true }; a',
     'let a = 0; match 1 { 1 => [a = 2] }; a',
-    'let a = 0; match 1 { 1 => { a = 2, a = 3 } }; a',
+    'let a = 0; match 1 { 1 => set(a = 2, a = 3) }; a',
     // A guard and a condition compare by design.
     'let a = 0; match 1 { 1 if a = 2 => 3; _ => 4 }; a',
     'let a = 0; if a = 2 { 1 }; a',

@@ -147,9 +147,8 @@ body:
 - **Anonymous** (`x => …`) when the function is an argument to another
   function and a name would add nothing: `map(x => x^2, xs)`.
 
-A function literal can have a multi-statement body too, by making that body
-a [`do` block](#do-block-expressions) — but at that point a named `function` is
-usually clearer.
+A function literal can also open a block immediately after the arrow.
+To return a dictionary directly, put it in parentheses: `x => ({value: x})`.
 
 ### Local functions {#local-functions}
 
@@ -359,7 +358,7 @@ decide whether it runs at all — here `random()` draws only when the
 condition is false:
 
 ```epsil
-hold unless(cond, body) = if !cond { body } else { nothing }
+hold unless(cond, body) = if not cond { body } else { nothing }
 unless(a > 5, random())
 ```
 
@@ -472,7 +471,7 @@ function plot(hold series, options: record{title: string?} = {}) {
   [head(series), options.title]
 }
 let a = 3
-plot(a + 1, {title -> "Squares"})
+plot(a + 1, {title: "Squares"})
 // ➔ [Add, "Squares"]
 ```
 
@@ -485,10 +484,10 @@ variable whose value has the wrong type gives the same error when the call
 runs:
 
 ```epsil
-plot(a + 1, {title -> 5})
+plot(a + 1, {title: 5})
 // ➔ the error incompatible-type, before the run:
 //   expected `record{title: string?}`, got `record{title: integer}`
-let o = {title -> 5}
+let o = {title: 5}
 plot(a + 1, o)
 // ➔ the error incompatible-type, when the call runs
 ```
@@ -737,8 +736,8 @@ tag(6)
 
 ```epsil
 let n = 7
-{ "value" -> n, "parity" -> "odd" if n % 2 == 1 else "even" }
-// ➔ {"value" -> 7, "parity" -> "odd"}
+{ "value": n, "parity": "odd" if n % 2 == 1 else "even" }
+// ➔ {"value": 7, "parity": "odd"}
 ```
 
 Going the other way — a conditional used as an operand — does need
@@ -934,7 +933,7 @@ Write instead:
 
 ```epsil
 match x {
-  n if n >= 0 && n <= limit => "in"
+  n if n >= 0 and n <= limit => "in"
   _ => "out"
 }
 ```
@@ -1005,7 +1004,7 @@ match p {
 
 ```epsil
 match p {
-  {x -> px, y -> py} => px + py
+  {x: px, y: py} => px + py
 }
 ```
 
@@ -1020,8 +1019,8 @@ the named keys, each with a matching value; extra subject keys are ignored. A
 subject missing any named key falls through to the next case. So
 
 ```epsil
-match {x -> 3, y -> 4, z -> 5} {
-  {x -> px, y -> py} => px + py
+match {x: 3, y: 4, z: 5} {
+  {x: px, y: py} => px + py
   _ => 0
 }
 ```
@@ -1146,7 +1145,7 @@ if let (x, y) = point { x * y } else { 0 }
 ```
 
 It is sugar over `match`: the statement above is
-`match point { (x, y) => do { x * y }; _ => do { 0 } }`, and the two forms
+`match point { (x, y) => { x * y }; _ => { 0 } }`, and the two forms
 lower to the same expression. Without an `else`, a subject that does not
 match evaluates to `missing`, as a false `if` without an `else` does.
 
@@ -1272,7 +1271,7 @@ The pattern is any `match` pattern, so a typed binding drains a function that
 may fail: `while let h: !error = head(xs) { … }` runs while `head(xs)` is not
 an error value. `break` and `continue` in the body apply to this loop. It is
 sugar over `while` and `match`: the loop above is
-`while true { match xs { [h, ...t] => do { s = s + h; xs = [t] }; _ => do { break } } }`,
+`while true { match xs { [h, ...t] => { s = s + h; xs = [t] }; _ => { break } } }`,
 and the two forms lower to the same expression. A pattern that cannot fail —
 a bare name or `_` with no type — makes the loop end only on a `break`; that
 is `while true` with a `let` in the body, and it is reported as a
@@ -1617,7 +1616,7 @@ pipeline is the whole right-hand side of an assignment:
 
 ```epsil
 a + b |> f        // (a + b) |> f
-a || b |> f       // (a || b) |> f
+a or b |> f       // (a or b) |> f
 let x = a |> f    // let x = (a |> f)
 ```
 
@@ -1628,11 +1627,10 @@ operator, and a program written back out uses `|>`. See
 
 ## Blocks
 
-A `{ … }` that immediately follows a keyword (`function`/`if`/`else`/
-`while`/`for`) is a **statement block**, and is distinct from the `{ … }`
-**collection** grammar (set/dictionary literals). A bare `{ … }` with no
-introducing keyword is always the collection grammar, so `{ 1, 2 }` on its own
-is a set.
+Braces delimit the bodies of functions, branches and loops. After the
+arrow of a function literal or a `match` case, `{` always starts a block.
+For example, `() => {}` returns `nothing` and `() => ({})` returns an empty
+dictionary. Elsewhere in an expression, braces start a dictionary.
 
 Each block pushes its own lexical scope. A block's value is its last
 expression; an empty block's value is `nothing`. An error stops the block.
@@ -1670,12 +1668,10 @@ block:
 let y = do { let t = 3; t + 1 }
 ```
 
-Because a function literal body is an ordinary expression, `x => do { … }` gives a
-function literal the same multi-statement body a named `function` has — so a closure
-whose body runs several statements is written with `do`:
+After an arrow, omit the optional `do`:
 
 ```epsil
-counter => do { counter = counter + 1; counter }
+counter => { counter = counter + 1; counter }
 ```
 
 A `do` **not** followed by `{` is an `opening-bracket-expected` diagnostic.

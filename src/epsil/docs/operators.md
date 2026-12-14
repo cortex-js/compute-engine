@@ -53,8 +53,9 @@ precedence (for example `+` and `-`, or `*` and `/`).
 | 20   | Pipe                  | `\|>`  |       | infix  | left          |
 | 20   | Pipe                  | `~>`   |       | infix  | left          |
 | 30   | KeyValuePair          | `->`   | `→`   | infix  | left          |
-| 40   | Or                    | `\|\|` | `⋁`   | infix  | left          |
-| 50   | And                   | `&&`   | `⋀`   | infix  | left          |
+| 40   | Or                    | `or`, `\|\|` | `⋁`   | infix  | left          |
+| 50   | And                   | `and`, `&&`   | `⋀`   | infix  | left          |
+| 55   | Not                   | `not`  |       | prefix |               |
 | 60   | Equal                 | `==`   |       | infix  | n-ary chain   |
 | 60   | Same                  | `===`  |       | infix  | n-ary chain   |
 | 60   | NotEqual              | `!=`   | `≠`   | infix  | n-ary chain   |
@@ -64,7 +65,7 @@ precedence (for example `+` and `-`, or `*` and `/`).
 | 60   | GreaterEqual          | `>=`   | `⩾`   | infix  | n-ary chain   |
 | 60   | Element               | `in`   | `∈`   | infix  | n-ary chain   |
 | 60   | Element (type test)   | `is`   |       | infix  |               |
-| 60   | NotElement            | `!in`  | `∉`   | infix  | n-ary chain   |
+| 60   | NotElement            | `not in`, `!in`  | `∉`   | infix  | n-ary chain   |
 | 65   | Range                 | `..`   | `‥`   | infix  | left          |
 | 70   | Add                   | `+`    |       | infix  | left          |
 | 70   | Subtract              | `-`    | `−`   | infix  | left          |
@@ -109,7 +110,8 @@ bind or pair (`=`, `=>`, `|>`, `->`). See
 ## The whitespace rule
 
 An infix operator must have whitespace on **both** sides or on **neither**
-side. A prefix operator must have **no** whitespace before its operand. These
+side. A prefix symbol must touch its operand, as in `-x` and `!p`.
+Separate the word `not` from a name with a space, as in `not p`. These
 rules let a multi-line program parse deterministically without a separator
 between every expression:
 
@@ -275,7 +277,7 @@ operators (Elixir-style). It is left-associative, so `a |> f |> g` is `g(f(a))`:
 
 ```epsil
 a + b |> f       // (a + b) |> f
-a || b |> f      // (a || b) |> f
+a or b |> f      // (a or b) |> f
 let x = a |> f   // let x = (a |> f)
 ```
 
@@ -327,16 +329,9 @@ xs |> f ?? 0     // (xs |> f) ?? 0 — the default is for the pipeline's RESULT
 x => x.a ?? 0   // x => (x.a ?? 0) — the default is inside the body
 ```
 
-Like `|>`, it is looser than `->`, so a dictionary value needs parentheses:
-
-<!-- epsil-test: expect-diagnostics -->
-
-```epsil
-{a -> 1, b -> x ?? 2}
-```
-
-Write `{a -> 1, b -> (x ?? 2)}` instead. It is also looser than `||` and `&&`
-(the C# position), so `a ?? b || c` is `a ?? (b || c)`.
+A dictionary value can be a whole expression, as in `{a: 1, b: x ?? 2}`.
+The `??` operator binds more loosely than `or` and `and`
+(the C# position), so `a ?? b or c` is `a ?? (b or c)`.
 
 ## Presence assertion: `?!` {#presence-assertion}
 
@@ -383,7 +378,7 @@ same test a `match` type pattern performs, and lowers to the same
 
 ```epsil
 x is integer
-x is string && y is boolean
+x is string and y is boolean
 ```
 
 The right operand is a **type name**, not an expression, so a typo is a
@@ -422,7 +417,7 @@ function g(w: real, x: real | dictionary) -> real {
 A `let` at the top level of a program is not narrowed: the host or a later
 statement can change its value.
 
-The test narrows in the same way after `&&` and `||`, and in the cases of a
+The test narrows in the same way after `and` and `or`, and in the cases of a
 `match`:
 
 ```epsil
@@ -434,9 +429,9 @@ function h(w: real, radius: real | dictionary) -> real {
 }
 ```
 
-In `radius is dictionary && shape(w, radius) > 0`, `radius` is a `dictionary`
-in the call. After `||`, it has the other types: in
-`radius is real || shape(w, radius) > 0`, it is a `dictionary`. In a `match`,
+In `radius is dictionary and shape(w, radius) > 0`, `radius` is a `dictionary`
+in the call. After `or`, it has the other types: in
+`radius is real or shape(w, radius) > 0`, it is a `dictionary`. In a `match`,
 the case `d: dictionary` (or `_ if radius is dictionary`) reads `radius` as a
 `dictionary`, and the cases after it read it with the types that are left.
 
@@ -469,12 +464,12 @@ parentheses. It is still ONE parameter — it takes one argument, a tuple, and
 binds a name to each component:
 
 ```epsil
-[(True, True), (True, False)] |> map(((p, q)) => p && q, _)
+[(True, True), (True, False)] |> map(((p, q)) => p and q, _)
 // ➔ [true, false]
 ```
 
-The doubled parentheses are the whole difference: `(p, q) => p && q` is the
-two-parameter function it has always been, and `((p, q)) => p && q` is the
+The doubled parentheses are the whole difference: `(p, q) => p and q` is the
+two-parameter function it has always been, and `((p, q)) => p and q` is the
 one-parameter function that takes a pair apart. Patterns mix with plain
 parameters and nest, exactly as in
 [`let (a, b) = v`](/epsil/declarations/#destructuring-declarations) — bare
@@ -523,8 +518,9 @@ not the function value the expression produces.
 The same arrow separates a `match` case's pattern from its body
 (`pattern [if guard] => body`) — one glyph meaning "yields", in both places.
 Nothing is ambiguous: a case reserves the first `=>` at its own level for
-itself, so a pattern and a guard always end there, while a case BODY is an
-ordinary expression in which `=>` builds a function literal:
+itself. A case body can be a block, as in `0 => { 2 }`, or an expression,
+including another function literal. To return a dictionary directly,
+write `0 => ({value: 2})`.
 
 ```epsil
 match n {
@@ -674,9 +670,9 @@ collision — so a literal entry after a spread overrides it, the usual
 defaults idiom:
 
 ```epsil-live
-let defaults = {"verbose" -> false, "depth" -> 3}
-{...defaults, "verbose" -> true}
-// ➔ {"verbose" -> true, "depth" -> 3}
+let defaults = {"verbose": false, "depth": 3}
+{...defaults, "verbose": true}
+// ➔ {"verbose": true, "depth": 3}
 ```
 
 (Duplicate **literal** keys are different: they are almost certainly typos,
@@ -689,10 +685,10 @@ of the record), so a dictionary variable can take a merge of itself with a
 new entry:
 
 ```epsil-live
-let counts: dictionary<integer> = {"a" -> 1}
-counts = {...counts, "b" -> 2}
+let counts: dictionary<integer> = {"a": 1}
+counts = {...counts, "b": 2}
 counts
-// ➔ {"a" -> 1, "b" -> 2}
+// ➔ {"a": 1, "b": 2}
 ```
 
 A brace of only spreads is a dictionary merge. The union of two sets is a
@@ -917,31 +913,34 @@ does a chain that mixes operators —
 a < b <= c
 ```
 
-means `a < b && b <= c`. A mixed chain is rewritten into that pairwise
+means `a < b and b <= c`. A mixed chain is rewritten into that pairwise
 conjunction before it is evaluated, so both kinds of chain have the usual
 mathematical chained-comparison semantics. Both kinds also short-circuit like
-`&&`: the operands are evaluated left to right and evaluation stops at the
+`and`: the operands are evaluated left to right and evaluation stops at the
 first adjacent pair that is false, so in `a < b < c` the operand `c` is not
 evaluated when `a < b` is false.
 
 ## Logic operators
 
-- `&&` (`And`), `||` (`Or`), `!` (`Not`), with the fancy Unicode forms `⋀`,
-  `⋁`, `¬`.
-- `&&` binds tighter than `||`, matching the tiers above.
-- Both **short-circuit**: the operands are evaluated left to right and
+Write `and`, `or` and `not` for logic, `x not in xs` for nonmembership
+and `x is not real` for a negative type test. Comparisons bind more
+tightly than `not`, followed by `and`, then `or`. For example, `not x == y`
+means `not (x == y)`. The prefix symbols `!` and `¬` bind more tightly:
+`!x == y` means `(not x) == y`.
+
+- `and` and `or` **short-circuit**: the operands are evaluated left to right and
   evaluation stops at the first operand that decides the result — the first
-  `false` for `&&`, the first `true` for `||`. The remaining operands do not
-  run, so `k <= n && xs[k] > 0` never reads `xs[k]` when `k` is out of range,
-  and `false && f()` never calls `f()`. An operand that fails (its value is
+  `false` for `and`, the first `true` for `or`. The remaining operands do not
+  run, so `k <= n and xs[k] > 0` never reads `xs[k]` when `k` is out of range,
+  and `false and f()` never calls `f()`. An operand that fails (its value is
   an error) does not stop the evaluation, and an operand after it can still
-  decide: with `function g(x) { 1/x }`, `g("a") > 0 || true` is `true`, as
-  `true || g("a") > 0` is, and `g("a") > 0 && false` is `false`. When no
+  decide: with `function g(x) { 1/x }`, `g("a") > 0 or true` is `true`, as
+  `true or g("a") > 0` is, and `g("a") > 0 and false` is `false`. When no
   operand decides, the result is the error of the first operand that
   failed. Because the written order is
-  meaningful, `&&`/`||` operands are never reordered by canonicalization. The
+  meaningful, `and`/`or` operands are never reordered by canonicalization. The
   exception is an element-wise application — an operand that is a list of
-  booleans (`[true, false] && xs`) makes the result a list, cell by cell, and
+  booleans (`[true, false] and xs`) makes the result a list, cell by cell, and
   every operand is then evaluated once.
 
 The word forms `and`, `or`, and `not`, and the equivalence infix operator
@@ -959,7 +958,7 @@ assigns a variable, and that also reads that variable, is not specified:
 
 ```epsil
 let total: real = 0
-let bump = (t: real) => do { total = total + t; total }
+let bump = (t: real) => { total = total + t; total }
 bump(3) + total     // the value is not specified
 ```
 
@@ -1010,7 +1009,7 @@ This is why `=` needs no parentheses to be safe in a condition: `if a = true`
 cannot silently assign, and the C footgun does not exist in Epsil.
 
 As a comparison, `=` binds at the relational tier (60) like `==`, so
-`if x = 5 && y` groups as `(x = 5) && y`. As an assignment it binds loosest
+`if x = 5 and y` groups as `(x = 5) and y`. As an assignment it binds loosest
 (10), taking the whole right-hand side.
 
 Three consequences worth knowing:
@@ -1060,8 +1059,8 @@ nested tuples), so a genuine tuple equation with computed components —
 `(x + 1, y) = t` — stays silent.
 
 **A body that is only `name = value` is a warning when nothing reads its value.**
-The body of a `match` case, of a conditional branch or of a function literal is not a
-statement, so its `=` compares, and the variable keeps its value:
+In an expression body, `=` compares and leaves the variable unchanged.
+Inside a block, the same line is an assignment statement.
 
 ```epsil
 let a = 0
@@ -1069,9 +1068,9 @@ match 1 { 1 => a = 2 }
 a
 ```
 
-Write `1 => do { a = 2 }` to assign, or `1 => a == 2` if the comparison was
+Write `1 => { a = 2 }` to assign, or `1 => a == 2` if the comparison was
 meant. An element or a field of a variable gets the same warning: write
-`1 => do { a[1] = 2 }` to store an element. A body whose value is read
+`1 => { a[1] = 2 }` to store an element. A body whose value is read
 (`let r = match k { 1 => a = 2 }`, a function literal passed to `map`), and an equation
 of a free name, of a constant, of a parameter or of a pattern variable, or of
 an element or a field of one, stay silent. See

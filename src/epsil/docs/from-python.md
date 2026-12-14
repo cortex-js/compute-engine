@@ -66,7 +66,7 @@ let double = x => 2x
 | `[1, 2, 3]` | `[1, 2, 3]` |
 | `{1, 2, 3}` (set) | `set(1, 2, 3)` |
 | `(1, 2)` (tuple) | `(1, 2)` |
-| `{"a": 1}` (dict) | `{"a" -> 1}`; empty dictionary is `{}`; `{"a": 1}` is an error whose fixit writes the `->` |
+| `{"a": 1}` (dict) | `{"a": 1}`; empty dictionary is `{}` |
 | `d["a"]` | `d["a"]`, or `d.a` when the key is an identifier |
 | `xs[0]` | `xs[1]` — **1-based** |
 | `xs[-1]` | `xs[-1]` |
@@ -110,9 +110,8 @@ default. See [Traps](#traps).
 
 ### Comprehensions
 
-List, set and dictionary comprehensions read as in Python, with two
-differences: several `for` clauses are separated by a **comma** instead of a
-repeated `for`, and a dictionary key is written with `->`. A set
+Epsil separates several clauses with a **comma** where Python repeats
+`for`. A set
 comprehension is `setFrom` of a list comprehension.
 
 ```python
@@ -125,7 +124,7 @@ comprehension is `setFrom` of a list comprehension.
 ```epsil
 [n^2 for n in 1..10 if n % 2 == 1]        // ➔ [1, 9, 25, 49, 81]
 setFrom([n % 3 for n in 1..10])            // ➔ Set(0, 1, 2)
-{s -> length(s) for s in ["ab", "cde"]}    // ➔ {"ab" -> 2, "cde" -> 3}
+{s: length(s) for s in ["ab", "cde"]}    // ➔ {"ab": 2, "cde": 3}
 [(x, y) for x in 1..3, y in 1..x]
 ```
 
@@ -168,7 +167,7 @@ elements of a given time, list them then (`listFrom(take(g, 3))`).
 |:--|:--|
 | `if c: … elif d: … else: …` | `if c { … } else if d { … } else { … }` |
 | `a if c else b` | `a if c else b` — same syntax; chains nest right, so there is no `elif` spelling to learn |
-| `and`, `or`, `not` | `&&`, `\|\|`, `!` (the words are reserved but unimplemented) |
+| `and`, `or`, `not` | `and`, `or`, `not` |
 | `for x in xs:` | `for x in xs { … }` |
 | `for i in range(n):` | `for i in 1..n { … }` |
 | `while c:` | `while c { … }` |
@@ -183,7 +182,7 @@ a value.
 
 ```epsil
 let total = 0
-for k in 1..100 { if k % 3 == 0 || k % 5 == 0 { total = total + k } }
+for k in 1..100 { if k % 3 == 0 or k % 5 == 0 { total = total + k } }
 total
 // ➔ 2418
 ```
@@ -233,7 +232,7 @@ bites more often because Epsil's constants are ordinary names.
 | `10 ** 100` (bigint) | `10^100` — same unbounded integers |
 | `complex(2, 3)` | `2 + 3i` |
 | `statistics.mean/median` | `mean`, `median`, `variance`, `standardDeviation` |
-| `numpy.fft.fft(x)`, `numpy.fft.ifft(X)` | `fourier(x, {parameters -> (1, -1)})`, `inverseFourier(X, {parameters -> (1, -1)})`; without the option, the convention is Mathematica's (`1/√n`, `e^(+2πi…)`) |
+| `numpy.fft.fft(x)`, `numpy.fft.ifft(X)` | `fourier(x, {parameters: (1, -1)})`, `inverseFourier(X, {parameters: (1, -1)})`; without the option, the convention is Mathematica's (`1/√n`, `e^(+2πi…)`) |
 | `math.gcd`, `math.factorial` | `gcd`, `lcm`, `n!` |
 | *(SymPy territory)* | `simplify`, `solve`, `D`, `integrate`, `limit`, `series` are built in |
 
@@ -268,7 +267,7 @@ Arithmetic broadcasts over a list elementwise, without anything like NumPy:
 
 | Python | Epsil |
 |:--|:--|
-| `f"x is {x}"` | `"x is \(x)"` — works in any string literal |
+| `f"x is {x}"` | `"x is {x}"` — works in ordinary strings |
 | `"a" + "b"` | `join("a", "b")` — `+` on strings is a **type error** |
 | `len(s)` | `length(s)` — a string is a collection of its characters (grapheme clusters, not code points) |
 | `s[0]` | `s[1]` — 1-based; each element is a `character` |
@@ -283,7 +282,7 @@ Arithmetic broadcasts over a list elementwise, without anything like NumPy:
 ```epsil
 let name = "world"
 let parts = stringSplit("a b c")
-("hello \(name)", join("a", "b"), length(name), parts[2])
+("hello {name}", join("a", "b"), length(name), parts[2])
 // ➔ ("hello world", "ab", 5, "b")
 ```
 
@@ -365,8 +364,8 @@ still returns a plausible-looking value.
 | `round(2.5)` | `3` (half away from zero), not Python's `2` | *(intentional)* |
 | `3!^2` | Diagnostic — the lexer reads `!^` as one token | `3! ^ 2` |
 | `a +b` | Diagnostic — an infix operator needs spaces on both sides or neither | `a + b` or `a+b` |
-| `"\(xs)"` with a list `xs` | Broadcasts into a *list of strings* | interpolate scalars only |
-| `x && y` on fresh symbols | Types those symbols `boolean` for the engine's lifetime | use distinct names for boolean work |
+| `"{xs}"` with a list `xs` | Broadcasts into a *list of strings* | interpolate scalars only |
+| `x and y` on fresh symbols | Types those symbols `boolean` for the engine's lifetime | use distinct names for boolean work |
 
 One more, specific to a symbolic language: a `take(xs, 3)` (or any lazy
 operator) stored inside a **tuple** stays unevaluated, because a tuple does

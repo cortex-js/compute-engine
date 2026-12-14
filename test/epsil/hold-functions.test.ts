@@ -760,7 +760,7 @@ describe('hold: a held parameter', () => {
       { dict: { hold: ['xs'] } },
     ] as const;
     const text = serializeEpsil(def as never);
-    expect(text).toBe('DefineFunction(f, (n, ...xs) => n, {"hold" -> ["xs"]})');
+    expect(text).toBe('DefineFunction(f, (n, ...xs) => n, {"hold": ["xs"]})');
     const [expr, diags] = parseEpsil(text);
     expect(diags).toHaveLength(0);
     const json = JSON.parse(

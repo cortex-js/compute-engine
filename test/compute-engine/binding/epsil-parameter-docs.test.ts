@@ -169,14 +169,14 @@ describe('COMPLETION: PARAMETER DOCUMENTATION', () => {
     const keys = items(`${PLOT}plot(x, {x -> (0, 1), ▮`);
     expect(keys.map((i) => i.label)).toEqual(['grid', 'color']);
     expect(keys[0]).toMatchObject({
-      insertText: 'grid -> ',
-      snippet: 'grid -> ${1}${0}',
+      insertText: 'grid: ',
+      snippet: 'grid: ${1}${0}',
       detail: 'boolean',
       documentation: 'whether to draw a grid',
     });
     expect(items(`${PLOT}plot(x, options: {▮`)[0]).toMatchObject({
       label: 'x',
-      snippet: 'x -> ${1:(-5, 5)}${0}',
+      snippet: 'x: ${1:(-5, 5)}${0}',
     });
   });
 
@@ -244,7 +244,7 @@ type alias Style = dictionary
       const keys = items(prelude + expression);
       expect(keys.map((key) => key.label)).toEqual(['color', 'width']);
       expect(keys[0]).toMatchObject({
-        snippet: 'color -> ${1:"crimson"}${0}',
+        snippet: 'color: ${1:"crimson"}${0}',
         documentation: 'The color of the series.',
       });
     }
@@ -309,7 +309,7 @@ function paintPair(pair: tuple<any, Style>) { pair }
     expect(items(source + 'paint({▮')[0]).toMatchObject({
       label: 'color',
       documentation: 'Use the theme color.',
-      snippet: 'color -> ${1:"crimson"}${0}',
+      snippet: 'color: ${1:"crimson"}${0}',
     });
     expect(help(source + 'paintPair((1, {label -> ▮')?.activeKey).toBeUndefined();
   });

@@ -86,7 +86,7 @@ g(x) + f(2)
   `let n: integer = 4`, `f(x: real) -> real = x^2`. Parameter types are
   enforced at call time.
 - **Collections**: list `[1, 2, 3]`, set `set(1, 2, 3)`, tuple `(1, 2)`,
-  dictionary `{one -> 1, two -> 2}`, empty dictionary `{}` (`{1, 2, 3}` is
+  dictionary `{one: 1, two: 2}`, empty dictionary `{}` (`{1, 2, 3}` is
   an error: write `set(1, 2, 3)`). Access dictionaries with `d["key"]`; identifier-shaped keys also
   have the shorthand `d.key`. Tuples index like lists (`p[1]` is the first
   component); a matrix (list of lists)
@@ -110,14 +110,14 @@ g(x) + f(2)
   writes anything, so `(a, b) := (b, a)` swaps. It must be `:=` — a
   statement-leading `(a, b) = …` is a comparison, and is diagnosed.
 - **Block in expression position**: `do { … }` (a bare `{ … }` in expression
-  position is always a set/dictionary literal).
+  position is a dictionary, except after `=>` where it opens a block).
 - **LaTeX islands**: `$\frac{1}{2}$` splices parsed LaTeX into the expression
   (available in the CLI and any host that injects a LaTeX parser).
 
 **Operator precedence**, loosest → tightest: `:=` · `=>` · `??` (coalesce) ·
-`|>` (pipe) · `->` (key-value) · `a if c else b` (conditional) · `||` · `&&` ·
+`|>` (pipe) · `->` (key-value) · `a if c else b` (conditional) · `or` · `and` · `not` ·
 comparisons
-`== != < <= > >= === in !in is` (chainable: `1 < 2 < 3`) · `..` (range) ·
+`== != < <= > >= === in not in is is not` (chainable: `1 < 2 < 3`) · `..` (range) ·
 `+ -` · `* / %` · unary `- !` · `^`/`**` (right-associative) · postfix `!`.
 Calls `f(x)` and indexing `xs[i]` bind tightest of all. A bare `=` has no
 fixed tier: it binds like `:=` when it assigns and like `==` when it compares.
@@ -143,15 +143,15 @@ actually happens → write instead:**
 | `print(x)` | Inert unknown call; nothing prints | The program's value is its **last statement** |
 | `len(xs)` | Inert + did-you-mean | `length(xs)` |
 | `s[0]` / `len(s)` on a string | Works — a string is a collection of its characters (grapheme clusters), 1-based | `s[1]`, `length(s)` |
-| `"a" + "b"` | Error values inside an `Add` | `"\(a) and \(b)"` interpolation, or `join(a, b)` |
+| `"a" + "b"` | Error values inside an `Add` | `"{a} and {b}"` interpolation, or `join(a, b)` |
 | `xs[2] = 9` | Works, as a rebinding: `xs = replaceAt(xs, 2, 9)`. Collections are immutable values, so another name that holds the old list keeps it | *(nothing to change)* |
 | `d["k"] = 9` | Works, as a rebinding: `d = replaceAt(d, "k", 9)` adds the entry or replaces its value. Each write copies the dictionary | *(nothing to change)* |
 | A buffer written in place (`bytearray`, a NumPy array) | A list is rebuilt at each element write | An array: `let a = arrayFrom(repeat(0, n), "integer<0..255>")`, then `a[i] = v` stores in place, and every name that holds `a` sees it. Not a collection: `sum(listFrom(a))` ([Arrays](/epsil/evaluation/#arrays)) |
-| `and` / `or` / `not` | Parse diagnostics (reserved words) | `&&`, `\|\|`, `!` |
+| `and` / `or` / `not` | Work as in Python | `and`, `or`, `not` |
 | `x**0.5` habits: `x^1/2` | Parses as `(x^1)/2` — precedence, not a root | `sqrt(x)` or `x^(1/2)` |
 | `math.floor`, `np.mean` | No namespaces; the library needs no import | Everything is global: `floor`, `mean`, `sin`, … |
 | `for` loop building a value | Loops are for **effect**; their value is `nothing` | Accumulate into a `let`, or use `map`/`filter`/`reduce` |
-| f-strings / template literals | Backtick is the verbatim-symbol quote; `${}` invalid | `"x is \(x)"` works in any string |
+| f-strings / template literals | Backtick is the verbatim-symbol quote; `${}` invalid | `"x is {x}"` works in any string |
 
 Comfortable habits that **do** transfer: `**` is an accepted alias of `^`
 (both right-associative, `2^3^2` → `512`); `%` is `Mod` with the sign
@@ -235,11 +235,11 @@ More pairs:
 |:--|:--|
 | builds the list of the squares of 1…10 | `(1..10)^2` |
 | adds `1/k` for `k` from 1 to 10 | `sum(1 / (1..10))` |
-| counts the primes `p ≤ 100` with `p % 4 == 1` | `count(1..100, p => isPrime(p) && Mod(p, 4) == 1)` |
+| counts the primes `p ≤ 100` with `p % 4 == 1` | `count(1..100, p => isPrime(p) and Mod(p, 4) == 1)` |
 | keeps the multiples of 3 up to 20 | `filter(1..20, k => Mod(k, 3) == 0)` |
 
 ```epsil
-(sum(1 / (1..10)), count(1..100, p => isPrime(p) && Mod(p, 4) == 1))
+(sum(1 / (1..10)), count(1..100, p => isPrime(p) and Mod(p, 4) == 1))
 // ➔ (7381/2520, 11)
 ```
 
@@ -253,7 +253,7 @@ Exactness and numeric approximation:
 ```epsil
 let exact = 1/3 + 1/6      // stays the exact rational 1/2
 let sym = sqrt(2) * sqrt(2) // symbolic radicals reduce exactly
-"\(exact), \(sym), \(N(pi, 10))"
+"{exact}, {sym}, {N(pi, 10)}"
 // ➔ "1/2, 2, 3.141592654"
 ```
 
@@ -335,7 +335,7 @@ Dictionaries (string keys; dot access is shorthand for identifier-shaped
 keys):
 
 ```epsil
-let d: dictionary<number> = {one -> 1, two -> 2}
+let d: dictionary<number> = {one: 1, two: 2}
 (d.two, d["two"], isMissing(d.missing), Coalesce(d.missing, 0))
 // ➔ (2, 2, true, 0)
 ```
@@ -362,7 +362,7 @@ search by concept with `epsil doc <keywords>`.
   default), `String(x)`, `join(a, b)` to concatenate strings,
   `StringJoin(xs, sep?)` to join ONE list with an optional separator (a
   string subject is a type error, so `stringJoin("ab", "cd")` is refused —
-  use `join` or `"\(a)\(b)"` to concatenate, and
+  use `join` or `"{a}{b}"` to concatenate, and
   `stringJoin(characters(s), sep)` for the characters of `s`).
   Substring search is `rangeOf(s, needle)` (a span, or `missing`),
   `containsSequence`, `startsWith`, `endsWith` — `c in s` is *character*
@@ -441,15 +441,15 @@ sort([3, 1, 4, 1, 5], (a, b) => a > b)
   `let G = sin(x); integrate(G, x)` is `-cos(x)`. The `x` in the value is
   the variable of `D`. A sum or a product does not read it: its index does
   not reach into the value of another variable.
-- **Interpolating a collection broadcasts**: `"\(expr)"` with a list-valued
+- **Interpolating a collection broadcasts**: `"{expr}"` with a list-valued
   `expr` maps the string over the elements, yielding a *list of strings*
-  (`"n = \([1, 2])"` → `["n = 1", "n = 2"]`), not one string containing the
+  (`"n = {[1, 2]}"` → `["n = 1", "n = 2"]`), not one string containing the
   list. Interpolate scalars only.
 - **Only the last statement's value is returned.** An error value in an
   earlier statement also emits a `runtime-error` diagnostic so it can't vanish
   silently.
 - **Boolean inference is sticky**: using a bare undeclared symbol as a
-  boolean operand (`&&`/`||`/`!`) types it `boolean` for the engine's
+  boolean operand (`and`/`or`/`not`) types it `boolean` for the engine's
   lifetime; a later numeric use of the same symbol errors.
 - **`3!^2` is a diagnostic** — the lexer reads `!^` as one operator token.
   Space it: `3! ^ 2`.

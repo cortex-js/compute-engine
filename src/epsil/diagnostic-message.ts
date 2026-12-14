@@ -105,7 +105,7 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `\`import all\` is not available here. List the names to import: \`import a, b\``;
     case 'invalid-import-specifier':
       return args[0] === 'interpolated'
-        ? `The source after \`from\` cannot hold an interpolation \`\\(…)\``
+        ? `The source after \`from\` cannot hold an interpolation \`{…}\``
         : `The source after \`from\` must be a string on one line`;
     case 'empty-import-list':
       return `Expected a name after \`import\``;
@@ -270,8 +270,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       if (args.length >= 2)
         return `\`->\` makes a key-value pair, and argument ${args[1]} of \`${args[0]}\` must be a function. To write a function, use the arrow \`=>\``;
       return `\`->\` pairs a key with a value, and the key must be a string. To write a function, use the arrow \`=>\``;
-    case 'dictionary-arrow-expected':
-      return 'A dictionary entry is written `key -> value`, not `key: value`';
+    case 'dictionary-body-parentheses':
+      return 'Braces after `=>` open a block. To return a dictionary, put it in parentheses';
     case 'brace-set-literal':
       return args[0] === 'setFrom(['
         ? 'Braces make a dictionary. Write a set comprehension as `setFrom([… for …])`'
@@ -301,7 +301,7 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
         case 'def':
           return 'Write a function as `function f(x) { … }`';
         case 'function':
-          return 'Write a function literal as `(x) => …`, or `(x) => do { … }` for a body of statements';
+          return 'Write a function literal as `(x) => …`, or `(x) => { … }` for a body of statements';
         case 'c-for':
           return 'Write a loop over a range as `for i in 0..2 { … }`';
         default:
@@ -342,7 +342,7 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
     case 'destructuring-bare-equal':
       return `\`=\` compares the two tuples here, and nothing reads the result. Write \`:=\` to assign to the names, or \`==\` to compare`;
     case 'dictionary-key-value-expected':
-      return `Expected a dictionary entry: \`key -> value\``;
+      return `Expected a dictionary entry: \`key: value\``;
     case 'duplicate-definition-attribute':
       return `\`${args[0]}\` is written twice. Remove one`;
     case 'duplicate-dictionary-key':

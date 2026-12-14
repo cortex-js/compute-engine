@@ -4,6 +4,19 @@ import { parseEpsil } from '../../src/epsil/parse-epsil';
 import type { MathJsonExpression } from '../../src/math-json/types';
 
 describe('EPSIL SERIALIZING', () => {
+  test.each([
+    ['(x: real) => do { let y = x; y }', '(x: real) => {let y = x; y}'],
+    ['(x: real) => ({a: x})', '(x: real) => ({"a": x})'],
+    ['(x: real) => ({a: x}).a', '(x: real) => ({"a": x}.a)'],
+    ['(x: real) => do { key -> x }', '(x: real) => do {key -> x}'],
+  ])('arrow body %s', (input, expected) => {
+    const [ast, errors] = parseEpsil(input);
+    expect(errors).toEqual([]);
+    const printed = serializeEpsil(ast);
+    expect(printed).toBe(expected);
+    expect(parseEpsil(printed)[1]).toEqual([]);
+  });
+
   test('Numbers', () => {
     expect(serializeEpsil(1)).toMatch('1');
     expect(serializeEpsil(+1)).toMatch('1');
@@ -171,17 +184,39 @@ describe('EPSIL SERIALIZING STRINGS', () => {
       '"helloworld"'
     );
     expect(serializeEpsil(['String', "'hello'", 'world'])).toMatch(
-      '"hello\\(world)"'
+      '"hello{world}"'
     );
     expect(serializeEpsil(['String', "'hello'", ['Add', 2, 3, 5]])).toMatch(
-      '"hello\\(2 + 3 + 5)"'
+      '"hello{2 + 3 + 5}"'
     );
     expect(serializeEpsil(['String', "'hello'", ['Add', 2, 3, 'x']])).toMatch(
-      '"hello\\(2 + 3 + x)"'
+      '"hello{2 + 3 + x}"'
     );
     expect(
       serializeEpsil(['String', "'hello'", ['Multiply', ['Add', 2, 3], 'x']])
-    ).toMatch('"hello\\((2 + 3) * x)"');
+    ).toMatch('"hello{(2 + 3) * x}"');
+  });
+
+  test('Strings preserve literal braces alongside interpolations', () => {
+    const literal = { str: '{x} \\{name}' };
+    const text = serializeEpsil(literal);
+    expect(text).toBe(String.raw`"\{x\} \\\{name\}"`);
+    const [value, diagnostics] = parseEpsil(text);
+    expect(diagnostics).toEqual([]);
+    expect(value).toMatchObject({ fn: ['Program', literal] });
+    expect(serializeEpsil(['String', { str: '{' }, 'x', { str: '}' }])).toBe(
+      String.raw`"\{{x}\}"`
+    );
+  });
+
+  test('Interpolated strings stay on one line even at a narrow margin', () => {
+    const [expr, diagnostics] = parseEpsil(
+      '"classification: {match a { 1 => 2; _ => 3 }}"'
+    );
+    expect(diagnostics).toEqual([]);
+    const text = serializeEpsil(expr, { margin: 8, softMargin: 4 });
+    expect(text).not.toContain('\n');
+    expect(parseEpsil(text)[1]).toEqual([]);
   });
 
   test('Strings escaping', () => {
@@ -295,7 +330,7 @@ describe('EPSIL SERIALIZING DICTIONARIES', () => {
         dict: { x: 1, y: 2, z: ['Add', 2, 'x'], e: { fn: ['Add', 2, 'x'] } },
       })
     ).toMatchInlineSnapshot(
-      `"{"x" -> 1, "y" -> 2, "z" -> ["Add", 2, "x"], "e" -> 2 + x}"`
+      `"{"x": 1, "y": 2, "z": ["Add", 2, "x"], "e": 2 + x}"`
     );
 
     // Nested dictionary
@@ -304,7 +339,7 @@ describe('EPSIL SERIALIZING DICTIONARIES', () => {
         dict: { x: { dict: { a: 7, b: 5 } }, y: 2, z: ['Add', 2, 'x'] },
       })
     ).toMatchInlineSnapshot(
-      `"{"x" -> {"a" -> 7, "b" -> 5}, "y" -> 2, "z" -> ["Add", 2, "x"]}"`
+      `"{"x": {"a": 7, "b": 5}, "y": 2, "z": ["Add", 2, "x"]}"`
     );
 
     // The JSON of a boxed dictionary that holds a list, a boolean list and a
@@ -315,7 +350,7 @@ describe('EPSIL SERIALIZING DICTIONARIES', () => {
         dict: { xs: [1, 2], flags: [true, false], s: 'hi', n: [[1, 2], [3]] },
       })
     ).toMatchInlineSnapshot(
-      `"{"xs" -> [1, 2], "flags" -> [True, False], "s" -> "hi", "n" -> [[1, 2], [3]]}"`
+      `"{"xs": [1, 2], "flags": [True, False], "s": "hi", "n": [[1, 2], [3]]}"`
     );
     // @todo:indexed-access
 
@@ -338,7 +373,7 @@ describe('EPSIL SERIALIZING DICTIONARIES', () => {
   test('boolean dictionary values render as the True/False symbols', () => {
     expect(
       serializeEpsil({ dict: { a: true, b: false, c: 3 } })
-    ).toMatchInlineSnapshot(`"{"a" -> True, "b" -> False, "c" -> 3}"`);
+    ).toMatchInlineSnapshot(`"{"a": True, "b": False, "c": 3}"`);
 
     // The operator form and the canonicalized shorthand agree.
     expect(serializeEpsil({ dict: { a: true } })).toEqual(
@@ -443,13 +478,13 @@ describe('EPSIL SERIALIZING OPERATORS', () => {
     ).toMatchInlineSnapshot(`"identicallyEqual(a, b)"`);
     expect(
       serializeEpsil(['Not', ['IdenticallyEqual', 'a', 'b']])
-    ).toMatchInlineSnapshot(`"!identicallyEqual(a, b)"`);
+    ).toMatchInlineSnapshot(`"not identicallyEqual(a, b)"`);
     expect(
       serializeEpsil(['And', ['And', 'x', 'y'], ['Or', 'a', 'b']])
-    ).toMatchInlineSnapshot(`"x && y && (a || b)"`);
+    ).toMatchInlineSnapshot(`"x and y and (a or b)"`);
     expect(
       serializeEpsil(['And', ['And', ['Not', 'x'], 'y'], ['Or', 'a', 'b']])
-    ).toMatchInlineSnapshot(`"!x && y && (a || b)"`);
+    ).toMatchInlineSnapshot(`"not x and y and (a or b)"`);
     // Invisible multiplication: binary number×symbol.
     expect(serializeEpsil(['Multiply', 2, 'x'])).toMatchInlineSnapshot(`"2x"`);
     expect(
@@ -488,7 +523,7 @@ describe('EPSIL SERIALIZING OPERATORS', () => {
     expect(serializeEpsil(['Add', ['Add', 'a', 'b'], ['Add', 'c', 'd']])).toBe(
       'a + b + c + d'
     );
-    expect(serializeEpsil(['And', 'a', ['And', 'b', 'c']])).toBe('a && b && c');
+    expect(serializeEpsil(['And', 'a', ['And', 'b', 'c']])).toBe('a and b and c');
     // ... except a right operand whose text starts with an operand of another
     // operator of the same precedence: flat, `a * x % 2 * b` reads back as
     // `((a * x) % 2) * b` (CE-1339).
@@ -505,6 +540,9 @@ describe('EPSIL SERIALIZING OPERATORS', () => {
     const reparsed = (e: Parameters<typeof serializeEpsil>[0]) =>
       plain(parseEpsil(serializeEpsil(e))[0]);
     for (const [expr, text] of [
+      [['Not', ['Equal', 'x', 'y']], 'not x == y'],
+      [['Equal', ['Not', 'x'], 'y'], '(not x) == y'],
+      [['Not', ['And', 'x', 'y']], 'not (x and y)'],
       [['Multiply', 'a', ['Multiply', ['Mod', 'x', 2], 'b']], 'a * (x % 2 * b)'],
       [
         ['Multiply', 'a', ['Multiply', ['Multiply', ['Mod', 'x', 2], 'c'], 'b']],
@@ -601,7 +639,7 @@ describe('EPSIL SERIALIZING OPERATORS', () => {
       'x ^ 100_000_000_000_000_000_000'
     );
     // A dictionary literal base is parenthesized like the other collections.
-    expect(fancy(['Power', { dict: { a: 1 } }, 2])).toBe('({"a" -> 1})²');
+    expect(fancy(['Power', { dict: { a: 1 } }, 2])).toBe('({"a": 1})²');
     // Subscripts and the big operators stay in their call form.
     expect(fancy(['Subscript', 'x', ['Add', 'k', 1]])).toBe(
       'Subscript(x, k + 1)'
@@ -651,12 +689,29 @@ describe('EPSIL SERIALIZING OPERATORS', () => {
     }
   });
 
+  test('logical words and glyphs preserve the grouping of negation', () => {
+    for (const [source, text] of [
+      ['!x == y', '(not x) == y'],
+      ['!(x == y)', 'not x == y'],
+      ['x is not list<integer>', 'x is not list<integer>'],
+      ['x !in xs || y && !z', 'x not in xs or y and not z'],
+    ]) {
+      const [program, errors] = parseEpsil(source);
+      expect(errors).toEqual([]);
+      expect(serializeEpsil(program)).toBe(text);
+      const glyphs = serializeEpsil(program, { fancySymbols: true });
+      const [reparsed, diagnostics] = parseEpsil(glyphs);
+      expect(diagnostics).toEqual([]);
+      expect(serializeEpsil(reparsed)).toBe(text);
+    }
+  });
+
   test('Element', () => {
     expect(serializeEpsil(['Element', 'x', 'S'])).toMatchInlineSnapshot(
       `"x in S"`
     );
     expect(serializeEpsil(['NotElement', 'x', 'S'])).toMatchInlineSnapshot(
-      `"x !in S"`
+      `"x not in S"`
     );
   });
   test('Unary operators', () => {
@@ -844,10 +899,10 @@ describe('EPSIL SERIALIZING IF', () => {
       'xs |> f if c else g'
     );
     expect(serializeEpsil(['If', 'c', ['Or', 'a', 'b'], 'd'])).toBe(
-      'a || b if c else d'
+      'a or b if c else d'
     );
     expect(serializeEpsil(['Or', ['If', 'c', 'a', 'b'], 'd'])).toBe(
-      '(a if c else b) || d'
+      '(a if c else b) or d'
     );
   });
 
@@ -912,7 +967,7 @@ describe('EPSIL SERIALIZING DECLARATIONS', () => {
           ['KeyValuePair', { sym: 'holdUntil' }, { str: 'never' }],
         ],
       ] as any)
-    ).toBe('Declare(x, {holdUntil -> "never"})');
+    ).toBe('Declare(x, {holdUntil: "never"})');
   });
 
   // Canonicalizing rewrites the attributes bag into the `{dict: …}` shorthand

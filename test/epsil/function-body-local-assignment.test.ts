@@ -285,7 +285,7 @@ describe('AN ASSIGNMENT TO A NAME DECLARED OUTSIDE IS THE `scope` EFFECT', () =>
   test('a helper kept in a dictionary of a returned closure', () => {
     expectScopeError(
       'function f() { let t = 0; let inc = () => do { t = t + 1 }; inc(); ' +
-        '() => {"inc" -> inc} }\nf()'
+        '() => ({"inc": inc}) }\nf()'
     );
   });
 

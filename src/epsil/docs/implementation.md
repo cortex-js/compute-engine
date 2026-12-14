@@ -567,7 +567,7 @@ a cell returned, use `applyEpsilAsync(ce, fn, args, options?)`. It takes the
 for the statements of the function only, with no statement for the call:
 
 ```ts
-executeEpsil(ce, "let a = 0\nlet cb = t => do {\n  a = a + t\n  a\n}", {
+executeEpsil(ce, "let a = 0\nlet cb = t => {\n  a = a + t\n  a\n}", {
   url: "cell",
 });
 const callback = ce.box("cb").evaluate();
@@ -641,12 +641,12 @@ of `withRandomSeed`. The body of a shorthand function (`any(L, _1 > 1)`) is
 listed as a statement that can pause.
 
 ```ts
-const source = `let ys = map(k => do { let t = k + 1; t * 2 }, 1..3)
+const source = `let ys = map(k => { let t = k + 1; t * 2 }, 1..3)
 withRandomSeed(7, do { let d = random(1..6); d * 10 })
 sum(ys)`;
 for (const s of epsilDebugStatements(ce, source))
   console.log(s.canPause, source.slice(...s.range));
-// ➔ true let ys = map(k => do { let t = k + 1; t * 2 }, 1..3)
+// ➔ true let ys = map(k => { let t = k + 1; t * 2 }, 1..3)
 // ➔ false let t = k + 1
 // ➔ false t * 2
 // ➔ true withRandomSeed(7, do { let d = random(1..6); d * 10 })
@@ -904,16 +904,16 @@ At a key of a record literal whose expected type is a record type, also
 through an alias (the value of a typed `let` or `const`, an argument, the
 value of a field of a record literal), the items are the fields that the
 literal does not write yet, in the order of the type with the optional fields
-last, and no other name. Each is inserted as `name -> ` (as `name` before an
-`->`), with its type as `detail`, and a `?` for an optional field. After
-`x -> ` the expected type is the type of the field `x`. A nominal type does
+last, and no other name. Each is inserted as `name: ` (as `name` before a
+`:`), with its type as `detail`, and a `?` for an optional field. After
+`x: ` the expected type is the type of the field `x`. A nominal type does
 not admit a literal, so its fields are not offered.
 
 ```ts
-const source = "const p: record{x: real, y: real, label: string?} = {x -> 1, ";
+const source = "const p: record{x: real, y: real, label: string?} = {x: 1, ";
 const result = epsilCompletions(ce, source, source.length);
 result.items.map((i) => [i.label, i.insertText, i.detail]);
-// ➔ [["y", "y -> ", "real"], ["label", "label -> ", "string?"]]
+// ➔ [["y", "y: ", "real"], ["label", "label: ", "string?"]]
 ```
 
 At a case pattern of a `match` whose subject is of a sum type of the source
@@ -978,7 +978,7 @@ and its `sample`, from the `parameters` of a library definition or the
 `@param` and `@sample` tags of a `///` comment. In a dictionary literal
 written as an argument whose parameter documents its keys (`@key`), the items
 at a key are the keys that the literal does not write yet, and no other name:
-each inserts `key -> `, with a snippet whose field holds the sample of the
+each inserts `key: `, with a snippet whose field holds the sample of the
 key (an empty field when it has none). A documented dictionary type alias
 also supplies keys. The expected type follows tuple slots, list elements,
 and record fields to the literal. In the value of a key whose type is a
@@ -992,8 +992,8 @@ const source =
   "function plot(series, options = {}) { series }\n" +
   "plot(sin, {";
 epsilCompletions(ce, source, source.length).items.map((i) => i.snippet);
-// ➔ ["grid -> ${1}${0}", "theme -> ${1}${0}"]
-const value = source + "theme -> ";
+// ➔ ["grid: ${1}${0}", "theme: ${1}${0}"]
+const value = source + "theme: ";
 epsilCompletions(ce, value, value.length).items.slice(0, 2).map((i) => i.label);
 // ➔ ['"light"', '"dark"']
 ```
@@ -1182,7 +1182,7 @@ also reaches the named-argument item of completion (`count: `). A positional arg
 argument resolve to the same parameter. The `examples` of the result are
 those of the callee. When the offset is in a dictionary literal in the
 active argument, `activeKey` is the documented key whose name or value
-contains the offset (`plot(s, {grid -> ▮` gives `"grid"`). For a documented
+contains the offset (`plot(s, {grid: ▮` gives `"grid"`). For a documented
 type alias inside the argument, the active parameter's `keys` describe
 that dictionary. A name that matches no documented key gives no
 `activeKey`.
@@ -1194,7 +1194,7 @@ that dictionary. A name that matches no documented key gives no
 the "Show Info" and "Go to Definition" commands of an editor. Both give
 `null` when the offset is not on a name: in the text of a string, a comment
 or a LaTeX island, on a number, between two statements. A name in an
-interpolation hole of a string (`"\(x + 1)"`) is code. The name is the name
+interpolation hole of a string (`"{x + 1}"`) is code. The name is the name
 that contains the offset or ends at it. Go to Definition and Rename resolve
 an early read of a shadowing local to its declaration in the block. The
 diagnostic for reading it before initialization still applies.
@@ -1361,8 +1361,9 @@ formatEpsil("let   total=1+2", { cursor: 11 });
 
 ### Fixing
 
-`fixEpsil(source, options?)` rewrites each call written in its MathJSON
-spelling to its Epsil spelling, then formats the result with `formatEpsil()`;
+`fixEpsil(source, options?)` uses the preferred Epsil spellings for calls,
+logic, dictionary entries, interpolation and arrow bodies. It formats the
+result with `formatEpsil()`.
 `epsil fix` runs it (see [Fixing a Program](/epsil/cli/#fixing-a-program)).
 
 ```js
@@ -1370,12 +1371,12 @@ import { ComputeEngine, fixEpsil } from "@cortex-js/compute-engine/epsil";
 
 const ce = new ComputeEngine();
 fixEpsil("And(p, Not(q))", { ce });
-// ➔ { ok: true, text: "p && !q\n", changed: true, fixes: 2 }
+// ➔ { ok: true, text: "p and not q\n", changed: true, fixes: 2 }
 ```
 
 A rewrite is kept only when the program, parsed again, gives the same MathJSON
-as before; otherwise the call stays as written. `fixes` counts the calls
-rewritten. The result otherwise has the shape of the result of `formatEpsil()`,
+as before; otherwise the call stays as written. `fixes` counts all
+rewrites. The result otherwise has the shape of the result of `formatEpsil()`,
 `warnings` included, and a program with a syntax error gives
 `{ ok: false, diagnostics }`. The statements between `// epsil-format: off`
 and `// epsil-format: on` are left as written.
@@ -1399,7 +1400,7 @@ those of `typeNames`: a program whose annotations name a type of `typeNames`
 keeps its loops as written. `epsilIdioms()` lists these rewrites
 when `ce` is given.
 
-`epsilIdioms(source, options?)` lists the calls that `fixEpsil()` would
+`epsilIdioms(source, options?)` lists the expressions that `fixEpsil()` would
 rewrite, each checked alone against the source, with its offsets and its
 replacement. An editor offers each one as a rewrite. Each call costs a parse
 of the whole program, so an editor passes the option `range`, the offsets of
@@ -1459,7 +1460,7 @@ The styles are `@lezer/highlight` tag names, plus three names of its own:
 | `bool` | `true`, `false`, `True`, `False` |
 | `atom` | `NaN`, `Infinity`, `oo`, `Nothing`, `Missing`, … and the glyph constants `π`, `ℝ`, `∞`, … |
 | `number`, `operator`, `paren`, `squareBracket`, `brace`, `separator` | numbers, operators (with superscripts, subscripts and the glyphs `∫ ∑ ∏`), brackets, `,` and `;` |
-| `string`, `escape` | a string; its escape sequences and the `\(` and `)` of an interpolation, whose inner code has the styles of code |
+| `string`, `escape` | a string; its escape sequences and the `{` and `}` of an interpolation, whose inner code has the styles of code |
 | `comment`, `docComment` | `//` and nested `/* */` comments; `///` and `/** */` doc comments |
 | `meta` | a `#pragma` and the `#!` line |
 | `namespace` | `std` in `std::name` |
@@ -1502,7 +1503,7 @@ they show individual statements or nested expressions inside the outer
 | `[a, b]` | `List` |
 | `set(a, b)` | `["set", …]`, a call; library name resolution gives `Set` |
 | `(a, b)` | `Tuple` |
-| `{k -> v}` | `Dictionary` + `KeyValuePair` |
+| `{k: v}` | `Dictionary` + `KeyValuePair` |
 | `a -> b` | `KeyValuePair` |
 | `a..b` | `Range`, with the step 1 |
 | `f(x)` (bare symbol callee) | `["f", "x"]` |
@@ -1512,7 +1513,7 @@ they show individual statements or nested expressions inside the outer
 | `...p` | `Spread` |
 | `a \|> b` | `Pipe` |
 | `x in xs`, `x is real` | `Element` |
-| `"a\(b)c"` | `String` |
+| `"a{b}c"` | `String` |
 | `Sequence(1, 2, 3)` | `Sequence` |
 
 Note that `MapsTo` — the name the operator table uses for `=>` — is internal
@@ -1962,7 +1963,7 @@ match xs {
 
 ```epsil
 match p {
-  {x -> px, y -> py} => px + py
+  {x: px, y: py} => px + py
 }
 ```
 
@@ -2255,7 +2256,7 @@ A dictionary is a `Dictionary` of `KeyValuePair`s, and an unquoted key becomes
 a string key. The empty dictionary, `{}`, lowers to `["Dictionary"]`:
 
 ```epsil
-{ one -> 1, two -> 2 }
+{ one: 1, two: 2 }
 ```
 
 ```json
@@ -2291,7 +2292,7 @@ An interpolated string is a `String` whose operands alternate between literal
 text and the interpolated expressions:
 
 ```epsil
-"The solution is \(x)"
+"The solution is {x}"
 ```
 
 ```json

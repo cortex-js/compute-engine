@@ -19,23 +19,22 @@ fib(0) = 0
 fib(1) = 1
 fib(n) = fib(n - 1) + fib(n - 2)
 
-5..10 |> fib |> sum // -> 55
+5..10 |> map(fib, _) |> sum // -> 136
 ```
 
 ## Data Modelling with the Type System
 
 ```epsil
-type json = number | string | boolean | missing | list<json> | dictionary<json>
-
-let doc: json = {"tags" -> ["math", "computing"]}
-let bad: json = x |-> x  // rejected before it runs
+let doc: record{tags: list<string>} = {tags: ["math", "computing"]}
+let describe = d => "Tags: {stringJoin(d.tags, ", ")}"
+describe(doc)  // -> "Tags: math, computing"
 ```
 
 ## Protocols and Objects
 
 ```epsil
 protocol Shape {
-  area: (self: Self) -> real
+  function area(self: Self) -> number
 }
 
 type Circle = object{radius: number} is Shape {
@@ -43,7 +42,7 @@ type Circle = object{radius: number} is Shape {
 }
 
 const c = Circle(radius: 1/2)
-print(c.area())  // -> 0.7853981633974483
+print(c.area())  // -> 1/4 * pi
 ```
 
 ## Symbolic Computation

@@ -49,14 +49,14 @@ A library name has no lowercase spelling when Epsil already has a way to
 write it:
 
 - **Operators the language writes as symbols**: `Add` is `+`, `Power` is
-  `^`, `Pipe` is `|>`, `Equal` is `==`, `And` is `&&`, `Element` is `in`,
+  `^`, `Pipe` is `|>`, `Equal` is `==`, `And` is `and`, `Element` is `in`,
   `Range` is `..`, and so on for the whole [operator table](/epsil/operators/).
 - **Constructs with their own syntax**: `If` and `Which` are `if`/`else`,
   `Match` is `match`, `Loop` is `for` and `while`, `Function` is `=>` and
   `function`, `Declare` is `let` and `const`, `Block` is `{ … }`, `Typed` is
   `x: T`, `Spread` is `...xs`, `At` is `xs[i]`.
 - **Literals**: `List` is `[…]`, `Tuple` is `(a, b)`, `Set` is `set(…)`,
-  `Dictionary` is `{k -> v}`, `String` is `"…"`, `True` and `False` are
+  `Dictionary` is `{k: v}`, `String` is `"…"`, `True` and `False` are
   `true` and `false`, `NaN` and `Infinity` are literal words.
 - **Single-letter names**: `D` and `N` stay capitalized, because `d` and `n`
   are ordinary variable names.

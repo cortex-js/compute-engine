@@ -177,7 +177,7 @@ describe('Epsil CLI value output', () => {
     ['let a = 3; [a, x, "s", 1 == 1]', '[3,x,"s",true]'],
     ['[12, nothing, missing]', '[12,nothing,missing]'],
     ['quotientRing(Integers, 3)', 'QuotientRing(integers, 3)'],
-    ['a1 && b', 'a1 && b'],
+    ['a1 && b', 'a1 and b'],
     ['"True"', '"True"'],
     ['`if`', '`if`'],
     ['let integers = 2; Integers', 'Integers'],
@@ -224,6 +224,8 @@ describe('Epsil CLI value output', () => {
   // The printed text of an absolute value, a norm, a root and an imaginary
   // number reads back as the same value.
   test.each([
+    '#"{name}"#',
+    '{color: "red", nested: {label: #"{value}"#}}',
     'abs(a)',
     'abs(x + y*i)',
     'norm([a, b])',

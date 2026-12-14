@@ -7712,7 +7712,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     Annotated: {
       description: 'Attach metadata or style annotations to an expression.',
       signature: '(expression, dictionary<any>) -> expression',
-      examples: ['Annotated(x^2, {"color" -> "blue"})'],
+      examples: ['Annotated(x^2, {"color": "blue"})'],
       // Transparent to the type system: the annotated expression's own type.
       type: ([x], context) =>
         BoxedType.forResult(x.type, context.engine._typeResolver),
@@ -11999,13 +11999,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         },
         options: {
           description: 'The options of the search; an unknown key is an error.',
-          sample: '{global -> {x -> [0, 2]}}',
+          sample: '{global: {x: [0, 2]}}',
           keys: {
             global: {
               type: 'dictionary<list<real>>',
               description:
                 'The parameters (at most two) to search over a range `[lo, hi]` or `[lo, hi, step]` for the lowest sum of squared residuals.',
-              sample: '{x -> [0, 2]}',
+              sample: '{x: [0, 2]}',
             },
           },
         },

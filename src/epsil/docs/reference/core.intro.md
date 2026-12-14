@@ -305,11 +305,11 @@ trim(["-a+", "+b-"], ["-", "+"])
 // ➔ ["a", "b"]
 ```
 
-A string literal can include the value of an expression with `\(…)`:
+A string literal can include the value of an expression with `{…}`:
 
 ```epsil
 let n = 7
-"n = \(n)"
+"n = {n}"
 // ➔ "n = 7"
 ```
 

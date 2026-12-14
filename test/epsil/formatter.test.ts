@@ -98,7 +98,7 @@ describe('EPSIL FORMATTER — wrapping', () => {
 describe('EPSIL FORMATTER — interpolated strings', () => {
   test('a short interpolation stays inline', () => {
     expect(serializeEpsil(['String', "'value: '", ['Add', 'x', 'y']])).toBe(
-      '"value: \\(x + y)"'
+      '"value: {x + y}"'
     );
   });
 
@@ -114,7 +114,7 @@ describe('EPSIL FORMATTER — interpolated strings', () => {
     // closing double quotes, escaped interpolation).
     expect(out.startsWith('"')).toBe(true);
     expect(out.endsWith('"')).toBe(true);
-    expect(out).toContain('\\(');
+    expect(out).toContain('{alpha + beta + gamma + delta}');
   });
 });
 

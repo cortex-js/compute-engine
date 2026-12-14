@@ -172,23 +172,21 @@ In a call, `name -> value` is a rule argument — a key-value pair whose key is 
 
 `|->` was the mapsto arrow in earlier versions of the language. It is now spelled `=>`, the same arrow a `match` case uses for its body — one glyph, meaning "yields", in both places.
 
-Write `x => x + 1`; the fixit in the diagnostic replaces the arrow for you. The expression was parsed as the function it was meant to be, so any other diagnostic reported here is a separate problem. (Function TYPES and dictionary entries are unaffected: they keep `->`, as in `(number) -> number` and `{k -> v}`.)
+Write `x => x + 1`; the fixit in the diagnostic replaces the arrow for you. The expression was parsed as the function it was meant to be, so any other diagnostic reported here is a separate problem.
 
 ## `dictionary-entry-expected`
 
-Write a dictionary entry such as `color -> "red"` or a spread such as `...options`. A closing brace can finish the dictionary.
+Write a dictionary entry such as `color: "red"` or a spread such as `...options`. A closing brace can finish the dictionary.
 
-## `dictionary-arrow-expected`
+## `dictionary-body-parentheses`
 
-A dictionary entry pairs a key with a value with `->`: `{x -> 1, y -> 2}`. The `:` of JSON and Python (`{"x": 1}`) is not an Epsil operator; in Epsil, `name: value` is a named argument of a call (`f(x: 1)`) or a type annotation (`let x: real`).
-
-Write `{x -> 1}`; the fixit in the diagnostic replaces the `:` by `->`. The entry was read as the pair it meant, so any other diagnostic reported here is a separate problem. A key written as a bare name is a string (`{x -> 1}` has the key "x"), the same as `{"x" -> 1}`.
+Immediately after `=>` a brace opens a block in a function literal or a `match` case. Put a dictionary in parentheses to return it directly, as in `x => ({value: x})`. An empty block `() => {}` gives `nothing`. Write `() => ({})` for an empty dictionary. To return a single pair from a block, group the pair as in `x => { ("key" -> x) }`.
 
 ## `brace-set-literal`
 
-Braces make a dictionary: `{x -> 1, y -> 2}`, the empty dictionary `{}`, a merge `{...d1, ...d2}` and a comprehension `{k -> v for k in ks}`. A set is written with its constructor, `set(1, 2, 3)`, so a brace literal never has to wait for its first element to tell a set from a dictionary.
+Braces make a dictionary in expression position, as in `{x: 1, y: 2}`, `{}`, `{...d1, ...d2}` and `{k: v for k in ks}`. A set uses its constructor, including in a `match` pattern.
 
-Write `set(1, 2)` for `{1, 2}`, `set(...a, ...b)` for the union of the elements of `a` and `b`, and `setFrom([x^2 for x in xs])` for a set comprehension. In a `match` pattern, a set is `set(a, b)` too. A brace that holds one `name = value`, as the block of another language does (`x => { a = 2 }`), is a block written without `do`: write `do { a = 2 }`. So is a brace whose first word starts a statement (`t => { let s = 0; … }`, a brace that starts with `let`, `const`, `function`, `if`, `while`, `for`, `match`, `break` or `continue`): it is read as that block, so the statements in it are checked. The fixit in the diagnostic makes that rewrite. The literal was read as what it meant, so any other diagnostic reported here is a separate problem.
+Write `set(1, 2)` for `{1, 2}`, `set(...a, ...b)` for the union of the elements of `a` and `b`, and `setFrom([x^2 for x in xs])` for a set comprehension. To use a block in an expression, write `do { let t = 2; t^2 }`. Immediately after `=>`, braces alone open a block.
 
 ## `other-language-syntax`
 
@@ -199,7 +197,7 @@ A construct of another language that Epsil spells another way. The diagnostic na
 - `elif`: write `else if` (the fixit).
 - `# note`: a comment starts with `//` (the fixit). A `#` followed by a name is a pragma (`#error`).
 - `def f(x):`: write `function f(x) { … }`, or `f(x) = …` for a formula. The line and its indented body are skipped.
-- `function(x) { … }` as a value: write `(x) => …`, or `(x) => do { … }` for a body of statements (the fixit).
+- `function(x) { … }` as a value: write `(x) => …`, or `(x) => { … }` for a body of statements (the fixit).
 - `for (let i = 0; i < 3; i++)`: write `for i in 0..2 { … }`. The body is checked.
 
 The rest of the program was parsed as if the Epsil spelling were there, so any other diagnostic reported here is a separate problem.
@@ -238,7 +236,7 @@ No warning does not make the `match` total. A `boolean` subject that stays symbo
 
 In expression position `=` is an equation, and only a statement assigns. So in `let a = 0; match 1 { 1 => a = 2 }; a` the case body compares `a` with `2`, nothing reads the result, and `a` stays `0`.
 
-Write `1 => do { a = 2 }` to assign, or `1 => a == 2` if the comparison was meant. The same applies to `{ a = 2 }` as a body, which is a set that holds an equation. A named `function` statement that writes an outer variable must declare the `scope` effect. An explicit function-type annotation on a variable must admit that effect too: `let f: (number) scope -> nothing = x => do { a = 2 }`. An unannotated function-valued variable keeps type `function`; its value carries its effects.
+Write `1 => { a = 2 }` to assign, or `1 => a == 2` if the comparison was meant. A named `function` statement that writes an outer variable must declare the `scope` effect. An explicit function-type annotation on a variable must admit that effect too: `let f: (number) scope -> nothing = x => { a = 2 }`. An unannotated function-valued variable keeps type `function`; its value carries its effects.
 
 The warning applies to the whole body of a `match` case, of a branch of a conditional expression and of a function, when the left side is a variable that the program declares, other than a constant, or an element or a field of a declared variable (`a[1] = 2`, `p.x = 2`), and nothing reads the value of the body. The body of a function counts as unread when each read of the function's name is a call whose value is discarded. A body whose value is read (`let r = match k { 1 => a = 2 }`, a function literal passed to `map` or `solve`, the last statement of the program) and an equation of a free name, of a constant, of a parameter or of a pattern variable, or of an element or a field of one, get no warning. It is a warning: the program still runs.
 
@@ -274,7 +272,7 @@ A list was changed in place with a method, as in JavaScript or Python: `xs.push(
 
 Two strings were added with `+`, as JavaScript and Python do to concatenate them: `"a" + "b"`. In Epsil, `+` adds numbers, and it adds two lists element by element; it does not concatenate. Write `join("a", "b")`, which gives `"ab"`. For `s += "b"`, write `s = join(s, "b")`.
 
-An interpolation also concatenates, and it takes a value that is not a string: with `n` equal to `3`, `"n = \(n)"` is `"n = 3"`. To concatenate the strings of a list, write `stringJoin(xs)`, or `stringJoin(xs, ", ")` to put a separator between them.
+An interpolation also concatenates, and it takes a value that is not a string: with `n` equal to `3`, `"n = {n}"` is `"n = 3"`. To concatenate the strings of a list, write `stringJoin(xs)`, or `stringJoin(xs, ", ")` to put a separator between them.
 
 ## `nominal-tuple-comparison`
 
@@ -310,9 +308,9 @@ To count down, write the step: `Range(5, 1, -1)` is 5, 4, 3, 2, 1. The quick fix
 
 ## `duplicate-dictionary-key`
 
-A dictionary literal repeats a key: in `{"a" -> 1, "a" -> 2}` the second entry conflicts with the first. Within one uninterrupted run of literal entries, keys are unique by construction — a repeated key there is a typo or a leftover, never an override, so it is reported instead of silently picking one of the two values. (Under error recovery the FIRST entry is the one that remains.)
+A dictionary literal repeats a key: in `{"a": 1, "a": 2}` the second entry conflicts with the first. Within one uninterrupted run of literal entries, keys are unique by construction — a repeated key there is a typo or a leftover, never an override, so it is reported instead of silently picking one of the two values. (Under error recovery the FIRST entry is the one that remains.)
 
-A spread is an override boundary: `{"a" -> 1, ...d, "a" -> 2}` is legal, and the second `"a"` deliberately overrides whatever the spread brought in — last wins, no diagnostic. And only literal keys are checked: a key computed at runtime cannot collide until the dictionary is actually built.
+A spread is an override boundary: `{"a": 1, ...d, "a": 2}` is legal, and the second `"a"` deliberately overrides whatever the spread brought in — last wins, no diagnostic. And only literal keys are checked: a key computed at runtime cannot collide until the dictionary is actually built.
 
 ## `parameter-name-mismatch`
 
@@ -368,7 +366,7 @@ A `const` with no value is this error in every position: `const c` or `const c: 
 
 The last operand of a `Declare` expression is a dictionary with a key that is not an attribute of a declaration. A dictionary in that position is the attributes of the declaration, with the keys `type`, `value`, `constant` and `holdUntil`, and not the initial value: `["Declare", "d", "'unknown'", {"dict": {"a": 3}}]` is this error for the key `a`. To give a dictionary as the initial value, make it the `value` attribute, `["Declare", "d", {"dict": {"value": {"dict": {"a": 3}}}}]`, or add an attributes dictionary after it: `["Declare", "d", "'unknown'", {"dict": {"a": 3}}, {"dict": {}}]`.
 
-In Epsil, `let d = {"a" -> 3}` gives the value as the `value` attribute, so a `let` or a `const` does not give this error.
+In Epsil, `let d = {"a": 3}` gives the value as the `value` attribute, so a `let` or a `const` does not give this error.
 
 ## `declaration-below-statement`
 
@@ -508,7 +506,7 @@ A function changes a variable outside it or makes an assumption, and it does not
 
 A local function that the body only calls, and that changes only names that the body declares before it, does not write outside the body: `function w() { let a = 1; function bump() { a = a + 1 }; bump(); a }` needs no effect. When the body returns, stores or passes the local function, or calls it from another function literal, its writes count as writes outside the body.
 
-With `let a = 1`, `function f(x) { a = 2; x }` is this error. Declare the effect after the parameters: `function f(x) scope { a = 2; x }`. A function literal cannot declare effects, so a function assigned as `g = (k) => do { a = k }` is written as a `function` statement: `function g(k) scope { a = k }`.
+With `let a = 1`, `function f(x) { a = 2; x }` is this error. Declare the effect after the parameters: `function f(x) scope { a = 2; x }`. A function literal cannot declare effects, so a function assigned as `g = (k) => { a = k }` is written as a `function` statement: `function g(k) scope { a = k }`.
 
 To keep the function pure, declare a local instead with `let`: `function f(x) { let a = 2; x }` writes a new local `a`, and the outer `a` keeps its value.
 
@@ -592,7 +590,7 @@ An `import` statement comes after a statement that is not an import. The imports
 
 ## `invalid-import-specifier`
 
-The source of a `from "…" import` statement is a string on one line, with no interpolation (`"\(…)"`). The host or the loader reads it before the program runs, so it cannot depend on a value of the program.
+The source of a `from "…" import` statement is a string on one line, with no interpolation (`"{…}"`). The host or the loader reads it before the program runs, so it cannot depend on a value of the program.
 
 ## `empty-import-list`
 

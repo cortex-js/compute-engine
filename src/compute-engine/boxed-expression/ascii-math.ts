@@ -218,6 +218,8 @@ export type AsciiMathSerializer = (
 ) => string;
 
 export type AsciiMathOptions = {
+  /** Print dictionary and string literals for the Epsil reader. */
+  epsilLiterals?: boolean;
   symbols: Record<string, string>;
   operators: Record<string, [string | ((expr: Expression) => string), number]>;
   functions: Record<
@@ -711,17 +713,18 @@ const FUNCTIONS: Record<
   // handler: a boxed dictionary (kind `dictionary`, with `entries`), and a
   // raw `["Dictionary", ["KeyValuePair", …], …]` function expression that
   // was never re-boxed (non-canonical input).
-  Dictionary: (expr, serialize) => {
+  Dictionary: (expr, serialize, options) => {
+    const separator = options?.epsilLiterals ? ': ' : ' -> ';
     // A string or symbol key gets exactly ONE layer of quoting, applied
     // here; every other key shape prints via `serialize()` UNWRAPPED —
     // routing it through `serialize()` and then quoting the result would
     // double-quote a multi-character symbol (`serializeSymbol` already
     // quotes those) and would mislabel a numeric key as a string key.
-    const quoteKey = (k: string) => `"${escapeStringLiteral(k)}"`;
+    const quoteKey = (k: string) => `"${escapeStringLiteral(k, options?.epsilLiterals)}"`;
     const entries: string[] = [];
     if (isDictionary(expr)) {
       for (const [k, v] of expr.entries)
-        entries.push(`${quoteKey(k)} -> ${serialize(v)}`);
+        entries.push(`${quoteKey(k)}${separator}${serialize(v)}`);
     } else if (isFunction(expr)) {
       for (const kv of expr.ops) {
         // A raw dictionary may still contain merge entries
@@ -735,7 +738,7 @@ const FUNCTIONS: Record<
             : isSymbol(kv.op1)
               ? quoteKey(kv.op1.symbol)
               : serialize(kv.op1);
-          entries.push(`${k} -> ${serialize(kv.op2)}`);
+          entries.push(`${k}${separator}${serialize(kv.op2)}`);
         } else {
           // Not a well-formed entry: print it honestly rather than
           // casting it into a pair shape it does not have.
@@ -743,7 +746,7 @@ const FUNCTIONS: Record<
         }
       }
     }
-    if (entries.length === 0) return '{->}';
+    if (entries.length === 0 && !options?.epsilLiterals) return '{->}';
     return `{${entries.join(', ')}}`;
   },
   Single: (expr_: Expression, serialize) => {
@@ -1161,8 +1164,8 @@ function wrap(s: string, precedence = 0, target = -1): string {
  * first — escaping it last would corrupt the escapes already emitted — then
  * the double quote and the control characters that have a short spelling.
  */
-function escapeStringLiteral(s: string): string {
-  return s
+function escapeStringLiteral(s: string, epsil = false): string {
+  const escaped = s
     .replace(/\\/g, '\\\\')
     .replace(/"/g, '\\"')
     .replace(/\0/g, '\\0')
@@ -1171,6 +1174,7 @@ function escapeStringLiteral(s: string): string {
     .replace(/\n/g, '\\n')
     .replace(/\f/g, '\\f')
     .replace(/\r/g, '\\r');
+  return epsil ? escaped.replace(/[{}]/g, '\\$&') : escaped;
 }
 
 function serializeSymbol(
@@ -1232,7 +1236,7 @@ export function toAsciiMath(
   // two are the same value, and AsciiMath has no character literal to
   // distinguish them with.
   if (isString(expr) || isCharacter(expr)) {
-    return `"${escapeStringLiteral(expr.string)}"`;
+    return `"${escapeStringLiteral(expr.string, options.epsilLiterals)}"`;
   }
 
   //
@@ -1276,7 +1280,7 @@ export function toAsciiMath(
     try {
       const cells: string[] = [];
       for (let i = 0; i < count; i++) cells.push(serialize(expr._peek(i)));
-      return `arrayFrom([${cells.join(', ')}], "${escapeStringLiteral(expr.cellType.toString())}")`;
+      return `arrayFrom([${cells.join(', ')}], "${escapeStringLiteral(expr.cellType.toString(), options.epsilLiterals)}")`;
     } finally {
       exitCycleQuery(expr, guard);
     }

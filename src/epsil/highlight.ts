@@ -6,7 +6,7 @@ import {
   isLinebreak,
 } from './characters.js';
 import { unitEnd } from './unit-literal.js';
-import { tokenize } from './lexer.js';
+import { Lexer, tokenize } from './lexer.js';
 import { ACTIVE_WORDS, LITERAL_WORDS } from './reserved-words.js';
 import type { Token } from './tokens.js';
 
@@ -18,7 +18,7 @@ import type { Token } from './tokens.js';
 // and the tokens are given a style. Only the four constructs that can span
 // lines are scanned here, because the lexer sees one line at a time: a block
 // comment (nested), a `"""` string, a `$…$` LaTeX island, and the body of a
-// string, whose escapes and `\(…)` interpolations get their own styles.
+// string, whose escapes and `{…}` interpolations get their own styles.
 //
 // The style names are `@lezer/highlight` tag names where one exists. The
 // others (`latex`, `rawString`, `functionName`) are custom names that a host
@@ -407,7 +407,7 @@ function stringToken(
 
 /**
  * Style the body of a string from `from`, up to and including its closing
- * delimiter, or up to `to`. Escapes are `escape`, a `\(…)` interpolation is
+ * delimiter, or up to `to`. Escapes are `escape`, a `{…}` interpolation is
  * styled as code between two `escape` delimiters, the rest is `string`.
  */
 function scanStringBody(
@@ -429,26 +429,16 @@ function scanStringBody(
       flush(i);
       return { end: i, closed: true };
     }
-    if (line[i] !== '\\') {
+    if (line[i] !== '\\' && line[i] !== '{') {
       i += 1;
       continue;
     }
     flush(i);
-    if (line[i + 1] === '(') {
-      // Interpolation: the closing `)` is found by depth counting on this
-      // line, as `scanInterpolationSpan` does.
-      push(out, i, i + 2, 'escape');
-      const inner = i + 2;
-      let j = inner;
-      let parens = 1;
-      while (j < to) {
-        if (line[j] === '(') parens += 1;
-        else if (line[j] === ')') {
-          parens -= 1;
-          if (parens === 0) break;
-        }
-        j += 1;
-      }
+    if (line[i] === '{' || line[i + 1] === '(') {
+      const hole = Lexer.interpolationAt(line.slice(0, to), i, closer === '"');
+      const inner = hole.start;
+      push(out, i, inner, 'escape');
+      let j = hole.end;
       const scratch: LineState = {
         commentDepth: 0,
         docComment: false,
@@ -462,7 +452,7 @@ function scanStringBody(
       if (depth < MAX_INTERPOLATION_DEPTH)
         highlightCode(line, inner, j, false, scratch, out, depth + 1);
       else push(out, inner, j, 'string');
-      if (j < to) {
+      if (j < to && line[j] === (line[i] === '{' ? '}' : ')')) {
         push(out, j, j + 1, 'escape');
         j += 1;
       }

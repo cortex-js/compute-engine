@@ -149,8 +149,8 @@ function fourierType(
 
 const PARAMETERS_DOC = {
   description:
-    "Optional: a dictionary `{parameters -> (a, b)}`, the convention of Mathematica's `FourierParameters`. The default `(0, 1)` scales by `1/√n` with the kernel `e^(+2πi…)`; `(1, -1)` is the signal-processing convention of NumPy (no scale on the forward transform, `e^(−2πi…)`); `(-1, 1)` is the data-analysis convention. `a` is a real number and `b` is 1 or -1.",
-  sample: '{parameters -> (1, -1)}',
+    "Optional: a dictionary `{parameters: (a, b)}`, the convention of Mathematica's `FourierParameters`. The default `(0, 1)` scales by `1/√n` with the kernel `e^(+2πi…)`; `(1, -1)` is the signal-processing convention of NumPy (no scale on the forward transform, `e^(−2πi…)`); `(-1, 1)` is the data-analysis convention. `a` is a real number and `b` is 1 or -1.",
+  sample: '{parameters: (1, -1)}',
 };
 
 function fourierDefinition(inverse: boolean): Partial<OperatorDefinition> {
@@ -162,7 +162,7 @@ function fourierDefinition(inverse: boolean): Partial<OperatorDefinition> {
       ? ['InverseFourier([5.0, -1 - i, -1, -1 + i])']
       : [
           'Fourier([1.0, 2, 3, 4])',
-          'Fourier([1.0, 2, 3, 4], {parameters -> (1, -1)})',
+          'Fourier([1.0, 2, 3, 4], {parameters: (1, -1)})',
         ],
     complexity: 8500,
     signature: '(data: vector | matrix, options: dictionary?) -> list',

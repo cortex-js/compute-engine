@@ -1033,8 +1033,8 @@ export const LOGIC_LIBRARY: SymbolDefinitions = {
     examples: ['IsTrue(1 + 1 == 2)', 'IsTrue(x == 0)'],
     description: [
       'Return True if the argument evaluates to True, and False otherwise.',
-      'A test that is neither True nor False, such as `x == 0` for an `x` with no value, gives False, so `Filter(xs, t => Not(IsTrue(t == 0)))` keeps every element that is not known to be 0.',
-      'For "not known to be false", write `Not(IsTrue(Not(p)))`.',
+      'A test that is neither True nor False, such as `x == 0` for an `x` with no value, gives False, so `Filter(xs, t => not IsTrue(t == 0))` keeps every element that is not known to be 0.',
+      'For "not known to be false", write `not IsTrue(not p)`.',
     ],
     signature: '(any) -> boolean',
     parameters: [
@@ -1293,14 +1293,14 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
    * Example: (A ∨ B) ∧ (¬A ∨ C)
    */
   ToCNF: {
-    examples: ['ToCNF(Or(And(a, b), c))', 'ToCNF(Implies(p, q))'],
+    examples: ['ToCNF((a and b) or c)', 'ToCNF(Implies(p, q))'],
     description:
       'Convert a boolean expression to conjunctive normal form (CNF), an AND of ORs.',
     signature: '(boolean) -> boolean',
     parameters: [
       {
         description: 'The boolean expression to convert.',
-        sample: '(a && b) || c',
+        sample: '(a and b) or c',
       },
     ],
     evaluate: ([expr], { engine: ce }) => {
@@ -1317,14 +1317,14 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
    * Example: (A ∧ B) ∨ (¬A ∧ C)
    */
   ToDNF: {
-    examples: ['ToDNF(And(Or(a, b), c))'],
+    examples: ['ToDNF((a or b) and c)'],
     description:
       'Convert a boolean expression to disjunctive normal form (DNF), an OR of ANDs.',
     signature: '(boolean) -> boolean',
     parameters: [
       {
         description: 'The boolean expression to convert.',
-        sample: '(a || b) && c',
+        sample: '(a or b) and c',
       },
     ],
     evaluate: ([expr], { engine: ce }) => {
@@ -1345,8 +1345,8 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
    */
   IsSatisfiable: {
     examples: [
-      'IsSatisfiable(And(p, Not(p)))',
-      'IsSatisfiable(And(p, Or(q, Not(p))))',
+      'IsSatisfiable(p and not p)',
+      'IsSatisfiable(p and (q or not p))',
     ],
     description: [
       'Return `True` when some assignment of truth values to the variables of a boolean expression makes it true, `False` otherwise.',
@@ -1357,7 +1357,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
       {
         description:
           'The boolean expression; with more than 20 variables, or with an operand that is not a symbol or a connective (a comparison such as `x > 0`), the result stays unevaluated.',
-        sample: 'p && !q',
+        sample: 'p and not q',
       },
     ],
     evaluate: ([expr], { engine: ce }) => {
@@ -1377,7 +1377,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
    * Limited to 20 variables; larger expressions return unevaluated.
    */
   IsTautology: {
-    examples: ['IsTautology(Or(p, Not(p)))', 'IsTautology(Or(p, q))'],
+    examples: ['IsTautology(p or not p)', 'IsTautology(p or q)'],
     description: [
       'Return `True` when a boolean expression is true for every assignment of truth values to its variables, `False` otherwise.',
       'The search tries every assignment: O(2^n) for n variables, at most 20 variables.',
@@ -1387,7 +1387,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
       {
         description:
           'The boolean expression; with more than 20 variables, or with an operand that is not a symbol or a connective (a comparison such as `x > 0`), the result stays unevaluated.',
-        sample: 'p || !p',
+        sample: 'p or not p',
       },
     ],
     evaluate: ([expr], { engine: ce }) => {
@@ -1416,7 +1416,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
    *  ["List", True, True, True]]
    */
   TruthTable: {
-    examples: ['TruthTable(And(p, q))'],
+    examples: ['TruthTable(p and q)'],
     description: [
       'Return the truth table of a boolean expression, as a list of rows.',
       'The first row holds the names of the variables and `"Result"`; each other row holds one assignment of truth values and the value of the expression.',
@@ -1427,7 +1427,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
       {
         description:
           'The boolean expression; with more than 10 variables, or with an operand that is not a symbol or a connective (a comparison such as `x > 0`), the result stays unevaluated.',
-        sample: 'p && q',
+        sample: 'p and q',
       },
     ],
     evaluate: ([expr], { engine: ce }) => {
@@ -1449,7 +1449,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
    * → [A] (both AB and A¬B simplify to just A)
    */
   PrimeImplicants: {
-    examples: ['PrimeImplicants(Or(And(a, b), And(Not(a), c), And(b, c)))'],
+    examples: ['PrimeImplicants((a and b) or (not a and c) or (b and c))'],
     description: [
       'Return the list of the prime implicants of a boolean expression: the minimal conjunctions of literals that imply it.',
       'Uses the Quine-McCluskey algorithm, at most 12 variables.',
@@ -1459,7 +1459,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
       {
         description:
           'The boolean expression; with more than 12 variables, or with an operand that is not a symbol or a connective (a comparison such as `x > 0`), the result stays unevaluated.',
-        sample: '(a && b) || (a && !b)',
+        sample: '(a and b) or (a and not b)',
       },
     ],
     evaluate: ([expr], { engine: ce }) => {
@@ -1485,7 +1485,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
    * → [A, B] (the expression implies both A and B separately)
    */
   PrimeImplicates: {
-    examples: ['PrimeImplicates(And(Or(a, b), Or(Not(a), c)))'],
+    examples: ['PrimeImplicates((a or b) and (not a or c))'],
     description: [
       'Return the list of the prime implicates of a boolean expression: the minimal disjunctions of literals that it implies.',
       'Uses the Quine-McCluskey algorithm, at most 12 variables.',
@@ -1495,7 +1495,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
       {
         description:
           'The boolean expression; with more than 12 variables, or with an operand that is not a symbol or a connective (a comparison such as `x > 0`), the result stays unevaluated.',
-        sample: 'a && b',
+        sample: 'a and b',
       },
     ],
     evaluate: ([expr], { engine: ce }) => {
@@ -1523,7 +1523,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
    * → ["Or", "A", "B"] (simplified from 3 terms to 2)
    */
   MinimalDNF: {
-    examples: ['MinimalDNF(Or(And(a, b), And(a, Not(b)), And(Not(a), b)))'],
+    examples: ['MinimalDNF((a and b) or (a and not b) or (not a and b))'],
     description: [
       'Return a minimal disjunctive normal form (DNF) of a boolean expression: an OR of ANDs of its prime implicants with the fewest terms (for a large expression, the search for the fewest can stop at a budget and give a few more).',
       'Uses the Quine-McCluskey algorithm, at most 12 variables.',
@@ -1533,7 +1533,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
       {
         description:
           'The boolean expression to minimize; with more than 12 variables, or with an operand that is not a symbol or a connective (a comparison such as `x > 0`), the result stays unevaluated.',
-        sample: '(a && b) || (a && !b) || (!a && b)',
+        sample: '(a and b) or (a and not b) or (not a and b)',
       },
     ],
     evaluate: ([expr], { engine: ce }) => {
@@ -1561,7 +1561,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
    * → A (the expression simplifies to just A)
    */
   MinimalCNF: {
-    examples: ['MinimalCNF(And(Or(a, b), Or(a, Not(b))))'],
+    examples: ['MinimalCNF((a or b) and (a or not b))'],
     description: [
       'Return a minimal conjunctive normal form (CNF) of a boolean expression: an AND of ORs of its prime implicates with the fewest clauses (for a large expression, the search for the fewest can stop at a budget and give a few more).',
       'Uses the Quine-McCluskey algorithm, at most 12 variables.',
@@ -1571,7 +1571,7 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
       {
         description:
           'The boolean expression to minimize; with more than 12 variables, or with an operand that is not a symbol or a connective (a comparison such as `x > 0`), the result stays unevaluated.',
-        sample: '(a || b) && (a || !b)',
+        sample: '(a or b) and (a or not b)',
       },
     ],
     evaluate: ([expr], { engine: ce }) => {

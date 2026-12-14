@@ -1316,7 +1316,7 @@ export const SETS_LIBRARY: SymbolDefinitions = {
   },
 
   NotElement: {
-    examples: ['4 !in Set(1, 2, 3)'],
+    examples: ['4 not in Set(1, 2, 3)'],
     // A restricted collection, `[1]{c}`, is threaded whole, as `Contains`
     // threads its collection: the answer is computed on the present
     // collection and is absent once `c` fails. The value (position 0) is not

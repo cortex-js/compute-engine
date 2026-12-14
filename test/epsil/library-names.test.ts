@@ -760,7 +760,7 @@ describe('the serializer', () => {
         'Pi',
         { dict: { ok: true, flags: [true, false] } },
       ] as unknown as MathJsonExpression)
-    ).toBe('pi + {"ok" -> True, "flags" -> [True, False]}');
+    ).toBe('pi + {"ok": True, "flags": [True, False]}');
   });
 
   test('a repeated constant reads back as the constant', () => {

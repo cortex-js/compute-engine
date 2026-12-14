@@ -211,7 +211,7 @@ let frame = (t: integer) => wrap(inc)`
   test('a literal that reads t in a dictionary declines', () => {
     expect(
       declined(
-        `let frame = (t: integer) => hostApply(cells, (i: integer) => {v -> t})`
+        `let frame = (t: integer) => hostApply(cells, (i: integer) => ({v: t}))`
       )
     ).toMatch(/reads t, a name of the compiled code/);
   });

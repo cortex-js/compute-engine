@@ -60,7 +60,7 @@ its space.
 
 ```epsil
 let c = rgb(1, 0, 0)
-(c.update({g -> 0.5}), c.update({alpha -> 0.5}), c.update({l -> 0.8}).hex)
+(c.update({g: 0.5}), c.update({alpha: 0.5}), c.update({l: 0.8}).hex)
 // ➔ (Rgb(1, 0.5, 0), Rgb(1, 0, 0, 0.5), "#ff9989")
 ```
 
@@ -96,6 +96,6 @@ look almost alike.
 are also the library functions `colorMatches(c, d, tolerance)` and
 `colorUpdate(c, {…})`. They work on a color also when your program declares
 a protocol function named `matches` or `update` for its own types: in a
-function whose parameter has no type, `c => c.update({alpha -> 0.5})` reaches
+function whose parameter has no type, `c => c.update({alpha: 0.5})` reaches
 the member of a color for a color, and the protocol function for a value of
 one of your types.

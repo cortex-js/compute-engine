@@ -22,8 +22,9 @@ import { MathJsonSymbol } from '../math-json/types.js';
 //   Pipe  |>  ~>      20   (infix, left)
 //   KeyValuePair ->   30   (infix)
 //   conditional `a if c else b`  35  (ternary — see CONDITIONAL_PRECEDENCE)
-//   Or  ||            40   (infix, left)
-//   And &&            50   (infix, left)
+//   Or or, ||         40   (infix, left)
+//   And and, &&       50   (infix, left)
+//   Not not           55   (prefix)
 //   relational        60   (infix, n-ary chainable — see parser)
 //     == === != < > <= >= in !in
 //   Add + / Subtract -  70 (infix, left, same precedence)
@@ -262,20 +263,25 @@ export const OPERATORS: OperatorDef[] = [
   },
   {
     name: 'Or',
-    symbol: '||',
+    symbol: 'or',
     fancySymbol: '⋁',
     precedence: 40,
     kind: 'infix',
     assoc: 'left',
   },
+  { name: 'Or', symbol: '||', precedence: 40, kind: 'infix', assoc: 'left' },
   {
     name: 'And',
-    symbol: '&&',
+    symbol: 'and',
     fancySymbol: '⋀',
     precedence: 50,
     kind: 'infix',
     assoc: 'left',
   },
+  { name: 'And', symbol: '&&', precedence: 50, kind: 'infix', assoc: 'left' },
+
+  // The word negates a comparison. The sigils `!` and `¬` bind like unary minus.
+  { name: 'Not', symbol: 'not', precedence: 55, kind: 'prefix' },
 
   // Relational — all precedence 60, chained n-ary in the parser.
   {
@@ -350,12 +356,13 @@ export const OPERATORS: OperatorDef[] = [
   },
   {
     name: 'NotElement',
-    symbol: '!in',
+    symbol: 'not in',
     fancySymbol: '∉',
     precedence: 60,
     kind: 'infix',
     relational: true,
   },
+  { name: 'NotElement', symbol: '!in', precedence: 60, kind: 'infix', relational: true },
 
   // Range `a..b` → `Range(a, b, 1)`, the ascending range, which is empty when
   // `a > b` (in a pattern, `lo..hi` → `Range(lo, hi)`, a membership test).

@@ -154,7 +154,7 @@ be a call, such as `filter(n => n % 2 == 0)` or `take(_, 3)`: the `_` marks
 the argument position filled by the piped value.
 
 When the result is a collection, a comprehension says the same thing in one
-bracket. The bracket picks the kind: `[…]` builds a list, `{k -> v …}` a dictionary,
+bracket. The bracket picks the kind: `[…]` builds a list, `{k: v …}` a dictionary,
 and `setFrom([…])` a set.
 
 ```epsil

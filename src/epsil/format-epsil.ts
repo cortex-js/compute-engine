@@ -397,6 +397,9 @@ const CONTINUING_WORDS = new Set([
   'if',
   'else',
   'in',
+  'and',
+  'or',
+  'not',
   'for',
   'while',
   'match',
@@ -554,6 +557,7 @@ type Context = {
   chainIndent: number;
   /** Keep the space of the source between tokens (a type, a header). */
   verbatim: boolean;
+  dictionary?: boolean;
   /** Write every bracket group on one line: a type never breaks. */
   noBreak?: boolean;
 };
@@ -767,6 +771,7 @@ class Formatter {
           type === 'OPEN_BRACE' &&
           inner.statements &&
           (inner.items.length > 1 ||
+            ['=>', '⇒', '↦'].includes(prevTok?.text ?? '') ||
             (node.tok.precededByWhitespace &&
               (endsOperandOrWord(cur[cur.length - 1]) ||
                 endsTypeOfHeader(cur))) ||
@@ -840,7 +845,8 @@ class Formatter {
       // the expression, `-2` starts a statement.
       return afterNext === undefined || !afterNext.tok.precededByWhitespace;
     }
-    if (n.type === 'SYMBOL' && n.text === 'else') return false;
+    if (n.type === 'SYMBOL' && ['else', 'and', 'or'].includes(n.text))
+      return false;
     return true;
   }
 
@@ -1085,6 +1091,13 @@ class Formatter {
     // (`f(x: 1)`): the space of the source is kept up to the assignment, and
     // a type can hold `<` and `>`, which are not comparisons there.
     const colon = elems.findIndex((e, i) => i > 0 && isOperator(e, ':'));
+    if (colon > 0 && ctx.dictionary && !ctx.verbatim)
+      return [
+        this.expr(elems.slice(0, colon), DEFAULT_CONTEXT),
+        this.tok(elems[colon] as TokNode),
+        ' ',
+        this.expr(elems.slice(colon + 1), DEFAULT_CONTEXT),
+      ];
     if (colon > 0) {
       const eq = elems.findIndex((e, i) => i > colon && isAssignment(e));
       if (eq < 0) {
@@ -1346,11 +1359,11 @@ class Formatter {
 
   private space(prev: Elem, cur: Elem, ctx: Context): Doc {
     const original = precededByWhitespace(cur) ? ' ' : '';
+    if (!ctx.verbatim && isOperator(prev, ':')) return ' ';
     if (cur.kind === 'group') return original;
     if (isOperator(cur, '.')) return '';
     if (ctx.verbatim) return original;
     if (isOperator(cur, ':')) return '';
-    if (isOperator(prev, ':')) return ' ';
     return original;
   }
 
@@ -1368,6 +1381,7 @@ class Formatter {
     const child: Context = {
       chainIndent: 2,
       verbatim: ctx.verbatim,
+      dictionary: g.open.tok.type === 'OPEN_BRACE',
       noBreak: ctx.noBreak,
     };
 
@@ -1558,6 +1572,15 @@ function mergeTokens(source: string, tokens: Token[]): Token[] {
   const result: Token[] = [];
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
+    // The lexer joins a colon and a following prefix, as in `{x:-1}`.
+    if (t.type === 'OPERATOR' && /^:[^:=]/.test(t.text)) {
+      result.push(
+        { ...t, text: ':', end: t.start + 1 },
+        { ...t, text: t.text.slice(1), start: t.start + 1,
+          precededByWhitespace: false, precededByLinebreak: false }
+      );
+      continue;
+    }
     if (t.type === 'NUMBER') {
       const last = unitEnd(source, tokens, i);
       if (last > i) {
@@ -1834,7 +1857,9 @@ function findSplit(
         // (`x ^ -1` is not `x^-1`): the spaces stay.
         kind = 'tight';
     } else if (e.tok.type === 'SYMBOL') {
-      if (e.text === 'in' || e.text === 'is') {
+      if (e.text === 'and' || e.text === 'or') {
+        prec = e.text === 'and' ? 50 : 40;
+      } else if (e.text === 'in' || e.text === 'is') {
         prec = 60;
         kind = 'unbreakable';
       } else if (e.text === 'if') {

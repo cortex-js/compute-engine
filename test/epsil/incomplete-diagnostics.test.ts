@@ -108,7 +108,7 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
     ['let a = *', ['expression-expected']],
     ['let a = 1; *', ['unexpected-symbol']],
     ['return *', ['unexpected-symbol']],
-    ['let a = not *', ['unexpected-symbol']],
+    ['let a = not *', ['expression-expected', 'unexpected-symbol']],
     ['x |> |>', ['expression-expected']],
     [
       'let s = `abc\nlet t = 1',

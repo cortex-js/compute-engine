@@ -412,18 +412,18 @@ describe('EPSIL IF LET — serialize (the lowering spells back as if let)', () =
   test('a match that is not the lowering keeps the match spelling', () => {
     // An explicit guard has no if-let spelling.
     expect(roundTrip('match s {\n  v: integer if v > 0 => do { v }\n  _ => do { 0 }\n}')).toBe(
-      'match s {\n  v if MatchesType(v, TypeFrom("integer")) && v > 0 => do {v}\n  _ => do {0}\n}'
+      'match s {\n  v if MatchesType(v, TypeFrom("integer")) and v > 0 => {v}\n  _ => {0}\n}'
     );
     // A typed binding inside an operator pattern cannot carry its annotation.
     expect(roundTrip('match s {\n  a: integer + b => do { a }\n  _ => do { 0 }\n}')).toBe(
-      'match s {\n  a + b if MatchesType(a, TypeFrom("integer")) => do {a}\n  _ => do {0}\n}'
+      'match s {\n  a + b if MatchesType(a, TypeFrom("integer")) => {a}\n  _ => {0}\n}'
     );
     // Non-block bodies, or more than two cases.
     expect(roundTrip('match s {\n  [x] => x\n  _ => 0\n}')).toBe(
       'match s {\n  [x] => x\n  _ => 0\n}'
     );
     expect(roundTrip('match s {\n  [x] => do { x }\n  [x, y] => do { y }\n  _ => do { 0 }\n}')).toBe(
-      'match s {\n  [x] => do {x}\n  [x, y] => do {y}\n  _ => do {0}\n}'
+      'match s {\n  [x] => {x}\n  [x, y] => {y}\n  _ => {0}\n}'
     );
   });
 
@@ -434,7 +434,7 @@ describe('EPSIL IF LET — serialize (the lowering spells back as if let)', () =
         'match s {\n  v if MatchesType(v, TypeFrom("boolean = true")) => do { v }\n  _ => do { 0 }\n}'
       )
     ).toBe(
-      'match s {\n  v if MatchesType(v, TypeFrom("boolean = true")) => do {v}\n  _ => do {0}\n}'
+      'match s {\n  v if MatchesType(v, TypeFrom("boolean = true")) => {v}\n  _ => {0}\n}'
     );
     // A user-declared type name is a type, so it folds (the declaration is
     // part of the program, so the re-parse knows the name).

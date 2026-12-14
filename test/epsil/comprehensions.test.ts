@@ -552,7 +552,7 @@ describe('EPSIL COMPREHENSIONS — serialization', () => {
     roundTrip('[(x, y) for x in xs, y in ys]');
     roundTrip('[p + q for (p, q) in pairs if p > 0]');
     roundTrip('setFrom([x % 3 for x in xs])');
-    roundTrip('{k -> v for (k, v) in pairs}');
+    roundTrip('{k: v for (k, v) in pairs}');
     roundTrip('[x if x > 0 else 0 for x in xs]');
   });
 

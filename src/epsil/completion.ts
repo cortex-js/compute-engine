@@ -269,7 +269,7 @@ const STATEMENT_KEYWORDS = [
 ];
 
 /** Keywords that start an expression. */
-const EXPRESSION_KEYWORDS = ['false', 'if', 'match', 'true'];
+const EXPRESSION_KEYWORDS = ['false', 'if', 'match', 'not', 'true'];
 
 /** The keywords that are values. */
 const LITERAL_KEYWORDS: ReadonlySet<string> = new Set(['false', 'true']);
@@ -654,7 +654,10 @@ export function epsilCompletions(
     // A protocol is not a type (`protocol-in-type-position`, ruling P8),
     // but a type test takes one (`x is Comparable`).
     const lastToken = before[before.length - 1];
-    const typeTest = lastToken?.type === 'SYMBOL' && lastToken.text === 'is';
+    const typeTest = lastToken?.type === 'SYMBOL' &&
+      (lastToken.text === 'is' || lastToken.text === 'not');
+    if (typeTest && lastToken.text === 'is')
+      items.push({ label: 'not', kind: 'keyword', rank: 6, tier: 0 });
     for (const group of groups) {
       if (group.kind !== 'type') continue;
       const declaration = declarationOf(group, declarations);
@@ -969,7 +972,7 @@ export function epsilCompletions(
   // parameter documents the keys of its options (`plot(s, {▮`): the keys not
   // written yet, and no other name.
   if (option?.position === 'key') {
-    const arrow = /^\s*->/.test(source.slice(end));
+    const arrow = /^\s*(?:->|:)/.test(source.slice(end));
     option.keys.forEach((key, i) => {
       const spelling = escapeSymbol(key.name);
       const field =
@@ -987,10 +990,10 @@ export function epsilCompletions(
             ? {}
             : { insertText: spelling }
           : {
-              insertText: `${spelling} -> `,
+              insertText: `${spelling}: `,
               ...(SNIPPET_UNSAFE.test(spelling)
                 ? {}
-                : { snippet: `${spelling} -> ${field}\${0}` }),
+                : { snippet: `${spelling}: ${field}\${0}` }),
             }),
         ...(key.type === undefined ? {} : { detail: key.type }),
         ...(key.documentation === undefined
@@ -1031,7 +1034,7 @@ export function epsilCompletions(
   // gets every name: the key of a comprehension (`{f(p) -> p for p in ps}`),
   // and a word that more of the key follows (`{key▮() -> 1}`,
   // `{keys▮[1] -> 1}`), not `->`, `,`, `}` or the end of the text.
-  const computedKey = !/^\s*(->|,|\}|$)/.test(source.slice(end));
+  const computedKey = !/^\s*(->|:|,|\}|$)/.test(source.slice(end));
   const brace = recordKeyBrace(before);
   if (
     brace !== undefined &&
@@ -1040,11 +1043,11 @@ export function epsilCompletions(
   ) {
     const fields = recordLiteralFields(context, brace, placeholder);
     if (fields === undefined) return { range, replaceEnd, items: [] };
-    // Before an `->` (`{▮ -> 1}`), the name only.
-    const arrow = /^\s*->/.test(source.slice(end));
+    // Before a separator (`{▮: 1}`), the name only.
+    const arrow = /^\s*(?:->|:)/.test(source.slice(end));
     fields.forEach((field, i) => {
       const spelling = escapeSymbol(field.name);
-      const text = arrow ? spelling : `${spelling} -> `;
+      const text = arrow ? spelling : `${spelling}: `;
       items.push({
         label: field.name,
         kind: 'variable',
@@ -1807,7 +1810,7 @@ function isTypePosition(
     last?.type === 'COMMA'
   ) {
     const isOperand = (t: Token) =>
-      (t.type === 'SYMBOL' && t.text !== 'is') || t.type === 'NUMBER';
+      (t.type === 'SYMBOL' && t.text !== 'is' && t.text !== 'not') || t.type === 'NUMBER';
     const isOperator = (t: Token) =>
       t.type === 'COMMA' ||
       (t.type === 'OPERATOR' &&
@@ -1836,7 +1839,7 @@ function isTypePosition(
   // A type test ends at the end of its line (`x is` and a new statement).
   if (
     last?.type === 'SYMBOL' &&
-    last.text === 'is' &&
+    (last.text === 'is' || last.text === 'not') &&
     /[\n\r]/.test(source.slice(last.end, start))
   )
     return false;
@@ -1851,6 +1854,8 @@ function isAnnotationStart(before: readonly Token[], source: string): boolean {
   const word = (i: number): string | undefined =>
     before[i]?.type === 'SYMBOL' ? before[i].text : undefined;
   const n = before.length;
+  if (word(n - 1) === 'not' && word(n - 2) === 'is')
+    return !last.precededByLinebreak && isAnnotationStart(before.slice(0, -1), source);
   // The type test `x is T`; after `type T is` come protocols.
   if (last?.type === 'SYMBOL' && last.text === 'is')
     return (
@@ -2050,6 +2055,9 @@ type Slot =
 /** Words that cannot end an expression: the keywords the grammar consumes,
  * and the contextual heads when they head a statement (checked apart). */
 const NON_OPERAND_WORDS: ReadonlySet<string> = new Set([
+  'and',
+  'not',
+  'or',
   'break',
   'const',
   'continue',
@@ -2092,6 +2100,9 @@ function slotAt(source: string, before: readonly Token[], start: number): Slot {
     t.type === 'OPEN_BRACKET' ||
     t.type === 'OPEN_BRACE';
 
+  if (sameLine && word(n - 1) === 'not' && endsOperand(before, n - 2))
+    return { kind: 'words', keywords: ['in'] };
+
   // The block of a `match`, when the innermost unclosed bracket is one.
   const open = innermostOpen(before, n - 1);
   if (open >= 0 && before[open].type === 'OPEN_BRACE') {
@@ -2123,7 +2134,7 @@ function slotAt(source: string, before: readonly Token[], start: number): Slot {
         return {
           kind: 'words',
           // In the guard, the `if` of the case is not a postfix `if`.
-          keywords: guard ? ['if', 'in', 'is'] : ['if'],
+          keywords: guard ? ['and', 'if', 'in', 'is', 'not', 'or'] : ['if'],
         };
     }
     if (head === 'protocol') {
@@ -2291,10 +2302,9 @@ function slotAt(source: string, before: readonly Token[], start: number): Slot {
     }
   }
 
-  // After a complete expression on its line: a word continues it only as
-  // `in`, `is`, or a postfix `if` (and its `else`).
+  // After a complete expression, offer infix words and the postfix conditional.
   if (sameLine && (collection || endsOperand(before, n - 1))) {
-    const keywords = ['if', 'in', 'is'];
+    const keywords = ['and', 'if', 'in', 'is', 'not', 'or'];
     if (hasPostfixIf(source, before)) keywords.push('else');
     return { kind: 'words', keywords };
   }
@@ -2866,7 +2876,7 @@ function inAnnotation(source: string, before: readonly Token[]): boolean {
       depth -= 1;
     }
     if (depth === 0) {
-      if (t.text !== 'is' && isAnnotationStart(before.slice(0, j + 1), source))
+      if (t.text !== 'is' && t.text !== 'not' && isAnnotationStart(before.slice(0, j + 1), source))
         return true;
       if (t.type === 'SEMICOLON' || (t.type === 'OPERATOR' && t.text === '='))
         return false;
@@ -5321,8 +5331,8 @@ function valuesOfType(context: Context, type: Type, depth: number): string[] {
     const fields = Object.entries(type.elements).map(([key, t]) => {
       const value = valuesOfType(context, t, depth + 1)[0];
       if (value === undefined || key === '') return undefined;
-      if (escapeSymbol(key) === key) return `${key} -> ${value}`;
-      return `${serializeEpsil({ str: key })} -> ${value}`;
+      if (escapeSymbol(key) === key) return `${key}: ${value}`;
+      return `${serializeEpsil({ str: key })}: ${value}`;
     });
     return fields.every((f) => f !== undefined)
       ? [`{${fields.join(', ')}}`]

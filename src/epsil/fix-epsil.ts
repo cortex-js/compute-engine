@@ -1,7 +1,7 @@
 //
 // `epsil fix`: rewrite the calls written in their MathJSON spelling
 // (`And(p, Not(q))`, `Mod(a, b)`, `Length(xs)`) to the Epsil spelling that
-// the serializer prints (`p && !q`, `a % b`, `length(xs)`), then format the
+// the serializer prints (`p and not q`, `a % b`, `length(xs)`), then format the
 // program.
 //
 // A rewrite replaces the head and the punctuation of the call and keeps the
@@ -62,7 +62,7 @@ export type FixEpsilResult =
       text: string;
       /** `true` when `text` differs from the source. */
       changed: boolean;
-      /** The number of calls rewritten. */
+      /** The number of rewrites, including changes of spelling. */
       fixes: number;
       /** The warnings of {@link formatEpsil} (a `// epsil-format:` comment
        * that changed nothing). Absent when there is none. */
@@ -116,7 +116,7 @@ export function fixEpsil(
   const edits: { start: number; removed: number; inserted: number }[] = [];
   // The calls whose rewrite the guard refused, by their range in `text`.
   let refused: [number, number, boolean][] = [];
-  // Each rewrite removes one call written in its MathJSON spelling, so the
+  // Each rewrite removes a call or an alternative spelling, so the
   // loop ends; the bound is a safety net.
   for (let pass = 0; pass < 10_000; pass++) {
     const tokens = tokenize(text);
@@ -295,6 +295,12 @@ function innermostFirst(a: Candidate, b: Candidate): number {
   );
 }
 
+const LOGICAL_WORDS = new Map([
+  ['&&', 'and'], ['∧', 'and'], ['⋀', 'and'],
+  ['||', 'or'], ['∨', 'or'], ['⋁', 'or'],
+  ['∉', 'not in'],
+]);
+
 function findCandidates(
   text: string,
   ast: MathJsonExpression,
@@ -309,6 +315,46 @@ function findCandidates(
   const definesRange =
     JSON.stringify(ast).includes('"sym":"Range"') || declaresHold(ast);
   const result: Candidate[] = [];
+
+  // A token edit goes through the same whole-program reparse as a call.
+  // In particular a type arrow and a standalone pair cannot become colons.
+  const spelling = (start: number, end: number, fixed: string) => {
+    if (off.some(([s, e]) => start < e && end > s)) return;
+    result.push({ start, end, fixed, name: '', path: [], operands: [] });
+  };
+  const scan = (stream: Token[], base: number) => {
+    const brackets: string[] = [];
+    for (const [i, t] of stream.entries()) {
+      const prev = stream[i - 1];
+      const start = base + t.start;
+      const end = base + t.end;
+      if (t.type.startsWith('OPEN_')) brackets.push(t.type);
+      if (t.type.startsWith('CLOSE_')) brackets.pop();
+      if (t.type === 'STRING') {
+        // Only a hole contains code. Its tokens carry offsets relative to
+        // the hole, even in a string inside another interpolation.
+        for (const part of t.parts ?? []) {
+          if (typeof part === 'string') continue;
+          const from = base + part.start;
+          const to = base + part.end;
+          const body = text.slice(from, to);
+          if (text[from - 1] === '(') spelling(from - 2, to + 1, '{' + body + '}');
+          scan(tokenize(body), from);
+        }
+      } else if (t.text === 'do' && ['=>', '⇒', '↦'].includes(prev?.text)) {
+        spelling(start, end, '');
+      } else if (brackets.at(-1) === 'OPEN_BRACE' && ['->', '→'].includes(t.text)) {
+        spelling(start, end, ': ');
+      } else if (t.text === 'in' && prev?.text === '!' && prev.end === t.start) {
+        spelling(base + prev.start, end, ' not in ');
+      } else if (LOGICAL_WORDS.has(t.text)) {
+        const before = t.precededByWhitespace ? '' : ' ';
+        const after = stream[i + 1]?.precededByWhitespace ? '' : ' ';
+        spelling(start, end, before + LOGICAL_WORDS.get(t.text) + after);
+      }
+    }
+  };
+  scan(tokens, 0);
 
   const visit = (
     x: unknown,
@@ -325,6 +371,13 @@ function findCandidates(
     for (const [k, v] of Object.entries(node))
       if (k !== 'sourceOffsets') visit(v, [...path, k], held || holds);
 
+    // Keyword negation binds below comparisons. Try the whole node so
+    // the guard can add parentheses around it in `!a == b`.
+    if (Array.isArray(node.fn) && node.fn[0] === 'Not' && node.sourceOffsets) {
+      const [start, end] = node.sourceOffsets;
+      if (text[start] === '!' || text[start] === '¬')
+        spelling(start, end, 'not ' + text.slice(start + 1, end).trimStart());
+    }
     const shape = callShape(text, node, tokenAt, closing);
     if (shape === undefined || shape.head !== shape.name) return;
     const { name, start, end, operands } = shape;

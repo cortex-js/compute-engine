@@ -2158,13 +2158,13 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         },
         options: {
           description: 'The options of the fit.',
-          sample: '{global -> {a -> [0, 5]}}',
+          sample: '{global: {a: [0, 5]}}',
           keys: {
             global: {
               type: 'dictionary<list<real>>',
               description:
                 'The parameters (at most two) searched over a range [lo, hi] or [lo, hi, step] for the lowest sum of squared residuals, instead of the local minimum nearest the start.',
-              sample: '{a -> [0, 5]}',
+              sample: '{a: [0, 5]}',
             },
           },
         },

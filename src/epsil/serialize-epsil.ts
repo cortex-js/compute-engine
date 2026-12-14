@@ -51,6 +51,7 @@ import {
 import { canonicalLibraryName, epsilNameOf } from './library-names.js';
 import {
   CONDITIONAL_PRECEDENCE,
+  TYPE_TEST_PRECEDENCE,
   OPERATORS as SHARED_OPERATORS,
 } from './operators.js';
 import { literalParameters } from './utils.js';
@@ -258,7 +259,7 @@ export function serializeEpsil(
   // representing various layout options. They are then combined and arranged
   // accounting for constraints such as a maximum width and other formatting
   // options)
-  const fmt = new Formatter({
+  const formatting = {
     ...(options?.fancySymbols
       ? {
           aroundInfixOperator: '\u205f', // Four-Per-Em Space
@@ -267,7 +268,9 @@ export function serializeEpsil(
         }
       : {}),
     ...options,
-  });
+  };
+  let fmt = new Formatter(formatting);
+  let stringFormat: Formatter | undefined;
 
   /**
    * True only while `serializeExpression` starts on the bare-symbol key of
@@ -358,7 +361,7 @@ export function serializeEpsil(
         const keyValues = Object.keys(dictEntries).map((key) =>
           fmt.line(
             serializeString(key),
-            fmt.relationalOperator('->'),
+            ': ',
             serializeExpression(dictionaryValueToExpression(dictEntries[key]))
           )
         );
@@ -488,6 +491,7 @@ export function serializeEpsil(
   // spacing. Keyed by MathJSON operator name.
   const OPERATORS: { [name: string]: OperatorInfo } = {};
   for (const def of SHARED_OPERATORS) {
+    if (options?.fancySymbols && def.symbol === 'not') continue;
     if (def.name in OPERATORS) continue; // canonical (first) row wins
     OPERATORS[def.name] = {
       symbol: def.symbol,
@@ -840,17 +844,27 @@ export function serializeEpsil(
     //
     // String
     //
-    // Interpolated string, e.g. `["String", "'hello '", "name"]`
-    String: (expr: MathJsonExpression): FormattingBlock =>
-      fmt.wrap(
-        '"',
-        ...mapArgs<FormattingBlock>(expr, (x) => {
+    // A line break anywhere in the string, even inside a hole, would
+    // terminate the literal. Lay it out as one indivisible piece of text.
+    String: (expr: MathJsonExpression): FormattingBlock => {
+      const outer = fmt;
+      stringFormat ??= new Formatter({
+        ...formatting,
+        margin: Infinity,
+        softMargin: Infinity,
+      });
+      fmt = stringFormat;
+      try {
+        const parts = mapArgs<FormattingBlock>(expr, (x) => {
           const sv = stringValue(x);
           if (sv !== null) return fmt.text(escapeString(sv));
-          return fmt.fencedBlock('\\(', serializeExpression(x), ')');
-        }),
-        '"'
-      ),
+          return fmt.fencedBlock('{', serializeExpression(x), '}');
+        });
+        return outer.text(fmt.line('"', ...parts, '"').serialize(0));
+      } finally {
+        fmt = outer;
+      }
+    },
 
     //
     // Character
@@ -980,11 +994,7 @@ export function serializeEpsil(
         const pair = operand(source, 1);
         if (operator(pair) === 'Tuple' && nops(pair) === 2) {
           const block = serializeComprehension(source, '{', '}', (body) =>
-            serializeExpression([
-              'KeyValuePair',
-              operand(body, 1) ?? 'Nothing',
-              operand(body, 2) ?? 'Nothing',
-            ])
+            serializeEntry(body)
           );
           if (block !== null) return block;
         }
@@ -1253,17 +1263,19 @@ export function serializeEpsil(
     //
     // Dictionary
     //
-    // `["Dictionary", ["KeyValuePair", key, value], …]` → `{key -> value, …}`;
-    // the empty dictionary is `{}`. Each `KeyValuePair` entry is serialized
-    // through the operator table (`->`), so a string key prints quoted.
-    //
+    // Dictionary colons delimit full expressions. Outside a dictionary a
+    // KeyValuePair still uses the infix arrow.
     Dictionary: (expr: MathJsonExpression): FormattingBlock => {
       if (nops(expr) === 0) return fmt.text('{}');
       return fmt.fencedList(
         '{',
         fmt.separator(','),
         '}',
-        mapArgs<FormattingBlock>(expr, serializeExpression)
+        mapArgs<FormattingBlock>(expr, (entry) =>
+          operator(entry) === 'KeyValuePair' && nops(entry) === 2
+            ? serializeEntry(entry)
+            : serializeExpression(entry)
+        )
       );
     },
 
@@ -1949,6 +1961,12 @@ export function serializeEpsil(
       const head = fmt.line('match ', serializeExpression(subject), ' {');
       if (cases.length === 0)
         return fmt.line('match ', serializeExpression(subject), ' {}');
+      if (fmt === stringFormat)
+        return fmt.line(
+          head,
+          fmt.list(fmt.separator(';'), cases.map(serializeMatchCase)),
+          '}'
+        );
       return fmt.stack(
         head,
         fmt.indent(fmt.stack(...cases.map(serializeMatchCase))),
@@ -1967,6 +1985,26 @@ export function serializeEpsil(
       serializePattern(expr),
   };
 
+  function serializeEntry(entry: MathJsonExpression): FormattingBlock {
+    return fmt.line(
+      serializePairKey(operand(entry, 1)),
+      ': ',
+      serializeExpression(operand(entry, 2))
+    );
+  }
+
+  function serializeArrowBody(body: MathJsonExpression): FormattingBlock {
+    if (operator(body) === 'Block') {
+      // A single ungrouped pair after an arrow is diagnosed as a
+      // dictionary return. An explicit do preserves the pair.
+      const pair = nops(body) === 1 && operator(operand(body, 1)) === 'KeyValuePair';
+      return serializeBraceBlockStatement(pair ? 'do ' : '', body);
+    }
+    const value = serializeExpression(body);
+    // Even a field read or a pipeline can start with a dictionary.
+    return value.serialize(0).startsWith('{') ? fmt.line('(', value, ')') : value;
+  }
+
   // A single `match` case: `pattern [if guard] => body`.
   function serializeMatchCase(expr: MathJsonExpression): FormattingBlock {
     const args = operands(expr);
@@ -1981,7 +2019,7 @@ export function serializeEpsil(
     // spelling: a fancy-printed program uses `⇒` for both roles.
     parts.push(
       options?.fancySymbols ? ' ⇒ ' : ' => ',
-      serializeExpression(body ?? 'Nothing')
+      serializeArrowBody(body ?? 'Nothing')
     );
     return fmt.line(...parts);
   }
@@ -2056,7 +2094,7 @@ export function serializeEpsil(
         entries.map((kv) =>
           fmt.line(
             serializeExpression(operand(kv, 1)),
-            fmt.relationalOperator('->'),
+            ': ',
             serializePattern(operand(kv, 2) ?? 'Nothing', typed)
           )
         )
@@ -2487,7 +2525,7 @@ export function serializeEpsil(
     return fmt.line(
       serializeParamList(params),
       ` ${arrow} `,
-      serializeExpression(bodyExpr)
+      serializeArrowBody(bodyExpr ?? 'Nothing')
     );
   };
 
@@ -3352,11 +3390,30 @@ export function serializeEpsil(
     if (op.unary) {
       if (nops(expr) !== 1) return null;
       const arg = operand(expr, 1);
-      const argOp = operatorInfo(arg);
-      if (argOp && argOp.precedence < op.precedence) {
-        return fmt.line(opSymbol, '(', serializeExpression(arg), ')');
+      // A negated type test has its own word form. Only splice a complete
+      // type: TypeFrom can hold arbitrary text in hand-written MathJSON.
+      if (opName === 'Not' && operator(arg) === 'MatchesType' && nops(arg) === 2) {
+        const type = operand(arg, 2);
+        const text = operator(type) === 'TypeFrom' && nops(type) === 1
+          ? stringValue(operand(type, 1))
+          : null;
+        if (text && isAnnotationText(text) && !text.includes('{')) {
+          const subject = operand(arg, 1);
+          const info = operatorInfo(subject);
+          const value = serializeExpression(subject);
+          const base = info && info.precedence <= TYPE_TEST_PRECEDENCE
+            ? fmt.line('(', value, ')')
+            : value;
+          return options?.fancySymbols
+            ? fmt.line('¬(', base, ' is ', text, ')')
+            : fmt.line(base, ' is not ', text);
+        }
       }
-      return fmt.line(opSymbol, serializeExpression(arg));
+      const prefix = opSymbol === 'not' ? 'not ' : opSymbol;
+      const argOp = operatorInfo(arg);
+      if (argOp && argOp.precedence < op.precedence)
+        return fmt.line(prefix, '(', serializeExpression(arg), ')');
+      return fmt.line(prefix, serializeExpression(arg));
     }
 
     // `7 % 3 % 1` re-parses as `Mod(Mod(7, 3), 1)`, so the offset form
@@ -3391,6 +3448,7 @@ export function serializeEpsil(
     const operandBlocks = infixOperands.map((arg, index) => {
       if (needsOperandParens(arg, op, opName, index === 0 ? 'left' : 'right'))
         return fmt.line('(', serializeExpression(arg), ')');
+      if (opName === 'MapsTo' && index === 1) return serializeArrowBody(arg);
       if (opName === 'KeyValuePair' && index === 0)
         return serializePairKey(arg);
       return serializeExpression(arg);
@@ -3629,8 +3687,8 @@ function escapeString(s: string): string {
         // than anything outside the BMP.
         // If the grapheme is a multi-code point sequence (e.g. a combined emoji)
         // use the entire composed sequence, don't try to break it up
-        // (which would break some emojis)
-        result += c;
+        // (which would break some emojis). Braces are still delimiters.
+        result += c.replace(/[{}]/g, '\\$&');
       }
     }
   }

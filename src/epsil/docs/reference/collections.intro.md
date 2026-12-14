@@ -11,7 +11,7 @@ element types.
 | list         | `[1, 2, 3]`            | Elements in order, read by index. Duplicates are allowed.  |
 | set          | `set(1, 2, 3)`         | Unique elements, not in order.                              |
 | tuple        | `(1, "a")`             | A fixed number of elements, each with its own type.         |
-| dictionary   | `{"a" -> 1, "b" -> 2}` | Key-value pairs. The keys are strings.                      |
+| dictionary   | `{"a": 1, "b": 2}` | Key-value pairs. The keys are strings.                      |
 | range        | `1..10`                | Numbers from a start to an end, with an optional step.      |
 | string       | `"hello"`              | The characters of the text, in order.                       |
 
@@ -73,7 +73,7 @@ finite collection: `-1` is the last element, `-2` the element before it.
 ```
 
 ```epsil
-{a -> 1, b -> 2}["b"]
+{a: 1, b: 2}["b"]
 // ➔ 2
 ```
 
@@ -214,8 +214,8 @@ with a fixed set of known keys has a record type, such as
 such as `vector<integer^3>`.
 
 ```epsil
-(type([1, 2, 3]), type(set(1, 2)), type((1, "a")), type({x -> 1}))
-// ➔ (TypeFrom("vector<integer^3>"), TypeFrom("set<integer>"), TypeFrom("tuple<integer, string>"), TypeFrom("record{x: integer}"))
+(type([1, 2, 3]), type(set(1, 2)), type((1, "a")), type({x: 1}))
+// ➔ (TypeFrom("vector<integer^3>"), TypeFrom("set<integer>"), TypeFrom("tuple<integer, string>"), TypeFrom("record\{x: integer\}"))
 ```
 
 When the elements have different types, the element type is their union:

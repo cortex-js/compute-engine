@@ -144,8 +144,8 @@ describe('what the named-argument production does NOT claim', () => {
     ]);
   });
 
-  test('a brace literal reads `a: 1` as the entry `a -> 1`, with an error', () => {
-    expect(codes('{a: 1}')).toEqual(['dictionary-arrow-expected']);
+  test('a brace literal reads `a: 1` as a dictionary entry', () => {
+    expect(codes('{a: 1}')).toEqual([]);
   });
 });
 

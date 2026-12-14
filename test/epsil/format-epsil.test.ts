@@ -21,6 +21,13 @@ function format(source: string, margin?: number): string {
 }
 
 describe('formatEpsil: the style', () => {
+  test('arrow bodies and dictionary values have distinct spacing', () => {
+    expect(format('x=>{2}')).toBe('x => { 2 }\n');
+    expect(format('x ⇒ {2}')).toBe('x ⇒ { 2 }\n');
+    expect(format('x=>({v:x+1,z:-2})')).toBe('x => ({v: x + 1, z: -2})\n');
+    expect(format('p && !q')).toBe('p && !q\n');
+  });
+
   test('spaces around operators: `^` and `..` tight, the others spaced', () => {
     expect(
       format(

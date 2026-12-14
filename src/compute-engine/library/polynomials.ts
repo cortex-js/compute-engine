@@ -780,8 +780,8 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       ],
       examples: [
         'GroebnerBasis([x^2 + y^2 - 1, x - y], [x, y])',
-        'GroebnerBasis([x^2 + y + z - 1, x + y^2 + z - 1, x + y + z^2 - 1], [x, y, z], {order -> "lex"})',
-        'GroebnerBasis([x^2 + 1, x*y - 1], [x, y], {modulus -> 5})',
+        'GroebnerBasis([x^2 + y + z - 1, x + y^2 + z - 1, x + y + z^2 - 1], [x, y, z], {order: "lex"})',
+        'GroebnerBasis([x^2 + 1, x*y - 1], [x, y], {modulus: 5})',
       ],
       parameters: {
         polynomials: {
@@ -796,7 +796,7 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         options: {
           description:
             'A dictionary with the keys `order`, the monomial order `"grevlex"` (graded reverse lexicographic, the default) or `"lex"` (lexicographic), and `modulus`, `0` for the rationals (the default) or a prime `p` for the integers modulo `p`.',
-          sample: '{order -> "lex"}',
+          sample: '{order: "lex"}',
         },
       },
       lazy: true,

@@ -53,8 +53,8 @@ the `radius` example below infers `real`.
 Collections carry the type of what is in them, and how many:
 
 ```epsil-live
-(type([1, 2, 3]), type(set(1, 2)), type((1, "a")), type({x -> 1}))
-// ➔ (TypeFrom("vector<integer^3>"), TypeFrom("set<integer>"), TypeFrom("tuple<integer, string>"), TypeFrom("record{x: integer}"))
+(type([1, 2, 3]), type(set(1, 2)), type((1, "a")), type({x: 1}))
+// ➔ (TypeFrom("vector<integer^3>"), TypeFrom("set<integer>"), TypeFrom("tuple<integer, string>"), TypeFrom("record\{x: integer\}"))
 ```
 
 Numeric types form a tower — `integer ⊂ rational ⊂ real ⊂ complex ⊂ number` —
@@ -520,7 +520,7 @@ the type. This is how a `record`-bodied type gets its constructor:
 
 ```epsil-live
 type circle = record{x: number, y: number, r: number}
-function circle(x, y, r) { {x -> x, y -> y, r -> r} }
+function circle(x, y, r) { {x: x, y: y, r: r} }
 type(circle(1, 2, 3))
 // ➔ TypeFrom("circle")
 ```
@@ -533,7 +533,7 @@ existence, so validation or normalization written there cannot be bypassed:
 ```epsil-live
 type frac = record{n: integer, d: integer}
 function frac(n: integer, d: integer) {
-  {n -> n / gcd(n, d), d -> d / gcd(n, d)}
+  {n: n / gcd(n, d), d: d / gcd(n, d)}
 }
 frac(2, 4) == frac(1, 2)
 // ➔ true
@@ -552,7 +552,7 @@ pt(3)
 A value that already satisfies the definition can be handed to the
 constructor directly — one argument, checked and tagged, body skipped.
 That raw spelling is also how a constructed value prints and reads back
-(`circle(1, 2, 3)` prints as `circle({x -> 1, y -> 2, r -> 3})`), so a
+(`circle(1, 2, 3)` prints as `circle({x: 1, y: 2, r: 3})`), so a
 round trip injects the payload unchanged and a normalizing constructor's
 values stay equal after it.
 
@@ -565,8 +565,8 @@ type:
 
 ```epsil-live
 type circle = record{x: number, y: number, r: number}
-function circle(x, y, r) { {x -> x, y -> y, r -> r} }
-function unit(x: any) { circle({x -> x, y -> 0, r -> 1}) }
+function circle(x, y, r) { {x: x, y: y, r: r} }
+function unit(x: any) { circle({x: x, y: 0, r: 1}) }
 unit(2) == circle(2, 0, 1)
 // ➔ true
 ```
@@ -574,7 +574,7 @@ unit(2) == circle(2, 0, 1)
 `unit("a")` is an `incompatible-type` error when it runs. The keys and the
 other fields must still fit the definition when the program is checked, and
 so must a component typed `any` inside a field, such as `v` in
-`{pos -> (v, 1)}`.
+`{pos: (v, 1)}`.
 
 Because the payload spelling must construct unchanged, a constructor's
 parameters have to be *distinguishable* from the payload itself: a
@@ -653,7 +653,7 @@ access, `p .x` is not; and a number never takes a field — `2.x` is a
 multiplication.)
 
 The **spread** copies the fields of a value of a declared record type into
-a new record: `{...f, kind -> "x"}`. The copy is a plain record, not a
+a new record: `{...f, kind: "x"}`. The copy is a plain record, not a
 value of the declared type, because only the constructor makes a value of
 the type. (`dictionaryFrom`, which the spread is a short form of, also
 reads the fields of such a value in its list.) To get a value of the type,
@@ -661,9 +661,9 @@ give the copy to the constructor, which checks it:
 
 ```epsil-live
 type fig = record{kind: string, size: integer}
-function fig(kind: string, size: integer) { {kind -> kind, size -> size} }
+function fig(kind: string, size: integer) { {kind: kind, size: size} }
 let f = fig("dot", 2)
-let g = fig({...f, kind -> "box"})
+let g = fig({...f, kind: "box"})
 (g.kind, type(g))
 // ➔ ("box", TypeFrom("fig"))
 ```
@@ -984,13 +984,13 @@ implicit "for all `T`".
 ## Records and dictionaries
 
 A **record** type lists the fields of its values, and a value has exactly
-those fields: `record{w: real, h: real}` holds `{w -> 2, h -> 3}`, and not
-`{w -> 2, h -> 3, d -> 1}`. The type of a dictionary literal is the record
+those fields: `record{w: real, h: real}` holds `{w: 2, h: 3}`, and not
+`{w: 2, h: 3, d: 1}`. The type of a dictionary literal is the record
 of exactly its keys.
 
 ```epsil-live
 function area(r: record{w: real, h: real}) { r.w * r.h }
-area({w -> 2, h -> 3})
+area({w: 2, h: 3})
 // ➔ 6
 ```
 
@@ -1001,7 +1001,7 @@ so `??` supplies a fallback:
 
 ```epsil-live
 function label(r: record{id: integer, name: string?}) { r.name ?? "no name" }
-(label({id -> 1, name -> "a"}), label({id -> 2}))
+(label({id: 1, name: "a"}), label({id: 2}))
 // ➔ ("a", "no name")
 ```
 
@@ -1014,26 +1014,26 @@ fields lists the fields of both, and a field that one branch leaves out is
 optional:
 
 ```epsil-live
-function f(c: boolean) { if c { {a -> 1} } else { {a -> 2, b -> "x"} } }
+function f(c: boolean) { if c { {a: 1} } else { {a: 2, b: "x"} } }
 type(f(true))
-// ➔ TypeFrom("record{a: integer, b: string?}")
+// ➔ TypeFrom("record\{a: integer, b: string?\}")
 ```
 
 A record is a value: it does not change. A new field, or a new value for a
-field, is a copy made with the spread (`{...p, z -> 3}`) or with
+field, is a copy made with the spread (`{...p, z: 3}`) or with
 `replaceAt(p, "z", 3)`, and `deleteAt(p, key)` is a copy without the key.
 The assignment `p["z"] = 3` rebinds `p` to the copy that `replaceAt` makes.
 The type of a local whose first value is a record with values that widen to
 one type does not keep the keys: it is the dictionary of that type
-(`let p = {x -> 1}` gives `p` the type `dictionary<number>`), so the local
+(`let p = {x: 1}` gives `p` the type `dictionary<number>`), so the local
 can hold a copy with other keys. A record with values of several types keeps
 its fields. The type of the copy of a record follows:
 
 ```epsil-live
-const p = {x -> 1, y -> 2}
+const p = {x: 1, y: 2}
 let q = deleteAt(p, "y")
 (q, p, type(deleteAt(p, "y")))
-// ➔ ({"x" -> 1}, {"x" -> 1, "y" -> 2}, TypeFrom("record{x: integer}"))
+// ➔ ({"x": 1}, {"x": 1, "y": 2}, TypeFrom("record\{x: integer\}"))
 ```
 
 A **dictionary** has any keys, with values of one type: declare it
@@ -1041,14 +1041,14 @@ A **dictionary** has any keys, with values of one type: declare it
 key that it does not have reads as the absent value of `V`:
 
 ```epsil-live
-let counts: dictionary<integer> = {a -> 1}
+let counts: dictionary<integer> = {a: 1}
 (counts["b"], keys(counts))
 // ➔ (NaN, ["a"])
 ```
 
 A record type is a `dictionary<V>` when every field type, optional fields
 too, is a `V`: a function that takes a `dictionary<integer>` takes
-`{a -> 1, b -> 2}`.
+`{a: 1, b: 2}`.
 
 ## Objects
 
@@ -1072,7 +1072,7 @@ deposit(a, 5)
 
 Use a record when the value does not change, and an object when a program
 changes it in place. An assignment to a field of a record is the error
-`immutable-value-assignment`: with `p = {x -> 1}`, `p.x = 2` is refused.
+`immutable-value-assignment`: with `p = {x: 1}`, `p.x = 2` is refused.
 
 The rules of an object type:
 
@@ -1126,7 +1126,7 @@ Three ways read a possibly absent value:
 
 - `x ?? fallback` replaces an absent value;
 - `if isMissing(x) { … } else { … }` branches, and the symbol is known
-  present in the else branch (and after `!isMissing(x) &&` in a condition);
+  present in the else branch (and after `not isMissing(x) and` in a condition);
 - [`x?!`](/epsil/operators/#presence-assertion) asserts that `x` is present
   and fails with an `expected-present` error when it is not. Use it where
   absence is a violated precondition rather than a case to handle.

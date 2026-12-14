@@ -44,11 +44,11 @@ numeric approximation with `N()`.
 simplify(2 + 3x^3 + 2x^2 + x^3 + 1)
 ```
 
-Values have a type, and strings support `\(…)` interpolation:
+Values have a type, and strings support `{…}` interpolation:
 
 ```epsil-live
 let x = 2^11 - 1
-"\(x) has type \(type(x))"
+"{x} has type {type(x)}"
 ```
 
 Errors are ordinary values, so a program never throws to its host — a problem
@@ -187,7 +187,7 @@ Epsil has literal syntax for lists and dictionaries.
 **Dictionaries** are sets of key/value pairs. The empty dictionary is `{}`:
 
 ```epsil-live
-{one -> 1, two -> 2}
+{one: 1, two: 2}
 ```
 
 <ReadMore path="/epsil/syntax/#collections-tuples-and-dictionaries">

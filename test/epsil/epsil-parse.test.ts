@@ -858,6 +858,30 @@ describe('EPSIL PARSING SINGLE-LINE STRINGS', () => {
     expect(validEpsil('#"a\\tb"#')).toStrictEqual({ str: 'a\\tb' });
   });
 
+  test('Brace interpolation accepts nested expressions and preserves escaped text', () => {
+    expect(validEpsil('"hello {name}"')).toEqual(['String', { str: 'hello ' }, 'name']);
+    expect(validEpsil('"hello {do { 1; 2 }}"')).toEqual([
+      'String',
+      { str: 'hello ' },
+      ['Block', 1, 2],
+    ]);
+    expect(validEpsil('"a {#"}"#} b"')).toEqual({ str: 'a } b' });
+    expect(validEpsil('"a {"inner {1}"} b"')).toEqual([
+      'String',
+      { str: 'a ' },
+      ['String', { str: 'inner ' }, 1],
+      { str: ' b' },
+    ]);
+    expect(validEpsil(String.raw`"\{a\} \u{41}"`)).toEqual({ str: '{a} A' });
+    expect(validEpsil('#"{name}"#')).toEqual({ str: '{name}' });
+    expect(validEpsil('"x {1 /* } */}"')).toEqual(['String', { str: 'x ' }, 1]);
+    expect(validEpsil('"""\n  first\n  {x}\n  """')).toEqual([
+      'String',
+      { str: 'first\n' },
+      'x',
+    ]);
+  });
+
   test('String interpolating', () => {
     expect(validEpsil('"hello\\(" world")"')).toStrictEqual({
       str: 'hello world',
@@ -2244,8 +2268,24 @@ describe('EPSIL PARSING `do { … }` BLOCK EXPRESSIONS', () => {
     ]);
   });
 
-  test('a bare `{…}` lambda body is a dictionary, not a block', () => {
-    expect(validEpsil('x => {a -> 1}')).toStrictEqual([
+  test.each([
+    '() => {}',
+    '() => { 2 }',
+    'x ⇒ { let t = x; t + 1 }',
+    'x => { a: integer = 3; a }',
+    'map(x => { if x > 0 { 1 } else { 2 } }, xs)',
+    'xs |> x => { x^2 }',
+    'match x { 0 => { 1 }\n _ => { x } }',
+    'x => { ("key" -> x) }',
+    'x => { {a: x} }',
+  ])('braces after an arrow are a block: %s', (source) => {
+    expect(validEpsil(source)).toStrictEqual(
+      validEpsil(source.replace(/(=>|⇒) {/g, '$1 do {'))
+    );
+  });
+
+  test('parentheses let a function return a dictionary', () => {
+    expect(validEpsil('x => ({a: 1})')).toStrictEqual([
       'Function',
       ['Dictionary', ['KeyValuePair', { str: 'a' }, 1]],
       'x',
@@ -2518,6 +2558,34 @@ describe('EPSIL PARSING LIST SPREAD', () => {
       ['At', 'xs', 1],
       0,
     ]);
+  });
+});
+
+describe('Logical words', () => {
+  test('not negates a comparison, while ! and ¬ bind to its operand', () => {
+    expect(validEpsil('not x == 1 and y or z')).toStrictEqual([
+      'Or', ['And', ['Not', ['Equal', 'x', 1]], 'y'], 'z',
+    ]);
+    expect(validEpsil('not(x) = y')).toStrictEqual(['Not', ['Equal', 'x', 'y']]);
+    expect(validEpsil('!x == y')).toStrictEqual(['Equal', ['Not', 'x'], 'y']);
+    expect(validEpsil('¬x == y')).toStrictEqual(validEpsil('!x == y'));
+    expect(validEpsil('not x in xs')).toStrictEqual(['Not', ['Element', 'x', 'xs']]);
+  });
+
+  test('the word, ASCII and Unicode forms agree', () => {
+    const expected = validEpsil('x not in xs or y and not z');
+    for (const source of ['x !in xs || y && !z', 'x ∉ xs ∨ y ∧ ¬z', 'x ∉ xs ⋁ y ⋀ ¬z'])
+      expect(validEpsil(source)).toStrictEqual(expected);
+  });
+
+  test('is not accepts compound types, and a number before a logical word stays a number', () => {
+    expect(validEpsil('x > 0 and y is not list<integer>')).toStrictEqual([
+      'And', ['Greater', 'x', 0],
+      ['Not', ['MatchesType', 'y', ['TypeFrom', { str: 'list<integer>' }]]],
+    ]);
+    expect(validEpsil('x is not integer | string')).toStrictEqual(
+      validEpsil('not (x is integer | string)')
+    );
   });
 });
 
