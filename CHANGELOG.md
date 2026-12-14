@@ -1,5 +1,24 @@
 ## Unreleased
 
+### Breaking Changes
+
+- **Epsil opens a block after a function or case arrow.** `() => {}`
+  now returns `nothing`. Write `() => ({})` for an empty dictionary.
+  Parenthesize existing dictionary bodies, as in `x => ({value: x})`.
+- **Braces interpolate expressions in ordinary Epsil strings.** Write
+  `"Hello {name}"`. The old `"Hello \(name)"` is a syntax error with a
+  suggested edit. Escape literal braces with `\{` and `\}`, or use
+  an extended string such as `#"x^{2}"#`.
+- **Epsil uses `and`, `or` and `not` as logical operators.** Quote existing
+  identifiers with these names in backticks. Symbolic operators still work.
+  Write `x not in xs` or `x is not real` for a negative test.
+
+### Improvements
+
+- **Epsil dictionaries accept colons in literals, comprehensions and patterns.**
+  Write `{color: "red"}`. The idiomatic formatter (`epsil fix`) updates
+  dictionary arrows, block bodies and logical operators.
+
 ### Behavior Changes
 
 - **JavaScript compiles a choice between a scalar and a fixed-width

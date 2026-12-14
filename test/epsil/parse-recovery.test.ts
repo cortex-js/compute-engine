@@ -226,23 +226,54 @@ describe('EPSIL RECOVERY — brace interpolation', () => {
   });
 });
 
-describe('EPSIL RECOVERY — an interpolation without its `)`', () => {
+describe('EPSIL RECOVERY — an interpolation without its `}`', () => {
   test.each([
-    ['let n = 3\n"n = \\(n"', 'let n = 3\n"n = \\(n)"'],
-    ['let s = "x \\(1) y \\(2"', 'let s = "x \\(1) y \\(2)"'],
-    ['let s = "\\(x + 1"', 'let s = "\\(x + 1)"'],
+    ['let n = 3\n"n = {n"', 'let n = 3\n"n = {n}"'],
+    ['let s = "x {1} y {2"', 'let s = "x {1} y {2}"'],
+    ['let s = "{x + 1"', 'let s = "{x + 1}"'],
   ])('%j', (source, result) => {
     expect(diagnosticsOf(source)).toEqual([
-      ['closing-bracket-expected', '\\('],
+      ['closing-bracket-expected', '{'],
     ]);
     expect(fixed(source)).toBe(result);
     expect(diagnosticsOf(result)).toEqual([]);
   });
 
   test('a string that the line ends keeps its own error', () => {
-    expect(diagnosticsOf('let s = "n = \\(n\nlet t = 2')).toEqual([
-      ['closing-bracket-expected', '\\('],
-      ['string-literal-closing-delimiter-expected', '"n = \\(n'],
+    expect(diagnosticsOf('let s = "n = {n\nlet t = 2')).toEqual([
+      ['closing-bracket-expected', '{'],
+      ['string-literal-closing-delimiter-expected', '"n = {n'],
     ]);
+  });
+});
+
+describe('EPSIL RECOVERY — obsolete string interpolation', () => {
+  test.each([
+    ['"hello\\()"', '"hello"'],
+    ['"Hello \\(name)"', '"Hello {name}"'],
+    ['"\\(a) and \\(f(b))"', '"{a} and {f(b)}"'],
+    ['"""\nvalue: \\(x)\n"""', '"""\nvalue: {x}\n"""'],
+    ['"outer {"inner \\(x)"}"', '"outer {"inner {x}"}"'],
+  ])('replace just the delimiters in %j', (source, result) => {
+    const errors = parseEpsil(source)[1];
+    expect(errors).toHaveLength(source.split('\\(').length - 1);
+    for (const error of errors) {
+      expect(error.severity).toBe('error');
+      expect(error.message).toEqual(['legacy-interpolation']);
+      expect(source.slice(...error.range)).toBe('\\(');
+    }
+    expect(allFixed(source)).toBe(result);
+    expect(diagnosticsOf(result)).toEqual([]);
+  });
+
+  test('an obsolete hole on the closing line still reports an error', () => {
+    expect(parseEpsil('"""\n\\(x)"""')[1][0].message).toEqual([
+      'legacy-interpolation',
+    ]);
+  });
+
+  test('raw strings and escaped backslashes stay literal', () => {
+    expect(diagnosticsOf('#"\\(x)"#')).toEqual([]);
+    expect(diagnosticsOf('"\\\\(x)"')).toEqual([]);
   });
 });

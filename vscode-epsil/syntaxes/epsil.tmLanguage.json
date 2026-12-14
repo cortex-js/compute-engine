@@ -239,9 +239,6 @@
           "include": "#brace-interpolation"
         },
         {
-          "include": "#interpolation"
-        },
-        {
           "include": "#line-continuation"
         },
         {
@@ -256,9 +253,6 @@
       "patterns": [
         {
           "include": "#brace-interpolation"
-        },
-        {
-          "include": "#interpolation"
         },
         {
           "include": "#escape"
@@ -331,51 +325,6 @@
       "patterns": [
         {
           "include": "#brace-group"
-        },
-        {
-          "include": "$self"
-        }
-      ]
-    },
-    "interpolation": {
-      "name": "meta.embedded.line.epsil",
-      "begin": "\\\\\\(",
-      "beginCaptures": {
-        "0": {
-          "name": "punctuation.section.embedded.begin.epsil"
-        }
-      },
-      "end": "\\)|(?=$)",
-      "endCaptures": {
-        "0": {
-          "name": "punctuation.section.embedded.end.epsil"
-        }
-      },
-      "patterns": [
-        {
-          "include": "#paren-group"
-        },
-        {
-          "include": "$self"
-        }
-      ]
-    },
-    "paren-group": {
-      "begin": "\\(",
-      "beginCaptures": {
-        "0": {
-          "name": "punctuation.section.parens.begin.epsil"
-        }
-      },
-      "end": "\\)|(?=$)",
-      "endCaptures": {
-        "0": {
-          "name": "punctuation.section.parens.end.epsil"
-        }
-      },
-      "patterns": [
-        {
-          "include": "#paren-group"
         },
         {
           "include": "$self"

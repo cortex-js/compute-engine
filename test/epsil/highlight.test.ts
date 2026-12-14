@@ -147,7 +147,7 @@ describe('EPSIL HIGHLIGHT', () => {
       '/* a /* nested',
       'comment */ still */ z',
       's = """',
-      '  text \\(x + 1)',
+      '  text {x + 1}',
       '  """',
       'm = $\\frac{1}',
       '{2}$ + 1',
@@ -170,11 +170,11 @@ describe('EPSIL HIGHLIGHT', () => {
       ['=', 'operator'],
       ['"""', 'string'],
       ['  text ', 'string'],
-      ['\\(', 'escape'],
+      ['{', 'escape'],
       ['x', 'variableName'],
       ['+', 'operator'],
       ['1', 'number'],
-      [')', 'escape'],
+      ['}', 'escape'],
       ['  """', 'string'],
       ['m', 'variableName'],
       ['=', 'operator'],
@@ -321,7 +321,7 @@ describe('EPSIL HIGHLIGHT', () => {
         out.push(epsilStreamParser.token(stream, state));
       return out;
     };
-    expect(run('s = """\u2028\\(x)\u2028"""')).toEqual([
+    expect(run('s = """\u2028{x}\u2028"""')).toEqual([
       'variableName',
       null,
       'operator',
@@ -351,7 +351,7 @@ describe('EPSIL HIGHLIGHT', () => {
 
   test('strings nested in interpolations, many levels deep', () => {
     let source = 'x';
-    for (let i = 0; i < 200; i++) source = `"\\(${source})"`;
+    for (let i = 0; i < 200; i++) source = `"{${source}}"`;
     const ranges = epsilHighlightTokens(source);
     expect(ranges[0]).toEqual({ start: 0, end: 1, style: 'string' });
     expect(ranges[ranges.length - 1].end).toBe(source.length);

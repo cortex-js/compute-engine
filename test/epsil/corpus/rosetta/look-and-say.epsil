@@ -7,7 +7,7 @@ say(s) = do {
     if i < length(cs) && cs[i] == cs[i + 1] {
       run = run + 1
     } else {
-      out = "\(out)\(run)\(cs[i])"
+      out = "{out}{run}{cs[i]}"
       run = 1
     }
   }

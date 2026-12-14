@@ -73,7 +73,7 @@ describe('CE-2186: unused-variable', () => {
   test('a read in a function literal, in an interpolation or with `+=` is a read', () => {
     expect(
       warnings(
-        'function f() {\n  let a = 1\n  let b = 2\n  let c = 3\n  c += 1\n  let g = () => a\n  "\\(b)"\n  g\n}'
+        'function f() {\n  let a = 1\n  let b = 2\n  let c = 3\n  c += 1\n  let g = () => a\n  "{b}"\n  g\n}'
       )
     ).toEqual([]);
   });

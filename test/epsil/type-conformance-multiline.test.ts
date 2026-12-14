@@ -361,7 +361,7 @@ type Person = object{
 } is Identifiable {
   // fullName is not a stored field: it is computed on demand.
   get fullName(self: Person) -> string {
-    "\\(self.firstName) \\(self.lastName)"
+    "{self.firstName} {self.lastName}"
   }
   function birthday(self: Person) -> Person {
     self.age = self.age + 1
@@ -370,7 +370,7 @@ type Person = object{
 }
 let alan = Person(firstName: "Alan", lastName: "Turing", age: 42, role: "logician")
 birthday(alan)
-"Happy birthday, \\(alan.fullName)! You are \\(alan.age)."`;
+"Happy birthday, {alan.fullName}! You are {alan.age}."`;
 
   test('declares, conforms and runs clean', () => {
     expect(run(PERSON)).toEqual({

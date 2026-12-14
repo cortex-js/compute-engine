@@ -29,7 +29,6 @@ describe('fixEpsil: the rewrites', () => {
     ['a !in xs || b!', 'a not in xs or b!'],
     ['x => do { 1 }', 'x => { 1 }'],
     ['x => ({value -> x})', 'x => ({value: x})'],
-    ['"Hello \\(name)"', '"Hello {name}"'],
     ['And(p, Not(q))', 'p and not q'],
     ['Element(x, [1, 2, 3])', 'x in [1, 2, 3]'],
     ['Coalesce(d.missing, 0)', 'd.missing ?? 0'],
@@ -70,7 +69,7 @@ describe('fixEpsil: the rewrites', () => {
 
 describe('fixEpsil: what stays as written', () => {
   test.each([
-    // `"\(c)"` parses to `["String", "", c]`.
+    // `"{c}"` parses to `["String", "", c]`.
     ['String(c)'],
     // `x` would lose its type.
     ['Typed(2 + 3, "integer")'],
@@ -163,6 +162,10 @@ describe('fixEpsil: what stays as written', () => {
     expect(result.ok && result.warnings?.map((w) => w.range)).toEqual([
       [10, 29],
     ]);
+  });
+
+  test('the idiomatic formatter rejects obsolete interpolation', () => {
+    expect(fixEpsil('"Hello \\(name)"').ok).toBe(false);
   });
 
   test('a program with a syntax error', () => {

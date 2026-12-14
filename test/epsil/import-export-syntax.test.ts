@@ -307,8 +307,8 @@ describe('IMPORT and EXPORT: diagnostics', () => {
     ],
     [
       'an import in an interpolation',
-      '"\\(import a)"',
-      [['misplaced-import', [3, 11]]],
+      '"{import a}"',
+      [['misplaced-import', [2, 10]]],
     ],
     [
       'an export in a block',
@@ -337,8 +337,8 @@ describe('IMPORT and EXPORT: diagnostics', () => {
     ],
     [
       'an interpolated specifier',
-      'from "./\\(x).epsil" import a',
-      [['invalid-import-specifier', [5, 19]]],
+      'from "./{x}.epsil" import a',
+      [['invalid-import-specifier', [5, 18]]],
     ],
     [
       'a multi-line specifier',
@@ -381,8 +381,8 @@ describe('IMPORT and EXPORT: diagnostics', () => {
     ],
     [
       'a whole source with an interpolated specifier',
-      'import "\\(x)" as y',
-      [['invalid-import-specifier', [7, 13]]],
+      'import "{x}" as y',
+      [['invalid-import-specifier', [7, 12]]],
     ],
     [
       'a whole source in a block',

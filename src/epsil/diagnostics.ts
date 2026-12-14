@@ -7,6 +7,7 @@ export type DiagnosticCode =
   | 'reserved-word' // %0 = word
   | 'binary-number-expected'
   | 'closing-bracket-expected' // %0 = bracket
+  | 'legacy-interpolation'
   | 'decimal-number-expected'
   | 'dictionary-key-value-expected'
   | 'dictionary-entry-expected'

@@ -361,21 +361,21 @@ describe('EPSIL PROGRAMS — strings', () => {
   test('string interpolation splices expression values', () => {
     const { value, diagnostics } = run(`
 let x = 2^11 - 1
-"\\(x) has type \\(Type(x))"`);
+"{x} has type {Type(x)}"`);
     expect(diagnostics).toEqual([]);
     expect(value.string).toBe('2047 has type number');
   });
 
   test('a formatted table with StringJoin, interpolation and escapes', () => {
     // The header is a plain string literal whose `\t`/`\n` escapes are real
-    // control characters; each body row splices computed numbers with `\(…)`.
+    // control characters; each body row splices computed numbers with `{…}`.
     // `StringJoin(xs, sep?)` takes ONE collection (its variadic form was
     // removed — see `docs/STRING_ROADMAP.md`, "`Join` vs. `StringJoin`"), so
     // the header is prepended by interpolation, the concatenation idiom.
     const { value, diagnostics } = run(`
 let header = "n\\tn^2\\tn^3\\n"
-let lines = Map(n => "\\(n)\\t\\(n^2)\\t\\(n^3)\\n", Range(1, 5))
-"\\(header)\\(StringJoin(lines))"`);
+let lines = Map(n => "{n}\\t{n^2}\\t{n^3}\\n", Range(1, 5))
+"{header}{StringJoin(lines)}"`);
     expect(diagnostics).toEqual([]);
     expect(value.string).toBe(
       'n\tn^2\tn^3\n1\t1\t1\n2\t4\t8\n3\t9\t27\n4\t16\t64\n5\t25\t125\n'

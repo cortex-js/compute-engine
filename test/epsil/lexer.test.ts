@@ -341,15 +341,15 @@ describe('EPSIL LEXER — single-line strings', () => {
   });
 
   test('interpolation holes become raw source spans', () => {
-    expect(single('"hello \\(world)"').parts).toEqual([
+    expect(single('"hello {world}"').parts).toEqual([
       'hello ',
-      { start: 9, end: 14 },
+      { start: 8, end: 13 },
     ]);
-    expect(single('"hello \\()"').parts).toEqual(['hello ', { start: 9, end: 9 }]);
-    // A string literal inside the interpolation does not confuse paren-matching.
-    expect(single('"hello\\(" world")"').parts).toEqual([
+    expect(single('"hello {}"').parts).toEqual(['hello ', { start: 8, end: 8 }]);
+    // A string literal inside the interpolation does not confuse brace matching.
+    expect(single('"hello{" world"}"').parts).toEqual([
       'hello',
-      { start: 8, end: 16 },
+      { start: 7, end: 15 },
     ]);
   });
 
@@ -418,7 +418,7 @@ describe('EPSIL LEXER — single-line strings', () => {
       expect(plus.text).toBe('+');
     }
     // The interpolation after a malformed escape is still read.
-    expect(single('"a\\u12\\(x)b"').parts).toHaveLength(3);
+    expect(single('"a\\u12{x}b"').parts).toHaveLength(3);
     // A fullwidth hex digit is a hex digit.
     expect(single('"\\u００４１"').parts).toEqual(['A']);
     // An invalid escape of a character outside the BMP keeps the whole
@@ -481,9 +481,9 @@ describe('EPSIL LEXER — multiline strings', () => {
   });
 
   test('interpolation spans inside a multiline string', () => {
-    expect(single('"""\nhi \\(x)\ndone\n"""').parts).toEqual([
+    expect(single('"""\nhi {x}\ndone\n"""').parts).toEqual([
       'hi ',
-      { start: 9, end: 10 },
+      { start: 8, end: 9 },
       '\ndone',
     ]);
   });

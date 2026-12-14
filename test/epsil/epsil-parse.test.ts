@@ -36,12 +36,12 @@ describe('EPSIL PARSING RESOURCE LIMITS', () => {
   });
 
   test('deeply nested string interpolations report a diagnostic instead of overflowing', () => {
-    // Each `\(…)` span is parsed by a SEPARATE `Parser` instance running on the
+    // Each `{…}` span is parsed by a SEPARATE `Parser` instance running on the
     // enclosing parser's JavaScript stack, so the nesting budget has to be
     // threaded into it: a sub-parser that restarted its depth count at zero
     // would let this input recurse until the engine threw a `RangeError`.
     let source = '"x"';
-    for (let i = 0; i < 1_000; i++) source = `"a\\(${source})b"`;
+    for (let i = 0; i < 1_000; i++) source = `"a{${source}}b"`;
     expect(() => parseEpsil(source)).not.toThrow();
     const [, diagnostics] = parseEpsil(source);
     expect(diagnostics.map((d) => d.message[0])).toContain(
@@ -883,24 +883,24 @@ describe('EPSIL PARSING SINGLE-LINE STRINGS', () => {
   });
 
   test('String interpolating', () => {
-    expect(validEpsil('"hello\\(" world")"')).toStrictEqual({
+    expect(validEpsil('"hello{" world"}"')).toStrictEqual({
       str: 'hello world',
     });
-    expect(validEpsil('"hello \\(world)"')).toStrictEqual([
+    expect(validEpsil('"hello {world}"')).toStrictEqual([
       'String',
       { str: 'hello ' },
       'world',
     ]);
-    expect(validEpsil('"hello \\()"')).toStrictEqual({ str: 'hello ' });
+    expect(parseEpsil('"hello {}"')[1][0].message).toEqual(['expression-expected']);
 
-    expect(validEpsil('"hello\\(3.1456)"')).toStrictEqual([
+    expect(validEpsil('"hello{3.1456}"')).toStrictEqual([
       'String',
       { str: 'hello' },
       3.1456,
     ]);
-    // expect(validEpsil('"hello\\(2 + 3 + x)"')).toMatchInlineSnapshot();
+    // expect(validEpsil('"hello{2 + 3 + x}"')).toMatchInlineSnapshot();
     // expect(
-    //   validEpsil('"hello \\(2 + 3 + x) is equal to \\(5 + x)"')
+    //   validEpsil('"hello {2 + 3 + x} is equal to {5 + x}"')
     // ).toMatchInlineSnapshot();
   });
 
@@ -1048,28 +1048,28 @@ describe('EPSIL PARSING SINGLE-LINE STRINGS', () => {
       ]
     `);
     // Prematurely closed interpolated expression
-    expect(invalidEpsil('"start \\("')).toMatchInlineSnapshot(`
+    expect(invalidEpsil('"start {"')).toMatchInlineSnapshot(`
       [
         Error,
         [
           String,
           [
             closing-bracket-expected,
-            ),
+            },
           ],
         ],
       ]
     `);
     // `+` in the interpolation is a prefix operator with no operand: the
     // closing `"` ends the hole and the string.
-    expect(invalidEpsil('"start \\(+"')).toMatchInlineSnapshot(`
+    expect(invalidEpsil('"start {+"')).toMatchInlineSnapshot(`
       [
         Error,
         [
           String,
           [
             closing-bracket-expected,
-            ),
+            },
           ],
           [
             expression-expected,
@@ -1078,26 +1078,26 @@ describe('EPSIL PARSING SINGLE-LINE STRINGS', () => {
       ]
     `);
     // `end` is a reserved word inside the interpolation.
-    expect(invalidEpsil('"start \\(end"')).toMatchInlineSnapshot(`
+    expect(invalidEpsil('"start {end"')).toMatchInlineSnapshot(`
       [
         Error,
         [
           String,
           [
             closing-bracket-expected,
-            ),
+            },
           ],
         ],
       ]
     `);
-    expect(invalidEpsil('"start \\( end"')).toMatchInlineSnapshot(`
+    expect(invalidEpsil('"start { end"')).toMatchInlineSnapshot(`
       [
         Error,
         [
           String,
           [
             closing-bracket-expected,
-            ),
+            },
           ],
         ],
       ]
@@ -2261,7 +2261,7 @@ describe('EPSIL PARSING `do { … }` BLOCK EXPRESSIONS', () => {
       ['Block', 2],
     ]);
     // A do-block inside a string interpolation is not a program.
-    expect(validEpsil('"\\(do { 1; 2 })"')).toStrictEqual([
+    expect(validEpsil('"{do { 1; 2 }}"')).toStrictEqual([
       'String',
       { str: '' },
       ['Block', 1, 2],

@@ -843,7 +843,7 @@ export class Lexer {
   }
 
   /**
-   * Find the matching brace (or parenthesis for the older `\(…)` spelling).
+   * Balance `{…}`. Scan obsolete `\(…)` only to recover and suggest an edit.
    * Use a stack so strings inside expressions can themselves interpolate
    * without recursing on the JavaScript stack. A hole ends on the same line.
    */
@@ -908,8 +908,9 @@ export class Lexer {
       if (lastQuote >= start) this.pos = lastQuote;
     }
     const span: SourceSpan = { start, end: this.pos };
+    if (!braced) diagnostics.push(['legacy-interpolation']);
     if (this.cp() === closer) this.pos += 1;
-    else diagnostics.push(['closing-bracket-expected', braced ? '}' : ')']);
+    else if (braced) diagnostics.push(['closing-bracket-expected', '}']);
     return span;
   }
 

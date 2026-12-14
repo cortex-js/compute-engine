@@ -207,7 +207,7 @@ describe('PARAMETER DEFAULT VALUES — invalid defaults', () => {
   test.each([
     ['an expression', '(x, k = x + 1) => x'],
     ['a list with elements', '(x, k = [1]) => x'],
-    ['an interpolated string', '(x, s = "a\\(x)") => x'],
+    ['an interpolated string', '(x, s = "a{x}") => x'],
     ['a function definition', 'function f(x, k = x + 1) { x }'],
   ])('%s', (_, source) => {
     expect(parseDiagnostics(source)).toEqual([

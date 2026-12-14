@@ -9,7 +9,7 @@ raindrops(n) = do {
     ],
     "",
   )
-  s if s != "" else "\(n)"
+  s if s != "" else "{n}"
 }
 map(raindrops, [28, 30, 34, 105])
 // ➔ ["Plong", "PlingPlang", "34", "PlingPlangPlong"]

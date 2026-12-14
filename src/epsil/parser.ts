@@ -1240,19 +1240,40 @@ export class Parser {
       ? (token.parts ?? []).find(
           (part): part is { start: number; end: number } =>
             typeof part !== 'string' &&
-            this.source[part.end] !== (this.source[part.start - 1] === '{' ? '}' : ')')
+            this.source[part.start - 1] === '{' &&
+            this.source[part.end] !== '}'
         )
       : undefined;
     const stringClosed = !diagnostics.some(
       (m) =>
         Array.isArray(m) && m[0] === 'string-literal-closing-delimiter-expected'
     );
+    const legacy = (token.parts ?? []).filter(
+      (part): part is SourceSpan =>
+        typeof part !== 'string' && this.source[part.start - 1] === '('
+    );
+    let legacyIndex = 0;
     for (const message of diagnostics) {
       const diagnostic: ParsingDiagnostic = {
         severity: 'error',
         message,
         range: [this.baseOffset + token.start, this.baseOffset + token.end],
       };
+      if (Array.isArray(message) && message[0] === 'legacy-interpolation') {
+        const part = legacy[legacyIndex++];
+        // A malformed multiline string can drop its last line as indent.
+        if (part) {
+          const start = this.baseOffset + part.start - 2;
+          const end = this.baseOffset + part.end;
+          diagnostic.range = [start, start + 2];
+          if (this.source[part.end] === ')') {
+            // An empty interpolation used to contribute no text.
+            diagnostic.fixits = this.source.slice(part.start, part.end).trim()
+              ? [[start, start + 2, '{'], [end, end + 1, '}']]
+              : [[start, end + 1, '']];
+          }
+        }
+      }
       if (
         token.unmatchedBraces !== undefined &&
         Array.isArray(message) &&
@@ -1271,10 +1292,10 @@ export class Parser {
         Array.isArray(message) &&
         message[0] === 'closing-bracket-expected'
       ) {
-        const open = this.source[hole.start - 1];
-        const close = open === '{' ? '}' : ')';
+        const open = '{';
+        const close = '}';
         diagnostic.range = [
-          this.baseOffset + hole.start - (open === '{' ? 1 : 2),
+          this.baseOffset + hole.start - 1,
           this.baseOffset + hole.start,
         ];
         let depth = 0;
@@ -10532,7 +10553,7 @@ export class Parser {
         continue;
       }
       const expr = this.parseInterpolation(part);
-      if (expr === null) continue; // an empty interpolation `\()`
+      if (expr === null) continue;
       if (isStringObject(expr)) {
         previous = (previous ?? '') + expr.str;
       } else {

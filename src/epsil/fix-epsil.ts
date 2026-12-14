@@ -338,7 +338,6 @@ function findCandidates(
           const from = base + part.start;
           const to = base + part.end;
           const body = text.slice(from, to);
-          if (text[from - 1] === '(') spelling(from - 2, to + 1, '{' + body + '}');
           scan(tokenize(body), from);
         }
       } else if (t.text === 'do' && ['=>', '⇒', '↦'].includes(prev?.text)) {

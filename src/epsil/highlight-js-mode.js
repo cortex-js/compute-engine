@@ -313,13 +313,10 @@ const ESCAPED_CHARACTER = {
   ],
 };
 
-// Accept the older `\(…)` spelling alongside `{…}`.
 const INTERPOLATION = {
   className: 'subst',
-  variants: [
-    { begin: /\{/, end: /\}/ },
-    { begin: /\\\(/, end: /\)/ },
-  ],
+  begin: /\{/,
+  end: /\}/,
   contains: ['self'],
 };
 

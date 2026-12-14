@@ -8,7 +8,7 @@ roman(n) = do {
   let m = n
   for (value, letters) in table {
     while m >= value {
-      out = "\(out)\(letters)"
+      out = "{out}{letters}"
       m = m - value
     }
   }

@@ -270,6 +270,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       if (args.length >= 2)
         return `\`->\` makes a key-value pair, and argument ${args[1]} of \`${args[0]}\` must be a function. To write a function, use the arrow \`=>\``;
       return `\`->\` pairs a key with a value, and the key must be a string. To write a function, use the arrow \`=>\``;
+    case 'legacy-interpolation':
+      return 'Use braces for string interpolation, as in `"Hello {name}"`';
     case 'dictionary-body-parentheses':
       return 'Braces after `=>` open a block. To return a dictionary, put it in parentheses';
     case 'brace-set-literal':

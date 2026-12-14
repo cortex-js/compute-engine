@@ -134,7 +134,7 @@ describe('EPSIL HOVER: LIBRARY NAMES', () => {
     expect(epsilHover(ce, source, source.indexOf('sin:'))).toBeNull();
     // Strings nested in holes past the nesting limit of the parser do not
     // stop the functions.
-    const deep = `let a = 1\n${'"\\('.repeat(5000)}a${')"'.repeat(5000)}`;
+    const deep = `let a = 1\n${'"{'.repeat(5000)}a${'}"'.repeat(5000)}`;
     expect(epsilHover(ce, deep, 4)?.kind).toBe('variable');
     expect(epsilDefinition(ce, deep, deep.indexOf('a)'))).toBeNull();
   });

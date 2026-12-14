@@ -98,7 +98,7 @@ describe('EPSIL MULTI-CLAUSE — literal parameter lowering (§4.5)', () => {
   });
 
   test('an interpolated string is not a literal parameter', () => {
-    const [, diags] = parseEpsil('f("a\\(x)b") = 1');
+    const [, diags] = parseEpsil('f("a{x}b") = 1');
     expect(diags.map((d) => d.message[0] ?? d.message)).toContain(
       'literal-expected'
     );

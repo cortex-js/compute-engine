@@ -401,10 +401,11 @@ String(n)
 ```
 
 The idiomatic formatter also writes logical operators as words, uses
-colons in dictionaries, drops `do` directly after an arrow and writes
-interpolations with braces. Plain `epsil format` keeps the original spelling.
+colons in dictionaries, and drops `do` directly after an arrow.
+Plain `epsil format` keeps the original spelling.
 
-When migrating an older program, first check strings that already contain
+When migrating an older program, replace `\(name)` with `{name}` in strings
+before running `epsil fix`. Check strings that already contain
 braces. An ordinary string such as `"x^{n}"` now evaluates `n`. For the
 literal text, use `#"x^{n}"#`. Also check functions and cases that return
 dictionaries, especially `() => {}`. Put parentheses around the dictionary

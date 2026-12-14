@@ -120,7 +120,7 @@ describe('the definitions that stay valid', () => {
     ],
     [
       'in an interpolation',
-      'function Sin(x) { 5 }\n"\\(do { Sin(0) := 7; Sin(0) })"',
+      'function Sin(x) { 5 }\n"{do { Sin(0) := 7; Sin(0) }}"',
       "'7'",
     ],
   ])(

@@ -818,7 +818,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
         'from "./shapes.epsil" import Point as P, Shape, unitSquare',
         'const s = type(unitSquare())',
         'const p = type(P(1, 2))',
-        '[unitSquare() is Shape, s, p, MatchesType(unitSquare(), s), MatchesType(P(3, 4), p), MatchesType(unitSquare(), p), p == type(P(0, 0)), s == p, Subtype(p, "P"), Conforms(s, "Shape"), "\\(s) and \\(p)"]',
+        '[unitSquare() is Shape, s, p, MatchesType(unitSquare(), s), MatchesType(P(3, 4), p), MatchesType(unitSquare(), p), p == type(P(0, 0)), s == p, Subtype(p, "P"), Conforms(s, "Shape"), "{s} and {p}"]',
       ].join('\n')
     );
     expect(problems).toEqual([]);
@@ -2367,7 +2367,7 @@ describe('NAMESPACE IMPORTS', () => {
   });
 
   test('a string interpolation reads a namespace', () => {
-    expect(run('"r: \\(g::circleArea(1))"')).toEqual({
+    expect(run('"r: {g::circleArea(1)}"')).toEqual({
       value: '"r: pi"',
       diagnostics: [],
     });

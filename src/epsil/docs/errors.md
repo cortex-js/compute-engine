@@ -178,6 +178,10 @@ Write `x => x + 1`; the fixit in the diagnostic replaces the arrow for you. The 
 
 Write a dictionary entry such as `color: "red"` or a spread such as `...options`. A closing brace can finish the dictionary.
 
+## `legacy-interpolation`
+
+String interpolation uses braces. Replace `"Hello \(name)"` with `"Hello {name}"`. To include literal braces, escape them as `\{` and `\}` or use a raw string such as `#"{name}"#`.
+
 ## `dictionary-body-parentheses`
 
 Immediately after `=>` a brace opens a block in a function literal or a `match` case. Put a dictionary in parentheses to return it directly, as in `x => ({value: x})`. An empty block `() => {}` gives `nothing`. Write `() => ({})` for an empty dictionary. To return a single pair from a block, group the pair as in `x => { ("key" -> x) }`.

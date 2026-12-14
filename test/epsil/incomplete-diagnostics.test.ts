@@ -73,7 +73,7 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
     ['let s = `abc', ['unbalanced-verbatim-symbol']],
     // An unclosed hole at the end of the input.
     [
-      'let s = "x \\(1 +',
+      'let s = "x {1 +',
       [
         'closing-bracket-expected',
         'string-literal-closing-delimiter-expected',
@@ -122,7 +122,7 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
   });
 
   test('a closed hole of an unclosed string is not incomplete', () => {
-    expect(flagsOf('let s = "x \\(1 +) y')).toEqual([
+    expect(flagsOf('let s = "x {1 +} y')).toEqual([
       'string-literal-closing-delimiter-expected (incomplete)',
       'unexpected-symbol',
     ]);
@@ -242,7 +242,7 @@ describe('EPSIL UNCLOSED BLOCK COMMENT', () => {
   });
 
   test('in a closed hole of a string, the comment is not incomplete', () => {
-    expect(flagsOf('"a \\(1 /* x) b"')).toEqual(['end-of-comment-expected']);
+    expect(flagsOf('"a {1 /* x} b"')).toEqual(['end-of-comment-expected']);
   });
 
   test('an unclosed string after code stays an unexpected token', () => {

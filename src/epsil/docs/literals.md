@@ -307,7 +307,8 @@ excluded from all the lines before it.
 In a single-line or multiline string, enclose an expression in braces
 to insert its value. Keep each expression on one line. It can include nested strings and balanced
 braces. Write `\{` and `\}` for literal braces, or use an extended string
-such as `#"x^{2}"#`. The older `\(expression)` spelling is still accepted.
+such as `#"x^{2}"#`. The old `\(expression)` spelling is a syntax error.
+The editor offers a fix to replace the delimiters.
 
 ```epsil
 "1 2 3"

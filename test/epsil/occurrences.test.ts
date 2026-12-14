@@ -323,7 +323,7 @@ describe('EPSIL OCCURRENCES — spelling guard and special forms', () => {
   });
 
   test('a string interpolation hole is a real occurrence', () => {
-    const src = 'let x = 1\n"value: \\(x)"';
+    const src = 'let x = 1\n"value: {x}"';
     const groups = groupsOf(src);
     const x = groupAt(groups, at(src, 'x'));
     expect(x.occurrences.map((o) => o.role)).toEqual(['definition', 'read']);

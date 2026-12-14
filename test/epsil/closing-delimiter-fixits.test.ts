@@ -54,9 +54,9 @@ describe('EPSIL FIXIT — unclosed string', () => {
     ['let m = """\n  abc\n', 'let m = """\n  abc\n"""\n'],
     // The trailing spaces of the last line are part of the value.
     ['let m = """\n  abc  \n  ', 'let m = """\n  abc  \n"""\n  '],
-    // The `)` of a hole is not a bracket that the string ran over.
-    ['let s = "value \\(x)', 'let s = "value \\(x)"'],
-    ['f("a \\(x) )', 'f("a \\(x)" )'],
+    // The `}` of a hole is not a bracket that the string ran over.
+    ['let s = "value {x}', 'let s = "value {x}"'],
+    ['f("a {x} )', 'f("a {x}" )'],
   ])('%j', (source, expected) => {
     const { fixed } = applyFixit(source, STRING);
     expect(fixed).toBe(expected);
@@ -68,8 +68,8 @@ describe('EPSIL FIXIT — unclosed string', () => {
   });
 
   test.each([
-    // One `)` would leave the hole open.
-    'let s = "\\(f(x + 1"',
+    // One `}` would leave the hole open.
+    'let s = "{do { x + 1"',
     // The insertion of `"` would be the escape `\"`.
     'let s = "C:\\',
     // In an island, `\\$` is an escaped `$` too.
@@ -174,7 +174,7 @@ describe('EPSIL FIXIT — unclosed string, at the caret', () => {
     ['if k { "Buzz }|', 'if k { "Buzz }"'],
     // The caret before the opening delimiter or in a hole: the fixit range.
     ['let s = |"abc }', 'let s = "abc" }'],
-    ['let s = "a \\(x|) b }', 'let s = "a \\(x) b" }'],
+    ['let s = "a {x|} b }', 'let s = "a {x} b" }'],
     // The caret on another line.
     ['let s = "abc }\nlet |t = 1', 'let s = "abc" }\nlet t = 1'],
   ])('%j', (marked, expected) => {
@@ -182,9 +182,9 @@ describe('EPSIL FIXIT — unclosed string, at the caret', () => {
   });
 
   test('the caret range is after the last hole', () => {
-    const source = 'f("a \\(x) b';
+    const source = 'f("a {x} b';
     const d = parseEpsil(source)[1].find((d) => d.message[0] === STRING);
-    expect(d!.fixits![0][3]).toEqual([source.indexOf(')') + 1, source.length]);
+    expect(d!.fixits![0][3]).toEqual([source.indexOf('}') + 1, source.length]);
   });
 
   test('a multiline string has no caret range', () => {

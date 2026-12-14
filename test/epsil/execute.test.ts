@@ -141,7 +141,7 @@ describe('EPSIL EXECUTE — programs', () => {
 
   test('a return type shows in the definition signature', () => {
     const { value, diagnostics } = run(
-      'function f(x: integer) -> integer { x + 1 }\n"\\(Type(f))"'
+      'function f(x: integer) -> integer { x + 1 }\n"{Type(f)}"'
     );
     expect(diagnostics).toEqual([]);
     expect(value.string).toBe('(x: integer) -> integer');
@@ -375,14 +375,14 @@ describe('EPSIL EXECUTE — pragma security', () => {
 
 describe('EPSIL EXECUTE — string interpolation', () => {
   test('interpolation joins values, without serialization quotes', () => {
-    const { value, diagnostics } = run('"the answer is \\(6 * 7)"');
+    const { value, diagnostics } = run('"the answer is {6 * 7}"');
     expect(diagnostics).toEqual([]);
     expect(value.string).toBe('the answer is 42');
   });
 
   test('the epsil.md headline example', () => {
     const { value, diagnostics } = run(
-      'let x = 2^11 - 1\n"\\(x) has type \\(Type(x))"'
+      'let x = 2^11 - 1\n"{x} has type {Type(x)}"'
     );
     expect(diagnostics).toEqual([]);
     expect(value.string).toBe('2047 has type number');
@@ -1063,7 +1063,7 @@ describe('EPSIL EXECUTE — pipe-stage sugar', () => {
     expect(run('["a", "b", "c"] |> fold(Join, "H;")').value.string).toBe(
       'H;abc'
     );
-    expect(run('1..3 |> n => "\\(n);" |> Fold(Join, "")').value.string).toBe(
+    expect(run('1..3 |> n => "{n};" |> Fold(Join, "")').value.string).toBe(
       '1;2;3;'
     );
     // …while a topic that belongs FIRST still shifts the written arguments.

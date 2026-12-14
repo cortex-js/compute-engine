@@ -434,7 +434,7 @@ function scanStringBody(
       continue;
     }
     flush(i);
-    if (line[i] === '{' || line[i + 1] === '(') {
+    if (line[i] === '{') {
       const hole = Lexer.interpolationAt(line.slice(0, to), i, closer === '"');
       const inner = hole.start;
       push(out, i, inner, 'escape');
@@ -452,7 +452,7 @@ function scanStringBody(
       if (depth < MAX_INTERPOLATION_DEPTH)
         highlightCode(line, inner, j, false, scratch, out, depth + 1);
       else push(out, inner, j, 'string');
-      if (j < to && line[j] === (line[i] === '{' ? '}' : ')')) {
+      if (j < to && line[j] === '}') {
         push(out, j, j + 1, 'escape');
         j += 1;
       }

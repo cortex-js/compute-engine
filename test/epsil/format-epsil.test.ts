@@ -331,13 +331,13 @@ describe('formatEpsil: the style', () => {
   test('a body with one statement that fits is on one line; several are expanded', () => {
     expect(
       format(
-        'for (value, letters) in table {\n  while m >= value { out = "\\(out)\\(letters)"; m = m - value }\n}\nfor x in xs {\n  total = total + x\n}\nif c == prev { run = run + 1 } else { run = 1 }'
+        'for (value, letters) in table {\n  while m >= value { out = "{out}{letters}"; m = m - value }\n}\nfor x in xs {\n  total = total + x\n}\nif c == prev { run = run + 1 } else { run = 1 }'
       )
     ).toBe(
       [
         'for (value, letters) in table {',
         '  while m >= value {',
-        '    out = "\\(out)\\(letters)"',
+        '    out = "{out}{letters}"',
         '    m = m - value',
         '  }',
         '}',

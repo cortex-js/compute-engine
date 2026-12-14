@@ -973,7 +973,7 @@ describe('messages and explanations', () => {
     ['if true { export a }', 'misplaced-export'],
     ['let x = 1\nimport a', 'import-not-first'],
     ['import all', 'import-all-without-from'],
-    ['from "a\\(1)" import b', 'invalid-import-specifier'],
+    ['from "a{1}" import b', 'invalid-import-specifier'],
     ['import ()', 'empty-import-list'],
     ['export', 'empty-export-list'],
   ];
