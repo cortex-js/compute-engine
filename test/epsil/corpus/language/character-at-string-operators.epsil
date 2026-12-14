@@ -2,5 +2,5 @@
 // string is (the two are the same value): by the string operators, and as a
 // dictionary key.
 let c = "abc"[1]
-(toUpperCase(c), stringRepeat(c, 2), numberFrom("7"[1]), {a -> 1}[c])
+(toUpperCase(c), stringRepeat(c, 2), numberFrom("7"[1]), {a: 1}[c])
 // ➔ ("A", "aa", 7, 1)

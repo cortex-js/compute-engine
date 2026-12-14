@@ -252,7 +252,7 @@ describe('shared representation and quotient integration', () => {
       'let g=GeneralLinearGroup(3,2)\n' +
         'let p=PermutationGroup([Permutation([2,1]),Permutation([2,3,1])],PermutationAction(3))\n' +
         'let pc: GroupPcSequence=GroupPcgs(p)\n' +
-        '(MatrixGroupOrderByAction(g, options: {maxPoints -> 8}),MatrixGroupIsNaturalGL(g, options: {maxPoints -> 8}),GroupPcRelativeOrders(GroupPcStabilizer(pc,1)))'
+        '(MatrixGroupOrderByAction(g, options: {maxPoints: 8}),MatrixGroupIsNaturalGL(g, options: {maxPoints: 8}),GroupPcRelativeOrders(GroupPcStabilizer(pc,1)))'
     );
     expect(result.diagnostics).toEqual([]);
     expect(result.value.json).toEqual(['Tuple', 168, 'True', ['List', 2]]);

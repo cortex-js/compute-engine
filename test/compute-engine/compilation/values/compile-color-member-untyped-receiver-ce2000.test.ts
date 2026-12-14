@@ -17,8 +17,8 @@ import { executeEpsil } from '../../../../src/epsil';
 
 const KERNELS = `
 let ink = c => if c.matches(rgb(1, 0, 0), 0.02) { rgb(0, 0, 0) } else { c }
-let faded = c => c.update({alpha -> 0.5})
-let greened = c => c.update({g -> 0.25})
+let faded = c => c.update({alpha: 0.5})
+let greened = c => c.update({g: 0.25})
 function hit(c) -> real { if c.matches(rgb(1, 0, 0), 0.1) { 1 } else { 0 } }
 `;
 
@@ -30,7 +30,7 @@ type Box = tuple<w: real> is Updatable {
   function update(self: Box, changes: dictionary) -> Box { self }
 }
 let box = Box(1)
-let touch = g => g.update({w -> 2})
+let touch = g => g.update({w: 2})
 `;
 
 function run(

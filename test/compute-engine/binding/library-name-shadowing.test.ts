@@ -201,7 +201,7 @@ describe('a call of a program definition of a library name displays as a call', 
     const ce = new ComputeEngine();
     const r = executeEpsil(
       ce,
-      'type Square = tuple<side: real>\n{"a" -> Square(2)}'
+      'type Square = tuple<side: real>\n{"a": Square(2)}'
     );
     expect(r.diagnostics).toEqual([]);
     expect(r.value.toString()).toBe('{"a" -> Square(2)}');

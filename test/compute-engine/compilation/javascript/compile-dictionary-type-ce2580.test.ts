@@ -25,10 +25,10 @@ import {
 
 const PRELUDE = `
 type R = record{kind: string, geom: list}
-function R(kind: string, geom: list) -> R { {kind -> kind, geom -> geom} }
-function numeric(o: dictionary = {->}) { N(o, 15) }
+function R(kind: string, geom: list) -> R { {kind: kind, geom: geom} }
+function numeric(o: dictionary = {}) { N(o, 15) }
 function numericReal(o: dictionary<real>) { N(o, 15) }
-function canvas(shapes: list, options: dictionary = {->}) -> R {
+function canvas(shapes: list, options: dictionary = {}) -> R {
   R("canvas", [shapes, N(options, 15)])
 }
 function local(x: dictionary, u: real) -> real { let o: dictionary = x; o.a + u }
@@ -37,10 +37,10 @@ function localReal(x: dictionary<real>, u: real) -> real {
 }
 function constLocal(x: dictionary, u: real) -> real { const o: dictionary = x; o.a + u }
 function rebound(x: dictionary, u: real) -> real {
-  let o: dictionary = x; o = {a -> 5}; o.a + u
+  let o: dictionary = x; o = {a: 5}; o.a + u
 }
 function otherKeys(x: dictionary, u: real) -> real {
-  let o: dictionary = x; o = {b -> 5}; o.b + u
+  let o: dictionary = x; o = {b: 5}; o.b + u
 }
 function localN(x: dictionary) { let o: dictionary = x; N(o, 15) }
 `;
@@ -104,19 +104,19 @@ function declines(program: string, reason: string) {
 
 describe('dictionary keys in compiled Epsil', () => {
   test('key order, repeated keys and the empty dictionary', () => {
-    same('keys({z -> t, a -> true})');
-    same('keys({->})');
+    same('keys({z: t, a: true})');
+    same('keys({})');
     same('keys(dictionaryFrom([("z", t), ("2", t), ("1", t), ("z", 0)]))');
   });
 
   test('reading the keys or length evaluates the fields once', () => {
     for (const op of ['keys', 'length'])
-      same(`do { let n = 0; let k = ${op}({z -> do { n = n+1; t }, a -> t}); (n, k) }`);
+      same(`do { let n = 0; let k = ${op}({z: do { n = n+1; t }, a: t}); (n, k) }`);
   });
 
   test('an explicit tag selects a branch of a common record layout', () => {
     const program = `do {
-      let d = if t > 0 { {_tag -> "on", value -> t} } else { {_tag -> "off", value -> -t} }
+      let d = if t > 0 { {_tag: "on", value: t} } else { {_tag: "off", value: -t} }
       if d._tag == "on" { d.value } else { 0 }
     }`;
     for (const t of [-2, 2]) same(program, t);
@@ -125,38 +125,38 @@ describe('dictionary keys in compiled Epsil', () => {
 
 describe('CE-2580: N of a value of type dictionary', () => {
   test('a dictionary of numbers, points, booleans, lists and strings', () => {
-    same('numeric({a -> t})');
-    same('numeric({a -> t / 3, b -> 1/3})');
-    same('numeric({bounds -> ((-2, -2), (2, 2))})');
-    same('numeric({grid -> true, axes -> true})');
-    same('numeric({a -> [t, 1/3], b -> nothing, s -> "x"})');
-    same('numeric({a -> {b -> t}})');
-    same('numeric({a -> (t, "x")})');
+    same('numeric({a: t})');
+    same('numeric({a: t / 3, b: 1/3})');
+    same('numeric({bounds: ((-2, -2), (2, 2))})');
+    same('numeric({grid: true, axes: true})');
+    same('numeric({a: [t, 1/3], b: nothing, s: "x"})');
+    same('numeric({a: {b: t}})');
+    same('numeric({a: (t, "x")})');
     same('numeric()');
   });
   test('a value of type dictionary<real>', () => {
-    same('numericReal({a -> t, b -> 1/3})');
+    same('numericReal({a: t, b: 1/3})');
   });
   test('the canvas of the drawing prelude', () => {
-    same('canvas([t / 100 + 1], {grid -> true, axes -> true})');
-    same('canvas([t / 100 + 1], {bounds -> ((-2, -2), (2, 2))})');
+    same('canvas([t / 100 + 1], {grid: true, axes: true})');
+    same('canvas([t / 100 + 1], {bounds: ((-2, -2), (2, 2))})');
   });
 });
 
 describe('CE-2580: a local declared dictionary', () => {
   test('a local that no statement writes', () => {
-    same('local({a -> 1}, t)');
-    same('local({a -> t}, t)');
-    same('localReal({a -> 1/3}, t)');
-    same('constLocal({a -> 1}, t)');
-    same('localN({a -> t / 3})');
+    same('local({a: 1}, t)');
+    same('local({a: t}, t)');
+    same('localReal({a: 1/3}, t)');
+    same('constLocal({a: 1}, t)');
+    same('localN({a: t / 3})');
   });
   test('a local written with a whole value of the same keys', () => {
-    same('rebound({a -> 1}, t)');
+    same('rebound({a: 1}, t)');
   });
   test('a local written with a dictionary of other keys declines', () => {
     declines(
-      'otherKeys({a -> 1}, t)',
+      'otherKeys({a: 1}, t)',
       'written to a local that holds a record'
     );
   });

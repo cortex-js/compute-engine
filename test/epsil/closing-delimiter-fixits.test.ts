@@ -52,6 +52,7 @@ describe('EPSIL FIXIT — unclosed string', () => {
     ['let t = #"abc ', 'let t = #"abc"# '],
     ['let t = ##"abc', 'let t = ##"abc"##'],
     ['let m = """\n  abc\n', 'let m = """\n  abc\n"""\n'],
+    ['let m = ##"""\n  abc\n', 'let m = ##"""\n  abc\n"""##\n'],
     // The trailing spaces of the last line are part of the value.
     ['let m = """\n  abc  \n  ', 'let m = """\n  abc  \n"""\n  '],
     // The `}` of a hole is not a bracket that the string ran over.

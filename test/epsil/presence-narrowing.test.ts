@@ -141,7 +141,7 @@ describe('the rewrite the check boxes', () => {
 
   test('keeps a string literal and a dictionary intact', () => {
     expect(
-      narrowed('if isMissing(v) { {a -> "x"} } else { {a -> f(v)} }')
+      narrowed('if isMissing(v) { {a: "x"} } else { {a: f(v)} }')
     ).toContain('{"str":"x"}');
   });
 

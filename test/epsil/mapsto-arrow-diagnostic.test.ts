@@ -349,7 +349,7 @@ describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — a rule at a function parameter', () 
 
 describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — legitimate `->` stays silent', () => {
   test('a brace dictionary with unquoted keys', () => {
-    const { value, diagnostics } = run('const d = {one -> 1, two -> 2}\nd.one');
+    const { value, diagnostics } = run('const d = {one: 1, two: 2}\nd.one');
     expect(diagnostics).toEqual([]);
     expect(value.re).toBe(1);
   });
@@ -382,8 +382,8 @@ describe('EPSIL MAPSTO-ARROW DIAGNOSTIC — legitimate `->` stays silent', () =>
     expect(diagnostics).toEqual([]);
   });
 
-  test('the empty dictionary `{->}`', () => {
-    const { diagnostics } = run('const z = {->}\nz');
+  test('the empty dictionary `{}`', () => {
+    const { diagnostics } = run('const z = {}\nz');
     expect(diagnostics).toEqual([]);
   });
 

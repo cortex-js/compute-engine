@@ -9,8 +9,8 @@ import { invalidEpsil, validEpsil } from '../utils';
 // Comprehensions: a trailing `for` clause inside a list or brace literal.
 //
 //   [body for x in xs if cond, y in ys]   → Comprehension(body, Element(x, xs, cond), Element(y, ys))
-//   {body for …}                          → SetFrom(Comprehension(…))
-//   {k -> v for …}                        → DictionaryFrom(Comprehension(Tuple(k, v), …))
+//   setFrom([body for …])                 → setFrom(Comprehension(…))
+//   {k: v for …}                          → DictionaryFrom(Comprehension(Tuple(k, v), …))
 //
 // The bracket picks the collection kind, the clause makes it a comprehension,
 // and a literal with no clause is the degenerate case. A guard is the third
@@ -79,7 +79,7 @@ describe('EPSIL COMPREHENSIONS — parse', () => {
   });
 
   test('dictionary comprehension is DictionaryFrom of (key, value) pairs', () => {
-    expect(validEpsil('{k -> v for (k, v) in pairs}')).toStrictEqual([
+    expect(validEpsil('{k: v for (k, v) in pairs}')).toStrictEqual([
       'DictionaryFrom',
       [
         'Comprehension',
@@ -90,10 +90,10 @@ describe('EPSIL COMPREHENSIONS — parse', () => {
   });
 
   test('the dictionary key is an expression, not a literal name', () => {
-    // In a literal `{one -> 1}` the unquoted key becomes the string "one";
+    // In a literal `{one: 1}` the unquoted key becomes the string "one";
     // in a comprehension the key is evaluated, so the bound name stays a
     // symbol.
-    expect(validEpsil('{name -> 1 for name in names}')).toStrictEqual([
+    expect(validEpsil('{name: 1 for name in names}')).toStrictEqual([
       'DictionaryFrom',
       ['Comprehension', ['Tuple', 'name', 1], ['Element', 'name', 'names']],
     ]);
@@ -118,7 +118,6 @@ describe('EPSIL COMPREHENSIONS — parse', () => {
   test('the literals are unchanged', () => {
     expect(validEpsil('[1, 2, 3]')).toStrictEqual(['List', 1, 2, 3]);
     expect(validEpsil('{}')).toStrictEqual(['Dictionary']);
-    expect(validEpsil('{->}')).toStrictEqual(['Dictionary']);
     expect(validEpsil('{...a, ...b}')).toStrictEqual([
       'Dictionary',
       ['Spread', 'a'],
@@ -243,16 +242,16 @@ describe('EPSIL COMPREHENSIONS — evaluation', () => {
   });
 
   test('a dictionary comprehension over (key, value) pairs', () => {
-    expect(run('{k -> v for (k, v) in [("a", 1), ("b", 2)]}')).toBe(
+    expect(run('{k: v for (k, v) in [("a", 1), ("b", 2)]}')).toBe(
       '{"a" -> 1, "b" -> 2}'
     );
-    expect(run('{s -> length(s) for s in ["ab", "cde"]}')).toBe(
+    expect(run('{s: length(s) for s in ["ab", "cde"]}')).toBe(
       '{"ab" -> 2, "cde" -> 3}'
     );
   });
 
   test('a dictionary comprehension needs string keys', () => {
-    expect(run('{n -> n^2 for n in 1..3}')).toMatch(/incompatible-type/);
+    expect(run('{n: n^2 for n in 1..3}')).toMatch(/incompatible-type/);
   });
 
   test('the bound names do not leak', () => {

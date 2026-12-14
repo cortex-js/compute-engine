@@ -45,7 +45,7 @@ describe('a refused let of the name of a library constant', () => {
   test('a field read does not read a field of Euler’s number', () => {
     expect(
       run(
-        'let e: record{point: tuple<x: real, y: real>} = {point -> (3, 4)}\ne.point.x'
+        'let e: record{point: tuple<x: real, y: real>} = {point: (3, 4)}\ne.point.x'
       )
     ).toEqual({
       value: 'Error(ErrorCode("read-before-initialization", "e"))',

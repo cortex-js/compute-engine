@@ -151,7 +151,7 @@ describe('executeEpsilAsync: time limit and abort', () => {
     const data = xs.map((x, i) => `(${x}, ${ys[i]})`).join(', ');
     const source = [
       `let data = [${data}]`,
-      'let r = findFit(data, a * cos(b * x + c) + d * logGamma(x + c), [a, b, c, d], [x], {"global" -> {"b" -> [0.1, 6], "c" -> [0, 6.28]}})',
+      'let r = findFit(data, a * cos(b * x + c) + d * logGamma(x + c), [a, b, c, d], [x], {"global": {"b": [0.1, 6], "c": [0, 6.28]}})',
       'let after = 1',
     ].join('\n');
     setTimeout(() => controller.abort('stop'), 30);

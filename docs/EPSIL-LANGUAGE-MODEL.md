@@ -64,7 +64,7 @@ expression before the arrow is seen, so an untyped `k = 2` arrives as
 `Equal` and is read back as a default only when its operator token is `=`
 (not `==`). The default is one of: a number literal with an optional sign, a
 string without interpolation, `true`, `false`, a symbol, `[]` (lowered to
-`["List"]`) or `{}` (lowered to `["Dictionary"]`; `{->}` is accepted too).
+`["List"]`) or `{}` (lowered to `["Dictionary"]`).
 The parser refuses, with `default-value-invalid`, any other expression, a
 default that names a parameter of the same list, `Nothing`, `Missing`, a
 default on a `bind` parameter, and a default in a parameter list that has a
@@ -93,6 +93,13 @@ a top-level signature, and the `Optional` operand carries the default.
 The formatter and `serializeEpsil()` print a default back after the
 parameter (`k: number = 2`, `xs = []`, `d = {}`); `{}` in that position is
 the empty dictionary.
+
+A shorthand dictionary entry `{color}` lowers to the same pair as
+`{color: color}`. The key is a string and the value is a reference.
+A computed entry `{[k]: v}` lowers to a spread of
+`DictionaryFrom(List(Tuple(k, v)))`. It evaluates the key and value in
+order and follows the existing dictionary merge rules. A comprehension
+already evaluates its key expression, as in `{k: v for (k, v) in pairs}`.
 
 Named call arguments lower to a normalized positional call after the callee's
 parameter names are known. Unknown or ambiguous parameter names are errors;

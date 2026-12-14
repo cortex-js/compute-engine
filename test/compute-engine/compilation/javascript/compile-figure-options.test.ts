@@ -61,7 +61,7 @@ function cp4(g: G) -> real { let a = G(g.v, 1); let b = [a, G(g.v, 2)]; if g.v =
 function cp5(g: G) { (G(g.v, 1), g.v) }
 function cp8(r: G) -> real { let s = G(r.v, 1); if s.v is string { 1 } else { 2 } }
 function hr(v: any) -> real { if v is real { 1 } else { 2 } }
-function lk(opts: dictionary = {->}) -> real { hr(opts["n"]) }
+function lk(opts: dictionary = {}) -> real { hr(opts["n"]) }
 function isDict(x: any) -> real { if x is dictionary { 1 } else { 2 } }
 function lastIsDict(parts: list) -> real { if last(parts) is dictionary { 1 } else { 2 } }
 function contentOf(figs: any, opts: any) {
@@ -143,17 +143,17 @@ function same(program: string, t = 3) {
 
 describe('a field declared with a union type is opaque', () => {
   test('a local replaced in a loop with records whose union fields differ', () => {
-    same('styled(plain("c"), {fill -> "red", alpha -> t / 4})');
+    same('styled(plain("c"), {fill: "red", alpha: t / 4})');
   });
   test('an option that sets nothing, and an unknown key', () => {
-    same('styled(plain("c"), {fill -> nothing, foo -> 1})');
+    same('styled(plain("c"), {fill: nothing, foo: 1})');
   });
   test('the arms of an if hold records whose union fields differ', () => {
     same('pick(t > 2)');
     same('pick(t > 4)');
   });
   test('a read of an opaque field other than a copy declines', () => {
-    expect(run('styled(plain("c"), {fill -> "red"}).fill').error).toMatch(
+    expect(run('styled(plain("c"), {fill: "red"}).fill').error).toMatch(
       /a read of the field `fill` of `F`, of a union type/
     );
   });
@@ -194,13 +194,13 @@ describe('a field declared with a union type is opaque', () => {
     );
     // A colour set by an option in a loop, whose local first holds Nothing
     // there, and a colour of another space after a string.
-    same('styled(plain("c"), {fill -> rgb(0.25 * t, 0, 0), alpha -> t / 4})');
-    same('styled(plain("c"), {fill -> "red", alpha -> 0.5}).kind');
+    same('styled(plain("c"), {fill: rgb(0.25 * t, 0, 0), alpha: t / 4})');
+    same('styled(plain("c"), {fill: "red", alpha: 0.5}).kind');
     same(
-      'styled(styled(plain("c"), {fill -> "red"}), {fill -> hsl(30, 1, 0.25 * t)})'
+      'styled(styled(plain("c"), {fill: "red"}), {fill: hsl(30, 1, 0.25 * t)})'
     );
     // The value keeps the space of the interpreter's colour.
-    const r = run('styled(plain("c"), {fill -> hsl(30, 1, 0.25 * t)})');
+    const r = run('styled(plain("c"), {fill: hsl(30, 1, 0.25 * t)})');
     expect((r.compiled as { fill: { space: string } }).fill.space).toBe('hsl');
     expect(JSON.stringify(r.expected)).toMatch(/"Hsl"/);
   });
@@ -222,9 +222,9 @@ describe('a field declared with a union type is opaque', () => {
   test('CE-2084: a colour compared with a string is not equal to it', () => {
     // `v == "solid"` in the function lowered for a colour at `v`: `False`,
     // as in the interpreter.
-    same('styled(plain("c"), {dash -> "solid", fill -> rgb(0.25 * t, 0, 0)})');
+    same('styled(plain("c"), {dash: "solid", fill: rgb(0.25 * t, 0, 0)})');
     same(
-      'styled(plain("c"), {fill -> rgb(0.25 * t, 0, 0), dash -> rgb(0, 0, 1)})'
+      'styled(plain("c"), {fill: rgb(0.25 * t, 0, 0), dash: rgb(0, 0, 1)})'
     );
   });
 });
@@ -234,27 +234,27 @@ describe('the tests and values that the options meet', () => {
     same('box([t, 2, 3])');
   });
   test('x is T of a record, of a dictionary, of the last of a list', () => {
-    same('isFig(plain("a")) + isDict({a -> t}) + isDict(t) + t');
+    same('isFig(plain("a")) + isDict({a: t}) + isDict(t) + t');
     same('lastIsDict([plain("a"), plain("b")]) + t');
   });
   test('a key in the keys of a dictionary, and a list field tested for nothing', () => {
-    same('contentOf([plain("a")], {grid -> true})');
-    same('contentOf([plain("a")], {content -> [plain("b"), plain("c")]})');
+    same('contentOf([plain("a")], {grid: true})');
+    same('contentOf([plain("a")], {content: [plain("b"), plain("c")]})');
   });
   test('N of a dictionary literal of scalars', () => {
-    same('N({grid -> true, size -> t}, 15)');
+    same('N({grid: true, size: t}, 15)');
   });
 });
 
 describe('CE-1924: a number read from a dictionary literal at a parameter of type any', () => {
   test('of a static type that proves real: x is real is decided', () => {
-    same('lk({n -> t / 2}) + t');
-    same('lk({n -> 3}) + t');
+    same('lk({n: t / 2}) + t');
+    same('lk({n: 3}) + t');
   });
   test('of a value that the interpreter does not give as a real declines', () => {
     // `sqrt(-2)` is imaginary and `3 / 0` is ComplexInfinity there.
-    expect(run('lk({n -> sqrt(t - 5)}) + t').error).toBeDefined();
-    expect(run('lk({n -> t / 0}) + t').error).toBeDefined();
-    expect(run('lk({n -> t / 2}) + lk({n -> t / 0}) + t').error).toBeDefined();
+    expect(run('lk({n: sqrt(t - 5)}) + t').error).toBeDefined();
+    expect(run('lk({n: t / 0}) + t').error).toBeDefined();
+    expect(run('lk({n: t / 2}) + lk({n: t / 0}) + t').error).toBeDefined();
   });
 });

@@ -7,7 +7,7 @@ atbashChar(c) = do {
 encode(s) = do {
   let kept = filter(
     characters(toLowerCase(s)),
-    c => ("a" <= c <= "z") || ("0" <= c <= "9"),
+    c => ("a" <= c <= "z") or ("0" <= c <= "9"),
   )
   stringJoin(
     map(

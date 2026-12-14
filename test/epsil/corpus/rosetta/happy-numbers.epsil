@@ -3,7 +3,7 @@
 isHappyByHand(n) = do {
   let seen = set()
   let m = n
-  while m != 1 && m !in seen {
+  while m != 1 and m not in seen {
     seen = union(seen, set(m))
     m = sum(map(d => d^2, integerDigits(m)))
   }

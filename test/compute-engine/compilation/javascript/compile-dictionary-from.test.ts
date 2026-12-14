@@ -15,7 +15,7 @@ import { executeEpsil } from '../../../../src/epsil/execute-epsil';
  *  (`src/graph-paper/notebook/drawing/prelude.ts`). */
 const PRELUDE = `
 function merge(a: any, b: any) {
-  let base = if a is dictionary { a } else { {->} }
+  let base = if a is dictionary { a } else { {} }
   let pairs = []
   for k in keys(base) {
     if !(k in keys(b)) { pairs = [...pairs, (k, base[k])] }
@@ -69,31 +69,31 @@ describe('DictionaryFrom compiles on JavaScript', () => {
     // A local that grows in a loop over the keys of a dictionary literal,
     // under a test decided when the code is emitted.
     [
-      'do { let d = {a -> 1, b -> t, c -> "x"}; let p = []; for k in keys(d) { if k != "a" { p = [...p, (k, d[k])] } }; dictionaryFrom(p) }',
+      'do { let d = {a: 1, b: t, c: "x"}; let p = []; for k in keys(d) { if k != "a" { p = [...p, (k, d[k])] } }; dictionaryFrom(p) }',
       { b: 2, c: 'x' },
     ],
     // A scalar local that the same loop writes.
     [
-      'do { let d = {a -> 1, b -> t}; let p = []; let s = 0; for k in keys(d) { s = s + d[k]; p = [...p, (k, s)] }; dictionaryFrom(p) }',
+      'do { let d = {a: 1, b: t}; let p = []; let s = 0; for k in keys(d) { s = s + d[k]; p = [...p, (k, s)] }; dictionaryFrom(p) }',
       { a: 1, b: 3 },
     ],
     // `figureMerge`: a key of the second dictionary replaces one of the
     // first, a key whose value is `nothing` is removed, and the key
     // `content` is left out.
     [
-      'merge({grid -> true, axes -> false}, {axes -> true, content -> [t, 1]})',
+      'merge({grid: true, axes: false}, {axes: true, content: [t, 1]})',
       { grid: true, axes: true },
     ],
     [
-      'merge({grid -> true, axes -> false}, {grid -> nothing})',
+      'merge({grid: true, axes: false}, {grid: nothing})',
       { axes: false },
     ],
     [
-      'merge(nothing, {fill -> "red", grid -> true})',
+      'merge(nothing, {fill: "red", grid: true})',
       { fill: 'red', grid: true },
     ],
     [
-      'merge({w -> t, fill -> "red"}, {fill -> "blue"})',
+      'merge({w: t, fill: "red"}, {fill: "blue"})',
       { w: 2, fill: 'blue' },
     ],
   ])('%s', (body, expected) => {
@@ -121,7 +121,7 @@ describe('DictionaryFrom compiles on JavaScript', () => {
   });
 
   test('the loop over the keys is unrolled', () => {
-    const { compiled } = program('merge({a -> t}, {b -> true})');
+    const { compiled } = program('merge({a: t}, {b: true})');
     const code: string = compiled().code;
     expect(code).not.toMatch(/for \(/);
   });

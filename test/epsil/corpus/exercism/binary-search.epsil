@@ -3,7 +3,7 @@ binarySearch(xs, target) = do {
   let lo = 1
   let hi = length(xs)
   let found = -1
-  while lo <= hi && found == -1 {
+  while lo <= hi and found == -1 {
     let mid = floor((lo + hi) / 2)
     if xs[mid] == target {
       found = mid

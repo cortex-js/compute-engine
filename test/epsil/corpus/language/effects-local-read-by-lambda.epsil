@@ -4,7 +4,7 @@
 f(n) = do {
   let acc = set()
   for p in 2..n { acc = union(acc, set(p)) }
-  filter(1..n, k => k !in acc)
+  filter(1..n, k => k not in acc)
 }
 f(5)
 // ➔ [1]

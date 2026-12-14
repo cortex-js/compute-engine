@@ -32,17 +32,17 @@ function keep(f: U, m: integer) -> U { let out = f; for k in 1..m { out = U(out.
 function relabel(f: U, m: integer) -> string { let out = f; for k in 1..m { if k == 2 { out = U("z", out.n) } }; out.kind }
 function scalarOnly(x: any) -> real { x + 1 }
 function byKind(f: U) -> real { if f.kind == "c" { 1 } else { scalarOnly([f.n, 2]) } }
-function count(n: real, opts: dictionary = {->}) -> real {
+function count(n: real, opts: dictionary = {}) -> real {
   let s = n
   for k in keys(opts) { s = s + g(opts[k]) }
   s
 }
-function skip(n: real, opts: dictionary = {->}) -> real {
+function skip(n: real, opts: dictionary = {}) -> real {
   let s = n
   for k in keys(opts) { if !(k in ["range", "smooth"]) { s = s + 10 } }
   s
 }
-function intTest(opts: dictionary = {->}) -> real { h(opts["n"]) }
+function intTest(opts: dictionary = {}) -> real { h(opts["n"]) }
 `;
 
 function run(
@@ -138,23 +138,23 @@ describe('CE-1919: a record local written with whole values', () => {
 });
 
 describe('CE-1920: a loop over the keys of a dictionary literal', () => {
-  test('of the default {->}: no pass', () => {
+  test('of the default {}: no pass', () => {
     same('count(t)');
   });
   test('of a literal: one pass per key, a test of the type of each value', () => {
-    same('count(t, {fill -> "red", opacity -> 0.5, width -> 2})');
+    same('count(t, {fill: "red", opacity: 0.5, width: 2})');
   });
   test('a key in a list literal of strings', () => {
-    same('skip(t, {fill -> "red", smooth -> true, range -> 1})');
+    same('skip(t, {fill: "red", smooth: true, range: 1})');
   });
   test('a test of a type that the lane does not decide declines', () => {
-    expect(run('intTest({n -> t / 2})').error).toMatch(/MatchesType/);
-    same('intTest({n -> 3})');
+    expect(run('intTest({n: t / 2})').error).toMatch(/MatchesType/);
+    same('intTest({n: 3})');
   });
   test('each key is a pass of the iteration budget', () => {
     const ce = new ComputeEngine();
     executeEpsil(ce, PRELUDE);
-    executeEpsil(ce, 'let frame = (t: real) => count(t, {a -> 1, b -> 2})');
+    executeEpsil(ce, 'let frame = (t: real) => count(t, {a: 1, b: 2})');
     const at = (budget: number) =>
       compile(ce.expr('frame').evaluate(), {
         to: 'javascript',

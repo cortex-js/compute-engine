@@ -348,16 +348,15 @@ describe('EPSIL CONDITIONAL EXPRESSION', () => {
     ]);
   });
 
-  // The load-bearing case for the conditional's precedence. Below
-  // `KeyValuePair` the conditional swallows the pair, and the entry stops
-  // being a `KeyValuePair` — so the dictionary reader skips it and the entry
-  // is silently DROPPED, not merely misparsed.
-  test('binds tighter than `->`: a dictionary value can be conditional', () => {
-    expect(validEpsil('{ "k" -> 1 if c else 2 }')).toStrictEqual([
+  test('a conditional binds inside a standalone pair and a dictionary entry', () => {
+    expect(validEpsil('"k" -> 1 if c else 2')).toStrictEqual([
+      'KeyValuePair', { str: 'k' }, ['If', 'c', 1, 2],
+    ]);
+    expect(validEpsil('{ "k": 1 if c else 2 }')).toStrictEqual([
       'Dictionary',
       ['KeyValuePair', { str: 'k' }, ['If', 'c', 1, 2]],
     ]);
-    expect(validEpsil('{ "a" -> 1, "b" -> 2 if c else 3 }')).toStrictEqual([
+    expect(validEpsil('{ "a": 1, "b": 2 if c else 3 }')).toStrictEqual([
       'Dictionary',
       ['KeyValuePair', { str: 'a' }, 1],
       ['KeyValuePair', { str: 'b' }, ['If', 'c', 2, 3]],
@@ -472,9 +471,7 @@ describe('EPSIL BLOCKS', () => {
   });
 
   test('a bare top-level `{…}` is the collection grammar, not a block', () => {
-    // Blocks are keyword-introduced only; a bare brace is a dictionary, and
-    // a brace of plain elements is the `brace-set-literal` error (recovered
-    // as the Set).
+    // Names can be shorthand entries. Numbers still suggest a set.
     expect(validEpsil('{}')).toStrictEqual(['Dictionary']);
     const [tree, diags] = parseEpsil('{ 1, 2 }');
     expect((tree as any).fn[1].fn[0]).toBe('Set');
@@ -512,7 +509,7 @@ describe('EPSIL MULTI-STATEMENT PROGRAM', () => {
 
 // `let (x, y) = value` — tuple destructuring declarations. The pattern is
 // irrefutable in FORM (bare symbols, `_`, nested tuple patterns); it lowers to
-// `["Declare", ["Tuple", …], {value -> …}]` and requires an initializer.
+// `["Declare", ["Tuple", …], {value: …}]` and requires an initializer.
 describe('EPSIL STATEMENTS — destructuring declarations', () => {
   test('`let (x, y) = p` lowers to Declare of a Tuple pattern', () => {
     expect(validEpsil('let (x, y) = p')).toStrictEqual([

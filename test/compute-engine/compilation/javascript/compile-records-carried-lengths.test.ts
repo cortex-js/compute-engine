@@ -40,9 +40,9 @@ const PRELUDE = `
     function head(self: H) -> real { self.geom[1] + length(self.geom) }
   }
   type Fig = record{__tag: string, kind: string, geom: list<real>}
-  function Fig(kind: string, g: list<real>) { {__tag -> "Figure", kind -> kind, geom -> g} }
+  function Fig(kind: string, g: list<real>) { {__tag: "Figure", kind: kind, geom: g} }
   type Dot = record{__tag: string, kind: string, geom: tuple<real, real>}
-  function Dot(kind: string, x: real, y: real) { {__tag -> "Figure", kind -> kind, geom -> (x, y)} }
+  function Dot(kind: string, x: real, y: real) { {__tag: "Figure", kind: kind, geom: (x, y)} }
   type V2 = tuple<x: real, y: real>
   function V2(r: real) { (r, 2 * r) }
   type Tag = tuple<kind: string, geom: list<real>>

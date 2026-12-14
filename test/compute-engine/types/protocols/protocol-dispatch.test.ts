@@ -1461,7 +1461,7 @@ type U = tuple<kind: string, n: real> is Movable {
     ['a set parameter', 'function f(c) { U("a", 1).along(c) }\nf(Set(1, 2))'],
     [
       'a dictionary parameter',
-      'function f(c) { U("a", 1).styled(c) }\nf({a -> 1})',
+      'function f(c) { U("a", 1).styled(c) }\nf({a: 1})',
     ],
     [
       'a function parameter',

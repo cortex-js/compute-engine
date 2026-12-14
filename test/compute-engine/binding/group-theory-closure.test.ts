@@ -40,14 +40,14 @@ describe('CE generator descriptors and bounded closure', () => {
   test('Epsil supports a typed group function and complete S3 closure', () => {
     const result = run(
       ce,
-      'function enumerateSmall(g: PermutationGroup) -> list<Permutation> { GroupElements(g, options: {maxElements -> 6, maxProducts -> 12}) }\nlet G = PermutationGroup([Permutation([2,1]),Permutation([1,3,2])],PermutationAction(3))\nenumerateSmall(G)'
+      'function enumerateSmall(g: PermutationGroup) -> list<Permutation> { GroupElements(g, options: {maxElements: 6, maxProducts: 12}) }\nlet G = PermutationGroup([Permutation([2,1]),Permutation([1,3,2])],PermutationAction(3))\nenumerateSmall(G)'
     );
     expect(isFunction(result, 'List')).toBe(true);
     if (isFunction(result)) expect(result.ops).toHaveLength(6);
     expect(
       run(
         ce,
-        'count(GroupElements(G, options: {maxElements -> 6, maxProducts -> 12}))'
+        'count(GroupElements(G, options: {maxElements: 6, maxProducts: 12}))'
       ).json
     ).toBe(6);
   });
@@ -126,7 +126,7 @@ describe('CE generator descriptors and bounded closure', () => {
   test('an explicit empty generator list defines a trivial group on its action', () => {
     const result = run(
       ce,
-      'GroupElements(PermutationGroup([],PermutationAction(5)), options: {maxElements -> 1, maxProducts -> 0})'
+      'GroupElements(PermutationGroup([],PermutationAction(5)), options: {maxElements: 1, maxProducts: 0})'
     );
     expect(result.json).toEqual(['List', ['Permutation', ['List']]]);
   });
@@ -134,7 +134,7 @@ describe('CE generator descriptors and bounded closure', () => {
     expect(
       run(
         ce,
-        'GroupElements(PermutationGroup(listFrom([Permutation([2,1])]),PermutationAction(3)), options: {maxElements -> 2, maxProducts -> 2})'
+        'GroupElements(PermutationGroup(listFrom([Permutation([2,1])]),PermutationAction(3)), options: {maxElements: 2, maxProducts: 2})'
       ).operator
     ).toBe('List');
     const symbolic = ce.box([
@@ -194,7 +194,7 @@ describe('CE generator descriptors and bounded closure', () => {
     expect(
       run(
         fresh,
-        'count(GroupElements(saved_group, options: {maxElements -> 6, maxProducts -> 12}))'
+        'count(GroupElements(saved_group, options: {maxElements: 6, maxProducts: 12}))'
       ).json
     ).toBe(6);
   });

@@ -10,7 +10,7 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
 // gave `1`, and the other operators stayed unevaluated.
 //
 
-const PRELUDE = 'let d = {"value" -> 3*(x-1)*(x-2)*x}\nlet a = d.value\n';
+const PRELUDE = 'let d = {"value": 3*(x-1)*(x-2)*x}\nlet a = d.value\n';
 
 /** The value of the Epsil program `source`, after the prelude, as MathJSON. */
 function run(source: string): unknown {
@@ -47,7 +47,7 @@ describe('CE-2386: a held operand that reads an element', () => {
   });
 
   test('a nested field, First, Last and an index of a tuple', () => {
-    expect(run('let n = {"p" -> {"q" -> x^4}}\npolynomialDegree(n.p.q, x)')).toBe(
+    expect(run('let n = {"p": {"q": x^4}}\npolynomialDegree(n.p.q, x)')).toBe(
       4
     );
     expect(
@@ -81,15 +81,15 @@ describe('CE-2386: a held operand that reads an element', () => {
   });
 
   test('D reads an entry under another function; an absent entry stays', () => {
-    expect(run('let e = {"k" -> x^2, "m" -> Missing}\nD(sin(e.k), x)')).toEqual(
+    expect(run('let e = {"k": x^2, "m": Missing}\nD(sin(e.k), x)')).toEqual(
       run('D(sin(x^2), x)')
     );
-    expect(run('let e = {"k" -> x^2, "m" -> Missing}\nD(e.m, x)')).toEqual([
+    expect(run('let e = {"k": x^2, "m": Missing}\nD(e.m, x)')).toEqual([
       'D',
       ['Field', 'e', "'m'"],
       'x',
     ]);
-    expect(run('let e = {"k" -> x^2, "m" -> NaN}\nD(e.m, x)')).not.toBe(0);
+    expect(run('let e = {"k": x^2, "m": NaN}\nD(e.m, x)')).not.toBe(0);
   });
 
   test('an element is not moved under a binder that captures its symbols', () => {

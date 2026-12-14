@@ -2,6 +2,7 @@ import { ComputeEngine } from '../../src/compute-engine';
 import type { MathJsonExpression } from '../../src/math-json/types';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
+import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import { staticDiagnostics } from '../../src/epsil/static-diagnostics';
 import { checkSource } from '../../src/cli/check';
 import { multiClauseState } from '../../src/compute-engine/multi-clause';
@@ -528,8 +529,8 @@ describe('EPSIL EXECUTE — static (canonicalization-time) type errors', () => {
     expect(value.json).toBe('Nothing');
   });
 
-  test('a dictionary literal built with `->` stays clean', () => {
-    const { diagnostics } = run('let d = {"a" -> 1, "b" -> 2}\nd');
+  test('a dictionary literal built with `:` stays clean', () => {
+    const { diagnostics } = run('let d = {"a": 1, "b": 2}\nd');
     expect(
       diagnostics.filter((x) => x.message[0] === 'static-type-error')
     ).toEqual([]);
@@ -1330,8 +1331,8 @@ describe('EPSIL EXECUTE — static errors inside a pipe stage', () => {
 
 /**
  * Collection-literal spread (2026-08-14, rulings revised same day):
- * `[...xs, c]` splices into list literals, `{a, ...s}` into set literals,
- * and `{-> , ...d, "k" -> v}` merges dictionaries. Handled at
+ * `[...xs, c]` splices into list literals, `set(a, ...s)` into sets,
+ * and `{...d, "k": v}` merges dictionaries. Handled at
  * CANONICALIZATION with `Join` semantics: non-tuple collections splice
  * (lazily for an infinite segment); a TUPLE does not spread — tuples are
  * units, `ListFrom` is the explicit converter — so a provable tuple is a
@@ -1400,23 +1401,18 @@ describe('EPSIL EXECUTE — collection-literal spread', () => {
     expect(run('set(...set(1, 2), ...set(2, 3))').value.toString()).toBe('Set(1, 2, 3)');
   });
 
-  test('dictionary merge is last-wins; the bare `->` marker forces dictionary', () => {
+  test('a dictionary merge keeps the last value of each key', () => {
     expect(
-      run('let d = {"a" -> 1, "b" -> 2}\n{...d, "b" -> 9}').value.toString()
+      run('let d = {"a": 1, "b": 2}\n{...d, "b": 9}').value.toString()
     ).toBe('{"a" -> 1, "b" -> 9}');
     expect(
-      run('let d = {"b" -> 9}\n{"a" -> 1, "b" -> 2, ...d}').value.toString()
+      run('let d = {"b": 9}\n{"a": 1, "b": 2, ...d}').value.toString()
     ).toBe('{"a" -> 1, "b" -> 9}');
-    // A brace of only spreads is a dictionary merge, with or without the
-    // `->` marker; a set union is spelled `set(...a, ...b)`.
+    // A brace of only spreads is a dictionary merge. A set union is
+    // spelled `set(...a, ...b)`.
     expect(
       run(
-        'let d1 = {"a" -> 1}\nlet d2 = {"b" -> 2}\n{->, ...d1, ...d2}'
-      ).value.toString()
-    ).toBe('{"a" -> 1, "b" -> 2}');
-    expect(
-      run(
-        'let d1 = {"a" -> 1}\nlet d2 = {"b" -> 2}\n{...d1, ...d2}'
+        'let d1 = {"a": 1}\nlet d2 = {"b": 2}\n{...d1, ...d2}'
       ).value.toString()
     ).toBe('{"a" -> 1, "b" -> 2}');
     expect(
@@ -1424,20 +1420,66 @@ describe('EPSIL EXECUTE — collection-literal spread', () => {
     ).toBe('Set(1, 2)');
     // A literal key reappearing AFTER a spread is the override idiom:
     // last wins, and no duplicate-key diagnostic fires.
-    const override = run('let d = {"a" -> 5}\n{"a" -> 1, ...d, "a" -> 2}');
+    const override = run('let d = {"a": 5}\n{"a": 1, ...d, "a": 2}');
     expect(override.value.toString()).toBe('{"a" -> 2}');
     expect(override.diagnostics).toEqual([]);
   });
 
-  test('an empty dictionary prints as `{->}` and round-trips', () => {
-    // `{->}` is the spelling that parses back as an empty dictionary (a bare
-    // `{}` also parses as the empty dictionary), so the printed form is checked as written.
-    expect(run('{->}').value.toString()).toBe('{->}');
-    // Escaping round-trip: a key/value with a quote, backslash, and newline
-    // reparses to the same dictionary.
-    const printed = run('{"a\\"b\\\\c" -> "x\\ny"}').value.toString();
-    expect(printed).toBe('{"a\\"b\\\\c" -> "x\\ny"}');
-    expect(run(printed).value.toString()).toBe(printed);
+  test('a computed dictionary key reads its binding when the entry is built', () => {
+    const { value, diagnostics } = run(`
+      function entry(key: string) { {key: 0, [key]: 2} }
+      let name = "first"
+      let d = entry(name)
+      name = "second"
+      {...d, [name]: 3}
+    `);
+    expect(diagnostics).toEqual([]);
+    expect(value.json).toEqual({ dict: { key: 0, first: 2, second: 3 } });
+  });
+
+  test('a computed entry evaluates key and value once, in source order', () => {
+    const { value, diagnostics } = run(`
+      let seq = 0
+      function key() scope { seq = seq * 10 + 2; "a" }
+      function step(i) scope { seq = seq * 10 + i; seq }
+      let d = {a: step(1), [key()]: step(3), b: step(4)}
+      (seq, d.a, d.b)
+    `);
+    expect(diagnostics).toEqual([]);
+    expect(value.json).toEqual(['Tuple', 1234, 123, 1234]);
+  });
+
+  test('computed keys override values in place and separate literal runs', () => {
+    const { value, diagnostics } = run(`
+      let k = "x"
+      let d = {a: 0, [k]: 2, b: 3, [k]: 4, a: 1}
+      (keys(d), values(d))
+    `);
+    expect(diagnostics).toEqual([]);
+    expect(value.json).toEqual([
+      'Tuple',
+      ['List', "'a'", "'x'", "'b'"],
+      ['List', 1, 4, 3],
+    ]);
+    expect(run('let k = "x"; {[k]: 1, x: 2, x: 3}').diagnostics[0].message)
+      .toEqual(['duplicate-dictionary-key', 'x']);
+  });
+
+  test('a computed dictionary key requires text and can hold a missing value', () => {
+    expect(run('let k = 1; {[k]: 2}').value.toString()).toContain(
+      'incompatible-type'
+    );
+    expect(run('let k = "a"; let d = {[k]: missing}; isMissing(d[k])').value.json)
+      .toBe('True');
+  });
+
+  test('empty dictionaries and escaped keys round-trip through Epsil', () => {
+    for (const source of ['{}', '{"a\\"b\\\\c": "x\\ny"}']) {
+      const value = run(source).value.json;
+      const printed = serializeEpsil(value);
+      expect(printed).toBe(source);
+      expect(run(printed).value.json).toEqual(value);
+    }
   });
 
   test('a spread of a VALUELESS dictionary-typed symbol stays symbolic', () => {
@@ -1450,14 +1492,14 @@ describe('EPSIL EXECUTE — collection-literal spread', () => {
     // valueless symbol is one that the host declares.
     const ce = new ComputeEngine();
     ce.declare('d', 'dictionary<integer>');
-    const { value, diagnostics } = executeEpsil(ce, '{->, ...d, "z" -> 3}');
+    const { value, diagnostics } = executeEpsil(ce, '{...d, "z": 3}');
     expect(diagnostics).toEqual([]);
     expect(value.isValid).toBe(true);
     expect(value.operator).toBe('DictionaryFrom');
     // Same program with the value present resolves to the merged dictionary.
     expect(
       run(
-        'let d: dictionary<integer> = {"a" -> 1}\n{->, ...d, "z" -> 3}'
+        'let d: dictionary<integer> = {"a": 1}\n{...d, "z": 3}'
       ).value.toString()
     ).toBe('{"a" -> 1, "z" -> 3}');
   });

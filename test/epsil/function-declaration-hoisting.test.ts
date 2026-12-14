@@ -271,14 +271,14 @@ describe('THE NAMES THAT A FUNCTION BINDS FOR ITS BODY', () => {
     // `k` in the body is the parameter, not the earlier dictionary-valued
     // `k`, so the function is prepared.
     const src =
-      'let k = {I -> 1}\nlet a = String(g(3))\nfunction g(k) { k^2 }\na';
+      'let k = {I: 1}\nlet a = String(g(3))\nfunction g(k) { k^2 }\na';
     expect(epsil(src)).toEqual({ value: '9', diagnostics: [] });
     expect(blockErrors(src)).toContain('read-before-declaration');
   });
 
   test('a local `let` with the name of an earlier variable', () => {
     const src =
-      'let k = {I -> 1}\nlet a = String(g(3))\nfunction g(x) { let k = 2 * x; k^2 }\na';
+      'let k = {I: 1}\nlet a = String(g(3))\nfunction g(x) { let k = 2 * x; k^2 }\na';
     expect(epsil(src)).toEqual({ value: '36', diagnostics: [] });
     expect(blockErrors(src)).toContain('read-before-declaration');
   });
@@ -534,7 +534,7 @@ describe('PROGRAM CANONICAL ORDER AND VALUE DECLARATIONS', () => {
     // statement runs in order: the same answer as before, where the block
     // route answers "14".
     const src =
-      'let value = {I -> 1, V -> 5, X -> 10}\nlet r = String(decode("XIV"))\ndecode(s) = do {\n  let vs = map(c => value[String(c)], characters(s))\n  let n = length(vs)\n  sum(map(i => -vs[i] if i < n && vs[i] < vs[i + 1] else vs[i], 1..n))\n}\n[r, String(decode("XIV"))]';
+      'let value = {I: 1, V: 5, X: 10}\nlet r = String(decode("XIV"))\ndecode(s) = do {\n  let vs = map(c => value[String(c)], characters(s))\n  let n = length(vs)\n  sum(map(i => -vs[i] if i < n && vs[i] < vs[i + 1] else vs[i], 1..n))\n}\n[r, String(decode("XIV"))]';
     expect(epsil(src)).toEqual({
       value: ['14', '14'],
       diagnostics: [],
@@ -543,7 +543,7 @@ describe('PROGRAM CANONICAL ORDER AND VALUE DECLARATIONS', () => {
     // stored call.
     expect(
       epsil(
-        'let value = {I -> 1, V -> 5, X -> 10}\nlet r = decode("XIV")\ndecode(s) = do {\n  let vs = map(c => value[String(c)], characters(s))\n  let n = length(vs)\n  sum(map(i => -vs[i] if i < n && vs[i] < vs[i + 1] else vs[i], 1..n))\n}\n[r, decode("XIV")]'
+        'let value = {I: 1, V: 5, X: 10}\nlet r = decode("XIV")\ndecode(s) = do {\n  let vs = map(c => value[String(c)], characters(s))\n  let n = length(vs)\n  sum(map(i => -vs[i] if i < n && vs[i] < vs[i + 1] else vs[i], 1..n))\n}\n[r, decode("XIV")]'
       )
     ).toEqual({ value: [14, 14], diagnostics: [] });
   });
@@ -551,11 +551,11 @@ describe('PROGRAM CANONICAL ORDER AND VALUE DECLARATIONS', () => {
   test('a body that reads an earlier dictionary-valued variable', () => {
     // The same exclusion as above, for a body that reads a dictionary.
     const probed =
-      'let v = {I -> 1}\nlet a = String(g(3))\nfunction g(k) { v["I"] + k }\na';
+      'let v = {I: 1}\nlet a = String(g(3))\nfunction g(k) { v["I"] + k }\na';
     expect(epsil(probed)).toEqual({ value: '4', diagnostics: [] });
     expect(blockErrors(probed)).toContain('read-before-declaration');
     const src =
-      'let v = {I -> 1}\nlet a = g(3)\nfunction g(k) { v["I"] + k }\na';
+      'let v = {I: 1}\nlet a = g(3)\nfunction g(k) { v["I"] + k }\na';
     expect(epsil(src)).toEqual({ value: 4, diagnostics: [] });
     expect(blockErrors(src)).toContain('read-before-declaration');
   });

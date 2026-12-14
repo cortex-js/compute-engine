@@ -3,7 +3,7 @@
 key(w) = sort(characters(toLowerCase(w)))
 anagramsOf(target, candidates) = filter(
   candidates,
-  c => toLowerCase(c) != toLowerCase(target) && key(c) == key(target),
+  c => toLowerCase(c) != toLowerCase(target) and key(c) == key(target),
 )
 anagramsOf("listen", [
   "enlists", "google", "inlets", "banana", "Silent", "LISTEN",

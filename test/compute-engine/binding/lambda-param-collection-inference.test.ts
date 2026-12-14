@@ -1151,9 +1151,9 @@ describe('a collection passed in a self-call types the parameter', () => {
   //
   test.each([
     ['a tuple with an absent slot', '(1, missing)'],
-    ['a record with an absent field', '{"a" -> 1, "b" -> missing}'],
+    ['a record with an absent field', '{"a": 1, "b": missing}'],
     ['a tuple', '(1, 2)'],
-    ['a record', '{"a" -> 1}'],
+    ['a record', '{"a": 1}'],
   ])('%s in a self-call is no evidence', (_, arg) => {
     expect(
       signatureOf(`f(n, s) = s if n == 0 else f(n - 1, ${arg})`).startsWith(

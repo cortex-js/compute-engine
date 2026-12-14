@@ -4,7 +4,7 @@
 d(n) = sum(divisors(n)) - n
 isAmicable(n) = do {
   let m = d(n)
-  m != n && d(m) == n
+  m != n and d(m) == n
 }
 sum(filter(2..1499, isAmicable))
 // ➔ 2898

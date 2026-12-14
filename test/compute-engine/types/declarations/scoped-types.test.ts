@@ -1088,7 +1088,7 @@ describe('A ROOT CONDITIONAL IMPLEMENTATION AT A TYPE OF A CHILD SCOPE', () => {
       '"u"',
     ],
     [
-      'let a: T = self[1]; let b: Unit = Unit("x"); "\\(a.size())\\(b.size())"',
+      'let a: T = self[1]; let b: Unit = Unit("x"); "{a.size()}{b.size()}"',
       true,
       '"uroot"',
     ],
@@ -1104,7 +1104,7 @@ describe('A ROOT CONDITIONAL IMPLEMENTATION AT A TYPE OF A CHILD SCOPE', () => {
         `${SIZED}\n` +
           'type Unit = tuple<v: string> is Sized { function size(self: Self) -> string { "root" } }\n' +
           'type list<T> is Sized where T is Sized { function size(self) -> string {\n' +
-          '  let a: T = self[1]\n  let b: T = self[2]\n  "\\(a.size())\\(b.size())"\n} }\n' +
+          '  let a: T = self[1]\n  let b: T = self[2]\n  "{a.size()}{b.size()}"\n} }\n' +
           'let r = Unit("x")'
       )
     ).toEqual([]);

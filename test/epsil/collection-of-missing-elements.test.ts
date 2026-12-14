@@ -44,7 +44,7 @@ describe('EPSIL — a collection of possibly absent elements', () => {
 
   test('a dictionary lookup with a computed key (exercism/rna-transcription)', () => {
     const source = [
-      'let complement = {G -> "C", C -> "G", T -> "A", A -> "U"}',
+      'let complement = {G: "C", C: "G", T: "A", A: "U"}',
       'toRna(dna) = stringJoin(map(c => complement[c], characters(dna)), "")',
       'toRna("ACGTGGTCTTAA")',
     ].join('\n');

@@ -2,11 +2,11 @@
 // triangle at all.
 kind(a, b, c) = do {
   let sides = sort([a, b, c])
-  if sides[1] <= 0 || sides[1] + sides[2] <= sides[3] {
+  if sides[1] <= 0 or sides[1] + sides[2] <= sides[3] {
     "none"
-  } else if a == b && b == c {
+  } else if a == b and b == c {
     "equilateral"
-  } else if a == b || b == c || a == c {
+  } else if a == b or b == c or a == c {
     "isosceles"
   } else {
     "scalene"

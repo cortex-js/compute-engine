@@ -343,7 +343,7 @@ describe('EPSIL SERIALIZING DICTIONARIES', () => {
     );
 
     // The JSON of a boxed dictionary that holds a list, a boolean list and a
-    // string — what the REPL prints for `let d = {"xs" -> [1, 2]}; d`. The
+    // string — what the REPL prints for `let d = {"xs": [1, 2]}; d`. The
     // list's first element was taken for a call head and threw before.
     expect(
       serializeEpsil({
@@ -369,7 +369,7 @@ describe('EPSIL SERIALIZING DICTIONARIES', () => {
   // `MathJsonExpression` — may be a JS boolean. Canonicalizing a dictionary
   // collapses the `True`/`False` symbols to booleans, so this is the shape a
   // round-tripped bag actually carries; it used to render as an EMPTY value
-  // (`{"a" -> }`), which does not re-parse.
+  // (`{"a": }`), which does not re-parse.
   test('boolean dictionary values render as the True/False symbols', () => {
     expect(
       serializeEpsil({ dict: { a: true, b: false, c: 3 } })
@@ -973,7 +973,7 @@ describe('EPSIL SERIALIZING DECLARATIONS', () => {
   // Canonicalizing rewrites the attributes bag into the `{dict: …}` shorthand
   // and collapses the `True` symbol to a JS boolean. Reading only the operator
   // `Dictionary` form lost the `let`/`const` spelling on that route, and the
-  // boolean rendered empty (`{"constant" -> }`).
+  // boolean rendered empty (`{"constant": }`).
   test('declarations survive a canonical-box round trip', () => {
     const { parseEpsil } = require('../../src/epsil/parse-epsil');
     const ce = new ComputeEngine();
@@ -996,7 +996,7 @@ describe('EPSIL SERIALIZING DECLARATIONS', () => {
   // A parameterized NOMINAL type lowers to `typeParams` WITHOUT `alias` — a
   // bag the fallback comment used to call "a shape well-formed lowering never
   // produces", so the statement came back as
-  // `DeclareType(box, "…", {typeParams -> "out T"})`. The clause text is
+  // `DeclareType(box, "…", {typeParams: "out T"})`. The clause text is
   // bracket-free and carries the variance marker verbatim, so re-emitting it
   // inside `<…>` is the whole reconstruction.
   test('parameterized nominal `type` statements round-trip', () => {

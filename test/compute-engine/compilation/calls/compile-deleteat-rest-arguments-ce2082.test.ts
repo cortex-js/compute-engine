@@ -40,7 +40,7 @@ function restOf(...items) { length(rest(listFrom(items))) }
 function restLast(...items) { last(rest(listFrom(items))) }
 type Shape = record{kind: string, parts: list, options: dictionary}
 function Shape(kind: string, parts: list, options: dictionary) -> Shape {
-  {kind -> kind, parts -> parts, options -> options}
+  {kind: kind, parts: parts, options: options}
 }
 function figureGroup(parts: list) -> Shape {
   if length(parts) > 0 && last(parts) is dictionary {
@@ -120,8 +120,8 @@ function host(program: string): {
   });
   executeEpsil(
     ce,
-    `function hostDeleteAt(...items) -> nothing { figureDraw({parts -> deleteAt(listFrom(items), -1)}) }
-function hostMost(...items) -> nothing { figureDraw({parts -> most(listFrom(items))}) }`
+    `function hostDeleteAt(...items) -> nothing { figureDraw({parts: deleteAt(listFrom(items), -1)}) }
+function hostMost(...items) -> nothing { figureDraw({parts: most(listFrom(items))}) }`
   );
   const f = executeEpsil(ce, `(t: real) => ${program}`).value!;
   ce.function('Apply', [f, ce.number(2)]).evaluate();
@@ -147,21 +147,21 @@ function declines(program: string, reason: string) {
 describe('CE-2082: deleteAt of the arguments of a rest parameter', () => {
   test('the arguments without the last or the first', () => {
     same('withoutLast(t, 2, 3)');
-    same('withoutLast(t, 2, {a -> 1})');
+    same('withoutLast(t, 2, {a: 1})');
     same('withoutLast(t)');
-    same('first(t, "a", {a -> 1})');
+    same('first(t, "a", {a: 1})');
     same('twice(t, 2, 3, 4)');
-    same('local(t, 2, {a -> 1})');
+    same('local(t, 2, {a: 1})');
   });
   test('an element of the arguments without the last', () => {
-    same('lastKept(t, 2 * t, {a -> 1})');
+    same('lastKept(t, 2 * t, {a: 1})');
   });
   test('the index of a nested deleteAt is evaluated once', () => {
     same('counted(t, 2, 3, 4)');
   });
   test('most and rest of the arguments', () => {
-    same('mostOf(t, 2, {a -> 1})');
-    same('restOf(t, 2, {a -> 1})');
+    same('mostOf(t, 2, {a: 1})');
+    same('restOf(t, 2, {a: 1})');
     same('restLast(t, "a", 3)');
     same('mostOf()');
     same('restOf()');
@@ -170,20 +170,20 @@ describe('CE-2082: deleteAt of the arguments of a rest parameter', () => {
   test('the parts and the options of a group', () => {
     const c = 'Shape("c", [t], {})';
     const r = 'Shape("r", [1, t], {})';
-    same(`group(${c}, ${r}, {opacity -> 0.5})`);
-    same(`group(${c}, {opacity -> t})`);
+    same(`group(${c}, ${r}, {opacity: 0.5})`);
+    same(`group(${c}, {opacity: t})`);
     same(`group(${c}, ${r})`);
-    same('group({opacity -> t})');
-    same('group((t, 1), (2, t), {opacity -> 0.5})');
+    same('group({opacity: t})');
+    same('group((t, 1), (2, t), {opacity: 0.5})');
   });
   test('a function of the host receives the value of the interpreter', () => {
     // `DeleteAt` is a `List` in the interpreter; `Most` a lazy view, which
     // a dictionary keeps, so that call declines.
-    expect(host('hostDeleteAt(t, 2, {a -> 1})')).toEqual({
+    expect(host('hostDeleteAt(t, 2, {a: 1})')).toEqual({
       compiled: ['{"dict":{"parts":[2,2]}}'],
       expected: ['{"dict":{"parts":[2,2]}}'],
     });
-    expect(host('hostMost(t, 2, {a -> 1})').error).toContain('lazy collection');
+    expect(host('hostMost(t, 2, {a: 1})').error).toContain('lazy collection');
   });
   test('an index out of range or not a constant declines', () => {
     // The interpreter leaves `DeleteAt` unevaluated.

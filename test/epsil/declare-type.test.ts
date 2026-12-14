@@ -1357,7 +1357,7 @@ describe('EPSIL TYPE CONSTRUCTORS', () => {
     const ce = new ComputeEngine();
     const r = executeEpsil(
       ce,
-      'type alias pt = record{x: number, y: number}\nconst p: pt = {x -> 1, y -> 2}\np'
+      'type alias pt = record{x: number, y: number}\nconst p: pt = {x: 1, y: 2}\np'
     );
     expect(r.diagnostics).toEqual([]);
     expect(r.value.type.toString()).toBe('record{x: integer, y: integer}');
@@ -1367,7 +1367,7 @@ describe('EPSIL TYPE CONSTRUCTORS', () => {
     const ce = new ComputeEngine();
     const r = executeEpsil(
       ce,
-      'type alias pt = record{x: number, y: number}\nconst p: pt = {x -> 1, z -> 2}\np'
+      'type alias pt = record{x: number, y: number}\nconst p: pt = {x: 1, z: 2}\np'
     );
     // Record types are closed, and the type of a dictionary literal is the
     // record of exactly its keys, so the static pass refuses the literal, as
@@ -1434,7 +1434,7 @@ describe('EPSIL RECURSIVE TYPES', () => {
         const ce = new ComputeEngine();
         const r = executeEpsil(
           ce,
-          def + 'let a: json = {items -> [1, {k -> "v"}], ok -> True}\na'
+          def + 'let a: json = {items: [1, {k: "v"}], ok: True}\na'
         );
         expect(r.diagnostics).toEqual([]);
       });

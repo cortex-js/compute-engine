@@ -1100,7 +1100,7 @@ type Tag = record{name: string} is Labeled {
   get label(self) -> string { self.name }
 }
 const c: Circle = Circle(1)
-const p: record{x: real, y: real, tag: string} = {x -> 1, y -> 2, tag -> "a"}
+const p: record{x: real, y: real, tag: string} = {x: 1, y: 2, tag: "a"}
 `;
 
   test('a tuple lists its named elements and its protocol functions', () => {
@@ -1152,7 +1152,7 @@ const p: record{x: real, y: real, tag: string} = {x -> 1, y -> 2, tag -> "a"}
   });
 
   test('a readonly property of a protocol, and the members of its parents', () => {
-    const result = complete(SHAPES + 'const t: Tag = Tag({name -> "a"})\nt.▮');
+    const result = complete(SHAPES + 'const t: Tag = Tag({name: "a"})\nt.▮');
     expect(result.items.map((i) => [i.label, i.detail])).toEqual([
       ['area', '() -> number'],
       ['label', 'string'],
@@ -1176,7 +1176,7 @@ const p: record{x: real, y: real, tag: string} = {x -> 1, y -> 2, tag -> "a"}
 
   test('a chain reads the type of the field before the dot', () => {
     const result = complete(
-      'const a: record{b: record{u: integer, v: string}} = {b -> {u -> 1, v -> "s"}}\na.b.▮'
+      'const a: record{b: record{u: integer, v: string}} = {b: {u: 1, v: "s"}}\na.b.▮'
     );
     expect(result.items.map((i) => [i.label, i.detail])).toEqual([
       ['u', 'integer'],
@@ -1279,8 +1279,8 @@ const p: record{x: real, y: real, tag: string} = {x -> 1, y -> 2, tag -> "a"}
   test('a call of a field that holds a function', () => {
     expect(
       members(
-        'function mk() -> record{x: integer} { {x -> 1} }\n' +
-          'const r: record{make: () -> record{x: integer}} = {make -> mk}\n' +
+        'function mk() -> record{x: integer} { {x: 1} }\n' +
+          'const r: record{make: () -> record{x: integer}} = {make: mk}\n' +
           'r.make().▮'
       )
     ).toEqual([['x', 'integer']]);
@@ -1615,14 +1615,14 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
   });
 
   test('the fields already written are left out', () => {
-    expect(fields('const r: record{x: real, y: real} = {x -> 1, ▮')).toEqual([
+    expect(fields('const r: record{x: real, y: real} = {x: 1, ▮')).toEqual([
       ['y', 'y: ', 'real'],
     ]);
-    expect(fields('const r: record{x: real, y: real} = {▮, y -> 2}')).toEqual([
+    expect(fields('const r: record{x: real, y: real} = {▮, y: 2}')).toEqual([
       ['x', 'x: ', 'real'],
     ]);
     expect(
-      fields('const r: record{x: real, y: real} = {x -> 1, y -> 2, ▮')
+      fields('const r: record{x: real, y: real} = {x: 1, y: 2, ▮')
     ).toEqual([]);
   });
 
@@ -1633,8 +1633,8 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
     ]);
   });
 
-  test('before an `->` the name is inserted alone', () => {
-    expect(fields('const r: record{x: real} = {▮ -> 1}')).toEqual([
+  test('before a colon the name is inserted alone', () => {
+    expect(fields('const r: record{x: real} = {▮: 1}')).toEqual([
       ['x', undefined, 'real'],
     ]);
   });
@@ -1649,40 +1649,40 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
   });
 
   test('a key with no expected record type offers nothing', () => {
-    // A key is a literal name (`{n -> 1}` has the key "n"): no name of the
+    // A key is a literal name (`{n: 1}` has the key "n"): no name of the
     // source or of the library fits there.
     const result = complete('const n = 2\nconst r = {▮');
     expect(result.expectedType).toBe(undefined);
     expect(labels(result)).toEqual([]);
     expect(
-      labels(complete('let d: dictionary<integer> = {a -> 1, ▮'))
+      labels(complete('let d: dictionary<integer> = {a: 1, ▮'))
     ).toEqual([]);
     // The value of a key takes any name.
-    expect(labels(complete('const n = 2\nconst r = {a -> ▮'))).toContain('n');
+    expect(labels(complete('const n = 2\nconst r = {a: ▮'))).toContain('n');
     // A call at a key is a computed key, an expression.
     expect(
-      labels(complete('function key() -> string { "a" }\nconst d = {ke▮() -> 1}'))
+      labels(complete('function key() -> string { "a" }\nconst d = {[ke▮()]: 1}'))
     ).toContain('key');
     expect(
-      labels(complete('const keys = ["a"]\nconst d = {ke▮[1] -> 1}'))
+      labels(complete('const keys = ["a"]\nconst d = {[ke▮[1]]: 1}'))
     ).toContain('keys');
     // The key of a comprehension is an expression.
     expect(
-      labels(complete('const n = 2\nconst r = {▮ -> 1 for k in ["a", "b"]}'))
+      labels(complete('const n = 2\nconst r = {▮: 1 for k in ["a", "b"]}'))
     ).toContain('k');
   });
 
   test('a nested literal offers the fields of its field', () => {
     expect(
       fields(
-        'const r: record{p: record{a: real, b: integer}, q: real} = {p -> {▮'
+        'const r: record{p: record{a: real, b: integer}, q: real} = {p: {▮'
       )
     ).toEqual([
       ['a', 'a: ', 'real'],
       ['b', 'b: ', 'integer'],
     ]);
     expect(
-      complete('const r: record{p: record{a: real}} = {p -> {a -> ▮')
+      complete('const r: record{p: record{a: real}} = {p: {a: ▮')
         .expectedType
     ).toBe('real');
   });
@@ -1693,11 +1693,11 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
       ['x', 'x: ', 'real'],
       ['w', 'w: ', 'string'],
     ]);
-    expect(complete(`${source}f({x -> 1, w -> ▮`).expectedType).toBe('string');
+    expect(complete(`${source}f({x: 1, w: ▮`).expectedType).toBe('string');
   });
 
   test('the value of a field typed as a union of string literals offers the strings first', () => {
-    const result = complete('const r: record{c: "red" | "blue"} = {c -> ▮');
+    const result = complete('const r: record{c: "red" | "blue"} = {c: ▮');
     expect(labels(result).slice(0, 2)).toEqual(['"blue"', '"red"']);
   });
 
@@ -1708,7 +1708,7 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
   });
 
   test('a nominal type with a record body does not admit a literal', () => {
-    // `const r: P = {x -> 1}` is an `incompatible-type` error.
+    // `const r: P = {x: 1}` is an `incompatible-type` error.
     const result = complete('type P = record{x: real}\nconst r: P = {▮');
     expect(labels(result)).toEqual([]);
   });

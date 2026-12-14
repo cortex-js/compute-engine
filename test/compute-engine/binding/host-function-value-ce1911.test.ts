@@ -38,10 +38,10 @@ let k0 = 5
 let addK = (i: integer) => i + k0
 function passOn(f: any) -> nothing { hostApply(cells, f) }
 function callsF(f: any) { f(3) }
-function withOpts(n: integer, opts: dictionary = {->}) { n + 1 }
-function styled(n: integer, opts: dictionary = {->}) -> nothing { hostApply(cells, opts) }
+function withOpts(n: integer, opts: dictionary = {}) { n + 1 }
+function styled(n: integer, opts: dictionary = {}) -> nothing { hostApply(cells, opts) }
 function pick(d: dictionary) { d.a }
-let withOptsL = (n: integer, opts: dictionary = {->}) => n + 1
+let withOptsL = (n: integer, opts: dictionary = {}) => n + 1
 let addTwo = (n: integer, k: integer = 2) => n + k
 const c0 = 7
 let addC0 = (n: integer, k: integer = c0) => n + k
@@ -232,7 +232,7 @@ let frame = (t: integer) => wrap(inc)`
 describe('A DICTIONARY PARAMETER', () => {
   test.each([
     ['its default', 'withOpts(t)'],
-    ['a dictionary literal', 'withOpts(t, {smooth -> true})'],
+    ['a dictionary literal', 'withOpts(t, {smooth: true})'],
   ])('compiles with %s', (_, call) => {
     const { compiled, interpreted } = both(
       `let frame = (t: integer) => ${call}`
@@ -265,7 +265,7 @@ describe('A DICTIONARY PARAMETER', () => {
   test('passes the dictionary on to the host', () => {
     for (const [call, seen] of [
       ['styled(t)', '{"dict":{}}@0'],
-      ['styled(t, {smooth -> true})', '{"dict":{"smooth":true}}@0'],
+      ['styled(t, {smooth: true})', '{"dict":{"smooth":true}}@0'],
     ]) {
       const { compiled, interpreted } = both(
         `let frame = (t: integer) => ${call}`
@@ -277,7 +277,7 @@ describe('A DICTIONARY PARAMETER', () => {
 
   test('reads a field of a dictionary literal', () => {
     const { compiled, interpreted } = both(
-      `let frame = (t: integer) => pick({a -> t})`
+      `let frame = (t: integer) => pick({a: t})`
     );
     expect(compiled.value).toBe(3);
     expect(compiled.value).toBe(interpreted.value);

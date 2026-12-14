@@ -33,7 +33,7 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
     ['if x {', ['closing-bracket-expected']],
     ['let d = { ', ['dictionary-entry-expected', 'closing-bracket-expected']],
     [
-      'let d = {a -> 1, ',
+      'let d = {a: 1, ',
       ['dictionary-entry-expected', 'closing-bracket-expected'],
     ],
     [
@@ -85,8 +85,8 @@ describe('EPSIL INCOMPLETE DIAGNOSTICS', () => {
   });
 
   test('a dictionary value still expects an expression', () => {
-    expect(flagsOf('let d = {a -> ')).toContain('expression-expected (incomplete)');
-    expect(flagsOf('let d = {a -> ')).not.toContain(
+    expect(flagsOf('let d = {a: ')).toContain('expression-expected (incomplete)');
+    expect(flagsOf('let d = {a: ')).not.toContain(
       'dictionary-entry-expected (incomplete)'
     );
   });

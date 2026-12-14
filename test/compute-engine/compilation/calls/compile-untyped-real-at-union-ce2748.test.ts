@@ -17,7 +17,7 @@ const PT = 'tuple<real, real>';
 const prelude = `
 function sc(k: real | ${PT}) -> real { if k is real { k * 2 } else { k[1] + k[2] } }
 function lane(v: real | nothing) -> real { if v is nothing { -1 } else { v + 1 } }
-function bound(b: tuple<${PT}, ${PT}> | dictionary = {->}) -> real {
+function bound(b: tuple<${PT}, ${PT}> | dictionary = {}) -> real {
   if b is dictionary { 0 } else { b[2][1] }
 }
 function g(x) { sc(x / 2 + 1) }

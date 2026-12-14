@@ -304,7 +304,7 @@ describe('generic structural group operators through the optional public loader'
       fresh,
       `
 let g=PermutationGroup([Permutation([2,3,4,1])],PermutationAction(4))
-let pc: GroupPcSequence | nothing = GroupPcgs(g, options: {maxWork -> 100000})
+let pc: GroupPcSequence | nothing = GroupPcgs(g, options: {maxWork: 100000})
 pc
 `
     );

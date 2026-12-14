@@ -14,7 +14,7 @@ import { executeEpsil } from '../../../../src/epsil';
 
 const PRELUDE = `
 type R = record{__tag: string, kind: string, geom: list, w: real, fill: string | nothing}
-function R(kind: string, geom: list, w: real, fill: string | nothing) -> R { {__tag -> "R", kind -> kind, geom -> geom, w -> w, fill -> fill} }
+function R(kind: string, geom: list, w: real, fill: string | nothing) -> R { {__tag: "R", kind: kind, geom: geom, w: w, fill: fill} }
 function setFill(r: R, v: string) -> R { R(r.kind, r.geom, r.w, v) }
 function moved(r: R, v: string) -> R { R("moved", r.geom, r.w + 0.5, v) }
 function styled(r: R, opts: dictionary) -> R {
@@ -30,7 +30,7 @@ function restyled(r: R, opts: dictionary) -> R {
 let c = R("circle", [0, 1], 2, nothing)
 let filled = R("circle", [0, 1], 2, "red")
 type N = record{__tag: string, geom: list, n: integer, fill: string | nothing}
-function N(geom: list, n: integer, fill: string | nothing) -> N { {__tag -> "N", geom -> geom, n -> n, fill -> fill} }
+function N(geom: list, n: integer, fill: string | nothing) -> N { {__tag: "N", geom: geom, n: n, fill: fill} }
 function counted(r: N, opts: dictionary) -> N {
   let out: N = r
   for k in keys(opts) { out = N(out.geom, out.n + 1, opts[k]) }
@@ -38,12 +38,12 @@ function counted(r: N, opts: dictionary) -> N {
 }
 let m = N([0, 1], 3, nothing)
 function renamed(n: integer) {
-  let r = {kind -> "a", count -> 0}
-  for k in 1..n { r = {kind -> "b", count -> k} }
+  let r = {kind: "a", count: 0}
+  for k in 1..n { r = {kind: "b", count: k} }
   r
 }
-let d ={a -> 1, inner -> {b -> [1, 2]}}
-function step(x: dictionary, t: real) { {a -> x.a + t, inner -> {b -> [t, 2]}} }
+let d ={a: 1, inner: {b: [1, 2]}}
+function step(x: dictionary, t: real) { {a: x.a + t, inner: {b: [t, 2]}} }
 function repeat(x: dictionary, n: integer, t: real) {
   let out = x
   for k in 1..n { out = step(out, t) }
@@ -98,21 +98,21 @@ function same(body: string): void {
 
 describe('CE-1953: a record local whose first value has an integer field', () => {
   test('a constant of the program restyled in a loop', () => {
-    same('styled(c, {fill -> "blue"})');
-    same('styled(c, {fill -> "blue", stroke -> "red"})');
+    same('styled(c, {fill: "blue"})');
+    same('styled(c, {fill: "blue", stroke: "red"})');
   });
   test('no write: the first value', () => {
     same('styled(c, {})');
     same('styled(c, {}).geom[2] + t');
   });
   test('a string field and an integer field widened together', () => {
-    same('restyled(c, {fill -> "blue"})');
-    same('restyled(c, {fill -> "blue", g -> "red"}).w + t');
+    same('restyled(c, {fill: "blue"})');
+    same('restyled(c, {fill: "blue", g: "red"}).w + t');
     same('restyled(c, {}).kind');
   });
   test('a first value whose union field holds a string', () => {
-    same('styled(filled, {fill -> "blue"})');
-    same('restyled(filled, {fill -> "blue"}).w + t');
+    same('styled(filled, {fill: "blue"})');
+    same('restyled(filled, {fill: "blue"}).w + t');
   });
   test('an integer field read as an integer after the widening declines', () => {
     // The widened local holds every integer field on the real lane, so
@@ -121,7 +121,7 @@ describe('CE-1953: a record local whose first value has an integer field', () =>
     const ce = new ComputeEngine();
     executeEpsil(
       ce,
-      `${PRELUDE}\nfunction frame(t: real) { counted(m, {fill -> "blue"}) }`
+      `${PRELUDE}\nfunction frame(t: real) { counted(m, {fill: "blue"}) }`
     );
     expect(() =>
       compile(ce.box(['frame', 't']) as never, { fallback: false } as never)

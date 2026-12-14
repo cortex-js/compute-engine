@@ -37,7 +37,7 @@ const PRELUDE = `
   type H = tuple<name: string, pair: list>
   type Sample = tuple<value: complex, k: real>
   type Fig = record{__tag: string, kind: string, geom: tuple<real, real>}
-  function Fig(kind: string, x: real, y: real) { {__tag -> "Figure", kind -> kind, geom -> (x, y)} }
+  function Fig(kind: string, x: real, y: real) { {__tag: "Figure", kind: kind, geom: (x, y)} }
   function mk(t: real) { P(cos(t), sin(t)) }
   function nested(t: real) { Q("a", P(t, 2 * t)) }
   function noNames(t: real) { H("b", [t, "s"]) }
@@ -45,21 +45,21 @@ const PRELUDE = `
   function loopP(q: P) { let s = 0; for i in 1..10 { s = s + q.x * i + q.y }; s }
   function shift(q: P, d: real) { P(q.x + d, q.y) }
   function useShift(t: real) { let a = shift(P(t, 1), 2); a.x * a.y }
-  function odd(t: real) { {"a b" -> t, c -> (t, "s")} }
-  function oddRead(t: real) { let d = {"a b" -> t, c -> 2}; d["a b"] + d.c }
+  function odd(t: real) { {"a b": t, c: (t, "s")} }
+  function oddRead(t: real) { let d = {"a b": t, c: 2}; d["a b"] + d.c }
   function useFig(t: real) { Fig("dot", t, 0) }
   function readFig(t: real) { let f = Fig("dot", t, 0); f.geom[1] + f.geom[2] }
   function kindOf(t: real) { let f = Fig("dot", t, 0); f.kind }
-  function raw(t: real) { Fig({__tag -> "Figure", kind -> "raw", geom -> (t, 1)}) }
-  function withNothing(t: real) { {__tag -> "Figure", kind -> "dot", geom -> [t, 0], alpha -> nothing} }
-  function mixed(t: real) { if t > 1 { Fig("dot", t, 0) } else { {__tag -> "Figure", kind -> "dot", geom -> (t, 0)} } }
-  function spread(t: real) { let f = Fig("dot", t, 0); {...f, kind -> "x"} }
+  function raw(t: real) { Fig({__tag: "Figure", kind: "raw", geom: (t, 1)}) }
+  function withNothing(t: real) { {__tag: "Figure", kind: "dot", geom: [t, 0], alpha: nothing} }
+  function mixed(t: real) { if t > 1 { Fig("dot", t, 0) } else { {__tag: "Figure", kind: "dot", geom: (t, 0)} } }
+  function spread(t: real) { let f = Fig("dot", t, 0); {...f, kind: "x"} }
   function isFig(t: real) { let f = Fig("dot", t, 0); if f is Fig { 1 } else { 2 } }
   type G = record{a: real, b: real}
-  function G(x: real) { let y = x * 2; {a -> y, b -> x} }
+  function G(x: real) { let y = x * 2; {a: y, b: x} }
   function useG(t: real) { G(t) }
   type GI = record{a: integer}
-  function GI(x: real) { let y = x * 2; {a -> y} }
+  function GI(x: real) { let y = x * 2; {a: y} }
   function useGI(t: real) { GI(t) }
 `;
 
@@ -300,10 +300,10 @@ describe('the field __proto__ declines', () => {
       `
       type Bad = tuple<__proto__: real, y: real>
       type BadR = record{__proto__: real, y: real}
-      function BadR(a: real, b: real, c: real) { {__proto__ -> a, y -> b + c} }
+      function BadR(a: real, b: real, c: real) { {__proto__: a, y: b + c} }
       function badTuple(t: real) { Bad(t, 1) }
       function badRecord(t: real) { BadR(t, 1, 2) }
-      function badDict(t: real) { {__proto__ -> t, y -> 1} }
+      function badDict(t: real) { {__proto__: t, y: 1} }
     `
     );
     expectDeclines(ce, ['badTuple', 't'], /__proto__/);
@@ -355,8 +355,8 @@ describe('values of a declared record type (CE-1914)', () => {
   test('a host function receives Fig(Dictionary(…))', () => {
     for (const source of [
       '(t: real) => figureDraw(Fig("dot", t, 0))',
-      '(t: real) => figureDraw(Fig({__tag -> "Figure", kind -> "raw", geom -> (t, 1)}))',
-      '(t: real) => figureDraw({a -> t, b -> nothing, c -> P(t, 2 * t)})',
+      '(t: real) => figureDraw(Fig({__tag: "Figure", kind: "raw", geom: (t, 1)}))',
+      '(t: real) => figureDraw({a: t, b: nothing, c: P(t, 2 * t)})',
     ]) {
       const f = executeEpsil(ce, source).value!;
       for (const optimize of OPTIMIZE) {

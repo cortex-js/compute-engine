@@ -20,6 +20,7 @@ import { tokenize } from './lexer.js';
 import { checkEpsil } from './check-epsil.js';
 import { parseEpsil } from './parse-epsil.js';
 import { resolveLibraryNames } from './resolve-library-names.js';
+import { LITERAL_WORDS } from './reserved-words.js';
 import { serializeEpsil } from './serialize-epsil.js';
 import type { Token } from './tokens.js';
 
@@ -317,7 +318,6 @@ function findCandidates(
   const result: Candidate[] = [];
 
   // A token edit goes through the same whole-program reparse as a call.
-  // In particular a type arrow and a standalone pair cannot become colons.
   const spelling = (start: number, end: number, fixed: string) => {
     if (off.some(([s, e]) => start < e && end > s)) return;
     result.push({ start, end, fixed, name: '', path: [], operands: [] });
@@ -342,8 +342,19 @@ function findCandidates(
         }
       } else if (t.text === 'do' && ['=>', '⇒', '↦'].includes(prev?.text)) {
         spelling(start, end, '');
-      } else if (brackets.at(-1) === 'OPEN_BRACE' && ['->', '→'].includes(t.text)) {
-        spelling(start, end, ': ');
+      } else if (
+        brackets.at(-1) === 'OPEN_BRACE' &&
+        t.text === ':' &&
+        prev?.type === 'SYMBOL' &&
+        !LITERAL_WORDS.has(prev.text) &&
+        ['OPEN_BRACE', 'COMMA'].includes(stream[i - 2]?.type) &&
+        prev.text === stream[i + 1]?.text &&
+        ['COMMA', 'CLOSE_BRACE'].includes(stream[i + 2]?.type) &&
+        /^\s*:\s*$/.test(text.slice(base + prev.end, base + stream[i + 1].start))
+      ) {
+        // Only shorten a repeated name. The guard excludes patterns,
+        // declarations and any change in how the reference resolves.
+        spelling(base + prev.start, base + stream[i + 1].end, prev.text);
       } else if (t.text === 'in' && prev?.text === '!' && prev.end === t.start) {
         spelling(base + prev.start, end, ' not in ');
       } else if (LOGICAL_WORDS.has(t.text)) {
@@ -384,6 +395,22 @@ function findCandidates(
     if (off.some(([s, e]) => start < e && end > s)) return;
 
     const candidate: Candidate = { start, end, path, name, operands };
+    // The inner KeyValuePair calls have become standalone pairs. Only
+    // change their separators, keeping nested pairs and comments intact.
+    if (name === 'Dictionary' && operands.length > 0) {
+      const entries: string[] = [];
+      for (const [i, [s, e]] of operands.entries()) {
+        const pair = (fn[i + 1] as Node).fn;
+        if (!Array.isArray(pair) || pair[0] !== 'KeyValuePair') return;
+        const key = (pair[1] as Node | undefined)?.sourceOffsets;
+        const value = (pair[2] as Node | undefined)?.sourceOffsets;
+        if (!key || !value) return;
+        const gap = text.slice(key[1], value[0]);
+        if (!/^\s*(?:->|→)\s*$/.test(gap)) return;
+        entries.push(text.slice(s, key[1]) + ': ' + text.slice(value[0], e));
+      }
+      candidate.fixed = `{${entries.join(', ')}}`;
+    }
     // `Range(a, b)` with integer literals, `a ≤ b`: `a..b` (the step 1 is
     // written out in its parse). With no step, `Range(5, 1)` counts down,
     // and `5..1` is empty. The rule changes the MathJSON, so it applies

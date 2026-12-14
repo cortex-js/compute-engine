@@ -63,13 +63,13 @@ describe('Epsil point orbits and transversals', () => {
       ce,
       `
 function pointOrbit(g: PermutationGroup, p: integer) -> list<integer> {
-  PermutationOrbit(g,p, options: {maxPoints -> 5, maxEdges -> 10})
+  PermutationOrbit(g,p, options: {maxPoints: 5, maxEdges: 10})
 }
 function pointTransversal(g: PermutationGroup, p: integer) -> list<tuple<integer, Permutation>> {
-  PermutationTransversal(g,p, options: {maxPoints -> 5, maxEdges -> 10, maxProducts -> 4})
+  PermutationTransversal(g,p, options: {maxPoints: 5, maxEdges: 10, maxProducts: 4})
 }
 let G = PermutationGroup([Permutation([2,1]),Permutation([1,3,2])],PermutationAction(5))
-(pointOrbit(G,1), PermutationOrbits(G, options: {maxPoints -> 5, maxEdges -> 10}), pointTransversal(G,1))
+(pointOrbit(G,1), PermutationOrbits(G, options: {maxPoints: 5, maxEdges: 10}), pointTransversal(G,1))
 `
     );
     expect(result.json).toEqual([
@@ -137,7 +137,7 @@ let G = PermutationGroup([Permutation([2,1]),Permutation([1,3,2])],PermutationAc
     expect(
       run(
         fresh,
-        'PermutationOrbit(PermutationGroup(listFrom([Permutation([2,1])]),PermutationAction(3)),1, options: {maxPoints -> 2, maxEdges -> 2})'
+        'PermutationOrbit(PermutationGroup(listFrom([Permutation([2,1])]),PermutationAction(3)),1, options: {maxPoints: 2, maxEdges: 2})'
       ).json
     ).toEqual(['List', 1, 2]);
   });
@@ -289,19 +289,19 @@ let G = PermutationGroup([Permutation([2,1]),Permutation([1,3,2])],PermutationAc
     expect(
       run(
         ce,
-        'PermutationOrbits(PermutationGroup([],PermutationAction(0)), options: {maxPoints -> 0, maxEdges -> 0})'
+        'PermutationOrbits(PermutationGroup([],PermutationAction(0)), options: {maxPoints: 0, maxEdges: 0})'
       ).json
     ).toEqual(['List']);
     expect(
       run(
         ce,
-        'PermutationOrbit(PermutationGroup([],PermutationAction(0)),1, options: {maxPoints -> 1, maxEdges -> 0})'
+        'PermutationOrbit(PermutationGroup([],PermutationAction(0)),1, options: {maxPoints: 1, maxEdges: 0})'
       ).operator
     ).toBe('Error');
     expect(
       run(
         ce,
-        'PermutationTransversal(PermutationGroup([],PermutationAction(5)),5, options: {maxPoints -> 1, maxEdges -> 0, maxProducts -> 0})'
+        'PermutationTransversal(PermutationGroup([],PermutationAction(5)),5, options: {maxPoints: 1, maxEdges: 0, maxProducts: 0})'
       ).json
     ).toEqual(['List', ['Tuple', 5, ['Permutation', ['List']]]]);
     expect(

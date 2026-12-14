@@ -25,7 +25,7 @@ describe('permutation API contracts', () => {
     const ce = engine();
     const result = executeEpsil(
       ce,
-      'let G=PermutationGroup([Permutation([2,1])],PermutationAction(3))\n(GroupOrder(G),GroupOrder(G, options: {maxWork -> 10000}))'
+      'let G=PermutationGroup([Permutation([2,1])],PermutationAction(3))\n(GroupOrder(G),GroupOrder(G, options: {maxWork: 10000}))'
     );
     expect(result.diagnostics).toEqual([]);
     expect(result.value.json).toEqual(['Tuple', 2, 2]);

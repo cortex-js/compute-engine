@@ -1362,7 +1362,7 @@ formatEpsil("let   total=1+2", { cursor: 11 });
 ### Fixing
 
 `fixEpsil(source, options?)` uses the preferred Epsil spellings for calls,
-logic, dictionary entries, interpolation and arrow bodies. It formats the
+logic, dictionary shorthand and arrow bodies. It formats the
 result with `formatEpsil()`.
 `epsil fix` runs it (see [Fixing a Program](/epsil/cli/#fixing-a-program)).
 
@@ -2264,6 +2264,11 @@ a string key. The empty dictionary, `{}`, lowers to `["Dictionary"]`:
   ["KeyValuePair", {"str": "one"}, 1],
   ["KeyValuePair", {"str": "two"}, 2]]
 ```
+
+A shorthand entry such as `{width}` lowers to the same pair as
+`{width: width}`. A computed entry `{[key]: value}` spreads a one-pair
+dictionary built by `DictionaryFrom(List(Tuple(key, value)))`. Both
+expressions are evaluated, including a key that is a bare symbol.
 
 A call whose callee is a bare symbol uses that symbol as the head; any other
 callee goes through `Apply`. Indexing lowers to `At`, field access to `Field`,

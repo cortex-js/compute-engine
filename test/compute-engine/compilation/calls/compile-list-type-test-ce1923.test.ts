@@ -20,7 +20,7 @@ function isReals(v: any) -> real { if v is list<real> { 1 } else { 2 } }
 function isInts(v: any) -> real { if v is list<integer> { 1 } else { 2 } }
 function isText(v: any) -> real { if v is string { 1 } else { 2 } }
 function forward(v: any) -> real { isInts(v) }
-function dash(opts: dictionary = {->}) -> real { isReals(opts["dash"]) }
+function dash(opts: dictionary = {}) -> real { isReals(opts["dash"]) }
 function option(acc: real, k: string, v: any) -> real {
   if k == "dash" && (v is nothing || v is list<real>) {
     acc + length(v)
@@ -79,10 +79,10 @@ describe('CE-1923: a test of a list type of a parameter of type any', () => {
     same('isInts([1, 2]) + isReals([t, 2]) + t');
   });
   test('the value of a key of a dictionary literal', () => {
-    same('dash({dash -> [1, 2]}) + t');
-    same('dash({dash -> [0.5, t]}) + t');
-    same('dash({dash -> "x"}) + t');
-    same('do { const o = {dash -> [1, 2]}; isInts(o["dash"]) + t }');
+    same('dash({dash: [1, 2]}) + t');
+    same('dash({dash: [0.5, t]}) + t');
+    same('dash({dash: "x"}) + t');
+    same('do { const o = {dash: [1, 2]}; isInts(o["dash"]) + t }');
   });
   test('the value of a key of a dictionary local declines', () => {
     // A `let` local whose first value is a record of one widened field type
@@ -90,13 +90,13 @@ describe('CE-1923: a test of a list type of a parameter of type any', () => {
     // list local is a `list<number>`: its type proves no list of integers or
     // of reals. A `const` keeps the type of its value (above).
     expect(
-      run('do { let o = {dash -> [1, 2]}; isInts(o["dash"]) + t }').error
+      run('do { let o = {dash: [1, 2]}; isInts(o["dash"]) + t }').error
     ).toMatch(/MatchesType/);
   });
   test('the options of a figure, in a loop over the keys', () => {
-    same('styled(t, {dash -> [4, 2]})');
-    same('styled(t, {width -> 2, dash -> [t, 1, 2]})');
-    same('styled(t, {dash -> "x"})');
+    same('styled(t, {dash: [4, 2]})');
+    same('styled(t, {width: 2, dash: [t, 1, 2]})');
+    same('styled(t, {dash: "x"})');
   });
   test('a type that the elements do not prove declines', () => {
     // At t = 3 the interpreter says `true`; at t = 2.5, `false`.
@@ -107,9 +107,9 @@ describe('CE-1923: a test of a list type of a parameter of type any', () => {
     // `3 / 0` is `ComplexInfinity`, not a real: the interpreter says
     // `false`, and the lane of the list is real.
     expect(run('isReals([t / 0, 1]) + t').error).toMatch(/MatchesType/);
-    expect(run('dash({dash -> [t / 0, 1]}) + t').error).toMatch(/MatchesType/);
+    expect(run('dash({dash: [t / 0, 1]}) + t').error).toMatch(/MatchesType/);
     expect(
-      run('dash({dash -> [t, 1]}) + dash({dash -> [t / 0, 1]}) + t').error
+      run('dash({dash: [t, 1]}) + dash({dash: [t / 0, 1]}) + t').error
     ).toMatch(/MatchesType/);
   });
 });

@@ -503,7 +503,7 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
     });
     test('an element of a tuple or of a dictionary', () => {
       declines('(g(x), 2)', READ);
-      declines('{a -> g(x)}', READ);
+      declines('{a: g(x)}', READ);
     });
     test('an index and a string operation', () => {
       declines('[1, 2, 3][g(x)]', READ);

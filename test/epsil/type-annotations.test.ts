@@ -247,7 +247,7 @@ describe('EPSIL — a record/object field list vs. a block body', () => {
 
   test('a field list and a block body in the same signature', () => {
     expect(
-      validEpsil('function f() -> record{a: integer} { {a -> 1} }')
+      validEpsil('function f() -> record{a: integer} { {a: 1} }')
     ).toStrictEqual([
       'DefineFunction',
       'f',
@@ -299,7 +299,7 @@ describe('EPSIL — a record/object field list vs. a block body', () => {
     // The clause sits between the return type and the block, so the lookahead
     // accepts a `where` in the body's place.
     const [, diagnostics] = parseEpsil(
-      'function id(x: T) -> record{a: T} where T { {a -> x} }'
+      'function id(x: T) -> record{a: T} where T { {a: x} }'
     );
     expect(diagnostics.map((d) => d.message)).toEqual([]);
   });
@@ -327,7 +327,7 @@ describe('EPSIL — a record/object field list vs. a block body', () => {
 
   test('a record annotation with a field list', () => {
     expect(
-      validEpsil('let p: record{x: integer, y: integer} = {x -> 1, y -> 2}')
+      validEpsil('let p: record{x: integer, y: integer} = {x: 1, y: 2}')
     ).toStrictEqual([
       'Declare',
       'p',
@@ -446,7 +446,7 @@ Obj(nn: "zz").nn`
   xx: number,
   yy: number /* the ordinate */
 }
-let pp: rec = {xx -> 1, yy -> 2}
+let pp: rec = {xx: 1, yy: 2}
 pp.yy`
       )
     ).toEqual({ value: '2', diagnostics: [] });

@@ -503,7 +503,7 @@ describe('EPSIL SIGNATURE HELP: MEMBER CALLS', () => {
 
   test('a field that holds a function', () => {
     const result = help(
-      'const p: record{f: (x: real) -> real} = {f -> (x => x)}\np.f(▮'
+      'const p: record{f: (x: real) -> real} = {f: (x => x)}\np.f(▮'
     );
     expect(result?.signatures[0].label).toBe('f(x: real) -> real');
     expect(marks(result?.signatures[0])).toEqual([{}]);
@@ -523,7 +523,7 @@ describe('EPSIL SIGNATURE HELP: MEMBER CALLS', () => {
   test('a field whose type is an alias of the source', () => {
     const result = help(
       'type alias F = (x: real) -> real\n' +
-        'const p: record{f: F} = {f -> (x => x)}\np.f(▮'
+        'const p: record{f: F} = {f: (x => x)}\np.f(▮'
     );
     expect(result?.signatures.length).toBe(1);
     expect(marks(result?.signatures[0])).toEqual([{}]);

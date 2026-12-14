@@ -384,7 +384,7 @@ describe('what the dot does NOT do', () => {
   });
 
   test('a stored function keeps winning: `d.f(2)` calls the stored value', () => {
-    expect(run('let d = {f -> (x => x + 1)}; d.f(2)').value).toBe('3');
+    expect(run('let d = {f: (x => x + 1)}; d.f(2)').value).toBe('3');
     expect(
       run('type pt = tuple<x: number, y: number>; let p = pt(1, 2); p.x').value
     ).toBe('1');
@@ -451,7 +451,7 @@ function area(x) { "mine" }
 type alias D = dictionary
 function h(d: D) { d.area(2) }
 `;
-    expect(run('h({area -> (x => 10 * x)})', setup).value).toBe('20');
+    expect(run('h({area: (x => 10 * x)})', setup).value).toBe('20');
   });
 
   test('a numeric receiver serializes in a form that parses', () => {

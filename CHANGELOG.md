@@ -21,12 +21,18 @@
 - **Epsil uses `and`, `or` and `not` as logical operators.** Quote existing
   identifiers with these names in backticks. Symbolic operators still work.
   Write `x not in xs` or `x is not real` for a negative test.
+- **Epsil dictionary entries require colons.** Write `{color: "red"}` and
+  `{}`. The editor suggests edits for old arrows in literals, comprehensions
+  and patterns. Standalone pairs and function types keep `->`.
 
 ### Improvements
 
-- **Epsil dictionaries accept colons in literals, comprehensions and patterns.**
-  Write `{color: "red"}`. The idiomatic formatter (`epsil fix`) updates
-  dictionary arrows, block bodies and logical operators.
+- **Epsil dictionaries support shorthand and computed keys.** In
+  `{width, [property]: "red"}`, `width` supplies both the name and value,
+  and `property` supplies a string key. The idiomatic formatter (`epsil fix`)
+  shortens repeated names and updates block bodies and logical operators.
+- **Raw strings can span lines.** Use `#"""` and `"""#` for text that
+  contains literal braces, quotes or backslashes.
 
 ### Behavior Changes
 

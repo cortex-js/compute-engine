@@ -707,7 +707,7 @@ N(L * W)`);
 describe('EPSIL PROGRAMS — dictionaries', () => {
   test('a dictionary as a lookup table (Roman numeral decoder)', () => {
     const { text, diagnostics } = run(`
-let value = {"I" -> 1, "V" -> 5, "X" -> 10, "L" -> 50, "C" -> 100, "D" -> 500, "M" -> 1000}
+let value = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
 let s = ["M","C","M","X","C","I","V"]
 let n = Length(s)
 let total = 0
@@ -732,7 +732,7 @@ let freq = DictionaryFrom(Zip(t[1], t[2]))
 
   test('Keys and Values enumerate a dictionary', () => {
     const { text, diagnostics } = run(`
-let scores = {"alice" -> 90, "bob" -> 85, "carol" -> 95}
+let scores = {"alice": 90, "bob": 85, "carol": 95}
 (Keys(scores), Max(Values(scores)))`);
     expect(diagnostics).toEqual([]);
     expect(text).toBe('(["alice","bob","carol"], 95)');
@@ -742,7 +742,7 @@ let scores = {"alice" -> 90, "bob" -> 85, "carol" -> 95}
     // `d[key]` is a value usable inline in arithmetic — here summed over the
     // keys without laundering each lookup through a `let` binding.
     const { text, diagnostics } = run(`
-let d = {"a" -> 1, "b" -> 2, "c" -> 3}
+let d = {"a": 1, "b": 2, "c": 3}
 let s = 0
 for k in Keys(d) { s = s + d[k] }
 s`);

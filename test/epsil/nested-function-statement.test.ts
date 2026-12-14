@@ -318,12 +318,12 @@ describe('A FUNCTION STATEMENT OF A PROGRAM THAT RUNS IN A CHILD SCOPE', () => {
 
   test('the constructor function of a nominal type is a function of the child scope', () => {
     runIn(group, 'type scaled = record{x: real}');
-    runIn(group, 'function scaled(n: real) -> scaled { {x -> 2 * n} }');
+    runIn(group, 'function scaled(n: real) -> scaled { {x: 2 * n} }');
     const child = ce.createScope({}, group);
     expect(
       runIn(
         child,
-        'function scaled(n: real) -> scaled { {x -> 5 * n} }\nscaled(3).x'
+        'function scaled(n: real) -> scaled { {x: 5 * n} }\nscaled(3).x'
       )
     ).toEqual({ json: 15, codes: [] });
     expect(runIn(group, 'scaled(3).x').json).toEqual(6);

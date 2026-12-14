@@ -4,7 +4,7 @@ saddlePoints(m) = do {
   [
     (i, j)
     for i in 1..length(m), j in 1..length(m[1])
-    if m[i, j] == max(m[i]) && m[i, j] == min(t[j])
+    if m[i, j] == max(m[i]) and m[i, j] == min(t[j])
   ]
 }
 saddlePoints([[9, 8, 7], [5, 3, 2], [6, 6, 7]])

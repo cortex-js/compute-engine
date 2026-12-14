@@ -55,7 +55,7 @@ describe('CONTAINED RUN — writes outside the run are refused', () => {
   });
 
   test('an entry write of a root dictionary', () => {
-    const r = contained('let D = {"a" -> 1}', 'D["a"] = 7', 'D["a"]');
+    const r = contained('let D = {"a": 1}', 'D["a"] = 7', 'D["a"]');
     expect(r.value).toEqual(refused('D'));
     expect(r.after).toBe(1);
   });

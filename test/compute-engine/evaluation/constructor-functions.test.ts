@@ -12,7 +12,7 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
 //
 
 /** The canonical record-body example: `type circle = record{…}` +
- * `function circle(x, y, r) { {x -> x, y -> y, r -> r} }`. */
+ * `function circle(x, y, r) { {x: x, y: y, r: r} }`. */
 function circleEngine(): ComputeEngine {
   const ce = new ComputeEngine();
   ce.declareType('circle', 'record{x: number, y: number, r: number}');
@@ -145,7 +145,7 @@ describe('D9 equality over constructed values', () => {
     const r = executeEpsil(
       ce,
       `type frac = record{n: integer, d: integer}
-function frac(n: integer, d: integer) { {n -> n / GCD(n, d), d -> d / GCD(n, d)} }
+function frac(n: integer, d: integer) { {n: n / GCD(n, d), d: d / GCD(n, d)} }
 frac(2, 4) == frac(1, 2)`
     );
     expect(r.value!.toString()).toBe('"True"');
@@ -237,7 +237,7 @@ describe('runtime arm dispatch — refutations produce clean errors', () => {
   });
 
   test('a recursive RECORD constructor works end to end (dictionary json round-trip fix)', () => {
-    // This shape used to leak the raw parameter symbol (`{v -> x}`): the
+    // This shape used to leak the raw parameter symbol (`{v: x}`): the
     // recursion knot-tying re-box round-tripped the literal through `.json`,
     // and the `{dict: …}` shorthand re-boxed the entries outside the body
     // scope. `BoxedDictionary.json` now serializes expression-valued entries
@@ -246,7 +246,7 @@ describe('runtime arm dispatch — refutations produce clean errors', () => {
     const r = executeEpsil(
       ce,
       `type nat = record{v: integer}
-function nat(x: integer) { if (x < 0) { nat(-x) } else { {v -> x} } }
+function nat(x: integer) { if (x < 0) { nat(-x) } else { {v: x} } }
 (nat(3), nat(-5))`
     );
     expect(r.diagnostics ?? []).toEqual([]);
@@ -358,7 +358,7 @@ describe('Epsil route (statement flow)', () => {
     const r = executeEpsil(
       ce,
       `type circle = record{x: number, y: number, r: number}
-function circle(x, y, r) { {x -> x, y -> y, r -> r} }
+function circle(x, y, r) { {x: x, y: y, r: r} }
 circle(1, 2, 3)`
     );
     expect(r.diagnostics ?? []).toEqual([]);
@@ -396,7 +396,7 @@ match p { pt(a, b) => a + b }`
     const ce = new ComputeEngine();
     const r = executeEpsil(
       ce,
-      `function circle(x, y, r) { {x -> x, y -> y, r -> r} }
+      `function circle(x, y, r) { {x: x, y: y, r: r} }
 type circle = record{x: number, y: number, r: number}
 circle(1, 2, 3)`
     );
@@ -434,13 +434,13 @@ function m(b: boolean) { If(b, 1, 0) }`
 });
 
 // CE-2172. A call of a constructor function with the record itself
-// (`S({fill -> v, size -> 1})`) is admitted when a field of the record is
+// (`S({fill: v, size: 1})`) is admitted when a field of the record is
 // typed `any` or `unknown`: the constructor checks the value of the field
 // when the call runs, as it checks the same value given as an argument
 // (`S(v, 1)`).
 describe('a payload with a field typed any or unknown', () => {
   const S = `type S = record{fill: string | nothing, size: real}
-function S(fill: string | nothing, size: real) -> S { {fill -> fill, size -> size} }
+function S(fill: string | nothing, size: real) -> S { {fill: fill, size: size} }
 `;
 
   /** The value of the program `source` after the declarations of `S`, and
@@ -466,7 +466,7 @@ function S(fill: string | nothing, size: real) -> S { {fill -> fill, size -> siz
   }
 
   test('a parameter typed any is a field of the payload', () => {
-    const f = `function f(v: any) -> S { S({fill -> v, size -> 1}) }\n`;
+    const f = `function f(v: any) -> S { S({fill: v, size: 1}) }\n`;
     const made = run(f + `f("red")`);
     expect(made.errors).toEqual([]);
     expect(made.json).toEqual(['S', { dict: { fill: 'red', size: 1 } }]);
@@ -476,7 +476,7 @@ function S(fill: string | nothing, size: real) -> S { {fill -> fill, size -> siz
 
   test('the value of a field typed any is checked when the call runs', () => {
     const payload = run(
-      `function f(v: any) -> S { S({fill -> v, size -> 1}) }\nf(42)`
+      `function f(v: any) -> S { S({fill: v, size: 1}) }\nf(42)`
     );
     const nAry = run(`function f(v: any) -> S { S(v, 1) }\nf(42)`);
     expect(payload.errors).toEqual([]);
@@ -488,7 +488,7 @@ function S(fill: string | nothing, size: real) -> S { {fill -> fill, size -> siz
 
   test('a parameter typed any narrowed by `is` in a branch', () => {
     const r = run(
-      `function f(v: any) -> S { if v is string { S({fill -> v, size -> 1}) } else { S(nothing, 1) } }
+      `function f(v: any) -> S { if v is string { S({fill: v, size: 1}) } else { S(nothing, 1) } }
 [f("red").fill, f(3).fill]`
     );
     expect(r.errors).toEqual([]);
@@ -497,7 +497,7 @@ function S(fill: string | nothing, size: real) -> S { {fill -> fill, size -> siz
 
   test('the result of a function declared below the caller is a field of the payload', () => {
     const r = run(
-      `function f() -> S { S({fill -> nothing, size -> later()}) }
+      `function f() -> S { S({fill: nothing, size: later()}) }
 function later() -> real { 16 + 0.5 - 0.5 }
 f().size`
     );
@@ -509,7 +509,7 @@ f().size`
     // The static check reads the body of `f` again after `later` is
     // declared (CE-2217).
     const r = run(
-      `function f() -> S { S({fill -> nothing, size -> later()}) }
+      `function f() -> S { S({fill: nothing, size: later()}) }
 function later() -> string { "abc" }
 f()`
     );
@@ -520,7 +520,7 @@ f()`
 
   test('the result of a host function (any) -> any in a member of a protocol', () => {
     const member = `protocol P { function on(self: Self, h: any) -> Self }
-type S is P { function on(self: S, h: any) -> S { S({fill -> host(h), size -> self.size}) } }
+type S is P { function on(self: S, h: any) -> S { S({fill: host(h), size: self.size}) } }
 `;
     const engine = () => {
       const ce = new ComputeEngine();
@@ -541,8 +541,8 @@ type S is P { function on(self: S, h: any) -> S { S({fill -> host(h), size -> se
     const r = executeEpsil(
       new ComputeEngine(),
       `type T = record{fill: string, size: real?}
-function T(fill: string, size: real, k: real) -> T { {fill -> fill, size -> size * k} }
-function f(v: any) -> T { T({fill -> v}) }
+function T(fill: string, size: real, k: real) -> T { {fill: fill, size: size * k} }
+function f(v: any) -> T { T({fill: v}) }
 f("a").fill`
     );
     expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
@@ -551,23 +551,23 @@ f("a").fill`
 
   test('the keys and the other fields must fit the definition', () => {
     // A key that the type does not have.
-    expectStaticError(`function f(v: any) -> S { S({fill -> v, sizes -> 1}) }`);
+    expectStaticError(`function f(v: any) -> S { S({fill: v, sizes: 1}) }`);
     // A key more than the type has, also typed `any`.
     expectStaticError(
-      `function f(v: any) -> S { S({fill -> v, size -> 1, extra -> v}) }`
+      `function f(v: any) -> S { S({fill: v, size: 1, extra: v}) }`
     );
     // A required field left out.
-    expectStaticError(`function f(v: any) -> S { S({fill -> v}) }`);
+    expectStaticError(`function f(v: any) -> S { S({fill: v}) }`);
     // A field of a known type that the definition refuses.
-    expectStaticError(`function f(v: any) -> S { S({fill -> v, size -> "a"}) }`);
+    expectStaticError(`function f(v: any) -> S { S({fill: v, size: "a"}) }`);
   });
 
   test('a component typed any deeper in a field stays refused', () => {
     const r = executeEpsil(
       new ComputeEngine(),
       `type T = record{pos: tuple<real, real>, size: real}
-function T(x: real, y: real, size: real) -> T { {pos -> (x, y), size -> size} }
-function f(v: any) -> T { T({pos -> (v, 1), size -> 1}) }`
+function T(x: real, y: real, size: real) -> T { {pos: (x, y), size: size} }
+function f(v: any) -> T { T({pos: (v, 1), size: 1}) }`
     );
     expect(
       r.diagnostics.some((d) =>
@@ -579,18 +579,18 @@ function f(v: any) -> T { T({pos -> (v, 1), size -> 1}) }`
   test('a record parameter of another function stays refused', () => {
     expectStaticError(
       `function g(r: record{fill: string, size: real}) -> real { r.size }
-function f(v: any) -> real { g({fill -> v, size -> 1}) }`
+function f(v: any) -> real { g({fill: v, size: 1}) }`
     );
     // A record parameter that the constructor function itself declares is
     // not the payload, also when it has the type of the definition.
     for (const [param, argument] of [
-      ['record{w: real}', '{w -> v}'],
-      ['record{fill: string, size: real}', '{fill -> v, size -> 1}'],
+      ['record{w: real}', '{w: v}'],
+      ['record{fill: string, size: real}', '{fill: v, size: 1}'],
     ]) {
       const r = executeEpsil(
         new ComputeEngine(),
         `type T = record{fill: string, size: real}
-function T(o: ${param}, k: real) -> T { {fill -> "a", size -> k} }
+function T(o: ${param}, k: real) -> T { {fill: "a", size: k} }
 function f(v: any) -> T { T(${argument}, 2) }`
       );
       expect(
@@ -603,7 +603,7 @@ function f(v: any) -> T { T(${argument}, 2) }`
 
   test('the result of a function with no declared result is a field of the payload', () => {
     const f = `function g(x) { x }
-function f(v: any) -> S { S({fill -> g(v), size -> 1}) }\n`;
+function f(v: any) -> S { S({fill: g(v), size: 1}) }\n`;
     const made = run(f + `f("a").fill`);
     expect(made.errors).toEqual([]);
     expect(made.json).toBe("'a'");
@@ -654,11 +654,11 @@ function f(v: any) -> S { S({fill -> g(v), size -> 1}) }\n`;
 describe('a constructed value is not built again at each use (CE-2090)', () => {
   const SHAPE = [
     'type shape = record{kind: string, geom: list, at: tuple<real, real>, label: string | nothing, size: real | nothing}',
-    'function shape(kind: string, geom: list, at: tuple<real, real>, label: string | nothing, size: real | nothing) -> shape { {kind -> kind, geom -> geom, at -> at, label -> label, size -> size} }',
+    'function shape(kind: string, geom: list, at: tuple<real, real>, label: string | nothing, size: real | nothing) -> shape { {kind: kind, geom: geom, at: at, label: label, size: size} }',
   ].join('\n');
   const NARY = 'shape("segment", [i, 0, i, 1], (1, 0), nothing, 2)';
   const PAYLOAD =
-    'shape({kind -> "segment", geom -> [i, 0, i, 1], at -> (1, 0), label -> nothing, size -> 2})';
+    'shape({kind: "segment", geom: [i, 0, i, 1], at: (1, 0), label: nothing, size: 2})';
 
   /** The counts of one run of `n` constructor calls: the nodes made through
    * the canonical form (`ce.function`, which resolves the overload and checks
@@ -771,7 +771,7 @@ describe('a constructed value is not built again at each use (CE-2090)', () => {
       [
         'let q = 2',
         'type scaled = record{x: real}',
-        'function scaled(n: real) -> scaled { {x -> n * q} }',
+        'function scaled(n: real) -> scaled { {x: n * q} }',
       ].join('\n')
     );
     ce.assign('L', ce.box(['List', ['scaled', 3]]));
@@ -804,7 +804,7 @@ describe('a constructed value is not built again at each use (CE-2090)', () => {
       ce,
       [
         'type dot = record{x: real}',
-        'function dot(x: real) -> dot { {x -> x} }',
+        'function dot(x: real) -> dot { {x: x} }',
       ].join('\n')
     );
     const m = ce
@@ -826,8 +826,8 @@ describe('a constructed value is not built again at each use (CE-2090)', () => {
       ce,
       [
         'type pair<T> = record{a: T, b: T}',
-        'function pair(x: real, n: integer) -> pair<real> { {a -> x, b -> x * n} }',
-        '[pair(2, 3), pair({a -> 1, b -> 2})]',
+        'function pair(x: real, n: integer) -> pair<real> { {a: x, b: x * n} }',
+        '[pair(2, 3), pair({a: 1, b: 2})]',
       ].join('\n')
     );
     expect(r.value?.json).toEqual([

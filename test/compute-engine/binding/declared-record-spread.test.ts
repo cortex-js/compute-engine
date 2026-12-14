@@ -3,13 +3,13 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 //
 // The spread copy of a value of a declared record type (CE-1913). The copy
-// `{...f, kind -> "x"}` is a plain record with the fields of `f`; it is not a
+// `{...f, kind: "x"}` is a plain record with the fields of `f`; it is not a
 // `Fig`, because only the constructor of the type makes a `Fig`. The
-// constructor tags the copy again: `Fig({...f, kind -> "x"})`.
+// constructor tags the copy again: `Fig({...f, kind: "x"})`.
 //
 
 const FIG = `type Fig = record{__tag: string, kind: string, geom: tuple<real, real>}
-function Fig(kind: string, x: real, y: real) { {__tag -> "Figure", kind -> kind, geom -> (x, y)} }
+function Fig(kind: string, x: real, y: real) { {__tag: "Figure", kind: kind, geom: (x, y)} }
 `;
 
 function run(source: string) {
@@ -28,7 +28,7 @@ const COPY = [
 describe('the spread copy of a value of a declared record type', () => {
   test('the witness: a function that copies a local of the type', () => {
     const { diagnostics, value } = run(
-      `function sp(t: real) { let f = Fig("dot", t, 0); {...f, kind -> "x"} }
+      `function sp(t: real) { let f = Fig("dot", t, 0); {...f, kind: "x"} }
 sp(2)`
     );
     expect(diagnostics).toEqual([]);
@@ -54,7 +54,7 @@ sp(2)`
 
   test('a parameter with no declared type that holds a Fig', () => {
     const { value } = run(
-      `function h(t) { {...t, kind -> "x"} }
+      `function h(t) { {...t, kind: "x"} }
 h(Fig("dot", 2, 0))`
     );
     expect(value.json).toEqual(COPY);
@@ -64,14 +64,14 @@ h(Fig("dot", 2, 0))`
     const { value } = run(
       `type W = Fig
 let w = W(Fig("dot", 2, 0))
-{...w, kind -> "x"}`
+{...w, kind: "x"}`
     );
     expect(value.json).toEqual(COPY);
   });
 
   test('the constructor of the type tags the copy again', () => {
     const { diagnostics, value } = run(
-      `function mv(t: real) { let f = Fig("dot", t, 0); Fig({...f, kind -> "x"}) }
+      `function mv(t: real) { let f = Fig("dot", t, 0); Fig({...f, kind: "x"}) }
 mv(2)`
     );
     expect(diagnostics).toEqual([]);
@@ -82,7 +82,7 @@ mv(2)`
   test('the constructor refuses a copy whose field has the wrong type', () => {
     const { diagnostics, value } = run(
       `let f = Fig("dot", 2, 0)
-Fig({...f, kind -> 3})`
+Fig({...f, kind: 3})`
     );
     expect(diagnostics.map((d) => d.code)).toContain('incompatible-type');
     expect(value.operator).toBe('Error');
@@ -91,9 +91,9 @@ Fig({...f, kind -> 3})`
   test('an optional field that the value leaves out stays out of the copy', () => {
     const { value } = run(
       `type Opt = record{a: integer, b: string?}
-function Opt(a: integer) { {a -> a} }
+function Opt(a: integer) { {a: a} }
 let o = Opt(3)
-{...o, c -> 1}`
+{...o, c: 1}`
     );
     expect(value.json).toEqual({ dict: { a: 3, c: 1 } });
   });
@@ -103,7 +103,7 @@ let o = Opt(3)
     executeEpsil(
       ce,
       `type Opt = record{a: integer, b: string?}
-function Opt(a: integer) { {a -> a} }
+function Opt(a: integer) { {a: a} }
 let o = Opt(3)`
     );
     const literal = ce.box([
@@ -121,13 +121,13 @@ let o = Opt(3)`
   test('a local made with the copy of a Fig has the record type of the copy', () => {
     const { diagnostics } = run(
       `function more(c: boolean) {
-  let g = {...Fig("dot", 2, 0), kind -> "x"}
-  if c { g = {...g, alpha -> 1} }
+  let g = {...Fig("dot", 2, 0), kind: "x"}
+  if c { g = {...g, alpha: 1} }
   g
 }
 more(true)`
     );
-    // As for a local made with a dictionary literal (`let g = {a -> 1}`), a
+    // As for a local made with a dictionary literal (`let g = {a: 1}`), a
     // later value with more fields does not match the type of the local.
     expect(diagnostics.map((d) => d.code)).toEqual([
       'assignment-type-mismatch',
@@ -142,7 +142,7 @@ more(true)`
 
   test('the spread of a plain record has a dictionary type of its values', () => {
     const ce = new ComputeEngine();
-    executeEpsil(ce, `let d = {a -> 1}`);
+    executeEpsil(ce, `let d = {a: 1}`);
     const literal = ce.box([
       'Dictionary',
       ['Spread', 'd'],
@@ -167,9 +167,9 @@ more(true)`
   test('a local made with the spread of a plain record takes more keys later', () => {
     const { diagnostics, value } = run(
       `function f(c: boolean) {
-  let defaults = {a -> 1}
-  let opts = {...defaults, b -> 2}
-  if c { opts = {...opts, color -> 3} }
+  let defaults = {a: 1}
+  let opts = {...defaults, b: 2}
+  if c { opts = {...opts, color: 3} }
   opts
 }
 f(true)`
@@ -179,14 +179,14 @@ f(true)`
   });
 
   test('a local made with the spread of a plain record keeps its value type', () => {
-    // As for a local made with a dictionary literal (`let opts = {a -> 1}`),
+    // As for a local made with a dictionary literal (`let opts = {a: 1}`),
     // a later value with values of another type does not match the type of
     // the local, `dictionary<number>`.
     const { diagnostics } = run(
       `function f(c: boolean) {
-  let defaults = {a -> 1}
-  let opts = {...defaults, b -> 2}
-  if c { opts = {...opts, color -> "red"} }
+  let defaults = {a: 1}
+  let opts = {...defaults, b: 2}
+  if c { opts = {...opts, color: "red"} }
   opts
 }
 f(true)`
@@ -210,8 +210,8 @@ describe('the assignment of a merge of a dictionary to itself', () => {
 
   test('a declared dictionary takes a new entry', () => {
     const { codes, value } = exec(
-      `let d: dictionary<integer> = {"a" -> 1}
-d = {...d, "b" -> 2}
+      `let d: dictionary<integer> = {"a": 1}
+d = {...d, "b": 2}
 d`
     );
     expect(codes).toEqual([]);
@@ -220,8 +220,8 @@ d`
 
   test('a declared dictionary takes a new value for a key', () => {
     const { codes, value } = exec(
-      `let d: dictionary<integer> = {"a" -> 1}
-d = {...d, "a" -> 5}
+      `let d: dictionary<integer> = {"a": 1}
+d = {...d, "a": 5}
 d`
     );
     expect(codes).toEqual([]);
@@ -230,8 +230,8 @@ d`
 
   test('a dictionary without a declared type takes a new entry', () => {
     const { codes, value } = exec(
-      `let d = {"a" -> 1}
-d = {...d, "b" -> 2.5}
+      `let d = {"a": 1}
+d = {...d, "b": 2.5}
 d`
     );
     expect(codes).toEqual([]);
@@ -240,8 +240,8 @@ d`
 
   test('a loop adds an entry at each step', () => {
     const { codes, value } = exec(
-      `let d: dictionary<integer> = {"a" -> 1}
-for k in 1..3 { d = {...d, "k" -> k, ...{"z" -> k}} }
+      `let d: dictionary<integer> = {"a": 1}
+for k in 1..3 { d = {...d, "k": k, ...{"z": k}} }
 d`
     );
     expect(codes).toEqual([]);
@@ -250,8 +250,8 @@ d`
 
   test('a value of another type is refused', () => {
     const { codes, value } = exec(
-      `let d: dictionary<integer> = {"a" -> 1}
-d = {...d, "b" -> "x"}
+      `let d: dictionary<integer> = {"a": 1}
+d = {...d, "b": "x"}
 d`
     );
     expect(codes).toEqual(['assignment-type-mismatch']);

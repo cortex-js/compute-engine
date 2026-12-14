@@ -1,5 +1,5 @@
 // ISBN-10 check: weighted sum of digits, X allowed as the last check digit.
-digitOf(c, i) = 10 if c == "X" && i == 10 else (
+digitOf(c, i) = 10 if c == "X" and i == 10 else (
   numberFrom(String(c)) if "0" <= c <= "9" else -1
 )
 isValidIsbn(s) = do {
@@ -9,7 +9,7 @@ isValidIsbn(s) = do {
   } else {
     let ds = map(p => digitOf(p[1], p[2]), zip(cs, 1..10))
     all(ds, d => d >= 0)
-      && sum(map(p => p[1] * (11 - p[2]), zip(ds, 1..10))) % 11 == 0
+      and sum(map(p => p[1] * (11 - p[2]), zip(ds, 1..10))) % 11 == 0
   }
 }
 map(isValidIsbn, [

@@ -29,12 +29,12 @@ describe('Epsil finite permutation group baseline', () => {
       run(
         ce,
         `
-function groupSize(g: PermutationGroup) -> integer { GroupOrder(g, options: {maxWork -> 5000000}) }
-function contains(g: PermutationGroup,p: Permutation) -> boolean { GroupContains(g,p, options: {maxWork -> 5000000}) }
+function groupSize(g: PermutationGroup) -> integer { GroupOrder(g, options: {maxWork: 5000000}) }
+function contains(g: PermutationGroup,p: Permutation) -> boolean { GroupContains(g,p, options: {maxWork: 5000000}) }
 let G=PermutationGroup([Permutation([2,1]),Permutation([1,3,2])],PermutationAction(3))
 let H=PermutationGroup([Permutation([2,3,1])],PermutationAction(3))
-let S=PermutationPointStabilizer(G,1, options: {maxWork -> 5000000})
-(groupSize(G),groupSize(S),contains(H,Permutation([2,1])),GroupIndex(G,H, options: {maxWork -> 5000000}),GroupIsNormal(G,H, options: {maxWork -> 5000000}))
+let S=PermutationPointStabilizer(G,1, options: {maxWork: 5000000})
+(groupSize(G),groupSize(S),contains(H,Permutation([2,1])),GroupIndex(G,H, options: {maxWork: 5000000}),GroupIsNormal(G,H, options: {maxWork: 5000000}))
 `
       ).json
     ).toEqual(['Tuple', 6, 2, 'False', 2, 'True']);

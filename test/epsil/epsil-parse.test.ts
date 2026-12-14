@@ -858,6 +858,22 @@ describe('EPSIL PARSING SINGLE-LINE STRINGS', () => {
     expect(validEpsil('#"a\\tb"#')).toStrictEqual({ str: 'a\\tb' });
   });
 
+  test('raw multiline strings keep braces, escapes and trailing backslashes', () => {
+    expect(validEpsil('#""" \r\n  {x}\\\r\n   \\n\n  """#')).toEqual({
+      str: '{x}\\\n \\n',
+    });
+    expect(validEpsil('##"""\n  foo"""#\n  """##')).toEqual({ str: 'foo"""#' });
+    expect(validEpsil('#"""\n"""#')).toEqual({ str: '' });
+    expect(validEpsil('#"""#')).toEqual({ str: '"' });
+    expect(parseEpsil('#"""\n text\n  """#')[1][0].message).toBe(
+      'multiline-whitespace-expected'
+    );
+    expect(parseEpsil('from #"""\nfoo\n"""# import x')[1][0].message).toEqual([
+      'invalid-import-specifier',
+      'multiline',
+    ]);
+  });
+
   test('Brace interpolation accepts nested expressions and preserves escaped text', () => {
     expect(validEpsil('"hello {name}"')).toEqual(['String', { str: 'hello ' }, 'name']);
     expect(validEpsil('"hello {do { 1; 2 }}"')).toEqual([
@@ -1212,7 +1228,7 @@ describe('EPSIL PARSING EXTENDED STRINGS', () => {
 
 describe('EPSIL PARSING DICTIONARY', () => {
   test('Empty dictionary', () => {
-    expect(validEpsil('{->}')).toMatchInlineSnapshot(`
+    expect(validEpsil('{}')).toMatchInlineSnapshot(`
       [
         Dictionary,
       ]
@@ -1227,7 +1243,7 @@ describe('EPSIL PARSING DICTIONARY', () => {
   });
 
   test('Valid dictionary', () => {
-    expect(validEpsil('{ one -> 1}')).toMatchInlineSnapshot(`
+    expect(validEpsil('{ one: 1}')).toMatchInlineSnapshot(`
       [
         Dictionary,
         [
@@ -1239,7 +1255,7 @@ describe('EPSIL PARSING DICTIONARY', () => {
         ],
       ]
     `);
-    expect(validEpsil('{ one -> 1, two -> 2}')).toMatchInlineSnapshot(`
+    expect(validEpsil('{ one: 1, two: 2}')).toMatchInlineSnapshot(`
       [
         Dictionary,
         [
@@ -1258,7 +1274,7 @@ describe('EPSIL PARSING DICTIONARY', () => {
         ],
       ]
     `);
-    expect(validEpsil('{ one -> 1, three -> 2 + 1}')).toMatchInlineSnapshot(`
+    expect(validEpsil('{ one: 1, three: 2 + 1}')).toMatchInlineSnapshot(`
       [
         Dictionary,
         [
@@ -1281,7 +1297,7 @@ describe('EPSIL PARSING DICTIONARY', () => {
         ],
       ]
     `);
-    expect(validEpsil('{x -> 1, y -> 2, z -> 2 + x}')).toMatchInlineSnapshot(`
+    expect(validEpsil('{x: 1, y: 2, z: 2 + x}')).toMatchInlineSnapshot(`
       [
         Dictionary,
         [
@@ -1314,7 +1330,7 @@ describe('EPSIL PARSING DICTIONARY', () => {
   });
 
   test('Nested dictionary', () => {
-    expect(validEpsil('{x -> {a -> 7, b -> 5}, y -> 2, z -> 2 + x}'))
+    expect(validEpsil('{x: {a: 7, b: 5}, y: 2, z: 2 + x}'))
       .toMatchInlineSnapshot(`
       [
         Dictionary,
@@ -1364,7 +1380,7 @@ describe('EPSIL PARSING DICTIONARY', () => {
   });
 
   test('Invalid dictionary', () => {
-    expect(invalidEpsil('{ one -> 1, one -> 2}')).toMatchInlineSnapshot(`
+    expect(invalidEpsil('{ one: 1, one: 2}')).toMatchInlineSnapshot(`
       [
         Error,
         [
@@ -1376,7 +1392,7 @@ describe('EPSIL PARSING DICTIONARY', () => {
         ],
       ]
     `);
-    expect(invalidEpsil('{ one -> 1, two -> 2, }')).toMatchInlineSnapshot(`
+    expect(invalidEpsil('{ one: 1, two: 2, }')).toMatchInlineSnapshot(`
       [
         UnexpectedSuccess,
         [
@@ -1398,7 +1414,7 @@ describe('EPSIL PARSING DICTIONARY', () => {
         ],
       ]
     `);
-    expect(invalidEpsil('{ one -> 1, , two -> 2}')).toMatchInlineSnapshot(`
+    expect(invalidEpsil('{ one: 1, , two: 2}')).toMatchInlineSnapshot(`
       [
         Error,
         [
@@ -2517,30 +2533,28 @@ describe('EPSIL PARSING LIST SPREAD', () => {
       ['Spread', 'a'],
       ['Spread', 'b'],
     ]);
-    // A value with no `->` is a set written with braces.
+    // A numeric element cannot be a shorthand dictionary entry.
     const [, diags] = parseEpsil('{1, ...s}');
     expect(diags.map((d) => d.message)).toStrictEqual([
       ['brace-set-literal', 'set('],
     ]);
   });
 
-  test('brace spread: any `->` element makes it a dictionary merge', () => {
-    expect(validEpsil('{...d, "k" -> 1}')).toStrictEqual([
+  test('a dictionary can mix spreads with explicit entries', () => {
+    expect(validEpsil('{...d, "k": 1}')).toStrictEqual([
       'Dictionary',
       ['Spread', 'd'],
       ['KeyValuePair', { str: 'k' }, 1],
     ]);
-    // The bare `->` marker (as in the empty dictionary `{->}`) is accepted
-    // before a merge.
-    expect(validEpsil('{->, ...d1, ...d2}')).toStrictEqual([
+    expect(validEpsil('{...d1, ...d2}')).toStrictEqual([
       'Dictionary',
       ['Spread', 'd1'],
       ['Spread', 'd2'],
     ]);
   });
 
-  test('the `->` marker is FIRST-element only; elsewhere it is a diagnostic', () => {
-    const [, diags] = parseEpsil('{"x" -> 1, ->}');
+  test('an arrow alone after a dictionary entry is a diagnostic', () => {
+    const [, diags] = parseEpsil('{"x": 1, ->}');
     expect(diags.length).toBeGreaterThan(0);
   });
 
@@ -2708,5 +2722,30 @@ describe('A TYPE ERROR OF AN ANNOTATION KEEPS ITS HINT', () => {
     const text = diagnostics[0].message.map(String).join(' ');
     expect(text).toContain('A vector has exactly one dimension');
     expect(text).toContain('write `matrix<…>` for two dimensions');
+  });
+});
+
+describe('EPSIL DICTIONARY ENTRIES', () => {
+  test('shorthand preserves the name and reads the value', () => {
+    expect(validEpsil('{color, ...more, width, opacity: 0.5}')).toEqual(
+      validEpsil('{color: color, ...more, width: width, opacity: 0.5}')
+    );
+    expect(validEpsil('{`my key`}')).toEqual(validEpsil('{"my key": `my key`}'));
+    expect(parseEpsil('{color, color: 1}')[1][0].message).toEqual([
+      'duplicate-dictionary-key', 'color',
+    ]);
+  });
+
+  test.each(['[]', '[a, b]', '[...xs]'])('rejects %s as a computed key', (key) => {
+    expect(parseEpsil(`{${key}: 1}`)[1][0].message).toEqual([
+      'computed-key-expression-expected',
+    ]);
+  });
+
+  test('computed keys survive a serialization round trip', () => {
+    const source = '{[join(prefix, name)]: 2, width}';
+    const printed = serializeEpsil(parseEpsil(source)[0]);
+    expect(printed).toContain('[join(prefix, name)]: 2');
+    expect(validEpsil(printed)).toEqual(validEpsil(source));
   });
 });

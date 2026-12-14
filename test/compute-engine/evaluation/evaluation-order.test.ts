@@ -2,7 +2,7 @@
  * EVALUATION ORDER — ruling B8 of Appendix B (`docs/TYPE_SYSTEM_ROADMAP.md`).
  *
  * Once a value can be mutated in place, the order in which the operands of an
- * expression are evaluated is observable: `"\(birthday(p).fullName) — \(p.age)"`
+ * expression are evaluated is observable: `"{birthday(p).fullName} — {p.age}"`
  * reads a different `age` depending on which segment ran first. Appendix B
  * therefore pins LEFT-TO-RIGHT as part of the language's meaning on every
  * interpreted route where operands evaluate — call arguments, string
@@ -163,17 +163,17 @@ describe('LITERALS evaluate their elements left to right', () => {
   });
 
   test('dictionary', () => {
-    expect(order('{"a" -> t1(), "b" -> t2()}')).toBe('12');
+    expect(order('{"a": t1(), "b": t2()}')).toBe('12');
   });
 });
 
 describe('STRING INTERPOLATION segments evaluate left to right', () => {
   test('three segments', () => {
-    expect(order(String.raw`"\(t1()) and \(t2()) and \(t3())"`)).toBe('123');
+    expect(order(String.raw`"{t1()} and {t2()} and {t3()}"`)).toBe('123');
   });
 
   test('the segments are the ORDER, whatever their text', () => {
-    expect(order(String.raw`"\(t3())\(t1())\(t2())"`)).toBe('312');
+    expect(order(String.raw`"{t3()}{t1()}{t2()}"`)).toBe('312');
   });
 
   test('a store in an earlier segment is visible in a later one', () => {
@@ -185,7 +185,7 @@ describe('STRING INTERPOLATION segments evaluate left to right', () => {
 const p = P(age: 42)
 function birthday(self: P) -> P { self.age = self.age + 1
   self }
-"\(birthday(p).age) then \(p.age)"`,
+"{birthday(p).age} then {p.age}"`,
         ''
       )
     ).toBe('"43 then 43"');

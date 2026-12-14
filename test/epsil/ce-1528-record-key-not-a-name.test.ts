@@ -5,7 +5,7 @@ import { typeToString } from '../../src/common/type/serialize';
 
 //
 // CE-1528: a dictionary literal whose key is not a plain name
-// (`{"first-name" -> 0}`) had the type `dictionary<integer>`, not the record
+// (`{"first-name": 0}`) had the type `dictionary<integer>`, not the record
 // of its keys, so a declaration `let a: record{`first-name`: integer}` with
 // that literal was refused. The type of a dictionary literal is now the
 // record of its keys for every key, and the record type serializes with the
@@ -23,20 +23,20 @@ function run(source: string): { value: string; messages: string[] } {
 describe('a record key that is not a plain name', () => {
   test('a declared record gets a literal value', () => {
     expect(
-      run('let a: record{`first-name`: integer} = {"first-name" -> 0}\na')
+      run('let a: record{`first-name`: integer} = {"first-name": 0}\na')
     ).toEqual({ value: '{"first-name" -> 0}', messages: [] });
     expect(
       run(
-        'let a: record{`first-name`: integer} = {"first-name" -> 0}\na = {"first-name" -> 5}\na["first-name"]'
+        'let a: record{`first-name`: integer} = {"first-name": 0}\na = {"first-name": 5}\na["first-name"]'
       )
     ).toEqual({ value: '5', messages: [] });
   });
 
   test('the type of a dictionary literal is the record of its keys', () => {
-    expect(run('type({"first-name" -> 0, "zip code" -> 1.5})').value).toBe(
+    expect(run('type({"first-name": 0, "zip code": 1.5})').value).toBe(
       'TypeFrom("record{`first-name`: integer, `zip code`: real}")'
     );
-    expect(run('type({"true" -> 0, "NaN" -> 0, x -> 0})').value).toBe(
+    expect(run('type({"true": 0, "NaN": 0, x: 0})').value).toBe(
       'TypeFrom("record{`true`: integer, `NaN`: integer, x: integer}")'
     );
   });
@@ -54,7 +54,7 @@ describe('a record key that is not a plain name', () => {
 
   test('a dictionary still gets such a literal', () => {
     expect(
-      run('let d: dictionary<integer> = {"a-b" -> 0}\nd = {"c d" -> 3}\nd')
+      run('let d: dictionary<integer> = {"a-b": 0}\nd = {"c d": 3}\nd')
     ).toEqual({ value: '{"c d" -> 3}', messages: [] });
   });
 });

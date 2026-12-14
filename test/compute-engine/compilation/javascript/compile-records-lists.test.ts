@@ -35,7 +35,7 @@ import type { Expression } from '../../../../src/compute-engine/global-types';
 const PRELUDE = `
   type P = tuple<k: integer, x: real>
   type Fig = record{__tag: string, kind: string, geom: list<real>}
-  function Fig(kind: string, g: list<real>) { {__tag -> "Figure", kind -> kind, geom -> g} }
+  function Fig(kind: string, g: list<real>) { {__tag: "Figure", kind: kind, geom: g} }
   function circle(p: real, r: real) { Fig("circle", [p, r]) }
   function poly(g: list<real>) { Fig("polygon", g) }
   function area(f: broadcastable<Fig>) { f.geom[1] * length(f.geom) }
@@ -56,21 +56,21 @@ const PRELUDE = `
   function lengths(g: list<real>) { [length(f.geom) for f in shapes(g)] }
   function size(L: any) { length(L) }
   function counts(t: real, n: integer) { size(figs(t)) + size(figsN(n)) }
-  function cx(t: real) { [{a -> k + t * ImaginaryUnit} for k in 1..2] }
+  function cx(t: real) { [{a: k + t * ImaginaryUnit} for k in 1..2] }
   function missingAt(n: integer, i: integer) { isMissing(figsN(n)[i]) }
   function coalesceAt(n: integer, i: integer) { (figsN(n)[i] ?? P(0, 0)).x }
   function assertAt(n: integer, i: integer) { let f = figsN(n)[i]?!; f.x }
   function missingIn(t: real) { isMissing(figs(t)[2]) }
   function nestedLists(n: integer) { [figsN(k) for k in 1..n] }
-  function listField(n: integer) { {a -> figsN(n)} }
+  function listField(n: integer) { {a: figsN(n)} }
   function readField(n: integer) { let r = listField(n); length(r.a) + r.a[1].x }
   function readAny(r: any) { length(r.a) + r.a[1].x }
-  function readThere(n: integer) { readAny(listField(n)) + readAny({a -> figs(1)}) }
+  function readThere(n: integer) { readAny(listField(n)) + readAny({a: figs(1)}) }
   type Leaf = tuple<geom: list, options: list<real>>
   type Group = tuple<parts: list>
   function group(t: real) { Group([Leaf([t], []), Leaf([1, t], [2])]) }
   function readGroup(t: real) { let g = group(t); g.parts[2].geom[2] + length(g.parts) }
-  function pickItems(t: real) { if t > 0 { {items -> [P(1, t)]} } else { {items -> [P(1, t), P(2, 2 * t)]} } }
+  function pickItems(t: real) { if t > 0 { {items: [P(1, t)]} } else { {items: [P(1, t), P(2, 2 * t)]} } }
   function joinedLength(t: real) { let r = pickItems(t); length(r.items) + r.items[length(r.items)].x }
   function row(...a) { a }
   function rows(t: real) { let L = [row(t, "a"), row(t, "b"), row(t, "c")]; length(L) }
