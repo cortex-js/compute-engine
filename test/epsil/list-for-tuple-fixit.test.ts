@@ -51,6 +51,16 @@ describe('EPSIL LIST LITERAL FOR A TUPLE', () => {
       'type alias pair = tuple<real, real>\nfunction move(p: pair) { p[1] }\nmove([0, 0])',
       'type alias pair = tuple<real, real>\nfunction move(p: pair) { p[1] }\nmove((0, 0))',
     ],
+    // A declaration and an assignment.
+    ['let p: tuple<real, real> = [1, 2]', 'let p: tuple<real, real> = (1, 2)'],
+    [
+      'const p: tuple<x: real, y: string> = [1, "a"]',
+      'const p: tuple<x: real, y: string> = (1, "a")',
+    ],
+    [
+      'let p: tuple<real, real> = (0, 0)\np = [1, 2]',
+      'let p: tuple<real, real> = (0, 0)\np = (1, 2)',
+    ],
   ])('%s', (source, expected) => {
     expect(fixed(source)).toEqual({ fixed: [expected], notes: [NOTE] });
   });
@@ -72,6 +82,10 @@ describe('EPSIL LIST LITERAL FOR A TUPLE', () => {
     'type point = tuple<x: real, y: real>\nfunction move(p: point) { p.x }\nmove([0, 0])',
     // `(a)` is not a tuple.
     'function f(p: tuple<real>) { p[1] }\nf([0])',
+    'let p: tuple<real, real> = [1, 2, 3]',
+    'let p: tuple<real, real> = ["a", 2]',
+    'let p: tuple<real, real> = (0, 0)\np = [1, "a"]',
+    'let p: tuple<real, real> = (0, 0)\np = [1, 2, 3]',
   ])('no fixit: %s', (source) => {
     expect(fixed(source)).toEqual({ fixed: [], notes: [] });
   });
