@@ -58,6 +58,13 @@
 
 ### Resolved Issues
 
+- **An extension that replaces `evaluate` also applies under
+  `evaluateAsync()`.** After
+  `ce.declare('Gamma', { evaluate: g }, { extend: true })`,
+  `ce.box(['Gamma', 3]).evaluateAsync()` still ran the library handler and
+  ignored `g`. It now runs `g`, as `evaluate()` does. A patch that gives its
+  own `evaluateAsync` keeps it (CE-2980).
+
 - **`Simplify` and `JacobianMatrix` of a function parameter read the
   parameter, not a global of the same name.** With a global
   `xs: list<string>`, the Epsil program

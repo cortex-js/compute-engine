@@ -4222,7 +4222,10 @@ export class ComputeEngine implements IComputeEngine {
    *   and installs it in the target scope. A field that the patch does not
    *   name keeps its value (handlers, flags, collection handlers,
    *   description...). A field that the patch names replaces the old value:
-   *   when two extensions give the same handler, the later one wins.
+   *   when two extensions give the same handler, the later one wins. A patch
+   *   that replaces `evaluate` also drops the old `evaluateAsync` and
+   *   `evaluateMod`, unless it gives its own: the new definition then runs
+   *   its `evaluate` under `evaluateAsync()`.
    * - `signature` replaces the signature. `addSignature` adds an overload: the
    *   new signature is `old & addSignature`. The new signature must be a
    *   subtype of the old one, so that every call that was valid stays valid.

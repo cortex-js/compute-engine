@@ -2213,6 +2213,11 @@ const defersToLibrary: OperatorCompileHandler = () => undefined;
  *   does `'inherit'` on an operator that extends no library definition and
  *   has no `compile` handler.
  *
+ * - A patch that replaces `evaluate` drops the `evaluateAsync` and
+ *   `evaluateMod` of the extended definition, unless it states its own:
+ *   they agreed with the `evaluate` that it replaces. The flag checks of
+ *   `compile: 'inherit'` and `calculus: 'inherit'` accept the missing
+ *   `evaluateAsync` (`keepsLibraryFlags()`, `absentAsyncAgrees`).
  * - A function that replaces `evaluate` gets the `evaluate` of the extended
  *   definition as `options.inherited`, and one that replaces `evaluateAsync`
  *   also gets its `evaluateAsync` (or its `evaluate`) as
@@ -2330,6 +2335,10 @@ function extendedOperatorDefinition(
   // with.
   if ('evaluate' in fields && !('evaluateMod' in fields))
     def.evaluateMod = undefined;
+  // So does the old `evaluateAsync`: without one of its own, the new
+  // definition runs its `evaluate` under `evaluateAsync()`.
+  if ('evaluate' in fields && !('evaluateAsync' in fields))
+    def.evaluateAsync = undefined;
 
   // An update that states nothing about purity keeps the statement of the
   // old definition (`_purityStated`). The constructor clears it for a
@@ -2638,10 +2647,11 @@ function extendedOperatorDefinition(
       !keepsLibraryFlags(
         {
           lazy: effective('lazy'),
-          evaluateAsync: effective('evaluateAsync'),
+          evaluateAsync: def.evaluateAsync,
           _mapsEveryOperand: effective('_mapsEveryOperand'),
         },
-        calculusLibrary
+        calculusLibrary,
+        { absentAsyncAgrees: true }
       )
     )
       throw new Error(

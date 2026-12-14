@@ -932,3 +932,62 @@ describe('declare extend: a new evaluate gets the one it replaces (GitHub #712)'
     expect(ce.box(['Gamma', 5]).evaluate().toString()).toBe('24');
   });
 });
+
+describe('declare extend: a new evaluate also applies under evaluateAsync (CE-2980)', () => {
+  test('a patch of evaluate alone replaces the old evaluateAsync', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('F', {
+      signature: '(number) -> number',
+      evaluate: () => ce.number(1),
+      evaluateAsync: async () => ce.number(2),
+    });
+    ce.declare('F', { evaluate: () => ce.number(10) }, { extend: true });
+    expect(ce.box(['F', 3]).evaluate().re).toBe(10);
+    expect((await ce.box(['F', 3]).evaluateAsync()).re).toBe(10);
+  });
+
+  test('a patch that states both keeps its own evaluateAsync', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('F', {
+      signature: '(number) -> number',
+      evaluate: () => ce.number(1),
+      evaluateAsync: async () => ce.number(2),
+    });
+    ce.declare(
+      'F',
+      {
+        evaluate: () => ce.number(10),
+        evaluateAsync: async () => ce.number(20),
+      },
+      { extend: true }
+    );
+    expect((await ce.box(['F', 3]).evaluateAsync()).re).toBe(20);
+  });
+
+  test('Gamma extended with compile and calculus inherit uses the new evaluate under evaluateAsync', async () => {
+    const ce = new ComputeEngine();
+    ce.declare(
+      'Gamma',
+      {
+        evaluate: (ops, options) =>
+          ops[0].is(3) ? ce.number(99) : options.inherited?.(ops, options),
+        compile: 'inherit',
+        calculus: 'inherit',
+      },
+      { extend: true }
+    );
+    expect((await ce.box(['Gamma', 3]).evaluateAsync()).re).toBe(99);
+    expect((await ce.box(['Gamma', 5]).evaluateAsync()).re).toBe(24);
+    // The library calculus and lowering are kept.
+    expect(
+      ce
+        .box(['D', ['Gamma', 'x'], 'x'])
+        .evaluate()
+        .toString()
+    ).toMatchInlineSnapshot(`"Gamma(x) * Digamma(x)"`);
+    ce.declare('t', 'real');
+    expect(compile(ce.box(['Gamma', 't'])).code).toMatchInlineSnapshot(
+      `"_SYS.ir.gamma(_.t)"`
+    );
+  });
+});

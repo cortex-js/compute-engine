@@ -1013,17 +1013,26 @@ export function keepsLibraryOperator(
  * does not compute what the library operator computes. The two booleans
  * are compared as booleans, the values the
  * boxed definition reports (an absent flag is `false`).
+ *
+ * With `absentAsyncAgrees`, an `operator` with no `evaluateAsync` keeps the
+ * flags too: `evaluateAsync()` then runs its `evaluate`. The callers that
+ * pass it check an extension whose `evaluate` the host declared to agree
+ * with the library (`compile: 'inherit'`, `calculus: 'inherit'`), and an
+ * extension that replaces `evaluate` drops the old `evaluateAsync`.
  */
 export function keepsLibraryFlags(
   operator: object,
-  libraryOperator: object
+  libraryOperator: object,
+  options?: { absentAsyncAgrees?: boolean }
 ): boolean {
   const current = operator as Record<string, unknown>;
   const library = libraryOperator as Record<string, unknown>;
   return (
     !!current.lazy === !!library.lazy &&
     !!current._mapsEveryOperand === !!library._mapsEveryOperand &&
-    current.evaluateAsync === library.evaluateAsync
+    (current.evaluateAsync === library.evaluateAsync ||
+      (options?.absentAsyncAgrees === true &&
+        current.evaluateAsync === undefined))
   );
 }
 
@@ -1064,7 +1073,7 @@ export function keepsLibraryCalculus(
 ): boolean {
   return (
     CALCULUS_EXTENSIONS.get(operator) === libraryOperator &&
-    keepsLibraryFlags(operator, libraryOperator)
+    keepsLibraryFlags(operator, libraryOperator, { absentAsyncAgrees: true })
   );
 }
 
@@ -1159,7 +1168,7 @@ export function inheritsLibraryLowering(
 ): boolean {
   return (
     LOWERING_EXTENSIONS.get(operator) === libraryOperator &&
-    keepsLibraryFlags(operator, libraryOperator)
+    keepsLibraryFlags(operator, libraryOperator, { absentAsyncAgrees: true })
   );
 }
 
