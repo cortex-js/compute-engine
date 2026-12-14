@@ -58,6 +58,13 @@
 
 ### Resolved Issues
 
+- **The antiderivative of `arcosh` has the correct slope for arguments less
+  than −1** (CE-2987). `\int \operatorname{arcosh}(x)\,dx` gave
+  `x * arcosh(x) - sqrt(x^2 - 1)`, whose derivative at `x = -2` has the
+  real part `3.6264` in place of `arcosh(-2) = 1.3170 + πi`. It now gives
+  `x * arcosh(x) - sqrt(x - 1) * sqrt(x + 1)`, which has the same value for
+  `x ≥ 1`.
+
 - **`solve()` with no unknown finds the unknown in the value of an Epsil
   local** (CE-2972). With `let p = 3x^2 - 1`, `solve(p == y)` gave the
   error `missing`; it now gives the roots in `x`,

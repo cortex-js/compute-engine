@@ -1108,6 +1108,35 @@ describe('INTEGRATE: the elementary rule table, verified by differentiation', ()
   }
 });
 
+describe('INTEGRATE: arcosh where its value is not real', () => {
+  // For u < −1 the derivative of the principal arcosh is −1/√(u² − 1), so
+  // u·arcosh(u) − √(u² − 1) has the wrong slope there; the answer uses
+  // √(u − 1)·√(u + 1). A finite difference compares the real and the
+  // imaginary parts with the integrand.
+  const ce = new ComputeEngine();
+  const cases: Array<[latex: string, points: number[]]> = [
+    ['\\operatorname{arcosh}(x)', [-3, -2, -0.5, 2]],
+    ['\\operatorname{arcosh}(2x+1)', [-3, -1.5, 1]],
+  ];
+  for (const [latex, points] of cases) {
+    test(`d/dx ∫ ${latex} dx = ${latex}`, () => {
+      const F = ce.parse(`\\int ${latex}\\,dx`).evaluate();
+      expect(F.has('Integrate')).toBe(false);
+      const h = 1e-6;
+      for (const x0 of points) {
+        const a = F.subs({ x: ce.number(x0 + h) }).N();
+        const b = F.subs({ x: ce.number(x0 - h) }).N();
+        const f = ce
+          .parse(latex)
+          .subs({ x: ce.number(x0) })
+          .N();
+        expect((a.re - b.re) / (2 * h)).toBeCloseTo(f.re, 5);
+        expect((a.im - b.im) / (2 * h)).toBeCloseTo(f.im, 5);
+      }
+    });
+  }
+});
+
 describe('INTEGRATE: an argument with a zero coefficient of the variable', () => {
   const ce = new ComputeEngine();
   // Canonical form keeps `0·x` (it is not zero at an infinite `x`), so the

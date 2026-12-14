@@ -1624,7 +1624,9 @@ const INTEGRATION_RULES: Rule[] = [
     ],
     condition: filter,
   },
-  // \arcosh(ax + b) -> (u·arcosh(u) − √(u² − 1)) / a
+  // \arcosh(ax + b) -> (u·arcosh(u) − √(u − 1)·√(u + 1)) / a
+  // Not √(u² − 1): for u < −1 the derivative of the principal arcosh is
+  // 1/(√(u − 1)·√(u + 1)) = −1/√(u² − 1), so only the split product cancels.
   {
     match: ['Arcosh', ['Add', ['Multiply', '_a', '_x'], '__b']],
     replace: [
@@ -1637,12 +1639,9 @@ const INTEGRATION_RULES: Rule[] = [
           ['Arcosh', ['Add', ['Multiply', '_a', '_x'], '__b']],
         ],
         [
-          'Sqrt',
-          [
-            'Subtract',
-            ['Power', ['Add', ['Multiply', '_a', '_x'], '__b'], 2],
-            1,
-          ],
+          'Multiply',
+          ['Sqrt', ['Subtract', ['Add', ['Multiply', '_a', '_x'], '__b'], 1]],
+          ['Sqrt', ['Add', ['Add', ['Multiply', '_a', '_x'], '__b'], 1]],
         ],
       ],
       '_a',
