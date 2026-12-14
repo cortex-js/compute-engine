@@ -132,6 +132,12 @@
 
 ### Resolved Issues
 
+- **An indefinite integral in an undecided branch keeps the argument of
+  the call** (CE-3013). In Epsil, with `u` free, let
+  `g = (t) => if u > 0 { integrate(t^2, t) } else { 0 }`. When `u` later
+  takes the value `1`, the result of `g(2)` now evaluates to `8/3`.
+  An argument named like the integration variable also stays free in the
+  integrand of a definite or indefinite integral.
 - **Replacing a function keeps a boxed argument error when the same parameter
   still requires the same type** (CE-2950). If `g` requires an integer and `m`
   holds `1.5`, changing the body of `g` keeps the type of the boxed `g(m)` at
