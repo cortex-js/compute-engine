@@ -2648,7 +2648,8 @@ export function functionLowering(
     parameter: number | string
   ): V => {
     if (!p.width && p.lane !== 'rows') return raw;
-    const v = type(raw).lane === 'rows' ? raw : (lists.matrixRows(e, raw) ?? raw);
+    const v =
+      type(raw).lane === 'rows' ? raw : (lists.matrixRows(e, raw) ?? raw);
     const label = () =>
       `an argument of \`${e.operator}\` for the parameter ${parameter}`;
     if (p.lane === 'rows' && type(v).lane !== 'rows')
@@ -2657,7 +2658,10 @@ export function functionLowering(
         `${label()}, a list of lists of two lengths not stated, that is not a list of lists of run-time length`
       );
     if (p.width && !cx.rowWidths.has(v))
-      decline(op, `${label()}, a matrix, whose rows can have different lengths`);
+      decline(
+        op,
+        `${label()}, a matrix, whose rows can have different lengths`
+      );
     if (
       p.lane === 'rows' &&
       p.element === 'integer' &&

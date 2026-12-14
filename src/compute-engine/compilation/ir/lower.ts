@@ -1416,8 +1416,7 @@ function lowerOnce(
   // A mixed opaque field is admitted only at a copy into a constructor.
   // Check it at each read, even when the bindings have not changed.
   const reusable = (m: SavedValue) =>
-    type(m.v).opaque !== 'mixed' &&
-    m.reads.every(([n, v]) => bound(n) === v);
+    type(m.v).opaque !== 'mixed' && m.reads.every(([n, v]) => bound(n) === v);
 
   /** `Lowering.realParams`. */
   const realParams = new Set<V>();
@@ -9215,11 +9214,32 @@ function lowerOnce(
   );
 
   const {
-    local, asRecordType, assign, addTo, replaceAt, listCopy,
-    listLocal, knownListLocal, rebuiltOnly, wholeLocal,
+    local,
+    asRecordType,
+    assign,
+    addTo,
+    replaceAt,
+    listCopy,
+    listLocal,
+    knownListLocal,
+    rebuiltOnly,
+    wholeLocal,
   } = assignmentLowering(cx, {
-    options, wide, arrays, colors, lists, records, lookup, writable,
-    stageWrite, facts, knownElements, isEmptyList, emptyKnown, emptyList, tuple,
+    options,
+    wide,
+    arrays,
+    colors,
+    lists,
+    records,
+    lookup,
+    writable,
+    stageWrite,
+    facts,
+    knownElements,
+    isEmptyList,
+    emptyKnown,
+    emptyList,
+    tuple,
   });
 
   /** The result of the entry, `v` or its parts: a row at an index known at

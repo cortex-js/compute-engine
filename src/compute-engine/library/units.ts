@@ -35,7 +35,11 @@ import {
   type DimensionVector,
   type UnitExpression,
 } from './unit-data.js';
-import { isMeasurement, measurementAffine, measurementMultiply } from './measurement-arithmetic.js';
+import {
+  isMeasurement,
+  measurementAffine,
+  measurementMultiply,
+} from './measurement-arithmetic.js';
 import { asRational } from '../boxed-expression/numerics.js';
 import { order } from '../boxed-expression/order.js';
 import { gcd as bigGcd } from '../numerics/numeric-bigint.js';
@@ -425,16 +429,26 @@ export function unitOperand(ce: ComputeEngine, unit: Expression): Expression {
   // Accept the interval spellings in MathJSON too, including rates.
   if (isSymbol(unit) && INTERVAL_ALIASES[unit.symbol])
     return ce.symbol(INTERVAL_ALIASES[unit.symbol], { autoDeclare: false });
-  if (isFunction(unit) && ['Divide', 'Multiply', 'Power'].includes(unit.operator)) {
+  if (
+    isFunction(unit) &&
+    ['Divide', 'Multiply', 'Power'].includes(unit.operator)
+  ) {
     const args = unit.ops.map((x, i) =>
-      (unit.operator === 'Power' && i > 0) || isString(x) ? x : unitOperand(ce, x)
+      (unit.operator === 'Power' && i > 0) || isString(x)
+        ? x
+        : unitOperand(ce, x)
     );
-    return args.every((x, i) => x === unit.ops[i]) ? unit : ce._fn(unit.operator, args);
+    return args.every((x, i) => x === unit.ops[i])
+      ? unit
+      : ce._fn(unit.operator, args);
   }
   if (!isString(unit)) return unit;
-  const parsed = parseUnitDSL(unit.string.replace(
-    /Δ°[CF]|[\p{L}\p{N}_]+/gu, (word) => INTERVAL_ALIASES[word] ?? word
-  ));
+  const parsed = parseUnitDSL(
+    unit.string.replace(
+      /Δ°[CF]|[\p{L}\p{N}_]+/gu,
+      (word) => INTERVAL_ALIASES[word] ?? word
+    )
+  );
   if (parsed === null) return ce.error(['unexpected-argument', unit.string]);
   // A unit name is not a variable: it is boxed resolve-only, and is not
   // declared in the current scope.
@@ -717,9 +731,13 @@ export function exactLinearFactor(
   from: UnitExpression,
   to: UnitExpression
 ): [bigint, bigint] | undefined {
-  const interval = someUnitSymbol(from, isTemperatureInterval) ||
+  const interval =
+    someUnitSymbol(from, isTemperatureInterval) ||
     someUnitSymbol(to, isTemperatureInterval);
-  if (!interval && !someUnitSymbol(from, (u) => getExpressionDimension(u)?.[8] === 1))
+  if (
+    !interval &&
+    !someUnitSymbol(from, (u) => getExpressionDimension(u)?.[8] === 1)
+  )
     return undefined;
   const map = exactUnitConversion(from, to);
   if (!map || map.piPower !== 0 || map.offset[0] !== 0n) return undefined;

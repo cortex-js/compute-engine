@@ -8368,18 +8368,32 @@ export class Parser {
     }
     // A signed temperature literal is a reading below zero. Keep the
     // sign on its magnitude so a sum cannot mistake it for subtraction.
-    if (operandToken.type === 'NUMBER' && sigils.length === 1 && sigils[0] === '-') {
+    if (
+      operandToken.type === 'NUMBER' &&
+      sigils.length === 1 &&
+      sigils[0] === '-'
+    ) {
       const args = fnOps(operand);
       const unit = args?.[3];
       if (
-        args?.[0] === 'Apply' && typeof unit === 'object' && unit !== null &&
-        'str' in unit && ['degC', 'degF', 'K'].includes(unit.str)
+        args?.[0] === 'Apply' &&
+        typeof unit === 'object' &&
+        unit !== null &&
+        'str' in unit &&
+        ['degC', 'degF', 'K'].includes(unit.str)
       ) {
         const signed = foldSignedNumber(args[2], true);
-        if (signed) return this.wrap(
-          ['Apply', args[1], this.wrap(signed, start, operandToken.end), unit],
-          start, this.previousEnd()
-        );
+        if (signed)
+          return this.wrap(
+            [
+              'Apply',
+              args[1],
+              this.wrap(signed, start, operandToken.end),
+              unit,
+            ],
+            start,
+            this.previousEnd()
+          );
       }
     }
     return this.applyPrefix(sigils, operand, start);

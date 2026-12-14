@@ -2249,7 +2249,8 @@ export function listLowering(cx: Lowering) {
     }
     if (isNumber(x)) return x.isExact !== true || x.type.matches('integer');
     return (
-      isFunction(x, 'List') && x.ops.every((y) => compareAsDoubles(y, allowHeld))
+      isFunction(x, 'List') &&
+      x.ops.every((y) => compareAsDoubles(y, allowHeld))
     );
   };
   const exactDoubles = (x: Expression) => compareAsDoubles(x, true);
@@ -2558,7 +2559,11 @@ export function listLowering(cx: Lowering) {
     // parameter is optional, is a comparator there).
     if (isSymbol(g) && rowOfHead(cx.rows, g.symbol)?.arity === 'variadic')
       decline(e, '`Sort` by a variadic operator');
-    const { names: params, site: f, body } = literalOf(
+    const {
+      names: params,
+      site: f,
+      body,
+    } = literalOf(
       e,
       g,
       callbackArity(g),

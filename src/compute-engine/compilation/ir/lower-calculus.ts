@@ -2,7 +2,11 @@
  *  Each lowering owns its quadrature state and element bindings. */
 import type { Type } from '../../../common/type/types.js';
 import type { Expression } from '../../global-types.js';
-import { isFunction, isNumber, isSymbol } from '../../boxed-expression/type-guards.js';
+import {
+  isFunction,
+  isNumber,
+  isSymbol,
+} from '../../boxed-expression/type-guards.js';
 import { fixedListIntegrals, trigProductOf } from '../../library/calculus.js';
 import {
   trigPlanFits,
@@ -15,7 +19,13 @@ import {
   intervalQuadratureSize,
 } from '../interval-quadrature.js';
 import { logSpaceProduct } from '../../symbolic/log-space-product.js';
-import { isSubLane, scalarType, type Length, type Region, type V } from './ir.js';
+import {
+  isSubLane,
+  scalarType,
+  type Length,
+  type Region,
+  type V,
+} from './ir.js';
 import { rowOfHead, rowOfOp, type OperatorRow } from './operators.js';
 import {
   decline,
@@ -50,8 +60,18 @@ export function calculusLowering(
   context: CalculusContext
 ) {
   const {
-    b, rows, scalar, type, interval, bigint, value, region, withFrame,
-    apply, branch, isLibrary,
+    b,
+    rows,
+    scalar,
+    type,
+    interval,
+    bigint,
+    value,
+    region,
+    withFrame,
+    apply,
+    branch,
+    isLibrary,
   } = cx;
   const {
     facts,
@@ -408,7 +428,9 @@ export function calculusLowering(
       // time, where the bound encloses every draw.
       const closed =
         interval && e.operator === 'Integrate' && e.isPure
-          ? closedRegion(() => integralClosedForm(e.ops, options.varsTexts ?? {}))
+          ? closedRegion(() =>
+              integralClosedForm(e.ops, options.varsTexts ?? {})
+            )
           : undefined;
       const integrand = literal?.ops[0] ?? f;
       const product = trigProduct(e, bounds, name, integrand);

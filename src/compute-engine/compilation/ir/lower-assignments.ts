@@ -3,15 +3,39 @@
 import { isSubtype } from '../../../common/type/subtype.js';
 import type { Type } from '../../../common/type/types.js';
 import type { Expression } from '../../global-types.js';
-import { isDictionary, isFunction, isSymbol } from '../../boxed-expression/type-guards.js';
 import {
-  elementIndex, elementType, integerAsReal, isRecord, isSubLane, isSubType,
-  looseRecord, sameFields, scalarType, typeToString, widensTo,
-  type FieldType, type IRType, type Lane, type V,
+  isDictionary,
+  isFunction,
+  isSymbol,
+} from '../../boxed-expression/type-guards.js';
+import {
+  elementIndex,
+  elementType,
+  integerAsReal,
+  isRecord,
+  isSubLane,
+  isSubType,
+  looseRecord,
+  sameFields,
+  scalarType,
+  typeToString,
+  widensTo,
+  type FieldType,
+  type IRType,
+  type Lane,
+  type V,
 } from './ir.js';
 import {
-  decline, LANE_MISMATCH, OUTSIDE_PROFILE, typeMismatch, WidenList,
-  type Binding, type Decline, type Fn, type Lowering, type LowerOptions,
+  decline,
+  LANE_MISMATCH,
+  OUTSIDE_PROFILE,
+  typeMismatch,
+  WidenList,
+  type Binding,
+  type Decline,
+  type Fn,
+  type Lowering,
+  type LowerOptions,
 } from './lower-context.js';
 import { inputType, tupleAxis } from './lower-functions.js';
 import type { arrayLowering } from './lower-arrays.js';
@@ -45,13 +69,38 @@ type AssignmentContext = {
 
 export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   const {
-    b, type, value, moved, scalar, wholeRows, rowsElements, tuples,
-    constant, apply, list, branch, bigint, widen,
+    b,
+    type,
+    value,
+    moved,
+    scalar,
+    wholeRows,
+    rowsElements,
+    tuples,
+    constant,
+    apply,
+    list,
+    branch,
+    bigint,
+    widen,
   } = cx;
   const ce = cx.root.engine;
   const {
-    options, wide, arrays, colors, lists, records, lookup, writable,
-    stageWrite, facts, knownElements, isEmptyList, emptyKnown, emptyList, tuple,
+    options,
+    wide,
+    arrays,
+    colors,
+    lists,
+    records,
+    lookup,
+    writable,
+    stageWrite,
+    facts,
+    knownElements,
+    isEmptyList,
+    emptyKnown,
+    emptyList,
+    tuple,
   } = context;
 
   const local = (s: Expression, v: V, lane: Lane): V => {
@@ -921,7 +970,15 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   };
 
   return {
-    local, asRecordType, assign, addTo, replaceAt, listCopy,
-    listLocal, knownListLocal, rebuiltOnly, wholeLocal,
+    local,
+    asRecordType,
+    assign,
+    addTo,
+    replaceAt,
+    listCopy,
+    listLocal,
+    knownListLocal,
+    rebuiltOnly,
+    wholeLocal,
   };
 }

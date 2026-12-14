@@ -25,7 +25,7 @@ list literal.
 | `lower.ts`                     | The one walk: the head's binding, the constructs, scopes and arms                                 | Optimize; spell                          |
 | `lower-assignments.ts`         | Assignments, updates and mutable list locals                                                      |                                          |
 | `lower-lists.ts`               | List sources (an input, a `Range`, a build), reductions, `Max` and `Min`, the list operators      |                                          |
-| `lower-calculus.ts`            | Integrals, quadrature and numerical derivatives                                                    |                                          |
+| `lower-calculus.ts`            | Integrals, quadrature and numerical derivatives                                                   |                                          |
 | `lower-functions.ts`           | User functions by definition, signatures, the fixed point of their effects                        |                                          |
 | `lower-matrices.ts`            | The matrix operators ("Matrices"): builds of the elements, or a kernel of the runtime             |                                          |
 | `lower-arrays.ts`              | The mutable arrays ("Arrays"): the cells, the store, `Swap`, `ArrayFrom`, the names that hold one |                                          |
@@ -3662,34 +3662,34 @@ tuple; a result that is a tuple of such elements or of real or integer scalars
 point body of that length. With an unconstrained result (no result declaration,
 `any`, `unknown` or `value`), the lowered body can also settle a list under the
 same conditions as `list<unknown>` below. A result declared `number` still
-excludes a list. A result declared `tensor` has no stated rank. A flat
-numeric list in the lowered body settles the rank and the lane, as in
-`G(t) = H(X(t), Y(t)) / g(t)` in `neyret/37c316659d`. The declaration alone
-does not settle a recursive call or an input.
-A result that is a list of elements of no stated type
-(`list<unknown>`, `list<unknown^3>`, `list<tuple<unknown, unknown>^9>`, as the
-engine infers it for parameters of no stated type: `v(a, b) := [a, b]`) is the
-shape of the body, lowered with the parameter types of the first call: a flat
-list of numbers or booleans, or a list of points, of the lengths that the type
-states (the engine types a call of it as its body, with the argument types).
-Elements of a union of a number and a list (`list<list<any> | number>`) decline
-(R3: a declaration settles them), as do a recursive call of such a function and
-a rank of 2 that is not a list of points. A parameter of no declared type, or of
-a type that is not a scalar (`collection<any> | tuple`, inferred from
-`PointX(p)` in the body), takes the point of its argument at the function's
-first call: the arguments of that call are lowered before the function, and a
-parameter whose lowered argument is a point (a tuple of real or integer numbers)
-is a point of its length, whatever the static type of the argument (a parameter
-passed on, `(1 − t)·a + t·b`); one function per binding, as for a list parameter
-below. `C_mod(C_mul(A, X(x, y)))` of three functions assigned with no
-declaration compiles on both targets. A later call with an argument of another
-shape declines, naming the function and the parameter. A call maps over a list
-argument, binds it whole or declines as the interpreter decides for that
-parameter (`listMapsAt()`, read from the signature of the binding, or of the
-literal for a name declared with the bare type `function`, whose annotated
-parameters then have the type of their annotation): the interpreter maps a list
-only at a parameter declared `broadcastable<T>` (`broadcastableParamSlots()`),
-and the parameter takes a `T` (`broadcastable<real>` of a flat list is mapped,
+excludes a list. A result declared `tensor` has no stated rank. A flat numeric
+list in the lowered body settles the rank and the lane, as in
+`G(t) = H(X(t), Y(t)) / g(t)` in `neyret/37c316659d`. The declaration alone does
+not settle a recursive call or an input. A result that is a list of elements of
+no stated type (`list<unknown>`, `list<unknown^3>`,
+`list<tuple<unknown, unknown>^9>`, as the engine infers it for parameters of no
+stated type: `v(a, b) := [a, b]`) is the shape of the body, lowered with the
+parameter types of the first call: a flat list of numbers or booleans, or a list
+of points, of the lengths that the type states (the engine types a call of it as
+its body, with the argument types). Elements of a union of a number and a list
+(`list<list<any> | number>`) decline (R3: a declaration settles them), as do a
+recursive call of such a function and a rank of 2 that is not a list of points.
+A parameter of no declared type, or of a type that is not a scalar
+(`collection<any> | tuple`, inferred from `PointX(p)` in the body), takes the
+point of its argument at the function's first call: the arguments of that call
+are lowered before the function, and a parameter whose lowered argument is a
+point (a tuple of real or integer numbers) is a point of its length, whatever
+the static type of the argument (a parameter passed on, `(1 − t)·a + t·b`); one
+function per binding, as for a list parameter below. `C_mod(C_mul(A, X(x, y)))`
+of three functions assigned with no declaration compiles on both targets. A
+later call with an argument of another shape declines, naming the function and
+the parameter. A call maps over a list argument, binds it whole or declines as
+the interpreter decides for that parameter (`listMapsAt()`, read from the
+signature of the binding, or of the literal for a name declared with the bare
+type `function`, whose annotated parameters then have the type of their
+annotation): the interpreter maps a list only at a parameter declared
+`broadcastable<T>` (`broadcastableParamSlots()`), and the parameter takes a `T`
+(`broadcastable<real>` of a flat list is mapped,
 `broadcastable<tuple<real, real>>` of a list of points declines); every other
 parameter binds its argument whole (P1 and P2 of
 `docs/plans/2026-11-28-parameter-binding-model.md`). In a signature with no
@@ -3858,15 +3858,15 @@ only as a whole. `ND(f, x)` of a function literal of one parameter is the same
 region, the parameter bound at the point: the interpreter's `ND` runs the same
 stencil (`stencilDerivativeAt()`).
 
-For `Apply(Derivative(g, k), a)`, JavaScript can use the same region over
-`g(t)` with `k` in place of 1 (CE-1945). The order must be a literal 1, 2 or
-3, and `g` must be a pure user function or function literal of one parameter.
-The engine must leave the whole `Derivative(g, k)` unevaluated, as when
-differentiation exceeds its size limit. Then `N()` runs the same stencil
-(`numericDerivativeOfApply()`). As in any call, free names in the body
-resolve where `g` is defined. A partial closed form that still contains
-`Derivative(Min, 1, 0)` stays unevaluated in the interpreter and declines.
-GLSL and interval mode have no numerical fallback.
+For `Apply(Derivative(g, k), a)`, JavaScript can use the same region over `g(t)`
+with `k` in place of 1 (CE-1945). The order must be a literal 1, 2 or 3, and `g`
+must be a pure user function or function literal of one parameter. The engine
+must leave the whole `Derivative(g, k)` unevaluated, as when differentiation
+exceeds its size limit. Then `N()` runs the same stencil
+(`numericDerivativeOfApply()`). As in any call, free names in the body resolve
+where `g` is defined. A partial closed form that still contains
+`Derivative(Min, 1, 0)` stays unevaluated in the interpreter and declines. GLSL
+and interval mode have no numerical fallback.
 
 `EvaluateAt(f, a)` of a function literal of one parameter is `Apply(f, a)`, and
 `EvaluateAt(f, a, b)` is `Apply(f, b) - Apply(f, a)`, on every target; at two
@@ -3877,27 +3877,26 @@ parameter, index or `vars` name, and its body is pure): it is the number that
 and so does every `Limit` in the interval mode: the interpreter computes a
 symbolic limit at each point first, which no kernel of the runtime reproduces
 (the numeric limit is NaN at a jump near the point: CE-1232). Otherwise the node
-declines: with no closed form (`D(f, (x, 2))` has no stencil), under an
-angular unit other than radians, when
-the node or the result has more than `CLOSED_SIZE` nodes counted on every path,
-and when the result reads a name that the walk binds other than as an input and
-that the node does not read, or that a value that the node reaches reads: the
-body of a user function that it calls or names, an expression that a name of it
-holds (`foreign()`: `w(t) = a·t²` in
+declines: with no closed form (`D(f, (x, 2))` has no stencil), under an angular
+unit other than radians, when the node or the result has more than `CLOSED_SIZE`
+nodes counted on every path, and when the result reads a name that the walk
+binds other than as an input and that the node does not read, or that a value
+that the node reaches reads: the body of a user function that it calls or names,
+an expression that a name of it holds (`foreign()`: `w(t) = a·t²` in
 `Sum(Apply(Derivative(w), a), Limits(a, 1, 3))`). An
 `Apply(Derivative(g, k…), a…)` of a total order of 3 or more of a body that
-`prefersJetDerivative()` selects for forward mode skips symbolic expansion.
-For a third derivative, the numerical route first checks that even the
-first derivative stays unevaluated. The engine reuses that failed step for
-higher orders, as for the 37 nested radicals of `neyret/7kn7eakzkd`.
-The time of the engine's differentiation is bounded by its own limit
-(`MAX_DERIVATIVE_NODES`): `D(r(x), x, x, x)` of a radical `r` of four levels
-takes about 4 s, of five about 10 s, and declines; a function whose body applies
-its own derivative declines after about 9 s. There is no forward-mode lowering
-and no vector stencil (a body that is a list or a point). A function value other
-than the literal of a `Map`, a `Filter`, an `Apply` or the root declines. A name
-of a library operator of a row in the place of a literal of a `Map`, a `Filter`
-or the root is the literal `(p1, …, pn) ↦ Op(p1, …, pn)`, as the interpreter
+`prefersJetDerivative()` selects for forward mode skips symbolic expansion. For
+a third derivative, the numerical route first checks that even the first
+derivative stays unevaluated. The engine reuses that failed step for higher
+orders, as for the 37 nested radicals of `neyret/7kn7eakzkd`. The time of the
+engine's differentiation is bounded by its own limit (`MAX_DERIVATIVE_NODES`):
+`D(r(x), x, x, x)` of a radical `r` of four levels takes about 4 s, of five
+about 10 s, and declines; a function whose body applies its own derivative
+declines after about 9 s. There is no forward-mode lowering and no vector
+stencil (a body that is a list or a point). A function value other than the
+literal of a `Map`, a `Filter`, an `Apply` or the root declines. A name of a
+library operator of a row in the place of a literal of a `Map`, a `Filter` or
+the root is the literal `(p1, …, pn) ↦ Op(p1, …, pn)`, as the interpreter
 applies it (`operatorLiteral()`): at the arity of its row, or for a variadic row
 the number of lists of the `Map`, 1 for a `Filter` and 2 for the root (the
 combiner of the `Reduce` of the engine: `Reduce(L, Max, 0)` compiles `Max` as

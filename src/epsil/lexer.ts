@@ -459,7 +459,10 @@ export class Lexer {
   private scanSymbol(): Token {
     const start = this.pos;
     // Keep the degree sign with the interval symbol in a unit suffix.
-    if (this.source.startsWith('Δ°C', start) || this.source.startsWith('Δ°F', start)) {
+    if (
+      this.source.startsWith('Δ°C', start) ||
+      this.source.startsWith('Δ°F', start)
+    ) {
       this.pos += 3;
       return this.makeToken('SYMBOL', start, {
         text: this.source[start + 2] === 'C' ? 'deltaK' : 'deltaF',

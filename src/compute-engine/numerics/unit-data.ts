@@ -360,13 +360,17 @@ function informationUnit(bits: bigint): UnitEntry {
   };
 }
 
-for (const [symbol, bits] of [['bit', 1n], ['B', 8n]] as const) {
+for (const [symbol, bits] of [
+  ['bit', 1n],
+  ['B', 8n],
+] as const) {
   UNIT_TABLE[symbol] = informationUnit(bits);
   INFORMATION_PREFIXES.forEach((prefix, i) => {
     const power = BigInt(i + 1);
     UNIT_TABLE[prefix + symbol] = informationUnit(bits * 1000n ** power);
-    UNIT_TABLE[prefix.toUpperCase() + 'i' + symbol] =
-      informationUnit(bits * 1024n ** power);
+    UNIT_TABLE[prefix.toUpperCase() + 'i' + symbol] = informationUnit(
+      bits * 1024n ** power
+    );
   });
 }
 

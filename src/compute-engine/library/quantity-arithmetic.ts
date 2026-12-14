@@ -235,13 +235,21 @@ export function quantityAdd(
   }
   if (quantities.length === 0) return undefined;
 
-  if (unitExprs.some((ue) => isTemperatureInterval(ue) || isTemperatureReading(ue))) {
+  if (
+    unitExprs.some(
+      (ue) => isTemperatureInterval(ue) || isTemperatureReading(ue)
+    )
+  ) {
     const negated = quantities.map(
       (_, i) => rawOps?.length === ops.length && isNegatedOperand(rawOps[i])
     );
-    if (negated.some(Boolean) || unitExprs.some((u) =>
-      isTemperatureInterval(u) || u === 'degC' || u === 'degF'
-    )) return temperatureSum(ce, quantities, unitExprs, negated);
+    if (
+      negated.some(Boolean) ||
+      unitExprs.some(
+        (u) => isTemperatureInterval(u) || u === 'degC' || u === 'degF'
+      )
+    )
+      return temperatureSum(ce, quantities, unitExprs, negated);
   }
 
   // Find the unit with the largest scale factor
@@ -321,8 +329,11 @@ export function quantityAdd(
 // A negated reading in a sum denotes subtraction even when its scale
 // has no offset (K or a prefixed kelvin).
 export function isTemperatureReading(ue: UnitExpression | null): boolean {
-  return typeof ue === 'string' && !isTemperatureInterval(ue) &&
-    areCompatibleUnits(ue, 'K');
+  return (
+    typeof ue === 'string' &&
+    !isTemperatureInterval(ue) &&
+    areCompatibleUnits(ue, 'K')
+  );
 }
 
 /**
@@ -370,22 +381,31 @@ function temperatureSum(
   negated: ReadonlyArray<boolean>
 ): Expression | undefined {
   const readings = unitExprs.filter((ue) => !isTemperatureInterval(ue));
-  const positive = unitExprs.filter((ue, i) => !isTemperatureInterval(ue) && !negated[i]);
+  const positive = unitExprs.filter(
+    (ue, i) => !isTemperatureInterval(ue) && !negated[i]
+  );
   if (readings.length === 1 && positive.length === 0 && quantities.length > 1) {
     const reading = unitExprs.indexOf(readings[0]);
     const interval = unitExprs.findIndex(isTemperatureInterval);
-    return incompatibleUnits(ce, quantities[reading].op2, quantities[interval].op2);
+    return incompatibleUnits(
+      ce,
+      quantities[reading].op2,
+      quantities[interval].op2
+    );
   }
   let result = 'K';
   if (readings.length === 0) {
     result = unitExprs.includes('deltaK') ? 'deltaK' : 'deltaF';
   } else if (readings.length === 2 * positive.length) {
-    result = positive.length === 1 && positive[0] === 'degF' ? 'deltaF' : 'deltaK';
+    result =
+      positive.length === 1 && positive[0] === 'degF' ? 'deltaF' : 'deltaK';
   } else if (readings.length === 1 && typeof positive[0] === 'string') {
     result = positive[0];
   }
-  const target = result === 'deltaF' ? 'degF' : result === 'deltaK' ? 'K' : result;
-  const intervalTarget = target === 'degF' ? 'deltaF' : target === 'degC' ? 'deltaK' : target;
+  const target =
+    result === 'deltaF' ? 'degF' : result === 'deltaK' ? 'K' : result;
+  const intervalTarget =
+    target === 'degF' ? 'deltaF' : target === 'degC' ? 'deltaK' : target;
   const unit = ce.symbol(result, { autoDeclare: false });
 
   // For intervals use only the slope of the target scale.
@@ -394,7 +414,8 @@ function temperatureSum(
   for (let i = 0; i < quantities.length; i++) {
     const ue = unitExprs[i];
     const map = exactUnitConversion(
-      ue, isTemperatureInterval(ue) ? intervalTarget : target
+      ue,
+      isTemperatureInterval(ue) ? intervalTarget : target
     );
     if (map === null || map.piPower !== 0) return undefined;
     factors.push(map.factor);

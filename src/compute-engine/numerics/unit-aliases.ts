@@ -1,12 +1,21 @@
 // Only multiples apply to information. In particular dB stays a decibel.
 export const INFORMATION_PREFIXES = [
-  'k', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y', 'R', 'Q',
+  'k',
+  'M',
+  'G',
+  'T',
+  'P',
+  'E',
+  'Z',
+  'Y',
+  'R',
+  'Q',
 ] as const;
 
 export const INTERVAL_ALIASES: Readonly<Record<string, string>> = {
-  __proto__: null as never,
-  deltaC: 'deltaK',
-  deltaT: 'deltaK',
+  '__proto__': null as never,
+  'deltaC': 'deltaK',
+  'deltaT': 'deltaK',
   'ΔK': 'deltaK',
   'Δ°C': 'deltaK',
   'Δ°F': 'deltaF',
@@ -92,7 +101,9 @@ export const UNIT_ALIASES: Readonly<Record<string, string>> = {
   byte: 'B',
   bytes: 'B',
   bits: 'bit',
-  ...Object.fromEntries(INFORMATION_PREFIXES.map((prefix) => [prefix + 'b', prefix + 'bit'])),
+  ...Object.fromEntries(
+    INFORMATION_PREFIXES.map((prefix) => [prefix + 'b', prefix + 'bit'])
+  ),
   // Compound
   mph: 'mi/h',
   rpm: 'turn/min',
