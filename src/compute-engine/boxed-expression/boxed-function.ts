@@ -263,6 +263,7 @@ import {
   collectionTypeBesideAbsence,
   isAbsenceOnlyType,
   staticShapeOfType,
+  countWalkEvaluatesElements,
   impureCountIsReadByWalk,
 } from '../collection-utils.js';
 import {
@@ -27960,8 +27961,31 @@ type PulledWalk = {
  * form when no element was pulled). Every other exception is thrown again.
  */
 function pulledByOneWalk(expr: Expression): PulledWalk | undefined {
-  const cap = expr.engine.maxCollectionSize;
   const walk = RepeatableWalk.of(expr);
+  const pulled = pullsWithinCap(walk, expr.engine.maxCollectionSize);
+  if (pulled === undefined) return undefined;
+  return {
+    walk,
+    pulls: pulled.pulls,
+    count: pulled.complete ? pulled.pulls : undefined,
+  };
+}
+
+/**
+ * Pulls the elements of `walk`, without evaluating them, and stops after
+ * `cap` elements. The result is `undefined` when the walk passes `cap`
+ * elements or misses elements (`RepeatableWalk.incomplete`). Otherwise it is
+ * the number of elements pulled, and whether the walk reached its end:
+ * `complete` is `false` for a walk that gave up with
+ * `iteration-limit-exceeded` (an unbroken run of duplicates or of rejected
+ * elements, a keyed merge over an element that is not an entry). That is not
+ * a size result: a later walk of `walk` meets the same cancellation. Every
+ * other exception is thrown again.
+ */
+function pullsWithinCap(
+  walk: RepeatableWalk,
+  cap: number
+): { pulls: number; complete: boolean } | undefined {
   let pulls = 0;
   let complete = true;
   try {
@@ -27978,7 +28002,7 @@ function pulledByOneWalk(expr: Expression): PulledWalk | undefined {
     complete = false;
   }
   if (walk.incomplete) return undefined;
-  return { walk, pulls, count: complete ? pulls : undefined };
+  return { pulls, complete };
 }
 
 /** The steps of `materialize()`: see `MaterializationSteps`. */
@@ -28005,22 +28029,32 @@ function* materializationSteps(
   if (listedView instanceof BoxedFunction)
     return yield* materializationSteps(listedView, def, options, route);
 
-  // A full materialization, on the synchronous route, of a view whose count
-  // is read by a walk that the element memo may not keep
-  // (`impureCountIsReadByWalk()`: `Take(Filter(1..5, keep), 3)` where `keep`
-  // changes a variable) pulls every element of the view by one walk of its
-  // iterator (`pulledByOneWalk()`), and the loop below reads that walk
-  // again. The loop would otherwise read the emptiness, the count and the
-  // elements of the view, and each read walks the source again: the `Take`
-  // called `keep` 21 times, `Filter(1..5, keep)` 19 times. On the
-  // asynchronous route, `impureCountIsReadByWalk()` is `false` for a view
-  // with an asynchronous walk, and the buffered walk reads the others once.
+  // A full materialization of a view whose count is read by a walk that the
+  // element memo may not keep (`impureCountIsReadByWalk()`:
+  // `Take(Filter(1..5, keep), 3)` where `keep` changes a variable) pulls
+  // every element of the view by one walk of its iterator
+  // (`pulledByOneWalk()`), and the loop below reads that walk again. The loop
+  // would otherwise read the emptiness, the count and the elements of the
+  // view, and each read walks the source again: the `Take` called `keep` 21
+  // times, `Filter(1..5, keep)` 19 times. This is the same on the
+  // asynchronous route: `impureCountIsReadByWalk()` is `false` for a view
+  // with an asynchronous walk, so such a view has the same elements on both
+  // routes, and the buffered asynchronous walk is not made for it.
+  //
+  // Only a view whose walk evaluates what the read of its count evaluates
+  // is pulled (`countWalkEvaluatesElements()`). The walk of a `Map` over a
+  // `Filter` also applies the callback of the `Map`, and the walk of a
+  // comprehension evaluates its body: with more elements than
+  // `maxCollectionSize`, the materialization keeps the lazy form, and the
+  // pull would have evaluated them for elements that are then discarded.
+  // Such a view is read by its count and then its elements, and each read
+  // walks the `Filter` (CE-3011).
   let pulled: PulledWalk | undefined;
   if (
-    route === undefined &&
     options?.materialization === true &&
     !expr.type.matches('string') &&
     impureCountIsReadByWalk(expr) &&
+    countWalkEvaluatesElements(expr) &&
     expr.isFiniteCollection === true &&
     expr.isEnumerableCollection === true
   ) {
@@ -28046,7 +28080,7 @@ function* materializationSteps(
   // joined, not listed (`evaluateStringPreservingCollection()`), which
   // does not read this walk yet: it is read as before.
   const stepped =
-    route === undefined || expr.type.matches('string')
+    pulled !== undefined || route === undefined || expr.type.matches('string')
       ? undefined
       : BufferedSteps.of(expr, route);
   try {
@@ -28226,23 +28260,10 @@ function* materializationLoop(
       // The same count on the buffered asynchronous walk.
       if (!(yield* stepped.countsWithin(cap))) return expr;
     } else {
-      let n = 0;
+      // A walk that passes the cap, or that missed elements, cannot give the
+      // full list.
       walk ??= RepeatableWalk.of(expr);
-      try {
-        for (const _ of walk.walk()) {
-          n += 1;
-          if (n > cap) return expr;
-        }
-      } catch (e) {
-        if (
-          !(e instanceof CancellationError) ||
-          e.cause !== 'iteration-limit-exceeded'
-        )
-          throw e;
-      }
-      // A walk that missed elements (see `RepeatableWalk.incomplete`) cannot
-      // give the full list.
-      if (walk.incomplete) return expr;
+      if (pullsWithinCap(walk, cap) === undefined) return expr;
     }
   }
 

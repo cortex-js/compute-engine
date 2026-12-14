@@ -275,4 +275,83 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
     expect(value).toBe('[1,...]');
     expect(Number(calls)).toBeLessThan(1100);
   });
+
+  // The view, materialized in full on `route` (`evaluate()` or
+  // `evaluateAsync()`), the calls of `keep`, and the calls of `double`, a
+  // callback for a `Map` or a comprehension over the view.
+  async function materializeOn(
+    route: 'sync' | 'async',
+    view: (filter: unknown) => unknown,
+    maxCollectionSize?: number
+  ): Promise<[string, string, string]> {
+    const ce = new ComputeEngine();
+    if (maxCollectionSize !== undefined)
+      ce.maxCollectionSize = maxCollectionSize;
+    for (const name of ['calls', 'doubled'])
+      ce.declare(name, { type: 'integer', value: 0 });
+    const counting = (counter: string, body: unknown) =>
+      ce.box([
+        'Function',
+        ['Block', ['Assign', counter, ['Add', counter, 1]], body],
+        'j',
+      ] as any);
+    ce.declare('keep', '(integer) scope -> boolean');
+    ce.assign('keep', counting('calls', ['Greater', 'j', 0]));
+    ce.declare('double', '(integer) scope -> integer');
+    ce.assign('double', counting('doubled', ['Multiply', 2, 'j']));
+    const boxed = ce.box(view(['Filter', ['Range', 1, 5], 'keep']) as any);
+    const value =
+      route === 'sync'
+        ? boxed.evaluate({ materialization: true })
+        : await boxed.evaluateAsync({ materialization: true });
+    return [
+      value.toString(),
+      ce.box('calls').evaluate().toString(),
+      ce.box('doubled').evaluate().toString(),
+    ];
+  }
+
+  // `evaluateAsync()` read the emptiness, the count and the elements of the
+  // view one at a time, as `evaluate()` did: the `Take` called `keep` 21
+  // times.
+  test.each<[string, (f: unknown) => unknown, string, string]>([
+    ['Take(f, 3)', (f) => ['Take', f, 3], '[1,2,3]', '3'],
+    ['Slice(f, 2, 3)', (f) => ['Slice', f, 2, 3], '[2,3]', '3'],
+    ['Filter', (f) => f, '[1,2,3,4,5]', '5'],
+    ['Drop(f, 2)', (f) => ['Drop', f, 2], '[3,4,5]', '5'],
+    ['Reverse(f)', (f) => ['Reverse', f], '[5,4,3,2,1]', '5'],
+  ])('evaluateAsync: %s', async (_, view, value, calls) => {
+    expect(await materializeOn('async', view)).toEqual([value, calls, '0']);
+  });
+
+  // The walk of a `Map` over the filter applies the callback of the `Map`,
+  // and the walk of a comprehension evaluates its body, which their counts
+  // do not. Such a view is not pulled by one walk: it is read by its count
+  // first, so one that is larger than `maxCollectionSize` stays lazy, and
+  // the callback is not applied for elements that would be discarded. The
+  // number of calls of `keep` is not tested: each read walks the filter
+  // (CE-3011).
+  describe.each(['sync', 'async'] as const)(
+    'a view that applies a callback of its own, %s',
+    (route) => {
+      const views: [string, (f: unknown) => unknown][] = [
+        ['Map', (f) => ['Map', 'double', f]],
+        [
+          'Comprehension',
+          (f) => ['Comprehension', ['double', 'x'], ['Element', 'x', f]],
+        ],
+      ];
+
+      test.each(views)('%s, within the cap', async (_, view) => {
+        const [value, , doubled] = await materializeOn(route, view);
+        expect([value, doubled]).toEqual(['[2,4,6,8,10]', '5']);
+      });
+
+      test.each(views)('%s, larger than the cap', async (operator, view) => {
+        const [value, , doubled] = await materializeOn(route, view, 2);
+        expect(value.startsWith(`${operator}(`)).toBe(true);
+        expect(doubled).toBe('0');
+      });
+    }
+  );
 });

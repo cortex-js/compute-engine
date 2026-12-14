@@ -776,6 +776,27 @@ function countIsReadByWalk(xs: Expression): boolean {
 }
 
 /**
+ * For a collection whose count is read by a walk (`countBeforeListing()`):
+ * whether that walk evaluates all that a walk of the elements of `xs`
+ * evaluates. It does for a `Filter`, a `TakeWhile` and a `DropWhile`, and for
+ * a view whose count follows such a source. A walk of the elements of a `Map`
+ * also applies its callback, and one of a comprehension evaluates its body.
+ */
+export function countWalkEvaluatesElements(xs: Expression): boolean {
+  if (!isFunction(xs)) return false;
+  switch (xs.operator) {
+    case 'Filter':
+    case 'TakeWhile':
+    case 'DropWhile':
+      return true;
+  }
+  return (
+    VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE.has(xs.operator) &&
+    countWalkEvaluatesElements(xs.op1)
+  );
+}
+
+/**
  * Whether the count of `xs` is read by a walk (`countBeforeListing()`) and
  * `xs` is not transitively pure, so that the element memo may not keep the
  * walk (a callback that changes a variable): each read of the count or of
