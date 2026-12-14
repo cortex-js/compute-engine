@@ -1,4 +1,4 @@
-import { HARD_RESERVED_WORDS } from './reserved-words.js';
+import { HARD_RESERVED_WORDS, LITERAL_WORDS } from './reserved-words.js';
 import type { Token } from './tokens.js';
 
 //
@@ -45,7 +45,7 @@ export function isFunctionHeader(
  * header, a keyword) is skipped with its commas.
  *
  * When the innermost bracket around `start` is a `{` that starts an
- * argument of the call (`f(1, {a -> 2, ▮`, `f(opts: {▮`), `dictionary` says
+ * argument of the call (`f(1, {a: 2, ▮`, `f(opts: {▮`), `dictionary` says
  * where `start` is in that literal.
  * @internal */
 export function callAt(
@@ -186,12 +186,17 @@ export function dictionaryAt(
       tokens[j].precededByLinebreak &&
       tokens[j - 1].type !== 'COMMA' &&
       // An operator at the end of a line or at the start of the next one
-      // continues the value (`width -> 1 +` then `2`).
+      // continues the value (`width: 1 +` then `2`).
       tokens[j - 1].type !== 'OPERATOR' &&
       tokens[j].type !== 'OPERATOR'
     )
       break;
-    if (depth === 0 && j === entryStart && isSeparator(tokens[j + 1])) {
+    if (depth === 0 && j === entryStart) {
+      const shorthand =
+        (type === 'VERBATIM_SYMBOL' ||
+          (type === 'SYMBOL' && !LITERAL_WORDS.has(tokens[j].text))) &&
+        ['COMMA', 'CLOSE_BRACE'].includes(tokens[j + 1]?.type);
+      if (!shorthand && !isSeparator(tokens[j + 1])) continue;
       const key = keyOf(tokens[j]);
       if (key !== undefined) written.push(key);
     }

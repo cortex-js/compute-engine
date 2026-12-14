@@ -669,7 +669,7 @@ describe('REVIEW FIXES OF THE RULES OF BLOCK LOCALS', () => {
           'd',
         ]).value
       ).toBe('{"a" -> 3}');
-      expect(epsil('let d = {"a" -> 3}\nd["a"]').codes).toEqual([]);
+      expect(epsil('let d = {"a": 3}\nd["a"]').codes).toEqual([]);
     });
 
     test('the attribute keys and an empty dictionary are valid', () => {
@@ -702,9 +702,9 @@ describe('REVIEW FIXES OF THE RULES OF BLOCK LOCALS', () => {
 
     test('a `Declare` call in an Epsil program gives the static error', () => {
       expect(
-        epsil('do { Declare(d, "unknown", {"a" -> 3}); d }').codes
+        epsil('do { Declare(d, "unknown", {"a": 3}); d }').codes
       ).toEqual(['invalid-declaration-attribute']);
-      expect(epsil('Declare(d, "unknown", {"a" -> 3})\nd').codes).toEqual([
+      expect(epsil('Declare(d, "unknown", {"a": 3})\nd').codes).toEqual([
         'invalid-declaration-attribute',
       ]);
     });

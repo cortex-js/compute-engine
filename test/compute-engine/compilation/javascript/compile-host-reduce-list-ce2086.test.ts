@@ -20,7 +20,7 @@ const PRELUDE = `
 function pts(points: list<tuple<real, real>>) { reduce(points, (acc: list, p: any) => [...acc, N(p[1], 15), N(p[2], 15)], []) }
 function shape(kind: string, geom: list) { (kind, geom) }
 type G = record{kind: string, geom: list<real>}
-function G(kind: string, geom: list<real>) -> G { {kind -> kind, geom -> geom} }
+function G(kind: string, geom: list<real>) -> G { {kind: kind, geom: geom} }
 function step(acc: list, p: real) { [...acc, p] }
 function flat(points: list<tuple<real, real>>) { listFrom(flatten(map(p => [N(p[1], 15), N(p[2], 15)], points))) }
 `;
@@ -88,7 +88,7 @@ describe('a list that Reduce builds, given to a function of the host', () => {
     ],
     [
       'the polyline of a function, in a record',
-      '(t: real) => host({kind -> "p", geom -> pts([(0, 0), (1, t)])})',
+      '(t: real) => host({kind: "p", geom: pts([(0, 0), (1, t)])})',
       { dict: { kind: 'p', geom: [0, 0, 1, 0.5] } },
     ],
     [
@@ -185,7 +185,7 @@ describe('a list that ListFrom builds, given to a function of the host (CE-2170)
     ],
     [
       'the polyline of a function that flattens a map, in a record',
-      '(t: real) => host({kind -> "p", geom -> flat([(0, 0), (1, t)])})',
+      '(t: real) => host({kind: "p", geom: flat([(0, 0), (1, t)])})',
       { dict: { kind: 'p', geom: [0, 0, 1, 0.5] } },
     ],
     [

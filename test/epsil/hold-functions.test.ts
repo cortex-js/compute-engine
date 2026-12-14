@@ -533,7 +533,7 @@ describe('hold: a held parameter', () => {
 
   test('only the marked argument is held; the other one is evaluated', () => {
     const { value } = fresh();
-    expect(value(`let a = 3; ${PLOT}; plot(a + 1, {title -> "A"})`)).toEqual([
+    expect(value(`let a = 3; ${PLOT}; plot(a + 1, {title: "A"})`)).toEqual([
       'List',
       'Add',
       { dict: { title: 'A' } },
@@ -548,17 +548,17 @@ describe('hold: a held parameter', () => {
   test('an argument of the wrong type is a static error, as without `hold`', () => {
     const { run } = fresh();
     for (const source of [
-      `${PLOT}; plot(x => x^2, {title -> 5})`,
-      `${PLOT}; const o = {title -> 5}; plot(x => x^2, o)`,
-      `${PLOT}; let t: integer = 3; plot(x => x^2, {title -> t})`,
-      `${PLOT}; plot(x => x^2, {titel -> "A"})`,
+      `${PLOT}; plot(x => x^2, {title: 5})`,
+      `${PLOT}; const o = {title: 5}; plot(x => x^2, o)`,
+      `${PLOT}; let t: integer = 3; plot(x => x^2, {title: t})`,
+      `${PLOT}; plot(x => x^2, {titel: "A"})`,
     ])
       expect(staticCodes(run, source)).toEqual(['static-type-error']);
   });
 
   test('a variable of the wrong type is the error when the call runs', () => {
     const { value } = fresh();
-    const result = value(`${PLOT}; let o = {title -> 5}; plot(x => x^2, o)`);
+    const result = value(`${PLOT}; let o = {title: 5}; plot(x => x^2, o)`);
     expect(Array.isArray(result) && result[0]).toBe('Error');
     expect(JSON.stringify(result)).toContain('incompatible-type');
   });
@@ -1327,7 +1327,7 @@ describe('hold: a caller local in a nested held call', () => {
       )
     ).toBe(10);
     expect(
-      value('hold id(e) = e; function f(p) { id(id({"a" -> p})) }; f(10)')
+      value('hold id(e) = e; function f(p) { id(id({"a": p})) }; f(10)')
     ).toEqual({ dict: { a: 10 } });
     // The key of an entry written as a tuple is not a read either.
     expect(
@@ -1912,7 +1912,7 @@ describe('hold: an argument that changes a local of the caller', () => {
     ).toBe(9);
     expect(
       value(
-        'hold id(e) = e; function f() { let r = {arr -> arrayFrom([1, 2], "integer")}; id(do { r.arr[1] = 7; 0 }); r.arr[1] }; f()'
+        'hold id(e) = e; function f() { let r = {arr: arrayFrom([1, 2], "integer")}; id(do { r.arr[1] = 7; 0 }); r.arr[1] }; f()'
       )
     ).toBe(7);
     // A container that a call gives: `q` is read, not stored.
@@ -2077,9 +2077,9 @@ describe('hold: a caller local below a node that is not a read', () => {
     }
     // In a value of a dictionary.
     expect(
-      value(`${H}function f(p) { id(id({"a" -> id(Numerator(p/x))})) }; f(2)`)
+      value(`${H}function f(p) { id(id({"a": id(Numerator(p/x))})) }; f(2)`)
     ).toEqual({ dict: { a: 2 } });
-    for (const arg of ['{"a" -> Expand(p*x)}', 'id({"a" -> Expand(p*x)})'])
+    for (const arg of ['{"a": Expand(p*x)}', 'id({"a": Expand(p*x)})'])
       expect(value(`${H}function f(p) { id(${arg}) }; f(2)`)).toEqual(ERR('p'));
     // At every depth, and for a `let` local of a block of the caller.
     expect(

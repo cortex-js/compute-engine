@@ -115,8 +115,8 @@ const t = do {
     const result = executeEpsil(
       new ComputeEngine(),
       `
-let d: dictionary<any> = {"a" -> ${first}, "b" -> 0}
-for i in 1..40 { d = {"a" -> d, "b" -> d} }
+let d: dictionary<any> = {"a": ${first}, "b": 0}
+for i in 1..40 { d = {"a": d, "b": d} }
 d
 `
     );
@@ -242,8 +242,8 @@ let v = [u, u]
     const { value } = executeEpsil(
       new ComputeEngine(),
       `
-let d: dictionary<any> = {"a" -> 0, "b" -> sinn(1)}
-{"p" -> d, "q" -> d}
+let d: dictionary<any> = {"a": 0, "b": sinn(1)}
+{"p": d, "q": d}
 `
     );
     const shared = withSharedJson(() => value.json) as unknown[][];

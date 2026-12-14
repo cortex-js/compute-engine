@@ -7,9 +7,9 @@ isKaprekar(n) = do {
   if length(ds) == 1 {
     n == 1
   } else {
-    any(1..(length(ds) - 1), i => do {
+    any(1..(length(ds) - 1), i => {
       let lo = fromDigits(drop(ds, i))
-      lo > 0 && fromDigits(take(ds, i)) + lo == n
+      lo > 0 and fromDigits(take(ds, i)) + lo == n
     })
   }
 }

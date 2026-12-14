@@ -39,7 +39,7 @@ describe('CE-2634: narrowing of a local in the arm of a type test', () => {
           SHAPE,
           'function f(w: real, x: real | dictionary) -> real { let r = x\n if r is dictionary { shape(w, r) } else { w } }',
         ],
-        'f(1, {->}) + f(5, 2)'
+        'f(1, {}) + f(5, 2)'
       )
     ).toEqual({ messages: [], value: 6 });
   });
@@ -51,7 +51,7 @@ describe('CE-2634: narrowing of a local in the arm of a type test', () => {
           SHAPE,
           'function f(w: real, x: real | dictionary) -> real { let r: real | dictionary = x\n if r is dictionary { shape(w, r) } else { w + r } }',
         ],
-        'f(1, {->}) + f(1, 2)'
+        'f(1, {}) + f(1, 2)'
       )
     ).toEqual({ messages: [], value: 4 });
   });
@@ -63,7 +63,7 @@ describe('CE-2634: narrowing of a local in the arm of a type test', () => {
           SHAPE,
           'function f(w: real, x: real | dictionary) -> real { const r = x\n if r is dictionary { shape(w, r) } else { w } }',
         ],
-        'f(1, {->}) + f(5, 2)'
+        'f(1, {}) + f(5, 2)'
       )
     ).toEqual({ messages: [], value: 6 });
   });
@@ -72,7 +72,7 @@ describe('CE-2634: narrowing of a local in the arm of a type test', () => {
     expect(
       run(
         [SHAPE],
-        'const g: real | dictionary = {->}\n if g is dictionary { shape(1, g) } else { 0 }'
+        'const g: real | dictionary = {}\n if g is dictionary { shape(1, g) } else { 0 }'
       )
     ).toEqual({ messages: [], value: 1 });
   });
@@ -84,7 +84,7 @@ describe('CE-2634: narrowing of a local in the arm of a type test', () => {
           SHAPE,
           'function f(x: real | dictionary) -> real { let r = x\n let n = 1\n while n < 2 { n = n + 1\n if r is dictionary { n = n + shape(1, r) } }\n n }',
         ],
-        'f({->}) + f(2)'
+        'f({}) + f(2)'
       )
     ).toEqual({ messages: [], value: 5 });
   });
@@ -96,7 +96,7 @@ describe('CE-2634: narrowing of a local in the arm of a type test', () => {
           SHAPE,
           'function f(w: real, x: real | dictionary) -> real { let r = x\n if r is dictionary { const g = () => shape(w, r)\n g() } else { w } }',
         ],
-        'f(1, {->}) + f(5, 2)'
+        'f(1, {}) + f(5, 2)'
       )
     ).toEqual({ messages: [], value: 6 });
   });
@@ -154,7 +154,7 @@ describe('CE-2634: narrowing of a local in the arm of a type test', () => {
     expect(
       run(
         [SHAPE],
-        'let g: real | dictionary = {->}\n if g is dictionary { shape(1, g) } else { 0 }'
+        'let g: real | dictionary = {}\n if g is dictionary { shape(1, g) } else { 0 }'
       ).messages
     ).toEqual(['expected `dictionary`, got `dictionary | real` at `g`']);
   });
@@ -166,6 +166,6 @@ describe('CE-2634: narrowing of a local in the arm of a type test', () => {
       'function f(x: real | dictionary) { const r = x\n if r is real { r } else { 0 } }'
     );
     expect(ce.box('f').type.toString()).toBe('(x: dictionary | real) -> real');
-    expect(executeEpsil(ce, 'f(2) + f({->})').value?.json).toBe(2);
+    expect(executeEpsil(ce, 'f(2) + f({})').value?.json).toBe(2);
   });
 });

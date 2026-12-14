@@ -78,21 +78,21 @@ describe('A SET IS WRITTEN WITH ITS CONSTRUCTOR', () => {
 
   test('braces make a dictionary: {} is the empty dictionary', () => {
     expect(run('{}')).toBe('{}');
-    expect(run('let d = {a -> 1}\n{...d, b -> 2}')).toBe(
+    expect(run('let d = {a: 1}\n{...d, b: 2}')).toBe(
       '{"a": 1, "b": 2}'
     );
-    expect(run('let d = {a -> 1}\nlet e = {b -> 2}\n{...d, ...e}')).toBe(
+    expect(run('let d = {a: 1}\nlet e = {b: 2}\n{...d, ...e}')).toBe(
       '{"a": 1, "b": 2}'
     );
     expect(run('function f(o = {}) { o }\nf()')).toBe('{}');
   });
 
   test.each([
-    ['{"a":1, b:-2}', '{"a" -> 1, b -> -2}'],
-    ['{f: x => x + 1}', '{f -> (x => x + 1)}'],
-    ['{b: x ?? 2}', '{b -> (x ?? 2)}'],
-    ['{k: 2 * k for k in ks}', '{k -> 2 * k for k in ks}'],
-    ['match d { {a: n: integer} => n }', 'match d { {a -> n: integer} => n }'],
+    ['{"a":1, b:-2}', '{"a": 1, b: -2}'],
+    ['{f: x => x + 1}', '{f: (x => x + 1)}'],
+    ['{b: x ?? 2}', '{b: (x ?? 2)}'],
+    ['{k: 2 * k for k in ks}', '{k: (2 * k) for k in ks}'],
+    ['match d { {a: n: integer} => n }', 'match d { {"a": n: integer} => n }'],
   ])('a colon introduces a dictionary value or pattern: %s', (source, equivalent) => {
     const [parsed, errors] = parseEpsil(source);
     expect(errors).toEqual([]);

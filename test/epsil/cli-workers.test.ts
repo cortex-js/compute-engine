@@ -93,7 +93,7 @@ function fitProgram(): string {
   const data = xs.map((x, i) => `(${x}, ${ys[i]})`).join(', ');
   return [
     `let data = [${data}]`,
-    'let r = findFit(data, a * cos(b * x + c) + d * x + 2.718281828459045, [a, b, c, d], [x], {"global" -> {"b" -> [0.3, 120], "c" -> [0, 6.28]}})',
+    'let r = findFit(data, a * cos(b * x + c) + d * x + 2.718281828459045, [a, b, c, d], [x], {"global": {"b": [0.3, 120], "c": [0, 6.28]}})',
     '[r.route, r.parameters]',
   ].join('\n');
 }
@@ -394,7 +394,7 @@ describe('the --workers option: Ctrl-C in the REPL', () => {
     const ys = [4.3, 1.18, 0.01, 1.48, 3.44];
     const data = xs.map((x, i) => `(${x}, ${ys[i]})`).join(', ');
     input.write(
-      `let fit = findFit([${data}], a * cos(b * x + c) + d * logGamma(x + c), [a, b, c, d], [x], {"global" -> {"b" -> [0.1, 6], "c" -> [0, 6.28]}})\n` +
+      `let fit = findFit([${data}], a * cos(b * x + c) + d * logGamma(x + c), [a, b, c, d], [x], {"global": {"b": [0.1, 6], "c": [0, 6.28]}})\n` +
         'keep + 1\n'
     );
     await waitFor(() => running > 0, 5);

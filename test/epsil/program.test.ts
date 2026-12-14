@@ -104,7 +104,7 @@ describe('Program uses one sequence on every execution route', () => {
     const ce = new ComputeEngine();
     ce.assign('y', 10);
     ce.declare('held', { lazy: true, evaluate: (ops, { engine }) => engine._fn('Hold', ops) });
-    const result = executeEpsil(ce, 'const ns={H->held}; ns.H(y*z)');
+    const result = executeEpsil(ce, 'const ns={H:held}; ns.H(y*z)');
     expect(result.value.toString()).toBe('Hold(y * z)');
     expect(result.diagnostics).toEqual([]);
   });

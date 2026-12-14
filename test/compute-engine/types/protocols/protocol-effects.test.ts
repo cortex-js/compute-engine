@@ -602,7 +602,7 @@ type Fig = tuple<n: integer> is Drawable {
   test('a dot call whose bare name a local value takes must declare `scope`', () => {
     expect(
       runWriter(
-        'function f(v) { let update = 3; v.update({alpha -> 0.5}) }\nf(Fig(1))'
+        'function f(v) { let update = 3; v.update({alpha: 0.5}) }\nf(Fig(1))'
       )
     ).toEqual({
       errors: ['scope-not-declared'],
@@ -611,7 +611,7 @@ type Fig = tuple<n: integer> is Drawable {
     });
     expect(
       runWriter(
-        'function f(v) scope { let update = 3; v.update({alpha -> 0.5}) }\nf(Fig(1))'
+        'function f(v) scope { let update = 3; v.update({alpha: 0.5}) }\nf(Fig(1))'
       )
     ).toEqual({ errors: [], value: 'Fig(2)', count: '1' });
   });
@@ -626,11 +626,11 @@ g(Fig(1))`)
 
   test('a local function and a top-level function of the name, and the qualified call', () => {
     for (const source of [
-      'function f(v) { let update = (x) => x; v.update({alpha -> 0.5}) }',
-      'function update(x: string) -> string { x }\nfunction f(v) { v.update({alpha -> 0.5}) }',
-      'function f(v) { v.(Drawable.update)({alpha -> 0.5}) }',
+      'function f(v) { let update = (x) => x; v.update({alpha: 0.5}) }',
+      'function update(x: string) -> string { x }\nfunction f(v) { v.update({alpha: 0.5}) }',
+      'function f(v) { v.(Drawable.update)({alpha: 0.5}) }',
       // The call by the qualified name is the same call (CE-2932).
-      'function f(v) { Drawable.update(v, {alpha -> 0.5}) }',
+      'function f(v) { Drawable.update(v, {alpha: 0.5}) }',
     ])
       expect([source, runWriter(`${source}\nf(Fig(1))`)]).toEqual([
         source,
@@ -641,7 +641,7 @@ g(Fig(1))`)
   test('a call by the qualified name has the effects and the type of the qualified member call (CE-2932)', () => {
     expect(
       runWriter(
-        'function f(v) scope { Drawable.update(v, {alpha -> 0.5}) }\nf(Fig(1))'
+        'function f(v) scope { Drawable.update(v, {alpha: 0.5}) }\nf(Fig(1))'
       )
     ).toEqual({ errors: [], value: 'Fig(2)', count: '1' });
 
@@ -678,7 +678,7 @@ h(5)`
 type number is Scaler { function scale(self, k: real) -> real { self * k } }
 function g(a, b) { 100 }
 function f(Scaler) { Scaler.scale(3, 4) }
-f({scale -> g})`
+f({scale: g})`
     );
     expect(diagnostics).toEqual([]);
     expect(value.toString()).toBe('100');

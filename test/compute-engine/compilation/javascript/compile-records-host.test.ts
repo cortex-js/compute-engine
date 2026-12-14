@@ -251,7 +251,7 @@ const WITNESSES = [
   // stated union type, whose body is lowered as boxed again with that
   // parameter of type `any` (CE-2734).
   '(t: real) => draw(rect(t / 100 + 1))',
-  '(t: real) => draw(rect(t, {r -> 1}))',
+  '(t: real) => draw(rect(t, {r: 1}))',
   '(t: real) => draw(rectAt(t, (1, 2)))',
 ];
 

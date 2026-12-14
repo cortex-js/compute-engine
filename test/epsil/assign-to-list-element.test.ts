@@ -483,7 +483,7 @@ describe('an assignment to a list element that is refused', () => {
   test('a string key among several positions is the parse error `assignment-to-list-element`', () => {
     // `ReplaceAt` writes the entry of a key in one dictionary only. The parse
     // reports it, over the statement.
-    const source = 'let d = {"a" -> [1, 2]}\nd["a"][1] = 5\nd';
+    const source = 'let d = {"a": [1, 2]}\nd["a"][1] = 5\nd';
     const { diagnostics } = run(source);
     expect(diagnostics.map((d) => d.message[0])).toEqual([
       'assignment-to-list-element',
@@ -519,10 +519,10 @@ describe('an assignment to a list element that is refused', () => {
 
 describe('an assignment to an entry of a dictionary rebinds the dictionary', () => {
   // `d["k"] = v` is `Assign(d, ReplaceAt(d, "k", v))`: a copy of `d` with
-  // the entry `k -> v`, added or replaced (CE-2074).
+  // the entry `k: v`, added or replaced (CE-2074).
 
   test('the parsed form', () => {
-    expect(lastStatement('let d = {"a" -> 1}\nd["b"] = 2')).toEqual([
+    expect(lastStatement('let d = {"a": 1}\nd["b"] = 2')).toEqual([
       'Assign',
       'd',
       ['ReplaceAt', 'd', "'b'", 2],
@@ -530,9 +530,9 @@ describe('an assignment to an entry of a dictionary rebinds the dictionary', () 
   });
 
   test.each([
-    ['a new key', 'let d = {"a" -> 1}\nd["b"] = 2\nd["b"]', 2],
-    ['a key that is there', 'let d = {"a" -> 1}\nd["a"] = 5\nd["a"]', 5],
-    ['a key in a variable', 'let d = {"a" -> 1}\nlet k = "b"\nd[k] = 2\nd["b"]', 2],
+    ['a new key', 'let d = {"a": 1}\nd["b"] = 2\nd["b"]', 2],
+    ['a key that is there', 'let d = {"a": 1}\nd["a"] = 5\nd["a"]', 5],
+    ['a key in a variable', 'let d = {"a": 1}\nlet k = "b"\nd[k] = 2\nd["b"]', 2],
     ['the empty dictionary', 'let d = {}\nd["a"] = 1\nd["b"] = 2\nd["a"] + d["b"]', 3],
   ])('%s', (_name, source, expected) => {
     expect(codes(source)).toEqual([]);
@@ -542,12 +542,12 @@ describe('an assignment to an entry of a dictionary rebinds the dictionary', () 
   });
 
   test('the entries keep their order, and a new key is last', () => {
-    const { value } = run('let d = {"a" -> 1, "b" -> 2}\nd["a"] = 3\nd["c"] = 4\nkeys(d)');
+    const { value } = run('let d = {"a": 1, "b": 2}\nd["a"] = 3\nd["c"] = 4\nkeys(d)');
     expect(value.json).toEqual(['List', "'a'", "'b'", "'c'"]);
   });
 
   test('another name that holds the old dictionary keeps it', () => {
-    const { value } = run('let d = {"a" -> 1}\nlet e = d\nd["b"] = 2\nd["a"] = 5\n(d, e)');
+    const { value } = run('let d = {"a": 1}\nlet e = d\nd["b"] = 2\nd["a"] = 5\n(d, e)');
     expect(value.json).toEqual(['Tuple', { dict: { a: 5, b: 2 } }, { dict: { a: 1 } }]);
   });
 
@@ -557,21 +557,21 @@ describe('an assignment to an entry of a dictionary rebinds the dictionary', () 
   });
 
   test('a declared dictionary type', () => {
-    const { value } = run('let d: dictionary<integer> = {"a" -> 1}\nd["b"] = 2\nd');
+    const { value } = run('let d: dictionary<integer> = {"a": 1}\nd["b"] = 2\nd');
     expect(value.json).toEqual({ dict: { a: 1, b: 2 } });
   });
 
   test('a value of another type is refused, and the dictionary is kept', () => {
     // The type of `d` is `dictionary<number>`, the widened values of its
     // first value, as a list keeps its widened element type.
-    const source = 'let d = {"a" -> 1}\nd["b"] = "x"\nd';
+    const source = 'let d = {"a": 1}\nd["b"] = "x"\nd';
     const { value, diagnostics } = run(source);
     expect(value.json).toEqual({ dict: { a: 1 } });
     expect(JSON.stringify(diagnostics)).toContain('dictionary<number>');
   });
 
   test('a `const` dictionary gives the error of an assignment to the constant', () => {
-    const source = 'const d = {"a" -> 1}\nd["b"] = 2\nd';
+    const source = 'const d = {"a": 1}\nd["b"] = 2\nd';
     expect(codes(source)).toEqual(['constant-assignment']);
     expect(run(source).value.json).toEqual({ dict: { a: 1 } });
   });
@@ -580,28 +580,28 @@ describe('an assignment to an entry of a dictionary rebinds the dictionary', () 
     // The type of the local is `dictionary<number>`: the record keys are not
     // a contract of the local, and the call is judged by the value.
     const fn = 'function area(r: record{w: real, h: real}) { r.w * r.h }\n';
-    expect(run(`${fn}let p = {w -> 2, h -> 3}\narea(p)`).value.json).toBe(6);
-    expect(JSON.stringify(run(`${fn}let p = {w -> 2}\narea(p)`).value.json)).toContain(
+    expect(run(`${fn}let p = {w: 2, h: 3}\narea(p)`).value.json).toBe(6);
+    expect(JSON.stringify(run(`${fn}let p = {w: 2}\narea(p)`).value.json)).toContain(
       'incompatible-type'
     );
     // An optional field can be left out.
     const g = 'function g(r: record{w: real, h: real?}) { r.w }\n';
-    expect(run(`${g}let p = {w -> 2}\ng(p)`).value.json).toBe(2);
+    expect(run(`${g}let p = {w: 2}\ng(p)`).value.json).toBe(2);
     // A local whose first value is one of two records.
     expect(
       run(
-        `${g}let c = true\nlet p = if (c) { {w -> 1} } else { {w -> 1, h -> 2} }\ng(p)`
+        `${g}let c = true\nlet p = if (c) { {w: 1} } else { {w: 1, h: 2} }\ng(p)`
       ).value.json
     ).toBe(1);
     // A record in a list keeps its fields.
-    expect(run(`${fn}let ps = [{w -> 2, h -> 3}]\narea(ps[1])`).value.json).toBe(6);
+    expect(run(`${fn}let ps = [{w: 2, h: 3}]\narea(ps[1])`).value.json).toBe(6);
   });
 
   test('a write in a later program adds a key that a call needs', () => {
     const ce = new ComputeEngine();
     executeEpsil(
       ce,
-      'function area(r: record{w: real, h: real}) { r.w * r.h }\nlet p = {w -> 2}'
+      'function area(r: record{w: real, h: real}) { r.w * r.h }\nlet p = {w: 2}'
     );
     const r = executeEpsil(ce, 'p["h"] = 3\narea(p)');
     expect(r.diagnostics).toEqual([]);
@@ -610,21 +610,21 @@ describe('an assignment to an entry of a dictionary rebinds the dictionary', () 
 
   test('a transparent alias of a dictionary type is widened as its definition', () => {
     const source =
-      'type alias D = dictionary<integer>\nfunction make() -> D { {a -> 1} }\nlet d = make()\nd["b"] = 2.5\nd';
+      'type alias D = dictionary<integer>\nfunction make() -> D { {a: 1} }\nlet d = make()\nd["b"] = 2.5\nd';
     expect(run(source).value.json).toEqual({ dict: { a: 1, b: 2.5 } });
   });
 
   test('a declared dictionary type stays a contract at a parameter', () => {
     const fn = 'function f(d: dictionary<integer>) { 1 }\n';
-    expect(codes(`${fn}let d: dictionary<real> = {a -> 1.5}\nf(d)`)).toContain(
+    expect(codes(`${fn}let d: dictionary<real> = {a: 1.5}\nf(d)`)).toContain(
       'incompatible-type'
     );
-    expect(codes(`${fn}let e = {a -> 1}\ne["b"] = 2\nf(e)`)).toEqual([]);
+    expect(codes(`${fn}let e = {a: 1}\ne["b"] = 2\nf(e)`)).toEqual([]);
     expect(run(`${fn}let e = {}\nf(e)`).value.json).toBe(1);
   });
 
   test('a key with no value is an error, and the dictionary keeps its value', () => {
-    const r = run('let d = {"a" -> 1}\nd[k] = 2\nd');
+    const r = run('let d = {"a": 1}\nd[k] = 2\nd');
     expect(r.value.json).toEqual({ dict: { a: 1 } });
     expect(r.diagnostics.map((d) => d.message[3])).toContain(
       'assignment-to-list-element'
@@ -633,10 +633,10 @@ describe('an assignment to an entry of a dictionary rebinds the dictionary', () 
 
   test('the type of a local whose first value is a dictionary or a record', () => {
     const typeOf = (init: string) => run(`let d = ${init}\ntype(d)`).value.json;
-    expect(typeOf('{"a" -> 1, "b" -> 2.5}')).toEqual(['TypeFrom', "'dictionary<number>'"]);
+    expect(typeOf('{"a": 1, "b": 2.5}')).toEqual(['TypeFrom', "'dictionary<number>'"]);
     expect(typeOf('{}')).toEqual(['TypeFrom', "'dictionary<unknown>'"]);
     // A record with values of several types keeps its fields.
-    expect(typeOf('{ok -> true, x -> 1}')).toEqual([
+    expect(typeOf('{ok: true, x: 1}')).toEqual([
       'TypeFrom',
       "'record{ok: boolean, x: integer}'",
     ]);

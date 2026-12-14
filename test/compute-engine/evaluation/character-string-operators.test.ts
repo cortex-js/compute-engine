@@ -7,7 +7,7 @@
  * value model"). A character and the one-character string with the same
  * content are the same value (`isSame`), so each string operator reads a
  * character operand as that string: `ToUpperCase("abc"[1])` is the STRING
- * `"A"`, and `{a -> 1}["a"[1]]` is `1`.
+ * `"A"`, and `{a: 1}["a"[1]]` is `1`.
  *
  * Each operator is checked on two routes: a MathJSON expression boxed with
  * `ce.box(...)`, and an Epsil program, which also runs the static pre-pass
@@ -282,7 +282,7 @@ describe('the Epsil route: the static pre-pass and the evaluation accept a chara
     ['stringJoin(xs, c)', 'stringJoin(["x", "y"], "-"[1])', '"x-y"'],
     // `True` prints with quotes.
     ['isMatch(c, pattern)', 'isMatch("a7"[2], RegExp("[0-9]"))', '"True"'],
-    ['{a -> 1}[c]', 'let c = "abc"[1]\n{a -> 1}[c]', '1'],
+    ['{a: 1}[c]', 'let c = "abc"[1]\n{a: 1}[c]', '1'],
   ])('%s', (_label, source, expected) => {
     expect(run(source)).toBe(expected);
   });
@@ -316,7 +316,7 @@ describe('the Epsil route: the static pre-pass and the evaluation accept a chara
   test('a dictionary lookup with each character of a string', () => {
     expect(
       run(
-        'let complement = {G -> "C", C -> "G", T -> "A", A -> "U"}\n' +
+        'let complement = {G: "C", C: "G", T: "A", A: "U"}\n' +
           'stringJoin(map(c => complement[c] ?? "?", characters("GATC")), "")'
       )
     ).toBe('"CUAG"');

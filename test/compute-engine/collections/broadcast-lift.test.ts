@@ -370,7 +370,7 @@ describe('BROADCAST ELIGIBILITY: function-typed parameters', () => {
     expect(runEpsil(prog('c: tuple<number, number>', '(0, 1)'))).toBe(
       '[box(10),box(20)]'
     );
-    expect(runEpsil(prog('c: dictionary<number>', '{lo -> 0}'))).toBe(
+    expect(runEpsil(prog('c: dictionary<number>', '{lo: 0}'))).toBe(
       '[box(10),box(20)]'
     );
   });

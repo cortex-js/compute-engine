@@ -425,7 +425,7 @@ describe('Join over operands that may hold a set or a dictionary', () => {
   }
 
   test('a function that joins two dictionaries', () => {
-    const v = epsil('h(a, b) = join(a, b)\nh({"x" -> 1}, {"y" -> 2})');
+    const v = epsil('h(a, b) = join(a, b)\nh({"x": 1}, {"y": 2})');
     expect(v.toString()).toBe('{"x" -> 1, "y" -> 2}');
   });
 });

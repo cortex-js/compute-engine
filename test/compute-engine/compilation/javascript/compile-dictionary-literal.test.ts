@@ -24,10 +24,10 @@ const PRELUDE = `
 /** Functions that give a function of the host a dictionary with a tuple
  *  value. They are declared after `figureDraw`. */
 const HOST_PRELUDE = `
-  function options(t: real) { {p -> (t, 1)} }
-  function drawWith(t: real) { let q = (t, 1); figureDraw({p -> q}) }
-  function drawOf(t: real) { let d = {p -> (t, 1)}; figureDraw(d) }
-  function drawValue(t: real) { let d = {p -> (t, 1), w -> t}; figureDraw((d.p, d.w)) }
+  function options(t: real) { {p: (t, 1)} }
+  function drawWith(t: real) { let q = (t, 1); figureDraw({p: q}) }
+  function drawOf(t: real) { let d = {p: (t, 1)}; figureDraw(d) }
+  function drawValue(t: real) { let d = {p: (t, 1), w: t}; figureDraw((d.p, d.w)) }
 `;
 
 /** An engine with the prelude, the function `f` of `body` (a function of
@@ -97,26 +97,26 @@ function expectDeclines(
 
 describe('a dictionary literal compiles on JavaScript', () => {
   test('length counts the keys of a dictionary', () => {
-    expectAgrees('let d = {w -> t, a -> 3}; length(d)');
-    expectAgrees('length({->})');
+    expectAgrees('let d = {w: t, a: 3}; length(d)');
+    expectAgrees('length({})');
   });
 
   test.each([
     // The witness of CE-1771: `d["w"]` and `d.w`.
-    'let d = {w -> t, fill -> "red"}; d["w"] + 1',
-    'let d = {w -> t, fill -> "red"}; d.w + 1',
+    'let d = {w: t, fill: "red"}; d["w"] + 1',
+    'let d = {w: t, fill: "red"}; d.w + 1',
     // A string value.
-    'let d = {w -> t, fill -> "red"}; d.fill',
+    'let d = {w: t, fill: "red"}; d.fill',
     // A tuple value.
-    'let d = {w -> t, p -> (t, 3)}; d.p[2] * t',
+    'let d = {w: t, p: (t, 3)}; d.p[2] * t',
     // Two arms of one set of keys.
-    'let d = {w -> t} if t > 0 else {w -> 2 * t}; d.w',
+    'let d = {w: t} if t > 0 else {w: 2 * t}; d.w',
     // A parameter of type `any` that holds the dictionary.
-    'width({w -> t, fill -> "red"})',
+    'width({w: t, fill: "red"})',
   ])('%s', (body) => expectAgrees(body));
 
   test('the result of the program is an object of the keys', () => {
-    const { ce } = engine('{w -> t, fill -> "red"}');
+    const { ce } = engine('{w: t, fill: "red"}');
     const r = compileTo(ce);
     if (!r.ok) throw new Error(r.message);
     expect(r.result.run({ t: 2 })).toEqual({ w: 2, fill: 'red' });
@@ -138,15 +138,15 @@ function hostProgram(call: string) {
 describe('a function of the host', () => {
   test.each([
     // The case of the issue: a figure styled by an options dictionary.
-    'figureDraw(styled((t, 0), {fill -> "red", w -> t}))',
+    'figureDraw(styled((t, 0), {fill: "red", w: t}))',
     // The dictionary itself.
-    'figureDraw({w -> t, fill -> "red"})',
+    'figureDraw({w: t, fill: "red"})',
     // A tuple, a list, a tuple of tuples and a dictionary as values
     // (CE-1802).
-    'figureDraw({p -> (t, 1)})',
-    'figureDraw({dash -> [t, 4, 2]})',
-    'figureDraw({bounds -> ((t, 0), (1, t)), fill -> "red"})',
-    'figureDraw({style -> {dash -> (4, t)}, w -> t})',
+    'figureDraw({p: (t, 1)})',
+    'figureDraw({dash: [t, 4, 2]})',
+    'figureDraw({bounds: ((t, 0), (1, t)), fill: "red"})',
+    'figureDraw({style: {dash: (4, t)}, w: t})',
     // A local that holds the tuple, and one that holds the dictionary.
     'drawWith(t)',
     'drawOf(t)',
@@ -170,7 +170,7 @@ describe('a function of the host', () => {
   });
 
   test('a dictionary argument is a dictionary of the engine', () => {
-    const { received, result } = hostProgram('figureDraw({w -> t})');
+    const { received, result } = hostProgram('figureDraw({w: t})');
     result.run(2);
     expect(isDictionary(received[0])).toBe(true);
     expect(received[0].json).toEqual({ dict: { w: 2 } });
@@ -180,22 +180,22 @@ describe('a function of the host', () => {
 describe('a dictionary declines', () => {
   test('a read at a position, not a key', () =>
     expectDeclines(
-      'let d = {w -> t, a -> 3}; d[2]',
+      'let d = {w: t, a: 3}; d[2]',
       /`At` of a dictionary at an index that is not a constant key/
     ));
 
   test('the key __proto__', () =>
     expectDeclines(
-      '{__proto__ -> t}',
+      '{__proto__: t}',
       /a dictionary with the key __proto__/
     ));
 
   // The interpreter can hold such a value as a lazy collection, where the
   // code holds the array of its elements.
   test.each([
-    'figureDraw({p -> Range(1, 3)})',
-    'figureDraw({p -> [t, 1] + 1})',
-    'figureDraw({p -> Reverse([t, 1])})',
+    'figureDraw({p: Range(1, 3)})',
+    'figureDraw({p: [t, 1] + 1})',
+    'figureDraw({p: Reverse([t, 1])})',
   ])('%s: a value that is not a List or a Tuple literal', (call) => {
     const { ce } = engine('t');
     const f = executeEpsil(ce, `(t: real) => ${call}`).value!;
@@ -226,7 +226,7 @@ describe('a dictionary declines', () => {
   });
 
   test('the bigint mode', () => {
-    const { ce } = engine('let d = {w -> 2}; d.w');
+    const { ce } = engine('let d = {w: 2}; d.w');
     expect(() =>
       compile(ce.box(['f', 't']) as any, {
         to: 'javascript',
@@ -238,13 +238,13 @@ describe('a dictionary declines', () => {
 
   test('two arms of two sets of keys', () =>
     expectDeclines(
-      'let d = {w -> t} if t > 0 else {v -> t}; 1',
+      'let d = {w: t} if t > 0 else {v: t}; 1',
       /arms of two types/
     ));
 
   test.each(['glsl', 'interval-js'] as const)('on %s', (to) =>
     expectDeclines(
-      'let d = {w -> t}; d.w',
+      'let d = {w: t}; d.w',
       /records compile on javascript only/,
       to
     )

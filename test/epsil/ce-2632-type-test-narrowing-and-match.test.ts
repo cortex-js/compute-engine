@@ -37,7 +37,7 @@ describe('CE-2632: narrowing in the operands of && and ||', () => {
           SHAPE,
           'function f(w: real, radius: real | dictionary) -> boolean { radius is dictionary && shape(w, radius) > 0 }',
         ],
-        '[f(1, {->}), f(1, 2)]'
+        '[f(1, {}), f(1, 2)]'
       )
     ).toEqual({ messages: [], value: ['List', 'True', 'False'] });
   });
@@ -49,7 +49,7 @@ describe('CE-2632: narrowing in the operands of && and ||', () => {
           SHAPE,
           'function f(w: real, radius: real | dictionary) -> boolean { radius is dictionary && w > 0 && shape(w, radius) > 0 }',
         ],
-        '[f(1, {->}), f(-1, {->}), f(1, 2)]'
+        '[f(1, {}), f(-1, {}), f(1, 2)]'
       )
     ).toEqual({ messages: [], value: ['List', 'True', 'False', 'False'] });
   });
@@ -61,7 +61,7 @@ describe('CE-2632: narrowing in the operands of && and ||', () => {
           SHAPE,
           'function f(w: real, radius: real | dictionary) -> boolean { radius is real || shape(w, radius) > 0 }',
         ],
-        '[f(1, {->}), f(1, 2)]'
+        '[f(1, {}), f(1, 2)]'
       )
     ).toEqual({ messages: [], value: ['List', 'True', 'True'] });
   });
@@ -73,7 +73,7 @@ describe('CE-2632: narrowing in the operands of && and ||', () => {
           SHAPE,
           'function f(w: real, x: real | dictionary) -> boolean { let r = x\n r is dictionary && shape(w, r) > 0 }',
         ],
-        '[f(1, {->}), f(1, 2)]'
+        '[f(1, {}), f(1, 2)]'
       )
     ).toEqual({ messages: [], value: ['List', 'True', 'False'] });
   });
@@ -85,7 +85,7 @@ describe('CE-2632: narrowing in the operands of && and ||', () => {
           SHAPE,
           'function f(w: real, radius: real | dictionary) -> boolean { shape(w, radius) > 0 && radius is dictionary }',
         ],
-        'f(1, {->})'
+        'f(1, {})'
       ).messages
     ).toEqual(['expected `dictionary`, got `dictionary | real` at `radius`']);
   });
@@ -131,7 +131,7 @@ describe('CE-2632: narrowing in the cases of match', () => {
           SHAPE,
           'function f(w: real, radius: real | dictionary) -> real { match radius {\n d: dictionary => shape(w, radius)\n _ => w + radius\n } }',
         ],
-        'f(1, {->}) + f(1, 2)'
+        'f(1, {}) + f(1, 2)'
       )
     ).toEqual({ messages: [], value: 4 });
   });
@@ -143,7 +143,7 @@ describe('CE-2632: narrowing in the cases of match', () => {
           SHAPE,
           'function f(w: real, radius: real | dictionary) -> real { match radius {\n _ if radius is real => w + radius\n _ => shape(w, radius)\n } }',
         ],
-        'f(1, {->}) + f(1, 2)'
+        'f(1, {}) + f(1, 2)'
       )
     ).toEqual({ messages: [], value: 4 });
   });
@@ -155,7 +155,7 @@ describe('CE-2632: narrowing in the cases of match', () => {
           SHAPE,
           'function f(v: real | string | dictionary) -> real { match v {\n s: string => 7\n r: real => v\n _ => shape(1, v)\n } }',
         ],
-        'f("a") + f(2) + f({->})'
+        'f("a") + f(2) + f({})'
       )
     ).toEqual({ messages: [], value: 10 });
   });
@@ -167,7 +167,7 @@ describe('CE-2632: narrowing in the cases of match', () => {
           SHAPE,
           'function f(w: real, x: real | dictionary) -> real { const r = x\n match r {\n d: dictionary => shape(w, r)\n _ => w + r\n } }',
         ],
-        'f(1, {->}) + f(1, 2)'
+        'f(1, {}) + f(1, 2)'
       )
     ).toEqual({ messages: [], value: 4 });
   });
@@ -176,9 +176,9 @@ describe('CE-2632: narrowing in the cases of match', () => {
     expect(
       run(
         [
-          'function f(v: real | dictionary) -> real { let d: dictionary = {->}\n match v {\n x: dictionary => do { d = v\n 1 }\n _ => 0\n } }',
+          'function f(v: real | dictionary) -> real { let d: dictionary = {}\n match v {\n x: dictionary => do { d = v\n 1 }\n _ => 0\n } }',
         ],
-        'f({->}) + f(2)'
+        'f({}) + f(2)'
       )
     ).toEqual({ messages: ['d'], value: 1 });
   });
@@ -209,7 +209,7 @@ describe('CE-2632: narrowing in the cases of match', () => {
           SHAPE,
           'function f(radius: real | dictionary) -> real { match radius {\n d: dictionary => match 0 {\n _ => shape(1, radius)\n }\n _ => 0\n } }',
         ],
-        'f({->}) + f(2)'
+        'f({}) + f(2)'
       )
     ).toEqual({ messages: [], value: 1 });
   });
@@ -221,7 +221,7 @@ describe('CE-2632: narrowing in the cases of match', () => {
           SHAPE,
           'function f(radius: real | dictionary) -> real { if radius is dictionary { match 0 {\n _ => shape(1, radius)\n } } else { 0 } }',
         ],
-        'f({->}) + f(2)'
+        'f({}) + f(2)'
       )
     ).toEqual({ messages: [], value: 1 });
   });
@@ -230,7 +230,7 @@ describe('CE-2632: narrowing in the cases of match', () => {
     const r = run(
       [
         SHAPE,
-        'function f(radius: real | dictionary) -> real { radius = {->}\n match radius {\n d: dictionary => shape(1, radius)\n _ => 0\n } }',
+        'function f(radius: real | dictionary) -> real { radius = {}\n match radius {\n d: dictionary => shape(1, radius)\n _ => 0\n } }',
       ],
       'f(3)'
     );

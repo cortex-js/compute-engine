@@ -71,7 +71,7 @@ describe('the value of a program that ends with a lazy collection', () => {
     ['a `map` of a set is a set', 'map(u => u + 1, set(1, 2, 3))', ['Set', 2, 3, 4]],
     [
       'a `filter` of a dictionary is a dictionary',
-      'let d = {"a" -> 1, "b" -> 2, "c" -> 3}\nfilter(d, e => e[2] > 1)',
+      'let d = {"a": 1, "b": 2, "c": 3}\nfilter(d, e => e[2] > 1)',
       { dict: { b: 2, c: 3 } },
     ],
     [

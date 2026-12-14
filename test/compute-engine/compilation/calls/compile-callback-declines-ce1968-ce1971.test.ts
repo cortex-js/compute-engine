@@ -36,7 +36,7 @@ import {
 
 const PRELUDE = `
 type R = record{kind: string, geom: list}
-function R(kind: string, geom: list) -> R { {kind -> kind, geom -> geom} }
+function R(kind: string, geom: list) -> R { {kind: kind, geom: geom} }
 function tested(b: any) -> real { if b is tuple<real, real> { b[1] } else { 0 } }
 function testedInt(b: any) -> real { if b is tuple<integer, integer> { b[1] } else { 0 } }
 function sum2(b: any) -> real { if b is tuple<real, real> { b[1] + b[2] } else { -1 } }
@@ -67,12 +67,12 @@ function passOn(opts: dictionary) -> real { opacity(opts) }
 function pts(opts: dictionary) -> real {
   if opts["pts"] is tuple<tuple<real, real>, tuple<real, integer>> { 1 } else { 0 }
 }
-function pick(a: any, b: any, c: boolean) -> real { pts(if c { {pts -> a} } else { {pts -> b} }) }
+function pick(a: any, b: any, c: boolean) -> real { pts(if c { {pts: a} } else { {pts: b} }) }
 function pickAt(a: any, b: any, c: boolean) -> real {
-  pts([{pts -> a}, {pts -> b}][if c { 1 } else { 2 }])
+  pts([{pts: a}, {pts: b}][if c { 1 } else { 2 }])
 }
 type Lst = record{__tag: string, xs: list<real> | nothing}
-function Lst(k: string, xs: list<real> | nothing) -> Lst { {__tag -> "Lst", xs -> xs} }
+function Lst(k: string, xs: list<real> | nothing) -> Lst { {__tag: "Lst", xs: xs} }
 function exact(g: Lst) -> real { if g.xs is list<rational> { 1 } else { 0 } }
 function exactOne(a: any) -> real { exact(Lst("k", a)) }
 function exactPick(a: any, b: any, c: boolean) -> real {
@@ -193,10 +193,10 @@ describe('CE-2098: the tuple of points of a value given to a function of the hos
   // The `image` of Tycho's drawing prelude, reduced: it gives a record
   // that holds the array `v`, which the host function `sink` receives.
   const IMAGE = `
-function image(r: any, b: any = {->}) -> R {
+function image(r: any, b: any = {}) -> R {
   if b is tuple<tuple<real, real>, tuple<real, real>> { R("image", [r, b[2][1]]) } else { R("image", [r, 0]) }
 }
-function boxed(r: any, b: any = {->}) -> R {
+function boxed(r: any, b: any = {}) -> R {
   if b is tuple<tuple<real, real>, tuple<real, real>> { R("box", [r, b]) } else { R("none", [r]) }
 }
 function isList(b: any) -> real { if b is list { 1 } else { 0 } }
@@ -265,13 +265,13 @@ function isList(b: any) -> real { if b is list { 1 } else { 0 } }
 
 describe('CE-1970: N of a dictionary literal', () => {
   test('a dictionary of tuples and a boolean', () => {
-    same('numeric({bounds -> ((0, 0), (t, 1)), grid -> true})');
-    same('rounded({bounds -> ((0, 0), (t, 1)), grid -> true})');
+    same('numeric({bounds: ((0, 0), (t, 1)), grid: true})');
+    same('rounded({bounds: ((0, 0), (t, 1)), grid: true})');
   });
   test('a list, Nothing, a string, a Tuple of mixed lanes, a dictionary', () => {
-    same('numeric({a -> [t, 1/3], b -> nothing, c -> 1/3, s -> "x"})');
-    same('numeric({a -> (t, "x")})');
-    same('numeric({a -> {b -> t}})');
+    same('numeric({a: [t, 1/3], b: nothing, c: 1/3, s: "x"})');
+    same('numeric({a: (t, "x")})');
+    same('numeric({a: {b: t}})');
   });
 });
 
@@ -287,8 +287,8 @@ describe('CE-1971: listFrom of the arguments of a rest parameter', () => {
 
 describe('CE-1969: a boolean at a parameter of type any', () => {
   test('a boolean value of a dictionary read in a loop over its keys', () => {
-    same('kind({smooth -> true, opacity -> t})');
-    same('kind({smooth -> false, opacity -> t, name -> "a"})');
+    same('kind({smooth: true, opacity: t})');
+    same('kind({smooth: false, opacity: t, name: "a"})');
   });
   test('a boolean argument, of a known or a computed value', () => {
     same('one(true) + t');
@@ -299,32 +299,32 @@ describe('CE-1969: a boolean at a parameter of type any', () => {
 
 describe('CE-2036: a type test of a field of a dictionary read by its key', () => {
   test('a field whose static type proves the type', () => {
-    same('opacity({smooth -> true, opacity -> t})');
-    same('opacity({opacity -> 3})');
-    same('whole({opacity -> 3})');
-    same('ints({xs -> [1, 2]})');
-    same('passOn({opacity -> t})');
+    same('opacity({smooth: true, opacity: t})');
+    same('opacity({opacity: 3})');
+    same('whole({opacity: 3})');
+    same('ints({xs: [1, 2]})');
+    same('passOn({opacity: t})');
   });
   test('two calls with fields of two proofs: one function each', () => {
-    same('opacity({opacity -> t}) + opacity({opacity -> 2})');
+    same('opacity({opacity: t}) + opacity({opacity: 2})');
   });
   test('a field of another type is excluded', () => {
-    same('opacity({smooth -> true, opacity -> "a"})');
-    same('opacity({opacity -> [t]})');
+    same('opacity({smooth: true, opacity: "a"})');
+    same('opacity({opacity: [t]})');
   });
   test('a field whose static type does not prove the type declines', () => {
     // `sqrt(t - 5)` is complex in the interpreter.
     declines(
-      'opacity({opacity -> sqrt(t - 5)})',
+      'opacity({opacity: sqrt(t - 5)})',
       'neither proves nor excludes'
     );
     declines(
-      'opacity({opacity -> t}) + opacity({opacity -> sqrt(t - 5)})',
+      'opacity({opacity: t}) + opacity({opacity: sqrt(t - 5)})',
       'neither proves nor excludes'
     );
     // `t` is a real, which proves no integer.
-    declines('whole({opacity -> t})', 'neither proves nor excludes');
-    declines('ints({xs -> [t, 2]})', 'neither proves nor excludes');
+    declines('whole({opacity: t})', 'neither proves nor excludes');
+    declines('ints({xs: [t, 2]})', 'neither proves nor excludes');
   });
   test('a field of either of two dictionaries proves only what both prove', () => {
     // A proof of the first record alone would give 1 at t = 2.5, where

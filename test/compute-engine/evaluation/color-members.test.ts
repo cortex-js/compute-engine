@@ -232,21 +232,21 @@ describe('THE FIELDS OF A COLOR', () => {
 
 describe('UPDATE OF A COLOR', () => {
   test('l, c, h give an Oklch color', () => {
-    expect(value('rgb(1, 0, 0).update({l -> 0.8})').json).toEqual([
+    expect(value('rgb(1, 0, 0).update({l: 0.8})').json).toEqual([
       'Oklch',
       0.8,
       0.25768330773615683,
       29.2338851923426,
     ]);
-    expect(num('rgb(1, 0, 0).update({l -> 0.8}).l')).toBe(0.8);
-    expect(run('oklch(0.7, 0.15, 30).update({h -> 120, c -> 1/10})')).toBe(
+    expect(num('rgb(1, 0, 0).update({l: 0.8}).l')).toBe(0.8);
+    expect(run('oklch(0.7, 0.15, 30).update({h: 120, c: 1/10})')).toBe(
       'Oklch(0.7, 1/10, 120)'
     );
   });
 
   test('r, g, b give an Rgb color', () => {
-    expect(run('rgb(1/3, 0, 0).update({g -> 1/2})')).toBe('Rgb(1/3, 1/2, 0)');
-    const updated = value('hsl(0, 1, 0.5).update({b -> 1})');
+    expect(run('rgb(1/3, 0, 0).update({g: 1/2})')).toBe('Rgb(1/3, 1/2, 0)');
+    const updated = value('hsl(0, 1, 0.5).update({b: 1})');
     expect(updated.operator).toBe('Rgb');
     expect(updated.ops![0].re).toBeCloseTo(1, 12);
     expect(updated.ops![1].re).toBeCloseTo(0, 12);
@@ -254,33 +254,33 @@ describe('UPDATE OF A COLOR', () => {
   });
 
   test('alpha alone keeps the space of the color', () => {
-    expect(run('rgb(1, 0, 0).update({alpha -> 0.5})')).toBe('Rgb(1, 0, 0, 0.5)');
-    expect(run('hsl(0, 1, 0.5).update({alpha -> 0.5})')).toBe(
+    expect(run('rgb(1, 0, 0).update({alpha: 0.5})')).toBe('Rgb(1, 0, 0, 0.5)');
+    expect(run('hsl(0, 1, 0.5).update({alpha: 0.5})')).toBe(
       'Hsl(0, 1, 0.5, 0.5)'
     );
-    expect(num('rgb(1, 0, 0).update({alpha -> 0.5}).r')).toBe(1);
+    expect(num('rgb(1, 0, 0).update({alpha: 0.5}).r')).toBe(1);
   });
 
   test('alpha goes with either model, and the alpha of the color is kept', () => {
-    expect(run('rgb(1, 0, 0).update({g -> 1, alpha -> 0.25})')).toBe(
+    expect(run('rgb(1, 0, 0).update({g: 1, alpha: 0.25})')).toBe(
       'Rgb(1, 1, 0, 0.25)'
     );
-    expect(run('rgb(1, 0, 0, 0.5).update({b -> 1})')).toBe('Rgb(1, 0, 1, 0.5)');
-    expect(run('oklch(0.7, 0.1, 30, 0.5).update({l -> 0.2})')).toBe(
+    expect(run('rgb(1, 0, 0, 0.5).update({b: 1})')).toBe('Rgb(1, 0, 1, 0.5)');
+    expect(run('oklch(0.7, 0.1, 30, 0.5).update({l: 0.2})')).toBe(
       'Oklch(0.2, 0.1, 30, 0.5)'
     );
   });
 
   test('an alpha of 1 is left out of the result', () => {
-    expect(run('rgb(1, 0, 0, 0.5).update({alpha -> 1})')).toBe('Rgb(1, 0, 0)');
+    expect(run('rgb(1, 0, 0, 0.5).update({alpha: 1})')).toBe('Rgb(1, 0, 0)');
   });
 
   test('a gray takes the hue 0', () => {
-    expect(value('rgb(0.5, 0.5, 0.5).update({c -> 0.1})').ops![2].re).toBe(0);
+    expect(value('rgb(0.5, 0.5, 0.5).update({c: 0.1})').ops![2].re).toBe(0);
   });
 
   test('keys of two models are an error', () => {
-    expect(value('rgb(1, 0, 0).update({l -> 0.8, r -> 1})').json).toEqual([
+    expect(value('rgb(1, 0, 0).update({l: 0.8, r: 1})').json).toEqual([
       'Error',
       [
         'ErrorCode',
@@ -292,10 +292,10 @@ describe('UPDATE OF A COLOR', () => {
   });
 
   test('a key that is not a channel is an error', () => {
-    expect(value('rgb(1, 0, 0).update({hex -> "#fff"})').operator).toBe(
+    expect(value('rgb(1, 0, 0).update({hex: "#fff"})').operator).toBe(
       'Error'
     );
-    expect(value('rgb(1, 0, 0).update({zz -> 0.8})').json).toEqual([
+    expect(value('rgb(1, 0, 0).update({zz: 0.8})').json).toEqual([
       'Error',
       ['ErrorCode', "'unknown-field'", "'zz'", "'r, g, b, l, c, h, alpha'"],
       expect.anything(),
@@ -303,11 +303,11 @@ describe('UPDATE OF A COLOR', () => {
   });
 
   test('a value that is not a number is an error', () => {
-    expect(run('rgb(1, 0, 0).update({l -> "a"})')).toBe(
+    expect(run('rgb(1, 0, 0).update({l: "a"})')).toBe(
       'Error(ErrorCode("incompatible-type", "number", "string"), "a")'
     );
     // A value with no value yet is kept.
-    expect(value('rgb(1, 0, 0).update({l -> x})').ops![0].toString()).toBe('x');
+    expect(value('rgb(1, 0, 0).update({l: x})').ops![0].toString()).toBe('x');
     // An argument that is not a dictionary is refused before the program
     // runs.
     expect(staticCodes('rgb(1, 0, 0).update(3)')).toEqual(['incompatible-type']);
@@ -318,7 +318,7 @@ describe('UPDATE OF A COLOR', () => {
   test('a dictionary of no stated value type is accepted', () => {
     expect(
       run(`function recolor(c: color, opts: dictionary) { c.update(opts) }
-recolor(rgb(1, 0, 0), {g -> 1})`)
+recolor(rgb(1, 0, 0), {g: 1})`)
     ).toBe('Rgb(1, 1, 0)');
   });
 
@@ -331,8 +331,8 @@ recolor(rgb(1, 0, 0), {g -> 1})`)
     expect(update.evaluate().operator).toBe('ColorUpdate');
     // A channel with no value: a key of the space of the color needs no
     // conversion, a key of another space does.
-    expect(run('rgb(x, 0, 0).update({g -> 1})')).toBe('Rgb(x, 1, 0)');
-    expect(value('rgb(x, 0, 0).update({l -> 0.5})').operator).toBe(
+    expect(run('rgb(x, 0, 0).update({g: 1})')).toBe('Rgb(x, 1, 0)');
+    expect(value('rgb(x, 0, 0).update({l: 0.5})').operator).toBe(
       'ColorUpdate'
     );
   });
@@ -458,7 +458,7 @@ describe('MEMBER CALLS ON A COLOR', () => {
 
   test('the operators have a spelling with no dot', () => {
     expect(truth('colorMatches(rgb(1, 0, 0), hsl(0, 1, 0.5), 0.01)')).toBe('True');
-    expect(run('colorUpdate(rgb(1, 0, 0), {g -> 1})')).toBe('Rgb(1, 1, 0)');
+    expect(run('colorUpdate(rgb(1, 0, 0), {g: 1})')).toBe('Rgb(1, 1, 0)');
   });
 
   test('a member adds no global function of its name', () => {
@@ -487,7 +487,7 @@ describe('MEMBER CALLS ON A COLOR', () => {
 
   test('a member call works on a receiver with no static type', () => {
     expect(truth('let f = c => c.matches(rgb(1, 0, 0), 0.1)\nf(hsl(0, 1, 0.5))')).toBe('True');
-    expect(run('let f = c => c.update({alpha -> 0.5})\nf(hsl(0, 1, 0.5))')).toBe(
+    expect(run('let f = c => c.update({alpha: 0.5})\nf(hsl(0, 1, 0.5))')).toBe(
       'Hsl(0, 1, 0.5, 0.5)'
     );
   });
@@ -499,7 +499,7 @@ describe('MEMBER CALLS ON A COLOR', () => {
         .json
     ).toEqual(['ColorMatches', ['Rgb', 'other', 0, 0], ['Rgb', 1, 0, 0], 0.5]);
     expect(
-      value('let f = c => c.update({g -> 1})\nf(rgb(channels, 0, 0))').json
+      value('let f = c => c.update({g: 1})\nf(rgb(channels, 0, 0))').json
     ).toEqual(['Rgb', 'channels', 1, 0]);
   });
 
@@ -515,10 +515,10 @@ let f = c => c.matches(rgb(1, 0, 0), 0.5)
     expect(
       run(`type alias Paint = color
 let c: Paint = rgb(1, 0, 0)
-(c.r, c.update({alpha -> 0.5}))`)
+(c.r, c.update({alpha: 0.5}))`)
     ).toBe('(1, Rgb(1, 0, 0, 0.5))');
     // A value of the nominal type is not a color: it has no field.
-    for (const read of ['p.r', 'p.update({alpha -> 0.5})'])
+    for (const read of ['p.r', 'p.update({alpha: 0.5})'])
       expect(
         run(`type Paint = color\nlet p = Paint(rgb(1, 0, 0))\n${read}`)
       ).toBe(
@@ -547,7 +547,7 @@ type Fig = tuple<n: integer> is Drawable {
 }
 let fig = Fig(1)
 let c: color = rgb(1, 0, 0)
-(update(fig, {a -> 1}), fig.update({a -> 1}), c.update({alpha -> 0.5}), rgb(1, 0, 0).update({g -> 1}))`)
+(update(fig, {a: 1}), fig.update({a: 1}), c.update({alpha: 0.5}), rgb(1, 0, 0).update({g: 1}))`)
     ).toBe('("figure", "figure", Rgb(1, 0, 0, 0.5), Rgb(1, 1, 0))');
   });
 
@@ -563,14 +563,14 @@ type Fig = tuple<n: integer> is Drawable {
 `;
     test('update reaches a figure and a color', () => {
       expect(
-        run(`${DRAWABLE}let f = v => v.update({alpha -> 0.5})
+        run(`${DRAWABLE}let f = v => v.update({alpha: 0.5})
 (f(Fig(1)), f(rgb(1, 0, 0)))`)
       ).toBe('(Fig(2), Rgb(1, 0, 0, 0.5))');
       expect(
-        run(`${DRAWABLE}map(v => v.update({alpha -> 0.5}), [Fig(1), rgb(0, 1, 0)])`)
+        run(`${DRAWABLE}map(v => v.update({alpha: 0.5}), [Fig(1), rgb(0, 1, 0)])`)
       ).toBe('[Fig(2),Rgb(0, 1, 0, 0.5)]');
       expect(
-        run(`${DRAWABLE}let f = v => v.update({alpha -> 0.5}).update({r -> 0})
+        run(`${DRAWABLE}let f = v => v.update({alpha: 0.5}).update({r: 0})
 f(rgb(1, 0, 0))`)
       ).toBe('Rgb(0, 0, 0, 0.5)');
     });
@@ -578,7 +578,7 @@ f(rgb(1, 0, 0))`)
     test('a receiver of a union type or of the type any', () => {
       for (const t of ['color | Fig', 'any'])
         expect(
-          run(`${DRAWABLE}let f = (v: ${t}) => v.update({alpha -> 0.5})
+          run(`${DRAWABLE}let f = (v: ${t}) => v.update({alpha: 0.5})
 (f(Fig(1)), f(rgb(1, 0, 0)))`)
         ).toBe('(Fig(2), Rgb(1, 0, 0, 0.5))');
     });
@@ -601,17 +601,17 @@ type W = tuple<s: string> is M {
 
     test('another value is refused by the protocol function, as before', () => {
       expect(
-        run(`${DRAWABLE}let f = v => v.update({alpha -> 0.5})
+        run(`${DRAWABLE}let f = v => v.update({alpha: 0.5})
 f(3)`)
       ).toMatch(/protocol-implementation-missing.*`integer`/);
       // A value with a field of the name that holds a function: the
       // protocol function, as for any receiver with no static type.
       expect(
-        run(`${DRAWABLE}let f = v => v.update({alpha -> 0.5})\nf({"update" -> (k => 7)})`)
+        run(`${DRAWABLE}let f = v => v.update({alpha: 0.5})\nf({"update": (k => 7)})`)
       ).toMatch(/protocol-implementation-missing/);
       // The call with no dot is the protocol function, which has no
       // implementation for a color.
-      expect(run(`${DRAWABLE}update(rgb(1, 0, 0), {alpha -> 0.5})`)).toMatch(
+      expect(run(`${DRAWABLE}update(rgb(1, 0, 0), {alpha: 0.5})`)).toMatch(
         /protocol-implementation-missing.*`color`/
       );
     });
@@ -621,19 +621,19 @@ f(3)`)
       executeEpsil(ce, DRAWABLE);
       const typed = executeEpsil(
         ce,
-        'let f = (v: Fig) => v.update({alpha -> 0.5})\nf'
+        'let f = (v: Fig) => v.update({alpha: 0.5})\nf'
       ).value!;
       expect(typed.toString()).toBe('(v) => update(v, {"alpha" -> 0.5})');
       expect(typeToString(typed.type.type)).toBe('(v: Fig) -> Fig');
       // With no type, the call waits for the value, and its type is unknown.
       const untyped = executeEpsil(
         ce,
-        'let g = v => v.update({alpha -> 0.5})\ng'
+        'let g = v => v.update({alpha: 0.5})\ng'
       ).value!;
       expect(JSON.stringify(untyped.json)).toContain('["MemberCall","v","\'update\'"');
       expect(typeToString(untyped.type.type)).toBe('(v: unknown) -> unknown');
       // A name with no value: the call stays as written.
-      expect(run(`${DRAWABLE}x.update({alpha -> 0.5})`)).toBe(
+      expect(run(`${DRAWABLE}x.update({alpha: 0.5})`)).toBe(
         'MemberCall(x, "update", {"alpha" -> 0.5})'
       );
     });
@@ -641,7 +641,7 @@ f(3)`)
     test('the asynchronous route gives the same values', async () => {
       const ce = new ComputeEngine();
       // A global `k`: the argument of the call must read the parameter.
-      executeEpsil(ce, `${DRAWABLE}let f = (v, k) => v.update({alpha -> k})\nlet k = 0.9`);
+      executeEpsil(ce, `${DRAWABLE}let f = (v, k) => v.update({alpha: k})\nlet k = 0.9`);
       for (const [call, expected] of [
         ['f(rgb(1, 0, 0), 0.25)', 'Rgb(1, 0, 0, 0.25)'],
         ['f(Fig(1), 0.25)', 'Fig(2)'],
@@ -672,14 +672,14 @@ type Fig = tuple<n: integer> is Drawable {
       const ce = new ComputeEngine();
       const refused = executeEpsil(
         ce,
-        `${WRITER}function f(v) { v.update({alpha -> 0.5}) }
+        `${WRITER}function f(v) { v.update({alpha: 0.5}) }
 f(Fig(1))`
       );
       expect(
         refused.diagnostics.some((d) => /scope/.test(String(d.message)))
       ).toBe(true);
       expect(
-        run(`${WRITER}function f(v) scope { v.update({alpha -> 0.5}) }
+        run(`${WRITER}function f(v) scope { v.update({alpha: 0.5}) }
 let a = f(Fig(1))
 let b = f(rgb(1, 0, 0))
 (a, b, count)`)
@@ -698,8 +698,8 @@ type Fig = tuple<n: integer> is Drawable {
 type color is Drawable {
   function update(self: color, opts: dictionary) -> color { colorUpdate(self, opts) }
 }
-let f = v => v.update({alpha -> 0.5})
-(f(Fig(1)), f(rgb(1, 0, 0)), update(rgb(1, 0, 0), {g -> 1}))`)
+let f = v => v.update({alpha: 0.5})
+(f(Fig(1)), f(rgb(1, 0, 0)), update(rgb(1, 0, 0), {g: 1}))`)
     ).toBe('(Fig(2), Rgb(1, 0, 0, 0.5), Rgb(1, 1, 0))');
   });
 
@@ -716,7 +716,7 @@ type color is P {
   get lum(self) -> number { self.l }
 }
 let c: color = rgb(1, 0, 0)
-(c.update({alpha -> 0.5}), update(c, {alpha -> 0.5}), c.r, c.lum > 0.6)`)
+(c.update({alpha: 0.5}), update(c, {alpha: 0.5}), c.r, c.lum > 0.6)`)
     ).toBe('(Rgb(1, 0, 0, 0.5), "protocol", 1, "True")');
   });
 

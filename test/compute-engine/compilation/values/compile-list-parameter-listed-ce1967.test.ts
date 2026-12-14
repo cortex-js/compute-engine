@@ -23,7 +23,7 @@ function both(t: real) { host(plainR([t])); host(plainR([t, 1.5])) }
 function mixed(t: real) { host(plainI([1])); let u = twice([1.5, t]); let v = twice(1..3); u - v }
 function lazyAfter(t: real) { host(plainR([t])); host(plainR(1..3)) }
 type N = record{kind: string, xs: list<real>}
-function N(kind: string, xs: list<real>) -> N { {kind -> kind, xs -> xs} }
+function N(kind: string, xs: list<real>) -> N { {kind: kind, xs: xs} }
 `;
 
 /** The calls of the function of the host `host` that the function

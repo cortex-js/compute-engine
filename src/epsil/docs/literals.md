@@ -278,7 +278,7 @@ feeds, all of the line breaks in the string will be the same.
 If a line of a multiline string ends with a `\` character, the next line is
 considered a continuation and the string will include neither the `\` nor the
 new line characters. Any whitespace between the backslash and the line break is
-also omitted. This continuation form applies to multiline strings.
+also omitted. This continuation form applies only to ordinary multiline strings.
 
 ```epsil
 let hello = """
@@ -319,9 +319,10 @@ The editor offers a fix to replace the delimiters.
 
 ### Extended String Literal
 
-An extended string literal contains no escape sequences and is delimited by one
-or more `#` characters and a quotation mark. Extended strings are single-line;
-a line break before the matching delimiter is an error.
+An extended (raw) string keeps backslashes and braces as written. It has
+no escape sequences, interpolation or line continuation. Put one or more
+`#` characters before the opening quote and the same number after the closing
+quote. With one quote at each end, the string must fit on one line.
 
 ```epsil
 #"There is no escaping now"#
@@ -329,9 +330,20 @@ a line break before the matching delimiter is an error.
 ##"As many # as one needs"##
 ```
 
-These strings are useful for text containing characters such as quotation marks
-or backslash that would otherwise need to be escaped, leading to the
-[Leaning Tootpick Syndrome](https://en.wikipedia.org/wiki/Leaning_toothpick_syndrome).
+For several lines of literal text, put `#"""` at the end of the opening
+line and `"""#` on the closing line. The indentation and line breaks follow
+the [multiline string rules](#multi-line-string-literals). A backslash at
+the end of a line stays in the string along with the line break.
+
+```epsil
+let formula = #"""
+  \frac{a}{b}
+  x^{n + 1}
+  """#
+formula
+```
+
+To include `"""#` in the text, use `##"""` and `"""##` as the delimiters.
 
 ## LaTeX Islands
 

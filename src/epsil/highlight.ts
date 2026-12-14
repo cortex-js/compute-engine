@@ -15,10 +15,9 @@ import type { Token } from './tokens.js';
 //
 // The token boundaries are the lexer's: each line (or the part of it after a
 // construct carried over from the line before) is run through `tokenize()`,
-// and the tokens are given a style. Only the four constructs that can span
-// lines are scanned here, because the lexer sees one line at a time: a block
-// comment (nested), a `"""` string, a `$…$` LaTeX island, and the body of a
-// string, whose escapes and `{…}` interpolations get their own styles.
+// and the tokens are given a style. Track multiline strings (ordinary and
+// raw), nested block comments and LaTeX islands across lines. Escapes and
+// `{…}` interpolations in ordinary strings get their own styles.
 //
 // The style names are `@lezer/highlight` tag names where one exists. The
 // others (`latex`, `rawString`, `functionName`) are custom names that a host
@@ -41,6 +40,8 @@ interface LineState {
   docComment: boolean;
   /** Inside a `"""` string. */
   inString: boolean;
+  /** Delimiter of an open raw multiline string, including its hashes. */
+  rawCloser?: string;
   /** Inside a `$…$` LaTeX island. */
   inIsland: boolean;
   /** The next line is the first line of the source (a shebang is possible). */
@@ -158,6 +159,15 @@ function highlightLine(
     st.commentDepth = r.depth;
     if (r.depth > 0) return { spans: out, end: st };
     pos = r.end;
+  } else if (st.rawCloser) {
+    const close = line.indexOf(st.rawCloser);
+    if (close < 0) {
+      push(out, 0, line.length, 'rawString');
+      return { spans: out, end: st };
+    }
+    pos = close + st.rawCloser.length;
+    push(out, 0, pos, 'rawString');
+    st.rawCloser = undefined;
   } else if (st.inString) {
     const r = scanStringBody(line, 0, line.length, '"""', out);
     if (!r.closed) return { spans: out, end: st };
@@ -386,6 +396,8 @@ function stringToken(
 ): void {
   if (src[tok.start] === '#') {
     push(out, start, end, 'rawString');
+    const opener = /^(#+)"""[ \t]*$/.exec(tok.text);
+    if (opener) st.rawCloser = '"""' + opener[1];
     return;
   }
   if (src.startsWith('"""', tok.start)) {
@@ -691,6 +703,7 @@ function lineState(state: LineState): LineState {
     commentDepth: state.commentDepth,
     docComment: state.docComment,
     inString: state.inString,
+    rawCloser: state.rawCloser,
     inIsland: state.inIsland,
     firstLine: state.firstLine,
     inImportList: state.inImportList,

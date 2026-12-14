@@ -897,7 +897,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
         'from "./b.epsil" import b',
         'const pa = type(a())',
         'const pb = type(b())',
-        '[[pa] == [pb], (pa, 1) == (pb, 1), {k -> pa} == {k -> pb}, [pa] == [type(a())], {k -> pa} == {k -> type(a())}]',
+        '[[pa] == [pb], (pa, 1) == (pb, 1), {k: pa} == {k: pb}, [pa] == [type(a())], {k: pa} == {k: type(a())}]',
       ].join('\n')
     );
     expect(problems).toEqual([]);

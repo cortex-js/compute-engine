@@ -41,7 +41,7 @@ describe('CE-2604: narrowing in the arm of a type test', () => {
           SHAPE,
           'function f(w: real, radius: real | dictionary) -> real { if radius is dictionary { shape(w, radius) } else { w + radius } }',
         ],
-        'f(1, {->}) + f(1, 2)'
+        'f(1, {}) + f(1, 2)'
       )
     ).toEqual({ messages: [], value: 4 });
   });
@@ -53,7 +53,7 @@ describe('CE-2604: narrowing in the arm of a type test', () => {
           SHAPE,
           'function f(w: real, radius: real | dictionary) -> real { if radius is real { w + radius } else { shape(w, radius) } }',
         ],
-        'f(1, {->}) + f(1, 2)'
+        'f(1, {}) + f(1, 2)'
       )
     ).toEqual({ messages: [], value: 4 });
   });
@@ -65,7 +65,7 @@ describe('CE-2604: narrowing in the arm of a type test', () => {
           SHAPE,
           'function f(w: real, bounds: tuple<real, real> | dictionary) -> real { if bounds is dictionary { shape(w, bounds) } else { w + bounds[1] } }',
         ],
-        'f(1, {->}) + f(1, (2, 3))'
+        'f(1, {}) + f(1, (2, 3))'
       )
     ).toEqual({ messages: [], value: 4 });
   });
@@ -77,7 +77,7 @@ describe('CE-2604: narrowing in the arm of a type test', () => {
           SHAPE,
           'function f(r: real | dictionary) -> real { if !(r is real) { shape(1, r) } else { r } }',
         ],
-        'f({->}) + f(3)'
+        'f({}) + f(3)'
       )
     ).toEqual({ messages: [], value: 4 });
   });
@@ -89,7 +89,7 @@ describe('CE-2604: narrowing in the arm of a type test', () => {
           SHAPE,
           'function f(r: real | string | dictionary) -> real { if r is dictionary { shape(1, r) } else { if r is real { r } else { 7 } } }',
         ],
-        'f({->}) + f(3) + f("x")'
+        'f({}) + f(3) + f("x")'
       )
     ).toEqual({ messages: [], value: 11 });
   });
@@ -101,7 +101,7 @@ describe('CE-2604: narrowing in the arm of a type test', () => {
           SHAPE,
           'function f(r: real | dictionary) -> real { if r is dictionary { let g = () => shape(1, r)\n g() } else { r } }',
         ],
-        'f({->}) + f(3)'
+        'f({}) + f(3)'
       )
     ).toEqual({ messages: [], value: 4 });
   });
@@ -113,7 +113,7 @@ describe('CE-2604: narrowing in the arm of a type test', () => {
           'function g(r: record{a: real}) -> real { r.a }',
           'function f(v: real | record{a: real}) -> real { if v is real { v } else { g(v) } }',
         ],
-        'f({a -> 3}) + f(2)'
+        'f({a: 3}) + f(2)'
       )
     ).toEqual({ messages: [], value: 5 });
   });
@@ -151,7 +151,7 @@ describe('CE-2604: narrowing in the arm of a type test', () => {
           SHAPE,
           'function f(r: real | dictionary) -> real { r = 2\n if r is dictionary { shape(1, r) } else { 1 } }',
         ],
-        'f({->})'
+        'f({})'
       ).messages
     ).toEqual(['expected `dictionary`, got `dictionary | real` at `r`']);
   });
@@ -163,7 +163,7 @@ describe('CE-2604: narrowing in the arm of a type test', () => {
           SHAPE,
           'function f(r: real | dictionary) -> real { function set() { r = 2 }\n if r is dictionary { set()\n shape(1, r) } else { 1 } }',
         ],
-        'f({->})'
+        'f({})'
       ).messages
     ).toEqual(['expected `dictionary`, got `dictionary | real` at `r`']);
   });
@@ -175,7 +175,7 @@ describe('CE-2604: narrowing in the arm of a type test', () => {
           SHAPE,
           'function f(r: real | dictionary) -> real { for r in [1] { 0 }\n if r is dictionary { shape(1, r) } else { 1 } }',
         ],
-        'f({->})'
+        'f({})'
       ).messages
     ).toEqual(['expected `dictionary`, got `dictionary | real` at `r`']);
   });
@@ -187,7 +187,7 @@ describe('CE-2604: narrowing in the arm of a type test', () => {
       'function f(r: real | dictionary) { if r is real { r } else { 0 } }'
     );
     expect(ce.box('f').type.toString()).toBe('(r: dictionary | real) -> real');
-    expect(executeEpsil(ce, 'f(2) + f({->})').value?.json).toBe(2);
+    expect(executeEpsil(ce, 'f(2) + f({})').value?.json).toBe(2);
   });
 });
 

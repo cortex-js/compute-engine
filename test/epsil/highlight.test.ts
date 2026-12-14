@@ -139,6 +139,21 @@ describe('EPSIL HIGHLIGHT', () => {
     expect(failures).toEqual([]);
   });
 
+  test('a multiline raw string ends only at the matching hash count', () => {
+    const source = '##"""\n  foo"""#\n  {a}\\\n  """## + 2';
+    expect(styles(source)).toEqual([
+      ['##"""', 'rawString'],
+      ['  foo"""#', 'rawString'],
+      ['  {a}\\', 'rawString'],
+      ['  """##', 'rawString'],
+      ['+', 'operator'],
+      ['2', 'number'],
+    ]);
+    expect(streamTokens(source)).toEqual(
+      epsilHighlightTokens(source).map((t) => `${t.start}-${t.end} ${t.style}`)
+    );
+  });
+
   test('constructs that span lines', () => {
     const source = [
       'while x < 1 {',

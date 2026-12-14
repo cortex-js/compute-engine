@@ -121,13 +121,18 @@ _quoted-text-item_)\* **`"`**
 
 _multiline-string_ → **`"""`** _multiline-string-line_ **`"""`**
 
-_extended-string_ → (**`#`**)+ **`"`** (_unicode-char_)\* **`"`** (**`#`**)+
+_extended-string_ → (**`#`**)+ **`"`** (_quoted-text-item_ | U+0022)\* **`"`** (**`#`**)+
 
-The number of trailing **`#`** must match the number of leading **`#`** that
-opened the literal (`#"…"#`, `##"…"##`, …). No escape sequences are applied
-inside an extended string, so it can hold `"` and `\` literally.
+_extended-multiline-string_ → (**`#`**)+ **`"""`** _multiline-string-line_
+**`"""`** (**`#`**)+
 
-_string_ → _single-line-string_ | _multiline-string_ | _extended-string_
+The number of trailing **`#`** must match the number of leading **`#`**.
+A triple quote after the opening hashes begins a multiline string when
+only spaces or tabs follow it on that line. Both extended forms treat
+backslashes and braces literally.
+
+_string_ → _single-line-string_ | _multiline-string_ | _extended-string_ |
+_extended-multiline-string_
 
 String escapes, interpolation, multiline indentation and continuation are
 specified in [Literals](/epsil/literals/#strings).
@@ -136,9 +141,9 @@ _parenthesized_ → **`(`** _expression_ **`)`**
 
 _list_ → **`[`** \[(_expression_)#**`,`**\] **`]`** | **`[`** _expression_ _comprehension-clauses_ **`]`**
 
-_dictionary_ → **`{`** \[(_key-value-pair_)#**`,`**\] **`}`** | **`{`** _key-value-pair_ _comprehension-clauses_ **`}`**
+_dictionary_ → **`{`** \[(_dictionary-entry_)#**`,`**\] **`}`** | **`{`** _expression_ **`:`** _expression_ _comprehension-clauses_ **`}`**
 
-_key-value-pair_ → _expression_ **`->`** _expression_
+_dictionary-entry_ → _symbol_ | _expression_ **`:`** _expression_ | **`...`** _expression_
 
 _comprehension-clauses_ → \[**`parallel`**\] **`for`** (_comprehension-clause_)#**`,`**
 
@@ -557,7 +562,25 @@ on the same line (`p .x`) is still a diagnosed stray token.
   before a mapsto arrow, where `() => expr` is a zero-parameter function literal.
 - **Dictionary**: `{k: v}`. An unquoted name is a string key. The empty
   dictionary is `{}`. A spread merges entries, as in `{...defaults, color: "red"}`.
-  The parser also accepts the earlier `{k -> v}` spelling.
+  Write `{color, width}` for `{color: color, width: width}`. Shorthand
+  applies to names in literals. In a pattern, write `{color: c}` to bind `c`.
+
+Enclose a key expression in brackets to use its value as a string key.
+Here `property` supplies the key `"color"`, while `width` supplies both a
+key and its value.
+
+```epsil
+let property = "color"
+let width = 2
+let style = {[property]: "red", width, opacity: 0.5}
+style.color
+// ➔ "red"
+```
+
+A computed entry merges one pair at its position. If keys collide across a
+merge, the later value wins. Repeating a literal key without an intervening
+merge is an error. Use `:` in dictionary entries, patterns and comprehensions.
+The editor offers a migration edit for the old `->` spelling.
 
 A brace after a function or case arrow opens a block. Parenthesize a
 dictionary at the start of the body: `x => ({value: x})`. Elsewhere use

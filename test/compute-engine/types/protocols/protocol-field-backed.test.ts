@@ -316,7 +316,7 @@ type H = object{name: string}`
     expect(
       value(`protocol Labelled { readwrite label: string }
 type C = object{n: integer} is Labelled {
-  get label(self: Self) -> string { "n=\\(self.n)" }
+  get label(self: Self) -> string { "n={self.n}" }
   set label(self: Self, v: string) -> C { self.n = 0
     self }
 }
@@ -616,7 +616,7 @@ describe('computed properties are unchanged (pins, not new behavior)', () => {
     expect(
       value(`protocol Labelled { readonly label: string }
 type P = object{n: integer} is Labelled {
-  get label(self: Self) -> string { "n=\\(self.n)" }
+  get label(self: Self) -> string { "n={self.n}" }
 }
 let p = P(n: 1)
 let a = p.(Labelled.label)
@@ -753,7 +753,7 @@ type Person = object{
 } is Identifiable {
   // fullName is not a stored field: it is computed on demand.
   get fullName(self: Person) -> string {
-    "\\(self.firstName) \\(self.lastName)"
+    "{self.firstName} {self.lastName}"
   }
   function birthday(self: Person) -> Person {
     self.age = self.age + 1
@@ -762,7 +762,7 @@ type Person = object{
 }
 const p = Person(firstName: "Alan", lastName: "Turing",
                  age: 42, role: "scientist")
-"Happy birthday, \\(birthday(p).fullName)! You are \\(p.age)."`)
+"Happy birthday, {birthday(p).fullName}! You are {p.age}."`)
     ).toBe('"Happy birthday, Alan Turing! You are 43."');
   });
 });

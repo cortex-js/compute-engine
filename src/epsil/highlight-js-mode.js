@@ -7,7 +7,7 @@ Category: scientific
 
 Grammar validation
 ------------------
-Last validated: 2026-12-11 for unit literals. The 2026-11-30 pass
+Last validated: 2026-12-13 for raw multiline strings. The 2026-11-30 pass
 added the active words `import` and `export`; the
 contextual `from`, `as` and `all` of those statements are not painted
 (this mode has no statement context). The 2026-09-05 pass added the Unicode notations the lexer learned:
@@ -33,7 +33,8 @@ Tables cross-checked against source:
                      (Factorial), plus `|>`/`~>` (Pipe), `**` (Power), `!in`
                      (NotElement) and the fancy-Unicode aliases.
   - lexer.ts       — number literals (decimal / `0x` hex / `0b` binary with `_`
-                     digit separators), `"…"` / `"""…"""` / `#"…"#` strings,
+                     digit separators), ordinary and extended strings in
+                     single-line and multiline form,
                      `` `…` `` verbatim symbols, `$…$` LaTeX islands, `#…`
                      pragmas, and line + nested block comments.
   - characters.ts  — `isBreak` / `isIdentifierContinueProhibited`, the tables
@@ -335,6 +336,17 @@ const STRING = {
       end: /"/,
       illegal: /\n/,
       contains: [ESCAPED_CHARACTER, INTERPOLATION],
+    },
+    // Match the same run of hashes even if the body includes triple quotes.
+    {
+      begin: /(#+)"""(?=[ \t]*$)/,
+      end: /"""(#+)/,
+      'on:begin': (match, response) => {
+        response.data.hashes = match[1];
+      },
+      'on:end': (match, response) => {
+        if (match[1].length < response.data.hashes.length) response.ignoreMatch();
+      },
     },
     // Extended raw string `#"…"#` / `##"…"##` (no escape processing). The
     // opening/closing hash runs must match; highlight.js cannot backreference

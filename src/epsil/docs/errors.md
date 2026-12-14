@@ -182,6 +182,14 @@ Write a dictionary entry such as `color: "red"` or a spread such as `...options`
 
 String interpolation uses braces. Replace `"Hello \(name)"` with `"Hello {name}"`. To include literal braces, escape them as `\{` and `\}` or use a raw string such as `#"{name}"#`.
 
+## `legacy-dictionary-arrow`
+
+Write `{color: "red"}` for a dictionary and `{}` for an empty dictionary. A dictionary comprehension or pattern also uses a colon. Keep `->` for standalone pairs and function types.
+
+## `computed-key-expression-expected`
+
+A computed dictionary key is one expression that evaluates to a string. Write `{[name]: value}` to use the value of `name` as the key, or `{name: value}` for the literal key `"name"`.
+
 ## `dictionary-body-parentheses`
 
 Immediately after `=>` a brace opens a block in a function literal or a `match` case. Put a dictionary in parentheses to return it directly, as in `x => ({value: x})`. An empty block `() => {}` gives `nothing`. Write `() => ({})` for an empty dictionary. To return a single pair from a block, group the pair as in `x => { ("key" -> x) }`.

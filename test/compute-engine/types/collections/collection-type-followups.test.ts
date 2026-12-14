@@ -629,7 +629,7 @@ describe('9. FILTER AND DEDUP OVER A DICTIONARY', () => {
     // `Filter` keeps, so its type is the type of that literal.
     expect(
       epsil(
-        'let d: dictionary<integer> = {"a" -> 1, "b" -> -1}\nfilter(d, (p) => p[2] > 0)'
+        'let d: dictionary<integer> = {"a": 1, "b": -1}\nfilter(d, (p) => p[2] > 0)'
       )
     ).toEqual(['{"a" -> 1}', 'record{a: integer}']);
   });

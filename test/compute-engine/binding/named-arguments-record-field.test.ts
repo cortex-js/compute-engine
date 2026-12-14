@@ -505,14 +505,14 @@ describe('route parity', () => {
   test('Epsil: a const declared in the program', () => {
     const r = executeEpsil(
       engine(),
-      'const ns = {S -> bob_S}\nns.S(3, factor: 5)'
+      'const ns = {S: bob_S}\nns.S(3, factor: 5)'
     );
     expect(r.diagnostics).toEqual([]);
     expect(String(r.value)).toBe('15');
   });
 
   test('Epsil: a lazy operator through a const', () => {
-    const r = executeEpsil(engine(), 'const ns = {H -> bob_H}\nns.H(y * z)');
+    const r = executeEpsil(engine(), 'const ns = {H: bob_H}\nns.H(y * z)');
     expect(r.diagnostics).toEqual([]);
     expect(String(r.value)).toBe('Hold(y * z)');
   });
@@ -520,7 +520,7 @@ describe('route parity', () => {
   test('Epsil: a record-typed let binding', () => {
     const r = executeEpsil(
       engine(),
-      'let r: record{S: (x: number, factor: number?) -> number} = {S -> bob_S}\nr.S(factor: 5, x: 3)'
+      'let r: record{S: (x: number, factor: number?) -> number} = {S: bob_S}\nr.S(factor: 5, x: 3)'
     );
     expect(r.diagnostics).toEqual([]);
     expect(String(r.value)).toBe('15');

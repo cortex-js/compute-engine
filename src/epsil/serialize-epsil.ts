@@ -1271,11 +1271,7 @@ export function serializeEpsil(
         '{',
         fmt.separator(','),
         '}',
-        mapArgs<FormattingBlock>(expr, (entry) =>
-          operator(entry) === 'KeyValuePair' && nops(entry) === 2
-            ? serializeEntry(entry)
-            : serializeExpression(entry)
-        )
+        mapArgs<FormattingBlock>(expr, serializeDictionaryEntry)
       );
     },
 
@@ -1984,6 +1980,27 @@ export function serializeEpsil(
     Alternatives: (expr: MathJsonExpression): FormattingBlock =>
       serializePattern(expr),
   };
+
+  function serializeDictionaryEntry(entry: MathJsonExpression): FormattingBlock {
+    if (operator(entry) === 'KeyValuePair' && nops(entry) === 2)
+      return serializeEntry(entry);
+    // The parser lowers `[key]: value` to a one-pair dictionary merge.
+    if (operator(entry) === 'Spread' && nops(entry) === 1) {
+      const from = operand(entry, 1);
+      const list = operand(from, 1);
+      const pair = operand(list, 1);
+      if (
+        operator(from) === 'DictionaryFrom' && nops(from) === 1 &&
+        operator(list) === 'List' && nops(list) === 1 &&
+        operator(pair) === 'Tuple' && nops(pair) === 2
+      )
+        return fmt.line(
+          '[', serializeExpression(operand(pair, 1)), ']: ',
+          serializeExpression(operand(pair, 2))
+        );
+    }
+    return serializeExpression(entry);
+  }
 
   function serializeEntry(entry: MathJsonExpression): FormattingBlock {
     return fmt.line(

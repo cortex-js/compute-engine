@@ -733,6 +733,14 @@ export class Lexer {
     const start = this.pos;
     while (this.cp() === HASH) this.pos += 1;
     const prefixLen = this.pos - start;
+    // A raw string can start with literal quotes (`#"""#` holds one quote).
+    // The triple quote opens a multiline string only at the end of its line.
+    if (this.source.startsWith('"""', this.pos)) {
+      let after = this.pos + 3;
+      while (this.codeAt(after) === SPACE || this.codeAt(after) === TAB) after++;
+      if (after === this.source.length || isLinebreak(this.codeAt(after)))
+        return this.scanMultilineString(prefixLen);
+    }
     const found = this.skipExtendedString(prefixLen);
     const value = this.source.slice(
       start + prefixLen + 1,
@@ -914,14 +922,12 @@ export class Lexer {
     return span;
   }
 
-  /**
-   * A multiline string delimited by `"""`. Handles indentation stripping,
-   * `\`-continuations, line-break normalization to `\n`, and interpolations,
-   * following `docs/literals.md`. Unlike the old implementation, it enforces
-   * that every nonblank line begins with the closing-delimiter indentation.
-   */
-  private scanMultilineString(): Token {
-    const start = this.pos;
+  /** Ordinary and raw multiline strings share the indentation and line
+   * break rules. Raw strings keep backslashes and braces as written. */
+  private scanMultilineString(hashCount = 0): Token {
+    const start = this.pos - hashCount;
+    const hashes = '#'.repeat(hashCount);
+    const closing = '"""' + hashes;
     this.pos += 3; // `"""`
 
     // Anything after the opening `"""` up to the linebreak must be inline
@@ -951,9 +957,9 @@ export class Lexer {
 
       // Closing `"""`? The text accumulated on this line is the indentation
       // prefix.
-      if (c === QUOTE && this.cp(1) === QUOTE && this.cp(2) === QUOTE) {
+      if (c === QUOTE && this.source.startsWith(closing, this.pos)) {
         prefix = text;
-        this.pos += 3;
+        this.pos += closing.length;
         closed = true;
         break;
       }
@@ -964,6 +970,12 @@ export class Lexer {
         lines.push({ segments, continues: false });
         segments = [];
         this.skipLinebreak();
+        continue;
+      }
+
+      if (hashCount > 0) {
+        text += String.fromCodePoint(c);
+        this.pos += codePointLength(c);
         continue;
       }
 
@@ -999,7 +1011,7 @@ export class Lexer {
       // Unterminated: flush the pending line and report.
       if (text) segments.push(text);
       if (segments.length > 0) lines.push({ segments, continues: false });
-      diagnostics.push(['string-literal-closing-delimiter-expected', '"""']);
+      diagnostics.push(['string-literal-closing-delimiter-expected', hashes + '"""']);
     }
 
     // Validate the closing indentation and strip it from each nonblank line.

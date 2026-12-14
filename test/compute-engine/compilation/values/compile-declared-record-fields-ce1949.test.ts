@@ -15,9 +15,9 @@ import { laneProves } from '../../../../src/compute-engine/compilation/ir/lower-
 
 const PRELUDE = `
 type R = record{__tag: string, kind: string, bad: list<string>, fill: string | nothing, w: real | nothing}
-function R(kind: string, bad: list<string>, fill: string | nothing, w: real | nothing) -> R { {__tag -> "Figure", kind -> kind, bad -> bad, fill -> fill, w -> w} }
+function R(kind: string, bad: list<string>, fill: string | nothing, w: real | nothing) -> R { {__tag: "Figure", kind: kind, bad: bad, fill: fill, w: w} }
 type U = record{__tag: string, kind: string, fill: string | nothing}
-function U(kind: string, fill: string | nothing) { {__tag -> "Figure", kind -> kind, fill -> fill} }
+function U(kind: string, fill: string | nothing) { {__tag: "Figure", kind: kind, fill: fill} }
 function withFill(f: R, c: string | nothing) -> R { R(f.kind, f.bad, c, f.w) }
 function styled(f: R, opts: dictionary) -> R {
   let out: R = f
@@ -25,7 +25,7 @@ function styled(f: R, opts: dictionary) -> R {
   out
 }
 function test(c: string | nothing) -> real { if c is string { 1 } else { 2 } }
-function reads(kind: string, fill: string | nothing) { {__tag -> "Figure", kind -> kind, fill -> fill, n -> test(fill)} }
+function reads(kind: string, fill: string | nothing) { {__tag: "Figure", kind: kind, fill: fill, n: test(fill)} }
 `;
 
 /** The plain value of the interpreter's MathJSON `j`: a record as an
@@ -110,7 +110,7 @@ describe('CE-1949: the fields of a declared record type', () => {
       'withFill(if t > 1 { R("c", [], "red", 1) } else { R("c", [], nothing, nothing) }, "x")'
     );
     same(
-      'styled(styled(R("c", [], nothing, t), {fill -> "red"}), {fill -> nothing})'
+      'styled(styled(R("c", [], nothing, t), {fill: "red"}), {fill: nothing})'
     );
   });
   test('a list of records', () => {
@@ -155,27 +155,27 @@ describe('CE-1949: the fields of a declared record type', () => {
 
 describe('CE-2092: a union field copied into the payload of a declared record type', () => {
   // `styled()` of a loop: the field `fill` can hold either lane.
-  const S = 'let s = styled(R("c", [], nothing, t), {fill -> "red"});';
-  const N = 'let s = styled(R("c", [], nothing, t), {fill -> nothing});';
+  const S = 'let s = styled(R("c", [], nothing, t), {fill: "red"});';
+  const N = 'let s = styled(R("c", [], nothing, t), {fill: nothing});';
   test('the payload form gives the value of the n-ary form', () => {
     same(`${S} R("c", s.bad, s.fill, s.w)`);
     same(
-      `${S} R({__tag -> "Figure", kind -> "c", bad -> s.bad, fill -> s.fill, w -> s.w})`
+      `${S} R({__tag: "Figure", kind: "c", bad: s.bad, fill: s.fill, w: s.w})`
     );
     same(
-      `${N} R({__tag -> "Figure", kind -> "c", bad -> s.bad, fill -> s.fill, w -> s.w})`
+      `${N} R({__tag: "Figure", kind: "c", bad: s.bad, fill: s.fill, w: s.w})`
     );
   });
   test('a union field of the value made of the payload, copied again', () => {
     same(
-      `${S} let u = R({__tag -> "Figure", kind -> "c", bad -> s.bad, fill -> s.fill, w -> s.w}); R({__tag -> "Figure", kind -> u.kind, bad -> u.bad, fill -> u.fill, w -> t})`
+      `${S} let u = R({__tag: "Figure", kind: "c", bad: s.bad, fill: s.fill, w: s.w}); R({__tag: "Figure", kind: u.kind, bad: u.bad, fill: u.fill, w: t})`
     );
     same(
-      `${S} let u = R({__tag -> "Figure", kind -> "c", bad -> s.bad, fill -> s.fill, w -> s.w}); R("c", u.bad, u.fill, u.w)`
+      `${S} let u = R({__tag: "Figure", kind: "c", bad: s.bad, fill: s.fill, w: s.w}); R("c", u.bad, u.fill, u.w)`
     );
   });
   test('a copy into a dictionary that is not a payload declines', () => {
-    expect(run(`${S} {fill -> s.fill}`, 2).error).toMatch(
+    expect(run(`${S} {fill: s.fill}`, 2).error).toMatch(
       /union type, other than to copy it/
     );
   });

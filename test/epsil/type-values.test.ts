@@ -148,15 +148,15 @@ describe('typed patterns (phase 2): compound types and the protocol arm of `is`'
     const ce = new ComputeEngine();
     // A brace after the type name stays a BLOCK opener, so the layout-record
     // type goes in parentheses, reaching the compound-type fallthrough.
-    expect(run(ce, '{"a" -> 1} is (record{a: integer})')).toBe('"True"');
-    expect(run(ce, '{"a" -> 1} is record')).toBe('"True"');
+    expect(run(ce, '{"a": 1} is (record{a: integer})')).toBe('"True"');
+    expect(run(ce, '{"a": 1} is record')).toBe('"True"');
     expect(run(ce, '3 is (record{a: integer})')).toBe('"False"');
     // A dictionary VALUE is a value form, so a shape mismatch is a definitive
     // False — wrong key and wrong value type alike (this depended on
     // dictionaries being reachable in `isValueForm`; both stayed symbolic
     // before that fix).
-    expect(run(ce, '{"a" -> 1} is (record{b: integer})')).toBe('"False"');
-    expect(run(ce, '{"a" -> "s"} is (record{a: integer})')).toBe('"False"');
+    expect(run(ce, '{"a": 1} is (record{b: integer})')).toBe('"False"');
+    expect(run(ce, '{"a": "s"} is (record{a: integer})')).toBe('"False"');
   });
 
   test('`if x is record { … }` keeps its block reading', () => {
@@ -167,7 +167,7 @@ describe('typed patterns (phase 2): compound types and the protocol arm of `is`'
     const ce = new ComputeEngine();
     expect(run(ce, 'let x = 3\nif x is record { 1 } else { 2 }')).toBe('2');
     expect(
-      run(ce, 'let x = {"a" -> 1}\nif x is record { 1 } else { 2 }')
+      run(ce, 'let x = {"a": 1}\nif x is record { 1 } else { 2 }')
     ).toBe('1');
   });
 

@@ -120,7 +120,7 @@ describe('THE INITIALIZER OF A DECLARATION READS THE NAME AROUND IT', () => {
       ['Tuple', 5, ['Function', ['Block', 't'], 'n']],
     ],
     [
-      'let t = 5\ndo { let t = {"a" -> t, "f" -> ((n) => t)}; t["f"](0)["a"] }',
+      'let t = 5\ndo { let t = {"a": t, "f": ((n) => t)}; t["f"](0)["a"] }',
       5,
     ],
     ['let t = 5\ndo { let t: list = [t, (n) => t]; t[2](0)[1] }', 5],

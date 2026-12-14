@@ -210,7 +210,7 @@ describe('a local named by the result of a call or a block', () => {
     ['in a list', 'do { let y = 3; [D(y * t), 1] }', '[3,1]'],
     ['in a sum', 'do { let y = 3; D(y * t) + 1 }', '4'],
     ['in a product', 'do { let y = 3; 2 * D(y * t^2) }', '12t'],
-    ['in a dictionary', 'do { let y = 3; {"a" -> D(y * t)} }', '{"a" -> 3}'],
+    ['in a dictionary', 'do { let y = 3; {"a": D(y * t)} }', '{"a" -> 3}'],
     [
       'a parameter with the name of the argument',
       'function f(t) { let y = 3; D(y * t) }\nf(t)',

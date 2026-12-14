@@ -16,7 +16,7 @@ describe('a field read on an absent base', () => {
   test('a numeric field gives NaN, as the bracket read does', () => {
     expect(
       run(
-        'const d: dictionary<record{b: integer}> = {a -> {b -> 1}}\n[d.zz.b, d["zz"]["b"]]'
+        'const d: dictionary<record{b: integer}> = {a: {b: 1}}\n[d.zz.b, d["zz"]["b"]]'
       )
     ).toBe('[NaN,NaN]');
   });
@@ -24,7 +24,7 @@ describe('a field read on an absent base', () => {
   test('a string field gives Missing', () => {
     expect(
       run(
-        'const d: dictionary<record{b: integer, s: string}> = {a -> {b -> 1, s -> "x"}}\n[d.zz.s, d["zz"]["s"], d.a.b]'
+        'const d: dictionary<record{b: integer, s: string}> = {a: {b: 1, s: "x"}}\n[d.zz.s, d["zz"]["s"], d.a.b]'
       )
     ).toBe('["Missing","Missing",1]');
   });
@@ -32,7 +32,7 @@ describe('a field read on an absent base', () => {
   test('a point field gives a point of NaN coordinates', () => {
     expect(
       run(
-        'const d: dictionary<record{p: tuple<real, real>}> = {a -> {p -> (1, 2)}}\n[d.zz.p, d["zz"]["p"]]'
+        'const d: dictionary<record{p: tuple<real, real>}> = {a: {p: (1, 2)}}\n[d.zz.p, d["zz"]["p"]]'
       )
     ).toBe('[(NaN, NaN),(NaN, NaN)]');
   });
@@ -40,7 +40,7 @@ describe('a field read on an absent base', () => {
   test('a nested read gives the absent value of the last field', () => {
     expect(
       run(
-        'const d: dictionary<record{b: record{c: integer}}> = {a -> {b -> {c -> 1}}}\n[d.zz.b.c, d["zz"]["b"]["c"], d.zz.b]'
+        'const d: dictionary<record{b: record{c: integer}}> = {a: {b: {c: 1}}}\n[d.zz.b.c, d["zz"]["b"]["c"], d.zz.b]'
       )
     ).toBe('[NaN,NaN,"Missing"]');
   });
@@ -65,7 +65,7 @@ describe('a field read on an absent base', () => {
   test('a color channel of an absent color gives NaN', () => {
     expect(
       run(
-        'const d: dictionary<record{a: color}> = {k -> {a -> rgb(1, 0, 0)}}\n[d.zz.a.r, d.zz.a]'
+        'const d: dictionary<record{a: color}> = {k: {a: rgb(1, 0, 0)}}\n[d.zz.a.r, d.zz.a]'
       )
     ).toBe('[NaN,"Missing"]');
   });
@@ -73,7 +73,7 @@ describe('a field read on an absent base', () => {
   test('a read through a local that holds the absent value', () => {
     expect(
       run(
-        'const d: dictionary<record{b: integer}> = {a -> {b -> 1}}\nconst e = d.zz\n[e.b, e["b"]]'
+        'const d: dictionary<record{b: integer}> = {a: {b: 1}}\nconst e = d.zz\n[e.b, e["b"]]'
       )
     ).toBe('[NaN,NaN]');
   });

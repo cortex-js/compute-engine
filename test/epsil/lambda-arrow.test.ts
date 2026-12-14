@@ -16,8 +16,7 @@ import { MathJsonExpression } from '../../src/math-json/types';
 // `parser.ts`). A case BODY has no such reservation, so a lambda there is
 // ordinary.
 //
-// Function TYPES and dictionary entries are untouched: they keep `->`
-// (`(number) -> number`, `{k -> v}`).
+// Function types use `->` and dictionary entries use `:`.
 //
 // The retired spelling `|->` still parses AS the arrow, but reports
 // `mapsto-arrow-legacy` with a fixit to `=>`.
@@ -126,8 +125,8 @@ describe('EPSIL LAMBDA ARROW `=>` — parsing', () => {
     ]);
   });
 
-  test('`->` still writes dictionary entries', () => {
-    expect(parse('{k -> v}')).toEqual([
+  test('a colon introduces a dictionary entry', () => {
+    expect(parse('{k: v}')).toEqual([
       'Dictionary',
       ['KeyValuePair', { str: 'k' }, 'v'],
     ]);

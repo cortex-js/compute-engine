@@ -1,10 +1,19 @@
 // Translate an RNA strand into proteins, stopping at a STOP codon.
 // `partition(s, 3)` cuts a string into pieces of three characters.
 let codons = {
-  AUG -> "Methionine", UUU -> "Phenylalanine", UUC -> "Phenylalanine",
-  UUA -> "Leucine", UUG -> "Leucine", UCU -> "Serine", UCC -> "Serine",
-  UAU -> "Tyrosine", UGU -> "Cysteine", UGG -> "Tryptophan", UAA -> "STOP",
-  UAG -> "STOP", UGA -> "STOP",
+  AUG: "Methionine",
+  UUU: "Phenylalanine",
+  UUC: "Phenylalanine",
+  UUA: "Leucine",
+  UUG: "Leucine",
+  UCU: "Serine",
+  UCC: "Serine",
+  UAU: "Tyrosine",
+  UGU: "Cysteine",
+  UGG: "Tryptophan",
+  UAA: "STOP",
+  UAG: "STOP",
+  UGA: "STOP",
 }
 proteins(rna) = do {
   let out = []

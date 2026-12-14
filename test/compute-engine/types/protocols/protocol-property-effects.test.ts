@@ -239,7 +239,7 @@ let q = Q(n: 1)`);
   test('…and boxed AFTER the `let`, it still reports `state` — and why', () => {
     // The non-vacuous companion to the memo test above, and a warning about
     // reading too much into it. `R` is a nominal type, so
-    // `let p: R = {"age" -> 1}` is refused (`incompatible-type`): the
+    // `let p: R = {"age": 1}` is refused (`incompatible-type`): the
     // dictionary literal is not an `R`. The refused declaration binds nothing
     // (CE-116), so a statement boxed after it finds nothing that decides the
     // receiver and takes the conservative `state`.
@@ -251,7 +251,7 @@ let q = Q(n: 1)`);
     // type IS settled.
     const ce = new ComputeEngine();
     run('type R = record{age: integer}', ce);
-    expect(run('let p: R = {"age" -> 1}', ce).value).toMatch(
+    expect(run('let p: R = {"age": 1}', ce).value).toMatch(
       /incompatible-type/
     );
     expect(ce.lookupDefinition('p')).toBeUndefined();

@@ -131,15 +131,15 @@
     v
   }
 
-    let src = """
-  \{
+  let src = #"""
+  {
     "name": "Ada Lovelace",
     "born": 1815,
     "tags": ["math", "computing"],
     "ratio": 2.5e-1,
     "active": true,
     "note": null
-  \}
-  """
+  }
+  """#
 
   jsonParse(src)

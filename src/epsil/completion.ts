@@ -755,7 +755,7 @@ export function epsilCompletions(
       ? undefined
       : expectedTypeAt(context, path.nodes.length - 1);
   // The documented type of the key whose value is the word itself, not an
-  // operand in the value (`{color -> x + ▮`): the expected type when the
+  // operand in the value (`{color: x + ▮`): the expected type when the
   // position gives none, and the source of the string literals below.
   const keyType =
     option?.position === 'value' &&
@@ -1025,15 +1025,15 @@ export function epsilCompletions(
     })
   );
 
-  // At a key of a dictionary literal (`{▮`, `{x -> 1, ▮`). A brace in
+  // At a key of a dictionary literal (`{▮`, `{x: 1, ▮`). A brace in
   // expression position is always a dictionary, and a key is a literal name
-  // (`{sin -> 1}` has the key "sin"), so no name of the source or of the
+  // (`{sin: 1}` has the key "sin"), so no name of the source or of the
   // library fits. When the expected type is a record
   // (`const r: record{x: real} = {▮`), the items are the fields not written
   // yet; otherwise there are none. A computed key is an expression, and
-  // gets every name: the key of a comprehension (`{f(p) -> p for p in ps}`),
-  // and a word that more of the key follows (`{key▮() -> 1}`,
-  // `{keys▮[1] -> 1}`), not `->`, `,`, `}` or the end of the text.
+  // gets every name: the key of a comprehension (`{f(p): p for p in ps}`),
+  // and a word that more of the key follows (`{key▮(): 1}`,
+  // `{keys▮[1]: 1}`), not `:`, `,`, `}` or the end of the text.
   const computedKey = !/^\s*(->|:|,|\}|$)/.test(source.slice(end));
   const brace = recordKeyBrace(before);
   if (
@@ -2383,7 +2383,7 @@ function recordLiteralFields(
   return fields.filter((field) => !written.has(field.name));
 }
 
-/** A partially written dictionary without an arrow can parse as a set. */
+/** A partially written dictionary without a colon can parse as a set. */
 function dictionaryPath(
   ast: MathJsonExpression | null,
   brace: number

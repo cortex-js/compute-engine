@@ -100,12 +100,12 @@ function declines(program: string, reason: string, to = 'javascript') {
 
 describe('CE-2544: a parameter of a union type', () => {
   test('a real or a dictionary, with a default', () => {
-    same('r(t, 2) + r(t, {a -> 1})');
+    same('r(t, 2) + r(t, {a: 1})');
     same('r(t)');
-    same('r(t, {a -> t})');
+    same('r(t, {a: t})');
   });
   test('no test of a type is in the code', () => {
-    const r = run('r(t, 2) + r(t, {a -> 1})');
+    const r = run('r(t, 2) + r(t, {a: 1})');
     expect(r.code).not.toMatch(/typeof|isArray|instanceof/);
     // One function for each type of argument.
     expect(new Set(r.code?.match(/const u\d+_r = /g)).size).toBe(2);
@@ -137,10 +137,10 @@ describe('CE-2544: a parameter of a union type', () => {
     same('tot(t) + tot([t, 2, 3])');
   });
   test('a parameter given to another parameter', () => {
-    same('outer(t) + outer({a -> 1})');
+    same('outer(t) + outer({a: 1})');
   });
   test('a body with a local, a variable of the program and a call', () => {
-    same('scaled(t) + scaled({a -> 1})');
+    same('scaled(t) + scaled({a: 1})');
   });
   test('a name of the caller that a function of a union parameter also reads', () => {
     // `unit` in the body of `scaled` is the variable of the program, not

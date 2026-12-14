@@ -73,7 +73,7 @@ describe('CE-60: an inferred signature keeps the parameter names', () => {
     const ce = new ComputeEngine();
     const r = executeEpsil(
       ce,
-      'const ns = {D -> ((x, k) => x - k)}\nns.D(k: 1, x: 10)'
+      'const ns = {D: ((x, k) => x - k)}\nns.D(k: 1, x: 10)'
     );
     expect(r.diagnostics).toEqual([]);
     expect(r.value.re).toBe(9);

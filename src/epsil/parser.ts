@@ -1168,13 +1168,14 @@ export class Parser {
     // for a multiline string, whose delimiter goes on a line of its own.
     let caret: [number, number] | undefined;
     if (delimiter === '$') caret = [start + 1, end];
-    if (delimiter === '"""' || delimiter === '$') {
+    const multiline = delimiter.endsWith('"""');
+    if (multiline || delimiter === '$') {
       while (at > start && /\s/.test(source[at - 1])) at -= 1;
-      if (delimiter === '"""') {
+      if (multiline) {
         // After the trailing spaces of the last line of text, which are part
         // of the value.
         while (at < end && (source[at] === ' ' || source[at] === '\t')) at += 1;
-        text = '\n' + delimiter;
+        text = '\n' + [...delimiter].reverse().join('');
       }
     } else {
       // The lexer names an extended string by its OPENING delimiter (`##"`),
@@ -1622,6 +1623,7 @@ export class Parser {
   // A block follows a keyword or a body arrow. Its value is its last
   // expression. The empty block is `["Block"]`.
   private parseBlock(arrowBody = false): MathJsonExpression {
+    const openIndex = this.pos;
     const open = this.advance(); // '{'
     this.brackets.push(open);
 
@@ -1675,6 +1677,7 @@ export class Parser {
         if (
           isValueColon(this.current) ||
           continuesValue ||
+          (this.check('COMMA') && stmt !== null && symbolNameOf(stmt) !== null) ||
           (entryEnd && (bareColon || pair))
         ) {
           this.diagnostics.length = diagBefore;
@@ -1742,7 +1745,11 @@ export class Parser {
         severity: 'error',
         message: ['dictionary-body-parentheses'],
         range: [start, start + 1],
-        fixits: [[start, start, '('], [finish, finish, ')']],
+        fixits: [
+          [start, start, '('],
+          ...this.dictionaryBodyEdits(openIndex + 1),
+          [finish, finish, ')'],
+        ],
       });
     }
 
@@ -5576,7 +5583,7 @@ export class Parser {
   }
 
   /** A brace pattern is a dictionary pattern: `{k: p, …}` → `Dictionary`
-   * (keys literal, values patternized); `{}` and `{->}` → the empty
+   * (keys literal, values patternized); `{}` → the empty
    * `Dictionary`. A set pattern is the call pattern `set(p, …)`: `{p, …}`
    * is a `brace-set-literal` error with that fixit, recovered as the `Set`
    * of patterns. */
@@ -5587,21 +5594,19 @@ export class Parser {
       const close = this.advance();
       return this.wrap(['Dictionary'], open.start, close.end);
     }
-    // `{->}` → empty Dictionary.
     if (
-      this.peek().type === 'OPERATOR' &&
-      this.peek().text === '->' &&
+      this.operatorText(this.peek()) === '->' &&
       this.peek(2).type === 'CLOSE_BRACE'
     ) {
       const open = this.advance();
-      this.advance(); // '->'
+      this.consumeDictionarySeparator(true);
       const close = this.advance();
       return this.wrap(['Dictionary'], open.start, close.end);
     }
 
     const { values, open, end } = this.parsePatternElements('CLOSE_BRACE', '}');
     if (values.length > 0 && operator(values[0]) === 'KeyValuePair')
-      return this.buildDictionary(values, open.start, end);
+      return this.buildDictionary(values, open.start, end, true);
     this.reportBraceSet(open.start, end, 'set(', ')');
     return this.wrap(
       ['Set', ...values] as MathJsonExpression[],
@@ -5651,24 +5656,20 @@ export class Parser {
     return { values, open, end };
   }
 
-  /** A pattern element inside a collection: either a `key -> value` dictionary
-   * entry (key literal, value patternized) or a plain pattern. The `->`
-   * (KeyValuePair) is an infix operator, so `parsePattern` already folds
-   * `key -> value` into a `KeyValuePair` node with *both* sides patternized;
-   * here the key is reverted to its literal written form. */
+  /** A dictionary pattern has a literal key and a pattern as its value. */
   private parsePatternEntry(dictionary: boolean): MathJsonExpression | null {
     // Claim the key before a binding can consume the colon as a type
     // annotation. In `{x: n: integer}` only the second colon introduces a type.
     if (
       dictionary &&
-      isValueColon(this.peek()) &&
+      (isValueColon(this.peek()) || this.operatorText(this.peek()) === '->') &&
       (this.check('SYMBOL') || this.check('VERBATIM_SYMBOL') ||
         this.check('STRING') || this.check('NUMBER'))
     ) {
       const start = this.current.start;
       const key = this.parsePrimary();
       if (key === null) return null;
-      this.consumeValueColon();
+      this.consumeDictionarySeparator();
       const value = this.parsePattern();
       if (value === null) return null;
       return this.wrap(
@@ -6674,7 +6675,7 @@ export class Parser {
     // ```
     // f(x) -> record{
     //   a: integer
-    // } = {a -> x}
+    // } = {a: x}
     // ```
     //
     // Four kinds of group hold the depth open: parentheses, square brackets,
@@ -7345,7 +7346,7 @@ export class Parser {
    *
    * A default is a constant: a number literal (with an optional sign), a
    * string without interpolation, `true`, `false`, the empty list `[]`, the
-   * empty dictionary `{}` (also spelled `{->}`), or a constant symbol (a
+   * empty dictionary `{}`, or a constant symbol (a
    * library constant, a `const` or another symbol declared constant, or a
    * symbol that the parameter type lists). The value
    * is checked against the parameter type, and a symbol for being
@@ -7886,7 +7887,10 @@ export class Parser {
    * Parse an expression whose operators all bind at least as tightly as
    * `minPrecedence`. Returns `null` if no primary can be parsed.
    */
-  private parseExpression(minPrecedence: number): MathJsonExpression | null {
+  private parseExpression(
+    minPrecedence: number,
+    dictionaryKey = false
+  ): MathJsonExpression | null {
     this.expressionNesting += 1;
     try {
       if (this.expressionNesting > MAX_EXPRESSION_NESTING) {
@@ -7897,14 +7901,15 @@ export class Parser {
         );
         throw EXPRESSION_NESTING_ABORT;
       }
-      return this.parseExpressionAtDepth(minPrecedence);
+      return this.parseExpressionAtDepth(minPrecedence, dictionaryKey);
     } finally {
       this.expressionNesting -= 1;
     }
   }
 
   private parseExpressionAtDepth(
-    minPrecedence: number
+    minPrecedence: number,
+    dictionaryKey: boolean
   ): MathJsonExpression | null {
     // CONSUME the statement-position flag: only this call may read a bare `=`
     // as an assignment, and every nested `parseExpression` — including the one
@@ -8038,6 +8043,9 @@ export class Parser {
         break;
 
       const op = this.peekInfix();
+      // Recover an old dictionary separator before the infix pair operator
+      // consumes its value. Nested expressions keep the ordinary pair syntax.
+      if (dictionaryKey && op?.def.name === 'KeyValuePair') break;
       if (op === null) {
         // Invisible multiplication: a number literal immediately followed (no
         // whitespace) by a token that begins a primary (`2x`, `2(x+1)`). Binds
@@ -9592,8 +9600,7 @@ export class Parser {
    * a pipe operator (`(x) -> …`, `(x -> …)`, `f = x -> …`, `xs |> x -> …`)?
    * None of these is a valid dictionary key, so the `->` was almost
    * certainly meant to be `=>`. A bare symbol in any other position
-   * (`{one -> 1}`, a list element) is left alone: inside a brace literal an
-   * unquoted name is a legitimate string key.
+   * (a list element or rule argument) is left alone.
    *
    * A bare symbol right after the `(` of a CALL argument list is also left
    * alone, whatever the number of arguments: `f(GridLines -> 1, Axes -> 2)`
@@ -10276,12 +10283,12 @@ export class Parser {
     const number = this.parseNumber();
     if (this.pos > last) return number;
 
-    // In `{a -> 1 b -> 2}`, leave the next key to the list parser so
+    // In `{a: 1 b: 2}`, leave the next key to the list parser so
     // it can suggest the missing comma, even when the key names a unit.
     if (
       this.brackets.at(-1)?.type === 'OPEN_BRACE' &&
-      this.tokens[this.pos - 2]?.text === '->' &&
-      this.peek().text === '->'
+      (this.tokens[this.pos - 2]?.text === ':' || this.tokens[this.pos - 2]?.text === '->') &&
+      (isValueColon(this.peek()) || this.peek().text === '->')
     )
       return number;
 
@@ -10806,8 +10813,8 @@ export class Parser {
   }
 
   /**
-   * A brace construct is a dictionary: `{}` and `{->}` are the empty
-   * `Dictionary`, and every element is a `key -> value` pair or a `...d`
+   * A brace construct is a dictionary: `{}` is the empty
+   * `Dictionary`, and every element is a `key: value` pair, a shorthand name or a `...d`
    * merge. Braces do not make a set: a literal whose elements are values
    * (`{1, 2}`) or a comprehension whose body is a value (`{x for x in xs}`)
    * is a `brace-set-literal` error, with a fixit to `set(…)` or
@@ -10838,33 +10845,21 @@ export class Parser {
       const close = this.advance(); // `}`
       return this.wrap(['Dictionary'], open.start, close.end);
     }
-    // `{->}` → empty Dictionary.
-    if (
-      this.peek().type === 'OPERATOR' &&
-      this.peek().text === '->' &&
-      this.peek(2).type === 'CLOSE_BRACE'
-    ) {
-      const open = this.advance(); // `{`
-      this.advance(); // `->`
-      const close = this.advance(); // `}`
-      return this.wrap(['Dictionary'], open.start, close.end);
-    }
-
-    const { values, open, end, dictMarker, comprehension } =
+    const { values, open, end, comprehension } =
       this.parseBracketedList(
         'CLOSE_BRACE',
         '}',
         false,
         /* allowSpread */ true,
         false,
-        /* allowDictionaryMarker */ true,
+        /* dictionary */ true,
         /* allowComprehension */ true
       );
 
-    // A brace comprehension: `{k -> v for …}` builds a DICTIONARY from the
+    // A brace comprehension: `{k: v for …}` builds a DICTIONARY from the
     // `(key, value)` pairs the comprehension produces (the key is an
     // expression here — it is evaluated, unlike the unquoted literal key of
-    // `{one -> 1}`, which becomes a string), as `DictionaryFrom`, so the
+    // `{one: 1}`, which becomes a string), as `DictionaryFrom`, so the
     // dictionary keeps the last value of a repeated key. A body that is not
     // a pair is the set `setFrom([body for …])` written with braces.
     if (comprehension !== undefined) {
@@ -10906,15 +10901,26 @@ export class Parser {
       );
     }
 
-    // A dictionary: an element with a top-level `->` (a `KeyValuePair`), the
-    // bare `->` marker, or only `...d` merges (`{...d1, ...d2}`). Elements
-    // that are values, with no pair, are a set written with braces.
+    // Decide before expanding names so `{1, x}` still offers `set(1, x)`.
+    const shorthand = (v: MathJsonExpression) =>
+      symbolNameOf(v) !== null &&
+      !this.isLiteralWordNode(v) &&
+      this.outerStart(v) === this.localStart(v);
     if (
-      dictMarker ||
       values.some((v) => operator(v) === 'KeyValuePair') ||
-      values.every((v) => operator(v) === 'Spread')
-    )
-      return this.buildDictionary(values, open.start, end);
+      values.every((v) => operator(v) === 'Spread' || shorthand(v))
+    ) {
+      const entries = values.map((v) =>
+        shorthand(v)
+          ? this.wrap(
+              ['KeyValuePair', keyToString(v), v],
+              this.localStart(v)!,
+              this.localEnd(v)!
+            )
+          : v
+      );
+      return this.buildDictionary(entries, open.start, end);
+    }
 
     // A brace that holds one `name = value` is the block of another
     // language (`x => { a = 2 }`): the fixit makes it a `do` block.
@@ -10972,12 +10978,13 @@ export class Parser {
   }
 
   /** Assemble a `Dictionary` from parsed brace elements. Every element must be
-   * a `key -> value` pair; unquoted symbol keys become strings; duplicate keys
+   * a `key: value` pair; unquoted symbol keys become strings; duplicate keys
    * are diagnosed. */
   private buildDictionary(
     elements: MathJsonExpression[],
     start: number,
-    end: number
+    end: number,
+    pattern = false
   ): MathJsonExpression {
     const entries: MathJsonExpression[] = [];
     const seenKeys = new Set<string>();
@@ -10989,7 +10996,7 @@ export class Parser {
       // duplicate-key diagnostic below deliberately covers LITERAL keys
       // only — and only literals NOT separated by a spread: a literal key
       // reappearing after a `...d` is the documented override idiom
-      // (`{"a" -> 1, ...d, "a" -> 2}`), not a typo, so the seen-set resets
+      // (`{"a": 1, ...d, "a": 2}`), not a typo, so the seen-set resets
       // here.
       if (operator(el) === 'Spread') {
         entries.push(el);
@@ -11007,6 +11014,27 @@ export class Parser {
       }
       const key = keyToString(operand(el, 1));
       const value = operand(el, 2) ?? 'Nothing';
+      // A computed entry is a one-pair merge. DictionaryFrom evaluates
+      // the key and checks that it is a string, just as in a comprehension.
+      if (!pattern && operator(key) === 'List') {
+        const from = this.localStart(el) ?? start;
+        const to = this.localEnd(el) ?? end;
+        const computed = operand(key, 1);
+        if (
+          computed === null ||
+          operator(computed) === 'Spread' ||
+          operands(key).length !== 1
+        ) {
+          this.error(['computed-key-expression-expected'], from, this.localEnd(key) ?? to);
+          continue;
+        }
+        const pair = this.wrap(['Tuple', computed, value], from, to);
+        const list = this.wrap(['List', pair], from, to);
+        const entry = this.wrap(['DictionaryFrom', list], from, to);
+        entries.push(this.wrap(['Spread', entry], from, to));
+        seenKeys.clear();
+        continue;
+      }
       const keyName = stringValue(key);
       if (keyName !== null) {
         if (seenKeys.has(keyName)) {
@@ -11037,7 +11065,66 @@ export class Parser {
     );
   }
 
-  /** Consume the `:` that introduces a named argument or dictionary value. `:` is not in
+  /** A dictionary written directly after an arrow needs parentheses
+   * and may still use old separators. Leave pairs inside values alone. */
+  private dictionaryBodyEdits(first: number): Fixit[] {
+    const edits: Fixit[] = [];
+    let depth = 0;
+    let key = true;
+    for (let i = first; i < this.pos; i++) {
+      const t = this.tokens[i];
+      if (t.type.startsWith('OPEN_')) depth++;
+      else if (t.type.startsWith('CLOSE_')) depth--;
+      else if (depth === 0) {
+        if (t.type === 'COMMA') key = true;
+        else if (isValueColon(t) || t.text === '...') key = false;
+        else if (key && this.operatorText(t) === '->') {
+          edits.push(this.dictionaryArrowEdit(t, i === first));
+          if (i === first && this.tokens[i + 1]?.type === 'COMMA') {
+            const comma = this.tokens[++i];
+            edits.push([this.baseOffset + comma.start, this.baseOffset + comma.end, '']);
+          } else key = false;
+        }
+      }
+    }
+    return edits;
+  }
+
+  /** A retired dictionary arrow is an error with a local migration edit.
+   * A bare marker contributes no entry, so remove its comma as well. */
+  private consumeDictionarySeparator(marker = false): void {
+    if (!marker && isValueColon(this.current)) {
+      this.consumeValueColon();
+      return;
+    }
+    const arrow = this.advance();
+    const start = this.baseOffset + arrow.start;
+    const end = this.baseOffset + arrow.end;
+    const fixits: Fixit[] = [this.dictionaryArrowEdit(arrow, marker)];
+    if (marker && this.check('COMMA')) {
+      const comma = this.advance();
+      fixits.push([this.baseOffset + comma.start, this.baseOffset + comma.end, '']);
+    }
+    this.diagnostics.push({
+      severity: 'error',
+      message: ['legacy-dictionary-arrow'],
+      range: [start, end],
+      fixits,
+    });
+  }
+
+  private dictionaryArrowEdit(arrow: Token, marker: boolean): Fixit {
+    const start = arrow.start;
+    const end = arrow.end;
+    if (marker) return [this.baseOffset + start, this.baseOffset + end, ''];
+    return [
+      this.baseOffset + (this.source[start - 1] === ' ' ? start - 1 : start),
+      this.baseOffset + end,
+      /\s/.test(this.source[end]) ? ':' : ': ',
+    ];
+  }
+
+  /** Consume the `:` of a named argument or dictionary value. `:` is not in
    * Epsil's operator table, so the lexer's maximal munch glues it to any
    * following operator characters (the `:-` of `f(a:-1)` is ONE token). When
    * that happened, rewrite the current token in place to drop the leading `:`,
@@ -11072,11 +11159,11 @@ export class Parser {
    * the production is claimed in call argument lists and nowhere else.
    *
    * `allowComprehension` admits a `for` clause after a FIRST plain element
-   * (`[x^2 for x in xs]`, `{k -> v for k in ks}`): the element is the body of
+   * (`[x^2 for x in xs]`, `{k: v for k in ks}`): the element is the body of
    * a comprehension, the clauses run to the closer, and the result is
    * returned as `comprehension` (see `parseComprehensionClauses`) with an
    * empty `values`. Passed by the list and brace literals only; a `for` after
-   * a second element, a spread, or the dictionary marker follows the ordinary
+   * a second element or a spread follows the ordinary
    * closing-bracket error path.
    */
   private parseBracketedList(
@@ -11085,14 +11172,13 @@ export class Parser {
     allowTypedParams = false,
     allowSpread = false,
     allowNamedArgs = false,
-    allowDictionaryMarker = false,
+    dictionary = false,
     allowComprehension = false
   ): {
     values: MathJsonExpression[];
     open: Token;
     end: number;
     typed: boolean;
-    dictMarker: boolean;
     comprehension?: MathJsonExpression;
   } {
     const open = this.advance(); // the opening bracket
@@ -11103,11 +11189,10 @@ export class Parser {
 
     const values: MathJsonExpression[] = [];
     let typed = false;
-    let dictMarker = false;
     let comprehension: MathJsonExpression | undefined;
     if (!this.check(closeType)) {
       for (;;) {
-        if (allowDictionaryMarker && this.check('EOF')) {
+        if (dictionary && this.check('EOF')) {
           this.error(
             ['dictionary-entry-expected'],
             this.current.start,
@@ -11115,26 +11200,16 @@ export class Parser {
           );
           break;
         }
-        // A bare `->` element — the DICTIONARY MARKER (brace literals
-        // only). It contributes no entry; it forces the dictionary reading
-        // of a brace whose other elements are all spreads
-        // (`{->, ...d1, ...d2}` is a dictionary merge — cf. the empty
-        // dictionary `{->}`, which never reaches this list). Recognized
-        // only as the FIRST element and only once — a later or repeated
-        // bare `->` (`{"x" -> 1, ->}`) is a likely typo and follows the
-        // ordinary element-parse error path.
+        // Recover the retired marker in `{->}` and `{->, ...d}`.
         if (
-          allowDictionaryMarker &&
-          values.length === 0 &&
-          !dictMarker &&
-          this.check('OPERATOR') &&
-          this.current.text === '->' &&
+          dictionary &&
+          this.pos > 0 &&
+          this.tokens[this.pos - 1] === open &&
+          this.operatorText(this.current) === '->' &&
           (this.peek().type === 'COMMA' || this.peek().type === closeType)
         ) {
-          this.advance(); // `->`
-          dictMarker = true;
-          if (!this.match('COMMA')) break;
-          if (this.check(closeType)) break; // trailing comma
+          this.consumeDictionarySeparator(true);
+          if (this.check(closeType)) break;
           continue;
         }
         // `...expr` — a spread element. In a CALL argument list the elements
@@ -11210,7 +11285,7 @@ export class Parser {
         }
         if (allowNamedArgs)
           this.callArgumentStarts.set(open.start, this.current.start);
-        let expr = this.parseExpression(0);
+        let expr = this.parseExpression(0, dictionary);
         if (expr === null) {
           this.reportUnexpected(this.current);
           this.recoverInBracket();
@@ -11218,9 +11293,12 @@ export class Parser {
         }
         // The entire expression after `:` belongs to the entry, including
         // loose operators such as `??`, `|>` and `=>`.
-        if (allowDictionaryMarker && isValueColon(this.current)) {
+        if (
+          dictionary &&
+          (isValueColon(this.current) || this.operatorText(this.current) === '->')
+        ) {
           const colon = this.current;
-          this.consumeValueColon();
+          this.consumeDictionarySeparator();
           const value = this.parseExpression(0);
           if (value === null) {
             this.reportUnexpected(this.current);
@@ -11240,7 +11318,6 @@ export class Parser {
         if (
           allowComprehension &&
           values.length === 0 &&
-          !dictMarker &&
           this.check('SYMBOL') &&
           (this.current.text === 'for' ||
             (this.current.text === 'parallel' &&
@@ -11381,7 +11458,7 @@ export class Parser {
       if (this.atStrayCloser()) this.advance();
     }
 
-    return { values, open, end, typed, dictMarker, comprehension };
+    return { values, open, end, typed, comprehension };
   }
 
   /** Report a construct of another language (`other-language-syntax`)
@@ -11891,7 +11968,7 @@ function lowerParameterDefault(
   if (isStringObject(node)) return { value: node };
   if (ops !== null && ops.length === 1) {
     if (ops[0] === 'List') return { value: node };
-    // `{}` and `{->}` are the empty dictionary.
+    // `{}` is the empty dictionary.
     if (ops[0] === 'Dictionary')
       return {
         value: {

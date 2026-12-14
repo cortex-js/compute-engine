@@ -87,7 +87,8 @@ g(x) + f(2)
   enforced at call time.
 - **Collections**: list `[1, 2, 3]`, set `set(1, 2, 3)`, tuple `(1, 2)`,
   dictionary `{one: 1, two: 2}`, empty dictionary `{}` (`{1, 2, 3}` is
-  an error: write `set(1, 2, 3)`). Access dictionaries with `d["key"]`; identifier-shaped keys also
+  an error: write `set(1, 2, 3)`). In literals, `{color}` means `{color: color}`
+  and `{[key]: value}` evaluates `key` to a string. Access dictionaries with `d["key"]`; identifier-shaped keys also
   have the shorthand `d.key`. Tuples index like lists (`p[1]` is the first
   component); a matrix (list of lists)
   indexes as `m[2, 1]` or `m[2][1]`.

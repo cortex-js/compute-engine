@@ -175,6 +175,9 @@
           "include": "#triple-quoted-string"
         },
         {
+          "include": "#raw-multiline-string"
+        },
+        {
           "include": "#raw-string"
         },
         {
@@ -204,6 +207,11 @@
           "include": "#string-body-multiline"
         }
       ]
+    },
+    "raw-multiline-string": {
+      "name": "string.quoted.triple.raw.epsil",
+      "begin": "(#+)\"\"\"(?=[ \\t]*$)",
+      "end": "\"\"\"\\1"
     },
     "raw-string": {
       "name": "string.quoted.other.raw.epsil",

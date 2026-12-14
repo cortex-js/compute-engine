@@ -1023,7 +1023,7 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION: MORE SHAPES', () => {
     ],
     [
       'a view in a dictionary',
-      'let r: any = 0; for d in [3, 6] { if d == 3 { r = {"a" -> Map(x => x + d, Range(1, Infinity))} } }; ListFrom(Take(r["a"], 2))',
+      'let r: any = 0; for d in [3, 6] { if d == 3 { r = {"a": Map(x => x + d, Range(1, Infinity))} } }; ListFrom(Take(r["a"], 2))',
       ['List', 4, 5],
     ],
     // The callback reads the local `d` through the activation of the block,

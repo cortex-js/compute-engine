@@ -364,14 +364,14 @@ describe('CE-1952 item C: ColorMatches, Equal and NotEqual, on JavaScript', () =
 
 /** The dictionaries of `ColorUpdate`, of the inputs `x` and `y`. */
 const UPDATES: [string, Json][] = [
-  ['{g -> x}', ['Dictionary', ['Tuple', { str: 'g' }, 'x']]],
-  ['{r -> x, b -> y}', ['Dictionary', ['Tuple', { str: 'r' }, 'x'], ['Tuple', { str: 'b' }, 'y']]],
-  ['{l -> x}', ['Dictionary', ['Tuple', { str: 'l' }, 'x']]],
-  ['{h -> x, c -> y}', ['Dictionary', ['Tuple', { str: 'h' }, 'x'], ['Tuple', { str: 'c' }, 'y']]],
-  ['{c -> y}', ['Dictionary', ['Tuple', { str: 'c' }, 'y']]],
-  ['{alpha -> y}', ['Dictionary', ['Tuple', { str: 'alpha' }, 'y']]],
-  ['{l -> x, alpha -> y}', ['Dictionary', ['Tuple', { str: 'l' }, 'x'], ['Tuple', { str: 'alpha' }, 'y']]],
-  ['{g -> 0.25, alpha -> 1}', ['Dictionary', ['Tuple', { str: 'g' }, 0.25], ['Tuple', { str: 'alpha' }, 1]]],
+  ['{g: x}', ['Dictionary', ['Tuple', { str: 'g' }, 'x']]],
+  ['{r: x, b: y}', ['Dictionary', ['Tuple', { str: 'r' }, 'x'], ['Tuple', { str: 'b' }, 'y']]],
+  ['{l: x}', ['Dictionary', ['Tuple', { str: 'l' }, 'x']]],
+  ['{h: x, c: y}', ['Dictionary', ['Tuple', { str: 'h' }, 'x'], ['Tuple', { str: 'c' }, 'y']]],
+  ['{c: y}', ['Dictionary', ['Tuple', { str: 'c' }, 'y']]],
+  ['{alpha: y}', ['Dictionary', ['Tuple', { str: 'alpha' }, 'y']]],
+  ['{l: x, alpha: y}', ['Dictionary', ['Tuple', { str: 'l' }, 'x'], ['Tuple', { str: 'alpha' }, 'y']]],
+  ['{g: 0.25, alpha: 1}', ['Dictionary', ['Tuple', { str: 'g' }, 0.25], ['Tuple', { str: 'alpha' }, 1]]],
 ];
 
 describe('CE-1952 item C: ColorUpdate, on JavaScript', () => {

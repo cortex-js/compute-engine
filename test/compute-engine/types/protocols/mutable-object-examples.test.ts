@@ -109,7 +109,7 @@ type Person = object{
 } is Identifiable {
   // fullName is not a stored field: it is computed on demand.
   get fullName(self: Person) -> string {
-    "\\(self.firstName) \\(self.lastName)"
+    "{self.firstName} {self.lastName}"
   }
   function birthday(self: Person) -> Person {
     self.age = self.age + 1
@@ -150,7 +150,7 @@ const p = Person(role: "scientist", age: 42,
     expect(
       value(
         `${PERSON}
-"Happy birthday, \\(birthday(p).fullName)! You are \\(p.age)."`
+"Happy birthday, {birthday(p).fullName}! You are {p.age}."`
       )
     ).toBe('"Happy birthday, Alan Turing! You are 43."');
   });
@@ -163,7 +163,7 @@ describe('"Assigning to a property"', () => {
     // functions"), so the example builds one — the appendix carries the same
     // line.
     const r = result(`type Data = record{id: string, value: string}
-function Data(id: string, value: string) { {id -> id, value -> value} }
+function Data(id: string, value: string) { {id: id, value: value} }
 let d = Data(id: "1234", value: "foo")
 d.id = "456"`);
     expect(errorCode(r)).toBe('immutable-value-assignment');

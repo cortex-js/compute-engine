@@ -121,7 +121,7 @@ describe('EPSIL MATCH — parse (each §2 form → MathJSON)', () => {
   });
 
   test('dictionary pattern → literal keys, patternized values', () => {
-    expect(validEpsil('match p {\n  {x -> px, y -> py} => px + py\n}')).toEqual([
+    expect(validEpsil('match p {\n  {x: px, y: py} => px + py\n}')).toEqual([
       'Match',
       'p',
       [
@@ -360,7 +360,7 @@ describe('EPSIL MATCH — execute (end-to-end)', () => {
 
   test('dictionary pattern binds values by key (open match)', () => {
     const { value, diagnostics } = run(
-      'let p = {x -> 3, y -> 4}\nmatch p {\n  {x -> px, y -> py} => px + py\n}'
+      'let p = {x: 3, y: 4}\nmatch p {\n  {x: px, y: py} => px + py\n}'
     );
     expect(diagnostics).toEqual([]);
     expect(value.re).toBe(7);

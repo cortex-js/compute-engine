@@ -106,8 +106,8 @@ describe('parseTypePrefix — the `{` boundary', () => {
 
   test('a field list IS consumed, with or without a space', () => {
     for (const source of [
-      'record{x: integer} = {x -> 1}',
-      'record {x: integer} = {x -> 1}',
+      'record{x: integer} = {x: 1}',
+      'record {x: integer} = {x: 1}',
     ]) {
       const { type, end } = parseTypePrefix(source);
       expect(typeToString(type)).toBe('record{x: integer}');
@@ -175,21 +175,21 @@ describe('parseTypePrefix — `blockFollows`', () => {
   });
 
   test('a field list followed by the block IS a field list', () => {
-    const source = 'record{a: integer} { {a -> 1} }';
+    const source = 'record{a: integer} { {a: 1} }';
     const { type, end } = prefix(source);
     expect(typeToString(type)).toBe('record{a: integer}');
     expect(source.slice(0, end)).toBe('record{a: integer}');
   });
 
   test('a spaced field list followed by the block IS a field list', () => {
-    const source = 'record { a: integer } { {a -> 1} }';
+    const source = 'record { a: integer } { {a: 1} }';
     const { type, end } = prefix(source);
     expect(typeToString(type)).toBe('record{a: integer}');
     expect(source.slice(0, end)).toBe('record { a: integer }');
   });
 
   test('a `where` clause may sit between the field list and the block', () => {
-    const source = 'record{a: integer} where T { {a -> 1} }';
+    const source = 'record{a: integer} where T { {a: 1} }';
     const { type, end } = prefix(source);
     expect(typeToString(type)).toBe('record{a: integer}');
     expect(source.slice(0, end)).toBe('record{a: integer}');

@@ -49,7 +49,7 @@ describe('EPSIL MULTI-LINE DEFINITION HEAD', () => {
         `f(x: integer) -> record{
   a: integer,
   b: integer
-} = {a -> x, b -> x}
+} = {a: x, b: x}
 f(3)`
       )
     ).toEqual({ value: '{"a" -> 3, "b" -> 3}', diagnostics: [] });
@@ -58,7 +58,7 @@ f(3)`
   test('the one-line spelling of the same definition agrees', () => {
     expect(
       run(
-        `f(x: integer) -> record{a: integer, b: integer} = {a -> x, b -> x}
+        `f(x: integer) -> record{a: integer, b: integer} = {a: x, b: x}
 f(3)`
       )
     ).toEqual({ value: '{"a" -> 3, "b" -> 3}', diagnostics: [] });
@@ -70,7 +70,7 @@ f(3)`
         `function f(x: integer) -> record{
   a: integer,
   b: integer
-} { {a -> x, b -> x} }
+} { {a: x, b: x} }
 f(3)`
       )
     ).toEqual({ value: '{"a" -> 3, "b" -> 3}', diagnostics: [] });
@@ -246,7 +246,7 @@ gg(2)`
     expect(
       run(
         `f(x: integer) -> integer = x + 1
-{ "a" -> 1 + 1 }`
+{ "a": 1 + 1 }`
       )
     ).toEqual({ value: '{"a" -> 2}', diagnostics: [] });
   });

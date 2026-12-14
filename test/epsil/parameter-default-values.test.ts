@@ -136,7 +136,7 @@ describe('PARAMETER DEFAULT VALUES — parse', () => {
   test('each kind of default value', () => {
     const params = (
       parse(
-        '(x, a = -3, b = 0.5, c = NaN, d = -oo, e = "s", f = true, g = false, h = Auto, i = [], j = {}, k = {->}) => x'
+        '(x, a = -3, b = 0.5, c = NaN, d = -oo, e = "s", f = true, g = false, h = Auto, i = [], j = {}) => x'
       ) as any[]
     ).slice(3);
     expect(params.map((p: any[]) => p[2])).toEqual([
@@ -149,7 +149,6 @@ describe('PARAMETER DEFAULT VALUES — parse', () => {
       'False',
       'Auto',
       ['List'],
-      ['Dictionary'],
       ['Dictionary'],
     ]);
   });
@@ -792,7 +791,7 @@ type Q is P {
   function f(self: Q, opts: dictionary = {}, xs: list = []) -> integer { length(xs) + self.n }
   function g(self: Q) -> integer { 7 }
 }
-[Q(1).g(), Q(1).f(), f(Q(2), {"a" -> 1}, [5, 6])]`)
+[Q(1).g(), Q(1).f(), f(Q(2), {"a": 1}, [5, 6])]`)
     ).toEqual(['List', 7, 1, 4]);
   });
 
@@ -1023,7 +1022,6 @@ describe('PARAMETER DEFAULT VALUES — evaluate', () => {
   test('collection defaults', () => {
     expect(value('let g = (xs = []) => length(xs)\ng()')).toBe(0);
     expect(value('let g = (d = {}) => d\ng()')).toEqual({ dict: {} });
-    expect(value('let g = (d = {->}) => d\ng()')).toEqual({ dict: {} });
   });
 
   test('a constant symbol default: a library constant, or a symbol that the type lists', () => {

@@ -331,7 +331,7 @@ let xs = [a, Box(t: "b")]`);
     // `Field` is not a `symbol`, which described the old rebinding lowering
     // rather than anything the author wrote.
     const ce = new ComputeEngine();
-    expect(errorCode(value(ce, 'let d = {"a" -> 1}\nd.a = 2'))).toBe(
+    expect(errorCode(value(ce, 'let d = {"a": 1}\nd.a = 2'))).toBe(
       'immutable-value-assignment'
     );
     expect(
@@ -887,7 +887,7 @@ describe('P38: a DEFERRED target that is not a protocol property after all', () 
     const assign = ce.box(['Assign', ['Field', 'd', { str: 'tag' }], 5] as any);
     expect(assign.toString()).toBe('Assign(Field(d, "tag"), 5)');
 
-    expect(run(ce, 'let d = {"tag" -> 1}')).toEqual([]);
+    expect(run(ce, 'let d = {"tag": 1}')).toEqual([]);
     const result = assign.evaluate();
     expect(result.operator).toBe('Error');
     expect(errorCode(result.toString())).toBe('immutable-value-assignment');

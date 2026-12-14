@@ -646,7 +646,7 @@ q.x = 2`);
   test('a DICTIONARY target is refused the same way', () => {
     expect(
       errorCode(
-        result(`let d = {"a" -> 1}
+        result(`let d = {"a": 1}
 d.a = 2`)
       )
     ).toBe('immutable-value-assignment');

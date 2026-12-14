@@ -32,7 +32,8 @@ describe('EPSIL RECOVERY — braces after an arrow', () => {
   });
 
   test.each([
-    ['x => {a -> x}', 'x => ({a -> x})'],
+    ['x => {a -> x}', 'x => ({a: x})'],
+    ['x => {color, width}', 'x => ({color, width})'],
     ['x => {a: x}', 'x => ({a: x})'],
     ['x => {total: 2 + 3}', 'x => ({total: 2 + 3})'],
     ['x => {ok: true and x}', 'x => ({ok: true and x})'],
@@ -40,7 +41,7 @@ describe('EPSIL RECOVERY — braces after an arrow', () => {
     ['x => {a: 42}', 'x => ({a: 42})'],
     ['x => {a: 2, b: x}', 'x => ({a: 2, b: x})'],
     ['x => {...x}', 'x => ({...x})'],
-    ['x => {a -> x, b -> 3}', 'x => ({a -> x, b -> 3})'],
+    ['x => {a -> x, b -> 3}', 'x => ({a: x, b: 3})'],
     ['match y { x => {a: x} }', 'match y { x => ({a: x}) }'],
   ])('parenthesize a dictionary body: %j', (source, result) => {
     expect(diagnosticsOf(source)).toEqual([['dictionary-body-parentheses', '{']]);
@@ -82,9 +83,9 @@ describe('EPSIL RECOVERY — a missing comma', () => {
     ['max(1 2)', 'max(1, 2)'],
     ['f(x "a")', 'f(x, "a")'],
     ['[(1, 2) (3, 4)]', '[(1, 2), (3, 4)]'],
-    ['{a -> 1 b -> 2}', '{a -> 1, b -> 2}'],
-    ['{a -> 1 m -> 2}', '{a -> 1, m -> 2}'],
-    ['{a -> 1 m b -> 2}', '{a -> 1 m, b -> 2}'],
+    ['{a: 1 b: 2}', '{a: 1, b: 2}'],
+    ['{a: 1 m: 2}', '{a: 1, m: 2}'],
+    ['{a: 1 m b: 2}', '{a: 1 m, b: 2}'],
     ['[1; 2]', '[1, 2]'],
   ])('%j', (source, result) => {
     const diagnostics = diagnosticsOf(source);
@@ -276,4 +277,30 @@ describe('EPSIL RECOVERY — obsolete string interpolation', () => {
     expect(diagnosticsOf('#"\\(x)"#')).toEqual([]);
     expect(diagnosticsOf('"\\\\(x)"')).toEqual([]);
   });
+});
+
+describe('EPSIL RECOVERY — obsolete dictionary separators', () => {
+  test.each([
+    ['{color -> "red"}', '{color: "red"}'],
+    ['{a→1, b -> 2}', '{a: 1, b: 2}'],
+    ['{->}', '{}'],
+    ['{->,...d}', '{...d}'],
+    ['{k -> f(x -> 1) for k in keys}', '{k: f(x -> 1) for k in keys}'],
+    ['match d { {a -> n} => n }', 'match d { {a: n} => n }'],
+    ['"value {{x -> 1}.x}"', '"value {{x: 1}.x}"'],
+  ])('%s', (source, expected) => {
+    const errors = parseEpsil(source)[1];
+    expect(errors.length).toBeGreaterThan(0);
+    for (const d of errors) {
+      expect(d.severity).toBe('error');
+      expect(d.message).toEqual(['legacy-dictionary-arrow']);
+    }
+    expect(allFixed(source)).toBe(expected);
+    expect(diagnosticsOf(expected)).toEqual([]);
+  });
+});
+
+test('a mixture of values and names still suggests the set constructor', () => {
+  expect(allFixed('{1, x}')).toBe('set(1, x)');
+  expect(allFixed('{x, true}')).toBe('set(x, true)');
 });

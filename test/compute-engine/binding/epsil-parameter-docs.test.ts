@@ -122,17 +122,17 @@ describe('SIGNATURE HELP: PARAMETER DOCUMENTATION', () => {
   });
 
   test('the active key: in its value, and on the key', () => {
-    expect(help(`${PLOT}plot(x, {grid -> ▮`)?.activeKey).toBe('grid');
-    expect(help(`${PLOT}plot(x, {x -> (0, 1), gr▮id -> 1}`)?.activeKey).toBe(
+    expect(help(`${PLOT}plot(x, {grid: ▮`)?.activeKey).toBe('grid');
+    expect(help(`${PLOT}plot(x, {x: (0, 1), gr▮id: 1}`)?.activeKey).toBe(
       'grid'
     );
-    expect(help(`${PLOT}plot(x, options: {x -> ▮`)?.activeKey).toBe('x');
+    expect(help(`${PLOT}plot(x, options: {x: ▮`)?.activeKey).toBe('x');
   });
 
   test('no active key outside a dictionary that is the argument', () => {
     expect(help(`${PLOT}plot(x, {gr▮`)?.activeKey).toBeUndefined();
-    expect(help(`${PLOT}plot(x, [{x -> ▮`)?.activeKey).toBeUndefined();
-    expect(help(`${PLOT}plot({x -> ▮`)?.activeKey).toBeUndefined();
+    expect(help(`${PLOT}plot(x, [{x: ▮`)?.activeKey).toBeUndefined();
+    expect(help(`${PLOT}plot({x: ▮`)?.activeKey).toBeUndefined();
   });
 
   test('a function of the engine, from its parameters field', () => {
@@ -166,7 +166,7 @@ describe('COMPLETION: PARAMETER DOCUMENTATION', () => {
   });
 
   test('at a key, the keys not written yet and nothing else', () => {
-    const keys = items(`${PLOT}plot(x, {x -> (0, 1), ▮`);
+    const keys = items(`${PLOT}plot(x, {x: (0, 1), ▮`);
     expect(keys.map((i) => i.label)).toEqual(['grid', 'color']);
     expect(keys[0]).toMatchObject({
       insertText: 'grid: ',
@@ -180,22 +180,28 @@ describe('COMPLETION: PARAMETER DOCUMENTATION', () => {
     });
   });
 
-  test('before an arrow, the name only', () => {
-    expect(items(`${PLOT}plot(x, {gr▮ -> true})`)[0]).toMatchObject({
+  test('a shorthand entry is already written', () => {
+    expect(items(`${PLOT}plot(x, {grid, ▮`).map((i) => i.label)).toEqual([
+      'x', 'color',
+    ]);
+  });
+
+  test('before a colon, the name only', () => {
+    expect(items(`${PLOT}plot(x, {gr▮: true})`)[0]).toMatchObject({
       label: 'grid',
     });
     expect(
-      items(`${PLOT}plot(x, {gr▮ -> true})`)[0].insertText
+      items(`${PLOT}plot(x, {gr▮: true})`)[0].insertText
     ).toBeUndefined();
   });
 
   test('the value of a key typed as a union of string literals', () => {
-    const values = items(`${PLOT}plot(x, {color -> ▮`);
+    const values = items(`${PLOT}plot(x, {color: ▮`);
     expect(values.slice(0, 2).map((i) => i.label)).toEqual(['"red"', '"blue"']);
   });
 
   test('the value of a documented key expects the type of the key', () => {
-    const result = epsilCompletions(ce, ...at(`${PLOT}plot(x, {grid -> ▮`));
+    const result = epsilCompletions(ce, ...at(`${PLOT}plot(x, {grid: ▮`));
     expect(result.expectedType).toBe('boolean');
     expect(result.items.slice(0, 2).map((i) => [i.label, i.fit])).toEqual([
       ['false', 'match'],
@@ -205,11 +211,11 @@ describe('COMPLETION: PARAMETER DOCUMENTATION', () => {
     const typed = `/// @key options.color: "red" | "blue" -- the color
 function draw(options: record{color: string}) { options }
 `;
-    const labels = items(`${typed}draw({color -> ▮`).map((i) => i.label);
+    const labels = items(`${typed}draw({color: ▮`).map((i) => i.label);
     expect(labels.indexOf('"red"')).toBeGreaterThanOrEqual(0);
     expect(labels.indexOf('"blue"')).toBe(labels.indexOf('"red"') + 1);
     // An operand in the value does not expect the type of the key.
-    const nested = epsilCompletions(ce, ...at(`${PLOT}plot(x, {color -> y + ▮`));
+    const nested = epsilCompletions(ce, ...at(`${PLOT}plot(x, {color: y + ▮`));
     expect(nested.expectedType).toBeUndefined();
     expect(nested.items.map((i) => i.label)).not.toContain('"red"');
   });
@@ -238,7 +244,7 @@ type alias Style = dictionary
     for (const expression of [
       'draw((sin(x), {▮',
       'draw([(sin(x), {▮',
-      'draw(sin(x), options: {style -> {▮',
+      'draw(sin(x), options: {style: {▮',
       'const style: Style = {▮',
     ]) {
       const keys = items(prelude + expression);
@@ -249,15 +255,15 @@ type alias Style = dictionary
       });
     }
     expect(
-      items(prelude + 'draw([(sin(x), {color -> "blue", ▮').map((key) => key.label)
+      items(prelude + 'draw([(sin(x), {color: "blue", ▮').map((key) => key.label)
     ).toEqual(['width']);
     expect(
-      items(prelude + 'draw((sin(x), {color -> ▮').slice(0, 2).map((value) => value.label)
+      items(prelude + 'draw((sin(x), {color: ▮').slice(0, 2).map((value) => value.label)
     ).toEqual(['"crimson"', '"blue"']);
   });
 
   test('signature help uses the inner dictionary and keeps the active parameter', () => {
-    const result = help(prelude + 'draw(sin(x), options: {style -> {color -> ▮');
+    const result = help(prelude + 'draw(sin(x), options: {style: {color: ▮');
     expect(result).toMatchObject({ activeParameter: 1, activeKey: 'color' });
     expect(result?.signatures[0].parameters[1].keys?.[0]).toEqual({
       name: 'color',
@@ -266,9 +272,9 @@ type alias Style = dictionary
       default: '"blue"',
       documentation: 'The color of the series.',
     });
-    expect(help(prelude + 'draw((sin(x), {co▮lor -> "blue"}))')?.activeKey)
+    expect(help(prelude + 'draw((sin(x), {co▮lor: "blue"}))')?.activeKey)
       .toBe('color');
-    expect(help(prelude + 'draw((sin(x), {unknown -> ▮')?.activeKey)
+    expect(help(prelude + 'draw((sin(x), {unknown: ▮')?.activeKey)
       .toBeUndefined();
   });
 
@@ -277,7 +283,7 @@ type alias Style = dictionary
     const serialized = serializeEpsil(parseEpsil(prelude)[0]!);
     expect(serialized).toContain(style.trimEnd());
     expect(executeEpsil(engine, serialized).diagnostics).toEqual([]);
-    const [source, offset] = at('draw((sin(x), {color -> ▮');
+    const [source, offset] = at('draw((sin(x), {color: ▮');
     expect(epsilSignatureHelp(engine, source, offset)?.activeKey).toBe('color');
     expect(epsilCompletions(engine, ...at('draw((sin(x), {▮')).items.map(
       (key) => key.label
@@ -311,7 +317,7 @@ function paintPair(pair: tuple<any, Style>) { pair }
       documentation: 'Use the theme color.',
       snippet: 'color: ${1:"crimson"}${0}',
     });
-    expect(help(source + 'paintPair((1, {label -> ▮')?.activeKey).toBeUndefined();
+    expect(help(source + 'paintPair((1, {label: ▮')?.activeKey).toBeUndefined();
   });
 });
 
@@ -622,7 +628,7 @@ describe('REVIEW CASES', () => {
     const source = `${PLOT}plot(x, {▮\nlet a = f(1,\n  grid -> 2)`;
     expect(items(source).map((i) => i.label)).toEqual(['x', 'grid', 'color']);
     expect(
-      items(`${PLOT}plot(x, {\n  x -> 1,\n  ▮\n  grid -> true\n})`).map(
+      items(`${PLOT}plot(x, {\n  x: 1,\n  ▮\n  grid: true\n})`).map(
         (i) => i.label
       )
     ).toEqual(['color']);
@@ -638,7 +644,7 @@ describe('REVIEW CASES', () => {
 describe('REVIEW CASES, ROUND 2', () => {
   test('a value continued on the next line does not end the dictionary', () => {
     expect(
-      items(`${PLOT}plot(x, {x -> 1 +\n  2, grid -> true, ▮})`).map(
+      items(`${PLOT}plot(x, {x: 1 +\n  2, grid: true, ▮})`).map(
         (i) => i.label
       )
     ).toEqual(['color']);
@@ -840,7 +846,7 @@ describe('DOCUMENTATION BY POSITION: ARMS AND REST', () => {
     const at = (source: string) =>
       epsilCompletions(engine, source, source.length).items.map((i) => i.label);
     expect(at('Merge({')).toEqual(['a', 'b']);
-    expect(at('Merge({a -> 1}, {')).toEqual(['a', 'b']);
+    expect(at('Merge({a: 1}, {')).toEqual(['a', 'b']);
   });
 });
 

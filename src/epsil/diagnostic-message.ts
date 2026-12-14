@@ -272,6 +272,10 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `\`->\` pairs a key with a value, and the key must be a string. To write a function, use the arrow \`=>\``;
     case 'legacy-interpolation':
       return 'Use braces for string interpolation, as in `"Hello {name}"`';
+    case 'legacy-dictionary-arrow':
+      return 'Use `:` for dictionary entries and `{}` for an empty dictionary';
+    case 'computed-key-expression-expected':
+      return 'A computed dictionary key needs one expression in brackets, as in `{[name]: value}`';
     case 'dictionary-body-parentheses':
       return 'Braces after `=>` open a block. To return a dictionary, put it in parentheses';
     case 'brace-set-literal':

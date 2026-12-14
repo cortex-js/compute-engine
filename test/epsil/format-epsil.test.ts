@@ -351,10 +351,10 @@ describe('formatEpsil: the style', () => {
   test('a body has spaces inside its braces; a dictionary has none', () => {
     expect(
       format(
-        'if good {count = count + 1}\nlet codons = { AUG -> "Methionine", UAA -> "STOP" }'
+        'if good {count = count + 1}\nlet codons = { AUG: "Methionine", UAA: "STOP" }'
       )
     ).toBe(
-      'if good { count = count + 1 }\nlet codons = {AUG -> "Methionine", UAA -> "STOP"}\n'
+      'if good { count = count + 1 }\nlet codons = {AUG: "Methionine", UAA: "STOP"}\n'
     );
   });
 
@@ -657,8 +657,8 @@ describe('formatEpsil: forms written as they are', () => {
   test('a comparison written without spaces still has its commas', () => {
     expect(format('[a<b,c]')).toBe('[a < b, c]\n');
     expect(format('f(a<b, x, y)')).toBe('f(a < b, x, y)\n');
-    expect(format('let d = {"x" -> a<b, "y" -> 2}')).toBe(
-      'let d = {"x" -> a < b, "y" -> 2}\n'
+    expect(format('let d = {"x": a<b, "y": 2}')).toBe(
+      'let d = {"x": a < b, "y": 2}\n'
     );
     expect(format('function f(v) {\n  v is tuple<real, real>\n}')).toBe(
       'function f(v) { v is tuple<real, real> }\n'
@@ -724,6 +724,11 @@ describe('formatEpsil: forms written as they are', () => {
   test('a statement that starts with a prefix operator stays a statement', () => {
     expect(format('√√2\n-√2')).toBe('√√2\n-√2\n');
     expect(format('a\n  + b')).toBe('a + b\n');
+  });
+
+  test('a raw multiline string keeps its content and indentation', () => {
+    const literal = '#"""\n  {a && b}\\\n  """#';
+    expect(format('let s=' + literal)).toBe('let s = ' + literal + '\n');
   });
 
   test('strings, LaTeX islands and a shebang are not changed', () => {

@@ -1,7 +1,7 @@
 /**
  * CE-2088: `N` of a tuple or a list of tuples or lists of real numbers (a
  * pair of points, a list of points), alone and as a value of a dictionary
- * (Tycho's `N(options, 15)` of `{bounds -> ((-2, -2), (2, 2))}`), compiles
+ * (Tycho's `N(options, 15)` of `{bounds: ((-2, -2), (2, 2))}`), compiles
  * on JavaScript (`numeric()` of `lower-match.ts`). A `Tuple` literal that
  * goes to a function of the host is a record of the head `Tuple`, which
  * `N` takes too.
@@ -103,11 +103,11 @@ describe('CE-2088: N of a tuple of tuples of real numbers', () => {
   test('a dictionary of a pair of points (the prelude of Tycho)', () => {
     // The witness of the issue: its operands are literals, but the call of
     // the host keeps the `N` in the lowering (it declined before the fix).
-    same('host(N({bounds -> ((-2, -2), (2, 2))}, 15))');
-    same('host(N({bounds -> ((-2, -2), (t, 2)), grid -> true}, 15))');
-    same('host(numeric({bounds -> ((-2, -2), (2, 2))}))');
-    same('host(numeric({bounds -> ((0, 0), (t, 1)), size -> (2, 3)}))');
-    same('do { let o = {bounds -> ((-2, -2), (t, 2))}; host(N(o, 15)) }');
+    same('host(N({bounds: ((-2, -2), (2, 2))}, 15))');
+    same('host(N({bounds: ((-2, -2), (t, 2)), grid: true}, 15))');
+    same('host(numeric({bounds: ((-2, -2), (2, 2))}))');
+    same('host(numeric({bounds: ((0, 0), (t, 1)), size: (2, 3)}))');
+    same('do { let o = {bounds: ((-2, -2), (t, 2))}; host(N(o, 15)) }');
   });
   test('a value whose N is not the value declines', () => {
     // `sqrt(t - 5)` is complex in the interpreter.

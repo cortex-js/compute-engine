@@ -16,16 +16,16 @@ import { executeEpsil } from '../../../../src/epsil';
 
 const TYPES = `
 type E = record{kind: string, bad: list<string>}
-function E(kind: string, bad: list<string>) -> E { {kind -> kind, bad -> bad} }
+function E(kind: string, bad: list<string>) -> E { {kind: kind, bad: bad} }
 function keep(e: E, k: string) -> E { E(e.kind, filter(e.bad, (s: string) => s != k)) }
 function none(kind: string) -> E { E(kind, []) }
 type Q = record{kind: string, xs: list<integer>}
-function Q(kind: string, xs: list<integer>) -> Q { {kind -> kind, xs -> xs} }
+function Q(kind: string, xs: list<integer>) -> Q { {kind: kind, xs: xs} }
 function tick(x: integer) -> boolean { host(x); x > 1 }
 type P = record{xs: list<integer>, n: integer}
-function P(xs: list<integer>, n: integer) -> P { {xs -> xs, n -> n} }
+function P(xs: list<integer>, n: integer) -> P { {xs: xs, n: n} }
 type R = record{xs: list<real>}
-function R(xs: list<real>) -> R { {xs -> xs} }
+function R(xs: list<real>) -> R { {xs: xs} }
 `;
 
 /** An engine with the types above and two functions of the host that

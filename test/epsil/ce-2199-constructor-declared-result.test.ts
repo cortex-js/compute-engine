@@ -35,7 +35,7 @@ P(3)`)
   test('a record payload makes a value of the type', () => {
     expect(
       run(`type Q = record{x: real, y: real}
-function Q(r: real) -> Q { {x -> r, y -> 2 * r} }
+function Q(r: real) -> Q { {x: r, y: 2 * r} }
 Q(3)`)
     ).toEqual({ value: 'Q({"x" -> 3, "y" -> 6})', diagnostics: 0 });
   });

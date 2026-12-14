@@ -275,7 +275,7 @@ describe('epsilDiagnosticMessage', () => {
       'foo(1',
       'let true = 1',
       'foo::x',
-      '{a -> 1, a -> 2}',
+      '{a: 1, a: 2}',
       'let v = 1\nmatch v {\n  x => 1\n  _ => 2\n}',
       '/* abc',
       '(a, b) = (b, a)',

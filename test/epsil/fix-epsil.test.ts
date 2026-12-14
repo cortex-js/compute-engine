@@ -27,13 +27,15 @@ describe('fixEpsil: the rewrites', () => {
     ['"ok: {p && !q}"', '"ok: {p and not q}"'],
     ['!a == b && !f(t)', '(not a) == b and not f(t)'],
     ['a !in xs || b!', 'a not in xs or b!'],
+    ['{color: color, width: width, [key]: 2}', '{color, width, [key]: 2}'],
+    ['{name: name for name in names}', '{name: name for name in names}'],
     ['x => do { 1 }', 'x => { 1 }'],
-    ['x => ({value -> x})', 'x => ({value: x})'],
     ['And(p, Not(q))', 'p and not q'],
     ['Element(x, [1, 2, 3])', 'x in [1, 2, 3]'],
     ['Coalesce(d.missing, 0)', 'd.missing ?? 0'],
     ['Not(false)', 'not false'],
     ['List(1, 2, 3)', '[1, 2, 3]'],
+    ['Dictionary("a" -> 1)', '{"a": 1}'],
     [
       'Dictionary(KeyValuePair("a", 1), KeyValuePair("b", 2))',
       '{"a": 1, "b": 2}',
@@ -45,6 +47,10 @@ describe('fixEpsil: the rewrites', () => {
     ['Range(-3, 2)', '-3..2'],
   ])('%s', (source, expected) => {
     expect(fix(source)).toBe(`${expected}\n`);
+  });
+
+  test('a retired dictionary arrow requires a diagnostic fix before formatting', () => {
+    expect(fixEpsil('x => ({value -> x})', { ce }).ok).toBe(false);
   });
 
   test('an operand keeps its text: number spelling, LaTeX, comments', () => {

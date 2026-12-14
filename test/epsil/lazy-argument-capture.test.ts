@@ -302,7 +302,7 @@ describe('LAZY ARGUMENT CAPTURE — dictionaries', () => {
   test('a lazy filter in a dictionary literal passed to a call', () => {
     const { value, diagnostics } = run(`
 g(d) = length(d["a"])
-h(xs) = xs if length(xs) > 5 else do { let p = 2; g({"a" -> filter(xs, x => x < p)}) }
+h(xs) = xs if length(xs) > 5 else do { let p = 2; g({"a": filter(xs, x => x < p)}) }
 h([1, 2, 3])`);
     expect(diagnostics).toEqual([]);
     expect(value.re).toBe(1);
@@ -311,7 +311,7 @@ h([1, 2, 3])`);
   test('a lazy filter stored in a dictionary, then passed to a call', () => {
     const { value, diagnostics } = run(`
 g(d) = d["a"]
-h(xs) = xs if length(xs) > 5 else do { let p = 2; let d = {"a" -> filter(xs, x => x < p)}; g(d) }
+h(xs) = xs if length(xs) > 5 else do { let p = 2; let d = {"a": filter(xs, x => x < p)}; g(d) }
 h([1, 2, 3])`);
     expect(diagnostics).toEqual([]);
     expect(elements(value)).toBe('[1]');

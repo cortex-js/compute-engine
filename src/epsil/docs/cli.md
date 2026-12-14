@@ -401,10 +401,12 @@ String(n)
 ```
 
 The idiomatic formatter also writes logical operators as words, uses
-colons in dictionaries, and drops `do` directly after an arrow.
+shorthand for repeated names in dictionaries (`{color: color}` becomes
+`{color}`), and drops `do` directly after an arrow.
 Plain `epsil format` keeps the original spelling.
 
 When migrating an older program, replace `\(name)` with `{name}` in strings
+and change dictionary entries such as `{color -> "red"}` to `{color: "red"}`
 before running `epsil fix`. Check strings that already contain
 braces. An ordinary string such as `"x^{n}"` now evaluates `n`. For the
 literal text, use `#"x^{n}"#`. Also check functions and cases that return
