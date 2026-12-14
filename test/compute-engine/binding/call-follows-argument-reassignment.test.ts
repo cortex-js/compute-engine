@@ -14,9 +14,15 @@
  * The type and the validity of the boxed call are those of the call as it
  * was boxed; for a user function, the type follows a replacement of the
  * callee or of a callee in an operand, not an assignment to the argument
- * symbol. The numeric check of arithmetic (`n - 1`, `Sqrt(n)`) and a
- * handler that refuses an operand itself (`Lb(n)`) are not covered
- * (CE-2465).
+ * symbol.
+ *
+ * The numeric check of arithmetic (`n - 1`, `Sqrt(n)`, `Lb(n)`) puts an
+ * error in place of the operand it refuses, and can rewrite the operator or
+ * flatten a nested sum. An error that it makes for an operand that reads
+ * the value of a symbol is recorded (`valueRefusalOperand()`), and the
+ * evaluation boxes the expression again with the operand in its place
+ * (CE-2465). An error that the program wrote, or that an evaluation gave,
+ * stays an error.
  */
 
 import { ComputeEngine } from '../../../src/compute-engine';
@@ -328,5 +334,111 @@ describe('A REFUSED CALL IS CHECKED AGAIN AFTER AN ARGUMENT IS ASSIGNED', () => 
     const ce = engineWithD();
     const call = ce.expr(['d', 1.5]);
     expect(value(call)).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+  });
+});
+
+describe('ARITHMETIC IS CHECKED AGAIN AFTER AN OPERAND IS ASSIGNED (CE-2465)', () => {
+  test('the numeric check of arithmetic', async () => {
+    const ce = new ComputeEngine();
+    ce.assign('n', ce.expr({ str: 'abc' }));
+    const exprs = [
+      ce.parse('n-1'),
+      ce.parse('1-n'),
+      ce.expr(['Sqrt', 'n']),
+      ce.expr(['Add', 'n', ['Add', 'n', 1]]),
+      ce.expr(['Lb', 'n']),
+      ce.expr(['Multiply', ['Multiply', 'n', 2], 3]),
+      ce.parse('2n+\\sqrt{n}'),
+      ce.expr(['Add', ['Add', 'n', 1]]),
+      ce.parse('n-(n+1)'),
+      ce.parse('1-(n+1)'),
+    ];
+    for (const e of exprs) {
+      expect(e.isValid).toBe(false);
+      expect(value(e)).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+    }
+
+    ce.assign('n', 4);
+    expect(exprs.map(value)).toEqual([
+      '3',
+      '-3',
+      '2',
+      '9',
+      '2',
+      '24',
+      '10',
+      '5',
+      '-1',
+      '-4',
+    ]);
+    expect((await exprs[2].evaluateAsync()).toString()).toBe('2');
+    expect(exprs[2].N().toString()).toBe('2');
+    // The type does not depend on the value of a symbol: it is the type of
+    // the expression as it was boxed.
+    expect(exprs[2].type.toString()).toBe('error');
+
+    // A string again: the operand is refused again.
+    ce.assign('n', ce.expr({ str: 'xyz' }));
+    for (const e of exprs)
+      expect(value(e)).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+  });
+
+  test('an error written or given by an evaluation stays an error', () => {
+    const ce = new ComputeEngine();
+    ce.assign('n', ce.expr({ str: 'abc' }));
+    const err = ce.expr(['Sqrt', 'n']).evaluate();
+    // The error of an expression boxed, not evaluated, and taken apart.
+    const sqrt = ce.expr(['Sqrt', 'n']);
+    if (!isFunction(sqrt)) throw new Error('not a call');
+    const boxedErr = sqrt.ops[0];
+    const sum = ce.expr(['Add', 'n', 1]);
+    if (!isFunction(sum)) throw new Error('not a sum');
+    // The value of an expression that the canonical form reduces to the
+    // error itself.
+    const bare = ce.expr(['Subtract', 'n', 0]);
+    const exprs = [
+      ce.function('Sqrt', [bare]),
+      ce.function('Multiply', [bare, ce.number(7)]),
+      ce.function('Add', [boxedErr, ce.One]),
+      ce.function('Sqrt', [boxedErr]),
+      // The operands of a sum, taken apart and given to another sum.
+      ce.function('Add', [...sum.ops, ce.One]),
+      ce.function('Add', [err, ce.One]),
+      ce.expr([
+        'Add',
+        [
+          'Error',
+          ['ErrorCode', "'incompatible-type'", "'number'", "'string'"],
+          'n',
+        ],
+        1,
+      ]),
+    ];
+    ce.assign('n', 4);
+    for (const e of exprs)
+      expect(value(e)).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+  });
+
+  test('a scope that declares another operator of the same name', () => {
+    const ce = new ComputeEngine();
+    ce.assign('n', ce.expr({ str: 'abc' }));
+    const sqrt = ce.expr(['Sqrt', 'n']);
+    ce.assign('n', 4);
+    ce.pushScope();
+    ce.declare('Sqrt', {
+      signature: '(number) -> number',
+      evaluate: () => ce.number(99),
+    });
+    expect(value(sqrt)).toBe('2');
+    ce.popScope();
+  });
+
+  test('a literal string beside an assigned symbol stays an error', () => {
+    const ce = new ComputeEngine();
+    ce.assign('n', ce.expr({ str: 'abc' }));
+    const sum = ce.expr(['Add', { str: 'abc' }, 'n']);
+    expect(value(sum)).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+    ce.assign('n', 4);
+    expect(value(sum)).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
   });
 });

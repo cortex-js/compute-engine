@@ -653,6 +653,7 @@ import {
   hasScalarControls,
   elementOfBroadcastable,
 } from './validate.js';
+import { claimValueRefusals, valueRefusalOperand } from './value-refusal.js';
 import {
   admissionOf,
   concreteValueOf,
@@ -1864,15 +1865,64 @@ export class BoxedFunction
         return this;
       return this._recheckedCall() ?? this;
     }
-    if (this.isValid || !this._holdsRefusedCall()) return this;
+    if (this.isValid) return this;
+    // An operand that the numeric check of arithmetic refused on the value
+    // of a symbol is put back in place of its error, and the node is boxed
+    // again, so that it is checked with the value that the symbol holds now
+    // (`valueRefusalOperand()`). Not for the type, which does not depend on
+    // the value of a symbol, as for `_refusedOnValue`.
+    const valueRefusal = !forType && this._holdsValueRefusal();
+    if (!valueRefusal && !this._holdsRefusedCall()) return this;
     let changed = false;
     const ops = this._ops.map((x) => {
       if (!(x instanceof BoxedFunction)) return x;
-      const y = x._recheckedTree(forType);
+      const refused = valueRefusal ? valueRefusalOperand(this, x) : undefined;
+      const y = refused ?? x._recheckedTree(forType);
       if (y !== x) changed = true;
       return y;
     });
-    return changed ? this.engine.function(this._operator, ops) : this;
+    if (!changed) return this;
+    // The node is boxed again with the binding of its name, as a refused
+    // call is (`_recheckedCall()`): a scope that declares another `Sqrt`
+    // does not change the value of a `Sqrt(n)` boxed outside it.
+    const result = withCallableBinding(this, () =>
+      this.engine.function(this._operator, ops)
+    );
+    // While the symbol holds the same value, the node boxed again is the
+    // same node, with a new error.
+    return valueRefusal && result.isSame(this) ? this : result;
+  }
+
+  /** The cached answer of `_holdsValueRefusal()`. The operands of a node do
+   * not change, and a node claims its errors when it is constructed
+   * (`claimValueRefusals()`). */
+  private _valueRefusalInOperands: boolean | undefined;
+
+  /** True when an invalid operand of this node is, or contains, an error
+   * that the numeric check of arithmetic made for an operand that reads the
+   * value of a symbol, and that the node that holds it owns
+   * (`valueRefusalOperand()`): `Sqrt(n)` with `n := "abc"`. The walk goes
+   * through invalid operands only, and does not go into an `Error`. It uses
+   * an explicit stack, because an invalid tree can be as deep as its input
+   * is long. */
+  private _holdsValueRefusal(): boolean {
+    if (this._valueRefusalInOperands !== undefined)
+      return this._valueRefusalInOperands;
+    let found = false;
+    const stack: BoxedFunction[] = [this];
+    while (!found && stack.length > 0) {
+      const parent = stack.pop()!;
+      for (const x of parent._ops) {
+        if (x.isValid || !(x instanceof BoxedFunction)) continue;
+        if (x._operator !== 'Error') stack.push(x);
+        else if (valueRefusalOperand(parent, x) !== undefined) {
+          found = true;
+          break;
+        }
+      }
+    }
+    this._valueRefusalInOperands = found;
+    return found;
   }
 
   // Validity depends only on the (immutable) structure — the operator and
@@ -2393,6 +2443,9 @@ export class BoxedFunction
     this._numericStoreFloats =
       store !== undefined && !!options?.numericStoreFloats;
     this._opsStorage = ops;
+    // This node owns the errors of the numeric check of arithmetic in its
+    // operands that it can put back (`claimValueRefusals()`).
+    if (ops !== undefined) claimValueRefusals(this, ops);
     // The allocation limit of a run (`AllocationBudget`): each operand, or
     // each number of the store, is one element.
     chargeAllocation(ce._allocationFrame, (ops ?? store!).length);

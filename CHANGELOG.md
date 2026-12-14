@@ -43,6 +43,15 @@
 
 ### Resolved Issues
 
+- **Arithmetic on a variable that held a string is checked again after the
+  variable gets a number** (CE-2465). With `n := "abc"`, the expressions
+  `n - 1`, `1 - n`, `\sqrt{n}`, `n + (n + 1)` and `\lb n` are
+  `incompatible-type` errors. After `n := 4`, the same expressions still
+  evaluated to these errors; they now evaluate to `3`, `-3`, `2`, `9` and `2`,
+  as the same expressions made after the assignment do. The `isValid` flag and
+  the type of the expression still describe the expression as it was when it
+  was made. An error that an evaluation gave stays an error.
+
 - **A numeric integral with a power singularity close to `1/x` at a
   nonzero bound has its value.** `\int_0^1 (1-x)^{-0.99993}\,dx` with
   `.N()` was `+∞`, and is now `14285.71436 ± 0.0007` (exact

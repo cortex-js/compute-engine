@@ -154,11 +154,13 @@ import { isWildcard } from './pattern-utils.js';
 import { isTensorValue } from './tensor-view.js';
 import { _BoxedOperatorDefinition } from './boxed-operator-definition.js';
 import { isSetRefusingEvaluate } from './numeric-canonical-registry.js';
+import { recordValueRefusal } from './value-refusal.js';
 import {
   isSymbol,
   isFunction,
   isNumber,
   isString,
+  isDictionary,
   isAbsentSymbol,
   isContinuationOperand,
   containsContinuationOperand,
@@ -2403,8 +2405,46 @@ export function checkNumericArgs(
   // it — runs fact-blind, so an assumption narrowing one operand out of the
   // complex tier cannot decide what is inferred onto the others.
   if (isValid) inferNumericArgs(ce, xs);
+  else {
+    // An error made here for a valid operand that reads the value of a
+    // symbol holds only until the symbol is assigned again
+    // (`value-refusal.ts`).
+    for (let i = 0; i < Math.min(count, ops.length); i++) {
+      const op = ops[i];
+      const x = xs[i];
+      if (
+        x !== op &&
+        isFunction(x, 'Error') &&
+        op.isValid &&
+        readsAssignedValue(op)
+      )
+        recordValueRefusal(x, op);
+    }
+  }
 
   return xs;
+}
+
+/** True when `op` is, or holds at any depth, a symbol that holds a value
+ * and is not a constant: an assignment can change that value, and with it
+ * the result of a check that read it. */
+export function readsAssignedValue(op: Expression): boolean {
+  const stack: Expression[] = [op];
+  while (stack.length > 0) {
+    const x = stack.pop()!;
+    if (isSymbol(x)) {
+      const def = x.valueDefinition;
+      if (def !== undefined && !def.isConstant && def.value !== undefined)
+        return true;
+    } else if (isFunction(x)) {
+      // One push per operand: a spread of a long list can exceed the limit
+      // on the number of arguments of a call.
+      for (const y of x.ops) stack.push(y);
+    } else if (isDictionary(x)) {
+      for (const y of x.values) stack.push(y);
+    }
+  }
+  return false;
 }
 
 /**
