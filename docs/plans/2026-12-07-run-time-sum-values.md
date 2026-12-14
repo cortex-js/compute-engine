@@ -3,7 +3,7 @@
 **Status**: stages 2a and 2b APPROVED by the user on 2026-12-07 and
 implemented for scalar arms (section 11). Flat lists of scalar sums are
 implemented (section 13). One numeric list arm is implemented (section 14).
-Recursive values remain experimental (sections 15–17). ·
+Immutable recursive values in typed folds are implemented (section 18). ·
 **Date**: 2026-12-07 ·
 Follows the decision on CE-2544 (a union parameter settled at each call, done) · Extends
 Part B of `2026-08-12-sum-type-sugar-and-compilation.md` · Corpus witness:
@@ -608,7 +608,7 @@ root = At(Fold(step, [], word), 1)
 
 The first two stack cells become the left and right children. The stack
 grows or shrinks by one. The engine evaluates the complete expression.
-Compilation declines at the empty seed of Reduce in lower-lists.ts.
+At the time of the experiment compilation declined at the empty seed of Reduce.
 The callback's first parameter retains the recursive reference. With the
 zero refinement the inferred result can be wider than the parameter.
 Check each constructor against that parameter instead of assuming the
@@ -830,6 +830,20 @@ typed fold steps, block results, conditional arms and joins. A shared
 empty literal can fill two tuple positions with different element types.
 The expectation alone proves nothing about a nonempty value.
 
-**Next step.** Keep recursive references folded and require both families
-to use the same path. Leave a universal source-type field and a second
-IR type graph out. The experiment found no need for either.
+## 18. Immutable recursive values in production
+
+The JavaScript compiler now handles both section 16 builders with the
+same fold lowering. The CE type system validates the alias and proves
+containment. The IR keeps the alias reference on each held value, tracks
+the stack length independently and checks presence before construction.
+The verifier checks every list element and loop edge. A shared empty
+seed retains the identity of its alias through optimization.
+
+With fallback disabled and IR checks enabled, the two builders matched
+4,112 enumerated trees and 394 interpreter evaluations. Neither emitted a
+type test. The 25 existing emission checks matched `a4c2b19e2`.
+
+Each update still copies the stack. The copying cost in section 16 remains.
+Any future private storage optimization must preserve prefixes captured
+as children. Recursive functions and arbitrary recursive host inputs
+remain separate questions.

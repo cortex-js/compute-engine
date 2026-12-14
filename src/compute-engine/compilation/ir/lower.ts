@@ -104,6 +104,7 @@ import {
   elementType,
   isRecord,
   withShape,
+  fitsHeldCell,
   isSubLane,
   isSubType,
   looseRecord,
@@ -166,6 +167,7 @@ import {
   typeMismatch,
   listedOf,
   POSSIBLE_NOTHING,
+  type Expected,
   type DeclineReason,
   declaredRecord,
   STATIC_TYPE_ERROR,
@@ -758,7 +760,7 @@ function lowerOnce(
   const memo = new Map<
     number,
     SavedValue & {
-      expected?: Type;
+      expected?: Expected;
       tests?: (boolean | undefined)[];
       sums?: (ReturnType<Lowering['sumTests']['get']> | undefined)[];
     }
@@ -2287,9 +2289,9 @@ function lowerOnce(
   const at = (e: Expression, l: V, i: V): V => {
     const t = type(l);
     if (isRecord(t)) return records.at(e, l, i);
-    if (t.lane === 'sum') {
+    if (t.lane === 'sum' || t.lane === 'held') {
       if (t.shape.length !== 1 || !isSubLane(type(i).lane, 'real'))
-        decline(e, 'a sum list needs a single numeric index');
+        decline(e, 'a list of alternatives needs a single numeric index');
       const n = t.shape[0];
       const length = typeof n === 'number' ? n : constant(n.v);
       const element = elementType(t);
@@ -2479,16 +2481,20 @@ function lowerOnce(
   const value = (
     e: Expression,
     want = true,
-    expected?: Type,
+    expected?: Expected,
     entryResult = false
   ): V | undefined => {
     // Only constructors and operators that pass their result through
     // depend on an expected type. Keep sharing all other expressions.
     if (interval || !options.runtimeLengths) expected = undefined;
+    const recursive =
+      typeof expected === 'object' && expected.kind === 'held-list';
     if (expected !== undefined) {
       switch (e.operator) {
         case 'List':
+          break;
         case 'Tuple':
+          if (recursive) expected = undefined;
           break;
         case 'Block':
         case 'Typed':
@@ -2498,7 +2504,8 @@ function lowerOnce(
         case 'ListJoin':
           // A type with no flat lane must leave the existing inference
           // for rows and mixed shapes alone.
-          if (contextualLane(expected) === undefined) expected = undefined;
+          if (!recursive && contextualLane(expected) === undefined)
+            expected = undefined;
           break;
         default:
           expected = undefined;
@@ -2517,6 +2524,37 @@ function lowerOnce(
     } finally {
       sumAdmitted.pop();
       sumNodes.pop();
+    }
+    if (
+      v !== undefined &&
+      type(v).lane === 'held' &&
+      !entryResult &&
+      !recursive
+    ) {
+      // A folded value can only be returned, placed in a checked
+      // constructor, or read by an accessor of its known outer shape.
+      const parent = sumNodes.at(-1);
+      const reads = type(v).shape.length
+        ? [
+            'At',
+            'First',
+            'Second',
+            'Third',
+            'Last',
+            'Rest',
+            'Take',
+            'Drop',
+            'Length',
+          ]
+        : ['AssertPresent', 'IsMissing'];
+      if (
+        !parent ||
+        !isFunction(parent) ||
+        parent.ops[0] !== e ||
+        !reads.includes(parent.operator) ||
+        !isLibrary(parent)
+      )
+        decline(e, 'an unsupported read of an immutable recursive value');
     }
     if (v !== undefined && type(v).lane === 'sum') {
       if (!admitted && !(listRead && type(v).shape.length === 1))
@@ -2539,7 +2577,7 @@ function lowerOnce(
     e: Expression,
     want: boolean,
     entryResult: boolean,
-    expected?: Type
+    expected?: Expected
   ): V | undefined => {
     // A list operand of an integrand integrated element by element: its
     // element at the index of the loop (`elementIntegral()`).
@@ -2842,7 +2880,7 @@ function lowerOnce(
    *  (`symbol()`). */
   const wholeRows = (
     e: Expression,
-    expected?: Type,
+    expected?: Expected,
     entryResult = false
   ): V => {
     rowsRead = e;
@@ -2998,7 +3036,7 @@ function lowerOnce(
     e: Expression,
     want: boolean,
     entryResult: boolean,
-    expected?: Type
+    expected?: Expected
   ): V | undefined => {
     if (++lowered > NODE_LIMIT)
       decline(root, `more than ${NODE_LIMIT} nodes to lower`);
@@ -3207,6 +3245,21 @@ function lowerOnce(
         // lists of run-time length is of the lane `rows` (CE-1736).
         // The interpreter holds it as `List()`, so it is listed when the
         // literal is held as written (`literalListed()`; CE-1906).
+        if (typeof expected === 'object' && expected.kind === 'held-list') {
+          const cell = expected.elements;
+          const elements = e.ops.map((x) => {
+            const v = value(x, true, expected)!;
+            if (!fitsHeldCell(cell, type(v), constant(v)))
+              decline(x, 'an element outside the declared recursive type');
+            return v;
+          });
+          const n = elements.length || { v: b.constant(0, 'integer') };
+          return b.list(elements, {
+            lane: 'held',
+            shape: [n],
+            proven: { kind: 'list', elements: cell },
+          });
+        }
         const empty = isEmptyList(e) ? contextualLane(expected) : undefined;
         if (empty != null) return literalListed(e, [], emptyList(e, empty));
         // A long list of numbers: each element is listed.
@@ -3241,7 +3294,8 @@ function lowerOnce(
         if (e.ops.some((op) => isSymbol(op, 'Missing')))
           decline(e, 'Missing as a coordinate of a tuple');
         const fields =
-          expected === undefined
+          expected === undefined ||
+          (typeof expected === 'object' && expected.kind === 'held-list')
             ? undefined
             : typeof expected === 'object' && expected.kind === 'tuple'
               ? expected.elements
@@ -6521,7 +6575,10 @@ function lowerOnce(
       // list local written whole, `wholeLocal()`), lists of points of one
       // stated length too. JavaScript also joins flat boolean masks.
       const [n, m] = [type(x).shape, type(y).shape];
-      const lane = joinType(scalarType(type(x).lane), scalarType(type(y).lane));
+      const lane =
+        tx.lane === 'held' && ty.lane === 'held'
+          ? joinType(elementType(tx), elementType(ty))
+          : joinType(scalarType(type(x).lane), scalarType(type(y).lane));
       const stated = (l: Length) => (typeof l === 'number' ? l : constant(l.v));
       const inner = n.slice(1);
       if (
@@ -6534,7 +6591,8 @@ function lowerOnce(
         m.length === n.length &&
         inner.every((l, k) => l === m[k + 1]) &&
         tuples.get(x) === tuples.get(y) &&
-        (isSubLane(lane?.lane ?? 'boolean', 'real') ||
+        (lane?.lane === 'held' ||
+          isSubLane(lane?.lane ?? 'boolean', 'real') ||
           ((whole !== undefined ||
             (javascript && cause === ARMS_OF_TWO_TYPES)) &&
             n.length === 1 &&
@@ -6550,7 +6608,7 @@ function lowerOnce(
           p === undefined &&
           q === undefined
         )
-          t = { lane: lane!.lane, shape: [k, ...inner] };
+          t = withShape(lane!, [k, ...inner]);
         else {
           if (interval || !options.runtimeLengths)
             decline(node, 'arms that are lists of two lengths');
@@ -6577,7 +6635,7 @@ function lowerOnce(
             outs.push(b.newValue(scalarType('integer')));
             rowLengths.set(l, outs[outs.length - 1]);
           }
-          t = { lane: lane!.lane, shape: [{ v: l }, ...inner] };
+          t = withShape(lane!, [{ v: l }, ...inner]);
         }
       }
       if (sum && t === undefined && !tuples.has(x) && !tuples.has(y))
@@ -7286,7 +7344,7 @@ function lowerOnce(
     first?: V,
     start = b.types.length,
     whole = false,
-    expected?: Type
+    expected?: Expected
   ): V | undefined => {
     // `whole`: the conditional is admitted whole (`passesWhole()`), and so
     // is each arm (a list of lists of run-time length, CE-1736).
@@ -7526,7 +7584,8 @@ function lowerOnce(
           `\`${node.operator}\` of a value of type \`${operand.type.toString()}\` on the real lane`
         );
     }
-    if (scalarSum) return b.op('sum.absent', [v], scalarType('boolean'));
+    if (scalarSum || (t.lane === 'held' && t.shape.length === 0))
+      return b.op('sum.absent', [v], scalarType('boolean'));
     if (t.shape.length === 0 && isSubLane(t.lane, 'real')) return nan(v);
     if (t.shape.length === 0 && t.lane === 'complex')
       return apply(node, 'Or', [
@@ -7623,7 +7682,7 @@ function lowerOnce(
     if (!options.javascript && !interval)
       decline(e, '`AssertPresent` of a value that can be absent');
     const t = type(v);
-    if (t.lane === 'sum' && t.shape.length === 0)
+    if ((t.lane === 'sum' || t.lane === 'held') && t.shape.length === 0)
       return b.op('sum.present', [m, v], presentSum(t));
     if (t.shape.length === 0) return apply(e, ofOp('present'), [m, v]);
     // A point: each coordinate.
@@ -7888,7 +7947,7 @@ function lowerOnce(
     e: Fn,
     want: boolean,
     entryResult: boolean,
-    expected?: Type
+    expected?: Expected
   ): V | undefined => {
     // A block that ends in a declaration or an assignment is `Nothing`
     // (below). Where the code does not read that value (`nothingPlace()`:
@@ -8915,7 +8974,7 @@ function lowerOnce(
   /** A placed empty list takes the lane of the expected element type.
    *  With no context or an open element type it has the default integer
    *  lane. A context we cannot represent (points, unions) still declines. */
-  const contextualLane = (t?: Type): Lane | undefined => {
+  const contextualLane = (t?: Expected): Lane | undefined => {
     if (interval || !options.runtimeLengths) return undefined;
     if (t === undefined) return 'integer';
     if (typeof t !== 'object' || t.kind !== 'list') return undefined;

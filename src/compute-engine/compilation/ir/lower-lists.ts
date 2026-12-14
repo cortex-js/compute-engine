@@ -12,7 +12,7 @@ import {
   isString,
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
-import type { Type } from '../../../common/type/types.js';
+import { isSubtype } from '../../../common/type/subtype.js';
 import type { Expression } from '../../global-types.js';
 import {
   collectionElementType,
@@ -31,6 +31,8 @@ import {
   outsOf,
   recursiveFunctions,
   regionsOf,
+  heldCell,
+  withShape,
   scalarType,
   typeToString,
   type Instr,
@@ -56,6 +58,7 @@ import {
   listedOf,
   typeMismatch,
   WidenList,
+  type Expected,
   type Binding,
   type Fn,
   type Lowering,
@@ -521,13 +524,13 @@ export function listLowering(cx: Lowering) {
     e: Expression,
     scalars: true,
     tuple?: boolean,
-    expected?: Type
+    expected?: Expected
   ): Source | V;
   function source(
     e: Expression,
     scalars = false,
     tuple = false,
-    expected?: Type
+    expected?: Expected
   ): Source | V {
     // The rows of a `Chunk` or a `Partition`, each made where it is read.
     // Of another expression, its value (`chunks()` lowers it).
@@ -540,6 +543,10 @@ export function listLowering(cx: Lowering) {
       if (cx.tuples.get(l) === 0 && !tuple)
         decline(e, 'a tuple where a list is read');
       if (type(l).shape.length > 0) return listSource(l);
+      // Splicing a folded child could append one leaf or spread a list.
+      // Only the outer stack has a known list shape.
+      if (type(l).lane === 'held')
+        decline(e, 'a recursive value used as a list operand');
       if (scalars) return l;
       decline(e, 'a scalar where a list is required');
     }
@@ -1915,7 +1922,7 @@ export function listLowering(cx: Lowering) {
    *  tuple is a list of one element, as in the interpreter: a tuple does
    *  not splice): a build over the sum of the lengths, whose element at `k`
    *  is the element of the first list whose end is after `k`. */
-  const join = (e: Fn, expected?: Type): V => {
+  const join = (e: Fn, expected?: Expected): V => {
     if (e.nops === 0) decline(e, '`ListJoin` with no operand');
     const rows = rowsJoin(e);
     if (rows !== undefined) return rows;
@@ -1971,7 +1978,7 @@ export function listLowering(cx: Lowering) {
    *  scalar operand is a `List` of it after canonicalization. Of a set the
    *  interpreter's `Join` is a set, and of strings a string: an operand
    *  whose static type is not a list declines. */
-  const joinLists = (e: Fn, expected?: Type): V => {
+  const joinLists = (e: Fn, expected?: Expected): V => {
     // The carried accumulator of a fold can be typed `indexed_collection<…>`
     // (read at a run-time index, `At(acc, k)`, or inside a typed let), so a
     // `Drop` of it is `list | string`. Its binding carries a flat list: the
@@ -2912,7 +2919,7 @@ export function listLowering(cx: Lowering) {
     names: string[],
     values: V[],
     body: Expression,
-    options?: { accumulator: number; whole?: boolean; expected?: Type }
+    options?: { accumulator: number; whole?: boolean; expected?: Expected }
   ): V =>
     cx.withFrame(true, (frame) => {
       names.forEach((n, j) =>
@@ -3219,7 +3226,7 @@ export function listLowering(cx: Lowering) {
    *    lowers whole (`wholeRows()`);
    *  - `undefined` for a name that is not of the lane `rows`, for another
    *    expression, and in the interval mode. */
-  const chunks = (e: Expression, expected?: Type): V | Rows | undefined => {
+  const chunks = (e: Expression, expected?: Expected): V | Rows | undefined => {
     // An input or a parameter of the lane `rows` (a list of lists of two
     // lengths not stated, `rowsElementLane()`), or such a part of a tuple
     // input read part by part (`At(G, 2)`, `tupleParts()`): its rows, each
@@ -3523,9 +3530,29 @@ export function listLowering(cx: Lowering) {
       empty && checks && isFunction(site.ops[1], 'Typed')
         ? site.type.type
         : undefined;
-    const expected =
+    const arg =
       typeof signature === 'object' && signature.kind === 'signature'
         ? signature.args?.[0]?.type
+        : undefined;
+    // CE has already checked the alias definition. Prove the two
+    // conversions the loop needs, without unfolding a recursive type.
+    const stack =
+      typeof arg === 'object' && arg.kind === 'list' && !arg.dimensions
+        ? arg
+        : undefined;
+    const cell = stack?.elements;
+    const expected: Expected | undefined =
+      stack &&
+      typeof cell === 'object' &&
+      cell.kind === 'reference' &&
+      cell.alias &&
+      isSubtype(stack, cell) &&
+      isSubtype(seed.type.type, stack)
+        ? { kind: 'held-list', elements: cell }
+        : arg;
+    const held: IRType | undefined =
+      typeof expected === 'object' && expected.kind === 'held-list'
+        ? { lane: 'held', shape: [], proven: expected.elements }
         : undefined;
     const it = init === undefined ? undefined : type(init);
     const tuple = init !== undefined && cx.tuples.get(init) === 0;
@@ -3563,13 +3590,15 @@ export function listLowering(cx: Lowering) {
           : undefined;
       const shape =
         kind === 'scalar' ? [] : fixed !== undefined ? [fixed] : [{ v: n! }];
-      const acc = b.newValue({ lane, shape });
+      const acc = b.newValue(
+        lane === 'held' ? withShape(held!, shape) : { lane, shape }
+      );
       if (tuple) cx.tuples.set(acc, 0);
       const params = n === undefined ? [acc] : [n, acc];
       const region = b.region([k, ...params], () => {
         const y = applied(names, [acc, s.at(k)], body, {
           accumulator: 0,
-          expected,
+          expected: lane === 'held' ? expected : arg,
         });
         const t = type(y);
         if (
@@ -3579,6 +3608,8 @@ export function listLowering(cx: Lowering) {
           throw new Mismatch(
             `\`${e.operator}\` by a function whose value is not of the accumulator's kind`
           );
+        if (lane === 'held' && (heldCell(t) !== cell || t.mayMiss))
+          decline(e, 'a step that does not preserve the accumulator type');
         if (!fits(lane, t.lane)) throw new Mismatch('a lane', t.lane);
         if (fixed !== undefined && t.shape[0] !== fixed)
           throw new Mismatch('a length');
@@ -3601,6 +3632,7 @@ export function listLowering(cx: Lowering) {
           pass(lane, fixed);
         } catch (m) {
           if (!(m instanceof Mismatch) || m.lane !== 'real') throw m;
+          if (held && !isSubtype('real', cell!)) throw m;
           lane = 'real';
         } finally {
           b.restore(before);
@@ -3611,8 +3643,14 @@ export function listLowering(cx: Lowering) {
     const tryAll = (): ReturnType<typeof settle> & { fixed?: number } => {
       const n0 = it?.shape[0];
       const fixed = typeof n0 === 'number' && n0 > 0 ? n0 : undefined;
-      const lanes: Lane[] =
-        it !== undefined ? [it.lane] : ['integer', 'boolean'];
+      // Keep a flat step's more precise lane when it fits the alias.
+      // `settle` checks again if the integer trial widens to real.
+      const lanes: Lane[] = it
+        ? [it.lane]
+        : (['integer', 'boolean'] as const).filter(
+            (lane) => !held || isSubtype(lane, cell!)
+          );
+      if (held) lanes.push('held');
       // A fixed length first; a step that declines or changes it is
       // retried at a run-time length.
       const tries = lanes.flatMap((lane) =>
@@ -3669,6 +3707,10 @@ export function listLowering(cx: Lowering) {
     const last = cx.apply(e, 'Subtract', [s.length, integer(1)]);
     // The initial value: an empty list is a build of no element.
     const start = (): V[] => {
+      if (lane === 'held') {
+        const n = integer(0);
+        return [n, b.list([], withShape(held!, [{ v: n }]))];
+      }
       if (init === undefined) {
         const k = b.newValue(scalarType('integer'));
         const zero = b.constant(lane === 'boolean' ? false : 0, lane);

@@ -56,6 +56,7 @@
 import {
   argsOf,
   elementIndex,
+  heldCell,
   elementType,
   lengthValues,
   literalKey,
@@ -592,7 +593,12 @@ const scalarize = (
  *  stands for a real result (an arm, a list cell, `pow`) would narrow the
  *  types computed from `b` (a `build` of it). */
 const sameLane = (p: Program, a: V, b: V) =>
-  p.types[a].lane === p.types[b].lane;
+  p.types[a].lane === p.types[b].lane &&
+  // A list stored as one child and the scalar read of that child have
+  // the same representation, but only the list has an accessible length.
+  (p.types[a].lane !== 'held' ||
+    (heldCell(p.types[a]) === heldCell(p.types[b]) &&
+      p.types[a].shape.length === p.types[b].shape.length));
 
 /** The rule of `fold: 'lists'` on an exact zero, which computes no
  *  number: an `add` with an exact zero as an operand is its other operand.
@@ -942,6 +948,17 @@ const cse: Pass = (p, rows) => {
     if (id === undefined) arrays.set(i.values, (id = arrays.size));
     return `n ${p.types[i.out].lane} ${id}`;
   };
+  // The same literal (including an empty seed) can belong to stacks
+  // of different aliases, even aliases of the same name in two scopes.
+  const aliases = new Map<object, number>();
+  const laneKey = (t: IRType): string => {
+    if (t.lane === 'record') return typeToString(t);
+    if (t.lane !== 'held') return t.lane;
+    const cell = heldCell(t)!;
+    let id = aliases.get(cell);
+    if (id === undefined) aliases.set(cell, (id = aliases.size));
+    return `held:${id}${t.mayMiss ? '?' : ''}`;
+  };
   const key = (i: Instr, resolve: (v: V) => V): string | undefined => {
     // A call of a function with no effect: a `may-fail` one too (a function
     // on a cycle of calls), since the visible call failed if this one would.
@@ -958,7 +975,7 @@ const cse: Pass = (p, rows) => {
     // types of its fields.
     if (i.k === 'list') {
       const t = p.types[i.out];
-      const of = t.lane === 'record' ? typeToString(t) : t.lane;
+      const of = laneKey(t);
       return `l ${of} ${i.args.join(',')}`;
     }
     return undefined;
@@ -981,7 +998,7 @@ const cse: Pass = (p, rows) => {
     const type = (v: V) => {
       const t = p.types[v];
       const shape = t.shape.map((n) => (typeof n === 'number' ? n : name(n.v)));
-      const of = t.lane === 'record' ? typeToString(t) : t.lane;
+      const of = laneKey(t);
       return `${of}${t.storage ?? ''}[${shape.join(',')}]`;
     };
     const def = (v: V) => (inner.set(v, inner.size), type(v));

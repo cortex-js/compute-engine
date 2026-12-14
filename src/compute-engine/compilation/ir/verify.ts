@@ -12,7 +12,10 @@
 
 import {
   argsOf,
+  heldCell,
+  fitsHeldCell,
   elementType,
+  elementIndex,
   isRecord,
   isSubLane,
   isSubType,
@@ -112,10 +115,13 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'record',
           'nothing',
           'array',
+          'held',
           'sum',
         ].includes(t.lane)
       )
         fail(`v${v}: lane ${t.lane}`);
+      if (t.lane === 'held' && !heldCell(t))
+        fail(`v${v}: invalid folded type`);
       // A sum: two or more arms of different kinds, scalar or in a flat list.
       if ((t.lane === 'sum') !== (t.arms !== undefined))
         fail(`v${v}: arms of ${typeToString(t)}`);
@@ -308,10 +314,11 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           const out = type(i.out);
           if (
             i.args.length !== 2 ||
-            out.lane !== 'sum' ||
+            (out.lane !== 'sum' && out.lane !== 'held') ||
+            out.mayMiss ||
             out.shape.length !== 0 ||
             !equal(type(i.args[0]), scalarType('boolean')) ||
-            !isSubType(type(i.args[1]), out, constant)
+            !isSubType(type(i.args[1]), { ...out, mayMiss: true }, constant)
           )
             fail('sum.present: expected a boolean and a scalar sum');
           return;
@@ -320,7 +327,9 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           const [t, out] = [type(i.args[0]), type(i.out)];
           if (
             i.args.length !== 1 ||
-            (t.lane === 'sum' ? t.shape.length !== 0 : sumArm(t) === undefined)
+            (t.lane === 'sum' || (t.lane === 'held' && i.op === 'sum.absent')
+              ? t.shape.length !== 0
+              : sumArm(t) === undefined)
           )
             fail(`${i.op}: its operand is ${typeToString(t)}`);
           if (i.op === 'sum.take.list') {
@@ -365,6 +374,18 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         // A colour that can be of several spaces (`IRType.mixed`) is of
         // the type of its space.
         const { mixed: _, ...out } = type(i.out);
+        if (i.op === 'atu' && r.lane === 'held') {
+          const n = type(i.args[0]).shape[0];
+          const length = typeof n === 'number' ? n : constant(n.v);
+          if (
+            !out.mayMiss &&
+            elementIndex(length, constant(i.args[1])) === undefined
+          )
+            fail('unchecked read of a recursive value');
+          if (!isSubType(r, out, constant))
+            fail('wrong recursive element type');
+          return;
+        }
         if (!equal(out, r))
           fail(`${i.op} v${i.out}: the result is not ${typeToString(r)}`);
         return;
@@ -406,6 +427,15 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               fail(`rows v${i.out}: a row of type ${typeToString(r)}`);
           });
         const element = elementType(t);
+        if (t.lane === 'held') {
+          const cell = heldCell(t)!;
+          if (!same(t.shape, [i.args.length]))
+            fail('wrong length for a list of recursive values');
+          return i.args.forEach((v) => {
+            if (!fitsHeldCell(cell, type(v), constant(v)))
+              fail('unproven element of a recursive list');
+          });
+        }
         if (t.shape[0] !== i.args.length)
           fail(`list v${i.out}: length ${JSON.stringify(t.shape[0])}`);
         return i.args.forEach((a) => sub(a, element, 'list'));

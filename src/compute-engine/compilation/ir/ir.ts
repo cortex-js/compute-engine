@@ -25,7 +25,8 @@
  * The representation names no target.
  */
 
-import type { Type } from '../../../common/type/types.js';
+import { isSubtype } from '../../../common/type/subtype.js';
+import type { Type, TypeReference } from '../../../common/type/types.js';
 import type {
   BoxedOperatorDefinition,
   BoxedValueDefinition,
@@ -46,6 +47,9 @@ export type Lane =
   | 'record'
   | 'nothing'
   | 'array'
+  // Immutable values that the program moves without inspecting their
+  // representation. The CE alias identifies the elements of the stack.
+  | 'held'
   | 'sum';
 
 /** The space of a value of the lane `color` (`IRType.space`). */
@@ -199,6 +203,8 @@ export type IRType = {
    *  T` reads it (`engineTypeOf()` of `lower-match.ts`; CE-1923). Also of
    *  a point at such a parameter (`tuple<real, integer>` of `(t, 1)`;
    *  CE-1968). For a sum, the static type of its producer or argument.
+   *  For the held lane it is required, either the folded reference T
+   *  or list<T>. The stack length lives only in shape.
    *  A test can use this evidence even when the type of a local holding
    *  the sum has widened (`integer | boolean` to `number | boolean`). */
   readonly proven?: Type;
@@ -226,8 +232,9 @@ export type IRType = {
    *  JavaScript tells apart from the others in constant time (`sumArm()`).
    *  The value is the value of its arm, unchanged. */
   readonly arms?: readonly IRType[];
-  /** A sum selected at an index that can be out of range. A type test
-   *  cannot discharge absence. On a list this describes its elements. */
+  /** A sum or a held value selected at an index that can be out of range.
+   *  A type test cannot discharge absence. On a list this describes its
+   *  elements. */
   readonly mayMiss?: true;
 };
 
@@ -709,11 +716,58 @@ export function mapLengths(t: IRType, f: (v: V) => V): IRType {
   );
 }
 
+/** Identity of the folded alias, independent of the current stack length. */
+export function heldCell(t: FieldType): TypeReference | undefined {
+  if (t.lane !== 'held') return undefined;
+  const p = t.proven;
+  const cell =
+    t.shape.length === 0
+      ? p
+      : t.shape.length === 1 && typeof p === 'object' && p.kind === 'list'
+        ? p.elements
+        : undefined;
+  return typeof cell === 'object' && cell.kind === 'reference' && cell.alias
+    ? cell
+    : undefined;
+}
+
+/** Evidence for a child of a recursive value. An integer lane alone
+ *  cannot prove a refinement such as integer<0..0>. */
+export function fitsHeldCell(
+  cell: TypeReference,
+  t: IRType,
+  n: number | undefined
+): boolean {
+  if (t.mayMiss) return false;
+  if (t.lane === 'held')
+    return heldCell(t) === cell && isSubtype(t.proven!, cell);
+  if (
+    t.lane !== 'integer' ||
+    t.shape.length !== 0 ||
+    n === undefined ||
+    !Number.isSafeInteger(n)
+  )
+    return false;
+  return isSubtype(
+    { kind: 'numeric', type: 'integer', lower: n, upper: n },
+    cell
+  );
+}
+
 /** The type `t` with the shape `shape`: of the lane `record`, with the
  *  record type of its elements (`fields`, `marks`, `nominal`, `names`,
  *  `head`), so that a list of records and its element are of one record
  *  type (README, "Records"). */
 export function withShape(t: IRType, shape: readonly Length[]): IRType {
+  if (t.lane === 'held') {
+    const cell = heldCell(t)!;
+    return {
+      lane: 'held',
+      shape,
+      proven: shape.length === 0 ? cell : { kind: 'list', elements: cell },
+      ...(t.mayMiss ? { mayMiss: true } : {}),
+    };
+  }
   if (t.lane === 'color')
     return {
       lane: t.lane,
@@ -800,6 +854,13 @@ export function isSubType(
   b: FieldType,
   constant?: (v: V) => number | undefined
 ): boolean {
+  if (a.lane === 'held' || b.lane === 'held')
+    return (
+      heldCell(a) !== undefined &&
+      heldCell(a) === heldCell(b) &&
+      (!a.mayMiss || b.mayMiss === true) &&
+      subShape(a.shape, b.shape, constant)
+    );
   // A sum (`IRType.arms`): a value of one of its arms, or of a sum of some
   // of them. A sum stands only where a sum is read.
   if (b.lane === 'sum' || a.lane === 'sum') {
@@ -1055,6 +1116,8 @@ function commonConstants<T extends FieldType>(a: T, b: FieldType): T {
  *  carried length where they differ (`widens()`). */
 export function joinType(a: IRType, b: IRType): IRType | undefined {
   if (!sameShape(a.shape, b.shape)) return undefined;
+  if (a.lane === 'held' || b.lane === 'held')
+    return isSubType(a, b) ? b : isSubType(b, a) ? a : undefined;
   // A sum and a value of one of its arms, or two sums of which one holds
   // the arms of the other. Two types that do not join make a sum only
   // where the lowering says so (`sumOf()`, `branch()` of `lower.ts`).
@@ -1139,6 +1202,10 @@ export function typeToString(
    *  (`tuple<real, real>`) or -1, and a run-time length without its value. */
   axis: number | false = false
 ): string {
+  if (t.lane === 'held') {
+    const name = heldCell(t)?.name ?? 'held';
+    return t.shape.length === 0 ? name : `list<${name}>`;
+  }
   // An opaque field that can hold values of several types (`FieldType`).
   if (t.opaque === 'mixed') return 'mixed';
   // A string field of a known value (CE-1652, step 4c).

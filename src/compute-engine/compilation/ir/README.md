@@ -4211,6 +4211,36 @@ program whose last statement is a definition is `Nothing` and declines.
   body `Typed(…, "boolean")`; a signature that the host declares) is kept, and a
   body that contradicts it declines.
 
+## Immutable recursive values
+
+The JavaScript `held` lane keeps a CE alias T folded. Shape `[]` carries a
+single opaque T (a leaf or a list of children), and shape `[n]` carries
+a stack of n such values. `IRType.proven` records T or list<T>. The length
+belongs to the outer stack alone. `heldCell()` recovers the same reference
+through changes of shape. Substitution, joining and common subexpression
+elimination distinguish aliases by identity, including for two empty seeds.
+
+`reduceBy()` introduces this representation for a fold from an empty list
+whose accumulator parameter declares an unsized list of an alias. The CE
+subtype relation must prove both that the seed fits the parameter and that
+the parameter fits the alias. The latter allows a prefix to be one child.
+The CE type system owns alias validity. No IR pass walks the alias graph.
+
+The `held-list` expectation follows the same paths as flat list context.
+Each nested constructor has to prove each child independently, even if CE
+widened the type of the whole literal. `fitsHeldCell()` accepts present
+values of the same alias, their stacks and safe integer constants whose
+singleton types fit. Lowering and verification use the same rule. A read
+that can miss carries `mayMiss` until discharged by `AssertPresent`.
+The fold step must return a stack with the original alias.
+
+The outer stack supports slicing, joining and selecting an element. A
+selected element can be returned or stored as one child. Directly splicing
+it declines because its width is unknown. A tuple, arithmetic on a child
+or a recursive host input also declines. Ordinary arrays, builds and
+counted loops implement both examples in section 16 of the #638 plan.
+Updates copy the stack so an earlier prefix may safely escape as a child.
+
 ## Sum values
 
 A value whose type is known only when the code runs (CE-2563; the contract is in

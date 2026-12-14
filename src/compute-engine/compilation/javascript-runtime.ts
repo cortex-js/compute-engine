@@ -3606,11 +3606,10 @@ export function stringBroadcastError(): Error {
   );
 }
 
-/** The error of a batch of code whose result is a list of lists of rows of
- *  different lengths (`Chunk`, `Partition`): a batch writes numbers only. */
+/** Numeric batches cannot hold recursive values or variable-length rows. */
 export function rowsBroadcastError(): Error {
   return new TypeError(
-    'Code whose result is a list of lists of rows of different lengths cannot be broadcast: the batch runner writes numbers only. Call `run()` for each value.'
+    'Code that returns a recursive value or rows of different lengths cannot be broadcast: the batch runner writes numbers only. Call `run()` for each value.'
   );
 }
 

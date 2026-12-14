@@ -1782,6 +1782,27 @@ steps off.
   result for `NaN` or `±Infinity`, declare the input
   `real | signed_infinity | nan`.
 
+### Building a recursive value in a fold
+
+On JavaScript outside the bigint and interval modes, a `Fold` from `[]`
+can carry an immutable stack of trees (#638). Declare
+`type alias tree = integer<0..0> | list<type tree>` and give the callback
+a first parameter `s: list<tree>`. A step can push a zero with
+`Join([0], s)` or group the first d children with
+`Join([Take(s, d)], Drop(s, d))`. The brackets keep the prefix as one
+child. Starting with an empty stack, the steps for `[0, 0, 2, 0, 2]`
+give a stack whose first element is `[0, [0, 0]]`.
+
+The stack has a known list shape. A child has the declared alias and
+can move as one value. To use a child read at a possibly absent position
+in a constructor, write `AssertPresent(At(s, 1))`. An unchecked read,
+a leaf of 1 in this example, arithmetic on a child or spreading the child
+itself declines. The program can return the stack or a child. Declaring a
+host input of the recursive type still declines. There is no run-time
+choice of implementation based on a child's type. A flat fold such as
+`Join([d], s)` can still use the integer lane if the alias accepts every
+integer. Recursive results have no numeric batch form.
+
 ### A value of a type known only when the code runs
 
 On `javascript` (not in the `bigint` mode), an `If` or a `Which` whose arms

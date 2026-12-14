@@ -27,6 +27,13 @@
 
 ### Behavior Changes
 
+- **JavaScript can build recursive trees in a typed fold** (#638).
+  With `type alias tree = integer<0..0> | list<type tree>`, a fold
+  starting at `[]` can push leaves and group the first `d` elements of a
+  `list<tree>` accumulator into one child list. This used to fall back to
+  the interpreter. The traversal word `[0, 0, 2, 0, 2]` now compiles to
+  a function that returns `[0, [0, 0]]` when you select the first element.
+
 - **JavaScript compiles empty lists with different element types in the
   same tuple** (#638). In Epsil, after
   `let p: tuple<list<string>, list<real>> = ([], [])`, the expression

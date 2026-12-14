@@ -1,0 +1,174 @@
+/**
+ * Reverse traversal words from #638. Each zero pushes a leaf. A nonzero
+ * symbol replaces a prefix of the stack with one node containing it.
+ * Both builders use the same recursive alias, including the zero refinement.
+ */
+import { ComputeEngine } from '../../../../src/compute-engine';
+import { createJavaScriptRuntime } from '../../../../src/runtime';
+import { compile } from '../../../../src/compile';
+import { executeEpsil } from '../../../../src/epsil';
+import type { Expression } from '../../../../src/compute-engine/global-types';
+import type {
+  MathJsonExpression as Json,
+} from '../../../../src/math-json/types';
+
+const ce = new ComputeEngine();
+ce.declare('word', 'list<integer>');
+const aliases = executeEpsil(
+  ce,
+  `type alias tree = integer<0..0> | list<type tree>
+   type alias broad = integer | list<type broad>
+   type alias other = integer<0..0> | list<type other>`
+);
+const list = (...xs: Json[]): Json => ['List', ...xs];
+const join = (x: Json, y: Json): Json => ['Join', x, y];
+const first = (x: Json): Json => ['At', x, 1];
+const child = (i: number): Json => ['AssertPresent', ['At', 's', i]];
+const push = (node: Json): Json => join(list(node), 's');
+const step = (branch: Json): Json => ['If', ['Equal', 'd', 0], push(0), branch];
+const binary = step(
+  join(list(list(child(1), child(2))), ['Rest', ['Rest', 's']])
+);
+const ordered = step(join(list(['Take', 's', 'd']), ['Drop', 's', 'd']));
+const stack = (body: Json, name = 'tree'): Json => [
+  'Fold',
+  ['Function', body, ['Typed', 's', `'list<${name}>'`], 'd'],
+  list(),
+  'word',
+];
+
+function plain(e: Expression): unknown {
+  return e.isCollection ? [...e.each()].map(plain) : e.re;
+}
+
+function check(body: Json, words: number[][]) {
+  const e = ce.box(body);
+  const r = compile(e, { fallback: false });
+  expect(r.success).toBe(true);
+  expect(r.code).not.toMatch(/typeof|Array\.isArray|instanceof/);
+  for (const word of words) {
+    const expected = plain(e.subs({ word: ce.box(list(...word)) }).evaluate());
+    expect(r.run!({ word } as never)).toEqual(expected);
+  }
+}
+
+test('binary children keep their order and the rest of the stack', () => {
+  expect(aliases.diagnostics).toEqual([]);
+  const words = [[0], [0, 0, 1], [0, 0, 0, 1, 1], [0, 0, 1, 0, 1]];
+  check(first(stack(binary)), words);
+  check(stack(binary), [[], [0, 0], ...words]);
+});
+
+test('flat folds retain a proven integer lane', () => {
+  const values = stack(push('d'), 'broad');
+  check(['Add', first(values), 1], [[2, 3], [-1]]);
+  declines(stack(push('d')));
+});
+
+test('Second and Third require the same presence proof as At', () => {
+  for (const op of ['Second', 'Third']) {
+    const read = [op, 's'];
+    check(stack(step(push(['AssertPresent', read]))), [[0, 0, 0, 1]]);
+    declines(stack(step(push(read))));
+  }
+});
+
+test('recursive results cannot enter numeric batches', async () => {
+  const rt = createJavaScriptRuntime();
+  const inputs = { word: [0, 0, 1] } as never;
+  const message = /cannot be broadcast/;
+  for (const json of [stack(binary), first(stack(binary))]) {
+    const r = compile(ce.box(json), { fallback: false });
+    expect(r).toMatchObject({ shippable: false });
+    expect(r.willUsePool!(inputs)).toBe(false);
+    expect(() => r.broadcast!(inputs)).toThrow(message);
+    await expect(r.broadcastAsync!(inputs)).rejects.toThrow(message);
+    const stored = JSON.parse(JSON.stringify(r));
+    expect(() => rt.loadBroadcast(stored)).toThrow(message);
+    expect(rt.load(stored)(inputs)).toEqual(r.run!(inputs));
+  }
+});
+
+test('prefixes support negative and clipped counts', () => {
+  check(stack(ordered), [
+    [],
+    [0],
+    [0, 0, 0, 3],
+    [0, 0, 0, 2, 1],
+    [0, 0, -1],
+    [0, 0, 3],
+  ]);
+  check(first(stack(ordered)), [
+    [0, 0, 0, 3],
+    [0, 0, 2, 1],
+  ]);
+});
+
+test('a child can be shared and later steps preserve the earlier stack', () => {
+  check(stack(step(push(list(child(1), child(1))))), [
+    [0, 1, 1],
+    [0, 1, 0],
+  ]);
+  check(stack(list(list(0, 0))), [[0], [0, 1]]);
+});
+
+test('missing roots differ from zero and required children throw', () => {
+  const root = first(stack(binary));
+  const r = compile(ce.box(['IsMissing', root]), { fallback: false });
+  expect(r.run!({ word: [] } as never)).toBe(true);
+  expect(r.run!({ word: [0] } as never)).toBe(false);
+  expect(() => r.run!({ word: [0, 1] } as never)).toThrow();
+});
+
+test('common subexpressions preserve alias identity across two folds', () => {
+  const size = (name: string): Json => ['Length', stack(binary, name)];
+  check(['Add', size('tree'), size('other')], [[], [0, 0], [0, 0, 1]]);
+});
+
+function declines(json: Json) {
+  const r = compile(ce.box(json), { to: 'javascript' });
+  expect(r.success).toBe(false);
+  expect(r.diagnostic?.code).toBe('outside-profile');
+}
+
+test('every child must be present and prove the declared type', () => {
+  for (const bad of [
+    1,
+    'True',
+    list(1),
+    ['Tuple', 0, 0],
+    first('s'),
+    ['If', ['Equal', 'd', 0], child(1), first('s')],
+    ['Add', child(1), 1],
+    stack(ordered, 'other'),
+  ] as Json[])
+    declines(first(stack(step(push(bad)))));
+});
+
+test('a folded child cannot be used as a list or a number', () => {
+  const root = first(stack(binary));
+  declines(['Add', root, 1]);
+  declines(['Length', root]);
+  declines(first(root));
+  declines(['Tuple', root, 0]);
+  // Spreading [0, 0] appends two leaves, not a single node.
+  declines(
+    stack([
+      'If',
+      ['Equal', 'd', 0],
+      list(list(0, 0)),
+      ['ListJoin', 's', child(1)],
+    ])
+  );
+});
+
+test('no recursive host input or unsupported target', () => {
+  ce.declare('trees', 'list<tree>');
+  expect(compile(ce.box('trees')).success).toBe(false);
+  for (const options of [
+    { mode: 'bigint' },
+    { to: 'interval-js' },
+    { to: 'glsl' },
+  ] as const)
+    expect(compile(ce.box(first(stack(binary))), options).success).toBe(false);
+});
