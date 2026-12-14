@@ -133,6 +133,15 @@
   the wrong number of rows under a `matrix` result gives the same error
   (CE-2982).
 
+- **A function that takes a list gives an error for a list result that
+  cannot be computed from its elements.** With
+  `function f(x: list<real>) -> list<integer^2> { [[1, 2]] }`, `f([1, 2])`
+  gave `[[1, 2]]`, and a body `[]` gave `[]`. Both are now
+  `incompatible-type` errors. A list whose elements conform still conforms
+  when its length is the length of a list or tuple in the arguments, at any
+  depth, or when an argument is a range or another collection whose
+  elements are not listed (CE-2997).
+
 - **A call of a function gives an error when a function it calls gets a
   wider result type.** With `g` declared `(integer) -> integer` and
   `f := x ↦ g(x) + 1`, then `ce.undeclare('g')` and

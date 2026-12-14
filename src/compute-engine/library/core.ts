@@ -105,7 +105,7 @@ import {
   canonicalFunctionLiteralOperands,
   canonicalWithFreshPlaceholders,
   captureAtCreation,
-  callFrameReceivedCollection,
+  callFrameBroadcastLengths,
   exactArgumentSources,
   exactSourceOfComputed,
   recordsWrittenArguments,
@@ -4542,10 +4542,12 @@ const ASCRIBED_TYPES = new WeakMap<Expression, Type>();
  * declared: the compiled code returns these shapes too, and the interpreter
  * must agree with it (`conformsUnderBroadcast`). The allowance holds only
  * in a call that received a collection argument
- * (`callFrameReceivedCollection()`): with `h` declared `(number) -> number`
+ * (`callFrameBroadcastLengths()`): with `h` declared `(number) -> number`
  * and the body `[t, t]`, `h(3)` is an `incompatible-type` error, since no
  * element of a list argument was computed. (Option (a) of CE-707: the
- * declared result binds the body.)
+ * declared result binds the body.) A list that is a broadcast has the length
+ * of a list of an argument: with `f` declared `(list<real>) ->
+ * list<integer^2>` and the body `[[1, 2]]`, `f([1, 2])` is an error too.
  */
 function ascriptionViolation(
   ce: ComputeEngine,
@@ -4576,7 +4578,7 @@ function ascriptionViolation(
   )
     return undefined;
   if (
-    conformsUnderBroadcast(ce, value, ascribed, callFrameReceivedCollection(ce))
+    conformsUnderBroadcast(ce, value, ascribed, callFrameBroadcastLengths(ce))
   )
     return undefined;
   return ce.typeError(ascribed, value.type, value);
@@ -4631,15 +4633,17 @@ function statementAscriptionValue(
  * conforms when some tuple of the same length in `type` has components that
  * the tuple's components conform to under broadcast (a point whose
  * coordinates were computed over a list of points is a tuple of lists). The
- * recursion stops at the leaves, which are scalars. When `broadcast` is
- * false, a list conforms only through the element type of a list type in
- * `type`, and a tuple only through its components, with no broadcast.
+ * recursion stops at the leaves, which are scalars. `broadcast` tests the
+ * length of a list that is a broadcast (`callFrameBroadcastLengths()`): a
+ * list of another length, and every list when `broadcast` is `undefined`,
+ * conforms only through the element type of a list type in `type`, and a
+ * tuple only through its components, with no broadcast.
  */
 function conformsUnderBroadcast(
   ce: ComputeEngine,
   value: Expression,
   type: Type,
-  broadcast: boolean
+  broadcast: ((length: number) => boolean) | undefined
 ): boolean {
   if (admissionOf(value, type) !== 'refute') return true;
   // A real float stands for the exact real number the ascription promised
@@ -4664,14 +4668,15 @@ function conformsUnderBroadcast(
     });
     // The elements are judged against one member of `type`: `[1, "a"]` does
     // not conform to `list<integer> | list<string>`.
+    const isBroadcast = broadcast?.(value.nops) === true;
     const fits = (et: Type | undefined): boolean =>
       value.ops.every(
         (op) =>
           (et !== undefined && conformsUnderBroadcast(ce, op, et, broadcast)) ||
-          (broadcast && conformsUnderBroadcast(ce, op, type, broadcast))
+          (isBroadcast && conformsUnderBroadcast(ce, op, type, broadcast))
       );
     return (
-      elementTypes.some((et) => fits(et)) || (broadcast && fits(undefined))
+      elementTypes.some((et) => fits(et)) || (isBroadcast && fits(undefined))
     );
   }
   if (isFunction(value, 'Tuple')) {

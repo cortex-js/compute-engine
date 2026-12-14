@@ -6200,27 +6200,73 @@ function hasReferencedName(
  * The call frames of an application that received a collection argument (a
  * list, a tuple, a range, …, not a string). A declared result of the called
  * function is judged with the broadcast allowance only in such a frame
- * (`callFrameReceivedCollection()`, read by the `Typed` evaluate handler):
+ * (`callFrameBroadcastLengths()`, read by the `Typed` evaluate handler):
  * a function whose body maps over a list argument, or that maps over it at
  * a `broadcastable<T>` parameter, returns a list of results (with `h`
  * declared `(list) -> number` and assigned `t ↦ 2t`, `h([1, 2, 3])` is
  * `[2, 4, 6]`), while a function with no collection argument whose body
  * builds a list breaks its declared scalar result.
+ *
+ * Each frame maps to the evaluated arguments of its call: a list that is a
+ * broadcast has one element per element of a list of an argument
+ * (`callFrameBroadcastLengths()`).
  */
-const COLLECTION_ARGUMENT_FRAMES = new WeakSet<Scope>();
+const COLLECTION_ARGUMENT_FRAMES = new WeakMap<
+  Scope,
+  ReadonlyArray<Expression>
+>();
+
+/** The lengths of `COLLECTION_ARGUMENT_FRAMES`, for each frame that a
+ * check of a broadcast read: `'any'` when an argument is a collection whose
+ * elements are not all known (a range, a set, a lazy collection). */
+const BROADCAST_LENGTHS = new WeakMap<Scope, ReadonlySet<number> | 'any'>();
 
 /**
- * Whether the innermost function-application frame of `ce` received a
- * collection argument (`COLLECTION_ARGUMENT_FRAMES`). `true` outside any
- * application, where no call can say otherwise.
+ * The test of the length of a list that is the broadcast of the declared
+ * result of the innermost function-application frame of `ce`, or `undefined`
+ * when the frame received no collection argument, so that no list is a
+ * broadcast there. A broadcast computes one result per element of a list of
+ * an argument, at any depth (the rows of a matrix argument, the elements of
+ * a row), so its length is the length of such a list: with `f` declared
+ * `(list<real>) -> list<integer^2>`, `f([1, 2])` cannot be `[[1, 2]]` or
+ * `[]` by broadcast. Outside any application, and in a frame with an
+ * argument whose elements are not all known, every length passes.
  */
-export function callFrameReceivedCollection(ce: ComputeEngine): boolean {
+export function callFrameBroadcastLengths(
+  ce: ComputeEngine
+): ((length: number) => boolean) | undefined {
   const stack = ce._evalContextStack;
   for (let i = stack.length - 1; i >= 0; i--) {
     if (stack[i].name !== 'call') continue;
-    return COLLECTION_ARGUMENT_FRAMES.has(stack[i].lexicalScope);
+    const frame = stack[i].lexicalScope;
+    const args = COLLECTION_ARGUMENT_FRAMES.get(frame);
+    if (args === undefined) return undefined;
+    return (length) => {
+      let lengths = BROADCAST_LENGTHS.get(frame);
+      if (lengths === undefined) {
+        lengths = listLengthsOf(args);
+        BROADCAST_LENGTHS.set(frame, lengths);
+      }
+      return lengths === 'any' || lengths.has(length);
+    };
   }
-  return true;
+  return () => true;
+}
+
+/** The lengths of the lists and tuples in `args`, at any depth, or `'any'`
+ * when an argument holds another collection (a string is a scalar here). */
+function listLengthsOf(
+  args: ReadonlyArray<Expression>
+): ReadonlySet<number> | 'any' {
+  const lengths = new Set<number>();
+  const visit = (e: Expression): boolean => {
+    if (isFunction(e, 'List') || isFunction(e, 'Tuple')) {
+      lengths.add(e.nops);
+      return e.ops.every(visit);
+    }
+    return e.isCollection !== true || isString(e);
+  };
+  return args.every(visit) ? lengths : 'any';
 }
 
 /**
@@ -12310,7 +12356,7 @@ function makeLambda(
     // end of the call does not walk the substituted result.
     const viewSerial = lazyViewRecordSerial();
     if (args.some((a) => a.isCollection === true && !isString(a)))
-      COLLECTION_ARGUMENT_FRAMES.add(freshScope);
+      COLLECTION_ARGUMENT_FRAMES.set(freshScope, evaluatedArgs);
     ce.pushScope(freshScope, 'call');
     // The scope holds the values of the parameters: its pop must advance the
     // cache version (see `_bindsValues`).
