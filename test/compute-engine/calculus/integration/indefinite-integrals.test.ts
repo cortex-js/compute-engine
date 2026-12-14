@@ -149,9 +149,11 @@ describe('INDEFINITE INTEGRATION', () => {
       `arsinh(x)`
     ));
 
-  test('1/sqrt(x^2-1) -> arcosh', () =>
+  // Not arcosh(x): its slope is the negative of the integrand for x < -1
+  // (CE-2976)
+  test('1/sqrt(x^2-1) -> ln(x + sqrt(x^2-1))', () =>
     expect(evaluate('\\int \\frac{1}{\\sqrt{x^2-1}} dx')).toMatchInlineSnapshot(
-      `arcosh(x)`
+      `ln(x + sqrt(x^2 - 1))`
     ));
 
   test('1/(x*sqrt(x^2-1)) -> arcsec', () =>
@@ -172,7 +174,7 @@ describe('INDEFINITE INTEGRATION', () => {
 
   test('sqrt(x^2-1) (trig substitution)', () =>
     expect(evaluate('\\int \\sqrt{x^2-1} dx')).toMatchInlineSnapshot(
-      `1/2 * (x * sqrt(x^2 - 1) - arcosh(x))`
+      `1/2 * x * sqrt(x^2 - 1) - 1/2 * ln(x + sqrt(x^2 - 1))`
     ));
 
   test('sqrt(4-x^2) (trig substitution with a=2)', () =>
@@ -192,7 +194,7 @@ describe('INDEFINITE INTEGRATION', () => {
 
   test('sqrt(x^2-4) (trig substitution with a=2)', () =>
     expect(evaluate('\\int \\sqrt{x^2-4} dx')).toMatchInlineSnapshot(
-      `1/2 * x * sqrt(x^2 - 4) - 2arcosh(1/2 * x)`
+      `1/2 * x * sqrt(x^2 - 4) - 2ln(x + sqrt(x^2 - 4))`
     ));
 
   // Integration by parts tests
@@ -1430,5 +1432,92 @@ describe('INTEGRATE: an even power of x times a half-integer power of c + d·x²
     expect(ce.parse('\\int x^2\\sqrt{a+bx^2}\\,dx').evaluate().operator).toBe(
       'Integrate'
     );
+  });
+});
+
+describe('INTEGRATE: the slope of ∫ over √(c + d·x²) with c < 0 < d is the integrand on both sides of the roots (CE-2976)', () => {
+  const ce = engine;
+  // The base case is ln(√d·x + √Q)/√d, not arcosh(x·√(d/(−c)))/√d: the
+  // principal arcosh of a negative argument has the real part arcosh(|x|),
+  // which decreases for x < −√(−c/d).
+  const cases: [string, string, number[]][] = [
+    ['\\frac{1}{\\sqrt{x^2-1}}', 'ln(x + sqrt(x^2 - 1))', [-3, -2, 2, 3]],
+    [
+      '\\frac{x^2}{\\sqrt{x^2-1}}',
+      '1/2 * x * sqrt(x^2 - 1) + 1/2 * ln(x + sqrt(x^2 - 1))',
+      [-3, -2, 2, 3],
+    ],
+    [
+      '\\frac{x^4}{\\sqrt{x^2-3}}',
+      '1/4 * x^3 * sqrt(x^2 - 3) + 9/8 * x * sqrt(x^2 - 3) + 27/8 * ln(x + sqrt(x^2 - 3))',
+      [-3, 3],
+    ],
+    [
+      '\\frac{1}{\\sqrt{4x^2-9}}',
+      '1/2 * ln(2x + sqrt(4x^2 - 9))',
+      [-3, -2, 2, 3],
+    ],
+    [
+      '\\frac{1}{\\sqrt{x^2+2x-3}}',
+      'ln(x + sqrt(x^2 + 2x - 3) + 1)',
+      [-5, -4, 2, 3],
+    ],
+    [
+      '\\frac{x+1}{\\sqrt{x^2-2x}}',
+      'sqrt(x^2 - 2x) + 2ln(x + sqrt(x^2 - 2x) - 1)',
+      [-3, -1, 3, 4],
+    ],
+    [
+      '\\sqrt{x^2-1}',
+      '1/2 * x * sqrt(x^2 - 1) - 1/2 * ln(x + sqrt(x^2 - 1))',
+      [-3, -2, 2, 3],
+    ],
+    [
+      '\\sqrt{x^2-4}',
+      '1/2 * x * sqrt(x^2 - 4) - 2ln(x + sqrt(x^2 - 4))',
+      [-3, -2.5, 2.5, 3],
+    ],
+  ];
+  for (const [latex, expected, points] of cases) {
+    test(`∫ ${latex} dx`, () => {
+      const F = ce.parse(`\\int ${latex}\\,dx`).evaluate();
+      expect(F.toString()).toBe(expected);
+      // A central difference of the real part: the imaginary part of F is
+      // constant on each interval where the integrand is real.
+      const h = 1e-5;
+      const at = (x: number) => F.subs({ x }).N().re;
+      for (const x0 of points) {
+        const slope = (at(x0 + h) - at(x0 - h)) / (2 * h);
+        const f = ce.parse(latex).subs({ x: x0 }).N().re;
+        expect(slope).toBeCloseTo(f, 6);
+      }
+    });
+  }
+
+  test('the slope of ∫ √(1/(x² − 1)) is the integrand, also between the roots', () => {
+    // On (−1, 1), √(1/(x² − 1)) = −1/√(x² − 1), so ln(x + √(x² − 1)) would
+    // have the wrong sign there.
+    const integrand = [
+      'Sqrt',
+      ['Divide', 1, ['Add', ['Power', 'x', 2], -1]],
+    ] as const;
+    const F = ce.box(['Integrate', integrand, 'x']).evaluate();
+    expect(F.toString()).toBe('ln(x + 1 / sqrt(1 / (x^2 - 1)))');
+    const h = 1e-5;
+    const at = (x: number) => F.subs({ x }).N();
+    for (const x0 of [-3, -0.5, 0, 0.5, 2]) {
+      const f = ce.box(integrand).subs({ x: x0 }).N();
+      const a = at(x0 + h);
+      const b = at(x0 - h);
+      expect((a.re - b.re) / (2 * h)).toBeCloseTo(f.re, 6);
+      expect((a.im - b.im) / (2 * h)).toBeCloseTo(f.im, 6);
+    }
+  });
+
+  test('the definite integral over a negative interval is unchanged', () => {
+    const neg = ce
+      .parse('\\int_{-3}^{-2} \\frac{1}{\\sqrt{x^2-1}}\\,dx')
+      .evaluate();
+    expect(neg.N().re).toBeCloseTo(0.4457892771142693, 12);
   });
 });

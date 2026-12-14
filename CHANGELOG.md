@@ -43,6 +43,13 @@
 
 ### Resolved Issues
 
+- **The antiderivative of `1/√(x² − 1)` is correct for x < −1.** It was
+  `arcosh(x)`, whose slope is the negative of the integrand there. It is now
+  `ln(x + √(x² − 1))`. The same change applies to `1/√(4x² − 9)`,
+  `x²/√(x² − 1)`, `√(x² − 4)` and the other integrals with a radicand
+  `c + d·x²` where `c < 0 < d`: `\int \sqrt{x^2-4}\,dx` gives
+  `1/2 * x * sqrt(x^2 - 4) - 2ln(x + sqrt(x^2 - 4))`.
+
 - **`Take`, `Drop` and `Rest` of a filtered list stay unevaluated when the
   filter gives up.** A `Filter` gives up after a run of more than
   `iterationLimit` rejected elements. `Sum(Take(Filter(Range(1, 5), keep),
