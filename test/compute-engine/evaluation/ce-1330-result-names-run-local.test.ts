@@ -303,6 +303,109 @@ describe('a local named by the result of a call or a block', () => {
     expect(run(src)).toBe(expected);
   });
 
+  // CE-2989: when the replacement of a local or of two parameters makes the
+  // canonical form choose a symbol that holds a value, the derivative keeps
+  // no variable. It was `D(4y, y)`, a derivative in `y` whose value is `4`.
+  test.each([
+    [
+      'a local of the function',
+      'let y = 3; let g = (t) => { let u = t^2; D(y * u) }; g(2)',
+      ['D', ['Multiply', 4, 'y']],
+    ],
+    [
+      'two parameters',
+      'let y = 3; let g = (t, s) => D(y * t^2 * s); g(2, 5)',
+      ['D', ['Multiply', 20, 'y']],
+    ],
+    [
+      'a local, in an undecided branch',
+      'let y = 3; let g = (t) => { let u = t^2; if v > 0 { D(y * u) } else { 0 } }; g(2)',
+      [
+        'If',
+        ['Less', 0, 'v'],
+        ['Block', ['D', ['Multiply', 4, 'y']]],
+        ['Block', 0],
+      ],
+    ],
+    [
+      'two parameters, in an undecided branch',
+      'let y = 3; let g = (t, s) => if v > 0 { D(y * t^2 * s) } else { 0 }; g(2, 5)',
+      [
+        'If',
+        ['Less', 0, 'v'],
+        ['Block', ['D', ['Multiply', 20, 'y']]],
+        ['Block', 0],
+      ],
+    ],
+    [
+      'a series with a local',
+      'let y = 3; let g = (t) => { let u = t^2; Series(y * Sin(u)) }; g(2)',
+      ['Series', ['Multiply', 'y', ['Sin', 4]]],
+    ],
+    // The variable written is kept.
+    [
+      'two parameters, the variable written',
+      'let y = 3; let g = (t, s) => D(y * t^2 * s, t); g(2, 5)',
+      60,
+    ],
+  ])('a derivative with no variable keeps none: %s', (_, src, expected) => {
+    const result: any = executeEpsil(new ComputeEngine(), src);
+    expect(result.diagnostics ?? []).toEqual([]);
+    expect((result.value ?? result.result).json).toEqual(expected);
+  });
+
+  // A free symbol among the candidates that are left is still the variable.
+  test.each([
+    ['a local', 'let g = (t) => { let u = t^2; D(y * u) }; g(2)', '4'],
+    ['two parameters', 'let g = (t, s) => D(y * t^2 * s); g(2, 5)', '20'],
+  ])('a derivative in a free symbol: %s', (_, src, expected) => {
+    expect(run(src)).toBe(expected);
+  });
+
+  // An argument `1` reduces the formula to the bare symbol `y`.
+  test.each([
+    ['a local', 'let y = 3; let g = (t) => { let u = t^2; D(y * u) }; g(1)'],
+    ['two parameters', 'let y = 3; let g = (t, s) => D(y * t^2 * s); g(1, 1)'],
+  ])('a derivative whose formula becomes a symbol: %s', (_, src) => {
+    const ce = new ComputeEngine();
+    const result: any = executeEpsil(ce, src);
+    expect(result.diagnostics ?? []).toEqual([]);
+    const value = result.value ?? result.result;
+    expect(value.json).toEqual(['D', 'y']);
+    ce.assign('y', 3);
+    expect(value.evaluate().json).toEqual(['D', 'y']);
+  });
+
+  // The node with no variable stays inert: evaluating it again does not
+  // choose `y`.
+  test('a series with no variable stays without one when evaluated', () => {
+    const ce = new ComputeEngine();
+    const result: any = executeEpsil(
+      ce,
+      'let y = 3; let g = (t) => { let u = t^2; Series(y * Sin(u)) }; g(2)'
+    );
+    const value = result.value ?? result.result;
+    ce.assign('y', 3);
+    expect(value.evaluate().json).toEqual([
+      'Series',
+      ['Multiply', 'y', ['Sin', 4]],
+    ]);
+  });
+
+  // The parameter `y` of a closure in the value is the variable that the
+  // program chose, also when a symbol `y` outside holds a value.
+  test('the parameter of a closure in the value stays the variable', () => {
+    const result: any = executeEpsil(
+      new ComputeEngine(),
+      'let y = 3; let g = (t, s) => (y) => D(y * t^2 * s); g(2, 5)'
+    );
+    expect((result.value ?? result.result).json).toEqual([
+      'Function',
+      ['Block', ['D', ['Multiply', 20, 'y'], 'y']],
+      'y',
+    ]);
+  });
+
   // The variable `k` of the set-builder shadows the parameter `k`: it holds
   // no value of the call, so `t` is not chosen, and `k` is not replaced.
   test('a derivative with no variable under a set-builder variable', () => {

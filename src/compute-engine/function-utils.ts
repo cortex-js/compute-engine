@@ -5793,6 +5793,8 @@ export function snapshotRunVariables(
               withCallableBinding(e, () =>
                 ce.function(e.operator, next, { form, scope: e.localScope })
               ),
+              next,
+              shadowed,
               evaluated
             );
     let entry = memo.get(e);
@@ -5883,27 +5885,47 @@ function evaluatedCalculusNodes(root: Expression): ReadonlySet<Expression> {
  * its variable chosen and not worked out. It is `3`, as the value of
  * `Block(Declare(y, {value: 3}), D(y·t, t))` is.
  *
- * Not evaluated:
- * - A node in a part that was not evaluated (a branch of an undecided
- *   `If`): its formula can call a function whose value changes before the
- *   branch is taken.
- * - A node whose chosen variable holds a value: the replacement made the
- *   choice, not the program. A parameter of a call among the candidates is
- *   made the variable before the replacement (`withParameterAsVariable()`):
- *   in `(t) ↦ D(y·t^2)` with a local `y` that holds `3`, the call with `2`
- *   no longer gives `D(4y)`, which chose `y`.
+ * Not evaluated: a node in a part that was not evaluated (a branch of an
+ * undecided `If`). Its formula can call a function whose value changes
+ * before the branch is taken.
+ *
+ * A node whose chosen variable holds a value keeps no variable, in every
+ * part of the value: the replacement made the choice, not the program. The
+ * node is `e` with its operands replaced by `ops` (the operands of
+ * `rebuilt` before its canonical form), not canonicalized again. In
+ * `(t, s) ↦ D(y·t^2·s)` with a local `y` that holds `3`, the call with `2`
+ * and `5` gives `D(20y)` with no variable, not `D(20y, y)`, a derivative in
+ * `y` whose value is `20` (CE-2989). So does a local of the call among the
+ * candidates (`(t) ↦ Block(u := t^2, D(y·u))`). A single parameter of a
+ * call among the candidates is made the variable before the replacement
+ * (`withParameterAsVariable()`): in `(t) ↦ D(y·t^2)`, the call with `2`
+ * gives `12`. The node keeps the inert state of `e`
+ * (`BoxedFunction._declinedByHandler`): a `Series` with no variable is
+ * inert, and its evaluation would otherwise box it again and choose the
+ * variable.
+ *
+ * The formula can be a bare symbol, a form that the canonical form of `D`
+ * never keeps with no variable: with the call `g(1)`, `D(y·u)` gives `D(y)`
+ * with no variable, which stays as it is when evaluated, not `1`.
+ *
+ * A variable that a binder around the node binds (`shadowed`, the
+ * parameter of a function literal of the value) is kept as `rebuilt`: the
+ * program chose the name, whatever value a symbol of the same name holds
+ * outside.
  */
 function withChosenVariableEvaluated(
   e: Expression,
   rebuilt: Expression,
+  ops: ReadonlyArray<Expression>,
+  shadowed: ReadonlySet<string> | undefined,
   evaluated: () => ReadonlySet<Expression>
 ): Expression {
   if (
     rebuilt === e ||
+    !isFunction(e) ||
     !isFunction(rebuilt, e.operator) ||
     !isCalculusNodeWithNoVariable(e) ||
-    isCalculusNodeWithNoVariable(rebuilt) ||
-    !evaluated().has(e)
+    isCalculusNodeWithNoVariable(rebuilt)
   )
     return rebuilt;
   const variable = rebuilt.ops[1];
@@ -5917,8 +5939,20 @@ function withChosenVariableEvaluated(
   if (
     value !== undefined &&
     !(isSymbol(value) && value.symbol === variable.symbol)
-  )
-    return rebuilt;
+  ) {
+    if (
+      shadowed?.has(variable.symbol) === true ||
+      ops.length !== e.nops ||
+      !ops.every((op) => op.isCanonical)
+    )
+      return rebuilt;
+    const node = e.engine._fn(e.operator, [...ops], { scope: e.localScope });
+    type Inert = { _declinedByHandler?: boolean };
+    if ((e as unknown as Inert)._declinedByHandler === true)
+      (node as unknown as Inert)._declinedByHandler = true;
+    return node;
+  }
+  if (!evaluated().has(e)) return rebuilt;
   return rebuilt.evaluate();
 }
 
@@ -5942,8 +5976,10 @@ function withChosenVariableEvaluated(
  * `D(4y)`, whose variable is `y`, as the variable of `(y) ↦ D(y·t^2)` with
  * `t` free is `t`. So is a formula with two parameters among its
  * candidates, or with a name that a binder around the node binds (the index
- * of a `Sum`, the variable of a set-builder), and the replacement can then
- * choose a symbol that holds a value or that bound name (CE-2989).
+ * of a `Sum`, the variable of a set-builder). When the replacement then
+ * chooses a symbol that holds a value, the node keeps no variable
+ * (`withChosenVariableEvaluated()`): `(t, s) ↦ D(y·t^2·s)` gives `D(20y)`
+ * for the call with `2` and `5` (CE-2989).
  *
  * `symbolValue` is the test of `parameterSubVisitors()`: an occurrence of
  * the candidate denotes the parameter when the test replaces it.
@@ -6446,12 +6482,13 @@ function bindingKeyedSubs(
     parameterSubVisitors(substituted);
   const binds = parameterSubBinds(substituted, kept);
   // A `D` or a `Series` with no variable that the replacement makes choose a
-  // variable is evaluated (`withChosenVariableEvaluated()`). It is a
-  // canonical node of a library operator, rebuilt as `rewriteWithBinders()`
-  // rebuilds such a node. A node that is not evaluated is left to that
-  // rebuild, which keeps its source offsets, except a node whose variable is
-  // a parameter (`withParameterAsVariable()`), which is rebuilt with that
-  // variable.
+  // variable is evaluated, or keeps no variable when the variable holds a
+  // value (`withChosenVariableEvaluated()`). It is a canonical node of a
+  // library operator, rebuilt as `rewriteWithBinders()` rebuilds such a
+  // node. A node that is not evaluated and keeps the variable is left to
+  // that rebuild, which keeps its source offsets, except a node whose
+  // variable is a parameter (`withParameterAsVariable()`), which is rebuilt
+  // with that variable.
   const evaluated = evaluatedCalculusNodesOf(expr);
   const visitCall = (
     app: Expression,
@@ -6478,7 +6515,6 @@ function bindingKeyedSubs(
     if (
       !isFunction(app) ||
       !isCalculusNodeWithNoVariable(app) ||
-      !evaluated().has(app) ||
       !ops.every((op) => op.isValid) ||
       ops.every((op, i) => op === app.ops[i])
     )
@@ -6486,7 +6522,13 @@ function bindingKeyedSubs(
     const rebuilt = app.engine.function(app.operator, ops, {
       scope: app.localScope,
     });
-    const value = withChosenVariableEvaluated(app, rebuilt, evaluated);
+    const value = withChosenVariableEvaluated(
+      app,
+      rebuilt,
+      ops,
+      shadowed,
+      evaluated
+    );
     return value === rebuilt ? undefined : value;
   };
   return rewriteWithBinders(

@@ -55,6 +55,13 @@
   it is the only parameter in the formula and every other symbol of the
   formula has a value. A free symbol is still the variable:
   `function f(y) { D(y * t^2) }` gives `6t` for `f(3)` (CE-2958).
+- **A derivative or a series with no variable in a function no longer
+  chooses a symbol that has a value.** In Epsil, with `let y = 3`,
+  `let g = (t, s) => D(y * t^2 * s)` gave `D(20y, y)` for `g(2, 5)`, a
+  derivative in `y`, whose value is `20`. So did a local of the function,
+  as in `let g = (t) => { let u = t^2; D(y * u) }`. The derivative now
+  keeps no variable: `D(20y)`. Write the variable to get a value, as in
+  `D(y * t^2 * s, t)` (CE-2989).
 
 ### Resolved Issues
 
