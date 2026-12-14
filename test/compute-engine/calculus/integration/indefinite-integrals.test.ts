@@ -281,10 +281,7 @@ describe('INDEFINITE INTEGRATION', () => {
   test.each([
     ['x^n e^x, symbolic exponent', '\\int x^n e^x dx'],
     ['x^n sin(x), symbolic exponent', '\\int x^n \\sin(x) dx'],
-    [
-      'the chi-squared upper tail',
-      '\\int_{x}^{\\infty} e^{-y/2} y^{k/2-1} dy',
-    ],
+    ['the chi-squared upper tail', '\\int_{x}^{\\infty} e^{-y/2} y^{k/2-1} dy'],
     ['sqrt(x) e^x, fractional exponent', '\\int \\sqrt{x} e^x dx'],
     ['e^x / x^2, negative exponent', '\\int \\frac{e^x}{x^2} dx'],
     ['(2x+1)^n e^x, a power of a linear base', '\\int (2x+1)^n e^x dx'],
@@ -305,15 +302,19 @@ describe('INDEFINITE INTEGRATION', () => {
   test.each([
     ['nth root of x times e^x', '\\int \\sqrt[n]{x} e^x dx'],
     ['nth root of x times sin(x)', '\\int \\sqrt[n]{x} \\sin(x) dx'],
-  ])('%s is not half resolved', (_label, latex) => {
-    // Integration by parts once, with the root as `u`, left a product term
-    // beside an integral that is no easier: `e^x·ⁿ√x − (1/n)·∫ e^x·x^(1/n−1)`.
-    const ce = new ComputeEngine();
-    const result = ce.withTimeLimit({ ms: 10000 }, () =>
-      ce.parse(latex).evaluate()
-    );
-    expect(result.operator).toBe('Integrate');
-  }, 15000);
+  ])(
+    '%s is not half resolved',
+    (_label, latex) => {
+      // Integration by parts once, with the root as `u`, left a product term
+      // beside an integral that is no easier: `e^x·ⁿ√x − (1/n)·∫ e^x·x^(1/n−1)`.
+      const ce = new ComputeEngine();
+      const result = ce.withTimeLimit({ ms: 10000 }, () =>
+        ce.parse(latex).evaluate()
+      );
+      expect(result.operator).toBe('Integrate');
+    },
+    15000
+  );
 
   test('a power of a linear base with a positive integer exponent still integrates', () =>
     expect(evaluate('\\int (2x+1)^2 e^x dx')).not.toMatch(/int/));
@@ -1519,5 +1520,33 @@ describe('INTEGRATE: the slope of ∫ over √(c + d·x²) with c < 0 < d is the
       .parse('\\int_{-3}^{-2} \\frac{1}{\\sqrt{x^2-1}}\\,dx')
       .evaluate();
     expect(neg.N().re).toBeCloseTo(0.4457892771142693, 12);
+  });
+});
+
+describe('INTEGRATE: ∫ xᵐ over √(c + d·x²) with a symbolic d is not handled (CE-2978)', () => {
+  const ce = engine;
+  // The sign of d chooses the form (arsinh, ln or arcsin). The arcsin form
+  // assumes d < 0, and has the wrong slope for c < 0 < d.
+  test.each([
+    '\\frac{1}{\\sqrt{a+bx^2}}',
+    '\\frac{x^2}{\\sqrt{a+bx^2}}',
+    '\\frac{x^4}{\\sqrt{a+bx^2}}',
+  ])('∫ %s dx', (latex) =>
+    expect(ce.parse(`\\int ${latex}\\,dx`).evaluate().operator).toBe(
+      'Integrate'
+    )
+  );
+
+  test('a symbolic c with d < 0 keeps the arcsin form', () => {
+    const F = ce.parse('\\int \\frac{x^2}{\\sqrt{a-x^2}}\\,dx').evaluate();
+    expect(F.toString()).toBe(
+      '1/2 * a * arcsin(x * sqrt(1 / a)) - 1/2 * x * sqrt(-x^2 + a)'
+    );
+    const h = 1e-5;
+    const at = (x: number) => F.subs({ a: 4, x }).N().re;
+    for (const x0 of [-1.5, 0.5, 1]) {
+      const slope = (at(x0 + h) - at(x0 - h)) / (2 * h);
+      expect(slope).toBeCloseTo(x0 ** 2 / Math.sqrt(4 - x0 ** 2), 6);
+    }
   });
 });

@@ -3250,7 +3250,10 @@ function tryReversePowerChain(
  *   d > 0, c < 0:  (1/√d)·ln(√d·x + √Q)
  *   d < 0, c > 0:  (1/√(−d))·arcsin(x·√(−d/c))
  * `Q` is the radicand c + d·x², built from c and d when not given.
- * Returns null for the non-real case (d < 0, c ≤ 0) or symbolic c/d.
+ * Returns null for the non-real case (d < 0, c ≤ 0), for a d that is not a
+ * finite real number (the sign of d chooses the form), and for a symbolic c
+ * with d > 0. A symbolic c with d < 0 gives the arcsin form: with d < 0, √Q
+ * is real for some x only when c > 0.
  *
  * For c < 0 the form is the logarithm, not (1/√d)·arcosh(x·√(d/(−c))): the
  * principal arcosh of a negative argument has the real part arcosh(|x|),
@@ -3267,8 +3270,9 @@ function integrateInvSqrtQuadratic(
 ): Expression | null {
   const ce = c.engine;
   const cVal = c.N().re;
-  const dVal = d.N().re;
-  if (cVal === null || dVal === null || dVal === 0) return null;
+  const dN = d.N();
+  const dVal = dN.re;
+  if (!Number.isFinite(dVal) || dN.im !== 0 || dVal === 0) return null;
   const x = ce.symbol(index);
 
   if (dVal > 0) {

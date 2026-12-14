@@ -50,6 +50,13 @@
   `c + d·x²` where `c < 0 < d`: `\int \sqrt{x^2-4}\,dx` gives
   `1/2 * x * sqrt(x^2 - 4) - 2ln(x + sqrt(x^2 - 4))`.
 
+- **The antiderivative over `√(a + b·x²)` with a symbolic `b` stays
+  unevaluated.** `\int \frac{x^2}{\sqrt{a+bx^2}}\,dx` gave an `arcsin`
+  form, which is valid only for `b < 0`: with `a = −2` and `b = 3` its
+  slope was not the integrand. The same applies to `1/√(a + b·x²)` and
+  `x⁴/√(a + b·x²)`. A symbolic `a` with a numeric `b < 0` still gives the
+  `arcsin` form (CE-2978).
+
 - **`Take`, `Drop` and `Rest` of a filtered list stay unevaluated when the
   filter gives up.** A `Filter` gives up after a run of more than
   `iterationLimit` rejected elements. `Sum(Take(Filter(Range(1, 5), keep),
