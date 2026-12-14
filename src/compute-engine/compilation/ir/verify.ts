@@ -374,6 +374,11 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               : sumArm(t) === undefined)
           )
             fail(`${i.op}: its operand is ${typeToString(t)}`);
+          if (i.op === 'sum.take.record') {
+            if (!isRecord(out) || !isSubType(out, t, constant))
+              fail('sum.take.record: expected a record arm');
+            return;
+          }
           if (i.op === 'sum.length') {
             if (!(t.arms ?? [t]).some((a) => sumArm(a) === 'list'))
               fail('sum.length: expected a list alternative');

@@ -94,7 +94,7 @@ export type Syntax = {
   read?(text: string, type: IRType): string;
   /** The statements of the entry, from the printed ones. Absent: those. */
   entry?(body: string[]): string[];
-  list(elements: string[], type: IRType): string;
+  list(elements: string[], type: IRType, tagTuple?: boolean): string;
   /** The read of the field `index` (from 0) of the record `record` of the
    *  type `type` (the operation `field`, and of `field.len`, the `length()`
    *  of that read). Absent: the spelling of the operation. */
@@ -342,6 +342,30 @@ export function printProgram(
   const onceText = new Map<V, readonly [string, string]>();
   const names = new Map<V, string>();
   const helpers = new Set<string>();
+  // Only a test distinguishing a positional tuple from a list needs
+  // their runtime identities. Look once, on the first positional record.
+  let tags: boolean | undefined;
+  const tagTuple = (t: IRType): boolean => {
+    if (
+      t.lane !== 'record' ||
+      t.shape.length ||
+      t.names ||
+      (t.head !== 'Tuple' && t.nominal === undefined)
+    )
+      return false;
+    if (tags === undefined) {
+      tags = false;
+      for (const i of index.def.values())
+        if (
+          i.k === 'op' &&
+          (i.op === 'sum.is.tuple' || i.op === 'sum.is.untagged')
+        ) {
+          tags = true;
+          break;
+        }
+    }
+    return tags;
+  };
   const order: Omit<TraceEntry, 'region'>[] = [];
   // The functions whose `if` runs one arm (`verdictIf.decided()`), and
   // whether the function printed is one of them.
@@ -568,7 +592,7 @@ export function printProgram(
       case 'const':
         return syntax.constant(i.value);
       case 'list':
-        return syntax.list(i.args.map(use), type(i.out));
+        return syntax.list(i.args.map(use), type(i.out), tagTuple(type(i.out)));
       case 'numbers':
         // Each element as the constant that the lowering of the number
         // gives (`number()` of `lower.ts`).

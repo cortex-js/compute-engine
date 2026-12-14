@@ -76,6 +76,13 @@ export const SUMS = {
   'sum.is.boolean': "(typeof $0 === 'boolean')",
   'sum.is.string': "(typeof $0 === 'string')",
   'sum.is.list': 'Array.isArray($0)',
+  'sum.is.object': "(typeof $0 === 'object' && $0 !== null && !Array.isArray($0))",
+  'sum.is.tuple': { text: '_tupleTags.has($0)', helpers: ['_tupleTags'] },
+  'sum.is.untagged': {
+    text: '(Array.isArray($0) && !_tupleTags.has($0))',
+    helpers: ['_tupleTags'],
+  },
+  'sum.take.record': '$0',
   'sum.take.list': '$0',
   'sum.length': '$0.length',
   'tree.length': '$0.length',

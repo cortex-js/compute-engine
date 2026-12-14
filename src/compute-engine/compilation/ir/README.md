@@ -4321,9 +4321,9 @@ A value whose type is known only when the code runs (CE-2563; the contract is in
 JavaScript only, not in the `bigint` or the interval mode (`sums` of
 `lower.ts`).
 
-**The type.** The lane `sum`, with `IRType.arms`: two to four arms of distinct
+**The type.** The lane `sum`, with `IRType.arms`: two or more arms of distinct
 kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and `integer`,
-`boolean`, `string`, `list`), in that order. A list arm retains its numeric lane
+`boolean`, `string`, `list`, `tuple`, `dictionary`), in that order. A list arm retains its numeric lane
 and either a fixed length or a `carried` length, as for a record field.
 List literals and the plain arrays produced by `build` and `filter`
 qualify. A conditional qualifies when both branches do (`plainChoices`).
@@ -4333,8 +4333,18 @@ the length, and widens the element lane to real if either list needs it.
 A length value local to the producing branch cannot appear in the sum type.
 After narrowing, `sum.length` reads the array length and `sum.take.list`
 uses it as the dimension. The verifier checks that both read the same value.
-The value of a sum is the
-value of its arm: the printers emit nothing for it. An arm is a subtype of its
+
+At a join with another kind, a tuple literal becomes a record even if its
+fields fit a vector. Each record arm has a single layout of numeric,
+boolean or string fields. `sum.take.record` recovers it after a test.
+`sum.is.object` recognizes a named tuple or a dictionary. A choice of
+both object layouts declines. A positional tuple alone among arrays uses
+`sum.is.list`. When a list is also possible, `sum.is.tuple` and
+`sum.is.untagged` use a private JavaScript `WeakSet`. The printer marks
+positional tuples at construction only in programs with such tests.
+An explicit discharge tests all coordinates for NaN in the point arm.
+
+A sum carries the value of its arm unchanged. An arm is a subtype of its
 sum and a sum of the sums that have its arms (`isSubType()`), and `joinType()`
 of a sum and a subtype is the sum; so a move needs no operation. `sumOf()` makes
 the sum of two types that do not join.

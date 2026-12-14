@@ -2,6 +2,12 @@
 
 ### New Features
 
+- **JavaScript now compiles choices involving tuples and dictionaries**
+  (#638). A function can return a point or `false`, and callers can test
+  the result before reading a field. Even when `(1, 3)` and `[1, 3]` both
+  reach the same test, `v is tuple` distinguishes them. Both still return
+  ordinary JavaScript arrays.
+
 - **JavaScript can now compile functions that read, build and transform
   recursive trees** (#638). With
   `type alias tree = integer<0..0> | list<type tree>`, you can bind a tree

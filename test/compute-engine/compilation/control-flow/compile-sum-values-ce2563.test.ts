@@ -1,6 +1,6 @@
 /**
  * CE-2563: a value whose type is known only when the code runs (a number, a
- * boolean, a string or a flat numeric list) compiles to
+ * boolean, a string, a flat numeric list or a record) compiles to
  * JavaScript. The value of such a sum is the value of its arm. The program
  * moves it (the result of a block or of a function, a local, an argument of
  * a parameter that holds the type of its argument) or tests it (`v is T`);
@@ -40,6 +40,7 @@ function plain(x: Expression): unknown {
   if (json === 'False') return false;
   if (isString(x)) return x.string;
   if (x.symbol === 'Missing') return undefined;
+  if (x.operator === 'Tuple') return x.ops!.map(plain);
   if (x.isCollection) return [...x.each()].map(plain);
   return x.re;
 }
@@ -501,7 +502,7 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
     });
   });
 
-  describe('one numeric list arm (#638)', () => {
+  describe('list and record arms (#638)', () => {
     const isZero = ['Equal', 'n', 0];
     const choice = ['If', isZero, 0, ['List', 1]];
     const row = ['List', ['At', 's', 1]];
@@ -534,6 +535,56 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       }
       return r;
     }
+
+    test('tuple and list identities survive a map and a type test', () => {
+      const tuple = ['Tuple', 1, 3];
+      const list = ['List', 1, 3];
+      const pair = ['If', isZero, tuple, list];
+      const is = (kind: string) => ['MatchesType', 'v', ['TypeFrom', `'${kind}'`]];
+      const read = (body: unknown) =>
+        ['Block', ['Declare', 'v', 'unknown', pair], body];
+      for (const x of [pair, ['If', isZero, 0, tuple]]) {
+        const r = check(x);
+        expect(r.preamble ?? '').not.toContain('WeakSet');
+      }
+      check(read(is('tuple')));
+      check(read(is('list')));
+      check(read(['If', is('tuple'), ['At', 'v', 1], ['At', 'v', 2]]));
+      const mixed = [
+        'Map',
+        ['Function', ['If', ['Equal', 'i', 1], tuple, list], 'i'],
+        ['Range', 1, 'n'],
+      ];
+      const predicate = ['Function', is('tuple'), 'v'];
+      check(['Map', predicate, mixed]);
+      check(['Count', mixed, predicate]);
+      check(['IsMissing', ['If', isZero, ['Tuple', 'NaN', 'NaN'], ['List', 'NaN', 'NaN']]]);
+    });
+
+    test('a function preserves the field layout and the nominal type', () => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(engine, `
+type Pt = tuple<x: integer, y: integer>
+function point(n: integer) { if n == 1 { Pt(n,3) } else { false } }
+function record(n: integer) { if n == 1 { {score: n} } else { false } }
+function pair(n: integer) { if n == 1 { (n,true) } else { false } }
+function named(n: integer) { let v = point(n); v is Pt }
+function positional(n: integer) { let v = point(n); v is tuple }
+function coord(n: integer) { let v = point(n); if v is boolean { 0 } else { v.x } }
+function score(n: integer) { let v = record(n); if v is boolean { 0 } else { v.score } }
+function firstValue(n: integer) { let v = pair(n); if v is boolean { 0 } else { v[1] } }
+`);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      for (const name of ['named', 'positional', 'coord', 'score', 'firstValue']) {
+        const e = engine.expr([name, 'n']);
+        const r = compile(e, { fallback: false });
+        for (const n of [1, 2])
+          expect(r.run!({ n } as never)).toEqual(
+            plain(e.subs({ n: engine.number(n) }).evaluate())
+          );
+      }
+    });
 
     test('make and move the value without inserting a type test', () => {
       const c = replace(['If', isZero, 0, row]);
@@ -730,7 +781,7 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
     test('reject ambiguous representations and consumers', () => {
       for (const x of [
         ['If', isZero, 0, 'L'],
-        ['If', isZero, 0, ['Tuple', 1, 2]],
+        ['If', isZero, 0, ['Tuple', 1, ['List', 2]]],
         ['If', isZero, 0, ['List', ['List', 1]]],
         ['If', isZero, 0, ['Map', ['Function', ['Greater', 'i', 1], 'i'], ['Range', 1, 'n']]],
         ['If', isZero, 0, ['If', ['Equal', 'n', 1], 'L', ['List', 1]]],

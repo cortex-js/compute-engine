@@ -252,6 +252,10 @@ describe('the tuple-consumption rule', () => {
       ['If', ['Less', 'x', 0], ['Tuple', 'x', 1], ['Tuple', 1, 'x']],
       points
     );
+    check(
+      ['If', ['Less', 'x', 0], ['Tuple', 'x', 1], ['List', 1, 'x']],
+      points
+    );
     check(['At', ['List', ['Tuple', 'x', 1], ['Tuple', 2, 3]], 2], points);
     check(
       ['Multiply', 3, ['List', ['Tuple', 'x', 1], ['Tuple', 2, 3]]],
@@ -273,9 +277,6 @@ describe('the tuple-consumption rule', () => {
       /static type error/
     );
     expect(declined(['Sin', ['Tuple', 'x', 1]])).toMatch(/static type error/);
-    expect(
-      declined(['If', ['Less', 'x', 0], ['Tuple', 'x', 1], ['List', 1, 'x']])
-    ).toMatch(/arms of a tuple and a list/);
     // A tuple of tuples, and of a number and a boolean, is a record
     // (CE-1652, `compile-records.test.ts`), which `Length` does not read.
     expect(

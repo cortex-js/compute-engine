@@ -284,7 +284,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
    *  `boolean`, `string`). The test is decided at each arm as the static
    *  type decides it: decided the same at every arm, it is a constant;
    *  otherwise it is the test that the value is of an arm where it holds
-   *  (`sum.is.<kind>`), the one place where compiled code tests a type.
+   *  (`sum.is.<kind>`).
    *  An arm that neither proves nor excludes `T` (`x is integer` at an arm
    *  `real`) declines. */
   const sumTest = (
@@ -306,6 +306,8 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       boolean: 'boolean',
       string: 'string',
       list: 'list',
+      tuple: 'tuple',
+      dictionary: 'dictionary',
     };
     const kindOf = (m: Type): SumKind | undefined =>
       (Object.keys(top) as SumKind[]).find((k) => isSubtype(m, top[k]));
@@ -334,9 +336,13 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
           ? of[0]
           : { kind: 'union', types: of };
     };
-    const kinds = cx.type(v).arms!.map((a) => sumArm(a)!);
-    const verdicts = kinds.map((k) => {
-      const t = armType(k);
+    const arms = cx.type(v).arms!;
+    const kinds = arms.map((a) => sumArm(a)!);
+    const verdicts = kinds.map((k, i) => {
+      const arm = arms[i];
+      const t =
+        arm.nominal !== undefined ? valueTypeOf(e, arm, undefined) : armType(k);
+      if (t === undefined) return undefined;
       return isSubtype(t, settled.type)
         ? true
         : !typesOverlap(t, settled.type)
@@ -354,8 +360,15 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     }
     const yes = kinds.filter((_, i) => verdicts[i] === true);
     cx.sumTests.set(e, { name, v, kinds: yes });
+    const tuple = arms.find((a) => sumArm(a) === 'tuple');
+    const test = (k: SumKind) => {
+      if (k === 'dictionary' || (k === 'tuple' && tuple?.names)) return 'object';
+      if (k === 'tuple') return kinds.includes('list') ? 'tuple' : 'list';
+      if (k === 'list' && tuple && !tuple.names) return 'untagged';
+      return k;
+    };
     return yes
-      .map((k) => b.op(`sum.is.${k}`, [v], scalarType('boolean')))
+      .map((k) => b.op(`sum.is.${test(k)}`, [v], scalarType('boolean')))
       .reduce((x, y) => b.op('or', [x, y], scalarType('boolean')));
   };
 

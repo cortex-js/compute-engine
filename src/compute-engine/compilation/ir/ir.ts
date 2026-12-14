@@ -236,21 +236,33 @@ export type IRType = {
   readonly mayMiss?: true;
 };
 
-/** The kind of an arm of a sum (`IRType.arms`), by which the code tells it
- *  apart from the others (`sum.is.<kind>`): one number arm (a real, or an
- *  integer when no arm is a real), a boolean, a string and a flat
- *  numeric list. `undefined`: a
- *  value of the type `t` is not an arm of a sum (a record, a
- *  complex number, a colour, `Nothing`). */
-export type SumKind = 'number' | 'boolean' | 'string' | 'list';
+/** The kinds a JavaScript sum can distinguish. A structured arm keeps
+ *  its field layout. Only fields with their public representation can
+ *  cross a sum boundary without a conversion at the return site. */
+export type SumKind =
+  | 'number'
+  | 'boolean'
+  | 'string'
+  | 'list'
+  | 'tuple'
+  | 'dictionary';
 
 export function sumArm(t: FieldType): SumKind | undefined {
-  if (
-    t.opaque !== undefined ||
-    t.engine !== undefined ||
-    t.fields !== undefined
-  )
-    return undefined;
+  if (t.opaque !== undefined || t.engine !== undefined) return undefined;
+  if (t.fields !== undefined) {
+    if (
+      !isRecord(t) ||
+      !t.fields.every(
+        (f) =>
+          f.opaque === undefined &&
+          f.shape.length === 0 &&
+          ['integer', 'real', 'boolean', 'string'].includes(f.lane)
+      )
+    )
+      return undefined;
+    if (t.head === 'Dictionary') return 'dictionary';
+    return t.head === 'Tuple' || t.nominal !== undefined ? 'tuple' : undefined;
+  }
   if (t.shape.length > 0)
     return t.shape.length === 1 && isSubLane(t.lane, 'real')
       ? 'list'
@@ -259,7 +271,9 @@ export function sumArm(t: FieldType): SumKind | undefined {
   return t.lane === 'boolean' || t.lane === 'string' ? t.lane : undefined;
 }
 
-const SUM_ORDER: readonly SumKind[] = ['number', 'boolean', 'string', 'list'];
+const SUM_ORDER: readonly SumKind[] = [
+  'number', 'boolean', 'string', 'list', 'tuple', 'dictionary',
+];
 
 /** The arms of the type `t`: those of a sum, or `t` when it is an arm
  *  itself; `undefined` for any other type. */
@@ -267,6 +281,7 @@ function armsOf(t: IRType): readonly FieldType[] | undefined {
   if (t.lane === 'sum') return t.shape.length === 0 ? t.arms : undefined;
   const kind = sumArm(t);
   if (kind === undefined) return undefined;
+  if (isRecord(t)) return [t];
   if (kind !== 'list') return [scalarType(t.lane)];
   // A length value local to the branch cannot escape into the sum.
   const n = t.shape[0];
@@ -279,6 +294,16 @@ function armsOf(t: IRType): readonly FieldType[] | undefined {
 export function sumOf(a: IRType, b: IRType): IRType | undefined {
   const [x, y] = [armsOf(a), armsOf(b)];
   if (x === undefined || y === undefined) return undefined;
+  // One record layout per kind. A named tuple and a dictionary both
+  // print as objects, so a test of their representation cannot separate them.
+  for (const r of x) {
+    if (!isRecord(r)) continue;
+    for (const s of y) {
+      if (!isRecord(s)) continue;
+      if (sumArm(r) === sumArm(s) ? !sameFields(r, s) : r.names && s.names)
+        return undefined;
+    }
+  }
   const arms = SUM_ORDER.flatMap<FieldType>((kind) => {
     const of = [...x, ...y].filter((t) => sumArm(t) === kind);
     if (of.length === 0) return [];

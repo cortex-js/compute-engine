@@ -665,6 +665,8 @@ export const JS: Syntax = deepFreeze({
     }),
   },
   helpers: {
+    _tupleTags:
+      'const _tupleTags = new WeakSet(), _markTuple = (x) => { _tupleTags.add(x); return x; };',
     _round: 'const _round = (x) => (x < 0 ? -Math.round(-x) : Math.round(x));',
     // `Swap(a, b)` of two arrays of one cell type, which the lowering
     // proved (`lower-arrays.ts`): the exchange of their storages and counts
@@ -756,10 +758,12 @@ export const JS: Syntax = deepFreeze({
   // A record with names is an object of its fields in their order, one
   // with none the array of its fields, and a list of records the array of
   // the records (README, "Records").
-  list: (elements, t) =>
-    isRecord(t) && t.names !== undefined
-      ? `{ ${t.names.map((name, k) => `${key(name)}: ${elements[k]}`).join(', ')} }`
-      : `[${elements.join(', ')}]`,
+  list: (elements, t, tagTuple) => {
+    if (isRecord(t) && t.names !== undefined)
+      return `{ ${t.names.map((name, k) => `${key(name)}: ${elements[k]}`).join(', ')} }`;
+    const array = `[${elements.join(', ')}]`;
+    return tagTuple ? `_markTuple(${array})` : array;
+  },
   field: fieldOf,
   // An array of the length, filled in index order by a `for` loop: an
   // expression, so a function called at once.

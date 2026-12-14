@@ -1433,8 +1433,8 @@ value and from the literal structure of its operands. The compiler does not
 follow the paths of control flow to find a shape. The rule has six parts.
 
 On JavaScript the code can test a type where the program writes the test.
-This applies to a conditional that selects a number, boolean, string or
-flat numeric list (`v is boolean`) and to a present tree
+This applies to a conditional that selects a number, boolean, string,
+flat numeric list, tuple or dictionary (`v is boolean`) and to a present tree
 built by a fold (`root is list`). No operator chooses its code from a
 run-time type. See "Building a recursive value in a fold" and "A value of
 a type known only when the code runs" below.
@@ -1849,9 +1849,9 @@ host input still declines.
 
 On `javascript` (not in the `bigint` mode), an `If` or a `Which` whose arms
 belong to distinct kinds compiles when the program only moves or tests
-its value. The kinds are number (integer or real), boolean, string and
-one flat numeric list. The code uses the value of the arm taken, with no box and
-no tag. With `x: real` and
+its value. The kinds are number (integer or real), boolean, string, flat
+numeric list, tuple and dictionary. The code uses the value of the arm
+taken. With `x: real` and
 
 ```
 function g(x: real) { if x > 0 { 1 } else { true } }
@@ -1860,6 +1860,18 @@ function g(x: real) { if x > 0 { 1 } else { true } }
 `g(x)` gives `1` at `x = 2` and `true` at `x = -2`, as the interpreter does.
 The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
 (GitHub #638) gives `false`, `0` and `true` at `n = -1`, `1` and `5`.
+
+**Records.** A tuple literal has positional fields, a dictionary has named
+fields and a nominal tuple retains its declared type. Each field must be
+a number, boolean or string. A choice can carry one layout of each kind,
+provided the layouts can be distinguished. A named tuple and a dictionary
+that both use JavaScript objects cannot occur together.
+
+A positional tuple and a list both return ordinary JavaScript arrays.
+When a test must tell them apart, the compiled program privately tracks
+tuple identity. For example, `v is tuple` distinguishes `(1, 3)` from
+`[1, 3]`. A missing-value test also needs the distinction because a
+nonempty tuple of NaNs is absent and a list of NaNs is present.
 
 **Moved.** The value can be:
 
@@ -1957,7 +1969,7 @@ operator: test its type first (`if v is boolean { … }`)". A conditional
 whose value is an operand is not made such a value at all, and keeps the
 cause "arms of two types". These cases decline too:
 
-- an arm that is a host list, a nested list, a tuple, a record, a complex
+- an arm that is a host list, a nested list, a nested record, a complex
   number, a colour or `Nothing` (R3);
 - `v is integer` where the number can be a real (`if x > 0 { x } else
   { "neg" }`): one test does not tell an integer from a real;
@@ -5184,8 +5196,8 @@ lattice.
 
 ## Sums and objects
 
-Compiled code has no tagged representation of a sum: an input whose type is
-a union of shapes declines (`real | string`: `outside-profile`; R4). A
+The private tuple identity used within a compiled program does not extend
+to host inputs. An input whose type is a union of shapes declines (`real | string`: `outside-profile`; R4). A
 parameter of a user function of a union type is not a sum: the argument of
 each call settles its type (R4). Mutable
 boxed objects do not cross into compiled code: a field read and a field
