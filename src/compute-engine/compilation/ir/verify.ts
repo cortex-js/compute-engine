@@ -13,6 +13,7 @@
 import {
   argsOf,
   heldCell,
+  treeCell,
   fitsHeldCell,
   elementType,
   elementIndex,
@@ -79,6 +80,7 @@ export function passChecksOn(): boolean {
 export function verify(p: Program, rows: readonly OperatorRow[]): void {
   const defined = new Set<V>();
   const constants = new Map<V, number>();
+  const treeLengths = new Map<V, V>();
   /** The record and the field index of each `field.len`. */
   const fieldLengths = new Map<V, readonly [V, number]>();
   const fail = (what: string): never => {
@@ -303,6 +305,34 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             if (!operandFits(row.row, row.signature[0], k, type(a), isSubLane))
               fail(`${i.op}: operand ${k} is ${typeToString(type(a))}`);
           });
+          return;
+        }
+        // The list view must use the length of this very tree.
+        if (
+          i.op === 'tree.length' ||
+          ((i.op === 'sum.is.list' || i.op === 'sum.take.list') &&
+            type(i.args[0]).lane === 'held')
+        ) {
+          const cell = treeCell(type(i.args[0]));
+          const out = type(i.out);
+          if (!cell || i.args.length !== 1)
+            fail(`${i.op}: expected a present tree`);
+          if (i.op === 'sum.take.list') {
+            const n = out.shape[0];
+            if (
+              out.shape.length !== 1 ||
+              typeof n !== 'object' ||
+              treeLengths.get(n.v) !== i.args[0] ||
+              out.mayMiss ||
+              heldCell(out) !== cell
+            )
+              fail('sum.take.list: expected the children of the tree');
+          } else {
+            const length = i.op === 'tree.length';
+            if (!equal(out, scalarType(length ? 'integer' : 'boolean')))
+              fail(`${i.op}: invalid tree operation result`);
+            if (length) treeLengths.set(i.out, i.args[0]);
+          }
           return;
         }
         // A read of a sum (`sum.is.<kind>`, `sum.take.<lane>`, `sum.rest`):

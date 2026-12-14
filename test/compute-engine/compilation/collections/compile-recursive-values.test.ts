@@ -18,6 +18,7 @@ const aliases = executeEpsil(
   ce,
   `type alias tree = integer<0..0> | list<type tree>
    type alias broad = integer | list<type broad>
+   type alias extra = boolean | integer | list<type extra>
    type alias other = integer<0..0> | list<type other>`
 );
 const list = (...xs: Json[]): Json => ['List', ...xs];
@@ -234,4 +235,58 @@ test('no recursive host input or unsupported target', () => {
     { to: 'glsl' },
   ] as const)
     expect(compile(ce.box(first(stack(binary))), options).success).toBe(false);
+});
+
+const bindTree = (name: string, value: Json, body: Json): Json => [
+  'Block',
+  ['Declare', name, 'unknown', ['AssertPresent', value]],
+  body,
+];
+const atRoot = (body: Json) => bindTree('root', first(stack(ordered)), body);
+const isList = (name: string): Json =>
+  ['MatchesType', name, ['TypeFrom', "'list'"]];
+const degree = (name: string): Json =>
+  ['If', isList(name), ['Length', name], 0];
+
+test('only an explicit test inspects a folded root', () => {
+  check(atRoot('root'), [[0], [0, 0, 2]]);
+  const r = compile(ce.box(atRoot(isList('root'))), { fallback: false });
+  expect(r.code.match(/Array\.isArray/g)).toHaveLength(1);
+  expect(r.run!({ word: [0] } as never)).toBe(false);
+  expect(r.run!({ word: [2] } as never)).toBe(true);
+  expect(() => r.run!({ word: [] } as never)).toThrow();
+});
+
+test('a guarded child has its own presence check, guard and length', () => {
+  const words = [[0], [0, 0, 2], [0, 0, 2, 0, 2], [0, 0, 0, 3, 1]];
+  const nested = bindTree('kid', first('root'), degree('kid'));
+  const negated: Json = ['If', ['Not', isList('root')], 0, nested];
+  for (const body of [
+    degree('root'),
+    ['If', isList('root'), ['Add', ['Length', 'root'], nested], 0],
+    negated,
+  ] as Json[]) {
+    const e = ce.box(atRoot(body));
+    const r = compile(e, { fallback: false });
+    expect(r.success).toBe(true);
+    const loaded = createJavaScriptRuntime().load(JSON.parse(JSON.stringify(r)));
+    if (body === negated)
+      expect(() => loaded({ word: [2] } as never)).toThrow();
+    for (const word of words) {
+      const inputs = { word } as never;
+      const expected = e.subs({ word: ce.box(list(...word)) }).evaluate().re;
+      expect(r.run!(inputs)).toEqual(expected);
+      expect(loaded(inputs)).toEqual(expected);
+    }
+  }
+});
+
+test('no implicit test, unchecked child, mutable binding or leaking guard', () => {
+  declines(bindTree('root', first(stack(ordered, 'extra')), degree('root')));
+  declines(atRoot(['Length', 'root']));
+  declines(atRoot(['Add', 'root', 1]));
+  declines(atRoot(['If', isList('root'), 0, ['Length', 'root']]));
+  declines(atRoot(['If', isList('root'), ['Length', first('root')], 0]));
+  declines(atRoot(['Block', ['Assign', 'root', 0], 'root']));
+  declines(['Block', ['Declare', 'root', 'unknown', first(stack(ordered))], degree('root')]);
 });

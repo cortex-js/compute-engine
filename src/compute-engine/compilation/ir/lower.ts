@@ -2412,6 +2412,8 @@ function lowerOnce(
   // whether each node being lowered was admitted, innermost last.
   const sums = options.javascript === true && !bigint && !interval;
   let sumRead: Expression | undefined;
+  // Only the initializer itself can bind a folded value.
+  let treeInitializer: Expression | undefined;
   // Length and indexing admit the container, never a scalar sum.
   let sumListRead: Expression | undefined;
   const listOperand = (x: Expression): Expression => {
@@ -2511,6 +2513,8 @@ function lowerOnce(
           expected = undefined;
       }
     }
+    const bindingTree = treeInitializer === e;
+    treeInitializer = undefined;
     const listRead = sumListRead === e;
     sumListRead = undefined;
     const admitted = entryResult || sumRead === e;
@@ -2529,10 +2533,11 @@ function lowerOnce(
       v !== undefined &&
       type(v).lane === 'held' &&
       !entryResult &&
+      !(bindingTree && type(v).shape.length === 0 && !type(v).mayMiss) &&
       !recursive
     ) {
-      // A folded value can only be returned, placed in a checked
-      // constructor, or read by an accessor of its known outer shape.
+      // Outside a binding, return or checked constructor, only an
+      // accessor of the known outer shape can read a folded value.
       const parent = sumNodes.at(-1);
       const reads = type(v).shape.length
         ? [
@@ -7280,6 +7285,8 @@ function lowerOnce(
   ): { then: Narrowing[]; else: Narrowing[] } => {
     const direct = sumTests.get(test);
     if (direct !== undefined) {
+      // The other arm stays folded, retaining the leaf refinement.
+      if (type(direct.v).lane === 'held') return { then: [direct], else: [] };
       const all = type(direct.v).arms!.map((a) => sumArm(a)!);
       return {
         then: [direct],
@@ -7308,6 +7315,16 @@ function lowerOnce(
     for (const n of ns) {
       const x = lookup(n.name)?.binding;
       if (x === undefined || x.v !== n.v || n.kinds.length === 0) continue;
+      if (type(n.v).lane === 'held') {
+        // Read the dynamic length inside the guard. The view itself
+        // shares the original array and the alias of its children.
+        const length = b.op('tree.length', [n.v], scalarType('integer'));
+        const view = withShape(type(n.v), [{ v: length }]);
+        const v = b.op('sum.take.list', [n.v], view);
+        taken.push([x, n.v, v]);
+        x.v = v;
+        continue;
+      }
       const arms = type(n.v).arms!.filter((a) => n.kinds.includes(sumArm(a)!));
       const v =
         arms.length === 1
@@ -8041,9 +8058,9 @@ function lowerOnce(
           frame.names.set(n, { v, role: 'constant' });
           return void (result = v);
         }
-        // A sum (`IRType.arms`): a local that holds the value, which no
+        // A sum or a folded tree is a local that holds the value, which no
         // statement writes.
-        if (type(v).lane === 'sum') {
+        if (type(v).lane === 'sum' || type(v).lane === 'held') {
           if (e.ops.some((y) => facts(y).writes.has(n)))
             decline(
               s,
@@ -8359,6 +8376,7 @@ function lowerOnce(
           // type (`let b: list<string> = []`, `Figure(…, [])`; CE-1918).
           // The value of a local of no stated type can be a sum
           // (`moved()`).
+          if (typeName === 'unknown') treeInitializer = value;
           const v = wholeRows(
             typeName === 'unknown' ? moved(value) : value,
             typeName === 'unknown'

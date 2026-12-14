@@ -1432,11 +1432,12 @@ and dispatch"). It comes from the declared or inferred static type of the
 value and from the literal structure of its operands. The compiler does not
 follow the paths of control flow to find a shape. The rule has six parts.
 
-One exception, on JavaScript: the code tests a type where the program writes
-the test (`v is boolean`), for a value that is a number, a boolean, a string
-or one fixed-width numeric list literal selected by a conditional. No operator chooses its
-code from a run-time type. "A value of a type known only when the code
-runs", at the end of this section, gives the details.
+On JavaScript the code can test a type where the program writes the test.
+This applies to a conditional that selects a number, boolean, string or
+fixed-width numeric list literal (`v is boolean`) and to a present tree
+built by a fold (`root is list`). No operator chooses its code from a
+run-time type. See "Building a recursive value in a fold" and "A value of
+a type known only when the code runs" below.
 
 A check of a value is a different thing from a test of a shape, and it is
 judged by its cost. An operation that costs one or a few machine operations
@@ -1802,6 +1803,16 @@ host input of the recursive type still declines. There is no run-time
 choice of implementation based on a child's type. A flat fold such as
 `Join([d], s)` can still use the integer lane if the alias accepts every
 integer. Recursive results have no numeric batch form.
+
+An immutable local with inferred type can hold a present tree. Bind
+`root` to `AssertPresent(At(stack, 1))`. For the example above,
+`if root is list { length(root) } else { 0 }` gives 2. Only the arm where
+the test proves a list can read the children. Bind another local to
+`AssertPresent(At(root, 1))` there and test it independently. A leaf and
+an empty node both have degree zero, but only the node passes the test.
+This requires an alias with an integer leaf and a list of the same alias.
+A possibly missing child, a mutable local or an unguarded `Length(root)`
+still declines.
 
 ### A value of a type known only when the code runs
 

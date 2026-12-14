@@ -731,6 +731,24 @@ export function heldCell(t: FieldType): TypeReference | undefined {
     : undefined;
 }
 
+/** One unfolding of a validated alias. Only the list arm can expose
+ *  children, and each child must carry the very same reference. */
+export function treeCell(t: IRType): TypeReference | undefined {
+  if (t.mayMiss || t.shape.length !== 0) return undefined;
+  const cell = heldCell(t);
+  const def = cell?.def;
+  if (!cell || typeof def !== 'object' || def.kind !== 'union')
+    return undefined;
+  const children: Type = { kind: 'list', elements: cell };
+  return def.types.some(
+    (a) => typeof a === 'object' && a.kind === 'list' && a.elements === cell
+  ) &&
+    isSubtype(children, cell) &&
+    isSubtype(cell, { kind: 'union', types: ['integer', children] })
+    ? cell
+    : undefined;
+}
+
 /** Evidence for a child of a recursive value. An integer lane alone
  *  cannot prove a refinement such as integer<0..0>. */
 export function fitsHeldCell(

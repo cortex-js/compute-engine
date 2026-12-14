@@ -4240,6 +4240,15 @@ input also declines. Ordinary arrays, builds and counted loops implement both
 examples in section 16 of the #638 plan. Updates normally copy the stack so an
 earlier stack can escape as a child.
 
+A present T can also bind an immutable local. For `root is list`,
+`treeCell()` checks one unfolding of the validated alias, requiring the
+same child reference and the CE subtype proofs list<T> ≤ T ≤ integer | list<T>.
+The test uses `sum.is.list`. In the list arm, `narrowed()` emits
+`tree.length` and `sum.take.list` to view the array as a stack of that
+length. The verifier ties the length and the view to the same root.
+Selecting a child recovers T with the usual presence obligation. The
+other arm keeps T folded and the binding is restored on leaving the arm.
+
 ## Fixed prefix updates
 
 On JavaScript, `prefixPlan()` matches the final builds of `joined()` after the
