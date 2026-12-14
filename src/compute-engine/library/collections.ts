@@ -32355,7 +32355,7 @@ function sliceWalkOfImpureSource(
   const window = sliceWindowWithoutCount(expr);
   if (window === null) return undefined;
   if (window !== undefined)
-    return walkAfter(expr.op1, window.start - 1, window.end, true);
+    return walkAfter(expr.op1, window.start - 1, window.end);
   if (expr.op1.isFiniteCollection !== true) return undefined;
   const listed = listedByOneWalk(expr.op1);
   if (listed === undefined) {
@@ -32754,11 +32754,14 @@ function takeCells(expr: Expression, route: CallbackRoute): ElementSteps {
           } catch (e) {
             // The walk of the source gave up (a `Filter` with a long run of
             // rejected elements): the walk ends, as the read by position
-            // ends when `Filter.at` gives up.
+            // ends when `Filter.at` gives up, and records that it missed
+            // elements (`noteIncompleteWalk()`), so that a consumer
+            // (`Sum(Take(…, 1))`) stays unevaluated.
             if (
               e instanceof CancellationError &&
               e.cause === 'iteration-limit-exceeded'
             ) {
+              noteIncompleteWalk();
               ended = true;
               return undefined;
             }
@@ -32801,12 +32804,11 @@ function takeCells(expr: Expression, route: CallbackRoute): ElementSteps {
  * the element memo does not keep the walk: `drop(filter(1..3, keep), 1)`
  * called `keep` 8 times when `keep` counted its calls. When the walk of the
  * source gives up (a `Filter` with a long run of rejected elements), the walk
- * ends, as in `takeCells`.
+ * ends and records that it missed elements (`noteIncompleteWalk()`), so that
+ * a consumer stays unevaluated, as in `takeCells`.
  *
  * With `last`, the walk ends after the element at position `last` of `xs`,
- * for the window of a `Slice` (`sliceWalkOfImpureSource()`). With
- * `noteGiveUp`, a walk of the source that gives up records that it missed
- * elements (`noteIncompleteWalk()`), so that a consumer stays unevaluated.
+ * for the window of a `Slice` (`sliceWalkOfImpureSource()`).
  *
  * The source is opened when the iterator is made, as in `takeCells`: the
  * cycle guard of `BoxedSymbol.each()` spans only its synchronous body, so a
@@ -32816,8 +32818,7 @@ function takeCells(expr: Expression, route: CallbackRoute): ElementSteps {
 function walkAfter(
   xs: Expression,
   n: number,
-  last = Infinity,
-  noteGiveUp = false
+  last = Infinity
 ): Iterator<Expression, undefined> {
   const source = xs.each();
   return (function* () {
@@ -32834,7 +32835,7 @@ function walkAfter(
         e instanceof CancellationError &&
         e.cause === 'iteration-limit-exceeded'
       ) {
-        if (noteGiveUp) noteIncompleteWalk();
+        noteIncompleteWalk();
         return undefined;
       }
       throw e;

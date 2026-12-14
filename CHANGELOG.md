@@ -32,6 +32,15 @@
   interpreter. It now gives `[0, true, true]` at `n = 3`. A callback can
   test an element's type before using it in arithmetic.
 
+### Resolved Issues
+
+- **`Take`, `Drop` and `Rest` of a filtered list stay unevaluated when the
+  filter gives up.** A `Filter` gives up after a run of more than
+  `iterationLimit` rejected elements. `Sum(Take(Filter(Range(1, 5), keep),
+  1))`, with `keep(j)` true only from `j = 4` and an `iterationLimit` of 2,
+  gave `0`. It now stays unevaluated, as the same sum over `Slice` does
+  (CE-2966).
+
 ## 0.221.0 _2026-12-13_
 
 ### New Features
