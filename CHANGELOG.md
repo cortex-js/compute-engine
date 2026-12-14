@@ -1,230 +1,246 @@
-## Unreleased
+## [Unreleased]
+
+### New Features
+
+- **JavaScript can now compile functions that read, build and transform
+  recursive trees** (#638). With
+  `type alias tree = integer<0..0> | list<type tree>`, you can bind a tree
+  built by a fold to an immutable local, test `t is list` and read its
+  children. Named functions can take and return trees, including in
+  recursive calls. For example, `function pair(t: tree) -> tree { [t, t] }`
+  previously fell back to the interpreter. It now compiles and returns
+  `[[0, 0], [0, 0]]` for a tree with two leaves.
+
+## 0.222.0 _2026-12-14_
 
 ### Breaking Changes
 
-- **An assignment establishes the type of a variable** (CE-2465).
-  After `n := "abc"`, assigning `n := 4` reports a type error and leaves
-  `n` unchanged. Numeric assignments can still widen the type, as in
-  `n := 1` followed by `n := 1.5`. Declare `n` as `string | number` before
-  the first assignment if both kinds of value are intended.
-- **Boxing preserves argument errors** (CE-2323). If `d` takes an integer
-  and `n := 1.5`, the boxed call `d(n)` keeps its error after `n := 2`.
-  Parse or box the original input again to check it with the new value.
+- **An assignment establishes the type of a variable** (CE-2465). After
+  `n := "abc"`, assigning `n := 4` reports a type error and leaves `n`
+  unchanged. Numeric assignments can still widen the type, as in `n := 1`
+  followed by `n := 1.5`. Declare `n` as `string | number` before the first
+  assignment if both kinds of value are intended.
+- **Boxing preserves argument errors** (CE-2323). If `d` takes an integer and
+  `n := 1.5`, the boxed call `d(n)` keeps its error after `n := 2`. Parse or box
+  the original input again to check it with the new value.
 
-- **Epsil opens a block after a function or case arrow.** `() => {}`
-  now returns `nothing`. Write `() => ({})` for an empty dictionary.
-  Parenthesize existing dictionary bodies, as in `x => ({value: x})`.
+- **Epsil opens a block after a function or case arrow.** `() => {}` now returns
+  `nothing`. Write `() => ({})` for an empty dictionary. Parenthesize existing
+  dictionary bodies, as in `x => ({value: x})`.
 - **Braces interpolate expressions in ordinary Epsil strings.** Write
-  `"Hello {name}"`. The old `"Hello \(name)"` is a syntax error with a
-  suggested edit. Escape literal braces with `\{` and `\}`, or use
-  an extended string such as `#"x^{2}"#`.
+  `"Hello {name}"`. The old `"Hello \(name)"` is a syntax error with a suggested
+  edit. Escape literal braces with `\{` and `\}`, or use an extended string such
+  as `#"x^{2}"#`.
 - **Epsil uses `and`, `or` and `not` as logical operators.** Quote existing
   identifiers with these names in backticks. Symbolic operators still work.
   Write `x not in xs` or `x is not real` for a negative test.
-- **Epsil dictionary entries require colons.** Write `{color: "red"}` and
-  `{}`. The editor suggests edits for old arrows in literals, comprehensions
-  and patterns. Standalone pairs and function types keep `->`.
+- **Epsil dictionary entries require colons.** Write `{color: "red"}` and `{}`.
+  The editor suggests edits for old arrows in literals, comprehensions and
+  patterns. Standalone pairs and function types keep `->`.
 
 ### Improvements
 
 - **Epsil dictionaries support shorthand and computed keys.** In
-  `{width, [property]: "red"}`, `width` supplies both the name and value,
-  and `property` supplies a string key. The idiomatic formatter (`epsil fix`)
+  `{width, [property]: "red"}`, `width` supplies both the name and value, and
+  `property` supplies a string key. The idiomatic formatter (`epsil fix`)
   shortens repeated names and updates block bodies and logical operators.
-- **Raw strings can span lines.** Use `#"""` and `"""#` for text that
-  contains literal braces, quotes or backslashes.
+- **Raw strings can span lines.** Use `#"""` and `"""#` for text that contains
+  literal braces, quotes or backslashes.
 
 ### Behavior Changes
 
-- **JavaScript can build recursive trees in a typed fold** (#638).
-  With `type alias tree = integer<0..0> | list<type tree>`, a fold
-  starting at `[]` can push leaves and group the first `d` elements of a
-  `list<tree>` accumulator into one child list. This used to fall back to
-  the interpreter. The traversal word `[0, 0, 2, 0, 2]` now compiles to
-  a function that returns `[0, [0, 0]]` when you select the first element.
+- **JavaScript can build recursive trees in a typed fold** (#638). With
+  `type alias tree = integer<0..0> | list<type tree>`, a fold starting at `[]`
+  can push leaves and group the first `d` elements of a `list<tree>` accumulator
+  into one child list. This used to fall back to the interpreter. The traversal
+  word `[0, 0, 2, 0, 2]` now compiles to a function that returns `[0, [0, 0]]`
+  when you select the first element.
 
-- **JavaScript compiles empty lists with different element types in the
-  same tuple** (#638). In Epsil, after
+- **JavaScript compiles empty lists with different element types in the same
+  tuple** (#638). In Epsil, after
   `let p: tuple<list<string>, list<real>> = ([], [])`, the expression
-  `length([...p[1], "a"]) + sum(p[2])` used to fall back to the
-  interpreter. It now compiles and returns `1`.
+  `length([...p[1], "a"]) + sum(p[2])` used to fall back to the interpreter. It
+  now compiles and returns `1`.
 
-- **JavaScript compiles a choice between a scalar and a fixed-width
-  numeric list literal** (#638). With `n: integer`, `If(n == 0, 0, [1])`
-  gives `0` at zero and `[1]` otherwise. You can return the value, store
-  it with `ReplaceAt` or test its type before reading the list.
+- **JavaScript compiles a choice between a scalar and a fixed-width numeric list
+  literal** (#638). With `n: integer`, `If(n == 0, 0, [1])` gives `0` at zero
+  and `[1]` otherwise. You can return the value, store it with `ReplaceAt` or
+  test its type before reading the list.
 
 - **JavaScript compiles lists whose elements can be numbers, booleans or
   strings** (#638). With `n: integer`,
   `Map(i ↦ If(i < 2, 0, True), Range(1, n))` used to fall back to the
-  interpreter. It now gives `[0, true, true]` at `n = 3`. A callback can
-  test an element's type before using it in arithmetic.
+  interpreter. It now gives `[0, true, true]` at `n = 3`. A callback can test an
+  element's type before using it in arithmetic.
 
-- **A derivative or a series with no variable in a function is in the
-  parameter of the function.** In Epsil, with `let y = 3`,
-  `let g = (t) => D(y * t^2)` gave `D(4y, y)` for `g(2)`, a derivative in
-  `y`, whose value is `4`. It now gives `12`, as
-  `let g = (t) => D(y * t^2, t)` does. The parameter is the variable when
-  it is the only parameter in the formula and every other symbol of the
-  formula has a value. A free symbol is still the variable:
+- **A derivative or a series with no variable in a function is in the parameter
+  of the function.** In Epsil, with `let y = 3`, `let g = (t) => D(y * t^2)`
+  gave `D(4y, y)` for `g(2)`, a derivative in `y`, whose value is `4`. It now
+  gives `12`, as `let g = (t) => D(y * t^2, t)` does. The parameter is the
+  variable when it is the only parameter in the formula and every other symbol
+  of the formula has a value. A free symbol is still the variable:
   `function f(y) { D(y * t^2) }` gives `6t` for `f(3)` (CE-2958).
-- **A derivative or a series with no variable in a function no longer
-  chooses a symbol that has a value.** In Epsil, with `let y = 3`,
+- **A derivative or a series with no variable in a function no longer chooses a
+  symbol that has a value.** In Epsil, with `let y = 3`,
   `let g = (t, s) => D(y * t^2 * s)` gave `D(20y, y)` for `g(2, 5)`, a
-  derivative in `y`, whose value is `20`. So did a local of the function,
-  as in `let g = (t) => { let u = t^2; D(y * u) }`. The derivative now
-  keeps no variable: `D(20y)`. Write the variable to get a value, as in
+  derivative in `y`, whose value is `20`. So did a local of the function, as in
+  `let g = (t) => { let u = t^2; D(y * u) }`. The derivative now keeps no
+  variable: `D(20y)`. Write the variable to get a value, as in
   `D(y * t^2 * s, t)` (CE-2989).
 
 ### Resolved Issues
 
-- **Replacing a function keeps a boxed argument error when the same
-  parameter still requires the same type** (CE-2950). If `g` requires an
-  integer and `m` holds `1.5`, changing the body of `g` keeps the type of
-  the boxed `g(m)` at `error`. A new function that accepts the argument
-  can still make the call valid.
-- **A block that replaces a function before calling it no longer reports
-  the old result type** (CE-2254). If the old function returned a number
-  and the new one returns a string, the block reports `unknown` before
-  evaluation. An explicit signature still constrains the result.
+- **Replacing a function keeps a boxed argument error when the same parameter
+  still requires the same type** (CE-2950). If `g` requires an integer and `m`
+  holds `1.5`, changing the body of `g` keeps the type of the boxed `g(m)` at
+  `error`. A new function that accepts the argument can still make the call
+  valid.
+- **A block that replaces a function before calling it no longer reports the old
+  result type** (CE-2254). If the old function returned a number and the new one
+  returns a string, the block reports `unknown` before evaluation. An explicit
+  signature still constrains the result.
 
 - **A derivative or a series in a branch that is not decided yet keeps the
   argument of the call** (CE-2985). In Epsil, with `let y = 3` and `u` free,
   `let g = (t) => if u > 0 { D(y * t^2, t) } else { 0 }` gave
-  `If(0 < u, {D(y * t^2, t)}, {0})` for `g(2)`, which is `6t` once `u`
-  holds `1`, not `12`. The branch now holds the derivative at the
-  argument, `((t) => D(y * t^2, t))|_(2)`, as `.subs()` writes it. Its
-  value is `12` when the branch is taken. A `Series` in the parameter is
-  kept at the argument the same way.
+  `If(0 < u, {D(y * t^2, t)}, {0})` for `g(2)`, which is `6t` once `u` holds
+  `1`, not `12`. The branch now holds the derivative at the argument,
+  `((t) => D(y * t^2, t))|_(2)`, as `.subs()` writes it. Its value is `12` when
+  the branch is taken. A `Series` in the parameter is kept at the argument the
+  same way.
 
-- **The antiderivative of `arcosh` has the correct slope for arguments less
-  than −1** (CE-2987). `\int \operatorname{arcosh}(x)\,dx` gave
-  `x * arcosh(x) - sqrt(x^2 - 1)`, whose derivative at `x = -2` has the
-  real part `3.6264` in place of `arcosh(-2) = 1.3170 + πi`. It now gives
+- **The antiderivative of `arcosh` has the correct slope for arguments less than
+  −1** (CE-2987). `\int \operatorname{arcosh}(x)\,dx` gave
+  `x * arcosh(x) - sqrt(x^2 - 1)`, whose derivative at `x = -2` has the real
+  part `3.6264` in place of `arcosh(-2) = 1.3170 + πi`. It now gives
   `x * arcosh(x) - sqrt(x - 1) * sqrt(x + 1)`, which has the same value for
   `x ≥ 1`.
 
-- **`solve()` with no unknown finds the unknown in the value of an Epsil
-  local** (CE-2972). With `let p = 3x^2 - 1`, `solve(p == y)` gave the
-  error `missing`; it now gives the roots in `x`,
-  `[sqrt(1/3 * (y + 1)), -sqrt(1/3 * (y + 1))]`. When no unknown can be
-  chosen, as in `Solve(y^2 + a = 1)` (several names and no `x`), the `Solve`
-  now stays unevaluated, as `D` does, in place of a `Solve` with the error
-  `missing` as its unknown.
+- **`solve()` with no unknown finds the unknown in the value of an Epsil local**
+  (CE-2972). With `let p = 3x^2 - 1`, `solve(p == y)` gave the error `missing`;
+  it now gives the roots in `x`, `[sqrt(1/3 * (y + 1)), -sqrt(1/3 * (y + 1))]`.
+  When no unknown can be chosen, as in `Solve(y^2 + a = 1)` (several names and
+  no `x`), the `Solve` now stays unevaluated, as `D` does, in place of a `Solve`
+  with the error `missing` as its unknown.
 
-- **A numeric integral with a power singularity close to `1/x` at a
-  nonzero bound has its value.** `\int_0^1 (1-x)^{-0.99993}\,dx` with
-  `.N()` was `+∞`, and is now `14285.71436 ± 0.0007` (exact
-  `14285.714…`). `\int_0^1 (1-x)^{-0.9993}\,dx` was `NaN`, and is now
-  `1428.5714293 ± 0.000007`. A pole such as `\int_0^1 \frac{1}{1-x}\,dx`
-  is still `+∞` (CE-1072).
+- **A numeric integral with a power singularity close to `1/x` at a nonzero
+  bound has its value.** `\int_0^1 (1-x)^{-0.99993}\,dx` with `.N()` was `+∞`,
+  and is now `14285.71436 ± 0.0007` (exact `14285.714…`).
+  `\int_0^1 (1-x)^{-0.9993}\,dx` was `NaN`, and is now
+  `1428.5714293 ± 0.000007`. A pole such as `\int_0^1 \frac{1}{1-x}\,dx` is
+  still `+∞` (CE-1072).
 
 - **A predicate with side effects runs once per character** when a filtered
   string, or a `take`, `drop`, `slice`, `reverse` or rotation of it, is
-  assigned. With `keep` counting its calls, `let v = filter("abcde", keep)`
-  now calls `keep` 5 times, not 10, and
-  `let v = take(filter("abcde", keep), 3)` calls it 4 times, not 14
-  (CE-2962).
+  assigned. With `keep` counting its calls, `let v = filter("abcde", keep)` now
+  calls `keep` 5 times, not 10, and `let v = take(filter("abcde", keep), 3)`
+  calls it 4 times, not 14 (CE-2962).
 
-- **A predicate with side effects runs once per element** when a filtered
-  list, or a `Take`, `Drop`, `Rest` or `Slice` of it, is evaluated with
+- **A predicate with side effects runs once per element** when a filtered list,
+  or a `Take`, `Drop`, `Rest` or `Slice` of it, is evaluated with
   `evaluate({ materialization: true })` or
   `evaluateAsync({ materialization: true })`. With `keep` counting its calls,
-  `Take(Filter(Range(1, 5), keep), 3)` now calls `keep` 3 times, not 21,
-  and `Slice(Filter(Range(1, 5), keep), 2, 3)` 3 times, not 33 (CE-2964).
+  `Take(Filter(Range(1, 5), keep), 3)` now calls `keep` 3 times, not 21, and
+  `Slice(Filter(Range(1, 5), keep), 2, 3)` 3 times, not 33 (CE-2964).
 
 - **A view of a filtered list is correct where a program defines its own
   function `List`.** With `keep` a predicate with side effects and a user
-  function `List`, `Reverse(Filter(Range(1, 5), keep))` gave an empty list.
-  It now gives `[5, 4, 3, 2, 1]`. `Most`, `RotateLeft` and `RotateRight` of
-  such a list are fixed too (CE-2968).
+  function `List`, `Reverse(Filter(Range(1, 5), keep))` gave an empty list. It
+  now gives `[5, 4, 3, 2, 1]`. `Most`, `RotateLeft` and `RotateRight` of such a
+  list are fixed too (CE-2968).
 
 - **`Solve` solves an equation with a sum whose index has the name of the
-  unknown.** `Solve(k + Σ_{k=1}^{3} k = 10, k)` stayed unevaluated, while
-  the same equation with the index `j` gave `[4]`. It now gives `[4]`. The
-  `solve()` method and an integral variable with the name of the unknown
+  unknown.** `Solve(k + Σ_{k=1}^{3} k = 10, k)` stayed unevaluated, while the
+  same equation with the index `j` gave `[4]`. It now gives `[4]`. The `solve()`
+  method and an integral variable with the name of the unknown
   (`Solve(x + ∫_0^2 x dx = 5, x)` → `[3]`) are fixed too (CE-2784).
 
-- **`|n|` follows a new value of `n`.** After `n := "abc"`, `|n|` was
-  boxed as `Count(n)`, so it gave an error once `n` held a number. It now
-  stays `Abs(n)`: it is 3 while `n` holds `"abc"`, and 4 after `n := 4`. A
-  symbol declared as a set or a string still gives `Count`. `f(s) := |s|`
-  applied to a string now gives its length (CE-2467).
+- **`|n|` follows a new value of `n`.** After `n := "abc"`, `|n|` was boxed as
+  `Count(n)`, so it gave an error once `n` held a number. It now stays `Abs(n)`:
+  it is 3 while `n` holds `"abc"`, and 4 after `n := 4`. A symbol declared as a
+  set or a string still gives `Count`. `f(s) := |s|` applied to a string now
+  gives its length (CE-2467).
 
 - **A range whose step holds a random draw draws at each evaluation.** The
-  canonical form of `["Range", 0, 3, ["Add", 0.5, ["Random"]]]` replaced
-  the step with one number, drawn when the expression was boxed, so each
-  evaluation gave the same list. The step now stays an expression, and each
-  evaluation draws a new step (CE-1328).
+  canonical form of `["Range", 0, 3, ["Add", 0.5, ["Random"]]]` replaced the
+  step with one number, drawn when the expression was boxed, so each evaluation
+  gave the same list. The step now stays an expression, and each evaluation
+  draws a new step (CE-1328).
 
-- **A function that returns a list of the wrong length gives an error.** A
-  value returned under a declared result is now checked against the length
-  of a list type, not only its element type. With
+- **A function that returns a list of the wrong length gives an error.** A value
+  returned under a declared result is now checked against the length of a list
+  type, not only its element type. With
   `function bad(x: real) -> integer | list<integer^2> { if x > 0 { [1] } else { 0 } }`,
-  `bad(2)` gave `[1]`. It now gives an `incompatible-type` error. A list of
-  the wrong number of rows under a `matrix` result gives the same error
-  (CE-2982).
+  `bad(2)` gave `[1]`. It now gives an `incompatible-type` error. A list of the
+  wrong number of rows under a `matrix` result gives the same error (CE-2982).
 
-- **A function that takes a list gives an error for a list result that
-  cannot be computed from its elements.** With
-  `function f(x: list<real>) -> list<integer^2> { [[1, 2]] }`, `f([1, 2])`
-  gave `[[1, 2]]`, and a body `[]` gave `[]`. Both are now
-  `incompatible-type` errors. A list whose elements conform still conforms
-  when its length is the length of a list or tuple in the arguments, at any
-  depth, or when an argument is a range or another collection whose
-  elements are not listed (CE-2997).
+- **A function that takes a list gives an error for a list result that cannot be
+  computed from its elements.** With
+  `function f(x: list<real>) -> list<integer^2> { [[1, 2]] }`, `f([1, 2])` gave
+  `[[1, 2]]`, and a body `[]` gave `[]`. Both are now `incompatible-type`
+  errors. A list whose elements conform still conforms when its length is the
+  length of a list or tuple in the arguments, at any depth, or when an argument
+  is a range or another collection whose elements are not listed (CE-2997).
 
-- **A call of a function gives an error when a function it calls gets a
-  wider result type.** With `g` declared `(integer) -> integer` and
+- **A call of a function gives an error when a function it calls gets a wider
+  result type.** With `g` declared `(integer) -> integer` and
   `f := x ↦ g(x) + 1`, then `ce.undeclare('g')` and
   `ce.declare('g', '(real) -> real')`, `f(1.5)` is typed `integer` but gave
   `5.5`. It now gives an `incompatible-type` error, as a call does when a
-  variable that the function reads changes type. A new assignment of `g`
-  with `ce.assign()` is checked the same way (CE-2970).
+  variable that the function reads changes type. A new assignment of `g` with
+  `ce.assign()` is checked the same way (CE-2970).
 
 - **The antiderivative of `1/√(x² − 1)` is correct for x < −1.** It was
   `arcosh(x)`, whose slope is the negative of the integrand there. It is now
   `ln(x + √(x² − 1))`. The same change applies to `1/√(4x² − 9)`,
-  `x²/√(x² − 1)`, `√(x² − 4)` and the other integrals with a radicand
-  `c + d·x²` where `c < 0 < d`: `\int \sqrt{x^2-4}\,dx` gives
+  `x²/√(x² − 1)`, `√(x² − 4)` and the other integrals with a radicand `c + d·x²`
+  where `c < 0 < d`: `\int \sqrt{x^2-4}\,dx` gives
   `1/2 * x * sqrt(x^2 - 4) - 2ln(x + sqrt(x^2 - 4))`.
 
 - **The antiderivative over `√(a + b·x²)` with a symbolic `b` stays
-  unevaluated.** `\int \frac{x^2}{\sqrt{a+bx^2}}\,dx` gave an `arcsin`
-  form, which is valid only for `b < 0`: with `a = −2` and `b = 3` its
-  slope was not the integrand. The same applies to `1/√(a + b·x²)` and
-  `x⁴/√(a + b·x²)`. A symbolic `a` with a numeric `b < 0` still gives the
-  `arcsin` form (CE-2978).
+  unevaluated.** `\int \frac{x^2}{\sqrt{a+bx^2}}\,dx` gave an `arcsin` form,
+  which is valid only for `b < 0`: with `a = −2` and `b = 3` its slope was not
+  the integrand. The same applies to `1/√(a + b·x²)` and `x⁴/√(a + b·x²)`. A
+  symbolic `a` with a numeric `b < 0` still gives the `arcsin` form (CE-2978).
 
 - **`Take`, `Drop` and `Rest` of a filtered list stay unevaluated when the
   filter gives up.** A `Filter` gives up after a run of more than
-  `iterationLimit` rejected elements. `Sum(Take(Filter(Range(1, 5), keep),
-  1))`, with `keep(j)` true only from `j = 4` and an `iterationLimit` of 2,
-  gave `0`. It now stays unevaluated, as the same sum over `Slice` does
-  (CE-2966).
+  `iterationLimit` rejected elements. `Sum(Take(Filter(Range(1, 5), keep), 1))`,
+  with `keep(j)` true only from `j = 4` and an `iterationLimit` of 2, gave `0`.
+  It now stays unevaluated, as the same sum over `Slice` does (CE-2966).
 
-- **`Expand` does not run a function declared `pure: false` inside a sum of
-  a list, a determinant, a trace, a dot product, a norm or a mean.** With
-  `Out` declared `pure: false`,
-  `["Expand", ["Sum", ["List", ["Out", 2]]]]` ran the handler of `Out` and
-  gave its value. It now stays unevaluated, as
+- **`Expand` does not run a function declared `pure: false` inside a sum of a
+  list, a determinant, a trace, a dot product, a norm or a mean.** With `Out`
+  declared `pure: false`, `["Expand", ["Sum", ["List", ["Out", 2]]]]` ran the
+  handler of `Out` and gave its value. It now stays unevaluated, as
   `["Expand", ["Multiply", "x", ["Out", 2]]]` does (CE-2802).
+
+### Performance
+
+- **JavaScript folds can group a variable number of children** (#638). In a tree
+  builder, `Join([Take(s, d)], Drop(s, d))` can reuse the stack while keeping
+  each group as a separate list. Negative counts take children from the opposite
+  end in their original order.
+- **Faster JavaScript folds that replace a fixed prefix** (#638). A step such as
+  `Join([x], s)` can push onto a private stack. Building a list this way takes
+  linear time even when every step grows the list. The input and any earlier
+  list kept as a child retain their values.
 
 ## 0.221.0 _2026-12-13_
 
 ### New Features
 
-- **Compile more derivatives and vector results.** JavaScript can use
-  the interpreter’s numerical method for second and third derivatives of
-  pure real functions when symbolic differentiation leaves the derivative
-  unevaluated. A function declared to return a `tensor` can compile when
-  its body establishes a flat numeric list.
+- **Compile more derivatives and vector results.** JavaScript can use the
+  interpreter’s numerical method for second and third derivatives of pure real
+  functions when symbolic differentiation leaves the derivative unevaluated. A
+  function declared to return a `tensor` can compile when its body establishes a
+  flat numeric list.
 
 - **An extending `evaluate` can call the one it replaces.** With
   `ce.declare(name, { evaluate }, { extend: true })`, the handler gets the
   `evaluate` of the extended definition as `options.inherited`, the way a
-  `compile` handler gets `context.inherited`. An `evaluateAsync` handler
-  also gets `options.inheritedAsync`
+  `compile` handler gets `context.inherited`. An `evaluateAsync` handler also
+  gets `options.inheritedAsync`
   ([#712](https://github.com/cortex-js/compute-engine/issues/712)).
 
   ```js
@@ -237,35 +253,33 @@
 
 ### Behavior Changes
 
-- **`Solve` of an operand with no name stays unevaluated.** With no
-  unknown written, `["Solve", ["Equal", 1, 2]]` gave
-  `["Solve", ["Equal", 1, 2], ["Error", "'missing'"]]`, and its value was
-  the error `missing`. It now stays `["Solve", ["Equal", 1, 2]]`, because
-  the value of such an operand can hold the unknown. A value with several
-  names and none of them `x` also stays unevaluated (CE-2796).
+- **`Solve` of an operand with no name stays unevaluated.** With no unknown
+  written, `["Solve", ["Equal", 1, 2]]` gave
+  `["Solve", ["Equal", 1, 2], ["Error", "'missing'"]]`, and its value was the
+  error `missing`. It now stays `["Solve", ["Equal", 1, 2]]`, because the value
+  of such an operand can hold the unknown. A value with several names and none
+  of them `x` also stays unevaluated (CE-2796).
 
 - **UnitDimension now returns nine exponents.** Information follows currency.
-  For example, `unitDimension("MiB/s")` gives `[0,0,-1,0,0,0,0,0,1]`.
-  Bits and bytes support decimal and binary multiples such as `Mbit`, `MB`
-  and `MiB`.
+  For example, `unitDimension("MiB/s")` gives `[0,0,-1,0,0,0,0,0,1]`. Bits and
+  bytes support decimal and binary multiples such as `Mbit`, `MB` and `MiB`.
 
 - **Subtracting temperatures gives an explicit difference.** For example,
   `30 degC - 20 degC` gives `10 deltaK` and `68 degF - 10 degC` gives
-  `18 deltaF`. Use `deltaC` as an alias for `deltaK`. Shifting a reading
-  by a difference keeps the reading's scale.
+  `18 deltaF`. Use `deltaC` as an alias for `deltaK`. Shifting a reading by a
+  difference keeps the reading's scale.
 
-- **`StringFrom` with an unknown format gives an error.** `StringFrom(65,
-  "bogus")` gave `"65"`. It now gives an `expected-value` error that names
-  the formats: `"default"`, `"unicode-scalars"`, `"utf-8"` and `"utf-16"`.
-  The names are case-sensitive (CE-1845).
+- **`StringFrom` with an unknown format gives an error.**
+  `StringFrom(65, "bogus")` gave `"65"`. It now gives an `expected-value` error
+  that names the formats: `"default"`, `"unicode-scalars"`, `"utf-8"` and
+  `"utf-16"`. The names are case-sensitive (CE-1845).
 
 - **A qualified protocol call with too few arguments gives an error.** With
   `protocol Drawable { function update(self: Self, opts: dictionary) -> Self }`,
-  `Drawable.update(fig)` gave a partial application, a function of the
-  missing `opts`. It now gives the `missing` error, as
-  `fig.(Drawable.update)()` does. The canonical form of
-  `["Apply", ["Field", "Drawable", "'update'"], "fig"]` is now
-  `["ProtocolMember", "'Drawable'", "'update'", "fig"]`. A call with no
+  `Drawable.update(fig)` gave a partial application, a function of the missing
+  `opts`. It now gives the `missing` error, as `fig.(Drawable.update)()` does.
+  The canonical form of `["Apply", ["Field", "Drawable", "'update'"], "fig"]` is
+  now `["ProtocolMember", "'Drawable'", "'update'", "fig"]`. A call with no
   argument, `Drawable.update()`, is not changed (CE-2932).
 
 ### Resolved Issues
@@ -274,239 +288,224 @@
   `evaluateAsync()`.** After
   `ce.declare('Gamma', { evaluate: g }, { extend: true })`,
   `ce.box(['Gamma', 3]).evaluateAsync()` still ran the library handler and
-  ignored `g`. It now runs `g`, as `evaluate()` does. A patch that gives its
-  own `evaluateAsync` keeps it (CE-2980).
+  ignored `g`. It now runs `g`, as `evaluate()` does. A patch that gives its own
+  `evaluateAsync` keeps it (CE-2980).
 
-- **`Simplify` and `JacobianMatrix` of a function parameter read the
-  parameter, not a global of the same name.** With a global
-  `xs: list<string>`, the Epsil program
-  `let f = (xs) => simplify(xs) + 1; f([1, 2, 3])` reported the error
-  `expected number, got list<string>`. It now gives `[2, 3, 4]`, as the
-  same program with the parameter renamed does (CE-2900).
+- **`Simplify` and `JacobianMatrix` of a function parameter read the parameter,
+  not a global of the same name.** With a global `xs: list<string>`, the Epsil
+  program `let f = (xs) => simplify(xs) + 1; f([1, 2, 3])` reported the error
+  `expected number, got list<string>`. It now gives `[2, 3, 4]`, as the same
+  program with the parameter renamed does (CE-2900).
 
-- **`Solve` with no unknown reads the unknown from the value of its
-  operand.** With an operator `Out` declared with an `evaluate` handler
-  that returns `3x^2 - 2x - 4`, `["Solve", ["Out", 2]]` gave the error
-  `missing`, since the operand as written has no name. It now gives
-  `[1/3 + sqrt(13)/3, 1/3 - sqrt(13)/3]`, as `["Solve", ["Out", 2], "x"]`
-  does, and `NSolve` gives the numeric roots (CE-2796).
+- **`Solve` with no unknown reads the unknown from the value of its operand.**
+  With an operator `Out` declared with an `evaluate` handler that returns
+  `3x^2 - 2x - 4`, `["Solve", ["Out", 2]]` gave the error `missing`, since the
+  operand as written has no name. It now gives
+  `[1/3 + sqrt(13)/3, 1/3 - sqrt(13)/3]`, as `["Solve", ["Out", 2], "x"]` does,
+  and `NSolve` gives the numeric roots (CE-2796).
 
-- **Under `evaluateAsync()`, reads by position of a random view agree.**
-  With `v = Map(u ↦ Random() + AsyncPure(u), [1, 2])`, where `AsyncPure`
-  has only an `evaluateAsync` handler, two reads of `At(v, 1)` gave two
-  numbers, and neither was the first element of the next `Sum(v)`. A read
-  by position now walks the view once and keeps that walk, as `evaluate()`
-  does, so the reads and `Sum(v)` use the same draws (CE-2626).
+- **Under `evaluateAsync()`, reads by position of a random view agree.** With
+  `v = Map(u ↦ Random() + AsyncPure(u), [1, 2])`, where `AsyncPure` has only an
+  `evaluateAsync` handler, two reads of `At(v, 1)` gave two numbers, and neither
+  was the first element of the next `Sum(v)`. A read by position now walks the
+  view once and keeps that walk, as `evaluate()` does, so the reads and `Sum(v)`
+  use the same draws (CE-2626).
 
 - **A function takes the type of a function it calls that was removed and
-  declared again.** With `f := x ↦ g(x) + 1` assigned before `g` is
-  declared, `ce.declare('g', '(integer) -> integer')`, then
-  `ce.undeclare('g')` and `ce.declare('g', '(real) -> real')`, the type of
-  `f` stayed `(x: unknown) -> integer`. It is now `(x: unknown) -> real`, as
-  on a new engine. A `ce.loadLibrary()` that fails also removes the result
-  type that its earlier definitions gave such a function (CE-1247).
+  declared again.** With `f := x ↦ g(x) + 1` assigned before `g` is declared,
+  `ce.declare('g', '(integer) -> integer')`, then `ce.undeclare('g')` and
+  `ce.declare('g', '(real) -> real')`, the type of `f` stayed
+  `(x: unknown) -> integer`. It is now `(x: unknown) -> real`, as on a new
+  engine. A `ce.loadLibrary()` that fails also removes the result type that its
+  earlier definitions gave such a function (CE-1247).
 
-- **A function with no parameter keeps no parameter when its MathJSON is
-  read again.** The MathJSON of
-  `["Function", ["Add", "_", 1], "'() -> unknown'"]`, a function of no
-  argument, was `["Function", ["Block", ["Add", "_", 1]]]`, which reads back
-  as a function of one argument. It now keeps the parameter operand
+- **A function with no parameter keeps no parameter when its MathJSON is read
+  again.** The MathJSON of `["Function", ["Add", "_", 1], "'() -> unknown'"]`, a
+  function of no argument, was `["Function", ["Block", ["Add", "_", 1]]]`, which
+  reads back as a function of one argument. It now keeps the parameter operand
   `"'() -> unknown'"`, and its LaTeX is
-  `\mathrm{Function}(\operatorname{\_}+1, \text{() -> unknown})`. In Epsil,
-  such a function comes from `function f() { _ + 1 }` (CE-2944).
+  `\mathrm{Function}(\operatorname{\_}+1, \text{() -> unknown})`. In Epsil, such
+  a function comes from `function f() { _ + 1 }` (CE-2944).
 
 - **Machine `Gamma` is finite up to the largest double.** With
   `precision: 'machine'`, and in compiled JavaScript, `Gamma(171.624)` gave
-  `Infinity`. It now gives about `1.7942e308`, as the default precision
-  does. Arguments between about 171.6026 and 171.6244 were affected
-  (CE-2340).
+  `Infinity`. It now gives about `1.7942e308`, as the default precision does.
+  Arguments between about 171.6026 and 171.6244 were affected (CE-2340).
 
 - **A sum or a product of `Nothing` gives a type error.** `Sum(Nothing)`,
   `Product(Nothing)` and the sum or product of an empty block stayed
   unevaluated. They now give the `incompatible-type` error, as
   `Sum([1, Nothing])` does (CE-1080).
 
-- **A call of a function literal that refuses the value of a variable is
-  typed `error`.** With `g := (x: integer) ↦ 2x` and `m := 1.5`, the call
-  `g(m)` was typed `integer`, but its value is an `incompatible-type` error.
-  Its type is now `error`, as for a declared function (CE-2469).
+- **A call of a function literal that refuses the value of a variable is typed
+  `error`.** With `g := (x: integer) ↦ 2x` and `m := 1.5`, the call `g(m)` was
+  typed `integer`, but its value is an `incompatible-type` error. Its type is
+  now `error`, as for a declared function (CE-2469).
 
-- **A call of a protocol function by its qualified name is the qualified
-  member call.** In Epsil, `function h(x) pure { Negatable.negated(x) }`
-  gave the error "expected `pure effects`, got `any effects`", and the
-  type of the call kept `Self`. `Negatable.negated(x)`, and
+- **A call of a protocol function by its qualified name is the qualified member
+  call.** In Epsil, `function h(x) pure { Negatable.negated(x) }` gave the error
+  "expected `pure effects`, got `any effects`", and the type of the call kept
+  `Self`. `Negatable.negated(x)`, and
   `["Apply", ["Field", "Negatable", "'negated'"], "x"]` in MathJSON, now
-  canonicalize to `["ProtocolMember", "'Negatable'", "'negated'", "x"]`,
-  as `x.(Negatable.negated)()` does: the call has the effects of the
-  member, its type binds `Self` to the type of the receiver, and its
-  arguments are checked (CE-2932).
+  canonicalize to `["ProtocolMember", "'Negatable'", "'negated'", "x"]`, as
+  `x.(Negatable.negated)()` does: the call has the effects of the member, its
+  type binds `Self` to the type of the receiver, and its arguments are checked
+  (CE-2932).
 
-- **A derivative or a series with no variable that reads a local of a block
-  or a function is worked out.** In Epsil, `do { let y = 3; D(y * t) }` gave
-  `D(3t, t)`, a derivative with its variable chosen and not worked out. It
-  now gives `3`, as `do { let y = 3; D(y * t, t) }` does. The same applies
-  to a parameter (`function f(y) { D(y * t^2) }` gives `6t` for `f(3)`) and
-  to `Series` with no variable. With two unknowns, no variable is chosen
-  and the derivative stays: `do { let y = 3; D(y * t * z) }` gives
-  `D(3t·z)`. A derivative in a branch of an `if` whose condition is not
-  decided yet is worked out when the branch is taken (CE-2515).
+- **A derivative or a series with no variable that reads a local of a block or a
+  function is worked out.** In Epsil, `do { let y = 3; D(y * t) }` gave
+  `D(3t, t)`, a derivative with its variable chosen and not worked out. It now
+  gives `3`, as `do { let y = 3; D(y * t, t) }` does. The same applies to a
+  parameter (`function f(y) { D(y * t^2) }` gives `6t` for `f(3)`) and to
+  `Series` with no variable. With two unknowns, no variable is chosen and the
+  derivative stays: `do { let y = 3; D(y * t * z) }` gives `D(3t·z)`. A
+  derivative in a branch of an `if` whose condition is not decided yet is worked
+  out when the branch is taken (CE-2515).
 
-- **A predicate with side effects runs once per element under `Slice`**
-  when the slice of a filtered list is assigned. With `keep` counting its
-  calls, `let v = slice(filter(1..5, keep), 2, 3)` now calls `keep` 3
-  times, not 30: the walk stops after the last element of the slice. A
-  negative bound reads every element once (CE-2936).
+- **A predicate with side effects runs once per element under `Slice`** when the
+  slice of a filtered list is assigned. With `keep` counting its calls,
+  `let v = slice(filter(1..5, keep), 2, 3)` now calls `keep` 3 times, not 30:
+  the walk stops after the last element of the slice. A negative bound reads
+  every element once (CE-2936).
 
-- **A predicate with side effects runs once per row** when `ReplaceAt`
-  writes an entry inside a row of a filtered list. With `keep` counting
-  its calls, `replaceAt(filter([[1, 2], [3, 4]], keep), 1, 2, 9)` now
-  calls `keep` 2 times, not 5 (CE-2938).
+- **A predicate with side effects runs once per row** when `ReplaceAt` writes an
+  entry inside a row of a filtered list. With `keep` counting its calls,
+  `replaceAt(filter([[1, 2], [3, 4]], keep), 1, 2, 9)` now calls `keep` 2 times,
+  not 5 (CE-2938).
 
 - **`Integrate` finds the antiderivative of an even power of x times
-  `√(c + d·x²)`.** `\int x^2\sqrt{1-x^2}\,dx` stayed unevaluated. It now
-  gives `1/4 * x^3 * sqrt(1 - x^2) - 1/8 * x * sqrt(1 - x^2) + 1/8 *
-  arcsin(x)`. The same applies to a power `(c + d·x²)^(3/2)`,
-  `(c + d·x²)^(5/2)`, …, alone or times an even power of x, such as
-  `\int (1-x^2)^{3/2}\,dx`, and to `\int x^2\sqrt{x^2+1}\,dx` (with `arsinh`)
-  and `\int x^2\sqrt{x^2-1}\,dx` (with `ln(x + sqrt(x^2 - 1))`, valid for
-  `x < -1`, `-1 < x < 1` and `x > 1`). The integral of `LegendreP(3, 1, x)`
-  is now complete (CE-2948).
+  `√(c + d·x²)`.** `\int x^2\sqrt{1-x^2}\,dx` stayed unevaluated. It now gives
+  `1/4 * x^3 * sqrt(1 - x^2) - 1/8 * x * sqrt(1 - x^2) + 1/8 * arcsin(x)`. The
+  same applies to a power `(c + d·x²)^(3/2)`, `(c + d·x²)^(5/2)`, …, alone or
+  times an even power of x, such as `\int (1-x^2)^{3/2}\,dx`, and to
+  `\int x^2\sqrt{x^2+1}\,dx` (with `arsinh`) and `\int x^2\sqrt{x^2-1}\,dx`
+  (with `ln(x + sqrt(x^2 - 1))`, valid for `x < -1`, `-1 < x < 1` and `x > 1`).
+  The integral of `LegendreP(3, 1, x)` is now complete (CE-2948).
 
 ### Performance
 
-- **JavaScript folds can group a variable number of children** (#638).
-  In a tree builder, `Join([Take(s, d)], Drop(s, d))` can reuse the
-  stack while keeping each group as a separate list. Negative counts
-  take children from the opposite end in their original order.
-- **Faster JavaScript folds that replace a fixed prefix** (#638).
-  A step such as `Join([x], s)` can push onto a private stack. Building
-  a list this way takes linear time even when every step grows the list.
-  The input and any earlier list kept as a child retain their values.
-- **Faster contour integrals of `h(z)/(a·zⁿ + b)` when `h` has a degree
-  near `n`.** For a numerator of degree 19 with Gaussian-integer
-  coefficients over `2z²⁰ + (1 + i)`, `ce.contourIntegrate()` spent about
-  35 s to prove that no pole is a zero of `h`, and could give
-  `unsupported`. Certified numeric enclosures of `h` at the poles now
-  prove it, and the call takes about 1 s (CE-2676).
+- **Faster contour integrals of `h(z)/(a·zⁿ + b)` when `h` has a degree near
+  `n`.** For a numerator of degree 19 with Gaussian-integer coefficients over
+  `2z²⁰ + (1 + i)`, `ce.contourIntegrate()` spent about 35 s to prove that no
+  pole is a zero of `h`, and could give `unsupported`. Certified numeric
+  enclosures of `h` at the poles now prove it, and the call takes about 1 s
+  (CE-2676).
 
 ## 0.220.0 _2026-12-12_
 
 ### New Features
 
 - **Read the length of a slice before running a function.** For a function
-  literal applied to integer bounds, `staticShape.count` can now count
-  positions in a range selection and combine them across `ListJoin`.
-  The source list can remain unassigned (CE-2946).
+  literal applied to integer bounds, `staticShape.count` can now count positions
+  in a range selection and combine them across `ListJoin`. The source list can
+  remain unassigned (CE-2946).
 
-- **Integrate logarithmic gamma and polygamma functions.** The optional
-  Rubi library now handles polynomial weights of degree up to eight,
-  products of gamma powers with digamma and selected quotients.
-  For positive real arguments, `.N()` now evaluates `PolyGamma` of orders
-  −2 through −5. JavaScript and GLSL support the same four orders.
+- **Integrate logarithmic gamma and polygamma functions.** The optional Rubi
+  library now handles polynomial weights of degree up to eight, products of
+  gamma powers with digamma and selected quotients. For positive real arguments,
+  `.N()` now evaluates `PolyGamma` of orders −2 through −5. JavaScript and GLSL
+  support the same four orders.
 
-- **Integrate more upper incomplete gamma functions.** Rubi handles
-  selected shifted powers, quotients and logarithmic arguments. The
-  optional Fungrim pass reduces orders 1 and ½ to exponentials and
-  complementary error functions.
+- **Integrate more upper incomplete gamma functions.** Rubi handles selected
+  shifted powers, quotients and logarithmic arguments. The optional Fungrim pass
+  reduces orders 1 and ½ to exponentials and complementary error functions.
 
-- **Convert to a preferred metric unit.** Omit the target in Epsil
-  `unitConvert` or MathJSON `UnitConvert`. For example, `unitConvert(5 mi)`
-  gives `8.04672 km` and `unitConvert(60 mph)` gives `96.56064 km/h`.
+- **Convert to a preferred metric unit.** Omit the target in Epsil `unitConvert`
+  or MathJSON `UnitConvert`. For example, `unitConvert(5 mi)` gives `8.04672 km`
+  and `unitConvert(60 mph)` gives `96.56064 km/h`.
 
-- **Integrate squares and products of the exponential integral.** The
-  optional Rubi library handles squares of `ExpIntegralEi(a + b x)`,
-  products with exponentials and selected powers of x, and logarithmic
-  arguments such as `ExpIntegralEi(3 + ln(x))`.
+- **Integrate squares and products of the exponential integral.** The optional
+  Rubi library handles squares of `ExpIntegralEi(a + b x)`, products with
+  exponentials and selected powers of x, and logarithmic arguments such as
+  `ExpIntegralEi(3 + ln(x))`.
 
 - **Read ragged rows and use named collection callbacks in JavaScript.**
-  `Map(Length, g)` counts the entries in each row and `Sort(g, Length)`
-  orders the rows by size. `First`, `Second`, `Third` and `Last` can
-  select a row for another operation, such as `Length(First(g))` (#638).
+  `Map(Length, g)` counts the entries in each row and `Sort(g, Length)` orders
+  the rows by size. `First`, `Second`, `Third` and `Last` can select a row for
+  another operation, such as `Length(First(g))` (#638).
 
-- **Radians and daltons accept SI prefixes.** Use `mrad` for milliradians
-  and `kDa` for kilodaltons. Trigonometric functions accept prefixed radians.
+- **Radians and daltons accept SI prefixes.** Use `mrad` for milliradians and
+  `kDa` for kilodaltons. Trigonometric functions accept prefixed radians.
 
-- **Integrate symbolic powers of Lambert W.** The optional Rubi library
-  handles independent powers of x and Lambert W, including products
-  divided by a constant multiple of one plus Lambert W. The optional
-  Fungrim pass can replace matching Kummer products with exponentials
-  or error functions.
+- **Integrate symbolic powers of Lambert W.** The optional Rubi library handles
+  independent powers of x and Lambert W, including products divided by a
+  constant multiple of one plus Lambert W. The optional Fungrim pass can replace
+  matching Kummer products with exponentials or error functions.
 
-- **US fluid ounces and imperial gallons.** Use `flOzUS` and `galImp` in
-  Epsil, LaTeX and MathJSON. The symbol `oz` still measures mass and
-  `gal` still means the US liquid gallon.
+- **US fluid ounces and imperial gallons.** Use `flOzUS` and `galImp` in Epsil,
+  LaTeX and MathJSON. The symbol `oz` still measures mass and `gal` still means
+  the US liquid gallon.
 
-- **Pound-force and kilogram-force.** Use `lbf` and `kgf` for force in
-  Epsil, LaTeX and MathJSON. The units `lb` and `kg` still measure mass.
+- **Pound-force and kilogram-force.** Use `lbf` and `kgf` for force in Epsil,
+  LaTeX and MathJSON. The units `lb` and `kg` still measure mass.
 
 ### Behavior Changes
 
 - **A qualified protocol call has the effects of its protocol member.** In
-  Epsil, a function that calls a `scope` member as `v.(Drawable.update)(o)`,
-  or as `v.update(o)` where a local variable or a function of its own is
-  named `update`, now must declare `scope`. Before, it ran without the
-  declaration. A call of a member that draws makes its function `random`.
+  Epsil, a function that calls a `scope` member as `v.(Drawable.update)(o)`, or
+  as `v.update(o)` where a local variable or a function of its own is named
+  `update`, now must declare `scope`. Before, it ran without the declaration. A
+  call of a member that draws makes its function `random`.
 
-- **`Min()` now returns `NaN`, like `Max()`.** Previously it reported a
-  missing argument. Both empty calls now report an unsigned result.
+- **`Min()` now returns `NaN`, like `Max()`.** Previously it reported a missing
+  argument. Both empty calls now report an unsigned result.
 
-- **`First`, `Second`, `Third` and `Last` wait for an unresolved source.**
-  For example, `First(x)` and `Last(f(x))` now stay symbolic instead of
-  reporting a type error. Thanks to @enumeratio for reporting both issues
-  in [#708](https://github.com/cortex-js/compute-engine/issues/708).
+- **`First`, `Second`, `Third` and `Last` wait for an unresolved source.** For
+  example, `First(x)` and `Last(f(x))` now stay symbolic instead of reporting a
+  type error. Thanks to @enumeratio for reporting both issues in
+  [#708](https://github.com/cortex-js/compute-engine/issues/708).
 
 ### Performance
 
-- **Faster cumulative sums in compiled JavaScript.** In a comprehension
-  that sums from 1 to each successive index, the compiler can reuse the
-  previous sum when the term is independent of that index. Each row
-  starts a fresh sum. (CE-2926)
+- **Faster cumulative sums in compiled JavaScript.** In a comprehension that
+  sums from 1 to each successive index, the compiler can reuse the previous sum
+  when the term is independent of that index. Each row starts a fresh sum.
+  (CE-2926)
 
 - **`.latex` is faster when a declared symbol has the name of a library
   operator.** After `ce.declare('N', 'integer<1..20>')`, a large sum that
   contains `N` serializes to LaTeX in about the same time as one with an
   undeclared `N`. Before, it took several times longer.
 
-- **Compiling a chain of variables that read each other is fast again.**
-  When each variable reads the previous one several times, and the first
-  holds a seeded draw such as `WithRandomSeed(7, RandomShuffle(L))`, the
-  compiled JavaScript computes each variable once. Reads in the functions
-  of two different `Map`s, with no read outside them, still compute the
-  variable once in each function. Before, the code and the time to
-  compile it grew exponentially with the length of the chain:
-  a list of colors computed from a chain of four took about 100 ms to
-  compile and gave about 190,000 characters of code. It now takes a few
-  milliseconds and gives about 4,600. (CE-2930)
+- **Compiling a chain of variables that read each other is fast again.** When
+  each variable reads the previous one several times, and the first holds a
+  seeded draw such as `WithRandomSeed(7, RandomShuffle(L))`, the compiled
+  JavaScript computes each variable once. Reads in the functions of two
+  different `Map`s, with no read outside them, still compute the variable once
+  in each function. Before, the code and the time to compile it grew
+  exponentially with the length of the chain: a list of colors computed from a
+  chain of four took about 100 ms to compile and gave about 190,000 characters
+  of code. It now takes a few milliseconds and gives about 4,600. (CE-2930)
 
 ### Bug Fixes
 
-- **A callback written with `_` works in an Epsil function with no
-  parameters.** `function f() { map(_ + 1, [1, 2]) }` made the call `f()`
-  return a function of `_`. It now gives `[2, 3]`. The same applies to a
-  lambda `() => …` and to a definition `f() := …`.
+- **A callback written with `_` works in an Epsil function with no parameters.**
+  `function f() { map(_ + 1, [1, 2]) }` made the call `f()` return a function of
+  `_`. It now gives `[2, 3]`. The same applies to a lambda `() => …` and to a
+  definition `f() := …`.
 
-- **A `_` in a `Match` pattern is not a parameter of a function literal.**
-  The MathJSON `["Function", ["Match", p, ["MatchCase", "_", 0]]]` was a
-  function of one argument, because the wildcard `_` of the pattern was read
-  as its anonymous parameter. It now has no parameter. A `_` in the guard,
-  in the body or in a `Pin` of the pattern is still a parameter.
+- **A `_` in a `Match` pattern is not a parameter of a function literal.** The
+  MathJSON `["Function", ["Match", p, ["MatchCase", "_", 0]]]` was a function of
+  one argument, because the wildcard `_` of the pattern was read as its
+  anonymous parameter. It now has no parameter. A `_` in the guard, in the body
+  or in a `Pin` of the pattern is still a parameter.
 
 - **A `Join` follows a new value of a variable that has no declared type.**
   After `P := [(1, 2), (3, 4)]`, the expression `Join(At(P, 1), [3])` kept
-  `At(P, 1)` as one element when `P` was later assigned
-  `[[1, 2], [3, 4]]`, and gave `[[1, 2], 3]`. It now gives `[1, 2, 3]`, as a
-  new `Join` does. A point value is still one element: `[(1, 2), 3]`.
+  `At(P, 1)` as one element when `P` was later assigned `[[1, 2], [3, 4]]`, and
+  gave `[[1, 2], 3]`. It now gives `[1, 2, 3]`, as a new `Join` does. A point
+  value is still one element: `[(1, 2), 3]`.
 
-- **A `_` that skips a component of a destructuring works in a function with
-  no parameters.** In Epsil, `function f() { let (a, _) = (1, 2); a }` made
-  the call `f()` an error ("`_1` is already declared"), and
+- **A `_` that skips a component of a destructuring works in a function with no
+  parameters.** In Epsil, `function f() { let (a, _) = (1, 2); a }` made the
+  call `f()` an error ("`_1` is already declared"), and
   `function f() { let a = 0; (a, _) := (1, 2); a }` made `f()` return a
-  function. Both calls now give `1`. The same applies to the index of a
-  loop or a comprehension, as in `for (k, _) in pairs`.
+  function. Both calls now give `1`. The same applies to the index of a loop or
+  a comprehension, as in `for (k, _) in pairs`.
 
-- **Compile list arguments of function literals element by element.** With
-  a parameter declared `broadcastable<number>`, `Apply` now compiles sums
-  whose upper bound is the parameter and conditions that read it. Applying
+- **Compile list arguments of function literals element by element.** With a
+  parameter declared `broadcastable<number>`, `Apply` now compiles sums whose
+  upper bound is the parameter and conditions that read it. Applying
   `k ↦ Max(0, k)` to `[-1, 2, 3]` gives `[0, 2, 3]`. Previously the compiled
   function returned the maximum of the entire list.
 
@@ -514,1033 +513,996 @@
   degree give the expansion, the derivative and the integral.** `ChebyshevT`,
   `ChebyshevU`, `HermiteH`, `LegendreP` and `LaguerreL` of an integer degree
   `0 ≤ n ≤ 64` are their polynomial before `Series`, `D` and `Integrate` read
-  them. `Series(ChebyshevT(3, x), x, 0, 4)` was unevaluated and is
-  `4x³ − 3x`, with no `O(·)` term;
-  `Series(ChebyshevU(5, x), x, 1, 3)` is `6 + 70(x − 1) + 224(x − 1)² +
-  288(x − 1)³ + O((x − 1)⁴)`; `D(ChebyshevT(3, x), x)` was
-  `Apply(Derivative(ChebyshevT, 0, 1), 3, x)` and is `12x² − 3`, and the
-  chain rule runs through the argument (`D(ChebyshevT(3, Cos(x)), x)` is
-  `3 sin x − 12 sin x cos² x`). `Integrate(ChebyshevT(3, x), x)` is
-  `x⁴ − 3x²/2`, and `∫₀¹ ChebyshevT(3, x) dx` is `−1/2`. `evaluate()` and
-  `.N()` agree. A symbolic,
-  negative or non-integer degree, and a degree past 64, stay unevaluated as
-  before. A compiled `D` of one is the compiled derivative polynomial;
-  `Series` has no compiled form, as before
-  (#709, contributed by [enumeratio](https://github.com/enumeratio)).
+  them. `Series(ChebyshevT(3, x), x, 0, 4)` was unevaluated and is `4x³ − 3x`,
+  with no `O(·)` term; `Series(ChebyshevU(5, x), x, 1, 3)` is
+  `6 + 70(x − 1) + 224(x − 1)² + 288(x − 1)³ + O((x − 1)⁴)`;
+  `D(ChebyshevT(3, x), x)` was `Apply(Derivative(ChebyshevT, 0, 1), 3, x)` and
+  is `12x² − 3`, and the chain rule runs through the argument
+  (`D(ChebyshevT(3, Cos(x)), x)` is `3 sin x − 12 sin x cos² x`).
+  `Integrate(ChebyshevT(3, x), x)` is `x⁴ − 3x²/2`, and
+  `∫₀¹ ChebyshevT(3, x) dx` is `−1/2`. `evaluate()` and `.N()` agree. A
+  symbolic, negative or non-integer degree, and a degree past 64, stay
+  unevaluated as before. A compiled `D` of one is the compiled derivative
+  polynomial; `Series` has no compiled form, as before (#709, contributed by
+  [enumeratio](https://github.com/enumeratio)).
 
-- **The string heads of one string and the number-field heads map over a
-  list.** `Characters(["ab", "cd"])` was an `incompatible-type` error and is
-  `[["a", "b"], ["c", "d"]]`; `ToUpperCase(["ab", "cd"])` is `["AB", "CD"]`
-  and `ToLowerCase(["AB"])` is `["ab"]`. `CaseFold`, `GraphemeClusters`,
-  `Utf8`, `Utf16` and `UnicodeScalars` map the same way, and so do `Trim`,
-  `TrimStart` and `TrimEnd`, whose characters to remove stay one set:
+- **The string heads of one string and the number-field heads map over a list.**
+  `Characters(["ab", "cd"])` was an `incompatible-type` error and is
+  `[["a", "b"], ["c", "d"]]`; `ToUpperCase(["ab", "cd"])` is `["AB", "CD"]` and
+  `ToLowerCase(["AB"])` is `["ab"]`. `CaseFold`, `GraphemeClusters`, `Utf8`,
+  `Utf16` and `UnicodeScalars` map the same way, and so do `Trim`, `TrimStart`
+  and `TrimEnd`, whose characters to remove stay one set:
   `Trim(["-a+", "+b-"], ["-", "+"])` is `["a", "b"]`. `AlgebraicNumberNorm`,
   `AlgebraicNumberTrace`, `NumberFieldDiscriminant`, `NumberFieldIntegralBasis`
   and `NumberFieldSignature` of `[√2, √3]` were errors and are `[−2, −3]`,
   `[0, 0]`, `[8, 12]`, `[[1, √2], [1, √3]]` and `[[2, 0], [2, 0]]`, as
-  `NthPrime` and `IsPrime` already map. A scalar is unchanged
-  (#711, contributed by [enumeratio](https://github.com/enumeratio)).
+  `NthPrime` and `IsPrime` already map. A scalar is unchanged (#711, contributed
+  by [enumeratio](https://github.com/enumeratio)).
 
-- **A numeric integral of an integral no longer accepts inner integrals
-  that missed their tolerance.** In `NIntegrate`, or in `.N()` of an
-  `Integrate` whose integrand holds another integral, the inner integrals
-  that met their tolerance with a margin could hide the inner integrals
-  that missed it. The outer quadrature then took its result as final, with
-  an error far above its tolerance, and tried no other method. Now each
-  inner integral must meet its own tolerance. (CE-1059)
+- **A numeric integral of an integral no longer accepts inner integrals that
+  missed their tolerance.** In `NIntegrate`, or in `.N()` of an `Integrate`
+  whose integrand holds another integral, the inner integrals that met their
+  tolerance with a margin could hide the inner integrals that missed it. The
+  outer quadrature then took its result as final, with an error far above its
+  tolerance, and tried no other method. Now each inner integral must meet its
+  own tolerance. (CE-1059)
 
 ## 0.219.0 _2026-12-12_
 
 ### New Features
 
-- **Watt-hours and ampere-hours accept SI prefixes.** Use `Wh`, `MWh`
-  or `GWh` for energy and `Ah` or `mAh` for electric charge in Epsil,
-  LaTeX and MathJSON. The existing `kWh` keeps its meaning.
+- **Watt-hours and ampere-hours accept SI prefixes.** Use `Wh`, `MWh` or `GWh`
+  for energy and `Ah` or `mAh` for electric charge in Epsil, LaTeX and MathJSON.
+  The existing `kWh` keeps its meaning.
 
 - **Generalized exponential integrals and Lambert W integration.**
-  `ExpIntegralE(n, z)` evaluates numerically for real orders at positive
-  real arguments and for integer orders on the negative real cut.
-  Differentiation in the argument lowers the order by one and changes
-  the sign. The engine can also differentiate `Hypergeometric1F1` in its
-  argument. The optional integration library adds eight Rubi rules for
-  `ExpIntegralE` and a substitution for powers and quotients of Lambert W.
+  `ExpIntegralE(n, z)` evaluates numerically for real orders at positive real
+  arguments and for integer orders on the negative real cut. Differentiation in
+  the argument lowers the order by one and changes the sign. The engine can also
+  differentiate `Hypergeometric1F1` in its argument. The optional integration
+  library adds eight Rubi rules for `ExpIntegralE` and a substitution for powers
+  and quotients of Lambert W.
 
-- **Rubi integrates more special functions.** The bundle adds 52 rules
-  for error functions, Fresnel and other integral functions, and upper
-  incomplete gamma. It also integrates squared sine or cosine times the
-  logarithm of the same function. `HypergeometricPFQ` accepts complex
-  series arguments with real upper and positive real lower parameters.
+- **Rubi integrates more special functions.** The bundle adds 52 rules for error
+  functions, Fresnel and other integral functions, and upper incomplete gamma.
+  It also integrates squared sine or cosine times the logarithm of the same
+  function. `HypergeometricPFQ` accepts complex series arguments with real upper
+  and positive real lower parameters.
 
 - **Fungrim adds 13 identities** for differential equations, sums and
   differences of polar angles, and primitive Gauss sums. The optional
   antiderivative simplifier collects exact multiples of π inside
   special-function arguments.
 
-- **Compile seeded shuffles in `Zip` and multi-list `Map` on JavaScript.**
-  Each shuffle uses its own random sequence, even when another list ends
-  first.
+- **Compile seeded shuffles in `Zip` and multi-list `Map` on JavaScript.** Each
+  shuffle uses its own random sequence, even when another list ends first.
 
-- **Compile sums and means of real points on JavaScript.** For a list
-  of fixed positive length, `Sum` and `Mean` operate coordinate by coordinate,
-  including when a list of weights scales the points. `Mean` also accepts
-  a point list of variable length when its result type is a tuple.
+- **Compile sums and means of real points on JavaScript.** For a list of fixed
+  positive length, `Sum` and `Mean` operate coordinate by coordinate, including
+  when a list of weights scales the points. `Mean` also accepts a point list of
+  variable length when its result type is a tuple.
 
 - **Compile statistics of several inputs on JavaScript.** `Median`, `Mode`,
   `Quartiles`, `InterquartileRange`, `Skewness` and `Kurtosis` accept real
   numbers and flat numeric lists together as one sample.
 
-- **Compile functions that return a list through an unconstrained result.**
-  A function returning `any`, `unknown` or `value` can return a list when
-  its body establishes the shape at compile time.
+- **Compile functions that return a list through an unconstrained result.** A
+  function returning `any`, `unknown` or `value` can return a list when its body
+  establishes the shape at compile time.
 
-- **Compile a function literal applied in place whose parameter has a
-  union type, on JavaScript.** With `a: real`,
-  `Apply(Function(Add(i, 1), Typed(i, "real | list<real>")), a)` used to
-  fall back to the interpreter and now compiles, as the same function
-  bound to a name does. The type of the argument chooses the arm: a list
-  binds whole, and `v is real` in the body is decided at compile time. An
-  argument whose type does not prove the union still falls back.
+- **Compile a function literal applied in place whose parameter has a union
+  type, on JavaScript.** With `a: real`,
+  `Apply(Function(Add(i, 1), Typed(i, "real | list<real>")), a)` used to fall
+  back to the interpreter and now compiles, as the same function bound to a name
+  does. The type of the argument chooses the arm: a list binds whole, and
+  `v is real` in the body is decided at compile time. An argument whose type
+  does not prove the union still falls back.
 
-- **Epsil and LaTeX share unit aliases.** Write `2 inches`, `60 mph` or
-  `1 rpm` in Epsil. Conversion targets accept aliases too, as in
-  `unitConvert(1 mile, feet)`. Results use canonical symbols. Pasted ohm
-  and ångström signs now work in Epsil literals (CE-2886). The units
-  guide now includes the currency exponent in dimension vectors (CE-2888).
+- **Epsil and LaTeX share unit aliases.** Write `2 inches`, `60 mph` or `1 rpm`
+  in Epsil. Conversion targets accept aliases too, as in
+  `unitConvert(1 mile, feet)`. Results use canonical symbols. Pasted ohm and
+  ångström signs now work in Epsil literals (CE-2886). The units guide now
+  includes the currency exponent in dimension vectors (CE-2888).
 
 - **Simplify Rubi antiderivatives with Fungrim.** Pass
-  `{ postprocess: simplifyAntiderivative }` to `loadIntegrationRules()`
-  to reduce special values and guarded compositions without installing
-  global simplification rules. Import the helper from
+  `{ postprocess: simplifyAntiderivative }` to `loadIntegrationRules()` to
+  reduce special values and guarded compositions without installing global
+  simplification rules. Import the helper from
   `@cortex-js/compute-engine/identities`.
 
 - **Limit the memory of any evaluation with `ce.withAllocationLimit()`.**
-  `ce.withAllocationLimit({ elements, label }, fn)` limits the total number
-  of elements of the collections that `fn` makes. Over the limit, `fn`
-  throws a `CancellationError` with the cause `"allocation-limit"`. Use it
-  to call a function that an Epsil program defined: the `allocationLimit`
-  option of `executeEpsil()` does not cover such a call (CE-2752).
+  `ce.withAllocationLimit({ elements, label }, fn)` limits the total number of
+  elements of the collections that `fn` makes. Over the limit, `fn` throws a
+  `CancellationError` with the cause `"allocation-limit"`. Use it to call a
+  function that an Epsil program defined: the `allocationLimit` option of
+  `executeEpsil()` does not cover such a call (CE-2752).
 
 ### Behavior Changes
 
-- **The natural logarithm of an exponential keeps the principal branch
-  for a complex exponent** (CE-2884). With `z` declared `complex`,
-  simplifying `ln(exp(z))` and then substituting `4i` gives approximately
-  `−2.283185307i`. Previously it gave `4i`.
+- **The natural logarithm of an exponential keeps the principal branch for a
+  complex exponent** (CE-2884). With `z` declared `complex`, simplifying
+  `ln(exp(z))` and then substituting `4i` gives approximately `−2.283185307i`.
+  Previously it gave `4i`.
 
 - **A call of a function whose parameter type does not exist is an error**
   (CE-2710). After `import "./shapes.epsil" as g`, with
-  `function f(p: g::Nope) { p }`, `f(1)` now gives the
-  `invalid-type-annotation` error ``Unknown type `g::Nope` ``. Previously
-  the parameter had no type, and `f(1)` gave `1`. The same applies after
-  `import all`, and in MathJSON to
+  `function f(p: g::Nope) { p }`, `f(1)` now gives the `invalid-type-annotation`
+  error ``Unknown type `g::Nope` ``. Previously the parameter had no type, and
+  `f(1)` gave `1`. The same applies after `import all`, and in MathJSON to
   `["Apply", ["Function", "p", ["Typed", "p", "'nosuchtype'"]], 1]`.
 
 - **A call of a function whose return type does not exist is an error**
   (CE-2898). After `import "./shapes.epsil" as g`, with
   `function f(p) -> g::Nope { p }`, `f(1)` now gives the
-  `invalid-type-annotation` error ``Unknown type `g::Nope` ``. Previously
-  the return type was ignored, and `f(1)` gave `1`. The same applies after
+  `invalid-type-annotation` error ``Unknown type `g::Nope` ``. Previously the
+  return type was ignored, and `f(1)` gave `1`. The same applies after
   `import all`, and in MathJSON to
   `["Apply", ["Function", ["Typed", "p", "'nosuchtype'"], "p"], 1]`.
 
 ### Bug Fixes
 
-- **Epsil: a function that calls a local helper function to change one of
-  its own locals needs no `scope` effect** (CE-2902). With
-  `function w() { let a = 1; function bump() { a = a + 1 }; bump(); a }`,
-  `w()` now gives `2`. Previously it gave the `scope-not-declared` error,
-  which said that `w` changes a variable outside it. This applies when
-  the body only calls the helper, and the helper changes only parameters
-  and locals declared before it. When the body also returns, stores or
-  passes the helper, the helper can outlive the call and the previous rule
-  applies.
+- **Epsil: a function that calls a local helper function to change one of its
+  own locals needs no `scope` effect** (CE-2902). With
+  `function w() { let a = 1; function bump() { a = a + 1 }; bump(); a }`, `w()`
+  now gives `2`. Previously it gave the `scope-not-declared` error, which said
+  that `w` changes a variable outside it. This applies when the body only calls
+  the helper, and the helper changes only parameters and locals declared before
+  it. When the body also returns, stores or passes the helper, the helper can
+  outlive the call and the previous rule applies.
 
-- **A pipe into a user function named `Map` or `Filter` maps or filters
-  the list** (CE-2854). With a user function `Map` declared
-  `(real) -> real`, `["Pipe", ["List", -1, 2], "Map"]` now gives the list
-  of the values of `Map` for each element. Previously it gave an
-  `incompatible-type` error. The same applies to a predicate named
-  `Filter`.
+- **A pipe into a user function named `Map` or `Filter` maps or filters the
+  list** (CE-2854). With a user function `Map` declared `(real) -> real`,
+  `["Pipe", ["List", -1, 2], "Map"]` now gives the list of the values of `Map`
+  for each element. Previously it gave an `incompatible-type` error. The same
+  applies to a predicate named `Filter`.
 
-- **`Sum`, `Product` and `Reduce` of a reversed or shortened list chosen by
-  a condition give their value** (CE-2844). `Sum(Reverse(If(c, [3, 4],
-  [1, 2])))` with `c` true now gives `7`. Previously the sum stayed
-  unevaluated. The same applies to `Rest`, `Most` and `Take` of such a
-  list.
+- **`Sum`, `Product` and `Reduce` of a reversed or shortened list chosen by a
+  condition give their value** (CE-2844). `Sum(Reverse(If(c, [3, 4], [1, 2])))`
+  with `c` true now gives `7`. Previously the sum stayed unevaluated. The same
+  applies to `Rest`, `Most` and `Take` of such a list.
 
-- **Epsil: `type(v)` gives the type of a value whose type is private to a
-  module or imported under another name** (CE-2698). After
+- **Epsil: `type(v)` gives the type of a value whose type is private to a module
+  or imported under another name** (CE-2698). After
   `from "./shapes.epsil" import Point as P, unitSquare`, where `Square` is a
   private type of the module, `type(unitSquare())` now gives
-  `TypeFrom("Square")` and `type(P(1, 2))` gives `TypeFrom("P")`.
-  Previously both gave the error "Unknown type". The type value names the
-  type of the module, also where the program declares another type of the
-  same name: `MatchesType`, `Subtype`, `Conforms` and `==` read that type.
-  A set reads two such values as two elements: when `pa` and `pb` are both
-  `TypeFrom("Point")` but name the `Point` types of two modules,
-  `Set(pa, pb)` has two elements, and `Set(pa) == Set(pb)`, `Element`,
-  `Union`, `Intersection` and `SetMinus` read them as two values. The list
-  operators do too (CE-2920): `Unique([pa, pb])` keeps both values,
-  `pa in [pb]` and `Contains([pb], pa)` are false, `IndexOf([pb], pa)` is
-  `0`, and `Count`, `Dedup`, `Tally` and `ChunkBy` read two values.
-  Two types of one name in one type value are written `Point` and
-  `Point_2`. The text of the value is unchanged, so `isSame` and the hash
-  are too, and `TypeFrom(StringFrom(t))` reads the names in the current
-  scope. `DeclareType` refuses such a type value with
-  `invalid-type-declaration` where the current scope reads one of its
-  names as another type, or as none.
+  `TypeFrom("Square")` and `type(P(1, 2))` gives `TypeFrom("P")`. Previously
+  both gave the error "Unknown type". The type value names the type of the
+  module, also where the program declares another type of the same name:
+  `MatchesType`, `Subtype`, `Conforms` and `==` read that type. A set reads two
+  such values as two elements: when `pa` and `pb` are both `TypeFrom("Point")`
+  but name the `Point` types of two modules, `Set(pa, pb)` has two elements, and
+  `Set(pa) == Set(pb)`, `Element`, `Union`, `Intersection` and `SetMinus` read
+  them as two values. The list operators do too (CE-2920): `Unique([pa, pb])`
+  keeps both values, `pa in [pb]` and `Contains([pb], pa)` are false,
+  `IndexOf([pb], pa)` is `0`, and `Count`, `Dedup`, `Tally` and `ChunkBy` read
+  two values. Two types of one name in one type value are written `Point` and
+  `Point_2`. The text of the value is unchanged, so `isSame` and the hash are
+  too, and `TypeFrom(StringFrom(t))` reads the names in the current scope.
+  `DeclareType` refuses such a type value with `invalid-type-declaration` where
+  the current scope reads one of its names as another type, or as none.
 
-- **A type error names a type that the program cannot name with its
-  module** (CE-2818). In Epsil, a value of a private type `Square` of
-  `./shapes.epsil` given to a parameter of the type `Point` read "Expected
-  `Point`, got `Square`". It now reads "Expected `Point`, got
-  `Square (/shapes.epsil)`". The same holds for a type imported under
-  another name (`import Point as A`) and for a type that the program does
-  not import. A type that the program reads by its name keeps its name. An
-  error made in the code of a module names the types as the module reads
-  them.
+- **A type error names a type that the program cannot name with its module**
+  (CE-2818). In Epsil, a value of a private type `Square` of `./shapes.epsil`
+  given to a parameter of the type `Point` read "Expected `Point`, got
+  `Square`". It now reads "Expected `Point`, got `Square (/shapes.epsil)`". The
+  same holds for a type imported under another name (`import Point as A`) and
+  for a type that the program does not import. A type that the program reads by
+  its name keeps its name. An error made in the code of a module names the types
+  as the module reads them.
 
 - **Compiled JavaScript integrates a product of sines and cosines with
-  frequencies of irrational ratio over a half-line** (CE-2670, CE-2912).
-  The compiled `\int_0^\infty \frac{\sin t \cos(\sqrt2 t)}{t} dt` now
-  gives `0` within `10^{-15}`, and
+  frequencies of irrational ratio over a half-line** (CE-2670, CE-2912). The
+  compiled `\int_0^\infty \frac{\sin t \cos(\sqrt2 t)}{t} dt` now gives `0`
+  within `10^{-15}`, and
   `\int_0^\infty \frac{\sin t \cos(\sqrt3 t)}{\sqrt t} dt` gives
-  `-0.353290807010`, as `N()` does. Previously both gave `NaN`. A
-  frequency can read an input or the index of a sum: with an input `a`,
+  `-0.353290807010`, as `N()` does. Previously both gave `NaN`. A frequency can
+  read an input or the index of a sum: with an input `a`,
   `\int_0^\infty \frac{\sin t \cos(a t)}{t} dt` gives `0` for `a = √2`.
 
-- **A compiled integral whose integrand reads a name of the `vars`
-  option compiles** (CE-2922). With `vars: { a: '_.a' }`, as a plot host
-  maps a slider, `\int_0^1 \cos(a t)\,dt` now compiles to JavaScript and
-  to `interval-js`. Previously it fell back to the interpreter with the
-  reason "an integrand with an effect".
+- **A compiled integral whose integrand reads a name of the `vars` option
+  compiles** (CE-2922). With `vars: { a: '_.a' }`, as a plot host maps a slider,
+  `\int_0^1 \cos(a t)\,dt` now compiles to JavaScript and to `interval-js`.
+  Previously it fell back to the interpreter with the reason "an integrand with
+  an effect".
 
-- **A compiled numeric derivative whose function reads a name of the
-  `vars` option compiles** (CE-2924). With `vars: { a: '_.a' }`, as a
-  plot host maps a slider, `\frac{d}{dx}\operatorname{Zeta}(a x)`,
-  `\operatorname{ND}(t \mapsto \sin(a t^2), x)` and `f'(x)` of a function
-  `f` that reads `a` now compile to JavaScript. Previously they fell back
-  to the interpreter with the reason "a derivative with an effect".
+- **A compiled numeric derivative whose function reads a name of the `vars`
+  option compiles** (CE-2924). With `vars: { a: '_.a' }`, as a plot host maps a
+  slider, `\frac{d}{dx}\operatorname{Zeta}(a x)`,
+  `\operatorname{ND}(t \mapsto \sin(a t^2), x)` and `f'(x)` of a function `f`
+  that reads `a` now compile to JavaScript. Previously they fell back to the
+  interpreter with the reason "a derivative with an effect".
 
-- **A space after the condition of a quantifier separates it from the body,
-  as a comma does** (CE-2516). `\forall x \in S\; P(x)` now parses as
-  `["ForAll", ["Element", "x", "S"], ["Predicate", "P", "x"]]`. Previously
-  the space was read as a product, `["Element", "x", ["Multiply", "P", "S"]]`.
-  `\forall \epsilon > 0\; \exists \delta > 0\; |x| < \delta` nests the
-  `Exists` in the body of the `ForAll`. The spacing commands are `\,`, `\:`,
-  `\;`, `\enskip`, `\enspace`, `\quad` and `\qquad`. When the condition has
-  a space of its own, the wider space is the separator:
-  `\forall x \ge 2\,\pi\; \sin x \le 1` has the condition `x \ge 2\pi`. A
-  comma is still needed with the `\text{for all}` and `\text{there exists}`
-  forms, when only a space narrower than `\;` comes before a later comma
-  (`\forall x > 2\,y > 0, P(x)` keeps the condition `x > 2y > 0`), and
-  when a group in the condition holds another quantifier.
+- **A space after the condition of a quantifier separates it from the body, as a
+  comma does** (CE-2516). `\forall x \in S\; P(x)` now parses as
+  `["ForAll", ["Element", "x", "S"], ["Predicate", "P", "x"]]`. Previously the
+  space was read as a product, `["Element", "x", ["Multiply", "P", "S"]]`.
+  `\forall \epsilon > 0\; \exists \delta > 0\; |x| < \delta` nests the `Exists`
+  in the body of the `ForAll`. The spacing commands are `\,`, `\:`, `\;`,
+  `\enskip`, `\enspace`, `\quad` and `\qquad`. When the condition has a space of
+  its own, the wider space is the separator:
+  `\forall x \ge 2\,\pi\; \sin x \le 1` has the condition `x \ge 2\pi`. A comma
+  is still needed with the `\text{for all}` and `\text{there exists}` forms,
+  when only a space narrower than `\;` comes before a later comma
+  (`\forall x > 2\,y > 0, P(x)` keeps the condition `x > 2y > 0`), and when a
+  group in the condition holds another quantifier.
 
-- **A function that sums its argument has the type of the sum** (CE-2383).
-  With `h := xs ↦ Sum(xs)`, the call `h([(1, 2), (3, 4)])` now has the type
-  `tuple<integer, integer>`, the type of its value `(4, 6)`. Previously its
-  type was `number`. `Product(xs)` is typed the same way. A function
-  literal applied to a list, as in `Apply(xs ↦ Sum(xs), L)`, now has the
-  same type as the call of the named function.
+- **A function that sums its argument has the type of the sum** (CE-2383). With
+  `h := xs ↦ Sum(xs)`, the call `h([(1, 2), (3, 4)])` now has the type
+  `tuple<integer, integer>`, the type of its value `(4, 6)`. Previously its type
+  was `number`. `Product(xs)` is typed the same way. A function literal applied
+  to a list, as in `Apply(xs ↦ Sum(xs), L)`, now has the same type as the call
+  of the named function.
 
-- **`Map` over a composition calls the functions that the composition was
-  made with** (CE-1277). After `ce.assign('f', y ↦ 2y)`,
+- **`Map` over a composition calls the functions that the composition was made
+  with** (CE-1277). After `ce.assign('f', y ↦ 2y)`,
   `Map(Composition(f, Negate), L)` evaluated in a scope that declares another
-  `f` now gives `[-2, -4]` for `L = [1, 2]`, as `Apply(Composition(f,
-  Negate), x)` does. Previously it called the `f` of that scope.
+  `f` now gives `[-2, -4]` for `L = [1, 2]`, as
+  `Apply(Composition(f, Negate), x)` does. Previously it called the `f` of that
+  scope.
 
-- **`Derivative(f)` differentiates the `f` that the expression was made
-  with** (CE-2906). After `ce.assign('f', y ↦ y^3)`,
-  `Apply(Derivative(f), 2)` evaluated in a scope that declares another `f`
-  now gives `12`, and `ListFrom(Map(Derivative(f), [1, 2]))` gives
-  `[3, 12]`. Previously both differentiated the `f` of that scope.
+- **`Derivative(f)` differentiates the `f` that the expression was made with**
+  (CE-2906). After `ce.assign('f', y ↦ y^3)`, `Apply(Derivative(f), 2)`
+  evaluated in a scope that declares another `f` now gives `12`, and
+  `ListFrom(Map(Derivative(f), [1, 2]))` gives `[3, 12]`. Previously both
+  differentiated the `f` of that scope.
 
-- **A function can assign a local that a nested destructuring `let`
-  declares** (CE-1262). `function f() { let (a, (b, c)) = (1, (2, 3)); b = 5;
-  b }` now gives `5` when called. Previously `f()` gave the
-  `scope-not-declared` error, as if `b` were a variable outside `f`. A `_`
-  that skips a component of such an assignment, `(a, _) := (k, 2)`, no
-  longer gives that error either.
+- **A function can assign a local that a nested destructuring `let` declares**
+  (CE-1262). `function f() { let (a, (b, c)) = (1, (2, 3)); b = 5; b }` now
+  gives `5` when called. Previously `f()` gave the `scope-not-declared` error,
+  as if `b` were a variable outside `f`. A `_` that skips a component of such an
+  assignment, `(a, _) := (k, 2)`, no longer gives that error either.
 
-- **A call of a name declared as a number after the call was made is an
-  error** (CE-832). After `ce.box(['Add', ['g', 'x'], 1])` and then
-  `ce.declare('g', 'real')`, `evaluate()` gives the `expected-function`
-  error, and the call has the type `error`, as when the expression is made
-  after the declaration. Previously the call evaluated to itself, `Sum`
-  expanded it, and `NLimit` gave `NaN`.
+- **A call of a name declared as a number after the call was made is an error**
+  (CE-832). After `ce.box(['Add', ['g', 'x'], 1])` and then
+  `ce.declare('g', 'real')`, `evaluate()` gives the `expected-function` error,
+  and the call has the type `error`, as when the expression is made after the
+  declaration. Previously the call evaluated to itself, `Sum` expanded it, and
+  `NLimit` gave `NaN`.
 
-- **`parallel for` refuses a call of a top-level function variable that
-  prints** (CE-2724). With `let f = () => print(1)`, `epsil check` now
-  reports `parallel-effect` for `parallel for i in 1..2 { f() }`, and
-  `epsil check --effects` reports `console` for a function that calls
-  `f`. Previously the check read such a call as pure.
+- **`parallel for` refuses a call of a top-level function variable that prints**
+  (CE-2724). With `let f = () => print(1)`, `epsil check` now reports
+  `parallel-effect` for `parallel for i in 1..2 { f() }`, and
+  `epsil check --effects` reports `console` for a function that calls `f`.
+  Previously the check read such a call as pure.
 
-- **A protocol member imported under another name keeps its binding**
-  (CE-2702). After importing `area as measure`, a call to `measure`
-  reaches the imported member even when the caller defines its own
-  `area`. Canonical handlers receive the call name in `options.operator`.
+- **A protocol member imported under another name keeps its binding** (CE-2702).
+  After importing `area as measure`, a call to `measure` reaches the imported
+  member even when the caller defines its own `area`. Canonical handlers receive
+  the call name in `options.operator`.
 
-- **JavaScript integrals with a list of upper limits reuse a closed form**
-  when the scalar integral supports one (CE-2892). For example, a normal
-  CDF can evaluate the error function at each limit.
+- **JavaScript integrals with a list of upper limits reuse a closed form** when
+  the scalar integral supports one (CE-2892). For example, a normal CDF can
+  evaluate the error function at each limit.
 
 - **A local initializer can read an outer variable inside a transformer**
-  (CE-2848). With an outer `t = 4`, initializing a local `t` with
-  `Expand(2t)` or `Simplify(2t)` gives `8`.
+  (CE-2848). With an outer `t = 4`, initializing a local `t` with `Expand(2t)`
+  or `Simplify(2t)` gives `8`.
 
-- **Negating a point with undeclared coordinates restores its numeric
-  type** (CE-2872). Both `-(u, v)` and `-1 * (u, v)` have type
-  `tuple<number, number>`.
+- **Negating a point with undeclared coordinates restores its numeric type**
+  (CE-2872). Both `-(u, v)` and `-1 * (u, v)` have type `tuple<number, number>`.
 
-- **Compilation after leaving a scope** (CE-2880). A function parameter
-  can share a name with a caller input, such as the angle of a polar
-  curve, without causing a spurious conflict between definitions.
+- **Compilation after leaving a scope** (CE-2880). A function parameter can
+  share a name with a caller input, such as the angle of a polar curve, without
+  causing a spurious conflict between definitions.
 
 - **A predicate or a guard with side effects runs once per element** when a
-  `Filter`, a `TakeWhile`, a `DropWhile`, a comprehension or a `Map` of
-  them is assigned, given to `ListFrom`, `TupleFrom`, `SetFrom` or
-  `ArrayFrom`, or walked by a loop (CE-1128). With `keep` counting its
-  calls, `let v = [i for i in filter(1..3, keep)]` now calls `keep` 3
-  times. Previously it called it 6 times, or 9 when no element passed.
+  `Filter`, a `TakeWhile`, a `DropWhile`, a comprehension or a `Map` of them is
+  assigned, given to `ListFrom`, `TupleFrom`, `SetFrom` or `ArrayFrom`, or
+  walked by a loop (CE-1128). With `keep` counting its calls,
+  `let v = [i for i in filter(1..3, keep)]` now calls `keep` 3 times. Previously
+  it called it 6 times, or 9 when no element passed.
 
-- **A predicate with side effects runs once per element under `Take`,
-  `Drop`, `Rest`, `Reverse`, `Most`, the rotations, `Insert`, `DeleteAt`
-  and `ReplaceAt`** when the view is assigned (CE-2896). With `keep`
-  counting its calls, `let v = take(filter(1..3, keep), 5)` now calls `keep`
-  3 times, not 15, and `let v = reverse(filter(1..3, keep))` 3 times, not
-  54.
+- **A predicate with side effects runs once per element under `Take`, `Drop`,
+  `Rest`, `Reverse`, `Most`, the rotations, `Insert`, `DeleteAt` and
+  `ReplaceAt`** when the view is assigned (CE-2896). With `keep` counting its
+  calls, `let v = take(filter(1..3, keep), 5)` now calls `keep` 3 times, not 15,
+  and `let v = reverse(filter(1..3, keep))` 3 times, not 54.
 
-- **An Epsil program that nests a list or a dictionary in itself many times
-  no longer runs out of memory** (CE-2852). After
-  `let t: list = [sinn(0), 0]` and `for i in 1..40 { t = [t, t] }`,
-  `executeEpsil()` crashed the process: each read of `t` made a new copy
-  of the whole value. A list or a dictionary that a value holds at several
-  positions is now evaluated once, and the program runs in less than
-  0.1 s. The same applies to a mutable array in the first list, and to
-  `d = {"a" -> d, "b" -> d}`. A shared list or dictionary that makes a
-  random draw is still evaluated at each position.
+- **An Epsil program that nests a list or a dictionary in itself many times no
+  longer runs out of memory** (CE-2852). After `let t: list = [sinn(0), 0]` and
+  `for i in 1..40 { t = [t, t] }`, `executeEpsil()` crashed the process: each
+  read of `t` made a new copy of the whole value. A list or a dictionary that a
+  value holds at several positions is now evaluated once, and the program runs
+  in less than 0.1 s. The same applies to a mutable array in the first list, and
+  to `d = {"a" -> d, "b" -> d}`. A shared list or dictionary that makes a random
+  draw is still evaluated at each position.
 
-- **A pipe over a parameter is typed by the parameter, not by a global of
-  the same name** (CE-40). With a global `let xs: list<string> = ["a"]`,
+- **A pipe over a parameter is typed by the parameter, not by a global of the
+  same name** (CE-40). With a global `let xs: list<string> = ["a"]`,
   `let f = (xs) => (xs |> sort) + 1` now gives no error report, and
-  `f([3, 1, 2])` is `[2, 3, 4]`. A parameter named as a library operator,
-  as in `["Function", ["Pipe", 16, "Sqrt"], "Sqrt"]`, is no longer typed
-  as that operator.
+  `f([3, 1, 2])` is `[2, 3, 4]`. A parameter named as a library operator, as in
+  `["Function", ["Pipe", 16, "Sqrt"], "Sqrt"]`, is no longer typed as that
+  operator.
 
 ## 0.218.0 _2026-12-11_
 
 ### Breaking Changes
 
-- **`N` accepts real precision and accuracy goals** (CE-2806). Precision
-  is truncated and accuracy is rounded up. A complex precision with a
-  nonzero imaginary part no longer silently supplies its real part.
-  A symbolic precision leaves the call unevaluated until its value is known.
+- **`N` accepts real precision and accuracy goals** (CE-2806). Precision is
+  truncated and accuracy is rounded up. A complex precision with a nonzero
+  imaginary part no longer silently supplies its real part. A symbolic precision
+  leaves the call unevaluated until its value is known.
 
-- **`Derivative` requires nonnegative integer orders** (CE-2812). A
-  complex, fractional or negative literal order now gives a type error.
-  A symbolic order stays unevaluated until its value is known.
+- **`Derivative` requires nonnegative integer orders** (CE-2812). A complex,
+  fractional or negative literal order now gives a type error. A symbolic order
+  stays unevaluated until its value is known.
 - **`Count` checks the levels of a nested list** (CE-2808). Fractional or
-  complex levels no longer select a different level by rounding. Level zero
-  is available in a list specification such as `[0]`.
+  complex levels no longer select a different level by rounding. Level zero is
+  available in a list specification such as `[0]`.
 
-- **Rounding steps, digit bases and widths, and other settings now take a
-  single value.** `round([1.2, 2.5], 0.5)` still rounds both values.
-  To vary a setting, use a pipe such as
-  `[2, 8] |> w => integerString(5, 2, w)` in Epsil. The affected arguments
-  are the step of `Round`, `Floor`, `Ceil` and `Truncate`, the base and
-  length of `IntegerDigits`, `IntegerString` and `DigitCount`, the base of
-  `DigitSum`, the tolerance of `Rationalize`, the term count of
-  `ContinuedFraction`, the offset of `Mod`, the degree of `ComplexRoots`,
-  the branch of `LambertW`, the derivative orders of `HurwitzZeta` and
-  `JacobiTheta`, the index of `JacobiTheta` and the modulus and character
-  index of `DirichletCharacter` and `DirichletL`.
+- **Rounding steps, digit bases and widths, and other settings now take a single
+  value.** `round([1.2, 2.5], 0.5)` still rounds both values. To vary a setting,
+  use a pipe such as `[2, 8] |> w => integerString(5, 2, w)` in Epsil. The
+  affected arguments are the step of `Round`, `Floor`, `Ceil` and `Truncate`,
+  the base and length of `IntegerDigits`, `IntegerString` and `DigitCount`, the
+  base of `DigitSum`, the tolerance of `Rationalize`, the term count of
+  `ContinuedFraction`, the offset of `Mod`, the degree of `ComplexRoots`, the
+  branch of `LambertW`, the derivative orders of `HurwitzZeta` and
+  `JacobiTheta`, the index of `JacobiTheta` and the modulus and character index
+  of `DirichletCharacter` and `DirichletL`.
 - **Color constructors reject non-real channels and opacity.**
-  `ColorToString(Rgb(Sqrt(-1), 0, 0))` now reports `incompatible-type`
-  instead of silently returning black (CE-2836).
+  `ColorToString(Rgb(Sqrt(-1), 0, 0))` now reports `incompatible-type` instead
+  of silently returning black (CE-2836).
 - **The signatures of `ChineseRemainder`, `IntegerPartitions`, `Quantile`,
-  `LinearRegression` and `PolynomialFit` check their inputs more closely.**
-  For example, a string in a sample or a fractional polynomial degree can
-  now give an `incompatible-type` error when the expression is built.
+  `LinearRegression` and `PolynomialFit` check their inputs more closely.** For
+  example, a string in a sample or a fractional polynomial degree can now give
+  an `incompatible-type` error when the expression is built.
 
-- **`Complex` requires real-valued components.**
-  `Complex(Complex(1, 2), 3)` previously could give `1 + 3i` and now
-  gives an `incompatible-type` error (CE-2824). Use `a + i*b` to combine
-  genuinely complex operands.
+- **`Complex` requires real-valued components.** `Complex(Complex(1, 2), 3)`
+  previously could give `1 + 3i` and now gives an `incompatible-type` error
+  (CE-2824). Use `a + i*b` to combine genuinely complex operands.
 - **`Chop` now takes a single nonnegative real tolerance.**
-  `Chop(0.008, [0.01, 0.001])` previously gave `[0, 0.008]` and now
-  gives an `incompatible-type` error. Use one tolerance for a whole input
-  collection, or map `Chop` explicitly to apply separate tolerances.
+  `Chop(0.008, [0.01, 0.001])` previously gave `[0, 0.008]` and now gives an
+  `incompatible-type` error. Use one tolerance for a whole input collection, or
+  map `Chop` explicitly to apply separate tolerances.
 
 ### New Features
 
-- **Epsil quantity literals.** Write `2 m`, `36 km/h` or `9.81 m/s^2`.
-  The space separates the magnitude from the unit. `2m` still multiplies
-  by the variable `m`.
+- **Epsil quantity literals.** Write `2 m`, `36 km/h` or `9.81 m/s^2`. The space
+  separates the magnitude from the unit. `2m` still multiplies by the variable
+  `m`.
 
 ### Improvements
 
 - **Defining Epsil functions leaves unused library operators unloaded**
-  (CE-2870). Installing a function such as `function twice(x) { x + x }`
-  no longer builds unrelated operators such as `BesselJ`.
+  (CE-2870). Installing a function such as `function twice(x) { x + x }` no
+  longer builds unrelated operators such as `BesselJ`.
 - **JavaScript compilation accepts a list of upper limits for a definite
-  integral** (CE-2868). With `G` declared as `list<number>`, the integral
-  of `t` from 0 to `G` now compiles and gives `[2, 8]` for `G = [2, 4]`.
-- **Editors can supply their own LaTeX commands for Epsil completion.**
-  Pass `latexCommands` to `epsilCompletions()` to replace the suggestions
-  in `$…$` islands. Omit it to keep the engine's commands.
-- **Epsil completion searches descriptions and keywords of names defined
-  by the host or a prelude.** Typing `radiu` finds a prelude function
-  named `circle` when its `///` comment mentions the radius.
-- **A direct read of a JavaScript `Map` at a known position in bounds
-  calls the callback once** (CE-1806). For numeric and boolean elements,
-  `First`, `Last` and constant indices can skip the mapped array, including
-  when the callback calls the host or makes a random draw.
+  integral** (CE-2868). With `G` declared as `list<number>`, the integral of `t`
+  from 0 to `G` now compiles and gives `[2, 8]` for `G = [2, 4]`.
+- **Editors can supply their own LaTeX commands for Epsil completion.** Pass
+  `latexCommands` to `epsilCompletions()` to replace the suggestions in `$…$`
+  islands. Omit it to keep the engine's commands.
+- **Epsil completion searches descriptions and keywords of names defined by the
+  host or a prelude.** Typing `radiu` finds a prelude function named `circle`
+  when its `///` comment mentions the radius.
+- **A direct read of a JavaScript `Map` at a known position in bounds calls the
+  callback once** (CE-1806). For numeric and boolean elements, `First`, `Last`
+  and constant indices can skip the mapped array, including when the callback
+  calls the host or makes a random draw.
 
 - **JavaScript compiles more plot formulas by reference.** A host compile
-  handler can see the numeric list passed to a union parameter (CE-2756).
-  A function can also map over a numeric list literal made from untyped
-  parameters on JavaScript, interval JavaScript and GLSL.
-- **JavaScript comprehensions can read a seeded random list whose length
-  depends on an input.** Each read site reuses the draws while the count
-  stays the same (CE-2864).
+  handler can see the numeric list passed to a union parameter (CE-2756). A
+  function can also map over a numeric list literal made from untyped parameters
+  on JavaScript, interval JavaScript and GLSL.
+- **JavaScript comprehensions can read a seeded random list whose length depends
+  on an input.** Each read site reuses the draws while the count stays the same
+  (CE-2864).
 - **Converting a list of colours to OKLab takes one conversion pass on
   JavaScript.** The 31-colour HSV example now emits 3 loops including
   construction, down from 79 (CE-2862).
 
 - **The limit of `Sign` at infinity now evaluates.**
   `\lim_{x\to\infty}\operatorname{sgn}(x)` is now `1`, and it is `-1` at
-  `-\infty`. So an integral with an infinite bound whose antiderivative
-  has a `Sign` term now has a value: `\int_c^\infty |x|e^{-x}\,dx` stayed
-  unevaluated, and now gives `(c + 1)e^{-c}` for `c ≥ 0` and
-  `2 - (c + 1)e^{-c}` for `c < 0`, in one expression (CE-2664).
+  `-\infty`. So an integral with an infinite bound whose antiderivative has a
+  `Sign` term now has a value: `\int_c^\infty |x|e^{-x}\,dx` stayed unevaluated,
+  and now gives `(c + 1)e^{-c}` for `c ≥ 0` and `2 - (c + 1)e^{-c}` for `c < 0`,
+  in one expression (CE-2664).
 - **`Quantile` accepts a list of probabilities for one sample or distribution.**
   `Quantile([1, 2, 3], [0, 1/2, 1])` gives `[1, 2, 3]`.
-- **The fit signatures distinguish coefficients from a fitted expression.**
-  With a column `ys: list<real>`, `linearRegression([1, 2, 3], ys)` has
-  type `tuple<number, number>` (CE-2804).
+- **The fit signatures distinguish coefficients from a fitted expression.** With
+  a column `ys: list<real>`, `linearRegression([1, 2, 3], ys)` has type
+  `tuple<number, number>` (CE-2804).
 - **`NotApproxEqual` declares its Boolean result and requires at least one
   argument** (CE-2838).
-- **`OPERATORS.json` now reports the correct arity for 20 operators.**
-  For example, `Take` and `Chunk` each take two arguments, and `Rational`
-  accepts one or two. Previously, the catalog listed all three as unary.
+- **`OPERATORS.json` now reports the correct arity for 20 operators.** For
+  example, `Take` and `Chunk` each take two arguments, and `Rational` accepts
+  one or two. Previously, the catalog listed all three as unary.
 
 - **A correct type on a local variable no longer stops a function from
-  compiling.** A local declared with a type that its value satisfies and
-  that states no lane, such as `number`, `any`, `tuple` or `collection`,
-  now compiles as the same local with no type. In Epsil,
-  `function g(x: real) -> real { let u: number = x + 1; 2 * u }` fell back
-  to the interpreter, and now compiles and gives `8` at `x = 3`. In the
-  `bigint` compile mode, a function declared `-> real` whose body is an
-  integer now compiles and returns a `bigint`, as with no declared result.
-- **A function whose parameter has no type now compiles when it gives a
-  value made from that parameter to a parameter of a union type.** In
-  Epsil, with `function sc(k: real | tuple<real, real>) -> real`, the
-  function `(t) => sc(t / 100 + 1)` fell back to the interpreter, and now
-  compiles to JavaScript, as `(t: real) => sc(t / 100 + 1)` did. So does
+  compiling.** A local declared with a type that its value satisfies and that
+  states no lane, such as `number`, `any`, `tuple` or `collection`, now compiles
+  as the same local with no type. In Epsil,
+  `function g(x: real) -> real { let u: number = x + 1; 2 * u }` fell back to
+  the interpreter, and now compiles and gives `8` at `x = 3`. In the `bigint`
+  compile mode, a function declared `-> real` whose body is an integer now
+  compiles and returns a `bigint`, as with no declared result.
+- **A function whose parameter has no type now compiles when it gives a value
+  made from that parameter to a parameter of a union type.** In Epsil, with
+  `function sc(k: real | tuple<real, real>) -> real`, the function
+  `(t) => sc(t / 100 + 1)` fell back to the interpreter, and now compiles to
+  JavaScript, as `(t: real) => sc(t / 100 + 1)` did. So does
   `(t) => sc((t / 100 + 1, 2))`.
-- **A function with a parameter of a union type that includes a collection
-  now compiles when a list that it makes goes to a function of the host.**
-  In Epsil, with `function rr(w: real, radius: real | dictionary = 0)` whose
-  body makes a figure from the list `[0, 0, w, 1, 0]`, the function
+- **A function with a parameter of a union type that includes a collection now
+  compiles when a list that it makes goes to a function of the host.** In Epsil,
+  with `function rr(w: real, radius: real | dictionary = 0)` whose body makes a
+  figure from the list `[0, 0, w, 1, 0]`, the function
   `(t: real) => draw(rr(t / 100 + 1))` fell back to the interpreter, and now
   compiles to JavaScript, as it did with `radius: real` (CE-2734). The same
   applies to `radius: real | tuple<real, real>`.
-- **An integral with an infinite bound of a piecewise function now
-  evaluates.** The integrand is split at the conditions of its `If`,
-  `Which`, `Min` or `Max`, as for finite bounds, and the cells that reach
-  the infinite bound are improper integrals. The integral of the density of
-  an exponential distribution on `[0, ∞)`,
-  `Integrate(PDF(ExponentialDistribution(2), x), (x, 0, oo))`, stayed
-  unevaluated, and is now `1`. So is the integral of the density of a
-  uniform distribution on the real line. An integrand with infinitely many
-  cuts on the interval, such as `If(sin(x) > 0, 1, 0)` on `[0, ∞)`, stays
-  unevaluated.
+- **An integral with an infinite bound of a piecewise function now evaluates.**
+  The integrand is split at the conditions of its `If`, `Which`, `Min` or `Max`,
+  as for finite bounds, and the cells that reach the infinite bound are improper
+  integrals. The integral of the density of an exponential distribution on
+  `[0, ∞)`, `Integrate(PDF(ExponentialDistribution(2), x), (x, 0, oo))`, stayed
+  unevaluated, and is now `1`. So is the integral of the density of a uniform
+  distribution on the real line. An integrand with infinitely many cuts on the
+  interval, such as `If(sin(x) > 0, 1, 0)` on `[0, ∞)`, stays unevaluated.
 
 ### Behavior Changes
 
 - **A multiple of a point whose coordinates are undeclared symbols, plus a
-  number or a list of numbers, is an error again** (CE-2742). With `u` and
-  `v` not declared, `2(u, v) + 1` and `2(u, v) + [1, 2]` now give an
-  `incompatible-type` error when the expression is built, as in 0.215.0.
-  In 0.217.0 the first was a valid expression. `(u, v) + 1` is still a
-  valid expression, and its type is now `error`, not
+  number or a list of numbers, is an error again** (CE-2742). With `u` and `v`
+  not declared, `2(u, v) + 1` and `2(u, v) + [1, 2]` now give an
+  `incompatible-type` error when the expression is built, as in 0.215.0. In
+  0.217.0 the first was a valid expression. `(u, v) + 1` is still a valid
+  expression, and its type is now `error`, not
   `integer | tuple<unknown, unknown>`. Its value is an error, as before.
 - **Epsil now reports mismatched nominal types before execution** (CE-2816).
-  With `type celsius = number` and `type fahrenheit = number`, the editor
-  flags `let t: celsius = fahrenheit(32)`. If two modules declare types of
-  the same name, the diagnostic identifies both modules.
-- **The integration rules handle more logarithmic, hyperbolic and error
-  function integrals.** For example, `Erf(2x)/x` now has a closed form
-  using `HypergeometricPFQ`. The new function accepts two parameter lists,
-  supports differentiation in the argument and evaluates convergent real
-  series with positive lower parameters within a term budget.
-- **Fungrim identities can have alternative or negated conditions.**
-  Select `classes: ['representation', 'inequality']` in `loadIdentities`
-  to simplify selected sums, products, limits, integrals and comparisons.
-  For a nonnegative integer n, the sum of the Fibonacci numbers from
-  index 0 through n now simplifies to `Fibonacci(n + 2) − 1` with these rules.
+  With `type celsius = number` and `type fahrenheit = number`, the editor flags
+  `let t: celsius = fahrenheit(32)`. If two modules declare types of the same
+  name, the diagnostic identifies both modules.
+- **The integration rules handle more logarithmic, hyperbolic and error function
+  integrals.** For example, `Erf(2x)/x` now has a closed form using
+  `HypergeometricPFQ`. The new function accepts two parameter lists, supports
+  differentiation in the argument and evaluates convergent real series with
+  positive lower parameters within a term budget.
+- **Fungrim identities can have alternative or negated conditions.** Select
+  `classes: ['representation', 'inequality']` in `loadIdentities` to simplify
+  selected sums, products, limits, integrals and comparisons. For a nonnegative
+  integer n, the sum of the Fibonacci numbers from index 0 through n now
+  simplifies to `Fibonacci(n + 2) − 1` with these rules.
 
-- **Setting `ce.latexOptions = { imaginaryUnit: "j" }` frees `i` for use as
-  a variable** (CE-2772). A declaration or local index can shadow `j`.
-  LaTeX uses `\imaginaryJ` for the constant and Epsil prints `j`.
-- **Automatic LaTeX notation applies `avoidExponentsInRange` to floats**
-  even when their original spelling has no exponent. Plain exact integers
-  keep their digits (CE-2822).
+- **Setting `ce.latexOptions = { imaginaryUnit: "j" }` frees `i` for use as a
+  variable** (CE-2772). A declaration or local index can shadow `j`. LaTeX uses
+  `\imaginaryJ` for the constant and Epsil prints `j`.
+- **Automatic LaTeX notation applies `avoidExponentsInRange` to floats** even
+  when their original spelling has no exponent. Plain exact integers keep their
+  digits (CE-2822).
 
-- **A callback that must return one number for a list now rejects a
-  function that maps over the list** (CE-2842). Passing a function of
-  type `(broadcastable<real>) -> real` where `(list<real>) -> real` is
-  required now reports `incompatible-type`. Previously the caller could
-  receive a list of numbers.
-- **JavaScript now compiles more list and dictionary operations.**
-  A chain such as `0 <= L <= 3` gives a boolean mask for a flat numeric
-  list. An `if` can select masks of different lengths, including an empty
-  one. For dictionaries with known keys, `keys(d)` and `length(d)` now
-  compile. `Flatten(g, 0)` preserves the rows of a ragged numeric list.
-  These expressions previously fell back to the interpreter.
+- **A callback that must return one number for a list now rejects a function
+  that maps over the list** (CE-2842). Passing a function of type
+  `(broadcastable<real>) -> real` where `(list<real>) -> real` is required now
+  reports `incompatible-type`. Previously the caller could receive a list of
+  numbers.
+- **JavaScript now compiles more list and dictionary operations.** A chain such
+  as `0 <= L <= 3` gives a boolean mask for a flat numeric list. An `if` can
+  select masks of different lengths, including an empty one. For dictionaries
+  with known keys, `keys(d)` and `length(d)` now compile. `Flatten(g, 0)`
+  preserves the rows of a ragged numeric list. These expressions previously fell
+  back to the interpreter.
 - **`PolynomialDegree` and the other polynomial operators refuse an absent
   argument** (CE-2648), as `Expand` and `Factor` refuse it.
   `PolynomialDegree(At(["a", "b"], 5), x)` gave `0` and
   `PolynomialGCD(At(["a", "b"], 5), x)` gave `1`; each is now the error
-  `incompatible-type` that names the operator and the position of the
-  argument. The same applies to `CoefficientList`, `PolynomialQuotient`,
-  `PolynomialRemainder`, `PolynomialRoots`, `Discriminant`, `Resultant`
-  and to the list argument of `GroebnerBasis`.
-- **Completing a partial call with a missing point gives the same type
-  as passing both arguments at once.** The result now has type `missing`
-  instead of `error` (CE-2840).
-- **Epsil completion respects declared parameter types.** A list no longer
-  ranks as a match for a `real` argument. A pipe can still apply a scalar
-  function to each element. When clauses disagree on an argument type,
-  completion leaves it unset so editors can show all valid candidates.
+  `incompatible-type` that names the operator and the position of the argument.
+  The same applies to `CoefficientList`, `PolynomialQuotient`,
+  `PolynomialRemainder`, `PolynomialRoots`, `Discriminant`, `Resultant` and to
+  the list argument of `GroebnerBasis`.
+- **Completing a partial call with a missing point gives the same type as
+  passing both arguments at once.** The result now has type `missing` instead of
+  `error` (CE-2840).
+- **Epsil completion respects declared parameter types.** A list no longer ranks
+  as a match for a `real` argument. A pipe can still apply a scalar function to
+  each element. When clauses disagree on an argument type, completion leaves it
+  unset so editors can show all valid candidates.
 - **A quadratic root close to zero relative to the other root keeps its
   significant digits.** With `b = 2^180`, the numerical value of
   `PolynomialRoot(x^2 + b*x + b, x, 2)` was `0` and is now about `−1`.
-- **A quantile distinguishes probabilities just below one from one.**
-  At `1 − 10^−18`, the numerical quantile of `BinomialDistribution(100, 1/2)`
-  was `100` and is now `91`. For `GeometricDistribution(1/2)` it was
-  infinite and is now `59`.
-- **Binomial, geometric and negative binomial probabilities keep their
-  endpoint cases through substitution.** `PDF(BinomialDistribution(3, 1), 3)`
-  now gives `1` instead of `NaN`. Substituting `n = 2` into the evaluated
-  `CDF(BinomialDistribution(n, 1/2), 3)` now gives `1` instead of an
-  unevaluated expression.
+- **A quantile distinguishes probabilities just below one from one.** At
+  `1 − 10^−18`, the numerical quantile of `BinomialDistribution(100, 1/2)` was
+  `100` and is now `91`. For `GeometricDistribution(1/2)` it was infinite and is
+  now `59`.
+- **Binomial, geometric and negative binomial probabilities keep their endpoint
+  cases through substitution.** `PDF(BinomialDistribution(3, 1), 3)` now gives
+  `1` instead of `NaN`. Substituting `n = 2` into the evaluated
+  `CDF(BinomialDistribution(n, 1/2), 3)` now gives `1` instead of an unevaluated
+  expression.
 - **Compiled JavaScript evaluates each draw in an array once.**
-  `ArrayFrom(Repeat(Random(), 4), "real")` used to copy a single draw
-  across all four cells. It now draws four times, as the interpreter does.
-  Reading an element from a range of cells also constructs the source
-  array once instead of twice.
+  `ArrayFrom(Repeat(Random(), 4), "real")` used to copy a single draw across all
+  four cells. It now draws four times, as the interpreter does. Reading an
+  element from a range of cells also constructs the source array once instead of
+  twice.
 
-- **In Epsil, a named argument of a protocol member with the name of a
-  library function must be a name of the library function when the first
-  argument has no implementation of the member.** With a member
-  `take(self: Self, n: integer)`, `take([1, 2, 3], n: 2)` gave `[1, 2]`,
-  and now gives the error `argument-name-unknown` for `n`. Write
-  `take([1, 2, 3], count: 2)` or `take([1, 2, 3], 2)`.
+- **In Epsil, a named argument of a protocol member with the name of a library
+  function must be a name of the library function when the first argument has no
+  implementation of the member.** With a member `take(self: Self, n: integer)`,
+  `take([1, 2, 3], n: 2)` gave `[1, 2]`, and now gives the error
+  `argument-name-unknown` for `n`. Write `take([1, 2, 3], count: 2)` or
+  `take([1, 2, 3], 2)`.
 
-- **The type of a dictionary literal is the record of its keys for every
-  key.** A key that is not a plain name, or that the type syntax reads as a
-  value, gave `dictionary<T>`: `ce.box({ dict: { 'a b': 1 } }).type` was
-  `dictionary<integer>`, and is now ``record{`a b`: integer}``. The record
-  type is a subtype of `dictionary<T>`, so a value that matched
-  `dictionary<integer>` still matches it. `typeToString` writes a record key
-  `true`, `false`, `NaN`, `Infinity`, `oo` or `Indeterminate` in backticks.
-- **In Epsil, a `const` with no value is an error.** No assignment can give
-  a constant a value, so `const c` could never be read: `epsil check`
-  accepted `const c` and `const c: integer`, and a read of `c` was a
-  run-time error. The declaration is now the static error
-  `declaration-without-value`: write `const c = …`, or `let c` when a later
-  statement assigns it. A MathJSON `Declare` with the attribute
-  `constant: True` and no value is the same error in a `Block`, with the
-  payload `["c", "constant"]`. A `let` with no value stays valid.
+- **The type of a dictionary literal is the record of its keys for every key.**
+  A key that is not a plain name, or that the type syntax reads as a value, gave
+  `dictionary<T>`: `ce.box({ dict: { 'a b': 1 } }).type` was
+  `dictionary<integer>`, and is now ``record{`a b`: integer}``. The record type
+  is a subtype of `dictionary<T>`, so a value that matched `dictionary<integer>`
+  still matches it. `typeToString` writes a record key `true`, `false`, `NaN`,
+  `Infinity`, `oo` or `Indeterminate` in backticks.
+- **In Epsil, a `const` with no value is an error.** No assignment can give a
+  constant a value, so `const c` could never be read: `epsil check` accepted
+  `const c` and `const c: integer`, and a read of `c` was a run-time error. The
+  declaration is now the static error `declaration-without-value`: write
+  `const c = …`, or `let c` when a later statement assigns it. A MathJSON
+  `Declare` with the attribute `constant: True` and no value is the same error
+  in a `Block`, with the payload `["c", "constant"]`. A `let` with no value
+  stays valid.
 - **The `solve()` method of an expression reads the value of a symbol whose
   value holds an unknown** (CE-2788), as the `Solve` operator does. With
-  `P := x^2 - 4`, `(P = 0).solve("x")` gave `null` and now gives `[2, -2]`,
-  and `(P + x = 0).solve("x")` gave `[4 - x^2]` and now gives the two
-  roots. A symbol whose value holds no unknown keeps its name.
+  `P := x^2 - 4`, `(P = 0).solve("x")` gave `null` and now gives `[2, -2]`, and
+  `(P + x = 0).solve("x")` gave `[4 - x^2]` and now gives the two roots. A
+  symbol whose value holds no unknown keeps its name.
 - **`Solve`, `NSolve`, `Integrate` and `Limit` read the body of a called
   function by name, as `D` does.** A symbol of the body with the name of the
-  unknown or of the variable is that unknown or variable. With
-  `g := a ↦ a·x^2`, `∫_0^1 g(2) dx` gave `2x^2` and now gives `2/3`, and
-  `Solve(g(2) = 8, x)` stayed unevaluated and now gives `[2, -2]`. A function
-  with no parameter is read the same way: in Epsil,
-  `function f() { 3x^2 - 2x - 4 }` then `solve(f(), x)` now gives the two
-  roots. With `h := a ↦ a - k`, `Solve(h(k) = 1, k)` gave `[k + 1]` and now
-  gives `[]`, the solutions of `k - k = 1`. The `solve()` method of an
-  expression reads the body the same way, and so do these operators and `D`
-  for a function reached through an alias (`let f = g`, read through the
-  binding of `g` where the alias was assigned): `D(f(2), x)` gave `0` and
-  now gives `4x`. `D`, `Integrate` and `Limit` also read a symbol whose
-  value calls the function (`G := g(2)`). When the body of a call that these
-  operators cannot expand (a body of several statements, a recursive
-  function, a member of a protocol, a function passed as an argument or
-  through a pipe) reads the unknown or the variable, the operator stays
-  unevaluated: in Epsil, with
-  `function h(a) { let b = a + 1; b*x - 2 }`, `integrate(h(1), x, 0, 1)`
-  gave `2(x - 1)` and `integrate(expand(h(1)), x, 0, 1)` gave `2x - 2`
-  (the call was taken for a constant, and the value is `-1`); both now stay
-  unevaluated. On the numeric route, an integral or a limit stays
-  unevaluated when its operand, with the bodies expanded, reads one name
-  through two bindings (the parameter `k` of an enclosing function and the
-  global `k` that the body reads). `Sum`, `Product` and the other iteration
-  operators are not changed: their index is not a symbol of a called body.
+  unknown or of the variable is that unknown or variable. With `g := a ↦ a·x^2`,
+  `∫_0^1 g(2) dx` gave `2x^2` and now gives `2/3`, and `Solve(g(2) = 8, x)`
+  stayed unevaluated and now gives `[2, -2]`. A function with no parameter is
+  read the same way: in Epsil, `function f() { 3x^2 - 2x - 4 }` then
+  `solve(f(), x)` now gives the two roots. With `h := a ↦ a - k`,
+  `Solve(h(k) = 1, k)` gave `[k + 1]` and now gives `[]`, the solutions of
+  `k - k = 1`. The `solve()` method of an expression reads the body the same
+  way, and so do these operators and `D` for a function reached through an alias
+  (`let f = g`, read through the binding of `g` where the alias was assigned):
+  `D(f(2), x)` gave `0` and now gives `4x`. `D`, `Integrate` and `Limit` also
+  read a symbol whose value calls the function (`G := g(2)`). When the body of a
+  call that these operators cannot expand (a body of several statements, a
+  recursive function, a member of a protocol, a function passed as an argument
+  or through a pipe) reads the unknown or the variable, the operator stays
+  unevaluated: in Epsil, with `function h(a) { let b = a + 1; b*x - 2 }`,
+  `integrate(h(1), x, 0, 1)` gave `2(x - 1)` and
+  `integrate(expand(h(1)), x, 0, 1)` gave `2x - 2` (the call was taken for a
+  constant, and the value is `-1`); both now stay unevaluated. On the numeric
+  route, an integral or a limit stays unevaluated when its operand, with the
+  bodies expanded, reads one name through two bindings (the parameter `k` of an
+  enclosing function and the global `k` that the body reads). `Sum`, `Product`
+  and the other iteration operators are not changed: their index is not a symbol
+  of a called body.
 
-- **`Expand`, `Factor` and the other transformers expand a call of a
-  function with no parameter, and rename an index that a called body
-  reads.** In Epsil, with `function f() { 3x^2 - 12 }`, `expand(f() * x)`
-  gave `x * f()` and now gives `3x^3 - 12x`, and `factor(f())` gave `f()`
-  and now gives `3(x - 2)(x + 2)`. With `g := a ↦ a·k·x`,
-  `Expand(Σ_{k=1}^{3} g(k))` gave `Σ_{k=1}^{3} k·k·x`, where the `k` of the
-  body had become the index, and now gives `Σ_{k_1=1}^{3} k_1·k·x`. An
-  index of the called body is renamed when an argument holds its name: with
-  `T := n ↦ Σ_{k=1}^{n} k`, `Expand(T(k)·x)` gave `x·T(k)` and now gives
-  `x·Σ_{k_1=1}^{k} k_1`. Such a fresh index name can show in a result of
-  `Expand`, `Factor`, `Together` and the polynomial operators:
+- **`Expand`, `Factor` and the other transformers expand a call of a function
+  with no parameter, and rename an index that a called body reads.** In Epsil,
+  with `function f() { 3x^2 - 12 }`, `expand(f() * x)` gave `x * f()` and now
+  gives `3x^3 - 12x`, and `factor(f())` gave `f()` and now gives
+  `3(x - 2)(x + 2)`. With `g := a ↦ a·k·x`, `Expand(Σ_{k=1}^{3} g(k))` gave
+  `Σ_{k=1}^{3} k·k·x`, where the `k` of the body had become the index, and now
+  gives `Σ_{k_1=1}^{3} k_1·k·x`. An index of the called body is renamed when an
+  argument holds its name: with `T := n ↦ Σ_{k=1}^{n} k`, `Expand(T(k)·x)` gave
+  `x·T(k)` and now gives `x·Σ_{k_1=1}^{k} k_1`. Such a fresh index name can show
+  in a result of `Expand`, `Factor`, `Together` and the polynomial operators:
   `CoefficientList(T(k)·x^2 + x, x)` gave `[T(k), 1, 0]` and now gives
-  `[Σ_{k_1=1}^{k} k_1, 1, 0]`. These operators also expand a call through
-  an alias: with `f := g`, `Expand(f(2)·(x + 1))` gave `x·f(2) + f(2)` and
-  now gives `2x^3 + 2x^2`, and `PolynomialDegree(f(2), x)` gave `0` and now
-  gives `2`.
+  `[Σ_{k_1=1}^{k} k_1, 1, 0]`. These operators also expand a call through an
+  alias: with `f := g`, `Expand(f(2)·(x + 1))` gave `x·f(2) + f(2)` and now
+  gives `2x^3 + 2x^2`, and `PolynomialDegree(f(2), x)` gave `0` and now gives
+  `2`.
 
-- **The precision and accuracy goals of `N` are a tuple, `N(x, (p, a))`: a
-  list or another collection is no longer a goal.** `N(Pi, [4, 5])` gave
-  `3.142` and is now a type error; `N(Pi, (4, 5))` is `3.142`.
-  `N(Pi, Range(4, 5))`, or a symbol whose value is the list `[4, 5]`, now
-  stays unevaluated. `TupleFrom` makes a goal of a computed collection:
-  `N(Pi, TupleFrom(Range(4, 5)))` is `3.142`. The signature of `N` now
-  states the goal: `(any, (integer | tuple<integer<1..> | +oo, integer | +oo>)?) ->
-  unknown`, where it gave `list<number>`.
+- **The precision and accuracy goals of `N` are a tuple, `N(x, (p, a))`: a list
+  or another collection is no longer a goal.** `N(Pi, [4, 5])` gave `3.142` and
+  is now a type error; `N(Pi, (4, 5))` is `3.142`. `N(Pi, Range(4, 5))`, or a
+  symbol whose value is the list `[4, 5]`, now stays unevaluated. `TupleFrom`
+  makes a goal of a computed collection: `N(Pi, TupleFrom(Range(4, 5)))` is
+  `3.142`. The signature of `N` now states the goal:
+  `(any, (integer | tuple<integer<1..> | +oo, integer | +oo>)?) -> unknown`,
+  where it gave `list<number>`.
 
 - **In a pipe, a function of one element is now applied to each element of a
   list: a function that returns a boolean filters, and any other function
-  maps.** `[1, 2, 3, 4] |> x => x > 2` gave `[False, False, True, True]` and
-  now gives `[3, 4]`. `1..20 |> isPrime` gave twenty booleans and now gives
-  `[2, 3, 5, 7, 11, 13, 17, 19]`. `[1, 2, 3, 4] |> (x: integer) => x^2` gave
-  an `incompatible-type` error and now gives `[1, 4, 9, 16]`. The rule
-  applies to a stage of `Pipe` that is a function literal or the name of a
-  function, when the piped value is a list, a range or another indexed
-  collection whose elements fit the parameter: a parameter declared with the
-  type of an element, a `broadcastable<T>` parameter, or a parameter with no
-  declared type that the body does not use as a collection. A function that
-  takes the list as one value is called with it, as before: `xs |> sum`,
-  `xs |> l => length(l)`, `xs |> (l: list) => (l, l)`. A tuple, a string, a
-  set and a dictionary are always one value. A pipe into the name of a
-  declared function keeps the function that the name had where the pipe was
-  made: when it is evaluated after that scope is closed, it filters or maps
-  as it did in that scope (CE-2732).
+  maps.** `[1, 2, 3, 4] |> x => x > 2` gave `[False, False, True, True]` and now
+  gives `[3, 4]`. `1..20 |> isPrime` gave twenty booleans and now gives
+  `[2, 3, 5, 7, 11, 13, 17, 19]`. `[1, 2, 3, 4] |> (x: integer) => x^2` gave an
+  `incompatible-type` error and now gives `[1, 4, 9, 16]`. The rule applies to a
+  stage of `Pipe` that is a function literal or the name of a function, when the
+  piped value is a list, a range or another indexed collection whose elements
+  fit the parameter: a parameter declared with the type of an element, a
+  `broadcastable<T>` parameter, or a parameter with no declared type that the
+  body does not use as a collection. A function that takes the list as one value
+  is called with it, as before: `xs |> sum`, `xs |> l => length(l)`,
+  `xs |> (l: list) => (l, l)`. A tuple, a string, a set and a dictionary are
+  always one value. A pipe into the name of a declared function keeps the
+  function that the name had where the pipe was made: when it is evaluated after
+  that scope is closed, it filters or maps as it did in that scope (CE-2732).
 
   A function literal with no declared parameter type is now applied to each
   element also when its body is not computed element by element:
   `[1, 2] |> x => (x, x)` gave `([1, 2], [1, 2])` and now gives
-  `[(1, 1), (2, 2)]`, and `[[1, 2], [3, 4]] |> x => x^2` gave the matrix
-  power `[[7, 10], [15, 22]]` and now gives `[[1, 4], [9, 16]]`.
+  `[(1, 1), (2, 2)]`, and `[[1, 2], [3, 4]] |> x => x^2` gave the matrix power
+  `[[7, 10], [15, 22]]` and now gives `[[1, 4], [9, 16]]`.
 
   Nothing is taken away. A stage written as a call always means that call:
   `xs |> map(f)` applies `f` to each element whatever it returns
   (`1..5 |> map(isPrime)` is a list of five booleans), `xs |> filter(f)`
-  filters, and `xs |> f(_)` calls `f` with the whole list. A declared
-  parameter type says the same in the function: `(m: matrix) => m^2` takes
-  the matrix whole. Compiled code makes the same choice from the declared
-  types, and a compilation declines when they do not decide it (a piped
-  value typed `list<any>`).
+  filters, and `xs |> f(_)` calls `f` with the whole list. A declared parameter
+  type says the same in the function: `(m: matrix) => m^2` takes the matrix
+  whole. Compiled code makes the same choice from the declared types, and a
+  compilation declines when they do not decide it (a piped value typed
+  `list<any>`).
 
 ### Resolved Issues
 
-- **`DSolve` keeps its independent variable symbolic** even when that
-  variable has an assigned value (CE-2762).
+- **`DSolve` keeps its independent variable symbolic** even when that variable
+  has an assigned value (CE-2762).
 - **`Solve` stays unevaluated when a host function returns an error in a
-  coefficient** (CE-2768, CE-2798). The `solve()` method returns `null`.
-  The solver no longer reports an empty solution list or prints an
-  assertion failure for a raw error.
-- **Derivatives account for protocol methods and nested derivatives**
-  (CE-2782, CE-2790). When expanding the call would change which variable
-  the derivative uses, it stays unevaluated.
-- **Limits respect local function aliases and free variables returned by
-  host functions** (CE-2792, CE-2800). A summation index no longer captures
-  a free variable of the same name in a host result.
-- **`Colormap` distinguishes a single color from a palette** when its
-  selector determines the result type (CE-2810).
-- **Numeric evaluation of a mapped pipe supplies the missing operand**
-  before checking a division such as `x |> Divide(1)` (CE-2814).
+  coefficient** (CE-2768, CE-2798). The `solve()` method returns `null`. The
+  solver no longer reports an empty solution list or prints an assertion failure
+  for a raw error.
+- **Derivatives account for protocol methods and nested derivatives** (CE-2782,
+  CE-2790). When expanding the call would change which variable the derivative
+  uses, it stays unevaluated.
+- **Limits respect local function aliases and free variables returned by host
+  functions** (CE-2792, CE-2800). A summation index no longer captures a free
+  variable of the same name in a host result.
+- **`Colormap` distinguishes a single color from a palette** when its selector
+  determines the result type (CE-2810).
+- **Numeric evaluation of a mapped pipe supplies the missing operand** before
+  checking a division such as `x |> Divide(1)` (CE-2814).
 
-- **A sum of points, or a number times a point, whose coordinates are
-  undeclared symbols has coordinates of type `number` again** (CE-2742).
-  With `u` and `v` not declared, the type of `(u, v) + (1, 2)` and of
-  `2(u, v)` was `tuple<unknown, unknown>` in 0.217.0 and is now
-  `tuple<number, number>`, as in 0.215.0. The point `(u, v)` itself is
-  still a `tuple<unknown, unknown>`.
-- **A negative radical uses the same root style as its positive counterpart**
-  at the same nesting level (CE-2718).
+- **A sum of points, or a number times a point, whose coordinates are undeclared
+  symbols has coordinates of type `number` again** (CE-2742). With `u` and `v`
+  not declared, the type of `(u, v) + (1, 2)` and of `2(u, v)` was
+  `tuple<unknown, unknown>` in 0.217.0 and is now `tuple<number, number>`, as in
+  0.215.0. The point `(u, v)` itself is still a `tuple<unknown, unknown>`.
+- **A negative radical uses the same root style as its positive counterpart** at
+  the same nesting level (CE-2718).
 - **Differentiation, integration, limits and `solve()` follow stored formulas
-  read by a called function** (CE-2794). With `P := x²` and `g(a) := a P`,
-  the derivative of `g(2)` with respect to `x` is `4x`.
+  read by a called function** (CE-2794). With `P := x²` and `g(a) := a P`, the
+  derivative of `g(2)` with respect to `x` is `4x`.
 - **An empty LaTeX `multiply` option keeps a sign where one is required**
-  (CE-2820). The product of 2 and 3 displays as `2\times3`, while `2x`
-  still needs no sign.
+  (CE-2820). The product of 2 and 3 displays as `2\times3`, while `2x` still
+  needs no sign.
 
-- **A value of a type of the program that has the name of a library
-  function displays as a call of that type** (CE-2714). After
-  `type Square = tuple<side: real>` in Epsil, `Square(2)` displayed as
-  `2^2` in `toString()` and in LaTeX, and now displays as `Square(2)` and
-  `\operatorname{Square}(2)`. The same is true for a call of a function
-  that the program defines with a library name: after
-  `function Sqrt(x) { x + 100 }`, `(y) => Sqrt(y)` displays as
-  `(y) => Sqrt(y)`, not `(y) => sqrt(y)`, and for a function assigned to
-  a library name with `ce.assign()`: after
+- **A value of a type of the program that has the name of a library function
+  displays as a call of that type** (CE-2714). After
+  `type Square = tuple<side: real>` in Epsil, `Square(2)` displayed as `2^2` in
+  `toString()` and in LaTeX, and now displays as `Square(2)` and
+  `\operatorname{Square}(2)`. The same is true for a call of a function that the
+  program defines with a library name: after `function Sqrt(x) { x + 100 }`,
+  `(y) => Sqrt(y)` displays as `(y) => Sqrt(y)`, not `(y) => sqrt(y)`, and for a
+  function assigned to a library name with `ce.assign()`: after
   `ce.assign('Sin', ce.parse('t \\mapsto t+1'))`, `Sin(x)^2` displays as
-  `Sin(x)^2`, not `sin(x)^2`. A parameter named like a library function
-  displays as its name: `["Function", ["Sin", "x"], "Sin"]` gives
-  `\mathrm{Sin}\mapsto\operatorname{Sin}(x)`, which reads back as the
-  same function.
-- **Arithmetic over a value that is either a point or a list of lists keeps
-  both levels of the list in its type** (CE-2688). With `p` declared
-  `tuple<number, number> | list<list<number>>`, the type of
-  `["Divide", "p", 2]` was `list<number> | tuple<number, number>`, but the
-  value for `p = [[1, 2]]` is `[[1/2, 1]]`. The type is now
-  `list<list<number>> | tuple<number, number>`.
-- **In Epsil, a call of a name that a module uses without defining it keeps
-  its module in a list or in a function** (CE-2694). After
-  `export const q = u(x)` in `m.epsil`, the MathJSON of `[q, 1]` was
-  `["List", ["u", …], 1]`, and read back where the program defines a
-  function `u`, it called that function. It is now
-  `["List", ["Apply", ["Module", "u", "/m.epsil"], …], 1]`, as the MathJSON
+  `Sin(x)^2`, not `sin(x)^2`. A parameter named like a library function displays
+  as its name: `["Function", ["Sin", "x"], "Sin"]` gives
+  `\mathrm{Sin}\mapsto\operatorname{Sin}(x)`, which reads back as the same
+  function.
+- **Arithmetic over a value that is either a point or a list of lists keeps both
+  levels of the list in its type** (CE-2688). With `p` declared
+  `tuple<number, number> | list<list<number>>`, the type of `["Divide", "p", 2]`
+  was `list<number> | tuple<number, number>`, but the value for `p = [[1, 2]]`
+  is `[[1/2, 1]]`. The type is now `list<list<number>> | tuple<number, number>`.
+- **In Epsil, a call of a name that a module uses without defining it keeps its
+  module in a list or in a function** (CE-2694). After `export const q = u(x)`
+  in `m.epsil`, the MathJSON of `[q, 1]` was `["List", ["u", …], 1]`, and read
+  back where the program defines a function `u`, it called that function. It is
+  now `["List", ["Apply", ["Module", "u", "/m.epsil"], …], 1]`, as the MathJSON
   of `q` alone is. A call in the body of a function of the module, such as
   `(t) => u(t) + 1`, keeps its module too.
-- **The numeric value of an integral in a call reads the parameter of the
-  call, when a function of the integrand reads a global with the same name**
-  (CE-2778). After `k := 2`, `g := a ↦ a·k` and `R := k ↦ ∫₀¹ g(k)·y dy`,
-  `R(3)` is `3`, but the numeric value of `R(3)` was `2`: the compiled
-  integrand read the parameter `k` as the global `k`. A compilation no
-  longer reads a parameter of the call in progress from another scope, and
-  the numeric value is `3`.
-- **An Epsil program that nests a list in itself many times no longer runs
-  out of memory** (CE-2686). After `let t: list = [0, 0]` and
+- **The numeric value of an integral in a call reads the parameter of the call,
+  when a function of the integrand reads a global with the same name**
+  (CE-2778). After `k := 2`, `g := a ↦ a·k` and `R := k ↦ ∫₀¹ g(k)·y dy`, `R(3)`
+  is `3`, but the numeric value of `R(3)` was `2`: the compiled integrand read
+  the parameter `k` as the global `k`. A compilation no longer reads a parameter
+  of the call in progress from another scope, and the numeric value is `3`.
+- **An Epsil program that nests a list in itself many times no longer runs out
+  of memory** (CE-2686). After `let t: list = [0, 0]` and
   `for i in 1..40 { t = [t, t] }`, `executeEpsil()` crashed the process,
   although the value holds only 41 distinct lists: the check for calls of
-  unknown functions read each copy of a shared list again. It now reads
-  each distinct list once, and the program runs in less than 0.1 s.
+  unknown functions read each copy of a shared list again. It now reads each
+  distinct list once, and the program runs in less than 0.1 s.
 - **An integral or a limit of a block reads the locals of the block when a
   statement of the block holds `Expand` or another transformer** (CE-2766).
-  `Integrate(x · Block(Declare(a, integer), Assign(a, 3), Expand(2a)), x)`
-  gave `a·x²`, and now gives `3x²`. The block that `Expand` returns keeps
-  its locals too: with `k := 2`, `Expand(Block(Declare(j, integer),
-  Assign(j, 5), j·k·x))` evaluated again gave `2j·x`, and now gives `10x`.
-- **In Epsil, `join` accepts a character kept in a variable** (CE-2460).
-  After `let c = "abc"[1]`, `join(c, "b")` was a type error, and now gives
-  `["a", "b"]`, as `join("abc"[1], "b")` does. After `c = "xyz"`, the same
-  call gives `"xyzb"`. A list literal with a spread, `[...c, "b"]`, accepts
-  the variable too.
-- **In Epsil, a named argument of a library function is accepted when a
-  protocol has a member of the same name** (CE-1961). With a member
-  `take(self: Self, n: integer)`, `take([1, 2, 3], count: 2)` gave the
-  error `argument-name-unknown` for `count`, and now gives `[1, 2]`, as
-  without the protocol. The call takes the names of the function that it
-  calls: `take([1, 2, 3], n: 2)` is now the error, and a first argument
-  of a type that has the member still takes the names of the member. The
-  editor offers the same names after `take([1, 2, 3], `.
+  `Integrate(x · Block(Declare(a, integer), Assign(a, 3), Expand(2a)), x)` gave
+  `a·x²`, and now gives `3x²`. The block that `Expand` returns keeps its locals
+  too: with `k := 2`, `Expand(Block(Declare(j, integer), Assign(j, 5), j·k·x))`
+  evaluated again gave `2j·x`, and now gives `10x`.
+- **In Epsil, `join` accepts a character kept in a variable** (CE-2460). After
+  `let c = "abc"[1]`, `join(c, "b")` was a type error, and now gives
+  `["a", "b"]`, as `join("abc"[1], "b")` does. After `c = "xyz"`, the same call
+  gives `"xyzb"`. A list literal with a spread, `[...c, "b"]`, accepts the
+  variable too.
+- **In Epsil, a named argument of a library function is accepted when a protocol
+  has a member of the same name** (CE-1961). With a member
+  `take(self: Self, n: integer)`, `take([1, 2, 3], count: 2)` gave the error
+  `argument-name-unknown` for `count`, and now gives `[1, 2]`, as without the
+  protocol. The call takes the names of the function that it calls:
+  `take([1, 2, 3], n: 2)` is now the error, and a first argument of a type that
+  has the member still takes the names of the member. The editor offers the same
+  names after `take([1, 2, 3], `.
 
-- **An integral around a closed path written with the variable and the
-  contour only is now computed** (CE-1853).
-  `CircularIntegrate(1/z, (z, CircleContour(0, 1)))` stayed unevaluated,
-  because the contour was read as an upper bound, and only
+- **An integral around a closed path written with the variable and the contour
+  only is now computed** (CE-1853).
+  `CircularIntegrate(1/z, (z, CircleContour(0, 1)))` stayed unevaluated, because
+  the contour was read as an upper bound, and only
   `(z, CircleContour(0, 1), Nothing)` gave `2i * pi`. Both forms now give
-  `2i * pi`. The same applies to `RectangleContour`, `PolygonContour` and
-  the equation of a circle, `|z| = 2`, and to a symbol whose value is a
-  contour.
+  `2i * pi`. The same applies to `RectangleContour`, `PolygonContour` and the
+  equation of a circle, `|z| = 2`, and to a symbol whose value is a contour.
 
-- **An input that the option `inputs` of `compile()` gives the type
-  `unknown` declines** (CE-1546). With
+- **An input that the option `inputs` of `compile()` gives the type `unknown`
+  declines** (CE-1546). With
   `compile(ce.box(['Add', 'external', 2]), { inputs: { external: 'unknown' } })`,
   the code `_.external + 2` was made, and gave the string `"1,22"` for
-  `external = [1, 2]`. The compilation now falls back to the interpreter
-  with the diagnostic `untyped-input`, and `unsupported` holds `external`,
-  as for the type `any`.
-- **A function literal that a `let` puts in a list, a tuple or a
-  dictionary reads the variable of that `let`** (CE-2652). In Epsil,
-  `let t = 5; do { let t = [t, (n) => t]; t[2](0) }` gave `5`: the literal
-  read the outer `t`. It now gives the list `[5, (n) => t]`, as
-  `let t = [(n) => t]` with no outer `t` did. A function literal that the
-  value calls, as in `let t = map((v) => v + t, xs)`, still reads the outer
-  `t`.
+  `external = [1, 2]`. The compilation now falls back to the interpreter with
+  the diagnostic `untyped-input`, and `unsupported` holds `external`, as for the
+  type `any`.
+- **A function literal that a `let` puts in a list, a tuple or a dictionary
+  reads the variable of that `let`** (CE-2652). In Epsil,
+  `let t = 5; do { let t = [t, (n) => t]; t[2](0) }` gave `5`: the literal read
+  the outer `t`. It now gives the list `[5, (n) => t]`, as `let t = [(n) => t]`
+  with no outer `t` did. A function literal that the value calls, as in
+  `let t = map((v) => v + t, xs)`, still reads the outer `t`.
 - **`Solve` of a system keeps every solution when an unknown has a value**
   (CE-2760). After `ce.assign('x', 5)`,
-  `Solve([3x^2 - 2x - 4 = y, y = 1], [x, y])` gave `[(-1, 1)]`, and now
-  gives `[(5/3, 1), (-1, 1)]`, as with no value. The type that the
-  assignment gave `x` (`integer`) removed the solutions that are not
-  integers. A declared type still removes them.
-- **A type error about two types of one name from two modules tells them
-  apart** (CE-2700). In Epsil, when `./a.epsil` and `./b.epsil` each export
-  a type `Point`, and a value of the first is given to a parameter of the
-  second, the message read "Expected `Point`, got `Point`". It now reads
-  "Expected `Point (/b.epsil)`, got `Point (/a.epsil)`", with the identity
-  of each module. The two types of the `incompatible-type` error, and the
-  `args` of its diagnostic, have the same text. A type of the program,
-  which is in no module, keeps its name.
-- **A function that assigns a variable and is called before the `let` of
-  that variable gives the error `read-before-initialization`** (CE-2650).
-  In Epsil, `let a = String(g(1)); let t = 0` with
-  `function g(k) scope { t = k + 1; t }` gave `a = "2"` and `t = 0` with no
-  error: the call wrote `t`, and the `let` then replaced the value. The
-  assignment is now the error, with the message "`t` is assigned before the
-  statement that declares it gives it a value", as a read of `t` in the
-  same place is. A `let` with no value, `let t`, still gets its value from
-  the first assignment.
-- **A function given to `map` can pipe its parameter into a call with a
-  missing argument** (CE-1972). In Epsil,
-  `[[1, 2, 3], [4, 5, 6]] |> map(r => r |> take(2))` gave an
-  `incompatible-type` error for each row, and now gives `[[1, 2], [4, 5]]`,
-  as `map(r => take(r, 2))` does. The same holds for a member of a
-  protocol, such as `map(g => g |> tint(2))`. In MathJSON, the function
-  `x ↦ Hold(1 + 2)` given to `Map` now gives `Hold(1 + 2)` for each
-  element, as its direct application does, and no longer `Hold(3)`.
-- **A record whose field name is not a plain name can be given a literal
-  value** (CE-1528). In Epsil,
+  `Solve([3x^2 - 2x - 4 = y, y = 1], [x, y])` gave `[(-1, 1)]`, and now gives
+  `[(5/3, 1), (-1, 1)]`, as with no value. The type that the assignment gave `x`
+  (`integer`) removed the solutions that are not integers. A declared type still
+  removes them.
+- **A type error about two types of one name from two modules tells them apart**
+  (CE-2700). In Epsil, when `./a.epsil` and `./b.epsil` each export a type
+  `Point`, and a value of the first is given to a parameter of the second, the
+  message read "Expected `Point`, got `Point`". It now reads "Expected
+  `Point (/b.epsil)`, got `Point (/a.epsil)`", with the identity of each module.
+  The two types of the `incompatible-type` error, and the `args` of its
+  diagnostic, have the same text. A type of the program, which is in no module,
+  keeps its name.
+- **A function that assigns a variable and is called before the `let` of that
+  variable gives the error `read-before-initialization`** (CE-2650). In Epsil,
+  `let a = String(g(1)); let t = 0` with `function g(k) scope { t = k + 1; t }`
+  gave `a = "2"` and `t = 0` with no error: the call wrote `t`, and the `let`
+  then replaced the value. The assignment is now the error, with the message
+  "`t` is assigned before the statement that declares it gives it a value", as a
+  read of `t` in the same place is. A `let` with no value, `let t`, still gets
+  its value from the first assignment.
+- **A function given to `map` can pipe its parameter into a call with a missing
+  argument** (CE-1972). In Epsil,
+  `[[1, 2, 3], [4, 5, 6]] |> map(r => r |> take(2))` gave an `incompatible-type`
+  error for each row, and now gives `[[1, 2], [4, 5]]`, as
+  `map(r => take(r, 2))` does. The same holds for a member of a protocol, such
+  as `map(g => g |> tint(2))`. In MathJSON, the function `x ↦ Hold(1 + 2)` given
+  to `Map` now gives `Hold(1 + 2)` for each element, as its direct application
+  does, and no longer `Hold(3)`.
+- **A record whose field name is not a plain name can be given a literal value**
+  (CE-1528). In Epsil,
   ``let a: record{`first-name`: integer} = {"first-name" -> 0}`` was refused
   with `incompatible-type`, because the type of `{"first-name" -> 0}` was
-  `dictionary<integer>`. The type of a dictionary literal is now the record
-  of its keys for every key, ``record{`first-name`: integer}``, and the
-  declaration is accepted. A record key that the type lexer reads as a
-  value, such as `true` or `NaN`, is now written in backticks
-  (``record{`true`: integer}``), so the type parses back.
+  `dictionary<integer>`. The type of a dictionary literal is now the record of
+  its keys for every key, ``record{`first-name`: integer}``, and the declaration
+  is accepted. A record key that the type lexer reads as a value, such as `true`
+  or `NaN`, is now written in backticks (``record{`true`: integer}``), so the
+  type parses back.
 - **`PseudoInverse` of a matrix that is not of full rank has a value**
-  (CE-1388). `PseudoInverse([[1, 2], [2, 4]])` stayed unevaluated, also
-  under `N()`, and now gives `[[1/25, 2/25], [2/25, 4/25]]`. The rank is
-  computed exactly, and a decimal entry is read by its decimal value, so
-  `[[0.1, 0.2], [0.2, 0.4]]` has rank 1. A matrix of exact rationals gives
-  an exact result, and a matrix with a decimal entry gives a numeric
-  result. A matrix that is not of full rank still stays unevaluated when an
-  entry is not a real number, such as `[[1, i], [i, -1]]`, or is a radical,
-  such as `[[√2, 1], [2, √2]]`.
-- **The derivative of a sum of calls of a user function no longer depends on
-  the order of the definitions** (CE-2776). With `gk := a ↦ a·k·x` defined
-  before `k := 2`, the sum `Σ_{k=1}^{3} gk(k)` is `12x`, but its derivative
-  in `x` gave `14`, because the index `k` took the place of the `k` of the
-  body of `gk`. It now gives `12`, as when `k` had its value first, and `6k`
-  when `k` has no value. An index named like the variable of the derivative
-  is handled too: with `g := a ↦ a·x²`, the derivative in `x` of
-  `Σ_{x=1}^{2} g(x)`, which is `3x²`, gave `0` and now gives `6x`. The same
-  is true for a `Product`.
-- **`Solve` with no unknown written solves for the variable of a formula
-  that a symbol holds** (CE-2740). In Epsil, after
-  `let p = 3x^2 - 2x - 4`, `solve(p)` gave `[0]` and now gives
-  `[1/3 + sqrt(13)/3, 1/3 - sqrt(13)/3]`, as `solve(p, x)` does. With
-  `p` assigned in the engine, `Solve(p)` and `Solve(p + 1)` gave the error
-  `missing` and now give their roots. `NSolve` is the same. A written
-  unknown does not change: `Solve(p, p)` is still `[0]`. `x` is chosen
-  among the names of the formula too: `Solve(p + y)` was solved for `y`
-  and is now solved for `x`.
-- **A binomial coefficient with a fraction or a square root on top is
-  computed exactly** (CE-1855). `Binomial(1/2, 2)` stayed unevaluated and
-  now gives `-1/8`, as `Pochhammer(-1/2, 2)/2!` does. `Binomial(√2, 2)` now
-  gives `√2(√2 - 1)/2`. `Choose` is the same. A fraction on top takes an
-  integer `k ≥ 0` at the bottom (`Binomial(1/3, 5) = 22/729`) up to the size
-  limit of an exact integer `Binomial`, about a million digits; a square
-  root takes `k` up to 20.
+  (CE-1388). `PseudoInverse([[1, 2], [2, 4]])` stayed unevaluated, also under
+  `N()`, and now gives `[[1/25, 2/25], [2/25, 4/25]]`. The rank is computed
+  exactly, and a decimal entry is read by its decimal value, so
+  `[[0.1, 0.2], [0.2, 0.4]]` has rank 1. A matrix of exact rationals gives an
+  exact result, and a matrix with a decimal entry gives a numeric result. A
+  matrix that is not of full rank still stays unevaluated when an entry is not a
+  real number, such as `[[1, i], [i, -1]]`, or is a radical, such as
+  `[[√2, 1], [2, √2]]`.
+- **The derivative of a sum of calls of a user function no longer depends on the
+  order of the definitions** (CE-2776). With `gk := a ↦ a·k·x` defined before
+  `k := 2`, the sum `Σ_{k=1}^{3} gk(k)` is `12x`, but its derivative in `x` gave
+  `14`, because the index `k` took the place of the `k` of the body of `gk`. It
+  now gives `12`, as when `k` had its value first, and `6k` when `k` has no
+  value. An index named like the variable of the derivative is handled too: with
+  `g := a ↦ a·x²`, the derivative in `x` of `Σ_{x=1}^{2} g(x)`, which is `3x²`,
+  gave `0` and now gives `6x`. The same is true for a `Product`.
+- **`Solve` with no unknown written solves for the variable of a formula that a
+  symbol holds** (CE-2740). In Epsil, after `let p = 3x^2 - 2x - 4`, `solve(p)`
+  gave `[0]` and now gives `[1/3 + sqrt(13)/3, 1/3 - sqrt(13)/3]`, as
+  `solve(p, x)` does. With `p` assigned in the engine, `Solve(p)` and
+  `Solve(p + 1)` gave the error `missing` and now give their roots. `NSolve` is
+  the same. A written unknown does not change: `Solve(p, p)` is still `[0]`. `x`
+  is chosen among the names of the formula too: `Solve(p + y)` was solved for
+  `y` and is now solved for `x`.
+- **A binomial coefficient with a fraction or a square root on top is computed
+  exactly** (CE-1855). `Binomial(1/2, 2)` stayed unevaluated and now gives
+  `-1/8`, as `Pochhammer(-1/2, 2)/2!` does. `Binomial(√2, 2)` now gives
+  `√2(√2 - 1)/2`. `Choose` is the same. A fraction on top takes an integer
+  `k ≥ 0` at the bottom (`Binomial(1/3, 5) = 22/729`) up to the size limit of an
+  exact integer `Binomial`, about a million digits; a square root takes `k` up
+  to 20.
 - **The hypotenuse of a point written with `PointList` is a real number**
-  (CE-1780). `Hypot(PointList(3, 4), 12)` was typed `number`; it is now
-  `real`, as for `Hypot(Tuple(3, 4), 12)`. Both give 13.
+  (CE-1780). `Hypot(PointList(3, 4), 12)` was typed `number`; it is now `real`,
+  as for `Hypot(Tuple(3, 4), 12)`. Both give 13.
 - **`Solve` reads a call of a user function in the value of a symbol**
   (CE-2788). With `g := a ↦ a·x^2` and `G` assigned the call `g(2)`,
   `Solve(G + x = 3, x)` gave `[3 - 2x^2]` and now gives `[1, -3/2]`, and
-  `Solve(G = 8, x)` stayed unevaluated and now gives `[2, -2]`. `NSolve` is
-  the same, and so is the `solve()` method of an expression. When the
-  called function has a body of several statements, `Solve` stays
-  unevaluated.
-- **A `Join` of point lists over a symbol with no value gives the points
-  again** (CE-2754). Since 0.217.0, with `p` not declared,
-  `ListJoin(P, P)` with `P = PointList(PointX(p), -5, PointY(p))` became
-  `List(P, P)` when it was boxed, and once `p` held `[(1, 2), (3, 4)]` its
-  value was a list of two lists of points. The join is now kept, and its
-  value is the list of the four points, as in 0.215.0. `Join` is the same.
-  The signatures of `Join` and `ListJoin` now state that they admit a
-  tuple operand: `((collection<any> | tuple)*) -> collection`.
-- **A method call on a parameter with no type is pure again** (CE-2746).
-  Since 0.217.1, `c => c.matches(ink, 0.02)` had the type
-  `(c: unknown) any -> unknown`, and a host that accepts only a pure
-  function refused it. A method call on a parameter with no type now has
-  the effects of its arguments only, as a call of the parameter itself
-  (`f => f(1)`): the type is `(c: unknown) -> unknown`, as in 0.215.0. The
-  effects of the method are not seen: give the parameter a type to have
-  them checked. A method call on another value whose type is not known
-  (`r.a.f()`, `r.f()` with `r` a variable, or a loop variable) keeps the
-  effects `any`, and so does a method call on the parameter in a function
-  nested in the body (`c => map(x => c.matches(x, 0.02), xs)`).
+  `Solve(G = 8, x)` stayed unevaluated and now gives `[2, -2]`. `NSolve` is the
+  same, and so is the `solve()` method of an expression. When the called
+  function has a body of several statements, `Solve` stays unevaluated.
+- **A `Join` of point lists over a symbol with no value gives the points again**
+  (CE-2754). Since 0.217.0, with `p` not declared, `ListJoin(P, P)` with
+  `P = PointList(PointX(p), -5, PointY(p))` became `List(P, P)` when it was
+  boxed, and once `p` held `[(1, 2), (3, 4)]` its value was a list of two lists
+  of points. The join is now kept, and its value is the list of the four points,
+  as in 0.215.0. `Join` is the same. The signatures of `Join` and `ListJoin` now
+  state that they admit a tuple operand:
+  `((collection<any> | tuple)*) -> collection`.
+- **A method call on a parameter with no type is pure again** (CE-2746). Since
+  0.217.1, `c => c.matches(ink, 0.02)` had the type
+  `(c: unknown) any -> unknown`, and a host that accepts only a pure function
+  refused it. A method call on a parameter with no type now has the effects of
+  its arguments only, as a call of the parameter itself (`f => f(1)`): the type
+  is `(c: unknown) -> unknown`, as in 0.215.0. The effects of the method are not
+  seen: give the parameter a type to have them checked. A method call on another
+  value whose type is not known (`r.a.f()`, `r.f()` with `r` a variable, or a
+  loop variable) keeps the effects `any`, and so does a method call on the
+  parameter in a function nested in the body
+  (`c => map(x => c.matches(x, 0.02), xs)`).
 
-- **A subscript on a function that is only declared with a signature is part
-  of a name again** (CE-2744). After
-  `ce.declare('h', { signature: '(number) -> number' })`, `h_2` read
-  `h(2)`, and the head of the definition `h_2(x) = x^2` was
-  `Apply(Subscript(h, 2), x)`, not the name `h_2`. A declaration has no
-  definition, so `h_2` is now the name `h_2`, as after
-  `ce.declare('h', 'function')` and as in 0.215.0. A function with a
-  definition (`h(x) := x^2`, or a declaration with an `evaluate`, an
+- **A subscript on a function that is only declared with a signature is part of
+  a name again** (CE-2744). After
+  `ce.declare('h', { signature: '(number) -> number' })`, `h_2` read `h(2)`, and
+  the head of the definition `h_2(x) = x^2` was `Apply(Subscript(h, 2), x)`, not
+  the name `h_2`. A declaration has no definition, so `h_2` is now the name
+  `h_2`, as after `ce.declare('h', 'function')` and as in 0.215.0. A function
+  with a definition (`h(x) := x^2`, or a declaration with an `evaluate`, an
   `evaluateAsync` or a `canonical` handler) still reads `h_2` as `h(2)`.
 
 - **`DSolve` now reads the body of a called user function that uses the
   independent variable.** With `g := a ↦ a x^2`, `DSolve(y'(x) = g(2), y, x)`
-  gave `[-ln(|2x^2 - y(x)/x|) = ln(x) + C]`, which does not solve
-  `y' = 2x^2`. It now gives `[y(x) = 2/3 x^3 + C]`, the same answer as the
-  equation with the body written in place. When such a call cannot be
-  expanded (for example a function body with several statements), `DSolve`
-  now stays unevaluated.
+  gave `[-ln(|2x^2 - y(x)/x|) = ln(x) + C]`, which does not solve `y' = 2x^2`.
+  It now gives `[y(x) = 2/3 x^3 + C]`, the same answer as the equation with the
+  body written in place. When such a call cannot be expanded (for example a
+  function body with several statements), `DSolve` now stays unevaluated.
 
-- **An integral of a limit, a maximum or a minimum written without
-  parentheses reads the differential after the limit or the extremum**
-  (CE-2229). `\int_0^1 \lim_{n\to\infty} \frac{n x}{n+1} \, dx` read `dx` as
-  the factors `d` and `x` of the body of the limit, took `d` as the variable of
-  integration and stayed unevaluated. It is now the integral over `x`, and
-  `.N()` gives `0.5`, as with `\left(\lim_{n\to\infty} \frac{n x}{n+1}\right)`.
-  The same holds for `\max`, `\min`, `\sup` and `\inf` over a set
+- **An integral of a limit, a maximum or a minimum written without parentheses
+  reads the differential after the limit or the extremum** (CE-2229).
+  `\int_0^1 \lim_{n\to\infty} \frac{n x}{n+1} \, dx` read `dx` as the factors
+  `d` and `x` of the body of the limit, took `d` as the variable of integration
+  and stayed unevaluated. It is now the integral over `x`, and `.N()` gives
+  `0.5`, as with `\left(\lim_{n\to\infty} \frac{n x}{n+1}\right)`. The same
+  holds for `\max`, `\min`, `\sup` and `\inf` over a set
   (`\int_0^1 \max_{k\in\{1,2,3\}} k x \, dx` is `1.5`), as it does for `\sum`
   and `\prod`.
 
-- **`Solve`, `NSolve`, `Integrate` and `Limit` now read the value of a call
-  of a host function.** These operators hold their operand, and they left a
-  call of a function declared with a JavaScript `evaluate` handler as it
-  was. With `Out` declared as
+- **`Solve`, `NSolve`, `Integrate` and `Limit` now read the value of a call of a
+  host function.** These operators hold their operand, and they left a call of a
+  function declared with a JavaScript `evaluate` handler as it was. With `Out`
+  declared as
   `ce.declare('Out', { signature: '(integer) -> any', evaluate: () => ce.parse('3x^2 - 2x - 4') })`,
   `["Solve", ["Out", 2], "x"]` stayed unevaluated, and now gives
-  `[1/3 + sqrt(13)/3, 1/3 - sqrt(13)/3]`. `["Integrate", ["Out", 2], "x"]`
-  gave `x * Out(2)` and now gives `x^3 - x^2 - 4x`. This applies to a call
-  with no symbol in its arguments, of a function that is not declared
-  `pure: false`. A call with a symbol in its arguments, such as `Out(n)`,
-  stays as it is, as does a call whose handler returns `undefined`, `NaN`
-  or an error.
-- **`Expand`, `Factor`, `Together`, `Series` and the polynomial operators
-  now read the value of a call of a host function too** (CE-2758). With
-  `Out` declared as above, `["PolynomialDegree", ["Out", 2], "x"]` gave `0`
-  and now gives `2`, and `["Expand", ["Multiply", "x", ["Out", 2]]]` gave
-  `x * Out(2)` and now gives `3x^3 - 2x^2 - 4x`. The variable that is
-  written keeps no value while the call or a transformer in the operand is
-  evaluated: with `x := 5`, `Factor(Expand((x + 1)^2), x)` gave `36` and
-  now gives `(x + 1)^2`. A transformer under a sum whose index has the name
-  of a symbol of its value is no longer applied there: with `p := x^2`,
-  `Expand(Sum(Expand(p), Limits(x, 1, 3)))` gave `14` and now gives `3x^2`.
-  A polynomial operator now stays unevaluated when the operand calls a
-  function that it cannot expand and whose body reads the variable: in
-  Epsil, with `function h(a) { let b = a + 1; b*x - 2 }`,
-  `PolynomialDegree(h(1) * x, x)` gave `1` and now stays unevaluated.
-- **The check of an Epsil program reports a pipe into a function that does
-  not accept the piped value.** With `function g(n: integer) { n > 2 }`, the
-  check reported the call `g(["a", "b"])` and reported nothing for
-  `["a", "b"] |> g`, nor for `["a", "b"] |> (x: integer) => x > 2`. Both are
-  now reported as the call is: ``expected `integer`, got `list<string^2>` ``
-  at the piped value. A pipe that the types do not decide, such as
-  `xs |> f` with `xs` of no stated type, is not reported: it is decided when
-  the program runs.
+  `[1/3 + sqrt(13)/3, 1/3 - sqrt(13)/3]`. `["Integrate", ["Out", 2], "x"]` gave
+  `x * Out(2)` and now gives `x^3 - x^2 - 4x`. This applies to a call with no
+  symbol in its arguments, of a function that is not declared `pure: false`. A
+  call with a symbol in its arguments, such as `Out(n)`, stays as it is, as does
+  a call whose handler returns `undefined`, `NaN` or an error.
+- **`Expand`, `Factor`, `Together`, `Series` and the polynomial operators now
+  read the value of a call of a host function too** (CE-2758). With `Out`
+  declared as above, `["PolynomialDegree", ["Out", 2], "x"]` gave `0` and now
+  gives `2`, and `["Expand", ["Multiply", "x", ["Out", 2]]]` gave `x * Out(2)`
+  and now gives `3x^3 - 2x^2 - 4x`. The variable that is written keeps no value
+  while the call or a transformer in the operand is evaluated: with `x := 5`,
+  `Factor(Expand((x + 1)^2), x)` gave `36` and now gives `(x + 1)^2`. A
+  transformer under a sum whose index has the name of a symbol of its value is
+  no longer applied there: with `p := x^2`,
+  `Expand(Sum(Expand(p), Limits(x, 1, 3)))` gave `14` and now gives `3x^2`. A
+  polynomial operator now stays unevaluated when the operand calls a function
+  that it cannot expand and whose body reads the variable: in Epsil, with
+  `function h(a) { let b = a + 1; b*x - 2 }`, `PolynomialDegree(h(1) * x, x)`
+  gave `1` and now stays unevaluated.
+- **The check of an Epsil program reports a pipe into a function that does not
+  accept the piped value.** With `function g(n: integer) { n > 2 }`, the check
+  reported the call `g(["a", "b"])` and reported nothing for `["a", "b"] |> g`,
+  nor for `["a", "b"] |> (x: integer) => x > 2`. Both are now reported as the
+  call is: ``expected `integer`, got `list<string^2>` `` at the piped value. A
+  pipe that the types do not decide, such as `xs |> f` with `xs` of no stated
+  type, is not reported: it is decided when the program runs.
 
 ## 0.217.1 _2026-12-11_
 
 ### New Features
 
 - **Eleven more common units convert.** `psi` and `mmHg` (pressure), `kcal`
-  (energy), `hp` (mechanical horsepower), `acre` (area), `tsp` and `tbsp`
-  (US volume), `nmi` (nautical mile), `kn` (knot), `yr` (the Julian year,
-  365.25 days) and `ly` (light-year) are now units.
-  `UnitConvert(Quantity(30, "psi"), "kPa")` gave an `incompatible-type`
-  error and now gives `206.84271879505084 kPa`.
+  (energy), `hp` (mechanical horsepower), `acre` (area), `tsp` and `tbsp` (US
+  volume), `nmi` (nautical mile), `kn` (knot), `yr` (the Julian year, 365.25
+  days) and `ly` (light-year) are now units.
+  `UnitConvert(Quantity(30, "psi"), "kPa")` gave an `incompatible-type` error
+  and now gives `206.84271879505084 kPa`.
 
 ### Behavior Changes
 
-- **A number before `\mathrm{psi}`, `\mathrm{hp}`, `\mathrm{yr}` or another
-  of the new unit names is now a quantity.** `30\,\mathrm{psi}` was the
-  product of `30` and the Greek letter `psi`, and is now
-  `["Quantity", 30, "psi"]`. The same holds for `mmHg`, `kcal`, `acre`,
-  `tsp`, `tbsp`, `nmi`, `kn` and `ly`. `30\psi` is still a product.
+- **A number before `\mathrm{psi}`, `\mathrm{hp}`, `\mathrm{yr}` or another of
+  the new unit names is now a quantity.** `30\,\mathrm{psi}` was the product of
+  `30` and the Greek letter `psi`, and is now `["Quantity", 30, "psi"]`. The
+  same holds for `mmHg`, `kcal`, `acre`, `tsp`, `tbsp`, `nmi`, `kn` and `ly`.
+  `30\psi` is still a product.
 
 ### Resolved Issues
 
-- **A function with an annotated parameter, called with fewer arguments,
-  now gives the function of the other parameters.** After
-  `ce.assign('F', ce.box(['Function', ['Add', 'x', 'p'], 'x', ['Typed', 'p',
-  "'real'"]]))`, `["Apply", ["F", 1], 2]` gave the error `missing`, and now
-  gives `3`, as for a function with no annotation. This holds also for a
-  call with no argument, and for a function with a parameter with a default
-  or a rest parameter, whose partial call is typed `function`. The arguments
-  of the call are checked against their annotations. A function declared
-  with a signature on its name, or that holds its arguments, still reports
-  the missing argument. In Epsil, a positional call such as
-  `foo("hello")` of `function foo(x: string, n: integer) { x }` is a partial
-  application too; a named call (`foo(x: "hello")`) still reports the
-  missing argument. A list at a `broadcastable<T>` parameter of a partial
-  call is kept whole, and the call maps when its last argument is given.
+- **A function with an annotated parameter, called with fewer arguments, now
+  gives the function of the other parameters.** After
+  `ce.assign('F', ce.box(['Function', ['Add', 'x', 'p'], 'x', ['Typed', 'p', "'real'"]]))`,
+  `["Apply", ["F", 1], 2]` gave the error `missing`, and now gives `3`, as for a
+  function with no annotation. This holds also for a call with no argument, and
+  for a function with a parameter with a default or a rest parameter, whose
+  partial call is typed `function`. The arguments of the call are checked
+  against their annotations. A function declared with a signature on its name,
+  or that holds its arguments, still reports the missing argument. In Epsil, a
+  positional call such as `foo("hello")` of
+  `function foo(x: string, n: integer) { x }` is a partial application too; a
+  named call (`foo(x: "hello")`) still reports the missing argument. A list at a
+  `broadcastable<T>` parameter of a partial call is kept whole, and the call
+  maps when its last argument is given.
 
-- **A conditional now gives the value of its branch after a substitution
-  that makes the other branch an error.** With `n` declared `integer`,
-  `If(n < 0, 1, Floor(Sqrt(n))).subs({n: -1}).evaluate()` stayed
-  unevaluated, and now gives `1`, as the same expression written with `-1`
-  does. A substitution that makes an operand invalid now gives a canonical
-  expression, as boxing the tree with the values does, with the same value.
+- **A conditional now gives the value of its branch after a substitution that
+  makes the other branch an error.** With `n` declared `integer`,
+  `If(n < 0, 1, Floor(Sqrt(n))).subs({n: -1}).evaluate()` stayed unevaluated,
+  and now gives `1`, as the same expression written with `-1` does. A
+  substitution that makes an operand invalid now gives a canonical expression,
+  as boxing the tree with the values does, with the same value.
 
-- **An Epsil function that a later program defines again can now have
-  another result type.** After `function g(x: integer) -> integer { x }`, a
-  later program `function g(x: integer) -> string { "a" }` gave an
-  `incompatible-type` error and kept the old definition. It now replaces
-  the definition, its result type included, as it already replaced its
-  effects: `g(3)` is `"a"`. A function that uses the result of `g` as an
-  integer gives an `incompatible-type` error when it runs.
+- **An Epsil function that a later program defines again can now have another
+  result type.** After `function g(x: integer) -> integer { x }`, a later
+  program `function g(x: integer) -> string { "a" }` gave an `incompatible-type`
+  error and kept the old definition. It now replaces the definition, its result
+  type included, as it already replaced its effects: `g(3)` is `"a"`. A function
+  that uses the result of `g` as an integer gives an `incompatible-type` error
+  when it runs.
 
 - **A step budget now stops a long exact sum or product.** Inside
   `ce.withStepBudget({ steps: 20000 }, …)`,
-  `\prod_{k=1}^{10000} (1+\frac{1}{k^2})` counted about 30 steps and ran
-  until a time limit stopped it, and `\sum_{k=1}^{100000} \sin(k)` counted
-  585 steps and kept 100,000 terms in memory. Each term that a `Sum` or a
-  `Product` evaluates is now at least one step, and a term counts more
-  steps when its cost grows with the running value (an exact fraction with
-  thousands of digits, or a product of thousands of factors that do not
-  combine). Both
-  computations now throw the `step-budget` cancellation after 20,000 steps.
-  A sum or a product of many terms counts more steps than before: measure
-  your step budgets again.
+  `\prod_{k=1}^{10000} (1+\frac{1}{k^2})` counted about 30 steps and ran until a
+  time limit stopped it, and `\sum_{k=1}^{100000} \sin(k)` counted 585 steps and
+  kept 100,000 terms in memory. Each term that a `Sum` or a `Product` evaluates
+  is now at least one step, and a term counts more steps when its cost grows
+  with the running value (an exact fraction with thousands of digits, or a
+  product of thousands of factors that do not combine). Both computations now
+  throw the `step-budget` cancellation after 20,000 steps. A sum or a product of
+  many terms counts more steps than before: measure your step budgets again.
 
-- **A function that calls a function taken from a list, or returned by a
-  call, now has the effects of that call.** With
-  `let fs = [() => print(1)]`, `function g() { fs[1]() }` was reported
-  `pure`, and a `parallel for` whose body calls `fs[1]()` was accepted. A
-  call of an element of a list now has the effects that the declared type
-  of the list states for its elements (`random` for
-  `xs: list<() random -> number>`), and every other such call has the
+- **A function that calls a function taken from a list, or returned by a call,
+  now has the effects of that call.** With `let fs = [() => print(1)]`,
+  `function g() { fs[1]() }` was reported `pure`, and a `parallel for` whose
+  body calls `fs[1]()` was accepted. A call of an element of a list now has the
+  effects that the declared type of the list states for its elements (`random`
+  for `xs: list<() random -> number>`), and every other such call has the
   effects `any`, as `let f = fs[1]; f()` in a function body had. The
-  `parallel for` is now refused. In the body of a `parallel for`, a call
-  such as `gs[i]()` has the effects `any` also when the type of `gs` states
-  them, so the loop is refused: loop over the functions instead
+  `parallel for` is now refused. In the body of a `parallel for`, a call such as
+  `gs[i]()` has the effects `any` also when the type of `gs` states them, so the
+  loop is refused: loop over the functions instead
   (`parallel for g in gs { g() }`).
 
-- **A function whose result is declared `tuple` or another type with no
-  element types now compiles with the type of its body.** With
-  `function f(t: real) -> tuple { (t, 2 * t, 3 * t) }`, a compiled function
-  that calls `f` and reads its three components fell back to the interpreter
-  ("the result of `f` is not a scalar (`tuple`)"); it now compiles, as it did
-  with `-> tuple<real, real, real>` or with no declared result. A declared
-  result that states a numeric type (`-> real`, `-> list<real>`) still sets
-  the type of the compiled result.
+- **A function whose result is declared `tuple` or another type with no element
+  types now compiles with the type of its body.** With
+  `function f(t: real) -> tuple { (t, 2 * t, 3 * t) }`, a compiled function that
+  calls `f` and reads its three components fell back to the interpreter ("the
+  result of `f` is not a scalar (`tuple`)"); it now compiles, as it did with
+  `-> tuple<real, real, real>` or with no declared result. A declared result
+  that states a numeric type (`-> real`, `-> list<real>`) still sets the type of
+  the compiled result.
 
-- **A library set such as `Integers` in a set-builder or a raw expression is
-  no longer an unknown.** `ce.parse('\\{2k \\mid k \\in \\Z, k > 1\\}').unknowns`
+- **A library set such as `Integers` in a set-builder or a raw expression is no
+  longer an unknown.** `ce.parse('\\{2k \\mid k \\in \\Z, k > 1\\}').unknowns`
   was `["Integers"]` and is now `[]`, and
   `ce.box(['Add', 'Integers', 'x'], { form: 'raw' }).unknowns` is `["x"]`.
 
-- **The integral of a product with a function that has no definition comes
-  back at once.** `\int x^2 g(x)\,dx`, with `g` undefined, took about 1.5 s
-  to come back unevaluated, because integration by parts differentiated
-  `g(x)` again at each level; it now takes a few milliseconds.
+- **The integral of a product with a function that has no definition comes back
+  at once.** `\int x^2 g(x)\,dx`, with `g` undefined, took about 1.5 s to come
+  back unevaluated, because integration by parts differentiated `g(x)` again at
+  each level; it now takes a few milliseconds.
 
-- **Epsil: a LaTeX formula that spans several lines keeps its color.** In
-  VS Code and in the highlight.js mode, a `$…$` formula ended at the end of
-  its first line, so the next lines were colored as code and the closing `$`
-  opened a new formula. The formula now ends at its closing `$`, as in the
-  Epsil parser.
+- **Epsil: a LaTeX formula that spans several lines keeps its color.** In VS
+  Code and in the highlight.js mode, a `$…$` formula ended at the end of its
+  first line, so the next lines were colored as code and the closing `$` opened
+  a new formula. The formula now ends at its closing `$`, as in the Epsil
+  parser.
 
 - **Epsil: in the highlight.js mode, `\$` is the only escape in a LaTeX
   formula.** The first letter of each LaTeX command, such as the `\f` of
-  `$\frac{1}{2}$`, was colored as an escape, and `$a \\$ + 1` ended at the
-  `$` after `\\`. The command now has the color of the formula, and the
-  formula ends where the Epsil parser ends it, as in VS Code.
+  `$\frac{1}{2}$`, was colored as an escape, and `$a \\$ + 1` ended at the `$`
+  after `\\`. The command now has the color of the formula, and the formula ends
+  where the Epsil parser ends it, as in VS Code.
 
-- **An oscillating integral to infinity whose first zero is close to the
-  lower bound gets an accurate value.** `\int_1^\infty \frac{\sin(t-1.5)}{t}dt`
-  was a Monte Carlo estimate such as `0.515 ± 0.058`, outside its error bar,
-  and is now `0.3807491891587 ± 0.0000000000055`. The same applies to
+- **An oscillating integral to infinity whose first zero is close to the lower
+  bound gets an accurate value.** `\int_1^\infty \frac{\sin(t-1.5)}{t}dt` was a
+  Monte Carlo estimate such as `0.515 ± 0.058`, outside its error bar, and is
+  now `0.3807491891587 ± 0.0000000000055`. The same applies to
   `NIntegrate(t ↦ cos(√2·t)/t, 1, ∞)`, which is now `−Ci(√2)` to about 12
   digits.
 
@@ -1548,266 +1510,255 @@
   parameter declared `list<real>` or a tuple type now compiles.** With
   `function plain(xs: list<real>) { (1, xs) }` and a function of the host
   `host`, the compiled `(t: real) => host(plain([t, 1.5]))` fell back to the
-  interpreter ("an argument that holds a list or a tuple that the
-  interpreter can hold as a lazy collection"), although the same program
-  with `list<integer>` compiled. It now compiles, and the host receives
+  interpreter ("an argument that holds a list or a tuple that the interpreter
+  can hold as a lazy collection"), although the same program with
+  `list<integer>` compiled. It now compiles, and the host receives
   `(1, [t, 1.5])`, as from the interpreter.
 
 ## 0.217.0 _2026-12-10_
 
 ### Breaking Changes
 
-- **A tuple is a value, not a collection** (CE-1983). The type
-  `tuple<…>` is a subtype of `value`, beside `object`, and no longer a
-  subtype of `collection` or `indexed_collection`. A tuple is a point, a pair
-  of results or a row of data: a fixed number of components, each with its
-  own meaning. What a tuple still does:
+- **A tuple is a value, not a collection** (CE-1983). The type `tuple<…>` is a
+  subtype of `value`, beside `object`, and no longer a subtype of `collection`
+  or `indexed_collection`. A tuple is a point, a pair of results or a row of
+  data: a fixed number of components, each with its own meaning. What a tuple
+  still does:
   - `At`, `First`, `Second`, `Third`, `Last`, `Length` and the LaTeX member
     reads `P.x`, `P.y`, `P.z` read its components: `Length((1, 2))` is `2`.
-  - Point arithmetic is unchanged: `(1, 2) + (3, 4)` is `(4, 6)`,
-    `2·(1, 2)` is `(2, 4)`, `Abs((3, 4))` is `5`, and beside a list a tuple
-    is repeated whole in each element: `(1, 2)·[3, 4]` is `[(3, 6), (4, 8)]`.
-  - **No function maps over a tuple.** A tuple is one value at every
-    parameter: `Sin((1, 2))`, `Power((1, 2), 2)`, `Round((1.4, 2.6))`,
-    `Not((p, q))` and `Power((1, 2), [3, 4])` are `incompatible-type`
-    errors; `Sin((1, 2))` was `(sin(1), sin(2))`. A user function with a
-    parameter declared `broadcastable<number>` binds a tuple whole and
-    refuses it: with `g := (u: broadcastable<real>) ↦ 2u`, `g((1, 2))` was
-    `(2, 4)` and is an error. Only the point arithmetic (`−P`, `P + Q`,
-    `P − Q`, `k·P`, `P/k`), `Abs`, `Hypot`, `Norm`, `Dot`, `Cross`,
-    `Distance`, the colour operators and a parameter typed `tuple<…>` take
-    a tuple. A function of a literal tuple or of a declared tuple type is
-    refused when it is created (the expression is invalid, typed `error`,
-    and compiled code declines with `static-type-error`); a function of a
-    symbol whose tuple value was assigned without a declaration evaluates
-    to the error. A list of points at such a function gives one error per
-    point.
+  - Point arithmetic is unchanged: `(1, 2) + (3, 4)` is `(4, 6)`, `2·(1, 2)` is
+    `(2, 4)`, `Abs((3, 4))` is `5`, and beside a list a tuple is repeated whole
+    in each element: `(1, 2)·[3, 4]` is `[(3, 6), (4, 8)]`.
+  - **No function maps over a tuple.** A tuple is one value at every parameter:
+    `Sin((1, 2))`, `Power((1, 2), 2)`, `Round((1.4, 2.6))`, `Not((p, q))` and
+    `Power((1, 2), [3, 4])` are `incompatible-type` errors; `Sin((1, 2))` was
+    `(sin(1), sin(2))`. A user function with a parameter declared
+    `broadcastable<number>` binds a tuple whole and refuses it: with
+    `g := (u: broadcastable<real>) ↦ 2u`, `g((1, 2))` was `(2, 4)` and is an
+    error. Only the point arithmetic (`−P`, `P + Q`, `P − Q`, `k·P`, `P/k`),
+    `Abs`, `Hypot`, `Norm`, `Dot`, `Cross`, `Distance`, the colour operators and
+    a parameter typed `tuple<…>` take a tuple. A function of a literal tuple or
+    of a declared tuple type is refused when it is created (the expression is
+    invalid, typed `error`, and compiled code declines with
+    `static-type-error`); a function of a symbol whose tuple value was assigned
+    without a declaration evaluates to the error. A list of points at such a
+    function gives one error per point.
   - `Join` keeps a tuple as one element: `Join((1, 2), (3, 4))` is
     `[(1, 2), (3, 4)]`. `Equal([1, 2], (1, 2))` is `False`.
 
   Migration:
   - `expr.isCollection`, `expr.isIndexedCollection` and
-    `expr.type.matches('collection')` are `false` for a tuple; they were
-    `true` for a `Tuple` literal. A host that reads a list or a tuple by
-    position tests both: `type.matches('indexed_collection | tuple')`.
+    `expr.type.matches('collection')` are `false` for a tuple; they were `true`
+    for a `Tuple` literal. A host that reads a list or a tuple by position tests
+    both: `type.matches('indexed_collection | tuple')`.
   - The collection operators refuse a bare tuple with an `incompatible-type`
-    error, as they refuse a number: `Sum`, `Product`, `Mean`, `Median`,
-    `Max`, `Min`, `Count`, `Sort`, `Reverse`, `Take`, `Drop`, `Map`,
-    `Filter`, `Reduce`, `Tally`, `Element` and the others. `Sum((1, 2))` was
-    `3` and is an error; `Max((1, 2))` was `2`; `Reverse((1, 2))` was
-    `[2, 1]`; `Element(1, (1, 2))` was `True`. Convert with `ListFrom`:
+    error, as they refuse a number: `Sum`, `Product`, `Mean`, `Median`, `Max`,
+    `Min`, `Count`, `Sort`, `Reverse`, `Take`, `Drop`, `Map`, `Filter`,
+    `Reduce`, `Tally`, `Element` and the others. `Sum((1, 2))` was `3` and is an
+    error; `Max((1, 2))` was `2`; `Reverse((1, 2))` was `[2, 1]`;
+    `Element(1, (1, 2))` was `True`. Convert with `ListFrom`:
     `Sum(ListFrom((1, 2)))` is `3`. `StringFrom((65, 66), "unicode-scalars")`
     was `"AB"` and is an error; `StringFrom(ListFrom((65, 66)))` is `"AB"`.
     `GCD` and `LCM` refuse a tuple too: `GCD((4, 6))` was `2` and is an
     `incompatible-type` error; write `GCD(4, 6)`.
-  - A rest parameter binds its arguments as a `List`, not a `Tuple`: with
-    `f` assigned `["Function", "xs", ["Spread", "xs"]]`, `f(1, 2, 3)` was
-    `(1, 2, 3)` and is `[1, 2, 3]` (in Epsil, `f(...xs) = xs`). `Sum`,
-    `Map` and the other collection operators read it.
-  - `Spread` splices a finite list into an argument list, as it splices a
-    tuple, so a rest parameter forwards its arguments
-    (`(...args) => g(...args)` in Epsil). `Max(Spread([4, 9, 2]))` was an
-    `incompatible-type` error and is `9`.
+  - A rest parameter binds its arguments as a `List`, not a `Tuple`: with `f`
+    assigned `["Function", "xs", ["Spread", "xs"]]`, `f(1, 2, 3)` was
+    `(1, 2, 3)` and is `[1, 2, 3]` (in Epsil, `f(...xs) = xs`). `Sum`, `Map` and
+    the other collection operators read it.
+  - `Spread` splices a finite list into an argument list, as it splices a tuple,
+    so a rest parameter forwards its arguments (`(...args) => g(...args)` in
+    Epsil). `Max(Spread([4, 9, 2]))` was an `incompatible-type` error and is
+    `9`.
   - A brace group with commas in a set position parses as a `Set`:
     `x \in {3, 4, 5}` was `Element(x, Tuple(3, 4, 5))` and is
-    `Element(x, Set(3, 4, 5))`, and `[0, 1) \cup {3, 4} \cup (5, +\infty)`
-    is a `Union` with `Set(3, 4)`. Elsewhere `{3, 4}` is still the tuple
-    `(3, 4)`.
+    `Element(x, Set(3, 4, 5))`, and `[0, 1) \cup {3, 4} \cup (5, +\infty)` is a
+    `Union` with `Set(3, 4)`. Elsewhere `{3, 4}` is still the tuple `(3, 4)`.
   - Apply a function to each component by name, or through a list:
     `(Round(P.x), Round(P.y))` (in MathJSON
     `["Tuple", ["Round", ["At", "P", 1]], ["Round", ["At", "P", 2]]]`), or
-    `TupleFrom(Round(ListFrom(P)))`: both give `(1, 3)` for
-    `P = (1.4, 2.6)`.
+    `TupleFrom(Round(ListFrom(P)))`: both give `(1, 3)` for `P = (1.4, 2.6)`.
   - Compiled code follows: `Sum((x, 2))` compiled before, and now declines,
     since its static type is an error. `Length((x, 2))` still compiles. The
     arguments of a rest parameter are a `List` in compiled code too.
 
 - **A type or a protocol belongs to the scope in which it is declared, and a
   name is declared once per scope.** A type, a sum type, a protocol and a
-  conformance were global to the engine, and a later Epsil program that
-  declared a name again replaced its definition in place: every value and
-  every type made from it saw the new definition.
-  - `ce.declareType()` and `ce.declareProtocol()` declare in the current
-    scope, and a `type` or `protocol` statement declares in the scope that its
-    program runs in. The name is visible in that scope and in the scopes
-    nested in it, and not after `ce.popScope()`: with
+  conformance were global to the engine, and a later Epsil program that declared
+  a name again replaced its definition in place: every value and every type made
+  from it saw the new definition.
+  - `ce.declareType()` and `ce.declareProtocol()` declare in the current scope,
+    and a `type` or `protocol` statement declares in the scope that its program
+    runs in. The name is visible in that scope and in the scopes nested in it,
+    and not after `ce.popScope()`: with
     `ce.pushScope(); ce.declareType("Local", "integer"); ce.popScope()`,
     `ce.type("Local")` was `Local` and now throws "Unknown type `Local`". A
     sibling scope does not see the declarations of another.
-  - A second declaration of a name in one scope is an error, not a
-    replacement, and the first definition stays. After
+  - A second declaration of a name in one scope is an error, not a replacement,
+    and the first definition stays. After
     `executeEpsil(ce, "type Point = tuple<x: real, y: real>")`, the program
     `type Point = tuple<x: real>` gave `Nothing` and replaced `Point`; it now
     gives `["Error", ["ErrorCode", "type-redefinition", …], "Point"]`. A second
     `protocol Marker {}` gives `protocol-redefinition`. A second
     `ce.declareType()` or `ce.declareProtocol()` of a name in one scope throws,
     as before.
-  - A program that runs in a nested scope may declare a name of an outer
-    scope: the new type or protocol shadows the outer one in that scope and
-    in the scopes nested in it, and the outer one is back after
-    `ce.popScope()`. A type that names the outer one in its definition keeps
-    it. A value keeps its type after the scope of the type is popped, and
-    prints by name (`Point("a")`).
-  - Only a statement of a `Program` declares. A `DeclareType`,
-    `DeclareSumType`, `DeclareProtocol` or `DeclareConformance` boxed or
-    evaluated on its own declared the type; it now declares nothing and
-    evaluates to the error `declaration-outside-program`:
+  - A program that runs in a nested scope may declare a name of an outer scope:
+    the new type or protocol shadows the outer one in that scope and in the
+    scopes nested in it, and the outer one is back after `ce.popScope()`. A type
+    that names the outer one in its definition keeps it. A value keeps its type
+    after the scope of the type is popped, and prints by name (`Point("a")`).
+  - Only a statement of a `Program` declares. A `DeclareType`, `DeclareSumType`,
+    `DeclareProtocol` or `DeclareConformance` boxed or evaluated on its own
+    declared the type; it now declares nothing and evaluates to the error
+    `declaration-outside-program`:
     `ce.box(["DeclareType", "pt", "'tuple<real, real>'"]).evaluate()` was
     `Nothing` and is
     `["Error", ["ErrorCode", "declaration-outside-program", …], "pt"]`.
     `ce.box(["Program", ["DeclareType", "pt", "'tuple<real, real>'"], ["pt", 1, 2]]).evaluate()`
     is `pt(1, 2)`.
   - A program declares a conformance only for a type or a protocol that it
-    declares itself, or that is declared at the root. Otherwise the
-    conformance is the error `protocol-conformance-not-owned`, and
+    declares itself, or that is declared at the root. Otherwise the conformance
+    is the error `protocol-conformance-not-owned`, and
     `ce.declareProtocolImplementation()` throws it: in a scope from
-    `ce.pushScope()`, a conformance of a type to a protocol that other
-    programs (or other host calls) declared in that scope is refused.
+    `ce.pushScope()`, a conformance of a type to a protocol that other programs
+    (or other host calls) declared in that scope is refused.
 
-  - A type, protocol or type variable whose name starts with `__solution_`
-    is refused: the prefix is reserved for the engine. The end-of-run
-    diagnostic `protocol-extends-member-conflict` is gone from
-    `DiagnosticCode` (the code stays as the error of a declaration): a
-    protocol is never replaced, so no conflict appears after the run.
-  To migrate: run a program that declares a type again in a fresh scope
-  (`ce.pushScope()` before each run, `ce.popScope()` after), which shadows
-  the earlier declaration instead of replacing it; or declare each type and
-  protocol once, at the root, and run the later programs without the
-  declaration. Declare a conformance in the program that declares the type or
-  the protocol. Wrap a `Declare*` expression in a `["Program", …]`, or call
-  `ce.declareType()` or `ce.declareProtocol()`.
+  - A type, protocol or type variable whose name starts with `__solution_` is
+    refused: the prefix is reserved for the engine. The end-of-run diagnostic
+    `protocol-extends-member-conflict` is gone from `DiagnosticCode` (the code
+    stays as the error of a declaration): a protocol is never replaced, so no
+    conflict appears after the run. To migrate: run a program that declares a
+    type again in a fresh scope (`ce.pushScope()` before each run,
+    `ce.popScope()` after), which shadows the earlier declaration instead of
+    replacing it; or declare each type and protocol once, at the root, and run
+    the later programs without the declaration. Declare a conformance in the
+    program that declares the type or the protocol. Wrap a `Declare*` expression
+    in a `["Program", …]`, or call `ce.declareType()` or `ce.declareProtocol()`.
 
 - **The branches of `±` are a list** (parse option `plusMinus: 'branches'`).
   `PlusMinus(p, q)` evaluates to the list `[p − q, p + q]`, not the tuple
-  `(p − q, p + q)`, and the `∓` form to `[p + q, p − q]`: `3 \pm 2` is
-  `[1, 5]`. An element-wise operation (arithmetic, a function such as
-  `\cos`) maps over the two values as over any list, so sums with a number
-  now have a value: `2 \cdot \pm 3 + 1` is `[-5, 7]` and `(a \pm b) + c` is
+  `(p − q, p + q)`, and the `∓` form to `[p + q, p − q]`: `3 \pm 2` is `[1, 5]`.
+  An element-wise operation (arithmetic, a function such as `\cos`) maps over
+  the two values as over any list, so sums with a number now have a value:
+  `2 \cdot \pm 3 + 1` is `[-5, 7]` and `(a \pm b) + c` is
   `[a − b + c, a + b + c]`; both were an `incompatible-type` error. Two signs
   give a 2 by 2 list: `a \pm b \pm c` is
-  `[[a − b − c, a + b − c], [a − b + c, a + b + c]]`. An equation with a
-  single value on one side is a list of two equations: the quadratic formula
+  `[[a − b − c, a + b − c], [a − b + c, a + b + c]]`. An equation with a single
+  value on one side is a list of two equations: the quadratic formula
   `x=\frac{-b\pm\sqrt{b^2-4c}}{2}` with `b = -6` and `c = 5` is
-  `[x = 1, x = 5]`; it was `x = (1, 5)`. The pairing of the upper signs of
-  `±` and `∓` in one formula is unchanged. The type of `PlusMinus(2, 3)` is
-  `vector<integer^2>`; it was `tuple<integer, integer>`.
-  A term added or subtracted after the sign is a term of the sum, no longer
-  moved into the left operand: `a \pm b + c` parses as
-  `["Add", ["PlusMinus", "a", "b"], "c"]`; it was
-  `["PlusMinus", ["Add", "a", "c"], "b"]`. The value is the same, and a sum
+  `[x = 1, x = 5]`; it was `x = (1, 5)`. The pairing of the upper signs of `±`
+  and `∓` in one formula is unchanged. The type of `PlusMinus(2, 3)` is
+  `vector<integer^2>`; it was `tuple<integer, integer>`. A term added or
+  subtracted after the sign is a term of the sum, no longer moved into the left
+  operand: `a \pm b + c` parses as `["Add", ["PlusMinus", "a", "b"], "c"]`; it
+  was `["PlusMinus", ["Add", "a", "c"], "b"]`. The value is the same, and a sum
   of two terms with branches now pairs them: `1 \pm 2 + (3 \pm 4)` is
-  `[-2, 10]`.
-  The branches keep an exact value: `\frac{-1\pm\sqrt{5}}{2}` is
-  `[(-1 − √5)/2, (-1 + √5)/2]`; it was two decimal numbers.
-  To migrate: `First` and `At` still read a branch. A host that tested the
-  result for a `Tuple` head tests for `List`.
+  `[-2, 10]`. The branches keep an exact value: `\frac{-1\pm\sqrt{5}}{2}` is
+  `[(-1 − √5)/2, (-1 + √5)/2]`; it was two decimal numbers. To migrate: `First`
+  and `At` still read a branch. A host that tested the result for a `Tuple` head
+  tests for `List`.
 
 ### New Features
 
 - **Epsil: import from a file** (CE-2178.1). The new function
   `createEpsilModuleSession(ce, host)` loads the modules of
-  `from "./geometry.epsil" import area`: the host resolves each specifier
-  and reads each source, and `prepare(source, { url })` (or `prepareAsync()`)
-  checks the modules and runs each one once per session, in a scope of its
-  own, before the program runs with the resolver it returns. A function of a
-  module reads the names of its module, never those of the importer, and a
-  name that a module uses without declaring it stays the module's own: after
-  `export const p = x + 1` in a module, a program that declares
-  `let x = 10` reads `p` as `x + 1`. A module keeps only constants and
-  functions (a top-level `let` is `module-mutable-state`), declares its own
-  types, protocols and conformances (private to the module, and taken back
-  when the module fails; a conformance adds only to a type or a protocol of
-  the module), and runs with no console and no unseeded random numbers. Cycles, missing files and names that a module does not export
-  are reported before any module runs, at the `import` of the program. The
-  command line (`epsil main.epsil`, `epsil -e`) and the REPL load the modules
-  of a program from the files next to it, or from the working folder for a
-  program with no file. The MCP server runs self-contained programs and does
-  not read files. `epsil check` and the VS Code extension read the modules
-  and run none: a problem of a module is reported at the `import`, and an
-  imported name has the type that the module gives it (`area("x")` is an
-  error when the module declares `area(r: real)`); the results shown inline
-  and the debugger run them. A host checks a program the same way with
+  `from "./geometry.epsil" import area`: the host resolves each specifier and
+  reads each source, and `prepare(source, { url })` (or `prepareAsync()`) checks
+  the modules and runs each one once per session, in a scope of its own, before
+  the program runs with the resolver it returns. A function of a module reads
+  the names of its module, never those of the importer, and a name that a module
+  uses without declaring it stays the module's own: after
+  `export const p = x + 1` in a module, a program that declares `let x = 10`
+  reads `p` as `x + 1`. A module keeps only constants and functions (a top-level
+  `let` is `module-mutable-state`), declares its own types, protocols and
+  conformances (private to the module, and taken back when the module fails; a
+  conformance adds only to a type or a protocol of the module), and runs with no
+  console and no unseeded random numbers. Cycles, missing files and names that a
+  module does not export are reported before any module runs, at the `import` of
+  the program. The command line (`epsil main.epsil`, `epsil -e`) and the REPL
+  load the modules of a program from the files next to it, or from the working
+  folder for a program with no file. The MCP server runs self-contained programs
+  and does not read files. `epsil check` and the VS Code extension read the
+  modules and run none: a problem of a module is reported at the `import`, and
+  an imported name has the type that the module gives it (`area("x")` is an
+  error when the module declares `area(r: real)`); the results shown inline and
+  the debugger run them. A host checks a program the same way with
   `createEpsilModuleChecker(ce, host).check(source, { url })`, whose
   `resolveImport` it gives to `checkEpsil()` and to the editor services.
 
 - **Epsil: export and import of types and protocols** (CE-2178.2).
-  `export type Point = tuple<x: real, y: real>`, `export protocol Shape {…}`
-  and an export list that names a type or a protocol make it importable, and
-  an import binds every meaning of the name: `from "./shapes.epsil" import
-  Point` gives the type and its constructor, and a value that the module
-  makes has the importer's `Point` (one type, also under an alias:
-  `import Point as P`). The members of a protocol are exported one by one,
-  and a sum type exports its variants only when the list names them. A
-  conformance goes with its type: `export` before one is `invalid-export`,
-  and a program that imports both a type and a protocol cannot conform one
-  to the other (`protocol-conformance-not-owned`). A host binds a type or a
-  protocol of another scope with `ce.bindImport()`, which now binds every
-  meaning of the name, and the entries of `programInterface().exports` have
-  a `kind` (`'value'`, `'type'` or `'protocol'`). The error
-  `unsupported-export` is removed.
+  `export type Point = tuple<x: real, y: real>`, `export protocol Shape {…}` and
+  an export list that names a type or a protocol make it importable, and an
+  import binds every meaning of the name: `from "./shapes.epsil" import Point`
+  gives the type and its constructor, and a value that the module makes has the
+  importer's `Point` (one type, also under an alias: `import Point as P`). The
+  members of a protocol are exported one by one, and a sum type exports its
+  variants only when the list names them. A conformance goes with its type:
+  `export` before one is `invalid-export`, and a program that imports both a
+  type and a protocol cannot conform one to the other
+  (`protocol-conformance-not-owned`). A host binds a type or a protocol of
+  another scope with `ce.bindImport()`, which now binds every meaning of the
+  name, and the entries of `programInterface().exports` have a `kind`
+  (`'value'`, `'type'` or `'protocol'`). The error `unsupported-export` is
+  removed.
 
-- **Epsil: namespace imports** (CE-2178.2). `import "./shapes.epsil" as g`
-  binds the namespace `g`, and `g::name` reads each name that the module
-  exports: a value, a function, a type (`p: g::Point`), a constructor
-  (`g::Point(3, 4)`) or a protocol (`x is g::Shape`). `g::name` parses to
-  `["Module", "name", "g"]`, and canonicalizes to the name of the module. A
-  namespace imports no bare name, and is not a value: `g` alone is the error
-  `namespace-as-value`. The error `unsupported-namespace-import` is
-  removed. `epsil check` and the VS Code extension read the types and the
-  protocols of a module: an imported type in an annotation, a constructor or
-  a member call is checked as a run would check it, completion lists the
-  imported types and protocols and the names after `g::`, and a rename of
-  `g` renames each `g::`.
+- **Epsil: namespace imports** (CE-2178.2). `import "./shapes.epsil" as g` binds
+  the namespace `g`, and `g::name` reads each name that the module exports: a
+  value, a function, a type (`p: g::Point`), a constructor (`g::Point(3, 4)`) or
+  a protocol (`x is g::Shape`). `g::name` parses to `["Module", "name", "g"]`,
+  and canonicalizes to the name of the module. A namespace imports no bare name,
+  and is not a value: `g` alone is the error `namespace-as-value`. The error
+  `unsupported-namespace-import` is removed. `epsil check` and the VS Code
+  extension read the types and the protocols of a module: an imported type in an
+  annotation, a constructor or a member call is checked as a run would check it,
+  completion lists the imported types and protocols and the names after `g::`,
+  and a rename of `g` renames each `g::`.
 
-- **The MathJSON of a name of a module keeps its module** (CE-2178.1). A
-  name of a file module that the bare name would not reach where the
-  MathJSON is read back is written `["Module", "x", "/poly.epsil"]`, and a
-  call of a function of the module
-  `["Apply", ["Module", "g", "/poly.epsil"], t]`. Read back on the engine
-  that ran the module, the name reads the module again: the `x` of
-  `export const p = x + 1` stays the module's free name, and a function of
-  the module reads the constants of the module, not those of the program.
-  On an engine that has not loaded the module, the form is the error
+- **The MathJSON of a name of a module keeps its module** (CE-2178.1). A name of
+  a file module that the bare name would not reach where the MathJSON is read
+  back is written `["Module", "x", "/poly.epsil"]`, and a call of a function of
+  the module `["Apply", ["Module", "g", "/poly.epsil"], t]`. Read back on the
+  engine that ran the module, the name reads the module again: the `x` of
+  `export const p = x + 1` stays the module's free name, and a function of the
+  module reads the constants of the module, not those of the program. On an
+  engine that has not loaded the module, the form is the error
   `module-not-loaded`. The second operand of `Module` was reserved, and any
   other second operand is still `unexpected-argument`.
 
-- **`from "…" import all`** is served by a resolver that answers the new
-  request `{ specifier, name: '*', all: true }` with `{ names }` (the type
-  `ImportNames`); the engine then requests each name. A resolver that does
-  not answer it keeps the error `unsupported-import-all`. The result type of
-  `ImportResolver` is now `ImportSource | ImportNames | undefined`: code
-  that calls `ce.importResolver` itself must test for `scope` in the answer.
+- **`from "…" import all`** is served by a resolver that answers the new request
+  `{ specifier, name: '*', all: true }` with `{ names }` (the type
+  `ImportNames`); the engine then requests each name. A resolver that does not
+  answer it keeps the error `unsupported-import-all`. The result type of
+  `ImportResolver` is now `ImportSource | ImportNames | undefined`: code that
+  calls `ce.importResolver` itself must test for `scope` in the answer.
 
 ### Improvements
 
-- **The `configureProfile` callback of `createDocumentEnvironment()` may
-  declare types and protocols.** A declaration in the callback threw, because
-  the registries were read-only while a Document environment was live. The
-  callback now declares in the profile scope: the rows of the documents see
-  the types and protocols that it declares, and code outside the environment
-  does not. The registries are read-only from the end of the callback until
-  the environment is disposed.
+- **The `configureProfile` callback of `createDocumentEnvironment()` may declare
+  types and protocols.** A declaration in the callback threw, because the
+  registries were read-only while a Document environment was live. The callback
+  now declares in the profile scope: the rows of the documents see the types and
+  protocols that it declares, and code outside the environment does not. The
+  registries are read-only from the end of the callback until the environment is
+  disposed.
 - **The signatures of `Abs` and `Hypot` name `tuple`.** Both already took a
-  point whole and answered its norm (`Abs((3, 4))` is `5`,
-  `Hypot((3, 4), 12)` is `13`); the signature now says so. The signature of
-  `Abs` is `(complex | infinity | quantity | tuple) -> number`, and the
-  expected type in an `incompatible-type` error of either names `tuple` too:
-  with `ss` declared `list<string>`, `Abs(ss)` reports
-  `"complex | infinity | quantity | tuple"`, where it reported
-  `"complex | infinity | quantity"`, and `Hypot(ss, 1)` reports
-  `"infinity | real | tuple"`. Values and inferred types of `Abs` and
+  point whole and answered its norm (`Abs((3, 4))` is `5`, `Hypot((3, 4), 12)`
+  is `13`); the signature now says so. The signature of `Abs` is
+  `(complex | infinity | quantity | tuple) -> number`, and the expected type in
+  an `incompatible-type` error of either names `tuple` too: with `ss` declared
+  `list<string>`, `Abs(ss)` reports `"complex | infinity | quantity | tuple"`,
+  where it reported `"complex | infinity | quantity"`, and `Hypot(ss, 1)`
+  reports `"infinity | real | tuple"`. Values and inferred types of `Abs` and
   `Hypot` are unchanged: `|x|` still gives `x` the type `complex | infinity`.
 - **A `tuple` arm no longer makes a parameter non-numeric.** In a declared
   signature, a `tuple` arm beside numbers is read as a `quantity` arm is: the
   parameter stays numeric. With `F` declared `(real | tuple) -> real`,
-  `F(Missing)` is `Missing` (it was an `incompatible-type` error), and
-  `F(x)` gives a valueless `x` the type `real` (it was `real | tuple`). A
-  point is still admitted whole: `F((3, 4))` calls the handler with
-  `(3, 4)`. A parameter declared `broadcastable<T>` reads `T` the same way:
-  with `(broadcastable<real | quantity>) -> real`, `F(x)` gives `x` the type
-  `real` (it was `quantity | real`), as a name at `Abs` gets
-  `complex | infinity`. A transparent alias of such a union reads as the
-  union written out.
+  `F(Missing)` is `Missing` (it was an `incompatible-type` error), and `F(x)`
+  gives a valueless `x` the type `real` (it was `real | tuple`). A point is
+  still admitted whole: `F((3, 4))` calls the handler with `(3, 4)`. A parameter
+  declared `broadcastable<T>` reads `T` the same way: with
+  `(broadcastable<real | quantity>) -> real`, `F(x)` gives `x` the type `real`
+  (it was `quantity | real`), as a name at `Abs` gets `complex | infinity`. A
+  transparent alias of such a union reads as the union written out.
 
 ### Performance
 
@@ -1821,101 +1772,98 @@
 
 ### New Features
 
-- **Epsil editor: a library name found by what it does, common names
-  first, inferred types and LaTeX commands** (CE-1664).
-  `epsilCompletions()` finds a standard-library name by a keyword of its
-  definition or a word of its description, after the name matches:
-  `adjoint` gives `adjugateMatrix` and `conjugateTranspose`, `rref` gives
-  `rowReduce`, `antid` gives `integrate`. Such an item has the new field
-  `matchedTerm`, the word it matched, by which an editor that filters the
-  items itself keeps it (the VS Code extension sets it as `filterText`).
-  In one rank, the library names that Tycho's notebooks use most come
-  first: `let a = s` lists `sin`, `sqrt` and `sum` before `sec`, which came
-  first by label before. In a `$…$` LaTeX island, `$\fr` gives the LaTeX
-  commands that the engine's parser reads (`\frac`), as items of the new
-  kind `"latex-command"`; a host that maps each kind must add it. The new
-  function `epsilInlayHints(ce, source)` gives the types of the `let` and
-  `const` declarations that write none (`const another = 5` is `integer`),
-  and the VS Code extension shows them as inlay hints. A value made by a
-  call of a library function written with its Epsil spelling
-  (`let r = sqrt(2)`) now has the result type of the function, as one
-  written with its MathJSON name had.
+- **Epsil editor: a library name found by what it does, common names first,
+  inferred types and LaTeX commands** (CE-1664). `epsilCompletions()` finds a
+  standard-library name by a keyword of its definition or a word of its
+  description, after the name matches: `adjoint` gives `adjugateMatrix` and
+  `conjugateTranspose`, `rref` gives `rowReduce`, `antid` gives `integrate`.
+  Such an item has the new field `matchedTerm`, the word it matched, by which an
+  editor that filters the items itself keeps it (the VS Code extension sets it
+  as `filterText`). In one rank, the library names that Tycho's notebooks use
+  most come first: `let a = s` lists `sin`, `sqrt` and `sum` before `sec`, which
+  came first by label before. In a `$…$` LaTeX island, `$\fr` gives the LaTeX
+  commands that the engine's parser reads (`\frac`), as items of the new kind
+  `"latex-command"`; a host that maps each kind must add it. The new function
+  `epsilInlayHints(ce, source)` gives the types of the `let` and `const`
+  declarations that write none (`const another = 5` is `integer`), and the VS
+  Code extension shows them as inlay hints. A value made by a call of a library
+  function written with its Epsil spelling (`let r = sqrt(2)`) now has the
+  result type of the function, as one written with its MathJSON name had.
 
-- **New collection handlers `asyncIterator`, `atAsync` and
-  `containsAsync`**: a collection operator that the host declares with
-  `ce.declare()` can give its elements asynchronously, and `evaluateAsync()`
-  reads it with them. With `S` declared with an `asyncIterator` that fetches
-  each element, `Sum(S())` awaits the fetches, and `First(S())` calls
-  `next()` once and then `return()`. A symbol declared with collection
-  handlers is read synchronously; without `atAsync`, a read by position walks
-  the iterator from the start.
+- **New collection handlers `asyncIterator`, `atAsync` and `containsAsync`**: a
+  collection operator that the host declares with `ce.declare()` can give its
+  elements asynchronously, and `evaluateAsync()` reads it with them. With `S`
+  declared with an `asyncIterator` that fetches each element, `Sum(S())` awaits
+  the fetches, and `First(S())` calls `next()` once and then `return()`. A
+  symbol declared with collection handlers is read synchronously; without
+  `atAsync`, a read by position walks the iterator from the start.
 
-- **The parse option `plusMinus: 'branches'` reads `p \pm q` as the two
-  values `p − q` and `p + q`** (CE-2402). By default `\pm` is a value with an
+- **The parse option `plusMinus: 'branches'` reads `p \pm q` as the two values
+  `p − q` and `p + q`** (CE-2402). By default `\pm` is a value with an
   uncertainty: `x=\frac{-b\pm\sqrt{b^2-4c}}{2}` is
   `["Equal", "x", ["Divide", ["Measurement", ["Negate", "b"], …], 2]]`. With
   `ce.parse(latex, { plusMinus: 'branches' })` it is
   `["Equal", "x", ["Divide", ["PlusMinus", ["Negate", "b"], …], 2]]`, and
   `3 \pm 2` evaluates to the tuple `(1, 5)`. The option applies to every
   spelling of `±` and `∓`, also with no left operand: `\pm 2` is
-  `["PlusMinus", 0, 2]`. `3 \mp 2` is `["Negate", ["PlusMinus", -3, 2]]`,
-  the tuple `(5, 1)`, so that the upper signs of `±` and `∓` in one formula
-  go together. A term added after the sign goes to the left operand, so that
-  the expression has a value: `y = \pm\sqrt{x} + 1` is
+  `["PlusMinus", 0, 2]`. `3 \mp 2` is `["Negate", ["PlusMinus", -3, 2]]`, the
+  tuple `(5, 1)`, so that the upper signs of `±` and `∓` in one formula go
+  together. A term added after the sign goes to the left operand, so that the
+  expression has a value: `y = \pm\sqrt{x} + 1` is
   `["Equal", "y", ["PlusMinus", 1, ["Sqrt", "x"]]]`.
 
 - **`Integrate` of `Boole(condition)` times a polynomial over a box is exact**
   (#703, contributed by [enumeratio](https://github.com/enumeratio)). The region
   is reduced to iterated bounds by a cylindrical decomposition of polynomial
-  inequalities of degree at most 2 in the inner variable, joined by `And`,
-  `Or` and `Not`, and each piece is integrated in closed form. The area of two
-  overlapping discs, `Integrate(Boole(x^2 + y^2 < 1 && (x - 1)^2 + y^2 < 2), x,
-  y)` over the plane, is `π - 1`, and their union is `1 + 2π`; the annulus
-  `∫∫ x^2 Boole(1 < x^2 + y^2 < 2)` is `3π/4`; the length of `x^2 < 2` is
-  `2√2`. They were left unevaluated, and `.N()` gave a quadrature estimate
-  with an error bar. A radicand of degree 2 gives `π` and `arcsin`, and a
-  hyperbola gives a logarithm. The nested form that `\int\int` parses to is
-  the same integral, and a decimal literal in the integrand or a bound gives a
-  float. A reversed range is the negated integral over the swapped one, and
-  two curves that share a factor in `y` are cut where their other curves
-  cross. A region outside the class stays unevaluated, and no part of it is
-  answered alone: an inner degree above 2, an inner coefficient that depends
-  on `x`, an equality, a condition that is not a polynomial, a critical
-  polynomial with an irreducible factor of degree above 2, a region that
-  reaches infinity, an integrand whose expansion exceeds the work budget.
-  Compiled code is as before: an integral of a `Boole` does not compile.
+  inequalities of degree at most 2 in the inner variable, joined by `And`, `Or`
+  and `Not`, and each piece is integrated in closed form. The area of two
+  overlapping discs,
+  `Integrate(Boole(x^2 + y^2 < 1 && (x - 1)^2 + y^2 < 2), x, y)` over the plane,
+  is `π - 1`, and their union is `1 + 2π`; the annulus
+  `∫∫ x^2 Boole(1 < x^2 + y^2 < 2)` is `3π/4`; the length of `x^2 < 2` is `2√2`.
+  They were left unevaluated, and `.N()` gave a quadrature estimate with an
+  error bar. A radicand of degree 2 gives `π` and `arcsin`, and a hyperbola
+  gives a logarithm. The nested form that `\int\int` parses to is the same
+  integral, and a decimal literal in the integrand or a bound gives a float. A
+  reversed range is the negated integral over the swapped one, and two curves
+  that share a factor in `y` are cut where their other curves cross. A region
+  outside the class stays unevaluated, and no part of it is answered alone: an
+  inner degree above 2, an inner coefficient that depends on `x`, an equality, a
+  condition that is not a polynomial, a critical polynomial with an irreducible
+  factor of degree above 2, a region that reaches infinity, an integrand whose
+  expansion exceeds the work budget. Compiled code is as before: an integral of
+  a `Boole` does not compile.
 
 ### Improvements
 
 - **The limit of a product with a factor `Gamma(σ + i·y)`** (CE-148, #396).
-  `Limit` at `±∞` of such a product is `0` when `σ` is a real constant, `y`
-  goes to `±∞`, and the other factors grow more slowly than `e^(π|y|/2)`:
+  `Limit` at `±∞` of such a product is `0` when `σ` is a real constant, `y` goes
+  to `±∞`, and the other factors grow more slowly than `e^(π|y|/2)`:
   `|Γ(σ + i·y)|` is about `√(2π)·|y|^(σ−1/2)·e^(−π|y|/2)` (DLMF 5.11.9).
-  `Limit(t ↦ t·Gamma(2 + i·t), ∞)` was unevaluated and is now `0`. A limit
-  that this bound does not decide stays unevaluated.
+  `Limit(t ↦ t·Gamma(2 + i·t), ∞)` was unevaluated and is now `0`. A limit that
+  this bound does not decide stays unevaluated.
 
 - **Contour integrals of `h(z)/(a·zⁿ + b)`** (CE-153, #410).
-  `ce.contourIntegrate()` integrates such an integrand, with `h` a
-  polynomial, on a circle, a polygon or a rectangle. On a circle that
-  encloses all the roots of the denominator or none of them, the sum of the
-  residues comes from the coefficients of `h`: `z/(z⁷ − 1)` on `|z| = 2` gave
-  `unsupported` after about 4 s and is now `0`; `z⁴/(z⁵ + 3)` is `2πi`; and
-  `1/(z³ − 2)` is `0`, where it was a sum of radicals equal to `0`. On any
-  other of these contours, each pole is placed inside or outside from
-  certified numeric enclosures, and the value is the sum of the residues at
-  the poles inside: `z/(z⁷ − 1)` on `|z − 1/2| = 1` is
-  `2πi(1/7 + e^(4iπ/7)/7 + e^(10iπ/7)/7)`, in under 0.2 s, where it was
-  `unsupported` after about 4 s. A pole on the contour gives
-  `pole-on-contour`, also for `n = 20`, which reached the 30 s limit before.
-  The poles are listed in the form `|c|^(1/n)·e^(iθ)`.
+  `ce.contourIntegrate()` integrates such an integrand, with `h` a polynomial,
+  on a circle, a polygon or a rectangle. On a circle that encloses all the roots
+  of the denominator or none of them, the sum of the residues comes from the
+  coefficients of `h`: `z/(z⁷ − 1)` on `|z| = 2` gave `unsupported` after about
+  4 s and is now `0`; `z⁴/(z⁵ + 3)` is `2πi`; and `1/(z³ − 2)` is `0`, where it
+  was a sum of radicals equal to `0`. On any other of these contours, each pole
+  is placed inside or outside from certified numeric enclosures, and the value
+  is the sum of the residues at the poles inside: `z/(z⁷ − 1)` on
+  `|z − 1/2| = 1` is `2πi(1/7 + e^(4iπ/7)/7 + e^(10iπ/7)/7)`, in under 0.2 s,
+  where it was `unsupported` after about 4 s. A pole on the contour gives
+  `pole-on-contour`, also for `n = 20`, which reached the 30 s limit before. The
+  poles are listed in the form `|c|^(1/n)·e^(iθ)`.
 
 - **Definite integrals of `Abs(u)` and `Sign(u)` with a symbolic bound or
-  parameter** (CE-158, #352). With `u` linear in the variable, the integral
-  has a value when the bounds do not tell where `u` changes sign:
+  parameter** (CE-158, #352). With `u` linear in the variable, the integral has
+  a value when the bounds do not tell where `u` changes sign:
   `\int_2^a |x|\cos x\,dx` is
   `\sin(a)|a| + \cos(a)\operatorname{sgn}(a) - \operatorname{sgn}(a) + 1 - 2\sin 2 - \cos 2`,
-  the value for every real `a`, and `\int_0^1 |x-c|\cos x\,dx` has a value
-  for every real `c`. With `ce.assume(a > 0)` the first is
+  the value for every real `a`, and `\int_0^1 |x-c|\cos x\,dx` has a value for
+  every real `c`. With `ce.assume(a > 0)` the first is
   `a\sin a + \cos a - 2\sin 2 - \cos 2`. These integrals stayed unevaluated.
 
 - **Integrals to infinity of a product of sines and cosines with several
@@ -1925,273 +1873,260 @@
   `-0.3532908070104 ± 2.8e-12`. From a lower bound far from 0,
   `∫_{1000}^∞ sin t·cos 3t/t dt`, `∫_{100}^∞ sin t·(2 + cos t)/t dt` and
   `∫_{1000}^∞ (sin t + sin 2t)/t dt` were `NaN` and have a value. An integral
-  that no method finds stays `NaN`; it is never estimated by sampling.
-  Compiled code still gives `NaN` for these integrals (CE-2670).
+  that no method finds stays `NaN`; it is never estimated by sampling. Compiled
+  code still gives `NaN` for these integrals (CE-2670).
 
 - **Epsil hover and inlay hints: the type of a variable computed from other
-  values** (CE-2656). `epsilHover()` gave the type of a `let` or `const`
-  with no type annotation only when its value was a literal (`let q = 5` is
-  a `number`). A top-level declaration with any other value now has the type
-  that the static check infers: with `const t = 54`, `let q = t + 1` is a
-  `number` and `const r = t + 1` an `integer`, at the declaration and at
-  each use. A variable declared in a function body still has no type unless
-  its declaration writes one or a literal value. `epsilInlayHints()` gives
-  the same type for a top-level declaration, so more declarations have a
-  hint (`let q = t + 1`, `let z = f(2)` with `f` a function of the source,
-  `let w = sin([1, 2])` as `list<number>`), and a `const` whose value is a
-  call has the type of the call, not the declared result type of the
-  function (`const m = length([1, 2])` is `integer`, not
-  `infinity | integer`).
+  values** (CE-2656). `epsilHover()` gave the type of a `let` or `const` with no
+  type annotation only when its value was a literal (`let q = 5` is a `number`).
+  A top-level declaration with any other value now has the type that the static
+  check infers: with `const t = 54`, `let q = t + 1` is a `number` and
+  `const r = t + 1` an `integer`, at the declaration and at each use. A variable
+  declared in a function body still has no type unless its declaration writes
+  one or a literal value. `epsilInlayHints()` gives the same type for a
+  top-level declaration, so more declarations have a hint (`let q = t + 1`,
+  `let z = f(2)` with `f` a function of the source, `let w = sin([1, 2])` as
+  `list<number>`), and a `const` whose value is a call has the type of the call,
+  not the declared result type of the function (`const m = length([1, 2])` is
+  `integer`, not `infinity | integer`).
 
-- **`ce.assume()` accepts a disjunction, and `ce.verify()` reads it**
-  (CE-131). `ce.assume(["Or", ["NotEqual", "x", 0], ["NotEqual", "y", 0]])`
-  returned `"not-a-predicate"`; it now returns `"ok"`, and
-  `ce.verify(...)` of the same disjunction, or of one with more
-  disjuncts, gives `true`. A disjunct that the other assumptions make false
-  is left out: after `ce.assume("a > 0")` and
+- **`ce.assume()` accepts a disjunction, and `ce.verify()` reads it** (CE-131).
+  `ce.assume(["Or", ["NotEqual", "x", 0], ["NotEqual", "y", 0]])` returned
+  `"not-a-predicate"`; it now returns `"ok"`, and `ce.verify(...)` of the same
+  disjunction, or of one with more disjuncts, gives `true`. A disjunct that the
+  other assumptions make false is left out: after `ce.assume("a > 0")` and
   `ce.assume("a < 0 \\lor b > 0")`, `ce.verify("b > 0")` gives `true`. A
-  disjunction gives no bound, sign or type to its symbols. 80 more guards of
-  the Fungrim identities are now proven from their assumptions.
+  disjunction gives no bound, sign or type to its symbols. 80 more guards of the
+  Fungrim identities are now proven from their assumptions.
 
-- **More integer and string operators compile to JavaScript.**
-  `IntegerDigits`, `FromDigits`, `DigitSum`, `Divisors`, `PrimeFactors`,
-  `Sigma0`, `IsOdd`, `IsEven`, `PowerMod`, `IntegerString`, `NumberFrom`,
-  `StringSplit` and `UnicodeScalars` compiled only through the interpreter
-  fallback, and now compile:
-  `compile(ce.parse("\\operatorname{IntegerDigits}(n)"))` gives
+- **More integer and string operators compile to JavaScript.** `IntegerDigits`,
+  `FromDigits`, `DigitSum`, `Divisors`, `PrimeFactors`, `Sigma0`, `IsOdd`,
+  `IsEven`, `PowerMod`, `IntegerString`, `NumberFrom`, `StringSplit` and
+  `UnicodeScalars` compiled only through the interpreter fallback, and now
+  compile: `compile(ce.parse("\\operatorname{IntegerDigits}(n)"))` gives
   `[1, 2, 3, 4]` at `n = 1234`, and `StringSplit(s, ",")` gives
-  `["a", "b", "", "c"]` at `s = "a,b,,c"`. An operand that is not a safe
-  integer (beyond ±2^53) throws a `RangeError`, as for `Totient`; a literal
-  operand out of the domain (`Divisors(0)`, `IntegerString(5, 37)`,
-  `NumberFrom("abc")`) declines. `NumberFrom` gives the double of the
-  numeral, where the interpreter keeps an exact integer or decimal. GLSL,
-  `interval-js` and the `bigint` mode decline these operators.
+  `["a", "b", "", "c"]` at `s = "a,b,,c"`. An operand that is not a safe integer
+  (beyond ±2^53) throws a `RangeError`, as for `Totient`; a literal operand out
+  of the domain (`Divisors(0)`, `IntegerString(5, 37)`, `NumberFrom("abc")`)
+  declines. `NumberFrom` gives the double of the numeral, where the interpreter
+  keeps an exact integer or decimal. GLSL, `interval-js` and the `bigint` mode
+  decline these operators.
 
 - **Other work can run on an engine while `executeEpsilAsync()` waits**
   (CE-314.1). A run waits for the evaluation of its statements, and for its
   debugger during a pause. The state of the run (its batch, the hooks that
   report its statements, its debug hooks, its import resolver, the seals of
-  `containWrites`) stayed on the engine during the wait, so the
-  documentation said to run nothing else until the promise settled: a
-  program run during a pause called the debug hooks of the paused run, and a
-  write made by other work during the wait of a contained run was refused.
-  Now the engine holds that state only while a part of the run executes, and
-  an evaluation, a declaration or a second program that runs during the wait
-  does not see it. The same holds for `applyEpsilAsync()`. The program still
-  runs in the engine's current scope, so other work sees a name as soon as
-  the program defines it, and an `allocationLimit` of the run also counts
-  the collections made during the wait by work that has no allocation limit
-  of its own.
+  `containWrites`) stayed on the engine during the wait, so the documentation
+  said to run nothing else until the promise settled: a program run during a
+  pause called the debug hooks of the paused run, and a write made by other work
+  during the wait of a contained run was refused. Now the engine holds that
+  state only while a part of the run executes, and an evaluation, a declaration
+  or a second program that runs during the wait does not see it. The same holds
+  for `applyEpsilAsync()`. The program still runs in the engine's current scope,
+  so other work sees a name as soon as the program defines it, and an
+  `allocationLimit` of the run also counts the collections made during the wait
+  by work that has no allocation limit of its own.
 
-- **`isIdenticallyEqual()`, `checkIdentity()` and `\equiv` use the domain of
-  the free variables when each one is known to be non-negative** (CE-2400).
-  After `ce.assume(ce.parse('x > 0'))`, `\sqrt{x^2}` against `x` and `|x|`
-  against `x` are `true` (`'identical'`), and, with `y > 0` too, so is
-  `\ln(xy)` against `\ln x + \ln y`. They were `undefined`, because the two
-  sides differ at a negative `x`. A type such as `real<0..>` is a domain
-  too. When the two sides differ at a sample point, they are sampled again
-  at non-negative points that are in the type of each variable and at which
-  each assumption about the variables is `True`; agreement at 20 or more of
-  these points gives a `true` of the same strength as the sampling on the
-  whole line. A domain that is not known to be non-negative (`x \ne 0`,
-  `x > -1`, `x > y`) stays `undefined`. The random points are in [0, 1000],
-  so a domain that holds few of them (`real<0..2>`, `0 < x < 1`, `x > 2000`)
-  stays `undefined` too. With `x > 0`, `\ln((x-1)^3)` against `3\ln(x-1)`
-  stays `undefined`: the two differ at `x = 1/2`.
+- **`isIdenticallyEqual()`, `checkIdentity()` and `\equiv` use the domain of the
+  free variables when each one is known to be non-negative** (CE-2400). After
+  `ce.assume(ce.parse('x > 0'))`, `\sqrt{x^2}` against `x` and `|x|` against `x`
+  are `true` (`'identical'`), and, with `y > 0` too, so is `\ln(xy)` against
+  `\ln x + \ln y`. They were `undefined`, because the two sides differ at a
+  negative `x`. A type such as `real<0..>` is a domain too. When the two sides
+  differ at a sample point, they are sampled again at non-negative points that
+  are in the type of each variable and at which each assumption about the
+  variables is `True`; agreement at 20 or more of these points gives a `true` of
+  the same strength as the sampling on the whole line. A domain that is not
+  known to be non-negative (`x \ne 0`, `x > -1`, `x > y`) stays `undefined`. The
+  random points are in [0, 1000], so a domain that holds few of them
+  (`real<0..2>`, `0 < x < 1`, `x > 2000`) stays `undefined` too. With `x > 0`,
+  `\ln((x-1)^3)` against `3\ln(x-1)` stays `undefined`: the two differ at
+  `x = 1/2`.
 
-- **`Solve` solves the Lambert forms `p(x)·b^q(x) = c` with `LambertW`**
-  (#684, contributed by [enumeratio](https://github.com/enumeratio)).
-  `x·e^x = 2` was unevaluated; for an unknown declared `real` it is now
-  `[LambertW(2)]`, `x·e^{3x} = 1` gives `[LambertW(3)/3]` and
-  `(x + 1)·e^{2x + 2} = 3` gives `[LambertW(6)/2 − 1]`. When the argument `z`
-  of `W` is in `(-1/e, 0)` there are two real roots, the principal branch and
-  `W₋₁`: `x·e^x = -1/5` gives `[LambertW(-1/5), LambertW(-1/5, -1)]`, and
-  `-0.2` in its place gives the two floats `-0.259…` and `-2.543…`. At
-  `z = -1/e` the one root is `-1`, and below it the list is empty. `p` can be
-  `a·x^m` with `q = g·x^n + d` and `m` a divisor of `n`: `5 = x·2^{x²}` gives
-  `[√(LambertW(50 ln 2)/(2 ln 2))]`, the one real root, and `x²·e^{x²} = 1`
-  gives `±√LambertW(1)`. For an unknown with no type, the roots are complex
-  and a linear `q` gives the whole family: `x·e^x = 2` is
-  `[LambertW(2, k)]` for an integer `k`, also for a symbolic right side
-  (`LambertW(a, k)`); the forms with `x^n`, `n > 1`, are not given there. A
-  symbolic coefficient that divides the roots must be known to be nonzero:
-  `x·e^{ax} = 2` gives `[LambertW(2a, k)/a]` with `a` declared `real<1..>`
-  or an assumption `a ≠ 0`, and stays unevaluated otherwise (at `a = 0` it
-  is `x = 2`). For a real unknown, `Solve` declines when a parameter is in
-  the equation, as the number of real roots depends on its value, and when
-  the equation has another form (`x²·e^{x³} = 1`, `x·e^x + x = 1`). An
-  exact right side gives exact `LambertW` roots, a float gives floats, and
+- **`Solve` solves the Lambert forms `p(x)·b^q(x) = c` with `LambertW`** (#684,
+  contributed by [enumeratio](https://github.com/enumeratio)). `x·e^x = 2` was
+  unevaluated; for an unknown declared `real` it is now `[LambertW(2)]`,
+  `x·e^{3x} = 1` gives `[LambertW(3)/3]` and `(x + 1)·e^{2x + 2} = 3` gives
+  `[LambertW(6)/2 − 1]`. When the argument `z` of `W` is in `(-1/e, 0)` there
+  are two real roots, the principal branch and `W₋₁`: `x·e^x = -1/5` gives
+  `[LambertW(-1/5), LambertW(-1/5, -1)]`, and `-0.2` in its place gives the two
+  floats `-0.259…` and `-2.543…`. At `z = -1/e` the one root is `-1`, and below
+  it the list is empty. `p` can be `a·x^m` with `q = g·x^n + d` and `m` a
+  divisor of `n`: `5 = x·2^{x²}` gives `[√(LambertW(50 ln 2)/(2 ln 2))]`, the
+  one real root, and `x²·e^{x²} = 1` gives `±√LambertW(1)`. For an unknown with
+  no type, the roots are complex and a linear `q` gives the whole family:
+  `x·e^x = 2` is `[LambertW(2, k)]` for an integer `k`, also for a symbolic
+  right side (`LambertW(a, k)`); the forms with `x^n`, `n > 1`, are not given
+  there. A symbolic coefficient that divides the roots must be known to be
+  nonzero: `x·e^{ax} = 2` gives `[LambertW(2a, k)/a]` with `a` declared
+  `real<1..>` or an assumption `a ≠ 0`, and stays unevaluated otherwise (at
+  `a = 0` it is `x = 2`). For a real unknown, `Solve` declines when a parameter
+  is in the equation, as the number of real roots depends on its value, and when
+  the equation has another form (`x²·e^{x³} = 1`, `x·e^x + x = 1`). An exact
+  right side gives exact `LambertW` roots, a float gives floats, and
   `evaluate()` and `.N()` give the same roots.
 
 - **The arguments that a `lazy` host operator reads from an Epsil `hold`
   function are now a documented contract.** In
-  `hold function plot(...args) { Draw(args) }`, a `Draw` declared
-  `lazy: true` reads `operand.canonical.value`: for a rest parameter, a
-  `Tuple` of the arguments as written (`plot(histogram(rolls, 1), 5)` gives
+  `hold function plot(...args) { Draw(args) }`, a `Draw` declared `lazy: true`
+  reads `operand.canonical.value`: for a rest parameter, a `Tuple` of the
+  arguments as written (`plot(histogram(rolls, 1), 5)` gives
   `["Tuple", ["Histogram", "rolls", 1], 5]`), each item evaluated with the
-  caller's names. The `lazy` flag of `OperatorDefinition`, the "Hold
-  functions" section of the Epsil guide and the card for AI agents describe
-  it. The behavior is unchanged.
+  caller's names. The `lazy` flag of `OperatorDefinition`, the "Hold functions"
+  section of the Epsil guide and the card for AI agents describe it. The
+  behavior is unchanged.
 
 - **New option `elementLimit` of `executeEpsil()` and `executeEpsilAsync()`**
-  (CE-2300). After each top-level statement, the run counts the elements of
-  the value of each top-level name that the statement writes, over nested
-  lists and tuples (`[(1, 2), (3, 4)]` has 6 elements). Over the limit, the
-  statement gets the error value `["Error", message, "element-limit"]` and
-  the statements after it do not run. So `let L = [1, 2, 3, 4, 5, 6]`
-  followed by `L = [1]` now stops at the first statement with a limit of 5;
-  a host that checked only the final values let it pass. In the `compile`
-  mode, the check counts the arrays of compiled code with no conversion,
-  and does not make the run slower as an `onStatement` hook does.
+  (CE-2300). After each top-level statement, the run counts the elements of the
+  value of each top-level name that the statement writes, over nested lists and
+  tuples (`[(1, 2), (3, 4)]` has 6 elements). Over the limit, the statement gets
+  the error value `["Error", message, "element-limit"]` and the statements after
+  it do not run. So `let L = [1, 2, 3, 4, 5, 6]` followed by `L = [1]` now stops
+  at the first statement with a limit of 5; a host that checked only the final
+  values let it pass. In the `compile` mode, the check counts the arrays of
+  compiled code with no conversion, and does not make the run slower as an
+  `onStatement` hook does.
 
 - **`Solve` solves a polynomial in `u = x^a` for a symbolic or irrational
   exponent `a`** (#684, contributed by
   [enumeratio](https://github.com/enumeratio)). `x^{2a} - 3x^a + 2 = 0` was
   unevaluated; it is now `[2^(1/a), 1]` (`u = x^a`, `(u - 1)(u - 2) = 0`,
-  `x = u^(1/a)`), and `x^{2π} - x^π - 1 = 0` gives `[(1/2 + √5/2)^(1/π)]`.
-  The exponent must be real (a symbol with no declared type is real). A root
-  `u` that is not positive is given only when `|a| ≥ 1` is known from the
-  type or the assumptions of `a`, because `(u^(1/a))^a = u` can fail for
-  `|a| < 1` (at `a = 1/2`, `u = -1` gives `x = 1`, which is not a root):
-  with `a` declared `real<1..>`, `x^{2a} + 2x^a + 1 = 0` gives `[(-1)^(1/a)]`,
-  and with no type it stays unevaluated. A symbolic coefficient is kept:
-  with `a` declared `real<1..>`, `x^{2a} + b·x^a + 1 = 0` gives the two roots
-  of the quadratic in `u`, each to the power `1/a`. For an exponent that is
-  not rational (a symbol, or a constant such as `π`), the roots are the
-  principal values of `u^(1/a)`: the other complex roots of `x^a = u` are
-  not given. `Solve` declines, as before, when the exponents are not
-  rational multiples of one exponent (`x^a + x`, `x^a + x^{a+1}`), when
-  `x = 0` can be a root (`x^{2a} - x^a`), or when a root does not satisfy
-  the equation at values of the parameters with `|a| ≥ 1`.
-  `evaluate()` and `.N()` give the same roots. Rational exponents (`x^{1/3}`)
-  and the substitution `u = e^x` are as before.
+  `x = u^(1/a)`), and `x^{2π} - x^π - 1 = 0` gives `[(1/2 + √5/2)^(1/π)]`. The
+  exponent must be real (a symbol with no declared type is real). A root `u`
+  that is not positive is given only when `|a| ≥ 1` is known from the type or
+  the assumptions of `a`, because `(u^(1/a))^a = u` can fail for `|a| < 1` (at
+  `a = 1/2`, `u = -1` gives `x = 1`, which is not a root): with `a` declared
+  `real<1..>`, `x^{2a} + 2x^a + 1 = 0` gives `[(-1)^(1/a)]`, and with no type it
+  stays unevaluated. A symbolic coefficient is kept: with `a` declared
+  `real<1..>`, `x^{2a} + b·x^a + 1 = 0` gives the two roots of the quadratic in
+  `u`, each to the power `1/a`. For an exponent that is not rational (a symbol,
+  or a constant such as `π`), the roots are the principal values of `u^(1/a)`:
+  the other complex roots of `x^a = u` are not given. `Solve` declines, as
+  before, when the exponents are not rational multiples of one exponent
+  (`x^a + x`, `x^a + x^{a+1}`), when `x = 0` can be a root (`x^{2a} - x^a`), or
+  when a root does not satisfy the equation at values of the parameters with
+  `|a| ≥ 1`. `evaluate()` and `.N()` give the same roots. Rational exponents
+  (`x^{1/3}`) and the substitution `u = e^x` are as before.
 
 ### Behavior Changes
 
-- **`Solve` of one power `x^n = k` with an exponent that is not a number
-  gives `k^(1/n)` only when it is a root** (CE-2678). The principal value
-  `k^(1/n)` is a root for every real `n` when `k` is positive, and for any
-  `k` when `|n| ≥ 1`; otherwise `Solve` stays unevaluated, as for a
-  polynomial in `x^a`. With `b ≥ 1` and `c ≤ -1` assumed,
-  `x^{b+c} + 1 = 0` gave `[(-1)^(1/(b + c))]`, which at `b = 2`,
-  `c = -3/2` is `x = 1`, not a root; it now stays unevaluated.
-  `x^{b+c} - 2 = 0` still gives `[2^(1/(b + c))]`, `x^π + 1 = 0` gives
-  `[(-1)^(1/π)]`, and `x^{1/π} + 1 = 0` stays unevaluated.
+- **`Solve` of one power `x^n = k` with an exponent that is not a number gives
+  `k^(1/n)` only when it is a root** (CE-2678). The principal value `k^(1/n)` is
+  a root for every real `n` when `k` is positive, and for any `k` when
+  `|n| ≥ 1`; otherwise `Solve` stays unevaluated, as for a polynomial in `x^a`.
+  With `b ≥ 1` and `c ≤ -1` assumed, `x^{b+c} + 1 = 0` gave
+  `[(-1)^(1/(b + c))]`, which at `b = 2`, `c = -3/2` is `x = 1`, not a root; it
+  now stays unevaluated. `x^{b+c} - 2 = 0` still gives `[2^(1/(b + c))]`,
+  `x^π + 1 = 0` gives `[(-1)^(1/π)]`, and `x^{1/π} + 1 = 0` stays unevaluated.
 
-- **`Factor` factors a polynomial in several unknowns into irreducible
-  factors** (CE-2054). The polynomial is split into the factors common to
-  its coefficients in each unknown and into its repeated factors, and each
-  of these factors is then split into factors irreducible over the
-  rationals by a Kronecker substitution, each candidate factor checked by an
-  exact division. `Factor(x^2 y + 2 x y + x + 2)` gave the input; it now
-  gives `(x + 2)(x y + 1)`. `Factor` of the expanded form of
+- **`Factor` factors a polynomial in several unknowns into irreducible factors**
+  (CE-2054). The polynomial is split into the factors common to its coefficients
+  in each unknown and into its repeated factors, and each of these factors is
+  then split into factors irreducible over the rationals by a Kronecker
+  substitution, each candidate factor checked by an exact division.
+  `Factor(x^2 y + 2 x y + x + 2)` gave the input; it now gives
+  `(x + 2)(x y + 1)`. `Factor` of the expanded form of
   `(2x^2 + y)(x^3 + y)^2(1 + x)` now gives that product, and
-  `Factor(x^2 + 2xy + y^2 + 3x + 3y + 2)` gives `(x + y + 1)(x + y + 2)`.
-  The substitution makes a polynomial in one unknown of degree
-  `(d_1 + 1)(d_2 + 1)...(d_n + 1) - 1`, where `d_i` is the degree of the
-  factor in its i-th unknown. A factor is kept as it is when its
-  substitution has a degree over 512, when the factoring needs more than 40
-  million arithmetic steps in all, or when its substitution has a degree over 128 and,
-  once the factors t, t - 1 and t + 1 are taken out, is not square-free
-  modulo a small prime. The expanded form of
-  `(x^6 + y^6 + z^6 + xyz)(x^4y^4 - z^4 + 3)` (degree 1330) stays expanded,
-  and the expanded form of `(x^4y^3z^2 + x + y + z)(x^3 + y^4z^3 + 2)`
-  (degree 383) is factored.
+  `Factor(x^2 + 2xy + y^2 + 3x + 3y + 2)` gives `(x + y + 1)(x + y + 2)`. The
+  substitution makes a polynomial in one unknown of degree
+  `(d_1 + 1)(d_2 + 1)...(d_n + 1) - 1`, where `d_i` is the degree of the factor
+  in its i-th unknown. A factor is kept as it is when its substitution has a
+  degree over 512, when the factoring needs more than 40 million arithmetic
+  steps in all, or when its substitution has a degree over 128 and, once the
+  factors t, t - 1 and t + 1 are taken out, is not square-free modulo a small
+  prime. The expanded form of `(x^6 + y^6 + z^6 + xyz)(x^4y^4 - z^4 + 3)`
+  (degree 1330) stays expanded, and the expanded form of
+  `(x^4y^3z^2 + x + y + z)(x^3 + y^4z^3 + 2)` (degree 383) is factored.
 
-- **A subscripted name such as `x_1 := 5` or `m_e := 9.11 \times 10^{-31}`
-  now defines that name** (CE-2640). These assignments gave `Nothing` and
-  defined nothing, so `x_1 + 1` stayed `x_1 + 1`; `x_i := 3` threw an
-  exception (CE-2646). What `b_s := v` means now depends on the base `b` in
-  the scope of the assignment:
-  - When `b` is not a list, a function or a sequence of that scope (an
-    enclosing scope and the library do not count), `b_s` is a name: the
-    assignment gives its value, `x_1 + 1` gives `6`, `m_e := 5` leaves `m`
-    unchanged, and `N_0 := 100` defines `N_0`. When the subscript is a
-    symbol that the value uses, the assignment defines a function or a
-    sequence, as before: `f_n := 2n + 1`, `F_n := F_{n-1} + F_{n-2}`. The
-    constants `e` and `i` in the value do not count: `m_e := e^2` defines
-    `m_e`.
-  - A recurrence makes the names `F_0`, `F_1`, … of its scope its base
-    cases, so `F_0 := 0`, `F_1 := 1`, `F_n := F_{n-1} + F_{n-2}` gives
-    `F_{10} = 55`, in this order or with the recurrence first. A base case
-    assigned to a complete sequence now changes its terms.
-  - When `f` is a function of the scope that has a definition
-    (`f(x) := x^2`, not only `ce.declare('f', 'function')`), `f_3` reads
-    `f(3)` (it was the symbol `f_3`), also in `\sum_{n=1}^{3} f_n`, and
-    `f_3 := 7` is the new error `assignment-to-function-value`;
-    `f_n := 3n` still redefines `f`. A name `f_3` that is already declared
-    or assigned keeps its meaning, and `f_1(x) := 3x` still defines the
-    function `f_1`. In a binder position (a parameter, as in
-    `(a, f_0) \mapsto f_0 + a` or `g(f_0) := f_0 + 1`, a sum or integral
-    index, a set-builder or quantifier variable), `f_0` is the name `f_0`,
-    not the call `f(0)`. In the same way, a name `m_1` assigned in a block
-    wins over a list or a sequence `m` of an enclosing scope.
+- **A subscripted name such as `x_1 := 5` or `m_e := 9.11 \times 10^{-31}` now
+  defines that name** (CE-2640). These assignments gave `Nothing` and defined
+  nothing, so `x_1 + 1` stayed `x_1 + 1`; `x_i := 3` threw an exception
+  (CE-2646). What `b_s := v` means now depends on the base `b` in the scope of
+  the assignment:
+  - When `b` is not a list, a function or a sequence of that scope (an enclosing
+    scope and the library do not count), `b_s` is a name: the assignment gives
+    its value, `x_1 + 1` gives `6`, `m_e := 5` leaves `m` unchanged, and
+    `N_0 := 100` defines `N_0`. When the subscript is a symbol that the value
+    uses, the assignment defines a function or a sequence, as before:
+    `f_n := 2n + 1`, `F_n := F_{n-1} + F_{n-2}`. The constants `e` and `i` in
+    the value do not count: `m_e := e^2` defines `m_e`.
+  - A recurrence makes the names `F_0`, `F_1`, … of its scope its base cases, so
+    `F_0 := 0`, `F_1 := 1`, `F_n := F_{n-1} + F_{n-2}` gives `F_{10} = 55`, in
+    this order or with the recurrence first. A base case assigned to a complete
+    sequence now changes its terms.
+  - When `f` is a function of the scope that has a definition (`f(x) := x^2`,
+    not only `ce.declare('f', 'function')`), `f_3` reads `f(3)` (it was the
+    symbol `f_3`), also in `\sum_{n=1}^{3} f_n`, and `f_3 := 7` is the new error
+    `assignment-to-function-value`; `f_n := 3n` still redefines `f`. A name
+    `f_3` that is already declared or assigned keeps its meaning, and
+    `f_1(x) := 3x` still defines the function `f_1`. In a binder position (a
+    parameter, as in `(a, f_0) \mapsto f_0 + a` or `g(f_0) := f_0 + 1`, a sum or
+    integral index, a set-builder or quantifier variable), `f_0` is the name
+    `f_0`, not the call `f(0)`. In the same way, a name `m_1` assigned in a
+    block wins over a list or a sequence `m` of an enclosing scope.
   - A function literal on the right follows the same rules:
-    `l_P := (P) \mapsto P^2` defines the function `l_P`, where it was the
-    error `ambiguous-assignment`.
+    `l_P := (P) \mapsto P^2` defines the function `l_P`, where it was the error
+    `ambiguous-assignment`.
   - A subscript that makes no valid name, `T_{1/2} := 3`, is the new error
     `invalid-subscripted-name`; write a text subscript, `T_{\text{half}}`.
-  - A library function command as a subscript is its text: `v_{\max}` is
-    the name `v_max`, as `v_{\text{max}}` is (it was `v_Max`).
+  - A library function command as a subscript is its text: `v_{\max}` is the
+    name `v_max`, as `v_{\text{max}}` is (it was `v_Max`).
 
-- **An assignment to `a_{2n}` when `a` is a sequence is an error**
-  (CE-2658). With `a_0 := 0` and `a_n := a_{n-1} + 1`, the assignment
-  `a_{2n} := 5` gave `5` and defined no term. It is now the new error
-  `invalid-sequence-subscript`, for every expression of the index on the
-  left other than `n + k` or `n - k` with `k` an integer: define the
-  sequence for the index, as in `a_n := …`.
+- **An assignment to `a_{2n}` when `a` is a sequence is an error** (CE-2658).
+  With `a_0 := 0` and `a_n := a_{n-1} + 1`, the assignment `a_{2n} := 5` gave
+  `5` and defined no term. It is now the new error `invalid-sequence-subscript`,
+  for every expression of the index on the left other than `n + k` or `n - k`
+  with `k` an integer: define the sequence for the index, as in `a_n := …`.
 
-- **A field read on a tuple whose elements have no names is an
-  `unknown-field` error** (CE-2638). `["Field", ["Tuple", 3, 4], "'x'"]`,
-  in Epsil `let p = (3, 4); p.x`, gave the error `incompatible-type` with
-  "expected `dictionary | object | record | tuple`, got
-  `tuple<integer, integer>`", which said that a tuple was expected and a
-  tuple was given. Now it gives `["ErrorCode", "'unknown-field'", "'x'"]`,
-  "`x` is not a field". The `unknown-field` error of a named tuple now has
-  a third operand, the names of its elements, as for an object: with
-  `type P = tuple<x: integer, y: integer>`, `P(3, 4).z` gives
-  `["ErrorCode", "'unknown-field'", "'z'", "'x, y'"]`, "`z` is not a field;
-  the fields are `x`, `y`".
+- **A field read on a tuple whose elements have no names is an `unknown-field`
+  error** (CE-2638). `["Field", ["Tuple", 3, 4], "'x'"]`, in Epsil
+  `let p = (3, 4); p.x`, gave the error `incompatible-type` with "expected
+  `dictionary | object | record | tuple`, got `tuple<integer, integer>`", which
+  said that a tuple was expected and a tuple was given. Now it gives
+  `["ErrorCode", "'unknown-field'", "'x'"]`, "`x` is not a field". The
+  `unknown-field` error of a named tuple now has a third operand, the names of
+  its elements, as for an object: with `type P = tuple<x: integer, y: integer>`,
+  `P(3, 4).z` gives `["ErrorCode", "'unknown-field'", "'z'", "'x, y'"]`, "`z` is
+  not a field; the fields are `x`, `y`".
 
-- **A variable of a program or a block has no value until its `let` or
-  `const` runs** (CE-1007). These inputs give a different result:
-  - a read of a variable whose declaration was refused or did not run is
-    the error `read-before-initialization`. After `let a = c^2; let c = 2`
-    (the static error `read-before-declaration`), `[a, c]` gave `a` as
-    the symbol `a`;
-  - an element of a pattern declaration that names an earlier target of
-    the same pattern reads the name around the declaration, as the
-    initializer of every declaration does: `let (t, w) = (1, t); w` gave
-    `1`, and gives the symbol `t`;
-  - a function literal that the initializer calls, and that reads the
-    declared name when no scope around the declaration has that name,
-    reads the variable, which has no value yet:
-    `do { let n = Map((v) => v + n, [1, 2]); n }` gave `[n + 1, n + 2]`,
-    and gives `read-before-initialization` for `n`. With an `n` around the
-    block, the literal reads that `n`, as before.
+- **A variable of a program or a block has no value until its `let` or `const`
+  runs** (CE-1007). These inputs give a different result:
+  - a read of a variable whose declaration was refused or did not run is the
+    error `read-before-initialization`. After `let a = c^2; let c = 2` (the
+    static error `read-before-declaration`), `[a, c]` gave `a` as the symbol
+    `a`;
+  - an element of a pattern declaration that names an earlier target of the same
+    pattern reads the name around the declaration, as the initializer of every
+    declaration does: `let (t, w) = (1, t); w` gave `1`, and gives the symbol
+    `t`;
+  - a function literal that the initializer calls, and that reads the declared
+    name when no scope around the declaration has that name, reads the variable,
+    which has no value yet: `do { let n = Map((v) => v + n, [1, 2]); n }` gave
+    `[n + 1, n + 2]`, and gives `read-before-initialization` for `n`. With an
+    `n` around the block, the literal reads that `n`, as before.
 
-- **`Expand`, `Factor`, `Together` and the other expression transformers
-  refuse an absent argument** (CE-70), as the other operators refuse it at
-  a `value` parameter. `Expand(At(["a", "b"], 5))` gave `At(["a", "b"], 5)`
-  and `TrigExpand(Missing)` gave `Missing`; each is now the error
-  `incompatible-type` that names the operator and the position of the
-  argument. The same applies to `ExpandAll`, `PiecewiseExpand`,
-  `Distribute`, `Cancel`, `PartialFraction`, `Apart`, `TrigToExp` and
-  `TrigReduce`, and to both expression arguments of `Factor`. An argument
-  is absent when its type is `missing` after the values of its symbols are
-  read; the argument is not evaluated for this test. An element out of
-  range of a list of numbers is not refused: its value is `NaN`, which is
-  data, and `Expand(At([1, 2], 5))` still gives `At([1, 2], 5)`.
+- **`Expand`, `Factor`, `Together` and the other expression transformers refuse
+  an absent argument** (CE-70), as the other operators refuse it at a `value`
+  parameter. `Expand(At(["a", "b"], 5))` gave `At(["a", "b"], 5)` and
+  `TrigExpand(Missing)` gave `Missing`; each is now the error
+  `incompatible-type` that names the operator and the position of the argument.
+  The same applies to `ExpandAll`, `PiecewiseExpand`, `Distribute`, `Cancel`,
+  `PartialFraction`, `Apart`, `TrigToExp` and `TrigReduce`, and to both
+  expression arguments of `Factor`. An argument is absent when its type is
+  `missing` after the values of its symbols are read; the argument is not
+  evaluated for this test. An element out of range of a list of numbers is not
+  refused: its value is `NaN`, which is data, and `Expand(At([1, 2], 5))` still
+  gives `At([1, 2], 5)`.
 
 - **`\vec{AB}` is the vector from `A` to `B`, `["OverVector", "A", "B"]`**
-  (CE-305). It was `["OverVector", ["Multiply", "A", "B"]]`, a vector over
-  the product of `A` and `B`. A run of symbols in the argument of `\vec`,
+  (CE-305). It was `["OverVector", ["Multiply", "A", "B"]]`, a vector over the
+  product of `A` and `B`. A run of symbols in the argument of `\vec`,
   `\overrightarrow`, `\overleftarrow` and `\overleftrightarrow` gives one
   operand for each symbol, as `\widehat{ABC}` gives `["Arc", "A", "B", "C"]`.
   Only symbols spread: `\vec{2x}` is still
   `["OverVector", ["Multiply", 2, "x"]]`, and `\vec{x}` is
-  `["OverVector", "x"]`. `["OverVector", ["Multiply", "a", "b"]]` now
-  serializes as `\vec{(ab)}`.
+  `["OverVector", "x"]`. `["OverVector", ["Multiply", "a", "b"]]` now serializes
+  as `\vec{(ab)}`.
 
 - **Scripts on the left of a base are the new inert operator `Prescript`**
   (CE-305). `{}^{14}_{6}C` is `["Prescript", "C", 6, 14]` (it was
@@ -2200,116 +2135,111 @@
   `["Multiply", "C_k", "_", "n"]`). A missing script is `Nothing`. The base
   keeps its own scripts: `_p^qx_r^s` is
   `["Prescript", ["Power", "x_r", "s"], "p", "q"]`. `Prescript` is not
-  evaluated, and serializes as `{{}_{6}^{14}C}`. The scripts start the
-  input or a group, or follow an opening bracket, a separator (`,`, `;`,
-  `&`, `\\`) or `{}`: after an
-  operator they are scripts of the operator (`M\otimes_R N` is unchanged),
-  so write `a+{}_nC_k`. A `_` with no base after its script (`_1 + x`)
-  keeps its reading as the symbol `_`, and after an operand, `{}_n` is
-  still a subscript of that operand (`a{}_nx` is `a_n x`).
+  evaluated, and serializes as `{{}_{6}^{14}C}`. The scripts start the input or
+  a group, or follow an opening bracket, a separator (`,`, `;`, `&`, `\\`) or
+  `{}`: after an operator they are scripts of the operator (`M\otimes_R N` is
+  unchanged), so write `a+{}_nC_k`. A `_` with no base after its script
+  (`_1 + x`) keeps its reading as the symbol `_`, and after an operand, `{}_n`
+  is still a subscript of that operand (`a{}_nx` is `a_n x`).
 
 - **`ce.declare(…, { extend: true })` refuses an `addSignature` that takes a
-  list whole where an overload declares `broadcastable<T>`** (CE-2596). With
-  `H` declared `(list<number>) -> number`, the extension
-  `{ addSignature: '(broadcastable<number>, string) -> number' }` was
-  accepted, and `H([5, 7], 'a')` gave the list whole to the handler instead
-  of `[H(5, 'a'), H(7, 'a')]`. Such an extension now throws, and the old
-  definition stays. The same holds when two overloads declare different
-  element types at that position, and when the overloads have different
-  result types.
+  list whole where an overload declares `broadcastable<T>`** (CE-2596). With `H`
+  declared `(list<number>) -> number`, the extension
+  `{ addSignature: '(broadcastable<number>, string) -> number' }` was accepted,
+  and `H([5, 7], 'a')` gave the list whole to the handler instead of
+  `[H(5, 'a'), H(7, 'a')]`. Such an extension now throws, and the old definition
+  stays. The same holds when two overloads declare different element types at
+  that position, and when the overloads have different result types.
 
 - **`PlusMinus(p, q)` is written `p\pm q`** (CE-2402). It was written
   `\operatorname{PlusMinus}(p, q)`. The default parse reads `p\pm q` as
-  `["Measurement", p, q]`: parse it with the option `plusMinus: 'branches'`
-  to read it back as `PlusMinus`.
+  `["Measurement", p, q]`: parse it with the option `plusMinus: 'branches'` to
+  read it back as `PlusMinus`.
 
-- **The canonical form of `PlusMinus(p, q)` keeps `q` as written** (CE-2402).
-  It replaced `q` by `|q|`. `PlusMinus(p, q)` is now the tuple
-  `(p − q, p + q)` for every `q`: `["PlusMinus", 5, -3]` stays
-  `PlusMinus(5, -3)` and evaluates to `(8, 2)`; it was `(2, 8)`. Two signs in
-  one formula then pair their values in order also when a symbolic `q` is
-  negative: `\sin(a\pm b) - (\sin a\cos b\pm\cos a\sin b)` is `(0, 0)` for
-  every `a` and `b`.
+- **The canonical form of `PlusMinus(p, q)` keeps `q` as written** (CE-2402). It
+  replaced `q` by `|q|`. `PlusMinus(p, q)` is now the tuple `(p − q, p + q)` for
+  every `q`: `["PlusMinus", 5, -3]` stays `PlusMinus(5, -3)` and evaluates to
+  `(8, 2)`; it was `(2, 8)`. Two signs in one formula then pair their values in
+  order also when a symbolic `q` is negative:
+  `\sin(a\pm b) - (\sin a\cos b\pm\cos a\sin b)` is `(0, 0)` for every `a` and
+  `b`.
 
 - **`ReplaceAll` reads a variable that holds the expression or the rules**
   (CE-2058). An argument, or a member of a list of rules, that is a variable
   with a value (a `let` or a `const` of Epsil, or a value that the host
-  assigned) now reads as its value: `let e = x + f(x); replaceAll(e, Rule(x,
-  5))` gave `x + f(x)` and now gives `5 + f(5)`, and
-  `let r1 = Rule(f(_x), _x^2); replaceAll(f(3), r1)` stayed unevaluated and
-  now gives `9`. A symbol with no value, a mathematical constant such as `Pi`
-  and the name of a function stay the symbol. A target that is a variable
-  with a value is replaced in its value, not as a name:
+  assigned) now reads as its value:
+  `let e = x + f(x); replaceAll(e, Rule(x, 5))` gave `x + f(x)` and now gives
+  `5 + f(5)`, and `let r1 = Rule(f(_x), _x^2); replaceAll(f(3), r1)` stayed
+  unevaluated and now gives `9`. A symbol with no value, a mathematical constant
+  such as `Pi` and the name of a function stay the symbol. A target that is a
+  variable with a value is replaced in its value, not as a name:
   `let x = 2; replaceAll(x, Rule(x, 5))` gave `5` and now gives `2`.
 
 - **`StringJoin` joins a list; a string, a set or a tuple is an
-  `incompatible-type` error.** The signature is now `(list<string | character>,
-  separator: (string | character)?) -> string`. A string subject meant its
-  characters, so `StringJoin("ab", "cd")`, the old variadic form, silently gave
-  `"acdb"`; it is now an error. A set has no order, so joining it gave an order
-  that the user did not write (`Set("b", "a", "c")` joined as `"c-b-a"`). To
-  migrate: `StringJoin(Characters(s), sep)` for the characters of `s` with a
-  separator (`StringJoin("abc", "-")` was `"a-b-c"`), `Join(a, b)` or
-  `"\(a)\(b)"` to concatenate, `StringJoin(Sort(ListFrom(s)), sep)` for a
-  set `s` in sorted order, and `StringJoin(ListFrom(t), sep)` for a tuple `t`.
-  A symbol of a wider
-  declared type that holds a string, a set or a tuple gives the error when the
-  call is evaluated.
+  `incompatible-type` error.** The signature is now
+  `(list<string | character>, separator: (string | character)?) -> string`. A
+  string subject meant its characters, so `StringJoin("ab", "cd")`, the old
+  variadic form, silently gave `"acdb"`; it is now an error. A set has no order,
+  so joining it gave an order that the user did not write (`Set("b", "a", "c")`
+  joined as `"c-b-a"`). To migrate: `StringJoin(Characters(s), sep)` for the
+  characters of `s` with a separator (`StringJoin("abc", "-")` was `"a-b-c"`),
+  `Join(a, b)` or `"\(a)\(b)"` to concatenate,
+  `StringJoin(Sort(ListFrom(s)), sep)` for a set `s` in sorted order, and
+  `StringJoin(ListFrom(t), sep)` for a tuple `t`. A symbol of a wider declared
+  type that holds a string, a set or a tuple gives the error when the call is
+  evaluated.
 - **`evaluateAsync()` with no `materialization` option lists a small lazy view
-  that applies a function** (CE-111.4). When the result is a `Map`,
-  `Filter`, `Tabulate` or another view that applies a function when it is
-  read, or a view over one, and it has at most 100 elements, the result is
-  now a `List` (a `Set` or a `Dictionary` for a view of that kind), with the
-  elements computed on the asynchronous route. This applies to a view that
-  applies no operator that has only an `evaluateAsync` handler, and to a
-  view that computes its elements with such an operator awaited (in this
-  release, a `Map`, a `Filter`, a `Tabulate`, a `Scan`, a `TakeWhile`, a
-  `DropWhile` or a `ChunkBy` view, and a view over a source such as `Take`,
-  `Reverse` or `Join`; see the entry on these views). With `AsyncOnly` an
-  operator that has only an `evaluateAsync` handler and returns `x + 5`,
-  `Map(AsyncOnly, [1, 2]).evaluateAsync()` gave the view, which printed
-  `[AsyncOnly(1), AsyncOnly(2)]`; it now gives the list `[6, 7]`. A view that
-  applies no such operator is listed too: `Map(y ↦ y + 1, [1, 2])` gives the
-  list `[2, 3]`. A view whose elements are still computed synchronously (see
+  that applies a function** (CE-111.4). When the result is a `Map`, `Filter`,
+  `Tabulate` or another view that applies a function when it is read, or a view
+  over one, and it has at most 100 elements, the result is now a `List` (a `Set`
+  or a `Dictionary` for a view of that kind), with the elements computed on the
+  asynchronous route. This applies to a view that applies no operator that has
+  only an `evaluateAsync` handler, and to a view that computes its elements with
+  such an operator awaited (in this release, a `Map`, a `Filter`, a `Tabulate`,
+  a `Scan`, a `TakeWhile`, a `DropWhile` or a `ChunkBy` view, and a view over a
+  source such as `Take`, `Reverse` or `Join`; see the entry on these views).
+  With `AsyncOnly` an operator that has only an `evaluateAsync` handler and
+  returns `x + 5`, `Map(AsyncOnly, [1, 2]).evaluateAsync()` gave the view, which
+  printed `[AsyncOnly(1), AsyncOnly(2)]`; it now gives the list `[6, 7]`. A view
+  that applies no such operator is listed too: `Map(y ↦ y + 1, [1, 2])` gives
+  the list `[2, 3]`. A view whose elements are still computed synchronously (see
   the entry on `Filter` and `Tabulate` under Resolved Issues), or a view over
   one, stays a view: with `above8` the predicate `y ↦ AsyncOnly(y) > 8`,
-  `Reverse(Filter(Range(1, 5), above8))` is a view. A view
-  that is an element of a tuple, a list or a set result is listed the same
-  way: `Tuple(Map(AsyncOnly, [1, 2]), 3)` gives `([6, 7], 3)`. The value of
-  a symbol is listed the same way: with `v` assigned
-  `Map(AsyncOnly, [1, 2])`, `v.evaluateAsync()` gives `[6, 7]`. Only the
-  result is listed, not an operand: `Take(Map(f, Range(1, 100)), 1)` gives a
-  list of one element and applies `f` once. A view with more than 100
-  elements, or with no known bound, stays a view, and a view whose value is
-  a string is not listed (see the entry on the readers of such a view);
-  `materialization: false` keeps the view. `evaluate()` is
-  unchanged.
+  `Reverse(Filter(Range(1, 5), above8))` is a view. A view that is an element of
+  a tuple, a list or a set result is listed the same way:
+  `Tuple(Map(AsyncOnly, [1, 2]), 3)` gives `([6, 7], 3)`. The value of a symbol
+  is listed the same way: with `v` assigned `Map(AsyncOnly, [1, 2])`,
+  `v.evaluateAsync()` gives `[6, 7]`. Only the result is listed, not an operand:
+  `Take(Map(f, Range(1, 100)), 1)` gives a list of one element and applies `f`
+  once. A view with more than 100 elements, or with no known bound, stays a
+  view, and a view whose value is a string is not listed (see the entry on the
+  readers of such a view); `materialization: false` keeps the view. `evaluate()`
+  is unchanged.
 
 - **Two readers of one lazy view under `evaluateAsync()` see the same random
-  draws, also when the view awaits an operator that has only an
-  `evaluateAsync` handler.** With `AsyncPure` such an operator, declared
-  `pure: true`, and `v` assigned `Map(u ↦ Random() + AsyncPure(u), [1, 2])`,
-  two evaluations of `Sum(v)` with `evaluateAsync()`, or
-  `List(Sum(v), Sum(v))`, drew new numbers for each read; they now give the
-  same sum, and `At(v, 1)` and `Max(v)` read the same elements. The view
-  keeps the elements of its last complete asynchronous read, as it already
-  kept those of a synchronous read. The two routes keep separate elements:
-  `Sum(v).evaluate()` gives held calls `r + AsyncPure(1) + …` with draws of
-  its own. The elements are not kept when the read was cut short (an abort,
-  a reader such as `Any` that stops early), when the view calls host code
-  that does not state its purity, or when, while the read waited for an
-  operator, the state of the engine changed (another evaluation assigned a
-  value, made an assumption or read a field of an object): the next read
-  then computes the elements again. An engine that has made a mutable
-  object keeps no such elements. A view that applies no such operator is
+  draws, also when the view awaits an operator that has only an `evaluateAsync`
+  handler.** With `AsyncPure` such an operator, declared `pure: true`, and `v`
+  assigned `Map(u ↦ Random() + AsyncPure(u), [1, 2])`, two evaluations of
+  `Sum(v)` with `evaluateAsync()`, or `List(Sum(v), Sum(v))`, drew new numbers
+  for each read; they now give the same sum, and `At(v, 1)` and `Max(v)` read
+  the same elements. The view keeps the elements of its last complete
+  asynchronous read, as it already kept those of a synchronous read. The two
+  routes keep separate elements: `Sum(v).evaluate()` gives held calls
+  `r + AsyncPure(1) + …` with draws of its own. The elements are not kept when
+  the read was cut short (an abort, a reader such as `Any` that stops early),
+  when the view calls host code that does not state its purity, or when, while
+  the read waited for an operator, the state of the engine changed (another
+  evaluation assigned a value, made an assumption or read a field of an object):
+  the next read then computes the elements again. An engine that has made a
+  mutable object keeps no such elements. A view that applies no such operator is
   unchanged: it reads the same elements on both routes.
 
-- **`EllipticPi(n, φ, m)` takes the side `+ i0⁺` of its branch cut when `1 −
-  n·sin²φ` has a negative real part and an imaginary part smaller than about
-  `8ε·(|Re n·Im sin²φ| + |Im n|·|sin²φ|)`** (CE-2396). Such an imaginary part
-  is taken as rounding noise. A true imaginary part this small now gives the
-  value of the other side: `EllipticPi(i, π/4 − 20i, 0.5)` was `2.0871369 −
-  0.4336100i` and is now `−0.3790189 − 0.8338120i`.
+- **`EllipticPi(n, φ, m)` takes the side `+ i0⁺` of its branch cut when
+  `1 − n·sin²φ` has a negative real part and an imaginary part smaller than
+  about `8ε·(|Re n·Im sin²φ| + |Im n|·|sin²φ|)`** (CE-2396). Such an imaginary
+  part is taken as rounding noise. A true imaginary part this small now gives
+  the value of the other side: `EllipticPi(i, π/4 − 20i, 0.5)` was
+  `2.0871369 − 0.4336100i` and is now `−0.3790189 − 0.8338120i`.
 
 - **The option `allocationLimit` of `executeEpsil()` and `executeEpsilAsync()`
   counts the elements of a lazy `join`, and requires the `interpret` mode**
@@ -2326,52 +2256,48 @@
 
 ### Resolved Issues
 
-- **With `diagnostics: true`, an undeclared name on the left of a set
-  operator is reported** (CE-2660). `ce.parse("y \\subset x",
-  { diagnostics: true })` reported the `undeclared-symbol` diagnostic of `x`
-  only; it now reports `y` too. The set operators that check whether their
-  left operand is a bracket pair to read as an interval (`\subset`, `\ni`,
-  `\cup`, …) lost the diagnostics of that operand: `y + 1 \ni x`,
-  `[0, y] \ni x` and `[0, y] \cup A` now report `y`. The parsed
-  expressions do not change.
+- **With `diagnostics: true`, an undeclared name on the left of a set operator
+  is reported** (CE-2660). `ce.parse("y \\subset x", { diagnostics: true })`
+  reported the `undeclared-symbol` diagnostic of `x` only; it now reports `y`
+  too. The set operators that check whether their left operand is a bracket pair
+  to read as an interval (`\subset`, `\ni`, `\cup`, …) lost the diagnostics of
+  that operand: `y + 1 \ni x`, `[0, y] \ni x` and `[0, y] \cup A` now report
+  `y`. The parsed expressions do not change.
 
 - **An assumption on the modulus of a complex expression no longer makes its
   unknown real** (CE-2662). After `ce.assume()` of `|z + 1| < 1`, the engine
   read `z` as a real number: `Im(z) < 0` evaluated to `False`, although
-  `z = -1 - i/2` satisfies the assumption, and `Re(z)` was reduced to `z`.
-  An inequality with `Abs`, `Real`, `Imaginary` or `Argument` of an
-  expression that is not a symbol now proves nothing about the type of its
-  unknown, as one of a symbol already did: `Im(z) < 0` stays unevaluated.
-  One more guard of the Fungrim identities (`lambertw/99ff4c`) is now
-  proven from its assumptions.
+  `z = -1 - i/2` satisfies the assumption, and `Re(z)` was reduced to `z`. An
+  inequality with `Abs`, `Real`, `Imaginary` or `Argument` of an expression that
+  is not a symbol now proves nothing about the type of its unknown, as one of a
+  symbol already did: `Im(z) < 0` stays unevaluated. One more guard of the
+  Fungrim identities (`lambertw/99ff4c`) is now proven from its assumptions.
 
-- **`GCD` and `PolynomialGCD` find more common factors of polynomials in
-  several unknowns** (CE-2054). `PolynomialGCD` of the expanded forms of
-  `(x + y)^2(x y + 1)` and `(x + y)(x y + 3)` gave `1`; it now gives
-  `x + y`. `GCD` of the expanded forms of `(2y + 1)(x + 1)` and
-  `(2y + 1)(x + 2)` stayed unevaluated; it now gives `2y + 1`.
+- **`GCD` and `PolynomialGCD` find more common factors of polynomials in several
+  unknowns** (CE-2054). `PolynomialGCD` of the expanded forms of
+  `(x + y)^2(x y + 1)` and `(x + y)(x y + 3)` gave `1`; it now gives `x + y`.
+  `GCD` of the expanded forms of `(2y + 1)(x + 1)` and `(2y + 1)(x + 2)` stayed
+  unevaluated; it now gives `2y + 1`.
 
-- **A recurrence with a shifted index on the left, such as
-  `x_{n+1} := 2 x_n`, defines the sequence** (CE-2658). The left side
-  `a_{n+k}` (`k` an integer) is read as `a_n`, with `n - k` for `n` in the
-  value: `a_{n+1} := a_{n-1} + 10` is `a_n := a_{n-2} + 10`, so with
-  `a_0 := 0` and `a_1 := 1`, `a_2` is `10` and `a_3` is `11` (they were
-  `11` and `21`). `x_{n+1} := 2 x_n` defined nothing and gave no error,
-  because the name `x_n` in the value was not read as a term of `x`; now
-  with `x_0 := 1`, `x_3` is `8`. `F_{n+2} := F_{n+1} + F_n` gave no
-  terms; now it defines the Fibonacci sequence. A shifted index that the
-  value does not use, `g_{n+1} := 5`, is the new error
-  `invalid-sequence-subscript`.
+- **A recurrence with a shifted index on the left, such as `x_{n+1} := 2 x_n`,
+  defines the sequence** (CE-2658). The left side `a_{n+k}` (`k` an integer) is
+  read as `a_n`, with `n - k` for `n` in the value: `a_{n+1} := a_{n-1} + 10` is
+  `a_n := a_{n-2} + 10`, so with `a_0 := 0` and `a_1 := 1`, `a_2` is `10` and
+  `a_3` is `11` (they were `11` and `21`). `x_{n+1} := 2 x_n` defined nothing
+  and gave no error, because the name `x_n` in the value was not read as a term
+  of `x`; now with `x_0 := 1`, `x_3` is `8`. `F_{n+2} := F_{n+1} + F_n` gave no
+  terms; now it defines the Fibonacci sequence. A shifted index that the value
+  does not use, `g_{n+1} := 5`, is the new error `invalid-sequence-subscript`.
 
 - **In Epsil and in a `Program`, after a `let` refused for the type of its
-  value, the program reads the local, not the library constant of that
-  name** (CE-2636). With `let e: integer = "a"`, a later `e + 1` of the same
-  program read Euler's number and gave `1 + e`, and `e.point.x` after a
-  refused `let e: record{…}` reported a field read on Euler's number. Now
-  `e` is the local, which has no value: the read is the error
-  `read-before-initialization`, as for a name that is not a library
-  constant. The same applies to `i`. After the program, the refused `let`
-  binds nothing, as before: a later run reads `e` as Euler's number.
+  value, the program reads the local, not the library constant of that name**
+  (CE-2636). With `let e: integer = "a"`, a later `e + 1` of the same program
+  read Euler's number and gave `1 + e`, and `e.point.x` after a refused
+  `let e: record{…}` reported a field read on Euler's number. Now `e` is the
+  local, which has no value: the read is the error `read-before-initialization`,
+  as for a name that is not a library constant. The same applies to `i`. After
+  the program, the refused `let` binds nothing, as before: a later run reads `e`
+  as Euler's number.
 
 - **With `diagnostics: true`, only the use of a set-builder variable in its
   domain is reported as undeclared** (CE-1074). In `\{x \mid x \in [0, x]\}`,
@@ -2379,166 +2305,162 @@
   other two are the variable. The three `x` were reported as
   `undeclared-symbol`; now only the last one is.
 
-- **The elements of `PlusMinus(p, q)` have the types of `p - q` and
-  `p + q`** (CE-2628). The type of `PlusMinus(3, 0.5)` was
-  `tuple<integer, real>`, the types of the operands, so
-  `At(PlusMinus(3, 0.5), 1)` had the type `integer` and `isInteger` true,
-  but its value is 2.5. Now the type is `tuple<real, real>`. The declared
-  signature of `PlusMinus` is `(value, value) -> tuple<value, value>`.
+- **The elements of `PlusMinus(p, q)` have the types of `p - q` and `p + q`**
+  (CE-2628). The type of `PlusMinus(3, 0.5)` was `tuple<integer, real>`, the
+  types of the operands, so `At(PlusMinus(3, 0.5), 1)` had the type `integer`
+  and `isInteger` true, but its value is 2.5. Now the type is
+  `tuple<real, real>`. The declared signature of `PlusMinus` is
+  `(value, value) -> tuple<value, value>`.
 
-- **A lazy collection that reads another lazy collection is computed again
-  after a store to an object field that the inner collection read**
-  (CE-2624). With `w` the value of
-  `Map(x ↦ x + k, Map(u ↦ Random() + u + Who(u).age, [1, 2]))`, where the
-  pure host function `Who` returns the object `p`, `Sum(w)` kept the old
-  ages after `p.age` changed, when `k` had changed after the inner
+- **A lazy collection that reads another lazy collection is computed again after
+  a store to an object field that the inner collection read** (CE-2624). With
+  `w` the value of `Map(x ↦ x + k, Map(u ↦ Random() + u + Who(u).age, [1, 2]))`,
+  where the pure host function `Who` returns the object `p`, `Sum(w)` kept the
+  old ages after `p.age` changed, when `k` had changed after the inner
   collection was walked. Now the sum uses the new ages.
 
 - **A dot product of an operand that holds `Nothing` gives an
   `incompatible-type` error** (CE-1101). `Dot([1, Nothing], [1, 2])` stayed
-  unevaluated as `MatrixMultiply([1, Nothing], [1, 2])`. Now it gives the
-  error of `Add(1, Nothing)`, `incompatible-type` with the expected type
-  `number` and the actual type `nothing`, as do a point `(1, Nothing)`, a
-  matrix or a list of points with a `Nothing` cell, and `MatrixMultiply`.
+  unevaluated as `MatrixMultiply([1, Nothing], [1, 2])`. Now it gives the error
+  of `Add(1, Nothing)`, `incompatible-type` with the expected type `number` and
+  the actual type `nothing`, as do a point `(1, Nothing)`, a matrix or a list of
+  points with a `Nothing` cell, and `MatrixMultiply`.
 
-- **A function called before the `let` of a variable that it reads gives
-  the error `read-before-initialization`** (CE-1007). In
-  `let a = String(g()); let c = 2; function g() { c^2 }`, `a` was the
-  string `"c^2"`: the body of `g` read `c` as a symbol with no value. Now
-  the call gives `read-before-initialization` for `c`, in a program, in a
-  `do` block and in a `Block` that the host evaluates, as a read of a
-  `let` with no value already did. A `let` or a `const` with a value gives
-  its variable no value until its statement runs. A read in the statement
-  itself (`let a = c^2; let c = 2`) is still the static error
-  `read-before-declaration`. The initializer of a declaration does not give
-  this error: `do { let t = t + 1; t }` is still `t + 1`, and
+- **A function called before the `let` of a variable that it reads gives the
+  error `read-before-initialization`** (CE-1007). In
+  `let a = String(g()); let c = 2; function g() { c^2 }`, `a` was the string
+  `"c^2"`: the body of `g` read `c` as a symbol with no value. Now the call
+  gives `read-before-initialization` for `c`, in a program, in a `do` block and
+  in a `Block` that the host evaluates, as a read of a `let` with no value
+  already did. A `let` or a `const` with a value gives its variable no value
+  until its statement runs. A read in the statement itself
+  (`let a = c^2; let c = 2`) is still the static error
+  `read-before-declaration`. The initializer of a declaration does not give this
+  error: `do { let t = t + 1; t }` is still `t + 1`, and
   `let fs = [(n) => n + 1, (n) => fs[1](n)]; fs[2](3)` is still `4`. A value
-  shield applies to a call: in a block that declares
-  `let y: real` and assigns `y = 3`, `HoldValues(g(y), y)` with
-  `g = x ↦ x + 0.5` gave `read-before-initialization` for `y`; it now gives
-  `y + 0.5`.
+  shield applies to a call: in a block that declares `let y: real` and assigns
+  `y = 3`, `HoldValues(g(y), y)` with `g = x ↦ x + 0.5` gave
+  `read-before-initialization` for `y`; it now gives `y + 0.5`.
 
-- **A field read with a dot through a key that is not there has the same
-  value as the read with brackets** (CE-1104). With `d` declared
+- **A field read with a dot through a key that is not there has the same value
+  as the read with brackets** (CE-1104). With `d` declared
   `dictionary<record{b: integer}>`, `d.zz.b` was `Missing` and `d["zz"]["b"]`
-  was `NaN`. Now a read with a dot on an absent value gives the absent value
-  of the field's type, as the read with brackets does: `NaN` for a numeric
-  field or a color channel (`d.zz.c.r`), a point of `NaN` coordinates for a
-  point field, and `Missing` for a field of another type. A coordinate of
-  such a point (`d.zz.p.x`) is `NaN`; it was `Missing`, and an
-  `incompatible-type` error after a read with brackets (`d["zz"]["p"].x`).
+  was `NaN`. Now a read with a dot on an absent value gives the absent value of
+  the field's type, as the read with brackets does: `NaN` for a numeric field or
+  a color channel (`d.zz.c.r`), a point of `NaN` coordinates for a point field,
+  and `Missing` for a field of another type. A coordinate of such a point
+  (`d.zz.p.x`) is `NaN`; it was `Missing`, and an `incompatible-type` error
+  after a read with brackets (`d["zz"]["p"].x`).
 
-- **`evaluate({ materialization: true })` lists the lazy result of a call to
-  a user function with a declared signature** (CE-2618). With `g` declared
-  `(integer) -> list<number>` and assigned `k ↦ Map([1, 2], y ↦ y + k)`,
-  `g(10)` gave the `Map` view, while the same call of an undeclared function,
-  and `evaluateAsync({ materialization: true })`, gave the list `[11, 12]`.
-  Now the call gives the list `[11, 12]` on each route.
+- **`evaluate({ materialization: true })` lists the lazy result of a call to a
+  user function with a declared signature** (CE-2618). With `g` declared
+  `(integer) -> list<number>` and assigned `k ↦ Map([1, 2], y ↦ y + k)`, `g(10)`
+  gave the `Map` view, while the same call of an undeclared function, and
+  `evaluateAsync({ materialization: true })`, gave the list `[11, 12]`. Now the
+  call gives the list `[11, 12]` on each route.
 
-- **`simplify()` of a divergent geometric series with no limit stays as it
-  is** (CE-142). `\sum_{k=0}^{\infty} (-2)^k` simplified to `ComplexInfinity`
-  and `\sum_{k=1}^{\infty} (-1)^k` to `NaN`, although the partial sums are
-  real and oscillate. Now `simplify()` leaves such a sum unevaluated, as
-  `evaluate()` does. The same holds for a ratio `r` with `|r| ≥ 1` other than
-  a real `r ≥ 1`, such as `i` or `2i`. `\sum_{k=1}^{\infty} 2^k` is still
-  `+∞`.
+- **`simplify()` of a divergent geometric series with no limit stays as it is**
+  (CE-142). `\sum_{k=0}^{\infty} (-2)^k` simplified to `ComplexInfinity` and
+  `\sum_{k=1}^{\infty} (-1)^k` to `NaN`, although the partial sums are real and
+  oscillate. Now `simplify()` leaves such a sum unevaluated, as `evaluate()`
+  does. The same holds for a ratio `r` with `|r| ≥ 1` other than a real `r ≥ 1`,
+  such as `i` or `2i`. `\sum_{k=1}^{\infty} 2^k` is still `+∞`.
 
 - **A protocol can have one conformance for lists of lists of strings and
-  another for lists of lists of integers** (CE-306). `type
-  list<list<integer>> is Sizer` after `type list<list<string>> is Sizer` was
-  refused with `protocol-conformance-overlap`, because the two types share
-  `[[]]`. Such a value holds no element other than empty lists, so it now
-  counts as the empty list does: both conformances are accepted, and a call
-  on `[[]]` is `protocol-call-ambiguous`, as a call on `[]` is.
+  another for lists of lists of integers** (CE-306).
+  `type list<list<integer>> is Sizer` after `type list<list<string>> is Sizer`
+  was refused with `protocol-conformance-overlap`, because the two types share
+  `[[]]`. Such a value holds no element other than empty lists, so it now counts
+  as the empty list does: both conformances are accepted, and a call on `[[]]`
+  is `protocol-call-ambiguous`, as a call on `[]` is.
 
-- **A type test narrows a parameter of a union type in its branches**
-  (CE-2604). With `function shape(a: real, opts: dictionary) -> real { a }`,
-  the function `function f(w: real, radius: real | dictionary) -> real { if
-  radius is dictionary { shape(w, radius) } else { w + radius } }` was refused
-  with ``expected `dictionary`, got `dictionary | real` `` and was not
-  defined. Now `radius` is a `dictionary` in the first branch and a `real` in
-  the `else` branch, so `f` is defined and `f(1, {->}) + f(1, 2)` is `4`.
-  `!(x is T)` exchanges the branches. A parameter that the body assigns, also
-  in a local function, or uses as the index of a loop is not narrowed. A
-  union argument with no test is still a static error.
+- **A type test narrows a parameter of a union type in its branches** (CE-2604).
+  With `function shape(a: real, opts: dictionary) -> real { a }`, the function
+  `function f(w: real, radius: real | dictionary) -> real { if radius is dictionary { shape(w, radius) } else { w + radius } }`
+  was refused with ``expected `dictionary`, got `dictionary | real` `` and was
+  not defined. Now `radius` is a `dictionary` in the first branch and a `real`
+  in the `else` branch, so `f` is defined and `f(1, {->}) + f(1, 2)` is `4`.
+  `!(x is T)` exchanges the branches. A parameter that the body assigns, also in
+  a local function, or uses as the index of a loop is not narrowed. A union
+  argument with no test is still a static error.
 
 - **A type test narrows a `const`, and a `let` that is never assigned again**
   (CE-2634), as it narrows a parameter. With the same `shape`,
-  `function f(w: real, x: real | dictionary) -> real { let r = x; if r is
-  dictionary { shape(w, r) } else { w } }` was refused with ``expected
-  `dictionary`, got `dictionary | number` at `r` ``; now `f(1, {->})` is `1`.
-  The same holds for `const g: real | dictionary = {->}; if g is dictionary {
-  shape(1, g) } else { 0 }` at the top level of a program. A `let` that its
-  block assigns anywhere, also in a local function, is not narrowed, and
-  neither is a `let` at the top level of a program, which the host or a later
-  statement can write.
+  `function f(w: real, x: real | dictionary) -> real { let r = x; if r is dictionary { shape(w, r) } else { w } }`
+  was refused with ``expected `dictionary`, got `dictionary | number` at `r` ``;
+  now `f(1, {->})` is `1`. The same holds for
+  `const g: real | dictionary = {->}; if g is dictionary { shape(1, g) } else { 0 }`
+  at the top level of a program. A `let` that its block assigns anywhere, also
+  in a local function, is not narrowed, and neither is a `let` at the top level
+  of a program, which the host or a later statement can write.
 
 - **A type test narrows in `&&`, `||` and `match` as it does in `if`**
-  (CE-2632). With the same `shape`, `function f(w: real, radius: real |
-  dictionary) -> boolean { radius is dictionary && shape(w, radius) > 0 }`
+  (CE-2632). With the same `shape`,
+  `function f(w: real, radius: real | dictionary) -> boolean { radius is dictionary && shape(w, radius) > 0 }`
   was refused with ``expected `dictionary`, got `dictionary | real` `` and was
   not defined; now `f(1, {->})` is `True`. After `||`, the operands have the
   type of the `else` branch (`radius is real || shape(w, radius) > 0`). In a
   `match`, the body of a case `d: dictionary => shape(w, radius)` or
-  `_ if radius is dictionary => …` reads `radius` as a `dictionary`, and a
-  later case reads it with the types left: `match radius { d: dictionary =>
-  shape(w, radius); _ => w + radius }` gave an `incompatible-type` error when
-  it ran, and now `f(1, {->})` is `1` and `f(1, 2)` is `3`.
+  `_ if radius is dictionary => …` reads `radius` as a `dictionary`, and a later
+  case reads it with the types left:
+  `match radius { d: dictionary => shape(w, radius); _ => w + radius }` gave an
+  `incompatible-type` error when it ran, and now `f(1, {->})` is `1` and
+  `f(1, 2)` is `3`.
 
 - **A white space in the script of a signed number set does not stop it**
   (CE-2555). `\mathbb{R}_{> 0}` and `\mathbb{R}^{> 0}` gave an
   `expected-closing-delimiter` error, and `\mathbb{R} ^{>0}` too, although
-  `\mathbb{R}_{>0}` and `\mathbb{R} _{>0}` are `PositiveNumbers`. A white
-  space before a `^`, between a `_` or a `^` and its `{`, or inside its
-  braces now does not change which LaTeX dictionary entry matches, as a
-  white space before a `_` already did: `\mathbb{R}_{> 0}` and
-  `\mathbb{R} ^ {> 0}` are `PositiveNumbers` and `\mathbb{N} ^{\geq 1}` is
-  `PositiveIntegers`, as without the spaces.
+  `\mathbb{R}_{>0}` and `\mathbb{R} _{>0}` are `PositiveNumbers`. A white space
+  before a `^`, between a `_` or a `^` and its `{`, or inside its braces now
+  does not change which LaTeX dictionary entry matches, as a white space before
+  a `_` already did: `\mathbb{R}_{> 0}` and `\mathbb{R} ^ {> 0}` are
+  `PositiveNumbers` and `\mathbb{N} ^{\geq 1}` is `PositiveIntegers`, as without
+  the spaces.
 
-- **A method that takes a function accepts a function literal with no
-  parameter type and a library function** (CE-1965). With a protocol member
+- **A method that takes a function accepts a function literal with no parameter
+  type and a library function** (CE-1965). With a protocol member
   `function eased(self: Self, ease: (real) -> real) -> Self`,
-  `u.eased((t) => t + 1)` and `u.eased(cos)` gave the error ``expected
-  `(real) -> real`, got `(t: unknown) -> number` ``. The arguments of a member
-  call are now checked as the arguments of a function call: a function is
-  accepted when it is compatible with the parameter type, and a function with
+  `u.eased((t) => t + 1)` and `u.eased(cos)` gave the error
+  ``expected `(real) -> real`, got `(t: unknown) -> number` ``. The arguments of
+  a member call are now checked as the arguments of a function call: a function
+  is accepted when it is compatible with the parameter type, and a function with
   too many parameters gets the `callback-arity` error.
 
-- **An infinite multiple of a sum is kept whole** (CE-2602). The product of
-  `−∞` and `x + 1` was distributed to `−∞·x − ∞`, so adding `+∞` gave `NaN`,
-  although the value is `+∞` for each `x < −1`. Now
-  `ce.expr(['Add', 'x', 1]).mul(ce.NegativeInfinity)` is `−∞·(x + 1)`, and
-  its sum with `+∞` stays `−∞·(x + 1) + ∞`. A finite factor is still
-  distributed: `2·(x + 1)` from `mul()` is `2x + 2`.
+- **An infinite multiple of a sum is kept whole** (CE-2602). The product of `−∞`
+  and `x + 1` was distributed to `−∞·x − ∞`, so adding `+∞` gave `NaN`, although
+  the value is `+∞` for each `x < −1`. Now
+  `ce.expr(['Add', 'x', 1]).mul(ce.NegativeInfinity)` is `−∞·(x + 1)`, and its
+  sum with `+∞` stays `−∞·(x + 1) + ∞`. A finite factor is still distributed:
+  `2·(x + 1)` from `mul()` is `2x + 2`.
 
 - **`simplify()` of a quotient in two unknowns is fast again**
   ([#705](https://github.com/cortex-js/compute-engine/issues/705), CE-2630).
-  Since 0.212.0, `\frac{3xy^2+6+2x}{9x+3x^2}` took about 30 s to simplify
-  (50 ms in 0.211.0); it now takes under 100 ms, with the same result
+  Since 0.212.0, `\frac{3xy^2+6+2x}{9x+3x^2}` took about 30 s to simplify (50 ms
+  in 0.211.0); it now takes under 100 ms, with the same result
   `\frac{3xy^2+2x+6}{3(x^2+3x)}`. `Together` of
-  `\frac{xy^2}{x^2+3x}+\frac{2x}{3(x^2+3x)}+\frac{2}{x^2+3x}` now cancels
-  the whole common factor: its result is `\frac{3xy^2+2x+6}{3(x^2+3x)}`, not
-  a quotient with a denominator of degree 4.
+  `\frac{xy^2}{x^2+3x}+\frac{2x}{3(x^2+3x)}+\frac{2}{x^2+3x}` now cancels the
+  whole common factor: its result is `\frac{3xy^2+2x+6}{3(x^2+3x)}`, not a
+  quotient with a denominator of degree 4.
 
 - **`Histogram` and `BinCounts` with a number of bins count the largest value**
   (CE-2616). The last bin edge was a rounded sum that could fall below the
-  largest value, so that value was in no bin. Now `BinCounts` of 20 values
-  from 2.4 to 15.2 with 5 bins is `[7, 7, 3, 1, 2]`, not `[7, 7, 3, 1, 1]`.
+  largest value, so that value was in no bin. Now `BinCounts` of 20 values from
+  2.4 to 15.2 with 5 bins is `[7, 7, 3, 1, 2]`, not `[7, 7, 3, 1, 1]`.
 
 - **A substitution keeps the target of an assignment** (CE-1029). `subs()`
-  replaced the target of an `Assign` with its replacement, which is not a
-  valid target: `["If", ["Greater", "z", 0], ["Assign", "z", 5], 0]` with
-  `z` replaced by `7` gave an `incompatible-type` error in place of the
-  assignment. It now gives `["If", ["Greater", 7, 0], ["Assign", "z", 5],
-  0]`. A replacement that is the name of a variable still renames the target,
-  and a wildcard target (`_x`) of a rule is still replaced.
+  replaced the target of an `Assign` with its replacement, which is not a valid
+  target: `["If", ["Greater", "z", 0], ["Assign", "z", 5], 0]` with `z` replaced
+  by `7` gave an `incompatible-type` error in place of the assignment. It now
+  gives `["If", ["Greater", 7, 0], ["Assign", "z", 5], 0]`. A replacement that
+  is the name of a variable still renames the target, and a wildcard target
+  (`_x`) of a rule is still replaced.
 
 - **The derivative of a call of `Expand`, `Simplify`, `Factor` or another
   expression transformer is computed** (CE-1640). `D` differentiates the
-  transformed expression: `["D", ["Expand", ["Power", ["Add", "x", 1], 2]],
-  "x"]` was returned unevaluated and is now `2x + 2`. The variable of
-  differentiation stays a symbol when it has a value, as in `Integrate` and
-  `Limit`.
+  transformed expression:
+  `["D", ["Expand", ["Power", ["Add", "x", 1], 2]], "x"]` was returned
+  unevaluated and is now `2x + 2`. The variable of differentiation stays a
+  symbol when it has a value, as in `Integrate` and `Limit`.
 
 - **A loop that writes the elements of a variable that holds a long range no
   longer ends with the error "Maximum call stack size exceeded"** (CE-1832).
@@ -2546,31 +2468,31 @@
   `for k in 1..3000 { xs[k] = 0 }` gave this error. A range with more than
   `maxCollectionSize` elements is not listed, so each write was one more view
   over the last one, and a read went through every view. Now, after 32 writes,
-  the writes over a range of integers go into one `Join` of ranges and of
-  lists: each write lists the 64 elements of the range around its position.
+  the writes over a range of integers go into one `Join` of ranges and of lists:
+  each write lists the 64 elements of the range around its position.
 
-- **`\max_{1 \le i \le n} a_i` is the largest of `a_1` to `a_n`** (CE-2126).
-  In the subscript of `\max`, `\min`, `\sup` and `\inf`, an inequality
-  `a \le i \le b` gave an `expected-set-membership` error. It is now the
-  integer range from `a` to `b`, as `i=a` with the superscript `b` is, when the
-  index is named `i`, `j`, `k`, `m` or `n`: `\max_{1 \le i \le 3} i` is
+- **`\max_{1 \le i \le n} a_i` is the largest of `a_1` to `a_n`** (CE-2126). In
+  the subscript of `\max`, `\min`, `\sup` and `\inf`, an inequality
+  `a \le i \le b` gave an `expected-set-membership` error. It is now the integer
+  range from `a` to `b`, as `i=a` with the superscript `b` is, when the index is
+  named `i`, `j`, `k`, `m` or `n`: `\max_{1 \le i \le 3} i` is
   `Max(Map(i ↦ i, Range(1, 3, 1)))` and evaluates to `3`. With another index
   name it is still an error, because `\sup_{0 \le x \le 1} x(1-x)` is usually
-  over the real interval, and the integers 0 and 1 would give a wrong value.
-  The index name alone decides: `\sup_{0 \le n \le 1} n(1-n)` is over the
-  integers 0 and 1, and is `0`. An inequality with one bound
-  (`\min_{i \le n}`) is still an error.
+  over the real interval, and the integers 0 and 1 would give a wrong value. The
+  index name alone decides: `\sup_{0 \le n \le 1} n(1-n)` is over the integers 0
+  and 1, and is `0`. An inequality with one bound (`\min_{i \le n}`) is still an
+  error.
 
 - **`EllipticPi(n, φ, m)` with a complex `n` and `φ` for which `1 − n·sin²φ` is
   a negative real number no longer jumps between the two sides of a branch cut**
   (CE-2396). The computed imaginary part of `1 − n·sin²φ` was rounding noise,
   and its sign chose the side, so the value changed by a constant from one
   argument to the next. An antiderivative from the integration rules, such as
-  the one of `√(a + b·x² + c·x⁴)/√(d + e·x²)`, had an imaginary part that
-  jumped between two values, and a definite integral computed from it had a
-  wrong imaginary part. Such an argument now always takes the side `+ i0⁺`. A
-  value of `1 − n·sin²φ` with a true imaginary part smaller than the rounding
-  error of the product also takes this side.
+  the one of `√(a + b·x² + c·x⁴)/√(d + e·x²)`, had an imaginary part that jumped
+  between two values, and a definite integral computed from it had a wrong
+  imaginary part. Such an argument now always takes the side `+ i0⁺`. A value of
+  `1 − n·sin²φ` with a true imaginary part smaller than the rounding error of
+  the product also takes this side.
 
 - **`StringJoin` of a list that holds a number is an `incompatible-type` error
   again** (CE-2598). `StringJoin(["a", 1])` gave the call back unevaluated:
@@ -2583,166 +2505,157 @@
   as a symbol with no value, leaves the call unevaluated.
 - **`evaluateAsync()` awaits the elements of a `Map` whose function or source
   applies an operator that has only an `evaluateAsync` handler** (CE-111.4,
-  stage 1). With
-  `AsyncOnly` such an operator that returns `x + 5`,
+  stage 1). With `AsyncOnly` such an operator that returns `x + 5`,
   `Map(y ↦ String(AsyncOnly(y)), [1, 2]).evaluateAsync({ materialization: true })`
   gave `["AsyncOnly(1)", "AsyncOnly(2)"]`: each element was computed
-  synchronously, and only evaluated again afterwards. It now gives
-  `["6", "7"]`. A `Map` that applies no such operator, in its function or
-  its source, is read as before, with its compiled path and its element memo. Stage 2 (the
-  entry on `Filter` and `Tabulate` below) extends this to more views and
-  lists what is still computed synchronously.
+  synchronously, and only evaluated again afterwards. It now gives `["6", "7"]`.
+  A `Map` that applies no such operator, in its function or its source, is read
+  as before, with its compiled path and its element memo. Stage 2 (the entry on
+  `Filter` and `Tabulate` below) extends this to more views and lists what is
+  still computed synchronously.
 - **`evaluateAsync()` awaits the predicate of a `Filter` and the function of a
-  `Tabulate`** (CE-111.4), when it applies an operator that has only
-  an `evaluateAsync` handler. With `AsyncOnly` as above,
-  `Filter([1, 2, 3], y ↦ AsyncOnly(y) > 7).evaluateAsync()` stayed
-  unevaluated; it now gives `[3]`.
-  `Tabulate(i ↦ String(AsyncOnly(i)), 2)` gave
-  `["AsyncOnly(1)", "AsyncOnly(2)"]` with the `materialization` option; it
-  now gives `["6", "7"]`. A `Map` reads such a `Filter` with its predicate
-  awaited: `Map(y ↦ String(AsyncOnly(y)), Filter([1, 2, 3], y ↦ AsyncOnly(y) > 7))`
-  gives `["8"]`. With the `materialization` option, the emptiness and the
-  count of such a view are read from the same walk as its elements, so each
-  predicate is applied once (`Filter([1, 2, 3], y ↦ AsyncOnly(y) > 0)` calls
-  `AsyncOnly` three times); this also lists a `Map` whose source has no known
-  count or no known emptiness, which stage 1 left with the synchronous
-  elements. A `Map` over such a `Filter` is listed with
-  `materialization: true` only: asked for a head and a tail, it stays a
-  view, as its count is not known without applying its function to every
-  element. A function call that returns such a view is listed as asked:
-  with `g` declared `(integer) -> list<number>` and assigned
+  `Tabulate`** (CE-111.4), when it applies an operator that has only an
+  `evaluateAsync` handler. With `AsyncOnly` as above,
+  `Filter([1, 2, 3], y ↦ AsyncOnly(y) > 7).evaluateAsync()` stayed unevaluated;
+  it now gives `[3]`. `Tabulate(i ↦ String(AsyncOnly(i)), 2)` gave
+  `["AsyncOnly(1)", "AsyncOnly(2)"]` with the `materialization` option; it now
+  gives `["6", "7"]`. A `Map` reads such a `Filter` with its predicate awaited:
+  `Map(y ↦ String(AsyncOnly(y)), Filter([1, 2, 3], y ↦ AsyncOnly(y) > 7))` gives
+  `["8"]`. With the `materialization` option, the emptiness and the count of
+  such a view are read from the same walk as its elements, so each predicate is
+  applied once (`Filter([1, 2, 3], y ↦ AsyncOnly(y) > 0)` calls `AsyncOnly`
+  three times); this also lists a `Map` whose source has no known count or no
+  known emptiness, which stage 1 left with the synchronous elements. A `Map`
+  over such a `Filter` is listed with `materialization: true` only: asked for a
+  head and a tail, it stays a view, as its count is not known without applying
+  its function to every element. A function call that returns such a view is
+  listed as asked: with `g` declared `(integer) -> list<number>` and assigned
   `k ↦ Map(y ↦ AsyncOnly(y + k), [1, 2])`,
-  `g(10).evaluateAsync({ materialization: true })` gave the view, which
-  printed `[AsyncOnly(11), AsyncOnly(12)]`; it now gives `[16, 17]`. Still
-  computed synchronously: a comprehension
-  (the next entries cover the other views that apply a function, the
-  views over a source, such as `Take`, a `Filter` over a string, and the
-  readers, such as `Sum`, `Length` and `At`); and a `Map` that gives a set.
+  `g(10).evaluateAsync({ materialization: true })` gave the view, which printed
+  `[AsyncOnly(11), AsyncOnly(12)]`; it now gives `[16, 17]`. Still computed
+  synchronously: a comprehension (the next entries cover the other views that
+  apply a function, the views over a source, such as `Take`, a `Filter` over a
+  string, and the readers, such as `Sum`, `Length` and `At`); and a `Map` that
+  gives a set.
 - **`evaluateAsync()` awaits the function of a `Scan`, a `TakeWhile`, a
-  `DropWhile`, a `FlatMap`, an `Iterate` and a `ChunkBy` view** (CE-111.4,
-  stage 3), when it applies an operator that has only an `evaluateAsync`
-  handler. With `AsyncOnly` as above,
+  `DropWhile`, a `FlatMap`, an `Iterate` and a `ChunkBy` view** (CE-111.4, stage
+  3), when it applies an operator that has only an `evaluateAsync` handler. With
+  `AsyncOnly` as above,
   `Scan([1, 2, 3], (a, b) ↦ a + AsyncOnly(b)).evaluateAsync()` gave the view,
-  which printed `[1, 1 + AsyncOnly(2), 1 + AsyncOnly(2) + AsyncOnly(3)]`; it
-  now gives `[1, 8, 16]`. `TakeWhile([1, 2, 3, 1], y ↦ AsyncOnly(y) < 8)`
-  stayed unevaluated; it now gives `[1, 2]`, and
+  which printed `[1, 1 + AsyncOnly(2), 1 + AsyncOnly(2) + AsyncOnly(3)]`; it now
+  gives `[1, 8, 16]`. `TakeWhile([1, 2, 3, 1], y ↦ AsyncOnly(y) < 8)` stayed
+  unevaluated; it now gives `[1, 2]`, and
   `DropWhile([1, 2, 3, 1], y ↦ AsyncOnly(y) < 7)` gives `[2, 3, 1]`.
   `Iterate(x ↦ AsyncOnly(x), 0)` with `materialization: 3` gave
-  `[5, 10, 15, ...]` by evaluating the nested held calls again (six calls);
-  each element is now computed once from the awaited one before it (four
-  calls). A `ChunkBy` over more than 100 elements, which stays a view, gives
-  its runs with the key function awaited. Each function is applied at the
-  positions that `evaluate()` reads, and at no other: `TakeWhile` stops at
-  the first element for which the predicate is not `True`, and `DropWhile`
-  does not apply its predicate after it (2 calls for the example above). The
-  walk of `FlatMap` reads its source and each inner result with their own
-  walk, and so does the listing of its `evaluateAsync` handler: a `FlatMap`
-  whose source or inner result is such a view is listed, where it stayed a
-  view. `Sum(FlatMap([1, 2], x ↦ Map(AsyncOnly, Range(1, x))))` stayed
-  unevaluated; it is now `19`, and `Count`, `Mean`, `MaxBy`, `ArgMin`,
-  `Sort`, `ListFrom` and `IsEmpty` of such a view give their value too. An
-  inner result whose elements would still be computed synchronously (a
-  `Reverse` of a `Filter` whose predicate applies such an operator) keeps the view. The display head of a `FlatMap`
-  reads one element after the head, to know that the view goes on, as
-  `evaluate()` does; that element is now computed with the function
-  awaited: `FlatMap(Range(1, 3), slowF)` with `materialization: 1` and
+  `[5, 10, 15, ...]` by evaluating the nested held calls again (six calls); each
+  element is now computed once from the awaited one before it (four calls). A
+  `ChunkBy` over more than 100 elements, which stays a view, gives its runs with
+  the key function awaited. Each function is applied at the positions that
+  `evaluate()` reads, and at no other: `TakeWhile` stops at the first element
+  for which the predicate is not `True`, and `DropWhile` does not apply its
+  predicate after it (2 calls for the example above). The walk of `FlatMap`
+  reads its source and each inner result with their own walk, and so does the
+  listing of its `evaluateAsync` handler: a `FlatMap` whose source or inner
+  result is such a view is listed, where it stayed a view.
+  `Sum(FlatMap([1, 2], x ↦ Map(AsyncOnly, Range(1, x))))` stayed unevaluated; it
+  is now `19`, and `Count`, `Mean`, `MaxBy`, `ArgMin`, `Sort`, `ListFrom` and
+  `IsEmpty` of such a view give their value too. An inner result whose elements
+  would still be computed synchronously (a `Reverse` of a `Filter` whose
+  predicate applies such an operator) keeps the view. The display head of a
+  `FlatMap` reads one element after the head, to know that the view goes on, as
+  `evaluate()` does; that element is now computed with the function awaited:
+  `FlatMap(Range(1, 3), slowF)` with `materialization: 1` and
   `maxCollectionSize` 2 calls `slowF` for 1 and 2, where it called it for 1.
-  Still computed synchronously: a comprehension, whose index values are
-  written in its scope, which an awaited body would need across the
-  `await`.
+  Still computed synchronously: a comprehension, whose index values are written
+  in its scope, which an awaited body would need across the `await`.
 - **`evaluateAsync()` reads the source of `Take`, `Drop`, `Rest`, `Most`,
   `Slice`, `Reverse`, `RotateLeft`, `RotateRight`, `Join`, `ListJoin`,
   `Partition`, `SlidingWindow`, `Differences`, `Cycle` and `Zip` with its
-  callbacks awaited** (CE-111.4), when the source applies an operator that
-  has only an `evaluateAsync` handler. With `AsyncOnly` as above,
-  `Take(Map(y ↦ String(AsyncOnly(y)), Range(1, 100)), 2).evaluateAsync()`
-  stayed a view; it now gives `["6", "7"]`, and so does
+  callbacks awaited** (CE-111.4), when the source applies an operator that has
+  only an `evaluateAsync` handler. With `AsyncOnly` as above,
+  `Take(Map(y ↦ String(AsyncOnly(y)), Range(1, 100)), 2).evaluateAsync()` stayed
+  a view; it now gives `["6", "7"]`, and so does
   `Map(s ↦ s, Take(Map(y ↦ String(AsyncOnly(y)), Range(1, 100)), 2))`.
   `Take(Apply((y: broadcastable<real>) ↦ String(AsyncOnly(y)), Range(1, 100000)), 2)`
-  gave `["AsyncOnly(1)", "AsyncOnly(2)"]` with the `materialization` option;
-  it now gives `["6", "7"]`. `Reverse(Map(AsyncOnly, [1, 2, 3]))` gives
+  gave `["AsyncOnly(1)", "AsyncOnly(2)"]` with the `materialization` option; it
+  now gives `["6", "7"]`. `Reverse(Map(AsyncOnly, [1, 2, 3]))` gives
   `[8, 7, 6]`, `Join(Map(AsyncOnly, [1, 2]), [0])` gives `[6, 7, 0]` and
-  `Zip(Map(AsyncOnly, [1, 2]), [7, 8])` gives `[(6, 7), (7, 8)]`. Each
-  function is applied at the positions that `evaluate()` reads, and at no
-  other: `Take(Reverse(Map(AsyncOnly, Range(1, 100000))), 1)` calls
-  `AsyncOnly` once, and a head and a tail of two elements each, of a `Take`,
-  a `Reverse` or a `Join` of such a `Map`, call it four times. A `Take` or
-  a `Drop` whose count is a non-negative integer literal, or a `Join`, of a
-  `Filter`, a `TakeWhile` or another view whose count applies such an
-  operator reads that view in order, without its count: with `above8` the predicate `y ↦ AsyncOnly(y) > 8`,
+  `Zip(Map(AsyncOnly, [1, 2]), [7, 8])` gives `[(6, 7), (7, 8)]`. Each function
+  is applied at the positions that `evaluate()` reads, and at no other:
+  `Take(Reverse(Map(AsyncOnly, Range(1, 100000))), 1)` calls `AsyncOnly` once,
+  and a head and a tail of two elements each, of a `Take`, a `Reverse` or a
+  `Join` of such a `Map`, call it four times. A `Take` or a `Drop` whose count
+  is a non-negative integer literal, or a `Join`, of a `Filter`, a `TakeWhile`
+  or another view whose count applies such an operator reads that view in order,
+  without its count: with `above8` the predicate `y ↦ AsyncOnly(y) > 8`,
   `Take(Filter(Range(1, 5), above8), 2)` stayed unevaluated; it now gives
   `[4, 5]`. The other views over such a source stay views:
-  `Reverse(Filter(Range(1, 5), above8))` is a view. A view over a symbol
-  whose value is such a view reads it with its callbacks awaited (see the
-  entry on the readers of such a view). Still
-  computed synchronously: `Insert`, `Append`, `DeleteAt`, `ReplaceAt`,
-  `Dedup`, `DictionaryFrom`, the restriction view of `When`, the set
-  operations, `CartesianProduct`, `Permutations`, `Combinations` and
-  `PowerSet` of such a view; a `Join` or a `ListJoin` that gives a set or a
-  dictionary; a `Partition` or a `SlidingWindow` whose size or step is not
-  a positive integer literal; a view over a source of 2^53
-  elements or more
-  (`Take(Map(y ↦ String(AsyncOnly(y)), Range(1, 10^20)), 2)`); and a view
-  over a source that draws when it is evaluated (`RandomShuffle`).
-  `evaluate()` is unchanged.
-- **`evaluateAsync()` reads the elements of a view with its callbacks
-  awaited in `Sum`, `Mean`, `At`, `First`, `Length`, `Any`, `Sort` and the
-  other readers** (CE-111.4, CE-2622), when the view applies an operator
-  that has only an `evaluateAsync` handler. With `AsyncOnly` as above,
+  `Reverse(Filter(Range(1, 5), above8))` is a view. A view over a symbol whose
+  value is such a view reads it with its callbacks awaited (see the entry on the
+  readers of such a view). Still computed synchronously: `Insert`, `Append`,
+  `DeleteAt`, `ReplaceAt`, `Dedup`, `DictionaryFrom`, the restriction view of
+  `When`, the set operations, `CartesianProduct`, `Permutations`, `Combinations`
+  and `PowerSet` of such a view; a `Join` or a `ListJoin` that gives a set or a
+  dictionary; a `Partition` or a `SlidingWindow` whose size or step is not a
+  positive integer literal; a view over a source of 2^53 elements or more
+  (`Take(Map(y ↦ String(AsyncOnly(y)), Range(1, 10^20)), 2)`); and a view over a
+  source that draws when it is evaluated (`RandomShuffle`). `evaluate()` is
+  unchanged.
+- **`evaluateAsync()` reads the elements of a view with its callbacks awaited in
+  `Sum`, `Mean`, `At`, `First`, `Length`, `Any`, `Sort` and the other readers**
+  (CE-111.4, CE-2622), when the view applies an operator that has only an
+  `evaluateAsync` handler. With `AsyncOnly` as above,
   `Sum(Map(AsyncOnly, [1, 2, 3])).evaluateAsync()` gave
-  `AsyncOnly(1) + AsyncOnly(2) + AsyncOnly(3)`; it now gives `21`, and
-  `Mean` of that view gives `7`. `At(Map(AsyncOnly, [1, 2, 3]), 2)` gave
-  `AsyncOnly(2)`; it now gives `7` and applies `AsyncOnly` once. With
-  `above8` as above, `First(Filter(Range(1, 5), above8))` stayed
-  unevaluated; it now gives `4`, and `Length` of that view gives `2`. The
-  same holds for `Second`, `Third`, `Last`, `Count`, `IsEmpty`, `All`,
-  `Find`, `CountIf`, `IndexWhere`, `Reduce`, `Ordering`, `MaxBy`, `ArgMax`,
-  `GroupBy`, `Position`, `ChunkBy`, `Partition`, `SlidingWindow`, `Unique`,
-  `ListFrom`, `Product`, `Max`, `Median` and `Variance`. A reader that
-  returns or keeps an element returns the awaited element: `Find` and `Sort`
-  give the values, not the calls. Each function is applied at the positions
-  that `evaluate()` reads, and at no other: `First(Filter(Range(1, 5),
-  above8))` calls `AsyncOnly` 4 times, and `Mean` of a view whose second
-  element is an error stops after that element, as `evaluate()` does. A
-  reader that reads every element, such as `Sum` or `Mean`, receives the
-  list of the awaited elements of a view of at most `maxCollectionSize`
-  elements, so each function of the view is applied before the reader
-  starts; a larger view is read as before
+  `AsyncOnly(1) + AsyncOnly(2) + AsyncOnly(3)`; it now gives `21`, and `Mean` of
+  that view gives `7`. `At(Map(AsyncOnly, [1, 2, 3]), 2)` gave `AsyncOnly(2)`;
+  it now gives `7` and applies `AsyncOnly` once. With `above8` as above,
+  `First(Filter(Range(1, 5), above8))` stayed unevaluated; it now gives `4`, and
+  `Length` of that view gives `2`. The same holds for `Second`, `Third`, `Last`,
+  `Count`, `IsEmpty`, `All`, `Find`, `CountIf`, `IndexWhere`, `Reduce`,
+  `Ordering`, `MaxBy`, `ArgMax`, `GroupBy`, `Position`, `ChunkBy`, `Partition`,
+  `SlidingWindow`, `Unique`, `ListFrom`, `Product`, `Max`, `Median` and
+  `Variance`. A reader that returns or keeps an element returns the awaited
+  element: `Find` and `Sort` give the values, not the calls. Each function is
+  applied at the positions that `evaluate()` reads, and at no other:
+  `First(Filter(Range(1, 5), above8))` calls `AsyncOnly` 4 times, and `Mean` of
+  a view whose second element is an error stops after that element, as
+  `evaluate()` does. A reader that reads every element, such as `Sum` or `Mean`,
+  receives the list of the awaited elements of a view of at most
+  `maxCollectionSize` elements, so each function of the view is applied before
+  the reader starts; a larger view is read as before
   (`Mean(Map(AsyncOnly, Range(1, 10^6)))` stays unevaluated). A count that
   applies no such operator is read with no call:
-  `Length(Map(AsyncOnly, Range(1, ∞)))` is `+∞`. A read past the end of
-  the view gives what `evaluate()` gives: `First` of a `Filter` that keeps
-  no element of `Range(1, 5)` is `NaN`, and `First` of it with the default
-  `0` is `0`. A read that cannot be completed stays unevaluated: a position
-  past the end of a view whose elements are not known to be numbers, or
-  that a local declared `any` holds, or of a `Map` over a `Filter`, and a `Sort` or an `Ordering` of a `Filter`-like view of
-  more than `maxCollectionSize` elements. A symbol whose value is such a
-  view, also a parameter of a function or a local of a `Block`, is read the
-  same way (CE-2622): with `v` assigned
-  `Map(y ↦ String(AsyncOnly(y)), [1, 2, 3])`, `First(v)` gave
-  `"AsyncOnly(1)"` and now gives `"6"`, and `Map(s ↦ s, v)` gives
-  `["6", "7", "8"]`, with or without the `materialization` option (it gave
-  the strings `"AsyncOnly(1)"`, …, or the view). A view whose value is a
-  string gives its string from the awaited walk:
-  `Filter("hello", y ↦ AsyncOnly(1) > 5)` stayed a view; it now gives
-  `"hello"`. `Contains(Map(AsyncOnly, [1, 2, 3]), 7)` gave `False` and
-  `IndexOf` gave `0`; they now stay unevaluated. Still read synchronously:
-  `Dedup`, `StringJoin`, `Dot` and `IsSame` of such a view; the count and
-  the emptiness of a view over a `Filter`-like view other than a `Take` or
-  a `Drop` (`Length(Map(Negate, Filter(Range(1, 5), above8)))` stays
-  unevaluated); and a `Partition` or a `SlidingWindow` of at most 100
-  elements over a `Filter`-like view, which stays unevaluated.
-  `evaluate()` is unchanged.
+  `Length(Map(AsyncOnly, Range(1, ∞)))` is `+∞`. A read past the end of the view
+  gives what `evaluate()` gives: `First` of a `Filter` that keeps no element of
+  `Range(1, 5)` is `NaN`, and `First` of it with the default `0` is `0`. A read
+  that cannot be completed stays unevaluated: a position past the end of a view
+  whose elements are not known to be numbers, or that a local declared `any`
+  holds, or of a `Map` over a `Filter`, and a `Sort` or an `Ordering` of a
+  `Filter`-like view of more than `maxCollectionSize` elements. A symbol whose
+  value is such a view, also a parameter of a function or a local of a `Block`,
+  is read the same way (CE-2622): with `v` assigned
+  `Map(y ↦ String(AsyncOnly(y)), [1, 2, 3])`, `First(v)` gave `"AsyncOnly(1)"`
+  and now gives `"6"`, and `Map(s ↦ s, v)` gives `["6", "7", "8"]`, with or
+  without the `materialization` option (it gave the strings `"AsyncOnly(1)"`, …,
+  or the view). A view whose value is a string gives its string from the awaited
+  walk: `Filter("hello", y ↦ AsyncOnly(1) > 5)` stayed a view; it now gives
+  `"hello"`. `Contains(Map(AsyncOnly, [1, 2, 3]), 7)` gave `False` and `IndexOf`
+  gave `0`; they now stay unevaluated. Still read synchronously: `Dedup`,
+  `StringJoin`, `Dot` and `IsSame` of such a view; the count and the emptiness
+  of a view over a `Filter`-like view other than a `Take` or a `Drop`
+  (`Length(Map(Negate, Filter(Range(1, 5), above8)))` stays unevaluated); and a
+  `Partition` or a `SlidingWindow` of at most 100 elements over a `Filter`-like
+  view, which stays unevaluated. `evaluate()` is unchanged.
 
 ### Performance
 
-- **Reading the elements of an `Iterate` in order applies its function once
-  per element** (CE-2620). The element `k` of `Iterate(f, x0)`, read by
-  position, applied `f` `k` times, and `Take`, `Drop`, `Rest` and `Slice`
-  read their source by position: reading `Take(Iterate(x ↦ x + 1, 0), 2000)`
-  element by element took 1.3 s, and now takes about 25 ms. The read of an
-  element now starts from the element before it when the engine kept it,
-  which it does when the function is pure.
+- **Reading the elements of an `Iterate` in order applies its function once per
+  element** (CE-2620). The element `k` of `Iterate(f, x0)`, read by position,
+  applied `f` `k` times, and `Take`, `Drop`, `Rest` and `Slice` read their
+  source by position: reading `Take(Iterate(x ↦ x + 1, 0), 2000)` element by
+  element took 1.3 s, and now takes about 25 ms. The read of an element now
+  starts from the element before it when the engine kept it, which it does when
+  the function is pure.
 
 ## 0.215.0 _2026-12-08_
 
@@ -2755,18 +2668,18 @@
   `ce.declare('Sin', { evaluate, compile: 'inherit' }, { extend: true })`,
   `D(Sin(x), x)` is `Apply(Derivative(Sin, 1), x)` and `Integrate(Sin(x), x)`
   stays unevaluated. With `calculus: 'inherit'` the host says that its
-  `evaluate` agrees with the library on what these read, and they give
-  `cos(x)`, the Taylor polynomial and `-cos(x)`, as without the extension. The
-  same holds for `Gamma`, `Erf` and every head with a `derivative` or an
-  antiderivative rule, and for the definite, discrete and piecewise integration
-  paths (`Integrate(Sin(x)^2, x)`, `Integrate(Floor(x), [x, 0, 3])`), and for
+  `evaluate` agrees with the library on what these read, and they give `cos(x)`,
+  the Taylor polynomial and `-cos(x)`, as without the extension. The same holds
+  for `Gamma`, `Erf` and every head with a `derivative` or an antiderivative
+  rule, and for the definite, discrete and piecewise integration paths
+  (`Integrate(Sin(x)^2, x)`, `Integrate(Floor(x), [x, 0, 3])`), and for
   differentiation under the integral sign (the Leibniz rule:
   `\frac{d}{dx}\int_0^1 \sin(x e^t)\,dt` is `-sin(x)/x + sin(ex)/x`). A later
   extension that keeps the `evaluate` keeps it. The option throws when the
   definition would not keep the library `derivative`, `canonical` or flags
   (replaced by the patch or by an earlier extension), and on an operator that
-  extends no library definition. Without the option nothing
-  changes (#678, contributed by [enumeratio](https://github.com/enumeratio)).
+  extends no library definition. Without the option nothing changes (#678,
+  contributed by [enumeratio](https://github.com/enumeratio)).
 
 ### Behavior Changes
 
@@ -2785,23 +2698,22 @@
   `(x: real) -> real` does: a function `fT` declared so gives `NaN` for
   `fT(NaN)`, where it was an `incompatible-type` error.
 
-- **The LaTeX of `Triangle`, the color heads, `ColorDelta`, `Distance`,
-  `Apply` and `Chop` is written under the head's own name,** as a head with no
-  entry is (#670, contributed by [enumeratio](https://github.com/enumeratio)).
-  This changes the printed LaTeX. `Triangle(1)` was
-  `\operatorname{triangle}(1)` and is `\operatorname{Triangle}(1)`; likewise
-  `Rgb`, `Hsl`, `Hsv`, `Oklab`, `Oklch` (was `\operatorname{rgb}(1)`...),
-  `AsRgb`, `AsHsl`, `AsHsv`, `AsOklab`, `AsOklch` (was
-  `\operatorname{asRgb}(1)`...), `ColorDelta` (was
-  `\operatorname{colorDelta}(1)`), `Distance` (was
-  `\operatorname{distance}(1)`) and `Apply` (was
-  `\operatorname{apply}(f_{(k)}, x, y)`). `Chop(1)` was `\mathrm{chop}(1)` and
-  is `\mathrm{Chop}(1)`. Every lowercase spelling (the Desmos-style
-  `\operatorname{rgb}(...)` and the rest) still parses to the same head, and so
-  does the own-name form. A host that wants the lowercase output replaces the
-  `serialize` of the entry: map `LATEX_DICTIONARY` to a copy whose `Rgb` entry
-  has `serialize: (s, e) => '\\operatorname{rgb}' + s.wrapArguments(e)`, and
-  pass it to `new LatexSyntax({ dictionary })`.
+- **The LaTeX of `Triangle`, the color heads, `ColorDelta`, `Distance`, `Apply`
+  and `Chop` is written under the head's own name,** as a head with no entry is
+  (#670, contributed by [enumeratio](https://github.com/enumeratio)). This
+  changes the printed LaTeX. `Triangle(1)` was `\operatorname{triangle}(1)` and
+  is `\operatorname{Triangle}(1)`; likewise `Rgb`, `Hsl`, `Hsv`, `Oklab`,
+  `Oklch` (was `\operatorname{rgb}(1)`...), `AsRgb`, `AsHsl`, `AsHsv`,
+  `AsOklab`, `AsOklch` (was `\operatorname{asRgb}(1)`...), `ColorDelta` (was
+  `\operatorname{colorDelta}(1)`), `Distance` (was `\operatorname{distance}(1)`)
+  and `Apply` (was `\operatorname{apply}(f_{(k)}, x, y)`). `Chop(1)` was
+  `\mathrm{chop}(1)` and is `\mathrm{Chop}(1)`. Every lowercase spelling (the
+  Desmos-style `\operatorname{rgb}(...)` and the rest) still parses to the same
+  head, and so does the own-name form. A host that wants the lowercase output
+  replaces the `serialize` of the entry: map `LATEX_DICTIONARY` to a copy whose
+  `Rgb` entry has
+  `serialize: (s, e) => '\\operatorname{rgb}' + s.wrapArguments(e)`, and pass it
+  to `new LatexSyntax({ dictionary })`.
 
 ### Resolved Issues
 
@@ -2838,22 +2750,22 @@
 
 - **A function with a parameter declared as a list of lists compiles on
   JavaScript when it is called with a written list whose rows have different
-  lengths** (CE-2610). `Apply((d: list<list<integer>>) ↦ Length(d), [[1, 2],
-  [3]])` declined ("not a list of lists of run-time length") and ran in the
-  interpreter; so did `function g(d: list<list<integer>>) -> integer {
-  Length(d) }` called as `g([[1, 2], [3]])`. The first now gives `2`. At a
-  parameter of a matrix type the interpreter gives an error, and the
-  compilation still declines.
+  lengths** (CE-2610).
+  `Apply((d: list<list<integer>>) ↦ Length(d), [[1, 2], [3]])` declined ("not a
+  list of lists of run-time length") and ran in the interpreter; so did
+  `function g(d: list<list<integer>>) -> integer { Length(d) }` called as
+  `g([[1, 2], [3]])`. The first now gives `2`. At a parameter of a matrix type
+  the interpreter gives an error, and the compilation still declines.
 
 - **A conditional that gives an empty list in one case and a list of lists in
   the other compiles on JavaScript** (CE-2569, #638). With `n: integer`,
   `If(n < 0, [], [[1], [2]])` declined ("arms of two types") and ran in the
   interpreter; so did the same form with the arms exchanged, with an input
   `L: list<list<integer>>` in the other arm, and under `Length`. It now
-  compiles: at `n = 1` it gives `[[1], [2]]`, and at `n = -1` it gives `[]`.
-  The value is a list of lists of run-time length, so an operation that reads
-  it as a matrix (`If(…) + 1`) still declines. A function with such a body and
-  a literal in the other arm compiles when its result type is declared
+  compiles: at `n = 1` it gives `[[1], [2]]`, and at `n = -1` it gives `[]`. The
+  value is a list of lists of run-time length, so an operation that reads it as
+  a matrix (`If(…) + 1`) still declines. A function with such a body and a
+  literal in the other arm compiles when its result type is declared
   (`-> list<list<integer>>`).
 
 - **The derivative of a function declared with a `broadcastable<number>`
@@ -2861,26 +2773,26 @@
   `(broadcastable<number>) -> number` and an `evaluate` handler that returns
   `|x|`, `D(RA(x), x)` stayed unevaluated, where the same function declared
   `(number) -> number` gave `Sign(x)`. The variable then has the type of the
-  parameter, and `Abs` of an operand of type `broadcastable<number>` was read
-  as the norm of a vector. It is now read as a number or a list of numbers,
-  over which `Abs` maps, and `D(RA(x), x)` is `Sign(x)`.
+  parameter, and `Abs` of an operand of type `broadcastable<number>` was read as
+  the norm of a vector. It is now read as a number or a list of numbers, over
+  which `Abs` maps, and `D(RA(x), x)` is `Sign(x)`.
 
 - **A value typed `dictionary` compiles on JavaScript as the same value typed
   `any` does** (CE-2580). `N(o, 15)` of a parameter `o: dictionary` declined
   ("`N` of a value of type `dictionary`"), and so did a local
-  `let o: dictionary = x` ("a local of type `dictionary`"). A function such
-  as `canvas(shapes, options: dictionary)` that calls `N(options, 15)` then ran
-  in the interpreter. Both now compile, also with `dictionary<T>`: `N` gives
-  the dictionary when each value is its own `N`, and the local holds the
-  record of its value.
+  `let o: dictionary = x` ("a local of type `dictionary`"). A function such as
+  `canvas(shapes, options: dictionary)` that calls `N(options, 15)` then ran in
+  the interpreter. Both now compile, also with `dictionary<T>`: `N` gives the
+  dictionary when each value is its own `N`, and the local holds the record of
+  its value.
 
 - **The printed partial derivative of a polylogarithm parses back to
   `PolyLog`.** `\frac{\partial\operatorname{Li}_{n}(z)}{\partial z}`, which is
   how `D(PolyLog(n, z), z)` is written, read as the derivative of an unknown
   function `Li_n`. After a bare `\partial`, a name that an entry of the LaTeX
-  dictionary reads as a function (`\operatorname{Li}_{n}`,
-  `\operatorname{erf}`, an entry that a host adds) is now read by that entry,
-  as after `\mathrm{d}`: the result is `D(PolyLog(n, z), z)`, and
+  dictionary reads as a function (`\operatorname{Li}_{n}`, `\operatorname{erf}`,
+  an entry that a host adds) is now read by that entry, as after `\mathrm{d}`:
+  the result is `D(PolyLog(n, z), z)`, and
   `\frac{\partial\operatorname{erf}(z)}{\partial z}` is `D(Erf(z), z)` (#702,
   CE-2582).
 
@@ -2890,22 +2802,22 @@
   `EllipticF(∞, 0)` and `EllipticF(x, 0)` do. They now evaluate as
   `EllipticF(φ, m)` and `EllipticK(m)` (DLMF 19.6.1): `EllipticPi(0, x, 0)` is
   `x`, `EllipticPi(0, 0)` is `π/2`, and `EllipticPi(0, x, m)` is
-  `EllipticF(x, m)`. The compiled JavaScript of `EllipticPi(0, x, m)` gives
-  the value of `EllipticF(x, m)`, also `±∞` at an infinite `x` with `m = 0`,
-  where it gave `NaN`.
+  `EllipticF(x, m)`. The compiled JavaScript of `EllipticPi(0, x, m)` gives the
+  value of `EllipticF(x, m)`, also `±∞` at an infinite `x` with `m = 0`, where
+  it gave `NaN`.
 
-- **Adding `−∞` to a sum that holds `∞·c`, with `c` of unknown sign, no
-  longer gives `−∞`.** `(∞·c + x).add(−∞)` was `−∞`, and `(∞·c + ∞).add(−∞)`
-  was `−∞`. They now give what the same terms give in one sum: `∞·c + x − ∞`
-  and `NaN`. The same holds for a multiple of such a sum: `2(∞·c + x) − ∞` is
+- **Adding `−∞` to a sum that holds `∞·c`, with `c` of unknown sign, no longer
+  gives `−∞`.** `(∞·c + x).add(−∞)` was `−∞`, and `(∞·c + ∞).add(−∞)` was `−∞`.
+  They now give what the same terms give in one sum: `∞·c + x − ∞` and `NaN`.
+  The same holds for a multiple of such a sum: `2(∞·c + x) − ∞` is
   `∞·c + 2x − ∞` (CE-2579).
 
 - **`Length` of a tuple input whose parts have different types compiles on
   JavaScript.** With `T` declared `tuple<string, integer>` or
   `tuple<list<integer>, list<integer>>`, `compile(Length(T))` declined ("`T`, a
   tuple whose parts have different lanes, other than in a read of a part at a
-  constant index"). It now compiles to the number of parts that the type
-  states, `2`, as the interpreter gives (#638, CE-2573).
+  constant index"). It now compiles to the number of parts that the type states,
+  `2`, as the interpreter gives (#638, CE-2573).
 
 - **`\imaginaryJ` reads as the imaginary unit with every parse option, as
   `\imaginaryI` does.** `toLatex({ imaginaryUnit: '\\imaginaryJ' })` writes
@@ -2917,12 +2829,12 @@
 - **An overload added with `addSignature` maps over a list at the positions it
   declares `broadcastable<T>`** (#700). After
   `ce.declare('IsPrime', { addSignature: '(broadcastable<number>, any*) -> boolean' }, { extend: true })`,
-  `IsPrime([5, 7])` was `False`: the handler received the list whole. It is
-  now `[True, True]`, and `IsPrime([5, 8], x)` is `[True, False]`: the first
-  operand maps and the trailing operands are taken whole. A position maps
-  when an overload declares it `broadcastable<T>` and no other overload can
-  take a list there whole. With `(number, any*) -> boolean` a list is an
-  `incompatible-type` error, as before.
+  `IsPrime([5, 7])` was `False`: the handler received the list whole. It is now
+  `[True, True]`, and `IsPrime([5, 8], x)` is `[True, False]`: the first operand
+  maps and the trailing operands are taken whole. A position maps when an
+  overload declares it `broadcastable<T>` and no other overload can take a list
+  there whole. With `(number, any*) -> boolean` a list is an `incompatible-type`
+  error, as before.
 
 - **`MinimalPolynomial` of a sum, product, quotient or rational power of
   radicals of different bases is its polynomial, not left unevaluated** (#697,
@@ -2938,7 +2850,7 @@
   factors can't be told apart there, when the engine's value of the argument
   isn't the number built (a branch of a root), or past a degree of 24. The sum
   of two roots of one quartic with group S₄ (`PolynomialRoot(x⁴ + x + 1, x, 1)
-  + PolynomialRoot(x⁴ + x + 1, x, 3)`) was unevaluated and is `x⁶ − 4x² − 1`.
+  - PolynomialRoot(x⁴ + x + 1, x, 3)`) was unevaluated and is `x⁶ − 4x² − 1`.
 
 - **A list type and the negation of a list type with a fixed length share the
   lists of another length** (CE-2557). `BoxedType.couldMatch()` said that
@@ -2965,60 +2877,59 @@
 ### New Features
 
 - **`ce.withDerivativeBudget({ nodes, label }, fn)` limits the search for the
-  closed form of a derivative** (CE-1287). The search takes time in
-  proportion to the nodes it builds (measured on one machine: 0.1 s for 2,000
-  nodes, 0.4 s for 8,500), and a closed form repays it only when it is
-  evaluated often enough. Inside the span, a differentiation that needs more
-  nodes than the budget has left declines: `D(…)` stays unevaluated, and a
-  compilation to JavaScript uses a numeric derivative. Nothing is thrown.
+  closed form of a derivative** (CE-1287). The search takes time in proportion
+  to the nodes it builds (measured on one machine: 0.1 s for 2,000 nodes, 0.4 s
+  for 8,500), and a closed form repays it only when it is evaluated often
+  enough. Inside the span, a differentiation that needs more nodes than the
+  budget has left declines: `D(…)` stays unevaluated, and a compilation to
+  JavaScript uses a numeric derivative. Nothing is thrown.
   `ce.derivativeBudgetSpent` tells this decline from "no closed form", and
   `ce.derivativeNodesLeft` gives what remains, so that
-  `nodes - ce.derivativeNodesLeft` in a span with a large budget is the
-  budget that a derivative needs. The budget is one total for the span, spans
-  nest, and the count is the same on every machine. A budget does not raise
-  the engine's own limit of 25,000 nodes for one differentiation. A decline
-  that a budget caused is not kept in a memo: the same derivative closes
-  outside the span. With a budget of 1,000 nodes, the derivative of
-  `√(x + √(x + …))` of depth 12 (1,921 nodes) declines; with 2,000 it closes.
+  `nodes - ce.derivativeNodesLeft` in a span with a large budget is the budget
+  that a derivative needs. The budget is one total for the span, spans nest, and
+  the count is the same on every machine. A budget does not raise the engine's
+  own limit of 25,000 nodes for one differentiation. A decline that a budget
+  caused is not kept in a memo: the same derivative closes outside the span.
+  With a budget of 1,000 nodes, the derivative of `√(x + √(x + …))` of depth 12
+  (1,921 nodes) declines; with 2,000 it closes.
 
 - **`IsSame` compares the value of an operand wrapped in `Evaluate` or
   `ReleaseHold`** (CE-2438). `IsSame` compares its operands as written; an
-  operand wrapped in `Evaluate` or `ReleaseHold` is now evaluated in the
-  current scope before the comparison. With `a` assigned `0`,
+  operand wrapped in `Evaluate` or `ReleaseHold` is now evaluated in the current
+  scope before the comparison. With `a` assigned `0`,
   `["IsSame", ["Evaluate", "a"], 0]` and
-  `["IsSame", ["ReleaseHold", ["Add", 1, 1]], 2]` are `True`; they were
-  `False`. In Epsil, `filter(all, t => !isSame(evaluate(t[2]), 0))` now drops
-  the pairs whose second element is `0`. Only the operand itself is forced,
-  not an expression nested in it. The other lazy operators do not change: a
-  `Block`, a `Sum` or `WithRandomSeed` evaluates such an operand itself, after
-  the statements before it, for each index, or under its seed.
+  `["IsSame", ["ReleaseHold", ["Add", 1, 1]], 2]` are `True`; they were `False`.
+  In Epsil, `filter(all, t => !isSame(evaluate(t[2]), 0))` now drops the pairs
+  whose second element is `0`. Only the operand itself is forced, not an
+  expression nested in it. The other lazy operators do not change: a `Block`, a
+  `Sum` or `WithRandomSeed` evaluates such an operand itself, after the
+  statements before it, for each index, or under its seed.
 
-- **Epsil: a `hold` marker on a parameter holds only that parameter**
-  (CE-2530). In `function plot(hold series, options: record{title: string?} = {}) { … }`,
+- **Epsil: a `hold` marker on a parameter holds only that parameter** (CE-2530).
+  In `function plot(hold series, options: record{title: string?} = {}) { … }`,
   `series` receives the expression as written, and `options` is an ordinary
   parameter: its argument is evaluated before the body runs and is checked
   against its type. `plot(x => x^2, {title -> 5})` with the `hold` prefix gave
-  no diagnostic, and the error only when the call ran; with the marker it is
-  the static error `incompatible-type` ("expected `record{title: string?}`,
-  got `record{title: integer}`"), as for a function without `hold`. A variable
-  of the wrong type, `let o = {title -> 5}; plot(x => x^2, o)`, gave the
-  record unchanged and is the `incompatible-type` error when the call runs.
-  In MathJSON, `DefineFunction` carries the names of the held parameters:
+  no diagnostic, and the error only when the call ran; with the marker it is the
+  static error `incompatible-type` ("expected `record{title: string?}`, got
+  `record{title: integer}`"), as for a function without `hold`. A variable of
+  the wrong type, `let o = {title -> 5}; plot(x => x^2, o)`, gave the record
+  unchanged and is the `incompatible-type` error when the call runs. In
+  MathJSON, `DefineFunction` carries the names of the held parameters:
   `{hold: ["series"]}`. The `hold` prefix still holds every parameter. An
   ordinary parameter of such a function cannot be declared `broadcastable<T>`
   (the error `hold-unsupported`): its calls take every argument whole.
 
 - **The diagnostic of a compilation that declines gives the two types and the
-  MathJSON of the expression** (CE-2538). When a value has a type that its
-  place does not accept (a store in a cell of a typed array, an argument of a
-  typed parameter, a write to a typed local), `diagnostic.expected` is the
-  type that the place requires and `diagnostic.actual` is the type of the
-  value: for `b[i] = if x > y { "red" } else { "blue" }` with `b` an
-  `array<color>`, `'color'` and `'string'`. A host writes its own message from
-  them ("expected a `color` but got a `string`") without parsing
-  `diagnostic.message`. `diagnostic.expression` is the MathJSON of the
-  expression that declined, which a host writes in its own syntax
-  (`serializeEpsil(diagnostic.expression)` gives
+  MathJSON of the expression** (CE-2538). When a value has a type that its place
+  does not accept (a store in a cell of a typed array, an argument of a typed
+  parameter, a write to a typed local), `diagnostic.expected` is the type that
+  the place requires and `diagnostic.actual` is the type of the value: for
+  `b[i] = if x > y { "red" } else { "blue" }` with `b` an `array<color>`,
+  `'color'` and `'string'`. A host writes its own message from them ("expected a
+  `color` but got a `string`") without parsing `diagnostic.message`.
+  `diagnostic.expression` is the MathJSON of the expression that declined, which
+  a host writes in its own syntax (`serializeEpsil(diagnostic.expression)` gives
   `b[i] := if y < x {"red"} else {"blue"}`).
 
 - **Epsil: a static diagnostic gives the operands of its engine error in
@@ -3033,52 +2944,51 @@
   in the message.
 
 - **The global slot carries `mapsEveryOperand`** (CE-2542). A page that loads
-  the Compute Engine with a `<script>` tag, or a component that finds the
-  engine through `globalThis[Symbol.for("io.cortexjs.compute-engine")]`, can
-  now ask whether an operator maps over every collection operand:
-  `global.mapsEveryOperand(ce.lookupDefinition("Sin").operator)` is `true`.
-  The function reads a field of the definition, so it works on a definition
-  made by another copy of the bundle. `ComputeEngineGlobal` has the new member.
+  the Compute Engine with a `<script>` tag, or a component that finds the engine
+  through `globalThis[Symbol.for("io.cortexjs.compute-engine")]`, can now ask
+  whether an operator maps over every collection operand:
+  `global.mapsEveryOperand(ce.lookupDefinition("Sin").operator)` is `true`. The
+  function reads a field of the definition, so it works on a definition made by
+  another copy of the bundle. `ComputeEngineGlobal` has the new member.
 
 - **A function whose parameter is declared with a union type compiles to
   JavaScript** (CE-2544). A parameter such as `radius: real | dictionary` or
   `k: real | tuple<real, real>` made the compilation decline ("the parameter
-  `radius` of `r` is not a scalar"), where the same function with the
-  parameter declared `any` compiled. It now compiles as the `any` function
-  does: one copy of the function for the type of the argument of each call,
-  with each test of the type of the parameter (`radius is dictionary`) decided
-  in that copy, and no test of a type in the code. With
+  `radius` of `r` is not a scalar"), where the same function with the parameter
+  declared `any` compiled. It now compiles as the `any` function does: one copy
+  of the function for the type of the argument of each call, with each test of
+  the type of the parameter (`radius is dictionary`) decided in that copy, and
+  no test of a type in the code. With
   `function r(w: real, radius: real | dictionary = 0) { if radius is dictionary { w } else { w + radius } }`
-  and `t` declared `real`, `r(t, 2) + r(t, {a -> 1})` compiles and gives `4`
-  for `t = 1`. So a function can declare the types that it accepts, and a call
-  with another type (`r(t, "round")`) is a static error, without losing the
+  and `t` declared `real`, `r(t, 2) + r(t, {a -> 1})` compiles and gives `4` for
+  `t = 1`. So a function can declare the types that it accepts, and a call with
+  another type (`r(t, "round")`) is a static error, without losing the
   compilation. The static type of each argument must prove the union: an
-  argument that can be outside it (`sqrt(t - 5)` at `real | string`) declines.
-  A test of the type of a parameter declared with a union of scalar types
+  argument that can be outside it (`sqrt(t - 5)` at `real | string`) declines. A
+  test of the type of a parameter declared with a union of scalar types
   (`v: integer | boolean`, `if v is boolean { … }`) compiles too; it declined.
-  The `interval-js` and GLSL targets and the `bigint` mode still decline such
-  a parameter, and an input of the compiled expression declared with a union
-  still declines.
+  The `interval-js` and GLSL targets and the `bigint` mode still decline such a
+  parameter, and an input of the compiled expression declared with a union still
+  declines.
 
 - **A conditional whose arms are a number, a boolean or a string compiles to
-  JavaScript when the program moves or tests its value** (CE-2563, GitHub
-  #638). `If(n < 0, False, If(n < 3, 0, True))` and
-  `function g(x: real) { if x > 0 { 1 } else { true } }` declined ("arms of
-  two types"). They now compile: the value in the code is the value of the
-  arm taken, and `g(x)` gives `1` at `x = 2` and `true` at `x = -2`. The
-  value can be the result, the value of a local, the result of a user
-  function (also one declared `-> integer | boolean`), an argument of a
-  parameter of no stated type, of type `any` or of a union type, and the
-  value of a local declared with the union (`let v: real | string = 0`).
-  A test of its type compiles to one `typeof` test, and each arm of the
-  conditional reads the value with the type that the test leaves:
-  `let v = g(x); if v is boolean { 0 } else { v + 1 }` gives `2` at `x = 2`
-  and `0` at `x = -2`. Every other read still declines, and the diagnostic
-  says to test the type first: `g(x) + 1`, `[g(x), 2]`, `sin(g(x))`. An arm
-  that is a list, a tuple, a record or `Nothing` still declines, and so do
-  the `interval-js` and GLSL targets and the `bigint` mode. A `Which` of
-  boolean clauses with no `True` clause now compiles too, and gives `NaN`
-  where no clause holds (the interpreter gives `Missing`).
+  JavaScript when the program moves or tests its value** (CE-2563, GitHub #638).
+  `If(n < 0, False, If(n < 3, 0, True))` and
+  `function g(x: real) { if x > 0 { 1 } else { true } }` declined ("arms of two
+  types"). They now compile: the value in the code is the value of the arm
+  taken, and `g(x)` gives `1` at `x = 2` and `true` at `x = -2`. The value can
+  be the result, the value of a local, the result of a user function (also one
+  declared `-> integer | boolean`), an argument of a parameter of no stated
+  type, of type `any` or of a union type, and the value of a local declared with
+  the union (`let v: real | string = 0`). A test of its type compiles to one
+  `typeof` test, and each arm of the conditional reads the value with the type
+  that the test leaves: `let v = g(x); if v is boolean { 0 } else { v + 1 }`
+  gives `2` at `x = 2` and `0` at `x = -2`. Every other read still declines, and
+  the diagnostic says to test the type first: `g(x) + 1`, `[g(x), 2]`,
+  `sin(g(x))`. An arm that is a list, a tuple, a record or `Nothing` still
+  declines, and so do the `interval-js` and GLSL targets and the `bigint` mode.
+  A `Which` of boolean clauses with no `True` clause now compiles too, and gives
+  `NaN` where no clause holds (the interpreter gives `Missing`).
 
 ### Behavior Changes
 
@@ -3090,11 +3000,11 @@
   `["gcd", "x", "y"]`, and `ce.box(['gcd', 'x', 'y']).latex` reads back as the
   same expression. After `ce.declare('max', 'real')`, `\mathrm{max}+1` is
   `["Add", "max", 1]`; it was `["Max", 1]`. The command is not shadowed:
-  `\gcd(x, y)` and `\max(a, b)` are the library functions in every scope.
-  Only an explicit declaration counts (`ce.declare()`, `ce.assign()`, a fact
-  of the `resolveSymbol` handler), not a name that an earlier expression only
-  used. A name declared with a type that is not a function does not take the
-  call form: with `max` declared as a number, `\mathrm{max}(a, b)` is still
+  `\gcd(x, y)` and `\max(a, b)` are the library functions in every scope. Only
+  an explicit declaration counts (`ce.declare()`, `ce.assign()`, a fact of the
+  `resolveSymbol` handler), not a name that an earlier expression only used. A
+  name declared with a type that is not a function does not take the call form:
+  with `max` declared as a number, `\mathrm{max}(a, b)` is still
   `["Max", "a", "b"]`. A subscript belongs to the declared name: with `log`
   declared, `\operatorname{log}_2(8)` is `["log_2", 8]`, and `\log_2(8)` is
   still `["Log", 8, 2]`. A custom dictionary entry is kept when its `name`, or
@@ -3106,23 +3016,22 @@
 - **`StandardDeviation` is written `\operatorname{stddev}(…)`** (CE-2577). It
   was written `\operatorname{StandardDeviation}(…)`, which is still read.
 
-- **A closing delimiter command that no enclosure opened gives the same error
-  as a bare `)`** (CE-2534). This applies to `\rparen`, `\rbrack`, `\rbrace`,
+- **A closing delimiter command that no enclosure opened gives the same error as
+  a bare `)`** (CE-2534). This applies to `\rparen`, `\rbrack`, `\rbrace`,
   `\rangle`, `\rceil` and the other closing commands. `x\rparen` was
-  `InvisibleOperator(x, Error("unexpected-command"))`; it is now `x` followed
-  by the error `unexpected-delimiter`. In a braced group, `{x\rparen}` now
-  gives the error `expected-closing-delimiter`.
+  `InvisibleOperator(x, Error("unexpected-command"))`; it is now `x` followed by
+  the error `unexpected-delimiter`. In a braced group, `{x\rparen}` now gives
+  the error `expected-closing-delimiter`.
 
 - **A function with no effect specifier that changes a variable outside it or
   makes an assumption is the error `scope-not-declared`** (CE-2520), not
   `incompatible-type`. The payload is the name of the function. In Epsil,
-  `let a = 1`, `function f(x) { a = 2; x }`, `map(f, [1, 2])` gives the
-  message "`f` changes a variable outside it or makes an assumption: declare
-  the `scope` effect, `function f(…) scope { … }`". It was an
-  `incompatible-type` message, "expected … got `scope effects`", that did not
-  say what to write and whose nested backticks broke its code spans. In
-  MathJSON, the `Assign` of such a function gives
-  `["Error", ["ErrorCode", "'scope-not-declared'", "'f'"]]`.
+  `let a = 1`, `function f(x) { a = 2; x }`, `map(f, [1, 2])` gives the message
+  "`f` changes a variable outside it or makes an assumption: declare the `scope`
+  effect, `function f(…) scope { … }`". It was an `incompatible-type` message,
+  "expected … got `scope effects`", that did not say what to write and whose
+  nested backticks broke its code spans. In MathJSON, the `Assign` of such a
+  function gives `["Error", ["ErrorCode", "'scope-not-declared'", "'f'"]]`.
 
 - **Epsil: `message[2]` of an `evaluation-canceled` diagnostic is the
   description of the error value** (CE-2522), as `message[1]` of a
@@ -3153,15 +3062,15 @@
 
 ### Resolved Issues
 
-- **Adding a term to a sum keeps the exact coefficients of the sum**
-  (CE-1287). When a sum had an exact coefficient and a float coefficient with
-  an integer value, `add()` of that sum and another term turned the exact
-  coefficient into a float. With
+- **Adding a term to a sum keeps the exact coefficients of the sum** (CE-1287).
+  When a sum had an exact coefficient and a float coefficient with an integer
+  value, `add()` of that sum and another term turned the exact coefficient into
+  a float. With
   `s = ce.expr(['Add', ['Multiply', 6, 'x'], ['Multiply', {num: '4.0'}, 'y']])`,
-  `s.add(ce.expr('z'))` gave `6.0x + 4.0y + z`. It now gives
-  `6x + 4.0y + z`, as the evaluation of the three terms in one `Add` does.
-  The sum is also no longer factored before its terms are added, so the
-  derivative of a deeply nested radical takes less time.
+  `s.add(ce.expr('z'))` gave `6.0x + 4.0y + z`. It now gives `6x + 4.0y + z`, as
+  the evaluation of the three terms in one `Add` does. The sum is also no longer
+  factored before its terms are added, so the derivative of a deeply nested
+  radical takes less time.
 
 - **`\operatorname{stddev}(…)` is the standard deviation** (CE-2577).
   `ce.parse('\\operatorname{stddev}([1, 2, 3, 4])')` gave the unknown function
@@ -3173,9 +3082,8 @@
   (CE-2559). With `a > 0` assumed, `["Less", ["Sqrt", "a"], 0]` stayed
   unevaluated, although `["Less", 0, ["Sqrt", "a"]]` gave `True`. It now gives
   `False`, and `["Less", ["Negate", ["Sqrt", "a"]], 0]` gives `True`.
-  `["Less", ["Abs", "y"], 0]` now gives `False` too. With
-  `a > 0` and `x > 0` assumed, `ce.parse('x^2 = a').solve('x')` now gives
-  `[sqrt(a)]`, not `null`.
+  `["Less", ["Abs", "y"], 0]` now gives `False` too. With `a > 0` and `x > 0`
+  assumed, `ce.parse('x^2 = a').solve('x')` now gives `[sqrt(a)]`, not `null`.
 
 - **An assumption on the unknown no longer keeps a root that can violate it**
   (CE-2551). With `x > 0` assumed, `ce.parse('x^2 = a').solve('x')` gave
@@ -3186,54 +3094,53 @@
   still gives `[2]`.
 
 - **An assumption on the unknown no longer removes the roots of a periodic
-  equation** (CE-2561). With `x > 0` assumed, `["Solve", ["Equal", ["Cos",
-  "x"], 1], "x"]` gave the empty list, and `ce.box(["Equal", ["Sin", "x"],
-  0]).solve("x")` gave `[pi]`: the assumption removed the principal root `0`,
-  but its family of roots holds `2π`. An assumption on the unknown now applies
-  to the families of roots, and an assumption that is not decided for a family
-  gives no answer: `solve()` returns `null`, and `["Solve", …]` stays
-  unevaluated. With `x > 0`, `solve()` still gives one root of each family
-  when each family keeps a root: `sin(x) = 1/2` gives `[π/6, 5π/6]`, and
-  `sin(x) = -1` gives `[3π/2]` (`-π/2` is removed, and `3π/2` is in the same
-  family).
+  equation** (CE-2561). With `x > 0` assumed,
+  `["Solve", ["Equal", ["Cos", "x"], 1], "x"]` gave the empty list, and
+  `ce.box(["Equal", ["Sin", "x"], 0]).solve("x")` gave `[pi]`: the assumption
+  removed the principal root `0`, but its family of roots holds `2π`. An
+  assumption on the unknown now applies to the families of roots, and an
+  assumption that is not decided for a family gives no answer: `solve()` returns
+  `null`, and `["Solve", …]` stays unevaluated. With `x > 0`, `solve()` still
+  gives one root of each family when each family keeps a root: `sin(x) = 1/2`
+  gives `[π/6, 5π/6]`, and `sin(x) = -1` gives `[3π/2]` (`-π/2` is removed, and
+  `3π/2` is in the same family).
 
 - **A capture of a `match` case keeps its value when a function returns the
   case** (CE-2547). The pattern `k` of a case binds `k` in its guard and its
-  body, but when a function with a parameter `k` returned the case (held, or
-  in a function literal), the `k` of the guard and of the body was replaced
-  by the value of the parameter. In Epsil,
-  `function f(k) { Hold(match 3 { k if k > 1 => k * x; _ => 0 }) }; f(5)`
-  gave `Hold(Match(3, MatchCase(_k, 5 > 1, 5x), …))`, which released to `5x`;
-  it now keeps `k`, and releases to `3x`, the value of the same `match` with
-  no `Hold`. `function c(k) { x => match 3 { k => k * x } }; c(5)(2)` gave
-  `10` and now gives `6`. A hold function that receives such a `match` no
-  longer gives the error `held-argument-reads-caller-local` for a capture.
-  A pin in a pattern (`== k`) still reads the parameter.
+  body, but when a function with a parameter `k` returned the case (held, or in
+  a function literal), the `k` of the guard and of the body was replaced by the
+  value of the parameter. In Epsil,
+  `function f(k) { Hold(match 3 { k if k > 1 => k * x; _ => 0 }) }; f(5)` gave
+  `Hold(Match(3, MatchCase(_k, 5 > 1, 5x), …))`, which released to `5x`; it now
+  keeps `k`, and releases to `3x`, the value of the same `match` with no `Hold`.
+  `function c(k) { x => match 3 { k => k * x } }; c(5)(2)` gave `10` and now
+  gives `6`. A hold function that receives such a `match` no longer gives the
+  error `held-argument-reads-caller-local` for a capture. A pin in a pattern
+  (`== k`) still reads the parameter.
 
-- **A half-open interval at the end of a tuple or a list reads back**
-  (CE-2534). `(\lbrack0, 1\rparen,\lbrack0, 1\rparen)`, the LaTeX of
-  `["Tuple", ["Interval", 0, ["Open", 1]], ["Interval", 0, ["Open", 1]]]`,
-  was the error `unexpected-delimiter`; it is now that tuple. The same
-  applies to `[2, \lparen0, 1\rbrack]`.
+- **A half-open interval at the end of a tuple or a list reads back** (CE-2534).
+  `(\lbrack0, 1\rparen,\lbrack0, 1\rparen)`, the LaTeX of
+  `["Tuple", ["Interval", 0, ["Open", 1]], ["Interval", 0, ["Open", 1]]]`, was
+  the error `unexpected-delimiter`; it is now that tuple. The same applies to
+  `[2, \lparen0, 1\rbrack]`.
 
 - **The type `range` can match a list type with a fixed length** (CE-2528).
   `ce.type('range').couldMatch('list<integer^3>')` was `false`, although
-  `Range(1, 3)` is the list `[1, 2, 3]`; it is now `true`. The intersection
-  of the two types was `never`, and a membership test against a list type of
-  fixed length could refuse a range of that length. A list type that no
-  non-empty list of positive integers is a value of still does not match
-  `range`: `list<string^3>`, `list<integer^0>` and `list<integer<..0>^3>` give
-  `false`.
+  `Range(1, 3)` is the list `[1, 2, 3]`; it is now `true`. The intersection of
+  the two types was `never`, and a membership test against a list type of fixed
+  length could refuse a range of that length. A list type that no non-empty list
+  of positive integers is a value of still does not match `range`:
+  `list<string^3>`, `list<integer^0>` and `list<integer<..0>^3>` give `false`.
 
 - **A number set with a relation and a bound in its superscript reads as the
   set** (CE-2526). `\mathbb{R}^{>0}` was `Power(RealNumbers, Error)`, while
   `\R^{>0}` and `\mathbb{R}_{>0}` were `PositiveNumbers`. Now each of `>`,
   `\gt`, `<`, `\lt`, `\geq`, `\ge`, `\geqslant`, `\leq`, `\le` and `\leqslant`
-  with the bound `0`, in the subscript or the superscript of `\mathbb{R}`,
-  `\R`, `\mathbb{Z}` or `\Z`, reads as the named set. After `\mathbb{N}` or
-  `\N`, `>0` and `\geq1` read as `PositiveIntegers` and `\geq0` as
-  `NonNegativeIntegers`, in either script. A space between `>` or `<` and the
-  bound (`\mathbb{R}_{> 0}`) still gives an error (CE-2555).
+  with the bound `0`, in the subscript or the superscript of `\mathbb{R}`, `\R`,
+  `\mathbb{Z}` or `\Z`, reads as the named set. After `\mathbb{N}` or `\N`, `>0`
+  and `\geq1` read as `PositiveIntegers` and `\geq0` as `NonNegativeIntegers`,
+  in either script. A space between `>` or `<` and the bound
+  (`\mathbb{R}_{> 0}`) still gives an error (CE-2555).
 
   ```
   \mathbb{R}^{>0}      // was Power(RealNumbers, Error), now PositiveNumbers
@@ -3267,17 +3174,17 @@
   `Sum(k, Limits(k, 1, k))`, with the name `k` of the parameter in the upper
   bound, and `function f(p) { id(Expand(D(p*x^3, [x, p]))) }; f(2)` kept the
   name `p`. Each call is now this error, as for a bound with another name
-  (`Sum(k, (k, 1, n))`). Where the index is in scope, as in the body of its
-  sum, the name `k` is the index and not the variable.
+  (`Sum(k, (k, 1, n))`). Where the index is in scope, as in the body of its sum,
+  the name `k` is the index and not the variable.
 
-- **Epsil: the type error of a sum of a point and a number has no note about
-  the call that holds the sum** (CE-2518). For `let r = (1, 2) + 3`, the
-  diagnostic "expected `tuple`, got `number`" had the note "`KeyValuePair`
-  has signature `(key: string, value: T) -> …`", a function that the program
-  does not call. In `f((1, 2) + 3)`, the notes named the signature and the
-  definition of `f`, which did not refuse its argument. An error that the
-  check of an operator makes on its own operands (here, `Add`) now gets no
-  note on the signature or the definition of another function.
+- **Epsil: the type error of a sum of a point and a number has no note about the
+  call that holds the sum** (CE-2518). For `let r = (1, 2) + 3`, the diagnostic
+  "expected `tuple`, got `number`" had the note "`KeyValuePair` has signature
+  `(key: string, value: T) -> …`", a function that the program does not call. In
+  `f((1, 2) + 3)`, the notes named the signature and the definition of `f`,
+  which did not refuse its argument. An error that the check of an operator
+  makes on its own operands (here, `Add`) now gets no note on the signature or
+  the definition of another function.
 
 - **Epsil: a statement that a limit stops gives a sentence, not the internal
   form of the error** (CE-2522). For `function f(n) { f(n + 1) + 1 }` then
@@ -3286,17 +3193,16 @@
   It now reads "Recursion limit exceeded: a function calls itself without end,
   or deeper than the recursion limit allows". The iteration limit, the time
   limit and the step budget have a sentence of their own too. When the engine
-  gives more detail (the value of the limit, the operator, the option that
-  sets it), the text is that detail:
-  "Compiled code ran more than 10 `Loop` passes in one call, the limit that
-  the `iterationBudget` option sets".
+  gives more detail (the value of the limit, the operator, the option that sets
+  it), the text is that detail: "Compiled code ran more than 10 `Loop` passes in
+  one call, the limit that the `iterationBudget` option sets".
 
 - **An index whose body starts with `\ldots` reads as an index again inside an
   open interval written with reversed brackets** (CE-2540).
   `\rbrack 0, v[\ldots]\lbrack` gave a sequence with `unexpected-command`
   errors; it is again an open interval whose upper bound is
-  `["At", "v", "ContinuationPlaceholder"]`. In a group or parentheses inside
-  the interval, a malformed index keeps its error in the index: in
+  `["At", "v", "ContinuationPlaceholder"]`. In a group or parentheses inside the
+  interval, a malformed index keeps its error in the index: in
   `\rbrack 0, x_{v[\cdot]}\lbrack`, the index of `v` was an
   `expected-closing-delimiter` error and is again an `At` with an
   `unexpected-command` error for `\cdot`.
@@ -3322,8 +3228,8 @@
   declared `real`** (CE-2458). After `ce.declare("x", "real")`,
   `Solve(x^2 + a x + b = 0, x)` stayed unevaluated, and `expr.solve("x")` was
   `null`: a root that is real only for some values of the parameters was
-  removed, and the list was then no answer. Now each such root has the
-  condition where it is real, as for `x ∈ RealNumbers`:
+  removed, and the list was then no answer. Now each such root has the condition
+  where it is real, as for `x ∈ RealNumbers`:
   `If(0 <= a^2 - 4b, (-a ± sqrt(a^2 - 4b))/2)`. An assumption decides the
   condition: with `a < 0`, `Solve(x^2 = a, x)` is `[]`. A root with no such
   condition (`x^4 = a`) still gives no answer.
@@ -3339,10 +3245,10 @@
 - **A space after a set operator is not its right operand** (CE-2514).
   `A \setminus\, B` and `A \backslash\, B` gave a tuple with an
   `incompatible-type` error, and now give `["SetMinus", "A", "B"]`, as
-  `A \setminus B` does. A bracket pair after a space is read as an interval,
-  as without the space: `x \in\, [0, 1)` gave an `unexpected-operator` error,
-  and now gives `["Element", "x", ["Interval", 0, ["Open", 1]]]`. The same is
-  true for `\cup`, `\cap` and the other set operators.
+  `A \setminus B` does. A bracket pair after a space is read as an interval, as
+  without the space: `x \in\, [0, 1)` gave an `unexpected-operator` error, and
+  now gives `["Element", "x", ["Interval", 0, ["Open", 1]]]`. The same is true
+  for `\cup`, `\cap` and the other set operators.
 
 - **Epsil: a declaration whose value has a type error gets one diagnostic**
   (CE-2468). `let n: string = "a" * 2` gave the error "expected `number`, got
@@ -3356,11 +3262,11 @@
   backticks too** (`array<integer<0..255>>`, `real<0..1>`, `sampler2D`), as the
   other messages do since 0.213.0.
 
-- **Epsil: a string interpolation without its `)` gives one error, on its `\(`,**
-  where it gave two or three: `"n = \(n"` gave "Expected `)`", an unclosed
-  string and an unexpected `"`, because the hole ran over the closing quote.
-  The hole now ends before the last `"` of the line, and the fixit inserts the
-  `)` when the brackets inside the hole are balanced.
+- **Epsil: a string interpolation without its `)` gives one error, on its
+  `\(`,** where it gave two or three: `"n = \(n"` gave "Expected `)`", an
+  unclosed string and an unexpected `"`, because the hole ran over the closing
+  quote. The hole now ends before the last `"` of the line, and the fixit
+  inserts the `)` when the brackets inside the hole are balanced.
 
 - **Epsil: a call of a hold function in the argument of another hold function
   gives the value of the same call alone** (CE-2545). With `hold id(e) = e`,
@@ -3368,23 +3274,22 @@
   `held-argument-reads-caller-local` and is `2`, as `id(Numerator(p/x))`. The
   same holds for `Head`, `N`, `Evaluate`, `Residue` and `TrigReduce` in the
   argument. A variable of the calling function in the operand of `Expand`,
-  `Simplify` or another operator that holds its operands is still that error,
-  in a nested call as in a single one.
+  `Simplify` or another operator that holds its operands is still that error, in
+  a nested call as in a single one.
 
 - **With the integration rules loaded, the antiderivative of
   `√(a + a sech(c + d x))` has a value where `c + d x = 0`** (CE-2455). For
-  `∫√(1 + sech(x)) dx` it had the factor
-  `√(cosh(x) − 1)/√(cosh(x)² − 1)`, which is `0/0` at `x = 0`, so its value
-  there was `NaN`; it is now `0`, with the factor reduced to
-  `1/√(cosh(x) + 1)`.
+  `∫√(1 + sech(x)) dx` it had the factor `√(cosh(x) − 1)/√(cosh(x)² − 1)`, which
+  is `0/0` at `x = 0`, so its value there was `NaN`; it is now `0`, with the
+  factor reduced to `1/√(cosh(x) + 1)`.
 
 - **Epsil: an assignment in the condition of an `if`, a `while` or
   `a if c else b`, or in a guard, gives one diagnostic** (CE-2464).
   `if flag := true { … }` gave the warning `assign-in-condition`, which said
   that the assigned value is the test, and the error `assignment-in-operand`.
-  The assignment does not happen: an assignment is a statement, not a value.
-  The warning `assign-in-condition` is removed, and the sentence of the error
-  says to write `==` to compare in a condition.
+  The assignment does not happen: an assignment is a statement, not a value. The
+  warning `assign-in-condition` is removed, and the sentence of the error says
+  to write `==` to compare in a condition.
 
 - **Epsil: a `while` loop whose condition is not a boolean gives one
   diagnostic** (CE-2549). `let n = 3` then `while n { break }` gave the static
@@ -3392,20 +3297,19 @@
   the same error again as a `runtime-error` with the range of the whole loop.
   The run no longer repeats it, as for an `if`. The same applies to every
   `runtime-error` whose error value names the operand that a static error
-  reports, with the same code and description: the call
-  `take([1, 2, 3], "a")`, a `for` header such as `[1, 1/"a", 3]`, the
-  definition of a function whose body has a static type error, and
-  `a(x, y) = x + y` after `g(t) = 2a(t)`.
+  reports, with the same code and description: the call `take([1, 2, 3], "a")`,
+  a `for` header such as `[1, 1/"a", 3]`, the definition of a function whose
+  body has a static type error, and `a(x, y) = x + y` after `g(t) = 2a(t)`.
 
-- **Epsil: a function whose `while` or `if` condition is not a boolean gives
-  one diagnostic** (CE-2553). With `let n = 3`, the definition
+- **Epsil: a function whose `while` or `if` condition is not a boolean gives one
+  diagnostic** (CE-2553). With `let n = 3`, the definition
   `function h() { while n { break } }` gave the static error
   ``expected `boolean`, got `number` at `n` `` and a second error,
-  `Invalid function () => Loop(…)`, that showed the internal form of the
-  loop. A definition that cannot be installed because its body holds an error
-  now gives that error as its value, also when the error is in the condition
-  of an `if` or a `while`, or in a list literal, so the run does not report it
-  a second time. Such a function is not defined, as before.
+  `Invalid function () => Loop(…)`, that showed the internal form of the loop. A
+  definition that cannot be installed because its body holds an error now gives
+  that error as its value, also when the error is in the condition of an `if` or
+  a `while`, or in a list literal, so the run does not report it a second time.
+  Such a function is not defined, as before.
 
 ## 0.213.0 _2026-12-06_
 
@@ -3559,29 +3463,29 @@
   written back with the `\times`. It was `Power(RealNumbers, 4)`, written
   `\mathbb{R}^4`, and `\mathbb{R}^{m\times n}` was a power with the exponent
   `mn`. Only one `\times` between the dimensions gives a matrix space:
-  `\mathbb{R}^n` and `\mathbb{R}^{m\cdot n}` are vector spaces (see below),
-  and `A^{m\times n}` keeps its reading. A dimension is a positive integer or a
+  `\mathbb{R}^n` and `\mathbb{R}^{m\cdot n}` are vector spaces (see below), and
+  `A^{m\times n}` keeps its reading. A dimension is a positive integer or a
   symbol. `Element` decides the membership of a matrix literal from its shape
   and its entries (`[[1, 2], [3, 4]] \in \mathbb{R}^{2\times 2}` is `True`, a
   2×3 matrix or a complex entry gives `False`), and of a symbol from its
-  declared type (`A` of type `matrix<real^2x2>` is a member). `MatrixSpace`
-  does not compile.
+  declared type (`A` of type `matrix<real^2x2>` is a member). `MatrixSpace` does
+  not compile.
 
-- **A new operator `VectorSpace(F, n)` is the set of the vectors of n entries
-  in the number set `F`.** `\mathbb{R}^n` is `VectorSpace(RealNumbers, n)`, of
-  type `set<tuple | vector<real>>`, and `\mathbb{C}^2` is
+- **A new operator `VectorSpace(F, n)` is the set of the vectors of n entries in
+  the number set `F`.** `\mathbb{R}^n` is `VectorSpace(RealNumbers, n)`, of type
+  `set<tuple | vector<real>>`, and `\mathbb{C}^2` is
   `VectorSpace(ComplexNumbers, 2)`, of type
   `set<tuple<complex, complex> | vector<complex^2>>`. They were
   `Power(RealNumbers, n)` and `Square(ComplexNumbers)`, whose evaluation is an
-  error. The exponent is a positive integer, a symbol, or a sum, a difference
-  or a product of those (`\mathbb{R}^{n+1}`, `\mathbb{R}^{2n}`). The other
+  error. The exponent is a positive integer, a symbol, or a sum, a difference or
+  a product of those (`\mathbb{R}^{n+1}`, `\mathbb{R}^{2n}`). The other
   superscripts of a set keep their reading (`\mathbb{R}^1`, `\mathbb{R}^+`,
-  `\mathbb{Z}^*`, `\R^c`, `\R^T`, `\R^{-1}`), and `\mathbb{R}^{2\times 3}` is
-  a matrix space. `Element` decides the membership of a list or a tuple
-  literal from its length and its entries: `[1, 2, 3] \in \mathbb{R}^3` and
-  the point `(1, 2) \in \mathbb{R}^2` are `True`; a list of another length, a
-  matrix or a complex entry gives `False`; a column vector is not decided. A
-  symbol is decided from its declared type (`v` of type `vector<real^2>` or
+  `\mathbb{Z}^*`, `\R^c`, `\R^T`, `\R^{-1}`), and `\mathbb{R}^{2\times 3}` is a
+  matrix space. `Element` decides the membership of a list or a tuple literal
+  from its length and its entries: `[1, 2, 3] \in \mathbb{R}^3` and the point
+  `(1, 2) \in \mathbb{R}^2` are `True`; a list of another length, a matrix or a
+  complex entry gives `False`; a column vector is not decided. A symbol is
+  decided from its declared type (`v` of type `vector<real^2>` or
   `tuple<real, real>` is a member of `\mathbb{R}^2`). `VectorSpace` does not
   compile.
 
@@ -3603,11 +3507,11 @@
     which reads back as the union of `A` and the complement of `B`.
   - The new parse option `bareLogBase` gives the base of a `\log` with no
     subscript: `10` (the default, `Log(x)`) or `"e"`, with which
-    `ce.parse("\\log x", { bareLogBase: "e" })` is `Ln(x)`. The serialize option `bareLogBase` is
-    its counterpart: with `"e"`, `Log(x)` is written `\log_{10}(x)`, which
-    reads back as `Log(x)`, and `Ln(x)` is still written `\ln(x)`. A host
-    that parses the LaTeX it stores again passes the same value to both
-    (CE-2532).
+    `ce.parse("\\log x", { bareLogBase: "e" })` is `Ln(x)`. The serialize option
+    `bareLogBase` is its counterpart: with `"e"`, `Log(x)` is written
+    `\log_{10}(x)`, which reads back as `Log(x)`, and `Ln(x)` is still written
+    `\ln(x)`. A host that parses the LaTeX it stores again passes the same value
+    to both (CE-2532).
   - With a ComputeEngine, `\text{Var}(X)` is `Var(X)`, as
     `\operatorname{Var}(X)` is: a word in `\text{…}` that starts with an
     uppercase letter and is directly followed by a parenthesis is the name of a
@@ -3627,10 +3531,10 @@
   - An exponential is written `\exponentialE^{2x}` for every exponent; it was
     `\exp(2x)` when the exponent was not a symbol or a number. The round trip
     holds after canonicalization: a non-canonical parse, or a standalone
-    `LatexSyntax`, reads `\exponentialE^{2x}` as `Power(ExponentialE, 2x)`
-    and `\exp(2x)` as `Exp(2x)`.
-  - A function without a notation of its own is written with
-    `\operatorname{…}`: `\operatorname{Variance}(X)`, `\operatorname{mean}(X)`,
+    `LatexSyntax`, reads `\exponentialE^{2x}` as `Power(ExponentialE, 2x)` and
+    `\exp(2x)` as `Exp(2x)`.
+  - A function without a notation of its own is written with `\operatorname{…}`:
+    `\operatorname{Variance}(X)`, `\operatorname{mean}(X)`,
     `\operatorname{artanh}(x)`, `\operatorname{ceil}(x, 2)`, and a function of
     the user with a name of several letters, `\operatorname{speed}(t)`. They
     were written with `\mathrm{…}`. A name of one letter, and a name whose
@@ -3639,24 +3543,24 @@
   - The first subscript of a symbol name is upright when it is a word of three
     or more letters: `v_out` is written `v_{\mathrm{out}}`; it was `v_{out}`.
     `x_ij` is still written `x_{ij}`.
-  - An absolute value is written `\left|-x\right|`; it was `\vert-x\vert`,
-    which TeX spaces as a subtraction.
+  - An absolute value is written `\left|-x\right|`; it was `\vert-x\vert`, which
+    TeX spaces as a subtraction.
   - A proper subset is written `A\subsetneq B`, and a proper superset
     `A\supsetneq B`; they were `\subset` and `\supset`.
-  - An assignment is written `x\coloneqq 5`, in a `where` clause and after
-    `let` too; it was `x\coloneq 5`, which is still read.
+  - An assignment is written `x\coloneqq 5`, in a `where` clause and after `let`
+    too; it was `x\coloneq 5`, which is still read.
   - A bold symbol is written `\boldsymbol{v}` (bold italic); it was
     `\mathbf{v}`.
   - The differential of an integral is written `\differentialD x`; it was
     `\mathrm{d}x`. A derivative keeps `\frac{\mathrm{d}}{\mathrm{d}x}`.
-  - New serialization style options, each with the previous form as its
-    default, except `absoluteValueStyle`: `absoluteValueStyle` (`"left-right"`,
-    `"lvert"` or `"bar"`), `differentialSpaceStyle` (`"thin-space"` or
-    `"none"`), `openIntervalStyle` (`"parentheses"` or `"reversed-brackets"`:
-    `x\in\rbrack a, b\lbrack` for an open interval; a half-open interval
-    keeps a parenthesis), `inequalityStyle` (`"le"` or `"leqslant"`),
-    `emptySetStyle` (`"emptyset"` or `"varnothing"`) and `impliesStyle`
-    (`"implies"` or `"Rightarrow"`).
+  - New serialization style options, each with the previous form as its default,
+    except `absoluteValueStyle`: `absoluteValueStyle` (`"left-right"`, `"lvert"`
+    or `"bar"`), `differentialSpaceStyle` (`"thin-space"` or `"none"`),
+    `openIntervalStyle` (`"parentheses"` or `"reversed-brackets"`:
+    `x\in\rbrack a, b\lbrack` for an open interval; a half-open interval keeps a
+    parenthesis), `inequalityStyle` (`"le"` or `"leqslant"`), `emptySetStyle`
+    (`"emptyset"` or `"varnothing"`) and `impliesStyle` (`"implies"` or
+    `"Rightarrow"`).
 
 ### Behavior Changes
 
@@ -3765,11 +3669,10 @@ host that compares the text must read the code instead.
     then `let b = 2`) was reported on the next line, as an unexpected `b`. The
     error is at the `+` or the `=`, and the next statement parses. So is a dot
     with no field name at the end of a line (`[1, 2].`).
-  - A missing comma between two elements (`[1 2, 3]`, `max(1 2)`) gave
-    "Expected closing bracket" and "Unexpected symbol". It gives "Expected
-    `,`", with a fixit that inserts the comma, and the list keeps its elements.
-    A `;` between elements (`[1; 2; 3]`) gives the same error, with a fixit
-    that replaces it.
+  - A missing comma between two elements (`[1 2, 3]`, `max(1 2)`) gave "Expected
+    closing bracket" and "Unexpected symbol". It gives "Expected `,`", with a
+    fixit that inserts the comma, and the list keeps its elements. A `;` between
+    elements (`[1; 2; 3]`) gives the same error, with a fixit that replaces it.
   - A second, generic error at the place of an error is no longer reported:
     `1 + * 2` gives "Expected an expression" once.
 
@@ -3784,25 +3687,24 @@ host that compares the text must read the code instead.
   "Expected `in`", with a fixit. `return(1)` was read as a call of an unknown
   function `return` and gave the wrong value with no error.
 
-- **In Epsil, a `hold` function defined in a function body or a block is a
-  hold function** (CE-2517). It was an ordinary local function: its arguments
-  were evaluated before the call, and a `bind` parameter bound nothing. With
+- **In Epsil, a `hold` function defined in a function body or a block is a hold
+  function** (CE-2517). It was an ordinary local function: its arguments were
+  evaluated before the call, and a `bind` parameter bound nothing. With
   `let a = 3`, `do { hold f(e) = head(e); f(a + 1) }` gave `Integer`; it now
   gives `Add`, as at the top level. With
   `function f(q) { hold g(body, bind i, n) = sum(body, (i, 1, n)); g(q^2, q, 3) }`,
-  `f(2)` gave `12`; it now gives `14`. The body can also read a parameter of
-  the function that the call binds (CE-2519): with `sum(body, (i, 1, n)) + q`
-  as the body, `f(2)` gives `16`.
+  `f(2)` gave `12`; it now gives `14`. The body can also read a parameter of the
+  function that the call binds (CE-2519): with `sum(body, (i, 1, n)) + q` as the
+  body, `f(2)` gives `16`.
 
-- **`subs()` renames a function parameter that would capture the variable of
-  a derivative** (CE-2505). With `x` assigned `5`,
-  `["Function", ["D", ["Multiply", "x", ["Power", "y", 2]], "y"], "x"]` with
-  `y` replaced by `x` gave a function whose value at `2` was `8`; the
-  parameter is now renamed to `x_1`, and the value is `20` (`2·x·y` at
-  `x = 2`, `y = 5`). The same applies to the expansion variable of `Series`
-  and to the variable of an indefinite `Integrate`. `D(x²y³, x, y)` with `x`
-  replaced by `2`, and then `y` replaced by `x`, gave `24x`; it now gives
-  `12x^2`.
+- **`subs()` renames a function parameter that would capture the variable of a
+  derivative** (CE-2505). With `x` assigned `5`,
+  `["Function", ["D", ["Multiply", "x", ["Power", "y", 2]], "y"], "x"]` with `y`
+  replaced by `x` gave a function whose value at `2` was `8`; the parameter is
+  now renamed to `x_1`, and the value is `20` (`2·x·y` at `x = 2`, `y = 5`). The
+  same applies to the expansion variable of `Series` and to the variable of an
+  indefinite `Integrate`. `D(x²y³, x, y)` with `x` replaced by `2`, and then `y`
+  replaced by `x`, gave `24x`; it now gives `12x^2`.
 
 - **A function defined as a determinant, applied to a symbol with no value,
   gives the polynomial** (CE-2501). After
@@ -3810,8 +3712,8 @@ host that compares the text must read the code instead.
   `Determinant([[2 - y, 1], [1, 2 - y]])`; it now gives `y^2 - 4y + 3`, as the
   same determinant written with `y` does.
 
-- **An integer is its own `Floor`, `Ceil`, `Round` and `Truncate`, a real is
-  its own real part, and a factor divides a product** (#694, contributed by
+- **An integer is its own `Floor`, `Ceil`, `Round` and `Truncate`, a real is its
+  own real part, and a factor divides a product** (#694, contributed by
   [enumeratio](https://github.com/enumeratio)). These expressions stayed as
   written. With `a` and `b` declared `integer`, `Floor(a)`, `Ceil(a)`,
   `Round(a)` and `Truncate(a)` now give `a`, `Fract(a)` gives `0`, and
@@ -3876,9 +3778,8 @@ host that compares the text must read the code instead.
   gave `g(q) + 1` and now gives `1 + g(2)`, and for
   `id(id(Integrate(g(q, x))))`, which gave `Integrate(g(q, x))` and now gives
   `Integrate(g(2, x))`. A call of a function that a block in the argument
-  declares reads the locals too:
-  `id(id(do { function g(x) { x * 10 }; g(q) }))` gave `10q` and now gives
-  `20`.
+  declares reads the locals too: `id(id(do { function g(x) { x * 10 }; g(q) }))`
+  gave `10q` and now gives `20`.
 
 - **In a function, a function that a block declares, inside the argument of a
   nested call of a hold function, reads the locals of the function** (CE-2509):
