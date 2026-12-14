@@ -282,7 +282,8 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
   async function materializeOn(
     route: 'sync' | 'async',
     view: (filter: unknown) => unknown,
-    maxCollectionSize?: number
+    maxCollectionSize?: number,
+    predicate: unknown = ['Greater', 'j', 0]
   ): Promise<[string, string, string]> {
     const ce = new ComputeEngine();
     if (maxCollectionSize !== undefined)
@@ -296,7 +297,7 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
         'j',
       ] as any);
     ce.declare('keep', '(integer) scope -> boolean');
-    ce.assign('keep', counting('calls', ['Greater', 'j', 0]));
+    ce.assign('keep', counting('calls', predicate));
     ce.declare('double', '(integer) scope -> integer');
     ce.assign('double', counting('doubled', ['Multiply', 2, 'j']));
     const boxed = ce.box(view(['Filter', ['Range', 1, 5], 'keep']) as any);
@@ -310,6 +311,19 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
       ce.box('doubled').evaluate().toString(),
     ];
   }
+
+  test.each(['sync', 'async'] as const)(
+    '%s keeps only the second and fourth calls at the size limit',
+    async (route) => {
+      const result = await materializeOn(
+        route,
+        (f) => ['Take', f, 2],
+        2,
+        ['Equal', ['Mod', 'calls', 2], 0]
+      );
+      expect(result).toEqual(['[2,4]', '4', '0']);
+    }
+  );
 
   // `evaluateAsync()` read the emptiness, the count and the elements of the
   // view one at a time, as `evaluate()` did: the `Take` called `keep` 21

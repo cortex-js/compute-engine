@@ -1226,7 +1226,7 @@ async function withListedFlatMapsAsync(
  * collection is then not empty. A walk that ends with no element decides that
  * the collection is empty, because a collection that claims to be enumerable
  * yields all its elements, also when the count of its source is not known
- * (the contract of the views is stated at `walkDecidesEmptiness()`,
+ * (the contract of the views is stated at `BufferedSteps.decidesEmptiness()`,
  * `boxed-expression/boxed-function.ts`).
  *
  * The answer is `undefined` when the walk met an inner collection that it
