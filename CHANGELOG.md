@@ -13,6 +13,11 @@
 
 ### Improvements
 
+- **Epsil now offers a quick fix when an argument is written as a list where
+  a tuple is expected.** With `function move(p: tuple<real, real>)`, the
+  error on `move([0, 0])` now has the note "a tuple is written with
+  parentheses" and a fix that rewrites the call as `move((0, 0))`.
+
 - **JavaScript now compiles `Reverse`, `Take`, `Drop`, `Rest` and `Most` on
   lists of mixed results** (#638). For example, let `L` be
   `Map(i ↦ If(i < 2, 0, True), Range(1, n))`. At `n = 3`, `Reverse(L)`

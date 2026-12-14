@@ -18,6 +18,7 @@ import { parallelLoopDiagnostics } from './parallel-checks.js';
 import type {
   EffectSet,
   FunctionSignature,
+  TupleType,
   Type,
 } from '../common/type/types.js';
 import {
@@ -621,6 +622,84 @@ function swappedArgumentsFixit(
   return {
     message: `arguments ${i} and ${j} look exchanged`,
     fixit: [first[0], second[1], value],
+  };
+}
+
+/**
+ * The fixit of an argument written as a list literal where the parameter is a
+ * tuple: `move([0, 0])` for `move(p: tuple<real, real>)` becomes
+ * `move((0, 0))`. Only when the expected type is a tuple type (not a nominal
+ * tuple, not a union) of the literal's length, at least 2 since `(a)` is not
+ * a tuple, and the type of each element overlaps the type of its position.
+ */
+function listForTupleFixit(
+  ce: ComputeEngine,
+  twin: ReturnType<ComputeEngine['box']> | undefined,
+  call: MathJsonExpression | undefined,
+  frame: ErrorFrameRef,
+  renamed: boolean,
+  expectedText: string | undefined,
+  source: string
+): { message: string; fixits: Fixit[] } | undefined {
+  if (twin === undefined || call === undefined || expectedText === undefined)
+    return undefined;
+  // The written call is the call of the function whose argument failed.
+  if (!renamed && operator(call) !== frame.name) return undefined;
+  const written = [...operands(call)];
+  if (written.some((op) => operator(op) === 'NamedArgument')) return undefined;
+  const arg = written[frame.index - 1];
+  if (arg === undefined || operator(arg) !== 'List') return undefined;
+  const elements = [...operands(arg)];
+  if (elements.length < 2 || elements.some((e) => operator(e) === 'Spread'))
+    return undefined;
+  const range = sourceRangeOf(arg);
+  if (
+    range === undefined ||
+    source[range[0]] !== '[' ||
+    source[range[1] - 1] !== ']'
+  )
+    return undefined;
+
+  let expected: Type;
+  try {
+    // An alias (`type alias pair = tuple<…>`) is the tuple it names.
+    expected = resolveTypeAlias(parseType(expectedText, ce._typeResolver));
+  } catch {
+    return undefined;
+  }
+  if (
+    typeof expected !== 'object' ||
+    expected.kind !== 'tuple' ||
+    expected.elements.length !== elements.length
+  )
+    return undefined;
+
+  // The value at fault: the second operand of the `Error`.
+  const value =
+    isFunction(twin) && twin.operator === 'Error' && twin.nops >= 2
+      ? twin.ops[1]
+      : undefined;
+  if (
+    value === undefined ||
+    !isFunction(value) ||
+    value.operator !== 'List' ||
+    value.nops !== elements.length
+  )
+    return undefined;
+  // A call admits an argument whose type overlaps the parameter's (a `number`
+  // variable at `real`), and a tuple without names where the elements have
+  // names: the check is the same, element by element.
+  const fits = value.ops.every((op, i) =>
+    typesOverlap(op.type.type, (expected as TupleType).elements[i].type)
+  );
+  if (!fits) return undefined;
+
+  return {
+    message: 'a tuple is written with parentheses: `(…)`',
+    fixits: [
+      [range[0], range[0] + 1, '('],
+      [range[1] - 1, range[1], ')'],
+    ],
   };
 }
 
@@ -1614,6 +1693,24 @@ function canonicalizationDiagnostics(
           if (swap !== undefined) {
             notes.push({ message: swap.message });
             diagnostic.fixits = [swap.fixit];
+          } else {
+            // `move([0, 0])` where `move` takes a tuple.
+            const cause = operand(error, 1);
+            const tuple = listForTupleFixit(
+              ce,
+              firstTwin(error),
+              located.call,
+              callee.frame,
+              callee.renamed,
+              cause !== null && operator(cause) === 'ErrorCode'
+                ? text([...operands(cause)][1])
+                : undefined,
+              source
+            );
+            if (tuple !== undefined) {
+              notes.push({ message: tuple.message });
+              diagnostic.fixits = tuple.fixits;
+            }
           }
         }
         if (notes.length > 0) diagnostic.notes = notes;
