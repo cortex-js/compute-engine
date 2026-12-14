@@ -501,6 +501,8 @@ export type Frame = { names: Map<string, Binding>; loop: boolean };
 /** A list operand: its length, and its element at a value from 0 (a
  *  `Range` is a list only when its value is read). */
 export type Source = {
+  /** The underlying list when this source reads it directly. */
+  list?: V;
   length: V;
   at: (k: V) => V;
   /** Range(1, n) or Range(1, n, 1). The former can also descend. */
@@ -637,6 +639,8 @@ export type Lowering = {
   moved(x: Expression): Expression;
   /** Admit a flat list of sums as a container, never as a scalar. */
   listOperand(x: Expression): Expression;
+  /** One-based At, including an absent result for index zero. */
+  at(e: Expression, l: V, i: V): V;
   /** `x`, admitted as `moved()` does when the node being lowered is: its
    *  value is the value of that node (an arm, the last statement of a
    *  block). */

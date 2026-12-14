@@ -381,6 +381,30 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       }
     });
 
+    test('Find keeps the first matching value and marks a miss', () => {
+      const mixed = [
+        'Map', ['Function', ['If', ['Equal', 'i', 1], 0,
+          ['If', ['Equal', 'i', 2], 'False', "'later'"]], 'i'], map[2],
+      ];
+      for (const kind of ['number', 'boolean', 'string']) {
+        const predicate = ['Function', ['MatchesType', 'v', ['TypeFrom', `'${kind}'`]], 'v'];
+        for (const list of [mixed, ['Take', mixed, 0]]) {
+          const found = ['Find', list, predicate];
+          check(found);
+          check(['IsMissing', found]);
+          check(['Coalesce', found, "'none'"]);
+        }
+      }
+      const found = ['Find', mixed, ['Function', 'True', 'v']];
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const test = ['MatchesType', 'item', ['TypeFrom', "'number'"]];
+      const read = (v: unknown) => ['Block', ['Declare', 'item', 'unknown', v], test];
+      expect(() => compile(box(engine, read(found)), { fallback: false }))
+        .toThrow('possibly absent');
+      check(read(['AssertPresent', found]));
+    });
+
     test('no implicit narrowing through a predicate or a loop', () => {
       const ce = new ComputeEngine();
       ce.declare('n', 'integer');
@@ -587,6 +611,19 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       const kept = ['Filter', values, ['Function', test, 'v']];
       check(kept);
       check(['Count', values, ['Function', test, 'v']]);
+      const find = (l: unknown) => ['Find', l, ['Function', test, 'v']];
+      const found = box(find(values));
+      const r = compile(found, { fallback: false });
+      // At n = 0 the fold materializes [0], so the interpreter sees a
+      // numeric list. The compiled element type still has a list arm.
+      expect(found.subs({ n: ce.number(0) }).evaluate().isNaN).toBe(true);
+      expect(r.run!({ n: 0 } as never)).toBeUndefined();
+      expect(r.run!({ n: 2 } as never)).toEqual([1]);
+      const mapped = ['Map', ['Function', ['If', ['Equal', 'i', 0], 0, ['List', 'i']], 'i'],
+        ['Range', 0, 'n']];
+      check(find(mapped));
+      check(['IsMissing', find(mapped)]);
+      check(['Coalesce', find(mapped), 99]);
       const step = ['Add', 'a', ['If', test, ['First', 'v'], 'v']];
       for (const list of [values, kept])
         check(['Fold', ['Function', step, 'a', 'v'], 0, list]);

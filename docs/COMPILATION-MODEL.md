@@ -1898,6 +1898,13 @@ using it as a number. A seeded fold can bind a mixed element while its
 accumulator keeps a single type. A seedless reduction over the same list
 declines because its first element would become the accumulator.
 
+On JavaScript, `Find(L, p)` on a mixed list returns the first matching
+element, or `undefined` when nothing matches. A materialized list can
+happen to contain only numbers, in which case the interpreter can report
+the miss as `NaN`. Both spellings denote absence. A type test on the result
+requires a present fallback with `Coalesce` or a check with `AssertPresent`.
+The predicate does not narrow the result type.
+
 A list arm can be a literal or an array the compiler builds, including a
 numeric `Range`, `Map` or `Filter` of variable length. For example, after
 `let v = if n == 1 { false } else { 1..n }`, the expression

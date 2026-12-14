@@ -49,6 +49,10 @@
   different lengths** (#638). For example,
   `If(n == 1, False, If(n == 2, [1, 2], [1]))` now compiles.
 
+- **JavaScript now compiles `Find` on mixed lists** (#638). The first
+  matching element keeps its original value, including `false` or zero.
+  Use `Coalesce(Find(L, p), fallback)` to handle a search with no match.
+
 ## 0.222.0 _2026-12-14_
 
 ### Breaking Changes

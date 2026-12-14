@@ -2734,9 +2734,12 @@ built the same way, with the interpreter's value for every length, also 0:
 - `TakeWhile(L, p)` and `DropWhile(L, p)` split `L` at the first index of a
   `filter` of the indices where `p` fails, or at the length. `CountIf(L, p)` is
   the count of the `filter` of the indices where `p` holds, `IndexWhere` its
-  first index plus 1 or 0, `Find` the element there or NaN (of real numbers
-  only), `Position` the indices plus 1. As for `Any`, the compiled code tests
-  every element, and a predicate or a list with an effect declines.
+  first index plus 1 or 0, `Position` the indices plus 1. On a numeric list
+  `Find` reads the matching element or gives NaN. On a list of sums it
+  applies `At` to the original list (`Source.list`) at the index computed
+  for `IndexWhere`. Index zero gives `undefined` and the result type carries
+  `mayMiss`. The first-match optimization can stop the search early.
+  A predicate or a list with an effect declines.
 - `ArgMax(L)`, `ArgMin(L)` and, by a key `f` of one parameter, `ArgMax(L, f)`,
   `ArgMin(L, f)`, `MaxBy(L, f)` and `MinBy(L, f)` (`extremum()`): the keys (the
   elements, or the build of `f` over `L`, each key computed once, in order),
@@ -4372,7 +4375,7 @@ A callback parameter may retain a provisional type. For `Length`,
 
 1. `value()` declines a node whose value is a sum unless its reader admitted it.
    Indexing, Length, Count, IsEmpty, the slices in `SLICES`, Filter, CountIf,
-   IndexWhere, Any and All with a predicate, and a seeded fold admit just
+   IndexWhere, Find, Any and All with a predicate, and a seeded fold admit just
    the list with `listOperand(x)`. A slice uses `reindexed()` to move
    each element with its arms and its `mayMiss` flag intact. A reader
    admits one operand with `cx.moved(x)` before it lowers it (the value of a

@@ -361,6 +361,7 @@ export function listLowering(cx: Lowering) {
     // An element of a list of tuples is a tuple.
     const axis = cx.tuples.get(l);
     return {
+      list: l,
       length: typeof n === 'number' ? integer(n) : n.v,
       at: (k) => {
         const x = b.op(
@@ -4112,7 +4113,7 @@ export function listLowering(cx: Lowering) {
     }
     // The operators of a list.
     const effects = b.changes();
-    const byIndex = h === 'CountIf' || h === 'IndexWhere';
+    const byIndex = h === 'CountIf' || h === 'IndexWhere' || h === 'Find';
     const s =
       h === 'Append' ||
       h === 'DeleteAt' ||
@@ -4124,7 +4125,6 @@ export function listLowering(cx: Lowering) {
       h === 'FlatMap' ||
       h === 'Scan' ||
       byIndex ||
-      h === 'Find' ||
       h === 'Position' ||
       h === 'ArgMax' ||
       h === 'ArgMin' ||
@@ -4308,21 +4308,28 @@ export function listLowering(cx: Lowering) {
     }
     if (h === 'CountIf') return listSource(where(e, s, e.ops[1])).length;
     if (h === 'IndexWhere' || h === 'Find') {
-      if (h === 'Find') {
+      const mixed =
+        h === 'Find' && s.list !== undefined && type(s.list).lane === 'sum'
+          ? s.list
+          : undefined;
+      const numeric = h === 'Find' && mixed === undefined;
+      if (numeric) {
         const x = elementOf(s);
         if (type(x).shape.length > 0 || !isSubLane(type(x).lane, 'real'))
           decline(e, '`Find` in a list of other than real numbers');
       }
       const kept = where(e, s, e.ops[1]);
-      return when(
+      const result = when(
         e,
         'Less',
         zero,
         listSource(kept).length,
-        () =>
-          h === 'Find' ? s.at(head(kept)) : int(e, 'Add', head(kept), one),
-        () => (h === 'Find' ? b.constant(NaN, 'real') : zero)
+        () => (numeric ? s.at(head(kept)) : int(e, 'Add', head(kept), one)),
+        () => (numeric ? b.constant(NaN, 'real') : zero)
       );
+      // For a mixed list, read at the index given by IndexWhere. At
+      // marks the element possibly absent and returns undefined at zero.
+      return mixed === undefined ? result : cx.at(e, mixed, result);
     }
     if (h === 'ArgMax' || h === 'ArgMin' || h === 'MaxBy' || h === 'MinBy')
       return extremum(e, s);

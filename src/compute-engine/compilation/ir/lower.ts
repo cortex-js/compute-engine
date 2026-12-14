@@ -9339,6 +9339,7 @@ function lowerOnce(
     rowWidths,
     rowCounts,
     rowsLaneOf,
+    at,
     apply,
     type,
     constant,
