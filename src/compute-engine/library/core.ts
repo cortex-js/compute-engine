@@ -11935,6 +11935,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         '(read as `= 0`), e.g. `Solve(x^2 - 1 == 0, x)` or `Solve(x^2 - 1, x)`.',
         "The unknown may be omitted: it defaults to the equation's single free",
         'variable, or to `x` when there are several and one of them is `x`.',
+        'When no unknown can be chosen, Solve stays unevaluated.',
         'If a host function returns an error while reducing a coefficient,',
         'Solve stays unevaluated. An empty list means there are no solutions.',
         'The Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or',

@@ -319,9 +319,11 @@ function implicitSolveNames(
  * `solve(p)`), or a symbol assigned after boxing. The unknown chosen then is
  * the symbol itself, and the solver would solve `p = 0` for `p`. When the
  * chosen unknown holds a formula at evaluation, the unknown is chosen again
- * (`implicitSolveUnknown()`); when no unknown can be chosen, the unknown is
- * the error `missing`, as in the canonical form of an equation with no
- * unknown. A written unknown is never changed: `Solve(p, p)` is `[0]`.
+ * (`implicitSolveUnknown()`); when no unknown can be chosen, the operands
+ * are the equation alone, as in the canonical form of an equation with no
+ * unknown, and the evaluation chooses the unknown from the reduced equation
+ * or leaves the `Solve` unevaluated. A written unknown is never changed:
+ * `Solve(p, p)` is `[0]`.
  */
 export function unknownAtEvaluation(
   ce: ComputeEngine,
@@ -338,10 +340,7 @@ export function unknownAtEvaluation(
   if (chosen === undefined || loneSymbolFormula(ce, chosen) === undefined)
     return ops;
   const unknown = implicitSolveUnknown(ce, ops[0]);
-  return [
-    ops[0],
-    unknown === undefined ? ce.error('missing') : ce.symbol(unknown),
-  ];
+  return unknown === undefined ? [ops[0]] : [ops[0], ce.symbol(unknown)];
 }
 
 /**
@@ -360,47 +359,27 @@ export function canonicalSolve(
     // The unknown may be omitted (`Solve(eq)`, e.g. from `expr |> Solve`).
     // It is chosen by `implicitSolveUnknown()`, and chosen again at
     // evaluation when it then holds a formula (`unknownAtEvaluation()`).
-    const names = implicitSolveNames(ce, ops[0]);
-    const unknown = chooseImplicitUnknown(names);
+    const unknown = implicitSolveUnknown(ce, ops[0]);
     if (unknown !== undefined) {
       const solve = ce._fn('Solve', [ops[0], ce.symbol(unknown)]);
       CHOSEN_UNKNOWN.add(solve);
       return solve;
     }
 
-    // A pipe topic placeholder means this is a deferred pipeline stage
-    // (`\rhd Solve` → `Function(Solve(_), _)`): keep the arity-1 form so
-    // inference re-runs at evaluation, once the topic value is bound.
-    // Padding with a `missing` error here would make the stage invalid
-    // before it is ever applied. Checked with `has` (not `unknowns`): when
-    // the stage is applied, `_` is *bound* in the call scope (so it is no
-    // longer an unknown) but the operand is still the `_` symbol.
-    if (ops[0].has('_')) return ce._fn('Solve', [ops[0]]);
-
-    // An operand with no name can have a value that holds one: a call of a
-    // host operator whose value is the formula `3x² − 2x − 4` (`Solve(Out(2))`)
-    // is known only at evaluation. Keep the arity-1 form: the evaluation
-    // chooses the unknown from the reduced equation, which holds that value
-    // (`solveReducedOperands()`). An equation with no name in its value
-    // (`Solve(1 = 2)`) stays unevaluated, and so does a value with several
-    // names and no `x`: the `missing` error marks only an unknown that the
-    // operand as written cannot give (`Solve(y² + a = 1)`).
-    if (names.names.size === 0) return ce._fn('Solve', [ops[0]]);
-
-    // A collection/`And` first argument bundling `Element(symbol, collection)`
-    // domain constraints (`Solve(\{eq, a ∈ 1..9, b ∈ 0..9\})`) carries its own
-    // unknowns — the constrained symbols. `implicitSolveUnknown` cannot pick one out
-    // of several, so keep the arity-1 form here and let `evaluateSolve` lift
-    // the `Element`s into specs, rather than padding with a `missing` error
-    // (which would make the whole call inert).
-    if (
-      (isFunction(ops[0], 'Set') ||
-        isFunction(ops[0], 'List') ||
-        isFunction(ops[0], 'Tuple') ||
-        isFunction(ops[0], 'And')) &&
-      (ops[0].ops ?? []).some((op) => isFunction(op, 'Element'))
-    )
-      return ce._fn('Solve', [ops[0]]);
+    // When the operand as written gives no unknown, the arity-1 form is
+    // kept, and the evaluation chooses the unknown from the reduced
+    // equation, which holds the values of the operand
+    // (`solveReducedOperands()`). The operand can get a value that holds
+    // the unknown after the canonical form is made: a local of an Epsil
+    // program (`let p = 3x^2 - 1`, then `solve(p == y)`), a call of a host
+    // operator (`Solve(Out(2))`), or the pipe topic `_` of a deferred stage
+    // (`\rhd Solve` → `Function(Solve(_), _)`). A collection or `And` that
+    // holds `Element(symbol, collection)` constraints
+    // (`Solve(\{eq, a ∈ 1..9, b ∈ 0..9\})`) gives its unknowns at
+    // evaluation (`evaluateSolve()` lifts the `Element`s into specs). When
+    // the evaluation gives no unknown either (`Solve(y² + a = 1)`, with
+    // several names and no `x`), the `Solve` stays unevaluated.
+    return ce._fn('Solve', [ops[0]]);
   }
 
   if (ops.length < 2) {

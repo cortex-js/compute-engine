@@ -43,6 +43,14 @@
 
 ### Resolved Issues
 
+- **`solve()` with no unknown finds the unknown in the value of an Epsil
+  local** (CE-2972). With `let p = 3x^2 - 1`, `solve(p == y)` gave the
+  error `missing`; it now gives the roots in `x`,
+  `[sqrt(1/3 * (y + 1)), -sqrt(1/3 * (y + 1))]`. When no unknown can be
+  chosen, as in `Solve(y^2 + a = 1)` (several names and no `x`), the `Solve`
+  now stays unevaluated, as `D` does, in place of a `Solve` with the error
+  `missing` as its unknown.
+
 - **Arithmetic on a variable that held a string is checked again after the
   variable gets a number** (CE-2465). With `n := "abc"`, the expressions
   `n - 1`, `1 - n`, `\sqrt{n}`, `n + (n + 1)` and `\lb n` are
