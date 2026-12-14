@@ -290,3 +290,63 @@ test('no implicit test, unchecked child, mutable binding or leaking guard', () =
   declines(atRoot(['Block', ['Assign', 'root', 0], 'root']));
   declines(['Block', ['Declare', 'root', 'unknown', first(stack(ordered))], degree('root')]);
 });
+
+describe('named functions on folded trees', () => {
+  const root: Json = ['AssertPresent', first(stack(binary))];
+  const echo: Json = ['echoTree', root];
+  const words = [[0], [0, 0, 1], [0, 0, 1, 0, 1], [0, 0, 0, 1, 1]];
+
+  beforeAll(() => {
+    const defs = executeEpsil(
+      ce,
+      `function echoTree(t: tree) -> tree { t }
+       function arity(t: tree) -> integer { if t is list { length(t) } else { 0 } }
+       function leaves(t: tree) -> integer {
+         if t is list { leaves(t[1]?!) + leaves(t[2]?!) } else { 1 }
+       }
+       function leftmost(t: tree) -> tree {
+         if t is list { leftmost(t[1]?!) } else { t }
+       }
+       function firstTree(t: tree) -> tree { if t is list { t[1]?! } else { t } }
+       function unchecked(t: tree) -> tree { if t is list { t[1] } else { t } }
+       function relabel(t: tree) -> other { t }`
+    );
+    expect(defs.diagnostics).toEqual([]);
+  });
+
+  test('a typed identity passes the value without inspecting it', () => {
+    check(['echoTree', echo], words);
+  });
+
+  test('the declared alias survives calls and recursive results', () => {
+    for (const body of [
+      ['arity', echo],
+      ['firstTree', echo],
+      ['arity', ['firstTree', echo]],
+      ['leaves', echo],
+      ['echoTree', ['leftmost', root]],
+    ] as Json[]) {
+      const e = ce.box(body);
+      const r = compile(e, { fallback: false });
+      expect(r.success).toBe(true);
+      const loaded = createJavaScriptRuntime().load(JSON.parse(JSON.stringify(r)));
+      for (const word of words) {
+        const expected = plain(e.subs({ word: ce.box(list(...word)) }).evaluate());
+        const inputs = { word } as never;
+        expect(r.run!(inputs)).toEqual(expected);
+        expect(loaded(inputs)).toEqual(expected);
+      }
+    }
+  });
+
+  test('a call requires the same alias and a present argument and result', () => {
+    declines(['echoTree', first(stack(binary))]);
+    declines(['echoTree', ['AssertPresent', first(stack(binary, 'other'))]]);
+    declines(['unchecked', root]);
+    declines(['relabel', root]);
+    const unary = ['AssertPresent', first(stack(ordered))];
+    const r = compile(ce.box(['leaves', unary]), { fallback: false });
+    expect(r.success).toBe(true);
+    expect(() => r.run!({ word: [0, 1] } as never)).toThrow();
+  });
+});

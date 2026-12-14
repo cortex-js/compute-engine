@@ -1814,6 +1814,25 @@ This requires an alias with an integer leaf and a list of the same alias.
 A possibly missing child, a mutable local or an unguarded `Length(root)`
 still declines.
 
+A named JavaScript function can take a present tree and return one
+under the same declared alias. This includes a recursive call. For
+example, given a binary tree, these functions pass it through and
+count its leaves.
+
+```epsil
+function echoTree(t: tree) -> tree { t }
+function leaves(t: tree) -> integer {
+  if t is list { leaves(t[1]?!) + leaves(t[2]?!) } else { 1 }
+}
+```
+
+The alias does not promise two children. Each `?!` asserts presence at
+the read. An unchecked call such as `leaves(t[1])` declines. A tree
+result can be the original value, a selected present child or another
+call's tree result. A distinct alias with the same definition, a stack
+of trees or a new list literal such as `[t, t]` cannot stand in for one
+tree at a call boundary. A recursive host input still declines.
+
 ### A value of a type known only when the code runs
 
 On `javascript` (not in the `bigint` mode), an `If` or a `Which` whose arms

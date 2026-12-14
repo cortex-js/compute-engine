@@ -4249,6 +4249,14 @@ length. The verifier ties the length and the view to the same root.
 Selecting a child recovers T with the usual presence obligation. The
 other arm keeps T folded and the binding is restored on leaving the arm.
 
+`signatureTypes()` gives a named function's tree parameter or result the
+scalar `held` type with its declared alias. This type is available before
+lowering the body, including at a self-call. Arguments and results use
+the child context of a fold through `Typed`, `Block` and `If`. The usual
+`isSubType()` checks enforce presence, rank zero and alias identity.
+A call passes the value as it stands. It needs no length parameter or
+walk of the tree.
+
 ## Fixed prefix updates
 
 On JavaScript, `prefixPlan()` matches the final builds of `joined()` after the
