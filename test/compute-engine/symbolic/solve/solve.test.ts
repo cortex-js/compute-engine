@@ -2319,7 +2319,8 @@ describe('SOLVE OPERATOR (B9)', () => {
       expect(r.op1.has('a')).toBe(true);
     });
 
-    test('several free variables, none named x: no default (missing error)', () => {
+    // As for `D`: with no default, the `Solve` stays unevaluated (CE-2972).
+    test('several free variables, none named x: no default (stays unevaluated)', () => {
       const r = ce.expr([
         'Solve',
         ['Equal', ['Add', ['Power', 'y', 2], 'a'], 1],
@@ -2327,7 +2328,10 @@ describe('SOLVE OPERATOR (B9)', () => {
       expect(r.json).toEqual([
         'Solve',
         ['Equal', ['Add', ['Power', 'y', 2], 'a'], 1],
-        ['Error', "'missing'"],
+      ]);
+      expect(r.evaluate().json).toEqual([
+        'Solve',
+        ['Equal', ['Add', ['Power', 'y', 2], 'a'], 1],
       ]);
     });
 
@@ -2517,16 +2521,16 @@ describe('SOLVE OPERATOR (B9)', () => {
         expect(sum.evaluate().toString()).toBe('[sqrt(3),-sqrt(3)]');
       });
 
-      // As for `Solve(q)` boxed after the assignment: the unknown is the
-      // error `missing`, and the evaluation is that error.
-      test('a formula with no unknown to choose: missing error', () => {
+      // As for `Solve(q)` boxed after the assignment: no unknown is chosen,
+      // and the `Solve` stays unevaluated.
+      test('a formula with no unknown to choose: stays unevaluated', () => {
         const ce = new ComputeEngine();
         const r = ce.expr(['Solve', 'q']);
         ce.assign('q', ce.expr(['Subtract', ['Multiply', 'a', 'b'], 1]));
         const after = ce.expr(['Solve', 'q']);
-        expect(after.json).toEqual(['Solve', 'q', ['Error', "'missing'"]]);
+        expect(after.json).toEqual(['Solve', 'q']);
         expect(r.evaluate().json).toEqual(after.evaluate().json);
-        expect(r.evaluate().toString()).toBe('Error("missing")');
+        expect(r.evaluate().json).toEqual(['Solve', 'q']);
       });
 
       test('an Epsil local that holds a formula', () => {
@@ -2538,6 +2542,28 @@ describe('SOLVE OPERATOR (B9)', () => {
         expect(run(p + 'solve(p == 1)')).toBe('[5/3,-1]');
         expect(run(p + 'solve(p, p)')).toBe('[0]');
         expect(run('let p = x^2 - 4\nnSolve(p)')).toBe('[2,-2]');
+      });
+
+      // The names of `p == y` as written are `p` and `y`, and the local `p`
+      // gets its formula only when the program runs (CE-2972).
+      test('an Epsil local that holds a formula, in an equation with another name', () => {
+        const run = (src: string) =>
+          executeEpsil(new ComputeEngine(), src).value?.toString();
+        const roots = '[sqrt(1/3 * (y + 1)),-sqrt(1/3 * (y + 1))]';
+        expect(run('let p = 3x^2 - 1\nsolve(p == y)')).toBe(roots);
+        expect(run('let p = 3x^2 - 1\nsolve(p == y, x)')).toBe(roots);
+        expect(run('let p = 3x^2 - 1\np == y |> solve')).toBe(roots);
+        // The single unknown written, as for a symbol assigned before
+        // boxing (`G := sin(t)`, `Solve(G = y)`).
+        expect(run('let p = sin(t)\nsolve(p == y)')).toBe('[sin(t)]');
+        // No unknown can be chosen: the `Solve` stays unevaluated.
+        expect(run('let p = a*b\nsolve(p == c*d)')).toBe('Solve(p == c * d)');
+        // A call that is not inlined and reads the chosen unknown is not
+        // taken for a constant, as with the unknown written.
+        const g = 'function g(a) {\n  let b = a\n  b * x\n}\n';
+        expect(run(g + 'let p = x^2\nsolve(p == g(1) + y)')).toBe(
+          'Solve(p == y + g(1))'
+        );
       });
     });
   });

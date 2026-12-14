@@ -173,8 +173,9 @@ describe('the message names the written call', () => {
       'let v = Root(w, 3)/2 + 1',
       'in Root argument 1, in Divide argument 1, in Add argument 1',
     ],
+    // `Abs` of a string is its length, so the wrong operand is a boolean.
     [
-      'let v = Abs(w)/2 + 1',
+      'let b: any = hidden(true)\nlet v = Abs(b)/2 + 1',
       'in Abs argument 1, in Divide argument 1, in Add argument 1',
     ],
     // The frames `Negate argument 1, Add argument 1` of the canonical sum

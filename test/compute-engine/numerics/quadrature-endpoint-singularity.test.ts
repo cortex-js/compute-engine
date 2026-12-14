@@ -724,3 +724,43 @@ describe('shells that decrease as a power of the depth with an exponent below 1.
     expect(x.ok).toBe(false);
   });
 });
+
+describe('a power singularity close to 1/x at a nonzero endpoint', () => {
+  // CE-1072. Next to an endpoint `e ≠ 0` the deepest shells are only some
+  // doubles wide, so their block ratios agree only to their rounding, and
+  // the divergence test of the shells read `(1 − x)^(−0.99993)` as a pole.
+  // The extrapolation of the shells now gives `w^(1 − p)/(1 − p)` on an
+  // interval of width `w`.
+  test.each([
+    [0.99993, 0, 1, (x: number) => (1 - x) ** -0.99993],
+    [0.9993, 0, 1, (x: number) => (1 - x) ** -0.9993],
+    [0.99999, 0, 1, (x: number) => (1 - x) ** -0.99999],
+    [0.9999, 0.25, 1, (x: number) => (x - 0.25) ** -0.9999],
+    [0.9999, 3, 3.7, (x: number) => (3.7 - x) ** -0.9999],
+    [0.999, 1000, 1000.5, (x: number) => (1000.5 - x) ** -0.999],
+  ])('p = %s on [%s, %s]', (p, a, b, f) => {
+    const r = adaptiveQuadrature(f, a, b, { singularEndpoints: true });
+    const exact = (b - a) ** (1 - p) / (1 - p);
+    expect(r.divergent).toBe(false);
+    expect(Math.abs(r.estimate - exact)).toBeLessThanOrEqual(r.error);
+    expect(r.error).toBeLessThanOrEqual(1e-5 * exact);
+  });
+
+  // A pole, and a logarithmic factor whose block ratios rise toward 1, stay
+  // divergences.
+  test.each([
+    ['1/(1 − x)', 0, 1, (x: number) => 1 / (1 - x)],
+    ['1/(1 − x) − 10⁴', 0, 1, (x: number) => 1 / (1 - x) - 1e4],
+    ['(1 − x)^(−1.00001)', 0, 1, (x: number) => (1 - x) ** -1.00001],
+    ['1/(1000.5 − x)', 1000, 1000.5, (x: number) => 1 / (1000.5 - x)],
+    [
+      '1/((1 − x)·(−ln(1 − x))^0.01)',
+      0,
+      1,
+      (x: number) => 1 / ((1 - x) * (-Math.log(1 - x)) ** 0.01),
+    ],
+  ])('%s on [%s, %s] diverges', (_name, a, b, f) => {
+    const r = adaptiveQuadrature(f, a, b, { singularEndpoints: true });
+    expect(r.divergent).toBe(true);
+  });
+});

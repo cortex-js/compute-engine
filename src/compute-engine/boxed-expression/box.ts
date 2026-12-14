@@ -110,9 +110,14 @@ import {
   inferNumericArgs,
   pointComponentRefuted,
   listElementRefuted,
+  readsAssignedValue,
   refusesAbsentArgument,
   runtimeCheckExemptParam,
 } from './validate.js';
+import {
+  enterValueRefusalScope,
+  exitValueRefusalScope,
+} from './value-refusal.js';
 import {
   overloadArms,
   paramAt,
@@ -176,7 +181,6 @@ import {
   isFunction,
   isString,
   isSymbol,
-  isDictionary,
   isAbsentSymbol,
   adoptsForeignEngineObject,
   hasInferredType,
@@ -3461,27 +3465,6 @@ function refusesAssignedValue(
   });
 }
 
-/** True when `op` is, or holds at any depth, a symbol that holds a value
- * and is not a constant (`refusesAssignedValue()`). */
-function readsAssignedValue(op: Expression): boolean {
-  const stack: Expression[] = [op];
-  while (stack.length > 0) {
-    const x = stack.pop()!;
-    if (isSymbol(x)) {
-      const def = x.valueDefinition;
-      if (def !== undefined && !def.isConstant && def.value !== undefined)
-        return true;
-    } else if (isFunction(x)) {
-      // One push per operand: a spread of a long list can exceed the limit
-      // on the number of arguments of a call.
-      for (const y of x.ops) stack.push(y);
-    } else if (isDictionary(x)) {
-      for (const y of x.values) stack.push(y);
-    }
-  }
-  return false;
-}
-
 /**
  * The operands of a call after `validateArguments` gave `invalid` for the
  * operands `ops`. Only a CLOSED operand (a literal or a constant expression,
@@ -3871,9 +3854,13 @@ function makeCanonicalFunction(
   // materialized lazily by the (rare) write that records it.
   const previousCause = ce._inferenceCause;
   ce._inferenceCause = { operator: name, ops };
+  // A node made in this canonicalization can own an error that the numeric
+  // check made in it (`value-refusal.ts`).
+  enterValueRefusalScope();
   try {
     return makeCanonicalFunctionCore(ce, name, ops, metadata, scope);
   } finally {
+    exitValueRefusalScope();
     ce._inferenceCause = previousCause;
   }
 }
@@ -5745,11 +5732,16 @@ function applyOperatorDefinition(
   // LaTeX, MathJSON and `ce.function()` routes give the same expression. An
   // operand that is a list or a tuple keeps `Abs` (the absolute value of
   // each element, or the norm of a point). A definition of `Abs` that
-  // replaces the library one is not affected.
+  // replaces the library one is not affected. A symbol whose type is
+  // inferred from its value keeps `Abs`: the canonical form must not depend
+  // on the value of a symbol, which can change (a string, then a number).
+  // The `Abs` evaluate handler gives `Count` when the value is a set or a
+  // string (`evaluateAbs`).
   if (
     name === 'Abs' &&
     xs.length === 1 &&
     isCardinalityOperand(xs[0]) &&
+    xs[0].valueDefinition?.inferredType !== true &&
     !shadowsLibraryName(ce, name)
   )
     return ce.function('Count', xs, { metadata, scope });

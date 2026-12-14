@@ -25,6 +25,7 @@ import { tuplePatternNames } from './tuple-pattern.js';
 import { literalParameterDefault } from './parameter-defaults.js';
 import { registerDefinitionSideTable } from './definition-restore-point.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+import { retiredBindingScope } from './forward-call-reference.js';
 
 /**
  * Shared accessors for the shape of a `Function` literal so that no call site
@@ -1276,15 +1277,110 @@ function outerBindingOf(
   return undefined;
 }
 
+/** The calls of each canonical function literal whose head is bound to a
+ * definition outside the literal, see `calledDefinitions()`. */
+const CALLED_DEFINITIONS = new WeakMap<object, readonly CapturedSymbol[]>();
+
+/**
+ * The calls of the body of the canonical function literal `literal` whose
+ * head is bound to a definition made outside the literal by a declaration or
+ * an assignment (`g(x)` in `x ↦ g(x) + 1`), one entry for each name, with
+ * one call node as its occurrence. The type of the body read the type of that
+ * definition. These are not listed: a call of a library operator, of a
+ * constant, of a parameter of a function literal, of a binding of a nested
+ * scope of the body or of the body scope, and a call with no definition (a
+ * forward reference, which `provisional-application.ts` follows).
+ *
+ * The walk reads each node of the body one time, as in `capturedSymbols()`.
+ */
+function calledDefinitions(literal: Expression): readonly CapturedSymbol[] {
+  const cached = CALLED_DEFINITIONS.get(literal);
+  if (cached !== undefined) return cached;
+  const result: CapturedSymbol[] = [];
+  if (!isFunction(literal, 'Function')) return result;
+  const body = literal.ops[0];
+  const local = new Set<object>();
+  for (const b of (body.isScoped
+    ? body.localScope
+    : undefined
+  )?.bindings.values() ?? [])
+    local.add('value' in b ? b.value : b.operator);
+  const calls: Expression[] = [];
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): void => {
+    if (seen.has(e) || !isFunction(e) || e._numericStore !== undefined) return;
+    seen.add(e);
+    if (e !== body && e.isScoped && e.localScope !== undefined)
+      for (const b of e.localScope.bindings.values())
+        local.add('value' in b ? b.value : b.operator);
+    calls.push(e);
+    for (const op of e.ops) visit(op);
+  };
+  visit(body);
+  // The first call of each name that passes the filters: a call of a local
+  // `g` of a nested scope does not hide a call of the outer `g`.
+  const names = new Set<string>();
+  for (const call of calls) {
+    const name = call.operator;
+    if (names.has(name)) continue;
+    const def = call.operatorDefinition ?? call.valueDefinition;
+    if (def === undefined || local.has(def)) continue;
+    if (call.operatorDefinition !== undefined && isLibraryOperator(call))
+      continue;
+    const value = call.valueDefinition;
+    if (
+      value !== undefined &&
+      (value.isConstant ||
+        isFunctionLiteralParameter(value) ||
+        (value._blockLocal === true && !value._programVariable))
+    )
+      continue;
+    names.add(name);
+    result.push({ name, occurrence: call });
+  }
+  CALLED_DEFINITIONS.set(literal, result);
+  return result;
+}
+
+/**
+ * The type now of the definition that the call node `call`, a call of the
+ * name `name`, reads: the signature of an operator definition, or the type
+ * of a value definition. A binding record that `ce.undeclare()` removed
+ * holds an empty definition (`retireBindingRecord()`), and the call then
+ * reads the binding of the name in the scope the record was removed from,
+ * or in a scope that encloses it (`callableBindingInContext()`,
+ * `binders.ts`). `undefined` when there is no such binding: the call stays
+ * unevaluated.
+ */
+function calleeTypeNow(call: Expression, name: string): BoxedType | undefined {
+  const op = call.operatorDefinition;
+  if (op !== undefined) return op.signature;
+  const own = call.valueDefinition;
+  if (own === undefined) return undefined;
+  const retired = retiredBindingScope(own);
+  if (retired === undefined) return own.type;
+  for (let s: Scope | null = retired; s; s = s.parent) {
+    const b = s.bindings.get(name);
+    if (b !== undefined)
+      return 'value' in b ? b.value.type : b.operator.signature;
+  }
+  return undefined;
+}
+
 /** A binding that a call of a function literal reads for a captured symbol,
  * with its type when the type of the definition was inferred. A free name
  * of the body has no definition: the entry then has no `binding`, and the binding is found by name from `literal` when the entry
- * is read (`capturedTypeWidenings()`). */
+ * is read (`capturedTypeWidenings()`). An entry with `call` is a call of
+ * the body whose head is bound to a definition outside the literal
+ * (`calledDefinitions()`), with the type of that definition: it has no
+ * `binding`, and the definition is found from the call node when the entry
+ * is read (`calleeTypeNow()`). */
 type CapturedTypeEntry = readonly [
   binding: BoxedValueDefinition | undefined,
   type: BoxedType,
   name: string,
   literal?: Expression,
+  call?: Expression,
 ];
 
 /** For each definition made from a function literal, the type of each
@@ -1301,8 +1397,10 @@ registerDefinitionSideTable(DEFINITION_CAPTURED_TYPES);
  * function literal `literal` now, the type of each binding that a call of
  * the literal reads for a captured symbol (`capturedSymbols()`): the
  * binding of the occurrence, or, for a copy that the body scope declared,
- * the outer binding of the name. A later change of one of these types is
- * what makes the inferred type of `def` outdated (`capturedTypesWidened()`).
+ * the outer binding of the name. Record also the type of each definition
+ * outside the literal that a call of the body reads (`calledDefinitions()`).
+ * A later change of one of these types is what makes the inferred type of
+ * `def` outdated (`capturedTypesWidened()`).
  */
 export function noteDefinitionCapturedTypes(
   def: object,
@@ -1356,6 +1454,20 @@ export function noteDefinitionCapturedTypes(
         type = literal.engine.type('number');
     }
     bindings.push([binding, type, entry.name] as const);
+  }
+  // A call of a definition outside the literal: the type of the body read
+  // the type of that definition (its signature), and a later declaration of
+  // the name with a wider type is not inferred again.
+  for (const { name, occurrence } of calledDefinitions(literal)) {
+    // A recursive call reads the type that is being recorded.
+    if (
+      occurrence.operatorDefinition === def ||
+      occurrence.valueDefinition === def
+    )
+      continue;
+    const type = calleeTypeNow(occurrence, name);
+    if (type === undefined || type.isUnknown) continue;
+    bindings.push([undefined, type, name, undefined, occurrence] as const);
   }
   if (bindings.length === 0 && !DEFINITION_CAPTURED_TYPES.has(def)) return;
   if (bindings.length === 0) DEFINITION_CAPTURED_TYPES.delete(def);
@@ -1455,7 +1567,18 @@ export function capturedTypeWidenings(
   const snapshot = DEFINITION_CAPTURED_TYPES.get(def);
   if (snapshot === undefined) return [];
   const out: Array<{ name: string; before: BoxedType; now: BoxedType }> = [];
-  for (const [recorded, before, name, literal] of snapshot) {
+  for (const [recorded, before, name, literal, call] of snapshot) {
+    if (call !== undefined) {
+      const now = calleeTypeNow(call, name);
+      if (
+        now !== undefined &&
+        now !== before &&
+        !now.isUnknown &&
+        !isSubtype(now.type, before.type)
+      )
+        out.push({ name, before, now });
+      continue;
+    }
     const binding =
       recorded ??
       (literal !== undefined ? outerBindingOf(literal, name) : undefined);

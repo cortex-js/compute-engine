@@ -3247,19 +3247,32 @@ function tryReversePowerChain(
 /**
  * ∫ 1/√(c + d·x²) dx as a closed form (no linear term), for numeric c, d.
  *   d > 0, c > 0:  (1/√d)·arsinh(x·√(d/c))
- *   d > 0, c < 0:  (1/√d)·arcosh(x·√(d/(−c)))
+ *   d > 0, c < 0:  (1/√d)·ln(√d·x + √Q)
  *   d < 0, c > 0:  (1/√(−d))·arcsin(x·√(−d/c))
- * Returns null for the non-real case (d < 0, c ≤ 0) or symbolic c/d.
+ * `Q` is the radicand c + d·x², built from c and d when not given.
+ * Returns null for the non-real case (d < 0, c ≤ 0), for a d that is not a
+ * finite real number (the sign of d chooses the form), and for a symbolic c
+ * with d > 0. A symbolic c with d < 0 gives the arcsin form: with d < 0, √Q
+ * is real for some x only when c > 0.
+ *
+ * For c < 0 the form is the logarithm, not (1/√d)·arcosh(x·√(d/(−c))): the
+ * principal arcosh of a negative argument has the real part arcosh(|x|),
+ * which decreases on x < −√(−c/d), so its slope is the negative of the
+ * integrand there. The principal ln has the real part ln|√d·x + √Q| and a
+ * constant imaginary part on that interval, so its slope is 1/√Q on each
+ * side of the roots of Q.
  */
 function integrateInvSqrtQuadratic(
   c: Expression,
   d: Expression,
-  index: string
+  index: string,
+  Q?: Expression
 ): Expression | null {
   const ce = c.engine;
   const cVal = c.N().re;
-  const dVal = d.N().re;
-  if (cVal === null || dVal === null || dVal === 0) return null;
+  const dN = d.N();
+  const dVal = dN.re;
+  if (!Number.isFinite(dVal) || dN.im !== 0 || dVal === 0) return null;
   const x = ce.symbol(index);
 
   if (dVal > 0) {
@@ -3269,8 +3282,8 @@ function integrateInvSqrtQuadratic(
       return ce.function('Arsinh', [u]).div(sqrtD);
     }
     if (cVal < 0) {
-      const u = x.mul(ce.function('Sqrt', [d.div(c.neg())]));
-      return ce.function('Arcosh', [u]).div(sqrtD);
+      const sqrtQ = ce.function('Sqrt', [Q ?? c.add(d.mul(x.pow(2)))]);
+      return ce.function('Ln', [sqrtD.mul(x).add(sqrtQ)]).div(sqrtD);
     }
     return null; // c == 0: ∫1/√(d x²) = ln-of-x form, not handled here
   }
@@ -3299,7 +3312,7 @@ function reduceMonomialOverSqrtQuadratic(
   const ce = Q.engine;
   const x = ce.symbol(index);
   const sqrtQ = ce.function('Sqrt', [Q]);
-  if (m === 0) return base ?? integrateInvSqrtQuadratic(c, d, index);
+  if (m === 0) return base ?? integrateInvSqrtQuadratic(c, d, index, Q);
   if (m === 1) return sqrtQ.div(d);
   const lower = reduceMonomialOverSqrtQuadratic(m - 2, c, d, Q, index, base);
   if (lower === null) return null;
@@ -3321,7 +3334,7 @@ function reduceMonomialOverSqrtQuadratic(
  *   (a) N = const·Q′  →  const·2·√Q   (works for any such Q).
  *   (b) Q = c + d·x² (no linear term) and N = xᵐ (m ≥ 1 integer) → reduction.
  * Returns null otherwise. m = 0 (plain 1/√Q) is left to the dedicated
- * arcsin/arsinh/arcosh handlers earlier in the Divide branch.
+ * arcsin/arsinh/logarithm handlers earlier in the Divide branch.
  */
 function tryRadicalQuadratic(
   num: Expression,
@@ -4357,7 +4370,8 @@ function establishedAntiderivativeInRadians(
     }
 
     // Handle ∫ 1/√(1-x²) dx = arcsin(x), ∫ 1/√(x²+1) dx = arsinh(x),
-    // ∫ 1/√(x²-1) dx = arcosh(x).  Canonical form here is Divide(1, Sqrt(q))
+    // ∫ 1/√(x²-1) dx = ln(x + √(x²-1)), not arcosh(x): see
+    // `integrateInvSqrtQuadratic`.  Canonical form here is Divide(1, Sqrt(q))
     // — the current form of 1/√q. (Before the 1/√u → √(1/u) fold was gated
     // for branch safety, these reached the integrator as Sqrt(1/q), matched
     // by the Sqrt branch further below; that path is kept for such inputs.)
@@ -4381,7 +4395,8 @@ function establishedAntiderivativeInRadians(
         const negOneTerm = qOps.find((op) => op.isSame(-1));
         if (oneTerm && negX2Term) return ce.expr(['Arcsin', index]);
         if (oneTerm && x2Term) return ce.expr(['Arsinh', index]);
-        if (negOneTerm && x2Term) return ce.expr(['Arcosh', index]);
+        if (negOneTerm && x2Term)
+          return ce.function('Ln', [ce.symbol(index).add(fn.op2)]);
       }
     }
 
@@ -4969,10 +4984,15 @@ function establishedAntiderivativeInRadians(
         }
 
         // Check for x²-1 form: ['Add', ['Power', 'x', 2], -1]
-        // ∫ 1/√(x²-1) dx = arccosh(x)  (for x > 1)
+        // ∫ √(1/(x²-1)) dx = ln(x + 1/√(1/(x²-1))), not arcosh(x): see
+        // `integrateInvSqrtQuadratic`. Not ln(x + √(x²-1)) either: on
+        // (−1, 1), √(1/(x²-1)) = −1/√(x²-1), and 1/√(1/(x²-1)) = −√(x²-1)
+        // there, which gives the slope its sign.
         const negOneTerm = addOps.find((op) => op.isSame(-1));
         if (negOneTerm && powerTerm) {
-          return ce.expr(['Arcosh', index]);
+          return ce.function('Ln', [
+            ce.symbol(index).add(ce.function('Divide', [ce.One, fn])),
+          ]);
         }
       }
     }
@@ -5042,20 +5062,18 @@ function establishedAntiderivativeInRadians(
             ]);
           } else if (x2Term && constVal !== null && constVal < 0) {
             // Pattern: √(x² - a²) where constTerm = -a²
-            // ∫√(x² - a²) dx = (1/2)(x√(x²-a²) - a²·arccosh(x/a))
-            // For a = 1: (1/2)(x√(x²-1) - arccosh(x))
+            // ∫√(x² - a²) dx = (1/2)(x√(x²-a²) - a²·ln(x + √(x²-a²))).
+            // Not a²·arcosh(x/a), which differs from it by a constant for
+            // x > a only: see `integrateInvSqrtQuadratic`.
             const a2 = constTerm.neg(); // Convert -a² to a²
-            const a = ce.expr(['Sqrt', a2]).simplify();
             const sqrtExpr = fn; // √(x² - a²)
             const xTimesRoot = ce.expr(['Multiply', index, sqrtExpr]);
-            const arccoshPart = a.isSame(1)
-              ? ce.expr(['Arcosh', index])
-              : ce.expr(['Arcosh', ['Divide', index, a]]);
-            const a2ArccoshPart = a2.mul(arccoshPart);
+            const lnPart = ce.function('Ln', [ce.symbol(index).add(sqrtExpr)]);
+            const a2LnPart = a2.mul(lnPart);
             return ce.expr([
               'Multiply',
               ['Rational', 1, 2],
-              ['Subtract', xTimesRoot, a2ArccoshPart],
+              ['Subtract', xTimesRoot, a2LnPart],
             ]);
           }
         }

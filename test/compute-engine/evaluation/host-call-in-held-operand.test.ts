@@ -356,6 +356,18 @@ describe('a call of a host operator in the operand of a transformer', () => {
     );
     expect(calls.n).toBe(0);
   });
+
+  // CE-2802. The closed form of a call (`Sum` of a list, `Determinant`) is
+  // not computed when an operand holds a call that is not pure.
+  test.each([
+    [['Sum', ['List', ['Out', 2]]]],
+    [['Determinant', ['List', ['List', ['Out', 2], 1], ['List', 1, 'x']]]],
+  ])('a call that is not pure in a closed-form call: %j', (operand) => {
+    const { ce, calls } = engine({ pure: false });
+    const expr = ce.box(['Expand', operand] as never);
+    expect(expr.evaluate().json).toEqual(ce.box(operand as never).json);
+    expect(calls.n).toBe(0);
+  });
 });
 
 describe('factorDetailed() of a host call', () => {

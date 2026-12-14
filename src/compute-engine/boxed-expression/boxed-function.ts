@@ -263,6 +263,8 @@ import {
   collectionTypeBesideAbsence,
   isAbsenceOnlyType,
   staticShapeOfType,
+  countWalkEvaluatesElements,
+  impureCountIsReadByWalk,
 } from '../collection-utils.js';
 import {
   failedWalkErrorSince,
@@ -518,6 +520,7 @@ import {
   isValueDef,
   normalizedUnknownsForSolve,
   readValuesAndCalls,
+  renameBindersOfUnknowns,
   withOwnHead,
 } from './utils.js';
 import {
@@ -651,6 +654,7 @@ import {
   hasScalarControls,
   elementOfBroadcastable,
 } from './validate.js';
+import { claimValueRefusals, valueRefusalOperand } from './value-refusal.js';
 import {
   admissionOf,
   concreteValueOf,
@@ -1862,15 +1866,64 @@ export class BoxedFunction
         return this;
       return this._recheckedCall() ?? this;
     }
-    if (this.isValid || !this._holdsRefusedCall()) return this;
+    if (this.isValid) return this;
+    // An operand that the numeric check of arithmetic refused on the value
+    // of a symbol is put back in place of its error, and the node is boxed
+    // again, so that it is checked with the value that the symbol holds now
+    // (`valueRefusalOperand()`). Not for the type, which does not depend on
+    // the value of a symbol, as for `_refusedOnValue`.
+    const valueRefusal = !forType && this._holdsValueRefusal();
+    if (!valueRefusal && !this._holdsRefusedCall()) return this;
     let changed = false;
     const ops = this._ops.map((x) => {
       if (!(x instanceof BoxedFunction)) return x;
-      const y = x._recheckedTree(forType);
+      const refused = valueRefusal ? valueRefusalOperand(this, x) : undefined;
+      const y = refused ?? x._recheckedTree(forType);
       if (y !== x) changed = true;
       return y;
     });
-    return changed ? this.engine.function(this._operator, ops) : this;
+    if (!changed) return this;
+    // The node is boxed again with the binding of its name, as a refused
+    // call is (`_recheckedCall()`): a scope that declares another `Sqrt`
+    // does not change the value of a `Sqrt(n)` boxed outside it.
+    const result = withCallableBinding(this, () =>
+      this.engine.function(this._operator, ops)
+    );
+    // While the symbol holds the same value, the node boxed again is the
+    // same node, with a new error.
+    return valueRefusal && result.isSame(this) ? this : result;
+  }
+
+  /** The cached answer of `_holdsValueRefusal()`. The operands of a node do
+   * not change, and a node claims its errors when it is constructed
+   * (`claimValueRefusals()`). */
+  private _valueRefusalInOperands: boolean | undefined;
+
+  /** True when an invalid operand of this node is, or contains, an error
+   * that the numeric check of arithmetic made for an operand that reads the
+   * value of a symbol, and that the node that holds it owns
+   * (`valueRefusalOperand()`): `Sqrt(n)` with `n := "abc"`. The walk goes
+   * through invalid operands only, and does not go into an `Error`. It uses
+   * an explicit stack, because an invalid tree can be as deep as its input
+   * is long. */
+  private _holdsValueRefusal(): boolean {
+    if (this._valueRefusalInOperands !== undefined)
+      return this._valueRefusalInOperands;
+    let found = false;
+    const stack: BoxedFunction[] = [this];
+    while (!found && stack.length > 0) {
+      const parent = stack.pop()!;
+      for (const x of parent._ops) {
+        if (x.isValid || !(x instanceof BoxedFunction)) continue;
+        if (x._operator !== 'Error') stack.push(x);
+        else if (valueRefusalOperand(parent, x) !== undefined) {
+          found = true;
+          break;
+        }
+      }
+    }
+    this._valueRefusalInOperands = found;
+    return found;
   }
 
   // Validity depends only on the (immutable) structure — the operator and
@@ -2391,6 +2444,9 @@ export class BoxedFunction
     this._numericStoreFloats =
       store !== undefined && !!options?.numericStoreFloats;
     this._opsStorage = ops;
+    // This node owns the errors of the numeric check of arithmetic in its
+    // operands that it can put back (`claimValueRefusals()`).
+    if (ops !== undefined) claimValueRefusals(this, ops);
     // The allocation limit of a run (`AllocationBudget`): each operand, or
     // each number of the store, is one element.
     chargeAllocation(ce._allocationFrame, (ops ?? store!).length);
@@ -7868,9 +7924,22 @@ export class BoxedFunction
     // constant, and the evaluation of a root would then read its value
     // (`3 − G` would give `3 − 2x²`). Another symbol keeps its name. The
     // values of an inlined body are read in turn (`readValuesAndCalls()`).
-    const read = readValuesAndCalls(this, varNames, 'method');
-    return read instanceof BoxedFunction
-      ? read._solveWithValuesRead(varNames)
+    //
+    // The index of a binder of the equation with the name of an unknown is
+    // renamed: the solver reads the unknowns by name, and took the `k` of
+    // `Σ_{k=1}^{3} k` for the unknown `k` (`renameBindersOfUnknowns()`). It
+    // is renamed before the values are read, so that a value of the
+    // equation is not read into a binder of an unknown, and after, for a
+    // binder that a value brings in (`S := Σ_{k=1}^{n} sin(k)`).
+    const read = readValuesAndCalls(
+      renameBindersOfUnknowns(this, varNames),
+      varNames,
+      'method'
+    );
+    if (read === null) return null;
+    const renamed = renameBindersOfUnknowns(read, varNames);
+    return renamed instanceof BoxedFunction
+      ? renamed._solveWithValuesRead(varNames)
       : null;
   }
 
@@ -23943,6 +24012,17 @@ function genericRuntimeConformance(
 ): Expression | undefined {
   if (!(def instanceof _BoxedOperatorDefinition)) return undefined;
   if (def.lazy === true || def.inferredSignature) return undefined;
+  // `|w|` of a string is its length: the `Abs` evaluate handler gives
+  // `Count(w)` (`evaluateAbs`). Boxing writes `Abs` of a string as `Count`,
+  // except for a symbol whose type is inferred from its value
+  // (`isCountedAbsOperand`, `validate.ts`), whose value arrives here.
+  if (
+    def.name === 'Abs' &&
+    def._standardLibrary &&
+    ops.length === 1 &&
+    isCardinalityOperand(ops[0])
+  )
+    return undefined;
   // `Sqrt`, `Ln` and `Log` are checked here although their library
   // definitions have a `canonical` handler (`numericCanonicalHandler`,
   // `canonical-numeric.ts`). They got that handler on 2026-10-01 only so
@@ -24090,11 +24170,23 @@ function evaluateStringPreservingCollection(
   // A node whose finiteness is definitively `false` is refused under either
   // proof.
   if (expr.isFiniteCollection === false) return undefined;
-  const count = expr.count;
+  // A count that is read by a walk whose callback changes a variable
+  // (`impureCountIsReadByWalk()`: `Filter("abcde", keep)` where `keep`
+  // increments a counter) is not read: the element memo does not keep that
+  // walk, so a read of the count runs the callback once more for each
+  // element. The node is then read when it is finite and enumerable by its
+  // own report, and the walk below is the only one. The count would add no
+  // check either: it is the length of a walk of the same source. A finite
+  // node that is not enumerable (`Filter(Take(s, 2), keep)` with `s` an
+  // unassigned string) can end its walk at once without noting a missed
+  // element, so it is not read.
+  const countIsAWalk = impureCountIsReadByWalk(expr);
+  const count = countIsAWalk ? undefined : expr.count;
   const hasFiniteCount =
     expr.isFiniteCollection === true &&
-    count !== undefined &&
-    Number.isFinite(count);
+    (countIsAWalk
+      ? expr.isEnumerableCollection === true
+      : count !== undefined && Number.isFinite(count));
   // An enumerable or finite operand is walkable only when it states its
   // count too. A finite view with no count over an eager source that is not
   // evaluated yet (`Take(Sort("cab"), 2)`) reads no element of that source
@@ -24106,7 +24198,11 @@ function evaluateStringPreservingCollection(
     isString(op) ||
     ((op.isEnumerableCollection === true || op.isFiniteCollection === true) &&
       op.count !== undefined);
-  const operandsAreWalkableStrings =
+  // This proof is read only when the count does not give one: it reads the
+  // count of each operand, which walks an operand whose count is read by a
+  // walk (`Take(Filter("abcde", keep), 3)` ran `keep` once more for each
+  // character), and it evaluates an eager operand.
+  const operandsAreWalkableStrings = () =>
     expr.ops.length > 0 &&
     expr.ops.every((op) => {
       if (!op.type.matches('string')) return false;
@@ -24138,7 +24234,7 @@ function evaluateStringPreservingCollection(
     expr.ops.length > 0 &&
     isStringValue(expr.ops[0]) &&
     expr.ops.slice(1).every((op) => isNumber(op));
-  if (!hasFiniteCount && !operandsAreWalkableStrings && !readsStringAtNumbers)
+  if (!hasFiniteCount && !readsStringAtNumbers && !operandsAreWalkableStrings())
     return undefined;
 
   // A walk that misses elements declines: the view reads a source that is
@@ -24158,7 +24254,8 @@ function evaluateStringPreservingCollection(
     return parts;
   });
   if (parts === undefined) return undefined;
-  if (hasFiniteCount && parts.length !== count) return undefined;
+  if (count !== undefined && hasFiniteCount && parts.length !== count)
+    return undefined;
   return expr.engine.string(parts.join(''));
 }
 
@@ -27840,6 +27937,74 @@ function walkDecidesEmptiness(expr: Expression): RepeatableWalk | undefined {
   }
 }
 
+/**
+ * A walk of a view that has pulled the elements of the view, and what the
+ * pulls found: `count` is the number of elements when the walk reached the
+ * end, and `undefined` when it gave up at the iteration limit after `pulls`
+ * elements. A later walk of `walk` gives the same elements, and then gives
+ * up at the same place.
+ */
+type PulledWalk = {
+  walk: RepeatableWalk;
+  pulls: number;
+  count: number | undefined;
+};
+
+/**
+ * For `materializationSteps()`: the elements of `expr` pulled by one walk,
+ * or `undefined` when the materialization keeps the lazy form: the walk
+ * passes `engine.maxCollectionSize` elements, or misses elements
+ * (`RepeatableWalk.incomplete`). A walk that gives up with
+ * `iteration-limit-exceeded` is kept: the loop of the materialization meets
+ * the same cancellation and handles it, as it does on its own walk (a list
+ * that ends with a placeholder, the type error of a keyed merge, or the lazy
+ * form when no element was pulled). Every other exception is thrown again.
+ */
+function pulledByOneWalk(expr: Expression): PulledWalk | undefined {
+  const walk = RepeatableWalk.of(expr);
+  const pulled = pullsWithinCap(walk, expr.engine.maxCollectionSize);
+  if (pulled === undefined) return undefined;
+  return {
+    walk,
+    pulls: pulled.pulls,
+    count: pulled.complete ? pulled.pulls : undefined,
+  };
+}
+
+/**
+ * Pulls the elements of `walk`, without evaluating them, and stops after
+ * `cap` elements. The result is `undefined` when the walk passes `cap`
+ * elements or misses elements (`RepeatableWalk.incomplete`). Otherwise it is
+ * the number of elements pulled, and whether the walk reached its end:
+ * `complete` is `false` for a walk that gave up with
+ * `iteration-limit-exceeded` (an unbroken run of duplicates or of rejected
+ * elements, a keyed merge over an element that is not an entry). That is not
+ * a size result: a later walk of `walk` meets the same cancellation. Every
+ * other exception is thrown again.
+ */
+function pullsWithinCap(
+  walk: RepeatableWalk,
+  cap: number
+): { pulls: number; complete: boolean } | undefined {
+  let pulls = 0;
+  let complete = true;
+  try {
+    for (const _ of walk.walk()) {
+      pulls += 1;
+      if (pulls > cap) return undefined;
+    }
+  } catch (e) {
+    if (
+      !(e instanceof CancellationError) ||
+      e.cause !== 'iteration-limit-exceeded'
+    )
+      throw e;
+    complete = false;
+  }
+  if (walk.incomplete) return undefined;
+  return { pulls, complete };
+}
+
 /** The steps of `materialize()`: see `MaterializationSteps`. */
 function* materializationSteps(
   expr: BoxedFunction,
@@ -27864,6 +28029,39 @@ function* materializationSteps(
   if (listedView instanceof BoxedFunction)
     return yield* materializationSteps(listedView, def, options, route);
 
+  // A full materialization of a view whose count is read by a walk that the
+  // element memo may not keep (`impureCountIsReadByWalk()`:
+  // `Take(Filter(1..5, keep), 3)` where `keep` changes a variable) pulls
+  // every element of the view by one walk of its iterator
+  // (`pulledByOneWalk()`), and the loop below reads that walk again. The loop
+  // would otherwise read the emptiness, the count and the elements of the
+  // view, and each read walks the source again: the `Take` called `keep` 21
+  // times, `Filter(1..5, keep)` 19 times. This is the same on the
+  // asynchronous route: `impureCountIsReadByWalk()` is `false` for a view
+  // with an asynchronous walk, so such a view has the same elements on both
+  // routes, and the buffered asynchronous walk is not made for it.
+  //
+  // Only a view whose walk evaluates what the read of its count evaluates
+  // is pulled (`countWalkEvaluatesElements()`). The walk of a `Map` over a
+  // `Filter` also applies the callback of the `Map`, and the walk of a
+  // comprehension evaluates its body: with more elements than
+  // `maxCollectionSize`, the materialization keeps the lazy form, and the
+  // pull would have evaluated them for elements that are then discarded.
+  // Such a view is read by its count and then its elements, and each read
+  // walks the `Filter` (CE-3011).
+  let pulled: PulledWalk | undefined;
+  if (
+    options?.materialization === true &&
+    !expr.type.matches('string') &&
+    impureCountIsReadByWalk(expr) &&
+    countWalkEvaluatesElements(expr) &&
+    expr.isFiniteCollection === true &&
+    expr.isEnumerableCollection === true
+  ) {
+    pulled = pulledByOneWalk(expr);
+    if (pulled === undefined) return expr;
+  }
+
   // Emptiness indeterminate (e.g. Range(1, n) with a symbolic bound): the
   // collection cannot be enumerated, so fabricating a literal would collapse
   // it (previously to the 1-element list [1]). Keep the lazy form, unless a
@@ -27882,24 +28080,35 @@ function* materializationSteps(
   // joined, not listed (`evaluateStringPreservingCollection()`), which
   // does not read this walk yet: it is read as before.
   const stepped =
-    route === undefined || expr.type.matches('string')
+    pulled !== undefined || route === undefined || expr.type.matches('string')
       ? undefined
       : BufferedSteps.of(expr, route);
   try {
-    return yield* materializationLoop(expr, def, options, route, stepped);
+    return yield* materializationLoop(
+      expr,
+      def,
+      options,
+      route,
+      stepped,
+      pulled
+    );
   } finally {
     stepped?.close();
   }
 }
 
 /** The steps of `materializationSteps()` after the view over a listed
- * source: `stepped` is the buffered asynchronous walk of `expr`, if any. */
+ * source: `stepped` is the buffered asynchronous walk of `expr`, if any, and
+ * `pulled` the walk that has pulled the elements of `expr`, if any. The
+ * facets of the view are then not read: its emptiness and its count are
+ * what that walk found, and the walks below read it again. */
 function* materializationLoop(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition,
   options: Partial<EvaluateOptions> | undefined,
   route: ApplyOptions | undefined,
-  stepped: BufferedSteps | undefined
+  stepped: BufferedSteps | undefined,
+  pulled?: PulledWalk
 ): MaterializationSteps {
   const callbackFacets =
     stepped !== undefined && facetsApplyAsyncOnlyOperator(expr);
@@ -27919,11 +28128,26 @@ function* materializationLoop(
   // Otherwise the emptiness is what the walk has found, and the count is
   // `walkedCount`, set below.
   let walkedCount: number | undefined;
+  // A pulled walk that gave up before its first element does not decide the
+  // emptiness, as `walkDecidesEmptiness()` does not.
   const isEmpty = (): boolean | undefined =>
-    callbackFacets ? stepped.emptiness() : expr.isEmptyCollection;
+    pulled !== undefined
+      ? pulled.pulls > 0
+        ? false
+        : pulled.count === 0
+          ? true
+          : undefined
+      : callbackFacets
+        ? stepped.emptiness()
+        : expr.isEmptyCollection;
   const countOf = (): number | bigint | undefined =>
-    callbackFacets ? walkedCount : expr.count;
-  let walk: RepeatableWalk | undefined;
+    pulled !== undefined
+      ? pulled.count
+      : callbackFacets
+        ? walkedCount
+        : expr.count;
+  let walk: RepeatableWalk | undefined = pulled?.walk;
+  if (pulled !== undefined && isEmpty() === undefined) return expr;
   if (isEmpty() === undefined) {
     if (stepped !== undefined) {
       const decided = yield* stepped.decidesEmptiness(expr, callbackFacets);
@@ -28036,23 +28260,10 @@ function* materializationLoop(
       // The same count on the buffered asynchronous walk.
       if (!(yield* stepped.countsWithin(cap))) return expr;
     } else {
-      let n = 0;
+      // A walk that passes the cap, or that missed elements, cannot give the
+      // full list.
       walk ??= RepeatableWalk.of(expr);
-      try {
-        for (const _ of walk.walk()) {
-          n += 1;
-          if (n > cap) return expr;
-        }
-      } catch (e) {
-        if (
-          !(e instanceof CancellationError) ||
-          e.cause !== 'iteration-limit-exceeded'
-        )
-          throw e;
-      }
-      // A walk that missed elements (see `RepeatableWalk.incomplete`) cannot
-      // give the full list.
-      if (walk.incomplete) return expr;
+      if (pullsWithinCap(walk, cap) === undefined) return expr;
     }
   }
 

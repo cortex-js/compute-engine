@@ -38,6 +38,123 @@
   interpreter. It now gives `[0, true, true]` at `n = 3`. A callback can
   test an element's type before using it in arithmetic.
 
+- **A derivative or a series with no variable in a function is in the
+  parameter of the function.** In Epsil, with `let y = 3`,
+  `let g = (t) => D(y * t^2)` gave `D(4y, y)` for `g(2)`, a derivative in
+  `y`, whose value is `4`. It now gives `12`, as
+  `let g = (t) => D(y * t^2, t)` does. The parameter is the variable when
+  it is the only parameter in the formula and every other symbol of the
+  formula has a value. A free symbol is still the variable:
+  `function f(y) { D(y * t^2) }` gives `6t` for `f(3)` (CE-2958).
+
+### Resolved Issues
+
+- **`solve()` with no unknown finds the unknown in the value of an Epsil
+  local** (CE-2972). With `let p = 3x^2 - 1`, `solve(p == y)` gave the
+  error `missing`; it now gives the roots in `x`,
+  `[sqrt(1/3 * (y + 1)), -sqrt(1/3 * (y + 1))]`. When no unknown can be
+  chosen, as in `Solve(y^2 + a = 1)` (several names and no `x`), the `Solve`
+  now stays unevaluated, as `D` does, in place of a `Solve` with the error
+  `missing` as its unknown.
+
+- **Arithmetic on a variable that held a string is checked again after the
+  variable gets a number** (CE-2465). With `n := "abc"`, the expressions
+  `n - 1`, `1 - n`, `\sqrt{n}`, `n + (n + 1)` and `\lb n` are
+  `incompatible-type` errors. After `n := 4`, the same expressions still
+  evaluated to these errors; they now evaluate to `3`, `-3`, `2`, `9` and `2`,
+  as the same expressions made after the assignment do. The `isValid` flag and
+  the type of the expression still describe the expression as it was when it
+  was made. An error that an evaluation gave stays an error.
+
+- **A numeric integral with a power singularity close to `1/x` at a
+  nonzero bound has its value.** `\int_0^1 (1-x)^{-0.99993}\,dx` with
+  `.N()` was `+∞`, and is now `14285.71436 ± 0.0007` (exact
+  `14285.714…`). `\int_0^1 (1-x)^{-0.9993}\,dx` was `NaN`, and is now
+  `1428.5714293 ± 0.000007`. A pole such as `\int_0^1 \frac{1}{1-x}\,dx`
+  is still `+∞` (CE-1072).
+
+- **A predicate with side effects runs once per character** when a filtered
+  string, or a `take`, `drop`, `slice`, `reverse` or rotation of it, is
+  assigned. With `keep` counting its calls, `let v = filter("abcde", keep)`
+  now calls `keep` 5 times, not 10, and
+  `let v = take(filter("abcde", keep), 3)` calls it 4 times, not 14
+  (CE-2962).
+
+- **A predicate with side effects runs once per element** when a filtered
+  list, or a `Take`, `Drop`, `Rest` or `Slice` of it, is evaluated with
+  `evaluate({ materialization: true })` or
+  `evaluateAsync({ materialization: true })`. With `keep` counting its calls,
+  `Take(Filter(Range(1, 5), keep), 3)` now calls `keep` 3 times, not 21,
+  and `Slice(Filter(Range(1, 5), keep), 2, 3)` 3 times, not 33 (CE-2964).
+
+- **A view of a filtered list is correct where a program defines its own
+  function `List`.** With `keep` a predicate with side effects and a user
+  function `List`, `Reverse(Filter(Range(1, 5), keep))` gave an empty list.
+  It now gives `[5, 4, 3, 2, 1]`. `Most`, `RotateLeft` and `RotateRight` of
+  such a list are fixed too (CE-2968).
+
+- **`Solve` solves an equation with a sum whose index has the name of the
+  unknown.** `Solve(k + Σ_{k=1}^{3} k = 10, k)` stayed unevaluated, while
+  the same equation with the index `j` gave `[4]`. It now gives `[4]`. The
+  `solve()` method and an integral variable with the name of the unknown
+  (`Solve(x + ∫_0^2 x dx = 5, x)` → `[3]`) are fixed too (CE-2784).
+
+- **`|n|` follows a new value of `n`.** After `n := "abc"`, `|n|` was
+  boxed as `Count(n)`, so it gave an error once `n` held a number. It now
+  stays `Abs(n)`: it is 3 while `n` holds `"abc"`, and 4 after `n := 4`. A
+  symbol declared as a set or a string still gives `Count`. `f(s) := |s|`
+  applied to a string now gives its length (CE-2467).
+
+- **A range whose step holds a random draw draws at each evaluation.** The
+  canonical form of `["Range", 0, 3, ["Add", 0.5, ["Random"]]]` replaced
+  the step with one number, drawn when the expression was boxed, so each
+  evaluation gave the same list. The step now stays an expression, and each
+  evaluation draws a new step (CE-1328).
+
+- **A function that returns a list of the wrong length gives an error.** A
+  value returned under a declared result is now checked against the length
+  of a list type, not only its element type. With
+  `function bad(x: real) -> integer | list<integer^2> { if x > 0 { [1] } else { 0 } }`,
+  `bad(2)` gave `[1]`. It now gives an `incompatible-type` error. A list of
+  the wrong number of rows under a `matrix` result gives the same error
+  (CE-2982).
+
+- **A call of a function gives an error when a function it calls gets a
+  wider result type.** With `g` declared `(integer) -> integer` and
+  `f := x ↦ g(x) + 1`, then `ce.undeclare('g')` and
+  `ce.declare('g', '(real) -> real')`, `f(1.5)` is typed `integer` but gave
+  `5.5`. It now gives an `incompatible-type` error, as a call does when a
+  variable that the function reads changes type. A new assignment of `g`
+  with `ce.assign()` is checked the same way (CE-2970).
+
+- **The antiderivative of `1/√(x² − 1)` is correct for x < −1.** It was
+  `arcosh(x)`, whose slope is the negative of the integrand there. It is now
+  `ln(x + √(x² − 1))`. The same change applies to `1/√(4x² − 9)`,
+  `x²/√(x² − 1)`, `√(x² − 4)` and the other integrals with a radicand
+  `c + d·x²` where `c < 0 < d`: `\int \sqrt{x^2-4}\,dx` gives
+  `1/2 * x * sqrt(x^2 - 4) - 2ln(x + sqrt(x^2 - 4))`.
+
+- **The antiderivative over `√(a + b·x²)` with a symbolic `b` stays
+  unevaluated.** `\int \frac{x^2}{\sqrt{a+bx^2}}\,dx` gave an `arcsin`
+  form, which is valid only for `b < 0`: with `a = −2` and `b = 3` its
+  slope was not the integrand. The same applies to `1/√(a + b·x²)` and
+  `x⁴/√(a + b·x²)`. A symbolic `a` with a numeric `b < 0` still gives the
+  `arcsin` form (CE-2978).
+
+- **`Take`, `Drop` and `Rest` of a filtered list stay unevaluated when the
+  filter gives up.** A `Filter` gives up after a run of more than
+  `iterationLimit` rejected elements. `Sum(Take(Filter(Range(1, 5), keep),
+  1))`, with `keep(j)` true only from `j = 4` and an `iterationLimit` of 2,
+  gave `0`. It now stays unevaluated, as the same sum over `Slice` does
+  (CE-2966).
+
+- **`Expand` does not run a function declared `pure: false` inside a sum of
+  a list, a determinant, a trace, a dot product, a norm or a mean.** With
+  `Out` declared `pure: false`,
+  `["Expand", ["Sum", ["List", ["Out", 2]]]]` ran the handler of `Out` and
+  gave its value. It now stays unevaluated, as
+  `["Expand", ["Multiply", "x", ["Out", 2]]]` does (CE-2802).
+
 ## 0.221.0 _2026-12-13_
 
 ### New Features

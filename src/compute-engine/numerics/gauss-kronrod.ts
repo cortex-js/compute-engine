@@ -1200,6 +1200,27 @@ const SHELL_TREND_FLAT = 2e-4;
 const SHELL_GEOMETRIC_SAME = 1e-9;
 
 /**
+ * The smallest width of a shell, in spacings of the doubles at the endpoint
+ * (`|endpoint|·ε`, or the smallest denormal at 0), whose rounding does not
+ * matter to {@link SHELL_GEOMETRIC_SAME}. The nodes of a narrower shell are
+ * rounded to the doubles. Next to a nonzero endpoint the corner panel reaches
+ * such widths after about 30 bisections, before the `2·SHELL_BLOCK + 2`
+ * shells of the first comparison. The 42 shells of `(1 − x)^(−0.99993)` next
+ * to 1 on `[0, 1]` end with a shell of 64 spacings, and their block ratios
+ * are `0.999026`, `0.999033` and `0.999031`: the same ratio to `7e-6`, not
+ * to `SHELL_GEOMETRIC_SAME`. The value is the same as for
+ * `ACCURATE_SHELL_SPACINGS` (`endpoint-quadrature.ts`), the width of the
+ * shells that the extrapolation reads.
+ *
+ * A block ratio below 1 by less than the rounding of the deepest shells is
+ * not told from the ratio 1 of a pole: next to 1, `(1 − x)^(−0.9999995)`
+ * gives its value, and `(1 − x)^(−0.9999999)` (block ratio `1 − 1.4e-6`) is
+ * still `+∞`, as `1/(1 − x)`. At 0, the shells are not rounded, and that
+ * band is `1 − p < 7e-11` (see `SHELL_GEOMETRIC_SAME`).
+ */
+const SHELL_ROUNDING_SPACINGS = 2 ** 20;
+
+/**
  * The largest quotient of two successive falls of the logarithm of the block
  * ratio that is read as a GEOMETRIC fall.
  *
@@ -1355,10 +1376,15 @@ function blockRatio(shells: number[], end: number): number | undefined {
  * - `'shrinks'`: the shells were compared as a power of the depth, the
  *   estimates of the exponent agree, and one of them is above
  *   `SHELL_POWER_DIVERGENT`.
+ * - `'noisy'`: the block ratio is at least `SHELL_DECAY`, below 1, and has
+ *   stopped falling, but the three ratios are the same ratio only to the
+ *   rounding of the deepest shell (see `SHELL_ROUNDING_SPACINGS`). The
+ *   shells do not show a divergence: the extrapolation of the shells decides
+ *   (`resolveSingularEndpoints`, through `unresolved`).
  * - `undefined`: the shells do not decide, or were not compared as a power
  *   of the depth.
  */
-type ShellVerdict = 'divergent' | 'slow' | 'shrinks' | undefined;
+type ShellVerdict = 'divergent' | 'slow' | 'shrinks' | 'noisy' | undefined;
 
 /**
  * Whether the shells toward an endpoint decrease as a power `C·k^(−p)` of the
@@ -1533,15 +1559,22 @@ function tailUnresolved(
  * `SHELL_DECAY` (see `SHELL_GEOMETRIC_FALL` and `SHELL_DEPTH_MARGIN`). `depth` is the number of halvings from a distance of 1 to the
  * endpoint at the first shell, plus `SHELL_DEPTH_MARGIN`; the extrapolation
  * reads the depth of a shell as its index plus `depth`.
+ * `deepestLog2Spacings` is the base-2 logarithm of the width of the last
+ * shell in spacings of the doubles at the endpoint (see
+ * `SHELL_ROUNDING_SPACINGS`): a logarithm, because `2^n` overflows for the
+ * more than 1000 shells of a corner at 0, and so does a width over the
+ * spacing `Number.MIN_VALUE` at 0.
  *
  * The result is a {@link ShellVerdict}: `'divergent'` for a divergence,
  * `'slow'` or `'shrinks'` from the comparison with a power of the depth (see
- * `shellsDecayAsPower`), and `undefined` otherwise.
+ * `shellsDecayAsPower`), `'noisy'` for a ratio below 1 that the rounding of
+ * the deepest shell leaves undecided, and `undefined` otherwise.
  */
 function shellsDiverge(
   shells: number[],
   tolerance: number,
-  depth: number
+  depth: number,
+  deepestLog2Spacings: number
 ): ShellVerdict {
   const n = shells.length;
   if (n < 2 * SHELL_BLOCK + 2) return undefined;
@@ -1576,12 +1609,23 @@ function shellsDiverge(
   // (`resolveSingularEndpoints`). A pole of order 1 has a ratio of exactly 1
   // (`1/t` sheds `ln 2` per shell) and a steeper pole a ratio above 1, so a
   // constant ratio below 1 by more than the rounding of the block sums is
-  // not a pole (see `SHELL_GEOMETRIC_SAME`).
+  // not a pole (see `SHELL_GEOMETRIC_SAME`). When the deepest shell is
+  // narrower than `SHELL_ROUNDING_SPACINGS` spacings, the ratios are the
+  // same only to its rounding, and a ratio below 1 does not show a pole
+  // (`'noisy'`): `(1 − x)^(−0.99993)` next to 1 on `[0, 1]` was `+∞`, and
+  // the integral is `14285.7`. A ratio of at least 1 still does.
   if (last >= before * (1 - SHELL_TREND_FLAT)) {
     const same =
       Math.abs(last - before) <= SHELL_GEOMETRIC_SAME * last &&
       Math.abs(before - first) <= SHELL_GEOMETRIC_SAME * before;
-    return same && last < 1 - SHELL_GEOMETRIC_SAME ? undefined : 'divergent';
+    if (!(last < 1 - SHELL_GEOMETRIC_SAME)) return 'divergent';
+    if (same) return undefined;
+    // Ratios that rise from shell to shell are those of a logarithmic
+    // factor (`1/((1 − x)·(−ln(1 − x))^q)`, which diverges), not rounding.
+    if (first < before && before < last) return 'divergent';
+    return deepestLog2Spacings < Math.log2(SHELL_ROUNDING_SPACINGS)
+      ? 'noisy'
+      : 'divergent';
   }
 
   // The ratio is still falling: extrapolate its limit. The integral diverges
@@ -1919,6 +1963,16 @@ function adaptiveFinite(
   // deepest shells of `1/(t·(−ln t)^1.001)` at 0 overflow.
   let slowLo = false;
   let slowHi = false;
+  // Whether a comparison of the shells of each corner was `'noisy'` (see
+  // `ShellVerdict`). The deeper shells are only noisier, so the shells of
+  // that corner are not compared again, and the corner is `unresolved`: the
+  // extrapolation of its shells gives the value, or the result is a
+  // divergence, as for a tail that the refinement could not resolve.
+  let noisyLo = false;
+  let noisyHi = false;
+  // The spacing of the doubles at each endpoint, as in `tailUnresolved`.
+  const spacingLo = Math.max(Math.abs(a) * Number.EPSILON, Number.MIN_VALUE);
+  const spacingHi = Math.max(Math.abs(b) * Number.EPSILON, Number.MIN_VALUE);
 
   // The absolute tolerance `atol` is scaled down for an integrand whose
   // values are small: `rtol` times the sum of the magnitudes of the panel
@@ -2142,6 +2196,7 @@ function adaptiveFinite(
         shellErrorsLo.length = 0;
         shellQuadpackErrorsLo.length = 0;
         slowLo = false;
+        noisyLo = false;
         depthLo = depthOf(left);
         widthLo = mid - iv.a;
         regionLo = mid;
@@ -2164,6 +2219,7 @@ function adaptiveFinite(
         shellErrorsHi.length = 0;
         shellQuadpackErrorsHi.length = 0;
         slowHi = false;
+        noisyHi = false;
         depthHi = depthOf(right);
         widthHi = iv.b - mid;
         regionHi = mid;
@@ -2186,18 +2242,35 @@ function adaptiveFinite(
     // the depth with an exponent near 1 (`'slow'`) do not stop the loop: the
     // deeper shells give the extrapolation of the shells
     // (`resolveSingularEndpoints`) the value of a convergent integral, such
-    // as `∫₀^½ dt/(t·(−ln t)^1.005) = 200.37` with 1500 panels.
+    // as `∫₀^½ dt/(t·(−ln t)^1.005) = 200.37` with 1500 panels. Nor do
+    // `'noisy'` shells, which are not compared again (see `noisyLo`).
     const tol = tolerance();
-    const verdictLo = shellsDiverge(shellsLo, tol, depthLo);
+    const verdictLo = noisyLo
+      ? undefined
+      : shellsDiverge(
+          shellsLo,
+          tol,
+          depthLo,
+          Math.log2(widthLo) - Math.log2(spacingLo) - shellsLo.length
+        );
     if (verdictLo === 'divergent') {
       divergent = true;
       break;
     }
-    const verdictHi = shellsDiverge(shellsHi, tol, depthHi);
+    const verdictHi = noisyHi
+      ? undefined
+      : shellsDiverge(
+          shellsHi,
+          tol,
+          depthHi,
+          Math.log2(widthHi) - Math.log2(spacingHi) - shellsHi.length
+        );
     if (verdictHi === 'divergent') {
       divergent = true;
       break;
     }
+    if (verdictLo === 'noisy') noisyLo = true;
+    if (verdictHi === 'noisy') noisyHi = true;
     if (verdictLo !== undefined) slowLo = verdictLo === 'slow';
     if (verdictHi !== undefined) slowHi = verdictHi === 'slow';
   }
@@ -2207,12 +2280,16 @@ function adaptiveFinite(
   // then the sum of a truncated tail that may be far from the value, or the
   // integral may diverge. `adaptiveQuadrature` reports it as divergent, so
   // that no finite value is given for it, unless the extrapolation of the
-  // shells finds the value of the tail (`resolveSingularEndpoints`).
+  // shells finds the value of the tail (`resolveSingularEndpoints`). A corner
+  // whose shells were `'noisy'` is unresolved too, also when the loop stopped
+  // on the panel budget.
   const unresolved =
-    roundoffStop &&
     !divergent &&
-    (tailUnresolved(shellsLo, tolerance(), widthLo, a) ||
-      tailUnresolved(shellsHi, tolerance(), widthHi, b));
+    (noisyLo ||
+      noisyHi ||
+      (roundoffStop &&
+        (tailUnresolved(shellsLo, tolerance(), widthLo, a) ||
+          tailUnresolved(shellsHi, tolerance(), widthHi, b))));
   // The shells at an endpoint decrease as a power of the depth with an
   // exponent near 1 (see `SHELL_POWER_DIVERGENT`): the estimate is the sum
   // of a truncated tail, and the integral diverges or has a value that is

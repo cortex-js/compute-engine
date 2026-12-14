@@ -924,6 +924,25 @@ describe('a slice of a filter runs the predicate once per element read (CE-2936)
     expect(sum.operator).toBe('Sum');
   });
 
+  // The walk of `Take`, `Drop` and `Rest` over the `Filter` gives up too: the
+  // view is not read as empty (CE-2966).
+  test.each<[string, unknown, string]>([
+    ['Take', ['Take', filter, 1], '4'],
+    ['Drop', ['Drop', filter, 1], '5'],
+    ['Rest', ['Rest', filter], '5'],
+  ])('a walk of %s that gives up', async (_, view, sumWithoutGiveUp) => {
+    const ce = engineWithKeep(['GreaterEqual', 'j', 4]);
+    ce.iterationLimit = 2;
+    expect(ce.box(['Sum', view] as any).evaluate().operator).toBe('Sum');
+    const viaAsync = await ce.box(['Sum', view] as any).evaluateAsync();
+    expect(viaAsync.operator).toBe('Sum');
+    // A limit that the run of rejected elements does not reach.
+    ce.iterationLimit = 100;
+    expect(ce.box(['Sum', view] as any).evaluate().toString()).toBe(
+      sumWithoutGiveUp
+    );
+  });
+
   // A negative bound over a source too long to list, whose count is not
   // known either: the slice is not read as empty.
   test('a listing that fails with no count', () => {

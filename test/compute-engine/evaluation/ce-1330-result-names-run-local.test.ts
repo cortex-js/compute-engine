@@ -241,13 +241,88 @@ describe('a local named by the result of a call or a block', () => {
     expect(run(src)).toBe(expected);
   });
 
-  // The call with `2` replaces `t` first, and `D(4y)` chooses `y`, a local
-  // that holds a value: the derivative is not worked out in `y`.
+  // CE-2958: in a function, a derivative with no variable whose candidates
+  // hold one parameter is a derivative in that parameter, worked out at the
+  // argument, as with the variable written. Replacing `t` by `2` first gave
+  // `D(4y)`, which chose `y`.
   test.each([
-    'function f() { let y = 3; (t) => D(y * t^2) }\nf()(2)',
-    'function f(y) { let g = (t) => D(y * t^2); g(2) }\nf(3)',
-  ])('a derivative with no variable in a closure: %s', (src) => {
-    expect(run(src)).not.toBe('4');
+    [
+      'a closure over a local',
+      'let y = 3; let g = (t) => D(y * t^2); g(2)',
+      '12',
+    ],
+    [
+      'a definition before the local',
+      'g(t) = D(y * t^2); let y = 3; g(2)',
+      '12',
+    ],
+    [
+      'a closure made by a call',
+      'function f() { let y = 3; (t) => D(y * t^2) }\nf()(2)',
+      '12',
+    ],
+    [
+      'a closure over a parameter',
+      'function f(y) { let g = (t) => D(y * t^2); g(2) }\nf(3)',
+      '12',
+    ],
+    [
+      'the variable written',
+      'let y = 3; let g = (t) => D(y * t^2, t); g(2)',
+      '12',
+    ],
+    // A free symbol among the candidates is the variable, as `t` is in
+    // `function f(y) { D(y * t^2) }` above.
+    ['a free symbol', 'let g = (t) => D(y * t^2); g(2)', '4'],
+    ['a symbol argument', 'let y = 3; let g = (t) => D(y * t^2); g(z)', '6z'],
+    [
+      'in a list',
+      'let y = 3; let g = (t) => [D(y * t^2), D(y * t^3)]; g(2)',
+      '[12,36]',
+    ],
+    // `x` is chosen among several candidates, so the parameter is not.
+    ['a candidate x', 'let g = (t) => D(x * t^2); g(2)', '4'],
+    [
+      'a series',
+      'let y = 3; let g = (t) => Series(y * Sin(t)); g(2)',
+      '14/5 + BigO(128)',
+    ],
+    [
+      'a series with the variable written',
+      'let y = 3; let g = (t) => Series(y * Sin(t), t); g(2)',
+      '14/5 + BigO(128)',
+    ],
+    // A branch that was not evaluated keeps the derivative, in the
+    // parameter, as with the variable written (CE-2985).
+    [
+      'an undecided branch',
+      'let y = 3; let g = (t) => if u > 0 { D(y * t^2) } else { 0 }; g(2)',
+      'If(0 < u, {D(y * t^2, t)}, {0})',
+    ],
+  ])('a derivative with no variable in a function: %s', (_, src, expected) => {
+    expect(run(src)).toBe(expected);
+  });
+
+  // The variable `k` of the set-builder shadows the parameter `k`: it holds
+  // no value of the call, so `t` is not chosen, and `k` is not replaced.
+  test('a derivative with no variable under a set-builder variable', () => {
+    const ce = new ComputeEngine();
+    ce.assign('y', 3);
+    const f = ce.box([
+      'Function',
+      [
+        'Set',
+        ['D', ['Multiply', 'y', ['Power', 't', 2], 'k']],
+        ['Condition', ['Element', 'k', 'Integers']],
+      ],
+      't',
+      'k',
+    ]);
+    expect(ce.box(['Apply', f, 2, 7]).evaluate().json).toEqual([
+      'Set',
+      ['D', ['Multiply', 4, 'k', 'y']],
+      ['Condition', ['Element', 'k', 'Integers']],
+    ]);
   });
 
   test('a held derivative with no variable keeps the local', () => {
