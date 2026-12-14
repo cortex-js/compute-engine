@@ -32,6 +32,15 @@
   interpreter. It now gives `[0, true, true]` at `n = 3`. A callback can
   test an element's type before using it in arithmetic.
 
+- **A derivative or a series with no variable in a function is in the
+  parameter of the function.** In Epsil, with `let y = 3`,
+  `let g = (t) => D(y * t^2)` gave `D(4y, y)` for `g(2)`, a derivative in
+  `y`, whose value is `4`. It now gives `12`, as
+  `let g = (t) => D(y * t^2, t)` does. The parameter is the variable when
+  it is the only parameter in the formula and every other symbol of the
+  formula has a value. A free symbol is still the variable:
+  `function f(y) { D(y * t^2) }` gives `6t` for `f(3)` (CE-2958).
+
 ### Resolved Issues
 
 - **`Take`, `Drop` and `Rest` of a filtered list stay unevaluated when the

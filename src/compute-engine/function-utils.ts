@@ -172,7 +172,10 @@ import {
   typeHasParameterDefault,
   uncanonicalParameterDefault,
 } from './boxed-expression/parameter-defaults.js';
-import { isLibraryDefinition } from './boxed-expression/implicit-variable-rule.js';
+import {
+  implicitVariableCandidates,
+  isLibraryDefinition,
+} from './boxed-expression/implicit-variable-rule.js';
 import {
   errorValue,
   isInvalidNonCollection,
@@ -5884,9 +5887,11 @@ function evaluatedCalculusNodes(root: Expression): ReadonlySet<Expression> {
  * - A node in a part that was not evaluated (a branch of an undecided
  *   `If`): its formula can call a function whose value changes before the
  *   branch is taken.
- * - A node whose chosen variable holds a value: in `(t) ↦ D(y·t^2)` with a
- *   local `y` that holds `3`, the call with `2` replaces `t` first, and
- *   `D(4y)` chooses `y`, which the program did not choose.
+ * - A node whose chosen variable holds a value: the replacement made the
+ *   choice, not the program. A parameter of a call among the candidates is
+ *   made the variable before the replacement (`withParameterAsVariable()`):
+ *   in `(t) ↦ D(y·t^2)` with a local `y` that holds `3`, the call with `2`
+ *   no longer gives `D(4y)`, which chose `y`.
  */
 function withChosenVariableEvaluated(
   e: Expression,
@@ -5915,6 +5920,107 @@ function withChosenVariableEvaluated(
   )
     return rebuilt;
   return rebuilt.evaluate();
+}
+
+/**
+ * The node `app` with a parameter of the call as its variable, when `app` is
+ * a `D` or a `Series` that writes no variable (`isCalculusNodeWithNoVariable()`),
+ * exactly one candidate of its formula (`implicitVariableCandidates()`) is a
+ * parameter that `subs` replaces, and every other candidate holds a value;
+ * `undefined` otherwise. The node is
+ * evaluated when it is in a part of the value that was evaluated
+ * (`evaluated`), as the node with the variable written is: the call frame
+ * still holds the value of the parameter, so the derivative is read at that
+ * value. The caller replaces the parameters in the result.
+ *
+ * In `(t) ↦ D(y·t^2)` with a local `y` that holds `3`, the canonical form
+ * keeps two candidates, `y` and `t`, and chooses no variable. Replacing `t`
+ * first gave `D(4y)`, which chose `y`: the derivative was in `y`, and its
+ * value `4`. With the parameter as the variable, the call with `2` gives
+ * `12`, as `(t) ↦ D(y·t^2, t)` does. A formula with a free symbol among its
+ * candidates is left to the replacement: with `y` free, the call gives
+ * `D(4y)`, whose variable is `y`, as the variable of `(y) ↦ D(y·t^2)` with
+ * `t` free is `t`. So is a formula with two parameters among its
+ * candidates, or with a name that a binder around the node binds (the index
+ * of a `Sum`, the variable of a set-builder), and the replacement can then
+ * choose a symbol that holds a value or that bound name (CE-2989).
+ *
+ * `symbolValue` is the test of `parameterSubVisitors()`: an occurrence of
+ * the candidate denotes the parameter when the test replaces it.
+ */
+function withParameterAsVariable(
+  app: Expression,
+  subs: ReadonlyArray<ParameterSub>,
+  symbolValue: (
+    sym: Expression & { symbol: string },
+    shadowed: ReadonlySet<string> | undefined
+  ) => Expression | undefined,
+  shadowed: ReadonlySet<string> | undefined,
+  evaluated: () => ReadonlySet<Expression>
+): Expression | undefined {
+  if (
+    !isFunction(app) ||
+    !isCalculusNodeWithNoVariable(app) ||
+    !isLibraryOperator(app, app.operator)
+  )
+    return undefined;
+  const formula = app.op1;
+  const ce = app.engine;
+  const names = new Set(subs.map(([, name]) => name));
+  const candidates = implicitVariableCandidates(formula);
+  const parameters = candidates.filter(
+    (name) =>
+      names.has(name) &&
+      shadowed?.has(name) !== true &&
+      symbolOccurrences(formula, name).some(
+        (s) => symbolValue(s, shadowed) !== undefined
+      )
+  );
+  if (parameters.length !== 1) return undefined;
+  // A candidate that holds no value is the variable that the replacement
+  // chooses: in `(y) ↦ D(y·t^2)` with `t` free, the call with `3` gives
+  // `D(3t^2)`, whose variable is `t`. A name that a binder of the result
+  // binds around the node (`shadowed`, the variable of a set-builder) holds
+  // no value of the call frame.
+  const holdsValue = (name: string): boolean => {
+    if (shadowed?.has(name) === true) return false;
+    const def = ce.lookupDefinition(name);
+    const value =
+      def !== undefined && 'value' in def ? def.value.storedValue : undefined;
+    return value !== undefined && !(isSymbol(value) && value.symbol === name);
+  };
+  if (!candidates.every((name) => name === parameters[0] || holdsValue(name)))
+    return undefined;
+  const rebuilt = ce.function(
+    app.operator,
+    [formula, ce.symbol(parameters[0])],
+    { scope: app.localScope }
+  );
+  return evaluated().has(app) ? rebuilt.evaluate() : rebuilt;
+}
+
+/** The occurrences of the symbol `name` in `expr`, at any depth. */
+function symbolOccurrences(
+  expr: Expression,
+  name: string
+): Array<Expression & { symbol: string }> {
+  const found: Array<Expression & { symbol: string }> = [];
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): void => {
+    if (seen.has(e)) return;
+    seen.add(e);
+    if (isSymbol(e)) {
+      if (e.symbol === name) found.push(e);
+      return;
+    }
+    if (isDictionary(e)) {
+      for (const key of e.keys) visit(e.get(key)!);
+      return;
+    }
+    if (isFunction(e)) for (const op of e.ops) visit(op);
+  };
+  visit(expr);
+  return found;
 }
 
 /**
@@ -6336,13 +6442,16 @@ function bindingKeyedSubs(
     return false;
   });
   if (substituted.length === 0) return expr;
-  const { visitSymbol, visitApplication } = parameterSubVisitors(substituted);
+  const { visitSymbol, visitApplication, symbolValue } =
+    parameterSubVisitors(substituted);
   const binds = parameterSubBinds(substituted, kept);
   // A `D` or a `Series` with no variable that the replacement makes choose a
   // variable is evaluated (`withChosenVariableEvaluated()`). It is a
   // canonical node of a library operator, rebuilt as `rewriteWithBinders()`
   // rebuilds such a node. A node that is not evaluated is left to that
-  // rebuild, which keeps its source offsets.
+  // rebuild, which keeps its source offsets, except a node whose variable is
+  // a parameter (`withParameterAsVariable()`), which is rebuilt with that
+  // variable.
   const evaluated = evaluatedCalculusNodesOf(expr);
   const visitCall = (
     app: Expression,
@@ -6350,8 +6459,23 @@ function bindingKeyedSubs(
     shadowed: ReadonlySet<string> | undefined
   ): Expression | undefined => {
     const replaced = visitApplication(app, ops, shadowed);
+    if (replaced !== undefined) return replaced;
+    const inParameter = withParameterAsVariable(
+      app,
+      substituted,
+      symbolValue,
+      shadowed,
+      evaluated
+    );
+    // The replacement in the rebuilt node keeps the names that a binder
+    // around it shadows.
+    if (inParameter !== undefined)
+      return bindingKeyedSubs(
+        inParameter,
+        substituted.filter(([, name]) => shadowed?.has(name) !== true),
+        kept
+      );
     if (
-      replaced !== undefined ||
       !isFunction(app) ||
       !isCalculusNodeWithNoVariable(app) ||
       !evaluated().has(app) ||
