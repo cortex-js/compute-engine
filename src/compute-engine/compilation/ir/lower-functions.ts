@@ -45,6 +45,7 @@ import {
   sameArrayCells,
   sumArm,
   sameShape,
+  treeCell,
   scalarType,
   typeToString,
   type FieldType,
@@ -670,8 +671,22 @@ function signatureTypes(
   literal: Fn,
   wide: 'real' | 'complex',
   implementation = false,
-  bigint = false
+  bigint = false,
+  javascript = false
 ) {
+  // A tree crosses a call as a single immutable value. Its declared
+  // alias fixes the representation even on a recursive call.
+  const treeType = (t: Type | undefined): IRType | undefined => {
+    if (
+      !javascript ||
+      typeof t !== 'object' ||
+      t.kind !== 'reference' ||
+      !t.alias
+    )
+      return undefined;
+    const type: IRType = { lane: 'held', shape: [], proven: t };
+    return treeCell(type) ? type : undefined;
+  };
   const od = e.operatorDefinition as
     | {
         _isLambda?: boolean;
@@ -770,6 +785,8 @@ function signatureTypes(
   const statedAt = names.map((_, i) => annotated(i) !== undefined);
   const params = names.map((p, i) => {
     const d = declaredTypes[i];
+    const tree = treeType(d);
+    if (tree) return { lane: tree.lane, shape: [], type: tree };
     // A parameter `broadcastable<T>` takes a `T`: a list there is mapped
     // (`listMapsAt()`).
     const t =
@@ -842,16 +859,17 @@ function signatureTypes(
     isFunction(literal.ops[0], 'Typed') ||
     (isFunction(literal.ops[0], 'Block') &&
       isFunction(literal.ops[0].ops.at(-1), 'Typed'));
-  const r = bodyResult(
-    literal,
-    implementation
-      ? typedBody && typeof own === 'object' && own.kind === 'signature'
-        ? present(own.result)
-        : undefined
-      : signature?.result && present(signature.result),
-    wide,
-    bigint
-  );
+  const declaredResult = implementation
+    ? typedBody && typeof own === 'object' && own.kind === 'signature'
+      ? present(own.result)
+      : undefined
+    : signature?.result && present(signature.result);
+  // Keep the declared tree even when the body is a more specific list.
+  // A recursive call must see the same alias as the outer call.
+  const tree = treeType(declaredResult);
+  const r = tree
+    ? declaredResult
+    : bodyResult(literal, declaredResult, wide, bigint);
   // The result is the type that the engine inferred from the body, not a
   // stated one: the signature of a literal that declares none, or a result
   // written `unknown`. The engine types the body with each parameter of no
@@ -946,6 +964,7 @@ function signatureTypes(
   // (`record`), and declines otherwise (`define()`).
   const scalarResult = r === undefined ? undefined : inputType(r, 'real', true);
   const record =
+    !tree &&
     !nothing &&
     !open &&
     list === undefined &&
@@ -962,11 +981,13 @@ function signatureTypes(
     grid !== undefined ||
     record
       ? undefined
-      : r === 'color'
-        ? { lane: 'color', shape: [] }
-        : nothing
-          ? { lane: 'real', shape: [] }
-          : scalarOf(literal, r!, `the result of \`${e.operator}\``);
+      : tree ?? (
+          r === 'color'
+            ? { lane: 'color', shape: [] }
+            : nothing
+              ? { lane: 'real', shape: [] }
+              : scalarOf(literal, r!, `the result of \`${e.operator}\``)
+        );
   return {
     names,
     rest: rest !== undefined,
@@ -1095,8 +1116,8 @@ type UserFunction = {
     /** Of the lane `rows` and of a matrix type (`isFreeMatrix()`): its rows
      *  have one length (`rowWidths`), and an argument must have the fact. */
     width?: boolean;
-    /** The type of the argument that the parameter holds (`held()`): a
-     *  record, with its fields. */
+    /** The type held by the parameter, including the fields of a
+     *  record or the alias of a recursive tree. */
     type?: IRType;
   }[];
   /** The `Listed` of the argument of the first call at each parameter
@@ -2378,14 +2399,20 @@ export function functionLowering(
           typeof r === 'object' && r.kind === 'list'
             ? declaredSum(r.elements, 'result')
             : undefined;
+        // The same context as a child in a fold admits a folded value
+        // through Typed, Block and If. The result check below requires
+        // a single present value of the declared alias.
+        const cell = result?.lane === 'held' ? treeCell(result) : undefined;
         const made =
           grid !== undefined
             ? cx.wholeRows(literal.ops[0])
-            : list || open || points !== undefined || shaped || record
+            : cell || list || open || points !== undefined || shaped || record
               ? // The value of the body can be a sum (`IRType.arms`) where
                 // no result type settles it.
                 cx.value(
-                  open || sumList ? cx.moved(literal.ops[0]) : literal.ops[0]
+                  open || sumList ? cx.moved(literal.ops[0]) : literal.ops[0],
+                  true,
+                  cell ? { kind: 'held-list', elements: cell, single: true } : undefined
                 )!
               : cx.scalar(literal.ops[0]);
         // The constructor function of a declared record type: the
@@ -2416,7 +2443,13 @@ export function functionLowering(
           !sig.inferredResult &&
           t.lane === 'sum' &&
           t.arms!.some((a) => sumArm(a) === 'list');
-        if (union !== undefined || listArm) {
+        // Specializing a call can settle a scalar-or-list result to one
+        // lane even when the generic body has type any (CE-2876). Only
+        // a result that still holds a sum needs a carried list arm.
+        const checkUnion =
+          union !== undefined &&
+          (t.lane === 'sum' || !union.arms!.some((a) => a.shape[0] === 'carried'));
+        if (checkUnion || listArm) {
           const s = unascribed(literal.ops[0]).type.type;
           const kinds = union?.arms?.map(sumArm) ?? [];
           const arms = t.lane === 'sum' ? t.arms! : [t];
@@ -2731,6 +2764,16 @@ export function functionLowering(
     // The parameter holds the type of its argument (`held()`), a sum too.
     holds = false
   ): V => {
+    if (
+      lane === 'held' &&
+      typeof declared === 'object' &&
+      declared.kind === 'reference'
+    )
+      return cx.value(op, true, {
+        kind: 'held-list',
+        elements: declared,
+        single: true,
+      })!;
     if (lane === 'rows') return rowsArgument(op, declared);
     // `[]` at a parameter declared a flat list of one lane (`list<string>`,
     // `list<real>`): the empty list of that lane (CE-1949), as at the field
@@ -2843,7 +2886,8 @@ export function functionLowering(
         binding.literal,
         cx.wide,
         binding.implementation,
-        cx.bigint
+        cx.bigint,
+        javascript
       );
       signatures.set(binding.key, sig);
     }
@@ -3245,9 +3289,13 @@ export function functionLowering(
           argument(
             op,
             p?.lane,
-            binding === undefined
-              ? undefined
-              : signatureOf(e, binding).declaredTypes[i]
+            // A self-call may have no binding at the call site. Its
+            // parameter already carries the declared tree reference.
+            p?.lane === 'held'
+              ? p.type?.proven
+              : binding === undefined
+                ? undefined
+                : signatureOf(e, binding).declaredTypes[i]
           )
       );
       // A list (not a point) that the parameter would take whole, where

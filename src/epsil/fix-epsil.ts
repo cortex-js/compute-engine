@@ -297,8 +297,12 @@ function innermostFirst(a: Candidate, b: Candidate): number {
 }
 
 const LOGICAL_WORDS = new Map([
-  ['&&', 'and'], ['∧', 'and'], ['⋀', 'and'],
-  ['||', 'or'], ['∨', 'or'], ['⋁', 'or'],
+  ['&&', 'and'],
+  ['∧', 'and'],
+  ['⋀', 'and'],
+  ['||', 'or'],
+  ['∨', 'or'],
+  ['⋁', 'or'],
   ['∉', 'not in'],
 ]);
 
@@ -350,12 +354,18 @@ function findCandidates(
         ['OPEN_BRACE', 'COMMA'].includes(stream[i - 2]?.type) &&
         prev.text === stream[i + 1]?.text &&
         ['COMMA', 'CLOSE_BRACE'].includes(stream[i + 2]?.type) &&
-        /^\s*:\s*$/.test(text.slice(base + prev.end, base + stream[i + 1].start))
+        /^\s*:\s*$/.test(
+          text.slice(base + prev.end, base + stream[i + 1].start)
+        )
       ) {
         // Only shorten a repeated name. The guard excludes patterns,
         // declarations and any change in how the reference resolves.
         spelling(base + prev.start, base + stream[i + 1].end, prev.text);
-      } else if (t.text === 'in' && prev?.text === '!' && prev.end === t.start) {
+      } else if (
+        t.text === 'in' &&
+        prev?.text === '!' &&
+        prev.end === t.start
+      ) {
         spelling(base + prev.start, end, ' not in ');
       } else if (LOGICAL_WORDS.has(t.text)) {
         const before = t.precededByWhitespace ? '' : ' ';

@@ -37,6 +37,7 @@ import {
   isSubLane,
   scalarType,
   sumArm,
+  treeCell,
   typeToString as irTypeToString,
   type FieldType,
   type IRType,
@@ -406,6 +407,12 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       const v = cx.bound(subject.symbol);
       if (v !== undefined && cx.type(v).lane === 'sum')
         return sumTest(e, subject.symbol, v, s, settled);
+      if (v !== undefined && cx.type(v).lane === 'held') {
+        if (!treeCell(cx.type(v)) || settled.type !== 'list')
+          decline(e, 'expected a list test of a present recursive tree');
+        cx.sumTests.set(e, { name: subject.symbol, v, kinds: ['list'] });
+        return b.op('sum.is.list', [v], scalarType('boolean'));
+      }
     }
     const verdict = decide(s);
     if (verdict !== undefined) {

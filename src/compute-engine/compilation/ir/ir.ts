@@ -107,14 +107,12 @@ export type V = number;
 /** A static length, or the integer value that holds a run-time length. */
 export type Length = number | { readonly v: V };
 
-/** The length of the first axis of a list field of a record
- *  (`IRType.fields[k].shape[0]`, nowhere else): a static length, or
- *  `'carried'`, the length of the field's array, which the type does not
- *  name (`README.md`, "Records"). A read of such a field reads the length
- *  first (`field.len`) and is typed with it. Inner axes are static. */
+/** A list in a record field or a sum arm can carry its first length
+ *  in the array itself. Reading that list first reads the length
+ *  (`field.len` or `sum.length`) to give the value its shape. */
 export type FieldLength = Length | 'carried';
 
-/** The IR type of a field of a record: the first axis of a list field can
+/** The IR type of a record field or sum arm: the first axis of a list can
  *  be carried (`FieldLength`). An `IRType` is a `FieldType`.
  *
  *  `opaque`: a field declared with a union type (`string | color |
@@ -231,7 +229,7 @@ export type IRType = {
    *  code runs. Two or more, in the order of `sumOf()`, each an arm that
    *  JavaScript tells apart from the others in constant time (`sumArm()`).
    *  The value is the value of its arm, unchanged. */
-  readonly arms?: readonly IRType[];
+  readonly arms?: readonly FieldType[];
   /** A sum or a held value selected at an index that can be out of range.
    *  A type test cannot discharge absence. On a list this describes its
    *  elements. */
@@ -240,7 +238,7 @@ export type IRType = {
 
 /** The kind of an arm of a sum (`IRType.arms`), by which the code tells it
  *  apart from the others (`sum.is.<kind>`): one number arm (a real, or an
- *  integer when no arm is a real), a boolean, a string and a fixed-width
+ *  integer when no arm is a real), a boolean, a string and a flat
  *  numeric list. `undefined`: a
  *  value of the type `t` is not an arm of a sum (a record, a
  *  complex number, a colour, `Nothing`). */
@@ -254,9 +252,7 @@ export function sumArm(t: FieldType): SumKind | undefined {
   )
     return undefined;
   if (t.shape.length > 0)
-    return t.shape.length === 1 &&
-      typeof t.shape[0] === 'number' &&
-      isSubLane(t.lane, 'real')
+    return t.shape.length === 1 && isSubLane(t.lane, 'real')
       ? 'list'
       : undefined;
   if (t.lane === 'real' || t.lane === 'integer') return 'number';
@@ -267,13 +263,14 @@ const SUM_ORDER: readonly SumKind[] = ['number', 'boolean', 'string', 'list'];
 
 /** The arms of the type `t`: those of a sum, or `t` when it is an arm
  *  itself; `undefined` for any other type. */
-function armsOf(t: IRType): readonly IRType[] | undefined {
+function armsOf(t: IRType): readonly FieldType[] | undefined {
   if (t.lane === 'sum') return t.shape.length === 0 ? t.arms : undefined;
   const kind = sumArm(t);
   if (kind === undefined) return undefined;
-  return [
-    kind === 'list' ? { lane: t.lane, shape: t.shape } : scalarType(t.lane),
-  ];
+  if (kind !== 'list') return [scalarType(t.lane)];
+  // A length value local to the branch cannot escape into the sum.
+  const n = t.shape[0];
+  return [{ lane: t.lane, shape: [typeof n === 'number' ? n : 'carried'] }];
 }
 
 /** The sum of the types `a` and `b`, each an arm (`sumArm()`) or a sum: one
@@ -282,13 +279,19 @@ function armsOf(t: IRType): readonly IRType[] | undefined {
 export function sumOf(a: IRType, b: IRType): IRType | undefined {
   const [x, y] = [armsOf(a), armsOf(b)];
   if (x === undefined || y === undefined) return undefined;
-  const lists = [...x, ...y].filter((t) => sumArm(t) === 'list');
-  if (lists.length === 2 && !sameShape(lists[0].shape, lists[1].shape))
-    return undefined;
-  const arms = SUM_ORDER.flatMap((kind) => {
+  const arms = SUM_ORDER.flatMap<FieldType>((kind) => {
     const of = [...x, ...y].filter((t) => sumArm(t) === kind);
     if (of.length === 0) return [];
-    return [of.find((t) => t.lane === 'real') ?? of[0]];
+    const arm = of.find((t) => t.lane === 'real') ?? of[0];
+    // A list test selects the kind. The array carries its length when
+    // the alternatives do not all promise the same width.
+    if (
+      kind === 'list' &&
+      of.length === 2 &&
+      !sameShape(of[0].shape, of[1].shape)
+    )
+      return [{ lane: arm.lane, shape: ['carried'] }];
+    return [arm];
   });
   if (arms.length < 2) return undefined;
   return {
@@ -680,12 +683,11 @@ export function mapDirectArgs(i: Instr, f: (v: V) => V): void {
   } else if (i.k !== 'const' && i.k !== 'numbers') i.args = i.args.map(f);
 }
 
-/** A carried length (`FieldLength`) is only in the field types of a
- *  record, which `lengthValues()` and `mapLengths()` do not read: they read
- *  a value's own shape. */
+/** Only fields and arms can carry lengths. `lengthValues()` and
+ *  `mapLengths()` read a value's own shape. */
 function notCarried(n: Length): { readonly v: V } {
   if (typeof n !== 'object')
-    throw new Error('IR: a carried length outside the field types of a record');
+    throw new Error('IR: a carried length in a value shape');
   return n;
 }
 
@@ -727,6 +729,24 @@ export function heldCell(t: FieldType): TypeReference | undefined {
         ? p.elements
         : undefined;
   return typeof cell === 'object' && cell.kind === 'reference' && cell.alias
+    ? cell
+    : undefined;
+}
+
+/** One unfolding of a validated alias. Only the list arm can expose
+ *  children, and each child must carry the very same reference. */
+export function treeCell(t: IRType): TypeReference | undefined {
+  if (t.mayMiss || t.shape.length !== 0) return undefined;
+  const cell = heldCell(t);
+  const def = cell?.def;
+  if (!cell || typeof def !== 'object' || def.kind !== 'union')
+    return undefined;
+  const children: Type = { kind: 'list', elements: cell };
+  return def.types.some(
+    (a) => typeof a === 'object' && a.kind === 'list' && a.elements === cell
+  ) &&
+    isSubtype(children, cell) &&
+    isSubtype(cell, { kind: 'union', types: ['integer', children] })
     ? cell
     : undefined;
 }

@@ -263,7 +263,7 @@ export function isScalarSum(t: Type): boolean {
 }
 
 /** Project a declared union onto the kinds a JavaScript sum can distinguish.
- *  Only a function result may also contain one fixed-width numeric list.
+ *  Only a function result may also contain one flat numeric list.
  *  Its body still has to supply an ordinary array and prove the declaration. */
 export function declaredSum(
   t: Type,
@@ -303,17 +303,21 @@ export function declaredSum(
     }
   }
   if (count + lists.length !== t.types.length) return undefined;
-  const arms: IRType[] = [];
+  const arms: FieldType[] = [];
   if (numeric) arms.push(scalarType(numeric));
   if (hasBoolean) arms.push(scalarType('boolean'));
   if (hasString) arms.push(scalarType('string'));
   if (list) {
     const d = list.dimensions;
-    if (!d || d.length !== 1 || !(d[0] > 0)) return undefined;
+    // A plain list or an open vector carries its length in the array.
+    // A tensor of unknown rank does not prove a flat list.
+    if (d === null || (d && d.length !== 1)) return undefined;
+    const width = d?.[0] ?? -1;
+    if (width !== -1 && !(width > 0)) return undefined;
     if (!isSubtype(list.elements, 'real')) return undefined;
     arms.push({
       lane: isSubtype(list.elements, 'integer') ? 'integer' : 'real',
-      shape: [d[0]],
+      shape: [width === -1 ? 'carried' : width],
     });
   }
   return arms.length < 2 ? undefined : { lane: 'sum', shape: [], arms };
@@ -497,6 +501,8 @@ export type Frame = { names: Map<string, Binding>; loop: boolean };
 /** A list operand: its length, and its element at a value from 0 (a
  *  `Range` is a list only when its value is read). */
 export type Source = {
+  /** The underlying list when this source reads it directly. */
+  list?: V;
   length: V;
   at: (k: V) => V;
   /** Range(1, n) or Range(1, n, 1). The former can also descend. */
@@ -599,8 +605,11 @@ export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
 }
 
 /** A fold can expect a stack whose element T also admits list<T>.
- *  The same expectation reaches each nested list constructor. */
-export type Expected = Type | { kind: 'held-list'; elements: TypeReference };
+ *  A typed call expects a single T, so each arm must fold its list
+ *  or leaf into T before the arms join. */
+export type Expected =
+  | Type
+  | { kind: 'held-list'; elements: TypeReference; single?: true };
 
 export type Lowering = {
   /** Lower the sources of Zip or multi-list Map, which stop at the shortest. */
@@ -630,6 +639,8 @@ export type Lowering = {
   moved(x: Expression): Expression;
   /** Admit a flat list of sums as a container, never as a scalar. */
   listOperand(x: Expression): Expression;
+  /** One-based At, including an absent result for index zero. */
+  at(e: Expression, l: V, i: V): V;
   /** `x`, admitted as `moved()` does when the node being lowered is: its
    *  value is the value of that node (an arm, the last statement of a
    *  block). */

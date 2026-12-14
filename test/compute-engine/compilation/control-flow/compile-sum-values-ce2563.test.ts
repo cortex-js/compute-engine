@@ -1,6 +1,6 @@
 /**
  * CE-2563: a value whose type is known only when the code runs (a number, a
- * boolean, a string or a fixed numeric list) compiles to
+ * boolean, a string or a flat numeric list) compiles to
  * JavaScript. The value of such a sum is the value of its arm. The program
  * moves it (the result of a block or of a function, a local, an argument of
  * a parameter that holds the type of its argument) or tests it (`v is T`);
@@ -310,6 +310,123 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       check(['IsMissing', ['First', ['List', ['If', ['Equal', 'n', 0], 'NaN', 'True']]]]);
     });
 
+    test('a callback uses string operations only in the narrowed arm', () => {
+      const mixed = [
+        'Map', ['Function', ['If', ['Equal', 'i', 1], 0, "'a🌱b'"], 'i'], map[2],
+      ];
+      const test = ['MatchesType', 'v', ['TypeFrom', "'string'"]];
+      const apply = (body: unknown) => ['Map', ['Function', body, 'v'], mixed];
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      for (const read of [
+        ['Length', 'v'], ['StartsWith', 'v', "'a'"], ['EndsWith', 'v', "'a'"],
+      ]) {
+        check(apply(['If', test, read, 0]));
+        check(apply(['If', ['Not', test], 0, read]));
+        expect(() => compile(box(engine, apply(read)), { fallback: false })).toThrow();
+      }
+    });
+
+    test('slices move mixed elements and preserve their types for a later Map', () => {
+      const mixed = [
+        'Map', ['Function', ['If', ['Equal', 'i', 2], "'two'",
+          ['If', ['Equal', 'i', 1], 0, 'False']], 'i'], map[2],
+      ];
+      const count = ['Subtract', 'n', 3];
+      for (const slice of [
+        ['Reverse', mixed], ['Rest', mixed], ['Most', mixed],
+        ['Take', mixed, count], ['Drop', mixed, count],
+        ['Take', mixed, -2], ['Drop', mixed, -2],
+      ]) check(slice);
+      const reversed = ['Reverse', ['Take', map, -2]];
+      const score = ['If', ['MatchesType', 'v', ['TypeFrom', "'boolean'"]],
+        1, ['Add', 'v', 2]];
+      check(['Map', ['Function', score, 'v'], reversed]);
+      check(['IsMissing', ['At', reversed, 2]]);
+    });
+
+    test('a seeded fold tests the current element and keeps a numeric accumulator', () => {
+      const test = ['MatchesType', 'v', ['TypeFrom', "'boolean'"]];
+      const step = ['Add', 'a', ['If', test, 1, 'v']];
+      const typed = ['Function', step, ['Typed', 'a', "'integer'"],
+        ['Typed', 'v', "'integer | boolean'"]];
+      for (const f of [typed, ['Function', step, 'a', 'v']]) {
+        check(['Fold', f, 7, map]);
+        check(['Fold', f, 7, ['Take', map, 0]]);
+        check(['Fold', f, 7, ['Filter', map, ['Function', test, 'v']]]);
+      }
+    });
+
+    test('Filter keeps the original values and their alternatives', () => {
+      const test = ['MatchesType', 'v', ['TypeFrom', "'boolean'"]];
+      const kept = ['Filter', map, ['Function', test, 'v']];
+      check(kept);
+      check(['Length', kept]);
+      check(['First', kept]);
+      check(['Map', ['Function', ['If', test, 1, 0], 'v'], kept]);
+      const mixed = ['Map', ['Function', ['If', ['Equal', 'i', 1],
+        "'first'", ['If', ['Equal', 'i', 2], 0, 'False']], 'i'], map[2]];
+      check(['Filter', mixed, ['Function', ['Not', test], 'v']]);
+    });
+
+    test('counts and searches bind mixed elements to the predicate', () => {
+      const isBoolean = ['MatchesType', 'v', ['TypeFrom', "'boolean'"]];
+      for (const input of [map, ['Take', map, 0], ['Drop', map, 1]]) {
+        check(['Count', input]);
+        check(['IsEmpty', input]);
+        for (const head of ['Count', 'CountIf', 'Any', 'All', 'IndexWhere']) {
+          check([head, input, ['Function', isBoolean, 'v']]);
+          check([head, input, ['Function', ['If', isBoolean, 'v', ['Equal', 'v', 0]], 'v']]);
+        }
+      }
+    });
+
+    test('Find keeps the first matching value and marks a miss', () => {
+      const mixed = [
+        'Map', ['Function', ['If', ['Equal', 'i', 1], 0,
+          ['If', ['Equal', 'i', 2], 'False', "'later'"]], 'i'], map[2],
+      ];
+      for (const kind of ['number', 'boolean', 'string']) {
+        const predicate = ['Function', ['MatchesType', 'v', ['TypeFrom', `'${kind}'`]], 'v'];
+        for (const list of [mixed, ['Take', mixed, 0]]) {
+          const found = ['Find', list, predicate];
+          check(found);
+          check(['IsMissing', found]);
+          check(['Coalesce', found, "'none'"]);
+        }
+      }
+      const found = ['Find', mixed, ['Function', 'True', 'v']];
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const test = ['MatchesType', 'item', ['TypeFrom', "'number'"]];
+      const read = (v: unknown) => ['Block', ['Declare', 'item', 'unknown', v], test];
+      expect(() => compile(box(engine, read(found)), { fallback: false }))
+        .toThrow('possibly absent');
+      check(read(['AssertPresent', found]));
+    });
+
+    test('no implicit narrowing through a predicate or a loop', () => {
+      const ce = new ComputeEngine();
+      ce.declare('n', 'integer');
+      const predicate = ['Function', ['MatchesType', 'v', ['TypeFrom', "'number'"]], 'v'];
+      const kept = ['Filter', map, predicate];
+      for (const expr of [
+        ['Sum', kept],
+        ['Any', map],
+        ['All', map],
+        ...['Count', 'Any', 'All'].map((head) => [head, map, ['Function', 'v', 'v']]),
+        ['Filter', map, ['Function', 'v', 'v']],
+        ['Fold', ['Function', ['Add', 'a', 'v'], 'a', 'v'], 0, kept],
+        ['Fold', ['Function', 'v', 'a', 'v'], 0, map],
+        ['Reduce', map, ['Function', 'a', 'a', 'v']],
+      ])
+        expect(() => compile(box(ce, expr), { fallback: false })).toThrow();
+      const missing = ['List', ['At', map, 2]];
+      expect(() =>
+        compile(box(ce, ['Filter', missing, predicate]), { fallback: false })
+      ).toThrow('possibly absent');
+    });
+
     test('materialized and direct reads of a Map', () => {
       for (const list of [
         map,
@@ -337,6 +454,10 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       const build = (v: unknown) =>
         compile(box(ce, tested(v)), { fallback: false });
       expect(() => build(at)).toThrow('possibly absent');
+      // A known position can still contain a missing value after a slice.
+      const selected = ['First', ['Reverse', ['List', at]]];
+      check(['IsMissing', selected]);
+      expect(() => build(selected)).toThrow('possibly absent');
       const r = build(['AssertPresent', at]);
       expect(r.run!({ n: 3 } as never)).toBe(0);
       expect(() => r.run!({ n: 1 } as never)).toThrow('expected-present');
@@ -368,6 +489,7 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       ce.declare('n', 'integer');
       for (const expr of [
         ['Add', ['At', map, 1], 1], ['Sort', map], ['Sum', map], ['List', map],
+        ['Sum', ['Reverse', map]], ['Add', ['First', ['Rest', map]], 1],
       ])
         expect(() => compile(box(ce, expr), { fallback: false })).toThrow();
       for (const options of [
@@ -426,6 +548,87 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       }
     });
 
+    test('a generated list carries its length into the selected arm', () => {
+      const range = ['Range', 1, 'n'];
+      const test = ['MatchesType', 'v', ['TypeFrom', "'list'"]];
+      for (const list of [
+        range,
+        ['Map', ['Function', ['Add', 'i', 1], 'i'], range],
+        ['Filter', range, ['Function', ['Greater', 'i', 1], 'i']],
+      ]) {
+        const value = ['If', isZero, 'False', list];
+        expect(check(value).code).not.toContain('Array.isArray');
+        for (const read of [['Length', 'v'], ['Sum', 'v']])
+          check(['Block', ['Declare', 'v', 'unknown', value], ['If', test, read, 0]]);
+      }
+    });
+
+    test('a single list test selects numeric lists of different lengths', () => {
+      const one = ['List', 1];
+      const two = ['List', 2.5, 3];
+      const next = ['Equal', 'n', 1];
+      const test = ['MatchesType', 'v', ['TypeFrom', "'list'"]];
+      for (const value of [
+        ['If', isZero, 'False', ['If', next, one, two]],
+        ['If', isZero, 'False', ['If', next, ['List'], two]],
+        ['If', isZero, two, ['If', next, 'False', one]],
+        ['If', isZero, one, ['If', next, 'False', two]],
+        ['If', isZero, ['If', next, 0, two], ['If', next, 'True', ['Range', 1, 'n']]],
+      ]) {
+        expect(check(value).code).not.toMatch(/typeof|Array\.isArray/);
+        for (const head of ['Length', 'Sum'])
+          check(['Block', ['Declare', 'v', 'unknown', value],
+            ['If', test, [head, 'v'], 0]]);
+      }
+    });
+
+    test('each mapped list carries its own length', () => {
+      const item = ['If', ['Equal', 'i', 1], 0, ['Range', 1, 'i']];
+      const values = ['Map', ['Function', item, 'i'], ['Range', 1, 'n']];
+      check(values);
+      const test = ['MatchesType', 'v', ['TypeFrom', "'list'"]];
+      check(['Map', ['Function', ['If', test, ['Length', 'v'], 0], 'v'], values]);
+    });
+
+    test('a slice keeps a list arm in one position without a type test', () => {
+      const values = replace(['If', isZero, 0, row]);
+      const reversed = ['Reverse', values];
+      for (const slice of [
+        reversed, ['Rest', values], ['Most', reversed],
+        ['Take', values, -1], ['Drop', values, 1],
+      ])
+        expect(check(slice).code).not.toMatch(/typeof|Array\.isArray/);
+      check([
+        'Block',
+        ['Declare', 'v', 'unknown', ['First', reversed]],
+        ['If', ['MatchesType', 'v', ['TypeFrom', "'list'"]], ['Length', 'v'], 0],
+      ]);
+    });
+
+    test('a filtered list arm is one element in a subsequent fold', () => {
+      const values = fold(['Range', 0, 'n']);
+      const test = ['MatchesType', 'v', ['TypeFrom', "'list'"]];
+      const kept = ['Filter', values, ['Function', test, 'v']];
+      check(kept);
+      check(['Count', values, ['Function', test, 'v']]);
+      const find = (l: unknown) => ['Find', l, ['Function', test, 'v']];
+      const found = box(find(values));
+      const r = compile(found, { fallback: false });
+      // At n = 0 the fold materializes [0], so the interpreter sees a
+      // numeric list. The compiled element type still has a list arm.
+      expect(found.subs({ n: ce.number(0) }).evaluate().isNaN).toBe(true);
+      expect(r.run!({ n: 0 } as never)).toBeUndefined();
+      expect(r.run!({ n: 2 } as never)).toEqual([1]);
+      const mapped = ['Map', ['Function', ['If', ['Equal', 'i', 0], 0, ['List', 'i']], 'i'],
+        ['Range', 0, 'n']];
+      check(find(mapped));
+      check(['IsMissing', find(mapped)]);
+      check(['Coalesce', find(mapped), 99]);
+      const step = ['Add', 'a', ['If', test, ['First', 'v'], 'v']];
+      for (const list of [values, kept])
+        check(['Fold', ['Function', step, 'a', 'v'], 0, list]);
+    });
+
     test('the explicit test restores the selected list and its width', () => {
       same(
         'let v = if x > 0 { [1] } else { 0 }; if v is list { length(v) } else { v + 2 }',
@@ -451,6 +654,49 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
         { lane: 'integer', shape: [2] },
       ]);
       expect(declaredSum(t, 'scalar')).toBeUndefined();
+    });
+
+    test('a named function can return a list whose length depends on its input', () => {
+      for (const result of [
+        '',
+        ' -> boolean | list<integer>',
+        ' -> boolean | list<real>',
+        ' -> boolean | list<integer^?>',
+      ]) {
+        const engine = new ComputeEngine();
+        engine.declare('n', 'integer');
+        const { diagnostics } = executeEpsil(
+          engine,
+          `function items(n: integer)${result} { if n == 1 { false } else { 1..n } }
+           function size(n: integer) { let v = items(n); if v is list { length(v) } else { 0 } }`
+        );
+        expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        for (const name of ['items', 'size']) {
+          const e = engine.expr([name, 'n']);
+          const r = compile(e, { fallback: false });
+          for (const n of [1, 2, 3, 19])
+            expect(r.run!({ n } as never)).toEqual(
+              plain(e.subs({ n: engine.number(n) }).evaluate())
+            );
+        }
+      }
+    });
+
+    test('an unknown tensor rank cannot prove a flat list arm', () => {
+      const t = ce.type('boolean | tensor<integer>').type;
+      expect(declaredSum(t, 'result')).toBeUndefined();
+    });
+
+    test('a variable length cannot prove a fixed width', () => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(
+        engine,
+        'function items(n: integer) -> boolean | list<integer^2> { if n == 1 { false } else { 1..n } }'
+      );
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(() => compile(engine.expr(['items', 'n']), { fallback: false }))
+        .toThrow('a body of `items`');
     });
 
     test('a declared list arm must have the promised width', () => {
@@ -486,8 +732,8 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
         ['If', isZero, 0, 'L'],
         ['If', isZero, 0, ['Tuple', 1, 2]],
         ['If', isZero, 0, ['List', ['List', 1]]],
-        ['If', isZero, 0, ['Range', 1, 'n']],
-        ['If', isZero, ['List', 1, 2], choice],
+        ['If', isZero, 0, ['Map', ['Function', ['Greater', 'i', 1], 'i'], ['Range', 1, 'n']]],
+        ['If', isZero, 0, ['If', ['Equal', 'n', 1], 'L', ['List', 1]]],
         ['ReplaceAt', ['List', 1], 2, ['List', 7]],
         [
           'Fold',

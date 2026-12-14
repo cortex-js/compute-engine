@@ -1149,6 +1149,17 @@ function lowerOnce(
   /** The numbers of each list of number literals held whole
    *  (`numbersLiteral()`). */
   const packedLists = new Map<V, readonly number[]>();
+  // A conditional can feed a later list test only if both branches
+  // produce plain arrays. Numeric shape alone cannot exclude host values.
+  const plainChoices = new Set<V>();
+  const plainList = (v: V): boolean => {
+    if (tuples.has(v)) return false;
+    if (plainChoices.has(v)) return true;
+    const p = b.producers.get(v);
+    return p?.k === 'region'
+      ? p.op === 'build' || p.op === 'filter'
+      : p?.k === 'list' && knownElements.has(v);
+  };
   const knownElements = {
     has: (v: V): boolean => knownLists.has(v) || packedLists.has(v),
     /** The elements of a list of number literals held whole are its
@@ -1410,6 +1421,15 @@ function lowerOnce(
     return undefined;
   };
   const bound = (name: string) => lookup(name)?.binding.v;
+
+  // A callback parameter can retain its provisional type even in the
+  // branch where a type test has selected its string arm.
+  const stringOperand = (x: Expression): boolean => {
+    if (isSubtype(x.type.type, 'string')) return true;
+    if (!isSymbol(x)) return false;
+    const v = bound(x.symbol);
+    return v !== undefined && b.defs.get(v)?.op === 'sum.take.string';
+  };
 
   const savedReads = (e: Expression): SavedValue['reads'] =>
     [...facts(e).names].map((n) => [n, bound(n)]);
@@ -2412,6 +2432,8 @@ function lowerOnce(
   // whether each node being lowered was admitted, innermost last.
   const sums = options.javascript === true && !bigint && !interval;
   let sumRead: Expression | undefined;
+  // Only the initializer itself can bind a folded value.
+  let treeInitializer: Expression | undefined;
   // Length and indexing admit the container, never a scalar sum.
   let sumListRead: Expression | undefined;
   const listOperand = (x: Expression): Expression => {
@@ -2436,10 +2458,10 @@ function lowerOnce(
       e,
       t.shape.length > 0
         ? `a list of type \`${typeToString(t, -1)}\` ${how}: ` +
-          'select an element and test its type first'
+            'select an element and test its type first'
         : `a value of type \`${typeToString(t, -1)}\`, known only when the ` +
-          `code runs, ${how}: test its type first ` +
-          `(\`if v is ${typeToString(t.arms!.at(-1)!, -1)} { … }\`)`
+            `code runs, ${how}: test its type first ` +
+            `(\`if v is ${typeToString(t.arms!.at(-1)!, -1)} { … }\`)`
     );
   b.check = (i: Instr): void => {
     const sum = (v: V) => type(v).lane === 'sum';
@@ -2460,10 +2482,13 @@ function lowerOnce(
     } else if (i.k === 'loop')
       refuse([...i.init, ...i.body.yields].find(sum), 'carried by a loop');
     else if (i.k === 'region') {
+      // A filter yields a boolean predicate and the original element.
+      // Only the element may be a sum, just as in a build.
+      const ys = i.regions[0].yields;
       if (
-        i.op === 'build' &&
-        i.regions[0].yields.length === 1 &&
-        type(i.regions[0].yields[0]).shape.length === 0
+        ((i.op === 'build' && ys.length === 1) ||
+          (i.op === 'filter' && ys.length === 2 && type(ys[0]).lane === 'boolean')) &&
+        type(ys.at(-1)!).shape.length === 0
       ) {
         refuse(i.args.find(sum), 'used as a length');
         return;
@@ -2488,7 +2513,10 @@ function lowerOnce(
     // depend on an expected type. Keep sharing all other expressions.
     if (interval || !options.runtimeLengths) expected = undefined;
     const recursive =
-      typeof expected === 'object' && expected.kind === 'held-list';
+      typeof expected === 'object' && expected.kind === 'held-list'
+        ? expected
+        : undefined;
+    const tree = recursive?.single ? recursive.elements : undefined;
     if (expected !== undefined) {
       switch (e.operator) {
         case 'List':
@@ -2496,12 +2524,18 @@ function lowerOnce(
         case 'Tuple':
           if (recursive) expected = undefined;
           break;
+        case 'Join':
+        case 'ListJoin':
+          // Join concatenates stacks before folding the result as one child.
+          if (tree) {
+            expected = { kind: 'held-list', elements: tree };
+            break;
+          }
+          // fall through
         case 'Block':
         case 'Typed':
         case 'If':
         case 'Which':
-        case 'Join':
-        case 'ListJoin':
           // A type with no flat lane must leave the existing inference
           // for rows and mixed shapes alone.
           if (!recursive && contextualLane(expected) === undefined)
@@ -2511,6 +2545,8 @@ function lowerOnce(
           expected = undefined;
       }
     }
+    const bindingTree = treeInitializer === e;
+    treeInitializer = undefined;
     const listRead = sumListRead === e;
     sumListRead = undefined;
     const admitted = entryResult || sumRead === e;
@@ -2525,14 +2561,26 @@ function lowerOnce(
       sumAdmitted.pop();
       sumNodes.pop();
     }
+    // The two sides of a conditional must already have the folded
+    // type when they join. An existing scalar keeps its presence flag.
+    if (
+      tree &&
+      v !== undefined &&
+      (type(v).lane !== 'held' || type(v).shape.length !== 0)
+    ) {
+      if (!fitsHeldCell(tree, type(v), constant(v)))
+        decline(e, 'a value outside the declared recursive type');
+      return b.op('tree.fold', [v], { lane: 'held', shape: [], proven: tree });
+    }
     if (
       v !== undefined &&
       type(v).lane === 'held' &&
       !entryResult &&
+      !(bindingTree && type(v).shape.length === 0 && !type(v).mayMiss) &&
       !recursive
     ) {
-      // A folded value can only be returned, placed in a checked
-      // constructor, or read by an accessor of its known outer shape.
+      // Outside a binding, return or checked constructor, only an
+      // accessor of the known outer shape can read a folded value.
       const parent = sumNodes.at(-1);
       const reads = type(v).shape.length
         ? [
@@ -3135,7 +3183,9 @@ function lowerOnce(
     const answer = handled(e);
     if (typeof answer === 'string') decline(e, answer);
     if (answer !== undefined)
-      return entryResult ? wholeRows(answer, undefined, true) : value(answer, want);
+      return entryResult
+        ? wholeRows(answer, undefined, true)
+        : value(answer, want);
     // A closed form is computed with the library's operators.
     if ((e.operator === 'D' || e.operator === 'Integrate') && facts(e).answered)
       decline(
@@ -3301,7 +3351,11 @@ function lowerOnce(
               ? expected.elements
               : tupleBody(expected);
         const part = (op: Expression, i: number) =>
-          value(op, true, fields?.length === e.nops ? fields[i].type : undefined)!;
+          value(
+            op,
+            true,
+            fields?.length === e.nops ? fields[i].type : undefined
+          )!;
         const parts =
           e === rootTuple
             ? withMaterializedMatrices((keep) =>
@@ -3847,8 +3901,8 @@ function lowerOnce(
             : undefined;
         if (kept !== undefined)
           return b.constant(type(kept).fields!.length, 'integer');
-        // Of a string (its static type): the number of its characters.
-        if (e.nops === 1 && isSubtype(e.ops[0].type.type, 'string')) {
+        // Of a string: the number of its characters.
+        if (e.nops === 1 && stringOperand(e.ops[0])) {
           const s = scalar(e.ops[0]);
           if (type(s).lane !== 'string') decline(e, '`Length` of a non-string');
           return apply(e, ofOp('text.length'), [s]);
@@ -3966,7 +4020,7 @@ function lowerOnce(
       case 'EndsWith':
         // Of strings: the rows of the string lane (CE-1530); of lists, the
         // list operators (CE-1531).
-        if (isSubtype(e.ops[0].type.type, 'string')) break;
+        if (stringOperand(e.ops[0])) break;
         return lists.collection(e);
       case 'Matrix':
       case 'Transpose':
@@ -6640,18 +6694,10 @@ function lowerOnce(
       }
       if (sum && t === undefined && !tuples.has(x) && !tuples.has(y))
         t = sumOf(type(x), type(y));
-      // Only an immutable list literal is known to be a plain JS array.
-      // A host input can be a typed array with the same numeric shape.
       if (
         t?.lane === 'sum' &&
         t.shape.length === 0 &&
-        [x, y].some(
-          (v) =>
-            type(v).shape.length > 0 &&
-            (tuples.has(v) ||
-              !knownElements.has(v) ||
-              b.producers.get(v)?.k !== 'list')
-        )
+        [x, y].some((v) => type(v).shape.length > 0 && !plainList(v))
       )
         t = undefined;
       // Arms of two ranks, or a tuple and a list, have no settled shape;
@@ -6679,6 +6725,8 @@ function lowerOnce(
       c.region.yields.push(widenIn(c.region, y, t));
       outs.push(keep(x, b.newValue(t)));
       const out = outs[outs.length - 1];
+      if (sums && t.shape.length === 1 && plainList(x) && plainList(y))
+        plainChoices.add(out);
       if (gated) {
         rowsParams.add(out);
         rowsElements.set(
@@ -7274,6 +7322,8 @@ function lowerOnce(
   ): { then: Narrowing[]; else: Narrowing[] } => {
     const direct = sumTests.get(test);
     if (direct !== undefined) {
+      // The other arm stays folded, retaining the leaf refinement.
+      if (type(direct.v).lane === 'held') return { then: [direct], else: [] };
       const all = type(direct.v).arms!.map((a) => sumArm(a)!);
       return {
         then: [direct],
@@ -7302,17 +7352,32 @@ function lowerOnce(
     for (const n of ns) {
       const x = lookup(n.name)?.binding;
       if (x === undefined || x.v !== n.v || n.kinds.length === 0) continue;
+      if (type(n.v).lane === 'held') {
+        // Read the dynamic length inside the guard. The view itself
+        // shares the original array and the alias of its children.
+        const length = b.op('tree.length', [n.v], scalarType('integer'));
+        const view = withShape(type(n.v), [{ v: length }]);
+        const v = b.op('sum.take.list', [n.v], view);
+        taken.push([x, n.v, v]);
+        x.v = v;
+        continue;
+      }
       const arms = type(n.v).arms!.filter((a) => n.kinds.includes(sumArm(a)!));
-      const v =
-        arms.length === 1
-          ? b.op(
-              sumArm(arms[0]) === 'list'
-                ? 'sum.take.list'
-                : `sum.take.${arms[0].lane}`,
-              [n.v],
-              arms[0]
-            )
-          : b.op('sum.rest', [n.v], { lane: 'sum', shape: [], arms });
+      let v: V;
+      if (arms.length !== 1)
+        v = b.op('sum.rest', [n.v], { lane: 'sum', shape: [], arms });
+      else {
+        const arm = arms[0];
+        const op = sumArm(arm) === 'list' ? 'list' : arm.lane;
+        // Read the selected array's own length only inside this branch.
+        const view =
+          arm.shape[0] === 'carried'
+            ? withShape(scalarType(arm.lane), [
+                { v: b.op('sum.length', [n.v], scalarType('integer')) },
+              ])
+            : fieldValueType(arm);
+        v = b.op(`sum.take.${op}`, [n.v], view);
+      }
       taken.push([x, n.v, v]);
       x.v = v;
     }
@@ -7487,7 +7552,16 @@ function lowerOnce(
       decided === false &&
       (rest.length > 0 || otherwise !== undefined || first !== undefined)
     )
-      return conditional(node, rest, otherwise, want, first, start, whole, expected);
+      return conditional(
+        node,
+        rest,
+        otherwise,
+        want,
+        first,
+        start,
+        whole,
+        expected
+      );
     // A test decided false by IR types, with no arm after it and no value
     // read (a statement `if` of no `else`, in a loop over the keys of a
     // dictionary literal): nothing is evaluated, as in the interpreter.
@@ -8026,9 +8100,9 @@ function lowerOnce(
           frame.names.set(n, { v, role: 'constant' });
           return void (result = v);
         }
-        // A sum (`IRType.arms`): a local that holds the value, which no
+        // A sum or a folded tree is a local that holds the value, which no
         // statement writes.
-        if (type(v).lane === 'sum') {
+        if (type(v).lane === 'sum' || type(v).lane === 'held') {
           if (e.ops.some((y) => facts(y).writes.has(n)))
             decline(
               s,
@@ -8344,10 +8418,11 @@ function lowerOnce(
           // type (`let b: list<string> = []`, `Figure(…, [])`; CE-1918).
           // The value of a local of no stated type can be a sum
           // (`moved()`).
+          if (typeName === 'unknown') treeInitializer = value;
           const v = wholeRows(
             typeName === 'unknown' ? moved(value) : value,
             typeName === 'unknown'
-              ? tupleContext ?? value.type.type
+              ? (tupleContext ?? value.type.type)
               : ce.type(typeName).type
           );
           if (rebuilt && (!scalarLocal || type(v).shape.length > 0)) {
@@ -9264,6 +9339,7 @@ function lowerOnce(
     rowWidths,
     rowCounts,
     rowsLaneOf,
+    at,
     apply,
     type,
     constant,

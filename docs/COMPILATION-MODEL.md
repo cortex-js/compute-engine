@@ -1432,11 +1432,12 @@ and dispatch"). It comes from the declared or inferred static type of the
 value and from the literal structure of its operands. The compiler does not
 follow the paths of control flow to find a shape. The rule has six parts.
 
-One exception, on JavaScript: the code tests a type where the program writes
-the test (`v is boolean`), for a value that is a number, a boolean, a string
-or one fixed-width numeric list literal selected by a conditional. No operator chooses its
-code from a run-time type. "A value of a type known only when the code
-runs", at the end of this section, gives the details.
+On JavaScript the code can test a type where the program writes the test.
+This applies to a conditional that selects a number, boolean, string or
+flat numeric list (`v is boolean`) and to a present tree
+built by a fold (`root is list`). No operator chooses its code from a
+run-time type. See "Building a recursive value in a fold" and "A value of
+a type known only when the code runs" below.
 
 A check of a value is a different thing from a test of a shape, and it is
 judged by its cost. An operation that costs one or a few machine operations
@@ -1803,12 +1804,53 @@ choice of implementation based on a child's type. A flat fold such as
 `Join([d], s)` can still use the integer lane if the alias accepts every
 integer. Recursive results have no numeric batch form.
 
+An immutable local with inferred type can hold a present tree. Bind
+`root` to `AssertPresent(At(stack, 1))`. For the example above,
+`if root is list { length(root) } else { 0 }` gives 2. Only the arm where
+the test proves a list can read the children. Bind another local to
+`AssertPresent(At(root, 1))` there and test it independently. A leaf and
+an empty node both have degree zero, but only the node passes the test.
+This requires an alias with an integer leaf and a list of the same alias.
+A possibly missing child, a mutable local or an unguarded `Length(root)`
+still declines.
+
+A named JavaScript function can take a present tree and return one
+under the same declared alias. This includes a recursive call. For
+example, given a binary tree, these functions pass it through and
+count its leaves.
+
+```epsil
+function echoTree(t: tree) -> tree { t }
+function leaves(t: tree) -> integer {
+  if t is list { leaves(t[1]?!) + leaves(t[2]?!) } else { 1 }
+}
+```
+
+The alias does not promise two children. Each `?!` asserts presence at
+the read. An unchecked call such as `leaves(t[1])` declines.
+
+At a typed argument or result, a list of trees can stand for one node.
+The compiler checks each child against the same alias and each constant
+leaf against the declared refinement. This applies separately in each
+arm of a conditional. For the binary tree above, the following function
+returns `[[0, 0], 0]`.
+
+```epsil
+function mirror(t: tree) -> tree {
+  if t is list { [mirror(t[2]?!), mirror(t[1]?!)] } else { 0 }
+}
+```
+
+The result `[t, t]` can share a child. An unproven leaf, a possibly
+absent child, a distinct alias with the same definition or a recursive
+host input still declines.
+
 ### A value of a type known only when the code runs
 
 On `javascript` (not in the `bigint` mode), an `If` or a `Which` whose arms
 belong to distinct kinds compiles when the program only moves or tests
 its value. The kinds are number (integer or real), boolean, string and
-one flat numeric list literal of known width. The value in the code is the value of the arm taken, with no box and
+one flat numeric list. The code uses the value of the arm taken, with no box and
 no tag. With `x: real` and
 
 ```
@@ -1834,12 +1876,46 @@ The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
   `[0, true, true]` at `n = 3`. The list can be returned, held in a local,
   passed to a function that holds it whole, mapped over, counted with
   `Length` or read at one position with `At`, `First`, `Second`, `Third`
-  or `Last`. A selection outside the list gives `undefined`. A selection
+  or `Last`. `Reverse`, `Take`, `Drop`, `Rest` and `Most` move whole elements
+  and preserve their alternatives for a later test. A list-valued element
+  stays in one position. A selection outside the list gives `undefined`. A selection
   that can miss needs `AssertPresent` or a present fallback with `Coalesce`
   before a type test. `IsMissing` tests for absence directly.
 - an argument of a parameter of a user function that holds the type of its
   argument: a parameter of no stated type, of type `any`, or of a union type
   (R4). The function is compiled once for the value.
+
+For the mixed list `L` produced by the `Map` above at `n = 3`,
+`Filter(L, v ↦ v is boolean)` gives `[true, true]` and
+`Fold((a, v) ↦ a + If(v is boolean, 1, 0), 0, L)` gives `2`.
+With `p = v ↦ v is boolean`, `Count(L, p)` and `CountIf(L, p)` give 2,
+`Any(L, p)` gives true, `All(L, p)` gives false and `IndexWhere(L, p)`
+gives 2, the first matching position. `Count(L)` and `IsEmpty(L)`
+read only the length. Without a predicate, `Any` and `All` still require
+boolean elements. The predicate must return a boolean. The filtered list keeps the input
+element type, so a subsequent callback must still test an element before
+using it as a number. A seeded fold can bind a mixed element while its
+accumulator keeps a single type. A seedless reduction over the same list
+declines because its first element would become the accumulator.
+
+On JavaScript, `Find(L, p)` on a mixed list returns the first matching
+element, or `undefined` when nothing matches. A materialized list can
+happen to contain only numbers, in which case the interpreter can report
+the miss as `NaN`. Both spellings denote absence. A type test on the result
+requires a present fallback with `Coalesce` or a check with `AssertPresent`.
+The predicate does not narrow the result type.
+
+A list arm can be a literal or an array the compiler builds, including a
+numeric `Range`, `Map` or `Filter` of variable length. For example, after
+`let v = if n == 1 { false } else { 1..n }`, the expression
+`if v is list { length(v) } else { 0 }` gives 0, 2 and 3 at integer inputs
+1, 2 and 3. Only the list branch reads the array length.
+Two numeric lists of different lengths can share one list arm.
+For example, `If(n == 1, False, If(n == 2, [1, 2], [1]))` gives
+`false`, `[1, 2]` and `[1]` at the same inputs.
+A named function can return the same choice, with an inferred result or
+a declaration such as `boolean | list<integer>`. A fixed width in the
+declaration still requires proof of that width in the body.
 
 A list arm takes one position in the enclosing list. For example,
 `If(n == 0, 0, [1])` gives `0` or `[1]`. A copying `ReplaceAt` can introduce
@@ -1867,6 +1943,10 @@ flow: the condition of the conditional whose arm it lowers. It does not
 follow an assignment or a test stored in a local:
 `let b = v is boolean; if b { 0 } else { v + 1 }` declines.
 
+In a callback over mixed elements, `v is string` selects the string forms of
+`Length`, `StartsWith` and `EndsWith` in the matching branch. For example,
+`if v is string { length(v) } else { 0 }` gives 3 for `"a🌱b"`.
+
 **Every other read declines**, so the program can compile where it tests the
 value first: an operand of an operator (`g(x) + 1`, `g(x) == 1`, `!g(x)`,
 `sin(g(x))`), a condition, an element of a tuple or of a
@@ -1878,18 +1958,13 @@ whose value is an operand is not made such a value at all, and keeps the
 cause "arms of two types". These cases decline too:
 
 - an arm that is a host list, a nested list, a tuple, a record, a complex
-  number, a colour or `Nothing`, or two list alternatives of different
-  widths within one sum (R3);
+  number, a colour or `Nothing` (R3);
 - `v is integer` where the number can be a real (`if x > 0 { x } else
   { "neg" }`): one test does not tell an integer from a real;
 - a write of `v` in the arm that a test of `v` selects, a loop that writes a
   local declared with the union, and a local of no stated type that a
   statement writes;
 - a recursive function whose declared result is the union;
-- an operation of a string arm that the lowering selects from the static
-  type of its operand, which stays the union in the arm:
-  `if v is string { length(v) } else { v }` declines ("a scalar where a list
-  is required"); `v == "neg"` in that arm compiles;
 - an input declared with the union (R4), `glsl`, `interval-js` and the
   `bigint` mode ("arms of two types").
 
@@ -4724,6 +4799,13 @@ host call or a random draw. The source is computed first, then the callback
 runs once. For example, `First(Map(x ↦ hostSq(x t), [1, 2, 3]))` calls
 `hostSq` once. When the bounds are unknown, an effectful callback can still
 run for every position instead of just the one read.
+
+On GLSL a pure predicate over a source of known length can feed a count
+directly. `Count(A, p)`, `Length(Filter(A, p))`, `Count(Filter(A, p))` and
+`IsEmpty(Filter(A, p))` scan the source without allocating the filtered
+list. This also works for `Any`, `All`, `Contains` and `Element` on a
+fixed-length numeric list. These tests can scan every element. Returning
+the filtered list still requires a run-time length and declines.
 
 Where one reader
 reads it, a view whose callback has no effect and cannot fail builds no array:

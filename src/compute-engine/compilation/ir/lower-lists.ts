@@ -361,6 +361,7 @@ export function listLowering(cx: Lowering) {
     // An element of a list of tuples is a tuple.
     const axis = cx.tuples.get(l);
     return {
+      list: l,
       length: typeof n === 'number' ? integer(n) : n.v,
       at: (k) => {
         const x = b.op(
@@ -1290,7 +1291,9 @@ export function listLowering(cx: Lowering) {
         e,
         `\`${e.operator}\` of a function that is not a literal of one parameter`
       );
-    const s = source(!filter && isFunction(e, 'Map') ? cx.moved(l) : l);
+    const s = source(
+      filter ? cx.listOperand(l) : isFunction(e, 'Map') ? cx.moved(l) : l
+    );
     // The element of a list that the interpreter holds is a value that it
     // holds (`heldList()`): a search can read it as a list (CE-646).
     const held = heldList(l);
@@ -2429,7 +2432,7 @@ export function listLowering(cx: Lowering) {
    *  declines. */
   const quantifier = (e: Fn): V => {
     const effects = b.changes();
-    const s = source(e.ops[0]);
+    const s = source(e.nops === 1 ? e.ops[0] : cx.listOperand(e.ops[0]));
     let kept: V;
     if (e.nops === 1) kept = over(e, s, '', (x) => x, true, e);
     else {
@@ -3447,8 +3450,10 @@ export function listLowering(cx: Lowering) {
     if (cx.interval) decline(e, '`Reduce` by a function on interval-js');
     const { names, body, site } = literalOf(e, e.ops[1], 2);
     const effects = b.changes();
-    const s = source(e.ops[0]);
     const seedless = e.nops === 2;
+    // With a seed only the current element can be a sum. Without
+    // one the first element would also become the accumulator.
+    const s = source(seedless ? e.ops[0] : cx.listOperand(e.ops[0]));
     const seed = e.ops[2];
     const empty = !seedless && isFunction(seed, 'List') && seed.nops === 0;
     const init = seedless
@@ -3487,7 +3492,14 @@ export function listLowering(cx: Lowering) {
           const before = unrolled;
           const result = cx.attempt(
             () =>
-              over(e, s, names[1], () => cx.value(cx.moved(item))!, false, body),
+              over(
+                e,
+                s,
+                names[1],
+                () => cx.value(cx.moved(item))!,
+                false,
+                body
+              ),
             (r) => type(r.yields[0]).lane === 'sum',
             () => (unrolled = before)
           );
@@ -4101,6 +4113,7 @@ export function listLowering(cx: Lowering) {
     }
     // The operators of a list.
     const effects = b.changes();
+    const byIndex = h === 'CountIf' || h === 'IndexWhere' || h === 'Find';
     const s =
       h === 'Append' ||
       h === 'DeleteAt' ||
@@ -4111,16 +4124,14 @@ export function listLowering(cx: Lowering) {
       h === 'DropWhile' ||
       h === 'FlatMap' ||
       h === 'Scan' ||
-      h === 'CountIf' ||
-      h === 'Find' ||
-      h === 'IndexWhere' ||
+      byIndex ||
       h === 'Position' ||
       h === 'ArgMax' ||
       h === 'ArgMin' ||
       h === 'MaxBy' ||
       h === 'MinBy' ||
       h === 'RandomSample'
-        ? source(e.ops[0])
+        ? source(byIndex ? cx.listOperand(e.ops[0]) : e.ops[0])
         : undefined;
     if (s === undefined) return undefined;
     // The interpreter's list is lazy: it reads the elements it needs only.
@@ -4297,21 +4308,28 @@ export function listLowering(cx: Lowering) {
     }
     if (h === 'CountIf') return listSource(where(e, s, e.ops[1])).length;
     if (h === 'IndexWhere' || h === 'Find') {
-      if (h === 'Find') {
+      const mixed =
+        h === 'Find' && s.list !== undefined && type(s.list).lane === 'sum'
+          ? s.list
+          : undefined;
+      const numeric = h === 'Find' && mixed === undefined;
+      if (numeric) {
         const x = elementOf(s);
         if (type(x).shape.length > 0 || !isSubLane(type(x).lane, 'real'))
           decline(e, '`Find` in a list of other than real numbers');
       }
       const kept = where(e, s, e.ops[1]);
-      return when(
+      const result = when(
         e,
         'Less',
         zero,
         listSource(kept).length,
-        () =>
-          h === 'Find' ? s.at(head(kept)) : int(e, 'Add', head(kept), one),
-        () => (h === 'Find' ? b.constant(NaN, 'real') : zero)
+        () => (numeric ? s.at(head(kept)) : int(e, 'Add', head(kept), one)),
+        () => (numeric ? b.constant(NaN, 'real') : zero)
       );
+      // For a mixed list, read at the index given by IndexWhere. At
+      // marks the element possibly absent and returns undefined at zero.
+      return mixed === undefined ? result : cx.at(e, mixed, result);
     }
     if (h === 'ArgMax' || h === 'ArgMin' || h === 'MaxBy' || h === 'MinBy')
       return extremum(e, s);
@@ -4556,9 +4574,13 @@ export function listLowering(cx: Lowering) {
     const other = more(e);
     if (other !== undefined) return other;
     const effects = b.changes();
-    const s = source(e.ops[0]);
+    // A slice moves whole elements. A count reads only the length.
+    const lengthOnly = h === 'Count' || h === 'IsEmpty';
+    const s = source(
+      lengthOnly || SLICES.has(h) ? cx.listOperand(e.ops[0]) : e.ops[0]
+    );
     const n = s.length;
-    if (h === 'Count' || h === 'IsEmpty')
+    if (lengthOnly)
       return h === 'Count' ? n : cx.apply(e, 'Equal', [n, integer(0)]);
     // The interpreter's list is lazy: it reads the elements kept only.
     if (b.changes() > effects) decline(e, `${h} of a list with an effect`);

@@ -260,10 +260,14 @@ describe('IR: Any, All, Contains and IndexOf', () => {
     expect(failure(() => js(json))).toMatch(cause);
   });
 
-  test('GLSL and the interval mode decline them', () => {
-    expect(failure(() => js(['Contains', 'L3', 'x'], { to: 'glsl' }))).toMatch(
+  test('GLSL counts matches but declines the first matching index', () => {
+    expect(js(['Contains', 'L3', 'x'], { to: 'glsl' }).code).toBeDefined();
+    expect(failure(() => js(['IndexOf', 'L3', 'x'], { to: 'glsl' }))).toMatch(
       /the region `filter`/
     );
+  });
+
+  test('the interval mode declines Any', () => {
     expect(
       failure(() => js(['Any', ['Greater', 'L3', 0]], { to: 'interval-js' }))
     ).toMatch(/Any on interval-js/);

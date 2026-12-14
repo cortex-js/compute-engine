@@ -970,6 +970,9 @@ const cse: Pass = (p, rows) => {
     if (!fx.mergeable(i)) return undefined;
     if (i.k === 'const') return literalKey(i.value);
     if (i.k === 'numbers') return numbersKey(i);
+    // The same integer leaf can belong to two distinct tree aliases.
+    if (i.k === 'op' && i.op === 'tree.fold')
+      return `o tree.fold ${laneKey(p.types[i.out])} ${i.args[0]}`;
     if (i.k === 'op') return `o ${i.op} ${i.args.join(',')}`;
     // A record by its whole type: its nominal name, the names and the
     // types of its fields.
@@ -2417,8 +2420,9 @@ const filters = (
       for (const s of counts) renamed.set(s.i, found);
       continue;
     }
-    if (!staticOnly && lists.length === 0 && (counts.length > 0 || yielded)) {
-      // A count.
+    // A count needs only the source bounds, also on a shader. Unlike
+    // the search above, its loop has no early exit.
+    if (lists.length === 0 && (counts.length > 0 || yielded)) {
       const { zero, one, hi } = bounds(n, out);
       const [c, next, more] = [
         fresh(p, scalarType('integer')),

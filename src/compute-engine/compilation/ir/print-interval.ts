@@ -123,6 +123,7 @@ export const JS_INTERVAL: Syntax = Object.freeze({
   returnEntryCall: true,
   ...JS,
   updateList: undefined,
+  prefix: undefined,
   shortLoop: undefined,
   // A list of two or more points is the array of their numbers, made into
   // points once (`_IA.points()`): a list of constants is about as long as

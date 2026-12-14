@@ -13,6 +13,7 @@
 import {
   argsOf,
   heldCell,
+  treeCell,
   fitsHeldCell,
   elementType,
   elementIndex,
@@ -79,6 +80,8 @@ export function passChecksOn(): boolean {
 export function verify(p: Program, rows: readonly OperatorRow[]): void {
   const defined = new Set<V>();
   const constants = new Map<V, number>();
+  // The list alternative whose length each sum.length or tree.length read.
+  const listLengths = new Map<V, V>();
   /** The record and the field index of each `field.len`. */
   const fieldLengths = new Map<V, readonly [V, number]>();
   const fail = (what: string): never => {
@@ -120,8 +123,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         ].includes(t.lane)
       )
         fail(`v${v}: lane ${t.lane}`);
-      if (t.lane === 'held' && !heldCell(t))
-        fail(`v${v}: invalid folded type`);
+      if (t.lane === 'held' && !heldCell(t)) fail(`v${v}: invalid folded type`);
       // A sum: two or more arms of different kinds, scalar or in a flat list.
       if ((t.lane === 'sum') !== (t.arms !== undefined))
         fail(`v${v}: arms of ${typeToString(t)}`);
@@ -131,6 +133,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           t.shape.length > 1 ||
           kinds.length < 2 ||
           kinds.includes(undefined) ||
+          t.arms!.some((a) => typeof a.shape[0] === 'object') ||
           new Set(kinds).size !== kinds.length
         )
           fail(`v${v}: the sum ${typeToString(t)}`);
@@ -306,6 +309,45 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           });
           return;
         }
+        if (i.op === 'tree.fold') {
+          const cell = treeCell(type(i.out));
+          const [v] = i.args;
+          if (
+            !cell ||
+            i.args.length !== 1 ||
+            !fitsHeldCell(cell, type(v), constant(v))
+          )
+            fail('tree.fold: expected a proven leaf or list of children');
+          return;
+        }
+        // The list view must use the length of this very tree.
+        if (
+          i.op === 'tree.length' ||
+          ((i.op === 'sum.is.list' || i.op === 'sum.take.list') &&
+            type(i.args[0]).lane === 'held')
+        ) {
+          const cell = treeCell(type(i.args[0]));
+          const out = type(i.out);
+          if (!cell || i.args.length !== 1)
+            fail(`${i.op}: expected a present tree`);
+          if (i.op === 'sum.take.list') {
+            const n = out.shape[0];
+            if (
+              out.shape.length !== 1 ||
+              typeof n !== 'object' ||
+              listLengths.get(n.v) !== i.args[0] ||
+              out.mayMiss ||
+              heldCell(out) !== cell
+            )
+              fail('sum.take.list: expected the children of the tree');
+          } else {
+            const length = i.op === 'tree.length';
+            if (!equal(out, scalarType(length ? 'integer' : 'boolean')))
+              fail(`${i.op}: invalid tree operation result`);
+            if (length) listLengths.set(i.out, i.args[0]);
+          }
+          return;
+        }
         // A read of a sum (`sum.is.<kind>`, `sum.take.<lane>`, `sum.rest`):
         // of a sum, or of a value of one arm (a pass can replace the sum
         // with the value of the arm taken); `sum.rest` gives a sum of
@@ -332,8 +374,15 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               : sumArm(t) === undefined)
           )
             fail(`${i.op}: its operand is ${typeToString(t)}`);
+          if (i.op === 'sum.length') {
+            if (!(t.arms ?? [t]).some((a) => sumArm(a) === 'list'))
+              fail('sum.length: expected a list alternative');
+            listLengths.set(i.out, i.args[0]);
+          }
           if (i.op === 'sum.take.list') {
+            const n = out.shape[0];
             if (
+              (typeof n === 'object' && listLengths.get(n.v) !== i.args[0]) ||
               sumArm(out) !== 'list' ||
               (t.lane === 'sum' && !isSubType(out, t, constant))
             )

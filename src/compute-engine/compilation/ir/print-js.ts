@@ -771,6 +771,38 @@ export const JS: Syntax = deepFreeze({
       body(index)
     );
   },
+  prefix: {
+    // The seed can be shared, hoisted or supplied by the host.
+    start: (seed) => `Array.from(${seed}).reverse()`,
+    update: (stack, kept, drop, items, variable) => [
+      guard(`(${kept} + ${items.length})`, 'a list'),
+      // pop() on an empty array is a no-op, as for a clipped Drop.
+      ...(drop <= 2
+        ? Array<string>(drop).fill(`${stack}.pop();`)
+        : [`${stack}.length = ${kept};`]),
+      // A negative count consumes the low end of the private array.
+      // Compact when discarded cells outnumber live ones, or before
+      // pushing would exceed the array limit.
+      ...(variable
+        ? [
+            `if (${stack}.length > 2 * ${kept} || ` +
+              `${stack}.length + ${items.length} >= 4294967296) ` +
+              `${stack} = ${stack}.slice(${stack}.length - ${kept});`,
+          ]
+        : []),
+      `${stack}.push(${items.reverse().join(', ')});`,
+    ],
+    // A Take starting at zero consumes the top in order. This includes
+    // a negative count clipped to the entire list. A later start reads
+    // the opposite end, which the new logical length excludes.
+    take: (stack, start, index) =>
+      `(${start} === 0 ? ${stack}.pop() : ` +
+      `${stack}[${stack}.length - 1 - (${index})])`,
+    finish: (stack, length) =>
+      length === undefined
+        ? `${stack}.reverse();`
+        : `${stack}.reverse().length = ${length};`,
+  },
   updateList: (list, length, body) => {
     const k = `${list}_j`;
     return [
@@ -811,6 +843,7 @@ export const JS: Syntax = deepFreeze({
 export const JS_BIGINT: Syntax = deepFreeze({
   ...JS,
   updateList: undefined,
+  prefix: undefined,
   shortLoop: undefined,
   ops: {
     'add.int': '($0 + $1)',

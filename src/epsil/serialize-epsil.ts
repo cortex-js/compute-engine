@@ -1981,7 +1981,9 @@ export function serializeEpsil(
       serializePattern(expr),
   };
 
-  function serializeDictionaryEntry(entry: MathJsonExpression): FormattingBlock {
+  function serializeDictionaryEntry(
+    entry: MathJsonExpression
+  ): FormattingBlock {
     if (operator(entry) === 'KeyValuePair' && nops(entry) === 2)
       return serializeEntry(entry);
     // The parser lowers `[key]: value` to a one-pair dictionary merge.
@@ -1990,12 +1992,17 @@ export function serializeEpsil(
       const list = operand(from, 1);
       const pair = operand(list, 1);
       if (
-        operator(from) === 'DictionaryFrom' && nops(from) === 1 &&
-        operator(list) === 'List' && nops(list) === 1 &&
-        operator(pair) === 'Tuple' && nops(pair) === 2
+        operator(from) === 'DictionaryFrom' &&
+        nops(from) === 1 &&
+        operator(list) === 'List' &&
+        nops(list) === 1 &&
+        operator(pair) === 'Tuple' &&
+        nops(pair) === 2
       )
         return fmt.line(
-          '[', serializeExpression(operand(pair, 1)), ']: ',
+          '[',
+          serializeExpression(operand(pair, 1)),
+          ']: ',
           serializeExpression(operand(pair, 2))
         );
     }
@@ -2014,12 +2021,15 @@ export function serializeEpsil(
     if (operator(body) === 'Block') {
       // A single ungrouped pair after an arrow is diagnosed as a
       // dictionary return. An explicit do preserves the pair.
-      const pair = nops(body) === 1 && operator(operand(body, 1)) === 'KeyValuePair';
+      const pair =
+        nops(body) === 1 && operator(operand(body, 1)) === 'KeyValuePair';
       return serializeBraceBlockStatement(pair ? 'do ' : '', body);
     }
     const value = serializeExpression(body);
     // Even a field read or a pipeline can start with a dictionary.
-    return value.serialize(0).startsWith('{') ? fmt.line('(', value, ')') : value;
+    return value.serialize(0).startsWith('{')
+      ? fmt.line('(', value, ')')
+      : value;
   }
 
   // A single `match` case: `pattern [if guard] => body`.
@@ -3409,18 +3419,24 @@ export function serializeEpsil(
       const arg = operand(expr, 1);
       // A negated type test has its own word form. Only splice a complete
       // type: TypeFrom can hold arbitrary text in hand-written MathJSON.
-      if (opName === 'Not' && operator(arg) === 'MatchesType' && nops(arg) === 2) {
+      if (
+        opName === 'Not' &&
+        operator(arg) === 'MatchesType' &&
+        nops(arg) === 2
+      ) {
         const type = operand(arg, 2);
-        const text = operator(type) === 'TypeFrom' && nops(type) === 1
-          ? stringValue(operand(type, 1))
-          : null;
+        const text =
+          operator(type) === 'TypeFrom' && nops(type) === 1
+            ? stringValue(operand(type, 1))
+            : null;
         if (text && isAnnotationText(text) && !text.includes('{')) {
           const subject = operand(arg, 1);
           const info = operatorInfo(subject);
           const value = serializeExpression(subject);
-          const base = info && info.precedence <= TYPE_TEST_PRECEDENCE
-            ? fmt.line('(', value, ')')
-            : value;
+          const base =
+            info && info.precedence <= TYPE_TEST_PRECEDENCE
+              ? fmt.line('(', value, ')')
+              : value;
           return options?.fancySymbols
             ? fmt.line('¬(', base, ' is ', text, ')')
             : fmt.line(base, ' is not ', text);

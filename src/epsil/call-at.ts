@@ -151,7 +151,8 @@ export function dictionaryAt(
           ? (token.value ?? undefined)
           : undefined;
   const isSeparator = (token: Token | undefined) =>
-    token?.type === 'OPERATOR' && (/^:(?![:=])/.test(token.text) || token.text === '->');
+    token?.type === 'OPERATOR' &&
+    (/^:(?![:=])/.test(token.text) || token.text === '->');
   // The keys of the entries of the literal, up to its closing brace.
   const written: string[] = [];
   let depth = 0;

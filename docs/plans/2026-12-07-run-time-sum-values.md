@@ -843,7 +843,78 @@ With fallback disabled and IR checks enabled, the two builders matched
 4,112 enumerated trees and 394 interpreter evaluations. Neither emitted a
 type test. The 25 existing emission checks matched `a4c2b19e2`.
 
-Each update still copies the stack. The copying cost in section 16 remains.
-Any future private storage optimization must preserve prefixes captured
-as children. Recursive functions and arbitrary recursive host inputs
-remain separate questions.
+At this stage each update still copied the stack. Recursive functions
+and arbitrary recursive host inputs remain separate questions.
+
+## 19. Fixed prefix replacement
+
+The numeric encoder in section 16 replaces two cells with three. The
+binary decoder replaces zero cells with one or two cells with one.
+Both now use the same private array optimization in JavaScript. The
+printer checks every use of the old stack after the passes. A previous
+stack kept as a child, a shared slice or a variable count keeps the
+immutable implementation (IR README, "Fixed prefix updates").
+
+On 2026-12-14 the two builders agreed with independent enumeration for
+4,112 trees. In 5,120 generated numeric cases, enabling the optimization
+gave the same results as disabling it. The variable-arity decoder emitted
+identical code in the two runs. Its numeric encoder benefited too.
+
+Median microseconds per call, using the same final IR printed with and
+without prefix updates, from source at `3f41dfb9f` plus this change.
+
+| Input | Ordinary | Private |
+| --- | ---: | ---: |
+| Binary chain, 4,096 branches, peak width 4,097 | 28,945 | 68.6 |
+| Binary chain, 4,096 branches, peak width 2 | 93.2 | 62.7 |
+| Balanced binary, 4,095 branches | 155.4 | 59.4 |
+| Ordered star, 4,096 children (unchanged control) | 9,957 | 9,977 |
+| Complete binary unranking, n = 29 | 9.30 | 4.24 |
+| Complete ordered unranking, n = 29 | 10.00 | 6.16 |
+
+The first four rows only decode synthetic words. The last two average a
+batch of 32 ranks from first to last, with the degree conversion for
+ordered trees. Each variant ran through the stored JavaScript loader in
+strict mode. Compilation, loading and checks were outside the timer.
+Four warmups, batches doubled to 5 ms or 65,536 calls, nine alternating
+samples. Node 26.13.0 arm64 on an Apple M5 Max, CE precision 21. The box
+lock covered the run, with load 3.3/6.3/6.0 to 3.5/6.3/6.0 on 18 cores.
+
+## 20. Grouping children with a signed count
+
+For the ordered decoder the step `Join([Take(s,d)], Drop(s,d))` now
+copies each child into its node once. The printer proves both slices
+partition the same stack at the same count. The existing Take loop pops
+a prefix or reads a suffix. Negative counts can leave unused slots at
+the low end of the reversed array. The next push compacts the live suffix
+when those slots outnumber it. The variable case excludes additional
+indexed reads and fixed nonzero drops. See the IR README, "Grouping a
+variable number of children".
+
+Both programs matched all 4,112 enumerated trees through size eight. An
+independent stack checked every word through length seven over the five
+integers from −2 to 2, once with zero pushing a leaf and once with zero
+grouping an empty list (195,312 comparisons). Negative and oversized
+counts, order after compaction and stored code have regression tests.
+
+Median microseconds per call on 2026-12-14. The baseline is the stored
+code from `40e0da989`, including the fixed prefix optimization. Both
+versions ran in the same process with the loader and timing procedure
+of section 19. Box lock load 10.5/8.0/6.3 to 10.4/8.0/6.3 on 18 cores.
+A run concurrent with browser tests was discarded.
+
+| Input | Fixed only | Paired slices |
+| --- | ---: | ---: |
+| Ordered star, 256 children | 34.71 | 1.29 |
+| Ordered star, 1,024 children | 512.14 | 5.01 |
+| Ordered star, 4,096 children | 8,411.46 | 19.27 |
+| 4,096 leaves then 4,096 counts of −1 | 37,117.92 | 68.28 |
+| Ordered chain, 4,096 single-child nodes | 57.72 | 62.33 |
+| Narrow binary chain, 4,096 branches (control) | 67.58 | 67.63 |
+| Complete ordered unranking, n = 29 | 5.90 | 5.55 |
+
+The single-child chain keeps only one stack cell. There is little copying
+to save and the extra bookkeeping costs about 8% on this input. Assigning
+the array length on each step was considerably slower. Consuming the cells
+in Take also avoids a second loop. Complete ordered unranking still copies
+a growing list during conversion of the traversal word to degrees.
