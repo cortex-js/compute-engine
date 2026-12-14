@@ -4354,9 +4354,9 @@ fixed width. The body must prove the declared result.
 **Two nets refuse every other read.**
 
 1. `value()` declines a node whose value is a sum unless its reader admitted it.
-   Indexing, Length and the slices in `SLICES` admit just the list with
-   `listOperand(x)`. A slice uses `reindexed()` to move each element with
-   its arms and its `mayMiss` flag intact. A reader
+   Indexing, Length, the slices in `SLICES`, Filter and a seeded fold admit
+   just the list with `listOperand(x)`. A slice uses `reindexed()` to move
+   each element with its arms and its `mayMiss` flag intact. A reader
    admits one operand with `cx.moved(x)` before it lowers it (the value of a
    local, the body of a function with an open result, an argument of a parameter
    that holds the type of its argument, the subject of `x is T`), or forwards
@@ -4365,9 +4365,11 @@ fixed width. The body must prove the declared result.
    The admission is for one node: `value()` clears it.
 2. `Builder.check` (`b.check` of `lower.ts`) declines, where an instruction is
    emitted, operations on a sum other than `sum.*`, selection (`atu`) and a read
-   in bounds (`elem`). Only a flat list or a build of scalar elements can
-   collect sums. A loop that carries one declines. A handler that reads a value
-   without `value()` meets this net.
+   in bounds (`elem`). A flat list, a build or a filter can collect scalar
+   sums. A filter yields a boolean and the original element, so its result
+   keeps every arm. A fold can read a sum at the current index, but a loop
+   that carries one declines. A handler that reads a value without
+   `value()` meets this net.
 
 **The test.** `matchesType()` of `lower-match.ts` gives `sumTest()` a name whose
 value is a sum. The type of the value at each arm is the members of its static

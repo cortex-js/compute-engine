@@ -328,6 +328,49 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       check(['IsMissing', ['At', reversed, 2]]);
     });
 
+    test('a seeded fold tests the current element and keeps a numeric accumulator', () => {
+      const test = ['MatchesType', 'v', ['TypeFrom', "'boolean'"]];
+      const step = ['Add', 'a', ['If', test, 1, 'v']];
+      const typed = ['Function', step, ['Typed', 'a', "'integer'"],
+        ['Typed', 'v', "'integer | boolean'"]];
+      for (const f of [typed, ['Function', step, 'a', 'v']]) {
+        check(['Fold', f, 7, map]);
+        check(['Fold', f, 7, ['Take', map, 0]]);
+        check(['Fold', f, 7, ['Filter', map, ['Function', test, 'v']]]);
+      }
+    });
+
+    test('Filter keeps the original values and their alternatives', () => {
+      const test = ['MatchesType', 'v', ['TypeFrom', "'boolean'"]];
+      const kept = ['Filter', map, ['Function', test, 'v']];
+      check(kept);
+      check(['Length', kept]);
+      check(['First', kept]);
+      check(['Map', ['Function', ['If', test, 1, 0], 'v'], kept]);
+      const mixed = ['Map', ['Function', ['If', ['Equal', 'i', 1],
+        "'first'", ['If', ['Equal', 'i', 2], 0, 'False']], 'i'], map[2]];
+      check(['Filter', mixed, ['Function', ['Not', test], 'v']]);
+    });
+
+    test('no implicit narrowing through a predicate or a loop', () => {
+      const ce = new ComputeEngine();
+      ce.declare('n', 'integer');
+      const predicate = ['Function', ['MatchesType', 'v', ['TypeFrom', "'number'"]], 'v'];
+      const kept = ['Filter', map, predicate];
+      for (const expr of [
+        ['Sum', kept],
+        ['Filter', map, ['Function', 'v', 'v']],
+        ['Fold', ['Function', ['Add', 'a', 'v'], 'a', 'v'], 0, kept],
+        ['Fold', ['Function', 'v', 'a', 'v'], 0, map],
+        ['Reduce', map, ['Function', 'a', 'a', 'v']],
+      ])
+        expect(() => compile(box(ce, expr), { fallback: false })).toThrow();
+      const missing = ['List', ['At', map, 2]];
+      expect(() =>
+        compile(box(ce, ['Filter', missing, predicate]), { fallback: false })
+      ).toThrow('possibly absent');
+    });
+
     test('materialized and direct reads of a Map', () => {
       for (const list of [
         map,
@@ -462,6 +505,16 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
         ['Declare', 'v', 'unknown', ['First', reversed]],
         ['If', ['MatchesType', 'v', ['TypeFrom', "'list'"]], ['Length', 'v'], 0],
       ]);
+    });
+
+    test('a filtered list arm is one element in a subsequent fold', () => {
+      const values = fold(['Range', 0, 'n']);
+      const test = ['MatchesType', 'v', ['TypeFrom', "'list'"]];
+      const kept = ['Filter', values, ['Function', test, 'v']];
+      check(kept);
+      const step = ['Add', 'a', ['If', test, ['First', 'v'], 'v']];
+      for (const list of [values, kept])
+        check(['Fold', ['Function', step, 'a', 'v'], 0, list]);
     });
 
     test('the explicit test restores the selected list and its width', () => {

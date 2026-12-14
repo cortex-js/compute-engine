@@ -1290,7 +1290,13 @@ export function listLowering(cx: Lowering) {
         e,
         `\`${e.operator}\` of a function that is not a literal of one parameter`
       );
-    const s = source(!filter && isFunction(e, 'Map') ? cx.moved(l) : l);
+    const s = source(
+      isFunction(e, 'Filter')
+        ? cx.listOperand(l)
+        : !filter && isFunction(e, 'Map')
+          ? cx.moved(l)
+          : l
+    );
     // The element of a list that the interpreter holds is a value that it
     // holds (`heldList()`): a search can read it as a list (CE-646).
     const held = heldList(l);
@@ -3447,8 +3453,10 @@ export function listLowering(cx: Lowering) {
     if (cx.interval) decline(e, '`Reduce` by a function on interval-js');
     const { names, body, site } = literalOf(e, e.ops[1], 2);
     const effects = b.changes();
-    const s = source(e.ops[0]);
     const seedless = e.nops === 2;
+    // With a seed only the current element can be a sum. Without
+    // one the first element would also become the accumulator.
+    const s = source(seedless ? e.ops[0] : cx.listOperand(e.ops[0]));
     const seed = e.ops[2];
     const empty = !seedless && isFunction(seed, 'List') && seed.nops === 0;
     const init = seedless

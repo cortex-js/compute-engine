@@ -18,6 +18,11 @@
   `Map(i ↦ If(i < 2, 0, True), Range(1, n))`. At `n = 3`, `Reverse(L)`
   now returns `[true, true, 0]` without falling back to the interpreter.
 
+- **JavaScript now compiles `Filter` and seeded `Fold` on lists of mixed
+  results** (#638). For the same `L` at `n = 3`,
+  `Filter(L, v ↦ v is boolean)` returns `[true, true]` and
+  `Fold((a, v) ↦ a + If(v is boolean, 1, 0), 0, L)` returns `2`.
+
 ## 0.222.0 _2026-12-14_
 
 ### Breaking Changes

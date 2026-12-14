@@ -1885,6 +1885,15 @@ The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
   argument: a parameter of no stated type, of type `any`, or of a union type
   (R4). The function is compiled once for the value.
 
+For the mixed list `L` produced by the `Map` above at `n = 3`,
+`Filter(L, v ↦ v is boolean)` gives `[true, true]` and
+`Fold((a, v) ↦ a + If(v is boolean, 1, 0), 0, L)` gives `2`.
+The predicate must return a boolean. The filtered list keeps the input
+element type, so a subsequent callback must still test an element before
+using it as a number. A seeded fold can bind a mixed element while its
+accumulator keeps a single type. A seedless reduction over the same list
+declines because its first element would become the accumulator.
+
 A list arm takes one position in the enclosing list. For example,
 `If(n == 0, 0, [1])` gives `0` or `[1]`. A copying `ReplaceAt` can introduce
 this choice, and `Join` can concatenate lists with compatible elements.

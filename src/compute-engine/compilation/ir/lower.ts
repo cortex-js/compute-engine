@@ -2462,10 +2462,13 @@ function lowerOnce(
     } else if (i.k === 'loop')
       refuse([...i.init, ...i.body.yields].find(sum), 'carried by a loop');
     else if (i.k === 'region') {
+      // A filter yields a boolean predicate and the original element.
+      // Only the element may be a sum, just as in a build.
+      const ys = i.regions[0].yields;
       if (
-        i.op === 'build' &&
-        i.regions[0].yields.length === 1 &&
-        type(i.regions[0].yields[0]).shape.length === 0
+        ((i.op === 'build' && ys.length === 1) ||
+          (i.op === 'filter' && ys.length === 2 && type(ys[0]).lane === 'boolean')) &&
+        type(ys.at(-1)!).shape.length === 0
       ) {
         refuse(i.args.find(sum), 'used as a length');
         return;
