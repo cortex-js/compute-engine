@@ -823,7 +823,13 @@ scalar declarations from function results that can include a fixed
 numeric list. The 25 emission checks above matched the pre-change output
 at `4e75cfd15`.
 
-**Next step.** Give list constructors an expected element
-type per use. Keep recursive references folded and require both families
+**Second production change.** The expected CE type travels with each
+use of a list constructor. The memo checks type identity before reusing
+a value. This replaces the temporary map for empty literals and covers
+typed fold steps, block results, conditional arms and joins. A shared
+empty literal can fill two tuple positions with different element types.
+The expectation alone proves nothing about a nonempty value.
+
+**Next step.** Keep recursive references folded and require both families
 to use the same path. Leave a universal source-type field and a second
 IR type graph out. The experiment found no need for either.

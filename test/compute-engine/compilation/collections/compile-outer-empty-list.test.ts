@@ -2,7 +2,7 @@
  * An outer variable whose value is the empty list compiles on JavaScript
  * (CE-1808; `compilation/ir/README.md`, "Lists"). The value of a free name
  * is lowered as a literal, and `List()` has no type of its own: it takes the
- * lane of its place in the type of the name (`placeEmptyLists()` of
+ * lane of its place in the type of the name (`contextualLane()` of
  * `lower.ts`), and it is a build of no element. A list of no stated element
  * type takes the integer lane. GLSL and the interval mode decline, as they
  * do for every list of a run-time length.
@@ -91,8 +91,7 @@ describe('an outer variable whose value is the empty list', () => {
   ])('%s', (source) => expectAgrees(source));
 
   test('two empty lists of two element types in one function', () => {
-    // The memo of the lowering has no entry for a placed `List()`: each
-    // one is of the lane of its own place.
+    // The memo distinguishes the two expected element types.
     expectAgrees(
       'let x: list<string> = []\nlet y: list<real> = []\nfunction f(t: real) { length(x) + length(y) + sum(y) + t }'
     );

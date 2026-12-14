@@ -3934,7 +3934,14 @@ an empty list of integers: `length(pts)` and `[...pts, t]` compile, and
 the compiled code itself takes the type of its place the same way (CE-1918):
 a field of a constructor of a named tuple type (`Figure(kind, geom, [])` in
 the body of a function, of the field `badOptions: list<string>`), and the
-value of a block local (`let b = []`, an empty list of integers). Any other `[]`
+value of a block local (`let b = []`, an empty list of integers).
+For flat lists the expected type follows the result of a block, the arms
+of a scalar conditional and the list operands of a join. In a fold from
+`[]` the accumulator parameter's declared list type gives that context
+to the step. Each use of a literal has its own context, so
+`let p: tuple<list<string>, list<real>> = ([], [])` gives the first list
+string elements and the second real elements. The existing restrictions
+on joining two arms of different lengths still apply. Any other `[]`
 of the program, which no place types, is an empty list of integers too (#638):
 `First(Tuple(List(), n))`, and an argument of a function
 (`g(xs: list<integer>) = length(xs)` in `g([]) + t`). An empty list of points

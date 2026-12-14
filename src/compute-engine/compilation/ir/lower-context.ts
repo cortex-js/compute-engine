@@ -616,7 +616,9 @@ export type Lowering = {
    *  the interpreter makes it canonical in the scope of the running
    *  block. */
   readonly scopes: Scope[];
-  value(e: Expression, want?: boolean): V | undefined;
+  /** The expected CE type belongs to this use. It guides constructors
+   *  such as an empty list and never proves a property of an operand. */
+  value(e: Expression, want?: boolean, expected?: Type): V | undefined;
   /** `x`, admitted for the next `value(x)` when its value is a sum
    *  (`IRType.arms`; CE-2563): the caller moves the value (a local, an
    *  argument, the value of a function) or tests its type. Any other read
@@ -636,7 +638,7 @@ export type Lowering = {
    *  `Block`, an `If`, a `Which`, a `Coalesce`, a `Typed` and a
    *  `WithRandomSeed` pass the admission to the operands that give their
    *  value. Every other read declines. */
-  wholeRows(e: Expression): V;
+  wholeRows(e: Expression, expected?: Type): V;
   /** The parameters of user functions that hold the IR type of their
    *  argument (`held()` of `lower-functions.ts`): a parameter of no stated
    *  type or of type `any` holding a record, a string, a colour, `Nothing`

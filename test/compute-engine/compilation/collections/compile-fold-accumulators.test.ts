@@ -228,6 +228,29 @@ describe('an accumulator read inside a typed let', () => {
   });
 });
 
+test('a typed fold can skip a step by joining an empty list', () => {
+  const expr: MathJsonExpression = [
+    'Fold',
+    [
+      'Function',
+      [
+        'If',
+        ['Greater', 'k', 1],
+        ['Join', 'acc', ['List', ['Greater', 'k', 3]]],
+        ['Join', 'acc', ['Block', ['List']]],
+      ],
+      ['Typed', 'acc', "'list<boolean>'"],
+      'k',
+    ],
+    ['List'],
+    ['Range', 1, 'n'],
+  ];
+  for (const n of [0, 1, 2, 5]) {
+    const { compiled, expected } = both(expr, { n });
+    expect(compiled).toEqual(expected);
+  }
+});
+
 describe('a Boolean accumulator', () => {
   const reduce = (op: string, cmp: MathJsonExpression, init: string) =>
     [

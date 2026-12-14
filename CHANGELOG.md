@@ -27,6 +27,12 @@
 
 ### Behavior Changes
 
+- **JavaScript compiles empty lists with different element types in the
+  same tuple** (#638). In Epsil, after
+  `let p: tuple<list<string>, list<real>> = ([], [])`, the expression
+  `length([...p[1], "a"]) + sum(p[2])` used to fall back to the
+  interpreter. It now compiles and returns `1`.
+
 - **JavaScript compiles a choice between a scalar and a fixed-width
   numeric list literal** (#638). With `n: integer`, `If(n == 0, 0, [1])`
   gives `0` at zero and `[1]` otherwise. You can return the value, store
