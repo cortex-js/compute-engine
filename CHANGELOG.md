@@ -34,6 +34,13 @@
   The same change lets GLSL compile `Any`, `All`, `Contains` and `Element`
   on fixed-length numeric lists.
 
+- **JavaScript now compiles named functions that return a scalar or a
+  variable-length numeric list** (#638). The compiler can infer the result
+  or check a declaration such as `boolean | list<integer>`.
+
+- **Callbacks over mixed lists can use `Length`, `StartsWith` and `EndsWith`
+  on strings** (#638) after an explicit type test such as `v is string`.
+
 ## 0.222.0 _2026-12-14_
 
 ### Breaking Changes

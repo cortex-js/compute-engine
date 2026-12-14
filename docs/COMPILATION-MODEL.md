@@ -1434,7 +1434,7 @@ follow the paths of control flow to find a shape. The rule has six parts.
 
 On JavaScript the code can test a type where the program writes the test.
 This applies to a conditional that selects a number, boolean, string or
-fixed-width numeric list literal (`v is boolean`) and to a present tree
+flat numeric list (`v is boolean`) and to a present tree
 built by a fold (`root is list`). No operator chooses its code from a
 run-time type. See "Building a recursive value in a fold" and "A value of
 a type known only when the code runs" below.
@@ -1899,6 +1899,9 @@ numeric `Range`, `Map` or `Filter` of variable length. For example, after
 `let v = if n == 1 { false } else { 1..n }`, the expression
 `if v is list { length(v) } else { 0 }` gives 0, 2 and 3 at integer inputs
 1, 2 and 3. Only the list branch reads the array length.
+A named function can return the same choice, with an inferred result or
+a declaration such as `boolean | list<integer>`. A fixed width in the
+declaration still requires proof of that width in the body.
 
 A list arm takes one position in the enclosing list. For example,
 `If(n == 0, 0, [1])` gives `0` or `[1]`. A copying `ReplaceAt` can introduce
@@ -1926,6 +1929,10 @@ flow: the condition of the conditional whose arm it lowers. It does not
 follow an assignment or a test stored in a local:
 `let b = v is boolean; if b { 0 } else { v + 1 }` declines.
 
+In a callback over mixed elements, `v is string` selects the string forms of
+`Length`, `StartsWith` and `EndsWith` in the matching branch. For example,
+`if v is string { length(v) } else { 0 }` gives 3 for `"a🌱b"`.
+
 **Every other read declines**, so the program can compile where it tests the
 value first: an operand of an operator (`g(x) + 1`, `g(x) == 1`, `!g(x)`,
 `sin(g(x))`), a condition, an element of a tuple or of a
@@ -1945,10 +1952,6 @@ cause "arms of two types". These cases decline too:
   local declared with the union, and a local of no stated type that a
   statement writes;
 - a recursive function whose declared result is the union;
-- an operation of a string arm that the lowering selects from the static
-  type of its operand, which stays the union in the arm:
-  `if v is string { length(v) } else { v }` declines ("a scalar where a list
-  is required"); `v == "neg"` in that arm compiles;
 - an input declared with the union (R4), `glsl`, `interval-js` and the
   `bigint` mode ("arms of two types").
 

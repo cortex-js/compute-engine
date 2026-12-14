@@ -1411,6 +1411,15 @@ function lowerOnce(
   };
   const bound = (name: string) => lookup(name)?.binding.v;
 
+  // A callback parameter can retain its provisional type even in the
+  // branch where a type test has selected its string arm.
+  const stringOperand = (x: Expression): boolean => {
+    if (isSubtype(x.type.type, 'string')) return true;
+    if (!isSymbol(x)) return false;
+    const v = bound(x.symbol);
+    return v !== undefined && b.defs.get(v)?.op === 'sum.take.string';
+  };
+
   const savedReads = (e: Expression): SavedValue['reads'] =>
     [...facts(e).names].map((n) => [n, bound(n)]);
 
@@ -3881,8 +3890,8 @@ function lowerOnce(
             : undefined;
         if (kept !== undefined)
           return b.constant(type(kept).fields!.length, 'integer');
-        // Of a string (its static type): the number of its characters.
-        if (e.nops === 1 && isSubtype(e.ops[0].type.type, 'string')) {
+        // Of a string: the number of its characters.
+        if (e.nops === 1 && stringOperand(e.ops[0])) {
           const s = scalar(e.ops[0]);
           if (type(s).lane !== 'string') decline(e, '`Length` of a non-string');
           return apply(e, ofOp('text.length'), [s]);
@@ -4000,7 +4009,7 @@ function lowerOnce(
       case 'EndsWith':
         // Of strings: the rows of the string lane (CE-1530); of lists, the
         // list operators (CE-1531).
-        if (isSubtype(e.ops[0].type.type, 'string')) break;
+        if (stringOperand(e.ops[0])) break;
         return lists.collection(e);
       case 'Matrix':
       case 'Transpose':

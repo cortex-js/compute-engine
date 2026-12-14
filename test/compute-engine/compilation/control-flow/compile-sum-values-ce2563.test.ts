@@ -310,6 +310,23 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       check(['IsMissing', ['First', ['List', ['If', ['Equal', 'n', 0], 'NaN', 'True']]]]);
     });
 
+    test('a callback uses string operations only in the narrowed arm', () => {
+      const mixed = [
+        'Map', ['Function', ['If', ['Equal', 'i', 1], 0, "'a🌱b'"], 'i'], map[2],
+      ];
+      const test = ['MatchesType', 'v', ['TypeFrom', "'string'"]];
+      const apply = (body: unknown) => ['Map', ['Function', body, 'v'], mixed];
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      for (const read of [
+        ['Length', 'v'], ['StartsWith', 'v', "'a'"], ['EndsWith', 'v', "'a'"],
+      ]) {
+        check(apply(['If', test, read, 0]));
+        check(apply(['If', ['Not', test], 0, read]));
+        expect(() => compile(box(engine, apply(read)), { fallback: false })).toThrow();
+      }
+    });
+
     test('slices move mixed elements and preserve their types for a later Map', () => {
       const mixed = [
         'Map', ['Function', ['If', ['Equal', 'i', 2], "'two'",
@@ -565,6 +582,49 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
         { lane: 'integer', shape: [2] },
       ]);
       expect(declaredSum(t, 'scalar')).toBeUndefined();
+    });
+
+    test('a named function can return a list whose length depends on its input', () => {
+      for (const result of [
+        '',
+        ' -> boolean | list<integer>',
+        ' -> boolean | list<real>',
+        ' -> boolean | list<integer^?>',
+      ]) {
+        const engine = new ComputeEngine();
+        engine.declare('n', 'integer');
+        const { diagnostics } = executeEpsil(
+          engine,
+          `function items(n: integer)${result} { if n == 1 { false } else { 1..n } }
+           function size(n: integer) { let v = items(n); if v is list { length(v) } else { 0 } }`
+        );
+        expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        for (const name of ['items', 'size']) {
+          const e = engine.expr([name, 'n']);
+          const r = compile(e, { fallback: false });
+          for (const n of [1, 2, 3, 19])
+            expect(r.run!({ n } as never)).toEqual(
+              plain(e.subs({ n: engine.number(n) }).evaluate())
+            );
+        }
+      }
+    });
+
+    test('an unknown tensor rank cannot prove a flat list arm', () => {
+      const t = ce.type('boolean | tensor<integer>').type;
+      expect(declaredSum(t, 'result')).toBeUndefined();
+    });
+
+    test('a variable length cannot prove a fixed width', () => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(
+        engine,
+        'function items(n: integer) -> boolean | list<integer^2> { if n == 1 { false } else { 1..n } }'
+      );
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(() => compile(engine.expr(['items', 'n']), { fallback: false }))
+        .toThrow('a body of `items`');
     });
 
     test('a declared list arm must have the promised width', () => {

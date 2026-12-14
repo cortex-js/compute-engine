@@ -4357,8 +4357,13 @@ the two arms where `joinType()` gives nothing. A conditional that is not
 admitted declines as before ("arms of two types"). A local declared with a union
 of scalar kinds (`Binding.sum`, from `declaredSum(t, 'scalar')` in
 `lower-context.ts`) joins the same way after a conditional that writes it. For
-function results, `declaredSum(t, 'result')` also allows one numeric list of a
-fixed width. The body must prove the declared result.
+function results, `declaredSum(t, 'result')` also allows one flat numeric list.
+A plain list or open vector carries its width. The body must prove the
+declared element type and any fixed width.
+
+A callback parameter may retain a provisional type. For `Length`,
+`StartsWith` and `EndsWith`, `stringOperand()` also recognizes the
+`sum.take.string` binding in the branch selected by an explicit test.
 
 **Two nets refuse every other read.**
 

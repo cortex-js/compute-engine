@@ -2443,7 +2443,13 @@ export function functionLowering(
           !sig.inferredResult &&
           t.lane === 'sum' &&
           t.arms!.some((a) => sumArm(a) === 'list');
-        if (union !== undefined || listArm) {
+        // Specializing a call can settle a scalar-or-list result to one
+        // lane even when the generic body has type any (CE-2876). Only
+        // a result that still holds a sum needs a carried list arm.
+        const checkUnion =
+          union !== undefined &&
+          (t.lane === 'sum' || !union.arms!.some((a) => a.shape[0] === 'carried'));
+        if (checkUnion || listArm) {
           const s = unascribed(literal.ops[0]).type.type;
           const kinds = union?.arms?.map(sumArm) ?? [];
           const arms = t.lane === 'sum' ? t.arms! : [t];

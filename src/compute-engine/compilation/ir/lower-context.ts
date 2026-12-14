@@ -263,7 +263,7 @@ export function isScalarSum(t: Type): boolean {
 }
 
 /** Project a declared union onto the kinds a JavaScript sum can distinguish.
- *  Only a function result may also contain one fixed-width numeric list.
+ *  Only a function result may also contain one flat numeric list.
  *  Its body still has to supply an ordinary array and prove the declaration. */
 export function declaredSum(
   t: Type,
@@ -303,17 +303,21 @@ export function declaredSum(
     }
   }
   if (count + lists.length !== t.types.length) return undefined;
-  const arms: IRType[] = [];
+  const arms: FieldType[] = [];
   if (numeric) arms.push(scalarType(numeric));
   if (hasBoolean) arms.push(scalarType('boolean'));
   if (hasString) arms.push(scalarType('string'));
   if (list) {
     const d = list.dimensions;
-    if (!d || d.length !== 1 || !(d[0] > 0)) return undefined;
+    // A plain list or an open vector carries its length in the array.
+    // A tensor of unknown rank does not prove a flat list.
+    if (d === null || (d && d.length !== 1)) return undefined;
+    const width = d?.[0] ?? -1;
+    if (width !== -1 && !(width > 0)) return undefined;
     if (!isSubtype(list.elements, 'real')) return undefined;
     arms.push({
       lane: isSubtype(list.elements, 'integer') ? 'integer' : 'real',
-      shape: [d[0]],
+      shape: [width === -1 ? 'carried' : width],
     });
   }
   return arms.length < 2 ? undefined : { lane: 'sum', shape: [], arms };
