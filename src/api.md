@@ -4585,6 +4585,8 @@ type EvaluateHandlerOptions = Partial<EvaluateOptions> & {
   expression: Expression;
   precision: number;
   effects: EffectHandlers;
+  inherited: (ops, options) => Expression | undefined;
+  inheritedAsync: (ops, options) => Promise<Expression | undefined>;
 };
 ```
 
@@ -4669,6 +4671,44 @@ A handler may use a capability only if its operator declares the
 corresponding effect label: `options.effects.console` requires `console`
 in the signature. A `null` handler is a denial: return
 `ce.error(['capability-denied', '<capability>'])`.
+
+#### EvaluateHandlerOptions.inherited?
+
+```ts
+readonly inherited?: (ops, options) => Expression | undefined;
+```
+
+Set on the `evaluate` and `evaluateAsync` handlers of a definition made
+with `ce.declare(name, { evaluate }, { extend: true })`: the `evaluate`
+handler of the definition that it extends (the library's, or the handler
+of an earlier extension). `undefined` when the extended definition has
+none.
+
+A handler that answers some calls and leaves the others to the extended
+definition calls it with its own operands and options:
+
+```ts
+ce.declare('Gamma', {
+  evaluate: (ops, options) =>
+    ops[0].is(-1)
+      ? ce.ComplexInfinity
+      : options.inherited?.(ops, options),
+}, { extend: true });
+```
+
+A MathJSON `evaluate` (a function literal) has no options and receives
+no `inherited`.
+
+#### EvaluateHandlerOptions.inheritedAsync?
+
+```ts
+readonly inheritedAsync?: (ops, options) => Promise<Expression | undefined>;
+```
+
+Set on the `evaluateAsync` handler of a definition made with
+`ce.declare(name, { evaluateAsync }, { extend: true })`: the
+`evaluateAsync` handler of the definition that it extends or, when it has
+none, its `evaluate` handler. `undefined` when it has neither.
 
 </MemberCard>
 
@@ -8390,6 +8430,15 @@ definition with the same name, as a plain `ce.declare()` is. The `compile`
 field of the patch (`'inherit'` or a handler) lets such an extension keep
 the library lowering for compilation, and `calculus: 'inherit'` lets it keep
 the library calculus (`D`, `Series`, `Integrate`).
+
+A function that replaces `evaluate` gets the `evaluate` handler of the
+extended definition as `options.inherited` (`undefined` when there is
+none), so that it can answer some calls and pass the others on with
+`options.inherited?.(ops, options)`. A function that replaces
+`evaluateAsync` also gets `options.inheritedAsync`. A MathJSON `evaluate`
+(a function literal) has no options: to reach the extended definition from
+one, declare a copy of it without its `name` field under another name, and
+call that name in the body.
 
 #### OperatorDefinitionPatch.compile?
 
