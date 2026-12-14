@@ -1449,7 +1449,42 @@ export class BoxedFunction
     const call = withCallableBinding(this, () =>
       this.engine.function(this._operator, this._writtenOperands(ops))
     );
-    return call.isSame(this) ? undefined : call;
+    if (call.isSame(this)) return undefined;
+
+    // A static check sees a real variable as a possible integer. If boxing
+    // already refused that variable, replacing the body or a sibling call
+    // cannot discharge the error while the same annotation still applies.
+    // Read the replacement literal's annotations without reading the value
+    // of the variable (which would make the type cache value-dependent).
+    if (!isFunction(call, this._operator) || !call.isValid) return call;
+    const literal =
+      lambdaLiteralOf(call.operatorDefinition) ?? call.valueDefinition?.value;
+    if (!isFunction(literal, 'Function')) return call;
+    for (let i = 0; i < this._ops.length; i++) {
+      const error = this._ops[i];
+      if (!isFunction(error, 'Error') || !isSymbol(error.op2)) continue;
+      const code = error.op1;
+      if (
+        !isFunction(code, 'ErrorCode') ||
+        !isString(code.op1) ||
+        code.op1.string !== 'incompatible-type' ||
+        !isString(code.op2)
+      )
+        continue;
+      // Named arguments may have moved in the new parameter list.
+      const written = this._calleeStamp?.written;
+      const index = written?.findIndex((w) => w.slot === i);
+      const slot =
+        index !== undefined && call instanceof BoxedFunction
+          ? (call._calleeStamp?.written?.[index]?.slot ?? i)
+          : i;
+      if (call.ops[slot] !== error.op2) continue;
+      const parameter = literal.ops[slot + 1];
+      const expected = parameter && declaredParamType(parameter);
+      if (expected !== undefined && typeToString(expected) === code.op2.string)
+        return undefined;
+    }
+    return call;
   }
 
   /** The definition that the name of this call held when the call was

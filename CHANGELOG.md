@@ -78,6 +78,16 @@
 
 ### Resolved Issues
 
+- **Replacing a function keeps a boxed argument error when the same
+  parameter still requires the same type** (CE-2950). If `g` requires an
+  integer and `m` holds `1.5`, changing the body of `g` keeps the type of
+  the boxed `g(m)` at `error`. A new function that accepts the argument
+  can still make the call valid.
+- **A block that replaces a function before calling it no longer reports
+  the old result type** (CE-2254). If the old function returned a number
+  and the new one returns a string, the block reports `unknown` before
+  evaluation. An explicit signature still constrains the result.
+
 - **A derivative or a series in a branch that is not decided yet keeps the
   argument of the call** (CE-2985). In Epsil, with `let y = 3` and `u` free,
   `let g = (t) => if u > 0 { D(y * t^2, t) } else { 0 }` gave

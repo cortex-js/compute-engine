@@ -386,6 +386,54 @@ function orderedCarrierPrefix(
   return elems;
 }
 
+/** A call in the result of a sequence may still describe the function
+ * bound before an earlier statement replaces it. The type handler cannot
+ * run that statement. Check both direct calls and uses as a value (Pipe).
+ */
+function readsReplacedFunction(
+  statements: readonly OperandDescriptor[],
+  result: OperandStructure,
+  engine: TypeHandlerContext['engine']
+): boolean {
+  let names: Set<string> | undefined;
+  for (let i = 0; i < statements.length - 1; i++) {
+    let s = statements[i].structureOf?.();
+    if (s?.kind === 'application' && s.head === 'Typed')
+      s = s.children[0]?.structureOf?.();
+    if (s?.kind !== 'application' || s.head !== 'Assign') continue;
+    const target = s.children[0]?.structureOf?.();
+    const value = s.children[1];
+    if (target?.kind !== 'symbol' || !value) continue;
+    if (!isSubtype(value.type, 'function')) continue;
+    // A declared signature constrains the replacement as well. Only the
+    // signature supplied by the previous function can become stale.
+    const def = engine.lookupDefinition(target.name);
+    if (
+      def?.operator?.inferredSignature ||
+      def?.operator?._derivedSignature ||
+      def?.value?.inferredType ||
+      def?.value?.type.type === 'function'
+    )
+      (names ??= new Set()).add(target.name);
+  }
+  if (!names) return false;
+
+  const stack = [result];
+  const seen = new Set<OperandStructure>();
+  while (stack.length > 0) {
+    const s = stack.pop()!;
+    if (seen.has(s)) continue;
+    seen.add(s);
+    if (s.kind === 'symbol' && names.has(s.name)) return true;
+    if (s.kind === 'application' && names.has(s.head)) return true;
+    for (const child of operandsOf(s) ?? []) {
+      const nested = child.structureOf?.();
+      if (nested) stack.push(nested);
+    }
+  }
+  return false;
+}
+
 /**
  * The definition of `Block`. It belongs to the `core` library (`CORE_LIBRARY`,
  * `core.ts` lists it), not to `control-structures`: `Function` is in `core`
@@ -445,6 +493,12 @@ export const BLOCK_DEFINITION: OperatorDefinition = {
       (structure.head === 'Assign' || structure.head === 'Declare')
     )
       return BoxedType.forResult('nothing', context.engine._typeResolver);
+    if (
+      structure &&
+      args.length > 1 &&
+      readsReplacedFunction(args, structure, context.engine)
+    )
+      return BoxedType.forResult('unknown', context.engine._typeResolver);
     return BoxedType.forResult(last.type, context.engine._typeResolver);
   },
   canonical: canonicalBlock,
