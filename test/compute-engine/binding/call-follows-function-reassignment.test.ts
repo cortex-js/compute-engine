@@ -80,6 +80,116 @@ describe('THE TYPE OF A CALL FOLLOWS A REASSIGNMENT OF ITS FUNCTION', () => {
     });
   });
 
+  test('a replacement that still requires an integer keeps the boxed error', async () => {
+    const ce = new ComputeEngine();
+    const replace = (factor: number, type: string) =>
+      ce.assign(
+        'g',
+        ce.expr(['Function', ['Multiply', factor, 'x'], ['Typed', 'x', type]])
+      );
+    replace(2, 'integer');
+    ce.assign('m', 1.5);
+    const call = ce.expr(['g', 'm']);
+    const sum = ce.expr(['Add', call, 1]);
+    expect(call.type.toString()).toBe('error');
+    replace(3, 'integer');
+    expect(call.type.toString()).toBe('error');
+    expect(sum.type.toString()).toBe('error');
+    expect(call.evaluate().toString()).toMatch(/incompatible-type/);
+    expect((await call.evaluateAsync()).toString()).toMatch(/incompatible-type/);
+    ce.assign('m', 2);
+    expect(call.type.toString()).toBe('error');
+    expect(call.evaluate().toString()).toMatch(/incompatible-type/);
+    expect(ce.expr(['g', 'm']).evaluate().toString()).toBe('6');
+
+    replace(4, 'real');
+    expect(call.evaluate().toString()).toBe('8');
+    expect(call.type.toString()).toBe('real');
+  });
+
+  test('a function variable keeps a refusal at an unchanged parameter', () => {
+    const ce = new ComputeEngine();
+    ce.declare('g', 'function');
+    ce.assign('g', ce.expr(['Function', 1, ['Typed', 'x', 'integer']]));
+    ce.assign('m', 1.5);
+    const call = ce.expr(['g', 'm']);
+    ce.assign('g', ce.expr(['Function', 2, ['Typed', 'x', 'integer']]));
+    expect(call.type.toString()).toBe('error');
+    ce.assign('m', 3);
+    expect(call.evaluate().toString()).toMatch(/incompatible-type/);
+    ce.assign('g', ce.expr(['Function', 3, 'x']));
+    expect(call.evaluate().toString()).toBe('3');
+  });
+
+  test('replacing a nested function leaves a sibling argument error intact', () => {
+    const ce = new ComputeEngine();
+    ce.assign('g', ce.expr([
+      'Function', ['Add', 'x', 'y'],
+      ['Typed', 'x', 'integer'], ['Typed', 'y', 'integer'],
+    ]));
+    ce.assign('m', 1.5);
+    ce.assign('h', ce.expr(['Function', { str: 'a' }, 'u']));
+    const call = ce.expr(['g', 'm', ['h', 1]]);
+    ce.assign('h', ce.expr(['Function', 1, 'u']));
+    expect(call.type.toString()).toBe('error');
+    expect(call.evaluate().toString()).toMatch(/incompatible-type/);
+  });
+
+  test('a block cannot use the old result type after replacing a function', () => {
+    for (const result of [['f', 3], ['Pipe', 3, 'f'], ['List', ['f', 3]]]) {
+      const ce = new ComputeEngine();
+      ce.assign('f', ce.parse('x \\mapsto x^2'));
+      const block = ce.expr([
+        'Block',
+        ['Assign', 'f', ['Function', { str: 'hello' }, 'y']],
+        result,
+      ]);
+      expect(block.type.toString()).toBe('unknown');
+      expect(ce.expr(['f', 3]).evaluate().toString()).toBe('9');
+      expect(block.evaluate().toString()).toBe(
+        result[0] === 'List' ? '["hello"]' : '"hello"'
+      );
+      expect(ce.expr(['f', 3]).evaluate().toString()).toBe('"hello"');
+    }
+  });
+
+  test('a declared signature still types the call after assignment', () => {
+    const ce = new ComputeEngine();
+    ce.declare('f', '(x: integer) -> integer');
+    ce.assign('f', ce.expr(['Function', 1, 'x']));
+    const block = ce.expr([
+      'Block',
+      ['Assign', 'f', ['Function', 2, 'x']],
+      ['f', 3],
+    ]);
+    expect(block.type.toString()).toBe('integer');
+    expect(block.evaluate().toString()).toBe('2');
+  });
+
+  test('a refused named argument follows its parameter to the new slot', () => {
+    const ce = new ComputeEngine();
+    ce.assign('m', 1.5);
+    ce.assign('g', ce.expr(['Function', 1, ['Typed', 'x', 'integer'], 'y']));
+    const call = ce.expr(['g', N('y', 1), N('x', 'm')]);
+    ce.assign('g', ce.expr(['Function', 2, 'y', ['Typed', 'x', 'integer']]));
+    expect(call.type.toString()).toBe('error');
+    ce.assign('m', 3);
+    expect(call.evaluate().toString()).toMatch(/incompatible-type/);
+  });
+
+  test('a block keeps the type of an unrelated call', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.expr(['Function', 1, 'x']));
+    ce.assign('g', ce.expr(['Function', 2, 'x']));
+    const block = ce.expr([
+      'Block',
+      ['Assign', 'f', ['Function', { str: 'hello' }, 'y']],
+      ['g', 3],
+    ]);
+    expect(block.type.toString()).toBe('integer');
+    expect(block.evaluate().toString()).toBe('2');
+  });
+
   test('operator definition, parse route', async () => {
     const ce = new ComputeEngine();
     ce.parse('h := u \\mapsto 1').evaluate();

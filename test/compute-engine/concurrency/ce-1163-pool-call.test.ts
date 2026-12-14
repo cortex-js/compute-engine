@@ -118,6 +118,8 @@ describe('the call task of the kernel pool', () => {
     expect(value).toEqual([3, 5, 7]);
     expect(L).toEqual([1, 2, 3]);
 
+    // A lambda whose branches are a fixed-width numeric list and a number
+    // compiles on JavaScript, and the pool runs it.
     const choice = compile(
       ce.parse(
         '(n: integer) \\mapsto \\begin{cases} [n] & n > 1 \\\\ n & \\text{otherwise}\\end{cases}'

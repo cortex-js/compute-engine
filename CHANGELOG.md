@@ -68,8 +68,41 @@
   it is the only parameter in the formula and every other symbol of the
   formula has a value. A free symbol is still the variable:
   `function f(y) { D(y * t^2) }` gives `6t` for `f(3)` (CE-2958).
+- **A derivative or a series with no variable in a function no longer
+  chooses a symbol that has a value.** In Epsil, with `let y = 3`,
+  `let g = (t, s) => D(y * t^2 * s)` gave `D(20y, y)` for `g(2, 5)`, a
+  derivative in `y`, whose value is `20`. So did a local of the function,
+  as in `let g = (t) => { let u = t^2; D(y * u) }`. The derivative now
+  keeps no variable: `D(20y)`. Write the variable to get a value, as in
+  `D(y * t^2 * s, t)` (CE-2989).
 
 ### Resolved Issues
+
+- **Replacing a function keeps a boxed argument error when the same
+  parameter still requires the same type** (CE-2950). If `g` requires an
+  integer and `m` holds `1.5`, changing the body of `g` keeps the type of
+  the boxed `g(m)` at `error`. A new function that accepts the argument
+  can still make the call valid.
+- **A block that replaces a function before calling it no longer reports
+  the old result type** (CE-2254). If the old function returned a number
+  and the new one returns a string, the block reports `unknown` before
+  evaluation. An explicit signature still constrains the result.
+
+- **A derivative or a series in a branch that is not decided yet keeps the
+  argument of the call** (CE-2985). In Epsil, with `let y = 3` and `u` free,
+  `let g = (t) => if u > 0 { D(y * t^2, t) } else { 0 }` gave
+  `If(0 < u, {D(y * t^2, t)}, {0})` for `g(2)`, which is `6t` once `u`
+  holds `1`, not `12`. The branch now holds the derivative at the
+  argument, `((t) => D(y * t^2, t))|_(2)`, as `.subs()` writes it. Its
+  value is `12` when the branch is taken. A `Series` in the parameter is
+  kept at the argument the same way.
+
+- **The antiderivative of `arcosh` has the correct slope for arguments less
+  than −1** (CE-2987). `\int \operatorname{arcosh}(x)\,dx` gave
+  `x * arcosh(x) - sqrt(x^2 - 1)`, whose derivative at `x = -2` has the
+  real part `3.6264` in place of `arcosh(-2) = 1.3170 + πi`. It now gives
+  `x * arcosh(x) - sqrt(x - 1) * sqrt(x + 1)`, which has the same value for
+  `x ≥ 1`.
 
 - **`solve()` with no unknown finds the unknown in the value of an Epsil
   local** (CE-2972). With `let p = 3x^2 - 1`, `solve(p == y)` gave the
@@ -131,6 +164,15 @@
   `bad(2)` gave `[1]`. It now gives an `incompatible-type` error. A list of
   the wrong number of rows under a `matrix` result gives the same error
   (CE-2982).
+
+- **A function that takes a list gives an error for a list result that
+  cannot be computed from its elements.** With
+  `function f(x: list<real>) -> list<integer^2> { [[1, 2]] }`, `f([1, 2])`
+  gave `[[1, 2]]`, and a body `[]` gave `[]`. Both are now
+  `incompatible-type` errors. A list whose elements conform still conforms
+  when its length is the length of a list or tuple in the arguments, at any
+  depth, or when an argument is a range or another collection whose
+  elements are not listed (CE-2997).
 
 - **A call of a function gives an error when a function it calls gets a
   wider result type.** With `g` declared `(integer) -> integer` and

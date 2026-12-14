@@ -95,12 +95,30 @@ describe('A CONSTANT CONDITION TAKES ITS ARM (CE-1560)', () => {
   // The arms are compared also where the condition is known
   // (`docs/COMPILATION-MODEL.md`): an arm is left out only when all the
   // arms are of one scalar kind.
-  test('a fixed numeric list is a supported alternative to a scalar', () => {
-    const json = ['If', ['Less', 2, 3], 'x', ['List', 1, 2]];
-    const r = compiled(json);
-    expect(r.success).toBe(true);
-    for (const x of [-2, 0.5])
-      expect(r.run!({ x } as never)).toEqual(interpreted(json, x));
+  test('arms of two shapes still decline', () => {
+    // A nested list is not one of the kinds of a value whose type is known
+    // only when the code runs (`docs/COMPILATION-MODEL.md`).
+    expect(
+      compiled(['If', ['Less', 2, 3], 'x', ['List', ['List', 1, 2]]]).success
+    ).toBe(false);
+  });
+
+  test('a scalar arm beside a fixed-width numeric list arm gives the interpreter value', () => {
+    // A flat numeric list literal of known width is such a kind on
+    // JavaScript, so the conditional compiles.
+    const taken = compiled(['If', ['Less', 2, 3], 'x', ['List', 1, 2]]);
+    expect(taken.success).toBe(true);
+    expect(taken.run!({ x: 0.5 } as never)).toBe(0.5);
+    expect(interpreted(['If', ['Less', 2, 3], 'x', ['List', 1, 2]], 0.5)).toBe(
+      0.5
+    );
+
+    const other = compiled(['If', ['Less', 3, 2], 'x', ['List', 1, 2]]);
+    expect(other.success).toBe(true);
+    expect(other.run!({ x: 0.5 } as never)).toEqual([1, 2]);
+    expect(
+      interpreted(['If', ['Less', 3, 2], 'x', ['List', 1, 2]], 0.5)
+    ).toEqual(['List', 1, 2]);
   });
 
   test('a tuple arm still declines even when it is not taken', () => {
