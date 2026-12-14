@@ -65,6 +65,15 @@
 
 ### Resolved Issues
 
+- **A derivative or a series in a branch that is not decided yet keeps the
+  argument of the call** (CE-2985). In Epsil, with `let y = 3` and `u` free,
+  `let g = (t) => if u > 0 { D(y * t^2, t) } else { 0 }` gave
+  `If(0 < u, {D(y * t^2, t)}, {0})` for `g(2)`, which is `6t` once `u`
+  holds `1`, not `12`. The branch now holds the derivative at the
+  argument, `((t) => D(y * t^2, t))|_(2)`, as `.subs()` writes it. Its
+  value is `12` when the branch is taken. A `Series` in the parameter is
+  kept at the argument the same way.
+
 - **The antiderivative of `arcosh` has the correct slope for arguments less
   than −1** (CE-2987). `\int \operatorname{arcosh}(x)\,dx` gave
   `x * arcosh(x) - sqrt(x^2 - 1)`, whose derivative at `x = -2` has the

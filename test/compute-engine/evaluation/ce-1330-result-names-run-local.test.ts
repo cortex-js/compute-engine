@@ -292,12 +292,12 @@ describe('a local named by the result of a call or a block', () => {
       'let y = 3; let g = (t) => Series(y * Sin(t), t); g(2)',
       '14/5 + BigO(128)',
     ],
-    // A branch that was not evaluated keeps the derivative, in the
-    // parameter, as with the variable written (CE-2985).
+    // A branch that was not evaluated keeps the derivative in the
+    // parameter, at the argument, as with the variable written (CE-2985).
     [
       'an undecided branch',
       'let y = 3; let g = (t) => if u > 0 { D(y * t^2) } else { 0 }; g(2)',
-      'If(0 < u, {D(y * t^2, t)}, {0})',
+      'If(0 < u, {((t) => D(y * t^2, t))|_(2)}, {0})',
     ],
   ])('a derivative with no variable in a function: %s', (_, src, expected) => {
     expect(run(src)).toBe(expected);
