@@ -43,6 +43,13 @@
 
 ### Resolved Issues
 
+- **A numeric integral with a power singularity close to `1/x` at a
+  nonzero bound has its value.** `\int_0^1 (1-x)^{-0.99993}\,dx` with
+  `.N()` was `+∞`, and is now `14285.71436 ± 0.0007` (exact
+  `14285.714…`). `\int_0^1 (1-x)^{-0.9993}\,dx` was `NaN`, and is now
+  `1428.5714293 ± 0.000007`. A pole such as `\int_0^1 \frac{1}{1-x}\,dx`
+  is still `+∞` (CE-1072).
+
 - **A predicate with side effects runs once per character** when a filtered
   string, or a `take`, `drop`, `slice`, `reverse` or rotation of it, is
   assigned. With `keep` counting its calls, `let v = filter("abcde", keep)`

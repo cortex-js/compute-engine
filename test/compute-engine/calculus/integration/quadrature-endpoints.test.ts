@@ -128,6 +128,17 @@ describe('a divergent integral is still found', () => {
   });
 });
 
+describe('a power singularity close to 1/x at a nonzero bound', () => {
+  // CE-1072: the result was `+∞`. The exact value is `1/(1 − 0.99993)`.
+  test('∫₀¹ (1 − t)^(−0.99993) dt', () => {
+    const r = ce.parse('\\int_0^1 (1-x)^{-0.99993}\\,dx').N();
+    assert(isFunction(r, 'Measurement'));
+    const exact = 1 / (1 - 0.99993);
+    expect(Math.abs(r.op1.re - exact)).toBeLessThanOrEqual(r.op2.re);
+    expect(r.op2.re).toBeLessThanOrEqual(1e-6 * exact);
+  });
+});
+
 describe('an iterated integral with a singular endpoint', () => {
   // The value and the reported error of `.N()` of an iterated integral.
   const iterated = (body: unknown, ...limits: unknown[][]) => {
