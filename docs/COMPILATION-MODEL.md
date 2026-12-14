@@ -1866,11 +1866,17 @@ The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
 **Records.** A tuple literal has positional fields, a dictionary has named
 fields and a nominal tuple retains its declared type. Each field must be
 a number, boolean or string. A choice can carry one positional tuple
-layout, one dictionary layout and several distinct nominal types with
-named fields. Two such types can have identical fields. For example,
+layout per arity, one dictionary layout and several distinct nominal types
+with named fields. Two such types can have identical fields. For example,
 `v is Pt` distinguishes `Pt(1, 3)` from `Vec(1, 3)` even when both types
 declare `x` and `y`. The compiled program tracks the constructor identity
 privately when a test needs it. The result is an ordinary JavaScript object.
+
+When the alternatives are a pair and a triple, a test that selects the
+pair compiles to a length comparison. The static type must establish that
+the fields match. For example, a pair of reals could contain integers,
+so a test for a pair of integers declines if the field types leave that
+question open. No test inspects the coordinates to decide their types.
 
 A positional tuple and a list both return ordinary JavaScript arrays.
 When a test must tell them apart, the compiled program privately tracks

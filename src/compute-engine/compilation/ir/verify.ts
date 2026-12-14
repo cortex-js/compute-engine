@@ -367,9 +367,15 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         }
         if (i.op.startsWith('sum.')) {
           const [t, out] = [type(i.args[0]), type(i.out)];
+          const key =
+            i.op === 'sum.is.nominal'
+              ? 'string'
+              : i.op === 'sum.is.width'
+                ? 'integer'
+                : undefined;
           if (
-            (i.op === 'sum.is.nominal'
-              ? i.args.length !== 2 || !equal(type(i.args[1]), scalarType('string'))
+            (key
+              ? i.args.length !== 2 || !equal(type(i.args[1]), scalarType(key))
               : i.args.length !== 1) ||
             (t.lane === 'sum' || (t.lane === 'held' && i.op === 'sum.absent')
               ? t.shape.length !== 0
@@ -382,8 +388,12 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             return;
           }
           if (i.op === 'sum.length') {
-            if (!(t.arms ?? [t]).some((a) => sumArm(a) === 'list'))
-              fail('sum.length: expected a list alternative');
+            const arms = t.arms ?? [t];
+            if (
+              !arms.some((a) => sumArm(a) === 'list') &&
+              !arms.every((a) => a.head === 'Tuple')
+            )
+              fail('sum.length: expected a list alternative or positional tuples');
             listLengths.set(i.out, i.args[0]);
           }
           if (i.op === 'sum.take.list') {

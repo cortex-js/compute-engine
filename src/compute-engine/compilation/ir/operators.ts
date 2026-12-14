@@ -545,6 +545,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[[SUM], B, 'sum.is.string']],  list),
   row(undefined,      1,          [[[SUM], B, 'sum.is.list']],    list),
   row(undefined,      1,          [[[SUM], B, 'sum.is.tuple']],   list),
+  row(undefined,      2,          [[[SUM, I], B, 'sum.is.width']], list),
   row(undefined,      1,          [[[SUM], B, 'sum.is.untagged']], list),
   row(undefined,      1,          [[[SUM], B, 'sum.is.object']],  list),
   row(undefined,      1,          [[[SUM], B, 'sum.is.dictionary']], list),

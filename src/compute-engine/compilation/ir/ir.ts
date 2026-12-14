@@ -244,7 +244,7 @@ export type SumKind =
   | 'boolean'
   | 'string'
   | 'list'
-  | 'tuple'
+  | `tuple:${number}`
   | 'dictionary'
   | `nominal:${string}`;
 
@@ -263,7 +263,9 @@ export function sumArm(t: FieldType): SumKind | undefined {
       return undefined;
     if (t.nominal !== undefined && t.names) return `nominal:${t.nominal}`;
     if (t.head === 'Dictionary') return 'dictionary';
-    return t.head === 'Tuple' || t.nominal !== undefined ? 'tuple' : undefined;
+    return t.head === 'Tuple' || t.nominal !== undefined
+      ? `tuple:${t.fields.length}`
+      : undefined;
   }
   if (t.shape.length > 0)
     return t.shape.length === 1 &&
@@ -275,7 +277,7 @@ export function sumArm(t: FieldType): SumKind | undefined {
 }
 
 const SUM_ORDER: readonly SumKind[] = [
-  'number', 'boolean', 'string', 'list', 'tuple', 'dictionary',
+  'number', 'boolean', 'string', 'list', 'dictionary',
 ];
 
 /** The arms of the type `t`: those of a sum, or `t` when it is an arm
@@ -303,18 +305,21 @@ export function sumOf(a: IRType, b: IRType): IRType | undefined {
   const m = y.find((r) => sumArm(r) === 'list');
   if (l && m && !isSubLane(l.lane, m.lane) && !isSubLane(m.lane, l.lane))
     return undefined;
-  // Each named tuple has its own kind, even when two constructors
-  // declare the same fields. Keep the order independent of branch order.
+  // Positional tuples are distinguished by arity, named ones by the
+  // constructor key. Keep the order independent of branch order.
   const all = [...x, ...y];
-  const named = new Set<SumKind>();
-  for (const r of all)
-    if (r.nominal !== undefined && r.names) named.add(sumArm(r)!);
+  const tuples = new Set<SumKind>();
+  for (const r of all) {
+    if (!isRecord(r)) continue;
+    const kind = sumArm(r)!;
+    if (kind !== 'dictionary') tuples.add(kind);
+  }
   for (const r of x) {
     if (!isRecord(r)) continue;
     const s = y.find((a) => sumArm(a) === sumArm(r));
     if (s && !sameFields(r, s)) return undefined;
   }
-  const order = named.size ? [...SUM_ORDER, ...[...named].sort()] : SUM_ORDER;
+  const order = tuples.size ? [...SUM_ORDER, ...[...tuples].sort()] : SUM_ORDER;
   const arms = order.flatMap<FieldType>((kind) => {
     const of = all.filter((t) => sumArm(t) === kind);
     if (of.length === 0) return [];

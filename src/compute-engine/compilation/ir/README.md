@@ -1838,9 +1838,10 @@ names (of a value or of a function's result) is live wherever that type is, so
 result, the length constant of that arm is read by the result type only. GLSL
 and the interval mode decline lists of two lengths ("arms that are lists of two
 lengths"): GLSL has no run-time length, and in the interval mode a length is a
-plain number that an undecided condition cannot join. A list arm beside a scalar
-arm, tuples of two lengths, lists of lists and lists of two lanes that do not
-join (booleans and reals) decline with "arms of two types". `elem` reads an
+plain number that an undecided condition cannot join. Outside JavaScript
+sum values, a list arm beside a scalar arm and tuples of two lengths decline
+with "arms of two types". So do lists of lists and lists of two lanes that
+do not join (booleans and reals). `elem` reads an
 element from 0; `At` is the interpreter's rule (from 1, from the end when
 negative, NaN outside; on GLSL a conditional that reads the element only in
 range, with the length as a literal, `$#0` in the spelling), and the fold turns
@@ -4324,8 +4325,8 @@ JavaScript only, not in the `bigint` or the interval mode (`sums` of
 
 **The type.** The lane `sum`, with `IRType.arms`: two or more arms of distinct
 kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and `integer`,
-`boolean`, `string`, `list`, `tuple`, `dictionary`, then named tuple types
-ordered by registry key). A list arm retains its element lane
+`boolean`, `string`, `list`, `dictionary`, then tuple kinds ordered by their
+keys, `nominal:<registry key>` or `tuple:<arity>`). A list arm retains its element lane
 and either a fixed length or a `carried` length, as for a record field.
 A flat list of numbers, booleans or text qualifies when it is a literal
 or a plain array produced by `build`, `filter` or a text list maker.
@@ -4349,8 +4350,11 @@ A constructor tags its fresh object. When a named record from another
 source enters a sum, `useAsArm` copies the declared fields before tagging
 the copy. The host can pass the same object at two nominal types.
 
-A positional tuple alone among arrays uses
-`sum.is.list`. When a list is also possible, `sum.is.tuple` and
+A positional tuple alone among arrays uses `sum.is.list`. With several
+arities, the engine decides the test for each field layout. If all arms
+are present positional tuples, `tupleArmTest` compares `sum.length` with
+the selected arity. Otherwise `sum.is.width` checks that the value is an
+array of that length. When a list is also possible, `sum.is.tuple` and
 `sum.is.untagged` use a private JavaScript `WeakSet`. The printer marks
 positional tuples at construction only in programs with such tests.
 An explicit discharge tests all coordinates for NaN in the point arm.

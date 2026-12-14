@@ -154,6 +154,7 @@ import {
   WidenList,
   BIGINT_LANE,
   declaredSum,
+  tupleArmTest,
   decline,
   fullyListed,
   handlerAnswer,
@@ -6609,15 +6610,18 @@ function lowerOnce(
       // record so that an array of the same width is still a list.
       if (
         sum &&
-        tupleLiterals.has(x) !== tupleLiterals.has(y) &&
-        !(tuples.has(x) && tuples.has(y))
+        ((tupleLiterals.has(x) !== tupleLiterals.has(y) &&
+          !(tuples.has(x) && tuples.has(y))) ||
+          (tupleLiterals.has(x) &&
+            tupleLiterals.has(y) &&
+            knownElements.get(x)!.length !== knownElements.get(y)!.length))
       ) {
         const positional = (r: Region, v: V) =>
           b.reopen(r, () =>
             records.make(node, [...knownElements.get(v)!], undefined, [], 'Tuple')
           );
         if (tupleLiterals.has(x)) x = positional(a.region, x);
-        else y = positional(c.region, y);
+        if (tupleLiterals.has(y)) y = positional(c.region, y);
       }
       let t = joinType(type(x), type(y));
       // An empty list and a list of lists of reals or integers (an input, a
@@ -7693,28 +7697,33 @@ function lowerOnce(
     }
     // Only a nonempty positional tuple of all NaNs is a missing point.
     // A list containing those same numbers is present.
-    const point = scalarSum ? t.arms!.find((a) => a.head === 'Tuple') : t;
-    if (
-      point?.head === 'Tuple' &&
-      isRecord(point) &&
-      point.fields?.length &&
-      point.fields.every((f) => !f.shape.length && isSubLane(f.lane, 'real'))
-    ) {
+    const points = scalarSum ? t.arms! : [t];
+    const numericPoints = points.filter(
+      (a) =>
+        a.head === 'Tuple' &&
+        isRecord(a) &&
+        a.fields?.length &&
+        a.fields.every((f) => !f.shape.length && isSubLane(f.lane, 'real'))
+    );
+    if (numericPoints.length) {
       const missing = (r: V) =>
-        point.fields!
+        type(r).fields!
           .map((_, i) => nan(records.field(node, r, i)))
           .reduce((x, y) => apply(node, 'And', [x, y]));
       if (!scalarSum) return missing(v);
-      const op = t.arms!.some((a) => sumArm(a) === 'list')
-        ? 'sum.is.tuple'
-        : 'sum.is.list';
-      return branch(
-        node,
-        b.op(op, [v], scalarType('boolean')),
-        () => missing(b.op('sum.take.record', [v], fieldValueType(point))),
-        () => b.op('sum.absent', [v], scalarType('boolean')),
-        true
-      )!;
+      const widths = points.filter((a) => sumArm(a)?.startsWith('tuple:'));
+      const check = (k: number): V => {
+        const point = numericPoints[k];
+        if (!point) return b.op('sum.absent', [v], scalarType('boolean'));
+        return branch(
+          node,
+          tupleArmTest(b, v, widths.length > 1 ? point.fields!.length : undefined),
+          () => missing(b.op('sum.take.record', [v], fieldValueType(point))),
+          () => check(k + 1),
+          true
+        )!;
+      };
+      return check(0);
     }
     if (scalarSum || (t.lane === 'held' && t.shape.length === 0))
       return b.op('sum.absent', [v], scalarType('boolean'));

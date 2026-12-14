@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **JavaScript can compile a function that returns either a pair or a
+  triple** (#638). After a test such as `v is tuple<integer,integer>`,
+  each branch can read the fields of its tuple. When the two lengths
+  distinguish the alternatives, the test uses only the array length.
+
 - **JavaScript can distinguish named tuple types with identical fields**
   (#638). If a function returns `Pt(1, 3)` or `Vec(1, 3)`, `v is Pt`
   recognizes only the point, even when both types use the names `x` and

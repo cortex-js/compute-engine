@@ -734,6 +734,56 @@ function firstValue(n: integer) { let v = pair(n); if v is boolean { 0 } else { 
       }
     });
 
+    test('distinguish pairs from triples by arity', () => {
+      const pair = ['Tuple', 1, 2];
+      const triple = ['Tuple', 1, 2, 3];
+      const pick = ['If', isZero, pair, triple];
+      const isPair = ['MatchesType', 'v', ['TypeFrom', "'tuple<number,number>'"]];
+      const read = (x: unknown, body: unknown) =>
+        ['Block', ['Declare', 'v', 'unknown', x], body];
+      const coord = ['If', isPair, ['At', 'v', 2], ['At', 'v', 3]];
+      check(pick);
+      const r = check(read(pick, coord));
+      expect(r.preamble ?? '').not.toContain('WeakSet');
+      expect(r.code).not.toContain('Array.isArray');
+      const mixed = ['If', ['Equal', 'n', 1], ['List', 1, 2], pick];
+      check(read(mixed, isPair));
+      check(read(mixed, ['MatchesType', 'v', ['TypeFrom', "'tuple'"]]));
+      check(read(mixed, [
+        'If', ['MatchesType', 'v', ['TypeFrom', "'list'"]], 0, coord,
+      ]));
+      const items = [
+        'Map',
+        ['Function', ['If', ['Equal', 'i', 1], pair, triple], 'i'],
+        ['Range', 1, 'n'],
+      ];
+      check(['Map', ['Function', isPair, 'v'], items]);
+      check(['IsMissing', [
+        'If', isZero, ['Tuple', 'NaN', 'NaN'], ['Tuple', 'NaN', 'NaN', 3],
+      ]]);
+      check(['IsMissing', [
+        'If', isZero, ['Tuple', 'NaN', 1], ['Tuple', 'NaN', 'NaN', 'NaN'],
+      ]]);
+    });
+
+    test('a function narrows a pair or triple before a field read', () => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(engine, `
+function pick(n: integer) { if n == 1 { (n,3) } else { (n,3,4) } }
+function read(n: integer) { let v = pick(n); if v is tuple<integer,integer> { v[1] } else { v[3] } }
+`);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      const e = engine.expr(['read', 'n']);
+      const r = compile(e, { fallback: false });
+      const loaded = createJavaScriptRuntime().load(JSON.parse(JSON.stringify(r)));
+      for (const n of [1, 2]) {
+        const expected = plain(e.subs({ n: engine.number(n) }).evaluate());
+        expect(r.run!({ n } as never)).toBe(expected);
+        expect(loaded({ n })).toBe(expected);
+      }
+    });
+
     test('distinguish nominal records and dictionaries with identical fields', () => {
       const engine = new ComputeEngine();
       engine.declare('n', 'integer');

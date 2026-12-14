@@ -82,6 +82,7 @@ export const SUMS = {
     text: "(typeof $0 === 'object' && $0 !== null && !Array.isArray($0) && !_recordTags.has($0))",
     helpers: ['_recordTags'],
   },
+  'sum.is.width': '(Array.isArray($0) && $0.length === $1)',
   'sum.is.tuple': { text: '_tupleTags.has($0)', helpers: ['_tupleTags'] },
   'sum.is.untagged': {
     text: '(Array.isArray($0) && !_tupleTags.has($0))',

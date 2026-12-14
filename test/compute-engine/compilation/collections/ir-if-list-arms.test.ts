@@ -5,8 +5,8 @@
  * the arm taken, of its own length. The `if` has that length as a result
  * before the list. A length value that is a constant equal to the other
  * arm's length is a stated length. GLSL and the interval mode decline lists
- * of two lengths; a list beside a scalar, tuples, lists of lists and lists
- * of two lanes that do not join decline on every target.
+ * and positional tuples of two lengths. JavaScript can return either
+ * tuple as a sum when its consumer accepts the choice.
  *
  * The values: against the interpreter on JavaScript at points, and in the
  * interval mode at boxes (containment).
@@ -296,6 +296,13 @@ describe('arms of the constant length 0', () => {
   });
 });
 
+test('a pair or a triple compiles only on JavaScript', () => {
+  const json = ['If', gt('x', 0), ['Tuple', 'x', 1], ['Tuple', 1, 2, 3]];
+  matches(json);
+  for (const to of [glsl, interval])
+    expect(failure(() => to(json))).toMatch(/arms of two types/);
+});
+
 describe('the declines', () => {
   test('GLSL and the interval mode: lists of two lengths', () => {
     for (const json of [C, ['Sum', C], ['If', gt('x', 0), 'L', ['List', 1, 2]]])
@@ -308,7 +315,6 @@ describe('the declines', () => {
   test('out of scope: arms of two types on every target', () => {
     for (const json of [
       ['If', ['Less', 'x', 0], 'L', 1],
-      ['If', gt('x', 0), ['Tuple', 'x', 1], ['Tuple', 1, 2, 3]],
       ['If', gt('x', 0), 'Q', ['List', ['List', 1, 2, 3]]],
       ['If', gt('x', 0), gt('D', 0), 'E'],
     ])
