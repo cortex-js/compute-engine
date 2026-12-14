@@ -649,6 +649,15 @@ export type InferResult = {
  * the library lowering for compilation, and `calculus: 'inherit'` lets it keep
  * the library calculus (`D`, `Series`, `Integrate`).
  *
+ * A function that replaces `evaluate` gets the `evaluate` handler of the
+ * extended definition as `options.inherited` (`undefined` when there is
+ * none), so that it can answer some calls and pass the others on with
+ * `options.inherited?.(ops, options)`. A function that replaces
+ * `evaluateAsync` also gets `options.inheritedAsync`. A MathJSON `evaluate`
+ * (a function literal) has no options: to reach the extended definition from
+ * one, declare a copy of it without its `name` field under another name, and
+ * call that name in the body.
+ *
  * @category Definitions
  */
 export type OperatorDefinitionPatch = Omit<OperatorDefinition, 'compile'> & {

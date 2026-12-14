@@ -8,6 +8,21 @@
   unevaluated. A function declared to return a `tensor` can compile when
   its body establishes a flat numeric list.
 
+- **An extending `evaluate` can call the one it replaces.** With
+  `ce.declare(name, { evaluate }, { extend: true })`, the handler gets the
+  `evaluate` of the extended definition as `options.inherited`, the way a
+  `compile` handler gets `context.inherited`. An `evaluateAsync` handler
+  also gets `options.inheritedAsync`
+  ([#712](https://github.com/cortex-js/compute-engine/issues/712)).
+
+  ```js
+  ce.declare('Gamma', {
+    evaluate: (ops, options) =>
+      ops[0].is(-1) ? ce.ComplexInfinity : options.inherited?.(ops, options),
+    compile: 'inherit',
+  }, { extend: true });
+  ```
+
 ### Behavior Changes
 
 - **`Solve` of an operand with no name stays unevaluated.** With no

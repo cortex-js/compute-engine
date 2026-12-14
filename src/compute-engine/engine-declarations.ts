@@ -138,6 +138,7 @@ import type {
   CollectionHandlers,
   FunctionInterface,
   OperatorCompileHandler,
+  EvaluateHandlerOptions,
 } from './global-types.js';
 import { substituteDeclaredBounds } from './boxed-expression/generic-instantiation.js';
 import { unmappedBroadcastPositions } from './boxed-expression/boxed-function.js';
@@ -2212,6 +2213,12 @@ const defersToLibrary: OperatorCompileHandler = () => undefined;
  *   does `'inherit'` on an operator that extends no library definition and
  *   has no `compile` handler.
  *
+ * - A function that replaces `evaluate` gets the `evaluate` of the extended
+ *   definition as `options.inherited`, and one that replaces `evaluateAsync`
+ *   also gets its `evaluateAsync` (or its `evaluate`) as
+ *   `options.inheritedAsync`. The wrapper that passes them is installed as
+ *   the handler; every test of the patch reads `fields`, not `def`.
+ *
  * Throws, and installs nothing, when there is no visible operator definition,
  * when the name is a value, when the function is defined by clauses (the
  * clause list belongs to the old definition object), or when the new
@@ -2558,6 +2565,29 @@ function extendedOperatorDefinition(
       (loweringLibrary !== undefined ? defersToLibrary : undefined);
     def.compile = (args, compile, context) =>
       handler(args, compile, { ...context, inherited });
+  }
+
+  // A handler that replaces `evaluate` or `evaluateAsync` gets the
+  // `evaluate` of the extended definition as `options.inherited`; an
+  // `evaluateAsync` handler also gets its `evaluateAsync`, or its `evaluate`
+  // when it has none, as `options.inheritedAsync`. A MathJSON `evaluate` has
+  // no options to receive them.
+  const statedEvaluate = (fields as OperatorDefinition).evaluate;
+  if (typeof statedEvaluate === 'function') {
+    const inherited = old.evaluate;
+    def.evaluate = (ops, options) =>
+      statedEvaluate(ops, { ...options, inherited });
+  }
+  const statedEvaluateAsync = (fields as OperatorDefinition).evaluateAsync;
+  if (typeof statedEvaluateAsync === 'function') {
+    const inherited = old.evaluate;
+    const inheritedAsync: EvaluateHandlerOptions['inheritedAsync'] =
+      old.evaluateAsync ??
+      (inherited !== undefined
+        ? async (ops, options) => inherited(ops, options)
+        : undefined);
+    def.evaluateAsync = (ops, options) =>
+      statedEvaluateAsync(ops, { ...options, inherited, inheritedAsync });
   }
 
   // The library definition that the chain of extensions started from: the

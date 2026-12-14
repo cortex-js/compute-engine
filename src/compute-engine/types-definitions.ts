@@ -111,6 +111,44 @@ export type EvaluateHandlerOptions = Partial<EvaluateOptions> & {
    * `ce.error(['capability-denied', '<capability>'])`.
    */
   effects: EffectHandlers;
+
+  /**
+   * Set on the `evaluate` and `evaluateAsync` handlers of a definition made
+   * with `ce.declare(name, { evaluate }, { extend: true })`: the `evaluate`
+   * handler of the definition that it extends (the library's, or the handler
+   * of an earlier extension). `undefined` when the extended definition has
+   * none.
+   *
+   * A handler that answers some calls and leaves the others to the extended
+   * definition calls it with its own operands and options:
+   *
+   * ```ts
+   * ce.declare('Gamma', {
+   *   evaluate: (ops, options) =>
+   *     ops[0].is(-1)
+   *       ? ce.ComplexInfinity
+   *       : options.inherited?.(ops, options),
+   * }, { extend: true });
+   * ```
+   *
+   * A MathJSON `evaluate` (a function literal) has no options and receives
+   * no `inherited`.
+   */
+  readonly inherited?: (
+    ops: ReadonlyArray<Expression>,
+    options: EvaluateHandlerOptions
+  ) => Expression | undefined;
+
+  /**
+   * Set on the `evaluateAsync` handler of a definition made with
+   * `ce.declare(name, { evaluateAsync }, { extend: true })`: the
+   * `evaluateAsync` handler of the definition that it extends or, when it has
+   * none, its `evaluate` handler. `undefined` when it has neither.
+   */
+  readonly inheritedAsync?: (
+    ops: ReadonlyArray<Expression>,
+    options: EvaluateHandlerOptions
+  ) => Promise<Expression | undefined>;
 };
 
 type Rule = KernelRule<Expression, ExpressionInput, ComputeEngine>;

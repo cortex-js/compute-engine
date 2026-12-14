@@ -4246,6 +4246,12 @@ export class ComputeEngine implements IComputeEngine {
    *   definition as `context.inherited`, and returns `undefined` to keep the
    *   library lowering of that call. Neither changes how `D` and the canonical
    *   folds see the operator. Any other value throws.
+   * - A function that replaces `evaluate` gets the `evaluate` handler of the
+   *   extended definition as `options.inherited` (`undefined` when there is
+   *   none): it answers the calls it changes and passes the others on with
+   *   `options.inherited?.(ops, options)`. A function that replaces
+   *   `evaluateAsync` gets `options.inherited` and `options.inheritedAsync`.
+   *   A MathJSON `evaluate` receives neither.
    *
    * ```ts
    * // Accept any value as the first operand of `SetMinus`, and keep its
@@ -4256,6 +4262,19 @@ export class ComputeEngine implements IComputeEngine {
    *   { extend: true }
    * );
    * ce.box(['SetMinus', 5, 2]).isValid; // ➔ true
+   *
+   * // Answer `Gamma(-1)`, and leave every other call to the library
+   * ce.declare(
+   *   'Gamma',
+   *   {
+   *     evaluate: (ops, options) =>
+   *       ops[0].is(-1)
+   *         ? ce.ComplexInfinity
+   *         : options.inherited?.(ops, options),
+   *     compile: 'inherit',
+   *   },
+   *   { extend: true }
+   * );
    *
    * // Fix the value of `Beta` at a pole, and keep its compiled lowering
    * ce.declare('Beta', { evaluate: betaWithPoles, compile: 'inherit' }, { extend: true });

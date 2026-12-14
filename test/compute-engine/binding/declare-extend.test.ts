@@ -776,3 +776,159 @@ describe('declare extend: carried fields', () => {
     expect(ce.box(['Draw', 3]).evaluate().toString()).toBe('3');
   });
 });
+
+describe('declare extend: a new evaluate gets the one it replaces (GitHub #712)', () => {
+  test('the Gamma example of the issue answers one case and defers the others', async () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare(
+      'Gamma',
+      {
+        evaluate: (ops, options) => {
+          if (ops[0].is(-1)) {
+            calls += 1;
+            return ce.ComplexInfinity;
+          }
+          return options.inherited?.(ops, options);
+        },
+        compile: 'inherit',
+        calculus: 'inherit',
+      },
+      { extend: true }
+    );
+    expect(ce.box(['Gamma', -1]).evaluate().toString()).toBe('~oo');
+    expect(calls).toBe(1);
+    expect(ce.box(['Gamma', 5]).evaluate().toString()).toBe('24');
+    expect(ce.box(['Gamma', 0.5]).N().re).toBeCloseTo(Math.sqrt(Math.PI), 12);
+    expect((await ce.box(['Gamma', 5]).evaluateAsync()).toString()).toBe('24');
+  });
+
+  test('two stacked extensions reach the original handler', () => {
+    const ce = new ComputeEngine();
+    ce.declare('F', {
+      signature: '(integer) -> integer',
+      evaluate: ([x]) => ce.number(x.re * 100),
+    });
+    ce.declare(
+      'F',
+      {
+        evaluate: (ops, options) =>
+          ops[0].is(1) ? ce.number(-1) : options.inherited?.(ops, options),
+      },
+      { extend: true }
+    );
+    ce.declare(
+      'F',
+      {
+        evaluate: (ops, options) =>
+          ops[0].is(2) ? ce.number(-2) : options.inherited?.(ops, options),
+      },
+      { extend: true }
+    );
+    expect(ce.box(['F', 1]).evaluate().re).toBe(-1);
+    expect(ce.box(['F', 2]).evaluate().re).toBe(-2);
+    expect(ce.box(['F', 3]).evaluate().re).toBe(300);
+  });
+
+  test('an extension of a function defined by a function literal can call it', () => {
+    const ce = new ComputeEngine();
+    ce.declare('g', {
+      signature: '(integer) -> integer',
+      evaluate: ['Function', ['Multiply', 'x', 2], 'x'],
+    });
+    ce.declare(
+      'g',
+      {
+        evaluate: (ops, options) =>
+          ops[0].is(0) ? ce.number(7) : options.inherited?.(ops, options),
+      },
+      { extend: true }
+    );
+    expect(ce.box(['g', 0]).evaluate().re).toBe(7);
+    expect(ce.box(['g', 5]).evaluate().re).toBe(10);
+  });
+
+  test('inherited is undefined when the extended definition has no evaluate', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('H', {
+      signature: '(integer) -> integer',
+      evaluateAsync: async () => ce.number(1),
+    });
+    let seen: unknown = 'not called';
+    ce.declare(
+      'H',
+      {
+        evaluate: (_ops, options) => {
+          seen = options.inherited;
+          return ce.number(2);
+        },
+      },
+      { extend: true }
+    );
+    expect(ce.box(['H', 0]).evaluate().re).toBe(2);
+    expect(seen).toBeUndefined();
+  });
+
+  test('a new evaluateAsync gets inheritedAsync: the old async handler, or the old evaluate', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('A', {
+      signature: '(integer) -> integer',
+      evaluate: () => ce.number(1),
+      evaluateAsync: async () => ce.number(2),
+    });
+    ce.declare(
+      'A',
+      {
+        evaluateAsync: async (ops, options) => {
+          const old = await options.inheritedAsync?.(ops, options);
+          const sync = options.inherited?.(ops, options);
+          return ce.number(old!.re * 10 + sync!.re);
+        },
+      },
+      { extend: true }
+    );
+    expect((await ce.box(['A', 0]).evaluateAsync()).re).toBe(21);
+
+    ce.declare('B', {
+      signature: '(integer) -> integer',
+      evaluate: () => ce.number(3),
+    });
+    ce.declare(
+      'B',
+      {
+        evaluateAsync: async (ops, options) =>
+          options.inheritedAsync?.(ops, options),
+      },
+      { extend: true }
+    );
+    expect((await ce.box(['B', 0]).evaluateAsync()).re).toBe(3);
+  });
+
+  test('a patch with no evaluate keeps the evaluate handler unchanged', () => {
+    const ce = new ComputeEngine();
+    const evaluate = () => ce.number(4);
+    ce.declare('K', { signature: '(integer) -> integer', evaluate });
+    ce.declare('K', { description: 'k' }, { extend: true });
+    expect(ce.lookupDefinition('K')!.operator!.evaluate).toBe(evaluate);
+  });
+
+  test('a MathJSON evaluate reaches the library through a copy under another name', () => {
+    const ce = new ComputeEngine();
+    const { name: _name, ...gamma } = ce.lookupDefinition('Gamma')!
+      .operator! as unknown as Record<string, unknown>;
+    ce.declare('GammaLib', gamma as never);
+    ce.declare(
+      'Gamma',
+      {
+        evaluate: [
+          'Function',
+          ['If', ['Equal', 'x', -1], 'ComplexInfinity', ['GammaLib', 'x']],
+          'x',
+        ],
+      },
+      { extend: true }
+    );
+    expect(ce.box(['Gamma', -1]).evaluate().toString()).toBe('~oo');
+    expect(ce.box(['Gamma', 5]).evaluate().toString()).toBe('24');
+  });
+});
