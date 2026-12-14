@@ -568,3 +568,116 @@ it still requires handling aliases in IR equality, specialization and the
 verifier, and settling how a real program supplies the invariant. The
 next test should use a varying-width stack and a complete unrank operation
 before deciding whether the extra machinery justifies a production change.
+
+## 16. Unranking an ordered full binary tree (835de35f1)
+
+The [reporter's representation](https://github.com/cortex-js/compute-engine/issues/638#issuecomment-7499132264)
+is a zero leaf or a list of children. This experiment supplies an unranking
+algorithm and ordering. The reporter did not supply their implementation.
+
+### A complete program
+
+Take n internal nodes and a valid zero-based rank r among the Catalan(n)
+trees. Encode preorder by 0 for a leaf and 1 for a branch, with 0 before
+1 in lexicographic order. For n = 2, ranks 0 and 1 give `[0,[0,0]]` and
+`[[0,0],0]`. The following pseudocode describes the MathJSON tested.
+
+```text
+state = [n, r]
+for i from 2n + 1 down to 1:
+    [a, k, ...w] = state
+    leaves = 1 if a == 0 else 0 if i == 2a + 1 else
+             Choose(i - 2, a) - Choose(i - 2, a - 1)
+    state = [a, k, 0, ...w] if k < leaves else [a - 1, k - leaves, 1, ...w]
+word = Rest(Rest(state))
+```
+
+Here a counts remaining branches and leaves counts valid completions
+starting with a leaf. Prepending the chosen bit puts the last subtree
+first. Current JavaScript compiles this Fold over Range in ordinary and
+bigint modes with fallback off. The second Fold builds the tree.
+
+```text
+type alias tree = integer<0..0> | list<type tree>
+step(st: list<tree>, b) =
+    If(b == 0, Join([0], st),
+       Join([[AssertPresent(At(st, 1)), AssertPresent(At(st, 2))]],
+            Rest(Rest(st))))
+root = At(Fold(step, [], word), 1)
+```
+
+The first two stack cells become the left and right children. The stack
+grows or shrinks by one. The engine evaluates the complete expression.
+Compilation declines at the empty seed of Reduce in lower-lists.ts.
+The callback's first parameter retains the recursive reference. With the
+zero refinement the inferred result can be wider than the parameter.
+Check each constructor against that parameter instead of assuming the
+inferred result proves the invariant. Keep the list arm unshaped. The
+constructor supplies two children. See CE-2984 for the shaped spelling.
+
+### What the prototype proved
+
+A disposable JavaScript emitter read the boxed callback signature and
+canonical body. It checked the zero arm and the reference back to the
+same alias, then admitted zero, lists of checked children and explicitly
+present stack reads. It checked the two Join forms against a stack of
+those cells. No value inspection is needed to distinguish a leaf from a
+branch during construction. The traversal bit directs the step.
+
+- Both copying and private stack versions and a flat parent array decoded
+  back to trees agreed with all 2,056 trees through n = 8, independently
+  enumerated by splitting n − 1 between the two children and sorting by
+  preorder. The complete interpreted expression agreed on all 197 through
+  n = 6. The zero refinement and a broader integer leaf both worked.
+- At each n from 9 through 29, six ranks (first two, one third, middle,
+  last two) round-tripped through exact integer ranking. At n = 30, 32,
+  40, 64 and 100 the same check passed with the bigint encoder. Only its
+  zero and one bits were converted to numbers for the separate decoder.
+- The checker rejected a nonzero leaf, a nonzero child, a boolean child,
+  an unchecked read, addition and a tuple. The harness checked stack
+  underflow and required a single final root for valid traversal words.
+- The same private stack loop decoded left and right chains of depth
+  10,000. These were synthetic words, without ranking or interpretation.
+  The peak widths were 10,001 and 2. Summing the new stack lengths gives
+  100,020,001 and 30,001 output cells for a copying implementation,
+  excluding temporaries. A private stack pushes 20,001 times in either
+  case. These are counts, not timings. The numeric Fold also copies a
+  growing word, so optimizing the decoder alone cannot make the whole
+  program linear.
+
+### A variable number of children
+
+The same preorder words encode ordered trees with n edges. Read a run of
+k ones followed by a zero as a node with k children. For example, 11000
+gives degrees 2, 0, 0 and the tree `[0,0]`. On the already reversed word,
+a numeric Fold appends 0 for a zero bit and increments the last entry
+with ReplaceAt for a one bit. This Fold also compiles on current JavaScript.
+
+Keep the same stack declaration and leaf case. For a positive degree b
+the step is `Join([Take(st, b)], Drop(st, b))`. The prefix itself becomes
+the node. The emitter needed a rule for a prefix of a stack of trees as
+a tree and the matching suffix as a stack. Both use the same reference.
+The experiment assumes valid degrees from the encoder. General Take and
+Drop must preserve their semantics on any input.
+
+Both generated loops agreed with a separate recursive preorder reader
+on all 2,056 ordered trees through eight edges. The complete interpreted
+expression agreed on all 197 through six edges. Both families therefore
+exercise the same recursive constructor with different arities.
+
+### Recommendation
+
+Use the compiled word plus a host stack as the immediate workaround. A
+parent array adds a conversion when the host needs nested output. For
+a compiler experiment, carry one folded reference per declared alias,
+separate from the changing stack length. Check the seed and each update
+against it and keep reads subject to the existing presence rules. Start
+with immutable updates. A private stack is sound only when the prefix
+cannot escape and both children are read before either is removed.
+
+The prototype generated only the decoder outside the production IR.
+Try the two programs through the real IR next. Use the callback argument
+to type the empty seed, keep the alias folded through specialization and
+verify each loop edge. Require a common implementation for both programs.
+Neither needs arbitrary heterogeneous host inputs, implicit run-time
+type tests or recursive function calls.
