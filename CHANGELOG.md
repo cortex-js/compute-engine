@@ -43,6 +43,14 @@
 
 ### Resolved Issues
 
+- **A function that returns a list of the wrong length gives an error.** A
+  value returned under a declared result is now checked against the length
+  of a list type, not only its element type. With
+  `function bad(x: real) -> integer | list<integer^2> { if x > 0 { [1] } else { 0 } }`,
+  `bad(2)` gave `[1]`. It now gives an `incompatible-type` error. A list of
+  the wrong number of rows under a `matrix` result gives the same error
+  (CE-2982).
+
 - **A call of a function gives an error when a function it calls gets a
   wider result type.** With `g` declared `(integer) -> integer` and
   `f := x ↦ g(x) + 1`, then `ce.undeclare('g')` and

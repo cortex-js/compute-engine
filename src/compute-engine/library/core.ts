@@ -279,6 +279,7 @@ import type {
   TypeParameter,
   DeclarationOrigin,
   FunctionSignature,
+  ListType,
   NamedElement,
 } from '../../common/type/types.js';
 import {
@@ -4621,10 +4622,12 @@ function statementAscriptionValue(
 /**
  * Does `value` conform to `type`, or is it the element-wise broadcast of a
  * value that conforms? A value conforms when its admission is not refuted. A
- * `List` conforms when each of its elements conforms under broadcast to the
- * element type of a list type in `type`, or to `type` itself (the declared
- * result, which the operators of the body compute for each element of a
- * list argument). A `Tuple`
+ * `List` conforms when, for one list type in `type` whose length (when it
+ * states one) is the length of the list, each of its elements conforms under
+ * broadcast to the element type of that list type, or to `type` itself (the
+ * declared result, which the operators of the body compute for each element
+ * of a list argument). `[1]` does not conform to `integer | list<integer^2>`.
+ * A `Tuple`
  * conforms when some tuple of the same length in `type` has components that
  * the tuple's components conform to under broadcast (a point whose
  * coordinates were computed over a list of points is a tuple of lists). The
@@ -4654,18 +4657,21 @@ function conformsUnderBroadcast(
     const elementTypes = unionMembers(type).flatMap((member) => {
       const t = resolveTypeAlias(member);
       if (typeof t === 'string') return [];
-      return t.kind === 'list' ||
-        t.kind === 'collection' ||
-        t.kind === 'indexed_collection'
-        ? [t.elements]
-        : [];
+      if (t.kind === 'collection' || t.kind === 'indexed_collection')
+        return [t.elements];
+      if (t.kind !== 'list') return [];
+      return listElementType(t, value.ops);
     });
-    return value.ops.every(
-      (op) =>
-        elementTypes.some((et) =>
-          conformsUnderBroadcast(ce, op, et, broadcast)
-        ) ||
-        (broadcast && conformsUnderBroadcast(ce, op, type, broadcast))
+    // The elements are judged against one member of `type`: `[1, "a"]` does
+    // not conform to `list<integer> | list<string>`.
+    const fits = (et: Type | undefined): boolean =>
+      value.ops.every(
+        (op) =>
+          (et !== undefined && conformsUnderBroadcast(ce, op, et, broadcast)) ||
+          (broadcast && conformsUnderBroadcast(ce, op, type, broadcast))
+      );
+    return (
+      elementTypes.some((et) => fits(et)) || (broadcast && fits(undefined))
     );
   }
   if (isFunction(value, 'Tuple')) {
@@ -4680,6 +4686,44 @@ function conformsUnderBroadcast(
     });
   }
   return false;
+}
+
+/**
+ * The type of the elements `elements` of a list value under the list type
+ * `t`, in an array of one type, or an empty array when the length of `t` is
+ * not the number of elements. The element of a tensor of rank 2 or more is a tensor
+ * of the remaining axes: a row of a `matrix<integer^(2x3)>` is a
+ * `vector<integer^3>`. An open length of a row is the length of the first
+ * row, so that the rows have one length: `[[1], [2, 3]]` is not
+ * a `matrix<integer>`. A tensor of unknown rank whose first element is a
+ * list has rows of the shape of that element; otherwise it gives its cell
+ * type, which is the element type at rank 1.
+ */
+function listElementType(
+  t: ListType,
+  elements: ReadonlyArray<Expression>
+): Type[] {
+  const dims = t.dimensions;
+  if (dims === undefined || (dims !== null && dims.length === 0))
+    return [t.elements];
+  // The lengths of the axes of the first row, along its first elements.
+  const firstRowShape: number[] = [];
+  for (
+    let row: Expression | undefined = elements[0];
+    row !== undefined && isFunction(row, 'List');
+    row = row.ops[0]
+  )
+    firstRowShape.push(row.nops);
+  if (dims === null)
+    return firstRowShape.length === 0
+      ? [t.elements]
+      : [{ kind: 'list', elements: t.elements, dimensions: firstRowShape }];
+  if (dims[0] !== -1 && dims[0] !== elements.length) return [];
+  if (dims.length === 1) return [t.elements];
+  const rowDims = dims
+    .slice(1)
+    .map((d, i) => (d === -1 ? (firstRowShape[i] ?? -1) : d));
+  return [{ kind: 'list', elements: t.elements, dimensions: rowDims }];
 }
 
 /** The members of a union type, or the type itself when it is not a union. */
