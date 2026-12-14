@@ -152,13 +152,13 @@ import {
   Decline,
   WidenList,
   BIGINT_LANE,
+  declaredSum,
   decline,
   fullyListed,
   handlerAnswer,
   hasOwnLowering,
   hasUnsettledShape,
   settlesNoShape,
-  scalarSumOf,
   isDeclaredRecordType,
   isDictionaryType,
   isUntyped,
@@ -1172,8 +1172,6 @@ function lowerOnce(
   const typeTests = new Map<Expression, boolean>();
   /** `Lowering.sumTests`. */
   const sumTests: Lowering['sumTests'] = new Map();
-  /** `Lowering.sumProven`. */
-  const sumProven = new Map<V, Type>();
   /** The values that are a known string other than a constant (a
    *  parameter, the read of a field), and the place of each
    *  (`Lowering.holdKnown()`). */
@@ -2488,7 +2486,6 @@ function lowerOnce(
     sumRead = undefined;
     sumAdmitted.push(admitted || listRead);
     sumNodes.push(e);
-    // The values made from here on are those of this node (`sumProven`).
     const first = b.types.length;
     let v: V | undefined;
     try {
@@ -2500,18 +2497,17 @@ function lowerOnce(
     if (v !== undefined && type(v).lane === 'sum') {
       if (!admitted && !(listRead && type(v).shape.length === 1))
         sumDecline(e, type(v), 'read by an operator');
-      // The static type of the node is a type of the value
-      // (`Lowering.sumProven`).
-      // Only of a node that made the value: the static type of a node that
-      // reads a value made before it (a name, a block that ends with one)
-      // can hold on its path only, and the table is read on every path.
-      const [t, known] = [e.type.type, sumProven.get(v)];
-      if (
-        v >= first &&
-        !isUntyped(t) &&
-        (known === undefined || isSubtype(t, known))
-      )
-        sumProven.set(v, t);
+      // Only the producer can supply evidence valid on every path. A
+      // reference to an earlier value may be narrower on this path alone.
+      if (v >= first) {
+        const t = e.type.type;
+        const known = type(v).proven;
+        if (
+          !isUntyped(t) &&
+          (known === undefined || (t !== known && isSubtype(t, known)))
+        )
+          b.types[v] = { ...type(v), proven: t };
+      }
     }
     return v;
   };
@@ -8065,7 +8061,7 @@ function lowerOnce(
               isDeclaredRecordType(stated) ||
               isDictionaryType(stated) ||
               isSubtype(stated, 'list') ||
-              (sums && scalarSumOf(stated) !== undefined) ||
+              (sums && declaredSum(stated, 'scalar') !== undefined) ||
               (tupleOrInputType(stated)?.shape.length ?? 0) > 0;
             if (
               !lowered &&
@@ -8185,7 +8181,9 @@ function lowerOnce(
           // type, whose value proves the stated type; one that a statement
           // writes holds a value of the sum of its type (`Binding.sum`).
           const sum =
-            sums && stated !== undefined ? scalarSumOf(stated) : undefined;
+            sums && stated !== undefined
+              ? declaredSum(stated, 'scalar')
+              : undefined;
           if (sum !== undefined) {
             if (!isSubtype(value.type.type, stated!))
               decline(
@@ -9188,7 +9186,6 @@ function lowerOnce(
     revokeReal,
     typeTests,
     sumTests,
-    sumProven,
     bound,
     listed: new Map(),
     trackListed,

@@ -308,16 +308,12 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     };
     const kindOf = (m: Type): SumKind | undefined =>
       (Object.keys(top) as SumKind[]).find((k) => isSubtype(m, top[k]));
-    // The narrowest static type of the value: of the node that made it
-    // (`Lowering.sumProven`), of the argument that a parameter holds
-    // (`IRType.proven`), through the arms that a test left (`sum.rest`),
-    // or of the subject, which is a type of the value where this test
-    // runs.
+    // Follow a residual sum back to the producer or parameter whose
+    // static type describes all the original arms.
     const proven = (u: V): Type | undefined => {
       const d = b.defs.get(u);
       return (
         cx.type(u).proven ??
-        cx.sumProven.get(u) ??
         (d?.op === 'sum.rest' ? proven(d.args[0]) : undefined)
       );
     };

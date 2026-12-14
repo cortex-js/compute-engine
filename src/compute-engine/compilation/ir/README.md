@@ -4239,10 +4239,10 @@ a subtype of its operand.
 value of the conditional is admitted (below): `join()` then gives `sumOf()` of
 the two arms where `joinType()` gives nothing. A conditional that is not
 admitted declines as before ("arms of two types"). A local declared with a union
-of the kinds (`Binding.sum`, from `scalarSumOf()` of `lower-context.ts`) joins
-the same way after a conditional that writes it. A user function whose declared
-result is such a union has an open result (`signatureTypes()`): its body
-decides.
+of scalar kinds (`Binding.sum`, from `declaredSum(t, 'scalar')` in
+`lower-context.ts`) joins the same way after a conditional that writes it.
+For function results, `declaredSum(t, 'result')` also allows one numeric
+list of a fixed width. The body must prove the declared result.
 
 **Two nets refuse every other read.**
 
@@ -4262,12 +4262,15 @@ decides.
 
 **The test.** `matchesType()` of `lower-match.ts` gives `sumTest()` a name whose
 value is a sum. The type of the value at each arm is the members of its static
-type of the kind of the arm; the static type is the narrowest of the types of
-the nodes that had this value (`Lowering.sumProven`, recorded by `value()`), of
-the argument that a parameter holds (`IRType.proven` of the sum, a part of the
-lane key of the function) and of the subject. A test decided the same at every
-arm is a constant; an arm that neither proves nor excludes the type declines;
-otherwise the test is the `or` of `sum.is.<kind>` of the arms where it holds,
+type that match that kind. `IRType.proven` records the type of the producer
+or argument and contributes to the function's lane key. When it gives no
+usable union, the test uses the subject's type. `value()` records evidence
+only on values the expression creates. A read of an existing value may
+have a narrower type on its path.
+
+A test decided the same at every arm is a constant. If an arm neither
+proves nor excludes the type, compilation declines. Otherwise the test is
+the `or` of `sum.is.<kind>` of the arms where it holds,
 and `Lowering.sumTests` records the node.
 
 **The narrowing.** `conditional()` reads the condition of each clause

@@ -13,6 +13,7 @@ import type {
   Scope,
 } from '../../global-types.js';
 import type {
+  ListType,
   RecordType,
   TupleType,
   Type,
@@ -258,31 +259,63 @@ export function hasUnsettledShape(t: Type): boolean {
  *  strings (`integer | boolean`, `real | string`). A value of such a type
  *  is a sum on JavaScript, or a value of one of the kinds. */
 export function isScalarSum(t: Type): boolean {
-  return scalarSumOf(t) !== undefined;
+  return declaredSum(t, 'scalar') !== undefined;
 }
 
-/** The sum (`IRType.arms`) of the values of the type `t` when it is such a
- *  union (`isScalarSum()`): its number arm is an integer when every number
- *  member of `t` is. Otherwise `undefined`. */
-export function scalarSumOf(t: Type): IRType | undefined {
+/** Project a declared union onto the kinds a JavaScript sum can distinguish.
+ *  Only a function result may also contain one fixed-width numeric list.
+ *  Its body still has to supply an ordinary array and prove the declaration. */
+export function declaredSum(
+  t: Type,
+  policy: 'scalar' | 'result'
+): IRType | undefined {
   if (typeof t !== 'object' || t.kind !== 'union') return undefined;
-  const of = (top: Type) => t.types.filter((x) => isSubtype(x, top));
-  const [numbers, booleans, strings] = [
-    of('real'),
-    of('boolean'),
-    of('string'),
-  ];
-  if (numbers.length + booleans.length + strings.length !== t.types.length)
-    return undefined;
+  const lists =
+    policy === 'result'
+      ? t.types.filter(
+          (x): x is ListType => typeof x === 'object' && x.kind === 'list'
+        )
+      : [];
+  if (lists.length > 1) return undefined;
+  const list = lists[0];
+  let numeric: 'integer' | 'real' | undefined;
+  let hasBoolean = false;
+  let hasString = false;
+  let count = 0;
+  for (const member of t.types) {
+    if (member === list) continue;
+    // Scalar declarations require a unique classification. Results with a
+    // list use the first matching lane (`never` belongs to every kind).
+    if (isSubtype(member, 'real')) {
+      if (numeric !== 'real')
+        numeric = isSubtype(member, 'integer') ? 'integer' : 'real';
+      count++;
+      if (list) continue;
+    }
+    if (isSubtype(member, 'boolean')) {
+      hasBoolean = true;
+      count++;
+      if (list) continue;
+    }
+    if (isSubtype(member, 'string')) {
+      hasString = true;
+      count++;
+    }
+  }
+  if (count + lists.length !== t.types.length) return undefined;
   const arms: IRType[] = [];
-  if (numbers.length > 0)
-    arms.push(
-      scalarType(
-        numbers.every((x) => isSubtype(x, 'integer')) ? 'integer' : 'real'
-      )
-    );
-  if (booleans.length > 0) arms.push(scalarType('boolean'));
-  if (strings.length > 0) arms.push(scalarType('string'));
+  if (numeric) arms.push(scalarType(numeric));
+  if (hasBoolean) arms.push(scalarType('boolean'));
+  if (hasString) arms.push(scalarType('string'));
+  if (list) {
+    const d = list.dimensions;
+    if (!d || d.length !== 1 || !(d[0] > 0)) return undefined;
+    if (!isSubtype(list.elements, 'real')) return undefined;
+    arms.push({
+      lane: isSubtype(list.elements, 'integer') ? 'integer' : 'real',
+      shape: [d[0]],
+    });
+  }
   return arms.length < 2 ? undefined : { lane: 'sum', shape: [], arms };
 }
 
@@ -447,7 +480,7 @@ export type Binding = {
   color?: { declaration: Expression; wide: boolean; marked: boolean };
   /** A local declared with a union of scalar types that a statement
    *  writes (`let v: real | string = 0`; CE-2563): the sum of its type
-   *  (`scalarSumOf()`). Its value is a value of an arm, or of the sum after
+   *  (`declaredSum()`). Its value is a value of an arm, or of the sum after
    *  a conditional that writes it in an arm. A loop that carries it
    *  declines. */
   sum?: IRType;
@@ -646,14 +679,6 @@ export type Lowering = {
    *  A condition made of such tests (`And`, `Or`, `Not`) takes its arm,
    *  and the other arm is not lowered (`conditional()` of `lower.ts`). */
   readonly typeTests: Map<Expression, boolean>;
-  /** The static type of a node that made the sum `v` (`value()` of
-   *  `lower.ts`; a node that reads a value made before it is not one):
-   *  the type of the interpreter's value, which says more than the arms
-   *  (`integer | boolean` of an arm `integer`), and more than the type of a
-   *  local that holds it, which the engine widens (`boolean | number`). The
-   *  narrowest one recorded. A parameter that holds a sum has it in its
-   *  type (`IRType.proven`, `held()`). */
-  readonly sumProven: Map<V, Type>;
   /** The tests `x is T` of a name `x` that holds a sum (`IRType.arms`;
    *  CE-2563) which the code runs (`matchesType()` of `lower-match.ts`):
    *  the name, its value, and the kinds of the arms for which the test

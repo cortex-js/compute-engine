@@ -198,7 +198,9 @@ export type IRType = {
    *  that holds such a list (`held()` of `lower-functions.ts`), where `x is
    *  T` reads it (`engineTypeOf()` of `lower-match.ts`; CE-1923). Also of
    *  a point at such a parameter (`tuple<real, integer>` of `(t, 1)`;
-   *  CE-1968). */
+   *  CE-1968). For a sum, the static type of its producer or argument.
+   *  A test can use this evidence even when the type of a local holding
+   *  the sum has widened (`integer | boolean` to `number | boolean`). */
   readonly proven?: Type;
   /** A record of no names whose value in the engine is the application of
    *  `head` to its fields (`boxValue()` of `print-js.ts`; CE-1652, step 5):

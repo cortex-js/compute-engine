@@ -3,7 +3,7 @@
 **Status**: stages 2a and 2b APPROVED by the user on 2026-12-07 and
 implemented for scalar arms (section 11). Flat lists of scalar sums are
 implemented (section 13). One numeric list arm is implemented (section 14).
-Recursive values remain experimental (section 15). ·
+Recursive values remain experimental (sections 15–17). ·
 **Date**: 2026-12-07 ·
 Follows the decision on CE-2544 (a union parameter settled at each call, done) · Extends
 Part B of `2026-08-12-sum-type-sugar-and-compilation.md` · Corpus witness:
@@ -681,3 +681,149 @@ to type the empty seed, keep the alias folded through specialization and
 verify each loop edge. Require a common implementation for both programs.
 Neither needs arbitrary heterogeneous host inputs, implicit run-time
 type tests or recursive function calls.
+
+## 17. CE types as evidence in the IR
+
+**Recommendation.** Keep the CE type on a value when a later operation
+needs a fact its representation loses. Start with existing sum values.
+Use the type system to answer semantic questions and the IR to check
+physical compatibility. The experiments below used isolated checkouts
+of `a901c106f`. They changed no shipping behavior.
+
+### Audit
+
+The spelling matters. In the baseline IR directory, a textual count of
+TypeScript occurrences followed by an opening parenthesis found 109
+`isSubtype` and 9 `typesOverlap` occurrences from CE, alongside 33
+`isSubType`, 94 `isSubLane`, 25 `sameShape` and 12 `joinType`. These
+include definitions and comments. They measure the extent of the audit,
+not the number of redundant checks.
+
+| Where | Question | Disposition |
+| --- | --- | --- |
+| `lower-context.ts:scalarSumOf` and `lower-functions.ts:resultSum` | Which CE union members share a JavaScript representation? | Use one projection with an explicit policy for list arms. CE decides subtyping. The target decides which kinds it can distinguish. |
+| `lower.ts:value`, `lower-functions.ts:held`, `lower-match.ts:sumTest` | Which static type was established for this value? | Consolidate the per-value `sumProven` table with `IRType.proven`. Record a fact at the producer. A use narrowed on one path cannot strengthen a shared definition. |
+| `lower-match.ts:engineTypeOf` and `valueTypeOf`, `lower-records.ts:laneProves` and `listProves` | Can we recover the interpreter's type from a lane? | Prefer retained evidence. Keep conservative fallbacks. A tuple and a list can have the same layout. A double can stand for an interpreter value outside the reals. |
+| `lower-functions.ts:checkUnionArgument`, `provenKey` and checks of the unascribed body | Can a call use this specialization? | Keep CE subtype checks, reject unknown evidence, and key on facts used by generated code. A return annotation can impose a runtime obligation. |
+| `ir.ts:isSubType`, `sameFields`, `joinType`, `withShape` | Can an instruction use this value unchanged? | Retain representation checks. A lane, record layout, mutable storage, a specific length variable and a carried length are compiler facts. CE type equality cannot substitute for them. |
+| `lower-lists.ts:reduceBy`, `verify.ts` | Is a list still valid after a loop step? | Check the seed and updates against the callback argument with CE. Check the length value, element representation and presence independently in the IR. |
+
+A resolved declaration is an input to code generation. Rechecking the
+legality of recursion would duplicate frontend work. A walk that follows
+a reference still has to terminate. In this experiment it was sufficient
+to retain the reference, delegate subtype questions to CE and compare
+reference identity conservatively inside one compilation. This is not
+a general equivalence test for two aliases.
+
+### Two prototypes
+
+The selective version used `IRType.proven` and removed `sumProven`. It
+combined the scalar and fixed-list union projections. It added a JavaScript
+lane for moving an immutable value with a known CE type whose internal
+structure the current operation does not need. No second recursive type
+graph, printer, host callback or tree-specific operator was needed.
+
+For the two section 16 programs, the callback argument gives the stack
+type S and its element T. The existing subtype predicate proves
+`list<never> <: S` and `S <: T`. The latter permits a stack prefix to
+become one child value. A list constructor checks its individual operands
+against T. This matters for `integer<0..0> | list<type tree>`. Each zero
+satisfies T, while the inferred type of `[0,0]`, `vector<integer^2>`,
+has lost the refinement. Neither callback's inferred result alone proves
+S. A wider inferred type is inconclusive. It does not invalidate the
+program or justify trusting the result without checking the constructors.
+
+The experiment propagated the expected type to literals through blocks,
+conditional arms and joins. Existing lowering handled At, AssertPresent,
+Rest, Take, Drop, Join, If and the loop. The verifier checked constructed
+elements. The JavaScript printer used its existing arrays and control flow.
+With `CE_IR_CHECKS=1` and fallback disabled, each compiled program agreed
+with 2,056 enumerated trees and 197 interpreter runs. Neither body emitted
+`typeof`, `Array.isArray` or `instanceof`. Fourteen negative controls
+declined, including a nonzero leaf, a tuple, an unchecked read, arithmetic
+on a tree, an untrusted stack input and the other targets or modes.
+
+The eager variant also recorded the source type on newly produced values
+at the expression boundary. This extra field was observational. It did
+not count as proof. Counting final IR parameters and instruction outputs
+in all regions after optimization gave the following coverage.
+
+| Program | IR values | With source type | With selective evidence |
+| --- | ---: | ---: | ---: |
+| Numeric plot | 5 | 5 | 0 |
+| Scalar choice | 5 | 5 | 1 |
+| Map of choices | 13 | 8 | 2 |
+| Rank to traversal word | 95 | 38 | 0 |
+| Binary tree | 142 | 37 | 24 |
+| Ordered tree | 170 | 36 | 19 |
+
+The columns can overlap. Lowering creates counters, lengths and temporary
+values, and optimization can replace a value. A source type on every
+expression still leaves many IR values without a source. Assigning them
+invented types would obscure the distinction between evidence and layout.
+
+### Limits of the experiment
+
+The selective patch changed eight IR files (+98/−72 before production
+formatting and tests). It is a feasibility result. It uses a scoped table
+keyed by expression for expected list types. A production implementation
+should pass expectations per use and include them in reuse decisions when
+one expression is shared between contexts. A fact must survive a merge
+only if every incoming value proves it. Presence, alias identity across
+specializations, escapes and host boundaries need dedicated checks.
+The prototype admits a narrow set of constructors and keeps copying
+updates. It proves neither unrestricted recursive functions nor general
+union dispatch. A production version should test updates to shared stacks
+and the cost of copies separately.
+
+### Measurements and decision
+
+The stock harness's 17 cases and eight additional sum programs gave
+identical SHA-256 digests for the emitted preamble and body on all three
+checkouts. The extra programs were a scalar choice, a Map of choices,
+A, C, D and F from section 12, an explicit list test of A and a read of C
+followed by a list test. The baseline declined both complete tree builders.
+There is no compiled baseline time for those two programs.
+
+| Warm compilation | Baseline | Selective | Eager |
+| --- | ---: | ---: | ---: |
+| Median of ratios across 17 stock cases | 1.000 | 1.006 | 1.023 |
+| Median of ratios across 8 sum cases | 1.000 | 1.002 | 1.009 |
+| Median of ratios across all 25 | 1.000 | 1.005 | 1.021 |
+| Shared functions, depth 4 (ms) | 2.893 | 2.927 | 3.228 |
+| Shared functions, depth 7 (ms) | 5.577 | 5.589 | 6.543 |
+
+Node 26.13.0, Apple M5 Max, TypeScript source via tsx, machine precision,
+same dependencies. Ran `node --import tsx benchmarks/compilation-cost.mjs . --check`
+and `RUNS=7 ITERATIONS=20 node --expose-gc --import tsx benchmarks/compilation-cost.mjs .`.
+The additional driver used `node --expose-gc --import tsx check-sums.mjs`
+with seven trials of 40 compiles of the same boxed expressions. Both
+warmed five calls per trial and checked results outside the timer. Each
+round ran separate processes in order BSE, SEB, EBS (baseline, selective,
+eager). For each case take the median of the three process medians, then
+divide by the corresponding baseline. These measure compilation alone.
+
+Load averages were 23.3 / 17.5 / 10.8 at lock acquisition after another
+suite and 8.0 / 13.6 / 10.0 at release after the tests. No Jest workers
+were detected during the timing checks. A CPU sample during the first
+round was 88% idle. The selective median over all cases varied from
+0.998 to 1.013 across rounds. Small differences are inconclusive. The
+eager cost on shared functions was consistent. At depth seven its three
+process medians were 6.52–6.56 ms against 5.54–5.63 ms on the baseline.
+This comparison combines the cost of querying the type and storing it.
+
+Both versions passed typechecking. The selective version passed the
+dependency check, 26 core suites and 22 targeted compiler suites
+(7,524 tests passed, 14 skipped, 1,351 snapshots unchanged). Lint gave
+two existing warnings in untouched files.
+
+**First production change.** The compiler now keeps sum evidence in
+`IRType.proven`. A single projection, `declaredSum()`, distinguishes
+scalar declarations from function results that can include a fixed
+numeric list. The 25 emission checks above matched the pre-change output
+at `4e75cfd15`.
+
+**Next step.** Give list constructors an expected element
+type per use. Keep recursive references folded and require both families
+to use the same path. Leave a universal source-type field and a second
+IR type graph out. The experiment found no need for either.

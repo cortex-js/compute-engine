@@ -95,10 +95,17 @@ describe('A CONSTANT CONDITION TAKES ITS ARM (CE-1560)', () => {
   // The arms are compared also where the condition is known
   // (`docs/COMPILATION-MODEL.md`): an arm is left out only when all the
   // arms are of one scalar kind.
-  test('arms of two shapes still decline', () => {
-    expect(compiled(['If', ['Less', 2, 3], 'x', ['List', 1, 2]]).success).toBe(
-      false
-    );
+  test('a fixed numeric list is a supported alternative to a scalar', () => {
+    const json = ['If', ['Less', 2, 3], 'x', ['List', 1, 2]];
+    const r = compiled(json);
+    expect(r.success).toBe(true);
+    for (const x of [-2, 0.5])
+      expect(r.run!({ x } as never)).toEqual(interpreted(json, x));
+  });
+
+  test('a tuple arm still declines even when it is not taken', () => {
+    const json = ['If', ['Less', 2, 3], 'x', ['Tuple', 1, 2]];
+    expect(compiled(json).success).toBe(false);
   });
 
   test('a complex arm not taken keeps the complex lane of the result', () => {
