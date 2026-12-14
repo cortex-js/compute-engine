@@ -543,6 +543,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[[SUM], B, 'sum.is.number']],  list),
   row(undefined,      1,          [[[SUM], B, 'sum.is.boolean']], list),
   row(undefined,      1,          [[[SUM], B, 'sum.is.string']],  list),
+  row(undefined,      1,          [[[SUM], B, 'sum.is.list']],    list),
+  // The output SUM is a placeholder. The instruction carries the list
+  // result type, which the verifier checks against the input sum.
+  row(undefined,      1,          [[[SUM], SUM, 'sum.take.list']], list),
   row(undefined,      1,          [[[SUM], R, 'sum.take.real'], [[SUM], I, 'sum.take.integer'], [[SUM], B, 'sum.take.boolean'], [[SUM], S, 'sum.take.string']], list),
   row(undefined,      1,          [[[SUM], SUM, 'sum.rest']],     list),
   row(undefined,      2,          [[[B, I], I, 'present.int'], [[B, R], R, 'present'], [[B, C], C, 'cpresent'], [[B, B], B, 'present.bool'], [[B, S], S, 'text.present']], { ...list, effect: 'may-fail' }),

@@ -2486,7 +2486,7 @@ function lowerOnce(
     sumListRead = undefined;
     const admitted = entryResult || sumRead === e;
     sumRead = undefined;
-    sumAdmitted.push(admitted);
+    sumAdmitted.push(admitted || listRead);
     sumNodes.push(e);
     // The values made from here on are those of this node (`sumProven`).
     const first = b.types.length;
@@ -6538,8 +6538,22 @@ function lowerOnce(
           t = { lane: lane!.lane, shape: [{ v: l }, ...inner] };
         }
       }
-      if (t === undefined && sum && !tuples.has(x) && !tuples.has(y))
+      if (sum && t === undefined && !tuples.has(x) && !tuples.has(y))
         t = sumOf(type(x), type(y));
+      // Only an immutable list literal is known to be a plain JS array.
+      // A host input can be a typed array with the same numeric shape.
+      if (
+        t?.lane === 'sum' &&
+        t.shape.length === 0 &&
+        [x, y].some(
+          (v) =>
+            type(v).shape.length > 0 &&
+            (tuples.has(v) ||
+              !knownElements.has(v) ||
+              b.producers.get(v)?.k !== 'list')
+        )
+      )
+        t = undefined;
       // Arms of two ranks, or a tuple and a list, have no settled shape;
       // lists of two lengths do. Two lanes that do not join (a colour and
       // a real) keep 'outside-profile'.
@@ -7191,7 +7205,13 @@ function lowerOnce(
       const arms = type(n.v).arms!.filter((a) => n.kinds.includes(sumArm(a)!));
       const v =
         arms.length === 1
-          ? b.op(`sum.take.${arms[0].lane}`, [n.v], arms[0])
+          ? b.op(
+              sumArm(arms[0]) === 'list'
+                ? 'sum.take.list'
+                : `sum.take.${arms[0].lane}`,
+              [n.v],
+              arms[0]
+            )
           : b.op('sum.rest', [n.v], { lane: 'sum', shape: [], arms });
       taken.push([x, n.v, v]);
       x.v = v;
@@ -7659,8 +7679,12 @@ function lowerOnce(
     // Preserve positional records for mixed literals. Only a scalar sum
     // needs every position to have the same set of possible arms.
     if (elements.some((v) => type(v).lane === 'sum')) {
-      if (!isFunction(e, 'List') && !isFunction(e, 'Map'))
-        decline(e, 'a sum outside a list or Map');
+      if (
+        !['List', 'Map', 'ReplaceAt', 'Reduce', 'Join', 'ListJoin'].includes(
+          e.operator
+        )
+      )
+        decline(e, 'a sum outside a list construction');
       let item = type(elements[0]);
       for (const v of elements) {
         if (type(v).shape.length !== 0 || tuples.has(v))
@@ -9147,6 +9171,7 @@ function lowerOnce(
     scopes,
     value,
     moved,
+    listOperand,
     passed,
     scalar,
     wholeRows,

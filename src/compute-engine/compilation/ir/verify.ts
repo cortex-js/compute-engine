@@ -320,10 +320,17 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           const [t, out] = [type(i.args[0]), type(i.out)];
           if (
             i.args.length !== 1 ||
-            t.shape.length !== 0 ||
-            (t.lane !== 'sum' && sumArm(t) === undefined)
+            (t.lane === 'sum' ? t.shape.length !== 0 : sumArm(t) === undefined)
           )
             fail(`${i.op}: its operand is ${typeToString(t)}`);
+          if (i.op === 'sum.take.list') {
+            if (
+              sumArm(out) !== 'list' ||
+              (t.lane === 'sum' && !isSubType(out, t, constant))
+            )
+              fail('sum.take.list: the result is not a list arm');
+            return;
+          }
           const want =
             i.op === 'sum.rest' ? undefined : rowOfOp(rows, i.op)?.signature[1];
           if (

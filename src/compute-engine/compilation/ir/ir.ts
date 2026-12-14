@@ -220,7 +220,7 @@ export type IRType = {
   readonly engine?: number;
   /** A value of the lane `sum` (scalar or flat list; CE-2563, `README.md`, "Sum
    *  values"): the types of which its value is one, known only when the
-   *  code runs. Two or more, in the order of `sumOf()`, each a scalar that
+   *  code runs. Two or more, in the order of `sumOf()`, each an arm that
    *  JavaScript tells apart from the others in constant time (`sumArm()`).
    *  The value is the value of its arm, unchanged. */
   readonly arms?: readonly IRType[];
@@ -231,30 +231,40 @@ export type IRType = {
 
 /** The kind of an arm of a sum (`IRType.arms`), by which the code tells it
  *  apart from the others (`sum.is.<kind>`): one number arm (a real, or an
- *  integer when no arm is a real), a boolean, a string. `undefined`: a
- *  value of the type `t` is not an arm of a sum (a list, a record, a
+ *  integer when no arm is a real), a boolean, a string and a fixed-width
+ *  numeric list. `undefined`: a
+ *  value of the type `t` is not an arm of a sum (a record, a
  *  complex number, a colour, `Nothing`). */
-export type SumKind = 'number' | 'boolean' | 'string';
+export type SumKind = 'number' | 'boolean' | 'string' | 'list';
 
 export function sumArm(t: FieldType): SumKind | undefined {
   if (
-    t.shape.length > 0 ||
     t.opaque !== undefined ||
     t.engine !== undefined ||
     t.fields !== undefined
   )
     return undefined;
+  if (t.shape.length > 0)
+    return t.shape.length === 1 &&
+      typeof t.shape[0] === 'number' &&
+      isSubLane(t.lane, 'real')
+      ? 'list'
+      : undefined;
   if (t.lane === 'real' || t.lane === 'integer') return 'number';
   return t.lane === 'boolean' || t.lane === 'string' ? t.lane : undefined;
 }
 
-const SUM_ORDER: readonly SumKind[] = ['number', 'boolean', 'string'];
+const SUM_ORDER: readonly SumKind[] = ['number', 'boolean', 'string', 'list'];
 
 /** The arms of the type `t`: those of a sum, or `t` when it is an arm
  *  itself; `undefined` for any other type. */
 function armsOf(t: IRType): readonly IRType[] | undefined {
   if (t.lane === 'sum') return t.shape.length === 0 ? t.arms : undefined;
-  return sumArm(t) === undefined ? undefined : [scalarType(t.lane)];
+  const kind = sumArm(t);
+  if (kind === undefined) return undefined;
+  return [
+    kind === 'list' ? { lane: t.lane, shape: t.shape } : scalarType(t.lane),
+  ];
 }
 
 /** The sum of the types `a` and `b`, each an arm (`sumArm()`) or a sum: one
@@ -263,6 +273,9 @@ function armsOf(t: IRType): readonly IRType[] | undefined {
 export function sumOf(a: IRType, b: IRType): IRType | undefined {
   const [x, y] = [armsOf(a), armsOf(b)];
   if (x === undefined || y === undefined) return undefined;
+  const lists = [...x, ...y].filter((t) => sumArm(t) === 'list');
+  if (lists.length === 2 && !sameShape(lists[0].shape, lists[1].shape))
+    return undefined;
   const arms = SUM_ORDER.flatMap((kind) => {
     const of = [...x, ...y].filter((t) => sumArm(t) === kind);
     if (of.length === 0) return [];
@@ -788,7 +801,13 @@ export function isSubType(
   // A sum (`IRType.arms`): a value of one of its arms, or of a sum of some
   // of them. A sum stands only where a sum is read.
   if (b.lane === 'sum' || a.lane === 'sum') {
-    if (b.lane !== 'sum' || !subShape(a.shape, b.shape, constant))
+    if (b.lane !== 'sum') return false;
+    // A list arm occupies one position. A list of sums has its own length.
+    if (
+      a.lane === 'sum'
+        ? !subShape(a.shape, b.shape, constant)
+        : b.shape.length > 0
+    )
       return false;
     const arms = a.lane === 'sum' ? (a.arms ?? []) : [a];
     return arms.every((x) =>

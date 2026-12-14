@@ -1343,9 +1343,11 @@ describe('a recursive function with no declared result is a real scalar', () => 
         )
       );
     }
-    // A recursive call read where a list is: the decline of that node.
+    // The list arm is admissible. The recursive result is still unknown.
     const o = outcome(box(['Lr', 'k'], e));
-    expect('message' in o && o.message).toMatch(/: arms of two types/);
+    expect('message' in o && o.message).toMatch(
+      /a recursive call of `Lr`, which has no declared result type/
+    );
   });
   test('two functions that call each other', () => {
     againstInterpreter(e, ['Ev', 'k'], [{ k: 5 }, { k: 4 }, { k: 0 }]);
@@ -2411,8 +2413,8 @@ describe('a user function of no stated result whose body is a list: the shape of
 
   // prettier-ignore
   test.each([
-    ['a recursive function', ['At', ['rl', 'x', 'y'], 1], /arms of two types/],
-    ['a body of two shapes', ['At', ['un', 'x'], 1], /arms of two types/],
+    ['a recursive function', ['At', ['rl', 'x', 'y'], 1], /a recursive call of `rl`, which has no declared result type/],
+    ['a body of two shapes', ['At', ['un', 'x'], 1], /read by an operator: test its type first/],
     ['a list of lists', ['At', ['nest', 'x'], 1], /a body of `nest` that is not a scalar, a point, or a list of numbers, booleans or points \(a result of no stated type\)/],
   ])('%s declines', (_, json, cause) => {
     expect(message(json)).toMatch(cause);

@@ -44,6 +44,7 @@ import {
   isSubType,
   sameArrayCells,
   sumArm,
+  sumOf,
   sameShape,
   scalarType,
   typeToString,
@@ -599,6 +600,39 @@ function openList(
   if ((point === undefined && x !== 'any' && x !== 'unknown') || d.length !== 1)
     return undefined;
   return { length: d[0] > 0 ? d[0] : undefined, point };
+}
+
+/** A result can include one numeric list of stated length. The body
+ *  still has to supply an ordinary array and prove the declaration. */
+function resultSum(t: Type): IRType | undefined {
+  if (typeof t !== 'object' || t.kind !== 'union') return undefined;
+  const lists = t.types.filter(
+    (x) => typeof x === 'object' && x.kind === 'list'
+  );
+  if (lists.length === 0) return scalarSumOf(t);
+  if (lists.length !== 1) return undefined;
+  const list = lists[0];
+  if (typeof list !== 'object' || list.kind !== 'list') return undefined;
+  const dim = list.dimensions;
+  if (!dim || dim.length !== 1 || !(dim[0] > 0)) return undefined;
+  const lane = isSubtype(list.elements, 'integer')
+    ? 'integer'
+    : isSubtype(list.elements, 'real')
+      ? 'real'
+      : undefined;
+  if (!lane) return undefined;
+  const rest = t.types.filter((x) => x !== list);
+  let result: IRType = { lane, shape: [dim[0]] };
+  for (const x of rest) {
+    const kind = (['integer', 'real', 'boolean', 'string'] as const).find(
+      (k) => isSubtype(x, k)
+    );
+    if (!kind) return undefined;
+    const joined = sumOf(result, scalarType(kind));
+    if (!joined) return undefined;
+    result = joined;
+  }
+  return result.lane === 'sum' ? result : undefined;
 }
 
 /** The result type of the function literal `literal` of the declared
@@ -2377,7 +2411,7 @@ export function functionLowering(
         // run-time inner lengths is of the lane `rows` (CE-1736).
         const sumList =
           typeof r === 'object' && r.kind === 'list'
-            ? scalarSumOf(r.elements)
+            ? resultSum(r.elements)
             : undefined;
         const made =
           grid !== undefined
@@ -2396,7 +2430,7 @@ export function functionLowering(
             ? made
             : records.declared(literal, literal.ops[0], made, declared);
         const t = type(body);
-        // A result declared with a union of scalar kinds (CE-2563): the
+        // A result declared with a union of kinds (CE-2563): the
         // static type of the body, without the ascription of the result
         // type (`Typed`, which asserts the type and proves nothing), proves
         // the union, and its value is of the kinds of the union. The
@@ -2408,16 +2442,27 @@ export function functionLowering(
             : isFunction(x, 'Typed')
               ? unascribed(x.ops[0])
               : x;
-        const union = r === undefined ? undefined : scalarSumOf(r);
-        if (union !== undefined) {
+        const union = r === undefined ? undefined : resultSum(r);
+        // A list arm must also have the declared width and element lane.
+        // A declared union that gives no such proof cannot admit it.
+        const listArm =
+          typeof r === 'object' &&
+          r.kind === 'union' &&
+          !sig.inferredResult &&
+          t.lane === 'sum' &&
+          t.arms!.some((a) => sumArm(a) === 'list');
+        if (union !== undefined || listArm) {
           const s = unascribed(literal.ops[0]).type.type;
-          const kinds = union.arms!.map((a) => sumArm(a));
+          const kinds = union?.arms?.map(sumArm) ?? [];
           const arms = t.lane === 'sum' ? t.arms! : [t];
           if (
+            union === undefined ||
             isUntyped(s) ||
             !isSubtype(s, r!) ||
-            t.shape.length > 0 ||
-            !arms.every((a) => kinds.includes(sumArm(a)))
+            (kinds.includes('list')
+              ? !isSubType(t, union)
+              : t.shape.length > 0 ||
+                !arms.every((a) => kinds.includes(sumArm(a))))
           )
             decline(
               literal,
@@ -2437,7 +2482,7 @@ export function functionLowering(
           )
             decline(
               literal,
-              'a body outside its declared list of scalar alternatives'
+              'a body outside its declared list of alternatives'
             );
         } else if (record) {
           // A list of records where a list type is declared only. A list

@@ -589,6 +589,8 @@ export type Lowering = {
    *  argument, the value of a function) or tests its type. Any other read
    *  of a sum declines. */
   moved(x: Expression): Expression;
+  /** Admit a flat list of sums as a container, never as a scalar. */
+  listOperand(x: Expression): Expression;
   /** `x`, admitted as `moved()` does when the node being lowered is: its
    *  value is the value of that node (an arm, the last statement of a
    *  block). */

@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- **JavaScript compiles a choice between a scalar and a fixed-width
+  numeric list literal** (#638). With `n: integer`, `If(n == 0, 0, [1])`
+  gives `0` at zero and `[1]` otherwise. You can return the value, store
+  it with `ReplaceAt` or test its type before reading the list.
+
 - **JavaScript compiles lists whose elements can be numbers, booleans or
   strings** (#638). With `n: integer`,
   `Map(i ↦ If(i < 2, 0, True), Range(1, n))` used to fall back to the

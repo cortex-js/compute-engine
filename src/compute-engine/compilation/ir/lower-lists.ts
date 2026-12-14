@@ -1909,7 +1909,8 @@ export function listLowering(cx: Lowering) {
     const rows = rowsJoin(e);
     if (rows !== undefined) return rows;
     const parts = e.ops.map((x) => {
-      if (!isTupleOrTupleUnionShapedType(x.type.type)) return source(x, true);
+      if (!isTupleOrTupleUnionShapedType(x.type.type))
+        return source(cx.listOperand(x), true);
       const v = cx.value(x)!;
       if (cx.tuples.get(v) !== 0) decline(x, 'a tuple that is not one point');
       return v;
@@ -3438,6 +3439,43 @@ export function listLowering(cx: Lowering) {
         : cx.wholeRows(seed);
     if (b.changes() > effects)
       decline(e, '`Reduce` of a list or an initial value with an effect');
+    // Appending one independent choice per iteration to an empty seed
+    // is a build. The accumulator is never read except as the prefix,
+    // so this preserves order without copying that prefix on every step.
+    if (empty && checks && cx.isLibrary(seed)) {
+      const step =
+        isFunction(body, 'Block') && cx.isLibrary(body) && body.nops === 1
+          ? body.ops[0]
+          : body;
+      if (
+        isFunction(step, 'Join') &&
+        cx.isLibrary(step) &&
+        step.nops === 2 &&
+        isSymbol(step.ops[0]) &&
+        step.ops[0].symbol === names[0] &&
+        isFunction(step.ops[1], 'List') &&
+        cx.isLibrary(step.ops[1]) &&
+        step.ops[1].nops === 1
+      ) {
+        const item = step.ops[1].ops[0];
+        if (
+          isFunction(item, 'If') &&
+          cx.isLibrary(item) &&
+          item.isPure === true &&
+          !item.symbols.includes(names[0]) &&
+          item.ops.some((op) => isFunction(op, 'List'))
+        ) {
+          const before = unrolled;
+          const result = cx.attempt(
+            () =>
+              over(e, s, names[1], () => cx.value(cx.moved(item))!, false, body),
+            (r) => type(r.yields[0]).lane === 'sum',
+            () => (unrolled = before)
+          );
+          if (result !== undefined) return result;
+        }
+      }
+    }
     if (init !== undefined && type(init).lane === 'rows')
       return reduceRows(e, names, body, s, init, effects);
     if (

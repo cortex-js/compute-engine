@@ -424,7 +424,7 @@ describe('IR profile, batch G29: JavaScript', () => {
   // interpreter; the profile declines these forms.
   // prettier-ignore
   test.each([
-    ['a Which with no default', ['At', 'A', ['Map', fn(['Which', gt('k', 2), 'True'], 'k'), 'A']], /arms of two types/],
+    ['a Which with no default', ['At', 'A', ['Map', fn(['Which', gt('k', 2), 'True'], 'k'), 'A']], /list<real \| boolean>.*select an element and test its type first/],
     // A list of booleans and a number is a record (CE-1652), which is not
     // an index.
     ['a literal Missing member', ['At', 'A', ['List', 'True', 'Missing', 'True']], /`At` of a list/],

@@ -1433,8 +1433,8 @@ value and from the literal structure of its operands. The compiler does not
 follow the paths of control flow to find a shape. The rule has six parts.
 
 One exception, on JavaScript: the code tests a type where the program writes
-the test (`v is boolean`), for a value that is a number, a boolean or a
-string by the arm of a conditional that made it. No operator chooses its
+the test (`v is boolean`), for a value that is a number, a boolean, a string
+or one fixed-width numeric list literal selected by a conditional. No operator chooses its
 code from a run-time type. "A value of a type known only when the code
 runs", at the end of this section, gives the details.
 
@@ -1785,9 +1785,9 @@ steps off.
 ### A value of a type known only when the code runs
 
 On `javascript` (not in the `bigint` mode), an `If` or a `Which` whose arms
-are scalars of two of these kinds compiles when the program only moves or
-tests its value: a number (an integer and a real are one kind), a boolean, a
-string. The value in the code is the value of the arm taken, with no box and
+belong to distinct kinds compiles when the program only moves or tests
+its value. The kinds are number (integer or real), boolean, string and
+one flat numeric list literal of known width. The value in the code is the value of the arm taken, with no box and
 no tag. With `x: real` and
 
 ```
@@ -1820,8 +1820,15 @@ The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
   argument: a parameter of no stated type, of type `any`, or of a union type
   (R4). The function is compiled once for the value.
 
+A list arm takes one position in the enclosing list. For example,
+`If(n == 0, 0, [1])` gives `0` or `[1]`. A copying `ReplaceAt` can introduce
+this choice, and `Join` can concatenate lists with compatible elements.
+An empty-seed fold that appends one such conditional per step compiles
+when the item is pure and independent of the accumulator. Building a
+deeper tree from the previous element still declines.
+
 **Tested.** `v is T` of a name `v` that holds such a value compiles to one
-test of the kind of the value (`typeof v === 'boolean'`), when `T` holds
+test of the kind of the value (`typeof v === 'boolean'` or `Array.isArray(v)`), when `T` holds
 every value of some kinds and no value of the others. In the arm of the
 `If` or of the `Which` that the test selects, `v` is a value of those kinds;
 in the other arm, of the other kinds. A value of one kind is read as any
@@ -1849,8 +1856,9 @@ operator: test its type first (`if v is boolean { … }`)". A conditional
 whose value is an operand is not made such a value at all, and keeps the
 cause "arms of two types". These cases decline too:
 
-- an arm that is a list, a tuple, a record, a complex number, a colour or
-  `Nothing`: `If(x > 0, [1, 2], 3)` (R3);
+- an arm that is a host list, a nested list, a tuple, a record, a complex
+  number, a colour or `Nothing`, or two list alternatives of different
+  widths within one sum (R3);
 - `v is integer` where the number can be a real (`if x > 0 { x } else
   { "neg" }`): one test does not tell an integer from a real;
 - a write of `v` in the arm that a test of `v` selects, a loop that writes a
@@ -2027,7 +2035,8 @@ the compilation declines.
 **A value with no settled shape declines.** The compiled code gives each
 value one shape, which its static type settles. An `If`, a `Which` or a
 `Match` whose branches have conflicting shapes (a number and a list, a point
-and a list of points) declines on every target: `If(x > 0, [1, 2], 3) + 1`
+and a list of points) declines outside the JavaScript exception above.
+For example, `If(x > 0, [1, 2], 3) + 1`
 declines, also when the conditional is in the
 body of a user function that the code calls. The `unsupported` list has the
 conditional as `toString()` writes it, and the diagnostic has the code
@@ -2312,9 +2321,9 @@ A name read only in the arm that is not taken is then not an input, and is
 not in `freeSymbols` (`If(1 < 2, x, y)` with `x, y: real` reads `x` only).
 So points of different sizes
 (`If(x > 0, (1, 2), (3, 4, 5))`), a `NaN` arm beside a point
-(`If(c, (x, y), NaN)`), `Which(2 < 3, [1, 2], True, 0)`,
-`If(2 < 3, (1, 2), 0)` (on `glsl`) and `If(2 < 3, 0, If(x > 0, [1, 2], 3))`
-(on `javascript`) decline, with the cause "arms of two types". A name read only in such
+(`If(c, (x, y), NaN)`) and `If(2 < 3, (1, 2), 0)` (on `glsl`) decline
+with the cause "arms of two types". JavaScript can return the choice
+in `Which(2 < 3, [1, 2], True, 0)` and `If(2 < 3, 0, If(x > 0, [1, 2], 3))`. A name read only in such
 an arm is an input: with `z` undeclared, `If(2 < 3, 0, z)` declines with
 `untyped-input`. These are rules R1 and R3 of "Shapes are settled at
 compile time" above; the design record is

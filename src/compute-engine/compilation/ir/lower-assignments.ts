@@ -486,17 +486,25 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
    *  its value, and its declaration (`listLocal()`). */
   const widenable = new Map<V, Expression>();
 
-  /** `ReplaceAt(L, i, v)` as a value (a write of a list local is
-   *  `assign()`): the list `L` of numbers or of booleans with its element
-   *  at `i` (from 1, from the end when negative) replaced by `v`, a build
-   *  that copies the others; of an integer list and a real `v`, a list of
-   *  reals, as the interpreter's. The interpreter leaves an index that is 0
+  const sums = !!options.javascript && !bigint && !cx.interval;
+
+  /** `ReplaceAt(L, i, v)` copies the list of numbers or booleans, replacing
+   *  element `i` (from 1, from the end when negative) with `v`. A real `v`
+   *  widens an integer list to reals. JavaScript outside bigint and interval
+   *  modes also accepts sum elements and can introduce a sum by replacing
+   *  one element with a numeric list literal. See `assign()` for writes to
+   *  list locals. The interpreter leaves an index that is 0
    *  or out of range unevaluated and gives an error for one that is not an
    *  integer: a constant index declines, one known at run time throws
    *  (`wix`, JavaScript only). */
   const replaceAt = (e: Fn): V => {
     if (e.nops !== 3) decline(e, '`ReplaceAt` with an index for each level');
-    return replaced(e, value(e.ops[0])!, e.ops[1], () => scalar(e.ops[2]));
+    return replaced(
+      e,
+      value(sums ? moved(e.ops[0]) : e.ops[0])!,
+      e.ops[1],
+      () => (sums ? value(moved(e.ops[2]))! : scalar(e.ops[2]))
+    );
   };
 
   /** The list `l` with its element at the index `index` replaced by the
@@ -513,11 +521,12 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     if (
       t.shape.length !== 1 ||
       tuples.has(l) ||
-      !(isSubLane(t.lane, 'real') || t.lane === 'boolean')
+      !(isSubLane(t.lane, 'real') || t.lane === 'boolean' || t.lane === 'sum')
     )
       decline(
         e,
-        '`ReplaceAt` of a value that is not a list of reals, integers or booleans'
+        '`ReplaceAt` of a value that is not a list of reals, integers or booleans' +
+          (sums ? ' or a list of sums' : '')
       );
     const i = scalar(index);
     if (!isSubLane(type(i).lane, 'real'))
@@ -529,6 +538,19 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     // a stated length is the position `at`.
     const element = (k: V): V => {
       const x = make(() => source.at(k));
+      if (
+        type(x).shape.length > 0 ||
+        type(x).lane === 'sum' ||
+        t.lane === 'sum'
+      ) {
+        if (
+          e.operator !== 'ReplaceAt' ||
+          tuples.has(x) ||
+          (type(x).shape.length > 0 && b.producers.get(x)?.k !== 'list')
+        )
+          decline(e, 'a replacement of unknown representation');
+        return x;
+      }
       if ((type(x).lane === 'boolean') !== (t.lane === 'boolean'))
         decline(
           e,
@@ -586,7 +608,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         apply(e, 'Equal', [j, k]),
         () => x,
         () => source.at(j),
-        true
+        true,
+        e.operator === 'ReplaceAt' && sums
       )!
     );
   };

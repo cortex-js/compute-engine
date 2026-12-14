@@ -1,6 +1,6 @@
 /**
  * CE-2563: a value whose type is known only when the code runs (a number, a
- * boolean or a string, by the arm of a conditional that made it) compiles to
+ * boolean, a string or a fixed numeric list) compiles to
  * JavaScript. The value of such a sum is the value of its arm. The program
  * moves it (the result of a block or of a function, a local, an argument of
  * a parameter that holds the type of its argument) or tests it (`v is T`);
@@ -81,12 +81,12 @@ function run(body: string, options: object = {}): Run {
 
 /** The program compiles and gives the interpreter's values, here `values`.
  *  Its code tests a type only when `tests`. */
-function same(body: string, values: unknown[], tests = false) {
+function same(body: string, values: unknown[], tests: boolean | RegExp = false) {
   const r = run(body);
   expect(r.error).toBeUndefined();
   expect(r.expected).toEqual(values);
   expect(r.compiled).toEqual(r.expected);
-  if (tests) expect(r.code).toMatch(/typeof/);
+  if (tests) expect(r.code).toMatch(tests === true ? /typeof/ : tests);
   else expect(r.code).not.toMatch(/typeof|isArray|instanceof/);
 }
 
@@ -364,6 +364,128 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
         expect(() =>
           compile(box(ce, map), { ...options, fallback: false })
         ).toThrow();
+    });
+  });
+
+  describe('one numeric list arm (#638)', () => {
+    const isZero = ['Equal', 'n', 0];
+    const choice = ['If', isZero, 0, ['List', 1]];
+    const row = ['List', ['At', 's', 1]];
+    const replace = (v: unknown) => [
+      'Apply',
+      ['Function', ['ReplaceAt', 's', 2, v], ['Typed', 's', "'list<any>'"]],
+      ['List', 0, 0],
+    ];
+    const fold = (source: unknown) => [
+      'Fold',
+      [
+        'Function',
+        ['Join', 'a', ['List', ['If', ['Equal', 'i', 0], 0, ['List', 'i']]]],
+        ['Typed', 'a', "'list<any>'"],
+        'i',
+      ],
+      ['List'],
+      source,
+    ];
+    const ce = new ComputeEngine();
+    ce.declare('n', 'integer');
+    ce.declare('L', 'list<integer^2>');
+    const box = (x: unknown) => ce.box(x as Parameters<ComputeEngine['box']>[0]);
+    function check(x: unknown) {
+      const e = box(x);
+      const r = compile(e, { fallback: false });
+      for (const n of [-2, 0, 1, 2, 3, 19]) {
+        const expected = plain(e.subs({ n: ce.number(n) }).evaluate());
+        expect(r.run!({ n } as never)).toEqual(expected);
+      }
+      return r;
+    }
+
+    test('make and move the value without inserting a type test', () => {
+      const c = replace(['If', isZero, 0, row]);
+      const d = replace(row);
+      for (const x of [
+        choice, c, d, fold(['Range', 1, 'n']), fold(['List']),
+        ['Join', c, d], ['ReplaceAt', d, -1, ['List', 1]],
+        ['Map', ['Function', choice, 'i'], ['Range', 1, 'n']],
+      ]) {
+        const r = check(x);
+        expect(r.code).not.toMatch(/typeof|Array\.isArray/);
+      }
+    });
+
+    test('the explicit test restores the selected list and its width', () => {
+      same(
+        'let v = if x > 0 { [1] } else { 0 }; if v is list { length(v) } else { v + 2 }',
+        [1, 1, 2], /Array\.isArray/
+      );
+      same(
+        'let v = if x > 0 { [1] } else { 0 }; if v is number { v + 2 } else { v[1] }',
+        [1, 1, 2], true
+      );
+      same('[if x > 0 { [1] } else { 0 }]', [[[1]], [[1]], [0]]);
+      const r = check([
+        'Block',
+        ['Declare', 'v', 'unknown', ['At', replace(['If', isZero, 0, row]), 2]],
+        ['If', ['MatchesType', 'v', ['TypeFrom', "'list'"]], ['First', 'v'], 42],
+      ]);
+      expect(r.code).toContain('Array.isArray');
+    });
+
+    test('a declared list arm must have the promised width', () => {
+      const engine = new ComputeEngine();
+      engine.declare('x', 'real');
+      const body = 'if x > 0 { [1] } else { 0 }';
+      const { diagnostics } = executeEpsil(
+        engine,
+        `function one(x: real) -> integer | list<integer^1> { ${body} }
+         function two(x: real) -> integer | list<integer^2> { ${body} }`
+      );
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      const r = compile(engine.expr(['one', 'x']), { fallback: false });
+      expect(r.run!({ x: 2 } as never)).toEqual([1]);
+      expect(r.run!({ x: -2 } as never)).toBe(0);
+      expect(() =>
+        compile(engine.expr(['two', 'x']), { fallback: false })
+      ).toThrow(/a body of `two`/);
+    });
+
+    test('a dynamic replacement copies the list and checks the index', () => {
+      const r = compile(box(['ReplaceAt', 'L', 'n', ['List', 7]]), {
+        fallback: false,
+      });
+      const L = [3, 4];
+      expect(r.run!({ L, n: -1 } as never)).toEqual([3, [7]]);
+      expect(L).toEqual([3, 4]);
+      expect(() => r.run!({ L, n: 3 } as never)).toThrow();
+    });
+
+    test('reject ambiguous representations and consumers', () => {
+      for (const x of [
+        ['If', isZero, 0, 'L'],
+        ['If', isZero, 0, ['Tuple', 1, 2]],
+        ['If', isZero, 0, ['List', ['List', 1]]],
+        ['If', isZero, 0, ['Range', 1, 'n']],
+        ['If', isZero, ['List', 1, 2], choice],
+        ['ReplaceAt', ['List', 1], 2, ['List', 7]],
+        [
+          'Fold',
+          [
+            'Function',
+            ['ReplaceAt', 'a', 1, ['List', ['At', 'a', 1]]],
+            ['Typed', 'a', "'list<any>'"],
+            'i',
+          ],
+          ['List', 0],
+          ['Range', 1, 'n'],
+        ],
+        ['Add', choice, 1],
+      ])
+        expect(() => compile(box(x), { fallback: false })).toThrow();
+      for (const options of [
+        { to: 'glsl' }, { to: 'interval-js' }, { mode: 'bigint' },
+      ] as const)
+        expect(() => compile(box(choice), { ...options, fallback: false })).toThrow();
     });
   });
 

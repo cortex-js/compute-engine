@@ -75,6 +75,8 @@ export const SUMS = {
   'sum.is.number': "(typeof $0 === 'number')",
   'sum.is.boolean': "(typeof $0 === 'boolean')",
   'sum.is.string': "(typeof $0 === 'string')",
+  'sum.is.list': 'Array.isArray($0)',
+  'sum.take.list': '$0',
   'sum.take.real': '$0',
   'sum.take.integer': '$0',
   'sum.take.boolean': '$0',

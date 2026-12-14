@@ -4205,9 +4205,11 @@ A value whose type is known only when the code runs (CE-2563; the contract is in
 JavaScript only, not in the `bigint` or the interval mode (`sums` of
 `lower.ts`).
 
-**The type.** The lane `sum`, with `IRType.arms`: two or three scalar arms of
+**The type.** The lane `sum`, with `IRType.arms`: two to four arms of
 distinct kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and
-`integer`, `boolean`, `string`), in that order. The value of a sum is the value
+`integer`, `boolean`, `string`, `list`), in that order. A list arm retains
+its numeric lane and one fixed dimension. Lowering requires a plain list
+literal so a tuple or a host array cannot enter through its numeric shape. The value of a sum is the value
 of its arm: the printers emit nothing for it. An arm is a subtype of its sum and
 a sum of the sums that have its arms (`isSubType()`), and `joinType()` of a sum
 and a subtype is the sum; so a move needs no operation. `sumOf()` makes the sum
@@ -4215,7 +4217,7 @@ of two types that do not join.
 
 Shape `[]` holds one such value and `[n]` holds a flat list of them. The
 arms describe one element in both cases. A literal with a sum element
-joins all its scalar alternatives. A mixed literal without one keeps
+joins its alternatives. A mixed literal without one keeps
 its positional record. A one-source Map can yield or read a sum in a
 build region or an unrolled body. The JavaScript representation is an
 ordinary array. A selection (`atu`) can return `undefined`. The
@@ -4227,6 +4229,7 @@ the engine initially inferred a numeric parameter.
 
 **The operations** (`operators.ts`, spelled in `print-js-text.ts`):
 `sum.is.number`, `sum.is.boolean`, `sum.is.string` (`typeof $0 === '…'`),
+`sum.is.list` (`Array.isArray($0)`),
 `sum.take.<lane>` (the value as its arm of that lane) and `sum.rest` (the value
 as the sum of some of its arms); the last two print their operand. The verifier
 checks that the operand is a sum or an arm, and that the result of `sum.rest` is

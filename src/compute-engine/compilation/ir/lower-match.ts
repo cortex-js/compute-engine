@@ -304,6 +304,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       number: 'number',
       boolean: 'boolean',
       string: 'string',
+      list: 'list',
     };
     const kindOf = (m: Type): SumKind | undefined =>
       (Object.keys(top) as SumKind[]).find((k) => isSubtype(m, top[k]));

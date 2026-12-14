@@ -2,8 +2,8 @@
 
 **Status**: stages 2a and 2b APPROVED by the user on 2026-12-07 and
 implemented for scalar arms (section 11). Flat lists of scalar sums are
-implemented (section 13). A collection arm and recursive values remain
-design work (sections 14 and 15). ·
+implemented (section 13). One numeric list arm is implemented (section 14).
+Recursive values remain experimental (section 15). ·
 **Date**: 2026-12-07 ·
 Follows the decision on CE-2544 (a union parameter settled at each call, done) · Extends
 Part B of `2026-08-12-sum-type-sugar-and-compilation.md` · Corpus witness:
@@ -524,6 +524,14 @@ replacement, an empty iteration, an invalid index, and negative tests for
 two indistinguishable array arms. A bare `list<any>` host input remains
 outside the profile. The literal argument in C and D supplies much more
 information than that declaration alone.
+
+**Implementation.** A, C, D and F now compile. F uses a simpler proof
+than repeated lowering. For a pure conditional independent of the prefix,
+each iteration contributes exactly one element, so the compiler emits
+the existing Map loop. This avoids copying a growing prefix and leaves
+accumulator-dependent folds outside this extension. C and D use the
+copying update. Numeric arms of equal width can widen from integer to
+real. An explicit list test emits `Array.isArray`. A move emits no test.
 
 ## 15. Recursive alias experiment
 
