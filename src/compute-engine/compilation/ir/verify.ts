@@ -28,6 +28,7 @@ import {
   sameShape,
   scalarType,
   sumArm,
+  commonSumField,
   typeToString,
   vectorRecord,
   type FieldLength,
@@ -80,6 +81,7 @@ export function passChecksOn(): boolean {
 export function verify(p: Program, rows: readonly OperatorRow[]): void {
   const defined = new Set<V>();
   const constants = new Map<V, number>();
+  const strings = new Map<V, string>();
   // The list alternative whose length each sum.length or tree.length read.
   const listLengths = new Map<V, V>();
   /** The record and the field index of each `field.len`. */
@@ -223,6 +225,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         if (!ok && !text)
           fail(`const v${i.out}: ${String(value)} is not a ${typeToString(t)}`);
         if (typeof value === 'number') constants.set(i.out, value);
+        if (text) strings.set(i.out, value);
         return;
       }
       case 'op': {
@@ -367,6 +370,21 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         }
         if (i.op.startsWith('sum.')) {
           const [t, out] = [type(i.args[0]), type(i.out)];
+          if (i.op === 'sum.field' || i.op === 'sum.named') {
+            const named = i.op === 'sum.named';
+            const index = named ? strings.get(i.args[1]) : constant(i.args[1]);
+            const field =
+              index === undefined ? undefined : commonSumField(t, index);
+            if (
+              i.args.length !== 2 ||
+              !field ||
+              !equal(type(i.args[1]), scalarType(named ? 'string' : 'integer')) ||
+              out.lane === 'sum' ||
+              !isSubType(field, out, constant)
+            )
+              fail(`${i.op}: expected a common field`);
+            return;
+          }
           const key =
             i.op === 'sum.is.nominal'
               ? 'string'

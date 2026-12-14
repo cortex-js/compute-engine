@@ -766,6 +766,74 @@ function firstValue(n: integer) { let v = pair(n); if v is boolean { 0 } else { 
       ]]);
     });
 
+    test('read common tuple fields without a type test', () => {
+      const pair = ['Tuple', 1, 2];
+      const triple = ['Tuple', 3.5, 4, 5];
+      const pick = ['If', isZero, pair, triple];
+      const read = (x: unknown, body: unknown) =>
+        ['Block', ['Declare', 'v', 'unknown', x], body];
+      for (const body of [
+        ['Length', 'v'], ['First', 'v'], ['Second', 'v'], ['Last', 'v'],
+        ['At', 'v', 1], ['At', 'v', -2], ['Add', ['First', 'v'], 1],
+      ]) {
+        const r = check(read(pick, body));
+        expect(r.code).not.toMatch(/Array\.isArray|typeof|\.length ===/);
+        expect(r.preamble ?? '').not.toContain('WeakSet');
+      }
+      check(['Length', pick]);
+      check(['Length', ['If', isZero, pair, ['Range', 1, 'n']]]);
+      check(['First', ['If', isZero, pair, ['List', 3, 4]]]);
+      check(['At', ['If', isZero, pair, ['List', 3, 4, 5]], -2]);
+      check(['Third', ['If', isZero, triple, ['Tuple', 1, 2, 3, 4]]]);
+      const mixed = ['If', isZero, ['Tuple', 1, 'True'], ['Tuple', 2, "'z'", 'False']];
+      check(read(mixed, ['Last', 'v']));
+      check(read(mixed, ['First', 'v']));
+      check(['Last', ['If', isZero, ['Tuple', 1, "'x'"], ['Tuple', 2, 3, "'abc'"]]]);
+      const items = [
+        'Map',
+        ['Function', ['If', ['Equal', 'i', 1], pair, triple], 'i'],
+        ['Range', 1, 'n'],
+      ];
+      check(['Map', ['Function', ['Last', 'v'], 'v'], items]);
+      for (const x of [
+        ['Third', pick], ['At', pick, 0], ['At', pick, -3],
+        ['At', pick, ['Add', 'n', 1]], ['Second', mixed],
+        ['Length', ['At', ['List', pick], 'n']],
+        ['First', ['If', isZero, pair, ['Range', 1, 'n']]],
+      ])
+        expect(() => compile(box(x), { fallback: false })).toThrow();
+    });
+
+    test('a shared field follows its name across record layouts', () => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(engine, `
+type Pt = tuple<x: integer, y: integer>
+type Vec = tuple<y: integer, x: integer>
+function pick(n: integer) { if n == 1 { Pt(n,3) } else { Vec(n,3) } }
+function read(n: integer) { let v = pick(n); v.x }
+function other(n: integer) { let v = if n == 1 { Pt(n,3) } else { {x:n} }; v.x }
+function missing(n: integer) { let v = if n == 1 { Pt(n,3) } else { {x:n} }; v.y }
+function wrong(n: integer) { let v = if n == 1 { Pt(n,3) } else { {x:true} }; v.x }
+`);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      for (const name of ['read', 'other']) {
+        const e = engine.expr([name, 'n']);
+        const r = compile(e, { fallback: false });
+        expect(r.preamble ?? '').not.toContain('WeakMap');
+        const loaded = createJavaScriptRuntime().load(JSON.parse(JSON.stringify(r)));
+        for (const n of [1, 2]) {
+          const expected = plain(e.subs({ n: engine.number(n) }).evaluate());
+          expect(r.run!({ n } as never)).toBe(expected);
+          expect(loaded({ n })).toBe(expected);
+        }
+      }
+      for (const name of ['missing', 'wrong'])
+        expect(() =>
+          compile(engine.expr([name, 'n']), { fallback: false })
+        ).toThrow(/no common field/);
+    });
+
     test('a function narrows a pair or triple before a field read', () => {
       const engine = new ComputeEngine();
       engine.declare('n', 'integer');

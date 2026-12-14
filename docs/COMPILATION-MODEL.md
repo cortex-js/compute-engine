@@ -1850,8 +1850,8 @@ host input still declines.
 ### A value of a type known only when the code runs
 
 On `javascript` (not in the `bigint` mode), an `If` or a `Which` whose arms
-belong to distinct kinds compiles when the program only moves or tests
-its value. The kinds are number (integer or real), boolean, string, flat
+belong to distinct kinds compiles when the program moves its value, tests
+it or reads a field or length common to all alternatives. The kinds are number (integer or real), boolean, string, flat
 list of scalars, tuple and dictionary. The code uses the value of the arm
 taken. With `x: real` and
 
@@ -1883,6 +1883,19 @@ When a test must tell them apart, the compiled program privately tracks
 tuple identity. For example, `v is tuple` distinguishes `(1, 3)` from
 `[1, 3]`. A missing-value test also needs the distinction because a
 nonempty tuple of NaNs is absent and a list of NaNs is present.
+
+**Shared reads.** When every alternative is a positional tuple or flat
+list, `Length` reads the array length directly. `At` with a constant integer
+index, `First`, `Second`, `Third` and `Last` compile if the index is in
+range on every branch and the selected fields have compatible scalar
+types. Negative indices count from the end of each alternative. A pair
+and a triple both have a last field, but only the triple has a third field.
+
+`Field` can read the same name from different named tuples and dictionaries
+even when the field positions differ. The field types must agree, with
+integers and reals allowed together. These reads require a present value.
+A selection that can miss needs `AssertPresent` or a present fallback
+before the read.
 
 **Moved.** The value can be:
 

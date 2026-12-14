@@ -4401,7 +4401,13 @@ A callback parameter may retain a provisional type. For `Length`,
 1. `value()` declines a node whose value is a sum unless its reader admitted it.
    Indexing, Length, Count, IsEmpty, the slices in `SLICES`, Filter, CountIf,
    IndexWhere, Find, Any and All with a predicate, and a seeded fold admit just
-   the list with `listOperand(x)`. A slice uses `reindexed()` to move
+   the list with `listOperand(x)`. Indexing and Length also admit a present
+   choice of positional tuples or flat lists (`indexedSum`). `sum.length`
+   reads their common array representation. `sum.field` reads a constant
+   position, zero-based or negative from the end. `sum.named` reads a
+   constant key. The lowering and verifier use `commonSumField` to check
+   the position or name in each arm and join the scalar field types.
+   A slice uses `reindexed()` to move
    each element with its arms and its `mayMiss` flag intact. A reader
    admits one operand with `cx.moved(x)` before it lowers it (the value of a
    local, the body of a function with an open result, an argument of a parameter

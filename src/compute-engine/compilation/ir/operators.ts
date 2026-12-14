@@ -552,6 +552,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[[SUM, S], B, 'sum.is.nominal']], list),
   row(undefined,      1,          [[[SUM], SUM, 'sum.take.record']], list),
   row(undefined,      1,          [[[SUM], I, 'sum.length']],     list),
+  // The verifier derives the result from the field at this constant index.
+  row(undefined,      2,          [[[SUM, I], SUM, 'sum.field'], [[SUM, S], SUM, 'sum.named']], list),
   row(undefined,      1,          [[['held'], I, 'tree.length']], list),
   row(undefined,      1,          [[['held'], 'held', 'tree.fold'], [[I], 'held', 'tree.fold']], list),
   // The output SUM is a placeholder. The instruction carries the list

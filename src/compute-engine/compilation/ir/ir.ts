@@ -276,6 +276,49 @@ export function sumArm(t: FieldType): SumKind | undefined {
   return t.lane === 'boolean' || t.lane === 'string' ? t.lane : undefined;
 }
 
+/** Every possible value is a present positional tuple or flat list. */
+export function indexedSum(t: IRType): boolean {
+  return (
+    t.lane === 'sum' &&
+    t.shape.length === 0 &&
+    !t.mayMiss &&
+    t.arms!.every((a) => a.head === 'Tuple' || sumArm(a) === 'list')
+  );
+}
+
+/** A scalar field shared by all the arms, by name or by position
+ *  (zero-based, from the end for a negative index). A pass can replace
+ *  the sum with one record. */
+export function commonSumField(
+  t: IRType,
+  key: number | string
+): IRType | undefined {
+  if (t.mayMiss || t.shape.length) return undefined;
+  if (typeof key === 'number' && !Number.isInteger(key)) return undefined;
+  let result: IRType | undefined;
+  for (const arm of t.arms ?? [t]) {
+    let scalar: IRType;
+    if (typeof key === 'number' && sumArm(arm) === 'list') {
+      const n = arm.shape[0];
+      if (typeof n !== 'number' || key >= n || key < -n) return undefined;
+      scalar = scalarType(arm.lane);
+    } else {
+      if (!isRecord(arm) || !arm.fields) return undefined;
+      const field =
+        typeof key === 'string'
+          ? arm.fields[arm.names?.indexOf(key) ?? -1]
+          : arm.head === 'Tuple'
+            ? arm.fields.at(key)
+            : undefined;
+      if (!field || field.shape.length || field.opaque) return undefined;
+      scalar = scalarType(field.lane);
+    }
+    result = result ? joinType(result, scalar) : scalar;
+    if (!result) return undefined;
+  }
+  return result;
+}
+
 const SUM_ORDER: readonly SumKind[] = [
   'number', 'boolean', 'string', 'list', 'dictionary',
 ];

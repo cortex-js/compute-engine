@@ -91,6 +91,8 @@ export const SUMS = {
   'sum.take.record': '$0',
   'sum.take.list': '$0',
   'sum.length': '$0.length',
+  'sum.field': '$0.at($1)',
+  'sum.named': '$0[$1]',
   'tree.length': '$0.length',
   'tree.fold': '$0',
   'sum.take.real': '$0',

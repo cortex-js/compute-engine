@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **JavaScript can read fields shared by all branches of a choice**
+  (#638). If `v` is a pair or a triple, `length(v)` and `v[1]` compile
+  without a type test. Likewise, `v.x` works across named tuples and
+  dictionaries when every branch has a compatible `x` field.
+
 - **JavaScript can compile a function that returns either a pair or a
   triple** (#638). After a test such as `v is tuple<integer,integer>`,
   each branch can read the fields of its tuple. When the two lengths

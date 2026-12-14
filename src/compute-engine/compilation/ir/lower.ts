@@ -118,6 +118,8 @@ import {
   scalarType,
   sumArm,
   sumOf,
+  indexedSum,
+  commonSumField,
   type SumKind,
   typeToString,
   type Assigned,
@@ -2314,6 +2316,19 @@ function lowerOnce(
   const at = (e: Expression, l: V, i: V): V => {
     const t = type(l);
     if (isRecord(t)) return records.at(e, l, i);
+    if (indexedSum(t)) {
+      const position = constant(i);
+      if (position === undefined || !Number.isInteger(position) || position === 0)
+        decline(
+          e,
+          'a choice of tuples or lists requires a constant nonzero integer index'
+        );
+      const index = position > 0 ? position - 1 : position;
+      const field = commonSumField(t, index);
+      if (!field)
+        decline(e, 'no common field at this position in every alternative');
+      return b.op('sum.field', [l, b.constant(index, 'integer')], field);
+    }
     if (t.lane === 'sum' || t.lane === 'held') {
       if (t.shape.length !== 1 || !isSubLane(type(i).lane, 'real'))
         decline(e, 'a list of alternatives needs a single numeric index');
@@ -2439,7 +2454,8 @@ function lowerOnce(
   let sumRead: Expression | undefined;
   // Only the initializer itself can bind a folded value.
   let treeInitializer: Expression | undefined;
-  // Length and indexing admit the container, never a scalar sum.
+  // List operators admit a list of sums. Length and indexing can also
+  // read a choice of present positional tuples and lists.
   let sumListRead: Expression | undefined;
   const listOperand = (x: Expression): Expression => {
     sumListRead = x;
@@ -2610,8 +2626,18 @@ function lowerOnce(
         decline(e, 'an unsupported read of an immutable recursive value');
     }
     if (v !== undefined && type(v).lane === 'sum') {
-      if (!admitted && !(listRead && type(v).shape.length === 1))
-        sumDecline(e, type(v), 'read by an operator');
+      if (!admitted && !(listRead && type(v).shape.length === 1)) {
+        const parent = sumNodes.at(-1);
+        if (
+          !listRead ||
+          !indexedSum(type(v)) ||
+          !parent ||
+          !['Length', 'At', 'First', 'Second', 'Third', 'Last'].includes(
+            parent.operator
+          )
+        )
+          sumDecline(e, type(v), 'read by an operator');
+      }
       // Only the producer can supply evidence valid on every path. A
       // reference to an earlier value may be narrower on this path alone.
       if (v >= first) {
@@ -3918,6 +3944,7 @@ function lowerOnce(
         if (typeof s !== 'number') return rowLengths.get(s.length) ?? s.length;
         // Read the dictionary once, including effects in its fields.
         const t = type(s);
+        if (indexedSum(t)) return b.op('sum.length', [s], scalarType('integer'));
         if (isRecord(t) && t.head === 'Dictionary')
           return b.constant(t.fields!.length, 'integer');
         decline(e.ops[0], 'a scalar where a list is required');
@@ -4773,8 +4800,15 @@ function lowerOnce(
           isString(e.ops[1]) ? e.ops[1].string : undefined
         );
         if (element !== undefined) return element;
-        const v = value(e.ops[0])!;
+        const v = value(moved(e.ops[0]))!;
         const name = isString(e.ops[1]) ? e.ops[1].string : undefined;
+        if (type(v).lane === 'sum') {
+          if (name === undefined) decline(e, 'a field name that is not constant');
+          const field = commonSumField(type(v), name);
+          if (!field)
+            decline(e, `no common field \`${name}\` in every alternative`);
+          return b.op('sum.named', [v, b.constant(name, 'string')], field);
+        }
         // A field of a colour (`lower-colors.ts`).
         if (
           type(v).lane === 'color' &&
