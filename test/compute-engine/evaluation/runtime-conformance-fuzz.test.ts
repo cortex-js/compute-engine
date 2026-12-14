@@ -213,6 +213,9 @@ function runFuzz(): Row[] {
     const varParam = arm.variadicArg?.type;
 
     for (const probeName of PROBE_NAMES) {
+      // `Abs` of a string is its length (the `Abs` evaluate handler gives
+      // `Count`), not a wrong-kind operand.
+      if (op.name === 'Abs' && probeName === 'str') continue;
       const probe = mkProbe[probeName]();
       const refutedEverywhere = (
         paramAt: (armX: FunctionSignature, i: number) => Type | undefined,
