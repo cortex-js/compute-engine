@@ -704,3 +704,101 @@ describe('undeclare: a function made before the name it calls was declared', () 
     expect(ce.box('f').type.toString()).toBe('(x: unknown) -> real');
   });
 });
+
+describe('undeclare: a function made after the name it calls was declared', () => {
+  // The signature that `f` inferred from the declaration of `g` is not
+  // inferred again. A call of `f` whose value is outside the type of the
+  // call node is an `incompatible-type` error (CE-473, CE-2970).
+  const make = (): ComputeEngine => {
+    const ce = new ComputeEngine();
+    ce.declare('g', {
+      signature: '(integer) -> integer',
+      evaluate: ([x]) => x.mul(ce.number(2)),
+    });
+    ce.assign('f', ce.parse('x \\mapsto g(x) + 1'));
+    return ce;
+  };
+
+  test('a new declaration with a wider result type', () => {
+    const ce = make();
+    expect(json(ce.parse('f(2)').evaluate())).toBe('5');
+    ce.undeclare('g');
+    ce.declare('g', {
+      signature: '(real) -> real',
+      evaluate: ([x]) => x.mul(ce.number(3)),
+    });
+    const call = ce.parse('f(1.5)');
+    expect(call.type.toString()).toBe('integer');
+    expect(json(call.evaluate())).toBe(
+      '["Error",["ErrorCode","\'incompatible-type\'","\'integer\'","\'5.5\'"],5.5]'
+    );
+  });
+
+  test('a new assignment with a wider result type', () => {
+    const ce = make();
+    ce.undeclare('g');
+    ce.assign('g', ce.parse('x \\mapsto 3.5x'));
+    expect(json(ce.parse('f(1.5)').evaluate())).toBe(
+      '["Error",["ErrorCode","\'incompatible-type\'","\'integer\'","\'6.25\'"],6.25]'
+    );
+  });
+
+  test('a function declared as a value', () => {
+    const ce = new ComputeEngine();
+    ce.declare('g', '(integer) -> integer');
+    ce.assign('f', ce.parse('x \\mapsto g(x) + 1'));
+    ce.undeclare('g');
+    ce.declare('g', {
+      signature: '(real) -> real',
+      evaluate: ([x]) => x.mul(ce.number(3)),
+    });
+    expect(json(ce.parse('f(1.5)').evaluate())).toBe(
+      '["Error",["ErrorCode","\'incompatible-type\'","\'integer\'","\'5.5\'"],5.5]'
+    );
+  });
+
+  test('a new declaration with the same result type', () => {
+    const ce = make();
+    ce.undeclare('g');
+    ce.declare('g', {
+      signature: '(real) -> integer',
+      evaluate: () => ce.number(7),
+    });
+    expect(json(ce.parse('f(1.5)').evaluate())).toBe('8');
+  });
+
+  test('a local function of the same name called first', () => {
+    const ce = make();
+    ce.assign(
+      'f',
+      ce.box([
+        'Function',
+        [
+          'Add',
+          [
+            'Block',
+            ['Declare', 'g', "'(real) -> integer'"],
+            ['Assign', 'g', ['Function', 0, 'y']],
+            ['g', 'x'],
+          ],
+          ['g', 'x'],
+        ],
+        'x',
+      ])
+    );
+    ce.undeclare('g');
+    ce.declare('g', {
+      signature: '(real) -> real',
+      evaluate: ([x]) => x.mul(ce.number(3)),
+    });
+    expect(json(ce.box(['f', 1.5]).evaluate())).toBe(
+      '["Error",["ErrorCode","\'incompatible-type\'","\'integer\'","\'4.5\'"],4.5]'
+    );
+  });
+
+  test('no new declaration: the call stays unevaluated', () => {
+    const ce = make();
+    ce.undeclare('g');
+    expect(json(ce.parse('f(1.5)').evaluate())).toBe('["Add",1,["g",1.5]]');
+  });
+});

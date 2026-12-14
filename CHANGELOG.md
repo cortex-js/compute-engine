@@ -43,6 +43,14 @@
 
 ### Resolved Issues
 
+- **A call of a function gives an error when a function it calls gets a
+  wider result type.** With `g` declared `(integer) -> integer` and
+  `f := x ↦ g(x) + 1`, then `ce.undeclare('g')` and
+  `ce.declare('g', '(real) -> real')`, `f(1.5)` is typed `integer` but gave
+  `5.5`. It now gives an `incompatible-type` error, as a call does when a
+  variable that the function reads changes type. A new assignment of `g`
+  with `ce.assign()` is checked the same way (CE-2970).
+
 - **The antiderivative of `1/√(x² − 1)` is correct for x < −1.** It was
   `arcosh(x)`, whose slope is the negative of the integrand there. It is now
   `ln(x + √(x² − 1))`. The same change applies to `1/√(4x² − 9)`,
