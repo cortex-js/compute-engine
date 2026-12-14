@@ -43,6 +43,12 @@
 
 ### Resolved Issues
 
+- **A range whose step holds a random draw draws at each evaluation.** The
+  canonical form of `["Range", 0, 3, ["Add", 0.5, ["Random"]]]` replaced
+  the step with one number, drawn when the expression was boxed, so each
+  evaluation gave the same list. The step now stays an expression, and each
+  evaluation draws a new step (CE-1328).
+
 - **A function that returns a list of the wrong length gives an error.** A
   value returned under a declared result is now checked against the length
   of a list type, not only its element type. With

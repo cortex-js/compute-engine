@@ -15073,14 +15073,20 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // old spacing — a silently wrong range, not a stale one. Only fold a
       // step whose every symbol is a CONSTANT: `Pi/4` folds as before,
       // `4/d` stays symbolic and re-evaluates per use (`Range` has supported
-      // symbolic bounds and steps since Tycho item 117).
+      // symbolic bounds and steps since Tycho item 117). An impure step
+      // (`0.5 + Random()`) is not folded either: folding would make the draw
+      // once, at boxing, so each evaluation would give the same list.
       const step = ops[2].canonical;
-      const foldable = step.symbols.every((name) => {
-        const def = ce.lookupDefinition(name);
-        return (
-          def !== undefined && 'value' in def && def.value?.isConstant === true
-        );
-      });
+      const foldable =
+        step.isPure &&
+        step.symbols.every((name) => {
+          const def = ce.lookupDefinition(name);
+          return (
+            def !== undefined &&
+            'value' in def &&
+            def.value?.isConstant === true
+          );
+        });
       return ce._fn('Range', [
         ops[0].canonical,
         ops[1].canonical,

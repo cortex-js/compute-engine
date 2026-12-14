@@ -201,8 +201,7 @@ describe('IR profile, batch G25: a Range that is not closed, or not a list value
       ['Multiply', 'x', ['Range', 1, ['Floor', ['Multiply', 10, ['Random']]]]],
     ];
     expect(text(js(draw))).not.toMatch(/\[1, 2, 3/);
-    // The existing compiler's value (the interpreter draws when the Range is
-    // made: CE-1328).
+    // The existing compiler's value.
     expect(js(draw).run!({ x: 0.3 } as never)).toEqual(
       compile(box(draw), { fallback: false }).run!({ x: 0.3 } as never)
     );
