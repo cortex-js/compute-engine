@@ -743,3 +743,74 @@ tuple with reversed field types and a list supplied to a strict integer
 parameter still gave static type errors. Explicit broadcasting over
 integers and over points matched the interpreter, as did whole-list
 sum and length. The experiments used disposable source copies.
+
+## A body narrower than its declared result
+
+At `f1c347120`, run
+`CE_IR_CHECKS=1 node --import tsx scripts/probe-compilation-matrix.mjs --results`.
+The 19 producers each have four result annotations (inferred, precise,
+broad and any). The first four columns pass the result back through a
+caller. The Read columns consume it first. Each accepted cell is checked
+against the interpreter at n = 0, 1, 2 and 3. The survey also requires
+a complex square root at n = -1, outside the grid.
+
+```epsil
+function integerOnly(x: integer) { x + 1 }
+function produce(n: integer) -> real { n }
+function sample(n: integer) { integerOnly(produce(n)) }
+```
+
+The interpreter returns 4 for `sample(3)`. The producer compiles alone,
+but the call to `integerOnly` declines. Both `-> number` and omitting the
+annotation work. The same loss occurs through a local, a conditional
+and a second function forwarding the result.
+
+### Experiments in a disposable JavaScript compiler
+
+| Change | Matched out of 152 |
+| --- | ---: |
+| Current compiler | 128 |
+| Let bodyResult narrow real from the source type | 134 |
+| Instead retain an integer proved by the lowered body at a real result | 138 |
+| Also accept fixed-width numeric matrices at an open result | 144 |
+| Also accept flat string lists at inferred, list and open results | 151 |
+
+The remaining cells declined. A source-level subtype test alone misses
+cases where a local has widened, an inner function has a broad signature
+or a generic parameter gets its type at the call. In the second prototype
+`define()` checked the lowered body against the declaration first, then
+gave the completed nonrecursive function an integer result when the
+declaration was plain real and the body proved a scalar integer. Real and
+integer use the same JavaScript number representation. The signature
+visible to the engine was unchanged. A caller's separate static test
+`produce(n) is integer` still declined.
+
+The matrix cases use the dimensions already known to the body. A
+declaration of `any` currently excludes these shapes even though a
+specific matrix declaration works. The string cases expose a separate
+result admission gap. The existing list checks can use the string lane
+that `inputType` already supports. The main, field, parameter, length,
+integer, fold and widening grids kept their counts in the combined trial.
+These experiments did not include the parameter prototype.
+
+### Where the declaration matters
+
+```epsil
+function produce(n: integer) -> complex { n }
+function sample(n: integer) { sqrt(produce(n)) }
+```
+
+The interpreter and current compiler give i at -1. A separate experiment
+that replaced the complex result with an integer gave NaN because the
+caller chose a real square root. Keep the conversion to complex.
+The final grid's one decline is `integerOnly(produce(n))` under this
+complex declaration. Exploiting the integer evidence there would require
+preserving the caller's numeric domain as well.
+
+In separate checks an integer-only reader of `n/2` declared real still
+declined, as did a declaration of integer over that body and a three-item
+body declared to have length two. Boolean and list bodies declared real
+were rejected as static errors. A recursive real result kept its declared
+representation. Start with the checked real-to-integer case and handle
+the additional list results independently. Preserve nominal identities,
+constraints and any representation already assumed by a recursive call.

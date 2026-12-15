@@ -4,6 +4,7 @@
 // Use --tree-fields to compare returning a tree in a field with using it.
 // Use --parameters to compare annotations on otherwise identical calls.
 // Use --partial to compare inferred and declared layouts at a typed read.
+// Use --results to compare result annotations before and after a caller uses them.
 // Use --lengths to compare list result checks with and without a local.
 // Use --integers to compare whole and mapped untyped arguments.
 // Use --folds to compare constant and input-dependent fold seeds.
@@ -224,6 +225,63 @@ function use(v${annotation}) { ${body} }
 function sample(n: integer) { use(${arg}) }`;
 }
 
+// Each row specifies a producer, a precise result, a broader result and
+// a consumer. Generic leaves the producer's parameter unannotated too.
+const results = process.argv.includes('--results');
+const resultRows = [
+  ['Real', 'n', 'integer', ['real', 'integerOnly(X)']],
+  ['Number', 'n', 'integer', ['number', 'integerOnly(X)']],
+  ['Complex', 'n', 'integer', ['complex', 'integerOnly(X)']],
+  ['Choice', 'n', 'integer', ['integer | boolean', 'integerOnly(X)']],
+  ['Block', 'let k = n; k', 'integer', ['real', 'integerOnly(X)']],
+  ['Computed', 'n + 1', 'integer', ['real', 'integerOnly(X)']],
+  ['Forward', 'other(n)', 'integer', ['real', 'integerOnly(X)']],
+  ['Generic', 'n', 'integer', ['real', 'integerOnly(X)', true]],
+  ['Conditional', 'if n == 0 { 1 } else { n }', 'integer', ['real', 'integerOnly(X)']],
+  ['Point', '(n,n+1)', 'tuple<integer,integer>', ['tuple<real,real>', 'integerOnly(X[2])']],
+  ['Tuple', '(n,true)', 'tuple<integer,boolean>', ['tuple', 'X[2]']],
+  ['Record', '{a:n,b:true}', 'record{a:integer,b:boolean}', ['dictionary', 'X.a']],
+  ['Vector', '[n,n+1]', 'vector<integer^2>', ['list<real>', 'pairOnly(X)']],
+  ['OpenList', '[n,n+1]', 'vector<integer^2>', ['list', 'pairOnly(X)']],
+  ['Nested', '[[n,n+1],[n+2,n+3]]', 'matrix<integer^2x2>', ['list<list<real>>', 'X[2][2]']],
+  ['Matrix', '[[n,1],[1,n]]', 'matrix<integer^2x2>', ['matrix<real>', 'trace(X)']],
+  ['Tensor', '[[n,n+1,n+2],[n+3,n+4,n+5]]', 'matrix<integer^2x3>', ['tensor', 'X[1][3]']],
+  ['Strings', '[if n == 0 { "a" } else { "b" },"c"]', 'list<string>', ['list', 'length(X)']],
+  ['Flags', '[true,n>1]', 'list<boolean>', ['list', 'X[2]']],
+];
+const resultColumns = [
+  'Inferred', 'Precise', 'Broad', 'Any',
+  'ReadInferred', 'ReadPrecise', 'ReadBroad', 'ReadAny',
+];
+function resultProgram(context, body, type, [broad, read, untyped]) {
+  const label = context.replace('Read', '');
+  const result = { Precise: type, Broad: broad, Any: 'any' }[label];
+  const call = context.startsWith('Read')
+    ? read.replace('X', 'produce(n)')
+    : 'produce(n)';
+  return `function integerOnly(x: integer) { x + 1 }
+function pairOnly(x: vector<integer^2>) { x[1] + x[2] }
+function other(x: integer) -> real { x }
+function produce(n${untyped ? '' : ': integer'}) ${result ? '-> ' + result : ''} { ${body} }
+function sample(n: integer) { ${call} }`;
+}
+
+// The declared domain affects callers even if the function returns n.
+// Use a negative input so real and complex square roots are distinguishable.
+if (results) {
+  const ce = new ComputeEngine();
+  ce.declare('n', 'integer');
+  const source = `function produce(n: integer) -> complex { n }
+function sample(n: integer) { sqrt(produce(n)) }`;
+  const { diagnostics } = executeEpsil(ce, source);
+  if (diagnostics.some((d) => d.severity === 'error')) throw new Error(source);
+  const expected = ce.expr(['sample', -1]).evaluate();
+  const r = compile(ce.expr(['sample', 'n']), { fallback: false });
+  const actual = r.run({ n: -1 });
+  if (expected.re !== 0 || expected.im !== 1 || actual?.re !== 0 || actual?.im !== 1)
+    throw new Error('Expected the complex square root of -1 to be i');
+}
+
 const lengthRows = [
   ['Identity', 'x'],
   ['Reverse', 'reverse(x)'],
@@ -321,6 +379,8 @@ function probe(source) {
   if (!call.isValid) throw new Error(source);
   const expected = inputs.map((n) => {
     const value = ce.expr(['sample', n]).evaluate();
+    if (results && value.isCollection && value.type.matches('list<string>'))
+      return [...value.each()].map((item) => item.string);
     if (partial && typeof value.string === 'string') return value.string;
     if (integers) return numeric(value);
     if (!lengths) return plain(value.json);
@@ -348,6 +408,7 @@ const parameters = process.argv.includes('--parameters');
 const lengths = process.argv.includes('--lengths');
 const integers = process.argv.includes('--integers');
 const surveys = [
+  [results, resultRows, resultColumns, resultProgram],
   [partial, partialRows, ['Direct', 'Inferred', 'Any', 'Declared'], partialProgram],
   [treeFields, treeRows, treeColumns, treeProgram],
   [integers, integerRows, Object.keys(integerContexts), integerProgram],
