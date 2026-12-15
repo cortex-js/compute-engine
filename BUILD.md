@@ -29,6 +29,41 @@ that their diffs hold only their changes.
 - `npm run lint`: Oxlint. It does not check formatting. The public explicit-`any`
   policy is an Oxlint rule, with narrow documented exceptions.
 
+## Agent workflow
+
+Start with `npm run agent:status`. With paths it lists the guides for those
+areas. Otherwise it uses all changed files, including untracked files. Sessions
+show presence only. A queue snapshot grants no staging turn. The nightly
+count compares the last known passing commit with this checkout's HEAD.
+
+`npm run doctor` checks the Node minimum, direct dependency directories,
+the worktree link and key configuration files. It reports Git hooks, ripgrep
+and shared helpers separately. It makes no repairs.
+
+The shared tools live under `~/.claude/scripts/`. Status reads
+`staging-queue.mjs status --json --snapshot`, `box-lock.mjs status --snapshot`
+and the local nightly records. Missing services are reported as unavailable.
+In a linked worktree, staging and reusable checks refer to the main checkout.
+The staging helper and suite-status commands in the shared protocol still
+control staging and release decisions.
+
+## Investigation
+
+- `npm run where -- Arcoth` shows definitions, syntax and tests. Add
+  `--paths` for an uncapped list of test files, one per line. Review the
+  selection before running tests. A common name can match hundreds of files.
+- `npm run where -- --fragment '_.x * _.x'` searches literally, including
+  snapshots, and lists their test files. Use `npm run -s where` with
+  `--paths` for machine-readable output. An empty path list exits 1.
+- `npm run probe -- --compile --at x=3 'x^2+1'` prints generated JavaScript
+  and compares numeric scalar results with the interpreter. Without `--at`
+  it uses the same seeded samples as `--check`. A decline, exception,
+  nonnumeric value or mismatch exits 1. Fallback is disabled. Use deterministic
+  expressions and check the [compiled-code caveats](docs/COMPILATION-MODEL.md)
+  before interpreting a difference.
+- `npm run probe -- --check '2x' --at x=3 'x+x'` compares expressions.
+  The headers of `scripts/where.ts` and `scripts/probe.ts` list the options.
+
 ## Shared agent skills
 
 Project skills live in the version-controlled `.agents/skills` directory. Codex
@@ -66,6 +101,26 @@ On the shared development machine, follow the
 [shared-box specifics](docs/COMPUTE-ENGINE-BOX-SPECIFICS.md) for worker limits,
 locks, review, and the core tests required before staging. Do not run aggregate
 CI before every staging action.
+
+Use `npm run check:change -- --plan` to preview checks for the whole checkout.
+Run `npm run check:change -- test/compute-engine/evaluation/arithmetic.test.ts`
+to include an area test. The command includes changed tests and snapshot
+owners, adds the core list for `src/`, and selects checks for tooling, docs,
+issues, types, lint and dependencies. It stops at the first failure. A passing
+run prints a receipt with the selected checks, test paths, Node version, time
+and a fingerprint of HEAD and changed files. A different fingerprint at the
+end invalidates the run. The receipt does not update the staging queue.
+
+Choose area tests and review full-suite triggers yourself. The planner cannot
+infer all affected tests, changes to emissions or the need for a corpus run.
+On a shared checkout, preview the plan for unrelated work before running it.
+
+`npm run test:files -- test/compute-engine/evaluation/arithmetic.test.ts`
+runs exact paths and verifies Jest ran them. It rejects empty or missing
+selections. One file uses two workers. Several use four and acquire the
+shared lock automatically when installed. Run outside an existing lock.
+The standalone `test:core` and direct Jest commands still need manual locking
+as described in the shared-box guide.
 
 Jest discovers `jest.config.cjs` automatically. For example, run
 `npx jest -w 2 -- test/compute-engine/evaluation/arithmetic.test.ts`; no `--config` flag is
@@ -155,12 +210,10 @@ added and how many it removed (a fixed issue is deleted in the commit that
 fixes it), and runs `node scripts/issues.mjs lint` on the result.
 
 The orchestrator combines the results and runs, once on that combined tree,
-only the checks that no sub-agent ran on the same content: for example the
-dependency check after import changes, and, when it judges it useful, the
-full suite in the cases of `docs/COMPUTE-ENGINE-BOX-SPECIFICS.md` §5. When it copies a sub-agent's files
-into the main tree and `cmp` shows them byte for byte the same, the
-sub-agent's results for those files stand, and it does not repeat them. It
-can assign this work to a designated validator. Fixes require only the
+only the checks that no sub-agent ran on the same content. Follow
+[the shared-box guide](docs/COMPUTE-ENGINE-BOX-SPECIFICS.md) §2 for reusing
+results after copying files and §5 for dependency and full-suite checks.
+The orchestrator can assign this work to a designated validator. Fixes require only the
 checks they can affect. Send concrete failures back to the responsible
 sub-agent when that is the most effective way to resolve them.
 

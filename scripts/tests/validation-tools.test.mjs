@@ -172,3 +172,177 @@ test('core runner refuses an empty list or missing test instead of running an un
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Missing core test/);
 });
+
+function isolated(dir, script, args, env = {}) {
+  return spawnSync(process.execPath, [script, ...args], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      ...process.env, HOME: dir, USERPROFILE: dir, XDG_STATE_HOME: dir,
+      INIT_CWD: dir, ...env,
+    },
+  });
+}
+
+test('exact tests refuse invalid selections and verify what Jest ran', (t) => {
+  const dir = realpathSync(fixture(t));
+  install(dir, 'checkout.mjs');
+  const script = install(dir, 'test-files.mjs');
+  const file = 'test/a file.test.ts';
+  write(dir, file, '');
+  write(dir, 'test/helper.ts', '');
+  write(dir, 'node_modules/jest/bin/jest.js', `
+    const fs = require('node:fs');
+    const args = process.argv.slice(2);
+    fs.writeFileSync('args.json', JSON.stringify(args));
+    const testResults = process.env.SKIP_FILE ? [] : [{name: require('node:path').resolve(args.at(-1))}];
+    fs.writeFileSync(args[args.indexOf('--outputFile') + 1], JSON.stringify({testResults}));
+  `);
+  for (const args of [[], ['../a.test.ts'], ['test/helper.ts'], [file, 'test/absent.test.ts']])
+    assert.notEqual(isolated(dir, script, args).status, 0);
+  assert.equal(existsSync(join(dir, 'args.json')), false);
+  const result = isolated(dir, script, [file, file]);
+  assert.equal(result.status, 0, result.stderr);
+  const args = JSON.parse(readFileSync(join(dir, 'args.json'), 'utf8'));
+  assert.ok(args.includes('--maxWorkers=2'));
+  assert.deepEqual(args.slice(args.indexOf('--runTestsByPath') + 1), [file]);
+  assert.equal(isolated(dir, script, [file], { SKIP_FILE: '1' }).status, 1);
+});
+
+test('a refused lock never starts Jest or releases a peer’s lock', (t) => {
+  const dir = realpathSync(fixture(t));
+  install(dir, 'checkout.mjs');
+  const script = install(dir, 'test-files.mjs');
+  const files = ['test/a.test.ts', 'test/b.test.ts'];
+  for (const file of files) write(dir, file, '');
+  write(dir, '.claude/scripts/box-lock.mjs', `
+    import { appendFileSync } from 'node:fs';
+    const [action, owner] = process.argv.slice(2);
+    appendFileSync('events', action + ' ');
+    if (action === 'whoami') console.log('tester');
+    else if (!owner.startsWith('tester:tests-')) process.exit(9);
+    if (action === 'acquire' && process.env.REFUSE) process.exit(3);
+  `);
+  write(dir, 'node_modules/jest/bin/jest.js', `
+    require('node:fs').appendFileSync('events', 'jest ');
+    process.exit(process.argv.includes('--maxWorkers=4') ? 7 : 8);
+  `);
+  assert.equal(isolated(dir, script, files, { REFUSE: '1' }).status, 3);
+  assert.equal(readFileSync(join(dir, 'events'), 'utf8'), 'whoami acquire ');
+  assert.equal(isolated(dir, script, files).status, 7);
+  assert.equal(readFileSync(join(dir, 'events'), 'utf8'), 'whoami acquire whoami acquire jest release ');
+});
+
+test('checkout status finds area guides without shared services', (t) => {
+  const dir = realpathSync(fixture(t));
+  const result = isolated(dir, join(root, 'scripts/agent-status.mjs'),
+    ['src/compute-engine/compilation'], { INIT_CWD: root });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /src[\\/]compute-engine[\\/]compilation[\\/]AGENTS.md/);
+  assert.match(result.stdout, /COMPILATION-MODEL.md/);
+  assert.match(result.stdout, /Box lock and validation queue unavailable/);
+  assert.match(result.stdout, /Last complete suite: unavailable/);
+});
+
+test('linked worktrees report the main staging queue and distinguish nightly results', (t) => {
+  const dir = realpathSync(fixture(t));
+  const script = install(dir, 'agent-status.mjs');
+  write(dir, 'scripts/checkout.mjs', `
+    export const root = process.cwd();
+    export const localPath = name => name;
+    export const helper = name => root + '/' + name + '.mjs';
+    export const checkout = () => ({ linked: true, main: root + '/main' });
+    export const changes = () => [{ file: 'test/compute-engine/compilation/js/a.test.ts', index: 'M', work: ' ' }];
+    export const git = cmd => cmd === 'rev-list' ? '3' : 'abc';
+  `);
+  write(dir, 'src/compute-engine/compilation/AGENTS.md', '');
+  write(dir, 'main/staged', 'peer');
+  write(dir, 'staging-queue.mjs', `
+    import { readFileSync } from 'node:fs';
+    if (!process.argv.includes('--snapshot')) process.exit(1);
+    const owner = readFileSync('staged', 'utf8');
+    console.log(JSON.stringify({entries:[{owner, status:'staged', files:['a.ts']}], gates:[]}));
+  `);
+  write(dir, 'compute-engine-ci-nightly/last.json', JSON.stringify({ result: 'failed' }));
+  write(dir, 'suite-status/compute-engine.json', JSON.stringify({ green: { sha: 'a'.repeat(40) } }));
+  const result = isolated(dir, script, []);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Linked worktree/);
+  assert.match(result.stdout, /peer .*staged/);
+  assert.match(result.stdout, /src[\\/]compute-engine[\\/]compilation[\\/]AGENTS.md/);
+  assert.match(result.stdout, /failed .*commits since pass: 3/);
+});
+
+test('change plan deduplicates core, explicit and snapshot tests and detects edits during checks', (t) => {
+  const dir = realpathSync(fixture(t));
+  const script = install(dir, 'check-change.mjs');
+  write(dir, 'scripts/checkout.mjs', `
+    export const root = process.cwd();
+    export const localPath = name => name;
+    export const git = () => 'HEAD';
+    export const isTestPath = name => name.endsWith('.test.ts');
+    export const changes = () => ['src/a.ts', 'test/__snapshots__/a.test.ts.snap'].map(file => ({file}));
+  `);
+  write(dir, 'src/a.ts', '');
+  write(dir, 'config/core-tests.txt', 'test/b.test.ts # core');
+  write(dir, 'test/a.test.ts', '');
+  write(dir, 'npm.cjs', `
+    if (process.env.EDIT) require('node:fs').writeFileSync('src/a.ts', 'edit');
+    if (process.env.FAIL) process.exit(4);
+  `);
+  const runChange = (args, env) => isolated(dir, script, args, {
+    npm_execpath: join(dir, 'npm.cjs'), ...env,
+  });
+  const plan = runChange(['--plan', 'test/b.test.ts'], { FAIL: '1' });
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.match(plan.stdout, /check:deps/);
+  assert.match(plan.stdout, /test:files.*test\/b.test.ts test\/a.test.ts/);
+  assert.equal(plan.stdout.match(/test\/b.test.ts/g).length, 1);
+  assert.equal(runChange([], { FAIL: '1' }).status, 4);
+  assert.match(runChange([]).stdout, /Validation receipt/);
+  const changed = runChange([], { EDIT: '1' });
+  assert.equal(changed.status, 1);
+  assert.doesNotMatch(changed.stdout, /Validation receipt/);
+});
+
+test('numeric probe compares JavaScript and distinguishes a decline from fallback', () => {
+  const probe = (...args) => run('--import', ['tsx', 'scripts/probe.ts', '--compile', ...args]);
+  const match = probe('--at', 'x=3', 'x^2+1');
+  assert.equal(match.status, 0, match.stderr);
+  assert.match(match.stdout, /JavaScript:/);
+  assert.match(match.stdout, /10 +vs +10/);
+  const decline = probe('--json', '["UnknownOperator","x"]');
+  assert.equal(decline.status, 1);
+  assert.match(decline.stdout, /DECLINED/);
+});
+
+test('doctor reports missing dependencies and keeps shared tools optional', (t) => {
+  const dir = realpathSync(fixture(t));
+  const script = install(dir, 'doctor.mjs');
+  write(dir, 'scripts/checkout.mjs', `
+    export const root = process.cwd();
+    export const helper = name => root + '/' + name;
+    export const checkout = () => ({ linked: false });
+    export const git = () => '.husky/_';
+  `);
+  write(dir, 'package.json', JSON.stringify({
+    engines: { node: '>=26.13.0' }, devDependencies: { required: '1' },
+  }));
+  for (const file of ['tsconfig.json', 'jest.config.cjs', 'config/core-tests.txt'])
+    write(dir, file, '');
+  const missing = isolated(dir, script, []);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stdout, /Missing required/);
+  write(dir, 'node_modules/required/package.json', '{}');
+  assert.equal(isolated(dir, script, []).status, 0);
+});
+
+test('literal search prints only test paths even for punctuation', (t) => {
+  if (spawnSync('rg', ['--version']).status !== 0) return t.skip('Needs ripgrep');
+  const result = run('--import', ['tsx', 'scripts/where.ts', '--paths', '--fragment', 'expect(']);
+  assert.equal(result.status, 0, result.stderr);
+  for (const file of result.stdout.trim().split('\n')) {
+    assert.match(file, /^test\//);
+    assert.ok(existsSync(join(root, file)));
+  }
+});

@@ -1,6 +1,12 @@
 {
   "version": "0.224.0",
   "scripts": {
+    "agent:status": "node scripts/agent-status.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "test:files": "node scripts/test-files.mjs",
+    "check:change": "node scripts/check-change.mjs",
+    "where": "node --import tsx scripts/where.ts",
+    "probe": "node --import tsx scripts/probe.ts",
     "doc": "bash ./scripts/doc.sh",
     "brb": "node scripts/issues-ui.mjs --open",
     "build": "bash ./scripts/build.sh",

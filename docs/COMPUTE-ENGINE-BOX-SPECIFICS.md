@@ -31,13 +31,16 @@ worktree promptly to reduce conflicts with other sessions. This is separate from
 the full-suite requirements in §5.
 
 After applying a worktree's changes, rerun the targeted tests in the main
-checkout before review.
+checkout before review, except when §2 permits reuse of a delegated result.
 
 ## §2 Worker limits and the box lock
 
 Jest defaults to one local worker for each 5 GB of memory, at most 12
 (`config/jest.config.cjs`): 12 on the 64 GB machine, 6 on univac. Set a smaller
-limit for targeted runs:
+limit for targeted runs. For exact files, `npm run test:files -- <paths>`
+applies the limits below, takes and releases the lock for several files,
+and verifies the selection. Run it outside any existing lock. For direct
+Jest runs, manage the lock yourself.
 
 | Run           | Command                    |
 | ------------- | -------------------------- |
@@ -141,10 +144,10 @@ inputs are unchanged; sub-agent handoffs follow
 npm run test:core
 ```
 
-Use `npx tsx scripts/where.ts <Operator>` to find tests for an operator. When a
+Use `npm run where -- <Operator>` to find tests for an operator. When a
 change alters the emitted code of a compilation target, also run the test files
 that contain a fragment of the code it changes
-(`grep -rlF '<fragment>' test/`, for example `.reduce((_a, _b) => _a + _b`):
+(`npm run where -- --fragment '<fragment>'`, for example `.reduce((_a, _b) => _a + _b`):
 these tests compare the exact emitted string, and the operator name does not
 find them. After
 import changes, also run `npm run check:deps`; no circular dependencies are

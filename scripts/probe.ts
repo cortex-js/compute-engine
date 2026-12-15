@@ -6,6 +6,8 @@
  *
  * Options:
  *   --json            The input is MathJSON, not LaTeX.
+ *   --compile         Compare numeric values with generated JavaScript.
+ *                     Print the source or the decline, with no fallback.
  *   --routes          Evaluate the expression three ways and compare them:
  *                     `ce.parse(latex)`, `ce.box(rawJson)`, and
  *                     `ce.function(operator, boxedOperands)`. A lazy operator
@@ -62,18 +64,21 @@
  *   npx tsx scripts/probe.ts --json --routes '["Sum", ["Power", "k", 2], ["Limits", "k", 1, 10]]'
  */
 import { parseArgs } from 'node:util';
-import { ComputeEngine } from '../src/compute-engine';
-import type { Expression } from '../src/compute-engine/global-types';
-import type { MathJsonExpression } from '../src/math-json/types';
+import { compile } from '../src/compile.js';
+import { isCompileDeclineError } from '../src/compute-engine/compilation/diagnostics.js';
+import { ComputeEngine } from '../src/compute-engine.js';
+import type { Expression } from '../src/compute-engine/global-types.js';
+import type { MathJsonExpression } from '../src/math-json/types.js';
 import {
   isFunction,
   isNumber,
-} from '../src/compute-engine/boxed-expression/type-guards';
+} from '../src/compute-engine/boxed-expression/type-guards.js';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     'json': { type: 'boolean', default: false },
+    'compile': { type: 'boolean' },
     'routes': { type: 'boolean', default: false },
     'check': { type: 'string' },
     'at': { type: 'string', multiple: true },
@@ -87,7 +92,7 @@ const { values, positionals } = parseArgs({
 
 if (positionals.length !== 1) {
   console.error(
-    'Usage: npx tsx scripts/probe.ts [--json] [--routes] [--check <expr>] [--at x=1,y=2]… <expr>'
+    'Usage: npx tsx scripts/probe.ts [--json] [--routes] [--check <expr> | --compile] [--at x=1,y=2]… <expr>'
   );
   process.exit(2);
 }
@@ -155,6 +160,8 @@ function parseAt(spec: string): Record<string, number> {
   }
   return point;
 }
+if (values.compile && values.check !== undefined)
+  fail('Choose either --compile or --check');
 const atPoints = (values.at ?? []).map(parseAt);
 
 const ce = new ComputeEngine();
@@ -333,22 +340,36 @@ const fmt = ([re, im]: [number, number]) =>
     ? `${re}`
     : `${re} ${im < 0 ? '-' : '+'} ${Math.abs(im)}i`;
 
-if (values.check !== undefined) {
-  const other = step(
-    '\ncheck',
-    () => boxInput(values.check!, 'canonical'),
-    both
-  );
-  if (!other) process.exit(1);
-  const otherExpr: Expression = other!;
-  step(
-    'isEqual',
-    () => expr.isEqual(otherExpr),
-    (v) => String(v)
-  );
-  const vars = [
-    ...new Set([...expr.freeVariables, ...otherExpr.freeVariables]),
-  ].sort();
+if (values.compile || values.check !== undefined) {
+  let compare: (point: Record<string, number>) => [number, number] | string;
+  const variables = new Set(expr.freeVariables);
+  if (values.compile) {
+    try {
+      const compiled = compile(expr, { to: 'javascript', fallback: false });
+      console.log('JavaScript:', compiled.code);
+      if (compiled.calling === 'lambda')
+        fail('--compile expects a numeric expression, got a function');
+      compare = (point) => {
+        const value = compiled.run(point);
+        if (typeof value === 'number') return [value, 0];
+        if (value && typeof value === 'object' && 're' in value && 'im' in value &&
+            typeof value.re === 'number' && typeof value.im === 'number')
+          return [value.re, value.im];
+        return String(value);
+      };
+    } catch (error) {
+      if (!isCompileDeclineError(error)) throw error;
+      console.log('DECLINED', error.diagnostic.code, error.message);
+      process.exit(1);
+    }
+  } else {
+    const other = step('\ncheck', () => boxInput(values.check!, 'canonical'), both);
+    if (!other) process.exit(1);
+    step('isEqual', () => expr.isEqual(other), String);
+    for (const name of other.freeVariables) variables.add(name);
+    compare = (point) => valueAt(other, point);
+  }
+  const vars = [...variables].sort();
   // Compare the two expressions at one point. An exception or a value that
   // is not a number fails this point only; the next point still runs.
   const comparePoint = (prefix: string, point: Record<string, number>) => {
@@ -356,7 +377,7 @@ if (values.check !== undefined) {
     let b: [number, number] | string;
     try {
       a = valueAt(expr, point);
-      b = valueAt(otherExpr, point);
+      b = compare(point);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       exitCode = 1;

@@ -4,6 +4,11 @@ This is the shared instruction file for coding agents. Do not maintain copies in
 agent-specific files. The user has approved every rule in this file: follow each
 rule as written, and propose a change to a rule rather than skip it.
 
+Start with `npm run agent:status` for the checkout, visible sessions, staging
+queue, box lock and last complete suite. Pass paths to find their guides, for
+example `npm run agent:status -- src/compute-engine/compilation`. The snapshot
+grants no lock or staging turn.
+
 ## Read the relevant reference
 
 | Task                                  | Reference                                                                                                           |
@@ -194,9 +199,9 @@ must distinguish checks they ran from validation left to the orchestrator.
 
 ## Investigation tools
 
-Use `scripts/where.ts` to locate an operator's implementation and tests, and
-`scripts/probe.ts` to inspect expressions or compare values numerically. Their
-headers document the options. Read [benchmarks/README.md](benchmarks/README.md)
+Use `npm run where` to locate an operator's implementation and tests, and
+`npm run probe` to inspect expressions or compare values numerically.
+[BUILD.md](BUILD.md#investigation) gives examples. Read [benchmarks/README.md](benchmarks/README.md)
 before adding or changing benchmarks. Use the shared `add-operator` skill for
 operator implementations and `benchmarks` for benchmark work. Their canonical
 files live in `.agents/skills`; see BUILD.md for Claude setup. Skills supplement

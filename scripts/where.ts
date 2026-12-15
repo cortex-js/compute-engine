@@ -22,31 +22,67 @@
  *   --max <n>       Lines shown per source file (default 6).
  *   --tests <n>     Test files shown (default 15), most hits first.
  *   --comments      Include comment lines.
+ *   --fragment <s>  Find literal emitted text in tests and snapshots instead
+ *                   of searching for an operator.
+ *   --paths         Print only matching test paths, one per line, no limit.
  *
  * Example:
  *   npx tsx scripts/where.ts Arcoth
  */
 import { parseArgs } from 'node:util';
-import { execFileSync } from 'node:child_process';
+import { existsSync, writeSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ComputeEngine } from '../src/compute-engine';
-import { LATEX_DICTIONARY } from '../src/compute-engine/latex-syntax/dictionary/default-dictionary';
+import { ComputeEngine } from '../src/compute-engine.js';
+import { LATEX_DICTIONARY } from '../src/compute-engine/latex-syntax/dictionary/default-dictionary.js';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     max: { type: 'string', default: '6' },
     tests: { type: 'string', default: '15' },
+    fragment: { type: 'string' },
+    paths: { type: 'boolean' },
     comments: { type: 'boolean', default: false },
   },
 });
+
+// The directories `src` and `test` are relative to the repository root, which
+// is the parent of the directory of this script.
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+
+if (values.fragment !== undefined) {
+  if (!values.fragment || positionals.length || /[\r\n]/.test(values.fragment)) {
+    console.error('Pass a nonempty single line to --fragment without an operator');
+    process.exit(2);
+  }
+  const result = spawnSync('rg', ['-l', '-0', '-F', '--', values.fragment, 'test'], {
+    cwd: repoRoot, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.status !== 0 && result.status !== 1) {
+    console.error(result.error?.message ?? result.stderr);
+    process.exit(2);
+  }
+  const paths = new Set<string>();
+  for (const path of result.stdout.split('\0').filter(Boolean)) {
+    const file = path.replace(/\\/g, '/').replace(/\/__snapshots__\/([^/]+)\.snap$/, '/$1');
+    if (isTest(file) && existsSync(repoRoot + file)) paths.add(file);
+    else if (!values.paths) console.log('Other match: ' + path);
+  }
+  for (const file of [...paths].sort()) writeSync(1, file + '\n');
+  process.exit(paths.size ? 0 : 1);
+}
+
+function isTest(file: string): boolean {
+  return /(?:\.(?:spec|test)|\/__tests__\/.+)\.[mc]?[jt]sx?$/.test(file);
+}
 
 if (
   positionals.length !== 1 ||
   !/^[A-Za-z_][A-Za-z0-9_]*$/.test(positionals[0])
 ) {
   console.error(
-    'Usage: npx tsx scripts/where.ts [--max n] [--tests n] [--comments] <OperatorName>'
+    'Usage: npx tsx scripts/where.ts [--max n] [--tests n] [--comments] [--paths] (<OperatorName> | --fragment <text>)'
   );
   process.exit(2);
 }
@@ -63,20 +99,23 @@ process.stdout.on('error', (err: { code?: string }) => {
   throw err;
 });
 
+const log = (...args: string[]) => {
+  if (!values.paths) console.log(...args);
+};
 const ce = new ComputeEngine();
 const def = ce.lookupDefinition(name);
-console.log(`== ${name} ==`);
+log(`== ${name} ==`);
 if (!def) {
-  console.log('Not defined in the engine (no library definition).');
+  log('Not defined in the engine (no library definition).');
 } else if (!('operator' in def)) {
-  console.log('Defined as a symbol, not an operator.');
+  log('Defined as a symbol, not an operator.');
 } else {
   const op = def.operator as unknown as Record<string, unknown>;
   const signature = op.signature as { toString(): string } | undefined;
-  console.log(`signature    ${signature?.toString() ?? '?'}`);
+  log(`signature    ${signature?.toString() ?? '?'}`);
   if (typeof op.description === 'string' || Array.isArray(op.description)) {
     const text = [op.description].flat().join(' ').replace(/\s+/g, ' ');
-    console.log(
+    log(
       `description  ${text.length > 160 ? text.slice(0, 157) + '...' : text}`
     );
   }
@@ -109,12 +148,12 @@ if (!def) {
     'derivative',
     'sgn',
   ].filter((h) => typeof op[h] === 'function');
-  console.log(`flags        ${flags.join(', ') || '(none)'}`);
-  console.log(`handlers     ${handlers.join(', ') || '(none)'}`);
+  log(`flags        ${flags.join(', ') || '(none)'}`);
+  log(`handlers     ${handlers.join(', ') || '(none)'}`);
   // Every boxed operator definition has a `holdClass`, `'evaluate'` by
   // default, so only a different value is printed.
   if (op.holdClass && op.holdClass !== 'evaluate')
-    console.log(`holdClass    ${String(op.holdClass)}`);
+    log(`holdClass    ${String(op.holdClass)}`);
 }
 try {
   // A symbol is shown by itself. An operator is shown applied to as many
@@ -146,17 +185,17 @@ try {
   const sample =
     def && !('operator' in def) ? ce.symbol(name) : ce.expr([name, ...args]);
   if (def && !('operator' in def))
-    console.log(`type         ${sample.type.toString()}`);
+    log(`type         ${sample.type.toString()}`);
   const latex = sample.latex;
   const back = ce.parse(latex);
   const roundTrip = back.isSame(sample)
     ? 'round trip ok'
     : `parses back as ${JSON.stringify(back.json)}`;
-  console.log(
+  log(
     `latex        ${JSON.stringify(sample.json)} -> ${latex}   (${roundTrip})`
   );
 } catch (err) {
-  console.log(
+  log(
     `latex        THROWS: ${err instanceof Error ? err.message : err}`
   );
 }
@@ -165,10 +204,6 @@ try {
 // Source search
 //
 type Hit = { file: string; line: number; text: string };
-
-// The directories `src` and `test` are relative to the repository root, which
-// is the parent of the directory of this script.
-const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
 function rg(pattern: string, dirs: string[], fixed = false): Hit[] {
   let out = '';
@@ -201,7 +236,7 @@ function rg(pattern: string, dirs: string[], fixed = false): Hit[] {
     // when there was an error (for example a file it could not read), even
     // if it found matches in other files. Keep those matches.
     if (e.status === 1) return [];
-    if (e.status === 2 && e.stdout) out = e.stdout;
+    if (!values.paths && e.status === 2 && e.stdout) out = e.stdout;
     else throw err;
   }
   const hits: Hit[] = [];
@@ -258,17 +293,17 @@ const definitionLine = new RegExp(`^\\s*${name}:\\s*\\{`);
 for (const [group] of groups) {
   const files = byGroup.get(group);
   if (!files) continue;
-  console.log(`\n-- ${group} --`);
+  log(`\n-- ${group} --`);
   for (const [file, hits] of files) {
     for (const h of hits.slice(0, maxLines)) {
       const mark =
         definitionLine.test(h.text) && group === 'Library'
           ? ' <- definition'
           : '';
-      console.log(`${file}:${h.line}  ${h.text.trim().slice(0, 110)}${mark}`);
+      log(`${file}:${h.line}  ${h.text.trim().slice(0, 110)}${mark}`);
     }
     if (hits.length > maxLines)
-      console.log(`${file}  ... and ${hits.length - maxLines} more`);
+      log(`${file}  ... and ${hits.length - maxLines} more`);
   }
 }
 
@@ -297,7 +332,7 @@ for (const hit of srcHits.filter((h) => h.file.includes('/latex-syntax/'))) {
   if (m) commands.add(m[1].replace(/\\\\/g, '\\'));
 }
 if (commands.size > 0)
-  console.log(`\nLaTeX commands: ${[...commands].join(', ')}`);
+  log(`\nLaTeX commands: ${[...commands].join(', ')}`);
 
 //
 // Tests
@@ -312,10 +347,15 @@ const testHits = [
 for (const h of testHits)
   testCounts.set(h.file, (testCounts.get(h.file) ?? 0) + 1);
 const sorted = [...testCounts].sort((a, b) => b[1] - a[1]);
-console.log(`\n-- Tests (${sorted.length} files) --`);
+if (values.paths) {
+  const files = sorted.map(([file]) => file).filter(isTest);
+  for (const file of files) console.log(file);
+  if (!files.length) process.exitCode = 1;
+}
+log(`\n-- Tests (${sorted.length} files) --`);
 for (const [file, n] of sorted.slice(0, Number(values.tests)))
-  console.log(`${String(n).padStart(4)}  ${file}`);
+  log(`${String(n).padStart(4)}  ${file}`);
 if (sorted.length > Number(values.tests))
-  console.log(
+  log(
     `      ... and ${sorted.length - Number(values.tests)} more files`
   );
