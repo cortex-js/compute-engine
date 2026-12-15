@@ -603,3 +603,73 @@ can compile. Variable row counts must resolve before emission. These
 are limits of this representation. A variable inner dimension after
 transpose, an index into a possibly empty row collection, uneven literal
 rows and rank-three results remain separate cases.
+
+## Recursive trees in tuples and dictionaries
+
+At `f4f882be3`, a JavaScript function can take and return a present tree.
+Putting that same value in a field prevents compilation. To check that a
+field remains useful to its caller, the survey reads it back and computes
+a number. The alias and constructors are those of the main grid.
+
+```epsil
+function make(n: integer) { {cost:n, root:branch(n)} }
+function degree(t: tree) -> integer { if t is list { length(t) } else { 0 } }
+function sample(n: integer) { degree(make(n).root) }
+```
+
+The interpreter gives 0, 2, 2, 2 for n from 0 to 3. Run the survey with
+`CE_IR_CHECKS=1 node --import tsx scripts/probe-compilation-matrix.mjs --tree-fields`.
+Add `--json` to see the programs and decline messages. The four layouts are
+an integer and a tree in a tuple, a pair of trees, a dictionary with a
+cost and a tree, and a nested dictionary. The nine uses include returning
+the container, reading it across a call, binding a local before or after
+construction, guarding the extracted node, joining branches, returning
+the field under its alias, passing the whole container and folding it.
+
+| Cumulative experiment in a disposable copy | Matched out of 36 |
+| --- | ---: |
+| Current compiler | 0 |
+| Admit a present tree as a tuple or dictionary field | 3 |
+| Keep its alias on extraction and represent a pair of trees as two fields | 30 |
+| Preserve and compare the alias through record widening and joins | 34 |
+
+The other cells declined. The general grid rose from 106 to 109 of 130.
+It checks only the returned value for Position, Field and SavedField, so
+the first experiment already scored all three gains. This is why the new
+survey checks how a caller uses the result.
+
+### Implementation implications
+
+- In `lower.ts`, allow a present scalar tree at a field initializer.
+  Prefer a scoped initializer context like the immutable binding path.
+  A general permission to move a tree would also reach lists and
+  consumers that do not know how to read one.
+- `FieldType` already carries the alias in `proven`. For a held tree this
+  reference identifies its type. `lower-records.ts` drops it on extraction
+  alongside optional facts about ordinary fields. Keep it for trees.
+  In `fitsList`, a pair of trees needs the same treatment as a pair of
+  independent choices, so it stays a tuple of fields.
+- In `ir.ts`, preserve the alias in `looseRecord` and require matching
+  alias identity and presence in `sameFields`. A fold can then replace a
+  record with another of the same type without forgetting what the field
+  holds. The prototype needed no new runtime representation or type test.
+
+In separate controls, two distinct aliases with identical definitions
+declined at a typed read, a record join and a fold step, including a step
+that unconditionally replaces the seed. Unguarded length and a possibly
+missing child declined. Inside the list arm, storing `t[2]?!` and reading
+its degree worked. A list containing a tree and a bare tree accumulator
+remain separate problems.
+
+### Remaining parameter cases
+
+Both tuple layouts decline at `function use(v) { degree(v[2]) }`.
+The inferred parameter is `tuple<unknown, tree>`. The signature check
+rejects it before reading the field. As a diagnostic, changing only
+`use(v)` to `use(v: any)` allowed specialization from the argument and
+all 36 cells passed. Explicit `tuple<integer, tree>` worked for the mixed
+tuple, while `tuple<tree, tree>` still declined for the pair.
+
+Implement the field and alias rules together. Keep the parameter issue
+separate and test it against other partially inferred tuple types before
+changing specialization.

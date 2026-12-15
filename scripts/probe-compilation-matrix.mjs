@@ -1,6 +1,7 @@
 // CE_IR_CHECKS=1 node --import tsx scripts/probe-compilation-matrix.mjs
 // Add --json for every Epsil program and the compiler's decline messages.
 // Use --fields to test guarded reads across a function boundary separately.
+// Use --tree-fields to compare returning a tree in a field with using it.
 // Use --parameters to compare annotations on otherwise identical calls.
 // Use --lengths to compare list result checks with and without a local.
 // Use --integers to compare whole and mapped untyped arguments.
@@ -103,6 +104,10 @@ function plain(x) {
 
 const widening = process.argv.includes('--widening');
 const inputs = widening ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3];
+const treeDefinitions = `type alias tree = integer<0..0> | list<type tree>
+function leaf() -> tree { 0 }
+function branch(n: integer) -> tree { if n == 0 { 0 } else { [leaf(), [leaf()]] } }`;
+
 function programFor(context, value, type, guard) {
   const declared = ['Recursive', 'Declared'].includes(context) && type;
   const body = contexts[context](value);
@@ -114,11 +119,46 @@ function sample(n: integer) { let v = make(n)${access}; ${guard} }`
   return `
 type Pt = tuple<x: integer>
 type Vec = tuple<x: integer>
-${type === 'tree' ? `type alias tree = integer<0..0> | list<type tree>
-function leaf() -> tree { 0 }
-function branch(n: integer) -> tree { if n == 0 { 0 } else { [leaf(), [leaf()]] } }` : ''}
+${type === 'tree' ? treeDefinitions : ''}
 function echoValue(x${context === 'Typed' ? ': ' + type : ''}) { x }
 ${program}`;
+}
+
+// Every field contains either a leaf or a node. A successful return
+// alone does not tell us whether extraction preserves the alias.
+const treeFields = process.argv.includes('--tree-fields');
+const treeRows = [
+  ['Tuple', '(n, X)', '[2]'],
+  ['Pair', '(leaf(), X)', '[2]'],
+  ['Record', '{cost:n, root:X}', '.root'],
+  ['Nested', '{cost:n, info:{root:X}}', '.info.root'],
+];
+const treeColumns = [
+  'Return', 'Read', 'Saved', 'Local', 'Guarded', 'Join', 'Forward', 'Argument', 'Fold',
+];
+
+function treeProgram(context, template, access) {
+  const put = (x) => template.replace('X', x);
+  const field = 'make(n)' + access;
+  const value = put('branch(n)');
+  const body = {
+    Saved: 'let t = branch(n); ' + put('t'),
+    Join: `if n == 0 { ${put('leaf()')} } else { ${value} }`,
+    Fold: fold(value, false),
+  }[context] ?? value;
+  const read = {
+    Return: 'make(n)',
+    Local: `let v = make(n); degree(v${access})`,
+    Guarded: `let t = ${field}; if t is list { length(t) } else { 0 }`,
+    Forward: 'degree(forward(n))',
+    Argument: 'use(make(n))',
+  }[context] ?? `degree(${field})`;
+  return `${treeDefinitions}
+function degree(t: tree) -> integer { if t is list { length(t) } else { 0 } }
+function make(n: integer) { ${body} }
+function forward(n: integer) -> tree { ${field} }
+function use(v) { degree(v${access}) }
+function sample(n: integer) { ${read} }`;
 }
 
 // Return x or read one part of it. Only TypedCaller declares the outer
@@ -279,6 +319,7 @@ const parameters = process.argv.includes('--parameters');
 const lengths = process.argv.includes('--lengths');
 const integers = process.argv.includes('--integers');
 const surveys = [
+  [treeFields, treeRows, treeColumns, treeProgram],
   [integers, integerRows, Object.keys(integerContexts), integerProgram],
   [lengths, lengthRows, Object.keys(lengthContexts), lengthProgram],
   [parameters, parameterRows, Object.keys(annotations), parameterProgram],
