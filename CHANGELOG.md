@@ -2,6 +2,12 @@
 
 ### Behavior Changes
 
+- **`Dot` with an undeclared symbol that has no value stays a `Dot`**
+  (CE-2045). `Dot([[1, 2], [3, 4]], y)` was
+  `MatrixMultiply([[1, 2], [3, 4]], y)`; it is now unevaluated, because
+  `y` can still become a point. Declare `y` as a `vector` or a `matrix`
+  to get the matrix product.
+
 - **A function with a `broadcastable<T>` parameter, applied to a
   restricted list, gives `Missing` when the restriction is false**
   (CE-2117). With `f := (x: broadcastable<real>) ↦ 2x`,
@@ -80,6 +86,22 @@
   collected.
 
 ### Resolved Issues
+
+- **A product or a dot product with a symbol that has no value and can
+  hold a point stays as written** (CE-2045). With `X` declared `any`,
+  `(1, 2)·X` evaluated to `(X, 2X)`, which gave `((3, 4), (6, 8))` after
+  `X := (3, 4)`, and `Dot([1, 2], X)` evaluated to
+  `MatrixMultiply([1, 2], X)`, an `incompatible-type` error after
+  `X := (3, 4)`. Both now stay unevaluated until `X` has a value, and
+  then give the value of a fresh evaluation: the
+  `no-product-between-points` error and `11`. The product stays
+  unevaluated for a symbol declared `any`, `value` or a union with a
+  tuple arm, also with a zero factor: `0·(1, 2)·X` was an
+  `incompatible-type` error, which stayed after `X := 3`. The dot
+  product stays unevaluated for a symbol declared `any` or a union with
+  a tuple arm, and for an undeclared symbol. A product with an
+  undeclared symbol keeps the scalar reading (`2·(1, 2)·x` is
+  `(2x, 4x)`).
 
 - **The numeric value of a convergent integral from a bound larger than
   about 10¹³ to infinity is a number** (CE-1083).

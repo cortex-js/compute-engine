@@ -55,6 +55,7 @@ import {
   isTupleShapedType,
   isValuelessCollectionTyped,
   isWalkableFiniteCollection,
+  mayHoldAPointLater,
   pointCollectionElementType,
   tupleComponents,
 } from '../collection-utils.js';
@@ -4958,6 +4959,14 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             return ce.Missing;
           }
         }
+
+        // A symbol with no value whose type admits a point (`X: any`, a
+        // free `y`, `X: list<number> | tuple<real, real>`) is not yet a
+        // vector or a matrix: `MatrixMultiply([1, 2], X)` gave an
+        // `incompatible-type` error once `X := (3, 4)`, where a fresh
+        // `Dot([1, 2], X)` is `11`. The product stays a `Dot`
+        // (`mayHoldAPointLater()`).
+        if (ops.some((op) => mayHoldAPointLater(op, false))) return undefined;
 
         // Lower each fixed numeric tuple operand to its component vector;
         // `MatrixMultiply` does not accept tuples (and supplies the

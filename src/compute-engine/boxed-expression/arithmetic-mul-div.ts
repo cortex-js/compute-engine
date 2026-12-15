@@ -68,6 +68,7 @@ import {
   hasUnresolvedCollectionOperand,
   walksImpureCollection,
   isUnresolvedCollectionOperand,
+  mayHoldAPointLater,
   isUnresolvedList,
   lazyBroadcastMap,
   isBroadcastCollectionType,
@@ -1352,6 +1353,8 @@ export class Product {
       // the real error.
       const error = this.terms.find((t) => t.term.operator === 'Error');
       if (error !== undefined) return error.term;
+      const pending = this.zeroTimesUnresolvedPoint();
+      if (pending !== undefined) return pending;
       const nonNumeric = this.terms.find((t) =>
         t.term.type.isDisjointFrom(PRODUCT_OPERAND_TYPE)
       );
@@ -1430,6 +1433,39 @@ export class Product {
     );
   }
 
+  /**
+   * The product with a zero coefficient, kept as written, when a term is a
+   * point and another term has no value yet and can hold a list or a point
+   * (`hasUnresolvedTupleCofactor()`); `undefined` otherwise. With `X: any`,
+   * `0·(1, 2)·X` is `(0, 0)` once `X := 3` and the
+   * `no-product-between-points` error once `X := (3, 4)`. The point is not
+   * a number, so the zero coefficient made the `incompatible-type` error
+   * below, which stayed after the assignment. A point must have the
+   * exponent 1: a power of a point is not a product of this kind. Another
+   * term keeps its exponent (`0·(1, 2)·X·t²`).
+   */
+  private zeroTimesUnresolvedPoint(): Expression | undefined {
+    const pointTerms = this.terms.filter((t) => isTuple(t.term));
+    if (
+      pointTerms.length === 0 ||
+      pointTerms.some((t) => !isOne(t.exponent)) ||
+      !hasUnresolvedTupleCofactor(this.terms.map((t) => t.term))
+    )
+      return undefined;
+    const ce = this.engine;
+    const coef = this.coefficient;
+    const factors = this.terms.map((t) =>
+      isOne(t.exponent) ? t.term : t.term.pow(ce.number(t.exponent))
+    );
+    return ce._fn(
+      'Multiply',
+      sortProductOperands([
+        coef.isExact ? ce.Zero : ce.number(coef),
+        ...factors,
+      ])
+    );
+  }
+
   /** The product, expressed as a numerator and denominator */
   asNumeratorDenominator(): [Expression, Expression] {
     const ce = this.engine;
@@ -1442,7 +1478,9 @@ export class Product {
     if (coef.isNaN) return [ce.NaN, ce.One];
     if (coef.isZero)
       return [
-        this.zeroTimesLists() ?? (coef.isExact ? ce.Zero : ce.number(coef)),
+        this.zeroTimesUnresolvedPoint() ??
+          this.zeroTimesLists() ??
+          (coef.isExact ? ce.Zero : ce.number(coef)),
         ce.One,
       ];
     if (coef.isPositiveInfinity || coef.isNegativeInfinity) {
@@ -4249,12 +4287,15 @@ export function mulNEvaluated(
   // factor, so here the cell `1·t` of a broadcast was the symbol `t`, not
   // its value, while the cell `2·t` stayed inert and was computed
   // (CE-2152).
+  // A valueless co-factor that can hold a point later (`X: any`) keeps the
+  // product as written, as on the exact route (`hasUnresolvedTupleCofactor`).
   let tupleInert = false;
   if (xs.some((x) => isTuple(x))) {
     if (
       xs.some(
         (x) =>
-          (!isTuple(x) && isBroadcastCollectionType(x)) ||
+          (!isTuple(x) &&
+            (isBroadcastCollectionType(x) || mayHoldAPointLater(x, true))) ||
           (isTuple(x) && !hasAccessibleComponents(x))
       )
     )
@@ -4558,9 +4599,19 @@ function foldThroughOutOfRangePartialProduct(
  * veto stays silent. Keeping the participant requirement there is what lets an
  * ordinary symbolic product such as `2·s` or `s^2`, which has no tuple either,
  * keep folding.
+ *
+ * A valueless co-factor declared with a type that admits a point (`X: any`,
+ * `X: number | tuple<real, real>`, see `mayHoldAPointLater()`) keeps the
+ * product as written too: `(1, 2)·X` stored `(X, 2X)`, which gave
+ * `((3, 4), (6, 8))` once `X := (3, 4)`, where a fresh evaluation is the
+ * `no-product-between-points` error.
  */
 function hasUnresolvedTupleCofactor(xs: ReadonlyArray<Expression>): boolean {
-  return xs.some((x) => !isTuple(x) && isUnresolvedCollectionOperand(x));
+  return xs.some(
+    (x) =>
+      !isTuple(x) &&
+      (isUnresolvedCollectionOperand(x) || mayHoldAPointLater(x, true))
+  );
 }
 
 /** True when `expr` names a symbol that holds a value which a later

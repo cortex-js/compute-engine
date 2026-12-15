@@ -2038,6 +2038,31 @@ export function isUnresolvedCollectionOperand(x: Expression): boolean {
 }
 
 /**
+ * Whether `x` is a symbol with no value whose type admits a point and is not
+ * a point type: `any`, `value`, `expression` or a union with a tuple arm.
+ * Such a symbol can hold a number now and a point after an assignment, and
+ * the product with a point has a different form for each: `(1, 2)·X` scales
+ * the point when `X` is a number and is an error when `X` is a point. An
+ * operator that chose one form while `X` has no value keeps that form after
+ * the assignment, so it keeps the application as written instead.
+ *
+ * With `declaredOnly`, a type inferred from the uses of the symbol does not
+ * count (`hasInferredNameType()`): a free `x` keeps the scalar reading of
+ * `2·(1, 2)·x`, which gives `(2x, 4x)`. Only a symbol counts: the value of
+ * a call does not change after the evaluation.
+ */
+export function mayHoldAPointLater(
+  x: Expression,
+  declaredOnly: boolean
+): boolean {
+  if (!isSymbol(x) || x.value !== undefined || isTuple(x)) return false;
+  if (declaredOnly && hasInferredNameType(x)) return false;
+  const t = x.type.type;
+  if (isTupleOrTupleUnionShapedType(t)) return false;
+  return isSubtype('tuple', t) || typeCouldBeNumericTuple(t);
+}
+
+/**
  * The shape half of {@link isUnresolvedCollectionOperand}, applied to ONE
  * expression with no symbol-value hop: collection-shaped, carrying no
  * collection value, and not one of the two kinds that are atomic under
