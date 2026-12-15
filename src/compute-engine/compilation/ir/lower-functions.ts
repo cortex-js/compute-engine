@@ -664,6 +664,22 @@ function settlesNoResultType(r: Type, wide: 'real' | 'complex'): boolean {
   );
 }
 
+/** The signature that the binding of the call `e` declares: of the
+ *  operator definition of a lambda, or of the value definition of its
+ *  name. */
+function bindingSignature(
+  e: Fn
+): Extract<Type, { kind: 'signature' }> | undefined {
+  const od = e.operatorDefinition as
+    { _isLambda?: boolean; signature?: { type: Type } } | undefined;
+  const declared = od?._isLambda
+    ? od.signature?.type
+    : e.valueDefinition?.type.type;
+  return typeof declared === 'object' && declared.kind === 'signature'
+    ? declared
+    : undefined;
+}
+
 /** The parameter names of a function literal, and its signature's types.
  *  `wide` is `cx.wide`: in `'real'` (`mode: 'strict'`), a result written
  *  `unknown` that the engine refined to a complex scalar is open.
@@ -701,11 +717,7 @@ function signatureTypes(
       }
     | undefined;
   const vd = od?._isLambda ? undefined : e.valueDefinition;
-  const declared = od?._isLambda ? od.signature?.type : vd?.type.type;
-  const signature =
-    typeof declared === 'object' && declared.kind === 'signature'
-      ? declared
-      : undefined;
+  const signature = bindingSignature(e);
   // The signature as written, when its `unknown` slots are refined from the
   // body (`(real) -> unknown` reports `(real) -> complex`), on the value
   // definition or on the operator definition of a lambda.
@@ -1064,6 +1076,22 @@ export function listMapsAt(
     (pointwise[i] === true ||
       (lists !== undefined &&
         pointwiseUntypedParameters(literal, sig, lists)[i] === true));
+}
+
+/** Whether the parameter `i` of the user function `literal` that the call
+ *  `e` names is declared `broadcastable<T>` (in the signature that
+ *  `signatureTypes()` reads). The interpreter maps the call over a list
+ *  there, one call per element, after it checks that the lists of all
+ *  such parameters have one length: the element `k` of the value of the
+ *  call is the call with the element `k` of each list (`elementPlan()` of
+ *  `lower-calculus.ts`; CE-3038). A parameter of no stated type whose uses
+ *  are pointwise (`listMapsAt()`) is not one: its list can be read only in
+ *  a branch, where the interpreter compares no length. */
+export function callMapsAt(e: Fn, literal: Fn): (i: number) => boolean {
+  const slots = broadcastableParamSlots(
+    bindingSignature(e) ?? literal.type.type
+  );
+  return (i) => slots?.at(i).declared === true;
 }
 
 /** The positions of the arguments `ops` of a call whose static type is a

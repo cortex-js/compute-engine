@@ -340,6 +340,17 @@
 
 ### Improvements
 
+- **JavaScript compiles an integral whose list integrand calls a function
+  with a `broadcastable<T>` parameter** (CE-3038). With
+  `g: (t: broadcastable<number>, e: broadcastable<number>) -> number`,
+  `g(t, e) := t + e^2` and `E: list<real>`,
+  `\int_0^1 g(y, yE)\,dy` declined ("a list integrand that is not
+  element by element"). It now runs one quadrature per element of `E`,
+  as the interpreter maps `g` over the list: `[0.83, 1.83]` for
+  `E = [1, 2]`. A parameter that takes the list whole still declines.
+  The interpreter's value of `\int_0^1 y\,g(y, E)\,dy` is now the list of
+  the integrals of the elements, `[0.83, 2.33]`; it stayed unevaluated.
+
 - **JavaScript can compile a helper that maps over a generic collection**
   (CE-3026). With `N: list<real>`, a helper `q(v) = Map(Sin, v)` can
   take `collection<unknown>` and infer its list result from the body.

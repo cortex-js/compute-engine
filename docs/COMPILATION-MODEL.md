@@ -3189,7 +3189,12 @@ over the elements of its lists, one quadrature per element, when the body is
 element by element in lists that do not read the variable: each node of list
 type that reads the variable is a row of the library that threads over its
 operands, a `Block` of one expression, an `If` or a `Which` of scalar
-conditions, or an `Integrate` of such a body (a nested integral). The lists
+conditions, an `Integrate` of such a body (a nested integral), or a call of
+a user function that the interpreter maps over each list argument (only a
+parameter declared `broadcastable<T>`: `∫₀¹ y·c(y, E) dy`; CE-3038), whose element
+is the call with the element of each list. The variable is a scalar there,
+also when the engine types it `broadcastable<number>` from its use as such
+an argument. A parameter that takes the list whole declines. The lists
 and the bounds are read once; lists of different lengths throw, where the
 interpreter leaves the integral unevaluated. A scalar part that reads one of
 the lists (`Sum(E)` beside `Sin(x + E)`) declines. A sample that is not finite of a product with an exponential
