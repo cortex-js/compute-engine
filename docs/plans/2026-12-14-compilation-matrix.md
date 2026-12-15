@@ -155,3 +155,292 @@ against a boolean/integer field declines. The grid still gives 95 successes
 and the six guarded reads pass. The Tree example now constructs its zero
 leaves via a typed helper so the survey also runs on revisions where the
 static check widens the literal leaves to integers (before the CE-3022 fix).
+
+## Experiment 2. Structural parameters
+
+At `9b571688b`, passing an ordinary dictionary to an identity function
+works. Declaring the exact record type of its parameter can make the same
+call decline. The distinction also affects a function that reads one field.
+
+```epsil
+function consume(x: record{a: integer}) { x.a }
+function sample(n: integer) { consume({a:n}) }
+```
+
+The engine accepts the program. JavaScript lowering reports that the
+parameter is not a scalar. Both removing the annotation and changing it to
+`dictionary<integer>` let this example compile.
+
+Run the survey with the following command. Add `--json` to see each program
+and the first diagnostic.
+
+```sh
+CE_IR_CHECKS=1 node --import tsx scripts/probe-compilation-matrix.mjs --parameters
+```
+
+Every cell calls `consume` from `sample(n: integer)`. Identity returns the
+argument unchanged. Param, Result and Both annotate the parameter, result
+or both on that identity function. Read and TypedRead inspect one part
+of the value, including a guarded read of the second position of StatusTuple.
+Bound and TypedBound store the identity call in a local before returning it.
+TypedCaller annotates the parameter of `consume` and the result of `sample`.
+
+| Value | Identity | Param | Result | Both | Read | TypedRead | Bound | TypedBound | TypedCaller |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Point | D | Y | D | Y | D | Y | Y | Y | Y |
+| Tuple | Y | D | Y | D | D | D | Y | D | D |
+| StatusTuple | Y | D | D | D | D | D | Y | D | D |
+| Record | Y | D | Y | D | Y | D | Y | D | D |
+| Reordered | Y | D | Y | D | Y | D | Y | D | D |
+| Dictionary | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| Nominal | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| List | D | D | D | D | Y | Y | Y | Y | Y |
+| Vector | D | Y | D | Y | Y | Y | Y | Y | Y |
+| Range | D | Y | D | Y | Y | Y | Y | Y | Y |
+| Rows | D | D | D | D | D | Y | D | Y | Y |
+
+### The parameter restriction
+
+In [lower-functions.ts](../../src/compute-engine/compilation/ir/lower-functions.ts),
+`signatureTypes()` recognizes a numeric tuple as a point. For a mixed
+positional tuple or a structural record it keeps the declaration in
+`point`. The existing `heldOf()` paths for untyped, nominal and dictionary
+parameters do not pick up these structural declarations. Without a binding
+for the argument's layout, `define()` eventually calls `scalarOf()`.
+
+An isolated prototype extended `heldOf()` on JavaScript. It kept the actual
+record layout when the engine proved that the argument's static type was
+a subtype of the structural parameter, excluding untyped arguments. It
+required a non-nominal positional record for a tuple and a dictionary
+literal for a record. The existing function specialization key then kept
+the argument's field order. Reordered passes `{b:true,a:n}` at
+`record{a: integer, b: boolean}` and reads `x.a`.
+
+All five parameter-annotated columns changed from D to Y for Tuple,
+StatusTuple, Record and Reordered. No other cell changed. Successes rose
+from 59 to 79 out of 99, with all 316 comparisons passing. The controls
+repeat six sources across paired annotations, giving 54 to 74 successes
+out of 93 distinct programs. The original grid went from 95 to 97, and
+all six field probes still passed. The prototype was removed.
+
+For production, use an explicit structural parameter descriptor, preserve
+the interpreter's whole-argument binding, and require proof at each call.
+The prototype is insufficient to establish safety for recursion, aliases,
+or inferred and broadcastable parameters. Test calls with different field
+orders in the same program, plus negative controls for nominal types,
+lists, insufficient evidence and mismatched fields.
+
+### The separate result restriction
+
+For `consume(x: list<integer>) { x }`, returning `consume([n,n+1])`
+directly fails the caller's inferred fixed-width result check. Adding
+`let saved = consume([n,n+1]); saved` works. Declaring the caller result
+as `list<integer>` or the parameter as `vector<integer^2>` also works.
+For nested rows, a typed reader already works and a typed identity needs
+a local or a declared caller result. The untyped case can instead reach
+automatic mapping. Investigate what length and element evidence survives
+a call separately from the admission of structural parameters.
+
+## Experiment 3. Why a local changes the result check
+
+At `9b571688b`, these three callers compute the same values.
+
+```epsil
+function consume(x: list<integer>) { x }
+function direct(n: integer) { consume([n,n+1]) }
+function bound(n: integer) { let z = consume([n,n+1]); z }
+function declared(n: integer) -> list<integer> { consume([n,n+1]) }
+```
+
+Tracing `signatureTypes()` and `define()` in
+[lower-functions.ts](../../src/compute-engine/compilation/ir/lower-functions.ts)
+shows the same lowered body for all three callers, a list of integers
+whose length is the length result of the call. The expected results differ.
+
+| Caller | Expected type | Check |
+| --- | --- | --- |
+| direct | `vector<integer^2>` | Cannot prove the returned length equals 2 |
+| bound | `list<number>` | Any width and a numeric element suffice |
+| declared | `list<integer>` | Any width and integer elements suffice |
+
+The local widens the expected type. The direct call has a precise engine
+type that the lowered call can no longer prove. The interpreter checks
+and the IR verifier have different roles here. A declaration alone cannot
+prove a length. The [verifier](../../src/compute-engine/compilation/ir/verify.ts)
+requires a dynamically sized call result to refer to the length output
+of that call.
+
+### A proof from the callee
+
+```sh
+CE_IR_CHECKS=1 node --import tsx scripts/probe-compilation-matrix.mjs --lengths
+```
+
+The probe varies the body of `consume`. Direct, Bound and Open correspond
+to the three callers above. Pair explicitly requests `vector<integer^2>`.
+The interpreter materializes lazy results for comparison. No fallback is
+allowed. The baseline gave 18 successes in 28 cells.
+
+| Body | Direct | Bound | Open | Pair |
+| --- | --- | --- | --- | --- |
+| `x` | D | Y | Y | D |
+| `reverse(x)` | D | Y | Y | D |
+| `map(i => i + 1, x)` | D | Y | Y | D |
+| `pass(x)`, through a second typed identity | D | Y | Y | D |
+| `rest(x)` | Y | Y | Y | D |
+| `filter(x, i => i > 1)` | Y | Y | Y | D |
+| `[x[1]?!, x[1]?!]` | Y | Y | Y | Y |
+
+An isolated prototype recorded a length equality only when the lowered
+body's result length was a length parameter, directly or through a
+previously proven call. At each call it substituted the corresponding
+actual length argument. It consulted this evidence only when comparing
+the caller's result shape against a constant width. It left the IR,
+verifier, generated call convention and number of specializations alone.
+
+All eight declines in the first four rows became successes. All 104
+comparisons across the 26 compiled cells passed. The two Pair declines
+for Rest and Filter remained. The parameter grid moved from 59 to 61
+successes, both in the List row. In a separate control, returning
+`reverse(b)` from a function of two lists used the second argument's
+length. A declared pair still declined for a singleton, an unknown range
+and a conditional of two lengths. The prototype was removed.
+
+A production version should scope the proof to a lowering and a call,
+exclude unfinished or recursive assumptions, and preserve it only across
+exact length identities. Check repeated calls at different lengths, nested
+calls, zero lengths, and discarded speculative lowerings. There is no
+need to recognize specific operators such as Reverse or Map.
+
+### What this leaves open
+
+The untyped identity over a flat list is mapped in this example. The
+parameter is lowered as a real scalar and the mapped result has real
+elements. A fixed length alone cannot prove that these are integers.
+The untyped numeric pair binds whole but also loses the integer lane.
+Both can pass the wider numeric check of a local. A typed nested list
+introduces a separate representation issue: the direct result expects
+a rectangular matrix, while the callee returns rows that may have
+different widths. These cases need independent evidence. Relaxing all
+inferred result checks would also admit unproven claims.
+
+## Combined implementation
+
+The two changes in `lower-functions.ts` use the existing static proof
+and specialization machinery. Structural binding applies to explicitly
+stated, non-broadcastable parameters with compatible anonymous layouts.
+The length proof also handles a constant established inside a wrapper,
+so a third function can return the wrapper's pair. The compiler records
+the source of each call's length separately, without changing the IR
+type of the call or adding a test to the generated code.
+
+| Survey | After experiment 1 | With both call changes |
+| --- | ---: | ---: |
+| Main grid | 95/130 | 98/130 |
+| Guarded field reads | 6/6 | 6/6 |
+| Parameter annotations | 59/99 | 81/99 |
+| List lengths | 18/28 | 26/28 |
+
+All compiled cells matched the interpreter at all four inputs. The
+parameter survey gains 20 structural cases and two fixed-width list
+cases. The length survey still declines the pair result for Rest and
+Filter. The two changes leave untyped numeric binding and matrix width
+inference unchanged.
+
+## Experiment 3 — Integer arguments of untyped functions
+
+Run `CE_IR_CHECKS=1 node --import tsx scripts/probe-compilation-matrix.mjs --integers`
+to reproduce the baseline with both call changes above. The prototype ran
+in a disposable source copy. Each cell compares JavaScript with the
+interpreter for integer inputs 0 through 3, with fallback disabled.
+
+```epsil
+function consume(x) { x + 1 }
+function sample(n: integer) { consume([n,n+1]) }
+```
+
+This declines, yet binding the list to a local first compiles. So does
+replacing the second element with `n+0.5`. The direct integer result
+needs a proof that the mapped values are integers. The scalar call
+receives an element, but the source expression still describes the list.
+Checking whether that expression is an integer misses the element proof.
+
+There is a second loss when the parameter takes the whole argument.
+For example, `consume(x) { x[1] }` needs a list or point. Its default
+real representation forgets the integer element or coordinate type.
+
+| Static evidence retained at the call | Compiled out of 69 |
+| --- | ---: |
+| Baseline | 37 |
+| Whole argument only | 45 |
+| Mapped element only | 57 |
+| Both | 66 |
+
+The extra case that needs both is `consume(pass([n,n+1]))` with an
+untyped identity and a first-element read. The three declines all read
+the first coordinate of `(n,n+0.5)`, alone or alongside an integer
+point in either call order. A single real lane cannot prove that one
+coordinate is an integer. Keep that decline for now.
+
+With both proofs the main grid went from 98 to 100 of 130 (List and
+Range as arguments), and the parameter grid from 81 to 87 of 99.
+Guarded reads stayed at 6 of 6 and lengths at 26 of 28. All compiled
+results matched. These grids overlap and measure coverage of selected
+programs, not frequency in the corpus.
+
+For JavaScript, pass the element proof alongside the specific mapped
+argument. For whole values, preserve an existing proof for a flat integer
+list or a point whose coordinates are all integers, including through
+forwarding. Limit this to untyped parameters and reuse the specialization
+key. The integer IR lane alone is insufficient because operations such as
+`floor(ln(n))` can produce a non-finite value. Keep result checks and
+mapping decisions intact. No new IR type or runtime test was needed.
+The potential cost is additional specializations for calls at different
+types. Measure that cost during implementation.
+
+### Implementation and specialization counts
+
+The implementation reproduces all five prototype scores above. Repeating
+`--integers` now measures the implementation. The initial call and the
+element call both select the integer scalar key for a mapped integer
+list. To measure the cost, trace the lane key in `define()` for
+`function f(x) { x }` and count distinct keys per program.
+
+| Arguments to f in one program | Before | After |
+| --- | ---: | ---: |
+| Integer lists of lengths 2 and 3 and the range 1..n | 1 | 1 |
+| Integer scalar, integer pair as a list, range 1..n | 2 | 1 |
+| Integer list and list containing a fraction | 1 | 2 |
+| Integer point and point containing a fraction | 1 | 2 |
+
+These are distinct IR specializations. A compiler retry can lower a
+key again. No runtime type check is emitted.
+
+## Experiment 4 — Union accumulators
+
+Run the probe with `--folds` for the 21 cases. The original Fold and
+SavedFold replace n with 0 in the seed. The compiler can decide that
+conditional up front, so the loop starts with only one arm. Dynamic
+and SavedDynamic change just the seed to use n − 1. Range and SavedRange
+also use 1..n and an item based on n − 2, exercising zero iterations
+and both alternatives. Guard tests the result of Range in a caller,
+including the identity of nominal constructors with the same fields.
+
+| Seed and use | Current | Disposable prototype |
+| --- | ---: | ---: |
+| Constant, direct or saved | 0/6 | 0/6 |
+| Dynamic, direct or saved | 0/6 | 5/6 |
+| Dynamic with range, direct or saved | 0/6 | 5/6 |
+| Guarded range result | 0/3 | 3/3 |
+
+The prototype admitted sums at the seed and step, reused the record
+loop with a subtype check on the step, and relaxed the loop admission
+check in the isolated copy. All 13 compiled cells matched at all four
+inputs. The saved list choice still failed result matching in both
+dynamic groups. The experiment did not check general loop safety.
+
+Start with present, seeded sums whose step preserves the seed's
+representation. Restrict admission to that loop and check each carried
+value. A constant seed that needs a wider type requires separate evidence
+for the other arm before lowering the step. Do not infer it from the
+first iteration, which may never run.

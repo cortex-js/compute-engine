@@ -1,6 +1,10 @@
 // CE_IR_CHECKS=1 node --import tsx scripts/probe-compilation-matrix.mjs
 // Add --json for every Epsil program and the compiler's decline messages.
 // Use --fields to test guarded reads across a function boundary separately.
+// Use --parameters to compare annotations on otherwise identical calls.
+// Use --lengths to compare list result checks with and without a local.
+// Use --integers to compare whole and mapped untyped arguments.
+// Use --folds to compare constant and input-dependent fold seeds.
 // A decline is a measurement. Invalid source, unexpected interpreter results,
 // compiler exceptions and disagreements with the interpreter fail the run.
 import { isDeepStrictEqual } from 'node:util';
@@ -25,11 +29,12 @@ const rows = [
 
 // Replace the seed on the first iteration and keep the accumulator on
 // the second. The saved form binds both expressions before the fold.
-function fold(value, saved) {
-  const seed = value.replaceAll(/\bn\b/g, '0');
+function fold(value, saved, dynamic = false, range = false) {
+  const seed = value.replaceAll(/\bn\b/g, dynamic ? '(n-1)' : '0');
+  if (range) value = value.replaceAll(/\bn\b/g, '(n-2)');
   const bindings = saved ? `let initial = ${seed}; let item = ${value}; ` : '';
   const step = `(a, i) => if i == 2 { a } else { ${saved ? 'item' : value} }`;
-  return `${bindings}fold(${step}, ${saved ? 'initial' : seed}, [1,2])`;
+  return `${bindings}fold(${step}, ${saved ? 'initial' : seed}, ${range ? '1..n' : '[1,2]'})`;
 }
 
 const matrix = {
@@ -55,8 +60,20 @@ const guards = {
   Variants: 'if v is Pt { 9 } else { v.x + 2 }',
 };
 const fields = process.argv.includes('--fields');
-const contexts = fields ? { Position: matrix.Position, Field: matrix.Field } : matrix;
-
+const folds = process.argv.includes('--folds');
+const contexts = folds
+  ? {
+      Fold: matrix.Fold,
+      SavedFold: matrix.SavedFold,
+      Dynamic: (v) => fold(v, false, true),
+      SavedDynamic: (v) => fold(v, true, true),
+      Range: (v) => fold(v, false, true, true),
+      SavedRange: (v) => fold(v, true, true, true),
+      Guard: (v) => fold(v, false, true, true),
+    }
+  : fields
+    ? { Position: matrix.Position, Field: matrix.Field }
+    : matrix;
 
 // Only decode the forms in this survey. An unevaluated call is a failed
 // experiment, even if the compiler also declined it.
@@ -84,16 +101,15 @@ function plain(x) {
 }
 
 const inputs = [0, 1, 2, 3];
-function probe(context, value, type, guard) {
-  const ce = new ComputeEngine();
-  ce.declare('n', 'integer');
+function programFor(context, value, type, guard) {
   const declared = ['Recursive', 'Declared'].includes(context) && type;
   const body = contexts[context](value);
+  const access = context === 'Position' ? '[2]' : context === 'Field' ? '.value' : '';
   const program = guard
     ? `function make(n: integer) { ${body} }
-function sample(n: integer) { let v = make(n)${context === 'Position' ? '[2]' : '.value'}; ${guard} }`
+function sample(n: integer) { let v = make(n)${access}; ${guard} }`
     : `function sample(n: integer) ${declared ? '-> ' + type : ''} { ${body} }`;
-  const source = `
+  return `
 type Pt = tuple<x: integer>
 type Vec = tuple<x: integer>
 ${type === 'tree' ? `type alias tree = integer<0..0> | list<type tree>
@@ -101,16 +117,125 @@ function leaf() -> tree { 0 }
 function branch(n: integer) -> tree { if n == 0 { 0 } else { [leaf(), [leaf()]] } }` : ''}
 function echoValue(x${context === 'Typed' ? ': ' + type : ''}) { x }
 ${program}`;
+}
 
+// Return x or read one part of it. Only TypedCaller declares the outer
+// result, to isolate the effect of matching a call against its inferred type.
+const parameterRows = [
+  ['Point', '(n,n+1)', 'tuple<integer,integer>', 'x[1]'],
+  ['Tuple', '(n,true)', 'tuple<integer,boolean>', 'x[1]'],
+  ['StatusTuple', '(n,if n == 0 { false } else { n })',
+    'tuple<integer,boolean | integer>', 'let v = x[2]; if v is boolean { 9 } else { v + 1 }'],
+  ['Record', '{a:n}', 'record{a: integer}', 'x.a'],
+  ['Reordered', '{b:true,a:n}', 'record{a: integer, b: boolean}', 'x.a'],
+  ['Dictionary', '{a:n}', 'dictionary<integer>', 'x.a'],
+  ['Nominal', 'Pt(n)', 'Pt', 'x.x'],
+  ['List', '[n,n+1]', 'list<integer>', 'length(x)'],
+  ['Vector', '[n,n+1]', 'vector<integer^2>', 'length(x)'],
+  ['Range', '1..n', 'list<integer>', 'length(x)'],
+  ['Rows', '[[n],[n+1]]', 'list<list<integer>>', 'length(x)'],
+];
+const annotations = {
+  Identity: {},
+  Param: { param: true },
+  Result: { result: true },
+  Both: { param: true, result: true },
+  Read: { read: true },
+  TypedRead: { param: true, read: true },
+  Bound: { bound: true },
+  TypedBound: { param: true, bound: true },
+  TypedCaller: { param: true, caller: true },
+};
+function parameterProgram(context, value, type, readBody) {
+  const { param, result, read, bound, caller } = annotations[context];
+  const call = `consume(${value})`;
+  return `type Pt = tuple<x: integer>
+function consume(x${param ? ': ' + type : ''}) ${result ? '-> ' + type : ''} { ${read ? readBody : 'x'} }
+function sample(n: integer) ${caller ? '-> ' + type : ''} { ${bound ? 'let saved = ' + call + '; saved' : call} }`;
+}
+
+const lengthRows = [
+  ['Identity', 'x'],
+  ['Reverse', 'reverse(x)'],
+  ['Map', 'map(i => i + 1, x)'],
+  ['Forward', 'pass(x)'],
+  ['Rest', 'rest(x)'],
+  ['Filter', 'filter(x, i => i > 1)'],
+  ['Fixed', '[x[1]?!, x[1]?!]'],
+];
+const lengthContexts = {
+  Direct: {},
+  Bound: { bound: true },
+  Open: { result: 'list<integer>' },
+  Pair: { result: 'vector<integer^2>' },
+};
+function lengthProgram(context, body) {
+  const { bound, result } = lengthContexts[context];
+  const call = 'consume([n,n+1])';
+  return `function pass(x: list<integer>) { x }
+function consume(x: list<integer>) { ${body} }
+function sample(n: integer) ${result ? '-> ' + result : ''} { ${bound ? 'let saved = ' + call + '; saved' : call} }`;
+}
+
+const integerRows = [
+  ['Scalar', 'n', 'scalar'],
+  ['Fraction', 'n+0.5', 'scalar'],
+  ['Point', '(n,n+1)', 'point'],
+  ['MixedPoint', '(n,n+0.5)', 'point'],
+  ['List', '[n,n+1]'],
+  ['MixedList', '[n,n+0.5]'],
+  ['Range', '1..(n+1)'],
+  ['Reverse', 'reverse([n,n+1])'],
+  ['Map', 'map(k => k+1, [n,n+1])'],
+  ['Local', 'xs'],
+  ['Forwarded', 'pass([n,n+1])'],
+  ['Lists', ['[n,n+1]', '[n,n+0.5]']],
+  ['ListsReversed', ['[n,n+0.5]', '[n,n+1]']],
+  ['Points', ['(n,n+1)', '(n,n+0.5)'], 'point'],
+  ['PointsReversed', ['(n,n+0.5)', '(n,n+1)'], 'point'],
+];
+const integerContexts = {
+  Identity: 'x',
+  Forward: 'pass(x)',
+  Double: 'x * 2',
+  Increment: 'x + 1',
+  Read: 'x[1]',
+};
+function integerProgram(context, value) {
+  const local = value === 'xs' ? 'let xs = [n,n+1]; ' : '';
+  const call = Array.isArray(value)
+    ? `(consume(${value[0]}), consume(${value[1]}))`
+    : `consume(${value})`;
+  return `function pass(x) { x }
+function consume(x) { ${integerContexts[context]} }
+function sample(n: integer) { ${local}${call} }`;
+}
+
+// Materialize lazy collections and compare exact fractions as JS numbers.
+function numeric(value) {
+  if (value.operator === 'Tuple') return value.ops.map(numeric);
+  if (value.isCollection) return [...value.each()].map(numeric);
+  if (value.numericValue != null && Number.isFinite(value.re)) return value.re;
+  throw new Error('Unexpected numeric result ' + JSON.stringify(value.json));
+}
+
+function probe(source) {
+  const ce = new ComputeEngine();
+  ce.declare('n', 'integer');
   const errors = executeEpsil(ce, source).diagnostics.filter(
     (d) => d.severity === 'error'
   );
   if (errors.length) throw new Error(source + JSON.stringify(errors));
   const call = ce.expr(['sample', 'n']);
   if (!call.isValid) throw new Error(source);
-  const expected = inputs.map((n) =>
-    plain(ce.expr(['sample', n]).evaluate().json)
-  );
+  const expected = inputs.map((n) => {
+    const value = ce.expr(['sample', n]).evaluate();
+    if (integers) return numeric(value);
+    if (!lengths) return plain(value.json);
+    // Map, Filter, Reverse and Rest may return lazy collections.
+    if (!value.isCollection) throw new Error(source);
+    return [...value.each()].map((item) => plain(item.json));
+  });
   let compiled;
   try {
     compiled = compile(call, { to: 'javascript', fallback: false });
@@ -127,17 +252,34 @@ ${program}`;
   return { source };
 }
 
-const columns = Object.keys(contexts);
+const parameters = process.argv.includes('--parameters');
+const lengths = process.argv.includes('--lengths');
+const integers = process.argv.includes('--integers');
+if ([parameters, fields, lengths, integers, folds].filter(Boolean).length > 1)
+  throw new Error('Choose one of --fields, --parameters, --lengths, --integers or --folds');
+const [cases, survey, build] = integers
+  ? [integerRows, integerContexts, integerProgram]
+  : lengths
+    ? [lengthRows, lengthContexts, lengthProgram]
+    : parameters
+      ? [parameterRows, annotations, parameterProgram]
+      : [rows, contexts, programFor];
+const columns = Object.keys(survey);
 const table = [['Value', ...columns], Array(columns.length + 1).fill('---')];
 const details = [];
-for (const [name, value, type] of rows) {
-  if (fields && !guards[name]) continue;
+for (const [name, value, type, read] of cases) {
+  if ((fields || folds) && !guards[name]) continue;
   const expression = fields && name === 'Variants'
     ? 'if n == 0 { Pt(1) } else { Vec(1) }'
     : value;
   const cells = columns.map((context) => {
     if (!type && ['Declared', 'Typed'].includes(context)) return '—';
-    const result = probe(context, expression, type, fields && guards[name]);
+    if (integers && type === 'scalar' && context === 'Read') return '—';
+    if (integers && type === 'point' && context === 'Increment') return '—';
+    const source = build(
+      context, expression, type, fields || context === 'Guard' ? guards[name] : read
+    );
+    const result = probe(source);
     const status = result.mismatch ? 'FAIL' : result.reason ? 'D' : 'Y';
     details.push({ name, context, status, ...result });
     return status;

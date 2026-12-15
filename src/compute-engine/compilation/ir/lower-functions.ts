@@ -848,6 +848,16 @@ function signatureTypes(
           // records whose lanes it admits (`held()`; CE-1921).
           listType: isSubtype(t, 'list') && !isUntyped(t) ? t : undefined,
           dictionary: isDictionaryParameter(t),
+          // A stated structural parameter can keep the layout of a
+          // matching record argument. Broadcastable parameters have
+          // their own whole-value and mapping rules.
+          structural:
+            statedAt[i] &&
+            t === d &&
+            typeof t === 'object' &&
+            (t.kind === 'tuple' || t.kind === 'record')
+              ? t
+              : undefined,
           // Declared `color`: the colour of its argument, of its space
           // (`held()`; CE-1952).
           color: present(t) === 'color',
@@ -1220,6 +1230,10 @@ export function functionLowering(
   /** The IR functions of each binding, one per lane key (`laneKey()`). */
   const functions = new Map<object, Map<string, UserFunction>>();
   const signatures = new Map<object, ReturnType<typeof signatureTypes>>();
+  // A call still produces its own length value. Only result checking
+  // follows these equalities, keyed by fresh values of this lowering.
+  const forwardedLengths = new Map<V, V>();
+  const lengthSource = (v: V) => forwardedLengths.get(v) ?? v;
   let count = 0;
   /** A parameter of no stated type, or of type `number`, that takes the
    *  complex lane of the scalar argument `v`; with any other argument the
@@ -1284,6 +1298,50 @@ export function functionLowering(
     const fields = (t.fields ?? []).map(provenKey);
     return fields.some((f) => f !== '') ? `${own}<${fields.join(',')}>` : own;
   };
+  // Both the specialization key and the parameter binding must see the
+  // same proof. A mapped call has scalar arguments but still has the
+  // source expressions of the outer call. Consult the original list only
+  // for the positions that mapOver() actually replaced.
+  const heldArgument = (
+    sig: ReturnType<typeof signatureTypes>,
+    i: number,
+    args: V[] | undefined,
+    ops: readonly Expression[],
+    name: string
+  ): IRType | undefined => {
+    const p = sig.params[i];
+    const v = args?.[i];
+    const op = ops[i];
+    const h = held(p, v, op, name && `${name}#${i}`);
+    if (
+      h !== undefined ||
+      !javascript ||
+      !sig.untypedAt[i] ||
+      !('point' in p) ||
+      p.point === undefined ||
+      v === undefined ||
+      type(v).lane !== 'integer'
+    )
+      return h;
+    const source = mapping && mapping.given === args ? mapping.args[i] : v;
+    const t = type(source);
+    if (t.shape.length !== 1 || t.lane !== 'integer') return undefined;
+    const proof = cx.heldParams.has(source) ? t.proven : op?.type.type;
+    if (typeof proof !== 'object') return undefined;
+    if (cx.tuples.has(source))
+      return cx.tuples.get(source) === 0 &&
+        proof.kind === 'tuple' &&
+        proof.elements.length === t.shape[0] &&
+        proof.elements.every((x) => isSubtype(x.type, 'integer'))
+        ? { ...t, proven: proof }
+        : undefined;
+    if (!isSubtype(proof, 'list<integer>')) return undefined;
+    // Use the same scalar specialization before and inside the map,
+    // independent of the source length.
+    return source !== v || sig.mapsAt(i, false, listPositions(ops))
+      ? { lane: 'integer', shape: [] }
+      : { ...t, proven: proof };
+  };
   /** The lanes of the open parameters at a call of the arguments `args`:
    *  one IR function per key, so that a call with a real and a call with a
    *  complex argument each call a function of the lane of its argument,
@@ -1301,7 +1359,7 @@ export function functionLowering(
       .map((p, i) => {
         // A parameter that holds the type of its argument: one function
         // per type, a record by its nominal type and each field.
-        const h = held(p, args?.[i], ops?.[i], name && `${name}#${i}`);
+        const h = heldArgument(sig, i, args, ops, name);
         // A list of records or sums by element type and stated length.
         // A possibly absent selection cannot reuse a narrowing of a present one.
         if (h !== undefined) {
@@ -1427,6 +1485,18 @@ export function functionLowering(
   ): IRType | undefined => {
     if (v === undefined) return undefined;
     const t = type(v);
+    if (javascript && 'structural' in p && p.structural && isRecord(t)) {
+      // Keep the actual field order in the specialization key. A matching
+      // declaration alone cannot establish the type of the argument.
+      const target = p.structural;
+      const layout =
+        target.kind === 'tuple'
+          ? t.names === undefined && t.head !== 'List'
+          : t.head === 'Dictionary';
+      return layout && t.nominal === undefined && op && staticProves(op, target)
+        ? t
+        : undefined;
+    }
     // A colour, at a parameter declared `color` or of no stated type or
     // `any`: the type of the argument, its space included, so one function
     // per space (and one for a `mixed` colour; CE-1952). Another argument
@@ -1708,8 +1778,8 @@ export function functionLowering(
   const assumed = new Set<string>();
   // The lowerings of a function begun (`cx.attempt()`).
   let begun = 0;
-  // The depth of the calls of `mapOver()` (CE-1776).
-  let mapping = 0;
+  // The innermost call of mapOver() (CE-1776).
+  let mapping: { args: V[]; given: V[] } | undefined;
   const noResult = (call: Fn, declared?: Type): never =>
     decline(
       call,
@@ -1977,7 +2047,7 @@ export function functionLowering(
       // A record (or, at a parameter of no stated type or `any`, a string
       // or a colour): the parameter has the type of the argument, and the
       // function is lowered once per such type (`laneKey()`).
-      const h = held(declared, args?.[i], e.ops[i], `${e.operator}#${i}`);
+      const h = heldArgument(sig, i, args, e.ops, e.operator);
       if (h === undefined && 'array' in declared && declared.array)
         decline(
           e,
@@ -2613,7 +2683,7 @@ export function functionLowering(
             !sameShape(
               t.shape.slice(fixed),
               list.shape.slice(fixed) as number[],
-              cx.constant
+              (v) => cx.constant(lengthSource(v))
             ))
         )
           decline(
@@ -3562,7 +3632,7 @@ export function functionLowering(
           : `which calls the function \`${host}\` of the host, in a function that assigns the variable \`${fn.writes[0]}\` of the engine`;
       if (lowering.has(fn))
         decline(e, `a recursive call of \`${e.operator}\`, ${writes}`);
-      if (mapping > 0)
+      if (mapping)
         decline(
           e,
           `a call of \`${e.operator}\` that maps over a list, ${writes}`
@@ -3577,6 +3647,25 @@ export function functionLowering(
       return v;
     }
     b.emit({ k: 'call', outs: [...outs, out], fn: fn.ir.name, args: all });
+    // A completed body can return a parameter's length unchanged, even
+    // through another call. Substitute this call's argument, or retain
+    // a constant already proved by a nested call. No other length value
+    // of the body is meaningful in the caller.
+    if (
+      javascript &&
+      typeof n === 'object' &&
+      !lowering.has(fn) &&
+      fn.recursive.length === 0 &&
+      !fn.guess &&
+      !fn.assumed
+    ) {
+      const source = lengthSource(n.v);
+      const k = fn.ir.body.params.indexOf(source);
+      if (k >= 0 && fn.ir.lengthOf[k])
+        forwardedLengths.set(outs[0], lengthSource(all[k]));
+      else if (cx.constant(source) !== undefined)
+        forwardedLengths.set(outs[0], source);
+    }
     // A list of lists of run-time length (CE-1736): read row by row, of the
     // lane of the elements of the body.
     const rows =
@@ -3658,16 +3747,14 @@ export function functionLowering(
       index,
       '',
       (k) => {
-        mapping += 1;
+        const outer = mapping;
         let out: V;
         try {
-          out = call(
-            e,
-            binding,
-            args.map((v, i) => sources[i]?.at(k) ?? v)
-          );
+          const given = args.map((v, i) => sources[i]?.at(k) ?? v);
+          mapping = { args, given };
+          out = call(e, binding, given);
         } finally {
-          mapping -= 1;
+          mapping = outer;
         }
         if (type(out).shape.length > 0 && cx.tuples.get(out) !== 0)
           decline(

@@ -4027,7 +4027,13 @@ tuple body for a list result or the reverse, and complex elements
 of the body: the call has two results, the length and then the list, and the
 JavaScript code reads the length of the returned array (`.length`); the function
 returns one value, as any other. The verifier checks that the type of the list
-result names the length result of the same call. A result that can be a
+result names the length result of the same call. During JavaScript lowering,
+`forwardedLengths` records a separate equality when the completed body
+returns the length of a parameter. At each call the source is the actual
+length argument or its already established source. A nested call can also
+establish a constant. Only the fixed dimensions in the function result
+check use this evidence. The IR still names the call's own length output.
+A result that can be a
 parameter (`same(L) := L`) is the parameter. A recursive call (made while the
 body is lowered, also through another function on a cycle of calls) of a
 function with such a result has the type of the signature, which settles its
@@ -4666,8 +4672,18 @@ tuple, the discharges of `absent()`.
   the IR type of the argument, with its fields, and the lane key (`laneKey()`)
   holds that type (`typeToString()`: the nominal type, the field names, and the
   IR type and the tuple mark of each field), so two calls of records of one IR
-  type call one function and two calls of records of two types two. A flat list
-  of numbers at a parameter of type `any` whose static type proves more than its
+  type call one function and two calls of records of two types two.
+  On JavaScript a stated structural tuple or record parameter can use this
+  specialization when `staticProves()` establishes the declared type and
+  the argument is a positional record or dictionary respectively. Use the
+  argument's field order even when the declaration lists keys differently.
+  On JavaScript, `heldArgument()` also specializes untyped parameters for
+  integer lists and points. It requires the integer lane and static proof
+  for the whole collection. For an implicit map, the outer call and the
+  scalar call use the same integer key. The original list supplies the
+  proof only for its own mapped call, identified by the argument array
+  that `mapOver()` passes to `call()`.
+  A flat list of numbers at a parameter of type `any` whose static type proves more than its
   lane (`[5, 4]`, `list<finite_integer>`; or the field of a dictionary literal
   that holds it) is held too: its IR type carries that type (`IRType.proven`),
   the lane key holds it, and `x is list<real>` and a field declared

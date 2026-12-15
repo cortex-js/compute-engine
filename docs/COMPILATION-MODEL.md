@@ -3721,6 +3721,13 @@ its declaration), so
 `function f(t: integer) -> real { t + 1 }` returns a `bigint`, as with no
 declared result (CE-2726).
 
+On JavaScript a caller can prove a fixed result length through a call
+whose body preserves an argument's length. For example, with
+`function flip(xs: list<integer>) { reverse(xs) }`,
+`function sample(n: integer) { flip([n,n+1]) }` compiles and returns
+`[4,3]` at 3. A nested call can carry the same proof. A function that
+filters its argument cannot prove a fixed result length this way.
+
 ### A string at a collection parameter
 
 A string is a collection of its characters, so a parameter that the body
@@ -4594,6 +4601,22 @@ contracts"), so `let m = fig.matrix` is a `tuple<number, …>`, and a field
 typed `real` given `m[1]` declines (R5). A local declared `tuple` is such a
 local too (CE-2726); read the field where it is used (`fig.matrix[1]`), or
 declare a local of each element (`let a: real = fig.matrix[1]`).
+
+On JavaScript a structural tuple or record parameter can bind a positional
+tuple or dictionary when the argument's static type proves the declaration.
+For example, `function read(r: record{a: integer}) { r.a }` accepts
+`read({a:n})` for integer `n`. The compiler specializes the function for
+the actual field order. An argument typed `any` cannot establish that
+proof. The rules for nominal types, automatic mapping and recursive calls
+with records still apply.
+
+On JavaScript an untyped parameter can retain a proven integer element
+type. For example, `function inc(x) { x + 1 }` maps over `[n,n+1]` for
+integer `n` using the same specialization as `inc(n)`. A function
+that reads `x[1]` instead binds the whole list or point and can retain
+the integer type when all elements are proven integers. The first
+coordinate of `(n,n+0.5)` alone does not establish that proof. A caller
+that needs an integer result from this read can still decline.
 
 **Protocol methods.** A method of a protocol called on a record
 (`circle((2, 0), 0.2).rotateAbout(t, (0, 0))`) is dispatched when the code

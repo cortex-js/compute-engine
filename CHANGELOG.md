@@ -2,6 +2,14 @@
 
 ### New Features
 
+- **JavaScript compiles calls with structural tuple and record parameters**
+  (#638). A function can take `tuple<integer, boolean>` or
+  `record{a: integer}` when the argument proves the declared type.
+  A caller can also keep a fixed list length through functions that
+  preserve it, such as a function that reverses its input.
+  Untyped parameters now preserve integer elements when mapping over a
+  list or taking a whole list or point with integer coordinates.
+
 - **JavaScript can carry a choice inside a tuple or dictionary field**
   (#638). A function can return a score that is either a number or a
   boolean alongside other fields. A caller can extract the score and
