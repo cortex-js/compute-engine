@@ -292,8 +292,9 @@ describe('E2E: Real-world Expressions', () => {
       const e = new ComputeEngine();
       e.declare('x', 'number');
       const f = compile(e.parse('x!'));
-      expect(f?.run?.({ x: -0.5 })).toBe(1.7724538509055159);
-      expect(f?.run?.({ x: 2.5 })).toBe(3.3233509704478448);
+      // √π and 15√π/8, each the double nearest the exact value.
+      expect(f?.run?.({ x: -0.5 })).toBe(1.772453850905516);
+      expect(f?.run?.({ x: 2.5 })).toBe(3.3233509704478426);
       expect(f?.run?.({ x: 5 })).toBe(120);
     });
 

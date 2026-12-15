@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **`Gamma` at machine precision is within 2.5 units in the last place
+  for an argument between 1/2 and 2.** It was up to 16 units off there,
+  and machine `Gamma` at every non-integer argument, `Zeta` at a
+  negative non-integer, `Factorial` of a non-integer and compiled code
+  inherited the error. The last digits of these results change.
+  `Zeta(-0.5).N()` was `-0.20788622497735468`; it is now
+  `-0.20788622497735454` (exact: `-0.2078862249773545660…`).
+  `Factorial(2.5).N()` was `3.3233509704478448`; it is now
+  `3.3233509704478426`.
+
 ## 0.223.0 _2026-12-14_
 
 ### New Features

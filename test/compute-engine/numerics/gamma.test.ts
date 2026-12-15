@@ -12,6 +12,7 @@ import {
   computeBernoulliEven,
   getBernoulliRationals,
   gammaln,
+  zeta,
 } from '../../../src/compute-engine/numerics/special-functions';
 import { expectRelativeAccuracy } from '../../big-decimal/precision-test-helpers';
 
@@ -122,6 +123,36 @@ describe('real Gamma kernel accuracy and range', () => {
       expect(gamma(n)).toBe(factorial);
       factorial *= n;
     }
+  });
+
+  test('machine Γ(z) is within 2 ulp at sample points of [1/2, 2) and through the recurrence (CE-206)', () => {
+    // References from the bignum Γ at 30 digits; each argument is exact in
+    // binary. The Lanczos kernel that the Taylor polynomial of 1/Γ(1 + x)
+    // replaced was 5 ulp off at 3/2. `ulpsOf` counts in units of |ref|·2⁻⁵³,
+    // which is at most one ulp, so the bound is at most 2 ulp.
+    const cases: Array<[number, number]> = [
+      [0.5625, 1.58194556776012356475],
+      [0.75, 1.22541670246517764513],
+      [1.25, 0.906402477055477077983],
+      [1.5, 0.886226925452758013649],
+      [1.75, 0.919062526848883233847],
+      [1.875, 0.953445812745034832346],
+      [2.5, 1.32934038817913702047],
+      [10.25, 639232.598779576794284],
+    ];
+    for (const [z, expected] of cases)
+      expect(ulpsOf(gamma(z), expected)).toBeLessThanOrEqual(2);
+  });
+
+  test('machine ζ(s) at a negative non-integer gets the accuracy of Γ (CE-206)', () => {
+    // ζ(s) = 2^s π^(s−1) sin(πs/2) Γ(1 − s) ζ(1 − s): Γ(3/2) was the factor
+    // that put ζ(−1/2) 4 ulp off.
+    const cases: Array<[number, number]> = [
+      [-0.5, -0.207886224977354566017],
+      [-2.5, 0.00851692877785033054236],
+    ];
+    for (const [s, expected] of cases)
+      expect(ulpsOf(zeta(s), expected)).toBeLessThanOrEqual(2);
   });
 
   test('machine Γ(z) near a negative integer and past the reflection overflow', () => {

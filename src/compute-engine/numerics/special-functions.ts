@@ -224,13 +224,39 @@ export function estimatedBinomialDigits(n: bigint, k: bigint): number {
 
 const GAMMA_OVERFLOW_THRESHOLD = 171.6243769563027;
 
-function gammaLanczos(z: number): number {
-  z -= 1;
-  let x = lanczos_7_c[0];
-  for (let i = 1; i < gammaG + 2; i++) x += lanczos_7_c[i] / (z + i);
+/**
+ * Taylor coefficients of the entire function 1/Γ(1 + x) = Σ cₖ xᵏ (DLMF
+ * 5.7.1, shifted by one): c₀ = 1, c₁ = γ, … The terms up to x²⁶ bring the
+ * remainder below 2e−18 for |x| ≤ 1. Each coefficient is the double nearest
+ * the coefficient of the exponential of the series
+ * ln(1/Γ(1 + x)) = γx + Σₖ≥₂ (−1)ᵏ⁺¹ ζ(k) xᵏ/k (DLMF 5.7.3), computed with
+ * ζ(k) and γ to 70 digits.
+ */
+const RECIPROCAL_GAMMA_1P = [
+  1, 0.5772156649015329, -0.6558780715202539, -0.04200263503409524,
+  0.16653861138229148, -0.04219773455554433, -0.009621971527876973,
+  0.0072189432466631, -0.0011651675918590652, -0.00021524167411495098,
+  0.0001280502823881162, -0.00002013485478078824, -0.0000012504934821426706,
+  0.000001133027231981696, -2.056338416977607e-7, 6.116095104481416e-9,
+  5.002007644469223e-9, -1.18127457048702e-9, 1.0434267116911005e-10,
+  7.782263439905071e-12, -3.696805618642206e-12, 5.100370287454476e-13,
+  -2.0583260535665066e-14, -5.348122539423018e-15, 1.2267786282382608e-15,
+  -1.1812593016974588e-16, 1.1866922547516004e-18,
+];
 
-  const t = z + gammaG + 0.5;
-  return Math.sqrt(2 * Math.PI) * Math.pow(t, z + 0.5) * Math.exp(-t) * x;
+/**
+ * Γ(z) for ½ ≤ z < 2, as 1/P(z − 1), with P the Taylor polynomial of
+ * 1/Γ(1 + x). z − 1 is exact (Sterbenz), and the error is below 2.5 ulp
+ * (maximum near z = 1.97, mean 0.5 ulp). The Lanczos form (g = 7) that this
+ * replaces was up to 16 ulp off, from the roundings of its power and
+ * exponential.
+ */
+function gammaHalfToTwo(z: number): number {
+  const x = z - 1;
+  const c = RECIPROCAL_GAMMA_1P;
+  let p = c[c.length - 1];
+  for (let k = c.length - 2; k >= 0; k--) p = p * x + c[k];
+  return 1 / p;
 }
 
 function gammaBalancedProduct(start: number, count: number): number {
@@ -268,23 +294,22 @@ export function gamma(z: number): number {
   }
   if (z > GAMMA_OVERFLOW_THRESHOLD) return Infinity;
   // Positive integer: Γ(z) = (z-1)!, exact as a product of doubles
-  // (bit-exact through 18!, correctly rounded beyond) — the Lanczos factor
-  // Γ(1) ≈ 1 - 3e-16 would otherwise poison it.
+  // (bit-exact through 18!, correctly rounded beyond).
   if (Number.isInteger(z)) return gammaBalancedProduct(1, z - 1);
   if (z >= 2) {
     const shift = Math.floor(z) - 1;
     const residue = z - shift;
-    const lanczos = gammaLanczos(residue);
+    const gammaResidue = gammaHalfToTwo(residue);
     const product = gammaBalancedProduct(residue, shift);
-    if (Number.isFinite(product)) return lanczos * product;
+    if (Number.isFinite(product)) return gammaResidue * product;
     // Near the threshold the product `residue·…·(z − 1)` can overflow while
     // Γ(z) does not, because Γ(residue) < 1 for a residue in (1, 2):
     // Γ(171.624) ≈ 1.794e308 but the product is ≈ 2.0e308. Apply Γ(residue)
     // before the last factor. The first `shift − 1` factors are at most
     // Γ(z)/(Γ(residue)·(z − 1)) < 1.2e306, so they do not overflow.
-    return lanczos * gammaBalancedProduct(residue, shift - 1) * (z - 1);
+    return gammaResidue * gammaBalancedProduct(residue, shift - 1) * (z - 1);
   }
-  return gammaLanczos(z);
+  return gammaHalfToTwo(z);
 }
 
 /**

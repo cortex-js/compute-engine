@@ -60,11 +60,7 @@ const BIGNUM_ULP = 2;
 // Per-id tolerance overrides / skips for KNOWN OPEN findings and NEW findings.
 // Each entry MUST justify itself.
 const OVERRIDES: Record<string, { ulp?: number; skip?: boolean; note: string }> =
-  {
-    // Known open finding: ζ(−0.5) lands ~4.11 ulp from mpmath — explicitly
-    // outside the acceptance set (FINDINGS-TRACKER "Known open findings").
-    'zeta_m_-0.5': { ulp: 6, note: 'ζ(−0.5) ~4.11 ulp — known open finding' },
-  };
+  {};
 
 // Exact ulp of the IEEE-754 double grid at x (spacing to the next double).
 function ulp(x: number): number {

@@ -74,7 +74,6 @@ Each allowlist entry in the suites names the finding it tracks. Notably:
   finiteness-over-claim tail (Hypot/Real/LCM/Gamma-pole/…) of the SYM P0-12/P0-15
   class is recorded rather than asserted (only *finite*-result soundness is
   enforced).
-- **mpmath-kernels** — `zeta(−0.5)` ~4.11 ulp (known open).
 - **js-parity** — `pow-2-3` (rational power of a negative base, real branch,
   CO-P0-2 residual); `sum-negate-i` (negative-index `Negate` summand emits
   invalid JS, P2-1).

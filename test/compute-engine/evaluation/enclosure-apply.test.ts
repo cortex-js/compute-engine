@@ -203,7 +203,7 @@ describe('THE IMAGE OF A FUNCTION (`apply`) UNDER `evaluate()`', () => {
       expect(
         doubles(onRoute(route, ['Gamma', E(-0.9, -0.1)]).evaluate())
       ).toEqual(lib);
-    expect(lib).toEqual([-10.686287021193804, -3.544643611154795]);
+    expect(lib).toEqual([-10.68628702119381, -3.544643611154796]);
   });
 
   test('`Sin(Enclosure(0, Sin(10^600)))`: an undecided order gives float endpoints', () => {
