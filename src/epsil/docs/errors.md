@@ -25,11 +25,13 @@ To use a tuple's elements as list elements, convert explicitly: `ListFrom(t)` is
 
 ## `incompatible-type`
 
-A value's type does not match what its context requires — a typed declaration (`let x: string = …`) whose initializer has a different type, an argument outside a function's signature, or a value that fails a type ascription.
+A value's type does not match what its context requires — a typed declaration (`let x: string = …`) whose initializer has a different type, an argument outside a function's signature, a function body whose value is outside the declared result type (`function g() -> integer { "a" }`), or a value that fails a type ascription.
 
 The message reads "expected `T`, got `U`": T is what the context requires, U is what the value actually has. The diagnostic underlines the offending subexpression. When it underlines more than that (a whole statement), a site follows: "at `x`" quotes the subexpression. A type like `list<string^5>` is a list of exactly 5 strings; `integer` is a whole number, finite like every bare numeric type name.
 
 When two arguments of a call are in each other's place, a note says so ("arguments 1 and 2 look exchanged") and the fixit exchanges them: `map([1, 2, 3], x => x^2)` becomes `map(x => x^2, [1, 2, 3])`. `map` takes its function first, because it takes any number of collections after it; `filter`, `reduce` and most other operations take the collection first.
+
+When a list is written where a tuple is expected, a note says "a tuple is written with parentheses" and the fixit writes the parentheses: with `function move(p: tuple<real, real>)`, `move([0, 0])` becomes `move((0, 0))`. The same fixit applies to a declaration (`let p: tuple<real, real> = [1, 2]`), an assignment and a declared result. A tuple of a named type is built with its constructor instead: `point(0, 0)`.
 
 The check runs twice by design: once statically, when the program is canonicalized (reported before anything runs), and again during evaluation, where the mismatch becomes an error value that propagates outward (see `epsil doc runtime-error`).
 
