@@ -117,6 +117,13 @@
 
 ### Resolved Issues
 
+- **A sum of points of different sizes is typed as an error** (CE-2007).
+  `(1, 2) - (1, 2, 3)` was typed
+  `tuple<integer, integer, integer> | tuple<integer, integer>`, and its
+  value is an `incompatible-type` error; it is now typed `error`. A
+  point or a list of points beside a list of points of another size,
+  `(1, 2) + [(3, 4, 5)]`, is typed `error` too.
+
 - **A call in a field definition gives `callSiteTypes` evidence**
   (CE-3030). In a Document with the field axis `t`, the value row
   `c = l(a, a + b, t)` gave no `callSiteTypes` for `l`. It now gives

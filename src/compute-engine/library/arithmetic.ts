@@ -4575,6 +4575,22 @@ function armwisePointUnionType(
 }
 
 /**
+ * True when each type of `points` is one tuple type, and two of them have
+ * different arities. Such points have no sum: `(1, 2) + (1, 2, 3)` evaluates
+ * to an `incompatible-type` error. A union of tuple types (a point whose
+ * arity is not known) gives `false`.
+ */
+function pointAritiesDiffer(points: ReadonlyArray<Type>): boolean {
+  const arities = new Set<number>();
+  for (const p of points) {
+    const t = resolveTypeAlias(p);
+    if (typeof t === 'string' || t.kind !== 'tuple') return false;
+    arities.add(t.elements.length);
+  }
+  return arities.size > 1;
+}
+
+/**
  * The component-wise sum type of operands that are ALL tuples of one arity,
  * or `undefined` when the operands are not that shape (a non-tuple operand,
  * or tuples of different arities).
@@ -5008,6 +5024,13 @@ function addTypeOnTypes(
       // components has: with `L: list<tuple<E, E>>` for that `E`, `L + (1, 1)`
       // was not a `list<tuple<E, E>>`. A point type that is a union of tuples
       // is left to the join.
+      //
+      // Points of different arities have no sum (`pointAritiesDiffer`), so
+      // each cell is an error, and the sum is typed `error` as the broadcast
+      // lift types a list whose every cell is rejected
+      // (`broadcast-lift-type.ts`): the empty list, whose sum is `[]`, is
+      // left out, as it is there.
+      if (pointAritiesDiffer(points)) return 'error';
       const cell =
         tupleComponentwiseAddType(points.map((t) => describeType(t))) ??
         closeImaginaryPointComponents(
@@ -5046,6 +5069,9 @@ function addTypeOnTypes(
     const componentwise = tupleComponentwiseAddType(args);
     if (componentwise !== undefined)
       return withFloatRationalCellsAsReal(args, componentwise);
+    // Points of different arities have no sum (`pointAritiesDiffer`): the
+    // join typed `(1, 2) - (1, 2, 3)` as the union of the two tuple types.
+    if (pointAritiesDiffer(args.map((x) => x.type))) return 'error';
     // An operand that is not a point and whose number type the user did not
     // state (`unknown`, or a number type inferred from a use) can hold a
     // point at run time, and its components can be any number: with
@@ -5131,6 +5157,16 @@ function addTypeOnTypes(
       const nests = shaped.map((x) =>
         pointNestOf(broadcastSiblingType(x.type))
       );
+      // Lists of points whose points have different arities: each cell is an
+      // error (`pointAritiesDiffer`), and the sum is `error`, as for a point
+      // beside a list of points above. The join typed `[(1, 2)] + [(3, 4, 5)]`
+      // as the union of the two list types.
+      if (
+        shaped.length > 1 &&
+        nests.every((p) => p !== undefined) &&
+        pointAritiesDiffer(nests.map((p) => p!.cell))
+      )
+        return 'error';
       const joined = pointNestOf(collected);
       if (
         shaped.length > 1 &&
