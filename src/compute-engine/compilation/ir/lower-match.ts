@@ -363,8 +363,11 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     const yes = kinds.filter((_, i) => verdicts[i] === true);
     cx.sumTests.set(e, { name, v, kinds: yes });
     const tuples = kinds.filter((k) => k.startsWith('tuple:'));
-    if (tuples.length > 1 && yes.length === tuples.length &&
-        tuples.every((k) => yes.includes(k)))
+    if (
+      tuples.length > 1 &&
+      yes.length === tuples.length &&
+      tuples.every((k) => yes.includes(k))
+    )
       return tupleArmTest(b, v);
     const objects = arms.filter((a) => a.names).length;
     const test = (k: SumKind) => {
@@ -372,13 +375,19 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       const bool = scalarType('boolean');
       if (arm.names) {
         if (objects === 1) return b.op('sum.is.object', [v], bool);
-        if (arm.nominal === undefined) return b.op('sum.is.dictionary', [v], bool);
+        if (arm.nominal === undefined)
+          return b.op('sum.is.dictionary', [v], bool);
         const key = b.constant(arm.nominal, 'string');
         return b.op('sum.is.nominal', [v, key], bool);
       }
       if (k.startsWith('tuple:'))
-        return tupleArmTest(b, v, tuples.length > 1 ? arm.fields!.length : undefined);
-      if (k === 'list' && tuples.length) return b.op('sum.is.untagged', [v], bool);
+        return tupleArmTest(
+          b,
+          v,
+          tuples.length > 1 ? arm.fields!.length : undefined
+        );
+      if (k === 'list' && tuples.length)
+        return b.op('sum.is.untagged', [v], bool);
       return b.op(`sum.is.${k}`, [v], bool);
     };
     return yes

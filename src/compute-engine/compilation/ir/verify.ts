@@ -378,7 +378,10 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
             if (
               i.args.length !== 2 ||
               !field ||
-              !equal(type(i.args[1]), scalarType(named ? 'string' : 'integer')) ||
+              !equal(
+                type(i.args[1]),
+                scalarType(named ? 'string' : 'integer')
+              ) ||
               out.lane === 'sum' ||
               !isSubType(field, out, constant)
             )
@@ -411,7 +414,9 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               !arms.some((a) => sumArm(a) === 'list') &&
               !arms.every((a) => a.head === 'Tuple')
             )
-              fail('sum.length: expected a list alternative or positional tuples');
+              fail(
+                'sum.length: expected a list alternative or positional tuples'
+              );
             listLengths.set(i.out, i.args[0]);
           }
           if (i.op === 'sum.take.list') {

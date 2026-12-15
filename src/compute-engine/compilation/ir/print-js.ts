@@ -763,7 +763,9 @@ export const JS: Syntax = deepFreeze({
   list: (elements, t, tagTuple) => {
     if (isRecord(t) && t.names !== undefined) {
       const record = `{ ${t.names.map((name, k) => `${key(name)}: ${elements[k]}`).join(', ')} }`;
-      return tagTuple ? `_markRecord(${record}, ${JSON.stringify(t.nominal)})` : record;
+      return tagTuple
+        ? `_markRecord(${record}, ${JSON.stringify(t.nominal)})`
+        : record;
     }
     const array = `[${elements.join(', ')}]`;
     return tagTuple ? `_markTuple(${array})` : array;

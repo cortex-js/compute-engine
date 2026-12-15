@@ -371,8 +371,9 @@ export function recordLowering(
     // type. A tuple of trees must never become a stack of children.
     if (
       tuple &&
-      elements.some((v) =>
-        tuples.has(v) || type(v).lane === 'sum' || type(v).lane === 'held'
+      elements.some(
+        (v) =>
+          tuples.has(v) || type(v).lane === 'sum' || type(v).lane === 'held'
       )
     )
       return false;
@@ -877,8 +878,8 @@ export function recordLowering(
               ...(g.shape.slice(1) as Length[]),
             ],
           }
-        // A tree needs the alias in proven even after extraction.
-        : fieldValueType(g.lane === 'held' ? field : g);
+        : // A tree needs the alias in proven even after extraction.
+          fieldValueType(g.lane === 'held' ? field : g);
     const v = b.op('field', [r, index], f);
     const listed = listedOf(cx, r);
     if (Array.isArray(listed)) cx.listed.set(v, listed[k] ?? false);

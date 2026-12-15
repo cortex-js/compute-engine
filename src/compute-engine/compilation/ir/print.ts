@@ -730,7 +730,8 @@ export function printProgram(
       // assignment wrote: with more than one, each value is read first.
       if (!carried || targets.length === 1) {
         targets.forEach((t, j) => {
-          const read = outputs && type(outputs[j]).lane === 'sum' ? useAsArm : use;
+          const read =
+            outputs && type(outputs[j]).lane === 'sum' ? useAsArm : use;
           line(`${t} = ${read(inner.yields[j])};`, depth + 1);
         });
         return;
@@ -916,7 +917,13 @@ export function printProgram(
             element(update, [k])
           ).forEach((s) => line(s, depth + 1));
         } else
-          nested(i.body, i.outs.map(name), true, waiting && !i.parallel, i.outs);
+          nested(
+            i.body,
+            i.outs.map(name),
+            true,
+            waiting && !i.parallel,
+            i.outs
+          );
         line('}');
         if (short?.close !== undefined) line(short.close);
         if (plan)

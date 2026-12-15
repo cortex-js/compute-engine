@@ -594,8 +594,18 @@ export function documentBindings(
   ): void {
     const name = marked.replace(/^_+/, '');
     if (name === '') return;
-    const capture = ensureBinding(scope, name, 'pattern', declaration, scope.span[0]);
-    capture.occurrences.push({ start: span[0], end: span[1], role: 'definition' });
+    const capture = ensureBinding(
+      scope,
+      name,
+      'pattern',
+      declaration,
+      scope.span[0]
+    );
+    capture.occurrences.push({
+      start: span[0],
+      end: span[1],
+      role: 'definition',
+    });
     if (scope.parent && span[0] === declaration[0])
       options?.onPatternBinding?.(
         capture,

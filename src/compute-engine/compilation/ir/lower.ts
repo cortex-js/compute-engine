@@ -2318,7 +2318,11 @@ function lowerOnce(
     if (isRecord(t)) return records.at(e, l, i);
     if (indexedSum(t)) {
       const position = constant(i);
-      if (position === undefined || !Number.isInteger(position) || position === 0)
+      if (
+        position === undefined ||
+        !Number.isInteger(position) ||
+        position === 0
+      )
         decline(
           e,
           'a choice of tuples or lists requires a constant nonzero integer index'
@@ -2548,7 +2552,9 @@ function lowerOnce(
       const ys = i.regions[0].yields;
       if (
         ((i.op === 'build' && ys.length === 1) ||
-          (i.op === 'filter' && ys.length === 2 && type(ys[0]).lane === 'boolean')) &&
+          (i.op === 'filter' &&
+            ys.length === 2 &&
+            type(ys[0]).lane === 'boolean')) &&
         type(ys.at(-1)!).shape.length === 0
       ) {
         refuse(i.args.find(sum), 'used as a length');
@@ -2592,7 +2598,7 @@ function lowerOnce(
             expected = { kind: 'held-list', elements: tree };
             break;
           }
-          // fall through
+        // fall through
         case 'Block':
         case 'Typed':
         case 'If':
@@ -3984,7 +3990,8 @@ function lowerOnce(
         if (typeof s !== 'number') return rowLengths.get(s.length) ?? s.length;
         // Read the dictionary once, including effects in its fields.
         const t = type(s);
-        if (indexedSum(t)) return b.op('sum.length', [s], scalarType('integer'));
+        if (indexedSum(t))
+          return b.op('sum.length', [s], scalarType('integer'));
         if (isRecord(t) && t.head === 'Dictionary')
           return b.constant(t.fields!.length, 'integer');
         decline(e.ops[0], 'a scalar where a list is required');
@@ -4843,7 +4850,8 @@ function lowerOnce(
         const v = value(moved(e.ops[0]))!;
         const name = isString(e.ops[1]) ? e.ops[1].string : undefined;
         if (type(v).lane === 'sum') {
-          if (name === undefined) decline(e, 'a field name that is not constant');
+          if (name === undefined)
+            decline(e, 'a field name that is not constant');
           const field = commonSumField(type(v), name);
           if (!field)
             decline(e, `no common field \`${name}\` in every alternative`);
@@ -6692,7 +6700,13 @@ function lowerOnce(
       ) {
         const positional = (r: Region, v: V) =>
           b.reopen(r, () =>
-            records.make(node, [...knownElements.get(v)!], undefined, [], 'Tuple')
+            records.make(
+              node,
+              [...knownElements.get(v)!],
+              undefined,
+              [],
+              'Tuple'
+            )
           );
         if (tupleLiterals.has(x)) x = positional(a.region, x);
         if (tupleLiterals.has(y)) y = positional(c.region, y);
@@ -7783,7 +7797,10 @@ function lowerOnce(
             f.arms?.some((a) => sumArm(a) === 'number'))
       )
     )
-      decline(node, 'an absence test of a tuple whose alternatives can all be NaN');
+      decline(
+        node,
+        'an absence test of a tuple whose alternatives can all be NaN'
+      );
     const points = scalarSum ? t.arms! : [t];
     const numericPoints = points.filter(
       (a) =>
@@ -7794,8 +7811,8 @@ function lowerOnce(
     );
     if (numericPoints.length) {
       const missing = (r: V) =>
-        type(r).fields!
-          .map((_, i) => nan(records.field(node, r, i)))
+        type(r)
+          .fields!.map((_, i) => nan(records.field(node, r, i)))
           .reduce((x, y) => apply(node, 'And', [x, y]));
       if (!scalarSum) return missing(v);
       const widths = points.filter((a) => sumArm(a)?.startsWith('tuple:'));
@@ -7804,7 +7821,11 @@ function lowerOnce(
         if (!point) return b.op('sum.absent', [v], scalarType('boolean'));
         return branch(
           node,
-          tupleArmTest(b, v, widths.length > 1 ? point.fields!.length : undefined),
+          tupleArmTest(
+            b,
+            v,
+            widths.length > 1 ? point.fields!.length : undefined
+          ),
           () => missing(b.op('sum.take.record', [v], fieldValueType(point))),
           () => check(k + 1),
           true

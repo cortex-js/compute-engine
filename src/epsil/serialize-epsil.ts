@@ -2040,7 +2040,9 @@ export function serializeEpsil(
     const guard = hasGuard ? args[1] : null;
     const body = hasGuard ? args[2] : args[1];
     const { annotations, rest } = patternAnnotations(raw, guard, body, false);
-    const parts: (string | FormattingBlock)[] = [serializePattern(raw, annotations)];
+    const parts: (string | FormattingBlock)[] = [
+      serializePattern(raw, annotations),
+    ];
     if (rest !== null) parts.push(' if ', serializeExpression(rest));
     // The case arrow is the mapsto arrow, so it takes the same fancy
     // spelling: a fancy-printed program uses `⇒` for both roles.
@@ -2061,7 +2063,10 @@ export function serializeEpsil(
     if (h === 'Pin') {
       const value = operand(p, 1);
       const text = serializeExpression(value);
-      return fmt.line('= ', operatorInfo(value) ? fmt.line('(', text, ')') : text);
+      return fmt.line(
+        '= ',
+        operatorInfo(value) ? fmt.line('(', text, ')') : text
+      );
     }
     if (h === 'Alternatives') {
       const alts = operands(p);
@@ -2155,8 +2160,12 @@ export function serializeEpsil(
     if (h && (typed?.size || containsPin(p)))
       return fmt.line(
         libraryName(h),
-        fmt.fencedList('(', fmt.separator(','), ')',
-          operands(p).map((x) => serializePattern(x, typed)))
+        fmt.fencedList(
+          '(',
+          fmt.separator(','),
+          ')',
+          operands(p).map((x) => serializePattern(x, typed))
+        )
       );
 
     // A general operator/call pattern (`a + b`, `f(p…)`): revert bindings to
@@ -2973,7 +2982,12 @@ export function serializeEpsil(
     const guard = armCount === 3 ? operand(arm, 2) : null;
     const body = operand(arm, armCount);
     if (pattern === null || body === null || !isBlock(body)) return null;
-    const { annotations: typed, rest } = patternAnnotations(pattern, guard, body, true);
+    const { annotations: typed, rest } = patternAnnotations(
+      pattern,
+      guard,
+      body,
+      true
+    );
     if (rest !== null) return null;
 
     if (operator(wildcardArm) !== 'MatchCase' || nops(wildcardArm) !== 2)
@@ -3044,7 +3058,8 @@ export function serializeEpsil(
     if (guard === null) return { annotations, rest: null };
     const terms = operator(guard) === 'And' ? operands(guard) : [guard];
     const constraints = terms.some(
-      (t) => operator(t) === 'Element' ||
+      (t) =>
+        operator(t) === 'Element' ||
         symbol(operand(t, 1))?.startsWith('matchSubject_')
     );
     // Preserve the explicit guard spelling of named type tests in match.
@@ -3102,7 +3117,7 @@ export function serializeEpsil(
     const tail = terms.slice(annotations.size);
     return {
       annotations,
-      rest: tail.length > 1 ? ['And', ...tail] : tail[0] ?? null,
+      rest: tail.length > 1 ? ['And', ...tail] : (tail[0] ?? null),
     };
   }
 

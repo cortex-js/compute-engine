@@ -1477,7 +1477,9 @@ function canonicalizationDiagnostics(
     });
     diagnostics.push(...absenceMarkerBindingDiagnostics(bindings));
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
-    diagnostics.push(...unusedBindingDiagnostics(ast, source, bindings, shadowed));
+    diagnostics.push(
+      ...unusedBindingDiagnostics(ast, source, bindings, shadowed)
+    );
     diagnostics.push(...qualifiedNameDiagnostics(ce, ast));
 
     // The assignments to an imported name, which the run time refuses

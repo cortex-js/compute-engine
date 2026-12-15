@@ -5321,7 +5321,8 @@ export class Parser {
     if (!this.writtenCaptures) {
       this.writtenCaptures = new Set(this.source.match(/matchSubject_[0-9]+/g));
       for (const token of this.tokens) {
-        const name = token.type === 'VERBATIM_SYMBOL' ? token.value : token.text;
+        const name =
+          token.type === 'VERBATIM_SYMBOL' ? token.value : token.text;
         if (typeof name === 'string' && name.startsWith('matchSubject_'))
           this.writtenCaptures.add(name);
       }
@@ -5529,9 +5530,15 @@ export class Parser {
       this.advance();
       const domain = this.parseExpression(TYPE_TEST_PRECEDENCE + 1);
       if (domain === null) {
-        this.error(['expression-expected'], this.current.start, this.current.end);
+        this.error(
+          ['expression-expected'],
+          this.current.start,
+          this.current.end
+        );
         this.patternGuards.push('False');
-        return writtenName === null ? this.wrap({ sym: '_' }, start, end) : binding;
+        return writtenName === null
+          ? this.wrap({ sym: '_' }, start, end)
+          : binding;
       } else {
         const endOfDomain = this.outerEnd(domain) ?? this.previousEnd();
         this.patternGuards.push(

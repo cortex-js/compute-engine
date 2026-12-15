@@ -662,7 +662,10 @@ class Formatter {
 
   /** Parse the items up to the token that closes `open` (the end of the
    * source when `open` is undefined). */
-  private parseItems(open: TokNode | undefined, matchCases = false): {
+  private parseItems(
+    open: TokNode | undefined,
+    matchCases = false
+  ): {
     items: Elem[][];
     trailingComma: boolean;
     close: TokNode;
@@ -750,8 +753,12 @@ class Formatter {
         node.tok.precededByLinebreak &&
         // At case depth a leading pin or type begins the next pattern.
         // Inside brackets the ordinary continuation rules still apply.
-        ((matchCases && [':', '=', '=='].includes(node.text) &&
-          cur.some((e) => isOperator(e, '=>') || isOperator(e, '⇒') || isOperator(e, '↦'))) ||
+        ((matchCases &&
+          [':', '=', '=='].includes(node.text) &&
+          cur.some(
+            (e) =>
+              isOperator(e, '=>') || isOperator(e, '⇒') || isOperator(e, '↦')
+          )) ||
           this.startsStatement(prevTok, node, this.nodes[this.pos + 1], cur))
       ) {
         items.push(cur);

@@ -167,13 +167,16 @@ export function unusedBindingDiagnostics(
         group.occurrences.length === 1 &&
         site.role === 'definition' &&
         !constrained.has(site.start) &&
-        !untracked.get(group.name)?.some(
-          (at) => at >= group.scope[0] && at < group.scope[1]
-        )
+        !untracked
+          .get(group.name)
+          ?.some((at) => at >= group.scope[0] && at < group.scope[1])
       )
         diagnostics.push({
           severity: 'warning',
-          message: ['pattern-shadows-constant', source.slice(site.start, site.end)],
+          message: [
+            'pattern-shadows-constant',
+            source.slice(site.start, site.end),
+          ],
           range: [site.start, site.end],
         });
       continue;

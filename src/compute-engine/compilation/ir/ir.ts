@@ -320,7 +320,11 @@ export function commonSumField(
 }
 
 const SUM_ORDER: readonly SumKind[] = [
-  'number', 'boolean', 'string', 'list', 'dictionary',
+  'number',
+  'boolean',
+  'string',
+  'list',
+  'dictionary',
 ];
 
 /** The arms of the type `t`: those of a sum, or `t` when it is an arm
@@ -1077,7 +1081,9 @@ function sameAlternatives(a: FieldType, b: FieldType): boolean {
     a.arms!.length === b.arms!.length &&
     a.arms!.every((x, k) => {
       const y = b.arms![k];
-      return x.lane === y.lane && sameShape(x.shape, y.shape) && sameFields(x, y);
+      return (
+        x.lane === y.lane && sameShape(x.shape, y.shape) && sameFields(x, y)
+      );
     })
   );
 }

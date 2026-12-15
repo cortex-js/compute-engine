@@ -1004,13 +1004,12 @@ function signatureTypes(
     grid !== undefined ||
     record
       ? undefined
-      : tree ?? (
-          r === 'color'
-            ? { lane: 'color', shape: [] }
-            : nothing
-              ? { lane: 'real', shape: [] }
-              : scalarOf(literal, r!, `the result of \`${e.operator}\``)
-        );
+      : (tree ??
+        (r === 'color'
+          ? { lane: 'color', shape: [] }
+          : nothing
+            ? { lane: 'real', shape: [] }
+            : scalarOf(literal, r!, `the result of \`${e.operator}\``)));
   return {
     names,
     rest: rest !== undefined,
@@ -1788,7 +1787,10 @@ export function functionLowering(
     const incoming = sig?.params.map((_, i) =>
       heldArgument(sig, i, args, e.ops, '')
     );
-    if (cycle.some((f) => f.record) || incoming?.some((t) => t?.lane === 'record'))
+    if (
+      cycle.some((f) => f.record) ||
+      incoming?.some((t) => t?.lane === 'record')
+    )
       decline(
         e,
         `a recursive call of \`${e.operator}\`, on a cycle of calls with a record parameter or result (the type of a record on a cycle of calls is not computed)`
@@ -1797,13 +1799,17 @@ export function functionLowering(
     incoming?.forEach((t, i) => {
       if (
         t?.shape.length === 2 &&
-        !on.some((f) =>
-          f.params[i]?.shape.length === 2 &&
-          f.params[i].shape[0] === t.shape[0] &&
-          f.params[i].shape[1] === t.shape[1]
+        !on.some(
+          (f) =>
+            f.params[i]?.shape.length === 2 &&
+            f.params[i].shape[0] === t.shape[0] &&
+            f.params[i].shape[1] === t.shape[1]
         )
       )
-        decline(e, `a recursive call of \`${e.operator}\` with a different matrix shape`);
+        decline(
+          e,
+          `a recursive call of \`${e.operator}\` with a different matrix shape`
+        );
     });
   };
   /** The functions being lowered, by the name of their head: a call of
@@ -2094,7 +2100,11 @@ export function functionLowering(
         typeof h.shape[0] === 'number' &&
         typeof h.shape[1] === 'number'
       )
-        return { lane: h.lane, shape: [h.shape[0], h.shape[1]], taken: names[i] };
+        return {
+          lane: h.lane,
+          shape: [h.shape[0], h.shape[1]],
+          taken: names[i],
+        };
       if (h === undefined && 'array' in declared && declared.array)
         decline(
           e,
@@ -2545,7 +2555,9 @@ export function functionLowering(
                 cx.value(
                   open || sumList ? cx.moved(literal.ops[0]) : literal.ops[0],
                   true,
-                  cell ? { kind: 'held-list', elements: cell, single: true } : undefined
+                  cell
+                    ? { kind: 'held-list', elements: cell, single: true }
+                    : undefined
                 )!
               : cx.scalar(literal.ops[0]);
         // The constructor function of a declared record type: the
@@ -2581,7 +2593,8 @@ export function functionLowering(
         // a result that still holds a sum needs a carried list arm.
         const checkUnion =
           union !== undefined &&
-          (t.lane === 'sum' || !union.arms!.some((a) => a.shape[0] === 'carried'));
+          (t.lane === 'sum' ||
+            !union.arms!.some((a) => a.shape[0] === 'carried'));
         // Structured arms retain the layout of the actual constructor.
         // The engine checks the field types, names and nominal identity
         // against the result without using the result ascription as proof.
@@ -2710,8 +2723,12 @@ export function functionLowering(
             t.shape.length !== (axis === 1 || openMatrix ? 2 : 1) ||
             t.shape[1] !== (listed.point ?? t.shape[1]) ||
             (!(unconstrained && t.lane === 'sum') &&
-              !(javascript && unconstrained && axis === undefined &&
-                t.lane === 'string') &&
+              !(
+                javascript &&
+                unconstrained &&
+                axis === undefined &&
+                t.lane === 'string'
+              ) &&
               !['real', 'integer', axis ? '' : 'boolean'].includes(t.lane)) ||
             (listed.length !== undefined &&
               !sameShape([t.shape[0]], [listed.length], cx.constant)))
@@ -3647,7 +3664,10 @@ export function functionLowering(
           `a recursive call of \`${e.operator}\`, a function with a list or tuple result of no stated type`
         );
       if (fn.declared.shape.length === 2 && fn.declared.tuple === undefined)
-        decline(e, `a recursive call of \`${e.operator}\` with a matrix result`);
+        decline(
+          e,
+          `a recursive call of \`${e.operator}\` with a matrix result`
+        );
       fn.assumed ??= e;
       result = fn.declared;
     }
