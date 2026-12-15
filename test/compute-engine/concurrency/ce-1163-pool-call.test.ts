@@ -129,18 +129,29 @@ describe('the call task of the kernel pool', () => {
     expect(await calls.runCall(choice, [4], undefined, undefined)).toEqual([4]);
     expect(await calls.runCall(choice, [1], undefined, undefined)).toBe(1);
 
-    // A variable-length range still requires the interpreter. The pool
-    // refuses a lambda without stored code and the caller runs it locally.
-    const unsettled = compile(
-      ce.parse(
-        '(n: integer) \\mapsto \\begin{cases} 1..n & n > 1 \\\\ n & \\text{otherwise}\\end{cases}'
-      )
+    // CE-3021. The length of the range depends on the argument.
+    const rangeOrNumber = ce.parse(
+      '(n: integer) \\mapsto \\begin{cases} 1..n & n > 1 \\\\ n & \\text{otherwise}\\end{cases}'
     );
-    expect(unsettled.success).toBe(false);
+    const compiled = compile(rangeOrNumber);
+    expect(compiled.success).toBe(true);
+    // An unregistered target forces the interpreter fallback even as
+    // JavaScript gains support for more expressions.
+    const fallback = compile(rangeOrNumber, { to: 'no-such-target' });
+    expect(fallback.success).toBe(false);
     await expect(
-      calls.runCall(unsettled, [4], undefined, undefined)
+      calls.runCall(fallback, [4], undefined, undefined)
     ).rejects.toThrow(/no runtimeVersion/);
-    expect(unsettled.run!(4)).toEqual([1, 2, 3, 4]);
+    for (const [n, expected] of [
+      [4, [1, 2, 3, 4]],
+      [1, 1],
+      [2, [1, 2]],
+    ] as const) {
+      const result = await calls.runCall(compiled, [n], undefined, undefined);
+      expect(result).toEqual(expected);
+      expect(result).toEqual(compiled.run!(n));
+      expect(result).toEqual(fallback.run!(n));
+    }
 
     // A boolean and a string argument, and a value that holds a
     // `Float64Array` at the top level of an array and deeper.
