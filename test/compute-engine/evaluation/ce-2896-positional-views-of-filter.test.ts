@@ -338,13 +338,8 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
     expect(await materializeOn('async', view)).toEqual([value, calls, '0']);
   });
 
-  // The walk of a `Map` over the filter applies the callback of the `Map`,
-  // and the walk of a comprehension evaluates its body, which their counts
-  // do not. Such a view is not pulled by one walk: it is read by its count
-  // first, so one that is larger than `maxCollectionSize` stays lazy, and
-  // the callback is not applied for elements that would be discarded. The
-  // number of calls of `keep` is not tested: each read walks the filter
-  // (CE-3011).
+  // CE-3011. A size check must neither repeat the predicate nor run a
+  // body whose result would be discarded.
   describe.each(['sync', 'async'] as const)(
     'a view that applies a callback of its own, %s',
     (route) => {
@@ -357,13 +352,84 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
       ];
 
       test.each(views)('%s, within the cap', async (_, view) => {
-        const [value, , doubled] = await materializeOn(route, view);
-        expect([value, doubled]).toEqual(['[2,4,6,8,10]', '5']);
+        expect(await materializeOn(route, view)).toEqual([
+          '[2,4,6,8,10]',
+          '5',
+          '5',
+        ]);
+      });
+
+      test.each(views)('%s, only the matches fit', async (_, view) => {
+        const result = await materializeOn(route, view, 2, ['Greater', 'j', 3]);
+        expect(result).toEqual(['[8,10]', '5', '2']);
+      });
+
+      test.each([2, 5])('the body reads the same count at cap %i', async (cap) => {
+        const result = await materializeOn(
+          route,
+          (f) => ['Map', ['Function', ['Add', 'calls', 'j'], 'j'], f],
+          cap,
+          ['Greater', 'j', 3]
+        );
+        expect(result).toEqual(['[9,10]', '5', '0']);
+      });
+
+      test('a shorter map input bounds the result', async () => {
+        const result = await materializeOn(
+          route,
+          (f) => [
+            'Map',
+            ['Function', ['Add', 'a', 'b'], 'a', 'b'],
+            ['List', 10, 20],
+            f,
+          ],
+          2
+        );
+        expect(result).toEqual(['[11,22]', '2', '0']);
+      });
+
+      test('Take stops the map at the second accepted element', async () => {
+        const result = await materializeOn(
+          route,
+          (f) => ['Take', ['Map', 'double', f], 2],
+          2,
+          ['Greater', 'j', 1]
+        );
+        expect(result).toEqual(['[4,6]', '3', '2']);
+      });
+
+      test('Take beyond the cap can exhaust the filter first', async () => {
+        const result = await materializeOn(
+          route,
+          (f) => ['Take', ['Map', 'double', f], 4],
+          2,
+          ['Greater', 'j', 3]
+        );
+        expect(result).toEqual(['[8,10]', '5', '2']);
+      });
+
+      test('Drop walks the mapped prefix once', async () => {
+        const result = await materializeOn(route, (f) => [
+          'Drop',
+          ['Map', 'double', f],
+          1,
+        ]);
+        expect(result).toEqual(['[4,6,8,10]', '5', '5']);
+      });
+
+      test('a guarded comprehension filters before applying its body', async () => {
+        const result = await materializeOn(route, (f) => [
+          'Comprehension',
+          ['double', 'x'],
+          ['Element', 'x', f, ['Greater', 'x', 3]],
+        ]);
+        expect(result).toEqual(['[8,10]', '5', '2']);
       });
 
       test.each(views)('%s, larger than the cap', async (operator, view) => {
-        const [value, , doubled] = await materializeOn(route, view, 2);
+        const [value, calls, doubled] = await materializeOn(route, view, 2);
         expect(value.startsWith(`${operator}(`)).toBe(true);
+        expect(calls).toBe('3');
         expect(doubled).toBe('0');
       });
     }

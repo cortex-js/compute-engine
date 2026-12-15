@@ -265,6 +265,7 @@ import {
   staticShapeOfType,
   countWalkEvaluatesElements,
   impureCountIsReadByWalk,
+  listedByOneWalk,
 } from '../collection-utils.js';
 import {
   failedWalkErrorSince,
@@ -282,6 +283,7 @@ import {
 } from './boxed-operator-definition.js';
 import {
   validElementMemo,
+  elementMemoCanKeep,
   peekElementMemo,
   validAsyncElementMemo,
   asyncElementMemoCount,
@@ -27696,6 +27698,74 @@ function handlerWalkFailure(
   return isExpression(error) ? error : undefined;
 }
 
+/** A prefix, a zip or a guarded domain can be smaller than its input.
+ * Run the body during the walk only if the result is known to fit. */
+function viewFitsWithoutCounting(expr: BoxedFunction): boolean {
+  const cap = expr.engine.maxCollectionSize;
+  if (expr.operator === 'Take' && isNumber(expr.op2)) {
+    const n = expr.op2.re;
+    if (Number.isInteger(n) && n >= 0 && n <= cap) return true;
+  }
+  if (expr.operator === 'Comprehension') {
+    const clause = expr.op2;
+    return (
+      expr.nops === 2 &&
+      isFunction(clause, 'Element') &&
+      impureCountIsReadByWalk(clause.op2) &&
+      (countBound(clause.op2) ?? Infinity) <= cap
+    );
+  }
+  // An Element clause hides its domain from holdsWalkedCount(). Do not
+  // ask countBound for a count that would itself walk the domain.
+  return holdsWalkedCount(expr) && (countBound(expr) ?? Infinity) <= cap;
+}
+
+/** A map of one list and a comprehension with one unguarded clause have
+ * the size of their input. Finish filtering before the first body call
+ * even when the bound fits. Otherwise changing the cap changes what the
+ * body sees when it reads a variable written by the predicate.
+ * Return null to keep the original lazy view on overflow. */
+function viewOverFilteredInput(
+  expr: BoxedFunction
+): Expression | null | undefined {
+  if (expr.nops !== 2 || !isLibraryOperator(expr)) return undefined;
+  // A prefix longer than the cap fits exactly when its source does.
+  if (
+    expr.operator === 'Take' &&
+    isNumber(expr.op2) &&
+    Number.isSafeInteger(expr.op2.re) &&
+    expr.op2.re > expr.engine.maxCollectionSize &&
+    expr.op1 instanceof BoxedFunction
+  ) {
+    const source = viewOverFilteredInput(expr.op1);
+    if (source === null || source === undefined) return source;
+    return expr._withSameBinding([source, expr.op2]);
+  }
+
+  const clause = expr.operator === 'Comprehension' ? expr.op2 : undefined;
+  if (clause && (!isFunction(clause, 'Element') || clause.nops !== 2))
+    return undefined;
+  if (!clause && expr.operator !== 'Map') return undefined;
+  const input = clause ? clause.op2 : expr.op2;
+  // Keep the original instance when its memo can share the walk across
+  // reads (in particular, a comprehension that draws random numbers).
+  if (
+    !countWalkEvaluatesElements(input) ||
+    !expr.isIndexedCollection ||
+    !input.isIndexedCollection ||
+    elementMemoCanKeep(expr)
+  )
+    return undefined;
+  const elements = listedByOneWalk(input);
+  if (elements === undefined) return null;
+  const list = libraryFn(expr.engine, 'List', elements);
+  if (!clause) return expr._withSameBinding([expr.op1, list]);
+  const domain = rebuildWithSameBinding(clause, [clause.op1, list]);
+  return expr.engine._fn('Comprehension', [expr.op1, domain], {
+    scope: expr.localScope,
+  });
+}
+
 /** The steps of `materialize()`: see `MaterializationSteps`. */
 function* materializationSteps(
   expr: BoxedFunction,
@@ -27721,16 +27791,25 @@ function* materializationSteps(
     return yield* materializationSteps(listedView, def, options, route);
 
   // A count that walks an impure filter would repeat its effects. Read the
-  // whole view once, but only if the count already runs every callback of
-  // the walk. A Map or comprehension must leave its body unevaluated when
-  // the result exceeds maxCollectionSize (CE-3011).
-  const preflight =
+  // whole view once when the count already runs every callback of the walk
+  // or the view fits without a count.
+  let preflight = false;
+  if (
     options?.materialization === true &&
     !expr.type.matches('string') &&
     impureCountIsReadByWalk(expr) &&
-    countWalkEvaluatesElements(expr) &&
     expr.isFiniteCollection === true &&
-    expr.isEnumerableCollection === true;
+    expr.isEnumerableCollection === true
+  ) {
+    preflight = countWalkEvaluatesElements(expr);
+    if (!preflight) {
+      const listed = viewOverFilteredInput(expr);
+      if (listed === null) return expr;
+      if (listed instanceof BoxedFunction)
+        return yield* materializationSteps(listed, def, options, route);
+      preflight = viewFitsWithoutCounting(expr);
+    }
+  }
 
   // A string view is joined separately. A preflight walk is synchronous
   // even in evaluateAsync() because impureCountIsReadByWalk excludes

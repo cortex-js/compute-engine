@@ -206,6 +206,13 @@
   `Take(Filter(Range(1, 5), keep), 3)` now calls `keep` 3 times, not 21, and
   `Slice(Filter(Range(1, 5), keep), 2, 3)` 3 times, not 33 (CE-2964).
 
+- **Mapping a filtered list or using it as a comprehension domain runs
+  the predicate once per element read** with `materialization: true` in
+  `evaluate()` and `evaluateAsync()`. With `xs = Filter(Range(1, 3), keep)`
+  and `keep` accepting every element, `Map(f, xs)` now calls `keep` 3 times
+  instead of 13, and `Comprehension(f(x), Element(x, xs))` 3 times instead
+  of 21. `Take(Map(f, xs), 2)` stops after 2 calls instead of 16 (CE-3011).
+
 - **A view of a filtered list is correct where a program defines its own
   function `List`.** With `keep` a predicate with side effects and a user
   function `List`, `Reverse(Filter(Range(1, 5), keep))` gave an empty list. It
