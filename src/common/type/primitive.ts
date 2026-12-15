@@ -1,4 +1,9 @@
-import type { NumericPrimitiveType, PrimitiveType, Type } from './types.js';
+import type {
+  NumericPrimitiveType,
+  PrimitiveType,
+  Type,
+  TypeReference,
+} from './types.js';
 
 /** All the types representing numeric values */
 export const NUMERIC_TYPES: NumericPrimitiveType[] = [
@@ -513,6 +518,46 @@ export function cellTypeMayCarryDimensions(
       // negation holds no list.
       return true;
   }
+}
+
+/**
+ * The references with no definition yet that decide whether a list with
+ * cells of type `t` may carry dimensions: the walk of
+ * {@link cellTypeMayCarryDimensions}, through unions, intersections and the
+ * definitions of aliases, collecting each reference that it accepts only
+ * because the reference has no definition (a forward reference, or an alias
+ * inside its own body). The declaration that defines such a reference checks
+ * the rule again (`recordShapedCellUse` in `reference.ts`).
+ *
+ * `unfold` gives the definition of an alias reference. The default reads
+ * `def`, the open definition of a generic alias. The callers that record
+ * uses pass `aliasDefinitionAt` (`instantiate.ts`, which imports this module),
+ * so that a reference found under `B<list<integer>>` keeps its arguments.
+ */
+export function referencesWithoutDefinition(
+  t: Type,
+  unfold: (ref: TypeReference) => Type | undefined = (ref) => ref.def,
+  seenAliases: Set<string> = new Set(),
+  found: TypeReference[] = []
+): TypeReference[] {
+  if (typeof t === 'string') return found;
+  if (t.kind === 'union' || t.kind === 'intersection') {
+    for (const x of t.types)
+      referencesWithoutDefinition(x, unfold, seenAliases, found);
+  } else if (t.kind === 'reference') {
+    if (t.def === undefined) found.push(t);
+    else if (t.alias && !seenAliases.has(t.name)) {
+      // The guard holds the aliases of the current path only, so that two
+      // arms that apply one generic alias to different arguments are both
+      // walked.
+      seenAliases.add(t.name);
+      const def = unfold(t);
+      if (def !== undefined)
+        referencesWithoutDefinition(def, unfold, seenAliases, found);
+      seenAliases.delete(t.name);
+    }
+  }
+  return found;
 }
 
 /**

@@ -43,6 +43,7 @@ import {
 } from './types.js';
 import {
   TypeVariableError,
+  aliasDefinitionAt,
   freeTypeVariables,
   lengthBoundOf,
   markValueVariables,
@@ -52,8 +53,15 @@ import {
 } from './instantiate.js';
 import type { TypeVariableErrorCode } from './instantiate.js';
 import { typeToString } from './serialize.js';
-import { applyTypeReference, recordForwardArity } from './reference.js';
-import { cellTypeMayCarryDimensions } from './primitive.js';
+import {
+  applyTypeReference,
+  recordForwardArity,
+  recordShapedCellUse,
+} from './reference.js';
+import {
+  cellTypeMayCarryDimensions,
+  referencesWithoutDefinition,
+} from './primitive.js';
 
 /** The `dimensions` and `dimensionVariables` of a list type with a shape. */
 type BuiltDimensions = {
@@ -84,7 +92,20 @@ function checkTensorCells(
   cells: Type,
   outer?: BuiltDimensions
 ): void {
-  if (cellTypeMayCarryDimensions(cells)) return;
+  if (cellTypeMayCarryDimensions(cells)) {
+    // A reference with no definition passes the test for now. Record the
+    // use, so that the declaration that defines it applies the test again.
+    const pending = referencesWithoutDefinition(cells, aliasDefinitionAt);
+    if (pending.length > 0) {
+      const spelling =
+        outer === undefined
+          ? `tensor<${typeToString(cells)}>`
+          : typeToString({ kind: 'list', elements: cells, ...outer });
+      for (const ref of pending)
+        recordShapedCellUse(ref, typeToString(ref), spelling);
+    }
+    return;
+  }
   const cellText = typeToString(cells);
   const spelled =
     outer === undefined ? `tensor<${cellText}>` : `${head}<${cellText}^…>`;

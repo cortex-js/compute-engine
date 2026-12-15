@@ -66,6 +66,7 @@ import {
 import { isEffectSubset } from '../common/type/effects.js';
 import { recordTypeProvenance } from './boxed-expression/type-provenance.js';
 import {
+  aliasDefinitionAt,
   freeTypeVariables,
   hasFreeTypeVariables,
   isReservedTypeName,
@@ -75,7 +76,18 @@ import {
   validateValueParameters,
   valueVariableNamesOf,
 } from '../common/type/instantiate.js';
-import { declarationOf, forwardArities } from '../common/type/reference.js';
+import {
+  collectShapedCellUses,
+  declarationOf,
+  forwardArities,
+  recordShapedCellUse,
+  removeShapedCellUses,
+  shapedCellUses,
+} from '../common/type/reference.js';
+import {
+  cellTypeMayCarryDimensions,
+  referencesWithoutDefinition,
+} from '../common/type/primitive.js';
 import { verifyVariance } from '../common/type/variance.js';
 import type { VarianceResult } from '../common/type/variance.js';
 import { BoxedType } from '../common/type/boxed-type.js';
@@ -1424,8 +1436,15 @@ function declareTypeInScope(
   if (fromStatement)
     (record as { _declaredByStatement?: boolean })._declaredByStatement = true;
 
+  /** The uses of a cell type that the body parse records
+   * (`recordShapedCellUse`). */
+  const newShapedCellUses: [TypeReference, string][] = [];
+
   /** Undo the placeholder: a declaration that failed declares nothing. */
   const rollbackTypeHalf = (): void => {
+    // The uses that the body of this declaration recorded go too: a later
+    // declaration of the record must not be checked against them.
+    removeShapedCellUses(newShapedCellUses);
     if (fulfillsForwardRef) {
       // The record is the forward reference's own; restoring it means putting
       // it back to the unfulfilled state, not removing it — the types holding
@@ -1464,18 +1483,22 @@ function declareTypeInScope(
         : typeof type === 'string'
           ? // A2 — the clause is PRE-SEEDED into the body parse, so `T` reads
             // as a type variable rather than as an unknown type name.
-            parseType(type, ce._typeResolver, params, {
-              // A NOMINAL declaration is the one route that may spell an
-              // `object{…}` layout. Every other parse refuses the form with
-              // `object-type-not-inline`, and this parse still refuses one
-              // NESTED inside the body (`type T = list<object{…}>`), which is
-              // inline by the same rule. A structural ALIAS is excluded too:
-              // an object type is nominal, and two aliases of one layout
-              // would be interchangeable — the subtyping between object types
-              // Appendix B rules out. See `docs/TYPE_SYSTEM_ROADMAP.md`
-              // Appendix B, "Declaring an object type".
-              allowObjectType: alias !== true,
-            })
+            // The uses of a cell type that the body records are journaled, so
+            // that a rollback removes them.
+            collectShapedCellUses(newShapedCellUses, () =>
+              parseType(type, ce._typeResolver, params, {
+                // A NOMINAL declaration is the one route that may spell an
+                // `object{…}` layout. Every other parse refuses the form with
+                // `object-type-not-inline`, and this parse still refuses one
+                // NESTED inside the body (`type T = list<object{…}>`), which is
+                // inline by the same rule. A structural ALIAS is excluded too:
+                // an object type is nominal, and two aliases of one layout
+                // would be interchangeable — the subtyping between object types
+                // Appendix B rules out. See `docs/TYPE_SYSTEM_ROADMAP.md`
+                // Appendix B, "Declaring an object type".
+                allowObjectType: alias !== true,
+              })
+            )
           : type;
 
     // The STRUCTURAL routes — a `Type` object or a `BoxedType`, which a host
@@ -1603,6 +1626,29 @@ function declareTypeInScope(
   // the placeholder record)
   record.def = def;
 
+  // The cells of a list with dimensions cannot be lists. A spelling that
+  // named this type as its cell type before the type had a definition (the
+  // recursive `list<tree^2>` in `type alias tree = integer | list<tree^2>`,
+  // or a forward reference) was accepted then, and recorded its use
+  // (`recordShapedCellUse`). Now that the alias has its definition, apply
+  // the rule to it, at the type arguments of each use
+  // (`list<Cell<list<integer>>^2>` with `type alias Cell<T> = T`). A nominal
+  // type is opaque, and is always accepted.
+  const shapedUses =
+    alias === true ? [...(shapedCellUses(record)?.values() ?? [])] : [];
+  const shapedCells = shapedUses.map((use) => ({
+    spelling: use.spelling,
+    cells: use.ref.args === undefined ? def : aliasDefinitionAt(use.ref),
+  }));
+  for (const { spelling, cells } of shapedCells) {
+    if (cells === undefined) continue;
+    if (cellTypeMayCarryDimensions(cells, new Set([name]))) continue;
+    rollbackTypeHalf();
+    throw new Error(
+      `The cells of a list with dimensions cannot be lists, but a cell of \`${spelling}\` can be a value of the type alias \`${name}\`, whose definition holds a list (\`${typeToString(cells)}\`). Write the list without a length (\`list<T>\`), and check the length where a value is built`
+    );
+  }
+
   // Hook B: this declaration may have fulfilled the forward reference a
   // provisionally-accepted one was waiting on. Verify every group that has
   // become complete, to a fixpoint.
@@ -1665,6 +1711,15 @@ function declareTypeInScope(
           scope
         );
     }
+  }
+
+  // A definition that reaches another reference with no definition
+  // (`type alias e = type f`) passes each use on to it. This runs after the
+  // last rollback above, so that a declaration that failed passes nothing on.
+  for (const { spelling, cells } of shapedCells) {
+    if (cells === undefined) continue;
+    for (const ref of referencesWithoutDefinition(cells, aliasDefinitionAt))
+      recordShapedCellUse(ref, typeToString(ref), spelling);
   }
 
   // The redefinition stamp goes on LAST, once every failure path above is

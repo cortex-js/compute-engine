@@ -128,6 +128,118 @@ export function forwardArities(
   return (record as { _forwardArity?: Set<number> })._forwardArity;
 }
 
+/**
+ * A use of a reference with no definition as a cell type of a list with
+ * dimensions: a recursive alias inside its own body (`list<tree^2>` in
+ * `type alias tree = integer | list<tree^2>`), or a forward reference.
+ * `spelling` is the list type that holds the cells, and `ref` is the
+ * reference as written, with its type arguments (`Cell<list<integer>>`).
+ *
+ * The cells of a list with dimensions cannot be lists
+ * (`cellTypeMayCarryDimensions` in `primitive.ts`). The type builder accepts
+ * a reference with no definition as a cell type, because it cannot tell yet
+ * what the reference denotes, and records the use on the declaration record.
+ * The declaration of an alias that gives the record its definition checks
+ * the rule again against that definition, at the arguments of each use.
+ * Stored non-enumerably, as {@link recordForwardArity} stores its arities:
+ * this is bookkeeping, not structure. The uses of a record are keyed by the
+ * spelling of `ref`, so that each application is kept once.
+ */
+export type ShapedCellUse = { spelling: string; ref: TypeReference };
+
+const SHAPED_CELL_USES = '_shapedCellUses';
+
+/** The uses that the current declaration added, so that its rollback can
+ * remove them (`collectShapedCellUses`). */
+let shapedCellJournal: [TypeReference, string][] | undefined;
+
+/** The number of calls of {@link recordShapedCellUse}. A parse whose result
+ * depends on a record of a use is not cached: a cache hit would not record
+ * the use again (`cacheResolvedResult` in `parse.ts`). */
+let shapedCellUseCalls = 0;
+
+export function recordShapedCellUse(
+  ref: TypeReference,
+  key: string,
+  spelling: string
+): void {
+  shapedCellUseCalls += 1;
+  const record = declarationOf(ref);
+  let uses = shapedCellUses(record) as Map<string, ShapedCellUse> | undefined;
+  if (uses === undefined) {
+    uses = new Map();
+    setShapedCellUses(record, uses);
+  }
+  if (uses.has(key)) return;
+  uses.set(key, { spelling, ref });
+  shapedCellJournal?.push([record, key]);
+}
+
+export function shapedCellUses(
+  record: TypeReference
+): ReadonlyMap<string, ShapedCellUse> | undefined {
+  return (record as { _shapedCellUses?: Map<string, ShapedCellUse> })
+    ._shapedCellUses;
+}
+
+/** Replace the uses of `record`: the rollback of the static pre-pass puts
+ * back a copy that it took before the pass. */
+export function setShapedCellUses(
+  record: TypeReference,
+  uses: ReadonlyMap<string, ShapedCellUse> | undefined
+): void {
+  if (uses === undefined) {
+    delete (record as { _shapedCellUses?: unknown })._shapedCellUses;
+    return;
+  }
+  Object.defineProperty(record, SHAPED_CELL_USES, {
+    value: uses,
+    enumerable: false,
+    writable: true,
+    configurable: true,
+  });
+}
+
+export function shapedCellUseCount(): number {
+  return shapedCellUseCalls;
+}
+
+/** Run `f`, and append to `journal` each use that it records. When `f`
+ * throws, the uses that it recorded are removed: a spelling that was refused
+ * places no cell type. When `f` returns, an enclosing collection gets the
+ * uses too, so that its rollback removes them. */
+export function collectShapedCellUses<T>(
+  journal: [TypeReference, string][],
+  f: () => T
+): T {
+  const outer = shapedCellJournal;
+  shapedCellJournal = journal;
+  const start = journal.length;
+  let result: T;
+  try {
+    result = f();
+  } catch (e) {
+    shapedCellJournal = outer;
+    removeShapedCellUses(journal.splice(start));
+    throw e;
+  }
+  shapedCellJournal = outer;
+  outer?.push(...journal.slice(start));
+  return result;
+}
+
+/** Remove the uses that `journal` holds. */
+export function removeShapedCellUses(
+  journal: readonly [TypeReference, string][]
+): void {
+  for (const [record, key] of journal) {
+    const uses = shapedCellUses(record) as
+      Map<string, ShapedCellUse> | undefined;
+    uses?.delete(key);
+    if (uses?.size === 0) setShapedCellUses(record, undefined);
+  }
+}
+
 /** The identity key of a nominal reference: the key of its record
  * (`Point#2`) when the record is not the first of its name, else the name
  * (`docs/plans/2026-11-30-scoped-types-and-protocols.md`, section 3.2). Two

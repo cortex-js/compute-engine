@@ -1,0 +1,218 @@
+/**
+ * CE-2984: the cells of a list with dimensions cannot be lists
+ * (`cellTypeMayCarryDimensions` in `src/common/type/primitive.ts`). The type
+ * builder accepts a reference with no definition as a cell type, because it
+ * cannot tell yet what the reference denotes: the recursive `list<tree^2>`
+ * in the body of `tree`, or a forward reference. The declaration of an
+ * alias that gives such a reference its definition applies the rule again,
+ * and refuses a definition that holds a list. A list without a length stays
+ * valid.
+ */
+
+import { ComputeEngine } from '../../../../src/compute-engine';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
+
+function errors(ce: ComputeEngine, source: string): string[] {
+  return executeEpsil(ce, source)
+    .diagnostics.filter((d) => d.severity === 'error')
+    .map((d) => JSON.stringify(d.message));
+}
+
+function declare(ce: ComputeEngine, name: string, type: string, alias = true) {
+  ce.declareType(name, type, { alias });
+}
+
+describe('CE-2984: a recursive alias as the cell type of a list with dimensions', () => {
+  test('the binary tree of the witness is refused at its declaration', () => {
+    const ce = new ComputeEngine();
+    const found = errors(
+      ce,
+      'type alias tree = integer | list<type tree^2>\nfunction size(st: list<tree>) -> integer { length(st) }'
+    );
+    expect(found[0]).toMatch(/invalid-type-declaration/);
+    expect(found[0]).toMatch(
+      /a cell of `list<tree\^2>` can be a value of the type alias `tree`, whose definition holds a list/
+    );
+  });
+
+  test.each([
+    ['integer | list<t^2>'],
+    ['integer | list<type t^2>'],
+    ['integer | vector<t>'],
+    ['integer | matrix<t^(2x2)>'],
+    ['integer | tensor<t>'],
+    ['integer | list<(t | string)^2>'],
+  ])('`type alias t = %s` is refused', (body) => {
+    const ce = new ComputeEngine();
+    expect(() => declare(ce, 't', body)).toThrow(/cannot be lists/);
+    // The refused declaration declares nothing.
+    expect(() => ce.type('t')).toThrow();
+  });
+
+  test('an unshaped recursive list stays valid', () => {
+    const ce = new ComputeEngine();
+    expect(
+      errors(
+        ce,
+        'type alias tree = integer | list<type tree>\nfunction size(st: list<tree>) -> integer { length(st) }'
+      )
+    ).toEqual([]);
+    expect(
+      ce
+        .expr(['size', ['List', ['List', ['List', 0, 0], ['List', 0, 0]]]])
+        .evaluate()
+        .toString()
+    ).toBe('1');
+  });
+
+  test('the name can be declared again without a length after a refusal', () => {
+    const ce = new ComputeEngine();
+    expect(
+      errors(ce, 'type alias tree = integer | list<type tree^2>\n1')
+    ).not.toEqual([]);
+    expect(
+      errors(ce, 'type alias tree = integer | list<type tree>\n1')
+    ).toEqual([]);
+  });
+
+  test('a recursive alias whose cells hold no list is accepted', () => {
+    const ce = new ComputeEngine();
+    expect(() => declare(ce, 'p', 'tuple<integer, list<p^2>>')).not.toThrow();
+  });
+
+  test('a recursive nominal type is accepted: it is opaque', () => {
+    const ce = new ComputeEngine();
+    expect(() =>
+      declare(ce, 'n', 'integer | list<type n^2>', false)
+    ).not.toThrow();
+  });
+});
+
+describe('CE-2984: a forward reference as the cell type of a list with dimensions', () => {
+  test('the alias that defines it with a list is refused', () => {
+    const ce = new ComputeEngine();
+    declare(ce, 'a', 'list<type b^2>');
+    expect(() => declare(ce, 'b', 'list<integer>')).toThrow(
+      /a cell of `list<b\^2>` can be a value of the type alias `b`/
+    );
+  });
+
+  test('the alias that defines it without a list is accepted', () => {
+    const ce = new ComputeEngine();
+    declare(ce, 'a', 'list<type c^2>');
+    expect(() => declare(ce, 'c', 'integer | string')).not.toThrow();
+  });
+
+  test('a nominal type that defines it is accepted', () => {
+    const ce = new ComputeEngine();
+    declare(ce, 'a', 'list<type d^2>');
+    expect(() => declare(ce, 'd', 'list<integer>', false)).not.toThrow();
+  });
+
+  test('mutual recursion is refused when the cycle closes', () => {
+    const ce = new ComputeEngine();
+    declare(ce, 'x', 'integer | list<type y^2>');
+    expect(() => declare(ce, 'y', 'x')).toThrow(/cannot be lists/);
+  });
+
+  test('an alias of another forward reference passes the use on', () => {
+    const ce = new ComputeEngine();
+    declare(ce, 'a', 'list<type e^2>');
+    declare(ce, 'e', 'type f');
+    expect(() => declare(ce, 'f', 'list<integer>')).toThrow(
+      /a cell of `list<e\^2>` can be a value of the type alias `f`/
+    );
+  });
+
+  test('a generic alias is checked at the arguments of the use', () => {
+    const ce = new ComputeEngine();
+    expect(
+      errors(
+        ce,
+        'type alias a = list<type Cell<list<integer>>^2>\ntype alias Cell<T> = T\n1'
+      ).join()
+    ).toMatch(/can be a value of the type alias `Cell`/);
+    expect(
+      errors(
+        new ComputeEngine(),
+        'type alias a = list<type Cell<integer>^2>\ntype alias Cell<T> = T\n1'
+      )
+    ).toEqual([]);
+  });
+});
+
+describe('CE-2984: a refused declaration leaves no use behind', () => {
+  test('a forward reference can be declared again without a length', () => {
+    const ce = new ComputeEngine();
+    declare(ce, 'holder', 'list<type t>');
+    expect(() => declare(ce, 't', 'integer | list<t^2>')).toThrow(
+      /cannot be lists/
+    );
+    expect(() => declare(ce, 't', 'integer | list<t>')).not.toThrow();
+  });
+
+  test('a use that the static pre-pass recorded is checked by the run', () => {
+    // The forward reference `b` exists before the run. The pre-pass parses
+    // `list<b^2>`, and its rollback removes the use: the run must record it
+    // again, not take the parse from a cache.
+    const ce = new ComputeEngine();
+    expect(errors(ce, 'type alias z = list<type b>\n1')).toEqual([]);
+    expect(
+      errors(
+        ce,
+        'type alias a = list<b^2>\ntype alias b = list<integer>\n1'
+      ).join()
+    ).toMatch(/can be a value of the type alias `b`/);
+  });
+
+  test('a refused type string records no use', () => {
+    const ce = new ComputeEngine();
+    // A list has one axis at most, so this spelling is refused after its
+    // cell type `b` is checked.
+    expect(() => ce.type('list<type b^(2x2)>')).toThrow();
+    expect(() => declare(ce, 'b', 'list<integer>')).not.toThrow();
+  });
+
+  test('a parse cached before a rollback records the use again', () => {
+    const ce = new ComputeEngine();
+    declare(ce, 'z', 'list<type b>');
+    const rollback = (
+      ce as unknown as { _typeRegistryRollbackPoint(): () => void }
+    )._typeRegistryRollbackPoint();
+    declare(ce, 'b', 'integer');
+    declare(ce, 'a', 'list<b^2>');
+    rollback();
+    declare(ce, 'a2', 'list<b^2>');
+    expect(() => declare(ce, 'b', 'list<integer>')).toThrow(/cannot be lists/);
+  });
+});
+
+describe('CE-2984: a use through a generic alias keeps its arguments', () => {
+  test('the arguments of an applied alias reach the reference it names', () => {
+    const found = errors(
+      new ComputeEngine(),
+      [
+        'type alias A = type B<list<integer>>',
+        'type alias B<T> = type C<T>',
+        'type alias shaped = list<A^2>',
+        'type alias C<U> = U',
+        '1',
+      ].join('\n')
+    );
+    expect(found.join()).toMatch(/can be a value of the type alias `C`/);
+  });
+
+  test('two arms that apply one alias to different arguments are both kept', () => {
+    const found = errors(
+      new ComputeEngine(),
+      [
+        'type alias A = type B<integer> | type B<list<integer>>',
+        'type alias B<T> = type C<T>',
+        'type alias shaped = list<A^2>',
+        'type alias C<U> = U',
+        '1',
+      ].join('\n')
+    );
+    expect(found.join()).toMatch(/can be a value of the type alias `C`/);
+  });
+});

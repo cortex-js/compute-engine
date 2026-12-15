@@ -407,6 +407,20 @@ cells. The type builder (`src/common/type/type-builder.ts`) applies two rules:
   `list<boolean^2>`, `vector<string^3>`, `list<tuple<number, number>^3>`,
   `matrix<boolean^(2x2)>`, `matrix<boolean>`, `list<(integer | missing)^3>`,
   `tensor<boolean>` and `tensor<tuple<number, number>>` parse.
+  A reference that has no definition yet passes the predicate when the
+  spelling is built: an alias inside its own body (`list<tree^2>` in
+  `type alias tree = integer | list<tree^2>`) or a forward reference. The
+  spelling records the use on the reference record (`recordShapedCellUse()` in
+  `src/common/type/reference.ts`), and the declaration of the alias that
+  gives the record its definition (`engine-declarations.ts`) applies the
+  predicate again, at the type arguments of each use for a generic alias. A
+  declaration that fails removes the uses that its body recorded, and a parse
+  that records a use is not cached. A definition that holds a list is
+  refused, so
+  `type alias tree = integer | list<tree^2>` is an error and
+  `type alias tree = integer | list<tree>` is valid. A definition that is
+  another reference with no definition passes the use on to it. A nominal
+  type is opaque and is always accepted.
 - A `list` has one axis at most, its length (`list<integer^3>`). A list with two
   or more axes is refused, with an error that names the spelling to use:
   `list<boolean^(2x2)>` and `list<boolean^2x2>` give "Write

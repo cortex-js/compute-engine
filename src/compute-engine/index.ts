@@ -15,6 +15,7 @@ import { isMacroDef } from './boxed-expression/macro.js';
 import { staticViewDiverges } from './static-typing-view.js';
 import { dropSpacingOperands } from './latex-syntax/drop-spacing-operands.js';
 import { isValidPrimitiveType } from '../common/type/primitive.js';
+import { setShapedCellUses, shapedCellUses } from '../common/type/reference.js';
 
 import type { OneOf } from '../common/one-of.js';
 import {
@@ -856,6 +857,14 @@ export class ComputeEngine implements IComputeEngine {
         declaredByStatement: r._declaredByStatement,
         forwardArity:
           r._forwardArity === undefined ? undefined : new Set(r._forwardArity),
+        // The uses of the record as the cell type of a list with dimensions
+        // while it had no definition (`recordShapedCellUse`). The map is
+        // changed in place, so the snapshot is a copy. A use that a
+        // rolled-back pre-pass recorded must not refuse a later declaration.
+        shapedCellUses:
+          shapedCellUses(r) === undefined
+            ? undefined
+            : new Map(shapedCellUses(r)),
         sumOf: r._sumOf,
         sumVariants: r._sumVariants,
         // REDEFINITION DISCIPLINE — the origin stamp must go back too. The
@@ -928,6 +937,9 @@ export class ComputeEngine implements IComputeEngine {
           changed = true;
         if (after === undefined) delete arities._forwardArity;
         else arities._forwardArity = after;
+        // The uses are a check that a later declaration runs, not a change
+        // of a type, so restoring them does not set `changed`.
+        setShapedCellUses(r, s.shapedCellUses);
         // Sum-sugar bookkeeping (A6): declaration metadata, restored with the
         // rest of the record so a rolled-back pre-pass declaration cannot
         // leave a stale `sumOf`/variant list behind for the compile tier.

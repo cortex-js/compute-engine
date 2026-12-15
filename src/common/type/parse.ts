@@ -7,11 +7,13 @@ import type {
   TypeVariance,
 } from './types.js';
 
-import { isValidType } from './primitive.js';
+import { isValidType, referencesWithoutDefinition } from './primitive.js';
 import { Parser } from './parser.js';
 import { buildTypeFromAST } from './type-builder.js';
+import { collectShapedCellUses, shapedCellUseCount } from './reference.js';
 import {
   TypeVariableError,
+  aliasDefinitionAt,
   freeTypeVariables,
   isReservedTypeName,
   validateDeclaredType,
@@ -289,6 +291,15 @@ function currentResolvedEntry(
       // error, and the record is the same object: check it as well.
       if (isReferenceRecord(value) && value.typeParams !== undefined)
         return undefined;
+      // A record that reaches a reference with no definition (a rollback can
+      // remove a definition after the entry was stored): the parse may have
+      // to record a use of a cell type (`recordShapedCellUse`), which a hit
+      // would skip.
+      if (
+        isReferenceRecord(value) &&
+        referencesWithoutDefinition(value, aliasDefinitionAt).length > 0
+      )
+        return undefined;
     }
     return entry;
   } catch {
@@ -350,10 +361,15 @@ function cacheResolvedResult(
   if (typeResolver.protocolKey !== undefined)
     recording.protocolKey = typeResolver.protocolKey;
 
+  const usesBefore = shapedCellUseCount();
   const r = parseTypeUncached(s, recording, undefined);
   const anchor = deps.values().next().value;
   if (
     forwarded ||
+    // The parse recorded a use of a reference with no definition as a cell
+    // type (`recordShapedCellUse`). A cache hit would not record it again,
+    // after a rollback that removed it.
+    shapedCellUseCount() !== usesBefore ||
     unstable ||
     r.sawForwardRef ||
     r.sawWhereClause ||
@@ -394,24 +410,28 @@ function parseTypeUncached(
   options?: ParseTypeOptions
 ): { type: Type; sawForwardRef: boolean; sawWhereClause: boolean } {
   try {
-    const parser = new Parser(s, {
-      typeResolver,
-      typeVars,
-      allowObjectType: options?.allowObjectType,
+    // A parse that fails records no use of a cell type
+    // (`recordShapedCellUse`).
+    return collectShapedCellUses([], () => {
+      const parser = new Parser(s, {
+        typeResolver,
+        typeVars,
+        allowObjectType: options?.allowObjectType,
+      });
+      const ast = parser.parseType();
+      const type = buildTypeFromAST(ast, typeResolver, typeVars);
+
+      // Polytypes are validated where they are boxed (§7.2). Gated on the
+      // parse having seen a `where` clause: a variable can only be introduced
+      // by one, so a type string without a clause pays nothing.
+      if (parser.sawWhereClause) validateDeclaredType(type, typeResolver);
+
+      return {
+        type,
+        sawForwardRef: parser.sawForwardRef,
+        sawWhereClause: parser.sawWhereClause,
+      };
     });
-    const ast = parser.parseType();
-    const type = buildTypeFromAST(ast, typeResolver, typeVars);
-
-    // Polytypes are validated where they are boxed (§7.2). Gated on the parse
-    // having seen a `where` clause: a variable can only be introduced by one,
-    // so a type string without a clause pays nothing.
-    if (parser.sawWhereClause) validateDeclaredType(type, typeResolver);
-
-    return {
-      type,
-      sawForwardRef: parser.sawForwardRef,
-      sawWhereClause: parser.sawWhereClause,
-    };
   } catch (error) {
     const wrapped = new Error(
       `Failed to parse type \`${s}\`: ${
@@ -484,19 +504,22 @@ export function parseTypePrefix(
     blockFollows?: boolean;
   } & ParseTypeOptions
 ): { type: Type; end: number } {
-  const parser = new Parser(source, {
-    typeResolver,
-    allowTrailing: true,
-    allowWhere: options?.allowWhere ?? false,
-    allowObjectType: options?.allowObjectType,
-    blockFollows: options?.blockFollows ?? false,
-    typeVars,
+  // A parse that fails records no use of a cell type (`recordShapedCellUse`).
+  return collectShapedCellUses([], () => {
+    const parser = new Parser(source, {
+      typeResolver,
+      allowTrailing: true,
+      allowWhere: options?.allowWhere ?? false,
+      allowObjectType: options?.allowObjectType,
+      blockFollows: options?.blockFollows ?? false,
+      typeVars,
+    });
+    const ast = parser.parseTypePrefix();
+    const type = buildTypeFromAST(ast, typeResolver, typeVars);
+    if (parser.sawWhereClause) validateDeclaredType(type, typeResolver);
+    if (options?.allowObjectType === true) assertObjectTypeNotInline(type);
+    return { type, end: parser.endOffset };
   });
-  const ast = parser.parseTypePrefix();
-  const type = buildTypeFromAST(ast, typeResolver, typeVars);
-  if (parser.sawWhereClause) validateDeclaredType(type, typeResolver);
-  if (options?.allowObjectType === true) assertObjectTypeNotInline(type);
-  return { type, end: parser.endOffset };
 }
 
 /**

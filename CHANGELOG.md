@@ -64,6 +64,18 @@
   `Sigma0(n)` at `n = -6` was `NaN`; it is now `4`. The value at `0`
   stays unevaluated.
 
+- **A recursive type alias that is the cell type of its own list with
+  a length is refused when it is declared** (CE-2984).
+  `type alias tree = integer | list<type tree^2>` was accepted, and a
+  function with a `list<tree>` parameter then refused a balanced tree
+  such as `[[[0, 0], [0, 0]]]`. The cells of a list with a length
+  cannot be lists, so the declaration now gives an
+  `invalid-type-declaration` error. Write
+  `type alias tree = integer | list<type tree>`, and check the length
+  where a tree is built. The same check applies when a later alias
+  declaration gives a list definition to a forward reference that a
+  list with a length names as its cell type.
+
 ### Performance
 
 - **The limit at infinity of a sum whose terms each have a limit is
