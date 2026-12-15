@@ -2,6 +2,7 @@ import { clauseRedefinitionMessage } from '../compute-engine/declaration-origin.
 import type { MathJsonExpression } from '../math-json/types.js';
 import { CancellationError, checkDeadline } from '../common/interruptible.js';
 import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
+import { storeAdmission } from '../compute-engine/boxed-expression/effects-inference.js';
 import { widenValueTypes } from '../common/type/widen-value.js';
 import {
   isDictionaryObject,
@@ -3894,14 +3895,11 @@ function compareWithDeclaredType(
   )
     return undefined;
 
-  // A string literal has the static type `string`, and its value is also a
-  // value of the literal type `"<"`: it fits a declared `"<" | ">"`.
+  // A closed literal is judged as the store judges it when the statement
+  // runs (`storeAdmission`): a string literal, typed `string`, fits a
+  // declared `"<" | ">"`, and so does `["a"]` at `list<"a" | "b">` (CE-3022).
   const mismatch = isClosedLiteral
-    ? !valueType.matches(declared) &&
-      !(
-        isString(value) &&
-        ce.type({ kind: 'value', value: value.string }).matches(declared)
-      )
+    ? storeAdmission(ce, value, declared, false) === 'refuse'
     : disjointForAssignment(valueType.type, declared.type);
   return { mismatch, valueType };
 }

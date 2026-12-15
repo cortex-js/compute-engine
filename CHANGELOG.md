@@ -105,9 +105,11 @@
   body ends with a list, as in `[x, y]`, a quick fix rewrites it as
   `(x, y)`.
 
-- **Epsil no longer reports a string literal declared with a type of
-  string literals** (`let c: "<" | ">" = "<"`), which runs without an
-  error.
+- **Epsil no longer reports a literal value declared with a type of string
+  literals** (CE-3022). `let c: "<" | ">" = "<"` and
+  `let l: list<"a" | "b"> = ["a"]` run without an error, and are no longer
+  reported before the program runs. A literal value is now checked before
+  the program runs as it is checked when the program runs.
 
 - **The list-for-tuple quick fix now writes the constructor of a named
   tuple type.** With `type point = tuple<x: real, y: real>`, `move([0, 0])`
