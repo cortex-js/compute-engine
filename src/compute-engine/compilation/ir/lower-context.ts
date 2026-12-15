@@ -876,6 +876,10 @@ export type Lowering = {
    *  value of such a type has a row, so their number of rows is proved
    *  `>= 1` (`positive()`). */
   readonly matrixValues: Set<V>;
+  /** The run-time lengths of the inputs: of the entry, and of each input
+   *  that a user function reads (a parameter of its body, `capture()`).
+   *  No instruction of an arm makes one (CE-3032). */
+  readonly inputLengths: Set<V>;
   branch(
     node: Expression,
     cond: V,

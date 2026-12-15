@@ -117,6 +117,16 @@
 
 ### Resolved Issues
 
+- **More user functions compile in the `strict` mode** (CE-3032). A
+  function whose inferred result is `integer` or `list<integer>` and
+  whose body can be `NaN`, such as `S(u) = If(u < 1, 1)` or a `Max` of a
+  comprehension, was refused; it now compiles with a real result. A
+  function declared with a result `list<number> | number | tuple` now
+  compiles at a call with a list of points, and gives the list of its
+  values. A function that reads an input list in an `If` with no else,
+  `f(x) = If(π < x, I + x)` with `I: list<real>`, now compiles as the
+  same `If` written in place does.
+
 - **A call in a field definition gives `callSiteTypes` evidence**
   (CE-3030). In a Document with the field axis `t`, the value row
   `c = l(a, a + b, t)` gave no `callSiteTypes` for `l`. It now gives

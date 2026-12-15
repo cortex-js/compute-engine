@@ -2458,61 +2458,63 @@ the mask and the arm (`If(3 < L, K)` is `[1, 2]` at `L = [5, 5, 5]`,
 list of numbers or a list of points has, where the condition is false, the list
 of NaN (of points of NaN) of the length of the arm; a length made in the arm
 (`If(0 < x, Range(1, Floor(x)))`) is not visible in the other arm, and declines.
-The interpreter's value there is `Missing`, which `IsMissing`, `Coalesce`,
-`AssertPresent`, `Length` and `Rest` read as absent, and a compiled list is
-never absent: such an `If` compiles only where no operator can tell the list of
-NaN from an absent list (`nanForAbsent()` of `lower.ts`). These places are: the
-result of the program (the root, an arm of such an `If` or `Which`, the last
-expression of such a `Block`); the list that `First`, `Last`, or `At` with
-indexes that are numbers reads (an element is NaN or a point of NaN, the absent
-element); an operand of `Max`, `Min`, or of a `Sum` or a `Product` with no index
-(the value is NaN); an operand of an operator row, the body of a `Sum` or a
-`Product` with an index, or the list that an `At` with a list or a `Range` as
-index reads, when the value of that call is in one of these places too
-(`At(2·If(0 < x, L), 1)`, not `Length(2·If(0 < x, L))`); and an arm of an `If`
-or a `Which`, or the last expression of a `Block`, whose value is in one of
-these places. In any other place (a discharge, `Length`, `Rest`, another list
-operator, a binding, an argument of a function, an element of a list) it
-declines. One boxed `If` in several places must be in such a place each time.
-The value of a name that the program reads (`expression()`) is in such a place
-when each occurrence of the name in the program is (`readers` holds the symbols
-too), and no value of another name and no body of a user function that the
-program reaches has the name (`heldAsAbsent()`); a new name that holds the
-value, or a read of it from another value, checks again each `If` of the entry
-whose list of NaN was already accepted (`nanAccepted`). The conditions, the arms
-and the default are lowered once, before the build, all of them: the interpreter
-evaluates an arm and a later condition only where the selection reaches it, so
-one that is not pure (an effect, a write to a name, an operation that can throw
-such as `AssertPresent`, a loop, a recursive call) declines. Two exceptions
-(CE-1562). A `Range` arm is read at each position (`lo + k·step`) and is never
-built. A list that an arm or a later condition builds (`Map`, `At` of a list of
-indexes) is accepted when it has the length of the first condition, or, in a
-later condition with no scalar condition before it, the length of that
-condition: a build fails only at 2^32 elements or more, the first condition
-exists, and the interpreter evaluates every list condition up to the first
-scalar condition that holds. A build of another length in an arm declines
-(`Which(3 < L, Max(Range(1, x)), True, 0)`). The first condition reached must be
-a list: a scalar condition before it selects its arm whole when it holds, a
-value of another shape (its static type is a union), and declines. Arms are all
-numbers or booleans (with a clause `True`: without one, the interpreter gives
-`Missing`) and flat lists of them, or all points of numbers and lists of points
-(on GLSL a list of points of a constant length is an array of vectors, below;
-another declines). Stated lengths that differ decline (the canonical form
-already gives `incompatible-dimensions` for most); lists of two run-time lengths
-are an error of the interpreter (`incompatible-dimensions` for a later list
-condition that it evaluates, and for an arm of another length where a position
-selects it, of `Which` and of `If` with an `else`). A condition or an arm that
-is an element-wise operation of two lists of run-time lengths compares them
-("Lists") once, before the selection, and its build is accepted
-(`If(L > 0, L·M, 0)`). On JavaScript, outside the bigint mode, each list arm and
-each later list condition whose length, without such a check, is not proved
-equal to the mask's (except in a restriction, which zips them) is compared with
-the mask by the same `agree()`, before the selection, and the length of the
-selection reads that check: `If(N > 0, L, 0)`, `If(N > 0, 2L, 0)`,
-`Which(N > 0, 1, L > 0, 2, True, 0)` and an arm or a mask of a stated length
-beside a run-time one make one check, `If(N > 0, L, M)` and `If(N > 0, L·M, 0)`
-two, `If(L > 0, L + List(1, 2, 3), 0)` reads the one of the arm,
-`If(L > 0, L, 0)` none; a check of the same two lengths is read again
+The length of an input list is not made in the arm, also where a user function
+first reads the input in the arm: it is then a parameter of the body
+(`capture()`, `Lowering.inputLengths`; CE-3032). The interpreter's value there
+is `Missing`, which `IsMissing`, `Coalesce`, `AssertPresent`, `Length` and
+`Rest` read as absent, and a compiled list is never absent: such an `If`
+compiles only where no operator can tell the list of NaN from an absent list
+(`nanForAbsent()` of `lower.ts`). These places are: the result of the program
+(the root, an arm of such an `If` or `Which`, the last expression of such a
+`Block`); the list that `First`, `Last`, or `At` with indexes that are numbers
+reads (an element is NaN or a point of NaN, the absent element); an operand of
+`Max`, `Min`, or of a `Sum` or a `Product` with no index (the value is NaN); an
+operand of an operator row, the body of a `Sum` or a `Product` with an index, or
+the list that an `At` with a list or a `Range` as index reads, when the value of
+that call is in one of these places too (`At(2·If(0 < x, L), 1)`, not
+`Length(2·If(0 < x, L))`); and an arm of an `If` or a `Which`, or the last
+expression of a `Block`, whose value is in one of these places. In any other
+place (a discharge, `Length`, `Rest`, another list operator, a binding, an
+argument of a function, an element of a list) it declines. One boxed `If` in
+several places must be in such a place each time. The value of a name that the
+program reads (`expression()`) is in such a place when each occurrence of the
+name in the program is (`readers` holds the symbols too), and no value of
+another name and no body of a user function that the program reaches has the
+name (`heldAsAbsent()`); a new name that holds the value, or a read of it from
+another value, checks again each `If` of the entry whose list of NaN was already
+accepted (`nanAccepted`). The conditions, the arms and the default are lowered
+once, before the build, all of them: the interpreter evaluates an arm and a
+later condition only where the selection reaches it, so one that is not pure (an
+effect, a write to a name, an operation that can throw such as `AssertPresent`,
+a loop, a recursive call) declines. Two exceptions (CE-1562). A `Range` arm is
+read at each position (`lo + k·step`) and is never built. A list that an arm or
+a later condition builds (`Map`, `At` of a list of indexes) is accepted when it
+has the length of the first condition, or, in a later condition with no scalar
+condition before it, the length of that condition: a build fails only at 2^32
+elements or more, the first condition exists, and the interpreter evaluates
+every list condition up to the first scalar condition that holds. A build of
+another length in an arm declines (`Which(3 < L, Max(Range(1, x)), True, 0)`).
+The first condition reached must be a list: a scalar condition before it selects
+its arm whole when it holds, a value of another shape (its static type is a
+union), and declines. Arms are all numbers or booleans (with a clause `True`:
+without one, the interpreter gives `Missing`) and flat lists of them, or all
+points of numbers and lists of points (on GLSL a list of points of a constant
+length is an array of vectors, below; another declines). Stated lengths that
+differ decline (the canonical form already gives `incompatible-dimensions` for
+most); lists of two run-time lengths are an error of the interpreter
+(`incompatible-dimensions` for a later list condition that it evaluates, and for
+an arm of another length where a position selects it, of `Which` and of `If`
+with an `else`). A condition or an arm that is an element-wise operation of two
+lists of run-time lengths compares them ("Lists") once, before the selection,
+and its build is accepted (`If(L > 0, L·M, 0)`). On JavaScript, outside the
+bigint mode, each list arm and each later list condition whose length, without
+such a check, is not proved equal to the mask's (except in a restriction, which
+zips them) is compared with the mask by the same `agree()`, before the
+selection, and the length of the selection reads that check: `If(N > 0, L, 0)`,
+`If(N > 0, 2L, 0)`, `Which(N > 0, 1, L > 0, 2, True, 0)` and an arm or a mask of
+a stated length beside a run-time one make one check, `If(N > 0, L, M)` and
+`If(N > 0, L·M, 0)` two, `If(L > 0, L + List(1, 2, 3), 0)` reads the one of the
+arm, `If(L > 0, L, 0)` none; a check of the same two lengths is read again
 (`If(N > 0, L, 0) + If(N > 0, L, 1)` makes one), and a mask and an arm of two
 stated lengths decline. A check throws also where no position selects the arm,
 and where a scalar condition that holds comes before the later list condition,
@@ -3682,12 +3684,15 @@ tuple; a result that is a tuple of such elements or of real or integer scalars
 (`tuple<unknown, unknown>`, `tuple<number, unknown>`, `tuple<any, any>`) takes a
 point body of that length. With an unconstrained result (no result declaration,
 `any`, `unknown` or `value`), the lowered body can also settle a list under the
-same conditions as `list<unknown>` below. A result declared `number` still
-excludes a list. A result declared `tensor` has no stated rank. A flat numeric
-list in the lowered body settles the rank and the lane, as in
-`G(t) = H(X(t), Y(t)) / g(t)` in `neyret/37c316659d`. The declaration alone does
-not settle a recursive call or an input. A result that is a list of elements of
-no stated type (`list<unknown>`, `list<unknown^3>`,
+same conditions as `list<unknown>` below. So can a union of shapes whose list
+arm admits the list (`list<list<any> | number | tuple> | number | tuple`, the
+result of a function of a point or a list of points, at a call that binds a list
+of points; CE-3032): a flat list of numbers or booleans, or a list of points. A
+result declared `number` still excludes a list. A result declared `tensor` has
+no stated rank. A flat numeric list in the lowered body settles the rank and the
+lane, as in `G(t) = H(X(t), Y(t)) / g(t)` in `neyret/37c316659d`. The
+declaration alone does not settle a recursive call or an input. A result that is
+a list of elements of no stated type (`list<unknown>`, `list<unknown^3>`,
 `list<tuple<unknown, unknown>^9>`, as the engine infers it for parameters of no
 stated type: `v(a, b) := [a, b]`) is the shape of the body, lowered with the
 parameter types of the first call: a flat list of numbers or booleans, or a list
@@ -4084,11 +4089,17 @@ list of reals, its parameter on the real lane, is another version of the binding
 each call of a function with such a parameter are lowered before the function is
 chosen. With `function g(H: list<integer>) -> real { H[1] }`, `g(L)` of
 `L: list<real>` and `f(n) = g([n, 1])` at n = 2.5 are `2.5`; `g(L) + g(M)` with
-`M: list<integer>` calls two functions. A result `integer`, declared or inferred
-by the engine (`function g(H: list<integer>) { H[1] }` is typed
-`(list<integer>) -> integer`), declines a real body ("a body of g that is not
-integer"); a recursive call that returns to the lane that called it declines as
-above.
+`M: list<integer>` calls two functions. A declared result `integer` declines a
+real body ("a body of g that is not integer"). A result `integer` or
+`list<integer>` that the engine inferred
+(`function g(H: list<integer>) { H[1] }` is typed `(list<integer>) -> integer`)
+takes the real lane of a real body (CE-3032), so `g(L)` of `L: list<real>`
+compiles. The usual source of such a body is the absent value of an `If` with no
+else, of a `Which` with no `True` clause or of a `Max` of a list, which the
+engine types as an implicit marker and compiled code gives as NaN:
+`S(u) := If(u < 1, 1)` has a real result. A recursive call that took the integer
+result keeps the decline, and a recursive call that returns to the lane that
+called it declines as above.
 
 The pass `inline` (`passes.ts`, before `cse` and `invariants`) replaces a call
 in the body of a `loop`, a `build` or a `filter` with a copy of the callee's

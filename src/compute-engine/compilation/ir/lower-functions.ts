@@ -2700,8 +2700,28 @@ export function functionLowering(
         // p: any has the shape of the list bound to p. A number result
         // still excludes lists. Records keep the body's own type.
         const recordList = t.lane === 'record' && t.shape.length === 1;
+        // A union of shapes that admits a list of the elements of the body
+        // (`list<number> | number | tuple`, of a function of a point or a
+        // list of points; CE-3032) leaves that list to the body as well.
+        const element =
+          axis === 1
+            ? 'tuple'
+            : t.lane === 'boolean'
+              ? 'boolean'
+              : t.lane === 'real' || t.lane === 'integer'
+                ? 'number'
+                : undefined;
         const unconstrained =
-          r === undefined || r === 'unknown' || r === 'any' || r === 'value';
+          r === undefined ||
+          r === 'unknown' ||
+          r === 'any' ||
+          r === 'value' ||
+          (typeof r === 'object' &&
+            r.kind === 'union' &&
+            loose(r) &&
+            element !== undefined &&
+            t.shape.length === (axis === 1 ? 2 : 1) &&
+            isSubtype(`list<${element}>`, r));
         // An open result can keep a matrix's fixed width. Only the
         // outer length can cross a call as a run-time value.
         const openMatrix =
@@ -2764,13 +2784,28 @@ export function functionLowering(
               ? `a body of \`${e.operator}\` that is not a scalar or a point of numbers (a result of no stated type)`
               : `a body of \`${e.operator}\` that is not \`${engineTypeToString(r!)}\``
           );
+        // An inferred integer result of a real body (CE-3032) takes the
+        // real lane of the body, unless a recursive call took the integer
+        // one. The usual source is the absent value of an `If` with no
+        // else, of a `Which` with no `True` clause or of a `Max` of a list,
+        // an implicit marker of the engine type and NaN in compiled code;
+        // a real argument at a parameter of integers is another.
+        const realBody =
+          sig.inferredResult &&
+          t.lane === 'real' &&
+          fn.recursive.length === 0 &&
+          !fn.guess &&
+          !fn.assumed;
         // The shape of the body, past a run-time length.
         const fixed = list?.shape[0] === 'run-time' ? 1 : 0;
         if (
           list !== undefined &&
           (cx.tuples.get(body) !== tuple ||
             t.shape.length !== list.shape.length ||
-            !isSubLane(t.lane, list.lane) ||
+            !(
+              isSubLane(t.lane, list.lane) ||
+              (realBody && list.lane === 'integer')
+            ) ||
             !sameShape(
               t.shape.slice(fixed),
               list.shape.slice(fixed) as number[],
@@ -2795,6 +2830,13 @@ export function functionLowering(
             literal,
             `a body of \`${e.operator}\` of a constant length, where its recursive call takes a list of a run-time length (declare the length in the result type)`
           );
+        if (
+          realBody &&
+          t.shape.length === 0 &&
+          fn.result?.lane === 'integer' &&
+          fn.result.shape.length === 0
+        )
+          fn.result = scalarType('real');
         // A real body of a complex result is converted.
         const v = fn.guess
           ? cx.widen(body, 'real')
@@ -3943,15 +3985,19 @@ export function functionLowering(
         `the function \`${fn.ir.source}\` reads the input \`${name}\` of type \`${engineTypeToString(t)}\`, which is not a scalar or a list of numbers of a stated length`,
         hasUnsettledShape(t) ? UNSETTLED_SHAPE : undefined
       );
-    const v = runtime
-      ? param(fn.ir, name, {
-          lane: ir.lane,
-          shape: [
-            { v: param(fn.ir, name, { lane: 'integer', shape: [] }, true) },
-            ...(ir.shape.slice(1) as number[]),
-          ],
-        })
-      : param(fn.ir, name, ir as IRType);
+    // Its length is a parameter of the body: an arm that first reads the
+    // input does not make it (`If` with no else, CE-3032).
+    const length = runtime
+      ? param(fn.ir, name, { lane: 'integer', shape: [] }, true)
+      : undefined;
+    if (length !== undefined) cx.inputLengths.add(length);
+    const v =
+      length !== undefined
+        ? param(fn.ir, name, {
+            lane: ir.lane,
+            shape: [{ v: length }, ...(ir.shape.slice(1) as number[])],
+          })
+        : param(fn.ir, name, ir as IRType);
     if (runtime && points) cx.tuples.set(v, 1);
     if (ir.lane === 'rows') {
       cx.rowsParams.add(v);
