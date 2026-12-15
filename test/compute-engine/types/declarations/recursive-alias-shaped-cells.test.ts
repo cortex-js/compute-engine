@@ -197,6 +197,20 @@ describe('CE-2984: a refused declaration leaves no use behind', () => {
     expect(() => declare(ce, 'b', 'list<integer>')).not.toThrow();
   });
 
+  test('a declaration refused after the parse of its parameter bounds records no use', () => {
+    const ce = new ComputeEngine();
+    declare(ce, 'holder', 'list<type b>');
+    // `T` is unused, so the declaration is refused after its bound
+    // `list<b^2>` recorded a use of `b`.
+    expect(() =>
+      ce.declareType('bad', 'integer', {
+        alias: true,
+        typeParams: 'T: list<b^2>',
+      })
+    ).toThrow(/never used/);
+    expect(() => declare(ce, 'b', 'list<integer>')).not.toThrow();
+  });
+
   test('a parse cached before a rollback records the use again', () => {
     const ce = new ComputeEngine();
     declare(ce, 'z', 'list<type b>');
@@ -224,6 +238,24 @@ describe('CE-2984: a use through a generic alias keeps its arguments', () => {
       ].join('\n')
     );
     expect(found.join()).toMatch(/can be a value of the type alias `C`/);
+  });
+
+  test('a list with a length whose cell is an applied alias that denotes a list is refused', () => {
+    // `A` denotes `list<integer>` once `C` is declared, so `list<A^2>` is
+    // refused when it is spelled.
+    const found = errors(
+      new ComputeEngine(),
+      [
+        'type alias A = type B<list<integer>>',
+        'type alias B<T> = type C<T>',
+        'type alias C<U> = U',
+        'type alias shaped = list<A^2>',
+        '1',
+      ].join('\n')
+    );
+    expect(found.join()).toMatch(/cannot be lists/);
+    // The advice reads the definition of `A` at its arguments.
+    expect(found.join()).toContain('list<list<integer>>');
   });
 
   test('two arms that apply one alias to different arguments are both kept', () => {

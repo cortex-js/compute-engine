@@ -81,7 +81,6 @@ import {
   declarationOf,
   forwardArities,
   recordShapedCellUse,
-  removeShapedCellUses,
   shapedCellUses,
 } from '../common/type/reference.js';
 import {
@@ -1169,11 +1168,18 @@ export function declareType(
   // (`ce.bindImport()`) is replaced, as an import of a value is, and put
   // back when the declaration fails; a program that imports the name and
   // declares it is refused at its import.
+  // The uses of a cell type that the declaration records
+  // (`recordShapedCellUse`), in the bounds of its parameters and in its body,
+  // are journaled, so that a declaration that fails removes them: a later
+  // declaration of the record must not be checked against them.
   replacingImport(
     ce,
     name,
     (declarationScope(ce) as Scope | undefined) ?? ce.context.lexicalScope,
-    () => declareTypeInScope(ce, name, type, options)
+    () =>
+      collectShapedCellUses([], () =>
+        declareTypeInScope(ce, name, type, options)
+      )
   );
 }
 
@@ -1436,15 +1442,8 @@ function declareTypeInScope(
   if (fromStatement)
     (record as { _declaredByStatement?: boolean })._declaredByStatement = true;
 
-  /** The uses of a cell type that the body parse records
-   * (`recordShapedCellUse`). */
-  const newShapedCellUses: [TypeReference, string][] = [];
-
   /** Undo the placeholder: a declaration that failed declares nothing. */
   const rollbackTypeHalf = (): void => {
-    // The uses that the body of this declaration recorded go too: a later
-    // declaration of the record must not be checked against them.
-    removeShapedCellUses(newShapedCellUses);
     if (fulfillsForwardRef) {
       // The record is the forward reference's own; restoring it means putting
       // it back to the unfulfilled state, not removing it — the types holding
@@ -1483,22 +1482,18 @@ function declareTypeInScope(
         : typeof type === 'string'
           ? // A2 — the clause is PRE-SEEDED into the body parse, so `T` reads
             // as a type variable rather than as an unknown type name.
-            // The uses of a cell type that the body records are journaled, so
-            // that a rollback removes them.
-            collectShapedCellUses(newShapedCellUses, () =>
-              parseType(type, ce._typeResolver, params, {
-                // A NOMINAL declaration is the one route that may spell an
-                // `object{…}` layout. Every other parse refuses the form with
-                // `object-type-not-inline`, and this parse still refuses one
-                // NESTED inside the body (`type T = list<object{…}>`), which is
-                // inline by the same rule. A structural ALIAS is excluded too:
-                // an object type is nominal, and two aliases of one layout
-                // would be interchangeable — the subtyping between object types
-                // Appendix B rules out. See `docs/TYPE_SYSTEM_ROADMAP.md`
-                // Appendix B, "Declaring an object type".
-                allowObjectType: alias !== true,
-              })
-            )
+            parseType(type, ce._typeResolver, params, {
+              // A NOMINAL declaration is the one route that may spell an
+              // `object{…}` layout. Every other parse refuses the form with
+              // `object-type-not-inline`, and this parse still refuses one
+              // NESTED inside the body (`type T = list<object{…}>`), which is
+              // inline by the same rule. A structural ALIAS is excluded too:
+              // an object type is nominal, and two aliases of one layout
+              // would be interchangeable — the subtyping between object types
+              // Appendix B rules out. See `docs/TYPE_SYSTEM_ROADMAP.md`
+              // Appendix B, "Declaring an object type".
+              allowObjectType: alias !== true,
+            })
           : type;
 
     // The STRUCTURAL routes — a `Type` object or a `BoxedType`, which a host
@@ -1642,7 +1637,8 @@ function declareTypeInScope(
   }));
   for (const { spelling, cells } of shapedCells) {
     if (cells === undefined) continue;
-    if (cellTypeMayCarryDimensions(cells, new Set([name]))) continue;
+    if (cellTypeMayCarryDimensions(cells, new Set([name]), aliasDefinitionAt))
+      continue;
     rollbackTypeHalf();
     throw new Error(
       `The cells of a list with dimensions cannot be lists, but a cell of \`${spelling}\` can be a value of the type alias \`${name}\`, whose definition holds a list (\`${typeToString(cells)}\`). Write the list without a length (\`list<T>\`), and check the length where a value is built`

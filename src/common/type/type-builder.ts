@@ -55,6 +55,7 @@ import type { TypeVariableErrorCode } from './instantiate.js';
 import { typeToString } from './serialize.js';
 import {
   applyTypeReference,
+  noteShapedCellCheck,
   recordForwardArity,
   recordShapedCellUse,
 } from './reference.js';
@@ -92,9 +93,16 @@ function checkTensorCells(
   cells: Type,
   outer?: BuiltDimensions
 ): void {
-  if (cellTypeMayCarryDimensions(cells)) {
+  if (cellTypeMayCarryDimensions(cells, undefined, aliasDefinitionAt)) {
     // A reference with no definition passes the test for now. Record the
     // use, so that the declaration that defines it applies the test again.
+    if (
+      typeof cells === 'object' &&
+      (cells.kind === 'reference' ||
+        cells.kind === 'union' ||
+        cells.kind === 'intersection')
+    )
+      noteShapedCellCheck();
     const pending = referencesWithoutDefinition(cells, aliasDefinitionAt);
     if (pending.length > 0) {
       const spelling =
@@ -110,7 +118,8 @@ function checkTensorCells(
   const spelled =
     outer === undefined ? `tensor<${cellText}>` : `${head}<${cellText}^…>`;
   // The advice reads the definition of an alias (`Row` for
-  // `vector<integer^3>` gives `matrix<integer^(2x3)>`).
+  // `vector<integer^3>` gives `matrix<integer^(2x3)>`), at its arguments
+  // when the alias is generic, as the test above does.
   let shapeCells = cells;
   for (let i = 0; i < 16; i++) {
     if (
@@ -120,7 +129,7 @@ function checkTensorCells(
       shapeCells.def === undefined
     )
       break;
-    shapeCells = shapeCells.def;
+    shapeCells = aliasDefinitionAt(shapeCells) ?? shapeCells.def;
   }
   const nested = nestedListSpelling(shapeCells, outer);
   const merged = mergedShapeSpelling(shapeCells, outer);
