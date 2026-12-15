@@ -340,6 +340,7 @@ import {
   boxBignumResult,
   awaitedOperandOptions,
   parseLatexString,
+  callsImpureHostOperator,
 } from '../boxed-expression/utils.js';
 import {
   checkTypeConstructorNamespace,
@@ -12070,8 +12071,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Solve(x^(2a) - 3x^a + 2 == 0, x)',
       ],
       canonical: (ops, { engine: ce }) => canonicalSolve(ce, ops),
-      evaluate: (ops, { engine: ce, expression }) =>
-        evaluateSolve(ce, unknownAtEvaluation(ce, ops, expression)),
+      // An equation that calls a host function declared with an effect
+      // stays unsolved (`callsImpureHostOperator()`); the values of the
+      // unknowns are not read. The result has the shape of every other
+      // unsolved `Solve`: its equation in canonical form (`evaluateSolve()`).
+      evaluate: (ops, { engine: ce, expression }) => {
+        const solveOps = unknownAtEvaluation(ce, ops, expression);
+        const eq = solveOps[0];
+        const unknowns = new Set(solveOps.slice(1).flatMap((s) => s.symbols));
+        if (eq !== undefined && callsImpureHostOperator(eq.canonical, unknowns))
+          return ce._fn('Solve', [eq.canonical, ...solveOps.slice(1)]);
+        return evaluateSolve(ce, solveOps);
+      },
     },
 
     FindRoot: {

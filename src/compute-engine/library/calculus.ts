@@ -54,6 +54,7 @@ import {
   reduceParseHeads,
   reduceKeyedRead,
   reduceHostCalls,
+  callsImpureHostOperator,
 } from '../boxed-expression/utils.js';
 import {
   isAbsentArithmeticOperand,
@@ -8305,6 +8306,12 @@ volumes
         const operand = reduceParseHeads(ops[0].canonical);
         if (holdsKindValue(operand)) return undefined;
 
+        // A call of a host function declared with an effect stays as it is,
+        // and so does the derivative (`callsImpureHostOperator()`). The
+        // values of the differentiation variables are not read.
+        const variableNames = new Set(ops.slice(1).flatMap((p) => p.symbols));
+        if (callsImpureHostOperator(operand, variableNames)) return undefined;
+
         // The differentiation variable(s) are bound by `D`: a same-named global
         // assignment (`x := 5`) must not substitute into the result. Shield
         // them across the whole evaluation — the final `.evaluate()` of the
@@ -9218,6 +9225,21 @@ volumes
       },
 
       evaluate: (ops, { engine: ce, numericApproximation, expression }) => {
+        // An integrand that calls a host function declared with an effect
+        // stays unevaluated, under `evaluate()` and `N()` alike
+        // (`callsImpureHostOperator()`). The values of the integration
+        // variables are not read.
+        const integrationNames = new Set(
+          ops
+            .slice(1)
+            .flatMap((l) => (isFunction(l, 'Limits') ? l.op1 : l).symbols)
+        );
+        if (
+          ops[0] !== undefined &&
+          callsImpureHostOperator(ops[0].canonical, integrationNames)
+        )
+          return undefined;
+
         // A lone symbol that holds a formula, with no limit that names a
         // variable, is read as its value (`loneSymbolFormula()`): with
         // `G := sin(x)`, `\int_0^1 G` is the integral of `sin(x)` over
@@ -11595,6 +11617,11 @@ volumes
           engine,
           loneFormulaLiteral(engine, f) ?? f
         );
+
+        // A function that calls a host function declared with an effect
+        // stays as it is, and so does the limit, on the symbolic and the
+        // numeric route alike (`callsImpureHostOperator()`).
+        if (callsImpureHostOperator(f)) return undefined;
 
         // The body of a user function called in the body of the limit is
         // read by name: a free symbol of the body with the name of the limit

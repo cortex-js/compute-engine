@@ -235,6 +235,153 @@ describe('a call of a host operator that stays as it is for another reason', () 
     expect(impure.ce.box(solve as never).evaluate().json).toEqual(solve);
   });
 
+  // CE-3001. `D`, `Integrate`, `Solve` and `Limit` stay unevaluated when
+  // their operand calls an operator that is not pure, and do not run its
+  // handler, as `Expand` does.
+  test.each([
+    [['D', ['Multiply', 'x', ['Out', 2]], 'x']],
+    [['Integrate', ['Multiply', ['Out', 2], 'x'], 'x']],
+    [['Integrate', ['Out', 2], ['Limits', 'x', 0, 1]]],
+    [['Solve', ['Add', ['Out', 2], -4], 'x']],
+    [['Limit', ['Function', ['Add', ['Out', 2], 'x'], 'x'], 0]],
+  ])('an operator that is not pure in %j', (expr) => {
+    const { ce, calls } = engine({ pure: false });
+    // An unsolved `Solve` holds its equation in canonical form.
+    const boxed = ce.box(expr as never);
+    const unevaluated = ce.function(boxed.operator, [
+      boxed.op1.canonical,
+      ...boxed.ops!.slice(1),
+    ]).json;
+    expect(boxed.evaluate().json).toEqual(unevaluated);
+    expect(boxed.N().json).toEqual(unevaluated);
+    expect(calls.n).toBe(0);
+  });
+
+  test('a user function that calls an operator that is not pure', () => {
+    const { ce, calls } = engine({ pure: false });
+    ce.assign('h', ce.box(['Function', ['Multiply', 't', ['Out', 2]], 't']));
+    for (const expr of [
+      ['D', ['h', 'x'], 'x'],
+      ['Integrate', ['h', 'x'], 'x'],
+      ['Solve', ['Add', ['h', 'x'], -4], 'x'],
+    ]) {
+      const boxed = ce.box(expr as never);
+      expect(boxed.evaluate().json).toEqual(boxed.json);
+    }
+    expect(calls.n).toBe(0);
+  });
+
+  test('a symbol whose value calls an operator that is not pure', () => {
+    const { ce, calls } = engine({ pure: false });
+    ce.assign('G', ce.box(['Multiply', 'x', ['Out', 2]]));
+    for (const expr of [
+      ['D', 'G', 'x'],
+      ['Solve', ['Add', 'G', -4], 'x'],
+      ['Integrate', ['Multiply', 'G', 'x'], 'x'],
+    ]) {
+      const boxed = ce.box(expr as never);
+      expect(boxed.evaluate().json).toEqual(boxed.json);
+    }
+    expect(calls.n).toBe(0);
+  });
+
+  test('a call that is not pure in a held operand', () => {
+    const { ce, calls } = engine({ pure: false });
+    const solve = ce.box([
+      'Solve',
+      ['Simplify', ['Add', 'x', ['Out', 2]]],
+      'x',
+    ] as never);
+    expect(solve.evaluate().operator).toBe('Solve');
+    expect(calls.n).toBe(0);
+  });
+
+  test('the value of the variable is not read', () => {
+    const { ce, calls } = engine({ pure: false });
+    ce.assign('y', ce.box(['Multiply', 2, ['Out', 2]]));
+    const solve = ce.box(['Solve', ['Add', 'y', -2], 'y'] as never);
+    expect(solve.evaluate().json).toEqual(['List', 2]);
+    const derivative = ce.box(['D', ['Power', 'y', 2], 'y'] as never);
+    expect(derivative.evaluate().json).toEqual(['Multiply', 2, 'y']);
+    expect(calls.n).toBe(0);
+  });
+
+  test('a value in a dictionary that calls an operator that is not pure', () => {
+    const { ce, calls } = engine({ pure: false });
+    const value = ['Multiply', 'x', ['Out', 2]];
+    const dict = ['Dictionary', ['Tuple', "'value'", value]];
+    const d = ce.box(['D', ['Field', dict, "'value'"], 'x'] as never);
+    expect(d.evaluate().operator).toBe('D');
+    expect(calls.n).toBe(0);
+  });
+
+  test('a call boxed before its function is declared', () => {
+    const ce = new ComputeEngine();
+    const calls = { n: 0 };
+    const limit = ce.box(['Limit', ['Function', ['F', 'x'], 'x'], 0]);
+    ce.declare('F', {
+      signature: '(real) -> real',
+      pure: false,
+      evaluate: ([t]) => {
+        calls.n += 1;
+        return t.mul(t);
+      },
+    });
+    expect(limit.N().operator).toBe('Limit');
+    expect(calls.n).toBe(0);
+  });
+
+  test('a call whose canonical handler declines', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Raw', { canonical: () => null } as never);
+    const solve = ce.box(['Solve', ['Raw', 'x'], 'x'] as never);
+    expect(solve.evaluate().operator).toBe('Solve');
+  });
+
+  test('the bare name of an operator that is not pure in a Limit', () => {
+    const ce = new ComputeEngine();
+    const calls = { n: 0 };
+    ce.declare('F', {
+      signature: '(real) -> real',
+      pure: false,
+      evaluate: ([t]) => {
+        calls.n += 1;
+        return t.mul(t);
+      },
+    });
+    const limit = ce.box(['Limit', 'F', 0]);
+    expect(limit.N().json).toEqual(limit.json);
+    // A name whose value is the operator.
+    ce.assign('g', ce.box('F'));
+    const alias = ce.box(['Limit', ['Function', ['g', 'x'], 'x'], 0]);
+    expect(alias.N().operator).toBe('Limit');
+    expect(calls.n).toBe(0);
+  });
+
+  test('the derivative of an operator that is not pure', () => {
+    const ce = new ComputeEngine();
+    const calls = { n: 0 };
+    ce.declare('F', {
+      signature: '(real) -> real',
+      pure: false,
+      evaluate: ([t]) => {
+        calls.n += 1;
+        return t.mul(t);
+      },
+    });
+    const derivative = ce.box(['Derivative', 'F']).evaluate();
+    expect(derivative.json).toEqual(['Derivative', 'F', 1]);
+    expect(calls.n).toBe(0);
+    // `NIntegrate` evaluates the function at sample points.
+    const integral = ce.box([
+      'NIntegrate',
+      ['Function', ['F', 'x'], 'x'],
+      0,
+      1,
+    ]);
+    expect(integral.N().re).toBeCloseTo(1 / 3, 10);
+  });
+
   // The value is an error only in its canonical form: `Sin` has one operand.
   test('a handler that gives an invalid expression, not canonical', () => {
     const ce = new ComputeEngine();

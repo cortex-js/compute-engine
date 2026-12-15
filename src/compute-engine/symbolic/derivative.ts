@@ -43,6 +43,7 @@ import {
   reduceClosedFormCall,
   withValueShield,
   functionLiteralOfSymbol,
+  isImpureHostDefinition,
 } from '../boxed-expression/utils.js';
 import {
   isShadowOf,
@@ -1071,6 +1072,9 @@ function userFunctionBody(
     if (body !== undefined) return body;
   }
   if (fn.operatorDefinition?.lazy) return undefined;
+  // The handler of a function that is not pure is not run: its value at
+  // wildcards is not its body (`callsImpureHostOperator()`).
+  if (isImpureHostDefinition(fn.operatorDefinition)) return undefined;
   const wildcards =
     args.length === 1
       ? [ce.symbol('_')]
@@ -1981,6 +1985,9 @@ export function derivative(
     if (!fn.isValid) return undefined;
     appliedForm = true;
   } else if (isSymbol(fn) && fn.operatorDefinition) {
+    // The handler of an operator that is not pure is not run: its value at
+    // `_` is not its body (`callsImpureHostOperator()`).
+    if (isImpureHostDefinition(fn.operatorDefinition)) return undefined;
     // Look up a finished result BEFORE the normalization below. The
     // normalization evaluates `f(_)`, and that call declares the parameter of
     // `f` in a new activation scope. The declaration advances the engine's

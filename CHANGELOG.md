@@ -8,6 +8,16 @@
   `y` can still become a point. Declare `y` as a `vector` or a `matrix`
   to get the matrix product.
 
+- **`D`, `Integrate`, `Solve` and `Limit` do not run a host function
+  declared `pure: false` in their operand** (CE-3001). They stay
+  unevaluated, as `Expand(x * Out(2))` keeps `Out(2)`. With `Out`
+  declared `pure: false` and a handler that returns `x^2`,
+  `D(x * Out(2), x)` ran the handler twice and gave `3x^2`; it is now
+  `D(x * Out(2), x)`. This applies under `N()` too, to a user function
+  whose body calls such a function, and to a symbol whose value calls
+  one (`G := x * Out(2)`, then `D(G, x)`). `NIntegrate` and `NLimit`
+  still evaluate the function at sample points.
+
 - **A function with a `broadcastable<T>` parameter, applied to a
   restricted list, gives `Missing` when the restriction is false**
   (CE-2117). With `f := (x: broadcastable<real>) ↦ 2x`,

@@ -54,6 +54,7 @@ import {
   isAbsentSymbol,
   isDictionary as isDictionaryNode,
   numericValue,
+  readBinding,
 } from './type-guards.js';
 import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
 import { isTransitivelyPure } from './transitive-purity.js';
@@ -493,6 +494,103 @@ function canReduceHostCall(expr: Expression): boolean {
   if (isLibraryOperator(expr)) return false;
   if (expr.symbols.length > 0 || !expr.isPure) return false;
   return true;
+}
+
+/**
+ * Whether `def` is the definition of an operator with a JavaScript
+ * `evaluate` handler that is not pure (`ce.declare('Out', { pure: false,
+ * evaluate })`). A user function defined by a function literal is not one:
+ * its body is read from the literal, and its handler is not run to find it.
+ */
+export function isImpureHostDefinition(
+  def: BoxedOperatorDefinition | undefined
+): boolean {
+  if (def?.evaluate === undefined) return false;
+  const marks = def as { _isLambda?: boolean; _standardLibrary?: boolean };
+  if (marks._isLambda || marks._standardLibrary) return false;
+  return !def.pure;
+}
+
+/**
+ * Whether `expr` holds a call of an operator outside the standard library
+ * whose handler is not pure (`isImpureHostDefinition()`), directly, in the
+ * body of a user function that it calls or names, or in the value of a
+ * symbol that holds a formula (`G := x·Out(2)`), at any depth. A bare name
+ * of such an operator (`Limit(F, 0)`) counts too. `D`, `Integrate`,
+ * `Solve` and `Limit` stay unevaluated for such an operand. They evaluate
+ * their operand, or its calls, at wildcards or at sample points, which would
+ * run the effect, and the value of the call is not the expression that it
+ * stands for: the preparation of an operand does not run a declared effect
+ * (`reduceHostCall()`), and `Expand(x·Out(2))` keeps `Out(2)` as it is.
+ *
+ * The value of a symbol named in `variables` is not read: the operator
+ * binds these names (the unknowns of `Solve`, the variable of `D`), and
+ * their assigned values do not apply.
+ *
+ * A call of a library operator with an effect (`Random()`) is not tested:
+ * the algorithms have rules for these. The walk visits each node of a
+ * shared graph, and each body of a user function, once. A node that a lazy
+ * operator holds (`Simplify(x + Out(2))` in a `Solve`) is not canonical and
+ * is bound to no definition yet: its canonical form is read.
+ */
+export function callsImpureHostOperator(
+  expr: Expression,
+  variables: ReadonlySet<string> = EMPTY_NAME_SET,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (seen.has(expr)) return false;
+  seen.add(expr);
+  if (!expr.isCanonical && !expr.isStructural) {
+    // A canonical form that is not canonical either (a call whose
+    // `canonical` handler declines) is a new object at each read, so the
+    // walk would not end: its evaluation is not known, and it counts as a
+    // call that is not pure.
+    const canonical = expr.canonical;
+    if (!canonical.isCanonical && !canonical.isStructural) return true;
+    return callsImpureHostOperator(canonical, variables, seen);
+  }
+  // A dictionary holds its values outside its operands.
+  if (isDictionaryNode(expr))
+    return expr.values.some((x) => callsImpureHostOperator(x, variables, seen));
+  if (isSymbol(expr)) {
+    if (variables.has(expr.symbol)) return false;
+    // A symbol held by a lazy operator can be structural: it is bound to
+    // no definition yet.
+    // A name boxed before its definition was made reads the definition
+    // that its name resolves to (`readBinding()`).
+    const bound = expr.isCanonical ? expr : expr.canonical;
+    const binding = readBinding(bound);
+    if (binding !== undefined && 'operator' in binding)
+      return isImpureHostDefinition(binding.operator);
+    const body =
+      functionLiteralOfSymbol(expr) ??
+      valueDefinitionOfOccurrence(expr)?.value ??
+      (binding !== undefined && 'value' in binding
+        ? binding.value.value
+        : undefined);
+    return body !== undefined && callsImpureHostOperator(body, variables, seen);
+  }
+  if (!isFunction(expr)) return false;
+  // A call boxed before its function was declared reads the definition
+  // that its head resolves to (`readBinding()`).
+  const binding = readBinding(expr);
+  if (
+    binding !== undefined &&
+    'operator' in binding &&
+    !isLibraryOperator(expr) &&
+    isImpureHostDefinition(binding.operator)
+  )
+    return true;
+  // The body of a called user function, or the value of the name of the
+  // call when it holds another function (`g := F`, then `g(x)`).
+  const callee =
+    userFunctionLiteral(expr) ??
+    (binding !== undefined && 'value' in binding
+      ? binding.value.value
+      : undefined);
+  if (callee !== undefined && callsImpureHostOperator(callee, variables, seen))
+    return true;
+  return expr.ops.some((x) => callsImpureHostOperator(x, variables, seen));
 }
 
 /**

@@ -1227,13 +1227,14 @@ describe('Function call frames are activations of the literal binding', () => {
     const ce = new ComputeEngine();
     const frames: any[] = [];
     ce.declare('BmIntProbe', {
-      signature: '() -> number',
-      // The probe records the scope it is evaluated in, so it is NOT pure.
-      // Declaring it impure also keeps compile-time constant folding from
-      // evaluating the argument-free `BmIntProbe()` subtree once, at compile
-      // time, outside any call frame — which would replace the activation
-      // frames this test inspects with a single non-activation record.
-      pure: false,
+      signature: '(number) -> number',
+      // The probe records the scope it is evaluated in. It takes the
+      // variable as its argument, so compile-time constant folding does not
+      // evaluate the subtree once, at compile time, outside any call frame,
+      // which would replace the activation frames this test inspects with a
+      // single non-activation record. It is not declared `pure: false`:
+      // `Integrate` stays unevaluated for an integrand that calls such an
+      // operator (CE-3001).
       evaluate: () => {
         const binding = ce.context.lexicalScope?.bindings.get('x');
         frames.push(binding && 'value' in binding ? binding.value : undefined);
@@ -1242,7 +1243,7 @@ describe('Function call frames are activations of the literal binding', () => {
     });
     const integral: any = ce.box([
       'Integrate',
-      ['Add', ['Power', 'x', 2], ['BmIntProbe']],
+      ['Add', ['Power', 'x', 2], ['BmIntProbe', 'x']],
       ['Limits', 'x', 0, 1],
     ]);
     const literal = integral.op1;
