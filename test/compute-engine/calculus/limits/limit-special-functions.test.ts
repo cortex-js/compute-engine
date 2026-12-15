@@ -239,6 +239,27 @@ describe('SATURATING & RADICAL LIMITS AT INFINITY', () => {
     ).toBe(true);
   });
 
+  // CE-1283: when each term of a sum has a finite limit, the limit of the sum
+  // is the sum of those limits, with no growth comparison between the terms.
+  // The comparisons of the Erf term with the decaying terms of the χ²-tail
+  // antiderivative computed nested limits of log differences: about 16,600
+  // steps, against about 160 for the limits of the terms.
+  test('the χ²-tail antiderivative takes its limit term by term (CE-1283)', () => {
+    const engine = new ComputeEngine();
+    const body = engine.parse(
+      '3\\sqrt{2}\\sqrt{\\pi}\\operatorname{erf}(\\frac{\\sqrt{2}}{2}\\sqrt{x}) - 6e^{-x/2}\\sqrt{x} - 2e^{-x/2}x^{3/2}'
+    );
+    const l = engine.withStepBudget({ steps: 2000 }, () =>
+      engine
+        .function('Limit', [
+          engine.function('Function', [body, 'x']),
+          engine.PositiveInfinity,
+        ])
+        .evaluate()
+    );
+    expect(l.isSame(engine.parse('3\\sqrt{2}\\sqrt{\\pi}'))).toBe(true);
+  });
+
   test('Erfc saturates: Erfc(x)→0, Erfc(−x)→2', () => {
     expect(lim(['Erfc', 'x'], INF).evaluate().isSame(ce.Zero)).toBe(true);
     expect(lim(['Erfc', 'x'], NEGINF).evaluate().isSame(ce.number(2))).toBe(

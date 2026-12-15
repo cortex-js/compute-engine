@@ -36,6 +36,13 @@
 
 ### Performance
 
+- **The limit at infinity of a sum whose terms each have a limit is
+  faster** (CE-1283). The limit of
+  `3√2·√π·Erf(√y/√2) − 6e^{−y/2}√y − 2e^{−y/2}y^{3/2}` as `y → ∞` took
+  about 1.2 s; it now takes about 30 ms. So the integral
+  `\int_x^\infty y^{3/2} e^{-y/2} dy`, with the extra integration rules
+  loaded, takes about 0.2 s instead of about 2 s.
+
 - **Reading the type of a call of a recursive function is faster when the
   function returns a value paired with its recursive call** (CE-1508). With
   `P` declared `(unknown, unknown) -> unknown` and

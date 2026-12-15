@@ -347,13 +347,86 @@ function limitAtPosInfPrepared(
   // `simplify` is otherwise helpful at infinity (the leading-order rewrite
   // handles sums); at a finite point it can distribute a quotient into a sum
   // and defeat L'Hôpital, so the finite path keeps the structure instead.
-  const r = limitAtPosInf(g.simplify(), x, ce, depth);
+  const s = g.simplify();
+  const bySum = sumOfTermLimitsAtPosInf(s, x, ce, depth);
+  if (bySum !== undefined) return bySum;
+  const r = limitAtPosInf(s, x, ce, depth);
   if (r !== undefined) return r;
   // The strategies at infinity read the growth of the terms, and they do
   // not see a product such as `x·(e^{1/x} − 1)`, whose factors go to `+∞`
   // and to 0. The series of the function with `x = 1/u` at `u = 0` gives
   // its exact limit (1) when that series has no negative power.
   return constantTermAtInfinity(g, x, ce);
+}
+
+/**
+ * The limit of a sum as x → +∞ from the limits of its terms, before the
+ * leading-order rewrite: the sum of the limits when each one is finite, and
+ * `+∞` (or `−∞`) when each limit is finite or that infinity. Returns
+ * `undefined` when `e` is not a sum, when a term has no limit here, and for
+ * `∞ − ∞`; `limitAtPosInf()` then decides.
+ *
+ * The leading-order rewrite compares the growth of each pair of terms, and
+ * a comparison that the growth levels do not settle computes the limit of a
+ * log difference. For the antiderivative of `y^{3/2}·e^{−y/2}`, whose terms
+ * are an `Erf` term and two terms that decay, these comparisons took about
+ * 1.2 s, while the limit of each term takes a few milliseconds.
+ *
+ * Only a limit outside a growth comparison (`growthNesting` is 0) takes
+ * this path. In a comparison, the sum is a log difference whose terms
+ * usually tend to `+∞` and `−∞`, so the limits of its terms are computed
+ * for nothing.
+ */
+function sumOfTermLimitsAtPosInf(
+  e: Expression,
+  x: string,
+  ce: ComputeEngine,
+  depth: number
+): Expression | undefined {
+  if (e.operator !== 'Add' || growthNesting > 0 || depth >= MAX_DEPTH)
+    return undefined;
+  const limits = termLimitsAtPosInf(oo(e), x, ce, depth);
+  if (limits === undefined) return undefined;
+  const { finite, infinite } = limits;
+  if (infinite.length === 0) {
+    // An `Add` expression, not `.add()`: `.add()` changes a sum of exact
+    // numbers such as `√3 + √5` to a float.
+    return ce.function('Add', finite).evaluate();
+  }
+  const sign = infinite[0].sign;
+  if (sign === 0 || infinite.some((t) => t.sign !== sign)) return undefined;
+  return sign > 0 ? ce.PositiveInfinity : ce.NegativeInfinity;
+}
+
+/**
+ * The limits of the terms of a sum as x → +∞: the finite limits, and each
+ * term whose limit is an infinity, with the sign of that infinity (0 when it
+ * has no sign). `undefined` when a term has no limit here, or a limit that
+ * is not a definite value.
+ */
+function termLimitsAtPosInf(
+  terms: ReadonlyArray<Expression>,
+  x: string,
+  ce: ComputeEngine,
+  depth: number
+):
+  | {
+      finite: Expression[];
+      infinite: { term: Expression; sign: 1 | -1 | 0 }[];
+    }
+  | undefined {
+  const finite: Expression[] = [];
+  const infinite: { term: Expression; sign: 1 | -1 | 0 }[] = [];
+  for (const term of terms) {
+    const l = limitAtPosInf(term, x, ce, depth + 1);
+    if (l === undefined) return undefined;
+    if (l.isInfinity === true) {
+      const sign = l.isPositive === true ? 1 : l.isNegative === true ? -1 : 0;
+      infinite.push({ term, sign });
+    } else if (isDefiniteValue(l)) finite.push(l);
+    else return undefined;
+  }
+  return { finite, infinite };
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -1664,20 +1737,17 @@ function limitAtPosInf(
     // The finite limits are added with an `Add` expression, not with the
     // `.add()` method: `.add()` changes a sum of exact numbers such as
     // `√3 + √5` to a float.
-    const finite: Expression[] = [];
-    let posInf = 0;
-    let negInf = 0;
-    let firstInfinite: { term: Expression; sign: number } | undefined;
-    for (const t of oo(e)) {
-      const l = limitAtPosInf(t, x, ce, depth + 1);
-      if (!l) return undefined;
-      if (l.isInfinity === true) {
-        if (l.isNegative === true) negInf++;
-        else posInf++;
-        firstInfinite ??= { term: t, sign: l.isNegative === true ? -1 : 1 };
-      } else if (isDefiniteValue(l)) finite.push(l);
-      else return undefined;
-    }
+    const limits = termLimitsAtPosInf(oo(e), x, ce, depth);
+    if (limits === undefined) return undefined;
+    const { finite } = limits;
+    // An infinity with no sign counts as `+∞` here.
+    const infinite = limits.infinite.map(({ term, sign }) => ({
+      term,
+      sign: sign < 0 ? -1 : 1,
+    }));
+    const posInf = infinite.filter((t) => t.sign > 0).length;
+    const negInf = infinite.length - posInf;
+    const firstInfinite = infinite[0];
     // ∞ − ∞: the terms that tend to infinity have the same order (the
     // leading-order rewrite dropped the others), as in `(ln(x + 1))^{11/10}
     // − 2·(ln x)^{11/10}`. With `t` the first such term, the sum is
