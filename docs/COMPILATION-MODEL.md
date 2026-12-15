@@ -1210,7 +1210,13 @@ a function defined outside that scope, whose body reads the name as a free
 name or as a library operator of the same name, then reads the input. A
 name whose value cannot be hidden (a constant, a function, a type inferred
 from an assigned value) makes the compilation decline
-(`withSymbolicInputs()`, `compilation/vars-inputs.ts`). A name of the
+(`withSymbolicInputs()`, `compilation/vars-inputs.ts`). For a type inferred
+from a value, the message gives that type and the `inputs` option, which
+takes the name with a type that holds that type or is held by it (any
+numeric type for a numeric one); the example of the message has `real` for
+each real scalar, element of a tuple or element of a list (a point row `S = (1, 2, 3)`, of type
+`tuple<integer, integer, integer>`: `inputs: { S: "tuple<real, real, real>" }`,
+CE-3036). A name of the
 option that the compilation does not read (in the expression, in the bodies
 it calls, in the values it reads) has no effect: it is not refused, and it
 takes no part in the choice of the scope. A host can list every name that
@@ -1534,6 +1540,25 @@ The sliders allow `0 ≤ N ≤ o`. At `o = 0` the sum gives scalar zero, at
 `N = o > 0` it adds only numbers, and at `N < o` it can give a list.
 The host can specialize the bounds before compilation or use the interpreter.
 Replacing the scalar arms with constant lists would change the result shape.
+
+On GLSL the length of a list is part of its shape: a shader has no array
+of a length known only at run time, as a result or as a value inside the
+program. A list whose length comes from an input declines, with the
+operation `rangecount` named in the error (a scalar reduction of such a
+list can compile, under "The compiler"). In Tycho's `neyret/2iywqrrvuz`,
+with `N: integer` (a slider from 0 to 5) and `a, t: real`, the family
+`(cos(a), 0) + (3·Range(−N, N) + cos(t))·(cos(a), sin(a)) + (0, sin(t))`
+is a list of `2N + 1` points. JavaScript compiles it, and GLSL declines. A
+bound on `N` does not settle the length: at `N = 3` the interpreter gives
+7 points, and a list of 11 points, the length at `N = 5`, is not its
+value. The host has two remedies. It can replace
+`N` with its current value and compile again when the slider changes the
+count. Or it can compile one element, with the range variable as an
+input: `(cos(a), 0) + (3j + cos(t))·(cos(a), sin(a)) + (0, sin(t))` with
+`j: integer` compiles on GLSL, and the host draws it once for each `j`
+from `−N` to `N`, with no new compilation when `N` changes. At `j = −1`,
+`a = 0.3` and `t = 0.5` it gives `(−1.0723, −0.1478)`, the first point
+of the interpreter's list at `N = 1`.
 
 A fold of the elements of a collection (a `Sum` or a `Product` of
 one collection, a `Reduce` or a `Scan` by `Add` or `Multiply`) declines in
@@ -3183,7 +3208,12 @@ over the elements of its lists, one quadrature per element, when the body is
 element by element in lists that do not read the variable: each node of list
 type that reads the variable is a row of the library that threads over its
 operands, a `Block` of one expression, an `If` or a `Which` of scalar
-conditions, or an `Integrate` of such a body (a nested integral). The lists
+conditions, an `Integrate` of such a body (a nested integral), or a call of
+a user function that the interpreter maps over each list argument (only a
+parameter declared `broadcastable<T>`: `∫₀¹ y·c(y, E) dy`; CE-3038), whose element
+is the call with the element of each list. The variable is a scalar there,
+also when the engine types it `broadcastable<number>` from its use as such
+an argument. A parameter that takes the list whole declines. The lists
 and the bounds are read once; lists of different lengths throw, where the
 interpreter leaves the integral unevaluated. A scalar part that reads one of
 the lists (`Sum(E)` beside `Sin(x + E)`) declines. A sample that is not finite of a product with an exponential

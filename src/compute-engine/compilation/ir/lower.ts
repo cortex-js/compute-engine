@@ -9521,6 +9521,7 @@ function lowerOnce(
     nonnegative: (v) => nonnegative(v),
     positive: (v) => positive(v),
     matrixValues,
+    inputLengths,
     branch,
     withFrame,
     region,

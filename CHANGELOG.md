@@ -16,7 +16,7 @@
   0 can be `NaN`** (CE-3009). The samples there do not tell such an
   integral from one that diverges slowly, and the value they gave was
   often wrong: `\int_{1000}^{1000.5} (1000.5-x)^{-0.999}(1+100(1000.5-x))
-  dx` was `65.38 ± 0.84`, and the integral is `1049.22`; it is now `NaN`.
+  dx` was `65.38 ± 0.84`, and the integral isj `1049.22`; it is now `NaN`.
   The integral is computed again with that bound at 0, and that result
   is used when it has a value.
 
@@ -148,6 +148,30 @@
   `let v = join(filter(characters("abcde"), keep), ["z"])` and
   `let v = append(filter(characters("abcde"), keep), "z")` now call `keep`
   5 times, not 10.
+- **The decline of a `symbolic` name whose type was inferred from its
+  value gives that type and the `inputs` option** (CE-3036). For a point
+  `S = (1, 2, 3)`, the message said to declare `S` as `real`, which
+  loses the shape of the point. It now gives the type
+  `tuple<integer, integer, integer>` and the example
+  `inputs: { S: "tuple<real, real, real>" }`: with `S` in `inputs`, the
+  compilation takes it as an input.
+
+- **A host compile handler sees the list given to a parameter of no
+  stated type** (CE-3034). With `c(l) = At(l, LessEqual(l, l))` called
+  with a list of numbers, `context.typeOf(l)` in the handler of `At` was
+  the type of the parameter, which proves no list; it is now
+  `list<number>`. A call with a list and a call with a point get
+  separate answers of the handler.
+
+- **More user functions compile in the `strict` mode** (CE-3032). A
+  function whose inferred result is `integer` or `list<integer>` and
+  whose body can be `NaN`, such as `S(u) = If(u < 1, 1)` or a `Max` of a
+  comprehension, was refused; it now compiles with a real result. A
+  function declared with a result `list<number> | number | tuple` now
+  compiles at a call with a list of points, and gives the list of its
+  values. A function that reads an input list in an `If` with no else,
+  `f(x) = If(π < x, I + x)` with `I: list<real>`, now compiles as the
+  same `If` written in place does.
 
 - **The LaTeX of a derivative of `e`, `i` or another library constant
   reads back** (CE-3027). `Derivative(ExponentialE, 4)` was written
@@ -371,6 +395,17 @@
   `[[0, 0], [0, 0]]` for a tree with two leaves.
 
 ### Improvements
+
+- **JavaScript compiles an integral whose list integrand calls a function
+  with a `broadcastable<T>` parameter** (CE-3038). With
+  `g: (t: broadcastable<number>, e: broadcastable<number>) -> number`,
+  `g(t, e) := t + e^2` and `E: list<real>`,
+  `\int_0^1 g(y, yE)\,dy` declined ("a list integrand that is not
+  element by element"). It now runs one quadrature per element of `E`,
+  as the interpreter maps `g` over the list: `[0.83, 1.83]` for
+  `E = [1, 2]`. A parameter that takes the list whole still declines.
+  The interpreter's value of `\int_0^1 y\,g(y, E)\,dy` is now the list of
+  the integrals of the elements, `[0.83, 2.33]`; it stayed unevaluated.
 
 - **JavaScript can compile a helper that maps over a generic collection**
   (CE-3026). With `N: list<real>`, a helper `q(v) = Map(Sin, v)` can

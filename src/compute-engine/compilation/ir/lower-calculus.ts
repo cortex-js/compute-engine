@@ -34,6 +34,7 @@ import {
   type Lowering,
   type LowerOptions,
 } from './lower-context.js';
+import { callMapsAt } from './lower-functions.js';
 import { parameterName, type listLowering } from './lower-lists.js';
 
 type CalculusContext = {
@@ -579,7 +580,9 @@ export function calculusLowering(
    *  name of `vars` (the variables of the integrals around it) is a `Block`
    *  of one expression, an `If` or a `Which` of scalar conditions, an
    *  `Integrate` of a function literal of one parameter (added to
-   *  `integrals`), or a row of the library that threads over its operands.
+   *  `integrals`), a row of the library that threads over its operands, or
+   *  a call of a user function that maps over each of its list arguments
+   *  (`callMapsAt()`).
    *  A list that reads none of `vars` is a list operand (`leaves`); a
    *  scalar is kept (`scalars`); an `If` or a `Which` sets
    *  `arms.conditional`. */
@@ -592,18 +595,38 @@ export function calculusLowering(
     arms: { conditional: boolean }
   ): boolean => {
     const rank = rankOf(x);
-    if (rank === undefined) return false;
-    if (rank === 0) {
+    // A variable of an integral is a real number, whatever type the engine
+    // inferred for it from its uses (`broadcastable<number>` as the
+    // argument of a parameter of that type, CE-3038).
+    const variable = (y: Expression) => isSymbol(y) && vars.has(y.symbol);
+    if (rank === 0 || variable(x)) {
       scalars.push(x);
       return true;
     }
     if (![...facts(x).names].some((n) => vars.has(n))) {
+      if (rank !== 1) return false;
       leaves.push(x);
       return true;
     }
-    if (!isFunction(x) || !isLibrary(x)) return false;
+    // A node that reads a variable and has no settled rank (`tensor`, the
+    // type of `y·c(y, E)` when `y` is a `broadcastable<number>`) is settled
+    // by the cases below: each of its operands is a scalar, a list operand
+    // or a list element by element in them.
+    if (!isFunction(x)) return false;
     const each = (ys: readonly Expression[], within = vars) =>
       ys.every((y) => elementPlan(y, within, leaves, integrals, scalars, arms));
+    if (!isLibrary(x)) {
+      // A call of a user function of list type that the interpreter maps
+      // over each list argument, one call per element (CE-3038): its
+      // element is the call with the element of each list, whatever its
+      // body.
+      const binding = userBinding(x);
+      if (rank === undefined || binding === undefined) return false;
+      const maps = callMapsAt(x, binding.literal);
+      return x.ops.every(
+        (y, i) => (rankOf(y) === 0 || variable(y) || maps(i)) && each([y])
+      );
+    }
     const scalar = (y: Expression) => {
       if (rankOf(y) !== 0) return false;
       scalars.push(y);

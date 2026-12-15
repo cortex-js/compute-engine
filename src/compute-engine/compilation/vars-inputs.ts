@@ -19,6 +19,7 @@ import type { BoxedType } from '../../common/type/boxed-type.js';
 import { isSealedImportValue } from '../boxed-expression/prepared-import-binding.js';
 import type { Type } from '../../common/type/types.js';
 import { isSubtype } from '../../common/type/subtype.js';
+import { typeToString } from '../../common/type/serialize.js';
 
 /**
  * The names of the `inputs` option of the compilation in progress, each
@@ -476,12 +477,61 @@ export function symbolicInputsRead(
           ? `is a constant.`
           : holdsFunction
             ? `holds a function, which compiled code cannot take as an input.`
-            : `has no declared type, so its value cannot be left out. ` +
-              `Declare its type, for example with ` +
-              `\`ce.declare("${name}", "real")\`.`),
+            : inferredTypeAdvice(name, v, option)),
     });
   }
   return names;
+}
+
+/**
+ * The end of the message of a decline of `name`, a name of `option` whose
+ * definition `v` has a type inferred from its value. The message gives that
+ * type: the type that a host gives in `inputs` must hold it or be held by
+ * it (`isTypedInputValue()`), and a point (`tuple<real, real, real>`) is
+ * not a `real` (CE-3036). The example of the message widens the real cells
+ * of a scalar, a tuple or a list to `real` (`realCells()`), because the value that the host gives later
+ * can be outside the inferred type (`2.5` for `S = (1, 2, 3)`).
+ */
+function inferredTypeAdvice(
+  name: string,
+  v: BoxedValueDefinition,
+  option: 'symbolic' | 'inputs'
+): string {
+  const type = v.type.toString();
+  const start =
+    `has no declared type, so its value cannot be left out: its type ` +
+    `\`${type}\` was inferred from its value. `;
+  if (option === 'inputs')
+    return (
+      start +
+      `The type that \`inputs\` gives it must hold \`${type}\` or be held ` +
+      `by it.`
+    );
+  const key = /^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name);
+  const example = JSON.stringify(typeToString(realCells(v.type.type)));
+  return (
+    start +
+    `Give its type in the \`inputs\` option instead of \`symbolic\`, for ` +
+    `example \`inputs: { ${key}: ${example} }\`.`
+  );
+}
+
+/**
+ * `t` with `real` for each scalar of a type held by `real`, when that
+ * scalar is `t`, an element of a tuple or the elements of a list (a record
+ * or another kind keeps its type): a type that holds `t`, so `inputs`
+ * accepts it for a definition of type `t`.
+ */
+function realCells(t: Type): Type {
+  if (isSubtype(t, 'real')) return 'real';
+  if (typeof t !== 'object') return t;
+  if (t.kind === 'tuple')
+    return {
+      ...t,
+      elements: t.elements.map((e) => ({ ...e, type: realCells(e.type) })),
+    };
+  if (t.kind === 'list') return { ...t, elements: realCells(t.elements) };
+  return t;
 }
 
 /**

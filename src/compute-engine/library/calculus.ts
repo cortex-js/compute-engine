@@ -4340,6 +4340,10 @@ function threadingPlan(
   e: Expression,
   names: ReadonlyArray<string>
 ): ThreadingPlan | null | undefined {
+  // An integration variable is a number, whatever type the engine inferred
+  // for it from its uses (`broadcastable<number>` as the argument of a
+  // parameter of that type, CE-3038).
+  if (isSymbol(e) && names.includes(e.symbol)) return null;
   if (!typeCouldBeCollection(e.type.type)) return null;
 
   if (isFunction(e, 'Block')) {
