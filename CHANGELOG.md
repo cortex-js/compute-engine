@@ -134,6 +134,13 @@
 
 ### Resolved Issues
 
+- **A predicate with side effects runs once per element when a filtered
+  collection is joined to another or extended by `append`** (CE-3033). With
+  `keep` counting its calls,
+  `let v = join(filter(characters("abcde"), keep), ["z"])` and
+  `let v = append(filter(characters("abcde"), keep), "z")` now call `keep`
+  5 times, not 10.
+
 - **The LaTeX of a derivative of `e`, `i` or another library constant
   reads back** (CE-3027). `Derivative(ExponentialE, 4)` was written
   `\exponentialE^{(4)}`, which reads as a power of `e`;

@@ -743,11 +743,14 @@ export function walkedElements(
  * the count of each of its sources, and its count is at most the count of
  * each source (`map((x) => 2x, filter(1..3, keep))`), and so does a view of
  * `VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE` (`take(filter(1..3, keep), 5)`),
- * whose count is at most one more than the count of its source. Such a
- * count is never a `bigint` (a walk counts its elements in a number, a
- * comprehension reads a `bigint` domain count as unknown, and the count of
- * a `Map` or of such a view is unknown when the count of a source is
- * unknown), so the handler loses no test of size. It loses only the
+ * whose count is at most one more than the count of its source. A `Join`
+ * reads the count of each of its operands, and an `Append` the count of the
+ * collection it extends (`join(filter(1..3, keep), [9])`). Such a count is
+ * never a `bigint` (a walk counts its elements in a number, a comprehension
+ * reads a `bigint` domain count as unknown, the count of a `Map` or of such
+ * a view is unknown when the count of a source is unknown, and the count of
+ * a `Join` or of an `Append` is a number), so the handler loses no test of
+ * size. It loses only the
  * allocation test before the walk of `ArrayFrom`; the walk is tested as it
  * grows.
  */
@@ -769,8 +772,13 @@ function countIsReadByWalk(xs: Expression): boolean {
       return comprehensionClausesAreImpure(xs.ops.slice(1));
     case 'Map':
       return xs.ops.slice(1).some(countIsReadByWalk);
+    case 'Join':
+      return xs.ops.some(countIsReadByWalk);
   }
-  if (VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE.has(xs.operator))
+  if (
+    xs.operator === 'Append' ||
+    VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE.has(xs.operator)
+  )
     return countIsReadByWalk(xs.op1);
   return false;
 }
@@ -778,9 +786,11 @@ function countIsReadByWalk(xs: Expression): boolean {
 /**
  * For a collection whose count is read by a walk (`countBeforeListing()`):
  * whether that walk evaluates all that a walk of the elements of `xs`
- * evaluates. It does for a `Filter`, a `TakeWhile` and a `DropWhile`, and for
- * a view whose count follows such a source. A walk of the elements of a `Map`
- * also applies its callback, and one of a comprehension evaluates its body.
+ * evaluates. It does for a `Filter`, a `TakeWhile` and a `DropWhile`, for
+ * a view whose count follows such a source, and for a `Join` or an `Append`
+ * whose every operand is such a collection or is transitively pure. A walk
+ * of the elements of a `Map` also applies its callback, and one of a
+ * comprehension evaluates its body.
  */
 export function countWalkEvaluatesElements(xs: Expression): boolean {
   if (!isFunction(xs)) return false;
@@ -789,6 +799,11 @@ export function countWalkEvaluatesElements(xs: Expression): boolean {
     case 'TakeWhile':
     case 'DropWhile':
       return true;
+    case 'Join':
+    case 'Append':
+      return xs.ops.every(
+        (op) => countWalkEvaluatesElements(op) || isTransitivelyPure(op)
+      );
   }
   return (
     VIEWS_WHOSE_COUNT_FOLLOWS_THE_SOURCE.has(xs.operator) &&

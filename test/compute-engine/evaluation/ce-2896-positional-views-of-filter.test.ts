@@ -239,6 +239,45 @@ describe('CE-3003: the last elements of a filter, and a join of a filtered strin
 });
 
 //
+// CE-3033. The count of a `Join` reads the count of each of its operands, and
+// the count of an `Append` the count of the collection it extends. A list of
+// such a view over a `Filter` read that count, which walked the `Filter`, and
+// then walked it again for the elements:
+// `join(filter(characters("abcde"), keep), ["z"])` called `keep` 10 times.
+//
+describe('CE-3033: a join or an append of a filter applies the callback once per element', () => {
+  test.each<[string, string, string]>([
+    // The witness of the issue.
+    [
+      'join(filter(characters("abcde"), keep), ["z"])',
+      'j != "a"',
+      '(["b","c","d","e","z"], 5)',
+    ],
+    [
+      'append(filter(characters("abcde"), keep), "z")',
+      'j != "a"',
+      '(["b","c","d","e","z"], 5)',
+    ],
+    ['join([0], filter(1..3, keep))', 'j > 1', '([0,2,3], 3)'],
+    ['join(filter(1..3, keep), filter(1..2, keep))', 'j > 1', '([2,3,2], 5)'],
+    // A view of a filter as an operand, and a view of the join.
+    ['join(take(filter(1..5, keep), 2), [9])', 'j > 1', '([2,3,9], 3)'],
+    ['reverse(join(filter(1..3, keep), [9]))', 'j > 1', '([9,3,2], 3)'],
+    ['map((x) => 2x, append(filter(1..3, keep), 9))', 'j > 1', '([4,6,18], 3)'],
+    // A consumer reads the view once.
+    ['sum(append(filter(1..3, keep), 9))', 'j > 1', '(14, 3)'],
+    // A join of sets.
+    [
+      'join(filter(set(1, 2, 3), keep), set(3, 4))',
+      'j != 2',
+      '(Set(1, 3, 4), 3)',
+    ],
+  ])('let v = %s with keep(j) = %s', (view, predicate, expected) => {
+    expect(run(`let v = ${view}; (v, calls)`, predicate)).toBe(expected);
+  });
+});
+
+//
 // CE-2964. A full materialization from JavaScript
 // (`evaluate({ materialization: true })`) of a view whose count is read by a
 // walk of a `Filter` read the emptiness and the count of the view, and then
@@ -283,6 +322,9 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
     ['Drop(f, 2)', (f) => ['Drop', f, 2], '[3,4,5]', '5'],
     ['Rest(f)', (f) => ['Rest', f], '[2,3,4,5]', '5'],
     ['Reverse(f)', (f) => ['Reverse', f], '[5,4,3,2,1]', '5'],
+    // CE-3033: a join and an append.
+    ['Join(f, [9])', (f) => ['Join', f, ['List', 9]], '[1,2,3,4,5,9]', '5'],
+    ['Append(f, 9)', (f) => ['Append', f, 9], '[1,2,3,4,5,9]', '5'],
   ])('%s', (_, view, value, calls) => {
     expect(materialize(view)).toEqual([value, calls]);
   });
@@ -374,12 +416,11 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
   test.each(['sync', 'async'] as const)(
     '%s keeps only the second and fourth calls at the size limit',
     async (route) => {
-      const result = await materializeOn(
-        route,
-        (f) => ['Take', f, 2],
-        2,
-        ['Equal', ['Mod', 'calls', 2], 0]
-      );
+      const result = await materializeOn(route, (f) => ['Take', f, 2], 2, [
+        'Equal',
+        ['Mod', 'calls', 2],
+        0,
+      ]);
       expect(result).toEqual(['[2,4]', '4', '0']);
     }
   );
@@ -423,15 +464,18 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
         expect(result).toEqual(['[8,10]', '5', '2']);
       });
 
-      test.each([2, 5])('the body reads the same count at cap %i', async (cap) => {
-        const result = await materializeOn(
-          route,
-          (f) => ['Map', ['Function', ['Add', 'calls', 'j'], 'j'], f],
-          cap,
-          ['Greater', 'j', 3]
-        );
-        expect(result).toEqual(['[9,10]', '5', '0']);
-      });
+      test.each([2, 5])(
+        'the body reads the same count at cap %i',
+        async (cap) => {
+          const result = await materializeOn(
+            route,
+            (f) => ['Map', ['Function', ['Add', 'calls', 'j'], 'j'], f],
+            cap,
+            ['Greater', 'j', 3]
+          );
+          expect(result).toEqual(['[9,10]', '5', '0']);
+        }
+      );
 
       test('a shorter map input bounds the result', async () => {
         const result = await materializeOn(
