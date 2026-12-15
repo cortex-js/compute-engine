@@ -219,15 +219,6 @@ length(repeat(7, 20000))
 The cap applies only to materialization. An operation applied to each element
 of a lazy collection (such as `+` over a range) is not limited by it.
 
-When JavaScript requests the full result with
-`evaluate({ materialization: true })` or
-`evaluateAsync({ materialization: true })`, a map over one filtered list
-or a comprehension with one unguarded clause can check the size by
-filtering the input once. If the predicate writes a variable, the body
-sees its value after filtering. If the result exceeds the cap, the body
-does not run. A `Take` of a mapped list that requests at most the cap
-can stop as soon as it has enough matches.
-
 ## Element types
 
 The type of a collection includes the type of its elements: `list<integer>`,
