@@ -220,7 +220,19 @@ worktree_busy() {
   local owner
   owner="$(cat "$WT_OWNER" 2>/dev/null)"
   [ -n "$owner" ] && [ "$owner" != "$$" ] && kill -0 "$owner" 2>/dev/null &&
-    ps -p "$owner" -o command= 2>/dev/null | grep -q 'ci-nightly.sh'
+    process_command "$owner" | grep -q 'ci-nightly.sh'
+}
+
+# process_command PID: prints the command line of process PID. Git Bash and
+# Linux give it in /proc/PID/cmdline (arguments separated by NUL); the `ps`
+# of Git Bash has no `-o`, so `ps -o command=` serves only macOS, which has
+# no /proc.
+process_command() {
+  if [ -r "/proc/$1/cmdline" ]; then
+    { tr '\0' ' ' < "/proc/$1/cmdline"; } 2>/dev/null
+  else
+    ps -p "$1" -o command= 2>/dev/null
+  fi
 }
 
 # claim_worktree: returns 1 when a live run still uses WT. Otherwise removes
