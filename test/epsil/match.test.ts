@@ -895,3 +895,49 @@ describe('EPSIL MATCH — the location of an error in a case', () => {
     expect(run(source).diagnostics).toEqual([]);
   });
 });
+
+describe('Epsil pattern constraints', () => {
+  test('a malformed constraint reports only the bad operand', () => {
+    expect(diagnostics('match x { :bad => 1; _ => 0 }')).toEqual([
+      'type-annotation-error',
+    ]);
+    expect(diagnostics('match x { n in => n; _ => 0 }')).toEqual([
+      'expression-expected',
+    ]);
+  });
+
+
+  test.each([
+    ['match 4 { = 2 + 2 => 1; _ => 0 }', '1'],
+    ['match pi { = pi => 1; _ => 0 }', '1'],
+    ['match 2.5 { :integer => 1; :real => 2 }', '2'],
+    ['match 2.5 { in 1..3 => 1; 1..3 => 2 }', '2'],
+    ['match 2 { in set(1, 2) => 1; _ => 0 }', '1'],
+    ['let xs = [3, 5]; match 4 { in xs => 1; _ => 0 }', '0'],
+    ['let hi = 5; match 4 { n in 1..hi if n > 2 => n; _ => 0 }', '4'],
+    ['match (pi, 3, 2) { (= pi, :integer, n in 1..3) => n; _ => 0 }', '2'],
+    ['match (1, 2) { (:integer, :integer) => 1; _ => 0 }', '1'],
+    ['match [1, 4] { [in 1..3, in 1..3] => 1; _ => 0 }', '0'],
+    ['match {x: 3} { {x: :integer} => 1; _ => 0 }', '1'],
+    ['match sin(1) { sin(:integer) => 1; _ => 0 }', '1'],
+    ['if let (:integer, n in 1..3) = (3, 2) { n } else { 0 }', '2'],
+    ['let matchSubject_1 = 7; match 3 { :integer => matchSubject_1 }', '7'],
+  ])('%s', (source, expected) => {
+    expect(diagnostics(source)).toEqual([]);
+    expect(run(source).value.toString()).toBe(expected);
+  });
+
+  test.each([
+    'match x { = pi => 1; :integer => 2; in xs => 3; _ => 0 }',
+    'match x { (:integer, n in 1..hi) if n > 1 => n; _ => 0 }',
+    'match x { sin(= pi) => 1; sin(:real) => 2; _ => 0 }',
+    'match x { :!error => 1; _ => 0 }',
+    'if let [in xs, :integer] = items { 1 }',
+    'while let n in 1..3 = x { break }',
+  ])('round trip %s', (source) => {
+    const printed = serializeEpsil(parseEpsil(source)[0]);
+    expect(printed).not.toContain('matchSubject_');
+    expect(diagnostics(printed)).toEqual([]);
+    expect(validEpsil(printed)).toEqual(validEpsil(source));
+  });
+});

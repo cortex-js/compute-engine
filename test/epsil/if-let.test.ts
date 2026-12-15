@@ -456,7 +456,7 @@ describe('EPSIL IF LET — serialize (the lowering spells back as if let)', () =
       'if let 1 | 2 = n {"low"} else {"other"}'
     );
     expect(roundTrip('if let == limit = n { "at" }')).toBe(
-      'if let == limit = n {"at"}'
+      'if let = limit = n {"at"}'
     );
     expect(roundTrip('if let 1..5 = n { "small" }')).toBe(
       'if let 1 .. 5 = n {"small"}'

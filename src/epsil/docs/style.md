@@ -267,12 +267,12 @@ labels, subtyping, and callback checks.
 
 ## Pattern matching
 
-**A bare name binds; pin a value with `==`.** `match x { Pi => … }` binds a
+**A bare name binds; pin a value with `=`.** `match x { Pi => … }` binds a
 new variable named `pi`. To compare against a value, pin it.
 
 ```epsil
 classify(x) = match x {
-  == pi => "pi"
+  = pi => "pi"
   0 => "zero"
   n if n > 0 => "positive"
   _ => "other"

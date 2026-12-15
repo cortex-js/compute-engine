@@ -2035,13 +2035,13 @@ export function serializeEpsil(
   // A single `match` case: `pattern [if guard] => body`.
   function serializeMatchCase(expr: MathJsonExpression): FormattingBlock {
     const args = operands(expr);
-    const pattern = serializePattern(args[0] ?? 'Nothing');
+    const raw = args[0] ?? 'Nothing';
     const hasGuard = args.length >= 3;
     const guard = hasGuard ? args[1] : null;
     const body = hasGuard ? args[2] : args[1];
-    const parts: (string | FormattingBlock)[] = [pattern];
-    if (guard !== null && guard !== undefined)
-      parts.push(' if ', serializeExpression(guard));
+    const { annotations, rest } = patternAnnotations(raw, guard, body, false);
+    const parts: (string | FormattingBlock)[] = [serializePattern(raw, annotations)];
+    if (rest !== null) parts.push(' if ', serializeExpression(rest));
     // The case arrow is the mapsto arrow, so it takes the same fancy
     // spelling: a fancy-printed program uses `⇒` for both roles.
     parts.push(
@@ -2051,17 +2051,18 @@ export function serializeEpsil(
     return fmt.line(...parts);
   }
 
-  // Serialize a MathJSON pattern back to Epsil pattern syntax. The inverse of
-  // the parser's `patternize` pass. `typed` maps a binding name to the type
-  // text of its `name: type` annotation — the `if let` spelling folds a
-  // case's `MatchesType` guard conjuncts back onto their bindings this way
-  // (see `typedBindingAnnotations`); a `match` case keeps printing the guard.
+  type PatternAnnotations = ReadonlyMap<string, FormattingBlock>;
+
   function serializePattern(
     p: MathJsonExpression,
-    typed?: ReadonlyMap<string, string>
+    typed?: PatternAnnotations
   ): FormattingBlock {
     const h = operator(p);
-    if (h === 'Pin') return fmt.line('== ', serializeExpression(operand(p, 1)));
+    if (h === 'Pin') {
+      const value = operand(p, 1);
+      const text = serializeExpression(value);
+      return fmt.line('= ', operatorInfo(value) ? fmt.line('(', text, ')') : text);
+    }
     if (h === 'Alternatives') {
       const alts = operands(p);
       const parts: (string | FormattingBlock)[] = [];
@@ -2138,14 +2139,9 @@ export function serializeEpsil(
       if (s.startsWith('___')) return fmt.text('...' + s.slice(3));
       if (s.startsWith('_')) {
         const name = s.slice(1);
-        const annotation = typed?.get(name);
-        return fmt.text(
-          annotation === undefined
-            ? escapeSymbol(name)
-            : escapeSymbol(name) + ': ' + annotation
-        );
+        return typed?.get(name) ?? fmt.text(escapeSymbol(name));
       }
-      return fmt.line('== ', fmt.text(escapeSymbol(s)));
+      return fmt.line('= ', fmt.text(escapeSymbol(s)));
     }
 
     if (isNumberLiteral(p)) return fmt.text(serializeNumber(p, numberFormat));
@@ -2155,9 +2151,21 @@ export function serializeEpsil(
       typeof p === 'string' && /^'[\s\S]*'$/.test(p) ? stringValue(p) : null;
     if (sv !== null) return serializeString(sv);
 
+    // Ordinary expression printing would lose constraints on call arguments.
+    if (h && (typed?.size || containsPin(p)))
+      return fmt.line(
+        libraryName(h),
+        fmt.fencedList('(', fmt.separator(','), ')',
+          operands(p).map((x) => serializePattern(x, typed)))
+      );
+
     // A general operator/call pattern (`a + b`, `f(p…)`): revert bindings to
     // their written names, then serialize as an ordinary expression.
     return serializeExpression(unpatternizeForDisplay(p));
+  }
+
+  function containsPin(p: MathJsonExpression): boolean {
+    return operator(p) === 'Pin' || operands(p).some(containsPin);
   }
 
   // Revert a pattern's bindings (`_n` → `n`) recursively so a general
@@ -2942,13 +2950,13 @@ export function serializeEpsil(
    * or `null` when the `Match` does not have exactly that shape. What the
    * wildcard arm's body may be is the caller's test: `ifLetParts` admits the
    * `else` shapes and `Missing`, `whileLetParts` a bare `Break`. A guard
-   * must fold back into `name: type` annotations on the pattern's bindings
+   * must fold back into type or membership constraints on the bindings
    * (`typed`); any other guard has no `let`-headed spelling, so the `Match`
    * keeps its `match` spelling. */
   function letMatchParts(node: MathJsonExpression): {
     subject: MathJsonExpression;
     pattern: MathJsonExpression;
-    typed: ReadonlyMap<string, string>;
+    typed: PatternAnnotations;
     body: MathJsonExpression;
     fallbackBody: MathJsonExpression;
   } | null {
@@ -2965,8 +2973,8 @@ export function serializeEpsil(
     const guard = armCount === 3 ? operand(arm, 2) : null;
     const body = operand(arm, armCount);
     if (pattern === null || body === null || !isBlock(body)) return null;
-    const typed = typedBindingAnnotations(pattern, guard);
-    if (typed === null) return null;
+    const { annotations: typed, rest } = patternAnnotations(pattern, guard, body, true);
+    if (rest !== null) return null;
 
     if (operator(wildcardArm) !== 'MatchCase' || nops(wildcardArm) !== 2)
       return null;
@@ -2985,7 +2993,7 @@ export function serializeEpsil(
   function ifLetParts(node: MathJsonExpression): {
     subject: MathJsonExpression;
     pattern: MathJsonExpression;
-    typed: ReadonlyMap<string, string>;
+    typed: PatternAnnotations;
     body: MathJsonExpression;
     fallback: MathJsonExpression | null;
   } | null {
@@ -3012,7 +3020,7 @@ export function serializeEpsil(
   function whileLetParts(loopBody: MathJsonExpression): {
     subject: MathJsonExpression;
     pattern: MathJsonExpression;
-    typed: ReadonlyMap<string, string>;
+    typed: PatternAnnotations;
     body: MathJsonExpression;
   } | null {
     const parts = letMatchParts(loopBody);
@@ -3023,36 +3031,79 @@ export function serializeEpsil(
     return { subject, pattern, typed, body };
   }
 
-  /** The `name: type` annotations a case guard folds back into, as a map from
-   * binding name to type text, or `null` when the guard is not purely typed
-   * bindings. The guard the parser builds for typed bindings is a conjunction
-   * (`And`, or a single conjunct) of `MatchesType(name, TypeFrom("T"))`
-   * terms, one per annotated binding, in pattern order — so a guard folds
-   * exactly when every conjunct has that form, names a binding that occurs
-   * ONCE in the pattern at a position `serializePattern` prints as a binding
-   * leaf, and no binding is named twice. `guard === null` folds to the empty
-   * map. */
-  function typedBindingAnnotations(
+  /** Recover constraints from the leading guard terms in pattern order.
+   * Leave the explicit guard in place. A generated name can be omitted only
+   * when no other expression reads it. */
+  function patternAnnotations(
     pattern: MathJsonExpression,
-    guard: MathJsonExpression | null
-  ): ReadonlyMap<string, string> | null {
-    const typed = new Map<string, string>();
-    if (guard === null) return typed;
-    const conjuncts = operator(guard) === 'And' ? operands(guard) : [guard];
-    for (const conjunct of conjuncts) {
-      if (operator(conjunct) !== 'MatchesType' || nops(conjunct) !== 2)
-        return null;
-      const name = symbol(operand(conjunct, 1));
-      const typeFrom = operand(conjunct, 2);
-      if (name === null || operator(typeFrom) !== 'TypeFrom') return null;
-      if (nops(typeFrom) !== 1) return null;
-      const text = stringValue(operand(typeFrom, 1));
-      if (text === null || typed.has(name)) return null;
-      if (!isAnnotationText(text)) return null;
-      if (bindingLeafCount(pattern, name) !== 1) return null;
-      typed.set(name, text);
+    guard: MathJsonExpression | null,
+    body: MathJsonExpression,
+    letHead: boolean
+  ): { annotations: PatternAnnotations; rest: MathJsonExpression | null } {
+    const annotations = new Map<string, FormattingBlock>();
+    if (guard === null) return { annotations, rest: null };
+    const terms = operator(guard) === 'And' ? operands(guard) : [guard];
+    const constraints = terms.some(
+      (t) => operator(t) === 'Element' ||
+        symbol(operand(t, 1))?.startsWith('matchSubject_')
+    );
+    // Preserve the explicit guard spelling of named type tests in match.
+    if (!letHead && !constraints) return { annotations, rest: guard };
+
+    // Never move a test ahead of another one, or fold a repeated capture.
+    const positions = new Map<string, number>();
+    function collect(p: MathJsonExpression): void {
+      const name = symbol(p);
+      if (name?.startsWith('_')) {
+        const key = name.slice(1);
+        positions.set(key, positions.has(key) ? -1 : positions.size);
+        return;
+      }
+      const h = operator(p);
+      if (h === 'Pin') return;
+      if (h === 'Dictionary') {
+        for (const kv of operands(p)) collect(operand(kv, 2) ?? 'Nothing');
+      } else if (constraints || h === 'List' || h === 'Tuple')
+        operands(p).forEach(collect);
     }
-    return typed;
+    collect(pattern);
+    let previous = -1;
+    for (const term of terms) {
+      const name = symbol(operand(term, 1));
+      const rhs = operand(term, 2);
+      if (name === null || rhs === null || nops(term) !== 2) break;
+      const index = positions.get(name);
+      if (index === undefined || index <= previous) break;
+      previous = index;
+      const anonymous =
+        /^matchSubject_[0-9]+$/.test(name) &&
+        !mentionsSymbol(body, name) &&
+        !mentionsSymbol(rhs, name) &&
+        !terms.some((other) => other !== term && mentionsSymbol(other, name));
+      const label = anonymous ? '' : escapeSymbol(name);
+      if (operator(term) === 'Element') {
+        annotations.set(
+          name,
+          fmt.line(
+            label ? label + ' in ' : 'in ',
+            serializeConditionalOperand(rhs, TYPE_TEST_PRECEDENCE + 1)
+          )
+        );
+      } else if (
+        operator(term) === 'MatchesType' &&
+        operator(rhs) === 'TypeFrom' &&
+        nops(rhs) === 1
+      ) {
+        const text = stringValue(operand(rhs, 1));
+        if (text === null || !isAnnotationText(text)) break;
+        annotations.set(name, fmt.text((label ? label + ': ' : ':') + text));
+      } else break;
+    }
+    const tail = terms.slice(annotations.size);
+    return {
+      annotations,
+      rest: tail.length > 1 ? ['And', ...tail] : tail[0] ?? null,
+    };
   }
 
   /** Whether `text` can stand as the type of a `name: type` annotation in an
@@ -3073,29 +3124,6 @@ export function serializeEpsil(
     } catch {
       return false;
     }
-  }
-
-  /** How many times the binding `_name` occurs in `pattern` at a position
-   * `serializePattern` prints itself as a binding leaf — the top level, or
-   * nested through `List`/`Tuple` elements and `Dictionary` values. A binding
-   * inside an operator or call pattern (`a + b`, `f(x)`) is printed by the
-   * ordinary expression path, which has no place for an annotation, so it is
-   * not counted. */
-  function bindingLeafCount(pattern: MathJsonExpression, name: string): number {
-    if (symbol(pattern) === '_' + name) return 1;
-    const h = operator(pattern);
-    if (h === 'List' || h === 'Tuple')
-      return operands(pattern).reduce(
-        (n: number, op) => n + bindingLeafCount(op, name),
-        0
-      );
-    if (h === 'Dictionary')
-      return operands(pattern).reduce(
-        (n: number, kv) =>
-          n + bindingLeafCount(operand(kv, 2) ?? 'Nothing', name),
-        0
-      );
-    return 0;
   }
 
   /** The statements of a `Block`, one per element. */

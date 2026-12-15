@@ -387,7 +387,7 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       // `_` is the wildcard: it has no value to compare with.
       return args[0] === '_'
         ? `The pattern \`_\` matches every value, so the cases after it never run. Move this case to the end`
-        : `The pattern \`${args[0]}\` matches every value, so the cases after it never run. Move this case to the end, or write \`== ${args[0]}\` to compare with the value of \`${args[0]}\``;
+        : `The pattern \`${args[0]}\` matches every value, so the cases after it never run. Move this case to the end, or write \`= ${args[0]}\` to compare with the value of \`${args[0]}\``;
     case 'match-multiple-rest':
       return `A pattern can have only one \`...rest\``;
     case 'module-binding':

@@ -662,7 +662,7 @@ class Formatter {
 
   /** Parse the items up to the token that closes `open` (the end of the
    * source when `open` is undefined). */
-  private parseItems(open: TokNode | undefined): {
+  private parseItems(open: TokNode | undefined, matchCases = false): {
     items: Elem[][];
     trailingComma: boolean;
     close: TokNode;
@@ -676,7 +676,7 @@ class Formatter {
     // one item with commas at its top level, outside the `<…>` of a type,
     // is a dictionary.
     const start = this.pos;
-    const asStatements = this.parseItemsAs(open, true);
+    const asStatements = this.parseItemsAs(open, true, matchCases);
     if (
       asStatements.items.length === 1 &&
       hasCommaOutsideTypeArguments(asStatements.items[0])
@@ -691,7 +691,8 @@ class Formatter {
    * separated by `;` and line breaks, or entries, separated by commas. */
   private parseItemsAs(
     open: TokNode | undefined,
-    statements: boolean
+    statements: boolean,
+    matchCases = false
   ): {
     items: Elem[][];
     trailingComma: boolean;
@@ -747,7 +748,11 @@ class Formatter {
         statements &&
         cur.length > 0 &&
         node.tok.precededByLinebreak &&
-        this.startsStatement(prevTok, node, this.nodes[this.pos + 1], cur)
+        // At case depth a leading pin or type begins the next pattern.
+        // Inside brackets the ordinary continuation rules still apply.
+        ((matchCases && [':', '=', '=='].includes(node.text) &&
+          cur.some((e) => isOperator(e, '=>') || isOperator(e, '⇒') || isOperator(e, '↦'))) ||
+          this.startsStatement(prevTok, node, this.nodes[this.pos + 1], cur))
       ) {
         items.push(cur);
         cur = [];
@@ -755,7 +760,10 @@ class Formatter {
       trailingComma = false;
       this.pos += 1;
       if (OPEN[type] !== undefined) {
-        const inner = this.parseItems(node);
+        const inner = this.parseItems(
+          node,
+          type === 'OPEN_BRACE' && cur.some((e) => isWord(e, 'match'))
+        );
         const g: GroupNode = {
           kind: 'group',
           open: node,
@@ -1067,6 +1075,10 @@ class Formatter {
   private expr(elems: Elem[], ctx: Context): Doc {
     if (elems.length === 0) return '';
     const first = elems[0];
+
+    // An anonymous type pattern has no binding before the colon.
+    if (isOperator(first, ':'))
+      return this.run(elems, { ...ctx, verbatim: true, noBreak: true });
 
     if (isWord(first, 'if') && elems.some((e) => isBlock(e)))
       return this.ifChain(elems, ctx);

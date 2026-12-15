@@ -301,7 +301,7 @@ path
 ```
 
 Structural `match` (an expression; `_` is the wildcard; a bare name **binds**
-— use `== expr` to compare against a value):
+— use `= expr` to pin a value, `:integer` to test a type and `in xs` to test membership):
 
 ```epsil
 classify(n) = match n {
@@ -455,8 +455,8 @@ sort([3, 1, 4, 1, 5], (a, b) => a > b)
 - **`3!^2` is a diagnostic** — the lexer reads `!^` as one operator token.
   Space it: `3! ^ 2`.
 - **`match` binds bare names**: `match x { Pi => … }` does not compare with π
-  — it binds a new variable named `pi`. Pin values with `==`:
-  `match x { == Pi => … }`.
+  — it binds a new variable named `pi`. Pin values with `=`, as in
+  `match x { = Pi => … }`.
 - **The dot calls protocol functions only**: `c.area()` is `area(c)` when
   `area` is a `protocol` function the type of `c` conforms to. A library
   function is not reached that way — `xs.Sort()` is the error

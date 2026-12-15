@@ -197,7 +197,7 @@ let g = x => x^2 + 1
 
 `match` replaces the whole `Switch`/`Which`/`Cases` family. It is structural
 and total: it always selects a case, and a bare identifier in pattern position
-**binds** rather than compares. Guards use `if`, and `== expr` pins a value.
+**binds** rather than compares. Guards use `if`, and `= expr` pins a value.
 
 ```epsil
 classify(z) = match z {
@@ -213,7 +213,7 @@ Because a pattern is parsed as an ordinary expression, matching on operator
 structure comes for free — a case pattern `a + b` destructures an `Add` and
 captures its operands, the Wolfram `Plus[a_, b_]` idiom. Blank patterns are
 spelled differently: `_` is the wildcard, `name` is a named capture (Wolfram's
-`name_`), `name: type` adds a type guard (`name_Integer`), and `...rest`
+`name_`), `:integer` tests a type (`_Integer`), `name: type` adds a type guard (`name_Integer`), and `...rest`
 captures the remainder of a list (`___`). See
 [Control Flow](/epsil/control-flow/#match) for the full pattern grammar.
 

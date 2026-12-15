@@ -560,10 +560,10 @@ export class Parser {
   private callArgumentStarts = new Map<number, number>();
 
   /** Implicit guards accumulated while patternizing a single `match` case:
-   * one `Element(name, type)` per type-annotated binding (`n: integer`). Reset
+   * type tests (`n: integer`) and membership tests (`n in xs`). Reset
    * at the start of each case's pattern parse and conjoined with the explicit
    * guard. See `parseMatch`. */
-  private matchTypeGuards: MathJsonExpression[] = [];
+  private patternGuards: MathJsonExpression[] = [];
 
   /** Bracket depths at which a `match` case BODY is being parsed. At the top
    * level of a case body, a linebreak followed by an infix operator must END
@@ -4323,32 +4323,32 @@ export class Parser {
    */
   private parseLetPatternHead(kw: Token): {
     pattern: MathJsonExpression;
-    typeGuards: MathJsonExpression[];
+    implicitGuards: MathJsonExpression[];
     subject: MathJsonExpression;
     patternStart: number;
     patternEnd: number;
   } | null {
     this.advance(); // 'let'
-    // The type-guard collector is one shared field, and a pin inside the
+    // The pattern guard collector is one shared field, and a pin inside the
     // pattern parses an ordinary expression that may itself be a `match`, an
     // `if let` or a `while let`, each of which installs its own collector.
     // Save the enclosing collector and restore it once this pattern's guards
     // are captured, so a nested construct cannot orphan the guards collected
     // so far (`parseMatchCase` does the same).
-    const outerTypeGuards = this.matchTypeGuards;
-    this.matchTypeGuards = [];
+    const outerGuards = this.patternGuards;
+    this.patternGuards = [];
     const patternStart = this.current.start;
     // The pattern ends at the bare `=` (see `assignStops`); the subject after
     // it is ordinary expression position, where `=` compares.
     this.assignStops.push(this.brackets.length);
     let pattern: MathJsonExpression | null;
-    let typeGuards: MathJsonExpression[] = [];
+    let implicitGuards: MathJsonExpression[] = [];
     try {
       pattern = this.parseCasePattern();
-      typeGuards = this.matchTypeGuards;
+      implicitGuards = this.patternGuards;
     } finally {
       this.assignStops.pop();
-      this.matchTypeGuards = outerTypeGuards;
+      this.patternGuards = outerGuards;
     }
     if (pattern === null) {
       this.diagnoseMissingPattern();
@@ -4385,7 +4385,7 @@ export class Parser {
       );
       return null;
     }
-    return { pattern, typeGuards, subject, patternStart, patternEnd };
+    return { pattern, implicitGuards, subject, patternStart, patternEnd };
   }
 
   /**
@@ -4423,12 +4423,12 @@ export class Parser {
   private parseIfLet(kw: Token): MathJsonExpression | null {
     const head = this.parseLetPatternHead(kw);
     if (head === null) return null;
-    const { pattern, typeGuards, subject, patternStart, patternEnd } = head;
+    const { pattern, implicitGuards, subject, patternStart, patternEnd } = head;
     const thenBlock = this.parseBlock();
     let end = this.localEnd(thenBlock) ?? this.previousEnd();
 
     const guard = this.combineGuards(
-      typeGuards,
+      implicitGuards,
       null,
       patternStart,
       patternEnd
@@ -4584,14 +4584,14 @@ export class Parser {
   private parseWhileLet(kw: Token): MathJsonExpression | null {
     const head = this.parseLetPatternHead(kw);
     if (head === null) return null;
-    const { pattern, typeGuards, subject, patternStart, patternEnd } = head;
+    const { pattern, implicitGuards, subject, patternStart, patternEnd } = head;
     const body = this.inLoopContext(this.loopDepth + 1, () =>
       this.parseBlock()
     );
     const end = this.localEnd(body) ?? this.previousEnd();
 
     const guard = this.combineGuards(
-      typeGuards,
+      implicitGuards,
       null,
       patternStart,
       patternEnd
@@ -4986,14 +4986,14 @@ export class Parser {
     end: number;
   } | null {
     const start = this.current.start;
-    // The type-guard collector is one shared field: a pin inside this case's
+    // The pattern guard collector is one shared field: a pin inside this case's
     // pattern parses an ordinary expression that may itself be a `match` or
     // an `if let`, each of which installs its own collector. Save the
     // enclosing collector (an outer case's, when this `match` is itself
     // nested in a pattern) and restore it once the head is parsed, so the
     // guards collected so far are never orphaned.
-    const outerTypeGuards = this.matchTypeGuards;
-    this.matchTypeGuards = [];
+    const outerGuards = this.patternGuards;
+    this.patternGuards = [];
     // Everything up to the case arrow — the pattern and the optional `if`
     // guard — is parsed with `=>` reserved for this case (see `mapstoStops`).
     // Popped before the BODY is parsed, where `=>` is an ordinary lambda
@@ -5001,17 +5001,17 @@ export class Parser {
     this.mapstoStops.push(this.brackets.length);
     let head: {
       pattern: MathJsonExpression;
-      typeGuards: MathJsonExpression[];
+      implicitGuards: MathJsonExpression[];
       explicitGuard: MathJsonExpression | null;
     } | null;
     try {
       head = this.parseMatchCaseHead();
     } finally {
       this.mapstoStops.pop();
-      this.matchTypeGuards = outerTypeGuards;
+      this.patternGuards = outerGuards;
     }
     if (head === null) return null;
-    const { pattern, typeGuards, explicitGuard } = head;
+    const { pattern, implicitGuards, explicitGuard } = head;
 
     // The arrow `=>`, in any of its spellings.
     if (!this.atCaseArrow()) {
@@ -5040,9 +5040,9 @@ export class Parser {
     }
     const end = this.outerEnd(body) ?? this.previousEnd();
 
-    // Conjoin the implicit type guards with the explicit guard (implicit
+    // Conjoin the implicit pattern guards with the explicit guard (implicit
     // first), building a single guard operand.
-    const guard = this.combineGuards(typeGuards, explicitGuard, start, end);
+    const guard = this.combineGuards(implicitGuards, explicitGuard, start, end);
 
     const ops: MathJsonExpression[] = ['MatchCase', pattern];
     if (guard !== null) ops.push(guard);
@@ -5059,13 +5059,13 @@ export class Parser {
   }
 
   /** The part of a `match` case BEFORE its `=>` arrow: the pattern, the
-   * implicit type guards collected while patternizing it, and the optional
+   * implicit pattern guards collected while patternizing it, and the optional
    * explicit `if` guard. Returns `null` on an unrecoverable case. Called with
    * the case's `mapstoStops` entry pushed, so no `=>` here is read as a lambda
    * arrow. */
   private parseMatchCaseHead(): {
     pattern: MathJsonExpression;
-    typeGuards: MathJsonExpression[];
+    implicitGuards: MathJsonExpression[];
     explicitGuard: MathJsonExpression | null;
   } | null {
     // `otherwise => body` — the keyword spelling of the wildcard pattern
@@ -5093,7 +5093,7 @@ export class Parser {
       this.diagnoseMissingPattern();
       return null;
     }
-    const typeGuards = this.matchTypeGuards;
+    const implicitGuards = this.patternGuards;
 
     // Optional guard: `if <expr>`. A case-leading `if` never starts a pattern,
     // so an `if` here unambiguously introduces the guard.
@@ -5111,7 +5111,7 @@ export class Parser {
       }
     }
 
-    return { pattern, typeGuards, explicitGuard };
+    return { pattern, implicitGuards, explicitGuard };
   }
 
   /** Whether a `=>` at the current position belongs to an enclosing `match`
@@ -5135,16 +5135,16 @@ export class Parser {
     );
   }
 
-  /** Conjoin the implicit type guards with an optional explicit guard into a
+  /** Conjoin the implicit pattern guards with an optional explicit guard into a
    * single guard node (implicit first, per the design), or `null` when there
    * are none. */
   private combineGuards(
-    typeGuards: MathJsonExpression[],
+    implicitGuards: MathJsonExpression[],
     explicit: MathJsonExpression | null,
     start: number,
     end: number
   ): MathJsonExpression | null {
-    const parts = [...typeGuards];
+    const parts = [...implicitGuards];
     if (explicit !== null) parts.push(explicit);
     if (parts.length === 0) return null;
     if (parts.length === 1) return parts[0];
@@ -5303,28 +5303,44 @@ export class Parser {
   // identifier → binding `_name`, literals → themselves, `...name` → sequence
   // wildcard `___name`, and operator/call/collection expressions keep their
   // operator with patternized operands. A dedicated parser (rather than
-  // "parse then transform") is required because `==` (pin), `...` (rest), and
-  // `n: type` are not part of the ordinary expression grammar.
+  // "parse then transform") distinguishes pins, rest patterns and
+  // constraints from the same tokens in ordinary expressions.
   //
 
   /** A single pattern (no top-level `|` alternatives — the caller handles
-   * those). Handles a leading `==` pin, then an operator-precedence pattern. */
+   * those). */
   private parsePattern(): MathJsonExpression | null {
-    // Pin: a leading `==` matches the *value* of the following expression.
-    if (this.check('OPERATOR') && this.current.text === '==')
-      return this.parsePin();
     return this.parsePatternInfix(0);
   }
 
-  /** `== <operand>` → a pin pattern. The operand grammar is a primary/postfix
-   * expression (`== Pi`, `== limit`, `== f(2)`), NOT patternized: it is an
-   * ordinary expression evaluated at match time in the enclosing scope. A pin
+  // Each anonymous constraint needs its own capture. Skip names written
+  // anywhere in the program so a guard or body cannot read one by accident.
+  private nextPatternId = 0;
+  private writtenCaptures?: Set<string>;
+  private anonymousCapture(): string {
+    if (!this.writtenCaptures) {
+      this.writtenCaptures = new Set(this.source.match(/matchSubject_[0-9]+/g));
+      for (const token of this.tokens) {
+        const name = token.type === 'VERBATIM_SYMBOL' ? token.value : token.text;
+        if (typeof name === 'string' && name.startsWith('matchSubject_'))
+          this.writtenCaptures.add(name);
+      }
+    }
+    let name: string;
+    do {
+      name = 'matchSubject_' + ++this.nextPatternId;
+    } while (this.writtenCaptures.has(name));
+    return name;
+  }
+
+  /** A pin (`= pi`, `= limit`, `= f(2)`) evaluates an ordinary expression
+   * at match time in the enclosing scope. A pin
    * of a literal lowers to the literal verbatim (it matches structurally); a
    * pin of any other expression — including a bare symbol, whose value is only
    * known at match time — lowers to `["Pin", expr]`. */
   private parsePin(): MathJsonExpression | null {
-    const eqTok = this.advance(); // '=='
-    const operand = this.parsePostfix();
+    const eqTok = this.advance(); // '=' or '=='
+    const operand = this.parseExpression(TYPE_TEST_PRECEDENCE + 1);
     if (operand === null) {
       this.error(['expression-expected'], this.current.start, this.current.end);
       return null;
@@ -5392,6 +5408,27 @@ export class Parser {
    * (`-2`, `+n`) and `!` are folded first. */
   private parsePatternPostfix(): MathJsonExpression | null {
     const token = this.current;
+
+    if (token.type === 'OPERATOR') {
+      if (token.text === '=' || token.text === '==') return this.parsePin();
+      if (isValueColon(token)) {
+        // The type parser reads the original source. Start it immediately
+        // after the colon even when the lexer joined the `!` of `:!error`.
+        this.tokens[this.pos] = { ...token, text: ':', end: token.start + 1 };
+        return this.finishBindingPattern(null, token.start, token.start + 1);
+      }
+    }
+    // Keep a lone `in` available as a binding and `in(...)` as a call.
+    if (
+      token.type === 'SYMBOL' &&
+      token.text === 'in' &&
+      this.peek().precededByWhitespace &&
+      this.peek().text !== 'if' &&
+      (this.startsElement(this.peek()) ||
+        this.peek().type === 'OPEN_BRACE' ||
+        this.prefixSigils(this.peek()) !== null)
+    )
+      return this.finishBindingPattern(null, token.start, token.end);
 
     // A radical sign (`√4`, `∛p`) — a prefix operator over a pattern operand,
     // lowered exactly as in expression position (`Sqrt(4)`, `Root(_p, 3)`).
@@ -5465,13 +5502,13 @@ export class Parser {
   /** Lower a bare identifier to its pattern leaf: `_` → anonymous wildcard,
    * boolean/numeric literals → themselves, any other identifier → a binding
    * `_name` (all plain identifiers bind, including constants like `Pi`/`e`/`i`
-   * — design rule 2). A trailing `: Type` annotation on a binding records an
-   * implicit type guard. */
+   * — design rule 2). A null name denotes an anonymous constraint. */
   private finishBindingPattern(
-    name: string,
+    writtenName: string | null,
     start: number,
     end: number
   ): MathJsonExpression {
+    const name = writtenName ?? this.anonymousCapture();
     if (name === '_') return this.wrap({ sym: '_' }, start, end);
     // Boolean and numeric-constant literals match structurally. `oo` is the
     // input alias for `Infinity` — without it here, `oo` in pattern position
@@ -5485,6 +5522,28 @@ export class Parser {
       return this.wrap({ num: '+Infinity' }, start, end);
 
     const binding = this.wrap({ sym: '_' + name }, start, end);
+
+    // Parse the domain as a value, including range and arithmetic operators.
+    // Stop before a guard, a case arrow or the separator in `if let`.
+    if (this.check('SYMBOL') && this.current.text === 'in') {
+      this.advance();
+      const domain = this.parseExpression(TYPE_TEST_PRECEDENCE + 1);
+      if (domain === null) {
+        this.error(['expression-expected'], this.current.start, this.current.end);
+        this.patternGuards.push('False');
+        return writtenName === null ? this.wrap({ sym: '_' }, start, end) : binding;
+      } else {
+        const endOfDomain = this.outerEnd(domain) ?? this.previousEnd();
+        this.patternGuards.push(
+          this.wrap(
+            ['Element', this.wrap({ sym: name }, start, end), domain],
+            start,
+            endOfDomain
+          )
+        );
+        return binding;
+      }
+    }
 
     // Optional `: Type` → an implicit `MatchesType(name, TypeFrom("T"))`
     // guard, conjoined with any explicit guard by the caller — the same
@@ -5504,9 +5563,14 @@ export class Parser {
         // resync to that element boundary and let the rest of the patterns —
         // and the arm's body — parse. The binding is kept, unguarded.
         this.recoverInBracket(true);
+        if (writtenName === null) {
+          // Do not report an unreachable case naming a synthetic capture.
+          this.patternGuards.push('False');
+          return this.wrap({ sym: '_' }, start, end);
+        }
       } else {
         const typeText = stringValue(annotation.node) ?? '';
-        this.matchTypeGuards.push(
+        this.patternGuards.push(
           this.wrap(
             [
               'MatchesType',

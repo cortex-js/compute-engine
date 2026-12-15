@@ -143,6 +143,12 @@
 
 ### Behavior Changes
 
+- **Epsil patterns can test a value, type or collection without naming
+  the subject.** Use `= pi`, `:integer` or `in xs` in `match`, `if let`
+  and `while let`. A pattern such as `n in 1..5` now binds a member of the
+  collection. The bare pattern `1..5` still matches fractions in the interval.
+  The serializer writes pins as `= pi`. Existing `== pi` pins still parse.
+
 - **JavaScript can build recursive trees in a typed fold** (#638). With
   `type alias tree = integer<0..0> | list<type tree>`, a fold starting at `[]`
   can push leaves and group the first `d` elements of a `list<tree>` accumulator

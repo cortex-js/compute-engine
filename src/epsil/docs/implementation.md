@@ -1991,7 +1991,7 @@ structurally:
 
 ```epsil
 match x {
-  == pi => "is-pi"
+  = pi => "is-pi"
   _ => "no"
 }
 ```
@@ -2066,8 +2066,11 @@ match n {
 ]
 ```
 
-A typed binding compiles its type test into that same guard slot, conjoined
-with any explicit guard:
+Type and membership constraints use the same guard slot. The parser emits
+`MatchesType` for `n: integer` and `Element` for `n in xs`. For `:integer`
+and `in xs` it generates a distinct capture for each position. The serializer
+omits those names when it recovers the constraints. An explicit guard
+runs after the constraints.
 
 ```epsil
 match n {
@@ -2083,7 +2086,7 @@ match n {
   [
     "MatchCase",
     "_n",
-    ["And", ["Element", "n", "integer"], ["Greater", "n", 0]],
+    ["And", ["MatchesType", "n", ["TypeFrom", {"str": "integer"}]], ["Greater", "n", 0]],
     {"str": "positive integer"}
   ],
   ["MatchCase", "_", {"str": "other"}]
