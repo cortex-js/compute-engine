@@ -20434,10 +20434,11 @@ function applyFunctionLiteralWith(
     if (lift !== undefined) {
       if (lift.guards.some((g) => isSymbol(g, 'False')))
         return expr.engine.Missing;
+      // An error of the call (lists of different lengths) is held too: it is
+      // `Missing` when a condition is false. An error argument is not lifted
+      // (`broadcastRestrictionLift`).
       const hold = (result: Expression): Expression =>
-        isFunction(result, 'Error')
-          ? result
-          : heldByRestrictions(result, lift.guards);
+        heldByRestrictions(result, lift.guards);
       const result = applyFunctionLiteralWith(
         expr,
         def,

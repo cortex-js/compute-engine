@@ -1711,12 +1711,14 @@ function liftedApplyRestrictions(
 }
 
 /** The value of the application `call` of `liftedApplyRestrictions`, held
- * by its conditions `guards`. An error is the value of the call. */
+ * by its conditions `guards`. An error of the call (lists of different
+ * lengths) is held too: it is `Missing` when a condition is false. An error
+ * argument is not lifted (`liftedApplyRestrictions`). */
 function heldApplication(
   value: Expression,
   guards: ReadonlyArray<Expression>
 ): Expression {
-  return isFunction(value, 'Error') ? value : heldByRestrictions(value, guards);
+  return heldByRestrictions(value, guards);
 }
 
 /** Whether the argument `x` at position `i` of a literal of signature
