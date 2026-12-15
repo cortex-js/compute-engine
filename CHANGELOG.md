@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **JavaScript preserves recursive trees in tuples and dictionaries**
+  (#638). A function can return a tree alongside a cost, and a caller
+  can pass the extracted tree to another function. Branches and folds
+  preserve the tree's alias when every value uses the same one.
+
 - **JavaScript and GLSL compile functions that return numeric matrices**
   (#638). A function can return a literal such as `[[n,1],[2,n]]`
   directly. JavaScript also supports a variable row count and preserves

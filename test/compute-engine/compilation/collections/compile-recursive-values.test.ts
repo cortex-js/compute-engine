@@ -291,6 +291,85 @@ test('no implicit test, unchecked child, mutable binding or leaking guard', () =
   declines(['Block', ['Declare', 'root', 'unknown', first(stack(ordered))], degree('root')]);
 });
 
+describe('present trees in tuple and dictionary fields', () => {
+  const engine = new ComputeEngine();
+  engine.declare('n', 'integer');
+  const defs = executeEpsil(engine, `
+    type alias tree = integer<0..0> | list<type tree>
+    type alias other = integer<0..0> | list<type other>
+    function leaf() -> tree { 0 }
+    function alternate() -> other { 0 }
+    function branch(n: integer) -> tree {
+      if n == 0 { 0 } else { [leaf(), [leaf()]] }
+    }
+    function degree(t: tree) -> integer { if t is list { length(t) } else { 0 } }
+    function pair(n: integer) { (leaf(), branch(n)) }
+    function annotated(n: integer) { (n, branch(n)) }
+    function wrap(n: integer) { let t = branch(n); {cost:n, root:t} }
+    function unpack(v) { degree(v.root) }
+    function nested(n: integer) { {info:wrap(n)} }
+    function forward(n: integer) -> tree { nested(n).info.root }
+    function guarded(n: integer) {
+      let t = wrap(n).root
+      if t is list { let v = {root:t[2]?!}; degree(v.root) } else { 0 }
+    }
+    function joined(n: integer) {
+      if n == 0 { {cost:0, root:leaf()} } else { wrap(n) }
+    }
+    function folded(n: integer) {
+      fold((a,i) => if i == 2 { a } else { wrap(n) }, wrap(0), [1,2])
+    }
+  `);
+
+  beforeAll(() => expect(defs.diagnostics).toEqual([]));
+
+  test.each([
+    ['degree(pair(n)[2])', 2],
+    ['degree(annotated(n)[2])', 2],
+    ['unpack(wrap(n))', 2],
+    ['degree(forward(n))', 2],
+    ['guarded(n)', 1],
+    ['degree(joined(n).root)', 2],
+    ['degree(folded(n).root)', 2],
+  ] as const)('%s survives a call and a serialized plan', (body, degree) => {
+    const source = executeEpsil(engine, `function sample(n: integer) { ${body} }`);
+    expect(source.diagnostics).toEqual([]);
+    const r = compile(engine.expr(['sample', 'n']), { fallback: false });
+    const loaded = createJavaScriptRuntime().load(JSON.parse(JSON.stringify(r)));
+    for (const n of [0, 1, 2]) {
+      const expected = engine.expr(['sample', n]).evaluate().re;
+      expect(expected).toBe(n === 0 ? 0 : degree);
+      expect(r.run!({ n })).toBe(expected);
+      expect(loaded({ n })).toBe(expected);
+    }
+  });
+
+  test('a fold cannot replace the field with a distinct alias', () => {
+    const source = executeEpsil(engine, `
+      function replaceRoot(n: integer) {
+        let v = fold((a,i) => ({root:alternate()}), {root:leaf()}, 1..n)
+        degree(v.root)
+      }
+    `);
+    expect(source.diagnostics).toEqual([]);
+    const r = compile(engine.expr(['replaceRoot', 'n']));
+    expect(r.diagnostic?.code).toBe('lane-mismatch');
+  });
+
+  test.each([
+    'degree({root:alternate()}.root)',
+    'let v = if n == 0 { {root:leaf()} } else { {root:alternate()} }; degree(v.root)',
+    'let t = branch(n); if t is list { let v = {root:t[4]}; degree(v.root) } else { 0 }',
+    'length(wrap(n).root)',
+    'degree([branch(n)][1])',
+  ])('declines %s', (body) => {
+    const source = executeEpsil(engine, `function rejected(n: integer) { ${body} }`);
+    expect(source.diagnostics).toEqual([]);
+    const r = compile(engine.expr(['rejected', 'n']));
+    expect(r.diagnostic?.code).toBe('outside-profile');
+  });
+});
+
 describe('named functions on folded trees', () => {
   const root: Json = ['AssertPresent', first(stack(binary))];
   const echo: Json = ['echoTree', root];
@@ -304,6 +383,8 @@ describe('named functions on folded trees', () => {
        function leaves(t: tree) -> integer {
          if t is list { leaves(t[1]?!) + leaves(t[2]?!) } else { 1 }
        }
+       function annotate(t: tree, cost: integer) { {root:t, cost:cost} }
+       function sharedPair(t: tree) { (t, t) }
        function leftmost(t: tree) -> tree {
          if t is list { leftmost(t[1]?!) } else { t }
        }
@@ -337,6 +418,7 @@ describe('named functions on folded trees', () => {
       ['firstTree', echo],
       ['arity', ['firstTree', echo]],
       ['leaves', echo],
+      ['leaves', ['Field', ['annotate', echo, 10], "'root'"]],
       ['echoTree', ['leftmost', root]],
     ] as Json[]) {
       const e = ce.box(body);
@@ -357,6 +439,14 @@ describe('named functions on folded trees', () => {
     check(['nestedNode', root], words);
     const r = compile(ce.box(['doubled', root]), { fallback: false });
     const pair = r.run!({ word: [0, 0, 1] } as never);
+    expect(Array.isArray(pair) && pair[0] === pair[1]).toBe(true);
+  });
+
+  test('two tuple fields can share the same tree without inspecting it', () => {
+    const r = compile(ce.box(['sharedPair', echo]), { fallback: false });
+    expect(r.code).not.toMatch(/typeof|Array\.isArray|instanceof/);
+    const pair = r.run!({ word: [0, 0, 1] } as never);
+    expect(pair).toEqual([[0, 0], [0, 0]]);
     expect(Array.isArray(pair) && pair[0] === pair[1]).toBe(true);
   });
 

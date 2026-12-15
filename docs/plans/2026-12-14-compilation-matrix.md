@@ -670,6 +670,9 @@ rejects it before reading the field. As a diagnostic, changing only
 all 36 cells passed. Explicit `tuple<integer, tree>` worked for the mixed
 tuple, while `tuple<tree, tree>` still declined for the pair.
 
-Implement the field and alias rules together. Keep the parameter issue
-separate and test it against other partially inferred tuple types before
-changing specialization.
+### Implementation
+
+The field and alias rules landed together in the JavaScript lowering.
+The focused survey reaches 34/36 and the main grid 109/130. The parameter
+issue remains separate. Compare other partially inferred tuple types
+before changing specialization.

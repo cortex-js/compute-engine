@@ -4239,6 +4239,14 @@ the outer stack alone. `heldCell()` recovers the same reference through changes
 of shape. Substitution, joining and common subexpression elimination distinguish
 aliases by identity, including for two empty seeds.
 
+A tuple or dictionary field can hold a single present T. `initializer()`
+admits that value at the field itself, as at an inferred local. A pair
+of trees uses two record fields even when the aliases match. A field
+read and `looseRecord()` retain `proven` for the held lane because it
+identifies the alias. `sameFields()` checks this identity and presence
+when joining records or replacing a fold accumulator. No constructor
+or read walks the tree.
+
 `reduceBy()` introduces this representation for a fold from an empty list whose
 accumulator parameter declares an unsized list of an alias. The CE subtype
 relation must prove both that the seed fits the parameter and that the parameter

@@ -1831,6 +1831,16 @@ function leaves(t: tree) -> integer {
 The alias does not promise two children. Each `?!` asserts presence at
 the read. An unchecked call such as `leaves(t[1])` declines.
 
+A tuple or dictionary literal can hold a present tree in a field. For
+example, `function annotate(t: tree, cost: integer) { {root:t, cost:cost} }`
+lets a caller pass `annotate(t, 10).root` to `leaves`. A pair `(t, t)`
+holds two trees. Nested records and fold accumulators keep the alias.
+Both arms of a conditional and every step of a fold must use the same
+alias for that field. A possibly absent child needs a presence assertion
+before storage. To inspect a field, bind it first, as in
+`let node = info.root; if node is list { length(node) } else { 0 }`.
+The compiler narrows the local. A test directly on `info.root` can decline.
+
 At a typed argument or result, a list of trees can stand for one node.
 The compiler checks each child against the same alias and each constant
 leaf against the declared refinement. This applies separately in each

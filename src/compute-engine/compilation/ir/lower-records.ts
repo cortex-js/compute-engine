@@ -367,8 +367,14 @@ export function recordLowering(
    *  lane, one shape, one tuple mark (a `Tuple` of tuples does not). */
   const fitsList = (elements: V[], tuple: boolean): boolean => {
     if (elements.length === 0) return true;
-    // Even two identical choices are independent fields of a tuple.
-    if (tuple && elements.some((v) => tuples.has(v) || type(v).lane === 'sum'))
+    // Choices and trees are independent fields even when all have one
+    // type. A tuple of trees must never become a stack of children.
+    if (
+      tuple &&
+      elements.some((v) =>
+        tuples.has(v) || type(v).lane === 'sum' || type(v).lane === 'held'
+      )
+    )
       return false;
     if (elements.some((v) => tuples.get(v) !== tuples.get(elements[0])))
       return false;
@@ -587,8 +593,8 @@ export function recordLowering(
       if (tagged && isFunction(x, 'List') && x.nops === 0 && cx.isLibrary(x))
         return cx.emptyList(x, 'real');
       return copies?.(e.keys[k])
-        ? copying(x, () => cx.value(cx.moved(x))!)
-        : cx.value(cx.moved(x))!;
+        ? copying(x, () => cx.value(cx.initializer(x))!)
+        : cx.value(cx.initializer(x))!;
     });
     // The static type of a number or a flat list of numbers, which its
     // lane does not prove (`IRType.proven`; CE-1923, CE-1924).
@@ -831,7 +837,8 @@ export function recordLowering(
    *  of no element: no value has a stated length of 0. `e` is the read. */
   const field = (e: Expression, r: V, k: number): V => {
     const t = type(r);
-    const { constant, opaque, proven, ...g } = t.fields![k];
+    const field = t.fields![k];
+    const { constant, opaque, proven: _, ...g } = field;
     // A `mixed` opaque field (`FieldType`): its type does not say which
     // value it holds, so the code only copies it into a constructor
     // (`construct()`), also when the operand of the record is known
@@ -870,7 +877,8 @@ export function recordLowering(
               ...(g.shape.slice(1) as Length[]),
             ],
           }
-        : fieldValueType(g);
+        // A tree needs the alias in proven even after extraction.
+        : fieldValueType(g.lane === 'held' ? field : g);
     const v = b.op('field', [r, index], f);
     const listed = listedOf(cx, r);
     if (Array.isArray(listed)) cx.listed.set(v, listed[k] ?? false);

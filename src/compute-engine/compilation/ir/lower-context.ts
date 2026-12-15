@@ -694,6 +694,8 @@ export type Lowering = {
    *  argument, the value of a function) or tests its type. Any other read
    *  of a sum declines. */
   moved(x: Expression): Expression;
+  /** A local or field initializer can also hold one present tree. */
+  initializer(x: Expression): Expression;
   /** Admit a flat list of sums as a container, never as a scalar. */
   listOperand(x: Expression): Expression;
   /** One-based At, including an absent result for index zero. */

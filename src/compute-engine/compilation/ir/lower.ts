@@ -2468,6 +2468,10 @@ function lowerOnce(
     sumRead = x;
     return x;
   };
+  const initializer = (x: Expression): Expression => {
+    treeInitializer = x;
+    return moved(x);
+  };
   /** `x`, whose value is the value of the node being lowered: admitted
    *  when that node is. */
   const passed = (x: Expression): Expression => {
@@ -2636,7 +2640,7 @@ function lowerOnce(
       !(bindingTree && type(v).shape.length === 0 && !type(v).mayMiss) &&
       !recursive
     ) {
-      // Outside a binding, return or checked constructor, only an
+      // Outside an initializer, return or checked constructor, only an
       // accessor of the known outer shape can read a folded value.
       const parent = sumNodes.at(-1);
       const reads = type(v).shape.length
@@ -3419,7 +3423,7 @@ function lowerOnce(
               : tupleBody(expected);
         const part = (op: Expression, i: number) =>
           value(
-            moved(op),
+            initializer(op),
             true,
             fields?.length === e.nops ? fields[i].type : undefined
           )!;
@@ -8568,9 +8572,8 @@ function lowerOnce(
           // type (`let b: list<string> = []`, `Figure(…, [])`; CE-1918).
           // The value of a local of no stated type can be a sum
           // (`moved()`).
-          if (typeName === 'unknown') treeInitializer = value;
           const v = wholeRows(
-            typeName === 'unknown' ? moved(value) : value,
+            typeName === 'unknown' ? initializer(value) : value,
             typeName === 'unknown'
               ? (tupleContext ?? value.type.type)
               : ce.type(typeName).type
@@ -9449,6 +9452,7 @@ function lowerOnce(
     scopes,
     value,
     moved,
+    initializer,
     listOperand,
     passed,
     scalar,

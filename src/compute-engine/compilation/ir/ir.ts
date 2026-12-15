@@ -1022,6 +1022,14 @@ export function sameFields(
   // invariant in its cell type).
   if (a.lane === 'array' || b.lane === 'array')
     return a.lane === b.lane && sameArrayCells(a.array, b.array);
+  // A folded field keeps the same alias and presence across every arm
+  // or assignment, including two aliases with identical definitions.
+  if (a.lane === 'held' || b.lane === 'held')
+    return (
+      heldCell(a) !== undefined &&
+      heldCell(a) === heldCell(b) &&
+      a.mayMiss === b.mayMiss
+    );
   if (a.lane !== 'record' && b.lane !== 'record') return true;
   const [f, g] = [a.fields ?? [], b.fields ?? []];
   const [m, n] = [a.marks ?? [], b.marks ?? []];
@@ -1137,6 +1145,8 @@ export function integerAsReal(t: FieldType): FieldType {
  *  (`integerAsReal()`), which on JavaScript, the one target of record
  *  locals, holds the same number. */
 export function looseRecord(t: FieldType, wide: boolean): FieldType {
+  // For a tree, proven identifies the lane's alias even after a write.
+  if (t.lane === 'held') return t;
   // A statement can write a value of another type there; a value of
   // another static type too (`IRType.proven`, CE-1924).
   if (t.opaque !== undefined) return mixedField(t);
