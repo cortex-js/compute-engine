@@ -94,6 +94,17 @@
   error at `let n: integer = "a"`. Previously, only a declaration at the top
   level of the program was checked, and this one failed only when it ran.
 
+- **Epsil now reports a function body whose value cannot have the declared
+  result type before the program runs** (CE-3018). For example,
+  `function g() -> integer { "a" }` now has an `incompatible-type` error at
+  `"a"`. A body that can give a value of the declared type is not reported:
+  `if x > 0 { 1 } else { "a" }` for `-> integer` still fails only when it
+  runs, and only when `x <= 0`. Neither is a function whose result is a
+  list for a list argument (the result of a broadcast), a generic result or
+  the result of a constructor function. Where the declared result is a
+  tuple and the body ends with a list, as in `[x, y]`, a quick fix
+  rewrites it as `(x, y)`.
+
 ## 0.222.0 _2026-12-14_
 
 ### Breaking Changes
