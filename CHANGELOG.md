@@ -117,6 +117,14 @@
 
 ### Resolved Issues
 
+- **The decline of a `symbolic` name whose type was inferred from its
+  value gives that type and the `inputs` option** (CE-3036). For a point
+  `S = (1, 2, 3)`, the message said to declare `S` as `real`, which
+  loses the shape of the point. It now gives the type
+  `tuple<integer, integer, integer>` and the example
+  `inputs: { S: "tuple<real, real, real>" }`: with `S` in `inputs`, the
+  compilation takes it as an input.
+
 - **A host compile handler sees the list given to a parameter of no
   stated type** (CE-3034). With `c(l) = At(l, LessEqual(l, l))` called
   with a list of numbers, `context.typeOf(l)` in the handler of `At` was

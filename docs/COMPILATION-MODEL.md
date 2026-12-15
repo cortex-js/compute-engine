@@ -1210,7 +1210,13 @@ a function defined outside that scope, whose body reads the name as a free
 name or as a library operator of the same name, then reads the input. A
 name whose value cannot be hidden (a constant, a function, a type inferred
 from an assigned value) makes the compilation decline
-(`withSymbolicInputs()`, `compilation/vars-inputs.ts`). A name of the
+(`withSymbolicInputs()`, `compilation/vars-inputs.ts`). For a type inferred
+from a value, the message gives that type and the `inputs` option, which
+takes the name with a type that holds that type or is held by it (any
+numeric type for a numeric one); the example of the message has `real` for
+each real scalar, element of a tuple or element of a list (a point row `S = (1, 2, 3)`, of type
+`tuple<integer, integer, integer>`: `inputs: { S: "tuple<real, real, real>" }`,
+CE-3036). A name of the
 option that the compilation does not read (in the expression, in the bodies
 it calls, in the values it reads) has no effect: it is not refused, and it
 takes no part in the choice of the scope. A host can list every name that
