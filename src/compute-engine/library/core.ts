@@ -11427,6 +11427,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // a direct call does: with a lazy `p` whose handler returns its
           // operand, `p(Random())` is `Random()`, and the draw is not made.
           if (lazyCallee) return result;
+          // An unresolved derivative can return this same literal at this
+          // same point. The derivative is inside the literal, which
+          // hasPointNodeOf skips. A numeric request would apply it again.
+          if (
+            isFunction(result, 'EvaluateAt') &&
+            result.nops === 2 &&
+            isFunction(f, 'Function') &&
+            point !== undefined &&
+            result.op2.isSame(point) &&
+            result.op1.isSame(f)
+          )
+            return result;
           const bodyNodes = body !== undefined ? pointNodesOf([body]) : [];
           const fromPoints = pointNodesOf(points).filter(
             (x) => !bodyNodes.some((y) => y.isSame(x))

@@ -5821,9 +5821,9 @@ type CalculusState = 'evaluated' | 'held' | 'unknown';
 
 /**
  * Classify a call result on the first calculus query. Only a definitely
- * evaluated node may be evaluated again after choosing its variable. Only
- * a definitely held node may be wrapped at a point: wrapping an evaluated
- * derivative that stayed symbolic can recurse indefinitely under .N().
+ * evaluated node may be evaluated again after choosing its variable.
+ * A held node or a derivative that stayed symbolic after evaluation
+ * keeps the argument of the call as its point.
  *
  * An operator can share a subtree across roles. Visit it once per state
  * and treat conflicting occurrences as unknown.
@@ -5849,7 +5849,7 @@ function calculusStateOf(
       for (const op of e.ops) visit(op, held);
       return;
     }
-    // An attempted derivative can still contain its original formula.
+    // An attempted calculus operation can still contain its original formula.
     // Its raw operand role does not prove the formula was held.
     if (isCalculusNodeWithVariable(e) || isCalculusNodeWithNoVariable(e))
       return;
@@ -6051,12 +6051,13 @@ type DerivativePoint = {
 };
 
 /**
- * The derivative or the series `app` at the values of the parameters of the
- * call, as `.subs()` writes it (`valueAtPoint()`, `boxed-function.ts`):
- * `EvaluateAt(Function(D(f, t), t), 2)`, when `app` is a canonical `D` or
- * `Series` whose variables include a parameter that `subs` replaces;
- * `undefined` otherwise. The caller passes only a node that the call did
- * not evaluate (`calculusStateOf()`). `ops` are the operands of `app`
+ * A derivative, held series or held indefinite integral at the arguments of
+ * the call, as `.subs()` writes it (`valueAtPoint()`, `boxed-function.ts`).
+ * For example, the antiderivative in `t` at 2 is
+ * `EvaluateAt(Function(Integrate(f, Limits(t)), t), 2)`. A definite
+ * integral binds a dummy variable, so only its bounds and other free
+ * names undergo substitution. Return the point form for a parameter and
+ * `undefined` otherwise. `ops` are the operands of `app`
  * after the replacement of the other names. `written` is the node before
  * the capture-avoiding replacement renamed its variable (`app` itself when
  * it did not): its variable tells which parameter it is.
@@ -6069,10 +6070,9 @@ type DerivativePoint = {
  * once `u` holds `1`, not `12`. It now gives `12` when the branch is taken,
  * as `(t) ↦ D(y·t^2, t)` applied to `2` does.
  *
- * A `D` that the call evaluated is left as it is: it stayed a `D` because
- * its derivative cannot be worked out (`D(D(y·t^3), t)`, whose inner `D`
- * chooses no variable), and its value at the point would be the same `D`
- * again, at each evaluation of the point.
+ * A derivative that could not be computed also needs its point. Without
+ * it, g(3) - g(2) cancels to zero for g(t) = D(D(y*t^3), t). EvaluateAt
+ * stops when applying the literal returns the same point again.
  *
  * A variable is a parameter when the scope around the `D` binds its name to
  * the parameter (`sameBindingDef`), and no binder between the root of the
@@ -6083,7 +6083,7 @@ type DerivativePoint = {
  * t), 0)` applied to `2` and `t` gives `EvaluateAt(t_1 ↦ D(t·t_1^2, t_1),
  * 2)`, which is `4t`.
  */
-function derivativeAtArgument(
+function calculusAtArgument(
   points: Map<Expression, DerivativePoint>,
   app: Expression,
   ops: ReadonlyArray<Expression>,
@@ -6094,7 +6094,6 @@ function derivativeAtArgument(
   if (
     !isFunction(app) ||
     !isFunction(written) ||
-    !isCalculusNodeWithVariable(app) ||
     !isLibraryOperator(app, app.operator) ||
     written.operator !== app.operator ||
     written.nops !== app.nops ||
@@ -6105,16 +6104,18 @@ function derivativeAtArgument(
   const ce = app.engine;
   const params: string[] = [];
   const values: Expression[] = [];
-  // The variables: each operand after the formula of a `D`, the second
-  // operand of a `Series`.
-  const last = app.operator === 'D' ? app.nops - 1 : 1;
-  for (let i = 1; i <= last; i++) {
-    const variable = written.ops[i];
-    const renamed = ops[i];
-    if (!isSymbol(variable) || !isSymbol(renamed)) return undefined;
-    const name = variable.symbol;
-    if (shadowed?.has(name) === true || params.includes(renamed.symbol))
-      continue;
+  // Binding renames preserve the order of the variable declarations.
+  // For an integral this includes implicit variables of the integrand
+  // and excludes the dummy variables of definite limits.
+  const variables = pointVariableNames(written);
+  if (variables === undefined) return undefined;
+  const renamed = written === app ? variables : pointVariableNames(app);
+  if (renamed?.size !== variables.size) return undefined;
+  const names = renamed.values();
+  for (const name of variables) {
+    const variable = names.next().value;
+    if (variable === undefined) return undefined;
+    if (shadowed?.has(name) === true) continue;
     const sub = subs.find(
       ([binding, param]) =>
         param === name &&
@@ -6123,7 +6124,7 @@ function derivativeAtArgument(
     );
     if (sub === undefined) continue;
     const value = sub[2];
-    if (isSymbol(value) && value.symbol === renamed.symbol) continue;
+    if (isSymbol(value) && value.symbol === variable) continue;
     // The point goes below the binders around the node, which the
     // capture-avoiding replacement did not rename for it: a binder that
     // binds a free name of the point would capture it. With `t` free,
@@ -6132,7 +6133,7 @@ function derivativeAtArgument(
     if (shadowed !== undefined && shadowed.size > 0)
       for (const free of freeNamesOf(value))
         if (shadowed.has(free)) throw new UnavoidableCapture();
-    params.push(renamed.symbol);
+    params.push(variable);
     values.push(value);
   }
   if (params.length === 0) return undefined;
@@ -6161,12 +6162,12 @@ function derivativeAtArgument(
   ]);
   const point = values.length === 1 ? values[0] : ce.function('Tuple', values);
   const result = ce.function('EvaluateAt', [literal, point]);
-  points.set(result, { node, params, values });
+  if (app.operator === 'D') points.set(result, { node, params, values });
   return result;
 }
 
 /**
- * True when the name `name` around the `D` node `app` denotes the parameter
+ * True when the name `name` around the calculus node `app` denotes the parameter
  * `binding` (`sameBindingDef`): the first definition of `name` in the
  * scopes that enclose the scope of `app` (its parent and their parents).
  */
@@ -6207,9 +6208,10 @@ function symbolOccurrences(
   return found;
 }
 
-/** True when `e` is a canonical `D` or `Series` that writes a variable. */
+/** True for a canonical derivative, series or indefinite integral with a variable. */
 function isCalculusNodeWithVariable(e: Expression): boolean {
   if (!isFunction(e) || !e.isCanonical) return false;
+  if (e.operator === 'Integrate') return pointVariableNames(e) !== undefined;
   if (e.operator === 'D') return e.nops >= 2;
   return e.operator === 'Series' && e.ops[1] !== undefined;
 }
@@ -6743,9 +6745,11 @@ function bindingKeyedSubs(
     if (replaced !== undefined) return replaced;
     if (isCalculusNodeWithVariable(app)) {
       const written = writtenNode(app);
-      if (kept?.has(app) || kept?.has(written) || stateOf(written) !== 'held')
+      if (kept?.has(app) || kept?.has(written)) return undefined;
+      const state = stateOf(written);
+      if (state !== 'held' && !(state === 'evaluated' && app.operator === 'D'))
         return undefined;
-      return derivativeAtArgument(
+      return calculusAtArgument(
         (points ??= new Map()),
         app,
         ops,
@@ -6767,7 +6771,7 @@ function bindingKeyedSubs(
     // around it shadows. A rebuilt node that was not evaluated is a `D` in
     // the parameter, which the replacement of its root does not see as a
     // part that was not evaluated: it is the derivative at the argument
-    // (`derivativeAtArgument()`).
+    // (`calculusAtArgument()`).
     if (inParameter !== undefined) {
       const remaining = substituted.filter(
         ([, name]) => shadowed?.has(name) !== true
@@ -6780,7 +6784,7 @@ function bindingKeyedSubs(
       )
         return result;
       return (
-        derivativeAtArgument(
+        calculusAtArgument(
           (points ??= new Map()),
           result,
           result.ops,
@@ -7418,7 +7422,15 @@ function captureAvoidingBinderVisitor(
     for (const name of bound) if (capturesIn(name)) names.push(name);
     if (names.length === 0) return undefined;
     used ??= namesIn([expr, ...subs.map(([, , value]) => value)]);
-    return renameBoundVariables(node, names, used);
+    if (!isLibraryOperator(node, 'Integrate'))
+      return renameBoundVariables(node, names, used);
+    // The differential and the parameter of the integrand denote the
+    // same variable. Give them the same fresh name before descending.
+    const chosen = new Map<string, string>();
+    const renamed = renameBoundVariables(node, names, used, chosen);
+    return renamed === undefined
+      ? undefined
+      : renameIntegrandParameters(renamed, names, used, chosen);
   };
 }
 

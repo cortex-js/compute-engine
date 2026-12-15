@@ -134,6 +134,20 @@
   and `move((0, 0))` for `move(p: point)` are rewritten as
   `move(point(0, 0))`, and so are a declaration and an assignment.
 
+- **An unresolved derivative keeps the argument of the call** (CE-3015).
+  In Epsil, with `let y = 3; let g = (t) => D(D(y * t^3), t)`, the calls
+  `g(2)` and `g(3)` used to give the same symbolic derivative. Each now
+  retains its own point, so `g(3) - g(2)` no longer simplifies to zero.
+
+- **Named arguments work through a union of function signatures**
+  (CE-2952). A variable, a parameter or a record field can have a type such
+  as `((x: number, y: number) -> integer) | ((x: number, y: number) -> string)`.
+  A call `f(y: 1, x: 5)` through it was the error
+  `argument-names-unavailable`. It is now matched when every member has the
+  same parameter names in the same order, the same optional parameters and
+  the same default values. When the members differ, for example `(x, y)` and
+  `(y, x)`, the call is still that error: use positional arguments.
+
 ## 0.222.0 _2026-12-14_
 
 ### Breaking Changes
@@ -213,6 +227,12 @@
 
 ### Resolved Issues
 
+- **An indefinite integral in an undecided branch keeps the argument of
+  the call** (CE-3013). In Epsil, with `u` free, let
+  `g = (t) => if u > 0 { integrate(t^2, t) } else { 0 }`. When `u` later
+  takes the value `1`, the result of `g(2)` now evaluates to `8/3`.
+  An argument named like the integration variable also stays free in the
+  integrand of a definite or indefinite integral.
 - **Replacing a function keeps a boxed argument error when the same parameter
   still requires the same type** (CE-2950). If `g` requires an integer and `m`
   holds `1.5`, changing the body of `g` keeps the type of the boxed `g(m)` at
@@ -265,6 +285,13 @@
   `evaluateAsync({ materialization: true })`. With `keep` counting its calls,
   `Take(Filter(Range(1, 5), keep), 3)` now calls `keep` 3 times, not 21, and
   `Slice(Filter(Range(1, 5), keep), 2, 3)` 3 times, not 33 (CE-2964).
+
+- **Mapping a filtered list or using it as a comprehension domain runs
+  the predicate once per element read** with `materialization: true` in
+  `evaluate()` and `evaluateAsync()`. With `xs = Filter(Range(1, 3), keep)`
+  and `keep` accepting every element, `Map(f, xs)` now calls `keep` 3 times
+  instead of 13, and `Comprehension(f(x), Element(x, xs))` 3 times instead
+  of 21. `Take(Map(f, xs), 2)` stops after 2 calls instead of 16 (CE-3011).
 
 - **A view of a filtered list is correct where a program defines its own
   function `List`.** With `keep` a predicate with side effects and a user

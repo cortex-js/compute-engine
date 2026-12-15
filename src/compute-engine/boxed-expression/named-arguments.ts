@@ -17,8 +17,10 @@ import type {
 } from '../global-types.js';
 import { isOperatorDef, isValueDef } from './utils.js';
 import { singleFunctionSignature } from './declared-local.js';
+import { isActivatedDefinition } from './ambient-chain.js';
 import {
   boxParameterDefault,
+  defaultsKey,
   literalParameterDefault,
 } from './parameter-defaults.js';
 import {
@@ -514,6 +516,102 @@ function slotNames(sig: FunctionSignature): (string | undefined)[] {
 }
 
 /**
+ * The signature that gives the parameter names of a UNION of function
+ * signatures, or `undefined` when the union gives none.
+ *
+ * A value of such a type is one of the functions, and the type does not say
+ * which (`overloadArms()`, overload.ts), so a name is matched only when the
+ * match is the same whichever function the value is. That holds when every
+ * member is a signature and all of them have the same parameter list for a
+ * named call: the same number of required and of optional parameters, the
+ * same name at each position, the same default value at each optional
+ * parameter (a named call receives the default of an optional parameter that
+ * it skips) and the same variadic tail. The first member is then returned:
+ * it is read for its names and its defaults only. The members can differ in
+ * their parameter types and their result type, as with
+ * `((x: number, y: number) -> integer) | ((x: number, y: number) -> string)`.
+ *
+ * Members that name the same position differently, or the same names in
+ * another order (`(x, y)` and `(y, x)`), give `undefined`, and so does a
+ * union in which no parameter has a name, or with a member that is not a
+ * signature: the call then reports `argument-names-unavailable`. A member
+ * that is a type alias is followed to its body, and a member that is itself
+ * a union (the body of an alias) gives its own members.
+ *
+ * `held` is given for an INFERRED type: the type of the value held now. A
+ * declared type is a contract, and its names are those of the call. An
+ * inferred type is not: subtyping ignores the names of the parameters, so a
+ * variable whose type is this union can be assigned a function whose
+ * parameters are `(y, x)`, and its type keeps the names `(x, y)`. The names
+ * of the members are therefore used only when the function held now (a
+ * signature, or a union of signatures) has the same parameter list.
+ */
+export function unionCalleeSignature(
+  type: Type | undefined,
+  held?: Type
+): FunctionSignature | undefined {
+  if (type === undefined || typeof type === 'string') return undefined;
+  if (type.kind !== 'union') return undefined;
+  // The members still to read, last first. A union that was read is not
+  // read again: an alias can name itself in its body.
+  const pending: Type[] = held === undefined ? [type] : [held, type];
+  const unions = new Set<Type>();
+  let first: FunctionSignature | undefined = undefined;
+  let names: (string | undefined)[] = [];
+  while (pending.length > 0) {
+    const arm = resolveTypeReference(pending.pop()!);
+    if (arm === undefined || typeof arm === 'string') return undefined;
+    if (arm.kind === 'union') {
+      if (unions.has(arm)) continue;
+      unions.add(arm);
+      for (let i = arm.types.length - 1; i >= 0; i--)
+        pending.push(arm.types[i]);
+      continue;
+    }
+    if (arm.kind !== 'signature') return undefined;
+    if (first === undefined) {
+      first = arm;
+      names = slotNames(arm);
+      if (!names.some((name) => name !== undefined)) return undefined;
+      continue;
+    }
+    if ((arm.args?.length ?? 0) !== (first.args?.length ?? 0)) return undefined;
+    const armNames = slotNames(arm);
+    if (armNames.length !== names.length) return undefined;
+    if (armNames.some((name, i) => name !== names[i])) return undefined;
+    if (defaultsKey(arm) !== defaultsKey(first)) return undefined;
+    if (
+      (arm.variadicArg === undefined) !== (first.variadicArg === undefined) ||
+      arm.variadicArg?.name !== first.variadicArg?.name ||
+      (arm.variadicMin ?? 0) !== (first.variadicMin ?? 0)
+    )
+      return undefined;
+  }
+  return first;
+}
+
+/**
+ * The type of the value stored on `def` now, for the `held` argument of
+ * {@link unionCalleeSignature}, or `undefined` when no value is stored: a
+ * variable with no value, or a parameter or a local of a block, whose value
+ * belongs to one run (a value stored on such a definition outside a run is
+ * not the value of the run, and is not read).
+ *
+ * The stored value is read directly (`_presentValue`), not with `value`:
+ * the type of a call is computed in the static view of the bindings
+ * (`static-typing-view.ts`), which hides the value of a variable, and the
+ * names would then be matched when the call is evaluated and refused when
+ * its type is read. A write of the value of a variable whose type has a
+ * signature moves the type version (`typeRead`, in the `value` setter), so
+ * a type computed from this value is not served after the write.
+ */
+export function heldValueType(def: BoxedValueDefinition): Type | undefined {
+  if (isActivatedDefinition(def)) return undefined;
+  const stored = (def as { _presentValue?: Expression })._presentValue;
+  return stored?.type.type;
+}
+
+/**
  * The value of the written argument of `split` that fills the first
  * parameter of a callee with one of the types `signatures`: the first
  * written argument when it has no name, or else the argument named as the
@@ -590,18 +688,23 @@ export function calleeSlotNames(
  *   call is stored in declaration order when it is made canonical, and a
  *   later assignment must not change what the names mean. Thus a type that
  *   is a signature (or an overload set of signatures) with at least one
- *   parameter name gives the signature, and any other declared type gives
+ *   parameter name gives the signature, a union of signatures that all have
+ *   the same parameter list gives one of them
+ *   ({@link unionCalleeSignature}), and any other declared type gives
  *   `null`: the bare `function` wildcard, a signature with no parameter
- *   names (`(number, number) -> number`), `unknown`, a union. The value the
- *   variable holds now is never read. Before the decision of 2026-10-01 a
- *   bare `function` declaration read the signature of the current value:
+ *   names (`(number, number) -> number`), `unknown`, any other union. The
+ *   value the variable holds now is never read. Before the decision of
+ *   2026-10-01 a bare `function` declaration read the signature of the
+ *   current value:
  *   with `alias: function` holding `(x, factor) -> number`, the call
  *   `alias(3, factor: 5)` was stored as `alias(3, 5)`, and after `alias` was
  *   assigned a function declared `(factor, x)` the call gave the wrong
  *   result with no error.
  * - An INFERRED type (no declaration: `alias := bob_S`, a function
  *   parameter with no annotation) is unchanged: the type itself, or the
- *   current value's signature for an inferred `function` wildcard. This
+ *   current value's signature for an inferred `function` wildcard. A union
+ *   of signatures gives one of them when they all have the same parameter
+ *   list and the function held now has it too. This
  *   type follows each assignment, so the call keeps the names it was
  *   written with ({@link writtenArgumentSlots}), and when the variable holds
  *   another function at evaluation, the names are matched against that
@@ -618,8 +721,12 @@ export function valueCalleeSignature(
   if (
     def.inferredType ||
     (def._programVariable && isWildcardFunctionType(type))
-  )
-    return isWildcardFunctionType(type) ? def.value?.type.type : type;
+  ) {
+    const inferred = isWildcardFunctionType(type) ? def.value?.type.type : type;
+    const held = heldValueType(def);
+    if (held === undefined) return inferred;
+    return unionCalleeSignature(inferred, held) ?? inferred;
+  }
   // A local of a block that holds one function literal for the whole block
   // (`let h = (x, y) => x - y`, and no `Assign` writes `h`): its type
   // `function` is read from that literal, not declared, and the literal
@@ -628,6 +735,9 @@ export function valueCalleeSignature(
   if (literal !== undefined && isWildcardFunctionType(type)) return literal;
   const resolved = resolveTypeReference(type);
   if (resolved === undefined || typeof resolved === 'string') return null;
+  // A union of signatures that all have the same parameter list gives the
+  // names of that list (`unionCalleeSignature()`).
+  if (resolved.kind === 'union') return unionCalleeSignature(resolved) ?? null;
   // An arm of an overload set can itself be a type alias: resolve it, so
   // that the names of its body are seen, here and by the caller.
   const arms =

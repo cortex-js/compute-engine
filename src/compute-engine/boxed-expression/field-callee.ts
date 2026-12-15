@@ -11,7 +11,11 @@ import { lookup, lookupApplicable } from '../function-utils.js';
 import { isOperatorDef, isValueDef } from './utils.js';
 import { isFunction, isSymbol } from './type-guards.js';
 import { _BoxedExpression } from './abstract-boxed-expression.js';
-import { qualifiedFieldParts } from './named-arguments.js';
+import {
+  heldValueType,
+  qualifiedFieldParts,
+  unionCalleeSignature,
+} from './named-arguments.js';
 import { constantFieldValue } from './constant-field.js';
 
 /**
@@ -61,8 +65,9 @@ import { constantFieldValue } from './constant-field.js';
  * Anything else returns `undefined`, and the call is made canonical as
  * before: a named argument then reports `argument-names-unavailable`. This
  * includes a receiver that is not constant and whose type does not give the
- * field's parameter names (a `dictionary<function>`), and a `Field` whose
- * receiver is not a symbol.
+ * field's parameter names (a `dictionary<function>`, or a field whose type is
+ * a union of signatures with different parameter lists, `(x, y)` and
+ * `(y, x)`), and a `Field` whose receiver is not a symbol.
  *
  * Design decision of 2026-10-01 (GitHub issue #390); the rule text is in
  * `docs/TYPE_SYSTEM_ROADMAP.md`, Appendix C, sub-ruling R4.
@@ -113,7 +118,11 @@ export function resolveFieldCallee(
   // Without a named argument there is nothing to match: the call is made
   // canonical as before.
   if (!named) return undefined;
-  const signature = recordFieldSignature(receiver.type.type, parts.member);
+  const signature = recordFieldSignature(
+    receiver.type.type,
+    parts.member,
+    receiver.inferredType ? { held: heldValueType(receiver) } : undefined
+  );
   if (signature === undefined) return undefined;
   // A constant cannot be given another value, so its inferred type cannot
   // change either.
@@ -155,20 +164,49 @@ function receiverDefinition(
   return def !== undefined && isValueDef(def) ? def.value : undefined;
 }
 
-/** The type of the field `member` that a record type declares, when it is a
- * function signature or an overload set (an intersection of signatures), or
- * `undefined`. A type alias or a nominal reference is followed to its body. A
- * dictionary type, a union, or a field that is not a function gives no
- * parameter names. */
-function recordFieldSignature(t: Type, member: string): Type | undefined {
-  const record = resolveTypeReference(t);
+/** The type of the field `member` of the record type `t`, with a type alias
+ * or a nominal reference followed to its body, or `undefined` when `t` is
+ * not a record type or has no such field. */
+function recordFieldType(
+  t: Type | undefined,
+  member: string
+): Type | undefined {
+  const record = t === undefined ? undefined : resolveTypeReference(t);
   if (record === undefined || typeof record === 'string') return undefined;
   if (record.kind !== 'record') return undefined;
   const field = record.elements[member];
-  if (field === undefined) return undefined;
-  const fieldType = resolveTypeReference(field);
+  return field === undefined ? undefined : resolveTypeReference(field);
+}
+
+/** The type of the field `member` that a record type declares, when it is a
+ * function signature or an overload set (an intersection of signatures), or
+ * `undefined`. A field whose type is a union of signatures that all have the
+ * same parameter list gives one of them (`unionCalleeSignature()`,
+ * named-arguments.ts). A type alias or a nominal reference is followed to its
+ * body. A dictionary type, any other union, or a field that is not a function
+ * gives no parameter names.
+ *
+ * `inferred` is given when the type of the receiver was inferred: `held` is
+ * the type of the value that the receiver holds now. A union then gives
+ * names only when the field of that value has the same parameter list. */
+function recordFieldSignature(
+  t: Type,
+  member: string,
+  inferred?: { held: Type | undefined }
+): Type | undefined {
+  const fieldType = recordFieldType(t, member);
   if (fieldType === undefined || typeof fieldType === 'string')
     return undefined;
+  // A union of signatures that all have the same parameter list: a field
+  // whose inferred type was widened by the assignment of a record with a
+  // function of another result type, or a field declared with such a type.
+  if (fieldType.kind === 'union') {
+    if (inferred === undefined) return unionCalleeSignature(fieldType);
+    const held = recordFieldType(inferred.held, member);
+    return held === undefined
+      ? undefined
+      : unionCalleeSignature(fieldType, held);
+  }
   if (fieldType.kind !== 'signature' && fieldType.kind !== 'intersection')
     return undefined;
   // A signature that names none of its parameters (the type inferred for an
