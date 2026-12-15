@@ -446,6 +446,11 @@ export class EngineConfigurationLifecycle {
   private _startsAtInference = 0;
   private _tracker = new ConfigurationChangeTracker();
 
+  /** `onAnyAdvance` runs at each advance of the `any` axis, also at the
+   * deferred `inference-settled` advance, which no caller of
+   * `noteStateEvent` sees. */
+  constructor(private readonly _onAnyAdvance: () => void = () => {}) {}
+
   get anyVersion(): number {
     return this._anyVersion;
   }
@@ -698,6 +703,7 @@ export class EngineConfigurationLifecycle {
     if (m.any) {
       this._anyVersion += 1;
       if (countsAsScratch) this._scratchAnyAdvances += 1;
+      this._onAnyAdvance();
     }
     if (
       m.any &&

@@ -972,6 +972,24 @@ export interface IComputeEngine {
       >
     | undefined;
 
+  /** The memo of `factor()` (`boxed-expression/factor.ts`): its answers,
+   * keyed by the digest of the factored expression, made while the `any`
+   * axis was `anyVersion`. Each advance of the axis drops the memo, and so
+   * does `_reset()`: no entry made before the advance is served after
+   * it, and an entry holds its expressions, which hold the scope of their
+   * free names, so a scope that the host popped would otherwise stay in
+   * memory with its definitions.
+   * @internal */
+  _factorMemo:
+    | {
+        anyVersion: number;
+        entries: Map<
+          string,
+          { generation: number; input: Expression; output: Expression }
+        >;
+      }
+    | undefined;
+
   /** Declare a protocol (Appendix A "Host API"). Throws on error, including
    * on a second declaration of the name in the current scope — the Epsil
    * statement route returns a `protocol-redefinition` error value instead

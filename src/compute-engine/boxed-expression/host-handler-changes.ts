@@ -87,7 +87,7 @@
  * definition is made and after a change of configuration) describe the operator or the
  * symbol: the caches that keep their answers do not read the count.
  *
- * The memo of factorizations (`FACTOR_MEMO`, `factor.ts`) accepts a moved
+ * The memo of factorizations (`ce._factorMemo`, `factor.ts`) accepts a moved
  * count: it finds a candidate root with `.N()`, which can run host code,
  * but keeps a factor only after an exact polynomial division confirms it,
  * so the stored factorization does not depend on a value that the host code

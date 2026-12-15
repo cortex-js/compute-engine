@@ -1498,30 +1498,9 @@ function factorWithAtoms(expr: Expression): Expression | null {
 }
 
 /**
- * One memoized `factor()` answer.
- *
- * `input` is kept so that a lookup which lands on a digest can confirm the
- * expression is really the one that was factored: two symbols of the same
- * name digest alike whatever they are bound to (that is the documented
- * `digest` contract), while `isSame()` compares the binding. A shadowed name
- * — the index of a `Sum` and an outer symbol of the same name, both live at
- * once — is therefore told apart here and not served the other one's answer.
- *
- * `generation` is `ce._cacheGeneration()` at the time of the computation.
- * `factor()` reads facts about its operands (`isPositive`, `isInfinity`,
- * `isNonNegative`, through `toNumericValue()` and `Product`), and those
- * answers move when an assumption is made or withdrawn, so an entry made
- * under one generation must not be served under another.
- */
-type FactorMemoEntry = {
-  generation: number;
-  input: Expression;
-  output: Expression;
-};
-
-/**
- * The `factor()` answers computed for each engine, keyed by the digest of the
- * factored expression.
+ * The `factor()` memo of the engine, `ce._factorMemo`, for the `any` axis
+ * `anyVersion`: the memo in place when it was made under that value of the
+ * axis, otherwise a new empty one.
  *
  * Why this memo exists: `factor()` and `Expression.toNumericValue()` are
  * mutually recursive — `toNumericValue()` of a sum factors it, and `factor()`
@@ -1540,11 +1519,46 @@ type FactorMemoEntry = {
  * repeated sub-quotients are equal structures held in different objects, so a
  * memo on the node itself misses most of them.
  *
- * The map is per engine (digests are comparable across engines, definitions
- * are not) and holds at most `MAX_FACTOR_MEMO_ENTRIES` answers, each of which
- * keeps its expressions alive until the entry is replaced or the engine dies.
+ * The memo is per engine (digests are comparable across engines, definitions
+ * are not) and holds at most `MAX_FACTOR_MEMO_ENTRIES` answers.
+ *
+ * An entry keeps `input` so that a lookup which lands on a digest can
+ * confirm the expression is really the one that was factored: two symbols of
+ * the same name digest alike whatever they are bound to (that is the
+ * documented `digest` contract), while `isSame()` compares the binding. A
+ * shadowed name — the index of a `Sum` and an outer symbol of the same name,
+ * both live at once — is therefore told apart here and not served the other
+ * one's answer.
+ *
+ * The `generation` of an entry is `ce._cacheGeneration()` at the time of the
+ * computation. `factor()` reads facts about its operands (`isPositive`,
+ * `isInfinity`, `isNonNegative`, through `toNumericValue()` and `Product`),
+ * and those answers move when an assumption is made or withdrawn, so an
+ * entry made under one generation must not be served under another.
+ *
+ * The whole memo is dropped at each advance of the `any` axis (the
+ * `EngineConfigurationLifecycle` hook that the engine installs, which also
+ * runs at the deferred `inference-settled` advance), and it is not used
+ * when its
+ * `anyVersion` is not the current one. No entry is lost that a later call
+ * could read: a generation is made from the axis, or from a shield key that
+ * is minted again when the axis moves, so no generation after a move equals
+ * one before it. The drop is what releases a popped scope: an entry holds
+ * its expressions, an expression holds the scope of its free names, and a pop
+ * that undoes a declaration or a value moves the axis
+ * (`discardEvalContext()`, `engine-scope.ts`).
  */
-const FACTOR_MEMO = new WeakMap<object, Map<string, FactorMemoEntry>>();
+function factorMemo(
+  ce: Expression['engine'],
+  anyVersion: number
+): NonNullable<Expression['engine']['_factorMemo']> {
+  let memo = ce._factorMemo;
+  if (memo === undefined || memo.anyVersion !== anyVersion) {
+    memo = { anyVersion, entries: new Map() };
+    ce._factorMemo = memo;
+  }
+  return memo;
+}
 
 /**
  * How many answers one engine's `factor()` memo holds before it is emptied
@@ -1578,7 +1592,7 @@ export function factorComputationCount(): number {
  * - 2x < 4 -> x < 2
  * - (2x) * (2y) -> 4xy
  *
- * Memoized per engine — see {@link FACTOR_MEMO}.
+ * Memoized per engine — see {@link factorMemo}.
  */
 export function factor(expr: Expression): Expression {
   const ce = expr.engine;
@@ -1603,19 +1617,14 @@ export function factor(expr: Expression): Expression {
   }
 
   const generation = ce._cacheGeneration();
-  let entries = FACTOR_MEMO.get(ce);
-  if (entries === undefined) {
-    entries = new Map();
-    FACTOR_MEMO.set(ce, entries);
-  } else {
-    const entry = entries.get(key);
-    if (
-      entry !== undefined &&
-      entry.generation === generation &&
-      entry.input.isSame(expr)
-    )
-      return entry.output;
-  }
+  const anyVersion = ce._anyVersion;
+  const entry = factorMemo(ce, anyVersion).entries.get(key);
+  if (
+    entry !== undefined &&
+    entry.generation === generation &&
+    entry.input.isSame(expr)
+  )
+    return entry.output;
 
   _factorMisses += 1;
   const guard = beginStoreGuard();
@@ -1636,6 +1645,11 @@ export function factor(expr: Expression): Expression {
   // depend on a value that the host code returned.
   if (!guard.movedOnly('host')) return result;
 
+  // An answer made while the `any` axis moved is not stored: its generation
+  // is no longer the current one, so no later call reads it.
+  if (ce._anyVersion !== anyVersion) return result;
+
+  const entries = factorMemo(ce, anyVersion).entries;
   if (entries.size >= MAX_FACTOR_MEMO_ENTRIES) entries.clear();
   entries.set(key, { generation, input: expr, output: result });
   return result;

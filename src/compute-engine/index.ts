@@ -605,7 +605,9 @@ export class ComputeEngine implements IComputeEngine {
   readonly _boxingState = new EngineBoxingState<Scope>();
 
   /** @internal Configuration change generation/tracking lifecycle */
-  private _configurationLifecycle = new EngineConfigurationLifecycle();
+  private _configurationLifecycle = new EngineConfigurationLifecycle(() => {
+    this._factorMemo = undefined;
+  });
 
   /** @internal */
   private _cost?: (expr: Expression) => number;
@@ -1624,6 +1626,10 @@ export class ComputeEngine implements IComputeEngine {
       >
     | undefined = undefined;
 
+  /** See `IComputeEngine._factorMemo`.
+   * @internal */
+  _factorMemo: IComputeEngine['_factorMemo'] = undefined;
+
   /** The state-event choke point — see `IComputeEngine._noteStateEvent`.
    * @internal */
   _noteStateEvent(event: StateEvent): void {
@@ -2000,7 +2006,10 @@ export class ComputeEngine implements IComputeEngine {
         // BigDecimal constants are static/frozen — nothing to refresh
       },
       resetCommonSymbols: () => resetCommonSymbols(this._commonSymbols),
-      purgeCaches: () => this._cacheStore.purgeValues(),
+      purgeCaches: () => {
+        this._cacheStore.purgeValues();
+        this._factorMemo = undefined;
+      },
     });
   }
 

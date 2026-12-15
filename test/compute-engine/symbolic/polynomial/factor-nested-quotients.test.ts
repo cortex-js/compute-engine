@@ -177,4 +177,17 @@ describe('the factor() memo', () => {
     expect(factor(inner).isSame(factoredOuter)).toBe(false);
     ce.popScope();
   });
+
+  it('is dropped when a scope with a declaration is popped', () => {
+    // An entry holds its expressions, and an expression holds the scope of
+    // its free names: an entry that outlived the pop kept the popped scope
+    // and its definitions in memory.
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('w', 'real');
+    factor(ce.parse('2w+4'));
+    expect(ce._factorMemo?.entries.size).toBeGreaterThan(0);
+    ce.popScope();
+    expect(ce._factorMemo).toBeUndefined();
+  });
 });

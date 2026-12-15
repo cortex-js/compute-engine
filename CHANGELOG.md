@@ -20,6 +20,11 @@
   `P(n, x) := Which(n = 0, 1, True, (Length(n), P(n - 1, x)))`, each read
   of the type of `P([1], 2)` after the first one took about 20 ms; from
   the third read on, it now takes less than 1 ms. The type does not change.
+- **The definitions of a scope are released when `ce.popScope()` removes
+  the scope, also after an expression of the scope was factored** (CE-1722).
+  Before, the engine kept up to 4,096 factored expressions, and each one
+  kept the definitions of its scope in memory until the engine was garbage
+  collected.
 
 ## 0.223.0 _2026-12-14_
 
