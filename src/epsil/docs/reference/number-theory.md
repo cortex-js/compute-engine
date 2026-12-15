@@ -1059,22 +1059,27 @@ rationalReconstruction(6, 11)
 
 MathJSON `Sigma0` · `(broadcastable<integer>) -> integer`
 
-- argument 1 — The integer whose divisors are taken; it stays unevaluated below 1. Sample: `12`.
+- argument 1 — The integer whose divisors are taken; its sign is ignored, and 0 stays unevaluated. Sample: `12`.
 
-Number of positive divisors of n.
+Number of positive divisors of n. The sign of `n` is ignored, as for `divisorSigma`; `sigma0(0)` is undefined.
 
 ```epsil
 sigma0(12)
 // ➔ 6
 ```
 
+```epsil
+sigma0(-6)
+// ➔ 4
+```
+
 ### sigma1
 
 MathJSON `Sigma1` · `(broadcastable<integer>) -> integer`
 
-- argument 1 — The integer whose divisors are taken; it stays unevaluated below 1. Sample: `12`.
+- argument 1 — The integer whose divisors are taken; its sign is ignored, and 0 stays unevaluated. Sample: `12`.
 
-Sum of positive divisors of n.
+Sum of positive divisors of n. The sign of `n` is ignored, as for `divisorSigma`; `sigma1(0)` is undefined.
 
 ```epsil
 sigma1(12)
@@ -1090,9 +1095,9 @@ sigma1(6)
 
 MathJSON `SigmaMinus1` · `(broadcastable<integer>) -> rational`
 
-- argument 1 — The integer whose divisors are taken; it stays unevaluated below 1. Sample: `12`.
+- argument 1 — The integer whose divisors are taken; its sign is ignored, and 0 stays unevaluated. Sample: `12`.
 
-Sum of reciprocals of positive divisors of n.
+Sum of reciprocals of positive divisors of n. The sign of `n` is ignored, as for `divisorSigma`; `sigmaMinus1(0)` is undefined.
 
 ```epsil
 sigmaMinus1(12)

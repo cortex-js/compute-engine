@@ -34,6 +34,12 @@
   `f^{\prime}`, without its order; it is now
   `\operatorname{Prime}(f, k)`.
 
+- **`Sigma0`, `Sigma1` and `SigmaMinus1` ignore the sign of their
+  operand, as `DivisorSigma` does** (CE-1392). `Sigma0(-6)` stayed
+  unevaluated; it is now `4`, and `Sigma1(-6)` is `12`. Compiled
+  `Sigma0(n)` at `n = -6` was `NaN`; it is now `4`. The value at `0`
+  stays unevaluated.
+
 ### Performance
 
 - **The limit at infinity of a sum whose terms each have a limit is

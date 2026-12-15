@@ -1826,13 +1826,11 @@ export const REAL_FUNCTIONS = Object.freeze({
   },
   primepi: (x: number): number => primePi(x),
   nthprime: (n: number): number => nthPrime(n),
-  // `Sigma0(n)`, the number of the divisors of `n` (CE-233): NaN below 1,
-  // where the interpreter leaves the call unevaluated.
+  // `Sigma0(n)`, the number of the divisors of `n` (CE-233): the sign of
+  // `n` is ignored, and 0 is NaN, where the interpreter leaves the call
+  // unevaluated.
   sigma0: (n: number): number =>
-    n < 1
-      ? NaN
-      : (primeFactorExponents('Sigma0', n)?.reduce((a, k) => a * (k + 1), 1) ??
-        NaN),
+    primeFactorExponents('Sigma0', n)?.reduce((a, k) => a * (k + 1), 1) ?? NaN,
   // `IsOdd` and `IsEven` (CE-233): a number that is not an integer is
   // neither. An operand beyond the safe integer range throws: every such
   // double is even, and the exact integer it stands for need not be.

@@ -4758,7 +4758,7 @@ const INTEGER_DOMAINS: Readonly<Record<string, [index: number, min?: number, max
   NumberFrom: [[1, 2, 36]],
   Divisors: [[0]],
   PrimeFactors: [[0]],
-  Sigma0: [[0, 1]],
+  Sigma0: [[0]],
   // A rational base or exponent has a value (`PowerMod(1/2, 2, 7)` is 2).
   PowerMod: [[2, 1]],
 };

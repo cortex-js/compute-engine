@@ -709,6 +709,17 @@ describe('DivisorSigma', () => {
   test('zero stays unevaluated', () => {
     expect(evalStr(['DivisorSigma', 1, 0])).toEqual('DivisorSigma(1, 0)');
   });
+  test('Sigma0, Sigma1 and SigmaMinus1 ignore the sign of n as DivisorSigma does (CE-1392)', () => {
+    expect(evalStr(['Sigma0', -6])).toEqual('4');
+    expect(evalStr(['Sigma1', -6])).toEqual('12');
+    expect(evalStr(['SigmaMinus1', -6])).toEqual('2');
+    expect(evalStr(['Sigma0', -1])).toEqual('1');
+    expect(evalStr(['Sigma1', -1])).toEqual('1');
+    expect(evalStr(['SigmaMinus1', -12])).toEqual('7/3');
+    expect(evalStr(['Sigma0', 0])).toEqual('Sigma0(0)');
+    expect(evalStr(['Sigma1', 0])).toEqual('Sigma1(0)');
+    expect(evalStr(['SigmaMinus1', 0])).toEqual('SigmaMinus1(0)');
+  });
 });
 
 describe('JacobiSymbol', () => {

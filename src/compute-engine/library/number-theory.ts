@@ -2707,56 +2707,61 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     },
 
     Sigma0: {
-      description: 'Number of positive divisors of n.',
+      description:
+        'Number of positive divisors of n. The sign of `n` is ignored, as for `DivisorSigma`; `Sigma0(0)` is undefined.',
       signature: '(broadcastable<integer>) -> integer',
       parameters: [
         {
           description:
-            'The integer whose divisors are taken; it stays unevaluated below 1.',
+            'The integer whose divisors are taken; its sign is ignored, and 0 stays unevaluated.',
           sample: '12',
         },
       ],
-      examples: ['Sigma0(12)  // 6'],
+      examples: ['Sigma0(12)  // 6', 'Sigma0(-6)  // 4'],
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
         const k = toBigint(n);
-        if (k === null || k < 1) return undefined;
-        return ce.number(sigma0(k, ce._deadlineFrame));
+        if (k === null || k === 0n) return undefined;
+        // The positive divisors of `-n` are those of `n`, as in `DivisorSigma`.
+        return ce.number(sigma0(k < 0n ? -k : k, ce._deadlineFrame));
       }),
     },
 
     Sigma1: {
-      description: 'Sum of positive divisors of n.',
+      description:
+        'Sum of positive divisors of n. The sign of `n` is ignored, as for `DivisorSigma`; `Sigma1(0)` is undefined.',
       signature: '(broadcastable<integer>) -> integer',
       parameters: [
         {
           description:
-            'The integer whose divisors are taken; it stays unevaluated below 1.',
+            'The integer whose divisors are taken; its sign is ignored, and 0 stays unevaluated.',
           sample: '12',
         },
       ],
       examples: ['Sigma1(12)  // 28', 'Sigma1(6)  // 12'],
       evaluate: floatResultIfFloatOperand(([n], { engine: ce }) => {
         const k = toBigint(n);
-        if (k === null || k < 1) return undefined;
-        return ce.number(sigma1(k, ce._deadlineFrame));
+        if (k === null || k === 0n) return undefined;
+        return ce.number(sigma1(k < 0n ? -k : k, ce._deadlineFrame));
       }),
     },
 
     SigmaMinus1: {
-      description: 'Sum of reciprocals of positive divisors of n.',
+      description:
+        'Sum of reciprocals of positive divisors of n. The sign of `n` is ignored, as for `DivisorSigma`; `SigmaMinus1(0)` is undefined.',
       signature: '(broadcastable<integer>) -> rational',
       parameters: [
         {
           description:
-            'The integer whose divisors are taken; it stays unevaluated below 1.',
+            'The integer whose divisors are taken; its sign is ignored, and 0 stays unevaluated.',
           sample: '12',
         },
       ],
       examples: ['SigmaMinus1(12)  // 7/3', 'SigmaMinus1(6)  // 2'],
       evaluate: floatResultIfFloatOperand(
         ([n], { engine: ce, numericApproximation }) => {
-          const k = toBigint(n);
-          if (k === null || k < 1) return undefined;
+          const signed = toBigint(n);
+          if (signed === null || signed === 0n) return undefined;
+          const k = signed < 0n ? -signed : signed;
           // Σ 1/d over d | n is σ₁(n)/n: the divisors pair up as d ↔ n/d.
           // Exactness contract: an exact rational under `evaluate`, a float
           // only under `.N()`.

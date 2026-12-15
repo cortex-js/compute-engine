@@ -36,6 +36,8 @@ const VALUES: [json: unknown, point: Point, expected: unknown][] = [
   [['DigitSum', 'n'], { n: -99 }, 18],
   [['DigitSum', 'n', 'b'], { n: 255, b: 16 }, 30],
   [['Sigma0', 'n'], { n: 36 }, 9],
+  [['Sigma0', 'n'], { n: -6 }, 4],
+  [['Sigma0', 'n'], { n: -1 }, 1],
   [['IsOdd', 'x'], { x: -3 }, true],
   [['IsOdd', 'x'], { x: 2.5 }, false],
   [['IsEven', 'x'], { x: -4 }, true],
