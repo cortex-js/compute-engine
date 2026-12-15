@@ -3234,8 +3234,9 @@ const SINGULAR_POINT_STEPS = 64;
  * variable puts the first part (from `c`) and the last part (to the
  * infinite bound) on intervals with their singular bound at 0, where the
  * refinement can go deep enough to detect a divergence, and the middle
- * part is integrated over `ln |x − c|`; each part receives an equal share
- * of the panel budget that the first computation did not use, and half
+ * part is integrated over `ln |x − c|`; of the panel budget that the first
+ * computation did not use, the middle part receives an eighth, and the
+ * first and the last part each half of the rest; each part receives half
  * the starting panels. The
  * split result is kept when it diverges (when the first result was not
  * `divergent`), converged or was extrapolated, does
