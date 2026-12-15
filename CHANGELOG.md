@@ -213,6 +213,15 @@
   `0.0310210344…`). The same applies to a bound smaller than about
   `-10¹³` and an integral to `-∞`.
 
+- **The numeric value of an integral to infinity from a large bound no
+  longer leaves out a slowly decreasing tail** (CE-3037).
+  `\int_{10^{14}}^{\infty} e^{-(x-10^{14})^2}+\frac{1}{x(\ln x)^2} dx`
+  was `0.88623 ± 0.00028` with `.N()`, and the area of the tail,
+  `1/\ln 10^{14} ≈ 0.031`, was not in the value or in the error; it is
+  now `0.91725 ± 0.00067` (exact `0.9172480…`). From a bound of about
+  `10⁶` or larger, the integral is computed in parts first. The same
+  applies to an integral from `-∞` to a bound smaller than about `-10⁶`.
+
 - **A call with named arguments through a record field no longer gives the
   value for the arguments in the other order** (CE-3019). After
   `r := {S: sub}` and `r := {S: rev}`, with `sub` of type
