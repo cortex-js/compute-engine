@@ -29,6 +29,29 @@ describe('CE-3018 DECLARED RESULT TYPE', () => {
     expect(sites(source)).toEqual([site]);
   });
 
+  test.each([
+    // Each branch that cannot fit, at its own site.
+    ['function k(x: real) -> integer { if x > 0 { 1 } else { "a" } }', ['"a"']],
+    [
+      'function k(x: real) -> integer { if x > 0 { 1 } else if x < -1 { 2 } else { "c" } }',
+      ['"c"'],
+    ],
+    [
+      'function k(x: real) -> integer { if x > 0 { "a" } else { "b" } }',
+      ['"a"', '"b"'],
+    ],
+    [
+      'function k(x: real) -> integer {\n  match x {\n    0 => 1\n    _ => "a"\n  }\n}',
+      ['"a"'],
+    ],
+    [
+      'function k(x: real) -> integer {\n  if x > 0 {\n    let y = 2\n    y\n  } else {\n    "a"\n  }\n}',
+      ['"a"'],
+    ],
+  ])('a branch: %s', (source, expected) => {
+    expect(sites(source)).toEqual(expected);
+  });
+
   test('the message names the declared result type', () => {
     const [d] = checkEpsil(
       new ComputeEngine(),
@@ -42,8 +65,10 @@ describe('CE-3018 DECLARED RESULT TYPE', () => {
 
   test.each([
     'function ok(x: real) -> real { 2 * x }',
-    // One branch fits: the simple check does not judge the branches.
-    'function k(x: real) -> integer { if x > 0 { 1 } else { "a" } }',
+    // An `if` without `else`: its one branch fits.
+    'function k(x: real) -> integer { if x > 0 { 1 } }',
+    // A branch that is an error is reported where the error is.
+    'function k(x: real) -> integer { if x > 0 { 1 } else { error("bad") } }',
     // A type variable is known only at a call.
     'function id<T>(x: T) -> T { x }',
     'function first<T>(xs: list<T>) -> T { xs[1] }',

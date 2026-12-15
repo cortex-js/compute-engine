@@ -629,12 +629,22 @@ function swappedArgumentsFixit(
 /** The note of a list literal written where a tuple is expected. */
 const LIST_FOR_TUPLE_NOTE = 'a tuple is written with parentheses: `(…)`';
 
+/** The fixits of a value written as a list or a tuple where a tuple is
+ * required, and the note that explains them. */
+type TupleFix = { fixits: Fixit[]; note: string };
+
 /**
- * The fixits that write the list literal `written` as a tuple, `[0, 0]` as
- * `(0, 0)`, where a value of type `expected` is required. Only when
- * `expected` is a tuple type (an alias of one too, not a nominal tuple, not a
- * union) of the literal's length, at least 2 since `(a)` is not a tuple, and
- * `fits(i, t)` holds for the type `t` of each position `i`.
+ * The fix of the literal `written`, written where a value of type `expected`
+ * is required:
+ *
+ * - a list `[0, 0]` where a tuple type (or an alias of one) is expected is
+ *   written `(0, 0)`;
+ * - a list `[0, 0]` or a tuple `(0, 0)` where a nominal tuple type `point`
+ *   is expected is written `point(0, 0)`, the call of its constructor.
+ *
+ * Only when the tuple has the literal's length, at least 2 since `(a)` is not
+ * a tuple, and `fits(i, t)` holds for the type `t` of each position `i`. A
+ * generic nominal type (`pair<T>`) gets no fix.
  */
 function listAsTupleFixits(
   ce: ComputeEngine,
@@ -642,26 +652,27 @@ function listAsTupleFixits(
   expected: Type | string | undefined,
   fits: (index: number, type: Type) => boolean,
   source: string
-): Fixit[] | undefined {
+): TupleFix | undefined {
   if (written === undefined || written === null || expected === undefined)
     return undefined;
-  if (operator(written) !== 'List') return undefined;
+  const isList = operator(written) === 'List';
+  if (!isList && operator(written) !== 'Tuple') return undefined;
   const elements = [...operands(written)];
   if (elements.length < 2 || elements.some((e) => operator(e) === 'Spread'))
     return undefined;
   const range = sourceRangeOf(written);
   if (
     range === undefined ||
-    source[range[0]] !== '[' ||
-    source[range[1] - 1] !== ']'
+    source[range[0]] !== (isList ? '[' : '(') ||
+    source[range[1] - 1] !== (isList ? ']' : ')')
   )
     return undefined;
 
-  let tuple: Type;
+  let type: Type;
   try {
     // A text that names the module of a type (`Point (/b.epsil)`) does not
-    // parse: it gets no fixit.
-    tuple = resolveTypeAlias(
+    // parse: it gets no fix.
+    type = resolveTypeAlias(
       typeof expected === 'string'
         ? parseType(expected, ce._typeResolver)
         : expected
@@ -669,6 +680,25 @@ function listAsTupleFixits(
   } catch {
     return undefined;
   }
+  if (typeof type !== 'object') return undefined;
+
+  // A nominal tuple type: its constructor has the name of the type.
+  let constructor: string | undefined;
+  let tuple: Type | undefined = type;
+  if (type.kind === 'reference') {
+    if (
+      type.alias ||
+      type.args !== undefined ||
+      type.typeParams !== undefined ||
+      !/^[A-Za-z_][A-Za-z0-9_]*$/.test(type.name) ||
+      // The name reaches the constructor only where it is defined: a type
+      // of another module can be out of scope here.
+      ce.lookupDefinition(type.name) === undefined
+    )
+      return undefined;
+    constructor = type.name;
+    tuple = type.def;
+  } else if (!isList) return undefined;
   if (
     typeof tuple !== 'object' ||
     tuple.kind !== 'tuple' ||
@@ -677,14 +707,28 @@ function listAsTupleFixits(
   )
     return undefined;
 
-  return [
-    [range[0], range[0] + 1, '('],
-    [range[1] - 1, range[1], ')'],
-  ];
+  if (constructor === undefined)
+    return {
+      fixits: [
+        [range[0], range[0] + 1, '('],
+        [range[1] - 1, range[1], ')'],
+      ],
+      note: LIST_FOR_TUPLE_NOTE,
+    };
+  return {
+    fixits: isList
+      ? [
+          [range[0], range[0] + 1, `${constructor}(`],
+          [range[1] - 1, range[1], ')'],
+        ]
+      : [[range[0], range[0], constructor]],
+    note: `a \`${constructor}\` is built with its constructor: \`${constructor}(…)\``,
+  };
 }
 
 /**
- * The position test of {@link listAsTupleFixits} for a boxed list value: the
+ * The position test of {@link listAsTupleFixits} for a boxed list or tuple
+ * value: the
  * type of each element overlaps the type of its position. A call and a
  * declaration admit a value whose type overlaps the expected type (a
  * `number` variable at `real`), and a tuple without names where the
@@ -693,7 +737,11 @@ function listAsTupleFixits(
 function elementsOverlap(
   value: ReturnType<ComputeEngine['box']> | undefined
 ): (index: number, type: Type) => boolean {
-  if (value === undefined || !isFunction(value) || value.operator !== 'List')
+  if (
+    value === undefined ||
+    !isFunction(value) ||
+    (value.operator !== 'List' && value.operator !== 'Tuple')
+  )
     return () => false;
   return (i, type) =>
     value.ops[i] !== undefined && typesOverlap(value.ops[i].type.type, type);
@@ -712,7 +760,7 @@ function listForTupleArgumentFixits(
   renamed: boolean,
   expectedText: string | undefined,
   source: string
-): Fixit[] | undefined {
+): TupleFix | undefined {
   if (twin === undefined || call === undefined) return undefined;
   // The written call is the call of the function whose argument failed.
   if (!renamed && operator(call) !== frame.name) return undefined;
@@ -744,19 +792,32 @@ function listForTupleAssignmentFixits(
   localType: string | undefined,
   valueType: string | undefined,
   source: string
-): Fixit[] | undefined {
+): TupleFix | undefined {
   if (
     assignment === undefined ||
     operator(assignment) !== 'Assign' ||
     valueType === undefined
   )
     return undefined;
-  let element: Type | undefined;
+  let value: Type;
   try {
-    element = collectionElementType(parseType(valueType, ce._typeResolver));
+    value = parseType(valueType, ce._typeResolver);
   } catch {
     return undefined;
   }
+  // A tuple value: each position against its position.
+  if (typeof value === 'object' && value.kind === 'tuple') {
+    const elements = value.elements;
+    return listAsTupleFixits(
+      ce,
+      operand(assignment, 2),
+      localType,
+      (i, type) =>
+        elements[i] !== undefined && typesOverlap(elements[i].type, type),
+      source
+    );
+  }
+  const element = collectionElementType(value);
   if (element === undefined) return undefined;
   const arms =
     typeof element === 'object' && element.kind === 'union'
@@ -832,16 +893,16 @@ function listForTupleValue(
   source: string
 ): Pick<ParsingDiagnostic, 'fixits' | 'notes'> {
   if (mismatch.value === undefined) return {};
-  const fixits = listAsTupleFixits(
+  const fix = listAsTupleFixits(
     mismatch.value.engine,
     writtenValue,
     mismatch.declared,
     elementsOverlap(mismatch.value),
     source
   );
-  return fixits === undefined
+  return fix === undefined
     ? {}
-    : { fixits, notes: [{ message: LIST_FOR_TUPLE_NOTE }] };
+    : { fixits: fix.fixits, notes: [{ message: fix.note }] };
 }
 
 /**
@@ -872,22 +933,8 @@ function declaredResultMismatches(
     fn: ReturnType<ComputeEngine['box']>
   ): void => {
     if (!isFunction(marker, 'Typed') || marker.nops !== 2) return;
-    const [value, typeOp] = marker.ops;
-    const range = sourceOffsetsOfBoxed(marker);
-    if (range === undefined || !isString(typeOp)) return;
-    const key = `${range[0]}:${range[1]}`;
-    if (reported.has(key)) return;
-    // An error in the body is reported at its own site.
-    if (!value.isValid || value.type.type === 'error') return;
-    // A call that receives a list or a tuple argument accepts a broadcast of
-    // the declared result (`conformsUnderBroadcast`): with `f` declared
-    // `(B: list<integer>) -> integer`, the body `2 * B` gives a list.
-    if (
-      mayBeCollection(value.type.type) &&
-      parametersMayHoldCollection(fn.type.type)
-    )
-      return;
-    if (isFunction(value, 'Assign') || isFunction(value, 'Declare')) return;
+    const [body, typeOp] = marker.ops;
+    if (sourceOffsetsOfBoxed(marker) === undefined || !isString(typeOp)) return;
     let declared: ReturnType<ComputeEngine['type']>;
     try {
       declared = ce.type(typeOp.string);
@@ -903,28 +950,48 @@ function declaredResultMismatches(
         resolved.kind === 'reference')
     )
       return;
-    const compared = compareWithDeclaredType(ce, value, declared);
-    if (compared === undefined || !compared.mismatch) return;
-    reported.add(key);
-    const snippet = epsilSnippet(value.json);
-    const shown = snippet.includes('`')
-      ? `\`\` ${snippet} \`\``
-      : `\`${snippet}\``;
-    const [declaredText, valueText] = distinctRecordTexts(ce, () => [
-      declared.toString(),
-      value.type.toString(),
-    ]);
-    result.push({
-      mismatch: {
-        message: `The value ${shown} of type \`${valueText}\` is not compatible with the declared result type \`${declaredText}\``,
-        provable: true,
-        args: [declaredText, valueText],
-        value,
-        declared: t,
-      },
-      writtenValue: writtenNodeAt(statement, range),
-      range,
-    });
+    const broadcast = parametersMayHoldCollection(fn.type.type);
+
+    // Each value that the body can end with is judged on its own: a branch
+    // of an `if` and a case of a `match` that cannot give a value of the
+    // declared type are reported at their own site, even when another
+    // branch can.
+    for (const value of resultLeaves(body)) {
+      const range = sourceOffsetsOfBoxed(value);
+      if (range === undefined) continue;
+      const key = `${range[0]}:${range[1]}`;
+      if (reported.has(key)) continue;
+      // An error is reported at its own site.
+      if (!value.isValid || value.type.type === 'error') continue;
+      // A call that receives a list or a tuple argument accepts a broadcast
+      // of the declared result (`conformsUnderBroadcast`): with `f` declared
+      // `(B: list<integer>) -> integer`, the body `2 * B` gives a list.
+      if (broadcast && mayBeCollection(value.type.type)) continue;
+      // A statement gives `Nothing` (`statementAscriptionValue`).
+      if (isFunction(value, 'Assign') || isFunction(value, 'Declare')) continue;
+      const compared = compareWithDeclaredType(ce, value, declared);
+      if (compared === undefined || !compared.mismatch) continue;
+      reported.add(key);
+      const snippet = epsilSnippet(value.json);
+      const shown = snippet.includes('`')
+        ? `\`\` ${snippet} \`\``
+        : `\`${snippet}\``;
+      const [declaredText, valueText] = distinctRecordTexts(ce, () => [
+        declared.toString(),
+        value.type.toString(),
+      ]);
+      result.push({
+        mismatch: {
+          message: `The value ${shown} of type \`${valueText}\` is not compatible with the declared result type \`${declaredText}\``,
+          provable: true,
+          args: [declaredText, valueText],
+          value,
+          declared: t,
+        },
+        writtenValue: writtenNodeAt(statement, range),
+        range,
+      });
+    }
   };
   const visit = (expr: ReturnType<ComputeEngine['box']>): void => {
     const values = (expr as { values?: readonly (typeof expr)[] }).values;
@@ -944,6 +1011,30 @@ function declaredResultMismatches(
   };
   visit(boxed);
   return result;
+}
+
+/**
+ * The values that `body`, the end of a function body, can give: the last
+ * statement of a block, each branch of an `if` (an `if` without `else` gives
+ * its one branch here), and the body of each case of a `match`, at any depth.
+ * Another expression is one value.
+ */
+function resultLeaves(
+  body: ReturnType<ComputeEngine['box']>
+): ReturnType<ComputeEngine['box']>[] {
+  if (isFunction(body, 'Block'))
+    return body.nops === 0 ? [] : resultLeaves(body.ops[body.nops - 1]);
+  if (isFunction(body, 'If'))
+    return body.ops.slice(1).flatMap((branch) => resultLeaves(branch));
+  if (isFunction(body, 'Match'))
+    return body.ops
+      .slice(1)
+      .flatMap((c) =>
+        isFunction(c, 'MatchCase') && c.nops >= 2
+          ? resultLeaves(c.ops[c.nops - 1])
+          : []
+      );
+  return [body];
 }
 
 /** Whether a value of type `t` can be a list or a tuple. */
@@ -2064,8 +2155,8 @@ function canonicalizationDiagnostics(
               source
             );
             if (fixits !== undefined) {
-              notes.push({ message: LIST_FOR_TUPLE_NOTE });
-              diagnostic.fixits = fixits;
+              notes.push({ message: fixits.note });
+              diagnostic.fixits = fixits.fixits;
             }
           }
         }
@@ -2085,8 +2176,8 @@ function canonicalizationDiagnostics(
             source
           );
           if (fixits !== undefined) {
-            notes.push({ message: LIST_FOR_TUPLE_NOTE });
-            diagnostic.fixits = fixits;
+            notes.push({ message: fixits.note });
+            diagnostic.fixits = fixits.fixits;
           }
         }
         if (notes.length > 0) diagnostic.notes = notes;
@@ -3803,8 +3894,14 @@ function compareWithDeclaredType(
   )
     return undefined;
 
+  // A string literal has the static type `string`, and its value is also a
+  // value of the literal type `"<"`: it fits a declared `"<" | ">"`.
   const mismatch = isClosedLiteral
-    ? !valueType.matches(declared)
+    ? !valueType.matches(declared) &&
+      !(
+        isString(value) &&
+        ce.type({ kind: 'value', value: value.string }).matches(declared)
+      )
     : disjointForAssignment(valueType.type, declared.type);
   return { mismatch, valueType };
 }

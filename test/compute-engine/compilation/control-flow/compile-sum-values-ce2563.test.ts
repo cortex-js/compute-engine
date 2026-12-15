@@ -920,12 +920,18 @@ function read(n: integer) { let v = plainRecord(n); if v is dictionary { v.x } e
     ])('check the element type of a list<%s> result', (kind, body, other) => {
       const engine = new ComputeEngine();
       engine.declare('n', 'integer');
-      const { diagnostics } = executeEpsil(engine, `
+      const source = `
 function items(n: integer) -> integer | list<${kind}> { if n == 1 { 0 } else { ${body} } }
 function size(n: integer) { let v = items(n); if v is list { length(v) } else { 0 } }
 function bad(n: integer) -> integer | list<${other}> { if n == 1 { 0 } else { ${body} } }
-`);
-      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+`;
+      const { diagnostics } = executeEpsil(engine, source);
+      // The list arm of `bad` is reported before the program runs (CE-3018).
+      expect(
+        diagnostics
+          .filter((d) => d.severity === 'error')
+          .map((d) => [d.code, d.range[0] > source.indexOf('function bad')])
+      ).toEqual([['incompatible-type', true]]);
       for (const name of ['items', 'size']) {
         const e = engine.expr([name, 'n']);
         const r = compile(e, { fallback: false });
@@ -960,12 +966,15 @@ function bad(n: integer) -> integer | list<${other}> { if n == 1 { 0 } else { ${
       const engine = new ComputeEngine();
       engine.declare('x', 'real');
       const body = 'if x > 0 { [1] } else { 0 }';
-      const { diagnostics } = executeEpsil(
-        engine,
-        `function one(x: real) -> integer | list<integer^1> { ${body} }
-         function two(x: real) -> integer | list<integer^2> { ${body} }`
-      );
-      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      const source = `function one(x: real) -> integer | list<integer^1> { ${body} }
+         function two(x: real) -> integer | list<integer^2> { ${body} }`;
+      const { diagnostics } = executeEpsil(engine, source);
+      // The list arm of `two` is reported before the program runs (CE-3018).
+      expect(
+        diagnostics
+          .filter((d) => d.severity === 'error')
+          .map((d) => [d.code, d.range[0] > source.indexOf('function two')])
+      ).toEqual([['incompatible-type', true]]);
       const r = compile(engine.expr(['one', 'x']), { fallback: false });
       expect(r.run!({ x: 2 } as never)).toEqual([1]);
       expect(r.run!({ x: -2 } as never)).toBe(0);

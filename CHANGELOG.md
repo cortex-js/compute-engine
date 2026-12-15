@@ -97,13 +97,22 @@
 - **Epsil now reports a function body whose value cannot have the declared
   result type before the program runs** (CE-3018). For example,
   `function g() -> integer { "a" }` now has an `incompatible-type` error at
-  `"a"`. A body that can give a value of the declared type is not reported:
-  `if x > 0 { 1 } else { "a" }` for `-> integer` still fails only when it
-  runs, and only when `x <= 0`. Neither is a function whose result is a
-  list for a list argument (the result of a broadcast), a generic result or
-  the result of a constructor function. Where the declared result is a
-  tuple and the body ends with a list, as in `[x, y]`, a quick fix
-  rewrites it as `(x, y)`.
+  `"a"`. Each branch of an `if` or a `match` that ends the body is checked
+  on its own: in `if x > 0 { 1 } else { "a" }` for `-> integer`, the error
+  is at `"a"`. A function whose result is a list for a list argument (the
+  result of a broadcast), a generic result and the result of a constructor
+  function are not reported. Where the declared result is a tuple and the
+  body ends with a list, as in `[x, y]`, a quick fix rewrites it as
+  `(x, y)`.
+
+- **Epsil no longer reports a string literal declared with a type of
+  string literals** (`let c: "<" | ">" = "<"`), which runs without an
+  error.
+
+- **The list-for-tuple quick fix now writes the constructor of a named
+  tuple type.** With `type point = tuple<x: real, y: real>`, `move([0, 0])`
+  and `move((0, 0))` for `move(p: point)` are rewritten as
+  `move(point(0, 0))`, and so are a declaration and an assignment.
 
 ## 0.222.0 _2026-12-14_
 
