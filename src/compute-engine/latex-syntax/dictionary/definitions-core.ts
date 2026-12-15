@@ -2387,8 +2387,15 @@ export const DEFINITIONS_CORE: LatexDictionary = [
         const leibniz = serializeLeibnizPartial(serializer, expr);
         if (leibniz !== null) return leibniz;
         // A negative order is written `\operatorname{Derivative}(f, -1)`, and
-        // a call that follows it would read as a product.
-        if (hasNegativeOrder(lhs))
+        // a call that follows it would read as a product. The same call is
+        // written when the Lagrange text does not read back with an argument
+        // list either (`(x\mapsto x^2)^{(4)}(x)`, `\ln^{(4)}(x)`), unless a
+        // host replaced the `Derivative` entry: its notation is its own.
+        if (
+          hasNegativeOrder(lhs) ||
+          (isBuiltinDerivativeEntry(serializer) &&
+            !lagrangeReadsBack(serializer, lhs!, true))
+        )
           return `\\operatorname{Apply}(${operands(expr)
             .map((x) => serializer.serialize(x))
             .join(', ')})`;
@@ -2401,11 +2408,17 @@ export const DEFINITIONS_CORE: LatexDictionary = [
           serializer.level
         );
         const args = operands(expr).slice(1) as MathJsonExpression[];
+        // The argument list tells the parser that the base of a derivative
+        // is a function, so the Lagrange text reads back also for a name
+        // that is not declared: `f^{(4)}(x)`. A `Derivative` entry that a
+        // host replaced keeps its own notation.
         return (
-          serializer.serializeFunction(
-            lhs!,
-            serializer.dictionary.ids.get(h!)
-          ) +
+          (h === 'Derivative' && isBuiltinDerivativeEntry(serializer)
+            ? serializeLagrangeDerivative(serializer, lhs!)
+            : serializer.serializeFunction(
+                lhs!,
+                serializer.dictionary.ids.get(h!)
+              )) +
           serializer.wrapString(
             args.map((x) => serializer.serialize(x)).join(', '),
             style
@@ -4442,7 +4455,8 @@ export const DEFINITIONS_CORE: LatexDictionary = [
     parse: (parser: Parser, lhs: MathJsonExpression) =>
       parsePrime(parser, lhs, 1),
     serialize: (serializer, expr) => {
-      const n2 = machineValue(operand(expr, 2)) ?? 1;
+      const order = operand(expr, 2);
+      const n2 = order === null ? 1 : machineValue(order);
       const base = serializePrimeBase(serializer, operand(expr, 1));
       // Note: the prime command must be braced: an undelimited
       // `A^\prime` swallows a following letter into the command name
@@ -4450,7 +4464,12 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       if (n2 === 1) return base + '^{\\prime}';
       if (n2 === 2) return base + '^{\\doubleprime}';
       if (n2 === 3) return base + '^{\\tripleprime}';
-      return base + '^{(' + serializer.serialize(operand(expr, 2)) + ')}';
+      // `f^{(4)}` reads as a power of `f`, since `Prime` is the reading of
+      // prime marks on a name that is not declared a function: any other
+      // order is written as a function call, which reads back unchanged.
+      return `\\operatorname{Prime}(${operands(expr)
+        .map((x) => serializer.serialize(x))
+        .join(', ')})`;
     },
   },
   {
@@ -4614,39 +4633,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
   // Lagrange notation
   {
     name: 'Derivative',
-    serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
-      // The multi-index of orders, one per argument of the function.
-      const orders = operands(expr).slice(1);
-
-      // A literal negative order has no Lagrange spelling: `f^{(-1)}` reads
-      // as a power of `f` when `f` is not declared a function. The function
-      // call reads back unchanged.
-      if (hasNegativeOrder(expr))
-        return `\\operatorname{Derivative}(${operands(expr)
-          .map((x) => serializer.serialize(x))
-          .join(', ')})`;
-
-      const base = serializePrimeBase(serializer, operand(expr, 1));
-
-      // Multi-index (mixed partial): f^{(1,0)}. There is no unapplied Lagrange
-      // prime notation for it, so use the parenthesized index list.
-      if (orders.length > 1)
-        return (
-          base +
-          '^{(' +
-          orders.map((o) => serializer.serialize(o)).join(', ') +
-          ')}'
-        );
-
-      // Univariate: ordinary Lagrange prime notation for a literal order of 1
-      // to 3; any other order, a symbolic one included, is `f^{(k)}`.
-      const degree = orders.length === 0 ? 1 : machineValue(orders[0]);
-      if (degree === 1) return base + '^{\\prime}';
-      if (degree === 2) return base + '^{\\doubleprime}';
-      if (degree === 3) return base + '^{\\tripleprime}';
-
-      return base + '^{(' + serializer.serialize(orders[0]) + ')}';
-    },
+    serialize: serializeDerivative,
   },
 
   // Serializer for D (partial derivative) - outputs Leibniz notation
@@ -5391,6 +5378,115 @@ function hasNegativeOrder(expr: MathJsonExpression | null): boolean {
       const v = machineValue(o);
       return v !== null && v < 0;
     });
+}
+
+/** The order of the `Derivative` `expr` when it is written with prime marks
+ * (`f^{\\prime}` to `f^{\\tripleprime}`): a single literal order of 1 to 3, or
+ * no order. Otherwise `null`: the order is written `^{(n)}`. */
+function primeOrder(expr: MathJsonExpression): 1 | 2 | 3 | null {
+  const orders = operands(expr).slice(1);
+  if (orders.length === 0) return 1;
+  if (orders.length > 1) return null;
+  const n = machineValue(orders[0]);
+  return n === 1 || n === 2 || n === 3 ? n : null;
+}
+
+/** The logarithms, whose LaTeX entries read a superscript after the command
+ * as an exponent of the logarithm, also a prime mark, or do not attach the
+ * argument list that follows `\\lb^{(4)}` (CE-3025). */
+const LOGARITHM_NAMES = new Set(['Ln', 'Log', 'Lg', 'Lb']);
+
+/**
+ * True if the Lagrange text of the `Derivative` `expr` reads back as the same
+ * derivative in every engine, followed by an argument list when `applied` is
+ * true, alone otherwise. A constant that the LaTeX dictionary defines with an
+ * entry other than a `symbol` entry is the exception (CE-3027).
+ *
+ * - A logarithm (`\\ln`), and a name that the LaTeX dictionary defines with a
+ *   `symbol` entry (`Pi`, written `\\pi`), never read back: the superscript
+ *   reads as an exponent.
+ * - Any other name that the LaTeX dictionary defines (`Sin`, written `\\sin`)
+ *   is taken to be a library function: `\\sin^{\\prime}` and `\\sin^{(4)}`
+ *   read back. The entry does not tell a function from a constant that has
+ *   an entry of another kind: the derivative of `ExponentialE` is written
+ *   `\\exponentialE^{(4)}`, which reads as a power (CE-3027).
+ * - Any other name (`f`) reads back when an argument list follows it
+ *   (`f^{(4)}(x)`). Alone, it reads back only when the engine declares it a
+ *   function, which the serializer cannot see: `f^{\\prime}` reads as
+ *   `Prime(f)` and `f^{(4)}` as a power of `f`.
+ * - A compound base (`(x\\mapsto x^2)`) reads back with prime marks, but the
+ *   Lagrange parselet reads `^{(n)}` only after a name.
+ */
+function lagrangeReadsBack(
+  serializer: Serializer,
+  expr: MathJsonExpression,
+  applied: boolean
+): boolean {
+  const name = symbol(operand(expr, 1));
+  if (name === null) return primeOrder(expr) !== null;
+  if (LOGARITHM_NAMES.has(name)) return false;
+  const entry = serializer.dictionary.ids.get(name) as
+    { kind?: string } | undefined;
+  if (entry?.kind === 'symbol') return false;
+  return applied || entry !== undefined;
+}
+
+/**
+ * The serializer of the `Derivative` entry, for a derivative that is not
+ * applied to arguments. An applied derivative, `Apply(Derivative(f, 4), x)`,
+ * is written by the `Apply` serializer with `serializeLagrangeDerivative()`
+ * while this function is the handler of the entry: the argument list tells
+ * the parser that `f` is a function.
+ *
+ * The parser reads the Lagrange text without arguments as a derivative only
+ * when it knows that the base is a function (`parsePrime`, and the Lagrange
+ * parselet). For a name that is not declared a function, `f^{\\prime}` reads
+ * as `Prime(f)` and `f^{(4)}` as a power of `f`. The serializer cannot see
+ * the declarations of the engine, so the derivative of a name that the LaTeX
+ * dictionary does not define (`f`), and the `^{(n)}` text of any base that is
+ * not such a name (`(x\\mapsto x^2)^{(4)}`), are written as a function call,
+ * which reads back unchanged.
+ */
+function serializeDerivative(
+  serializer: Serializer,
+  expr: MathJsonExpression
+): string {
+  if (hasNegativeOrder(expr) || !lagrangeReadsBack(serializer, expr, false))
+    return `\\operatorname{Derivative}(${operands(expr)
+      .map((x) => serializer.serialize(x))
+      .join(', ')})`;
+  return serializeLagrangeDerivative(serializer, expr);
+}
+
+/** True if the `Derivative` entry of the dictionary of `serializer` is the
+ * one of this file, not an entry that a host added with `addEntries()`. */
+function isBuiltinDerivativeEntry(serializer: Serializer): boolean {
+  const def = serializer.dictionary.ids.get('Derivative') as
+    { serialize?: unknown } | undefined;
+  return def?.serialize === serializeDerivative;
+}
+
+/**
+ * Write the `Derivative` `expr` in Lagrange notation: `f^{\\prime}` to
+ * `f^{\\tripleprime}` for a literal order of 1 to 3, `f^{(k)}` for any other
+ * order, a symbolic one included, and `f^{(1, 0)}` for a multi-index (a mixed
+ * partial derivative), with one order for each argument of the function.
+ *
+ * The text reads back as a derivative when `lagrangeReadsBack()` is true.
+ */
+function serializeLagrangeDerivative(
+  serializer: Serializer,
+  expr: MathJsonExpression
+): string {
+  const base = serializePrimeBase(serializer, operand(expr, 1));
+  const degree = primeOrder(expr);
+  if (degree === 1) return base + '^{\\prime}';
+  if (degree === 2) return base + '^{\\doubleprime}';
+  if (degree === 3) return base + '^{\\tripleprime}';
+  const orders = operands(expr).slice(1);
+  return (
+    base + '^{(' + orders.map((o) => serializer.serialize(o)).join(', ') + ')}'
+  );
 }
 
 /**

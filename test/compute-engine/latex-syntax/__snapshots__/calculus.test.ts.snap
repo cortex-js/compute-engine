@@ -422,7 +422,7 @@ Apply(Derivative(sin, 1), x)
 `;
 
 exports[`LAGRANGE PRIME NOTATION WITH ARGUMENTS f' without arguments - returns Derivative 1`] = `
-f^{\\prime}
+\\operatorname{Derivative}(f)
 Derivative(f)
 ["Derivative", "f"]
 `;

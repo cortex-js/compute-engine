@@ -12,6 +12,28 @@
   `Factorial(2.5).N()` was `3.3233509704478448`; it is now
   `3.3233509704478426`.
 
+- **The LaTeX of a derivative that is not applied to arguments reads
+  back as the same derivative.** Without arguments, `f^{(4)}` reads as
+  a power of `f`, and `f^{\doubleprime}` as a prime of `f`, when `f` is
+  not declared a function. Such a derivative of a name is now written
+  as a call: `["Derivative", "f", 4]` was `f^{(4)}`; it is now
+  `\operatorname{Derivative}(f, 4)`, and `["Derivative", "f"]` was
+  `f^{\prime}`; it is now `\operatorname{Derivative}(f)`. An applied
+  derivative keeps its notation (`f^{(4)}(x)`), and so does the
+  derivative of a library function (`\sin^{\prime}`), except a
+  logarithm: `["Apply", ["Derivative", "Ln", 4], "x"]` was
+  `\ln^{(4)}(x)`, which reads as a power of `\ln x`; it is now a call.
+  The derivative of a function literal with an order other than 1 to 3
+  is a call too, also when applied: the derivative of order `r` of
+  `z\mapsto\sin(z)`, applied to `z`, was `(z\mapsto\sin(z))^{(r)}(z)`,
+  which reads as a product; it is now
+  `\operatorname{Apply}(\operatorname{Derivative}(z\mapsto\sin(z), r), z)`.
+  In the same way,
+  `["Prime", "f", 4]`, the parse of `f''''`, was `f^{(4)}`; it is now
+  `\operatorname{Prime}(f, 4)`, and `["Prime", "f", "k"]` was
+  `f^{\prime}`, without its order; it is now
+  `\operatorname{Prime}(f, k)`.
+
 ### Performance
 
 - **Reading the type of a call of a recursive function is faster when the

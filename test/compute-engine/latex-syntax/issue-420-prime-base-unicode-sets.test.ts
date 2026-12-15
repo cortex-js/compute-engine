@@ -23,9 +23,13 @@ describe('issue #420: prime on a compound operand', () => {
   test('a symbol or a function name stays bare', () => {
     expect(latex(['Prime', 'f'])).toBe('f^{\\prime}');
     expect(latex(['Prime', 'Sin'])).toBe('\\sin^{\\prime}');
-    expect(latex(['Derivative', 'f'])).toBe('f^{\\prime}');
-    expect(latex(['Derivative', 'f', 2])).toBe('f^{\\doubleprime}');
-    expect(latex(['Derivative', 'f', 4])).toBe('f^{(4)}');
+    expect(latex(['Derivative', 'Sin'])).toBe('\\sin^{\\prime}');
+    expect(latex(['Derivative', 'Sin', 2])).toBe('\\sin^{\\doubleprime}');
+    expect(latex(['Derivative', 'Sin', 4])).toBe('\\sin^{(4)}');
+    // The unapplied derivative of a name that the LaTeX dictionary does not
+    // define is written as a call (CE-1764); applied, it keeps the prime.
+    expect(latex(['Derivative', 'f'])).toBe('\\operatorname{Derivative}(f)');
+    expect(latex(['Apply', ['Derivative', 'f'], 'x'])).toBe('f^{\\prime}(x)');
     expect(latex(['Prime', ['Subscript', 'f', 0]])).toBe('f_{0}^{\\prime}');
   });
 

@@ -126,7 +126,7 @@ describe('SUPERSCRIPT SYMBOL NAME', () => {
     expect(ce.box(['Power', 'x', 'a']).latex).toBe('x^{a}');
     expect(ce.parse('x^{\\prime}').json).toEqual(['Prime', 'x']);
     expect(ce.box(['Prime', 'x']).latex).toBe('x^{\\prime}');
-    expect(ce.box(['Derivative', 'f']).latex).toBe('f^{\\prime}');
+    expect(ce.box(['Derivative', 'Sin']).latex).toBe('\\sin^{\\prime}');
   });
 
   test.each([

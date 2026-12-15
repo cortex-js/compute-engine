@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { engine as ce, exprToString } from '../../utils';
 import { operator } from '../../../src/math-json/utils';
+import type { MathJsonExpression } from '../../../src/math-json/types.ts';
 
 function parse(s: string) {
   const expr = ce.parse(s);
@@ -2278,13 +2279,20 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
     }
   });
 
-  test('the multi-index Derivative operator serializes as f^{(1,0)}', () => {
-    expect(ce.box(['Derivative', 'f', 1, 0]).latex).toBe('f^{(1, 0)}');
-    expect(ce.box(['Derivative', 'f', 2, 1]).latex).toBe('f^{(2, 1)}');
+  test('the multi-index Derivative operator of a name serializes as a call', () => {
+    // `f^{(1, 0)}` reads back only when `f` is declared a function (CE-1764).
+    expect(ce.box(['Derivative', 'f', 1, 0]).latex).toBe(
+      '\\operatorname{Derivative}(f, 1, 0)'
+    );
+    expect(ce.box(['Derivative', 'f', 2, 1]).latex).toBe(
+      '\\operatorname{Derivative}(f, 2, 1)'
+    );
   });
 
   test('a symbolic or multi-index Derivative order round-trips', () => {
-    expect(ce.box(['Derivative', 'f', 'k']).latex).toBe('f^{(k)}');
+    expect(ce.box(['Derivative', 'f', 'k']).latex).toBe(
+      '\\operatorname{Derivative}(f, k)'
+    );
     expect(ce.parse('f^{(0,1)}').json).toEqual(['Derivative', 'f', 0, 1]);
     for (const j of [
       ['Derivative', 'f', 'k'],
@@ -2359,5 +2367,173 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
       'f',
       'k',
     ]);
+  });
+});
+
+/**
+ * Write `expr` in one new engine and read the text back in another, so that
+ * no name is declared for the parse.
+ */
+function lagrangeRoundTrip(expr: MathJsonExpression): {
+  latex: string;
+  json: MathJsonExpression;
+} {
+  const latex = new ComputeEngine().box(expr, { form: 'raw' }).latex;
+  const json = new ComputeEngine().parse(latex, { form: 'raw' }).json;
+  return { latex, json };
+}
+
+// CE-1764. The parser reads the Lagrange text of a derivative with no
+// argument list (`f^{\prime}`, `f^{(4)}`) as a derivative only when it knows
+// that the base is a function. For a name that is not declared, `f^{(4)}`
+// reads as a power of `f` and `f^{\doubleprime}` as `Prime(f, 2)`. The
+// serializer cannot see the declarations, so it writes such a derivative as
+// a call, `\operatorname{Derivative}(f, 4)`, which reads back in every
+// engine.
+describe('UNAPPLIED DERIVATIVE OF A NAME THAT IS NOT DECLARED (CE-1764)', () => {
+  test.each([
+    [['Derivative', 'f', 4], '\\operatorname{Derivative}(f, 4)'],
+    [['Derivative', 'f', 'k'], '\\operatorname{Derivative}(f, k)'],
+    [['Derivative', 'f', 2], '\\operatorname{Derivative}(f, 2)'],
+    [['Derivative', 'f'], '\\operatorname{Derivative}(f)'],
+    [['Derivative', 'f', 1, 0], '\\operatorname{Derivative}(f, 1, 0)'],
+    [['Derivative', 'f_n', 4], '\\operatorname{Derivative}(f_{n}, 4)'],
+  ] as [MathJsonExpression, string][])('%j', (expr, expected) => {
+    const { latex, json } = lagrangeRoundTrip(expr);
+    expect(latex).toBe(expected);
+    expect(json).toEqual(expr);
+  });
+
+  test('a declared function reads the call back as the derivative', () => {
+    const ce = new ComputeEngine();
+    ce.declare('f', 'function');
+    const e = ce.box(['Derivative', 'f', 4]);
+    expect(ce.parse(e.latex).isSame(e)).toBe(true);
+  });
+
+  test('a lambda keeps prime marks and writes another order as a call', () => {
+    const lambda: MathJsonExpression = ['Function', ['Power', 'x', 2], 'x'];
+    expect(lagrangeRoundTrip(['Derivative', lambda, 2])).toEqual({
+      latex: '(x\\mapsto x^2)^{\\doubleprime}',
+      json: ['Derivative', ['Delimiter', lambda], 2],
+    });
+    expect(lagrangeRoundTrip(['Derivative', lambda, 4])).toEqual({
+      latex: '\\operatorname{Derivative}(x\\mapsto x^2, 4)',
+      json: ['Derivative', lambda, 4],
+    });
+  });
+
+  test('a library function keeps the Lagrange text', () => {
+    for (const expr of [
+      ['Derivative', 'Sin'],
+      ['Derivative', 'Sin', 4],
+      ['Derivative', 'Sin', 'k'],
+    ] as MathJsonExpression[]) {
+      const { latex, json } = lagrangeRoundTrip(expr);
+      expect(latex.startsWith('\\sin^')).toBe(true);
+      expect(json).toEqual(expr);
+    }
+  });
+
+  test('a constant or a logarithm is written as a call', () => {
+    // The entries of `\pi` and `\ln` read a superscript as an exponent, also
+    // with an argument list (CE-3025).
+    for (const [expr, expected] of [
+      [['Derivative', 'Pi'], '\\operatorname{Derivative}(\\pi)'],
+      [['Derivative', 'Ln', 4], '\\operatorname{Derivative}(\\ln, 4)'],
+      [['Derivative', 'Log'], null],
+      [['Apply', ['Derivative', 'Ln', 4], 'x'], null],
+      [['Apply', ['Derivative', 'Lg', 2], 'x'], null],
+      [['Apply', ['Derivative', 'Lb', 4], 'x'], null],
+    ] as [MathJsonExpression, string | null][]) {
+      const { latex, json } = lagrangeRoundTrip(expr);
+      if (expected !== null) expect(latex).toBe(expected);
+      expect(json).toEqual(expr);
+    }
+  });
+
+  test('an applied lambda with an order of 4 is written as a call', () => {
+    const lambda: MathJsonExpression = ['Function', ['Power', 'x', 2], 'x'];
+    const expr: MathJsonExpression = ['Apply', ['Derivative', lambda, 4], 'y'];
+    const { latex, json } = lagrangeRoundTrip(expr);
+    expect(latex).toBe(
+      '\\operatorname{Apply}(\\operatorname{Derivative}(x\\mapsto x^2, 4), y)'
+    );
+    expect(json).toEqual(expr);
+  });
+
+  test('an applied derivative keeps the Lagrange text', () => {
+    for (const [expr, expected] of [
+      [['Apply', ['Derivative', 'f', 4], 'x'], 'f^{(4)}(x)'],
+      [['Apply', ['Derivative', 'f', 'k'], 'x'], 'f^{(k)}(x)'],
+      [['Apply', ['Derivative', 'f', 2], 'x'], 'f^{\\doubleprime}(x)'],
+    ] as [MathJsonExpression, string][]) {
+      const { latex, json } = lagrangeRoundTrip(expr);
+      expect(latex).toBe(expected);
+      expect(json).toEqual(expr);
+    }
+  });
+
+  test('the canonical form reads back', () => {
+    for (const expr of [
+      ['Derivative', 'f', 4],
+      ['Derivative', 'f', 'k'],
+      ['Derivative', 'f'],
+      ['Apply', ['Derivative', 'f', 4], 'x'],
+      ['Prime', 'f', 4],
+      ['Prime', 'f', 'k'],
+    ] as MathJsonExpression[]) {
+      // `isSame` compares symbols of one engine, so the parse uses the same
+      // engine; the raw tests above read the text in a new engine.
+      const ce = new ComputeEngine();
+      const e = ce.box(expr);
+      expect(ce.parse(e.latex).isSame(e)).toBe(true);
+    }
+  });
+
+  test('a Derivative entry that a host replaced is used inside Apply', () => {
+    // The replaced entry gives a "Duplicate definition" warning.
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const ce = new ComputeEngine();
+      ce.latexSyntax!.addEntries!([
+        {
+          name: 'Derivative',
+          serialize: (serializer, expr) =>
+            `D_{${serializer.serialize((expr as readonly MathJsonExpression[])[1])}}`,
+        },
+      ]);
+      expect(
+        ce.box(['Apply', ['Derivative', 'f', 2], 'x'], { form: 'raw' }).latex
+      ).toBe('D_{f}(x)');
+      expect(
+        ce.box(['Apply', ['Derivative', 'Ln', 4], 'x'], { form: 'raw' }).latex
+      ).toBe('D_{\\ln}(x)');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('PRIME OF A NAME WITH AN ORDER OF 4 OR MORE (CE-1764)', () => {
+  test('the parse of four prime marks reads back', () => {
+    const ce = new ComputeEngine();
+    const e = ce.parse("f''''");
+    expect(e.json).toEqual(['Prime', 'f', 4]);
+    expect(e.latex).toBe('\\operatorname{Prime}(f, 4)');
+    expect(new ComputeEngine().parse(e.latex).json).toEqual(e.json);
+  });
+
+  test('a symbolic order is kept', () => {
+    const { latex, json } = lagrangeRoundTrip(['Prime', 'f', 'k']);
+    expect(latex).toBe('\\operatorname{Prime}(f, k)');
+    expect(json).toEqual(['Prime', 'f', 'k']);
+  });
+
+  test('an order of 1 to 3 keeps the prime marks', () => {
+    expect(lagrangeRoundTrip(['Prime', 'f', 2])).toEqual({
+      latex: 'f^{\\doubleprime}',
+      json: ['Prime', 'f', 2],
+    });
   });
 });
