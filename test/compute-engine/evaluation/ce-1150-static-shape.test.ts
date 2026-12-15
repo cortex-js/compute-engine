@@ -416,3 +416,56 @@ describe('CE-2946: the promised length of an applied slice', () => {
       .toBeUndefined();
   });
 });
+
+describe('CE-3028: static counts of named slices', () => {
+  test.each([true, false])('a helper with a prior declaration: %s', (declared) => {
+    const ce = new ComputeEngine();
+    ce.declare('T', 'list<real>');
+    ce.declare('X', 'real');
+    if (declared) ce.declare('f', 'function');
+    const fn = ce.box([
+      'Function', ['Block', ['At', 'T', ['Range', 'lo', 'hi']]], 'lo', 'hi',
+    ]);
+    ce.assign('f', fn);
+    const join = ce.box([
+      'ListJoin', ['f', 'X', ['Add', 'X', 1]], ['f', 1, 3],
+    ]);
+    expect(join.staticShape?.count).toBeUndefined();
+    const bound = join.subs({ X: 2 });
+    expect(bound.count).toBeUndefined();
+    expect(bound.ops!.map((x) => x.staticShape?.count)).toEqual([2, 3]);
+    expect(bound.staticShape?.count).toBe(5);
+    const mixed = ce.box([
+      'ListJoin', ['f', 3, 1], ['Apply', fn, 2, 3], ['List', 9],
+    ]);
+    expect(mixed.staticShape?.count).toBe(6);
+  });
+
+  test('uses the binding of the call and follows reassignment', () => {
+    const ce = new ComputeEngine();
+    ce.declare('T', 'list<real>');
+    ce.declare('f', 'function');
+    ce.assign('f', ce.box(['Function', ['At', 'T', ['Range', 1, 'i']], 'i']));
+    const call = ce.box(['f', 2]);
+    const other = ce.box(['Function', ['At', 'T', ['Range', 1, 10]], 'i']);
+    ce.pushScope();
+    ce.declare('f', 'function');
+    ce.assign('f', other);
+    expect(call.staticShape?.count).toBe(2);
+    expect(ce.box(['f', 2]).staticShape?.count).toBe(10);
+    ce.popScope();
+    ce.assign('f', other);
+    expect(call.staticShape?.count).toBe(10);
+  });
+
+  test('unknown bounds and recursive calls supply no count', () => {
+    const ce = new ComputeEngine();
+    ce.declare('T', 'list<real>');
+    ce.declare('f', 'function');
+    ce.assign('f', ce.box(['Function', ['At', 'T', ['Range', 1, 'i']], 'i']));
+    expect(ce.box(['f', ['At', 'T', 1]]).staticShape?.count).toBeUndefined();
+    ce.declare('g', '(real) -> list<real>');
+    ce.assign('g', ce.box(['Function', ['g', 'i'], 'i']));
+    expect(ce.box(['g', 2]).staticShape?.count).toBeUndefined();
+  });
+});

@@ -970,7 +970,7 @@ describe('A list of points at a parameter that also admits a matrix', () => {
     ce.declare('M', 'matrix<real^(2x2)>');
     expect(() =>
       compile(ce.box(['k', 'M']), { to: 'javascript', fallback: false } as any)
-    ).toThrow(/the parameter `P` of `k` is not a scalar/);
+    ).toThrow(/`Dot` of other than vectors, points or lists of points/);
   });
 
 });

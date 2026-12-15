@@ -936,7 +936,7 @@ function callsAnyOf(expr: Expression, names: ReadonlySet<string>): boolean {
  * evaluation of the call reads it (`calleeValue()` in `boxed-function.ts`):
  * the stored value of a constant, the current value of a variable.
  */
-function userFunctionLiteral(call: Expression): Expression | undefined {
+export function userFunctionLiteral(call: Expression): Expression | undefined {
   if (!isFunction(call)) return undefined;
   const def = call.operatorDefinition as
     | (BoxedOperatorDefinition & {

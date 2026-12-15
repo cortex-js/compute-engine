@@ -8435,7 +8435,7 @@ export class BoxedFunction
    * ...) answer the capability question "is a value present that I can walk
    * now", and keep their own rules.
    *
-   * A slice returned by a literal function, or a ListJoin of such calls
+   * A slice returned by a literal or named function, or a ListJoin of such calls
    * and literal lists, can give its count from integer bounds alone
    * (`staticSliceCount()`, CE-2946). Otherwise:
    *
@@ -8470,7 +8470,7 @@ export class BoxedFunction
       }
       return super.staticShape;
     }
-    if (this.operator === 'Apply') {
+    if (this.operator === 'Apply' || !isLibraryOperator(this)) {
       const count = staticSliceCount(this);
       if (count !== undefined)
         return { ...staticShapeOfType(this.type.type), count };

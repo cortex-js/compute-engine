@@ -79,6 +79,13 @@
 
 ### Improvements
 
+- **JavaScript can compile a helper that maps over a generic collection**
+  (CE-3026). With `N: list<real>`, a helper `q(v) = Map(Sin, v)` can
+  take `collection<unknown>` and infer its list result from the body.
+- **Named slice helpers now report their static length** (CE-3028).
+  For `f(lo, hi) = T[lo..hi]`, `ListJoin(f(2, 3), f(1, 3))` promises
+  five entries through `staticShape.count` before you supply `T`.
+
 - **A nested derivative can infer its variable from the outer derivative.**
   In Epsil, with `let y = 3; let g = (t) => D(D(y * t^3), t)`, `g(2)` now
   gives `36`. The inner derivative uses `t` when its variable is undecided,

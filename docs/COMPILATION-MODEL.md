@@ -3777,6 +3777,12 @@ its declaration), so
 `function f(t: integer) -> real { t + 1 }` returns a `bigint`, as with no
 declared result (CE-2726).
 
+On JavaScript a list bound whole to a collection parameter can also
+settle an inferred collection result (CE-3026). For example, with
+`q: (collection<unknown>) -> unknown` and `q(v) = Map(Sin, v)`, the
+body compiled for `N: list<real>` returns a list of reals. The length
+can vary between calls. An explicit result type still applies.
+
 On JavaScript a caller can prove a fixed result length through a call
 whose body preserves an argument's length. For example, with
 `function flip(xs: list<integer>) { reverse(xs) }`,

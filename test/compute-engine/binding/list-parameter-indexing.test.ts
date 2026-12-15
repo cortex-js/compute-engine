@@ -203,14 +203,7 @@ describe('(b) inference: an At-indexing body infers a non-scalar parameter', () 
   });
 });
 
-describe('(c2) a KEYED access over a could-be base fails closed', () => {
-  // The admission in (c) is a union — `dictionary | indexed_collection` — and
-  // the dictionary arm is real: the interpreter's `At` reads a key there, while
-  // `_SYS.at` dispatches on the runtime shape and answers NaN for every
-  // non-array base. Compiling a keyed access would therefore report
-  // `success: true` and return NaN where the interpreter returns the stored
-  // value, so a base admitted only by the could-be path additionally requires a
-  // provably NUMERIC index; anything else declines (D6).
+describe('(c2) keyed access needs a known dictionary layout', () => {
   const KEYED = ['Function', ['At', 'v', { str: 'a' }], 'v'];
   const REC = ['Dictionary', ['KeyValuePair', { str: 'a' }, 5]];
 
@@ -229,14 +222,12 @@ describe('(c2) a KEYED access over a could-be base fails closed', () => {
     expect(ce.box(['k', REC]).evaluate().toString()).toBe('5');
   });
 
-  test('JS: the compile declines instead of emitting a silent NaN', () => {
+  test('JS reads the key at the call and declines the bare function', () => {
     const ce = keyedEngine();
-    // `constantFold: false`: `k(REC)` has no free variables, so compile-time
-    // constant folding would emit `5` as a literal and the D6 refusal under
-    // test would never be reached.
-    expect(() =>
-      jsCompile(ce, ce.box(['k', REC]), { constantFold: false })
-    ).toThrow(/Could not compile/);
+    // Exercise the compiled field read even though the argument is constant.
+    const call = ce.box(['k', REC]);
+    const result = jsCompile(ce, call, { constantFold: false });
+    expect(result.run!({})).toBe(call.evaluate().re);
     expect(() => jsCompile(ce, ce.box('k'))).toThrow(/Could not compile/);
   });
 });

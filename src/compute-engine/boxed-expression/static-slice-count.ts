@@ -3,29 +3,34 @@ import { isSubtype } from '../../common/type/subtype.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { asRational } from './numerics.js';
 import { isFunction, isSymbol } from './type-guards.js';
+import { userFunctionLiteral } from './utils.js';
 
 type Bindings = ReadonlyMap<BoxedValueDefinition, number>;
 
 /**
- * Count the indices of a slice returned by a function literal (CE-2946).
+ * Count the indices of a slice returned by a literal or named function
+ * (CE-2946, CE-3028).
  * The arguments, guards and bounds must reduce to safe integers using
  * only literal arithmetic. Never run the body, a callback or a source.
  * Bound the work even when the expression shares subtrees.
  */
 export function staticSliceCount(call: Expression): number | undefined {
-  if (!isFunction(call, 'Apply') || !isSubtype(call.type.type, 'list'))
-    return undefined;
+  if (!isFunction(call)) return undefined;
   let budget = 256;
 
   // Read every argument in the caller's scope. A captured symbol keeps
   // its definition even when another parameter has the same name.
   function bind(x: Expression, outer: Bindings) {
-    if (!isFunction(x, 'Apply') || !isLibraryOperator(x)) return undefined;
-    const fn = x.op1;
+    if (!isFunction(x)) return undefined;
+    // Apply carries the literal in operand 1. A named call carries
+    // only arguments and resolves the literal through its own binding.
+    const applied = x.operator === 'Apply';
+    if (applied && !isLibraryOperator(x)) return undefined;
+    const fn = applied ? x.op1 : userFunctionLiteral(x);
     if (
       !isFunction(fn, 'Function') ||
       !isLibraryOperator(fn) ||
-      fn.nops !== x.nops ||
+      fn.nops !== x.nops + (applied ? 0 : 1) ||
       fn.nops > budget
     )
       return undefined;
@@ -34,7 +39,7 @@ export function staticSliceCount(call: Expression): number | undefined {
       const p = fn.ops[i];
       const name = isFunction(p, 'Typed') ? p.op1 : p;
       if (!isSymbol(name) || !name.valueDefinition) return undefined;
-      const n = integer(x.ops[i], outer);
+      const n = integer(x.ops[applied ? i : i - 1], outer);
       if (n === undefined) return undefined;
       env.set(name.valueDefinition, n);
     }
@@ -104,7 +109,7 @@ export function staticSliceCount(call: Expression): number | undefined {
   }
 
   const bound = bind(call, new Map());
-  if (!bound) return undefined;
+  if (!bound || !isSubtype(call.type.type, 'list')) return undefined;
   const { env } = bound;
   let body = bound.body;
   if (isFunction(body, 'Which') && isLibraryOperator(body)) {
@@ -174,7 +179,7 @@ export function joinedSliceCount(join: Expression): number | undefined {
   if (
     !isFunction(join, 'ListJoin') ||
     !isLibraryOperator(join) ||
-    !join.ops.some((x) => isFunction(x, 'Apply'))
+    !join.ops.some((x) => isFunction(x) && x.operator !== 'List')
   )
     return undefined;
   let total = 0;

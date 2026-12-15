@@ -2295,11 +2295,27 @@ export function functionLowering(
     // scalar, so the body decides the result, as with no stated result.
     // With `f := t ↦ (t, t^2)` and `L: list<real>`, `f(L)` is the list of
     // points of the body, not the point of the inferred signature.
-    const wholeAtUntyped =
+    // Map over a collection parameter can infer only a collection
+    // result. When a list binds whole, its lowered body settles the
+    // representation for this specialization (CE-3026).
+    const inferFromBody =
       sig.inferredResult &&
-      params.some((p, i) => p.shape.length > 0 && sig.untypedAt[i]);
+      params.some((p, i) => {
+        if (p.shape.length === 0) return false;
+        if (sig.untypedAt[i]) return true;
+        const d = sig.declaredTypes[i];
+        return (
+          javascript &&
+          typeof d === 'object' &&
+          d.kind === 'collection' &&
+          typeof sig.r === 'object' &&
+          sig.r.kind === 'collection' &&
+          p.shape.length === 1 &&
+          !('tuple' in p && p.tuple !== undefined)
+        );
+      });
     const { result, record, list, tuple, r, open, points, shaped, grid } =
-      wholeAtUntyped
+      inferFromBody
         ? {
             result: undefined,
             record: false,

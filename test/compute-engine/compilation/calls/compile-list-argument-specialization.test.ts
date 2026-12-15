@@ -184,3 +184,45 @@ describe('A point-or-list operand added to a list of points', () => {
     ).toThrow();
   });
 });
+
+describe('CE-3026: Map over a collection parameter bound to a list', () => {
+  test.each(['collection<unknown>', 'list<real>'])(
+    'settles an inferred result from %s without fixing a length',
+    (parameter) => {
+      const ce = new ComputeEngine();
+      ce.declare('N', 'list<real>');
+      ce.declare('q', `(${parameter}) -> unknown`);
+      ce.assign('q', ce.box(['Function', ['Map', 'Sin', 'v'], 'v']));
+      const result = compile(ce.box(['q', 'N']), { fallback: false });
+      for (const N of [[], [1, 2, 3], [-1]])
+        expect(result.run!({ N } as never)).toEqual(N.map(Math.sin));
+    }
+  );
+
+  test('a generic input cannot prove an explicit result length', () => {
+    const ce = new ComputeEngine();
+    ce.declare('N', 'list<real>');
+    ce.declare('q', '(collection<unknown>) -> vector<real^2>');
+    ce.assign('q', ce.box(['Function', ['Map', 'Sin', 'v'], 'v']));
+    expect(() => compile(ce.box(['q', 'N']), { fallback: false }))
+      .toThrow(/body of .*q.* is not .*vector/);
+  });
+
+  test('a recursive callback in a list update', () => {
+    const ce = new ComputeEngine();
+    ce.declare('U', 'list<real>');
+    ce.declare('N', 'list<real>');
+    ce.declare('s', 'real');
+    ce.declare('r', '(real) -> real');
+    ce.assign('r', ce.box([
+      'Function',
+      ['If', ['LessEqual', 'n', 0], 0, ['Add', 's', ['r', ['Subtract', 'n', 1]]]],
+      'n',
+    ]));
+    ce.declare('q', '(collection<unknown>) -> unknown');
+    ce.assign('q', ce.box(['Function', ['Map', 'r', 'v'], 'v']));
+    const result = compile(ce.box(['Add', 'U', ['q', 'N']]), { fallback: false });
+    expect(result.run!({ U: [1, 2, 3], N: [1, 2, 3], s: 0.05 } as never))
+      .toEqual([1.05, 2.1, 3.15]);
+  });
+});
