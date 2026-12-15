@@ -1,0 +1,500 @@
+// PDEs and Structures
+//
+// Finite differences for the classic model equations, and the first chapter of
+// structural analysis. Part 1 solves the 1D heat equation three ways (explicit
+// FTCS, implicit backward Euler and Crank-Nicolson, the last two with the
+// Thomas algorithm for the tridiagonal systems), the wave equation by
+// leapfrog, the 2D Laplace equation by successive over-relaxation, and linear
+// advection with the upwind and Lax-Wendroff schemes, each against its
+// analytic solution. Part 2 does 1D finite elements with symbolic shape
+// functions, a 2D pin-jointed truss by the direct stiffness method, the
+// Euler-Bernoulli beam by symbolic integration, cross-section properties in
+// exact arithmetic, and stress tensors with principal stresses, Mohr's circle
+// and von Mises; physical inputs carry units where a formula meets numbers.
+//
+// Inspiration: the finite-difference chapters of LeVeque, "Finite Difference
+// Methods for Ordinary and Partial Differential Equations", and the "12 steps
+// to Navier-Stokes" notebooks (Barba); the 1D FEM and truss examples of
+// Logan, "A First Course in the Finite Element Method"; Gere and Goodno,
+// "Mechanics of Materials". Expected values come from numpy/sympy or from
+// closed forms named at each check.
+
+let passed = 0
+let failures = []
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) { passed = passed + 1 } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) { passed = passed + 1 } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ============================================================================
+// Part 1. Finite differences
+// ============================================================================
+
+// A grid function is the list of its values at x_0 .. x_N; the interior is
+// x_1 .. x_(N-1). Shifted views give the neighbours, and the arithmetic
+// broadcasts over them.
+
+/// The interior values, and their left and right neighbours
+function interior(u: list) { drop(drop(u, 1), -1) }
+function lefts(u: list) { drop(u, -2) }
+function rights(u: list) { drop(u, 2) }
+/// Put the boundary values back around an interior list
+function withBoundary(v, a, b) -> list { [a, ...v, b] }
+
+const nx = 20
+const dx = 1 / nx
+const xs = (0..nx) * dx
+let u0 = N(sin(pi * xs))
+
+// --- Heat equation u_t = u_xx, u(0) = u(1) = 0, u(x, 0) = sin(pi x) ---------------
+// exact: e^(-pi^2 t) sin(pi x)
+
+/// Forward Euler in time, centered in space (FTCS); stable for r <= 1/2
+function ftcs(u0: list, r: real, steps: integer) -> list {
+  let u: any = u0
+  for k in 1..steps {
+    u = withBoundary(interior(u) + r * (lefts(u) - 2 * interior(u) + rights(u)), 0, 0)
+  }
+  u
+}
+
+/// Thomas algorithm for a tridiagonal system with constant diagonals:
+/// sub-diagonal a, diagonal b, super-diagonal c, right-hand side d
+function thomas(a: real, b: real, c: real, d: list) -> list {
+  let n = length(d)
+  let cp = arrayFrom(repeat(0.0, n), "real")
+  let dp = arrayFrom(repeat(0.0, n), "real")
+  cp[1] = c / b
+  dp[1] = d[1] / b
+  for k in 2..n {
+    let m = b - a * cp[k - 1]
+    cp[k] = c / m
+    dp[k] = (d[k] - a * dp[k - 1]) / m
+  }
+  let x = arrayFrom(repeat(0.0, n), "real")
+  x[n] = dp[n]
+  for k in Range(n - 1, 1, -1) { x[k] = dp[k] - cp[k] * x[k + 1] }
+  listFrom(x)
+}
+
+/// The theta method: theta = 1 is backward Euler, theta = 1/2 Crank-Nicolson
+function thetaMethod(u0: list, r: real, steps: integer, theta: real) -> list {
+  let v: any = interior(u0)
+  for k in 1..steps {
+    let u = withBoundary(v, 0, 0)
+    let rhs = v + (1 - theta) * r * (lefts(u) - 2 * v + rights(u))
+    v = thomas(-r * theta, 1 + 2 * r * theta, -r * theta, rhs)
+  }
+  withBoundary(v, 0, 0)
+}
+
+let exactHeat = exp(-pi^2 / 10)                  // u(1/2, 0.1)
+let uF = ftcs(u0, 0.4, 100)                      // dt = 0.4 dx^2 = 0.001, 100 steps
+let uB = thetaMethod(u0, 0.01 / dx^2, 10, 1)     // dt = 0.01, 10 steps
+let uC = thetaMethod(u0, 0.01 / dx^2, 10, 1/2)
+// numpy implementations of the same schemes
+checkNear("heat: FTCS at x = 1/2", uF[11], 0.3716453270704269, 1e-12)
+checkNear("heat: backward Euler at x = 1/2", uB[11], 0.3908642716591033, 1e-12)
+checkNear("heat: Crank-Nicolson at x = 1/2", uC[11], 0.37316666243788166, 1e-12)
+// against the analytic solution: CN is second order in time, BE first order
+checkNear("heat: FTCS near exact", uF[11], exactHeat, 2e-3)
+checkNear("heat: CN near exact", uC[11], exactHeat, 1e-3)
+check("heat: CN beats BE at dt = 0.01", abs(uC[11] - exactHeat) < abs(uB[11] - exactHeat), true)
+// the scheme keeps the symmetry of the initial data
+checkNear("heat: symmetric profile", uC[6], uC[16], 1e-12)
+
+// the Thomas algorithm against a direct solve of the same system
+let dTest = [1, 2, 3, 4, 5]
+let tri = [[(4 if r == c else (-1 if abs(r - c) == 1 else 0)) for c in 1..5] for r in 1..5]
+checkNear("Thomas: agrees with linearSolve", norm(thomas(-1, 4, -1, dTest) - N(linearSolve(tri, dTest))), 0, 1e-12)
+
+// --- Order of accuracy of FTCS ----------------------------------------------------
+// The truncation error of FTCS is dt/2 u_tt - dx^2/12 u_xxxx = dx^2 (r/2 - 1/12) u_xxxx,
+// so the scheme is second order in dx, and fourth order at r = 1/6, where the
+// two terms cancel. Halving dx on a grid of 6 and 12 cells shows both rates.
+
+/// The error at x = 1/2 and t = 1/8 of FTCS with nx cells
+function ftcsError(n: integer, r: real) {
+  let x = (0..n) / n
+  let steps = round(1 / 8 / (r / n^2))
+  let u = ftcs(N(sin(pi * x)), r, steps)
+  abs(u[n / 2 + 1] - exp(-pi^2 / 8))
+}
+
+/// The observed order: log2 of the ratio of the errors on two grids
+function observedOrder(r: real) { log(ftcsError(6, r) / ftcsError(12, r), 2) }
+
+// numpy, the same runs: errors 0.017197 and 0.0041507 at r = 1/2
+checkNear("order: FTCS error at r = 1/2, 6 cells", ftcsError(6, 1/2), 0.017197082797850816, 1e-12)
+checkNear("order: second order at r = 1/2", observedOrder(1/2), 2.050726388507912, 1e-9)
+checkNear("order: fourth order at r = 1/6", observedOrder(1/6), 4.026618720437608, 1e-6)
+
+// --- Wave equation u_tt = u_xx by leapfrog ---------------------------------------
+// With the Courant number 1, the leapfrog scheme follows d'Alembert's solution.
+
+function leapfrog(u0: list, c2: real, steps: integer) -> list {
+  // first step from u_t = 0 by Taylor: u1 = u0 + c2/2 (u0[j-1] - 2 u0[j] + u0[j+1])
+  let prev: any = u0
+  let cur: any = withBoundary(interior(u0) + c2 / 2 * (lefts(u0) - 2 * interior(u0) + rights(u0)), 0, 0)
+  for k in 2..steps {
+    let next = withBoundary(2 * interior(cur) - interior(prev) + c2 * (lefts(cur) - 2 * interior(cur) + rights(cur)), 0, 0)
+    (prev, cur) := (cur, next)
+  }
+  cur
+}
+
+let uW = leapfrog(u0, 1, 6)                      // dt = dx, t = 0.3
+// exact: cos(pi t) sin(pi x); numpy gives the same to 3e-16
+checkNear("wave: midpoint at t = 0.3", uW[11], cos(3 * pi / 10), 1e-12)
+checkNear("wave: x = 1/4 at t = 0.3", uW[6], cos(3 * pi / 10) * sin(pi / 4), 1e-12)
+
+// --- 2D Laplace equation by SOR ---------------------------------------------------
+// Unit square, u = sin(pi x) on the top edge, 0 elsewhere:
+// u = sin(pi x) sinh(pi y) / sinh(pi)
+
+function laplaceSOR(n: integer, omega: real, tol: real) {
+  let h = 1 / (n + 1)
+  // (n + 2) x (n + 2) grid in an array, row-major, index (i, j) -> j (n + 2) + i + 1
+  let w = n + 2
+  let g = arrayFrom(repeat(0.0, w * w), "real")
+  for i in 0..(n + 1) { g[(n + 1) * w + i + 1] = N(sin(pi * i * h)) }
+  let change = 1
+  let sweeps = 0
+  while change > tol {
+    change = 0
+    for j in 1..n {
+      for i in 1..n {
+        let k = j * w + i + 1
+        let gs = (g[k - 1] + g[k + 1] + g[k - w] + g[k + w]) / 4
+        let d = omega * (gs - g[k])
+        g[k] = g[k] + d
+        change = max(change, abs(d))
+      }
+    }
+    sweeps = sweeps + 1
+  }
+  (g, sweeps)
+}
+
+let nL = 8
+let (gL, sweepsL) = laplaceSOR(nL, 2 / (1 + sin(pi / (nL + 1))), 1e-12)
+let center = gL[4 * (nL + 2) + 4 + 1]            // the node x = y = 4/9
+// numpy direct solve of the same 64 x 64 system
+checkNear("Laplace: discrete solution at (4/9, 4/9)", center, 0.1642668100936948, 1e-10)
+// second-order discretization error against the series solution
+checkNear("Laplace: near the analytic value", center, sin(4 * pi / 9) * sinh(4 * pi / 9) / sinh(pi), 3e-3)
+// optimal SOR needs O(n) sweeps, Gauss-Seidel O(n^2)
+check("Laplace: optimal SOR converges in under 60 sweeps", sweepsL < 60, true)
+
+// --- Advection u_t + u_x = 0, periodic ------------------------------------------------
+
+/// Periodic neighbours: u(j-1) and u(j+1) with wrap-around
+function back(u: list) { [last(u), ...drop(u, -1)] }
+function ahead(u: list) { [...drop(u, 1), first(u)] }
+
+type scheme = upwind | laxWendroff
+
+function advect(u0: list, c: real, steps: integer, s: scheme) -> list {
+  let u: any = u0
+  for k in 1..steps {
+    u = match s {
+      upwind() => u - c * (u - back(u))
+      laxWendroff() => u - c / 2 * (ahead(u) - back(u)) + c^2 / 2 * (ahead(u) - 2 * u + back(u))
+    }
+  }
+  u
+}
+
+const na = 40
+let xa = (0..(na - 1)) / na
+let pulse = N(exp(-100 * (xa - 1/2)^2))
+// Courant number 1/2: one period of the domain is 80 steps
+let uUp = advect(pulse, 1/2, 80, upwind())
+let uLW = advect(pulse, 1/2, 80, laxWendroff())
+// numpy with np.roll
+checkNear("advection: upwind max error after one period", max(abs(uUp - pulse)), 0.466331963196698, 1e-10)
+checkNear("advection: Lax-Wendroff max error", max(abs(uLW - pulse)), 0.23017061192373228, 1e-10)
+// both schemes are conservative: the sum is unchanged
+checkNear("advection: upwind conserves mass", sum(uUp), sum(pulse), 1e-10)
+checkNear("advection: Lax-Wendroff conserves mass", sum(uLW), sum(pulse), 1e-10)
+// upwind is monotone: no new extrema
+check("advection: upwind has no undershoot", min(uUp) >= 0, true)
+
+// ============================================================================
+// Part 2. Structures
+// ============================================================================
+
+// --- 1D finite elements: -u'' = f on [0, 1], u(0) = u(1) = 0 -----------------------
+
+// Linear shape functions on the reference element [0, 1]
+let shape = [1 - xi, xi]
+// element stiffness: (1/h) integral of N_i' N_j' over the reference element
+let kRef = [[integrate(D(shape[r], xi) * D(shape[c], xi), (xi, 0, 1)) for c in 1..2] for r in 1..2]
+check("FEM: reference stiffness", kRef, [[1, -1], [-1, 1]])
+
+/// Nodal values of the linear-element solution with `ne` equal elements;
+/// the load vector integrates f(x) N_i exactly
+function fem1d(f, ne: integer) -> list {
+  let h = 1 / ne
+  // global matrix and load, interior nodes 1 .. ne-1
+  let K = [[(2 / h if r == c else (-1 / h if abs(r - c) == 1 else 0)) for c in 1..(ne - 1)] for r in 1..(ne - 1)]
+  // node k gets the right half of element k and the left half of element k+1
+  let load = [integrate(f((k - 1 + xi) * h) * xi * h, (xi, 0, 1))
+    + integrate(f((k + xi) * h) * (1 - xi) * h, (xi, 0, 1)) for k in 1..(ne - 1)]
+  linearSolve(K, load)
+}
+
+// In 1D the linear-element solution is exact at the nodes (nodal superconvergence):
+// f = 1 gives u = x (1 - x) / 2, f = x gives u = x (1 - x^2) / 6
+check("FEM: f = 1, exact nodal values", fem1d(t => 1, 4), [3/32, 1/8, 3/32])
+check("FEM: f = x, exact nodal values", fem1d(t => t, 4), [5/128, 1/16, 7/128])
+let fSin = fem1d(t => pi^2 * sin(pi * t), 4)
+checkNear("FEM: f = pi^2 sin(pi x) at x = 1/2", fSin[2], 1, 1e-12)
+
+// --- A 2D truss by the direct stiffness method ----------------------------------------
+
+type node = tuple<x: real, y: real>
+type bar = tuple<i: integer, j: integer>
+
+/// The 4 x 4 stiffness of a bar in global axes, and its direction cosines
+function barStiffness(p: node, q: node, EA: real) {
+  let L = sqrt((q.x - p.x)^2 + (q.y - p.y)^2)
+  let (c, s) = ((q.x - p.x) / L, (q.y - p.y) / L)
+  let k = EA / L * [[c * c, c * s], [c * s, s * s]]
+  (k, c, s, L)
+}
+
+/// Displacements (2 per node) and axial forces of a truss.
+/// `fixed` lists the restrained degrees of freedom (2 i - 1 is x, 2 i is y)
+function solveTruss(nodes: list<node>, bars: list<bar>, EA: real, loads: list, fixed: list) {
+  let n = 2 * length(nodes)
+  let K = arrayFrom(repeat(0.0, n * n), "real")
+  for b in bars {
+    let (k, _, _, _) = barStiffness(nodes[b.i], nodes[b.j], EA)
+    for (p, q, sg) in [(b.i, b.i, 1), (b.j, b.j, 1), (b.i, b.j, -1), (b.j, b.i, -1)] {
+      for r in 1..2 {
+        for c in 1..2 {
+          let at = (2 * p - 2 + r - 1) * n + 2 * q - 2 + c
+          K[at] += sg * k[r][c]
+        }
+      }
+    }
+  }
+  let Kg = partition(listFrom(K), n)
+  let free = filter(1..n, d => not (d in fixed))
+  let Kff = [[Kg[r][c] for c in free] for r in free]
+  let uf = linearSolve(Kff, [loads[d] for d in free])
+  let u = [(uf[indexOf(free, d)] if d in free else 0) for d in 1..n]
+  let forces = [do {
+    let (_, c, s, L) = barStiffness(nodes[b.i], nodes[b.j], EA)
+    EA / L * (c * (u[2 * b.j - 1] - u[2 * b.i - 1]) + s * (u[2 * b.j] - u[2 * b.i]))
+  } for b in bars]
+  let reactions = [sum([Kg[d][c] * u[c] for c in 1..n]) - loads[d] for d in fixed]
+  (u, forces, reactions)
+}
+
+// Three bars, spans in m; E = 200 GPa and A = 10 cm^2 give EA in N
+let EAtruss = quantityMagnitude(unitConvert(200 GPa * 10 cm^2, "N"))
+check("truss: EA from units", EAtruss, 2 * 10^8)
+let trussNodes = [node(0, 0), node(4, 0), node(2, 3)]
+let trussBars = [bar(1, 2), bar(1, 3), bar(2, 3)]
+// node 1 pinned, node 2 on a roller; 10 kN to the right and 20 kN down at node 3
+let (uT, fT, rT) = solveTruss(trussNodes, trussBars, EAtruss, [0, 0, 0, 0, 10000, -20000], [1, 2, 4])
+// numpy direct stiffness
+checkNear("truss: node 2 horizontal displacement", uT[3], 0.00023333333333333336, 1e-15)
+checkNear("truss: node 3 horizontal displacement", uT[5], 0.0004096177077981159, 1e-15)
+checkNear("truss: node 3 vertical displacement", uT[6], -0.0003381787032279547, 1e-15)
+// statics by hand: moments about node 1 give R2y = (20 * 2 + 10 * 3) / 4 kN
+checkNear("truss: reaction at the roller", rT[3], 17500, 1e-6)
+checkNear("truss: horizontal reaction", rT[1], -10000, 1e-6)
+// method of joints at node 2: the bar 2-3 carries R2y / sin, compressive
+checkNear("truss: force in bar 2-3", fT[3], -17500 * sqrt(13) / 3, 1e-6)
+checkNear("truss: force in bar 1-2", fT[1], 11666.666666666668, 1e-6)
+
+// --- Euler-Bernoulli beam by symbolic integration --------------------------------------
+
+// The general solution of EI w'''' = q (constant q) has four constants; the
+// boundary conditions, linear in the constants, fix them.
+let wGen = q / EI * x^4 / 24 + c1 * x^3 / 6 + c2 * x^2 / 2 + c3 * x + c4
+let wGen1 = D(wGen, x)
+let wGen2 = D(wGen, x, x)
+let wGen3 = D(wGen, x, x, x)
+function at(w, x0) { replaceAll(w, Rule(x, x0)) }
+
+/// Solve four conditions e_r = 0, linear in c1..c4, as A c = b.
+/// workaround (CE-3164): solve([e1 == 0, …], [c1, c2, c3, c4]) stays unevaluated for
+/// this system with symbolic coefficients
+function fitConstants(es: list) {
+  // workaround (CE-3188): D(e, c) with c a comprehension variable differentiates
+  // by the symbol c, so the four columns are written out
+  let A = [[D(e, c1), D(e, c2), D(e, c3), D(e, c4)] for e in es]
+  let b = [-replaceAll(e, [Rule(c1, 0), Rule(c2, 0), Rule(c3, 0), Rule(c4, 0)]) for e in es]
+  let k = linearSolve(A, b)
+  replaceAll(wGen, [Rule(c1, k[1]), Rule(c2, k[2]), Rule(c3, k[3]), Rule(c4, k[4])])
+}
+
+// simply supported: w = w'' = 0 at both ends
+let wSS = fitConstants([at(wGen, 0), at(wGen, L), at(wGen2, 0), at(wGen2, L)])
+// Gere and Goodno, table G-2: w = q x (L^3 - 2 L x^2 + x^3) / (24 EI)
+check("beam: simply supported deflection curve",
+  expand(wSS - q * x * (L^3 - 2 * L * x^2 + x^3) / (24 * EI)), 0)
+check("beam: midspan deflection 5 q L^4 / (384 EI)",
+  simplify(at(wSS, L / 2)), 5 * q * L^4 / (384 * EI))
+
+// cantilever, clamped at 0, free at L: w = w' = 0 at 0, w'' = w''' = 0 at L
+let wC = fitConstants([at(wGen, 0), at(wGen1, 0), at(wGen2, L), at(wGen3, L)])
+check("beam: cantilever tip deflection q L^4 / (8 EI)",
+  simplify(at(wC, L)), q * L^4 / (8 * EI))
+
+// --- Beam finite elements with Hermite cubics -------------------------------------
+// The deflection and the slope are continuous across elements, so each node
+// carries (w, theta). The shape functions on xi in [0, 1] for an element of
+// length h are the Hermite cubics; the element stiffness is
+// EI / h^3 times the integral of N_i'' N_j'' over the reference element.
+
+let hermite = [1 - 3 * xi^2 + 2 * xi^3, h * (xi - 2 * xi^2 + xi^3), 3 * xi^2 - 2 * xi^3, h * (xi^3 - xi^2)]
+let kBeam = [[integrate(D(hermite[r], xi, xi) * D(hermite[c], xi, xi), (xi, 0, 1)) for c in 1..4] for r in 1..4]
+// the textbook matrix (Logan, eq. 4.1.14), divided by EI / h^3
+check("beam FEM: element stiffness", expand(kBeam), [[12, 6h, -12, 6h], [6h, 4h^2, -6h, 2h^2],
+  [-12, -6h, 12, -6h], [6h, 2h^2, -6h, 4h^2]])
+check("beam FEM: rigid-body motion has no strain energy", expand(dot(kBeam, [1, 0, 1, 0])), [0, 0, 0, 0])
+
+function atLength(e, v) { replaceAll(e, Rule(h, v)) }
+
+/// A cantilever of length len in ne equal elements, clamped at x = 0, with a
+/// point load P at the tip; returns the vector (w, theta) of the free nodes
+function cantilever(ne: integer, len, EIv, P) {
+  let he = len / ne
+  // workaround (CE-3160): replaceAll holds its operand, so `replaceAll(kBeam[r][c], …)`
+  // applies the rule to the indexing expression and the h stays; a function
+  // argument is evaluated first
+  let ke = [[EIv / he^3 * atLength(kBeam[r][c], he) for c in 1..4] for r in 1..4]
+  let n = 2 * (ne + 1)
+  // assembly: element e couples the dofs 2e-1 .. 2e+2
+  let K = [[sum([ke[r - 2 * e + 2][c - 2 * e + 2] for e in 1..ne
+    if r >= 2 * e - 1 and r <= 2 * e + 2 and c >= 2 * e - 1 and c <= 2 * e + 2]) for c in 3..n] for r in 3..n]
+  let F = [(P if d == n - 1 else 0) for d in 3..n]
+  linearSolve(K, F)
+}
+
+// cubic deflection is in the element space, so two elements give the exact
+// tip values: w = P L^3 / (3 EI), theta = P L^2 / (2 EI) (Gere and Goodno, table G-1)
+let cant = cantilever(2, 3, 5, 7)
+check("beam FEM: tip deflection exact", cant[3], 7 * 27 / (3 * 5))
+check("beam FEM: tip rotation exact", cant[4], 7 * 9 / (2 * 5))
+// the midspan deflection P x^2 (3 L - x) / (6 EI) at x = 3/2
+check("beam FEM: midspan deflection exact", cant[1], 7 * (3/2)^2 * (9 - 3/2) / 30)
+
+// --- Cross-section properties, exact ---------------------------------------------------
+
+/// A section as rectangles (width, height, y of the centroid), in mm
+type rect = tuple<b: number, h: number, yc: number>
+
+function area(rs: list<rect>) { sum([r.b * r.h for r in rs]) }
+function centroid(rs: list<rect>) { sum([r.b * r.h * r.yc for r in rs]) / area(rs) }
+/// Second moment about the centroidal axis, by the parallel-axis theorem
+function inertia(rs: list<rect>) {
+  let yb = centroid(rs)
+  sum([r.b * r.h^3 / 12 + r.b * r.h * (r.yc - yb)^2 for r in rs])
+}
+
+// an I-beam 200 x 300, flanges 20 thick, web 10 thick
+let ibeam = [rect(200, 20, 290), rect(10, 260, 150), rect(200, 20, 10)]
+// sympy: (200 * 300^3 - 190 * 260^3) / 12
+check("section: I-beam area", area(ibeam), 10600)
+check("section: I-beam centroid", centroid(ibeam), 150)
+check("section: I-beam second moment", inertia(ibeam), 515140000/3)
+// a T-section: flange 100 x 20 on a web 20 x 80
+let tee = [rect(100, 20, 90), rect(20, 80, 40)]
+check("section: T centroid", centroid(tee), 610/9)
+check("section: T second moment", inertia(tee), 28280000/9)
+
+// the I-beam under 10 kN/m over 6 m, with units
+let qq = 10 kN/m
+let span = 6 m
+let Ib = quantity(inertia(ibeam), "mm^4")
+let deltaMax = unitConvert(5 * qq * span^4 / (384 * 200 GPa * Ib), "mm")
+// numpy with SI numbers
+checkNear("beam: midspan deflection of the I-beam (mm)", quantityMagnitude(deltaMax), 4.913712777109136, 1e-9)
+// the same quantity read in metres
+checkNear("beam: the deflection in m", quantityMagnitude(unitConvert(deltaMax, "m")), 0.004913712777109136, 1e-12)
+
+// --- Stress tensors -----------------------------------------------------------------------
+
+type stress2 = tuple<sx: real, sy: real, txy: real>
+
+/// Mohr's circle: (center, radius); principal stresses are center +- radius
+function mohr(s: stress2) {
+  let c = (s.sx + s.sy) / 2
+  (c, sqrt(((s.sx - s.sy) / 2)^2 + s.txy^2))
+}
+/// Angle of the first principal direction, in degrees
+function principalAngle(s: stress2) { arctan2(2 * s.txy, s.sx - s.sy) / 2 * 180 / pi }
+
+let st = stress2(50, -20, 30)                    // MPa
+let (mc, mr) = mohr(st)
+check("Mohr: center", mc, 15)
+check("Mohr: radius exact", mr, sqrt(2125))
+// the eigenvalues of the tensor are the principal stresses (numpy eigvalsh)
+let ev2 = sort(N(eigenvalues([[50, 30], [30, -20]])))
+checkNear("Mohr: sigma 1 from the circle and the eigenvalues", mc + mr, ev2[2], 1e-12)
+checkNear("Mohr: sigma 2", mc - mr, -31.09772229, 1e-8)
+// the stress rotated to the principal angle has no shear
+let th = principalAngle(st) * pi / 180
+let tRot = -(st.sx - st.sy) / 2 * sin(2 * th) + st.txy * cos(2 * th)
+checkNear("Mohr: no shear on the principal planes", tRot, 0, 1e-12)
+
+/// von Mises stress from the three principal stresses
+function vonMises(p: list) { sqrt(((p[1] - p[2])^2 + (p[2] - p[3])^2 + (p[3] - p[1])^2) / 2) }
+
+let S3 = [[80, 20, -10], [20, -40, 30], [-10, 30, 60]]
+let p3 = sort(N(eigenvalues(S3)))
+// numpy eigvalsh
+checkNear("3D: smallest principal stress", p3[1], -51.96270500105051, 1e-9)
+checkNear("3D: largest principal stress", p3[3], 84.74335664785505, 1e-9)
+checkNear("3D: von Mises", vonMises(p3), 128.84098726725125, 1e-9)
+// the invariants: trace and determinant equal the sum and product of the eigenvalues
+checkNear("3D: first invariant", sum(p3), trace(S3), 1e-10)
+checkNear("3D: third invariant", p3[1] * p3[2] * p3[3], determinant(S3), 1e-7)
+// von Mises from the components directly
+let vmC = sqrt(((80 - -40)^2 + (-40 - 60)^2 + (60 - 80)^2 + 6 * (20^2 + 30^2 + 10^2)) / 2)
+checkNear("3D: von Mises from components", vonMises(p3), vmC, 1e-9)
+
+// --- Traction on an oblique plane, and the three Mohr circles ---------------------
+
+/// The traction t = S n on the plane with unit normal n, split into its
+/// normal and shear parts
+function traction(S: list, n: list) {
+  let t = dot(S, n)
+  // workaround (CE-3080): dot(t, n) with t from dot is refused (dot gives `value`)
+  let sn = sum(t * n)
+  (t, sn, sqrt(sum(t * t) - sn^2))
+}
+
+// the plane with normal (1, 1, 1) / sqrt 3; exact arithmetic throughout
+let (tOb, snOb, tauOb) = traction(S3, [1, 1, 1] / sqrt(3))
+// n . S n is the sum of the entries over 3; numpy
+check("oblique: normal stress", simplify(snOb), 60)
+checkNear("oblique: shear stress", tauOb, 35.59026084010438, 1e-10)
+checkNear("oblique: traction, first component", tOb[1], 51.96152422706632, 1e-10)
+
+// the three Mohr circles of a 3D state: radii (s1 - s2)/2, (s2 - s3)/2, (s1 - s3)/2
+let radii = [(p3[3] - p3[2]) / 2, (p3[2] - p3[1]) / 2, (p3[3] - p3[1]) / 2]
+checkNear("Mohr 3D: maximum shear", max(radii), 68.35303082445279, 1e-9)
+check("Mohr 3D: the big circle holds the two small ones",
+  abs(radii[1] + radii[2] - radii[3]) < 1e-12, true)
+// every plane's (sn, tau) lies inside the big circle and outside the small ones
+let center3 = (p3[3] + p3[1]) / 2
+check("Mohr 3D: the oblique plane is inside the big circle",
+  (snOb - center3)^2 + tauOb^2 <= radii[3]^2, true)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "65 passed, 0 failed"

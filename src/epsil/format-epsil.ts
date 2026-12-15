@@ -560,6 +560,9 @@ type Context = {
   dictionary?: boolean;
   /** Write every bracket group on one line: a type never breaks. */
   noBreak?: boolean;
+  /** Write no comma after the last item of a group that breaks: the syntax
+   * of a protocol member refuses it. */
+  noTrailingComma?: boolean;
 };
 
 const DEFAULT_CONTEXT: Context = { chainIndent: 2, verbatim: false };
@@ -1106,6 +1109,11 @@ class Formatter {
     )
       return this.run(elems, { ...ctx, verbatim: true, noBreak: true });
 
+    // A member of a protocol (`function f(self: Self) -> list<real>`) has no
+    // body: its result type is not an expression.
+    if (isWord(first, 'function') && !elems.some(isAssignment))
+      return group(this.header(elems, { ...ctx, noTrailingComma: true }));
+
     // A type annotation (`let x: list<real> = …`) or a named argument
     // (`f(x: 1)`): the space of the source is kept up to the assignment, and
     // a type can hold `<` and `>`, which are not comparisons there.
@@ -1197,21 +1205,7 @@ class Formatter {
         this.expr(header.slice(1), ctx),
       ];
     } else {
-      // A `function` or `protocol` header, `do`: the space of the source.
-      // The parameters can break; the return type, after `->`, cannot.
-      const arrow = header.findIndex((e) => isOperator(e, '->'));
-      headerDoc =
-        arrow < 0
-          ? this.run(header, { ...ctx, verbatim: true })
-          : [
-              this.run(header.slice(0, arrow), { ...ctx, verbatim: true }),
-              ' ',
-              this.run(header.slice(arrow), {
-                ...ctx,
-                verbatim: true,
-                noBreak: true,
-              }),
-            ];
+      headerDoc = this.header(header, ctx);
     }
     const doc: Doc[] = [
       headerDoc,
@@ -1220,6 +1214,18 @@ class Formatter {
     ];
     if (rest.length > 0) doc.push(this.joinRun(elems[blockAt], rest, ctx));
     return group(doc);
+  }
+
+  /** A `function` or `protocol` header, `do`: the space of the source. The
+   * parameters can break; the return type, after `->`, cannot. */
+  private header(header: Elem[], ctx: Context): Doc {
+    const arrow = header.findIndex((e) => isOperator(e, '->'));
+    if (arrow < 0) return this.run(header, { ...ctx, verbatim: true });
+    return [
+      this.run(header.slice(0, arrow), { ...ctx, verbatim: true }),
+      ' ',
+      this.run(header.slice(arrow), { ...ctx, verbatim: true, noBreak: true }),
+    ];
   }
 
   /** The body of a construct: one line when it has one statement and fits,
@@ -1438,7 +1444,9 @@ class Formatter {
       paren && !g.isCall && g.items.length === 1 && g.trailingComma;
     const trailingComma: Doc = keepComma
       ? ','
-      : !comprehension && (g.items.length > 1 || g.trailingComma)
+      : !comprehension &&
+          !ctx.noTrailingComma &&
+          (g.items.length > 1 || g.trailingComma)
         ? ifBreak(',')
         : '';
 

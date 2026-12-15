@@ -245,14 +245,21 @@ describe('AN ASSIGNMENT TO A NAME DECLARED OUTSIDE IS THE `scope` EFFECT', () =>
     );
   });
 
-  test('a local written by a closure that the function returns or calls through another closure', () => {
+  test('a local written by a closure that another local closure calls stays in the call', () => {
+    // Both closures are only called, so the binding does not outlive the
+    // call of `g` (CE-3064).
+    const { value, diagnostics } = run(
+      'function g(k) { let t = k; let inc = () => do { t = t + 1 }; ' +
+        'let f = () => inc(); f(); t }\ng(1)'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value).toEqual(2);
+  });
+
+  test('a local written by a closure that the function returns or assigns again', () => {
     // The closure can outlive the call and keep the binding.
     expectScopeError(
       'function g(k) { let t = k; let inc = () => do { t = t + 1 }; inc(); inc }\ng(1)'
-    );
-    expectScopeError(
-      'function g(k) { let t = k; let inc = () => do { t = t + 1 }; ' +
-        'let f = () => inc(); f(); t }\ng(1)'
     );
     expectScopeError(
       'function g(k) { let t = k; let inc = () => do { t = t + 1 }; ' +

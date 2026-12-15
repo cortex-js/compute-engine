@@ -970,9 +970,12 @@ function classifyLeaf(
 } {
   if (isFunction(p, 'Pin')) {
     const inner = p.op1;
+    // A pin of a symbol compares the symbol's value in scope, not its name: a
+    // `const lim = 1` keys by `1`, so the symbol-name key would never match.
+    if (isSymbol(inner)) return { test: { kind: 'pin', expr: inner } };
     const innerClass = classifyLeaf(ce, inner);
-    // A pin of a constant/dispatch-safe literal dispatches statically (its
-    // value is fixed at canonicalization); its scan value is the inner expr.
+    // A pin of a dispatch-safe literal dispatches statically (its value is
+    // fixed at canonicalization); its scan value is the inner expr.
     if (innerClass.dispatch !== undefined)
       return {
         dispatch: innerClass.dispatch,

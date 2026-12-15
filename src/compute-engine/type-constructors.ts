@@ -10,7 +10,13 @@ import type {
 } from '../common/type/types.js';
 import { hasRecordField, requiredFieldKeys } from '../common/type/types.js';
 import { isSubtype, provablyDisjoint } from '../common/type/subtype.js';
-import { groundSkeleton } from '../common/type/instantiate.js';
+import {
+  freeTypeVariables,
+  groundSkeleton,
+} from '../common/type/instantiate.js';
+import { callbackIncompatibility } from '../common/type/compatibility.js';
+import { narrowingPreservesEffects } from '../common/type/utils.js';
+import { armArityCapable } from './boxed-expression/overload.js';
 import {
   applyTypeReference,
   declarationOf,
@@ -28,7 +34,11 @@ import type {
 } from './global-types.js';
 
 import { isDictionary, isFunction } from './boxed-expression/type-guards.js';
-import { updateDef, defIsCallableShaped } from './boxed-expression/utils.js';
+import {
+  defIsCallableShaped,
+  freeSymbolNames,
+  updateDef,
+} from './boxed-expression/utils.js';
 import { isReplaceableOperatorShell } from './boxed-expression/definition-guards.js';
 import {
   functionLiteralParameters,
@@ -626,7 +636,20 @@ function staticInhabits(t: Type, target: Type): Inhabits {
   if (t === 'unknown' || t === 'any') return 'maybe';
   if (isSubtype(t, target)) return 'yes';
   if (admitsApplication(t, target)) return 'yes';
-  return provablyDisjoint(t, target) ? 'no' : 'maybe';
+  if (provablyDisjoint(t, target)) return 'no';
+  // A function value is a value, not a symbolic operand: it is judged at a
+  // function-typed position as an argument of a call is
+  // (`arrowSlotAdmission()`, `validate.ts`). `x => 2 * x` has the type
+  // `(x: unknown) -> number`, which is not a subtype of `(integer) -> real`
+  // but is admitted there; staying inert would leave the constructed value
+  // unevaluated.
+  if (isSignature(t) && isSignature(target) && freeTypeVariables(t).size === 0)
+    return armArityCapable(target, t) &&
+      narrowingPreservesEffects(t, target) &&
+      callbackIncompatibility(target, t) === undefined
+      ? 'yes'
+      : 'no';
+  return 'maybe';
 }
 
 /** D14b — a record payload is checked against the actual keys of the value
@@ -1018,8 +1041,10 @@ export function installConstructorFunction(
       const paramNames = new Set(
         functionLiteralParameters(literal).map((p) => p.name)
       );
+      // A name that a function literal of the payload binds is not a leak
+      // (`k => 2 * k` in a field, with a constructor parameter `k`).
       const leaks = (x: Expression): boolean =>
-        x.symbols.some((s) => paramNames.has(s));
+        [...freeSymbolNames(x)].some((s) => paramNames.has(s));
       if (isDictionary(payload)) {
         for (const k of payload.keys)
           if (leaks(payload.get(k)!)) return undefined;
@@ -1062,4 +1087,8 @@ export function installConstructorFunction(
     marker[MINTED] = 'constructor';
     marker._constructorFunction = { literal, type: ref };
   }
+}
+
+function isSignature(t: Type): t is FunctionSignature {
+  return typeof t === 'object' && t.kind === 'signature';
 }

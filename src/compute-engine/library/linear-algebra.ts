@@ -3560,6 +3560,16 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         // Conjugate transpose of scalar is its conjugate
         if (op1.isNumber) return ce.expr(['Conjugate', op1]).evaluate();
 
+        // A matrix that is a finite lazy collection (a comprehension of
+        // rows) is listed, as for `Transpose`. A vector stays lazy.
+        if (
+          !isVectorOfNumbers(op1) &&
+          !isString(op1) &&
+          !isTensorValue(op1) &&
+          isFiniteIndexedCollection(op1)
+        )
+          op1 = ce.function('List', [...op1.each()]);
+
         // A `Range` row is a row of its integers (`listedLazyRows`).
         const listed = listedLazyRows(ce, op1);
         if (listed === undefined) return undefined;
@@ -5881,8 +5891,17 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         );
       },
       evaluate: (ops, { engine: ce }) => {
+        // A finite lazy collection (a comprehension of rows) is listed, as
+        // for `Transpose`.
+        let op0 = ops[0];
+        if (
+          !isString(op0) &&
+          !isTensorValue(op0) &&
+          isFiniteIndexedCollection(op0)
+        )
+          op0 = ce.function('List', [...op0.each()]);
         // A `Range` row is a row of its integers (`listedLazyRows`).
-        const op1 = listedLazyRows(ce, ops[0]);
+        const op1 = listedLazyRows(ce, op0);
         if (op1 === undefined) return undefined;
 
         // Scalar → return as-is

@@ -8164,6 +8164,7 @@ function* comprehensionStream(
         subs !== undefined && r.value.has(indexNames)
           ? substituteBinderValues(r.value, subs, () => scope)
           : r.value;
+      carryLazyViewContexts(r.value, value);
       yield value;
     }
   } finally {
@@ -8840,7 +8841,16 @@ function comprehensionIsEnumerable(expr: Expression): boolean | undefined {
       // earlier `false`, so keep scanning rather than bailing out.
       unknown = true;
     } else {
-      const e = coll.isEnumerableCollection;
+      let e = coll.isEnumerableCollection;
+      // A domain whose operands were put in as written (the value of a
+      // parameter in `0..length(state) - 1`) is read from its value, as
+      // `comprehensionIsFinite()` reads it, when its evaluation runs no user
+      // effect: `Range(0, Length(xs) - 1)` is not enumerable as written.
+      if (e !== true && isTransitivelyPure(coll)) {
+        const value = coll.evaluate();
+        if (value !== coll && value.isCollection)
+          e = value.isEnumerableCollection;
+      }
       if (e === false) return false;
       if (e === undefined) unknown = true;
     }

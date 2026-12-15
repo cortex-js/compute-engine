@@ -1,0 +1,691 @@
+// Machine learning on Iris, notebook style
+//
+// The classic scikit-learn tutorial notebook, in Epsil: a 30-flower subset
+// of Fisher's Iris data (rows 1-10, 51-60 and 101-110 of the UCI file) held
+// as a table of records; group-by summaries; a deterministic train/test
+// split; a standard scaler; k-nearest neighbours; Gaussian naive Bayes;
+// logistic regression by gradient descent; a CART decision tree held in a
+// sum type; k-means; principal component analysis; a 2-2-1 neural network
+// trained on XOR by backpropagation; a confusion matrix with precision,
+// recall and F1; and 5-fold cross validation.
+//
+// Inspiration: the scikit-learn user guide (StandardScaler,
+// KNeighborsClassifier, GaussianNB, LogisticRegression,
+// DecisionTreeClassifier, KMeans, PCA, cross_val_score, classification_report)
+// and the pandas groupby idiom. Expected values come from a NumPy version of
+// the same algorithms, not from this program.
+
+let passed = 0
+let failures = []
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+/// Every component of two vectors within tol
+function checkVec(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(max(abs(N(actual) - N(expected))) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. The table
+// ---------------------------------------------------------------------------
+
+type species = setosa | versicolor | virginica
+
+/// Class index 1..3, the column of a confusion matrix
+function classIndex(s: species) -> integer {
+  match s {
+    setosa() => 1
+    versicolor() => 2
+    virginica() => 3
+  }
+}
+const classes = [setosa(), versicolor(), virginica()]
+
+type alias flower = record{x: list<real>, kind: species}
+
+const featureNames =
+  ["sepal length", "sepal width", "petal length", "petal width"]
+
+// (sepal length, sepal width, petal length, petal width), in cm
+const raw = [
+  [5.1, 3.5, 1.4, 0.2], [4.9, 3.0, 1.4, 0.2], [4.7, 3.2, 1.3, 0.2],
+  [4.6, 3.1, 1.5, 0.2], [5.0, 3.6, 1.4, 0.2], [5.4, 3.9, 1.7, 0.4],
+  [4.6, 3.4, 1.4, 0.3], [5.0, 3.4, 1.5, 0.2], [4.4, 2.9, 1.4, 0.2],
+  [4.9, 3.1, 1.5, 0.1], [7.0, 3.2, 4.7, 1.4], [6.4, 3.2, 4.5, 1.5],
+  [6.9, 3.1, 4.9, 1.5], [5.5, 2.3, 4.0, 1.3], [6.5, 2.8, 4.6, 1.5],
+  [5.7, 2.8, 4.5, 1.3], [6.3, 3.3, 4.7, 1.6], [4.9, 2.4, 3.3, 1.0],
+  [6.6, 2.9, 4.6, 1.3], [5.2, 2.7, 3.9, 1.4], [6.3, 3.3, 6.0, 2.5],
+  [5.8, 2.7, 5.1, 1.9], [7.1, 3.0, 5.9, 2.1], [6.3, 2.9, 5.6, 1.8],
+  [6.5, 3.0, 5.8, 2.2], [7.6, 3.0, 6.6, 2.1], [4.9, 2.5, 4.5, 1.7],
+  [7.3, 2.9, 6.3, 1.8], [6.7, 2.5, 5.8, 1.8], [7.2, 3.6, 6.1, 2.5],
+]
+// workaround (CE-3178): a `const` holding a comprehension or a map is
+// re-evaluated at each read
+let iris: list<flower> =
+  [{x: raw[i], kind: classes[ceil(i / 10)]} for i in 1..30]
+
+/// Column j of a list of rows
+column(rows: list<list<real>>, j: integer) = map(r => r[j], rows)
+/// Mean of each column
+colMeans(rows: list<list<real>>) =
+  [mean(column(rows, j)) for j in 1..length(rows[1])]
+/// Population standard deviation of each column (ddof = 0, as StandardScaler)
+function colStds(rows: list<list<real>>) {
+  [sqrt(populationVariance(column(rows, j))) for j in 1..length(rows[1])]
+}
+
+/// df.groupby("species").mean()
+function groupMeans(table: list<flower>) {
+  {
+    String(c): colMeans(
+      map(f => f.x, filter(table, f => f.kind == c))
+    ) for c in classes
+  }
+}
+
+let gm = groupMeans(iris)
+// numpy: X[y == c].mean(0); the means of exact decimals are exact
+check("group means, setosa", gm["setosa()"], [4.86, 3.31, 1.45, 0.22])
+check("group means, virginica", gm["virginica()"], [6.57, 2.94, 5.77, 2.04])
+check(
+  "species counts",
+  [count(iris, f => f.kind == c) for c in classes],
+  [10, 10, 10],
+)
+// The longest petal belongs to a virginica (row 106, 6.6 cm)
+let longest = sort(iris, (p, q) => p.x[3] > q.x[3])[1]
+check("argmax petal length", (longest.x[3], longest.kind), (6.6, virginica()))
+
+// ---------------------------------------------------------------------------
+// 2. Train/test split and standardization
+// ---------------------------------------------------------------------------
+
+// Every fifth flower is held out: 6 test rows, 24 training rows
+let testIdx = filter(1..30, i => i % 5 == 0)
+let trainIdx = filter(1..30, i => i % 5 != 0)
+let Xtr = [iris[i].x for i in trainIdx]
+let ytr = [classIndex(iris[i].kind) for i in trainIdx]
+let Xte = [iris[i].x for i in testIdx]
+let yte = [classIndex(iris[i].kind) for i in testIdx]
+
+/// A fitted scaler is a closure over the training means and deviations
+function standardScaler(rows: list<list<real>>) {
+  let mu = colMeans(rows)
+  let sigma = colStds(rows)
+  (row: list<real>) => (row - mu) / sigma
+}
+
+let scale = standardScaler(Xtr)
+let Ztr = map(scale, Xtr)
+let Zte = map(scale, Xte)
+// numpy: Xtr.mean(0), Xtr.std(0)
+check("training means", colMeans(Xtr), [35 / 6, 181 / 60, 463 / 120, 1.1875])
+checkVec(
+  "training stds",
+  colStds(Xtr),
+  [
+    0.9624909811987273, 0.3659083066683358, 1.8450195723141318,
+    0.7367227542750846,
+  ],
+  1e-14,
+)
+checkVec(
+  "first scaled test row",
+  Zte[1],
+  [
+    -0.8658089785895586, 1.594206315359971, -1.3324158562989914,
+    -1.3403956838168705,
+  ],
+  1e-13,
+)
+// Every scaled training column has mean 0 and population variance 1
+checkVec("scaled columns are centred", colMeans(Ztr), [0, 0, 0, 0], 1e-14)
+checkVec("scaled columns have unit variance", colStds(Ztr), [1, 1, 1, 1], 1e-14)
+
+// ---------------------------------------------------------------------------
+// 3. k-nearest neighbours
+// ---------------------------------------------------------------------------
+
+sqDist(p: list<real>, q: list<real>) = sum((p - q)^2)
+
+/// The k nearest training rows, ties broken by the lower index (as a stable
+/// argsort), then a majority vote, ties broken by the lower class
+function knnPredict(
+  Z: list<list<real>>,
+  labels: list<integer>,
+  z: list<real>,
+  k: integer = 3,
+) -> integer {
+  let byDist = sort(
+    [(N(sqDist(Z[i], z)), i) for i in 1..length(Z)],
+    (p, q) => p[1] < q[1] or (p[1] == q[1] and p[2] < q[2]),
+  )
+  let votes = [count(take(byDist, k), t => labels[t[2]] == c) for c in 1..3]
+  indexOf(votes, max(votes))
+}
+
+check("k-NN on the test rows", map(z => knnPredict(Ztr, ytr, z), Zte), yte)
+// A flower between versicolor and virginica: numpy gives class 3, from rows
+// 19, 12 and 17 of the training set (0-based in numpy)
+let q = scale([6.0, 2.9, 4.9, 1.6])
+check("k-NN on a borderline flower", knnPredict(Ztr, ytr, q), 3)
+checkNear(
+  "its nearest squared distance",
+  min([sqDist(z, q) for z in Ztr]),
+  0.31479295110151573,
+  1e-13,
+)
+
+/// MinMaxScaler: each column mapped onto [0, 1] by the training range. The
+/// arithmetic stays exact, so the scaled flower is a vector of rationals.
+function minMaxScaler(rows: list<list<real>>) {
+  let lo = listFrom([min(column(rows, j)) for j in 1..4])
+  let hi = listFrom([max(column(rows, j)) for j in 1..4])
+  (row: list<real>) => (row - lo) / (hi - lo)
+}
+
+/// Indices of the k nearest rows, nearest first (the "kneighbors" query)
+function kneighbors(
+  Z: list<list<real>>,
+  z: list<real>,
+  k: integer,
+) -> list<integer> {
+  [(sqDist(Z[i], z), i) for i in 1..length(Z)]
+    |> sort(_, (p, q) => p[1] < q[1] or (p[1] == q[1] and p[2] < q[2]))
+    |> take(_, k)
+    |> map(t => t[2], _)
+}
+
+let mm = minMaxScaler(Xtr)
+let Mtr = listFrom(map(mm, Xtr))
+// numpy: lo = Xtr.min(0), hi = Xtr.max(0); (q - lo) / (hi - lo)
+check("min-max scaled flower is exact", mm([6.0, 2.9, 4.9, 1.6]), [
+  1 / 2,
+  3 / 8,
+  36 / 53,
+  14 / 23,
+])
+check(
+  "min-max k-NN on the test rows",
+  map(x => knnPredict(Mtr, ytr, mm(x)), Xte),
+  yte,
+)
+// numpy argsort: rows 19, 12, 17 (0-based) under both scalings
+check(
+  "same neighbours under both scalers",
+  (kneighbors(Mtr, mm([6.0, 2.9, 4.9, 1.6]), 3), kneighbors(Ztr, q, 3)),
+  ([20, 13, 18], [20, 13, 18]),
+)
+
+// ---------------------------------------------------------------------------
+// 4. Gaussian naive Bayes
+// ---------------------------------------------------------------------------
+
+/// The model: per-class means and variances (ddof = 0) with sklearn's
+/// var_smoothing of 1e-9 times the largest feature variance
+type alias gnbModel = record{theta: list<list<real>>, sigma2: list<list<real>>, prior: list<real>}
+
+function fitGnb(X: list<list<real>>, labels: list<integer>) -> gnbModel {
+  let smoothing = 1e-9 * max(colStds(X)^2)
+  let rowsOf = c => [X[i] for i in 1..length(X) if labels[i] == c]
+  {
+    theta: [colMeans(rowsOf(c)) for c in 1..3],
+    sigma2: [colStds(rowsOf(c))^2 + smoothing for c in 1..3],
+    prior: [count(labels, l => l == c) / length(labels) for c in 1..3],
+  }
+}
+
+/// Joint log-likelihood log P(c) + sum_j log N(x_j | theta_cj, sigma2_cj)
+// workaround (CE-3194): a `gnbModel` parameter refuses the value of a function
+// declared `-> gnbModel`, since the inferred `prior` has `nan` in its type
+function jointLogLikelihood(m, x: list<real>) -> list<real> {
+  [
+    N(
+      ln(m.prior[c])
+        - sum(ln(2 * pi * m.sigma2[c])) / 2
+        - sum((x - m.theta[c])^2 / m.sigma2[c]) / 2
+    )
+    for c in 1..3
+  ]
+}
+
+function gnbPredict(m, x: list<real>) -> integer {
+  let j = jointLogLikelihood(m, x)
+  indexOf(j, max(j))
+}
+
+let nb = fitGnb(Xtr, ytr)
+check("naive Bayes on the test rows", map(x => gnbPredict(nb, x), Xte), yte)
+// numpy: the joint log-likelihoods of the borderline flower
+checkVec(
+  "naive Bayes log-likelihoods",
+  jointLogLikelihood(nb, [6.0, 2.9, 4.9, 1.6]),
+  [-673.4581445647253, -2.3824073096141736, -3.506702879934216],
+  1e-9,
+)
+// The posterior is the softmax of the joint log-likelihoods
+let jl = jointLogLikelihood(nb, [6.0, 2.9, 4.9, 1.6])
+let post = exp(jl - max(jl)) / sum(exp(jl - max(jl)))
+checkNear("posteriors sum to 1", sum(post), 1, 1e-15)
+checkNear(
+  "posterior of versicolor",
+  post[2],
+  1 / (1 + exp(-3.506702879934216 + 2.3824073096141736)),
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 5. Logistic regression (versicolor vs virginica)
+// ---------------------------------------------------------------------------
+
+sigmoid(z: broadcastable<real>) = 1 / (1 + exp(-z))
+
+/// Full-batch gradient descent on the mean cross-entropy
+function fitLogistic(
+  A: list<list<real>>,
+  t: list<real>,
+  rate: real,
+  steps: integer,
+) {
+  let w: list<real> = [0, 0, 0, 0]
+  let b = 0.0
+  let n = length(t)
+  for step in 1..steps {
+    let p = N(sigmoid(matrixMultiply(A, w) + b))
+    w = w - rate * matrixMultiply(transpose(A), p - t) / n
+    b = b - rate * sum(p - t) / n
+  }
+  (w, b)
+}
+
+let binRows = filter(1..24, i => ytr[i] > 1)
+let A = [Ztr[i] for i in binRows]
+let target = [1 if ytr[i] == 3 else 0 for i in binRows]
+let (w, b0) = fitLogistic(A, target, 0.5, 300)
+let pTrain = N(sigmoid(matrixMultiply(A, w) + b0))
+let crossEntropy = -mean(target * ln(pTrain) + (1 - target) * ln(1 - pTrain))
+// numpy: the same 300 steps from zero
+checkVec(
+  "logistic weights", w,
+  [
+    -0.902300485839498, -1.0962707694552667, 3.6019952103967166,
+    4.5051480544475515,
+  ],
+  1e-10,
+)
+checkNear("logistic intercept", b0, -4.904610588503058, 1e-10)
+checkNear("logistic loss", crossEntropy, 0.0708098862159806, 1e-12)
+check(
+  "logistic training accuracy",
+  count(1..16, i => (pTrain[i] > 1 / 2) == (target[i] == 1)),
+  16,
+)
+checkVec(
+  "logistic test probabilities",
+  N(sigmoid(matrixMultiply(drop(Zte, 2), w) + b0)),
+  [
+    0.17923612853957516, 0.12117671062248181, 0.9890410971687273,
+    0.9886706386815517,
+  ],
+  1e-10,
+)
+
+// ---------------------------------------------------------------------------
+// 6. Decision tree (CART, Gini impurity)
+// ---------------------------------------------------------------------------
+
+type tree = leaf(label: integer, size: integer)
+| split(feature: integer, threshold: real, left: tree, right: tree)
+
+function gini(labels: list<integer>) -> real {
+  if length(labels) == 0 {
+    0
+  } else {
+    1 - sum([(count(labels, l => l == c) / length(labels))^2 for c in 1..3])
+  }
+}
+
+majority(labels: list<integer>) = do {
+  let votes = [count(labels, l => l == c) for c in 1..3]
+  indexOf(votes, max(votes))
+}
+
+/// The split (score, feature, threshold) of least weighted Gini impurity;
+/// thresholds are midpoints between consecutive distinct values
+function bestSplit(X: list<list<real>>, labels: list<integer>) {
+  let best = (2, 0, 0)
+  for j in 1..4 {
+    let vals = sort(setFrom(column(X, j)) |> listFrom)
+    for m in 1..length(vals) - 1 {
+      let thr = (vals[m] + vals[m + 1]) / 2
+      let left = [labels[i] for i in 1..length(X) if X[i][j] <= thr]
+      let right = [labels[i] for i in 1..length(X) if X[i][j] > thr]
+      let score = (length(left) * gini(left) + length(right) * gini(right))
+        / length(labels)
+      if score < best[1] { best = (score, j, thr) }
+    }
+  }
+  best
+}
+
+function grow(
+  X: list<list<real>>,
+  labels: list<integer>,
+  depth: integer,
+) -> tree {
+  if depth == 0 or gini(labels) == 0 {
+    leaf(majority(labels), length(labels))
+  } else {
+    let (_, j, thr) = bestSplit(X, labels)
+    let goLeft = [X[i][j] <= thr for i in 1..length(X)]
+    let pick = (side) => [i for i in 1..length(X) if goLeft[i] == side]
+    split(
+      j,
+      thr,
+      grow(
+        [X[i] for i in pick(true)],
+        [labels[i] for i in pick(true)],
+        depth - 1,
+      ),
+      grow(
+        [X[i] for i in pick(false)],
+        [labels[i] for i in pick(false)],
+        depth - 1,
+      ),
+    )
+  }
+}
+
+function predictTree(t: tree, x: list<real>) -> integer {
+  match t {
+    leaf(label, _) => label
+    split(j, thr, l, r) => predictTree(l if x[j] <= thr else r, x)
+  }
+}
+
+function depthOf(t: tree) -> integer {
+  match t {
+    leaf(_, _) => 0
+    split(_, _, l, r) => 1 + max(depthOf(l), depthOf(r))
+  }
+}
+
+function leaves(t: tree) -> list<integer> {
+  match t {
+    leaf(_, n) => [n]
+    split(_, _, l, r) => [...leaves(l), ...leaves(r)]
+  }
+}
+
+/// sklearn.tree.export_text, as a list of lines
+function describe(t: tree, indent: string = "") -> list<string> {
+  match t {
+    leaf(c, n) => ["{indent}class {c} ({n})"]
+    split(j, thr, l, r) => [
+      "{indent}{featureNames[j]} <= {thr}",
+      ...describe(l, join(indent, "  ")),
+      "{indent}{featureNames[j]} > {thr}",
+      ...describe(r, join(indent, "  ")),
+    ]
+  }
+}
+
+let dt = grow(Xtr, ytr, 3)
+// The Python CART on the same data: split(petal length 2.5, leaf, split(petal width 1.65, leaf, leaf))
+check(
+  "tree structure",
+  dt,
+  split(3, 2.5, leaf(1, 8), split(4, 1.65, leaf(2, 8), leaf(3, 8))),
+)
+check("tree depth", depthOf(dt), 2)
+check("tree leaf sizes", leaves(dt), [8, 8, 8])
+check("tree on the test rows", map(x => predictTree(dt, x), Xte), yte)
+check("tree report", describe(dt)[1], "petal length <= 2.5")
+check("tree report, nested", describe(dt)[3], "petal length > 2.5")
+
+// ---------------------------------------------------------------------------
+// 7. k-means
+// ---------------------------------------------------------------------------
+
+/// Lloyd's algorithm from the given centres, until no centre moves
+function kmeans(Z: list<list<real>>, init: list<list<real>>) {
+  let centres = init
+  let labels: list<integer> = []
+  let moved = true
+  let rounds = 0
+  while moved {
+    labels = map(
+      z => {
+        let d = [sqDist(z, c) for c in centres]
+        indexOf(d, min(d))
+      },
+      Z,
+    )
+    let next = listFrom([
+      colMeans([Z[i] for i in 1..length(Z) if labels[i] == k])
+      for k in 1..length(centres)
+    ])
+    moved = next != centres
+    centres = next
+    rounds = rounds + 1
+  }
+  let inertia = sum([sqDist(Z[i], centres[labels[i]]) for i in 1..length(Z)])
+  {centres, labels, inertia, rounds}
+}
+
+let Xall = map(f => f.x, iris)
+let Zall = map(standardScaler(Xall), Xall)
+let km = kmeans(Zall, [Zall[1], Zall[11], Zall[21]])
+// numpy: Lloyd from rows 0, 10, 20; it stops after 6 assignment rounds
+check("k-means labels", km.labels, [
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3, 2, 2, 2, 3, 2, 3, 2, 3, 2, 3, 3, 3, 3,
+  2, 3, 2, 3,
+])
+check("k-means rounds", km.rounds, 6)
+checkNear("k-means inertia", km.inertia, 26.09604966372482, 1e-11)
+checkVec(
+  "k-means setosa centre",
+  km.centres[1],
+  [
+    -1.0374148539298778, 0.7364853795464743, -1.304665466589396,
+    -1.28044491381447,
+  ],
+  1e-13,
+)
+// Cross-tabulation of clusters against species (pd.crosstab)
+let crosstab = [
+  [
+    count(1..30, i => km.labels[i] == k and classIndex(iris[i].kind) == c)
+    for c in 1..3
+  ]
+  for k in 1..3
+]
+check("clusters against species", crosstab, [[10, 0, 0], [0, 5, 3], [0, 5, 7]])
+
+// ---------------------------------------------------------------------------
+// 8. Principal component analysis
+// ---------------------------------------------------------------------------
+
+/// Sample covariance matrix (ddof = 1) of centred rows
+function covariance(Z: list<list<real>>) {
+  let n = length(Z)
+  let C = Z - [colMeans(Z) for i in 1..n]
+  matrixMultiply(transpose(C), C) / (n - 1)
+}
+
+/// The leading eigenvector by power iteration, normalized, sign fixed so
+/// that its first component is negative (numpy's choice here)
+function powerIteration(M: list<list<real>>, steps: integer) {
+  let v: list<real> = [1, 1, 1, 1]
+  for k in 1..steps {
+    let u = N(matrixMultiply(M, v))
+    v = u / sqrt(sum(u^2))
+  }
+  -v if v[1] > 0 else v
+}
+
+let cov = N(covariance(Zall))
+let lambdas = sort(N(eigenvalues(cov)), (p, q) => p > q)
+// numpy.linalg.eigh(np.cov(Z.T))
+checkVec(
+  "PCA eigenvalues", lambdas,
+  [
+    2.950080531035708, 1.0224027996684237, 0.15855258511635703,
+    0.006895118662270113,
+  ],
+  1e-10,
+)
+checkVec(
+  "explained variance ratio",
+  lambdas / sum(lambdas),
+  [
+    0.7129361283336293, 0.24708067658653565, 0.03831687473645294,
+    0.0016663203433819435,
+  ],
+  1e-10,
+)
+// The trace is 4 * n / (n - 1): each standardized column has population variance 1
+check("trace of the covariance", sum([cov[j, j] for j in 1..4]), N(4 * 30 / 29))
+let pc1 = powerIteration(cov, 60)
+checkVec(
+  "first component", pc1,
+  [
+    -0.530969575562052, 0.20264344572227624, -0.5901412707405376,
+    -0.5733587221818471,
+  ],
+  1e-9,
+)
+checkNear(
+  "Rayleigh quotient",
+  sum(pc1 * matrixMultiply(cov, pc1)),
+  2.950080531035708,
+  1e-10,
+)
+
+// ---------------------------------------------------------------------------
+// 9. A neural network for XOR
+// ---------------------------------------------------------------------------
+
+/// 2-2-1 sigmoid network, squared error, full-batch backpropagation
+type Net = object{W1: list<list<real>>, b1: list<real>, W2: list<real>, b2: real}
+
+const xorX = [[0, 0], [0, 1], [1, 0], [1, 1]]
+const xorT = [0, 1, 1, 0]
+
+/// The hidden activations (4 x 2) and the outputs (4) for the four inputs
+function forward(net: Net) {
+  let H = N(sigmoid(matrixMultiply(xorX, net.W1) + [net.b1 for i in 1..4]))
+  (H, N(sigmoid(matrixMultiply(H, net.W2) + net.b2)))
+}
+
+/// One gradient step; the object is changed in place
+function train(net: Net, rate: real) {
+  let (H, O) = forward(net)
+  let dO = (O - xorT) * O * (1 - O)
+  let dH = [dO[i] * net.W2 * H[i] * (1 - H[i]) for i in 1..4]
+  net.W2 = net.W2 - rate * matrixMultiply(transpose(H), dO)
+  net.b2 = net.b2 - rate * sum(dO)
+  net.W1 = net.W1 - rate * matrixMultiply(transpose(xorX), dH)
+  net.b1 = net.b1 - rate * colMeans(dH) * 4
+}
+
+let net =
+  Net(W1: [[0.2, 0.6], [-0.5, 0.3]], b1: [0.1, 0.4], W2: [0.8, -0.9], b2: 0.2)
+for epoch in 1..500 { train(net, 2) }
+let (_, out) = forward(net)
+// numpy: the same 500 steps from the same weights
+checkVec(
+  "XOR outputs", out,
+  [
+    0.052191771409799, 0.9415890140065126, 0.9509157443578917,
+    0.04597677522243779,
+  ],
+  1e-9,
+)
+checkNear("XOR loss", sum((out - xorT)^2) / 2, 0.005329476149709248, 1e-11)
+checkNear("XOR output bias", net.b2, 3.2927914088435, 1e-9)
+check("XOR is learned", map(o => 1 if o > 1 / 2 else 0, out), xorT)
+
+// ---------------------------------------------------------------------------
+// 10. Cross validation, confusion matrix and metrics
+// ---------------------------------------------------------------------------
+
+/// 5-fold cross validation of k-NN; fold f holds the rows with i % 5 == f,
+/// and the scaler is fitted inside each fold. Returns the per-fold
+/// accuracies and the pooled predictions.
+function crossValidate(folds: integer) {
+  let predictions: list<integer> = repeat(0, 30)
+  let accuracies = []
+  for f in 0..folds - 1 {
+    let te = filter(1..30, i => i % folds == (f + 1) % folds)
+    let tr = filter(1..30, i => not (i in te))
+    let sc = standardScaler([Xall[i] for i in tr])
+    let Zt = [sc(Xall[i]) for i in tr]
+    let lt = [classIndex(iris[i].kind) for i in tr]
+    let hits = 0
+    for i in te {
+      let p = knnPredict(Zt, lt, sc(Xall[i]))
+      predictions[i] = p
+      if p == classIndex(iris[i].kind) { hits = hits + 1 }
+    }
+    accuracies = [...accuracies, hits / length(te)]
+  }
+  (accuracies, predictions)
+}
+
+/// confusion[t][p] counts the rows of true class t predicted as p
+confusion(truth: list<integer>, pred: list<integer>) = [
+  [count(1..length(truth), i => truth[i] == t and pred[i] == p) for p in 1..3]
+  for t in 1..3
+]
+
+/// sklearn.metrics.classification_report, as a record of per-class lists
+function report(cm: list<list<integer>>) {
+  let tp = [cm[c, c] for c in 1..3]
+  let precision = tp / map(col => sum(col), transpose(cm))
+  let recall = tp / map(row => sum(row), cm)
+  let f1 = 2 * precision * recall / (precision + recall)
+  {
+    precision,
+    recall,
+    f1,
+    macroF1: mean(f1),
+    accuracy: sum(tp) / sum(flatten(cm)),
+  }
+}
+
+let (accs, cvPred) = crossValidate(5)
+let truth = map(f => classIndex(f.kind), iris)
+// numpy, folds in the order i % 5 == 0, 1, 2, 3, 4 (0-based rows)
+check("fold accuracies", accs, [1, 2 / 3, 1, 1, 1])
+check("mean CV accuracy", mean(accs), 14 / 15)
+let cm = confusion(truth, cvPred)
+check("confusion matrix", cm, [[10, 0, 0], [0, 10, 0], [0, 2, 8]])
+check("misclassified rows", filter(1..30, i => cvPred[i] != truth[i]), [22, 27])
+let rep = report(cm)
+check("precision", rep.precision, [1, 5 / 6, 1])
+check("recall", rep.recall, [1, 1, 4 / 5])
+check("F1", rep.f1, [1, 10 / 11, 8 / 9])
+check("macro F1", rep.macroF1, 277 / 297)
+check("accuracy", rep.accuracy, 14 / 15)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "53 passed, 0 failed"

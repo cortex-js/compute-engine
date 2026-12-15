@@ -66,8 +66,10 @@ Every name in that tower up to `complex` means a **finite** number. The
 infinities and `NaN` are not in any of them: they have types of their own,
 `infinity` and `nan`, and only the top of the tower covers all three —
 `number` is `complex`, `infinity` and `nan` together. So `f(x: real)` takes
-`3` and rejects `Infinity` and `NaN` with an `incompatible-type` error, while
-`f(x: number)` takes all of them.
+`3` and rejects `Infinity` with an `incompatible-type` error, while
+`f(x: number)` takes it. `NaN` is the one exception: a `NaN` argument is
+accepted at `real` and at `integer`, because `NaN` is what `0/0` or a read past
+the end of a list of numbers gives.
 
 ## When to write an annotation
 

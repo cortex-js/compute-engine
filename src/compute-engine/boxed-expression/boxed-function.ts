@@ -9645,7 +9645,14 @@ export class BoxedFunction
       const v = x.op1.canonical.evaluate();
       if (isFunction(v, 'Tuple') || isFunction(v, 'List'))
         spliced.push(...v.ops);
-      else if (isNumber(v) || isString(v))
+      else if (isWalkableFiniteCollection(v) && v.type.matches('list')) {
+        // A finite list held in a lazy form (`[k for k in 1..3]`,
+        // `map(f, xs)`, `1..3`) splices its elements as a `List` literal
+        // does. A collection that is infinite or unknown (a symbol with no
+        // value), or whose elements cannot be read (`Linspace(a, 1, 3)`),
+        // keeps the call symbolic below.
+        for (const el of v.each()) spliced.push(el);
+      } else if (isNumber(v) || isString(v))
         return this.engine.typeError(parseType('tuple | list'), v.type, x.op1);
       else if (!v.isValid && this._absorbsEvaluatedOperandError()) {
         // The spread argument evaluated to an error (`f(...g(x))` for a `g`

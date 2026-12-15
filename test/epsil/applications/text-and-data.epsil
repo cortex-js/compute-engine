@@ -1,0 +1,1090 @@
+// Text and Data: a general scripting toolkit
+//
+// The everyday tools of a scripting language, written in Epsil: a JSON parser
+// and printer over a sum type of values, a CSV reader that handles quoting,
+// a small table library in the style of pandas (select, where, group by,
+// join, pivot, sort, formatted report), calendar arithmetic (civil date to
+// day number, weekday, ISO week, Easter), word frequencies and n-grams, a
+// Markdown subset to HTML, template rendering, Roman numerals, text wrapping,
+// Levenshtein distance and Soundex, regular expressions, and a command-line
+// argument parser.
+//
+// Inspiration: Python's `json`, `csv`, `datetime`, `textwrap`, `argparse`
+// and `collections.Counter` modules, pandas' DataFrame verbs, Howard
+// Hinnant's `days_from_civil` algorithm, the anonymous Gregorian Easter
+// algorithm (Meeus/Jones/Butcher), and the US Census Soundex rules.
+// Expected values come from Python 3 (`json`, `csv`, `datetime`, `textwrap`,
+// `re`, pandas-free hand computations checked with `collections`), as noted
+// at each check.
+
+let passed = 0
+let failures = []
+// A comparison that stays undecided (a symbolic or unevaluated side) counts as a
+// failure: an `if` on an undecided condition takes neither branch, silently.
+function record(name: string, ok, actual, expected) scope console {
+  if isTrue(ok) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function check(name: string, actual, expected) scope console {
+  record(name, actual == expected, actual, expected)
+}
+
+// ---------------------------------------------------------------------------
+// 1. JSON
+// ---------------------------------------------------------------------------
+
+/// A JSON value. An object keeps its members in source order.
+type json = jnull | jbool(b: boolean) | jnum(n: number) | jstr(s: string)
+| jarr(items: list<json>) | jobj(members: list<tuple<string, json>>)
+
+/// A cursor over the characters of a source text, advanced in place.
+type Cursor = object{cs: list<character>, pos: integer}
+
+function atEnd(c: Cursor) -> boolean { c.pos > length(c.cs) }
+function peek(c: Cursor) { "" if atEnd(c) else c.cs[c.pos] }
+function advance(c: Cursor) {
+  let ch = peek(c)
+  c.pos = c.pos + 1
+  ch
+}
+function skipSpace(c: Cursor) {
+  while not atEnd(c) and peek(c) in [" ", "\n", "\t", "\r"] {
+    c.pos = c.pos + 1
+  }
+}
+function expect(c: Cursor, ch: string) {
+  skipSpace(c)
+  if peek(c) != ch { print("JSON: expected {ch} at {c.pos}, got {peek(c)}") }
+  c.pos = c.pos + 1
+}
+
+/// The text of a JSON string, the opening quote already read.
+function readString(c: Cursor) -> string {
+  let parts = []
+  while peek(c) != "\"" {
+    let ch = advance(c)
+    if ch == "\\" {
+      let e = advance(c)
+      let decoded = match e {
+        "n" => "\n"
+        "t" => "\t"
+        "r" => "\r"
+        "b" => "\b"
+        "f" => "\f"
+        "u" => {
+          let hex = stringJoin([advance(c) for _ in 1..4])
+          stringFrom(numberFrom(hex, 16))
+        }
+        _ => e // \" \\ \/
+      }
+      parts = [...parts, decoded]
+    } else {
+      parts = [...parts, ch]
+    }
+  }
+  c.pos = c.pos + 1
+  stringJoin(parts)
+}
+
+function readNumber(c: Cursor) -> number {
+  let start = c.pos
+  while not atEnd(c) and isMatch(peek(c), regExp("[-+0-9.eE]")) {
+    c.pos = c.pos + 1
+  }
+  numberFrom(stringJoin(c.cs[start..(c.pos - 1)]))
+}
+
+function readWord(c: Cursor, w: string) -> boolean {
+  let n = length(w)
+  let ok = stringJoin(c.cs[c.pos..(c.pos + n - 1)]) == w
+  c.pos = c.pos + n
+  ok
+}
+
+function parseValue(c: Cursor) -> json {
+  skipSpace(c)
+  let ch = peek(c)
+  if ch == "\{" {
+    c.pos = c.pos + 1
+    parseObject(c)
+  } else if ch == "[" {
+    c.pos = c.pos + 1
+    parseArray(c)
+  } else if ch == "\"" {
+    c.pos = c.pos + 1
+    jstr(readString(c))
+  } else if ch == "t" {
+    readWord(c, "true")
+    jbool(true)
+  } else if ch == "f" {
+    readWord(c, "false")
+    jbool(false)
+  } else if ch == "n" {
+    readWord(c, "null")
+    jnull()
+  } else {
+    jnum(readNumber(c))
+  }
+}
+
+function parseArray(c: Cursor) -> json {
+  let items = []
+  skipSpace(c)
+  if peek(c) == "]" {
+    c.pos = c.pos + 1
+  } else {
+    let more = true
+    while more {
+      items = [...items, parseValue(c)]
+      skipSpace(c)
+      more = advance(c) == ","
+    }
+  }
+  jarr(items)
+}
+
+function parseObject(c: Cursor) -> json {
+  let members = []
+  skipSpace(c)
+  if peek(c) == "\}" {
+    c.pos = c.pos + 1
+  } else {
+    let more = true
+    while more {
+      expect(c, "\"")
+      let key = readString(c)
+      expect(c, ":")
+      members = [...members, (key, parseValue(c))]
+      skipSpace(c)
+      more = advance(c) == ","
+    }
+  }
+  jobj(members)
+}
+
+function parseJson(text: string) -> json {
+  parseValue(Cursor(cs: characters(text), pos: 1))
+}
+
+/// Escape a string for JSON output.
+function quote(s: string) -> string {
+  let esc = map(
+    ch => match ch {
+      "\"" => "\\\""
+      "\\" => "\\\\"
+      "\n" => "\\n"
+      "\t" => "\\t"
+      _ => ch
+    },
+    characters(s),
+  )
+  "\"{stringJoin(esc)}\""
+}
+
+/// Compact JSON text, with the separators of Python's json.dumps(v, separators=(",", ":")).
+function dumps(v: json) -> string {
+  match v {
+    jnull() => "null"
+    jbool(b) => "true" if b else "false"
+    jnum(n) => String(n)
+    jstr(s) => quote(s)
+    jarr(xs) => "[{stringJoin(map(dumps, xs), ",")}]"
+    jobj(ms) =>
+      "\{{stringJoin([join(quote(k), ":", dumps(x)) for (k, x) in ms], ",")}\}"
+  }
+}
+
+/// Indented JSON text, as json.dumps(v, indent=2) writes it.
+function pretty(v: json, depth: integer = 0) -> string {
+  let pad = stringRepeat(" ", 2 * (depth + 1))
+  let close = stringRepeat(" ", 2 * depth)
+  match v {
+    jarr(xs) if length(xs) > 0 =>
+      "[\n{stringJoin([join(pad, pretty(x, depth + 1)) for x in xs], ",\n")}\n{close}]"
+    jobj(ms) if length(ms) > 0 =>
+      "\{\n{stringJoin([join(pad, quote(k), ": ", pretty(x, depth + 1)) for (k, x) in ms], ",\n")}\n{close}\}"
+    _ => dumps(v)
+  }
+}
+
+/// The member `key` of an object, or jnull.
+function get(v: json, key: string) -> json {
+  match v {
+    jobj(ms) => {
+      let hit = filter(ms, m => m[1] == key)
+      jnull() if length(hit) == 0 else hit[1][2]
+    }
+    _ => jnull()
+  }
+}
+
+/// Follow a path of keys and 1-based indices.
+function path(v: json, steps: list) -> json {
+  reduce(
+    steps,
+    (acc, s) => match acc {
+      jarr(xs) if s is integer => xs[s]
+      _ => get(acc, s)
+    },
+    v,
+  )
+}
+
+let doc = #"""
+  {"name": "Widget \"Pro\"", "price": 12.5, "tags": ["a", "b\\c"],
+   "stock": {"warehouse": 40, "store": -3}, "active": true, "note": null,
+   "dims": [1, 2.25, 3e2], "uni": "café"}
+  """#
+let j = parseJson(doc)
+
+// Expected texts: Python json.dumps(json.loads(doc), separators=(",", ":"),
+// ensure_ascii=False); Python prints 3e2 as 300.0, Epsil's number prints as 300.
+check(
+  "json compact",
+  dumps(j),
+  #"{"name":"Widget \"Pro\"","price":12.5,"tags":["a","b\\c"],"stock":{"warehouse":40,"store":-3},"active":true,"note":null,"dims":[1,2.25,300],"uni":"café"}"#,
+)
+check("json path number", path(j, ["stock", "store"]), jnum(-3))
+check("json path index", path(j, ["dims", 2]), jnum(2.25))
+check("json escaped key text", path(j, ["name"]), jstr("Widget \"Pro\""))
+check("json missing key", get(j, "nope"), jnull())
+// A round trip through the printer gives the same value back.
+check("json round trip", parseJson(dumps(j)), j)
+check(
+  "json pretty",
+  pretty(parseJson(#"{"a": [1, {"b": null}], "c": {}}"#)),
+  #"""
+  {
+    "a": [
+      1,
+      {
+        "b": null
+      }
+    ],
+    "c": {}
+  }
+  """#,
+)
+// Python: json.loads('["tab\\there\\u0041"]') == ["tab\there" + "A"]
+check("json escapes", parseJson(#"["tab\thereA"]"#), jarr([jstr("tab\thereA")]))
+
+// ---------------------------------------------------------------------------
+// 2. CSV with quoting (RFC 4180: "" inside quotes, separators and line breaks
+//    inside quotes)
+// ---------------------------------------------------------------------------
+
+/// The rows of a CSV text, each a list of field strings.
+function parseCsv(text: string, sep: string = ",") -> list<list<string>> {
+  let rows = []
+  let row = []
+  let field = []
+  let quoted = false
+  let cs = characters(text)
+  let i = 1
+  while i <= length(cs) {
+    let ch = cs[i]
+    if quoted {
+      if ch == "\"" and i < length(cs) and cs[i + 1] == "\"" {
+        field = [...field, "\""]
+        i = i + 1
+      } else if ch == "\"" {
+        quoted = false
+      } else {
+        field = [...field, ch]
+      }
+    } else if ch == "\"" {
+      quoted = true
+    } else if ch == sep {
+      row = [...row, stringJoin(field)]
+      field = []
+    } else if ch == "\n" {
+      rows = [...rows, [...row, stringJoin(field)]]
+      row = []
+      field = []
+    } else if ch != "\r" {
+      field = [...field, ch]
+    }
+    i = i + 1
+  }
+  if length(field) > 0 or length(row) > 0 {
+    rows = [...rows, [...row, stringJoin(field)]]
+  }
+  rows
+}
+
+/// Quote a field when it holds the separator, a quote or a line break.
+function csvField(s: string) -> string {
+  if containsSequence(s, ",")
+      or containsSequence(s, "\"")
+      or containsSequence(s, "\n") {
+    "\"{stringReplace(s, "\"", "\"\"")}\""
+  } else {
+    s
+  }
+}
+function toCsv(rows: list<list<string>>) -> string {
+  stringJoin([stringJoin(map(csvField, r), ",") for r in rows], "\n")
+}
+
+let salesCsv = """
+  region,rep,quarter,units,price
+  North,"Smith, J",Q1,10,2.50
+  North,"Smith, J",Q2,12,2.50
+  South,Lee,Q1,7,3.00
+  South,"O""Brien",Q1,5,3.00
+  South,Lee,Q2,9,3.00
+  East,"Multi
+  line",Q1,3,4.25
+  North,Kim,Q2,8,2.50
+  East,Ng,Q2,6,4.25
+  """
+let raw = parseCsv(salesCsv)
+
+// Python: list(csv.reader(io.StringIO(salesCsv))) has 9 rows; row 5 is
+// ['South', 'O"Brien', 'Q1', '5', '3.00'] and row 7's rep is 'Multi\nline'.
+check("csv row count", length(raw), 9)
+check("csv doubled quote", raw[5], ["South", "O\"Brien", "Q1", "5", "3.00"])
+check("csv embedded comma", raw[2][2], "Smith, J")
+check("csv embedded newline", raw[7][2], "Multi\nline")
+check("csv round trip", parseCsv(toCsv(raw)), raw)
+
+// ---------------------------------------------------------------------------
+// 3. A small table library: a table is a list of records
+// ---------------------------------------------------------------------------
+
+/// Turn the header and rows of a CSV into records, converting the numeric columns.
+function fromCsv(rows: list<list<string>>, numeric: list<string>) {
+  let header = rows[1]
+  [
+    {
+      h: (numberFrom(r[k]) if h in numeric else r[k]) for (k, h) in zip(
+        1..length(header),
+        header,
+      )
+    }
+    for r in drop(rows, 1)
+  ]
+}
+
+let sales = fromCsv(raw, ["units", "price"])
+
+select(t, cols) = [{c: r[c] for c in cols} for r in t]
+where(t, pred) = filter(t, pred)
+withColumn(t, name, f) = [{...r, [name]: f(r)} for r in t]
+column(t, name) = [r[name] for r in t]
+distinct(xs) = reduce(xs, (seen, x) => seen if x in seen else [...seen, x], [])
+
+/// Sort by several keys; a key written "-name" sorts that key descending.
+function sortBy(t, keys: list<string>) {
+  function cmp(a, b) -> boolean {
+    let result = false
+    let decided = false
+    for k in keys {
+      if not decided {
+        let desc = startsWith(k, "-")
+        let name = drop(k, 1) if desc else k
+        let x = a[name]
+        let y = b[name]
+        if x != y {
+          let less = stringCompare(x, y) < 0 if x is string else x < y
+          result = (not less) if desc else less
+          decided = true
+        }
+      }
+    }
+    result
+  }
+  sort(t, cmp)
+}
+
+/// One record per distinct key, with the aggregate of a column.
+function groupAgg(t, key: string, col: string, agg) {
+  let groups = groupBy(t, r => r[key])
+  sortBy(
+    [{[key]: k, [col]: agg(column(groups[k], col))} for k in keys(groups)],
+    [key],
+  )
+}
+
+/// Inner join on a column of the same name.
+function innerJoin(left, right, key: string) {
+  [{...l, ...r} for l in left, r in right if l[key] == r[key]]
+}
+
+/// A pivot table: one row per value of `rowKey`, one column per value of `colKey`.
+function pivot(t, rowKey: string, colKey: string, col: string) {
+  let cols = sort(distinct(column(t, colKey)))
+  let rows = sort(distinct(column(t, rowKey)))
+  [
+    {
+      [rowKey]: rv,
+      ...{
+        c: sum(
+          column(where(t, r => r[rowKey] == rv and r[colKey] == c), col)
+        ) for c in cols
+      },
+    }
+    for rv in rows
+  ]
+}
+
+/// A number with exactly two decimals, rounded half away from zero.
+function fixed2(x) -> string {
+  let cents = round(abs(x) * 100)
+  let sign = "-" if x < 0 else ""
+  "{sign}{floor(cents / 100)}.{padStart(String(Mod(cents, 100)), 2, "0")}"
+}
+
+/// A fixed-width text report: text columns left aligned, numbers right aligned.
+function report(t, cols: list<string>) -> string {
+  let decimal =
+    [count(t, r => r[c] is number and not (r[c] is integer)) > 0 for c in cols]
+  let cells = [
+    [
+      fixed2(r[cols[k]]) if decimal[k] else String(r[cols[k]])
+      for k in 1..length(cols)
+    ]
+    for r in t
+  ]
+  let widths = [
+    max(length(cols[k]), ...[length(row[k]) for row in cells])
+    for k in 1..length(cols)
+  ]
+  let numericCol = [t[1][c] is number for c in cols]
+  let line = parts => stringJoin(
+    [
+      padStart(parts[k], widths[k]) if numericCol[k] else padEnd(
+        parts[k],
+        widths[k],
+      )
+      for k in 1..length(cols)
+    ],
+    "  ",
+  )
+  let rule = stringJoin([stringRepeat("-", w) for w in widths], "  ")
+  stringJoin([line(cols), rule, ...map(line, cells)], "\n")
+}
+
+let regions = [
+  {region: "North", manager: "Ana"},
+  {region: "South", manager: "Bo"},
+  {region: "West", manager: "Cy"},
+]
+
+let withRevenue = withColumn(sales, "revenue", r => r.units * r.price)
+// Hand computation, checked in Python: revenue by region
+// North 10*2.5+12*2.5+8*2.5 = 75, South (7+5+9)*3 = 63, East (3+6)*4.25 = 38.25
+let byRegion = groupAgg(withRevenue, "region", "revenue", sum)
+check("group by region", byRegion, [
+  {region: "East", revenue: 38.25},
+  {region: "North", revenue: 75},
+  {region: "South", revenue: 63},
+])
+check(
+  "where + select",
+  select(where(sales, r => r.units >= 9), ["rep", "units"]),
+  [
+    {rep: "Smith, J", units: 10},
+    {rep: "Smith, J", units: 12},
+    {rep: "Lee", units: 9},
+  ],
+)
+// An inner join drops East (no manager) and West (no sales): 6 rows remain.
+let joined = innerJoin(withRevenue, regions, "region")
+check("join rows", length(joined), 6)
+check("join managers", distinct(column(joined, "manager")), ["Ana", "Bo"])
+check("pivot units", pivot(sales, "region", "quarter", "units"), [
+  {region: "East", Q1: 3, Q2: 6},
+  {region: "North", Q1: 10, Q2: 20},
+  {region: "South", Q1: 12, Q2: 9},
+])
+check("sort desc then asc", column(sortBy(sales, ["-units", "rep"]), "units"), [
+  12, 10, 9, 8, 7, 6, 5, 3,
+])
+check(
+  "report",
+  report(byRegion, ["region", "revenue"]),
+  """
+  region  revenue
+  ------  -------
+  East      38.25
+  North     75.00
+  South     63.00
+  """,
+)
+
+// ---------------------------------------------------------------------------
+// 4. Calendar arithmetic on the proleptic Gregorian calendar
+// ---------------------------------------------------------------------------
+
+type date = tuple<year: integer, month: integer, day: integer>
+
+/// Days since 1970-01-01 (Hinnant's days_from_civil).
+function dayNumber(d: date) -> integer {
+  let y = d.year - (1 if d.month <= 2 else 0)
+  let era = floor(y / 400)
+  let yoe = y - era * 400
+  let mp = (d.month + 9) % 12
+  let doy = floor((153 * mp + 2) / 5) + d.day - 1
+  let doe = yoe * 365 + floor(yoe / 4) - floor(yoe / 100) + doy
+  era * 146097 + doe - 719468
+}
+
+/// The civil date of a day number (Hinnant's civil_from_days).
+function civil(z: integer) -> date {
+  let z1 = z + 719468
+  let era = floor(z1 / 146097)
+  let doe = z1 - era * 146097
+  let yoe = floor(
+    (doe - floor(doe / 1460) + floor(doe / 36524) - floor(doe / 146096)) / 365
+  )
+  let doy = doe - (365 * yoe + floor(yoe / 4) - floor(yoe / 100))
+  let mp = floor((5 * doy + 2) / 153)
+  let d = doy - floor((153 * mp + 2) / 5) + 1
+  let m = mp + 3 if mp < 10 else mp - 9
+  date(yoe + era * 400 + (1 if m <= 2 else 0), m, d)
+}
+
+/// ISO weekday: Monday is 1, Sunday is 7. 1970-01-01 was a Thursday.
+isoWeekday(d: date) = (dayNumber(d) + 3) % 7 + 1
+
+/// ISO 8601 week-numbering year and week: the week of the year's first Thursday is week 1.
+function isoWeek(d: date) -> tuple<integer, integer> {
+  let thursday = civil(dayNumber(d) - isoWeekday(d) + 4)
+  let jan1 = dayNumber(date(thursday.year, 1, 1))
+  (thursday.year, floor((dayNumber(thursday) - jan1) / 7) + 1)
+}
+
+/// Gregorian Easter Sunday (anonymous algorithm, Meeus/Jones/Butcher).
+function easter(y: integer) -> date {
+  let a = y % 19
+  let b = floor(y / 100)
+  let c = y % 100
+  let d = floor(b / 4)
+  let e = b % 4
+  let f = floor((b + 8) / 25)
+  let g = floor((b - f + 1) / 3)
+  let h = (19 * a + b - d - g + 15) % 30
+  let i = floor(c / 4)
+  let k = c % 4
+  let l = (32 + 2 * e + 2 * i - h - k) % 7
+  let m = floor((a + 11 * h + 22 * l) / 451)
+  let month = floor((h + l - 7 * m + 114) / 31)
+  date(y, month, (h + l - 7 * m + 114) % 31 + 1)
+}
+
+function isoText(d: date) -> string {
+  "{d.year}-{padStart(String(d.month), 2, "0")}-{padStart(String(d.day), 2, "0")}"
+}
+
+// Python: (date(*d) - date(1970, 1, 1)).days and date.isocalendar()
+check("day number leap day", dayNumber(date(2000, 2, 29)), 11016)
+check("day number 1600", dayNumber(date(1600, 3, 1)), -135080)
+check("civil inverse", isoText(civil(20000)), "2024-10-04")
+check(
+  "weekday",
+  map(d => isoWeekday(d), [
+    date(1970, 1, 1),
+    date(2021, 1, 3),
+    date(2026, 12, 15),
+  ]),
+  [4, 7, 2],
+)
+check(
+  "iso week across years",
+  [
+    isoWeek(date(2024, 12, 30)),
+    isoWeek(date(2021, 1, 3)),
+    isoWeek(date(2026, 12, 15)),
+  ],
+  [(2025, 1), (2020, 53), (2026, 51)],
+)
+// Published Easter dates (2285 is the earliest possible, 2038 the latest).
+check(
+  "easter",
+  map(y => isoText(easter(y)), [1961, 2000, 2024, 2025, 2038, 2285]),
+  [
+    "1961-04-02", "2000-04-23", "2024-03-31", "2025-04-20", "2038-04-25",
+    "2285-03-22",
+  ],
+)
+// Round trip over 400 years, one day in 997: civil(dayNumber(d)) is d.
+check(
+  "civil round trip",
+  count(Range(-200000, 200000, 997), z => dayNumber(civil(z)) != z),
+  0,
+)
+
+// ---------------------------------------------------------------------------
+// 5. Words: frequencies and n-grams
+// ---------------------------------------------------------------------------
+
+let text = """
+  It was the best of times, it was the worst of times, it was the age of
+  wisdom, it was the age of foolishness, it was the epoch of belief, it was
+  the epoch of incredulity, it was the season of Light, it was the season of
+  Darkness.
+  """
+
+words(s) = map(
+  w => toLowerCase(w),
+  stringMatchAll(s, regExp("[A-Za-z']+")) |> map(m => m.match, _),
+)
+
+/// Word counts, most frequent first, ties in alphabetical order (Counter.most_common
+/// breaks ties by first occurrence; we sort ties by the word to be deterministic).
+function frequencies(ws) {
+  let g = groupBy(ws, w => w)
+  sortBy([{word: w, n: length(g[w])} for w in keys(g)], ["-n", "word"])
+}
+
+ngrams(xs, n) = [xs[k..(k + n - 1)] for k in 1..(length(xs) - n + 1)]
+
+let ws = words(text)
+let freq = frequencies(ws)
+// Python: Counter(re.findall(r"[a-z']+", text.lower()))
+check("word count", length(ws), 48)
+check("top words", take(freq, 4), [
+  {word: "it", n: 8},
+  {word: "of", n: 8},
+  {word: "the", n: 8},
+  {word: "was", n: 8},
+])
+check("distinct words", length(freq), 16)
+// Python: Counter(zip(ws, ws[1:])).most_common(1) -> (("it", "was"), 8)
+let bigrams = frequencies(map(g => stringJoin(g, " "), ngrams(ws, 2)))
+check("top bigram", bigrams[1], {word: "it was", n: 8})
+check("trigram count", length(ngrams(ws, 3)), 46)
+
+// ---------------------------------------------------------------------------
+// 6. A Markdown subset to HTML: headings, paragraphs, unordered lists,
+//    **strong**, *em*, `code` and [links](url)
+// ---------------------------------------------------------------------------
+
+function escapeHtml(s: string) -> string {
+  s
+    |> stringReplace(_, "&", "&amp;")
+    |> stringReplace(_, "<", "&lt;")
+    |> stringReplace(_, ">", "&gt;")
+}
+
+/// Replace each match of `pattern` by the text that `f` makes from its groups.
+replaceGroups(s, pattern, f) =
+  stringReplace(s, regExp(pattern), m => f(...m.groups))
+
+function inline(s: string) -> string {
+  escapeHtml(s)
+    |> replaceGroups(_, "`([^`]+)`", c => "<code>{c}</code>")
+    |> replaceGroups(_, #"\*\*([^*]+)\*\*"#, t => "<strong>{t}</strong>")
+    |> replaceGroups(_, #"\*([^*]+)\*"#, t => "<em>{t}</em>")
+    |> replaceGroups(
+      _,
+      #"\[([^\]]+)\]\(([^)]+)\)"#,
+      (t, url) => "<a href=\"{url}\">{t}</a>",
+    )
+}
+
+/// A block of Markdown: a heading, a list or a paragraph.
+type block = heading(level: integer, text: string) | bullets(items: list<string>) | para(text: string)
+
+function blocks(md: string) -> list<block> {
+  let out = []
+  for chunk in stringSplit(md, regExp("\\n\\s*\\n")) {
+    let lines = stringSplit(trim(chunk), "\n")
+    let h = stringMatch(lines[1], regExp(#"^(#{1,6}) (.*)$"#))
+    out = [
+      ...out,
+      if h != nothing {
+        heading(length(h.groups[1]), h.groups[2])
+      } else if all(lines, l => startsWith(l, "- ")) {
+        bullets(map(l => drop(l, 2), lines))
+      } else {
+        para(stringJoin(map(trim, lines), " "))
+      },
+    ]
+  }
+  out
+}
+
+function render(b: block) -> string {
+  match b {
+    heading(n, t) => "<h{n}>{inline(t)}</h{n}>"
+    bullets(items) =>
+      "<ul>{stringJoin(["<li>{inline(i)}</li>" for i in items])}</ul>"
+    para(t) => "<p>{inline(t)}</p>"
+  }
+}
+
+markdown(md) = stringJoin(map(render, blocks(md)), "\n")
+
+let md = """
+  # Release *notes*
+
+  The `parse` function is **faster** now,
+  see [the docs](https://example.com/a?b=1).
+
+  - fixed a < b
+  - added **bold** items
+  """
+// Expected: written by hand following CommonMark for this subset.
+check(
+  "markdown",
+  markdown(md),
+  """
+  <h1>Release <em>notes</em></h1>
+  <p>The <code>parse</code> function is <strong>faster</strong> now, see <a href="https://example.com/a?b=1">the docs</a>.</p>
+  <ul><li>fixed a &lt; b</li><li>added <strong>bold</strong> items</li></ul>
+  """,
+)
+
+// ---------------------------------------------------------------------------
+// 7. Template rendering: {{name}}, {{name|upper}}, {{#each list}}…{{/each}}
+// ---------------------------------------------------------------------------
+
+function filterValue(v, f: string) {
+  match f {
+    "upper" => toUpperCase(String(v))
+    "lower" => toLowerCase(String(v))
+    "money" => join("$", fixed2(v))
+    _ => v
+  }
+}
+
+function lookup(ctx, name: string) {
+  let parts = stringSplit(trim(name), "|")
+  let v = reduce(stringSplit(parts[1], "."), (acc, k) => acc[k], ctx)
+  String(reduce(drop(parts, 1), filterValue, v))
+}
+
+function renderTemplate(tpl: string, ctx) -> string {
+  // Expand the loops first, then substitute the variables.
+  let expanded = replaceGroups(
+    tpl,
+    #"\{\{#each (\w+)\}\}([\s\S]*?)\{\{/each\}\}"#,
+    (name, body) => stringJoin([
+      renderTemplate(body, {...ctx, it: item})
+      for item in ctx[name]
+    ]),
+  )
+  replaceGroups(expanded, #"\{\{([^}]+)\}\}"#, name => lookup(ctx, name))
+}
+
+let invoice = {
+  customer: {name: "Ada"},
+  items: [{n: "pen", p: 1.5}, {n: "ink", p: 12}],
+  total: 13.5,
+}
+check(
+  "template",
+  renderTemplate(
+    #"Dear {{customer.name|upper}}:{{#each items}} {{it.n}}={{it.p|money}};{{/each}} total {{total|money}}"#,
+    invoice,
+  ),
+  "Dear ADA: pen=$1.50; ink=$12.00; total $13.50",
+)
+
+// ---------------------------------------------------------------------------
+// 8. Roman numerals
+// ---------------------------------------------------------------------------
+
+let romanTable = [
+  (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+  (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+]
+
+function toRoman(n: integer<1..3999>) -> string {
+  let (_, out) = reduce(
+    romanTable,
+    ((rest, acc), (v, s)) =>
+      (rest % v, join(acc, stringRepeat(s, floor(rest / v)))),
+    (n, ""),
+  )
+  out
+}
+
+function fromRoman(s: string) -> integer {
+  let value = {I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000}
+  let vs = map(c => value[c], characters(s))
+  // A digit smaller than the next one is subtracted.
+  sum([
+    vs[k] * (-1 if k < length(vs) and vs[k] < vs[k + 1] else 1)
+    for k in 1..length(vs)
+  ])
+}
+
+// Known values: 1994 = MCMXCIV, 3999 = MMMCMXCIX, 444 = CDXLIV
+check("roman", map(toRoman, [1994, 3999, 444, 9]), [
+  "MCMXCIV", "MMMCMXCIX", "CDXLIV", "IX",
+])
+check(
+  "roman round trip",
+  count(Range(1, 3999, 37), n => fromRoman(toRoman(n)) != n),
+  0,
+)
+
+// ---------------------------------------------------------------------------
+// 9. Text wrapping (greedy, as textwrap.wrap)
+// ---------------------------------------------------------------------------
+
+function wrap(s: string, width: integer) -> list<string> {
+  let lines = []
+  let current = ""
+  for w in stringSplit(s) {
+    if current == "" {
+      current = w
+    } else if length(current) + 1 + length(w) <= width {
+      current = "{current} {w}"
+    } else {
+      lines = [...lines, current]
+      current = w
+    }
+  }
+  [...lines, current] if current != "" else lines
+}
+
+let pangrams =
+  "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs! Sphinx of black quartz, judge my vow."
+// Python: textwrap.wrap(pangrams, 28)
+check("wrap", wrap(pangrams, 28), [
+  "The quick brown fox jumps", "over the lazy dog. Pack my",
+  "box with five dozen liquor", "jugs! Sphinx of black",
+  "quartz, judge my vow.",
+])
+check("wrap width bound", max(map(length, wrap(pangrams, 28))) <= 28, true)
+
+// ---------------------------------------------------------------------------
+// 10. String distance: Levenshtein and Soundex
+// ---------------------------------------------------------------------------
+
+/// Edit distance, one row of the dynamic programming table at a time.
+function levenshtein(a: string, b: string) -> integer {
+  let bs = characters(b)
+  let prev = 0..length(bs)
+  let i = 0
+  for ca in characters(a) {
+    i = i + 1
+    let row = [i]
+    for j in 1..length(bs) {
+      row = [
+        ...row,
+        min(prev[j + 1] + 1, row[j] + 1, prev[j] + (0 if ca == bs[j] else 1)),
+      ]
+    }
+    prev = row
+  }
+  last(prev)
+}
+
+// Python: the same recurrence (Wagner–Fischer), and the textbook pairs.
+check(
+  "levenshtein",
+  map(p => levenshtein(...p), [
+    ("kitten", "sitting"), ("flaw", "lawn"), ("intention", "execution"),
+    ("", "abc"), ("Saturday", "Sunday"),
+  ]),
+  [3, 2, 5, 3, 3],
+)
+
+/// American Soundex: first letter, then the codes of the consonants, adjacent equal
+/// codes merged (also across h and w), vowels separating equal codes, padded to 4.
+function soundex(name: string) -> string {
+  let codes = {
+    b: 1,
+    f: 1,
+    p: 1,
+    v: 1,
+    c: 2,
+    g: 2,
+    j: 2,
+    k: 2,
+    q: 2,
+    s: 2,
+    x: 2,
+    z: 2,
+    d: 3,
+    t: 3,
+    l: 4,
+    m: 5,
+    n: 5,
+    r: 6,
+  }
+  let cs = characters(toLowerCase(name))
+  let out = [toUpperCase(cs[1])]
+  let lastCode = codes[cs[1]] ?? 0
+  for ch in rest(cs) {
+    let code = codes[ch] ?? 0
+    if code != 0 and code != lastCode { out = [...out, String(code)] }
+    // h and w do not separate two equal codes; a vowel does.
+    if not (ch in ["h", "w"]) { lastCode = code }
+  }
+  take(stringJoin(out) |> padEnd(_, 4, "0"), 4)
+}
+
+// US National Archives Soundex examples.
+check(
+  "soundex",
+  map(soundex, [
+    "Robert", "Rupert", "Rubin", "Ashcraft", "Tymczak", "Pfister", "Honeyman",
+  ]),
+  ["R163", "R163", "R150", "A261", "T522", "P236", "H555"],
+)
+
+// ---------------------------------------------------------------------------
+// 11. Regular expressions over a log
+// ---------------------------------------------------------------------------
+
+let log = """
+  2024-03-01 12:00:01 ERROR db: timeout after 30s (user=alice@example.com)
+  2024-03-01 12:00:05 INFO web: GET /index 200
+  2024-03-02 08:15:00 WARN db: slow query 1250ms
+  2024-03-02 09:00:00 ERROR web: 500 on /api (user=bob.smith@mail.org)
+  """
+
+// Python: re.findall(r"[\w.]+@[\w.]+\.\w+", log)
+check(
+  "regex emails",
+  map(m => m.match, stringMatchAll(log, regExp(#"[\w.]+@[\w.]+\.\w+"#))),
+  ["alice@example.com", "bob.smith@mail.org"],
+)
+// Python: [m.group(1, 2) for m in re.finditer(r"^(\S+) \S+ (ERROR|WARN)", log, re.M)]
+check(
+  "regex groups multiline",
+  map(
+    m => (m.groups[1], m.groups[2]),
+    stringMatchAll(log, regExp(#"^(\S+) \S+ (ERROR|WARN)"#, "m")),
+  ),
+  [("2024-03-01", "ERROR"), ("2024-03-02", "WARN"), ("2024-03-02", "ERROR")],
+)
+// Python: re.sub(r"(\d{4})-(\d{2})-(\d{2})", r"\3/\2/\1", ...)
+check(
+  "regex reorder dates",
+  replaceGroups(
+    "2024-03-01 and 1999-12-31",
+    #"(\d{4})-(\d{2})-(\d{2})"#,
+    (y, m, d) => "{d}/{m}/{y}",
+  ),
+  "01/03/2024 and 31/12/1999",
+)
+let durations = map(
+  m => numberFrom(m.groups[1]) * (1000 if m.groups[2] == "s" else 1),
+  stringMatchAll(log, regExp(#"(\d+)(ms|s)\b"#)),
+)
+check("regex durations in ms", durations, [30000, 1250])
+
+// ---------------------------------------------------------------------------
+// 12. A command-line argument parser (a subset of argparse)
+// ---------------------------------------------------------------------------
+
+type arg = flag(long: string, short: string)
+| option(long: string, short: string, default: string | integer)
+| positional(name: string, many: boolean)
+
+let spec = [
+  flag("verbose", "v"),
+  option("count", "n", 1),
+  option("output", "o", "out.txt"),
+  positional("input", false),
+  positional("rest", true),
+]
+
+/// The name an argument is stored under, and its default.
+function slot(a: arg) {
+  match a {
+    flag(l, s) => (l, false)
+    option(l, s, d) => (l, d)
+    positional(n, many) => (n, [] if many else "")
+  }
+}
+
+/// Find the named argument written `--long` or `-s`.
+function named(token: string) {
+  let hits = filter(
+    spec,
+    a => match a {
+      flag(l, s) => token == "--{l}" or token == "-{s}"
+      option(l, s, d) => token == "--{l}" or token == "-{s}"
+      _ => false
+    },
+  )
+  hits[1] if length(hits) > 0 else nothing
+}
+
+/// Convert an option value to the type of its default.
+convert(a: arg, text: string) = match a {
+  option(l, s, d) if d is integer => numberFrom(text)
+  _ => text
+}
+
+function parseArgs(argv: list<string>) {
+  let result = {...dictionaryFrom(map(slot, spec))}
+  let positionals = filter(
+    spec,
+    a => match a {
+      positional(n, m) => true
+      _ => false
+    },
+  )
+  let next = 1
+  let i = 1
+  let onlyPositional = false
+  while i <= length(argv) {
+    let token = argv[i]
+    let (head, inlineValue) = match stringMatch(
+      token,
+      regExp("^(--[^=]+)=(.*)$"),
+    ) {
+      m: record => (m.groups[1], m.groups[2])
+      _ => (token, nothing)
+    }
+    let a = nothing if onlyPositional else named(head)
+    if token == "--" and not onlyPositional {
+      onlyPositional = true
+    } else if a is flag {
+      result[a.long] = true
+    } else if a is option {
+      let text = inlineValue if inlineValue != nothing else argv[i + 1]
+      if inlineValue == nothing { i = i + 1 }
+      result[a.long] = convert(a, text)
+    } else {
+      let p = positionals[next]
+      if p.many {
+        result[p.name] = [...result[p.name], token]
+      } else {
+        result[p.name] = token
+        next = next + 1
+      }
+    }
+    i = i + 1
+  }
+  result
+}
+
+// Python: argparse.ArgumentParser.parse_intermixed_args with the same spec.
+check(
+  "argparse mixed",
+  parseArgs(["-v", "--count=5", "data.csv", "x", "-o", "res.json", "y"]),
+  {
+    verbose: true,
+    count: 5,
+    output: "res.json",
+    input: "data.csv",
+    rest: ["x", "y"],
+  },
+)
+check(
+  "argparse defaults",
+  parseArgs(["data.csv"]),
+  {verbose: false, count: 1, output: "out.txt", input: "data.csv", rest: []},
+)
+check(
+  "argparse double dash",
+  parseArgs(["-n", "3", "--", "-weird"]),
+  {verbose: false, count: 3, output: "out.txt", input: "-weird", rest: []},
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "47 passed, 0 failed"

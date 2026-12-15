@@ -1,0 +1,753 @@
+// Elementary and Computational Number Theory
+//
+// A tour of the algorithms of a computational number theory library: the
+// sieve of Eratosthenes, Miller-Rabin and Pollard rho, the extended Euclidean
+// algorithm and the Chinese remainder theorem, primitive roots and
+// baby-step giant-step discrete logarithms, Legendre and Jacobi symbols,
+// Tonelli-Shanks square roots, continued fractions of quadratic irrationals
+// and the Pell equation, multiplicative functions and Dirichlet convolution,
+// Euler's pentagonal recurrence for partitions, reduced binary quadratic
+// forms and class numbers, elliptic curves over a prime field, and toy RSA and
+// Diffie-Hellman exchanges. Each algorithm is written out by hand and then
+// compared with the library function that does the same job.
+//
+// Inspiration: the `sympy.ntheory` module (sieve, isprime, pollard_rho,
+// crt, discrete_log, sqrt_mod, continued_fraction_periodic, diop_DN), the
+// PARI/GP functions `qfbclassno` and `ellcard`, and chapters 1-3 of Cohen,
+// "A Course in Computational Algebraic Number Theory". Expected values come
+// from SymPy 1.13 (computed separately) or from the published examples named
+// next to each check.
+
+let passed = 0
+let failures = []
+// workaround (CE-3078): `if` runs neither branch when `actual == expected` stays
+// undecided; isTrue sends an undecided comparison to the failure branch
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Sieve of Eratosthenes
+// ---------------------------------------------------------------------------
+
+/// The primes up to n, by crossing out the multiples of each prime p from p^2.
+function sieve(n: integer) -> list<integer> {
+  let isComposite = arrayFrom(repeat(false, n), "boolean")
+  let p = 2
+  while p * p <= n {
+    if not isComposite[p] {
+      for m in Range(p * p, n, p) { isComposite[m] = true }
+    }
+    p = p + 1
+  }
+  [k for k in 2..n if not isComposite[k]]
+}
+
+let primes10k = sieve(10000)
+// SymPy: primepi(10000) = 1229, prime(1000) = 7919, sum(primerange(1000)) = 76127
+check("sieve count", length(primes10k), 1229)
+check("sieve 1000th prime", primes10k[1000], 7919)
+check(
+  "sieve sum below 1000",
+  primes10k |> filter(_, p => p < 1000) |> sum,
+  76127,
+)
+check("sieve agrees with primePi", length(primes10k), primePi(10000))
+check("sieve agrees with nthPrime", primes10k[1..25], nthPrime(1..25))
+
+// ---------------------------------------------------------------------------
+// 2. Miller-Rabin and Fermat
+// ---------------------------------------------------------------------------
+
+/// Write n - 1 = d * 2^s with d odd.
+function oddPart(n: integer) -> tuple<integer, integer> {
+  let d = n - 1
+  let s = 0
+  while d % 2 == 0 {
+    d = d / 2
+    s = s + 1
+  }
+  (d, s)
+}
+
+/// One round of Miller-Rabin: is n a strong probable prime to base a?
+function strongProbablePrime(n: integer, a: integer) -> boolean {
+  let (d, s) = oddPart(n)
+  let x = powerMod(a, d, n)
+  if x == 1 or x == n - 1 {
+    true
+  } else {
+    let witness = true
+    let r = 1
+    while r < s and witness {
+      x = powerMod(x, 2, n)
+      if x == n - 1 { witness = false }
+      r = r + 1
+    }
+    not witness
+  }
+}
+
+// The first twelve primes as bases make the test deterministic below
+// 3.3 * 10^24 (Sorenson and Webster, 2015).
+const mrBases = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37]
+
+function millerRabin(n: integer) -> boolean {
+  match n {
+    k if k < 2 => false
+    k in mrBases => true
+    k if k % 2 == 0 => false
+    _ => mrBases |> map(a => strongProbablePrime(n, a), _) |> all
+  }
+}
+
+fermatProbablePrime(n, a) = powerMod(a, n - 1, n) == 1
+
+// Carmichael numbers below 10^5 (OEIS A002997)
+const carmichael = [
+  561, 1105, 1729, 2465, 2821, 6601, 8911, 10585, 15841, 29341, 41041, 46657,
+  52633, 62745, 63973, 75361,
+]
+check(
+  "Carmichael numbers fool Fermat base 2",
+  all(map(n => fermatProbablePrime(n, 2), carmichael)),
+  true,
+)
+check(
+  "Carmichael numbers do not fool Miller-Rabin",
+  any(map(millerRabin, carmichael)),
+  false,
+)
+// Base-2 Fermat pseudoprimes below 2000 (OEIS A001567)
+let psp2 =
+  [n for n in Range(3, 1999, 2) if fermatProbablePrime(n, 2) and not isPrime(n)]
+check("Fermat pseudoprimes base 2 below 2000", psp2, [
+  341, 561, 645, 1105, 1387, 1729, 1905,
+])
+check("Miller-Rabin rejects them", any(map(millerRabin, psp2)), false)
+check(
+  "Miller-Rabin agrees with isPrime on odd 1001..1099",
+  map(millerRabin, Range(1001, 1099, 2)) == isPrime(Range(1001, 1099, 2)),
+  true,
+)
+// 2^61 - 1 is a Mersenne prime; 2^67 - 1 = 193707721 * 761838257287 (Cole, 1903)
+check(
+  "Mersenne M61 and M67",
+  (millerRabin(2^61 - 1), millerRabin(2^67 - 1)),
+  (true, false),
+)
+
+// ---------------------------------------------------------------------------
+// 3. Pollard's rho with Floyd cycle detection
+// ---------------------------------------------------------------------------
+
+/// A nontrivial factor of the composite n, from the map x -> x^2 + c.
+function pollardRho(n: integer, c: integer = 1) -> integer {
+  if n % 2 == 0 {
+    2
+  } else {
+    let x = 2
+    let y = 2
+    let d = 1
+    while d == 1 {
+      x = (x^2 + c) % n
+      y = (((y^2 + c) % n)^2 + c) % n
+      d = gcd(abs(x - y), n)
+    }
+    if d == n { pollardRho(n, c + 1) } else { d }
+  }
+}
+
+/// The sorted prime factors of n, with repetition.
+function factorize(n: integer) -> list<integer> {
+  if n == 1 {
+    []
+  } else if millerRabin(n) {
+    [n]
+  } else {
+    let d = pollardRho(n)
+    sort([...factorize(d), ...factorize(n / d)])
+  }
+}
+
+// SymPy factorint; 600851475143 is Project Euler problem 3
+check("rho 8051", pollardRho(8051) in [83, 97], true)
+check("factor 600851475143", factorize(600851475143), [71, 839, 1471, 6857])
+check("factor M67", factorize(2^67 - 1), [193707721, 761838257287])
+check("factor a product of two close primes", factorize(999983 * 1000003), [
+  999983, 1000003,
+])
+let sample = [360, 1001, 65536, 999983 * 2, 123456789]
+check(
+  "factorize agrees with factorInteger",
+  map(factorize, sample),
+  map(
+    n => factorInteger(n) |> map(((p, e)) => repeat(p, e), _) |> flatten,
+    sample,
+  ),
+)
+
+// ---------------------------------------------------------------------------
+// 4. Extended Euclid, modular inverse, Chinese remainder theorem
+// ---------------------------------------------------------------------------
+
+/// (g, x, y) with a x + b y = g = gcd(a, b).
+function egcd(a: integer, b: integer) -> tuple<integer, integer, integer> {
+  if b == 0 {
+    (a, 1, 0)
+  } else {
+    let (g, x, y) = egcd(b, a % b)
+    (g, y, x - floor(a / b) * y)
+  }
+}
+
+function inverseMod(a: integer, m: integer) -> integer {
+  let (g, x, _) = egcd(a % m, m)
+  if g != 1 { RuntimeError("not-invertible") } else { x % m }
+}
+
+/// Garner-style CRT: fold the congruences x = r (mod m) pairwise.
+function crt(residues: list<integer>, moduli: list<integer>) -> integer {
+  let x = 0
+  let M = 1
+  for (r, m) in zip(residues, moduli) {
+    // x + M t = r (mod m)  =>  t = (r - x) M^-1 (mod m)
+    let t = ((r - x) * inverseMod(M, m)) % m
+    x = x + M * t
+    M = M * m
+  }
+  x % M
+}
+
+// SymPy gcdex(240, 46) = (-9, 47, 2)
+check("egcd 240 46", egcd(240, 46), (2, -9, 47))
+check(
+  "egcd agrees with extendedGCD",
+  egcd(240, 46),
+  do {
+    let (g, cs) = extendedGCD(240, 46)
+    (g, cs[1], cs[2])
+  },
+)
+check(
+  "inverseMod agrees with modularInverse",
+  map(a => inverseMod(a, 1009), 1..50)
+    == map(a => modularInverse(a, 1009), 1..50),
+  true,
+)
+// Sunzi's problem: x = 2 (mod 3), 3 (mod 5), 2 (mod 7) gives 23
+check("Sunzi", crt([2, 3, 2], [3, 5, 7]), 23)
+// SymPy crt([5, 7, 9, 11], [1, 2, 3, 4]) = 1731
+check("crt four moduli", crt([1, 2, 3, 4], [5, 7, 9, 11]), 1731)
+check(
+  "crt agrees with chineseRemainder",
+  crt([1, 2, 3, 4], [5, 7, 9, 11]),
+  chineseRemainder([1, 2, 3, 4], [5, 7, 9, 11]),
+)
+
+// ---------------------------------------------------------------------------
+// 5. Primitive roots and discrete logarithms
+// ---------------------------------------------------------------------------
+
+/// The smallest generator of (Z/pZ)*: g is one when g^((p-1)/q) != 1 for
+/// every prime q dividing p - 1.
+function smallestPrimitiveRoot(p: integer) -> integer {
+  let qs = primeFactors(p - 1)
+  let g = 2
+  while any(map(q => powerMod(g, (p - 1) / q, p) == 1, qs)) { g = g + 1 }
+  g
+}
+
+/// Baby-step giant-step: the least x >= 0 with g^x = h (mod p).
+function bsgs(g: integer, h: integer, p: integer) {
+  let m = ceil(sqrt(p - 1))
+  // g^j for j < m are distinct, since m < p - 1 is below the order of g
+  let table: dictionary<integer> =
+    {String(powerMod(g, j, p)): j for j in 0..(m - 1)}
+  let giant = powerMod(g, -m, p)
+  let gamma = h
+  // workaround (CE-3156): `let answer = missing` fixes the type of answer to `missing`
+  let answer = -1
+  let i = 0
+  while i < m and answer < 0 {
+    let j = table[String(gamma)]
+    if not isMissing(j) { answer = i * m + j }
+    gamma = (gamma * giant) % p
+    i = i + 1
+  }
+  answer
+}
+
+// SymPy primitive_root: 3, 5, 6, 7, 6, 11
+const rootPrimes = [7, 23, 41, 71, 761, 1009]
+check("primitive roots", map(smallestPrimitiveRoot, rootPrimes), [
+  3, 5, 6, 7, 6, 11,
+])
+check(
+  "primitive roots agree with primitiveRoot",
+  map(smallestPrimitiveRoot, rootPrimes),
+  primitiveRoot(rootPrimes),
+)
+// SymPy discrete_log(101, 3, 2) = 69; discrete_log(10007, 1234, 5) = 3840
+check("bsgs mod 101", bsgs(2, 3, 101), 69)
+check("bsgs mod 10007", bsgs(5, 1234, 10007), 3840)
+check(
+  "bsgs agrees with multiplicativeOrder",
+  bsgs(2, 3, 101),
+  multiplicativeOrder(2, 101, [3]),
+)
+
+// ---------------------------------------------------------------------------
+// 6. Legendre and Jacobi symbols, Tonelli-Shanks
+// ---------------------------------------------------------------------------
+
+/// Euler's criterion: a^((p-1)/2) mod p, read as -1, 0 or 1.
+legendre(a, p) = match powerMod(a, (p - 1) / 2, p) {
+  0 => 0
+  1 => 1
+  _ => -1
+}
+
+/// The Jacobi symbol by quadratic reciprocity, with no factorization.
+function jacobi(a: integer, n: integer) -> integer {
+  let x = a % n
+  let m = n
+  let t = 1
+  while x != 0 {
+    while x % 2 == 0 {
+      x = x / 2
+      if m % 8 in [3, 5] { t = -t }
+    }
+    (x, m) := (m, x)
+    if x % 4 == 3 and m % 4 == 3 { t = -t }
+    x = x % m
+  }
+  t if m == 1 else 0
+}
+
+/// A square root of the quadratic residue a modulo the odd prime p.
+function tonelliShanks(a: integer, p: integer) -> integer {
+  let (q, s) = oddPart(p)
+  let z = 2
+  while legendre(z, p) != -1 { z = z + 1 }
+  let m = s
+  let c = powerMod(z, q, p)
+  let t = powerMod(a, q, p)
+  let r = powerMod(a, (q + 1) / 2, p)
+  while t != 1 {
+    // the least i with t^(2^i) = 1
+    let i = 1
+    let t2 = (t * t) % p
+    while t2 != 1 {
+      t2 = (t2 * t2) % p
+      i = i + 1
+    }
+    let b = powerMod(c, 2^(m - i - 1), p)
+    m = i
+    c = (b * b) % p
+    t = (t * c) % p
+    r = (r * b) % p
+  }
+  min(r, p - r)
+}
+
+// Jacobi (1001/9907) = -1 is the worked example of the Wikipedia article;
+// SymPy jacobi_symbol(19, 45) = 1, jacobi_symbol(8, 21) = -1
+check(
+  "jacobi examples",
+  (jacobi(1001, 9907), jacobi(19, 45), jacobi(8, 21)),
+  (-1, 1, -1),
+)
+let oddModuli = Range(3, 41, 2)
+check(
+  "jacobi agrees with jacobiSymbol",
+  all([jacobi(a, n) == jacobiSymbol(a, n) for n in oddModuli, a in 0..20]),
+  true,
+)
+check(
+  "legendre agrees with jacobi on primes",
+  all([legendre(a, p) == jacobi(a, p) for p in [101, 103], a in 1..40]),
+  true,
+)
+// SymPy sqrt_mod: 10 mod 13 -> {6, 7}; 5 mod 10009 -> {4070, 5939}; 2 mod 1000033 -> {95913, 904120}
+check(
+  "Tonelli-Shanks",
+  (tonelliShanks(10, 13), tonelliShanks(5, 10009), tonelliShanks(2, 1000033)),
+  (6, 4070, 95913),
+)
+check(
+  "Tonelli-Shanks agrees with powerModList",
+  tonelliShanks(5, 10009),
+  first(powerModList(5, 1 / 2, 10009)),
+)
+
+// ---------------------------------------------------------------------------
+// 7. Continued fractions of square roots and the Pell equation
+// ---------------------------------------------------------------------------
+
+type alias cfExpansion = record{a0: integer, period: list<integer>}
+
+/// The periodic continued fraction of sqrt(n), by the (m, d, a) recurrence.
+function sqrtContinuedFraction(n: integer) -> cfExpansion {
+  let a0 = integerSqrt(n)
+  let (m, d, a) = (0, 1, a0)
+  let period: list<integer> = []
+  while a != 2 * a0 {
+    m = d * a - m
+    d = (n - m^2) / d
+    a = floor((a0 + m) / d)
+    period = [...period, a]
+  }
+  {a0, period}
+}
+
+/// The convergents h/k of [a0; a1, a2, ...], as exact rationals.
+function convergents(terms: list<integer>) -> list<rational> {
+  let (h1, h0) = (1, 0)
+  let (k1, k0) = (0, 1)
+  let out: list<rational> = []
+  for a in terms {
+    (h1, h0) := (a * h1 + h0, h1)
+    (k1, k0) := (a * k1 + k0, k1)
+    out = [...out, h1 / k1]
+  }
+  out
+}
+
+/// The fundamental solution of x^2 - n y^2 = 1, from the convergent at the
+/// end of the first period (of the second when the period is odd).
+function pell(n: integer) -> tuple<integer, integer> {
+  let cf = sqrtContinuedFraction(n)
+  let r = length(cf.period)
+  let terms = [cf.a0, ...cf.period, ...cf.period]
+  let c = convergents(terms)[r if r % 2 == 0 else 2 * r]
+  (numerator(c), denominator(c))
+}
+
+// SymPy continued_fraction_periodic(0, 1, 61)
+check(
+  "cf sqrt(61)",
+  sqrtContinuedFraction(61),
+  {a0: 7, period: [1, 4, 3, 1, 2, 2, 1, 3, 4, 1, 14]},
+)
+check(
+  "cf agrees with continuedFraction",
+  all([
+    do {
+      let cf = sqrtContinuedFraction(n)
+      continuedFraction(sqrt(n)) == [cf.a0, cf.period]
+    }
+    for n in [2, 3, 7, 13, 19, 61, 109]
+  ]),
+  true,
+)
+// Convergents of sqrt(2): 1, 3/2, 7/5, 17/12, 41/29
+check("convergents of sqrt(2)", convergents([1, 2, 2, 2, 2]), [
+  1,
+  3 / 2,
+  7 / 5,
+  17 / 12,
+  41 / 29,
+])
+// SymPy diop_DN(61, 1) and diop_DN(109, 1); Fermat's challenge of 1657
+check("Pell 61", pell(61), (1766319049, 226153980))
+check("Pell 109", pell(109), (158070671986249, 15140424455100))
+check(
+  "Pell identity",
+  all([
+    do {
+      let (x, y) = pell(n)
+      x^2 - n * y^2 == 1
+    }
+    for n in [2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20]
+  ]),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 8. Multiplicative functions and Dirichlet convolution
+// ---------------------------------------------------------------------------
+
+// A multiplicative function is fixed by its value on prime powers.
+type alias primePowerRule = (integer, integer) -> integer
+
+function multiplicative(rule: primePowerRule) {
+  // workaround (CE-3158): factorInteger(1) is [(1, 1)], so the prime 1 is dropped
+  (n: integer) => factorInteger(n)
+    |> filter(_, ((p, e)) => p > 1)
+    |> map(((p, e)) => rule(p, e), _)
+    |> product
+}
+
+let phi = multiplicative((p, e) => p^(e - 1) * (p - 1))
+let mu = multiplicative((p, e) => -1 if e == 1 else 0)
+let sigma = multiplicative((p, e) => (p^(e + 1) - 1) / (p - 1))
+
+/// (f * g)(n) = sum over d | n of f(d) g(n / d).
+// workaround (CE-3150): with `divisors(n) |> map(d => f(d) * g(n / d), _)`, the `_` of
+// the pipeline inside `multiplicative` reads this pipeline's value
+dirichlet(f, g) = n => sum(map(d => f(d) * g(n / d), divisors(n)))
+
+check("phi, sigma, mu", (phi(36), sigma(28), mu(30), mu(12)), (12, 56, -1, 0))
+// SymPy: sum totient(1..200) = 12232, Mertens M(200) = -8, sum sigma(1..200) = 33044
+let (phis, mus, sigmas) =
+  (map(phi, 1..200), map(mu, 1..200), map(sigma, 1..200))
+check("sum phi to 200", sum(phis), 12232)
+check("Mertens M(200)", sum(mus), -8)
+check("sum sigma to 200", sum(sigmas), 33044)
+check("phi agrees with totient", phis == totient(1..200), true)
+check("mu agrees with moebiusMu", mus == moebiusMu(1..200), true)
+check("sigma agrees with sigma1", sigmas == sigma1(1..200), true)
+// Gauss: phi * 1 = id; Moebius inversion: mu * 1 = [n == 1]
+let one = n => 1
+check("phi * 1 = id", map(dirichlet(phi, one), 1..20) == 1..20, true)
+check("mu * 1 = unit", map(dirichlet(mu, one), 1..12), [
+  1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+])
+
+// ---------------------------------------------------------------------------
+// 9. Partitions: Euler's pentagonal number recurrence
+// ---------------------------------------------------------------------------
+
+/// p(0..n) from p(k) = sum over j >= 1 of (-1)^(j+1) [p(k - j(3j-1)/2) + p(k - j(3j+1)/2)].
+function partitionTable(n: integer) -> list<integer> {
+  let p = arrayFrom(repeat(0, n + 1), "integer")
+  p[1] = 1 // p(0), at index 1
+  for k in 1..n {
+    let total = 0
+    let j = 1
+    while j * (3j - 1) / 2 <= k {
+      let sign = 1 if j % 2 == 1 else -1
+      let g1 = j * (3j - 1) / 2
+      let g2 = j * (3j + 1) / 2
+      total = total + sign * p[k - g1 + 1]
+      if g2 <= k { total = total + sign * p[k - g2 + 1] }
+      j = j + 1
+    }
+    p[k + 1] = total
+  }
+  listFrom(p)
+}
+
+let pTable = partitionTable(200)
+// SymPy npartitions(100) = 190569292, npartitions(200) = 3972999029388 (Hardy-Ramanujan, MacMahon)
+check("p(100)", pTable[101], 190569292)
+check("p(200)", pTable[201], 3972999029388)
+check("partitions agree with nPartition", pTable[1..41], nPartition(0..40))
+check(
+  "partitions agree with integerPartitions",
+  length(integerPartitions(15)),
+  pTable[16],
+)
+// Ramanujan's congruence p(5k + 4) = 0 (mod 5)
+check("Ramanujan mod 5", all([pTable[5k + 5] % 5 == 0 for k in 0..38]), true)
+
+// ---------------------------------------------------------------------------
+// 10. Reduced binary quadratic forms and class numbers
+// ---------------------------------------------------------------------------
+
+// workaround: `floor(n / d)` has the static type `integer | infinity | nan`,
+// which a field typed `integer` refuses; the declared result type settles it
+function quo(n: integer, d: integer) -> integer { floor(n / d) }
+
+type alias form = record{a: integer, b: integer, c: integer}
+
+discriminant(f: form) = f.b^2 - 4 * f.a * f.c
+
+/// A positive definite form is reduced when |b| <= a <= c, with b >= 0 when
+/// |b| = a or a = c.
+isReduced(f: form) = abs(f.b) <= f.a
+  and f.a <= f.c
+  and (f.b >= 0 or (abs(f.b) != f.a and f.a != f.c))
+
+/// The primitive reduced forms of the negative discriminant D: a <= sqrt(|D|/3).
+function reducedForms(D: integer) -> list<form> {
+  [
+    {a, b, c: quo(b^2 - D, 4a)}
+    for a in 1..integerSqrt(quo(-D, 3)), b in (-a + 1)..a
+    if (b^2 - D) % (4a) == 0
+      and gcd(a, b, quo(b^2 - D, 4a)) == 1
+      and isReduced({a, b, c: quo(b^2 - D, 4a)})
+  ]
+}
+
+/// Reduce a positive definite form (Gauss): normalize b, then swap a and c.
+function reduceForm(f: form) -> form {
+  let (a, b, c) = (f.a, f.b, f.c)
+  let done = false
+  while not done {
+    // normalize: -a < b <= a
+    let k = floor((a - b) / (2a))
+    (b, c) := (b + 2 * k * a, a * k^2 + b * k + c)
+    if a > c or (a == c and b < 0) {
+      (a, b, c) := (c, -b, a)
+    } else {
+      done = true
+    }
+  }
+  {a, b, c}
+}
+
+classNumber(D) = length(reducedForms(D))
+
+// PARI qfbclassno; h(-163) = 1 is the largest Heegner number
+const discs = [-3, -4, -15, -20, -23, -47, -56, -71, -84, -104, -163]
+check("class numbers", map(classNumber, discs), [
+  1, 1, 2, 2, 3, 5, 4, 7, 4, 6, 1,
+])
+check("reduced forms of -23", reducedForms(-23), [
+  {a: 1, b: 1, c: 6},
+  {a: 2, b: -1, c: 3},
+  {a: 2, b: 1, c: 3},
+])
+// 10x^2 + 34xy + 29y^2 has discriminant -4 and reduces to x^2 + y^2
+check("reduce a form", reduceForm({a: 10, b: 34, c: 29}), {a: 1, b: 0, c: 1})
+check(
+  "reduction keeps the discriminant",
+  discriminant(reduceForm({a: 33, b: 61, c: 29})),
+  discriminant({a: 33, b: 61, c: 29}),
+)
+
+// ---------------------------------------------------------------------------
+// 11. Elliptic curves over F_p
+// ---------------------------------------------------------------------------
+
+type alias curve = record{a: integer, b: integer, p: integer}
+type ecpoint = zero | pt(x: integer, y: integer)
+
+onCurve(E: curve, P: ecpoint) = match P {
+  zero() => true
+  pt(x, y) => (y^2 - x^3 - E.a * x - E.b) % E.p == 0
+}
+
+function ecAdd(E: curve, P: ecpoint, Q: ecpoint) -> ecpoint {
+  match (P, Q) {
+    (zero(), _) => Q
+    (_, zero()) => P
+    (pt(x1, y1), pt(x2, y2)) => {
+      if x1 == x2 and (y1 + y2) % E.p == 0 {
+        zero()
+      } else {
+        let slope = if x1 == x2 {
+          (3 * x1^2 + E.a) * modularInverse(2 * y1, E.p)
+        } else {
+          (y2 - y1) * modularInverse(x2 - x1, E.p)
+        }
+        let l = slope % E.p
+        let x3 = (l^2 - x1 - x2) % E.p
+        pt(x3, (l * (x1 - x3) - y1) % E.p)
+      }
+    }
+  }
+}
+
+/// k P by double-and-add over the binary digits of k.
+function ecMul(E: curve, k: integer, P: ecpoint) -> ecpoint {
+  // workaround (CE-3156): `let R = zero()` gives R the contract `zero`, not `ecpoint`
+  let R: ecpoint = zero()
+  for bit in integerDigits(k, 2) {
+    R = ecAdd(E, R, R)
+    if bit == 1 { R = ecAdd(E, R, P) }
+  }
+  R
+}
+
+function pointOrder(E: curve, P: ecpoint) -> integer {
+  let k = 1
+  let R = P
+  while R != zero() {
+    R = ecAdd(E, R, P)
+    k = k + 1
+  }
+  k
+}
+
+/// #E(F_p) = p + 1 + sum over x of the Legendre symbol of x^3 + a x + b.
+cardinality(E: curve) = E.p
+  + 1
+  + sum(jacobiSymbol((0..(E.p - 1))^3 + E.a * (0..(E.p - 1)) + E.b, E.p))
+
+let E97 = {a: 2, b: 3, p: 97}
+let P = pt(3, 6)
+// Brute-force count over F_97 x F_97 in Python: 100 points
+check(
+  "on curve",
+  (onCurve(E97, P), onCurve(E97, pt(80, 10)), onCurve(E97, pt(1, 1))),
+  (true, true, false),
+)
+check("2P", ecAdd(E97, P, P), pt(80, 10))
+check("P + 2P", ecAdd(E97, P, pt(80, 10)), pt(80, 87))
+check("order of P", pointOrder(E97, P), 5)
+check("13P by double-and-add", ecMul(E97, 13, P), pt(80, 87))
+check("#E(F_97)", cardinality(E97), 100)
+// Brute-force counts over F_1009 in Python: y^2 = x^3 + 7 has 1029 points,
+// y^2 = x^3 + x + 1 has 1034
+check(
+  "#E(F_1009)",
+  map(cardinality, [{a: 0, b: 7, p: 1009}, {a: 1, b: 1, p: 1009}]),
+  [1029, 1034],
+)
+// Hasse: |#E - p - 1| <= 2 sqrt(p); Lagrange: the order of P divides #E
+check(
+  "Hasse bound",
+  abs(cardinality({a: 1, b: 1, p: 1009}) - 1010) <= 2 * sqrt(1009),
+  true,
+)
+check("Lagrange", cardinality(E97) % pointOrder(E97, P), 0)
+
+// ---------------------------------------------------------------------------
+// 12. Toy RSA and Diffie-Hellman
+// ---------------------------------------------------------------------------
+
+type alias rsaKey = record{n: integer, e: integer, d: integer}
+
+function rsaKeyFromPrimes(p: integer, q: integer, e: integer) -> rsaKey {
+  // workaround (CE-3154): with inverseMod (which has a RuntimeError branch) the field
+  // d is typed `never` when the key reaches a function literal
+  {n: p * q, e, d: modularInverse(e, (p - 1) * (q - 1))}
+}
+
+encrypt(k: rsaKey, m: integer) = powerMod(m, k.e, k.n)
+decrypt(k: rsaKey, c: integer) = powerMod(c, k.d, k.n)
+
+// The worked example of the Wikipedia article on RSA: p = 61, q = 53,
+// e = 17, d = 2753; 65 encrypts to 2790
+let key = rsaKeyFromPrimes(61, 53, 17)
+check("RSA private exponent", key.d, 2753)
+check("RSA encrypt", encrypt(key, 65), 2790)
+check(
+  "RSA round trip",
+  map(m => decrypt(key, encrypt(key, m)), [0, 1, 42, 3232]),
+  [0, 1, 42, 3232],
+)
+// A message as the bytes of a string, one block per byte
+let text = "Number theory"
+check(
+  "RSA text",
+  text
+    |> utf8
+    |> map(m => decrypt(key, encrypt(key, m)), _)
+    |> stringFrom(_, "utf-8"),
+  text,
+)
+
+// Wikipedia Diffie-Hellman example: p = 23, g = 5, a = 6, b = 15; A = 8, B = 19, s = 2
+let (dhp, dhg) = (23, 5)
+let (alice, bob) = (6, 15)
+let A = powerMod(dhg, alice, dhp)
+let B = powerMod(dhg, bob, dhp)
+check("DH public keys", (A, B), (8, 19))
+check(
+  "DH shared secret",
+  (powerMod(B, alice, dhp), powerMod(A, bob, dhp)),
+  (2, 2),
+)
+check("DH broken by discrete log", powerMod(B, bsgs(dhg, A, dhp), dhp), 2)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "72 passed, 0 failed"

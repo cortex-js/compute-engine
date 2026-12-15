@@ -681,11 +681,15 @@ export function isTransformerCall(expr: Expression): boolean {
  * expression-transformer (see `TRANSFORMER_HEADS`) so that a structural
  * algorithm sees the transformed expression rather than the transformer
  * call. Any other expression is returned unchanged.
+ *
+ * With `derivatives`, a call of the library `D` is reduced too
+ * (`reduceSolveEquation()`).
  */
 export function reduceTransformerHead(
   expr: Expression,
   variables?: Iterable<string>,
-  onHostError?: () => void
+  onHostError?: () => void,
+  derivatives = false
 ): Expression {
   const budget: InlineBudget = {
     n: MAX_LAMBDA_INLINE,
@@ -696,7 +700,8 @@ export function reduceTransformerHead(
       inlineLambdaApplications(reduceParseHeads(expr), budget)
     ),
     EMPTY_NAME_SET,
-    onHostError
+    onHostError,
+    derivatives
   );
 }
 
@@ -704,15 +709,27 @@ export function reduceTransformerHead(
  * A host error leaves its call in place for symbolic transformations, but
  * makes a root search undecidable. Rejecting candidates at such a call
  * would report that the equation has no solution.
+ *
+ * A derivative is reduced to its closed form: the solver has no rule for a
+ * `D` call, so `Solve(D(x^4 - 3x^3 + 2, x) = 0, x)` stayed unevaluated,
+ * while the same equation with the derivative computed first gave
+ * `[0, 9/4]`. `D` is not a member of `TRANSFORMER_HEADS`: the other
+ * structural algorithms (`D`, `Integrate`, `Limit`) have rules of their own
+ * for it.
  */
 export function reduceSolveEquation(
   expr: Expression,
   names?: Iterable<string>
 ): Expression | undefined {
   let failed = false;
-  const reduced = reduceTransformerHead(expr, names, () => {
-    failed = true;
-  });
+  const reduced = reduceTransformerHead(
+    expr,
+    names,
+    () => {
+      failed = true;
+    },
+    true
+  );
   return failed ? undefined : reduced;
 }
 
@@ -772,10 +789,14 @@ function rebuildCall(
 function reduceTransformerHeads(
   expr: Expression,
   binderNames: ReadonlySet<string>,
-  onHostError?: () => void
+  onHostError?: () => void,
+  derivatives = false
 ): Expression {
   if (expr.operator === 'Declare') return expr;
-  if (TRANSFORMER_HEADS.has(expr.operator)) {
+  if (
+    TRANSFORMER_HEADS.has(expr.operator) ||
+    (derivatives && expr.operator === 'D' && isLibraryOperator(expr))
+  ) {
     const value = expr.evaluate();
     return capturedUnder(value, binderNames) ? expr : value;
   }
@@ -790,7 +811,7 @@ function reduceTransformerHeads(
   const scope = expr.localScope;
   const reduce = () =>
     mapOperandsUnderBinders(expr, binderNames, (op, names) =>
-      reduceTransformerHeads(op, names, onHostError)
+      reduceTransformerHeads(op, names, onHostError, derivatives)
     );
   const reduced =
     scope === undefined ? reduce() : expr.engine._inScope(scope, reduce);

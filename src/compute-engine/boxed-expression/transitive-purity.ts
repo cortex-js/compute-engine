@@ -159,6 +159,76 @@ function operatorAddsNoEffect(op: {
   );
 }
 
+/**
+ * Whether every write in `expr` stays in it, so that its evaluation changes
+ * no scope that outlives it: each `Declare` declares a local of a scoped
+ * node inside `expr` (a block, a comprehension), each `Assign` writes a name
+ * that such a scope binds, and no other node adds a `scope` effect of its
+ * own (a call of a function that writes outside it, an `Assume`). The body
+ * of a function literal is not entered: it is judged by the arrow of the
+ * literal, and a call that applies the literal adds the effects of that
+ * arrow, which this test sees. A comprehension whose body is
+ * `do { let b = bit(k, q); … }` is such an expression.
+ */
+function writesStayInside(expr: Expression): boolean {
+  // Each node with the names that the scopes of its ancestors inside `expr`
+  // bind (`undefined` above the first scope). An `Assign` resolves its
+  // target by name from the innermost scope, so a target that one of these
+  // scopes binds is a local of `expr`.
+  const stack: [Expression, ReadonlySet<string> | undefined][] = [
+    [expr, undefined],
+  ];
+  const hasScope = (e: Expression): boolean => {
+    const effects = e.effects;
+    return effects === 'any' || (effects?.includes('scope') ?? false);
+  };
+  while (stack.length > 0) {
+    const [e, names] = stack.pop()!;
+    if (!isFunction(e)) {
+      // A dictionary is not entered: one whose values write a scope is
+      // taken to write outside.
+      if (hasScope(e)) return false;
+      continue;
+    }
+    if (e._numericStore !== undefined) continue;
+    if (e.operator === 'Function') continue;
+    const scope = e.localScope;
+    let below = names;
+    if (scope !== undefined) {
+      const inner = new Set(names);
+      for (const name of scope.bindings.keys()) inner.add(name);
+      below = inner;
+    }
+    if (e.operator === 'Assign' || e.operator === 'Declare') {
+      const target = e.op1;
+      if (!isSymbol(target)) return false;
+      // A `Declare` declares in the scope that encloses it.
+      if (e.operator === 'Declare' && names === undefined) return false;
+      if (e.operator === 'Assign' && names?.has(target.symbol) !== true)
+        return false;
+      // The value of the write is checked as any other node.
+      for (const op of e.ops.slice(1)) stack.push([op, below]);
+      continue;
+    }
+    // A node that has `scope` with no operand that has it adds it itself, and
+    // so does a call of a function whose arrow states it.
+    const own = e.operatorDefinition?.effects;
+    if (own === 'any' || own?.includes('scope')) return false;
+    if (hasScope(e) && !e.ops.some(hasScope)) return false;
+    for (const op of e.ops) stack.push([op, below]);
+  }
+  return true;
+}
+
+/** Whether the only impurity of the effects of `e` is `scope`. */
+function writesOnlyScope(e: Expression): boolean {
+  const effects = e.effects;
+  return (
+    effects !== 'any' &&
+    isPureEffectSet(effects?.filter((label) => label !== 'scope'))
+  );
+}
+
 /** For a `subscriptEvaluate` handler, a function that returns the
  *  expressions that the handler evaluates. */
 const SUBSCRIPT_EVALUATE_READS = new WeakMap<
@@ -200,6 +270,11 @@ export function subscriptEvaluateReads(
  * give another value at a second evaluation: `expr` is pure (`isPure`), and
  * so is each expression that it reads, followed to any depth (see the
  * description of this module).
+ *
+ * In the body of a function whose arrow has no `scope` effect, a write
+ * (`Declare`, `Assign`) is not an impurity: inference proved that it stays
+ * in the call, so `function mk(s) { let p = s; p }` is pure, as its calls
+ * are.
  *
  * Each definition and each expression is read one time only, so a cycle
  * (a recursive function, a sequence whose recurrence reads the sequence,
@@ -253,6 +328,23 @@ export function isTransitivelyPure(
   // is checked as usual. An expression of this set that is also read in
   // another place is checked again there.
   const discharged = new Set<Expression>();
+  // The expressions of the body of a function whose arrow has no `scope`
+  // effect (`pushBody()`). Their own effects count the `scope` of
+  // each `Declare` and `Assign`, as every runtime walk does, but inference
+  // proved that the writes stay in the call ("Scope writes",
+  // `docs/EFFECTS-MODEL.md`): an application of the function writes no scope
+  // that outlives it, so `scope` is not an impurity there. The other labels
+  // are, and what these expressions read is checked as usual.
+  const confined = new Set<Expression>();
+  const pushBody = (
+    body: Expression | null | undefined,
+    effects: EffectSet | undefined
+  ): void => {
+    if (body === undefined || body === null) return;
+    if (effects !== 'any' && !(effects ?? []).includes('scope'))
+      confined.add(body);
+    push(body);
+  };
   const pending: Expression[] = [];
   const pushDischarged = (e: Expression): void => {
     if (!seen.has(e) && !discharged.has(e)) pending.push(e);
@@ -266,7 +358,15 @@ export function isTransitivelyPure(
       discharged.add(e);
     } else {
       seen.add(e);
-      if (e.isPure !== true) return false;
+      if (
+        e.isPure !== true &&
+        !confined.has(e) &&
+        writesOnlyScope(e) &&
+        writesStayInside(e)
+      )
+        confined.add(e);
+      if (e.isPure !== true && !(confined.has(e) && writesOnlyScope(e)))
+        return false;
     }
     // An expression below the root that the caller already found
     // transitively pure in the current state (`knownPure`) is not entered:
@@ -309,7 +409,7 @@ export function isTransitivelyPure(
       isSymbol(e) || isFunction(e) ? e.operatorDefinition : undefined;
     if (operatorDef !== undefined && !seen.has(operatorDef)) {
       seen.add(operatorDef);
-      push(operatorDef.lambda?.body);
+      pushBody(operatorDef.lambda?.body, operatorDef.effects);
     }
 
     // A store-backed list (`ce.list()`) holds numbers only, which are pure,
@@ -320,10 +420,21 @@ export function isTransitivelyPure(
     if (isFunction(e) && e._numericStore === undefined && !e._isLiteralData()) {
       const discharges =
         operatorDef?.lazy === true ? operatorDef.discharges : undefined;
+      // The body of a function literal is judged by the arrow of the
+      // literal, the operands of a node of a confined body as that node.
+      const literal = isFunction(e, 'Function')
+        ? (e._literalArrowEffects?.() ?? undefined)
+        : undefined;
       e.ops.forEach((op, i) => {
         if (fromDischarged || (discharges?.[i]?.length ?? 0) > 0)
           pushDischarged(op);
-        else push(op);
+        else if (isFunction(e, 'Function')) {
+          if (i === 0) pushBody(op, literal);
+          else push(op);
+        } else {
+          if (confined.has(e) && !seen.has(op)) confined.add(op);
+          push(op);
+        }
       });
     }
   }

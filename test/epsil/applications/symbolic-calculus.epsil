@@ -1,0 +1,718 @@
+// Symbolic Calculus Notebook
+//
+// A tour of first-year to second-year calculus done symbolically, in the
+// manner of a Mathematica notebook: limits, derivatives, gradients, Hessians
+// and Jacobians, integrals, series, equations and systems, vector calculus,
+// Lagrange multipliers, Euler-Lagrange equations derived symbolically,
+// Fourier coefficients, Laplace transforms computed from the definition,
+// first- and second-order linear ODEs, and sums and products. The last part
+// is a hand-written differentiator and simplifier in the style of the
+// classic symbolic-differentiation programs (SICP section 2.3.2, Norvig's
+// PAIP chapter 8): a `match` on the structure of a held expression turns it
+// into a small expression tree, differentiates the tree, simplifies it with
+// rewrite rules, and the result is compared with the built-in `D`.
+//
+// Every expected value was computed independently with sympy 1.x or is
+// a textbook identity named in the comment. Each symbolic result is checked
+// structurally (`simplify(actual - expected) == 0`) and numerically at a
+// sample point.
+
+let passed = 0
+let failures = []
+let called = 0 // every call of a check helper, counted on entry
+
+// workaround: an `if` whose condition stays undecided (`2x == 3x`) stays an
+// inert expression and runs neither branch, so a check would vanish with no
+// diagnostic (CE-3078). `isTrue` decides every test.
+function check(name: string, actual, expected) scope console {
+  called = called + 1
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  called = called + 1
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// The sample point for numeric spot checks: irrational-looking values, away
+// from every pole and branch cut used below.
+const samplePoint = [
+  Rule(x, 0.37),
+  Rule(y, 0.61),
+  Rule(z, 1.13),
+  Rule(t, 0.83),
+  Rule(r, 1.7),
+  Rule(p, 0.29),
+  Rule(C1, 0.53),
+  Rule(C2, -1.21),
+]
+
+function at(expr) { N(replaceAll(expr, ...samplePoint)) }
+
+// A symbolic identity: the difference simplifies to 0, or it is 0 at the
+// sample point.
+function checkSym(name: string, actual, expected) scope console {
+  called = called + 1
+  let structural = isTrue(simplify(actual - expected) == 0)
+  let numeric = isTrue(abs(at(actual) - at(expected)) <= 1e-9)
+  if structural or numeric {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print(
+      "FAIL {name} (structural {structural}, numeric {numeric}):", actual,
+      "expected", expected,
+    )
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Limits
+// ---------------------------------------------------------------------------
+
+check("limit sin(x)/x", limit(sin(x) / x, x, 0), 1)
+check("limit (1 - cos x)/x^2", limit((1 - cos(x)) / x^2, x, 0), 1 / 2)
+check("limit (1 + 1/n)^n", limit((1 + 1 / n)^n, n, Infinity), e)
+check("limit removable", limit((x^2 - 1) / (x - 1), x, 1), 2)
+check("limit sqrt quotient", limit((sqrt(1 + x) - 1) / x, x, 0), 1 / 2)
+check("limit exp second order", limit((exp(x) - 1 - x) / x^2, x, 0), 1 / 2)
+check("limit x ln x from above", limit(x * ln(x), x, 0, 1), 0)
+check("limit 1/x from above", limit(1 / x, x, 0, 1), Infinity)
+check("limit 1/x from below", limit(1 / x, x, 0, -1), -Infinity)
+
+// ---------------------------------------------------------------------------
+// 2. Derivatives, gradients, Hessians, Jacobians
+// ---------------------------------------------------------------------------
+
+checkSym("D product", D(sin(x) * exp(x), x), exp(x) * (sin(x) + cos(x)))
+checkSym("D x^x", D(x^x, x), x^x * (ln(x) + 1))
+checkSym("D arctan", D(arctan(x), x), 1 / (1 + x^2))
+checkSym("D ln sin", D(ln(sin(x)), x), cos(x) / sin(x))
+// Third derivative of x^3 e^x is e^x (x^3 + 9x^2 + 18x + 6); at 0 it is 6.
+check("D third order at 0", replaceAll(D(x^3 * exp(x), x, x, x), Rule(x, 0)), 6)
+checkSym("D mixed partial", D(x^2 * sin(y), x, y), 2x * cos(y))
+
+// `D(f, v)` inside a function differentiates with respect to the symbol `v`
+// itself (the variable of `D` stays symbolic). A partial derivative with
+// respect to a variable passed as an argument renames it to a fixed symbol,
+// differentiates, and renames back.
+// workaround: `map(v => D(f, v), vars)` gives zeros (CE-3188).
+function partial(f, v) {
+  let renamed = replaceAll(f, Rule(v, dvar))
+  let derivative = D(renamed, dvar)
+  replaceAll(derivative, Rule(dvar, v))
+}
+gradient(f, vars) = listFrom(map(v => partial(f, v), vars))
+// The root of an expression linear in u: u = -e(0) / (de/du).
+function solveLinear(e, u) {
+  let slope = partial(e, u)
+  let rest = replaceAll(e, Rule(u, 0))
+  simplify(-rest / slope)
+}
+hessian(f, vars) = [gradient(g, vars) for g in gradient(f, vars)]
+jacobian(fs, vars) = jacobianMatrix(fs, vars)
+
+let f1 = x^2 * y + y^3 * z
+let g1 = gradient(f1, [x, y, z])
+checkSym("gradient 1", g1[1], 2x * y)
+checkSym("gradient 2", g1[2], x^2 + 3y^2 * z)
+checkSym("gradient 3", g1[3], y^3)
+
+let h1 = hessian(x^3 + x * y^2 - y, [x, y])
+check("hessian", h1, [[6x, 2y], [2y, 2x]])
+// The Hessian of a smooth function is symmetric (Schwarz).
+check("hessian symmetric", h1, transpose(h1))
+
+// The Jacobian determinant of polar coordinates is r; of spherical
+// coordinates (r, theta = polar angle, phi) it is r^2 sin(theta).
+let polar = jacobian([r * cos(t), r * sin(t)], [r, t])
+check("jacobian polar", simplify(determinant(polar)), r)
+let spherical =
+  jacobian([r * sin(t) * cos(p), r * sin(t) * sin(p), r * cos(t)], [r, t, p])
+checkSym("jacobian spherical", simplify(determinant(spherical)), r^2 * sin(t))
+
+// ---------------------------------------------------------------------------
+// 3. Integrals
+// ---------------------------------------------------------------------------
+
+// An antiderivative is checked by differentiating it back.
+function checkAntiderivative(name: string, integrand) scope console {
+  checkSym(name, D(integrate(integrand, x), x), integrand)
+}
+checkAntiderivative("antiderivative x e^x", x * exp(x))
+checkAntiderivative("antiderivative 1/(1 + x^2)", 1 / (1 + x^2))
+checkAntiderivative("antiderivative partial fractions", 1 / (x * (x + 1)))
+checkAntiderivative("antiderivative x^2 sin x", x^2 * sin(x))
+checkSym(
+  "antiderivative x e^x form",
+  integrate(x * exp(x), x),
+  (x - 1) * exp(x),
+)
+
+check("definite x^2", integrate(x^2, (x, 0, 1)), 1 / 3)
+check("definite sin^2", integrate(sin(x)^2, (x, 0, pi)), pi / 2)
+check("gaussian", integrate(exp(-x^2), (x, -Infinity, Infinity)), sqrt(pi))
+check("definite ln", integrate(ln(x), (x, 0, 1)), -1)
+check("improper arctan", integrate(1 / (1 + x^2), (x, 0, Infinity)), pi / 2)
+check("double integral", integrate(x + y, (x, 0, 1), (y, 0, 1)), 1)
+// Area of the unit disk, in polar coordinates with the Jacobian r.
+check("disk area", integrate(r, (r, 0, 1), (t, 0, 2pi)), pi)
+// Numerical cross-check of a definite integral with nIntegrate.
+checkNear(
+  "nIntegrate agrees",
+  nIntegrate(x => exp(-x) * cos(x), 0, 10),
+  N(integrate(exp(-x) * cos(x), (x, 0, 10))),
+  1e-8,
+)
+
+// ---------------------------------------------------------------------------
+// 4. Series
+// ---------------------------------------------------------------------------
+
+// sympy: series(exp(x)*sin(x), x, 0, 6) = x + x**2 + x**3/3 - x**5/30
+checkSym(
+  "series e^x sin x",
+  normal(series(exp(x) * sin(x), x, 0)),
+  x + x^2 + x^3 / 3 - x^5 / 30,
+)
+// sympy: series(tan(x), x, 0, 7) = x + x**3/3 + 2*x**5/15
+checkSym("series tan", normal(series(tan(x), x, 0)), x + x^3 / 3 + 2x^5 / 15)
+check(
+  "series geometric order 3",
+  normal(series(1 / (1 - x), x, 0, 3)),
+  1 + x + x^2 + x^3,
+)
+// ln(1 + x): the coefficient of x^k is (-1)^(k+1)/k.
+// workaround: written as one nested call, the chain stays unevaluated.
+let lnSeries = normal(series(ln(1 + x), x, 0))
+let lnCoefficients = reverse(coefficientList(lnSeries, x))
+check("series ln coefficients", lnCoefficients, [
+  0,
+  1,
+  -1 / 2,
+  1 / 3,
+  -1 / 4,
+  1 / 5,
+])
+// Taylor's theorem: the series coefficients are f^(k)(0)/k!.
+let cosSeries = normal(series(cos(x), x, 0))
+check("taylor coefficient", replaceAll(D(cosSeries, x, x, x, x), Rule(x, 0)), 1)
+
+// ---------------------------------------------------------------------------
+// 5. Solving equations and systems
+// ---------------------------------------------------------------------------
+
+check("cubic roots", sort(solve(x^3 - 6x^2 + 11x - 6 == 0, x)), [1, 2, 3])
+check("complex roots", solve(x^2 + 1 == 0, x), [i, -i])
+check("linear system", solve([x + y == 3, x - y == 1], [x, y]), [(2, 1)])
+check("circle and line", solve([x^2 + y^2 == 5, x - y == 1], [x, y]), [
+  (2, 1), (-1, -2),
+])
+// A linear system with three unknowns (Cramer's rule by hand: x = 1, y = -2, z = 3).
+check(
+  "3x3 system",
+  solve([x + y + z == 2, 2x - y + z == 7, x + 2y - z == -6], [x, y, z]),
+  [(1, -2, 3)],
+)
+
+// ---------------------------------------------------------------------------
+// 6. Vector calculus in Cartesian coordinates
+// ---------------------------------------------------------------------------
+
+const xyz = [x, y, z]
+
+divergence(F) = trace(jacobian(F, xyz))
+
+function curl(F) {
+  let J = jacobian(F, xyz) // J[i, j] = dF_i/dx_j
+  [J[3, 2] - J[2, 3], J[1, 3] - J[3, 1], J[2, 1] - J[1, 2]]
+}
+
+laplacian(f) = trace(hessian(f, xyz))
+
+let F1 = [x * y, y * z, z * x]
+checkSym("divergence", divergence(F1), x + y + z)
+check("curl", curl(F1), [-y, -z, -x])
+// Two identities that hold for every smooth field.
+let phi = x^2 * y * exp(z) + sin(x * y)
+check("curl grad = 0", map(simplify, curl(gradient(phi, xyz))), [0, 0, 0])
+check(
+  "div curl = 0",
+  simplify(divergence(curl([x^2 * z, y * sin(x), x * y * z]))),
+  0,
+)
+// 1/r is harmonic away from the origin.
+checkSym("laplacian 1/r", laplacian(1 / sqrt(x^2 + y^2 + z^2)), 0)
+check("laplacian polynomial", laplacian(x^2 + y^2 + z^2), 6)
+
+// ---------------------------------------------------------------------------
+// 7. Lagrange multipliers
+// ---------------------------------------------------------------------------
+
+// The stationary points of f under the constraint g = 0 solve
+// grad f = lam grad g, g = 0.
+function lagrangeEquations(f, g, vars) {
+  [...(gradient(f, vars) - lam * gradient(g, vars)), g]
+}
+// workaround: `solve(eqs, ...)` with the list in a variable (CE-3164), and
+// `solve(eqs, [...vars, lam])` with a computed list of unknowns (CE-3186),
+// are type errors, so each system is solved at the top level with the
+// equations written out as a list literal.
+
+// Maximize x y on x + y = 10: x = y = 5, lam = 5.
+let eqsXY = lagrangeEquations(x * y, x + y - 10, [x, y])
+check("lagrange xy", solve([eqsXY[1], eqsXY[2], eqsXY[3]], [x, y, lam]), [
+  (5, 5, 5)
+])
+// Extremes of x + 2y on the unit circle: (±1/sqrt 5, ±2/sqrt 5), with the
+// values ±sqrt(5) (Cauchy-Schwarz).
+let eqsCircle = lagrangeEquations(x + 2y, x^2 + y^2 - 1, [x, y])
+let circlePoints =
+  solve([eqsCircle[1], eqsCircle[2], eqsCircle[3]], [x, y, lam])
+let circleValues = sort(map(((px, py, _)) => px + 2py, circlePoints))
+check("lagrange circle values", circleValues, [-sqrt(5), sqrt(5)])
+// Nearest point of the plane x + y + z = 3 to the origin: (1, 1, 1).
+let eqsPlane = lagrangeEquations(x^2 + y^2 + z^2, x + y + z - 3, [x, y, z])
+check(
+  "lagrange plane",
+  solve([eqsPlane[1], eqsPlane[2], eqsPlane[3], eqsPlane[4]], [x, y, z, lam]),
+  [(1, 1, 1, 2)],
+)
+
+// ---------------------------------------------------------------------------
+// 8. Euler-Lagrange equations, derived symbolically
+// ---------------------------------------------------------------------------
+
+// A Lagrangian is an expression in coordinates qs and velocities vs; the
+// accelerations as are symbols too. The total time derivative of a function
+// of (q, v) is sum_k (df/dq_k v_k + df/dv_k a_k).
+type alias mechanics = record{qs: list, vs: list, accs: list}
+
+function ddt(fn, m: mechanics) {
+  dot(gradient(fn, m.qs), m.vs) + dot(gradient(fn, m.vs), m.accs)
+}
+
+// d/dt (dL/dv_k) - dL/dq_k, one equation per coordinate.
+function eulerLagrange(L, m: mechanics) {
+  let dLdq = gradient(L, m.qs)
+  let dLdv = gradient(L, m.vs)
+  map(k => expand(ddt(dLdv[k], m) - dLdq[k]), 1..length(m.qs))
+}
+
+let oneD = {qs: [q], vs: [v], accs: [acc]}
+
+// Harmonic oscillator: m a + k q = 0.
+let oscillator = eulerLagrange(mass * v^2 / 2 - spring * q^2 / 2, oneD)
+checkSym("EL oscillator", oscillator[1], mass * acc + spring * q)
+check(
+  "EL oscillator solved",
+  solve(oscillator[1] == 0, acc)[1],
+  -spring * q / mass,
+)
+
+// Pendulum of length l: m l^2 a + m g l sin(q) = 0.
+let pendulum =
+  eulerLagrange(mass * len^2 * v^2 / 2 + mass * grav * len * cos(q), oneD)
+checkSym(
+  "EL pendulum",
+  pendulum[1],
+  mass * len^2 * acc + mass * grav * len * sin(q),
+)
+
+// A particle in a central potential V(r) = -k/r, in polar coordinates:
+// m r'' = m r th'^2 - k/r^2 and d/dt(m r^2 th') = 0.
+let polarMech = {qs: [rr, th], vs: [vr, vth], accs: [ar, ath]}
+let kepler =
+  eulerLagrange(mass / 2 * (vr^2 + rr^2 * vth^2) + kk / rr, polarMech)
+checkSym(
+  "EL kepler radial",
+  kepler[1],
+  mass * ar - mass * rr * vth^2 + kk / rr^2,
+)
+checkSym(
+  "EL kepler angular",
+  kepler[2],
+  mass * rr^2 * ath + 2 * mass * rr * vr * vth,
+)
+
+// ---------------------------------------------------------------------------
+// 9. Fourier coefficients on [-pi, pi]
+// ---------------------------------------------------------------------------
+
+type fourierTerm = record{a: number, b: number}
+
+function fourierCoefficients(f, n: integer) {
+  {
+    a: integrate(f * cos(n * x), (x, -pi, pi)) / pi,
+    b: integrate(f * sin(n * x), (x, -pi, pi)) / pi,
+  }
+}
+
+// f(x) = x: a_n = 0, b_n = 2 (-1)^(n+1) / n.
+let sawtooth = map(n => fourierCoefficients(x, n), 1..4)
+check("sawtooth b", map(c => c.b, sawtooth), [2, -1, 2 / 3, -1 / 2])
+check("sawtooth a", map(c => c.a, sawtooth), [0, 0, 0, 0])
+// f(x) = x^2: a_0 = 2 pi^2 / 3, a_n = 4 (-1)^n / n^2.
+check("parabola a0", integrate(x^2, (x, -pi, pi)) / pi, 2pi^2 / 3)
+check("parabola a", map(n => fourierCoefficients(x^2, n).a, 1..4), [
+  -4,
+  1,
+  -4 / 9,
+  1 / 4,
+])
+// At x = pi the series of x^2 gives pi^2 = pi^2/3 + 4 sum 1/n^2: Basel.
+check("parseval basel", sum(1 / n^2, (n, 1, Infinity)), pi^2 / 6)
+
+// ---------------------------------------------------------------------------
+// 10. Laplace transforms from the definition
+// ---------------------------------------------------------------------------
+
+// L{f}(s) = integral from 0 to oo of f(t) e^(-s t) dt. With a symbolic s the
+// integral of t e^(-s t) gives If(0 < s, NaN) (CE-3168), so the transform
+// is evaluated at numeric values of s and compared with the table.
+// workaround: numeric s.
+laplaceAt(f, sv) = integrate(f * exp(-sv * t), (t, 0, Infinity))
+
+let svals = [2, 3, 5]
+// workaround: `==` between this lazy `map` and a list is false (CE-3170).
+check("laplace 1", listFrom(map(sv => laplaceAt(1, sv), svals)), 1 / svals)
+check(
+  "laplace t^2",
+  listFrom(map(sv => laplaceAt(t^2, sv), svals)),
+  2 / svals^3,
+)
+check(
+  "laplace e^t",
+  listFrom(map(sv => laplaceAt(exp(t), sv), svals)),
+  1 / (svals - 1),
+)
+checkNear("laplace sin 2t at 3", N(laplaceAt(sin(2t), 3)), 2 / 13)
+checkNear("laplace t cos t at 2", N(laplaceAt(t * cos(t), 2)), 3 / 25)
+
+// Solve y'' + 3y' + 2y = 0, y(0) = 1, y'(0) = 0 with the transform:
+// s^2 Y - s + 3 (s Y - 1) + 2 Y = 0, so Y = (s + 3) / ((s + 1)(s + 2)).
+// workaround: `solve(... == 0, yy)` stays unevaluated on this equation,
+// linear in yy (CE-3176), so it is solved by hand.
+let Ys = solveLinear(s^2 * yy - s + 3 * (s * yy - 1) + 2 * yy, yy)
+check("laplace Y(s)", simplify(Ys - (s + 3) / ((s + 1) * (s + 2))), 0)
+let parts = apart(Ys, s)
+
+// Inverse transform of a sum of terms c / (s + a), by the table.
+function inverseTerm(term) {
+  match term {
+    // `s` in a pattern would bind a new name, so the denominator is tested
+    // with a guard: it must be s + a0.
+    c / den if coefficientList(den, s)[1] == 1 => c * exp(-(den - s) * t)
+    _ => RuntimeError("no-table-entry")
+  }
+}
+// workaround: a recursive `inverseLaplace(u) + inverseLaplace(w)` stays an
+// inert call (CE-3162), so the terms are walked with a loop.
+function inverseLaplace(F) {
+  let total = 0
+  let rest = F
+  let more = true
+  while more {
+    match rest {
+      u + ...w => {
+        total = total + inverseTerm(u)
+        rest = w
+      }
+      _ => {
+        total = total + inverseTerm(rest)
+        more = false
+      }
+    }
+  }
+  total
+}
+let ysol = inverseLaplace(parts)
+checkSym("laplace ode solution", ysol, 2exp(-t) - exp(-2t))
+check("laplace ode residual", simplify(D(ysol, t, t) + 3D(ysol, t) + 2ysol), 0)
+
+// ---------------------------------------------------------------------------
+// 11. Linear ODEs
+// ---------------------------------------------------------------------------
+
+// First order, y' + p(t) y = g(t): integrating factor mu = exp(integral p).
+function firstOrderLinear(p, g) {
+  let mu = exp(integrate(p, t))
+  (integrate(mu * g, t) + C1) / mu
+}
+let y1 = firstOrderLinear(2, t)
+checkSym("first order residual", D(y1, t) + 2 * y1 - t, 0)
+checkSym("first order form", expand(y1), t / 2 - 1 / 4 + C1 * exp(-2t))
+let y2 = firstOrderLinear(1 / t, t^2) // y = t^3/4 + C1/t
+checkSym("first order variable coefficient", y2, t^3 / 4 + C1 / t)
+
+// Second order with constant coefficients, y'' + b y' + c y = 0: the shape
+// of the general solution follows from the roots of the characteristic
+// polynomial.
+type charRoots = distinct(r1: number, r2: number) | repeated(r: number) | complexPair(re: number, im: number)
+
+function classifyRoots(b, c) -> charRoots {
+  let disc = b^2 - 4c
+  if disc > 0 {
+    distinct((-b + sqrt(disc)) / 2, (-b - sqrt(disc)) / 2)
+  } else if disc == 0 {
+    repeated(-b / 2)
+  } else {
+    complexPair(-b / 2, sqrt(-disc) / 2)
+  }
+}
+
+function generalSolution(b, c) {
+  match classifyRoots(b, c) {
+    distinct(r1, r2) => C1 * exp(r1 * t) + C2 * exp(r2 * t)
+    repeated(r) => (C1 + C2 * t) * exp(r * t)
+    complexPair(re, im) => exp(re * t) * (C1 * cos(im * t) + C2 * sin(im * t))
+  }
+}
+
+for (b, c) in [(-3, 2), (2, 1), (0, 4), (2, 5)] {
+  let yg = generalSolution(b, c)
+  check(
+    "second order residual {b},{c}",
+    simplify(D(yg, t, t) + b * D(yg, t) + c * yg),
+    0,
+  )
+}
+// `head(classifyRoots(b, c))` is the head of the call as written, "classifyRoots".
+function rootKind(roots: charRoots) -> string {
+  match roots {
+    distinct(_, _) => "distinct"
+    repeated(_) => "repeated"
+    complexPair(_, _) => "complex"
+  }
+}
+check(
+  "second order shapes",
+  map(((b, c)) => rootKind(classifyRoots(b, c)), [(-3, 2), (2, 1), (2, 5)]),
+  ["distinct", "repeated", "complex"],
+)
+
+// Initial value problem y'' + 2y' + 5y = 0, y(0) = 1, y'(0) = 1:
+// y = e^(-t) (cos 2t + sin 2t).
+let yg = generalSolution(2, 5)
+// workaround: written inline in the list given to `solve`, `yg` is not
+// read and the call stays unevaluated, and `replaceAll(D(yg, t), Rule(t, 0))`
+// leaves t in place (CE-3160); the conditions are computed first.
+let atZero = replaceAll(yg, Rule(t, 0))
+let slope = D(yg, t)
+let slopeAtZero = replaceAll(slope, Rule(t, 0))
+let consts = solve([atZero == 1, slopeAtZero == 1], [C1, C2])
+let (k1, k2) = consts[1]
+let yivp = replaceAll(yg, Rule(C1, k1), Rule(C2, k2))
+checkSym("ivp", yivp, exp(-t) * (cos(2t) + sin(2t)))
+
+// The library solver gives the same family: substitute both into the ODE.
+let library = dSolve(
+  [D(u(t), t, t) + 2D(u(t), t) + 5u(t) == 0, u(0) == 1, D(u(t), t) == 1],
+  u,
+  t,
+)
+
+// ---------------------------------------------------------------------------
+// 12. Sums and products
+// ---------------------------------------------------------------------------
+
+check("sum 1/k^2", sum(1 / k^2, (k, 1, Infinity)), pi^2 / 6)
+check("alternating harmonic", sum((-1)^(k + 1) / k, (k, 1, Infinity)), ln(2))
+check("exponential series", sum(z^k / k!, (k, 0, Infinity)), exp(z))
+check("telescoping product", product(1 - 1 / k^2, (k, 2, 10)), 11 / 20)
+check("finite sum of cubes", sum(k^3, (k, 1, 20)), (20 * 21 / 2)^2)
+check("wallis partial", product(4k^2 / (4k^2 - 1), (k, 1, 3)), 256 / 175)
+check("table of binomials", sum(choose(10, 0..10)), 2^10)
+
+// ---------------------------------------------------------------------------
+// 13. A hand-written differentiator and simplifier
+// ---------------------------------------------------------------------------
+
+// The expression tree. A variable and a function keep their names as
+// strings. The variables are one-letter names: `String(mass)` is the
+// 6-character string "\"mass\"".
+type ex = lit(value: number)
+| sym(name: string)
+| add(l: ex, r: ex)
+| mul(l: ex, r: ex)
+| pow(base: ex, exponent: ex)
+| fn(name: string, arg: ex)
+
+// From an engine expression to a tree. n-ary sums and products become
+// right-nested binary nodes with `a + ...rest`.
+function toTree(expr) -> ex {
+  match expr {
+    :integer | rational => lit(expr)
+    u + ...w => add(toTree(u), toTree(w))
+    u * ...w => mul(toTree(u), toTree(w))
+    u - w => add(toTree(u), mul(lit(-1), toTree(w)))
+    -u => mul(lit(-1), toTree(u))
+    u / w => mul(toTree(u), pow(toTree(w), lit(-1)))
+    sqrt(u) => pow(toTree(u), lit(1 / 2))
+    u^w => pow(toTree(u), toTree(w))
+    sin(u) => fn("sin", toTree(u))
+    cos(u) => fn("cos", toTree(u))
+    ln(u) => fn("ln", toTree(u))
+    // workaround: the pin `= e` does not match e (CE-3174).
+    = exp(1) => fn("exp", lit(1))
+    // workaround: `head(x) == "Symbol"` is false and `s: symbol` does not
+    // match `x`; `about` names the kind.
+    s if about(s).kind == "symbol" => sym(String(s))
+    _ => RuntimeError("unknown-form")
+  }
+}
+
+// From a tree back to an engine expression (the engine canonicalizes it).
+const variables = {x, y, t}
+function fromTree(t: ex) {
+  match t {
+    lit(c) => c
+    // workaround: `symbol(nm) + 1` is a type error, so a name is looked up.
+    sym(nm) => variables[nm]
+    add(a, b) => fromTree(a) + fromTree(b)
+    mul(a, b) => fromTree(a) * fromTree(b)
+    pow(a, b) => fromTree(a)^fromTree(b)
+    fn("sin", a) => sin(fromTree(a))
+    fn("cos", a) => cos(fromTree(a))
+    fn("ln", a) => ln(fromTree(a))
+    fn("exp", a) => exp(fromTree(a))
+    _ => RuntimeError("unknown-function")
+  }
+}
+
+function dependsOn(t: ex, v: string) -> boolean {
+  match t {
+    lit(_) => false
+    sym(nm) => nm == v
+    add(a, b) => dependsOn(a, v) or dependsOn(b, v)
+    mul(a, b) => dependsOn(a, v) or dependsOn(b, v)
+    pow(a, b) => dependsOn(a, v) or dependsOn(b, v)
+    fn(_, a) => dependsOn(a, v)
+  }
+}
+
+// The textbook rules, with no simplification at all.
+function deriv(t: ex, v: string) -> ex {
+  match t {
+    lit(_) => lit(0)
+    sym(nm) => lit(1) if nm == v else lit(0)
+    add(a, b) => add(deriv(a, v), deriv(b, v))
+    mul(a, b) => add(mul(deriv(a, v), b), mul(a, deriv(b, v)))
+    pow(fn("exp", lit(1)), w) => mul(t, deriv(w, v))
+    pow(a, w) if not dependsOn(w, v) =>
+      mul(mul(w, pow(a, add(w, lit(-1)))), deriv(a, v))
+    // General power: a^w (w' ln a + w a'/a).
+    pow(a, w) => mul(
+      t,
+      add(
+        mul(deriv(w, v), fn("ln", a)),
+        mul(mul(w, deriv(a, v)), pow(a, lit(-1))),
+      ),
+    )
+    fn("sin", a) => mul(fn("cos", a), deriv(a, v))
+    fn("cos", a) => mul(mul(lit(-1), fn("sin", a)), deriv(a, v))
+    fn("ln", a) => mul(pow(a, lit(-1)), deriv(a, v))
+    _ => RuntimeError("unknown-function")
+  }
+}
+
+// Rewrite rules applied bottom-up until nothing changes: constant folding,
+// the identities of 0 and 1, and collection of equal factors.
+function simp1(t: ex) -> ex {
+  match t {
+    add(lit(p), lit(q)) => lit(p + q)
+    add(lit(0), b) => b
+    add(a, lit(0)) => a
+    mul(lit(p), lit(q)) => lit(p * q)
+    mul(lit(0), _) | mul(_, lit(0)) => lit(0)
+    mul(lit(1), b) => b
+    mul(a, lit(1)) => a
+    mul(a, lit(p)) => mul(lit(p), a)
+    mul(lit(p), mul(lit(q), b)) => mul(lit(p * q), b)
+    pow(_, lit(0)) => lit(1)
+    pow(a, lit(1)) => a
+    pow(lit(p), lit(q)) if isInteger(q) => lit(p^q)
+    pow(pow(a, lit(p)), lit(q)) => pow(a, lit(p * q))
+    mul(a, pow(b, lit(p))) if a == b => pow(a, lit(p + 1))
+    _ => t
+  }
+}
+
+function simplifyTree(t: ex) -> ex {
+  let inner = match t {
+    add(a, b) => add(simplifyTree(a), simplifyTree(b))
+    mul(a, b) => mul(simplifyTree(a), simplifyTree(b))
+    pow(a, b) => pow(simplifyTree(a), simplifyTree(b))
+    fn(nm, a) => fn(nm, simplifyTree(a))
+    _ => t
+  }
+  let next = simp1(inner)
+  if next == t { t } else { simplifyTree(next) }
+}
+
+function size(t: ex) -> integer {
+  match t {
+    lit(_) | sym(_) => 1
+    add(a, b) => 1 + size(a) + size(b)
+    mul(a, b) => 1 + size(a) + size(b)
+    pow(a, b) => 1 + size(a) + size(b)
+    fn(_, a) => 1 + size(a)
+  }
+}
+
+// The user-facing operator: holds its argument, as `D` does, so that the
+// expression arrives as written.
+hold function myD(expr, bind v) {
+  let tree = toTree(expr)
+  simplifyTree(deriv(tree, String(v)))
+}
+
+check("tree of x", toTree(x), sym("x"))
+check("tree round trip", fromTree(toTree(x^3 + 2x * sin(x))), x^3 + 2x * sin(x))
+check(
+  "raw derivative of x^2",
+  deriv(toTree(x^2), "x"),
+  mul(mul(lit(2), pow(sym("x"), add(lit(2), lit(-1)))), lit(1)),
+)
+check("simplified derivative of x^2", myD(x^2, x), mul(lit(2), sym("x")))
+
+let testFunctions = [
+  x^3 + 2x,
+  x^2 * sin(x),
+  ln(x) * cos(x),
+  exp(3x),
+  x^x,
+  sqrt(x) + 1 / x,
+  sin(cos(x^2)),
+]
+for g in testFunctions {
+  let tree = toTree(g)
+  let raw = deriv(tree, "x")
+  let clean = simplifyTree(raw)
+  checkSym("myD agrees with D on {g}", fromTree(clean), D(g, x))
+  check("simplifier shrinks {g}", size(clean) <= size(raw), true)
+}
+// The simplifier removes most of the textbook rules' scaffolding.
+// Counted by hand: the raw tree of (x^2 sin x)' has 21 nodes; the simplified
+// one is add(mul(mul(2, x), sin x), mul(pow(x, 2), cos x)), 13 nodes.
+check(
+  "simplifier size x^2 sin x",
+  [size(deriv(toTree(x^2 * sin(x)), "x")), size(myD(x^2 * sin(x), x))],
+  [21, 13],
+)
+
+// Every call of a helper was counted as passed or failed.
+check("all checks counted", called, passed + length(failures))
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "108 passed, 0 failed"

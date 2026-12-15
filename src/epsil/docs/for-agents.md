@@ -141,7 +141,7 @@ actually happens → write instead:**
 | `elif` | Parse diagnostic | `else if` |
 | `return` | Reserved word, **not implemented** | A block's value is its last expression |
 | `break` / `continue` | Work as expected inside a `while`/`for` body; the loop context resets at every function and function literal boundary | *(nothing to change)* |
-| `print(x)` | Inert unknown call; nothing prints | The program's value is its **last statement** |
+| `print(x)` to give the result | Prints `x` to the host console; its value is `nothing` | End the program with `x`: the program's value is its **last statement** |
 | `len(xs)` | Inert + did-you-mean | `length(xs)` |
 | `s[0]` / `len(s)` on a string | Works — a string is a collection of its characters (grapheme clusters), 1-based | `s[1]`, `length(s)` |
 | `"a" + "b"` | Error values inside an `Add` | `"{a} and {b}"` interpolation, or `join(a, b)` |

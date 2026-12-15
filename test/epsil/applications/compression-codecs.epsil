@@ -1,0 +1,690 @@
+// Compression codecs: entropy, run-length, Huffman, LZSS, LZW, BWT + MTF,
+// exact arithmetic coding, Hamming(7,4) and CRC-32
+//
+// A tour of the classic lossless codecs in the order of Salomon's "Data
+// Compression: The Complete Reference" and of Nelson & Gailly's "The Data
+// Compression Book": each codec turns a byte sequence into its coded form and
+// back, and the program checks the round trips, the published reference
+// values (the DEFLATE canonical-code example of RFC 1951, the LZW output for
+// TOBEORNOTTOBEORTOBEORNOT, the CRC-32 check value of "123456789"), and the
+// bounds of information theory (Huffman length between n·H and n·(H + 1),
+// Kraft equality, the arithmetic-coding interval width equal to the product
+// of the symbol probabilities). Expected values come from Python (math,
+// fractions, heapq, zlib) and from the published tables named at each check.
+
+let passed = 0
+let failures = []
+// An `if` on an undecided comparison runs neither branch, so the check
+// matches on `true`: an unevaluated comparison counts as a failure.
+function check(name: string, actual, expected) scope console {
+  if match actual == expected {
+    true => true
+    _ => false
+  }  {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if match abs(N(actual) - N(expected)) <= tol {
+    true => true
+    _ => false
+  }  {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+const abra = "abracadabra"
+const tobe = "TOBEORNOTTOBEORTOBEORNOT"
+const rain = "the rain in spain stays mainly in the plain"
+
+bytes(s: string) = utf8(s)
+text(bs: list<integer>) = stringFrom(bs)
+
+// ---------------------------------------------------------------------------
+// Entropy
+// ---------------------------------------------------------------------------
+
+/// The number of occurrences of each distinct symbol, in order of first appearance.
+function frequencies(xs: list) -> list<tuple<any, integer>> {
+  let syms = listFrom(setFrom(xs))
+  [(s, count(xs, s)) for s in syms]
+}
+
+/// Shannon entropy in bits per symbol, H = -Σ p log2 p, kept exact until N.
+function entropy(xs: list) {
+  let n = length(xs)
+  -sum([(k / n) * log2(k / n) for (_, k) in frequencies(xs)])
+}
+
+// Python: -sum(v/n * log2(v/n)) over collections.Counter(s).
+checkNear("entropy abracadabra", entropy(bytes(abra)), 2.0403733936884962)
+checkNear("entropy TOBEOR...", entropy(bytes(tobe)), 2.4235332098491886)
+checkNear("entropy rain", entropy(bytes(rain)), 3.4230329991807578)
+// A uniform source of 2^k symbols has exactly k bits of entropy.
+check(
+  "entropy of 8 equiprobable symbols",
+  simplify(entropy([1, 2, 3, 4, 5, 6, 7, 8])),
+  3,
+)
+
+// ---------------------------------------------------------------------------
+// Run-length encoding
+// ---------------------------------------------------------------------------
+
+type run = tuple<n: integer, sym: any>
+
+/// Maximal runs of equal symbols, as (length, symbol) pairs.
+function rleEncode(xs: list) -> list<run> {
+  let runs: list<run> = []
+  let i = 1
+  while i <= length(xs) {
+    let j = i
+    while j < length(xs) and xs[j + 1] == xs[i] { j += 1 }
+    runs = [...runs, run(j - i + 1, xs[i])]
+    i = j + 1
+  }
+  runs
+}
+
+rleDecode(runs: list<run>) = [x for r in runs, x in repeat(r.sym, r.n)]
+
+/// The textual form "12W1B..." used by the Wikipedia example.
+rleText(s: string) =
+  stringJoin(["{r.n}{r.sym}" for r in rleEncode(characters(s))])
+
+const scanLine =
+  "WWWWWWWWWWWWBWWWWWWWWWWWWBBBWWWWWWWWWWWWWWWWWWWWWWWWBWWWWWWWWWWWWWW"
+// Wikipedia, "Run-length encoding": the 67-pixel scan line encodes as 12W1B12W3B24W1B14W.
+check("RLE scan line", rleText(scanLine), "12W1B12W3B24W1B14W")
+check(
+  "RLE round trip",
+  stringJoin(rleDecode(rleEncode(characters(scanLine)))),
+  scanLine,
+)
+check("RLE run count of abracadabra", length(rleEncode(bytes(abra))), 11)
+
+// ---------------------------------------------------------------------------
+// Huffman coding with canonical codes
+// ---------------------------------------------------------------------------
+
+type htree = leaf(sym: integer, w: integer) | branch(l: htree, r: htree, w: integer)
+
+weight(t: htree) = match t {
+  leaf(_, w) => w
+  branch(_, _, w) => w
+}
+
+/// Merge the two lightest trees until one is left. The queue is kept sorted by
+/// weight; a merged tree goes after the trees of equal weight.
+function huffmanTree(freqs: list<tuple<any, integer>>) -> htree {
+  let queue: list<htree> =
+    sort([leaf(s, k) for (s, k) in freqs], t => weight(t))
+  while length(queue) > 1 {
+    let a = queue[1]
+    let b = queue[2]
+    let merged = branch(a, b, weight(a) + weight(b))
+    let rest = listFrom(drop(queue, 2))
+    let lighter = [t for t in rest if weight(t) <= weight(merged)]
+    let heavier = [t for t in rest if weight(t) > weight(merged)]
+    queue = [...lighter, merged, ...heavier]
+  }
+  queue[1]
+}
+
+/// The depth of each leaf: the code length of its symbol.
+function codeLengths(
+  t: htree,
+  depth: integer = 0,
+) -> list<tuple<integer, integer>> {
+  match t {
+    leaf(s, _) => [(s, max(depth, 1))]
+    branch(l, r, _) =>
+      [...codeLengths(l, depth + 1), ...codeLengths(r, depth + 1)]
+  }
+}
+
+/// Canonical codes (RFC 1951, 3.2.2): symbols sorted by (length, symbol) get
+/// consecutive codes, shifted left when the length grows.
+function canonicalCodes(
+  lengths: list<tuple<integer, integer>>
+) -> dictionary<string> {
+  let ordered =
+    sort(lengths, (a, b) => a[2] < b[2] or (a[2] == b[2] and a[1] < b[1]))
+  let codes: dictionary<string> = {}
+  let code = 0
+  let prevLen = ordered[1][2]
+  for (s, l) in ordered {
+    code = code * 2^(l - prevLen)
+    codes[String(s)] = integerString(code, 2, l)
+    code += 1
+    prevLen = l
+  }
+  codes
+}
+
+function huffmanEncode(xs: list<integer>) -> tuple<dictionary<string>, string> {
+  let codes = canonicalCodes(codeLengths(huffmanTree(frequencies(xs))))
+  (codes, stringJoin([codes[String(x)] for x in xs]))
+}
+
+/// Decode by reading bits until they spell a code; canonical codes are prefix-free.
+function huffmanDecode(
+  codes: dictionary<string>,
+  bits: string,
+) -> list<integer> {
+  let bySymbol = {codes[s]: numberFrom(s) for s in keys(codes)}
+  let out: list<integer> = []
+  let current = ""
+  for b in characters(bits) {
+    current = "{current}{b}"
+    let s = bySymbol[current]
+    if not isMissing(s) {
+      out = [...out, s]
+      current = ""
+    }
+  }
+  out
+}
+
+// RFC 1951, 3.2.2: lengths (3, 3, 3, 3, 3, 2, 4, 4) for A..H give these codes.
+let deflateExample = canonicalCodes([
+  (1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 2), (7, 4), (8, 4),
+])
+check("RFC 1951 canonical codes", values(deflateExample), [
+  "010", "011", "100", "101", "110", "00", "1110", "1111",
+])
+
+let (abraCodes, abraBits) = huffmanEncode(bytes(abra))
+// Python heapq Huffman: optimal total lengths 23, 59 and 149 bits.
+check("Huffman bits abracadabra", length(abraBits), 23)
+check("Huffman bits TOBEOR...", length(huffmanEncode(bytes(tobe))[2]), 59)
+let (rainCodes, rainBits) = huffmanEncode(bytes(rain))
+check("Huffman bits rain", length(rainBits), 149)
+check("Huffman round trip", text(huffmanDecode(rainCodes, rainBits)), rain)
+// Kraft equality: a complete prefix code has Σ 2^-l = 1, exactly.
+check("Kraft sum", sum([2^(-length(c)) for c in values(rainCodes)]), 1)
+// Shannon: n·H <= Huffman bits < n·(H + 1).
+let nH = N(length(rain) * entropy(bytes(rain)))
+check(
+  "Huffman within entropy bounds",
+  nH <= length(rainBits) and length(rainBits) < nH + length(rain),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// LZSS: LZ77 with literals and back references
+// ---------------------------------------------------------------------------
+
+type lzToken = lit(b: integer) | backref(offset: integer, size: integer)
+
+const Window = 4096
+const MinMatch = 3
+const MaxMatch = 18
+
+/// The longest match for position i in the window before it; the nearest wins a tie.
+function longestMatch(
+  data: list<integer>,
+  i: integer,
+) -> tuple<integer, integer> {
+  let best = (0, 0)
+  for j in max(1, i - Window)..i - 1 {
+    let l = 0
+    while l < MaxMatch
+        and i + l <= length(data)
+        and data[j + l] == data[i + l] {
+      l += 1
+    }
+    if l > best[1] or (l == best[1] and l > 0 and i - j < best[2]) {
+      best = (l, i - j)
+    }
+  }
+  best
+}
+
+function lzssEncode(data: list<integer>) -> list<lzToken> {
+  let out: list<lzToken> = []
+  let i = 1
+  while i <= length(data) {
+    let (l, off) = longestMatch(data, i)
+    if l >= MinMatch {
+      out = [...out, backref(off, l)]
+      i += l
+    } else {
+      out = [...out, lit(data[i])]
+      i += 1
+    }
+  }
+  out
+}
+
+/// A back reference may overlap the bytes it produces, so copy one byte at a time.
+function lzssDecode(tokens: list<lzToken>) -> list<integer> {
+  let out: list<integer> = []
+  for t in tokens {
+    match t {
+      lit(b) => { out = [...out, b] }
+      backref(off, n) =>
+        { for k in 1..n { out = [...out, out[length(out) - off + 1]] } }
+    }
+  }
+  out
+}
+
+// Python, the same greedy algorithm: "abracadabra" is 7 literals then (7, 4).
+let abraTokens = lzssEncode(bytes(abra))
+check("LZSS tokens abracadabra", abraTokens, [
+  lit(97),
+  lit(98),
+  lit(114),
+  lit(97),
+  lit(99),
+  lit(97),
+  lit(100),
+  backref(7, 4),
+])
+let rainTokens = lzssEncode(bytes(rain))
+check(
+  "LZSS token counts rain",
+  (length(rainTokens), count(rainTokens, t => t is backref)),
+  (28, 6),
+)
+check("LZSS round trip rain", text(lzssDecode(rainTokens)), rain)
+check(
+  "LZSS overlapping copy",
+  lzssDecode([lit(120), lit(121), backref(2, 7)]),
+  bytes("xyxyxyxyx"),
+)
+
+// ---------------------------------------------------------------------------
+// LZW
+// ---------------------------------------------------------------------------
+
+/// Codes 0..255 are the single bytes; each new code is the last string plus one byte.
+function lzwEncode(s: string) -> list<integer> {
+  let dict: dictionary<integer> =
+    dictionaryFrom([(stringFrom(k), k) for k in 0..255])
+  let next: integer = 256
+  let w = ""
+  let out: list<integer> = []
+  for c in characters(s) {
+    let wc = "{w}{c}"
+    if not isMissing(dict[wc]) {
+      w = wc
+    } else {
+      out = [...out, dict[w]]
+      // workaround (CE-3092): `length(keys(dict))` is typed `integer | signed_infinity`
+      dict[wc] = next
+      next += 1
+      w = String(c)
+    }
+  }
+  if w != "" { out = [...out, dict[w]] }
+  out
+}
+
+/// The decoder rebuilds the dictionary one step behind; a code that is not yet
+/// known can only be the previous string plus its own first character.
+function lzwDecode(codes: list<integer>) -> string {
+  let table: list<string> = [stringFrom(k) for k in 0..255]
+  let prev = table[codes[1] + 1]
+  let parts = [prev]
+  for code in drop(codes, 1) {
+    let entry =
+      table[code + 1] if code < length(table) else "{prev}{characters(prev)[1]}"
+    parts = [...parts, entry]
+    table = [...table, "{prev}{characters(entry)[1]}"]
+    prev = entry
+  }
+  stringJoin(parts)
+}
+
+// Rosetta Code "LZW compression" and Python: the classic output.
+let tobeCodes = lzwEncode(tobe)
+check("LZW TOBEORNOT codes", tobeCodes, [
+  84, 79, 66, 69, 79, 82, 78, 79, 84, 256, 258, 260, 265, 259, 261, 263,
+])
+check("LZW round trip TOBEORNOT", lzwDecode(tobeCodes), tobe)
+check("LZW code count rain", length(lzwEncode(rain)), 32)
+// "aaaaaaa" exercises the code-not-yet-in-table case of the decoder.
+check("LZW KwKwK case", lzwDecode(lzwEncode("aaaaaaa")), "aaaaaaa")
+
+// ---------------------------------------------------------------------------
+// Burrows-Wheeler transform and move-to-front
+// ---------------------------------------------------------------------------
+
+/// The last column of the sorted rotations, and the 1-based row of the input.
+function bwt(s: string) -> tuple<string, integer> {
+  let cs = characters(s)
+  let n = length(cs)
+  let rotations = [stringJoin(rotateLeft(cs, k)) for k in 0..n - 1]
+  let order =
+    sort(1..n, (a, b) => stringCompare(rotations[a], rotations[b]) < 0)
+  (stringJoin([cs[(k - 2) % n + 1] for k in order]), indexOf(order, 1))
+}
+
+/// Inverse BWT by the LF mapping: a stable sort of the last column gives the first.
+function ibwt(last: string, row: integer) -> string {
+  let ls = characters(last)
+  let n = length(ls)
+  let order = sort(
+    1..n,
+    (a, b) => stringCompare(ls[a], ls[b]) < 0 or (ls[a] == ls[b] and a < b),
+  )
+  let p = row
+  let out = []
+  for _ in 1..n {
+    p = order[p]
+    out = [...out, ls[p]]
+  }
+  stringJoin(out)
+}
+
+/// Move-to-front: each byte becomes its position in a list of recent bytes.
+function mtfEncode(xs: list<integer>) -> list<integer> {
+  let alphabet = listFrom(0..255)
+  let out: list<integer> = []
+  for x in xs {
+    let i = indexOf(alphabet, x)
+    out = [...out, i - 1]
+    alphabet = [x, ...take(alphabet, i - 1), ...drop(alphabet, i)]
+  }
+  out
+}
+
+function mtfDecode(ks: list<integer>) -> list<integer> {
+  let alphabet = listFrom(0..255)
+  let out: list<integer> = []
+  for k in ks {
+    let x = alphabet[k + 1]
+    out = [...out, x]
+    alphabet = [x, ...take(alphabet, k), ...drop(alphabet, k + 1)]
+  }
+  out
+}
+
+// Python, sorted rotations: banana -> ("nnbaaa", row 4); abracadabra -> ("rdarcaaaabb", 3).
+check("BWT banana", bwt("banana"), ("nnbaaa", 4))
+check("BWT abracadabra", bwt(abra), ("rdarcaaaabb", 3))
+check("inverse BWT", ibwt(...bwt(rain)), rain)
+check("MTF of BWT(banana)", mtfEncode(bytes("nnbaaa")), [110, 0, 99, 99, 0, 0])
+check("MTF round trip", text(mtfDecode(mtfEncode(bytes(rain)))), rain)
+// The point of BWT + MTF: more zeros (repeats) after the transform than before.
+let (rainLast, _) = bwt(rain)
+check(
+  "BWT makes MTF zeros",
+  count(mtfEncode(bytes(rainLast)), 0) > count(mtfEncode(bytes(rain)), 0),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// Elias gamma: a universal code for the MTF output
+// ---------------------------------------------------------------------------
+
+/// floor(log2 n) zeros, then n in binary: small numbers get short codes.
+function gammaEncode(n: integer) -> string {
+  let b = integerString(n, 2)
+  "{stringRepeat("0", length(b) - 1)}{b}"
+}
+
+/// Read a sequence of gamma codes: z zeros announce z + 1 more bits.
+function gammaDecode(bits: string) -> list<integer> {
+  let cs = characters(bits)
+  let out: list<integer> = []
+  let i = 1
+  while i <= length(cs) {
+    let z = 0
+    while cs[i + z] == "0" { z += 1 }
+    out = [...out, numberFrom(stringJoin(cs[i + z..i + 2 * z]), 2)]
+    i += 2 * z + 1
+  }
+  out
+}
+
+/// BWT, MTF, then gamma codes of k + 1 (gamma has no code for 0).
+gammaBits(ks: list<integer>) = stringJoin([gammaEncode(k + 1) for k in ks])
+
+// Wikipedia, "Elias gamma coding": 1, 010, 00101, 0001001, 000010001.
+check(
+  "gamma codes",
+  [gammaEncode(n) for n in [1, 2, 5, 9, 17]],
+  ["1", "010", "00101", "0001001", "000010001"],
+)
+check(
+  "gamma round trip",
+  gammaDecode(stringJoin([gammaEncode(n) for n in 1..40])),
+  listFrom(1..40),
+)
+// Python: 259 bits after BWT + MTF, 333 bits with MTF alone (raw text: 344).
+let rainGamma = gammaBits(mtfEncode(bytes(rainLast)))
+check(
+  "BWT + MTF + gamma size",
+  (length(rainGamma), length(gammaBits(mtfEncode(bytes(rain))))),
+  (259, 333),
+)
+check(
+  "BWT + MTF + gamma round trip",
+  ibwt(text(mtfDecode([k - 1 for k in gammaDecode(rainGamma)])), bwt(rain)[2]),
+  rain,
+)
+
+// ---------------------------------------------------------------------------
+// Arithmetic coding with exact rationals
+// ---------------------------------------------------------------------------
+
+type alias model = list<tuple<integer, rational, rational>>
+
+/// The cumulative interval [low, high) of each symbol, in symbol order.
+function makeModel(xs: list<integer>) -> model {
+  let n = length(xs)
+  let freqs = sort(frequencies(xs), (a, b) => a[1] < b[1])
+  let highs = scan([k / n for (_, k) in freqs], (a, b) => a + b)
+  [
+    (s, highs[i] - k / n, highs[i])
+    for i in 1..length(freqs), (s, k) in [freqs[i]]
+  ]
+}
+
+/// Narrow [0, 1) once per symbol; the width that remains is Π p(symbol).
+function arithInterval(
+  xs: list<integer>,
+  m: model,
+) -> tuple<rational, rational> {
+  let lo = 0
+  let hi = 1
+  for x in xs {
+    let (_, a, b) = first(filter(m, e => e[1] == x))
+    let w = hi - lo
+    (lo, hi) := (lo + w * a, lo + w * b)
+  }
+  (lo, hi)
+}
+
+/// The shortest binary fraction m / 2^k in [lo, hi): the code is m in k bits.
+function shortestDyadic(lo: rational, hi: rational) -> tuple<integer, integer> {
+  let k = 1
+  while ceil(lo * 2^k) / 2^k >= hi { k += 1 }
+  (k, ceil(lo * 2^k))
+}
+
+function arithDecode(v: rational, n: integer, m: model) -> list<integer> {
+  let lo = 0
+  let hi = 1
+  let out: list<integer> = []
+  for _ in 1..n {
+    let w = hi - lo
+    let (s, a, b) =
+      first(filter(m, e => lo + w * e[2] <= v and v < lo + w * e[3]))
+    out = [...out, s]
+    (lo, hi) := (lo + w * a, lo + w * b)
+  }
+  out
+}
+
+let abraModel = makeModel(bytes(abra))
+let (abraLo, abraHi) = arithInterval(bytes(abra), abraModel)
+// Python fractions: the interval of "abracadabra" and its shortest code.
+check("arithmetic low end", abraLo, 7231059615 / 25937424601)
+check("arithmetic high end", abraHi, 79541705765 / 285311670611)
+check(
+  "arithmetic width = product of probabilities",
+  abraHi - abraLo,
+  product(
+    [k / 11 for (_, k) in frequencies(bytes(abra))]^[
+      k
+      for (_, k) in frequencies(bytes(abra))
+    ]
+  ),
+)
+let (abraK, abraM) = shortestDyadic(abraLo, abraHi)
+check("arithmetic code length and value", (abraK, abraM), (22, 1169325))
+check(
+  "arithmetic round trip",
+  text(arithDecode(abraM / 2^abraK, 11, abraModel)),
+  abra,
+)
+// The code length is within 2 bits of the information content -log2(width).
+check("arithmetic length bound", abraK <= N(-log2(abraHi - abraLo)) + 2, true)
+check(
+  "arithmetic banana",
+  shortestDyadic(...arithInterval(bytes("banana"), makeModel(bytes("banana")))),
+  (8, 145),
+)
+
+// ---------------------------------------------------------------------------
+// Hamming(7,4)
+// ---------------------------------------------------------------------------
+
+// Bit positions 1..7 are p1 p2 d1 p3 d2 d3 d4; parity bit p_k covers the
+// positions whose index has bit k set.
+function hammingEncode(d: list<integer>) -> list<integer> {
+  let (d1, d2, d3, d4) = (d[1], d[2], d[3], d[4])
+  [d1 + d2 + d4, d1 + d3 + d4, d1, d2 + d3 + d4, d2, d3, d4] % 2
+}
+
+/// The syndrome is the 1-based position of a single flipped bit, or 0.
+function hammingDecode(c: list<integer>) -> list<integer> {
+  let s1 = (c[1] + c[3] + c[5] + c[7]) % 2
+  let s2 = (c[2] + c[3] + c[6] + c[7]) % 2
+  let s3 = (c[4] + c[5] + c[6] + c[7]) % 2
+  let pos = s1 + 2 * s2 + 4 * s3
+  let fixed = c if pos == 0 else replaceAt(c, pos, 1 - c[pos])
+  [fixed[3], fixed[5], fixed[6], fixed[7]]
+}
+
+flip(c: list<integer>, k: integer) = replaceAt(c, k, 1 - c[k])
+
+// Python with the same bit layout.
+check("Hamming encode 1011", hammingEncode([1, 0, 1, 1]), [0, 1, 1, 0, 0, 1, 1])
+check("Hamming encode 0110", hammingEncode([0, 1, 1, 0]), [1, 1, 0, 0, 1, 1, 0])
+let nibbles = [integerDigits(k, 2, 4) for k in 0..15]
+// Every one of the 16 × 7 single-bit errors is corrected.
+check(
+  "Hamming corrects every single error",
+  count([
+    1
+    for d in nibbles, k in 1..7
+    if not isTrue(hammingDecode(flip(hammingEncode(d), k)) == d)
+  ]),
+  0,
+)
+// The code has minimum distance 3: no two codewords differ in fewer than 3 bits.
+check(
+  "Hamming minimum distance",
+  min([
+    sum((hammingEncode(a) + hammingEncode(b)) % 2)
+    for a in nibbles, b in nibbles
+    if a != b
+  ]),
+  3,
+)
+
+// ---------------------------------------------------------------------------
+// CRC-32
+// ---------------------------------------------------------------------------
+
+const Poly = 3988292384    // 0xEDB88320, the reflected IEEE 802.3 polynomial
+const AllOnes = 4294967295 // 0xFFFFFFFF
+
+// workaround (CE-3102): Epsil has no bitwise operators, so xor goes through the binary digits.
+bxor(a: integer, b: integer) =
+  fromDigits((integerDigits(a, 2, 32) + integerDigits(b, 2, 32)) % 2, 2)
+
+/// Reflected CRC-32, one bit at a time.
+function crc32(data: list<integer>) -> integer {
+  let crc = AllOnes
+  for byte in data {
+    crc = bxor(crc, byte)
+    for _ in 1..8 {
+      crc = bxor(floor(crc / 2), Poly) if crc % 2 == 1 else floor(crc / 2)
+    }
+  }
+  bxor(crc, AllOnes)
+}
+
+// The check value of CRC-32 (the catalogue of parametrised CRC algorithms):
+// CRC-32("123456789") = 0xCBF43926; zlib.crc32 gives the other two.
+check(
+  "CRC-32 check value",
+  integerString(crc32(bytes("123456789")), 16),
+  "cbf43926",
+)
+check("CRC-32 abracadabra", crc32(bytes(abra)), 401275319)
+// A single flipped bit always changes the CRC.
+check(
+  "CRC-32 detects a bit flip",
+  crc32(bytes("123456788")) != crc32(bytes("123456789")),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// All codecs as values: one round-trip table
+// ---------------------------------------------------------------------------
+
+type codec = record{name: string, enc: (list<integer>) -> any, dec: (any) -> list<integer>}
+function codec(name: string, enc, dec) { {name, enc, dec} }
+
+let codecs = [
+  codec("rle", rleEncode, rs => rleDecode(rs)),
+  codec("huffman", huffmanEncode, p => huffmanDecode(...p)),
+  codec("lzss", lzssEncode, lzssDecode),
+  codec("lzw", bs => lzwEncode(text(bs)), cs => bytes(lzwDecode(cs))),
+  codec(
+    "bwt+mtf",
+    bs => {
+      let (last, row) = bwt(text(bs))
+      (row, mtfEncode(bytes(last)))
+    },
+    p => bytes(ibwt(text(mtfDecode(p[2])), p[1])),
+  ),
+  codec(
+    "hamming",
+    bs => [
+      hammingEncode(integerDigits(b, 2, 8)[take4])
+      for b in bs, take4 in [1..4, 5..8]
+    ],
+    cs => [
+      fromDigits(
+        [...hammingDecode(cs[2 * k - 1]), ...hammingDecode(cs[2 * k])],
+        2,
+      )
+      for k in 1..length(cs) / 2
+    ],
+  ),
+]
+let samples = [abra, tobe, rain, "a", "aaaaaaaaaa"]
+// `isTrue`: a guard that stays undecided would leave the pair out of the list
+let broken = [
+  (c.name, s)
+  for c in codecs, s in samples
+  if not isTrue(c.dec(c.enc(bytes(s))) == bytes(s))
+]
+check("every codec round-trips every sample", broken, [])
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "47 passed, 0 failed"

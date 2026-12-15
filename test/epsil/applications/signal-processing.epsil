@@ -1,0 +1,621 @@
+// Signal Processing: Fourier Transforms, Filters, Spectra and Wavelets
+//
+// A small digital-signal-processing toolkit in the spirit of `scipy.signal`
+// and `numpy.fft`: the discrete Fourier transform (exact and numeric), a
+// recursive radix-2 FFT, Bluestein's chirp-z algorithm for any length, the
+// inverse transform, direct and FFT convolution, the generalized-cosine and
+// Kaiser windows, windowed-sinc FIR design (`scipy.signal.firwin`),
+// Butterworth low-pass design as a cascade of biquads by the bilinear
+// transform (`scipy.signal.butter`), frequency response (`freqz`), filtering
+// (`lfilter`, `sosfilt`), the Goertzel algorithm, a short-time Fourier
+// spectrogram, autocorrelation and pitch detection, FFT resampling
+// (`scipy.signal.resample`), and the Haar and Daubechies-4 wavelet
+// transforms. Complex numbers are used throughout.
+//
+// Inspiration: scipy.signal and numpy.fft; Oppenheim & Schafer,
+// "Discrete-Time Signal Processing"; R. Bristow-Johnson's audio EQ cookbook;
+// I. Daubechies, "Ten Lectures on Wavelets". Expected values come from
+// numpy 1.x / scipy 1.x or from a
+// mathematical identity named at the check.
+
+let passed = 0
+let failures = []
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+/// Largest absolute difference between two lists of the same length.
+maxDiff(a: list, b: list) = max(abs(N(a) - N(b)))
+
+// ---------------------------------------------------------------------------
+// 1. The discrete Fourier transform, from the definition
+// ---------------------------------------------------------------------------
+
+/// X[k] = Σ x[j] e^(sign·2πi·jk/n). With exact input and sign = -1 the
+/// twiddle factors stay exact roots of unity.
+function dft(x: list, sign = -1) {
+  let n = length(x)
+  [
+    sum([x[j + 1] * exp(sign * 2 * pi * i * j * k / n) for j in 0..n - 1])
+    for k in 0..n - 1
+  ]
+}
+
+// numpy.fft.fft([1, 2, 0, -1]) = [2, 1-3j, 0, 1+3j]: with n = 4 the roots
+// of unity are ±1, ±i, so the exact transform is a list of Gaussian integers.
+check("dft4 exact", dft([1, 2, 0, -1]), [2, 1 - 3i, 0, 1 + 3i])
+
+// n = 8 brings in sqrt(2)/2; numpy: X[1] = 0.8284271247461903+2j,
+// X[3] = -4.82842712474619-2j. Exactly, X[1] = 2·sqrt(2) - 2 + 2i.
+let x8 = [1, 2, 0, -1, 3, 0, 2, 1]
+let X8 = dft(x8)
+check("dft8 X1 exact", simplify(X8[2] - (2 * sqrt(2) - 2 + 2i)), 0)
+checkNear("dft8 X3", X8[4], -4.82842712474619 - 2i)
+
+// ---------------------------------------------------------------------------
+// 2. Radix-2 FFT, Bluestein for any length, and the inverse
+// ---------------------------------------------------------------------------
+
+isPowerOfTwo(n: integer) = n >= 1 and 2^round(log(n, 2)) == n
+
+function nextPowerOfTwo(n: integer) -> integer {
+  let m = 1
+  while m < n { m = 2 * m }
+  m
+}
+
+/// Cooley–Tukey decimation in time. The length must be a power of two.
+function fftRadix2(x: list) -> list {
+  let n = length(x)
+  if n == 1 {
+    x
+  } else {
+    let half = n / 2
+    let evens = fftRadix2([x[2 * k - 1] for k in 1..half])
+    let odds = fftRadix2([x[2 * k] for k in 1..half])
+    let twiddled = [exp(-2.0 * pi * i * (k - 1) / n) * odds[k] for k in 1..half]
+    [...(evens + twiddled), ...(evens - twiddled)]
+  }
+}
+
+/// Bluestein's chirp-z algorithm: a DFT of any length n as a circular
+/// convolution of length m >= 2n - 1, m a power of two.
+function bluestein(x: list) -> list {
+  let n = length(x)
+  let m = nextPowerOfTwo(2 * n - 1)
+  let chirp = [exp(-1.0 * pi * i * k^2 / n) for k in 0..n - 1]
+  let a = [...(x * chirp), ...zeros(m - n)]
+  // b[k] = conj(chirp[k]) for k < n, and wraps around for the negative k
+  let b = [
+    conjugate(chirp[k + 1]) if k < n else (
+      conjugate(chirp[m - k + 1]) if k > m - n else 0
+    )
+    for k in 0..m - 1
+  ]
+  let c = ifft(fftRadix2(a) * fftRadix2(b))
+  chirp * take(c, n)
+}
+
+/// The forward transform of any length.
+fft(x: list) = fftRadix2(x) if isPowerOfTwo(length(x)) else bluestein(x)
+
+/// The inverse transform through the forward one: conj(fft(conj(X))) / n.
+ifft(xs: list) = conjugate(fft(conjugate(xs))) / length(xs)
+
+// A test signal of 64 samples: two bin-centered tones and one off-bin tone.
+let n64 = 0..63
+let x64 = sin(2.0 * pi * 5 * n64 / 64)
+  + 0.5 * cos(2.0 * pi * 12 * n64 / 64)
+  + 0.25 * sin(0.7 * n64)
+let X64 = fft(x64)
+// numpy.fft.fft(x)[5], [12], [20]
+checkNear("fft64 bin 5", X64[6], 0.12621780333093263 - 32.3671878249898i)
+checkNear("fft64 bin 12", X64[13], 15.84219515652359 + 0.2204715338837669i)
+checkNear("fft64 bin 20", X64[21], -0.11337937278709287 + 0.07342330789087606i)
+// A real signal has a Hermitian spectrum: X[n-k] = conj(X[k]).
+checkNear(
+  "hermitian symmetry",
+  maxDiff(X64[2..32], conjugate(reverse(X64[34..64]))),
+  0,
+)
+// Parseval: Σ|x|² = Σ|X|² / n.
+checkNear("parseval", sum(abs(x64)^2), sum(abs(X64)^2) / 64)
+checkNear("ifft round trip", maxDiff(real(ifft(X64)), x64), 0)
+// The radix-2 FFT agrees with the definition on a length of 16.
+let x16 = [
+  cos(2.0 * pi * k / 16) + 0.5 * sin(2.0 * pi * 3 * k / 16) + 0.3
+  for k in 0..15
+]
+checkNear("fft = dft (n = 16)", maxDiff(fft(x16), N(dft(x16))), 0)
+
+// Bluestein on lengths that are not powers of two.
+// numpy.fft.fft([(k*k) % 7 - 3 for k in range(12)])[2] = -6+3.464101615137755j
+let y12 = [k^2 % 7 - 3 for k in 0..11]
+let Y12 = fft(y12)
+checkNear("bluestein n = 12, bin 2", Y12[3], -6 + 3.464101615137755i)
+checkNear(
+  "bluestein n = 12, bin 7",
+  Y12[8],
+  1.3660254037844386 - 3.098076211353316i,
+)
+// The exact value of bin 2 is -6 + 2·sqrt(3)·i (sum of a 12th-root series).
+check(
+  "bluestein n = 12, exact bin 2",
+  simplify(dft(y12)[3]),
+  -6 + 2 * sqrt(3) * i,
+)
+let z10 = [cos(0.4 * k) + k % 3 for k in 0..9]
+// numpy.fft.fft(z)[3]
+checkNear(
+  "bluestein n = 10, bin 3",
+  fft(z10)[4],
+  -3.480434827959449 - 3.129170166873882i,
+)
+checkNear("bluestein inverse n = 10", maxDiff(real(ifft(fft(z10))), z10), 0)
+
+// ---------------------------------------------------------------------------
+// 3. Convolution
+// ---------------------------------------------------------------------------
+
+/// Full linear convolution from the definition (exact on exact input).
+function convolve(a: list, b: list) -> list {
+  let na = length(a)
+  let nb = length(b)
+  [
+    sum([a[j] * b[k - j + 1] for j in max(1, k - nb + 1)..min(k, na)])
+    for k in 1..na + nb - 1
+  ]
+}
+
+/// The same through the FFT: zero-pad to a power of two, multiply, invert.
+function fftConvolve(a: list, b: list) -> list {
+  let n = length(a) + length(b) - 1
+  let m = nextPowerOfTwo(n)
+  let pad = v => [...v, ...zeros(m - length(v))]
+  take(real(ifft(fftRadix2(pad(a)) * fftRadix2(pad(b)))), n)
+}
+
+// numpy.convolve([1, 2, 3], [1, -1, 2]) = [1, 1, 3, 1, 6]
+check("convolve exact", convolve([1, 2, 3], [1, -1, 2]), [1, 1, 3, 1, 6])
+// Polynomial product: (1 + x)^3 has the binomial coefficients.
+check("convolve binomial", convolve(convolve([1, 1], [1, 1]), [1, 1]), [
+  1, 3, 3, 1,
+])
+let ca = [N(sin(k)) for k in 0..19]
+let cb = [1 / (k + 1) for k in 0..12]
+let cfft = fftConvolve(ca, cb)
+// numpy.convolve(a, b)[10] and [25], length 32
+check("fftconvolve length", length(cfft), 32)
+checkNear("fftconvolve c[10]", cfft[11], 0.03507255626186001)
+checkNear("fftconvolve c[25]", cfft[26], -0.03408642045643946)
+checkNear("fftconvolve = convolve", maxDiff(cfft, convolve(ca, cb)), 0)
+
+// ---------------------------------------------------------------------------
+// 4. Windows
+// ---------------------------------------------------------------------------
+
+/// The windows of scipy.signal.windows, as a closed sum type. The
+/// generalized-cosine windows carry exact coefficients.
+type window = rectangular | hann | hamming | blackman | kaiser(beta: real)
+
+function cosineTerms(w: window) -> list {
+  match w {
+    rectangular() => [1]
+    hann() => [1 / 2, 1 / 2]
+    hamming() => [27 / 50, 23 / 50]
+    blackman() => [21 / 50, 1 / 2, 2 / 25]
+    kaiser(_) => []
+  }
+}
+
+/// The m values of a window; `symmetric` as scipy's `sym` (a filter-design
+/// window), otherwise periodic (a spectral-analysis window).
+function windowValues(w: window, m: integer, symmetric = true) -> list {
+  let span = m - 1 if symmetric else m
+  match w {
+    kaiser(beta) => [
+      besselI(0, beta * sqrt(1 - (2 * k / span - 1)^2)) / besselI(0, beta)
+      for k in 0..m - 1
+    ]
+    _ => {
+      let terms = cosineTerms(w)
+      [
+        sum([
+          (-1)^j * terms[j + 1] * cos(2 * pi * j * k / span)
+          for j in 0..length(terms) - 1
+        ])
+        for k in 0..m - 1
+      ]
+    }
+  }
+}
+
+// scipy.signal.windows.hann(5) = [0, 0.5, 1, 0.5, 0], exactly.
+check("hann(5) exact", windowValues(hann(), 5), [0, 1 / 2, 1, 1 / 2, 0])
+// blackman(9)[2] = 0.34 = 21/50 - 2/25 exactly (cos(pi/2) = 0, cos(pi) = -1)
+check("blackman(9)[2] exact", windowValues(blackman(), 9)[3], 17 / 50)
+checkNear("hamming(8)[1]", windowValues(hamming(), 8)[2], 0.25319469114498266)
+check("hann(8, sym=False)[2]", windowValues(hann(), 8, false)[3], 1 / 2)
+checkNear("kaiser(9, 5)[1]", windowValues(kaiser(5), 9)[2], 0.23054433409868888)
+check("rectangular", windowValues(rectangular(), 4), [1, 1, 1, 1])
+
+// ---------------------------------------------------------------------------
+// 5. Windowed-sinc FIR design (scipy.signal.firwin)
+// ---------------------------------------------------------------------------
+
+/// Low-pass FIR with `taps` coefficients and cutoff given as a fraction of
+/// the Nyquist frequency, scaled to unit gain at DC as firwin does.
+// workaround: a default value cannot be a variant such as hamming()
+function firwin(taps: integer, cutoff: real, w: window) -> list {
+  let alpha = (taps - 1) / 2
+  // sinc is the unnormalized sin(x)/x, numpy.sinc is sin(πx)/(πx)
+  let ideal = [cutoff * sinc(pi * cutoff * (k - alpha)) for k in 0..taps - 1]
+  let h = N(ideal * windowValues(w, taps))
+  h / sum(h)
+}
+
+let h21 = firwin(21, 0.25, hamming())
+// scipy.signal.firwin(21, 0.25): h[10] (center), h[7], h[0]
+checkNear("firwin center", h21[11], 0.24899900098365602)
+checkNear("firwin h[7]", h21[8], 0.060556509822468976)
+checkNear("firwin h[0]", h21[1], 0.0025362829972155267)
+// Linear phase: the taps are symmetric.
+check("firwin symmetric", maxDiff(h21, reverse(h21)) < 1e-15, true)
+
+// ---------------------------------------------------------------------------
+// 6. Butterworth design as biquad sections; frequency response
+// ---------------------------------------------------------------------------
+
+/// One second-order section, normalized so that a0 = 1.
+type biquad = tuple<b0: number, b1: number, b2: number, a1: number, a2: number>
+
+/// A low-pass Butterworth of even order, cutoff `wn` as a fraction of
+/// Nyquist: the analog sections s² + 2 sin((2k-1)π/2n) s + 1, mapped by the
+/// bilinear transform with the cutoff prewarped to K = tan(π·wn/2).
+function butterworth(order: integer, wn) -> list {
+  let K = tan(pi * wn / 2)
+  [
+    do {
+      let c = 2 * sin((2 * k - 1) * pi / (2 * order))
+      let a0 = 1 + c * K + K^2
+      biquad(
+        K^2 / a0,
+        2 * K^2 / a0,
+        K^2 / a0,
+        (2 * K^2 - 2) / a0,
+        (1 - c * K + K^2) / a0,
+      )
+    }
+    for k in 1..order / 2
+  ]
+}
+
+/// Transfer-function coefficients (b, a) of a cascade, by polynomial product.
+function cascadeCoefficients(sections: list) {
+  let b = [1]
+  let a = [1]
+  for s in sections {
+    b = convolve(b, [s.b0, s.b1, s.b2])
+    a = convolve(a, [1, s.a1, s.a2])
+  }
+  (b, a)
+}
+
+/// H(e^{iω}) of a cascade.
+freqz(sections: list, w) = product([
+  (s.b0 + s.b1 * exp(-i * w) + s.b2 * exp(-2i * w))
+    / (1 + s.a1 * exp(-i * w) + s.a2 * exp(-2i * w))
+  for s in sections
+])
+
+// With wn = 1/4, K = tan(π/8) = sqrt(2) - 1 and the second-order filter has
+// a2 = 1/3 exactly; scipy.signal.butter(2, 0.25) gives a2 = 0.33333333333333326.
+let bw2 = butterworth(2, 1 / 4)
+check("butter2 a2 exact", simplify(bw2[1].a2), 1 / 3)
+// scipy: b = [0.0976310729378175, 0.195262145875635, 0.0976310729378175],
+//        a = [1, -0.9428090415820631, 0.33333333333333326]
+checkNear("butter2 b0", bw2[1].b0, 0.0976310729378175)
+checkNear("butter2 a1", bw2[1].a1, -0.9428090415820631)
+
+let bw4 = N(butterworth(4, 0.25))
+let bw2n = N(bw2)
+let (b4, a4) = cascadeCoefficients(bw4)
+// scipy.signal.butter(4, 0.25): b[0], a[2], a[4]
+checkNear("butter4 b0", b4[1], 0.010209480791203138)
+checkNear("butter4 a2", a4[3], 1.735860709208886)
+checkNear("butter4 a4", a4[5], 0.1203895998962444)
+// Unit gain at DC; |H| = 1/sqrt(2) at the cutoff, for any order.
+checkNear("butter4 DC gain", freqz(bw4, 0), 1)
+checkNear("butter4 -3 dB at cutoff", abs(freqz(bw4, 0.25 * pi)), 1 / sqrt(2))
+// scipy.signal.freqz(b2, a2, worN=[0.1*pi]); freqz(b4, a4, worN=[0.4*pi])
+checkNear(
+  "freqz butter2 0.1π",
+  freqz(bw2n, 0.1 * pi),
+  0.8359205069526975 - 0.5294403014619057i,
+)
+checkNear("freqz butter4 0.4π", abs(freqz(bw4, 0.4 * pi)), 0.10506133703389708)
+
+// ---------------------------------------------------------------------------
+// 7. Filtering: lfilter and a streaming cascade with state objects
+// ---------------------------------------------------------------------------
+
+/// Direct form I, as scipy.signal.lfilter with a[1] = 1 and zero state.
+function lfilter(b: list, a: list, x: list) -> list {
+  let y = []
+  for nidx in 1..length(x) {
+    let acc = sum([b[k] * x[nidx - k + 1] for k in 1..min(length(b), nidx)])
+      - sum([a[k] * y[nidx - k + 1] for k in 2..min(length(a), nidx)])
+    y = [...y, acc]
+  }
+  y
+}
+
+/// The two delays of a transposed direct-form-II section, changed in place.
+type delays = object{s1: number, s2: number}
+
+function stepSection(s: biquad, d: delays, v) {
+  let out = s.b0 * v + d.s1
+  d.s1 = s.b1 * v - s.a1 * out + d.s2
+  d.s2 = s.b2 * v - s.a2 * out
+  out
+}
+
+/// scipy.signal.sosfilt: each sample flows through every section in turn.
+function sosfilt(sections: list, x: list) -> list {
+  let state = [delays(s1: 0, s2: 0) for _ in sections]
+  // workaround: a comprehension with effects stays lazy and runs again at
+  // each read of its result, so the samples are collected in a loop (CE-3190)
+  let out = []
+  for u in x {
+    out = [
+      ...out,
+      reduce(
+        1..length(sections),
+        (v, k) => stepSection(sections[k], state[k], v),
+        u,
+      ),
+    ]
+  }
+  out
+}
+
+let (bb2, ab2) = cascadeCoefficients(bw2n)
+let stepResponse = lfilter(bb2, ab2, repeat(1, 8))
+// scipy.signal.lfilter(b, a, ones(8))[:6]
+checkNear(
+  "lfilter step",
+  maxDiff(take(stepResponse, 6), [
+    0.0976310729378175, 0.3849406771185847, 0.7209061516321208,
+    0.9418875706026351, 1.038242358925158, 1.055426051565187,
+  ]),
+  0,
+)
+let impulse = [1, ...zeros(15)]
+let h4 = sosfilt(bw4, impulse)
+// scipy.signal.sosfilt(butter(4, 0.25, output='sos'), impulse)[3], [10]
+checkNear("sosfilt impulse h[3]", h4[4], 0.2642588971657412)
+checkNear("sosfilt impulse h[10]", h4[11], -0.03638997996969022)
+// The cascade and the expanded transfer function filter alike.
+checkNear("sosfilt = lfilter", maxDiff(h4, lfilter(b4, a4, impulse)), 0)
+
+// ---------------------------------------------------------------------------
+// 8. Goertzel: one DFT bin by a second-order recursion
+// ---------------------------------------------------------------------------
+
+/// |Σ x[j] e^(-2πi·f·j/n)|² for a frequency f in bins, not necessarily an
+/// integer.
+function goertzelPower(x: list, f) {
+  let n = length(x)
+  let coeff = 2 * cos(2 * pi * f / n)
+  let s1 = 0
+  let s2 = 0
+  for v in x { (s1, s2) := (v + coeff * s1 - s2, s1) }
+  // with this final step the result is exact for a non-integer f too
+  let w = 2 * pi * f / n
+  let re0 = s1 - s2 * cos(w)
+  let im0 = s2 * sin(w)
+  re0^2 + im0^2
+}
+
+// Identity: at an integer bin it is |X[k]|² of the FFT (numpy: 1047.65077863…)
+checkNear("goertzel bin 5", goertzelPower(x64, 5), abs(X64[6])^2, 1e-8)
+checkNear(
+  "goertzel bin 5 vs numpy",
+  goertzelPower(x64, 5),
+  1047.6507786320456,
+  1e-8,
+)
+// numpy: abs(sum(x * exp(-2j*pi*7.3*n/64)))**2
+checkNear("goertzel f = 7.3", goertzelPower(x64, 7.3), 93.15872535930977, 1e-8)
+
+// ---------------------------------------------------------------------------
+// 9. Spectrogram (short-time Fourier transform)
+// ---------------------------------------------------------------------------
+
+/// Magnitudes |STFT| of the frames of `nper` samples every `hop` samples,
+/// periodic Hann window, one-sided spectrum.
+function spectrogram(x: list, nper: integer, hop: integer) -> list {
+  let w = N(windowValues(hann(), nper, false))
+  let frames = partition(x, nper, hop) |> filter(_, f => length(f) == nper)
+  [take(abs(fft(f * w)), nper / 2 + 1) for f in frames]
+}
+
+// A tone at bin 4 for 128 samples, then one at bin 10 (of a 32-point frame).
+let tsig = [sin(2.0 * pi * (4 if t < 128 else 10) * t / 32) for t in 0..255]
+let spec = spectrogram(tsig, 32, 16)
+// scipy.signal.spectrogram(sig, window='hann', nperseg=32, noverlap=16,
+// detrend=False, mode='magnitude'): argmax per frame (0-based bins)
+check("spectrogram frames", length(spec), 15)
+check("spectrogram peaks", map(f => argMax(f) - 1, spec), [
+  4, 4, 4, 4, 4, 4, 4, 10, 10, 10, 10, 10, 10, 10, 10,
+])
+
+// ---------------------------------------------------------------------------
+// 10. Autocorrelation and pitch detection
+// ---------------------------------------------------------------------------
+
+/// Full autocorrelation, lags -(n-1)..(n-1), as numpy.correlate(x, x, 'full').
+// workaround: listFrom, a lazy reverse(conjugate(x)) argument is 5x slower to index
+acorrFull(x: list) = convolve(x, listFrom(reverse(conjugate(x))))
+
+/// Autocorrelation at lags 0..n-1 by the Wiener–Khinchin theorem: the
+/// inverse transform of the power spectrum, zero-padded against wrap-around.
+function acorrFft(x: list) -> list {
+  let n = length(x)
+  let m = nextPowerOfTwo(2 * n - 1)
+  let X = fftRadix2([...x, ...zeros(m - n)])
+  take(real(ifft(abs(X)^2)), n)
+}
+
+/// Fundamental frequency by the highest autocorrelation peak among the lags
+/// that give a pitch between fmin and fmax. Only those lags are computed.
+function detectPitch(x: list, fs, fmin, fmax) {
+  let n = length(x)
+  let lags = ceil(fs / fmax)..min(floor(fs / fmin), n - 1)
+  // performance: acorrFft(x) for n = 200 takes a 512-point FFT, about 7 s
+  let r = [dot(x[1..n - lag], x[lag + 1..n]) for lag in lags]
+  fs / lags[argMax(r)]
+}
+
+// numpy.correlate([1, 3, -2, 0, 2], same, 'full')
+let acSmall = [1, 3, -2, 0, 2]
+check("autocorrelation", acorrFull(acSmall), [2, 6, -6, -3, 18, -3, -6, 6, 2])
+checkNear(
+  "autocorrelation by FFT",
+  maxDiff(acorrFft(acSmall), [18, -3, -6, 6, 2]),
+  0,
+)
+
+// A harmonic tone of period 20 samples at 8 kHz: its pitch is 400 Hz.
+let fs = 8000 Hz
+let voiced = [
+  N(
+    sin(2 * pi * t / 20)
+      + 0.6 * sin(4 * pi * t / 20 + 0.3)
+      + 0.3 * sin(6 * pi * t / 20 + 1.1)
+  )
+  for t in 0..199
+]
+let pitch = detectPitch(voiced, fs, 100 Hz, 1000 Hz)
+check("pitch", pitch, 400 Hz)
+check("pitch in kHz", unitConvert(pitch, "kHz"), 0.4 kHz)
+
+// ---------------------------------------------------------------------------
+// 11. FFT resampling (scipy.signal.resample)
+// ---------------------------------------------------------------------------
+
+/// Resample a real periodic signal of even length n to m >= n samples by
+/// zero-padding its spectrum; the Nyquist bin is split between ±n/2.
+function resample(x: list, m: integer) -> list {
+  let n = length(x)
+  let X = fft(x)
+  let h = n / 2
+  let Y = [
+    ...X[1..h],
+    X[h + 1] / 2,
+    ...zeros(m - n - 1),
+    X[h + 1] / 2,
+    ...X[h + 2..n],
+  ]
+  real(ifft(Y)) * m / n
+}
+
+let up = resample(x16, 32)
+// scipy.signal.resample(x16, 32)[1], [7], [30]
+checkNear("resample[1]", up[2], 1.5585703969130313)
+checkNear("resample[7]", up[8], 0.07935551586485565)
+checkNear("resample[30]", up[31], 0.7619397662556431)
+// Every second sample of the upsampled signal is an original sample.
+checkNear("resample keeps samples", maxDiff(up[Range(1, 32, 2)], x16), 0)
+
+// ---------------------------------------------------------------------------
+// 12. Wavelets: Haar and Daubechies-4, periodic boundary
+// ---------------------------------------------------------------------------
+
+/// One level of an orthogonal wavelet transform with low-pass filter h:
+/// approximation a[k] = Σ h[j] x[2k + j], detail with g[j] = (-1)^j h[L-1-j].
+function dwtStep(x: list, h: list) {
+  let n = length(x)
+  let L = length(h)
+  let g = [(-1)^j * h[L - j] for j in 0..L - 1]
+  let at = (k, f) => sum([f[j + 1] * x[(2 * k + j) % n + 1] for j in 0..L - 1])
+  ([at(k, h) for k in 0..n / 2 - 1], [at(k, g) for k in 0..n / 2 - 1])
+}
+
+/// The inverse of `dwtStep`: the transpose of the orthogonal analysis matrix.
+function idwtStep(a: list, d: list, h: list) -> list {
+  let n = 2 * length(a)
+  let L = length(h)
+  let g = [(-1)^j * h[L - j] for j in 0..L - 1]
+  let x = zeros(n)
+  for k in 0..length(a) - 1 {
+    for j in 0..L - 1 {
+      let idx = (2 * k + j) % n + 1
+      x[idx] = x[idx] + h[j + 1] * a[k + 1] + g[j + 1] * d[k + 1]
+    }
+  }
+  x
+}
+
+/// The multilevel transform: [coarsest approximation, coarsest detail, …,
+/// finest detail], as pywt.wavedec orders them.
+function wavedec(x: list, h: list, levels: integer) -> list {
+  let a = x
+  let details = []
+  for _ in 1..levels {
+    let (aa, dd) = dwtStep(a, h)
+    details = [dd, ...details]
+    a = aa
+  }
+  [a, ...details]
+}
+
+let haar = [1 / sqrt(2), 1 / sqrt(2)]
+let hv = [4, 6, 10, 12, 8, 6, 5, 5]
+let hc = wavedec(hv, haar, 3)
+// Exact Haar coefficients: numpy gives a3 = 19.798989873223327 = 14·sqrt(2),
+// d3 = 2.8284271247461900 = 2·sqrt(2), d2 = [-6, 2],
+// d1 = [-1.414…, -1.414…, 1.414…, 0] = [-sqrt(2), -sqrt(2), sqrt(2), 0].
+check("haar a3", simplify(hc[1][1]), 14 * sqrt(2))
+check("haar d3", simplify(hc[2][1]), 2 * sqrt(2))
+check("haar d2", simplify(hc[3]), [-6, 2])
+check("haar d1", simplify(hc[4]), [-sqrt(2), -sqrt(2), sqrt(2), 0])
+check("haar energy", simplify(sum(flatten(hc)^2)), sum(hv^2))
+
+// Daubechies-4 low-pass filter, exact.
+let d4 = [1 + sqrt(3), 3 + sqrt(3), 3 - sqrt(3), 1 - sqrt(3)] / (4 * sqrt(2))
+// Orthonormality and the low-pass condition: Σh = sqrt(2), Σh² = 1,
+// Σ h[k] h[k+2] = 0.
+check("d4 sum", simplify(sum(d4)), sqrt(2))
+check("d4 norm", simplify(sum(d4^2)), 1)
+check("d4 shift orthogonal", simplify(d4[1] * d4[3] + d4[2] * d4[4]), 0)
+// Two vanishing moments: the detail of a linear ramp is zero away from the
+// periodic wrap-around (the last coefficient sees the jump from n back to 1).
+let ramp = [N(k) for k in 1..16]
+let (ra, rd) = dwtStep(ramp, N(d4))
+checkNear("d4 kills a ramp", max(abs(rd[1..7])), 0, 1e-12)
+check("d4 wrap detail is not zero", abs(rd[8]) > 1, true)
+// Perfect reconstruction of a random-looking signal.
+let wsig = [N(sin(1.3 * k) + 0.2 * k) for k in 1..16]
+let (wa, wd) = dwtStep(wsig, N(d4))
+checkNear(
+  "d4 perfect reconstruction",
+  maxDiff(idwtStep(wa, wd, N(d4)), wsig),
+  0,
+  1e-12,
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "69 passed, 0 failed"

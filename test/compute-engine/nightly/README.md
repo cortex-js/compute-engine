@@ -29,7 +29,8 @@ const describeNightly = NIGHTLY ? describe : describe.skip;
   CE_NIGHTLY=1 npx jest --config ./config/jest.config.cjs --reporters default -- test/compute-engine/nightly/mpmath-kernels.test.ts
   ```
 
-**Total nightly runtime ≈ 6 s** (target < 10 min). All suites are green except a
+**Total nightly runtime ≈ 6 s** (target < 10 min), without
+`epsil-applications.test.ts`, which takes about 2 minutes. All suites are green except a
 handful of `test.skip` / allowlisted cells, each carrying a comment naming the
 documented residual it tracks; see the per-suite notes below.
 
@@ -45,6 +46,7 @@ documented residual it tracks; see the per-suite notes below.
 | `assume-verify-matrix.test.ts` | the assume→verify identity `assume(P) ∈ {ok,tautology} ⇒ verify(P) = true` over a broad predicate battery (extends the 11-case core in `verify.test.ts`) | 27 tests | ~0.8 s |
 | `js-parity-fuzz.test.ts` | compiled-JS vs interpreter `.N()` over ~140 expressions × their point sets (~2.4 k points); compared where the interpreter is finite-real (the real target's domain) | 164 tests | ~1.1 s |
 | `epsil-corpus-formatted.test.ts` | every program of `test/epsil/corpus/` is in the style of `epsil fix`, which also formats (fixing it changes nothing, with no warning); a program with a syntax error is skipped | ~107 tests | ~1 s |
+| `epsil-applications.test.ts` | every program of `test/epsil/applications/` (500 to 1,151 lines each) gives the result that it states, with no failed check and no error, and is in the style of `epsil fix` | 53 tests | about 2 min |
 
 ## mpmath reference fixture
 

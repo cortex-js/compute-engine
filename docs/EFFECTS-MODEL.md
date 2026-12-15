@@ -296,8 +296,12 @@ branch or a loop excludes it); the body only calls it when every other
 mention of the name is the head of a call outside every nested literal
 (`f(…)`, `Apply(f, …)`) with at least as many arguments as the literal has
 required parameters: it is never read as a value (returned, stored,
-passed), assigned, partially applied, or mentioned in a nested literal, its
-own literal included. The own writes of such a literal are not counted in the
+passed), assigned, partially applied, or mentioned in a nested literal. One
+nested literal counts as the body *(CE-3064)*: a call in the literal of a
+local function of another local function, or of itself, runs only while the
+caller runs, so the callee is only called when the caller is. The set of
+such functions is the largest one closed under this rule: a local function
+that an excluded one calls is excluded. The own writes of such a literal are not counted in the
 closure-capture set of the body, so the body's own writes to a symbol it
 writes stay confined; the writes of the literals nested in it are counted,
 because it can return one of them. Where the body applies it, its literal
@@ -305,7 +309,11 @@ is walked with the names declared before its declaration (the dominance
 frontier at that statement, parameters included), less the names in the
 closure-capture set, added to its own frontier: a write of the literal to
 one of them is confined, and a write to any other name is `scope` as
-before. A helper's declared effect set bounds the effects of its call.
+before. A call of another such local function inside the literal is walked
+in the same way, with the names declared before the callee; a call of a
+literal that the walk is already inside is neutral, as a self-call is, so
+a recursive group gives the union of the effects of the literals it
+reaches. A helper's declared effect set bounds the effects of its call.
 The call keeps every declared label except `scope`. It keeps a declared
 `scope` when the walk finds an escaping write or gives `any`. For example,
 calling `let f: () random scope -> unknown = …` adds only `random` when
@@ -313,8 +321,23 @@ all writes are confined. A declaration of `any` stays `any`, but the walk
 still records actual random draws for seeded evaluation.
 
 The test uses spelling and is conservative. A mention of the name
-inside any nested literal excludes it, so a recursive helper, or
-one that another closure calls, keeps the general rule.
+inside any other nested literal excludes it, so a helper that a lambda
+calls, or that an excluded helper calls, keeps the general rule. A
+recursive helper is accepted:
+
+```epsil
+function g(n: integer) -> integer {
+  let calls = 0
+  function visit(k) {
+    calls += 1
+    if k > 0 { visit(k - 1) }
+  }
+  visit(n)
+  calls
+}
+g(3)
+// ➔ 4
+```
 
 ```epsil
 function count(xs) {
@@ -417,7 +440,12 @@ contracts, conservative in runtime accounting"). Concretely: a bare
 signature, and every application of that function projects through the
 pure arrow — so nothing downstream of a definition is pessimized. The
 divergence is visible only on un-abstracted expressions, where
-conservatism costs a cache, not correctness.
+conservatism costs a cache, not correctness. The transitive purity
+walk (`isTransitivelyPure()`) follows the same rule: in the body of a
+function whose arrow has no `scope`, a write is not an impurity, so a
+`Map` of `function mk(s) { let p = s; p }` is pure. So is an expression whose
+every write stays in a scope inside it (a block that declares a local and
+assigns it), also outside a function body.
 
 **Scope is opt-in — the default-`!scope` ceiling (ruled 2026-08-15).**
 A **named definition with no effect annotation guarantees it does not
@@ -1677,7 +1705,13 @@ surface):
   read of a name whose type is declared (an annotated parameter, or a
   binding whose type is not inferred: `fs[1]`, `fs[i][j]`) contributes the
   effects that the arrow of its type states, on every arm of a union
-  (`fs: list<() random -> number>` gives `random`). Every other callee, and
+  (`fs: list<() random -> number>` gives `random`). The call of a field
+  of a name whose type is declared, through fields and index reads
+  (`c.rate(…)`, `cs[1].rate(…)` with `c: ch` and
+  `type ch = record{rate: (integer) -> real}`), is read as the call of a
+  parameter of the type of the field (CE-3066): when that type is an arrow,
+  or a union of arrows, it contributes the effects that they state, and a
+  bare arrow is pure. Every other callee, and
   an index read whose type states no effects, is an unresolved head:
   `{any}`, and an explicit annotation installs as trusted, as for a block
   local whose literal the walk does not know

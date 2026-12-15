@@ -1,0 +1,716 @@
+// Quantitative Finance: from cash flows to portfolios
+//
+// The core of a quantitative-finance library: exact decimal money and its
+// rounding rules, the time value of money (future and present value,
+// payment, number of periods, rate, NPV and IRR), an exact loan
+// amortization schedule, bond price, yield, duration and convexity, a
+// bootstrapped yield curve, Black-Scholes prices with their Greeks (taken
+// symbolically with `D` and compared with the closed forms), implied
+// volatility, a Cox-Ross-Rubinstein binomial tree for American options, a
+// seeded Monte Carlo price, Markowitz minimum-variance and tangency
+// portfolios, value at risk, a CAPM regression and the Kelly criterion.
+//
+// Inspiration: numpy-financial (fv, pv, pmt, nper, rate, npv, irr),
+// QuantLib's bond functions, piecewise yield-curve bootstrap and
+// binomial engines, Hull's "Options, Futures, and Other Derivatives"
+// (Black-Scholes, Greeks, CRR tree), Markowitz (1952), and Python's
+// `decimal` module for rounding. Expected values come from numpy, scipy
+// (norm, brentq) and decimal, unless a comment names another source.
+
+let passed = 0
+let failures = []
+// A comparison that stays undecided (a symbolic or unevaluated side) counts as a
+// failure: an `if` on an undecided condition takes neither branch, silently.
+function record(name: string, ok, actual, expected) scope console {
+  if isTrue(ok) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function check(name: string, actual, expected) scope console {
+  record(name, actual == expected, actual, expected)
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  record(name, abs(N(actual) - N(expected)) <= tol, actual, expected)
+}
+
+// ---------------------------------------------------------------------------
+// 1. Money: exact decimals, rounding modes, formatting, allocation
+// ---------------------------------------------------------------------------
+
+/// Round to a multiple of `step` with ties to even (banker's rounding, the
+/// default of Python's decimal module and of IEEE 754).
+function roundHalfEven(x, step = 0.01) {
+  let q = x / step
+  let f = floor(q)
+  let frac = q - f
+  let k =
+    if frac > 1 / 2 { f + 1 } else if frac < 1 / 2 { f } else { f + f % 2 }
+  k * step
+}
+
+/// Round to a multiple of `step` with ties away from zero (commercial rounding).
+roundHalfUp(x, step = 0.01) = sign(x) * floor(abs(x) / step + 1 / 2) * step
+
+/// A currency amount with thousands separators and two decimals: 1234567.891 -> "$1,234,567.89".
+function money(x, symbol: string = "$") -> string {
+  let cents = roundHalfEven(abs(x)) * 100
+  let whole = String(floor(cents / 100))
+  // workaround: reverse(map(…, partition(reverse(characters(s)), 3))) stays unevaluated (CE-3096)
+  let digits = stringReplace(whole, regExp(#"\B(?=(\d{3})+$)"#), ",")
+  let neg = "-" if x < 0 else ""
+  "{neg}{symbol}{digits}.{padStart(String(Mod(cents, 100)), 2, "0")}"
+}
+
+/// Split an amount into parts proportional to the weights, in cents, so that
+/// the parts add up exactly; the leftover cents go to the largest remainders.
+function allocate(amount, weights: list) -> list {
+  let cents = amount * 100
+  let shares = map(w => cents * w / sum(weights), weights)
+  let base = floor(shares)
+  let leftover = cents - sum(base)
+  let order = sort(
+    1..length(weights),
+    (i, j) => shares[i] - base[i] > shares[j] - base[j],
+  )
+  let bonus =
+    [1 if indexOf(order, k) <= leftover else 0 for k in 1..length(weights)]
+  (base + bonus) / 100
+}
+
+// Python decimal.quantize(Decimal("0.01"), ROUND_HALF_EVEN / ROUND_HALF_UP)
+check("half even", map(roundHalfEven, [2.675, 2.665, -1.005, 0.125]), [
+  2.68, 2.66, -1, 0.12,
+])
+check("half up", map(roundHalfUp, [2.675, 2.665, -1.005, 0.125]), [
+  2.68, 2.67, -1.01, 0.13,
+])
+// Decimal literals are exact: no binary representation error.
+check("exact cents", 0.1 + 0.2 == 0.3 and 3 * 33.33 + 0.01 == 100, true)
+check(
+  "money format",
+  [money(1234567.891), money(-0.5), money(999.995), money(12, "€")],
+  ["$1,234,567.89", "-$0.50", "$1,000.00", "€12.00"],
+)
+// Hand computation: 100 split 1:1:1 -> 33.34, 33.33, 33.33 (largest remainder).
+check("allocate", allocate(100, [1, 1, 1]), [33.34, 33.33, 33.33])
+check("allocate sums", sum(allocate(1000.01, [3, 2, 2, 5])), 1000.01)
+
+// ---------------------------------------------------------------------------
+// 2. Time value of money, with numpy-financial's sign convention: money paid
+//    out is negative, payments at the end of each period
+// ---------------------------------------------------------------------------
+
+/// The growth factor of n periods at rate r.
+growth(r, n) = (1 + r)^n
+
+fv(r, n, pmt, pv) = -(pv * growth(r, n) + pmt * (growth(r, n) - 1) / r)
+pv(r, n, pmt, fv = 0) = -(fv + pmt * (growth(r, n) - 1) / r) / growth(r, n)
+pmt(r, n, pv, fv = 0) = -(pv * growth(r, n) + fv) * r / (growth(r, n) - 1)
+nper(r, pmt, pv) = ln(pmt / (pmt + pv * r)) / ln(1 + r)
+npv(r, flows: list) =
+  sum([flows[t] / growth(r, t - 1) for t in 1..length(flows)])
+
+/// A root of f between lo and hi by bisection; f(lo) and f(hi) have opposite signs.
+function bisect(f, lo, hi, tol = 1e-12) {
+  let a = lo
+  let b = hi
+  let fa = f(a)
+  while b - a > tol {
+    let m = (a + b) / 2
+    let fm = f(m)
+    if sign(fm) == sign(fa) {
+      a = m
+      fa = fm
+    } else {
+      b = m
+    }
+  }
+  (a + b) / 2
+}
+
+/// The rate per period that makes the flows' NPV zero.
+irr(flows: list) = bisect(r => N(npv(r, flows)), -0.9, 1)
+/// The rate per period of a loan of pv repaid by n payments pmt.
+rate(n, payment, principal) =
+  bisect(r => N(pv(r, n, payment) - principal), 1e-9, 1)
+
+// numpy_financial.fv(0.05/12, 120, -100, -100) etc., computed from the formulas.
+checkNear("fv", fv(0.05 / 12, 120, -100, -100), 15692.92889433575, 1e-8)
+checkNear("pmt", pmt(0.075 / 12, 180, 200000), -1854.0247200054619, 1e-8)
+checkNear("pv", pv(0.05 / 12, 120, -100, 15692.93), -100.00067131625708, 1e-8)
+checkNear("nper", nper(0.07 / 12, -100, 8000), 108.07548411644125, 1e-8)
+checkNear("npv", npv(0.08, [-500, 200, 300, 250]), 140.8448915307625, 1e-9)
+checkNear("irr", irr([-100, 39, 59, 55, 20]), 0.28094842115996244, 1e-9)
+checkNear("rate", rate(60, -500, 24000), 0.007628602809953858, 1e-9)
+// At the exact rational rate the identities hold exactly: pv(fv(x)) is x.
+check("tvm exact inverse", pv(1 / 100, 12, 0, fv(1 / 100, 12, 0, -1000)), -1000)
+
+// ---------------------------------------------------------------------------
+// 3. An exact amortization schedule: interest rounded to the cent each month,
+//    the last payment adjusted to clear the balance
+// ---------------------------------------------------------------------------
+
+type alias installment = record{k: integer, interest: number, principal: number, balance: number}
+
+function amortize(principal, annualRate, months: integer) -> list<installment> {
+  let i = annualRate / 12
+  let payment = roundHalfUp(pmt(i, months, -principal))
+  let balance = principal
+  let rows = []
+  for k in 1..months {
+    let interest = roundHalfUp(balance * i)
+    let toPrincipal = balance if k == months else payment - interest
+    balance = balance - toPrincipal
+    rows = [...rows, {k, interest, principal: toPrincipal, balance}]
+  }
+  rows
+}
+
+// Python decimal with ROUND_HALF_UP; the rate is the exact rational 6/100.
+let schedule = amortize(10000, 6 / 100, 12)
+check(
+  "amortization payment",
+  roundHalfUp(pmt(6 / 100 / 12, 12, -10000)),
+  860.66,
+)
+check(
+  "amortization first",
+  schedule[1],
+  {k: 1, interest: 50, principal: 810.66, balance: 9189.34},
+)
+check(
+  "amortization last",
+  schedule[-1],
+  {k: 12, interest: 4.28, principal: 856.42, balance: 0},
+)
+check(
+  "amortization total interest",
+  sum(map(r => r.interest, schedule)),
+  327.96,
+)
+// Every payment but the last is exactly the same number of cents.
+check(
+  "amortization level",
+  setFrom([r.interest + r.principal for r in drop(schedule, -1)]),
+  set(860.66),
+)
+
+// ---------------------------------------------------------------------------
+// 4. Bonds: price, yield, duration, convexity
+// ---------------------------------------------------------------------------
+
+type alias bond = record{face: number, coupon: number, years: integer, frequency: integer}
+
+/// Cash flows of a bond as (time in years, amount).
+function flows(b: bond) -> list<tuple<number, number>> {
+  let n = b.years * b.frequency
+  let c = b.face * b.coupon / b.frequency
+  [(k / b.frequency, c + (b.face if k == n else 0)) for k in 1..n]
+}
+
+/// Price at a yield compounded at the bond's frequency.
+price(b: bond, y) =
+  sum([cf / (1 + y / b.frequency)^(t * b.frequency) for (t, cf) in flows(b)])
+
+function macaulay(b: bond, y) {
+  sum([
+    t * cf / (1 + y / b.frequency)^(t * b.frequency)
+    for (t, cf) in flows(b)
+  ])
+    / price(b, y)
+}
+modifiedDuration(b: bond, y) = macaulay(b, y) / (1 + y / b.frequency)
+function convexity(b: bond, y) {
+  let f = b.frequency
+  let terms = [
+    cf * (t * f) * (t * f + 1) / (1 + y / f)^(t * f + 2)
+    for (t, cf) in flows(b)
+  ]
+  sum(terms) / price(b, y) / f^2
+}
+yieldOf(b: bond, p) = bisect(y => N(price(b, y) - p), -0.5, 1)
+
+let b5 = {face: 100, coupon: 0.05, years: 5, frequency: 2}
+checkNear("bond price", price(b5, 0.06), 95.73489858161207, 1e-9)
+checkNear("macaulay duration", macaulay(b5, 0.06), 4.471678607581262, 1e-9)
+checkNear(
+  "modified duration",
+  modifiedDuration(b5, 0.06),
+  4.34143554134103,
+  1e-9,
+)
+checkNear("convexity", convexity(b5, 0.06), 22.30472803936172, 1e-9)
+checkNear("yield from price", yieldOf(b5, 103), 0.04326325844373712, 1e-9)
+// At a yield equal to the coupon rate, the bond prices at par: exactly, with rational
+// rates (a decimal 0.05 gives 99.9999999999999999999, since 1/1.025^10 is not a decimal).
+// workaround: a spread copy {...b5, coupon: 5/100} is refused as a `bond` (CE-3086)
+check(
+  "par bond",
+  price({face: 100, coupon: 5 / 100, years: 5, frequency: 2}, 5 / 100),
+  100,
+)
+// Duration-convexity approximation of a 1% shift is within 0.01 of the full repricing
+// (second-order Taylor expansion).
+let p0 = price(b5, 0.06)
+let approx = p0
+  * (1 - modifiedDuration(b5, 0.06) * 0.01 + convexity(b5, 0.06) / 2 * 0.01^2)
+checkNear("taylor shift", approx, price(b5, 0.07), 0.01)
+
+// ---------------------------------------------------------------------------
+// 5. Bootstrapping a yield curve from annual par yields
+// ---------------------------------------------------------------------------
+
+/// Discount factors that reprice each par bond to 1: s·Σd + d_n(1 + s) = 1.
+function bootstrap(parYields: list) -> list {
+  reduce(parYields, (dfs, s) => [...dfs, (1 - s * sum(dfs)) / (1 + s)], [])
+}
+
+let parCurve = [0.02, 0.025, 0.03, 0.034, 0.037]
+let dfs = bootstrap(parCurve)
+let zeros = [dfs[k]^(-1 / k) - 1 for k in 1..length(dfs)]
+checkNear("discount factor 5y", dfs[5], 0.8315839083594952, 1e-12)
+checkNear("zero rate 3y", zeros[3], 0.030203548525386648, 1e-12)
+checkNear("forward 4y-5y", dfs[4] / dfs[5] - 1, 0.05042090310357383, 1e-12)
+// The curve reprices every par bond to exactly par (exact rationals, no rounding).
+check(
+  "reprice par bonds",
+  [parCurve[n] * sum(take(dfs, n)) + dfs[n] for n in 1..5],
+  [1, 1, 1, 1, 1],
+)
+
+// ---------------------------------------------------------------------------
+// 6. Black-Scholes: prices, and Greeks taken symbolically with D
+// ---------------------------------------------------------------------------
+
+/// The standard normal CDF and density.
+Phi(x) = (1 + erf(x / sqrt(2))) / 2
+phi(x) = exp(-x^2 / 2) / sqrt(2 * pi)
+
+d1(S, K, T, r, sigma) = (ln(S / K) + (r + sigma^2 / 2) * T) / (sigma * sqrt(T))
+d2(S, K, T, r, sigma) = d1(S, K, T, r, sigma) - sigma * sqrt(T)
+
+bsCall(S, K, T, r, sigma) =
+  S * Phi(d1(S, K, T, r, sigma)) - K * exp(-r * T) * Phi(d2(S, K, T, r, sigma))
+bsPut(S, K, T, r, sigma) = K * exp(-r * T) * Phi(-d2(S, K, T, r, sigma))
+  - S * Phi(-d1(S, K, T, r, sigma))
+
+/// The closed-form Greeks of a call (Hull, chapter 19).
+function greeks(S, K, T, r, sigma) {
+  let a = d1(S, K, T, r, sigma)
+  let b = d2(S, K, T, r, sigma)
+  {
+    delta: Phi(a),
+    gamma: phi(a) / (S * sigma * sqrt(T)),
+    vega: S * phi(a) * sqrt(T),
+    theta: -S * phi(a) * sigma / (2 * sqrt(T)) - r * K * exp(-r * T) * Phi(b),
+    rho: K * T * exp(-r * T) * Phi(b),
+  }
+}
+
+let market = (100, 105, 0.5, 0.03, 0.25) // S, K, T, r, sigma
+let closed = greeks(...market)
+
+// The symbolic price, in the free symbols S, K, T, r and sigma.
+let callExpr = bsCall(S, K, T, r, sigma)
+/// Evaluate a formula of the free symbols at the market values.
+atMarket(e) = N(
+  replaceAll(
+    e,
+    Rule(S, 100),
+    Rule(K, 105),
+    Rule(T, 0.5),
+    Rule(r, 0.03),
+    Rule(sigma, 0.25),
+  )
+)
+
+// scipy.stats.norm: call 5.5759766440702805, put 9.012730302391866
+checkNear("bs call", bsCall(...market), 5.5759766440702805, 1e-12)
+checkNear("bs put", bsPut(...market), 9.012730302391866, 1e-12)
+// Put-call parity: C - P = S - K e^(-rT).
+// workaround: simplify does not use erf(-x) = -erf(x) here (CE-3116), so the identity
+// is checked at the market values and at a second, exact point.
+checkNear(
+  "put-call parity",
+  atMarket(callExpr - bsPut(S, K, T, r, sigma) - (S - K * exp(-r * T))),
+  0,
+  1e-15,
+)
+checkNear(
+  "put-call parity 2",
+  bsCall(80, 100, 2, 1 / 20, 2 / 5) - bsPut(80, 100, 2, 1 / 20, 2 / 5),
+  80 - 100 * exp(-1 / 10),
+  1e-15,
+)
+checkNear("delta closed form", closed.delta, 0.45907764450186667, 1e-12)
+checkNear("delta = dC/dS", atMarket(D(callExpr, S)), closed.delta, 1e-15)
+checkNear("gamma = d2C/dS2", atMarket(D(callExpr, S, S)), closed.gamma, 1e-15)
+checkNear("vega = dC/dsigma", atMarket(D(callExpr, sigma)), closed.vega, 1e-12)
+checkNear("theta = -dC/dT", atMarket(-D(callExpr, T)), closed.theta, 1e-12)
+checkNear("rho = dC/dr", atMarket(D(callExpr, r)), closed.rho, 1e-12)
+checkNear("gamma closed form", closed.gamma, 0.022448750152866747, 1e-12)
+checkNear("theta closed form", closed.theta, -8.22518805695435, 1e-12)
+
+// ---------------------------------------------------------------------------
+// 7. Implied volatility, by Newton's method on vega
+// ---------------------------------------------------------------------------
+
+function impliedVol(price, S, K, T, r, guess = 0.2) {
+  let v = guess
+  let step = 1
+  let iterations = 0
+  while abs(step) > 1e-14 and iterations < 50 {
+    step = N((bsCall(S, K, T, r, v) - price) / greeks(S, K, T, r, v).vega)
+    v = v - step
+    iterations = iterations + 1
+  }
+  v
+}
+
+// scipy.optimize.brentq on the call price: 0.30063434462686994
+checkNear(
+  "implied vol",
+  impliedVol(7, 100, 105, 0.5, 0.03),
+  0.30063434462686994,
+  1e-12,
+)
+checkNear(
+  "implied vol recovers sigma",
+  impliedVol(bsCall(...market), 100, 105, 0.5, 0.03, 0.5),
+  0.25,
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 8. Cox-Ross-Rubinstein binomial tree, European and American
+// ---------------------------------------------------------------------------
+
+/// The value of an option on a CRR tree of n steps; payoff is a function of the price.
+function crr(S, K, T, r, sigma, n: integer, payoff, american: boolean) {
+  let dt = T / n
+  let u = N(exp(sigma * sqrt(dt)))
+  let d = 1 / u
+  let p = N((exp(r * dt) - d) / (u - d))
+  let disc = N(exp(-r * dt))
+  // Prices at step i are S u^j d^(i-j) for j = 0..i, written as vectors.
+  let prices = i => S * u^(0..i) * d^(i - (0..i))
+  let values = map(payoff, prices(n))
+  for i in Range(n - 1, 0, -1) {
+    let continuation = disc * (p * drop(values, 1) + (1 - p) * drop(values, -1))
+    values = elementMax(continuation, map(payoff, prices(i))) if american
+      else continuation
+  }
+  values[1]
+}
+
+let putPayoff = s => max(105 - s, 0)
+// numpy: the same tree. American put, 100 steps: 9.23411337270681;
+// European put, 100 steps: 9.027276354814017.
+checkNear(
+  "crr american put",
+  crr(100, 105, 0.5, 0.03, 0.25, 100, putPayoff, true),
+  9.23411337270681,
+  1e-10,
+)
+let europeanTree = crr(100, 105, 0.5, 0.03, 0.25, 100, putPayoff, false)
+checkNear("crr european put", europeanTree, 9.027276354814017, 1e-10)
+// The European tree converges to Black-Scholes (error O(1/n)).
+checkNear("crr converges to bs", europeanTree, bsPut(...market), 0.02)
+
+// ---------------------------------------------------------------------------
+// 9. Monte Carlo with a fixed seed
+// ---------------------------------------------------------------------------
+
+/// Standard normal draws by the Box-Muller transform, two per pair of uniforms.
+function normals(n: integer) random -> list<number> {
+  let pairs = [(random(), random()) for k in 1..ceil(n / 2)]
+  let zs = [
+    [sqrt(-2 * ln(u)) * cos(2 * pi * v), sqrt(-2 * ln(u)) * sin(2 * pi * v)]
+    for (u, v) in pairs
+  ]
+  take(flatten(zs), n)
+}
+
+/// A European call priced by simulating the terminal price, with its standard error.
+function mcCall(S, K, T, r, sigma, n: integer, seed) -> tuple<number, number> {
+  let z = withRandomSeed(seed, normals(n))
+  let terminal = S * exp((r - sigma^2 / 2) * T + sigma * sqrt(T) * z)
+  let payoffs = exp(-r * T) * elementMax(terminal - K, 0)
+  (mean(payoffs), standardDeviation(payoffs) / sqrt(n))
+}
+
+let (mcPrice, mcError) = mcCall(100, 105, 0.5, 0.03, 0.25, 2000, 2024)
+// Independent reference: the Black-Scholes price; a correct simulation lands within
+// 4 standard errors (probability about 0.99994).
+check(
+  "mc within 4 se of bs",
+  abs(mcPrice - bsCall(...market)) < 4 * mcError,
+  true,
+)
+check("mc standard error plausible", 0.1 < mcError < 0.3, true)
+// The same seed replays the same draws.
+check(
+  "mc reproducible",
+  mcCall(100, 105, 0.5, 0.03, 0.25, 200, 7),
+  mcCall(100, 105, 0.5, 0.03, 0.25, 200, 7),
+)
+let zs = withRandomSeed(11, normals(2000))
+check(
+  "normals moments",
+  abs(mean(zs)) < 0.1 and abs(standardDeviation(zs) - 1) < 0.05,
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 10. Markowitz: minimum-variance and tangency portfolios
+// ---------------------------------------------------------------------------
+
+let mu = [0.08, 0.12, 0.10]
+let vol = [0.15, 0.25, 0.20]
+let corr = [[1, 0.3, 0.2], [0.3, 1, 0.5], [0.2, 0.5, 1]]
+let cov = [[vol[i] * vol[j] * corr[i][j] for j in 1..3] for i in 1..3]
+let covInv = inverse(cov)
+
+/// Portfolio variance w' Σ w.
+function portfolioVariance(w: list<number>) -> number {
+  // workaround: dot(w, dot(cov, w)) is refused, since dot's result type is `value` (CE-3080)
+  let sw: list<number> = dot(cov, w)
+  dot(w, sw)
+}
+normalize(w) = w / sum(w)
+
+let ones = [1, 1, 1]
+let wMin = normalize(dot(covInv, ones))
+let wTan = normalize(dot(covInv, mu - 0.03))
+
+// numpy.linalg.inv: minimum variance weights [0.66092194 0.03078725 0.30829081]
+checkNear("min-var weight 1", wMin[1], 0.66092194, 1e-8)
+checkNear("min-var weight 3", wMin[3], 0.30829081, 1e-8)
+checkNear(
+  "min-var variance",
+  portfolioVariance(wMin),
+  0.017066845143478625,
+  1e-12,
+)
+checkNear("tangency weight 2", wTan[2], 0.21851998, 1e-8)
+let sharpe = (dot(wTan, mu) - 0.03) / sqrt(portfolioVariance(wTan))
+checkNear("tangency sharpe", sharpe, 0.46759344248073065, 1e-12)
+// No other fully invested portfolio has a lower variance: perturbations along
+// directions that keep the weights summing to 1 only raise it.
+check(
+  "min-var is a minimum",
+  all(
+    [[0.01, -0.01, 0], [0, 0.01, -0.01], [-0.01, 0, 0.01]],
+    e => portfolioVariance(wMin + e) > portfolioVariance(wMin),
+  ),
+  true,
+)
+// The tangency portfolio has the highest Sharpe ratio of these candidates.
+sharpeOf(w) = (dot(w, mu) - 0.03) / sqrt(portfolioVariance(w))
+check(
+  "tangency beats candidates",
+  all(
+    [[1, 0, 0], [0, 1, 0], [1 / 3, 1 / 3, 1 / 3], wMin],
+    w => sharpeOf(w) < sharpe,
+  ),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 11. Value at risk and a CAPM regression
+// ---------------------------------------------------------------------------
+
+let returns = [
+  -0.021, 0.013, 0.004, -0.035, 0.027, -0.008, 0.016, -0.012, 0.009, -0.027,
+  0.031, -0.004, 0.002, -0.017, 0.011, 0.006, -0.041, 0.019, -0.001, 0.008,
+]
+let position = 1000000
+
+/// Parametric (normal) VaR at confidence c, as a positive loss.
+parametricVaR(rs, c) = -(
+  mean(rs) + quantile(normalDistribution(0, 1), 1 - c) * standardDeviation(rs)
+)
+  * position
+/// Historical VaR: the empirical quantile, the least return with CDF >= 1 - c.
+// workaround: quantile(rs, p) of data interpolates by an undocumented rule (CE-3082)
+historicalVaR(rs, c) = -sort(rs)[ceil(length(rs) * (1 - c))] * position
+
+check("mean return", mean(returns), -0.001)
+checkNear("sample sd", standardDeviation(returns), 0.0196923709513154, 1e-15)
+checkNear(
+  "parametric var 95",
+  parametricVaR(returns, 0.95),
+  33391.06778254496,
+  1e-6,
+)
+// numpy.quantile(returns, 0.10, method="inverted_cdf") = -0.035
+check("historical var 90", historicalVaR(returns, 0.90), 35000)
+
+let marketReturns =
+  [0.012, -0.008, 0.021, 0.005, -0.015, 0.018, 0.003, -0.002, 0.011, 0.007]
+let stockReturns =
+  [0.018, -0.015, 0.030, 0.004, -0.022, 0.027, 0.006, -0.006, 0.013, 0.012]
+let (alpha, beta) = linearRegression(marketReturns, stockReturns)
+// numpy.polyfit(market, stock, 1) and corrcoef^2
+checkNear("capm beta", beta, 1.5063402606551604, 1e-12)
+checkNear("capm alpha", alpha, -0.0011329693554068313, 1e-14)
+// beta is also cov(stock, market) / var(market).
+checkNear(
+  "beta as covariance ratio",
+  beta,
+  covariance(stockReturns, marketReturns) / variance(marketReturns),
+  1e-14,
+)
+
+// ---------------------------------------------------------------------------
+// 12. Kelly criterion and growth
+// ---------------------------------------------------------------------------
+
+/// Kelly fraction for a bet that pays b to 1 and wins with probability p.
+kelly(p, b) = p - (1 - p) / b
+/// Expected log growth per bet when staking the fraction f.
+growthRate(f, p, b) = p * ln(1 + f * b) + (1 - p) * ln(1 - f)
+
+check("kelly even money", kelly(0.6, 1), 0.2)
+check("kelly exact", kelly(55 / 100, 2), 13 / 40)
+// The Kelly fraction maximizes the growth rate: its derivative there is zero, exactly.
+// workaround: simplify leaves the symbolic derivative unreduced (CE-3116), so the
+// derivative is taken symbolically and evaluated at exact p and b.
+let dGrowth = D(growthRate(f, p, b), f)
+check(
+  "kelly is stationary",
+  map(
+    ((pp, bb)) =>
+      replaceAll(dGrowth, Rule(f, kelly(pp, bb)), Rule(p, pp), Rule(b, bb)),
+    [(3 / 5, 1), (11 / 20, 2), (1 / 3, 5)],
+  ),
+  [0, 0, 0],
+)
+// Continuous-time Kelly leverage mu / sigma^2 for mu = 8%, sigma = 20%.
+check("kelly continuous", 0.08 / 0.2^2, 2)
+// Half Kelly gives three quarters of the growth of full Kelly, to second order.
+checkNear(
+  "half kelly growth",
+  growthRate(0.1, 0.6, 1) / growthRate(0.2, 0.6, 1),
+  0.75,
+  0.02,
+)
+
+// Day counts with units: an ACT/365.25 year fraction of a 182.5-day period.
+checkNear(
+  "year fraction",
+  quantityMagnitude(unitConvert(quantity(182.5, "d"), "yr")),
+  182.5 / 365.25,
+  1e-15,
+)
+
+// ---------------------------------------------------------------------------
+// 13. Day counts and accrued interest between coupon dates
+// ---------------------------------------------------------------------------
+
+type alias date = tuple<year: integer, month: integer, day: integer>
+
+/// Days since 1970-01-01 (Hinnant's days_from_civil).
+function dayNumber(d: date) -> integer {
+  let (y0, m, dd) = d
+  let y = y0 - (1 if m <= 2 else 0)
+  let era = floor(y / 400)
+  let yoe = y - era * 400
+  let doy = floor((153 * ((m + 9) % 12) + 2) / 5) + dd - 1
+  era * 146097 + yoe * 365 + floor(yoe / 4) - floor(yoe / 100) + doy - 719468
+}
+
+/// The day-count conventions of ISDA, as a sum type with one variant per rule.
+type dayCount = act365F | act360 | thirty360E
+
+/// Days between two dates under a convention, and the year fraction.
+function days(rule: dayCount, a: date, b: date) -> integer {
+  match rule {
+    thirty360E() =>
+      360 * (b[1] - a[1]) + 30 * (b[2] - a[2]) + min(b[3], 30) - min(a[3], 30)
+    _ => dayNumber(b) - dayNumber(a)
+  }
+}
+function yearFraction(rule: dayCount, a: date, b: date) {
+  match rule {
+    act365F() => days(rule, a, b) / 365
+    _ => days(rule, a, b) / 360
+  }
+}
+
+// Python datetime: (date(2024, 6, 3) - date(2024, 3, 15)).days == 80; 30E/360 by the ISDA rule.
+let lastCoupon = (2024, 3, 15)
+let settle = (2024, 6, 3)
+let nextCoupon = (2024, 9, 15)
+check("act days", days(act365F(), lastCoupon, settle), 80)
+check(
+  "30E/360 days",
+  [
+    days(thirty360E(), lastCoupon, settle),
+    days(thirty360E(), (2023, 8, 31), (2024, 2, 28)),
+  ],
+  [78, 178],
+)
+check("leap February", days(act360(), (2024, 1, 31), (2024, 2, 29)), 29)
+check(
+  "year fractions exact",
+  [
+    yearFraction(act365F(), lastCoupon, settle),
+    yearFraction(act360(), lastCoupon, settle),
+  ],
+  [16 / 73, 2 / 9],
+)
+
+/// Accrued interest (ACT/ACT ICMA) and the dirty price of a bond between coupons,
+/// discounting each remaining flow over the fraction of a period to the next coupon.
+function accrued(b: bond, last: date, now: date, next: date) {
+  b.face
+    * b.coupon
+    / b.frequency
+    * days(act365F(), last, now)
+    / days(act365F(), last, next)
+}
+function dirtyPrice(
+  b: bond,
+  y,
+  remaining: integer,
+  last: date,
+  now: date,
+  next: date,
+) {
+  let w = days(act365F(), now, next) / days(act365F(), last, next)
+  let c = b.face * b.coupon / b.frequency
+  sum([
+    (c + (b.face if k == remaining - 1 else 0)) / (1 + y / b.frequency)^(w + k)
+    for k in 0..(remaining - 1)
+  ])
+}
+
+// 10 coupons left on the 5% bond, settlement 2024-06-03, yield 6%.
+checkNear(
+  "accrued interest",
+  accrued(b5, lastCoupon, settle, nextCoupon),
+  2.5 * 80 / 184,
+  1e-15,
+)
+let dirty = dirtyPrice(b5, 0.06, 10, lastCoupon, settle, nextCoupon)
+checkNear("dirty price", dirty, 96.97319029670957, 1e-9)
+checkNear(
+  "clean price",
+  dirty - accrued(b5, lastCoupon, settle, nextCoupon),
+  95.88623377497045,
+  1e-9,
+)
+// On a coupon date the dirty price is the price of section 4 and nothing has accrued.
+checkNear(
+  "coupon date",
+  dirtyPrice(b5, 0.06, 10, lastCoupon, nextCoupon, nextCoupon) / (1 + 0.06 / 2),
+  price(b5, 0.06),
+  1e-9,
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "79 passed, 0 failed"

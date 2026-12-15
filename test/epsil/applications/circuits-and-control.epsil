@@ -1,0 +1,849 @@
+// Circuits and Control
+//
+// A small circuit simulator and a control-systems toolbox in one program.
+// Part 1 parses a SPICE-like netlist and solves it by modified nodal
+// analysis (MNA): a DC operating point in exact rationals, an AC sweep with
+// complex phasors, a transient run of RC and RLC circuits with backward-Euler
+// companion models, a diode solved by Newton iteration, and the symbolic
+// transfer function of a circuit, found by running the same MNA stamps with
+// the Laplace variable `s`. Part 2 follows python-control: transfer-function
+// algebra, poles and zeros, the Routh-Hurwitz test (numeric and symbolic in
+// the gain), Bode data, gain and phase margins, the step response through a
+// state-space model discretized with the matrix exponential, controllability
+// and pole placement by Ackermann's formula, a discrete PID loop and a Kalman
+// filter. Part 3 minimizes a Boolean function by Quine-McCluskey.
+//
+// Inspiration: the MNA formulation of Ho, Ruehli and Brennan (1975) as taught
+// in SPICE-style simulators (ngspice, Lcapy); the python-control library
+// (TransferFunction, feedback, margin, step_response, ctrb, acker); the
+// Quine-McCluskey method as in sympy.logic.SOPform. All expected values come
+// from sympy, numpy or scipy (script noted at each check) or from a closed
+// form.
+
+let passed = 0
+let failures = []
+// `isTrue`: an `if` whose condition stays undecided (a symbolic comparison)
+// runs neither branch, so a check would vanish without it
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ============================================================================
+// Part 1. Circuits by modified nodal analysis
+// ============================================================================
+
+// --- Netlist ---------------------------------------------------------------
+
+type element = resistor(name: string, a: integer, b: integer, r: number)
+| capacitor(name: string, a: integer, b: integer, c: number)
+| inductor(name: string, a: integer, b: integer, l: number)
+| vsource(name: string, a: integer, b: integer, v: number)
+| isource(name: string, a: integer, b: integer, i: number)
+| diode(name: string, a: integer, b: integer, is: number, vt: number)
+
+// SPICE scale suffixes (case-insensitive, so `m` is milli and `meg` is mega)
+const suffixes = {
+  t: 10^12,
+  g: 10^9,
+  meg: 10^6,
+  k: 1000,
+  m: 1 / 1000,
+  u: 1 / 10^6,
+  n: 1 / 10^9,
+  p: 1 / 10^12,
+  f: 1 / 10^15,
+}
+
+/// "4.7k" -> 4700, "10" -> 10, "1m" -> 1/1000. An integer mantissa stays exact.
+function parseValue(s: string) {
+  let parts = stringSplit(s, regExp("(?<=[0-9.])(?=[a-zA-Z]+$)"))
+  let x = numberFrom(parts[1])
+  if length(parts) == 1 { x } else { x * suffixes[toLowerCase(parts[2])] }
+}
+
+/// One netlist line: `<name> <node+> <node-> <value> [<value>]`; the first
+/// letter of the name selects the element.
+function parseLine(line: string) -> element {
+  let f = stringSplit(line)
+  let (a, b) = (numberFrom(f[2]), numberFrom(f[3]))
+  match toUpperCase(f[1][1]) {
+    "R" => resistor(f[1], a, b, parseValue(f[4]))
+    "C" => capacitor(f[1], a, b, parseValue(f[4]))
+    "L" => inductor(f[1], a, b, parseValue(f[4]))
+    "V" => vsource(f[1], a, b, parseValue(f[4]))
+    "I" => isource(f[1], a, b, parseValue(f[4]))
+    "D" => diode(f[1], a, b, parseValue(f[4]), parseValue(f[5]))
+  }
+}
+
+function parseNetlist(text: string) -> list<element> {
+  // workaround: a stage `l => length(l) > 0` on strings takes the whole list,
+  // since a string is a collection; the call stages say what is meant.
+  // workaround (CE-3178): listFrom, else a `const` that holds the result runs
+  // the map again at each read
+  stringSplit(text, "\n")
+    |> map(trim)
+    |> filter(l => length(l) > 0 and not startsWith(l, "*"))
+    |> map(parseLine)
+    |> listFrom
+}
+
+// --- MNA assembly ----------------------------------------------------------
+//
+// Unknowns: the node voltages v1..vn, then one current for each element that
+// needs a branch equation (voltage sources, inductors). An element contributes
+// stamps: (row, col, value) entries of the matrix and (row, value) entries of
+// the right-hand side. Row or column 0 is the ground node and is dropped.
+
+// The analysis decides how a reactive element is stamped.
+//   dcOp          capacitor open, inductor short
+//   ac(w)         phasors at angular frequency w: admittance j w C, impedance j w L
+//   laplace(s)    the same with a symbolic s
+//   tran(h, x)    backward Euler with step h; x holds the previous solution
+//   newton(x)     a diode linearized around the previous iterate x
+type analysis = dcOp | ac(w: real) | laplace(s: any) | tran(h: real, x: list) | newton(x: list)
+
+function hasBranch(e: element) -> boolean { e is vsource or e is inductor }
+
+function nodeCount(es: list<element>) -> integer {
+  max(flatten([[e.a, e.b] for e in es]))
+}
+
+// Voltage of node k in a solution vector (ground is 0)
+function nodeV(x, k: integer) { 0 if k == 0 else x[k] }
+
+/// A conductance g between nodes a and b
+function gStamp(a, b, g) { [(a, a, g), (b, b, g), (a, b, -g), (b, a, -g)] }
+
+/// A branch with current unknown in column k: KCL rows of a and b get +-1, and
+/// the branch row k gets va - vb - z * i = rhs
+function branchStamp(a, b, k, z) {
+  [(a, k, 1), (b, k, -1), (k, a, 1), (k, b, -1), (k, k, -z)]
+}
+
+/// The matrix stamps and the right-hand-side stamps of one element.
+/// `k` is the index of its branch current (0 when it has none).
+function stamps(e: element, k: integer, mode: analysis) {
+  match e {
+    resistor(_, a, b, r) => (gStamp(a, b, 1 / r), [])
+    isource(_, a, b, cur) => ([], [(a, -cur), (b, cur)])
+    vsource(_, a, b, v) => (branchStamp(a, b, k, 0), [(k, v)])
+    capacitor(_, a, b, c) => match mode {
+      dcOp() | newton(_) => ([], [])
+      ac(w) => (gStamp(a, b, i * w * c), [])
+      laplace(s) => (gStamp(a, b, s * c), [])
+      tran(h, x) => {
+        let g = c / h
+        let ieq = g * (nodeV(x, a) - nodeV(x, b))
+        (gStamp(a, b, g), [(a, ieq), (b, -ieq)])
+      }
+    }
+    inductor(_, a, b, l) => match mode {
+      dcOp() | newton(_) => (branchStamp(a, b, k, 0), [])
+      ac(w) => (branchStamp(a, b, k, i * w * l), [])
+      laplace(s) => (branchStamp(a, b, k, s * l), [])
+      tran(h, x) => (branchStamp(a, b, k, l / h), [(k, -(l / h) * x[k])])
+    }
+    diode(_, a, b, isat, vt) => match mode {
+      newton(x) => {
+        // linearize id = Is (exp(vd/vt) - 1) at the previous vd
+        let vd = nodeV(x, a) - nodeV(x, b)
+        let id = isat * (exp(vd / vt) - 1)
+        let gd = isat / vt * exp(vd / vt)
+        let ieq = id - gd * vd
+        (gStamp(a, b, gd), [(a, -ieq), (b, ieq)])
+      }
+      _ => ([], [])
+    }
+  }
+}
+
+/// The stamps of every element: a tuple (matrix stamps, rhs stamps, size),
+/// ground rows and columns removed.
+function allStamps(es: list<element>, mode: analysis) {
+  let n = nodeCount(es)
+  // the branch index of each element: n + its rank among the branch elements
+  let next = n
+  let branchOf = []
+  for e in es {
+    if hasBranch(e) {
+      next = next + 1
+      branchOf = [...branchOf, next]
+    } else {
+      branchOf = [...branchOf, 0]
+    }
+  }
+  let all = [stamps(es[j], branchOf[j], mode) for j in 1..length(es)]
+  // workaround: a pipe stage `t => t[1] > 0` takes the whole list when its
+  // parameter is a tuple, since a tuple is a collection
+  let mat =
+    flatten([s[1] for s in all], 1) |> filter(t => t[1] > 0 and t[2] > 0)
+  let rhs = flatten([s[2] for s in all], 1) |> filter(t => t[1] > 0)
+  (mat, rhs, next)
+}
+
+function matrixOf(mat, size: integer) {
+  [
+    [sum([t[3] for t in mat if t[1] == r and t[2] == c]) for c in 1..size]
+    for r in 1..size
+  ]
+}
+function rhsOf(rhs, size: integer) {
+  [sum([t[2] for t in rhs if t[1] == r]) for r in 1..size]
+}
+
+/// The MNA system (A, z) of a circuit
+function assemble(es: list<element>, mode: analysis) {
+  let (mat, rhs, size) = allStamps(es, mode)
+  (matrixOf(mat, size), rhsOf(rhs, size))
+}
+
+function solveCircuit(es: list<element>, mode: analysis) {
+  let (A, z) = assemble(es, mode)
+  linearSolve(A, z)
+}
+
+// --- DC operating point, exact ----------------------------------------------
+
+const divider = parseNetlist(
+  """
+  * a resistive network with a voltage and a current source
+  V1 1 0 10
+  R1 1 2 1k
+  R2 2 0 2k
+  R3 2 3 1k
+  R4 3 0 1k
+  I1 0 3 1m
+  """
+)
+
+check("parse: six elements", length(divider), 6)
+check("parse: R2 value", divider[3].r, 2000)
+check("parse: I1 value is exact", divider[6].i, 1 / 1000)
+checkNear("parse: 4.7u", parseValue("4.7u"), 4.7e-6, 1e-18)
+checkNear("parse: exponent, no suffix", parseValue("1e-14"), 1e-14, 1e-28)
+check("parse: meg", parseValue("2meg"), 2000000)
+
+let dc = solveCircuit(divider, dcOp())
+// sympy.solve of the four KCL/branch equations
+check("DC: node voltages exact", dc[1..3], [10, 21 / 4, 25 / 8])
+check("DC: source current", dc[4], -19 / 4000)
+// power balance: the sources deliver what the resistors dissipate
+let pR = sum([
+  match e {
+    resistor(_, a, b, r) => (nodeV(dc, a) - nodeV(dc, b))^2 / r
+    _ => 0
+  }
+  for e in divider
+])
+let pSrc = -10 * dc[4] + (1 / 1000) * dc[3]
+check("DC: Tellegen power balance", pR, pSrc)
+
+// --- AC analysis with complex phasors ----------------------------------------
+
+const rlc = parseNetlist(
+  """
+  V1 1 0 1
+  R1 1 2 20
+  L1 2 3 10m
+  C1 3 0 1u
+  """
+)
+
+function vOut(w) { solveCircuit(rlc, ac(w))[3] }
+
+// numpy, H = Zc / (R + Zl + Zc)
+let h5k = vOut(5000)
+checkNear("AC: |H| at 5 krad/s", abs(h5k), 1.3216372009101798, 1e-9)
+checkNear(
+  "AC: phase at 5 krad/s (deg)",
+  argument(h5k) * 180 / pi,
+  -7.594643368591445,
+  1e-8,
+)
+// at resonance w0 = 1/sqrt(LC) = 1e4 the capacitor voltage is -j Q, Q = w0 L / R = 5
+let h0 = vOut(10000)
+checkNear("AC: resonance gain is Q", abs(h0), 5, 1e-9)
+checkNear("AC: resonance phase is -90 deg", argument(h0) * 180 / pi, -90, 1e-8)
+let h20k = vOut(20000)
+checkNear("AC: real part at 20 krad/s", re(h20k), -0.3275109170305677, 1e-9)
+
+// --- Transient: backward-Euler companion models ------------------------------
+
+/// Run `steps` steps of size h from the zero state, return the solution list.
+/// The companion conductances do not change from step to step, so the matrix
+/// is inverted once and each step only rebuilds the right-hand side.
+function transient(es: list<element>, h: real, steps: integer) {
+  let (mat, _, size) = allStamps(es, tran(h, []))
+  let Ainv = inverse(N(matrixOf(mat, size)))
+  // workaround: without `: any` the later assignment of a solution is refused (the
+  // result type of `N(linearSolve(…))` is `value`)
+  let x: any = repeat(0, size)
+  for k in 1..steps {
+    let (_, rhs, _) = allStamps(es, tran(h, x))
+    x = dot(Ainv, rhsOf(rhs, size))
+  }
+  x
+}
+
+const rc = parseNetlist(
+  """
+  V1 1 0 1
+  R1 1 2 1k
+  C1 2 0 1u
+  """
+)
+// tau = RC = 1 ms; 50 steps of tau/25 reach t = 2 tau
+let xrc = transient(rc, 1e-3 / 25, 50)
+// numpy: the same backward-Euler recursion
+checkNear("RC: BE value at 2 tau", xrc[2], 0.8592873846667596, 1e-12)
+// analytic 1 - e^-2; backward Euler lags by O(h)
+checkNear("RC: close to 1 - e^-2", xrc[2], 1 - exp(-2), 1e-2)
+
+let rlcStep = parseNetlist(
+  """
+  V1 1 0 1
+  R1 1 2 20
+  L1 2 3 10m
+  C1 3 0 1u
+  """
+)
+let xrlc = transient(rlcStep, 4e-6, 75)
+// numpy BE recursion on the state (iL, vC)
+checkNear(
+  "RLC: BE capacitor voltage at 300 us",
+  xrlc[3],
+  1.6769028178640397,
+  1e-9,
+)
+checkNear(
+  "RLC: BE inductor current at 300 us",
+  xrlc[5],
+  0.0011888733007973662,
+  1e-12,
+)
+// analytic underdamped response, zeta = 0.1, w0 = 1e4
+const zeta = 1 / 10
+const w0 = 10000
+let wd = w0 * sqrt(1 - zeta^2)
+let t300 = 3e-4
+let vExact = 1
+  - exp(-zeta * w0 * t300)
+    * (cos(wd * t300) + zeta / sqrt(1 - zeta^2) * sin(wd * t300))
+checkNear("RLC: close to the analytic response", xrlc[3], vExact, 5e-2)
+
+// --- A diode by Newton iteration ----------------------------------------------
+
+const clipper = parseNetlist(
+  """
+  V1 1 0 5
+  R1 1 2 1k
+  D1 2 0 1e-14 0.025852
+  """
+)
+
+/// Newton on the MNA system: relinearize the diode at each iterate; limit the
+/// diode voltage step to 2 Vt (SPICE-style junction limiting) so that exp does
+/// not overflow on the first steps
+function newtonDC(es: list<element>, x0: list, tol: real) {
+  let x = x0
+  let iter = 0
+  let delta = 1
+  while delta > tol and iter < 100 {
+    let xn = N(solveCircuit(es, newton(x)))
+    let step = xn[2] - x[2]
+    let limited =
+      step if abs(step) <= 2 * 0.025852 else sign(step) * 2 * 0.025852
+    let xl = replaceAt(xn, 2, x[2] + limited)
+    delta = abs(xl[2] - x[2])
+    x = xl
+    iter = iter + 1
+  }
+  (x, iter)
+}
+
+let (xd, itersD) = newtonDC(clipper, [5, 0.6, 0], 1e-13)
+// scipy.optimize.brentq on (5 - vd)/R = Is (exp(vd/Vt) - 1)
+checkNear("diode: forward voltage", xd[2], 0.6925436331805307, 1e-10)
+checkNear("diode: current", (5 - xd[2]) / 1000, 0.004307456366819469, 1e-13)
+check("diode: Newton converged", itersD < 100, true)
+
+// --- Symbolic transfer function -------------------------------------------------
+
+// The same RLC netlist, stamped with symbols: the MNA solution in s is
+// H(s) = 1 / (L C s^2 + R C s + 1)
+const rlcSym = [
+  vsource("V1", 1, 0, 1),
+  resistor("R1", 1, 2, R),
+  inductor("L1", 2, 3, L),
+  capacitor("C1", 3, 0, C),
+]
+let Hs = simplify(solveCircuit(rlcSym, laplace(s))[3])
+// workaround (CE-3116): simplify(Hs - 1 / (L C s^2 + R C s + 1)) does not reach
+// 0 (the solver gives the denominator with the opposite sign); compare 1/Hs
+check(
+  "symbolic: H(s) of the series RLC",
+  expand(1 / Hs),
+  C * L * s^2 + C * R * s + 1,
+)
+// at R = 20, L = 10m, C = 1u and s = j w0 it gives the AC value -5j
+checkNear(
+  "symbolic: H(j w0) = -5j (imaginary part)",
+  im(
+    N(
+      replaceAll(Hs, [
+        Rule(R, 20),
+        Rule(L, 1 / 100),
+        Rule(C, 1 / 10^6),
+        Rule(s, 10000 * i),
+      ])
+    )
+  ),
+  -5,
+  1e-9,
+)
+
+// ============================================================================
+// Part 2. Control systems, after python-control
+// ============================================================================
+
+// --- Polynomials as coefficient lists, highest degree first -----------------
+
+/// Product of two polynomials: the convolution of their coefficients
+function polyMul(p: list, q: list) -> list {
+  let n = length(p) + length(q) - 1
+  // workaround (CE-3178): listFrom, else the lazy comprehension is evaluated
+  // again at each read, and the program is several times slower
+  listFrom([
+    sum([
+      p[j] * q[k - j + 1]
+      for j in max(1, k - length(q) + 1)..min(k, length(p))
+    ])
+    for k in 1..n
+  ])
+}
+
+/// Sum of two polynomials: pad the shorter one on the left
+function polyAdd(p: list, q: list) -> list {
+  let n = max(length(p), length(q))
+  [...repeat(0, n - length(p)), ...p] + [...repeat(0, n - length(q)), ...q]
+}
+
+/// Horner's rule
+function polyVal(p: list, z) { reduce(p, (acc, c) => acc * z + c, 0) }
+
+// --- Transfer functions -----------------------------------------------------
+
+type tf = tuple<num: list<number>, den: list<number>>
+
+function series(g: tf, h: tf) -> tf {
+  tf(polyMul(g.num, h.num), polyMul(g.den, h.den))
+}
+function parallel(g: tf, h: tf) -> tf {
+  tf(
+    polyAdd(polyMul(g.num, h.den), polyMul(h.num, g.den)),
+    polyMul(g.den, h.den),
+  )
+}
+/// Negative feedback: G / (1 + G H), and unity feedback as a second clause
+function feedback(g: tf, h: tf) -> tf {
+  tf(
+    polyMul(g.num, h.den),
+    polyAdd(polyMul(g.den, h.den), polyMul(g.num, h.num)),
+  )
+}
+// workaround (CE-3152): a default `h: tf = unity` (a const tf) is refused, "got unknown"
+function feedback(g: tf) -> tf { feedback(g, tf([1], [1])) }
+function evalTf(g: tf, z) { polyVal(g.num, z) / polyVal(g.den, z) }
+
+/// Roots of a polynomial: the eigenvalues of its companion matrix
+function polyRoots(p: list) -> list {
+  let n = length(p) - 1
+  let monic = p / p[1]
+  let C = [
+    [(-monic[c + 1] if r == 1 else (1 if c == r - 1 else 0)) for c in 1..n]
+    for r in 1..n
+  ]
+  sort(
+    eigenvalues(N(C)),
+    (u, v) => re(u) < re(v) or (re(u) == re(v) and im(u) < im(v)),
+  )
+}
+function poles(g: tf) { polyRoots(g.den) }
+function zerosOf(g: tf) {
+  if length(g.num) < 2 { [] } else { polyRoots(g.num) }
+}
+
+// The plant of the examples: G(s) = 10 / (s (s + 1) (s + 5))
+const G = series(tf([10], [1, 0]), series(tf([1], [1, 1]), tf([1], [1, 5])))
+check("tf: series builds the denominator", G.den, [1, 6, 5, 0])
+const T = feedback(G)
+check("tf: unity feedback", T, tf([10], [1, 6, 5, 10]))
+check(
+  "tf: parallel",
+  parallel(tf([1], [1, 1]), tf([2], [1, 3])),
+  tf([3, 5], [1, 4, 3]),
+)
+check("tf: zeros of 3s + 5", zerosOf(tf([3, 5], [1, 4, 3])), [-5 / 3])
+
+// numpy.roots([1, 6, 5, 10])
+let pT = poles(T)
+checkNear("poles: real pole", pT[1], -5.41780209, 1e-8)
+checkNear("poles: complex pair, real part", re(pT[2]), -0.29109896, 1e-8)
+checkNear(
+  "poles: complex pair, imaginary part",
+  abs(im(pT[2])),
+  1.32703743,
+  1e-8,
+)
+
+// --- Routh-Hurwitz ------------------------------------------------------------
+
+/// The first column of the Routh array of a polynomial (no zero pivots)
+function routhColumn(p: list) -> list {
+  let n = length(p)
+  let row1 = [p[k] for k in Range(1, n, 2)]
+  let row2 = [p[k] for k in Range(2, n, 2)]
+  let w = length(row1)
+  let a = [...row1]
+  let b = [...row2, ...repeat(0, w - length(row2))]
+  let col = [a[1], b[1]]
+  for r in 3..n {
+    // each new entry: (b1 a(k+1) - a1 b(k+1)) / b1
+    let next =
+      [simplify((b[1] * a[k + 1] - a[1] * b[k + 1]) / b[1]) for k in 1..(w - 1)]
+    (a, b) := (b, [...next, 0])
+    col = [...col, b[1]]
+  }
+  col
+}
+
+function signChanges(xs: list) -> integer {
+  count(1..(length(xs) - 1), k => sign(xs[k]) != sign(xs[k + 1]))
+}
+
+// Closed loop of K / (s (s + 1) (s + 5)): s^3 + 6 s^2 + 5 s + K
+let routhK = routhColumn([1, 6, 5, K])
+check("Routh: symbolic first column", simplify(routhK[3] - (30 - K) / 6), 0)
+check("Routh: last entry is K", routhK[4], K)
+// the column stays positive for 0 < K < 30 (sympy.solve of the inequalities)
+check("Routh: K = 10 is stable", signChanges(routhColumn([1, 6, 5, 10])), 0)
+check(
+  "Routh: K = 40 has two right-half-plane poles",
+  signChanges(routhColumn([1, 6, 5, 40])),
+  2,
+)
+check("Routh: the limit gain", solve(routhK[3] == 0, K), [30])
+
+// --- Bode data and margins ------------------------------------------------------
+
+function bodeMag(g: tf, w: real) { 20 * log(abs(evalTf(g, i * w)), 10) }
+/// Phase in degrees, unwrapped to (-360, 0] for a system with a pole at 0
+function bodePhase(g: tf, w: real) {
+  let ph = argument(evalTf(g, i * w)) * 180 / pi
+  ph - 360 if ph > 0 else ph
+}
+
+// numpy on 10 / polyval(den, j w)
+checkNear(
+  "Bode: magnitude at 1 rad/s (dB)",
+  bodeMag(G, 1),
+  2.8399665636520095,
+  1e-9,
+)
+checkNear("Bode: phase at 1 rad/s", bodePhase(G, 1), -146.30993247402023, 1e-8)
+checkNear("Bode: phase at 2 rad/s", bodePhase(G, 2), -175.2363583092738, 1e-8)
+
+/// Bisection for a sign change of f on [lo, hi]
+function bisect(f, lo: real, hi: real, tol: real) {
+  let (a, b) = (lo, hi)
+  while b - a > tol {
+    let m = (a + b) / 2
+    if sign(f(a)) == sign(f(m)) { a = m } else { b = m }
+  }
+  (a + b) / 2
+}
+
+// gain margin: the phase crosses -180 deg where the imaginary part of the
+// denominator at j w vanishes: 5 w - w^3 = 0, so w = sqrt 5 and |G| = 1/3
+let wPhase = bisect(w => im(polyVal(G.den, i * w)), 1, 5, 1e-13)
+checkNear("margin: phase crossover is sqrt 5", wPhase, sqrt(5), 1e-12)
+checkNear("margin: gain margin is 3", 1 / abs(evalTf(G, i * wPhase)), 3, 1e-11)
+check(
+  "margin: gain margin is exactly 3 at sqrt 5",
+  1 / abs(evalTf(G, i * sqrt(5))),
+  3,
+)
+// phase margin: scipy brentq on |G(j w)| = 1
+let wGain = bisect(w => abs(evalTf(G, i * w)) - 1, 0.1, 10, 1e-12)
+checkNear("margin: gain crossover frequency", wGain, 1.227063883847783, 1e-9)
+checkNear(
+  "margin: phase margin (deg)",
+  180 + bodePhase(G, wGain),
+  25.389823263353748,
+  1e-7,
+)
+
+// --- State space ------------------------------------------------------------------
+
+type ss = tuple<A: matrix, B: matrix, C: matrix>
+
+/// Controllable canonical form of a strictly proper transfer function
+function toSS(g: tf) -> ss {
+  let den = g.den / g.den[1]
+  let n = length(den) - 1
+  let num = [...repeat(0, n - length(g.num)), ...g.num] / g.den[1]
+  let A = [
+    [(-den[n + 2 - c] if r == n else (1 if c == r + 1 else 0)) for c in 1..n]
+    for r in 1..n
+  ]
+  let B = [[0 if r < n else 1] for r in 1..n]
+  let C = [reverse(num)]
+  ss(A, B, C)
+}
+
+function ctrb(sys: ss) {
+  let n = length(sys.A)
+  // workaround (CE-3080): dot(dot(A, B), C) is refused (dot gives `value`); matrixMultiply nests
+  let cols =
+    [flatten(matrixMultiply(matrixPower(sys.A, k), sys.B)) for k in 0..(n - 1)]
+  transpose(cols)
+}
+
+const P = toSS(tf([1], [1, 6, 5, 0]))
+// scipy: numpy.hstack([B, A B, A^2 B])
+check("ss: controllability matrix", ctrb(P), [
+  [0, 0, 1], [0, 1, -6], [1, -6, 31],
+])
+check("ss: controllable", matrixRank(ctrb(P)), 3)
+
+/// Ackermann's formula: K = [0 ... 0 1] C^-1 phi(A), phi the desired
+/// characteristic polynomial
+function acker(sys: ss, desired: list) -> list {
+  let n = length(sys.A)
+  let phi =
+    polyMul(polyMul([1, -desired[1]], [1, -desired[2]]), [1, -desired[3]])
+  let phiA = sum([phi[k] * matrixPower(sys.A, n + 1 - k) for k in 1..(n + 1)])
+  let e = [[0 if c < n else 1 for c in 1..n]]
+  flatten(matrixMultiply(matrixMultiply(e, inverse(ctrb(sys))), phiA))
+}
+
+let Kfb = acker(P, [-2, -3, -4])
+// scipy.signal.place_poles, and by hand: (s+2)(s+3)(s+4) - (s^3 + 6s^2 + 5s)
+check("acker: feedback gains", Kfb, [24, 21, 3])
+check(
+  "acker: closed-loop poles",
+  sort(eigenvalues(P.A - matrixMultiply(P.B, [Kfb]))),
+  [-4, -3, -2],
+)
+
+// --- Step response by exact discretization (zero-order hold) ----------------------
+
+/// y(k h) for a unit step, from x' = A x + B u, y = C x, with
+/// Ad = e^(A h) and Bd = A^-1 (Ad - I) B
+function stepResponse(sys: ss, h: real, steps: integer) -> list {
+  let n = length(sys.A)
+  let Ad = matrixExp(N(sys.A * h))
+  let Bd = matrixMultiply(
+    matrixMultiply(inverse(N(sys.A)), Ad - identityMatrix(n)),
+    sys.B,
+  )
+  let x: any = zeros(n, 1)
+  let ys = []
+  for k in 1..steps {
+    x = matrixMultiply(Ad, x) + Bd
+    ys = [...ys, matrixMultiply(sys.C, x)[1][1]]
+  }
+  ys
+}
+
+let yStep = stepResponse(toSS(T), 0.1, 100)
+// scipy.signal.step at t = 1, 2, 5, 10
+checkNear("step: y(1)", yStep[10], 0.48764112520033753, 1e-8)
+checkNear("step: y(2)", yStep[20], 1.3371478748661527, 1e-8)
+checkNear("step: y(10)", yStep[100], 0.9445629353028502, 1e-8)
+checkNear(
+  "step: sampled peak near the true peak",
+  max(yStep),
+  1.4857975371753682,
+  5e-3,
+)
+// final value theorem: T(0) = 1
+check("step: DC gain", evalTf(T, 0), 1)
+
+// --- Discrete PID on a first-order plant ---------------------------------------------
+
+type pid = object{kp: real, ki: real, kd: real, dt: real, integ: real, prev: real}
+
+function pidStep(c: pid, e: real) state -> real {
+  c.integ = c.integ + e * c.dt
+  let der = (e - c.prev) / c.dt
+  c.prev = e
+  c.kp * e + c.ki * c.integ + c.kd * der
+}
+
+function runPid(steps: integer) state {
+  let c = pid(kp: 2, ki: 1, kd: 0.1, dt: 0.1, integ: 0, prev: 1)
+  let a = exp(-0.1) // the plant 1/(s + 1) sampled with a zero-order hold
+  let y = 0
+  let ys = []
+  for k in 1..steps {
+    let u = pidStep(c, 1 - y)
+    y = N(a * y + (1 - a) * u)
+    ys = [...ys, y]
+  }
+  ys
+}
+
+let yPid = runPid(50)
+// numpy loop of the same controller
+checkNear("PID: y after 10 steps", yPid[10], 0.7703721528920745, 1e-12)
+checkNear("PID: y after 50 steps", yPid[50], 0.9624173505341834, 1e-12)
+
+// --- Kalman filter: constant-velocity model -----------------------------------------------
+
+function kalman(zs: list) {
+  let F = [[1, 1], [0, 1]]
+  let H = [[1, 0]]
+  let Q = 0.01 * identityMatrix(2)
+  let R = [[1]]
+  let x: any = [[0], [0]]
+  let Pk: any = 10 * identityMatrix(2)
+  for z in zs {
+    x = matrixMultiply(F, x)
+    Pk = matrixMultiply(matrixMultiply(F, Pk), transpose(F)) + Q
+    let S = matrixMultiply(matrixMultiply(H, Pk), transpose(H)) + R
+    let Kg = matrixMultiply(matrixMultiply(Pk, transpose(H)), inverse(S))
+    x = x + matrixMultiply(Kg, [[z]] - matrixMultiply(H, x))
+    Pk = matrixMultiply(identityMatrix(2) - matrixMultiply(Kg, H), Pk)
+  }
+  (x, Pk)
+}
+
+let (xk, Pkf) = kalman([1.1, 2.0, 2.9, 4.2, 5.1, 5.8, 7.1, 8.0, 9.2, 9.9])
+// numpy implementation of the same filter
+checkNear("Kalman: position", xk[1][1], 10.01284672485588, 1e-10)
+checkNear("Kalman: velocity", xk[2][1], 0.9956981071056197, 1e-10)
+checkNear("Kalman: position variance", Pkf[1][1], 0.39560113616459935, 1e-10)
+checkNear("Kalman: velocity variance", Pkf[2][2], 0.04780541655077578, 1e-10)
+
+// ============================================================================
+// Part 3. Boolean minimization by Quine-McCluskey
+// ============================================================================
+
+// An implicant is a string over 0, 1 and - (a variable that does not matter),
+// most significant variable first: "01-1" is A'BD.
+
+function toBits(m: integer, width: integer) -> string {
+  stringJoin([String(floor(m / 2^(width - k)) % 2) for k in 1..width])
+}
+
+/// Two implicants combine when they differ in exactly one position and have
+/// their dashes at the same places
+function combine(a: string, b: string) {
+  let diffs = [k for k in 1..length(a) if a[k] != b[k]]
+  if length(diffs) == 1 and a[diffs[1]] != "-" and b[diffs[1]] != "-" {
+    stringJoin([(("-" if k == diffs[1] else a[k])) for k in 1..length(a)])
+  } else {
+    missing
+  }
+}
+
+function covers(imp: string, m: integer) -> boolean {
+  let bits = toBits(m, length(imp))
+  all(1..length(imp), k => imp[k] == "-" or imp[k] == bits[k])
+}
+
+/// All prime implicants of the minterms and don't-cares
+function primeImplicants(terms: list<integer>, width: integer) -> list<string> {
+  let current = setFrom(map(m => toBits(m, width), terms))
+  let primes = set()
+  while length(current) > 0 {
+    let cs = listFrom(current)
+    let pairs =
+      [(a, b, combine(a, b)) for a in cs, b in cs if stringCompare(a, b) < 0]
+    let merged = filter(pairs, t => not isMissing(t[3]))
+    let used = setFrom(flatten([[t[1], t[2]] for t in merged]))
+    primes = union(primes, setFrom(filter(cs, c => not (c in used))))
+    current = setFrom([t[3] for t in merged])
+  }
+  sort(listFrom(primes))
+}
+
+/// A cover: the essential prime implicants, then greedily the implicant that
+/// covers most of the minterms still open
+function minimalCover(primes: list<string>, ms: list<integer>) -> list<string> {
+  let essential = setFrom([
+    first(filter(primes, p => covers(p, m)))
+    for m in ms
+    if count(primes, p => covers(p, m)) == 1
+  ])
+  let chosen = listFrom(essential)
+  let open = filter(ms, m => not any(chosen, p => covers(p, m)))
+  while length(open) > 0 {
+    let best = sort(
+      primes,
+      (p, q) => count(open, m => covers(p, m)) > count(open, m => covers(q, m)),
+    )[1]
+    chosen = [...chosen, best]
+    open = filter(open, m => not covers(best, m))
+  }
+  sort(chosen)
+}
+
+function literal(imp: string) -> string {
+  let names = ["A", "B", "C", "D"]
+  stringJoin([
+    names[k] if imp[k] == "1" else "{names[k]}'"
+    for k in 1..length(imp)
+    if imp[k] != "-"
+  ])
+}
+
+check("QM: bits of 5", toBits(5, 4), "0101")
+check("QM: combine 0101 and 0111", combine("0101", "0111"), "01-1")
+check("QM: no combine across a dash", isMissing(combine("01-1", "0-11")), true)
+
+const ms1 = [0, 1, 2, 5, 6, 7, 8, 9, 10, 14]
+let primes1 = primeImplicants(ms1, 4)
+// brute force over the 81 patterns (a Python enumeration)
+check("QM: prime implicants", primes1, [
+  "--10", "-0-0", "-00-", "0-01", "01-1", "011-",
+])
+// sympy.logic.SOPform: (C & ~D) | (~B & ~C) | (B & D & ~A)
+check("QM: minimal cover", minimalCover(primes1, ms1), ["--10", "-00-", "01-1"])
+check("QM: as products", map(literal, minimalCover(primes1, ms1)), [
+  "CD'", "B'C'", "A'BD",
+])
+// the cover reproduces the function on all 16 inputs
+let cover1 = minimalCover(primes1, ms1)
+check(
+  "QM: cover is the function",
+  [m for m in 0..15 if any(cover1, p => covers(p, m))],
+  ms1,
+)
+
+// with don't-cares: the primes use them, the cover need not cover them
+const ms2 = [4, 8, 10, 11, 12, 15]
+const dc2 = [9, 14]
+let cover2 = minimalCover(primeImplicants([...ms2, ...dc2], 4), ms2)
+// sympy.logic.SOPform with dontcares: (A & C) | (A & ~D) | (B & ~C & ~D)
+check("QM: cover with don't-cares", map(literal, cover2), [
+  "BC'D'", "AD'", "AC",
+])
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "67 passed, 0 failed"

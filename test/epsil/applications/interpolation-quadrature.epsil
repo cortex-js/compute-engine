@@ -1,0 +1,728 @@
+// Interpolation, Quadrature and Rational Approximation
+//
+// Classic numerical-analysis algorithms, checked against exact mathematics:
+// Lagrange and Newton interpolation on exact rationals, natural and clamped
+// cubic splines (solved exactly with the Thomas algorithm), the monotone
+// PCHIP interpolant of Fritsch and Carlson, barycentric interpolation at
+// Chebyshev points (and the Runge phenomenon at equispaced points), a
+// least-squares polynomial fit by the normal equations, Romberg integration,
+// adaptive Simpson, Gauss–Legendre with nodes computed by Newton's method,
+// Clenshaw–Curtis with exact weights, tanh-sinh quadrature at 40 digits,
+// Richardson-extrapolated differentiation, continued fractions and their
+// convergents, and Padé approximants; each quadrature is compared with the
+// exact value of the symbolic `integrate`.
+//
+// Inspiration: scipy.interpolate (CubicSpline, PchipInterpolator,
+// BarycentricInterpolator), numpy.polyfit and numpy.polynomial.legendre,
+// mpmath (quad, pade), Trefethen's "Approximation Theory and Approximation
+// Practice", and Burden & Faires, "Numerical Analysis". Expected values come
+// from sympy, scipy, numpy and mpmath, from published
+// tables, or from an identity named at the check.
+
+let passed = 0
+let failures = []
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+/// The same at high precision: the difference is approximated at 50 digits.
+function checkDigits(name: string, actual, expected, tol) scope console {
+  if isTrue(abs(N(actual - expected, 50)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", N(expected, 40))
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Polynomial interpolation on exact data
+// ---------------------------------------------------------------------------
+
+/// Lagrange form: Σ y_j ℓ_j(t), with ℓ_j(t) = Π_{m≠j} (t - x_m)/(x_j - x_m).
+/// `t` may be a number or a symbol.
+function lagrange(xs: list, ys: list, t) {
+  let n = length(xs)
+  sum([
+    ys[j] * product([(t - xs[m]) / (xs[j] - xs[m]) for m in 1..n if m != j])
+    for j in 1..n
+  ])
+}
+
+/// The divided differences f[x1], f[x1,x2], …, f[x1..xn] (the top edge of
+/// the Newton table), computed column by column.
+function dividedDifferences(xs: list, ys: list) -> list {
+  let n = length(xs)
+  let column = ys
+  let top = [ys[1]]
+  for level in 1..n - 1 {
+    column = [
+      (column[k + 1] - column[k]) / (xs[k + level] - xs[k])
+      for k in 1..n - level
+    ]
+    top = [...top, column[1]]
+  }
+  top
+}
+
+/// Newton form evaluated by nested multiplication (Horner on the nodes).
+function newtonEval(xs: list, coeffs: list, t) {
+  let n = length(coeffs)
+  reduce(
+    Range(n - 1, 1, -1),
+    (acc, k) => coeffs[k] + (t - xs[k]) * acc,
+    coeffs[n],
+  )
+}
+
+// Runge's function 1/(1 + x²) at x = -2..2: sympy.interpolate gives
+// x⁴/10 - 3x²/5 + 1, and 137/160 at x = 1/2.
+let rx = -2..2
+let ry = 1 / (1 + rx^2)
+check("lagrange at 1/2", lagrange(rx, ry, 1 / 2), 137 / 160)
+// workaround (CE-3122): expand(f(…)) does not evaluate the call f(…); bind it first
+let rungePoly = lagrange(rx, ry, x)
+check("lagrange polynomial", expand(rungePoly), x^4 / 10 - 3x^2 / 5 + 1)
+
+// Data (0,1), (1,3), (3,2), (4,5), (6,4): sympy gives
+// -29x⁴/180 + 161x³/90 - 1061x²/180 + 94x/15 + 1, and 71/9 at x = 5.
+let nx = [0, 1, 3, 4, 6]
+let ny = [1, 3, 2, 5, 4]
+let dd = dividedDifferences(nx, ny)
+// Python fractions.Fraction, the same column recurrence: [1, 2, -5/6, 1/2, -29/180]
+check("divided differences", dd, [1, 2, -5 / 6, 1 / 2, -29 / 180])
+check("newton at 5", newtonEval(nx, dd, 5), 71 / 9)
+let newtonPoly = newtonEval(nx, dd, x)
+let lagrangePoly = lagrange(nx, ny, x)
+// expandAll: expand leaves the nested products of the Newton form
+let newtonExpanded = expandAll(newtonPoly)
+check("newton = lagrange", expandAll(newtonPoly - lagrangePoly), 0)
+check("newton coefficients", coefficientList(newtonExpanded, x), [
+  -29 / 180,
+  161 / 90,
+  -1061 / 180,
+  94 / 15,
+  1,
+])
+// The interpolant reproduces the data exactly.
+check("newton reproduces data", newtonEval(nx, dd, nx), ny)
+
+// ---------------------------------------------------------------------------
+// 2. Cubic splines: natural and clamped, exact
+// ---------------------------------------------------------------------------
+
+type boundary = natural | clamped(left: number, right: number)
+
+/// Solve a tridiagonal system (sub, diag, super, rhs) by the Thomas
+/// algorithm; exact on exact input.
+function thomas(sub: list, diag: list, sup: list, rhs: list) -> list {
+  let n = length(diag)
+  let c = zeros(n)
+  let d = zeros(n)
+  c[1] = sup[1] / diag[1] if n > 1 else 0
+  d[1] = rhs[1] / diag[1]
+  for k in 2..n {
+    let m = diag[k] - sub[k] * c[k - 1]
+    c[k] = sup[k] / m if k < n else 0
+    d[k] = (rhs[k] - sub[k] * d[k - 1]) / m
+  }
+  let out = d
+  for k in Range(n - 1, 1, -1) { out[k] = d[k] - c[k] * out[k + 1] }
+  out
+}
+
+/// The second derivatives M of the cubic spline through (xs, ys).
+function splineMoments(xs: list, ys: list, bc: boundary) -> list {
+  let n = length(xs)
+  let h = [xs[k + 1] - xs[k] for k in 1..n - 1]
+  let slope = [(ys[k + 1] - ys[k]) / h[k] for k in 1..n - 1]
+  let sub = [0, ...[h[k - 1] for k in 2..n - 1], h[n - 1]]
+  let sup = [h[1], ...[h[k] for k in 2..n - 1], 0]
+  let diag =
+    [2 * h[1], ...[2 * (h[k - 1] + h[k]) for k in 2..n - 1], 2 * h[n - 1]]
+  let inner = [6 * (slope[k] - slope[k - 1]) for k in 2..n - 1]
+  match bc {
+    natural() => {
+      // M1 = Mn = 0: the end rows become the identity
+      thomas(
+        [0, ...take(sub, n - 1)[2..n - 1], 0],
+        [1, ...diag[2..n - 1], 1],
+        [0, ...sup[2..n - 1], 0],
+        [0, ...inner, 0],
+      )
+    }
+    clamped(d0, dn) => thomas(sub, diag, sup, [
+      6 * (slope[1] - d0),
+      ...inner,
+      6 * (dn - slope[n - 1]),
+    ])
+  }
+}
+
+/// The index k of the interval [xs[k], xs[k+1]] that holds t (the end
+/// intervals extend outward).
+intervalOf(xs: list, t) = max(1, min(length(xs) - 1, count(xs, v => v <= t)))
+
+/// The spline and its derivative, as two closures over the moments.
+// workaround (CE-3148): a function literal cannot have a default value (`derivative = 0`)
+function cubicSpline(xs: list, ys: list, bc: boundary) {
+  let M = splineMoments(xs, ys, bc)
+  let value = t => {
+    let k = intervalOf(xs, t)
+    let h = xs[k + 1] - xs[k]
+    let a = xs[k + 1] - t
+    let b = t - xs[k]
+    M[k] * a^3 / (6 * h)
+      + M[k + 1] * b^3 / (6 * h)
+      + (ys[k] - M[k] * h^2 / 6) * a / h
+      + (ys[k + 1] - M[k + 1] * h^2 / 6) * b / h
+  }
+  let slope = t => {
+    let k = intervalOf(xs, t)
+    let h = xs[k + 1] - xs[k]
+    -M[k] * (xs[k + 1] - t)^2 / (2 * h)
+      + M[k + 1] * (t - xs[k])^2 / (2 * h)
+      + (ys[k + 1] - ys[k]) / h
+      - (M[k + 1] - M[k]) * h / 6
+  }
+  {value, slope}
+}
+
+let sx = [0, 1, 2, 3, 4]
+let sy = [0, 1, 0, 1, 0]
+let nat = cubicSpline(sx, sy, natural())
+// scipy CubicSpline(bc_type='natural'): s(1.5) = 0.44642857 = 25/56,
+// s(2.7) = 0.721, s'(0.5) = 1.17857143 = 33/28.
+check("natural spline moments", splineMoments(sx, sy, natural()), [
+  0,
+  -30 / 7,
+  36 / 7,
+  -30 / 7,
+  0,
+])
+check("natural s(3/2)", nat.value(3 / 2), 25 / 56)
+check("natural s(2.7)", nat.value(27 / 10), 721 / 1000)
+check("natural s'(1/2)", nat.slope(1 / 2), 33 / 28)
+check("natural interpolates", map(nat.value, sx), sy)
+// scipy CubicSpline(bc_type=((1, 1.0), (1, -1.0))): 0.46875, 0.96
+let cl = cubicSpline(sx, sy, clamped(1, -1))
+check("clamped s(3/2)", cl.value(3 / 2), 15 / 32)
+check("clamped s(3.2)", cl.value(16 / 5), 24 / 25)
+check("clamped end slopes", (cl.slope(0), cl.slope(4)), (1, -1))
+// A cubic spline reproduces a cubic when clamped with its true slopes.
+let cube = t => t^3 - 2t
+let clCube = cubicSpline(sx, cube(sx), clamped(-2, 46))
+check("clamped spline reproduces a cubic", clCube.value(5 / 2), cube(5 / 2))
+
+// ---------------------------------------------------------------------------
+// 3. PCHIP: monotone piecewise cubic Hermite (Fritsch–Carlson)
+// ---------------------------------------------------------------------------
+
+/// Slopes at the nodes: weighted harmonic mean of neighboring secants
+/// where they have the same sign, 0 otherwise; one-sided three-point ends.
+function pchipSlopes(xs: list, ys: list) -> list {
+  let n = length(xs)
+  let h = [xs[k + 1] - xs[k] for k in 1..n - 1]
+  let del = [(ys[k + 1] - ys[k]) / h[k] for k in 1..n - 1]
+  let interior = [
+    do {
+      if del[k - 1] * del[k] <= 0 {
+        0
+      } else {
+        let w1 = 2 * h[k] + h[k - 1]
+        let w2 = h[k] + 2 * h[k - 1]
+        (w1 + w2) / (w1 / del[k - 1] + w2 / del[k])
+      }
+    }
+    for k in 2..n - 1
+  ]
+  let endSlope = (h0, h1, d0, d1) => {
+    let s = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1)
+    if sign(s) != sign(d0) {
+      0
+    } else if sign(d0) != sign(d1) and abs(s) > abs(3 * d0) {
+      3 * d0
+    } else {
+      s
+    }
+  }
+  [
+    endSlope(h[1], h[2], del[1], del[2]),
+    ...interior,
+    endSlope(h[n - 1], h[n - 2], del[n - 1], del[n - 2]),
+  ]
+}
+
+/// Cubic Hermite evaluation on the interval that holds t.
+function hermite(xs: list, ys: list, ds: list, t) {
+  let k = intervalOf(xs, t)
+  let h = xs[k + 1] - xs[k]
+  let s = (t - xs[k]) / h
+  (2 * s^3 - 3 * s^2 + 1) * ys[k]
+    + (s^3 - 2 * s^2 + s) * h * ds[k]
+    + (-2 * s^3 + 3 * s^2) * ys[k + 1]
+    + (s^3 - s^2) * h * ds[k + 1]
+}
+
+let px = 0..5
+let py = [0, 0, 1, 4, 4, 5]
+let pd = pchipSlopes(px, py)
+// scipy PchipInterpolator: 0.3125, 2.6875, 4.0, 4.3125 at 1.5, 2.5, 3.5, 4.5
+check(
+  "pchip values",
+  [hermite(px, py, pd, t) for t in [3 / 2, 5 / 2, 7 / 2, 9 / 2]],
+  [5 / 16, 43 / 16, 4, 69 / 16],
+)
+// Monotone data gives a monotone interpolant: no overshoot on a fine grid.
+let fine = [hermite(px, py, pd, t) for t in Range(0, 5, 1 / 10)]
+// workaround (CE-3132): `fine[2..-1]` lexes `..-` as one symbol, and `2 .. -1` is an empty range
+check(
+  "pchip monotone",
+  count([fine[k + 1] - fine[k] < 0 for k in 1..length(fine) - 1], b => b),
+  0,
+)
+check("pchip flat where data is flat", pd[1..2], [0, 0])
+
+// ---------------------------------------------------------------------------
+// 4. Barycentric interpolation at Chebyshev points
+// ---------------------------------------------------------------------------
+
+/// Second-kind barycentric formula. With Chebyshev points of the second
+/// kind the weights are (-1)^j, halved at both ends (Berrut–Trefethen).
+function barycentric(xs: list, ys: list, ws: list, t) {
+  let k = indexOf(xs, t)
+  if k > 0 {
+    ys[k]
+  } else {
+    let q = ws / (t - xs)
+    sum(q * ys) / sum(q)
+  }
+}
+
+chebyshevPoints(n: integer) = N(cos(pi * (0..n) / n))
+chebyshevWeights(n: integer) =
+  [(-1)^j * (1 / 2 if j == 0 or j == n else 1) for j in 0..n]
+
+/// General weights 1/Π(x_j - x_m), for any nodes.
+generalWeights(xs: list) = [
+  1 / product([xs[j] - xs[m] for m in 1..length(xs) if m != j])
+  for j in 1..length(xs)
+]
+
+let runge = t => 1 / (1 + 25 * t^2)
+let grid = N(Range(-1, 1, 1 / 100))
+let cheb = chebyshevPoints(16)
+let chebErr = max(
+  abs(
+    [barycentric(cheb, runge(cheb), chebyshevWeights(16), t) for t in grid]
+      - runge(grid)
+  )
+)
+let equi = N(Range(-1, 1, 1 / 8))
+// workaround (CE-3190): without listFrom the weights are recomputed at every use (8 s instead of 0.5 s)
+let equiWeights = listFrom(generalWeights(equi))
+let equiErr = max(
+  abs(
+    [barycentric(equi, runge(equi), equiWeights, t) for t in grid] - runge(grid)
+  )
+)
+// scipy BarycentricInterpolator on the same nodes and the 201-point grid:
+// 0.03658487702833613 (Chebyshev) and 14.32129817345948 (equispaced)
+checkNear("chebyshev max error", chebErr, 0.03658487702833613, 1e-10)
+checkNear("runge phenomenon", equiErr, 14.32129817345948, 1e-8)
+let expCheb = barycentric(cheb, exp(cheb), chebyshevWeights(16), 0.3)
+checkNear("chebyshev interpolant of exp", expCheb, exp(0.3), 1e-14)
+
+// ---------------------------------------------------------------------------
+// 5. Least-squares polynomial fit
+// ---------------------------------------------------------------------------
+
+/// c0 + c1 t + … + cd t^d by Horner's rule; broadcasts over a list t.
+horner(cs: list, t) = reduce(reverse(cs), (acc, c) => acc * t + c, 0)
+
+/// Coefficients c0..cd minimizing Σ (y - p(x))², by the normal equations
+/// (VᵀV) c = Vᵀy on exact data.
+function polyfit(xs: list, ys: list, degree: integer) -> list {
+  // workaround (CE-3146): t^j is NaN at t = 0, j = 0 (0^0), so the column of ones is explicit
+  let V = [[1, ...[t^j for j in 1..degree]] for t in xs]
+  let Vt = transpose(V)
+  linearSolve(matrixMultiply(Vt, V), matrixMultiply(Vt, ys))
+}
+
+let lx = 0..5
+let ly = [1, 2, 2, 4, 5, 8]
+// sympy (AᵀA) c = Aᵀb: [17/14, 9/140, 1/4];
+// numpy.polyfit(x, y, 2) = [0.25000000000000044, 0.06428571428571245, 1.2142857142857173]
+check("polyfit exact", polyfit(lx, ly, 2), [17 / 14, 9 / 140, 1 / 4])
+checkNear(
+  "polyfit vs library",
+  max(abs(N(polyfit(lx, ly, 2)) - polynomialFit(lx, ly, 2))),
+  0,
+  1e-12,
+)
+// The residual is orthogonal to every column of V.
+let fitCoeffs = polyfit(lx, ly, 2)
+// workaround (CE-3122): polynomial(c, x) does not read the variable c and stays unevaluated
+let fittedNested = horner(fitCoeffs, x)
+check("fitted polynomial", expand(fittedNested), x^2 / 4 + 9x / 140 + 17 / 14)
+let residual = ly - horner(fitCoeffs, lx)
+check(
+  "normal equations",
+  [sum(residual), sum(residual * lx), sum(residual * lx^2)],
+  [0, 0, 0],
+)
+
+// ---------------------------------------------------------------------------
+// 6. Romberg and adaptive Simpson
+// ---------------------------------------------------------------------------
+
+/// The Romberg table: trapezoid rules with 2^k panels, extrapolated by
+/// Richardson in h². Returns the last diagonal entry.
+function romberg(f, a, b, levels: integer) {
+  let R = [[(b - a) / 2 * (f(a) + f(b))]]
+  for k in 2..levels {
+    let n = 2^(k - 2)
+    let h = (b - a) / (2 * n)
+    let mids = sum([f(a + (2 * j - 1) * h) for j in 1..n])
+    let row = [R[k - 1][1] / 2 + h * mids]
+    for m in 2..k {
+      row =
+        [...row, row[m - 1] + (row[m - 1] - R[k - 1][m - 1]) / (4^(m - 1) - 1)]
+    }
+    R = [...R, row]
+  }
+  last(last(R))
+}
+
+/// Counts the integrand calls of a quadrature, in place.
+type Counter = object{calls: integer}
+
+/// Adaptive Simpson with the Lyness correction (S2 - S1)/15.
+function adaptiveSimpson(f, a, b, tol, counter: Counter) {
+  let g = t => {
+    counter.calls = counter.calls + 1
+    f(t)
+  }
+  let simpson = (l, r, fl, fm, fr) => (r - l) / 6 * (fl + 4 * fm + fr)
+  let recurse = (l, r, fl, fm, fr, whole, eps, depth) => {
+    let m = (l + r) / 2
+    let flm = g((l + m) / 2)
+    let frm = g((m + r) / 2)
+    let left = simpson(l, m, fl, flm, fm)
+    let right = simpson(m, r, fm, frm, fr)
+    if depth <= 0 or abs(left + right - whole) <= 15 * eps {
+      left + right + (left + right - whole) / 15
+    } else {
+      recurse(l, m, fl, flm, fm, left, eps / 2, depth - 1)
+        + recurse(m, r, fm, frm, fr, right, eps / 2, depth - 1)
+    }
+  }
+  let fa = g(a)
+  let fm = g((a + b) / 2)
+  let fb = g(b)
+  recurse(a, b, fa, fm, fb, simpson(a, b, fa, fm, fb), tol, 40)
+}
+
+// Exact values from the symbolic integrator (and sympy agrees):
+// ∫₀¹ eˣ dx = e - 1, ∫₀^π sin = 2, ∫₀² x e⁻ˣ dx = 1 - 3e⁻².
+check("integrate exp", integrate(exp(x), (x, 0, 1)), e - 1)
+check(
+  "integrate x e^-x",
+  simplify(integrate(x * exp(-x), (x, 0, 2))),
+  1 - 3 * exp(-2),
+)
+checkNear("romberg exp", romberg(t => exp(t), 0.0, 1.0, 6), e - 1, 1e-13)
+checkNear(
+  "romberg x e^-x",
+  romberg(t => t * exp(-t), 0.0, 2.0, 7),
+  1 - 3 * exp(-2),
+  1e-11,
+)
+let counter = Counter(calls: 0)
+let simpSin = adaptiveSimpson(t => sin(t), 0.0, N(pi), 1e-10, counter)
+checkNear("adaptive simpson sin", simpSin, integrate(sin(x), (x, 0, pi)), 1e-10)
+// The same algorithm in Python makes 473 calls for sin, 553 for sqrt.
+check("adaptive simpson calls, sin", counter.calls, 473)
+// An integrable endpoint singularity in the derivative: ∫₀¹ √x dx = 2/3.
+let counter2 = Counter(calls: 0)
+checkNear(
+  "adaptive simpson sqrt",
+  adaptiveSimpson(t => sqrt(t), 0.0, 1.0, 1e-9, counter2),
+  2 / 3,
+  1e-8,
+)
+check("adaptive simpson calls, sqrt", counter2.calls, 553)
+
+// ---------------------------------------------------------------------------
+// 7. Gauss–Legendre with computed nodes; Clenshaw–Curtis with exact weights
+// ---------------------------------------------------------------------------
+
+/// A quadrature rule on [-1, 1].
+type rule = record{nodes: list<real>, weights: list<real>}
+function rule(nodes: list, weights: list, degree: integer) { {nodes, weights} }
+
+/// Nodes: Newton's method on Pₙ from the Tricomi guesses; weights
+/// 2 / ((1 - x²) Pₙ'(x)²), with Pₙ' = n (x Pₙ - Pₙ₋₁) / (x² - 1).
+function gaussLegendre(n: integer) -> rule {
+  let dP = t => n * (t * legendreP(n, t) - legendreP(n - 1, t)) / (t^2 - 1)
+  let nodes = [
+    do {
+      let t = N(cos(pi * (k - 1 / 4) / (n + 1 / 2)))
+      for _ in 1..8 { t = t - legendreP(n, t) / dP(t) }
+      t
+    }
+    for k in 1..n
+  ]
+  rule(nodes, [2 / ((1 - t^2) * dP(t)^2) for t in nodes], 2 * n - 1)
+}
+
+/// Clenshaw–Curtis on n + 1 Chebyshev points (n even), with the closed
+/// form of the weights; exact for exact n.
+function clenshawCurtis(n: integer) -> rule {
+  let w = [
+    do {
+      let c = 1 if k == 0 or k == n else 2
+      c
+        / n
+        * (
+          1
+            - sum([
+              (1 if j == n / 2 else 2) / (4 * j^2 - 1) * cos(2 * j * k * pi / n)
+              for j in 1..n / 2
+            ])
+        )
+    }
+    for k in 0..n
+  ]
+  rule([cos(k * pi / n) for k in 0..n], w, n)
+}
+
+/// Apply a rule on [a, b].
+applyRule(r: rule, f, a, b) = (b - a)
+  / 2
+  * sum(r.weights * map(t => f((a + b) / 2 + (b - a) / 2 * t), r.nodes))
+
+let gl5 = gaussLegendre(5)
+// numpy.polynomial.legendre.leggauss(5): the largest node and its weight
+checkNear("gauss-legendre node", gl5.nodes[1], 0.906179845938664, 1e-14)
+checkNear("gauss-legendre weight", gl5.weights[1], 0.2369268850561894, 1e-14)
+checkNear("gauss-legendre middle weight", gl5.weights[3], 128 / 225, 1e-14)
+check(
+  "gauss-legendre symmetric",
+  abs(gl5.nodes[1] + gl5.nodes[5]) < 1e-15,
+  true,
+)
+// Exact for degree 2n - 1 = 9: ∫₋₁¹ x⁸ dx = 2/9.
+checkNear(
+  "gauss-legendre degree 8",
+  applyRule(gl5, t => t^8, -1, 1),
+  2 / 9,
+  1e-14,
+)
+// ∫₀^π x² sin x dx = π² - 4 (sympy); 10 points reach 1e-12.
+let exactX2Sin = integrate(x^2 * sin(x), (x, 0, pi))
+check("integrate x^2 sin x", simplify(exactX2Sin), pi^2 - 4)
+checkNear(
+  "gauss-legendre x^2 sin x",
+  applyRule(gaussLegendre(10), t => t^2 * sin(t), 0, N(pi)),
+  exactX2Sin,
+  1e-12,
+)
+
+let cc4 = clenshawCurtis(4)
+// The Clenshaw–Curtis weights for n = 4 are 1/15, 8/15, 4/5, 8/15, 1/15
+// (Trefethen, ATAP, chapter 19).
+check("clenshaw-curtis weights exact", simplify(cc4.weights), [
+  1 / 15,
+  8 / 15,
+  4 / 5,
+  8 / 15,
+  1 / 15,
+])
+check(
+  "clenshaw-curtis exact for cubics",
+  simplify(applyRule(cc4, t => 5 * t^4 - t^3 + 1, -1, 1)),
+  integrate(5 * x^4 - x^3 + 1, (x, -1, 1)),
+)
+// ∫₋₁¹ eˣ dx = e - 1/e: Clenshaw–Curtis with 17 points to machine precision
+checkNear(
+  "clenshaw-curtis exp",
+  applyRule(clenshawCurtis(16), t => exp(t), -1, 1),
+  e - 1 / e,
+  1e-14,
+)
+
+// ---------------------------------------------------------------------------
+// 8. Tanh-sinh quadrature at 40 digits
+// ---------------------------------------------------------------------------
+
+/// Double-exponential quadrature on [0, 1]. The terms are built exactly and
+/// approximated once at the requested number of digits. The node is written
+/// 1/(1 + e^(-2u)), not (1 + tanh u)/2, which loses every digit near 0.
+// workaround: arithmetic on N(x, 40) values falls back to 21 digits, so the
+// sum is approximated as a whole
+function tanhSinh(f, h, K: integer, digits: integer) {
+  let terms = [
+    do {
+      let u = pi / 2 * sinh(k * h)
+      h * pi / 4 * cosh(k * h) / cosh(u)^2 * f(1 / (1 + exp(-2 * u)))
+    }
+    for k in -K..K
+  ]
+  N(sum(terms), digits)
+}
+
+// ∫₀¹ ln(x)/(1+x) dx = -π²/12 (sympy, mpmath.quad at 40 digits:
+// -0.8224670334241132182362075833230125946095)
+let tsLog = tanhSinh(t => ln(t) / (1 + t), 1 / 16, 80, 40)
+checkDigits("tanh-sinh ln(x)/(1+x)", tsLog, -pi^2 / 12, 1e-38)
+checkDigits(
+  "tanh-sinh vs mpmath", tsLog, -0.8224670334241132182362075833230125946095,
+  1e-38,
+)
+// ∫₀¹ √(1 - x²) dx = π/4 (an infinite derivative at 1)
+check("integrate quarter circle", integrate(sqrt(1 - x^2), (x, 0, 1)), pi / 4)
+checkDigits(
+  "tanh-sinh quarter circle",
+  tanhSinh(t => sqrt(1 - t^2), 1 / 16, 80, 40),
+  pi / 4,
+  1e-35,
+)
+
+// ---------------------------------------------------------------------------
+// 9. Richardson extrapolation of the central difference
+// ---------------------------------------------------------------------------
+
+/// D(h) = (f(x+h) - f(x-h)) / 2h has an error series in h²; each column of
+/// the table removes one term.
+function richardson(f, t, h, levels: integer) {
+  let row =
+    [(f(t + h / 2^k) - f(t - h / 2^k)) / (2 * h / 2^k) for k in 0..levels - 1]
+  for m in 1..levels - 1 {
+    row = [(4^m * row[k + 1] - row[k]) / (4^m - 1) for k in 1..length(row) - 1]
+  }
+  first(row)
+}
+
+let symbolicDerivative = D(exp(sin(x)), x)
+checkNear(
+  "richardson d/dx exp(sin x) at 1",
+  richardson(t => exp(sin(t)), 1.0, 0.25, 6),
+  cos(1) * exp(sin(1)),
+  1e-12,
+)
+check("symbolic derivative", symbolicDerivative, cos(x) * exp(sin(x)))
+// Without extrapolation the same step sizes stay far less accurate.
+let plain = (exp(sin(1.0 + 0.25 / 32)) - exp(sin(1.0 - 0.25 / 32))) / (0.5 / 32)
+check("extrapolation helps", abs(plain - N(cos(1) * exp(sin(1)))) > 1e-6, true)
+
+// ---------------------------------------------------------------------------
+// 10. Continued fractions and convergents
+// ---------------------------------------------------------------------------
+
+/// The first `count` partial quotients of an exact real, by floor and
+/// reciprocal on exact values.
+function cfTerms(v, count: integer) -> list {
+  let r = v
+  let terms = []
+  for _ in 1..count {
+    let a = floor(r)
+    terms = [...terms, a]
+    if r == a { break }
+    r = 1 / (r - a)
+  }
+  terms
+}
+
+/// The convergents p/q by the recurrence p_k = a_k p_{k-1} + p_{k-2}.
+function convergents(terms: list) -> list {
+  let (p0, q0, p1, q1) = (1, 0, terms[1], 1)
+  let out = [p1 / q1]
+  for a in rest(terms) {
+    (p0, q0, p1, q1) := (p1, q1, a * p1 + p0, a * q1 + q0)
+    out = [...out, p1 / q1]
+  }
+  out
+}
+
+// Published: π = [3; 7, 15, 1, 292, 1, 1, 1, 2, 1, 3, 1, …] (OEIS A001203),
+// e = [2; 1, 2, 1, 1, 4, 1, 1, 6, 1, 1, 8, …] (OEIS A003417).
+check("cf of pi", cfTerms(pi, 12), [3, 7, 15, 1, 292, 1, 1, 1, 2, 1, 3, 1])
+check("cf of e", cfTerms(e, 12), [2, 1, 2, 1, 1, 4, 1, 1, 6, 1, 1, 8])
+check("cf of pi = library", cfTerms(pi, 12), continuedFraction(pi, 12))
+check("cf of a rational", cfTerms(415 / 93, 10), [4, 2, 6, 7])
+// sympy continued_fraction_convergents(sqrt(2)): 1, 3/2, 7/5, 17/12, …
+check("convergents of sqrt 2", convergents(cfTerms(sqrt(2), 8)), [
+  1,
+  3 / 2,
+  7 / 5,
+  17 / 12,
+  41 / 29,
+  99 / 70,
+  239 / 169,
+  577 / 408,
+])
+check("355/113", convergents(cfTerms(pi, 4))[4], 355 / 113)
+check("best approximation", rationalize(N(pi), 1e-6), 355 / 113)
+check("cf round trip", fromContinuedFraction(cfTerms(415 / 93, 10)), 415 / 93)
+
+// ---------------------------------------------------------------------------
+// 11. Padé approximants
+// ---------------------------------------------------------------------------
+
+/// The [m/n] Padé approximant P/Q (Q(0) = 1) from the Taylor coefficients
+/// c0..c(m+n): Q from n linear equations, then P from the product c·Q.
+function pade(c: list, m: integer, n: integer) {
+  let coef = j => c[j + 1] if j >= 0 else 0
+  let A = [[coef(m + k - j) for j in 1..n] for k in 1..n]
+  let rhs = [-coef(m + k) for k in 1..n]
+  // workaround (CE-3080): linearSolve has the static type `value`, which a spread refuses
+  let solution: list = linearSolve(A, rhs)
+  let q = [1, ...solution]
+  let p = [sum([q[j + 1] * coef(k - j) for j in 0..min(k, n)]) for k in 0..m]
+  (p, q)
+}
+
+asPolynomial(cs: list) = sum(cs * x^(0..length(cs) - 1))
+
+// workaround: `factorial` is not a lowercase library name (the warning suggests Factorial)
+let expTaylor = 1 / (0..6)!
+let (pe, qe) = pade(expTaylor, 3, 3)
+// mpmath.pade(taylor(exp, 0, 6), 3, 3): p = [1, 1/2, 1/10, 1/120],
+// q = [1, -1/2, 1/10, -1/120]
+check("pade exp [3/3] numerator", pe, [1, 1 / 2, 1 / 10, 1 / 120])
+check("pade exp [3/3] denominator", qe, [1, -1 / 2, 1 / 10, -1 / 120])
+// The approximant matches the series to order 6, so the error at x = 1/2 is
+// about x⁷/(7! · C(6,3)²)·… ≪ the Taylor remainder.
+let padeAt = t => horner(pe, t) / horner(qe, t)
+// Python Fraction: p(1/2)/q(1/2) = 1225/743, 1.29e-7 above sqrt(e)
+check("pade exp(1/2) exact", padeAt(1 / 2), 1225 / 743)
+checkNear("pade exp(1/2)", padeAt(1 / 2), exp(1 / 2), 2e-7)
+check(
+  "pade beats taylor",
+  abs(N(padeAt(1) - e)) < abs(N(sum(expTaylor) - e)),
+  true,
+)
+// ln(1 + x): [2/2] = (x + x²/2) / (1 + x + x²/6) (mpmath.pade)
+let logTaylor = [0, 1, -1 / 2, 1 / 3, -1 / 4]
+let (pl, ql) = pade(logTaylor, 2, 2)
+check("pade log1p", (pl, ql), ([0, 1, 1 / 2], [1, 1, 1 / 6]))
+// The series of P - Q·ln(1+x) starts at x⁵.
+let padeProduct = asPolynomial(pl) - asPolynomial(ql) * asPolynomial(logTaylor)
+let padeResidual = coefficientList(expand(padeProduct), x)
+check("pade order", take(reverse(padeResidual), 5), [0, 0, 0, 0, 0])
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "66 passed, 0 failed"

@@ -1136,16 +1136,67 @@ function cycleMembers(literal: Expression, name: string): Expression[] {
   // second visit of a node adds nothing, since the callees it leads to are
   // already in `seen`.
   const read = new Set<Expression>();
-  const out: Expression[] = [];
+  const found: Expression[] = [];
   const visit = (expr: Expression): void => {
     if (!isFunction(expr) || read.has(expr)) return;
     read.add(expr);
     const callee = calleeLiteral(expr);
     if (callee !== undefined && !seen.has(callee)) {
       seen.add(callee);
-      if (callsReach(callee, name)) out.push(callee);
+      found.push(callee);
       visit(callee);
     }
+    for (const op of expr.ops) visit(op);
+  };
+  visit(literal);
+  // The answer of `callsReach(callee, name)` for every callee at once: a
+  // literal reaches `name` when it names it, or when a literal it calls
+  // reaches it. The literals that a callee reaches are all in `seen`, so
+  // the graph of calls among them is read once, and not once for each
+  // callee, which made the cost grow with the cube of the number of
+  // functions in a chain of calls (CE-3074).
+  const callers = new Map<Expression, Expression[]>();
+  const reach = new Set<Expression>();
+  for (const from of seen) {
+    if (namesFunction(from, name)) reach.add(from);
+    for (const to of calleeLiterals(from)) {
+      if (!seen.has(to)) continue;
+      const list = callers.get(to);
+      if (list === undefined) callers.set(to, [from]);
+      else list.push(from);
+    }
+  }
+  const pending = [...reach];
+  while (pending.length > 0) {
+    for (const from of callers.get(pending.pop()!) ?? []) {
+      if (reach.has(from)) continue;
+      reach.add(from);
+      pending.push(from);
+    }
+  }
+  return found.filter((callee) => reach.has(callee));
+}
+
+/** The number of literals that {@link cycleMembers} reads for the calls
+ * they make: a test reads it to count work (CE-3074). @internal */
+let cycleMembersLiteralReads = 0;
+
+/** See {@link cycleMembersLiteralReads}. @internal */
+export function cycleMembersLiteralReadCount(): number {
+  return cycleMembersLiteralReads;
+}
+
+/** The literals of the user functions that the nodes of `literal` call
+ * ({@link calleeLiteral}), as `callsReach()` reads them. */
+function calleeLiterals(literal: Expression): Set<Expression> {
+  cycleMembersLiteralReads += 1;
+  const out = new Set<Expression>();
+  const read = new Set<Expression>();
+  const visit = (expr: Expression): void => {
+    if (!isFunction(expr) || read.has(expr)) return;
+    read.add(expr);
+    const callee = calleeLiteral(expr);
+    if (callee !== undefined) out.add(callee);
     for (const op of expr.ops) visit(op);
   };
   visit(literal);

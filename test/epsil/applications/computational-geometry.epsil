@@ -1,0 +1,800 @@
+// Computational Geometry
+//
+// The classic algorithms of the plane and of 3-D graphics, written over
+// exact rational coordinates wherever the textbook uses an exact predicate:
+// orientation and in-circle tests, the convex hull (Andrew's monotone
+// chain), polygon area, centroid and point-in-polygon (winding number),
+// segment intersection, the closest pair by divide and conquer, the
+// Delaunay triangulation (Bowyer-Watson) and the Voronoi vertices it gives,
+// Sutherland-Hodgman polygon clipping, a 2-d tree with nearest-neighbor
+// search, Bezier (de Casteljau) and B-spline (de Boor) curves, affine
+// transforms as 3x3 matrices, quaternions, ray-sphere and ray-triangle
+// (Moller-Trumbore) intersection, and Welzl's smallest enclosing circle.
+//
+// The inspiration is de Berg, Cheong, van Kreveld and Overmars,
+// "Computational Geometry: Algorithms and Applications", O'Rourke's
+// "Computational Geometry in C", and Shewchuk's notes on robust predicates.
+// The expected values come from scipy.spatial (ConvexHull, Delaunay,
+// Voronoi, cKDTree, HalfspaceIntersection, Rotation), scipy.interpolate
+// (BSpline), sympy, Python fractions, or a hand calculation named next to
+// the check.
+
+let passed = 0
+let failures = []
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Points, vectors and exact predicates
+// ---------------------------------------------------------------------------
+// A point of the plane is a pair of reals; tuples add and scale as vectors.
+// With integer or rational coordinates every predicate below is exact: the
+// sign of a determinant, with no rounding to make it lie.
+
+type alias P = tuple<real, real>
+
+cross2(u: P, v: P) = u[1] * v[2] - u[2] * v[1]
+dot2(u: P, v: P) = u[1] * v[1] + u[2] * v[2]
+dist2(a: P, b: P) = dot2(b - a, b - a)
+
+// +1 when a, b, c turn left (counterclockwise), -1 right, 0 collinear.
+orient(a: P, b: P, c: P) = sign(cross2(b - a, c - a))
+
+// +1 when d is inside the circle through a, b, c (counterclockwise), -1
+// outside, 0 on it: the sign of the lifted 3x3 determinant.
+function inCircle(a: P, b: P, c: P, d: P) -> integer {
+  let rows = [[p[1] - d[1], p[2] - d[2], dist2(p, d)] for p in [a, b, c]]
+  sign(det(rows)) * orient(a, b, c)
+}
+
+// The center of the circle through three points, exactly.
+function circumcenter(a: P, b: P, c: P) -> P {
+  let d = 2 * cross2(b - a, c - a)
+  let (ba, ca) = (b - a, c - a)
+  let (lb, lc) = (dot2(ba, ba), dot2(ca, ca))
+  a + ((ca[2] * lb - ba[2] * lc) / d, (ba[1] * lc - ca[1] * lb) / d)
+}
+
+check(
+  "orient",
+  [
+    orient((0, 0), (1, 0), (0, 1)),
+    orient((0, 0), (0, 1), (1, 0)),
+    orient((0, 0), (1, 1), (3, 3)),
+  ],
+  [1, -1, 0],
+)
+// A point a tiny rational distance off a line: exact arithmetic sees it.
+check(
+  "orient near-collinear",
+  orient((0, 0), (10^20, 1), (2 * 10^20, 2 + 10^(-30))),
+  1,
+)
+check(
+  "in-circle",
+  [
+    inCircle((0, 0), (2, 0), (0, 2), (1, 1)),
+    inCircle((0, 0), (2, 0), (0, 2), (2, 2)),
+    inCircle((0, 0), (2, 0), (0, 2), (3, 3)),
+  ],
+  [1, 0, -1],
+)
+// The circumcenter of (0,0), (4,0), (0,3) is the midpoint of the hypotenuse.
+check("circumcenter", circumcenter((0, 0), (4, 0), (0, 3)), (2, 3 / 2))
+
+// The point set of most sections: ten integer points with no three
+// collinear and no four cocircular (random.seed(7) in the reference script).
+const pts: list<P> = [
+  (18, 1), (11, 3), (19, 6), (20, 6), (17, 2), (18, 18), (5, 3), (3, 18),
+  (9, 17), (4, 17),
+]
+
+// ---------------------------------------------------------------------------
+// 2. Shapes: a sum type with a protocol
+// ---------------------------------------------------------------------------
+
+protocol Figure {
+  function area(self: Self) -> real
+  function perimeter(self: Self) -> real
+  function contains(self: Self, q: P) -> boolean
+}
+
+type shape = disk(c: P, r: real) | polygon(vs: list<P>)
+
+// Signed shoelace area: positive for a counterclockwise polygon.
+signedArea(vs: list<P>) =
+  sum([cross2(vs[i], vs[i % length(vs) + 1]) for i in 1..length(vs)]) / 2
+
+// The winding number of a closed polygon around q (Sunday's algorithm):
+// upward edges crossing to the right of q count +1, downward ones -1.
+function winding(vs: list<P>, q: P) -> integer {
+  let n = length(vs)
+  sum([
+    match (vs[i], vs[i % n + 1]) {
+      (a, b) if a[2] <= q[2] and b[2] > q[2] and orient(a, b, q) > 0 => 1
+      (a, b) if a[2] > q[2] and b[2] <= q[2] and orient(a, b, q) < 0 => -1
+      _ => 0
+    }
+    for i in 1..n
+  ])
+}
+
+type shape is Figure {
+  function area(self: Self) -> real {
+    match self {
+      disk(_, r) => pi * r^2
+      polygon(vs) => abs(signedArea(vs))
+    }
+  }
+  function perimeter(self: Self) -> real {
+    match self {
+      disk(_, r) => 2 * pi * r
+      polygon(vs) =>
+        sum([sqrt(dist2(vs[i], vs[i % length(vs) + 1])) for i in 1..length(vs)])
+    }
+  }
+  function contains(self: Self, q: P) -> boolean {
+    match self {
+      disk(c, r) => dist2(c, q) <= r^2
+      polygon(vs) => winding(vs, q) != 0
+    }
+  }
+}
+
+// The centroid of a simple polygon (the area-weighted formula).
+function centroid(vs: list<P>) -> P {
+  let n = length(vs)
+  let terms =
+    [(vs[i] + vs[i % n + 1]) * cross2(vs[i], vs[i % n + 1]) for i in 1..n]
+  sum(terms) / (6 * signedArea(vs))
+}
+
+// A "C" shape: concave, so a convex test would be wrong at (2, 2).
+let cShape =
+  polygon([(0, 0), (4, 0), (4, 1), (1, 1), (1, 3), (4, 3), (4, 4), (0, 4)])
+// Area by hand: 16 - 3 * 2 = 10; perimeter 4 + 1 + 3 + 2 + 3 + 1 + 4 + 4 = 22.
+check("C area", cShape.area(), 10)
+check("C perimeter", perimeter(cShape), 22)
+check(
+  "C contains",
+  [contains(cShape, q) for q in [(1 / 2, 2), (2, 2), (3, 1 / 2), (5, 5)]],
+  [true, false, true, false],
+)
+check(
+  "disk",
+  (
+    disk((0, 0), 2).area(),
+    disk((0, 0), 2).perimeter(),
+    disk((1, 1), 1).contains((3 / 2, 3 / 2)),
+  ),
+  (4pi, 4pi, true),
+)
+check(
+  "winding twice",
+  winding(
+    [(0, 0), (2, 0), (2, 2), (0, 2), (0, 0), (2, 0), (2, 2), (0, 2)], (1, 1),
+  ),
+  2,
+)
+// A unit square at (1, 1) has its centroid at (3/2, 3/2).
+check(
+  "centroid square",
+  centroid([(1, 1), (2, 1), (2, 2), (1, 2)]),
+  (3 / 2, 3 / 2),
+)
+// Python fractions: the hull of `pts` has area 240 and centroid
+// (1121/96, 4829/480).
+check(
+  "centroid hull",
+  centroid([(5, 3), (18, 1), (20, 6), (18, 18), (3, 18)]),
+  (1121 / 96, 4829 / 480),
+)
+
+// ---------------------------------------------------------------------------
+// 3. Convex hull by Andrew's monotone chain
+// ---------------------------------------------------------------------------
+
+function hull(points: list<P>) -> list<P> {
+  let ps = sort(points, (a, b) => a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]))
+  // One chain: keep only left turns.
+  function chain(seq: list<P>) -> list<P> {
+    let h: list<P> = []
+    for p in seq {
+      while length(h) >= 2 and orient(h[-2], h[-1], p) <= 0 { h = drop(h, -1) }
+      h = [...h, p]
+    }
+    h
+  }
+  let lower = chain(ps)
+  let upper = chain(reverse(ps))
+  [...drop(lower, -1), ...drop(upper, -1)]
+}
+
+let H = hull(pts)
+// scipy.spatial.ConvexHull: vertices (18,18), (3,18), (5,3), (18,1), (20,6)
+// counterclockwise, area 240. Monotone chain starts at the leftmost point.
+check("hull", H, [(3, 18), (5, 3), (18, 1), (20, 6), (18, 18)])
+check("hull area", polygon(H).area(), 240)
+check(
+  "hull contains all",
+  all(
+    pts,
+    p => winding(H, p) != 0
+      or any(1..length(H), i => orient(H[i], H[i % length(H) + 1], p) == 0),
+  ),
+  true,
+)
+check("hull of collinear", hull([(0, 0), (1, 1), (2, 2), (3, 3)]), [
+  (0, 0), (3, 3),
+])
+
+// ---------------------------------------------------------------------------
+// 4. Segment intersection
+// ---------------------------------------------------------------------------
+// The result is a sum type: no intersection, one point, or an overlap.
+
+type meet = apart | at(p: P) | overlap(a: P, b: P)
+
+onSegment(a: P, b: P, q: P) = min(a[1], b[1]) <= q[1] <= max(a[1], b[1])
+  and min(a[2], b[2]) <= q[2] <= max(a[2], b[2])
+
+function intersect(p: P, q: P, r: P, s: P) -> meet {
+  let d = cross2(q - p, s - r)
+  if d != 0 {
+    let t = cross2(r - p, s - r) / d
+    let u = cross2(r - p, q - p) / d
+    at(p + t * (q - p)) if 0 <= t <= 1 and 0 <= u <= 1 else apart()
+  } else if orient(p, q, r) != 0 {
+    apart()
+  } else {
+    // Collinear: the overlap of the two projections, if any.
+    let ends = sort(
+      [e for e in [p, q, r, s] if onSegment(p, q, e) and onSegment(r, s, e)],
+      (a, b) => a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]),
+    )
+    if length(ends) == 0 {
+      apart()
+    } else if first(ends) == last(ends) {
+      at(first(ends))
+    } else {
+      overlap(first(ends), last(ends))
+    }
+  }
+}
+
+check("segments cross", intersect((0, 0), (4, 4), (0, 4), (4, 0)), at((2, 2)))
+// Python fractions: (0,0)-(3,1) meets (1,2)-(4,-1) at (9/4, 3/4).
+check(
+  "segments rational",
+  intersect((0, 0), (3, 1), (1, 2), (4, -1)),
+  at((9 / 4, 3 / 4)),
+)
+check("segments parallel", intersect((0, 0), (1, 0), (0, 1), (1, 1)), apart())
+check(
+  "segments overlap",
+  intersect((0, 0), (4, 0), (2, 0), (6, 0)),
+  overlap((2, 0), (4, 0)),
+)
+check("segments touch", intersect((0, 0), (2, 0), (2, 0), (2, 5)), at((2, 0)))
+check("segments miss", intersect((0, 0), (1, 1), (3, 0), (2, 1)), apart())
+
+// ---------------------------------------------------------------------------
+// 5. Closest pair by divide and conquer
+// ---------------------------------------------------------------------------
+
+function closestPair(points: list<P>) {
+  // Returns (squared distance, the pair), points sorted by x.
+  function brute(ps: list<P>) {
+    let pairs = [
+      (dist2(ps[i], ps[j]), (ps[i], ps[j]))
+      for i in 1..length(ps), j in (i + 1)..length(ps)
+    ]
+    pairs[argMin(pairs, e => e[1])]
+  }
+  function rec(ps: list<P>) {
+    if length(ps) <= 3 {
+      brute(ps)
+    } else {
+      let mid = floor(length(ps) / 2)
+      let x0 = ps[mid][1]
+      let left = rec(take(ps, mid))
+      let right = rec(drop(ps, mid))
+      let best = left if left[1] <= right[1] else right
+      // The strip of width sqrt(best) around the dividing line, by y.
+      let strip =
+        sort([p for p in ps if (p[1] - x0)^2 < best[1]], (a, b) => a[2] < b[2])
+      let near = [
+        (dist2(strip[i], strip[j]), (strip[i], strip[j]))
+        for i in 1..length(strip), j in (i + 1)..min(i + 7, length(strip))
+      ]
+      if length(near) == 0 {
+        best
+      } else {
+        let c = near[argMin(near, e => e[1])]
+        c if c[1] < best[1] else best
+      }
+    }
+  }
+  rec(sort(points, (a, b) => a[1] < b[1]))
+}
+
+// Python brute force over the 45 pairs: (19, 6) and (20, 6), squared 1.
+let (cd, cpair) = closestPair(pts)
+check(
+  "closest pair",
+  (cd, sort([cpair[1], cpair[2]], (a, b) => a[1] < b[1])),
+  (1, [(19, 6), (20, 6)]),
+)
+check(
+  "closest pair grid",
+  closestPair([(0, 0), (5, 5), (10, 0), (3, 7), (8, 9), (4, 4)])[1],
+  2,
+)
+
+// ---------------------------------------------------------------------------
+// 6. Delaunay triangulation (Bowyer-Watson) and Voronoi vertices
+// ---------------------------------------------------------------------------
+// Start from a triangle that holds every point; insert the points one at a
+// time, remove the triangles whose circumcircle holds the new point, and
+// fan the hole from it. Triangles are kept counterclockwise.
+
+ccw(t: list<P>) = t if orient(t[1], t[2], t[3]) > 0 else [t[1], t[3], t[2]]
+
+function delaunay(points: list<P>) -> list<list<P>> {
+  let big: list<P> = [(-1000, -1000), (1000, -1000), (0, 1000)]
+  let tris = [big]
+  for p in points {
+    let bad = [t for t in tris if inCircle(t[1], t[2], t[3], p) > 0]
+    let good = [t for t in tris if inCircle(t[1], t[2], t[3], p) <= 0]
+    // The boundary of the hole: the edges of exactly one bad triangle.
+    let edges = [(t[i], t[i % 3 + 1]) for t in bad, i in 1..3]
+    let boundary = [
+      e
+      for e in edges
+      if count(edges, f => f[1] == e[2] and f[2] == e[1]) == 0
+    ]
+    tris = [...good, ...[ccw([a, b, p]) for (a, b) in boundary]]
+  }
+  [t for t in tris if all(t, v => not (v in big))]
+}
+
+// A canonical form for comparison: each triangle's vertices sorted, then
+// the triangles sorted.
+byXY(a: P, b: P) = a[1] < b[1] or (a[1] == b[1] and a[2] < b[2])
+function canonical(tris: list<list<P>>) {
+  let ts = [sort(t, byXY) for t in tris]
+  sort(
+    ts,
+    (s, t) => byXY(s[1], t[1])
+      or (
+        s[1] == t[1]
+          and (byXY(s[2], t[2]) or (s[2] == t[2] and byXY(s[3], t[3])))
+      ),
+  )
+}
+
+let D = delaunay(pts)
+// scipy.spatial.Delaunay on `pts`: 13 triangles (2n - 2 - h with n = 10 and
+// h = 5 hull vertices), the same list after sorting.
+check("delaunay count", length(D), 2 * 10 - 2 - 5)
+check("delaunay triangles", canonical(D), [
+  [(3, 18), (4, 17), (5, 3)], [(3, 18), (4, 17), (9, 17)],
+  [(3, 18), (9, 17), (18, 18)], [(4, 17), (5, 3), (9, 17)],
+  [(5, 3), (9, 17), (11, 3)], [(5, 3), (11, 3), (18, 1)],
+  [(9, 17), (11, 3), (19, 6)], [(9, 17), (18, 18), (19, 6)],
+  [(11, 3), (17, 2), (18, 1)], [(11, 3), (17, 2), (19, 6)],
+  [(17, 2), (18, 1), (19, 6)], [(18, 1), (19, 6), (20, 6)],
+  [(18, 18), (19, 6), (20, 6)],
+])
+// The empty-circle property, checked on every triangle and every point.
+check(
+  "delaunay empty circles",
+  all(D, t => all(pts, p => inCircle(t[1], t[2], t[3], p) <= 0)),
+  true,
+)
+// The Delaunay triangles cover the hull: their areas add up to 240.
+check("delaunay area", sum([signedArea(t) for t in D]), 240)
+
+// The Voronoi vertices are the circumcenters of the Delaunay triangles.
+let V = sort([circumcenter(t[1], t[2], t[3]) for t in D], byXY)
+// Python fractions on scipy's triangles; scipy.spatial.Voronoi gives the
+// same 13 vertices in floating point (-4.653846, 9.346154) ...
+check("voronoi count", length(V), 13)
+check("voronoi first", take(V, 3), [
+  (-121 / 26, 243 / 26),
+  (13 / 2, 71 / 7),
+  (13 / 2, 41 / 2),
+])
+check("voronoi last", V[-1], (39 / 2, 145 / 12))
+checkNear("voronoi float", N(V[1][1]), -4.653846, 1e-6)
+
+// ---------------------------------------------------------------------------
+// 7. Sutherland-Hodgman polygon clipping
+// ---------------------------------------------------------------------------
+// Clip a polygon by each edge of a convex counterclockwise window in turn.
+
+function clip(subject: list<P>, window: list<P>) -> list<P> {
+  let out = subject
+  let n = length(window)
+  for i in 1..n {
+    let (a, b) = (window[i], window[i % n + 1])
+    let input = out
+    out = []
+    inside(q) = orient(a, b, q) >= 0
+    function crossing(p: P, q: P) -> P {
+      let t = cross2(a - p, b - a) / cross2(q - p, b - a)
+      p + t * (q - p)
+    }
+    for j in 1..length(input) {
+      let (p, q) = (input[j], input[j % length(input) + 1])
+      if inside(q) {
+        if not inside(p) { out = [...out, crossing(p, q)] }
+        out = [...out, q]
+      } else if inside(p) {
+        out = [...out, crossing(p, q)]
+      }
+    }
+  }
+  out
+}
+
+let square: list<P> = [(0, 0), (4, 0), (4, 4), (0, 4)]
+let tri: list<P> = [(-1, 1), (5, -1), (3, 5)]
+let clipped = clip(square, tri)
+// scipy HalfspaceIntersection + ConvexHull: area 12.6666..., and sympy
+// gives the crossing points (0, 2/3), (0, 2), (2, 0), (2, 4), (10/3, 4),
+// (4, 2): the area is 38/3 exactly.
+check("clip area", abs(signedArea(clipped)), 38 / 3)
+check(
+  "clip vertices",
+  all(
+    [(0, 2 / 3), (0, 2), (2, 0), (2, 4), (10 / 3, 4), (4, 2)],
+    v => v in clipped,
+  ),
+  true,
+)
+// A triangle inside the window comes back unchanged (up to rotation).
+check(
+  "clip inside",
+  setFrom(clip([(1, 1), (2, 1), (2, 2)], square)),
+  set((1, 1), (2, 1), (2, 2)),
+)
+
+// ---------------------------------------------------------------------------
+// 8. A 2-d tree with nearest-neighbor search
+// ---------------------------------------------------------------------------
+
+type kd = leaf | node(p: P, axis: integer, lo: kd, hi: kd)
+
+function buildKd(points: list<P>, depth: integer) -> kd {
+  if length(points) == 0 {
+    leaf()
+  } else {
+    let axis = depth % 2 + 1
+    let ps = sort(points, (a, b) => a[axis] < b[axis])
+    let m = floor((length(ps) + 1) / 2)
+    node(
+      ps[m],
+      axis,
+      buildKd(take(ps, m - 1), depth + 1),
+      buildKd(drop(ps, m), depth + 1),
+    )
+  }
+}
+
+// The nearest point to q, with its squared distance; a subtree is skipped
+// when the splitting line is farther than the best found so far.
+function nearest(t: kd, q: P, best) {
+  match t {
+    leaf() => best
+    node(p, axis, lo, hi) => {
+      let b = (dist2(p, q), p) if dist2(p, q) < best[1] else best
+      let diff = q[axis] - p[axis]
+      let (near, far) = (lo, hi) if diff < 0 else (hi, lo)
+      let b2 = nearest(near, q, b)
+      nearest(far, q, b2) if diff^2 < b2[1] else b2
+    }
+  }
+}
+
+function depthOf(t: kd) -> integer {
+  match t {
+    leaf() => 0
+    node(_, _, lo, hi) => 1 + max(depthOf(lo), depthOf(hi))
+  }
+}
+
+let tree = buildKd(pts, 0)
+// scipy.spatial.cKDTree.query: (5,5) -> (5,3) at 4, (17,3) -> (17,2) at 1,
+// (10,19) -> (9,17) at 5 (squared distances).
+check(
+  "kd nearest",
+  [nearest(tree, q, (oo, (0, 0))) for q in [(5, 5), (17, 3), (10, 19)]],
+  [(4, (5, 3)), (1, (17, 2)), (5, (9, 17))],
+)
+// A median split of 10 points gives depth ceil(log2(11)) = 4.
+check("kd depth", depthOf(tree), 4)
+
+// ---------------------------------------------------------------------------
+// 9. Curves: Bezier by de Casteljau, B-splines by de Boor
+// ---------------------------------------------------------------------------
+
+// Repeated linear interpolation; exact for rational t.
+function deCasteljau(ctrl: list<P>, t) -> P {
+  let pts = ctrl
+  while length(pts) > 1 {
+    pts = [(1 - t) * pts[i] + t * pts[i + 1] for i in 1..(length(pts) - 1)]
+  }
+  first(pts)
+}
+
+// The cubic Bezier polynomial in Bernstein form, symbolic in t.
+bezier3(c: list<P>, t) = (1 - t)^3 * c[1]
+  + 3 * t * (1 - t)^2 * c[2]
+  + 3 * t^2 * (1 - t) * c[3]
+  + t^3 * c[4]
+
+let ctrl: list<P> = [(0, 0), (1, 2), (3, 3), (4, 0)]
+// By hand: B(1/2) = (P0 + 3 P1 + 3 P2 + P3) / 8 = (2, 15/8).
+check("de Casteljau", deCasteljau(ctrl, 1 / 2), (2, 15 / 8))
+check("Bernstein form", bezier3(ctrl, 1 / 3), deCasteljau(ctrl, 1 / 3))
+check(
+  "Bezier ends",
+  (deCasteljau(ctrl, 0), deCasteljau(ctrl, 1)),
+  ((0, 0), (4, 0)),
+)
+// The derivative at t = 0 is 3 (P1 - P0) = (3, 6): differentiate the x part.
+check("Bezier tangent", replaceAll(D(bezier3(ctrl, t)[1], t), Rule(t, 0)), 3)
+
+// de Boor's algorithm for a B-spline of degree k with knot vector u.
+function deBoor(k: integer, u: list, ctrl: list<P>, x) -> P {
+  // The knot span: the last s with u[s] <= x < u[s + 1], clamped at the end.
+  let s = max([i for i in (k + 1)..(length(ctrl)) if u[i] <= x])
+  let d = [ctrl[j] for j in (s - k)..s]
+  for r in 1..k {
+    for j in Range(k + 1, r + 1, -1) {
+      let i = j + s - k - 1
+      let alpha = (x - u[i]) / (u[i + k + 1 - r] - u[i])
+      d[j] = (1 - alpha) * d[j - 1] + alpha * d[j]
+    }
+  }
+  d[k + 1]
+}
+
+let knots = [0, 0, 0, 0, 1, 2, 3, 3, 3, 3]
+let bctrl: list<P> = [(0, 0), (1, 3), (3, 4), (5, 1), (6, 3), (8, 0)]
+// scipy.interpolate.BSpline(knots, ctrl, 3) at 0.5, 1.5 and 2, read back as
+// fractions: (71/48, 91/32), (127/32, 81/32), (59/12, 2).
+check(
+  "de Boor",
+  [deBoor(3, knots, bctrl, x) for x in [1 / 2, 3 / 2, 2]],
+  [(71 / 48, 91 / 32), (127 / 32, 81 / 32), (59 / 12, 2)],
+)
+check("de Boor start", deBoor(3, knots, bctrl, 0), (0, 0))
+
+// ---------------------------------------------------------------------------
+// 10. Affine transforms and quaternions
+// ---------------------------------------------------------------------------
+// A 2-D affine map is a 3x3 matrix acting on (x, y, 1).
+
+rotation(theta) =
+  [[cos(theta), -sin(theta), 0], [sin(theta), cos(theta), 0], [0, 0, 1]]
+translation(dx, dy) = [[1, 0, dx], [0, 1, dy], [0, 0, 1]]
+scaling(s) = [[s, 0, 0], [0, s, 0], [0, 0, 1]]
+apply2(m, p: P) = do {
+  let v = dot(m, [p[1], p[2], 1])
+  (v[1], v[2])
+}
+
+// Rotate a quarter turn about (1, 1): translate, rotate, translate back.
+// workaround (CE-3080): `dot` returns `value`, so `dot(a, dot(b, c))` is refused;
+// `*` of two matrices is the matrix product.
+let aboutC = translation(1, 1) * rotation(pi / 2) * translation(-1, -1)
+check("rotate about a point", apply2(aboutC, (2, 1)), (1, 2))
+check(
+  "transform composition",
+  apply2(scaling(2) * translation(1, 0), (1, 1)),
+  (4, 2),
+)
+check("inverse transform", apply2(inverse(aboutC), (1, 2)), (2, 1))
+// An exact rotation by pi/4 keeps sqrt(2) symbolic.
+check(
+  "exact pi/4",
+  apply2(rotation(pi / 4), (1, 0)),
+  (sqrt(2) / 2, sqrt(2) / 2),
+)
+check("area scales by det", det(scaling(3)) * polygon(square).area(), 144)
+
+// Quaternions w + xi + yj + zk, a nominal type taken apart by match.
+type Quat = tuple<w: real, x: real, y: real, z: real>
+
+function qmul(a: Quat, b: Quat) -> Quat {
+  match (a, b) {
+    (Quat(w1, x1, y1, z1), Quat(w2, x2, y2, z2)) => Quat(
+      w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+      w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+      w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+      w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+    )
+  }
+}
+conj(q: Quat) = Quat(q.w, -q.x, -q.y, -q.z)
+// The unit quaternion of a rotation by angle theta about a unit axis.
+axisAngle(axis: list, theta) = Quat(cos(theta / 2), ...(sin(theta / 2) * axis))
+// Rotate a 3-D vector: q v q*.
+rotate3(q: Quat, v: list) = do {
+  let r = qmul(qmul(q, Quat(0, v[1], v[2], v[3])), conj(q))
+  [r.x, r.y, r.z]
+}
+
+let qz = axisAngle([0, 0, 1], pi / 2)
+let qx = axisAngle([1, 0, 0], pi / 2)
+// Hamilton's rules: i j = k, j i = -k, i^2 = -1.
+check(
+  "ij = k",
+  (
+    qmul(Quat(0, 1, 0, 0), Quat(0, 0, 1, 0)),
+    qmul(Quat(0, 0, 1, 0), Quat(0, 1, 0, 0)),
+  ),
+  (Quat(0, 0, 0, 1), Quat(0, 0, 0, -1)),
+)
+check("i^2", qmul(Quat(0, 1, 0, 0), Quat(0, 1, 0, 0)), Quat(-1, 0, 0, 0))
+check("rotate z", map(simplify, rotate3(qz, [1, 0, 0])), [0, 1, 0])
+// scipy Rotation: rotate about x then about z by 90 degrees maps (0,1,0)
+// to (0, 0, 1), and the product quaternion is (1/2, 1/2, 1/2, 1/2).
+let qzx = qmul(qz, qx)
+check("compose rotations", map(simplify, rotate3(qzx, [0, 1, 0])), [0, 0, 1])
+check("composed quaternion", map(simplify, [qzx.w, qzx.x, qzx.y, qzx.z]), [
+  1 / 2,
+  1 / 2,
+  1 / 2,
+  1 / 2,
+])
+
+// ---------------------------------------------------------------------------
+// 11. Ray casting: spheres and triangles
+// ---------------------------------------------------------------------------
+
+type alias V3 = list<real>
+cross3(a: V3, b: V3) = [
+  a[2] * b[3] - a[3] * b[2],
+  a[3] * b[1] - a[1] * b[3],
+  a[1] * b[2] - a[2] * b[1],
+]
+dot3(a: V3, b: V3) = sum(a * b)
+
+// The nearest t >= 0 with |o + t d - c| = r, or missing.
+function raySphere(o: V3, d: V3, c: V3, r) {
+  let oc = o - c
+  let (a, b, k) = (dot3(d, d), 2 * dot3(oc, d), dot3(oc, oc) - r^2)
+  let disc = b^2 - 4 * a * k
+  if disc < 0 {
+    missing
+  } else {
+    let ts = [
+      t
+      for t in [(-b - sqrt(disc)) / (2 * a), (-b + sqrt(disc)) / (2 * a)]
+      if t >= 0
+    ]
+    first(ts) if length(ts) > 0 else missing
+  }
+}
+
+// Moller-Trumbore: (t, u, v) with the barycentric u, v, or missing.
+function rayTriangle(o: V3, d: V3, a: V3, b: V3, c: V3) {
+  let (e1, e2) = (b - a, c - a)
+  let h = cross3(d, e2)
+  let det0 = dot3(e1, h)
+  if det0 == 0 {
+    missing
+  } else {
+    let s = o - a
+    let u = dot3(s, h) / det0
+    let q = cross3(s, e1)
+    let v = dot3(d, q) / det0
+    let t = dot3(e2, q) / det0
+    (t, u, v) if u >= 0 and v >= 0 and u + v <= 1 and t >= 0 else missing
+  }
+}
+
+// By hand: from (0,0,-5) along +z a unit sphere is hit at t = 4; offset by
+// 3/5 the chord gives t = 5 - sqrt(1 - 9/25) = 21/5.
+check("ray sphere", raySphere([0, 0, -5], [0, 0, 1], [0, 0, 0], 1), 4)
+check(
+  "ray sphere offset",
+  raySphere([3 / 5, 0, -5], [0, 0, 1], [0, 0, 0], 1),
+  21 / 5,
+)
+check(
+  "ray sphere miss",
+  isMissing(raySphere([2, 0, -5], [0, 0, 1], [0, 0, 0], 1)),
+  true,
+)
+check("ray sphere inside", raySphere([0, 0, 0], [1, 0, 0], [0, 0, 0], 2), 2)
+check(
+  "ray triangle",
+  rayTriangle([1 / 4, 1 / 4, 1], [0, 0, -1], [0, 0, 0], [1, 0, 0], [0, 1, 0]),
+  (1, 1 / 4, 1 / 4),
+)
+check(
+  "ray triangle miss",
+  isMissing(
+    rayTriangle([1, 1, 1], [0, 0, -1], [0, 0, 0], [1, 0, 0], [0, 1, 0])
+  ),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 12. Smallest enclosing circle (Welzl's algorithm)
+// ---------------------------------------------------------------------------
+// A circle is a center and a squared radius, exact. The recursive form
+// moves one point at a time to the boundary set R (at most 3 points).
+
+type alias circle = tuple<P, real>
+
+function circleFrom(R: list<P>) -> circle {
+  match length(R) {
+    0 => ((0, 0), -1)
+    1 => (R[1], 0)
+    2 => ((R[1] + R[2]) / 2, dist2(R[1], R[2]) / 4)
+    _ => {
+      let c = circumcenter(R[1], R[2], R[3])
+      (c, dist2(c, R[1]))
+    }
+  }
+}
+
+covers(c: circle, p: P) = c[2] >= 0 and dist2(c[1], p) <= c[2]
+
+function welzl(ps: list<P>, R: list<P>) -> circle {
+  if length(ps) == 0 or length(R) == 3 {
+    circleFrom(R)
+  } else {
+    let p = ps[1]
+    let c = welzl(drop(ps, 1), R)
+    c if covers(c, p) else welzl(drop(ps, 1), [...R, p])
+  }
+}
+
+// Python brute force over all pairs and triples with fractions: center
+// (21/2, 19/2), squared radius 257/2.
+let sec = welzl(pts, [])
+check("enclosing circle", sec, ((21 / 2, 19 / 2), 257 / 2))
+check("enclosing covers all", all(pts, p => covers(sec, p)), true)
+checkNear("enclosing radius", sqrt(sec[2]), 11.335784048754634, 1e-12)
+
+// ---------------------------------------------------------------------------
+// 13. Units: a surveyed plot
+// ---------------------------------------------------------------------------
+// The shoelace formula works on quantities: corners in metres give an area
+// in square metres, converted to hectares.
+
+let plot = [(0 m, 0 m), (120 m, 0 m), (150 m, 80 m), (20 m, 100 m)]
+let plotArea = abs(
+  sum([
+    plot[i][1] * plot[i % 4 + 1][2] - plot[i % 4 + 1][1] * plot[i][2]
+    for i in 1..4
+  ])
+)
+  / 2
+// By hand: (0 + 120*80 + 150*100 - 20*80 - 0) / 2 = (9600 + 15000 - 1600) / 2
+// = 11500 m^2 = 1.15 ha.
+check("plot area", plotArea, 11500 m^2)
+check("plot hectares", unitConvert(plotArea, "ha"), 1.15 ha)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "63 passed, 0 failed"

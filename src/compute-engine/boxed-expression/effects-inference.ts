@@ -2456,6 +2456,12 @@ export function inferFunctionLiteralEffects(
  */
 const expandedLiterals = new WeakMap<WalkState, Map<Expression, number>>();
 
+/** The literals of the local functions that the body only calls already
+ * walked into each accumulator, each with the smallest depth of its walks
+ * (`Walker.applyLocal`). A walk at a smaller depth is done again, as for
+ * `expandedLiterals`: the first one may have stopped at the depth guard. */
+const walkedHelpers = new WeakMap<WalkState, Map<Expression, number>>();
+
 /** Depth guard: a pathological self-referential literal must not recurse
  * forever through the applied-callback resolution. */
 const MAX_LITERAL_DEPTH = 8;
@@ -2482,7 +2488,10 @@ function walkLiteral(
   /** Names of the enclosing body that a write of `literal` does not make
    * escaping: the locals that the body declares before a local function
    * that it only calls (`onlyCalledLocalLiterals()`). */
-  inherited?: ReadonlySet<string>
+  inherited?: ReadonlySet<string>,
+  /** For a local function that the body only calls, the other local
+   * functions of that body that it can call (`HelperGroup`). */
+  group?: HelperGroup
 ): void {
   if (depth > MAX_LITERAL_DEPTH) {
     state.effects = 'any';
@@ -2535,7 +2544,8 @@ function walkLiteral(
       selfName,
       depth,
       expanding,
-      inherited
+      inherited,
+      group
     );
   } finally {
     walkHome = outerHome;
@@ -2588,7 +2598,8 @@ function walkBody(
   selfName: string | undefined,
   depth: number,
   expanding: Set<string>,
-  inherited: ReadonlySet<string> | undefined
+  inherited: ReadonlySet<string> | undefined,
+  group: HelperGroup | undefined
 ): void {
   // A local function that the body only calls cannot outlive the
   // application, so its writes are judged where the body calls it
@@ -2619,7 +2630,8 @@ function walkBody(
     selfName,
     depth,
     expanding,
-    body
+    body,
+    group
   );
   // Parameters seed the confinement frontier: a parameter is bound on every
   // static path at entry, and a write to it is call-local (see "Parameters
@@ -2644,12 +2656,18 @@ function walkBody(
  * it: the walk records local literals in one map for the whole body
  * (`Walker.recordLocalLiteral`), so a call after that block, of a function
  * of an outer scope with the same name, would be read as a call of the
- * local one. A mention of the name inside a nested literal, the literal of
- * the function included (a recursive helper), excludes it too: a closure
- * that calls the helper can outlive the application. The mentions inside a
- * nested literal are read by {@link collectLiteralMentions}, which enters
- * the values of dictionaries too: a parameter of the literal with the same
- * name masks them, and the name of an operator applied there is collected.
+ * local one. A mention of the name inside a nested literal excludes it too:
+ * a closure that calls the helper can outlive the application. The
+ * mentions inside a nested literal are read by
+ * {@link collectLiteralMentions}, which enters the values of dictionaries
+ * too: a parameter of the literal with the same name masks them, and the
+ * name of an operator applied there is collected.
+ *
+ * One nested literal is read as the body is: the literal of a local
+ * function (CE-3064). A call there of a local function, itself included,
+ * runs only while the caller runs, so it keeps the callee when the caller
+ * is kept. The result is the largest set closed under this rule: a local
+ * function that an excluded one calls is excluded.
  */
 function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
   // Without a candidate, there is no need to scan nested literals or
@@ -2665,16 +2683,31 @@ function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
     return new Set();
   const topLevel = new Set(statements);
   const literals = new Map<string, Expression>();
+  // The name that a top-level declaration binds to each literal.
+  const owners = new Map<Expression, string>();
   const excluded = new Set<string>();
-  const seen = new Set<Expression>();
-  const scan = (expr: Expression, callee: boolean): void => {
+  // The local functions that the literal of each local function calls.
+  const calls = new Map<string, Set<string>>();
+  // Per owner (`undefined` for the body): a node shared between the body
+  // and a literal of a local function is read in each.
+  const seen = new Map<string | undefined, Set<Expression>>();
+  const scan = (
+    expr: Expression,
+    callee: boolean,
+    owner: string | undefined
+  ): void => {
     const name = sym(expr);
     if (name !== undefined) {
       if (!callee) excluded.add(name);
+      else if (owner !== undefined) noteEdge(owner, name);
       return;
     }
     if (isFunction(expr, 'Function')) {
-      collectLiteralMentions(expr, new Set(), excluded);
+      const local = owner === undefined ? owners.get(expr) : undefined;
+      // The parameters are not scanned: a mention of one is not a mention
+      // of a local function.
+      if (local !== undefined) scan(expr.ops[0], false, local);
+      else collectLiteralMentions(expr, new Set(), excluded);
       return;
     }
     const ops = walkedOperands(expr);
@@ -2685,24 +2718,44 @@ function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
     // Before the check of `seen`: a node shared between the top level and a
     // nested block is a nested declaration too.
     if (declaration && !topLevel.has(expr)) excluded.add(sym(expr.ops[0])!);
-    if (seen.has(expr)) return;
-    seen.add(expr);
+    let seenHere = seen.get(owner);
+    if (seenHere === undefined) {
+      seenHere = new Set();
+      seen.set(owner, seenHere);
+    }
+    if (seenHere.has(expr)) return;
+    seenHere.add(expr);
     if (declaration && isFunction(expr)) {
       const target = sym(expr.ops[0])!;
       const literal = localLiteralValue(expr);
       if (literal === undefined || literals.has(target)) excluded.add(target);
-      else literals.set(target, literal);
-      for (const op of expr.ops.slice(1)) scan(op, false);
+      else {
+        literals.set(target, literal);
+        if (topLevel.has(expr) && owner === undefined)
+          owners.set(literal, target);
+      }
+      for (const op of expr.ops.slice(1)) scan(op, false, owner);
       return;
     }
     if (isFunction(expr, 'Apply') || isFunction(expr, 'ApplyWhole')) {
       const callee = sym(expr.ops[0]);
       if (callee !== undefined) noteCall(callee, expr.nops - 1);
-      expr.ops.forEach((op, i) => scan(op, i === 0));
+      expr.ops.forEach((op, i) => scan(op, i === 0, owner));
       return;
     }
-    if (isFunction(expr)) noteCall(expr.operator, expr.nops);
-    for (const op of ops) scan(op, false);
+    if (isFunction(expr)) {
+      noteCall(expr.operator, expr.nops);
+      if (owner !== undefined) noteEdge(owner, expr.operator);
+    }
+    for (const op of ops) scan(op, false, owner);
+  };
+  const noteEdge = (owner: string, name: string): void => {
+    let callees = calls.get(owner);
+    if (callees === undefined) {
+      callees = new Set();
+      calls.set(owner, callees);
+    }
+    callees.add(name);
   };
   // The fewest arguments in any call of a name. A call with fewer
   // arguments than the required parameters of the literal is a partial
@@ -2711,15 +2764,30 @@ function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
   const noteCall = (name: string, count: number): void => {
     if (count < (minArity.get(name) ?? Infinity)) minArity.set(name, count);
   };
-  scan(body, false);
-  const result = new Set<Expression>();
+  scan(body, false, undefined);
   for (const [name, literal] of literals) {
-    if (excluded.has(name)) continue;
     const required = functionLiteralParameters(literal).filter(
       (p) => !p.optional
     ).length;
-    if ((minArity.get(name) ?? Infinity) >= required) result.add(literal);
+    if ((minArity.get(name) ?? Infinity) < required) excluded.add(name);
   }
+  // A local function that an excluded one calls can be called after the
+  // application, through the excluded one.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [owner, callees] of calls) {
+      if (!excluded.has(owner)) continue;
+      for (const name of callees)
+        if (!excluded.has(name)) {
+          excluded.add(name);
+          changed = true;
+        }
+    }
+  }
+  const result = new Set<Expression>();
+  for (const [name, literal] of literals)
+    if (!excluded.has(name)) result.add(literal);
   return result;
 }
 
@@ -3022,8 +3090,17 @@ class Walker {
     /** See the parameter of the same name on {@link walkLiteral}. */
     private expanding: Set<string>,
     /** The body of the literal. */
-    private body: Expression
-  ) {}
+    private body: Expression,
+    /** When the literal is a local function that its enclosing body only
+     * calls, the group of the local functions of that body. */
+    private outerGroup: HelperGroup | undefined
+  ) {
+    this.ownGroup = { members: localLiterals, active: new Set() };
+  }
+
+  /** The local functions of this body that it only calls, for the walks
+   * of their literals (`HelperGroup`). */
+  private readonly ownGroup: HelperGroup;
 
   /** The cache of {@link Walker.reboundInBody}. */
   private rebound: ReadonlySet<string> | undefined;
@@ -3676,10 +3753,11 @@ class Walker {
    * unresolved head keeps the conservative default (`invokes: true`) — and has
    * already contributed `{any}` through {@link applyNamed}.
    *
-   * (The `acceptsCallable` gate below stays position-INSENSITIVE by design —
-   * see its own note: it answers "could an operand of this operator be a
-   * callback at all", which is a different question from "does THIS position
-   * invoke".)
+   * (The gate below is per position for the operands of the head
+   * ({@link acceptsCallableAt}: "does the parameter at THIS position take a
+   * callback"), and position-insensitive for the arguments of an `Apply`
+   * ({@link acceptsCallable}). Both differ from "does this position
+   * invoke", which `invokesAt` answers.)
    *
    * @param start First operand index to consider — 1 for `Apply`, whose callee
    * is handled by {@link visit} itself.
@@ -3713,7 +3791,7 @@ class Walker {
             this.localLiterals.has(name) ||
             name === this.selfName ||
             this.isFunctionValued(name) ||
-            acceptsCallable(def)
+            (start === 0 ? acceptsCallableAt(def, i) : acceptsCallable(def))
           ))
       )
         continue;
@@ -3887,6 +3965,25 @@ class Walker {
       )
         return;
     }
+    // A field of a value whose type is declared (`c.rate(…)` with `c: ch`
+    // and `type ch = record{rate: (integer) -> real}`) is called as a
+    // parameter of the type of the field is: its arrow is the contract, and
+    // a bare arrow is pure (CE-3066).
+    if (isFunction(callee, 'Field') && callee.isCanonical) {
+      const root = memberReadRoot(callee);
+      if (
+        root !== undefined &&
+        this.hasDeclaredType(root) &&
+        !this.reboundInBody().has(root)
+      ) {
+        const arrows = arrowArms(callee.type.type);
+        if (arrows !== undefined) {
+          for (const arrow of arrows)
+            this.noteContributorEffects(signatureEffects(arrow));
+          return;
+        }
+      }
+    }
     const root = indexReadRoot(callee);
     const stated =
       root !== undefined && this.hasDeclaredType(root)
@@ -3958,25 +4055,15 @@ class Walker {
     // literal's latent effects.
     const local = this.localLiterals.get(name);
     if (local !== undefined) {
-      // Only scope can be discharged. A helper that cannot escape still
-      // needs a walk to check its writes and record random draws.
-      if (local.stated !== undefined) {
-        if (local.inherited === undefined)
-          this.noteContributorEffects(local.stated);
-        else
-          this.applyStatedHelper(local.literal, local.stated, local.inherited);
-        return;
-      }
-      walkLiteral(
-        this.ce,
-        local.literal,
-        this.state,
-        this.selfName,
-        this.depth + 1,
-        this.expanding,
-        undefined,
-        local.inherited
-      );
+      this.applyLocal(local, this.ownGroup);
+      return;
+    }
+
+    // In the literal of a local function that its body only calls, a call
+    // of another local function of that body, or of itself.
+    const member = this.outerGroup?.members.get(name);
+    if (member !== undefined && member.inherited !== undefined) {
+      this.applyLocal(member, this.outerGroup!);
       return;
     }
 
@@ -4307,6 +4394,78 @@ class Walker {
   }
 
   /**
+   * Contribution of applying the local function `local`. `group` holds the
+   * local functions of the body that declares it, which its literal can
+   * call when the body only calls it.
+   */
+  private applyLocal(local: LocalLiteral, group: HelperGroup): void {
+    const inherited = local.inherited;
+    // Only scope can be discharged. A helper that cannot escape still
+    // needs a walk to check its writes and record random draws.
+    if (inherited === undefined) {
+      if (local.stated !== undefined) this.noteContributorEffects(local.stated);
+      else
+        walkLiteral(
+          this.ce,
+          local.literal,
+          this.state,
+          this.selfName,
+          this.depth + 1,
+          this.expanding
+        );
+      return;
+    }
+    // A call back into a literal of the group that this walk is inside is
+    // neutral, as a self-call is: the walk of that literal accounts for its
+    // body. The effects of a recursive group are the union of the effects
+    // of the bodies it reaches, each walked once.
+    if (group.active.has(local.literal)) return;
+    // A call inside a member of the group keeps the depth of its caller:
+    // `active` stops a cycle, so a chain of members is bounded by the
+    // number of members, and must not reach the depth guard.
+    const depth = group === this.outerGroup ? this.depth : this.depth + 1;
+    // A member already walked into this accumulator at this depth or a
+    // smaller one adds nothing: its contribution is a union that only grows,
+    // and its `inherited` names are fixed. A stated helper adds its contract
+    // and the bits of its inner walk, which are the same at each call.
+    // Without this, helpers that call the next one twice are walked once for
+    // each call path (2^n).
+    let walked = walkedHelpers.get(this.state);
+    if (walked === undefined) {
+      walked = new Map();
+      walkedHelpers.set(this.state, walked);
+    }
+    const walkedAt = walked.get(local.literal);
+    if (walkedAt !== undefined && walkedAt <= depth) return;
+    walked.set(local.literal, depth);
+    group.active.add(local.literal);
+    try {
+      if (local.stated !== undefined)
+        this.applyStatedHelper(
+          local.literal,
+          local.stated,
+          inherited,
+          group,
+          depth
+        );
+      else
+        walkLiteral(
+          this.ce,
+          local.literal,
+          this.state,
+          this.selfName,
+          depth,
+          this.expanding,
+          undefined,
+          inherited,
+          group
+        );
+    } finally {
+      group.active.delete(local.literal);
+    }
+  }
+
+  /**
    * Contribution of applying a local function that the body only calls
    * (`onlyCalledLocalLiterals()`) whose declaration states the effect set
    * `stated`. The stated set is the contract for every label other than
@@ -4320,7 +4479,9 @@ class Walker {
   private applyStatedHelper(
     literal: Expression,
     stated: EffectSet,
-    inherited: ReadonlySet<string>
+    inherited: ReadonlySet<string>,
+    group: HelperGroup,
+    depth: number
   ): void {
     const inner: WalkState = {
       effects: undefined,
@@ -4335,10 +4496,11 @@ class Walker {
       literal,
       inner,
       this.selfName,
-      this.depth + 1,
+      depth,
       this.expanding,
       undefined,
-      inherited
+      inherited,
+      group
     );
     const outer = this.state;
     const writes =
@@ -4370,6 +4532,38 @@ class Walker {
     if (Array.isArray(set) && set.includes('scope'))
       this.state.escapingWrite = true;
   }
+}
+
+/** The name `c` when `expr` reads a member of it through fields and
+ * indexes (`Field(c, "f")`, `Field(At(c, i), "f")`), otherwise
+ * `undefined`. */
+function memberReadRoot(expr: Expression): string | undefined {
+  if (isSymbol(expr)) return expr.symbol;
+  if (!isFunction(expr, 'Field') && !isFunction(expr, 'At')) return undefined;
+  return memberReadRoot(expr.op1);
+}
+
+/** The arrows of `t` when `t` is an arrow, or a union whose every member is
+ * an arrow, through transparent aliases; otherwise `undefined`. A nominal
+ * type is not an arrow. */
+function arrowArms(
+  t: Readonly<Type>,
+  seen?: AliasDescent
+): Readonly<Type>[] | undefined {
+  // A self-referential alias stops at its first repeat.
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return undefined;
+  const type = unfolded.type;
+  if (typeof type === 'string') return undefined;
+  if (type.kind === 'signature') return [type];
+  if (type.kind !== 'union') return undefined;
+  const arms: Readonly<Type>[] = [];
+  for (const member of type.types) {
+    const inner = arrowArms(member, unfolded.seen);
+    if (inner === undefined) return undefined;
+    arms.push(...inner);
+  }
+  return arms;
 }
 
 /** The name `fs` when `expr` is an index read of it, `At(fs, i)` or
@@ -4434,13 +4628,11 @@ function isCallableType(t: Type): boolean {
  * Whether `def` takes a callback in ANY parameter position — see
  * {@link isCallableType}; any arm of an overload set suffices.
  *
- * Deliberately position-INSENSITIVE, as a simplification rather than out of
- * necessity: no operand-order mismatch forces it, and a per-position variant —
- * testing the declared parameter an operand's index resolves to — is perfectly
- * feasible if a case ever calls for it. The question this gate answers is only "could an
- * operand of this operator be a callback at all" — enough to keep the
- * unresolved-operand `{any}` rule off `Add`, `Total` and every other
- * callback-free operator, which is what it exists for.
+ * Position-insensitive: it answers "could an operand of this operator be a
+ * callback at all", which keeps the unresolved-operand `{any}` rule off
+ * `Add`, `Total` and every other callback-free operator. It is the gate for
+ * the arguments of an `Apply`; the operands of a head use the per-position
+ * {@link acceptsCallableAt} (CE-3066).
  */
 function acceptsCallable(def: BoxedOperatorDefinition | undefined): boolean {
   if (def === undefined) return false;
@@ -4459,6 +4651,40 @@ function acceptsCallable(def: BoxedOperatorDefinition | undefined): boolean {
       ...(arm.variadicArg ? [arm.variadicArg] : []),
     ];
     if (params.some((p) => isCallableType(p.type))) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether `def` takes a callback at the operand `index` in some arm of its
+ * signature: the parameter that the index names (a required, an optional or
+ * the variadic parameter) has a callable type ({@link isCallableType}).
+ *
+ * The gate of an unresolved name at an operand of a library operator
+ * (`Walker.projectOperands`). A name at a position that takes no callback is
+ * not a callback, so it gives no `{any}`: `IndexWhere(xs, c => c > u)` with a
+ * local list `xs` (CE-3066). A name that may hold a function (a parameter, a
+ * local literal, a binding of a callable type) is still projected at every
+ * invoking position.
+ */
+function acceptsCallableAt(
+  def: BoxedOperatorDefinition | undefined,
+  index: number
+): boolean {
+  if (def === undefined) return false;
+  const t = def.signature.type;
+  if (typeof t === 'string') return false;
+  const arms =
+    t.kind === 'signature'
+      ? [t]
+      : t.kind === 'intersection'
+        ? (signatureArms(t) ?? [])
+        : [];
+  for (const arm of arms) {
+    const fixed = [...(arm.args ?? []), ...(arm.optArgs ?? [])];
+    const param =
+      index < fixed.length ? fixed[index] : (arm.variadicArg ?? undefined);
+    if (param !== undefined && isCallableType(param.type)) return true;
   }
   return false;
 }
@@ -4711,17 +4937,132 @@ function reboundNames(node: Expression & FunctionInterface): string[] {
   return names;
 }
 
-/** The scan behind {@link calledParameters}, with no memo and no cycle
- * guard of its own. */
+/**
+ * The last walk of the body of a literal by {@link scanCalledParameters}:
+ * the scope it read names from, each question it asked
+ * (`operandIsCalled()`) with its answer, in order, and the parameters it
+ * found. The walk reads the text of the body, which does not change, and
+ * asks these questions, whose answers depend on the definitions: when the
+ * same questions asked again in the same order get the same answers, a new
+ * walk would take the same path and find the same parameters.
+ */
+interface CalledParametersLog {
+  readonly home: Scope | undefined;
+  readonly questions: readonly CalledParametersQuestion[];
+  readonly called: ReadonlySet<string>;
+}
+
+interface CalledParametersQuestion {
+  readonly node: Expression & FunctionInterface;
+  readonly at: number;
+  readonly scope: Scope | undefined;
+  readonly answer: boolean;
+}
+
+const CALLED_PARAMETERS_LOG = new WeakMap<Expression, CalledParametersLog>();
+
+/** The number of walks of a body by {@link scanCalledParameters}: a test
+ * reads it to count work (CE-3074). @internal */
+let calledParametersWalks = 0;
+
+/** See {@link calledParametersWalks}. @internal */
+export function calledParametersWalkCount(): number {
+  return calledParametersWalks;
+}
+
+/**
+ * The scan behind {@link calledParameters}, with no cycle guard of its own.
+ *
+ * The result of a scan is not kept across a change of the definitions
+ * (`_callableVersion`), and is not kept at all in the static check, so the
+ * scan runs again each time a definition reads the literal. It walks the
+ * body only when its questions get other answers than in its last walk
+ * ({@link CalledParametersLog}): otherwise it asks the questions again, in
+ * the same order, and returns what the last walk found. A walk of each body
+ * at each new definition made the time to check a program grow with the
+ * square of the number of its functions (CE-3074).
+ */
 function scanCalledParameters(
   ce: ComputeEngine,
   literal: Expression & FunctionInterface,
   home: Scope | undefined
 ): Set<string> {
+  // The names of the literal are read from the scope it was boxed in.
+  const start = home ?? literalHome(literal) ?? walkHome;
+  const log = CALLED_PARAMETERS_LOG.get(literal);
+  let answers: boolean[] | undefined = undefined;
+  if (log !== undefined && log.home === start) {
+    const names = new Set(functionLiteralBoundNames(literal.ops.slice(1)));
+    const outer = walkHome;
+    let same = true;
+    answers = [];
+    try {
+      for (const q of log.questions) {
+        walkHome = q.scope;
+        const answer = operandIsCalledBy(ce, names, q.node, q.at);
+        answers.push(answer);
+        if (answer !== q.answer) {
+          same = false;
+          break;
+        }
+      }
+    } finally {
+      walkHome = outer;
+    }
+    if (same) return new Set(log.called);
+  }
+  return walkCalledParameters(ce, literal, start, answers);
+}
+
+/**
+ * Whether the call `node` of the body of a literal whose parameters are
+ * `names` is known to invoke its operand `k` (`operandIsCalled()` of
+ * {@link walkCalledParameters}).
+ */
+function operandIsCalledBy(
+  ce: ComputeEngine,
+  names: ReadonlySet<string>,
+  node: Expression & FunctionInterface,
+  k: number
+): boolean {
+  let name = node.operator;
+  let args = node.ops;
+  let at = k;
+  if (name === 'Apply' || name === 'ApplyWhole') {
+    const callee = node.ops[0];
+    args = node.ops.slice(1);
+    at = k - 1;
+    // `(h => h(1))(g)`: the literal is applied where it is written.
+    if (isFunction(callee, 'Function'))
+      return literalCallsOperand(ce, callee, args, at);
+    const calleeName = sym(callee);
+    if (calleeName === undefined) return false;
+    name = calleeName;
+  }
+  // A parameter as the head is a function that the body does not know.
+  if (names.has(name)) return false;
+  return headCallsOperand(ce, name, args, at, true);
+}
+
+/** The walk of the body of {@link scanCalledParameters}, which records its
+ * questions in {@link CALLED_PARAMETERS_LOG}. The first answers, when
+ * `known` is given, are those that the scan has just asked again: the walk
+ * asks the same questions first, and does not ask them a second time. */
+function walkCalledParameters(
+  ce: ComputeEngine,
+  literal: Expression & FunctionInterface,
+  start: Scope | undefined,
+  known: readonly boolean[] | undefined
+): Set<string> {
+  calledParametersWalks += 1;
   const called = new Set<string>();
   const names = new Set(functionLiteralBoundNames(literal.ops.slice(1)));
   const body = functionLiteralBody(literal);
-  if (body === undefined || names.size === 0) return called;
+  const questions: CalledParametersQuestion[] = [];
+  if (body === undefined || names.size === 0) {
+    CALLED_PARAMETERS_LOG.set(literal, { home: start, questions, called });
+    return called;
+  }
 
   // A node reached again along another path, with the same live parameters,
   // adds nothing: the scan only adds names, and what a node adds depends on
@@ -4801,34 +5142,24 @@ function scanCalledParameters(
     node: Expression & FunctionInterface,
     k: number
   ): boolean => {
-    let name = node.operator;
-    let args = node.ops;
-    let at = k;
-    if (name === 'Apply' || name === 'ApplyWhole') {
-      const callee = node.ops[0];
-      args = node.ops.slice(1);
-      at = k - 1;
-      // `(h => h(1))(g)`: the literal is applied where it is written.
-      if (isFunction(callee, 'Function'))
-        return literalCallsOperand(ce, callee, args, at);
-      const calleeName = sym(callee);
-      if (calleeName === undefined) return false;
-      name = calleeName;
-    }
-    // A parameter as the head is a function that the body does not know.
-    if (names.has(name)) return false;
-    return headCallsOperand(ce, name, args, at, true);
+    const i = questions.length;
+    const answer =
+      known !== undefined && i < known.length
+        ? known[i]
+        : operandIsCalledBy(ce, names, node, k);
+    questions.push({ node, at: k, scope: walkHome, answer });
+    return answer;
   };
 
-  // The names of the literal are read from the scope it was boxed in.
   const outerHome = walkHome;
-  walkHome = home ?? literalHome(literal) ?? outerHome;
+  walkHome = start;
   try {
     scan(body, names);
   } finally {
     walkHome = outerHome;
   }
-  return called;
+  CALLED_PARAMETERS_LOG.set(literal, { home: start, questions, called });
+  return new Set(called);
 }
 
 /**
@@ -4852,6 +5183,20 @@ interface LocalLiteral {
    * declaration: a write of the literal to one of them does not escape the
    * application of the body. */
   inherited: ReadonlySet<string> | undefined;
+}
+
+/**
+ * The local functions that one body only calls (`onlyCalledLocalLiterals()`),
+ * read by the walks of their literals: such a literal can call another one,
+ * or itself, and the call is walked as a call of the body is, with the names
+ * that the body declares before the callee (`LocalLiteral.inherited`).
+ */
+interface HelperGroup {
+  /** The local literals recorded by the walk of the body; only the entries
+   * with `inherited` set are local functions that the body only calls. */
+  members: ReadonlyMap<string, LocalLiteral>;
+  /** The literals of the group that the walk is inside. */
+  active: Set<Expression>;
 }
 
 /** True when `a` and `b` are both absent or hold the same names. */

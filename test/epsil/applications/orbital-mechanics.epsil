@@ -1,0 +1,716 @@
+// Orbital Mechanics
+//
+// A small astrodynamics toolkit in the spirit of poliastro (Juan Luis
+// Cano Rodríguez et al.) and of the algorithms of Vallado, "Fundamentals of
+// Astrodynamics and Applications" (4th ed.), and Curtis, "Orbital Mechanics
+// for Engineering Students" (3rd ed.). It solves Kepler's equation
+// (elliptic and hyperbolic), converts a state vector to classical orbital
+// elements and back, propagates a two-body orbit analytically and with RK4,
+// plans Hohmann and bi-elliptic transfers, applies the rocket equation to a
+// staged vehicle, solves Lambert's problem with universal variables, finds
+// the Lagrange points of the Earth-Moon restricted three-body problem and
+// checks the Jacobi constant along a numerical trajectory, and turns dates
+// into Julian dates, sidereal time and a ground track.
+//
+// Physical inputs and outputs carry units; the inner loops work in km, s
+// and km/s on plain numbers. Every expected value comes from numpy/scipy,
+// from a published worked example, or from a mathematical identity, as each
+// comment says.
+
+let passed = 0
+let failures = []
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkVec(
+  name: string,
+  actual: list,
+  expected: list,
+  tol = 1e-9,
+) scope console {
+  let err = max(abs(N(actual) - N(expected)))
+  if isTrue(err <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected, "max error", err)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Bodies and physical constants, with units
+// ---------------------------------------------------------------------------
+
+type alias body = record{name: string, mu: real, radius: real}
+
+// Standard gravitational parameters (km^3/s^2) and equatorial radii (km),
+// as in poliastro.bodies (IAU/IERS values).
+const muEarthQ = 398600.4418 km^3/s^2
+const rEarthQ = 6378.137 km
+
+// workaround (CE-3090): a unit held in a variable or parameter is read as the unit named by the variable, so each conversion names its unit in place.
+
+const earth: body = {
+  name: "Earth",
+  mu: quantityMagnitude(muEarthQ),
+  radius: quantityMagnitude(rEarthQ),
+}
+const moon: body = {name: "Moon", mu: 4902.800066, radius: 1737.4}
+const sun: body = {name: "Sun", mu: 1.32712440018e11, radius: 695700}
+const mu = earth.mu
+
+// Circular speed and period of a 7000 km orbit, with units all the way.
+let rLow = 7000 km
+let vCirc = sqrt(muEarthQ / rLow)
+let periodLow = 2 * pi * sqrt(rLow^3 / muEarthQ)
+// sqrt(398600.4418 / 7000) = 7.546053290107541 km/s (numpy)
+checkNear(
+  "circular speed in m/s",
+  quantityMagnitude(unitConvert(vCirc, "m/s")),
+  7546.053290107541,
+  1e-9,
+)
+// 2 pi sqrt(7000^3 / mu) = 5828.516637686016 s = 97.14194396143360 min (numpy)
+checkNear(
+  "period in minutes",
+  quantityMagnitude(unitConvert(periodLow, "min")),
+  97.1419439614336,
+  1e-9,
+)
+// The surface gravity of the Earth: mu / R^2 = 9.7982854791873 m/s^2 (numpy)
+checkNear(
+  "surface gravity",
+  quantityMagnitude(unitConvert(muEarthQ / rEarthQ^2, "m/s^2")),
+  9.7982854791873,
+  1e-9,
+)
+
+// ---------------------------------------------------------------------------
+// 2. Vectors (plain lists of three numbers, km and km/s)
+// ---------------------------------------------------------------------------
+
+type alias vec3 = list<real>
+
+function unit3(v: vec3) { v / norm(v) }
+function angleBetween(a: vec3, b: vec3) {
+  arccos(dot(a, b) / (norm(a) * norm(b)))
+}
+
+/// Rotation of a vector about the z axis (angle in radians).
+function rotZ(v: vec3, t: real) {
+  [cos(t) * v[1] - sin(t) * v[2], sin(t) * v[1] + cos(t) * v[2], v[3]]
+}
+/// Rotation of a vector about the x axis.
+function rotX(v: vec3, t: real) {
+  [v[1], cos(t) * v[2] - sin(t) * v[3], sin(t) * v[2] + cos(t) * v[3]]
+}
+
+// Identities: a x b is perpendicular to a and b, |a x b|^2 + (a.b)^2 = |a|^2|b|^2.
+let va = [1, 2, 3]
+let vb = [-4, 0.5, 2]
+check(
+  "cross is perpendicular",
+  (dot(cross(va, vb), va), dot(cross(va, vb), vb)),
+  (0, 0),
+)
+checkNear(
+  "Lagrange identity",
+  norm(cross(va, vb))^2 + dot(va, vb)^2,
+  norm(va)^2 * norm(vb)^2,
+  1e-12,
+)
+checkNear(
+  "rotation keeps the norm",
+  norm(rotX(rotZ(va, 0.7), -1.3)),
+  norm(va),
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 3. Kepler's equation
+// ---------------------------------------------------------------------------
+
+const deg = pi / 180
+
+/// Eccentric anomaly E from the mean anomaly M of an ellipse, M = E - e sin E,
+/// by Newton's method from E0 = M + e sin M (Vallado, algorithm 2).
+function keplerE(m: real, e: real) -> real {
+  let big = N(m + e * sin(m))
+  let step = 1
+  let n = 0
+  while abs(step) > 1e-15 and n < 50 {
+    step = (big - e * sin(big) - m) / (1 - e * cos(big))
+    big = big - step
+    n = n + 1
+  }
+  big
+}
+
+/// Hyperbolic anomaly F from the mean anomaly M, M = e sinh F - F.
+function keplerF(m: real, e: real) -> real {
+  let f = N(arsinh(m / e))
+  let step = 1
+  let n = 0
+  while abs(step) > 1e-15 and n < 50 {
+    step = (e * sinh(f) - f - m) / (e * cosh(f) - 1)
+    f = f - step
+    n = n + 1
+  }
+  f
+}
+
+// scipy.optimize.newton on the same equations, tol 1e-15
+checkNear(
+  "Kepler E (M = 30 deg, e = 0.1)",
+  keplerE(30 * deg, 0.1),
+  0.5782551344400951,
+  1e-13,
+)
+checkNear(
+  "Kepler E (M = 1, e = 0.5)",
+  keplerE(1, 0.5),
+  1.4987011335178484,
+  1e-13,
+)
+checkNear(
+  "Kepler E (M = 3, e = 0.9)",
+  keplerE(3, 0.9),
+  3.0670374966306886,
+  1e-13,
+)
+checkNear(
+  "Kepler F (M = 2, e = 1.5)",
+  keplerF(2, 1.5),
+  1.6126858097584942,
+  1e-13,
+)
+
+/// True anomaly from the eccentric anomaly.
+nuFromE(big, e) =
+  2 * arctan2(sqrt(1 + e) * sin(big / 2), sqrt(1 - e) * cos(big / 2))
+/// Eccentric anomaly from the true anomaly.
+eFromNu(nu, e) =
+  2 * arctan2(sqrt(1 - e) * sin(nu / 2), sqrt(1 + e) * cos(nu / 2))
+
+// The two conversions are inverse (an identity), for a sweep of anomalies.
+let anomalies = [0.1, 1.0, 2.0, 3.0, -2.5]
+checkVec(
+  "E -> nu -> E round trip",
+  map(x => eFromNu(nuFromE(x, 0.7), 0.7), anomalies),
+  anomalies,
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 4. Classical orbital elements
+// ---------------------------------------------------------------------------
+
+type alias elements = record{p: real, a: real, ecc: real, inc: real, raan: real, argp: real, nu: real}
+
+type conic = circle(r: real) | ellipse(a: real, ecc: real) | parabola(p: real) | hyperbola(a: real, ecc: real)
+
+function shapeOf(o: elements) -> conic {
+  if o.ecc < 1e-10 {
+    circle(o.a)
+  } else if o.ecc < 1 - 1e-10 {
+    ellipse(o.a, o.ecc)
+  } else if o.ecc < 1 + 1e-10 {
+    parabola(o.p)
+  } else {
+    hyperbola(o.a, o.ecc)
+  }
+}
+
+/// Orbital period in seconds, or Infinity for an open orbit.
+function periodOf(c: conic, gm: real) -> number {
+  match c {
+    circle(r) => 2 * pi * sqrt(r^3 / gm)
+    ellipse(a, _) => 2 * pi * sqrt(a^3 / gm)
+    parabola(_) => Infinity
+    hyperbola(_, _) => Infinity
+  }
+}
+
+/// An angle in [0, 2 pi) whose cosine is c, on the side given by a sign test.
+function angleFrom(c: real, flip: boolean) -> real {
+  let t = arccos(max(-1, min(1, c)))
+  2 * pi - t if flip else t
+}
+
+/// State vector (km, km/s) to classical orbital elements (Vallado, algorithm 9).
+function rv2coe(r: vec3, v: vec3, gm: real) -> elements {
+  let h = cross(r, v)
+  let nodeVec = cross([0, 0, 1], h)
+  let rn = norm(r)
+  let vn = norm(v)
+  let eVec = ((vn^2 - gm / rn) * r - dot(r, v) * v) / gm
+  let ecc = norm(eVec)
+  let energy = vn^2 / 2 - gm / rn
+  let p = dot(h, h) / gm
+  let a = -gm / (2 * energy)
+  let inc = arccos(h[3] / norm(h))
+  let raan = angleFrom(nodeVec[1] / norm(nodeVec), nodeVec[2] < 0)
+  let argp = angleFrom(dot(nodeVec, eVec) / (norm(nodeVec) * ecc), eVec[3] < 0)
+  let nu = angleFrom(dot(eVec, r) / (ecc * rn), dot(r, v) < 0)
+  {
+    p: N(p),
+    a: N(a),
+    ecc: N(ecc),
+    inc: N(inc),
+    raan: N(raan),
+    argp: N(argp),
+    nu: N(nu),
+  }
+}
+
+/// The same elements at another true anomaly.
+// workaround (CE-3086): `{...o, nu: x}` is typed dictionary<real> and refused at an `elements` parameter.
+withNu(o: elements, x: real) =
+  {p: o.p, a: o.a, ecc: o.ecc, inc: o.inc, raan: o.raan, argp: o.argp, nu: x}
+
+/// Classical orbital elements to a state vector (Vallado, algorithm 10):
+/// the perifocal state rotated by -argp about z, -inc about x, -raan about z.
+function coe2rv(o: elements, gm: real) {
+  let rpf = o.p / (1 + o.ecc * cos(o.nu)) * [cos(o.nu), sin(o.nu), 0]
+  let vpf = sqrt(gm / o.p) * [-sin(o.nu), o.ecc + cos(o.nu), 0]
+  let toEci = w => rotZ(rotX(rotZ(w, o.argp), o.inc), o.raan)
+  (toEci(rpf), toEci(vpf))
+}
+
+// Vallado, example 2-5: r = (6524.834, 6862.875, 6448.296) km,
+// v = (4.901327, 5.533756, -1.976341) km/s. The book gives p = 11067.790 km,
+// a = 36127.343 km, e = 0.832853, i = 87.870 deg, raan = 227.89 deg,
+// argp = 53.38 deg, nu = 92.335 deg; the digits below are from numpy.
+let r0 = [6524.834, 6862.875, 6448.296]
+let v0 = [4.901327, 5.533756, -1.976341]
+let coe0 = rv2coe(r0, v0, mu)
+checkNear("semi-latus rectum", coe0.p, 11067.79834266182, 1e-7)
+checkNear("semi-major axis", coe0.a, 36127.337619678605, 1e-6)
+checkNear("eccentricity", coe0.ecc, 0.8328533984875214, 1e-12)
+checkNear("inclination", coe0.inc / deg, 87.86912617702644, 1e-9)
+checkNear("RAAN", coe0.raan / deg, 227.8982603572737, 1e-9)
+checkNear("argument of perigee", coe0.argp / deg, 53.38493061845975, 1e-9)
+checkNear("true anomaly", coe0.nu / deg, 92.33515676213737, 1e-9)
+check("Vallado 2-5 is an ellipse", describeConic(shapeOf(coe0)), "ellipse")
+
+function describeConic(c: conic) -> string {
+  match c {
+    circle(_) => "circle"
+    ellipse(_, _) => "ellipse"
+    parabola(_) => "parabola"
+    hyperbola(_, _) => "hyperbola"
+  }
+}
+
+// Round trip: elements back to the same state vector (an identity).
+let (r0b, v0b) = coe2rv(coe0, mu)
+checkVec("coe2rv position", r0b, r0, 1e-8)
+checkVec("coe2rv velocity", v0b, v0, 1e-11)
+
+// An escape trajectory is a hyperbola with no period.
+let hyp = rv2coe([7000, 0, 0], [0, 12, 1], mu)
+check("12 km/s at 7000 km escapes", describeConic(shapeOf(hyp)), "hyperbola")
+check("hyperbola has no period", periodOf(shapeOf(hyp), mu), Infinity)
+
+// ---------------------------------------------------------------------------
+// 5. Two-body propagation: Kepler (analytic) against RK4 (numerical)
+// ---------------------------------------------------------------------------
+
+/// Move an elliptic orbit forward by dt seconds along the mean anomaly.
+function propagateKepler(r: vec3, v: vec3, dt: real, gm: real) {
+  let o = rv2coe(r, v, gm)
+  let n = sqrt(gm / o.a^3)
+  let big0 = eFromNu(o.nu, o.ecc)
+  let m0 = big0 - o.ecc * sin(big0)
+  let big = keplerE((m0 + n * dt) % (2 * pi), o.ecc)
+  coe2rv(withNu(o, nuFromE(big, o.ecc)), gm)
+}
+
+twoBody(s, gm) = do {
+  let r3 = norm(s[1..3])^3
+  [s[4], s[5], s[6], -gm * s[1] / r3, -gm * s[2] / r3, -gm * s[3] / r3]
+}
+
+/// Classical fourth-order Runge-Kutta, n steps of h, for any vector field.
+function rk4(f, s0: list, h: real, n: integer) -> list {
+  let s = s0
+  for k in 1..n {
+    let k1 = f(s)
+    let k2 = f(s + h / 2 * k1)
+    let k3 = f(s + h / 2 * k2)
+    let k4 = f(s + h * k3)
+    s = s + h / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+  }
+  s
+}
+
+specificEnergy(s, gm) = norm(s[4..6])^2 / 2 - gm / norm(s[1..3])
+
+// A 7000 km x 9000 km orbit, propagated for 1800 s both ways.
+let rp = [7000, 0, 0]
+let vp = [0, sqrt(mu * (2 / 7000 - 2 / 16000)), 1.0]
+let (rK, vK) = propagateKepler(rp, vp, 1800, mu)
+let sRK = rk4(s => twoBody(s, mu), [...rp, ...vp], 10, 180)
+checkVec("RK4 position matches Kepler", sRK[1..3], rK, 1e-4)
+checkVec("RK4 velocity matches Kepler", sRK[4..6], vK, 1e-7)
+checkNear(
+  "RK4 conserves energy",
+  specificEnergy(sRK, mu),
+  specificEnergy([...rp, ...vp], mu),
+  1e-8,
+)
+checkVec("angular momentum is conserved", cross(rK, vK), cross(rp, vp), 1e-6)
+
+// One full period brings the state back to its start (an identity).
+let oP = rv2coe(rp, vp, mu)
+let (rBack, _) = propagateKepler(rp, vp, periodOf(shapeOf(oP), mu), mu)
+checkVec("one period later", rBack, rp, 1e-6)
+
+// ---------------------------------------------------------------------------
+// 6. Maneuvers: Hohmann and bi-elliptic transfers
+// ---------------------------------------------------------------------------
+
+type alias maneuver = record{name: string, dv: list<real>, tof: real}
+
+visViva(r, a, gm) = sqrt(gm * (2 / r - 1 / a))
+
+function hohmann(r1: real, r2: real, gm: real) -> maneuver {
+  let at = (r1 + r2) / 2
+  let dv1 = visViva(r1, at, gm) - sqrt(gm / r1)
+  let dv2 = sqrt(gm / r2) - visViva(r2, at, gm)
+  {name: "Hohmann", dv: [dv1, dv2], tof: pi * sqrt(at^3 / gm)}
+}
+
+function biElliptic(r1: real, rb: real, r2: real, gm: real) -> maneuver {
+  let a1 = (r1 + rb) / 2
+  let a2 = (r2 + rb) / 2
+  let dvs = [
+    visViva(r1, a1, gm) - sqrt(gm / r1),
+    visViva(rb, a2, gm) - visViva(rb, a1, gm),
+    abs(sqrt(gm / r2) - visViva(r2, a2, gm)),
+  ]
+  {name: "bi-elliptic", dv: dvs, tof: pi * (sqrt(a1^3 / gm) + sqrt(a2^3 / gm))}
+}
+
+totalDv(m: maneuver) = sum(m.dv)
+
+// LEO (300 km altitude) to GEO: numpy, from the same formulas.
+let leoGeo = hohmann(6678, 42164, mu)
+checkVec(
+  "Hohmann LEO-GEO burns",
+  leoGeo.dv,
+  [2.42576902830686, 1.4668387152844526],
+  1e-12,
+)
+checkNear("Hohmann LEO-GEO time of flight", leoGeo.tof, 18990.05183848129, 1e-7)
+checkNear(
+  "Hohmann time of flight in hours",
+  quantityMagnitude(unitConvert(quantity(leoGeo.tof, s), "h")),
+  5.275014399578136,
+  1e-12,
+)
+
+// rf / ri = 15 > 11.94, so a bi-elliptic transfer through rb = 30 ri beats
+// Hohmann (Vallado, section 6.2.2). Values from numpy.
+let hoh15 = hohmann(7000, 105000, mu)
+let bie15 = biElliptic(7000, 210000, 105000, mu)
+checkNear(
+  "Hohmann total for ratio 15",
+  totalDv(hoh15),
+  4.046331041336416,
+  1e-12,
+)
+checkVec(
+  "bi-elliptic burns",
+  bie15.dv,
+  [2.952141970198027, 0.7749593658909077, 0.3014158343235076],
+  1e-12,
+)
+let best = minBy([hoh15, bie15], totalDv)
+check("cheapest transfer for ratio 15", best.name, "bi-elliptic")
+let bestLow =
+  minBy([hohmann(6678, 42164, mu), biElliptic(6678, 84328, 42164, mu)], totalDv)
+check("cheapest transfer for LEO-GEO", bestLow.name, "Hohmann")
+
+// ---------------------------------------------------------------------------
+// 7. The rocket equation and staging
+// ---------------------------------------------------------------------------
+
+type alias stage = record{dry: real, prop: real, isp: real}
+
+/// Ideal delta-v of a burn, as a quantity: Isp g0 ln(m0 / mf).
+rocketDv(isp, m0, mf) = isp * standardGravity * ln(m0 / mf)
+
+// 300 s, 500 t to 150 t: 300 * 9.80665 * ln(10/3) = 3542.0819704628825 m/s (numpy)
+checkNear(
+  "rocket equation",
+  quantityMagnitude(unitConvert(rocketDv(300 s, 500 t, 150 t), "m/s")),
+  3542.0819704628825,
+  1e-9,
+)
+
+/// Delta-v of a stack of stages (first stage first) with a payload.
+function stackDv(stages: list, payload: real) -> real {
+  let total = 0
+  let above = payload + sum(map(st => st.dry + st.prop, stages))
+  for st in stages {
+    let m0 = above
+    let mf = above - st.prop
+    total = total
+      + quantityMagnitude(
+        unitConvert(rocketDv(quantity(st.isp, s), m0, mf), "m/s")
+      )
+    above = above - st.dry - st.prop
+  }
+  total
+}
+
+let stack: list<stage> =
+  [{dry: 20000, prop: 180000, isp: 280}, {dry: 3000, prop: 27000, isp: 350}]
+// numpy: 4147.87738392511 + 7028.352457835758 = 11176.229841760869 m/s
+checkNear("two-stage delta-v", stackDv(stack, 1000), 11176.229841760869, 1e-8)
+// The same propellant in one stage with the better engine does worse (Tsiolkovsky).
+let single: list<stage> = [{dry: 23000, prop: 207000, isp: 350}]
+check("staging helps", stackDv(stack, 1000) > stackDv(single, 1000), true)
+
+// ---------------------------------------------------------------------------
+// 8. Lambert's problem: universal variables (Curtis, algorithm 5.2)
+// ---------------------------------------------------------------------------
+
+/// Stumpff functions C(z) and S(z).
+function stumpffC(z: real) -> real {
+  if z > 0 {
+    (1 - cos(sqrt(z))) / z
+  } else if z < 0 {
+    (cosh(sqrt(-z)) - 1) / (-z)
+  } else {
+    1 / 2
+  }
+}
+function stumpffS(z: real) -> real {
+  if z > 0 {
+    (sqrt(z) - sin(sqrt(z))) / sqrt(z)^3
+  } else if z < 0 {
+    (sinh(sqrt(-z)) - sqrt(-z)) / sqrt(-z)^3
+  } else {
+    1 / 6
+  }
+}
+
+/// Velocities at r1 and r2 for a prograde transfer of duration dt.
+function lambert(r1: vec3, r2: vec3, dt: real, gm: real) {
+  let n1 = norm(r1)
+  let n2 = norm(r2)
+  let dtheta = angleBetween(r1, r2)
+  if cross(r1, r2)[3] < 0 { dtheta = 2 * pi - dtheta }
+  let bigA = sin(dtheta) * sqrt(n1 * n2 / (1 - cos(dtheta)))
+  let y = z => n1 + n2 + bigA * (z * stumpffS(z) - 1) / sqrt(stumpffC(z))
+  let timeOf =
+    z => (y(z) / stumpffC(z))^(3 / 2) * stumpffS(z) + bigA * sqrt(y(z))
+  // Newton on F(z) = timeOf(z) - sqrt(gm) dt with a numerical derivative.
+  let z = N(0)
+  let step = 1
+  let n = 0
+  while abs(step) > 1e-12 and n < 100 {
+    let fz = timeOf(z) - sqrt(gm) * dt
+    let dfz = (timeOf(z + 1e-6) - timeOf(z - 1e-6)) / 2e-6
+    step = fz / dfz
+    z = z - step
+    n = n + 1
+  }
+  let f = 1 - y(z) / n1
+  let g = bigA * sqrt(y(z) / gm)
+  let gdot = 1 - y(z) / n2
+  ((r2 - f * r1) / g, (gdot * r2 - r1) / g)
+}
+
+// Curtis, example 5.2: r1 = (5000, 10000, 2100) km, r2 = (-14600, 2500, 7000) km,
+// one hour. The book gives v1 = (-5.9925, 1.9254, 3.2456) km/s and
+// v2 = (-3.3125, -4.1966, -0.38529) km/s.
+let rl1 = [5000, 10000, 2100]
+let rl2 = [-14600, 2500, 7000]
+let (vl1, vl2) = lambert(rl1, rl2, 3600, mu)
+checkVec("Lambert v1 (Curtis 5.2)", vl1, [-5.9925, 1.9254, 3.2456], 1e-4)
+checkVec("Lambert v2 (Curtis 5.2)", vl2, [-3.3125, -4.1966, -0.38529], 1e-4)
+// Propagating r1, v1 for one hour must land on r2 (an identity).
+let (rLand, vLand) = propagateKepler(rl1, vl1, 3600, mu)
+checkVec("Lambert arc lands on r2", rLand, rl2, 1e-5)
+checkVec("Lambert arrival velocity", vLand, vl2, 1e-8)
+
+// ---------------------------------------------------------------------------
+// 9. Circular restricted three-body problem (Earth-Moon)
+// ---------------------------------------------------------------------------
+
+// Mass ratio of the Earth-Moon system (as in poliastro's CR3BP examples).
+const muStar = 0.012150585
+
+function cr3bp(s: list) -> list {
+  let (x, y, z) = (s[1], s[2], s[3])
+  let d1 = sqrt((x + muStar)^2 + y^2 + z^2)^3
+  let d2 = sqrt((x - 1 + muStar)^2 + y^2 + z^2)^3
+  [
+    s[4],
+    s[5],
+    s[6],
+    2 * s[5]
+      + x
+      - (1 - muStar) * (x + muStar) / d1
+      - muStar * (x - 1 + muStar) / d2,
+    -2 * s[4] + y - (1 - muStar) * y / d1 - muStar * y / d2,
+    -(1 - muStar) * z / d1 - muStar * z / d2,
+  ]
+}
+
+function jacobi(s: list) -> real {
+  let (x, y, z) = (s[1], s[2], s[3])
+  let r1 = sqrt((x + muStar)^2 + y^2 + z^2)
+  let r2 = sqrt((x - 1 + muStar)^2 + y^2 + z^2)
+  x^2 + y^2 + 2 * (1 - muStar) / r1 + 2 * muStar / r2 - norm(s[4..6])^2
+}
+
+/// x-component of the gradient of the effective potential on the x axis.
+gradX(x) = x
+  - (1 - muStar) * (x + muStar) / abs(x + muStar)^3
+  - muStar * (x - 1 + muStar) / abs(x - 1 + muStar)^3
+
+/// Bisection: a root of f in [lo, hi] where f changes sign.
+function bisect(f, lo: real, hi: real) -> real {
+  let (a, b) = (N(lo), N(hi))
+  while b - a > 1e-14 {
+    let c = (a + b) / 2
+    if f(a) * f(c) <= 0 { b = c } else { a = c }
+  }
+  (a + b) / 2
+}
+
+// scipy.optimize.brentq on the same function
+let lagrange = {
+  L1: bisect(gradX, 0.5, 1 - muStar - 1e-6),
+  L2: bisect(gradX, 1 - muStar + 1e-6, 2),
+  L3: bisect(gradX, -2, -muStar - 1e-6),
+}
+checkNear("L1", lagrange.L1, 0.8369151287720266, 1e-12)
+checkNear("L2", lagrange.L2, 1.1556821631002179, 1e-12)
+checkNear("L3", lagrange.L3, -1.0050626455562826, 1e-12)
+// L4 is the apex of the equilateral triangle: exact, and an equilibrium.
+let l4 = [1 / 2 - muStar, sqrt(3) / 2, 0, 0, 0, 0]
+checkVec("L4 is an equilibrium", cr3bp(l4), [0, 0, 0, 0, 0, 0], 1e-15)
+checkNear(
+  "Jacobi constant at L1",
+  jacobi([lagrange.L1, 0, 0, 0, 0, 0]),
+  3.1883411121276293,
+  1e-10,
+)
+checkNear("Jacobi constant at L4", jacobi(l4), 2.9879970517158423, 1e-12)
+
+// A trajectory near the Moon: the Jacobi constant is conserved by the flow.
+let s3 = [0.8, 0, 0, 0, 0.3, 0.05]
+let s3end = rk4(cr3bp, s3, 0.005, 200)
+checkNear("Jacobi constant conserved", jacobi(s3end), jacobi(s3), 1e-7)
+
+// ---------------------------------------------------------------------------
+// 10. Time: Julian dates and sidereal time
+// ---------------------------------------------------------------------------
+
+type alias epoch = record{year: integer, month: integer, day: integer, hour: integer, minute: integer, second: real}
+
+/// Julian date of a Gregorian calendar date, 1900-2100 (Vallado, algorithm 14).
+function julianDate(t: epoch) -> real {
+  367 * t.year
+    - floor(7 * (t.year + floor((t.month + 9) / 12)) / 4)
+    + floor(275 * t.month / 9)
+    + t.day
+    + 1721013.5
+    + ((t.second / 60 + t.minute) / 60 + t.hour) / 24
+}
+
+/// Greenwich mean sidereal time in radians (IAU-82, Vallado, algorithm 15).
+function gmst(jd: real) -> real {
+  let tu = (jd - 2451545) / 36525
+  let secs = 67310.54841
+    + (876600 * 3600 + 8640184.812866) * tu
+    + 0.093104 * tu^2
+    - 6.2e-6 * tu^3
+  secs % 86400 / 240 * deg
+}
+
+const j2000: epoch =
+  {year: 2000, month: 1, day: 1, hour: 12, minute: 0, second: 0}
+const sputnik: epoch =
+  {year: 1957, month: 10, day: 4, hour: 19, minute: 26, second: 24}
+const vallado35: epoch =
+  {year: 1992, month: 8, day: 20, hour: 12, minute: 14, second: 0}
+check("J2000 epoch", julianDate(j2000), 2451545)
+// Vallado, example 3-4: 2436116.31
+checkNear("Sputnik launch", julianDate(sputnik), 2436116.31, 1e-6)
+// Vallado, example 3-5: GMST = 152.578787886 deg
+checkNear(
+  "GMST of Vallado 3-5",
+  gmst(julianDate(vallado35)) / deg,
+  152.578787886,
+  1e-6,
+)
+// A sidereal day is 86164.0905 s: GMST advances 360.9856 deg per solar day.
+let dayStep = (gmst(2451546) - gmst(2451545)) % (2 * pi) / deg
+checkNear("GMST rate", dayStep, 0.98564736, 1e-6)
+
+// ---------------------------------------------------------------------------
+// 11. Ground track
+// ---------------------------------------------------------------------------
+
+type alias geo = record{lat: real, lon: real}
+
+/// Wrap an angle in degrees to (-180, 180].
+wrap180(a) = a - 360 * ceil((a - 180) / 360)
+
+/// Sub-satellite point of an inertial position at a Julian date (spherical Earth).
+function subPoint(r: vec3, jd: real) -> geo {
+  let lat = arcsin(r[3] / norm(r)) / deg
+  let lon = wrap180((arctan2(r[2], r[1]) - gmst(jd)) / deg)
+  {lat: N(lat), lon: N(lon)}
+}
+
+// An ISS-like orbit: 6778 km circular, 51.6 deg inclination, raan 0, at J2000.
+let issOrbit: elements =
+  {p: 6778, a: 6778, ecc: 0, inc: 51.6 * deg, raan: 0, argp: 0, nu: 0}
+let issPeriod = periodOf(shapeOf(issOrbit), mu)
+let track = map(
+  k => {
+    let (r, _) = coe2rv(withNu(issOrbit, 2 * pi * k / 12), mu)
+    subPoint(r, 2451545 + issPeriod * k / 12 / 86400)
+  },
+  0..12,
+)
+// The highest latitude of the track is the inclination (an identity).
+checkNear(
+  "track reaches the inclination",
+  max(map(p => p.lat, track)),
+  51.6,
+  1e-9,
+)
+// numpy: GMST(J2000) = 280.460618375 deg, so the first point is at 79.539 deg.
+checkNear("first longitude", track[1].lon, 79.53938162499998, 1e-7)
+// After one orbit the Earth turned 360.9856 * P / 86400 deg: the westward shift.
+let shift = wrap180(track[13].lon - track[1].lon)
+checkNear(
+  "westward shift per orbit",
+  shift,
+  -360.98564736629 * issPeriod / 86400,
+  1e-6,
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "56 passed, 0 failed"

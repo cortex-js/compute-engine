@@ -362,6 +362,8 @@ This does not apply when the body returns or stores the local function,
 passes it to a function, calls it from a function literal, or assigns its
 name: the local function can then outlive the call, and a body that calls it
 or assigns a local that it assigns must declare the `scope` effect.
+A local function may call itself, or another local function of the body
+that the body only calls: such a call runs only while the body runs.
 
 A function that passes a function literal to a function that **keeps** it does not
 need the `scope` effect for the assignments of the function literal: they happen when

@@ -29,8 +29,9 @@ the variable `m`, as does `2 * m`.
 
 Keep the factors of a compound unit together. In `3 kg*m/s^2` all three
 names are units. In `36 km / h` the divisor is a variable. Use one factor
-after the slash, with an integer power if needed. Write `9.81 m/s^2` or
-`9.81 m/s²` for acceleration. In `2 m^2` the power applies to the unit.
+after the slash, with an integer power if needed, or a group of units in
+parentheses. Write `9.81 m/s^2` or `9.81 m/s²` for acceleration, and
+`8.314 J/(mol*K)` for a molar heat capacity. In `2 m^2` the power applies to the unit.
 To square the quantity, write `(2 m)^2`.
 
 ```epsil

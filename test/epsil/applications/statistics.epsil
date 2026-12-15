@@ -1,0 +1,705 @@
+// Statistics from first principles
+//
+// A small statistics toolkit in the spirit of scipy.stats and statsmodels:
+// descriptive statistics and quantiles, the regularized incomplete gamma and
+// beta functions, the distribution functions built on them (normal, Student
+// t, chi-square, F, binomial, Poisson), the classical tests (one-sample,
+// Welch, pooled and paired t; chi-square independence; one-way ANOVA;
+// Mann-Whitney U; Kolmogorov-Smirnov), Pearson and Spearman correlation,
+// simple and multiple least-squares regression with standard errors, a
+// bootstrap driven by a fixed-seed Lehmer generator, and a Gaussian kernel
+// density estimate with Scott's bandwidth. Each result is compared with the
+// library's own statistics functions where the library has one, and with
+// reference values computed by scipy 1.x / numpy.
+//
+// Inspiration: the scipy.stats API (ttest_ind, chi2_contingency, f_oneway,
+// mannwhitneyu, ks_2samp, linregress, gaussian_kde), the statsmodels OLS
+// summary, and the continued-fraction algorithms of Numerical Recipes,
+// chapter 6 (written here from the mathematics, not from that text).
+
+let passed = 0
+let failures = []
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+// Relative tolerance, for p-values that span many orders of magnitude
+function checkRel(name: string, actual, expected, tol = 1e-8) scope console {
+  if isTrue(abs(N(actual) / N(expected) - 1) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Data
+// ---------------------------------------------------------------------------
+
+// Two independent samples (e.g. yields of two plots)
+const a = [5.1, 4.9, 6.2, 5.8, 6.0, 5.5, 5.3, 6.1, 4.7, 5.9]
+const b = [6.3, 5.9, 6.8, 7.1, 6.5, 6.0, 6.9, 7.3, 6.6, 6.2, 7.0, 6.4]
+// Paired measurements (blood pressure before and after a treatment)
+const before = [72, 75, 68, 80, 77, 74, 71, 79]
+const after = [70, 73, 69, 76, 74, 70, 70, 75]
+// Three groups for a one-way ANOVA
+const groups =
+  [[23, 25, 21, 27, 24], [30, 28, 31, 27, 29, 32], [22, 20, 24, 23, 21]]
+// A 2x3 contingency table
+const table = [[20, 15, 25], [30, 25, 10]]
+// Simple regression
+const xr = 1..12
+const yr = [2.3, 4.1, 6.2, 7.9, 10.1, 12.2, 13.8, 16.1, 18.0, 20.2, 21.9, 24.1]
+// Multiple regression: y ~ 1 + x1 + x2
+const x1 = 1..10
+const x2 = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3]
+const y2 = [6.1, 5.2, 9.8, 7.1, 12.9, 20.3, 10.2, 17.8, 17.1, 14.0]
+
+// ---------------------------------------------------------------------------
+// 1. Descriptive statistics
+// ---------------------------------------------------------------------------
+
+/// Sample mean
+avg(xs: list<real>) = sum(xs) / length(xs)
+
+/// Central moment of order k (divides by n, as scipy.stats.moment)
+moment(xs: list<real>, k: integer) = avg((xs - avg(xs))^k)
+
+/// Sample variance with n - ddof in the denominator
+function var(xs: list<real>, ddof: integer = 1) {
+  let m = avg(xs)
+  sum((xs - m)^2) / (length(xs) - ddof)
+}
+sd(xs: list<real>) = sqrt(var(xs))
+
+/// Biased (Fisher-Pearson) skewness g1 = m3 / m2^(3/2), scipy's default
+skew(xs: list<real>) = moment(xs, 3) / moment(xs, 2)^(3 / 2)
+/// Excess kurtosis g2 = m4 / m2^2 - 3, scipy's default (fisher=True, bias=True)
+excessKurtosis(xs: list<real>) = moment(xs, 4) / moment(xs, 2)^2 - 3
+
+/// Quantile by linear interpolation between order statistics:
+/// numpy.percentile's default ("type 7" of Hyndman and Fan)
+function percentile(xs: list<real>, q: real) {
+  let s = sort(xs)
+  let h = (length(s) - 1) * q / 100 + 1
+  let lo = floor(h)
+  if lo >= length(s) { s[-1] } else { s[lo] + (h - lo) * (s[lo + 1] - s[lo]) }
+}
+
+function medianOf(xs: list<real>) {
+  let s = sort(xs)
+  let n = length(s)
+  if n % 2 == 1 { s[(n + 1) / 2] } else { (s[n / 2] + s[n / 2 + 1]) / 2 }
+}
+
+// numpy: a.mean(), a.var(ddof=1), a.std(ddof=1), np.median(a)
+check("mean is exact", avg(a), 5.55)
+check("mean agrees with the library", avg(a), mean(a))
+checkNear("variance", var(a), 0.2805555555555555)
+check("variance agrees with the library", var(a), variance(a))
+checkNear("std", sd(a), 0.5296749527356901)
+checkNear("std agrees with the library", sd(a), standardDeviation(a))
+check("median", medianOf(a), 5.65)
+check("median agrees with the library", medianOf(a), median(a))
+// np.percentile(a, 25), (a, 75), (a, 90)
+checkNear("percentile 25", percentile(a, 25), 5.15)
+checkNear("percentile 75", percentile(a, 75), 5.975)
+checkNear("percentile 90", percentile(a, 90), 6.11)
+// The library's quartiles use the Moore-McCabe hinges: the medians of the
+// lower and upper halves (5 values each here), so Q1 = 5.1 and Q3 = 6.0.
+check("library quartiles (Moore-McCabe)", quartiles(a), (5.1, 5.65, 6.0))
+// scipy.stats.skew(a), scipy.stats.kurtosis(a)
+checkNear("skewness g1", skew(a), -0.3192000491366684)
+checkNear("excess kurtosis g2", excessKurtosis(a), -1.3133222233114406)
+
+// ---------------------------------------------------------------------------
+// 2. Special functions: regularized incomplete gamma and beta
+// ---------------------------------------------------------------------------
+
+const eps = 1e-15
+const tiny = 1e-300
+
+/// Lower regularized incomplete gamma P(a, x), by its power series when
+/// x < a + 1 and by a Lentz continued fraction for Q = 1 - P otherwise.
+function gammaP(s: real, x: real) -> real {
+  if x <= 0 {
+    0
+  } else if x < s + 1 {
+    let ap = s
+    let term = 1 / s
+    let total = term
+    while abs(term) > abs(total) * eps {
+      ap = ap + 1
+      term = term * x / ap
+      total = total + term
+    }
+    N(total * exp(-x + s * ln(x) - gammaLn(s)))
+  } else {
+    1 - gammaQcf(s, x)
+  }
+}
+
+/// Q(a, x) by the continued fraction of Legendre, evaluated with the
+/// modified Lentz method
+function gammaQcf(s: real, x: real) -> real {
+  let bb = N(x + 1 - s)
+  let c = 1 / tiny
+  let d = 1 / bb
+  let h = d
+  let i = 1
+  let done = false
+  while not done and i < 300 {
+    let an = -i * (i - s)
+    bb = bb + 2
+    d = an * d + bb
+    if abs(d) < tiny { d = tiny }
+    c = bb + an / c
+    if abs(c) < tiny { c = tiny }
+    d = 1 / d
+    let delta = d * c
+    h = h * delta
+    done = abs(delta - 1) < eps
+    i = i + 1
+  }
+  N(exp(-x + s * ln(x) - gammaLn(s)) * h)
+}
+
+/// Continued fraction for the incomplete beta function (modified Lentz)
+function betaCf(p: real, q: real, x: real) -> real {
+  let qab = p + q
+  let qap = p + 1
+  let qam = p - 1
+  let c = 1
+  let d = N(1 - qab * x / qap)
+  if abs(d) < tiny { d = tiny }
+  d = 1 / d
+  let h = d
+  let m = 1
+  let done = false
+  while not done and m < 300 {
+    let m2 = 2 * m
+    // even step
+    let aa = m * (q - m) * x / ((qam + m2) * (p + m2))
+    d = 1 + aa * d
+    if abs(d) < tiny { d = tiny }
+    c = 1 + aa / c
+    if abs(c) < tiny { c = tiny }
+    d = 1 / d
+    h = h * d * c
+    // odd step
+    aa = -(p + m) * (qab + m) * x / ((p + m2) * (qap + m2))
+    d = 1 + aa * d
+    if abs(d) < tiny { d = tiny }
+    c = 1 + aa / c
+    if abs(c) < tiny { c = tiny }
+    d = 1 / d
+    let delta = d * c
+    h = h * delta
+    done = abs(delta - 1) < eps
+    m = m + 1
+  }
+  h
+}
+
+/// Regularized incomplete beta I_x(p, q); the symmetry
+/// I_x(p, q) = 1 - I_(1-x)(q, p) keeps the fraction in its fast region
+function betaI(x: real, p: real, q: real) -> real {
+  if x <= 0 {
+    0
+  } else if x >= 1 {
+    1
+  } else {
+    let front = N(
+      exp(gammaLn(p + q) - gammaLn(p) - gammaLn(q) + p * ln(x) + q * ln(1 - x))
+    )
+    if x < (p + 1) / (p + q + 2) {
+      front * betaCf(p, q, x) / p
+    } else {
+      1 - front * betaCf(q, p, 1 - x) / q
+    }
+  }
+}
+
+// scipy.special.gammainc / gammaincc / betainc
+checkNear("P(2.5, 1.5) series", gammaP(2.5, 1.5), 0.3000141641213724, 1e-13)
+checkNear("P(7, 3.2) series", gammaP(7, 3.2), 0.04461910095530101, 1e-13)
+checkNear("P(2, 6) continued fraction", gammaP(2, 6), 1 - 7 * exp(-6), 1e-13)
+// The library's gammaRegularized is the UPPER function Q = 1 - P
+checkNear(
+  "library gammaRegularized is Q",
+  gammaRegularized(2.5, 1.5),
+  0.6999858358786276,
+  1e-13,
+)
+checkNear("I_0.3(2, 3)", betaI(0.3, 2, 3), 0.3483, 1e-13)
+checkNear("I_0.62(4.5, 2.5)", betaI(0.62, 4.5, 2.5), 0.4218998327486918, 1e-13)
+checkNear(
+  "I_0.95(10, 0.5) via symmetry",
+  betaI(0.95, 10, 0.5),
+  0.31715157546554507,
+  1e-12,
+)
+// betaRegularized takes the point first: I_x(a, b) = betaRegularized(x, a, b)
+checkNear(
+  "library betaRegularized",
+  betaRegularized(0.62, 4.5, 2.5),
+  0.4218998327486918,
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 3. Distributions, as a sum type
+// ---------------------------------------------------------------------------
+
+type dist = gauss(mu: real, sigma: real)
+| tdist(nu: real)
+| chi2(k: real)
+| fdist(d1: real, d2: real)
+| binom(n: integer, p: real)
+| pois(lambda: real)
+
+/// Cumulative distribution function, each family reduced to erfc, P or I
+function cdfOf(d: dist, x: real) -> real {
+  match d {
+    gauss(mu, sigma) => N(erfc(-(x - mu) / (sigma * sqrt(2))) / 2)
+    tdist(nu) => {
+      let tail = betaI(nu / (nu + x^2), nu / 2, 1 / 2) / 2
+      1 - tail if x > 0 else tail
+    }
+    chi2(k) => gammaP(k / 2, x / 2)
+    fdist(d1, d2) => betaI(d1 * x / (d1 * x + d2), d1 / 2, d2 / 2)
+    // P(X <= k) = I_(1-p)(n - k, k + 1)
+    binom(n, p) => 1 if x >= n else betaI(1 - p, n - floor(x), floor(x) + 1)
+    // P(X <= k) = Q(k + 1, lambda)
+    pois(lambda) => 1 - gammaP(floor(x) + 1, lambda)
+  }
+}
+
+/// Probability mass, for the discrete families
+function pmfOf(d: dist, k: integer) -> real | nan {
+  match d {
+    binom(n, p) => N(binomial(n, k) * p^k * (1 - p)^(n - k))
+    pois(lambda) => N(exp(-lambda) * lambda^k / k!)
+    _ => NaN
+  }
+}
+
+/// Quantile of a continuous distribution by bisection on the CDF
+function quantileOf(d: dist, prob: real) -> real {
+  let lo = -60
+  let hi = 60
+  match d {
+    chi2(_) => {
+      lo = 0
+      hi = 200
+    }
+    fdist(_, _) => {
+      lo = 0
+      hi = 200
+    }
+    _ => nothing
+  }
+  for i in 1..80 {
+    let mid = (lo + hi) / 2
+    if cdfOf(d, mid) < prob { lo = mid } else { hi = mid }
+  }
+  N((lo + hi) / 2)
+}
+
+/// Two-sided p-value of a t statistic
+twoSided(t: real, nu: real) = 2 * (1 - cdfOf(tdist(nu), abs(t)))
+
+// scipy.stats.<family>.cdf
+checkNear("normal cdf", cdfOf(gauss(0, 1), 1.96), 0.9750021048517795, 1e-14)
+checkNear("t cdf", cdfOf(tdist(5), 2.0), 0.9490302605850709, 1e-13)
+checkNear("chi-square cdf", cdfOf(chi2(4), 7.5), 0.8882907071839568, 1e-13)
+checkNear("F cdf", cdfOf(fdist(2, 10), 3.0), 0.904632568359375, 1e-13)
+checkNear("binomial cdf", cdfOf(binom(10, 0.3), 3), 0.6496107184, 1e-13)
+checkNear("Poisson cdf", cdfOf(pois(2.5), 4), 0.8911780189141513, 1e-13)
+checkNear("Poisson pmf", pmfOf(pois(2.5), 4), 0.13360188578108528, 1e-14)
+// The binomial CDF is a finite sum: sum of C(10, k) 0.3^k 0.7^(10-k), k = 0..3
+check(
+  "binomial cdf as an exact sum",
+  sum([binomial(10, k) * (3 / 10)^k * (7 / 10)^(10 - k) for k in 0..3]),
+  0.6496107184,
+)
+
+// Agreement with the library's distribution objects
+const pairs = [
+  (gauss(0, 1), normalDistribution(0, 1), 1.96),
+  (tdist(5), studentTDistribution(5), 2.0),
+  (chi2(4), chiSquareDistribution(4), 7.5),
+  (fdist(2, 10), fRatioDistribution(2, 10), 3.0),
+  (binom(10, 0.3), binomialDistribution(10, 0.3), 3),
+  (pois(2.5), poissonDistribution(2.5), 4),
+]
+let maxGap =
+  max([abs(cdfOf(mine, x) - N(cdf(lib, x))) for (mine, lib, x) in pairs])
+checkNear("six CDFs agree with the library", maxGap, 0, 1e-12)
+
+// Quantiles: scipy norm.ppf(0.975), t.ppf(0.975, 10), chi2.ppf(0.95, 3), f.ppf(0.95, 3, 12)
+checkNear(
+  "normal quantile",
+  quantileOf(gauss(0, 1), 0.975),
+  1.959963984540054,
+  1e-10,
+)
+checkNear("t quantile", quantileOf(tdist(10), 0.975), 2.228138851986274, 1e-10)
+checkNear(
+  "chi-square quantile",
+  quantileOf(chi2(3), 0.95),
+  7.8147279032511765,
+  1e-10,
+)
+checkNear(
+  "F quantile",
+  quantileOf(fdist(3, 12), 0.95),
+  3.490294819497605,
+  1e-10,
+)
+checkNear(
+  "library t quantile",
+  quantile(studentTDistribution(10), 0.975),
+  2.228138851986274,
+  1e-12,
+)
+// 2 * scipy.stats.t.sf(2.5, 7)
+checkNear("two-sided t p-value", twoSided(2.5, 7), 0.04099221858575289, 1e-12)
+
+// ---------------------------------------------------------------------------
+// 4. Hypothesis tests
+// ---------------------------------------------------------------------------
+
+/// The result of a test, as scipy returns it: statistic, p-value, and the
+/// degrees of freedom the p-value used
+type alias testResult = record{statistic: real, p: real, df: real}
+
+function tTest1(xs: list<real>, mu0: real) -> testResult {
+  let n = length(xs)
+  let t = (avg(xs) - mu0) / (sd(xs) / sqrt(n))
+  {statistic: N(t), p: twoSided(t, n - 1), df: n - 1}
+}
+
+/// Welch's t test: unequal variances, Welch-Satterthwaite degrees of freedom
+function welch(xs: list<real>, ys: list<real>) -> testResult {
+  let (v1, v2) = (var(xs) / length(xs), var(ys) / length(ys))
+  let t = (avg(xs) - avg(ys)) / sqrt(v1 + v2)
+  let nu = (v1 + v2)^2 / (v1^2 / (length(xs) - 1) + v2^2 / (length(ys) - 1))
+  {statistic: N(t), p: twoSided(t, nu), df: N(nu)}
+}
+
+/// Student's t test with a pooled variance
+function pooled(xs: list<real>, ys: list<real>) -> testResult {
+  let (n1, n2) = (length(xs), length(ys))
+  let sp2 = ((n1 - 1) * var(xs) + (n2 - 1) * var(ys)) / (n1 + n2 - 2)
+  let t = (avg(xs) - avg(ys)) / sqrt(sp2 * (1 / n1 + 1 / n2))
+  {statistic: N(t), p: twoSided(t, n1 + n2 - 2), df: n1 + n2 - 2}
+}
+
+/// The paired test is the one-sample test of the differences
+paired(xs: list<real>, ys: list<real>) = tTest1(xs - ys, 0)
+
+// scipy.stats.ttest_1samp(a, 5.0)
+let r1 = tTest1(a, 5)
+checkNear("one-sample t", r1.statistic, 3.2836227276929635, 1e-12)
+checkNear("one-sample p", r1.p, 0.00947430516135569, 1e-12)
+// scipy.stats.ttest_ind(a, b, equal_var=False) and the Welch df from numpy
+let rw = welch(a, b)
+checkNear("Welch t", rw.statistic, -4.895969928619876, 1e-12)
+checkRel("Welch p", rw.p, 0.00012207543063316996, 1e-8)
+checkNear("Welch df", rw.df, 17.689012571308343, 1e-10)
+// scipy.stats.ttest_ind(a, b)
+let rp = pooled(a, b)
+checkNear("pooled t", rp.statistic, -4.977471725205958, 1e-12)
+checkRel("pooled p", rp.p, 7.238447979320438e-05, 1e-8)
+// scipy.stats.ttest_rel(before, after): mean difference 3, t = 3.8 exactly
+let rd = paired(before, after)
+check("paired t is exact", rd.statistic, 3.8)
+checkNear("paired p", rd.p, 0.006714783958738417, 1e-12)
+
+/// Chi-square test of independence on a contingency table
+function chiSquareTest(obs: list<list<integer>>) {
+  let rows = map(r => sum(r), obs)
+  let cols = map(c => sum(c), transpose(obs))
+  let total = sum(rows)
+  let expected = [[r * c / total for c in cols] for r in rows]
+  let stat =
+    sum([sum((obs[i] - expected[i])^2 / expected[i]) for i in 1..length(obs)])
+  let df = (length(rows) - 1) * (length(cols) - 1)
+  {statistic: stat, p: 1 - cdfOf(chi2(df), stat), df, expected}
+}
+
+// scipy.stats.chi2_contingency(table): expected frequencies are exact rationals
+let rc = chiSquareTest(table)
+check("chi-square expected counts", rc.expected, [
+  [24, 96 / 5, 84 / 5],
+  [26, 104 / 5, 91 / 5],
+])
+checkNear("chi-square statistic", rc.statistic, 10.74576465201465, 1e-12)
+checkNear("chi-square p", rc.p, 0.004640735900808559, 1e-12)
+check("chi-square df", rc.df, 2)
+
+/// One-way ANOVA: F = (between-group mean square) / (within-group mean square)
+function anova(gs: list<list<real>>) -> testResult {
+  let all = flatten(gs)
+  let grand = avg(all)
+  let k = length(gs)
+  let n = length(all)
+  let ssb = sum([length(g) * (avg(g) - grand)^2 for g in gs])
+  let ssw = sum([sum((g - avg(g))^2) for g in gs])
+  let f = (ssb / (k - 1)) / (ssw / (n - k))
+  {statistic: f, p: 1 - cdfOf(fdist(k - 1, n - k), f), df: k - 1}
+}
+
+// scipy.stats.f_oneway(g1, g2, g3)
+let ra = anova(groups)
+checkNear("ANOVA F", ra.statistic, 23.049342105263158, 1e-12)
+checkRel("ANOVA p", ra.p, 5.313442849101342e-05, 1e-7)
+
+/// Ranks with ties given the average rank (scipy.stats.rankdata "average")
+function ranks(xs: list<real>) -> list<real> {
+  let s = sort(xs)
+  // the average of the positions of v in the sorted list
+  map(
+    v => {
+      let first = indexOf(s, v)
+      let last = first + count(s, v) - 1
+      (first + last) / 2
+    },
+    xs,
+  )
+}
+
+/// Mann-Whitney U with the normal approximation, the tie correction and the
+/// continuity correction (scipy method="asymptotic", use_continuity=True)
+function mannWhitney(xs: list<real>, ys: list<real>) -> testResult {
+  let (n1, n2) = (length(xs), length(ys))
+  let r = ranks([...xs, ...ys])
+  let u1 = sum(take(r, n1)) - n1 * (n1 + 1) / 2
+  let u = min(u1, n1 * n2 - u1)
+  let n = n1 + n2
+  let tieCounts = map(v => count(r, v), setFrom(r) |> listFrom)
+  let tieTerm = sum(tieCounts^3 - tieCounts)
+  let sigma = sqrt(n1 * n2 / 12 * ((n + 1) - tieTerm / (n * (n - 1))))
+  let z = (abs(u - n1 * n2 / 2) - 1 / 2) / sigma
+  {statistic: u1, p: N(erfc(z / sqrt(2))), df: NaN}
+}
+
+// scipy.stats.mannwhitneyu(a, b, method="asymptotic"): U1 = 6.5 (one tie)
+let rm = mannWhitney(a, b)
+check("Mann-Whitney U", rm.statistic, 6.5)
+checkRel("Mann-Whitney p", rm.p, 0.0004693234877364551, 1e-8)
+
+/// Two-sample Kolmogorov-Smirnov statistic: the largest gap between the two
+/// empirical CDFs, which is attained at a data point
+function ks2(xs: list<real>, ys: list<real>) -> real {
+  let ecdf = (s, t) => count(s, v => v <= t) / length(s)
+  max([abs(ecdf(xs, t) - ecdf(ys, t)) for t in [...xs, ...ys]])
+}
+
+/// Kolmogorov's limiting distribution: P(sqrt(n) D > lambda)
+kolmogorovSf(lambda: real) =
+  N(2 * sum([(-1)^(k - 1) * exp(-2 * k^2 * lambda^2) for k in 1..100]))
+
+// scipy.stats.ks_2samp(a, b).statistic = 0.75, and kstwobign.sf(sqrt(120/22) * 0.75)
+let dks = ks2(a, b)
+check("KS statistic is exact", dks, 3 / 4)
+checkNear(
+  "KS asymptotic p",
+  kolmogorovSf(sqrt(10 * 12 / 22) * dks),
+  0.0043255478940333585,
+  1e-12,
+)
+
+/// One-sample KS against a distribution of the sum type
+function ks1(xs: list<real>, d: dist) -> real {
+  let s = sort(xs)
+  let n = length(s)
+  max([max(i / n - cdfOf(d, s[i]), cdfOf(d, s[i]) - (i - 1) / n) for i in 1..n])
+}
+// scipy.stats.kstest(a, norm(5.5, 0.5).cdf).statistic
+checkNear("one-sample KS", ks1(a, gauss(5.5, 0.5)), 0.22574688224992634, 1e-12)
+
+// ---------------------------------------------------------------------------
+// 5. Correlation
+// ---------------------------------------------------------------------------
+
+function pearson(xs: list<real>, ys: list<real>) -> real {
+  let dx = xs - avg(xs)
+  let dy = ys - avg(ys)
+  sum(dx * dy) / sqrt(sum(dx^2) * sum(dy^2))
+}
+
+/// p-value of r under H0: rho = 0, through t = r sqrt((n-2)/(1-r^2))
+function corrP(r: real, n: integer) -> real {
+  twoSided(r * sqrt((n - 2) / (1 - r^2)), n - 2)
+}
+
+spearman(xs: list<real>, ys: list<real>) = pearson(ranks(xs), ranks(ys))
+
+// scipy.stats.pearsonr(x, y)
+let rxy = pearson(listFrom(xr), yr)
+checkNear("Pearson r", rxy, 0.9998087229947192, 1e-13)
+checkNear(
+  "Pearson r agrees with the library",
+  rxy,
+  correlation(listFrom(xr), yr),
+  1e-13,
+)
+checkRel("Pearson p", corrP(rxy, 12), 2.0157001343474175e-18, 1e-5)
+// scipy.stats.spearmanr(a[:8], before): rho = 2/21 exactly (no ties)
+let rho = spearman(take(a, 8), before)
+check("Spearman rho is exact", rho, 2 / 21)
+checkNear("Spearman p", corrP(rho, 8), 0.8225054302036114, 1e-12)
+
+// ---------------------------------------------------------------------------
+// 6. Least squares
+// ---------------------------------------------------------------------------
+
+/// scipy.stats.linregress: slope, intercept, r^2 and the standard errors
+function linregress(xs: list<real>, ys: list<real>) {
+  let n = length(xs)
+  let dx = xs - avg(xs)
+  let sxx = sum(dx^2)
+  let slope = sum(dx * (ys - avg(ys))) / sxx
+  let intercept = avg(ys) - slope * avg(xs)
+  let resid = ys - (intercept + slope * xs)
+  let s2 = sum(resid^2) / (n - 2)
+  {
+    slope,
+    intercept,
+    r2: 1 - sum(resid^2) / sum((ys - avg(ys))^2),
+    slopeSE: sqrt(s2 / sxx),
+    interceptSE: sqrt(s2 * (1 / n + avg(xs)^2 / sxx)),
+  }
+}
+
+let lr = linregress(listFrom(xr), yr)
+// scipy.stats.linregress(x, y): slope 437/220 and intercept 9/55 exactly
+check("slope is exact", lr.slope, 437 / 220)
+check("intercept is exact", lr.intercept, 9 / 55)
+check(
+  "library linearRegression agrees",
+  linearRegression(listFrom(xr), yr),
+  (9 / 55, 437 / 220),
+)
+checkNear("r squared", lr.r2, 0.9996174825763312, 1e-13)
+checkNear("slope standard error", lr.slopeSE, 0.01228761076280344, 1e-13)
+checkNear("intercept standard error", lr.interceptSE, 0.0904343665629969, 1e-13)
+
+/// Ordinary least squares y = X beta by the normal equations, with the
+/// statsmodels OLS summary: coefficients, standard errors, R^2, p-values
+function ols(X: list<list<real>>, ys: list<real>) {
+  let (n, k) = (length(X), length(X[1]))
+  let Xt = transpose(X)
+  // workaround: dot() has the static result type `value`, which inverse() refuses (CE-3080)
+  let xtxInv = inverse(matrixMultiply(Xt, X))
+  let beta = matrixMultiply(xtxInv, matrixMultiply(Xt, ys))
+  let resid = ys - matrixMultiply(X, beta)
+  let s2 = sum(resid^2) / (n - k)
+  let se = [sqrt(s2 * xtxInv[j, j]) for j in 1..k]
+  {
+    beta,
+    se,
+    r2: 1 - sum(resid^2) / sum((ys - avg(ys))^2),
+    p: [twoSided(beta[j] / se[j], n - k) for j in 1..k],
+  }
+}
+
+const design = [[1, x1[i], x2[i]] for i in 1..10]
+let fit = ols(design, y2)
+// numpy.linalg.solve(X'X, X'y) and the statsmodels standard errors
+checkNear("OLS intercept", fit.beta[1], 1.4222818791946297, 1e-12)
+checkNear("OLS beta1", fit.beta[2], 0.8713199105145406, 1e-12)
+checkNear("OLS beta2", fit.beta[3], 1.496271439224461, 1e-12)
+checkNear("OLS se intercept", fit.se[1], 0.43370278079397623, 1e-12)
+checkNear("OLS se beta2", fit.se[3], 0.08121666174477545, 1e-12)
+checkNear("OLS R^2", fit.r2, 0.9908645669604146, 1e-12)
+checkRel("OLS p of beta2", fit.p[3], 3.440572095575908e-07, 1e-6)
+// The same fit by the library's nonlinear least squares
+let ff = findFit(
+  [(x1[i], x2[i], y2[i]) for i in 1..10],
+  c0 + c1 * u + c2 * v,
+  [c0, c1, c2],
+  [u, v],
+)
+checkNear("findFit agrees on beta2", ff.parameters.c2, 1.496271439224461, 1e-8)
+checkNear(
+  "findFit standard error",
+  ff.standardErrors.c2,
+  0.08121666174477545,
+  1e-8,
+)
+
+// ---------------------------------------------------------------------------
+// 7. Bootstrap with a fixed seed
+// ---------------------------------------------------------------------------
+
+// The Lehmer "minimal standard" generator x' = 48271 x mod (2^31 - 1): exact
+// integer arithmetic, so the same stream as the Python reference
+const lehmerM = 2^31 - 1
+
+/// B bootstrap means of xs; the generator state is threaded through
+function bootstrapMeans(xs: list<real>, B: integer, seed: integer) {
+  let state = seed
+  let n = length(xs)
+  let means: list<real> = []
+  for i in 1..B {
+    let total = 0
+    for j in 1..n {
+      state = 48271 * state % lehmerM
+      total = total + xs[state % n + 1]
+    }
+    means = [...means, total / n]
+  }
+  (means, state)
+}
+
+// numpy on the same stream
+let (bmeans, finalState) = bootstrapMeans(a, 200, 20261215)
+check("generator state after 2000 draws", finalState, 66785644)
+checkNear("bootstrap mean of means", avg(bmeans), 5.5475, 1e-12)
+checkNear("bootstrap 2.5% percentile", percentile(bmeans, 2.5), 5.13, 1e-12)
+checkNear("bootstrap 97.5% percentile", percentile(bmeans, 97.5), 5.85, 1e-12)
+// The library's own seeded draws replay identically
+let draw = () => withRandomSeed(7, randomChoice(a, 5))
+check("withRandomSeed replays", draw(), draw())
+
+// ---------------------------------------------------------------------------
+// 8. Kernel density estimate
+// ---------------------------------------------------------------------------
+
+/// Gaussian KDE with Scott's rule: bandwidth factor n^(-1/5), kernel
+/// standard deviation = factor * sample std (scipy.stats.gaussian_kde)
+function kde(xs: list<real>) {
+  let n = length(xs)
+  let h = N(n^(-1 / 5) * sd(xs))
+  t => N(sum(exp(-((t - xs) / h)^2 / 2)) / (n * h * sqrt(2 * pi)))
+}
+
+let density = kde(a)
+// scipy.stats.gaussian_kde(a)([5.0, 5.5, 6.5]) and .factor
+checkNear("Scott factor", 10^(-1 / 5), 0.6309573444801932, 1e-14)
+checkNear("KDE at 5.0", density(5.0), 0.43890034153701546, 1e-13)
+checkNear("KDE at 5.5", density(5.5), 0.5223435772348759, 1e-13)
+checkNear("KDE at 6.5", density(6.5), 0.2157910247155504, 1e-13)
+// The density integrates to 1 (trapezoid rule on a wide grid)
+let grid = [2 + k / 50 for k in 0..300]
+let ys = map(density, grid)
+checkNear("KDE integrates to 1", (sum(ys) - (ys[1] + ys[-1]) / 2) / 50, 1, 1e-6)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "87 passed, 0 failed"

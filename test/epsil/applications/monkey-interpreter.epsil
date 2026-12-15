@@ -1,0 +1,1151 @@
+// Monkey: a lexer, a Pratt parser, a tree-walking evaluator and a bytecode VM
+//
+// A port of the Monkey language of Thorsten Ball's "Writing an Interpreter in
+// Go" and "Writing a Compiler in Go". Source text is split into tokens, a Pratt
+// (top-down operator precedence) parser builds an AST of sum-type nodes, and
+// the same AST runs two ways: a tree-walking evaluator with environments and
+// closures, and a compiler to a byte-encoded instruction stream (opcodes and
+// big-endian operands as in the book) executed by a stack machine with call
+// frames and closures over free variables. The checks use the published test
+// tables of both books (operator precedence strings, disassembly listings,
+// program results) and mathematical identities (Fibonacci numbers, sums).
+
+let passed = 0
+let failures = []
+// An `if` on an undecided comparison runs neither branch, so the check
+// matches on `true`: an unevaluated comparison counts as a failure.
+function check(name: string, actual, expected) scope console {
+  if match actual == expected { true => true; _ => false } { passed = passed + 1 } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tokens and the lexer
+// ---------------------------------------------------------------------------
+
+type token = tuple<kind: string, text: string>
+
+const keywords: dictionary<string> = {
+  "fn": "FN", "let": "LET", "true": "TRUE", "false": "FALSE",
+  "if": "IF", "else": "ELSE", "return": "RETURN"
+}
+const letters = characters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")
+const digits = characters("0123456789")
+const blanks = [" ", "\n", "\t", "\r"]
+const singles = characters("=+-!*/<>,;:()\{\}[]")
+
+/// The tokens of a Monkey source text, ending with an EOF token.
+function tokenize(src: string) -> list<token> {
+  let cs = characters(src)
+  let n = length(cs)
+  let i = 1
+  let out: list<token> = []
+  while i <= n {
+    let c = cs[i]
+    if c in blanks {
+      i += 1
+    } else if c in letters {
+      let j = i
+      while j <= n and (cs[j] in letters or cs[j] in digits) { j += 1 }
+      let word = stringJoin(cs[i..j - 1])
+      out = [...out, token(keywords[word] ?? "IDENT", word)]
+      i = j
+    } else if c in digits {
+      let j = i
+      while j <= n and cs[j] in digits { j += 1 }
+      out = [...out, token("INT", stringJoin(cs[i..j - 1]))]
+      i = j
+    } else if c == "\"" {
+      let j = i + 1
+      while j <= n and cs[j] != "\"" { j += 1 }
+      out = [...out, token("STRING", stringJoin(cs[i + 1..j - 1]))]
+      i = j + 1
+    } else if (c == "=" or c == "!") and i < n and cs[i + 1] == "=" {
+      out = [...out, token("{c}=", "{c}=")]
+      i += 2
+    } else if c in singles {
+      out = [...out, token(String(c), String(c))]
+      i += 1
+    } else {
+      out = [...out, token("ILLEGAL", String(c))]
+      i += 1
+    }
+  }
+  [...out, token("EOF", "")]
+}
+
+// ---------------------------------------------------------------------------
+// The abstract syntax tree
+// ---------------------------------------------------------------------------
+
+type node = program(stmts: list<node>)
+  | letStmt(name: string, value: node)
+  | returnStmt(value: node)
+  | exprStmt(e: node)
+  | block(stmts: list<node>)
+  | intLit(v: integer)
+  | strLit(s: string)
+  | boolLit(b: boolean)
+  | ident(name: string)
+  | prefixExpr(op: string, right: node)
+  | infixExpr(op: string, left: node, right: node)
+  | ifExpr(cond: node, cons: node, alt: node)
+  | fnLit(params: list<string>, body: node, name: string)
+  | callExpr(callee: node, args: list<node>)
+  | arrayLit(elems: list<node>)
+  | indexExpr(left: node, index: node)
+  | badNode(msg: string)
+
+/// The fully parenthesized text of a node, as the book's String() methods give it.
+function show(n: node) -> string {
+  match n {
+    program(ss) => stringJoin(map(show, ss))
+    letStmt(name, v) => "let {name} = {show(v)};"
+    returnStmt(v) => "return {show(v)};"
+    exprStmt(e) => show(e)
+    block(ss) => stringJoin(map(show, ss))
+    intLit(v) => String(v)
+    strLit(s) => s
+    boolLit(b) => "true" if b else "false"
+    ident(name) => name
+    prefixExpr(op, r) => "({op}{show(r)})"
+    infixExpr(op, l, r) => "({show(l)} {op} {show(r)})"
+    ifExpr(c, t, e) => "if{show(c)} {show(t)}" if e == block([]) else "if{show(c)} {show(t)}else {show(e)}"
+    fnLit(ps, b, _) => "fn({stringJoin(ps, ", ")}) {show(b)}"
+    callExpr(f, as) => "{show(f)}({stringJoin(map(show, as), ", ")})"
+    arrayLit(es) => "[{stringJoin(map(show, es), ", ")}]"
+    indexExpr(l, i) => "({show(l)}[{show(i)}])"
+    badNode(m) => "<{m}>"
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The Pratt parser
+// ---------------------------------------------------------------------------
+
+type Parser = object{toks: list<token>, pos: integer, errors: list<string>}
+
+const LOWEST = 1
+const PREFIX = 6
+const precedences: dictionary<integer> = {
+  "==": 2, "!=": 2, "<": 3, ">": 3, "+": 4, "-": 4, "*": 5, "/": 5, "(": 7, "[": 8
+}
+
+curKind(p: Parser) = p.toks[p.pos].kind
+peekKind(p: Parser) = p.toks[min(p.pos + 1, length(p.toks))].kind
+precOf(kind: string) = precedences[kind] ?? LOWEST
+function advance(p: Parser) { p.pos = p.pos + 1 }
+function fail(p: Parser, msg: string) -> node {
+  p.errors = [...p.errors, msg]
+  badNode(msg)
+}
+
+/// Advance onto the next token when it has the expected kind, else record an error.
+function expectPeek(p: Parser, kind: string) -> boolean {
+  if peekKind(p) == kind {
+    advance(p)
+    true
+  } else {
+    p.errors = [...p.errors, "expected next token to be {kind}, got {peekKind(p)} instead"]
+    false
+  }
+}
+
+function parseProgram(src: string) -> tuple<node, list<string>> {
+  let p = Parser(toks: tokenize(src), pos: 1, errors: [])
+  let stmts: list<node> = []
+  while curKind(p) != "EOF" {
+    stmts = [...stmts, parseStatement(p)]
+    advance(p)
+  }
+  (program(stmts), p.errors)
+}
+
+function parseStatement(p: Parser) -> node {
+  match curKind(p) {
+    "LET" => parseLet(p)
+    "RETURN" => do {
+      advance(p)
+      let v = parseExpression(p, LOWEST)
+      if peekKind(p) == ";" { advance(p) }
+      returnStmt(v)
+    }
+    _ => do {
+      let e = parseExpression(p, LOWEST)
+      if peekKind(p) == ";" { advance(p) }
+      exprStmt(e)
+    }
+  }
+}
+
+function parseLet(p: Parser) -> node {
+  if not expectPeek(p, "IDENT") { return_bad(p) } else {
+    let name = p.toks[p.pos].text
+    if not expectPeek(p, "=") { return_bad(p) } else {
+      advance(p)
+      let v = parseExpression(p, LOWEST)
+      if peekKind(p) == ";" { advance(p) }
+      // A function literal bound by let knows its own name (for self-reference in the VM).
+      let named = match v {
+        fnLit(ps, b, _) => fnLit(ps, b, name)
+        _ => v
+      }
+      letStmt(name, named)
+    }
+  }
+}
+return_bad(p: Parser) = badNode("bad statement")
+
+/// The heart of the Pratt parser: a prefix parse, then infix parses while the
+/// next operator binds tighter than `precedence`.
+function parseExpression(p: Parser, precedence: integer) -> node {
+  let left = parsePrefix(p)
+  while peekKind(p) != ";" and precedence < precOf(peekKind(p)) {
+    advance(p)
+    left = parseInfix(p, left)
+  }
+  left
+}
+
+function parsePrefix(p: Parser) -> node {
+  let t = p.toks[p.pos]
+  match t.kind {
+    "IDENT" => ident(t.text)
+    "INT" => intLit(numberFrom(t.text))
+    "STRING" => strLit(t.text)
+    "TRUE" => boolLit(true)
+    "FALSE" => boolLit(false)
+    "!" | "-" => do {
+      advance(p)
+      prefixExpr(t.kind, parseExpression(p, PREFIX))
+    }
+    "(" => do {
+      advance(p)
+      let e = parseExpression(p, LOWEST)
+      if expectPeek(p, ")") { e } else { badNode("unclosed (") }
+    }
+    "IF" => parseIf(p)
+    "FN" => parseFn(p)
+    "[" => arrayLit(parseList(p, "]"))
+    _ => fail(p, "no prefix parse function for {t.kind} found")
+  }
+}
+
+function parseInfix(p: Parser, left: node) -> node {
+  let kind = curKind(p)
+  match kind {
+    "(" => callExpr(left, parseList(p, ")"))
+    "[" => do {
+      advance(p)
+      let i = parseExpression(p, LOWEST)
+      if expectPeek(p, "]") { indexExpr(left, i) } else { badNode("unclosed [") }
+    }
+    _ => do {
+      advance(p)
+      infixExpr(kind, left, parseExpression(p, precOf(kind)))
+    }
+  }
+}
+
+/// A comma-separated list of expressions, the current token being its opener.
+function parseList(p: Parser, closer: string) -> list<node> {
+  let items: list<node> = []
+  if peekKind(p) == closer {
+    advance(p)
+  } else {
+    advance(p)
+    items = [parseExpression(p, LOWEST)]
+    while peekKind(p) == "," {
+      advance(p)
+      advance(p)
+      items = [...items, parseExpression(p, LOWEST)]
+    }
+    if not expectPeek(p, closer) { items = [] }
+  }
+  items
+}
+
+function parseBlock(p: Parser) -> node {
+  let stmts: list<node> = []
+  advance(p)
+  while curKind(p) != "\}" and curKind(p) != "EOF" {
+    stmts = [...stmts, parseStatement(p)]
+    advance(p)
+  }
+  block(stmts)
+}
+
+function parseIf(p: Parser) -> node {
+  if not expectPeek(p, "(") { badNode("if") } else {
+    advance(p)
+    let cond = parseExpression(p, LOWEST)
+    if not (expectPeek(p, ")") and expectPeek(p, "\{")) { badNode("if") } else {
+      let cons = parseBlock(p)
+      let alt = block([])
+      if peekKind(p) == "ELSE" {
+        advance(p)
+        if expectPeek(p, "\{") { alt = parseBlock(p) }
+      }
+      ifExpr(cond, cons, alt)
+    }
+  }
+}
+
+function parseFn(p: Parser) -> node {
+  if not expectPeek(p, "(") { badNode("fn") } else {
+    let ps = map(e => match e { ident(nm) => nm; _ => "?" }, parseList(p, ")"))
+    if expectPeek(p, "\{") { fnLit(listFrom(ps), parseBlock(p), "") } else { badNode("fn") }
+  }
+}
+
+function parse(src: string) -> node {
+  let (ast, errs) = parseProgram(src)
+  if length(errs) == 0 { ast } else { badNode(errs[1]) }
+}
+
+// ---------------------------------------------------------------------------
+// Values and environments
+// ---------------------------------------------------------------------------
+
+type Env = object{store: dictionary<any>, outer: list<Env>}
+
+type obj = intV(v: integer)
+  | boolV(b: boolean)
+  | strV(s: string)
+  | nullV
+  | arrV(items: list<obj>)
+  | fnV(params: list<string>, body: node, env: Env)
+  | builtinV(name: string)
+  | retV(v: obj)
+  | errV(msg: string)
+  | compiledV(ins: list<integer>, numLocals: integer, numParams: integer)
+  | closureV(fn: obj, free: list<obj>)
+
+function typeName(o: obj) -> string {
+  match o {
+    intV(_) => "INTEGER"
+    boolV(_) => "BOOLEAN"
+    strV(_) => "STRING"
+    nullV() => "NULL"
+    arrV(_) => "ARRAY"
+    fnV(_, _, _) => "FUNCTION"
+    builtinV(_) => "BUILTIN"
+    errV(_) => "ERROR"
+    _ => "OTHER"
+  }
+}
+
+/// Monkey's Inspect(): the printed form of a value.
+function inspect(o: obj) -> string {
+  match o {
+    intV(v) => String(v)
+    boolV(b) => "true" if b else "false"
+    strV(s) => s
+    nullV() => "null"
+    arrV(xs) => "[{stringJoin(map(inspect, xs), ", ")}]"
+    fnV(ps, b, _) => "fn({stringJoin(ps, ", ")}) \{ {show(b)} \}"
+    builtinV(nm) => "builtin {nm}"
+    retV(v) => inspect(v)
+    errV(m) => "ERROR: {m}"
+    compiledV(_, _, _) => "CompiledFunction"
+    closureV(_, _) => "Closure"
+  }
+}
+
+isErr(o: obj) = match o { errV(_) => true; _ => false }
+truthy(o: obj) = match o { nullV() => false; boolV(b) => b; _ => true }
+
+function envGet(e: Env, name: string) {
+  let v = e.store[name]
+  if not isMissing(v) { v } else if length(e.outer) == 0 { missing } else { envGet(e.outer[1], name) }
+}
+function envSet(e: Env, name: string, v: obj) { e.store = replaceAt(e.store, name, v) }
+
+// Go's integer division truncates toward zero.
+goDiv(a: integer, b: integer) = truncate(a / b)
+
+/// The builtin functions shared by the evaluator and the VM, in the book's order.
+const builtinNames = ["len", "first", "last", "rest", "push"]
+
+function callBuiltin(name: string, args: list<obj>) -> obj {
+  let n = length(args)
+  let wrongCount = errV("wrong number of arguments. got={n}, want=1")
+  match name {
+    "len" => if n != 1 { wrongCount } else {
+      match args[1] {
+        strV(s) => intV(length(s))
+        arrV(xs) => intV(length(xs))
+        a => errV("argument to `len` not supported, got {typeName(a)}")
+      }
+    }
+    "first" => match args[1] { arrV(xs) => if length(xs) > 0 { xs[1] } else { nullV() }; a => errV("argument to `first` must be ARRAY, got {typeName(a)}") }
+    "last" => match args[1] { arrV(xs) => if length(xs) > 0 { xs[-1] } else { nullV() }; a => errV("argument to `last` must be ARRAY, got {typeName(a)}") }
+    "rest" => match args[1] { arrV(xs) => if length(xs) > 0 { arrV(listFrom(drop(xs, 1))) } else { nullV() }; a => errV("argument to `rest` must be ARRAY, got {typeName(a)}") }
+    "push" => match args[1] { arrV(xs) => arrV([...xs, args[2]]); a => errV("argument to `push` must be ARRAY, got {typeName(a)}") }
+    _ => errV("unknown builtin {name}")
+  }
+}
+
+/// The arithmetic, comparison and concatenation rules of Monkey, shared by both back ends.
+function binaryOp(op: string, l: obj, r: obj) -> obj {
+  match (l, r) {
+    (intV(a), intV(b)) => match op {
+      "+" => intV(a + b)
+      "-" => intV(a - b)
+      "*" => intV(a * b)
+      "/" => if b == 0 { errV("division by zero") } else { intV(goDiv(a, b)) }
+      "<" => boolV(a < b)
+      ">" => boolV(a > b)
+      "==" => boolV(a == b)
+      "!=" => boolV(a != b)
+      _ => errV("unknown operator: INTEGER {op} INTEGER")
+    }
+    (strV(a), strV(b)) if op == "+" => strV("{a}{b}")
+    _ => if typeName(l) != typeName(r) {
+      errV("type mismatch: {typeName(l)} {op} {typeName(r)}")
+    } else if op == "==" {
+      boolV(l == r)
+    } else if op == "!=" {
+      boolV(l != r)
+    } else {
+      errV("unknown operator: {typeName(l)} {op} {typeName(r)}")
+    }
+  }
+}
+
+function unaryOp(op: string, r: obj) -> obj {
+  if op == "!" { boolV(not truthy(r)) } else {
+    match r {
+      intV(v) => intV(-v)
+      _ => errV("unknown operator: -{typeName(r)}")
+    }
+  }
+}
+
+function indexOp(l: obj, i: obj) -> obj {
+  match (l, i) {
+    (arrV(xs), intV(k)) => if k >= 0 and k < length(xs) { xs[k + 1] } else { nullV() }
+    _ => errV("index operator not supported: {typeName(l)}")
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The tree-walking evaluator
+// ---------------------------------------------------------------------------
+
+/// Run statements in order; a return value or an error stops the sequence.
+/// At the top level a return value is unwrapped, in a block it is kept.
+function evalStatements(ss: list<node>, env: Env, unwrap: boolean) -> obj {
+  let result: obj = nullV()
+  for s in ss {
+    result = evalNode(s, env)
+    let stop = match result { retV(_) => true; errV(_) => true; _ => false }
+    if stop { break }
+  }
+  if unwrap { match result { retV(v) => v; _ => result } } else { result }
+}
+
+function evalNode(n: node, env: Env) -> obj {
+  match n {
+    program(ss) => evalStatements(ss, env, true)
+    block(ss) => evalStatements(ss, env, false)
+    exprStmt(e) => evalNode(e, env)
+    returnStmt(e) => do {
+      let v = evalNode(e, env)
+      if isErr(v) { v } else { retV(v) }
+    }
+    letStmt(name, e) => do {
+      let v = evalNode(e, env)
+      if not isErr(v) { envSet(env, name, v) }
+      if isErr(v) { v } else { nullV() }
+    }
+    intLit(v) => intV(v)
+    strLit(s) => strV(s)
+    boolLit(b) => boolV(b)
+    ident(name) => do {
+      let v = envGet(env, name)
+      if not isMissing(v) { v }
+      else if name in builtinNames { builtinV(name) }
+      else { errV("identifier not found: {name}") }
+    }
+    prefixExpr(op, r) => do {
+      let v = evalNode(r, env)
+      if isErr(v) { v } else { unaryOp(op, v) }
+    }
+    infixExpr(op, l, r) => do {
+      let a = evalNode(l, env)
+      if isErr(a) { a } else {
+        let b = evalNode(r, env)
+        if isErr(b) { b } else { binaryOp(op, a, b) }
+      }
+    }
+    ifExpr(c, t, e) => do {
+      let cv = evalNode(c, env)
+      if isErr(cv) { cv } else if truthy(cv) { evalNode(t, env) } else { evalNode(e, env) }
+    }
+    fnLit(ps, b, _) => fnV(ps, b, env)
+    callExpr(f, as) => do {
+      let fv = evalNode(f, env)
+      if isErr(fv) { fv } else {
+        let args = map(a => evalNode(a, env), as)
+        let bad = filter(args, isErr)
+        if length(bad) > 0 { first(bad) } else { applyFn(fv, listFrom(args)) }
+      }
+    }
+    arrayLit(es) => do {
+      let vs = listFrom(map(e => evalNode(e, env), es))
+      let bad = filter(vs, isErr)
+      if length(bad) > 0 { first(bad) } else { arrV(vs) }
+    }
+    indexExpr(l, i) => do {
+      let a = evalNode(l, env)
+      let k = evalNode(i, env)
+      if isErr(a) { a } else if isErr(k) { k } else { indexOp(a, k) }
+    }
+    badNode(m) => errV(m)
+  }
+}
+
+function applyFn(f: obj, args: list<obj>) -> obj {
+  match f {
+    fnV(ps, body, fenv) => do {
+      let local = Env(store: dictionaryFrom(zip(ps, args)), outer: [fenv])
+      let r = evalNode(body, local)
+      match r { retV(v) => v; _ => r }
+    }
+    builtinV(nm) => callBuiltin(nm, args)
+    _ => errV("not a function: {typeName(f)}")
+  }
+}
+
+/// Parse and evaluate a source text in a fresh global environment.
+function interpret(src: string) -> string {
+  inspect(evalNode(parse(src), Env(store: {}, outer: [])))
+}
+
+// ---------------------------------------------------------------------------
+// Bytecode: opcodes and their encoding
+// ---------------------------------------------------------------------------
+
+// The opcodes in the order of the book's `iota` (OpHash is left out).
+const OpConstant = 0
+const OpAdd = 1
+const OpPop = 2
+const OpSub = 3
+const OpMul = 4
+const OpDiv = 5
+const OpTrue = 6
+const OpFalse = 7
+const OpEqual = 8
+const OpNotEqual = 9
+const OpGreaterThan = 10
+const OpMinus = 11
+const OpBang = 12
+const OpJumpNotTruthy = 13
+const OpJump = 14
+const OpNull = 15
+const OpGetGlobal = 16
+const OpSetGlobal = 17
+const OpArray = 18
+const OpIndex = 19
+const OpCall = 20
+const OpReturnValue = 21
+const OpReturn = 22
+const OpGetLocal = 23
+const OpSetLocal = 24
+const OpGetBuiltin = 25
+const OpClosure = 26
+const OpGetFree = 27
+const OpCurrentClosure = 28
+
+type opdef = tuple<name: string, widths: list<integer>>
+const definitions: list<opdef> = [
+  opdef("OpConstant", [2]), opdef("OpAdd", []), opdef("OpPop", []), opdef("OpSub", []), opdef("OpMul", []),
+  opdef("OpDiv", []), opdef("OpTrue", []), opdef("OpFalse", []), opdef("OpEqual", []), opdef("OpNotEqual", []),
+  opdef("OpGreaterThan", []), opdef("OpMinus", []), opdef("OpBang", []), opdef("OpJumpNotTruthy", [2]),
+  opdef("OpJump", [2]), opdef("OpNull", []), opdef("OpGetGlobal", [2]), opdef("OpSetGlobal", [2]),
+  opdef("OpArray", [2]), opdef("OpIndex", []), opdef("OpCall", [1]), opdef("OpReturnValue", []),
+  opdef("OpReturn", []), opdef("OpGetLocal", [1]), opdef("OpSetLocal", [1]), opdef("OpGetBuiltin", [1]),
+  opdef("OpClosure", [2, 1]), opdef("OpGetFree", [1]), opdef("OpCurrentClosure", [])
+]
+widthsOf(op: integer) = definitions[op + 1].widths
+
+/// One instruction: the opcode byte, then each operand big-endian in its width.
+function make(op: integer, operands: list<integer> = []) -> list<integer> {
+  let out = [op]
+  for (w, v) in zip(widthsOf(op), operands) {
+    out = [...out, ...(integerDigits(v, 256, w) if w > 1 else [v])]
+  }
+  out
+}
+
+readU16(ins: list<integer>, at: integer) = 256 * ins[at] + ins[at + 1]
+
+/// The book's disassembly: one line per instruction, the byte offset in four digits.
+function disassemble(ins: list<integer>) -> list<string> {
+  let lines: list<string> = []
+  let i = 1
+  while i <= length(ins) {
+    let op = ins[i]
+    let name = definitions[op + 1].name
+    let ws = definitions[op + 1].widths
+    let operands: list<integer> = []
+    let at = i + 1
+    for w in ws {
+      operands = [...operands, readU16(ins, at) if w == 2 else ins[at]]
+      at += w
+    }
+    let offset = padStart(String(i - 1), 4, "0")
+    lines = [...lines, stringJoin([offset, name, ...map(String, operands)], " ")]
+    i = at
+  }
+  lines
+}
+
+// ---------------------------------------------------------------------------
+// The symbol table
+// ---------------------------------------------------------------------------
+
+type sym = tuple<name: string, scope: string, index: integer>
+type SymTab = object{store: dictionary<any>, outer: list<SymTab>, numDefs: integer, free: list<sym>}
+
+newSymTab(outer: list<SymTab>) = SymTab(store: {}, outer: outer, numDefs: 0, free: [])
+
+function define(t: SymTab, name: string) -> sym {
+  let s = sym(name, "GLOBAL" if length(t.outer) == 0 else "LOCAL", t.numDefs)
+  t.store = replaceAt(t.store, name, s)
+  t.numDefs = t.numDefs + 1
+  s
+}
+
+function defineFree(t: SymTab, original: sym) -> sym {
+  t.free = [...t.free, original]
+  let s = sym(original.name, "FREE", length(t.free) - 1)
+  t.store = replaceAt(t.store, original.name, s)
+  s
+}
+
+function resolve(t: SymTab, name: string) {
+  let s = t.store[name]
+  if not isMissing(s) { s }
+  else if length(t.outer) == 0 {
+    let k = indexOf(builtinNames, name)
+    if k == 0 { missing } else { sym(name, "BUILTIN", k - 1) }
+  } else {
+    let o = resolve(t.outer[1], name)
+    if isMissing(o) { missing }
+    else if o.scope == "GLOBAL" or o.scope == "BUILTIN" { o }
+    else { defineFree(t, o) }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The compiler
+// ---------------------------------------------------------------------------
+
+type Scope = object{ins: list<integer>, lastOp: integer, lastPos: integer, prevOp: integer, prevPos: integer}
+type Compiler = object{consts: list<obj>, scopes: list<Scope>, syms: SymTab, errors: list<string>}
+
+newScope() = Scope(ins: [], lastOp: -1, lastPos: 0, prevOp: -1, prevPos: 0)
+
+function emit(c: Compiler, op: integer, operands: list<integer> = []) -> integer {
+  let s = c.scopes[-1]
+  let pos = length(s.ins)
+  s.ins = [...s.ins, ...make(op, operands)]
+  s.prevOp = s.lastOp
+  s.prevPos = s.lastPos
+  s.lastOp = op
+  s.lastPos = pos
+  pos
+}
+
+function addConst(c: Compiler, o: obj) -> integer {
+  c.consts = [...c.consts, o]
+  length(c.consts) - 1
+}
+
+lastIs(c: Compiler, op: integer) = length(c.scopes[-1].ins) > 0 and c.scopes[-1].lastOp == op
+
+function removeLastPop(c: Compiler) {
+  let s = c.scopes[-1]
+  s.ins = listFrom(take(s.ins, s.lastPos))
+  s.lastOp = s.prevOp
+  s.lastPos = s.prevPos
+}
+
+/// Overwrite the operand of the instruction at byte offset `pos` (0-based).
+function changeOperand(c: Compiler, pos: integer, operand: integer) {
+  let s = c.scopes[-1]
+  let fresh = make(s.ins[pos + 1], [operand])
+  s.ins = [...take(s.ins, pos), ...fresh, ...drop(s.ins, pos + length(fresh))]
+}
+
+function enterScope(c: Compiler) {
+  c.scopes = [...c.scopes, newScope()]
+  c.syms = newSymTab([c.syms])
+}
+
+function leaveScope(c: Compiler) -> list<integer> {
+  let ins = c.scopes[-1].ins
+  c.scopes = listFrom(take(c.scopes, length(c.scopes) - 1))
+  c.syms = c.syms.outer[1]
+  ins
+}
+
+function loadSymbol(c: Compiler, s: sym) {
+  match s.scope {
+    "GLOBAL" => emit(c, OpGetGlobal, [s.index])
+    "LOCAL" => emit(c, OpGetLocal, [s.index])
+    "BUILTIN" => emit(c, OpGetBuiltin, [s.index])
+    "FREE" => emit(c, OpGetFree, [s.index])
+    _ => emit(c, OpCurrentClosure)
+  }
+}
+
+const infixOps: dictionary<integer> = {
+  "+": OpAdd, "-": OpSub, "*": OpMul, "/": OpDiv, ">": OpGreaterThan,
+  "==": OpEqual, "!=": OpNotEqual
+}
+
+function compileNode(c: Compiler, n: node) {
+  match n {
+    program(ss) => do { for s in ss { compileNode(c, s) } }
+    block(ss) => do { for s in ss { compileNode(c, s) } }
+    exprStmt(e) => do {
+      compileNode(c, e)
+      emit(c, OpPop)
+    }
+    infixExpr(op, l, r) => do {
+      if op == "<" {
+        // a < b is compiled as b > a: the VM has one ordering opcode.
+        compileNode(c, r)
+        compileNode(c, l)
+        emit(c, OpGreaterThan)
+      } else {
+        compileNode(c, l)
+        compileNode(c, r)
+        let code = infixOps[op]
+        if isMissing(code) { c.errors = [...c.errors, "unknown operator {op}"] } else { emit(c, code) }
+      }
+    }
+    prefixExpr(op, r) => do {
+      compileNode(c, r)
+      emit(c, OpBang if op == "!" else OpMinus)
+    }
+    intLit(v) => emit(c, OpConstant, [addConst(c, intV(v))])
+    strLit(s) => emit(c, OpConstant, [addConst(c, strV(s))])
+    boolLit(b) => emit(c, OpTrue if b else OpFalse)
+    ifExpr(cond, cons, alt) => do {
+      compileNode(c, cond)
+      let jnt = emit(c, OpJumpNotTruthy, [9999])
+      compileNode(c, cons)
+      if lastIs(c, OpPop) { removeLastPop(c) }
+      let jmp = emit(c, OpJump, [9999])
+      changeOperand(c, jnt, length(c.scopes[-1].ins))
+      if alt == block([]) { emit(c, OpNull) } else {
+        compileNode(c, alt)
+        if lastIs(c, OpPop) { removeLastPop(c) }
+      }
+      changeOperand(c, jmp, length(c.scopes[-1].ins))
+    }
+    letStmt(name, v) => do {
+      let s = define(c.syms, name)
+      compileNode(c, v)
+      emit(c, OpSetGlobal if s.scope == "GLOBAL" else OpSetLocal, [s.index])
+    }
+    ident(name) => do {
+      let s = resolve(c.syms, name)
+      if isMissing(s) { c.errors = [...c.errors, "undefined variable {name}"] } else { loadSymbol(c, s) }
+    }
+    arrayLit(es) => do {
+      for e in es { compileNode(c, e) }
+      emit(c, OpArray, [length(es)])
+    }
+    indexExpr(l, i) => do {
+      compileNode(c, l)
+      compileNode(c, i)
+      emit(c, OpIndex)
+    }
+    fnLit(ps, body, name) => do {
+      enterScope(c)
+      if name != "" {
+        c.syms.store = replaceAt(c.syms.store, name, sym(name, "FUNCTION", 0))
+      }
+      for p in ps { define(c.syms, p) }
+      compileNode(c, body)
+      if lastIs(c, OpPop) {
+        // The last expression of a body is its implicit return value.
+        let s = c.scopes[-1]
+        s.ins = [...take(s.ins, s.lastPos), OpReturnValue]
+        s.lastOp = OpReturnValue
+      }
+      if not lastIs(c, OpReturnValue) { emit(c, OpReturn) }
+      let free = c.syms.free
+      let numLocals = c.syms.numDefs
+      let ins = leaveScope(c)
+      for f in free { loadSymbol(c, f) }
+      let k = addConst(c, compiledV(ins, numLocals, length(ps)))
+      emit(c, OpClosure, [k, length(free)])
+    }
+    returnStmt(v) => do {
+      compileNode(c, v)
+      emit(c, OpReturnValue)
+    }
+    callExpr(f, as) => do {
+      compileNode(c, f)
+      for a in as { compileNode(c, a) }
+      emit(c, OpCall, [length(as)])
+    }
+    badNode(m) => do { c.errors = [...c.errors, m] }
+  }
+}
+
+type bytecode = tuple<ins: list<integer>, consts: list<obj>, errors: list<string>>
+
+function compileSource(src: string) -> bytecode {
+  let c = Compiler(consts: [], scopes: [newScope()], syms: newSymTab([]), errors: [])
+  compileNode(c, parse(src))
+  bytecode(c.scopes[1].ins, c.consts, c.errors)
+}
+
+// ---------------------------------------------------------------------------
+// The virtual machine
+// ---------------------------------------------------------------------------
+
+const StackSize = 2048
+const GlobalsSize = 256
+
+type Frame = object{cl: obj, ip: integer, bp: integer}
+
+frameIns(f: Frame) = match f.cl { closureV(compiledV(ins, _, _), _) => ins; _ => [] }
+
+/// The state of the stack machine.
+type Machine = object{
+  consts: list<obj>, stack: array<obj>, sp: integer, globals: array<obj>,
+  frames: list<Frame>, ins: list<integer>, lastPopped: obj, failure: string
+}
+
+// The stack is 0-based in the book and the array is 1-based: slot k is stack[k + 1].
+function push(m: Machine, o: obj) {
+  if m.sp >= StackSize { m.failure = "stack overflow" } else {
+    m.stack[m.sp + 1] = o
+    m.sp = m.sp + 1
+  }
+}
+function pop(m: Machine) -> obj {
+  m.sp = m.sp - 1
+  m.stack[m.sp + 1]
+}
+function pushResult(m: Machine, v: obj) {
+  match v {
+    errV(msg) => do { m.failure = msg }
+    _ => push(m, v)
+  }
+}
+/// The top n values of the stack, bottom first, removed from it.
+function popN(m: Machine, n: integer) -> list<obj> {
+  let items = [m.stack[k] for k in m.sp - n + 1..m.sp]
+  m.sp = m.sp - n
+  items
+}
+
+function callValue(m: Machine, nargs: integer) {
+  let callee = m.stack[m.sp - nargs]
+  match callee {
+    closureV(compiledV(fins, numLocals, numParams), _) => do {
+      if nargs != numParams {
+        m.failure = "wrong number of arguments: want={numParams}, got={nargs}"
+      } else {
+        let bp = m.sp - nargs
+        m.frames = [...m.frames, Frame(cl: callee, ip: 0, bp: bp)]
+        m.ins = fins
+        m.sp = bp + numLocals
+      }
+    }
+    builtinV(nm) => do {
+      let args = popN(m, nargs)
+      m.sp = m.sp - 1
+      pushResult(m, callBuiltin(nm, args))
+    }
+    _ => do { m.failure = "calling non-function" }
+  }
+}
+
+function returnFrom(m: Machine, v: obj) {
+  let f = m.frames[-1]
+  if length(m.frames) == 1 {
+    // A return at the top level ends the program with its value.
+    m.lastPopped = v
+    f.ip = length(m.ins)
+  } else {
+    returnFromCall(m, f, v)
+  }
+}
+function returnFromCall(m: Machine, f: Frame, v: obj) {
+  m.frames = listFrom(take(m.frames, length(m.frames) - 1))
+  m.ins = frameIns(m.frames[-1])
+  m.sp = f.bp - 1
+  push(m, v)
+}
+
+const binarySymbols: dictionary<string> = {
+  "1": "+", "3": "-", "4": "*", "5": "/", "8": "==", "9": "!=", "10": ">"
+}
+
+/// Execute one instruction of the current frame.
+function step(m: Machine) {
+  let f = m.frames[-1]
+  let ins = m.ins
+  let ip = f.ip
+  let op = ins[ip + 1]
+  f.ip = ip + 1
+  match op {
+    = OpConstant => do {
+      push(m, m.consts[readU16(ins, ip + 2) + 1])
+      f.ip = ip + 3
+    }
+    = OpPop => do {
+      m.lastPopped = pop(m)
+    }
+    _ if not isMissing(binarySymbols[String(op)]) => do {
+      let r = pop(m)
+      let l = pop(m)
+      pushResult(m, binaryOp(binarySymbols[String(op)], l, r))
+    }
+    = OpTrue => do {
+      push(m, boolV(true))
+    }
+    = OpFalse => do {
+      push(m, boolV(false))
+    }
+    = OpNull => do {
+      push(m, nullV())
+    }
+    = OpMinus | = OpBang => do {
+      pushResult(m, unaryOp("-" if op == OpMinus else "!", pop(m)))
+    }
+    = OpJump => do {
+      f.ip = readU16(ins, ip + 2)
+    }
+    = OpJumpNotTruthy => do {
+      f.ip = readU16(ins, ip + 2) if not truthy(pop(m)) else ip + 3
+    }
+    = OpSetGlobal => do {
+      m.globals[readU16(ins, ip + 2) + 1] = pop(m)
+      f.ip = ip + 3
+    }
+    = OpGetGlobal => do {
+      push(m, m.globals[readU16(ins, ip + 2) + 1])
+      f.ip = ip + 3
+    }
+    = OpSetLocal => do {
+      m.stack[f.bp + ins[ip + 2] + 1] = pop(m)
+      f.ip = ip + 2
+    }
+    = OpGetLocal => do {
+      push(m, m.stack[f.bp + ins[ip + 2] + 1])
+      f.ip = ip + 2
+    }
+    = OpGetBuiltin => do {
+      push(m, builtinV(builtinNames[ins[ip + 2] + 1]))
+      f.ip = ip + 2
+    }
+    = OpGetFree => do {
+      let free = match f.cl { closureV(_, fr) => fr; _ => [] }
+      push(m, free[ins[ip + 2] + 1])
+      f.ip = ip + 2
+    }
+    = OpCurrentClosure => do {
+      push(m, f.cl)
+    }
+    = OpArray => do {
+      let items = popN(m, readU16(ins, ip + 2))
+      push(m, arrV(items))
+      f.ip = ip + 3
+    }
+    = OpIndex => do {
+      let i = pop(m)
+      let l = pop(m)
+      pushResult(m, indexOp(l, i))
+    }
+    = OpClosure => do {
+      let fn = m.consts[readU16(ins, ip + 2) + 1]
+      let free = popN(m, ins[ip + 4])
+      push(m, closureV(fn, free))
+      f.ip = ip + 4
+    }
+    = OpCall => do {
+      f.ip = ip + 2
+      callValue(m, ins[ip + 2])
+    }
+    = OpReturnValue => do {
+      returnFrom(m, pop(m))
+    }
+    = OpReturn => do {
+      returnFrom(m, nullV())
+    }
+    _ => do {
+      m.failure = "unknown opcode {op}"
+    }
+  }
+}
+
+/// Run the bytecode and give the value most recently popped off the stack.
+function runVM(bc: bytecode) -> obj {
+  let m = Machine(
+    consts: bc.consts,
+    stack: arrayFrom(repeat(nullV(), StackSize), "obj"),
+    sp: 0,
+    globals: arrayFrom(repeat(nullV(), GlobalsSize), "obj"),
+    frames: [Frame(cl: closureV(compiledV(bc.ins, 0, 0), []), ip: 0, bp: 0)],
+    ins: bc.ins,
+    lastPopped: nullV(),
+    failure: ""
+  )
+  while m.frames[-1].ip < length(m.ins) and m.failure == "" { step(m) }
+  if m.failure != "" { errV(m.failure) } else { m.lastPopped }
+}
+
+/// Compile and run a source text on the VM.
+function vmRun(src: string) -> string {
+  let bc = compileSource(src)
+  if length(bc.errors) > 0 { "COMPILE ERROR: {bc.errors[1]}" } else { inspect(runVM(bc)) }
+}
+
+// ---------------------------------------------------------------------------
+// Checks: the lexer
+// ---------------------------------------------------------------------------
+
+// The token kinds of this source, listed by a Python regex tokenizer
+// (re.findall over identifiers, integers, strings, "==", "!=" and single
+// characters, then keywords mapped), independently of this lexer.
+let lexSrc = "let five = 5;\nlet add = fn(x, y) \{ x + y; \};\nif (5 < 10) \{ return true; \} else \{ return false; \}\n10 == 10; 10 != 9; \"foo bar\" [1, 2];"
+let kinds = map(t => t.kind, tokenize(lexSrc))
+check("lexer token count", length(kinds), 54)
+check("lexer kinds 1-10", listFrom(take(kinds, 10)),
+  ["LET", "IDENT", "=", "INT", ";", "LET", "IDENT", "=", "FN", "("])
+check("lexer kinds 35-54", listFrom(drop(kinds, 34)),
+  ["RETURN", "FALSE", ";", "\}", "INT", "==", "INT", ";", "INT", "!=", "INT", ";", "STRING", "[", "INT", ",", "INT", "]", ";", "EOF"])
+check("lexer string literal text", tokenize("\"foo bar\"")[1], token("STRING", "foo bar"))
+check("lexer illegal character", tokenize("5 @")[2].kind, "ILLEGAL")
+
+// ---------------------------------------------------------------------------
+// Checks: the parser (the operator-precedence table of the first book)
+// ---------------------------------------------------------------------------
+
+let precedenceTable = [
+  ("-a * b", "((-a) * b)"),
+  ("!-a", "(!(-a))"),
+  ("a + b - c", "((a + b) - c)"),
+  ("a * b / c", "((a * b) / c)"),
+  ("a + b / c", "(a + (b / c))"),
+  ("a + b * c + d / e - f", "(((a + (b * c)) + (d / e)) - f)"),
+  ("3 + 4; -5 * 5", "(3 + 4)((-5) * 5)"),
+  ("5 > 4 == 3 < 4", "((5 > 4) == (3 < 4))"),
+  ("3 + 4 * 5 == 3 * 1 + 4 * 5", "((3 + (4 * 5)) == ((3 * 1) + (4 * 5)))"),
+  ("3 > 5 == false", "((3 > 5) == false)"),
+  ("1 + (2 + 3) + 4", "((1 + (2 + 3)) + 4)"),
+  ("-(5 + 5)", "(-(5 + 5))"),
+  ("!(true == true)", "(!(true == true))"),
+  ("a + add(b * c) + d", "((a + add((b * c))) + d)"),
+  ("add(a, b, 1, 2 * 3, 4 + 5, add(6, 7 * 8))", "add(a, b, 1, (2 * 3), (4 + 5), add(6, (7 * 8)))"),
+  ("a * [1, 2, 3, 4][b * c] * d", "((a * ([1, 2, 3, 4][(b * c)])) * d)"),
+  ("add(a * b[2], b[1], 2 * [1, 2][1])", "add((a * (b[2])), (b[1]), (2 * ([1, 2][1])))")
+]
+// `isTrue`: a guard that stays undecided would leave the program out of the list
+let precedenceWrong = [src for (src, want) in precedenceTable if not isTrue(show(parse(src)) == want)]
+check("parser precedence table (17 rows)", precedenceWrong, [])
+
+check("parser let statement", parse("let x = 5 * y;"),
+  program([letStmt("x", infixExpr("*", intLit(5), ident("y")))]))
+check("parser function literal", show(parse("fn(x, y) \{ x + y; \}")), "fn(x, y) (x + y)")
+check("parser named function", parse("let f = fn() \{ 1 \};"),
+  program([letStmt("f", fnLit([], block([exprStmt(intLit(1))]), "f"))]))
+check("parser error message", parseProgram("let = 5;")[2][1],
+  "expected next token to be IDENT, got = instead")
+
+// ---------------------------------------------------------------------------
+// Checks: both back ends on the same programs
+// ---------------------------------------------------------------------------
+
+// Each row: a Monkey program and its value. Arithmetic rows are the book's;
+// fib(7) = 13 is a Fibonacci number (OEIS A000045);
+// 5! = 120, and 1 + ... + 10 = 55.
+let programs = [
+  ("(5 + 10 * 2 + 15 / 3) * 2 + -10", "50"),
+  ("50 / 2 * 2 + 10 - 5", "55"),
+  ("-7 / 2", "-3"),
+  ("(1 < 2) == true", "true"),
+  ("!!5", "true"),
+  ("if (1 > 2) \{ 10 \} else \{ 20 \}", "20"),
+  ("if (false) \{ 10 \}", "null"),
+  ("let a = 5; let b = a; let c = a + b + 5; c", "15"),
+  ("\"Hello\" + \" \" + \"World!\"", "Hello World!"),
+  ("[1, 2 * 2, 3 + 3][2]", "6"),
+  ("[1, 2, 3][3]", "null"),
+  ("let add = fn(a, b) \{ a + b \}; add(5, add(5, 5))", "15"),
+  ("let newAdder = fn(x) \{ fn(y) \{ x + y \} \}; let addTwo = newAdder(2); addTwo(2)", "4"),
+  ("let outer = fn(a, b) \{ let c = a + b; fn(d) \{ let e = d + c; fn(f) \{ e + f \} \} \}; outer(1, 2)(3)(8)", "14"),
+  ("if (10 > 1) \{ if (10 > 1) \{ return 10; \} return 1; \}", "10"),
+  ("let fact = fn(n) \{ if (n < 2) \{ 1 \} else \{ n * fact(n - 1) \} \}; fact(5)", "120"),
+  ("let fib = fn(n) \{ if (n < 2) \{ n \} else \{ fib(n - 1) + fib(n - 2) \} \}; fib(7)", "13"),
+  ("len(\"four\") + len([1, 2, 3])", "7"),
+  ("let map = fn(arr, f) \{ let iter = fn(arr, acc) \{ if (len(arr) == 0) \{ acc \} else \{ iter(rest(arr), push(acc, f(first(arr)))) \} \}; iter(arr, []) \}; map([1, 2, 3, 4], fn(x) \{ x * 2 \})", "[2, 4, 6, 8]"),
+  ("let reduce = fn(arr, init, f) \{ if (len(arr) == 0) \{ init \} else \{ reduce(rest(arr), f(init, first(arr)), f) \} \}; reduce([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0, fn(a, b) \{ a + b \})", "55"),
+  ("let countDown = fn(x) \{ if (x == 0) \{ return 0; \} else \{ countDown(x - 1) \} \}; let wrapper = fn() \{ countDown(1) \}; wrapper()", "0")
+]
+let evalWrong = [src for (src, want) in programs if not isTrue(interpret(src) == want)]
+check("evaluator: 21 programs", evalWrong, [])
+let vmWrong = [src for (src, want) in programs if not isTrue(vmRun(src) == want)]
+check("VM: 21 programs", vmWrong, [])
+
+// Error values of the evaluator, with the book's messages.
+check("eval type mismatch", interpret("5 + true; 5;"), "ERROR: type mismatch: INTEGER + BOOLEAN")
+check("eval unknown prefix", interpret("-true"), "ERROR: unknown operator: -BOOLEAN")
+check("eval unknown infix", interpret("if (10 > 1) \{ true + false; \}"), "ERROR: unknown operator: BOOLEAN + BOOLEAN")
+check("eval unbound identifier", interpret("foobar"), "ERROR: identifier not found: foobar")
+check("eval builtin argument", interpret("len(1)"), "ERROR: argument to `len` not supported, got INTEGER")
+check("VM type mismatch", vmRun("1 + true"), "ERROR: type mismatch: INTEGER + BOOLEAN")
+check("compiler undefined variable", vmRun("foobar"), "COMPILE ERROR: undefined variable foobar")
+check("VM wrong argument count", vmRun("fn(a) \{ a \}()"), "ERROR: wrong number of arguments: want=1, got=0")
+
+// ---------------------------------------------------------------------------
+// Checks: the compiler's output (the listings of the second book)
+// ---------------------------------------------------------------------------
+
+check("make OpConstant 65534", make(OpConstant, [65534]), [OpConstant, 255, 254])
+check("make OpClosure 65534 255", make(OpClosure, [65534, 255]), [OpClosure, 255, 254, 255])
+check("disassemble mixed", disassemble([...make(OpAdd), ...make(OpGetLocal, [1]), ...make(OpConstant, [2]), ...make(OpConstant, [65535]), ...make(OpClosure, [65535, 255])]),
+  ["0000 OpAdd", "0001 OpGetLocal 1", "0003 OpConstant 2", "0006 OpConstant 65535", "0009 OpClosure 65535 255"])
+check("compile conditional", disassemble(compileSource("if (true) \{ 10 \}; 3333;").ins),
+  ["0000 OpTrue", "0001 OpJumpNotTruthy 10", "0004 OpConstant 0", "0007 OpJump 11",
+   "0010 OpNull", "0011 OpPop", "0012 OpConstant 1", "0015 OpPop"])
+check("compile less-than reversed", disassemble(compileSource("1 < 2").ins),
+  ["0000 OpConstant 0", "0003 OpConstant 1", "0006 OpGreaterThan", "0007 OpPop"])
+check("compile globals", disassemble(compileSource("let one = 1; let two = one; two;").ins),
+  ["0000 OpConstant 0", "0003 OpSetGlobal 0", "0006 OpGetGlobal 0", "0009 OpSetGlobal 1",
+   "0012 OpGetGlobal 1", "0015 OpPop"])
+let closureBc = compileSource("fn(a) \{ fn(b) \{ a + b \} \}")
+check("compile closure inner body", match closureBc.consts[1] {
+  compiledV(ins, _, _) => disassemble(ins)
+  _ => []
+}, ["0000 OpGetFree 0", "0002 OpGetLocal 0", "0004 OpAdd", "0005 OpReturnValue"])
+check("compile closure outer body", match closureBc.consts[2] {
+  compiledV(ins, _, _) => disassemble(ins)
+  _ => []
+}, ["0000 OpGetLocal 0", "0002 OpClosure 0 1", "0006 OpReturnValue"])
+check("compile closure top level", disassemble(closureBc.ins), ["0000 OpClosure 1 0", "0004 OpPop"])
+let recBc = compileSource("let countDown = fn(x) \{ countDown(x - 1); \}; countDown(1);")
+check("compile recursive closure", match recBc.consts[2] {
+  compiledV(ins, _, _) => disassemble(ins)
+  _ => []
+}, ["0000 OpCurrentClosure", "0001 OpGetLocal 0", "0003 OpConstant 0", "0006 OpSub", "0007 OpCall 1", "0009 OpReturnValue"])
+
+// ---------------------------------------------------------------------------
+// The result
+// ---------------------------------------------------------------------------
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "30 passed, 0 failed"

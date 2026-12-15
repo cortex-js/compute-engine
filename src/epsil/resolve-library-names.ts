@@ -4,6 +4,7 @@ import {
   isStringObject,
   operands,
   operator,
+  stringValue,
   symbol,
 } from '../math-json/utils.js';
 
@@ -854,6 +855,32 @@ function namedArgument(
 }
 
 /**
+ * The names of the variants that the `type` statements of `ast` declare:
+ * `["DeclareSumType", name, ["Tuple", "variant", payload], …]`. A type
+ * belongs to the scope of its program, so a variant constructor named like a
+ * library function (`program`) shadows the spelling in the whole program, as
+ * a nominal type's constructor does.
+ */
+function sumTypeVariantNames(ast: MathJsonExpression): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: MathJsonExpression): void => {
+    const head = operator(node);
+    if (head === '') return;
+    if (head === 'DeclareSumType') {
+      for (const variant of operands(node).slice(1)) {
+        if (operator(variant) !== 'Tuple') continue;
+        const name = stringValue(operands(variant)[0] ?? null);
+        if (name !== null) names.add(name);
+      }
+      return;
+    }
+    for (const op of operands(node)) visit(op);
+  };
+  visit(ast);
+  return names;
+}
+
+/**
  * Rewrite, in place, every free occurrence of a standard-library spelling
  * in `ast` to the library name it stands for, except a unit symbol in the
  * unit operand of a unit function (`UNIT_OPERANDS`). `source` is the text `ast`
@@ -894,8 +921,10 @@ export function resolveLibraryNames(
   );
   const unitFunction = (name: string): boolean =>
     UNIT_OPERANDS.has(name) && !shadowsLibraryName(ce, name);
+  const variants = sumTypeVariantNames(ast);
   for (const group of groups) {
     if (group.kind !== 'free') continue;
+    if (variants.has(group.name)) continue;
     if (unitFunction(group.name)) {
       const memberFrom = members.get(group.name)?.from;
       for (const occurrence of group.occurrences)

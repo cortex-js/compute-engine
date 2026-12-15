@@ -7,6 +7,7 @@ import {
 import { splitGraphemeClusters } from '../../common/grapheme-splitter.js';
 import { asSmallInteger } from '../boxed-expression/numerics.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
+import { errorValue } from '../boxed-expression/error-value.js';
 
 /**
  * Regular expressions (Strings Phase 3).
@@ -452,7 +453,14 @@ export function replaceByPattern(
       const applied = ce
         .function('Apply', [fn!, matchRecord(ce, subject, m, map)])
         .evaluate();
-      if (!isString(applied)) return undefined; // not a string: stay symbolic
+      if (!isString(applied)) {
+        // An error of the callback is the value of the call, as it is for
+        // `Map`; another value that is not a string keeps it symbolic.
+        return (
+          errorValue(applied, { operator: 'StringReplace', index: 3 }) ??
+          undefined
+        );
+      }
       out.push(applied.string);
     }
     from = m.index + m[0].length;

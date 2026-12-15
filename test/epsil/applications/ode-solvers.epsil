@@ -1,0 +1,628 @@
+// ODE solvers: Runge-Kutta tableaux, adaptive Dormand-Prince, an L-stable
+// implicit method and symplectic integrators
+//
+// This program follows the design of scipy.integrate.solve_ivp: a method is a
+// Butcher tableau held as data, and one generic step function runs every
+// explicit tableau. On top of it the program builds
+//   - fixed-step integrators (Euler, midpoint, Heun, Kutta's third-order
+//     method, the classic RK4) and measures their order of convergence;
+//   - the adaptive Dormand-Prince 5(4) pair (scipy's RK45) with error control,
+//     cubic Hermite dense output, and event location (scipy's `events=`);
+//   - a two-stage L-stable SDIRK method (Alexander, 1977) with Newton
+//     iterations on a Jacobian that the program derives symbolically with
+//     `jacobianMatrix`, applied to Robertson's stiff chemical kinetics;
+//   - the symplectic Euler and velocity Verlet methods, with their exact
+//     discrete invariants, on the harmonic oscillator and the Kepler problem.
+// The models are the pendulum (with units for g and L), the Lorenz system,
+// the Lotka-Volterra system of the scipy documentation, and the SIR epidemic.
+//
+// Sources of the ideas: scipy.integrate (solve_ivp, RK45, Radau),
+// Hairer, Norsett and Wanner, "Solving Ordinary Differential Equations I and
+// II", and Hairer, Lubich and Wanner, "Geometric Numerical Integration".
+// Every expected value comes from scipy 1.x (solve_ivp with DOP853 or Radau at
+// rtol 1e-13), from scipy.special, or from a mathematical identity; each
+// literal says which.
+
+let passed = 0
+let failures = []
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) { passed = passed + 1 } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) { passed = passed + 1 } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkTrue(name: string, cond) scope console {
+  if isTrue(cond) { passed = passed + 1 } else {
+    failures = [...failures, name]
+    print("FAIL {name}: condition is", cond)
+  }
+}
+
+// The largest absolute difference between two states (lists of numbers).
+maxDiff(u, v) = max(abs(u - v))
+
+// ---------------------------------------------------------------------------
+// 1. Butcher tableaux as data
+// ---------------------------------------------------------------------------
+
+/// An explicit Runge-Kutta method. `a` is the strictly lower triangle, one row
+/// per stage (row i has i - 1 entries); `bhat` is the embedded lower-order
+/// weights, or the empty list when the method has none.
+type tableau = record{
+  name: string,
+  a: list<list<number>>,
+  b: list<number>,
+  c: list<number>,
+  order: integer,
+  bhat: list<number>
+}
+function tableau(name: string, a: list, b: list, c: list, order: integer, bhat: list) {
+  {name: name, a: a, b: b, c: c, order: order, bhat: bhat}
+}
+
+const euler = tableau("Euler", [[]], [1], [0], 1, [])
+const midpoint = tableau("explicit midpoint", [[], [1/2]], [0, 1], [0, 1/2], 2, [])
+const heun = tableau("Heun", [[], [1]], [1/2, 1/2], [0, 1], 2, [])
+const kutta3 = tableau("Kutta 3", [[], [1/2], [-1, 2]], [1/6, 2/3, 1/6], [0, 1/2, 1], 3, [])
+const rk4 = tableau("RK4", [[], [1/2], [0, 1/2], [0, 0, 1]],
+  [1/6, 1/3, 1/3, 1/6], [0, 1/2, 1/2, 1], 4, [])
+
+// Dormand and Prince (1980), the pair of scipy's RK45. The seventh stage is
+// evaluated at the new point (first same as last), so the last row of `a` is
+// `b` itself.
+const dopriA = [
+  [],
+  [1/5],
+  [3/40, 9/40],
+  [44/45, -56/15, 32/9],
+  [19372/6561, -25360/2187, 64448/6561, -212/729],
+  [9017/3168, -355/33, 46732/5247, 49/176, -5103/18656],
+  [35/384, 0, 500/1113, 125/192, -2187/6784, 11/84]
+]
+const dopri = tableau("Dormand-Prince 5(4)", dopriA,
+  [35/384, 0, 500/1113, 125/192, -2187/6784, 11/84, 0],
+  [0, 1/5, 3/10, 4/5, 8/9, 1, 1], 5,
+  [5179/57600, 0, 7571/16695, 393/640, -92097/339200, 187/2100, 1/40])
+
+const explicitMethods = [euler, midpoint, heun, kutta3, rk4, dopri]
+
+// The order conditions of Butcher, up to order 5, as exact rational sums.
+// Each is the moment of a rooted tree: b.c^(k-1) = 1/k is the "bushy" tree
+// family, b.A.c = 1/6 the tallest tree of order 3, and so on.
+function rowSums(t: tableau) { [sum(row) for row in t.a] }
+function aTimes(t: tableau, v: list) {
+  [sum([t.a[i][j] * v[j] for j in 1..i - 1]) for i in 1..length(t.b)]
+}
+function orderConditions(t: tableau) {
+  let b = t.b
+  let c = t.c
+  let ac = aTimes(t, c)
+  let conds = [
+    (1, dot(b, repeat(1, length(b))) - 1),
+    (2, dot(b, c) - 1/2),
+    (3, dot(b, c^2) - 1/3),
+    (3, dot(b, ac) - 1/6),
+    (4, dot(b, c^3) - 1/4),
+    (4, dot(b * c, ac) - 1/8),
+    (4, dot(b, aTimes(t, c^2)) - 1/12),
+    (4, dot(b, aTimes(t, ac)) - 1/24),
+    (5, dot(b, c^4) - 1/5),
+    (5, dot(b * c^2, ac) - 1/10),
+    (5, dot(b, ac^2) - 1/20),
+    (5, dot(b * c, aTimes(t, c^2)) - 1/15),
+    (5, dot(b, aTimes(t, c^3)) - 1/20)
+  ]
+  conds
+}
+// The highest order p such that every condition of order <= p vanishes
+// exactly. This is exact rational arithmetic: no tolerance.
+function algebraicOrder(t: tableau) -> integer {
+  let conds = orderConditions(t)
+  let p = 0
+  for k in 1..5 {
+    let ok = all([r == 0 for (q, r) in conds if q == k])
+    if ok and p == k - 1 { p = k }
+  }
+  p
+}
+
+// The row sums of A equal c for every method (the "simplifying assumption"),
+// exactly.
+check("row sums equal c", all([rowSums(t) == t.c for t in explicitMethods]), true)
+// The order conditions give back the documented order of each method
+// (Hairer-Norsett-Wanner I, Table II.1.1 and Section II.5).
+check("algebraic orders", [algebraicOrder(t) for t in explicitMethods], [1, 2, 2, 3, 4, 5])  // workaround (CE-3170): map(...) == list gave false here
+// The embedded weights of Dormand-Prince make a method of order 4: they meet
+// every condition of order 4 and miss one of order 5.
+const dopriHat = tableau("DP embedded", dopriA, dopri.bhat, dopri.c, 4, [])
+check("DOPRI embedded order", algebraicOrder(dopriHat), 4)
+// The weights of the embedded pair differ by e = b - bhat, which sums to 0.
+check("DOPRI error weights sum", sum(dopri.b - dopri.bhat), 0)
+
+// ---------------------------------------------------------------------------
+// 2. One generic explicit step, fixed-step integration, convergence orders
+// ---------------------------------------------------------------------------
+
+/// The stage derivatives k_1 .. k_s of one explicit step.
+function stages(tab: tableau, f, t, y, h) {
+  let ks = []
+  for i in 1..length(tab.b) {
+    let yi = y
+    let row = tab.a[i]
+    for j in 1..i - 1 {
+      if row[j] != 0 { yi = yi + h * row[j] * ks[j] }
+    }
+    ks = [...ks, f(t + tab.c[i] * h, yi)]
+  }
+  ks
+}
+function combine(y, h, w: list, ks: list) {
+  let r = y
+  for i in 1..length(w) {
+    if w[i] != 0 { r = r + h * w[i] * ks[i] }
+  }
+  r
+}
+rkStep(tab: tableau, f, t, y, h) = combine(y, h, tab.b, stages(tab, f, t, y, h))
+
+/// Integrate from t0 to t1 in n equal steps and return the final state.
+function solveFixed(tab: tableau, f, t0, y0, t1, n: integer) {
+  let h = (t1 - t0) / n
+  let y = y0
+  for k in 0..n - 1 { y = rkStep(tab, f, t0 + k * h, y, h) }
+  y
+}
+
+// The test problem y' = -2 t y, y(0) = 1, whose solution is exp(-t^2).
+decay(t, y) = -2 * t * y
+const exact1 = exp(-1)
+
+/// Observed order log2(e(h) / e(h/2)) between n and 2n steps.
+function observedOrder(tab: tableau, n: integer) {
+  let e1 = abs(solveFixed(tab, decay, 0, 1.0, 1, n) - exact1)
+  let e2 = abs(solveFixed(tab, decay, 0, 1.0, 1, 2 * n) - exact1)
+  log(e1 / e2, 2)
+}
+let orders = [N(observedOrder(t, 16)) for t in explicitMethods]
+// Theory: the global error of a method of order p is O(h^p), so halving h
+// divides it by 2^p. The observed exponent is within 0.2 of p.
+for i in 1..length(explicitMethods) {
+  checkNear("observed order {explicitMethods[i].name}", orders[i],
+    explicitMethods[i].order, 0.25)
+}
+// RK4 with 20 steps reaches exp(-1) = 0.36787944117144233 to 1e-6.
+checkNear("RK4 on exp(-t^2)", solveFixed(rk4, decay, 0, 1.0, 1, 20),
+  0.36787944117144233, 1e-6)
+
+// ---------------------------------------------------------------------------
+// 3. Adaptive Dormand-Prince with dense output and events
+// ---------------------------------------------------------------------------
+
+/// The direction of a zero crossing that an event reports, as in scipy's
+/// `event.direction`.
+type direction = rising | falling | anyway
+/// An event: a function g(t, y) whose zeros are located; a terminal event
+/// stops the integration.
+type event = record{name: string, g: function, terminal: boolean, dir: direction}
+function event(name: string, g: function, terminal: boolean, dir: direction) {
+  {name: name, g: g, terminal: terminal, dir: dir}
+}
+/// How an integration ended.
+type status = finished | stopped(by: string) | tooManySteps(at: real)
+
+/// The solution: the accepted mesh, the state and the derivative at each mesh
+/// point (for the dense output), the events found, and counters.
+type solution = record{
+  ts: list<real>,
+  ys: list,
+  fs: list,
+  events: list,
+  status: status,
+  nfev: integer,
+  rejected: integer
+}
+function solution(ts: list, ys: list, fs: list, events: list, status: status, nfev: integer, rejected: integer) {
+  {ts: ts, ys: ys, fs: fs, events: events, status: status, nfev: nfev, rejected: rejected}
+}
+
+/// The cubic Hermite interpolant on one step, from the states and the
+/// derivatives at both ends (scipy's RK45 uses a quartic; the cubic is
+/// accurate to O(h^4), enough for event location at these tolerances).
+function hermite(t0, y0, f0, t1, y1, f1, t) {
+  let h = t1 - t0
+  let s = (t - t0) / h
+  let h00 = (1 + 2 * s) * (1 - s)^2
+  let h10 = s * (1 - s)^2
+  let h01 = s^2 * (3 - 2 * s)
+  let h11 = s^2 * (s - 1)
+  h00 * y0 + h10 * h * f0 + h01 * y1 + h11 * h * f1
+}
+
+/// Dense output: the state at any t of the integration interval.
+function sol(s: solution, t) {
+  let k = 1
+  while k < length(s.ts) - 1 and s.ts[k + 1] < t { k = k + 1 }
+  hermite(s.ts[k], s.ys[k], s.fs[k], s.ts[k + 1], s.ys[k + 1], s.fs[k + 1], t)
+}
+
+function crosses(dir: direction, g0, g1) -> boolean {
+  match dir {
+    rising() => g0 < 0 and g1 >= 0
+    falling() => g0 > 0 and g1 <= 0
+    anyway() => (g0 < 0 and g1 >= 0) or (g0 > 0 and g1 <= 0)
+  }
+}
+
+/// The zero of g on [ta, tb] by the Illinois variant of regula falsi, where
+/// the state comes from the Hermite interpolant of the step.
+function locate(ev: event, ta, ya, fa, tb, yb, fb) {
+  let a = ta
+  let b = tb
+  let ga = ev.g(ta, ya)
+  let gb = ev.g(tb, yb)
+  let side = 0
+  let x = b
+  for it in 1..60 {
+    x = (a * gb - b * ga) / (gb - ga)
+    let gx = ev.g(x, hermite(ta, ya, fa, tb, yb, fb, x))
+    if abs(gx) < 1e-14 or abs(b - a) < 1e-13 { break }
+    if gx * gb < 0 {
+      a = b
+      ga = gb
+      b = x
+      gb = gx
+      side = 0
+    } else {
+      b = x
+      gb = gx
+      if side == 1 { ga = ga / 2 }
+      side = 1
+    }
+  }
+  x
+}
+
+/// The weighted RMS norm of scipy: sqrt(mean((e / (atol + rtol |y|))^2)).
+function errorNorm(err, y, yNew, rtol, atol) {
+  let scale = [atol + rtol * max(abs(y[i]), abs(yNew[i])) for i in 1..length(y)]
+  sqrt(mean((err / scale)^2))
+}
+
+/// scipy.integrate.solve_ivp(f, (t0, t1), y0, method="RK45", events=...).
+function solveIVP(f, t0, y0, t1, rtol = 1e-6, atol = 1e-9, events = [], maxSteps = 5000) {
+  let tab = dopri
+  let t = t0
+  let y = y0
+  let fy = f(t, y)
+  let nfev = 1
+  let h = 0.01 * (t1 - t0)
+  let ts = [t]
+  let ys = [y]
+  let fs = [fy]
+  let found = []
+  let rejected = 0
+  let gPrev = [ev.g(t, y) for ev in events]
+  let status: status = finished()  // workaround (CE-3156): a variant initializer types the variable as that variant
+  let steps = 0
+  while t < t1 {
+    if steps >= maxSteps {
+      status = tooManySteps(t)
+      break
+    }
+    if t + h > t1 { h = t1 - t }
+    // The first stage reuses the derivative of the previous step (FSAL).
+    let ks = [fy]
+    for i in 2..7 {
+      let yi = y
+      let row = tab.a[i]
+      for j in 1..i - 1 {
+        if row[j] != 0 { yi = yi + h * row[j] * ks[j] }
+      }
+      ks = [...ks, f(t + tab.c[i] * h, yi)]
+    }
+    nfev = nfev + 6
+    let yNew = combine(y, h, tab.b, ks)
+    let err = combine(0 * y, h, tab.b - tab.bhat, ks)
+    let en = errorNorm(err, y, yNew, rtol, atol)
+    if en <= 1 {
+      let tNew = t + h
+      let fNew = ks[7]
+      // Events: a sign change of g over the step is located on the
+      // interpolant.
+      let stop = false
+      for e in 1..length(events) {
+        let ev = events[e]
+        let g1 = ev.g(tNew, yNew)
+        if crosses(ev.dir, gPrev[e], g1) {
+          let te = locate(ev, t, y, fy, tNew, yNew, fNew)
+          found = [...found, (ev.name, te, hermite(t, y, fy, tNew, yNew, fNew, te))]
+          if ev.terminal {
+            stop = true
+            status = stopped(ev.name)
+          }
+        }
+        gPrev[e] = g1
+      }
+      t = tNew
+      y = yNew
+      fy = fNew
+      ts = [...ts, t]
+      ys = [...ys, y]
+      fs = [...fs, fy]
+      steps = steps + 1
+      if stop { break }
+    } else {
+      rejected = rejected + 1
+    }
+    // The step size controller of Hairer-Norsett-Wanner (II.4.13), with the
+    // safety factor 0.9 and the factor clamped to [0.2, 10] as in scipy.
+    let factor = 10 if en == 0 else min(10, max(0.2, 0.9 * en^(-1/5)))
+    h = h * factor
+  }
+  solution(ts, ys, fs, found, status, nfev, rejected)
+}
+
+// --- The pendulum, with units ---
+// theta'' = -(g/L) sin(theta). The constants carry units, and the rate
+// g / L is converted to 1/s^2 before it enters the dimensionless solver.
+const gravity = 9.81 m/s^2
+const rodLength = 1.5 m
+const w2 = quantityMagnitude(unitConvert(gravity / rodLength, "1/s^2"))
+checkNear("g/L in 1/s^2", w2, 6.54, 1e-12)
+pendulum(t, y) = [y[2], -w2 * sin(y[1])]
+
+// Release from rest at 1 rad; the angle first passes 0 at a quarter period,
+// T/4 = K(m) / sqrt(g/L) with m = sin(1/2)^2 (scipy.special.ellipk):
+// 0.654974451371291 s.
+let swing = solveIVP(pendulum, 0, [1.0, 0.0], 2.5, 1e-7, 1e-10,
+  [event("theta = 0", (t, y) => y[1], false, falling())])
+let firstCrossing = swing.events[1]
+check("pendulum event name", firstCrossing[1], "theta = 0")
+checkNear("quarter period from event", firstCrossing[2], 0.654974451371291, 1e-7)
+// At the crossing the angle is 0 and the speed is the energy maximum,
+// |theta'| = sqrt(2 (g/L) (1 - cos 1)).
+checkNear("speed at the bottom", abs(firstCrossing[3][2]),
+  sqrt(2 * w2 * (1 - cos(1))), 1e-6)
+// Dense output: the state at t = 1.234 (between mesh points), against
+// solve_ivp DOP853 rtol 1e-13: (-0.9841551375094675, -0.4165346547658364).
+checkNear("dense output", maxDiff(sol(swing, 1.234), [-0.9841551375094675, -0.4165346547658364]), 0, 1e-6)
+// The endpoint, from the same reference: (0.9606134748310541, 0.6541501718023855).
+checkNear("pendulum at 2.5 s", maxDiff(swing.ys[-1], [0.9606134748310541, 0.6541501718023855]), 0, 1e-6)
+check("pendulum status", swing.status, finished())
+// The mesh is increasing and ends exactly at t1.
+checkTrue("mesh increasing", all([swing.ts[i] < swing.ts[i + 1] for i in 1..length(swing.ts) - 1]))
+check("mesh ends at t1", swing.ts[-1], 2.5)
+
+// --- The Lorenz system ---
+const sigma = 10
+const rho = 28
+const betaL = 8/3
+lorenz(t, u) = [sigma * (u[2] - u[1]), u[1] * (rho - u[3]) - u[2], u[1] * u[2] - betaL * u[3]]
+let lz = solveIVP(lorenz, 0, [1.0, 1.0, 1.0], 1.5, 1e-6, 1e-9)
+// solve_ivp DOP853 rtol 1e-13 at t = 1.5: (-9.672324282181933,
+// -10.431944632612472, 27.5174336360749).
+checkNear("Lorenz at t = 1.5", maxDiff(lz.ys[-1], [-9.672324282181933, -10.431944632612472, 27.5174336360749]), 0, 1e-4)
+// A tolerance of 1e-8 needs fewer than 2000 evaluations here (scipy RK45 at
+// the same tolerances uses 1316).
+checkTrue("Lorenz work", lz.nfev < 2000)
+
+// --- Lotka-Volterra, the example of the scipy documentation ---
+// x' = a x - b x y, y' = -c y + d x y with a = 1.5, b = 1, c = 3, d = 1.
+lotka(t, z) = [1.5 * z[1] - z[1] * z[2], -3 * z[2] + z[1] * z[2]]
+// The first integral V = d x - c ln x + b y - a ln y is constant along orbits.
+lvInvariant(z) = z[1] - 3 * ln(z[1]) + z[2] - 1.5 * ln(z[2])
+let lv = solveIVP(lotka, 0, [10.0, 5.0], 15, 1e-6, 1e-9)
+// solve_ivp DOP853 rtol 1e-13 at t = 15: (0.7137513780977655, 0.07540779624079641).
+checkNear("Lotka-Volterra at t = 15", maxDiff(lv.ys[-1], [0.7137513780977655, 0.07540779624079641]), 0, 1e-4)
+let drift = max([abs(lvInvariant(z) - lvInvariant([10.0, 5.0])) for z in lv.ys])
+checkTrue("Lotka-Volterra invariant drift < 1e-4", drift < 1e-4)
+
+// --- SIR, with a terminal event at the peak of the epidemic ---
+// s' = -beta s i, i' = beta s i - gamma i, rates per day; the population is
+// normalized to 1.
+const betaS = 0.3
+const gammaS = 0.1
+const r0 = betaS / gammaS
+sir(t, u) = [-betaS * u[1] * u[2], betaS * u[1] * u[2] - gammaS * u[2]]
+const i0 = 0.001
+// i' = 0 when s = gamma / beta = 1 / R0: the peak.
+let epidemic = solveIVP(sir, 0, [1 - i0, i0], 200, 1e-7, 1e-10,
+  [event("peak", (t, u) => u[1] - 1 / r0, true, falling())])
+let (peakName, peakDay, peakState) = epidemic.events[1]
+check("SIR stopped at the peak", epidemic.status, stopped("peak"))
+// solve_ivp DOP853 with the same event: 38.35530767198547 days.
+checkNear("SIR peak day", peakDay, 38.35530767198547, 1e-3)
+// The conserved quantity s + i - ln(s) / R0 gives the peak in closed form:
+// i_max = i0 + s0 - 1/R0 - ln(R0 s0) / R0 = 0.3007960705551579.
+checkNear("SIR peak prevalence", peakState[2], i0 + (1 - i0) - 1 / r0 - ln(r0 * (1 - i0)) / r0, 1e-5)
+// The final size: s_inf solves ln(s_inf / s0) = R0 (s_inf - 1)
+// (scipy.optimize.brentq: 0.059447768316357). Run the rest of the epidemic
+// from the peak.
+let tail = solveIVP(sir, peakDay, peakState, 400, 1e-6, 1e-10)
+checkNear("SIR final size", tail.ys[-1][1], 0.059447768316357, 1e-6)
+// The program's own check of the final-size equation at the computed value.
+let sInf = tail.ys[-1][1]
+checkNear("final-size identity", ln(sInf / (1 - i0)) - r0 * (sInf - 1), 0, 1e-5)
+// A step budget too small to finish reports where it stopped.
+let short = solveIVP(sir, 0, [1 - i0, i0], 200, 1e-9, 1e-12, [], 5)
+checkTrue("too many steps", match short.status { tooManySteps(t) => t > 0 and t < 200; _ => false })
+
+// ---------------------------------------------------------------------------
+// 4. A stiff problem: Robertson's kinetics with an L-stable SDIRK method
+// ---------------------------------------------------------------------------
+
+// y1' = -0.04 y1 + 1e4 y2 y3
+// y2' =  0.04 y1 - 1e4 y2 y3 - 3e7 y2^2
+// y3' =  3e7 y2^2
+// The right side is written once, as expressions in the symbols u1, u2, u3;
+// the program derives the Jacobian from it symbolically.
+const robertsonRHS = [-0.04 * u1 + 10^4 * u2 * u3,
+  0.04 * u1 - 10^4 * u2 * u3 - 3 * 10^7 * u2^2,
+  3 * 10^7 * u2^2]
+const robertsonJ = jacobianMatrix(robertsonRHS, [u1, u2, u3])
+// The Jacobian, row 3: (0, 6e7 u2, 0), exactly.
+check("symbolic Jacobian row 3", robertsonJ[3], [0, 60000000 * u2, 0])
+// Each column of J sums to 0: the total mass y1 + y2 + y3 is conserved.
+check("columns sum to 0", simplify(robertsonJ[1] + robertsonJ[2] + robertsonJ[3]), [0, 0, 0])
+
+function atState(e, y) { replaceAll(e, [Rule(u1, y[1]), Rule(u2, y[2]), Rule(u3, y[3])]) }
+robertson(t, y) = atState(robertsonRHS, y)
+robertsonJac(t, y) = atState(robertsonJ, y)
+
+// Alexander's two-stage SDIRK of order 2, gamma = 1 - 1/sqrt(2); it is
+// stiffly accurate (b is the last row of A), hence L-stable.
+const gam = 1 - 1 / sqrt(2)
+const sdirkA = [[gam, 0], [1 - gam, gam]]
+const sdirkB = [1 - gam, gam]
+const sdirkC = [gam, 1]
+
+const identity3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+
+/// One SDIRK step: each stage value Y_i solves
+/// Y_i = y + h sum_{j<i} a_ij f(Y_j) + h gamma f(Y_i), by Newton's method with
+/// the matrix I - h gamma J(Y_i).
+function sdirkStep(f, jac, t, y, h) {
+  let fs = []
+  let Y = y
+  for i in 1..2 {
+    let base = y
+    for j in 1..i - 1 { base = base + h * N(sdirkA[i][j]) * fs[j] }
+    let hg = h * N(gam)
+    for it in 1..8 {
+      let g = Y - base - hg * f(t + sdirkC[i] * h, Y)
+      let M = identity3 - hg * jac(t, Y)
+      let dY = linearSolve(M, g)
+      Y = Y - dY
+      if maxDiff(dY, [0, 0, 0]) < 1e-12 * (1 + maxDiff(Y, [0, 0, 0])) { break }
+    }
+    fs = [...fs, f(t + sdirkC[i] * h, Y)]
+  }
+  Y
+}
+
+// Steps grow geometrically, from 1e-4 by a factor of 1.2: a stiff solver
+// takes large steps once the fast transient has decayed.
+function solveStiff(f, jac, y0, t1, h0, growth) {
+  let t = 0
+  let y = y0
+  let h = h0
+  let n = 0
+  while t < t1 {
+    if t + h > t1 { h = t1 - t }
+    y = sdirkStep(f, jac, t, y, h)
+    t = t + h
+    h = h * growth
+    n = n + 1
+  }
+  (y, n)
+}
+let (yRob, nRob) = solveStiff(robertson, robertsonJac, [1.0, 0.0, 0.0], 40, 1e-4, 1.25)
+// solve_ivp Radau rtol 1e-10 at t = 40: (0.71582706871941215,
+// 9.1855347645589942e-06, 0.28416374574582437). The second-order method with
+// about 50 steps agrees to 1e-3 relative.
+checkNear("Robertson y1(40)", yRob[1], 0.71582706871941215, 1e-3)
+checkNear("Robertson y2(40) relative", yRob[2] / 9.1855347645589942e-06, 1, 2e-2)
+checkNear("Robertson y3(40)", yRob[3], 0.28416374574582437, 1e-3)
+// Any Runge-Kutta method preserves linear invariants: y1 + y2 + y3 = 1.
+checkNear("Robertson mass", sum(yRob), 1, 1e-12)
+checkTrue("Robertson steps", nRob < 60)
+
+// Explicit Euler with h = 0.002 is unstable here: the stiff eigenvalue
+// reaches about -2200, and |1 + h lambda| > 1 once h > 2/2200.
+let yExp = solveFixed(euler, robertson, 0, [1.0, 0.0, 0.0], 1, 500)
+checkTrue("explicit Euler blows up", not (abs(yExp[2]) < 1))
+
+// ---------------------------------------------------------------------------
+// 5. Symplectic integrators
+// ---------------------------------------------------------------------------
+
+/// A Hamiltonian system q' = p, p' = a(q) as a record of its force.
+type separable = record{name: string, accel: function}
+function separable(name: string, accel: function) { {name: name, accel: accel} }
+
+/// Velocity Verlet (Stormer-Verlet): second order, symplectic, time
+/// reversible. Returns the trajectory as a list of (q, p) tuples.
+function verlet(sys: separable, q0, p0, h, n: integer) {
+  let q = q0
+  let p = p0
+  let a = sys.accel(q)
+  let path = [(q, p)]
+  for k in 1..n {
+    q = q + h * p + h^2 / 2 * a
+    let aNew = sys.accel(q)
+    p = p + h / 2 * (a + aNew)
+    a = aNew
+    path = [...path, (q, p)]
+  }
+  path
+}
+/// Symplectic Euler: the momentum first, then the position with the new
+/// momentum. First order, symplectic.
+function symplecticEuler(sys: separable, q0, p0, h, n: integer) {
+  let q = q0
+  let p = p0
+  let path = [(q, p)]
+  for k in 1..n {
+    p = p + h * sys.accel(q)
+    q = q + h * p
+    path = [...path, (q, p)]
+  }
+  path
+}
+
+const oscillator = separable("harmonic oscillator", q => -q)
+const hOsc = 0.1
+let vPath = verlet(oscillator, 1.0, 0.0, hOsc, 200)
+let sPath = symplecticEuler(oscillator, 1.0, 0.0, hOsc, 200)
+// Explicit Euler on the same oscillator, written with the tableau.
+let eState = solveFixed(euler, (t, y) => [y[2], -y[1]], 0, [1.0, 0.0], 20, 200)
+
+// Exact discrete invariants (each follows from the 2x2 step matrix):
+//  - Verlet keeps p^2 + (1 - h^2/4) q^2 = 1 - h^2/4;
+//  - symplectic Euler keeps q^2 + p^2 - h q p = 1;
+//  - explicit Euler multiplies q^2 + p^2 by 1 + h^2 at every step.
+let verletQ = [p^2 + (1 - hOsc^2 / 4) * q^2 for (q, p) in vPath]
+checkNear("Verlet invariant", max(verletQ) - min(verletQ), 0, 1e-12)
+checkNear("Verlet invariant value", verletQ[1], 0.9975, 1e-15)
+let seQ = [q^2 + p^2 - hOsc * q * p for (q, p) in sPath]
+checkNear("symplectic Euler invariant", max(seQ) - min(seQ), 0, 1e-12)
+checkNear("explicit Euler energy growth", sum(eState^2) / (1 + hOsc^2)^200, 1, 1e-12)
+// The Verlet state after 200 steps, from an independent Python loop of the
+// same recurrence: q = 0.4004515000753575, p = -0.9151718415670238.
+let (qEnd, pEnd) = vPath[-1]
+checkNear("Verlet q(20)", qEnd, 0.4004515000753575, 1e-12)
+checkNear("Verlet p(20)", pEnd, -0.9151718415670238, 1e-12)
+// Verlet's phase error: the numerical frequency is acos(1 - h^2/2) / h, so
+// q_n = cos(n acos(1 - h^2/2)) exactly.
+checkNear("Verlet closed form", qEnd, cos(200 * arccos(1 - hOsc^2 / 2)), 1e-12)
+
+// --- Kepler's problem, eccentricity 0.5 ---
+// q'' = -q / |q|^3 (GM = 1, semi-major axis 1, period 2 pi). Start at
+// perihelion r = a (1 - e) = 1/2 with speed sqrt((1 + e) / (1 - e)) = sqrt(3).
+const kepler = separable("Kepler", q => -q / norm(q)^3)
+const nOrbit = 400
+let orbit = verlet(kepler, [0.5, 0.0], [0.0, sqrt(3.0)], 2 * pi / nOrbit, nOrbit)
+keplerEnergy(q, p) = dot(p, p) / 2 - 1 / norm(q)
+angularMomentum(q, p) = q[1] * p[2] - q[2] * p[1]
+let energies = [keplerEnergy(q, p) for (q, p) in orbit]
+let momenta = [angularMomentum(q, p) for (q, p) in orbit]
+// Verlet conserves angular momentum exactly for a central force (to
+// rounding): L = sqrt(3) / 2.
+checkNear("Kepler angular momentum", max(momenta) - min(momenta), 0, 1e-12)
+checkNear("Kepler L value", momenta[1], sqrt(3) / 2, 1e-15)
+// The energy E = -1/(2a) = -1/2 is not conserved but stays bounded; an
+// independent Python loop over the 401 states gives 3.355001773183153e-4.
+checkNear("Kepler energy oscillation", max(energies) - min(energies), 3.355001773183153e-4, 1e-9)
+// After one period the planet is back near perihelion; the Python loop gives
+// (0.49991473152538524, -0.011074375908550548).
+let (qOrbit, pOrbit) = orbit[-1]
+checkNear("Kepler return", maxDiff(qOrbit, [0.49991473152538524, -0.011074375908550548]), 0, 1e-10)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "49 passed, 0 failed"

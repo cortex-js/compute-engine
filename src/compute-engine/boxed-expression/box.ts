@@ -4031,9 +4031,16 @@ function makeCanonicalFunctionCore(
     // (`_setShadowedParameterDef`). Every other head is a free head with a
     // home scope (`binding-unit.ts`), resolved when the call is evaluated.
     // Inside a resolve-only region (`ce._resolveOnly()`: partial forms,
-    // serialization) nothing is declared or recorded.
+    // serialization) nothing is declared or recorded, but the head still
+    // gets its home scope: without one the call is not canonical, and a
+    // canonical handler that reads it (`canonicalDivide`) asserts.
     let freeHead: Scope | undefined = undefined;
-    if (ce._resolveOnlyDepth === 0) {
+    if (ce._resolveOnlyDepth > 0 && !ce._isShadowedParameter(name)) {
+      let autoScope = ce.context.lexicalScope;
+      while (autoScope.noAutoDeclare && autoScope.parent)
+        autoScope = autoScope.parent;
+      freeHead = freeNameHomeScope(autoScope);
+    } else if (ce._resolveOnlyDepth === 0) {
       let autoScope = ce.context.lexicalScope;
       while (autoScope.noAutoDeclare && autoScope.parent)
         autoScope = autoScope.parent;

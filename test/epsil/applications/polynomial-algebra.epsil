@@ -1,0 +1,884 @@
+// Polynomial Algebra
+//
+// The core of a computer-algebra polynomial module, written from scratch in
+// the spirit of sympy.polys (its dense univariate `dup_*` routines, its
+// finite-field `gf_*` routines and its `groebner` module): univariate
+// arithmetic over the rationals, Euclid's gcd, Yun's square-free
+// factorization, Sturm sequences and real-root isolation, resultants from
+// the Sylvester matrix, factorization over F_p by distinct-degree and
+// equal-degree splitting (Cantor-Zassenhaus with deterministic trial
+// polynomials), multivariate polynomials as maps from exponent vectors to
+// coefficients, the lex, grlex and grevlex monomial orders, multivariate
+// division, Buchberger's algorithm for Groebner bases, cyclotomic and
+// orthogonal polynomials, and partial fractions. Each result is compared
+// with the library's own polynomial operators and with values computed by
+// sympy.
+
+let passed = 0
+let failures = []
+let called = 0 // every call of a check helper, counted on entry
+
+// `isTrue` decides each test: an `if` on an undecided comparison stays an
+// inert expression and would run neither branch.
+function check(name: string, actual, expected) scope console {
+  called = called + 1
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  called = called + 1
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Dense univariate polynomials over Q
+// ---------------------------------------------------------------------------
+
+// A polynomial is the list of its coefficients, constant term first:
+// [c0, c1, ..., cn] is c0 + c1 x + ... + cn x^n, with cn != 0. The zero
+// polynomial is [].
+type alias poly = list<number>
+
+function trim(p: poly) -> poly {
+  let n = length(p)
+  while n > 0 and p[n] == 0 { n = n - 1 }
+  take(p, n)
+}
+
+degree(p: poly) = length(p) - 1 // -1 for the zero polynomial
+lead(p: poly) = p[-1]
+isZero(p: poly) = length(p) == 0
+
+// The coefficient of x^k, 0 beyond the degree.
+coeff(p: poly, k: integer) = p[k + 1] if k <= degree(p) else 0
+
+function padd(p: poly, q: poly) -> poly {
+  let n = max(length(p), length(q))
+  trim([coeff(p, k) + coeff(q, k) for k in 0..n - 1])
+}
+
+scale(p: poly, c) = trim(p * c)
+psub(p: poly, q: poly) = padd(p, scale(q, -1))
+
+function pmul(p: poly, q: poly) -> poly {
+  if isZero(p) or isZero(q) {
+    []
+  } else {
+    let n = degree(p) + degree(q)
+    [sum([coeff(p, j) * coeff(q, k - j) for j in 0..k]) for k in 0..n]
+  }
+}
+
+// x^k times p.
+shift(p: poly, k: integer) = [...repeat(0, k), ...p] if not isZero(p) else []
+
+// Horner's rule as a fold from the leading coefficient down.
+peval(p: poly, a) = fold((acc, c) => acc * a + c, 0, reverse(p))
+
+pderiv(p: poly) = trim([k * coeff(p, k) for k in 1..degree(p)])
+
+monic(p: poly) = p / lead(p) if not isZero(p) else p
+
+// Long division: (quotient, remainder) with deg r < deg d.
+function pdivmod(p: poly, d: poly) {
+  let q = []
+  let r = p
+  while degree(r) >= degree(d) {
+    let k = degree(r) - degree(d)
+    let c = lead(r) / lead(d)
+    q = padd(q, shift([c], k))
+    r = psub(r, shift(scale(d, c), k))
+  }
+  (q, r)
+}
+
+prem(p: poly, d: poly) = pdivmod(p, d)[2]
+pquo(p: poly, d: poly) = pdivmod(p, d)[1]
+
+// Euclid's algorithm; the gcd is monic.
+function pgcd(a: poly, b: poly) -> poly {
+  let (u, v) = (a, b)
+  while not isZero(v) { (u, v) := (v, prem(u, v)) }
+  monic(u)
+}
+
+// Conversions to and from the engine's expressions, for comparisons with
+// the library. `coefficientList` lists the highest degree first.
+toExpr(p: poly) = sum([coeff(p, k) * x^k for k in 0..degree(p)])
+fromExpr(e) = reverse(coefficientList(e, x))
+
+// f = (x - 1)^3 (x + 2)^2 (x^2 + 1), built by multiplication.
+let linear1 = [-1, 1]
+let linear2 = [2, 1]
+let f = pmul(
+  pmul(pmul(pmul(linear1, linear1), linear1), pmul(linear2, linear2)),
+  [1, 0, 1],
+)
+// sympy: Poly(expand(f)).all_coeffs()[::-1]
+check("product", f, [-4, 8, -5, 3, 0, -4, 1, 1])
+check(
+  "product agrees with expand",
+  f,
+  fromExpr(expand((x - 1)^3 * (x + 2)^2 * (x^2 + 1))),
+)
+check("degree", degree(f), 7)
+check("horner", peval(f, 2), (2 - 1)^3 * (2 + 2)^2 * (2^2 + 1))
+check("evaluation at a rational", peval([1, -3, 2], 1 / 2), 0)
+
+// sympy: div(x**5 + 2x**3 - x + 7, x**2 + 3x - 1) = (x**3 - 3x**2 + 12x - 39, 128x - 32)
+let (q1, r1) = pdivmod([7, -1, 0, 2, 0, 1], [-1, 3, 1])
+check("quotient", q1, [-39, 12, -3, 1])
+check("remainder", r1, [-32, 128])
+check("division identity", padd(pmul(q1, [-1, 3, 1]), r1), [7, -1, 0, 2, 0, 1])
+check(
+  "library quotient",
+  toExpr(q1),
+  polynomialQuotient(x^5 + 2x^3 - x + 7, x^2 + 3x - 1, x),
+)
+check(
+  "library remainder",
+  toExpr(r1),
+  polynomialRemainder(x^5 + 2x^3 - x + 7, x^2 + 3x - 1, x),
+)
+
+// sympy: gcd(x**6 - 1, x**4 - 1) = x**2 - 1
+check("gcd", pgcd([-1, 0, 0, 0, 0, 0, 1], [-1, 0, 0, 0, 1]), [-1, 0, 1])
+let ga = fromExpr(expand((x^2 + x + 1) * (x - 3)^2))
+let gb = fromExpr(expand((x - 3) * (x + 5) * (x^2 + x + 1)))
+// sympy: x**3 - 2x**2 - 2x - 3
+check("gcd cubic", pgcd(ga, gb), [-3, -2, -2, 1])
+check(
+  "library gcd",
+  toExpr(pgcd(ga, gb)),
+  polynomialGCD(toExpr(ga), toExpr(gb), x),
+)
+
+// ---------------------------------------------------------------------------
+// 2. Square-free factorization (Yun's algorithm)
+// ---------------------------------------------------------------------------
+
+// Returns [a1, a2, ...] with f = c a1 a2^2 a3^3 ..., each ai square-free and
+// pairwise coprime.
+function squareFree(p: poly) {
+  let factors = []
+  let a = pgcd(p, pderiv(p))
+  let b = pquo(p, a)
+  let c = pquo(pderiv(p), a)
+  let d = psub(c, pderiv(b))
+  while degree(b) > 0 {
+    let g = pgcd(b, d)
+    factors = [...factors, g]
+    b = pquo(b, g)
+    c = pquo(d, g)
+    d = psub(c, pderiv(b))
+  }
+  factors
+}
+
+// sympy: sqf_list(f) = [(x**2 + 1, 1), (x + 2, 2), (x - 1, 3)]
+check("square-free", squareFree(f), [[1, 0, 1], [2, 1], [-1, 1]])
+// The product a1 a2^2 a3^3 gives f back (f is monic).
+let sqf = squareFree(f)
+let rebuilt = fold(
+  (acc, k) => pmul(acc, fold((g, _) => pmul(g, sqf[k]), [1], 1..k)),
+  [1],
+  1..length(sqf),
+)
+check("square-free product", rebuilt, f)
+check("square-free part", fold(pmul, [1], sqf), pquo(f, pgcd(f, pderiv(f))))
+
+// ---------------------------------------------------------------------------
+// 3. Sturm sequences and real-root isolation
+// ---------------------------------------------------------------------------
+
+// p0 = p, p1 = p', p(k+1) = -rem(p(k-1), p(k)).
+function sturmSequence(p: poly) {
+  let chain = [p, pderiv(p)]
+  while degree(chain[-1]) > 0 {
+    let next = scale(prem(chain[-2], chain[-1]), -1)
+    if isZero(next) { break }
+    chain = [...chain, next]
+  }
+  chain
+}
+
+// The number of sign changes in the sequence evaluated at a, zeros dropped.
+function signChanges(chain, a) -> integer {
+  let signs = filter(map(p => sign(peval(p, a)), chain), s => s != 0)
+  count(1..length(signs) - 1, k => signs[k] != signs[k + 1])
+}
+
+// Sturm's theorem: the number of distinct real roots in (a, b].
+rootsIn(chain, a, b) = signChanges(chain, a) - signChanges(chain, b)
+
+// Cauchy's bound: every root has |r| < 1 + max |c_k / c_n|.
+cauchyBound(p: poly) = 1 + max(abs(drop(p, -1) / lead(p)))
+
+// Isolate the real roots in intervals (a, b] with one root each, by
+// bisection on exact rationals.
+function isolate(p: poly) {
+  let chain = sturmSequence(p)
+  let bound = ceil(cauchyBound(p))
+  let pending = [(-bound, bound)]
+  let found = []
+  while length(pending) > 0 {
+    let (a, b) = pending[1]
+    pending = drop(pending, 1)
+    let k = rootsIn(chain, a, b)
+    if k == 1 {
+      found = [...found, (a, b)]
+    } else if k > 1 {
+      let m = (a + b) / 2
+      pending = [...pending, (a, m), (m, b)]
+    }
+  }
+  sort(found, (u, v) => u[1] < v[1])
+}
+
+// Shrink an isolating interval by bisection until it is narrower than tol.
+function refine(p: poly, interval, tol) {
+  let (a, b) = interval
+  while b - a > tol {
+    let m = (a + b) / 2
+    if sign(peval(p, m)) == sign(peval(p, b)) { b = m } else { a = m }
+  }
+  (a + b) / 2
+}
+
+let cubic = [1, -3, 0, 1] // x^3 - 3x + 1, roots 2cos(2pi k/9)
+// sympy: sturm(x**3 - 3x + 1) = [x**3 - 3x + 1, 3x**2 - 3, 2x - 1, 9/4]
+check("sturm sequence", sturmSequence(cubic), [
+  [1, -3, 0, 1],
+  [-3, 0, 3],
+  [-1, 2],
+  [9 / 4],
+])
+let cubicRoots = map(iv => refine(cubic, iv, 1e-12), isolate(cubic))
+// sympy: real_roots(x**3 - 3x + 1)
+checkNear("root 1", cubicRoots[1], -1.87938524157182, 1e-11)
+checkNear("root 2", cubicRoots[2], 0.347296355333861, 1e-11)
+checkNear("root 3", cubicRoots[3], 1.53208888623796, 1e-11)
+// The closed form: the roots are 2 cos(2 pi k / 9) for k = 1, 2, 4.
+checkNear("root closed form", cubicRoots[3], 2cos(2pi / 9), 1e-11)
+
+let quintic = [2, -4, 0, 0, 0, 1] // x^5 - 4x + 2, not solvable by radicals
+let quinticChain = sturmSequence(quintic)
+// sympy: count_roots(x**5 - 4x + 2, -2, 0) = 1, count_roots(..., 0, 2) = 2
+check(
+  "sturm counts",
+  [rootsIn(quinticChain, -2, 0), rootsIn(quinticChain, 0, 2)],
+  [1, 2],
+)
+let quinticRoots = map(iv => refine(quintic, iv, 1e-12), isolate(quintic))
+check("quintic real roots", length(quinticRoots), 3)
+checkNear("quintic root", quinticRoots[2], 0.508499484657333, 1e-11)
+// The library's numeric roots agree.
+let libraryReal = sort(filter(nSolve(x^5 - 4x + 2 == 0, x), r => im(r) == 0))
+checkNear("nSolve agrees", libraryReal[1], quinticRoots[1], 1e-9)
+
+// ---------------------------------------------------------------------------
+// 4. Resultants
+// ---------------------------------------------------------------------------
+
+// The Sylvester matrix of p (degree m) and q (degree n), m + n square, with
+// coefficients from the highest degree down.
+function sylvester(p: poly, q: poly) {
+  let m = degree(p)
+  let n = degree(q)
+  let size = m + n
+  let rowOf = (c, k) =>
+    [...repeat(0, k), ...reverse(c), ...repeat(0, size - length(c) - k)]
+  [...[rowOf(p, k) for k in 0..n - 1], ...[rowOf(q, k) for k in 0..m - 1]]
+}
+
+presultant(p: poly, q: poly) = determinant(sylvester(p, q))
+
+// sympy: resultant(x**2 + 1, x**3 - 2) = 5; resultant(x**3 - 2x + 5, 3x**2 - 2) = 643
+check("resultant 1", presultant([1, 0, 1], [-2, 0, 0, 1]), 5)
+check("resultant 2", presultant([5, -2, 0, 1], [-2, 0, 3]), 643)
+check(
+  "library resultant",
+  presultant([5, -2, 0, 1], [-2, 0, 3]),
+  resultant(x^3 - 2x + 5, 3x^2 - 2, x),
+)
+// A common root makes the resultant vanish.
+check(
+  "resultant common root",
+  presultant(pmul([-1, 1], [2, 1]), pmul([-1, 1], [5, 0, 1])),
+  0,
+)
+// The discriminant of a x^2 + b x + c is b^2 - 4ac, and Res(p, p') = -a disc for degree 2.
+check(
+  "discriminant",
+  -presultant([3, 5, 2], pderiv([3, 5, 2])) / 2,
+  5^2 - 4 * 2 * 3,
+)
+
+// ---------------------------------------------------------------------------
+// 5. Factorization over F_p
+// ---------------------------------------------------------------------------
+
+// Polynomials over F_p are lists of integers in 0..p-1, constant first.
+type alias field = record{p: integer}
+
+reduce(F: field, a: poly) = trim(a % F.p)
+
+fadd(F: field, a: poly, b: poly) =
+  reduce(F, [coeff(a, k) + coeff(b, k) for k in 0..max(degree(a), degree(b))])
+fsub(F: field, a: poly, b: poly) =
+  reduce(F, [coeff(a, k) - coeff(b, k) for k in 0..max(degree(a), degree(b))])
+fmul(F: field, a: poly, b: poly) = reduce(F, pmul(a, b))
+
+function fdivmod(F: field, a: poly, d: poly) {
+  let inv = modularInverse(lead(d), F.p)
+  let q = []
+  let r = reduce(F, a)
+  while degree(r) >= degree(d) {
+    let k = degree(r) - degree(d)
+    let c = lead(r) * inv % F.p
+    q = fadd(F, q, shift([c], k))
+    r = fsub(F, r, shift(fmul(F, d, [c]), k))
+  }
+  (q, r)
+}
+
+fmonic(F: field, a: poly) =
+  reduce(F, a * modularInverse(lead(a), F.p)) if not isZero(a) else a
+
+function fgcd(F: field, a: poly, b: poly) -> poly {
+  let (u, v) = (a, b)
+  while not isZero(v) { (u, v) := (v, fdivmod(F, u, v)[2]) }
+  fmonic(F, u)
+}
+
+// b^e mod m, by repeated squaring.
+function fpowmod(F: field, b: poly, e: integer, m: poly) -> poly {
+  let result = [1]
+  let base = fdivmod(F, b, m)[2]
+  let k = e
+  while k > 0 {
+    if k % 2 == 1 { result = fdivmod(F, fmul(F, result, base), m)[2] }
+    base = fdivmod(F, fmul(F, base, base), m)[2]
+    k = floor(k / 2)
+  }
+  result
+}
+
+// Distinct-degree factorization of a square-free monic f: pairs (g, d)
+// where g is the product of the irreducible factors of degree d.
+function distinctDegree(F: field, f: poly) {
+  let parts = []
+  let rest = f
+  let h = [0, 1] // x^(p^d) mod rest
+  let d = 0
+  while degree(rest) >= 2 * (d + 1) {
+    d = d + 1
+    h = fpowmod(F, h, F.p, rest)
+    let g = fgcd(F, rest, fsub(F, h, [0, 1]))
+    if degree(g) > 0 {
+      parts = [...parts, (g, d)]
+      rest = fdivmod(F, rest, g)[1]
+      h = fdivmod(F, h, rest)[2]
+    }
+  }
+  if degree(rest) > 0 { parts = [...parts, (rest, degree(rest))] }
+  parts
+}
+
+// Equal-degree splitting (Cantor-Zassenhaus, p odd): for the trial
+// polynomials t = x + a, a = 0, 1, 2, ..., gcd(g, t^((p^d - 1)/2) - 1)
+// splits g with probability about 1/2. A deterministic sequence of trials
+// keeps the program reproducible.
+function equalDegree(F: field, g: poly, d: integer) {
+  if degree(g) == d {
+    [g]
+  } else {
+    let e = (F.p^d - 1) / 2
+    let split = []
+    let a = 0
+    while length(split) == 0 {
+      let w = fsub(F, fpowmod(F, [a, 1], e, g), [1])
+      let h = fgcd(F, g, w)
+      if degree(h) > 0 and degree(h) < degree(g) {
+        split = [h, fdivmod(F, g, h)[1]]
+      }
+      a = a + 1
+    }
+    [...equalDegree(F, split[1], d), ...equalDegree(F, fmonic(F, split[2]), d)]
+  }
+}
+
+// The irreducible factors of a square-free monic polynomial, sorted by
+// degree, then by coefficients.
+function factorModP(F: field, f: poly) {
+  let all = []
+  for (g, d) in distinctDegree(F, f) { all = [...all, ...equalDegree(F, g, d)] }
+  sort(
+    all,
+    (u, v) => degree(u) < degree(v)
+      or (degree(u) == degree(v) and lexGreater(reverse(v), reverse(u))),
+  )
+}
+
+// sympy: factor_list(x**4 + 1, modulus=7) = (x**2 + 3x + 1)(x**2 - 3x + 1);
+// with coefficients in 0..6: x^2 + 3x + 1 and x^2 + 4x + 1.
+check("F7 x^4 + 1", factorModP({p: 7}, [1, 0, 0, 0, 1]), [[1, 3, 1], [1, 4, 1]])
+// sympy: factor_list(x**5 + x + 1, modulus=5) = (x - 2)(x**2 + x + 1)(x**2 + x + 2)
+check("F5 quintic", factorModP({p: 5}, [1, 1, 0, 0, 0, 1]), [
+  [3, 1], [1, 1, 1], [2, 1, 1],
+])
+// sympy: factor_list(x**8 + 3x + 1, modulus=11) = (x - 4)(x**3 - 5x**2 - 1)(x**4 - 2x**3 - 5x**2 - 4x + 3)
+check("F11 octic", factorModP({p: 11}, [1, 3, 0, 0, 0, 0, 0, 0, 1]), [
+  [7, 1], [10, 0, 6, 1], [3, 7, 6, 9, 1],
+])
+// The factors multiply back to f.
+let f11 = factorModP({p: 11}, [1, 3, 0, 0, 0, 0, 0, 0, 1])
+check("F11 product", fold((acc, g) => fmul({p: 11}, acc, g), [1], f11), [
+  1, 3, 0, 0, 0, 0, 0, 0, 1,
+])
+// x^p - x is the product of all monic linear factors over F_p.
+check("F5 x^5 - x", factorModP({p: 5}, [0, 4, 0, 0, 0, 1]), [
+  [0, 1], [1, 1], [2, 1], [3, 1], [4, 1],
+])
+
+// ---------------------------------------------------------------------------
+// 6. Multivariate polynomials, monomial orders, division
+// ---------------------------------------------------------------------------
+
+// A polynomial in n variables maps each exponent vector to its coefficient.
+// A dictionary key is a string, so the vector [2, 0, 1] is the key "2,0,1".
+type alias mpoly = dictionary<number>
+
+expKey(e: list<integer>) = stringJoin(map(String, e), ",")
+keyExp(k: string) = listFrom(map(s => numberFrom(s), stringSplit(k, ",")))
+
+// Monomial orders: a comparator that is true when a > b.
+function lexGreater(a, b) -> boolean {
+  let k = 1
+  while k <= length(a) and a[k] == b[k] { k = k + 1 }
+  k <= length(a) and a[k] > b[k]
+}
+grlexGreater(a, b) = sum(a) > sum(b) or (sum(a) == sum(b) and lexGreater(a, b))
+// grevlex: higher degree first; on a tie, the smaller exponent in the LAST
+// variable where they differ wins.
+grevlexGreater(a, b) =
+  sum(a) > sum(b) or (sum(a) == sum(b) and lexGreater(reverse(b), reverse(a)))
+
+const monomials = [
+  [2, 0, 1], [1, 2, 0], [0, 0, 3], [1, 1, 1], [3, 0, 0], [0, 3, 0], [1, 0, 0],
+  [0, 2, 0],
+]
+// sympy: sorted(mons, key=lex/grlex/grevlex, reverse=True)
+check("lex order", sort(monomials, lexGreater), [
+  [3, 0, 0], [2, 0, 1], [1, 2, 0], [1, 1, 1], [1, 0, 0], [0, 3, 0], [0, 2, 0],
+  [0, 0, 3],
+])
+check("grlex order", sort(monomials, grlexGreater), [
+  [3, 0, 0], [2, 0, 1], [1, 2, 0], [1, 1, 1], [0, 3, 0], [0, 0, 3], [0, 2, 0],
+  [1, 0, 0],
+])
+check("grevlex order", sort(monomials, grevlexGreater), [
+  [3, 0, 0], [1, 2, 0], [0, 3, 0], [2, 0, 1], [1, 1, 1], [0, 0, 3], [0, 2, 0],
+  [1, 0, 0],
+])
+
+// The variables of every multivariate example.
+const mvars = [x, y, z]
+
+// From an expression: expand it, then read each term c x^a y^b z^c.
+// workaround: `[polynomialDegree(term, v) for v in mvars]` takes the degree
+// in the symbol `v` itself, 0 (CE-3188), so the variables are written out.
+function exponentsOf(term) -> list<integer> {
+  [
+    polynomialDegree(term, x),
+    polynomialDegree(term, y),
+    polynomialDegree(term, z),
+  ]
+}
+
+// The coefficient stored under a key, 0 when the key is absent. An absent
+// key of a `dictionary<number>` reads as NaN, which `??` does not replace
+// when the right side is symbolic.
+coefAt(p: mpoly, key: string) = 0 if isMissing(p[key]) else p[key]
+
+function mpolyOf(e) -> mpoly {
+  let result: mpoly = {}
+  let expanded = expand(e)
+  let terms = match expanded {
+    u + ...w => [u, ...termsOf(w)]
+    _ => [expanded]
+  }
+  for term in terms {
+    let ex = exponentsOf(term)
+    let c = term / product([mvars[k]^ex[k] for k in 1..length(mvars)])
+    let key = expKey(ex)
+    result[key] = coefAt(result, key) + c
+  }
+  result
+}
+
+// The terms of a sum, by a loop.
+function termsOf(e) {
+  let found = []
+  let rest = e
+  let more = true
+  while more {
+    match rest {
+      u + ...w => {
+        found = [...found, u]
+        rest = w
+      }
+      _ => {
+        found = [...found, rest]
+        more = false
+      }
+    }
+  }
+  found
+}
+
+function exprOf(p: mpoly) {
+  sum([p[k] * product(mvars^keyExp(k)) for k in keys(p)])
+}
+
+// workaround: `dictionaryFrom(filter(entries(p), ...))` has the type
+// `dictionary`, which an `mpoly` parameter refuses (CE-3124).
+function mclean(p: mpoly) -> mpoly {
+  let result: mpoly = {}
+  for k in keys(p) { if p[k] != 0 { result[k] = p[k] } }
+  result
+}
+mlength(p: mpoly) -> integer = length(keys(p))
+
+function maddScaled(p: mpoly, q: mpoly, c, shiftBy: list<integer>) -> mpoly {
+  let result: mpoly = p
+  for k in keys(q) {
+    let key = expKey(keyExp(k) + shiftBy)
+    result[key] = coefAt(result, key) + c * q[k]
+  }
+  mclean(result)
+}
+
+// The leading exponent vector under an order.
+function leadExp(p: mpoly, greater) -> list<integer> {
+  first(sort(map(keyExp, keys(p)), greater))
+}
+leadCoeff(p: mpoly, greater) = p[expKey(leadExp(p, greater))]
+
+divides(a: list<integer>, b: list<integer>) = all(b - a, d => d >= 0)
+
+// Multivariate division: p = sum q_i g_i + r, where no term of r is
+// divisible by a leading monomial of a g_i.
+function mdivide(p: mpoly, gs: list<mpoly>, greater) {
+  let empty: mpoly = {}
+  let qs = listFrom(map(_ => empty, gs))
+  let r: mpoly = {}
+  let rest: mpoly = p
+  while mlength(rest) > 0 {
+    let le = leadExp(rest, greater)
+    let lc = rest[expKey(le)]
+    let k: integer = indexWhere(gs, g => divides(leadExp(g, greater), le))
+    if k == 0 {
+      r[expKey(le)] = lc
+      rest = mclean(deleteAt(rest, expKey(le)))
+    } else {
+      let g = gs[k]
+      let shiftBy = le - leadExp(g, greater)
+      let c = lc / leadCoeff(g, greater)
+      let unit: mpoly = {[expKey(shiftBy)]: 1}
+      qs[k] = maddScaled(qs[k], unit, c, 0 * shiftBy)
+      rest = maddScaled(rest, g, -c, shiftBy)
+    }
+  }
+  (qs, r)
+}
+
+// sympy: reduced(x**3 y + x y**2 + 1, [x y - 1, y**2 - 1], order='lex')
+//   = ([x**2 + y, 0], x**2 + y + 1)
+let (quots, remainder) = mdivide(
+  mpolyOf(x^3 * y + x * y^2 + 1),
+  [mpolyOf(x * y - 1), mpolyOf(y^2 - 1)],
+  lexGreater,
+)
+check("division remainder", expand(exprOf(remainder)), x^2 + y + 1)
+check("division quotient", expand(exprOf(quots[1])), x^2 + y)
+// workaround: `expand(exprOf(...) * ...)` written inline is not expanded (CE-3122).
+let recombined = exprOf(quots[1]) * (x * y - 1)
+  + exprOf(quots[2]) * (y^2 - 1)
+  + exprOf(remainder)
+check("division identity", expand(recombined), expand(x^3 * y + x * y^2 + 1))
+
+// ---------------------------------------------------------------------------
+// 7. Buchberger's algorithm
+// ---------------------------------------------------------------------------
+
+function spoly(f: mpoly, g: mpoly, greater) -> mpoly {
+  let a = leadExp(f, greater)
+  let b = leadExp(g, greater)
+  // `max(a, b)` of two lists is the largest element of both, not the
+  // componentwise maximum, so the lcm of the monomials is written out.
+  let l = listFrom([max(a[k], b[k]) for k in 1..length(a)])
+  let sf = maddScaled({}, f, 1 / leadCoeff(f, greater), l - a)
+  maddScaled(sf, g, -1 / leadCoeff(g, greater), l - b)
+}
+
+function buchberger(gens: list<mpoly>, greater) {
+  let basis = gens
+  let pairs = [(i, j) for i in 1..length(gens), j in i + 1..length(gens)]
+  while length(pairs) > 0 {
+    let (i, j) = pairs[1]
+    pairs = drop(pairs, 1)
+    let (_, r) = mdivide(spoly(basis[i], basis[j], greater), basis, greater)
+    if length(keys(r)) > 0 {
+      basis = [...basis, r]
+      let n = length(basis)
+      pairs = [...pairs, ...[(k, n) for k in 1..n - 1]]
+    }
+  }
+  basis
+}
+
+// Reduce: make each element monic, drop those whose leading monomial is a
+// multiple of another's, and reduce each by the others.
+function reduceBasis(basis: list<mpoly>, greater) {
+  let monicBasis = map(
+    g => maddScaled({}, g, 1 / leadCoeff(g, greater), 0 * leadExp(g, greater)),
+    basis,
+  )
+  let minimal = []
+  for k in 1..length(monicBasis) {
+    let le = leadExp(monicBasis[k], greater)
+    let others = [monicBasis[j] for j in 1..length(monicBasis) if j != k]
+    let redundant = any(
+      others,
+      g => divides(leadExp(g, greater), le)
+        and (leadExp(g, greater) != le or indexOf(monicBasis, g) < k),
+    )
+    if not redundant { minimal = [...minimal, monicBasis[k]] }
+  }
+  let reduced =
+    map(g => mdivide(g, [h for h in minimal if h != g], greater)[2], minimal)
+  sort(reduced, (u, v) => greater(leadExp(u, greater), leadExp(v, greater)))
+}
+
+groebner(gens, greater) =
+  reduceBasis(buchberger(map(mpolyOf, gens), greater), greater)
+
+// sympy: groebner([x^2 + y^2 + z^2 - 1, x^2 + z^2 - y, x - z], order='lex')
+//   = [x - z, y - 2z^2, 4z^4 + 2z^2 - 1]; this basis is monic.
+// Our Buchberger takes 55 s on this three-variable system, so
+// it is compared with the library only, and ours runs on a smaller system.
+const lexGens = [x^2 + y^2 + z^2 - 1, x^2 + z^2 - y, x - z]
+check(
+  "groebner lex library",
+  groebnerBasis(lexGens, [x, y, z], {order: "lex"}),
+  [x - z, y - 2z^2, 4z^4 + 2z^2 - 1],
+)
+// sympy: groebner([x^2 - y, x y - 1], order='lex') = [x - y^2, y^3 - 1]
+const smallGens = [x^2 - y, x * y - 1]
+let gbLex = groebner(smallGens, lexGreater)
+check("groebner lex", map(g => expand(exprOf(g)), gbLex), [x - y^2, y^3 - 1])
+check(
+  "groebner lex small library",
+  groebnerBasis(smallGens, [x, y], {order: "lex"}),
+  [x - y^2, y^3 - 1],
+)
+// The generators reduce to 0 modulo the basis: they lie in the ideal.
+check(
+  "generators in ideal",
+  listFrom(
+    map(g => mlength(mdivide(mpolyOf(g), gbLex, lexGreater)[2]), smallGens)
+  ),
+  [0, 0],
+)
+
+// sympy: groebner([x^3 - 2xy, x^2 y - 2y^2 + x], order='grevlex') = [x^2, xy, 2y^2 - x]
+const cloGens = [x^3 - 2x * y, x^2 * y - 2y^2 + x]
+let gbGrevlex = groebner(cloGens, grevlexGreater)
+check("groebner grevlex", map(g => expand(exprOf(g)), gbGrevlex), [
+  x^2,
+  x * y,
+  y^2 - x / 2,
+])
+check("groebner grevlex library", groebnerBasis(cloGens, [x, y, z]), [
+  x^2,
+  x * y,
+  2y^2 - x,
+])
+check(
+  "groebner grlex",
+  map(g => expand(exprOf(g)), groebner(cloGens, grlexGreater)),
+  [x^2, x * y, y^2 - x / 2],
+)
+
+// ---------------------------------------------------------------------------
+// 8. Cyclotomic polynomials
+// ---------------------------------------------------------------------------
+
+// x^n - 1 is the product of Phi_d over the divisors d of n, so
+// Phi_n = (x^n - 1) / product of Phi_d for d | n, d < n. The divisors are
+// handled in increasing order, each one from those before it, in a local
+// list of (d, Phi_d) pairs.
+// workaround: a memo table at the top level, written by the function, gives
+// "declare the scope effect" without `scope` and "expected scope effects,
+// got any effects" with it.
+function cyclotomic(n: integer) -> poly {
+  let built = []
+  for d in divisors(n) {
+    let xd1 = [-1, ...repeat(0, d - 1), 1]
+    let phi = fold(
+      (acc, pair) => pquo(acc, pair[2]) if d % pair[1] == 0 else acc,
+      xd1,
+      built,
+    )
+    built = [...built, (d, phi)]
+  }
+  built[-1][2]
+}
+
+// sympy: cyclotomic_poly(n) for n = 1, 6, 12, 15
+check("cyclotomic small", map(cyclotomic, [1, 6, 12, 15]), [
+  [-1, 1], [1, -1, 1], [1, 0, -1, 0, 1], [1, -1, 0, 1, -1, 1, 0, -1, 1],
+])
+// The degree of Phi_n is Euler's totient.
+check(
+  "cyclotomic degree",
+  listFrom(map(n => degree(cyclotomic(n)), 1..12)),
+  totient(1..12),
+)
+// Phi_105, the first with a coefficient other than 0 and ±1 (-2, sympy),
+// takes 11 s here, so it is left out.
+// Phi_p(x) = 1 + x + ... + x^(p-1) for a prime p.
+check("cyclotomic prime", cyclotomic(13), repeat(1, 13))
+
+// ---------------------------------------------------------------------------
+// 9. Orthogonal polynomials
+// ---------------------------------------------------------------------------
+
+// Each family from its three-term recurrence p(n+1) = (a x + b) p(n) - c p(n-1),
+// with the coefficients given as functions of n.
+type alias family = record{p0: poly, p1: poly, step: (integer) -> tuple<number, number, number>}
+
+function orthogonal(fam: family, n: integer) -> poly {
+  let (prev, cur) = (fam.p0, fam.p1)
+  if n == 0 {
+    prev
+  } else {
+    for k in 1..n - 1 {
+      let (a, b, c) = fam.step(k)
+      (prev, cur) := (cur, psub(pmul([b, a], cur), scale(prev, c)))
+    }
+    cur
+  }
+}
+
+// (n+1) P(n+1) = (2n+1) x P(n) - n P(n-1)
+const legendre =
+  {p0: [1], p1: [0, 1], step: k => ((2k + 1) / (k + 1), 0, k / (k + 1))}
+// T(n+1) = 2x T(n) - T(n-1)
+const chebyshev = {p0: [1], p1: [0, 1], step: k => (2, 0, 1)}
+// H(n+1) = 2x H(n) - 2n H(n-1)
+const hermite = {p0: [1], p1: [0, 2], step: k => (2, 0, 2k)}
+
+// sympy: legendre(n, x) for n = 0..5
+check("legendre", map(n => orthogonal(legendre, n), 0..5), [
+  [1],
+  [0, 1],
+  [-1 / 2, 0, 3 / 2],
+  [0, -3 / 2, 0, 5 / 2],
+  [3 / 8, 0, -15 / 4, 0, 35 / 8],
+  [0, 15 / 8, 0, -35 / 4, 0, 63 / 8],
+])
+// sympy: chebyshevt(7, x), hermite(5, x)
+check("chebyshev T7", orthogonal(chebyshev, 7), [0, -7, 0, 56, 0, -112, 0, 64])
+check("hermite H5", orthogonal(hermite, 5), [0, 120, 0, -160, 0, 32])
+// The library's closed forms agree.
+check(
+  "library legendre",
+  toExpr(orthogonal(legendre, 5)),
+  expand(legendreP(5, x)),
+)
+check(
+  "library chebyshev",
+  peval(orthogonal(chebyshev, 7), 1 / 3),
+  chebyshevT(7, 1 / 3),
+)
+check("library hermite", peval(orthogonal(hermite, 5), 2), hermiteH(5, 2))
+
+// The integral of a polynomial over [a, b], exactly.
+function pintegral(p: poly, a, b) {
+  let antiderivative = [0, ...[coeff(p, k) / (k + 1) for k in 0..degree(p)]]
+  peval(antiderivative, b) - peval(antiderivative, a)
+}
+// Orthogonality on [-1, 1], and the norm 2/(2n + 1).
+let P = map(n => orthogonal(legendre, n), 0..5)
+check(
+  "legendre orthogonal",
+  listFrom([
+    pintegral(pmul(P[i], P[j]), -1, 1)
+    for i in 1..6, j in 1..6
+    if i < j
+  ]),
+  repeat(0, 15),
+)
+check(
+  "legendre norms",
+  listFrom([pintegral(pmul(P[i], P[i]), -1, 1) for i in 1..6]),
+  2 / (2 * (0..5) + 1),
+)
+// T_n(cos t) = cos(n t)
+checkNear(
+  "chebyshev identity",
+  peval(orthogonal(chebyshev, 7), cos(0.3)),
+  cos(2.1),
+)
+
+// ---------------------------------------------------------------------------
+// 10. Partial fractions
+// ---------------------------------------------------------------------------
+
+// For N / D with deg N < deg D and D a product of distinct linear factors
+// (x - r_i), N/D = sum A_i / (x - r_i) with A_i = N(r_i) / D'(r_i).
+type alias term = tuple<residue: number, pole: number>
+
+function partialFractions(num: poly, rootsOfDen: list<number>) -> list<term> {
+  let den = fold((acc, r) => pmul(acc, [-r, 1]), [1], rootsOfDen)
+  map(r => (peval(num, r) / peval(pderiv(den), r), r), rootsOfDen)
+}
+
+termsToExpr(ts) = sum(map(((a, r)) => a / (x - r), ts))
+
+// sympy: apart((3x^2 + 2x - 1)/((x - 1)(x + 2)(x - 3)))
+//   = -2/(3(x - 1)) + 7/(15(x + 2)) + 16/(5(x - 3))
+let pf1 = partialFractions([-1, 2, 3], [1, -2, 3])
+check("partial fractions", pf1, [(-2 / 3, 1), (7 / 15, -2), (16 / 5, 3)])
+check(
+  "partial fractions library",
+  simplify(
+    termsToExpr(pf1) - apart((3x^2 + 2x - 1) / ((x - 1) * (x + 2) * (x - 3)), x)
+  ),
+  0,
+)
+// sympy: apart((x^3 + 1)/(x (x - 1)(x + 1)(x - 2))) = 1/(2x) - 1/(x - 1) + 3/(2(x - 2))
+// (the term at x = -1 is 0, because x + 1 divides x^3 + 1).
+check(
+  "partial fractions cancel",
+  partialFractions([1, 0, 0, 1], [0, 1, -1, 2]),
+  [(1 / 2, 0), (-1, 1), (0, -1), (3 / 2, 2)],
+)
+
+// Every call of a helper was counted as passed or failed.
+check("all checks counted", called, passed + length(failures))
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "64 passed, 0 failed"

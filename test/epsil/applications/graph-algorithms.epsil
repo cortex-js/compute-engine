@@ -1,0 +1,985 @@
+// Graph Algorithms: a small NetworkX
+//
+// A compact graph library in the spirit of Python's NetworkX: one graph
+// type, an adjacency view, and the classic algorithms on top of it —
+// breadth- and depth-first search, Dijkstra with a binary-heap priority
+// queue, Bellman-Ford with negative-cycle detection, Floyd-Warshall,
+// topological sorting (Kahn's algorithm, lexicographic, and a count of all
+// orders), Tarjan's strongly connected components, Kruskal and Prim minimum
+// spanning trees, Edmonds-Karp maximum flow with its minimum cut, bipartite
+// matching (augmenting paths, and again as a flow), bridges and articulation
+// points, two-colouring and greedy/exact vertex colouring.
+//
+// Inspiration: the NetworkX API (networkx.org) and the algorithms of
+// Cormen, Leiserson, Rivest and Stein, "Introduction to Algorithms" (CLRS),
+// chapters 20-24. The test graphs are Zachary's karate club, the Petersen
+// graph, the CLRS flow network of figure 24.6, and pseudo-random graphs made
+// by a linear congruential generator that the Python reference script
+// reproduces bit for bit. Every expected value below comes from NetworkX 3
+// (run in Python on the same edge lists), or from the mathematics, as each
+// comment says.
+
+let passed = 0
+let failures = []
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Data: graphs, edges and a reproducible pseudo-random source
+// ---------------------------------------------------------------------------
+
+/// A weighted edge from u to v. An undirected graph stores each edge once.
+type Edge = tuple<u: integer, v: integer, w: number>
+
+/// A graph on the vertices 1..n.
+type Graph = record{n: integer, directed: boolean, edges: list<Edge>}
+function Graph(n: integer, directed: boolean, edges: list<Edge>) {
+  {n, directed, edges}
+}
+
+/// An undirected, unweighted graph from a list of vertex pairs.
+function simpleGraph(n: integer, pairs: list) -> Graph {
+  Graph(n, false, listFrom([Edge(u, v, 1) for (u, v) in pairs]))
+}
+
+/// The generator of glibc's rand(): x -> (1103515245 x + 12345) mod 2^31,
+/// keeping bits 16..30 of each state.
+function lcg(seed: integer, count: integer) -> list<integer> {
+  let x = seed
+  let out = arrayFrom(repeat(0, count), "integer<0..32767>")
+  for k in 1..count {
+    x = (1103515245 * x + 12345) % 2147483648
+    out[k] = floor(x / 65536)
+  }
+  listFrom(out)
+}
+
+/// m pseudo-random edges on 1..n, weights in 1..wmax; loops are dropped.
+function randomEdges(
+  seed: integer,
+  n: integer,
+  m: integer,
+  wmax: integer,
+) -> list<Edge> {
+  let r = lcg(seed, 3 * m)
+  listFrom([
+    Edge(r[3k - 2] % n + 1, r[3k - 1] % n + 1, r[3k] % wmax + 1)
+    for k in 1..m
+    if r[3k - 2] % n != r[3k - 1] % n
+  ])
+}
+
+/// Out-neighbours of each vertex as (vertex, weight) pairs. An undirected
+/// edge appears in the lists of both of its ends.
+function adjacency(g: Graph) -> list {
+  // One cell per vertex, each holding the list of its arcs so far: an
+  // array, because a list would be copied at every write.
+  let rows = arrayFrom(repeat([], g.n), "list")
+  for e in g.edges {
+    rows[e.u] = [...rows[e.u], (e.v, e.w)]
+    if not g.directed { rows[e.v] = [...rows[e.v], (e.u, e.w)] }
+  }
+  // listFrom refuses an array of lists; the comprehension lists its cells.
+  listFrom([rows[k] for k in 1..g.n])
+}
+
+function degrees(adj: list) -> list<integer> {
+  listFrom(map(nbrs => length(nbrs), adj))
+}
+
+// Zachary's karate club (NetworkX karate_club_graph, vertices shifted to 1..34).
+const karatePairs = [
+  (1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (1, 7), (1, 8), (1, 9), (1, 11),
+  (1, 12), (1, 13), (1, 14), (1, 18), (1, 20), (1, 22), (1, 32), (2, 3), (2, 4),
+  (2, 8), (2, 14), (2, 18), (2, 20), (2, 22), (2, 31), (3, 4), (3, 8), (3, 9),
+  (3, 10), (3, 14), (3, 28), (3, 29), (3, 33), (4, 8), (4, 13), (4, 14), (5, 7),
+  (5, 11), (6, 7), (6, 11), (6, 17), (7, 17), (9, 31), (9, 33), (9, 34),
+  (10, 34), (14, 34), (15, 33), (15, 34), (16, 33), (16, 34), (19, 33),
+  (19, 34), (20, 34), (21, 33), (21, 34), (23, 33), (23, 34), (24, 26),
+  (24, 28), (24, 30), (24, 33), (24, 34), (25, 26), (25, 28), (25, 32),
+  (26, 32), (27, 30), (27, 34), (28, 34), (29, 32), (29, 34), (30, 33),
+  (30, 34), (31, 33), (31, 34), (32, 33), (32, 34), (33, 34),
+]
+
+// The Petersen graph (NetworkX petersen_graph, shifted to 1..10).
+const petersenPairs = [
+  (1, 2), (1, 5), (1, 6), (2, 3), (2, 7), (3, 4), (3, 8), (4, 5), (4, 9),
+  (5, 10), (6, 8), (6, 9), (7, 9), (7, 10), (8, 10),
+]
+
+let karate = simpleGraph(34, karatePairs)
+let karateAdj = adjacency(karate)
+let petersen = simpleGraph(10, petersenPairs)
+let petersenAdj = adjacency(petersen)
+
+// The generator itself, against Python: lcg(1, 5).
+check("lcg", lcg(1, 5), [16838, 5758, 10113, 17515, 31051])
+check("karate size", (karate.n, length(karate.edges)), (34, 78))
+// Handshake lemma: the degrees add up to twice the number of edges.
+check("karate handshake", sum(degrees(karateAdj)), 2 * 78)
+check("karate max degree", max(degrees(karateAdj)), 17) // vertex 34, NetworkX degree
+
+// ---------------------------------------------------------------------------
+// A binary min-heap of (key, item) pairs, the priority queue of Dijkstra,
+// Prim and the lexicographic topological sort
+// ---------------------------------------------------------------------------
+
+type MinHeap = object{keys: array<number>, items: array<integer>, size: integer}
+
+function minHeap(capacity: integer) -> MinHeap {
+  MinHeap(
+    keys: arrayFrom(repeat(0, capacity), "number"),
+    items: arrayFrom(repeat(0, capacity), "integer"),
+    size: 0,
+  )
+}
+
+function heapSwap(h: MinHeap, i: integer, j: integer) {
+  let (k, x) = (h.keys[i], h.items[i])
+  h.keys[i] = h.keys[j]
+  h.items[i] = h.items[j]
+  h.keys[j] = k
+  h.items[j] = x
+}
+
+// Order on (key, item): the item breaks ties, so the pops are deterministic.
+function before(h: MinHeap, i: integer, j: integer) -> boolean {
+  h.keys[i] < h.keys[j] or (h.keys[i] == h.keys[j] and h.items[i] < h.items[j])
+}
+
+function heapPush(h: MinHeap, key: number, item: integer) {
+  h.size = h.size + 1
+  h.keys[h.size] = key
+  h.items[h.size] = item
+  let i = h.size
+  while i > 1 and before(h, i, floor(i / 2)) {
+    heapSwap(h, i, floor(i / 2))
+    i = floor(i / 2)
+  }
+}
+
+function heapPop(h: MinHeap) -> tuple<number, integer> {
+  let top = (h.keys[1], h.items[1])
+  heapSwap(h, 1, h.size)
+  h.size = h.size - 1
+  let i = 1
+  let done = false
+  while not done {
+    let smallest = i
+    for c in [2i, 2i + 1] {
+      if c <= h.size and before(h, c, smallest) { smallest = c }
+    }
+    if smallest == i {
+      done = true
+    } else {
+      heapSwap(h, i, smallest)
+      i = smallest
+    }
+  }
+  top
+}
+
+// Heapsort as a check of the heap: the pops come out in order.
+let hs = minHeap(10)
+for x in [5, 3, 9, 1, 7, 1 / 2, 8, 2] { heapPush(hs, x, 0) }
+// workaround (CE-3190): a comprehension or map with side effects given to a
+// function stays lazy and its `==` stays undecided, so list it first.
+check("heap order", listFrom([heapPop(hs)[1] for _ in 1..8]), [
+  1 / 2,
+  1,
+  2,
+  3,
+  5,
+  7,
+  8,
+  9,
+])
+
+// ---------------------------------------------------------------------------
+// Traversals: breadth-first and depth-first search
+// ---------------------------------------------------------------------------
+
+/// Hop distances from s (-1 for an unreachable vertex), and the visit order.
+function bfs(adj: list, s: integer) -> tuple<list<integer>, list<integer>> {
+  let n = length(adj)
+  let dist = arrayFrom(repeat(-1, n), "integer<-1..1000000>")
+  let queue = arrayFrom(repeat(0, n), "integer<0..1000000>")
+  dist[s] = 0
+  queue[1] = s
+  let (head, tail) = (1, 1)
+  while head <= tail {
+    let u = queue[head]
+    head += 1
+    for (v, _) in adj[u] {
+      if dist[v] == -1 {
+        dist[v] = dist[u] + 1
+        tail += 1
+        queue[tail] = v
+      }
+    }
+  }
+  (listFrom(dist), listFrom(queue)[1..tail])
+}
+
+/// Depth-first preorder from s, iterative, neighbours in adjacency order.
+function dfsPreorder(adj: list, s: integer) -> list<integer> {
+  let seen = arrayFrom(repeat(0, length(adj)), "integer<0..1>")
+  let stack = [s]
+  let order = []
+  while length(stack) > 0 {
+    let u = last(stack)
+    stack = most(stack)
+    if seen[u] == 0 {
+      seen[u] = 1
+      order = [...order, u]
+      // Push in reverse, so that the first neighbour is visited first.
+      for (v, _) in reverse(adj[u]) {
+        if seen[v] == 0 { stack = [...stack, v] }
+      }
+    }
+  }
+  order
+}
+
+/// The connected components of an undirected graph, each one sorted.
+function components(adj: list) -> list<list<integer>> {
+  let label = arrayFrom(repeat(0, length(adj)), "integer<0..1000000>")
+  let comps = []
+  for s in 1..length(adj) {
+    if label[s] == 0 {
+      let comp = sort(dfsPreorder(adj, s))
+      for v in comp { label[v] = length(comps) + 1 }
+      comps = [...comps, comp]
+    }
+  }
+  comps
+}
+
+let (kDist, kOrder) = bfs(karateAdj, 1)
+// NetworkX: single_source_shortest_path_length(karate, 0).
+check("karate bfs sum", sum(kDist), 58)
+check("karate bfs eccentricity of 1", max(kDist), 3)
+check("karate bfs at distance 2", count(kDist, d => d == 2), 9)
+check("karate bfs visits all", sort(kOrder), [...1..34])
+// The diameter is the largest eccentricity: NetworkX diameter(karate) is 5.
+check("karate diameter", max([max(bfs(karateAdj, s)[1]) for s in 1..34]), 5)
+// Petersen: diameter 2 (NetworkX), and 1 + 3 + 6 vertices at distances 0, 1, 2.
+let pDist = bfs(petersenAdj, 1)[1]
+check(
+  "petersen distance profile",
+  [count(pDist, d => d == k) for k in 0..2],
+  [1, 3, 6],
+)
+check("dfs preorder petersen", dfsPreorder(petersenAdj, 1), [
+  1, 2, 3, 4, 5, 10, 7, 9, 6, 8,
+])
+check("karate connected", length(components(karateAdj)), 1)
+
+// ---------------------------------------------------------------------------
+// Shortest paths
+// ---------------------------------------------------------------------------
+
+/// The result of a single-pair query.
+type Route = route(dist: number, path: list<integer>) | unreachable
+
+/// Dijkstra from s, with lazy deletion from the heap. Returns the distances
+/// (oo when unreachable) and the predecessor of each vertex (0 for none).
+function dijkstra(adj: list, s: integer) -> tuple<list<number>, list<integer>> {
+  let n = length(adj)
+  let dist = arrayFrom(repeat(oo, n), "number")
+  let prev = arrayFrom(repeat(0, n), "integer<0..1000000>")
+  let done = arrayFrom(repeat(0, n), "integer<0..1>")
+  let pq = minHeap(n + sum(degrees(adj)))
+  dist[s] = 0
+  heapPush(pq, 0, s)
+  while pq.size > 0 {
+    let (d, u) = heapPop(pq)
+    if done[u] == 0 {
+      done[u] = 1
+      for (v, w) in adj[u] {
+        if d + w < dist[v] {
+          dist[v] = d + w
+          prev[v] = u
+          heapPush(pq, d + w, v)
+        }
+      }
+    }
+  }
+  (listFrom(dist), listFrom(prev))
+}
+
+function pathTo(prev: list<integer>, s: integer, t: integer) -> list<integer> {
+  let path = [t]
+  while path[1] != s { path = [prev[path[1]], ...path] }
+  path
+}
+
+function shortestRoute(adj: list, s: integer, t: integer) -> Route {
+  let (dist, prev) = dijkstra(adj, s)
+  if dist[t] == oo { unreachable() } else { route(dist[t], pathTo(prev, s, t)) }
+}
+
+function describe(r: Route) -> string {
+  match r {
+    route(d, p) => "{d}: {stringJoin(map(String, p), " → ")}"
+    unreachable() => "unreachable"
+  }
+}
+
+/// Bellman-Ford: the distances from s, or the report of a negative cycle
+/// reachable from s.
+type Relaxation = distances(d: list<number>) | negativeCycle(at: integer)
+
+function bellmanFord(g: Graph, s: integer) -> Relaxation {
+  let dist = arrayFrom(repeat(oo, g.n), "number")
+  dist[s] = 0
+  for round in 1..g.n - 1 {
+    for e in g.edges {
+      if dist[e.u] + e.w < dist[e.v] { dist[e.v] = dist[e.u] + e.w }
+    }
+  }
+  // One more round: any further improvement lies on a negative cycle.
+  let culprit = 0
+  for e in g.edges { if dist[e.u] + e.w < dist[e.v] { culprit = e.v } }
+  negativeCycle(culprit) if culprit > 0 else distances(listFrom(dist))
+}
+
+/// Floyd-Warshall on a list of rows, each row an array updated in place.
+function floydWarshall(g: Graph) -> list<list<number>> {
+  let d =
+    [arrayFrom([0 if i == j else oo for j in 1..g.n], "number") for i in 1..g.n]
+  for e in g.edges { d[e.u][e.v] = min(d[e.u][e.v], e.w) }
+  for k in 1..g.n {
+    let dk = d[k]
+    for i in 1..g.n {
+      let di = d[i]
+      let dik = di[k]
+      if dik < oo {
+        for j in 1..g.n { if dik + dk[j] < di[j] { di[j] = dik + dk[j] } }
+      }
+    }
+  }
+  map(row => listFrom(row), d)
+}
+
+// W: 40 vertices, 116 directed edges, weights 1..20 (seed 7). NetworkX
+// collapses the 9 parallel edges to the lightest one; the algorithms here
+// see all of them, which gives the same distances.
+let W = Graph(40, true, randomEdges(7, 40, 120, 20))
+let wAdj = adjacency(W)
+check("W edge count", length(W.edges), 116)
+let (wDist, wPrev) = dijkstra(wAdj, 1)
+let reached = filter(wDist, d => d < oo)
+// NetworkX single_source_dijkstra_path_length(W, 1).
+check("dijkstra reached", length(reached), 39)
+check("dijkstra total", sum(reached), 1909)
+check("dijkstra farthest", max(reached), 112)
+check(
+  "dijkstra route 1->40",
+  describe(shortestRoute(wAdj, 1, 40)),
+  "17: 1 → 13 → 24 → 40",
+)
+let lonely = indexOf(wDist, oo)
+check("dijkstra unreachable", shortestRoute(wAdj, 1, lonely), unreachable())
+// The hop count of BFS on the same digraph: NetworkX shortest_path_length.
+let wHops = filter(bfs(wAdj, 1)[1], h => h >= 0)
+check("W bfs hops", (sum(wHops), max(wHops)), (209, 11))
+
+// Bellman-Ford agrees with Dijkstra on nonnegative weights.
+check("bellman-ford = dijkstra", bellmanFord(W, 1), distances(wDist))
+
+// NB: 22 edges with weights in -2..6 (seed 5, w - 3), no negative cycle.
+let NB =
+  Graph(12, true, map(e => Edge(e.u, e.v, e.w - 3), randomEdges(5, 12, 24, 9)))
+// NetworkX single_source_bellman_ford_path_length(NB, 1); 3 and 6 unreachable.
+check(
+  "bellman-ford negative weights",
+  bellmanFord(NB, 1),
+  distances([0, 1, oo, 2, 9, oo, 0, 6, 8, 3, 2, 3]),
+)
+// Adding 10 -> 1 with weight -10 closes the cycle 1 -> 10 -> 1 of weight -7
+// (NetworkX negative_edge_cycle is True).
+let NBc = Graph(12, true, [...NB.edges, Edge(10, 1, -10)])
+let cyc = match bellmanFord(NBc, 1) {
+  negativeCycle(v) => true
+  distances(_) => false
+}
+check("bellman-ford negative cycle", cyc, true)
+
+// F: 15 vertices, 45 random edges, weights 1..9 (seed 11).
+let F = Graph(15, true, randomEdges(11, 15, 45, 9))
+let fw = floydWarshall(F)
+let finite = [x for row in fw, x in row if x < oo]
+// NetworkX floyd_warshall(F): 198 finite pairs (diagonal included).
+check("floyd-warshall pairs", length(finite), 198)
+check("floyd-warshall sum", sum(finite), 2046)
+check("floyd-warshall max", (max(finite), fw[1][15]), (33, 6))
+// Each row of Floyd-Warshall is the Dijkstra vector of that source (four samples).
+let fAdj = adjacency(F)
+check(
+  "floyd-warshall = dijkstra",
+  all([fw[s] == dijkstra(fAdj, s)[1] for s in [1, 5, 9, 15]]),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// Directed acyclic graphs
+// ---------------------------------------------------------------------------
+
+/// Kahn's algorithm with a min-heap: the lexicographically smallest
+/// topological order, as NetworkX lexicographical_topological_sort. Gives
+/// `missing` when the graph has a cycle.
+function topoSort(g: Graph) {
+  let indeg = arrayFrom(repeat(0, g.n), "integer<0..1000000>")
+  for e in g.edges { indeg[e.v] += 1 }
+  let adj = adjacency(g)
+  let pq = minHeap(g.n)
+  for v in 1..g.n { if indeg[v] == 0 { heapPush(pq, v, v) } }
+  let order = []
+  while pq.size > 0 {
+    let (_, u) = heapPop(pq)
+    order = [...order, u]
+    for (v, _) in adj[u] {
+      indeg[v] -= 1
+      if indeg[v] == 0 { heapPush(pq, v, v) }
+    }
+  }
+  order if length(order) == g.n else missing
+}
+
+/// The number of topological orders, by dynamic programming over the
+/// subsets of placed vertices (a subset is a bit mask: vertex v is bit v-1).
+function countTopoOrders(g: Graph) -> integer {
+  // pred[v]: the mask of the vertices that must come before v.
+  let pred =
+    [sum([2^(e.u - 1) for e in setFrom(g.edges) if e.v == v]) for v in 1..g.n]
+  let ways = arrayFrom(repeat(0, 2^g.n), "integer")
+  ways[1] = 1 // index mask + 1: the empty set
+  for mask in 0..2^g.n - 1 {
+    let w = ways[mask + 1]
+    if w > 0 {
+      for v in 1..g.n {
+        let bit = 2^(v - 1)
+        let placed = floor(mask / bit) % 2 == 1
+        // pred[v] is a subset of mask when the union adds nothing.
+        if not placed and bitUnion(mask, pred[v]) == mask {
+          ways[mask + bit + 1] += w
+        }
+      }
+    }
+  }
+  ways[2^g.n]
+}
+
+/// The union of two bit masks, digit by digit in base 2.
+function bitUnion(a: integer, b: integer) -> integer {
+  let (x, y, r, p) = (a, b, 0, 1)
+  while x > 0 or y > 0 {
+    if x % 2 == 1 or y % 2 == 1 { r += p }
+    (x, y, p) := (floor(x / 2), floor(y / 2), 2p)
+  }
+  r
+}
+
+/// The number of edges of the longest path, by relaxation in topological order.
+function longestPath(g: Graph) -> integer {
+  let len = arrayFrom(repeat(0, g.n), "integer")
+  let adj = adjacency(g)
+  for u in topoSort(g) {
+    for (v, _) in adj[u] { len[v] = max(len[v], len[u] + 1) }
+  }
+  max(listFrom(len))
+}
+
+// D12: the random pairs of seed 9 on 12 vertices, each pointed from the
+// larger vertex to the smaller, so the graph is acyclic.
+let D12 = Graph(
+  12,
+  true,
+  map(e => Edge(max(e.u, e.v), min(e.u, e.v), 1), randomEdges(9, 12, 20, 1)),
+)
+let D8 = Graph(
+  8,
+  true,
+  map(e => Edge(max(e.u, e.v), min(e.u, e.v), 1), randomEdges(9, 8, 12, 1)),
+)
+// NetworkX lexicographical_topological_sort.
+check("topo sort D12", topoSort(D12), [6, 3, 10, 11, 9, 12, 4, 8, 1, 5, 2, 7])
+check("topo sort D8", topoSort(D8), [4, 5, 8, 7, 6, 2, 3, 1])
+// NetworkX: sum(1 for _ in all_topological_sorts(D8)) is 87.
+check("topo order count D8", countTopoOrders(D8), 87)
+check("longest path D12", longestPath(D12), 4) // NetworkX dag_longest_path_length
+check("topo sort of a cycle", isMissing(topoSort(NBc)), true)
+// Count check by a formula: an edgeless graph on 5 vertices has 5! orders.
+check("topo order count, no edges", countTopoOrders(Graph(5, true, [])), 5!)
+
+// ---------------------------------------------------------------------------
+// Strongly connected components (Tarjan)
+// ---------------------------------------------------------------------------
+
+function tarjanSCC(adj: list) -> list<list<integer>> {
+  let n = length(adj)
+  let index = arrayFrom(repeat(0, n), "integer<0..1000000>")
+  let low = arrayFrom(repeat(0, n), "integer<0..1000000>")
+  let onStack = arrayFrom(repeat(0, n), "integer<0..1>")
+  let stack = arrayFrom(repeat(0, n), "integer<0..1000000>")
+  let top = 0
+  let counter = 0
+  let comps = []
+  function visit(u) {
+    counter += 1
+    index[u] = counter
+    low[u] = counter
+    top += 1
+    stack[top] = u
+    onStack[u] = 1
+    for (v, _) in adj[u] {
+      if index[v] == 0 {
+        visit(v)
+        low[u] = min(low[u], low[v])
+      } else if onStack[v] == 1 {
+        low[u] = min(low[u], index[v])
+      }
+    }
+    if low[u] == index[u] {
+      // u is the root of a component: pop it off the stack.
+      let comp = []
+      let w = 0
+      while w != u {
+        w = stack[top]
+        top -= 1
+        onStack[w] = 0
+        comp = [...comp, w]
+      }
+      comps = [...comps, sort(comp)]
+    }
+  }
+  for v in 1..n { if index[v] == 0 { visit(v) } }
+  comps
+}
+
+// S: 30 vertices, 40 random arcs (seed 3). NetworkX
+// strongly_connected_components: 16 components, one of 15 vertices.
+let S = Graph(30, true, randomEdges(3, 30, 40, 1))
+let sccs = tarjanSCC(adjacency(S))
+check("scc count", length(sccs), 16)
+check("scc sizes", sort(map(c => length(c), sccs)), [...repeat(1, 15), 15])
+check("scc largest", first(sort(sccs, (a, b) => length(a) > length(b))), [
+  3, 4, 5, 7, 8, 10, 11, 13, 15, 16, 17, 23, 24, 25, 29,
+])
+// W has one vertex that cannot be reached from the rest (NetworkX: sizes 1, 39).
+check("scc W", sort(map(c => length(c), tarjanSCC(wAdj))), [1, 39])
+// A DAG has only singleton components.
+check("scc of a DAG", length(tarjanSCC(adjacency(D12))), 12)
+
+// ---------------------------------------------------------------------------
+// Minimum spanning trees: Kruskal with union-find, Prim with the heap
+// ---------------------------------------------------------------------------
+
+/// A disjoint-set forest with path halving and union by size.
+type DisjointSets = object{parent: array<integer>, size: array<integer>}
+
+function disjointSets(n: integer) -> DisjointSets {
+  DisjointSets(
+    parent: arrayFrom(1..n, "integer"),
+    size: arrayFrom(repeat(1, n), "integer"),
+  )
+}
+
+function findRoot(ds: DisjointSets, x: integer) -> integer {
+  let y = x
+  while ds.parent[y] != y {
+    ds.parent[y] = ds.parent[ds.parent[y]]
+    y = ds.parent[y]
+  }
+  y
+}
+
+/// Merge the sets of a and b; false when they were already one set.
+function union(ds: DisjointSets, a: integer, b: integer) -> boolean {
+  let (ra, rb) = (findRoot(ds, a), findRoot(ds, b))
+  if ra == rb {
+    false
+  } else {
+    let (big, small) = (ra, rb) if ds.size[ra] >= ds.size[rb] else (rb, ra)
+    ds.parent[small] = big
+    ds.size[big] += ds.size[small]
+    true
+  }
+}
+
+function kruskal(g: Graph) -> list<Edge> {
+  let ds = disjointSets(g.n)
+  let byWeight = sort(g.edges, (a, b) => a.w < b.w)
+  // workaround (CE-3190): the filter has a side effect, so list it
+  listFrom(filter(byWeight, e => union(ds, e.u, e.v)))
+}
+
+function prim(g: Graph) -> number {
+  let adj = adjacency(g)
+  let inTree = arrayFrom(repeat(0, g.n), "integer<0..1>")
+  let pq = minHeap(2 * length(g.edges) + 1)
+  heapPush(pq, 0, 1)
+  let total = 0
+  while pq.size > 0 {
+    let (w, u) = heapPop(pq)
+    if inTree[u] == 0 {
+      inTree[u] = 1
+      total += w
+      for (v, wv) in adj[u] { if inTree[v] == 0 { heapPush(pq, wv, v) } }
+    }
+  }
+  total
+}
+
+// M: 25 vertices, random edges (seed 13) with the EXACT weights 1/k,
+// k in 1..12. NetworkX minimum_spanning_tree with Fraction weights.
+let M = Graph(
+  25,
+  false,
+  map(e => Edge(e.u, e.v, 1 / e.w), randomEdges(13, 25, 70, 12)),
+)
+let mst = kruskal(M)
+check("kruskal edge count", length(mst), 24)
+check("kruskal weight", sum(map(e => e.w, mst)), 65101 / 27720)
+check("prim weight", prim(M), 65101 / 27720)
+// The maximum spanning tree is the minimum one for the negated weights
+// (NetworkX maximum_spanning_tree, parallel edges keeping the heavier one).
+let Mneg = Graph(25, false, map(e => Edge(e.u, e.v, -e.w), M.edges))
+check("maximum spanning tree", -sum(map(e => e.w, kruskal(Mneg))), 64 / 7)
+// Cayley: a spanning tree of the unit-weight K5 has 4 edges and weight 4.
+let K5 = simpleGraph(5, [(i, j) for i in 1..5, j in 1..5 if i < j])
+check("kruskal K5", (length(kruskal(K5)), prim(K5)), (4, 4))
+
+// ---------------------------------------------------------------------------
+// Maximum flow (Edmonds-Karp) and minimum cut
+// ---------------------------------------------------------------------------
+
+type alias FlowResult = record{value: number, sourceSide: list<integer>, cut: number}
+
+/// Edmonds-Karp on a residual capacity matrix (a list of arrays). Parallel
+/// arcs add their capacities.
+function maxFlow(g: Graph, s: integer, t: integer) -> FlowResult {
+  let n = g.n
+  let cap = [arrayFrom(repeat(0, n), "number") for _ in 1..n]
+  for e in g.edges { cap[e.u][e.v] += e.w }
+  let flow = 0
+  let parent = arrayFrom(repeat(0, n), "integer<0..1000000>")
+  // Breadth-first search in the residual graph; true when t is reached.
+  function augmentingPath() {
+    for v in 1..n { parent[v] = 0 }
+    parent[s] = s
+    let queue = [s]
+    while length(queue) > 0 and parent[t] == 0 {
+      let u = first(queue)
+      queue = rest(queue)
+      for v in 1..n {
+        if parent[v] == 0 and cap[u][v] > 0 {
+          parent[v] = u
+          queue = [...queue, v]
+        }
+      }
+    }
+    parent[t] != 0
+  }
+  while augmentingPath() {
+    // The bottleneck along the path, then push it.
+    let b = oo
+    let v = t
+    while v != s {
+      b = min(b, cap[parent[v]][v])
+      v = parent[v]
+    }
+    v = t
+    while v != s {
+      let u = parent[v]
+      cap[u][v] -= b
+      cap[v][u] += b
+      v = u
+    }
+    flow += b
+  }
+  // After the last search, the labelled vertices are the source side.
+  let side = listFrom(filter(1..n, v => parent[v] != 0))
+  let cut = sum([e.w for e in g.edges if e.u in side and not (e.v in side)])
+  {value: flow, sourceSide: side, cut}
+}
+
+// CLRS figure 24.6 (s = 1, t = 6): maximum flow 23 (NetworkX agrees, and
+// its minimum_cut gives the source side {1, 2, 3, 5}).
+let clrs = Graph(6, true, [
+  Edge(1, 2, 16),
+  Edge(1, 3, 13),
+  Edge(2, 4, 12),
+  Edge(3, 2, 4),
+  Edge(2, 3, 10),
+  Edge(3, 5, 14),
+  Edge(4, 3, 9),
+  Edge(5, 4, 7),
+  Edge(4, 6, 20),
+  Edge(5, 6, 4),
+])
+let fc = maxFlow(clrs, 1, 6)
+check("CLRS max flow", fc.value, 23)
+check("CLRS min cut", (fc.cut, fc.sourceSide), (23, [1, 2, 3, 5]))
+
+// R: 20 vertices, random arcs with capacities 1..15 (seed 21).
+let fr = maxFlow(Graph(20, true, randomEdges(21, 20, 80, 15)), 1, 20)
+// NetworkX maximum_flow_value 5; minimum_cut source side: all but 14 and 20.
+check("random max flow = min cut", (fr.value, fr.cut), (5, 5))
+check("random cut side", fr.sourceSide, filter(1..20, v => v != 14 and v != 20))
+
+// The same CLRS network with capacities given in mixed units of volume
+// flow: the values are those of figure 24.6, in litres per second.
+let pipes = [
+  (1, 2, 960 L/min), (1, 3, 13 L/s), (2, 4, 0.012 m^3/s), (3, 2, 4 L/s),
+  (2, 3, 600 L/min), (3, 5, 14 L/s), (4, 3, 9 L/s), (5, 4, 0.007 m^3/s),
+  (4, 6, 20 L/s), (5, 6, 240 L/min),
+]
+let litres =
+  map(((u, v, q)) => Edge(u, v, unitConvert(q, "L/s") / (1 L/s)), pipes)
+check("max flow with units", maxFlow(Graph(6, true, litres), 1, 6).value, 23)
+
+// ---------------------------------------------------------------------------
+// Bipartite graphs and matchings
+// ---------------------------------------------------------------------------
+
+/// A two-colouring of an undirected graph by BFS, or `missing` when an odd
+/// cycle makes one impossible.
+function twoColouring(adj: list) {
+  let n = length(adj)
+  let colour = arrayFrom(repeat(-1, n), "integer<-1..1>")
+  let ok = true
+  for s in 1..n {
+    if colour[s] == -1 {
+      colour[s] = 0
+      let queue = [s]
+      while length(queue) > 0 {
+        let u = first(queue)
+        queue = rest(queue)
+        for (v, _) in adj[u] {
+          if colour[v] == -1 {
+            colour[v] = 1 - colour[u]
+            queue = [...queue, v]
+          } else if colour[v] == colour[u] {
+            ok = false
+          }
+        }
+      }
+    }
+  }
+  listFrom(colour) if ok else missing
+}
+
+/// Kuhn's augmenting-path algorithm: the size of a maximum matching between
+/// the left vertices 1..nl and the right vertices 1..nr.
+// workaround: `count` is given a function literal that calls `tryAugment`, which
+// stores into the arrays of its host, so the host needs `scope`.
+function kuhnMatching(nl: integer, nr: integer, pairs: list) any -> integer {
+  let right = [[v for (u, v) in pairs if u == l] for l in 1..nl]
+  let matchOf = arrayFrom(repeat(0, nr), "integer<0..1000000>")
+  let stamp = arrayFrom(repeat(0, nr), "integer<0..1000000>")
+  function tryAugment(l, round) {
+    let found = false
+    for r in right[l] {
+      if not found and stamp[r] != round {
+        stamp[r] = round
+        if matchOf[r] == 0 or tryAugment(matchOf[r], round) {
+          matchOf[r] = l
+          found = true
+        }
+      }
+    }
+    found
+  }
+  count(1..nl, l => tryAugment(l, l))
+}
+
+/// The same matching as a unit-capacity flow: source 1, left 2..nl+1,
+/// right nl+2..nl+nr+1, sink nl+nr+2.
+function flowMatching(nl: integer, nr: integer, pairs: list) -> number {
+  let t = nl + nr + 2
+  let arcs = [
+    ...[Edge(1, l + 1, 1) for l in 1..nl],
+    ...[Edge(u + 1, nl + 1 + v, 1) for (u, v) in setFrom(pairs)],
+    ...[Edge(nl + 1 + r, t, 1) for r in 1..nr],
+  ]
+  maxFlow(Graph(t, true, arcs), 1, t).value
+}
+
+// B: left and right 1..15, 40 random pairs (seed 17; pairs with u == v
+// dropped). NetworkX hopcroft_karp_matching: 13 pairs.
+let bPairs = map(e => (e.u, e.v), randomEdges(17, 15, 40, 1))
+check("kuhn matching", kuhnMatching(15, 15, bPairs), 13)
+check("matching as flow", flowMatching(15, 15, bPairs), 13)
+// NetworkX is_bipartite: karate and Petersen no, the 4 x 5 grid yes.
+let grid = simpleGraph(20, [
+  ...[(5r + c, 5r + c + 1) for r in 0..3, c in 1..4],
+  ...[(5r + c, 5r + c + 5) for r in 0..2, c in 1..5],
+])
+check("bipartite karate", isMissing(twoColouring(karateAdj)), true)
+check("bipartite petersen", isMissing(twoColouring(petersenAdj)), true)
+let gridColours = twoColouring(adjacency(grid))
+check("bipartite grid", count(gridColours, c => c == 0), 10)
+// A 4 x 5 grid has a perfect matching: 10 pairs (NetworkX max_weight_matching).
+let gl = filter(1..20, v => gridColours[v] == 0)
+let gr = filter(1..20, v => gridColours[v] == 1)
+let gridPairs = [
+  (indexOf(gl, e.u), indexOf(gr, e.v)) if gridColours[e.u] == 0 else (
+    indexOf(gl, e.v),
+    indexOf(gr, e.u),
+  )
+  for e in grid.edges
+]
+check("grid perfect matching", kuhnMatching(10, 10, gridPairs), 10)
+
+// ---------------------------------------------------------------------------
+// Bridges and articulation points
+// ---------------------------------------------------------------------------
+
+type alias CutStructure = record{bridges: list, articulation: list<integer>}
+
+/// Hopcroft-Tarjan low-link DFS on an undirected simple graph.
+function cutStructure(adj: list) -> CutStructure {
+  let n = length(adj)
+  let disc = arrayFrom(repeat(0, n), "integer<0..1000000>")
+  let low = arrayFrom(repeat(0, n), "integer<0..1000000>")
+  let timer = 0
+  let bridges = []
+  let cutVertex = arrayFrom(repeat(0, n), "integer<0..1>")
+  function dfs(u, parent) {
+    timer += 1
+    disc[u] = timer
+    low[u] = timer
+    let children = 0
+    for (v, _) in adj[u] {
+      if disc[v] == 0 {
+        children += 1
+        dfs(v, u)
+        low[u] = min(low[u], low[v])
+        if low[v] > disc[u] { bridges = [...bridges, (min(u, v), max(u, v))] }
+        if parent != 0 and low[v] >= disc[u] { cutVertex[u] = 1 }
+      } else if v != parent {
+        low[u] = min(low[u], disc[v])
+      }
+    }
+    if parent == 0 and children > 1 { cutVertex[u] = 1 }
+  }
+  for s in 1..n { if disc[s] == 0 { dfs(s, 0) } }
+  {
+    bridges: sort(
+      bridges,
+      (a, b) => a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]),
+    ),
+    articulation: listFrom(filter(1..n, v => cutVertex[v] == 1)),
+  }
+}
+
+// NetworkX bridges / articulation_points.
+let kc = cutStructure(karateAdj)
+check("karate bridges", kc.bridges, [(1, 12)])
+check("karate articulation points", kc.articulation, [1])
+// Lollipop (K4 on 1..4, then the path 4-5-6-7): NetworkX lollipop_graph(4, 3).
+let lolli = simpleGraph(7, [
+  (1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4), (4, 5), (5, 6), (6, 7),
+])
+let lc = cutStructure(adjacency(lolli))
+check("lollipop bridges", lc.bridges, [(4, 5), (5, 6), (6, 7)])
+check("lollipop articulation points", lc.articulation, [4, 5, 6])
+// The Petersen graph is 3-connected: no bridge, no cut vertex.
+check(
+  "petersen cut structure",
+  cutStructure(petersenAdj),
+  {bridges: [], articulation: []},
+)
+// In a tree every edge is a bridge: the spanning tree of M has 24.
+check(
+  "tree bridges",
+  length(cutStructure(adjacency(Graph(25, false, mst))).bridges),
+  24,
+)
+
+// ---------------------------------------------------------------------------
+// Vertex colouring
+// ---------------------------------------------------------------------------
+
+/// Greedy colouring in the given vertex order: each vertex takes the
+/// smallest colour (from 0) that no coloured neighbour has.
+function greedyColouring(adj: list, order: list<integer>) -> list<integer> {
+  let colour = arrayFrom(repeat(-1, length(adj)), "integer<-1..1000000>")
+  for u in order {
+    let taken = setFrom([colour[v] for (v, _) in adj[u]])
+    let c = 0
+    while c in taken { c += 1 }
+    colour[u] = c
+  }
+  listFrom(colour)
+}
+
+/// NetworkX strategy "largest_first": by decreasing degree, ties in vertex order.
+function largestFirst(adj: list) -> list<integer> {
+  let deg = degrees(adj)
+  sort(
+    1..length(adj),
+    (a, b) => deg[a] > deg[b] or (deg[a] == deg[b] and a < b),
+  )
+}
+
+function isProperColouring(adj: list, colour: list<integer>) -> boolean {
+  all([colour[u] != colour[v] for u in 1..length(adj), (v, _) in adj[u]])
+}
+
+/// The chromatic number by backtracking: the smallest k with a proper
+/// k-colouring, the vertices taken in largest-first order.
+function chromaticNumber(adj: list) -> integer {
+  let n = length(adj)
+  let order = largestFirst(adj)
+  let colour = arrayFrom(repeat(-1, n), "integer<-1..1000000>")
+  function extend(i, k) {
+    if i > n {
+      true
+    } else {
+      let u = order[i]
+      let ok = false
+      for c in 0..k - 1 {
+        if not ok and all([colour[v] != c for (v, _) in adj[u]]) {
+          colour[u] = c
+          ok = extend(i + 1, k)
+          if not ok { colour[u] = -1 }
+        }
+      }
+      ok
+    }
+  }
+  let k = 1
+  while not extend(1, k) { k += 1 }
+  k
+}
+
+let kColours = greedyColouring(karateAdj, largestFirst(karateAdj))
+// NetworkX greedy_color(karate, "largest_first") uses 5 colours.
+check("karate greedy colours", max(kColours) + 1, 5)
+check("karate greedy proper", isProperColouring(karateAdj, kColours), true)
+// Petersen: chromatic number 3 (brute force over all 3^10 colourings in Python).
+check("petersen chromatic number", chromaticNumber(petersenAdj), 3)
+// Mathematics: an odd cycle needs 3 colours, K5 needs 5, the lollipop
+// (which holds K4) needs 4, a bipartite grid 2.
+let C7 = simpleGraph(7, [(i, i % 7 + 1) for i in 1..7])
+// workaround (CE-3144): called from a `map` function literal, the store
+// `colour[u] = -1` is refused ("Expected `integer<-1..1000000>`, got `-1`").
+check(
+  "chromatic numbers",
+  [chromaticNumber(adjacency(g)) for g in [C7, K5, lolli, grid]],
+  [3, 5, 4, 2],
+)
+
+// ---------------------------------------------------------------------------
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "64 passed, 0 failed"

@@ -1,0 +1,673 @@
+// Optimization and root finding
+//
+// A tour of scipy.optimize written from the algorithms, not from scipy's
+// source: scalar roots (bisection, secant, Newton with a symbolic derivative,
+// Brent's method), scalar minimization (golden section), unconstrained
+// minimization in several variables (Nelder-Mead, steepest descent with exact
+// line search, BFGS with a backtracking Armijo line search and a symbolic
+// gradient), least squares (Levenberg-Marquardt), systems of equations
+// (Newton with a symbolic Jacobian), a global method (simulated annealing
+// driven by a seeded Park-Miller generator) and constrained minimization (the
+// augmented Lagrangian method).
+//
+// Sources of the ideas: scipy.optimize (brentq, newton, minimize_scalar,
+// minimize with Nelder-Mead and BFGS, least_squares with method="lm",
+// fsolve, dual_annealing), Nocedal and Wright, "Numerical Optimization"
+// (2nd ed.), Brent, "Algorithms for Minimization without Derivatives", and
+// Press et al., "Numerical Recipes". Expected values come from scipy
+// (brentq at xtol 1e-15, curve_fit, fsolve, minimize), from a Python loop of
+// the same random generator, or from a closed form; each literal says which.
+
+let passed = 0
+let failures = []
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkTrue(name: string, cond) scope console {
+  if isTrue(cond) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}: condition is", cond)
+  }
+}
+
+/// The result of an iterative method, as scipy's OptimizeResult.success.
+type outcome = converged(x: any, iterations: integer) | gaveUp(reason: string, last: any)
+
+/// The point of a converged result, or NaN.
+solution(r: outcome) = match r {
+  converged(x, k) => x
+  gaveUp(why, last) => NaN
+}
+iterations(r: outcome) = match r {
+  converged(x, k) => k
+  gaveUp(why, last) => -1
+}
+
+/// Counts the evaluations of an objective, as scipy's `nfev`. An object, so
+/// a closure that holds it updates the one counter.
+type counter = object{calls: integer}
+function counted(f, c: counter) {
+  (...args) => {
+    c.calls = c.calls + 1
+    f(...args)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Scalar roots
+// ---------------------------------------------------------------------------
+
+// Wallis's equation x^3 - 2x - 5 = 0, the test equation of Newton's own
+// method; its real root is 2.094551481542327 (scipy brentq, xtol 1e-15).
+wallis(x) = x^3 - 2 * x - 5
+const wallisRoot = 2.094551481542327
+
+function bisect(f, a0, b0, tol) -> outcome {
+  let a = a0
+  let b = b0
+  let fa = f(a)
+  if fa * f(b) > 0 {
+    gaveUp("no sign change", (a, b))
+  } else {
+    let k = 0
+    while b - a > tol {
+      let m = (a + b) / 2
+      let fm = f(m)
+      if fa * fm <= 0 {
+        b = m
+      } else {
+        a = m
+        fa = fm
+      }
+      k = k + 1
+    }
+    converged((a + b) / 2, k)
+  }
+}
+let rBis = bisect(wallis, 2.0, 3.0, 1e-12)
+checkNear("bisection root", solution(rBis), wallisRoot, 1e-12)
+// The interval halves at each step: ceil(log2(1 / 1e-12)) = 40 steps.
+check("bisection steps", iterations(rBis), ceil(log(1 / 1e-12, 2)))
+check(
+  "bisection without a bracket",
+  bisect(wallis, 3.0, 4.0, 1e-12),
+  gaveUp("no sign change", (3.0, 4.0)),
+)
+
+function secant(f, x0, x1, tol, maxIter = 50) -> outcome {
+  let a = x0
+  let b = x1
+  let fa = f(a)
+  let fb = f(b)
+  let k = 0
+  while abs(b - a) > tol and k < maxIter {
+    let c = b - fb * (b - a) / (fb - fa)
+    a = b
+    fa = fb
+    b = c
+    fb = f(b)
+    k = k + 1
+  }
+  if k < maxIter { converged(b, k) } else { gaveUp("too many iterations", b) }
+}
+let rSec = secant(wallis, 2.0, 3.0, 1e-13)
+checkNear("secant root", solution(rSec), wallisRoot, 1e-13)
+// Superlinear, order (1 + sqrt 5)/2: fewer than 12 iterations from [2, 3].
+checkTrue("secant iterations", iterations(rSec) < 12)
+
+// Newton's method takes the derivative from the symbolic engine: the
+// function and its derivative are written once, as a formula.
+function newton(f, x0, tol, maxIter = 50) -> outcome {
+  let df = derivative(f)
+  let x = x0
+  let k = 0
+  let step = 1
+  let trace = [x]
+  while abs(step) > tol and k < maxIter {
+    step = f(x) / df(x)
+    x = x - step
+    trace = [...trace, x]
+    k = k + 1
+  }
+  if k < maxIter {
+    converged(trace, k)
+  } else {
+    gaveUp("too many iterations", x)
+  }
+}
+let rNew = newton(wallis, 2.0, 1e-14)
+let newtonTrace = solution(rNew)
+checkNear("Newton root", newtonTrace[-1], wallisRoot, 1e-14)
+// The derivative is exact: wallis'(x) = 3x^2 - 2.
+check("symbolic derivative", D(wallis(x), x), 3x^2 - 2)
+// Quadratic convergence: e_{k+1} / e_k^2 tends to |f''(r) / (2 f'(r))| =
+// 3r / (3r^2 - 2) = 0.5629789457779005 (computed from the brentq root).
+let errs = [abs(e - wallisRoot) for e in newtonTrace] // workaround: abs(newtonTrace - r) is typed number, so errs[3] is a static error
+checkNear(
+  "Newton quadratic constant",
+  errs[4] / errs[3]^2,
+  0.5629789457779005,
+  1e-3,
+)
+
+// Kepler's equation M = E - e sin E for M = 1, e = 1/2
+// (scipy brentq: 1.4987011335178484).
+keplerEq(E) = E - 0.5 * sin(E) - 1
+checkNear(
+  "Kepler's equation",
+  solution(newton(keplerEq, 1.0, 1e-14))[-1],
+  1.4987011335178484,
+  1e-14,
+)
+
+/// Brent's method (Brent 1973, the algorithm of scipy.optimize.brentq):
+/// inverse quadratic interpolation or the secant step when it stays inside
+/// the bracket and shrinks fast enough, bisection otherwise.
+function brent(f, a0, b0, tol) -> outcome {
+  let a = a0
+  let b = b0
+  let fa = f(a)
+  let fb = f(b)
+  if fa * fb > 0 {
+    gaveUp("no sign change", (a, b))
+  } else {
+    if abs(fa) < abs(fb) {
+      (a, b) := (b, a)
+      (fa, fb) := (fb, fa)
+    }
+    let c = a
+    let fc = fa
+    let d = b - a
+    let bisected = true
+    let k = 0
+    // Stop when the bracket is small, or when an interpolation step moved
+    // by less than tol.
+    let lastStep = 1.0
+    while fb != 0 and abs(b - a) > tol and lastStep > tol and k < 100 {
+      let s = if fa != fc and fb != fc {
+        a * fb * fc / ((fa - fb) * (fa - fc))
+          + b * fa * fc / ((fb - fa) * (fb - fc))
+          + c * fa * fb / ((fc - fa) * (fc - fb))
+      } else {
+        b - fb * (b - a) / (fb - fa)
+      }
+      let lo = min((3 * a + b) / 4, b)
+      let hi = max((3 * a + b) / 4, b)
+      let reject = not (lo < s < hi)
+        or (bisected and abs(s - b) >= abs(b - c) / 2)
+        or (not bisected and abs(s - b) >= abs(c - d) / 2)
+      if reject {
+        s = (a + b) / 2
+        bisected = true
+      } else {
+        bisected = false
+      }
+      let fs = f(s)
+      lastStep = 1.0 if bisected else abs(s - b)
+      d = c
+      c = b
+      fc = fb
+      if fa * fs < 0 {
+        b = s
+        fb = fs
+      } else {
+        a = s
+        fa = fs
+      }
+      if abs(fa) < abs(fb) {
+        (a, b) := (b, a)
+        (fa, fb) := (fb, fa)
+      }
+      k = k + 1
+    }
+    converged(b, k)
+  }
+}
+let calls = counter(calls: 0)
+let countedWallis = counted(wallis, calls)
+let rBrent = brent(countedWallis, 2.0, 3.0, 1e-14)
+checkNear("Brent root", solution(rBrent), wallisRoot, 1e-14)
+// Brent needs far fewer evaluations than bisection (about 45 for this
+// tolerance): fewer than 15 (scipy's brentq uses 8).
+checkTrue("Brent evaluations", calls.calls < 15)
+// A function with a pole-like slope: x^(1/3) - 0.1 has its root at 1/1000.
+checkNear(
+  "Brent on a cube root",
+  solution(brent(x => sign(x) * abs(x)^(1 / 3) - 0.1, -1.0, 1.0, 1e-15)),
+  0.001,
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 2. Minimization in one variable: golden-section search
+// ---------------------------------------------------------------------------
+
+const invPhi = (sqrt(5) - 1) / 2
+/// Golden-section search on [a, b] for a unimodal f; each step keeps one
+/// interior point and evaluates f once.
+function golden(f, a0, b0, tol) -> outcome {
+  let a = a0
+  let b = b0
+  let r = N(invPhi)
+  let x1 = b - r * (b - a)
+  let x2 = a + r * (b - a)
+  let f1 = f(x1)
+  let f2 = f(x2)
+  let k = 0
+  while b - a > tol {
+    if f1 < f2 {
+      b = x2
+      x2 = x1
+      f2 = f1
+      x1 = b - r * (b - a)
+      f1 = f(x1)
+    } else {
+      a = x1
+      x1 = x2
+      f1 = f2
+      x2 = a + r * (b - a)
+      f2 = f(x2)
+    }
+    k = k + 1
+  }
+  converged((a + b) / 2, k)
+}
+// f(x) = x^4 - 3x^3 + 2 has f'(x) = x^2 (4x - 9): its minimum on [0, 4] is at
+// x = 9/4, exactly.
+quartic(x) = x^4 - 3 * x^3 + 2
+let rGold = golden(quartic, 0.0, 4.0, 1e-8)
+checkNear("golden section minimum", solution(rGold), 9 / 4, 1e-8)
+check("stationary point by solve", solve(D(quartic(x), x) == 0, x), [0, 9 / 4])
+// The bracket shrinks by 1/phi per step: ceil(ln(4e8) / ln(phi)) = 42 steps.
+check(
+  "golden steps",
+  iterations(rGold),
+  ceil(ln(4 / 1e-8) / ln(N(goldenRatio))),
+)
+
+// ---------------------------------------------------------------------------
+// 3. Several variables, no derivatives: Nelder-Mead
+// ---------------------------------------------------------------------------
+
+// workaround (CE-3114): without the annotation p is inferred tuple<number, number> and map(rosenbrock, simplex) is a static error
+rosenbrock(p: list<number>) = 100 * (p[2] - p[1]^2)^2 + (1 - p[1])^2
+
+/// The Nelder-Mead simplex method with the standard coefficients
+/// (reflection 1, expansion 2, contraction 1/2, shrink 1/2), as scipy.
+function nelderMead(f, x0: list, step, tol, maxIter = 400) -> outcome {
+  let n = length(x0)
+  let simplex =
+    [x0, ...[x0 + step * [1 if j == i else 0 for j in 1..n] for i in 1..n]]
+  let values: list<number> = map(f, simplex) // workaround: the comparator of sort below is typed from an untyped list
+  let k = 0
+  while k < maxIter and max(values) - min(values) > tol {
+    let order = sort(1..n + 1, (i, j) => values[i] < values[j])
+    simplex = simplex[order]
+    values = values[order]
+    let centroid = sum(simplex[1..n]) / n
+    let worst = simplex[n + 1]
+    let xr = centroid + (centroid - worst)
+    let fr = f(xr)
+    if fr < values[1] {
+      let xe = centroid + 2 * (centroid - worst)
+      let fe = f(xe)
+      if fe < fr {
+        simplex[n + 1] = xe
+        values[n + 1] = fe
+      } else {
+        simplex[n + 1] = xr
+        values[n + 1] = fr
+      }
+    } else if fr < values[n] {
+      simplex[n + 1] = xr
+      values[n + 1] = fr
+    } else {
+      let xc = centroid + (worst - centroid) / 2 if fr >= values[n + 1]
+        else centroid + (xr - centroid) / 2
+      let fc = f(xc)
+      if fc < min(fr, values[n + 1]) {
+        simplex[n + 1] = xc
+        values[n + 1] = fc
+      } else {
+        let best = simplex[1]
+        simplex = [best + (v - best) / 2 for v in simplex]
+        values = map(f, simplex)
+      }
+    }
+    k = k + 1
+  }
+  let i = indexOf(values, min(values))
+  if k < maxIter {
+    converged(simplex[i], k)
+  } else {
+    gaveUp("too many iterations", simplex[i])
+  }
+}
+let rNM = nelderMead(rosenbrock, [-1.2, 1.0], 0.1, 1e-10)
+// The minimum of Rosenbrock's function is (1, 1), where it is 0.
+checkNear("Nelder-Mead x", solution(rNM)[1], 1, 1e-4)
+checkNear("Nelder-Mead y", solution(rNM)[2], 1, 1e-4)
+// scipy's Nelder-Mead takes 85 iterations from the same start; a few hundred
+// is the usual range.
+checkTrue("Nelder-Mead iterations", 50 < iterations(rNM) < 300)
+
+// ---------------------------------------------------------------------------
+// 4. Steepest descent with exact line search on a quadratic
+// ---------------------------------------------------------------------------
+
+// f(x) = (x1^2 + kappa x2^2) / 2. From (kappa, 1), steepest descent with the
+// exact step zigzags, and f falls by ((kappa - 1)/(kappa + 1))^2 per step,
+// the worst case of Kantorovich's bound (Nocedal-Wright, Theorem 3.3). The
+// whole computation is exact rational arithmetic.
+const kappa = 10
+const Aq = [[1, 0], [0, kappa]]
+function quadF(p) {
+  let Ap: list<number> = dot(Aq, p) // workaround (CE-3080): dot(p, dot(Aq, p)) is a static error
+  dot(p, Ap) / 2
+}
+function steepest(p0, steps: integer) {
+  let p = p0
+  let fs = [quadF(p)]
+  for k in 1..steps {
+    let g: list<number> = dot(Aq, p) // workaround (CE-3080): the static check rejects the `value` result of dot as an argument
+    let Ag: list<number> = dot(Aq, g)
+    let alpha = dot(g, g) / dot(g, Ag)
+    p = p - alpha * g
+    fs = [...fs, quadF(p)]
+  }
+  fs
+}
+let fSteep = steepest([kappa, 1], 6)
+check(
+  "Kantorovich ratio, exact",
+  [fSteep[k + 1] / fSteep[k] for k in 1..6],
+  repeat(((kappa - 1) / (kappa + 1))^2, 6),
+)
+check("first value", fSteep[1], 55)
+
+// ---------------------------------------------------------------------------
+// 5. BFGS with a symbolic gradient and an Armijo line search
+// ---------------------------------------------------------------------------
+
+/// An objective written as a formula in the symbols of `vars`; the gradient
+/// is derived once, symbolically.
+type objective = record{expr: any, vars: list, grad: list}
+function objective(expr: any, vars: list) {
+  {expr, vars, grad: jacobianMatrix([expr], vars)[1]}
+}
+// workaround (CE-3160): the left side of a Rule is read when it is a loop
+// variable, not when it is vars[i]
+function evalAt(e, vars: list, p: list) {
+  replaceAll(e, [Rule(s, q) for (s, q) in zip(vars, p)])
+}
+valueAt(ob: objective, p: list) = evalAt(ob.expr, ob.vars, p)
+gradAt(ob: objective, p: list) = evalAt(ob.grad, ob.vars, p)
+
+function outer(u: list, v: list) { [[a * b for b in v] for a in u] }
+function eye(n: integer) { [[1 if i == j else 0 for j in 1..n] for i in 1..n] }
+
+/// BFGS (Nocedal-Wright, Algorithm 6.1) on the inverse Hessian H, with a
+/// backtracking line search on the Armijo condition (c1 = 1e-4).
+function bfgs(ob: objective, x0: list, gtol, maxIter = 200) -> outcome {
+  let n = length(x0)
+  let x = x0
+  let fx = valueAt(ob, x)
+  let g = gradAt(ob, x)
+  let H = eye(n)
+  let k = 0
+  while norm(g) > gtol and k < maxIter {
+    let p: list<number> = -dot(H, g) // workaround (CE-3080): the static check rejects the `value` result of dot as an argument
+    let alpha = 1.0
+    let fNew = valueAt(ob, x + alpha * p)
+    while fNew > fx + 1e-4 * alpha * dot(g, p) and alpha > 1e-10 {
+      alpha = alpha / 2
+      fNew = valueAt(ob, x + alpha * p)
+    }
+    let s: list<number> = alpha * p
+    let xNew = x + s
+    let gNew = gradAt(ob, xNew)
+    let y = gNew - g
+    let sy = dot(s, y)
+    if sy > 1e-12 {
+      let rho = 1 / sy
+      let V = eye(n) - rho * outer(s, y)
+      let VH: list<list<number>> = dot(V, H) // workaround (CE-3080): dot(dot(V, H), ...) is a static error
+      H = dot(VH, transpose(V)) + rho * outer(s, s)
+    }
+    x = xNew
+    fx = fNew
+    g = gNew
+    k = k + 1
+  }
+  if k < maxIter { converged(x, k) } else { gaveUp("too many iterations", x) }
+}
+let rosen = objective(100 * (v - u^2)^2 + (1 - u)^2, [u, v])
+// The gradient, derived symbolically:
+// (-400 u (v - u^2) - 2 (1 - u), 200 (v - u^2)).
+check("Rosenbrock gradient", expand(rosen.grad[2]), expand(200 * (v - u^2)))
+checkNear("gradient at (1, 1)", norm(gradAt(rosen, [1, 1])), 0, 0)
+let rB = bfgs(rosen, [-1.2, 1.0], 1e-8)
+checkNear("BFGS x", solution(rB)[1], 1, 1e-7)
+checkNear("BFGS y", solution(rB)[2], 1, 1e-7)
+// scipy's BFGS (with a Wolfe line search) needs 32 iterations; with Armijo
+// backtracking the count is of the same order.
+checkTrue("BFGS iterations", iterations(rB) < 100)
+
+// ---------------------------------------------------------------------------
+// 6. Least squares: Levenberg-Marquardt
+// ---------------------------------------------------------------------------
+
+// Data: y = 2.5 exp(-1.3 t) + 0.5 plus a deterministic ripple
+// 0.02 sin(7 t), at t = 0, 0.2, ..., 2.
+let ts = (0..10) / 5
+let ys = 2.5 * exp(-1.3 * ts) + 0.5 + 0.02 * sin(7 * ts)
+expModel(t, q) = q[1] * exp(-q[2] * t) + q[3]
+/// The Jacobian of the model with respect to (a, b, c), one row per datum.
+expJac(t, q) = [exp(-q[2] * t), -q[1] * t * exp(-q[2] * t), 1]
+
+/// Levenberg-Marquardt with Marquardt's diagonal scaling: solve
+/// (J^T J + lambda diag(J^T J)) delta = J^T r, and adapt lambda.
+function levenbergMarquardt(
+  model,
+  jac,
+  xs: list,
+  data: list,
+  q0: list,
+  tol,
+  maxIter = 100,
+) -> outcome {
+  let q = q0
+  let lambda = 1e-3
+  let residual = (q1) => data - [model(t, q1) for t in xs]
+  let r = residual(q)
+  let cost = dot(r, r)
+  let k = 0
+  let done = false
+  while not done and k < maxIter {
+    let J = [jac(t, q) for t in xs]
+    let JT = transpose(J)
+    let A = dot(JT, J)
+    let g: list<number> = dot(JT, r) // workaround (CE-3080): the static check rejects the `value` result of dot as an argument
+    let damped = [
+      [A[i][j] + (lambda * A[i][j] if i == j else 0) for j in 1..length(q)]
+      for i in 1..length(q)
+    ]
+    let delta = linearSolve(damped, g)
+    let qNew = q + delta
+    let rNew = residual(qNew)
+    let costNew = dot(rNew, rNew)
+    if costNew < cost {
+      done = abs(cost - costNew) < tol * cost
+      q = qNew
+      r = rNew
+      cost = costNew
+      lambda = lambda / 10
+    } else {
+      lambda = lambda * 10
+    }
+    k = k + 1
+  }
+  if done { converged(q, k) } else { gaveUp("too many iterations", q) }
+}
+let rLM = levenbergMarquardt(expModel, expJac, ts, ys, [1.0, 1.0, 0.0], 1e-14)
+let qFit = solution(rLM)
+// scipy.optimize.curve_fit (MINPACK lmder) from the same start:
+// a = 2.4996032046103824, b = 1.3146032839957762, c = 0.5093019144398991.
+checkNear("LM a", qFit[1], 2.4996032046103824, 1e-6)
+checkNear("LM b", qFit[2], 1.3146032839957762, 1e-6)
+checkNear("LM c", qFit[3], 0.5093019144398991, 1e-6)
+// The residual sum of squares at the optimum: 0.002068004869177863 (numpy).
+let res = ys - [expModel(t, qFit) for t in ts]
+checkNear("LM residual", dot(res, res), 0.002068004869177863, 1e-9)
+
+// ---------------------------------------------------------------------------
+// 7. Newton's method for a system, with a symbolic Jacobian
+// ---------------------------------------------------------------------------
+
+// x^2 + y^2 = 4 and e^x + y = 1 (the circle and an exponential curve).
+const system2 = [u^2 + v^2 - 4, exp(u) + v - 1]
+const jac2 = jacobianMatrix(system2, [u, v])
+check("symbolic Jacobian", jac2, [[2u, 2v], [exp(u), 1]])
+function newtonSystem(
+  F: list,
+  J: list,
+  vars: list,
+  p0: list,
+  tol,
+  maxIter = 30,
+) -> outcome {
+  let p = p0
+  let k = 0
+  let step: any = [1] // workaround (CE-3080): a list initializer types step as list<number>, and linearSolve gives `value`
+  while norm(step) > tol and k < maxIter {
+    step = linearSolve(evalAt(J, vars, p), evalAt(F, vars, p))
+    p = p - step
+    k = k + 1
+  }
+  if k < maxIter { converged(p, k) } else { gaveUp("too many iterations", p) }
+}
+let rSys = newtonSystem(system2, jac2, [u, v], [1.0, -1.0], 1e-13)
+// scipy.optimize.fsolve from (1, -1): (1.0041687384746898, -1.7296372870258874).
+checkNear("Newton system x", solution(rSys)[1], 1.0041687384746898, 1e-12)
+checkNear("Newton system y", solution(rSys)[2], -1.7296372870258874, 1e-12)
+checkTrue("Newton system iterations", iterations(rSys) <= 8)
+// The library's own solver agrees.
+let lib = findRoot([u^2 + v^2 - 4, exp(u) + v - 1], [(u, 1), (v, -1)])
+checkNear("findRoot agrees", lib.parameters.u, solution(rSys)[1], 1e-10)
+
+// ---------------------------------------------------------------------------
+// 8. Simulated annealing with a seeded generator
+// ---------------------------------------------------------------------------
+
+/// The Park-Miller "minimal standard" generator, x <- 16807 x mod (2^31 - 1),
+/// as an object so that every draw advances the one state.
+type parkMiller = object{state: integer}
+function nextUniform(g: parkMiller) {
+  g.state = 16807 * g.state % 2147483647
+  g.state / 2147483647
+}
+let gen = parkMiller(state: 42)
+let firstDraws = [
+  do {
+    nextUniform(gen)
+    gen.state
+  }
+  for k in 1..5
+]
+// A Python loop of the same recurrence from 42:
+// 705894, 1126542223, 1579310009, 565444343, 807934826.
+check("Park-Miller sequence", firstDraws, [
+  705894, 1126542223, 1579310009, 565444343, 807934826,
+])
+
+// Rastrigin's function in one variable has local minima near every integer
+// and its global minimum 0 at x = 0.
+rastrigin(x) = x^2 - 10 * cos(2 * pi * x) + 10
+function anneal(f, x0, g: parkMiller, steps: integer, t0) -> outcome {
+  let x = x0
+  let fx = f(x)
+  let best = x
+  let fBest = fx
+  for k in 1..steps {
+    let temp = t0 * (1 - k / steps) + 1e-3
+    let cand = x + (2 * N(nextUniform(g)) - 1)
+    let fc = f(cand)
+    if fc < fx or N(nextUniform(g)) < exp(-(fc - fx) / temp) {
+      x = cand
+      fx = fc
+    }
+    if fx < fBest {
+      best = x
+      fBest = fx
+    }
+  }
+  converged(best, steps)
+}
+// From x = 4.5, a local search stops at the local minimum near 4.
+let rSA = anneal(rastrigin, 4.5, parkMiller(state: 2024), 400, 10.0)
+let xSA = solution(rSA)
+// A polish by Newton on the derivative ends at the global minimum 0.
+let polished =
+  solution(newton(x => 2 * x + 20 * pi * sin(2 * pi * x), N(xSA), 1e-12))[-1]
+checkNear("annealing reaches the global basin", polished, 0, 1e-10)
+checkTrue("annealing improves on the start", rastrigin(xSA) < rastrigin(4.5))
+
+// ---------------------------------------------------------------------------
+// 9. Constrained minimization: the augmented Lagrangian method
+// ---------------------------------------------------------------------------
+
+// minimize (x - 2)^2 + (y - 1)^2 subject to c(x, y) = x^2 - y = 0.
+// Substituting y = x^2 makes the stationarity condition 2x^3 - x - 2 = 0,
+// whose real root is 1.1653730430624147 (scipy brentq); y = x^2 =
+// 1.3580943294965528 and the multiplier of grad f + lambda grad c = 0 is
+// lambda = 2 (y - 1) = 0.7161886589931057.
+const fC = (u - 2)^2 + (v - 1)^2
+const cC = u^2 - v
+function augmentedLagrangian(f, c, vars: list, x0: list, mu, rounds: integer) {
+  let x = x0
+  let lam = 0.0
+  let history = []
+  for k in 1..rounds {
+    let LA = objective(f + lam * c + mu / 2 * c^2, vars)
+    x = solution(bfgs(LA, x, 1e-10))
+    let cx = evalAt(c, vars, x)
+    lam = lam + mu * cx
+    history = [...history, abs(cx)]
+  }
+  {x, lambda: lam, violations: history}
+}
+let al = augmentedLagrangian(fC, cC, [u, v], [0.0, 0.0], 10, 6)
+checkNear("AL x", al.x[1], 1.1653730430624147, 1e-7)
+checkNear("AL y", al.x[2], 1.3580943294965528, 1e-7)
+checkNear("AL multiplier", al.lambda, 0.7161886589931057, 1e-6)
+// The constraint violation falls at every round (linear convergence of the
+// multiplier update).
+checkTrue(
+  "AL violations decrease",
+  all([al.violations[k + 1] < al.violations[k] for k in 1..5]),
+)
+// The cubic itself, solved by the engine, has the same real root.
+checkNear(
+  "cubic root",
+  max(filter(N(solve(2 * w^3 - w - 2 == 0, w)), r => abs(im(r)) < 1e-12)),
+  1.1653730430624147,
+  1e-12,
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "42 passed, 0 failed"

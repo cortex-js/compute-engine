@@ -1198,7 +1198,10 @@ reader, which resolves the same names.
 A node of a function body is evaluated by every call of the function, so a
 collection that is that node itself is copied before it takes the
 activation of a call. A rebuild of a collection by the end of a call (the
-substitution of the parameter values) carries its activation. A held
+substitution of the parameter values) carries its activation, and so does
+the substitution of the index values into an element of a comprehension
+(the inner comprehension of `[[r * c for c in keep] for r in keep]`, which
+reads the local `keep` of the call that returns it). A held
 collection that a call returns without evaluating it takes the activation
 of the call (`adoptHeldLazyViews`, `function-utils.ts`).
 

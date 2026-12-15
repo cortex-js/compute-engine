@@ -129,6 +129,7 @@ import {
 } from '../boxed-expression/declared-local.js';
 import {
   isNodeScope,
+  lazyViewActivationOf,
   shareLazyViewRecord,
 } from '../boxed-expression/lazy-view-context.js';
 import {
@@ -285,6 +286,7 @@ import type {
   ListType,
   NamedElement,
 } from '../../common/type/types.js';
+import { hasRecordField, requiredFieldKeys } from '../../common/type/types.js';
 import {
   cannotHoldAList,
   couldMatch,
@@ -4602,7 +4604,13 @@ function ascriptionViolation(
   typeOperand: Expression
 ): Expression | undefined {
   if (!value.isValid || value.isNaN === true) return undefined;
-  if (concreteValueOf(value) === undefined && !isCharacter(value))
+  // A dictionary is judged by its entries (`conformsUnderBroadcast()`): a
+  // symbolic entry passes, as a symbolic value does.
+  if (
+    concreteValueOf(value) === undefined &&
+    !isCharacter(value) &&
+    !isDictionary(value)
+  )
     return undefined;
   // The canonical handler normalizes the type operand to a string literal.
   if (!isString(typeOperand)) return undefined;
@@ -4692,7 +4700,26 @@ function conformsUnderBroadcast(
   type: Type,
   broadcast: ((length: number) => boolean) | undefined
 ): boolean {
-  if (admissionOf(value, type) !== 'refute') return true;
+  const admission = admissionOf(value, type);
+  if (admission === 'admit') return true;
+  if (isDictionary(value)) {
+    // A plain dictionary is never a value of a nominal type, and it is a
+    // value of a record type when it has the record's keys and each entry
+    // conforms to its field. Any other member is judged by its type.
+    const keys = value.keys;
+    return unionMembers(type).some((member) => {
+      const t = resolveTypeAlias(member);
+      if (typeof t === 'object' && t.kind === 'reference') return false;
+      if (typeof t !== 'object' || t.kind !== 'record')
+        return admissionOf(value, member) !== 'refute';
+      if (keys.some((k) => !hasRecordField(t, k))) return false;
+      if (requiredFieldKeys(t).some((k) => !keys.includes(k))) return false;
+      return keys.every((k) =>
+        conformsUnderBroadcast(ce, value.get(k)!, t.elements[k], broadcast)
+      );
+    });
+  }
+  if (admission !== 'refute') return true;
   // A real float stands for the exact real number the ascription promised
   // (see the comment on `ascriptionViolation`). A float with an imaginary
   // part gets no allowance: a complex value under a `real` ascription is an
@@ -5201,6 +5228,11 @@ function letFunctionLiteral(
  * assignment, where the documented contract is that it runs only for the
  * elements a consumer reads (`test/compute-engine/collections/lazy-callback-count.test.ts`).
  *
+ * A collection that keeps the activation of a call or a block
+ * (`keepsActivation()`) reads a variable too, also when its name is not
+ * visible at the assignment: the value of `f(3)` with
+ * `function f(m) { filter(1..9, k => k > m) }` reads the parameter `m`.
+ *
  * A parameter of a function literal INSIDE `expr` (`c` in `c => c > k`) has
  * no definition in this scope, unless a variable of the same name exists:
  * the answer is then `true` although the literal reads its own parameter,
@@ -5223,7 +5255,38 @@ function readsVariable(ce: ComputeEngine, expr: Expression): boolean {
   if (isSymbol(expr)) return isVariable(expr.symbol);
   if (!isFunction(expr)) return false;
   for (const name of namesIn(expr)) if (isVariable(name)) return true;
-  return false;
+  return keepsActivation(expr);
+}
+
+/** The collections for which `keepsActivation()` is true. A `false` is not
+ * kept: a held view takes its activation when its call ends
+ * (`adoptLazyView()`), which can be after a first read. */
+const KEEPS_ACTIVATION = new WeakSet<Expression>();
+
+/**
+ * Whether the lazy collection `expr`, or a lazy collection that is an
+ * operand of it at any depth, keeps the activation it was made in
+ * (`lazyViewActivationOf()`): it reads a parameter, a binder variable or a
+ * local of a call or a block, which the scope of the assignment does not
+ * see when the collection is the value of a call (`let r = f(3)` with
+ * `function f(m) { filter(1..9, k => k > m) }`).
+ *
+ * `seen` holds the collections of this walk: an operand that several
+ * collections share is read once.
+ */
+function keepsActivation(
+  expr: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (!isFunction(expr) || !expr.isLazyCollection) return false;
+  if (KEEPS_ACTIVATION.has(expr)) return true;
+  if (seen.has(expr)) return false;
+  seen.add(expr);
+  const result =
+    lazyViewActivationOf(expr) !== undefined ||
+    expr.ops.some((op) => keepsActivation(op, seen));
+  if (result) KEEPS_ACTIVATION.add(expr);
+  return result;
 }
 
 /** The result of `namesIn()` for each function node it has read. A node and
@@ -12308,6 +12371,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           isSymbol(x)
             ? heldVariableValue(inlineCallParameters(ce, x.canonical))
             : x;
+        // A finite lazy collection of rules (a comprehension, a `Map`),
+        // written in the call or held by a variable, gives its elements.
         const ruleOps: Expression[] = [];
         for (const held of ops.slice(1)) {
           const op = read(held);
@@ -12317,7 +12382,12 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             isFunction(op, 'Sequence')
           )
             ruleOps.push(...op.ops.map(read));
-          else ruleOps.push(op);
+          else {
+            const lazy = inlineCallParameters(ce, op.canonical);
+            if (lazy.isLazyCollection && isWalkableFiniteCollection(lazy))
+              ruleOps.push(...[...lazy.each()].map(read));
+            else ruleOps.push(op);
+          }
         }
 
         // Split into simple symbol substitutions (applied with `.subs()`, which

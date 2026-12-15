@@ -1,0 +1,676 @@
+// Quantum Computing
+//
+// A state-vector simulator in the spirit of Qiskit (IBM) and of the
+// textbook by Nielsen and Chuang, "Quantum Computation and Quantum
+// Information". Amplitudes are exact where they can be (1/sqrt(2), the
+// eighth roots of unity), so a Bell state is checked against
+// [1/sqrt(2), 0, 0, 1/sqrt(2)] with ==, not with a tolerance. The program
+// builds gates and tensor products, runs circuits held in a mutable circuit
+// object, prepares Bell and GHZ states, teleports a qubit, runs
+// Deutsch-Jozsa, Bernstein-Vazirani, Grover search, the quantum Fourier
+// transform and phase estimation, then works with density matrices: partial
+// trace, entanglement entropy, noise channels (depolarizing, amplitude and
+// phase damping), seeded measurement sampling, and the CHSH inequality.
+//
+// Qubit order follows Qiskit: qubit 0 is the least significant bit, and the
+// basis state |q(n-1) ... q1 q0> is the element 1 + sum(q_k 2^k) of the list.
+// Expected values come from numpy or from
+// a mathematical identity, as each comment says.
+
+let passed = 0
+let failures = []
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+/// Largest entry-wise distance between two vectors or matrices.
+maxDiff(a, b) = max(flatten(abs(N(a) - N(b))))
+function checkClose(
+  name: string,
+  actual: list,
+  expected: list,
+  tol = 1e-9,
+) scope console {
+  let err = maxDiff(actual, expected)
+  if isTrue(err <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected, "max error", err)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Gates and tensor products
+// ---------------------------------------------------------------------------
+
+const r2 = 1 / sqrt(2)
+const gI = [[1, 0], [0, 1]]
+const gX = [[0, 1], [1, 0]]
+const gY = [[0, -i], [i, 0]]
+const gZ = [[1, 0], [0, -1]]
+const gH = [[r2, r2], [r2, -r2]]
+const gS = [[1, 0], [0, i]]
+const gT = [[1, 0], [0, exp(i * pi / 4)]]
+gP(theta) = [[1, 0], [0, exp(i * theta)]]
+gRy(theta) =
+  [[cos(theta / 2), -sin(theta / 2)], [sin(theta / 2), cos(theta / 2)]]
+
+/// Kronecker (tensor) product of two matrices.
+function kron(a: list, b: list) -> list {
+  [
+    [a[p][q] * b[r][s] for q in 1..length(a[1]), s in 1..length(b[1])]
+    for p in 1..length(a), r in 1..length(b)
+  ]
+}
+/// Kronecker product of two state vectors.
+kronVec(u: list, v: list) = [x * y for x in u, y in v]
+
+dagger(m) = conjugateTranspose(m)
+mmul(a, b) = matrixMultiply(a, b)
+/// A matrix applied to a state vector.
+applyMatrix(m: list, v: list) =
+  [sum([m[r][c] * v[c] for c in 1..length(v)]) for r in 1..length(m)]
+/// <u|v>
+inner(u: list, v: list) = sum(conjugate(u) * v)
+
+// Pauli algebra and unitarity, exactly.
+check("X^2 = I", mmul(gX, gX), gI)
+check("H^2 = I", mmul(gH, gH), gI)
+check("XY = iZ", mmul(gX, gY), i * gZ)
+check("T^2 = S", mmul(gT, gT), gS)
+check("HXH = Z", mmul(mmul(gH, gX), gH), gZ)
+check("H is unitary", mmul(dagger(gH), gH), gI)
+check("T is unitary", simplify(mmul(dagger(gT), gT)), gI)
+// (A x B)(C x D) = AC x BD, the mixed-product property.
+check(
+  "mixed product",
+  mmul(kron(gH, gX), kron(gZ, gH)),
+  kron(mmul(gH, gZ), mmul(gX, gH)),
+)
+check("shape of a tensor product", shape(kron(gI, kron(gX, gH))), (8, 8))
+
+// ---------------------------------------------------------------------------
+// 2. Circuits: a gate sum type and a circuit object
+// ---------------------------------------------------------------------------
+
+type gate = single(q: integer, m: list) | controlled(c: integer, t: integer, m: list) | swapGate(a: integer, b: integer)
+
+type Circuit = object{n: integer, ops: list}
+
+newCircuit(n: integer) = Circuit(n: n, ops: [])
+
+function add(qc: Circuit, g) { qc.ops = [...qc.ops, g] }
+h(qc, q) = add(qc, single(q, gH))
+x(qc, q) = add(qc, single(q, gX))
+z(qc, q) = add(qc, single(q, gZ))
+cx(qc, c, t) = add(qc, controlled(c, t, gX))
+cz(qc, c, t) = add(qc, controlled(c, t, gZ))
+cp(qc, theta, c, t) = add(qc, controlled(c, t, gP(theta)))
+swap(qc, a, b) = add(qc, swapGate(a, b))
+
+/// Bit q (0-based) of the basis index k.
+bit(k, q) = floor(k / 2^q) % 2
+/// k with bit q set to b.
+withBit(k, q, b) = k + (b - bit(k, q)) * 2^q
+
+/// A 2x2 matrix applied to qubit q of an n-qubit state (no full 2^n matrix).
+function onQubit(state: list, q: integer, m: list, active) -> list {
+  [
+    do {
+      let b = bit(k, q)
+      if active(k) {
+        m[b + 1][1] * state[withBit(k, q, 0) + 1]
+          + m[b + 1][2] * state[withBit(k, q, 1) + 1]
+      } else {
+        state[k + 1]
+      }
+    }
+    for k in 0..length(state) - 1
+  ]
+}
+
+function applyGate(state: list, g: gate) -> list {
+  match g {
+    single(q, m) => onQubit(state, q, m, k => true)
+    controlled(c, t, m) => onQubit(state, t, m, k => bit(k, c) == 1)
+    swapGate(a, b) => [
+      state[withBit(withBit(k, a, bit(k, b)), b, bit(k, a)) + 1]
+      for k in 0..length(state) - 1
+    ]
+  }
+}
+
+/// |0...0>
+zeroState(n) = [1, ...repeat(0, 2^n - 1)]
+basisState(n, k) = [1 if j == k else 0 for j in 0..2^n - 1]
+
+/// Run a circuit on a start state, or on |0...0>.
+// workaround: `start = missing` is not a valid default, so two functions.
+runFrom(qc: Circuit, start: list) = reduce(qc.ops, applyGate, start)
+run(qc: Circuit) = runFrom(qc, zeroState(qc.n))
+
+/// The unitary of a circuit: its action on each basis state, as columns.
+unitaryOf(qc: Circuit) =
+  transpose([runFrom(qc, basisState(qc.n, k)) for k in 0..2^qc.n - 1])
+
+probabilities(state) = abs(state)^2
+
+// ---------------------------------------------------------------------------
+// 3. Bell and GHZ states
+// ---------------------------------------------------------------------------
+
+let bellQc = newCircuit(2)
+h(bellQc, 0)
+cx(bellQc, 0, 1)
+let bell = run(bellQc)
+check("Bell state, exact", bell, [1 / sqrt(2), 0, 0, 1 / sqrt(2)])
+check("Bell probabilities", probabilities(bell), [1 / 2, 0, 0, 1 / 2])
+check("Bell state is normalized", inner(bell, bell), 1)
+// The circuit unitary equals CNOT (H x I), the matrix form, exactly.
+let cnot = [[1, 0, 0, 0], [0, 0, 0, 1], [0, 0, 1, 0], [0, 1, 0, 0]]
+check("Bell circuit unitary", unitaryOf(bellQc), mmul(cnot, kron(gI, gH)))
+
+let ghzQc = newCircuit(3)
+h(ghzQc, 0)
+cx(ghzQc, 0, 1)
+cx(ghzQc, 1, 2)
+check("GHZ state", run(ghzQc), [r2, 0, 0, 0, 0, 0, 0, r2])
+check("the object holds three gates", length(ghzQc.ops), 3)
+
+// ---------------------------------------------------------------------------
+// 4. Density matrices, partial trace, entropy
+// ---------------------------------------------------------------------------
+
+/// |psi><psi|
+densityOf(psi: list) = [[a * conjugate(b) for b in psi] for a in psi]
+purity(rho) = trace(mmul(rho, rho))
+
+/// Trace out one qubit of an n-qubit density matrix.
+function partialTrace(rho: list, n: integer, q: integer) -> list {
+  let keep = [k for k in 0..2^n - 1 if bit(k, q) == 0]
+  [
+    [
+      rho[withBit(r, q, 0) + 1][withBit(c, q, 0) + 1]
+        + rho[withBit(r, q, 1) + 1][withBit(c, q, 1) + 1]
+      for c in keep
+    ]
+    for r in keep
+  ]
+}
+
+/// von Neumann entropy in bits, from the eigenvalues.
+function entropy(rho: list) -> real {
+  let ev = N(eigenvalues(rho))
+  -sum([0 if re(p) < 1e-12 else re(p) * log(re(p), 2) for p in ev])
+}
+
+let rhoBell = densityOf(bell)
+check("reduced Bell state is I/2", partialTrace(rhoBell, 2, 1), [
+  [1 / 2, 0],
+  [0, 1 / 2],
+])
+check("pure state has purity 1", purity(rhoBell), 1)
+check("reduced Bell purity", purity(partialTrace(rhoBell, 2, 0)), 1 / 2)
+checkNear(
+  "Bell entanglement entropy is 1 bit",
+  entropy(partialTrace(rhoBell, 2, 0)),
+  1,
+  1e-12,
+)
+
+// psi = (|00> + 2|01> + 3i|11>) / sqrt(14); numpy einsum gives the reduced
+// matrices [[1/14, 1/7], [1/7, 13/14]] and [[5/14, -3i/7], [3i/7, 9/14]].
+let psi = [1, 2, 0, 3i] / sqrt(14)
+let rhoPsi = densityOf(psi)
+check("trace out qubit 1", partialTrace(rhoPsi, 2, 1), [
+  [1 / 14, 1 / 7],
+  [1 / 7, 13 / 14],
+])
+check("trace out qubit 0", partialTrace(rhoPsi, 2, 0), [
+  [5 / 14, -3i / 7],
+  [3i / 7, 9 / 14],
+])
+// numpy.linalg.eigvalsh: S = 0.2788990534616492 bits, the same on both sides
+// (Schmidt decomposition).
+checkNear(
+  "entanglement entropy",
+  entropy(partialTrace(rhoPsi, 2, 1)),
+  0.2788990534616492,
+  1e-12,
+)
+checkNear(
+  "entropy is symmetric",
+  entropy(partialTrace(rhoPsi, 2, 0)),
+  0.2788990534616492,
+  1e-12,
+)
+check(
+  "a product state has no entanglement",
+  purity(partialTrace(densityOf(kronVec([r2, r2], [1, 0])), 2, 0)),
+  1,
+)
+
+// ---------------------------------------------------------------------------
+// 5. Teleportation
+// ---------------------------------------------------------------------------
+
+// Qubit 0 holds |phi> = cos(pi/8)|0> + e^(i pi/4) sin(pi/8)|1>; qubits 1 and 2
+// share a Bell pair. The measurement and the classical corrections are
+// written as controlled gates (the principle of deferred measurement), so
+// qubit 2 ends in |phi> whatever the outcome.
+let alpha = cos(pi / 8)
+let beta = exp(i * pi / 4) * sin(pi / 8)
+let phi = [alpha, beta]
+let tele = newCircuit(3)
+h(tele, 1)
+cx(tele, 1, 2)
+cx(tele, 0, 1)
+h(tele, 0)
+cx(tele, 1, 2)
+cz(tele, 0, 2)
+let start = kronVec([1, 0], kronVec([1, 0], phi))
+let teleOut = runFrom(tele, start)
+let rhoOut = partialTrace(partialTrace(densityOf(teleOut), 3, 0), 2, 0)
+checkClose("teleported state", rhoOut, densityOf(phi), 1e-12)
+// Each of the four outcomes of qubits 0 and 1 has probability 1/4.
+let outcomeProbs = [
+  sum([probabilities(teleOut)[k + 1] for k in 0..7 if k % 4 == m])
+  for m in 0..3
+]
+checkClose(
+  "outcomes are uniform",
+  outcomeProbs,
+  [1 / 4, 1 / 4, 1 / 4, 1 / 4],
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 6. Oracle algorithms: Deutsch-Jozsa and Bernstein-Vazirani
+// ---------------------------------------------------------------------------
+
+/// A phase oracle (-1)^f(x) on n qubits, as a diagonal step on the state.
+phaseOracle(state: list, f) =
+  [(-1)^f(k) * state[k + 1] for k in 0..length(state) - 1]
+
+/// H on every qubit of an n-qubit state.
+function hadamardAll(state: list, n: integer) -> list {
+  reduce(0..n - 1, (s, q) => applyGate(s, single(q, gH)), state)
+}
+
+function deutschJozsa(n: integer, f) -> string {
+  let s = hadamardAll(phaseOracle(hadamardAll(zeroState(n), n), f), n)
+  "constant" if abs(s[1])^2 == 1 else "balanced"
+}
+
+check("DJ constant 0", deutschJozsa(3, k => 0), "constant")
+check("DJ constant 1", deutschJozsa(3, k => 1), "constant")
+check(
+  "DJ balanced (parity)",
+  deutschJozsa(3, k => (bit(k, 0) + bit(k, 1) + bit(k, 2)) % 2),
+  "balanced",
+)
+check("DJ balanced (top bit)", deutschJozsa(3, k => bit(k, 2)), "balanced")
+
+/// Bernstein-Vazirani: the hidden string s of f(x) = s.x mod 2, in one query.
+function bernsteinVazirani(n: integer, secret: integer) -> integer {
+  let dotBits = k => sum([bit(k, q) * bit(secret, q) for q in 0..n - 1]) % 2
+  let s = hadamardAll(phaseOracle(hadamardAll(zeroState(n), n), dotBits), n)
+  argMax(abs(s)) - 1
+}
+check("BV finds 1011", bernsteinVazirani(4, 0b1011), 11)
+check("BV finds 0110", bernsteinVazirani(4, 6), 6)
+
+// ---------------------------------------------------------------------------
+// 7. Grover search
+// ---------------------------------------------------------------------------
+
+/// The diffusion operator 2|s><s| - I as a reflection about the mean.
+diffuse(state: list) = 2 * mean(state) - state
+
+function grover(n: integer, marked: integer, iterations: integer) -> list {
+  let s = hadamardAll(zeroState(n), n)
+  for k in 1..iterations {
+    s = diffuse(phaseOracle(s, j => 1 if j == marked else 0))
+  }
+  s
+}
+
+// sin^2(5 theta) with sin(theta) = 1/sqrt(8): 121/128 = 0.9453125 (numpy).
+let g3 = grover(3, 5, 2)
+check(
+  "Grover success after 2 iterations, exact",
+  simplify(abs(g3[6])^2),
+  121 / 128,
+)
+check("Grover finds the marked item", argMax(abs(g3)) - 1, 5)
+// The optimal count floor(pi/4 sqrt(N)) for N = 64 is 6 iterations; numpy
+// gives sin^2(13 arcsin(1/8)) = 0.9965856807867991.
+checkNear(
+  "Grover on 6 qubits",
+  N(abs(grover(6, 42, 6)[43])^2),
+  0.9965856807867991,
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 8. Quantum Fourier transform and phase estimation
+// ---------------------------------------------------------------------------
+
+/// The textbook QFT circuit on n qubits (Nielsen and Chuang, figure 5.1),
+/// with the final swaps.
+function qft(n: integer) -> Circuit {
+  let qc = newCircuit(n)
+  for j in Range(n - 1, 0, -1) {
+    h(qc, j)
+    for k in Range(j - 1, 0, -1) { if k >= 0 { cp(qc, pi / 2^(j - k), k, j) } }
+  }
+  for j in 0..floor(n / 2) - 1 { swap(qc, j, n - 1 - j) }
+  qc
+}
+
+/// The discrete Fourier matrix, omega^(jk) / sqrt(N).
+dft(dim: integer) = [
+  [exp(2 * pi * i * j * k / dim) / sqrt(dim) for k in 0..dim - 1]
+  for j in 0..dim - 1
+]
+
+let u3 = unitaryOf(qft(3))
+checkClose("QFT circuit equals the DFT matrix", u3, dft(8), 1e-12)
+checkClose("QFT is unitary", mmul(dagger(u3), u3), identityMatrix(8), 1e-12)
+
+/// Phase estimation of U = P(2 pi phase) on its eigenstate |1>, with t
+/// counting qubits: the counting register before the inverse QFT holds
+/// sum_k e^(2 pi i phase k) |k> / sqrt(2^t), and the inverse DFT reads it.
+function phaseEstimate(t: integer, phase) -> list {
+  let dim = 2^t
+  let reg = [exp(2 * pi * i * phase * k) / sqrt(dim) for k in 0..dim - 1]
+  probabilities(applyMatrix(dagger(dft(dim)), reg))
+}
+// An exact phase 5/8 is read with certainty as 101.
+let pe = phaseEstimate(3, 5 / 8)
+checkNear("phase 5/8 is read as 101", pe[6], 1, 1e-12)
+// numpy: phase 1/3 on 3 qubits peaks at 3 (0.6878376625896211), then 2.
+let pe3 = phaseEstimate(3, 1 / 3)
+checkNear("phase 1/3, peak", pe3[4], 0.6878376625896211, 1e-12)
+checkNear("phase 1/3, next", pe3[3], 0.17493988160479126, 1e-12)
+checkNear("phase estimation probabilities sum to 1", sum(pe3), 1, 1e-12)
+
+// ---------------------------------------------------------------------------
+// 9. Noise channels (Kraus operators)
+// ---------------------------------------------------------------------------
+
+type channel = depolarizing(p: real) | amplitudeDamping(gamma: real) | phaseDamping(lambda: real)
+
+function kraus(ch: channel) -> list {
+  match ch {
+    depolarizing(p) => [
+      sqrt(1 - 3p / 4) * gI,
+      sqrt(p / 4) * gX,
+      sqrt(p / 4) * gY,
+      sqrt(p / 4) * gZ,
+    ]
+    amplitudeDamping(g) => [[[1, 0], [0, sqrt(1 - g)]], [[0, sqrt(g)], [0, 0]]]
+    phaseDamping(l) => [[[1, 0], [0, sqrt(1 - l)]], [[0, 0], [0, sqrt(l)]]]
+  }
+}
+
+applyChannel(ch: channel, rho: list) =
+  sum(map(k => mmul(mmul(k, rho), dagger(k)), kraus(ch)))
+/// sum K^dagger K, which is I for a trace-preserving channel.
+completeness(ch: channel) = sum(map(k => mmul(dagger(k), k), kraus(ch)))
+
+let plus = densityOf([r2, r2])
+check(
+  "depolarizing is trace preserving",
+  simplify(completeness(depolarizing(3 / 10))),
+  gI,
+)
+check(
+  "amplitude damping is trace preserving",
+  completeness(amplitudeDamping(1 / 4)),
+  gI,
+)
+// (1 - p) rho + p I/2 with p = 0.3 has purity 0.745 (numpy).
+checkNear(
+  "depolarized purity",
+  purity(applyChannel(depolarizing(3 / 10), plus)),
+  0.745,
+  1e-12,
+)
+check(
+  "depolarizing = mixing with I/2",
+  simplify(applyChannel(depolarizing(3 / 10), plus)),
+  (7 / 10) * plus + (3 / 10) * gI / 2,
+)
+// numpy: [[0.625, 0.4330127], [0.4330127, 0.375]] = [[5/8, sqrt(3)/4], [sqrt(3)/4, 3/8]]
+check("amplitude damping of |+>", applyChannel(amplitudeDamping(1 / 4), plus), [
+  [5 / 8, sqrt(3) / 4],
+  [sqrt(3) / 4, 3 / 8],
+])
+// Phase damping keeps the populations and scales the coherence by sqrt(1 - lambda).
+let pd = applyChannel(phaseDamping(36 / 100), plus)
+check("phase damping", (pd[1][1], pd[2][2], pd[1][2]), (1 / 2, 1 / 2, 2 / 5))
+// Ten rounds of amplitude damping (gamma = 0.1) leave 0.9^10 of |1>.
+let decayed = reduce(
+  1..10,
+  (rho, k) => applyChannel(amplitudeDamping(1 / 10), rho),
+  [[0, 0], [0, 1]],
+)
+check("ten rounds of decay", decayed[2][2], (9 / 10)^10)
+
+// ---------------------------------------------------------------------------
+// 10. Measurement sampling with a fixed seed
+// ---------------------------------------------------------------------------
+
+/// Sample basis-state outcomes by inverse transform, as bit strings.
+function sample(
+  state: list,
+  n: integer,
+  shots: integer,
+) random -> dictionary<integer> {
+  let cdf =
+    N(fold((acc, p) => [...acc, last(acc) + p], [0], probabilities(state)))
+  let counts: dictionary<integer> = {}
+  for s in 1..shots {
+    let u = random()
+    let k = indexWhere(cdf, c => c > u) - 2
+    let label = stringJoin([String(bit(k, q)) for q in Range(n - 1, 0, -1)])
+    counts[label] = (counts[label] ?? 0) + 1
+  }
+  counts
+}
+
+let counts = withRandomSeed(7, sample(bell, 2, 400))
+check("Bell outcomes are only 00 and 11", sort(keys(counts)), ["00", "11"])
+check("all shots counted", counts["00"] + counts["11"], 400)
+// Binomial(400, 1/2) has standard deviation 10: allow four of them.
+check("Bell counts are balanced", abs(counts["00"] - 200) <= 40, true)
+check("a fixed seed repeats", withRandomSeed(7, sample(bell, 2, 400)), counts)
+
+// ---------------------------------------------------------------------------
+// 11. The CHSH inequality
+// ---------------------------------------------------------------------------
+
+/// The observable cos(t) Z + sin(t) X, measured along the angle t.
+observable(t) = cos(t) * gZ + sin(t) * gX
+/// <psi| A x B |psi>
+correlation(psi, a, b) =
+  re(inner(psi, applyMatrix(kron(observable(b), observable(a)), psi)))
+
+function chsh(psi, a, a2, b, b2) {
+  correlation(psi, a, b)
+    + correlation(psi, a, b2)
+    + correlation(psi, a2, b)
+    - correlation(psi, a2, b2)
+}
+// Tsirelson's bound 2 sqrt(2) at a = 0, a' = pi/2, b = pi/4, b' = -pi/4.
+let quantumS = chsh(bell, 0, pi / 2, pi / 4, -pi / 4)
+check(
+  "CHSH reaches Tsirelson's bound, exactly",
+  simplify(quantumS),
+  2 * sqrt(2),
+)
+// A local deterministic strategy assigns +-1 to each of the four settings:
+// the best of the 16 strategies reaches 2 (the CHSH inequality).
+let signs = [-1, 1]
+let classical = max([
+  a * b + a * b2 + a2 * b - a2 * b2
+  for a in signs, a2 in signs, b in signs, b2 in signs
+])
+check("classical bound", classical, 2)
+check("quantum beats classical", N(quantumS) > classical, true)
+// A product state never violates it.
+checkNear(
+  "product state stays below 2",
+  chsh(kronVec([1, 0], [1, 0]), 0, pi / 2, pi / 4, -pi / 4),
+  sqrt(2),
+  1e-12,
+)
+
+// ---------------------------------------------------------------------------
+// 12. The Bloch sphere
+// ---------------------------------------------------------------------------
+
+/// <psi| M |psi> for a single-qubit state.
+expect(m: list, psi: list) = inner(psi, applyMatrix(m, psi))
+/// The Bloch vector (<X>, <Y>, <Z>) of a pure single-qubit state.
+blochOf(psi: list) =
+  simplify(re([expect(gX, psi), expect(gY, psi), expect(gZ, psi)]))
+/// The Bloch vector of a density matrix: r_k = tr(rho sigma_k).
+blochOfRho(rho: list) = simplify(
+  re([trace(mmul(rho, gX)), trace(mmul(rho, gY)), trace(mmul(rho, gZ))])
+)
+
+check("|0> is the north pole", blochOf([1, 0]), [0, 0, 1])
+check("|+> is on the x axis", blochOf([r2, r2]), [1, 0, 0])
+check("S|+> is on the y axis", blochOf(applyMatrix(gS, [r2, r2])), [0, 1, 0])
+// T|+> lies at 45 degrees between x and y, exactly.
+check("T|+>", blochOf(applyMatrix(gT, [r2, r2])), [r2, r2, 0])
+// Ry(t)|0> = (sin t, 0, cos t), at t = pi/3: (sqrt(3)/2, 0, 1/2).
+check("Ry(pi/3)|0>", blochOf(applyMatrix(gRy(pi / 3), [1, 0])), [
+  sqrt(3) / 2,
+  0,
+  1 / 2,
+])
+// Depolarizing shrinks the Bloch vector by 1 - p, and |r|^2 = 2 tr(rho^2) - 1.
+let rhoDep = applyChannel(depolarizing(3 / 10), plus)
+check("depolarizing shrinks the Bloch vector", blochOfRho(rhoDep), [
+  7 / 10,
+  0,
+  0,
+])
+checkNear(
+  "Bloch length and purity",
+  norm(blochOfRho(rhoDep))^2,
+  2 * purity(rhoDep) - 1,
+  1e-12,
+)
+// Amplitude damping (gamma = 1/4) moves |+> to (sqrt(3)/2, 0, 1/4).
+check(
+  "amplitude damping on the sphere",
+  blochOfRho(applyChannel(amplitudeDamping(1 / 4), plus)),
+  [sqrt(3) / 2, 0, 1 / 4],
+)
+
+// ---------------------------------------------------------------------------
+// 13. Superdense coding and the swap test
+// ---------------------------------------------------------------------------
+
+/// Alice encodes two classical bits on her half (qubit 0) of a Bell pair;
+/// Bob decodes with CNOT and H and reads a basis state.
+function superdense(b1: integer, b0: integer) -> list {
+  let qc = newCircuit(2)
+  h(qc, 0)
+  cx(qc, 0, 1)
+  if b0 == 1 { x(qc, 0) }
+  if b1 == 1 { z(qc, 0) }
+  cx(qc, 0, 1)
+  h(qc, 0)
+  run(qc)
+}
+// Bob reads the two bits with certainty: the message 2 b1 + b0 is the basis
+// state of index 2 b0 + b1 (qubit 0 carries b1), with amplitude +-1.
+let messages = [(b1, b0) for b1 in 0..1, b0 in 0..1]
+check(
+  "superdense coding decodes every message",
+  map(m => argMax(abs(superdense(m[1], m[2]))) - 1, messages),
+  [0, 2, 1, 3],
+)
+check(
+  "superdense output is a basis state",
+  map(m => sum(abs(superdense(m[1], m[2]))^2), messages),
+  [1, 1, 1, 1],
+)
+
+/// The swap test: an ancilla (qubit 0) in |+> controls a swap of qubits 1
+/// and 2; then P(ancilla = 0) = (1 + |<a|b>|^2) / 2.
+function swapTest(a: list, b: list) {
+  let qc = newCircuit(3)
+  h(qc, 0)
+  // a controlled swap is three CNOTs with the middle one doubly controlled;
+  // here it is written on the state directly.
+  let s = runFrom(qc, kronVec(b, kronVec(a, [1, 0])))
+  let fredkin = [
+    s[withBit(withBit(k, 1, bit(k, 2)), 2, bit(k, 1)) + 1] if bit(k, 0) == 1
+      else s[k + 1]
+    for k in 0..7
+  ]
+  let out = applyGate(fredkin, single(0, gH))
+  sum([abs(out[k + 1])^2 for k in 0..7 if bit(k, 0) == 0])
+}
+check("swap test on equal states", simplify(swapTest([r2, r2], [r2, r2])), 1)
+check(
+  "swap test on orthogonal states",
+  simplify(swapTest([1, 0], [0, 1])),
+  1 / 2,
+)
+// |<0|+>|^2 = 1/2, so P(0) = 3/4.
+check("swap test on |0> and |+>", simplify(swapTest([1, 0], [r2, r2])), 3 / 4)
+
+// ---------------------------------------------------------------------------
+// 14. GHZ correlations and the Mermin inequality
+// ---------------------------------------------------------------------------
+
+/// <psi| P_2 x P_1 x P_0 |psi> for a Pauli string written qubit 0 first.
+function pauliExpect(psi: list, paulis: list) {
+  let op = reduce(rest(paulis), (acc, p) => kron(p, acc), first(paulis))
+  simplify(inner(psi, applyMatrix(op, psi)))
+}
+
+let ghz = run(ghzQc)
+// GHZ: <XXX> = 1 and <XYY> = <YXY> = <YYX> = -1 (Mermin, 1990), so the
+// Mermin operator M = XXX - XYY - YXY - YYX has the value 4, while any local
+// hidden-variable model gives at most 2.
+let xxx = pauliExpect(ghz, [gX, gX, gX])
+let xyy = pauliExpect(ghz, [gX, gY, gY])
+let yxy = pauliExpect(ghz, [gY, gX, gY])
+let yyx = pauliExpect(ghz, [gY, gY, gX])
+check("GHZ <XXX>", xxx, 1)
+check("GHZ <XYY>, <YXY>, <YYX>", [xyy, yxy, yyx], [-1, -1, -1])
+check("GHZ <ZZI> (qubits 0 and 1 agree)", pauliExpect(ghz, [gZ, gZ, gI]), 1)
+check("GHZ <ZII> is 0", pauliExpect(ghz, [gZ, gI, gI]), 0)
+let mermin = xxx - xyy - yxy - yyx
+check("Mermin value", mermin, 4)
+// Local assignments of +-1 to x_k and y_k: the best is 2.
+let pm = [-1, 1]
+let localBest = max([
+  a1 * a2 * a3 - a1 * b2 * b3 - b1 * a2 * b3 - b1 * b2 * a3
+  for a1 in pm, a2 in pm, a3 in pm, b1 in pm, b2 in pm, b3 in pm
+])
+check("Mermin local bound", localBest, 2)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "75 passed, 0 failed"

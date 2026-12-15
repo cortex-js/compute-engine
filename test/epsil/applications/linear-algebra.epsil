@@ -1,0 +1,782 @@
+// Dense linear algebra, after JAMA and numpy.linalg
+//
+// A port of the ideas of the JAMA Java matrix package (LU with partial
+// pivoting, Cholesky, Householder QR, least squares, symmetric eigenvalues)
+// and of numpy.linalg / scipy.linalg (SVD, condition numbers, the matrix
+// exponential by scaling and squaring), plus the exact rational elimination
+// of a computer algebra system (rref, null space, fraction-free determinant).
+// Each algorithm is written from its textbook description (Golub and Van
+// Loan, "Matrix Computations"; Trefethen and Bau, "Numerical Linear
+// Algebra"), then compared with the library's own matrix functions, which
+// are tested in turn. Expected values come from numpy 2 / scipy / sympy
+// (the script is quoted next to each literal) or from an identity.
+
+// ---------------------------------------------------------------------------
+// Checks
+
+let passed = 0
+let failures = []
+// isTrue: an `if` on an undecided comparison would run neither branch
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+/// The largest entry, in absolute value, of the difference of two matrices
+/// (or two vectors) of one shape.
+maxDiff(A, B) = max(abs(flatten(N(A)) - flatten(N(B))))
+
+function checkMat(name: string, actual, expected, tol = 1e-9) scope console {
+  let d = maxDiff(actual, expected)
+  if isTrue(d <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}: off by {d}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Basic building blocks
+
+rows(A) = length(A)
+cols(A) = length(A[1])
+eye(n) = [[1 if i == j else 0 for j in 1..n] for i in 1..n]
+column(A, j) = [r[j] for r in A]
+outer(u, v) = [[a * b for b in v] for a in u]
+vnorm(v) = sqrt(dot(v, v))
+// workaround (CE-3122): the library diagonal() stays unevaluated on a matrix built by
+// a comprehension (diagonal([[i, 2] for i in 1..2]))
+diag(A) = [A[i, i] for i in 1..min(rows(A), cols(A))]
+
+/// The matrix product, written as the definition: entry (i, j) is the dot
+/// product of row i of A and column j of B.
+function matmul(A, B) {
+  let Bt = transpose(B)
+  [[dot(r, c) for c in Bt] for r in A]
+}
+
+/// A x for a vector x.
+matvec(A, x) = [dot(r, x) for r in A]
+
+/// The 1-norm (largest column sum) and the infinity norm (largest row sum).
+norm1(A) = max([sum(abs(c)) for c in transpose(A)])
+normInf(A) = max([sum(abs(r)) for r in A])
+frobenius(A) = sqrt(sum(flatten(A)^2))
+
+// Test matrices
+const A1 = [[4, -2, 1], [-2, 4, -2], [1, -2, 4]] // symmetric positive definite
+const B = [[2, 1, 1, 0], [4, 3, 3, 1], [8, 7, 9, 5], [6, 7, 9, 8]] // Golub-Van Loan LU example
+const b = [1, 2, 3, 4]
+const S4 = [[4, 1, -2, 2], [1, 2, 0, 1], [-2, 0, 3, -2], [2, 1, -2, -1]] // Burden-Faires, symmetric
+hilbert(n) = [[1 / (i + j - 1) for j in 1..n] for i in 1..n]
+
+check("matmul agrees with the * operator", matmul(B, B), B * B)
+check("matvec agrees with *", matvec(B, b), B * b)
+check("diag agrees with the library diagonal", diag(B), diagonal(B))
+check("norm1 of B", norm1(B), 22)     // column sums 20, 18, 22, 14
+check("normInf of B", normInf(B), 30) // row sums 4, 11, 29, 30
+check("library 1-norm", norm(B, 1), 22)
+check("library inf-norm", norm(B, oo), 30)
+checkNear("library Frobenius norm", norm(B, "Frobenius"), frobenius(B))
+
+// ---------------------------------------------------------------------------
+// 1. LU decomposition with partial pivoting (JAMA LUDecomposition)
+//
+// P A = L U, with L unit lower triangular. The permutation is kept as the
+// list of the original row of each row of U, and its sign for the
+// determinant.
+
+type alias LU = record{L: list<list<number>>, U: list<list<number>>, perm: list<integer>, sign: integer}
+
+function luFactor(A) -> LU {
+  let n = rows(A)
+  let U = A
+  let L = N(eye(n)) * 0
+  let perm = listFrom(1..n)
+  let sign = 1
+  for k in 1..n {
+    // The pivot is the largest entry, in absolute value, in column k.
+    let p = k
+    for i in k + 1..n { if abs(U[i, k]) > abs(U[p, k]) { p = i } }
+    if p != k {
+      // workaround: a destructuring assignment takes names only, not U[k]
+      let t = U[k]
+      U[k] = U[p]
+      U[p] = t
+      let tl = L[k]
+      L[k] = L[p]
+      L[p] = tl
+      let tp = perm[k]
+      perm[k] = perm[p]
+      perm[p] = tp
+      sign = -sign
+    }
+    for i in k + 1..n {
+      let m = U[i, k] / U[k, k]
+      L[i, k] = m
+      U[i] = U[i] - m * U[k]
+    }
+  }
+  {L: L + eye(n), U, perm, sign}
+}
+
+/// Solve L y = c by forward substitution (L unit lower triangular), then
+/// U x = y by back substitution.
+function forwardSub(L, c) {
+  let y = c
+  for i in 1..length(c) {
+    y[i] = c[i] - sum([L[i, j] * y[j] for j in 1..i - 1])
+  }
+  y
+}
+function backSub(U, y) {
+  let n = length(y)
+  let x = y
+  for i in Range(n, 1, -1) {
+    x[i] = (y[i] - sum([U[i, j] * x[j] for j in i + 1..n])) / U[i, i]
+  }
+  x
+}
+
+type Solution = solved(x: list<number>) | singular(column: integer)
+
+function luSolve(f: LU, c) -> Solution {
+  let n = length(c)
+  let zero = filter(1..n, k => f.U[k, k] == 0)
+  if length(zero) > 0 {
+    singular(first(zero))
+  } else {
+    solved(backSub(f.U, forwardSub(f.L, c[f.perm])))
+  }
+}
+
+luDet(f: LU) = f.sign * product(diag(f.U))
+
+const fB = luFactor(N(B))
+// numpy: P, L, U = scipy.linalg.lu(B); np.diag(U)
+checkMat("LU diagonal of U", diag(fB.U), [
+  8.0, 1.75, -0.8571428571428572, 0.6666666666666665,
+])
+checkMat("LU reproduces P A", matmul(fB.L, fB.U), B[fB.perm])
+checkNear("LU determinant", luDet(fB), 8) // numpy: np.linalg.det(B) = 8
+// numpy: np.linalg.solve(B, [1, 2, 3, 4]) = [1, 0.5, -1.5, 1]
+let xB = match luSolve(fB, b) {
+  solved(x) => x
+  singular(k) => []
+}
+checkMat("LU solve", xB, [1, 0.5, -1.5, 1])
+// A singular matrix: the second row is twice the first.
+let sing = match luSolve(luFactor([[1, 2], [2, 4]]), [1, 1]) {
+  solved(_) => "solved"
+  singular(k) => "singular at {k}"
+}
+check("LU reports a singular matrix", sing, "singular at 2")
+
+// The same factorization by the library, exact: P B = L U.
+let (P, L, U) = luDecomposition(B)
+check("library LU: P B = L U", P * B, L * U)
+check("library LU: U is upper triangular", U[2..4] |> map(r => r[1]), [0, 0, 0])
+check("library det agrees with exact LU", determinant(B), 8)
+check("library linearSolve", linearSolve(B, b), [1, 1 / 2, -3 / 2, 1])
+
+// ---------------------------------------------------------------------------
+// 2. Cholesky (JAMA CholeskyDecomposition): A = G G^T for SPD A
+
+function cholesky(A) {
+  let n = rows(A)
+  let G = N(A) * 0
+  for j in 1..n {
+    let d = A[j, j] - sum([G[j, k]^2 for k in 1..j - 1])
+    G[j, j] = sqrt(d)
+    for i in j + 1..n {
+      G[i, j] = (A[i, j] - sum([G[i, k] * G[j, k] for k in 1..j - 1])) / G[j, j]
+    }
+  }
+  G
+}
+
+const G1 = cholesky(A1)
+// numpy: np.linalg.cholesky(A1)
+checkMat("Cholesky factor", G1, [
+  [2, 0, 0], [-1, 1.7320508075688772, 0],
+  [0.5, -0.8660254037844388, 1.7320508075688772],
+])
+checkMat("Cholesky G G^T = A", matmul(G1, transpose(G1)), A1)
+// The library gives the exact factor: sqrt(3) where numpy has 1.732...
+let Gx = choleskyDecomposition(A1)
+check("library Cholesky exact entry", Gx[2, 2], sqrt(3))
+check("library Cholesky reproduces A", expand(Gx * transpose(Gx)), A1)
+// The determinant is the square of the product of the diagonal: 2 * sqrt(3) * sqrt(3) = 6, squared 36
+checkNear("det from Cholesky", product(diag(G1))^2, 36)
+
+// ---------------------------------------------------------------------------
+// 3. Householder QR (JAMA QRDecomposition) and least squares
+
+/// The Householder reflector I - 2 v v^T / (v . v) that maps x onto a
+/// multiple of e1, embedded in an m x m identity from row k on.
+reflector(v, k, m, scale) = [
+  [
+    kroneckerDelta(i, j)
+      - (scale * v[i - k + 1] * v[j - k + 1] if i >= k and j >= k else 0)
+    for j in 1..m
+  ]
+  for i in 1..m
+]
+
+function householder(x, k, m) {
+  let alpha = -vnorm(x) if x[1] >= 0 else vnorm(x)
+  let v = x
+  v[1] = x[1] - alpha
+  let vv = dot(v, v)
+  reflector(v, k, m, 2 / vv) if vv > 0 else eye(m)
+}
+
+/// A = Q R with Q orthogonal (m x m) and R upper triangular (m x n).
+function householderQR(A) {
+  let m = rows(A)
+  let n = cols(A)
+  let R = N(A)
+  let Q = N(eye(m))
+  for k in 1..min(m - 1, n) {
+    let H = householder([R[i, k] for i in k..m], k, m)
+    R = matmul(H, R)
+    Q = matmul(Q, H)
+  }
+  (Q, R)
+}
+
+let (Q4, R4) = householderQR(B)
+checkMat("QR: Q R = B", matmul(Q4, R4), B)
+checkMat("QR: Q is orthogonal", matmul(transpose(Q4), Q4), eye(4))
+checkMat(
+  "QR: R is upper triangular",
+  [R4[i, j] for i in 2..4, j in 1..i - 1],
+  [0, 0, 0, 0, 0, 0],
+)
+// |det R| = |det B| = 8
+checkNear("QR: |product of diag R|", abs(product(diag(R4))), 8)
+
+// Least squares: fit c0 + c1 t + c2 t^2 to six points.
+const ts = [0, 1, 2, 3, 4, 5]
+const ys = [1.1, 1.9, 3.2, 3.8, 5.1, 6.2]
+const X = [[1, t, t^2] for t in ts]
+
+function leastSquares(A, y) {
+  let (Q, R) = householderQR(A)
+  let n = cols(A)
+  let qty = matvec(transpose(Q), y)
+  // workaround (CE-3118): column slices of a matrix (R[1..n, 1..n]) read rows, so take rows then columns
+  let Rn = [take(R[i], n) for i in 1..n]
+  backSub(Rn, take(qty, n))
+}
+
+const coef = leastSquares(X, ys)
+// numpy: np.linalg.lstsq(X, ys) -> [1.0892857142857206, 0.8860714285714267, 0.026785714285714208]
+checkMat("least squares coefficients", coef, [
+  1.0892857142857206, 0.8860714285714267, 0.026785714285714208,
+])
+// numpy: residual sum of squares 0.10121428571428619
+let resid = matvec(X, coef) - ys
+checkNear("least squares residual", dot(resid, resid), 0.10121428571428619)
+// The normal equations solved with our Cholesky give the same coefficients.
+const XtX = matmul(transpose(X), X)
+const Gn = cholesky(XtX)
+/// Solve G z = c for a lower triangular G with any diagonal.
+function lowerSolve(G, c) {
+  let z = c
+  for i in 1..length(c) {
+    z[i] = (c[i] - sum([G[i, j] * z[j] for j in 1..i - 1])) / G[i, i]
+  }
+  z
+}
+const coefNormal =
+  backSub(transpose(Gn), lowerSolve(Gn, matvec(transpose(X), ys)))
+checkMat("normal equations agree with QR", coefNormal, coef, 1e-8)
+// The library pseudo-inverse, exact on the rational data.
+checkMat("pseudoInverse agrees", pseudoInverse(X) * ys, coef)
+
+// The library QR on an exact matrix: R has a nonnegative diagonal.
+let (Qx, Rx) = qrDecomposition([[3, 1], [4, 2]])
+check("library QR exact R", Rx, [[5, 11 / 5], [0, 2 / 5]]) // ||(3,4)|| = 5, by hand
+check("library QR exact Q R", expand(Qx * Rx), [[3, 1], [4, 2]])
+
+// ---------------------------------------------------------------------------
+// 4. Symmetric eigenvalues by the cyclic Jacobi method
+//
+// Each rotation zeroes one off-diagonal pair; a sweep visits all pairs. The
+// off-diagonal norm falls quadratically.
+
+offNorm(A) =
+  sqrt(sum([A[i, j]^2 for i in 1..rows(A), j in 1..rows(A) if i != j]))
+
+/// The rotation in the plane (p, q) that zeroes A[p, q].
+function jacobiRotation(A, p, q) {
+  let n = rows(A)
+  let theta = (A[q, q] - A[p, p]) / (2 * A[p, q])
+  let t = sign(theta) / (abs(theta) + sqrt(theta^2 + 1)) if theta != 0 else 1
+  let c = 1 / sqrt(t^2 + 1)
+  let s = t * c
+  let J = N(eye(n))
+  J[p, p] = c
+  J[q, q] = c
+  J[p, q] = s
+  J[q, p] = -s
+  J
+}
+
+type alias Eigen = record{values: list<number>, vectors: list<list<number>>, sweeps: integer}
+
+function jacobiEigen(A, tol = 1e-12) -> Eigen {
+  let n = rows(A)
+  let D = N(A)
+  let V = N(eye(n))
+  let sweeps = 0
+  while offNorm(D) > tol and sweeps < 20 {
+    for p in 1..n - 1 {
+      for q in p + 1..n {
+        if abs(D[p, q]) > 1e-300 {
+          let J = jacobiRotation(D, p, q)
+          D = matmul(transpose(J), matmul(D, J))
+          V = matmul(V, J)
+        }
+      }
+    }
+    sweeps = sweeps + 1
+  }
+  {values: diag(D), vectors: V, sweeps}
+}
+
+const eA1 = jacobiEigen(A1)
+// A1 has eigenvalues 3 and (9 +- sqrt(33)) / 2: the characteristic polynomial
+// is (l - 3)(l^2 - 9 l + 12).
+checkMat("Jacobi eigenvalues of A1", sort(eA1.values), [
+  (9 - sqrt(33)) / 2,
+  3,
+  (9 + sqrt(33)) / 2,
+])
+checkMat(
+  "Jacobi: A V = V D",
+  matmul(A1, eA1.vectors),
+  matmul(eA1.vectors, [
+    [eA1.values[i] if i == j else 0 for j in 1..3]
+    for i in 1..3
+  ]),
+)
+check("Jacobi converges in a few sweeps", eA1.sweeps <= 6, true)
+const eS4 = jacobiEigen(S4)
+// numpy: np.linalg.eigvalsh(S4)
+checkMat("Jacobi eigenvalues of S4", sort(eS4.values), [
+  -2.197516977439426, 1.0843644637732173, 2.2685314064312423, 6.844621107234965,
+])
+checkNear("trace = sum of eigenvalues", sum(eS4.values), trace(S4))
+// The library: exact for this 3 x 3 matrix?
+checkMat(
+  "library eigenvalues of A1",
+  sort(N(eigenvalues(A1))),
+  sort(eA1.values),
+)
+// workaround (CE-3122): expand(characteristicPolynomial(A1)) stays unevaluated
+check(
+  "library characteristic polynomial",
+  characteristicPolynomial(A1),
+  expand((x - 3) * (x^2 - 9x + 12)),
+)
+
+// ---------------------------------------------------------------------------
+// 5. The QR algorithm (unshifted), and power iteration
+
+function qrAlgorithm(A, iterations: integer) {
+  let T = N(A)
+  for k in 1..iterations {
+    let (Q, R) = householderQR(T)
+    T = matmul(R, Q)
+  }
+  T
+}
+
+const T1 = qrAlgorithm(A1, 30)
+// The ratio of consecutive eigenvalues is at most 3 / 7.37, so 30 steps leave
+// a subdiagonal near 1e-8 and the eigenvalues, to its square, in decreasing
+// order on the diagonal.
+checkMat(
+  "QR algorithm diagonal",
+  diag(T1),
+  [(9 + sqrt(33)) / 2, 3, (9 - sqrt(33)) / 2],
+  1e-9,
+)
+checkNear(
+  "QR algorithm subdiagonal vanishes",
+  abs(T1[2, 1]) + abs(T1[3, 2]),
+  0,
+  1e-7,
+)
+
+/// Power iteration: the dominant eigenvalue by the Rayleigh quotient.
+function powerIteration(A, steps: integer) {
+  let v = N(repeat(1, rows(A)))
+  for k in 1..steps {
+    let w = matvec(A, v)
+    v = w / vnorm(w)
+  }
+  (dot(v, matvec(A, v)), v)
+}
+
+let (lambdaMax, vMax) = powerIteration(A1, 50)
+checkNear("power iteration eigenvalue", lambdaMax, (9 + sqrt(33)) / 2, 1e-10)
+checkNear(
+  "power iteration residual",
+  vnorm(matvec(A1, vMax) - lambdaMax * vMax),
+  0,
+  1e-8,
+)
+
+/// Inverse iteration with our LU: the eigenvalue nearest to the shift mu.
+function inverseIteration(A, mu, steps: integer) {
+  let n = rows(A)
+  let f = luFactor(N(A) - mu * eye(n))
+  // Not all ones: (1, 1, 1) is orthogonal to the eigenvector (1, 0, -1) of 3.
+  let v = N(1..n)
+  for k in 1..steps {
+    // workaround (CE-3128): the static type of `w / vnorm(w)` for a match result is `number`
+    let w: list<number> = match luSolve(f, v) {
+      solved(x) => x
+      singular(_) => v
+    }
+    v = w / vnorm(w)
+  }
+  dot(v, matvec(A, v))
+}
+
+checkNear(
+  "inverse iteration near 1.5",
+  inverseIteration(A1, 1.5, 30),
+  (9 - sqrt(33)) / 2,
+  1e-10,
+)
+checkNear("inverse iteration near 2.8", inverseIteration(A1, 2.8, 30), 3, 1e-10)
+
+// ---------------------------------------------------------------------------
+// 6. Singular value decomposition by one-sided Jacobi (Hestenes)
+//
+// Rotate pairs of columns of A until they are orthogonal; the column norms
+// are then the singular values.
+
+function singularValuesJacobi(A, tol = 1e-14) {
+  let W = transpose(N(A)) // rows of W are the columns of A
+  let n = rows(W)
+  let rotations = 1
+  let sweeps = 0
+  while rotations > 0 and sweeps < 30 {
+    rotations = 0
+    for p in 1..n - 1 {
+      for q in p + 1..n {
+        let alpha = dot(W[p], W[p])
+        let beta = dot(W[q], W[q])
+        let gamma = dot(W[p], W[q])
+        if abs(gamma) > tol * sqrt(alpha * beta) {
+          rotations = rotations + 1
+          let zeta = (beta - alpha) / (2 * gamma)
+          let t =
+            sign(zeta) / (abs(zeta) + sqrt(1 + zeta^2)) if zeta != 0 else 1
+          let c = 1 / sqrt(1 + t^2)
+          let s = c * t
+          let wp = W[p]
+          W[p] = c * wp - s * W[q]
+          W[q] = s * wp + c * W[q]
+        }
+      }
+    }
+    sweeps = sweeps + 1
+  }
+  sort([vnorm(w) for w in W], (u, v) => u > v)
+}
+
+const M32 = [[1, 2], [3, 4], [5, 6]]
+const C3 = [[2, 0, 1], [1, 3, 2], [1, 1, 1]]
+// numpy: np.linalg.svd(M32, compute_uv=False)
+checkMat("SVD of a 3x2 matrix", singularValuesJacobi(M32), [
+  9.52551809156511, 0.5143005806586446,
+])
+// numpy: np.linalg.svd(C3, compute_uv=False); C3 is singular (det 0)
+checkMat(
+  "SVD of a singular 3x3",
+  singularValuesJacobi(C3),
+  [4.2914098484176115, 1.8930931072993575, 0],
+  1e-12,
+)
+check("library: C3 is singular", determinant(C3), 0)
+check("library: rank of C3", matrixRank(C3), 2)
+checkMat(
+  "library singularValues",
+  N(singularValues(M32)),
+  singularValuesJacobi(M32),
+)
+// The library SVD: U S V^T reproduces the matrix.
+let (Us, Ss, Vs) = N(svd(M32))
+checkMat("library svd reproduces A", Us * Ss * transpose(Vs), M32)
+// Frobenius norm squared = sum of squared singular values (91 for M32).
+checkNear("Frobenius identity", sum(singularValuesJacobi(M32)^2), 91)
+
+// ---------------------------------------------------------------------------
+// 7. Condition numbers
+
+/// The inverse by solving A X = I one column at a time with our LU.
+function luInverse(A) {
+  let n = rows(A)
+  let f = luFactor(N(A))
+  let I = eye(n)
+  let cs = [
+    match luSolve(f, I[j]) {
+      solved(x) => x
+      singular(_) => repeat(NaN, n)
+    }
+    for j in 1..n
+  ]
+  transpose(cs)
+}
+
+cond1(A) = norm1(A) * norm1(luInverse(A))
+condInf(A) = normInf(A) * normInf(luInverse(A))
+function cond2(A) {
+  let s = singularValuesJacobi(A)
+  first(s) / last(s)
+}
+
+const H4 = hilbert(4)
+// The inverse of the Hilbert matrix has integer entries (sympy: H.inv()).
+const H4inv = [
+  [16, -120, 240, -140], [-120, 1200, -2700, 1680], [240, -2700, 6480, -4200],
+  [-140, 1680, -4200, 2800],
+]
+check("library inverse of H4 is exact", inverse(H4), H4inv)
+checkMat("LU inverse of H4", luInverse(H4), H4inv, 1e-8)
+// numpy: np.linalg.cond(H4, 1) = np.linalg.cond(H4, inf) = 28375 (exact: 25/12 * 13620)
+check("exact cond_1 of H4", norm1(H4) * norm1(H4inv), 28375)
+checkNear("cond_1 of H4 through LU", cond1(H4), 28375, 1e-6)
+checkNear("cond_inf of H4 through LU", condInf(H4), 28375, 1e-6)
+// numpy: np.linalg.cond(H4) = 15513.73873893128
+checkNear("cond_2 of H4", cond2(H4), 15513.73873893128, 1e-6)
+
+// ---------------------------------------------------------------------------
+// 8. The matrix exponential by scaling and squaring (Moler and Van Loan)
+//
+// e^A = (e^(A / 2^s))^(2^s), with a Taylor polynomial for the small matrix.
+
+function expm(A, terms: integer = 16) {
+  let n = rows(A)
+  let s = max(0, ceil(log(normInf(N(A)), 2)) + 1)
+  let As = N(A) / 2^s
+  let E = N(eye(n))
+  let P = N(eye(n))
+  for k in 1..terms {
+    P = matmul(P, As) / k
+    E = E + P
+  }
+  for k in 1..s { E = matmul(E, E) }
+  E
+}
+
+const E3 = [[0, 1, 0], [0, 0, 1], [-2, -4, -3]] // companion matrix of (l + 1)(l^2 + 2l + 2)
+// scipy: scipy.linalg.expm(E3)
+const expE3 = [
+  [0.8465526476495839, 0.6477865373031712, 0.1691133308250295],
+  [-0.3382266616500589, 0.17009932434946617, 0.1404465448280828],
+  [-0.28089308965616544, -0.90001284096239, -0.2512403101347822],
+]
+checkMat("expm by scaling and squaring", expm(E3), expE3, 1e-12)
+checkMat("library matrixExp under N", N(matrixExp(E3)), expE3, 1e-12)
+// A damped rotation: e^(t (-1/2 I + J)) = e^(-t/2) [[cos t, sin t], [-sin t, cos t]] at t = 1.
+const Rd = [[-1 / 2, 1], [-1, -1 / 2]]
+checkMat(
+  "expm of a damped rotation",
+  expm(Rd),
+  exp(-1 / 2) * [[cos(1), sin(1)], [-sin(1), cos(1)]],
+  1e-12,
+)
+check(
+  "library matrixExp is exact for a 2x2",
+  simplify(matrixExp(Rd)[1, 1] - exp(-1 / 2) * cos(1)),
+  0,
+)
+// A nilpotent matrix: e^N = I + N + N^2 / 2 exactly.
+const Nil = [[0, 1, 2], [0, 0, 3], [0, 0, 0]]
+check(
+  "library matrixExp of a nilpotent",
+  matrixExp(Nil),
+  eye(3) + Nil + Nil * Nil / 2,
+)
+// det e^A = e^(trace A): trace E3 = -3.
+checkNear("det(expm) = exp(trace)", determinant(expm(E3)), exp(-3), 1e-12)
+
+// ---------------------------------------------------------------------------
+// 9. Exact rational elimination
+//
+// With exact rationals there is no pivoting for size, only for nonzero
+// entries, and the results are exact.
+
+type alias RREF = record{R: list<list<number>>, pivots: list<integer>}
+
+function rref(A) -> RREF {
+  let m = rows(A)
+  let n = cols(A)
+  let R = A
+  let pivots: list<integer> = []
+  let r = 1
+  for c in 1..n {
+    if r <= m {
+      let candidates = filter(r..m, i => R[i, c] != 0)
+      if length(candidates) > 0 {
+        let p = first(candidates)
+        if p != r {
+          let t = R[r]
+          R[r] = R[p]
+          R[p] = t
+        }
+        R[r] = R[r] / R[r, c]
+        for i in 1..m {
+          if i != r and R[i, c] != 0 { R[i] = R[i] - R[i, c] * R[r] }
+        }
+        pivots = [...pivots, c]
+        r = r + 1
+      }
+    }
+  }
+  {R, pivots}
+}
+
+/// A basis of the null space: one vector per free column.
+function nullSpace(A) {
+  let n = cols(A)
+  let e = rref(A)
+  let free = filter(1..n, c => not (c in e.pivots))
+  [
+    do {
+      let v = repeat(0, n)
+      v[f] = 1
+      for (k, pc) in zip(1..length(e.pivots), e.pivots) { v[pc] = -e.R[k, f] }
+      v
+    }
+    for f in free
+  ]
+}
+
+const Q44 = [[1, 2, 3, 4], [2, 4, 1, 3], [3, 6, 4, 7], [1, 2, -1, 0]]
+const eQ = rref(Q44)
+// sympy: Matrix(Q44).rref() -> pivots (0, 2), i.e. columns 1 and 3
+check("rref", eQ.R, [[1, 2, 0, 1], [0, 0, 1, 1], [0, 0, 0, 0], [0, 0, 0, 0]])
+check("rref pivots", eQ.pivots, [1, 3])
+check("library rowReduce agrees", rowReduce(Q44), eQ.R)
+// sympy: Matrix(Q44).nullspace() -> [-2, 1, 0, 0], [-1, 0, -1, 1]
+check("null space", nullSpace(Q44), [[-2, 1, 0, 0], [-1, 0, -1, 1]])
+check(
+  "null vectors are in the kernel",
+  [Q44 * v for v in nullSpace(Q44)],
+  [[0, 0, 0, 0], [0, 0, 0, 0]],
+)
+check(
+  "library kernel spans the same space",
+  matrixRank([...kernel(Q44), ...nullSpace(Q44)]),
+  2,
+)
+check("rank-nullity", length(eQ.pivots) + length(nullSpace(Q44)), 4)
+
+/// The Bareiss fraction-free determinant: every intermediate entry is an
+/// integer for an integer matrix.
+function bareiss(A) {
+  let n = rows(A)
+  let M = A
+  let prev = 1
+  let sgn = 1
+  let k = 1
+  let zero = false
+  while k < n and not zero {
+    if M[k, k] == 0 {
+      let swaps = filter(k + 1..n, i => M[i, k] != 0)
+      if length(swaps) == 0 {
+        zero = true
+      } else {
+        let p = first(swaps)
+        let t = M[k]
+        M[k] = M[p]
+        M[p] = t
+        sgn = -sgn
+      }
+    }
+    if not zero {
+      for i in k + 1..n {
+        for j in k + 1..n {
+          M[i, j] = (M[i, j] * M[k, k] - M[i, k] * M[k, j]) / prev
+        }
+      }
+      prev = M[k, k]
+      k = k + 1
+    }
+  }
+  0 if zero else sgn * M[n, n]
+}
+
+const D4 = [[3, -1, 2, 5], [1, 4, -2, 0], [2, 2, 7, -3], [-4, 1, 0, 6]]
+// sympy: Matrix(D4).det() = 1361
+check("Bareiss determinant", bareiss(D4), 1361)
+check("library determinant", determinant(D4), 1361)
+check("Bareiss with a zero pivot", bareiss([[0, 1], [1, 0]]), -1)
+check("Bareiss of a singular matrix", bareiss(Q44), 0)
+// The Hilbert determinant: 1 / 6048000 (a classical value: prod of
+// factorials formula, c_4^4 / c_8 with c_n = prod_{k<n} k!).
+check("Bareiss determinant of H4", bareiss(H4), 1 / 6048000)
+
+/// Gauss-Jordan inverse on [A | I], exact.
+function gaussJordanInverse(A) {
+  let n = rows(A)
+  let I = eye(n)
+  let aug = [[...A[i], ...I[i]] for i in 1..n]
+  let e = rref(aug)
+  [drop(r, n) for r in e.R]
+}
+
+check("Gauss-Jordan inverse of H4", gaussJordanInverse(H4), H4inv)
+check(
+  "Gauss-Jordan inverse agrees with library",
+  gaussJordanInverse(D4),
+  inverse(D4),
+)
+check("D4 times its inverse", D4 * gaussJordanInverse(D4), eye(4))
+
+// ---------------------------------------------------------------------------
+// 10. Units: the natural frequencies of a chain of masses and springs
+//
+// Two 1 kg masses between three springs of 100 N/m: K = [[200, -100],
+// [-100, 200]] N/m, and omega^2 is an eigenvalue of K / m.
+
+// workaround (CE-3126): a top-level `k` makes the match binding `k` above a read-before-declaration
+const kSpring = 100 N/m
+const mass = 1 kg
+const ev2 = eigenvalues([[2, -1], [-1, 2]]) // [3, 1] by hand
+let omegas = sort([sqrt(l * kSpring / mass) for l in ev2])
+// omega = sqrt(100) = 10 rad/s and sqrt(300) = 17.32 rad/s
+checkNear(
+  "lowest natural frequency",
+  unitConvert(omegas[1], "1/s") / (1 / (1 s)),
+  10,
+)
+checkNear(
+  "highest natural frequency",
+  unitConvert(omegas[2], "1/s") / (1 / (1 s)),
+  sqrt(300),
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "81 passed, 0 failed"

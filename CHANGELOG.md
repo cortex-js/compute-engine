@@ -1,5 +1,82 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **Epsil: a function that returns a lazy list gives the elements of that call**
+  (CE-3056). With
+  `function g() { let keep = [1, 2]; [[r * c for c in keep] for r in keep] }`,
+  `g()` was `[Comprehension(c, Element(c, keep)), …]`; it is now
+  `[[1, 2], [2, 4]]`. `let r = f(3)`, where `f` returns a `filter` that reads
+  its parameter, now stores the list, so the filter runs once. A value of a
+  dictionary literal that is a finite lazy collection is now a list, as an
+  element of a list literal is: `{a: [s^2 for s in 1..3]}` is
+  `{"a": [1, 4, 9]}`. `Diagonal` and `ConjugateTranspose` accept a matrix that
+  is a comprehension of rows, as `Transpose` does, and `Diagonal(1..3)` is now
+  the diagonal matrix.
+
+- **Epsil: a record returned by a function is checked against the declared
+  result** (CE-3072). With `type sp = record{n: integer}`, a function declared
+  `-> sp`, with no effect, that returns `{n: 2}` now gives an
+  `incompatible-type` error at its return, because a plain record is not a value
+  of a nominal type. It was accepted, and the next function with an `sp`
+  parameter refused the value. A missing key and a field out of its declared
+  range are errors too. Use `type alias` for a record type that a plain record
+  satisfies.
+
+- **An error in the callback of `Sort`, `Ordering`, `GroupBy` and
+  `StringReplace` is the value of the call** (CE-3070). The call stayed
+  unevaluated, or, for a comparator, the error was ignored. In `ChunkBy`, the
+  error takes the place of the element.
+
+- **`JacobianMatrix` reads a list of variables that is the value of a variable**
+  (CE-3106). With `let vs = [u, v]`, `jacobianMatrix([u^2 * v], vs)` was
+  `[[0]]`; it is now `[[2u * v, u^2]]`.
+
+### New Features
+
+- **Epsil: a unit literal can have a group of units after the slash**:
+  `8.314 J/(mol*K)`.
+
+### Resolved Issues
+
+- **Epsil: a `match` case can pin a constant** (CE-3058, CE-3174). `= lim` with
+  `const lim = 1`, and `= e`, never matched.
+
+- **Epsil: a variant of a sum type can have the name of a library function**
+  (CE-3060). `program([1])` ran the library function `Program`, also when a type
+  of the program declared the variant `program`.
+
+- **Epsil: a nominal record type can have a field that is a function**
+  (CE-3062). Every field of such a value stayed unevaluated.
+
+- **Epsil: more functions have the effects that they declare.** A recursive
+  local function that updates a local variable of the function around it no
+  longer needs the `scope` effect (CE-3064). A function declared `random` is no
+  longer refused because it passes a local list to `indexWhere`, or because it
+  calls a function that is a field of a typed parameter (CE-3066). A local
+  function may also be called by another local function.
+
+- **`epsil format` accepts a protocol member whose result type ends with `>`.**
+  It refused a program with
+  `protocol P { function f(self: Self) -> list<real> }`.
+
+- **Epsil: a call can spread a computed list** (CE-3068). `f(...ys)` stayed
+  unevaluated when `ys` was a comprehension, a `map` or a range.
+
+- **Epsil: a program with many functions loads faster** (CE-3074). The time grew
+  with the square of the number of functions: a program of 200 functions that
+  call each other took more than 10 s and takes 1.4 s.
+
+- **Epsil: a function literal that updates a field of an object runs after its
+  function has returned it** (CE-3104). The call stayed unevaluated.
+
+- **`ReplaceAll` accepts a computed list of rules** (CE-3108), from a
+  comprehension or a `map`.
+
+- **`Solve` accepts an equation that contains a derivative** (CE-3110).
+  `solve(D(x^4 - 3x^3 + 2, x) == 0, x)` stayed unevaluated; it is now
+  `[0, 9/4]`.
+
 ## 0.224.0 _2026-12-15_
 
 ### Behavior Changes

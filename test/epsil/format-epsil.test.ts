@@ -365,7 +365,8 @@ describe('formatEpsil: the style', () => {
   });
 
   test('a prefix on the next line starts another case', () => {
-    const source = 'match x {\n  0 => 1\n  = pi => 2\n  in xs => 3\n  :real => 4\n}\n';
+    const source =
+      'match x {\n  0 => 1\n  = pi => 2\n  in xs => 3\n  :real => 4\n}\n';
     expect(format(source)).toBe(source);
   });
 
@@ -950,6 +951,16 @@ describe('epsil format', () => {
     expect(await main(['format', '--no-color'], io)).toBe(1);
     expect(stdout()).toBe('');
     expect(stderr()).toContain('Expected a name');
+  });
+});
+
+describe('formatEpsil: a protocol member whose result type ends with `>`', () => {
+  test.each([
+    'protocol P { function f(self: Self) -> list<number> }\n1\n',
+    'protocol P { function f(self: Self, x: tuple<real, real>) -> list<list<real>> }\n',
+    'protocol P {\n  function f(self: Self) -> list<real>\n  function g(self: Self) -> integer\n}\n',
+  ])('%s', (source) => {
+    expect(format(source)).toBe(source);
   });
 });
 

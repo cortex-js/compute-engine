@@ -26,7 +26,8 @@ indices, chained comparisons, and `**` for exponentiation.
 3. **`//` is a comment, not floor division**, and `=` assigns only as a whole statement — inside an expression it is `Equal`, never
    equality. Both fail *quietly* — see [Traps](#traps).
 
-There is no `print`. A program's value is the value of its **last statement**.
+`print(…)` writes to the console, as in Python. A program also has a value: the
+value of its **last statement**, which the command line displays.
 
 ## Variables and Functions
 
@@ -360,7 +361,7 @@ still returns a plausible-looking value.
 | `xs[1:3]` | Python's half-open slice; `xs[2..3]` is 1-based and inclusive | check both ends |
 | `x^1/2` | `(x^1)/2` — `^` binds tighter than `/` | `sqrt(x)` or `x^(1/2)` |
 | `x = 5` inside an expression | Compares, rather than assigning — only a whole statement assigns | `:=` to assign in place, `==` to be explicit |
-| `print(x)` | Inert, nothing is printed | the program's value is its last statement |
+| `print(x)` as the last statement | Prints `x`, but the value of the program is then `nothing` | end the program with `x` |
 | `round(2.5)` | `3` (half away from zero), not Python's `2` | *(intentional)* |
 | `3!^2` | Diagnostic — the lexer reads `!^` as one token | `3! ^ 2` |
 | `a +b` | Diagnostic — an infix operator needs spaces on both sides or neither | `a + b` or `a+b` |

@@ -133,6 +133,7 @@ import {
   canonicalFunctionLiteral,
   canonicalFunctionLiteralArguments,
   exactArgumentSources,
+  inlineCallParameters,
   isApplicableDef,
   renameBinderCapturingValues,
   valueBinderNames,
@@ -6952,6 +6953,27 @@ export function derivativeValueShape(
 }
 
 /**
+ * The list of variables that the held operand `op` holds, when `op` is a
+ * parameter of a running call or a variable with a value (a `let` of Epsil)
+ * and that value is a list of symbols: with `vs = [u, v]`,
+ * `JacobianMatrix(f, vs)` differentiates with respect to `u` and `v`.
+ * `undefined` otherwise, so a symbol with no value, or one that holds a
+ * single symbol, stays the variable itself: a list is never a variable.
+ */
+function heldVariableList(
+  ce: ComputeEngine,
+  op: Expression
+): Expression | undefined {
+  if (!isSymbol(op)) return undefined;
+  let value = inlineCallParameters(ce, op);
+  if (isSymbol(value) && value.valueDefinition?.holdUntil === 'evaluate')
+    value = value.value ?? value;
+  return isFunction(value, 'List') && value.ops.every((x) => isSymbol(x))
+    ? value
+    : undefined;
+}
+
+/**
  * Whether `o` is the order pair of a higher-order `D`: Mathematica's
  * `{x, n}` (a `Set`), or the same pair written as a list, `[x, n]`, which is
  * a variable and a number and so cannot be a list of variables.
@@ -8772,7 +8794,8 @@ volumes
         let names: string[];
         const varsOp = ops[1]?.canonical;
         if (varsOp !== undefined) {
-          const items = isFunction(varsOp, 'List') ? varsOp.ops : [varsOp];
+          const held = heldVariableList(ce, varsOp) ?? varsOp;
+          const items = isFunction(held, 'List') ? held.ops : [held];
           const syms = items.map((v) => sym(v));
           if (syms.some((n) => n === undefined)) return undefined;
           names = syms as string[];

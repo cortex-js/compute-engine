@@ -394,6 +394,7 @@ import {
   isFreeCallHead,
   freeBinding,
 } from '../boxed-expression/type-guards.js';
+import { errorValue } from '../boxed-expression/error-value.js';
 import { BUILT_IN_FUNCTION_MEMBERS } from '../boxed-expression/definition-guards.js';
 import type { BoxedArray } from '../boxed-expression/boxed-array.js';
 import { widenValueTypes } from '../../common/type/widen-value.js';
@@ -30633,19 +30634,23 @@ export function sortedIndices(
 ): number[] | undefined {
   // On the synchronous route nothing is yielded (see `applyCallback`), so
   // the walk runs to its end in one step.
-  return runUnyielding(sortedIndicesWalk(expr, fn, undefined));
+  const indices = runUnyielding(sortedIndicesWalk(expr, fn, undefined));
+  return Array.isArray(indices) ? indices : undefined;
 }
 
 /**
  * The walk of `sortedIndices`, shared by the synchronous and asynchronous
  * handlers of `Sort` and `Ordering`, which differ only in how the key
  * function or the comparator is applied (`route`, see `CallbackRoute`).
+ *
+ * An error that the key function or the comparator gives is the result:
+ * the order demands every key and every comparison.
  */
 function* sortedIndicesWalk(
   expr: Expression,
   fn: Expression | undefined,
   route: CallbackRoute
-): Generator<PromiseLike<unknown>, number[] | undefined, unknown> {
+): Generator<PromiseLike<unknown>, number[] | Expression | undefined, unknown> {
   const l = smallCount(expr);
   if (l === undefined || !Number.isFinite(l)) return undefined;
   // An empty source has one order, the empty permutation, so `Sort([])` is
@@ -30705,6 +30710,8 @@ function* sortedIndicesWalk(
       }
       const key = yield* applyCallback(f, [x], route);
       if (key === undefined) return undefined;
+      const keyError = errorValue(key);
+      if (keyError !== undefined) return keyError;
       keys.set(i, key);
     }
     // Array.prototype.sort is stable, so elements with equal keys keep their
@@ -30729,6 +30736,8 @@ function* sortedIndicesWalk(
     return undetermined ? undefined : indices;
   }
 
+  // The first error that the comparator gives (see `errorValue()`).
+  let comparatorError: Expression | undefined = undefined;
   const cmpFn = f
     ? function* (a: Expression, b: Expression) {
         // NaN sorts last whatever the comparator: a comparator that computes
@@ -30737,6 +30746,11 @@ function* sortedIndicesWalk(
         const nan = nanLastOrder(a, b);
         if (nan !== undefined) return nan;
         const r = yield* applyCallback(f, [a, b], route);
+        const rError = errorValue(r);
+        if (rError !== undefined) {
+          comparatorError ??= rError;
+          return 0;
+        }
         // A boolean comparator (Elixir-style): True means the first argument
         // sorts first. Previously a boolean result was silently treated as
         // "greater" (never negative, never zero), so e.g.
@@ -30779,6 +30793,7 @@ function* sortedIndicesWalk(
     for (let k = 0; k < sorted.length; k++) indices[k] = sorted[k];
   }
 
+  if (comparatorError !== undefined) return comparatorError;
   return f === undefined && undeterminedDefault ? undefined : indices;
 }
 
@@ -30978,6 +30993,9 @@ function* groupByWalk(
           0
         );
         if (refused !== undefined) return refused;
+        // An error that the key function gives is the value too.
+        const keyError = errorValue(applied, { operator: 'GroupBy', index: 2 });
+        if (keyError !== undefined) return keyError;
       }
       const keyExpr = applied ?? ce.Nothing;
 
@@ -31355,7 +31373,10 @@ function chunkKey(
   item: Expression
 ): { value: Expression; refused: boolean } {
   if (key === undefined) return { value: ce.Nothing, refused: false };
-  const refused = refusedLiteralArgumentError(key, [item], 'ChunkBy', 0);
+  // An error that the key function gives takes the same place.
+  const refused =
+    refusedLiteralArgumentError(key, [item], 'ChunkBy', 0) ??
+    errorValue(key, { operator: 'ChunkBy', index: 2 });
   return refused !== undefined
     ? { value: refused, refused: true }
     : { value: key, refused: false };
@@ -31646,6 +31667,8 @@ function* orderingWalk(
   // list would be a wrong count, not a decline. Stay unevaluated, the same
   // answer `Sort` gives for the same input. Fixed 2026-09-22.
   if (!indices) return undefined;
+  if (!Array.isArray(indices))
+    return errorValue(indices, { operator: 'Ordering', index: 2 });
   return ce.function('List', indices);
 }
 
@@ -31689,6 +31712,8 @@ function* sortWalk(
   if (cmpError) return cmpError;
   const indices = yield* sortedIndicesWalk(source, fn, route);
   if (!indices) return undefined;
+  if (!Array.isArray(indices))
+    return errorValue(indices, { operator: 'Sort', index: 2 });
   const elements = indices.map((i) => source.at(i)!);
   // The string arm: a sorted string is a string. `Sort` is eager and has
   // no lazy collection handlers, so the join happens here rather than in

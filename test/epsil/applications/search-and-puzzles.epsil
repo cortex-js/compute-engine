@@ -1,0 +1,1030 @@
+// Search and Puzzles
+//
+// Classic search, constraint and dynamic-programming problems from the
+// teaching programs of Peter Norvig (PAIP, the Pytudes notebooks "Sudoku",
+// "Cryptarithmetic" and "SAT") and from Russell & Norvig's AIMA: N-queens by
+// backtracking, Sudoku by constraint propagation and search, A* on a grid
+// and on the 8-puzzle, exact cover by Knuth's Algorithm X, the dynamic
+// programs of CLRS (LCS, edit distance, matrix chain, coin change, 0/1
+// knapsack), the simplex method in exact rationals, Conway's Game of Life,
+// minimax with alpha-beta pruning for tic-tac-toe, a DPLL SAT solver, a
+// cryptarithm solver, the regular expression matcher of Kernighan and Pike,
+// and a first-order unifier over a sum type of terms.
+//
+// Every expected value comes from an independent source named next to it:
+// Python (networkx, scipy, fractions, itertools), a published table (OEIS,
+// CLRS, Knuth), or a mathematical identity.
+
+let passed = 0
+let failures = []
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. N-queens by backtracking
+// ---------------------------------------------------------------------------
+// A partial placement is the list of the columns of the queens of the rows
+// already filled. A column is safe when no earlier queen shares it or a
+// diagonal.
+
+safe(cols: list<integer>, c: integer) = all(
+  1..length(cols),
+  k => cols[k] != c and abs(cols[k] - c) != length(cols) + 1 - k,
+)
+
+function queens(n: integer) -> integer {
+  function place(cols: list<integer>) -> integer {
+    if length(cols) == n {
+      1
+    } else {
+      sum([place([...cols, c]) for c in 1..n if safe(cols, c)])
+    }
+  }
+  place([])
+}
+
+// The first solution in lexicographic order, by depth-first search.
+function firstQueens(n: integer) {
+  function search(cols: list<integer>) {
+    if length(cols) == n {
+      cols
+    } else {
+      let found = []
+      for c in 1..n {
+        if length(found) == 0 and safe(cols, c) { found = search([...cols, c]) }
+      }
+      found
+    }
+  }
+  search([])
+}
+
+// OEIS A000170: 1, 0, 0, 2, 10, 4, 40, 92, ...
+check("queens 1..5", map(queens, 1..5), [1, 0, 0, 2, 10])
+// The first 6-queens solution in lexicographic order (Python itertools
+// permutations filtered for diagonals, first one): (2, 4, 6, 1, 3, 5).
+check("first 6-queens", firstQueens(6), [2, 4, 6, 1, 3, 5])
+
+// ---------------------------------------------------------------------------
+// 2. Dynamic programs (CLRS chapter 15)
+// ---------------------------------------------------------------------------
+
+// Longest common subsequence: a table of lengths, then a trace back.
+function lcs(a: string, b: string) -> string {
+  let m = length(a)
+  let n = length(b)
+  let t = [arrayFrom(repeat(0, n + 1), "integer<0..10000>") for i in 0..m]
+  for i in 1..m {
+    for j in 1..n {
+      t[i + 1][j + 1] =
+        if a[i] == b[j] { t[i][j] + 1 } else { max(t[i][j + 1], t[i + 1][j]) }
+    }
+  }
+  let i = m
+  let j = n
+  let out = []
+  while i > 0 and j > 0 {
+    if a[i] == b[j] {
+      out = [a[i], ...out]
+      i -= 1
+      j -= 1
+    } else if t[i][j + 1] >= t[i + 1][j] {
+      i -= 1
+    } else {
+      j -= 1
+    }
+  }
+  stringJoin(out)
+}
+
+// Levenshtein distance, one row at a time.
+function editDistance(a: string, b: string) -> integer {
+  let prev = 0..length(b)
+  for i in 1..length(a) {
+    let row = [i]
+    for j in 1..length(b) {
+      let cost = 0 if a[i] == b[j] else 1
+      row = [...row, min(prev[j + 1] + 1, row[j] + 1, prev[j] + cost)]
+    }
+    prev = row
+  }
+  last(prev)
+}
+
+// Matrix-chain order: the least number of scalar multiplications, and the
+// parenthesization that reaches it.
+function matrixChain(p: list<integer>) {
+  let n = length(p) - 1
+  let cost = [arrayFrom(repeat(0, n), "integer<0..1000000000>") for i in 1..n]
+  let split = [arrayFrom(repeat(0, n), "integer<0..100>") for i in 1..n]
+  for len in 2..n {
+    for i in 1..(n - len + 1) {
+      let j = i + len - 1
+      cost[i][j] = 1000000000
+      for k in i..(j - 1) {
+        let q = cost[i][k] + cost[k + 1][j] + p[i] * p[k + 1] * p[j + 1]
+        if q < cost[i][j] {
+          cost[i][j] = q
+          split[i][j] = k
+        }
+      }
+    }
+  }
+  function paren(i: integer, j: integer) -> string {
+    if i == j {
+      "A{i}"
+    } else {
+      "({paren(i, split[i][j])}{paren(split[i][j] + 1, j)})"
+    }
+  }
+  (cost[1][n], paren(1, n))
+}
+
+// Coin change: the number of ways to make an amount, and the fewest coins.
+function coinWays(coins: list<integer>, amount: integer) -> integer {
+  let ways = arrayFrom([1, ...repeat(0, amount)], "integer")
+  for c in coins { for v in c..amount { ways[v + 1] += ways[v + 1 - c] } }
+  ways[amount + 1]
+}
+
+function fewestCoins(coins: list<integer>, amount: integer) -> integer {
+  let best = arrayFrom([0, ...repeat(amount + 1, amount)], "integer")
+  for v in 1..amount {
+    for c in coins {
+      if c <= v and best[v + 1 - c] + 1 < best[v + 1] {
+        best[v + 1] = best[v + 1 - c] + 1
+      }
+    }
+  }
+  best[amount + 1]
+}
+
+// 0/1 knapsack over records; the answer is the best value and the names.
+type alias item = record{name: string, weight: integer, value: integer}
+
+function knapsack(items: list<item>, capacity: integer) {
+  // best[w + 1] is the best value with weight at most w, updated in place
+  // from the heaviest weight down so that each item is used once; took[i]
+  // records, for each weight, whether item i improved it.
+  let best = arrayFrom(repeat(0, capacity + 1), "integer<0..1000000>")
+  let took = []
+  for it in items {
+    let mark = arrayFrom(repeat(0, capacity + 1), "integer<0..1>")
+    for w in Range(capacity, it.weight, -1) {
+      let v = best[w + 1 - it.weight] + it.value
+      if v > best[w + 1] {
+        best[w + 1] = v
+        mark[w + 1] = 1
+      }
+    }
+    took = [...took, mark]
+  }
+  let w = capacity
+  let chosen = []
+  for i in Range(length(items), 1, -1) {
+    if took[i][w + 1] == 1 {
+      chosen = [items[i].name, ...chosen]
+      w -= items[i].weight
+    }
+  }
+  (best[capacity + 1], chosen)
+}
+
+// CLRS figure 15.8 strings; Python difflib-free DP gives length 4 and the
+// trace back with ties going up gives "BCBA".
+check("lcs", lcs("ABCBDAB", "BDCABA"), "BCBA")
+check(
+  "lcs genes",
+  length(lcs("ACCGGTCGAGTGCGCGGAAGCCGGCCGAA", "GTCGTTCGGAATGCCGTTGCTCTGTAAA")),
+  20,
+)
+// Levenshtein: kitten/sitting = 3, intention/execution = 5 (textbook values).
+check("edit kitten", editDistance("kitten", "sitting"), 3)
+check("edit intention", editDistance("intention", "execution"), 5)
+check("edit empty", editDistance("", "abc"), 3)
+// CLRS 15.2: dimensions 30 35 15 5 10 20 25 give 15125, ((A1(A2A3))((A4A5)A6)).
+check(
+  "matrix chain",
+  matrixChain([30, 35, 15, 5, 10, 20, 25]),
+  (15125, "((A1(A2A3))((A4A5)A6))"),
+)
+// US coins: 292 ways to make a dollar (SICP 1.2.2).
+check("coin ways", coinWays([1, 5, 10, 25, 50], 100), 292)
+// Greedy fails here (25+25+10+1+1+1 = 6 coins); the optimum is 21+21+21.
+check("fewest coins", fewestCoins([1, 5, 10, 21, 25], 63), 3)
+
+let gear: list<item> = [
+  {name: "map", weight: 9, value: 150},
+  {name: "compass", weight: 13, value: 35},
+  {name: "water", weight: 153, value: 200},
+  {name: "sandwich", weight: 50, value: 160},
+  {name: "glucose", weight: 15, value: 60},
+  {name: "tin", weight: 68, value: 45},
+  {name: "banana", weight: 27, value: 60},
+  {name: "apple", weight: 39, value: 40},
+  {name: "cheese", weight: 23, value: 30},
+  {name: "beer", weight: 52, value: 10},
+  {name: "suntan cream", weight: 11, value: 70},
+  {name: "camera", weight: 32, value: 30},
+]
+// Brute force over the 2^12 subsets in Python (itertools.combinations):
+// best value 565 at capacity 150.
+check(
+  "knapsack",
+  knapsack(gear, 150),
+  (
+    565,
+    [
+      "map", "compass", "sandwich", "glucose", "banana", "cheese",
+      "suntan cream",
+    ],
+  ),
+)
+
+// ---------------------------------------------------------------------------
+// 3. Sudoku by constraint propagation and search (Norvig, "Solving Every
+//    Sudoku Puzzle")
+// ---------------------------------------------------------------------------
+// A grid of side N = n^2 is a list of N^2 strings, the candidate digits of
+// each square, numbered by rows from 1. The board record holds the units
+// (rows, columns, boxes) and the peers of every square, computed once.
+
+// workaround (CE-3204): a type on two lines stops the formatter
+type alias board = record{side: integer, digits: string, units: list<list<integer>>, unitsOf: list<list<list<integer>>>, peers: list<list<integer>>}
+
+function makeBoard(n: integer) -> board {
+  let side = n^2
+  rowOf(s) = floor((s - 1) / side)
+  colOf(s) = (s - 1) % side
+  boxOf(s) = n * floor(rowOf(s) / n) + floor(colOf(s) / n)
+  let squares = 1..(side^2)
+  let units = [
+    ...[[side * r + c + 1 for c in 0..(side - 1)] for r in 0..(side - 1)],
+    ...[[side * r + c + 1 for r in 0..(side - 1)] for c in 0..(side - 1)],
+    ...[[s for s in squares if boxOf(s) == b] for b in 0..(side - 1)],
+  ]
+  {
+    side,
+    digits: stringJoin(map(k => String(k), 1..side)),
+    units,
+    unitsOf: [[u for u in units if s in u] for s in squares],
+    peers: [
+      [
+        t
+        for t in squares
+        if t != s
+          and (
+            rowOf(t) == rowOf(s) or colOf(t) == colOf(s) or boxOf(t) == boxOf(s)
+          )
+      ]
+      for s in squares
+    ],
+  }
+}
+
+// Eliminate candidates and propagate the consequences. The work list holds
+// (square, digit) pairs still to remove; the result is the new grid, or the
+// empty list when a square or a unit runs out of candidates.
+function eliminate(b: board, grid: list<string>, todo: list) -> list<string> {
+  // workaround: a recursive eliminate/assign pair, as in Norvig's essay,
+  // exceeds the fixed limit of 256 nested calls; a work list replaces it.
+  let queue = todo
+  let g = grid
+  let next = 1
+  let ok = true
+  while ok and next <= length(queue) {
+    let (s, d) = queue[next]
+    next += 1
+    if d in g[s] {
+      g[s] = stringReplace(g[s], d, "")
+      let left = g[s]
+      if length(left) == 0 {
+        ok = false
+      } else if length(left) == 1 {
+        // (1) a square with one candidate: remove it from the peers.
+        queue = [...queue, ...[(p, left) for p in b.peers[s] if left in g[p]]]
+      }
+      // (2) a unit with one place left for d: put d there.
+      for u in b.unitsOf[s] {
+        let places = [t for t in u if d in g[t]]
+        if length(places) == 0 {
+          ok = false
+        } else if length(places) == 1 and length(g[places[1]]) > 1 {
+          let t = places[1]
+          queue = [...queue, ...[(t, o) for o in characters(g[t]) if o != d]]
+        }
+      }
+    }
+  }
+  g if ok else []
+}
+
+assign(b: board, g: list<string>, s: integer, d: character | string) =
+  eliminate(b, g, [(s, o) for o in characters(g[s]) if o != d])
+
+function parseGrid(b: board, text: string) -> list<string> {
+  let cells = [c for c in characters(text) if c in "0." or c in b.digits]
+  let givens = [(s, cells[s]) for s in 1..length(cells) if cells[s] in b.digits]
+  // All the givens are placed at once: one propagation for the whole grid.
+  eliminate(b, repeat(b.digits, b.side^2), [
+    (s, o)
+    for (s, d) in givens, o in characters(b.digits)
+    if o != d
+  ])
+}
+
+// Depth-first search on the square with the fewest candidates.
+function solveSudoku(b: board, g: list<string>) -> list<string> {
+  if length(g) == 0 or all(g, v => length(v) == 1) {
+    g
+  } else {
+    let open = [s for s in 1..length(g) if length(g[s]) > 1]
+    let s = minBy(open, t => length(g[t]))
+    let result = []
+    for d in characters(g[s]) {
+      if length(result) == 0 { result = solveSudoku(b, assign(b, g, s, d)) }
+    }
+    result
+  }
+}
+
+const b4 = makeBoard(2)
+check(
+  "shidoku board",
+  (length(b4.units), length(b4.peers[1]), b4.digits),
+  (12, 7, "1234"),
+)
+// A 4x4 puzzle solved by propagation alone; the solution was checked by hand
+// (each row, column and 2x2 box holds 1..4).
+let s4 = parseGrid(b4, "1... ..4. .2.. ...3")
+check("shidoku propagation", stringJoin(s4), "1432234132144123")
+// Python backtracking (reference script) finds this unique solution.
+check(
+  "shidoku valid",
+  all(b4.units, u => sort([s4[s] for s in u]) == characters("1234")),
+  true,
+)
+
+// The number of completions, by the same propagation and search.
+function countSolutions(b: board, g: list<string>) -> integer {
+  if length(g) == 0 {
+    0
+  } else if all(g, v => length(v) == 1) {
+    1
+  } else {
+    let s =
+      minBy([t for t in 1..length(g) if length(g[t]) > 1], t => length(g[t]))
+    sum([countSolutions(b, assign(b, g, s, d)) for d in characters(g[s])])
+  }
+}
+// With five givens the grid needs search. Python's backtracking counts 3
+// completions of this grid (reference script); the first one found must be
+// a valid grid that keeps the givens.
+let open4 = parseGrid(b4, "12.. 34.. ..1. ....")
+let first4 = solveSudoku(b4, open4)
+check(
+  "shidoku search",
+  (
+    take(first4, 2),
+    all(b4.units, u => sort([first4[s] for s in u]) == characters("1234")),
+  ),
+  (["1", "2"], true),
+)
+check("shidoku count", countSolutions(b4, open4), 3)
+// A contradiction (two 1s in a row) gives the empty grid.
+check("shidoku contradiction", parseGrid(b4, "11.. .... .... ...."), [])
+
+// ---------------------------------------------------------------------------
+// 4. A* search (AIMA chapter 3): a grid maze and the 8-puzzle
+// ---------------------------------------------------------------------------
+// The frontier is a list of (f, g, state) tuples; the cheapest f is taken
+// with argMin. `neighbors` gives the successors of a state at unit cost,
+// `h` an admissible estimate, and `key` a string for the visited table.
+
+function astar(start, goal, neighbors, h, key) {
+  let frontier = [(h(start), 0, start)]
+  let seen: dictionary<number> = {}
+  seen[key(start)] = 0
+  let result = -1
+  let expanded = 0
+  while result < 0 and length(frontier) > 0 {
+    let i = argMin(frontier, e => e[1])
+    let (_, g, s) = frontier[i]
+    frontier = deleteAt(frontier, i)
+    if s == goal {
+      result = g
+    } else {
+      expanded += 1
+      for t in neighbors(s) {
+        let k = key(t)
+        if isMissing(seen[k]) or g + 1 < seen[k] {
+          seen[k] = g + 1
+          frontier = [...frontier, (g + 1 + h(t), g + 1, t)]
+        }
+      }
+    }
+  }
+  (result, expanded)
+}
+
+const maze =
+  ["..#.....", "..#.##..", "....#...", "##.##.#.", "...#..#.", ".#...#.."]
+function mazeMoves(p) {
+  let (r, c) = p
+  [
+    (r + dr, c + dc)
+    for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    if 1 <= r + dr <= length(maze)
+      and 1 <= c + dc <= length(maze[1])
+      and maze[r + dr][c + dc] != "#"
+  ]
+}
+manhattan(p, q) = abs(p[1] - q[1]) + abs(p[2] - q[2])
+let (mazeLength, mazeExpanded) = astar(
+  (1, 1),
+  (6, 8),
+  mazeMoves,
+  p => manhattan(p, (6, 8)),
+  p => "{p[1]},{p[2]}",
+)
+// networkx.shortest_path_length on the same grid graph gives 16.
+check("maze A*", mazeLength, 16)
+// With h = 0 A* is uniform-cost search; it may not expand fewer states.
+let (ucsLength, ucsExpanded) =
+  astar((1, 1), (6, 8), mazeMoves, p => 0, p => "{p[1]},{p[2]}")
+check("maze UCS", (ucsLength, ucsExpanded >= mazeExpanded), (16, true))
+
+// The 8-puzzle: a state is a string of 9 characters read by rows, "0" the
+// blank. A move slides a tile into the blank.
+function slide(state: string) -> list<string> {
+  let z = indexOf(characters(state), "0")
+  let (r, c) = (floor((z - 1) / 3), (z - 1) % 3)
+  let cs = characters(state)
+  [
+    stringJoin(replaceAt(replaceAt(cs, z, cs[t]), t, "0"))
+    for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    if 0 <= r + dr <= 2 and 0 <= c + dc <= 2, t in [3 * (r + dr) + c + dc + 1]
+  ]
+}
+// The sum of the Manhattan distances of the tiles to their goal places.
+function tileDistance(state: string) -> integer {
+  sum([
+    abs(floor((i - 1) / 3) - floor((v - 1) / 3))
+      + abs((i - 1) % 3 - (v - 1) % 3)
+    for i in 1..9, v in [numberFrom(state[i])]
+    if v != 0
+  ])
+}
+const goal8 = "123456780"
+// The parity of the inversions decides solvability (Johnson & Story 1879).
+solvable(state: string) = do {
+  let ts = [numberFrom(c) for c in characters(state) if c != "0"]
+  count([1 for i in 1..8, j in (i + 1)..8 if ts[i] > ts[j]]) % 2 == 0
+}
+check(
+  "8-puzzle neighbors",
+  sort(slide("123405678")),
+  sort(["103425678", "123475608", "123045678", "123450678"]),
+)
+check("8-puzzle heuristic", tileDistance("813402765"), 10)
+// Breadth-first search in Python (reference script) gives 2, 4 and 8 moves.
+check(
+  "8-puzzle A* 2",
+  astar("123406758", goal8, slide, tileDistance, s => s)[1],
+  2,
+)
+check(
+  "8-puzzle A* 4",
+  astar("023156478", goal8, slide, tileDistance, s => s)[1],
+  4,
+)
+check(
+  "8-puzzle A* 8",
+  astar("413726580", goal8, slide, tileDistance, s => s)[1],
+  8,
+)
+check(
+  "8-puzzle parity",
+  (solvable("123456780"), solvable("213456780")),
+  (true, false),
+)
+
+// ---------------------------------------------------------------------------
+// 5. Exact cover by Knuth's Algorithm X
+// ---------------------------------------------------------------------------
+// A problem is a dictionary from row names to the columns they cover. The
+// search picks the column with the fewest candidate rows, tries each row
+// that covers it, and removes the rows that clash.
+
+function exactCover(
+  rows: dictionary<list<integer>>,
+  columns: list<integer>,
+) -> list<list<string>> {
+  if length(columns) == 0 {
+    [[]]
+  } else {
+    let candidates = [[r for r in keys(rows) if c in rows[r]] for c in columns]
+    let k = argMin(candidates, rs => length(rs))
+    let found = []
+    for r in candidates[k] {
+      // workaround: a dictionary comprehension has the static type
+      // `dictionary`, refused at a `dictionary<list<integer>>` parameter;
+      // the annotation gives it the element type (CE-3124).
+      let rest: dictionary<list<integer>> = {
+        q: rows[q] for q in keys(rows) if length(intersection(rows[q], rows[r]))
+          == 0
+      }
+      let left = [c for c in columns if not (c in rows[r])]
+      for sol in exactCover(rest, left) { found = [...found, [r, ...sol]] }
+    }
+    found
+  }
+}
+
+// Knuth, "Dancing Links" (2000), the example matrix of section 1: its unique
+// exact cover is rows B = {1, 4}, D = {3, 5, 6} and F = {2, 7}.
+let knuth = {
+  A: [1, 4, 7],
+  B: [1, 4],
+  C: [4, 5, 7],
+  D: [3, 5, 6],
+  E: [2, 3, 6, 7],
+  F: [2, 7],
+}
+check("exact cover Knuth", map(sol => sort(sol), exactCover(knuth, 1..7)), [
+  ["B", "D", "F"]
+])
+
+// Domino tilings of an m x n board as exact covers of its cells. The
+// numbers of tilings are 5 for 2x4 and 11 for 3x4 (OEIS A099390).
+function dominoRows(m: integer, n: integer) -> dictionary<list<integer>> {
+  cell(r, c) = (r - 1) * n + c
+  let h: dictionary<list<integer>> =
+    {"h{r},{c}": [cell(r, c), cell(r, c + 1)] for r in 1..m, c in 1..(n - 1)}
+  let v: dictionary<list<integer>> =
+    {"v{r},{c}": [cell(r, c), cell(r + 1, c)] for r in 1..(m - 1), c in 1..n}
+  {...h, ...v}
+}
+check("dominoes 2x4", length(exactCover(dominoRows(2, 4), 1..8)), 5)
+check("dominoes 3x4", length(exactCover(dominoRows(3, 4), 1..12)), 11)
+
+// ---------------------------------------------------------------------------
+// 6. The simplex method in exact rational arithmetic
+// ---------------------------------------------------------------------------
+// Maximize c.x subject to A x <= b, x >= 0, with b >= 0, so that the slack
+// variables give the first feasible basis. The tableau holds exact
+// rationals, and Bland's rule (the lowest index enters and leaves) prevents
+// cycling. The answer is the optimum, the point and the number of pivots.
+
+function simplex(c: list<integer>, A: list<list<integer>>, b: list<integer>) {
+  let m = length(b)
+  let n = length(c)
+  // Row i: the coefficients of x, the slacks, then the right side.
+  let T = [[...A[i], ...[1 if j == i else 0 for j in 1..m], b[i]] for i in 1..m]
+  let z = [...(-c), ...repeat(0, m + 1)]
+  let basis = [n + i for i in 1..m]
+  let pivots = 0
+  let entering = [j for j in 1..(n + m) if z[j] < 0]
+  while length(entering) > 0 {
+    let e = first(entering)
+    let rows = [i for i in 1..m if T[i][e] > 0]
+    // The ratio test; ties go to the lowest basic variable (Bland).
+    let ratio = i => T[i][-1] / T[i][e]
+    let best = min(map(ratio, rows))
+    let r = minBy([i for i in rows if ratio(i) == best], i => basis[i])
+    let pivotRow = T[r] / T[r][e]
+    T = [pivotRow if i == r else T[i] - T[i][e] * pivotRow for i in 1..m]
+    z = z - z[e] * pivotRow
+    basis[r] = e
+    pivots += 1
+    entering = [j for j in 1..(n + m) if z[j] < 0]
+  }
+  let x = [sum([T[i][-1] for i in 1..m if basis[i] == j]) for j in 1..n]
+  (z[-1], x, pivots)
+}
+
+// scipy.optimize.linprog (HiGHS) on the same problems, the values read back
+// as fractions: Hillier & Lieberman's Wyndor problem (36 at (2, 6)),
+// Chvatal's example 2.1 (13 at (2, 0, 1)), and a vertex with fractions.
+let (opt1, x1, _) = simplex([3, 5], [[1, 0], [0, 2], [3, 2]], [4, 12, 18])
+check("simplex Wyndor", (opt1, x1), (36, [2, 6]))
+let (opt2, x2, _) =
+  simplex([5, 4, 3], [[2, 3, 1], [4, 1, 2], [3, 4, 2]], [5, 11, 8])
+check("simplex Chvatal", (opt2, x2), (13, [2, 0, 1]))
+let (opt3, x3, _) = simplex([1, 1], [[3, 2], [1, 4]], [7, 6])
+check("simplex rational", (opt3, x3), (27 / 10, [8 / 5, 11 / 10]))
+// `==` compares numbers by value (27/10 == 2.7 is true), so a type test
+// checks that the optimum is an exact rational and not a decimal.
+// workaround: `opt3 === 27/10` is false although opt3 is 27/10 (CE-3120).
+check(
+  "simplex exact",
+  (opt3 is rational, all(x3, v => v is rational), 2.7 is rational),
+  (true, true, false),
+)
+
+// ---------------------------------------------------------------------------
+// 7. Conway's Game of Life on an unbounded board
+// ---------------------------------------------------------------------------
+// The live cells are a set of (x, y) tuples. A dead cell with three live
+// neighbors is born; a live cell with two or three survives.
+
+const around = [(dx, dy) for dx in -1..1, dy in -1..1 if (dx, dy) != (0, 0)]
+
+function lifeStep(live) {
+  let counts: dictionary<integer> = {}
+  let where: dictionary<tuple<number, number>> = {}
+  for (x, y) in live {
+    for (dx, dy) in around {
+      let k = "{x + dx},{y + dy}"
+      counts[k] = (counts[k] ?? 0) + 1
+      where[k] = (x + dx, y + dy)
+    }
+  }
+  setFrom([
+    where[k]
+    for k in keys(counts)
+    if counts[k] == 3 or (counts[k] == 2 and where[k] in live)
+  ])
+}
+
+function lifeRun(live, steps: integer) {
+  let cells = live
+  for k in 1..steps { cells = lifeStep(cells) }
+  cells
+}
+
+let glider = set((1, 2), (2, 3), (3, 1), (3, 2), (3, 3))
+// A glider moves one cell diagonally every four generations (Conway 1970).
+check(
+  "glider",
+  lifeRun(glider, 4) == setFrom([(x + 1, y + 1) for (x, y) in glider]),
+  true,
+)
+check(
+  "blinker period 2",
+  lifeRun(set((0, 1), (1, 1), (2, 1)), 2),
+  set((0, 1), (1, 1), (2, 1)),
+)
+check(
+  "block still life",
+  lifeStep(set((0, 0), (0, 1), (1, 0), (1, 1))),
+  set((0, 0), (0, 1), (1, 0), (1, 1)),
+)
+// The R-pentomino has 6, 7, 9, 8, 9 live cells in its first five
+// generations (Python reference script).
+check(
+  "R-pentomino",
+  length(lifeRun(set((1, 0), (2, 0), (0, 1), (1, 1), (1, 2)), 5)),
+  9,
+)
+
+// ---------------------------------------------------------------------------
+// 8. Minimax with alpha-beta pruning: tic-tac-toe (AIMA chapter 5)
+// ---------------------------------------------------------------------------
+// A board is a string of 9 characters "X", "O" or "."; X maximizes. The
+// value is +1, 0 or -1 for X, with the move that reaches it.
+
+const lines = [
+  [1, 2, 3], [4, 5, 6], [7, 8, 9], [1, 4, 7], [2, 5, 8], [3, 6, 9], [1, 5, 9],
+  [3, 5, 7],
+]
+
+function winner(b: string) -> string {
+  let won = [
+    b[l[1]]
+    for l in lines
+    if b[l[1]] != "." and b[l[1]] == b[l[2]] and b[l[2]] == b[l[3]]
+  ]
+  String(first(won)) if length(won) > 0 else "."
+}
+
+function play(b: string, k: integer, mark: string) -> string {
+  stringJoin(replaceAt(characters(b), k, mark))
+}
+
+// The value of the board for X and the best move, with X or O to move.
+function alphabeta(b: string, toMove: string, alpha: integer, beta: integer) {
+  let w = winner(b)
+  let free = [k for k in 1..9 if b[k] == "."]
+  if w == "X" {
+    (1, 0)
+  } else if w == "O" {
+    (-1, 0)
+  } else if length(free) == 0 {
+    (0, 0)
+  } else {
+    let a = alpha
+    let bt = beta
+    let best = -2 if toMove == "X" else 2
+    let move = 0
+    for k in free {
+      if a < bt {
+        let (v, _) =
+          alphabeta(play(b, k, toMove), "O" if toMove == "X" else "X", a, bt)
+        if toMove == "X" and v > best {
+          (best, move) := (v, k)
+          a = max(a, v)
+        } else if toMove == "O" and v < best {
+          (best, move) := (v, k)
+          bt = min(bt, v)
+        }
+      }
+    }
+    (best, move)
+  }
+}
+solveTTT(b: string, toMove: string) = alphabeta(b, toMove, -2, 2)
+
+// Plain minimax in Python (reference script) on the same boards.
+check(
+  "ttt winner",
+  (winner("XXXOO...."), winner("XO.XO.X.."), winner("XOXOXOOXO")),
+  ("X", "X", "."),
+)
+check("ttt X wins now", solveTTT("XX.OO....", "X"), (1, 3))
+check("ttt X must block", solveTTT("XOX.O....", "X"), (0, 8))
+
+// ---------------------------------------------------------------------------
+// 9. A DPLL satisfiability solver (Davis-Putnam-Logemann-Loveland)
+// ---------------------------------------------------------------------------
+// A formula in conjunctive normal form is a list of clauses, each a list of
+// nonzero integers: k is variable k, -k its negation. The result is a sum
+// type: a model (the literals made true), or unsat.
+
+type outcome = sat(model: list<integer>) | unsat
+
+// The formula once literal l is true: the clauses with l are satisfied, and
+// -l is removed from the others.
+condition(cs: list<list<integer>>, l: integer) =
+  [[k for k in c if k != -l] for c in cs if not (l in c)]
+
+function dpll(cs: list<list<integer>>, model: list<integer>) -> outcome {
+  let units = [first(c) for c in cs if length(c) == 1]
+  let lits = setFrom([k for c in cs, k in c])
+  let pure = [k for k in lits if not (-k in lits)]
+  if length(cs) == 0 {
+    sat(model)
+  } else if any(cs, c => length(c) == 0) {
+    unsat()
+  } else if length(units) > 0 {
+    dpll(condition(cs, first(units)), [...model, first(units)])
+  } else if length(pure) > 0 {
+    dpll(condition(cs, first(pure)), [...model, first(pure)])
+  } else {
+    let l = first(first(cs))
+    match dpll(condition(cs, l), [...model, l]) {
+      sat(m) => sat(m)
+      unsat() => dpll(condition(cs, -l), [...model, -l])
+    }
+  }
+}
+
+satisfies(model: list<integer>, cs: list<list<integer>>) =
+  all(cs, c => any(c, k => k in model))
+
+// Pigeonhole: n + 1 pigeons in n holes. Variable (i - 1) n + j says that
+// pigeon i sits in hole j. Unsatisfiable for every n (Cook & Reckhow).
+function pigeons(n: integer) -> list<list<integer>> {
+  v(i, j) = (i - 1) * n + j
+  [
+    ...[[v(i, j) for j in 1..n] for i in 1..(n + 1)],
+    ...[[-v(i, j), -v(k, j)] for j in 1..n, i in 1..n, k in (i + 1)..(n + 1)],
+  ]
+}
+
+// N-queens as a formula: one queen in each row, at most one in each row,
+// column and diagonal. Variable (r - 1) n + c is a queen at (r, c).
+function queensCNF(n: integer) -> list<list<integer>> {
+  q(r, c) = (r - 1) * n + c
+  let cells = [(r, c) for r in 1..n, c in 1..n]
+  let clash = [
+    [-q(r1, c1), -q(r2, c2)]
+    for (r1, c1) in cells, (r2, c2) in cells
+    if q(r1, c1) < q(r2, c2)
+      and (r1 == r2 or c1 == c2 or abs(r1 - r2) == abs(c1 - c2))
+  ]
+  [...[[q(r, c) for c in 1..n] for r in 1..n], ...clash]
+}
+
+// Count the models by blocking each one found: the next formula has the
+// extra clause that some literal of the model is false.
+function countModels(formula: list<list<integer>>) -> integer {
+  let cs = formula
+  let found = 0
+  let going = true
+  while going {
+    match dpll(cs, []) {
+      sat(m) => {
+        found += 1
+        cs = [...cs, -m]
+      }
+      unsat() => { going = false }
+    }
+  }
+  found
+}
+
+// Exactly one of the variables 1..n is true: n models.
+exactlyOne(n: integer) =
+  [[...1..n], ...[[-i, -j] for i in 1..n, j in (i + 1)..n]]
+
+let small = [[1, 2], [-1, 3], [-2, -3], [-3, 1]]
+let r1 = dpll(small, [])
+// By truth table (Python itertools.product) the models are {-1, 2, -3} and
+// {1, -2, 3}; the solver must return one of them.
+check(
+  "dpll small",
+  match r1 {
+    sat(m) => sort(m) in [[-3, -1, 2], [-2, 1, 3]]
+    unsat() => false
+  },
+  true,
+)
+check("dpll pigeons 3 in 2", dpll(pigeons(2), []), unsat())
+check("dpll pigeons clauses", length(pigeons(3)), 4 + 3 * 6)
+check("dpll exactly one", countModels(exactlyOne(4)), 4)
+// 3-queens has no solution (OEIS A000170); Python counts 31 clauses. The
+// 4-queens formula takes
+// 1.2 s to solve once, so it stays out of this program.
+check(
+  "dpll 3-queens",
+  (dpll(queensCNF(3), []), length(queensCNF(3))),
+  (unsat(), 31),
+)
+
+// ---------------------------------------------------------------------------
+// 10. The regular expression matcher of Kernighan and Pike
+// ---------------------------------------------------------------------------
+// From "The Practice of Programming", chapter 9: c, ".", "*", "^" and "$".
+// The matcher walks positions in the pattern and the text, with no copies.
+
+function matchHere(
+  re: string,
+  i: integer,
+  text: string,
+  j: integer,
+) -> boolean {
+  if i > length(re) {
+    true
+  } else if i < length(re) and re[i + 1] == "*" {
+    matchStar(re[i], re, i + 2, text, j)
+  } else if re[i] == "$" and i == length(re) {
+    j > length(text)
+  } else {
+    j <= length(text)
+      and (re[i] == "." or re[i] == text[j])
+      and matchHere(re, i + 1, text, j + 1)
+  }
+}
+
+// c* : try zero, one, ... copies of c.
+function matchStar(
+  c,
+  re: string,
+  i: integer,
+  text: string,
+  j: integer,
+) -> boolean {
+  let k = j
+  let found = matchHere(re, i, text, k)
+  while not found and k <= length(text) and (text[k] == c or c == ".") {
+    k += 1
+    found = matchHere(re, i, text, k)
+  }
+  found
+}
+
+function regexMatch(re: string, text: string) -> boolean {
+  if length(re) > 0 and re[1] == "^" {
+    matchHere(re, 2, text, 1)
+  } else {
+    any(1..(length(text) + 1), j => matchHere(re, 1, text, j))
+  }
+}
+
+// The answers of Python's re.search on the same pairs (reference script).
+let regexCases = [
+  ("abc", "xabcx", true), ("^abc", "xabc", false), ("a.c", "abc", true),
+  ("ab*c", "ac", true), ("ab*c", "abbbc", true), ("^a*$", "aaa", true),
+  ("^a*$", "aab", false), ("x$", "abx", true), ("c.*e", "abcde", true),
+  ("", "", true),
+]
+check(
+  "regex",
+  [regexMatch(re, t) for (re, t, _) in regexCases],
+  [ok for (_, _, ok) in regexCases],
+)
+
+// ---------------------------------------------------------------------------
+// 11. First-order unification (PAIP chapter 11, AIMA section 9.2)
+// ---------------------------------------------------------------------------
+// A term is a variable or a function symbol applied to terms (a constant is
+// a function of no arguments). A substitution maps variable names to terms.
+
+type term = tvar(name: string) | tfn(f: string, args: list<term>)
+
+function show(t: term) -> string {
+  match t {
+    tvar(n) => n
+    tfn(f, args) =>
+      f if length(args) == 0 else "{f}({stringJoin(map(show, args), ", ")})"
+  }
+}
+
+type unifier = bindings(s: dictionary<term>) | clash
+
+// Follow the bindings of a variable to the term it stands for.
+function walk(t: term, s: dictionary<term>) -> term {
+  match t {
+    tvar(n) if not isMissing(s[n]) => walk(s[n], s)
+    _ => t
+  }
+}
+
+function occurs(n: string, t: term, s: dictionary<term>) -> boolean {
+  match walk(t, s) {
+    tvar(m) => m == n
+    tfn(_, args) => any(args, a => occurs(n, a, s))
+  }
+}
+
+// workaround: the spread `{...s, [x]: t}` has the static type
+// `dictionary<any>`, refused where a `dictionary<term>` is expected (CE-3086).
+function extend(s: dictionary<term>, x: string, t: term) -> dictionary<term> {
+  let r = s
+  r[x] = t
+  r
+}
+
+function unify(a: term, b: term, s: dictionary<term>) -> unifier {
+  match (walk(a, s), walk(b, s)) {
+    (tvar(x), tvar(y)) if x == y => bindings(s)
+    (tvar(x), t) => clash() if occurs(x, t, s) else bindings(extend(s, x, t))
+    (t, tvar(y)) => clash() if occurs(y, t, s) else bindings(extend(s, y, t))
+    (tfn(f, xs), tfn(g, ys)) => {
+      if f != g or length(xs) != length(ys) {
+        clash()
+      } else {
+        // workaround: without the annotation `result` gets the variant type
+        // `bindings`, and storing a `clash` in it is an error.
+        let result: unifier = bindings(s)
+        for k in 1..length(xs) {
+          if let bindings(cur) = result { result = unify(xs[k], ys[k], cur) }
+        }
+        result
+      }
+    }
+  }
+}
+
+// Apply a substitution all the way down.
+function resolve(t: term, s: dictionary<term>) -> term {
+  match walk(t, s) {
+    tvar(n) => tvar(n)
+    tfn(f, args) => tfn(f, [resolve(a, s) for a in args])
+  }
+}
+
+const X = tvar("X")
+const Y = tvar("Y")
+const Z = tvar("Z")
+const a0 = tfn("a", [])
+fn(f: string, ...args) = tfn(f, args)
+
+// Worked by hand, as in Norvig's PAIP exercises: f(X, g(Y)) = f(a, g(X))
+// binds X to a and Y to a; X = f(X) fails the occurs check; f(a) = g(a)
+// clashes on the symbol.
+let u1 = unify(fn("f", X, fn("g", Y)), fn("f", a0, fn("g", X)), {})
+check(
+  "unify bind",
+  match u1 {
+    bindings(s) => [show(resolve(v, s)) for v in [X, Y]]
+    clash() => []
+  },
+  ["a", "a"],
+)
+check("unify occurs", unify(X, fn("f", X), {}), clash())
+check("unify symbol", unify(fn("f", a0), fn("g", a0), {}), clash())
+let u4 = unify(
+  fn("p", X, fn("h", Y, Z)),
+  fn("p", fn("k", Z), fn("h", a0, fn("b"))),
+  {},
+)
+check(
+  "unify chain",
+  match u4 {
+    bindings(s) => show(resolve(X, s))
+    clash() => ""
+  },
+  "k(b)",
+)
+check("show", show(fn("f", X, fn("g", a0, Y))), "f(X, g(a, Y))")
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "50 passed, 0 failed"

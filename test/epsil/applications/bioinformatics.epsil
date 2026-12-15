@@ -1,0 +1,568 @@
+// Bioinformatics toolkit
+//
+// A port of the core of Biopython (Bio.SeqIO FASTA parsing, Bio.Seq
+// transcription, translation and reverse complement, Bio.SeqUtils GC
+// content, Bio.Align pairwise global and local alignment, Bio.motifs
+// profiles and consensus, Bio.Phylo.TreeConstruction UPGMA and neighbor
+// joining with Newick output), with algorithms from Compeau and Pevzner,
+// "Bioinformatics Algorithms" (k-mers, de Bruijn assembly, suffix array,
+// Burrows-Wheeler search, motif profiles) and Durbin et al., "Biological
+// Sequence Analysis" (Gotoh affine gaps, hidden Markov models), plus
+// Hardy-Weinberg equilibrium and the Jukes-Cantor distance.
+//
+// Expected values: an independent Python implementation of each algorithm
+// (with scipy for the chi-square tail), the
+// Biopython tutorial translations, and the worked examples of Wikipedia
+// (Needleman-Wunsch, UPGMA, neighbor joining, the Viterbi "healthy/fever"
+// model).
+
+let passed = 0
+let failures = []
+// isTrue: an undecided comparison would run neither branch of an `if`.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) { passed = passed + 1 } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) { passed = passed + 1 } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. FASTA records
+// ---------------------------------------------------------------------------
+
+type alias seqRecord = record{id: string, description: string, seq: string}
+
+// A FASTA file: a header line ">id description", then sequence lines that
+// are joined. Lines are trimmed; blank lines are skipped.
+function parseFasta(text: string) -> list<seqRecord> {
+  let records = []
+  let header = ""
+  let body = []
+  let flush = () => do {
+    let words = stringSplit(header)
+    {id: first(words), description: stringJoin(rest(words), " "), seq: toUpperCase(stringJoin(body))}
+  }
+  for line in map(trim, stringSplit(text, "\n")) {
+    if startsWith(line, ">") {
+      if header != "" { records = [...records, flush()] }
+      header = drop(line, 1)
+      body = []
+    } else if line != "" {
+      body = [...body, line]
+    }
+  }
+  if header != "" { records = [...records, flush()] }
+  records
+}
+
+let fasta = """
+  >seq1 Biopython tutorial example
+  ATGGCCATTGTAATGGGCCGC
+  TGAAAGGGTGCCCGATAG
+  >seq2 E. coli thrA leader
+  atgaaacgcattagcaccaccattaccaccaccatcacc
+  attaccacaggtaacggtgcgggctga
+
+  >seq3 palindromic linker
+  GGGCCCAATTTAAACCCGGG
+  """
+
+let records = parseFasta(fasta)
+check("FASTA ids", map(r => r.id, records), ["seq1", "seq2", "seq3"])
+check("FASTA description", records[2].description, "E. coli thrA leader")
+check("FASTA lengths", map(r => length(r.seq), records), [39, 66, 20])
+
+let s1 = records[1].seq
+let s2 = records[2].seq
+let s3 = records[3].seq
+
+// ---------------------------------------------------------------------------
+// 2. Transcription, translation, GC content
+// ---------------------------------------------------------------------------
+
+const complementOf = {A: "T", T: "A", G: "C", C: "G"}
+reverseComplement(s: string) = stringJoin(reverse(map(c => complementOf[c], characters(s))))
+transcribe(s: string) = stringReplace(s, "T", "U")
+
+// The NCBI standard code (table 1), in the compact form of Bio.Data.CodonTable:
+// codons in TCAG order of the first, second and third base.
+const bases = characters("TCAG")
+const aminoAcids = characters("FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG")
+// workaround: `join` of characters is a list and `s[i..j]` is a list of
+// characters, so strings are built by interpolation or `substring`.
+// In a dictionary comprehension the key is an expression, with no brackets.
+let codonTable = {"{bases[i]}{bases[j]}{bases[k]}": aminoAcids[16 * i + 4 * j + k - 20]
+  for i in 1..4, j in 1..4, k in 1..4}
+
+substring(s: string, i: integer, k: integer) = take(drop(s, i - 1), k)
+codons(s: string) = [substring(s, i, 3) for i in Range(1, length(s) - 2, 3)]
+translate(s: string) = stringJoin(map(c => codonTable[c], codons(s)))
+
+gcContent(s: string) = count(characters(s), c => c == "G" or c == "C") / length(s)
+
+// Biopython tutorial: Seq("ATGGCC...").translate() is "MAIVMGR*KGAR*".
+check("translate seq1", translate(s1), "MAIVMGR*KGAR*")
+check("translate seq2", translate(s2), "MKRISTTITTTITITTGNGAG*")
+check("transcribe", take(transcribe(s1), 12), "AUGGCCAUUGUA")
+check("reverse complement", reverseComplement(s1), "CTATCGGGCACCCTTTCAGCGGCCCATTACAATGGCCAT")
+check("codon table size", length(keys(codonTable)), 64)
+// Exact rationals: 22 of 39 bases of seq1 are G or C.
+check("GC content", map(r => gcContent(r.seq), records), [22/39, 17/33, 3/5])
+
+// ---------------------------------------------------------------------------
+// 3. Open reading frames
+// ---------------------------------------------------------------------------
+
+type alias orf = record{strand: integer, frame: integer, protein: string}
+
+// In each of the six frames, from each ATG to the next in-frame stop codon;
+// scanning resumes after the stop. ORFs without a stop are not reported.
+function findOrfs(seq: string, minLength: integer) -> list<orf> {
+  let found = []
+  for (strand, s) in [(1, seq), (-1, reverseComplement(seq))] {
+    for frame in 1..3 {
+      let aas = characters(translate(drop(s, frame - 1)))
+      let cs = codons(drop(s, frame - 1))
+      let i = 1
+      while i <= length(cs) {
+        if cs[i] == "ATG" {
+          let j = i
+          while j <= length(aas) and aas[j] != "*" { j = j + 1 }
+          if j > length(aas) { i = length(cs) + 1 } else {
+            if j - i >= minLength {
+              found = [...found, {strand: strand, frame: frame, protein: stringJoin(aas[i..(j - 1)])}]
+            }
+            i = j + 1
+          }
+        } else {
+          i = i + 1
+        }
+      }
+    }
+  }
+  found
+}
+
+let dna = join(s3, reverseComplement(s2), "TTATTA", s1, "CC")
+check("dna length", length(dna), 133)
+let orfs = findOrfs(dna, 8)
+check("ORFs", map(o => (o.strand, o.frame, o.protein), orfs),
+  [(1, 1, "MVMVVVMVVLMRFIY"), (-1, 3, "MKRISTTITTTITITTGNGAG")])
+
+// ---------------------------------------------------------------------------
+// 4. Pairwise alignment
+// ---------------------------------------------------------------------------
+
+type alias scoring = record{same: integer, mismatch: integer, gap: integer}
+
+// Needleman-Wunsch with a linear gap, filled in an array; the traceback
+// prefers the diagonal, then a gap in b, then a gap in a.
+function needlemanWunsch(a: string, b: string, sc: scoring) {
+  let n = length(a)
+  let m = length(b)
+  let F = arrayFrom(repeat(0, (n + 1) * (m + 1)), "integer")
+  let at = (i, j) => (m + 1) * i + j + 1
+  for i in 0..n { F[at(i, 0)] = sc.gap * i }
+  for j in 0..m { F[at(0, j)] = sc.gap * j }
+  let sub = (i, j) => sc.same if a[i] == b[j] else sc.mismatch
+  for i in 1..n {
+    for j in 1..m {
+      F[at(i, j)] = max(F[at(i - 1, j - 1)] + sub(i, j),
+                        F[at(i - 1, j)] + sc.gap,
+                        F[at(i, j - 1)] + sc.gap)
+    }
+  }
+  let (i, j) = (n, m)
+  let top = []
+  let bottom = []
+  while i > 0 or j > 0 {
+    if i > 0 and j > 0 and F[at(i, j)] == F[at(i - 1, j - 1)] + sub(i, j) {
+      top = [a[i], ...top]
+      bottom = [b[j], ...bottom]
+      (i, j) := (i - 1, j - 1)
+    } else if i > 0 and F[at(i, j)] == F[at(i - 1, j)] + sc.gap {
+      top = [a[i], ...top]
+      bottom = ["-", ...bottom]
+      i = i - 1
+    } else {
+      top = ["-", ...top]
+      bottom = [b[j], ...bottom]
+      j = j - 1
+    }
+  }
+  {score: F[at(n, m)], top: stringJoin(top), bottom: stringJoin(bottom)}
+}
+
+// Score of an alignment written as two gapped rows (an identity check of the
+// traceback: it must give back the DP score).
+function alignmentScore(top: string, bottom: string, sc: scoring) -> integer {
+  sum(map(((x, y)) => sc.gap if x == "-" or y == "-" else (sc.same if x == y else sc.mismatch),
+    zip(characters(top), characters(bottom))))
+}
+
+const unit: scoring = {same: 1, mismatch: -1, gap: -1}
+// Wikipedia "Needleman-Wunsch algorithm": GATTACA / GCATGCU scores 0.
+let nwa = needlemanWunsch("GATTACA", "GCATGCU", unit)
+check("NW score", nwa.score, 0)
+check("NW traceback score", alignmentScore(nwa.top, nwa.bottom, unit), 0)
+check("NW rows ungapped", (stringReplace(nwa.top, "-", ""), stringReplace(nwa.bottom, "-", "")),
+  ("GATTACA", "GCATGCU"))
+check("NW more", [needlemanWunsch("AGTACGCA", "TATGC", unit).score,
+  needlemanWunsch("PLEASANTLY", "MEANLY", unit).score], [0, 0])
+
+// Smith-Waterman with affine gaps (Gotoh): a gap of length k costs
+// open + (k - 1) * extend. Three rows are kept: H (any), E (gap in a),
+// F (gap in b). Only the score is computed.
+type alias affine = record{same: integer, mismatch: integer, open: integer, extend: integer}
+
+function smithWaterman(a: string, b: string, sc: affine) -> integer {
+  let m = length(b)
+  let negInf = -10^9
+  let Hprev = repeat(0, m + 1)
+  let Fprev = repeat(negInf, m + 1)
+  let best = 0
+  for i in 1..length(a) {
+    let H = [0]
+    let F = [negInf]
+    let E = negInf
+    for j in 1..m {
+      E = max(E + sc.extend, H[j] + sc.open)
+      let f = max(Fprev[j + 1] + sc.extend, Hprev[j + 1] + sc.open)
+      let s = sc.same if a[i] == b[j] else sc.mismatch
+      let h = max(0, Hprev[j] + s, E, f)
+      H = [...H, h]
+      F = [...F, f]
+      best = max(best, h)
+    }
+    (Hprev, Fprev) := (H, F)
+  }
+  best
+}
+
+// Python Gotoh implementation with the same recurrences: 10, 13 (open = extend
+// = -2, the linear-gap Wikipedia example "TGTTACGG"/"GGTTGACTA") and 25.
+check("SW affine", smithWaterman("TGTTACGG", "GGTTGACTA", {same: 3, mismatch: -3, open: -5, extend: -1}), 10)
+check("SW linear", smithWaterman("TGTTACGG", "GGTTGACTA", {same: 3, mismatch: -3, open: -2, extend: -2}), 13)
+check("SW longer", smithWaterman("ACACACTAGCTTTTTTAGC", "AGCACACAGCTAGC",
+  {same: 3, mismatch: -3, open: -5, extend: -1}), 25)
+
+// ---------------------------------------------------------------------------
+// 5. k-mers and de Bruijn assembly
+// ---------------------------------------------------------------------------
+
+kmers(s: string, k: integer) = [substring(s, i, k) for i in 1..(length(s) - k + 1)]
+
+function mostFrequent(s: string, k: integer) {
+  let (words, counts) = tally(kmers(s, k))
+  let top = max(counts)
+  (top, sort([words[i] for i in 1..length(words) if counts[i] == top]))
+}
+
+let (distinct3, _) = tally(kmers(s2, 3))
+check("distinct 3-mers", length(distinct3), 33)
+check("most frequent 3-mers", mostFrequent(s2, 3), (7, ["ACC", "CCA"]))
+
+// The de Bruijn graph of a set of k-mers: an edge prefix -> suffix for each
+// k-mer. A genome whose (k-1)-mers are all distinct is the unique Eulerian
+// path, found by Hierholzer's algorithm.
+function deBruijn(reads: list<string>) -> dictionary<list<string>> {
+  let graph: dictionary<list<string>> = {}
+  for r in reads {
+    let u = drop(r, -1)
+    graph[u] = [...(graph[u] ?? []), drop(r, 1)]
+  }
+  graph
+}
+
+function eulerianPath(graph: dictionary<list<string>>) -> list<string> {
+  // the start has one more out-edge than in-edges
+  let indeg: dictionary<integer> = {}
+  for u in keys(graph) { for v in graph[u] { indeg[v] = (indeg[v] ?? 0) + 1 } }
+  let start = find(keys(graph), u => length(graph[u]) > (indeg[u] ?? 0))
+  let edges = graph
+  let stack = [start]
+  let path = []
+  while length(stack) > 0 {
+    let u = last(stack)
+    let out = edges[u] ?? []
+    if length(out) > 0 {
+      edges[u] = rest(out)
+      stack = [...stack, first(out)]
+    } else {
+      path = [u, ...path]
+      stack = drop(stack, -1)
+    }
+  }
+  path
+}
+
+spell(path: list<string>) = join(first(path), stringJoin(map(last, rest(path))))
+
+let genome = "ATGCGTACCTTGAGCATCGGATTCAACGTAGCTTGCAAGTCTGA"
+// Python: the 39 5-mers of this genome are distinct.
+let reads = withRandomSeed(3, randomShuffle(kmers(genome, 6)))
+check("reads shuffled", reads != kmers(genome, 6), true)
+check("de Bruijn assembly", spell(eulerianPath(deBruijn(reads))), genome)
+
+// ---------------------------------------------------------------------------
+// 6. Suffix array, Burrows-Wheeler transform, backward search
+// ---------------------------------------------------------------------------
+
+// "$" sorts before the letters in code-point order.
+suffixArray(t: string) = sort(1..length(t), (i, j) => stringCompare(drop(t, i - 1), drop(t, j - 1)) < 0)
+
+function bwt(t: string) -> string {
+  stringJoin(map(i => t[i - 1] if i > 1 else t[-1], suffixArray(t)))
+}
+
+// FM-index backward search: C[c] counts the characters below c, and
+// occ(c, i) counts c in the first i characters of the BWT.
+function fmCount(text: string, pattern: string) -> integer {
+  let L = characters(bwt(join(text, "$")))
+  let alphabet = sort(unique(L))
+  let C = {c: count(L, x => stringCompare(x, c) < 0) for c in alphabet}
+  let occ = (c, i) => count(take(L, i), x => x == c)
+  let lo = 1
+  let hi = length(L)
+  for c in reverse(characters(pattern)) {
+    lo = C[c] + occ(c, lo - 1) + 1
+    hi = C[c] + occ(c, hi)
+  }
+  max(0, hi - lo + 1)
+}
+
+check("suffix array banana", suffixArray("banana$"), [7, 6, 4, 2, 1, 5, 3])
+check("BWT banana", bwt("banana$"), "annb$aa")
+check("BWT seq2", bwt(join(s2, "$")),
+  "AGGATCTTCCCCCAATCC$CCCCCGCTCACCCGAAAAAAAAGAGTTACTGGCACGGGTTTACAGAAA")
+// Python str.startswith at every position: ACC 7, CACC 5, GGG 1, banana/ana 2.
+check("FM counts", [fmCount(s2, "ACC"), fmCount(s2, "CACC"), fmCount(s2, "GGG"), fmCount("banana", "ana")],
+  [7, 5, 1, 2])
+check("FM absent", fmCount(s2, "TTTT"), 0)
+
+// ---------------------------------------------------------------------------
+// 7. Motifs
+// ---------------------------------------------------------------------------
+
+// The NF-kB-like motifs of Compeau and Pevzner, chapter 2.
+let motifs = stringSplit("""
+  TCGGGGGTTTTT CCGGTGACTTAC ACGGGGATTTTC TTGGGGACTTTT AAGGGGACTTCC
+  TTGGGGACTTCC TCGGGGATTCAT TCGGGGATTCCT TAGGGGAACTAC TCGGGTATAACC
+  """)
+const nucleotides = characters("ACGT")
+
+columns(ms: list<string>) = [map(m => m[i], ms) for i in 1..length(ms[1])]
+
+consensus(ms: list<string>) =
+  stringJoin(map(col => argMaxBy(nucleotides, b => count(col, b)), columns(ms)))
+
+function argMaxBy(xs: list, key) {
+  let best = xs[1]
+  for x in rest(xs) { if key(x) > key(best) { best = x } }
+  best
+}
+
+motifScore(ms: list<string>) =
+  sum(map(col => length(col) - max(map(b => count(col, b), nucleotides)), columns(ms)))
+
+// Profile with Laplace pseudocounts: one dictionary per column.
+profile(ms: list<string>) =
+  map(col => ({b: (count(col, b) + 1) / (length(col) + 4) for b in nucleotides}), columns(ms))
+
+kmerProbability(p, w: string) = product([p[i][w[i]] for i in 1..length(w)])
+
+function mostProbable(text: string, p) {
+  let ws = kmers(text, length(p))
+  let probs = map(w => kmerProbability(p, w), ws)
+  let i = indexOf(probs, max(probs))
+  (i, ws[i], probs[i])
+}
+
+check("consensus", consensus(motifs), "TCGGGGATTTCC")
+check("motif score", motifScore(motifs), 30)
+// Python with exact Fractions: position 4, probability 30628125/63274455776.
+check("profile-most-probable", mostProbable("AAATCGGGGATTCCTGGGTTGACCGGGGACTTCCAT", profile(motifs)),
+  (4, "TCGGGGATTCCT", 30628125/63274455776))
+
+// ---------------------------------------------------------------------------
+// 8. Hidden Markov models
+// ---------------------------------------------------------------------------
+
+type alias hmm = record{
+  states: list<string>,
+  start: dictionary<number>,
+  trans: dictionary<dictionary<number>>,
+  emit: dictionary<dictionary<number>>
+}
+
+// Wikipedia "Viterbi algorithm": the healthy/fever model, in exact rationals.
+const fever: hmm = {
+  states: ["Healthy", "Fever"],
+  start: {Healthy: 0.6, Fever: 0.4},
+  trans: {Healthy: {Healthy: 0.7, Fever: 0.3}, Fever: {Healthy: 0.4, Fever: 0.6}},
+  emit: {
+    Healthy: {normal: 0.5, cold: 0.4, dizzy: 0.1},
+    Fever: {normal: 0.1, cold: 0.3, dizzy: 0.6}
+  }
+}
+
+// The forward algorithm: the probability of the observations.
+function forward(m: hmm, obs: list<string>) {
+  let f = map(s => m.start[s] * m.emit[s][obs[1]], m.states)
+  for o in rest(obs) {
+    f = map(t => sum([f[k] * m.trans[m.states[k]][t] for k in 1..length(m.states)]) * m.emit[t][o], m.states)
+  }
+  sum(f)
+}
+
+// Viterbi: the most probable state path and its probability.
+function viterbi(m: hmm, obs: list<string>) {
+  let n = length(m.states)
+  let v = map(s => m.start[s] * m.emit[s][obs[1]], m.states)
+  let back = []
+  for o in rest(obs) {
+    let step = map(t => do {
+      let scores = [v[k] * m.trans[m.states[k]][t] for k in 1..n]
+      let kb = indexOf(scores, max(scores))
+      (scores[kb] * m.emit[t][o], kb)
+    }, m.states)
+    v = map(first, step)
+    back = [...back, map(last, step)]
+  }
+  let k = indexOf(v, max(v))
+  let path = [k]
+  for ptr in reverse(back) {
+    k = ptr[k]
+    path = [k, ...path]
+  }
+  (map(i => m.states[i], path), max(v))
+}
+
+let obs = ["normal", "cold", "dizzy"]
+// Wikipedia: Healthy, Healthy, Fever with probability 0.01512; the forward
+// probability of the same observations is 0.03628.
+check("Viterbi path", viterbi(fever, obs), (["Healthy", "Healthy", "Fever"], 0.01512))
+check("forward", forward(fever, obs), 0.03628)
+// A longer sequence: Python brute force over all 2^7 paths, exact Fractions.
+let obs7 = ["dizzy", "normal", "normal", "cold", "dizzy", "dizzy", "normal"]
+check("Viterbi 7", stringJoin(map(s => take(s, 1), first(viterbi(fever, obs7)))), "FHHHFFH")
+check("forward 7", forward(fever, obs7), 513243267/1562500000000)
+
+// ---------------------------------------------------------------------------
+// 9. Phylogenetic trees
+// ---------------------------------------------------------------------------
+
+// A cluster is its Newick text, its number of leaves and its height.
+type alias cluster = record{newick: string, size: integer, height: number}
+
+// A branch length prints as an integer when it is one, else as a decimal.
+fmtLength(x) = "{x}" if x is integer else "{N(x)}"
+
+// Remove rows and columns i < j of a distance matrix, then append a row.
+function contract(D: list<list<number>>, i: integer, j: integer, row: list<number>) {
+  let keep = [k for k in 1..length(D) if k != i and k != j]
+  [...[[...[D[keep[r]][b] for b in keep], row[r]] for r in 1..length(keep)], [...row, 0]]
+}
+
+// The first pair (i < j) that minimizes `score`, in row-major order.
+function argMinPair(n: integer, score) -> tuple<integer, integer> {
+  let best = (1, 2)
+  for i in 1..n {
+    for j in (i + 1)..n {
+      if score(i, j) < score(...best) { best = (i, j) }
+    }
+  }
+  best
+}
+
+function upgma(names: list<string>, dist: list<list<number>>) -> string {
+  // workaround: without the annotation the local's type keeps `height: integer`
+  // from the first value, and a rational height is refused
+  let cl: list<cluster> = map(nm => ({newick: nm, size: 1, height: 0}), names)
+  let D = dist
+  while length(cl) > 1 {
+    // workaround (CE-3088): destructuring the call directly reads `D` as
+    // uninitialized inside the function literal
+    let pair = argMinPair(length(cl), (a, b) => D[a][b])
+    let (i, j) = pair
+    let h = D[i][j] / 2
+    let (ci, cj) = (cl[i], cl[j])
+    let merged = {
+      newick: "({ci.newick}:{fmtLength(h - ci.height)},{cj.newick}:{fmtLength(h - cj.height)})",
+      size: ci.size + cj.size,
+      height: h
+    }
+    let keep = [k for k in 1..length(cl) if k != i and k != j]
+    let row = [(D[i][k] * ci.size + D[j][k] * cj.size) / (ci.size + cj.size) for k in keep]
+    D = contract(D, i, j, row)
+    cl = [...[cl[k] for k in keep], merged]
+  }
+  join(cl[1].newick, ";")
+}
+
+function neighborJoining(names: list<string>, dist: list<list<number>>) -> string {
+  let cl = names
+  let D = dist
+  while length(cl) > 3 {
+    let n = length(cl)
+    let r = map(sum, D)
+    let pair = argMinPair(n, (a, b) => (n - 2) * D[a][b] - r[a] - r[b])
+    let (i, j) = pair   // workaround (CE-3088)
+    let di = D[i][j] / 2 + (r[i] - r[j]) / (2 * (n - 2))
+    let dj = D[i][j] - di
+    let keep = [k for k in 1..n if k != i and k != j]
+    let row = [(D[i][k] + D[j][k] - D[i][j]) / 2 for k in keep]
+    let joined = "({cl[i]}:{fmtLength(di)},{cl[j]}:{fmtLength(dj)})"
+    D = contract(D, i, j, row)
+    cl = [...[cl[k] for k in keep], joined]
+  }
+  let la = (D[1][2] + D[1][3] - D[2][3]) / 2
+  "({cl[1]}:{fmtLength(la)},{cl[2]}:{fmtLength(D[1][2] - la)},{cl[3]}:{fmtLength(D[1][3] - la)});"
+}
+
+const taxa = ["a", "b", "c", "d", "e"]
+// Wikipedia "UPGMA" (5S rRNA example) and "Neighbor joining"; the Newick
+// strings are those of the Python implementation with the same merge order.
+let upgmaD = [[0, 17, 21, 31, 23], [17, 0, 30, 34, 21], [21, 30, 0, 28, 39],
+              [31, 34, 28, 0, 43], [23, 21, 39, 43, 0]]
+check("UPGMA Newick", upgma(taxa, upgmaD), "((e:11,(a:8.5,b:8.5):2.5):5.5,(c:14,d:14):2.5);")
+let njD = [[0, 5, 9, 9, 8], [5, 0, 10, 10, 9], [9, 10, 0, 8, 7], [9, 10, 8, 0, 3], [8, 9, 7, 3, 0]]
+check("NJ Newick", neighborJoining(taxa, njD), "(d:2,e:1,(c:4,(a:2,b:3):3):2);")
+
+// ---------------------------------------------------------------------------
+// 10. Population genetics and evolutionary distance
+// ---------------------------------------------------------------------------
+
+// Hardy-Weinberg: allele frequency from genotype counts, the expected counts
+// and the chi-square statistic with one degree of freedom.
+function hardyWeinberg(AA: integer, Aa: integer, aa: integer) {
+  let n = AA + Aa + aa
+  let p = (2 * AA + Aa) / (2 * n)
+  let q = 1 - p
+  let expected = [p^2, 2 * p * q, q^2] * n
+  let chi2 = sum(([AA, Aa, aa] - expected)^2 / expected)
+  {p: p, expected: expected, chi2: chi2, pValue: 1 - cdf(chiSquareDistribution(1), chi2)}
+}
+
+let hw = hardyWeinberg(298, 489, 213)
+// Python Fractions and scipy.stats.chi2.sf
+check("HW allele frequency", hw.p, 217/400)
+checkNear("HW expected Aa", hw.expected[2], 496.3875, 1e-12)
+checkNear("HW chi-square", hw.chi2, 0.22148958764658705, 1e-12)
+checkNear("HW p-value", hw.pValue, 0.6379072637822236, 1e-9)
+
+// Jukes-Cantor: d = -3/4 ln(1 - 4/3 p), p the proportion of differing sites.
+pDistance(a: string, b: string) = count(zip(characters(a), characters(b)), ((x, y)) => x != y) / length(a)
+jukesCantor(a: string, b: string) = -3/4 * ln(1 - 4/3 * pDistance(a, b))
+
+check("p-distance", pDistance("ACGTACGTACGTACGTACGT", "ACGTTCGTACGAACGTACCT"), 3/20)
+checkNear("Jukes-Cantor", jukesCantor("ACGTACGTACGTACGTACGT", "ACGTTCGTACGAACGTACCT"), 0.16735766348565728, 1e-12)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "42 passed, 0 failed"

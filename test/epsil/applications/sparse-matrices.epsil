@@ -1,0 +1,694 @@
+// Sparse matrices and iterative solvers, after scipy.sparse
+//
+// A port of the ideas of scipy.sparse and scipy.sparse.linalg: a matrix in
+// coordinate form (COO) is converted to compressed sparse rows (CSR), which
+// supports the matrix-vector product, the transpose, the sparse product and
+// the Kronecker product. On top of these: the stationary iterations (Jacobi,
+// Gauss-Seidel, SOR), the Krylov solvers CG and BiCGSTAB written against a
+// LinearOperator protocol (as scipy.sparse.linalg.LinearOperator), the 2D
+// Poisson problem built with Kronecker products, PageRank, and the graph
+// Laplacian with its Fiedler vector. Algorithms follow Saad, "Iterative
+// Methods for Sparse Linear Systems", and Golub and Van Loan. Expected values
+// come from scipy, networkx and numpy (the call is quoted beside each literal)
+// or from a closed form.
+
+// ---------------------------------------------------------------------------
+// Checks
+
+let passed = 0
+let failures = []
+// isTrue: an `if` on an undecided comparison would run neither branch
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  let d = max(abs(flatten([N(actual)]) - flatten([N(expected)])))
+  if isTrue(d <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}: off by {d}:", actual, "expected", expected)
+  }
+}
+
+vnorm(v) = sqrt(dot(v, v))
+
+// ---------------------------------------------------------------------------
+// 1. Coordinate form (COO)
+//
+// A list of (row, column, value) triples, in any order, possibly with
+// duplicates that add up (as scipy.sparse.coo_matrix).
+
+type alias Triple = tuple<integer, integer, number>
+type alias COO = record{m: integer, n: integer, entries: list<Triple>}
+
+coo(m, n, entries) = {m, n, entries}
+
+function cooFromDense(A) -> COO {
+  let m = length(A)
+  let n = length(A[1])
+  coo(m, n, [(i, j, A[i, j]) for i in 1..m, j in 1..n if A[i, j] != 0])
+}
+
+function cooToDense(c: COO) {
+  let D = repeat(repeat(0, c.n), c.m)
+  for (i, j, v) in c.entries { D[i, j] += v }
+  D
+}
+
+// The COO example of scipy's documentation, shifted to 1-based indices,
+// with a duplicate at (1, 3).
+const ex = coo(4, 4, [
+  (1, 1, 4), (1, 3, 1), (2, 2, 3), (3, 1, 2), (3, 4, 5), (1, 3, 6), (4, 4, 7),
+])
+const exDense = [[4, 0, 7, 0], [0, 3, 0, 0], [2, 0, 0, 5], [0, 0, 0, 7]]
+check("COO duplicates add up", cooToDense(ex), exDense)
+check("COO round trip", cooToDense(cooFromDense(exDense)), exDense)
+check("COO from dense drops zeros", length(cooFromDense(exDense).entries), 6)
+
+// ---------------------------------------------------------------------------
+// 2. Compressed sparse rows (CSR), a LinearOperator
+//
+// Row i holds the entries indptr[i] + 1 .. indptr[i + 1] of `indices` and
+// `data`, with indptr[1] = 0 (scipy's convention, so that the arrays can be
+// compared with scipy's after adding 1 to the column indices).
+
+protocol LinearOperator {
+  function apply(self: Self, x: list<number>) -> list<number>
+  function size(self: Self) -> integer
+}
+
+type CSR = record{m: integer, n: integer, indptr: list<integer>, indices: list<integer>, data: list<number>} is LinearOperator {
+  function apply(self: CSR, x: list<number>) -> list<number> {
+    [
+      sum([
+        self.data[k] * x[self.indices[k]]
+        for k in self.indptr[i] + 1..self.indptr[i + 1]
+      ])
+      for i in 1..self.m
+    ]
+  }
+  function size(self: CSR) -> integer { self.n }
+}
+
+function CSR(
+  m: integer,
+  n: integer,
+  indptr: list<integer>,
+  indices: list<integer>,
+  data: list<number>,
+) {
+  {m, n, indptr, indices, data}
+}
+
+nnz(A: CSR) = length(A.data)
+
+/// Sort the triples by row, then column, and add the values of equal
+/// positions (scipy's sum_duplicates), dropping the entries that cancel.
+function canonicalTriples(entries) {
+  let sorted =
+    sort(entries, (a, b) => a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]))
+  let out: list<Triple> = []
+  for (i, j, v) in sorted {
+    if length(out) > 0 and last(out)[1] == i and last(out)[2] == j {
+      out[-1] = (i, j, last(out)[3] + v)
+    } else {
+      out = [...out, (i, j, v)]
+    }
+  }
+  filter(out, t => t[3] != 0)
+}
+
+function toCSR(c: COO) -> CSR {
+  let ts = canonicalTriples(c.entries)
+  let counts = [count(ts, t => t[1] == i) for i in 1..c.m]
+  CSR(
+    c.m,
+    c.n,
+    [0, ...scan(counts, (a, b) => a + b)],
+    map(t => t[2], ts),
+    map(t => t[3], ts),
+  )
+}
+
+function toCOO(A: CSR) -> COO {
+  coo(A.m, A.n, [
+    (i, A.indices[k], A.data[k])
+    for i in 1..A.m, k in A.indptr[i] + 1..A.indptr[i + 1]
+  ])
+}
+
+toDense(A: CSR) = cooToDense(toCOO(A))
+
+const S = toCSR(ex)
+// scipy: coo_matrix((v, (r, c)), shape=(4, 4)).tocsr() -> indptr [0, 2, 3, 5, 6],
+// indices [0, 2, 1, 0, 3, 3], data [4, 7, 3, 2, 5, 7]
+check("CSR indptr", S.indptr, [0, 2, 3, 5, 6])
+check("CSR indices", S.indices - 1, [0, 2, 1, 0, 3, 3])
+check("CSR data", S.data, [4, 7, 3, 2, 5, 7])
+check("CSR to dense", toDense(S), exDense)
+check("nnz", nnz(S), 6)
+
+// The matrix-vector product, and the protocol's dot call.
+// scipy: A @ [1, 2, 3, 4] = [25, 6, 22, 28]
+check("CSR matvec", apply(S, [1, 2, 3, 4]), [25, 6, 22, 28])
+check("CSR matvec by dot call", S.apply([1, 2, 3, 4]), exDense * [1, 2, 3, 4])
+
+/// The transpose: swap the coordinates and compress again.
+transposeCSR(A: CSR) =
+  toCSR(coo(A.n, A.m, [(j, i, v) for (i, j, v) in toCOO(A).entries]))
+
+// scipy: A.T @ [1, 2, 3, 4] = [10, 6, 7, 43]
+check("CSR transpose matvec", apply(transposeCSR(S), [1, 2, 3, 4]), [
+  10, 6, 7, 43,
+])
+check(
+  "transpose agrees with the dense transpose",
+  toDense(transposeCSR(S)),
+  transpose(exDense),
+)
+
+/// The sparse product, row by row: row i of A B is the combination of the
+/// rows of B that the entries of row i of A select (Gustavson's algorithm).
+function multiply(A: CSR, B: CSR) -> CSR {
+  let entries: list<Triple> = []
+  for i in 1..A.m {
+    for k in A.indptr[i] + 1..A.indptr[i + 1] {
+      let r = A.indices[k]
+      for l in B.indptr[r] + 1..B.indptr[r + 1] {
+        entries = [...entries, (i, B.indices[l], A.data[k] * B.data[l])]
+      }
+    }
+  }
+  toCSR(coo(A.m, B.n, entries))
+}
+
+const S2 = multiply(S, S)
+// scipy: (A @ A).toarray(), nnz 8
+check("sparse product", toDense(S2), [
+  [30, 0, 28, 35], [0, 9, 0, 0], [8, 0, 14, 35], [0, 0, 0, 49],
+])
+check("sparse product nnz", nnz(S2), 8)
+check(
+  "sparse product agrees with the dense product",
+  toDense(S2),
+  exDense * exDense,
+)
+
+/// A picture of the sparsity pattern, one line per row (matplotlib's spy).
+spy(A: CSR) = stringJoin(
+  [
+    stringJoin([
+      ("x" if j in A.indices[A.indptr[i] + 1..A.indptr[i + 1]] else ".")
+      for j in 1..A.n
+    ])
+    for i in 1..A.m
+  ],
+  "\n",
+)
+
+check("sparsity pattern", spy(S), "x.x.\n.x..\nx..x\n...x")
+
+// ---------------------------------------------------------------------------
+// 3. Builders: identity, diagonals, Kronecker product
+
+speye(n) = CSR(n, n, listFrom(0..n), listFrom(1..n), repeat(1, n))
+
+/// A banded matrix with constant diagonals (scipy.sparse.diags).
+function diags(
+  values: list<number>,
+  offsets: list<integer>,
+  n: integer,
+) -> CSR {
+  toCSR(
+    coo(n, n, [
+      (i, i + d, v)
+      for (v, d) in zip(values, offsets), i in 1..n
+      if 1 <= i + d <= n
+    ])
+  )
+}
+
+/// The Kronecker product: block (i, j) of A (x) B is A[i, j] B.
+function kron(A: CSR, B: CSR) -> CSR {
+  let es = [
+    ((ia - 1) * B.m + ib, (ja - 1) * B.n + jb, va * vb)
+    for (ia, ja, va) in toCOO(A).entries, (ib, jb, vb) in toCOO(B).entries
+  ]
+  toCSR(coo(A.m * B.m, A.n * B.n, es))
+}
+
+addCSR(A: CSR, B: CSR) =
+  toCSR(coo(A.m, A.n, [...toCOO(A).entries, ...toCOO(B).entries]))
+scaleCSR(c, A: CSR) = CSR(A.m, A.n, A.indptr, A.indices, c * A.data)
+
+const T3 = diags([-1, 2, -1], [-1, 0, 1], 3)
+check("diags", toDense(T3), [[2, -1, 0], [-1, 2, -1], [0, -1, 2]])
+check("identity", toDense(speye(3)), identityMatrix(3))
+const K = kron(speye(2), T3)
+check(
+  "kron with the identity is block diagonal",
+  toDense(K)[4..6] |> map(r => drop(r, 3)),
+  toDense(T3),
+)
+check("kron nnz", nnz(kron(T3, T3)), 49) // nnz(T3)^2 = 7^2
+// (A (x) B)(C (x) D) = (A C) (x) (B D)
+const P2 = toCSR(coo(2, 2, [(1, 2, 1), (2, 1, 3), (2, 2, -1)]))
+check(
+  "mixed-product property",
+  toDense(multiply(kron(T3, P2), kron(T3, P2))),
+  toDense(kron(multiply(T3, T3), multiply(P2, P2))),
+)
+
+// ---------------------------------------------------------------------------
+// 4. Stationary iterations: Jacobi, Gauss-Seidel, SOR
+//
+// They stop when ||b - A x|| <= tol ||b||. The result says whether the
+// iteration converged.
+
+type Outcome = converged(x: list<number>, iterations: integer) | stopped(x: list<number>, iterations: integer)
+
+residualNorm(A: CSR, x, b) = vnorm(b - apply(A, x))
+
+function diagonalOf(A: CSR) {
+  [
+    sum([
+      A.data[k]
+      for k in A.indptr[i] + 1..A.indptr[i + 1]
+      if A.indices[k] == i
+    ])
+    for i in 1..A.m
+  ]
+}
+
+function jacobi(A: CSR, b, tol, maxit: integer) -> Outcome {
+  let d = diagonalOf(A)
+  let x = N(repeat(0, A.m))
+  let r = N(b)
+  let k = 0
+  while vnorm(r) > tol * vnorm(b) and k < maxit {
+    x = x + r / d
+    r = b - apply(A, x)
+    k = k + 1
+  }
+  converged(x, k) if vnorm(r) <= tol * vnorm(b) else stopped(x, k)
+}
+
+/// One sweep of SOR in place; omega = 1 is Gauss-Seidel.
+function sorSweep(A: CSR, b, x, omega) {
+  let y = x
+  for i in 1..A.m {
+    let s = b[i]
+    let dii = 0
+    for k in A.indptr[i] + 1..A.indptr[i + 1] {
+      let j = A.indices[k]
+      if j == i { dii = A.data[k] } else { s = s - A.data[k] * y[j] }
+    }
+    y[i] = (1 - omega) * y[i] + omega * s / dii
+  }
+  y
+}
+
+function sor(A: CSR, b, omega, tol, maxit: integer) -> Outcome {
+  let x = N(repeat(0, A.m))
+  let k = 0
+  let done = false
+  while not done and k < maxit {
+    x = sorSweep(A, b, x, omega)
+    k = k + 1
+    done = residualNorm(A, x, b) <= tol * vnorm(b)
+  }
+  converged(x, k) if done else stopped(x, k)
+}
+
+iterations(o: Outcome) = match o {
+  converged(_, k) => k
+  stopped(_, k) => -k
+}
+solution(o: Outcome) = match o {
+  converged(x, _) => x
+  stopped(x, _) => x
+}
+
+// The 1D Poisson matrix tridiag(-1, 2, -1) of order 8 with b = 1 has the
+// exact solution x_i = i (9 - i) / 2 (the discrete u'' = -1 with zero ends).
+const T8 = diags([-1, 2, -1], [-1, 0, 1], 8)
+const ones8 = repeat(1, 8)
+const exact8 = [i * (9 - i) / 2 for i in 1..8]
+check("exact 1D Poisson solution", apply(T8, exact8), ones8)
+// Jacobi needs about 220 sweeps on it (rho = cos(pi / 9) = 0.94), too slow
+// for the interpreter, so the stationary iterations run
+// on the diagonally dominant tridiag(-1, 4, -1), rho_J = cos(pi / 9) / 2.
+const A4 = diags([-1, 4, -1], [-1, 0, 1], 8)
+// numpy: np.linalg.solve(A4, ones(8))
+const xA4 = [
+  0.36601307189542487, 0.46405228758169936, 0.49019607843137253,
+  0.49673202614379086, 0.49673202614379086, 0.4901960784313726,
+  0.46405228758169936, 0.3660130718954248,
+]
+checkNear(
+  "library linearSolve agrees with numpy",
+  linearSolve(toDense(A4), ones8),
+  xA4,
+  1e-15,
+)
+// Iteration counts from a numpy implementation of the same iterations (same
+// stopping rule, tol 1e-8): Jacobi 25, Gauss-Seidel 14, SOR(1.1) 11.
+const oJ = jacobi(A4, ones8, 1e-8, 100)
+const oGS = sor(A4, ones8, 1, 1e-8, 100)
+const oSOR = sor(A4, ones8, 1.1, 1e-8, 100)
+check("Jacobi iterations", iterations(oJ), 25)
+check("Gauss-Seidel iterations", iterations(oGS), 14)
+check("SOR iterations", iterations(oSOR), 11)
+checkNear("Jacobi solution", solution(oJ), xA4, 1e-8)
+checkNear("Gauss-Seidel solution", solution(oGS), xA4, 1e-8)
+checkNear("SOR solution", solution(oSOR), xA4, 1e-8)
+// The optimal SOR parameter 2 / (1 + sqrt(1 - rho_J^2)) (Young), from numpy: 1.0622769225829631.
+checkNear(
+  "optimal omega",
+  2 / (1 + sqrt(1 - (cos(pi / 9) / 2)^2)),
+  1.0622769225829631,
+)
+check(
+  "a nonconvergent run reports it",
+  iterations(jacobi(T8, ones8, 1e-6, 5)),
+  -5,
+)
+
+// ---------------------------------------------------------------------------
+// 5. Krylov solvers against the LinearOperator protocol
+
+/// Conjugate gradients for a symmetric positive definite operator.
+function cg(A: T, b: list<number>, tol) -> Outcome where T is LinearOperator {
+  let x = N(repeat(0, length(b)))
+  let r = N(b)
+  let p = r
+  let rs = dot(r, r)
+  let k = 0
+  let stop = tol * vnorm(b)
+  while sqrt(rs) > stop and k < 10 * length(b) {
+    let Ap = apply(A, p)
+    let alpha = rs / dot(p, Ap)
+    x = x + alpha * p
+    r = r - alpha * Ap
+    let rsNew = dot(r, r)
+    p = r + (rsNew / rs) * p
+    rs = rsNew
+    k = k + 1
+  }
+  converged(x, k) if sqrt(rs) <= stop else stopped(x, k)
+}
+
+/// BiCGSTAB (van der Vorst) for a nonsymmetric operator.
+function bicgstab(
+  A: T,
+  b: list<number>,
+  tol,
+) -> Outcome where T is LinearOperator {
+  let x = N(repeat(0, length(b)))
+  let r = N(b)
+  let rhat = r
+  let (rho, alpha, omega) = (1, 1, 1)
+  let v = N(repeat(0, length(b)))
+  let p = v
+  let k = 0
+  while vnorm(r) > tol * vnorm(b) and k < 10 * length(b) {
+    let rhoNew = dot(rhat, r)
+    let beta = (rhoNew / rho) * (alpha / omega)
+    rho = rhoNew
+    p = r + beta * (p - omega * v)
+    v = apply(A, p)
+    alpha = rho / dot(rhat, v)
+    let s = r - alpha * v
+    let t = apply(A, s)
+    omega = dot(t, s) / dot(t, t)
+    x = x + alpha * p + omega * s
+    r = s - omega * t
+    k = k + 1
+  }
+  converged(x, k) if vnorm(r) <= tol * vnorm(b) else stopped(x, k)
+}
+
+// CG on the 1D Poisson matrix: in exact arithmetic it ends in at most n
+// steps; this right-hand side is symmetric, so 4 distinct eigenvalues
+// contribute and it ends in 4.
+const oCG = cg(T8, ones8, 1e-10)
+check("CG iterations on T8", iterations(oCG), 4)
+checkNear("CG solution on T8", solution(oCG), exact8, 1e-9)
+
+// A convection-diffusion matrix, -u'' + 10 u' by central differences, is
+// not symmetric; BiCGSTAB solves it.
+const hc = 1 / 9
+const Cd = diags(
+  [-1 / hc^2 - 10 / (2 * hc), 2 / hc^2, -1 / hc^2 + 10 / (2 * hc)],
+  [-1, 0, 1],
+  8,
+)
+const oBi = bicgstab(Cd, ones8, 1e-10)
+// scipy: spsolve(C, ones(8)); the numpy BiCGSTAB of the same algorithm takes 8 steps
+checkNear(
+  "BiCGSTAB solution",
+  solution(oBi),
+  [
+    0.011107939111540815, 0.0222079482241559, 0.03328020234053092,
+    0.044255313970065706, 0.0548904268956597, 0.06433554435746089,
+    0.06961567769598725, 0.060318366603051815,
+  ],
+  1e-12,
+)
+check("BiCGSTAB iterations", iterations(oBi), 8)
+check("the convection matrix is not symmetric", transposeCSR(Cd) == Cd, false)
+
+/// GMRES without restarts (Saad and Schultz): build an orthonormal basis of
+/// the Krylov space by Arnoldi, and at step k minimize ||beta e1 - H y|| over
+/// the (k + 1) x k Hessenberg matrix H. The least-squares problem is small and
+/// dense, so the library's linearSolve solves its normal equations. Returns
+/// the outcome and the residual after each step.
+function gmres(A: T, b: list<number>, tol) where T is LinearOperator {
+  let n = length(b)
+  let beta = vnorm(b)
+  let V = [N(b) / beta]
+  let H = N(repeat(repeat(0, n), n + 1))
+  let history: list<number> = []
+  let x = N(repeat(0, n))
+  let k = 0
+  let done = false
+  while not done and k < n {
+    k = k + 1
+    let w = apply(A, V[k])
+    for j in 1..k {
+      H[j, k] = dot(w, V[j])
+      w = w - H[j, k] * V[j]
+    }
+    H[k + 1, k] = vnorm(w)
+    let Hk = [take(H[i], k) for i in 1..k + 1]
+    let e1 = [beta if i == 1 else 0 for i in 1..k + 1]
+    // workaround: `Hk * y` below is "incompatible dimensions 2 vs 1" in this
+    // function (it works at the top level); matrixMultiply works
+    let y: list<number> = linearSolve(transpose(Hk) * Hk, transpose(Hk) * e1)
+    let res = vnorm(matrixMultiply(Hk, y) - e1)
+    history = [...history, res]
+    x = transpose(take(V, k)) * y
+    done = res <= tol * beta or H[k + 1, k] == 0
+    if not done { V = [...V, w / H[k + 1, k]] }
+  }
+  (converged(x, k) if done else stopped(x, k), history)
+}
+
+// numpy, the same algorithm with lstsq: 8 steps on the convection matrix
+// (its Krylov space fills the whole space), and the solution of spsolve.
+let (oGm, gmHistory) = gmres(Cd, ones8, 1e-10)
+check("GMRES iterations", iterations(oGm), 8)
+checkNear("GMRES agrees with BiCGSTAB", solution(oGm), solution(oBi), 1e-9)
+// The GMRES residual never increases: each Krylov space contains the last.
+check(
+  "GMRES residuals are monotone",
+  all(zip(drop(gmHistory, 1), gmHistory), ((r, s)) => r <= s * (1 + 1e-12)),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 6. The 2D Poisson problem
+//
+// -(u_xx + u_yy) = f on the unit square, u = 0 on the boundary, on an m x m
+// grid of interior points: L = (I (x) T + T (x) I) / h^2.
+
+const m = 4
+const h = 1 / (m + 1)
+const Tm = diags([-1, 2, -1], [-1, 0, 1], m)
+const L2 = scaleCSR(1 / h^2, addCSR(kron(speye(m), Tm), kron(Tm, speye(m))))
+check("2D Laplacian size", (L2.m, L2.n), (16, 16))
+check("2D Laplacian nnz", nnz(L2), 5 * m^2 - 4 * m) // 5 per row, less 4 per side of the grid
+check("2D Laplacian is symmetric", transposeCSR(L2), L2)
+const inner = m + 2 // the grid point (2, 2), with 4 interior neighbors
+check(
+  "row sums vanish inside",
+  sum(L2.data[L2.indptr[inner] + 1..L2.indptr[inner + 1]]),
+  0,
+)
+
+// A matrix-free operator for the same stencil, as scipy's LinearOperator.
+type Stencil = tuple<m: integer, h: number> is LinearOperator {
+  function apply(self: Stencil, x: list<number>) -> list<number> {
+    let m = self.m
+    let at = (i, j) => x[(i - 1) * m + j] if 1 <= i <= m and 1 <= j <= m else 0
+    [
+      (4 * at(i, j) - at(i - 1, j) - at(i + 1, j) - at(i, j - 1) - at(i, j + 1))
+        / self.h^2
+      for i in 1..m, j in 1..m
+    ]
+  }
+  function size(self: Stencil) -> integer { self.m^2 }
+}
+
+const grid = [(i * h, j * h) for i in 1..m, j in 1..m]
+const uExact = [sin(pi * x) * sin(pi * y) for (x, y) in grid]
+const f = 2 * pi^2 * uExact
+const onesM = repeat(1, m^2)
+check(
+  "the stencil agrees with the matrix",
+  N(apply(Stencil(m, h), uExact)) == N(apply(L2, uExact)),
+  true,
+)
+
+// With f = 1, CG converges in 3 steps (the numpy CG of the same algorithm;
+// the symmetry of the grid leaves 3 distinct eigenvalues in play), to the
+// solution of scipy.sparse.linalg.spsolve, whose maximum is 0.0666666666666667.
+const oP = cg(L2, onesM, 1e-10)
+check("CG steps on the Poisson matrix", iterations(oP), 3)
+checkNear(
+  "Poisson maximum, f = 1",
+  max(solution(oP)),
+  0.0666666666666667,
+  1e-12,
+)
+check(
+  "matrix-free CG takes the same steps",
+  iterations(cg(Stencil(m, h), onesM, 1e-10)),
+  3,
+)
+// u = sin(pi x) sin(pi y) is an eigenvector of the discrete Laplacian, so CG
+// ends in one step; the discretization error is 0.03035384990433243 (scipy).
+const oU = cg(L2, f, 1e-10)
+check("CG on an eigenvector takes one step", iterations(oU), 1)
+checkNear(
+  "discretization error",
+  max(abs(solution(oU) - uExact)),
+  0.03035384990433243,
+  1e-12,
+)
+// The discrete eigenvalue is (8 / h^2) sin(pi h / 2)^2 against 2 pi^2.
+checkNear(
+  "discrete eigenvalue",
+  N(apply(L2, uExact)[1] / uExact[1]),
+  8 / h^2 * sin(pi * h / 2)^2,
+)
+
+// ---------------------------------------------------------------------------
+// 7. PageRank
+//
+// The random surfer follows a link with probability alpha and jumps to a
+// random page otherwise: x = alpha P x + (1 - alpha) / n, with P the column
+// stochastic link matrix, as a sparse matrix.
+
+const links = [
+  (1, 2), (1, 3), (2, 3), (3, 1), (4, 3), (4, 5), (5, 4), (5, 6), (6, 4),
+  (6, 1),
+]
+
+function linkMatrix(links, n: integer) -> CSR {
+  let outdeg = [count(links, e => e[1] == u) for u in 1..n]
+  toCSR(coo(n, n, [(v, u, 1 / outdeg[u]) for (u, v) in links]))
+}
+
+function pagerank(links, n: integer, alpha, tol) {
+  let P = linkMatrix(links, n)
+  let x = N(repeat(1 / n, n))
+  let delta = 1
+  let steps = 0
+  while delta > tol {
+    let y = alpha * apply(P, x) + (1 - alpha) / n
+    delta = sum(abs(y - x))
+    x = y
+    steps = steps + 1
+  }
+  (x, steps)
+}
+
+let (rank, prSteps) = pagerank(links, 6, 0.85, 1e-9)
+// networkx: nx.pagerank(G, alpha=0.85, tol=1e-12)
+checkNear(
+  "PageRank", rank,
+  [
+    0.32981759450384696, 0.16517247766411194, 0.33462256906735743,
+    0.06836114208773808, 0.05405348538731594, 0.04797273128962985,
+  ],
+  1e-9,
+)
+checkNear("PageRank sums to one", sum(rank), 1, 1e-12)
+check("PageRank order", sort(1..6, (a, b) => rank[a] > rank[b]), [
+  3, 1, 2, 4, 5, 6,
+])
+check(
+  "the link matrix is column stochastic",
+  sum(transpose(toDense(linkMatrix(links, 6)))[1]),
+  1,
+)
+
+// ---------------------------------------------------------------------------
+// 8. The graph Laplacian and the Fiedler vector
+//
+// Two triangles joined by the edge 3-4. L = D - A; its second smallest
+// eigenvalue (the algebraic connectivity) is (5 - sqrt(17)) / 2, and the
+// signs of its eigenvector split the graph into the two triangles.
+
+const edges = [(1, 2), (2, 3), (1, 3), (3, 4), (4, 5), (5, 6), (4, 6)]
+
+function laplacian(edges, n: integer) -> CSR {
+  let deg = [count(edges, e => e[1] == v or e[2] == v) for v in 1..n]
+  let offd =
+    [...[(u, v, -1) for (u, v) in edges], ...[(v, u, -1) for (u, v) in edges]]
+  toCSR(coo(n, n, [...offd, ...[(v, v, deg[v]) for v in 1..n]]))
+}
+
+const Lg = laplacian(edges, 6)
+check("Laplacian degrees", diagonalOf(Lg), [2, 2, 3, 3, 2, 2])
+check("Laplacian annihilates constants", apply(Lg, repeat(1, 6)), repeat(0, 6))
+// networkx: nx.laplacian_matrix(H).toarray() eigenvalues: 0, 0.438.., 3, 3, 3, 4.561..
+checkNear(
+  "library eigenvalues of the Laplacian",
+  sort(eigenvalues(toDense(Lg))),
+  [0, (5 - sqrt(17)) / 2, 3, 3, 3, (5 + sqrt(17)) / 2],
+)
+
+/// The Fiedler vector by power iteration on c I - L, with the constant
+/// vector projected out at each step.
+function fiedler(L: CSR, steps: integer) {
+  let n = L.m
+  let c = 5
+  let v = N(1..n) - (n + 1) / 2
+  for k in 1..steps {
+    let w = c * v - apply(L, v)
+    w = w - mean(w)
+    v = w / vnorm(w)
+  }
+  (dot(v, apply(L, v)), v)
+}
+
+let (lambda2, fv) = fiedler(Lg, 45)
+checkNear("algebraic connectivity", lambda2, (5 - sqrt(17)) / 2, 1e-10)
+// networkx: nx.fiedler_vector(H) up to sign
+const fiedlerNx = [
+  -0.46470513165729627, -0.4647051316572962, -0.26095647380885295,
+  0.26095647380885156, 0.4647051316572951, 0.4647051316572951,
+]
+checkNear("Fiedler vector", fv * sign(fv[6]), fiedlerNx, 1e-8)
+check("spectral partition", [v for v in 1..6 if fv[v] * fv[1] > 0], [1, 2, 3])
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "60 passed, 0 failed"

@@ -46,6 +46,12 @@ export function unitEnd(
 
     const op = tokens[i + 1];
     const factor = tokens[i + 2];
+    // A parenthesized denominator of unit names, written tight
+    // (`J/(mol*K)`), is one factor: it ends the unit.
+    if (op?.start === tokens[i].end && op.text === '/') {
+      const close = groupedUnitEnd(tokens, i + 2, op.end);
+      if (close !== undefined) return close;
+    }
     if (
       op?.start !== tokens[i].end ||
       (op.text !== '*' && op.text !== '/') ||
@@ -55,6 +61,46 @@ export function unitEnd(
     )
       return i;
     i += 2;
+  }
+}
+
+/** The index of the `)` that closes a tight group of unit names joined by
+ * `*`, each with an optional integer power (`(mol*K)`, `(m*s^2)`), that
+ * starts at `tokens[i]`, at the offset `at`; otherwise `undefined`. */
+function groupedUnitEnd(
+  tokens: readonly Token[],
+  i: number,
+  at: number
+): number | undefined {
+  if (tokens[i]?.type !== 'OPEN_PAREN' || tokens[i].start !== at)
+    return undefined;
+  for (;;) {
+    const name = tokens[i + 1];
+    if (
+      name?.start !== tokens[i].end ||
+      name.type !== 'SYMBOL' ||
+      !unitName(name.text)
+    )
+      return undefined;
+    i++;
+    const power = tokens[i + 1];
+    if (power?.start === tokens[i].end) {
+      if (power.type === 'SUPERSCRIPT' && /^-?\d+$/.test(power.value ?? ''))
+        i++;
+      else if (
+        power.type === 'OPERATOR' &&
+        /^(?:\^|\*\*)-?$/.test(power.text) &&
+        tokens[i + 2]?.type === 'NUMBER' &&
+        tokens[i + 2].start === power.end &&
+        /^\d[\d_]*$/.test(tokens[i + 2].text)
+      )
+        i += 2;
+    }
+    const next = tokens[i + 1];
+    if (next?.start !== tokens[i].end) return undefined;
+    if (next.type === 'CLOSE_PAREN') return i + 1;
+    if (next.text !== '*') return undefined;
+    i++;
   }
 }
 

@@ -6845,8 +6845,8 @@ const MATCHED_BY_NAME = 8;
  *
  * A write is an `Assign` or a `Declare` whose target denotes the parameter:
  * the symbol of the parameter, a tuple pattern that holds it, or an indexed
- * target (`At`) whose collection is a write of it. A read of the parameter
- * in an index (`At(L, y)`) is not a write. The symbol denotes the parameter
+ * target (`At`) or a field target (`Field`) whose collection is a write of
+ * it. A read of the parameter in an index (`At(L, y)`) is not a write. The symbol denotes the parameter
  * when it has its name and its binding is the parameter's or an activation
  * of it (`sameBindingDef`); a symbol that has no binding (in a held
  * operand) denotes it by its name. The target of a canonical `Assign` or
@@ -6901,7 +6901,7 @@ function parameterWrites(
         (bits, op) => bits | targetWrites(op, canonical),
         0
       );
-    if (isFunction(target, 'At'))
+    if (isFunction(target, 'At') || isFunction(target, 'Field'))
       return target.op1 === undefined ? 0 : targetWrites(target.op1, canonical);
     return target.has(name) ? BOUND : 0;
   };
@@ -6911,7 +6911,7 @@ function parameterWrites(
     if (isSymbol(target)) return 0;
     if (isFunction(target, 'Tuple'))
       return target.ops.reduce((bits, op) => bits | targetReads(op), 0);
-    if (isFunction(target, 'At'))
+    if (isFunction(target, 'At') || isFunction(target, 'Field'))
       return target.ops.reduce(
         (bits, op, i) => bits | (i === 0 ? targetReads(op) : walk(op)),
         0

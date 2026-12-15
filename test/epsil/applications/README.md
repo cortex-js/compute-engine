@@ -1,0 +1,34 @@
+# Epsil application programs
+
+Each file is a program of 500 lines or more that uses Epsil the way a user does:
+an algorithm library, a port of a known Python, Julia or Mathematica example, or
+the calculations of a science notebook. The programs test the interpreter and
+the library together, and they show what is easy and what is hard to say. The
+results of the first run are in
+[`docs/epsil/usability-test-2026-12-15.md`](../../../docs/epsil/usability-test-2026-12-15.md).
+
+## File format
+
+- A program checks itself. It ends with the string `"<n> passed, <m> failed"`,
+  and the last `// ➔` line repeats that string with 0 failed.
+- A check compares with `isTrue(actual == expected)`. A comparison that stays
+  unevaluated is then a failed check. With `if actual == expected`, neither
+  branch runs and the check is not counted (CE-3078).
+- A list of failures uses `if not isTrue(a == b)` for the same reason (CE-3198).
+- An expected value comes from another source: numpy, scipy, sympy, a published
+  table or an exact identity. A comment names the source.
+- A comment `workaround: … (CE-<n>)` marks code that an open issue makes
+  necessary. Write the natural code when the issue is closed.
+- A program is in the style of `epsil fix`:
+  `npx tsx src/cli/epsil.ts fix --write <file>`. Five programs have a type on
+  several lines, which the formatter refuses (CE-3204).
+
+## Running
+
+One program:
+`npx tsx src/cli/epsil.ts --time-limit 0 test/epsil/applications/<name>.epsil`.
+`monkey-interpreter`, `ode-solvers` and `polynomial-algebra` can take more than
+the default time limit of 10 seconds.
+
+All of them, in the nightly run:
+`CE_NIGHTLY=1 npx jest --config ./config/jest.config.cjs -w 2 -- test/compute-engine/nightly/epsil-applications.test.ts`.

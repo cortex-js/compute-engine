@@ -3,6 +3,7 @@ import { chargeAllocation } from '../../common/interruptible.js';
 import { beginStoreGuard } from './store-guard.js';
 import { sharedJsonOf } from './shared-json.js';
 import { repeatsWithoutEffect } from './transitive-purity.js';
+import { listedLiteralElements } from './listed-element.js';
 import {
   beginObjectDeps,
   endObjectDeps,
@@ -652,6 +653,11 @@ export class BoxedDictionary
       let objectDeps: ObjectDeps | undefined;
       try {
         values = entries.map(([, v]) => v.evaluate(options));
+        // A literal is a value: a value that evaluates to a finite lazy
+        // collection is replaced by the list (or the set) of its elements,
+        // as an element of a list literal is (`listedLiteralElements()`).
+        values =
+          listedLiteralElements(ce, values, numericApproximation) ?? values;
       } finally {
         objectDeps = endObjectDeps();
       }
@@ -764,15 +770,28 @@ export class BoxedDictionary
     options: Partial<EvaluateOptions>
   ): Promise<Expression> {
     const ce = this.engine;
-    const pairs: Expression[] = [];
-    for (const [k, v] of Object.entries(this._keyValues))
-      pairs.push(
-        ce._fn('KeyValuePair', [ce.string(k), await v.evaluateAsync(options)])
+    const keys: string[] = [];
+    let values: Expression[] = [];
+    for (const [k, v] of Object.entries(this._keyValues)) {
+      keys.push(k);
+      values.push(await v.evaluateAsync(options));
+    }
+    return ce.withEvaluationContext(options, () => {
+      // As on the synchronous route, a finite lazy value is listed.
+      values =
+        listedLiteralElements(
+          ce,
+          values,
+          options.numericApproximation ?? false
+        ) ?? values;
+      return new BoxedDictionary(
+        ce,
+        ce._fn(
+          'Dictionary',
+          keys.map((k, i) => ce._fn('KeyValuePair', [ce.string(k), values[i]]))
+        )
       );
-    return ce.withEvaluationContext(
-      options,
-      () => new BoxedDictionary(ce, ce._fn('Dictionary', pairs))
-    );
+    });
   }
 
   match(

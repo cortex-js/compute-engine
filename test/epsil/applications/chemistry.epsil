@@ -1,0 +1,778 @@
+// Chemistry toolkit
+//
+// A small general-chemistry library and its self-test: a formula parser
+// (nested groups, hydrates, ionic charges), molar masses, reaction balancing
+// by an exact rational null space, stoichiometry and the limiting reagent with
+// physical units, the ideal and van der Waals gases, thermochemistry by Hess's
+// law, acid-base equilibria (weak acids, buffers, a triprotic acid by charge
+// balance), reaction kinetics (analytic and RK4), a Gillespie stochastic
+// simulation with a fixed seed, the Nernst equation, ground-state electron
+// configurations by the Madelung rule, and the hydrogen spectrum.
+//
+// Inspiration: the `chempy` Python package (formula parsing, balancing,
+// kinetics), the `periodictable` package, and the worked examples of
+// Atkins' "Physical Chemistry". Expected values come from a separate Python
+// script (sympy nullspace, scipy brentq/solve_ivp/numpy.roots) or from the
+// published tables named next to each check.
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison runs neither branch of an `if` (CE-3078),
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  if isTrue(abs(N(actual) - N(expected)) <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Elements
+// ---------------------------------------------------------------------------
+
+// IUPAC 2021 abridged standard atomic weights. Decimal literals are exact, so
+// every molar mass below is an exact rational.
+const atomicMass: dictionary<number> = {
+  H: 1.008,
+  C: 12.011,
+  N: 14.007,
+  O: 15.999,
+  Na: 22.990,
+  Mg: 24.305,
+  Al: 26.982,
+  Si: 28.085,
+  P: 30.974,
+  S: 32.06,
+  Cl: 35.45,
+  K: 39.098,
+  Ca: 40.078,
+  Cr: 51.996,
+  Mn: 54.938,
+  Fe: 55.845,
+  Co: 58.933,
+  Cu: 63.546,
+  Zn: 65.38,
+  Br: 79.904,
+  Ag: 107.87,
+  I: 126.90,
+  Ba: 137.33,
+  Pb: 207.2,
+}
+
+const atomicNumber: dictionary<integer> = {
+  H: 1,
+  He: 2,
+  C: 6,
+  N: 7,
+  O: 8,
+  Ne: 10,
+  Na: 11,
+  Mg: 12,
+  Al: 13,
+  Si: 14,
+  P: 15,
+  S: 16,
+  Cl: 17,
+  Ar: 18,
+  K: 19,
+  Ca: 20,
+  Cr: 24,
+  Mn: 25,
+  Fe: 26,
+  Co: 27,
+  Cu: 29,
+  Zn: 30,
+  Br: 35,
+  Kr: 36,
+  Ag: 47,
+  I: 53,
+}
+
+// ---------------------------------------------------------------------------
+// 2. Formula parser
+// ---------------------------------------------------------------------------
+//
+// Grammar (after chempy's `formula_to_composition`):
+//   formula := part ("." part | "·" part)* charge?
+//   part    := count? item+
+//   item    := (element | "(" item+ ")" | "[" item+ "]") count?
+//   charge  := "^" digits? ("+" | "-")
+// A composition is a dictionary from element symbol to count; the charge is
+// kept apart.
+
+type alias composition = dictionary<integer>
+
+type species = record{formula: string, atoms: composition, charge: integer}
+// The constructor function tags the record.
+function species(formula: string, atoms: composition, charge: integer) {
+  {formula, atoms, charge}
+}
+
+let upper = characters("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+let lower = characters("abcdefghijklmnopqrstuvwxyz")
+let digitChars = characters("0123456789")
+
+isUpper(c: character) = c in upper
+isLower(c: character) = c in lower
+isDigit(c: character) = c in digitChars
+
+// k copies of composition b added into a
+function addInto(a: composition, b: composition, k: integer) -> composition {
+  let out = a
+  for e in keys(b) { out[e] = (out[e] ?? 0) + k * b[e] }
+  out
+}
+
+// A run of digits at i, as (value, indexAfter); (dflt, i) when there is none
+function readCount(
+  cs: list<character>,
+  i: integer,
+  dflt: integer,
+) -> tuple<integer, integer> {
+  let j = i
+  let n = 0
+  while j <= length(cs) and isDigit(cs[j]) {
+    n = 10 * n + indexOf(digitChars, cs[j]) - 1
+    j = j + 1
+  }
+  (dflt, i) if j == i else (n, j)
+}
+
+// A sequence of items up to a closing bracket or the end, as (composition, indexAfter)
+function readItems(
+  cs: list<character>,
+  i: integer,
+) -> tuple<composition, integer> {
+  let j = i
+  let acc: composition = {}
+  let going = true
+  while going and j <= length(cs) {
+    let c = cs[j]
+    if isUpper(c) {
+      let k = j + 1
+      while k <= length(cs) and isLower(cs[k]) { k = k + 1 }
+      let sym = stringJoin(cs[j..(k - 1)])
+      let n = 1
+      (n, j) := readCount(cs, k, 1)
+      // workaround (CE-3086): {[sym]: 1} is typed dictionary<any>
+      acc[sym] = (acc[sym] ?? 0) + n
+    } else if c == "(" or c == "[" {
+      let inner: composition = {}
+      (inner, j) := readItems(cs, j + 1)
+      let n = 1
+      (n, j) := readCount(cs, j + 1, 1) // j was at the closing bracket
+      acc = addInto(acc, inner, n)
+    } else {
+      going = false
+    }
+  }
+  (acc, j)
+}
+
+function parseFormula(text: string) -> species {
+  let cs = characters(text)
+  let atoms: composition = {}
+  let j = 1
+  let more = true
+  while more {
+    let mult = 1
+    (mult, j) := readCount(cs, j, 1)
+    let part: composition = {}
+    (part, j) := readItems(cs, j)
+    atoms = addInto(atoms, part, mult)
+    more = j <= length(cs) and (cs[j] == "." or cs[j] == "·")
+    if more { j = j + 1 }
+  }
+  let charge = 0
+  if j <= length(cs) and cs[j] == "^" {
+    let mag = 1
+    (mag, j) := readCount(cs, j + 1, 1)
+    charge = mag if cs[j] == "+" else -mag
+  }
+  species(text, atoms, charge)
+}
+
+function molarMass(s: species) -> number {
+  sum([atomicMass[e] * s.atoms[e] for e in keys(s.atoms)])
+}
+
+let water = parseFormula("H2O")
+check("H2O atoms", water.atoms, {H: 2, O: 1})
+check("Ca(OH)2", parseFormula("Ca(OH)2").atoms, {Ca: 1, O: 2, H: 2})
+let ferro = parseFormula("K4[Fe(CN)6]")
+check("K4[Fe(CN)6] atoms", ferro.atoms, {K: 4, Fe: 1, C: 6, N: 6})
+let sulfate = parseFormula("SO4^2-")
+check("SO4^2- charge", (sulfate.charge, sulfate.atoms["O"]), (-2, 4))
+check("Fe^3+ charge", parseFormula("Fe^3+").charge, 3)
+check("H^+ charge", parseFormula("H^+").charge, 1)
+let bluestone = parseFormula("CuSO4·5H2O")
+check("hydrate atoms", bluestone.atoms, {Cu: 1, S: 1, O: 9, H: 10})
+
+// Molar masses: exact sums of the table above, computed with Python Fractions.
+check("M Ca(OH)2", molarMass(parseFormula("Ca(OH)2")), 18523 / 250)
+check("M K4[Fe(CN)6]", molarMass(ferro), 73669 / 200)
+check("M CuSO4·5H2O", molarMass(bluestone), 249677 / 1000)
+check("M C6H12O6", molarMass(parseFormula("C6H12O6")), 45039 / 250)
+check("M Ca3(PO4)2", molarMass(parseFormula("Ca3(PO4)2")), 155087 / 500)
+
+// ---------------------------------------------------------------------------
+// 3. Balancing by an exact null space
+// ---------------------------------------------------------------------------
+//
+// A reaction r_1 + ... + r_m -> p_1 + ... + p_n is balanced by the integer
+// vector nu with A nu = 0, where A has one row per element (and one for the
+// charge) and one column per species, products negated. With a single free
+// direction the kernel has one basis vector; it is rational, so it is scaled
+// by the lcm of its denominators.
+
+type reaction = record{reactants: list<species>, products: list<species>}
+function reaction(lhs: list<species>, rhs: list<species>) {
+  {reactants: lhs, products: rhs}
+}
+
+function parseReaction(text: string) -> reaction {
+  let sides = stringSplit(text, " -> ")
+  let side = (t: string) => map(parseFormula, stringSplit(t, " + "))
+  reaction(side(sides[1]), side(sides[2]))
+}
+
+allSpecies(r: reaction) = [...r.reactants, ...r.products]
+
+function balance(r: reaction) -> list<integer> {
+  let all = allSpecies(r)
+  let m = length(r.reactants)
+  let elements = sort(unique(flatten(map(s => keys(s.atoms), all))))
+  let sign = (k: integer) => 1 if k <= m else -1
+  let rows = [
+    [sign(k) * (all[k].atoms[e] ?? 0) for k in 1..length(all)]
+    for e in elements
+  ]
+  let chargeRow = [sign(k) * all[k].charge for k in 1..length(all)]
+  let basis = kernel([...rows, chargeRow])
+  // a reaction with no or several independent balances is not handled here
+  let v = basis[1]
+  let scaled = v * lcm(...denominator(v))
+  let g = gcd(...scaled)
+  scaled / g if first(scaled) > 0 else -scaled / g
+}
+
+function equationText(r: reaction, nu: list<integer>) -> string {
+  let term =
+    (c: integer, s: species) => s.formula if c == 1 else "{c} {s.formula}"
+  let m = length(r.reactants)
+  let all = allSpecies(r)
+  let terms = [term(nu[k], all[k]) for k in 1..length(all)]
+  join(
+    stringJoin(terms[1..m], " + "),
+    " -> ",
+    stringJoin(terms[(m + 1)..length(all)], " + "),
+  )
+}
+
+// Expected coefficients: sympy Matrix.nullspace on the same composition
+// matrix, and the textbook balances quoted for each reaction.
+let combustion = parseReaction("CH4 + O2 -> CO2 + H2O")
+check("balance CH4", balance(combustion), [1, 2, 1, 2])
+check(
+  "equation text",
+  equationText(combustion, balance(combustion)),
+  "CH4 + 2 O2 -> CO2 + 2 H2O",
+)
+check(
+  "balance KMnO4/HCl",
+  balance(parseReaction("KMnO4 + HCl -> KCl + MnCl2 + H2O + Cl2")),
+  [2, 16, 2, 2, 8, 5],
+)
+check(
+  "balance redox ions",
+  balance(parseReaction("MnO4^- + Fe^2+ + H^+ -> Mn^2+ + Fe^3+ + H2O")),
+  [1, 5, 8, 1, 5, 4],
+)
+check(
+  "balance dichromate",
+  balance(parseReaction("Cr2O7^2- + H^+ + I^- -> Cr^3+ + I2 + H2O")),
+  [1, 14, 6, 2, 3, 7],
+)
+check(
+  "balance phosphorus",
+  balance(parseReaction("Ca3(PO4)2 + SiO2 + C -> CaSiO3 + P4 + CO")),
+  [2, 6, 10, 6, 1, 10],
+)
+// The hexacyanoferrate oxidation, a standard hard case: sympy gives
+// [10, 122, 299, 162, 5, 122, 60, 60, 188].
+let hard = parseReaction(
+  "K4[Fe(CN)6] + KMnO4 + H2SO4 -> KHSO4 + Fe2(SO4)3 + MnSO4 + HNO3 + CO2 + H2O"
+)
+check("balance K4[Fe(CN)6]", balance(hard), [
+  10, 122, 299, 162, 5, 122, 60, 60, 188,
+])
+
+// Mass is conserved by any balance: sum nu_i M_i over reactants equals
+// that over products (an identity, checked exactly).
+function massDefect(r: reaction) -> number {
+  let nu = balance(r)
+  let ms = map(molarMass, allSpecies(r))
+  let m = length(r.reactants)
+  sum(nu[1..m] * ms[1..m])
+    - sum(nu[(m + 1)..length(nu)] * ms[(m + 1)..length(nu)])
+}
+check("mass conserved", massDefect(hard), 0)
+
+// ---------------------------------------------------------------------------
+// 4. Stoichiometry with units
+// ---------------------------------------------------------------------------
+
+molarMassQ(s: species) = quantity(molarMass(s), "g/mol")
+
+// The extent of reaction that each reactant allows; the smallest is limiting.
+function limiting(r: reaction, masses: list<quantity>) {
+  let nu = balance(r)
+  let moles = [
+    unitConvert(masses[k] / molarMassQ(r.reactants[k]), "mol")
+    for k in 1..length(masses)
+  ]
+  let extents = [moles[k] / nu[k] for k in 1..length(masses)]
+  let k = indexOf(extents, min(extents))
+  {reagent: r.reactants[k].formula, extent: extents[k], nu}
+}
+
+let alcl3 = parseReaction("Al + Cl2 -> AlCl3")
+let lim = limiting(alcl3, [10 g, 20 g])
+check("limiting reagent", lim.reagent, "Cl2")
+// Product mass: extent * nu * M; reference 25.07418899858956 g (Python).
+let yieldAlCl3 =
+  unitConvert(lim.extent * lim.nu[3] * molarMassQ(alcl3.products[1]), "g")
+checkNear(
+  "AlCl3 yield g",
+  quantityMagnitude(yieldAlCl3),
+  25.074188998589563,
+  1e-9,
+)
+let alLeft = unitConvert(
+  10 g - lim.extent * lim.nu[1] * molarMassQ(alcl3.reactants[1]),
+  "g",
+)
+checkNear("Al left over g", quantityMagnitude(alLeft), 4.9258110014104375, 1e-9)
+
+// ---------------------------------------------------------------------------
+// 5. Gases
+// ---------------------------------------------------------------------------
+
+idealPressure(n, T, V) = unitConvert(n * gasConstant * T / V, "Pa")
+
+// One mole at 0 °C in the molar volume 22.414 L is one atmosphere.
+// Reference: 101324.8623229544 Pa (Python, R = 8.314462618).
+checkNear(
+  "ideal gas P",
+  quantityMagnitude(idealPressure(1 mol, 273.15 K, 22.414 L)),
+  101324.8623229544,
+  1e-6,
+)
+
+// van der Waals: (P + a n²/V²)(V - n b) = n R T. Constants for CO2 from the
+// CRC Handbook: a = 3.640 L² bar/mol², b = 0.04267 L/mol.
+type alias gasConstants = record{name: string, a: number, b: number}
+const co2: gasConstants = {name: "CO2", a: 3.640, b: 0.04267}
+const Rbar = 0.08314462618 // L bar / (mol K)
+
+vdwPressure(g: gasConstants, Vm, T) = Rbar * T / (Vm - g.b) - g.a / Vm^2
+
+// Molar volume at a given P and T: Newton's method on the cubic in Vm,
+// from the ideal-gas guess. The derivative is computed symbolically.
+function vdwVolume(g: gasConstants, P: real, T: real) -> real {
+  let f = v => P * v^3 - (P * g.b + Rbar * T) * v^2 + g.a * v - g.a * g.b
+  let df = derivative(f)
+  let x = Rbar * T / P
+  let step = 1
+  while abs(step) > 1e-14 {
+    step = f(x) / df(x)
+    x = x - step
+  }
+  x
+}
+
+// numpy.roots on the same cubic: largest real root 0.36569154 L/mol.
+checkNear("vdW P", vdwPressure(co2, 0.5, 300), 39.981333072398485, 1e-9)
+let vm = vdwVolume(co2, 50, 300)
+checkNear("vdW V", vm, 0.36569154, 1e-7)
+checkNear("compressibility Z", 50 * vm / (Rbar * 300), 0.73304303733509, 1e-7)
+
+// ---------------------------------------------------------------------------
+// 6. Thermochemistry
+// ---------------------------------------------------------------------------
+
+// Standard enthalpies of formation (kJ/mol) and entropies (J/(mol K)) at
+// 298.15 K, NIST-JANAF / CRC values; water is the liquid.
+const formationH: dictionary<number> = {
+  CH4: -74.6,
+  O2: 0,
+  CO2: -393.5,
+  H2O: -285.8,
+  C6H12O6: -1273.3,
+  N2: 0,
+  H2: 0,
+  NH3: -45.9,
+}
+const entropyS: dictionary<number> = {N2: 191.6, H2: 130.7, NH3: 192.8}
+
+// Hess's law: sum of nu ΔfH over products minus the same over reactants.
+function reactionSum(r: reaction, table: dictionary<number>) -> number {
+  let nu = balance(r)
+  let m = length(r.reactants)
+  let signed = [
+    (nu[k] if k > m else -nu[k]) * table[allSpecies(r)[k].formula]
+    for k in 1..length(nu)
+  ]
+  sum(signed)
+}
+
+check("ΔH combustion CH4", reactionSum(combustion, formationH), -890.5)
+check(
+  "ΔH glucose",
+  reactionSum(parseReaction("C6H12O6 + O2 -> CO2 + H2O"), formationH),
+  -2802.5,
+)
+
+let haber = parseReaction("N2 + H2 -> NH3")
+let dH = reactionSum(haber, formationH) * 1 kJ/mol
+let dS = reactionSum(haber, entropyS) * 1 J/(mol*K)
+let T0 = 298.15 K
+let dG = unitConvert(dH - T0 * dS, "kJ/mol")
+// Python: ΔG = -32.736485 kJ/mol, K = 543480.59...
+checkNear("ΔG Haber", quantityMagnitude(dG), -32.736485, 1e-9)
+let Keq = exp(-dG / (gasConstant * T0))
+checkNear("K Haber", Keq / 543480.5925816244, 1, 1e-9)
+
+// ---------------------------------------------------------------------------
+// 7. Acid-base equilibria
+// ---------------------------------------------------------------------------
+
+pH(h) = -log(h, 10)
+const Kw = 1e-14
+
+// A weak monoprotic acid HA at concentration C: [H+]² + Ka [H+] - Ka C = 0,
+// solved exactly (Ka and C are exact decimals), then evaluated.
+function weakAcidH(Ka: real, C: real) -> real {
+  let roots = solve(h^2 + Ka * h - Ka * C == 0, h)
+  N(max(roots))
+}
+// Python: pH of 0.1 M acetic acid (Ka = 1.8e-5) is 2.8752770615501357.
+checkNear(
+  "pH acetic acid",
+  pH(weakAcidH(1.8e-5, 0.1)),
+  2.8752770615501357,
+  1e-12,
+)
+
+// Henderson-Hasselbalch for a buffer of acid HA and base A-.
+buffer(Ka, acid, base) = -log(Ka, 10) + log(base / acid, 10)
+checkNear("pH buffer", buffer(1.8e-5, 0.10, 0.15), 4.920818753952375, 1e-12)
+
+// A polyprotic acid H_nA: the fractions alpha_j of each deprotonated form
+// at a given [H+], then the pH where the charge balance
+//   [H+] + [Na+] = [OH-] + C * sum_j j alpha_j
+// holds, found by bisection on the pH.
+function alphas(Ks: list<real>, h: real) -> list<real> {
+  let n = length(Ks)
+  // term j (j = 0..n) is h^(n-j) * K1 * ... * Kj
+  let terms = [h^(n - j) * product(take(Ks, j)) for j in 0..n]
+  terms / sum(terms)
+}
+
+function bisect(f, lo: real, hi: real, tol: real) -> real {
+  let a = lo
+  let b = hi
+  let fa = f(a)
+  while b - a > tol {
+    let m = (a + b) / 2
+    let fm = f(m)
+    if sign(fm) == sign(fa) { (a, fa) := (m, fm) } else { b = m }
+  }
+  (a + b) / 2
+}
+
+function polyproticPH(Ks: list<real>, C: real, sodium: real = 0) -> real {
+  let balanceAt = p => {
+    let h = 10^(-p)
+    let al = alphas(Ks, h)
+    h + sodium - Kw / h - C * sum(al * (0..length(Ks)))
+  }
+  bisect(balanceAt, 0, 14, 1e-12)
+}
+
+const phosphoric = [7.5e-3, 6.2e-8, 4.8e-13]
+// scipy brentq on the same charge balance: 1.6217521749155135 for 0.1 M
+// H3PO4 and 4.682064550386087 for 0.1 M NaH2PO4.
+checkNear("pH H3PO4", polyproticPH(phosphoric, 0.1), 1.6217521749155135, 1e-9)
+checkNear(
+  "pH NaH2PO4",
+  polyproticPH(phosphoric, 0.1, sodium: 0.1),
+  4.682064550386087,
+  1e-9,
+)
+// The alphas of any acid sum to one (identity).
+checkNear("alphas sum", sum(alphas(phosphoric, 1e-7)), 1, 1e-15)
+
+// ---------------------------------------------------------------------------
+// 8. Kinetics
+// ---------------------------------------------------------------------------
+
+// Consecutive first-order reactions A -> B -> C, k1 = 0.5, k2 = 0.2 /s.
+const k1 = 0.5
+const k2 = 0.2
+bAnalytic(t) = k1 / (k2 - k1) * (exp(-k1 * t) - exp(-k2 * t))
+
+// Classical RK4 on a state vector; the arithmetic broadcasts over the list.
+function rk4(
+  f,
+  y0: list<real>,
+  t0: real,
+  t1: real,
+  steps: integer,
+) -> list<real> {
+  let h = (t1 - t0) / steps
+  let y = y0
+  let t = t0
+  for _ in 1..steps {
+    let a = f(t, y)
+    let b = f(t + h / 2, y + h / 2 * a)
+    let c = f(t + h / 2, y + h / 2 * b)
+    let d = f(t + h, y + h * c)
+    y = y + h / 6 * (a + 2 * b + 2 * c + d)
+    t = t + h
+  }
+  y
+}
+let consecutive = (t, y) => [-k1 * y[1], k1 * y[1] - k2 * y[2], k2 * y[2]]
+let yEnd = rk4(consecutive, [1, 0, 0], 0, 3, 150)
+// scipy solve_ivp (rtol 1e-12): B(3) = 0.542802459909251
+checkNear("RK4 B(3)", yEnd[2], 0.5428024599093277, 1e-8)
+checkNear("RK4 mass balance", sum(yEnd), 1, 1e-12)
+// B is largest at t = ln(k1/k2)/(k1 - k2) (calculus: dB/dt = 0).
+// workaround: `solve` leaves this exponential equation unevaluated, so the
+// closed form is checked against the zero of the symbolic derivative.
+let tMax = ln(k1 / k2) / (k1 - k2)
+checkNear("t of B max", tMax, 3.054302439580517, 1e-12)
+checkNear("dB/dt at t max", derivative(bAnalytic)(tMax), 0, 1e-12)
+
+// The library integrator on the same system.
+let sol = ndSolve(
+  [D(a(t), t) == -k1 * a(t), D(b(t), t) == k1 * a(t) - k2 * b(t)],
+  [a, b],
+  (t, 0, 3),
+  [1, 0],
+  30,
+)
+checkNear("ndSolve B(3)", last(sol)[2][2], 0.5428024599093277, 1e-6)
+
+// Second-order half-life and the Arrhenius activation energy from two rates.
+halfLife2(k, A0) = 1 / (k * A0)
+check(
+  "second-order half-life",
+  halfLife2(quantity(0.25, "L/(mol*s)"), 2 mol/L),
+  2 s,
+)
+activation(kA, TA, kB, TB) = gasConstant * ln(kB / kA) / (1 / TA - 1 / TB)
+// Python: R ln 10 / (1/300 - 1/320) = 91894.83686622261 J/mol
+checkNear(
+  "Arrhenius Ea",
+  quantityMagnitude(unitConvert(activation(1e-3, 300 K, 1e-2, 320 K), "J/mol")),
+  91894.83686622261,
+  1e-6,
+)
+
+// ---------------------------------------------------------------------------
+// 9. Gillespie stochastic simulation
+// ---------------------------------------------------------------------------
+//
+// The direct method: with propensities a_j(x), wait an exponential time of
+// rate a0 = sum a_j, then fire reaction j with probability a_j / a0.
+
+type channel = record{propensity: (list<integer>) -> number, change: list<integer>}
+function channel(propensity: (list<integer>) -> number, change: list<integer>) {
+  {propensity, change}
+}
+
+function gillespie(
+  channels: list<channel>,
+  x0: list<integer>,
+  tEnd: real,
+) random -> list<integer> {
+  let x = x0
+  let t = 0
+  let going = true
+  while going {
+    let a = map(c => c.propensity(x), channels)
+    let a0 = sum(a)
+    if a0 == 0 {
+      going = false
+    } else {
+      t = t - ln(random()) / a0
+      if t > tEnd {
+        going = false
+      } else {
+        let r = random() * a0
+        let j = 1
+        let acc = a[1]
+        while acc < r {
+          j = j + 1
+          acc = acc + a[j]
+        }
+        x = x + channels[j].change
+      }
+    }
+  }
+  x
+}
+
+// Pure decay A -> B with k = 0.1: E[A(10)] = 100 e^(-1) = 36.79, and the
+// standard deviation of a single run is sqrt(100 p (1 - p)) = 4.82; the
+// mean of 20 runs is checked to three standard errors.
+let decay = [channel(x => 0.1 * x[1], [-1, 1])]
+let runs = withRandomSeed(2024, [gillespie(decay, [100, 0], 10) for _ in 1..20])
+let finalA = map(r => r[1], runs)
+checkNear("SSA mean A(10)", mean(finalA), 100 * exp(-1), 3 * 4.82 / sqrt(20))
+check("SSA conserves A + B", all(runs, r => r[1] + r[2] == 100), true)
+// A fixed seed replays the same trajectory.
+check(
+  "SSA replay",
+  withRandomSeed(7, gillespie(decay, [100, 0], 10)),
+  withRandomSeed(7, gillespie(decay, [100, 0], 10)),
+)
+
+// Reversible dimerization 2A <-> D: the conservation A + 2 D holds on every run.
+let dimer = [
+  channel(x => 0.005 * x[1] * (x[1] - 1), [-2, 1]),
+  channel(x => 0.2 * x[2], [2, -1]),
+]
+let dimerRuns = withRandomSeed(11, [gillespie(dimer, [60, 0], 5) for _ in 1..5])
+check("SSA dimer conservation", map(r => r[1] + 2 * r[2], dimerRuns), [
+  60, 60, 60, 60, 60,
+])
+
+// ---------------------------------------------------------------------------
+// 10. Electrochemistry
+// ---------------------------------------------------------------------------
+
+const faraday = avogadroConstant * elementaryCharge
+nernst(E0, n, Q, T = 298.15) =
+  E0 - gasConstant * (T * 1 K) / (n * faraday) * ln(Q)
+// Daniell cell, [Zn2+] = 1 M, [Cu2+] = 0.01 M: Python with F = N_A e
+let Ecell = unitConvert(nernst(1.10 V, 2, 1 / 0.01), "V")
+checkNear("Nernst Daniell", quantityMagnitude(Ecell), 1.0408406503163081, 1e-12)
+checkNear(
+  "Faraday constant",
+  quantityMagnitude(faraday),
+  96485.33212331001,
+  1e-6,
+)
+
+// ---------------------------------------------------------------------------
+// 11. Electron configurations
+// ---------------------------------------------------------------------------
+
+type subshell = tuple<n: integer, l: integer>
+const letters = ["s", "p", "d", "f"]
+capacity(s: subshell) = 2 * (2 * s.l + 1)
+label(s: subshell) = "{s.n}{letters[s.l + 1]}"
+
+// Madelung (n + l, then n) filling order up to 7p.
+// workaround (CE-3084): a comparator `(a.n + a.l, a.n) < (b.n + b.l, b.n)` is
+// undecided on tuples and `sort` then keeps the input order; sort by a key.
+let madelung = sort(
+  [subshell(n, l) for n in 1..7, l in 0..min(n - 1, 3)],
+  s => 10 * (s.n + s.l) + s.n,
+)
+
+// Ground-state exceptions in the first five periods (NIST ASD), as moves of
+// electrons from one subshell to another: Cr and Cu take one 4s electron
+// into 3d, Ag one 5s electron into 4d.
+const exceptions = {Cr: ["4s", "3d"], Cu: ["4s", "3d"], Ag: ["5s", "4d"]}
+
+function configuration(symbol: string) -> list<tuple<string, integer>> {
+  let left = atomicNumber[symbol]
+  let filled = []
+  for s in madelung {
+    if left > 0 {
+      let k = min(left, capacity(s))
+      filled = [...filled, (label(s), k)]
+      left = left - k
+    }
+  }
+  if let [from, to] = exceptions[symbol] {
+    filled = map(
+      p => match p {
+        (= from, k) => (from, k - 1)
+        (= to, k) => (to, k + 1)
+        _ => p
+      },
+      filled,
+    )
+  }
+  filled
+}
+
+configText(symbol) =
+  stringJoin(map(((s, k)) => "{s}{k}", configuration(symbol)), " ")
+
+// Hund's rule: in a subshell of 2l + 1 orbitals holding e electrons.
+function unpaired(symbol: string) -> integer {
+  let orbitals = (s: string) => 2 * indexOf(letters, last(characters(s))) - 1
+  sum(
+    map(
+      ((s, e)) => e if e <= orbitals(s) else 2 * orbitals(s) - e,
+      configuration(symbol),
+    )
+  )
+}
+
+// NIST Atomic Spectra Database ground states.
+check("config Fe", configText("Fe"), "1s2 2s2 2p6 3s2 3p6 4s2 3d6")
+check("config Cr", configText("Cr"), "1s2 2s2 2p6 3s2 3p6 4s1 3d5")
+check("config Cu", configText("Cu"), "1s2 2s2 2p6 3s2 3p6 4s1 3d10")
+check("config Br", configText("Br"), "1s2 2s2 2p6 3s2 3p6 4s2 3d10 4p5")
+check("unpaired", map(unpaired, ["N", "O", "Cr", "Mn", "Fe", "Cu", "Zn"]), [
+  3, 2, 6, 5, 4, 1, 0,
+])
+
+// ---------------------------------------------------------------------------
+// 12. The hydrogen spectrum
+// ---------------------------------------------------------------------------
+
+// CODATA 2018: R_inf = 10973731.568160 /m, m_p/m_e = 1836.15267343. The
+// reduced-mass correction gives the Rydberg constant of hydrogen.
+const rydbergH = quantity(10973731.568160, "1/m") / (1 + 1 / 1836.15267343)
+wavelength(lo: integer, hi: integer) =
+  unitConvert(1 / (rydbergH * (1 / lo^2 - 1 / hi^2)), "nm")
+
+// Python with the same constants (vacuum wavelengths, nm):
+let balmer = map(n => quantityMagnitude(wavelength(2, n)), 3..6)
+let balmerRef =
+  [656.4696063330639, 486.2737824689362, 434.17302006155023, 410.29350395816493]
+checkNear("Balmer series", max(abs(balmer - balmerRef)), 0, 1e-9)
+checkNear(
+  "Lyman alpha",
+  quantityMagnitude(wavelength(1, 2)),
+  121.56844561723405,
+  1e-9,
+)
+let ionization = unitConvert(rydbergH * planckConstant * speedOfLight, "eV")
+checkNear(
+  "ionization energy eV",
+  quantityMagnitude(ionization),
+  13.598287264287025,
+  1e-9,
+)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "57 passed, 0 failed"

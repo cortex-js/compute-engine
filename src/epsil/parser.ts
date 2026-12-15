@@ -10394,13 +10394,17 @@ export class Parser {
       this.error(['ambiguous-unit', 'exponent'], from, end);
     let unit = '';
     let denominator = false;
+    // A parenthesized denominator (`J/(mol*K)`) is the last factor of the
+    // unit (`unitEnd()`): a `*` inside it is not ambiguous.
+    let grouped = false;
     while (this.pos <= last) {
       const t = this.advance();
       this.harvest(t);
       const text = this.source.slice(t.start, t.end).normalize('NFC');
+      if (t.type === 'OPEN_PAREN') grouped = true;
       // The string grammar groups everything after a slash. Avoid silently
       // reading m/s/s as m/(s/s), or m/s*s as m/(s*s).
-      if (denominator && (text === '/' || text === '*')) {
+      if (!grouped && denominator && (text === '/' || text === '*')) {
         this.error(['ambiguous-unit'], t.start, t.end);
         denominator = false;
       } else if (text === '/') denominator = true;
@@ -10419,6 +10423,10 @@ export class Parser {
       (next.type === 'SUPERSCRIPT' || /^(?:\^|\*\*)-?$/.test(next.text))
     )
       this.error(['ambiguous-unit', 'power'], next.start, next.end);
+    // After a parenthesized denominator, a tight `*` or `/` would read as
+    // part of the denominator in the string grammar: `J/(mol*K)*s`.
+    else if (grouped && next.start === end && ['*', '/'].includes(next.text))
+      this.error(['ambiguous-unit'], next.start, next.end);
     const callee = this.wrap(
       ['Module', this.wrap('quantity', from, from)],
       from,
