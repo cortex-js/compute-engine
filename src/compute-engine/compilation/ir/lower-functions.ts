@@ -531,6 +531,24 @@ const loose = (t: Type) =>
   (typeof t === 'object' &&
     (t.kind === 'broadcastable' || (t.kind === 'union' && !inputType(t))));
 
+/** Whether the declared type `r` holds every value of the IR type `t`: a
+ *  real, integer, boolean or string scalar, a flat list of them, or a sum of
+ *  such arms (`IRType.arms`). A number of the real lane can be NaN or
+ *  infinite. The type of a list arm has the width when the arm fixes it. */
+function declaredHolds(r: Type, t: FieldType): boolean {
+  if (t.lane === 'sum')
+    return t.shape.length === 0 && t.arms!.every((a) => declaredHolds(r, a));
+  const kind = sumArm(t);
+  if (kind === undefined || t.fields !== undefined) return false;
+  const scalar = t.lane === 'real' ? 'real | nan | signed_infinity' : t.lane;
+  const n = t.shape[0];
+  const width = typeof n === 'number' ? `^${n}` : '';
+  return isSubtype(
+    (kind === 'list' ? `list<(${scalar})${width}>` : scalar) as TypeString,
+    r
+  );
+}
+
 /** The number of elements of the tuple type `t` when each is loose or a
  *  real or integer scalar (a point), or `undefined`. */
 function pointLength(t: Type): number | undefined {
@@ -2690,16 +2708,22 @@ export function functionLowering(
           const s = unascribed(literal.ops[0]).type.type;
           const kinds = union?.arms?.map(sumArm) ?? [];
           const arms = t.lane === 'sum' ? t.arms! : [t];
-          if (
-            isUntyped(s) ||
-            !isSubtype(s, r!) ||
-            (!structured &&
-              (union === undefined ||
+          const proven = !isUntyped(s) && isSubtype(s, r!);
+          // A union that gives no sum (`integer | list<real | list<real>>`)
+          // can still hold each arm of the body, by the static type of the
+          // body or by its IR type (CE-3046).
+          const holds = structured
+            ? proven
+            : union === undefined
+              ? !t.mayMiss &&
+                arms.every((a) => sumArm(a) !== undefined) &&
+                (proven || declaredHolds(r!, t))
+              : proven &&
                 (kinds.includes('list')
-                  ? !isSubType(t, union)
-                  : t.shape.length > 0 ||
-                    !arms.every((a) => kinds.includes(sumArm(a))))))
-          )
+                  ? isSubType(t, union)
+                  : t.shape.length === 0 &&
+                    arms.every((a) => kinds.includes(sumArm(a))));
+          if (!holds)
             decline(
               literal,
               `a body of \`${e.operator}\` that is not \`${engineTypeToString(r!)}\``,

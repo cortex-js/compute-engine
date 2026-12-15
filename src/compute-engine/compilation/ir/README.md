@@ -4431,7 +4431,9 @@ of scalar kinds (`Binding.sum`, from `declaredSum(t, 'scalar')` in
 `lower-context.ts`) joins the same way after a conditional that writes it. For
 function results, `declaredSum(t, 'result')` also allows one flat list of
 scalars. A plain list or open vector carries its width. The body must prove the
-declared element type and any fixed width.
+declared element type and any fixed width. A declared union that gives no sum (a
+list of numbers or lists) admits a body whose static type, or each of whose arms
+(`declaredHolds()`), is of the declared type.
 
 A callback parameter may retain a provisional type. For `Length`, `StartsWith`
 and `EndsWith`, `stringOperand()` also recognizes the `sum.take.string` binding

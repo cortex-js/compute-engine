@@ -1073,6 +1073,86 @@ function bad(n: integer) -> integer | list<${other}> { if n == 1 { 0 } else { ${
       ).toThrow(/a body of `two`/);
     });
 
+    describe('a declared union wider than the values of the body (CE-3046)', () => {
+      // `C(u, 4)` is the list of the first arm or the value of the second.
+      const program = (
+        result: string,
+        arm: unknown,
+        other: unknown = -1,
+        param = 'real'
+      ) => {
+        const engine = new ComputeEngine();
+        engine.declare('u', 'real');
+        const body = ['Which', ['Less', 'b', 'a'], arm, 'True', other];
+        engine.assign(
+          'C',
+          engine.box([
+            'Function',
+            ['Typed', body, `'${result}'`],
+            ['Typed', 'a', `'${param}'`],
+            ['Typed', 'b', `'${param}'`],
+          ] as Parameters<ComputeEngine['box']>[0])
+        );
+        return engine;
+      };
+      const call = ['C', 'u', 4];
+      const agrees = (engine: ComputeEngine, x: unknown) => {
+        const e = engine.box(x as Parameters<ComputeEngine['box']>[0]);
+        const r = compile(e, { fallback: false });
+        return [1, 4, 4.5, 9].map((u) => {
+          const value = r.run!({ u } as never);
+          expect(value).toEqual(
+            plain(e.subs({ u: engine.number(u) }).evaluate())
+          );
+          return value;
+        });
+      };
+      const WIDE =
+        'integer | list<list<number> | nan | real | signed_infinity>';
+
+      test.each([
+        [WIDE, 'real'],
+        [WIDE, 'any'],
+        [WIDE, 'real | list<real>'],
+        ['integer | list<list<number> | real>', 'real'],
+        ['integer | list<real>', 'real'],
+      ])('the result %s, parameters %s', (result, param) => {
+        const engine = program(result, ['List', 'a', 'b'], -1, param);
+        expect(agrees(engine, call)).toEqual([-1, -1, [4.5, 4], [9, 4]]);
+      });
+
+      test('the selected list is read after a test', () => {
+        const engine = program(WIDE, ['List', 'a', 'b']);
+        const read = [
+          'Block',
+          ['Declare', 'v', "'unknown'", call],
+          ['If', ['MatchesType', 'v', "'list'"], ['At', 'v', 1], 'v'],
+        ];
+        expect(agrees(engine, read)).toEqual([-1, -1, 4.5, 9]);
+        expect(() =>
+          compile(
+            engine.box(['Sum', call] as Parameters<ComputeEngine['box']>[0]),
+            { fallback: false }
+          )
+        ).toThrow(READ);
+      });
+
+      test.each([
+        // The elements, the scalar and the width are not of the result.
+        ['integer | list<list<number> | string>', ['List', 'a', 'b'], -1],
+        ['integer | list<list<number> | integer>', ['List', 'a', 'b'], -1],
+        [WIDE, ['List', 'a', 'b'], 'True'],
+        ['integer | list<(real | string)^3>', ['List', 'a', 'b'], -1],
+      ])('the result %s does not hold the body %j', (result, arm, other) => {
+        const engine = program(result, arm, other);
+        expect(() =>
+          compile(engine.box(call as Parameters<ComputeEngine['box']>[0]), {
+            fallback: false,
+          })
+        ).toThrow('a body of `C` that is not');
+      });
+    });
+
     test('a dynamic replacement copies the list and checks the index', () => {
       const r = compile(box(['ReplaceAt', 'L', 'n', ['List', 7]]), {
         fallback: false,

@@ -2038,7 +2038,10 @@ For example, `If(n == 1, False, If(n == 2, [1, 2], [1]))` gives
 `false`, `[1, 2]` and `[1]` at the same inputs.
 A named function can return the same choice, with an inferred result or
 a declaration such as `boolean | list<integer>`. A fixed width in the
-declaration still requires proof of that width in the body.
+declaration still requires proof of that width in the body. The declaration
+can be wider than the value: with `a, b: real`, a body that gives `[a, b]` or
+`-1` compiles with the result
+`integer | list<list<number> | nan | real | signed_infinity>`.
 
 A list arm takes one position in the enclosing list. For example,
 `If(n == 0, 0, [1])` gives `0` or `[1]`. A copying `ReplaceAt` can introduce

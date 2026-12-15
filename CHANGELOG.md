@@ -140,6 +140,13 @@
   `list<number>`. A call with a list and a call with a point get
   separate answers of the handler.
 
+- **A function that returns a list or a number compiles to JavaScript when
+  its declared result type is wider than its value** (CE-3046). With
+  `C(a, b)` equal to `[a, b]` or `-1`, the declared result
+  `integer | list<list<number> | nan | real | signed_infinity>` was
+  refused, and `integer | list<real>` was not. Both now compile. A body
+  with a value outside the declared type still runs in the interpreter.
+
 - **More user functions compile in the `strict` mode** (CE-3032). A
   function whose inferred result is `integer` or `list<integer>` and
   whose body can be `NaN`, such as `S(u) = If(u < 1, 1)` or a `Max` of a
