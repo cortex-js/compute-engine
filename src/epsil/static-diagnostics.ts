@@ -88,6 +88,7 @@ import {
   type BindingGroup,
 } from './occurrences.js';
 import { binderSitesOf } from './resolve-library-names.js';
+import { canonicalLibraryName } from './library-names.js';
 import { unusedBindingDiagnostics } from './unused-bindings.js';
 import { DefinitionRestorePoint } from '../compute-engine/boxed-expression/definition-restore-point.js';
 import { provisionalRegistryRollbackPoint } from '../compute-engine/boxed-expression/provisional-application.js';
@@ -1373,7 +1374,8 @@ function canonicalizationDiagnostics(
     // it).
     let constantWrites: ConstantWrites | undefined = undefined;
     const topLevel = new Set(statements);
-    const localConstants = constantDeclarations(ast).filter(
+    const constDeclarations = constantDeclarations(ast);
+    const localConstants = constDeclarations.filter(
       (declaration) => !topLevel.has(declaration)
     );
     if (localConstants.length > 0) {
@@ -1433,13 +1435,49 @@ function canonicalizationDiagnostics(
     // `resolveLibraryNames()` applies, so the two passes read one program the
     // same way.
     const members = protocolFunctionMembers(ast);
+    const constantSites = new Set(
+      constDeclarations.map((d) => sourceRangeOf(d)?.[0])
+    );
+    const shadowed = new Set<BindingGroup>();
     const bindings = documentBindings(ast, source, {
+      onPatternBinding(capture, outer) {
+        const { name, declaration } = capture;
+        if (!declaration || ABSENCE_MARKER_NAMES.has(name)) return;
+        const start = declaration[0];
+        // The parser already explains a lone binding in an if/while let.
+        if (
+          diagnostics.some(
+            (d) =>
+              d.range[0] === start &&
+              (d.message[0] === 'if-let-irrefutable' ||
+                d.message[0] === 'while-let-irrefutable')
+          )
+        )
+          return;
+        if (outer) {
+          if (
+            outer.kind === 'variable' &&
+            outer.declaration &&
+            constantSites.has(outer.declaration[0])
+          )
+            shadowed.add(capture);
+          return;
+        }
+        // As for parameters, single-letter library names are ordinary
+        // variables in mathematics. A verbatim name bypasses library aliases.
+        if (name.length <= 1 || source[start] === '`') return;
+        const alias = canonicalLibraryName(name);
+        const def =
+          ce.lookupDefinition(name) ??
+          (alias === undefined ? undefined : ce.lookupDefinition(alias));
+        if (isValueDef(def) && def.value.isConstant) shadowed.add(capture);
+      },
       binderSites: (node, isBound, declarationOf) =>
         binderSitesOf(ce, node, source, members, isBound, declarationOf),
     });
     diagnostics.push(...absenceMarkerBindingDiagnostics(bindings));
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
-    diagnostics.push(...unusedBindingDiagnostics(ast, source, bindings));
+    diagnostics.push(...unusedBindingDiagnostics(ast, source, bindings, shadowed));
     diagnostics.push(...qualifiedNameDiagnostics(ce, ast));
 
     // The assignments to an imported name, which the run time refuses

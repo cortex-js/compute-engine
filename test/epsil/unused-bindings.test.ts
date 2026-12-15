@@ -247,3 +247,50 @@ describe('CE-2186: overwritten-before-read', () => {
     expect(warnings('let s = 0\ns = 2\ns')).toEqual([]);
   });
 });
+
+describe('pattern-shadows-constant', () => {
+  const code = 'pattern-shadows-constant';
+
+  test('points at the bare name and leaves the match result unchanged', () => {
+    const source = 'match (2, 3) { (pi, x) => x; _ => 0 }';
+    const start = source.indexOf('pi');
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.value.toString()).toBe('3');
+    expect(result.diagnostics).toEqual([
+      { severity: 'warning', message: [code, 'pi'], range: [start, start + 2] },
+    ]);
+    expect(checkEpsil(new ComputeEngine(), source).diagnostics).toEqual(
+      result.diagnostics
+    );
+  });
+
+  test.each([
+    ['match 1 { GoldenRatio => 0 }', 'GoldenRatio'],
+    ['match [2] { [π] => 1 }', 'π'],
+    ['match sin(1) { sin(Pi) => 0 }', 'Pi'],
+    ['if let (pi, x) = (2, 3) { x }', 'pi'],
+    ['while let [pi] = [2] { break }', 'pi'],
+    ['const limit = 5; match 2 { limit => 0 }', 'limit'],
+  ])('warns for %s', (source, name) => {
+    const { diagnostics } = checkEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((d) => d.message)).toContainEqual([code, name]);
+  });
+
+  test.each([
+    'match pi { = pi => 1; _ => 0 }',
+    'match 2 { pi if pi > 1 => 0 }',
+    'match 2 { pi => pi }',
+    'match (1, 2) { (e, i) => 0 }',
+    'match 1 { pi: integer => 0 }',
+    'match 1 { pi in 1..3 => 0 }',
+    'match [1, 2] { [...pi] => 0 }',
+    'match (1, 1) { (pi, pi) => 1 }',
+    'function f(pi) { match 1 { pi => 0 } }',
+    'let limit = 5; match 2 { limit => 0 }',
+    'if let pi = 1 { 0 }',
+    'match 2 { pi => 0; _ => 1 }',
+  ])('avoids a misleading or duplicate warning for %s', (source) => {
+    const { diagnostics } = checkEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((d) => d.message[0])).not.toContain(code);
+  });
+});

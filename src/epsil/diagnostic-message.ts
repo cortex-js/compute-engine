@@ -149,6 +149,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `\`${args[0]}\` cannot leave a parallel loop; an inner loop of the body can use \`break\` and \`continue\``;
     case 'parallel-comprehension-write':
       return `The body of a parallel comprehension cannot change \`${args[0]}\`, which is declared outside it. To add to a variable, write a \`parallel for\` loop with \`+=\``;
+    case 'pattern-shadows-constant':
+      return `The pattern \`${args[0]}\` binds a new variable that the case never uses. Write \`= ${args[0]}\` to match the constant or \`_\` to ignore the value`;
     case 'parameter-shadows-constant':
       return `The parameter \`${args[0]}\` has the name of a constant: in the body, \`${args[0]}\` is the argument, not the constant. Rename the parameter, or write the value of the constant in the body`;
     case 'undecided-predicate': {

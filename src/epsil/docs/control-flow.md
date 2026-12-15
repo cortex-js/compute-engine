@@ -837,6 +837,18 @@ net for that: it fires because the `Pi => 1` case is non-final and matches
 anything, not because `pi` is a reserved name. To test against the value of
 the constant, use a pin.
 
+A nested pattern can hide a constant even when later cases are reachable.
+For example, `(pi, x) => x` accepts any pair. Both `epsil check` and
+execution report `pattern-shadows-constant` on the unused `pi`. Write
+`(= pi, x)` to require π or `(_, x)` to ignore the first element.
+
+The warning covers library constants with multi-letter names (including
+`π`, an alias for `Pi`) and visible `const` declarations. A capture used
+in a guard or body, a typed or membership binding, and a rest capture
+stay quiet. Single-letter library names such as `e` and `i` are common
+variables and stay quiet too. The same check applies to nested patterns
+in `if let` and `while let`.
+
 ### Pins
 
 `= expr` matches the subject against the **value** of `expr`, evaluated in

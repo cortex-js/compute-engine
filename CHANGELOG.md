@@ -92,6 +92,18 @@
   matching element keeps its original value, including `false` or zero.
   Use `Coalesce(Find(L, p), fallback)` to handle a search with no match.
 
+### Behavior Changes
+
+- **Epsil patterns can test a value, type or collection without naming
+  the subject.** Use `= pi`, `:integer` or `in xs` in `match`, `if let`
+  and `while let`. A pattern such as `n in 1..5` now binds a member of the
+  collection. The bare pattern `1..5` still matches fractions in the interval.
+  The serializer writes pins as `= pi`. Existing `== pi` pins still parse.
+
+- **Epsil warns when an unused pattern binding hides a constant.**
+  In `(pi, x) => x`, write `(= pi, x)` to compare with π or `(_, x)`
+  to accept any first element. The warning leaves evaluation unchanged.
+
 ### Resolved Issues
 
 - **Epsil now reports a typed variable whose value has another type inside
@@ -159,12 +171,6 @@
   literal braces, quotes or backslashes.
 
 ### Behavior Changes
-
-- **Epsil patterns can test a value, type or collection without naming
-  the subject.** Use `= pi`, `:integer` or `in xs` in `match`, `if let`
-  and `while let`. A pattern such as `n in 1..5` now binds a member of the
-  collection. The bare pattern `1..5` still matches fractions in the interval.
-  The serializer writes pins as `= pi`. Existing `== pi` pins still parse.
 
 - **JavaScript can build recursive trees in a typed fold** (#638). With
   `type alias tree = integer<0..0> | list<type tree>`, a fold starting at `[]`
