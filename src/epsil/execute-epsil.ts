@@ -1332,7 +1332,7 @@ function* executeEpsilSteps(
       source
     );
   if (budgetExpired !== undefined)
-    return canceledPreparation(
+    return canceledRunResult(
       ce,
       budgetExpired,
       sourceStatements,
@@ -1345,7 +1345,7 @@ function* executeEpsilSteps(
     program = ce.box(ast);
   } catch (error) {
     if (!isTimeoutCancellation(error)) throw error;
-    return canceledPreparation(
+    return canceledRunResult(
       ce,
       error,
       sourceStatements,
@@ -1925,6 +1925,33 @@ function* executeEpsilSteps(
     // the program is the list, which `value` holds.
     if (result !== listedView) value = result;
     completed = true;
+  } catch (e) {
+    // The evaluation of the program checks the deadline before the `try` of
+    // its first statement (`evaluateStatements()`). A budget that expires
+    // there gives the first statement the error value, the range and the
+    // diagnostic of a statement stopped inside its `try` (not its
+    // `onStatement` call nor its report, as for an expiry during the
+    // preparation). An exception after a statement reported (one from the
+    // host's `onStatement`) and a failure of a debugger hook go to the
+    // host. The report of the run after this point runs with no deadline
+    // frame, which `executeEpsilRun()` puts back when the run ends.
+    if (
+      !isTimeoutCancellation(e) ||
+      isDebugHookFailure(e) ||
+      valueStatement !== undefined
+    )
+      throw e;
+    ce._deadlineFrame = undefined;
+    ({ value, valueRange } = canceledRunResult(
+      ce,
+      e,
+      statements,
+      source,
+      defSites,
+      diagnostics,
+      0
+    ));
+    valueStatement = statements[0];
   } finally {
     ce._epsilStatementTimeLimitMs = savedStatementLimit;
     ce._epsilStatementRunner = enclosingRunner;
@@ -2223,14 +2250,19 @@ function repeatsStaticError(
   );
 }
 
-/** A preparation timeout has no statement value to report through the evaluator. */
-function canceledPreparation(
+/** The result of a run whose time or step budget expired outside the `try`
+ * of a statement, so that no statement value reports it through the
+ * evaluator: during the preparation, or in the evaluation of the program
+ * before the statement `index` of `statements` starts. That statement has
+ * the error value. */
+function canceledRunResult(
   ce: ComputeEngine,
   error: unknown,
   statements: readonly MathJsonExpression[],
   source: string,
   sites: ReturnType<typeof definitionSites>,
-  diagnostics: ParsingDiagnostic[]
+  diagnostics: ParsingDiagnostic[],
+  index = programInterruption(error)?.index ?? 0
 ): RunStepsResult {
   const saved = ce._deadlineFrame;
   ce._deadlineFrame = undefined;
@@ -2239,7 +2271,6 @@ function canceledPreparation(
       ce.string(error instanceof Error ? error.message : String(error)),
       ce.string(budgetCauseOf(error)),
     ]);
-    const index = programInterruption(error)?.index ?? 0;
     const statement = statements[index];
     const valueRange: [number, number] =
       statement === undefined

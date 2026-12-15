@@ -81,6 +81,15 @@
 
 ### Resolved Issues
 
+- **`executeEpsil()` and `executeEpsilAsync()` give an error value, not an
+  exception, when the time limit ends just before the first statement
+  runs** (CE-2293). With a `ce.withTimeLimit()` span or `timeLimitMs`, a
+  limit that ended at that point threw a `CancellationError` to the host.
+  The value of the program is now
+  `["Error", "'Timeout exceeded'", "'timeout'"]` at the first statement,
+  with an `evaluation-canceled` diagnostic when that statement is not the
+  last one, as when the limit ends during the parse.
+
 - **A partial derivative written as a fraction with a subscript in the
   denominator reads as a derivative** (CE-1004).
   `\frac{\partial^2}{\partial_{x,y}} f(x,y)` and

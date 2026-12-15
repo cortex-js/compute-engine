@@ -1,6 +1,8 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import type { MathJsonExpression } from '../../src/math-json/types';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
+import { BoxedFunction } from '../../src/compute-engine/boxed-expression/boxed-function';
+import { CancellationError } from '../../src/common/interruptible';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import { staticDiagnostics } from '../../src/epsil/static-diagnostics';
@@ -736,6 +738,100 @@ describe('EPSIL EXECUTE — an expired time budget ends the program', () => {
     // not.
     expect(ce.box('a').evaluate().re).toBe(1);
     expect(ce.box('b').value).toBeUndefined();
+  });
+
+  test.each<[string, string, [number, number], string[]]>([
+    ['one statement', '[u + 1 for u in [1, 2]]', [0, 23], []],
+    ['two statements', 'let a = 1\na + 1', [0, 9], ['evaluation-canceled']],
+  ])(
+    'a budget that expires before the first statement starts gives an error value: %s',
+    async (_name, source, range, codes) => {
+      // The evaluation of a node checks the deadline once every 1024 calls
+      // (`checkDeadlineEvery()`), and the check of the `Program` node is
+      // before the `try` of its first statement (CE-2293). A spy moves the
+      // deadline of the frame into the past when the `Program` starts, and
+      // sets the counter of the frame so that its check is that one.
+      const expire = <K extends 'evaluate' | 'evaluateAsync'>(
+        ce: ComputeEngine,
+        method: K
+      ) => {
+        const original = BoxedFunction.prototype[method];
+        return jest
+          .spyOn(BoxedFunction.prototype, method)
+          .mockImplementation(function (this: BoxedFunction, ...args) {
+            if (this.operator === 'Program' && ce._deadlineFrame) {
+              ce._deadlineFrame.at = 0;
+              ce._deadlineFrame.tick = 0x3ff;
+            }
+            return (original as (...a: unknown[]) => unknown).apply(this, args);
+          } as never);
+      };
+      for (const [method, run] of [
+        ['evaluate', executeEpsil],
+        ['evaluateAsync', executeEpsilAsync],
+      ] as const) {
+        const ce = new ComputeEngine();
+        const spy = expire(ce, method);
+        try {
+          let pending: ReturnType<typeof executeEpsilAsync> | undefined;
+          ce.withTimeLimit(
+            { ms: 60_000, label: 'test:epsil-program-start' },
+            () => {
+              pending = Promise.resolve(run(ce, source));
+            }
+          );
+          const { value, diagnostics, valueRange, statements } = await pending!;
+          // No statement started: a check inside the `try` of the first
+          // statement would give it a report.
+          expect(statements).toEqual([]);
+          expect(value.json).toEqual([
+            'Error',
+            expect.any(String),
+            "'timeout'",
+          ]);
+          expect(valueRange).toEqual(range);
+          expect(diagnostics.map((d) => d.message[0])).toEqual(codes);
+          // The run puts back the frame of the span, which has closed.
+          expect(ce._deadlineFrame).toBeUndefined();
+          expect(ce.box('a').value).toBeUndefined();
+        } finally {
+          spy.mockRestore();
+        }
+      }
+    }
+  );
+
+  test('a timeout that a debugger hook throws rejects the run', async () => {
+    // A hook failure ends the run with the hook's error, also when the error
+    // is a timeout (a watch that the hook evaluates spends its budget).
+    const failure = new CancellationError({
+      cause: 'timeout',
+      message: 'Timeout exceeded',
+    });
+    await expect(
+      executeEpsilAsync(new ComputeEngine(), 'let a = 1\na + 1', {
+        debug: {
+          beforeStatement: () => {
+            throw failure;
+          },
+        },
+      })
+    ).rejects.toBe(failure);
+  });
+
+  test('a timeout that the `onStatement` callback throws goes to the host', () => {
+    const failure = new CancellationError({
+      cause: 'timeout',
+      message: 'Timeout exceeded',
+    });
+    for (const at of [0, 1])
+      expect(() =>
+        executeEpsil(new ComputeEngine(), 'let a = 1\na + 1', {
+          onStatement: ({ index }) => {
+            if (index === at) throw failure;
+          },
+        })
+      ).toThrow(failure);
   });
 
   test('a count-based cap does not end the program (per-construct config)', () => {
