@@ -3925,8 +3925,14 @@ this appendix originally anticipated (both deliberate, v1):
   `(y: number, x: number) -> integer` and keep its type. The names of
   the union are therefore used only when the type of the value stored
   now has the same parameter list; otherwise the call is
-  `argument-names-unavailable`. A declared type is a contract, and its
-  names are those of the call whatever the function assigned.
+  `argument-names-unavailable`. The same condition applies to an
+  inferred record field whose type is one signature or an overload set
+  (CE-3019): after `r := {S: sub}` and `r := {S: rev}`, with `sub` of
+  type `(x: number, y: number) -> number` and `rev` of type
+  `(y: number, x: number) -> integer`, the type of `r` keeps the names
+  `(x, y)`, and `r.S(x: 5, y: 1)` is `argument-names-unavailable`. A
+  declared type is a contract, and its names are those of the call
+  whatever the function assigned.
 
 ### Overloaded callees
 

@@ -323,6 +323,85 @@ describe('a record field with an inferred union of signatures', () => {
   });
 });
 
+describe('a record field with an inferred signature', () => {
+  /** `sub(x, y)` is `x - y`, of a wider result type than `rev_int`. */
+  function withSub(): ComputeEngine {
+    const ce = engine();
+    ce.declare('sub', {
+      signature: '(x: number, y: number) -> number',
+      evaluate: (ops, { engine }) => engine.number(ops[0].re - ops[1].re),
+    });
+    return ce;
+  }
+
+  test('the witness of CE-3019: a function with the names in another order', () => {
+    // `rev_int` is a subtype of `sub`, so the type of `r` keeps the names
+    // `(x, y)` of `sub`. Matching them would give -4, where `x: 5, y: 1`
+    // asks `rev_int` for 4.
+    const ce = withSub();
+    ce.assign('r', record(ce, 'sub'));
+    const before = fieldCall(ce);
+    expect(before.evaluate().toString()).toBe('4');
+    ce.assign('r', record(ce, 'rev_int'));
+    expect(ce.box('r').type.toString()).toBe(
+      'record{S: (x: number, y: number) -> number}'
+    );
+    expect(errorCodes(fieldCall(ce))).toEqual([
+      'argument-names-unavailable',
+      'argument-names-unavailable',
+    ]);
+    expect(errorCodes(before.evaluate())).toContain(
+      'argument-names-unavailable'
+    );
+    // A positional call is unchanged.
+    expect(
+      ce
+        .box(['Apply', ['Field', 'r', "'S'"], 5, 1] as any)
+        .evaluate()
+        .toString()
+    ).toBe('-4');
+    // The function with the names of the type again: the names are matched.
+    ce.assign('r', record(ce, 'sub'));
+    expect(before.evaluate().toString()).toBe('4');
+    expect(fieldCall(ce).evaluate().toString()).toBe('4');
+    // The same assignment in a block, after the call was boxed.
+    const block = ce.box([
+      'Block',
+      ['Assign', 'r', ['Dictionary', ['Tuple', "'S'", 'rev_int']]],
+      ['Apply', ['Field', 'r', "'S'"], N('x', 5), N('y', 1)],
+    ] as any);
+    expect(errorCodes(block.evaluate())).toContain(
+      'argument-names-unavailable'
+    );
+  });
+
+  test('a function of a subtype with the same names: the names are matched', () => {
+    const ce = withSub();
+    ce.assign('r', record(ce, 'sub'));
+    ce.assign('r', record(ce, 'sub_int'));
+    expect(ce.box('r').type.toString()).toBe(
+      'record{S: (x: number, y: number) -> number}'
+    );
+    const e = ce.box([
+      'Apply',
+      ['Field', 'r', "'S'"],
+      N('y', 1),
+      N('x', 5),
+    ] as any);
+    expect(errorCodes(e)).toEqual([]);
+    expect(e.evaluate().toString()).toBe('4');
+  });
+
+  test('a declared signature is a contract: the names are matched', () => {
+    const ce = withSub();
+    ce.declare('r', 'record{S: (x: number, y: number) -> number}');
+    ce.assign('r', record(ce, 'sub'));
+    const e = fieldCall(ce);
+    expect(errorCodes(e)).toEqual([]);
+    expect(e.evaluate().toString()).toBe('4');
+  });
+});
+
 describe('a variable with an inferred union of signatures', () => {
   test('a conditional of two functions: the names are matched', () => {
     const ce = engine();

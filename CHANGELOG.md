@@ -81,6 +81,15 @@
 
 ### Resolved Issues
 
+- **A call with named arguments through a record field no longer gives the
+  value for the arguments in the other order** (CE-3019). After
+  `r := {S: sub}` and `r := {S: rev}`, with `sub` of type
+  `(x: number, y: number) -> number` and `rev` of type
+  `(y: number, x: number) -> integer`, the inferred type of `r` keeps the
+  names `(x, y)`, and `r.S(x: 5, y: 1)` gave `-4` where `rev(x: 5, y: 1)`
+  gives `4`. The call is now the error `argument-names-unavailable`: use
+  positional arguments, or declare the type of `r`.
+
 - **A predicate with side effects runs once per element when the last
   elements of a filtered list or string are taken or dropped**, and when a
   filtered string is joined to another (CE-3003). With `keep` counting its

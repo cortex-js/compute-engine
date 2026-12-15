@@ -14,6 +14,7 @@ import { _BoxedExpression } from './abstract-boxed-expression.js';
 import {
   heldValueType,
   qualifiedFieldParts,
+  sameParameterList,
   unionCalleeSignature,
 } from './named-arguments.js';
 import { constantFieldValue } from './constant-field.js';
@@ -59,7 +60,12 @@ import { constantFieldValue } from './constant-field.js';
  *    result then gives the receiver's definition (`receiver`), and the caller
  *    keeps the names as written, so that the call is matched again after
  *    such an assignment, as a named call through a variable with an inferred
- *    type is (`BoxedFunction._reboxedForCallee()`). A signature TYPE has no
+ *    type is (`BoxedFunction._reboxedForCallee()`). The inferred type is
+ *    also not widened to the names of a later value: subtyping ignores the
+ *    names of the parameters, so after `{S: sub}` with `(x, y)` and then
+ *    `{S: rev}` with `(y, x)`, the type keeps `(x, y)`. The names of an
+ *    inferred type are therefore matched only when the field of the value
+ *    held now has the same parameter list. A signature TYPE has no
  *    `lazy` flag, so on this route the arguments are always evaluated.
  *
  * Anything else returns `undefined`, and the call is made canonical as
@@ -228,7 +234,43 @@ function recordFieldSignature(
       )
   );
   if (!named) return undefined;
+  // An inferred type keeps the names of the first function assigned when a
+  // later assignment gives a function of a subtype with the names in another
+  // order (subtyping ignores the names of the parameters). The names of the
+  // type are then used only when the field of the value held now has the
+  // same parameter list. With no value held, the names are not used, as for
+  // a union.
+  if (
+    inferred !== undefined &&
+    !heldFieldAgrees(arms, recordFieldType(inferred.held, member))
+  )
+    return undefined;
   return fieldType.kind === 'intersection'
     ? { ...fieldType, types: arms }
     : fieldType;
+}
+
+/** True when `held`, the type of the field of the value held now, has the
+ * parameter list of `arms`, the signature or the arms of the overload set of
+ * the inferred type of the field, in the same order: a signature, or a union
+ * of signatures that all have that parameter list, for one arm; an overload
+ * set with as many arms, each with the parameter list of the arm at its
+ * position, for an overload set. */
+function heldFieldAgrees(arms: Type[], held: Type | undefined): boolean {
+  if (held === undefined || typeof held === 'string') return false;
+  const heldArms =
+    held.kind === 'intersection'
+      ? held.types.map((arm) => resolveTypeReference(arm) ?? arm)
+      : [held.kind === 'union' ? unionCalleeSignature(held) : held];
+  if (heldArms.length !== arms.length) return false;
+  return arms.every((arm, i) => {
+    const heldArm = heldArms[i];
+    return (
+      typeof arm === 'object' &&
+      arm.kind === 'signature' &&
+      typeof heldArm === 'object' &&
+      heldArm.kind === 'signature' &&
+      sameParameterList(arm, heldArm)
+    );
+  });
 }

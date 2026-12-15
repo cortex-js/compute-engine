@@ -557,7 +557,6 @@ export function unionCalleeSignature(
   const pending: Type[] = held === undefined ? [type] : [held, type];
   const unions = new Set<Type>();
   let first: FunctionSignature | undefined = undefined;
-  let names: (string | undefined)[] = [];
   while (pending.length > 0) {
     const arm = resolveTypeReference(pending.pop()!);
     if (arm === undefined || typeof arm === 'string') return undefined;
@@ -571,23 +570,36 @@ export function unionCalleeSignature(
     if (arm.kind !== 'signature') return undefined;
     if (first === undefined) {
       first = arm;
-      names = slotNames(arm);
-      if (!names.some((name) => name !== undefined)) return undefined;
+      if (!slotNames(arm).some((name) => name !== undefined)) return undefined;
       continue;
     }
-    if ((arm.args?.length ?? 0) !== (first.args?.length ?? 0)) return undefined;
-    const armNames = slotNames(arm);
-    if (armNames.length !== names.length) return undefined;
-    if (armNames.some((name, i) => name !== names[i])) return undefined;
-    if (defaultsKey(arm) !== defaultsKey(first)) return undefined;
-    if (
-      (arm.variadicArg === undefined) !== (first.variadicArg === undefined) ||
-      arm.variadicArg?.name !== first.variadicArg?.name ||
-      (arm.variadicMin ?? 0) !== (first.variadicMin ?? 0)
-    )
-      return undefined;
+    if (!sameParameterList(arm, first)) return undefined;
   }
   return first;
+}
+
+/**
+ * True when the signatures `a` and `b` have the same parameter list for a
+ * named call: the same number of required and of optional parameters, the
+ * same name at each position, the same default value at each optional
+ * parameter and the same variadic tail. Their parameter types and result
+ * types can differ.
+ */
+export function sameParameterList(
+  a: FunctionSignature,
+  b: FunctionSignature
+): boolean {
+  if ((a.args?.length ?? 0) !== (b.args?.length ?? 0)) return false;
+  const aNames = slotNames(a);
+  const bNames = slotNames(b);
+  if (aNames.length !== bNames.length) return false;
+  if (aNames.some((name, i) => name !== bNames[i])) return false;
+  if (defaultsKey(a) !== defaultsKey(b)) return false;
+  return (
+    (a.variadicArg === undefined) === (b.variadicArg === undefined) &&
+    a.variadicArg?.name === b.variadicArg?.name &&
+    (a.variadicMin ?? 0) === (b.variadicMin ?? 0)
+  );
 }
 
 /**
