@@ -81,6 +81,12 @@
 
 ### Resolved Issues
 
+- **An exact comparison of two roots of high order is decided when the
+  roots are close** (CE-2674). `\sqrt[6]{\sqrt{10}} <
+  \sqrt[6]{\sqrt{10}+10^{-25}}` was `False`, and the `Max` of the two
+  roots was the smaller one; the comparison is now `True`. The same
+  applies to `Min`, `Sort` and to an odd root of a negative value.
+
 - **The numeric value of an oscillatory integral to infinity is within
   its error when the lower bound is far from 0** (CE-2668).
   `\int_{10001}^\infty \frac{\sin t}{t}\,dt` was

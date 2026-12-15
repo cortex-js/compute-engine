@@ -876,22 +876,15 @@ function binomialDenominatorIntegral(
         n,
       ])
     );
-  // r = exp(ln(x² + y²)/2n), with c = x + iy, for the enclosures of the
-  // poles. The error bound of `Root` in `refineExactConstants()` is the n-th
-  // root of the error of its operand: the enclosure of ¹⁴√(1/2) is 2·10⁻⁸
-  // wide at 122 digits. The bounds of `Exp` and `Ln` are narrow.
-  const enclosedR = ce.function('Exp', [
-    ce.function('Divide', [
-      ce.function('Ln', [
-        ce
-          .function('Add', [
-            ce.function('Power', [cParts.x, 2]),
-            ce.function('Power', [cParts.y, 2]),
-          ])
-          .evaluate(),
-      ]),
-      2 * n,
-    ]),
+  // r = ²ⁿ√(x² + y²), with c = x + iy, for the enclosures of the poles.
+  const enclosedR = ce.function('Root', [
+    ce
+      .function('Add', [
+        ce.function('Power', [cParts.x, 2]),
+        ce.function('Power', [cParts.y, 2]),
+      ])
+      .evaluate(),
+    2 * n,
   ]);
   // A common root of h and the denominator is a removable singularity, not
   // a pole. The enclosures of h at the poles usually prove that there is

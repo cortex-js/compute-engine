@@ -3688,9 +3688,22 @@ function propagatedError(
       const n = exactInteger(w);
       if (n === undefined || n < 2) return undefined;
       // An even root of an interval that contains 0 may not be real.
-      if (n % 2 === 0 && lower(u) === undefined) return undefined;
+      const m = lower(u);
+      if (n % 2 === 0 && m === undefined) return undefined;
       // |x^(1/n) − y^(1/n)| ≤ 2·|x − y|^(1/n), also for opposite signs.
-      return Math.LN2 + u.logError / n;
+      const anySign = Math.LN2 + u.logError / n;
+      if (m === undefined) return anySign;
+      // When the computed value x and the exact value y of the operand have
+      // the same sign, with a = x^(1/n) and b = y^(1/n),
+      // |x − y| = |a − b|·Σ_{k<n} |a|^k·|b|^(n−1−k). Each term of the sum is
+      // at least m^((n−1)/n), where m is the lower bound of |u|, and the term
+      // k = n − 1 is |x|^((n−1)/n): so the error is at most
+      // |x − y|/(n·m^((n−1)/n)) and |x − y|/|x|^((n−1)/n).
+      return Math.min(
+        anySign,
+        u.logError - Math.log(n) - ((n - 1) / n) * m,
+        u.logError - ((n - 1) / n) * u.logMagnitude
+      );
     }
     case 'Power': {
       const n = exactInteger(w);

@@ -1,7 +1,10 @@
 import type { MathJsonExpression } from '../../../src/math-json/types';
 import type { Expression } from '../../../src/compute-engine/global-types';
 import { ComputeEngine } from '../../../src/compute-engine';
-import { exactOrder } from '../../../src/compute-engine/boxed-expression/compare';
+import {
+  exactOrder,
+  refineExactConstants,
+} from '../../../src/compute-engine/boxed-expression/compare';
 
 // The order of `Max`, `Min` and `Sort` (`exactOrder`) is exact: at a
 // precision that cannot separate two values, the operator stays
@@ -436,5 +439,33 @@ describe('A CONSTANT WITH A SPECIAL FUNCTION IS ORDERED', () => {
       ce.precision = 30;
       ce.precision = 'auto';
     }
+  });
+});
+
+// The error bound of `Root(x, n)` was 2·|Δx|^(1/n) for every operand, so the
+// enclosure of ⁶√(√10) was 2·10⁻¹⁹ wide at 122 digits. When the interval of
+// `x` excludes 0, the bound is |Δx|/(n·m^((n−1)/n)), with m the lower bound
+// of |x|, and the enclosures separate two roots 10⁻²⁵ apart.
+describe('A ROOT OF HIGH ORDER OF AN INEXACT OPERAND', () => {
+  const EPS: MathJsonExpression = ['Power', 10, -25];
+  test.each<[MathJsonExpression, number]>([
+    [['Sqrt', 10], 6],
+    [['Rational', 1, 2], 14],
+    [['Negate', ['Sqrt', 10]], 5],
+  ])('Root(%j, %d) is less than the root of its operand plus 10⁻²⁵', (x, n) => {
+    const a = ce.box(['Root', x, n]);
+    const b = ce.box(['Root', ['Add', x, EPS], n]);
+    expect(exactOrder(a, b)).toBe(-1);
+    expect(exactOrder(b, a)).toBe(1);
+    expect(ce.box(['Less', a.json, b.json]).evaluate().symbol).toBe('True');
+  });
+
+  test('the enclosure of ¹⁴√(1/2) is narrow at the first precision', () => {
+    const widths: number[] = [];
+    refineExactConstants([ce.box(['Root', ['Rational', 1, 2], 14])], (e) => {
+      widths.push(Number(e[0][1].sub(e[0][0]).toString()));
+      return undefined;
+    });
+    expect(widths[0]).toBeLessThan(1e-25);
   });
 });
