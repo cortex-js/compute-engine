@@ -4396,6 +4396,16 @@ A callback parameter may retain a provisional type. For `Length`,
 `StartsWith` and `EndsWith`, `stringOperand()` also recognizes the
 `sum.take.string` binding in the branch selected by an explicit test.
 
+**Sum fields.** A tuple or dictionary literal admits a present sum with
+`moved()`. A tuple with such an element always uses a record, even when
+every element has the same alternatives. The regular field read restores
+the arms. A positional result that `pointLength()` provisionally treats
+as a point can prove its tuple type from the unascribed body.
+`sameAlternatives()` compares the ordered layouts of corresponding sum
+fields and `commonConstants()` drops evidence that only one arm proves.
+The scalar-field restriction of `sumArm()` still applies to a record
+that is itself an alternative.
+
 **Two nets refuse every other read.**
 
 1. `value()` declines a node whose value is a sum unless its reader admitted it.
@@ -4417,7 +4427,8 @@ A callback parameter may retain a provisional type. For `Length`,
    The admission is for one node: `value()` clears it.
 2. `Builder.check` (`b.check` of `lower.ts`) declines, where an instruction is
    emitted, operations on a sum other than `sum.*`, selection (`atu`) and a read
-   in bounds (`elem`). A flat list, a build or a filter can collect scalar
+   in bounds (`elem`). A positional tuple or dictionary may store a
+   present scalar sum in its own field. A flat list, a build or a filter can collect scalar
    sums. A filter yields a boolean and the original element, so its result
    keeps every arm. A fold can read a sum at the current index, but a loop
    that carries one declines. A handler that reads a value without

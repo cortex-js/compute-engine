@@ -2498,7 +2498,21 @@ function lowerOnce(
       if (!i.op.startsWith('sum.'))
         refuse(i.args.find(sum), `read by the operation \`${i.op}\``);
     } else if (i.k === 'list') {
-      if (!sum(i.out) || type(i.out).shape.length !== 1)
+      // A positional tuple or dictionary can store a present sum in a
+      // field of its own. A list of sums has a separate element layout.
+      const out = type(i.out);
+      if (isRecord(out) && out.nominal === undefined) {
+        refuse(
+          i.args.find(
+            (v, k) =>
+              sum(v) &&
+              (out.fields?.[k]?.lane !== 'sum' ||
+                type(v).shape.length !== 0 ||
+                type(v).mayMiss)
+          ),
+          'in a record field'
+        );
+      } else if (!sum(i.out) || out.shape.length !== 1)
         refuse(i.args.find(sum), 'in a list or a tuple');
     } else if (i.k === 'loop')
       refuse([...i.init, ...i.body.yields].find(sum), 'carried by a loop');
@@ -3383,7 +3397,7 @@ function lowerOnce(
               : tupleBody(expected);
         const part = (op: Expression, i: number) =>
           value(
-            op,
+            moved(op),
             true,
             fields?.length === e.nops ? fields[i].type : undefined
           )!;
@@ -7731,6 +7745,19 @@ function lowerOnce(
     }
     // Only a nonempty positional tuple of all NaNs is a missing point.
     // A list containing those same numbers is present.
+    if (
+      isRecord(t) &&
+      !t.names &&
+      t.head !== 'List' &&
+      t.fields?.some((f) => f.lane === 'sum') &&
+      t.fields.every(
+        (f) =>
+          !f.shape.length &&
+          (isSubLane(f.lane, 'real') ||
+            f.arms?.some((a) => sumArm(a) === 'number'))
+      )
+    )
+      decline(node, 'an absence test of a tuple whose alternatives can all be NaN');
     const points = scalarSum ? t.arms! : [t];
     const numericPoints = points.filter(
       (a) =>

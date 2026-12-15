@@ -1863,9 +1863,19 @@ function g(x: real) { if x > 0 { 1 } else { true } }
 The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
 (GitHub #638) gives `false`, `0` and `true` at `n = -1`, `1` and `5`.
 
-**Records.** A tuple literal has positional fields, a dictionary has named
-fields and a nominal tuple retains its declared type. Each field must be
-a number, boolean or string. A choice can carry one positional tuple
+**A choice in a field.** A positional tuple or dictionary literal can
+store a present choice. With `g` above, both `(3, g(x))` and
+`{score: g(x)}` compile. Read the field into a local and test it before
+arithmetic. Each position can hold its own choice. When two records
+join, corresponding choices must have the same alternatives, including
+list lengths and nominal identities. A list of choices as a field declines.
+An absence test of a positional tuple declines when every position can
+select a number and a choice leaves it unclear whether all are NaN.
+
+**A record as an alternative.** A tuple literal has positional fields,
+a dictionary has named fields and a nominal tuple retains its declared
+type. In a record used as an alternative each field must be a number,
+boolean or string. A choice can carry one positional tuple
 layout per arity, one dictionary layout and several distinct nominal types
 with named fields. Two such types can have identical fields. For example,
 `v is Pt` distinguishes `Pt(1, 3)` from `Vec(1, 3)` even when both types
@@ -1993,8 +2003,7 @@ In a callback over mixed elements, `v is string` selects the string forms of
 
 **Every other read declines**, so the program can compile where it tests the
 value first: an operand of an operator (`g(x) + 1`, `g(x) == 1`, `!g(x)`,
-`sin(g(x))`), a condition, an element of a tuple or of a
-dictionary, an index, an argument of a parameter of a declared scalar type
+`sin(g(x))`), a condition, an index, an argument of a parameter of a declared scalar type
 or of a function of the host. The cause names the type and the remedy: "a
 value of type `integer | boolean`, known only when the code runs, read by an
 operator: test its type first (`if v is boolean { … }`)". A conditional

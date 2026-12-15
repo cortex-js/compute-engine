@@ -2,6 +2,12 @@
 
 ### New Features
 
+- **JavaScript can carry a choice inside a tuple or dictionary field**
+  (#638). A function can return a score that is either a number or a
+  boolean alongside other fields. A caller can extract the score and
+  test its type before doing arithmetic. Named tuple alternatives retain
+  their identity even when they have identical fields.
+
 - **JavaScript can read fields shared by all branches of a choice**
   (#638). If `v` is a pair or a triple, `length(v)` and `v[1]` compile
   without a type test. Likewise, `v.x` works across named tuples and

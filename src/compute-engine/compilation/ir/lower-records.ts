@@ -367,7 +367,9 @@ export function recordLowering(
    *  lane, one shape, one tuple mark (a `Tuple` of tuples does not). */
   const fitsList = (elements: V[], tuple: boolean): boolean => {
     if (elements.length === 0) return true;
-    if (tuple && elements.some((v) => tuples.has(v))) return false;
+    // Even two identical choices are independent fields of a tuple.
+    if (tuple && elements.some((v) => tuples.has(v) || type(v).lane === 'sum'))
+      return false;
     if (elements.some((v) => tuples.get(v) !== tuples.get(elements[0])))
       return false;
     let t: IRType | undefined = type(elements[0]);
@@ -585,8 +587,8 @@ export function recordLowering(
       if (tagged && isFunction(x, 'List') && x.nops === 0 && cx.isLibrary(x))
         return cx.emptyList(x, 'real');
       return copies?.(e.keys[k])
-        ? copying(x, () => cx.value(x)!)
-        : cx.value(x)!;
+        ? copying(x, () => cx.value(cx.moved(x))!)
+        : cx.value(cx.moved(x))!;
     });
     // The static type of a number or a flat list of numbers, which its
     // lane does not prove (`IRType.proven`; CE-1923, CE-1924).

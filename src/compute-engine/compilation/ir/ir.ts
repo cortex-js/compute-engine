@@ -1037,6 +1037,7 @@ export function sameFields(
         (x.opaque || g[k].opaque
           ? sameOpaque(x, g[k], constants)
           : x.lane === g[k].lane &&
+            (x.lane !== 'sum' || sameAlternatives(x, g[k])) &&
             // A colour field of one space is no colour field of another: a
             // read of the field converts from the space of its type. A
             // field declared `color` states no space and takes a colour of
@@ -1057,6 +1058,19 @@ export function sameFields(
               (constants === 'sub' && g[k].constant === undefined)) &&
             sameFields(x, g[k], constants))
     )
+  );
+}
+
+/** A sum field keeps its exact layout through a record join. sumOf()
+ *  orders the arms by kind, including tuple arity and nominal identity. */
+function sameAlternatives(a: FieldType, b: FieldType): boolean {
+  return (
+    a.mayMiss === b.mayMiss &&
+    a.arms!.length === b.arms!.length &&
+    a.arms!.every((x, k) => {
+      const y = b.arms![k];
+      return x.lane === y.lane && sameShape(x.shape, y.shape) && sameFields(x, y);
+    })
   );
 }
 
@@ -1173,6 +1187,14 @@ function commonConstants<T extends FieldType>(a: T, b: FieldType): T {
     if (a.proven === undefined || a.proven === b.proven) return a;
     const { proven: _, ...rest } = a;
     return rest as T;
+  }
+  if (a.lane === 'sum') {
+    // An arm can itself be a record with evidence specific to one path.
+    return {
+      ...a,
+      proven: a.proven === b.proven ? a.proven : undefined,
+      arms: a.arms!.map((arm, k) => commonConstants(arm, b.arms![k])),
+    };
   }
   if (a.lane !== 'record') {
     const shape =

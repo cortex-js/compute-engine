@@ -319,6 +319,9 @@ const CASES = `
   function pick(s: string, x: real) {
     if s == "a" { (x, x) } else if s != "b" { "neither" } else { x }
   }
+  function pairFor(s: string, x: real) {
+    if s == "a" { (x, x) } else if s != "b" { (x, "neither") } else { (x, true) }
+  }
   function twice(s: any) { if s == "a" { 1 } else { 2 } }
   function again(s: string, x: real) {
     if s == "a" { if s == "a" { (x, x) } else { "no" } } else { x }
@@ -419,13 +422,19 @@ describe('a program that compiles without the constants keeps its code', () => {
     expect(loweredFunctions(ce, source)).toBe(1);
   });
 
-  test('a program that needs them: one function per constant', () => {
+  test('a tuple of choices shares one function across string arguments', () => {
     expect(
       loweredFunctions(
         ce,
         '(t: real) => (pick("a", t), pick("b", t), pick("c", t))'
       )
-    ).toBe(3);
+    ).toBe(1);
+  });
+
+  test('different layouts of the same arity need one function per constant', () => {
+    const source = '(t: real) => (pairFor("a", t), pairFor("b", t), pairFor("c", t))';
+    expectAgrees(ce, source);
+    expect(loweredFunctions(ce, source)).toBe(3);
   });
 
   test('a constant that no test reads is not kept: one function for two colours', () => {
