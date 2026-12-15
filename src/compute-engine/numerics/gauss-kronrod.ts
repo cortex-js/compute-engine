@@ -3230,12 +3230,13 @@ const SINGULAR_POINT_STEPS = 64;
  * A semi-infinite interval `[c, ∞)` or `(−∞, c]` is mapped to `[0, 1)` by a
  * change of variable. With `singularEndpoints`, when that result has
  * `singularCorner` or is `divergent`, the interval is integrated again in
- * two parts, split at
- * `c ± 1`: a change of variable puts each part on `[0, 1/2]` with its
- * singular bound at 0 (the finite bound `c` for the first part, the
- * infinite bound for the second), where the refinement can go deep enough
- * to detect a divergence; each part receives half of the panel budget that
- * the first computation did not use, and half the starting panels. The
+ * parts, split at `c ± 1` and, when |c| > 1, at `c ± |c|`: a change of
+ * variable puts the first part (from `c`) and the last part (to the
+ * infinite bound) on intervals with their singular bound at 0, where the
+ * refinement can go deep enough to detect a divergence, and the middle
+ * part is integrated over `ln |x − c|`; each part receives an equal share
+ * of the panel budget that the first computation did not use, and half
+ * the starting panels. The
  * split result is kept when it diverges (when the first result was not
  * `divergent`), converged or was extrapolated, does
  * not oscillate, no part has `nanRegion`, and the samples of the integrand
@@ -3594,8 +3595,9 @@ function quadrature(
     // result is a `singularCorner` with a wide error: `∫₂^∞ dx/(x ln x) =
     // +∞` gave `3.97 ± 71060`, and `∫₂^∞ dx/(x ln^1.1 x) = 10.3733` gave
     // `3.4 ± 36`. Such a result is computed again with the infinite bound
-    // at 0, where the doubles go down to 2⁻¹⁰⁷⁴: the interval of `t` is
-    // split at 1/2 (x = c ± 1), and the far part is integrated over
+    // at 0, where the doubles go down to 2⁻¹⁰⁷⁴: the interval is split
+    // into a near part, `[c, c ± 1]` (t ≤ 1/2), a middle part,
+    // `[c ± 1, c ± |c|]` when |c| > 1, and a far part, integrated over
     // s = 1 − t, with x = c ± (1 − s)/s computed from `s` and dx = ds/s².
     // At s = 0 the corner is bisected until its shells show a divergence
     // or fit a model. The near part keeps the finite bound at t = 0.
@@ -3604,9 +3606,7 @@ function quadrature(
     // t = 1, and a convergent integral looks divergent there:
     // `∫ dx/x^1.5` from 10¹⁰ (exact `2·10⁻⁵`) and `∫ dx/(x ln² x)` from
     // 10⁶ (exact `0.0723824`) were divergent, and the parts converged to
-    // the exact values. The far part has the same problem when |c| is
-    // more than about 10¹³: its shells decrease as 1/s² down to s = 1/|c|,
-    // and the divergence test sees a divergence before that.
+    // the exact values.
     // The one interval stays the first computation, and only a
     // `singularCorner` or `divergent` result is computed again. A split at
     // c ± 1 changes the results that the one interval gets right: for
@@ -3619,9 +3619,9 @@ function quadrature(
     // better result, is not computed again. Every `divergent` result pays
     // for the split, also when the split cannot change it: `1/x` from 1
     // used 3,054 evaluations in place of 1,540. A `divergent` result can
-    // have an integrand that oscillates, and then the split costs about 15
+    // have an integrand that oscillates, and then the split costs about 10
     // times the evaluations of the one interval: `(2 + sin x)/x^1.5` from
-    // 10¹⁰, which converges, stays divergent, and used 71,104 evaluations
+    // 10¹⁰, which converges, stays divergent, and used 42,995 evaluations
     // in place of 4,584.
     // Only a quadrature with `singularEndpoints` computes the interval
     // again. A `singularCorner` result occurs only with
@@ -3640,9 +3640,34 @@ function quadrature(
     // for each octave of `x`, at most about 1070) are outside the panel
     // budget, as the tanh-sinh rule of a finite interval is (it has its own
     // limit of `2·maxIntervals` evaluations).
+    // The far part starts at `c ± L`, with `L = max(1, |c|)`: it is the
+    // interval `[0, 1/(1 + L)]` of `s`. When the far part started at
+    // `c ± 1` (s = 1/2), its integrand was about `f(c)/s²` for s > 1/|c|,
+    // and for |c| more than about 10¹³ its shells grew for more than 43
+    // bisections, and the divergence test reported a divergence before s
+    // reached 1/|c|: `∫ dx/x^1.5` from 10¹⁴ and `∫ dx/(x ln² x)` from 10¹⁴
+    // were divergent. The map x = c ± L·(1 − s)/s on `[0, 1/2]` has the
+    // same shells, but it gives x = ±∞ at s = L·2⁻¹⁰²⁴, where the
+    // refinement of a slow tail goes: the samples there were 0, and
+    // `∫ dx/(x ln² x)` from 10¹⁰⁰ converged to `0.0029` for an exact
+    // `0.0043`. With x = c ± (1 − s)/s, x is finite for s > 2⁻¹⁰²⁴ when
+    // |c| is below about 2¹⁰²³.
+    // The middle part, `[c ± 1, c ± L]`, is integrated over
+    // u = ln |x − c|, with dx = eᵘ du: an integrand that is about `f(c)`
+    // there is `f(c)·eᵘ`, smooth on an interval of length ln L. The near
+    // part stays the interval `[c, c ± 1]`, so that a peak of width 1 next
+    // to `c` is sampled as before.
+    const scale = Math.max(1, Math.abs(c));
     const unused = maxIntervals - Math.ceil(evaluations / 15);
-    if (unused < 2) return whole;
-    let deepest = 0.5;
+    // The middle part, smooth in `u`, gets an eighth of the unused panels,
+    // and the near part and the far part each get half of the others. With
+    // a third of the unused panels for each part, the error of
+    // `∫ dx/(x ln² x)` from 1.5 was `8.5·10⁻⁸` in place of `2.5·10⁻⁸`.
+    const middleShare = scale > 1 ? Math.floor(unused / 8) : 0;
+    const share = Math.floor((unused - middleShare) / 2);
+    if (share < 1 || (scale > 1 && middleShare < 1)) return whole;
+    const farEnd = 1 / (1 + scale);
+    let deepest = farEnd;
     // Each division by `s` is separate: `s·s` loses precision for
     // s < 2⁻⁵¹¹ and is 0 for s below about 2⁻⁵³⁸, where `f(x)/s/s` is
     // still accurate.
@@ -3650,21 +3675,31 @@ function quadrature(
       if (s > 0 && s < deepest) deepest = s;
       return f(c + side * ((1 - s) / s)) / s / s;
     };
-    // Each part gets half of the unused panels and half the starting
-    // panels (at least one), so that the two parts together start from the
-    // same panels as the one interval did.
+    const middle = (u: number) => {
+      const d = Math.exp(u);
+      return f(c + side * d) * d;
+    };
+    // Each part gets half the starting panels (at least one).
     const partOptions = {
       rtol,
       atol,
-      maxIntervals: Math.floor(unused / 2),
+      maxIntervals: share,
       initialPanels: Math.max(1, Math.ceil(initialPanels / 2)),
       deadline,
       singularEndpoints: options?.singularEndpoints,
       interiorSplits: options?.interiorSplits,
     };
-    const nearPart = quadrature(near, 0, 0.5, partOptions);
+    let nearPart = quadrature(near, 0, 0.5, partOptions);
     if (nearPart.nanRegion === true) return whole;
-    const farPart = quadrature(far, 0, 0.5, partOptions);
+    if (scale > 1) {
+      const middlePart = quadrature(middle, 0, Math.log(scale), {
+        ...partOptions,
+        maxIntervals: middleShare,
+      });
+      if (middlePart.nanRegion === true) return whole;
+      nearPart = combineHalves(nearPart, middlePart, rtol, atol);
+    }
+    const farPart = quadrature(far, 0, farEnd, partOptions);
     if (farPart.nanRegion === true) return whole;
     const split = combineHalves(nearPart, farPart, rtol, atol);
     // The split result is kept when it shows what the one interval could

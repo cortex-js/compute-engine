@@ -266,6 +266,47 @@ describe('a convergent integral from a large bound to infinity', () => {
     expect(Math.abs(n[1] - exact)).toBeLessThanOrEqual(n[2]);
   });
 
+  test.each([
+    ['x^{1.5}', 1e14, 2e-7],
+    ['x(\\ln x)^2', 1e14, 1 / Math.log(1e14)],
+  ])('∫ dx/%s from %s to ∞ is a number past 10¹³', (den, lo, exact) => {
+    // The far part started at `c + 1`, and its shells grew for more than
+    // 43 bisections: `.N()` and `NIntegrate` gave `NaN`. Issue CE-1083.
+    const r = routes(`\\frac{1}{${den}}`, lo, 'PositiveInfinity');
+    expect(Math.abs((r.NIntegrate as number) / exact - 1)).toBeLessThan(1e-6);
+    const n = r.N as unknown as [string, number, number];
+    expect(n[0]).toEqual('Measurement');
+    expect(Math.abs(n[1] - exact)).toBeLessThanOrEqual(n[2]);
+  });
+
+  test.each([
+    [
+      '|x|^(−1.5)',
+      (x: number) => Math.abs(x) ** -1.5,
+      (c: number) => 2 / Math.sqrt(c),
+    ],
+    [
+      '1/(|x| ln² |x|)',
+      (x: number) => 1 / (Math.abs(x) * Math.log(Math.abs(x)) ** 2),
+      (c: number) => 1 / Math.log(c),
+    ],
+  ])('the quadrature of %s past 10¹³ is within its error', (_, f, exact) => {
+    // Each side, from 10¹⁴ to 10¹⁰⁰. The far part is sampled at x below the
+    // largest double: from 10¹⁰⁰, a map that reached x = +∞ gave `0.0029`
+    // for `1/(x ln² x)`, exact `0.0043`, as a converged value.
+    for (const c of [1e14, 1e30, 1e100]) {
+      for (const [a, b] of [
+        [c, Infinity],
+        [-Infinity, -c],
+      ]) {
+        const r = adaptiveQuadrature(f, a, b, { singularEndpoints: true });
+        expect(r.divergent).toBe(false);
+        expect(Math.abs(r.estimate - exact(c))).toBeLessThanOrEqual(r.error);
+        expect(r.error).toBeLessThan(1e-5 * exact(c));
+      }
+    }
+  });
+
   test('the quadrature of each side is within its error', () => {
     const f = (x: number) => Math.abs(x) ** -1.5;
     for (const [a, b] of [
@@ -290,6 +331,17 @@ describe('a convergent integral from a large bound to infinity', () => {
     ['1/(x − 10⁶)', (x: number) => 1 / (x - 1e6)],
   ])('the divergent integral of %s from 10⁶ stays divergent', (_, f) => {
     const r = adaptiveQuadrature(f, 1e6, Infinity, { singularEndpoints: true });
+    expect(r.divergent).toBe(true);
+  });
+
+  test.each([
+    ['1/x', (x: number) => 1 / x],
+    ['1/(x ln x)', (x: number) => 1 / (x * Math.log(x))],
+    ['x^(−0.99)', (x: number) => x ** -0.99],
+  ])('the divergent integral of %s from 10¹⁴ stays divergent', (_, f) => {
+    const r = adaptiveQuadrature(f, 1e14, Infinity, {
+      singularEndpoints: true,
+    });
     expect(r.divergent).toBe(true);
   });
 

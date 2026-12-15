@@ -81,6 +81,13 @@
 
 ### Resolved Issues
 
+- **The numeric value of a convergent integral from a bound larger than
+  about 10¹³ to infinity is a number** (CE-1083).
+  `\int_{10^{14}}^{\infty} \frac{dx}{x(\ln x)^2}` was `NaN` with `.N()`
+  and `NIntegrate`; it is now `0.031021031 ± 0.000000020` (exact
+  `0.0310210344…`). The same applies to a bound smaller than about
+  `-10¹³` and an integral to `-∞`.
+
 - **A call with named arguments through a record field no longer gives the
   value for the arguments in the other order** (CE-3019). After
   `r := {S: sub}` and `r := {S: rev}`, with `sub` of type
