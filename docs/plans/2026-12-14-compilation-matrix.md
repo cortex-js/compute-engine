@@ -676,3 +676,70 @@ The field and alias rules landed together in the JavaScript lowering.
 The focused survey reaches 34/36 and the main grid 109/130. The parameter
 issue remains separate. Compare other partially inferred tuple types
 before changing specialization.
+
+## Partially inferred parameters
+
+At `cff0abee5`, run
+`CE_IR_CHECKS=1 node --import tsx scripts/probe-compilation-matrix.mjs --partial`.
+The survey compares 13 argument layouts across four contexts. Direct
+reads the field directly. Inferred passes the field to a typed identity
+function. Any and Declared keep the typed read and annotate the outer
+parameter. Each accepted JavaScript call must agree with the interpreter
+at n = 0, 1, 2 and 3. Add `--json` for the programs and declines.
+
+```epsil
+function takeValue(x: integer) { x }
+function use(v) { takeValue(v[2]) }
+function sample(n: integer) { use((true,n)) }
+```
+
+The inferred `tuple<unknown, integer>` describes what the body needs.
+The argument supplies both fields. Even `function use(v) { v[2] }`
+declines here, with a union of indexable types. In contrast, reading
+`v[1]` through an integer parameter can cause the compiler to commit to
+a numeric point before it sees the second field. Filling in individual
+`unknown` slots would address only one of these cases.
+
+### Isolated JavaScript experiments
+
+| Approach | Partial | Tree fields | Parameters | Integers |
+| --- | ---: | ---: | ---: | ---: |
+| Current compiler | 35/52 | 34/36 | 87/99 | 66/69 |
+| Treat all inferred parameters as any | 49/52 | 36/36 | 89/99 | 45/69 |
+| Specialize unannotated parameters from actual record layouts | 49/52 | 36/36 | 89/99 | 66/69 |
+| Also preserve both fixed matrix dimensions | 52/52 | — | 90/99 | — |
+
+A dash means the survey was not run for that variant. All accepted cells
+matched. The record experiment also kept the general survey at 109/130,
+fields at 6/6, lengths at 26/28, folds at 17/21 and widening at 14/21.
+The two parameter gains are Read for Tuple and StatusTuple. The general
+survey passes the tuple through an identity function and misses this
+distinction.
+
+### Recommended implementation
+
+1. Follow P1 in `ir/lower-functions.ts`. For a JavaScript parameter
+   classified by `untypedAt`, let the lowered record argument supply the
+   layout. This covers heterogeneous tuples and dictionaries. Reuse
+   the same decision for the specialization key, binding and cycle guard.
+   Ensure the argument is available before choosing the parameter layout.
+   Changing only `heldArgument` reached 48/52 and missed First.Inferred.
+   Retain the existing checks for declarations and the mapping plan for
+   broadcastable parameters. Replacing inferred types wholesale with
+   `any` loses useful integer specializations.
+2. Separately handle fixed numeric matrix arguments bound whole at
+   unannotated or `any` parameters. Preserve the element lane and both
+   dimensions in the key and the parameter. With a variable row count,
+   `v[2][2]` still declines because the selected row can be absent.
+   Specializing by dimensions can emit a function per size. Measure the
+   number of variants before extending this to variable shapes. The gain
+   in the parameter survey is Rows.Read. Returning the matrix from an
+   untyped identity remains a separate result-matching problem.
+
+Additional calls in one program checked both orders of numeric and
+heterogeneous tuples, different tuple arities, a tuple and a list, reordered
+dictionary keys and matrices differing in width or height. A declared
+tuple with reversed field types and a list supplied to a strict integer
+parameter still gave static type errors. Explicit broadcasting over
+integers and over points matched the interpreter, as did whole-list
+sum and length. The experiments used disposable source copies.

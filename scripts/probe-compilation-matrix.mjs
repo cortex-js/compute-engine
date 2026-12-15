@@ -3,6 +3,7 @@
 // Use --fields to test guarded reads across a function boundary separately.
 // Use --tree-fields to compare returning a tree in a field with using it.
 // Use --parameters to compare annotations on otherwise identical calls.
+// Use --partial to compare inferred and declared layouts at a typed read.
 // Use --lengths to compare list result checks with and without a local.
 // Use --integers to compare whole and mapped untyped arguments.
 // Use --folds to compare constant and input-dependent fold seeds.
@@ -196,6 +197,33 @@ function consume(x${param ? ': ' + type : ''}) ${result ? '-> ' + type : ''} { $
 function sample(n: integer) ${caller ? '-> ' + type : ''} { ${bound ? 'let saved = ' + call + '; saved' : call} }`;
 }
 
+// A strict inner call can refine an unannotated outer parameter. Compare
+// the same access with a declared layout and with an open parameter.
+const partial = process.argv.includes('--partial');
+const partialRows = [
+  ['First', '(n,true)', 'tuple<integer,boolean>', ['integer', 'v[1]']],
+  ['Second', '(true,n)', 'tuple<boolean,integer>', ['integer', 'v[2]']],
+  ['Point', '(n,n+1)', 'tuple<integer,integer>', ['integer', 'v[2]']],
+  ['Boolean', '(n,n>1)', 'tuple<integer,boolean>', ['boolean', 'v[2]']],
+  ['String', '(n,"ok")', 'tuple<integer,string>', ['string', 'v[2]']],
+  ['ListField', '(n,[n,n+1])', 'tuple<integer,list<integer>>', ['list<integer>', 'v[2]']],
+  ['NestedTuple', '(n,(true,n))', 'tuple<integer,tuple<boolean,integer>>', ['integer', 'v[2][2]']],
+  ['Record', '{cost:n,ok:true}', 'record{cost:integer,ok:boolean}', ['integer', 'v.cost']],
+  ['NestedRecord', '{info:{cost:n}}', 'record{info:record{cost:integer}}', ['integer', 'v.info.cost']],
+  ['TupleField', '{info:(true,n)}', 'record{info:tuple<boolean,integer>}', ['integer', 'v.info[2]']],
+  ['RecordField', '(n,{cost:n})', 'tuple<integer,record{cost:integer}>', ['integer', 'v[2].cost']],
+  ['List', '[n,n+1]', 'list<integer>', ['integer', 'v[2]']],
+  ['Matrix', '[[n,n+1],[n+2,n+3]]', 'list<list<integer>>', ['integer', 'v[2][2]']],
+];
+function partialProgram(context, arg, layout, [inner, access]) {
+  const annotation =
+    context === 'Any' ? ': any' : context === 'Declared' ? ': ' + layout : '';
+  const body = context === 'Direct' ? access : `takeValue(${access})`;
+  return `function takeValue(x: ${inner}) { x }
+function use(v${annotation}) { ${body} }
+function sample(n: integer) { use(${arg}) }`;
+}
+
 const lengthRows = [
   ['Identity', 'x'],
   ['Reverse', 'reverse(x)'],
@@ -293,6 +321,7 @@ function probe(source) {
   if (!call.isValid) throw new Error(source);
   const expected = inputs.map((n) => {
     const value = ce.expr(['sample', n]).evaluate();
+    if (partial && typeof value.string === 'string') return value.string;
     if (integers) return numeric(value);
     if (!lengths) return plain(value.json);
     // Map, Filter, Reverse and Rest may return lazy collections.
@@ -319,6 +348,7 @@ const parameters = process.argv.includes('--parameters');
 const lengths = process.argv.includes('--lengths');
 const integers = process.argv.includes('--integers');
 const surveys = [
+  [partial, partialRows, ['Direct', 'Inferred', 'Any', 'Declared'], partialProgram],
   [treeFields, treeRows, treeColumns, treeProgram],
   [integers, integerRows, Object.keys(integerContexts), integerProgram],
   [lengths, lengthRows, Object.keys(lengthContexts), lengthProgram],
