@@ -444,19 +444,42 @@ describe('OPERATOR partial derivative', () => {
       eval-auto = Apply(Derivative(f, 1, 1), x, y)
     `));
 
-  // Parser gap: this currently becomes a Divide/InvisibleOperator expression
-  // involving `Nothing`, not a derivative application.
-  test.skip('\\frac{\\partial^2}{\\partial_{x,y}} f(x,y)', () =>
+  // A denominator in Euler notation (`\partial_{x,y}`) gives the variables of
+  // a Leibniz derivative.
+  test('\\frac{\\partial^2}{\\partial_{x,y}} f(x,y)', () =>
     expect(
       ce.parse('\\frac{\\partial^2}{\\partial_{x,y}} f(x,y)').json
     ).toEqual(['D', ['f', 'x', 'y'], 'x', 'y']));
 
-  // Parser gap: same fraction form as above, with the numerator function
-  // mis-associated before derivative construction.
-  test.skip('\\frac{\\partial^2 f(x, y, z)}{\\partial_{x,y}}', () =>
+  test('\\frac{\\partial^2 f(x, y, z)}{\\partial_{x,y}}', () =>
     expect(
       ce.parse('\\frac{\\partial^2 f(x, y, z)}{\\partial_{x,y}}').json
     ).toEqual(['D', ['f', 'x', 'y', 'z'], 'x', 'y']));
+
+  // A chain of Euler terms gives its variables in the order written.
+  test('\\frac{\\partial^3 f(x,y)}{\\partial_x^2\\partial_y}', () =>
+    expect(
+      ce.parse('\\frac{\\partial^3 f(x,y)}{\\partial_x^2\\partial_y}').json
+    ).toEqual(['D', ['f', 'x', 'y'], 'x', 'x', 'y']));
+
+  // The degree of the numerator is the order of a single variable, as in
+  // `\frac{\partial^2}{\partial x} x^3`.
+  test('\\frac{\\partial^2}{\\partial_x} x^3', () =>
+    expect(
+      ce.parse('\\frac{\\partial^2}{\\partial_x} x^3').evaluate().json
+    ).toEqual(['Multiply', 6, 'x']));
+
+  test('\\frac{\\partial^2 f}{\\partial_x^2}', () =>
+    expect(
+      ce.parse('\\frac{\\partial^2 f}{\\partial_x^2}', { canonical: false })
+        .json
+    ).toEqual(['D', 'f', 'x', 'x']));
+
+  // A numerator that is not a ∂ marker leaves the fraction a division.
+  test('\\frac{1}{\\partial_x}', () =>
+    expect(
+      ce.parse('\\frac{1}{\\partial_x}', { canonical: false }).json
+    ).toEqual(['Divide', 1, ['D', 'Nothing', 'x']]));
 });
 
 describe('OPERATOR precedence', () => {

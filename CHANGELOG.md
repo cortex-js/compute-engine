@@ -50,6 +50,14 @@
 
 ### Resolved Issues
 
+- **A partial derivative written as a fraction with a subscript in the
+  denominator reads as a derivative** (CE-1004).
+  `\frac{\partial^2}{\partial_{x,y}} f(x,y)` and
+  `\frac{\partial^2 f(x,y)}{\partial_x\partial_y}` were a quotient
+  that contained `Nothing`; both are now
+  `["D", ["f", "x", "y"], "x", "y"]`, as
+  `\frac{\partial^2 f(x,y)}{\partial x\,\partial y}` is.
+
 - **`Congruent(...).N()` gives the same result as `.evaluate()` for a
   large integer** (CE-1976). `Congruent(2^(3^20), 2, 7).N()` was an
   internal error, and `Congruent(2^2000, 4, 7).N()` was `False`, because

@@ -1778,7 +1778,28 @@ function parseFraction(
   until?: Readonly<Terminator>
 ): MathJsonExpression | null {
   const numer = parseFractionArgument(parser);
-  const denom = parseFractionArgument(parser);
+  let denom = parseFractionArgument(parser);
+  // A denominator in Euler notation with no operand (`\partial_{x,y}`,
+  // `\partial_x^2`) parses as `D(Nothing, x, y)`, and a chain of such terms
+  // (`\partial_x\partial_y`) as `D(D(Nothing, y), x)`. Under a numerator
+  // that is a ∂ marker (`\frac{\partial^2}{\partial_{x,y}} f`,
+  // `\frac{\partial^2 f}{\partial_x\partial_y}`), it is the denominator of a
+  // Leibniz derivative: its variables, in the order written, are the
+  // variables of the derivative.
+  if (
+    operator(numer) === 'PartialDerivative' ||
+    (['InvisibleOperator', 'Multiply', 'Sequence'].includes(operator(numer)) &&
+      operator(operand(numer, 1)) === 'PartialDerivative')
+  ) {
+    const eulerVars: MathJsonExpression[] = [];
+    let term: MathJsonExpression | null = denom;
+    while (operator(term) === 'D' && nops(term) > 1) {
+      eulerVars.push(...operands(term).slice(1));
+      term = operand(term, 1);
+    }
+    if (term === 'Nothing' && eulerVars.length > 0)
+      denom = ['PartialDerivative', ['List', ...eulerVars]];
+  }
   // Leibniz partial-derivative notation, assembled from the ∂ markers emitted
   // by the `\partial` parser: `∂f/∂x`, `∂/∂x f(x)`, `∂²f/∂x∂y`, `∂²f/∂x²`.
   // Each `PartialDerivative(fnOrVar, degree)` marker carries the numerator
