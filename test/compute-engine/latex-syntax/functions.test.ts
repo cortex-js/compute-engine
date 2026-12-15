@@ -24,18 +24,24 @@ describe('Custom Function Parsing', () => {
 
 describe('Postfix operators: prime', () => {
   test('Single prime', () =>
-    expect(parse("f'")).toMatchInlineSnapshot(`["Derivative", "f"]`));
+    expect(parse("f'")).toMatchInlineSnapshot(`["Derivative", "f", 1]`));
   test('Single prime with arg', () =>
-    expect(parse("f'()")).toMatchInlineSnapshot(`["Derivative", "f"]`));
+    expect(parse("f'()")).toMatchInlineSnapshot(`["Derivative", "f", 1]`));
   test('\\prime', () =>
-    expect(parse('f\\prime()')).toMatchInlineSnapshot(`["Derivative", "f"]`));
+    expect(parse('f\\prime()')).toMatchInlineSnapshot(
+      `["Derivative", "f", 1]`
+    ));
   test('^\\prime', () =>
-    expect(parse('f\\prime()')).toMatchInlineSnapshot(`["Derivative", "f"]`));
+    expect(parse('f\\prime()')).toMatchInlineSnapshot(
+      `["Derivative", "f", 1]`
+    ));
   test('^\\prime', () =>
-    expect(parse('f^\\prime()')).toMatchInlineSnapshot(`["Derivative", "f"]`));
+    expect(parse('f^\\prime()')).toMatchInlineSnapshot(
+      `["Derivative", "f", 1]`
+    ));
   test('^{\\prime}', () =>
     expect(parse('f^{\\prime}()')).toMatchInlineSnapshot(
-      `["Derivative", "f"]`
+      `["Derivative", "f", 1]`
     ));
   test("f''", () =>
     expect(parse("f''()")).toMatchInlineSnapshot(`["Derivative", "f", 2]`));

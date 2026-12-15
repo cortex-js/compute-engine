@@ -18,7 +18,7 @@
   not declared a function. Such a derivative of a name is now written
   as a call: `["Derivative", "f", 4]` was `f^{(4)}`; it is now
   `\operatorname{Derivative}(f, 4)`, and `["Derivative", "f"]` was
-  `f^{\prime}`; it is now `\operatorname{Derivative}(f)`. An applied
+  `f^{\prime}`; it is now `\operatorname{Derivative}(f, 1)`. An applied
   derivative keeps its notation (`f^{(4)}(x)`), and so does the
   derivative of a library function (`\sin^{\prime}`), except a
   logarithm: `["Apply", ["Derivative", "Ln", 4], "x"]` was
@@ -33,6 +33,14 @@
   `\operatorname{Prime}(f, 4)`, and `["Prime", "f", "k"]` was
   `f^{\prime}`, without its order; it is now
   `\operatorname{Prime}(f, k)`.
+
+- **The canonical form of a first derivative writes its order 1**
+  (CE-1980). `["Derivative", "Sin"]` and `["Derivative", "Sin", 1]`
+  had two canonical forms, so `isSame()` was `false` for them, and the
+  LaTeX `\sin^{\prime}` of `["Derivative", "Sin", 1]` read back as the
+  other form. Both are now `["Derivative", "Sin", 1]`, as the parse of
+  `f'(x)` already was: the parse of `f'` and of `\sin^{\prime}` was
+  `["Derivative", "f"]`; it is now `["Derivative", "f", 1]`.
 
 - **`Sigma0`, `Sigma1` and `SigmaMinus1` ignore the sign of their
   operand, as `DivisorSigma` does** (CE-1392). `Sigma0(-6)` stayed

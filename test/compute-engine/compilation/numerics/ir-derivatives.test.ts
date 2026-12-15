@@ -214,7 +214,7 @@ describe('IR profile, batch G22: derivatives (CE-1354)', () => {
     ];
     expect(interpreted(json, { x: 0.7 })).toBeCloseTo(21, 12);
     expect(failure(() => js(json))).toMatch(
-      /Derivative\(w\): a derivative with no closed form/
+      /Derivative\(w, 1\): a derivative with no closed form/
     );
     // `D(w(x), x)` is `10x`: the engine reads the value of `a`.
     check(['Sum', ['D', ['w', 'x'], 'x'], ['Limits', 'a', 1, 3]]);

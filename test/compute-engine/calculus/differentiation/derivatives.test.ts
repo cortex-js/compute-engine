@@ -643,6 +643,19 @@ describe('Prime notation applies the derivative function to its argument', () =>
     ]);
   });
 
+  it('a first derivative has one canonical form, with its order 1 (CE-1980)', () => {
+    const ce = new ComputeEngine();
+    const explicit = ce.box(['Derivative', 'Sin', 1]);
+    expect(explicit.isSame(ce.box(['Derivative', 'Sin']))).toBe(true);
+    expect(ce.parse(explicit.latex).isSame(explicit)).toBe(true);
+    expect(ce.parse('\\sin^{\\prime}').json).toEqual(['Derivative', 'Sin', 1]);
+    expect(ce.parse("\\sin'(x)").json).toEqual([
+      'Apply',
+      ['Derivative', 'Sin', 1],
+      'x',
+    ]);
+  });
+
   it('evaluates the derivative function at the argument', () => {
     const ce = new ComputeEngine();
     ce.parse('f(x) := x^2 + 2x + 1').evaluate();
@@ -1415,11 +1428,11 @@ describe('Derivative(f) when the closed form holds the Derivative of another fun
     const ce = new ComputeEngine();
     ce.parse('f(x) := x f(x-1)').evaluate();
     expect(ce.box(['Derivative', 'f']).evaluate().toString()).toBe(
-      'Derivative(f)'
+      'Derivative(f, 1)'
     );
     expect(
       ce.box(['Apply', ['Derivative', 'f'], 't']).evaluate().toString()
-    ).toBe('Apply(Derivative(f), t)');
+    ).toBe('Apply(Derivative(f, 1), t)');
   });
 });
 

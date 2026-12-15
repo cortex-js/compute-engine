@@ -642,7 +642,7 @@ describe('a symbol whose subscript is read by a dictionary entry', () => {
   }
   test('a prime after `KroneckerDelta` applies to it', () => {
     expect(parse("\\delta_{01}'", true).json).toBe(
-      '["Derivative",["Function",["Block",["KroneckerDelta",0,1]]]]'
+      '["Derivative",["Function",["Block",["KroneckerDelta",0,1]]],1]'
     );
   });
 });

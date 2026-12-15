@@ -7619,6 +7619,13 @@ volumes
           });
           return checkType(engine, order, DERIVATIVE_ORDER);
         });
+        // The order 1 is the default: `Derivative(f)` is `Derivative(f, 1)`,
+        // so the two spellings have one canonical form and the LaTeX `f'`
+        // reads back as the expression it was written from. The canonical
+        // form keeps the order explicit, as the parse of `f'(x)` and the
+        // derivatives that `derivative()` builds do. `evaluate` treats the
+        // two forms alike, padded or not.
+        if (orders.length === 0) orders.push(engine.One);
         return engine._fn('Derivative', [fn, ...orders]);
       },
       evaluate: (ops, { engine: ce }) => {

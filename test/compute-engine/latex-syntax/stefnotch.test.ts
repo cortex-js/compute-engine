@@ -31,7 +31,7 @@ describe('STEFNOTCH #10', () => {
     ).toMatchInlineSnapshot(`
       [
         "Annotated",
-        ["Derivative", ["Function", ["Arcsin", "x"], "x"]],
+        ["Derivative", ["Function", ["Arcsin", "x"], "x"], 1],
         {dict: {mathStyle: "normal"}}
       ]
     `);

@@ -770,6 +770,7 @@ describe('PRIMED SYMBOLS WITH SUBSCRIPTS', () => {
             1,
           ],
         ],
+        1,
       ]
     `);
     expect(ce.parse("f_{n+1}'").json).toEqual(ce.parse("f'_{n+1}").json);
@@ -892,10 +893,12 @@ describe('TYPE-AWARE SUBSCRIPT HANDLING', () => {
 
 describe('PRIME', () => {
   test('Valid forms', () => {
-    expect(ce.parse("f'")).toMatchInlineSnapshot(`["Derivative", "f"]`);
+    expect(ce.parse("f'")).toMatchInlineSnapshot(`["Derivative", "f", 1]`);
     expect(ce.parse("f''")).toMatchInlineSnapshot(`["Derivative", "f", 2]`);
     expect(ce.parse("f'''")).toMatchInlineSnapshot(`["Derivative", "f", 3]`);
-    expect(ce.parse('f\\prime')).toMatchInlineSnapshot(`["Derivative", "f"]`);
+    expect(ce.parse('f\\prime')).toMatchInlineSnapshot(
+      `["Derivative", "f", 1]`
+    );
     expect(ce.parse('f\\prime\\prime')).toMatchInlineSnapshot(
       `["Derivative", "f", 2]`
     );
@@ -906,7 +909,7 @@ describe('PRIME', () => {
       `["Derivative", "f", 2]`
     );
     expect(ce.parse('f^{\\prime}')).toMatchInlineSnapshot(
-      `["Derivative", "f"]`
+      `["Derivative", "f", 1]`
     );
     expect(ce.parse('f^{\\prime\\prime}')).toMatchInlineSnapshot(
       `["Derivative", "f", 2]`

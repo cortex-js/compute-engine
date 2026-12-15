@@ -239,7 +239,11 @@ describe('A COLLECTION-FIRST CALLBACK OPERATOR WITH ITS OPERANDS IN THE WRONG OR
   test("parse route: the optimization form `ArgMax(\\sin', \\R)` stays valid", () => {
     const ce = new ComputeEngine();
     const e = ce.parse("\\operatorname{ArgMax}(\\sin', \\R)");
-    expect(e.json).toEqual(['ArgMax', ['Derivative', 'Sin'], 'RealNumbers']);
+    expect(e.json).toEqual([
+      'ArgMax',
+      ['Derivative', 'Sin', 1],
+      'RealNumbers',
+    ]);
     expect(e.isValid).toBe(true);
     expect(e.evaluate().isSame(e)).toBe(true);
   });

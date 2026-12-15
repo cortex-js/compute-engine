@@ -470,7 +470,7 @@ describe('derivative key: precedence', () => {
         .toString()
     ).toBe('2x * Apply(Derivative(Q, 1), x^2)');
     expect(ce.box(['Derivative', 'Q']).evaluate().toString()).toBe(
-      'Derivative(Q)'
+      'Derivative(Q, 1)'
     );
     // The function itself still evaluates through its literal
     expect(ce.box(['Q', 2]).evaluate().toString()).toBe('8');
