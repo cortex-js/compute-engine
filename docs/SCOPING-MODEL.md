@@ -760,10 +760,21 @@ integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
   stays a free symbol.
 - `D` and `Series` take the single candidate, or `x` when there are several
   candidates and one of them is `x`. With several candidates and no `x`, there
-  is no variable and the expression stays unevaluated.
+  is no variable at boxing time.
 
-The implementation is `implicitVariableCandidates()` and
+  When evaluating `D(D(expr), t)`, an inner derivative still missing its
+  variable takes `t` if the outer derivative has exactly one variable,
+  `t` is a candidate of `expr`, and every other candidate holds a number.
+  With `y = 3`, `D(D(y*t^3), t)` gives `18t`. With `y` free it stays
+  unevaluated. This rule applies only to a direct inner derivative.
+  An explicit variable and the usual choice of `x` take precedence.
+  The rule does not change the boxed expression, so a later assignment
+  can change the result.
+
+The default rule uses `implicitVariableCandidates()` and
 `defaultImplicitVariable()` in `src/compute-engine/boxed-expression/utils.ts`.
+The nested derivative check is `canInheritVariable()` in
+`src/compute-engine/library/calculus.ts`.
 
 A form that writes its variable binds it also when the node is not canonical.
 A `Limit` that is a raw or structural node, or held content, writes its

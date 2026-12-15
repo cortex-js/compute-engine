@@ -59,6 +59,10 @@
 
 ### Improvements
 
+- **A nested derivative can infer its variable from the outer derivative.**
+  In Epsil, with `let y = 3; let g = (t) => D(D(y * t^3), t)`, `g(2)` now
+  gives `36`. The inner derivative uses `t` when its variable is undecided,
+  `t` is a candidate, and all other candidates hold numbers.
 - **Epsil now offers a quick fix when a list is written where a tuple is
   expected.** With `function move(p: tuple<real, real>)`, the error on
   `move([0, 0])` now has the note "a tuple is written with parentheses" and a
@@ -149,7 +153,7 @@
   `move(point(0, 0))`, and so are a declaration and an assignment.
 
 - **An unresolved derivative keeps the argument of the call** (CE-3015).
-  In Epsil, with `let y = 3; let g = (t) => D(D(y * t^3), t)`, the calls
+  In Epsil, with `y` free and `let g = (t) => D(D(y * t^3), t)`, the calls
   `g(2)` and `g(3)` used to give the same symbolic derivative. Each now
   retains its own point, so `g(3) - g(2)` no longer simplifies to zero.
 
