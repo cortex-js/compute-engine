@@ -263,7 +263,7 @@ export function isScalarSum(t: Type): boolean {
 }
 
 /** Project a declared union onto the kinds a JavaScript sum can distinguish.
- *  Only a function result may also contain one flat numeric list.
+ *  Only a function result may also contain one flat list of scalars.
  *  Its body still has to supply an ordinary array and prove the declaration. */
 export function declaredSum(
   t: Type,
@@ -314,9 +314,12 @@ export function declaredSum(
     if (d === null || (d && d.length !== 1)) return undefined;
     const width = d?.[0] ?? -1;
     if (width !== -1 && !(width > 0)) return undefined;
-    if (!isSubtype(list.elements, 'real')) return undefined;
+    const lane = (['integer', 'real', 'boolean', 'string'] as const).find(
+      (k) => isSubtype(list.elements, k)
+    );
+    if (!lane) return undefined;
     arms.push({
-      lane: isSubtype(list.elements, 'integer') ? 'integer' : 'real',
+      lane,
       shape: [width === -1 ? 'carried' : width],
     });
   }

@@ -1,6 +1,6 @@
 /**
  * CE-2563: a value whose type is known only when the code runs (a number, a
- * boolean, a string or a flat numeric list) compiles to
+ * boolean, a string, a flat list of scalars or a record) compiles to
  * JavaScript. The value of such a sum is the value of its arm. The program
  * moves it (the result of a block or of a function, a local, an argument of
  * a parameter that holds the type of its argument) or tests it (`v is T`);
@@ -13,10 +13,11 @@
 
 import { declaredSum } from '../../../../src/compute-engine/compilation/ir/lower-context';
 import { compile } from '../../../../src/compile';
+import { createJavaScriptRuntime } from '../../../../src/runtime';
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil';
 import type { Expression } from '../../../../src/compute-engine/global-types';
-import { isString } from '../../../../src/compute-engine/boxed-expression/type-guards';
+import { isCharacter, isString } from '../../../../src/compute-engine/boxed-expression/type-guards';
 
 const PRELUDE = `
 function g(x: real) { if x > 0 { 1 } else { true } }
@@ -38,8 +39,9 @@ function plain(x: Expression): unknown {
   const json = x.json;
   if (json === 'True') return true;
   if (json === 'False') return false;
-  if (isString(x)) return x.string;
+  if (isString(x) || isCharacter(x)) return x.string;
   if (x.symbol === 'Missing') return undefined;
+  if (x.operator === 'Tuple') return x.ops!.map(plain);
   if (x.isCollection) return [...x.each()].map(plain);
   return x.re;
 }
@@ -501,7 +503,7 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
     });
   });
 
-  describe('one numeric list arm (#638)', () => {
+  describe('list and record arms (#638)', () => {
     const isZero = ['Equal', 'n', 0];
     const choice = ['If', isZero, 0, ['List', 1]];
     const row = ['List', ['At', 's', 1]];
@@ -534,6 +536,56 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       }
       return r;
     }
+
+    test('tuple and list identities survive a map and a type test', () => {
+      const tuple = ['Tuple', 1, 3];
+      const list = ['List', 1, 3];
+      const pair = ['If', isZero, tuple, list];
+      const is = (kind: string) => ['MatchesType', 'v', ['TypeFrom', `'${kind}'`]];
+      const read = (body: unknown) =>
+        ['Block', ['Declare', 'v', 'unknown', pair], body];
+      for (const x of [pair, ['If', isZero, 0, tuple]]) {
+        const r = check(x);
+        expect(r.preamble ?? '').not.toContain('WeakSet');
+      }
+      check(read(is('tuple')));
+      check(read(is('list')));
+      check(read(['If', is('tuple'), ['At', 'v', 1], ['At', 'v', 2]]));
+      const mixed = [
+        'Map',
+        ['Function', ['If', ['Equal', 'i', 1], tuple, list], 'i'],
+        ['Range', 1, 'n'],
+      ];
+      const predicate = ['Function', is('tuple'), 'v'];
+      check(['Map', predicate, mixed]);
+      check(['Count', mixed, predicate]);
+      check(['IsMissing', ['If', isZero, ['Tuple', 'NaN', 'NaN'], ['List', 'NaN', 'NaN']]]);
+    });
+
+    test('a function preserves the field layout and the nominal type', () => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(engine, `
+type Pt = tuple<x: integer, y: integer>
+function point(n: integer) { if n == 1 { Pt(n,3) } else { false } }
+function record(n: integer) { if n == 1 { {score: n} } else { false } }
+function pair(n: integer) { if n == 1 { (n,true) } else { false } }
+function named(n: integer) { let v = point(n); v is Pt }
+function positional(n: integer) { let v = point(n); v is tuple }
+function coord(n: integer) { let v = point(n); if v is boolean { 0 } else { v.x } }
+function score(n: integer) { let v = record(n); if v is boolean { 0 } else { v.score } }
+function firstValue(n: integer) { let v = pair(n); if v is boolean { 0 } else { v[1] } }
+`);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      for (const name of ['named', 'positional', 'coord', 'score', 'firstValue']) {
+        const e = engine.expr([name, 'n']);
+        const r = compile(e, { fallback: false });
+        for (const n of [1, 2])
+          expect(r.run!({ n } as never)).toEqual(
+            plain(e.subs({ n: engine.number(n) }).evaluate())
+          );
+      }
+    });
 
     test('make and move the value without inserting a type test', () => {
       const c = replace(['If', isZero, 0, row]);
@@ -682,6 +734,93 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
       }
     });
 
+    test('distinguish nominal records and dictionaries with identical fields', () => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(engine, `
+type Pt = tuple<x: integer, y: integer>
+type Vec = tuple<x: integer, y: integer>
+function pick(n: integer) { if n == 1 { Pt(1,3) } else { Vec(1,3) } }
+function coord(n: integer) { let v = pick(n); if v is Pt { v.x } else { v.y } }
+function plainRecord(n: integer) { if n == 1 { {x:1,y:3} } else { Pt(1,3) } }
+function read(n: integer) { let v = plainRecord(n); if v is dictionary { v.x } else { v.y } }
+`);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      const rt = createJavaScriptRuntime();
+      for (const name of ['coord', 'read']) {
+        const e = engine.expr([name, 'n']);
+        const r = compile(e, { fallback: false });
+        const loaded = rt.load(JSON.parse(JSON.stringify(r)));
+        for (const n of [1, 2]) {
+          const expected = plain(e.subs({ n: engine.number(n) }).evaluate());
+          expect(r.run!({ n } as never)).toBe(expected);
+          expect(loaded({ n })).toBe(expected);
+        }
+      }
+      const move = compile(engine.expr(['pick', 'n']), { fallback: false });
+      expect(move.preamble ?? '').not.toContain('WeakMap');
+      expect(move.run!({ n: 1 } as never)).toEqual({ x: 1, y: 3 });
+
+      // The caller can supply the same frozen object at both types.
+      engine.declare('p', 'Pt');
+      engine.declare('q', 'Vec');
+      const list = engine.box([
+        'Map',
+        ['Function', ['MatchesType', 'v', ['TypeFrom', "'Pt'"]], 'v'],
+        ['List', ['If', ['Equal', 'n', 1], 'p', 'q'], 'q', 'p'],
+      ]);
+      const classify = compile(list, { fallback: false });
+      const obj = Object.freeze({ x: 1, y: 3 });
+      for (const n of [1, 2])
+        expect(classify.run!({ n, p: obj, q: obj } as never)).toEqual([
+          n === 1, false, true,
+        ]);
+    });
+
+    test('narrow boolean and string lists before reading them', () => {
+      const flags = [
+        'Map', ['Function', ['Greater', 'i', 1], 'i'], ['Range', 1, 'n'],
+      ];
+      const labels = ['List', "'a'", "'b'"];
+      const read = (list: unknown, yes: unknown, no: unknown) => [
+        'Block',
+        ['Declare', 'v', 'unknown', ['If', isZero, 0, list]],
+        ['If', ['MatchesType', 'v', ['TypeFrom', "'list'"]], yes, no],
+      ];
+      for (const list of [flags, labels, ['Characters', "'abc'"]]) {
+        check(['If', isZero, 0, list]);
+        check(read(list, ['Length', 'v'], 0));
+      }
+      check(read(['List', 'True', 'False'], ['At', 'v', 1], 'False'));
+      check(read(labels, ['StringJoin', 'v'], "'none'"));
+      check(read(['Characters', "'abc'"], ['StringJoin', 'v'], "'none'"));
+    });
+
+    test.each([
+      ['boolean', '[true, false]', 'string'],
+      ['string', '["a", "b"]', 'boolean'],
+    ])('check the element type of a list<%s> result', (kind, body, other) => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(engine, `
+function items(n: integer) -> integer | list<${kind}> { if n == 1 { 0 } else { ${body} } }
+function size(n: integer) { let v = items(n); if v is list { length(v) } else { 0 } }
+function bad(n: integer) -> integer | list<${other}> { if n == 1 { 0 } else { ${body} } }
+`);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      for (const name of ['items', 'size']) {
+        const e = engine.expr([name, 'n']);
+        const r = compile(e, { fallback: false });
+        for (const n of [1, 2])
+          expect(r.run!({ n } as never)).toEqual(
+            plain(e.subs({ n: engine.number(n) }).evaluate())
+          );
+      }
+      expect(() =>
+        compile(engine.expr(['bad', 'n']), { fallback: false })
+      ).toThrow(/a body of `bad`/);
+    });
+
     test('an unknown tensor rank cannot prove a flat list arm', () => {
       const t = ce.type('boolean | tensor<integer>').type;
       expect(declaredSum(t, 'result')).toBeUndefined();
@@ -730,9 +869,10 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
     test('reject ambiguous representations and consumers', () => {
       for (const x of [
         ['If', isZero, 0, 'L'],
-        ['If', isZero, 0, ['Tuple', 1, 2]],
+        ['If', isZero, 0, ['Tuple', 1, ['List', 2]]],
         ['If', isZero, 0, ['List', ['List', 1]]],
-        ['If', isZero, 0, ['Map', ['Function', ['Greater', 'i', 1], 'i'], ['Range', 1, 'n']]],
+        ['If', isZero, ['List', 'True'], choice],
+        ['If', isZero, ['List', "'a'"], choice],
         ['If', isZero, 0, ['If', ['Equal', 'n', 1], 'L', ['List', 1]]],
         ['ReplaceAt', ['List', 1], 2, ['List', 7]],
         [

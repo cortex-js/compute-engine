@@ -2449,18 +2449,27 @@ export function functionLowering(
         const checkUnion =
           union !== undefined &&
           (t.lane === 'sum' || !union.arms!.some((a) => a.shape[0] === 'carried'));
-        if (checkUnion || listArm) {
+        // Structured arms retain the layout of the actual constructor.
+        // The engine checks the field types, names and nominal identity
+        // against the result without using the result ascription as proof.
+        const structured =
+          typeof r === 'object' &&
+          r.kind === 'union' &&
+          t.lane === 'sum' &&
+          t.arms!.some(isRecord);
+        if (checkUnion || listArm || structured) {
           const s = unascribed(literal.ops[0]).type.type;
           const kinds = union?.arms?.map(sumArm) ?? [];
           const arms = t.lane === 'sum' ? t.arms! : [t];
           if (
-            union === undefined ||
             isUntyped(s) ||
             !isSubtype(s, r!) ||
-            (kinds.includes('list')
-              ? !isSubType(t, union)
-              : t.shape.length > 0 ||
-                !arms.every((a) => kinds.includes(sumArm(a))))
+            (!structured &&
+              (union === undefined ||
+                (kinds.includes('list')
+                  ? !isSubType(t, union)
+                  : t.shape.length > 0 ||
+                    !arms.every((a) => kinds.includes(sumArm(a))))))
           )
             decline(
               literal,

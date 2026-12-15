@@ -801,6 +801,8 @@ interpreter's value. A line is removed when the case declines or is fixed.
   compiles through the passes and declines with `constantFold: false`.
 - `javascript` (crafted), `L: list<string>`, `b: boolean`: a list of strings
   in an `If`, a `Loop` or a user function that is not inlined declines
+  outside the conditional choices described under "A value of a type known
+  only when the code runs"
   (`If(b, L, ["x"])`), and so do a list of lists of strings (`Chunk(L, 2)`)
   and an input list of strings returned as the result (`L`).
 - `javascript` (crafted), `f: string`: `ColorToString(c, f)` of a format that
@@ -1433,8 +1435,8 @@ value and from the literal structure of its operands. The compiler does not
 follow the paths of control flow to find a shape. The rule has six parts.
 
 On JavaScript the code can test a type where the program writes the test.
-This applies to a conditional that selects a number, boolean, string or
-flat numeric list (`v is boolean`) and to a present tree
+This applies to a conditional that selects a number, boolean, string,
+flat list of scalars, tuple or dictionary (`v is boolean`) and to a present tree
 built by a fold (`root is list`). No operator chooses its code from a
 run-time type. See "Building a recursive value in a fold" and "A value of
 a type known only when the code runs" below.
@@ -1849,9 +1851,9 @@ host input still declines.
 
 On `javascript` (not in the `bigint` mode), an `If` or a `Which` whose arms
 belong to distinct kinds compiles when the program only moves or tests
-its value. The kinds are number (integer or real), boolean, string and
-one flat numeric list. The code uses the value of the arm taken, with no box and
-no tag. With `x: real` and
+its value. The kinds are number (integer or real), boolean, string, flat
+list of scalars, tuple and dictionary. The code uses the value of the arm
+taken. With `x: real` and
 
 ```
 function g(x: real) { if x > 0 { 1 } else { true } }
@@ -1860,6 +1862,21 @@ function g(x: real) { if x > 0 { 1 } else { true } }
 `g(x)` gives `1` at `x = 2` and `true` at `x = -2`, as the interpreter does.
 The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
 (GitHub #638) gives `false`, `0` and `true` at `n = -1`, `1` and `5`.
+
+**Records.** A tuple literal has positional fields, a dictionary has named
+fields and a nominal tuple retains its declared type. Each field must be
+a number, boolean or string. A choice can carry one positional tuple
+layout, one dictionary layout and several distinct nominal types with
+named fields. Two such types can have identical fields. For example,
+`v is Pt` distinguishes `Pt(1, 3)` from `Vec(1, 3)` even when both types
+declare `x` and `y`. The compiled program tracks the constructor identity
+privately when a test needs it. The result is an ordinary JavaScript object.
+
+A positional tuple and a list both return ordinary JavaScript arrays.
+When a test must tell them apart, the compiled program privately tracks
+tuple identity. For example, `v is tuple` distinguishes `(1, 3)` from
+`[1, 3]`. A missing-value test also needs the distinction because a
+nonempty tuple of NaNs is absent and a list of NaNs is present.
 
 **Moved.** The value can be:
 
@@ -1910,7 +1927,15 @@ numeric `Range`, `Map` or `Filter` of variable length. For example, after
 `let v = if n == 1 { false } else { 1..n }`, the expression
 `if v is list { length(v) } else { 0 }` gives 0, 2 and 3 at integer inputs
 1, 2 and 3. Only the list branch reads the array length.
-Two numeric lists of different lengths can share one list arm.
+
+The list can contain numbers, booleans or text. For example,
+`function items(n: integer) -> integer | list<string> { if n == 1 { 0 } else { ["a", "b"] } }`
+returns `0` at 1 and `["a", "b"]` at 2. After a test of `v is list`,
+the ordinary rules for string list reads apply. All list branches must
+have compatible element types. An empty list gives no evidence of its
+element type at run time.
+
+Lists of different lengths can share one list arm.
 For example, `If(n == 1, False, If(n == 2, [1, 2], [1]))` gives
 `false`, `[1, 2]` and `[1]` at the same inputs.
 A named function can return the same choice, with an inferred result or
@@ -1957,7 +1982,7 @@ operator: test its type first (`if v is boolean { … }`)". A conditional
 whose value is an operand is not made such a value at all, and keeps the
 cause "arms of two types". These cases decline too:
 
-- an arm that is a host list, a nested list, a tuple, a record, a complex
+- an arm that is a host list, a nested list, a nested record, a complex
   number, a colour or `Nothing` (R3);
 - `v is integer` where the number can be a real (`if x > 0 { x } else
   { "neg" }`): one test does not tell an integer from a real;
@@ -4490,7 +4515,7 @@ nominal types, also of the same fields (`P2` and
 `type V2 = tuple<x: real, y: real>`: "Equal of P2(x: real, y: real),
 V2(x: real, y: real)"), or of such a value and an unnamed tuple ("Equal of a
 tuple: its value on a tuple is not its value on a list", "arms of two
-types") decline, as on JavaScript, and so do arithmetic on a whole value
+types") decline on GLSL, and so do arithmetic on a whole value
 (`p + 1`, an `incompatible-type` error in the interpreter), a list of such
 values ("a list of records") and a dictionary. A host input of such a type
 with named fields is one uniform of the corresponding `vecN` type. Its
@@ -5184,8 +5209,8 @@ lattice.
 
 ## Sums and objects
 
-Compiled code has no tagged representation of a sum: an input whose type is
-a union of shapes declines (`real | string`: `outside-profile`; R4). A
+The private tuple identity used within a compiled program does not extend
+to host inputs. An input whose type is a union of shapes declines (`real | string`: `outside-profile`; R4). A
 parameter of a user function of a union type is not a sum: the argument of
 each call settles its type (R4). Mutable
 boxed objects do not cross into compiled code: a field read and a field
@@ -5489,7 +5514,7 @@ r.code;
 // return v26;
 ```
 
-The value keeps its type, and these decline, as on JavaScript: `Equal` or
+The value keeps its type. GLSL declines `Equal` or
 `NotEqual` of a `Pixel` and an unnamed tuple (the interpreter gives `False`
 for `px[i] == (255, 255, 255, 255)`, CE-1872: "Equal of a tuple: its value on
 a tuple is not its value on a list") or of two nominal types; an `If` of a

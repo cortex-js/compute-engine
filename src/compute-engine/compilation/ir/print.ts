@@ -94,7 +94,9 @@ export type Syntax = {
   read?(text: string, type: IRType): string;
   /** The statements of the entry, from the printed ones. Absent: those. */
   entry?(body: string[]): string[];
-  list(elements: string[], type: IRType): string;
+  list(elements: string[], type: IRType, tagTuple?: boolean): string;
+  /** Give a named record from outside the constructor a private identity. */
+  tagRecord?(value: string, type: IRType): string;
   /** The read of the field `index` (from 0) of the record `record` of the
    *  type `type` (the operation `field`, and of `field.len`, the `length()`
    *  of that read). Absent: the spelling of the operation. */
@@ -342,6 +344,28 @@ export function printProgram(
   const onceText = new Map<V, readonly [string, string]>();
   const names = new Map<V, string>();
   const helpers = new Set<string>();
+  // A test needs tags only when two arms share a representation.
+  // Scan once, on the first record that can need a tag.
+  let tags: { arrays: boolean; objects: boolean } | undefined;
+  const tagTuple = (t: IRType): boolean => {
+    if (
+      t.lane !== 'record' ||
+      t.shape.length ||
+      (t.head !== 'Tuple' && t.nominal === undefined)
+    )
+      return false;
+    if (!tags) {
+      tags = { arrays: false, objects: false };
+      for (const i of index.def.values()) {
+        if (i.k !== 'op') continue;
+        if (i.op === 'sum.is.tuple' || i.op === 'sum.is.untagged')
+          tags.arrays = true;
+        if (i.op === 'sum.is.nominal' || i.op === 'sum.is.dictionary')
+          tags.objects = true;
+      }
+    }
+    return t.names ? tags.objects : tags.arrays;
+  };
   const order: Omit<TraceEntry, 'region'>[] = [];
   // The functions whose `if` runs one arm (`verdictIf.decided()`), and
   // whether the function printed is one of them.
@@ -380,6 +404,16 @@ export function printProgram(
   /** The text of the value of `v` at a use. */
   const use = (v: V): string =>
     inlined.has(v) ? text(index.def.get(v)!) : name(v);
+  // The host can supply one object for two nominal types. Only when
+  // the program tests their identity, copy a non-constructor value as
+  // it enters a sum. A constructor already tags its fresh object.
+  const useAsArm = (v: V): string => {
+    const t = type(v);
+    const value = use(v);
+    return t.names && tagTuple(t) && index.def.get(v)?.k !== 'list'
+      ? syntax.tagRecord!(value, t)
+      : value;
+  };
   const length = (n: Length) => (typeof n === 'number' ? String(n) : use(n.v));
   /** The verdict of the arm of a boolean `if` that is the constant deciding
    *  it (`verdictIf.lazy`), and whether the other arm is pure. */
@@ -568,7 +602,11 @@ export function printProgram(
       case 'const':
         return syntax.constant(i.value);
       case 'list':
-        return syntax.list(i.args.map(use), type(i.out));
+        return syntax.list(
+          i.args.map(type(i.out).lane === 'sum' ? useAsArm : use),
+          type(i.out),
+          tagTuple(type(i.out))
+        );
       case 'numbers':
         // Each element as the constant that the lowering of the number
         // gives (`number()` of `lower.ts`).
@@ -684,15 +722,17 @@ export function printProgram(
       inner: Region,
       targets: string[],
       carried: boolean,
-      innerWaiting = waiting
+      innerWaiting = waiting,
+      outputs?: readonly V[]
     ) => {
       lines.push(...body(inner, depth + 1, innerWaiting));
       // A loop body's yield can read a carried variable that an earlier
       // assignment wrote: with more than one, each value is read first.
       if (!carried || targets.length === 1) {
-        targets.forEach((t, j) =>
-          line(`${t} = ${use(inner.yields[j])};`, depth + 1)
-        );
+        targets.forEach((t, j) => {
+          const read = outputs && type(outputs[j]).lane === 'sum' ? useAsArm : use;
+          line(`${t} = ${read(inner.yields[j])};`, depth + 1);
+        });
         return;
       }
       const temps = inner.yields.map((y, j) => {
@@ -766,10 +806,10 @@ export function printProgram(
         line(`if (${decided ? syntax.verdictIf!.decided(c) : c}) {`);
         const facts = guards(i.cond).filter((v) => !guarded.has(v));
         facts.forEach((v) => guarded.add(v));
-        nested(i.then, i.outs.map(name), false);
+        nested(i.then, i.outs.map(name), false, waiting, i.outs);
         facts.forEach((v) => guarded.delete(v));
         line('} else {');
-        nested(i.else, i.outs.map(name), false);
+        nested(i.else, i.outs.map(name), false, waiting, i.outs);
         line('}');
       } else if (i.k === 'loop') {
         const plan = syntax.prefix && prefixPlan(i, p, index);

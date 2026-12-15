@@ -18,6 +18,7 @@ import { parallelLoopDiagnostics } from './parallel-checks.js';
 import type {
   EffectSet,
   FunctionSignature,
+  TupleType,
   Type,
 } from '../common/type/types.js';
 import {
@@ -622,6 +623,212 @@ function swappedArgumentsFixit(
     message: `arguments ${i} and ${j} look exchanged`,
     fixit: [first[0], second[1], value],
   };
+}
+
+/** The note of a list literal written where a tuple is expected. */
+const LIST_FOR_TUPLE_NOTE = 'a tuple is written with parentheses: `(…)`';
+
+/**
+ * The fixits that write the list literal `written` as a tuple, `[0, 0]` as
+ * `(0, 0)`, where a value of type `expected` is required. Only when
+ * `expected` is a tuple type (an alias of one too, not a nominal tuple, not a
+ * union) of the literal's length, at least 2 since `(a)` is not a tuple, and
+ * `fits(i, t)` holds for the type `t` of each position `i`.
+ */
+function listAsTupleFixits(
+  ce: ComputeEngine,
+  written: MathJsonExpression | null | undefined,
+  expected: Type | string | undefined,
+  fits: (index: number, type: Type) => boolean,
+  source: string
+): Fixit[] | undefined {
+  if (written === undefined || written === null || expected === undefined)
+    return undefined;
+  if (operator(written) !== 'List') return undefined;
+  const elements = [...operands(written)];
+  if (elements.length < 2 || elements.some((e) => operator(e) === 'Spread'))
+    return undefined;
+  const range = sourceRangeOf(written);
+  if (
+    range === undefined ||
+    source[range[0]] !== '[' ||
+    source[range[1] - 1] !== ']'
+  )
+    return undefined;
+
+  let tuple: Type;
+  try {
+    // A text that names the module of a type (`Point (/b.epsil)`) does not
+    // parse: it gets no fixit.
+    tuple = resolveTypeAlias(
+      typeof expected === 'string'
+        ? parseType(expected, ce._typeResolver)
+        : expected
+    );
+  } catch {
+    return undefined;
+  }
+  if (
+    typeof tuple !== 'object' ||
+    tuple.kind !== 'tuple' ||
+    tuple.elements.length !== elements.length ||
+    !tuple.elements.every((element, i) => fits(i, element.type))
+  )
+    return undefined;
+
+  return [
+    [range[0], range[0] + 1, '('],
+    [range[1] - 1, range[1], ')'],
+  ];
+}
+
+/**
+ * The position test of {@link listAsTupleFixits} for a boxed list value: the
+ * type of each element overlaps the type of its position. A call and a
+ * declaration admit a value whose type overlaps the expected type (a
+ * `number` variable at `real`), and a tuple without names where the
+ * elements have names.
+ */
+function elementsOverlap(
+  value: ReturnType<ComputeEngine['box']> | undefined
+): (index: number, type: Type) => boolean {
+  if (value === undefined || !isFunction(value) || value.operator !== 'List')
+    return () => false;
+  return (i, type) =>
+    value.ops[i] !== undefined && typesOverlap(value.ops[i].type.type, type);
+}
+
+/**
+ * The fixit of an argument written as a list literal where the parameter is a
+ * tuple: `move([0, 0])` for `move(p: tuple<real, real>)` becomes
+ * `move((0, 0))`.
+ */
+function listForTupleArgumentFixits(
+  ce: ComputeEngine,
+  twin: ReturnType<ComputeEngine['box']> | undefined,
+  call: MathJsonExpression | undefined,
+  frame: ErrorFrameRef,
+  renamed: boolean,
+  expectedText: string | undefined,
+  source: string
+): Fixit[] | undefined {
+  if (twin === undefined || call === undefined) return undefined;
+  // The written call is the call of the function whose argument failed.
+  if (!renamed && operator(call) !== frame.name) return undefined;
+  const written = [...operands(call)];
+  if (written.some((op) => operator(op) === 'NamedArgument')) return undefined;
+  // The value at fault: the second operand of the `Error`.
+  const value =
+    isFunction(twin) && twin.operator === 'Error' && twin.nops >= 2
+      ? twin.ops[1]
+      : undefined;
+  return listAsTupleFixits(
+    ce,
+    written[frame.index - 1],
+    expectedText,
+    elementsOverlap(value),
+    source
+  );
+}
+
+/**
+ * The fixit of an assignment of a list literal to a local declared as a
+ * tuple: `p = [1, 2]` after `let p: tuple<real, real> = (0, 0)`. The error
+ * carries the types, not the value: each type that an element of the list
+ * can have must overlap the type of every position.
+ */
+function listForTupleAssignmentFixits(
+  ce: ComputeEngine,
+  assignment: MathJsonExpression | undefined,
+  localType: string | undefined,
+  valueType: string | undefined,
+  source: string
+): Fixit[] | undefined {
+  if (
+    assignment === undefined ||
+    operator(assignment) !== 'Assign' ||
+    valueType === undefined
+  )
+    return undefined;
+  let element: Type | undefined;
+  try {
+    element = collectionElementType(parseType(valueType, ce._typeResolver));
+  } catch {
+    return undefined;
+  }
+  if (element === undefined) return undefined;
+  const arms =
+    typeof element === 'object' && element.kind === 'union'
+      ? element.types
+      : [element];
+  return listAsTupleFixits(
+    ce,
+    operand(assignment, 2),
+    localType,
+    (_, type) => arms.every((arm) => typesOverlap(arm, type)),
+    source
+  );
+}
+
+/** The fixit of a declaration whose annotation is a tuple and whose value
+ * is written as a list literal: `let p: tuple<real, real> = [1, 2]`. */
+function listForTupleDeclaration(
+  mismatch: DeclaredTypeMismatch,
+  statement: MathJsonExpression,
+  source: string
+): Pick<ParsingDiagnostic, 'fixits' | 'notes'> {
+  if (mismatch.value === undefined) return {};
+  const fixits = listAsTupleFixits(
+    mismatch.value.engine,
+    writtenDeclarationValue(statement),
+    mismatch.declared,
+    elementsOverlap(mismatch.value),
+    source
+  );
+  return fixits === undefined
+    ? {}
+    : { fixits, notes: [{ message: LIST_FOR_TUPLE_NOTE }] };
+}
+
+/** The one written `Assign` to `name` in `statement` whose source range is
+ * inside `site`, or `undefined` when there is none or more than one. */
+function writtenAssignment(
+  statement: MathJsonExpression,
+  name: string | undefined,
+  site: [number, number]
+): MathJsonExpression | undefined {
+  if (name === undefined) return undefined;
+  const found: MathJsonExpression[] = [];
+  const visit = (expr: MathJsonExpression | null): void => {
+    if (expr === null || operator(expr) === '') return;
+    if (operator(expr) === 'Assign' && symbol(operand(expr, 1)) === name) {
+      const range = sourceRangeOf(expr);
+      if (range !== undefined && range[0] >= site[0] && range[1] <= site[1])
+        found.push(expr);
+    }
+    for (const op of operands(expr)) visit(op);
+  };
+  visit(statement);
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/** The value of the written declaration `statement`
+ * (`["Declare", sym, type, ["Dictionary", ["KeyValuePair", "value", v]]]`),
+ * or `undefined`. */
+function writtenDeclarationValue(
+  statement: MathJsonExpression
+): MathJsonExpression | undefined {
+  if (operator(statement) !== 'Declare') return undefined;
+  for (const op of operands(statement)) {
+    if (operator(op) !== 'Dictionary') continue;
+    for (const pair of operands(op))
+      if (
+        operator(pair) === 'KeyValuePair' &&
+        symbol(operand(pair, 1)) === 'value'
+      )
+        return operand(pair, 2) ?? undefined;
+  }
+  return undefined;
 }
 
 /** The `[start, end)` source offsets the parser stamped on a node, if any. */
@@ -1379,6 +1586,8 @@ function canonicalizationDiagnostics(
           code: 'incompatible-type',
           args: declMismatch.args,
           range: [start, end, start],
+          // `let p: tuple<real, real> = [1, 2]`.
+          ...listForTupleDeclaration(declMismatch, statement, source),
         });
       // One diagnostic per distinct problem: every error in a statement shares
       // the statement's range, so identical descriptions would be N copies of
@@ -1614,6 +1823,44 @@ function canonicalizationDiagnostics(
           if (swap !== undefined) {
             notes.push({ message: swap.message });
             diagnostic.fixits = [swap.fixit];
+          } else {
+            // `move([0, 0])` where `move` takes a tuple.
+            const cause = operand(error, 1);
+            const fixits = listForTupleArgumentFixits(
+              ce,
+              firstTwin(error),
+              located.call,
+              callee.frame,
+              callee.renamed,
+              cause !== null && operator(cause) === 'ErrorCode'
+                ? text([...operands(cause)][1])
+                : undefined,
+              source
+            );
+            if (fixits !== undefined) {
+              notes.push({ message: LIST_FOR_TUPLE_NOTE });
+              diagnostic.fixits = fixits;
+            }
+          }
+        }
+        // `p = [1, 2]` where `p` is a tuple. Payload: [name, local type,
+        // value type].
+        if (code === 'assignment-type-mismatch') {
+          const cause = operand(error, 1);
+          const payload =
+            cause !== null && operator(cause) === 'ErrorCode'
+              ? [...operands(cause)].slice(1).map(text)
+              : [];
+          const fixits = listForTupleAssignmentFixits(
+            ce,
+            writtenAssignment(statement, payload[0], [from, to]),
+            payload[1],
+            payload[2],
+            source
+          );
+          if (fixits !== undefined) {
+            notes.push({ message: LIST_FOR_TUPLE_NOTE });
+            diagnostic.fixits = fixits;
           }
         }
         if (notes.length > 0) diagnostic.notes = notes;
@@ -3280,6 +3527,15 @@ function constantDeclarationName(
     : undefined;
 }
 
+type DeclaredTypeMismatch = {
+  message: string;
+  provable: boolean;
+  args: [string, string];
+  /** For a definite mismatch: the value and the declared type. */
+  value?: ReturnType<ComputeEngine['box']>;
+  declared?: Type;
+};
+
 /**
  * The per-statement declared-type check: for `let s: string = 42` — a
  * `Declare` carrying BOTH an annotation and an initializer — everything
@@ -3316,7 +3572,7 @@ function constantDeclarationName(
 function declaredTypeMismatch(
   ce: ComputeEngine,
   boxed: ReturnType<ComputeEngine['box']>
-): { message: string; provable: boolean; args: [string, string] } | undefined {
+): DeclaredTypeMismatch | undefined {
   if (!isFunction(boxed, 'Declare')) return undefined;
   // `["Declare", sym, "'type'", {dict}]` — the annotation is positional and
   // optional; without one there is nothing to check against.
@@ -3440,6 +3696,8 @@ function declaredTypeMismatch(
     message: hint === undefined ? lead : `${lead}. ${hint}`,
     provable: true,
     args: [declaredText, valueText],
+    value,
+    declared: declared.type,
   };
 }
 

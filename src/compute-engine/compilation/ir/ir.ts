@@ -236,30 +236,47 @@ export type IRType = {
   readonly mayMiss?: true;
 };
 
-/** The kind of an arm of a sum (`IRType.arms`), by which the code tells it
- *  apart from the others (`sum.is.<kind>`): one number arm (a real, or an
- *  integer when no arm is a real), a boolean, a string and a flat
- *  numeric list. `undefined`: a
- *  value of the type `t` is not an arm of a sum (a record, a
- *  complex number, a colour, `Nothing`). */
-export type SumKind = 'number' | 'boolean' | 'string' | 'list';
+/** The kinds a JavaScript sum can distinguish. A structured arm keeps
+ *  its field layout. Only fields with their public representation can
+ *  cross a sum boundary without a conversion at the return site. */
+export type SumKind =
+  | 'number'
+  | 'boolean'
+  | 'string'
+  | 'list'
+  | 'tuple'
+  | 'dictionary'
+  | `nominal:${string}`;
 
 export function sumArm(t: FieldType): SumKind | undefined {
-  if (
-    t.opaque !== undefined ||
-    t.engine !== undefined ||
-    t.fields !== undefined
-  )
-    return undefined;
+  if (t.opaque !== undefined || t.engine !== undefined) return undefined;
+  if (t.fields !== undefined) {
+    if (
+      !isRecord(t) ||
+      !t.fields.every(
+        (f) =>
+          f.opaque === undefined &&
+          f.shape.length === 0 &&
+          ['integer', 'real', 'boolean', 'string'].includes(f.lane)
+      )
+    )
+      return undefined;
+    if (t.nominal !== undefined && t.names) return `nominal:${t.nominal}`;
+    if (t.head === 'Dictionary') return 'dictionary';
+    return t.head === 'Tuple' || t.nominal !== undefined ? 'tuple' : undefined;
+  }
   if (t.shape.length > 0)
-    return t.shape.length === 1 && isSubLane(t.lane, 'real')
+    return t.shape.length === 1 &&
+      (isSubLane(t.lane, 'real') || t.lane === 'boolean' || t.lane === 'string')
       ? 'list'
       : undefined;
   if (t.lane === 'real' || t.lane === 'integer') return 'number';
   return t.lane === 'boolean' || t.lane === 'string' ? t.lane : undefined;
 }
 
-const SUM_ORDER: readonly SumKind[] = ['number', 'boolean', 'string', 'list'];
+const SUM_ORDER: readonly SumKind[] = [
+  'number', 'boolean', 'string', 'list', 'tuple', 'dictionary',
+];
 
 /** The arms of the type `t`: those of a sum, or `t` when it is an arm
  *  itself; `undefined` for any other type. */
@@ -267,6 +284,7 @@ function armsOf(t: IRType): readonly FieldType[] | undefined {
   if (t.lane === 'sum') return t.shape.length === 0 ? t.arms : undefined;
   const kind = sumArm(t);
   if (kind === undefined) return undefined;
+  if (isRecord(t)) return [t];
   if (kind !== 'list') return [scalarType(t.lane)];
   // A length value local to the branch cannot escape into the sum.
   const n = t.shape[0];
@@ -279,8 +297,26 @@ function armsOf(t: IRType): readonly FieldType[] | undefined {
 export function sumOf(a: IRType, b: IRType): IRType | undefined {
   const [x, y] = [armsOf(a), armsOf(b)];
   if (x === undefined || y === undefined) return undefined;
-  const arms = SUM_ORDER.flatMap<FieldType>((kind) => {
-    const of = [...x, ...y].filter((t) => sumArm(t) === kind);
+  // A list test cannot tell element types apart (even an empty list
+  // has to select one arm). Only integer and real share a representation.
+  const l = x.find((r) => sumArm(r) === 'list');
+  const m = y.find((r) => sumArm(r) === 'list');
+  if (l && m && !isSubLane(l.lane, m.lane) && !isSubLane(m.lane, l.lane))
+    return undefined;
+  // Each named tuple has its own kind, even when two constructors
+  // declare the same fields. Keep the order independent of branch order.
+  const all = [...x, ...y];
+  const named = new Set<SumKind>();
+  for (const r of all)
+    if (r.nominal !== undefined && r.names) named.add(sumArm(r)!);
+  for (const r of x) {
+    if (!isRecord(r)) continue;
+    const s = y.find((a) => sumArm(a) === sumArm(r));
+    if (s && !sameFields(r, s)) return undefined;
+  }
+  const order = named.size ? [...SUM_ORDER, ...[...named].sort()] : SUM_ORDER;
+  const arms = order.flatMap<FieldType>((kind) => {
+    const of = all.filter((t) => sumArm(t) === kind);
     if (of.length === 0) return [];
     const arm = of.find((t) => t.lane === 'real') ?? of[0];
     // A list test selects the kind. The array carries its length when

@@ -977,7 +977,8 @@ the `filter` that `Unique` of numbers is ("Lists"), with `text.eq` as its test
 (CE-1574). The elements of a list result are JavaScript strings. Declined (the
 remedy is the interpreter): `Max`, `Contains`, `IndexOf`, `Find`, `Reduce` and
 `Fold` of a list of strings; an element-wise operation on one; a list of strings
-in an `If`, a `Loop` or a user function that is not inlined; a list of lists of
+in an `If`, a `Loop` or a user function that is not inlined, except as an
+arm of a sum ("Sum values"); a list of lists of
 strings; an input list returned as the result. A field of a record (a `list`
 instruction of the lane `record`) and an argument of a function of the host
 (`call.host<k>`) hold a list of strings as it is: the host receives its `List`
@@ -4321,20 +4322,40 @@ A value whose type is known only when the code runs (CE-2563; the contract is in
 JavaScript only, not in the `bigint` or the interval mode (`sums` of
 `lower.ts`).
 
-**The type.** The lane `sum`, with `IRType.arms`: two to four arms of distinct
+**The type.** The lane `sum`, with `IRType.arms`: two or more arms of distinct
 kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and `integer`,
-`boolean`, `string`, `list`), in that order. A list arm retains its numeric lane
+`boolean`, `string`, `list`, `tuple`, `dictionary`, then named tuple types
+ordered by registry key). A list arm retains its element lane
 and either a fixed length or a `carried` length, as for a record field.
-List literals and the plain arrays produced by `build` and `filter`
-qualify. A conditional qualifies when both branches do (`plainChoices`).
+A flat list of numbers, booleans or text qualifies when it is a literal
+or a plain array produced by `build`, `filter` or a text list maker.
+`stringListRefusal()` allows a string list to leave a branch as a sum
+and checks its readers after `sum.take.list`. A conditional qualifies when both branches do (`plainChoices`).
 Numeric shape alone cannot prove the representation of a host value.
 When `sumOf()` merges two list arms it keeps a common width or carries
-the length, and widens the element lane to real if either list needs it.
+the length. The element lanes must agree, except that integer and real
+widen to real. No test inspects the list elements.
 A length value local to the producing branch cannot appear in the sum type.
 After narrowing, `sum.length` reads the array length and `sum.take.list`
 uses it as the dimension. The verifier checks that both read the same value.
-The value of a sum is the
-value of its arm: the printers emit nothing for it. An arm is a subtype of its
+
+At a join with another kind, a tuple literal becomes a record even if its
+fields fit a vector. Each record arm has a single layout of numeric,
+boolean or string fields. `sum.take.record` recovers it after a test.
+With one object arm, `sum.is.object` recognizes it. When a test must
+distinguish object arms, `sum.is.nominal` compares the registry key in a
+private JavaScript `WeakMap`. A dictionary has no key (`sum.is.dictionary`).
+A constructor tags its fresh object. When a named record from another
+source enters a sum, `useAsArm` copies the declared fields before tagging
+the copy. The host can pass the same object at two nominal types.
+
+A positional tuple alone among arrays uses
+`sum.is.list`. When a list is also possible, `sum.is.tuple` and
+`sum.is.untagged` use a private JavaScript `WeakSet`. The printer marks
+positional tuples at construction only in programs with such tests.
+An explicit discharge tests all coordinates for NaN in the point arm.
+
+A sum carries the value of its arm unchanged. An arm is a subtype of its
 sum and a sum of the sums that have its arms (`isSubType()`), and `joinType()`
 of a sum and a subtype is the sum; so a move needs no operation. `sumOf()` makes
 the sum of two types that do not join.
@@ -4363,7 +4384,7 @@ the two arms where `joinType()` gives nothing. A conditional that is not
 admitted declines as before ("arms of two types"). A local declared with a union
 of scalar kinds (`Binding.sum`, from `declaredSum(t, 'scalar')` in
 `lower-context.ts`) joins the same way after a conditional that writes it. For
-function results, `declaredSum(t, 'result')` also allows one flat numeric list.
+function results, `declaredSum(t, 'result')` also allows one flat list of scalars.
 A plain list or open vector carries its width. The body must prove the
 declared element type and any fixed width.
 

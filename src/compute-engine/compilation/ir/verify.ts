@@ -368,12 +368,19 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         if (i.op.startsWith('sum.')) {
           const [t, out] = [type(i.args[0]), type(i.out)];
           if (
-            i.args.length !== 1 ||
+            (i.op === 'sum.is.nominal'
+              ? i.args.length !== 2 || !equal(type(i.args[1]), scalarType('string'))
+              : i.args.length !== 1) ||
             (t.lane === 'sum' || (t.lane === 'held' && i.op === 'sum.absent')
               ? t.shape.length !== 0
               : sumArm(t) === undefined)
           )
             fail(`${i.op}: its operand is ${typeToString(t)}`);
+          if (i.op === 'sum.take.record') {
+            if (!isRecord(out) || !isSubType(out, t, constant))
+              fail('sum.take.record: expected a record arm');
+            return;
+          }
           if (i.op === 'sum.length') {
             if (!(t.arms ?? [t]).some((a) => sumArm(a) === 'list'))
               fail('sum.length: expected a list alternative');

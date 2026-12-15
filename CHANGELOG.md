@@ -2,6 +2,22 @@
 
 ### New Features
 
+- **JavaScript can distinguish named tuple types with identical fields**
+  (#638). If a function returns `Pt(1, 3)` or `Vec(1, 3)`, `v is Pt`
+  recognizes only the point, even when both types use the names `x` and
+  `y`. A choice can also include a dictionary with those same keys.
+
+- **JavaScript now compiles choices between a scalar and a list of
+  booleans or strings** (#638). For example, a function can return
+  `0` or `["a", "b"]`. After testing `v is list`, a caller can join
+  the strings or read the list length.
+
+- **JavaScript now compiles choices involving tuples and dictionaries**
+  (#638). A function can return a point or `false`, and callers can test
+  the result before reading a field. Even when `(1, 3)` and `[1, 3]` both
+  reach the same test, `v is tuple` distinguishes them. Both still return
+  ordinary JavaScript arrays.
+
 - **JavaScript can now compile functions that read, build and transform
   recursive trees** (#638). With
   `type alias tree = integer<0..0> | list<type tree>`, you can bind a tree
@@ -12,6 +28,13 @@
   `[[0, 0], [0, 0]]` for a tree with two leaves.
 
 ### Improvements
+
+- **Epsil now offers a quick fix when a list is written where a tuple is
+  expected.** With `function move(p: tuple<real, real>)`, the error on
+  `move([0, 0])` now has the note "a tuple is written with parentheses" and a
+  fix that rewrites the call as `move((0, 0))`. The same fix applies to a
+  declaration, `let p: tuple<real, real> = [1, 2]`, and to an assignment,
+  `p = [1, 2]`.
 
 - **JavaScript now compiles `Reverse`, `Take`, `Drop`, `Rest` and `Most` on
   lists of mixed results** (#638). For example, let `L` be

@@ -284,7 +284,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
    *  `boolean`, `string`). The test is decided at each arm as the static
    *  type decides it: decided the same at every arm, it is a constant;
    *  otherwise it is the test that the value is of an arm where it holds
-   *  (`sum.is.<kind>`), the one place where compiled code tests a type.
+   *  (`sum.is.<kind>`).
    *  An arm that neither proves nor excludes `T` (`x is integer` at an arm
    *  `real`) declines. */
   const sumTest = (
@@ -301,14 +301,16 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
         e,
         'a type test of a possibly absent element: use AssertPresent or Coalesce first'
       );
-    const top: Record<SumKind, Type> = {
+    const top: Partial<Record<SumKind, Type>> = {
       number: 'number',
       boolean: 'boolean',
       string: 'string',
       list: 'list',
+      tuple: 'tuple',
+      dictionary: 'dictionary',
     };
     const kindOf = (m: Type): SumKind | undefined =>
-      (Object.keys(top) as SumKind[]).find((k) => isSubtype(m, top[k]));
+      (Object.keys(top) as SumKind[]).find((k) => isSubtype(m, top[k]!));
     // Follow a residual sum back to the producer or parameter whose
     // static type describes all the original arms.
     const proven = (u: V): Type | undefined => {
@@ -329,14 +331,18 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     const armType = (k: SumKind): Type => {
       const of = split ? members.filter((m) => kindOf(m) === k) : [];
       return of.length === 0
-        ? top[k]
+        ? top[k]!
         : of.length === 1
           ? of[0]
           : { kind: 'union', types: of };
     };
-    const kinds = cx.type(v).arms!.map((a) => sumArm(a)!);
-    const verdicts = kinds.map((k) => {
-      const t = armType(k);
+    const arms = cx.type(v).arms!;
+    const kinds = arms.map((a) => sumArm(a)!);
+    const verdicts = kinds.map((k, i) => {
+      const arm = arms[i];
+      const t =
+        arm.nominal !== undefined ? valueTypeOf(e, arm, undefined) : armType(k);
+      if (t === undefined) return undefined;
       return isSubtype(t, settled.type)
         ? true
         : !typesOverlap(t, settled.type)
@@ -354,8 +360,23 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     }
     const yes = kinds.filter((_, i) => verdicts[i] === true);
     cx.sumTests.set(e, { name, v, kinds: yes });
+    const tuple = kinds.includes('tuple');
+    const objects = arms.filter((a) => a.names).length;
+    const test = (k: SumKind) => {
+      const arm = arms[kinds.indexOf(k)];
+      const bool = scalarType('boolean');
+      if (arm.names) {
+        if (objects === 1) return b.op('sum.is.object', [v], bool);
+        if (arm.nominal === undefined) return b.op('sum.is.dictionary', [v], bool);
+        const key = b.constant(arm.nominal, 'string');
+        return b.op('sum.is.nominal', [v, key], bool);
+      }
+      if (k === 'tuple' && !kinds.includes('list')) k = 'list';
+      else if (k === 'list' && tuple) return b.op('sum.is.untagged', [v], bool);
+      return b.op(`sum.is.${k}`, [v], bool);
+    };
     return yes
-      .map((k) => b.op(`sum.is.${k}`, [v], scalarType('boolean')))
+      .map(test)
       .reduce((x, y) => b.op('or', [x, y], scalarType('boolean')));
   };
 

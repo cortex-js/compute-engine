@@ -176,6 +176,10 @@ function expectDeclines(
 describe('making a record', () => {
   const ce = engine();
 
+  test('an If can return two nominal types with the same fields', () => {
+    expectAgrees(ce, ['If', ['Greater', 't', 0], ['A', 't'], ['B', 't']]);
+  });
+
   test('the constructor of a named tuple type: an object at run()', () => {
     const r = expectAgrees(ce, ['f', 't']);
     expect(r.run({ t: 1 })).toEqual({ x: Math.cos(1), y: Math.sin(1) });
@@ -353,14 +357,6 @@ describe('a record declines', () => {
     // `fillPaint` is `string | color | nothing`: a filled and an unfilled
     // circle are one record type, whose field is copied, not read.
     expectAgrees(ce, ['twoTypes', 't']);
-  });
-
-  test('an If whose arms give records of two nominal types of the same fields', () => {
-    expectDeclines(
-      ce,
-      ['If', ['Greater', 't', 0], ['A', 't'], ['B', 't']],
-      /arms of two types/
-    );
   });
 
   test('a variant of a sum type (its tag is a value at run time)', () => {

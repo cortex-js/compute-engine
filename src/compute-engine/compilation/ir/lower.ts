@@ -212,6 +212,7 @@ import {
   stringOf,
   textList,
   textOrder,
+  TEXT_LIST_MAKERS,
 } from './lower-strings.js';
 import {
   COLOR_CONSTRUCTORS,
@@ -1152,12 +1153,15 @@ function lowerOnce(
   // A conditional can feed a later list test only if both branches
   // produce plain arrays. Numeric shape alone cannot exclude host values.
   const plainChoices = new Set<V>();
+  const tupleLiterals = new Set<V>();
   const plainList = (v: V): boolean => {
     if (tuples.has(v)) return false;
     if (plainChoices.has(v)) return true;
     const p = b.producers.get(v);
     return p?.k === 'region'
-      ? p.op === 'build' || p.op === 'filter'
+      ? p.op === 'build' ||
+          p.op === 'filter' ||
+          (type(v).lane === 'string' && TEXT_LIST_MAKERS.includes(p.op))
       : p?.k === 'list' && knownElements.has(v);
   };
   const knownElements = {
@@ -3382,6 +3386,7 @@ function lowerOnce(
             records.literal(e, parts, true, readers.has(e)) ??
             literalListed(e, parts, tuple(e, parts));
           knownElements.set(v, parts);
+          if (sums) tupleLiterals.add(v);
           return v;
         }
         // A record among the elements: the root is a record too.
@@ -6599,6 +6604,21 @@ function lowerOnce(
           x = b.reopen(a.region, () => emptyList(node, 'boolean'));
         else y = b.reopen(c.region, () => emptyList(node, 'boolean'));
       }
+      // A tuple normally uses a vector when its fields share a lane.
+      // In a choice with another kind, keep the literal as a positional
+      // record so that an array of the same width is still a list.
+      if (
+        sum &&
+        tupleLiterals.has(x) !== tupleLiterals.has(y) &&
+        !(tuples.has(x) && tuples.has(y))
+      ) {
+        const positional = (r: Region, v: V) =>
+          b.reopen(r, () =>
+            records.make(node, [...knownElements.get(v)!], undefined, [], 'Tuple')
+          );
+        if (tupleLiterals.has(x)) x = positional(a.region, x);
+        else y = positional(c.region, y);
+      }
       let t = joinType(type(x), type(y));
       // An empty list and a list of lists of reals or integers (an input, a
       // literal, a build; CE-2569): both of the lane `rows`, the empty list
@@ -7368,7 +7388,11 @@ function lowerOnce(
         v = b.op('sum.rest', [n.v], { lane: 'sum', shape: [], arms });
       else {
         const arm = arms[0];
-        const op = sumArm(arm) === 'list' ? 'list' : arm.lane;
+        const op = isRecord(arm)
+          ? 'record'
+          : sumArm(arm) === 'list'
+            ? 'list'
+            : arm.lane;
         // Read the selected array's own length only inside this branch.
         const view =
           arm.shape[0] === 'carried'
@@ -7441,6 +7465,15 @@ function lowerOnce(
       // Desmos restriction of a list of curves). A length made in the arm
       // is not visible in the other arm, and declines.
       const axis = first === undefined ? undefined : tuples.get(first);
+      // The NaN fallback of a partial Which stands for Missing. It
+      // cannot establish a numeric alternative beside a record.
+      if (
+        makeSum &&
+        node.operator === 'Which' &&
+        t !== undefined &&
+        (axis === 0 || isRecord(t))
+      )
+        decline(node, ARMS_OF_TWO_TYPES);
       if (
         node.operator === 'If' &&
         t !== undefined &&
@@ -7607,7 +7640,7 @@ function lowerOnce(
     const t = type(v);
     const scalarSum = t.lane === 'sum' && t.shape.length === 0;
     if (t.lane === 'nothing') decline(node, `\`${node.operator}\` of Nothing`);
-    if (isRecord(t)) {
+    if (isRecord(t) || (scalarSum && t.arms!.some(isRecord))) {
       recordDischarge ??= node;
       absentRecord();
     }
@@ -7657,6 +7690,31 @@ function lowerOnce(
           node,
           `\`${node.operator}\` of a value of type \`${operand.type.toString()}\` on the real lane`
         );
+    }
+    // Only a nonempty positional tuple of all NaNs is a missing point.
+    // A list containing those same numbers is present.
+    const point = scalarSum ? t.arms!.find((a) => a.head === 'Tuple') : t;
+    if (
+      point?.head === 'Tuple' &&
+      isRecord(point) &&
+      point.fields?.length &&
+      point.fields.every((f) => !f.shape.length && isSubLane(f.lane, 'real'))
+    ) {
+      const missing = (r: V) =>
+        point.fields!
+          .map((_, i) => nan(records.field(node, r, i)))
+          .reduce((x, y) => apply(node, 'And', [x, y]));
+      if (!scalarSum) return missing(v);
+      const op = t.arms!.some((a) => sumArm(a) === 'list')
+        ? 'sum.is.tuple'
+        : 'sum.is.list';
+      return branch(
+        node,
+        b.op(op, [v], scalarType('boolean')),
+        () => missing(b.op('sum.take.record', [v], fieldValueType(point))),
+        () => b.op('sum.absent', [v], scalarType('boolean')),
+        true
+      )!;
     }
     if (scalarSum || (t.lane === 'held' && t.shape.length === 0))
       return b.op('sum.absent', [v], scalarType('boolean'));
