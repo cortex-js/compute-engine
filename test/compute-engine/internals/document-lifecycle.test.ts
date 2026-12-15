@@ -1510,10 +1510,14 @@ describe('the result of a recursive function with no stated result', () => {
 
 describe('Document type policy', () => {
   const fromCallSites: DocumentTypePolicy = ({ definitions }) =>
-    new Map(definitions.flatMap((row) => {
-      const type = row.callSiteTypes?.[0];
-      return type === undefined ? [] : [[row.id, { formalTypes: { [row.params[0]]: type } }]];
-    }));
+    new Map(
+      definitions.flatMap((row) => {
+        const type = row.callSiteTypes?.[0];
+        return type === undefined
+          ? []
+          : [[row.id, { formalTypes: { [row.params[0]]: type } }]];
+      })
+    );
 
   function document() {
     const ce = new ComputeEngine();
@@ -1522,7 +1526,9 @@ describe('Document type policy', () => {
     return {
       ce,
       prepare(rows: DocumentSourceRow[], typePolicy = fromCallSites) {
-        return imports.prepare(rows, latexSyntax(ce), undefined, { typePolicy });
+        return imports.prepare(rows, latexSyntax(ce), undefined, {
+          typePolicy,
+        });
       },
       dispose() {
         imports.dispose();
@@ -1543,7 +1549,10 @@ describe('Document type policy', () => {
         return {
           contracts: [...revision.promotedContracts!],
           type: String(doc.ce.expr('f', { scope: revision.scope }).type),
-          diagnostics: [...revision.rowErrors].map(([id, error]) => [id, error.json]),
+          diagnostics: [...revision.rowErrors].map(([id, error]) => [
+            id,
+            error.json,
+          ]),
           value: doc.ce.expr('v', { scope: revision.scope }).evaluate().json,
         };
       } finally {
@@ -1560,7 +1569,9 @@ describe('Document type policy', () => {
         try {
           const result = prepare(editing, argument);
           expect(result).toEqual(prepare(fresh, argument));
-          expect(result.contracts).toEqual([['f', { formalTypes: { p: expectedType } }]]);
+          expect(result.contracts).toEqual([
+            ['f', { formalTypes: { p: expectedType } }],
+          ]);
           expect(result.diagnostics.map(([id]) => id)).toEqual(['bad']);
           expect(result.value).toEqual(expectedValue);
         } finally {
@@ -1587,7 +1598,9 @@ describe('Document type policy', () => {
       expect(revision.promotedContracts!.get('g')).toEqual({
         formalTypes: { q: 'tuple<real, real>' },
       });
-      expect(doc.ce.expr('v', { scope: revision.scope }).evaluate().json).toBe(5);
+      expect(doc.ce.expr('v', { scope: revision.scope }).evaluate().json).toBe(
+        5
+      );
     } finally {
       revision.dispose();
       doc.dispose();
@@ -1596,22 +1609,26 @@ describe('Document type policy', () => {
 
   test('backs out contracts that invalidate a definition or formula and keeps independent ones', () => {
     const doc = document();
-    const revision = doc.prepare([
-      { id: 'f', latex: 'f(p)=p' },
-      { id: 'plot', latex: 'f(2)' },
-      { id: 'g', latex: 'g(p)=p' },
-      { id: 'a', latex: 'a=g(2)' },
-      { id: 'h', latex: 'h(p)=p+1' },
-      { id: 'b', latex: 'b=h(2)' },
-      { id: 'k', latex: 'k(q)=q', formalTypes: { q: 'integer' } },
-      { id: 'r', latex: 'r(q)=q+1' },
-    ], () => new Map<string, DocumentRowTypeContract>([
-      ['f', { formalTypes: { p: 'tuple<real, real>' } }],
-      ['g', { formalTypes: { p: 'tuple<real, real>' } }],
-      ['h', { formalTypes: { p: 'real' } }],
-      ['k', { formalTypes: { q: 'string' } }],
-      ['r', { formalTypes: { q: 'real' }, resultType: 'string' }],
-    ]));
+    const revision = doc.prepare(
+      [
+        { id: 'f', latex: 'f(p)=p' },
+        { id: 'plot', latex: 'f(2)' },
+        { id: 'g', latex: 'g(p)=p' },
+        { id: 'a', latex: 'a=g(2)' },
+        { id: 'h', latex: 'h(p)=p+1' },
+        { id: 'b', latex: 'b=h(2)' },
+        { id: 'k', latex: 'k(q)=q', formalTypes: { q: 'integer' } },
+        { id: 'r', latex: 'r(q)=q+1' },
+      ],
+      () =>
+        new Map<string, DocumentRowTypeContract>([
+          ['f', { formalTypes: { p: 'tuple<real, real>' } }],
+          ['g', { formalTypes: { p: 'tuple<real, real>' } }],
+          ['h', { formalTypes: { p: 'real' } }],
+          ['k', { formalTypes: { q: 'string' } }],
+          ['r', { formalTypes: { q: 'real' }, resultType: 'string' }],
+        ])
+    );
     try {
       expect(revision.rowErrors.size).toBe(0);
       expect([...revision.promotedContracts!]).toEqual([
@@ -1637,10 +1654,11 @@ describe('Document type policy', () => {
         { id: 'g', latex: 'g(q)=q+1' },
         { id: 'v', latex: 'v=g(2)' },
       ],
-      () => new Map([
-        ['f', { formalTypes: { p: 'real' } }],
-        ['g', { formalTypes: { q: 'real' } }],
-      ])
+      () =>
+        new Map([
+          ['f', { formalTypes: { p: 'real' } }],
+          ['g', { formalTypes: { q: 'real' } }],
+        ])
     );
     try {
       const { ce } = doc;
@@ -2066,6 +2084,29 @@ describe('call-site types', () => {
       expect(formulaCallSiteTypes(['\\sum_{t=1}^{3} g(t)']).g).toEqual([
         'real',
       ]);
+    });
+
+    test('read the arguments of a call in a field definition', () => {
+      // `c` reads the axis `t`, so it is a field. The arguments that do not
+      // read an axis or a field value give evidence.
+      expect(
+        formulaCallSiteTypes([], {
+          c: ['Add', ['P', 't', ['Tuple', 1, 0]], ['g', ['Tuple', 1, 2]]],
+        })
+      ).toMatchObject({
+        P: ['number', 'tuple<real, real>'],
+        g: ['tuple<real, real>'],
+      });
+      expect(formulaCallSiteTypes([], { c: ['g', 't'] }).g).toEqual([
+        undefined,
+      ]);
+      // `V` is a field value: an argument that reads it is open.
+      expect(
+        formulaCallSiteTypes([], {
+          V: ['Add', 'x', 1],
+          c: ['Add', 't', ['g', 'V']],
+        }).g
+      ).toEqual([undefined]);
     });
 
     test('read each row in a scope of its own', () => {
