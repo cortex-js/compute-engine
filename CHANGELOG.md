@@ -55,6 +55,10 @@
 
 ### Resolved Issues
 
+- **An unresolved derivative keeps the argument of the call** (CE-3015).
+  In Epsil, with `let y = 3; let g = (t) => D(D(y * t^3), t)`, the calls
+  `g(2)` and `g(3)` used to give the same symbolic derivative. Each now
+  retains its own point, so `g(3) - g(2)` no longer simplifies to zero.
 - **Named arguments work through a union of function signatures**
   (CE-2952). A variable, a parameter or a record field can have a type such
   as `((x: number, y: number) -> integer) | ((x: number, y: number) -> string)`.

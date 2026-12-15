@@ -5821,9 +5821,9 @@ type CalculusState = 'evaluated' | 'held' | 'unknown';
 
 /**
  * Classify a call result on the first calculus query. Only a definitely
- * evaluated node may be evaluated again after choosing its variable. Only
- * a definitely held node may be wrapped at a point: wrapping an evaluated
- * derivative that stayed symbolic can recurse indefinitely under .N().
+ * evaluated node may be evaluated again after choosing its variable.
+ * A held node or a derivative that stayed symbolic after evaluation
+ * keeps the argument of the call as its point.
  *
  * An operator can share a subtree across roles. Visit it once per state
  * and treat conflicting occurrences as unknown.
@@ -6051,14 +6051,13 @@ type DerivativePoint = {
 };
 
 /**
- * A held derivative, series or indefinite integral at the arguments of
+ * A derivative, held series or held indefinite integral at the arguments of
  * the call, as `.subs()` writes it (`valueAtPoint()`, `boxed-function.ts`).
  * For example, the antiderivative in `t` at 2 is
  * `EvaluateAt(Function(Integrate(f, Limits(t)), t), 2)`. A definite
  * integral binds a dummy variable, so only its bounds and other free
  * names undergo substitution. Return the point form for a parameter and
- * `undefined` otherwise. The caller passes only a node that the call did
- * not evaluate (`calculusStateOf()`). `ops` are the operands of `app`
+ * `undefined` otherwise. `ops` are the operands of `app`
  * after the replacement of the other names. `written` is the node before
  * the capture-avoiding replacement renamed its variable (`app` itself when
  * it did not): its variable tells which parameter it is.
@@ -6071,10 +6070,9 @@ type DerivativePoint = {
  * once `u` holds `1`, not `12`. It now gives `12` when the branch is taken,
  * as `(t) ↦ D(y·t^2, t)` applied to `2` does.
  *
- * A `D` that the call evaluated is left as it is: it stayed a `D` because
- * its derivative cannot be worked out (`D(D(y·t^3), t)`, whose inner `D`
- * chooses no variable), and its value at the point would be the same `D`
- * again, at each evaluation of the point.
+ * A derivative that could not be computed also needs its point. Without
+ * it, g(3) - g(2) cancels to zero for g(t) = D(D(y*t^3), t). EvaluateAt
+ * stops when applying the literal returns the same point again.
  *
  * A variable is a parameter when the scope around the `D` binds its name to
  * the parameter (`sameBindingDef`), and no binder between the root of the
@@ -6747,7 +6745,9 @@ function bindingKeyedSubs(
     if (replaced !== undefined) return replaced;
     if (isCalculusNodeWithVariable(app)) {
       const written = writtenNode(app);
-      if (kept?.has(app) || kept?.has(written) || stateOf(written) !== 'held')
+      if (kept?.has(app) || kept?.has(written)) return undefined;
+      const state = stateOf(written);
+      if (state !== 'held' && !(state === 'evaluated' && app.operator === 'D'))
         return undefined;
       return calculusAtArgument(
         (points ??= new Map()),
