@@ -87,6 +87,14 @@
   order greater than 0. At a negative order that is not an integer,
   `BesselJ(-1/2, 0)` is `ComplexInfinity`.
 
+- **`GammaRegularized(a, z0, z1)` and `Gamma(a, z0, z1)` evaluate
+  exactly where both of their two-operand terms do** (CE-1851).
+  `GammaRegularized(2, 1, 3)` stayed unevaluated, although
+  `GammaRegularized(2, 1) - GammaRegularized(2, 3)` was `2/e - 4/e^3`;
+  it is now that value, and `Gamma(2, 0, 1)` is `1 - 2/e`. A call with
+  a term that has no closed form, such as `GammaRegularized(1/3, 1, 4)`,
+  stays unevaluated.
+
 ## 0.223.0 _2026-12-14_
 
 ### New Features

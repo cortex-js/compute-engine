@@ -101,9 +101,24 @@ function atWorkingPrecision(
 }
 
 /**
+ * The exact value of `term`, a call of a special function at exact operands:
+ * a finite number, or a finite closed form with no free variable
+ * (`Q(2, 1) = 2/e`). `undefined` where the call does not fold, that is where
+ * its value still holds its own operator (`Q(1/2, 1)` stays a call).
+ */
+function folded(term: Expression): Expression | undefined {
+  const value = term.evaluate();
+  if (value.isFinite !== true) return undefined;
+  if (isNumber(value)) return value;
+  if (value.unknowns.length > 0 || value.has(term.operator)) return undefined;
+  return value;
+}
+
+/**
  * The difference of two terms of a special function, `terms[0] - terms[1]`.
  *
- * An exact call answers only where both terms fold to exact numbers. A call
+ * An exact call answers only where both terms fold to an exact number or an
+ * exact closed form (`GammaRegularized(2, 1, 3) = 2/e - 4/e^3`). A call
  * with a float operand, or under `.N()`, subtracts the two values at a
  * precision raised by the digits that the subtraction cancels (the larger term
  * over the difference), plus a margin, and declines (`undefined`) where that
@@ -125,15 +140,8 @@ export function evaluateDifference(
   if (!shouldNumericize(options.numericApproximation, ...ops)) {
     const exact = build(ops);
     if (exact === undefined) return undefined;
-    const upper = exact[0].evaluate();
-    const lower = exact[1].evaluate();
-    if (
-      !isNumber(upper) ||
-      !isNumber(lower) ||
-      upper.isFinite !== true ||
-      lower.isFinite !== true
-    )
-      return undefined;
+    const [upper, lower] = exact.map((term) => folded(term));
+    if (upper === undefined || lower === undefined) return undefined;
     // `.sub()` of two exact literals is a float.
     return ce.function('Subtract', [upper, lower]).evaluate();
   }
