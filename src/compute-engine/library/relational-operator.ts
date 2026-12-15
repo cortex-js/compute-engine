@@ -1421,9 +1421,8 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
     // `evaluate` handler only reduces when all three operands are concrete
     // integers, so a non-integer operand simply stays unevaluated.
     signature: '(number, number, modulo: number) -> boolean',
-    evaluate: (ops, { engine: ce }) => {
+    evaluate: (ops, { engine: ce, numericApproximation, expression }) => {
       if (ops.length < 3) return undefined;
-      const [lhs, rhs, modulo] = ops;
       // Congruence is integer arithmetic. Use bigint so it works under the
       // bignum-preferred default precision (where `.value` is not a JS
       // number), and reduce with a floored modulo so negatives are handled
@@ -1432,20 +1431,60 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       // gate is needed because `toBigint` rounds a non-integer: without it
       // `Congruent(Sqrt(2), 0, 3)` read `Sqrt(2)` as `1` and gave `False`.
       if (ops.some((x) => x.isInteger !== true)) return undefined;
-      const m = toBigint(modulo);
+      // Under `.N()` the operands arrive as floats, whose digits after the
+      // working precision are rounded, so their residues are not those of
+      // the integers: `Congruent(2^2000, 4, 7).N()` gave False, and
+      // `Congruent(2^(3^20), 2, 7).N()` an internal error. When the three
+      // original operands are transitively pure, an inexact operand is
+      // read in its original form instead, as `.evaluate()` reads it. All
+      // three must be pure, because an operand that assigns a symbol
+      // (`Congruent(x, Assign(x, 1), 7)`) changes the value of its sibling
+      // between the first evaluation and a second one.
+      const originals =
+        numericApproximation &&
+        isFunction(expression) &&
+        expression.ops.length === ops.length &&
+        expression.ops.every((x) => isTransitivelyPure(x))
+          ? expression.ops
+          : undefined;
+      // The residue of `x` modulo `mAbs`, or the integer value of `x` when
+      // `mAbs` is undefined. `toBigint` reads a concrete integer literal;
+      // when it declines (e.g. `2^(3^20)`, whose value can't be
+      // materialized), the modular walker reduces in ℤ/mℤ without forming
+      // the integer. A float whose integer digits are not all significant
+      // has rounded low digits, and `toBigint` cannot print one with ~10⁹
+      // digits: it gives no value.
+      const read = (x: Expression, mAbs?: bigint): bigint | null => {
+        if (isNumber(x) && !x.isExact && !floatHoldsInteger(x, ce.precision))
+          return null;
+        const v = toBigint(x);
+        if (v !== null)
+          return mAbs === undefined ? v : ((v % mAbs) + mAbs) % mAbs;
+        return mAbs === undefined ? null : reduceModulo(x, mAbs);
+      };
+      // An original is evaluated exactly, as `.evaluate()` does, and its
+      // value is read; the original as written is not given to
+      // `reduceModulo()`, which reads an operator by its name and would
+      // miss a user definition that shadows `Power`. An exact value that is
+      // not an integer (`10^20 + 1/3`, whose float at 21 digits is the
+      // integer `10^20`) leaves the call unevaluated. The float is the
+      // fallback when the exact value gives no residue.
+      const readOperand = (i: number, mAbs?: bigint): bigint | null => {
+        const x = ops[i];
+        const original = originals?.[i];
+        if (original === undefined || (isNumber(x) && x.isExact))
+          return read(x, mAbs);
+        const exact = original.evaluate();
+        if (exact.isInteger === false) return null;
+        const v = exact.isInteger === true ? read(exact, mAbs) : null;
+        return v ?? read(x, mAbs);
+      };
+      const m = readOperand(2);
       if (m === null || m === 0n) return undefined;
       const mAbs = m < 0n ? -m : m;
-      // Reduce each side to its canonical residue in [0, mAbs). `toBigint`
-      // handles concrete integer literals directly; when it declines (e.g.
-      // `2^(3^20)`, whose value can't be materialized), fall back to the
-      // modular walker, which reduces in ℤ/mℤ without forming the integer.
-      const reduce = (x: Expression): bigint | null => {
-        const v = toBigint(x);
-        if (v !== null) return ((v % mAbs) + mAbs) % mAbs;
-        return reduceModulo(x, mAbs);
-      };
-      const a = reduce(lhs);
-      const b = reduce(rhs);
+      // Reduce each side to its canonical residue in [0, mAbs).
+      const a = readOperand(0, mAbs);
+      const b = readOperand(1, mAbs);
       if (a === null || b === null) return undefined;
       return a === b ? ce.True : ce.False;
     },
@@ -2992,6 +3031,19 @@ function inequalityEq(
   }
 
   return undefined;
+}
+
+/** True when every digit of the integer part of the real float `x` is
+ * significant: at most `precision` digits for a big decimal, and at most
+ * `Number.MAX_SAFE_INTEGER` in magnitude for a machine number. False for a
+ * value that is not finite. */
+function floatHoldsInteger(x: Expression, precision: number): boolean {
+  const b = x.bignumRe;
+  if (b !== undefined) {
+    if (!b.isFinite()) return false;
+    return b.isZero() || b.exponent + b._digitCount() <= precision;
+  }
+  return Math.abs(x.re) <= Number.MAX_SAFE_INTEGER;
 }
 
 /** True when `expr` is an application of a scoped operator (`Sum`,

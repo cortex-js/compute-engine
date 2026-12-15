@@ -1,6 +1,7 @@
 import { engine as ce } from '../../utils';
 import { ComputeEngine } from '../../../src/compute-engine';
 import { compile } from '../../../src/compute-engine/compilation/compile-expression';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 /**
  * Verified (independent bigint) reference values used below:
@@ -77,9 +78,9 @@ describe('Mod — modular reduction of large integers', () => {
   test('Negate of a huge symbolic power (floored)', () => {
     // -(2^(3^20)) mod 100 = -52 floored to [0,100) = 48
     const N = ['Power', 3, 20];
-    expect(ce.box(['Mod', ['Negate', ['Power', 2, N]], 100]).evaluate().json).toEqual(
-      48
-    );
+    expect(
+      ce.box(['Mod', ['Negate', ['Power', 2, N]], 100]).evaluate().json
+    ).toEqual(48);
   });
 
   test('negative divisor keeps floored sign convention', () => {
@@ -121,6 +122,71 @@ describe('Congruent — modular congruence of large integers', () => {
     expect(
       ce.parse('2^{3^{20}} \\equiv 53 \\pmod{100}').evaluate().symbol
     ).toEqual('False');
+  });
+
+  // CE-1976: under `.N()` the float of `2^(3^20)` threw an internal error
+  // ("Invalid string length"), and the float of `2^2000`, rounded to the
+  // working precision, gave the residue of the rounded value. The pure
+  // operands are read exactly, as `.evaluate()` reads them.
+  test('N() reads a pure operand exactly', () => {
+    const big = ['Power', 2, ['Power', 3, 20]];
+    expect(ce.box(['Congruent', big, 52, 100]).N().symbol).toEqual('True');
+    expect(ce.box(['Congruent', big, 2, 7]).N().symbol).toEqual('False');
+    // 2^2000 mod 7 = 4 (2^3 ≡ 1 and 2000 ≡ 2 mod 3)
+    expect(ce.box(['Congruent', ['Power', 2, 2000], 4, 7]).N().symbol).toEqual(
+      'True'
+    );
+    expect(ce.box(['Congruent', ['Power', 2, 2000], 3, 7]).N().symbol).toEqual(
+      'False'
+    );
+  });
+
+  test('N() of a pure operand that is not an integer stays unevaluated', () => {
+    // The float of 10^20 + 1/3 at 21 digits is the integer 10^20
+    const e = ce.box([
+      'Congruent',
+      ['Add', ['Power', 10, 20], ['Rational', 1, 3]],
+      ['Power', 10, 20],
+      7,
+    ]);
+    expect(e.N().symbol).not.toEqual('True');
+  });
+
+  test('N() does not read an operand again after a sibling assigns it', () => {
+    const engine = new ComputeEngine();
+    engine.declare('x', { type: 'integer', value: 0 });
+    const e = engine.box([
+      'Congruent',
+      'x',
+      ['Block', ['Assign', 'x', 1], 1],
+      7,
+    ]);
+    expect(e.N().symbol).toEqual('False');
+  });
+
+  test('N() reads the value of a user function that shadows Power', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      'function Power(x, y) { x + y }\nN(Congruent(Power(2, 3), 5, 7))'
+    );
+    expect(r.value.toString()).toEqual('"True"');
+  });
+
+  test('a float with more digits than the precision stays unevaluated', () => {
+    const f = ce.box(['Power', 2, 2000]).N();
+    expect(ce.box(['Congruent', f, 4, 7]).evaluate().operator).toEqual(
+      'Congruent'
+    );
+    const h = ce.box(['Power', 2, ['Power', 3, 20]]).N();
+    expect(ce.box(['Congruent', h, 2, 7]).evaluate().operator).toEqual(
+      'Congruent'
+    );
+    // Under `.N()`, the float as written is not reduced by the modular walker
+    expect(ce.box(['Congruent', f, 4, 7]).N().operator).toEqual('Congruent');
+    expect(ce.box(['Congruent', h, 2, 7]).N().operator).toEqual('Congruent');
+    expect(
+      ce.box(['Congruent', ['Multiply', f, 3], 5, 7]).N().operator
+    ).toEqual('Congruent');
   });
 
   test('symbolic lhs stays symbolic', () => {
@@ -173,7 +239,9 @@ describe('Solving linear congruences', () => {
   });
 
   test('2x ≡ 1 (mod 4): no solution', () => {
-    const roots = ce.box(['Congruent', ['Multiply', 2, 'x2'], 1, 4]).solve('x2');
+    const roots = ce
+      .box(['Congruent', ['Multiply', 2, 'x2'], 1, 4])
+      .solve('x2');
     expect(roots).toEqual([]);
   });
 
@@ -321,13 +389,17 @@ describe('Mod — exact radical literal operands', () => {
   });
 
   test('a rational times a radical, with a rational modulus', () => {
-    const e = ce.parse('\\operatorname{Mod}(\\frac{3\\sqrt{5}}{2}, \\frac{1}{3})');
+    const e = ce.parse(
+      '\\operatorname{Mod}(\\frac{3\\sqrt{5}}{2}, \\frac{1}{3})'
+    );
     expect(e.evaluate().N().re).toBeCloseTo(0.0207686329163512112804, 14);
     expect(e.N().re).toBeCloseTo(0.0207686329163512112804, 14);
   });
 
   test('rational and float operands are unchanged', () => {
-    expect(ce.box(['Mod', ['Rational', 1, 2], ['Rational', 1, 3]]).evaluate().json).toEqual(['Rational', 1, 6]);
+    expect(
+      ce.box(['Mod', ['Rational', 1, 2], ['Rational', 1, 3]]).evaluate().json
+    ).toEqual(['Rational', 1, 6]);
     expect(ce.box(['Mod', 7.5, 2]).evaluate().json).toBe(1.5);
     expect(ce.box(['Mod', -7, 3]).evaluate().json).toBe(2);
   });

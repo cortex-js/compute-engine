@@ -48,6 +48,16 @@
   kept the definitions of its scope in memory until the engine was garbage
   collected.
 
+### Resolved Issues
+
+- **`Congruent(...).N()` gives the same result as `.evaluate()` for a
+  large integer** (CE-1976). `Congruent(2^(3^20), 2, 7).N()` was an
+  internal error, and `Congruent(2^2000, 4, 7).N()` was `False`, because
+  the residue was taken from a float with rounded digits. Both are now
+  read exactly: the results are `False` and `True`. A float operand
+  with more integer digits than the precision leaves the call
+  unevaluated.
+
 ## 0.223.0 _2026-12-14_
 
 ### New Features
