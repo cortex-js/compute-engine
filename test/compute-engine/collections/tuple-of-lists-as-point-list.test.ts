@@ -666,8 +666,10 @@ describe('A point parameter called with a list of points maps over the points', 
       // At a parameter whose components are scalars, the call is refused
       // when it is boxed: `tuple<list<real>, real>` is disjoint from
       // `tuple<real, real>`, so the compiler sees an invalid expression. At a
-      // `broadcastable` component, the call is admitted, and the compiler
-      // refuses the parameter, whose type settles no shape.
+      // `broadcastable` component, the call is admitted. The compiler passes
+      // a structural argument to the function (GitHub #638) and declines at
+      // the `Add` of the body, whose value on a tuple is not its value on a
+      // list.
       expect(() =>
         compile(
           pointEngine(param, result, false).box(['k', ['Tuple', 'x', 'y']]),
@@ -678,7 +680,7 @@ describe('A point parameter called with a list of points maps over the points', 
         )
       ).toThrow(
         param.startsWith('tuple<broadcastable')
-          ? /the parameter `P` of `k` is not a scalar/
+          ? /`Add` of a tuple: its value on a tuple is not its value on a list/
           : /incompatible-type/
       );
     }

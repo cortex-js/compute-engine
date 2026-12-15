@@ -142,6 +142,11 @@ describe('The Function-literal construction seam is the only builder', () => {
       // an arrow or installing it on a binding.
       'epsil/diagnostic-flow.ts',
       'epsil/parallel-checks.ts',
+      // The declared-type check of the Epsil checker judges a closed literal
+      // as the store judges it when the statement runs (CE-3022). It READS
+      // the verdict of `storeAdmission` for a value and a declared type; it
+      // builds no arrow.
+      'epsil/static-diagnostics.ts',
     ].sort();
 
     const importers = sourceFiles()

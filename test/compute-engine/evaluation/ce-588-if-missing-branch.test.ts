@@ -28,10 +28,13 @@ import type { CompileDiagnostic } from '../../../src/compute-engine/compilation/
  * A written `NaN` is a number in the interpreter. Beside a point, the value
  * of the selection is a point for one value of `c` and the number `NaN` for
  * the other, so the shape of its value is known only at run time: the
- * compilation declines with `unsettled-shape` on every target
+ * compilation declines with `unsettled-shape` on GLSL and interval-js
  * (`docs/COMPILATION-MODEL.md`, "Fail closed"). Before, the written `NaN`
- * stayed `NaN` on JavaScript and took the shape of the other
- * value on the shader targets.
+ * took the shape of the other value on the shader targets. On JavaScript a
+ * tuple and a number are two kinds of a value whose type is known only when
+ * the code runs (GitHub #638; `docs/COMPILATION-MODEL.md`, "A value of a
+ * type known only when the code runs"): the selection compiles and gives
+ * the point or `NaN`, as the interpreter does.
  *
  * The written `Missing` compiles to NaN on JavaScript and GLSL. On GLSL,
  * beside a point or a list the arms have two types and the compilation
@@ -166,9 +169,17 @@ describe('CE-588 — the interpreter', () => {
 });
 
 describe('CE-588 — javascript', () => {
-  it.each(CASES.filter((k) => k.nan))('$label', ({ json }) =>
-    expectUnsettled(json, 'javascript')
-  );
+  // The point and the written `NaN` are two kinds of a value whose type is
+  // known only when the code runs: the selection compiles, and its values
+  // are those that the interpreter test above checks.
+  it.each(CASES.filter((k) => k.nan))('$label', ({ json, presentWhen }) => {
+    const r = compile(engine().box(json as never), {
+      to: 'javascript',
+    } as never);
+    expect(r.success).toBe(true);
+    expect(r.run!({ x: X, y: Y, c: presentWhen } as never)).toEqual([X, Y]);
+    expect(r.run!({ x: X, y: Y, c: !presentWhen } as never)).toBeNaN();
+  });
 });
 
 describe.each(['glsl'] as const)('CE-588 — %s', (to) => {
