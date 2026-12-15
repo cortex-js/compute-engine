@@ -376,7 +376,12 @@ export class _BoxedValueDefinition
     | {
         skeleton: Type;
         value: Expression;
-        valueType: string;
+        /** The texts of the value's type that gave `type` under the same
+         * versions, callee homes and definitions. A recursive body's type
+         * can be read at several depths of its recursive calls, depending
+         * on which body caches are warm, and each depth gives the same
+         * signature. */
+        valueTypes: Set<string>;
         versions: string;
         /** The home scopes of the declared functions the body calls,
          * transitively (`collectCalleeHomes`), and the declarations counted
@@ -1619,7 +1624,7 @@ export class _BoxedValueDefinition
       memo !== undefined &&
       memo.skeleton === skeleton &&
       memo.value === v &&
-      memo.valueType === valueTypeKey &&
+      memo.valueTypes.has(valueTypeKey) &&
       memo.versions === declaredResultMemoKey(this._engine, v) &&
       calleeHomesDeclarationCount(memo.calleeHomes) === memo.calleeCount
     )
@@ -1721,18 +1726,45 @@ export class _BoxedValueDefinition
       !this._engine._resultMayBeDiscarded() &&
       !inListHypothesisPass() &&
       !frame.tainted
-    )
+    ) {
+      // When this derivation gives the signature of the memo again under
+      // the same conditions, only from another text of the value's type,
+      // that text is added to the memo's texts instead of replacing them.
+      // A recursive body's type comes back at several depths of its
+      // recursive calls under the same hypothesis, and with one text only
+      // every read missed several times (CE-1508).
+      const versions = declaredResultMemoKey(this._engine, v);
+      const definitions = this._definitionsKey();
+      const freeDefinitions = this._freeSymbolDefinitions(v);
+      const current = this._signatureMemo;
+      if (
+        current !== undefined &&
+        current.skeleton === skeleton &&
+        current.value === v &&
+        current.versions === versions &&
+        current.definitions === definitions &&
+        sameDefinitions(current.freeDefinitions, freeDefinitions) &&
+        sameDefinitions(current.calleeHomes, calleeHomes) &&
+        calleeHomesDeclarationCount(calleeHomes) === current.calleeCount &&
+        typeToString(current.type.type) === typeToString(type.type)
+      ) {
+        // A full set keeps its texts: the memo still holds this signature.
+        if (current.valueTypes.size < MAX_SIGNATURE_MEMO_VALUE_TYPES)
+          current.valueTypes.add(valueTypeKey);
+        return this._noted(current.type, current.calleeHomes);
+      }
       this._signatureMemo = {
         skeleton,
         value: v,
-        valueType: valueTypeKey,
-        versions: declaredResultMemoKey(this._engine, v),
+        valueTypes: new Set([valueTypeKey]),
+        versions,
         calleeHomes,
         calleeCount: calleeHomesDeclarationCount(calleeHomes),
         type,
-        definitions: this._definitionsKey(),
-        freeDefinitions: this._freeSymbolDefinitions(v),
+        definitions,
+        freeDefinitions,
       };
+    }
     return this._noted(type, calleeHomes);
   }
 
@@ -2518,7 +2550,13 @@ export function inferTypeFromValue(
   return type;
 }
 
-/** True when the two lists hold the same definitions, in the same order. */
+/** The most texts of a value's type that one signature memo accepts
+ * (`_deriveSignatureOnce`). The texts seen for a recursive body are a few
+ * depths of its recursive calls (7 for the pair of CE-1508); the bound keeps
+ * a body whose type text changes at every read from growing the set. */
+const MAX_SIGNATURE_MEMO_VALUE_TYPES = 16;
+
+/** True when the two lists hold the same objects, in the same order. */
 function sameDefinitions(
   a: ReadonlyArray<object | undefined>,
   b: ReadonlyArray<object | undefined>

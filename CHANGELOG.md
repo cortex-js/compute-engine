@@ -12,6 +12,15 @@
   `Factorial(2.5).N()` was `3.3233509704478448`; it is now
   `3.3233509704478426`.
 
+### Performance
+
+- **Reading the type of a call of a recursive function is faster when the
+  function returns a value paired with its recursive call** (CE-1508). With
+  `P` declared `(unknown, unknown) -> unknown` and
+  `P(n, x) := Which(n = 0, 1, True, (Length(n), P(n - 1, x)))`, each read
+  of the type of `P([1], 2)` after the first one took about 20 ms; from
+  the third read on, it now takes less than 1 ms. The type does not change.
+
 ## 0.223.0 _2026-12-14_
 
 ### New Features
