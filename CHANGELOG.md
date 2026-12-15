@@ -117,6 +117,13 @@
 
 ### Resolved Issues
 
+- **A host compile handler sees the list given to a parameter of no
+  stated type** (CE-3034). With `c(l) = At(l, LessEqual(l, l))` called
+  with a list of numbers, `context.typeOf(l)` in the handler of `At` was
+  the type of the parameter, which proves no list; it is now
+  `list<number>`. A call with a list and a call with a point get
+  separate answers of the handler.
+
 - **More user functions compile in the `strict` mode** (CE-3032). A
   function whose inferred result is `integer` or `list<integer>` and
   whose body can be `NaN`, such as `S(u) = If(u < 1, 1)` or a `Max` of a

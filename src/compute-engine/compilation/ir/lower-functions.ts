@@ -62,6 +62,7 @@ import {
   coversListed,
   declaredSum,
   decline,
+  hasOwnLowering,
   hasUnsettledShape,
   isScalarSum,
   isUntyped,
@@ -84,7 +85,11 @@ import {
 } from './lower-context.js';
 import { broadcastableParamSlots } from '../../boxed-expression/boxed-function.js';
 import { isPointParameterType } from '../../collection-utils.js';
-import { MAX_FOLD_EXPANDED_NODES } from '../compiler-tables.js';
+import {
+  CONTROL_FLOW_HEADS,
+  MAX_FOLD_EXPANDED_NODES,
+  OVERRIDABLE_CONTROL_FLOW_HEADS,
+} from '../compiler-tables.js';
 import { isUnknownParameterType } from '../../boxed-expression/function-literal.js';
 import { isHostFunctionDefinition } from '../../boxed-expression/definition-guards.js';
 import {
@@ -1846,6 +1851,33 @@ export function functionLowering(
 
   /** One copy per set of parameters holding lists. */
   const retyped = new Map<Fn, Map<string, Fn | null>>();
+  /** Whether a node of `body` has an operator whose definition has a host
+   *  `compile` handler (`hasOwnLowering()`) that the lowering asks (not a
+   *  control-flow head other than `Which`: `handled()` of `lower.ts`), by
+   *  body. */
+  const hostHandled = new WeakMap<Expression, boolean>();
+  const hasHostHandler = (body: Expression): boolean => {
+    const known = hostHandled.get(body);
+    if (known !== undefined) return known;
+    const seen = new Set<Expression>();
+    const visit = (x: Expression): boolean => {
+      if (seen.has(x)) return false;
+      seen.add(x);
+      if (isFunction(x)) {
+        if (
+          (!CONTROL_FLOW_HEADS.has(x.operator) ||
+            OVERRIDABLE_CONTROL_FLOW_HEADS.has(x.operator)) &&
+          hasOwnLowering(x.operator, x.operatorDefinition)
+        )
+          return true;
+        return x.ops.some(visit);
+      }
+      return isDictionary(x) && x.values.some(visit);
+    };
+    const r = visit(body);
+    hostHandled.set(body, r);
+    return r;
+  };
   /** The function literal `literal` of the call `e`, boxed again with each
    *  parameter of a stated union type declared `any` (CE-2544): its body has
    *  the static types of the function whose parameter is of type `any`, and
@@ -1855,7 +1887,14 @@ export function functionLowering(
    *  union, which would prove no type that a field or a parameter requires
    *  (`k * s.x` with `k: real | tuple<real, real>`).
    *
-   *  `undefined`, and the literal is lowered as it is, when the literal
+   *  A parameter of no stated type that binds a flat list of numbers, whose
+   *  own static type proves no such list, gets a copy too when a node of the
+   *  body has a host `compile` handler (CE-3034): the copy keeps the
+   *  parameter undeclared, and only registers it in `cx.handlerLists`, so
+   *  that the handler sees `list<number>`.
+   *
+   *  `undefined`, and the literal is lowered as it is, when there is no
+   *  such parameter, or when the literal
    *  boxed again is not the same program: its canonical form has another
    *  structure, or a name that it does not bind has another definition (it
    *  is boxed in the scope that holds the function, or in the scope of the
@@ -1868,19 +1907,33 @@ export function functionLowering(
     params: UserFunction['params']
   ): Fn | undefined => {
     const at = sig.params.map((p) => 'asAny' in p && p.asAny === true);
-    if (!at.some((x) => x)) return undefined;
     // A host handler can ask for the type of a parameter (`At(a, 1)` in a
-    // dot product, CE-2756). Its answer is cached by node, so calls that
-    // hold lists at different positions need separate copies. Keep the
-    // body's annotation `any` for tests that read the held IR type.
-    const lists = params.map(
-      (p, i) =>
-        at[i] &&
-        p.shape.length === 1 &&
-        p.tuple === undefined &&
-        p.type?.proven !== undefined &&
-        isSubtype(p.type.proven, 'list<number>')
-    );
+    // dot product, CE-2756; `l[l = l]` of a parameter of no stated type,
+    // CE-3034). Its answer is cached by node, so calls that hold lists at
+    // different positions need separate copies. Keep the body's annotation
+    // `any` for tests that read the held IR type. A parameter of no stated
+    // type keeps it: a copy is made for it only when a node of the body has
+    // a host handler.
+    const lists = params.map((p, i) => {
+      if (!(at[i] || sig.untypedAt[i])) return false;
+      if (p.shape.length !== 1 || p.tuple !== undefined) return false;
+      if (p.type?.proven !== undefined)
+        return isSubtype(p.type.proven, 'list<number>');
+      // A parameter whose own static type proves the list (an inferred
+      // `list<real>`) needs no copy: the handler sees that type.
+      const own = literal.ops[i + 1];
+      if (isSymbol(own) && isSubtype(own.type.type, 'list<number>'))
+        return false;
+      return (
+        !at[i] &&
+        p.type === undefined &&
+        (p.lane === 'real' || p.lane === 'integer' || p.lane === 'complex')
+      );
+    });
+    if (!at.some((x) => x)) {
+      if (!lists.some((x) => x) || !hasHostHandler(literal.ops[0]))
+        return undefined;
+    }
     return retype(
       e,
       key,
@@ -2061,8 +2114,10 @@ export function functionLowering(
           if (!list) return;
           const p = again.ops[i + 1];
           const a = isFunction(p, 'Optional') ? p.ops[0] : p;
-          if (!isFunction(a, 'Typed')) return;
-          const d = a.ops[0].valueDefinition;
+          // A parameter of no stated type is a name.
+          const name = isFunction(a, 'Typed') ? a.ops[0] : a;
+          if (!isSymbol(name)) return;
+          const d = name.valueDefinition;
           if (d) cx.handlerLists.add(d);
         });
       }
