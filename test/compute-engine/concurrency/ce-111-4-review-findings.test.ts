@@ -23,7 +23,10 @@ function hostEngine(
   const log: string[] = [];
   const counter: Counter = { calls: 0 };
   const element = (i: number) => ce.number(10 * i);
-  const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+  // A turn of the event loop. `setTimeout(…, 1)` waits for the timer
+  // resolution, about 15 ms on Windows, which makes a walk of 300 elements
+  // take seconds.
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
   ce.declare('AsyncOnly', {
     signature: '(number) -> number',
     evaluateAsync: async ([x]) => {
