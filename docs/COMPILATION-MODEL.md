@@ -1541,6 +1541,25 @@ The sliders allow `0 ≤ N ≤ o`. At `o = 0` the sum gives scalar zero, at
 The host can specialize the bounds before compilation or use the interpreter.
 Replacing the scalar arms with constant lists would change the result shape.
 
+On GLSL the length of a list is part of its shape: a shader has no array
+of a length known only at run time, as a result or as a value inside the
+program. A list whose length comes from an input declines, with the
+operation `rangecount` named in the error (a scalar reduction of such a
+list can compile, under "The compiler"). In Tycho's `neyret/2iywqrrvuz`,
+with `N: integer` (a slider from 0 to 5) and `a, t: real`, the family
+`(cos(a), 0) + (3·Range(−N, N) + cos(t))·(cos(a), sin(a)) + (0, sin(t))`
+is a list of `2N + 1` points. JavaScript compiles it, and GLSL declines. A
+bound on `N` does not settle the length: at `N = 3` the interpreter gives
+7 points, and a list of 11 points, the length at `N = 5`, is not its
+value. The host has two remedies. It can replace
+`N` with its current value and compile again when the slider changes the
+count. Or it can compile one element, with the range variable as an
+input: `(cos(a), 0) + (3j + cos(t))·(cos(a), sin(a)) + (0, sin(t))` with
+`j: integer` compiles on GLSL, and the host draws it once for each `j`
+from `−N` to `N`, with no new compilation when `N` changes. At `j = −1`,
+`a = 0.3` and `t = 0.5` it gives `(−1.0723, −0.1478)`, the first point
+of the interpreter's list at `N = 1`.
+
 A fold of the elements of a collection (a `Sum` or a `Product` of
 one collection, a `Reduce` or a `Scan` by `Add` or `Multiply`) declines in
 the same way when the type does not settle the shape of the elements: the
