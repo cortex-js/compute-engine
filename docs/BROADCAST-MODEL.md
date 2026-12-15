@@ -405,7 +405,12 @@ Corollary rules for the strict regime:
     `t = -1` is `Missing`, not `incompatible-dimensions`. The conditions of
     all the restrictions of one call are evaluated, each once, before any of
     them is read: a condition with an effect (a random draw) runs also when
-    an earlier condition of the same call is false. A restriction whose
+    an earlier condition of the same call is false. A name whose value is a
+    restriction is read after the conditions written in place, and only
+    when none of those guards is false: its read evaluates its condition
+    and then its collection, once for the call. So with two such names, the
+    collection of the first is evaluated also when the condition of the
+    second is false. A restriction whose
     condition is not decided keeps its held form,
     `If(0 < t, [sin(1), sin(2), sin(3)])`, which still presents as a
     collection (Tycho item 66). The condition is lifted only when its static

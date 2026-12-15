@@ -14662,6 +14662,15 @@ function withEvaluatedRestriction(
  * condition, lifted or not: a condition with an effect (a random draw) that
  * is a guard at one position and a selection at another has one value.
  *
+ * `readName` evaluates a name whose value is a restriction (`namedOperand`).
+ * That read evaluates the condition and then the collection of the name, so
+ * it comes after the conditions written in place: when one of those guards
+ * is `False`, the call is `Missing` and no name is read. A name is read
+ * once, also when it is the operand at two positions. The collection of a
+ * name is evaluated before the next name is read: with two restricted
+ * names, the collection of the first is evaluated also when the condition
+ * of the second is false.
+ *
  * The result is an expression that the caller evaluates with its own
  * options: the call itself when every guard is `True`, `Missing` when a
  * guard is `False`, and otherwise `If(g, call)`, where `g` is the evaluated
@@ -14678,13 +14687,68 @@ function liftWholeRestrictions(
   readName: (name: Expression) => Expression
 ): Expression | undefined {
   if (PLANNED_RESTRICTION_CALLS.has(expr)) return undefined;
+  const names = restrictedNames(expr);
+  if (names.length === 0) {
+    const plan = wholeRestrictionPlan(expr, def, NO_READS);
+    if (plan === undefined) return undefined;
+    const values = plan.conditions.map(evaluateCondition);
+    return applyWholeRestrictionPlan(expr, plan, values);
+  }
+  // The conditions written in place are evaluated before a name is read:
+  // the read of a name evaluates its collection, and a false guard
+  // suppresses the other operands.
+  const condition = onceForEachCondition(evaluateCondition);
+  const inPlace = wholeRestrictionPlan(expr, def, NO_READS);
+  if (inPlace !== undefined) {
+    const values = inPlace.conditions.map(condition);
+    if (inPlace.guards.some((k) => isSymbol(values[k], 'False')))
+      return expr.engine.Missing;
+  }
   const reads = new Map<Expression, Expression>();
-  for (const { name, stored } of restrictedNames(expr))
-    reads.set(name, namedOperand(name, stored, readName(name)));
+  for (const { name, value } of names)
+    reads.set(
+      name,
+      readOfSameName(reads, name) ?? namedOperand(name, value, readName(name))
+    );
   const plan = wholeRestrictionPlan(expr, def, reads);
   if (plan === undefined) return undefined;
-  const values = plan.conditions.map(evaluateCondition);
-  return applyWholeRestrictionPlan(expr, plan, values);
+  return applyWholeRestrictionPlan(expr, plan, plan.conditions.map(condition));
+}
+
+/**
+ * The read in `reads` of an operand that is the same name as `name` with
+ * the same binding (`isSame`), `undefined` when there is none. Two operands
+ * with one spelling can have two bindings (a name and a name that shadows
+ * it, each boxed in its scope), and each binding has its own value.
+ */
+function readOfSameName(
+  reads: ReadonlyMap<Expression, Expression>,
+  name: Expression
+): Expression | undefined {
+  for (const [other, read] of reads) if (other.isSame(name)) return read;
+  return undefined;
+}
+
+/** The reads of a call with no operand that is a restricted name. */
+const NO_READS: ReadonlyMap<Expression, Expression> = new Map();
+
+/**
+ * `evaluate` with one evaluation for each distinct condition (`isSame`):
+ * a second call with the same condition gives the first result. The plan of
+ * a call with a restricted name is made twice, before and after the names
+ * are read, and each condition is evaluated once.
+ */
+function onceForEachCondition<T>(
+  evaluate: (c: Expression) => T
+): (c: Expression) => T {
+  const results: [Expression, T][] = [];
+  return (c) => {
+    const known = results.find(([k]) => k.isSame(c));
+    if (known !== undefined) return known[1];
+    const result = evaluate(c);
+    results.push([c, result]);
+    return result;
+  };
 }
 
 /**
@@ -14700,7 +14764,8 @@ function liftWholeRestrictions(
  * A name whose value is a restriction is read with `readName`, which awaits
  * the condition before it evaluates the collection, as the `If` handler
  * does for a restriction written in place. Its stored value is read before
- * any `await`, in the synchronous part.
+ * any `await`, in the synchronous part, and so is the plan of the
+ * restrictions written in place.
  */
 function liftWholeRestrictionsAsync(
   expr: BoxedFunction,
@@ -14710,23 +14775,49 @@ function liftWholeRestrictionsAsync(
 ): Promise<Expression | undefined> | undefined {
   if (PLANNED_RESTRICTION_CALLS.has(expr)) return undefined;
   const names = restrictedNames(expr);
-  const finish = (
-    reads: ReadonlyMap<Expression, Expression>
-  ): Promise<Expression | undefined> | undefined => {
+  const valuesOf = async (
+    conditions: ReadonlyArray<Expression>,
+    evaluate: (c: Expression) => Promise<Expression>
+  ): Promise<Expression[]> => {
+    const values: Expression[] = [];
+    for (const c of conditions) values.push(await evaluate(c));
+    return values;
+  };
+  if (names.length === 0) {
+    const plan = wholeRestrictionPlan(expr, def, NO_READS);
+    if (plan === undefined) return undefined;
+    return (async () =>
+      applyWholeRestrictionPlan(
+        expr,
+        plan,
+        await valuesOf(plan.conditions, evaluateCondition)
+      ))();
+  }
+  // As on the synchronous route: the conditions written in place, then the
+  // names. The plan of the operands written in place is made here, in the
+  // synchronous part.
+  const condition = onceForEachCondition(evaluateCondition);
+  const inPlace = wholeRestrictionPlan(expr, def, NO_READS);
+  return (async () => {
+    if (inPlace !== undefined) {
+      const values = await valuesOf(inPlace.conditions, condition);
+      if (inPlace.guards.some((k) => isSymbol(values[k], 'False')))
+        return expr.engine.Missing;
+    }
+    const reads = new Map<Expression, Expression>();
+    for (const { name, value } of names)
+      reads.set(
+        name,
+        readOfSameName(reads, name) ??
+          namedOperand(name, value, await readName(name))
+      );
     const plan = wholeRestrictionPlan(expr, def, reads);
     if (plan === undefined) return undefined;
-    return (async () => {
-      const values: Expression[] = [];
-      for (const c of plan.conditions) values.push(await evaluateCondition(c));
-      return applyWholeRestrictionPlan(expr, plan, values);
-    })();
-  };
-  if (names.length === 0) return finish(new Map());
-  return (async () => {
-    const reads = new Map<Expression, Expression>();
-    for (const { name, stored } of names)
-      reads.set(name, namedOperand(name, stored, await readName(name)));
-    return finish(reads);
+    return applyWholeRestrictionPlan(
+      expr,
+      plan,
+      await valuesOf(plan.conditions, condition)
+    );
   })();
 }
 
@@ -14826,31 +14917,31 @@ function wholeRestrictionPlan(
 
 /**
  * The operands of `expr` that are a name whose stored value is a
- * restriction `If(c, v)` and that present as a collection, each with that
- * stored value (`stored`). A test with no evaluation: the stored value is
- * read without its value provider (a call to the host), and only for a
- * name that presents as a collection. A name that is the operand twice
- * (`L + L`) is listed once.
+ * restriction `If(c, v)` and that present as a collection, each with the
+ * collection `v` (`value`). A test with no
+ * evaluation: the stored value is read without its value provider (a call
+ * to the host), and only for a name that presents as a collection. A name
+ * that is the operand twice (`g(L, L)`) is listed twice, because each
+ * operand is an expression of its own; the caller reads the name once.
  */
 function restrictedNames(
   expr: BoxedFunction
-): { name: Expression; stored: Expression }[] {
-  const result: { name: Expression; stored: Expression }[] = [];
+): { name: Expression; value: Expression }[] {
+  const result: { name: Expression; value: Expression }[] = [];
   for (const op of expr.ops) {
     if (!isSymbol(op)) continue;
-    if (result.some((x) => x.name === op)) continue;
     // Test the stored value first: `isCollection` of a name reads its
     // value, which calls its value provider.
     const stored = op._valueWithoutProvider;
     if (!isFunction(stored, 'If') || stored.nops !== 2) continue;
-    if (op.isCollection === true) result.push({ name: op, stored });
+    if (op.isCollection === true) result.push({ name: op, value: stored.op2 });
   }
   return result;
 }
 
 /**
  * The operand that the plan reads for the name `name` of
- * `restrictedNames`, whose stored value is `stored`, from `read`, the
+ * `restrictedNames`, whose stored value is `If(c, value)`, from `read`, the
  * evaluation of the name.
  *
  * A name whose value is a restriction presents as the collection of its
@@ -14872,11 +14963,11 @@ function restrictedNames(
  */
 function namedOperand(
   name: Expression,
-  stored: Expression,
+  value: Expression,
   read: Expression
 ): Expression {
-  if (isSymbol(read, 'Missing') && isFunction(stored))
-    return name.engine._fn('If', [name.engine.False, stored.op2]);
+  if (isSymbol(read, 'Missing'))
+    return name.engine._fn('If', [name.engine.False, value]);
   return read;
 }
 

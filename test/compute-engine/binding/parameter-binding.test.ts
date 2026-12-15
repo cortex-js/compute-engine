@@ -2310,6 +2310,105 @@ describe('CE-3031: A NAME WHOSE VALUE IS A RESTRICTED LIST', () => {
     expect(r.json).toBe('Missing');
     expect(n).toBe(0);
   });
+  test('a false guard written in place is tested before the name is read', async () => {
+    // `b` is false, so the call is `Missing`, and the list of `T` is not
+    // evaluated.
+    const ce = engine();
+    let n = 0;
+    ce.declare('Tick', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => ce.number(++n),
+    } as never);
+    ce.declare('a', 'boolean');
+    ce.declare('b', 'boolean');
+    ce.assign('T', ce.box(['If', 'a', ['List', ['Tick']]]));
+    ce.assign('a', true);
+    ce.assign('b', false);
+    const json = ['Add', 'T', ['If', 'b', ['List', 10]]];
+    expect(value(ce, json).json).toBe('Missing');
+    expect(n).toBe(0);
+    const r = await ce.box(json as never).evaluateAsync();
+    expect(r.json).toBe('Missing');
+    expect(n).toBe(0);
+  });
+  test('a name that is the operand twice is read once', async () => {
+    const ce = engine();
+    let n = 0;
+    ce.declare('Flag', {
+      signature: '() -> boolean',
+      pure: false,
+      evaluate: () => (++n, ce.True),
+    } as never);
+    define(
+      ce,
+      'g',
+      fn(
+        ['Add', 'x', 'y'],
+        typed('x', 'broadcastable<real>'),
+        typed('y', 'broadcastable<real>')
+      )
+    );
+    ce.assign('T', ce.box(['If', ['Flag'], ['List', 1, 2]]));
+    expect(value(ce, ['g', 'T', 'T']).json).toEqual(['List', 2, 4]);
+    expect(n).toBe(1);
+    n = 0;
+    const r = await ce.box(['g', 'T', 'T'] as never).evaluateAsync();
+    expect(r.json).toEqual(['List', 2, 4]);
+    expect(n).toBe(1);
+  });
+  test('two names with one spelling and two bindings are read separately', () => {
+    const ce = engine();
+    define(
+      ce,
+      'g',
+      fn(
+        ['Add', 'x', 'y'],
+        typed('x', 'broadcastable<real>'),
+        typed('y', 'broadcastable<real>')
+      )
+    );
+    ce.declare('a', 'boolean');
+    ce.assign('a', true);
+    ce.assign('L', ce.box(['If', 'a', ['List', 1, 2]]));
+    const outer = ce.box('L');
+    ce.pushScope();
+    ce.declare('L', {
+      value: ce.box(['If', 'a', ['List', 10, 20]]),
+    } as never);
+    const inner = ce.box('L');
+    const r = ce.function('g', [outer, inner]).evaluate();
+    ce.popScope();
+    expect(r.json).toEqual(['List', 11, 22]);
+  });
+  test('the async route reads a local of a block beside the name', async () => {
+    // The restriction written in place holds the local `n` of the block:
+    // it is lifted with the restriction of `L`, as on the synchronous route.
+    const ce = engine();
+    // The read of `L` awaits `Gate`, which ends the synchronous part of the
+    // evaluation. Outside the block, `n` is a number.
+    ce.declare('Gate', {
+      signature: '() -> boolean',
+      pure: false,
+      evaluate: () => ce.True,
+      evaluateAsync: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return ce.True;
+      },
+    } as never);
+    ce.declare('b', 'boolean');
+    ce.assign('L', ce.box(['If', ['Gate'], ['List', 1, 2, 3]]));
+    ce.assign('n', 5);
+    const json = [
+      'Block',
+      ['Declare', 'n', { str: 'list<real>' }, ['List', 10, 20, 30]],
+      ['Add', 'L', ['If', 'b', 'n']],
+    ];
+    const want = ['If', 'b', ['List', 11, 22, 33]];
+    expect(value(ce, json).json).toEqual(want);
+    const r = await ce.box(json as never).evaluateAsync();
+    expect(r.json).toEqual(want);
+  });
   test('a jump operator under N() reads the exact elements', () => {
     // `q = (25! − 1)/24!`: its 21-digit float is `25.0`, its floor 24.
     const ce = engine();
