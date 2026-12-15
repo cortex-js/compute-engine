@@ -3908,6 +3908,25 @@ this appendix originally anticipated (both deliberate, v1):
   A receiver that is not a constant is never read by value: with the
   type `dictionary<function>` (no field signatures), a named call
   through it is still `argument-names-unavailable`.
+- **A union of signatures gives names when its members agree**
+  (CE-2952). A variable, a parameter or a record field whose type is
+  `((x: number, y: number) -> integer) | ((x: number, y: number) -> string)`
+  holds one of the functions, and the type does not say which. A name
+  is matched when the match is the same for every member: the same
+  number of required and of optional parameters, the same name at each
+  position, the same default values and the same variadic tail
+  (`unionCalleeSignature`, `boxed-expression/named-arguments.ts`). The
+  members can differ in their parameter types and their result type.
+  Members that disagree (`(x, y)` and `(y, x)`), a member that is not a
+  signature, or a union with no parameter name: the call is
+  `argument-names-unavailable`, as before. For an INFERRED type there is
+  one more condition. Subtyping ignores parameter names, so a variable
+  whose inferred type is the union above can be assigned a function
+  `(y: number, x: number) -> integer` and keep its type. The names of
+  the union are therefore used only when the type of the value stored
+  now has the same parameter list; otherwise the call is
+  `argument-names-unavailable`. A declared type is a contract, and its
+  names are those of the call whatever the function assigned.
 
 ### Overloaded callees
 
@@ -4056,7 +4075,7 @@ proposed by Appendix B and are not implemented.
 | `argument-name-unknown` | a named argument names a parameter the function does not declare (Appendix C) |
 | `argument-order-invalid` | a positional argument follows a named argument (Appendix C) |
 | `argument-name-duplicate` | the same parameter supplied more than once (Appendix C) |
-| `argument-names-unavailable` | a named argument used with a callee whose parameter names cannot be read: no visible declaration (forward reference, bare `function`-typed value), unnamed or inferred parameters, an `Apply`-routed callee, or surviving overload arms whose name orders disagree (Appendix C) |
+| `argument-names-unavailable` | a named argument used with a callee whose parameter names cannot be read: no visible declaration (forward reference, bare `function`-typed value), unnamed or inferred parameters, an `Apply`-routed callee, surviving overload arms whose name orders disagree, or a union of signatures whose members do not have the same parameter list (Appendix C) |
 | `argument-optional-skipped` | a named optional supplied while an optional declared before it is not — the no-optional-holes rule (Appendix C) |
 | `object-property-conflict` | both a stored field and an explicit accessor declared for the same property name (Appendix B) |
 | `conformance-widens-declared-contract` † | a conformance whose implementation effects widen a dispatcher union past a dependent's declared effect contract; names every violated dependent and the exceeding labels (Appendix B, "Changing a field is an effect") |

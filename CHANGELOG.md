@@ -53,6 +53,17 @@
   matching element keeps its original value, including `false` or zero.
   Use `Coalesce(Find(L, p), fallback)` to handle a search with no match.
 
+### Resolved Issues
+
+- **Named arguments work through a union of function signatures**
+  (CE-2952). A variable, a parameter or a record field can have a type such
+  as `((x: number, y: number) -> integer) | ((x: number, y: number) -> string)`.
+  A call `f(y: 1, x: 5)` through it was the error
+  `argument-names-unavailable`. It is now matched when every member has the
+  same parameter names in the same order, the same optional parameters and
+  the same default values. When the members differ, for example `(x, y)` and
+  `(y, x)`, the call is still that error: use positional arguments.
+
 ## 0.222.0 _2026-12-14_
 
 ### Breaking Changes

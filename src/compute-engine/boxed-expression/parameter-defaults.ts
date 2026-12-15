@@ -721,7 +721,7 @@ const BOXED_DEFAULTS = new WeakMap<
  * signatures with the same defaults get the same boxed operands. The key is
  * lossless: `JSON.stringify` would write `NaN`, `Infinity` and `-Infinity`
  * all as `null`, and `-0` as `0`. */
-function defaultsKey(sig: FunctionSignature): string {
+export function defaultsKey(sig: FunctionSignature): string {
   return (sig.optArgs ?? [])
     .map(({ default: d }) => {
       if (d === undefined) return '-';
