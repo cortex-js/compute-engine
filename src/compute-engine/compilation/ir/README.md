@@ -1424,45 +1424,47 @@ string seed and `Random` of a domain decline in the lowering.
 Lists. What the lowering makes of a list (sections "Lists" and "Tuples") is
 printed with the spellings of the mode, and what it declines for JavaScript
 stays declined (`Linspace`, `At` of a list of tuples that can be out of range);
-`RandomChoice`, `RandomShuffle`, a `Zip` or a `Map` of several lists of run-time
-length and a comprehension of several clauses over a `Range` decline (a length
-that is not one number); `ListJoin` and a comprehension of several clauses over
-lists compile. A list literal is the array of its elements (of two or more
-points: `_IA.points([4, 4.5, …])`, the array of their numbers, about as long as
-on JavaScript, Tycho row 368); an element-wise operation is the kernel at each
-index, a loop that fills an array (no `Array.from()`); a reduction is the loop
-of the lowering (`Max()` of no element is `empty`); `build` (`Map`, a
-comprehension, the elements of a `Range`) is a loop that fills an array, with no
-deadline check; the `iterationBudget` does not count the elements of a list, as
-on the JavaScript target, and a count of 2^32 or more, which no array holds,
-throws the error of `_IA.decided()` before the first element (`entire`).
-`filter` keeps an element whose verdict is `'true'`, drops it for `'false'`, and
-for `'maybe'` throws the error of `_IA.decided()`: the length of the result is
-not one number, and the result is `entire`. `At` is `_IA.at(list, index)`, the
-interval extension of the interpreter's rule: the hull of the elements that the
-integers of the index select, `partial` when some select nothing, `empty` when
-none does (`At(List(x, 2x, x^2), Floor(y) + 1)`). The pass `plain` writes an
-`At` of a constant index in range of a stated length as `elem` (the `at` to
-`elem` rewrites of `scalarize` and of the list rules of `fold` run first, for a
-list of a constant length). A length is a plain integer of the bound 2^32: the
-length parameter of an input or of a parameter of a user function, the length
-result of a call, the count of a `filter`, and the count of a `Range`,
-`_IA.rangeCount(lo, hi, step)`, the engine's `rangeCount()` on numbers, which
-throws for a count of 2^32 or more; so are the index of a `build` and of a
-`filter`, and the index of `elem` (`$0[$1]`). The operands of a `Range` go
-through `number`: a bound that is not one integer in the box (`Range(1, n)` of
-`n` in `[1, 5]`) gives `entire`; a `Range` of an operand of a real type declines
-(its count over an interval is not one number in general). A comparison of two
-plain integers (the test of `Max()` of no element) is a verdict of numbers. A
-value whose length is not a plain integer declines. An `if` of two list arms (of
-one length, as the lowering requires in the mode) joins element by element
-(`_IA.hull`). A list result, also a root `Tuple`, is an array of kinded results;
-the return writes no copy, because `run()` copies the inputs and the result and
-no kernel writes to an operand. An input of a list or tuple type (`list<real>`,
-`list<real^3>`, `tuple<real, real>`, `list<tuple<real, real>>`,
-`vector<integer^90001>`) is an array of the inputs object, whose elements
-`run()` converts (`processInput()`), and is named in `listInputs`, so that
-`broadcast()` converts it once and shares it between the cells.
+`RandomChoice` outside a frame of a constant seed, `RandomShuffle` and a
+comprehension of several clauses over a `Range` decline (a length that is not
+one number); `ListJoin`, a comprehension of several clauses over lists, and a
+`Zip` or a `Map` of several lists of run-time length (the shorter length, a
+plain `min.int`; CE-3042) compile. A list literal is the array of its elements
+(of two or more points: `_IA.points([4, 4.5, …])`, the array of their numbers,
+about as long as on JavaScript, Tycho row 368); an element-wise operation is the
+kernel at each index, a loop that fills an array (no `Array.from()`); a
+reduction is the loop of the lowering (`Max()` of no element is `empty`);
+`build` (`Map`, a comprehension, the elements of a `Range`) is a loop that fills
+an array, with no deadline check; the `iterationBudget` does not count the
+elements of a list, as on the JavaScript target, and a count of 2^32 or more,
+which no array holds, throws the error of `_IA.decided()` before the first
+element (`entire`). `filter` keeps an element whose verdict is `'true'`, drops
+it for `'false'`, and for `'maybe'` throws the error of `_IA.decided()`: the
+length of the result is not one number, and the result is `entire`. `At` is
+`_IA.at(list, index)`, the interval extension of the interpreter's rule: the
+hull of the elements that the integers of the index select, `partial` when some
+select nothing, `empty` when none does (`At(List(x, 2x, x^2), Floor(y) + 1)`).
+The pass `plain` writes an `At` of a constant index in range of a stated length
+as `elem` (the `at` to `elem` rewrites of `scalarize` and of the list rules of
+`fold` run first, for a list of a constant length). A length is a plain integer
+of the bound 2^32: the length parameter of an input or of a parameter of a user
+function, the length result of a call, the count of a `filter` and of a
+`choice.seeded`, and the count of a `Range`, `_IA.rangeCount(lo, hi, step)`, the
+engine's `rangeCount()` on numbers, which throws for a count of 2^32 or more; so
+are the index of a `build` and of a `filter`, and the index of `elem`
+(`$0[$1]`). The operands of a `Range` go through `number`: a bound that is not
+one integer in the box (`Range(1, n)` of `n` in `[1, 5]`) gives `entire`; a
+`Range` of an operand of a real type declines (its count over an interval is not
+one number in general). A comparison of two plain integers (the test of `Max()`
+of no element) is a verdict of numbers. A value whose length is not a plain
+integer declines. An `if` of two list arms (of one length, as the lowering
+requires in the mode) joins element by element (`_IA.hull`). A list result, also
+a root `Tuple`, is an array of kinded results; the return writes no copy,
+because `run()` copies the inputs and the result and no kernel writes to an
+operand. An input of a list or tuple type (`list<real>`, `list<real^3>`,
+`tuple<real, real>`, `list<tuple<real, real>>`, `vector<integer^90001>`) is an
+array of the inputs object, whose elements `run()` converts (`processInput()`),
+and is named in `listInputs`, so that `broadcast()` converts it once and shares
+it between the cells.
 
 Decided comparisons. A pure node whose type is the value `true` or `false` is
 that verdict: `(x + 1)^2 < 0` and `Equal(x, x)` of a real `x` are `'false'` and
@@ -1558,29 +1560,31 @@ Integers and loops. The pass `plain` (`plain.ts`) makes a plain integer a
 JavaScript number: an integer constant, the index of a loop, or `add.int`,
 `sub.int`, `neg.int`, `mul.int` of plain integers whose static bound of
 magnitude (the constant, 2^32 or the bound of a loop for an index, the sum or
-the product of the bounds) is below 2^53. Its operations are spelled as in
-JavaScript (`add.num`, `($0 + $1)`); a plain constant is a twin literal marked
-`plain` (`Literal.plain`). Where an interval operation, an `if` result or a
-function result reads a plain integer, the pass adds `point`
-(`{ lo: n, hi: n }`); where a loop reads an interval as a bound, it adds
-`number` (`_IA.number(x)`: the number of a point that is an integer of magnitude
-at most 2^32, else a throw of the error of `_IA.decided()`, which `run()` and
-`broadcast()` answer with `entire`, and which `broadcast()` does not count as a
-failure). A scalar `pow` whose exponent is plain is `_IA.pow($0, n)` with a
-number exponent (`x^3` is `_IA.pow(_.x, 3)`), and so is a scalar `pow.interval`
-whose exponent is plain; a list power is `_IA.powReal` of each element; a power
-by the constant 2 stays `_IA.square`. Every other integer is an interval:
-`Floor(x) + 1` is `_IA.add(_IA.floor(_.x), { lo: 1, hi: 1 })`. So the bounds and
-the index of every loop are numbers, and no code tests a representation. A bound
-that is an interval (a slider `n` given as `[2, 4]`, a `Floor(n)` that jumps in
-the box) gives `entire` at run time. A loop writes no deadline check, and the
-lowering writes no NaN test of the `iterationBudget` (NaN reads as `empty`): a
-loop of more passes than the budget (2^32 without one) throws the error of
-`_IA.decided()` before its first pass (`_IA.undecided()`), so the result is
-`entire`; so does a `build` or a `filter` of more elements, before its first
-element. With a finite budget a pass of a `Loop` is counted instead:
-`_IA.countLoopPass(budget)` adds one to the count of the call (nested loops and
-the loops of user functions included), and over the budget throws the
+the product of the bounds) is below 2^53, and `min.int` and `max.int` of two
+plain integers (the larger bound; the length of a zip of two lists of run-time
+lengths, of `Rest` or of `Take`, CE-3042). Its operations are spelled as in
+JavaScript (`add.num`, `($0 + $1)`; `min.num`, `Math.min($0, $1)`); a plain
+constant is a twin literal marked `plain` (`Literal.plain`). Where an interval
+operation, an `if` result or a function result reads a plain integer, the pass
+adds `point` (`{ lo: n, hi: n }`); where a loop reads an interval as a bound, it
+adds `number` (`_IA.number(x)`: the number of a point that is an integer of
+magnitude at most 2^32, else a throw of the error of `_IA.decided()`, which
+`run()` and `broadcast()` answer with `entire`, and which `broadcast()` does not
+count as a failure). A scalar `pow` whose exponent is plain is `_IA.pow($0, n)`
+with a number exponent (`x^3` is `_IA.pow(_.x, 3)`), and so is a scalar
+`pow.interval` whose exponent is plain; a list power is `_IA.powReal` of each
+element; a power by the constant 2 stays `_IA.square`. Every other integer is an
+interval: `Floor(x) + 1` is `_IA.add(_IA.floor(_.x), { lo: 1, hi: 1 })`. So the
+bounds and the index of every loop are numbers, and no code tests a
+representation. A bound that is an interval (a slider `n` given as `[2, 4]`, a
+`Floor(n)` that jumps in the box) gives `entire` at run time. A loop writes no
+deadline check, and the lowering writes no NaN test of the `iterationBudget`
+(NaN reads as `empty`): a loop of more passes than the budget (2^32 without one)
+throws the error of `_IA.decided()` before its first pass (`_IA.undecided()`),
+so the result is `entire`; so does a `build` or a `filter` of more elements,
+before its first element. With a finite budget a pass of a `Loop` is counted
+instead: `_IA.countLoopPass(budget)` adds one to the count of the call (nested
+loops and the loops of user functions included), and over the budget throws the
 `CancellationError` that `run()` rethrows; the count starts again in
 `preamblePerCall` (`_IA.resetLoopPasses()`), at each call and for the values
 computed at the first call, whose passes no call counts. A sum of constant
@@ -2524,7 +2528,12 @@ lengths is accepted only when its length, without the check, is the mask's.
 Elsewhere the value of lists of two run-time lengths is unspecified: a list as
 long as the first condition, never an arm whole (CE-1238). On GLSL a stated
 length writes the selection out (`vec3` of three conditionals); a run-time
-length declines. The interval mode declines it.
+length declines. In the interval mode the element at each position is the arm
+that the verdict of its condition selects, and the hull of the arms (the `if` of
+a verdict) where the verdict is `'maybe'`; a list of booleans is a list of
+verdicts, and NaN where no condition holds is `empty` (CE-3042). The mode
+compares no length: lengths that differ give an unspecified value, as for an
+element-wise operation.
 
 `RandomShuffle(L)` of a list of numbers is `_SYS.shuffle`, and
 `RandomChoice(Interval(0, 1), n)` (either end open or closed) is the region
@@ -2820,15 +2829,15 @@ decline with `<head> on interval-js` (the operations `sort`, `ordering`,
 `median` and those of the statistics, and an equality test of two elements, have
 no spelling of the mode). The indices of a build that reorders a list are
 machine integers (`_IA.number` of the count), and a built list needs one length,
-so `Rest`, `Most`, `Take` and `Drop` compile for an input of a stated length
-(`list<real^3>`) and a constant count only; of a list of a run-time length (also
-a `Range`), and of a run-time count of `Take` and `Drop`, they decline
-(`a list whose length is not one number`); a count that is a box with more than
-one integer gives `{ kind: 'entire' }`. `Mean` is the interval sum divided by
-the count, and a variance the corrected interval sum of the squares of the
-deviations from that mean (an enclosure, wider than the range of the variance,
-since each deviation reads its element twice, except where a square overflows: a
-known limitation).
+so `Rest`, `Most`, `Take` and `Drop` compile for a constant count only, of a
+list of a stated length (`list<real^3>`) or of a run-time length (CE-3042: the
+length is a plain `min` or `max`); of a run-time count of `Take` and `Drop` they
+decline (`a list whose length is not one number`); a count that is a box with
+more than one integer gives `{ kind: 'entire' }`. `Mean` is the interval sum
+divided by the count, and a variance the corrected interval sum of the squares
+of the deviations from that mean (an enclosure, wider than the range of the
+variance, since each deviation reads its element twice, except where a square
+overflows: a known limitation).
 
 `Binomial(n, k)` and `Choose(n, k)` are `_SYS.binomial` on JavaScript (exact
 below 2^53, the interpreter's value for every pair of integers: `Choose(5, 7)`
@@ -3389,17 +3398,23 @@ site evaluated once (a frame of the next paragraph that has no warning):
 `H := WithRandomSeed(139128, RandomChoice([0, 1), 4N))`, a seeded list whose
 length reads the input `N`, is a function of `N` (`drawSites()` of `lower.ts`).
 On JavaScript, a finite constant seed around one built-in choice with a pure
-count lowers to `choice.seeded` (CE-2864). This region can throw for an invalid
-count, but its private stream has no effect on other draws. A comprehension can
-therefore read the list. The first read at each site draws it, and later
-iterations reuse it while the count stays the same. The frame starts at its
-seed, so in the general case the seed can read an input too
-(`WithRandomSeed(N, Random())`). A held value still declines when it draws
-outside a frame (`L := Random() + N`), draws its seed, reads a name of `vars`,
-calls a user function that draws, or holds a frame of the warning
-`seeded-draw-order` (`WithRandomSeed(5, Random() + Random())`), whose draws can
-differ from the interpreter's. On GLSL, which has no random frame, the frame
-declines. Otherwise:
+count lowers to `choice.seeded` (CE-2864), and so it does in the interval mode
+for an integer seed and an integer count that is not a constant (a slider; a
+real count or another seed keeps the frame, which declines), where the region is
+`_IA.seededChoice(seed, n)`: the interpreter's draws as point intervals, with
+the seed and the count plain numbers (`plain.ts`; a count that is not one
+integer in 0..10^6 gives `entire`), and a constant count keeps the literal above
+or its decline (CE-3042). This region can throw for an invalid count, but its
+private stream has no effect on other draws. A comprehension can therefore read
+the list. The first read at each site draws it, and later iterations reuse it
+while the count stays the same. The frame starts at its seed, so in the general
+case the seed can read an input too (`WithRandomSeed(N, Random())`). A held
+value still declines when it draws outside a frame (`L := Random() + N`), draws
+its seed, reads a name of `vars`, calls a user function that draws, or holds a
+frame of the warning `seeded-draw-order`
+(`WithRandomSeed(5, Random() + Random())`), whose draws can differ from the
+interpreter's. On GLSL, which has no random frame, the frame declines.
+Otherwise:
 
 A `WithRandomSeed` frame whose body has one draw site evaluated once (not under
 a loop, a `Map`, `Filter`, `Sum` or `Product` body, or a call of an effectful

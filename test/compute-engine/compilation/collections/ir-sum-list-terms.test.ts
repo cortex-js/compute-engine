@@ -245,11 +245,17 @@ describe('IR profile: a Sum or a Product of list terms (CE-1470)', () => {
 
   test('past the iteration budget: a tuple of NaN, a list of tuples of NaN', () => {
     const options = { iterationBudget: 10 };
-    const P = [[1, 2], [3, 4]];
+    const P = [
+      [1, 2],
+      [3, 4],
+    ];
     const point = js(sum(['Multiply', 'i', ['At', 'P', 1]], 1, 400), options);
     expect(point.run!({ P } as never)).toEqual([NaN, NaN]);
     const points = js(sum(['Multiply', 'i', 'P'], 1, 400), options);
-    expect(points.run!({ P } as never)).toEqual([[NaN, NaN], [NaN, NaN]]);
+    expect(points.run!({ P } as never)).toEqual([
+      [NaN, NaN],
+      [NaN, NaN],
+    ]);
   });
 
   test('over a range with no term: the list of the identity of a stated length', () => {
@@ -295,6 +301,8 @@ describe('IR profile: a Sum or a Product of list terms (CE-1470)', () => {
       [NOISE, [{ X: [0.1, 0.2, 0.3] }]],
       [sum(['Add', 'L', 'i'], 1, 'N'), [{ L: [0.25, 0.5], N: 3 }, { L: [1, 2], N: 0 }]],
       [product(['Add', 'L', 'i'], 1, 'N'), [{ L: [0.25, 0.5], N: 3 }]],
+      // A selection at each position (CE-3042).
+      [COUNT, [{ C: [1, 2, 3], U }, { C: [5, 7], U }, { C: [], U }]],
     ];
     for (const [json, points] of cases) {
       const r = interval(json);
@@ -304,10 +312,6 @@ describe('IR profile: a Sum or a Product of list terms (CE-1470)', () => {
           true
         );
     }
-    // A selection at each position declines in the mode, as elsewhere.
-    expect(failure(() => interval(COUNT))).toMatch(
-      /a selection at each position in the interval mode/
-    );
   });
 
   test('GLSL: a list of a stated length compiles, a run-time length declines', () => {

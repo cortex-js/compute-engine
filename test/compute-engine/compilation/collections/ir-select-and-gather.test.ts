@@ -333,13 +333,10 @@ describe('If and Which of a list condition on GLSL and in the interval mode', ()
       expect(glsl(json)).toMatchObject({ success: true });
   });
 
-  test('GLSL declines a run-time length; the interval mode declines', () => {
+  test('GLSL declines a run-time length', () => {
     expect(
       failure(() => glsl(['Which', ['Less', 3, 'L'], 1, 'True', 0]))
     ).toMatch(/run-time length/);
-    expect(
-      failure(() => interval(['Which', ['Less', 3, 'L3'], 1, 'True', 0]))
-    ).toMatch(/a selection at each position in the interval mode/);
     // A list of points is an array of vectors (CE-1538).
     expect(
       glsl([
@@ -350,5 +347,80 @@ describe('If and Which of a list condition on GLSL and in the interval mode', ()
         ['Tuple', 3, 4],
       ])
     ).toMatchObject({ success: true });
+  });
+});
+
+/** The interval value `v` holds the interpreter's value `w`: a number in
+ *  the box of its element, a boolean in its verdict (or `'maybe'`), NaN
+ *  as `empty` (or `partial`, on a box). */
+function encloses(v: unknown, w: Value): boolean {
+  if (Array.isArray(w))
+    return (
+      Array.isArray(v) &&
+      v.length === w.length &&
+      w.every((x, i) => encloses(v[i], x))
+    );
+  if (typeof w === 'boolean') return v === String(w) || v === 'maybe';
+  const r = v as { kind?: string; value?: { lo: number; hi: number } };
+  // `partial`: absent at a part of the box, the value elsewhere.
+  if (Number.isNaN(w)) return r?.kind === 'empty' || r?.kind === 'partial';
+  const box = r?.value;
+  return box !== undefined && box.lo <= w && w <= box.hi;
+}
+
+describe('If and Which of a list condition in the interval mode (CE-3042)', () => {
+  const L = [0.5, 1.5, 2.5, 3.5];
+  // The element is the arm that the verdict of its condition selects, and
+  // the hull of the arms where the verdict is `'maybe'`.
+  test.each([
+    ['a number default', ['Which', ['Less', 'x', 'L'], 1, 'True', -1]],
+    ['no default', ['Which', ['Less', 'x', 'L'], 1]],
+    ['booleans', ['Which', ['Less', 'x', 'L'], 'True', 'True', 'False']],
+    [
+      'a list arm',
+      ['Which', ['Less', 'x', 'L'], ['Multiply', 2, 'L'], 'True', 'L'],
+    ],
+    [
+      'a Range arm',
+      ['Which', ['Less', 'x', 'L'], ['Range', 1, ['Length', 'L']], 'True', 0],
+    ],
+    ['an If restriction', ['If', ['Less', 'x', 'L'], ['Multiply', 2, 'L']]],
+    ['an If with no else', ['If', ['Less', 'x', 'L'], 'x']],
+    [
+      'point arms',
+      ['Which', ['Less', 'x', 'L'], ['Pair', 1, 'x'], 'True', ['Pair', 0, 0]],
+    ],
+    [
+      'a later list condition',
+      ['Which', ['Less', 'x', 'L'], 1, ['Less', 'L', 2], 2, 'True', 3],
+    ],
+    [
+      'a later scalar condition',
+      ['Which', ['Less', 'x', 'L'], 1, ['Less', 'x', 0], 2, 'True', 3],
+    ],
+  ])('%s: the box holds the interpreter value', (_, json) => {
+    const r = interval(json);
+    expect(r).toMatchObject({ success: true });
+    for (const x of [1, 2.2, -1]) {
+      const want = interpreted(json, { x, L });
+      // At a point, and on a box that holds it.
+      for (const v of [x, { lo: x - 0.6, hi: x }]) {
+        const got = r.run!({ x: v, L } as never);
+        if (!encloses(got, want))
+          throw new Error(
+            `${JSON.stringify(json)} at x = ${JSON.stringify(v)}: ${JSON.stringify(got)}, the interpreter ${JSON.stringify(want)}`
+          );
+      }
+    }
+  });
+
+  test('a verdict that is maybe gives the hull of the arms', () => {
+    const r = interval(['Which', ['Less', 'x', 'L'], 1, 'True', -1]);
+    expect(r.run!({ x: { lo: 0.4, hi: 1 }, L } as never)).toEqual([
+      { kind: 'interval', value: { lo: -1, hi: 1 } },
+      { kind: 'interval', value: { lo: 1, hi: 1 } },
+      { kind: 'interval', value: { lo: 1, hi: 1 } },
+      { kind: 'interval', value: { lo: 1, hi: 1 } },
+    ]);
   });
 });

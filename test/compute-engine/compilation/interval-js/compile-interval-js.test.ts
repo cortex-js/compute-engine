@@ -994,9 +994,7 @@ describe('INTERVAL JS - ADDITIONAL FUNCTIONS', () => {
       contains(run(['Factorial', 'x'], { x: at(x) }), ['Gamma', x + 1])
     );
 
-    test.each([
-      [-200.5, 3],
-    ])('Binomial(%p, %p)', (n, k) =>
+    test.each([[-200.5, 3]])('Binomial(%p, %p)', (n, k) =>
       contains(run(['Binomial', 'n', 'k'], { n: at(n), k: at(k) }), [
         'Binomial',
         n,
@@ -1278,46 +1276,46 @@ describe('INTERVAL JS - fails closed on regularized gamma/beta (no kernel)', () 
   });
 });
 
-// The interval domain is scalar — one interval per quantity — so there is no
-// element-wise selection convention for a collection-valued `Which`/`If`
-// condition. Decline with a message that says so (D6), instead of the generic
-// ``Unknown operator `List` `` the clause list used to produce.
-describe('INTERVAL JS - element-wise selection declines cleanly', () => {
+// A list of verdicts is a value of the interval mode, and a collection-valued
+// `Which`/`If` condition is the interpreter's selection at each position: the
+// arm of each verdict, the hull of the arms where it is `'maybe'` (CE-3042).
+describe('INTERVAL JS - element-wise selection', () => {
   const ceSel = new ComputeEngine();
   ceSel.declare('x', 'real');
   ceSel.declare('BL', 'list<boolean>');
+  const point = (x: number) => ({ kind: 'interval', value: { lo: x, hi: x } });
 
-  test('Which with a literal boolean-list condition declines', () => {
+  test('Which with a literal boolean-list condition', () => {
     const fn = compile(
       ceSel.box(['Which', ['List', 'True', 'False'], 1, 'True', 0]),
-      {
-        to: 'interval-js',
-      }
+      { to: 'interval-js' }
     );
-    expect(fn.success).toBe(false);
-    expect(fn.diagnostic?.code).toBe('outside-profile');
+    expect(fn.run!({})).toEqual([point(1), point(0)]);
   });
 
-  test('Which with a `list<boolean>` declared condition declines', () => {
+  test('Which with a `list<boolean>` declared condition', () => {
     const fn = compile(ceSel.box(['Which', 'BL', 1, 'True', 0]), {
       to: 'interval-js',
     });
-    expect(fn.success).toBe(false);
-    expect(fn.diagnostic?.code).toBe('outside-profile');
+    expect(fn.run!({ BL: [false, true] } as never)).toEqual([
+      point(0),
+      point(1),
+    ]);
   });
 
-  test('If with a collection condition declines', () => {
+  test('If with a collection condition', () => {
     const fn = compile(ceSel.box(['If', 'BL', 1, 0]), { to: 'interval-js' });
-    expect(fn.success).toBe(false);
-    expect(fn.diagnostic?.code).toBe('outside-profile');
+    expect(fn.run!({ BL: [false, true] } as never)).toEqual([
+      point(0),
+      point(1),
+    ]);
   });
 
-  test('When with a collection condition declines', () => {
+  test('If with a collection condition and no else: absent elements', () => {
     const fn = compile(ceSel.box(['If', ['List', 'True', 'False'], 1]), {
       to: 'interval-js',
     });
-    expect(fn.success).toBe(false);
-    expect(fn.diagnostic?.code).toBe('outside-profile');
+    expect(fn.run!({})).toEqual([point(1), { kind: 'empty' }]);
   });
 
   test('a scalar Which is unchanged', () => {
@@ -1405,7 +1403,10 @@ describe('INTERVAL JS - collection access', () => {
       to: 'interval-js',
     });
     expect(fn.success).toBe(true);
-    expect(fn.run!({})).toEqual({ kind: 'interval', value: { lo: 20, hi: 20 } });
+    expect(fn.run!({})).toEqual({
+      kind: 'interval',
+      value: { lo: 20, hi: 20 },
+    });
   });
 
   test('a literal-list index out of range folds to empty', () => {
@@ -1717,7 +1718,10 @@ describe('INTERVAL JS - ACCESSORS OVER AN ASSIGNED LITERAL', () => {
   test('At over an assigned list folds to the element', () => {
     const fn = compile(ceA.box(['At', 'La', 2]), { to: 'interval-js' });
     expect(fn.success).toBe(true);
-    expect(fn.run!({})).toEqual({ kind: 'interval', value: { lo: 20, hi: 20 } });
+    expect(fn.run!({})).toEqual({
+      kind: 'interval',
+      value: { lo: 20, hi: 20 },
+    });
   });
 
   test('Length of an assigned list folds to the count', () => {

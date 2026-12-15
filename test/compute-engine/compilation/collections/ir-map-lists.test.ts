@@ -204,16 +204,18 @@ describe('IR profile, batch G26: Map of several lists', () => {
     );
   });
 
-  test('the interval mode: lists of stated lengths', () => {
+  test('the interval mode: lists of stated and run-time lengths', () => {
     const points = [
-      { x: 0.5, L: [1, 2, 3], M: [10, 20] },
-      { x: -2, L: [-1, 0.25, 3], M: [4, -5] },
+      { x: 0.5, L: [1, 2, 3], M: [10, 20], A: [1, 2, 3], B: [10, 20] },
+      { x: -2, L: [-1, 0.25, 3], M: [4, -5], A: [4], B: [-1, 0.5] },
     ];
+    // Run-time lengths: the shorter of the two (CE-3042).
     // prettier-ignore
     for (const json of [
       ['Map', add2, 'L', 'M'],
       ['Sum', ['Map', fn(['Multiply', 'x', 'a', 'b'], 'a', 'b'), 'L', 'M']],
       select('L', 'M'),
+      ['Map', add2, 'A', 'B'],
     ]) {
       const r = interval(json);
       expect(r.success).toBe(true);
@@ -222,10 +224,6 @@ describe('IR profile, batch G26: Map of several lists', () => {
           true
         );
     }
-    // Run-time lengths decline in the mode, as `Zip` does.
-    expect(failure(() => interval(['Map', add2, 'A', 'B']))).toMatch(
-      /a list whose length is not one number/
-    );
   });
 });
 

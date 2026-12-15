@@ -7077,15 +7077,26 @@ function lowerOnce(
     // A single choice from a private stream has no effect on the caller.
     // Check the lowered count too. Only pure instructions may leave the
     // frame, and the choice can still throw at its original point of use.
+    // In the interval mode the draws are point intervals
+    // (`_IA.seededChoice`), where a draw in a frame is the box `[0, 1]`,
+    // for a count known at run time only (a slider): a constant count is
+    // the interpreter's list (`seededValue()`), or a decline. The seed and
+    // the count are plain integers there (`plain.ts`); another seed or a
+    // count of another lane keeps the frame.
     const choice = frame.body.at(-1);
     if (
       want &&
-      options.javascript &&
       !bigint &&
       Number.isFinite(constant(seed)) &&
       changed.length === 0 &&
       choice?.k === 'region' &&
       choice.op === 'choice' &&
+      (options.javascript ||
+        (interval &&
+          type(seed).lane === 'integer' &&
+          Number.isSafeInteger(constant(seed)) &&
+          type(choice.args[0]).lane === 'integer' &&
+          !b.constants.has(choice.args[0]))) &&
       choice.outs[1] === result &&
       frame.body
         .slice(0, -1)
@@ -7168,8 +7179,6 @@ function lowerOnce(
     clauses: [Expression, Expression][],
     otherwise: Expression | undefined
   ): V => {
-    if (interval)
-      decline(node, 'a selection at each position in the interval mode');
     const first = value(clauses[0][0])!;
     const lazy = [
       ...clauses.slice(1).map(([c]) => c),

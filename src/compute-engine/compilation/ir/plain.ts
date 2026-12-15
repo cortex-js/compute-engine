@@ -23,12 +23,16 @@ import { rangeCount } from '../../numerics/range-count.js';
 const LIMIT = 2 ** 53;
 const INDEX = 2 ** 32;
 
-/** The operation on plain integers of each integer operation. */
+/** The operation on plain integers of each integer operation. `min.int`
+ *  of two lengths is the length of a zip of two lists of run-time
+ *  lengths (`PointList(L, K)`). */
 const PLAIN: Record<string, string> = {
   'add.int': 'add.num',
   'sub.int': 'sub.num',
   'neg.int': 'neg.num',
   'mul.int': 'mul.num',
+  'min.int': 'min.num',
+  'max.int': 'max.num',
 };
 
 /** The comparisons: a comparison of two plain integers is computed on
@@ -56,6 +60,8 @@ export const PLAIN_ROWS: readonly OperatorRow[] = Object.freeze([
   plainRow(2, [[[I, I], I, 'sub.num']]),
   plainRow(1, [[[I], I, 'neg.num']]),
   plainRow(2, [[[I, I], I, 'mul.num']]),
+  plainRow(2, [[[I, I], I, 'min.num']]),
+  plainRow(2, [[[I, I], I, 'max.num']]),
   ...Object.keys(COMPARE).map((op) =>
     plainRow(2, [[[I, I], 'boolean', `${op}.num`]])
   ),
@@ -73,6 +79,8 @@ export const PLAIN_SPELLINGS: Readonly<Record<string, string>> = Object.freeze({
   'sub.num': '($0 - $1)',
   'neg.num': '(-$0)',
   'mul.num': '($0 * $1)',
+  'min.num': 'Math.min($0, $1)',
+  'max.num': 'Math.max($0, $1)',
   ...Object.fromEntries(
     Object.entries(COMPARE).map(([op, js]) => [
       `${op}.num`,
@@ -147,11 +155,19 @@ export function plain(p: Program): string | undefined {
         constants.set(i.out, i.value.value as number);
       if (i.k === 'op' && i.op in PLAIN) {
         const b = i.args.map(magnitude);
-        const m = i.op === 'mul.int' ? b[0] * b[1] : b.reduce((s, x) => s + x);
+        // `Math.min` and `Math.max` of two operands, the rows of the pass.
+        const extremum = i.op === 'min.int' || i.op === 'max.int';
+        const m =
+          i.op === 'mul.int'
+            ? b[0] * b[1]
+            : extremum
+              ? Math.max(...b)
+              : b.reduce((s, x) => s + x);
         // Every operand is plain or a constant: a product by the constant 0
         // has the bound 0 whatever its other operand is.
         if (
           m < LIMIT &&
+          (!extremum || i.args.length === 2) &&
           i.args.every((a) => bound.has(a) || constants.has(a))
         ) {
           i.args = i.args.map((a) => asNumber(a, body));
@@ -218,6 +234,11 @@ export function plain(p: Program): string | undefined {
         );
         // The list, then its length (`lower-functions.ts`).
         if (i.outs.length === 2) bound.set(i.outs[0], INDEX);
+      } else if (i.k === 'region' && i.op === 'choice.seeded') {
+        // The seed and the count are numbers; the results are the count of
+        // the draws and their list.
+        i.args = i.args.map((a) => asNumber(a, body));
+        bound.set(i.outs[0], INDEX);
       } else if (i.k === 'region' && (i.op === 'build' || i.op === 'filter')) {
         i.args = i.args.map((a) => asNumber(a, body));
         bound.set(i.regions[0].params[0], INDEX);

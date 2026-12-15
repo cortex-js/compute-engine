@@ -25,6 +25,11 @@
 
 import type { Interval, IntervalResult } from './types.js';
 import { rangeCount } from '../numerics/range-count.js';
+import {
+  MAX_RANDOM_ELEMENT_COUNT,
+  foldSeed,
+  frameDraw,
+} from '../numerics/random.js';
 import { isAbsent, undecided } from './comparison.js';
 import {
   getValue,
@@ -218,6 +223,25 @@ function atRaw(
  */
 export function points(values: readonly number[]): Interval[] {
   return values.map((v) => point(v));
+}
+
+/**
+ * The point intervals of `WithRandomSeed(seed, RandomChoice(Interval(0, 1),
+ * n))`: the draws `0` to `n - 1` of the frame of `seed`, the interpreter's
+ * values (`docs/RANDOMNESS-MODEL.md`, §2). The interval mode of the IR
+ * pipeline spells the region `choice.seeded` with it, whose count is known
+ * only when the code runs (a slider). A count outside `0` to
+ * `MAX_RANDOM_ELEMENT_COUNT`, where the interpreter gives an error, throws
+ * the error of `undecided()`, which `run()` and `broadcast()` answer with
+ * `entire`.
+ */
+export function seededChoice(seed: number, n: number): Interval[] {
+  if (!(n >= 0 && n <= MAX_RANDOM_ELEMENT_COUNT))
+    return undecided('A count of random draws outside the cap');
+  const [lo, hi] = foldSeed(seed);
+  const out: Interval[] = new Array(n);
+  for (let i = 0; i < n; i++) out[i] = point(frameDraw(lo, hi, i));
+  return out;
 }
 
 // Every operation above is exported through `liftJump` so that a finite

@@ -179,8 +179,6 @@ const DECLINES: [label: string, json: Json, to: string, cause: string][] = [
   ['Unique on GLSL', ['Unique', 'L3'], 'glsl', 'filter'],
   ['Median on interval-js', ['Median', 'L3'], 'interval-js', 'Median on interval-js'],
   ['Unique on interval-js', ['Unique', 'L3'], 'interval-js', 'Unique on interval-js'],
-  ['Rest of a run-time length on interval-js', ['Rest', 'L'], 'interval-js', 'not one number'],
-  ['Take of a run-time length on interval-js', ['Take', 'L', 2], 'interval-js', 'not one number'],
   ['Take of a run-time count on interval-js', ['Take', 'L3', 'n'], 'interval-js', 'not one number'],
   ['a real count of Take on GLSL', ['Take', 'L3', 'x'], 'glsl', 'count.round'],
   ['Dot of two lengths', ['Dot', ['Tuple', 1, 2], ['Tuple', 3, 4, 5]], 'javascript', '`Dot` of vectors of two lengths'],
@@ -242,6 +240,15 @@ const ENCLOSURES: [label: string, json: Json, points: IntervalPoint[]][] = [
   ['RotateLeft(L, n)', ['RotateLeft', 'L', 'n'], [-1, 2, 7].map((n) => ({ L: [1, B, -4, 0.5], n }))],
   ['RotateRight(L3, n)', ['RotateRight', 'L3', 'n'], [-4, 1].map((n) => ({ L3: [1, B, -4], n }))],
   ['Sum(Rest(L3))', ['Sum', ['Rest', 'L3']], [{ L3: [1, B, -4] }]],
+  // A run-time length and a constant count: the length is a plain `min` or
+  // `max` of two numbers (CE-3042).
+  ...([
+    ['Rest(L)', ['Rest', 'L']],
+    ['Most(L)', ['Most', 'L']],
+    ['Take(L, 2)', ['Take', 'L', 2]],
+    ['Take(L, -2)', ['Take', 'L', -2]],
+    ['Drop(L, 1)', ['Drop', 'L', 1]],
+  ] as [string, Json][]).map(([label, json]): [string, Json, IntervalPoint[]] => [label, json, [{ L: [1, B, -4] }, { L: [B] }, { L: [] }]]),
   ['Mean(L)', ['Mean', 'L'], [{ L: [1, B, -4] }, { L: [0.1, 0.2, 0.3] }, { L: [] }]],
   ['Mean(x, L)', ['Mean', 'x', 'L'], [{ x: B, L: [1, { lo: -1, hi: 5 }] }]],
   ['Mean of a list of expressions', ['Mean', ['List', 1, ['Sin', 'x'], 3]], [{ x: { lo: 0.5, hi: 1 } }]],

@@ -471,9 +471,12 @@ describe('Interval target — collection-valued roots', () => {
       // Through the parameter of `g`, the argument `f(x)` has no settled
       // shape at a scalar parameter, and the call of `g` declines first.
       declines(ce, shape, 'outside-profile');
-      expect(ce.box(shape as never).evaluate().toString()).toMatch(
-        /incompatible-type/
-      );
+      expect(
+        ce
+          .box(shape as never)
+          .evaluate()
+          .toString()
+      ).toMatch(/incompatible-type/);
     }
   });
 
@@ -524,7 +527,9 @@ describe('Interval target — the 2026-08-22 decisions that stay', () => {
   test('a list-of-booleans helper declines in every position', () => {
     const ce = engine();
     ce.parse('b(t) := [t < 1, t < 2]').evaluate();
-    declines(ce, ['Which', ['b', 'u'], 1, 'True', 2], 'outside-profile');
+    // `u` has no type. With `u: real`, `Which(b(u), 1, True, 2)` is the
+    // selection at each position of the list of verdicts (CE-3042).
+    declines(ce, ['Which', ['b', 'u'], 1, 'True', 2], 'untyped-input');
     declines(ce, ['b', 'u'], 'untyped-input');
     // Under the declaration `(number) -> boolean`, the list body is refused
     // when it is assigned.
@@ -599,7 +604,14 @@ describe('Interval target — a coordinate accessor over a list of points', () =
     ]);
     // An interval-valued coordinate keeps its band.
     expect(
-      bands(r.run!({ PL: [[1, { lo: 0, hi: 1 }], [3, 4]] }))
+      bands(
+        r.run!({
+          PL: [
+            [1, { lo: 0, hi: 1 }],
+            [3, 4],
+          ],
+        })
+      )
     ).toEqual([
       [0, 1],
       [4, 4],
@@ -608,9 +620,11 @@ describe('Interval target — a coordinate accessor over a list of points', () =
     expect(r.run!({ PL: [] })).toEqual([]);
     // A list of numeric coordinate ROWS is a list of points too.
     expect(
-      bands(compile(ce.box(['PointX', 'R']), { to: 'interval-js' }).run!({
-        R: POINTS,
-      }))
+      bands(
+        compile(ce.box(['PointX', 'R']), { to: 'interval-js' }).run!({
+          R: POINTS,
+        })
+      )
     ).toEqual([
       [1, 1],
       [3, 3],
@@ -675,7 +689,9 @@ describe('Interval target — a coordinate accessor over a list of points', () =
     // A helper whose body is a `PointList` of scalars (`U = (x, y)` in a
     // document) is one point; its body root is spelled as the array of its
     // coordinates, and the accessor reads one back.
-    ce.parse('U(x, y) := \\operatorname{PointList}(x^2 - y^2, 2 x y)').evaluate();
+    ce.parse(
+      'U(x, y) := \\operatorname{PointList}(x^2 - y^2, 2 x y)'
+    ).evaluate();
     const r = compile(ce.parse('\\operatorname{PointY}(U(x, y))'), {
       to: 'interval-js',
       fallback: false,
@@ -757,14 +773,10 @@ describe('Interval target — a PointList of list-typed symbols', () => {
     const subs: Record<string, any> = {};
     for (const [k, v] of Object.entries(values))
       subs[k] = ce.box(Array.isArray(v) ? ['List', ...v] : v);
-    const value = (
-      typeof expr === 'string' ? ce.parse(expr) : ce.box(expr)
-    )
+    const value = (typeof expr === 'string' ? ce.parse(expr) : ce.box(expr))
       .subs(subs)
       .N();
-    return value.isCollection
-      ? [...value.each()].map((x) => x.re)
-      : value.re;
+    return value.isCollection ? [...value.each()].map((x) => x.re) : value.re;
   }
 
   /** Compile on interval-js, run with `values`, and check the result
@@ -793,7 +805,11 @@ describe('Interval target — a PointList of list-typed symbols', () => {
   test('an untyped component fails closed', () => {
     // An input with no declared type (`x`) is refused, because the compiled
     // code cannot know whether it is a source or a slot.
-    declines(zipEngine(), ['PointX', ['PointList', 'L_1', 'x']], 'untyped-input');
+    declines(
+      zipEngine(),
+      ['PointX', ['PointList', 'L_1', 'x']],
+      'untyped-input'
+    );
   });
 });
 
@@ -1018,11 +1034,9 @@ describe('Interval target — a selection among list values', () => {
 
   test('the selection at the root, and under a kernel', () => {
     const ce = selectionEngine();
-    const root = run(
-      ce,
-      which(ce, ['List', 'x', 1], ['List', 1, 2]),
-      { x: pt(3) }
-    );
+    const root = run(ce, which(ce, ['List', 'x', 1], ['List', 1, 2]), {
+      x: pt(3),
+    });
     expect(root.out).toEqual([
       [3, 3],
       [1, 1],
@@ -1046,7 +1060,13 @@ describe('Interval target — a selection among list values', () => {
     // interval lowering).
     const unreachable = run(
       ce,
-      ce.box(['Which', 'True', ['List', 'x', 1], 'True', ['List', ['Zeta', 'x'], 1]]),
+      ce.box([
+        'Which',
+        'True',
+        ['List', 'x', 1],
+        'True',
+        ['List', ['Zeta', 'x'], 1],
+      ]),
       { x: pt(3) }
     );
     expect(unreachable.out).toEqual([
@@ -1058,12 +1078,21 @@ describe('Interval target — a selection among list values', () => {
   test('what keeps declining', () => {
     const ce = selectionEngine();
     // A list of verdicts is not a value of this target.
-    declines(ce, which(ce, ['List', ['Less', 'x', 1], ['Less', 'x', 2]], 1), 'unsettled-shape');
-    // A relation over the selection would be a list of verdicts too.
-    declines(ce, ['Less', which(ce, ['List', 'x', 1], 1), 2], 'unsettled-shape');
-    // The conditions stay scalar.
     declines(
       ce,
+      which(ce, ['List', ['Less', 'x', 1], ['Less', 'x', 2]], 1),
+      'unsettled-shape'
+    );
+    // A relation over the selection would be a list of verdicts too.
+    declines(
+      ce,
+      ['Less', which(ce, ['List', 'x', 1], 1), 2],
+      'unsettled-shape'
+    );
+    // A list condition is the interpreter's selection at each position
+    // (CE-3042): `[x, 1]` at `x = 1.5`, where `x < 1` is false and `x < 2`
+    // true.
+    const r = compile(
       ce.box([
         'Which',
         ['List', ['Less', 'x', 1], ['Less', 'x', 2]],
@@ -1071,8 +1100,16 @@ describe('Interval target — a selection among list values', () => {
         'True',
         1,
       ]),
-      'outside-profile'
+      { to: 'interval-js', fallback: false }
     );
+    expect(bands(r.run!({ x: pt(1.5) }))).toEqual([
+      [1, 1],
+      [1, 1],
+    ]);
+    expect(bands(r.run!({ x: pt(0.5) }))).toEqual([
+      [0.5, 0.5],
+      [1, 1],
+    ]);
     // A list condition and a list arm of different lengths are a static
     // error of the selection, `incompatible-dimensions` (the selection rule
     // of 2026-11-02, `docs/BROADCAST-MODEL.md`), so the compilation declines

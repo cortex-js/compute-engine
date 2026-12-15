@@ -143,6 +143,7 @@ import {
   at as _at,
   points as _points,
   rangeCountOf as _rangeCountOf,
+  seededChoice as _seededChoice,
 } from './collections.js';
 
 // Types
@@ -377,6 +378,9 @@ export const IntervalArithmetic = {
   // The count of a `Range` of numbers, for the interval mode of the IR
   // pipeline.
   rangeCount: _rangeCountOf,
+  // The draws of a seeded `RandomChoice` of the unit interval, for the
+  // interval mode of the IR pipeline.
+  seededChoice: _seededChoice,
 
   // Trigonometric
   sin: _sin,

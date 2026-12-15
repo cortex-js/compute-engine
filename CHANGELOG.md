@@ -364,6 +364,18 @@
 
 ### Improvements
 
+- **The `interval-js` target compiles a seeded random list whose count is
+  an input, and an `If` or a `Which` of a list condition** (CE-3042).
+  With `N: integer`,
+  `WithRandomSeed(7, RandomChoice(Interval(0, 1), N))` declined ("a list
+  whose length is not one number"); it now gives the interpreter's draws
+  as point intervals, drawn again when `N` changes.
+  `Which(0.5 < R, 1, True, -1)` of a list `R` declined ("a selection at
+  each position in the interval mode"); each element is now the arm that
+  its condition selects, and `[-1, 1]` where the condition is true at a
+  part of the box only. `Zip`, `Map`, `Rest` and `Take` of lists whose
+  lengths are inputs compile too. On `glsl` a seeded list still declines.
+
 - **JavaScript compiles an integral whose list integrand calls a function
   with a `broadcastable<T>` parameter** (CE-3038). With
   `g: (t: broadcastable<number>, e: broadcastable<number>) -> number`,

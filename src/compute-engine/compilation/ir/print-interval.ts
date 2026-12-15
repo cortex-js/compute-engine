@@ -199,14 +199,20 @@ export const JS_INTERVAL: Syntax = Object.freeze({
     );
   },
   regions: {
-    build: fill('build'),
-    filter: fill('filter'),
+    'build': fill('build'),
+    'filter': fill('filter'),
     // The enclosure of the earlier interval target, of the count of
     // pieces that the lowering chose (`intervalQuadratureSize()`): the
     // integrand is a function of the interval of one piece. With a closed
     // form (the second region), `_IA.integrateClosed` runs it when its scan
     // of the integrand finds no pole, and the enclosure otherwise.
-    integrate: ({ outs: [out], args: [a, b], params: [t], pieces, closed }) =>
+    'integrate': ({
+      outs: [out],
+      args: [a, b],
+      params: [t],
+      pieces,
+      closed,
+    }) =>
       closed === true
         ? {
             open: [`const ${out}_f = (${t}) => {`],
@@ -224,7 +230,23 @@ export const JS_INTERVAL: Syntax = Object.freeze({
             open: [`const ${out} = _IA.integrate((${t}) => {`],
             close: ([y]) => [`  return ${y};`, `}, ${a}, ${b}, ${pieces});`],
           },
-    seeded: ({ outs }) => ({
+    // The draws of a seeded `RandomChoice` of the unit interval, as on
+    // JavaScript (`print-js.ts`); the seed and the count are numbers
+    // (`plain.ts`).
+    'choice.seeded': ({ outs: [c, out], args: [seed, n] }) => ({
+      open: [
+        `var ${out}_cache, ${out}_count;`,
+        `const ${out}_n = ${n};`,
+        `if (${out}_count !== ${out}_n) {`,
+        `  ${out}_cache = _IA.seededChoice(${seed}, ${out}_n);`,
+        `  ${out}_count = ${out}_n;`,
+        '}',
+        `const ${out} = ${out}_cache;`,
+        `const ${c} = ${out}.length;`,
+      ],
+      close: () => [],
+    }),
+    'seeded': ({ outs }) => ({
       open: [...outs.map((o) => `let ${o};`), '{'],
       close: (ys) => [...ys.map((y, j) => `  ${outs[j]} = ${y};`), '}'],
     }),

@@ -779,6 +779,18 @@ emitted, whatever the seed. `Random(source)` declines, since the target does
 not derive the support of a source (the interval mode of the IR pipeline,
 `compilation/ir/lower.ts`).
 
+One frame is the exception: a frame of a constant seed whose body is one
+`RandomChoice(Interval(0, 1), n)`, the Desmos `random(n)`. Its draws are the
+indices 0 to `n − 1` of a new frame, the same at every cell and in every
+order, so they are the interpreter's draws as point intervals: the
+interpreter's list as a literal for a constant count, and
+`_IA.seededChoice(seed, n)` for a count known only when the code runs (a
+slider), made again when the count changes (CE-3042). In Tycho's
+`neyret/mk7duulwxf`, `random(N)` with `N: integer<1..100>` gives the
+coordinates of `N` points: at `N = 20` each coordinate is the point interval
+of the JavaScript sample. A count that is not one integer in 0..10^6 (a box
+of several integers) gives `entire`.
+
 ## 8. The GPU target has no draw
 
 The GLSL target has no draw: `compile()` to `glsl` declines an expression
@@ -790,6 +802,18 @@ folded to that constant, as on every target, so it compiles to the number it
 draws (`0.73673004` on `glsl`). A shader that needs random values computes
 them from its own inputs (for example a hash of the fragment coordinate)
 outside the engine.
+
+A seeded list declines on `glsl` too, also with a constant count, and so does
+every expression that reads it. In Tycho's `neyret/hztlhoa5ea`,
+`R = WithRandomSeed(626421, RandomChoice(Interval(0, 1), N^2))` and
+`s(x, y) = R[1 + ⌊x⌋ + N⌊y⌋]`, with `N` a slider, compile on `javascript` and
+`interval-js` and decline on `glsl` (`WithRandomSeed on glsl`); the length
+`N²` is also known only when the code runs, which a shader cannot hold
+(`docs/COMPILATION-MODEL.md`). The host evaluates the list in the
+interpreter at the current `N` (`ce.box(R).evaluate()`), compiles the
+expression with that literal list in place of `R`, and compiles again when
+`N` changes. The shader then reads the interpreter's draws, as the
+JavaScript code does.
 
 The GPU tier of §4 ("Parity is tiered") describes how a shader would present
 the stream if a draw were compiled; no target implements it now.

@@ -590,7 +590,17 @@ describe('a selection at each position of a list of another length', () => {
     ['If(N > 0, L, M)', ['If', G, 'L', 'M'], { N: [1, 1], L: [1, 2], M: [3] }],
     [
       'Which(N > 0, 1, x > 0, 2, L > 0, 3, True, 0)',
-      ['Which', G, 1, ['Greater', 'x', 0], 2, ['Greater', 'L', 0], 3, 'True', 0],
+      [
+        'Which',
+        G,
+        1,
+        ['Greater', 'x', 0],
+        2,
+        ['Greater', 'L', 0],
+        3,
+        'True',
+        0,
+      ],
       { N: [1, -1, 1], L: [1, 2], x: 1 },
     ],
   ])('%s: no position selects the list', (_, json, p) => {
@@ -615,7 +625,10 @@ describe('a selection at each position of a list of another length', () => {
   // Lengths that the compiler proves equal: no check.
   test.each([
     ['If(L > 0, L, 0)', ['If', ['Greater', 'L', 0], 'L', 0]],
-    ['If(L > 0, 2L, L)', ['If', ['Greater', 'L', 0], ['Multiply', 2, 'L'], 'L']],
+    [
+      'If(L > 0, 2L, L)',
+      ['If', ['Greater', 'L', 0], ['Multiply', 2, 'L'], 'L'],
+    ],
     ['If(S > 0, S, 0)', ['If', ['Greater', 'S', 0], 'S', 0]],
   ])('%s: no check', (_, json) => {
     const r = compile(box(json), { fallback: false });
@@ -628,9 +641,19 @@ describe('a selection at each position of a list of another length', () => {
     ).toMatch(/incompatible-dimensions/);
   });
 
-  test('interval-js and glsl decline the selection', () => {
-    expect(declines(['If', G, 'L', 0], { to: 'interval-js' })).toMatch(
-      /a selection at each position in the interval mode/
+  // The interval mode compares no length (CE-3042): lengths that differ
+  // give an unspecified value, as for an element-wise operation.
+  test('interval-js compiles the selection; glsl declines it', () => {
+    const json = ['If', G, 'L', 0];
+    const r = compile(box(json), {
+      to: 'interval-js',
+      fallback: false,
+    } as never);
+    expect(r.success).toBe(true);
+    const p = { N: [1, -2, 4], L: [1, 2, 3] };
+    expect(interpretedAt(json, p)).toEqual([1, 0, 3]);
+    expect(r.run!(p as never)).toEqual(
+      [1, 0, 3].map((x) => ({ kind: 'interval', value: { lo: x, hi: x } }))
     );
     expect(declines(['If', G, 'L', 0], { to: 'glsl' })).toMatch(
       /run-time length/
