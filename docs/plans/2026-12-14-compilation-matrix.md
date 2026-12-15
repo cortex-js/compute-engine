@@ -527,3 +527,79 @@ three forms of Count and Replace. The saved seed widens to `number`,
 Count lacks a union on the binding, and Replace infers `boolean | number`.
 The original fold survey still declines SavedFold for Status and all
 three saved forms for ListChoice.
+
+## Matrix results across calls
+
+At `c1a48d73d`, these functions give the same value. Only the last two
+compile to JavaScript.
+
+```epsil
+function f(n: integer) { [[n], [n+1]] }
+function g(n: integer) -> list<list<integer>> { [[n], [n+1]] }
+function h(n: integer) { let rows = [[n], [n+1]]; rows }
+```
+
+The inferred result of `f` is precise, `matrix<integer^(2x1)>`.
+In `ir/lower-functions.ts`, `signatureTypes` obtains both dimensions
+from `tupleOrInputType`, then admits only rank one or a list of points
+to the list result check. The scalar diagnostic comes from the fallback.
+The declaration in `g` and the widened local in `h` take the more general
+grid path, which already accepts the rectangular body. At width two the
+same discrepancy occurs on GLSL.
+
+### Measurement
+
+```sh
+CE_IR_CHECKS=1 node --import tsx scripts/probe-matrix-results.mjs --webgl
+```
+
+Each cell is a producer and a use, tested at n = 1, 2 and 3. The survey
+deliberately repeats a producer across contexts to measure the effect
+of a call. Counts measure expressiveness in this grid, not usage frequency.
+The changes below are cumulative experiments in a disposable source copy.
+
+| Result handling | JavaScript | GLSL |
+| --- | ---: | ---: |
+| Current compiler | 35/74 | 13/74 |
+| Admit rank two with both dimensions fixed | 57/74 | 29/74 |
+| Also allow a variable row count with fixed width | 62/74 | 32/74 |
+| Also preserve proven uniform width across JS calls | 64/74 | 32/74 |
+
+All accepted JS results matched the interpreter. Chromium WebGL 2
+matched every scalar and every matrix entry on the baseline (219 values)
+and final experiment (390). The original JavaScript grid moved from
+104 to 106 of 130, gaining List.Element and Rows.Result.
+
+### Recommended scope
+
+1. Route numeric rank-two results of fixed width through the existing
+   list result check. It checks the lane, tuple mark, rank and dimensions
+   against the body. A 2×2 body declared 3×2 still declined on both targets.
+   The existing call convention can carry a variable leading length.
+   This covers both literal matrices and `map(i => [i,n], 1..n)`.
+   Even `1..3` has a variable outer length in the signature, though the
+   body can settle it for GLSL. Start with nonrecursive calls and test
+   that recursive results and unrelated lanes retain their existing checks.
+2. Separately preserve a proof of uniform width for JavaScript rows.
+   `map(i => 1..n, 1..n)` supports inline trace and transpose already.
+   A call carries the row element type but loses the proof recorded in
+   `rowWidths`. For a completed nonrecursive function with that proof,
+   the experiment emitted `rows.width` on the returned value in the caller.
+   This keeps the callee's local width expression inside its scope. Reading
+   the first row costs constant time. It supplies the width only after the
+   compiler has proved uniformity. With `1..i` for the inner range, both
+   operations still declined. At n = 0 the interpreter left the uniform
+   trace and transpose unevaluated and JS gave 0 and [] respectively,
+   just as inline. Check empty results with independently varying width
+   before generalizing this rule.
+
+Keep the two representations. A rectangular IR value already carries
+dimensions. General rows can be ragged. Neither change requires scanning
+rows, testing a type at runtime or changing the calling convention.
+
+The current GLSL profile uses arrays of vectors with 2–4 components.
+Widths 1 and 5 still decline as matrix results, though a folded length
+can compile. Variable row counts must resolve before emission. These
+are limits of this representation. A variable inner dimension after
+transpose, an index into a possibly empty row collection, uneven literal
+rows and rank-three results remain separate cases.
