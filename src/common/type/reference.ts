@@ -204,6 +204,22 @@ export function shapedCellUseCount(): number {
   return shapedCellUseCalls;
 }
 
+/** The number of calls of {@link noteShapedCellCheck}: the type builder
+ * accepted a cell type of a list with dimensions that can hold a reference
+ * (a reference, a union or an intersection). A cached parse that did so is
+ * checked again on a hit (`currentResolvedEntry` in `parse.ts`): a rollback
+ * can remove a definition that the cell type reached, and the parse would
+ * then record a use. */
+let shapedCellCheckCalls = 0;
+
+export function noteShapedCellCheck(): void {
+  shapedCellCheckCalls += 1;
+}
+
+export function shapedCellCheckCount(): number {
+  return shapedCellCheckCalls;
+}
+
 /** Run `f`, and append to `journal` each use that it records. When `f`
  * throws, the uses that it recorded are removed: a spelling that was refused
  * places no cell type. When `f` returns, an enclosing collection gets the
@@ -229,7 +245,7 @@ export function collectShapedCellUses<T>(
 }
 
 /** Remove the uses that `journal` holds. */
-export function removeShapedCellUses(
+function removeShapedCellUses(
   journal: readonly [TypeReference, string][]
 ): void {
   for (const [record, key] of journal) {

@@ -99,7 +99,10 @@ is still going without the lock competes with the next holder.
    tree, or, for `source: tycho`, run `issues.mjs set {{ID}} state fixed` and
    `set {{ID}} fixed-in <full HEAD hash>` (Tycho deletes the file when the
    fix verifies), because the web app tells whether a fix is released only
-   from a hash or a version. Stage that change with the fix. Right after the
+   from a hash or a version. Before you delete a file whose body holds
+   options or a decision for other open issues (a survey), copy that text
+   into each of those issue files, because the deletion removes their only
+   record. Stage that change with the fix. Right after the
    fix commit, set `fixed-in` to the full hash of the fix commit and commit
    that file alone as `{{ID}}: fixed-in <hash>`, because the HEAD hash names
    the parent, which does not contain the fix.

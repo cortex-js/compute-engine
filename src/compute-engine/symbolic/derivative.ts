@@ -44,6 +44,7 @@ import {
   withValueShield,
   functionLiteralOfSymbol,
   isImpureHostDefinition,
+  callsImpureHostOperator,
 } from '../boxed-expression/utils.js';
 import {
   isShadowOf,
@@ -1986,8 +1987,9 @@ export function derivative(
     appliedForm = true;
   } else if (isSymbol(fn) && fn.operatorDefinition) {
     // The handler of an operator that is not pure is not run: its value at
-    // `_` is not its body (`callsImpureHostOperator()`).
-    if (isImpureHostDefinition(fn.operatorDefinition)) return undefined;
+    // `_` is not its body; the literal of a user function is read for such a
+    // call (`callsImpureHostOperator()`).
+    if (callsImpureHostOperator(fn)) return undefined;
     // Look up a finished result BEFORE the normalization below. The
     // normalization evaluates `f(_)`, and that call declares the parameter of
     // `f` in a new activation scope. The declaration advances the engine's

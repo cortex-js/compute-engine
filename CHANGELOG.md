@@ -2,6 +2,16 @@
 
 ### Behavior Changes
 
+- **A prime or a Lagrange order after `\ln`, `\log`, `\lg` or `\lb` is a
+  derivative** (CE-3025). `\ln^{(4)}(x)` was read as `(\ln x)^4`; it is
+  now `Apply(Derivative(Ln, 4), x)`, as `\sin^{(4)}(x)` is. `\ln^{(2)} x`
+  was `(\ln x)^2`; it is now the second derivative applied to `x`.
+  `\ln^{\prime}(x)` was a power with an `unexpected-command` error; it is
+  now `Apply(Derivative(Ln, 1), x)`. `\lb^{(4)}(x)` now applies the
+  derivative to `x`. The derivative of a logarithm is written in this
+  notation, and the text now reads back. `\ln^2 x` and `\ln^{-1} x` are
+  unchanged.
+
 - **A numeric integral whose value is mostly next to a bound other than
   0 can be `NaN`** (CE-3009). The samples there do not tell such an
   integral from one that diverges slowly, and the value they gave was
@@ -54,9 +64,7 @@
   `\operatorname{Derivative}(f, 4)`, and `["Derivative", "f"]` was
   `f^{\prime}`; it is now `\operatorname{Derivative}(f, 1)`. An applied
   derivative keeps its notation (`f^{(4)}(x)`), and so does the
-  derivative of a library function (`\sin^{\prime}`), except a
-  logarithm: `["Apply", ["Derivative", "Ln", 4], "x"]` was
-  `\ln^{(4)}(x)`, which reads as a power of `\ln x`; it is now a call.
+  derivative of a library function (`\sin^{\prime}`, `\ln^{(4)}`).
   The derivative of a function literal with an order other than 1 to 3
   is a call too, also when applied: the derivative of order `r` of
   `z\mapsto\sin(z)`, applied to `z`, was `(z\mapsto\sin(z))^{(r)}(z)`,
@@ -141,6 +149,22 @@
   values. A function that reads an input list in an `If` with no else,
   `f(x) = If(π < x, I + x)` with `I: list<real>`, now compiles as the
   same `If` written in place does.
+
+- **The LaTeX of a derivative of `e`, `i` or another library constant
+  reads back** (CE-3027). `Derivative(ExponentialE, 4)` was written
+  `\exponentialE^{(4)}`, which reads as a power of `e`;
+  `Derivative(ImaginaryUnit)` was written `\imaginaryI^{\prime}`, which
+  reads as `Prime(ImaginaryUnit)`. They are now written
+  `\operatorname{Derivative}(\exponentialE, 4)` and
+  `\operatorname{Derivative}(\imaginaryI)`, as the derivative of `\pi`
+  is.
+
+- **A sum of points of different sizes is typed as an error** (CE-2007).
+  `(1, 2) - (1, 2, 3)` was typed
+  `tuple<integer, integer, integer> | tuple<integer, integer>`, and its
+  value is an `incompatible-type` error; it is now typed `error`. A
+  point or a list of points beside a list of points of another size,
+  `(1, 2) + [(3, 4, 5)]`, is typed `error` too.
 
 - **A call in a field definition gives `callSiteTypes` evidence**
   (CE-3030). In a Document with the field axis `t`, the value row

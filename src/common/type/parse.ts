@@ -10,7 +10,11 @@ import type {
 import { isValidType, referencesWithoutDefinition } from './primitive.js';
 import { Parser } from './parser.js';
 import { buildTypeFromAST } from './type-builder.js';
-import { collectShapedCellUses, shapedCellUseCount } from './reference.js';
+import {
+  collectShapedCellUses,
+  shapedCellCheckCount,
+  shapedCellUseCount,
+} from './reference.js';
 import {
   TypeVariableError,
   aliasDefinitionAt,
@@ -71,6 +75,9 @@ const TYPE_CACHE_MAX_SIZE = 2048;
 type ResolvedEntry = {
   type: Type;
   deps: ReadonlyArray<readonly [name: string, value: unknown]>;
+  /** The parse accepted a cell type of a list with dimensions that can hold
+   * a reference (`noteShapedCellCheck`). */
+  shapedCells: boolean;
 };
 const RESOLVED_TYPE_CACHE = new WeakMap<
   object,
@@ -294,8 +301,9 @@ function currentResolvedEntry(
       // A record that reaches a reference with no definition (a rollback can
       // remove a definition after the entry was stored): the parse may have
       // to record a use of a cell type (`recordShapedCellUse`), which a hit
-      // would skip.
+      // would skip. Only a parse that checked such a cell type can record one.
       if (
+        entry.shapedCells &&
         isReferenceRecord(value) &&
         referencesWithoutDefinition(value, aliasDefinitionAt).length > 0
       )
@@ -362,6 +370,7 @@ function cacheResolvedResult(
     recording.protocolKey = typeResolver.protocolKey;
 
   const usesBefore = shapedCellUseCount();
+  const checksBefore = shapedCellCheckCount();
   const r = parseTypeUncached(s, recording, undefined);
   const anchor = deps.values().next().value;
   if (
@@ -399,7 +408,11 @@ function cacheResolvedResult(
     held.clear();
   }
   if (CACHE_STATS && cold) recordCache('typeParse', 'missCold');
-  held.set(s, { type: freezeAroundReferences(r.type), deps: [...deps] });
+  held.set(s, {
+    type: freezeAroundReferences(r.type),
+    deps: [...deps],
+    shapedCells: shapedCellCheckCount() !== checksBefore,
+  });
   return r.type;
 }
 

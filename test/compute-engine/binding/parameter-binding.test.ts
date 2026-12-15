@@ -2056,6 +2056,65 @@ describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
         'incompatible-type',
       ]);
   });
+  test('an error of the lifted call is held by the restriction', async () => {
+    // Lists of different lengths are the error of the call `m([1, 2],
+    // [10, 20, 30])`, which the restriction selects whole: `Missing` when
+    // it is false.
+    const m = fn(
+      ['Add', 'x', 'y'],
+      typed('x', 'broadcastable<real>'),
+      typed('y', 'broadcastable<real>')
+    );
+    const L = ['If', ['Less', 0, 't'], ['List', 1, 2]];
+    const M = ['List', 10, 20, 30];
+    const calls = [['Apply', m, L, M], [m, L, M], ['m', L, M], ['h', L, M]];
+    const setup = () => {
+      const ce = engine();
+      define(ce, 'm', m);
+      ce.declare(
+        'h',
+        '(broadcastable<real>, broadcastable<real>) -> broadcastable<real>'
+      );
+      define(ce, 'h', m);
+      return ce;
+    };
+    let ce = setup();
+    const held = calls.map((json) => value(ce, json));
+    for (const [i, r] of held.entries()) {
+      expect([calls[i], r.operator, r.op1.json]).toEqual([
+        calls[i],
+        'If',
+        ['Less', 0, 't'],
+      ]);
+      // The name of an operator definition (`m`) holds its call unevaluated
+      // under the restriction (`liftWholeRestrictions`).
+      expect([calls[i], errorCode(r.op2) ?? r.op2.operator]).toEqual([
+        calls[i],
+        calls[i][0] === 'm' ? 'm' : 'incompatible-dimensions',
+      ]);
+      const a = await ce.box(calls[i] as never).evaluateAsync();
+      expect([calls[i], a.operator, errorCode(a.op2)]).toEqual([
+        calls[i],
+        'If',
+        'incompatible-dimensions',
+      ]);
+    }
+    ce.assign('t', -1);
+    for (const [i, r] of held.entries())
+      expect([calls[i], r.evaluate().json]).toEqual([calls[i], 'Missing']);
+    for (const json of [
+      ['m', L, M],
+      ['h', L, M],
+    ])
+      expect([json, value(ce, json).json]).toEqual([json, 'Missing']);
+    ce = setup();
+    ce.assign('t', 1);
+    for (const json of calls)
+      expect([json, errorCode(value(ce, json))]).toEqual([
+        json,
+        'incompatible-dimensions',
+      ]);
+  });
   test('a generic signature is not lifted, on every route', () => {
     // The bound of a type parameter can admit `Missing`, which the body
     // then discharges: the call keeps one restricted cell per element.

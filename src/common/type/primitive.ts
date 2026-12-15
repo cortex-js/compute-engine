@@ -482,10 +482,17 @@ const LIST_FAMILY_NAMES: ReadonlySet<string> = new Set([
  * hold a number" (under which `[True, False]` types `list<boolean>`), is a
  * one-line change here: `return cellTypeCanHoldANumber(t);`. Every site
  * asks this question through this function.
+ *
+ * `unfold` gives the definition of an alias reference, as for
+ * {@link referencesWithoutDefinition}. The default reads `def`, the open
+ * definition of a generic alias. The type builder and the declaration check
+ * pass `aliasDefinitionAt`, so that `B<list<integer>>` with
+ * `type alias B<T> = T` is refused.
  */
 export function cellTypeMayCarryDimensions(
   t: Type,
-  seenAliases?: ReadonlySet<string>
+  seenAliases?: ReadonlySet<string>,
+  unfold: (ref: TypeReference) => Type | undefined = (ref) => ref.def
 ): boolean {
   if (typeof t === 'string') return !LIST_FAMILY_NAMES.has(t);
   switch (t.kind) {
@@ -496,7 +503,9 @@ export function cellTypeMayCarryDimensions(
       return false;
     case 'union':
     case 'intersection':
-      return t.types.every((x) => cellTypeMayCarryDimensions(x, seenAliases));
+      return t.types.every((x) =>
+        cellTypeMayCarryDimensions(x, seenAliases, unfold)
+      );
     case 'reference': {
       // An alias denotes the same values as its definition, so the rule
       // applies to the definition: after `Row` is declared as an alias of
@@ -507,9 +516,12 @@ export function cellTypeMayCarryDimensions(
       // and a recursive alias stops at its second visit.
       if (!t.alias || t.def === undefined) return true;
       if (seenAliases?.has(t.name)) return true;
+      const def = unfold(t);
+      if (def === undefined) return true;
       return cellTypeMayCarryDimensions(
-        t.def,
-        new Set([...(seenAliases ?? []), t.name])
+        def,
+        new Set([...(seenAliases ?? []), t.name]),
+        unfold
       );
     }
     default:

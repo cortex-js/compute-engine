@@ -271,6 +271,60 @@ describe('a call of a host operator that stays as it is for another reason', () 
     expect(calls.n).toBe(0);
   });
 
+  // The name of the user function is an operand: its literal is read.
+  test('the name of a user function that calls an operator that is not pure', () => {
+    const { ce, calls } = engine({ pure: false });
+    ce.assign('h', ce.box(['Function', ['Multiply', 't', ['Out', 2]], 't']));
+    const limit = ce.box(['Limit', 'h', 0]);
+    expect(limit.evaluate().operator).toBe('Limit');
+    expect(limit.N().operator).toBe('Limit');
+    expect(ce.box(['Derivative', 'h']).evaluate().operator).toBe('Derivative');
+    expect(calls.n).toBe(0);
+  });
+
+  // The unknown of an `Element` item of a bundled equation is not read.
+  test('the unknown of a bundled Solve is not read', () => {
+    const { ce, calls } = engine({ pure: false });
+    ce.assign('x', ce.box(['Multiply', 2, ['Out', 2]]));
+    const solve = ce.box([
+      'Solve',
+      ['List', ['Equal', 'x', 1], ['Element', 'x', ['List', 1, 2]]],
+    ] as never);
+    expect(solve.evaluate().json).toEqual(['List', 1]);
+    expect(calls.n).toBe(0);
+  });
+
+  // The domain of a spec `Element(x, domain)` is not an unknown: a name in
+  // it is read, in the equation and in the domain.
+  test('the domain of a Solve spec is read', () => {
+    const { ce, calls } = engine({ pure: false });
+    ce.assign('a', ce.box(['Out', 2]));
+    for (const eq of [
+      ['Equal', 'x', 'a'],
+      ['Equal', 'x', 3],
+    ]) {
+      const solve = ce.box([
+        'Solve',
+        eq,
+        ['Element', 'x', ['Interval', 'a', 5]],
+      ] as never);
+      expect(solve.evaluate().operator).toBe('Solve');
+    }
+    expect(calls.n).toBe(0);
+  });
+
+  test('an operator that is not pure, from LaTeX', () => {
+    const { ce, calls } = engine({ pure: false });
+    for (const latex of [
+      '\\operatorname{Solve}(\\operatorname{Out}(2) - 4, x)',
+      '\\int_0^1 x\\operatorname{Out}(2)\\,dx',
+    ]) {
+      const expr = ce.parse(latex);
+      expect(expr.evaluate().operator).toBe(expr.operator);
+    }
+    expect(calls.n).toBe(0);
+  });
+
   test('a symbol whose value calls an operator that is not pure', () => {
     const { ce, calls } = engine({ pure: false });
     ce.assign('G', ce.box(['Multiply', 'x', ['Out', 2]]));

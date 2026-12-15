@@ -441,7 +441,6 @@ describe('IR profile, batch G11: arithmetic on points', () => {
     ['a quotient of points', ['Divide', 'P', 'Q'], ['javascript', 'glsl'], /an error of the canonical form/],
     ['a point plus a scalar', ['Add', 'P', 'u'], ['javascript', 'glsl'], /an error of the canonical form/],
     ['a point plus a list of numbers', ['Add', 'P', 'L2'], ['javascript', 'glsl'], /an error of the canonical form/],
-    ['a sum of points of two lengths', ['Add', 'P', 'P3'], ['javascript', 'glsl'], /lists of different lengths/],
     ['Distance of points of two lengths', ['Distance', 'P', 'P3'], ['javascript', 'glsl'], /lists of different lengths/],
     ['Distance of a point and a list of numbers', ['Distance', 'P', 'L2'], ['javascript', 'glsl'], /`Distance` of a value that is not a point/],
     ['Distance of lists of points of two lengths', ['Distance', ['List', ['Tuple', 1, 2]], ['List', ['Tuple', 1, 2], ['Tuple', 'u', 'v']]], ['javascript'], /lists of different lengths/],
@@ -466,6 +465,17 @@ describe('IR profile, batch G11: arithmetic on points', () => {
       const d = failure(() => compile(box(json), { ...IR, to } as never));
       expect(d?.code).toBe('outside-profile');
       expect(d?.message).toMatch(cause);
+    }
+  });
+
+  // A sum of points of two lengths is typed `error` (CE-2007), so the
+  // compilation declines on the static type.
+  test('a sum of points of two lengths declines on its static type', () => {
+    for (const to of ['javascript', 'glsl']) {
+      const d = failure(() =>
+        compile(box(['Add', 'P', 'P3']), { ...IR, to } as never)
+      );
+      expect(d?.code).toBe('static-type-error');
     }
   });
 

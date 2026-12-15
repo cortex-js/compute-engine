@@ -414,13 +414,19 @@ cells. The type builder (`src/common/type/type-builder.ts`) applies two rules:
   `src/common/type/reference.ts`), and the declaration of the alias that
   gives the record its definition (`engine-declarations.ts`) applies the
   predicate again, at the type arguments of each use for a generic alias. A
-  declaration that fails removes the uses that its body recorded, and a parse
-  that records a use is not cached. A definition that holds a list is
+  declaration that fails removes the uses that it recorded, in its body and
+  in the bounds of its parameters, and a parse that records a use is not
+  cached. A definition that holds a list is
   refused, so
   `type alias tree = integer | list<tree^2>` is an error and
   `type alias tree = integer | list<tree>` is valid. A definition that is
   another reference with no definition passes the use on to it. A nominal
-  type is opaque and is always accepted.
+  type is opaque and is always accepted. The spelling that the error names
+  can come from any parse of the engine that succeeded, not only from a
+  declaration that the engine still holds: after the query
+  `ce.type('list<type b^2>')`, `ce.declareType('b', 'list<integer>',
+  { alias: true })` is refused with "a cell of `list<b^2>` can be a value of
+  the type alias `b`".
 - A `list` has one axis at most, its length (`list<integer^3>`). A list with two
   or more axes is refused, with an error that names the spelling to use:
   `list<boolean^(2x2)>` and `list<boolean^2x2>` give "Write
