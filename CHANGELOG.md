@@ -2,6 +2,14 @@
 
 ### Behavior Changes
 
+- **A numeric integral whose value is mostly next to a bound other than
+  0 can be `NaN`** (CE-3009). The samples there do not tell such an
+  integral from one that diverges slowly, and the value they gave was
+  often wrong: `\int_{1000}^{1000.5} (1000.5-x)^{-0.999}(1+100(1000.5-x))
+  dx` was `65.38 ± 0.84`, and the integral is `1049.22`; it is now `NaN`.
+  The integral is computed again with that bound at 0, and that result
+  is used when it has a value.
+
 - **`Dot` with an undeclared symbol that has no value stays a `Dot`**
   (CE-2045). `Dot([[1, 2], [3, 4]], y)` was
   `MatrixMultiply([[1, 2], [3, 4]], y)`; it is now unevaluated, because
@@ -108,6 +116,15 @@
   collected.
 
 ### Resolved Issues
+
+- **A numeric integral that diverges slowly at a bound other than 0 has
+  no finite value** (CE-3009). `\int_0^1 \frac{1}{(1-x)(-\ln(1-x))^{0.05}}
+  dx` was `16.0 ± 1.3`; it is now `+∞`. The result is `NaN` when the
+  integral computed again with that bound at 0 does not decide (the
+  integrand loses its precision there: `1000.5 - x` with
+  `x = 1000.5 - u` is 0 for a small `u`), or decides on a divergence of
+  the tail of an infinite interval that has no sign:
+  `\int_2^{\infty} \frac{1}{x(\ln x)^{0.05}} dx` was `2.094 ± 0.092`.
 
 - **The determinant of the Jacobian matrix of a function that is not
   defined yet is valid** (CE-2974).

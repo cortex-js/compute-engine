@@ -123,7 +123,14 @@ export interface QuadratureResult {
    * a caller must not give it a sign from a pole at the bound or from the
    * tail: both integrands have the same sign and grow as fast at the bound.
    * Only a test that tells a divergence from a convergence (the
-   * antiderivative) can give `+∞` or `−∞`. */
+   * antiderivative) can give `+∞` or `−∞`.
+   *
+   * Also set, with `singularCorner`, when the shells at an endpoint other
+   * than 0 decrease as a power of the depth whose series diverges
+   * (`shellsDecayAsSlowPower`) and their extrapolation found no value:
+   * `∫₀¹ dx/((1 − x)·(−ln(1 − x))^0.05)` diverges, and a convergent integral
+   * can have such shells. A caller can integrate again with that endpoint
+   * at 0, where the shells are deeper. */
   undecided?: true;
   /** The value next to a singular endpoint was found by the extrapolation
    * of the shells, and two extrapolations agree. `error` is then the error
@@ -132,7 +139,8 @@ export interface QuadratureResult {
    * such a result is not `converged`, but its error is an estimate of the
    * true error, not a lower bound. */
   extrapolated?: boolean;
-  /** Set on a result that did not converge, is not `extrapolated` and is
+  /** Set with `undecided` as that flag says. Else, set on a result that did
+   * not converge, is not `extrapolated` and is
    * not `divergent`, and whose error is finite, when an endpoint is a
    * singular corner (at least `SINGULAR_SHELLS` shells) that this module
    * could not resolve, and the shells of each singular corner have one sign
@@ -979,29 +987,14 @@ const POWER_AREA_LIMIT = Number.MAX_VALUE / 16;
  * model only: the result was `± 1.28e-3` for a true error of `1.38e-3`. Next
  * to `10⁶`, `u^(−1)·(−ln u)^(−1.1)` was `± 1.24` for a true error of `7.32`.
  *
- * The shells read: the deepest run of at least `POWER_MODEL_MIN_SHELLS`
- * consecutive shells that are finite, not 0, of one sign, at least
- * `UNCOUNTED_MODEL_SPACINGS` spacings wide, with a relative error of at most
- * `MODEL_SHELL_RELATIVE_ERROR`, extended toward the interior as far as the
- * shells are such. This is a weaker test than the `1e-8` test of
- * `accurateShells`, which is for the extrapolation: next to `10⁶`, only 6
- * shells pass that one. The index `k` of a shell is its index in `corner.shells`, and its depth is
- * `y = k + beta + ½` (`beta` as in `extrapolateCorner`). The power
- * `ln|shell| = c + q·ln y` is fitted (`fitShellModel`) to the last half of
- * the run, to its last quarter, and to the quarter before it, and the area
- * is the largest of their tails (`modelTail`) from the depth of `delta`. A
- * range of fewer than 4 shells is not fitted: a power fits 2 or 3 shells
- * with almost no residual, so the fit is no test, and its exponent is noisy.
- * With 9 shells next to `10⁶` (`u^(−1)·(−ln u)^(−1.02)` on an interval of
- * width `1e-3`), the last 2 shells fit `q = −0.995`, which refused the power,
- * and the result was `± 1.50` for a true error of `47.0`; without that fit it
- * is `± 111`.
+ * The power is fitted to the deepest shells (`cornerPower`), and the area
+ * is the largest of the tails (`modelTail`) of the fits from the depth of
+ * `delta`.
  *
- * A fit is no evidence of a power, and the area is 0 (the geometric bound
- * stays), when its largest difference to the logarithm of a shell is more
- * than `POWER_MODEL_RESIDUAL`, or when `q ≥ −1` (the tail of such a power is
- * not finite, and shells of a convergent integral that fit it are not a
- * power: `x^(−0.99)·(1 + 100u)` next to `10⁶` fits `q = −0.135`). The area
+ * The area is 0 (the geometric bound stays) when the shells are not such a
+ * power, or when a fit has `q ≥ −1`: the tail of such a power is not finite,
+ * and shells of a convergent integral can fit it (`x^(−0.99)·(1 + 100u)`
+ * next to `10⁶` fits `q = −0.135`; see `shellsDecayAsSlowPower`). The area
  * is capped so that `UNCOUNTED_SAFETY` times it is at most
  * `POWER_AREA_LIMIT` (`Number.MAX_VALUE / 16`): the sum of the bounds of the
  * two corners and the other error terms then stays finite. An error of `+∞`
@@ -1012,6 +1005,81 @@ const POWER_AREA_LIMIT = Number.MAX_VALUE / 16;
  */
 function powerCornerArea(corner: CornerSeries, delta: number): number {
   if (!(delta > 0)) return 0;
+  const power = cornerPower(corner);
+  if (power === undefined || !power.models.every((model) => model.q < -1))
+    return 0;
+  const largest = Math.max(
+    ...power.models.map(
+      (model) =>
+        // With `q < −1`, `modelTail` is `undefined` only when the tail
+        // overflows. `log2(width) − log2(delta)`, not `log2(width/delta)`:
+        // the quotient overflows when `delta` is a denormal, such as the
+        // width `5e-324` of the last corner panel next to 0.
+        modelTail(
+          model,
+          power.beta + Math.log2(corner.width) - Math.log2(delta)
+        ) ?? Number.POSITIVE_INFINITY
+    )
+  );
+  return Math.min(largest, POWER_AREA_LIMIT / UNCOUNTED_SAFETY);
+}
+
+/**
+ * Whether the shells of a corner at an endpoint other than 0 decrease as a
+ * power `y^q` of the depth (`cornerPower`) with `q ≥ −1` in each fit: the
+ * series of such shells
+ * diverges, so their sum is not a value of the integral, and the part of the
+ * corner that is not sampled has no finite area in the model.
+ *
+ * Next to a nonzero endpoint the corner has fewer than 60 shells, too few for
+ * the test of the adaptive quadrature (`shellsDecayAsPower`,
+ * `gauss-kronrod.ts`), and the block ratio of a slow divergence is below
+ * `SHELL_DECAY` there: `∫₀¹ dx/((1 − x)·(−ln(1 − x))^0.05)` (`+∞`) has
+ * shells that fit `q = −0.05`, and its result was a finite sum. The shells
+ * do not show a divergence either: the shells of the convergent
+ * `(x − 10⁶)^(−0.99)·(1 + 100·(x − 10⁶))` next to `10⁶` fit `q = −0.13`
+ * (a geometric decrease with a ratio close to 1, `2^(−0.01)`, and a factor
+ * that changes over the shells).
+ */
+function shellsDecayAsSlowPower(corner: CornerSeries): boolean {
+  // At 0 the corner has about 1000 shells, and the test of the adaptive
+  // quadrature has already judged them.
+  if (corner.endpoint === 0) return false;
+  const power = cornerPower(corner);
+  return power !== undefined && power.models.every((model) => model.q >= -1);
+}
+
+/**
+ * The fits of a power of the depth to the deepest shells of a corner, when
+ * those shells decrease as a power of their index (`shellsDecayAsPower`), as
+ * next to a logarithmic singularity `1/(u·(−ln u)^q)`. Else `undefined`.
+ * `beta` is the depth of the outer edge of the first shell (as in
+ * `extrapolateCorner`).
+ *
+ * The shells read: the deepest run of at least `POWER_MODEL_MIN_SHELLS`
+ * consecutive shells that are finite, not 0, of one sign, at least
+ * `UNCOUNTED_MODEL_SPACINGS` spacings wide, with a relative error of at most
+ * `MODEL_SHELL_RELATIVE_ERROR`, extended toward the interior as far as the
+ * shells are such. This is a weaker test than the `1e-8` test of
+ * `accurateShells`, which is for the extrapolation: next to `10⁶`, only 6
+ * shells pass that one. The index `k` of a shell is its index in
+ * `corner.shells`, and its depth is `y = k + beta + ½`. The power
+ * `ln|shell| = c + q·ln y` is fitted (`fitShellModel`) to the last half of
+ * the run, to its last quarter, and to the quarter before it. A range of
+ * fewer than 4 shells is not fitted: a power fits 2 or 3 shells with almost
+ * no residual, so the fit is no test, and its exponent is noisy. With 9
+ * shells next to `10⁶` (`u^(−1)·(−ln u)^(−1.02)` on an interval of width
+ * `1e-3`), the last 2 shells fit `q = −0.995`, which refused the power, and
+ * the result was `± 1.50` for a true error of `47.0`; without that fit it is
+ * `± 111`.
+ *
+ * The shells are not such a power, and the result is `undefined`, when the
+ * largest difference of a fit to the logarithm of a shell is more than
+ * `POWER_MODEL_RESIDUAL`.
+ */
+function cornerPower(
+  corner: CornerSeries
+): { models: ShellModel[]; beta: number } | undefined {
   const shells = corner.shells;
   const errors = corner.shellQuadpackErrors ?? corner.shellErrors;
   const spacing = Math.max(
@@ -1032,7 +1100,7 @@ function powerCornerArea(corner: CornerSeries, delta: number): number {
   let first = last;
   for (; last >= 0; last = first - 1) {
     while (last >= 0 && !usable(last)) last--;
-    if (last < 0) return 0;
+    if (last < 0) return undefined;
     first = last;
     while (
       first > 0 &&
@@ -1042,18 +1110,14 @@ function powerCornerArea(corner: CornerSeries, delta: number): number {
       first--;
     if (last - first + 1 >= POWER_MODEL_MIN_SHELLS) break;
   }
-  if (last < 0) return 0;
+  if (last < 0) return undefined;
   const n = last - first + 1;
   const beta = Math.max(1, -Math.log2(corner.width));
   if (!shellsDecayAsPower(shells.slice(first, last + 1), beta + first))
-    return 0;
+    return undefined;
   const half = first + Math.floor(n / 2);
   const quarter = Math.floor(n / 4);
-  // `log2(width) − log2(delta)`, not `log2(width/delta)`: the quotient
-  // overflows when `delta` is a denormal, such as the width `5e-324` of the
-  // last corner panel next to 0.
-  const depth = beta + Math.log2(corner.width) - Math.log2(delta);
-  let largest = 0;
+  const models: ShellModel[] = [];
   for (const [from, to] of [
     [half, last + 1],
     [last + 1 - quarter, last + 1],
@@ -1061,19 +1125,11 @@ function powerCornerArea(corner: CornerSeries, delta: number): number {
   ]) {
     if (to - from < 4) continue;
     const fit = fitShellModel(shells, from, to, beta, 'power');
-    if (
-      fit === undefined ||
-      !(fit.residual <= POWER_MODEL_RESIDUAL) ||
-      !(fit.model.q < -1)
-    )
-      return 0;
-    // With `q < −1`, `modelTail` is `undefined` only when the tail overflows.
-    largest = Math.max(
-      largest,
-      modelTail(fit.model, depth) ?? Number.POSITIVE_INFINITY
-    );
+    if (fit === undefined || !(fit.residual <= POWER_MODEL_RESIDUAL))
+      return undefined;
+    models.push(fit.model);
   }
-  return Math.min(largest, POWER_AREA_LIMIT / UNCOUNTED_SAFETY);
+  return models.length === 0 ? undefined : { models, beta };
 }
 
 /**
@@ -2932,6 +2988,13 @@ function resolveCorners(
   if (oscillates) return { ...divergentResult, oscillates: true };
   if (gk.unresolved) return divergentResult;
   if (gk.slowTail === true) return undecidedResult;
+  // Shells that decrease as a power of the depth whose series diverges (see
+  // `shellsDecayAsSlowPower`): the sum of the shells is not a value of the
+  // integral, and a model of the part that is not sampled has no finite
+  // area. No value and no sign, and a caller may integrate again with the
+  // endpoint at 0 (`singularCorner`).
+  if (corners.some(shellsDecayAsSlowPower))
+    return { ...undecidedResult, singularCorner: true };
 
   if (contradiction !== undefined)
     return unresolvedCorner({

@@ -3617,7 +3617,11 @@ export function trigProductOf<T>(
  *    corner that it could not resolve is computed again on the two halves
  *    of the interval, each written in the distance to its bound
  *    (`options.halves`, see `endpointHalves`);
- * 3. `NaN` when the quadrature finds that the integral diverges;
+ * 3. `NaN` when the quadrature finds that the integral diverges, or cannot
+ *    tell a divergence from a convergence (`undecided`); when such a
+ *    result has a singular corner (`singularCorner`), the halves of a
+ *    finite interval are computed first, as in step 2, and their result is
+ *    used when they decide;
  * 4. Monte Carlo, only when the quadrature does not converge, did not find
  *    a singular corner it could not resolve (`singularCorner`), and sampling
  *    could give a better result. A quadrature result that did not converge
@@ -3788,6 +3792,25 @@ function integrateRealPart(
       : { maxIntervals: INTERPRETED_QUADRATURE_PANELS }),
   });
   if (gk.innerQuadrature === true) options.nested.holdsIntegral = true;
+  // The result of the halves of the interval (`integrateEndpointHalves`) for
+  // a singular corner that the quadrature could not resolve
+  // (`singularCorner`), on a finite interval, or `undefined`. An integrand
+  // that holds an integral is not computed again: each sample runs an inner
+  // quadrature.
+  const tryHalves = () => {
+    if (
+      gk.singularCorner !== true ||
+      options.halves === undefined ||
+      options.nested.holdsIntegral ||
+      !isFinite(lower) ||
+      !isFinite(upper)
+    )
+      return undefined;
+    const halves = options.halves();
+    return halves === undefined
+      ? undefined
+      : integrateEndpointHalves(ce, halves);
+  };
   // A diagnosed divergence has no finite value. Monte Carlo would
   // still return one — a mean of samples that never saw the
   // singularity — so the fallback is skipped, not just the report. An
@@ -3800,8 +3823,21 @@ function integrateRealPart(
     // The quadrature could not tell a divergence from a convergence
     // (`undecided`): the tail gives no sign. `∫₂^∞ dx/(x·(ln x)^1.001)`
     // converges, and its integrand is positive on the whole tail.
+    // When the shells of a corner decrease as a power of the depth whose
+    // series diverges (`singularCorner` with `undecided`), the halves of a
+    // finite interval put that corner at 0, where the shells are deep
+    // enough to tell a divergence from a convergence
+    // (`integrateEndpointHalves`): `∫₀¹ dx/((1 − x)·(−ln(1 − x))^0.05)` is
+    // `+∞`, and was `16.0 ± 1.3` from Monte Carlo.
     if (gk.undecided === true)
-      return { estimate: NaN, error: NaN, divergent: true, undecided: true };
+      return (
+        tryHalves() ?? {
+          estimate: NaN,
+          error: NaN,
+          divergent: true,
+          undecided: true,
+        }
+      );
     // Over an infinite bound, a divergence of the tail gives its sign
     // (`divergentTailSign`): `∫₀^∞ x dx` is `+∞`.
     const infinite = divergentTailSign(jsf, lower, upper);
@@ -3843,18 +3879,9 @@ function integrateRealPart(
   // interval: the integral is computed again on the two halves of the
   // interval, each written in the distance `u` to its bound
   // (`endpointHalves`), and the result of the halves replaces this one when
-  // it is better (`integrateEndpointHalves`). An integrand that holds an
-  // integral is not computed again: each sample runs an inner quadrature.
-  if (
-    gk.singularCorner === true &&
-    options.halves !== undefined &&
-    !options.nested.holdsIntegral &&
-    isFinite(lower) &&
-    isFinite(upper)
-  ) {
-    const halves = options.halves();
-    const split =
-      halves !== undefined ? integrateEndpointHalves(ce, halves) : undefined;
+  // it is better (`tryHalves`).
+  if (gk.singularCorner === true) {
+    const split = tryHalves();
     // The divergence test of the adaptive quadrature can find a divergence
     // where a slow singularity converges, or not decide (`undecided`):
     // `∫_{1/2}^1 dt/((1 − t)(−ln(1 − t))^1.001) = 1000.37` gives an
