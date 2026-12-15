@@ -408,6 +408,16 @@ Corollary rules for the strict regime:
     collection (Tycho item 66). The condition is lifted only when its static
     type is a subtype of `boolean`: a condition typed `unknown` or
     `boolean | list<boolean>` can be a mask at run time. A user function
+    lifts the condition in the same way at a parameter declared
+    `broadcastable<T>` with a scalar `T`: with
+    `f := (x: broadcastable<real>) ↦ 2x`, `f([1,2,3]\{0<t\})` is
+    `If(0 < t, [2, 4, 6])`, and `Missing` at `t = -1`, also through
+    `Apply` and for a literal applied directly
+    (`broadcastRestrictionLift()` in
+    `boxed-expression/function-literal.ts`). A partial application does
+    not lift it: its residual holds the restricted list whole. A generic
+    signature (`where T`) does not lift it either: the bound of `T` can
+    admit `Missing`, which the body discharges. A user function
     whose body can receive `Missing` (an unannotated parameter, a parameter
     whose type admits `missing`, a parameter with a default, a declared
     function whose absence behavior is not `propagate`) is not lifted over:

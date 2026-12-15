@@ -1966,20 +1966,138 @@ describe('CE-2840: completing a partial call with an absent first argument', () 
 });
 
 describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
-  // `f(If(0 < t, [1, 2, 3]))` maps over the list and keeps the restriction
-  // in each cell, where `Sin` lifts it over the call. With `t := 1` both
-  // give the value of the call.
+  // `f(If(0 < t, [1, 2, 3]))` maps over the list and lifts the restriction
+  // over the call, as `Sin` does: the restriction selects the list whole
+  // (CE-2117). With `t := 1` the result is the value of the call.
   const cond = ['If', ['Less', 0, 't'], ['List', 1, 2, 3]];
   const f = fn(['Multiply', 2, 'x'], typed('x', 'broadcastable<real>'));
-  test('t free: one restricted cell per element', () => {
+  test('t free: the restriction is held around the mapped list', () => {
     const ce = engine();
     define(ce, 'f', f);
     expect(value(ce, ['f', cond]).json).toEqual([
+      'If',
+      ['Less', 0, 't'],
+      ['List', 2, 4, 6],
+    ]);
+  });
+  test('t := -1 after the call: Missing, not a list of NaN', () => {
+    const ce = engine();
+    define(ce, 'f', f);
+    const held = value(ce, ['f', cond]);
+    ce.assign('t', -1);
+    expect(held.evaluate().json).toBe('Missing');
+    expect(value(ce, ['f', cond]).json).toBe('Missing');
+  });
+  test('the async route holds the same restriction', async () => {
+    const ce = engine();
+    define(ce, 'f', f);
+    const r = await ce.box(['f', cond] as never).evaluateAsync();
+    expect(r.json).toEqual(['If', ['Less', 0, 't'], ['List', 2, 4, 6]]);
+  });
+  test('a mask condition still selects element-wise', () => {
+    const ce = engine();
+    define(ce, 'f', f);
+    const masked = ['If', ['List', 'True', 'False', 'True'], ['List', 1, 2, 3]];
+    expect(value(ce, ['f', masked]).toString()).toBe('[2,NaN,6]');
+  });
+  test('Apply, an inline literal and a declared name lift it too', async () => {
+    const ce = engine();
+    ce.declare('h', '(broadcastable<real>) -> broadcastable<real>');
+    define(ce, 'h', f);
+    const want = ['If', ['Less', 0, 't'], ['List', 2, 4, 6]];
+    for (const json of [
+      ['Apply', f, cond],
+      [f, cond],
+      ['h', cond],
+    ]) {
+      expect([json, value(ce, json).json]).toEqual([json, want]);
+      const r = await ce.box(json as never).evaluateAsync();
+      expect([json, r.json]).toEqual([json, want]);
+    }
+    const held = value(ce, ['h', cond]);
+    ce.assign('t', -1);
+    expect(held.evaluate().json).toBe('Missing');
+    expect(value(ce, ['Apply', f, cond]).json).toBe('Missing');
+  });
+  test('the async route awaits the body of the lifted call', async () => {
+    const ce = engine();
+    ce.declare('AsyncOnly', {
+      signature: '(number) -> number',
+      evaluateAsync: async ([x]) => ce.number(x.re + 5),
+    } as never);
+    const a = fn(['AsyncOnly', 'x'], typed('x', 'broadcastable<real>'));
+    define(ce, 'a', a);
+    const L = ['If', ['Less', 0, 't'], ['List', 1, 2]];
+    const want = ['If', ['Less', 0, 't'], ['List', 6, 7]];
+    for (const json of [
+      ['Apply', a, L],
+      [a, L],
+      ['a', L],
+    ]) {
+      const r = await ce.box(json as never).evaluateAsync();
+      expect([json, r.json]).toEqual([json, want]);
+    }
+  });
+  test('an error argument is the value of the call, not held', () => {
+    const ce = engine();
+    const k = fn(
+      ['Add', 'x', 'y'],
+      typed('x', 'broadcastable<real>'),
+      typed('y', 'real')
+    );
+    define(ce, 'k', k);
+    const L = ['If', ['Less', 0, 't'], ['List', 1, 2]];
+    for (const json of [
+      ['Apply', k, L, ['List', 1, 2, 3]],
+      ['k', L, ['List', 1, 2, 3]],
+    ])
+      expect([json, errorCode(value(ce, json))]).toEqual([
+        json,
+        'incompatible-type',
+      ]);
+  });
+  test('a generic signature is not lifted, on every route', () => {
+    // The bound of a type parameter can admit `Missing`, which the body
+    // then discharges: the call keeps one restricted cell per element.
+    const ce = engine();
+    const g = [
+      'Function',
+      ['Multiply', 2, 'x'],
+      "'(x: broadcastable<real>, tag: T) -> real where T'",
+    ];
+    define(ce, 'g', g);
+    const L = ['If', ['Less', 0, 't'], ['List', 1, 2]];
+    const want = [
       'List',
       ['If', ['Less', 0, 't'], 2],
       ['If', ['Less', 0, 't'], 4],
-      ['If', ['Less', 0, 't'], 6],
+    ];
+    for (const json of [
+      ['Apply', g, L, 7],
+      ['g', L, 7],
+    ])
+      expect([json, value(ce, json).json]).toEqual([json, want]);
+  });
+  test('a partial call holds the restricted list whole', () => {
+    // The residual maps when its last argument arrives.
+    const ce = engine();
+    const g = fn(
+      ['Add', 'x', 'y'],
+      typed('x', 'broadcastable<real>'),
+      typed('y', 'real')
+    );
+    define(ce, 'g', g);
+    const L = ['If', ['Less', 0, 't'], ['List', 1, 2]];
+    const residual = value(ce, ['g', L]);
+    expect(residual.operator).toBe('Function');
+    ce.assign('t', 1);
+    expect(value(ce, ['Apply', residual.json, 10]).json).toEqual([
+      'List',
+      11,
+      12,
     ]);
+    ce.assign('t', -1);
+    expect(value(ce, ['Apply', residual.json, 10]).json).toBe('Missing');
   });
   test('t := 1: the value of the call', () => {
     const ce = engine();

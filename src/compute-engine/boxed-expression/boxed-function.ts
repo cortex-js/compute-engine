@@ -668,8 +668,10 @@ import {
   inferFunctionLiteralEffects,
 } from './effects-inference.js';
 import {
+  broadcastRestrictionLift,
   declaredParamType,
   functionLiteralParameterNames,
+  heldByRestrictions,
   isFunctionLiteralParameter,
   isRestParameter,
   isScalarType,
@@ -14742,6 +14744,11 @@ function wholeRestrictionPlan(
     condition: number;
     value: Expression;
   }[] = [];
+  // A partial application does not map: its residual holds a list at a
+  // `broadcastable<T>` parameter whole, with its restriction.
+  const literal = lambdaLiteralOf(def);
+  const partial =
+    literal !== undefined && isPartialLambdaCall(literal, expr.ops);
   const ops = expr.ops.map((op, i) => {
     const parts = restrictionParts(op);
     if (
@@ -14750,7 +14757,7 @@ function wholeRestrictionPlan(
       !parts.condition.type.matches('boolean')
     )
       return op;
-    if (!liftsRestrictionAt(def, i)) {
+    if (!liftsRestrictionAt(def, i, !partial)) {
       if (isUserFunctionDef(def))
         selections.push({
           index: i,
@@ -14802,10 +14809,7 @@ function applyWholeRestrictionPlan(
   if (guards.some((g) => isSymbol(g, 'False'))) return ce.Missing;
   const body = expr._withSameBinding(ops);
   PLANNED_RESTRICTION_CALLS.add(body);
-  const open = guards.filter((g) => !isSymbol(g, 'True'));
-  if (open.length === 0) return body;
-  const guard = open.length === 1 ? open[0] : ce._fn('And', open);
-  return ce._fn('If', [guard, body]);
+  return heldByRestrictions(body, guards);
 }
 
 /**
@@ -14818,12 +14822,13 @@ function applyWholeRestrictionPlan(
  *   scalar type. A restricted scalar there is lifted (`f(If(c, 3))` is
  *   `If(c, f(3))`); a restricted list there is refused when it is boxed
  *   (P2 of the parameter-binding model). A parameter declared
- *   `broadcastable<T>` is not lifted: the call maps over the list, and
- *   each cell holds the restriction (`f(If(c, [1, 2]))` is
- *   `[If(c, f(1)), If(c, f(2))]`, where `Sin(If(c, [1, 2]))` is
- *   `If(c, [Sin(1), Sin(2)])`). An unannotated parameter (`unknown`) is not
- *   lifted: its body can take the
- *   collection whole or discharge its absence (`Coalesce`, `??`). A
+ *   `broadcastable<T>` with such a `T` is lifted too: the call maps over
+ *   the list, and the restriction selects the list whole, as for a library
+ *   operator (`f(If(c, [1, 2]))` is `If(c, [f(1), f(2)])`, which is
+ *   `Missing` when `c` is false). If each cell held the restriction, the
+ *   result would be a list of absent cells, `[NaN, NaN]`, whose length is
+ *   2. An unannotated parameter (`unknown`) is not lifted: its body can
+ *   take the collection whole or discharge its absence (`Coalesce`, `??`). A
  *   parameter with a default value and a rest parameter are not lifted
  *   either: each of them gives a value of its own for an absent argument.
  *   A user function is lifted only when an absent argument cannot reach its
@@ -14833,8 +14838,16 @@ function applyWholeRestrictionPlan(
  *   scalar parameter, `f(s: string) = Coalesce(s, "none")`) or `handle`
  *   runs its body with `Missing`, so the lift, which skips the body, would
  *   change its value.
+ *
+ * `maps` is false for a partial application (`isPartialLambdaCall`): its
+ * residual holds a list at a `broadcastable<T>` parameter whole, and does
+ * not map it, so the restriction is not lifted there.
  */
-function liftsRestrictionAt(def: BoxedOperatorDefinition, i: number): boolean {
+function liftsRestrictionAt(
+  def: BoxedOperatorDefinition,
+  i: number,
+  maps: boolean
+): boolean {
   if (def.resolvedMissingBehavior === 'handle') return false;
   if (!isUserFunctionDef(def)) return def._mapsEveryOperand;
   if (!def._isLambda && def.resolvedMissingBehavior !== 'propagate')
@@ -14843,7 +14856,14 @@ function liftsRestrictionAt(def: BoxedOperatorDefinition, i: number): boolean {
   if (typeof sig === 'string' || sig.kind !== 'signature') return false;
   const args = sig.args ?? [];
   if (i >= args.length) return false;
-  const t = args[i].type;
+  const declared = args[i].type;
+  // A generic `broadcastable<T>` is not lifted: the bound of `T` can admit
+  // `Missing` (`where T: real | missing`), which the body then discharges
+  // (`broadcastRestrictionLift`).
+  const t =
+    maps && sig.typeParams === undefined
+      ? broadcastResultCell(declared)
+      : declared;
   // A parameter whose type admits `Missing` (`x: real | missing`) gives the
   // body an absent argument to discharge (`Coalesce(x, 0)`): the selection
   // rule applies, not the lift.
@@ -20403,6 +20423,32 @@ function applyFunctionLiteralWith(
         ? declaredType
         : declaredType
       : value.type.type;
+  // A restriction over a list at a `broadcastable<T>` parameter selects the
+  // list whole (`broadcastRestrictionLift`), as on the call of a name that
+  // holds an operator definition (`liftWholeRestrictions`): `h(If(c, L))` is
+  // `If(c, h(L))`, which is `Missing` when `c` is false. The call continues
+  // with the literal read before the arguments ran (`value`), not with the
+  // value that the name holds now.
+  if (!partial && isFunction(value, 'Function')) {
+    const lift = broadcastRestrictionLift(broadcastGateType, ops);
+    if (lift !== undefined) {
+      if (lift.guards.some((g) => isSymbol(g, 'False')))
+        return expr.engine.Missing;
+      const hold = (result: Expression): Expression =>
+        isFunction(result, 'Error')
+          ? result
+          : heldByRestrictions(result, lift.guards);
+      const result = applyFunctionLiteralWith(
+        expr,
+        def,
+        options,
+        value,
+        lift.args,
+        awaitBody
+      );
+      return result instanceof Promise ? result.then(hold) : hold(result);
+    }
+  }
   // The check of the evaluated arguments against the scalar parameter types
   // the author declared (`declaredScalarConformance`). Only for a DECLARED
   // signature: an inferred one is a reading of the literal, which checks its

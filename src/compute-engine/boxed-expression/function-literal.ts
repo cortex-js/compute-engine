@@ -17,6 +17,7 @@ import { freeTypeVariables } from '../../common/type/instantiate.js';
 import {
   isGroupedTypeText,
   signatureEffects,
+  typeCouldHoldMissing,
 } from '../../common/type/utils.js';
 import { cannotHoldAList, isSubtype } from '../../common/type/subtype.js';
 import type { BoxedType } from '../../common/type/boxed-type.js';
@@ -1662,4 +1663,78 @@ export function literalBroadcastElements(t: Type): Type | undefined {
   return typeof t === 'object' && t.kind === 'broadcastable'
     ? t.elements
     : undefined;
+}
+
+/**
+ * The restrictions to lift over a call of a function literal of signature
+ * `sig` with the evaluated arguments `args`: each argument `If(c, L)` at a
+ * parameter declared `broadcastable<T>`, where `T` is a scalar type that
+ * cannot hold `Missing`, `L` is a collection and `c` is a `boolean`. The
+ * call maps over `L`, and the restriction selects `L` whole, so the call is
+ * `If(c, f(…, L, …))`, which is `Missing` when `c` is false, as for a
+ * library operator (`Sin(If(c, L))`), and not a list of absent cells.
+ * A condition that is a mask (a list of booleans) selects element-wise and
+ * is not lifted.
+ *
+ * The answer is the distinct conditions (`guards`) and the arguments with
+ * each lifted restriction replaced by its collection (`args`), or
+ * `undefined` when there is nothing to lift. The caller does not call it
+ * for a partial application: its residual holds a list whole.
+ *
+ * The call of a name that holds an operator definition lifts its
+ * restrictions in `liftWholeRestrictions` (`boxed-function.ts`).
+ */
+export function broadcastRestrictionLift(
+  sig: Type | undefined,
+  args: ReadonlyArray<Expression>
+): { guards: Expression[]; args: Expression[] } | undefined {
+  if (!args.some((a) => isFunction(a, 'If') && a.nops === 2)) return undefined;
+  // An error argument is the value of the call: it is not held under the
+  // restriction, where it would become `Missing` when `c` is false.
+  if (args.some((a) => isFunction(a, 'Error'))) return undefined;
+  // A generic signature is not lifted: the bound of `T` in
+  // `broadcastable<T>` can admit `Missing` (`where T: real | missing`),
+  // which the body then discharges (`Coalesce(x, 0)`), and the lift would
+  // skip the body. The call keeps one restricted cell per element.
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
+  if (sig.typeParams !== undefined) return undefined;
+  const params = sig.args ?? [];
+  const guards: Expression[] = [];
+  const lifted = args.map((a, i) => {
+    const p = params[i]?.type;
+    const t = p === undefined ? undefined : literalBroadcastElements(p);
+    if (
+      t === undefined ||
+      t === 'unknown' ||
+      !isScalarType(t) ||
+      typeCouldHoldMissing(t) ||
+      !isFunction(a, 'If') ||
+      a.nops !== 2 ||
+      a.isCollection !== true ||
+      !a.op1.type.matches('boolean')
+    )
+      return a;
+    if (!guards.some((g) => g.isSame(a.op1))) guards.push(a.op1);
+    return a.op2;
+  });
+  if (guards.length === 0) return undefined;
+  return { guards, args: lifted };
+}
+
+/**
+ * The call `call` held by the evaluated conditions `guards` of
+ * `broadcastRestrictionLift`: `Missing` when one of them is `False`, the
+ * call when all of them are `True`, and otherwise `If(g, call)`, where `g`
+ * is the condition, or the `And` of the conditions, that is not `True`.
+ */
+export function heldByRestrictions(
+  call: Expression,
+  guards: ReadonlyArray<Expression>
+): Expression {
+  const ce = call.engine;
+  if (guards.some((g) => isSymbol(g, 'False'))) return ce.Missing;
+  const open = guards.filter((g) => !isSymbol(g, 'True'));
+  if (open.length === 0) return call;
+  const guard = open.length === 1 ? open[0] : ce._fn('And', open);
+  return ce._fn('If', [guard, call]);
 }

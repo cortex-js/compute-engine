@@ -2,6 +2,16 @@
 
 ### Behavior Changes
 
+- **A function with a `broadcastable<T>` parameter, applied to a
+  restricted list, gives `Missing` when the restriction is false**
+  (CE-2117). With `f := (x: broadcastable<real>) ↦ 2x`,
+  `f([1,2,3]\{0<t\})` was `[If(0 < t, 2), If(0 < t, 4), If(0 < t, 6)]`,
+  which is `[NaN, NaN, NaN]` after `t := -1`. It is now
+  `If(0 < t, [2, 4, 6])`, which is `Missing` after `t := -1`, as
+  `\sin([1,2,3]\{0<t\})` is. This is true for a call of the name, for
+  `Apply(f, …)` and for a function literal applied directly. A partial
+  application still holds the restricted list whole.
+
 - **`Gamma` at machine precision is within 2.5 units in the last place
   for an argument between 1/2 and 2.** It was up to 16 units off there,
   and machine `Gamma` at every non-integer argument, `Zeta` at a

@@ -138,6 +138,8 @@ import {
   isListReceivingParameter,
   isUnknownParameterType,
   isWideParameterType,
+  broadcastRestrictionLift,
+  heldByRestrictions,
   literalBroadcastElements,
   literalMappedParameters,
 } from '../boxed-expression/function-literal.js';
@@ -1673,6 +1675,47 @@ function applyLiteralMaps(
         (literalArgumentMaps(fn.type.type, a, i) ||
           isUnresolvedMappableOperand(a))
     );
+}
+
+/**
+ * `Apply(fn, …args)` with the restriction `If(c, L)` of each argument at a
+ * parameter declared `broadcastable<T>` lifted over the application, as on
+ * the named route (`liftsRestrictionAt` in `boxed-function.ts`): the
+ * restriction selects the list whole, so the call is
+ * `If(c, Apply(fn, …, L, …))`, which is `Missing` when `c` is false, not a
+ * list of absent cells (`broadcastRestrictionLift`). `ops` is
+ * `[fn, …args]`, evaluated, so each condition is evaluated. The answer is
+ * the application over the lifted arguments (`call`), which the caller
+ * evaluates (or awaits) and then holds by the conditions (`guards`,
+ * `heldByRestrictions`). `undefined` when there is nothing to lift, and
+ * for a partial application: its residual holds its arguments whole.
+ */
+function liftedApplyRestrictions(
+  engine: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): { call: Expression; guards: Expression[] } | undefined {
+  const fn = ops[0];
+  if (!isFunction(fn, 'Function')) return undefined;
+  // An error argument is the value of the application
+  // (`applyBeforeApplication`).
+  if (ops.some((x) => errorValue(x) !== undefined)) return undefined;
+  const sig = fn.type.type;
+  if (isPartialLiteralApplication(sig, ops.length - 1)) return undefined;
+  const lift = broadcastRestrictionLift(sig, ops.slice(1));
+  if (lift === undefined) return undefined;
+  return {
+    call: engine._fn('Apply', [fn, ...lift.args]),
+    guards: lift.guards,
+  };
+}
+
+/** The value of the application `call` of `liftedApplyRestrictions`, held
+ * by its conditions `guards`. An error is the value of the call. */
+function heldApplication(
+  value: Expression,
+  guards: ReadonlyArray<Expression>
+): Expression {
+  return isFunction(value, 'Error') ? value : heldByRestrictions(value, guards);
 }
 
 /** Whether the argument `x` at position `i` of a literal of signature
@@ -8807,6 +8850,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const removable = removableDerivativeOfApply(expression, ops.slice(1));
         if (removable !== undefined)
           return numericApproximation ? removable.N() : removable;
+        const lifted = liftedApplyRestrictions(engine, ops);
+        if (lifted !== undefined) {
+          if (lifted.guards.some((g) => isSymbol(g, 'False')))
+            return engine.Missing;
+          return heldApplication(
+            lifted.call.evaluate({ numericApproximation }),
+            lifted.guards
+          );
+        }
         const before = applyBeforeApplication(
           engine,
           ops,
@@ -8862,6 +8914,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const removable = removableDerivativeOfApply(expression, ops.slice(1));
         if (removable !== undefined)
           return numericApproximation ? removable.N() : removable;
+        const lifted = liftedApplyRestrictions(engine, ops);
+        if (lifted !== undefined) {
+          if (lifted.guards.some((g) => isSymbol(g, 'False')))
+            return engine.Missing;
+          const value = await lifted.call.evaluateAsync(
+            awaitedOperandOptions(options)
+          );
+          return inContext(() => heldApplication(value, lifted.guards));
+        }
         const before = applyBeforeApplication(
           engine,
           ops,
