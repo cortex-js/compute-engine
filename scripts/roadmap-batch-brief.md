@@ -78,7 +78,10 @@ is still going without the lock competes with the next holder.
 
 ## Steps
 
-1. Run `node scripts/issues.mjs start {{ID}} {{NAME}}` in the main tree. If
+1. Read the `state` line of `issues/{{ID}}.md` before `start`, because
+   `start` changes it: when it is `investigate`, do step 1 and then the
+   steps of "An investigate item" below, not steps 2 to 10.
+   Run `node scripts/issues.mjs start {{ID}} {{NAME}}` in the main tree. If
    it refuses (the file is gone, the state is not `open` or `investigate`,
    the item has `needs-review`, or a confirmed P0 is open), stop and report
    `taken` with its message. Then read `issues/{{ID}}.md`: the witness, the
@@ -176,6 +179,23 @@ is still going without the lock competes with the next holder.
 10. Remove the worktree with `{{REMOVE}}`
     only after the commit contains your change.
 
+## An investigate item
+
+An `investigate` item ends with the options for the board, not with a fix
+(`docs/ISSUE_TRACKING.md`, "States and flags").
+
+1. Reproduce the witness with `npx tsx scripts/probe.ts`, find the cause, and
+   do every other task that the body gives (for example a survey of other
+   issues). Make no worktree and change no file in `src/` or `test/`.
+2. Write in the body of `issues/{{ID}}.md` the cause, the options with an
+   example and the cost of each, and the option you recommend.
+3. Run `issues.mjs set {{ID}} state investigate`, `flag {{ID}} +needs-review`
+   and `set {{ID}} ask "<one sentence: what the board must choose>"`, then
+   `issues.mjs lint`.
+4. Commit only the issue files that you changed, deleted or added (with the
+   counter of a new one), as step 9 says, with the message
+   `{{ID}}: investigation`, and report `investigated`.
+
 A crafted interpreter defect also needs an issue, because the exception
 for crafted witnesses applies only to compiled-code differences.
 A defect that you find in older code that your change does not touch is an
@@ -198,13 +218,13 @@ Your last message is the report, in this form and in ASD-STE100 Simplified
 Technical English:
 
 ```
-Result: committed <full hash> | not reproduced | taken | waits for user | stopped
+Result: committed <full hash> | investigated | not reproduced | taken | waits for user | stopped
 Item: {{ID}}
 Summary: <two to four sentences: the cause and the fix, or why you stopped>
 Checks run: <each command and its result>
 Checks not run: <each one and why>
 Review: <dual | one reviewer | own reading>, <rounds>, <findings fixed>
-Issues: {{ID}} <deleted | fixed | reopened | needs-decision>; added: <new issue files or none>
+Issues: {{ID}} <deleted | fixed | reopened | needs-decision | needs-review>; added: <new issue files or none>
 Open: <what remains, or none>
 Worktree: <removed | path left in place>
 git status --short: <its output in the main tree>
