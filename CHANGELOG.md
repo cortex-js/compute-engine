@@ -117,6 +117,12 @@
 
 ### Resolved Issues
 
+- **A call in a field definition gives `callSiteTypes` evidence**
+  (CE-3030). In a Document with the field axis `t`, the value row
+  `c = l(a, a + b, t)` gave no `callSiteTypes` for `l`. It now gives
+  the types of `a` and `a + b`, and the entry of the argument `t`,
+  which reads the axis, is `undefined`, as in a formula row.
+
 - **A numeric integral that diverges slowly at a bound other than 0 has
   no finite value** (CE-3009). `\int_0^1 \frac{1}{(1-x)(-\ln(1-x))^{0.05}}
   dx` was `16.0 ± 1.3`; it is now `+∞`. The result is `NaN` when the

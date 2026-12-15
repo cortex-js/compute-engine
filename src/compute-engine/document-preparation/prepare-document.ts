@@ -86,10 +86,12 @@ export interface PreparedDocumentDefinition {
    * Advisory argument types of a function row, one entry per parameter: the
    * join of the static types of the arguments at that position in every call
    * of the function from the bodies of the revision's definition rows (value
-   * rows and function rows that are not errors; a row that reads a field
-   * axis gives no evidence) and from the formula rows. In a formula row, an
-   * argument that reads a field axis (such as the plot axis `t`) or a field
-   * value is open; a name that a binder above it binds is not a field read.
+   * rows and function rows that are not errors) and from the formula rows.
+   * In a formula row and in a value row that reads a field axis (a field
+   * definition such as `c = l(a, a + b, t)`), an argument that reads a field
+   * axis (such as the plot axis `t`) or a field value is open, and the other
+   * arguments give evidence; a name that a binder above it binds is not a
+   * field read.
    * A binder's own limits count as bound too: in `Sum(1, Limits(t, 1,
    * h(t)))`, the `t` of the upper limit, which reads the axis, gives the
    * evidence of its declared input type. A formula row that calls a
@@ -852,6 +854,9 @@ export function prepareDocument(
         string,
         { fieldHelper: string; fieldParameters: readonly string[] }
       >();
+      // The canonical body of each field, in the function literal of its
+      // helper, where an axis is a `real`. It is read only for call sites.
+      const fieldBodies = new Map<string, Expression>();
       const rowReferences = new Map<string, readonly string[]>();
       const rowErrors = new Map<string, Expression>();
       // The document values that a row asked for as indexed bases and that
@@ -1321,6 +1326,7 @@ export function prepareDocument(
                 fieldHelper: helper,
                 fieldParameters: parameters,
               });
+              if (isFunction(literal)) fieldBodies.set(name, literal.op1);
               bodies.set(name, ce.box(body, { form: 'raw' }));
               return;
             }
@@ -1874,6 +1880,14 @@ export function prepareDocument(
           names.length === 0 ? bound : new Set([...bound, ...names]);
         return expr.ops.some((op) => readsField(op, inner));
       };
+      // A field definition gives evidence as a formula row does: an argument
+      // that reads an axis or a field value is open, and the others are read.
+      for (const [name, body] of fieldBodies) {
+        if (rowErrors.has(declarations.get(name)!.row.id)) continue;
+        const read = emptyCallSiteEvidence(arities);
+        readCallSites(ce, [body], arities, read, readsField);
+        mergeCallSiteEvidence(evidence, read);
+      }
       for (const row of rows) {
         if (row.role !== 'formula') continue;
         const refs = rowReferences.get(row.id)!;
