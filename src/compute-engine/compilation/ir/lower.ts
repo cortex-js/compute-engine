@@ -2514,9 +2514,31 @@ function lowerOnce(
         );
       } else if (!sum(i.out) || out.shape.length !== 1)
         refuse(i.args.find(sum), 'in a list or a tuple');
-    } else if (i.k === 'loop')
+    } else if (i.k === 'loop') {
+      // A seeded fold can move one present sum through the loop. The
+      // parameter and result share the checked layout of reduceValue().
+      if (i.outs.length === 1 && sum(i.outs[0])) {
+        const t = type(i.outs[0]);
+        if (
+          sums &&
+          isFunction(at, 'Reduce') &&
+          at.nops === 3 &&
+          t.shape.length === 0 &&
+          !t.mayMiss &&
+          type(i.body.params[1]) === t &&
+          [i.init[0], i.body.yields[0]].every(
+            (v) =>
+              !type(v).mayMiss &&
+              !tuples.has(v) &&
+              (type(v).shape.length === 0 || plainList(v)) &&
+              isSubType(type(v), t, constant)
+          )
+        )
+          return;
+        sumDecline(at, t, 'carried by a loop');
+      }
       refuse([...i.init, ...i.body.yields].find(sum), 'carried by a loop');
-    else if (i.k === 'region') {
+    } else if (i.k === 'region') {
       // A filter yields a boolean predicate and the original element.
       // Only the element may be a sum, just as in a build.
       const ys = i.regions[0].yields;
@@ -9522,7 +9544,7 @@ function lowerOnce(
     tuples,
     bodies,
   };
-  const lists = listLowering(cx);
+  const lists = listLowering(cx, sums);
   const matrices = matrixLowering(cx, lists);
   const colors = colorLowering(cx);
   // The target holds records (JavaScript, not the interval or the

@@ -42,7 +42,7 @@ import type {
   SumKind,
   V,
 } from './ir.js';
-import { scalarType, sumArm } from './ir.js';
+import { scalarType, sumArm, sumOf } from './ir.js';
 import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
 import type { OperatorRow } from './operators.js';
 import { STANDARD_LIBRARIES } from '../../library/library.js';
@@ -281,8 +281,13 @@ export function tupleArmTest(b: Builder, v: V, width?: number): V {
     : sized;
 }
 
+const sumScalarLane = (t: Type) =>
+  (['integer', 'real', 'boolean', 'string'] as const).find((k) =>
+    isSubtype(t, k)
+  );
+
 /** Project a declared union onto the kinds a JavaScript sum can distinguish.
- *  Only a function result may also contain one flat list of scalars.
+ *  A function result or accumulator may also contain one flat list of scalars.
  *  Its body still has to supply an ordinary array and prove the declaration. */
 export function declaredSum(
   t: Type,
@@ -333,9 +338,7 @@ export function declaredSum(
     if (d === null || (d && d.length !== 1)) return undefined;
     const width = d?.[0] ?? -1;
     if (width !== -1 && !(width > 0)) return undefined;
-    const lane = (['integer', 'real', 'boolean', 'string'] as const).find(
-      (k) => isSubtype(list.elements, k)
-    );
+    const lane = sumScalarLane(list.elements);
     if (!lane) return undefined;
     arms.push({
       lane,
@@ -343,6 +346,38 @@ export function declaredSum(
     });
   }
   return arms.length < 2 ? undefined : { lane: 'sum', shape: [], arms };
+}
+
+/** The candidate representation of a fold's inferred accumulator. Named
+ *  tuple alternatives need their constructor keys and exact field layouts
+ *  before the first step. The loop checks both the seed and the step. */
+export function foldSum(t: Type): IRType | undefined {
+  if (typeof t !== 'object' || t.kind !== 'union') return undefined;
+  const simple = declaredSum(t, 'result');
+  if (simple) return simple;
+  let result: IRType | undefined;
+  for (const arm of t.types) {
+    if (typeof arm !== 'object' || arm.kind !== 'reference') return undefined;
+    const body = tupleBody(arm);
+    const names = recordNames(arm);
+    if (!body || !names) return undefined;
+    const fields: IRType[] = [];
+    for (const field of body) {
+      const lane = sumScalarLane(field.type);
+      if (!lane) return undefined;
+      fields.push(scalarType(lane));
+    }
+    const record: IRType = {
+      lane: 'record',
+      shape: [],
+      nominal: recordKey(arm),
+      names,
+      fields,
+    };
+    result = result ? sumOf(result, record) : record;
+    if (!result) return undefined;
+  }
+  return result?.lane === 'sum' ? result : undefined;
 }
 
 /** Whether the declared type `t` of a parameter settles no shape: an

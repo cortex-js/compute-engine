@@ -856,7 +856,8 @@ export function printProgram(
         // the body reads as its parameter.
         i.outs.forEach((v, j) => {
           names.set(i.body.params[j + 1], name(v));
-          const seed = use(i.init[j]);
+          const read = type(v).lane === 'sum' ? useAsArm : use;
+          const seed = read(i.init[j]);
           const initial = plan && j === 1 ? syntax.prefix!.start(seed) : seed;
           line(
             syntax.declare(
@@ -914,7 +915,8 @@ export function printProgram(
           syntax.updateList!(name(i.outs[0]), width, (k) =>
             element(update, [k])
           ).forEach((s) => line(s, depth + 1));
-        } else nested(i.body, i.outs.map(name), true, waiting && !i.parallel);
+        } else
+          nested(i.body, i.outs.map(name), true, waiting && !i.parallel, i.outs);
         line('}');
         if (short?.close !== undefined) line(short.close);
         if (plan)

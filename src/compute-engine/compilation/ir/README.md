@@ -2778,7 +2778,7 @@ built the same way, with the interpreter's value for every length, also 0:
   The accumulator of `Reduce` can also be a Boolean (a boolean carried value), a
   flat list of reals, integers or Booleans, or a tuple of scalars: the loop
   carries it as it carries a list local written whole ("Lists"). On JavaScript
-  it can be a record too (`Tuple(0, P)`, a number and a list; `reduceRecord()`,
+  it can be a record too (`Tuple(0, P)`, a number and a list; `reduceValue()`,
   #638), carried at the type of a record local written whole (`looseRecord()`,
   CE-1919), each list field of a carried length; a step whose value is not of a
   subtype of that type (a real where the seed holds an integer, another field)
@@ -4436,8 +4436,14 @@ that is itself an alternative.
    in bounds (`elem`). A positional tuple or dictionary may store a
    present scalar sum in its own field. A flat list, a build or a filter can collect scalar
    sums. A filter yields a boolean and the original element, so its result
-   keeps every arm. A fold can read a sum at the current index, but a loop
-   that carries one declines. A handler that reads a value without
+   keeps every arm. A seeded JavaScript fold can carry one present sum
+   through `reduceValue()`. Use the seed's layout without its static
+   proofs, or project a bare accumulator binding with `foldSum()`. The
+   engine computes this type in `canonicalFoldCombiner()`. The final
+   result type can exclude the seed when the source is known to be
+   nonempty. Check the seed and step against the same layout, including
+   the ordinary-array requirement for a list arm. Other loops still
+   decline a carried sum. A handler that reads a value without
    `value()` meets this net.
 
 **The test.** `matchesType()` of `lower-match.ts` gives `sumTest()` a name whose

@@ -1940,9 +1940,29 @@ gives 2, the first matching position. `Count(L)` and `IsEmpty(L)`
 read only the length. Without a predicate, `Any` and `All` still require
 boolean elements. The predicate must return a boolean. The filtered list keeps the input
 element type, so a subsequent callback must still test an element before
-using it as a number. A seeded fold can bind a mixed element while its
-accumulator keeps a single type. A seedless reduction over the same list
-declines because its first element would become the accumulator.
+using it as a number. A seeded fold can bind a mixed element. A seedless
+reduction over the same list still declines.
+
+**A choice in a fold.** On JavaScript a seeded fold can carry one present
+choice across iterations. The seed can already be a choice, or the type
+inferred for the accumulator can establish its alternatives.
+
+```epsil
+function sample(n: integer) {
+  fold((a,i) => if i > 3 { i } else { a }, false, 1..n)
+}
+```
+
+At `n = 0` the range is empty and the result is the seed. The result
+remains `false` through 3, then equals 4 at 4 and 5 at 5. The inferred
+accumulator type is `boolean | integer`. The same rule accepts scalar
+alternatives with one flat list arm, or a choice of named tuples with
+scalar fields. The step can test the accumulator with `is`.
+
+The seed and step must both fit the chosen representation. A step that
+adds an arm to an existing choice or changes a promised list width
+declines. So do possibly absent choices and host list arms. A broad
+numeric type such as `number` alone cannot establish a real arm.
 
 On JavaScript, `Find(L, p)` on a mixed list returns the first matching
 element, or `undefined` when nothing matches. A materialized list can

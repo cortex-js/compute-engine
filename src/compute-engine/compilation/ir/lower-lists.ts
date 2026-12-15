@@ -54,6 +54,7 @@ import { isTupleOrTupleUnionShapedType } from '../../collection-utils.js';
 import {
   decline,
   Decline,
+  foldSum,
   fullyListed,
   listedOf,
   typeMismatch,
@@ -314,7 +315,7 @@ const SLICES = new Set(['Drop', 'Take', 'Rest', 'Most', 'Reverse']);
 const CHUNK_ROWS =
   'the rows of a `Chunk` or a `Partition` read as a list (the result of the program only)';
 
-export function listLowering(cx: Lowering) {
+export function listLowering(cx: Lowering, sums: boolean) {
   const { b, type } = cx;
   const op = (name: string) => rowOfOp(cx.rows, name)!.row;
   const integer = (n: number) => b.constant(n, 'integer');
@@ -3437,8 +3438,8 @@ export function listLowering(cx: Lowering) {
    *  the interpreter gives no value, so the compiled code throws (`wix`).
    *  The accumulator is a real
    *  number, a Boolean, or a flat list of reals, integers or Booleans, or a
-   *  tuple of scalars. An integer `init` keeps the integer lane when every
-   *  step gives an integer.
+   *  tuple of scalars. On JavaScript a seeded fold can also carry a sum.
+   *  An integer `init` keeps the integer lane when every step gives an integer.
    *
    *  A list or tuple accumulator is a carried value of the loop, as the
    *  list local written whole of a `Loop` (`wholeLocal()`): of the length
@@ -3451,8 +3452,7 @@ export function listLowering(cx: Lowering) {
     const { names, body, site } = literalOf(e, e.ops[1], 2);
     const effects = b.changes();
     const seedless = e.nops === 2;
-    // With a seed only the current element can be a sum. Without
-    // one the first element would also become the accumulator.
+    // A seedless reduction still requires a homogeneous source.
     const s = source(seedless ? e.ops[0] : cx.listOperand(e.ops[0]));
     const seed = e.ops[2];
     const empty = !seedless && isFunction(seed, 'List') && seed.nops === 0;
@@ -3460,7 +3460,7 @@ export function listLowering(cx: Lowering) {
       ? s.at(position(e, s.length, e.engine.One))
       : empty
         ? undefined
-        : cx.wholeRows(seed);
+        : cx.wholeRows(sums ? cx.moved(seed) : seed);
     if (b.changes() > effects)
       decline(e, '`Reduce` of a list or an initial value with an effect');
     // Appending one independent choice per iteration to an empty seed
@@ -3509,13 +3509,33 @@ export function listLowering(cx: Lowering) {
     }
     if (init !== undefined && type(init).lane === 'rows')
       return reduceRows(e, names, body, s, init, effects);
+    if (sums && !seedless && init !== undefined) {
+      const t = type(init);
+      // canonicalFoldCombiner infers the bare binding from the seed and
+      // the step. The signature leaves it unknown and the final result
+      // can exclude the seed. A sum seed already supplies a layout, but
+      // its static proof need not hold on later iterations.
+      const param = site.ops[1];
+      const carried =
+        t.lane === 'sum' && t.shape.length === 0
+          ? {
+              lane: 'sum' as const,
+              shape: [],
+              arms: t.arms!.map((arm) => looseRecord(arm, false)),
+            }
+          : isSymbol(param)
+            ? foldSum(param.type.type)
+            : undefined;
+      if (carried && isSubType(t, carried, cx.constant))
+        return reduceValue(e, names, body, s, init, effects, false, carried);
+    }
     if (
       init !== undefined &&
       type(init).lane === 'record' &&
       type(init).shape.length === 0 &&
       !cx.bigint
     )
-      return reduceRecord(e, names, body, s, init, effects, seedless);
+      return reduceValue(e, names, body, s, init, effects, seedless);
     // From `List()` to a list of lists (CE-1736): the accumulator is of the
     // lane `rows` from no row, its lane of elements the body's. A body that
     // declines there takes the path of a flat list, in an attempt
@@ -3877,34 +3897,33 @@ export function listLowering(cx: Lowering) {
     return out;
   };
 
-  /** `Reduce(L, f, init)` whose accumulator is a record, the value of a
-   *  tuple literal of elements of several shapes (`Fold((a, b) ↦ (a[1] +
-   *  b, Append(a[2], b)), (0, P), L)`, #638): a loop that carries it, of
-   *  the type that a record local written whole has (`looseRecord()`,
-   *  CE-1919): each list field of a carried length. A step whose value is
-   *  not of a subtype of it (another lane, another field, another string)
-   *  declines. */
-  const reduceRecord = (
+  /** A single carried value, either a sum or a record. A record uses
+   *  the layout of a local written whole, with lengths carried by the
+   *  list fields (CE-1919). The step must preserve the chosen layout. */
+  const reduceValue = (
     e: Fn,
     names: string[],
     body: Expression,
     s: Source,
     init: V,
     effects: number,
-    seedless: boolean
+    seedless: boolean,
+    carried: IRType = looseRecord(type(init), false) as IRType
   ): V => {
-    const carried = looseRecord(type(init), false) as IRType;
     const k = b.newValue(scalarType('integer'));
     const acc = b.newValue(carried);
     const region = b.region([k, acc], () => {
-      const y = applied(names, [acc, s.at(k)], body, {
+      const step = carried.lane === 'sum' ? cx.moved(body) : body;
+      const y = applied(names, [acc, s.at(k)], step, {
         accumulator: 0,
         whole: true,
       });
       if (!isSubType(type(y), carried, cx.constant))
         decline(
           e,
-          `\`${e.operator}\` from a record by a function whose value is not a record of its type`,
+          carried.lane === 'sum'
+            ? 'a fold step outside the accumulator alternatives'
+            : `\`${e.operator}\` from a record by a function whose value is not a record of its type`,
           typeMismatch(typeToString(carried, -1), typeToString(type(y), -1))
         );
       return [y];

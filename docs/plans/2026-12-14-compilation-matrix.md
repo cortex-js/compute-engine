@@ -512,3 +512,18 @@ widening needs a layout for each constructor, including its nominal key.
 Keep the broad numeric trial separate. A declaration of `number` alone
 cannot prove a real representation. The trial also relaxed loop admission
 in an isolated copy, so its coverage is not a production guarantee.
+
+### Implementation
+
+The JavaScript lowering now uses the accumulator binding and includes
+named tuples with scalar fields. It checks both the seed and the step
+without using the broader numeric trial. The main grid reaches 104/130,
+folds 17/21 and widening 14/21. The field, parameter, length and integer
+surveys remain at 6/6, 87/99, 26/28 and 66/69. Every compiled cell
+matched the interpreter.
+
+The remaining widening declines are the saved zero in Reverse and all
+three forms of Count and Replace. The saved seed widens to `number`,
+Count lacks a union on the binding, and Replace infers `boolean | number`.
+The original fold survey still declines SavedFold for Status and all
+three saved forms for ListChoice.

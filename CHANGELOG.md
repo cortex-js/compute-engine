@@ -2,6 +2,12 @@
 
 ### New Features
 
+- **JavaScript compiles seeded folds whose accumulator can change type**
+  (#638). For example, `fold((a,i) => if i > 3 { i } else { a }, false, 1..n)`
+  can start with `false` and return an integer. The compiler checks that
+  the seed and each step fit the same set of alternatives, including
+  flat lists and named tuples.
+
 - **JavaScript compiles calls with structural tuple and record parameters**
   (#638). A function can take `tuple<integer, boolean>` or
   `record{a: integer}` when the argument proves the declared type.

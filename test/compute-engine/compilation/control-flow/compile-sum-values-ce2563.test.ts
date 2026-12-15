@@ -11,13 +11,18 @@
  * interpreter's.
  */
 
-import { declaredSum } from '../../../../src/compute-engine/compilation/ir/lower-context';
-import { compile } from '../../../../src/compile';
-import { createJavaScriptRuntime } from '../../../../src/runtime';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil';
-import type { Expression } from '../../../../src/compute-engine/global-types';
-import { isCharacter, isString } from '../../../../src/compute-engine/boxed-expression/type-guards';
+import { declaredSum } from '../../../../src/compute-engine/compilation/ir/lower-context.js';
+import { compile } from '../../../../src/compile.js';
+import { createJavaScriptRuntime } from '../../../../src/runtime.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
+import {
+  isCharacter,
+  isFunction,
+  isString,
+  isSymbol,
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 const PRELUDE = `
 function g(x: real) { if x > 0 { 1 } else { true } }
@@ -40,8 +45,8 @@ function plain(x: Expression): unknown {
   if (json === 'True') return true;
   if (json === 'False') return false;
   if (isString(x) || isCharacter(x)) return x.string;
-  if (x.symbol === 'Missing') return undefined;
-  if (x.operator === 'Tuple') return x.ops!.map(plain);
+  if (isSymbol(x, 'Missing')) return undefined;
+  if (isFunction(x, 'Tuple')) return x.ops.map(plain);
   if (x.isCollection) return [...x.each()].map(plain);
   return x.re;
 }
@@ -357,6 +362,69 @@ describe('CE-2563: a value of a type known only when the code runs', () => {
         check(['Fold', f, 7, ['Take', map, 0]]);
         check(['Fold', f, 7, ['Filter', map, ['Function', test, 'v']]]);
       }
+    });
+
+    describe('seeded folds carrying a choice (#638)', () => {
+      function sample(body: string) {
+        const engine = new ComputeEngine();
+        engine.declare('n', 'integer');
+        engine.declare('inputList', 'list<integer>');
+        const { diagnostics } = executeEpsil(engine, `
+type Pt = tuple<x: integer>
+type Vec = tuple<x: integer>
+function sample(n: integer) { ${body} }`);
+        expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        return engine.expr(['sample', 'n']);
+      }
+
+      test.each([
+        'fold((a,i) => if i > 3 { i } else { a }, false, 1..n)',
+        'fold((a,i) => if i > 3 { [i] } else { a }, false, 1..n)',
+        'fold((a,i) => if i > 3 { "yes" } else { a }, false, 1..n)',
+        'fold((a,i) => if i > 3 { false } else { a }, 0, 1..n)',
+        'fold((a,i) => if i > 1 { false } else { a }, [n], 1..n)',
+        'fold((a,i) => if i > 1 { a } else { false }, if n > 1 { false } else { n }, 1..n)',
+        'fold((a,i) => if i > 1 { a } else { [i] }, if n == 0 { false } else { [n] }, 1..n)',
+      ])('moves alternatives without an implicit type test in %s', (body) => {
+        const e = sample(body);
+        const r = compile(e, { fallback: false });
+        expect(`${r.preamble ?? ''}\n${r.code}`).not.toMatch(/typeof|isArray|instanceof/);
+        for (const n of [0, 1, 3, 4, 5])
+          expect(r.run!({ n } as never)).toEqual(plain(e.subs({ n }).evaluate()));
+      });
+
+      test.each([
+        'fold((a,i) => if a is boolean { i } else { false }, false, 1..n)',
+        'let v = fold((a,i) => if i > 3 { [i] } else { a }, false, 1..n); if v is boolean { 0 } else { length(v) }',
+        'let v = fold((a,i) => if i > 2 { Vec(1) } else { a }, Pt(1), 1..n); v is Pt',
+        'let v = fold((a,i) => if a is Pt { Vec(1) } else { Pt(1) }, Pt(1), 1..n); v is Vec',
+      ])('tests alternatives across iterations and after loading %s', (body) => {
+        const e = sample(body);
+        const r = compile(e, { fallback: false });
+        const loaded = createJavaScriptRuntime().load(JSON.parse(JSON.stringify(r)));
+        for (const n of [0, 1, 2, 3, 4, 5]) {
+          const expected = plain(e.subs({ n }).evaluate());
+          expect(r.run!({ n } as never)).toEqual(expected);
+          expect(loaded({ n })).toEqual(expected);
+        }
+      });
+
+      test.each([
+        'fold((a,i) => if i > 3 { "yes" } else { a }, if n == 0 { false } else { n }, 1..n)',
+        'fold((a,i) => if i > 3 { [i,i] } else { a }, if n == 0 { false } else { [n] }, 1..n)',
+      ])('declines a step outside the seed layout in %s', (body) => {
+        const e = sample(body);
+        expect(() => compile(e, { fallback: false })).toThrow('outside the accumulator');
+      });
+
+      test.each([
+        'fold((a,i) => if i > 1 { false } else { a }, inputList, 1..n)',
+        'let xs = map(i => if i == 1 { false } else { i }, 1..n); fold((a,i) => a, xs[1], 1..n)',
+        'let xs = map(i => if i == 1 { false } else { i }, 1..n); fold((a,i) => xs[n+1], if n > 0 { false } else { n }, 1..n)',
+      ])('declines a host list or a possibly absent choice in %s', (body) => {
+        const e = sample(body);
+        expect(() => compile(e, { fallback: false })).toThrow('carried by a loop');
+      });
     });
 
     test('Filter keeps the original values and their alternatives', () => {
@@ -893,6 +961,28 @@ function read(n: integer) { let v = plainRecord(n); if v is dictionary { v.x } e
         expect(classify.run!({ n, p: obj, q: obj } as never)).toEqual([
           n === 1, false, true,
         ]);
+
+      // Both the seed and a direct yield can introduce a host record.
+      const isPt = (v: string) => ['MatchesType', v, ['TypeFrom', "'Pt'"]] as const;
+      for (const [seed, step, expected] of [
+        ['p', ['If', isPt('a'), 'q', 'p'], [true, false, true]],
+        ['q', 'p', [false, true, true]],
+      ] as const) {
+        const e = engine.box([
+          'Block',
+          ['Declare', 'v', 'unknown', [
+            'Fold', ['Function', step, 'a', 'i'], seed, ['Range', 1, 'n', 1],
+          ]],
+          isPt('v'),
+        ]);
+        const r = compile(e, { fallback: false });
+        const loaded = rt.load(JSON.parse(JSON.stringify(r)));
+        for (const [n, value] of expected.entries()) {
+          const inputs = { n, p: obj, q: obj };
+          expect(r.run!(inputs as never)).toBe(value);
+          expect(loaded(inputs)).toBe(value);
+        }
+      }
     });
 
     test('narrow boolean and string lists before reading them', () => {
