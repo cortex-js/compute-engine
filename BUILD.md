@@ -124,13 +124,18 @@ Before returning a delegated implementation:
    difference with a `crafted` witness, and name the file in the report).
    "Out of scope" alone is not a reason; a defect that the change introduces is
    fixed in the change, and so is one in code the change rewrites when its
-   priority is P1 (`docs/ISSUE_TRACKING.md`).
+   priority is P1 (`docs/ISSUE_TRACKING.md`), one with the same cause and the
+   same fix as the defect being fixed, and one whose fix takes less effort than
+   an issue file (`AGENTS.md`, "Working rules"). When the brief of a sub-agent
+   does not let it touch the file, it reports the defect and the orchestrator
+   fixes it.
 5. Before you ask the orchestrator or the user to decide, check the facts the
    question rests on: run the probe, and read the documented contract in
    `docs/` with its context.
 
 The orchestrator sorts every unfixed defect of a sub-agent report before writing
-its own summary: fix it (or send it back) when the change introduced it, record
+its own summary: fix it (or send it back) when the change introduced it or when
+`AGENTS.md` says that a defect in older code is fixed in the same change, record
 it as an issue file with its witness when it is in older code that the change
 does not touch, ask the user for the blocking decision, or state why it is not
 a defect (an allowed difference of compiled code is not one). No defect is
@@ -138,10 +143,11 @@ queued for the session or carried in a handoff file.
 
 Before staging, the orchestrator lists each issue file that the task created,
 and for each one states in one line why the current change does not fix it:
-the defect is in older code that the change does not touch (name the file and
-the function), it is in code the change rewrites and its priority is P2 or
-lower, or a user decision blocks the fix (name the decision, and say why no
-option is clearly sound). An issue without one of these reasons blocks staging: fix the
+the defect is in older code that the change does not touch, with another cause
+or another fix, and is not a small fix (name the file and the function), it is
+in code the change rewrites and its priority is P2 or lower, or a user decision
+blocks the fix (name the decision, and say why no option is clearly sound). An
+issue without one of these reasons blocks staging: fix the
 defect in the change first. The list goes in the report.
 
 The final report of a session also states how many issue files the session

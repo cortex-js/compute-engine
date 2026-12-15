@@ -175,8 +175,10 @@ ce.parse('\\sqrt{t^2}').simplify(); // ➔ t
 - `ce.assign(name, value)` gives a symbol a value; `ce.declare(name, type)`
   gives it a type; `ce.assume(predicate)` records a fact used by
   `simplify()` and `solve()`.
-- These change the engine. Wrap temporary definitions in
-  `ce.pushScope()` … `ce.popScope()`, or use a separate engine.
+- These change the engine. For temporary values, use
+  `ce.withValues({ x: 2 }, () => …)`, or a separate engine. `ce.popScope()`
+  removes what was declared after `ce.pushScope()`, but `ce.assign()` to a
+  name that already had a value changes that value for good.
 - An unknown symbol is a free variable and an unknown function stays
   symbolic: `ce.parse('f(2)').evaluate()` is `f(2)`, not an error.
 
@@ -275,7 +277,7 @@ contract.
 | Calling `expr.expand()` or `expr.factor()` | the free functions `expand(expr)`, `factor(expr)` |
 | A MathJSON string `"hello"` read as text | it is a symbol; write `"'hello'"` or `{ "str": "hello" }` |
 | Wrapping `parse()` in `try`/`catch` to detect bad input | check `expr.isValid` and `expr.errors` |
-| `ce.assign()` in shared code leaking into later calls | `ce.pushScope()`/`ce.popScope()`, or a separate engine |
+| `ce.assign()` in shared code leaking into later calls | `ce.withValues({ x: 2 }, () => …)`, or a separate engine |
 | Passing an `async` function to `ce.withTimeLimit()` | `expr.evaluateAsync({ signal })` |
 
 ## Entry Points

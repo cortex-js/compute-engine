@@ -131,6 +131,11 @@ its [implementation conventions](ARCHITECTURE.md#implementation-conventions).
   instead of `Math.E ** x`. Report the change in `CHANGELOG.md` (which
   expressions, which digits). Exact values stay exact, and complex values, poles
   (`~oo`) and `NaN` must not change.
+- Keep a performance change in core code only when the gain measured end to end
+  (the full suite, or a host's real workload) is worth its lines: a profile of
+  one function overstates the gain. Measure a fix that slows evaluation against
+  the commit it starts from, keep its work off the common route, and report the
+  cost that remains before it lands.
 - A lazy operator needs tests through `ce.box` and `ce.parse`, as well as direct
   function construction. Shared-bundle behavior needs consumer tests against
   `dist`; source-only tests cannot establish package identity or resolution.

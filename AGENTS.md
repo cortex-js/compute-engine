@@ -35,16 +35,25 @@ nightly run, tell the user; do not take over that investigation unless asked.
   same change. These are not reasons to defer such a fix: the diff grows,
   snapshots or pinned emissions change (measure and report them instead), or a
   sub-agent reported it as "not fixed". A defect in older code is fixed in the
-  same change only when it is in code the change rewrites (lines the diff
-  replaces or changes) and its priority is P1: the table value of
-  `docs/ISSUE_TRACKING.md` for a new issue, the recorded priority once the
-  board has reviewed it; a proposed P0 waits for the board. Every other defect the task
-  finds is an issue file in `issues/`, with its impact, probability and
-  witness, written as that document says (search `issues/` and
-  `issues/CLOSED.md` first: a match is a decided item). In this repository
-  this rule replaces the sorting rule of `~/.claude/SHARED-BOX-PROTOCOL.md`
-  §5.2, which fixes every defect in rewritten code and records the others in
-  the roadmap.
+  same change in three cases:
+  - It has the same cause and the same fix as the defect being fixed, also in
+    code the change does not touch. A similar symptom with another cause or
+    another fix is not this case.
+  - The fix, with the test it needs, takes less effort than an issue file,
+    also when it has nothing to do with the task: a typo in a comment, a wrong
+    link, a one-line slip. Fix it when you see it and name it in one line of
+    the report. A fix that needs a decision, changes a documented contract or
+    needs a review of its own is not small.
+  - It is in code the change rewrites (lines the diff replaces or changes) and
+    its priority is P1: the table value of `docs/ISSUE_TRACKING.md` for a new
+    issue, the recorded priority once the board has reviewed it; a proposed P0
+    waits for the board.
+
+  Every other defect the task finds is an issue file in `issues/`, with its
+  impact, probability and witness, written as that document says (search
+  `issues/` and `issues/CLOSED.md` first: a match is a decided item). In this
+  repository this rule replaces the one in `~/.claude/SHARED-BOX-PROTOCOL.md`
+  §5.2, which has the first two cases and no priority for rewritten code.
   A compiled-code difference with a `crafted` witness is one line in the
   known-limitations list of `docs/COMPILATION-MODEL.md` instead. A defect is
   not queued in a handoff file or in a report. The Bug Review Board picks the

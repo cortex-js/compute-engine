@@ -16,6 +16,10 @@ operator with similar behavior as the implementation model.
   results. Follow the architecture's non-finite typing convention.
 - Update LaTeX parsing/serialization when applicable. Lazy operators need box
   and parse route tests. Binding operators use the framework's scoped selectors.
+- If `src/compute-engine/fungrim/fungrim-core-data.json` has the name in its
+  `declarations` table, delete that line and keep the rules that use the name.
+  The loader skips a name that the library defines, so the loader test that
+  compares the two lists fails otherwise.
 - For collection parameters, confirm runtime shape and element checks cover
   cases that static overlap checking accepts provisionally. Test conforming
   values and relevant invalid shapes/elements, with an explicit refusal

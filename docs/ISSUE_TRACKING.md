@@ -277,6 +277,10 @@ issue number in `source-ref`.
 
 **An agent that finds an issue** during its task:
 
+0. Fixes it at once, with no issue file, when it has the same cause and the same
+   fix as the defect being fixed, or when the fix takes less effort than the
+   file (`AGENTS.md`, "Working rules", defines both cases). The steps below are
+   for every other issue.
 1. Searches `issues/` and `issues/CLOSED.md` for the same program or cause. A
    match in `CLOSED.md` is a decided item: the agent files a new issue with
    `needs-review` and `source-ref: reopens CE-<n>` only when it has new
@@ -285,10 +289,10 @@ issue number in `source-ref`.
    table gives. It sets `needs-review` for a proposed P0, for a priority that
    differs from the table, or when it cannot choose between two impacts.
 3. Fixes a defect in the same change when the change introduces it or when it
-   blocks the task, whatever the priority. A defect in older code is fixed in
-   the same change only when it is in code the change rewrites (lines the diff
-   replaces or changes) and its priority is P1, except a proposed P0, which
-   waits for the board. Every other defect is an issue file in the pool,
+   blocks the task, whatever the priority. Apart from step 0, a defect in older
+   code is fixed in the same change only when it is in code the change rewrites
+   (lines the diff replaces or changes) and its priority is P1, except a
+   proposed P0, which waits for the board. Every other defect is an issue file in the pool,
    whatever its priority.
 
 **A Tycho session** files a request to CE as an issue file with `source: tycho`,

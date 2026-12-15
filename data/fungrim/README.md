@@ -107,10 +107,7 @@ Each declaration record carries `fungrimId`, `description`, `arity`
 (number or `[min, max]`), `signature` (CE type syntax, feeds `ce.declare()`
 directly), `signatureSource`/`signatureInferred`, `domainTable`, `wikidata`.
 The `existing` section audits heads CE already defines (not declared by the
-harness), including the **LambertW note**: CE's `LambertW` is 1-arg (principal
-branch) while the corpus emits 2-arg `["LambertW", z, k]` for non-principal
-branches — consumers must re-declare `LambertW: (complex, integer?) -> complex`
-in a child scope before boxing (the validation harness does this).
+harness).
 
 ## `skipped.json` reason codes
 
@@ -169,9 +166,14 @@ cp ~/dev/fungrim/grim2mathjson/out/{declarations,properties,skipped}.json data/f
 #    (git -C ~/dev/fungrim log -1 --format=%H), and the content hash:
 (cd ~/dev/fungrim && find pygrim -name '*.py' -type f | LC_ALL=C sort | xargs cat | shasum -a 256)
 
-# 4. Validate, then recompile the rule artifact
+# 4. Validate, then recompile the rule artifact. Run recompile-drift.ts first:
+#    it compares a fresh compile with the checked-in artifact, which
+#    compile-rules.ts overwrites. apply-solve-templates.ts adds the solve
+#    rules, which compile-rules.ts does not emit.
 npx tsx scripts/fungrim/validate.ts --corpus data/fungrim
+npx tsx scripts/fungrim/recompile-drift.ts
 npx tsx scripts/fungrim/compile-rules.ts
+npx tsx scripts/fungrim/apply-solve-templates.ts
 ```
 
 The output is deterministic; review the git diff of `data/fungrim/` as the

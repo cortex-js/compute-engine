@@ -18,6 +18,14 @@ when it compiles. A difference that this list does not name is a defect.
   `iterationBudget`, a compiled `Loop` counts no passes and gives its value
   where the interpreter throws `iteration-limit-exceeded` (see "A limit on
   `Loop` passes").
+- A run that goes past a time limit. Compiled code does not promise to stop at
+  a deadline while it runs, because the check would cost time in every pass. A
+  host that needs a bound runs the code in a worker (user decision of
+  2026-11-16). A compilation that does not end is a defect.
+- The last digits from one run to the next on the asynchronous, parallel and
+  shader routes, which promise no order of operations (user decision of
+  2026-11-12). Only the interpreter, run without concurrency, promises the
+  same digits for the same program and inputs.
 - A value where the interpreter gives no number. Where `evaluate()` gives
   `Missing`, `Nothing`, an unevaluated form or an error,
   the compiled code can give `NaN`, `0`, `±Infinity`, `undefined` or
