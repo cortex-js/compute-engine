@@ -855,6 +855,49 @@ function canInheritVariable(
 }
 
 /**
+ * A polynomial already bound to the outer differentiation variable can
+ * use that binding for the inner derivative too. Other operations can
+ * leave a symbolic derivative that needs its own scope. For example,
+ * sharing the binding in D(D(y*Abs(t)), t) gave zero even at the cusp.
+ */
+function canReuseDerivativeBinding(
+  formula: Expression,
+  variable: Expression & { symbol: string },
+  outer: Scope | undefined
+): boolean {
+  const binding = outer?.bindings.get(variable.symbol);
+  if (!isValueDef(binding) || binding.value !== variable.valueDefinition)
+    return false;
+
+  const seen = new Set<Expression>();
+  const polynomial = (e: Expression): boolean => {
+    if (seen.has(e)) return true;
+    if (isNumber(e)) return e.isFinite === true;
+    if (isSymbol(e)) {
+      if (e.symbol === variable.symbol)
+        return e.valueDefinition === binding.value;
+      const value = e.valueDefinition?.storedValue;
+      return isNumber(value) && value.isFinite === true;
+    }
+    if (!isFunction(e) || !e.isCanonical || !isLibraryOperator(e)) return false;
+    seen.add(e);
+    if (e.operator === 'Add' || e.operator === 'Multiply')
+      return e.ops.every(polynomial);
+    if (e.operator !== 'Power' || e.nops !== 2) return false;
+    const exponent = e.op2;
+    return (
+      isNumber(exponent) &&
+      exponent.isInteger === true &&
+      exponent.im === 0 &&
+      Number.isSafeInteger(exponent.re) &&
+      exponent.re >= 0 &&
+      polynomial(e.op1)
+    );
+  };
+  return polynomial(formula);
+}
+
+/**
  * Run `fn` with each of `names` bound to the definition that its
  * occurrences in `operand` denote, in a scope pushed for the run.
  *
@@ -8311,8 +8354,17 @@ volumes
                 isSymbol(ops[1]) &&
                 isLibraryOperator(f) &&
                 canInheritVariable(ce, f.op1, ops[1].symbol)
-              )
-                f = ce.function('D', [f.op1, ops[1]], { scope: f.localScope });
+              ) {
+                const scope = f.localScope;
+                const args = [f.op1, ops[1]];
+                f =
+                  scope !== undefined &&
+                  scope.parent === expression?.localScope &&
+                  !scope.bindings.has(ops[1].symbol) &&
+                  canReuseDerivativeBinding(f.op1, ops[1], scope.parent)
+                    ? ce._fn('D', args, { scope })
+                    : ce.function('D', args, { scope });
+              }
 
               // A parameter of the running function call that holds an
               // expression of a differentiation variable is not constant in

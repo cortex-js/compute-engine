@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { ComputeEngine, isFunction } from '../../../../src/compute-engine.js';
 import { executeEpsil } from '../../../../src/epsil.js';
 
 function run(source: string): string {
@@ -16,6 +16,68 @@ describe('an implicit variable in a nested derivative', () => {
     expect(run(`let y = 3; let g = (t) => D(D(y * t^3), t); ${call}`)).toBe(
       expected
     );
+  });
+
+  test('a polynomial reuses the outer binding across coefficient changes', () => {
+    const ce = new ComputeEngine();
+    ce.assign('t', 17);
+    ce.assign('y', 3);
+    const d = ce.box(['D', ['D', ['Multiply', 'y', ['Power', 't', 3]]], 't']);
+    const build = jest.spyOn(ce, 'function');
+    try {
+      expect(String(d.evaluate())).toBe('18t');
+      ce.assign('y', 5);
+      expect(String(d.evaluate())).toBe('30t');
+      expect(build.mock.calls.some(([op]) => op === 'D')).toBe(false);
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  test('the second derivative of an absolute value stays symbolic at zero', () => {
+    expect(
+      run('let y = 3; let g = (t) => D(D(y * Abs(t)), t); g(0)')
+    ).toBe('3((t) => D(D(|t|, t), t))|_(0)');
+  });
+
+  test.each([
+    ['negative', -2],
+    ['fractional', 0.5],
+    ['complex with integral real part', ['Complex', 2, 1]],
+  ] as const)('a %s exponent needs a separate binding', (_, exponent) => {
+    const ce = new ComputeEngine();
+    ce.assign('y', 3);
+    const d = ce.box([
+      'D',
+      ['D', ['Multiply', 'y', ['Power', 't', exponent]]],
+      't',
+    ]);
+    const build = jest.spyOn(ce, 'function');
+    try {
+      expect(d.evaluate().isValid).toBe(true);
+      expect(build.mock.calls.some(([op]) => op === 'D')).toBe(true);
+    } finally {
+      build.mockRestore();
+    }
+  });
+
+  test('a same-named variable from another scope requires rebinding', () => {
+    const ce = new ComputeEngine();
+    ce.assign('y', 3);
+    const d = ce.box(['D', ['D', ['Multiply', 'y', ['Power', 't', 3]]], 't']);
+    if (!isFunction(d, 'D')) throw new Error(String(d));
+    // Supply a canonical operand from outside the derivative, as a rewrite
+    // can do. Its t has the same spelling as the variable of d.
+    const formula = ce.box(['Multiply', 'y', ['Power', 't', 3]]);
+    const inner = ce._fn('D', [formula], { scope: d.op1.localScope });
+    const outer = ce._fn('D', [inner, d.op2], { scope: d.localScope });
+    const build = jest.spyOn(ce, 'function');
+    try {
+      expect(String(outer.evaluate())).toBe('18t');
+      expect(build.mock.calls.some(([op]) => op === 'D')).toBe(true);
+    } finally {
+      build.mockRestore();
+    }
   });
 
   test('a branch uses the coefficient when the branch is taken', () => {
