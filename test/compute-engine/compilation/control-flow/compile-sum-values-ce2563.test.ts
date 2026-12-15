@@ -734,6 +734,124 @@ function firstValue(n: integer) { let v = pair(n); if v is boolean { 0 } else { 
       }
     });
 
+    test('distinguish pairs from triples by arity', () => {
+      const pair = ['Tuple', 1, 2];
+      const triple = ['Tuple', 1, 2, 3];
+      const pick = ['If', isZero, pair, triple];
+      const isPair = ['MatchesType', 'v', ['TypeFrom', "'tuple<number,number>'"]];
+      const read = (x: unknown, body: unknown) =>
+        ['Block', ['Declare', 'v', 'unknown', x], body];
+      const coord = ['If', isPair, ['At', 'v', 2], ['At', 'v', 3]];
+      check(pick);
+      const r = check(read(pick, coord));
+      expect(r.preamble ?? '').not.toContain('WeakSet');
+      expect(r.code).not.toContain('Array.isArray');
+      const mixed = ['If', ['Equal', 'n', 1], ['List', 1, 2], pick];
+      check(read(mixed, isPair));
+      check(read(mixed, ['MatchesType', 'v', ['TypeFrom', "'tuple'"]]));
+      check(read(mixed, [
+        'If', ['MatchesType', 'v', ['TypeFrom', "'list'"]], 0, coord,
+      ]));
+      const items = [
+        'Map',
+        ['Function', ['If', ['Equal', 'i', 1], pair, triple], 'i'],
+        ['Range', 1, 'n'],
+      ];
+      check(['Map', ['Function', isPair, 'v'], items]);
+      check(['IsMissing', [
+        'If', isZero, ['Tuple', 'NaN', 'NaN'], ['Tuple', 'NaN', 'NaN', 3],
+      ]]);
+      check(['IsMissing', [
+        'If', isZero, ['Tuple', 'NaN', 1], ['Tuple', 'NaN', 'NaN', 'NaN'],
+      ]]);
+    });
+
+    test('read common tuple fields without a type test', () => {
+      const pair = ['Tuple', 1, 2];
+      const triple = ['Tuple', 3.5, 4, 5];
+      const pick = ['If', isZero, pair, triple];
+      const read = (x: unknown, body: unknown) =>
+        ['Block', ['Declare', 'v', 'unknown', x], body];
+      for (const body of [
+        ['Length', 'v'], ['First', 'v'], ['Second', 'v'], ['Last', 'v'],
+        ['At', 'v', 1], ['At', 'v', -2], ['Add', ['First', 'v'], 1],
+      ]) {
+        const r = check(read(pick, body));
+        expect(r.code).not.toMatch(/Array\.isArray|typeof|\.length ===/);
+        expect(r.preamble ?? '').not.toContain('WeakSet');
+      }
+      check(['Length', pick]);
+      check(['Length', ['If', isZero, pair, ['Range', 1, 'n']]]);
+      check(['First', ['If', isZero, pair, ['List', 3, 4]]]);
+      check(['At', ['If', isZero, pair, ['List', 3, 4, 5]], -2]);
+      check(['Third', ['If', isZero, triple, ['Tuple', 1, 2, 3, 4]]]);
+      const mixed = ['If', isZero, ['Tuple', 1, 'True'], ['Tuple', 2, "'z'", 'False']];
+      check(read(mixed, ['Last', 'v']));
+      check(read(mixed, ['First', 'v']));
+      check(['Last', ['If', isZero, ['Tuple', 1, "'x'"], ['Tuple', 2, 3, "'abc'"]]]);
+      const items = [
+        'Map',
+        ['Function', ['If', ['Equal', 'i', 1], pair, triple], 'i'],
+        ['Range', 1, 'n'],
+      ];
+      check(['Map', ['Function', ['Last', 'v'], 'v'], items]);
+      for (const x of [
+        ['Third', pick], ['At', pick, 0], ['At', pick, -3],
+        ['At', pick, ['Add', 'n', 1]], ['Second', mixed],
+        ['Length', ['At', ['List', pick], 'n']],
+        ['First', ['If', isZero, pair, ['Range', 1, 'n']]],
+      ])
+        expect(() => compile(box(x), { fallback: false })).toThrow();
+    });
+
+    test('a shared field follows its name across record layouts', () => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(engine, `
+type Pt = tuple<x: integer, y: integer>
+type Vec = tuple<y: integer, x: integer>
+function pick(n: integer) { if n == 1 { Pt(n,3) } else { Vec(n,3) } }
+function read(n: integer) { let v = pick(n); v.x }
+function other(n: integer) { let v = if n == 1 { Pt(n,3) } else { {x:n} }; v.x }
+function missing(n: integer) { let v = if n == 1 { Pt(n,3) } else { {x:n} }; v.y }
+function wrong(n: integer) { let v = if n == 1 { Pt(n,3) } else { {x:true} }; v.x }
+`);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      for (const name of ['read', 'other']) {
+        const e = engine.expr([name, 'n']);
+        const r = compile(e, { fallback: false });
+        expect(r.preamble ?? '').not.toContain('WeakMap');
+        const loaded = createJavaScriptRuntime().load(JSON.parse(JSON.stringify(r)));
+        for (const n of [1, 2]) {
+          const expected = plain(e.subs({ n: engine.number(n) }).evaluate());
+          expect(r.run!({ n } as never)).toBe(expected);
+          expect(loaded({ n })).toBe(expected);
+        }
+      }
+      for (const name of ['missing', 'wrong'])
+        expect(() =>
+          compile(engine.expr([name, 'n']), { fallback: false })
+        ).toThrow(/no common field/);
+    });
+
+    test('a function narrows a pair or triple before a field read', () => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(engine, `
+function pick(n: integer) { if n == 1 { (n,3) } else { (n,3,4) } }
+function read(n: integer) { let v = pick(n); if v is tuple<integer,integer> { v[1] } else { v[3] } }
+`);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      const e = engine.expr(['read', 'n']);
+      const r = compile(e, { fallback: false });
+      const loaded = createJavaScriptRuntime().load(JSON.parse(JSON.stringify(r)));
+      for (const n of [1, 2]) {
+        const expected = plain(e.subs({ n: engine.number(n) }).evaluate());
+        expect(r.run!({ n } as never)).toBe(expected);
+        expect(loaded({ n })).toBe(expected);
+      }
+    });
+
     test('distinguish nominal records and dictionaries with identical fields', () => {
       const engine = new ComputeEngine();
       engine.declare('n', 'integer');
@@ -802,12 +920,18 @@ function read(n: integer) { let v = plainRecord(n); if v is dictionary { v.x } e
     ])('check the element type of a list<%s> result', (kind, body, other) => {
       const engine = new ComputeEngine();
       engine.declare('n', 'integer');
-      const { diagnostics } = executeEpsil(engine, `
+      const source = `
 function items(n: integer) -> integer | list<${kind}> { if n == 1 { 0 } else { ${body} } }
 function size(n: integer) { let v = items(n); if v is list { length(v) } else { 0 } }
 function bad(n: integer) -> integer | list<${other}> { if n == 1 { 0 } else { ${body} } }
-`);
-      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+`;
+      const { diagnostics } = executeEpsil(engine, source);
+      // The list arm of `bad` is reported before the program runs (CE-3018).
+      expect(
+        diagnostics
+          .filter((d) => d.severity === 'error')
+          .map((d) => [d.code, d.range[0] > source.indexOf('function bad')])
+      ).toEqual([['incompatible-type', true]]);
       for (const name of ['items', 'size']) {
         const e = engine.expr([name, 'n']);
         const r = compile(e, { fallback: false });
@@ -842,12 +966,15 @@ function bad(n: integer) -> integer | list<${other}> { if n == 1 { 0 } else { ${
       const engine = new ComputeEngine();
       engine.declare('x', 'real');
       const body = 'if x > 0 { [1] } else { 0 }';
-      const { diagnostics } = executeEpsil(
-        engine,
-        `function one(x: real) -> integer | list<integer^1> { ${body} }
-         function two(x: real) -> integer | list<integer^2> { ${body} }`
-      );
-      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      const source = `function one(x: real) -> integer | list<integer^1> { ${body} }
+         function two(x: real) -> integer | list<integer^2> { ${body} }`;
+      const { diagnostics } = executeEpsil(engine, source);
+      // The list arm of `two` is reported before the program runs (CE-3018).
+      expect(
+        diagnostics
+          .filter((d) => d.severity === 'error')
+          .map((d) => [d.code, d.range[0] > source.indexOf('function two')])
+      ).toEqual([['incompatible-type', true]]);
       const r = compile(engine.expr(['one', 'x']), { fallback: false });
       expect(r.run!({ x: 2 } as never)).toEqual([1]);
       expect(r.run!({ x: -2 } as never)).toBe(0);
@@ -896,6 +1023,88 @@ function bad(n: integer) -> integer | list<${other}> { if n == 1 { 0 } else { ${
     });
   });
 
+  describe('alternatives in record fields (#638)', () => {
+    test('moves independent fields without testing their types', () => {
+      same('(g(x), 2)', [[1, 2], [1, 2], [true, 2]]);
+      same('(g(x), g(-x))', [[1, true], [1, true], [true, 1]]);
+      same('let r = {a: g(x)}; r.a', [1, 1, true]);
+    });
+
+    test.each([
+      ['if n == 0 { false } else { n }', 'if v is boolean { 9 } else { v + 2 }'],
+      ['if n == 0 { false } else { [n] }', 'if v is boolean { 9 } else { length(v) }'],
+      ['if n == 0 { Pt(1) } else { Vec(1) }', 'if v is Pt { 9 } else { v.x + 2 }'],
+    ])('reads %s across a call', (choice, read) => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(engine, `
+type Pt = tuple<x: integer>
+type Vec = tuple<x: integer>
+function pair(n: integer) { (3, ${choice}) }
+function wrap(n: integer) { {item: ${choice}} }
+function byIndex(n: integer) { let v = pair(n)[2]; ${read} }
+function byName(n: integer) { let v = wrap(n).item; ${read} }
+`);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      for (const op of ['byIndex', 'byName']) {
+        const result = compile(engine.expr([op, 'n']), { fallback: false });
+        for (const n of [0, 1, 3])
+          expect(result.run!({ n } as never)).toEqual(
+            plain(engine.expr([op, n]).evaluate())
+          );
+      }
+    });
+
+    test('joins independently constructed alternatives with the same layout', () => {
+      same(
+        'let r = if x > 1 { {a: g(x)} } else { {a: g(-x)} }; let v = r.a; if v is boolean { 9 } else { v + 2 }',
+        [3, 9, 3],
+        true
+      );
+    });
+
+    test('declines incompatible arms and unguarded arithmetic', () => {
+      declines('if x > 1 { {a: g(x)} } else { {a: gs(x)} }', 'arms of two types');
+      declines(
+        'let r = if x > 1 { {a: g(x)} } else { {a: if x > 0 { false } else { x }} }; let v = r.a; v is integer',
+        'arms of two types'
+      );
+      declines('let r = {a: g(x)}; r.a + 1', READ);
+      declines('let r = (g(x), 2); r[1] + 1', READ);
+    });
+
+    test('a choice of lists preserves its width, a list of choices declines', () => {
+      declines(
+        'if x > 1 { {a: if x > 2 { false } else { [x] }} } else { {a: if x > 0 { false } else { [x,x] }} }',
+        'arms of two types'
+      );
+      declines('let r = {a: [g(x), g(-x)]}; r.a', 'in a record field');
+    });
+
+    test('a join respects nominal identity even for identical field names', () => {
+      const engine = new ComputeEngine();
+      engine.declare('n', 'integer');
+      const { diagnostics } = executeEpsil(engine, `
+type Pt = tuple<x: integer>
+type Vec = tuple<x: integer>
+function pick(n: integer) {
+  if n > 1 { {a: if n == 2 { false } else { Pt(1) }} }
+  else { {a: if n == 1 { false } else { Vec(1) }} }
+}`);
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(() => compile(engine.expr(['pick', 'n']), { fallback: false }))
+        .toThrow(/arms of two types/);
+    });
+
+    test('a positional tuple can be absent if every field selects NaN', () => {
+      const r = run(
+        'let v = if x > 0 { [1][3] } else { false }; isMissing((v, v))'
+      );
+      expect(r.expected).toEqual([true, true, false]);
+      expect(r.error).toContain('alternatives can all be NaN');
+    });
+  });
+
   describe('every other read declines', () => {
     test('arithmetic', () => {
       declines('g(x) + 1', READ);
@@ -907,10 +1116,6 @@ function bad(n: integer) -> integer | list<${other}> { if n == 1 { 0 } else { ${
       declines('let v = g(x); v < 1', READ);
       declines('if g(x) { 1 } else { 2 }', READ);
       declines('!g(x)', READ);
-    });
-    test('an element of a tuple or of a dictionary', () => {
-      declines('(g(x), 2)', READ);
-      declines('{a: g(x)}', READ);
     });
     test('an index and a string operation', () => {
       declines('[1, 2, 3][g(x)]', READ);

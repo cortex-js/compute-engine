@@ -29,6 +29,7 @@ import {
   isDictionaryType,
   isUntyped,
   STATIC_TYPE_ERROR,
+  tupleArmTest,
   type Fn,
   type Lowering,
 } from './lower-context.js';
@@ -113,7 +114,8 @@ function valueTypeOf(
       kind: 'tuple',
       elements: types.map((type) => ({ type })),
     };
-    // The IR type of a record of no names does not say whether a `Tuple`
+    if (t.head === 'Tuple') return tuple;
+    // An unmarked record of no names does not say whether a `Tuple`
     // or a `List` literal made it (`make()` of `lower-records.ts` resolves
     // the lengths that `fitsList()` reads): both readings, and a test is
     // decided only when they agree.
@@ -306,11 +308,12 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       boolean: 'boolean',
       string: 'string',
       list: 'list',
-      tuple: 'tuple',
       dictionary: 'dictionary',
     };
     const kindOf = (m: Type): SumKind | undefined =>
-      (Object.keys(top) as SumKind[]).find((k) => isSubtype(m, top[k]!));
+      typeof m === 'object' && m.kind === 'tuple'
+        ? `tuple:${m.elements.length}`
+        : (Object.keys(top) as SumKind[]).find((k) => isSubtype(m, top[k]!));
     // Follow a residual sum back to the producer or parameter whose
     // static type describes all the original arms.
     const proven = (u: V): Type | undefined => {
@@ -328,20 +331,19 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
         : undefined;
     const members = splits(proven(v)) ?? splits(s);
     const split = members !== undefined;
-    const armType = (k: SumKind): Type => {
+    const armType = (k: SumKind, arm: FieldType): Type | undefined => {
       const of = split ? members.filter((m) => kindOf(m) === k) : [];
-      return of.length === 0
-        ? top[k]!
-        : of.length === 1
-          ? of[0]
-          : { kind: 'union', types: of };
+      if (of.length === 0) return top[k] ?? valueTypeOf(e, arm, undefined);
+      return of.length === 1 ? of[0] : { kind: 'union', types: of };
     };
     const arms = cx.type(v).arms!;
     const kinds = arms.map((a) => sumArm(a)!);
     const verdicts = kinds.map((k, i) => {
       const arm = arms[i];
       const t =
-        arm.nominal !== undefined ? valueTypeOf(e, arm, undefined) : armType(k);
+        arm.nominal !== undefined
+          ? valueTypeOf(e, arm, undefined)
+          : armType(k, arm);
       if (t === undefined) return undefined;
       return isSubtype(t, settled.type)
         ? true
@@ -360,7 +362,10 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     }
     const yes = kinds.filter((_, i) => verdicts[i] === true);
     cx.sumTests.set(e, { name, v, kinds: yes });
-    const tuple = kinds.includes('tuple');
+    const tuples = kinds.filter((k) => k.startsWith('tuple:'));
+    if (tuples.length > 1 && yes.length === tuples.length &&
+        tuples.every((k) => yes.includes(k)))
+      return tupleArmTest(b, v);
     const objects = arms.filter((a) => a.names).length;
     const test = (k: SumKind) => {
       const arm = arms[kinds.indexOf(k)];
@@ -371,8 +376,9 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
         const key = b.constant(arm.nominal, 'string');
         return b.op('sum.is.nominal', [v, key], bool);
       }
-      if (k === 'tuple' && !kinds.includes('list')) k = 'list';
-      else if (k === 'list' && tuple) return b.op('sum.is.untagged', [v], bool);
+      if (k.startsWith('tuple:'))
+        return tupleArmTest(b, v, tuples.length > 1 ? arm.fields!.length : undefined);
+      if (k === 'list' && tuples.length) return b.op('sum.is.untagged', [v], bool);
       return b.op(`sum.is.${k}`, [v], bool);
     };
     return yes

@@ -14,7 +14,10 @@ import type { BindingGroup, Occurrence } from './occurrences.js';
  *   that uses the name is an assignment that replaces the value
  *   (`let s = 0; s = n * n`).
  *
- * Both are warnings: the program is valid, but it computes a value that it
+ * - `pattern-shadows-constant`: an unused capture with the name of a
+ *   visible constant. Repeated captures and constraints use the value.
+ *
+ * All are warnings: the program is valid, but it computes a value that it
  * does not use, which is often a sign of a wrong name on a later line.
  *
  * The check reads the scope-aware walk of the program (`documentBindings()`)
@@ -47,7 +50,8 @@ import type { BindingGroup, Occurrence } from './occurrences.js';
 export function unusedBindingDiagnostics(
   ast: MathJsonExpression,
   source: string,
-  bindings: readonly BindingGroup[]
+  bindings: readonly BindingGroup[],
+  shadowed?: ReadonlySet<BindingGroup>
 ): ParsingDiagnostic[] {
   const topLevel = new Set<MathJsonExpression>(
     operator(ast) === 'Program' ? operands(ast) : [ast]
@@ -63,6 +67,9 @@ export function unusedBindingDiagnostics(
   // For each name that a node with no source offsets spells, the start of the
   // nearest enclosing node that has them.
   const untracked = new Map<string, number[]>();
+  // The implicit guard reads its capture at the definition's own offset.
+  // The editor merges those occurrences, so remember the constraint here.
+  const constrained = new Set<number>();
 
   const visit = (node: MathJsonExpression | null, enclosing: number): void => {
     if (node === null || typeof node !== 'object') {
@@ -87,6 +94,10 @@ export function unusedBindingDiagnostics(
     }
     const start = range?.[0] ?? enclosing;
     const head = operator(node);
+    if (head === 'MatchesType' || head === 'Element') {
+      const at = rangeOf(operand(node, 1))?.[0];
+      if (at !== undefined) constrained.add(at);
+    }
     if (DEFERRED_HEADS.has(head) && range !== undefined)
       deferredSpans.push(range);
     // The head of a call is a string with no source offsets. The walk finds
@@ -150,6 +161,23 @@ export function unusedBindingDiagnostics(
 
   const diagnostics: ParsingDiagnostic[] = [];
   for (const group of bindings) {
+    if (shadowed?.has(group)) {
+      const [site] = group.occurrences;
+      if (
+        group.occurrences.length === 1 &&
+        site.role === 'definition' &&
+        !constrained.has(site.start) &&
+        !untracked.get(group.name)?.some(
+          (at) => at >= group.scope[0] && at < group.scope[1]
+        )
+      )
+        diagnostics.push({
+          severity: 'warning',
+          message: ['pattern-shadows-constant', source.slice(site.start, site.end)],
+          range: [site.start, site.end],
+        });
+      continue;
+    }
     if (group.kind !== 'variable' || group.name.startsWith('_')) continue;
     const definition = group.occurrences.find(
       (occurrence) =>

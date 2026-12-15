@@ -259,6 +259,9 @@ export function documentBindings(
       isBound: (name: string) => boolean,
       declarationOf: (name: string) => ProgramDeclaration | undefined
     ) => readonly BinderSite[] | undefined;
+    /** A capture and the binding a pin at that position would read.
+     * No outer group means the name is resolved by the engine. */
+    onPatternBinding?: (capture: BindingGroup, outer?: BindingGroup) => void;
     /** Navigation and rename resolve a declaration before initialization.
      * Keep its availability span so completion can filter eager reads. */
     lexicalTargets?: boolean;
@@ -591,13 +594,13 @@ export function documentBindings(
   ): void {
     const name = marked.replace(/^_+/, '');
     if (name === '') return;
-    ensureBinding(
-      scope,
-      name,
-      'pattern',
-      declaration,
-      scope.span[0]
-    ).occurrences.push({ start: span[0], end: span[1], role: 'definition' });
+    const capture = ensureBinding(scope, name, 'pattern', declaration, scope.span[0]);
+    capture.occurrences.push({ start: span[0], end: span[1], role: 'definition' });
+    if (scope.parent && span[0] === declaration[0])
+      options?.onPatternBinding?.(
+        capture,
+        visibleBinding(scope.parent, name, span[0])
+      );
   }
 
   /** Bind a `DefineFunction`'s name into `scope` — visible scope-wide, so a

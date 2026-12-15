@@ -116,7 +116,12 @@ it lowers to `Loop(Match(subject, MatchCase(pattern, body), MatchCase(_,
 Break())))`, and the serializer spells that shape back as `while let`.
 Matching is total and first-match. Literal, type, tuple/record, constructor, wildcard, pin,
 and binding patterns all use the engine classification ladder. Alternatives
-must bind the same names. A pattern-bound name is scoped to its case body.
+are binding-free. Pattern bindings are in scope for the guard and body.
+A pin (`= expr`, also accepted as `== expr`) reads the enclosing scope.
+Membership patterns use an `Element` guard. Anonymous type and membership
+patterns use distinct internal captures, which the serializer folds back
+into the pattern. Bare range patterns retain the inclusive real interval
+test. Membership in a range uses the ordinary discrete range value.
 
 Type patterns lower to `MatchesType`, so first-class types and match do not
 diverge. Error values propagate through ordinary applications but `match` is a

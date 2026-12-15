@@ -212,7 +212,7 @@ map(classify, [-2, 0, 5])
 ```
 
 Because a bare name binds, `match x { Pi => … }` does *not* test for π — it
-binds a fresh variable named `pi`. Write `match x { == Pi => … }`. This is the
+binds a fresh variable named `pi`. Write `match x { = Pi => … }`. This is the
 same rule as Python's (where a bare `case FOO:` is a capture pattern), but it
 bites more often because Epsil's constants are ordinary names.
 

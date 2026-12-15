@@ -2,6 +2,22 @@
 
 ### New Features
 
+- **JavaScript can carry a choice inside a tuple or dictionary field**
+  (#638). A function can return a score that is either a number or a
+  boolean alongside other fields. A caller can extract the score and
+  test its type before doing arithmetic. Named tuple alternatives retain
+  their identity even when they have identical fields.
+
+- **JavaScript can read fields shared by all branches of a choice**
+  (#638). If `v` is a pair or a triple, `length(v)` and `v[1]` compile
+  without a type test. Likewise, `v.x` works across named tuples and
+  dictionaries when every branch has a compatible `x` field.
+
+- **JavaScript can compile a function that returns either a pair or a
+  triple** (#638). After a test such as `v is tuple<integer,integer>`,
+  each branch can read the fields of its tuple. When the two lengths
+  distinguish the alternatives, the test uses only the array length.
+
 - **JavaScript can distinguish named tuple types with identical fields**
   (#638). If a function returns `Pt(1, 3)` or `Vec(1, 3)`, `v is Pt`
   recognizes only the point, even when both types use the names `x` and
@@ -80,12 +96,53 @@
   matching element keeps its original value, including `false` or zero.
   Use `Coalesce(Find(L, p), fallback)` to handle a search with no match.
 
+### Behavior Changes
+
+- **Epsil patterns can test a value, type or collection without naming
+  the subject.** Use `= pi`, `:integer` or `in xs` in `match`, `if let`
+  and `while let`. A pattern such as `n in 1..5` now binds a member of the
+  collection. The bare pattern `1..5` still matches fractions in the interval.
+  The serializer writes pins as `= pi`. Existing `== pi` pins still parse.
+
+- **Epsil warns when an unused pattern binding hides a constant.**
+  In `(pi, x) => x`, write `(= pi, x)` to compare with π or `(_, x)`
+  to accept any first element. The warning leaves evaluation unchanged.
+
 ### Resolved Issues
+
+- **Epsil now reports a typed variable whose value has another type inside
+  a block or a function body before the program runs** (CE-3020). For
+  example, `do { let n: integer = "a"; n }` now has an `incompatible-type`
+  error at `let n: integer = "a"`. Previously, only a declaration at the top
+  level of the program was checked, and this one failed only when it ran.
+
+- **Epsil now reports a function body whose value cannot have the declared
+  result type before the program runs** (CE-3018). For example,
+  `function g() -> integer { "a" }` now has an `incompatible-type` error at
+  `"a"`. Each branch of an `if` or a `match` that ends the body is checked
+  on its own: in `if x > 0 { 1 } else { "a" }` for `-> integer`, the error
+  is at `"a"`. A function whose result is a list for a list argument (the
+  result of a broadcast), a generic result and the result of a constructor
+  function are not reported. Where the declared result is a tuple and the
+  body ends with a list, as in `[x, y]`, a quick fix rewrites it as
+  `(x, y)`.
+
+- **Epsil no longer reports a literal value declared with a type of string
+  literals** (CE-3022). `let c: "<" | ">" = "<"` and
+  `let l: list<"a" | "b"> = ["a"]` run without an error, and are no longer
+  reported before the program runs. A literal value is now checked before
+  the program runs as it is checked when the program runs.
+
+- **The list-for-tuple quick fix now writes the constructor of a named
+  tuple type.** With `type point = tuple<x: real, y: real>`, `move([0, 0])`
+  and `move((0, 0))` for `move(p: point)` are rewritten as
+  `move(point(0, 0))`, and so are a declaration and an assignment.
 
 - **An unresolved derivative keeps the argument of the call** (CE-3015).
   In Epsil, with `y` free and `let g = (t) => D(D(y * t^3), t)`, the calls
   `g(2)` and `g(3)` used to give the same symbolic derivative. Each now
   retains its own point, so `g(3) - g(2)` no longer simplifies to zero.
+
 - **Named arguments work through a union of function signatures**
   (CE-2952). A variable, a parameter or a record field can have a type such
   as `((x: number, y: number) -> integer) | ((x: number, y: number) -> string)`.

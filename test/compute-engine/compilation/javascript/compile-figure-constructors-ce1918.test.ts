@@ -55,8 +55,13 @@ function run(
   expected: unknown;
 } {
   const ce = new ComputeEngine();
+  // The other arm of `byKind` gives a list where `real` is declared, on
+  // purpose (see the test of its constant): its static error is expected.
+  const byKind = PRELUDE.indexOf('scalarOnly([f.n, 2])');
   const diags = [
-    ...executeEpsil(ce, PRELUDE).diagnostics,
+    ...executeEpsil(ce, PRELUDE).diagnostics.filter(
+      (d) => d.range[0] !== byKind
+    ),
     ...executeEpsil(ce, `let frame = (t: real) => ${program}`).diagnostics,
   ].filter((d) => d.severity === 'error');
   if (diags.length > 0) throw new Error(diags.map((d) => d.message).join('; '));

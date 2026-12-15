@@ -138,8 +138,12 @@ function engine() {
     pure: false,
     evaluate: (ops) => ops[0],
   });
+  // The body of `readsT` ends in a value where `nothing` is declared on
+  // purpose (the test of its decline): its static error is expected.
+  const readsT =
+    PRELUDE.indexOf('figureDraw(t); t }') + 'figureDraw(t); '.length;
   const diagnostics = executeEpsil(ce, PRELUDE).diagnostics.filter(
-    (d) => d.severity === 'error'
+    (d) => d.severity === 'error' && d.range[0] !== readsT
   );
   if (diagnostics.length > 0)
     throw new Error(`prelude: ${JSON.stringify(diagnostics[0].message)}`);

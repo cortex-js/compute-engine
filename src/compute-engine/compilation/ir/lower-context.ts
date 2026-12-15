@@ -42,7 +42,7 @@ import type {
   SumKind,
   V,
 } from './ir.js';
-import { scalarType } from './ir.js';
+import { scalarType, sumArm } from './ir.js';
 import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
 import type { OperatorRow } from './operators.js';
 import { STANDARD_LIBRARIES } from '../../library/library.js';
@@ -260,6 +260,25 @@ export function hasUnsettledShape(t: Type): boolean {
  *  is a sum on JavaScript, or a value of one of the kinds. */
 export function isScalarSum(t: Type): boolean {
   return declaredSum(t, 'scalar') !== undefined;
+}
+
+/** Test a positional tuple arm. Length distinguishes arities. Only a
+ *  competing list needs the private tuple tag. */
+export function tupleArmTest(b: Builder, v: V, width?: number): V {
+  const bool = scalarType('boolean');
+  const t = b.types[v];
+  const list = t.arms!.some((a) => sumArm(a) === 'list');
+  if (width === undefined)
+    return b.op(list ? 'sum.is.tuple' : 'sum.is.list', [v], bool);
+  const n = b.constant(width, 'integer');
+  if (!t.mayMiss && t.arms!.every((a) => a.head === 'Tuple')) {
+    const length = b.op('sum.length', [v], scalarType('integer'));
+    return b.op('eq', [length, n], bool);
+  }
+  const sized = b.op('sum.is.width', [v, n], bool);
+  return list
+    ? b.op('and', [b.op('sum.is.tuple', [v], bool), sized], bool)
+    : sized;
 }
 
 /** Project a declared union onto the kinds a JavaScript sum can distinguish.

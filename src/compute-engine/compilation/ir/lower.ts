@@ -118,6 +118,8 @@ import {
   scalarType,
   sumArm,
   sumOf,
+  indexedSum,
+  commonSumField,
   type SumKind,
   typeToString,
   type Assigned,
@@ -154,6 +156,7 @@ import {
   WidenList,
   BIGINT_LANE,
   declaredSum,
+  tupleArmTest,
   decline,
   fullyListed,
   handlerAnswer,
@@ -2313,6 +2316,19 @@ function lowerOnce(
   const at = (e: Expression, l: V, i: V): V => {
     const t = type(l);
     if (isRecord(t)) return records.at(e, l, i);
+    if (indexedSum(t)) {
+      const position = constant(i);
+      if (position === undefined || !Number.isInteger(position) || position === 0)
+        decline(
+          e,
+          'a choice of tuples or lists requires a constant nonzero integer index'
+        );
+      const index = position > 0 ? position - 1 : position;
+      const field = commonSumField(t, index);
+      if (!field)
+        decline(e, 'no common field at this position in every alternative');
+      return b.op('sum.field', [l, b.constant(index, 'integer')], field);
+    }
     if (t.lane === 'sum' || t.lane === 'held') {
       if (t.shape.length !== 1 || !isSubLane(type(i).lane, 'real'))
         decline(e, 'a list of alternatives needs a single numeric index');
@@ -2438,7 +2454,8 @@ function lowerOnce(
   let sumRead: Expression | undefined;
   // Only the initializer itself can bind a folded value.
   let treeInitializer: Expression | undefined;
-  // Length and indexing admit the container, never a scalar sum.
+  // List operators admit a list of sums. Length and indexing can also
+  // read a choice of present positional tuples and lists.
   let sumListRead: Expression | undefined;
   const listOperand = (x: Expression): Expression => {
     sumListRead = x;
@@ -2481,7 +2498,21 @@ function lowerOnce(
       if (!i.op.startsWith('sum.'))
         refuse(i.args.find(sum), `read by the operation \`${i.op}\``);
     } else if (i.k === 'list') {
-      if (!sum(i.out) || type(i.out).shape.length !== 1)
+      // A positional tuple or dictionary can store a present sum in a
+      // field of its own. A list of sums has a separate element layout.
+      const out = type(i.out);
+      if (isRecord(out) && out.nominal === undefined) {
+        refuse(
+          i.args.find(
+            (v, k) =>
+              sum(v) &&
+              (out.fields?.[k]?.lane !== 'sum' ||
+                type(v).shape.length !== 0 ||
+                type(v).mayMiss)
+          ),
+          'in a record field'
+        );
+      } else if (!sum(i.out) || out.shape.length !== 1)
         refuse(i.args.find(sum), 'in a list or a tuple');
     } else if (i.k === 'loop')
       refuse([...i.init, ...i.body.yields].find(sum), 'carried by a loop');
@@ -2609,8 +2640,18 @@ function lowerOnce(
         decline(e, 'an unsupported read of an immutable recursive value');
     }
     if (v !== undefined && type(v).lane === 'sum') {
-      if (!admitted && !(listRead && type(v).shape.length === 1))
-        sumDecline(e, type(v), 'read by an operator');
+      if (!admitted && !(listRead && type(v).shape.length === 1)) {
+        const parent = sumNodes.at(-1);
+        if (
+          !listRead ||
+          !indexedSum(type(v)) ||
+          !parent ||
+          !['Length', 'At', 'First', 'Second', 'Third', 'Last'].includes(
+            parent.operator
+          )
+        )
+          sumDecline(e, type(v), 'read by an operator');
+      }
       // Only the producer can supply evidence valid on every path. A
       // reference to an earlier value may be narrower on this path alone.
       if (v >= first) {
@@ -3356,7 +3397,7 @@ function lowerOnce(
               : tupleBody(expected);
         const part = (op: Expression, i: number) =>
           value(
-            op,
+            moved(op),
             true,
             fields?.length === e.nops ? fields[i].type : undefined
           )!;
@@ -3917,6 +3958,7 @@ function lowerOnce(
         if (typeof s !== 'number') return rowLengths.get(s.length) ?? s.length;
         // Read the dictionary once, including effects in its fields.
         const t = type(s);
+        if (indexedSum(t)) return b.op('sum.length', [s], scalarType('integer'));
         if (isRecord(t) && t.head === 'Dictionary')
           return b.constant(t.fields!.length, 'integer');
         decline(e.ops[0], 'a scalar where a list is required');
@@ -4772,8 +4814,15 @@ function lowerOnce(
           isString(e.ops[1]) ? e.ops[1].string : undefined
         );
         if (element !== undefined) return element;
-        const v = value(e.ops[0])!;
+        const v = value(moved(e.ops[0]))!;
         const name = isString(e.ops[1]) ? e.ops[1].string : undefined;
+        if (type(v).lane === 'sum') {
+          if (name === undefined) decline(e, 'a field name that is not constant');
+          const field = commonSumField(type(v), name);
+          if (!field)
+            decline(e, `no common field \`${name}\` in every alternative`);
+          return b.op('sum.named', [v, b.constant(name, 'string')], field);
+        }
         // A field of a colour (`lower-colors.ts`).
         if (
           type(v).lane === 'color' &&
@@ -6609,15 +6658,18 @@ function lowerOnce(
       // record so that an array of the same width is still a list.
       if (
         sum &&
-        tupleLiterals.has(x) !== tupleLiterals.has(y) &&
-        !(tuples.has(x) && tuples.has(y))
+        ((tupleLiterals.has(x) !== tupleLiterals.has(y) &&
+          !(tuples.has(x) && tuples.has(y))) ||
+          (tupleLiterals.has(x) &&
+            tupleLiterals.has(y) &&
+            knownElements.get(x)!.length !== knownElements.get(y)!.length))
       ) {
         const positional = (r: Region, v: V) =>
           b.reopen(r, () =>
             records.make(node, [...knownElements.get(v)!], undefined, [], 'Tuple')
           );
         if (tupleLiterals.has(x)) x = positional(a.region, x);
-        else y = positional(c.region, y);
+        if (tupleLiterals.has(y)) y = positional(c.region, y);
       }
       let t = joinType(type(x), type(y));
       // An empty list and a list of lists of reals or integers (an input, a
@@ -7693,28 +7745,46 @@ function lowerOnce(
     }
     // Only a nonempty positional tuple of all NaNs is a missing point.
     // A list containing those same numbers is present.
-    const point = scalarSum ? t.arms!.find((a) => a.head === 'Tuple') : t;
     if (
-      point?.head === 'Tuple' &&
-      isRecord(point) &&
-      point.fields?.length &&
-      point.fields.every((f) => !f.shape.length && isSubLane(f.lane, 'real'))
-    ) {
+      isRecord(t) &&
+      !t.names &&
+      t.head !== 'List' &&
+      t.fields?.some((f) => f.lane === 'sum') &&
+      t.fields.every(
+        (f) =>
+          !f.shape.length &&
+          (isSubLane(f.lane, 'real') ||
+            f.arms?.some((a) => sumArm(a) === 'number'))
+      )
+    )
+      decline(node, 'an absence test of a tuple whose alternatives can all be NaN');
+    const points = scalarSum ? t.arms! : [t];
+    const numericPoints = points.filter(
+      (a) =>
+        a.head === 'Tuple' &&
+        isRecord(a) &&
+        a.fields?.length &&
+        a.fields.every((f) => !f.shape.length && isSubLane(f.lane, 'real'))
+    );
+    if (numericPoints.length) {
       const missing = (r: V) =>
-        point.fields!
+        type(r).fields!
           .map((_, i) => nan(records.field(node, r, i)))
           .reduce((x, y) => apply(node, 'And', [x, y]));
       if (!scalarSum) return missing(v);
-      const op = t.arms!.some((a) => sumArm(a) === 'list')
-        ? 'sum.is.tuple'
-        : 'sum.is.list';
-      return branch(
-        node,
-        b.op(op, [v], scalarType('boolean')),
-        () => missing(b.op('sum.take.record', [v], fieldValueType(point))),
-        () => b.op('sum.absent', [v], scalarType('boolean')),
-        true
-      )!;
+      const widths = points.filter((a) => sumArm(a)?.startsWith('tuple:'));
+      const check = (k: number): V => {
+        const point = numericPoints[k];
+        if (!point) return b.op('sum.absent', [v], scalarType('boolean'));
+        return branch(
+          node,
+          tupleArmTest(b, v, widths.length > 1 ? point.fields!.length : undefined),
+          () => missing(b.op('sum.take.record', [v], fieldValueType(point))),
+          () => check(k + 1),
+          true
+        )!;
+      };
+      return check(0);
     }
     if (scalarSum || (t.lane === 'held' && t.shape.length === 0))
       return b.op('sum.absent', [v], scalarType('boolean'));

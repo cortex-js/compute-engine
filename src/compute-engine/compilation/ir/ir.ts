@@ -244,7 +244,7 @@ export type SumKind =
   | 'boolean'
   | 'string'
   | 'list'
-  | 'tuple'
+  | `tuple:${number}`
   | 'dictionary'
   | `nominal:${string}`;
 
@@ -263,7 +263,9 @@ export function sumArm(t: FieldType): SumKind | undefined {
       return undefined;
     if (t.nominal !== undefined && t.names) return `nominal:${t.nominal}`;
     if (t.head === 'Dictionary') return 'dictionary';
-    return t.head === 'Tuple' || t.nominal !== undefined ? 'tuple' : undefined;
+    return t.head === 'Tuple' || t.nominal !== undefined
+      ? `tuple:${t.fields.length}`
+      : undefined;
   }
   if (t.shape.length > 0)
     return t.shape.length === 1 &&
@@ -274,8 +276,51 @@ export function sumArm(t: FieldType): SumKind | undefined {
   return t.lane === 'boolean' || t.lane === 'string' ? t.lane : undefined;
 }
 
+/** Every possible value is a present positional tuple or flat list. */
+export function indexedSum(t: IRType): boolean {
+  return (
+    t.lane === 'sum' &&
+    t.shape.length === 0 &&
+    !t.mayMiss &&
+    t.arms!.every((a) => a.head === 'Tuple' || sumArm(a) === 'list')
+  );
+}
+
+/** A scalar field shared by all the arms, by name or by position
+ *  (zero-based, from the end for a negative index). A pass can replace
+ *  the sum with one record. */
+export function commonSumField(
+  t: IRType,
+  key: number | string
+): IRType | undefined {
+  if (t.mayMiss || t.shape.length) return undefined;
+  if (typeof key === 'number' && !Number.isInteger(key)) return undefined;
+  let result: IRType | undefined;
+  for (const arm of t.arms ?? [t]) {
+    let scalar: IRType;
+    if (typeof key === 'number' && sumArm(arm) === 'list') {
+      const n = arm.shape[0];
+      if (typeof n !== 'number' || key >= n || key < -n) return undefined;
+      scalar = scalarType(arm.lane);
+    } else {
+      if (!isRecord(arm) || !arm.fields) return undefined;
+      const field =
+        typeof key === 'string'
+          ? arm.fields[arm.names?.indexOf(key) ?? -1]
+          : arm.head === 'Tuple'
+            ? arm.fields.at(key)
+            : undefined;
+      if (!field || field.shape.length || field.opaque) return undefined;
+      scalar = scalarType(field.lane);
+    }
+    result = result ? joinType(result, scalar) : scalar;
+    if (!result) return undefined;
+  }
+  return result;
+}
+
 const SUM_ORDER: readonly SumKind[] = [
-  'number', 'boolean', 'string', 'list', 'tuple', 'dictionary',
+  'number', 'boolean', 'string', 'list', 'dictionary',
 ];
 
 /** The arms of the type `t`: those of a sum, or `t` when it is an arm
@@ -303,18 +348,21 @@ export function sumOf(a: IRType, b: IRType): IRType | undefined {
   const m = y.find((r) => sumArm(r) === 'list');
   if (l && m && !isSubLane(l.lane, m.lane) && !isSubLane(m.lane, l.lane))
     return undefined;
-  // Each named tuple has its own kind, even when two constructors
-  // declare the same fields. Keep the order independent of branch order.
+  // Positional tuples are distinguished by arity, named ones by the
+  // constructor key. Keep the order independent of branch order.
   const all = [...x, ...y];
-  const named = new Set<SumKind>();
-  for (const r of all)
-    if (r.nominal !== undefined && r.names) named.add(sumArm(r)!);
+  const tuples = new Set<SumKind>();
+  for (const r of all) {
+    if (!isRecord(r)) continue;
+    const kind = sumArm(r)!;
+    if (kind !== 'dictionary') tuples.add(kind);
+  }
   for (const r of x) {
     if (!isRecord(r)) continue;
     const s = y.find((a) => sumArm(a) === sumArm(r));
     if (s && !sameFields(r, s)) return undefined;
   }
-  const order = named.size ? [...SUM_ORDER, ...[...named].sort()] : SUM_ORDER;
+  const order = tuples.size ? [...SUM_ORDER, ...[...tuples].sort()] : SUM_ORDER;
   const arms = order.flatMap<FieldType>((kind) => {
     const of = all.filter((t) => sumArm(t) === kind);
     if (of.length === 0) return [];
@@ -989,6 +1037,7 @@ export function sameFields(
         (x.opaque || g[k].opaque
           ? sameOpaque(x, g[k], constants)
           : x.lane === g[k].lane &&
+            (x.lane !== 'sum' || sameAlternatives(x, g[k])) &&
             // A colour field of one space is no colour field of another: a
             // read of the field converts from the space of its type. A
             // field declared `color` states no space and takes a colour of
@@ -1009,6 +1058,19 @@ export function sameFields(
               (constants === 'sub' && g[k].constant === undefined)) &&
             sameFields(x, g[k], constants))
     )
+  );
+}
+
+/** A sum field keeps its exact layout through a record join. sumOf()
+ *  orders the arms by kind, including tuple arity and nominal identity. */
+function sameAlternatives(a: FieldType, b: FieldType): boolean {
+  return (
+    a.mayMiss === b.mayMiss &&
+    a.arms!.length === b.arms!.length &&
+    a.arms!.every((x, k) => {
+      const y = b.arms![k];
+      return x.lane === y.lane && sameShape(x.shape, y.shape) && sameFields(x, y);
+    })
   );
 }
 
@@ -1125,6 +1187,14 @@ function commonConstants<T extends FieldType>(a: T, b: FieldType): T {
     if (a.proven === undefined || a.proven === b.proven) return a;
     const { proven: _, ...rest } = a;
     return rest as T;
+  }
+  if (a.lane === 'sum') {
+    // An arm can itself be a record with evidence specific to one path.
+    return {
+      ...a,
+      proven: a.proven === b.proven ? a.proven : undefined,
+      arms: a.arms!.map((arm, k) => commonConstants(arm, b.arms![k])),
+    };
   }
   if (a.lane !== 'record') {
     const shape =

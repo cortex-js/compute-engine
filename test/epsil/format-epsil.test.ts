@@ -358,6 +358,17 @@ describe('formatEpsil: the style', () => {
     );
   });
 
+  test('anonymous constraints keep the prefix with the type', () => {
+    expect(format('match p { (:integer, in xs) => 1; :real => 2 }')).toBe(
+      'match p {\n  (:integer, in xs) => 1\n  :real => 2\n}\n'
+    );
+  });
+
+  test('a prefix on the next line starts another case', () => {
+    const source = 'match x {\n  0 => 1\n  = pi => 2\n  in xs => 3\n  :real => 4\n}\n';
+    expect(format(source)).toBe(source);
+  });
+
   test('a `match` has a case per line', () => {
     expect(format('match n { 0 => "zero"; 1 => "one"; _ => "many" }')).toBe(
       'match n {\n  0 => "zero"\n  1 => "one"\n  _ => "many"\n}\n'

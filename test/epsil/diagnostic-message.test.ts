@@ -198,7 +198,10 @@ describe('epsilDiagnosticMessage', () => {
     ]);
     expect(
       messages('let v = 1\nlet x = 3\nmatch v { x => 1; 2 => 0 }')[0]
-    ).toContain('or write `== x`');
+    ).toContain('or write `= x`');
+    expect(messages('match (2, 3) { (pi, x) => x }')).toEqual([
+      'The pattern `pi` binds a new variable that the case never uses. Write `= pi` to match the constant or `_` to ignore the value',
+    ]);
     // An assignment is the remedy for a variable only.
     expect(messages('const k = 1\nconst k = 2')).toEqual([
       '`k` is already declared in this scope. Choose another name. To change the value of a variable, write `k = …`',

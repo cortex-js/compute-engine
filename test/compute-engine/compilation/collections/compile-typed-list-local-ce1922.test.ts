@@ -11,14 +11,19 @@ import { compile } from '../../../../src/compile';
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil';
 
-/** An engine in which `let frame = (t: real) => <body>` ran. */
-function engine(body: string): ComputeEngine {
+/** An engine in which `let frame = (t: real) => <body>` ran. A static error
+ * throws, except an `incompatible-type` error when `typeError` is set. */
+function engine(body: string, typeError = false): ComputeEngine {
   const ce = new ComputeEngine();
   ce.declare('t', 'real');
   const errors = executeEpsil(
     ce,
     `let frame = (t: real) => ${body}`
   ).diagnostics.filter((d) => d.severity === 'error');
+  if (typeError) {
+    expect(errors.map((d) => d.code)).toEqual(['incompatible-type']);
+    return ce;
+  }
   if (errors.length > 0) throw new Error(JSON.stringify(errors[0].message));
   return ce;
 }
@@ -131,8 +136,9 @@ describe('a local of a stated list type that no statement writes', () => {
   );
 
   test('a value that is not of the stated type declines', () => {
-    // The interpreter gives an `incompatible-type` error.
-    const ce = engine('do { let b: list<integer> = [1.5]; sum(b) + t }');
+    // The interpreter gives an `incompatible-type` error, and the static
+    // check reports it (CE-3020).
+    const ce = engine('do { let b: list<integer> = [1.5]; sum(b) + t }', true);
     expect(() => compiled(ce)).toThrow(
       /a value of type `.*` for a local declared `list<integer>`/
     );

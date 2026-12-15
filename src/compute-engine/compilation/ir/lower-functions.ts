@@ -2576,7 +2576,20 @@ export function functionLowering(
             literal,
             `a body of \`${e.operator}\` that is not ${r ? `\`${engineTypeToString(r)}\`` : 'a scalar, a point, or a list of numbers, booleans or points (a result of no stated type)'}`
           );
+        // pointLength() treats a union field as loose. A positional
+        // record with that field can instead prove the tuple result from
+        // the body before any result ascription.
+        const sumTuple =
+          points !== undefined &&
+          isRecord(t) &&
+          t.nominal === undefined &&
+          t.names === undefined &&
+          t.head !== 'List' &&
+          t.fields?.length === points &&
+          t.fields.some((f) => f.lane === 'sum') &&
+          isSubtype(unascribed(literal.ops[0]).type.type, r!);
         if (
+          !sumTuple &&
           (points !== undefined ||
             (open && !listed && !recordList && t.shape.length > 0)) &&
           (cx.tuples.get(body) !== 0 ||

@@ -1850,8 +1850,8 @@ host input still declines.
 ### A value of a type known only when the code runs
 
 On `javascript` (not in the `bigint` mode), an `If` or a `Which` whose arms
-belong to distinct kinds compiles when the program only moves or tests
-its value. The kinds are number (integer or real), boolean, string, flat
+belong to distinct kinds compiles when the program moves its value, tests
+it or reads a field or length common to all alternatives. The kinds are number (integer or real), boolean, string, flat
 list of scalars, tuple and dictionary. The code uses the value of the arm
 taken. With `x: real` and
 
@@ -1863,20 +1863,49 @@ function g(x: real) { if x > 0 { 1 } else { true } }
 The MathJSON form `If(n < 0, False, If(n < 3, 0, True))` with `n: integer`
 (GitHub #638) gives `false`, `0` and `true` at `n = -1`, `1` and `5`.
 
-**Records.** A tuple literal has positional fields, a dictionary has named
-fields and a nominal tuple retains its declared type. Each field must be
-a number, boolean or string. A choice can carry one positional tuple
-layout, one dictionary layout and several distinct nominal types with
-named fields. Two such types can have identical fields. For example,
+**A choice in a field.** A positional tuple or dictionary literal can
+store a present choice. With `g` above, both `(3, g(x))` and
+`{score: g(x)}` compile. Read the field into a local and test it before
+arithmetic. Each position can hold its own choice. When two records
+join, corresponding choices must have the same alternatives, including
+list lengths and nominal identities. A list of choices as a field declines.
+An absence test of a positional tuple declines when every position can
+select a number and a choice leaves it unclear whether all are NaN.
+
+**A record as an alternative.** A tuple literal has positional fields,
+a dictionary has named fields and a nominal tuple retains its declared
+type. In a record used as an alternative each field must be a number,
+boolean or string. A choice can carry one positional tuple
+layout per arity, one dictionary layout and several distinct nominal types
+with named fields. Two such types can have identical fields. For example,
 `v is Pt` distinguishes `Pt(1, 3)` from `Vec(1, 3)` even when both types
 declare `x` and `y`. The compiled program tracks the constructor identity
 privately when a test needs it. The result is an ordinary JavaScript object.
+
+When the alternatives are a pair and a triple, a test that selects the
+pair compiles to a length comparison. The static type must establish that
+the fields match. For example, a pair of reals could contain integers,
+so a test for a pair of integers declines if the field types leave that
+question open. No test inspects the coordinates to decide their types.
 
 A positional tuple and a list both return ordinary JavaScript arrays.
 When a test must tell them apart, the compiled program privately tracks
 tuple identity. For example, `v is tuple` distinguishes `(1, 3)` from
 `[1, 3]`. A missing-value test also needs the distinction because a
 nonempty tuple of NaNs is absent and a list of NaNs is present.
+
+**Shared reads.** When every alternative is a positional tuple or flat
+list, `Length` reads the array length directly. `At` with a constant integer
+index, `First`, `Second`, `Third` and `Last` compile if the index is in
+range on every branch and the selected fields have compatible scalar
+types. Negative indices count from the end of each alternative. A pair
+and a triple both have a last field, but only the triple has a third field.
+
+`Field` can read the same name from different named tuples and dictionaries
+even when the field positions differ. The field types must agree, with
+integers and reals allowed together. These reads require a present value.
+A selection that can miss needs `AssertPresent` or a present fallback
+before the read.
 
 **Moved.** The value can be:
 
@@ -1974,8 +2003,7 @@ In a callback over mixed elements, `v is string` selects the string forms of
 
 **Every other read declines**, so the program can compile where it tests the
 value first: an operand of an operator (`g(x) + 1`, `g(x) == 1`, `!g(x)`,
-`sin(g(x))`), a condition, an element of a tuple or of a
-dictionary, an index, an argument of a parameter of a declared scalar type
+`sin(g(x))`), a condition, an index, an argument of a parameter of a declared scalar type
 or of a function of the host. The cause names the type and the remedy: "a
 value of type `integer | boolean`, known only when the code runs, read by an
 operator: test its type first (`if v is boolean { … }`)". A conditional

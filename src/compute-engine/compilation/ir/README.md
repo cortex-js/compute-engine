@@ -1838,9 +1838,10 @@ names (of a value or of a function's result) is live wherever that type is, so
 result, the length constant of that arm is read by the result type only. GLSL
 and the interval mode decline lists of two lengths ("arms that are lists of two
 lengths"): GLSL has no run-time length, and in the interval mode a length is a
-plain number that an undecided condition cannot join. A list arm beside a scalar
-arm, tuples of two lengths, lists of lists and lists of two lanes that do not
-join (booleans and reals) decline with "arms of two types". `elem` reads an
+plain number that an undecided condition cannot join. Outside JavaScript
+sum values, a list arm beside a scalar arm and tuples of two lengths decline
+with "arms of two types". So do lists of lists and lists of two lanes that
+do not join (booleans and reals). `elem` reads an
 element from 0; `At` is the interpreter's rule (from 1, from the end when
 negative, NaN outside; on GLSL a conditional that reads the element only in
 range, with the length as a literal, `$#0` in the spelling), and the fold turns
@@ -4324,8 +4325,8 @@ JavaScript only, not in the `bigint` or the interval mode (`sums` of
 
 **The type.** The lane `sum`, with `IRType.arms`: two or more arms of distinct
 kinds (`sumArm()` of `ir.ts`: `number` for the lanes `real` and `integer`,
-`boolean`, `string`, `list`, `tuple`, `dictionary`, then named tuple types
-ordered by registry key). A list arm retains its element lane
+`boolean`, `string`, `list`, `dictionary`, then tuple kinds ordered by their
+keys, `nominal:<registry key>` or `tuple:<arity>`). A list arm retains its element lane
 and either a fixed length or a `carried` length, as for a record field.
 A flat list of numbers, booleans or text qualifies when it is a literal
 or a plain array produced by `build`, `filter` or a text list maker.
@@ -4349,8 +4350,11 @@ A constructor tags its fresh object. When a named record from another
 source enters a sum, `useAsArm` copies the declared fields before tagging
 the copy. The host can pass the same object at two nominal types.
 
-A positional tuple alone among arrays uses
-`sum.is.list`. When a list is also possible, `sum.is.tuple` and
+A positional tuple alone among arrays uses `sum.is.list`. With several
+arities, the engine decides the test for each field layout. If all arms
+are present positional tuples, `tupleArmTest` compares `sum.length` with
+the selected arity. Otherwise `sum.is.width` checks that the value is an
+array of that length. When a list is also possible, `sum.is.tuple` and
 `sum.is.untagged` use a private JavaScript `WeakSet`. The printer marks
 positional tuples at construction only in programs with such tests.
 An explicit discharge tests all coordinates for NaN in the point arm.
@@ -4392,12 +4396,28 @@ A callback parameter may retain a provisional type. For `Length`,
 `StartsWith` and `EndsWith`, `stringOperand()` also recognizes the
 `sum.take.string` binding in the branch selected by an explicit test.
 
+**Sum fields.** A tuple or dictionary literal admits a present sum with
+`moved()`. A tuple with such an element always uses a record, even when
+every element has the same alternatives. The regular field read restores
+the arms. A positional result that `pointLength()` provisionally treats
+as a point can prove its tuple type from the unascribed body.
+`sameAlternatives()` compares the ordered layouts of corresponding sum
+fields and `commonConstants()` drops evidence that only one arm proves.
+The scalar-field restriction of `sumArm()` still applies to a record
+that is itself an alternative.
+
 **Two nets refuse every other read.**
 
 1. `value()` declines a node whose value is a sum unless its reader admitted it.
    Indexing, Length, Count, IsEmpty, the slices in `SLICES`, Filter, CountIf,
    IndexWhere, Find, Any and All with a predicate, and a seeded fold admit just
-   the list with `listOperand(x)`. A slice uses `reindexed()` to move
+   the list with `listOperand(x)`. Indexing and Length also admit a present
+   choice of positional tuples or flat lists (`indexedSum`). `sum.length`
+   reads their common array representation. `sum.field` reads a constant
+   position, zero-based or negative from the end. `sum.named` reads a
+   constant key. The lowering and verifier use `commonSumField` to check
+   the position or name in each arm and join the scalar field types.
+   A slice uses `reindexed()` to move
    each element with its arms and its `mayMiss` flag intact. A reader
    admits one operand with `cx.moved(x)` before it lowers it (the value of a
    local, the body of a function with an open result, an argument of a parameter
@@ -4407,7 +4427,8 @@ A callback parameter may retain a provisional type. For `Length`,
    The admission is for one node: `value()` clears it.
 2. `Builder.check` (`b.check` of `lower.ts`) declines, where an instruction is
    emitted, operations on a sum other than `sum.*`, selection (`atu`) and a read
-   in bounds (`elem`). A flat list, a build or a filter can collect scalar
+   in bounds (`elem`). A positional tuple or dictionary may store a
+   present scalar sum in its own field. A flat list, a build or a filter can collect scalar
    sums. A filter yields a boolean and the original element, so its result
    keeps every arm. A fold can read a sum at the current index, but a loop
    that carries one declines. A handler that reads a value without

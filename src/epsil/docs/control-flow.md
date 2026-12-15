@@ -837,31 +837,46 @@ net for that: it fires because the `Pi => 1` case is non-final and matches
 anything, not because `pi` is a reserved name. To test against the value of
 the constant, use a pin.
 
+A nested pattern can hide a constant even when later cases are reachable.
+For example, `(pi, x) => x` accepts any pair. Both `epsil check` and
+execution report `pattern-shadows-constant` on the unused `pi`. Write
+`(= pi, x)` to require π or `(_, x)` to ignore the first element.
+
+The warning covers library constants with multi-letter names (including
+`π`, an alias for `Pi`) and visible `const` declarations. A capture used
+in a guard or body, a typed or membership binding, and a rest capture
+stay quiet. Single-letter library names such as `e` and `i` are common
+variables and stay quiet too. The same check applies to nested patterns
+in `if let` and `while let`.
+
 ### Pins
 
-`== expr` matches the subject against the **value** of `expr`, evaluated in
+`= expr` matches the subject against the **value** of `expr`, evaluated in
 the enclosing scope — this is how to test a symbolic constant or a runtime
 variable, since a bare identifier always binds instead:
 
 ```epsil
 match x {
-  == pi => "is-pi"
+  = pi => "is-pi"
   _ => "no"
 }
 ```
 
 ```epsil
 match x {
-  == limit => 1
+  = limit => 1
   _ => 0
 }
 ```
 
+The older spelling `== expr` is also accepted. The serializer writes
+`= expr`. Parenthesize a comparison or conditional to pin its result.
+
 A pin is resolved at match time, and a pinned name may equally be a constant or
 a runtime variable — the parser cannot tell the two apart lexically, and does
-not need to. A pin of a *literal* (`== 5`) simply matches structurally, the
+not need to. A pin of a *literal* (`= 5`) simply matches structurally, the
 same as writing the literal directly; `Infinity`/`NaN` are numeric literals in
-Epsil, so `== Infinity` is a literal pin too, with no binding trap to avoid.
+Epsil, so `= Infinity` is a literal pin too, with no binding trap to avoid.
 
 ### Or-alternatives
 
@@ -871,17 +886,61 @@ matched:
 
 ```epsil
 match x {
-  1 | 2 | == pi => "small"
+  1 | 2 | = pi => "small"
   _ => "big"
 }
 ```
+
+For a choice of types use one union type, such as `:integer | string`.
+Write separate cases for membership constraints and other guarded
+patterns. The guard on an alternative applies to the whole case.
 
 Alternatives must be **binding-free** — `_` is fine (`[0, _] | [_, 0]`), but a
 named binding inside an alternative (`a | 2 => …`) is a
 `match-alternative-binding` diagnostic, since there is no single value for
 the body to bind `a` to when the alternatives disagree on shape.
 
+### Membership patterns
+
+Use `in` to test membership without naming the value. Write a name before
+`in` to use the value in the guard or body. The collection can be a list,
+a set such as `set(1, 2)`, a variable, or a computed range.
+
+```epsil
+let limit = 5
+match 4 {
+  n in 1..limit if n > 2 => n
+  _ => 0
+}
+// ➔ 4
+```
+
+Membership uses the same test as the expression `n in collection`. It runs
+after structural matching, with the pattern's bindings in scope. An
+undecided test falls through. You can mix pins, types and membership at
+any depth.
+
+```epsil
+match (pi, 3, 2) {
+  (= pi, :integer, n in 1..3) => n
+  _ => 0
+}
+// ➔ 2
+```
+
 ### Range patterns
+
+**Choose the range spelling carefully.** The collection `1..5` counts
+by ones. The older bare pattern `1..5` tests the whole closed interval.
+
+```epsil
+match 2.5 {
+  in 1..5 => 1
+  1..5 => 2
+  _ => 0
+}
+// ➔ 2
+```
 
 `lo..hi` in pattern position is an **inclusive numeric membership test**: the
 case is selected when the subject is a real number or an infinity and
@@ -950,7 +1009,7 @@ match x {
 
 Two consequences worth knowing. First, this is a **carve-out**: a `Range`
 *value* can no longer be matched structurally in pattern position — write
-`== Range(1, 10)` (a pin) to compare against the range value itself. Second,
+`= Range(1, 10)` (a pin) to compare against the range value itself. Second,
 a range nested inside a list, tuple or dictionary pattern keeps its ordinary
 structural meaning; membership applies at the top level of a case pattern (or
 of an or-alternative). A `Range` whose bounds are not literals is likewise
@@ -1029,6 +1088,17 @@ binds `px = 3` and `py = 4` (the extra `z` key is ignored) and evaluates to
 `7`.
 
 ### Typed bindings
+
+Write `:integer` to check the type without introducing a name. The full
+type grammar applies, including unions such as `:integer | string`.
+
+```epsil
+match 2.5 {
+  :integer => 1
+  :real => 2
+}
+// ➔ 2
+```
 
 `name: type` binds like a bare identifier, plus an implicit type guard,
 conjoined with any explicit guard:
@@ -1115,7 +1185,7 @@ A case covers a value only when it matches it unconditionally: a constructor
 pattern whose operands are all bindings, `_` or `...` (`node(v, cs)`,
 `node(v, ...)`), a typed binding (`g: green`, or `x: light` for the whole
 sum), a wildcard or bare binding, or an or-alternative of those. A case with
-an `if` guard, a literal operand (`jnum(0)`) or a pin (`== value`) is
+an `if` guard, a literal operand (`jnum(0)`) or a pin (`= value`) is
 conditional and counts for nothing, since the check does not reason about
 conditions. The subject's type is read from its annotation — a parameter, a
 typed `let`/`const`, or a typed `match` binding — and only a type the check
