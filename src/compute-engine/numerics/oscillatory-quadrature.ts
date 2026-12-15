@@ -152,6 +152,10 @@ function lobeIntegral(
   // their quadratures. An accelerated value whose spread is not larger than
   // this cannot be made more accurate by more lobes.
   const noise = () => roundoff() + lobeError + firstLobeError;
+  // The error of the differences of the partial sums, which the ε-algorithm
+  // reads (`epsilonAlgorithm`): the error of the first lobe is in every
+  // partial sum, and a constant added to them does not change the table.
+  const differenceNoise = () => roundoff() + lobeError;
 
   // The adaptive quadrature over the whole interval, which is tried when
   // the lobes do not give the integral. An integrand that decreases fast
@@ -289,7 +293,7 @@ function lobeIntegral(
       lobes.length % 2 === 0 &&
       lobesDecaying(lobes, centers)
     ) {
-      const conv = acceleratedEstimate(sums);
+      const conv = acceleratedEstimate(sums, differenceNoise());
       // When the ε value is accepted, its error is twice the spread of the
       // ε values: the spread can be smaller than the distance to the
       // integral. `∫₀^∞ sin t·cos 10t/t dt = 0` gave `-1.868e-12` with a
@@ -348,7 +352,7 @@ function lobeIntegral(
     Number.isFinite(r.estimate) &&
     Number.isFinite(r.error) &&
     r.error + lobeError <= tolerance(1e-4, r.estimate);
-  const final = slowEstimate(sums, noise());
+  const final = slowEstimate(sums, noise(), differenceNoise());
   const lev = blockLevin(lobes, lobeBlock(widths), lobeErrors);
   if (
     accurate(lev) &&
@@ -744,13 +748,17 @@ const WYNN_WINDOW = 50;
  * the values move toward the integral at each new lobe by an amount much
  * smaller than their distance to it, so values from adjacent partial sums
  * agree, but the value from half of the partial sums does not.
+ *
+ * `noise` is the error of the differences of the partial sums (see
+ * `epsilonAlgorithm`).
  */
 function acceleratedEstimate(
-  s: number[]
+  s: number[],
+  noise: number
 ): { estimate: number; error: number } | null {
   const n = s.length;
   const wynn = (end: number) =>
-    epsilonAlgorithm(s.slice(Math.max(0, end - WYNN_WINDOW), end));
+    epsilonAlgorithm(s.slice(Math.max(0, end - WYNN_WINDOW), end), noise);
   const est = wynn(n);
   if (est === null) return null;
   let lo = est;
@@ -787,16 +795,23 @@ function acceleratedEstimate(
  * ratio `r` has no meaning. The error is then the larger of the error of
  * `acceleratedEstimate` and the difference of the values from `n/4` and `n`
  * partial sums. Without this test, `∫ from 10⁴ of sin t/√t` was `NaN`.
+ *
+ * `differenceNoise` is the error of the differences of the partial sums
+ * (see `epsilonAlgorithm`).
  */
 function slowEstimate(
   s: number[],
-  noise: number
+  noise: number,
+  differenceNoise: number
 ): { estimate: number; error: number } | null {
-  const r = acceleratedEstimate(s);
+  const r = acceleratedEstimate(s, differenceNoise);
   if (r === null) return null;
   const n = s.length;
   const wynn = (end: number) =>
-    epsilonAlgorithm(s.slice(Math.max(0, end - WYNN_WINDOW), end));
+    epsilonAlgorithm(
+      s.slice(Math.max(0, end - WYNN_WINDOW), end),
+      differenceNoise
+    );
   const half = wynn(Math.ceil(n / 2));
   const quarter = wynn(Math.ceil(n / 4));
   if (half === null || quarter === null) return null;
@@ -825,11 +840,18 @@ function slowEstimate(
  * best (highest even-order) extrapolated limit. With fewer than 3 partial
  * sums, or when no even column of the table has a finite entry, the result
  * is the last partial sum. Returns `null` when that value is not finite.
+ *
+ * `noise` is the error of the differences of the partial sums (an error
+ * that is the same in every partial sum does not change the table, but it
+ * would let the table stop too early): the table stops at the column
+ * where it has converged to within `noise` (`wynnEpsilon`). The columns
+ * after it amplify the rounding of the lobes: `∫ from 10001 of sin t/t` was
+ * `-0.000025735698199 ± 2.7e-14`, `1.26e-13` from the integral.
  */
-function epsilonAlgorithm(s: number[]): number | null {
+function epsilonAlgorithm(s: number[], noise: number): number | null {
   const n = s.length;
   if (n < 3) return n > 0 ? s[n - 1] : null;
-  const best = wynnEpsilon(s) ?? s[n - 1];
+  const best = wynnEpsilon(s, noise) ?? s[n - 1];
   return Number.isFinite(best) ? best : null;
 }
 

@@ -22,13 +22,14 @@ describe('A quadrature with a singular endpoint', () => {
   test.each(cases)('$name', (c) => {
     const lower = numericBound(c.lower);
     const upper = numericBound(c.upper);
-    const result = c.kernel === 'oscillatory'
-      ? integrateSemiInfiniteOscillatory(c.fn, lower)
-      : adaptiveQuadrature(c.fn, lower, upper, {
-          singularEndpoints: true,
-          // This integrand converges with the smaller panel budget.
-          ...(c.compiledMayBeNaN ? { maxIntervals: 330 } : {}),
-        });
+    const result =
+      c.kernel === 'oscillatory'
+        ? integrateSemiInfiniteOscillatory(c.fn, lower)
+        : adaptiveQuadrature(c.fn, lower, upper, {
+            singularEndpoints: true,
+            // This integrand converges with the smaller panel budget.
+            ...(c.compiledMayBeNaN ? { maxIntervals: 330 } : {}),
+          });
     assert(result);
     const difference = Math.abs(result.estimate - c.exact);
     expect(difference).toBeLessThanOrEqual(c.accuracy);
@@ -202,11 +203,7 @@ describe('the error of a numeric integral is not less than its rounding', () => 
   test.each([
     ['x³', (x: number) => x ** 3, 30],
     ['1000·x', (x: number) => 1000 * x, 10],
-    [
-      'x³·e^(−x²/100)',
-      (x: number) => x ** 3 * Math.exp(-(x * x) / 100),
-      30,
-    ],
+    ['x³·e^(−x²/100)', (x: number) => x ** 3 * Math.exp(-(x * x) / 100), 30],
   ])('∫ of the odd integrand %s is converged', (_name, f, c) => {
     const r = adaptiveQuadrature(f, -c, c);
     expect(r.converged).toBe(true);
@@ -285,6 +282,14 @@ describe('oscillatory integrals with a closed form', () => {
     // `-0.0000952185910152 ± 3.9e-15`, `5.0e-14` from the integral.
     ['sin t/t', 300, (t: number) => Math.sin(t) / t, -8.476141885290002e-5],
     ['sin t/t', 10000, (t: number) => Math.sin(t) / t, -9.521859106529649e-5],
+    // The columns of the ε-algorithm after the one where it converged
+    // amplify the rounding of the lobes: with `a = 10001`, the result was
+    // `-0.000025735698199 ± 2.7e-14`, `1.26e-13` from the integral; with
+    // `a = 70001`, `5.0e-13` from it with an error of `4.9e-13`; and with
+    // `a = 100003`, `6.2e-13` from it with an error of `4.1e-13`.
+    ['sin t/t', 10001, (t: number) => Math.sin(t) / t, -2.5735698324205726e-5],
+    ['sin t/t', 70001, (t: number) => Math.sin(t) / t, 1.427797634253958e-5],
+    ['sin t/t', 100003, (t: number) => Math.sin(t) / t, 9.842835372439392e-6],
     // Far from 0, the lobes decrease by less than 5% over the window of
     // `lobesDecaying`, and the lobes were not taken to decrease: the result
     // was `null`, and `.N()` gave a Monte-Carlo value or `NaN`. The value is

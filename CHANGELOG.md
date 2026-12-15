@@ -81,6 +81,12 @@
 
 ### Resolved Issues
 
+- **The numeric value of an oscillatory integral to infinity is within
+  its error when the lower bound is far from 0** (CE-2668).
+  `\int_{10001}^\infty \frac{\sin t}{t}\,dt` was
+  `-0.000025735698199 ± 2.7e-14` with `.N()`, `1.26e-13` from the
+  integral; it is now `-0.0000257356983243 ± 6.2e-15`, `8e-17` from it.
+
 - **`executeEpsil()` and `executeEpsilAsync()` give an error value, not an
   exception, when the time limit ends just before the first statement
   runs** (CE-2293). With a `ce.withTimeLimit()` span or `timeLimitMs`, a

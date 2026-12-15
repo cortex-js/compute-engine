@@ -423,13 +423,28 @@ function shellTrend(
 /**
  * Wynn's ε-algorithm on the partial sums `s`: the last entry of the highest
  * even column of the table, or `undefined` when no entry is finite.
+ *
+ * `noise` is the error of the differences of the partial sums: an error that
+ * is the same in every partial sum shifts every even column by the same
+ * amount, and does not change where the table stops. When `noise` is
+ * positive, the table stops at the first even column whose last entry is
+ * within `noise` of the last entry of the even column before it, when that
+ * entry is also within `noise` of the one before it: the table has
+ * converged, and the columns after it divide by differences of the rounding
+ * of `s`, which they amplify.
+ * With the partial sums of the lobes of `∫ from 10001 of sin t/t`, whose
+ * error is `1.4e-15`, the columns 4 to 12 were `1.5e-15` from the integral,
+ * and the columns from 16 were `1.2e-13` from it. Two columns that agree are
+ * not enough: the value of `∫₀^∞ sin t·cos(√2·t)/t dt = 0` was `5.9e-9`, with
+ * an error of `6.5e-6`.
  */
-export function wynnEpsilon(s: number[]): number | undefined {
+export function wynnEpsilon(s: number[], noise = 0): number | undefined {
   const n = s.length;
   if (n < 3) return undefined;
   let previous: number[] = new Array(n + 1).fill(0);
   let current = s.slice();
   let best: number | undefined;
+  let before: number | undefined;
   for (let column = 1; current.length > 1; column++) {
     const next: number[] = [];
     for (let i = 0; i + 1 < current.length; i++)
@@ -438,7 +453,23 @@ export function wynnEpsilon(s: number[]): number | undefined {
     // series that has already converged, or a cancellation) gives an
     // infinite entry, and the entries after it are not defined.
     if (!next.every(Number.isFinite)) break;
-    if (column % 2 === 0) best = next[next.length - 1];
+    if (column % 2 === 0) {
+      const value = next[next.length - 1];
+      // Three even columns that agree within `noise`: the table has
+      // converged (see above).
+      if (
+        noise > 0 &&
+        best !== undefined &&
+        before !== undefined &&
+        Math.abs(value - best) <= noise &&
+        Math.abs(best - before) <= noise
+      ) {
+        best = value;
+        break;
+      }
+      before = best;
+      best = value;
+    }
     previous = current;
     current = next;
   }
