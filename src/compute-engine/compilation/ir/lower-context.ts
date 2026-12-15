@@ -837,9 +837,9 @@ export type Lowering = {
   /** The length of every row of a value of the lane `rows` that a
    *  `rows.build` or a `rows.filter` made, where it is one value made
    *  before the region (`over()` of `lower-lists.ts`): the number of
-   *  columns that the matrix operators read (CE-1736). A value made from
-   *  it by another instruction (a join of two arms, a loop, a call, a
-   *  join of lists) has none. */
+   *  columns that the matrix operators read (CE-1736). A nonrecursive
+   *  call whose body has this proof reads the width of its returned
+   *  rows in the caller (#638). */
   readonly rowWidths: Map<V, V>;
   /** The number of rows of a value of the lane `rows` that a `rows.build`
    *  made: the count of its region. */

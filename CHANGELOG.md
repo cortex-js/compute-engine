@@ -2,6 +2,13 @@
 
 ### New Features
 
+- **JavaScript and GLSL compile functions that return numeric matrices**
+  (#638). A function can return a literal such as `[[n,1],[2,n]]`
+  directly. JavaScript also supports a variable row count and preserves
+  a proven uniform row width across calls, so callers can transpose a
+  table built with `map(i => 1..n, 1..n)`. GLSL still requires fixed
+  dimensions and two to four columns.
+
 - **JavaScript compiles seeded folds whose accumulator can change type**
   (#638). For example, `fold((a,i) => if i > 3 { i } else { a }, false, 1..n)`
   can start with `false` and return an integer. The compiler checks that

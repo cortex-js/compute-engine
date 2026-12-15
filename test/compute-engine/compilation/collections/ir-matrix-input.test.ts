@@ -532,6 +532,7 @@ describe('a matrix input: operations on its elements', () => {
   test('a parameter of a matrix type', () => {
     // A user function, whose value is its rows.
     expect(check(['inc', 'M']).errors).toBe(0);
+    expect(check(['Add', ['inc', 'M'], 1]).errors).toBe(0);
     expect(check(['inc', ['Multiply', 2, 'M']]).errors).toBe(0);
     expect(
       check(['Apply', F(['Add', 'm', 1], typed('m', 'matrix<real>')), 'M']).errors
@@ -563,7 +564,6 @@ describe('a matrix input: operations on its elements', () => {
     ['RowReduce', ['RowReduce', ['Multiply', 2, 'M']], /`RowReduce` of a matrix whose number of rows is known at run time only/],
     ['a row of the result as the value', ['At', ['Add', 'M', 'A'], 1], /a row at an index known at run time as the result/],
     ['a matrix operator of arms of two sizes', ['Transpose', ['If', ['Greater', 'n', 2], ['Multiply', 2, 'M'], ['Multiply', 2, 'A']]], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a call result', ['Add', ['inc', 'M'], 1], /a list of lists of run-time length read whole/],
     ['a join', ['Add', ['Join', 'M', 'A'], 1], /a list of lists of run-time length read whole/],
   ])('declines: %s', (_, json, message) => {
     expect(declines(json)).toMatch(message);
@@ -798,6 +798,8 @@ describe('a parameter of a matrix type', () => {
 
   test('a parameter of a user function', () => {
     check(['tr', 'M']);
+    check(['Transpose', ['tr', 'M']]);
+    check(['tr', ['tr', 'M']]);
     check(['gram', 'I']);
   });
 
@@ -824,15 +826,8 @@ describe('a parameter of a matrix type', () => {
     expect(engine.box('S').evaluate().json).toEqual(['List', ['List', 91, 2]]);
   });
 
-  // A call result has no fact of its rows (the interpreter does not check
-  // the declared result type of a user function: `f := m ↦ [[1, 2], [3]]`
-  // declared `(matrix<real>) -> matrix<real>` gives the ragged list): the
-  // matrix operators decline it, and so does a parameter of a matrix type,
-  // which takes a value whose rows have one length only (the interpreter
-  // gives `incompatible-type` for rows of different lengths).
+  // A matrix parameter requires a proof that every row has the same length.
   test.each([
-    ['Transpose of a call', ['Transpose', ['tr', 'M']], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a call of a call', ['tr', ['tr', 'M']], /an argument of `tr` for the parameter 1, a matrix, whose rows can have different lengths/],
     ['a list<list<real>> argument', ['tr', 'g'], /an argument of `tr` for the parameter 1, a matrix, whose rows can have different lengths/],
     ['a list<list<real>> argument of Apply', ['Apply', F(['Length', 'm'], typed('m', 'matrix<real>')), 'g'], /an argument of `Apply` for the parameter `m`, a matrix, whose rows can have different lengths/],
     ['a Filter inside the rows', ['tr', ['Map', F(['Filter', 'r', F(['Greater', 'x', 1], 'x')], 'r'), 'M']], /an argument of `tr` for the parameter 1, a matrix, whose rows can have different lengths/],
