@@ -1126,7 +1126,7 @@ builds, a `Map` or a `Filter` of rows of one length) it is the region
 array of arrays (`const v = g;`), the reverse of `rows.of`. So the operations
 that thread over a list thread over it ("Matrices", the operations on the
 elements), and `Add(Transpose(M), B)` compiles. A value of the lane with no such
-fact (an input of type `list<list<real>>`, the result of a call, a join, a value
+fact (an input of type `list<list<real>>`, a join, a value
 that a loop carries) still declines. An argument at a parameter of a matrix
 type, of a user function or of `Apply`, must have rows of one length
 (`matrixRows()` of `lower-lists.ts`; at a parameter of the lane `rows` of
@@ -1137,11 +1137,12 @@ as it is, and a list of rank 2 of reals or integers (a matrix of stated size, a
 literal, a build of a constant row length) is taken as its rows, a `rows.build`
 of them (`asRows()`) whose `rowCounts` and `rowWidths` are its two lengths; a
 `list<list<real>>` input, a value whose rows can differ (a `Filter` inside the
-rows), a call result and a join decline ("…, a matrix, whose rows can have
+rows) and a join decline ("…, a matrix, whose rows can have
 different lengths"), since the interpreter gives `incompatible-type` for rows of
-different lengths. A call result has no fact even when the declared result type
-of the user function is a matrix type: the interpreter does not check that type
-(a body `[[1, 2], [3]]` gives that list). The element `number` is a real outside
+different lengths. A completed nonrecursive JavaScript call preserves the
+proof of uniform width when its body has one. The caller uses `rows.width`
+on the returned value, since the body's width expression can refer to local
+values. A result annotation alone supplies no proof. The element `number` is a real outside
 the mode `complex`; a matrix of one stated dimension (`matrix<real^2x?>`), of
 complex numbers or of booleans, GLSL and the interval and the bigint modes
 decline the input, with its type in the cause. A matrix type of stated
@@ -4011,6 +4012,10 @@ the target's rule. A recursive call uses the parameter types of the function
 being defined. This is the one property of the target that the lowering reads
 (`LowerOptions`): for such a function the IR out of the lowering differs between
 the targets.
+
+A nonrecursive function can return a rank-two list of reals or integers
+with a fixed width (#638). The body must match every stated dimension and
+have no tuple mark. Only the row count can be a run-time length.
 
 A result declared a list of reals, integers or booleans (`list<integer>`,
 `list<real^3>`) has the type of the body, a list of rank 1 of a sub-lane of the

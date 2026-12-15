@@ -527,3 +527,149 @@ three forms of Count and Replace. The saved seed widens to `number`,
 Count lacks a union on the binding, and Replace infers `boolean | number`.
 The original fold survey still declines SavedFold for Status and all
 three saved forms for ListChoice.
+
+## Matrix results across calls
+
+At `c1a48d73d`, these functions give the same value. Only the last two
+compile to JavaScript.
+
+```epsil
+function f(n: integer) { [[n], [n+1]] }
+function g(n: integer) -> list<list<integer>> { [[n], [n+1]] }
+function h(n: integer) { let rows = [[n], [n+1]]; rows }
+```
+
+The inferred result of `f` is precise, `matrix<integer^(2x1)>`.
+In `ir/lower-functions.ts`, `signatureTypes` obtains both dimensions
+from `tupleOrInputType`, then admits only rank one or a list of points
+to the list result check. The scalar diagnostic comes from the fallback.
+The declaration in `g` and the widened local in `h` take the more general
+grid path, which already accepts the rectangular body. At width two the
+same discrepancy occurs on GLSL.
+
+### Measurement
+
+```sh
+CE_IR_CHECKS=1 node --import tsx scripts/probe-matrix-results.mjs --webgl
+```
+
+Each cell is a producer and a use, tested at n = 1, 2 and 3. The survey
+deliberately repeats a producer across contexts to measure the effect
+of a call. Counts measure expressiveness in this grid, not usage frequency.
+The changes below are cumulative experiments in a disposable source copy.
+
+| Result handling | JavaScript | GLSL |
+| --- | ---: | ---: |
+| Current compiler | 35/74 | 13/74 |
+| Admit rank two with both dimensions fixed | 57/74 | 29/74 |
+| Also allow a variable row count with fixed width | 62/74 | 32/74 |
+| Also preserve proven uniform width across JS calls | 64/74 | 32/74 |
+
+All accepted JS results matched the interpreter. Chromium WebGL 2
+matched every scalar and every matrix entry on the baseline (219 values)
+and final experiment (390). The original JavaScript grid moved from
+104 to 106 of 130, gaining List.Element and Rows.Result.
+
+### Recommended scope
+
+1. Route numeric rank-two results of fixed width through the existing
+   list result check. It checks the lane, tuple mark, rank and dimensions
+   against the body. A 2×2 body declared 3×2 still declined on both targets.
+   The existing call convention can carry a variable leading length.
+   This covers both literal matrices and `map(i => [i,n], 1..n)`.
+   Even `1..3` has a variable outer length in the signature, though the
+   body can settle it for GLSL. Start with nonrecursive calls and test
+   that recursive results and unrelated lanes retain their existing checks.
+2. Separately preserve a proof of uniform width for JavaScript rows.
+   `map(i => 1..n, 1..n)` supports inline trace and transpose already.
+   A call carries the row element type but loses the proof recorded in
+   `rowWidths`. For a completed nonrecursive function with that proof,
+   the experiment emitted `rows.width` on the returned value in the caller.
+   This keeps the callee's local width expression inside its scope. Reading
+   the first row costs constant time. It supplies the width only after the
+   compiler has proved uniformity. With `1..i` for the inner range, both
+   operations still declined. At n = 0 the interpreter left the uniform
+   trace and transpose unevaluated and JS gave 0 and [] respectively,
+   just as inline. Check empty results with independently varying width
+   before generalizing this rule.
+
+Keep the two representations. A rectangular IR value already carries
+dimensions. General rows can be ragged. Neither change requires scanning
+rows, testing a type at runtime or changing the calling convention.
+
+The current GLSL profile uses arrays of vectors with 2–4 components.
+Widths 1 and 5 still decline as matrix results, though a folded length
+can compile. Variable row counts must resolve before emission. These
+are limits of this representation. A variable inner dimension after
+transpose, an index into a possibly empty row collection, uneven literal
+rows and rank-three results remain separate cases.
+
+## Recursive trees in tuples and dictionaries
+
+At `f4f882be3`, a JavaScript function can take and return a present tree.
+Putting that same value in a field prevents compilation. To check that a
+field remains useful to its caller, the survey reads it back and computes
+a number. The alias and constructors are those of the main grid.
+
+```epsil
+function make(n: integer) { {cost:n, root:branch(n)} }
+function degree(t: tree) -> integer { if t is list { length(t) } else { 0 } }
+function sample(n: integer) { degree(make(n).root) }
+```
+
+The interpreter gives 0, 2, 2, 2 for n from 0 to 3. Run the survey with
+`CE_IR_CHECKS=1 node --import tsx scripts/probe-compilation-matrix.mjs --tree-fields`.
+Add `--json` to see the programs and decline messages. The four layouts are
+an integer and a tree in a tuple, a pair of trees, a dictionary with a
+cost and a tree, and a nested dictionary. The nine uses include returning
+the container, reading it across a call, binding a local before or after
+construction, guarding the extracted node, joining branches, returning
+the field under its alias, passing the whole container and folding it.
+
+| Cumulative experiment in a disposable copy | Matched out of 36 |
+| --- | ---: |
+| Current compiler | 0 |
+| Admit a present tree as a tuple or dictionary field | 3 |
+| Keep its alias on extraction and represent a pair of trees as two fields | 30 |
+| Preserve and compare the alias through record widening and joins | 34 |
+
+The other cells declined. The general grid rose from 106 to 109 of 130.
+It checks only the returned value for Position, Field and SavedField, so
+the first experiment already scored all three gains. This is why the new
+survey checks how a caller uses the result.
+
+### Implementation implications
+
+- In `lower.ts`, allow a present scalar tree at a field initializer.
+  Prefer a scoped initializer context like the immutable binding path.
+  A general permission to move a tree would also reach lists and
+  consumers that do not know how to read one.
+- `FieldType` already carries the alias in `proven`. For a held tree this
+  reference identifies its type. `lower-records.ts` drops it on extraction
+  alongside optional facts about ordinary fields. Keep it for trees.
+  In `fitsList`, a pair of trees needs the same treatment as a pair of
+  independent choices, so it stays a tuple of fields.
+- In `ir.ts`, preserve the alias in `looseRecord` and require matching
+  alias identity and presence in `sameFields`. A fold can then replace a
+  record with another of the same type without forgetting what the field
+  holds. The prototype needed no new runtime representation or type test.
+
+In separate controls, two distinct aliases with identical definitions
+declined at a typed read, a record join and a fold step, including a step
+that unconditionally replaces the seed. Unguarded length and a possibly
+missing child declined. Inside the list arm, storing `t[2]?!` and reading
+its degree worked. A list containing a tree and a bare tree accumulator
+remain separate problems.
+
+### Remaining parameter cases
+
+Both tuple layouts decline at `function use(v) { degree(v[2]) }`.
+The inferred parameter is `tuple<unknown, tree>`. The signature check
+rejects it before reading the field. As a diagnostic, changing only
+`use(v)` to `use(v: any)` allowed specialization from the argument and
+all 36 cells passed. Explicit `tuple<integer, tree>` worked for the mixed
+tuple, while `tuple<tree, tree>` still declined for the pair.
+
+Implement the field and alias rules together. Keep the parameter issue
+separate and test it against other partially inferred tuple types before
+changing specialization.

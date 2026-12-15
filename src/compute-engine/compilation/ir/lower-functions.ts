@@ -900,7 +900,13 @@ function signatureTypes(
   // body is a tuple; or a list of points (`tuple` is the axis of the mark).
   const ir = r === undefined ? undefined : tupleOrInputType(r);
   const tuple = r === undefined ? undefined : tupleAxis(r);
-  const list = ir?.shape.length === 1 || tuple === 1 ? ir : undefined;
+  // inputType permits a run-time length only on the outer axis. The
+  // existing list result check can therefore verify every row's width.
+  const matrix =
+    ir?.shape.length === 2 &&
+    tuple === undefined &&
+    (ir.lane === 'integer' || ir.lane === 'real');
+  const list = ir?.shape.length === 1 || tuple === 1 || matrix ? ir : undefined;
   // No stated result, or a tuple of elements of no stated type
   // (`tuple<unknown, unknown>`): the type of the body, a scalar or a point
   // of that many numbers (`points`). A `value` result (declared, or a
@@ -3558,6 +3564,8 @@ export function functionLowering(
           e,
           `a recursive call of \`${e.operator}\`, a function with a list or tuple result of no stated type`
         );
+      if (fn.declared.shape.length === 2 && fn.declared.tuple === undefined)
+        decline(e, `a recursive call of \`${e.operator}\` with a matrix result`);
       fn.assumed ??= e;
       result = fn.declared;
     }
@@ -3651,14 +3659,13 @@ export function functionLowering(
     // through another call. Substitute this call's argument, or retain
     // a constant already proved by a nested call. No other length value
     // of the body is meaningful in the caller.
-    if (
+    const completed =
       javascript &&
-      typeof n === 'object' &&
       !lowering.has(fn) &&
       fn.recursive.length === 0 &&
       !fn.guess &&
-      !fn.assumed
-    ) {
+      !fn.assumed;
+    if (completed && typeof n === 'object') {
       const source = lengthSource(n.v);
       const k = fn.ir.body.params.indexOf(source);
       if (k >= 0 && fn.ir.lengthOf[k])
@@ -3675,6 +3682,10 @@ export function functionLowering(
     if (rows !== undefined) {
       cx.rowsParams.add(out);
       cx.rowsElements.set(out, rows);
+      // Only the proof crosses the call. The width value belongs to
+      // the callee, so read it from the returned rows in this scope.
+      if (completed && fn.value !== undefined && cx.rowWidths.has(fn.value))
+        cx.rowWidths.set(out, b.op('rows.width', [out], scalarType('integer')));
     }
     const axis =
       fn.ir.body.yields.length > 0

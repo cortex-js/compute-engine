@@ -379,16 +379,67 @@ const twice = (t: Json) => [
 ];
 ce.declare('square', '(integer) -> list<list<integer>>');
 ce.assign('square', box(F(census, 'n')));
+ce.declare('table', '(integer, integer) -> list<list<integer>>');
+ce.assign('table', box(F(nm, 'n', 'm')));
 const SIZES = [
   { n: 2, m: 3 },
   { n: 3, m: 2 },
   { n: 1, m: 1 },
 ];
 
+describe('matrix results of user functions (#638)', () => {
+  test('inferred and declared dimensions survive a call', () => {
+    const engine = new ComputeEngine();
+    engine.declare('n', 'integer');
+    const { diagnostics } = executeEpsil(engine, `
+      function pair(n: integer) { [[n,n+1],[n+2,n+3]] }
+      function swap(n: integer) -> matrix<integer^2x2> { transpose(pair(n)) }
+      function pointsList(n: integer) { map(i => [i,n], 1..n) }
+    `);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const call = engine.expr(['swap', 'n']);
+    expect(compile(call, { fallback: false }).run!({ n: 2 })).toEqual([
+      [2, 4], [3, 5],
+    ]);
+    expect(compile(call, { to: 'glsl', fallback: false }).success).toBe(true);
+    const r = compile(engine.expr(['pointsList', 'n']), { fallback: false });
+    for (const n of [0, 1, 4])
+      expect(r.run!({ n })).toEqual(read(engine.expr(['pointsList', n]).evaluate()));
+  });
+
+  test('a declared width must match the body', () => {
+    ce.declare('wrongWidth', '(integer) -> matrix<integer^2x3>');
+    ce.assign('wrongWidth', box(F(['List', ['List', 'n', 2], ['List', 3, 4]], 'n')));
+    expect(declines(['wrongWidth', 'n'])).toMatch(/a body of `wrongWidth`/);
+  });
+
+  test('a recursive call cannot assume a matrix result', () => {
+    const engine = new ComputeEngine();
+    engine.declare('n', 'integer');
+    const { diagnostics } = executeEpsil(engine, `
+      function recur(n: integer) -> matrix<integer^2x2> {
+        if n < 1 { [[1,2],[3,4]] } else { recur(n-1) }
+      }
+    `);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(() => compile(engine.expr(['recur', 'n']), { fallback: false }))
+      .toThrow(/recursive call of `recur` with a matrix result/);
+  });
+
+  test('the width read handles both empty tables and empty rows', () => {
+    const r = compile(box(['Transpose', ['table', 'n', 'm']]), { fallback: false });
+    // As for the inline build, the interpreter leaves these unevaluated.
+    for (const p of [{ n: 0, m: 3 }, { n: 3, m: 0 }])
+      expect(r.run!(p)).toEqual([]);
+  });
+});
+
 describe('CE-1736: the matrix operators of a table whose rows have one length', () => {
   // prettier-ignore
   test.each([
     ['Transpose of an n × m table', (w) => ['Transpose', w(nm)], true],
+    ['Transpose of a call', (w) => ['Transpose', w(['table', 'n', 'm'])], true],
+    ['Trace of a call', (w) => ['Trace', w(['square', 'n'])], false],
     ['ConjugateTranspose of an n × m table', (w) => ['ConjugateTranspose', w(nm)], true],
     ['Transpose of a local', (w) => ['Block', ['Declare', 't', "'unknown'", w(nm)], ['Transpose', 't']], true],
     ['Transpose of a Transpose', (w) => ['Transpose', ['Transpose', w(nm)]], true],
@@ -433,7 +484,7 @@ describe('CE-1736: the matrix operators of a table whose rows have one length', 
     ['a product of an input', ['MatrixMultiply', 'h', nm], /`MatrixMultiply` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['a value after an If', ['Transpose', ['If', 'c', nm, nm]], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['a value after a Loop', ['Block', ['Declare', 't', "'unknown'", nm], ['Loop', ['Assign', 't', step('t')], ['Element', 'j', count]], ['Transpose', 't']], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a call result', ['Transpose', ['square', 'n']], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
+    ['a ragged call result', ['Transpose', ['tri', 'n']], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['a Join', ['Transpose', ['Join', nm, nm]], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
   ])('%s declines', (_, json, cause) => {
     expect(declines(json)).toMatch(cause);

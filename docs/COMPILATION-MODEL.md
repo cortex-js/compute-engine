@@ -2666,8 +2666,11 @@ the body settles: with `n = 32`,
 `step(g: list<list<integer>>) = map(i ↦ map(j ↦ f(g, i, j), Range(1, n)), Range(1, n))`
 compiles as `(g: list<list<integer>>) ↦ step(g)` and as `step(G)` with `G`
 declared `list<list<integer>>`, and `run()` returns an array of 32 arrays of
-32 numbers. An
-element type `number` is read as `real` (`list<list<number>>`, the type of
+32 numbers. A nonrecursive function can also return a numeric matrix
+with a fixed width and a fixed or variable row count. The compiler checks
+the inferred or declared dimensions against the body. For example,
+`function f(n: integer) { [[n], [n+1]] }` returns a 2×1 matrix directly.
+An element type `number` is read as `real` (`list<list<number>>`, the type of
 `let g = map(i ↦ map(j ↦ Mod(i + j, 2), Range(1, n)), Range(1, n))`), except in
 the mode `complex`, where such an input declines. A parameter of a user function
 declared `list`, or of no declared type, takes such a list whole where the
@@ -2729,10 +2732,13 @@ the length of the first row as the length of every row: the type states it,
 and a value with rows of different lengths is outside the type (R5; the
 engine refuses one as the value of such a variable, and the interpreter gives
 `incompatible-type` for one at such a parameter, so a call whose argument is
-a `list<list<real>>` input, a value whose rows can differ or a call result
-there declines; the interpreter does not check the declared result type of
-a user function, so a call result has no row length even when that type is
-a matrix type). Such a parameter also takes a list whose rows have one
+a `list<list<real>>` input or a value whose rows can differ declines there).
+A nonrecursive JavaScript call preserves a uniform width proved by its
+body, even for a result declared `list<list<integer>>`. For example,
+`map(i => 1..n, 1..n)` has this proof and `map(i => 1..i, 1..n)` lacks it.
+The caller reads the first row's length, or zero for an empty table.
+A result annotation alone does not establish uniformity.
+Such a parameter also takes a list whose rows have one
 stated length, as its rows: a matrix of stated size (`matrix<real^2x3>`), a
 literal and a build of a constant row length. With
 `tr := m ↦ Transpose(m)` declared `(matrix<real>) -> list<list<real>>`,
@@ -2785,7 +2791,7 @@ stated order. `RowReduce` and `Reshape` of such a list of
 rank 2 decline; its transpose compiles (with `P: list<list<real^2>>` at
 `P = [[1, 2], [3, 4], [5, 6]]`, `Transpose(P)` gives `[[1, 3, 5], [2, 4, 6]]`).
 A `list<list<…>>` input, a value after
-an `If` or a `Coalesce`, a value that a loop carries, the result of a call, a
+an `If` or a `Coalesce`, a value that a loop carries, a call with no proof of uniform width, a
 join and a literal decline, since their rows can have different lengths:
 with `g: list<list<integer>>`, `Transpose(g)` and
 `Transpose(Map(i ↦ Range(1, i), Range(1, n)))` decline with
@@ -2840,8 +2846,8 @@ the number of rows and the length of the rows, once, before the loops. At
 `A + A` and `A + 2A` compare nothing. These decline: a matrix with a list
 (`A + v` with `v: list<real>`, where the interpreter adds `v[i]` to the row
 `i`), a `list<list<real>>` input (`g + g`: its rows can have different
-lengths; declare it `matrix<real>`), the result of a call
-(`inc(A) + 1`), a row of the result as the value (`(A + B)[1]`), and a matrix
+lengths; declare it `matrix<real>`), a row of the result as the value
+(`(A + B)[1]`), and a matrix
 operator of an `If` whose arms are two such results of two sizes. An element of the result compiles
 (`(A + B)[1][2]`, NaN out of range), and so does such an `If` as the value
 of the program or of a local.
@@ -2853,7 +2859,7 @@ with `A: matrix<real>` at `A = [[1, 2, 3], [4, 5, 6]]`, `Sum(A)` gives
 `[5, 7, 9]`, `Product(A)` gives `[4, 10, 18]` and `Sum(Sum(A))` gives 21.
 `Max` and `Min` read every element: `Max(A)` gives 6, `Max(A, 10)` gives 10,
 and NaN for a matrix of no element. These compile on `javascript`, outside
-the `bigint` mode; GLSL (which has no list of rank 2) and `interval-js`
+the `bigint` mode; GLSL and `interval-js`
 decline them. Of a list of no row, the interpreter's
 `Sum` is the number 0 and not a list, so `Sum` and `Product` compile only
 for a matrix whose number of rows the compiler proves at least 1: an input
@@ -3238,6 +3244,8 @@ counter and gives `NaN` past the cap. It has no NaN-safe helpers and no
 exact sine hash: an operand of `Mod` or `Fract` in which a constant of
 magnitude 1000 or more amplifies a trigonometric value has the warning
 `float32-unsafe-argument`.
+A nonrecursive function can return a numeric matrix as an array of
+vectors when both dimensions are fixed and the width is 2, 3 or 4.
 A user function can return a point or a list of a stated length, and read
 an input that is a point, a list in storage or a list of at most 4
 elements; materializing an element-wise operation over a list of more than
