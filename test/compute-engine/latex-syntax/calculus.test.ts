@@ -2435,19 +2435,24 @@ describe('UNAPPLIED DERIVATIVE OF A NAME THAT IS NOT DECLARED (CE-1764)', () => 
     }
   });
 
-  test('a constant or a logarithm is written as a call', () => {
-    // The entries of `\pi` and `\ln` read a superscript as an exponent, also
-    // with an argument list (CE-3025).
+  test('a constant is written as a call', () => {
+    // The entry of `\pi` reads a superscript as an exponent.
+    const { latex, json } = lagrangeRoundTrip(['Derivative', 'Pi']);
+    expect(latex).toBe('\\operatorname{Derivative}(\\pi)');
+    expect(json).toEqual(['Derivative', 'Pi']);
+  });
+
+  test('a logarithm keeps the Lagrange text (CE-3025)', () => {
     for (const [expr, expected] of [
-      [['Derivative', 'Pi'], '\\operatorname{Derivative}(\\pi)'],
-      [['Derivative', 'Ln', 4], '\\operatorname{Derivative}(\\ln, 4)'],
-      [['Derivative', 'Log'], null],
-      [['Apply', ['Derivative', 'Ln', 4], 'x'], null],
-      [['Apply', ['Derivative', 'Lg', 2], 'x'], null],
-      [['Apply', ['Derivative', 'Lb', 4], 'x'], null],
-    ] as [MathJsonExpression, string | null][]) {
+      [['Derivative', 'Ln', 4], '\\ln^{(4)}'],
+      [['Derivative', 'Log'], '\\log^{\\prime}'],
+      [['Apply', ['Derivative', 'Ln', 4], 'x'], '\\ln^{(4)}(x)'],
+      [['Apply', ['Derivative', 'Ln', 'k'], 'x'], '\\ln^{(k)}(x)'],
+      [['Apply', ['Derivative', 'Lg', 2], 'x'], '\\lg^{\\doubleprime}(x)'],
+      [['Apply', ['Derivative', 'Lb', 4], 'x'], '\\lb^{(4)}(x)'],
+    ] as [MathJsonExpression, string][]) {
       const { latex, json } = lagrangeRoundTrip(expr);
-      if (expected !== null) expect(latex).toBe(expected);
+      expect(latex).toBe(expected);
       expect(json).toEqual(expr);
     }
   });
@@ -2512,6 +2517,63 @@ describe('UNAPPLIED DERIVATIVE OF A NAME THAT IS NOT DECLARED (CE-1764)', () => 
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+// CE-3025. A prime mark or a Lagrange order after `\ln`, `\log`, `\lg` or
+// `\lb` is a derivative of the logarithm, as after `\sin`. Another
+// superscript is still an exponent or an inverse.
+describe('DERIVATIVE OF A LOGARITHM IN LAGRANGE NOTATION (CE-3025)', () => {
+  const raw = (latex: string) =>
+    new ComputeEngine().parse(latex, { form: 'raw' }).json;
+
+  test.each([
+    ['\\ln^{(4)}(x)', ['Apply', ['Derivative', 'Ln', 4], 'x']],
+    ['\\ln^{\\prime}(x)', ['Apply', ['Derivative', 'Ln', 1], 'x']],
+    ['\\ln^{\\prime} x', ['Apply', ['Derivative', 'Ln'], 'x']],
+    ["\\ln'(x)", ['Apply', ['Derivative', 'Ln', 1], 'x']],
+    ['\\log^{\\prime\\prime}(x)', ['Apply', ['Derivative', 'Log', 2], 'x']],
+    ['\\lg^{\\prime}(x)', ['Apply', ['Derivative', 'Lg', 1], 'x']],
+    ['\\lb^{(4)}(x)', ['Apply', ['Derivative', 'Lb', 4], 'x']],
+    ['\\operatorname{ln}^{(3)}(x)', ['Apply', ['Derivative', 'Ln', 3], 'x']],
+    ['\\ln^{(4)}', ['Derivative', 'Ln', 4]],
+    ['\\ln^{\\prime}', ['Derivative', 'Ln']],
+    ['\\lg^{(2)}', ['Derivative', 'Lg', 2]],
+    [
+      '\\ln^{\\prime}(x)^2',
+      ['Power', ['Apply', ['Derivative', 'Ln', 1], 'x'], 2],
+    ],
+    ['\\ln^{(4)} x+1', ['Add', ['Apply', ['Derivative', 'Ln', 4], 'x'], 1]],
+  ] as [string, MathJsonExpression][])('%s', (latex, expected) => {
+    expect(raw(latex)).toEqual(expected);
+  });
+
+  test('another superscript is an exponent or an inverse', () => {
+    expect(raw('\\ln^2 x')).toEqual(['Power', ['Ln', 'x'], 2]);
+    expect(raw('\\ln^{-1} x')).toEqual(['Exp', 'x']);
+    expect(raw('\\lg^2 x')).toEqual(['Power', ['Log', 'x', 10], 2]);
+    expect(raw('\\ln!')).toEqual(['Factorial', 'Ln']);
+  });
+
+  test('with bareLogBase e, a bare \\log is the natural logarithm', () => {
+    const ce = new ComputeEngine();
+    expect(
+      ce.parse('\\log^{(4)}(x)', { bareLogBase: 'e', form: 'raw' }).json
+    ).toEqual(['Apply', ['Derivative', 'Ln', 4], 'x']);
+  });
+
+  test('the derivative evaluates', () => {
+    const ce = new ComputeEngine();
+    expect(ce.parse('\\ln^{\\prime}(2)').evaluate().json).toEqual([
+      'Rational',
+      1,
+      2,
+    ]);
+    expect(ce.parse('\\ln^{(2)}(2)').evaluate().json).toEqual([
+      'Rational',
+      -1,
+      4,
+    ]);
   });
 });
 

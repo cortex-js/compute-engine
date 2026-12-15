@@ -6364,6 +6364,42 @@ function functionParts(
   return { body, variable };
 }
 
+/**
+ * Read a derivative of the logarithm `fn` that follows the command, written
+ * with prime marks or in Lagrange notation: `\ln^{\prime}(x)`, `\ln'(x)`,
+ * `\log^{(4)}(x)`, `\lg^{\doubleprime}`. An argument after the derivative
+ * applies it, as after `\sin^{(4)}` (`parseTrig`): `\ln^{(4)} x` is
+ * `Apply(Derivative(Ln, 4), x)`.
+ *
+ * Returns `null` when no derivative of `fn` follows, with the parser and its
+ * diagnostics at their state on entry: the superscript is then an exponent
+ * (`\ln^2 x`) or an inverse (`\ln^{-1} x`), and another postfix (`\ln!`) is
+ * read by the caller.
+ */
+function parseLogDerivative(
+  parser: Parser,
+  fn: string,
+  until?: Readonly<Terminator>
+): MathJsonExpression | null {
+  const start = parser.index;
+  const checkpoint = parser._diagnosticsCheckpoint();
+  const pf = parser.parsePostfixOperator(fn, until);
+  const applied = operator(pf) === 'Apply';
+  const derivative = applied ? operand(pf, 1) : pf;
+  if (
+    pf === null ||
+    operator(derivative) !== 'Derivative' ||
+    symbol(operand(derivative, 1)) !== fn
+  ) {
+    parser._rollbackDiagnostics(checkpoint);
+    parser.index = start;
+    return null;
+  }
+  if (applied) return pf;
+  const args = parser.parseArguments('implicit', until);
+  return args === null ? pf : (['Apply', pf, ...args] as MathJsonExpression);
+}
+
 function parseLog(
   command: string,
   parser: Parser,
@@ -6389,6 +6425,13 @@ function parseLog(
   // natural logarithm, read as `\ln` is.
   if (command === 'Log' && sub === null && parser.options.bareLogBase === 'e')
     command = 'Ln';
+
+  // A derivative of a logarithm with no base: `\ln^{(4)}(x)`,
+  // `\log^{\prime}(x)`. With a base, the superscript is an exponent.
+  if (sub === null) {
+    const derivative = parseLogDerivative(parser, command, until);
+    if (derivative !== null) return derivative;
+  }
 
   // Optional power/inverse superscript, e.g. `\log_2^2 x` → `(\log_2 x)^2`,
   // `\ln^2 x` → `(\ln x)^2`, `\ln^{-1} x` → the inverse (`exp`).
@@ -6440,6 +6483,8 @@ function parseLg(
   parser: Parser,
   until?: Readonly<Terminator>
 ): MathJsonExpression {
+  const derivative = parseLogDerivative(parser, 'Lg', until);
+  if (derivative !== null) return derivative;
   const sup = parseFunctionSup(parser);
   let args = parser.parseArguments('implicit', until);
   if (args === null && sup === null) return 'Lg' as MathJsonExpression;
@@ -6458,6 +6503,8 @@ function parseLb(
   parser: Parser,
   until?: Readonly<Terminator>
 ): MathJsonExpression {
+  const derivative = parseLogDerivative(parser, 'Lb', until);
+  if (derivative !== null) return derivative;
   const args = parser.parseArguments('implicit', until);
   // Bare `\lb` is the binary-log function symbol (`12 |> \lb` → log₂ 12),
   // not `Log` (base 10).
