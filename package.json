@@ -3,6 +3,7 @@
   "scripts": {
     "agent:status": "node scripts/agent-status.mjs",
     "doctor": "node scripts/doctor.mjs",
+    "test:discover": "node scripts/discover-tests.mjs",
     "test:files": "node scripts/test-files.mjs",
     "check:change": "node scripts/check-change.mjs",
     "where": "node --import tsx scripts/where.ts",

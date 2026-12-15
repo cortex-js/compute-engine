@@ -199,6 +199,8 @@ must distinguish checks they ran from validation left to the orchestrator.
 
 ## Investigation tools
 
+For suggested area tests, see `npm run test:discover` or the preview from
+`npm run check:change -- --plan`. Suggestions do not run automatically.
 Use `npm run where` to locate an operator's implementation and tests, and
 `npm run probe` to inspect expressions or compare values numerically.
 [BUILD.md](BUILD.md#investigation) gives examples. Read [benchmarks/README.md](benchmarks/README.md)

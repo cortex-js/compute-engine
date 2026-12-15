@@ -64,6 +64,31 @@ control staging and release decisions.
 - `npm run probe -- --check '2x' --at x=3 'x+x'` compares expressions.
   The headers of `scripts/where.ts` and `scripts/probe.ts` list the options.
 
+### Finding tests for a change
+
+Run `npm run test:discover` for changed TypeScript files under `src/`,
+including staged and untracked files. To investigate a file before editing,
+use `npm run test:discover -- src/compute-engine/numerics/gauss-kronrod.ts`.
+The command suggests up to three additional tests and explains each match.
+Change the count with `--limit 5`. Core tests, edited tests and owners of
+edited snapshots are already covered by the source change plan.
+
+The ranking combines two clues.
+
+- A test imports the source file directly via a relative path. Imports shared
+  by more than 25 tests are too common to rank on their own.
+- A test changed alongside the source in the last 300 non-merge commits
+  touching `src/` or `test/`. Smaller and more recent changes count more.
+  An edit within 40 lines of a previous change is marked nearby. Line numbers
+  can drift. Shallow clones have less history.
+
+High and medium describe the strength of the match. Neither guarantees
+coverage. Check the [test layout](test/compute-engine/README.md) and use
+`where` for operator or emission searches, especially for new code.
+For automation, `npm run -s test:discover -- --json` includes the evidence,
+already covered files and warnings. `--paths` prints just the recommended
+paths, one per line, and exits 1 when the list is empty.
+
 ## Shared agent skills
 
 Project skills live in the version-controlled `.agents/skills` directory. Codex
@@ -103,6 +128,8 @@ locks, review, and the core tests required before staging. Do not run aggregate
 CI before every staging action.
 
 Use `npm run check:change -- --plan` to preview checks for the whole checkout.
+The preview lists suggestions separately. Only paths in the `test:files`
+step will run. Pass any suggestions you accept as additional arguments.
 Run `npm run check:change -- test/compute-engine/evaluation/arithmetic.test.ts`
 to include an area test. The command includes changed tests and snapshot
 owners, adds the core list for `src/`, and selects checks for tooling, docs,

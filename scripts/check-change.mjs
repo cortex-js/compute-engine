@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
+import { lstatSync, readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { changes, git, isTestPath, localPath, root } from './checkout.mjs';
+import { changes, git, localPath, root } from './checkout.mjs';
+import { coreTests, discover, isSource, printDiscovery, selectedTests } from './test-discovery.mjs';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -16,11 +17,7 @@ const touches = pattern => changed.some(file => pattern.test(file));
 const source = touches(/^src\//);
 const harness = touches(/^(config\/)?jest\.|^test\/jest-config|^config\/core-tests\.txt$/);
 const tools = touches(/^(scripts\/|package(-lock)?\.json$|config\/core-tests\.txt$)/);
-const tests = new Set(positionals.map(localPath));
-for (const file of changed) {
-  const path = file.replace(/\/__snapshots__\/([^/]+)\.snap$/, '/$1');
-  if (isTestPath(path) && existsSync(join(root, path))) tests.add(path);
-}
+const tests = selectedTests(changed, positionals.map(localPath));
 
 const checks = [];
 function add(name, reason, ...args) {
@@ -38,10 +35,14 @@ if (source) {
 if (source || harness) {
   if (!tests.size)
     console.warn('Select area tests with npm run check:change -- <paths>. Only core tests inferred.');
-  const core = readFileSync(join(root, 'config/core-tests.txt'), 'utf8')
-    .split(/\r?\n/).map(line => line.replace(/#.*/, '').trim()).filter(Boolean);
-  if (!core.length) throw new Error('Empty core test set');
-  for (const file of core) tests.add(file);
+  for (const file of coreTests()) tests.add(file);
+}
+if (values.plan && changed.some(isSource)) {
+  try {
+    printDiscovery(discover(changed, tests));
+  } catch (error) {
+    console.warn('Test suggestions unavailable:', error.message);
+  }
 }
 if (tests.size)
   add('test:files', source || harness ? 'core and selected tests' : 'changed or requested tests', ...tests);

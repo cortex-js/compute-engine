@@ -276,14 +276,16 @@ test('linked worktrees report the main staging queue and distinguish nightly res
 test('change plan deduplicates core, explicit and snapshot tests and detects edits during checks', (t) => {
   const dir = realpathSync(fixture(t));
   const script = install(dir, 'check-change.mjs');
+  install(dir, 'test-discovery.mjs');
   write(dir, 'scripts/checkout.mjs', `
     export const root = process.cwd();
     export const localPath = name => name;
-    export const git = () => 'HEAD';
+    export const git = (cmd) => cmd === 'ls-files' ? 'test/extra.test.ts' : 'HEAD';
     export const isTestPath = name => name.endsWith('.test.ts');
     export const changes = () => ['src/a.ts', 'test/__snapshots__/a.test.ts.snap'].map(file => ({file}));
   `);
   write(dir, 'src/a.ts', '');
+  write(dir, 'test/extra.test.ts', "import '../src/a';");
   write(dir, 'config/core-tests.txt', 'test/b.test.ts # core');
   write(dir, 'test/a.test.ts', '');
   write(dir, 'npm.cjs', `
@@ -291,15 +293,21 @@ test('change plan deduplicates core, explicit and snapshot tests and detects edi
     if (process.env.FAIL) process.exit(4);
   `);
   const runChange = (args, env) => isolated(dir, script, args, {
-    npm_execpath: join(dir, 'npm.cjs'), ...env,
+    npm_execpath: join(dir, 'npm.cjs'), NODE_PATH: join(root, 'node_modules'), ...env,
   });
   const plan = runChange(['--plan', 'test/b.test.ts'], { FAIL: '1' });
   assert.equal(plan.status, 0, plan.stderr);
   assert.match(plan.stdout, /check:deps/);
+  assert.match(plan.stdout, /high +test\/extra.test.ts/);
+  assert.doesNotMatch(plan.stdout, /test:files.*extra.test.ts/);
+  const explicit = runChange(['--plan', 'test/extra.test.ts']);
+  assert.equal(explicit.stdout.match(/extra.test.ts/g).length, 1);
   assert.match(plan.stdout, /test:files.*test\/b.test.ts test\/a.test.ts/);
   assert.equal(plan.stdout.match(/test\/b.test.ts/g).length, 1);
   assert.equal(runChange([], { FAIL: '1' }).status, 4);
-  assert.match(runChange([]).stdout, /Validation receipt/);
+  const passed = runChange([]);
+  assert.match(passed.stdout, /Validation receipt/);
+  assert.doesNotMatch(passed.stdout, /extra.test.ts/);
   const changed = runChange([], { EDIT: '1' });
   assert.equal(changed.status, 1);
   assert.doesNotMatch(changed.stdout, /Validation receipt/);
@@ -345,4 +353,77 @@ test('literal search prints only test paths even for punctuation', (t) => {
     assert.match(file, /^test\//);
     assert.ok(existsSync(join(root, file)));
   }
+});
+
+function discoveryFixture(t) {
+  const dir = realpathSync(fixture(t));
+  const script = install(dir, 'discover-tests.mjs');
+  install(dir, 'test-discovery.mjs');
+  write(dir, 'scripts/checkout.mjs', `
+    import { readdirSync, readFileSync } from 'node:fs';
+    export const root = process.cwd();
+    export const localPath = name => name;
+    export const changes = () => ['src/a.ts', 'test/edited.test.ts'].map(file => ({file}));
+    export const isTestPath = name => name.endsWith('.test.ts');
+    export function git(cmd, ...args) {
+      if (cmd === 'ls-files') return readdirSync('test').map(f => 'test/' + f).join('\\0');
+      if (cmd === 'diff') return '+++ b/src/a.ts\\n@@ -100 +500 @@';
+      return readFileSync(args.includes('--name-only') ? 'log' : 'patch', 'utf8');
+    }
+  `);
+  write(dir, 'config/core-tests.txt', 'test/core.test.ts');
+  write(dir, 'src/a.ts', '');
+  write(dir, 'src/a/index.ts', '');
+  for (const file of ['core', 'edited', 'direct'])
+    write(dir, 'test/' + file + '.test.ts', "import type { A } from '../src/a.js';");
+  write(dir, 'test/comment.test.ts', "// import '../src/a';");
+  return { dir, discover: (...args) => isolated(dir, script, args, {
+    NODE_PATH: join(root, 'node_modules'),
+  }) };
+}
+
+test('history compares the HEAD side of the edit with past hunk locations', (t) => {
+  const { dir, discover } = discoveryFixture(t);
+  const commits = ['far', 'near', 'deleted'].map((file, i) => ({
+    sha: String(i).repeat(40), file, line: [500, 100, 100][i],
+  }));
+  for (const file of ['far', 'near']) write(dir, 'test/' + file + '.test.ts', '');
+  write(dir, 'log', commits.map(({sha, file}) =>
+    '\x1e' + sha + '\0\nsrc/a.ts\0test/' + file + '.test.ts\0').join(''));
+  write(dir, 'patch', commits.map(({sha, line}) =>
+    'commit:' + sha + '\ndiff --git a/src/a.ts b/src/a.ts\n+++ b/src/a.ts\n@@ -1 +' + line + ' @@').join('\n'));
+  const result = discover('--json');
+  assert.equal(result.status, 0, result.stderr);
+  const { recommendations, covered, warnings } = JSON.parse(result.stdout);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(covered, ['test/core.test.ts', 'test/edited.test.ts']);
+  assert.deepEqual(recommendations.map(r => r.file),
+    ['test/near.test.ts', 'test/direct.test.ts', 'test/far.test.ts']);
+  assert.equal(recommendations[0].nearby, 1);
+  assert.equal(recommendations[2].nearby, 0);
+  assert.equal(discover('--paths', '--limit', '1').stdout, 'test/near.test.ts\n');
+});
+
+test('direct imports work without history and respect file versus directory resolution', (t) => {
+  const { dir, discover } = discoveryFixture(t);
+  write(dir, 'test/stem.test.ts', "import '../src/a';");
+  const result = discover('--json', 'src/a.ts');
+  const { recommendations, warnings } = JSON.parse(result.stdout);
+  assert.match(warnings[0], /history unavailable/);
+  assert.deepEqual(recommendations.map(r => r.file), ['test/direct.test.ts', 'test/stem.test.ts']);
+  const empty = discover('--paths', 'src/a/index.ts');
+  assert.equal(empty.status, 1);
+  assert.equal(empty.stdout, '');
+  assert.equal(discover('--limit', '0').status, 2);
+  assert.equal(discover('--json', '--paths').status, 2);
+});
+
+test('a widely imported entry point alone does not select arbitrary tests', (t) => {
+  const { dir, discover } = discoveryFixture(t);
+  write(dir, 'log', '');
+  for (let i = 0; i < 25; i++)
+    write(dir, 'test/' + i + '.test.ts', "import '../src/a';");
+  const result = JSON.parse(discover('--json').stdout);
+  assert.deepEqual(result.recommendations, []);
+  assert.match(result.warnings[0], /shared by 28 tests/);
 });
