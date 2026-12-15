@@ -6071,7 +6071,7 @@ type DerivativePoint = {
  * as `(t) ↦ D(y·t^2, t)` applied to `2` does.
  *
  * A derivative that could not be computed also needs its point. Without
- * it, g(3) - g(2) cancels to zero for g(t) = D(D(y*t^3), t). EvaluateAt
+ * it, g(3) - g(2) cancels for g(t) = D(D(y*t^3), t) with y free. EvaluateAt
  * stops when applying the literal returns the same point again.
  *
  * A variable is a parameter when the scope around the `D` binds its name to

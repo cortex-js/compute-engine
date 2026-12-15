@@ -151,7 +151,7 @@ describe('a derivative in a parameter, at the argument of the call', () => {
   // A derivative that stays as it is keeps the point when evaluated.
   test('a derivative that stays as it is, in the branch', () => {
     const { ce, value } = run(
-      'let y = 3; let g = (t) => if u > 0 { D(D(y * t^3), t) } else { 0 }; g(2)'
+      'let g = (t) => if u > 0 { D(D(y * t^3), t) } else { 0 }; g(2)'
     );
     ce.assign('u', 1);
     const expected = '((t) => D(D(y * t^3), t))|_(2)';

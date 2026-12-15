@@ -5,7 +5,7 @@ function run(call: string) {
   const ce = new ComputeEngine();
   const { value, diagnostics } = executeEpsil(
     ce,
-    `let y = 3; let g = (t) => D(D(y * t^3), t); ${call}`
+    `let g = (t) => D(D(y * t^3), t); ${call}`
   );
   expect(diagnostics).toEqual([]);
   return value;

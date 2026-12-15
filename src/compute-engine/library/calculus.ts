@@ -829,6 +829,32 @@ function appliedFunctionLiteral(
 }
 
 /**
+ * In D(D(y*t^3), t), the inner D may use t when the other candidates
+ * hold numbers. An explicit variable or the usual choice of x has already
+ * given the inner D its second operand. Read the coefficients at evaluation
+ * time, in their own bindings, since the caller may shadow them.
+ */
+function canInheritVariable(
+  ce: ComputeEngine,
+  formula: Expression,
+  variable: string
+): boolean {
+  const names = new Set([...formula.unknowns, ...formula.references]);
+  names.delete(variable);
+  return withOperandBindings(ce, formula, names, () => {
+    const candidates = implicitVariableCandidates(formula);
+    return (
+      candidates.includes(variable) &&
+      candidates.every((name) => {
+        if (name === variable) return true;
+        const def = ce.lookupDefinition(name);
+        return isValueDef(def) && isNumber(def.value.storedValue);
+      })
+    );
+  });
+}
+
+/**
  * Run `fn` with each of `names` bound to the definition that its
  * occurrences in `operand` denote, in a scope pushed for the run.
  *
@@ -8277,6 +8303,16 @@ volumes
               if (isFunction(f, 'Function')) {
                 f = f.op1;
               }
+
+              if (
+                isFunction(f, 'D') &&
+                f.nops === 1 &&
+                ops.length === 2 &&
+                isSymbol(ops[1]) &&
+                isLibraryOperator(f) &&
+                canInheritVariable(ce, f.op1, ops[1].symbol)
+              )
+                f = ce.function('D', [f.op1, ops[1]], { scope: f.localScope });
 
               // A parameter of the running function call that holds an
               // expression of a differentiation variable is not constant in
