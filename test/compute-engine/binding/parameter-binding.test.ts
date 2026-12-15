@@ -2067,7 +2067,12 @@ describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
     );
     const L = ['If', ['Less', 0, 't'], ['List', 1, 2]];
     const M = ['List', 10, 20, 30];
-    const calls = [['Apply', m, L, M], [m, L, M], ['m', L, M], ['h', L, M]];
+    const calls = [
+      ['Apply', m, L, M],
+      [m, L, M],
+      ['m', L, M],
+      ['h', L, M],
+    ];
     const setup = () => {
       const ce = engine();
       define(ce, 'm', m);
@@ -2115,9 +2120,11 @@ describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
         'incompatible-dimensions',
       ]);
   });
-  test('a generic signature is not lifted, on every route', () => {
+  test('a generic signature is not lifted over the call', () => {
     // The bound of a type parameter can admit `Missing`, which the body
-    // then discharges: the call keeps one restricted cell per element.
+    // then discharges: the call of the name keeps one restricted cell per
+    // element. `Apply` binds the list whole (CE-3047): the assertion on it
+    // changes when CE-3047 is fixed.
     const ce = engine();
     const g = [
       'Function',
@@ -2126,16 +2133,18 @@ describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
     ];
     define(ce, 'g', g);
     const L = ['If', ['Less', 0, 't'], ['List', 1, 2]];
-    const want = [
+    expect(value(ce, ['g', L, 7]).json).toEqual([
       'List',
       ['If', ['Less', 0, 't'], 2],
       ['If', ['Less', 0, 't'], 4],
-    ];
-    for (const json of [
-      ['Apply', g, L, 7],
-      ['g', L, 7],
-    ])
-      expect([json, value(ce, json).json]).toEqual([json, want]);
+    ]);
+    // `Apply` binds the restricted list whole to `x` (CE-3047), and the body
+    // `2x` reads it as a restricted list (CE-3031).
+    expect(value(ce, ['Apply', g, L, 7]).json).toEqual([
+      'If',
+      ['Less', 0, 't'],
+      ['List', 2, 4],
+    ]);
   });
   test('a partial call holds the restricted list whole', () => {
     // The residual maps when its last argument arrives.
@@ -2163,6 +2172,153 @@ describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
     define(ce, 'f', f);
     ce.assign('t', 1);
     expect(value(ce, ['f', cond]).json).toEqual(['List', 2, 4, 6]);
+  });
+});
+
+describe('CE-3031: A NAME WHOSE VALUE IS A RESTRICTED LIST', () => {
+  // `L := If(0 < t, [1, 2, 3])`: an operator that maps over `L` lifts the
+  // restriction, as over the restriction written in place, so the result
+  // is `Missing` when `0 < t` is false, not a list of NaN.
+  const setup = (): ComputeEngine => {
+    const ce = engine();
+    ce.declare('t', 'real');
+    ce.assign('L', ce.box(['If', ['Less', 0, 't'], ['List', 1, 2, 3]]));
+    ce.assign('M', ce.box(['List', 10, 20, 30]));
+    define(
+      ce,
+      'g',
+      fn(
+        ['Add', 'x', 'y'],
+        typed('x', 'broadcastable<real>'),
+        typed('y', 'broadcastable<real>')
+      )
+    );
+    return ce;
+  };
+  const held = (v: Json): Json => ['If', ['Less', 0, 't'], v];
+  const cases: [Json, Json][] = [
+    [
+      ['Multiply', 2, 'L'],
+      ['List', 2, 4, 6],
+    ],
+    [
+      ['Sin', 'L'],
+      ['List', ['Sin', 1], ['Sin', 2], ['Sin', 3]],
+    ],
+    [
+      ['Add', 'L', 'M'],
+      ['List', 11, 22, 33],
+    ],
+    [
+      ['g', 'L', 'M'],
+      ['List', 11, 22, 33],
+    ],
+  ];
+  test('t free: the restriction is held around the mapped list', async () => {
+    const ce = setup();
+    for (const [json, want] of cases) {
+      expect([json, value(ce, json).json]).toEqual([json, held(want)]);
+      const r = await ce.box(json as never).evaluateAsync();
+      expect([json, r.json]).toEqual([json, held(want)]);
+    }
+  });
+  test('t := -1 after the call: Missing, not a list of NaN', () => {
+    const ce = setup();
+    const results = cases.map(([json]) => value(ce, json));
+    ce.assign('t', -1);
+    for (const [i, r] of results.entries())
+      expect([cases[i][0], r.evaluate().json]).toEqual([
+        cases[i][0],
+        'Missing',
+      ]);
+  });
+  test('t := -1 before the call: Missing', async () => {
+    const ce = setup();
+    ce.assign('t', -1);
+    for (const [json] of cases) {
+      expect([json, value(ce, json).json]).toEqual([json, 'Missing']);
+      const r = await ce.box(json as never).evaluateAsync();
+      expect([json, r.json]).toEqual([json, 'Missing']);
+    }
+  });
+  test('t := 1: the value of the call', () => {
+    const ce = setup();
+    ce.assign('t', 1);
+    for (const [json, want] of cases)
+      expect([json, value(ce, json).json]).toEqual([json, want]);
+  });
+  test('an unannotated parameter receives the selection', () => {
+    // The body discharges the absent list.
+    const ce = setup();
+    define(ce, 'u', fn(['Coalesce', 'x', ['List', 0]], 'x'));
+    ce.assign('t', -1);
+    expect(value(ce, ['u', 'L']).json).toEqual(['List', 0]);
+    ce.assign('t', 1);
+    expect(value(ce, ['u', 'L']).json).toEqual(['List', 1, 2, 3]);
+  });
+  test('a name whose value has a mask condition still selects element-wise', () => {
+    const ce = engine();
+    ce.assign(
+      'K',
+      ce.box(['If', ['List', 'True', 'False', 'True'], ['List', 1, 2, 3]])
+    );
+    expect(value(ce, ['Multiply', 2, 'K']).toString()).toBe('[2,NaN,6]');
+  });
+  test('a name held until N is read as its evaluation reads it', () => {
+    // `evaluate()` keeps the name `H`.
+    const ce = engine();
+    ce.declare('t', 'real');
+    ce.declare('H', {
+      value: ce.box(['If', ['Less', 0, 't'], ['List', 1, 2, 3]]),
+      holdUntil: 'N',
+    } as never);
+    define(ce, 'u', fn('x', 'x'));
+    ce.assign('t', -1);
+    expect(value(ce, ['u', 'H']).json).toBe('H');
+  });
+  test('the value of the name is read once', () => {
+    const ce = engine();
+    let n = 0;
+    ce.declare('Tick', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => ce.number(++n),
+    } as never);
+    ce.declare('c', 'boolean');
+    ce.assign('T', ce.box(['If', 'c', ['List', ['Tick']]]));
+    ce.assign('c', true);
+    expect(value(ce, ['Multiply', 2, 'T']).json).toEqual(['List', 2]);
+    expect(n).toBe(1);
+  });
+  test('the async route awaits the condition before the list', async () => {
+    // `Gate` has only an asynchronous handler, which gives `False`: the
+    // list of `T` is not evaluated.
+    const ce = engine();
+    let n = 0;
+    ce.declare('Tick', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => ce.number(++n),
+    } as never);
+    ce.declare('Gate', {
+      signature: '() -> boolean',
+      pure: false,
+      evaluateAsync: async () => ce.False,
+    } as never);
+    ce.assign('T', ce.box(['If', ['Gate'], ['List', ['Tick']]]));
+    const r = await ce.box(['Multiply', 2, 'T'] as never).evaluateAsync();
+    expect(r.json).toBe('Missing');
+    expect(n).toBe(0);
+  });
+  test('a jump operator under N() reads the exact elements', () => {
+    // `q = (25! − 1)/24!`: its 21-digit float is `25.0`, its floor 24.
+    const ce = engine();
+    const q = ['Divide', ['Subtract', ['Factorial', 25], 1], ['Factorial', 24]];
+    ce.declare('d', 'boolean');
+    ce.assign('Q', ce.box(['If', 'd', ['List', q]]));
+    expect(ce.box(['Floor', 'Q']).N().toString()).toBe('[If(d, 24)]');
+    ce.assign('d', true);
+    expect(ce.box(['Floor', 'Q']).N().toString()).toBe('[24]');
   });
 });
 

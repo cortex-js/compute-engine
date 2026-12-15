@@ -307,6 +307,57 @@ describe('a convergent integral from a large bound to infinity', () => {
     }
   });
 
+  test('a narrow peak next to a large bound does not hide the tail', () => {
+    // Before, `.N()` gave `0.88623 ± 0.00028` and `NIntegrate` gave
+    // `0.8862268796850008`: the area of the tail, `1/ln 10¹⁴`, was left
+    // out, and the error did not show it. Issue CE-3037.
+    const exact = Math.sqrt(Math.PI) / 2 + 1 / Math.log(1e14);
+    const r = routes(
+      'e^{-(x-10^{14})^2}+\\frac{1}{x(\\ln x)^2}',
+      1e14,
+      'PositiveInfinity'
+    );
+    const n = r.N as unknown as [string, number, number];
+    expect(n[0]).toEqual('Measurement');
+    expect(Math.abs(n[1] - exact)).toBeLessThanOrEqual(n[2]);
+    expect(Math.abs((r.NIntegrate as number) / exact - 1)).toBeLessThan(1e-4);
+  });
+
+  test.each([
+    [
+      'e^(−(x−c)²) + 1/(x ln² x)',
+      (c: number) => (x: number) =>
+        Math.exp(-((Math.abs(x) - c) ** 2)) +
+        1 / (Math.abs(x) * Math.log(Math.abs(x)) ** 2),
+      (c: number) => Math.sqrt(Math.PI) / 2 + 1 / Math.log(c),
+    ],
+    [
+      '0.001·e^(−(x−c)²) + |x|^(−1.5)',
+      (c: number) => (x: number) =>
+        0.001 * Math.exp(-((Math.abs(x) - c) ** 2)) + Math.abs(x) ** -1.5,
+      (c: number) => (0.001 * Math.sqrt(Math.PI)) / 2 + 2 / Math.sqrt(c),
+    ],
+  ])(
+    'the quadrature of %s from a large c is within its error',
+    (_, f, exact) => {
+      // From 3·10⁵ to 10⁸, the one interval was `divergent`, and the split
+      // was not kept because its near part, a staircase of the doubles near
+      // `c`, did not converge. From 10¹⁰, the one interval left out the tail
+      // with a small error, and the split was not computed. Issue CE-3037.
+      for (const c of [3e5, 1e8, 1e10, 1e14]) {
+        for (const [a, b] of [
+          [c, Infinity],
+          [-Infinity, -c],
+        ]) {
+          const r = adaptiveQuadrature(f(c), a, b, { singularEndpoints: true });
+          expect(r.divergent).toBe(false);
+          expect(Math.abs(r.estimate - exact(c))).toBeLessThanOrEqual(r.error);
+          expect(r.error).toBeLessThan(1e-3 * exact(c));
+        }
+      }
+    }
+  );
+
   test('the quadrature of each side is within its error', () => {
     const f = (x: number) => Math.abs(x) ** -1.5;
     for (const [a, b] of [

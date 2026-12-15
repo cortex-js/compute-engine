@@ -16,7 +16,7 @@
   0 can be `NaN`** (CE-3009). The samples there do not tell such an
   integral from one that diverges slowly, and the value they gave was
   often wrong: `\int_{1000}^{1000.5} (1000.5-x)^{-0.999}(1+100(1000.5-x))
-  dx` was `65.38 ± 0.84`, and the integral is `1049.22`; it is now `NaN`.
+  dx` was `65.38 ± 0.84`, and the integral isj `1049.22`; it is now `NaN`.
   The integral is computed again with that bound at 0, and that result
   is used when it has a value.
 
@@ -45,6 +45,15 @@
   `\sin([1,2,3]\{0<t\})` is. This is true for a call of the name, for
   `Apply(f, …)` and for a function literal applied directly. A partial
   application still holds the restricted list whole.
+
+- **An operator applied to a name whose value is a restricted list gives
+  `Missing` when the restriction is false** (CE-3031). With
+  `L := [1,2,3]\{0<t\}`, `2L` was `[If(0 < t, 2), If(0 < t, 4), If(0 < t, 6)]`,
+  which is `[NaN, NaN, NaN]` after `t := -1`. It is now `If(0 < t, [2, 4, 6])`,
+  which is `Missing` after `t := -1`, as `2[1,2,3]\{0<t\}` is. This is true for
+  an operator that maps over its operands (`Sin(L)`, `L + M`) and for a call
+  of a name that holds a function literal with a `broadcastable<T>`
+  parameter.
 
 - **`Gamma` at machine precision is within 2.5 units in the last place
   for an argument between 1/2 and 2.** It was up to 16 units off there,
@@ -125,6 +134,20 @@
 
 ### Resolved Issues
 
+- **A list type with a length whose cell type is an alias that reaches
+  another alias by many paths parses in milliseconds** (CE-3041). With
+  `V{n}` an alias of `A{n} | B{n}`, and `A{n}` and `B{n}` both naming
+  `V{n-1}`, `ce.type("list<V20^2>")` took about 2 seconds, and the time
+  doubled with each level, because the check that its cells cannot be
+  lists walked the definition of `V0` once for each path. It now walks it
+  once, also when `V0` is in a cycle of aliases.
+
+- **A predicate with side effects runs once per element when a filtered
+  collection is joined to another or extended by `append`** (CE-3033). With
+  `keep` counting its calls,
+  `let v = join(filter(characters("abcde"), keep), ["z"])` and
+  `let v = append(filter(characters("abcde"), keep), "z")` now call `keep`
+  5 times, not 10.
 - **The decline of a `symbolic` name whose type was inferred from its
   value gives that type and the `inputs` option** (CE-3036). For a point
   `S = (1, 2, 3)`, the message said to declare `S` as `real`, which
@@ -220,6 +243,15 @@
   and `NIntegrate`; it is now `0.031021031 ± 0.000000020` (exact
   `0.0310210344…`). The same applies to a bound smaller than about
   `-10¹³` and an integral to `-∞`.
+
+- **The numeric value of an integral to infinity from a large bound no
+  longer leaves out a slowly decreasing tail** (CE-3037).
+  `\int_{10^{14}}^{\infty} e^{-(x-10^{14})^2}+\frac{1}{x(\ln x)^2} dx`
+  was `0.88623 ± 0.00028` with `.N()`, and the area of the tail,
+  `1/\ln 10^{14} ≈ 0.031`, was not in the value or in the error; it is
+  now `0.91725 ± 0.00067` (exact `0.9172480…`). From a bound of about
+  `10⁶` or larger, the integral is computed in parts first. The same
+  applies to an integral from `-∞` to a bound smaller than about `-10⁶`.
 
 - **A call with named arguments through a record field no longer gives the
   value for the arguments in the other order** (CE-3019). After

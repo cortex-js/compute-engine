@@ -3237,12 +3237,17 @@ const SINGULAR_POINT_STEPS = 64;
  * part is integrated over `ln |x − c|`; of the panel budget that the first
  * computation did not use, the middle part receives an eighth, and the
  * first and the last part each half of the rest; each part receives half
- * the starting panels. The
- * split result is kept when it diverges (when the first result was not
- * `divergent`), converged or was extrapolated, does
- * not oscillate, no part has `nanRegion`, and the samples of the integrand
- * at large `|x|` are smooth (see `smoothTail`); otherwise the first result
- * is kept. The doubly-infinite case `(-∞, ∞)` is split at 0 into two
+ * the starting panels. When |c| is at least 2²⁰ (`LARGE_FINITE_BOUND`),
+ * the parts are computed first, with the whole panel budget, and the one
+ * interval only when the split is not kept, also with the whole budget:
+ * the computation can then use about twice `maxIntervals`. The
+ * split result is kept when it diverges (when the one interval was
+ * computed first and was not `divergent`, or was not computed), or when it does not diverge, its estimate and error are
+ * finite, and its last part converged or was extrapolated (the errors of
+ * the other parts are in its error); it must also not
+ * oscillate, no part has `nanRegion`, and the samples of the integrand
+ * at large `|x|` are smooth (see `smoothTail`); otherwise the result of
+ * the one interval is kept. The doubly-infinite case `(-∞, ∞)` is split at 0 into two
  * semi-infinite integrals (so a divergent half is detected instead of masked by
  * symmetric cancellation of an odd integrand), each half receiving half the
  * panel budget and the combined result re-checked against the tolerance;
@@ -3443,6 +3448,22 @@ export function splitPointIsJump(
  * whose samples at large `x` are noise, has 1.9. */
 const TAIL_SMOOTHNESS = 0.1;
 
+/**
+ * With `singularEndpoints`, `quadrature` integrates `[c, ∞)` and `(−∞, c]`
+ * split in parts first, before the one interval, when `|c|` is at least
+ * this value. Over the one interval, x = c ± t/(1 − t), the area beyond
+ * `c ± |c|` is where 1 − t < 1/|c|, in the corner at t = 1, and the
+ * nodes of the corner panel see it only when the panel is about as narrow
+ * as 1/|c|. Before that, the samples there are about `f(c)/(1 − t)²`, whose
+ * error is small next to the error of a peak near `c`, and the corner panel
+ * is not bisected: `∫ e^(−(x−c)²) + 1/(x ln² x) dx` from c = 10¹⁰ was
+ * `0.886227 ± 0.000005`, for an exact `0.929656`, with no flag that the
+ * tail was left out. From c = 10⁶ (2¹⁹·⁹), the same integral was
+ * `divergent` (the shells of the corner at t = 1 are too few), and the
+ * split was computed after the one interval.
+ */
+const LARGE_FINITE_BOUND = 2 ** 20;
+
 /** `smoothTail` accepts a sample `f(x)` that is below the normal doubles
  * (2⁻¹⁰²², or 0) when the sample of the octave before it is below this
  * value: the integrand decreases to the end of the doubles. A factor that
@@ -3578,6 +3599,100 @@ function quadrature(
       const om = 1 - t;
       return f(c + side * (t / om)) / (om * om);
     };
+    const scale = Math.max(1, Math.abs(c));
+    // The integral split in parts (see the comment after the one interval
+    // below), or `undefined` when the split is not kept. `unused` is its
+    // panel budget, and `wholeDivergent` is true when the one interval was
+    // `divergent`.
+    const trustedSplit = (
+      unused: number,
+      wholeDivergent: boolean
+    ): AdaptiveQuadratureResult | undefined => {
+      // The middle part, smooth in `u`, gets an eighth of the unused panels,
+      // and the near part and the far part each get half of the others. With
+      // a third of the unused panels for each part, the error of
+      // `∫ dx/(x ln² x)` from 1.5 was `8.5·10⁻⁸` in place of `2.5·10⁻⁸`.
+      const middleShare = scale > 1 ? Math.floor(unused / 8) : 0;
+      const share = Math.floor((unused - middleShare) / 2);
+      if (share < 1 || (scale > 1 && middleShare < 1)) return undefined;
+      const farEnd = 1 / (1 + scale);
+      let deepest = farEnd;
+      // Each division by `s` is separate: `s·s` loses precision for
+      // s < 2⁻⁵¹¹ and is 0 for s below about 2⁻⁵³⁸, where `f(x)/s/s` is
+      // still accurate.
+      const far = (s: number) => {
+        if (s > 0 && s < deepest) deepest = s;
+        return f(c + side * ((1 - s) / s)) / s / s;
+      };
+      const middle = (u: number) => {
+        const d = Math.exp(u);
+        return f(c + side * d) * d;
+      };
+      // Each part gets half the starting panels (at least one).
+      const partOptions = {
+        rtol,
+        atol,
+        maxIntervals: share,
+        initialPanels: Math.max(1, Math.ceil(initialPanels / 2)),
+        deadline,
+        singularEndpoints: options?.singularEndpoints,
+        interiorSplits: options?.interiorSplits,
+      };
+      let nearPart = quadrature(near, 0, 0.5, partOptions);
+      if (nearPart.nanRegion === true) return undefined;
+      if (scale > 1) {
+        const middlePart = quadrature(middle, 0, Math.log(scale), {
+          ...partOptions,
+          maxIntervals: middleShare,
+        });
+        if (middlePart.nanRegion === true) return undefined;
+        nearPart = combineHalves(nearPart, middlePart, rtol, atol);
+      }
+      const farPart = quadrature(far, 0, farEnd, partOptions);
+      if (farPart.nanRegion === true) return undefined;
+      const split = combineHalves(nearPart, farPart, rtol, atol);
+      // The split result is kept when it shows what the one interval could
+      // not, a divergence, or when its estimate and error are finite and its
+      // far part converged or was extrapolated, and the samples of the far
+      // part can be trusted (`smoothTail`). A divergent split of a divergent result adds
+      // nothing. The near part and the middle part are integrals over
+      // finite intervals, and their errors are in the error of the split
+      // even when they did not converge: next to a large `|c|`, the doubles
+      // near `c` are far apart (2⁻⁴⁴·|c|), and a peak of width 1 there is a
+      // staircase that does not converge. When the split was kept only when
+      // all its parts converged, `∫ e^(−(x−c)²) + 1/(x ln² x) dx` from
+      // c = 10⁶ was `0.93126 ± 0.00083`, for an exact `0.95861`.
+      if (
+        !(
+          (split.divergent && !wholeDivergent) ||
+          (!split.divergent &&
+            Number.isFinite(split.estimate) &&
+            Number.isFinite(split.error) &&
+            (farPart.converged || farPart.extrapolated === true))
+        ) ||
+        split.oscillates === true
+      )
+        return undefined;
+      // The samples of `smoothTail` are samples of the integrand of this
+      // quadrature, as those of its parts: the integrand sees that it runs
+      // inside a quadrature (`insideQuadrature`), and the deadline is the
+      // ambient one.
+      activeQuadratures++;
+      try {
+        const trusted = withAmbientDeadline(deadline, () =>
+          smoothTail(far, Math.abs(c), deepest)
+        );
+        return trusted ? split : undefined;
+      } finally {
+        activeQuadratures--;
+      }
+    };
+    const largeBound =
+      options?.singularEndpoints === true && scale >= LARGE_FINITE_BOUND;
+    if (largeBound) {
+      const split = trustedSplit(maxIntervals, false);
+      if (split !== undefined) return split;
+    }
     let evaluations = 0;
     const whole = quadrature(
       (t) => {
@@ -3608,8 +3723,12 @@ function quadrature(
     // `∫ dx/x^1.5` from 10¹⁰ (exact `2·10⁻⁵`) and `∫ dx/(x ln² x)` from
     // 10⁶ (exact `0.0723824`) were divergent, and the parts converged to
     // the exact values.
-    // The one interval stays the first computation, and only a
-    // `singularCorner` or `divergent` result is computed again. A split at
+    // When |c| is less than `LARGE_FINITE_BOUND`, the one interval stays
+    // the first computation, and only a `singularCorner` or `divergent`
+    // result is computed again. When |c| is at least `LARGE_FINITE_BOUND`,
+    // the split is the first computation, and the one interval is computed
+    // only when the split is not kept: the one interval does not sample the
+    // area beyond `c ± |c|` there, and its error does not show it. A split at
     // c ± 1 changes the results that the one interval gets right: for
     // `e^x`, the samples overflow at x > 710, and the one interval gives an
     // infinite estimate that is not `divergent`, from which the caller
@@ -3630,11 +3749,20 @@ function quadrature(
     // `divergent` result.
     if (
       options?.singularEndpoints !== true ||
+      largeBound ||
       (whole.singularCorner !== true && !whole.divergent)
     )
       return whole;
-    // The split uses the panels of the budget that the one interval did
-    // not use, so that the whole computation stays within `maxIntervals`.
+    // After the one interval, the split uses the panels of the budget that
+    // the one interval did not use. When |c| is at least
+    // `LARGE_FINITE_BOUND`, the split gets the whole budget, and so does the
+    // one interval when the split is not kept: the computation then uses
+    // up to about twice the evaluations of the one interval. The far part
+    // of `e^(−(x−c))` from c = 10⁷ is 0 and is not trusted (`smoothTail`),
+    // and the integral used 68,065 evaluations in place of 46,884. An
+    // integrand that oscillates at infinity costs the most: `sin x/x` from
+    // 10⁷ used 48,337 evaluations in place of 1,789 (the engine integrates
+    // it by its lobes first, `oscillatory-quadrature.ts`).
     // A panel has 15 nodes; the other samples of the one interval (the
     // tanh-sinh rule, the probes of an endpoint) are counted as panels too.
     // The tanh-sinh rule of each part and the samples of `smoothTail` (one
@@ -3658,78 +3786,12 @@ function quadrature(
     // there is `f(c)·eᵘ`, smooth on an interval of length ln L. The near
     // part stays the interval `[c, c ± 1]`, so that a peak of width 1 next
     // to `c` is sampled as before.
-    const scale = Math.max(1, Math.abs(c));
-    const unused = maxIntervals - Math.ceil(evaluations / 15);
-    // The middle part, smooth in `u`, gets an eighth of the unused panels,
-    // and the near part and the far part each get half of the others. With
-    // a third of the unused panels for each part, the error of
-    // `∫ dx/(x ln² x)` from 1.5 was `8.5·10⁻⁸` in place of `2.5·10⁻⁸`.
-    const middleShare = scale > 1 ? Math.floor(unused / 8) : 0;
-    const share = Math.floor((unused - middleShare) / 2);
-    if (share < 1 || (scale > 1 && middleShare < 1)) return whole;
-    const farEnd = 1 / (1 + scale);
-    let deepest = farEnd;
-    // Each division by `s` is separate: `s·s` loses precision for
-    // s < 2⁻⁵¹¹ and is 0 for s below about 2⁻⁵³⁸, where `f(x)/s/s` is
-    // still accurate.
-    const far = (s: number) => {
-      if (s > 0 && s < deepest) deepest = s;
-      return f(c + side * ((1 - s) / s)) / s / s;
-    };
-    const middle = (u: number) => {
-      const d = Math.exp(u);
-      return f(c + side * d) * d;
-    };
-    // Each part gets half the starting panels (at least one).
-    const partOptions = {
-      rtol,
-      atol,
-      maxIntervals: share,
-      initialPanels: Math.max(1, Math.ceil(initialPanels / 2)),
-      deadline,
-      singularEndpoints: options?.singularEndpoints,
-      interiorSplits: options?.interiorSplits,
-    };
-    let nearPart = quadrature(near, 0, 0.5, partOptions);
-    if (nearPart.nanRegion === true) return whole;
-    if (scale > 1) {
-      const middlePart = quadrature(middle, 0, Math.log(scale), {
-        ...partOptions,
-        maxIntervals: middleShare,
-      });
-      if (middlePart.nanRegion === true) return whole;
-      nearPart = combineHalves(nearPart, middlePart, rtol, atol);
-    }
-    const farPart = quadrature(far, 0, farEnd, partOptions);
-    if (farPart.nanRegion === true) return whole;
-    const split = combineHalves(nearPart, farPart, rtol, atol);
-    // The split result is kept when it shows what the one interval could
-    // not, a divergence (of a `singularCorner` result) or a value that
-    // converged or was extrapolated, and the samples of the far part can be
-    // trusted (`smoothTail`). Otherwise the one interval is kept, with its
-    // error: a divergent split of a divergent result adds nothing.
-    if (
-      !(
-        (split.divergent && !whole.divergent) ||
-        split.converged ||
-        split.extrapolated === true
-      ) ||
-      split.oscillates === true
-    )
-      return whole;
-    // The samples of `smoothTail` are samples of the integrand of this
-    // quadrature, as those of its parts: the integrand sees that it runs
-    // inside a quadrature (`insideQuadrature`), and the deadline is the
-    // ambient one.
-    activeQuadratures++;
-    try {
-      const trusted = withAmbientDeadline(deadline, () =>
-        smoothTail(far, Math.abs(c), deepest)
-      );
-      return trusted ? split : whole;
-    } finally {
-      activeQuadratures--;
-    }
+    return (
+      trustedSplit(
+        maxIntervals - Math.ceil(evaluations / 15),
+        whole.divergent
+      ) ?? whole
+    );
   } else {
     g = f;
     lo = a;
