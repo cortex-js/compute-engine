@@ -5,6 +5,7 @@
 // Use --lengths to compare list result checks with and without a local.
 // Use --integers to compare whole and mapped untyped arguments.
 // Use --folds to compare constant and input-dependent fold seeds.
+// Use --widening to start from a single arm and exercise changes in the loop.
 // A decline is a measurement. Invalid source, unexpected interpreter results,
 // compiler exceptions and disagreements with the interpreter fail the run.
 import { isDeepStrictEqual } from 'node:util';
@@ -100,7 +101,8 @@ function plain(x) {
   throw new Error('Unexpected interpreter result ' + JSON.stringify(x));
 }
 
-const inputs = [0, 1, 2, 3];
+const widening = process.argv.includes('--widening');
+const inputs = widening ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3];
 function programFor(context, value, type, guard) {
   const declared = ['Recursive', 'Declared'].includes(context) && type;
   const body = contexts[context](value);
@@ -219,6 +221,27 @@ function numeric(value) {
   throw new Error('Unexpected numeric result ' + JSON.stringify(value.json));
 }
 
+// With n = 0 the seed must survive. With n = 4 or 5 the search succeeds.
+// Read tests the constructor of a named tuple even when fields coincide.
+const wideningRows = [
+  ['Search', 'false', 'if i > 3 { i } else { a }', guards.Status],
+  ['SearchList', 'false', 'if i > 3 { [i] } else { a }', guards.ListChoice],
+  ['SearchVariant', 'Pt(0)', 'if i > 3 { Vec(i) } else { a }', guards.Variants],
+  ['Reverse', '0', 'if i > 3 { false } else { a }', guards.Status],
+  ['Toggle', 'false', 'if a is boolean { i } else { false }', guards.Status],
+  ['Count', 'false', 'if a is boolean { i } else { a+1 }', guards.Status],
+  ['Replace', 'false', 'i', guards.Status],
+];
+function wideningProgram(context, seed, step, guard) {
+  const saved = context === 'Saved';
+  const init = saved ? `let initial = ${seed}; ` : '';
+  const call = `fold((a,i) => ${step}, ${saved ? 'initial' : seed}, 1..n)`;
+  const result = context === 'Read' ? `let v = ${call}; ${guard}` : call;
+  return `type Pt = tuple<x: integer>
+type Vec = tuple<x: integer>
+function sample(n: integer) { ${init}${result} }`;
+}
+
 function probe(source) {
   const ce = new ComputeEngine();
   ce.declare('n', 'integer');
@@ -255,16 +278,18 @@ function probe(source) {
 const parameters = process.argv.includes('--parameters');
 const lengths = process.argv.includes('--lengths');
 const integers = process.argv.includes('--integers');
-if ([parameters, fields, lengths, integers, folds].filter(Boolean).length > 1)
-  throw new Error('Choose one of --fields, --parameters, --lengths, --integers or --folds');
-const [cases, survey, build] = integers
-  ? [integerRows, integerContexts, integerProgram]
-  : lengths
-    ? [lengthRows, lengthContexts, lengthProgram]
-    : parameters
-      ? [parameterRows, annotations, parameterProgram]
-      : [rows, contexts, programFor];
-const columns = Object.keys(survey);
+const surveys = [
+  [integers, integerRows, Object.keys(integerContexts), integerProgram],
+  [lengths, lengthRows, Object.keys(lengthContexts), lengthProgram],
+  [parameters, parameterRows, Object.keys(annotations), parameterProgram],
+  [widening, wideningRows, ['Direct', 'Saved', 'Read'], wideningProgram],
+  [fields, rows, Object.keys(contexts), programFor],
+  [folds, rows, Object.keys(contexts), programFor],
+].filter(([selected]) => selected);
+if (surveys.length > 1) throw new Error('Choose only one compilation survey');
+const [, cases, columns, build] = surveys[0] ?? [
+  true, rows, Object.keys(contexts), programFor,
+];
 const table = [['Value', ...columns], Array(columns.length + 1).fill('---')];
 const details = [];
 for (const [name, value, type, read] of cases) {

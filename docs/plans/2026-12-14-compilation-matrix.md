@@ -444,3 +444,71 @@ representation. Restrict admission to that loop and check each carried
 value. A constant seed that needs a wider type requires separate evidence
 for the other arm before lowering the step. Do not infer it from the
 first iteration, which may never run.
+
+## Experiment 5 — Where the wider type comes from
+
+At `2f9817427`, run
+`CE_IR_CHECKS=1 node --import tsx scripts/probe-compilation-matrix.mjs --widening`
+with the new survey. The seven steps start with a single alternative.
+Each one returns the fold directly, saves the seed first, or tests the
+result. Inputs 0 through 5 include an empty range, an unsuccessful search
+and two successful searches.
+
+```epsil
+function sample(n: integer) {
+  fold((a,i) => if i > 3 { i } else { a }, false, 1..n)
+}
+```
+
+The interpreter returns false through n = 3, then 4 and 5. The engine
+already infers the loop type. During canonicalization,
+[`fixpointLiteral`](../../src/compute-engine/library/collections.ts#L3098)
+widens the seed with the step result until the type settles. The
+signature leaves the accumulator parameter `unknown` so it imposes
+no new runtime constraint. The **binding** of the bare parameter
+inside the function has type `boolean | integer`. Read it the same
+way as [`accumulatorBindingType`](../../src/compute-engine/library/collections.ts#L3939).
+
+The fold result is a separate fact. With step `(a,i) => i` and seed
+`false`, the binding has type `boolean | number`. The result is
+`boolean | number` over `1..n`, but just `number` over `[1,2,3,4]`.
+The first iteration still receives false. Conversely, for
+`(a,i) => if a is boolean { i } else { a+1 }` over `1..n`, the
+binding reads as `number` and the result includes the boolean seed.
+Neither source alone establishes the loop invariant.
+
+### Disposable JavaScript prototypes
+
+| Source of the proposed loop type | Main /130 | Folds /21 | Widening /21 |
+| --- | ---: | ---: | ---: |
+| Committed compiler | 100 | 0 | 0 |
+| Existing union seed | 100 | 13 | 0 |
+| Also project the accumulator binding with `declaredSum` | 102 | 15 | 11 |
+| Also project two named tuples with integer fields | 104 | 17 | 14 |
+| Also try a real representation for `number` | 105 | 18 | 18 |
+| Use the fold result instead of the binding for the broad trial | 105 | 18 | 21 |
+
+The final trial kept the seed path and the named tuple projection.
+All compiled cells agreed with the interpreter. The three remaining
+fold declines involved a saved list choice and a result inferred as
+`boolean | list<number>`. The other four surveys were unchanged in
+the final trial. The grids overlap. These experiments measure the
+examples above, not the safety of admitting arbitrary loop values.
+
+### Recommended boundary
+
+Share the existing record fold loop and use the seed's sum when present.
+Otherwise use the binding of a bare accumulator to propose a sum with
+[`declaredSum`](../../src/compute-engine/compilation/ir/lower-context.ts#L287).
+This already covers the search, list search and alternating accumulator.
+Check the seed against that representation, lower the step once with
+the proposed parameter, and require its result to fit the same type.
+Keep the checks for absence, tuple marks, effects and result matching.
+Limit loop admission to the checked slot. The existing IR verifier checks
+the initial value, body yield and loop result against the parameter.
+
+This needs no second inference pass or new runtime test. Named tuple
+widening needs a layout for each constructor, including its nominal key.
+Keep the broad numeric trial separate. A declaration of `number` alone
+cannot prove a real representation. The trial also relaxed loop admission
+in an isolated copy, so its coverage is not a production guarantee.
