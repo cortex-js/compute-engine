@@ -533,30 +533,56 @@ export function cellTypeMayCarryDimensions(
  * `def`, the open definition of a generic alias. The callers that record
  * uses pass `aliasDefinitionAt` (`instantiate.ts`, which imports this module),
  * so that a reference found under `B<list<integer>>` keeps its arguments.
+ *
+ * A reference can occur more than once in the result.
  */
 export function referencesWithoutDefinition(
   t: Type,
-  unfold: (ref: TypeReference) => Type | undefined = (ref) => ref.def,
-  seenAliases: Set<string> = new Set(),
-  found: TypeReference[] = []
+  unfold: (ref: TypeReference) => Type | undefined = (ref) => ref.def
 ): TypeReference[] {
-  if (typeof t === 'string') return found;
-  if (t.kind === 'union' || t.kind === 'intersection') {
-    for (const x of t.types)
-      referencesWithoutDefinition(x, unfold, seenAliases, found);
-  } else if (t.kind === 'reference') {
-    if (t.def === undefined) found.push(t);
-    else if (t.alias && !seenAliases.has(t.name)) {
-      // The guard holds the aliases of the current path only, so that two
-      // arms that apply one generic alias to different arguments are both
-      // walked.
-      seenAliases.add(t.name);
-      const def = unfold(t);
-      if (def !== undefined)
-        referencesWithoutDefinition(def, unfold, seenAliases, found);
-      seenAliases.delete(t.name);
+  const found: TypeReference[] = [];
+  // The aliases of the current path, by name.
+  const path = new Set<string>();
+  // The definitions of the aliases without type arguments whose walk is
+  // complete. A graph of aliases that reach one alias by two paths
+  // (`type alias V2 = A2 | B2`, where `A2` and `B2` both name `V1`) walks the
+  // definition of `V1` once, not once for each path: a walk of each path takes
+  // a time exponential in the depth of the graph.
+  const done = new Set<Type>();
+
+  // Return false when the walk skipped an alias because the path held an
+  // alias of the same name: the result of such a walk depends on the path,
+  // so the definitions that hold it are not marked as done. A graph whose
+  // paths each meet such a skip (a cycle of aliases below the graph), and a
+  // graph of generic applications, which have no key, still walk each path.
+  const walk = (t: Type): boolean => {
+    if (typeof t === 'string') return true;
+    if (t.kind === 'union' || t.kind === 'intersection') {
+      let complete = true;
+      for (const x of t.types) if (!walk(x)) complete = false;
+      return complete;
     }
-  }
+    if (t.kind !== 'reference') return true;
+    if (t.def === undefined) {
+      found.push(t);
+      return true;
+    }
+    if (!t.alias) return true;
+    // The guard holds the aliases of the current path only, so that two arms
+    // that apply one generic alias to different arguments are both walked.
+    if (path.has(t.name)) return false;
+    const key = t.args === undefined ? t.def : undefined;
+    if (key !== undefined && done.has(key)) return true;
+    const def = unfold(t);
+    if (def === undefined) return true;
+    path.add(t.name);
+    const complete = walk(def);
+    path.delete(t.name);
+    if (complete && key !== undefined) done.add(key);
+    return complete;
+  };
+
+  walk(t);
   return found;
 }
 

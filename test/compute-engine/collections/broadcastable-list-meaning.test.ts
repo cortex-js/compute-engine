@@ -1473,7 +1473,10 @@ describe('cases of the review of the recursive-alias fixes', () => {
     const alias = (name: string, def: string) =>
       ce.declareType(name, def, { alias: true });
     alias('json', 'list<json> | integer');
-    alias('M', 'list<M^2> | integer');
+    // The cells of a list with a length cannot be lists, so an alias that
+    // holds a list is refused as the cell type of its own list with a length
+    // (CE-2984).
+    expect(() => alias('M', 'list<M^2> | integer')).toThrow(/cannot be lists/);
     alias('Y', 'collection<Y> | integer');
     const T = (s: string) => ce.type(s).type;
     const meet = (a: string, b: string) =>
@@ -1482,8 +1485,6 @@ describe('cases of the review of the recursive-alias fixes', () => {
     // is in both, is a `list<integer>`.
     expect(meet('list<number>', 'list<json>')).toBe('list<integer>');
     expect(meet('list<string>', 'list<json>')).toBe('list<never>');
-    // A list of `M` has two elements: it is never empty.
-    expect(meet('list<string>', 'M')).toBe('never');
     expect(meet('list<string>', 'Y')).toBe('list<never>');
   });
 });

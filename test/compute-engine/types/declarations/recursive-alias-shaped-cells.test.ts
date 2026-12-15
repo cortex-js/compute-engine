@@ -115,6 +115,30 @@ describe('CE-2984: a forward reference as the cell type of a list with dimension
     expect(() => declare(ce, 'y', 'x')).toThrow(/cannot be lists/);
   });
 
+  test('a graph of aliases that reach the reference by many paths is walked in a bounded time', () => {
+    const ce = new ComputeEngine();
+    // `Vn` reaches `F` by 2^n paths. A walk of each path takes hours at
+    // depth 30.
+    const start = Date.now();
+    declare(ce, 'V0', 'type F');
+    for (let n = 1; n <= 30; n++) {
+      declare(ce, `A${n}`, `V${n - 1}`);
+      declare(ce, `B${n}`, `V${n - 1} | integer`);
+      declare(ce, `V${n}`, `A${n} | B${n}`);
+      // The uses of `F` are found through the paths that merge.
+      if (n === 3) declare(ce, 'shaped', 'list<V3^2>');
+    }
+    // A cached parse is reused only when the type reaches no reference with
+    // no definition.
+    ce.type('list<V30>');
+    ce.type('list<V30>');
+    expect(() => declare(ce, 'F', 'list<integer>')).toThrow(
+      /a cell of `list<V3\^2>` can be a value of the type alias `F`/
+    );
+    // A guard against a hang only: the work takes milliseconds.
+    expect(Date.now() - start).toBeLessThan(30_000);
+  }, 60_000);
+
   test('an alias of another forward reference passes the use on', () => {
     const ce = new ComputeEngine();
     declare(ce, 'a', 'list<type e^2>');
