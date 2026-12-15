@@ -39,6 +39,13 @@
 
 ### Resolved Issues
 
+- **More functions compile in the `strict` mode when their inferred integer
+  result can be `NaN`** (CE-3032). `S(u) = 2 If(u < 1, 1)` has compiled since
+  0.224.0 when it is assigned with a parameter of no type. It was still refused
+  with `u: real` or `u: broadcastable<real>`, and as a function row of a
+  Document with or without a parameter type. These now compile with a real
+  result. A function whose result type is stated as `integer` is still refused.
+
 - **Epsil: a `match` case can pin a constant** (CE-3058, CE-3174). `= lim` with
   `const lim = 1`, and `= e`, never matched.
 

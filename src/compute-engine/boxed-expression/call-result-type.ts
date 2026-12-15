@@ -400,7 +400,9 @@ function collectionAtBroadcastableClause(
  * stated: with the row `f(p) = Mod(p, 1) - 0.5`, typed
  * `(p: unknown) -> number`, `f([0.3, 0.7])` is a list of two numbers.
  */
-function isPreparedInferredRow(binding: BoxedDefinition | undefined): boolean {
+export function isPreparedInferredRow(
+  binding: BoxedDefinition | undefined
+): boolean {
   if (!binding || !('value' in binding)) return false;
   const prepared = preparedCalls.get(binding.value);
   return prepared !== undefined && prepared !== null;

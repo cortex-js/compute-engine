@@ -56,6 +56,7 @@ import {
   type Length,
   type V,
 } from './ir.js';
+import { isPreparedInferredRow } from '../../boxed-expression/call-result-type.js';
 import { functionEffects, type Effect } from './effects.js';
 import { arrayCells } from './lower-arrays.js';
 import {
@@ -730,6 +731,7 @@ function signatureTypes(
     | {
         _isLambda?: boolean;
         inferredSignature?: boolean;
+        _derivedSignature?: boolean;
         _signatureSkeleton?: Type;
         signature?: { type: Type };
       }
@@ -920,7 +922,7 @@ function signatureTypes(
   // written `unknown`. The engine types the body with each parameter of no
   // stated type read as a scalar; at a call that binds a list there whole
   // (P1), the body decides the result (`define()`).
-  const inferredResult =
+  const bodyDecidesResult =
     !implementation &&
     !typedBody &&
     (od?._isLambda
@@ -930,6 +932,21 @@ function signatureTypes(
           (typeof written === 'object' &&
             written.kind === 'signature' &&
             loose(present(written.result)))));
+  // A literal that annotates a parameter has a derived signature, not an
+  // inferred one, and its result is still inferred when the body states none.
+  // So is the result of a function row of a Document that states none: its
+  // value definition holds the closed type of the row
+  // (`isPreparedInferredRow()`). These two only let a real body stand for an
+  // integer result (`realBody` in `define()`). The body does not decide the
+  // rest of their result: a recursive call needs a result type, and there is
+  // none while the body decides it.
+  const inferredResult =
+    bodyDecidesResult ||
+    (!implementation &&
+      !typedBody &&
+      (od?._isLambda
+        ? od._derivedSignature === true
+        : vd !== undefined && isPreparedInferredRow({ value: vd })));
   // A flat list (including strings on JS) can have a length computed
   // by the body. A point or list of points keeps its tuple axis.
   const ir =
@@ -1062,6 +1079,7 @@ function signatureTypes(
     grid,
     mapsAt,
     pointsAt,
+    bodyDecidesResult,
     inferredResult,
     untypedAt,
     statedAt,
@@ -2410,7 +2428,7 @@ export function functionLowering(
     // result. When a list binds whole, its lowered body settles the
     // representation for this specialization (CE-3026).
     const inferFromBody =
-      sig.inferredResult &&
+      sig.bodyDecidesResult &&
       params.some((p, i) => {
         if (p.shape.length === 0) return false;
         if (sig.untypedAt[i]) return true;
@@ -2686,7 +2704,7 @@ export function functionLowering(
         const listArm =
           typeof r === 'object' &&
           r.kind === 'union' &&
-          !sig.inferredResult &&
+          !sig.bodyDecidesResult &&
           t.lane === 'sum' &&
           t.arms!.some((a) => sumArm(a) === 'list');
         // Specializing a call can settle a scalar-or-list result to one

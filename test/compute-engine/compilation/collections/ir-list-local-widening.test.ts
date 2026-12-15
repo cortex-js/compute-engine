@@ -475,17 +475,30 @@ describe('A list of reals at a list<integer> parameter of a named function (CE-1
     }
   );
 
-  test('an integer result of a real body and a cycle between the lanes decline', () => {
-    // The result `integer`, declared or inferred by Epsil from the
-    // parameter, does not hold the real body (the interpreter refuses the
-    // list, CE-2272).
-    for (const source of [
-      'function g(H: list<integer>) -> integer { H[1] }',
-      'function g(H: list<integer>) { H[1] }',
-    ])
-      expect(
-        failure(() => run(source, ['g', 'L'], real, { L: [2.5, 1] }).compiled())
-      ).toMatch(/a body of `g` that is not `integer`/);
+  test('an inferred integer result takes the real lane of the body', () => {
+    // The interpreter refuses the list (CE-2272), so the compiled value is
+    // unspecified (see `refused`); a list of integers gives its value.
+    const source = 'function g(H: list<integer>) { H[1] }';
+    refused(2.5, source, ['g', 'L'], real, { L: [2.5, 1] });
+    const inputs = { L: [2, 1] };
+    const p = run(source, ['g', 'L'], { L: 'list<integer>' }, inputs);
+    expect(p.compiled().run(inputs)).toBe(2);
+    expect(p.want()).toBe(2);
+  });
+
+  test('a declared integer result of a real body and a cycle between the lanes decline', () => {
+    // The declared result `integer` does not hold the real body (the
+    // interpreter refuses the list, CE-2272).
+    expect(
+      failure(() =>
+        run(
+          'function g(H: list<integer>) -> integer { H[1] }',
+          ['g', 'L'],
+          real,
+          { L: [2.5, 1] }
+        ).compiled()
+      )
+    ).toMatch(/a body of `g` that is not `integer`/);
     // The interpreter refuses the list (CE-2272).
     expect(
       failure(() =>

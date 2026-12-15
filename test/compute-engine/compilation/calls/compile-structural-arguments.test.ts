@@ -75,9 +75,17 @@ function sample(n: integer) { (pass(${first}), pass(${second})) }`);
   });
 
   test('an integer coordinate does not prove the entire point', () => {
+    // The point is a point of reals, so `read` gives a real. The engine infers
+    // an integer result of `sample`, which takes that real (CE-3032).
+    agrees(`
+function read(x) { x[1] }
+function sample(n: integer) { read((n,n+0.5)) }`);
+    agrees(`
+function read(x) { x[2] }
+function sample(n: integer) { read((n,n+0.5)) }`);
     declines(`
 function read(x) { x[1] }
-function sample(n: integer) { read((n,n+0.5)) }`,
+function sample(n: integer) -> integer { read((n,n+0.5)) }`,
       /body of .*sample.* is not .*integer/);
   });
 });
