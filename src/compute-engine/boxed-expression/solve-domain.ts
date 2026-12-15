@@ -1428,7 +1428,7 @@ function reduceWithUnknownsShielded(
  * The names of the unknowns of a `Solve`: those of `specs`, and those of the
  * `Element` items of a bundled first operand.
  */
-function solveUnknownNames(
+export function solveUnknownNames(
   eq: Expression,
   specs: ReadonlyArray<SolveSpec>
 ): Set<string> {

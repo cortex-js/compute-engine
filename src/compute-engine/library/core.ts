@@ -233,6 +233,7 @@ import {
 import {
   canonicalSolve,
   evaluateSolve,
+  solveUnknownNames,
   unknownAtEvaluation,
   withChosenUnknownMark,
 } from '../boxed-expression/solve-domain.js';
@@ -12075,13 +12076,30 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (ops, { engine: ce }) => canonicalSolve(ce, ops),
       // An equation that calls a host function declared with an effect
       // stays unsolved (`callsImpureHostOperator()`); the values of the
-      // unknowns are not read. The result has the shape of every other
-      // unsolved `Solve`: its equation in canonical form (`evaluateSolve()`).
+      // unknowns, those of the specs and those of the `Element` items of a
+      // bundled equation (`solveUnknownNames()`), are not read. The domain
+      // of a spec `Element(x, domain)` is not an unknown: its symbols are
+      // read. The result has the shape of every other unsolved `Solve`: its
+      // equation in canonical form (`evaluateSolve()`).
       evaluate: (ops, { engine: ce, expression }) => {
         const solveOps = unknownAtEvaluation(ce, ops, expression);
         const eq = solveOps[0];
-        const unknowns = new Set(solveOps.slice(1).flatMap((s) => s.symbols));
-        if (eq !== undefined && callsImpureHostOperator(eq.canonical, unknowns))
+        const unknowns = new Set(
+          solveOps
+            .slice(1)
+            .flatMap((s) => (isFunction(s, 'Element') ? s.op1 : s).symbols)
+        );
+        if (eq !== undefined)
+          for (const name of solveUnknownNames(eq, [])) unknowns.add(name);
+        const impure = (x: Expression | undefined): boolean =>
+          x !== undefined && callsImpureHostOperator(x.canonical, unknowns);
+        if (
+          eq !== undefined &&
+          (impure(eq) ||
+            solveOps
+              .slice(1)
+              .some((s) => isFunction(s, 'Element') && impure(s.op2)))
+        )
           return ce._fn('Solve', [eq.canonical, ...solveOps.slice(1)]);
         return evaluateSolve(ce, solveOps);
       },

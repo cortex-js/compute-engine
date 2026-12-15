@@ -560,15 +560,24 @@ export function callsImpureHostOperator(
     // that its name resolves to (`readBinding()`).
     const bound = expr.isCanonical ? expr : expr.canonical;
     const binding = readBinding(bound);
-    if (binding !== undefined && 'operator' in binding)
-      return isImpureHostDefinition(binding.operator);
+    // A user function defined by a function literal is not an impure host
+    // definition: its literal is walked below.
+    if (
+      binding !== undefined &&
+      'operator' in binding &&
+      isImpureHostDefinition(binding.operator)
+    )
+      return true;
     const body =
       functionLiteralOfSymbol(expr) ??
       valueDefinitionOfOccurrence(expr)?.value ??
       (binding !== undefined && 'value' in binding
         ? binding.value.value
         : undefined);
-    return body !== undefined && callsImpureHostOperator(body, variables, seen);
+    // A number or string literal holds no call. A list is walked: its
+    // static type does not show an unevaluated call among its elements.
+    if (body === undefined || isNumber(body) || isString(body)) return false;
+    return callsImpureHostOperator(body, variables, seen);
   }
   if (!isFunction(expr)) return false;
   // A call boxed before its function was declared reads the definition
