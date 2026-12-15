@@ -2442,6 +2442,45 @@ describe('UNAPPLIED DERIVATIVE OF A NAME THAT IS NOT DECLARED (CE-1764)', () => 
     expect(json).toEqual(['Derivative', 'Pi']);
   });
 
+  test('a library constant is written as a call (CE-3027)', () => {
+    // Every engine declares `ExponentialE`, `ImaginaryUnit` and `NaN` as
+    // numbers, so `\exponentialE^{(4)}` reads as a power, also before an
+    // argument list.
+    for (const [expr, expected] of [
+      [
+        ['Derivative', 'ExponentialE', 4],
+        '\\operatorname{Derivative}(\\exponentialE, 4)',
+      ],
+      [
+        ['Derivative', 'ImaginaryUnit'],
+        '\\operatorname{Derivative}(\\imaginaryI)',
+      ],
+      [
+        ['Apply', ['Derivative', 'ImaginaryUnit', 4], 'x'],
+        '\\operatorname{Apply}(\\operatorname{Derivative}(\\imaginaryI, 4), x)',
+      ],
+      [
+        ['Apply', ['Derivative', 'NaN', 4], 'x'],
+        '\\operatorname{Apply}(\\operatorname{Derivative}(\\operatorname{NaN}, 4), x)',
+      ],
+      // Prime marks before an argument list read back for any name
+      [
+        ['Apply', ['Derivative', 'ExponentialE', 2], 'x'],
+        '\\exponentialE^{\\doubleprime}(x)',
+      ],
+    ] as [MathJsonExpression, string][]) {
+      const { latex, json } = lagrangeRoundTrip(expr);
+      expect(latex).toBe(expected);
+      expect(json).toEqual(expr);
+    }
+  });
+
+  test('the canonical derivative of e reads back (CE-3027)', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box(['Derivative', 'ExponentialE', 4]);
+    expect(ce.parse(e.latex).isSame(e)).toBe(true);
+  });
+
   test('a logarithm keeps the Lagrange text (CE-3025)', () => {
     for (const [expr, expected] of [
       [['Derivative', 'Ln', 4], '\\ln^{(4)}'],

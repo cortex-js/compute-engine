@@ -125,6 +125,15 @@
 
 ### Resolved Issues
 
+- **The LaTeX of a derivative of `e`, `i` or another library constant
+  reads back** (CE-3027). `Derivative(ExponentialE, 4)` was written
+  `\exponentialE^{(4)}`, which reads as a power of `e`;
+  `Derivative(ImaginaryUnit)` was written `\imaginaryI^{\prime}`, which
+  reads as `Prime(ImaginaryUnit)`. They are now written
+  `\operatorname{Derivative}(\exponentialE, 4)` and
+  `\operatorname{Derivative}(\imaginaryI)`, as the derivative of `\pi`
+  is.
+
 - **A sum of points of different sizes is typed as an error** (CE-2007).
   `(1, 2) - (1, 2, 3)` was typed
   `tuple<integer, integer, integer> | tuple<integer, integer>`, and its

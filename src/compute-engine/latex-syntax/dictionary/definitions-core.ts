@@ -5394,17 +5394,19 @@ function primeOrder(expr: MathJsonExpression): 1 | 2 | 3 | null {
 /**
  * True if the Lagrange text of the `Derivative` `expr` reads back as the same
  * derivative in every engine, followed by an argument list when `applied` is
- * true, alone otherwise. A constant that the LaTeX dictionary defines with an
- * entry other than a `symbol` entry is the exception (CE-3027).
+ * true, alone otherwise.
  *
  * - A name that the LaTeX dictionary defines with a `symbol` entry (`Pi`,
  *   written `\\pi`) never reads back: the superscript reads as an exponent.
+ * - A library constant (`DIFFERENTIAND_CONSTANTS`: `ExponentialE`,
+ *   `ImaginaryUnit`, `NaN`, ...) reads back only with prime marks and an
+ *   argument list (`\\imaginaryI^{\\prime}(x)`): every engine declares it
+ *   with a type that is not a function type, so `\\exponentialE^{(4)}` reads
+ *   as a power, also before an argument list, and `\\imaginaryI^{\\prime}`
+ *   as `Prime(ImaginaryUnit)`.
  * - Any other name that the LaTeX dictionary defines (`Sin`, written `\\sin`;
  *   `Ln`, written `\\ln`) is taken to be a library function:
- *   `\\sin^{\\prime}` and `\\ln^{(4)}` read back. The entry does not tell a
- *   function from a constant that has an entry of another kind: the
- *   derivative of `ExponentialE` is written `\\exponentialE^{(4)}`, which
- *   reads as a power (CE-3027).
+ *   `\\sin^{\\prime}` and `\\ln^{(4)}` read back.
  * - Any other name (`f`) reads back when an argument list follows it
  *   (`f^{(4)}(x)`). Alone, it reads back only when the engine declares it a
  *   function, which the serializer cannot see: `f^{\\prime}` reads as
@@ -5419,6 +5421,8 @@ function lagrangeReadsBack(
 ): boolean {
   const name = symbol(operand(expr, 1));
   if (name === null) return primeOrder(expr) !== null;
+  if (DIFFERENTIAND_CONSTANTS.has(name))
+    return applied && primeOrder(expr) !== null;
   const entry = serializer.dictionary.ids.get(name) as
     { kind?: string } | undefined;
   if (entry?.kind === 'symbol') return false;
@@ -9246,7 +9250,10 @@ function derivativeVariables(
   return result;
 }
 
-/** Symbols that are constants, not variables, in a differentiand. */
+/** Symbols that are constants, not variables, in a differentiand. Every
+ * engine declares them with a type that is not a function type, so the
+ * Lagrange text of their derivative does not read back
+ * (`lagrangeReadsBack()`). */
 const DIFFERENTIAND_CONSTANTS = new Set<string>([
   'Pi',
   'ExponentialE',
