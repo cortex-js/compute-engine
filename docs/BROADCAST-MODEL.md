@@ -397,7 +397,10 @@ Corollary rules for the strict regime:
     `If(c, Sin(L))`, `liftWholeRestrictions()` in
     `boxed-expression/boxed-function.ts`), so `\sin([1,2,3]\{0<t\})`,
     `2[1,2,3]\{0<t\}` and `[1,2,3]\{0<t\}+1` are `Missing` at
-    `t = -1`. When the condition is false, the other operands
+    `t = -1`. An operand that is a name whose value is a restriction is
+    read as that restriction: with `L := [1,2,3]\{0<t\}`, `2L` is
+    `If(0 < t, [2, 4, 6])`, and `Missing` at `t = -1`
+    (`namedOperand()`). When the condition is false, the other operands
     of the operator are not evaluated: `[1,2,3]\{t>0\} + [1,2,3,4]` at
     `t = -1` is `Missing`, not `incompatible-dimensions`. The conditions of
     all the restrictions of one call are evaluated, each once, before any of

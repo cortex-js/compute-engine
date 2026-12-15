@@ -10540,8 +10540,11 @@ export class BoxedFunction
       // whole, so an operator that maps over its operands lifts the guard
       // instead of zipping the restricted cells (`liftWholeRestrictions`).
       if (def._mapsEveryOperand || isUserFunctionDef(def)) {
-        const lifted = liftWholeRestrictions(this, def, (c) =>
-          c.evaluate(options)
+        const lifted = liftWholeRestrictions(
+          this,
+          def,
+          (c) => c.evaluate(options),
+          (x) => x.evaluate(exactOperandOptions(options))
         );
         if (lifted !== undefined) return lifted.evaluate(options);
       }
@@ -11946,8 +11949,11 @@ export class BoxedFunction
       // evaluate that cell the same way, with no end.
       const lifting =
         !afterLift && (def._mapsEveryOperand || isUserFunctionDef(def))
-          ? liftWholeRestrictionsAsync(this, def, (c) =>
-              c.evaluateAsync(options)
+          ? liftWholeRestrictionsAsync(
+              this,
+              def,
+              (c) => c.evaluateAsync(options),
+              (x) => x.evaluateAsync(exactOperandOptions(options))
             )
           : undefined;
       if (lifting !== undefined) {
@@ -14668,10 +14674,14 @@ function withEvaluatedRestriction(
 function liftWholeRestrictions(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition,
-  evaluateCondition: (c: Expression) => Expression
+  evaluateCondition: (c: Expression) => Expression,
+  readName: (name: Expression) => Expression
 ): Expression | undefined {
   if (PLANNED_RESTRICTION_CALLS.has(expr)) return undefined;
-  const plan = wholeRestrictionPlan(expr, def);
+  const reads = new Map<Expression, Expression>();
+  for (const { name, stored } of restrictedNames(expr))
+    reads.set(name, namedOperand(name, stored, readName(name)));
+  const plan = wholeRestrictionPlan(expr, def, reads);
   if (plan === undefined) return undefined;
   const values = plan.conditions.map(evaluateCondition);
   return applyWholeRestrictionPlan(expr, plan, values);
@@ -14686,19 +14696,37 @@ function liftWholeRestrictions(
  * context stack of an asynchronous evaluation in place only during a
  * synchronous part. The steps of `_computeValueAsyncUnabsorbed()` after this
  * one read the values of the operands, so they must run with that stack.
+ *
+ * A name whose value is a restriction is read with `readName`, which awaits
+ * the condition before it evaluates the collection, as the `If` handler
+ * does for a restriction written in place. Its stored value is read before
+ * any `await`, in the synchronous part.
  */
 function liftWholeRestrictionsAsync(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition,
-  evaluateCondition: (c: Expression) => Promise<Expression>
+  evaluateCondition: (c: Expression) => Promise<Expression>,
+  readName: (name: Expression) => Promise<Expression>
 ): Promise<Expression | undefined> | undefined {
   if (PLANNED_RESTRICTION_CALLS.has(expr)) return undefined;
-  const plan = wholeRestrictionPlan(expr, def);
-  if (plan === undefined) return undefined;
+  const names = restrictedNames(expr);
+  const finish = (
+    reads: ReadonlyMap<Expression, Expression>
+  ): Promise<Expression | undefined> | undefined => {
+    const plan = wholeRestrictionPlan(expr, def, reads);
+    if (plan === undefined) return undefined;
+    return (async () => {
+      const values: Expression[] = [];
+      for (const c of plan.conditions) values.push(await evaluateCondition(c));
+      return applyWholeRestrictionPlan(expr, plan, values);
+    })();
+  };
+  if (names.length === 0) return finish(new Map());
   return (async () => {
-    const values: Expression[] = [];
-    for (const c of plan.conditions) values.push(await evaluateCondition(c));
-    return applyWholeRestrictionPlan(expr, plan, values);
+    const reads = new Map<Expression, Expression>();
+    for (const { name, stored } of names)
+      reads.set(name, namedOperand(name, stored, await readName(name)));
+    return finish(reads);
   })();
 }
 
@@ -14718,21 +14746,34 @@ const PLANNED_RESTRICTION_CALLS = new WeakSet<Expression>();
  * position that is not lifted (`selections`), each with the index of its
  * condition in `conditions`. `undefined` when no operand is a restricted
  * collection with a condition of type `boolean`.
+ *
+ * An operand that is a name whose value is a restriction is replaced by its
+ * read in `reads` (`restrictedNames`, `namedOperand`): with
+ * `L := If(c, [1, 2, 3])`, `2L` is `If(c, 2[1, 2, 3])`, as
+ * `2 If(c, [1, 2, 3])` is.
  */
 function wholeRestrictionPlan(
   expr: BoxedFunction,
-  def: BoxedOperatorDefinition
+  def: BoxedOperatorDefinition,
+  reads: ReadonlyMap<Expression, Expression>
 ):
   | {
       ops: ReadonlyArray<Expression>;
       guards: number[];
       conditions: Expression[];
-      selections: { index: number; condition: number; value: Expression }[];
+      selections: {
+        index: number;
+        restriction: Expression;
+        condition: number;
+        value: Expression;
+      }[];
+      readNames: boolean;
     }
   | undefined {
   // Most calls have no restriction operand: exit before any allocation.
-  if (!expr.ops.some((op) => isFunction(op, 'If') && op.nops === 2))
-    return undefined;
+  const isCandidate = (op: Expression): boolean =>
+    reads.has(op) || (isFunction(op, 'If') && op.nops === 2);
+  if (!expr.ops.some(isCandidate)) return undefined;
   const guards: number[] = [];
   const conditions: Expression[] = [];
   const indexOf = (c: Expression): number => {
@@ -14741,6 +14782,7 @@ function wholeRestrictionPlan(
   };
   const selections: {
     index: number;
+    restriction: Expression;
     condition: number;
     value: Expression;
   }[] = [];
@@ -14749,29 +14791,91 @@ function wholeRestrictionPlan(
   const literal = lambdaLiteralOf(def);
   const partial =
     literal !== undefined && isPartialLambdaCall(literal, expr.ops);
+  // True when the read of a name replaced the name (`namedOperand`): the
+  // call is then rebuilt with the read, which is not read again.
+  let readNames = false;
   const ops = expr.ops.map((op, i) => {
-    const parts = restrictionParts(op);
+    if (!isCandidate(op)) return op;
+    const restriction = reads.get(op) ?? op;
+    if (restriction !== op) readNames = true;
+    const parts = restrictionParts(restriction);
     if (
       parts === undefined ||
-      op.isCollection !== true ||
+      restriction.isCollection !== true ||
       !parts.condition.type.matches('boolean')
     )
-      return op;
+      return restriction;
     if (!liftsRestrictionAt(def, i, !partial)) {
       if (isUserFunctionDef(def))
         selections.push({
           index: i,
+          restriction,
           condition: indexOf(parts.condition),
           value: parts.value,
         });
-      return op;
+      return restriction;
     }
     const k = indexOf(parts.condition);
     if (!guards.includes(k)) guards.push(k);
     return parts.value;
   });
-  if (guards.length === 0 && selections.length === 0) return undefined;
-  return { ops, guards, conditions, selections };
+  if (guards.length === 0 && selections.length === 0 && !readNames)
+    return undefined;
+  return { ops, guards, conditions, selections, readNames };
+}
+
+/**
+ * The operands of `expr` that are a name whose stored value is a
+ * restriction `If(c, v)` and that present as a collection, each with that
+ * stored value (`stored`). A test with no evaluation: the stored value is
+ * read without its value provider (a call to the host), and only for a
+ * name that presents as a collection. A name that is the operand twice
+ * (`L + L`) is listed once.
+ */
+function restrictedNames(
+  expr: BoxedFunction
+): { name: Expression; stored: Expression }[] {
+  const result: { name: Expression; stored: Expression }[] = [];
+  for (const op of expr.ops) {
+    if (!isSymbol(op) || op.isCollection !== true) continue;
+    if (result.some((x) => x.name === op)) continue;
+    const stored = op._valueWithoutProvider;
+    if (isFunction(stored, 'If') && stored.nops === 2)
+      result.push({ name: op, stored });
+  }
+  return result;
+}
+
+/**
+ * The operand that the plan reads for the name `name` of
+ * `restrictedNames`, whose stored value is `stored`, from `read`, the
+ * evaluation of the name.
+ *
+ * A name whose value is a restriction presents as the collection of its
+ * cells `If(c, v_i)`, as the restriction itself does, so it must be lifted
+ * too: otherwise the broadcast zips those cells, and `2L` with
+ * `L := If(c, [1, 2, 3])` gives `[NaN, NaN, NaN]` when `c` is false, where
+ * `2 If(c, [1, 2, 3])` gives `Missing`.
+ *
+ * The name is read by its own evaluation, not through its
+ * stored value: the read keeps the name when its `holdUntil` does not allow
+ * the substitution, and tests a value that its declared type admitted on
+ * overlap only. The read is exact: the call applies the numeric request,
+ * so that an operator such as `Floor` reads its exact operand. A read that
+ * holds the restriction (its condition is not decided) is that
+ * restriction. A read that is `Missing` is the restriction with a false
+ * condition, `If(False, v)`. Any other read (the collection, an error, the
+ * name itself) is the operand as it is: the call does not read the name
+ * again, so an effect of its value runs once.
+ */
+function namedOperand(
+  name: Expression,
+  stored: Expression,
+  read: Expression
+): Expression {
+  if (isSymbol(read, 'Missing') && isFunction(stored))
+    return name.engine._fn('If', [name.engine.False, stored.op2]);
+  return read;
 }
 
 /**
@@ -14791,15 +14895,15 @@ function applyWholeRestrictionPlan(
   values: ReadonlyArray<Expression>
 ): Expression | undefined {
   const ce = expr.engine;
-  let changed = plan.guards.length > 0;
+  let changed = plan.guards.length > 0 || plan.readNames;
   const ops = [...plan.ops];
-  for (const { index, condition, value } of plan.selections) {
+  for (const { index, restriction, condition, value } of plan.selections) {
     const c = values[condition];
     if (isSymbol(c, 'True')) ops[index] = value;
     else if (isSymbol(c, 'False')) ops[index] = ce.Missing;
     else {
-      const held = withEvaluatedRestriction(expr.ops[index], c);
-      if (held === expr.ops[index]) continue;
+      const held = withEvaluatedRestriction(restriction, c);
+      if (held === restriction) continue;
       ops[index] = held;
     }
     changed = true;
@@ -25558,6 +25662,16 @@ export function operandOptions(
   if (options === undefined || (options.materialization ?? false) === false)
     return options;
   return { ...options, materialization: false };
+}
+
+/** `operandOptions(options)` without the numeric request: the read of a
+ * name whose value is a restriction (`namedOperand`). */
+function exactOperandOptions(
+  options: Partial<EvaluateOptions> | undefined
+): Partial<EvaluateOptions> | undefined {
+  const operand = operandOptions(options);
+  if (!(operand?.numericApproximation ?? false)) return operand;
+  return { ...operand, numericApproximation: false };
 }
 
 /** Memoized per SIGNATURE TYPE object, as `BROADCAST_SLOT_PLANS` is: the
