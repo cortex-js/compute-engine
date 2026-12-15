@@ -24175,8 +24175,11 @@ function evaluateStringPreservingCollection(
   // check either: it is the length of a walk of the same source. A finite
   // node that is not enumerable (`Filter(Take(s, 2), keep)` with `s` an
   // unassigned string) can end its walk at once without noting a missed
-  // element, so it is not read.
-  const countIsAWalk = impureCountIsReadByWalk(expr);
+  // element, so it is not read. The same holds when the count of an operand
+  // is such a walk: the count of `Join("x", Filter("abcde", keep))` reads the
+  // count of its `Filter` operand.
+  const countIsAWalk =
+    impureCountIsReadByWalk(expr) || expr.ops.some(impureCountIsReadByWalk);
   const count = countIsAWalk ? undefined : expr.count;
   const hasFiniteCount =
     expr.isFiniteCollection === true &&

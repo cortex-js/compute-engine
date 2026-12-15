@@ -81,6 +81,13 @@
 
 ### Resolved Issues
 
+- **A predicate with side effects runs once per element when the last
+  elements of a filtered list or string are taken or dropped**, and when a
+  filtered string is joined to another (CE-3003). With `keep` counting its
+  calls, `let v = take(filter(characters("abcde"), keep), -2)` now calls
+  `keep` 5 times, not 34, and `let v = join("x", filter("abcde", keep))` 5
+  times, not 10.
+
 - **An exact comparison of two roots of high order is decided when the
   roots are close** (CE-2674). `\sqrt[6]{\sqrt{10}} <
   \sqrt[6]{\sqrt{10}+10^{-25}}` was `False`, and the `Max` of the two

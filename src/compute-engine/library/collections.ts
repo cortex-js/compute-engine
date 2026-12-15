@@ -20362,12 +20362,16 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // the source. When that length is not known or not finite, the walk
       // also yields nothing and the answer is `false` for the same reason
       // (see `negativeCountWindow`).
+      // Over a source whose count a walk reads and that is not transitively
+      // pure (`negativeCountOverImpureSource()`), the facets of a negative
+      // bound do not read the count: each read walks the source again.
       isEnumerable: (expr) => {
         if (!isFunction(expr)) return undefined;
         const bound = takeDropCount(expr.op1, expr.op2);
         if (bound === null) return false;
         if ((bound ?? 0) === 0) return true;
         if (bound !== undefined && bound < 0) {
+          if (negativeCountOverImpureSource(expr.op1)) return true;
           const window = negativeCountWindow(expr.op1, bound, 'Take');
           if (window === undefined) return false;
           if (window.length === 0) return true;
@@ -20379,7 +20383,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isEmpty: (expr) => {
         if (!isFunction(expr)) return undefined;
         const [xs, op2] = expr.ops;
-        if (xs.isEmptyCollection) return true;
+        // Read once: the emptiness of a `Filter` whose callback changes a
+        // variable applies the callback at each read.
+        const sourceIsEmpty = xs.isEmptyCollection;
+        if (sourceIsEmpty) return true;
         // The bound is read BEFORE the infinite-source branch: taking a
         // symbolic `n` from an infinite source is not known non-empty either
         // (`n = 0` makes it empty), so answering `false` there would be a
@@ -20390,6 +20397,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // A negative bound takes the last elements: empty only when the
         // source length is known and the selection holds no element.
         if (n < 0) {
+          // The last elements of a source that is not empty are not empty.
+          if (negativeCountOverImpureSource(xs)) return sourceIsEmpty;
           const window = negativeCountWindow(xs, n, 'Take');
           return window === undefined ? undefined : window.length === 0;
         }
@@ -20415,7 +20424,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // known, and its finiteness is not known either: answering `true`
         // would let a consumer read the empty walk as an empty collection.
         if (n !== undefined && n < 0)
-          return negativeCountWindow(expr.op1, n, 'Take') !== undefined
+          return negativeCountOverImpureSource(expr.op1) ||
+            negativeCountWindow(expr.op1, n, 'Take') !== undefined
             ? true
             : undefined;
         // A zero or positive finite bound caps the result at `n` elements, so
@@ -20434,9 +20444,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return finitenessOfSource(expr.op1);
       },
       // The walk and the read by position are shared with the asynchronous
-      // route (`takeCells`, `takeAtSteps`).
-      iterator: (expr) =>
-        takeCells(expr, undefined) as Iterator<Expression, undefined>,
+      // route (`takeCells`, `takeAtSteps`). The synchronous walk of a
+      // negative bound reads a source whose count a walk reads and that is
+      // not transitively pure by one walk
+      // (`negativeCountWalkOfImpureSource()`).
+      iterator: (expr) => takeOrDropIterator(expr, 'Take'),
       at: (expr, index) => runUnyielding(takeAtSteps(expr, index, undefined)),
       // On the asynchronous route, a `Take` whose source can apply an
       // operator that has only an `evaluateAsync` handler gives its
@@ -20503,11 +20515,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // the source. When that length is not known or not finite, the walk
       // also yields nothing and the answer is `false` for the same reason
       // (see `negativeCountWindow`).
+      // Over a source whose count a walk reads and that is not transitively
+      // pure, as for `Take` (`negativeCountOverImpureSource()`).
       isEnumerable: (expr) => {
         if (!isFunction(expr)) return undefined;
         const dropped = takeDropCount(expr.op1, expr.op2);
         if (dropped === null) return false;
         if (dropped !== undefined && dropped < 0) {
+          if (negativeCountOverImpureSource(expr.op1)) return true;
           const window = negativeCountWindow(expr.op1, dropped, 'Drop');
           if (window === undefined) return false;
           if (window.length === 0) return true;
@@ -20556,15 +20571,17 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // only when that length is known and finite. The same coherent
         // unknown applies when it is not.
         if (dropped !== undefined && dropped < 0)
-          return negativeCountWindow(expr.op1, dropped, 'Drop') !== undefined
+          return negativeCountOverImpureSource(expr.op1) ||
+            negativeCountWindow(expr.op1, dropped, 'Drop') !== undefined
             ? true
             : undefined;
         return finitenessOfSource(expr.op1);
       },
       // The walk and the read by position are shared with the asynchronous
-      // route (`dropCells`, `dropAtSteps`).
-      iterator: (expr) =>
-        dropCells(expr, undefined) as Iterator<Expression, undefined>,
+      // route (`dropCells`, `dropAtSteps`), and the synchronous walk of a
+      // negative count reads its source as for `Take`
+      // (`negativeCountWalkOfImpureSource()`).
+      iterator: (expr) => takeOrDropIterator(expr, 'Drop'),
       at: (expr, index) => runUnyielding(dropAtSteps(expr, index, undefined)),
       // On the asynchronous route, as `Take` (`positionalViewWalks()`).
       walkSteps: (expr, route) =>
@@ -32468,6 +32485,80 @@ function negativeCountWindow(
   return { start: 1, length: sourceLength - k };
 }
 
+/**
+ * True when the source `xs` of a `Take` or a `Drop` with a negative count
+ * has a count that a walk reads and is not transitively pure
+ * (`impureCountIsReadByWalk()`, a `Filter` whose predicate changes a
+ * variable), and is enumerable and finite. {@link negativeCountWindow} reads
+ * the count of the source, and the read by position walks the source from
+ * its start, and the element memo does not keep a walk whose callback
+ * changes a variable, so each read walked the source again:
+ * `take(filter(characters("abcde"), keep), -2)` called `keep` 34 times. The
+ * facets of such a view do not read the count, and its walk reads the
+ * source by one walk (`negativeCountWalkOfImpureSource()`).
+ */
+function negativeCountOverImpureSource(xs: Expression): boolean {
+  return (
+    impureCountIsReadByWalk(xs) &&
+    xs.isEnumerableCollection === true &&
+    xs.isFiniteCollection === true
+  );
+}
+
+/**
+ * The synchronous iterator of the `Take` or the `Drop` `expr`. Its count is
+ * read once, here, and given to the walk (`takeCells`, `dropCells`): the
+ * read of a count that is not a literal evaluates it.
+ */
+function takeOrDropIterator(
+  expr: Expression,
+  op: 'Take' | 'Drop'
+): Iterator<Expression, undefined> {
+  const bound = isFunction(expr) ? takeDropCount(expr.op1, expr.op2) : null;
+  return (negativeCountWalkOfImpureSource(expr, bound, op) ??
+    (op === 'Take'
+      ? takeCells(expr, undefined, bound)
+      : dropCells(expr, undefined, bound))) as Iterator<Expression, undefined>;
+}
+
+/**
+ * The synchronous walk of the `Take` or the `Drop` `expr` of count `n` (the
+ * value of `takeDropCount()`) when `n` is negative and
+ * {@link negativeCountOverImpureSource} is true of its source, or
+ * `undefined` for another view. The source is listed by one walk
+ * (`listedByOneWalk()`) and the elements are read from the list. When the
+ * list cannot be made (more than `maxCollectionSize` elements, a walk that
+ * gives up or misses elements), the source is read by position when its
+ * count is known, and otherwise the walk is empty and records that it missed
+ * elements (`noteIncompleteWalk()`), so that its consumer stays unevaluated:
+ * the facets answer that the view is enumerable and finite.
+ */
+function negativeCountWalkOfImpureSource(
+  expr: Expression,
+  n: number | undefined | null,
+  op: 'Take' | 'Drop'
+): Iterator<Expression, undefined> | undefined {
+  if (!isFunction(expr)) return undefined;
+  if (n === null || n === undefined || n >= 0) return undefined;
+  const xs = expr.op1;
+  if (!negativeCountOverImpureSource(xs)) return undefined;
+  const listed = listedByOneWalk(xs);
+  if (listed === undefined) {
+    if (negativeCountWindow(xs, n, op) !== undefined) return undefined;
+    noteIncompleteWalk();
+    return { next: () => ({ value: undefined, done: true }) };
+  }
+  const k = Math.min(-n, listed.length);
+  const selected =
+    op === 'Take'
+      ? listed.slice(listed.length - k)
+      : listed.slice(0, listed.length - k);
+  return (function* () {
+    yield* selected;
+    return undefined;
+  })();
+}
+
 /** Walk the source elements selected by {@link negativeCountWindow}, on
  * `route` (see `CallbackRoute`): on the asynchronous route each element is
  * read with the read by position of the source (`atSteps`). */
@@ -32704,13 +32795,19 @@ function* cycleAt(
  * `Filter`) is walked in order, as a lazy source with no count is: its
  * count is not read.
  */
-function takeCells(expr: Expression, route: CallbackRoute): ElementSteps {
+function takeCells(
+  expr: Expression,
+  route: CallbackRoute,
+  bound: number | undefined | null = isFunction(expr)
+    ? takeDropCount(expr.op1, expr.op2)
+    : null
+): ElementSteps {
   if (!isFunction(expr)) return noSteps();
-  // Number of elements to take. A symbolic bound has no indeterminate
-  // channel here (an iterator either yields or does not), so it yields
-  // nothing — the count/at facets report `undefined`, which is what keeps
-  // the expression from materializing at all.
-  const bound = takeDropCount(expr.op1, expr.op2);
+  // Number of elements to take (`bound`, read by the caller or here). A
+  // symbolic bound has no indeterminate channel here (an iterator either
+  // yields or does not), so it yields nothing — the count/at facets report
+  // `undefined`, which is what keeps the expression from materializing at
+  // all.
   if (bound === null) return noSteps();
   const count = bound ?? 0;
   // A negative count takes the last elements (see `negativeCountWindow`).
@@ -32855,11 +32952,15 @@ function walkAfter(
  * whose count would apply a callback (`facetsApplyAsyncOnlyOperator()`, a
  * `Filter`) is walked in order, and its count is not read.
  */
-function dropCells(expr: Expression, route: CallbackRoute): ElementSteps {
+function dropCells(
+  expr: Expression,
+  route: CallbackRoute,
+  dropped: number | undefined | null = isFunction(expr)
+    ? takeDropCount(expr.op1, expr.op2)
+    : null
+): ElementSteps {
   if (!isFunction(expr)) return noSteps();
-  const [xs, nExpr] = expr.ops;
-
-  const dropped = takeDropCount(xs, nExpr);
+  const xs = expr.op1;
   if (dropped === null) return noSteps();
   const n = dropped ?? 0;
   // A negative count drops the last elements (see
@@ -33531,13 +33632,15 @@ function* takeAtSteps(
 function takeCount(expr: Expression): number | undefined {
   if (!isFunction(expr)) return undefined;
   const [xs, op2] = expr.ops;
-  const count = xs.count;
-  if (count === undefined) return undefined;
   const bound = takeDropCount(xs, op2);
   if (bound === null) return undefined; // symbolic bound
   const n = bound ?? 0;
   // A negative count takes the last elements (see `negativeCountWindow`).
+  // The window reads the count of the source itself: a second read walks
+  // a source whose count a walk reads again.
   if (n < 0) return negativeCountWindow(xs, n, 'Take')?.length;
+  const count = xs.count;
+  if (count === undefined) return undefined;
   if (!Number.isFinite(n)) return Infinity;
   // A source count that is not a safe integer (a `bigint`) is larger than
   // every safe integer `n`, so the first `n` elements are all present.

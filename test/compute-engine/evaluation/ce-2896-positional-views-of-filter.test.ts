@@ -194,6 +194,51 @@ describe('CE-2962: a filter of a string applies the callback once per character'
 });
 
 //
+// CE-3003. A negative count of `Take` or `Drop` takes or drops the last
+// elements, which needs the count of the source. Each facet of the view
+// read that count, and the walk read each element by position: each read
+// walked the `Filter` again, and `take(filter(characters("abcde"), keep),
+// -2)` called `keep` 34 times. The string step of `Join` read the count of
+// its `Filter` operand and then walked it: `join("x", filter("abcde", keep))`
+// called `keep` 10 times.
+//
+describe('CE-3003: the last elements of a filter, and a join of a filtered string, apply the callback once per element', () => {
+  test.each<[string, string, string]>([
+    // The witness of the issue.
+    [
+      'take(filter(characters("abcde"), keep), -2)',
+      'j != "a"',
+      '(["d","e"], 5)',
+    ],
+    ['take(filter("abcde", keep), -2)', 'j != "a"', '("de", 5)'],
+    ['join("x", filter("abcde", keep))', 'j != "a"', '("xbcde", 5)'],
+    [
+      'drop(filter(characters("abcde"), keep), -2)',
+      'j != "a"',
+      '(["b","c"], 5)',
+    ],
+    ['drop(filter("abcde", keep), -2)', 'j != "a"', '("bc", 5)'],
+    // A count past the length is clamped.
+    ['take(filter(1..5, keep), -9)', 'j > 1', '([2,3,4,5], 5)'],
+    ['drop(filter(1..5, keep), -9)', 'j > 1', '([], 5)'],
+    // No element passes.
+    ['take(filter(1..3, keep), -2)', 'false', '([], 3)'],
+    // A consumer reads the view once.
+    ['sum(take(filter(1..5, keep), -2))', 'j > 1', '(9, 5)'],
+    ['length(take(filter(1..5, keep), -2))', 'j > 1', '(2, 5)'],
+    // The emptiness stops the walk at the first element that passes.
+    ['isEmpty(take(filter(1..5, keep), -2))', 'j > 1', '("False", 2)'],
+    [
+      'join(filter("abcde", keep), "x", filter("ab", keep))',
+      'j != "a"',
+      '("bcdexb", 7)',
+    ],
+  ])('let v = %s with keep(j) = %s', (view, predicate, expected) => {
+    expect(run(`let v = ${view}; (v, calls)`, predicate)).toBe(expected);
+  });
+});
+
+//
 // CE-2964. A full materialization from JavaScript
 // (`evaluate({ materialization: true })`) of a view whose count is read by a
 // walk of a `Filter` read the emptiness and the count of the view, and then
@@ -232,6 +277,9 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
     ['Filter', (f) => f, '[1,2,3,4,5]', '5'],
     ['Take(f, 9)', (f) => ['Take', f, 9], '[1,2,3,4,5]', '5'],
     ['Slice(f, -2, -1)', (f) => ['Slice', f, -2, -1], '[4,5]', '5'],
+    // CE-3003: a negative count.
+    ['Take(f, -2)', (f) => ['Take', f, -2], '[4,5]', '5'],
+    ['Drop(f, -2)', (f) => ['Drop', f, -2], '[1,2,3]', '5'],
     ['Drop(f, 2)', (f) => ['Drop', f, 2], '[3,4,5]', '5'],
     ['Rest(f)', (f) => ['Rest', f], '[2,3,4,5]', '5'],
     ['Reverse(f)', (f) => ['Reverse', f], '[5,4,3,2,1]', '5'],
@@ -274,6 +322,17 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
     );
     expect(value).toBe('[1,...]');
     expect(Number(calls)).toBeLessThan(1100);
+  });
+
+  // CE-3003: the last elements are not known when the walk gives up, so the
+  // view stays lazy.
+  test('the last elements of a walk that gives up at the iteration limit', () => {
+    const [value] = materialize(
+      (f) => ['Take', f, -2],
+      ['Or', ['Equal', 'j', 1], ['Greater', 'j', 2999]],
+      ['Range', 1, 3000]
+    );
+    expect(value).toMatch(/^Take\(Filter\(/);
   });
 
   // The view, materialized in full on `route` (`evaluate()` or
