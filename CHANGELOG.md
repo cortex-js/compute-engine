@@ -134,6 +134,14 @@
 
 ### Resolved Issues
 
+- **A list type with a length whose cell type is an alias that reaches
+  another alias by many paths parses in milliseconds** (CE-3041). With
+  `V{n}` an alias of `A{n} | B{n}`, and `A{n}` and `B{n}` both naming
+  `V{n-1}`, `ce.type("list<V20^2>")` took about 2 seconds, and the time
+  doubled with each level, because the check that its cells cannot be
+  lists walked the definition of `V0` once for each path. It now walks it
+  once, also when `V0` is in a cycle of aliases.
+
 - **A predicate with side effects runs once per element when a filtered
   collection is joined to another or extended by `append`** (CE-3033). With
   `keep` counting its calls,

@@ -139,6 +139,72 @@ describe('CE-2984: a forward reference as the cell type of a list with dimension
     expect(Date.now() - start).toBeLessThan(30_000);
   }, 60_000);
 
+  test('CE-3041: a cell type that reaches an alias by many paths is checked in a bounded time', () => {
+    // `Vn` reaches `V0` by 2^n paths. A walk of each path took about 2
+    // seconds at depth 20, and the time doubles with each level.
+    const graph = (v0: string): ComputeEngine => {
+      const ce = new ComputeEngine();
+      declare(ce, 'V0', v0);
+      for (let n = 1; n <= 30; n++) {
+        declare(ce, `A${n}`, `V${n - 1}`);
+        declare(ce, `B${n}`, `V${n - 1} | integer`);
+        declare(ce, `V${n}`, `A${n} | B${n}`);
+      }
+      return ce;
+    };
+    const start = Date.now();
+    expect(graph('integer').type('list<V30^2>').toString()).toBe('list<V30^2>');
+    expect(() => graph('integer | list<integer>').type('list<V30^2>')).toThrow(
+      /cannot be lists|can be a list/
+    );
+    // A cycle of aliases below the graph: every path meets `V0` again.
+    const cyclic = graph('integer | type W');
+    declare(cyclic, 'W', 'V0 | integer');
+    expect(cyclic.type('list<V30^2>').toString()).toBe('list<V30^2>');
+    const refused = graph('integer | type W');
+    declare(refused, 'W', 'V0 | list<integer>');
+    expect(() => refused.type('list<V30^2>')).toThrow(
+      /cannot be lists|can be a list/
+    );
+    // A guard against a hang only: the work takes milliseconds.
+    expect(Date.now() - start).toBeLessThan(30_000);
+  }, 60_000);
+
+  test('CE-3041: a walk that skips an application of a generic alias on the path is not remembered', () => {
+    // `P` walks `H` below `G<integer>`, and skips `G<list<integer>>` there;
+    // the arm `H` must walk `H` again and find the list.
+    expect(
+      errors(
+        new ComputeEngine(),
+        'type alias a = list<(type P | type H)^2>\ntype alias P = type G<integer>\ntype alias H = type G<list<integer>>\ntype alias G<T> = T | type H\n1'
+      ).join()
+    ).toMatch(/can be a value of the type alias `G`/);
+  });
+
+  test('CE-3041: a walk below a generic alias that skips an alias of its path is not remembered', () => {
+    // The arm `P` walks `D` with `G<integer>` and `N` on the path, and skips
+    // `N` there; the walk of `N` then skips `G<…>`. The arm `D` must walk
+    // `D` again, and reach `G<…>` through `N`.
+    const graph =
+      'type alias P = type G<integer>\ntype alias D = type N | integer\ntype alias G<T> = T | type N\n';
+    expect(
+      errors(
+        new ComputeEngine(),
+        'type alias a = list<(type P | type D)^2>\n' +
+          graph +
+          'type alias N = type D | type G<list<integer>>\n1'
+      ).join()
+    ).toMatch(/can be a value of the type alias `N`/);
+    // The forward reference `F` is reached only through `G<…>` below `N`.
+    expect(
+      errors(
+        new ComputeEngine(),
+        graph +
+          'type alias N = type D | type G<type F>\ntype alias a = list<(P | D)^2>\ntype alias F = list<integer>\n1'
+      ).join()
+    ).toMatch(/can be a value of the type alias `F`/);
+  });
+
   test('an alias of another forward reference passes the use on', () => {
     const ce = new ComputeEngine();
     declare(ce, 'a', 'list<type e^2>');

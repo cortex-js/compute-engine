@@ -494,42 +494,99 @@ export function cellTypeMayCarryDimensions(
   seenAliases?: ReadonlySet<string>,
   unfold: (ref: TypeReference) => Type | undefined = (ref) => ref.def
 ): boolean {
-  if (typeof t === 'string') return !LIST_FAMILY_NAMES.has(t);
-  switch (t.kind) {
-    case 'list':
-    case 'collection':
-    case 'indexed_collection':
-    case 'broadcastable':
-      return false;
-    case 'union':
-    case 'intersection':
-      return t.types.every((x) =>
-        cellTypeMayCarryDimensions(x, seenAliases, unfold)
-      );
-    case 'reference': {
-      // An alias denotes the same values as its definition, so the rule
-      // applies to the definition: after `Row` is declared as an alias of
-      // `vector<integer^3>`, `list<Row^2>` is refused as
-      // `list<vector<integer^3>^2>` is. A nominal type is opaque (it is not
-      // a subtype of its definition), so a nominal reference is accepted.
-      // An alias with no definition yet (a forward reference) is accepted,
-      // and a recursive alias stops at its second visit.
-      if (!t.alias || t.def === undefined) return true;
-      if (seenAliases?.has(t.name)) return true;
-      const def = unfold(t);
-      if (def === undefined) return true;
-      return cellTypeMayCarryDimensions(
-        def,
-        new Set([...(seenAliases ?? []), t.name]),
-        unfold
-      );
+  // The aliases of the current path, by name, each with its definition when
+  // it is a reference without type arguments.
+  const path = new Map<string, Type | undefined>(
+    [...(seenAliases ?? [])].map((name) => [name, undefined])
+  );
+  // The number of entries of `path` with no definition: applications of
+  // generic aliases, and the names of `seenAliases`.
+  let applications = path.size;
+  // The definitions of the aliases without type arguments whose walk is
+  // complete and accepted, as in `referencesWithoutDefinition`. A graph of
+  // aliases that reach one alias by two paths (`type alias V2 = A2 | B2`,
+  // where `A2` and `B2` both name `V1`) walks the definition of `V1` once,
+  // not once for each path: a walk of each path takes a time exponential in
+  // the depth of the graph. A refusal needs no entry: it ends the walk.
+  const done = new Set<Type>();
+
+  // `Walk.PathDependent` is an acceptance that skipped an application of a
+  // generic alias because the path held an alias of the same name: it
+  // depends on the path, so the definitions that hold it are not marked as
+  // done, and a graph of generic applications still walks each path.
+  const walk = (t: Type): Walk => {
+    if (typeof t === 'string')
+      return LIST_FAMILY_NAMES.has(t) ? Walk.Refused : Walk.Accepted;
+    switch (t.kind) {
+      case 'list':
+      case 'collection':
+      case 'indexed_collection':
+      case 'broadcastable':
+        return Walk.Refused;
+      case 'union':
+      case 'intersection': {
+        let result = Walk.Accepted;
+        for (const x of t.types) {
+          const r = walk(x);
+          if (r === Walk.Refused) return r;
+          if (r === Walk.PathDependent) result = r;
+        }
+        return result;
+      }
+      case 'reference': {
+        // An alias denotes the same values as its definition, so the rule
+        // applies to the definition: after `Row` is declared as an alias of
+        // `vector<integer^3>`, `list<Row^2>` is refused as
+        // `list<vector<integer^3>^2>` is. A nominal type is opaque (it is
+        // not a subtype of its definition), so a nominal reference is
+        // accepted. An alias with no definition yet (a forward reference)
+        // is accepted, and a recursive alias stops at its second visit.
+        if (!t.alias || t.def === undefined) return Walk.Accepted;
+        const key = t.args === undefined ? t.def : undefined;
+        if (path.has(t.name)) {
+          // The same definition without type arguments is being walked on
+          // the path, and its walk decides: a refusal ends the whole walk,
+          // and an acceptance holds for this visit too. So the skip does not
+          // depend on the path, when no application of a generic alias is on
+          // the path: such an application can end the walk of that
+          // definition with a skip that depends on the path, and the
+          // acceptance of this visit then holds on this path only. A skip of
+          // another application of a generic alias depends on the path too
+          // (`G<list<integer>>` skipped below `G<integer>`).
+          return key !== undefined &&
+            applications === 0 &&
+            path.get(t.name) === key
+            ? Walk.Accepted
+            : Walk.PathDependent;
+        }
+        if (key !== undefined && done.has(key)) return Walk.Accepted;
+        const def = unfold(t);
+        if (def === undefined) return Walk.Accepted;
+        path.set(t.name, key);
+        if (key === undefined) applications += 1;
+        const result = walk(def);
+        if (key === undefined) applications -= 1;
+        path.delete(t.name);
+        if (result === Walk.Accepted && key !== undefined) done.add(key);
+        return result;
+      }
+      default:
+        // A tuple, record, object, dictionary, set, signature, symbol,
+        // expression, numeric range, literal, type variable, reference or
+        // negation holds no list.
+        return Walk.Accepted;
     }
-    default:
-      // A tuple, record, object, dictionary, set, signature, symbol,
-      // expression, numeric range, literal, type variable, reference or
-      // negation holds no list.
-      return true;
-  }
+  };
+
+  return walk(t) !== Walk.Refused;
+}
+
+/** The result of the walk of `cellTypeMayCarryDimensions`. */
+const enum Walk {
+  Refused,
+  Accepted,
+  /** Accepted, but only because an alias on the path was skipped. */
+  PathDependent,
 }
 
 /**
@@ -553,8 +610,9 @@ export function referencesWithoutDefinition(
   unfold: (ref: TypeReference) => Type | undefined = (ref) => ref.def
 ): TypeReference[] {
   const found: TypeReference[] = [];
-  // The aliases of the current path, by name.
-  const path = new Set<string>();
+  // The aliases of the current path, by name, each with its definition when
+  // it is a reference without type arguments.
+  const path = new Map<string, Type | undefined>();
   // The definitions of the aliases without type arguments whose walk is
   // complete. A graph of aliases that reach one alias by two paths
   // (`type alias V2 = A2 | B2`, where `A2` and `B2` both name `V1`) walks the
@@ -562,11 +620,15 @@ export function referencesWithoutDefinition(
   // a time exponential in the depth of the graph.
   const done = new Set<Type>();
 
-  // Return false when the walk skipped an alias because the path held an
-  // alias of the same name: the result of such a walk depends on the path,
-  // so the definitions that hold it are not marked as done. A graph whose
-  // paths each meet such a skip (a cycle of aliases below the graph), and a
-  // graph of generic applications, which have no key, still walk each path.
+  // Return false when the walk skipped an application of a generic alias
+  // because the path held an alias of the same name: the result of such a
+  // walk depends on the path, so the definitions that hold it are not marked
+  // as done, and a graph of generic applications, which have no key, still
+  // walks each path. A skip of the same definition without type arguments
+  // (a cycle of aliases) is complete when no application of a generic alias
+  // is on the path: the walk of that definition on the path collects its
+  // references (as in `cellTypeMayCarryDimensions`).
+  let applications = 0;
   const walk = (t: Type): boolean => {
     if (typeof t === 'string') return true;
     if (t.kind === 'union' || t.kind === 'intersection') {
@@ -582,13 +644,18 @@ export function referencesWithoutDefinition(
     if (!t.alias) return true;
     // The guard holds the aliases of the current path only, so that two arms
     // that apply one generic alias to different arguments are both walked.
-    if (path.has(t.name)) return false;
     const key = t.args === undefined ? t.def : undefined;
+    if (path.has(t.name))
+      return (
+        key !== undefined && applications === 0 && path.get(t.name) === key
+      );
     if (key !== undefined && done.has(key)) return true;
     const def = unfold(t);
     if (def === undefined) return true;
-    path.add(t.name);
+    path.set(t.name, key);
+    if (key === undefined) applications += 1;
     const complete = walk(def);
+    if (key === undefined) applications -= 1;
     path.delete(t.name);
     if (complete && key !== undefined) done.add(key);
     return complete;
