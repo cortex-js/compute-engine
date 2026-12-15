@@ -4677,7 +4677,13 @@ tuple, the discharges of `absent()`.
   result that settles no IR type and is not nominal (`-> tuple`,
   `-> collection`) is replaced by the static type of the body when that type is
   narrower (`bodyResult()`; CE-2716): `-> tuple` over the body `(t, 2 * t)` is
-  the point `tuple<real, real>`. In the `bigint` mode, a declared `-> real` or
+  the point `tuple<real, real>`. On JavaScript, `define()` checks the
+  lowered value against a plain `-> real` and retains a proved integer
+  lane if no recursive call depends on the declaration. Both use a JS
+  number. An open result also accepts a numeric matrix with a fixed
+  inner dimension or a flat string list. An explicit string list goes
+  through the usual list length and lane checks.
+  In the `bigint` mode, a declared `-> real` or
   `-> complex` over a body of a numeric type is `number`: the body decides its
   lane (CE-2726); a constrained type (`-> real<0..5>`) keeps its declaration. A
   local whose stated type no branch of `Declare` lowers (`number`, `any`,
@@ -4692,6 +4698,11 @@ tuple, the discharges of `absent()`.
   holds that type (`typeToString()`: the nominal type, the field names, and the
   IR type and the tuple mark of each field), so two calls of records of one IR
   type call one function and two calls of records of two types two.
+  On JavaScript `heldArgument()` uses the complete record layout at an
+  unannotated parameter even if inference only saw one field. It also
+  keys a whole fixed numeric matrix by lane and both dimensions at an
+  unannotated or `any` parameter. `checkCycle()` declines a new matrix
+  shape on a cycle before creating another specialization.
   On JavaScript a stated structural tuple or record parameter can use this
   specialization when `staticProves()` establishes the declared type and
   the argument is a positional record or dictionary respectively. Use the

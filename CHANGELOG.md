@@ -2,6 +2,14 @@
 
 ### New Features
 
+- **JavaScript compiles more calls with broad or omitted types** (#638).
+  An unannotated parameter can take mixed tuples, dictionaries and
+  fixed-size numeric matrices of different shapes at different calls.
+  Functions can return string lists and fixed-width numeric matrices
+  through an open result type. A nonrecursive function declared to
+  return `real` can feed an integer parameter when its body proves
+  the result is an integer.
+
 - **JavaScript preserves recursive trees in tuples and dictionaries**
   (#638). A function can return a tree alongside a cost, and a caller
   can pass the extracted tree to another function. Branches and folds

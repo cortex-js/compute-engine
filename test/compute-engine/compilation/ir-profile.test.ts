@@ -1956,6 +1956,10 @@ describe('a list argument of a user function of scalar parameters: the function 
     expect(value.hi).toBeGreaterThanOrEqual(15);
   });
 
+  test('a list argument bound whole can yield a matrix', () => {
+    againstInterpreter(e, ['two', ['List', 1, 'x']], points);
+  });
+
   test('one function for a call with a list and a call with a scalar, in either order, and for lists of two lengths', () => {
     for (const json of [
       ['List', ['Sum', ['f', ['List', 1.5, 'x']]], ['f', 'x']],
@@ -2058,7 +2062,6 @@ describe('a list argument of a user function of scalar parameters: the function 
     ['a nested list (the interpreter maps to the leaves)', ['f', ['List', ['List', 1.5, 2.25], ['List', 3.5, 'x']]], /a list argument of `f` that is not a flat list/],
     ['a tuple at a parameter of reals (the interpreter: an error)', ['twice', ['Tuple', 1.5, 'x']], /a sub-expression of the static type error/],
     ['a list of points', ['twice', ['List', ['Tuple', 1, 'x'], ['Tuple', 3, 4]]], /a list argument of `twice` \(the interpreter maps the function over the list\)/],
-    ['a function whose result is a list (a list of lists)', ['two', ['List', 1, 'x']], /a body of `two` that is not a scalar, a point, or a list of numbers, booleans or points/],
     ['a recursive call', ['rec', 'x'], /a list argument of a recursive call of `rec`/],
     ['a list of booleans bound whole (the interpreter: an error)', ['f', ['List', 'True', ['Less', 'x', 0]]], /a sub-expression of the static type error/],
   ])('%s declines', (_, json, cause) => {
@@ -2352,6 +2355,7 @@ describe('a user function of no stated result whose body is a list: the shape of
   test('values against the interpreter on JavaScript', () => {
     for (const json of [
       ['two', 'x', 'y'],
+      ['At', ['nest', 'x'], 1],
       ['PointX', ['V', 'x', 'y']],
       R,
       ['f', 'x', 'y'],
@@ -2415,7 +2419,6 @@ describe('a user function of no stated result whose body is a list: the shape of
   test.each([
     ['a recursive function', ['At', ['rl', 'x', 'y'], 1], /a recursive call of `rl`, which has no declared result type/],
     ['a body of two shapes', ['At', ['un', 'x'], 1], /read by an operator: test its type first/],
-    ['a list of lists', ['At', ['nest', 'x'], 1], /a body of `nest` that is not a scalar, a point, or a list of numbers, booleans or points \(a result of no stated type\)/],
   ])('%s declines', (_, json, cause) => {
     expect(message(json)).toMatch(cause);
   });

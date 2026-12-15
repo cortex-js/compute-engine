@@ -1481,6 +1481,13 @@ P3; `compilation/ir/README.md`, "User functions"):
   `[2, 4]` for `P = (1, 2)`. With `g := t ↦ Sum(t)`, `g(L)` is `2` for
   `L = [1, -2, 3]`. When the body reads the parameter only point-wise and
   has no effect, the code is a loop over the elements, with the same value.
+  On JavaScript, `function read(v) { v[2] }` can take both `(true,n)`
+  and `("a",n)`. Each call supplies the full layout even when the body
+  only reads one field. Dictionary keys and their order also come from
+  the argument. A fixed numeric matrix at an unannotated or `any`
+  parameter binds whole, with a specialization for each element lane
+  and pair of dimensions. A recursive call that would introduce a new
+  matrix shape declines.
 - P2: a parameter of another declared type is strict. A list at
   `(x: real) ↦ x + 1` is a call of the static type `error` (the interpreter
   gives an `incompatible-type` error), and the compilation declines with
@@ -3752,7 +3759,18 @@ the body is narrower, the compiled function has the type of the body, as with
 no declared result: `function f(t: real) -> tuple { (t, 2 * t) }` returns a
 point of two reals. A declared result that states a numeric type (`-> real`,
 `-> list<real>`, `-> tuple<real, real>`) or names a type (`-> Point`) keeps
-its type, except in the `bigint` mode, which computes no real value: there a
+its type with two exceptions.
+
+On JavaScript, after checking a plain `-> real` declaration, the compiler
+keeps a scalar integer proved by the lowered body of a nonrecursive
+function. An integer parameter can therefore accept the result of
+`function next(n: integer) -> real { n + 1 }`. The public signature stays
+the same. A complex declaration still selects complex arithmetic, so
+`sqrt` of a declared complex result of −1 gives i. An open result such
+as `-> any` can also carry a numeric matrix of fixed width or a flat list
+of strings. A declared `list<string>` still requires string elements.
+
+The `bigint` mode computes no real value. There a
 declared `-> real` (or `-> complex`) over a body of a numeric type states no
 lane, and the body decides (a constrained type such as `-> real<0..5>` keeps
 its declaration), so

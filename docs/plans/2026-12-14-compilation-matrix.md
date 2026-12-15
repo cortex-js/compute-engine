@@ -814,3 +814,17 @@ were rejected as static errors. A recursive real result kept its declared
 representation. Start with the checked real-to-integer case and handle
 the additional list results independently. Preserve nominal identities,
 constraints and any representation already assumed by a recursive call.
+
+### Combined implementation
+
+With IR checks enabled, the argument and result changes together match
+52/52 partial annotations (from 35), 36/36 tree fields (from 34), 90/99
+parameter cases (from 87) and 151/152 result cases (from 128). The
+complex case above still declines. The other six grids retain their
+counts. These grids overlap and measure examples, not usage frequency.
+
+Four calls to `function use(v) { v[2][2] }` with two 2×2 matrices, one
+2×3 and one 3×2 use three layouts. In the generated JavaScript the two
+2×2 reads folded into the caller and the other sizes emitted one helper
+each. A recursive call can reuse an existing shape. A new shape on a
+cycle declines to bound specialization.

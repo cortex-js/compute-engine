@@ -895,10 +895,17 @@ function signatureTypes(
           (typeof written === 'object' &&
             written.kind === 'signature' &&
             loose(present(written.result)))));
-  // A list of reals, integers or booleans: the type of the body, whose
-  // length can be a value of the body; or a tuple of them (a point), whose
-  // body is a tuple; or a list of points (`tuple` is the axis of the mark).
-  const ir = r === undefined ? undefined : tupleOrInputType(r);
+  // A flat list (including strings on JS) can have a length computed
+  // by the body. A point or list of points keeps its tuple axis.
+  const ir =
+    r === undefined
+      ? undefined
+      : javascript &&
+          typeof r === 'object' &&
+          r.kind === 'list' &&
+          r.elements === 'string'
+        ? inputType(r, wide, true)
+        : tupleOrInputType(r);
   const tuple = r === undefined ? undefined : tupleAxis(r);
   // inputType permits a run-time length only on the outer axis. The
   // existing list result check can therefore verify every row's width.
@@ -1318,6 +1325,23 @@ export function functionLowering(
     const p = sig.params[i];
     const v = args?.[i];
     const op = ops[i];
+    // P1: a read such as v[2] can infer tuple<unknown, integer>.
+    // The argument supplies the complete layout, including unused fields.
+    if (javascript && v !== undefined) {
+      const t = type(v);
+      if (sig.untypedAt[i] && isRecord(t) && t.head !== 'List') return t;
+      // A fixed matrix binds whole. Its lane and both dimensions enter
+      // the function key, so a later call can have a different size.
+      if (
+        (sig.untypedAt[i] || sig.declaredTypes[i] === 'any') &&
+        t.shape.length === 2 &&
+        (t.lane === 'integer' || t.lane === 'real') &&
+        t.shape.every((n) => typeof n === 'number') &&
+        !cx.tuples.has(v) &&
+        !sig.mapsAt(i, false, listPositions(ops))
+      )
+        return t;
+    }
     const h = held(p, v, op, name && `${name}#${i}`);
     if (
       h !== undefined ||
@@ -1751,7 +1775,7 @@ export function functionLowering(
    *  a record: the type of a record on a cycle is a fixed point that the
    *  lowering does not compute (and a record that grows at each call
    *  would lower a new function at each). */
-  const recordCycle = (
+  const checkCycle = (
     e: Fn,
     on: UserFunction[],
     sig?: ReturnType<typeof signatureTypes>,
@@ -1761,15 +1785,26 @@ export function functionLowering(
     const stack = [...lowering];
     const from = Math.min(...on.map((f) => stack.indexOf(f)));
     const cycle = stack.slice(from);
-    if (
-      cycle.some((f) => f.record) ||
-      (sig !== undefined &&
-        sig.params.some((p, i) => held(p, args?.[i])?.lane === 'record'))
-    )
+    const incoming = sig?.params.map((_, i) =>
+      heldArgument(sig, i, args, e.ops, '')
+    );
+    if (cycle.some((f) => f.record) || incoming?.some((t) => t?.lane === 'record'))
       decline(
         e,
         `a recursive call of \`${e.operator}\`, on a cycle of calls with a record parameter or result (the type of a record on a cycle of calls is not computed)`
       );
+    // A matrix that grows at each call would keep creating new functions.
+    incoming?.forEach((t, i) => {
+      if (
+        t?.shape.length === 2 &&
+        !on.some((f) =>
+          f.params[i]?.shape.length === 2 &&
+          f.params[i].shape[0] === t.shape[0] &&
+          f.params[i].shape[1] === t.shape[1]
+        )
+      )
+        decline(e, `a recursive call of \`${e.operator}\` with a different matrix shape`);
+    });
   };
   /** The functions being lowered, by the name of their head: a call of
    *  that name in the body is the recursive call (its node can be bound
@@ -2054,6 +2089,12 @@ export function functionLowering(
       // or a colour): the parameter has the type of the argument, and the
       // function is lowered once per such type (`laneKey()`).
       const h = heldArgument(sig, i, args, e.ops, e.operator);
+      if (
+        h?.shape.length === 2 &&
+        typeof h.shape[0] === 'number' &&
+        typeof h.shape[1] === 'number'
+      )
+        return { lane: h.lane, shape: [h.shape[0], h.shape[1]], taken: names[i] };
       if (h === undefined && 'array' in declared && declared.array)
         decline(
           e,
@@ -2632,6 +2673,15 @@ export function functionLowering(
         const recordList = t.lane === 'record' && t.shape.length === 1;
         const unconstrained =
           r === undefined || r === 'unknown' || r === 'any' || r === 'value';
+        // An open result can keep a matrix's fixed width. Only the
+        // outer length can cross a call as a run-time value.
+        const openMatrix =
+          javascript &&
+          unconstrained &&
+          axis === undefined &&
+          t.shape.length === 2 &&
+          typeof t.shape[1] === 'number' &&
+          (t.lane === 'integer' || t.lane === 'real');
         const listed: typeof shaped =
           shaped ??
           (unconstrained && t.shape.length > 0 && axis !== 0 && !recordList
@@ -2641,9 +2691,11 @@ export function functionLowering(
           listed &&
           (axis === 0 ||
             (listed.numeric && (axis !== undefined || t.lane === 'boolean')) ||
-            t.shape.length !== (axis === 1 ? 2 : 1) ||
+            t.shape.length !== (axis === 1 || openMatrix ? 2 : 1) ||
             t.shape[1] !== (listed.point ?? t.shape[1]) ||
             (!(unconstrained && t.lane === 'sum') &&
+              !(javascript && unconstrained && axis === undefined &&
+                t.lane === 'string') &&
               !['real', 'integer', axis ? '' : 'boolean'].includes(t.lane)) ||
             (listed.length !== undefined &&
               !sameShape([t.shape[0]], [listed.length], cx.constant)))
@@ -2721,6 +2773,19 @@ export function functionLowering(
             literal,
             `a body of \`${e.operator}\` that is not \`${typeToString(fn.result)}\``
           );
+        // Both lanes use a JS number. Once the body satisfies the
+        // declaration, keep its integer lane for callers. A recursive
+        // call already relies on the result it took from the signature.
+        if (
+          javascript &&
+          r === 'real' &&
+          fn.result?.lane === 'real' &&
+          type(v).lane === 'integer' &&
+          fn.recursive.length === 0 &&
+          !fn.guess &&
+          !fn.assumed
+        )
+          fn.result = scalarType('integer');
         // A colour result: of the space of the body (`IRType.space`).
         if (fn.result?.lane === 'color' && type(v).lane === 'color')
           fn.result = type(v);
@@ -3133,6 +3198,7 @@ export function functionLowering(
         // the interpreter lists (`listedArguments()`): `define()` reads
         // the `Listed` of each one.
         (listed !== undefined ||
+          (javascript && sig.untypedAt.some(Boolean)) ||
           // A parameter `broadcastable<T>` of a point type `T`, which maps
           // over a list of points (`pointsMapAt()`).
           sig.params.some((_, i) => sig.pointsAt(i)) ||
@@ -3319,7 +3385,7 @@ export function functionLowering(
       const variants = functions.get(binding.key);
       // A call while a function of the binding is being lowered, before a
       // function of another record type would be lowered for it.
-      recordCycle(
+      checkCycle(
         e,
         [...(variants?.values() ?? [])].filter((f) => lowering.has(f)),
         sig,
@@ -3359,7 +3425,7 @@ export function functionLowering(
         }
     }
     if (lowering.has(fn)) {
-      recordCycle(e, [fn]);
+      checkCycle(e, [fn]);
       fn.recursive.push([e, nanForAbsent]);
     }
     if (ops.length !== fn.params.length)
