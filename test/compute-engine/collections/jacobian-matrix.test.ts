@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 const L = (ce: ComputeEngine, ...src: string[]) =>
   ce.box(['List', ...src.map((s) => ce.parse(s).json)] as any);
@@ -463,5 +464,49 @@ describe('JacobianMatrix protects the differentiation variables', () => {
     expect(
       ce.function('JacobianMatrix', [ce.symbol('g'), S(ce, 'x', 'y')]).evaluate().toString()
     ).toBe('[[2x * y,x^2],[1,1]]');
+  });
+});
+
+// CE-2974. A function that is not defined yet can still be defined as a
+// system before the evaluation, so its Jacobian is typed `matrix | vector`,
+// which `Determinant` admits, and not `value`, which it refuses.
+describe('JacobianMatrix of a function that is not defined yet', () => {
+  test('the static type is the union of the two shapes', () => {
+    const ce = new ComputeEngine();
+    expect(
+      ce.box(['JacobianMatrix', 'G', ['List', 'x', 'y']]).type.toString()
+    ).toBe('matrix | vector');
+  });
+
+  test('its determinant is valid and evaluates after the definition', () => {
+    const ce = new ComputeEngine();
+    const det = ce.box([
+      'Determinant',
+      ['JacobianMatrix', 'G', ['List', 'x', 'y']],
+    ]);
+    expect(det.isValid).toBe(true);
+    expect(det.type.toString()).toBe('number');
+    ce.assign(
+      'G',
+      ce.box([
+        'Function',
+        ['List', ['Multiply', 'x', 'y'], ['Add', 'x', 'y']],
+        'x',
+        'y',
+      ])
+    );
+    expect(det.evaluate().toString()).toBe('-x + y');
+  });
+
+  test('the Epsil program gives the determinant', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      [
+        'let f = (G) => determinant(jacobianMatrix(G, [a, b]))',
+        'f([a*b, a+b])',
+      ].join('\n')
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value?.toString()).toBe('-a + b');
   });
 });

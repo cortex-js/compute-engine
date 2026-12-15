@@ -77,7 +77,8 @@ describe('Simplify of a parameter that has the name of a global', () => {
 describe('JacobianMatrix of a parameter that has the name of a global', () => {
   test('the parameter is not typed by the global', () => {
     // The global `F: number` would make the operand a gradient (`vector`),
-    // but the parameter is a list of functions, a system.
+    // but the parameter is a list of functions, a system. The parameter has
+    // no declared type, so the result is the union of the two shapes.
     const engine = withGlobal('F', 'number');
     const f = engine.box([
       'Function',
@@ -85,7 +86,7 @@ describe('JacobianMatrix of a parameter that has the name of a global', () => {
       'F',
     ]);
     expect(f.isValid).toBe(true);
-    expect(f.type.toString()).not.toMatch(/vector/);
+    expect(f.type.toString()).toBe('(F: unknown) -> matrix | vector');
     engine.assign('g', f);
     const call = engine.box([
       'g',

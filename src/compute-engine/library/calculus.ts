@@ -8633,8 +8633,14 @@ volumes
       // answer the same question without it: a literal list, or a function
       // literal whose body is one, is a system by STRUCTURE; otherwise the
       // type of what the operand denotes decides — a list makes it a system,
-      // a scalar number the gradient case. What neither decides keeps the
-      // declared `value`, where the old handler guessed `vector`.
+      // a scalar number the gradient case. What neither decides is
+      // `matrix | vector`, the union of the two results that the evaluate
+      // handler can give: a function that is not defined yet can still be
+      // defined as a system before the evaluation, so
+      // `Determinant(JacobianMatrix(G, [x, y]))` is valid and the
+      // determinant checks the value when it is evaluated. The type `value`
+      // would make it an error, since `Determinant` refuses a `value`
+      // operand at its `matrix` parameter.
       type: ([fs], context) => {
         if (!fs) return undefined;
         const structure = fs.structureOf?.();
@@ -8649,7 +8655,10 @@ volumes
           return BoxedType.forResult('matrix', context.engine._typeResolver);
         if (isSubtype(denoted, 'number'))
           return BoxedType.forResult('vector', context.engine._typeResolver);
-        return BoxedType.forResult('value', context.engine._typeResolver);
+        return BoxedType.forResult(
+          'matrix | vector',
+          context.engine._typeResolver
+        );
       },
 
       // The operands stay held, except a name in `fs` that resolves to a

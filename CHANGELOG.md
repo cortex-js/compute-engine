@@ -87,6 +87,16 @@
 
 ### Resolved Issues
 
+- **The determinant of the Jacobian matrix of a function that is not
+  defined yet is valid** (CE-2974).
+  `Determinant(JacobianMatrix(G, [x, y]))` was an `incompatible-type`
+  error, because the Jacobian of an operand of unknown type had the type
+  `value`. Its type is now `matrix | vector`, so the determinant is
+  computed when `G` is defined: after `G := (x, y) ↦ [x·y, x + y]` it
+  is `y - x`. In Epsil, `let f = (G) =>
+  determinant(jacobianMatrix(G, [a, b]))` is now valid, and
+  `f([a*b, a+b])` is `b - a`.
+
 - **A product or a dot product with a symbol that has no value and can
   hold a point stays as written** (CE-2045). With `X` declared `any`,
   `(1, 2)·X` evaluated to `(X, 2X)`, which gave `((3, 4), (6, 8))` after
