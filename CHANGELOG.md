@@ -79,6 +79,14 @@
   with more integer digits than the precision leaves the call
   unevaluated.
 
+- **More special values of `ClausenCl`, `BesselJ` and `BesselI`
+  evaluate** (CE-1460). `ClausenCl(1, 2pi/3)` stayed unevaluated; it is
+  now `-1/2 * ln(3)`, and so is `ClausenCl(1, 4pi/3)`.
+  `BesselJ(1/2, 0)` and `BesselI(3/2, 0)` stayed unevaluated, also
+  under `.N()`; they are now `0`, as is the value at 0 of every number
+  order greater than 0. At a negative order that is not an integer,
+  `BesselJ(-1/2, 0)` is `ComplexInfinity`.
+
 ## 0.223.0 _2026-12-14_
 
 ### New Features

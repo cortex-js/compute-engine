@@ -284,6 +284,18 @@ describe('Simple exact values of Bessel, LambertW, ClausenCl and AGM', () => {
     [['BesselJ', 1, 0], 0],
     [['BesselJ', -2, 0], 0],
     [['BesselI', 3, 0], 0],
+    // J_ν(0) = I_ν(0) = 0 for a non-integer order ν > 0, and for every
+    // integer order other than 0, large ones included.
+    [['BesselJ', q(1, 2), 0], 0],
+    [['BesselJ', q(3, 2), 0], 0],
+    [['BesselI', q(5, 2), 0], 0],
+    [['BesselJ', ['Power', 10, 30], 0], 0],
+    [['BesselJ', ['Negate', ['Power', 10, 30]], 0], 0],
+    [['BesselJ', ['Power', 10, 400], 0], 0],
+    [['BesselI', ['Negate', ['Power', 10, 400]], 0], 0],
+    // A negative order that is not an integer is a pole.
+    [['BesselJ', q(-1, 2), 0], 'ComplexInfinity'],
+    [['BesselI', q(-3, 2), 0], 'ComplexInfinity'],
     [['LambertW', 0], 0],
     [['LambertW', 'ExponentialE'], 1],
     [['LambertW', ['Exp', 1]], 1],
@@ -305,10 +317,20 @@ describe('Simple exact values of Bessel, LambertW, ClausenCl and AGM', () => {
       expect(call.N().isSame(ce.expr(value))).toBe(true);
     });
 
+  // Cl₁(2π/3) = −ln(2 sin(π/3)) = −ln(3)/2; 4π/3 ≡ −2π/3 and Cl₁ is even.
+  for (const theta of [pi(2, 3), pi(-2, 3), pi(4, 3)])
+    test(`ClausenCl(1, ${JSON.stringify(theta)}) is -ln(3)/2`, () => {
+      const call = ce.expr(['ClausenCl', 1, theta]);
+      expect(call.evaluate().json).toEqual(['Multiply', q(-1, 2), ['Ln', 3]]);
+      expect(call.N().re).toBeCloseTo(-Math.log(3) / 2, 14);
+    });
+
   test('a float operand gives a float', () => {
     const cases: [Json, string][] = [
       [['BesselJ', 0, { num: '0.0' }], '1'],
       [['BesselI', { num: '1.0' }, 0], '0'],
+      [['BesselJ', { num: '1.5' }, 0], '0'],
+      [['BesselJ', q(1, 2), { num: '0.0' }], '0'],
       [['AGM', 2, { num: '2.0' }], '2'],
       [['AGM', 'a', { num: '0.0' }], '0'],
       [['LambertW', { num: '0.0' }], '0'],
@@ -332,15 +354,28 @@ describe('Simple exact values of Bessel, LambertW, ClausenCl and AGM', () => {
       'LambertW'
     );
     expect(ce.expr(['LambertW', 0, 1]).evaluate().toString()).toBe('-oo');
-    // Cl₂(π/3) is not 0, and Cl₁(2π/3) = −ln(3)/2 is not 0.
+    // Cl₂(π/3) and Cl₂(2π/3) have no simpler form; Cl₁(π/6) neither.
     expect(
       ce.expr(['ClausenCl', 2, ['Divide', 'Pi', 3]]).evaluate().operator
     ).toBe('ClausenCl');
+    expect(ce.expr(['ClausenCl', 2, pi(2, 3)]).evaluate().operator).toBe(
+      'ClausenCl'
+    );
+    expect(ce.expr(['ClausenCl', 1, pi(1, 6)]).evaluate().operator).toBe(
+      'ClausenCl'
+    );
     expect(ce.expr(['ClausenCl', 1, pi(2, 3)]).N().re).toBeCloseTo(
       -Math.log(3) / 2,
       12
     );
     expect(ce.expr(['BesselY', 0, 0]).evaluate().toString()).toBe('-oo');
+    // Y_ν and K_ν of a non-integer order stay symbolic at 0.
+    expect(ce.expr(['BesselY', q(1, 2), 0]).evaluate().operator).toBe(
+      'BesselY'
+    );
+    expect(ce.expr(['BesselK', q(1, 2), 0]).evaluate().operator).toBe(
+      'BesselK'
+    );
     expect(
       ce.expr(['AGM', 'PositiveInfinity', 'PositiveInfinity']).evaluate().isNaN
     ).toBe(true);

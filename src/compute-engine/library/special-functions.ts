@@ -1433,7 +1433,9 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
                     ? 'half-pi'
                     : q[1] === 3n && (q[0] === 1n || q[0] === -1n)
                       ? 'third-pi'
-                      : undefined;
+                      : q[1] === 3n && (q[0] === 2n || q[0] === -2n)
+                        ? 'two-thirds-pi'
+                        : undefined;
 
           // θ ≡ 0: Cl₁ is +∞, even orders vanish, odd orders are ζ(n).
           if (
@@ -1481,6 +1483,16 @@ export const SPECIAL_FUNCTIONS_LIBRARY: SymbolDefinitions[] = [
           // numeric kernel cannot give `ce.precision` correct digits.
           if (point === 'third-pi' && order === 1)
             return floatIfFloatOperand(ops, engine.Zero);
+          // Cl₁(±2π/3) = −ln|2 sin(π/3)| = −ln(√3) = −ln(3)/2.
+          if (point === 'two-thirds-pi' && order === 1)
+            return floatIfFloatOperand(
+              ops,
+              engine
+                .function('Ln', [engine.number(3)])
+                .div(2)
+                .neg()
+                .evaluate({ numericApproximation: numericPoint })
+            );
 
           if (!shouldNumericize(numericApproximation, n, theta))
             return undefined;

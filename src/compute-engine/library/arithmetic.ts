@@ -5963,8 +5963,14 @@ function bigBesselValue(
 /**
  * A Bessel function of a real order that is not a small integer, at a
  * positive real argument: the value is real, and the kernels of
- * `evaluateBessel` (integer orders) do not apply. The argument 0, a negative
- * argument (a complex value) and a complex order or argument stay symbolic.
+ * `evaluateBessel` (integer orders) do not apply. A negative argument (a
+ * complex value) and a complex order or argument stay symbolic.
+ *
+ * At the argument 0, `J_ν(z)` and `I_ν(z)` are `(z/2)^ν/Γ(ν + 1)` times a
+ * series that is 1 at 0 (DLMF 10.2.2, 10.25.2): 0 for every order ν > 0,
+ * and a pole, spelled `~∞`, for a negative order that is not an integer (an
+ * integer order, large ones included, is 0 there: `J₋ₙ = (−1)ⁿJₙ`). `Y` and
+ * `K` stay symbolic at 0.
  */
 function evaluateBesselRealOrder(
   kind: 'J' | 'Y' | 'I' | 'K',
@@ -5974,6 +5980,12 @@ function evaluateBesselRealOrder(
   numericApproximation: boolean | undefined
 ): Expression | undefined {
   if (!isRealLiteral(n) || !isRealLiteral(x)) return undefined;
+  if ((kind === 'J' || kind === 'I') && x.isSame(0)) {
+    if (n.isPositive === true || n.isInteger === true)
+      return floatIfFloatOperand([n, x], ce.Zero);
+    if (n.isNegative === true) return ce.ComplexInfinity;
+    return undefined;
+  }
   if (!Number.isFinite(n.re) || !Number.isFinite(x.re) || !(x.re > 0))
     return undefined;
   if (!shouldNumericize(numericApproximation, n, x)) return undefined;
