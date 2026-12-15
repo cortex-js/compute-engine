@@ -14837,11 +14837,13 @@ function restrictedNames(
 ): { name: Expression; stored: Expression }[] {
   const result: { name: Expression; stored: Expression }[] = [];
   for (const op of expr.ops) {
-    if (!isSymbol(op) || op.isCollection !== true) continue;
+    if (!isSymbol(op)) continue;
     if (result.some((x) => x.name === op)) continue;
+    // Test the stored value first: `isCollection` of a name reads its
+    // value, which calls its value provider.
     const stored = op._valueWithoutProvider;
-    if (isFunction(stored, 'If') && stored.nops === 2)
-      result.push({ name: op, stored });
+    if (!isFunction(stored, 'If') || stored.nops !== 2) continue;
+    if (op.isCollection === true) result.push({ name: op, stored });
   }
   return result;
 }
