@@ -174,8 +174,9 @@ there.
   - Does the check throw only where the interpreter gives an error? Probe
     a loop of zero passes, an arm that no position selects, and the operand
     of a short-circuit operator that is not reached.
-  A check compares two values of a settled shape. A test that chooses
-  between two shapes or two types is a finding in every case.
+  A test that chooses between two shapes or two types is a finding when the
+  static types could settle the question, or when the program does not need
+  it; otherwise judge its cost in the same way.
 
 ## LaTeX parse and serialize
 

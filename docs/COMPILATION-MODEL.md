@@ -1432,8 +1432,15 @@ too.
 
 ## Shapes are settled at compile time
 
-Compiled code settles the shape of every value at compile time, and emits no
-run-time test of a type. The shape of a value is the form of its
+The compiler settles the shape of a value by static analysis wherever it can,
+so that the code needs no run-time check. A run-time check is not forbidden on
+a target that supports it, but it has a cost, so it is for what the analysis
+cannot settle. When neither settles the shape, the compilation declines. This
+section describes what the compiler does today. Its limits are the current
+state, not a goal: a limit can be lifted by more analysis or, where the target
+supports it, by a check.
+
+The shape of a value is the form of its
 representation: a number, a complex number, a string, a list, a point (a
 tuple), a matrix or a record (on JavaScript, "Records" under "User functions
 and dispatch"). It comes from the declared or inferred static type of the
@@ -1459,7 +1466,7 @@ once, outside its loops, where that removes a decline or a wrong value: with
 with the number of rows of `A` once and throws a `RangeError` where they
 differ, and with `L, M: list<real>`, so do `L + M` and `Dot(L, M)` with the
 lengths of `L` and `M` ("Lists of two run-time lengths"). Such a check
-compares values of a settled shape; it never chooses between two shapes.
+compares values of a settled shape.
 
 **R1. Every input has a type.** An input is a free symbol of the compiled
 code, as `freeSymbols` lists it. An input whose static type is `unknown` or
@@ -1574,9 +1581,9 @@ compile: `Sum(M)` of an input `M: list<list<real>>` declines with
 `outside-profile` ("Lists of two run-time lengths"). When the type settles the shape of the
 elements, the fold reads the array with no test of its shape, on
 JavaScript and on `interval-js`: with `L: list<real>`, `Sum(L)` is a loop
-that adds `_.L[i]`. The compiler emits no run-time test of a shape
-anywhere, so a value that could be a number or a list declines where it is
-read:
+that adds `_.L[i]`. No operator
+chooses its code from a run-time shape today, so a value that could be a number
+or a list declines where an operator reads it with no test:
 
 - an input declared with a union of a number and a list
   (`U: real | list<real>`) or with `broadcastable<real>` (`Max(2b)`);
@@ -1615,7 +1622,7 @@ read:
 
 **R4. A declared union of shapes declines at an input; at a parameter of a
 user function, the argument of each call settles it.**
-Compiled code has no test of a shape: with
+Compiled code does not test the shape of an input today: with
 `y: real | tuple<real, real>` and `f := t ↦ 2t`, `f(y)` declines with
 `outside-profile` ("the input y of type real | tuple<real, real>"), and so
 does `Sum(U)` with `U: real | list<real>`. The host compiles one function

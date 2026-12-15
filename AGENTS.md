@@ -72,30 +72,16 @@ nightly run, tell the user; do not take over that investigation unless asked.
   `boolean` result must. A `bigint` cannot hold a non-finite value, and the one
   catch that returns it skips every operator between the pole and the result
   (`docs/plans/2026-10-31-ce715-bigint-compile-mode.md`, §3.4).
-- Compiled code settles every shape at compile time and emits no run-time test
-  of a type. The shape of a node (scalar, list, tuple, string, complex, ...)
-  comes from its declared or inferred static type and from the literal structure
-  of its operands; the compiler does not follow the paths of control flow to
-  find a shape. An input typed `unknown` or `any` is refused, with its name in
-  `unsupported`. A value with no settled shape declines: an `If` whose branches
-  differ in shape, a local that is assigned values of two shapes in one scope, a
-  call whose result shape depends on a run-time value. A declared union of
-  shapes at an input declines too (`outside-profile`): the host
-  declares one shape or compiles one function per shape. A parameter of a
-  user function declared with a union (`real | dictionary`,
-  `broadcastable<A | B>`) is settled by the argument of each call, when the
-  static type of the argument proves an arm of the union: one function per
-  type of argument, and no test of a type (R4). One exception, on
-  JavaScript (CE-2563): a value that is a number, a boolean or a string by
-  the arm of the conditional that made it compiles where the program only
-  moves it or tests it; the code tests a type only where the program writes
-  the test (`v is boolean`), the compiler reads only the condition of the
-  conditional whose arm it lowers, and no operator chooses its code from a
-  run-time type. The host supplies
-  every input with a value of its declared type; otherwise the result is
-  undefined and can differ between targets. The rule is in
-  `docs/COMPILATION-MODEL.md`, "Shapes are settled at compile time" (R1 to
-  R6, and "A value of a type known only when the code runs").
+- Compiled code gets shapes and types from static analysis wherever it can, so
+  that the code needs no run-time check. A run-time check is not forbidden: on a
+  target that supports it, it is an option where the analysis cannot settle the
+  question, and its cost is judged as the next rule says. When neither settles
+  the shape of a value, the compilation declines; it never guesses. What
+  compiles and what declines today, for each target, is only in
+  `docs/COMPILATION-MODEL.md`, "Shapes are settled at compile time". A limit
+  described there is the current state, not a goal: check it against the source
+  before you give it as the reason for a decline, and change it there when the
+  code changes.
 - A run-time check of a value (a length, a dimension, an order, a range) is
   judged by its cost against the cost of the operation it guards. An
   operation whose cost is one or a few machine operations (arithmetic, a
@@ -105,17 +91,17 @@ nightly run, tell the user; do not take over that investigation unless asked.
   operation that already costs a loop over its operand (a matrix product, a
   determinant, an inverse, a transpose, a kernel of the runtime) may run a
   check once, outside its loops, when the check removes a decline or a wrong
-  value: it throws where the interpreter gives an error. This does not change
-  the rule above: a check compares values of a settled shape, and never
-  chooses between two shapes or two types.
-- A decline that the shape rule requires is not a defect, and no analysis is
-  added to remove it: the remedy is a declaration by the host or a change to the
-  program, and the case is documented with an example. When another rule that
+  value: it throws where the interpreter gives an error.
+- A decline where the shape of a value is not settled is not a defect.
+  Removing it is a balance, judged on a `corpus` or `plausible` witness. A
+  reasonable program, one that a user expects to work as written, should
+  compile: extend the analysis for it. Where that needs complex machinery and
+  the host can settle the question simply, with a type declaration, ask for the
+  declaration and document the case with an example. When a rule that
   compiled code must follow needs a hard static analysis, implement the simple,
   sound version first: it may give no value where the interpreter has one, and
   that case is documented with an example, but it never gives a different value.
-  A more precise version is a separate task, done when the user asks for it by
-  name.
+  A more precise version is a separate task, judged by the same balance.
 - A decline is not a defect: it falls back to the interpreter, and it is the
   preferred fix for a case that would otherwise need a handler of its own. The
   witness strengths (`corpus`, `plausible`, `crafted`) and where each is
