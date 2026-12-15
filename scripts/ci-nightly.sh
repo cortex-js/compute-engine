@@ -3,9 +3,10 @@
 # ci-nightly.sh — run the full test suite at the HEAD of the main tree once a
 # night, in a worktree of its own, and record the result.
 #
-#   bash scripts/ci-nightly.sh install     start it every night at 02:30 (launchd)
+#   bash scripts/ci-nightly.sh install     start it every night at 02:30 (macOS:
+#                                          launchd; Windows: Task Scheduler)
 #   bash scripts/ci-nightly.sh uninstall   stop it
-#   bash scripts/ci-nightly.sh run         one run now (what launchd starts)
+#   bash scripts/ci-nightly.sh run         one run now (what the schedule starts)
 #   bash scripts/ci-nightly.sh run [--force] [--commit <sha>] [--priority] [--remote <host>] [--standard]
 #                                          --force: run even when the commit
 #                                          already passed; --commit: test that
@@ -89,6 +90,16 @@
 # `node` on PATH first, then in the nvm default version, then in the newest
 # nvm version. A machine that sleeps at 02:30 runs the job when it wakes,
 # and `caffeinate -i` keeps it awake until the run ends.
+#
+# On Windows (Git Bash), `install` registers the task TASK of the Task
+# Scheduler for the user who runs it. The task runs only while that user is
+# logged on: a task that runs with no session needs an elevated install. It
+# starts Git's own `bin\bash.exe`, because `bash` on the PATH of a Windows
+# program is WSL, and starts it under `conhost --headless`, so the run has
+# no console window. Its output goes to STATE_DIR/task.log. A run that was
+# missed (the machine was off, or nobody was logged on) starts when the
+# task can next run, and a start while a run is in progress is ignored.
+# Nothing keeps the machine awake during the run.
 
 REPO_OF_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 COMMON_DIR="$(cd "$(git -C "$REPO_OF_SCRIPT" rev-parse --path-format=absolute --git-common-dir)" && pwd -P)"
@@ -101,6 +112,8 @@ WT_NODE_MODULES="$REPO_OF_SCRIPT/scripts/worktree-node-modules.mjs"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/compute-engine-ci-nightly"
 LABEL="local.compute-engine.ci-nightly"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+# The name of the task of the Windows Task Scheduler.
+TASK="compute-engine-ci-nightly"
 BOX_LOCK="$HOME/.claude/scripts/box-lock.mjs"
 SUITE_STATUS="$HOME/.claude/scripts/suite-status.mjs"
 # The box-lock owner. Started from a Claude session, the lock accepts only
@@ -113,6 +126,12 @@ if SESSION_NAME="$(node "$HOME/.claude/scripts/box-lock.mjs" whoami 2>/dev/null)
 else
   OWNER="ce-nightly-$$"
 fi
+# The pid of this run for the box lock (`--pid`). In Git Bash `$$` is the
+# MSYS pid. The lock is a Node program and tests a Windows pid, so it would
+# judge a live run dead and clear its lock at the next `status` or `acquire`
+# of any session.
+LOCK_PID="$$"
+[ -r "/proc/$$/winpid" ] && LOCK_PID="$(cat "/proc/$$/winpid")"
 # A full run without the nightly suites took 7 to 9 minutes on a loaded box
 # (2026-10-28). The nightly suites (test/compute-engine/nightly/) are broad
 # grids and add more. DEADLINE_MINUTES stops a run that hangs before its
@@ -363,9 +382,9 @@ cmd_run() {
   [ "$lock_wait" -lt 1 ] && lock_wait=1
   echo "ci-nightly: $(clock) waiting for the box lock (at most $lock_wait min)"
   if [ -t 1 ]; then
-    node "$BOX_LOCK" acquire "$OWNER" "$HOLD_MINUTES" "compute-engine full suite, $TIER tier" --pid="$$" --wait="$lock_wait" ${priority[@]+"${priority[@]}"} > >(tee -a "$log") 2>&1 &
+    node "$BOX_LOCK" acquire "$OWNER" "$HOLD_MINUTES" "compute-engine full suite, $TIER tier" --pid="$LOCK_PID" --wait="$lock_wait" ${priority[@]+"${priority[@]}"} > >(tee -a "$log") 2>&1 &
   else
-    node "$BOX_LOCK" acquire "$OWNER" "$HOLD_MINUTES" "compute-engine full suite, $TIER tier" --pid="$$" --wait="$lock_wait" ${priority[@]+"${priority[@]}"} >> "$log" 2>&1 &
+    node "$BOX_LOCK" acquire "$OWNER" "$HOLD_MINUTES" "compute-engine full suite, $TIER tier" --pid="$LOCK_PID" --wait="$lock_wait" ${priority[@]+"${priority[@]}"} >> "$log" 2>&1 &
   fi
   RUN_CHILD=$!
   wait "$RUN_CHILD"
@@ -506,7 +525,54 @@ cmd_run() {
   [ "$result" = passed ]
 }
 
+# on_windows: true in Git Bash on Windows.
+on_windows() {
+  case "$(uname -s)" in MINGW* | MSYS*) return 0 ;; esac
+  return 1
+}
+
+# The task gets the values in CI_TASK_* variables, not in the text of the
+# PowerShell command, so that no path needs quoting there. The command of
+# the task quotes the two paths with `'`, inside the `"` of the argument of
+# `-c`, so a path that holds either character is refused. The time limit
+# of the task is longer than the longest run (the wait for the box lock,
+# then the hold).
+cmd_install_windows() {
+  local bash_exe script="$REPO/scripts/ci-nightly.sh" out="$STATE_DIR/task.log"
+  case "$script$out" in
+    *\'* | *\"*) echo "ci-nightly: a path holds a quote character: $script, $out" >&2; return 1 ;;
+  esac
+  bash_exe="$(cygpath -w /)bin\\bash.exe"
+  mkdir -p "$STATE_DIR"
+  CI_TASK_NAME="$TASK" \
+    CI_TASK_BASH="$bash_exe" \
+    CI_TASK_COMMAND="exec bash '$script' run >> '$out' 2>&1" \
+    CI_TASK_AT="$(printf '%02d:%02d' "$START_HOUR" "$START_MINUTE")" \
+    CI_TASK_HOURS="$(((WAIT_MINUTES + HOLD_MINUTES) / 60 + 1))" \
+    powershell.exe -NoProfile -NonInteractive -Command '
+      $ErrorActionPreference = "Stop"
+      if (-not (Test-Path -LiteralPath $env:CI_TASK_BASH)) { throw ("no " + $env:CI_TASK_BASH) }
+      $arguments = "--headless `"" + $env:CI_TASK_BASH + "`" --login -c `"" + $env:CI_TASK_COMMAND + "`""
+      $action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument $arguments
+      $trigger = New-ScheduledTaskTrigger -Daily -At $env:CI_TASK_AT
+      $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours ([int]$env:CI_TASK_HOURS))
+      Register-ScheduledTask -TaskName $env:CI_TASK_NAME -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+    ' || { echo "ci-nightly: the task $TASK was not registered" >&2; return 1; }
+  echo "ci-nightly: installed the task $TASK (every night at $(printf '%02d:%02d' "$START_HOUR" "$START_MINUTE"), while $USERNAME is logged on)"
+}
+
+cmd_uninstall_windows() {
+  CI_TASK_NAME="$TASK" powershell.exe -NoProfile -NonInteractive -Command '
+    Unregister-ScheduledTask -TaskName $env:CI_TASK_NAME -Confirm:$false -ErrorAction SilentlyContinue
+  '
+  echo "ci-nightly: uninstalled"
+}
+
 cmd_install() {
+  if on_windows; then
+    cmd_install_windows
+    return
+  fi
   local node_dir
   node_dir="$(dirname "$(command -v node)")" || { echo "ci-nightly: no node on PATH" >&2; return 1; }
   mkdir -p "$(dirname "$PLIST")" "$STATE_DIR"
@@ -541,6 +607,10 @@ EOF
 }
 
 cmd_uninstall() {
+  if on_windows; then
+    cmd_uninstall_windows
+    return
+  fi
   launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1
   rm -f "$PLIST"
   echo "ci-nightly: uninstalled"

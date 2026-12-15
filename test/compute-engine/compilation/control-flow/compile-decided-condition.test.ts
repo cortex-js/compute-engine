@@ -121,9 +121,22 @@ describe('A CONSTANT CONDITION TAKES ITS ARM (CE-1560)', () => {
     ).toEqual(['List', 1, 2]);
   });
 
-  test('a tuple arm still declines even when it is not taken', () => {
-    const json = ['If', ['Less', 2, 3], 'x', ['Tuple', 1, 2]];
-    expect(compiled(json).success).toBe(false);
+  test('a scalar arm beside a tuple arm gives the interpreter value', () => {
+    // A tuple is such a kind on JavaScript too (GitHub #638), so the
+    // conditional compiles, with the arm taken or not.
+    const taken = compiled(['If', ['Less', 2, 3], 'x', ['Tuple', 1, 2]]);
+    expect(taken.success).toBe(true);
+    expect(taken.run!({ x: 0.5 } as never)).toBe(0.5);
+    expect(interpreted(['If', ['Less', 2, 3], 'x', ['Tuple', 1, 2]], 0.5)).toBe(
+      0.5
+    );
+
+    const other = compiled(['If', ['Less', 3, 2], 'x', ['Tuple', 1, 2]]);
+    expect(other.success).toBe(true);
+    expect(other.run!({ x: 0.5 } as never)).toEqual([1, 2]);
+    expect(
+      interpreted(['If', ['Less', 3, 2], 'x', ['Tuple', 1, 2]], 0.5)
+    ).toEqual(['Tuple', 1, 2]);
   });
 
   test('a complex arm not taken keeps the complex lane of the result', () => {
