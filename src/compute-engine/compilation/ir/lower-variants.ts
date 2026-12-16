@@ -4,10 +4,18 @@ import { isFunction } from '../../boxed-expression/type-guards.js';
 import { applyTypeReference, declarationOf } from '../../../common/type/reference.js';
 import { substituteTypeVariables } from '../../../common/type/instantiate.js';
 import type { Type, TypeReference } from '../../../common/type/types.js';
-import type { IComputeEngine } from '../../global-types.js';
+import type { Expression, IComputeEngine } from '../../global-types.js';
 import { recordKey, recordOfKey } from '../../scoped-registry.js';
 import { sumVariantInfo, variantOfSum } from '../../sum-representation.js';
-import { isSubType, scalarType, type FieldType, type IRType, type Variant } from './ir.js';
+import {
+  isSubType,
+  joinType,
+  scalarType,
+  type FieldType,
+  type IRType,
+  type Variant,
+  type V,
+} from './ir.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
 
 function family(ce: IComputeEngine, ref: TypeReference) {
@@ -88,7 +96,55 @@ export function variantLayout(ce: IComputeEngine, v: Variant, tag: string, const
   const operands = fields.map((f) =>
     fieldType(ce, v.args.length ? substituteTypeVariables(f.type, bindings) : f.type, constructing));
   const kind = info.policy === 'tagged' ? 'tagged' : info.shape;
-  return { kind, keys, operands, bucket: info.bucket } as const;
+  return { kind, keys, operands, fields, bucket: info.bucket } as const;
+}
+
+/**
+ * Field names belong to the declaration. The JavaScript key may differ
+ * (a field named _tag), and a generated positional key is never a name.
+ * A single load suffices only if all reachable constructors agree on it.
+ */
+export function readVariantField(
+  cx: Lowering,
+  e: Expression,
+  r: V,
+  name: string | undefined
+): V {
+  const receiver = cx.type(r);
+  if (name === undefined || receiver.shape.length || receiver.mayMiss)
+    decline(e, 'a declared field needs a constant name and one present variant');
+  let key: string | undefined;
+  let cell: IRType | undefined;
+  let list = false;
+  for (const tag of receiver.variant!.tags) {
+    const layout = variantLayout(e.engine, receiver.variant!, tag);
+    const k = layout?.fields.findIndex((f) => f.name === name) ?? -1;
+    if (!layout || k < 0) decline(e, 'no declared field ' + name + ' on ' + tag);
+    const field = layout.operands[k];
+    const property = layout.kind === 'tagged' ? layout.keys[k] : String(k);
+    if (
+      !field ||
+      (key !== undefined && (key !== property || list !== (field.shape.length === 1)))
+    )
+      decline(e, 'no common representation for field ' + name);
+    key = property;
+    list = field.shape.length === 1;
+    const item: IRType = { ...field, shape: [] };
+    cell = cell ? joinType(cell, item) : item;
+    if (!cell) decline(e, 'incompatible types for field ' + name);
+  }
+  if (key === undefined || !cell) decline(e, 'no constructor for field ' + name);
+  const common = { receiver, key, cell, list };
+  const args = [r, cx.b.constant(key, 'string')];
+  const read = (op: string, type: IRType) => {
+    const out = cx.b.newValue(type);
+    cx.b.emit({ k: 'op', out, op, args, common });
+    return out;
+  };
+  const shape = list
+    ? [{ v: read('variant.commonLength', scalarType('integer')) }]
+    : [];
+  return read('variant.common', { ...cell, shape });
 }
 
 export function constructVariant(cx: Lowering, e: Fn): number | undefined {

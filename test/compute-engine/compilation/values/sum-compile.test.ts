@@ -388,3 +388,114 @@ describe('CE-3236 declared sums', () => {
     expect(() => compile(expr, { mode: 'bigint', fallback: false })).toThrow();
   });
 });
+
+describe('CE-3236 common fields of declared sums', () => {
+  const ce = engine(`
+    type element = resistor(name: string, a: integer, b: integer, r: number)
+      | diode(name: string, a: integer, b: integer, is: number, vt: number)
+    function nodeCount(es: list<element>) -> integer {
+      max(flatten([[e.a, e.b] for e in es]))
+    }
+    function low(xs: list<integer>) -> integer { min(xs) }
+    type readingValue = raw(x: integer, id: string) | scaled(id: string, x: real)
+    type choice = left(x: integer) | right(x: integer) | neither
+    type tree = tip | fork(value: integer, child: tree)
+    type samples = actual(xs: list<integer>) | estimated(xs: list<real>)
+    type mixed = text(x: string) | amount(x: integer)
+    type positional = plain(integer) | keyed(_0: integer)
+    type renamed = firstTag(_tag: integer) | secondTag(_tag: integer)
+    type collision = singleTag(_tag: integer) | twoTags(_tag: integer, _0: integer)
+  `);
+  const fn = (type: string, body: MathJsonExpression, fold = true) =>
+    compile(ce.box(['Function', body, ['Typed', 'arg', `'${type}'`]]),
+      { fallback: false, constantFold: fold, cse: fold });
+  const field = (key: string): MathJsonExpression => ['Field', 'arg', { str: key }];
+
+  test.each([true, false])('a circuit counts both endpoints, optimization %s', (fold) => {
+    const es: MathJsonExpression = ['List',
+      ['resistor', "'R'", 2, 4, 5], ['diode', "'D'", 5, 0, 1, 2]];
+    const count = ce.box(['nodeCount', es]);
+    const expected = count.evaluate().re;
+    expect(expected).toBe(5);
+    expect(compile(count, { fallback: false, constantFold: fold }).run!({})).toBe(expected);
+    const run = fn('list<element>', ['nodeCount', 'arg'], fold).run!;
+    const values = compile(ce.box(es), { fallback: false }).run!({});
+    expect(run(values)).toBe(expected);
+    expect(run([])).toBeNaN();
+    const low = fn('list<integer>', ['low', 'arg'], fold).run!;
+    expect(low([3, -2, 5])).toBe(-2);
+    expect(low([])).toBeNaN();
+  });
+
+  test('one property read works at different positions and numeric widths', () => {
+    const read = fn('readingValue', field('x'));
+    expect(read.run!({ _tag: 'raw', id: 'a', x: 3 })).toBe(3);
+    expect(read.run!({ _tag: 'scaled', id: 'b', x: 2.5 })).toBe(2.5);
+    expect(read.code).not.toContain('_tag');
+    const stored = JSON.parse(JSON.stringify(read));
+    expect(createJavaScriptRuntime().load(stored)({ _tag: 'raw', id: 'a', x: 4 })).toBe(4);
+  });
+
+  test('the reachable subset can have a field absent from another constructor', () => {
+    const read = fn('boolean', ['Field',
+      ['If', 'arg', ['left', 4], ['right', 7]], "'x'"]).run!;
+    expect(read(true)).toBe(4);
+    expect(read(false)).toBe(7);
+    expect(() => fn('choice', field('x'))).toThrow();
+  });
+
+  test('a single erased tuple and a renamed field use their stored keys', () => {
+    const child = ['fork', 1, ['tip']];
+    const expr = ce.box(['Field', child, "'child'"] as MathJsonExpression);
+    expect(expr.evaluate().operator).toBe('tip');
+    expect(compile(expr, { fallback: false }).run!({})).toBeNull();
+    expect(fn('renamed', field('_tag')).run!({ _tag: 'secondTag', _0: 8 })).toBe(8);
+  });
+
+  test('a common list carries its own length', () => {
+    const read = fn('samples', ['Length', field('xs')]).run!;
+    expect(read({ _tag: 'actual', xs: [] })).toBe(0);
+    expect(read({ _tag: 'estimated', xs: [1.25, 2.5] })).toBe(2);
+  });
+
+  test.each([
+    ['mixed', 'x'], ['positional', '_0'], ['collision', '_tag'],
+    ['element', '_tag'], ['element', 'r'], ['list<element>', 'a'],
+  ])('declines an unproved field %s.%s', (type, key) => {
+    expect(() => fn(type, field(key))).toThrow(/Could not compile/);
+  });
+
+  test('a widened receiver cannot reuse a narrower field proof', () => {
+    const integer = { lane: 'integer', shape: [] } as const;
+    const receiver = {
+      lane: 'variant', shape: [],
+      variant: { owner: 'choice', tags: ['left', 'right'], args: [] },
+    } as const;
+    expect(() => verify({
+      entry: 'main',
+      types: [
+        { ...receiver, variant: { ...receiver.variant, tags: ['left', 'neither'] } },
+        { lane: 'string', shape: [] }, integer,
+      ],
+      functions: [{
+        name: 'main', paramNames: ['x'], lengthOf: [false], results: [integer],
+        body: {
+          params: [0],
+          body: [
+            { k: 'const', out: 1, value: { lane: 'string', value: 'x' } },
+            { k: 'op', out: 2, op: 'variant.common', args: [0, 1],
+              common: { receiver, key: 'x', cell: integer, list: false } },
+          ],
+          yields: [2],
+        },
+      }],
+    }, OPERATORS)).toThrow(/common key/);
+  });
+
+  test('a possibly absent element must first be discharged', () => {
+    const at = ['At', 'arg', 1];
+    expect(() => fn('list<element>', ['Field', at, "'a'"])).toThrow();
+    const read = fn('list<element>', ['Field', ['AssertPresent', at], "'a'"]).run!;
+    expect(read([{ _tag: 'resistor', name: 'R', a: 3, b: 0, r: 10 }])).toBe(3);
+  });
+});

@@ -1271,7 +1271,21 @@ export function listLowering(cx: Lowering, sums: boolean) {
     // is `0` (`Sum(L)` of `L = [-0, -0]`). The interval mode starts from
     // the first element.
     const identity = cx.interval || e.operator !== 'Sum';
-    return reduce(e, r, items, init, red.empty, identity);
+    const result = reduce(e, r, items, init, red.empty, identity);
+    // Min/Max return NaN for an empty list. Even with integer elements
+    // the result needs the real lane to preserve that marker at a call.
+    const item = items[0];
+    if (
+      (e.operator === 'Max' || e.operator === 'Min') &&
+      items.length === 1 &&
+      typeof item !== 'number' &&
+      item.list !== undefined &&
+      type(item.list).shape.length === 1 &&
+      type(item.list).lane === 'integer' &&
+      !b.constants.has(result)
+    )
+      cx.integerExtrema.add(result);
+    return result;
   };
 
   /** A `Map` (or, with `filter`, a `Filter`) of the function literal `f`

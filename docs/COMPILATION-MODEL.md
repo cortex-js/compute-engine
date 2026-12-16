@@ -1629,6 +1629,13 @@ or a list declines where an operator reads it with no test:
 `Min(P·(1 − v) + Q·v)` with `P, Q: list<real>` gives `1` at `P = [1, 2]`,
 `Q = [3, 0]`, `v = 0.5`.
 
+On JavaScript, a nonrecursive function with a stated integer result can
+return `Max` or `Min` of one flat list with integer elements. The result
+uses the real lane because the empty list gives `NaN`. For instance,
+`nodeCount` in `circuits-and-control.epsil` takes the maximum of the
+flattened pairs of integer endpoints. The result alone gives a caller
+no proof of a present integer.
+
 **R4. A declared union of shapes declines at an input; at a parameter of a
 user function, the argument of each call settles it.**
 Compiled code does not test the shape of an input today: with
@@ -5576,6 +5583,18 @@ children are allowed. No entry check walks a tree. A change to a declaration
 can change the representation, so rebuild saved inputs and compiled code
 together. A declared sum at the boundary disables numeric batches and
 implicit compilation. GLSL, interval JavaScript and bigint mode decline it.
+
+A named field can be read outside a pattern if the compiler proves
+that every possible constructor declares the field, uses the same
+JavaScript key and gives a compatible result type. The proof uses the
+constructor set at the read. For example, `link(a: integer, b: integer)`
+and `ground(a: integer)` share `a`. A read of `b` needs a narrower set.
+A tagged field can have different positions when the keys agree. An
+erased tuple uses its zero-based index. Generated positional keys and
+the constructor tag do not give a value additional Epsil fields.
+Scalar integer and real fields can join as real. Flat lists must agree
+on the representation of their elements. The receiver must be present
+and is evaluated once. No run-time tag test is added.
 
 A constructor pattern tests the tag or the erased representation. A nested
 pattern tests children only after matching their parent. A pure boolean

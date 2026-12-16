@@ -354,6 +354,39 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           });
           return;
         }
+        if (i.op === 'variant.common' || i.op === 'variant.commonLength') {
+          const [v, k] = i.args;
+          const proof = i.common;
+          const t = type(v);
+          if (
+            !proof ||
+            i.args.length !== 2 ||
+            strings.get(k) !== proof.key ||
+            !t.variant ||
+            t.mayMiss ||
+            t.shape.length ||
+            !isSubType(t, proof.receiver)
+          )
+            return fail('a field needs a common key on every possible variant');
+          const field = path(v) + JSON.stringify([proof.key]);
+          const out = type(i.out);
+          if (i.op === 'variant.commonLength') {
+            if (!proof.list || !equal(out, scalarType('integer')))
+              fail('a common length needs a list field');
+            lengths.set(i.out, field);
+          } else {
+            const n = out.shape[0];
+            if (
+              out.shape.length !== Number(proof.list) ||
+              (n !== undefined &&
+                (typeof n === 'number' || lengths.get(n.v) !== field)) ||
+              !equal({ ...out, shape: [] }, proof.cell)
+            )
+              fail('a common field needs its declared type and length');
+            if (out.variant) paths.set(i.out, field);
+          }
+          return;
+        }
         if (i.op.startsWith('variant.') && i.op !== 'variant.absent') {
           const [v, tagValue, key] = i.args;
           const t = type(v);

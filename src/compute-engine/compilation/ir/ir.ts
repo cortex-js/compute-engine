@@ -456,7 +456,15 @@ export type Region = {
 
 export type Instr =
   | { k: 'const'; out: V; value: Literal }
-  | { k: 'op'; out: V; op: string; args: V[] }
+  | {
+      k: 'op';
+      out: V;
+      op: string;
+      args: V[];
+      /** A field proved across every declared constructor of the receiver.
+       *  Inlining may narrow the set of constructors, never widen it. */
+      common?: { receiver: IRType; key: string; cell: IRType; list: boolean };
+    }
   | { k: 'list'; out: V; args: V[] }
   /** A list of number literals, held whole (`PACKED_LIST`): its type is a
    *  list of `values.length` reals or integers. It reads no value, and is

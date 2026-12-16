@@ -35,6 +35,35 @@ An explicit `avl<integer>` argument compiles. Conversely, the typed
 `computational-geometry/depthOf` works while constructing its input
 from a literal point still declines.
 
+## Follow-up on common fields in circuits-and-control
+
+With `167f7c18d` as the baseline, the same six calls now get past both
+endpoint reads. Of 47 functions observed in this application, closed
+successes increased from 10 to 11 and typed successes from 2 to 3.
+No success was lost. The application reported 67 passes in both runs.
+
+| Function | First decline before | Result after, both forms |
+| --- | --- | --- |
+| `nodeCount` | `Field(e, "a")` | 3, matching the interpreter |
+| `allStamps`, `assemble`, `solveCircuit`, `vOut`, `transient` | `Field(e, "a")` | `e is vsource` inside `hasBranch` |
+
+The benchmark was `benchmarks/epsil-applications.mts` on Node 26.13.0,
+without timing, limited to `circuits-and-control`. Temporary instrumentation
+saved each of the six closed calls as MathJSON in the baseline and checked
+the round trip in both runs. It also saved `hasBranch` and `stamps` as
+controls. The `nodeCount` sample had one voltage source, four resistors
+and one current source. Both the closed call and the typed wrapper on
+the converted operands gave the same value. No new mismatch was observed.
+The five declines produced no compiled value to compare.
+
+The endpoint fields have integer types on every constructor. Their
+maximum is an integer when present. The empty list gives `NaN`, so the
+compiled function preserves that possibility in its result. In a separate
+diagnostic probe, equivalent constructor patterns in place of the type
+tests reached the `number` field `r` of `resistor` in `stamps`. Restricting
+the probe's component values to reals then reached the alternative pattern
+`dcOp() | newton(_)`. Neither probe changed the application or the counts.
+
 ## Method and timings
 
 Run `npx tsx benchmarks/epsil-applications.mts --no-timing --json <file>`

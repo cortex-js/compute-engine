@@ -4428,6 +4428,15 @@ branches. A field of variable length reads its own length on that path.
 An indexed read can miss, so the match requires evidence of presence.
 The absence marker is `undefined`. A nullary variant can use `null`.
 
+`readVariantField()` resolves the source name in each reachable raw
+declaration before comparing storage keys. A positional key cannot prove
+a source name. `variant.common` carries the receiver type at the proof,
+the shared key and the joined scalar or list element type. The verifier
+requires the receiver to remain a subtype of that proof after a pass
+and checks the key and result. `variant.commonLength` names the same
+receiver path and key as its list. Both operations use the lowered
+receiver and need no discriminator.
+
 The stored entry plan marks inputs and results containing variants.
 The result flag bypasses complex normalization, including inside tuples.
 See [Sums and objects](../../../../docs/COMPILATION-MODEL.md#sums-and-objects)

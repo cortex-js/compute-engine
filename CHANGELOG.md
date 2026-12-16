@@ -11,6 +11,8 @@
   With `type shape = circle(r: real) | square(s: real)`, a compiled
   `circle(2)` returns `{ _tag: "circle", r: 2 }`. A compiled function
   can match that input, including nested patterns and pure guards.
+  A field shared by all possible constructors with a compatible type
+  and storage key can be read directly, as in `e.a` for circuit elements.
   Distinguishable variants such as a leaf and a pair of children use
   their values directly.
 

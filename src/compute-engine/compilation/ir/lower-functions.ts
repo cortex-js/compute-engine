@@ -3143,8 +3143,11 @@ export function functionLowering(
         // else, of a `Which` with no `True` clause or of a `Max` of a list,
         // an implicit marker of the engine type and NaN in compiled code;
         // a real argument at a parameter of integers is another.
+        // A stated integer result can also take the real lane of an
+        // integer extremum. Callers must still see its possible NaN.
         const realBody =
-          sig.inferredResult &&
+          (sig.inferredResult ||
+            (javascript && r === 'integer' && cx.integerExtrema.has(body))) &&
           t.lane === 'real' &&
           fn.recursive.length === 0 &&
           !fn.guess &&

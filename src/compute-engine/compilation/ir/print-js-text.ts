@@ -71,6 +71,8 @@ export const TEXT = {
  *  its arm, so the test of a kind is `typeof`, and the value as an arm or
  *  as the sum of the arms left is the value. */
 export const SUMS = {
+  'variant.common': '$0[$1]',
+  'variant.commonLength': '$0[$1].length',
   'variant.tag': '($0._tag === $1)',
   'variant.absent': '($0 === undefined)',
   'variant.null': '($0 === null)',

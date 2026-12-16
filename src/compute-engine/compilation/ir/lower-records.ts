@@ -38,6 +38,7 @@ import {
   type Fn,
   type Lowering,
 } from './lower-context.js';
+import { readVariantField } from './lower-variants.js';
 import { arrayCells } from './lower-arrays.js';
 import { inputType, tupleAxis, tupleOrInputType } from './lower-functions.js';
 import {
@@ -948,6 +949,7 @@ export function recordLowering(
    *  type or of a dictionary. */
   const named = (e: Expression, r: V, name: string | undefined): V => {
     const t = type(r);
+    if (t.variant) return readVariantField(cx, e, r, name);
     if (!isRecord(t))
       decline(
         e,

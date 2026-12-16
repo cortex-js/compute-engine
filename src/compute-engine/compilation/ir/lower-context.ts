@@ -647,7 +647,12 @@ export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
   const def = cx.b.defs.get(v);
   if (def === undefined || depth >= 32) return false;
   // The constructor proved the declared integer field before storing it.
-  if (def.op === 'variant.field' || def.op === 'variant.value') return true;
+  if (
+    def.op === 'variant.field' ||
+    def.op === 'variant.value' ||
+    def.op === 'variant.common'
+  )
+    return true;
   // A remainder by an integer constant that is not 0 (CE-2076: a wrapped
   // coordinate `(x + 1) % 64`): the interpreter's value is `NaN` for a
   // divisor 0. Only a constant divisor is checked, so a divisor that is
@@ -731,6 +736,8 @@ export type Lowering = {
    *  for that type, `x is T` of it is decided by that IR type (CE-1652,
    *  step 4b). */
   readonly heldParams: Set<V>;
+  /** A minimum or maximum of integers, possibly NaN on an empty list. */
+  readonly integerExtrema: Set<V>;
   /** Proven numeric list parameters in a fresh copy of a function
    *  (`asAny()`), by definition, for a host's `compile` handler. */
   readonly handlerLists: WeakSet<object>;
