@@ -170,6 +170,7 @@ import {
 import { narrowStringLiteralToCharacter } from './boxed-character.js';
 import { smallCount } from './collection-count.js';
 import {
+  indexReadSlotsAdmitCollections,
   indexReadTupleAtCollectionSlot,
   indexReadTupleExtension,
 } from './index-read-tuple.js';
@@ -4677,12 +4678,21 @@ function arrowSlotAdmission(
   const arms = paramArrowArms(param);
   if (arms === undefined) return undefined;
   // An arithmetic operator of the value kinds passed as a callback admits a
-  // kind value as its operand check does (`groupOneCallbackType()`).
-  const opType = widenUnannotatedLiteralParams(
-    op,
-    isSymbol(op)
-      ? groupOneCallbackType(ce, op.symbol, op.type.type, op.operatorDefinition)
-      : op.type.type
+  // kind value as its operand check does (`groupOneCallbackType()`). A
+  // parameter typed by its index reads only also takes a list
+  // (`indexReadSlotsAdmitCollections()`).
+  const opType = indexReadSlotsAdmitCollections(
+    widenUnannotatedLiteralParams(
+      op,
+      isSymbol(op)
+        ? groupOneCallbackType(
+            ce,
+            op.symbol,
+            op.type.type,
+            op.operatorDefinition
+          )
+        : op.type.type
+    )
   );
   if (freeTypeVariables(opType).size > 0) return undefined;
   // Provably not a function value: the ordinary `incompatible-type` error

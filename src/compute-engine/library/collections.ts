@@ -231,6 +231,7 @@ import {
 } from '../boxed-expression/element-steps.js';
 import { isWildcard } from '../boxed-expression/pattern-utils.js';
 import {
+  indexReadSlotsAdmitCollections,
   isIndexReadTuple,
   markIndexReadTuple,
 } from '../boxed-expression/index-read-tuple.js';
@@ -2819,6 +2820,10 @@ function callbackCompatibilityError(
   } else opType = widenUnannotatedLiteralParams(fn, fn.type.type);
   if (opType === undefined || typeof opType === 'string') return undefined;
   if (freeTypeVariables(opType).size > 0) return undefined;
+  // A parameter typed by its index reads only also takes a list
+  // (`indexReadSlotsAdmitCollections()`): `Map(f, [[1, 2], [3, 4]])` with
+  // `f(p) = p[1] + p[2]`.
+  opType = indexReadSlotsAdmitCollections(opType);
 
   const sources = arity.sources ?? (arity.source ? [arity.source] : []);
   if (sources.length === 0) return undefined;

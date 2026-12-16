@@ -224,6 +224,14 @@
 
 ### Resolved Issues
 
+- **A function that reads its parameter by index can be mapped over a list
+  of lists** (CE-3114). In Epsil, with `f(p) = p[1] + p[2]`,
+  `map(f, [[1, 2], [3, 4]])` gave the error `incompatible-type`, because the
+  reads typed `p` as `tuple<number, number>` and a list is not a tuple. It
+  now gives `[3, 7]`, as `[f([1, 2]), f([3, 4])]` does. The same is true for
+  each operator that takes a callback, and for a parameter of a user function
+  with a function type.
+
 - **A function literal in the initial value of a `let` reads the locals of
   its block when a callee calls it** (CE-3088). When the declared name also
   names something outside the block (`i`, the imaginary unit, or a local of

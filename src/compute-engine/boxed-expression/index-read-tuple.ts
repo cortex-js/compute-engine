@@ -157,6 +157,108 @@ function indexReadMembers(
 }
 
 /**
+ * The signature `t` as the compatibility check of a callback reads it
+ * (`callbackIncompatibility()`): each parameter slot that holds an
+ * index-read tuple (`isIndexReadTuple()`) also admits an indexed collection
+ * of the element type that the reads gave.
+ *
+ * `f(p) = p[1] + p[2]` types `p` as `tuple<number, number>`, but the reads
+ * do not prove that the argument is a tuple: the call `f([1, 2])` binds a
+ * list and gives 3. So `Map(f, [[1, 2], [3, 4]])`, which supplies
+ * `vector<integer^2>` at the slot, is not refused. A read component that is
+ * `unknown` gives no element type; when no component was read, the element
+ * type is `any`. The result is for the check only: it is not stored.
+ *
+ * `t` is returned unchanged when it is not a signature, when no slot holds
+ * an index-read tuple, or when its result type mentions a tuple. The result
+ * type was inferred with the parameter as a tuple, and a body that uses the
+ * parameter whole gives a tuple there: `f(L) = L[1] + L` is typed
+ * `(L: tuple<number>) -> number | tuple<number>`, while `f([3, 4])` is the
+ * list `[6, 7]`. Admitted, `Map(f, [[3, 4], [1, 2]])` would be typed as a
+ * list of 1-tuples. So such a callback stays refused.
+ */
+export function indexReadSlotsAdmitCollections(t: Type): Type {
+  if (typeof t !== 'object' || t.kind !== 'signature') return t;
+  if (mentionsTuple(t.result, new Set())) return t;
+  let changed = false;
+  const admit = (el: NamedElement): NamedElement => {
+    const members = indexReadMembers(el.type);
+    if (members === undefined) return el;
+    changed = true;
+    const types: Type[] = [...members.marked, ...members.others];
+    for (const tuple of members.marked) {
+      const read = tuple.elements
+        .map((e) => e.type)
+        .filter((c) => c !== 'unknown');
+      types.push({
+        kind: 'indexed_collection',
+        elements: read.length === 0 ? 'any' : widen(...read),
+      });
+    }
+    return { ...el, type: { kind: 'union', types } };
+  };
+  const args = t.args?.map(admit);
+  const optArgs = t.optArgs?.map(admit);
+  const variadicArg = t.variadicArg && admit(t.variadicArg);
+  if (!changed) return t;
+  return {
+    ...t,
+    ...(args !== undefined ? { args } : {}),
+    ...(optArgs !== undefined ? { optArgs } : {}),
+    ...(variadicArg !== undefined ? { variadicArg } : {}),
+  };
+}
+
+/**
+ * True when the type `t` has a tuple anywhere in it: the bare `tuple`, a
+ * tuple type, or a type that contains one (`list<tuple<number>>`,
+ * `record{v: number | tuple<number>}`, an alias whose definition holds one).
+ * `seen` guards a recursive alias. A type variable does not count: both
+ * callers admit no signature that has a free type variable on this route.
+ */
+function mentionsTuple(t: Readonly<Type>, seen: Set<object>): boolean {
+  if (typeof t === 'string') return t === 'tuple';
+  if (seen.has(t)) return false;
+  seen.add(t);
+  const any = (ts: ReadonlyArray<Type> | undefined): boolean =>
+    ts !== undefined && ts.some((m) => mentionsTuple(m, seen));
+  const elements = (els: ReadonlyArray<NamedElement> | undefined): Type[] =>
+    els?.map((e) => e.type) ?? [];
+  switch (t.kind) {
+    case 'tuple':
+      return true;
+    case 'union':
+    case 'intersection':
+      return any(t.types);
+    case 'negation':
+      return mentionsTuple(t.type, seen);
+    case 'collection':
+    case 'indexed_collection':
+    case 'list':
+    case 'set':
+    case 'array':
+    case 'broadcastable':
+      return mentionsTuple(t.elements, seen);
+    case 'dictionary':
+      return mentionsTuple(t.values, seen);
+    case 'record':
+    case 'object':
+      return any(Object.values(t.elements));
+    case 'signature':
+      return (
+        mentionsTuple(t.result, seen) ||
+        any(elements(t.args)) ||
+        any(elements(t.optArgs)) ||
+        any(elements(t.variadicArg ? [t.variadicArg] : undefined))
+      );
+    case 'reference':
+      return (t.def !== undefined && mentionsTuple(t.def, seen)) || any(t.args);
+    default:
+      return false;
+  }
+}
+
+/**
  * The union of `types` as a parameter type: the one type when there is one,
  * else the reduced union (`reduceType`: duplicates and subsumed members
  * dropped, members sorted). The reducer rebuilds each member, so the
