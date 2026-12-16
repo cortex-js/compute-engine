@@ -84,6 +84,13 @@
   `solve(D(x^4 - 3x^3 + 2, x) == 0, x)` stayed unevaluated; it is now
   `[0, 9/4]`.
 
+- **The derivative of the length of a point has a closed form when the type of a
+  coordinate is open** (CE-3212). With
+  `f(x, P) = x - |(P.x - cos x, P.y - sin x)|`, the derivative of `f` with
+  respect to `x` stayed unevaluated when `x` was declared
+  `broadcastable<number>`, or when `P` had no type. A function that used it did
+  not compile to GLSL, and compiled to a numerical derivative in JavaScript.
+
 - **A recursive function can be defined when the functions it calls have a
   parameter with its name** (CE-3200). With `P(k, Q)` declared with an `unknown`
   result, and calling `d(P)` and itself, the assignment of `P` could run without
