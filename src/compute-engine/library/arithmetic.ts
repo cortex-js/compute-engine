@@ -589,7 +589,6 @@ import {
   shapedOrPlainListType,
   isScalarLiftHead,
   SCALAR_LIFT_DESCENT,
-  pointScaledByCollectionsTypes,
   isTupleOrTupleUnionShapedType,
 } from '../collection-utils.js';
 import { signFromAssumedPart } from './complex.js';
@@ -13544,35 +13543,20 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           // `matrix<2x2>`, not the join `matrix<2x3> | matrix<3x2>`.
           const collectionTypes = collectionOps.map((x) => x.type);
           const matrixProduct = matrixProductTypes(collectionTypes);
-          // A factor typed `indexed_collection<E>` of numbers can hold a
-          // point, which the other collections scale cell by cell: with
-          // `u := (1, 2)`, `u · [1, 2]` is `[(1, 2), (2, 4)]`, a list of
-          // points that neither the matrix product nor the join below holds.
-          // The types of such lists are joined to the result.
-          const pointLists = pointScaledByCollectionsTypes(
-            collectionTypes,
-            () => true
-          );
-          const withPointLists = (t: Type): Type =>
-            pointLists.length === 0
-              ? t
-              : reduceType({ kind: 'union', types: [t, ...pointLists] });
           // Two known dimensions that do not agree: the value is the
           // `incompatible-dimensions` error of the matrix product.
           if (matrixProduct !== undefined)
             return BoxedType.forResult(
-              withPointLists(
-                widen(
-                  ...matrixProduct.products.map((product) =>
-                    withFloatRationalCellsAsReal(
-                      ops,
-                      absorbScalarsIntoCells(product, scalarTypes, {
-                        combinesCells: true,
-                      })
-                    )
-                  ),
-                  ...(matrixProduct.mismatch ? (['error'] as Type[]) : [])
-                )
+              widen(
+                ...matrixProduct.products.map((product) =>
+                  withFloatRationalCellsAsReal(
+                    ops,
+                    absorbScalarsIntoCells(product, scalarTypes, {
+                      combinesCells: true,
+                    })
+                  )
+                ),
+                ...(matrixProduct.mismatch ? (['error'] as Type[]) : [])
               ),
               engine._typeResolver
             );
@@ -13583,18 +13567,16 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           // `[-1]`), so the joined cells are walked even with no scalar
           // factor.
           return BoxedType.forResult(
-            withPointLists(
-              withFloatRationalCellsAsReal(
-                ops,
-                absorbScalarsIntoCells(
-                  widen(
-                    ...collectionOps.map((x) =>
-                      stripNumericRanges(broadcastSiblingType(x.type))
-                    )
-                  ),
-                  scalarTypes,
-                  { combinesCells: true }
-                )
+            withFloatRationalCellsAsReal(
+              ops,
+              absorbScalarsIntoCells(
+                widen(
+                  ...collectionOps.map((x) =>
+                    stripNumericRanges(broadcastSiblingType(x.type))
+                  )
+                ),
+                scalarTypes,
+                { combinesCells: true }
               )
             ),
             engine._typeResolver

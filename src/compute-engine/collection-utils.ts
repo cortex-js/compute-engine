@@ -3590,55 +3590,6 @@ export function shapedBroadcastResultType(
 }
 
 /**
- * Whether `t` is typed `indexed_collection<E>` with numeric elements `E`, or
- * is a union with such an arm (`indexed_collection<number> | number`). Such
- * an operand can hold a point as well as a list (`u := (1, 2)` or
- * `u := [1, 2]`).
- */
-export function holdsNumericPoint(
-  t: Readonly<Type>,
-  seen?: AliasDescent
-): boolean {
-  // The alias unfold runs under the descent guard: an alias that names
-  // itself as a union arm (`type alias c = list<integer> | (c | integer)`)
-  // stops at its first repeat on a path.
-  const unfolded = unfoldAliasOnDescent(t, seen);
-  if (unfolded === undefined) return false;
-  const r = unfolded.type;
-  if (typeof r === 'string') return false;
-  if (r.kind === 'union')
-    return r.types.some((x) => holdsNumericPoint(x, unfolded.seen));
-  return r.kind === 'indexed_collection' && isSubtype(r.elements, 'number');
-}
-
-/**
- * The types of the lists of points that a product or a quotient can give
- * when the operand `operandTypes[k]` holds a point, for each `k` where
- * `canBePoint(k)` is true and `operandTypes[k]` is an
- * `indexed_collection<E>` of numbers ({@link holdsNumericPoint}).
- *
- * `Multiply` and `Divide` scale a point by a number, so a point beside
- * collections of numbers is scaled by each of their cells: with
- * `u := (1, 2)`, `u · [1, 2]` is `[(1, 2), (2, 4)]`. The result has the
- * shape of the other collections, with a point of unknown length (`tuple`)
- * as its cell. A point beside no other collection gives no list.
- */
-export function pointScaledByCollectionsTypes(
-  operandTypes: ReadonlyArray<Readonly<Type>>,
-  canBePoint: (k: number) => boolean,
-  absentCell?: Readonly<Type>
-): Type[] {
-  const result: Type[] = [];
-  operandTypes.forEach((t, k) => {
-    if (!canBePoint(k) || !holdsNumericPoint(t)) return;
-    const others = operandTypes.filter((_, j) => j !== k);
-    if (others.length > 0)
-      result.push(shapedBroadcastResultType(others, 'tuple', absentCell));
-  });
-  return result;
-}
-
-/**
  * True when `expr`'s TYPE is an **unbounded (dimensionless) 1-D** list or
  * indexed-collection — the exact shape the `Add`/`Multiply` value path folds
  * into a plain `List` (`broadcastOverIndexedCollections`, and the step-2/4b

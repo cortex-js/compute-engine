@@ -224,6 +224,17 @@
 
 ### Resolved Issues
 
+- **An element-wise operation on a name declared
+  `indexed_collection<number>` is typed as a list** (CE-3051). Such a name
+  holds a list or a range, never a point, but the types of `Abs`, `Hypot`,
+  `Multiply`, `Divide` and `Negate` had arms for a point. With
+  `ce.declare('u', 'indexed_collection<number>')`, `Abs(u)` was typed
+  `list<nan | real<0..> | signed_infinity> | nan | real<0..> | signed_infinity`
+  and is now `list<nan | real<0..> | signed_infinity>`; `u / 5` was
+  `indexed_collection<number>` and is now `list<number>`. A read of one
+  element keeps its type: `At(Abs(u), 1)` was `unknown` and is now
+  `nan | real<0..> | signed_infinity`. The values do not change.
+
 - **The error of a numeric integral from a very large bound includes the
   rounding of `x`** (CE-3049). Next to 10²⁰ the doubles are 16,384 apart, so
   the integrand is sampled only at those doubles. The value of
