@@ -896,6 +896,78 @@ describe('EPSIL MATCH — the location of an error in a case', () => {
   });
 });
 
+// A name that a case binds is a name of the case, not a use of a local that
+// the program or the block declares later (CE-3126). A name of the case that
+// the case does not bind is a use, and a use before the declaration is a
+// static error (`read-before-declaration`).
+describe('EPSIL MATCH — a name of a case and a later declaration', () => {
+  /** The value of `source`, and the code and the source text of each of its
+   * diagnostics. */
+  function result(source: string): {
+    value: unknown;
+    diagnostics: [string, string][];
+  } {
+    const { value, diagnostics } = run(source);
+    return {
+      value: value.json,
+      diagnostics: diagnostics.map((d) => [
+        String(d.message[3] ?? d.message[0]),
+        source.slice(d.range[0], d.range[1]),
+      ]),
+    };
+  }
+
+  test.each([
+    ['let s = match 2 {\n  k => k + 1\n}\nconst k = 5\ns', 3],
+    [
+      'let s = match 2 {\n  k if k > 1 => k + 1\n  _ => 0\n}\nconst k = 5\ns',
+      3,
+    ],
+    [
+      'let s = match [2, 3] {\n  [k, j] => k + j\n  _ => 0\n}\nconst k = 5\ns',
+      5,
+    ],
+    // A block in the body that declares the name.
+    ['let s = match 2 {\n  j => do { let k = j; k }\n}\nconst k = 5\ns', 2],
+    // A comprehension in the body whose index is the name.
+    [
+      'let s = match 3 {\n  j => [k * 2 for k in 1..j]\n}\nconst k = 5\ns',
+      ['List', 2, 4, 6],
+    ],
+    // In a block.
+    ['do {\n  let r = match 2 { k => k * 10 }\n  let k = 1\n  r + k\n}', 21],
+  ])('%s', (source, expected) => {
+    expect(result(source)).toEqual({ value: expected, diagnostics: [] });
+  });
+
+  test.each([
+    // The body reads the local.
+    ['let s = match 2 {\n  _ => k\n}\nconst k = 5\ns', 'k'],
+    // A pin reads the local: the pattern is outside the names of its case.
+    ['let s = match 2 {\n  == k => 1\n  _ => 0\n}\nconst k = 5\ns', 'k'],
+    // A block in the body reads the local.
+    ['let s = match 2 {\n  j => do { let a = k; a }\n}\nconst k = 5\ns', 'k'],
+    // The initializer of a declaration of the name reads the local.
+    [
+      'let s = match 2 {\n  j => do { let k = k + j; k }\n}\nconst k = 5\ns',
+      'k',
+    ],
+    // The domain of a comprehension whose index is the name reads the local.
+    ['let s = match 2 {\n  j => [k for k in 1..k]\n}\nconst k = 5\ns', 'k'],
+    // A bound of a clause in the flat spelling reads the local.
+    ['let s = match 2 {\n  j => Sum(k, k, 1, k)\n}\nconst k = 5\ns', 'k'],
+    // A capture of another case does not bind the name in this case.
+    [
+      'let s = match 2 {\n  1 => 0\n  k if k > 5 => k\n  _ => k\n}\nconst k = 5\ns',
+      'k',
+    ],
+  ])('%s', (source, name) => {
+    expect(result(source).diagnostics).toEqual([
+      ['read-before-declaration', name],
+    ]);
+  });
+});
+
 describe('Epsil pattern constraints', () => {
   test('a malformed constraint reports only the bad operand', () => {
     expect(diagnostics('match x { :bad => 1; _ => 0 }')).toEqual([

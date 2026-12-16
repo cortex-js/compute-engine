@@ -196,6 +196,19 @@
 
 ### Resolved Issues
 
+- **A name that a `match` case binds is no longer an error when the program
+  declares the same name later** (CE-3126). In Epsil,
+  `let s = match 2 { k => k + 1 }` followed by `const k = 5` gave the error
+  "`k` is used before the statement that declares it" and did not run; `s` is
+  now `3`. The same applies to a name that a block or a comprehension in the
+  guard or the body of a case declares. In the other direction, a read of a
+  local before its declaration is now an error also where the read has the
+  name of the index of a comprehension or a `for` loop, in the domain of
+  that index (`[k * 2 for k in 1..k]` before `let k = 3`), or the name that a
+  nested `let` declares, in its own initializer (`do { let k = k + 1; k }`
+  before `let k = 3`): the domain and the initializer read the local
+  (CE-3295).
+
 - **`Expand`, `D`, `Solve`, `Integrate` and the polynomial operators read a
   characteristic polynomial, a product of a list, a `Polynomial` or the
   `Normal` of a series in their operand** (CE-3122). In Epsil,

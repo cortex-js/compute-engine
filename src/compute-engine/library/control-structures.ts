@@ -83,7 +83,13 @@ import {
   withNarrowing,
 } from '../boxed-expression/type-test-narrowing.js';
 import {
+  binderBoundAt,
+  clauseOperandShadow,
   declaredBinders,
+  type DeclaredBinders,
+  flatBoundIndexAt,
+  OWN_INDEX_OUTSIDE_BINDERS,
+  ownIndexClauseAt,
   rangeElementIndexType,
 } from '../boxed-expression/binding-sites.js';
 import {
@@ -6230,6 +6236,29 @@ function localFunctionName(
 }
 
 /**
+ * The names that the statements of the `Block` `block` declare: the
+ * targets of its `Declare` statements and the names of its function
+ * statements (`localFunctionName()`).
+ */
+function blockDeclaredNames(ce: ComputeEngine, block: Expression): string[] {
+  if (!isFunction(block)) return [];
+  const names: string[] = [];
+  for (const raw of block.ops) {
+    const op = typedStatement(raw);
+    const local = localFunctionName(ce, op);
+    if (local !== undefined) names.push(local);
+    if (!isFunction(op, 'Declare')) continue;
+    if (isFunction(op.ops[0], 'Tuple'))
+      names.push(...tuplePatternNames(op.ops[0]));
+    else {
+      const name = sym(op.ops[0]);
+      if (name !== undefined) names.push(name);
+    }
+  }
+  return names;
+}
+
+/**
  * The type of the local that the function statement `op` declares: the
  * signature that its literal writes, when it writes a type. An unannotated
  * parameter is `unknown`, and so is an absent result type; nothing is read
@@ -6348,9 +6377,12 @@ function literalNamesSignature(
  *
  * A use in a function literal is not counted: it runs when the function is
  * called, which can be after the declaration. A use in a nested scope that
- * binds the same name (a nested block that declares it, a loop index) is a
- * use of that binding. The error carries the source range of the use, when
- * it has one, on its `ErrorCode` operand.
+ * binds the same name (a nested block that declares it, a loop index, a
+ * capture of a `Match` case in its guard and its body) is a use of that
+ * binding, except where the binding is not yet in scope: the domain of the
+ * clause of a loop index, and the initializer of the declaration of the
+ * nested block. The error carries the source range of the use, when it has
+ * one, on its `ErrorCode` operand.
  *
  * This replaces the error value at run time: every local has its value
  * from the statement that declares it, so a program that passes this check
@@ -6456,12 +6488,121 @@ export function useBeforeDeclarationCheck(
       const names = [...declaredAt.keys()].filter((n) => bindings.has(n));
       if (names.length > 0) inner = new Set([...shadowed, ...names]);
     }
-    for (const op of e.ops) {
-      const found = findUse(op, limit, inner);
+    // A `MatchCase` keeps its operands as written, so neither it nor a node
+    // of its guard or its body has a scope. Such a node binds the names that
+    // its definition gives (`declaredBinders()`): the captures of a
+    // `MatchCase` in its guard and its body, the index of a comprehension.
+    // A `Block` binds the names that its statements declare.
+    const scopeless =
+      bindings === undefined && (!e.isCanonical || e.operator === 'MatchCase');
+    const binders = scopeless ? declaredBinders(e) : undefined;
+    if (scopeless && e.operator === 'Block') {
+      const names = blockDeclaredNames(ce, e).filter(
+        (n) => declaredAt.has(n) && !inner.has(n)
+      );
+      if (names.length > 0) inner = new Set([...inner, ...names]);
+    }
+    // The clause ordering of a binder whose own clause reads the enclosing
+    // binding of its index (`ownIndexClauseAt()`): the collection of
+    // `k in 1..k` is outside the scope of `k`.
+    const clauses =
+      binders ??
+      (bindings !== undefined && OWN_INDEX_OUTSIDE_BINDERS.has(e.operator)
+        ? declaredBinders(e, 'post')
+        : undefined);
+    for (const [j, op] of e.ops.entries()) {
+      let scope = inner;
+      if (binders !== undefined) {
+        const names = [...binders.visibleFrom.keys()].filter(
+          (n) =>
+            declaredAt.has(n) && !inner.has(n) && binderBoundAt(binders, n, j)
+        );
+        if (names.length > 0) scope = new Set([...inner, ...names]);
+      }
+      const found =
+        e.operator === 'Block'
+          ? findUseInStatement(op, limit, shadowed, scope)
+          : findUseInClause(e, j, clauses, limit, shadowed, scope);
       if (found !== undefined) return found;
     }
     if (visits === undefined) walked.set(e, (visits = new Set()));
     visits.add(visitKey);
+    return undefined;
+  };
+
+  // `findUse()` for the statement `op` of a nested block, where `outer` is
+  // the set shadowed outside the block and `scope` the set shadowed in it.
+  // The target of a declaration is not a read, and its initializer reads
+  // the enclosing binding of each name that it declares
+  // (`withOuterNames()`, `core.ts`): in `do { let k = k + 1; k }`, the `k`
+  // of `k + 1` is the `k` outside the block.
+  const findUseInStatement = (
+    op: Expression,
+    limit: number,
+    outer: ReadonlySet<string>,
+    scope: ReadonlySet<string>
+  ): ReturnType<typeof findUse> => {
+    const declaration = typedStatement(op);
+    if (!isFunction(declaration, 'Declare')) return findUse(op, limit, scope);
+    const target = declaration.ops[0];
+    const names = isFunction(target, 'Tuple')
+      ? tuplePatternNames(target)
+      : [sym(target)];
+    const own = names.filter(
+      (n): n is string => n !== undefined && scope.has(n) && !outer.has(n)
+    );
+    const initializerScope =
+      own.length === 0
+        ? scope
+        : new Set([...scope].filter((n) => !own.includes(n)));
+    // The type of a `Typed` statement.
+    const parts = [
+      ...(op === declaration || !isFunction(op)
+        ? []
+        : op.ops.slice(1).map((part) => [part, scope] as const)),
+      ...declaration.ops
+        .slice(1)
+        .map((part) => [part, initializerScope] as const),
+    ];
+    for (const [part, partScope] of parts) {
+      const found = findUse(part, limit, partScope);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+
+  // `findUse()` for operand `j` of the binder `e`, where `clauses` is its
+  // clause ordering, `outer` the set shadowed outside `e` and `scope` the set
+  // shadowed in the operand. An operand of a clause that reads the enclosing
+  // binding of the index of the clause (`ownIndexClauseAt()`) is walked
+  // without that index.
+  const findUseInClause = (
+    e: Expression,
+    j: number,
+    clauses: DeclaredBinders | undefined,
+    limit: number,
+    outer: ReadonlySet<string>,
+    scope: ReadonlySet<string>
+  ): ReturnType<typeof findUse> => {
+    if (!isFunction(e)) return undefined;
+    const op = e.ops[j];
+    // A bound of a clause in the flat spelling (`Sum(k, k, 1, k)`) reads the
+    // enclosing binding of the index (`flatBoundIndexAt()`).
+    const flat =
+      clauses === undefined ? undefined : flatBoundIndexAt(e, j, clauses);
+    if (flat !== undefined && scope.has(flat) && !outer.has(flat))
+      return findUse(op, limit, new Set([...scope].filter((n) => n !== flat)));
+    const own =
+      clauses === undefined ? undefined : ownIndexClauseAt(e, j, clauses);
+    if (own === undefined || !isFunction(op)) return findUse(op, limit, scope);
+    for (const [k, part] of op.ops.entries()) {
+      const found = findUse(
+        part,
+        limit,
+        clauseOperandShadow(outer, scope, own, k) ?? scope
+      );
+      if (found !== undefined) return found;
+    }
     return undefined;
   };
 
