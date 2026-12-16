@@ -158,6 +158,17 @@
 
 ### Resolved Issues
 
+- **Epsil: the loop variable `_` of a comprehension or a `for` loop is not a
+  placeholder** (CE-3136). With
+  `function newBox() { Box(n: [0 for _ in 1..2][1]) }`, the call `newBox()`
+  had the static type `(unknown) -> any`, so `f(newBox())` for a parameter
+  declared `Box` gave the error "expected `Box`, got `function`". The `_` was
+  read as the placeholder of a function literal, as in `_ + 1`. It is now the
+  loop variable, in the body and the condition of the loop; a `_` in the
+  collection (`[0 for k in 1.._]`) is still a placeholder. A `_` of a
+  destructuring loop index (`for (k, _) in v`) is not a placeholder either, in
+  a `parallel for` too.
+
 - **Epsil: a call of a local function in a comprehension that a function
   returns gives no "Unknown function" warning** (CE-3130). With
   `function f(n) { let m = n; colOf(s) = Mod(s, m); [colOf(s) for s in 1..m] }`,

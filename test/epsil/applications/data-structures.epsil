@@ -767,8 +767,7 @@ type HashMap = object{buckets: list<list>, n: integer} is Sized {
   function size(self: Self) -> integer { self.n }
 }
 
-// workaround (CE-3136): `for _ in` in the body makes the static result `function`.
-function hashMap() { HashMap(buckets: listFrom([[] for i in 1..8]), n: 0) }
+function hashMap() { HashMap(buckets: listFrom([[] for _ in 1..8]), n: 0) }
 
 function bucketOf(m, k) -> integer { hash(k) % length(m.buckets) + 1 }
 

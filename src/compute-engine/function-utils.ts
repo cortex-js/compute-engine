@@ -118,6 +118,7 @@ import {
   ANONYMOUS_SLOT_NAMES,
   freeAnonymousSlots,
   mapSlotOperands,
+  LOOP_OPERATORS,
   isDestructuringParameter,
   isUnknownTypedParameter,
   isRestParameter,
@@ -1229,9 +1230,13 @@ export function anonymousParameters(
 }
 
 /** True if `renameBareSlot(expr)` would rename a `_` that is inside a
- * nested literal which declares `_1` (and not `_`): the renamed symbol would
- * then refer to the nested literal's parameter, not to the enclosing one.
- * The walk enters the same nodes as `renameBareSlot`. */
+ * nested literal which declares `_1` (and not `_`), or inside the scope of
+ * a loop whose index is `_1`: the renamed symbol would then refer to the
+ * parameter of the nested literal or to the loop variable, not to the
+ * enclosing parameter. A loop binds its index in the condition of its
+ * clause, in the later clauses and in the body (`freeAnonymousSlots()`):
+ * in `[_ + _1 for _1 in xs]` the `_` is the enclosing parameter. The walk
+ * enters the same nodes as `renameBareSlot`. */
 function renameIsCaptured(expr: Expression, insideBinderOf1 = false): boolean {
   if (isSymbol(expr, '_')) return insideBinderOf1;
   if (!isFunction(expr)) return false;
@@ -1245,6 +1250,26 @@ function renameIsCaptured(expr: Expression, insideBinderOf1 = false): boolean {
       expr.ops[0],
       insideBinderOf1 || bound.includes('_1')
     );
+  }
+  if (LOOP_OPERATORS.has(expr.operator)) {
+    let inside = insideBinderOf1;
+    for (const clause of expr.ops.slice(1)) {
+      if (!isFunction(clause, 'Element')) {
+        if (renameIsCaptured(clause, inside)) return true;
+        continue;
+      }
+      const [index, ...rest] = clause.ops;
+      if (rest[0] !== undefined && renameIsCaptured(rest[0], inside))
+        return true;
+      // A `_` index is renamed with the body that reads it
+      // (`mapSlotOperands()` skips only a destructuring index).
+      if (!isFunction(index, 'Tuple') && renameIsCaptured(index, inside))
+        return true;
+      if (isSymbol(index, '_1')) inside = true;
+      for (const x of rest.slice(1))
+        if (renameIsCaptured(x, inside)) return true;
+    }
+    return expr.nops > 0 && renameIsCaptured(expr.ops[0], inside);
   }
   let captured = false;
   mapSlotOperands(expr, (x) => {

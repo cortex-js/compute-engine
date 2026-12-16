@@ -984,6 +984,15 @@ export const ANONYMOUS_SLOT_NAMES: ReadonlySet<string> = new Set([
   '_9',
 ]);
 
+/** The operators whose operands after the body are iteration clauses,
+ * `Element(index, collection, condition?)`. */
+export const LOOP_OPERATORS: ReadonlySet<string> = new Set([
+  'Loop',
+  'Comprehension',
+  'ParallelLoop',
+  'ParallelComprehension',
+]);
+
 /**
  * The anonymous-slot names (`_`, `_1`…`_9`) that `expr` mentions as a
  * symbol or as an operator name and that no `Function` literal inside
@@ -1010,6 +1019,14 @@ export const ANONYMOUS_SLOT_NAMES: ReadonlySet<string> = new Set([
  * (`mapSlotOperands()`): in `["Declare", ["Tuple", "a", "_"], v]` the `_`
  * skips a component of `v` and is not free.
  *
+ * A loop (`Loop`, `Comprehension` and their `Parallel` forms) binds the
+ * index of each of its `Element` clauses that is a symbol. The index is the
+ * loop variable, not a read of a slot, and a slot with its name is bound in
+ * the condition of the clause, in the later clauses and in the body. In
+ * `["Comprehension", 0, ["Element", "_", ["Range", 1, 2]]]` (the Epsil
+ * `[0 for _ in 1..2]`) no slot is free, so a function whose body holds it
+ * has no parameter.
+ *
  * Every reader that decides "which slots are the parameters of this
  * shorthand body" must use this walk, so that the reading when boxing
  * (`anonymousParameters`, `function-utils.ts`) agrees with the reading when
@@ -1028,6 +1045,12 @@ export function freeAnonymousSlots(expr: Expression): Set<string> {
   // set outside every literal.
   const visited = new Map<Expression, Set<ReadonlySet<string> | undefined>>();
   const boundSets = new Map<string, ReadonlySet<string>>();
+  const share = (names: ReadonlySet<string>): ReadonlySet<string> => {
+    const key = JSON.stringify([...names].sort());
+    let shared = boundSets.get(key);
+    if (shared === undefined) boundSets.set(key, (shared = names));
+    return shared;
+  };
   const pending: [Expression, ReadonlySet<string> | undefined][] = [
     [expr, undefined],
   ];
@@ -1048,10 +1071,7 @@ export function freeAnonymousSlots(expr: Expression): Set<string> {
       if (e.nops < 2) continue;
       const names = new Set(bound);
       for (const n of functionLiteralBoundNames(e.ops.slice(1))) names.add(n);
-      const key = JSON.stringify([...names].sort());
-      let shared = boundSets.get(key);
-      if (shared === undefined) boundSets.set(key, (shared = names));
-      pending.push([e.ops[0], shared]);
+      pending.push([e.ops[0], share(names)]);
       continue;
     }
     if (ANONYMOUS_SLOT_NAMES.has(op) && !bound?.has(op)) result.add(op);
@@ -1061,6 +1081,30 @@ export function freeAnonymousSlots(expr: Expression): Set<string> {
     // So only the value operand is walked.
     if (op === 'Pipe' && e.nops === 2) {
       pending.push([e.ops[0], bound]);
+      continue;
+    }
+    // A symbol index of an `Element` clause of a loop is the loop variable:
+    // it is not walked, and its name is bound in the condition of the
+    // clause, in the later clauses and in the body. The collection of the
+    // clause is read before the index is bound. A destructuring `Tuple`
+    // index is not walked (`mapSlotOperands()`).
+    if (LOOP_OPERATORS.has(op)) {
+      let names = bound;
+      for (const clause of e.ops.slice(1)) {
+        if (!isFunction(clause, 'Element')) {
+          pending.push([clause, names]);
+          continue;
+        }
+        const [index, collection, ...rest] = clause.ops;
+        if (collection !== undefined) pending.push([collection, names]);
+        const s = sym(index);
+        if (s !== undefined && ANONYMOUS_SLOT_NAMES.has(s) && !names?.has(s))
+          names = share(new Set([...(names ?? []), s]));
+        else if (s === undefined && !isFunction(index, 'Tuple'))
+          pending.push([index, names]);
+        for (const x of rest) pending.push([x, names]);
+      }
+      if (e.nops > 0) pending.push([e.ops[0], names]);
       continue;
     }
     // A store-backed list holds only numbers, which are never a slot, so it
@@ -1125,7 +1169,7 @@ export function withNoParameterMarker(
  * pattern is kept as it is and `f` does not see it:
  * - the target of a `Declare` or an `Assign`, as in `let (a, _) = v` or
  *   `(a, _) := v`;
- * - the index of an `Element` clause of a `Loop` or a `Comprehension`, as in
+ * - the index of an `Element` clause of a loop (`LOOP_OPERATORS`), as in
  *   `for (k, _) in v` or `[k for (k, _) in v]`. The clause is rebuilt raw
  *   when `f` changes its other operands.
  *
@@ -1152,8 +1196,7 @@ export function mapSlotOperands(
     return [e.ops[0], ...e.ops.slice(1).map(f)];
   if (e.operator === 'MatchCase' && (e.nops === 2 || e.nops === 3))
     return [mapPinOperands(e.ops[0], f), ...e.ops.slice(1).map(f)];
-  if (e.operator !== 'Loop' && e.operator !== 'Comprehension')
-    return e.ops.map(f);
+  if (!LOOP_OPERATORS.has(e.operator)) return e.ops.map(f);
   // The first operand is the body, not a clause.
   return e.ops.map((x, i) => {
     if (i === 0 || !isFunction(x, 'Element') || !isFunction(x.ops[0], 'Tuple'))
