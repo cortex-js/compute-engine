@@ -171,6 +171,13 @@
 
 ### Resolved Issues
 
+- **Epsil: a comment that gives a range, such as `// 0..25`, no longer gives
+  the warning `floor-division-comment`** (CE-3166). `let x = 5 - 3 // 0..25`
+  gave ``warning: `//` starts a comment: it is not a floor division``. No
+  divisor is a range, so a comment that holds `..` now gives no warning.
+  `let q = 7 // 2` still gives it, and it now also does in a source with
+  CRLF line ends, where it gave no warning.
+
 - **A branch that is `RuntimeError(…)` no longer gives the whole `If` the type
   `never`** (CE-3154). `RuntimeError` has the type `never`, and an operand of
   type `never` made the type of every application `never`, also an arm of
