@@ -1046,7 +1046,12 @@ export interface IComputeEngine {
    * PATTERN naming the variables (`'list<T>'`) and `where` is the clause SOURCE
    * that binds them (`'where T is Comparable'`; the `where` word may be
    * omitted). A malformed clause, or a head variable the clause does not bind,
-   * throws. */
+   * throws.
+   *
+   * Without `options.where`, a declared type with type parameters, given by
+   * its name (`'Bag'`) or with the names of its declared parameters
+   * (`'Bag<T>'`), makes every application of the type conform
+   * (`Bag<integer>`, `Bag<string>`, …). */
   declareProtocolImplementation(
     type: string,
     protocol: string,

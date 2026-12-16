@@ -77,7 +77,7 @@ import {
   widen,
 } from '../common/type/subtype.js';
 import { reduceType, typesOverlap } from '../common/type/reduce.js';
-import { referenceKey } from '../common/type/reference.js';
+import { applyTypeReference, referenceKey } from '../common/type/reference.js';
 import { variantOfSum } from './sum-representation.js';
 import { widenValueTypes } from '../common/type/widen-value.js';
 import {
@@ -1265,6 +1265,120 @@ function parseConditionalTarget(
 }
 
 /**
+ * The declared type with type parameters that `targetSource` names, by its
+ * name (`Bag`) or applied to names (`Bag<T>`), with the written names, or
+ * `undefined`.
+ */
+function genericTargetRecord(
+  ce: IComputeEngine,
+  targetSource: string
+): { name: string; record: TypeReference; args?: string[] } | undefined {
+  const parts = /^\s*([^\s<>]+)\s*(?:<([^<>]*)>)?\s*$/.exec(targetSource);
+  if (parts === null) return undefined;
+  const record = lookupRecord(ce._typeRegistry, parts[1], ce);
+  if (record?.typeParams === undefined || record.typeParams.length === 0)
+    return undefined;
+  const args = parts[2]?.split(',').map((s) => s.trim());
+  if (args?.some((a) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(a))) return undefined;
+  return { name: parts[1], record, args };
+}
+
+/**
+ * The conditional target of a conformance with no `where` clause whose
+ * target is a declared nominal type with type parameters, written by its
+ * name (`Bag`) or with the names of its declared parameters (`Bag<T>` for
+ * `type Bag<inout T> = …`): every `Bag<…>` conforms. `undefined` for every
+ * other target.
+ *
+ * The head and the clause are built from the declaration, so that a bound
+ * keeps the type it names in the declaration, also where another type of
+ * the same name is visible. A clause variable shadows a type of the same
+ * name, so `Bag<T>` has this reading also when a type `T` is declared.
+ * Other argument names (`Bag<U>`) are not read this way, so that a
+ * misspelled type name stays an error.
+ */
+function implicitConditionalTarget(
+  ce: IComputeEngine,
+  targetSource: string
+): { head: Type; params: TypeParameter[] } | undefined {
+  const generic = genericTargetRecord(ce, targetSource);
+  if (generic === undefined) return undefined;
+  const { record, args } = generic;
+  if (record.alias === true || record._sumVariants !== undefined)
+    return undefined;
+  const declared = record.typeParams!;
+  if (
+    args !== undefined &&
+    args.join(', ') !== declared.map((p) => p.name).join(', ')
+  )
+    return undefined;
+  const params: TypeParameter[] = declared.map((p) => {
+    const param: TypeParameter = { name: p.name };
+    if (p.kind !== undefined) param.kind = p.kind;
+    if (p.bound !== undefined) param.bound = p.bound;
+    if (p.protocols !== undefined) param.protocols = p.protocols;
+    return param;
+  });
+  const head = applyTypeReference(
+    record,
+    params.map((p) =>
+      p.kind === 'value'
+        ? { kind: 'variable', name: p.name, value: true }
+        : { kind: 'variable', name: p.name }
+    )
+  );
+  return { head, params };
+}
+
+/**
+ * Why a conformance target that names a generic sum or a generic
+ * `type alias` (`tree`, `tree<T>`) cannot conform, or `null`.
+ *
+ * A variant of a generic sum is declared with only the parameters of its own
+ * payload, so the conformance is written for each variant.
+ */
+function genericTargetProblem(
+  ce: IComputeEngine,
+  targetSource: string
+): string | null {
+  const generic = genericTargetRecord(ce, targetSource);
+  if (generic === undefined) return null;
+  const { name, record } = generic;
+  if (record._sumVariants !== undefined) {
+    const variants = record._sumVariants.map((v) =>
+      v.typeParams.length > 0 ? `${v.name}<${v.typeParams.join(', ')}>` : v.name
+    );
+    return `the sum type \`${name}\` has type parameters, so each of its variants must be declared to conform on its own: \`${variants.join('`, `')}\``;
+  }
+  if (record.alias === true)
+    return `\`${name}\` is a structural type (\`type alias\`), and a structural type cannot conform to a protocol. Declare a nominal type (\`type ${name}<…> = …\`) instead`;
+  return null;
+}
+
+/** The message of a conformance target that does not parse as a type.
+ * `route` says how the variables of a conditional target are bound: by an
+ * Epsil `where` clause, or by the `where` option of the host call. */
+function unknownTargetMessage(
+  targetSource: string,
+  route: 'statement' | 'host'
+): string {
+  // `list<T>`: the author meant every `list<…>`.
+  const parts = /^\s*([^\s<>]+)\s*<([^<>]*)>\s*$/.exec(targetSource);
+  const args = parts?.[2].split(',').map((s) => s.trim());
+  if (
+    parts === null ||
+    args === undefined ||
+    !args.every((a) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(a))
+  )
+    return `the type \`${targetSource}\` is unknown`;
+  const binding =
+    route === 'statement'
+      ? `with a \`where\` clause: \`type ${targetSource} is … where ${args.join(', ')}\``
+      : `with the \`where\` option: \`{ where: "${args.join(', ')}" }\``;
+  return `the type \`${targetSource}\` is unknown. To make every \`${parts[1]}<…>\` conform, bind its variables ${binding}`;
+}
+
+/**
  * The ground target a conformance edge stands for at a receiver of type
  * `receiver`, or `null` when the edge does not apply to it.
  *
@@ -2211,13 +2325,22 @@ export function declareConformance(
     target = conditional.head;
     params = conditional.params;
   } else {
-    try {
-      target = parseType(targetSource, ce._typeResolver);
-    } catch {
-      return ce.error([
-        'protocol-target-unknown',
-        `the type \`${targetSource}\` is unknown`,
-      ]);
+    const implicit = implicitConditionalTarget(ce, targetSource);
+    if (implicit !== undefined) {
+      target = implicit.head;
+      params = implicit.params;
+    } else {
+      try {
+        target = parseType(targetSource, ce._typeResolver);
+      } catch {
+        const generic = genericTargetProblem(ce, targetSource);
+        if (generic !== null)
+          return ce.error(['protocol-conformance-target-invalid', generic]);
+        return ce.error([
+          'protocol-target-unknown',
+          unknownTargetMessage(targetSource, 'statement'),
+        ]);
+      }
     }
   }
 
@@ -4676,12 +4799,21 @@ export function declareProtocolImplementationImpl(
     target = conditional.head;
     params = conditional.params;
   } else {
-    try {
-      target = parseType(targetSource, ce._typeResolver);
-    } catch {
-      throw Error(
-        `protocol-target-unknown: the type \`${targetSource}\` is unknown`
-      );
+    const implicit = implicitConditionalTarget(ce, targetSource);
+    if (implicit !== undefined) {
+      target = implicit.head;
+      params = implicit.params;
+    } else {
+      try {
+        target = parseType(targetSource, ce._typeResolver);
+      } catch {
+        const generic = genericTargetProblem(ce, targetSource);
+        if (generic !== null)
+          throw Error(`protocol-conformance-target-invalid: ${generic}`);
+        throw Error(
+          `protocol-target-unknown: ${unknownTargetMessage(targetSource, 'host')}`
+        );
+      }
     }
   }
   const problem = conformanceTargetProblem(

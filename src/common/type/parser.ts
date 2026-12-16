@@ -850,34 +850,69 @@ export class Parser {
    * A clause on anything other than a signature — and any nested clause —
    * parses, and is rejected when the declared type is validated
    * (`unsupported-variable-position`).
+   *
+   * The scan is lexical, so in a prefix parse it can find the `where` of
+   * later source: in the Epsil program `type Box<T> = tuple<v: T>` followed
+   * by `type Box<T> is P where T is P`, the type `tuple<v: T>` ends at the
+   * line break. When the body is not followed by the `where`, the body is
+   * parsed again with no seeded names, so the type is the one that the
+   * source without that later clause gives.
    */
   private parseConstrainedType(): TypeNode | undefined {
     const names = this.scanWhereClauseNames();
-    if (names !== null) {
-      // Even if the clause parse below never runs (a divergent body parse),
-      // the seeded names may have produced variable nodes: keep the
-      // declaration-time validation gate ON.
-      this._sawWhere = true;
-      this._typeVarScopes.push(new Set(names));
-    }
+    if (names === null) return this.parseClauseOf(this.parseUnionType());
+
+    const savedState = this.lexer.saveState();
+    const savedCurrent = this.current;
+    const savedEnd = this._end;
+    const savedSawWhere = this._sawWhere;
+    // Even if the clause parse below never runs (a divergent body parse),
+    // the seeded names may have produced variable nodes: keep the
+    // declaration-time validation gate ON.
+    this._sawWhere = true;
+    this._typeVarScopes.push(new Set(names));
+    let seededError: unknown;
     try {
       const body = this.parseUnionType();
       if (!body) return undefined;
-
-      if (
-        this.current.type === 'IDENTIFIER' &&
-        this.current.value === 'where'
-      ) {
-        const typeParams = this.parseWhereClause();
-        return this.createNode<ConstrainedTypeNode>('constrained', {
-          typeParams,
-          body,
-        });
-      }
-      return body;
+      if (this.atWhere()) return this.parseClauseOf(body);
+    } catch (e) {
+      seededError = e;
     } finally {
-      if (names !== null) this._typeVarScopes.pop();
+      this._typeVarScopes.pop();
     }
+
+    this.lexer.restoreState(savedState);
+    this.current = savedCurrent;
+    this._end = savedEnd;
+    this._sawWhere = savedSawWhere;
+    if (seededError === undefined) return this.parseUnionType();
+    // The seeded parse failed. The error stands unless the parse without the
+    // seeded names succeeds and is not followed by the clause.
+    let body: TypeNode | undefined;
+    try {
+      body = this.parseUnionType();
+    } catch {
+      throw seededError;
+    }
+    if (body === undefined || this.atWhere()) throw seededError;
+    return body;
+  }
+
+  /** Is the current token the `where` word of a clause? */
+  private atWhere(): boolean {
+    return this.current.type === 'IDENTIFIER' && this.current.value === 'where';
+  }
+
+  /** `body`, with the clause that follows it when the current token is
+   * `where`. The names of the clause are in scope when it is called. */
+  private parseClauseOf(body: TypeNode | undefined): TypeNode | undefined {
+    if (body === undefined || !this.atWhere()) return body;
+    const typeParams = this.parseWhereClause();
+    return this.createNode<ConstrainedTypeNode>('constrained', {
+      typeParams,
+      body,
+    });
   }
 
   /**

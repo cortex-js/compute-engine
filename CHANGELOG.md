@@ -171,6 +171,13 @@
 
 ### New Features
 
+- **A type with type parameters can conform to a protocol** (CE-3138). In
+  Epsil, `type Bag<inout T> = object{items: list<T>} is Sized { … }` gave
+  ``the type `Bag` is unknown``; now every `Bag<…>` conforms, and
+  `size(Bag(items: [1, 2]))` is `2`. The standalone forms `type Bag is Sized`
+  and `type Bag<T> is Sized` (with the names of the declared parameters) do
+  the same, and so does `ce.declareProtocolImplementation('Bag', …)`.
+
 - **The bitwise operators `BitAnd`, `BitOr`, `BitXor`, `BitNot`,
   `BitShiftLeft` and `BitShiftRight` of integers of any size** (CE-3102), in
   Epsil `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `bitShiftLeft` and
@@ -232,6 +239,14 @@
   about 5 s. The results do not change.
 
 ### Resolved Issues
+
+- **A `where` clause of a later statement no longer breaks a type
+  declaration** (CE-3138). In an Epsil program,
+  `type Box<T> = tuple<v: T>` followed by a statement with a `where` clause
+  that names `T` (`function f(x: T) -> T where T { x }`, or
+  `type Box<T> is P where T is P`) gave
+  ``The type variable `T` is not quantified by a `where` clause`` at the
+  declaration, and `Box` was not declared. The declaration is now read alone.
 
 - **A dictionary built from a list of pairs has the type of its values**
   (CE-3124). `DictionaryFrom` of a collection of `(key, value)` pairs with a
