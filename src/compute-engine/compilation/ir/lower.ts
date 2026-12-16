@@ -1041,15 +1041,20 @@ function lowerOnce(
         [...readers.keys()].every((x) => !isSymbol(x, n) || nanForAbsent(x))
     );
   };
-  // The nodes whose value is a list of NaN for an absent list
-  // (`conditional()`), checked again when a held value adds places
-  // (`expression()`).
+  // The nodes whose value is a list (or, for a `Which`, a tuple) of NaN for
+  // an absent value (`conditional()`), checked again when a held value adds
+  // places (`expression()`).
   const nanAccepted = new Set<Expression>();
-  const declineNanList = (node: Expression): never =>
-    decline(
+  const declineNanList = (node: Expression): never => {
+    const what =
+      node.operator === 'Which'
+        ? 'a `Which` of one clause and no `True` clause, of a list or tuple arm,'
+        : 'an `If` with no else of a list arm';
+    return decline(
       node,
-      'an `If` with no else of a list arm whose value is read by other than `At`, `First`, `Last`, an arithmetic operator or a reduction'
+      `${what} whose value is read by other than \`At\`, \`First\`, \`Last\`, an arithmetic operator or a reduction`
     );
+  };
   const reached = new Set<Expression>();
   // A body adds places to the nodes that it shares with the program.
   const reachBody = (body: Expression) => {
@@ -7408,9 +7413,10 @@ function lowerOnce(
 
   /** `If` and `Which`: a chain of conditionals whose last arm is
    *  `otherwise` (absent: NaN, the value of a selection that takes no
-   *  arm; for an `If` whose arm is a tuple of numbers, the tuple of NaN,
-   *  and whose arm is a list of numbers or of points, a list of NaN of its
-   *  length: a `Which` gives `Missing`). `start` is the first value of the
+   *  arm; for an `If` or a `Which` of one clause whose arm is a tuple of
+   *  numbers, the tuple of NaN, and whose arm is a list of numbers or of
+   *  points, a list of NaN of its length: the interpreter gives
+   *  `Missing`). `start` is the first value of the
    *  arm before `otherwise`. */
   /** The value of the condition `test` when it is made of tests decided
    *  by IR types (`typeTests`) with `And`, `Or` and `Not`, and is known
@@ -7566,17 +7572,23 @@ function lowerOnce(
       // Desmos restriction of a list of curves). A length made in the arm
       // is not visible in the other arm, and declines.
       const axis = first === undefined ? undefined : tuples.get(first);
+      // A `Which` of one clause is an `If` with no else (the LaTeX of a
+      // Desmos restriction, `{0 < c: L}`), and has its missing value.
+      const restriction =
+        node.operator === 'If' ||
+        (node.operator === 'Which' && (node as Fn).nops === 2);
       // The NaN fallback of a partial Which stands for Missing. It
-      // cannot establish a numeric alternative beside a record.
+      // cannot establish a numeric alternative beside a record, or beside
+      // a tuple of several clauses (one clause gives a tuple of NaN).
       if (
         makeSum &&
         node.operator === 'Which' &&
         t !== undefined &&
-        (axis === 0 || isRecord(t))
+        ((axis === 0 && !restriction) || isRecord(t))
       )
         decline(node, ARMS_OF_TWO_TYPES);
       if (
-        node.operator === 'If' &&
+        restriction &&
         t !== undefined &&
         isSubLane(t.lane, 'real') &&
         ((t.shape.length === 1 && axis === undefined) ||
@@ -7597,7 +7609,7 @@ function lowerOnce(
         if (typeof n !== 'number' && n.v >= start && !inputLengths.has(n.v))
           decline(
             node,
-            'an `If` with no else whose list arm has a length made in the arm'
+            `${node.operator === 'Which' ? 'a `Which` of one clause and no `True` clause' : 'an `If` with no else'} whose list arm has a length made in the arm`
           );
         const nan = () => {
           if (m === undefined) return b.constant(NaN, 'real');
@@ -7619,12 +7631,18 @@ function lowerOnce(
         );
       }
       if (
-        node.operator !== 'If' ||
+        !restriction ||
         t?.shape.length !== 1 ||
         tuples.get(first!) !== 0 ||
         t.lane === 'complex'
       )
         return b.constant(NaN, 'real');
+      // The interpreter's value of an `If` is the tuple of NaN; of a
+      // `Which`, `Missing`, which `Length` reads as absent (as for a list).
+      if (node.operator === 'Which') {
+        if (!nanForAbsent(node)) declineNanList(node);
+        if (bodies.size === 0) nanAccepted.add(node);
+      }
       const nan = Array.from({ length: t.shape[0] as number }, () =>
         b.constant(NaN, 'real')
       );

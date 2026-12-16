@@ -125,6 +125,15 @@ To read one entry of a nested collection, give one index per level:
 // ➔ 9
 ```
 
+An index that is a list or a range selects several elements, and the indices
+after it read each selected element. So a range of rows followed by a column
+number is a column:
+
+```epsil
+[[2, 3, 4], [6, 7, 9]][1..2, 3]
+// ➔ [4, 9]
+```
+
 The [Linear Algebra](/epsil/reference/linear-algebra/) page has the
 operations on vectors, matrices and tensors.
 
@@ -427,7 +436,7 @@ Access an element of an indexed collection.
 
 If the index is negative, it is counted from the end.
 
-Multiple indices can be provided to access nested collections (e.g., matrices).
+Multiple indices can be provided to access nested collections (e.g., matrices): each index reads the value that the index before it selected. After a collection of indices, the next indices read each selected element, so `[[1, 2], [3, 4], [5, 6]][2..3, 1]` is the column `[3, 5]`.
 
 If the index is a finite collection of booleans, returns the elements where the mask is True (a mask is a filter over the positions up to the shorter of the mask and the collection; a `missing` or `NaN` member keeps nothing).
 

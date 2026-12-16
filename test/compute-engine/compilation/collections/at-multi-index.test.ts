@@ -70,8 +70,9 @@ describe('At: legitimate multi-index is unchanged', () => {
       ])
     ).toBe('8'));
 
+  // The scalar index reads each selected row: the result is the column.
   test('gather index then a scalar index', () =>
-    expect(boxEval(['At', MATRIX, ['List', 1, 2], 1])).toBe('[1,2]'));
+    expect(boxEval(['At', MATRIX, ['List', 1, 2], 1])).toBe('[1,3]'));
 });
 
 describe('At: single-index and edge conventions preserved', () => {

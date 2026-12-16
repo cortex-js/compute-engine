@@ -4854,7 +4854,8 @@ code need not cap its iterations: "Hosts that care about this can run in a
 worker to avoid blocking the main thread" (user ruling of 2026-11-16, which
 replaces the truncation of the user decision of 2026-07-31).
 
-A restriction `value\{conditions\}` (`If(conditions, value)`) whose
+A restriction `value\{conditions\}` (`If(conditions, value)`, or
+`Which(conditions, value)`, the form that the LaTeX `\{c: value\}` gives) whose
 condition is a scalar compiles: its value is `NaN` where the condition is
 false (`x\{y > 0\}` at `y = -1`). The value of a restriction of a flat list
 of numbers or of a list of points (`(x·L)\{x > 0\}` with `L: list<real>`)
@@ -4880,7 +4881,11 @@ where each occurrence of the name in the program is in one of these places
 name in another way (`At(C, 1) + Length(C)`), and when the value of another
 name or the body of a user function that the program reaches has the name
 (`M` with the value `At(C, 1)`, `g(t) ≔ t + At(C, 1)`). A length that the
-restricted value makes itself (`Range(1, ⌊x⌋)\{x > 0\}`) declines too. A restriction whose condition is a list (an
+restricted value makes itself (`Range(1, ⌊x⌋)\{x > 0\}`) declines too. A
+restriction of one point gives the point of `NaN`; written as an `If`, the
+interpreter gives that point too, and written as a `Which`
+(`\{x < 0: (x, 1)\}`), it gives `Missing`, so the point of `NaN` is then read
+only in the places above (`First` of it is `NaN`, `Length` of it declines). A restriction whose condition is a list (an
 element-wise selection, `x\{L > 0\}` with `L: list<real>`) selects position
 by position, as the interpreter (`docs/BROADCAST-MODEL.md`); a restricted
 list is read to the shorter of the condition and the list.

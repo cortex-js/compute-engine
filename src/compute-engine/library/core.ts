@@ -207,6 +207,7 @@ import {
   signatureArms,
   widen,
   containsSignatureArm,
+  ascribedValueType,
   isGroupedTypeText,
   resolveTypeAlias,
   stripNumericRanges,
@@ -4571,13 +4572,16 @@ const ASCRIBED_TYPES = new WeakMap<Expression, Type>();
  * (`docs/ERROR-MODEL.md`, section 4): an error value, `NaN`, and the absence
  * markers `Missing` and `Nothing`.
  *
- * Two kinds of ascribed type are not checked. An ungrouped signature text,
- * `(x: number) -> number`, is the marker form of a function literal, where
- * the body-slot `Typed` holds the literal's own full signature and not the
- * type of the body value; a grouped signature, `((x: number) -> number)`, is
- * the type of a returned function and is checked (`isGroupedTypeText`, the
- * same test as `functionLiteralDeclaredSignature`). A type that mentions a
- * free type variable cannot be judged before instantiation.
+ * The value is judged against `ascribedValueType()`. An ungrouped signature
+ * text, `(x: number) scope -> integer`, is the marker form of a function
+ * literal, where the body-slot `Typed` holds the literal's own full
+ * signature: the value is judged against the result of that signature,
+ * `integer`, as it is against the plain ascription `integer` of a function
+ * that states no effect. A grouped signature, `((x: number) -> number)`, is
+ * the type of a returned function and is judged as written
+ * (`isGroupedTypeText`, the same test as `functionLiteralDeclaredSignature`).
+ * A type that mentions a free type variable cannot be judged before
+ * instantiation.
  *
  * A real number that is not exact conforms to every type that admits a real
  * number. Under a numeric approximation the operand evaluates to a float,
@@ -4628,19 +4632,13 @@ function ascriptionViolation(
     if (ascribed === undefined) return undefined;
     ASCRIBED_TYPES.set(typeOperand, ascribed);
   }
-  if (freeTypeVariables(ascribed).size > 0) return undefined;
-  const resolved = resolveTypeAlias(ascribed);
+  const expected = ascribedValueType(typeOperand.string, ascribed);
+  if (expected === undefined) return undefined;
   if (
-    typeof resolved !== 'string' &&
-    resolved.kind === 'signature' &&
-    !isGroupedTypeText(typeOperand.string)
+    conformsUnderBroadcast(ce, value, expected, callFrameBroadcastLengths(ce))
   )
     return undefined;
-  if (
-    conformsUnderBroadcast(ce, value, ascribed, callFrameBroadcastLengths(ce))
-  )
-    return undefined;
-  return ce.typeError(ascribed, value.type, value);
+  return ce.typeError(expected, value.type, value);
 }
 
 /**
@@ -4671,13 +4669,11 @@ function statementAscriptionValue(
   } catch {
     return undefined;
   }
-  if (ascribed === undefined || freeTypeVariables(ascribed).size > 0)
-    return undefined;
-  const resolved = resolveTypeAlias(ascribed);
-  if (typeof resolved !== 'string' && resolved.kind === 'signature')
-    return undefined;
-  if (isSubtype('nothing', ascribed)) return ce.Nothing;
-  return ce.typeError(ascribed, 'nothing', x);
+  if (ascribed === undefined) return undefined;
+  const expected = ascribedValueType(typeOperand.string, ascribed);
+  if (expected === undefined) return undefined;
+  if (isSubtype('nothing', expected)) return ce.Nothing;
+  return ce.typeError(expected, 'nothing', x);
 }
 
 /**

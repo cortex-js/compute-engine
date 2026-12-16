@@ -56,6 +56,28 @@
   when it was assigned; it now gives its elements. A collection with no
   effect, and one with no last element, stay lazy.
 
+- **`Sort` and `Ordering` give an error for elements with no order, and stay
+  unevaluated for a comparator result with no sign** (CE-3084).
+  `Sort([[2], [1]])`, `Sort([True, False])` and a sort by a key that gives a
+  list stayed unevaluated; they are now an `incompatible-type` error.
+  `Sort([3, x, 2], (a, b) => b - a)` gave a list in an order that depended on
+  the input, because `b - x` was read as "greater"; it now stays unevaluated
+  until `x` has a value.
+
+- **An index after a list or a range of indices reads each selected element**
+  (CE-3118). With `U = [[1, 2], [3, 4], [5, 6]]`, the Epsil `U[2..3, 1]`
+  (`At(U, Range(2, 3), 1)`) was `[3, 4]`, the first of the selected rows, and
+  is now the column `[3, 5]`, as in numpy, Julia and Mathematica. A boolean
+  mask works the same way: `U[[true, false, true], 2]` is `[2, 6]`. The old
+  value is still `U[2..3][1]`.
+
+- **Epsil: a function that states an effect checks its declared result type**
+  (CE-3206). `function m(k) scope -> integer { "a" }` returned `"a"`; `m(2)`
+  is now an `incompatible-type` error, and `epsil check` reports the body, as
+  for the same function with no `scope`. This holds for every effect (`any`,
+  `random`, ...) and for a function with a type parameter whose result names
+  none (`function m<T>(x: T) -> integer { "a" }`).
+
 - **The quantile of a list of data is now the one of numpy, R and Julia**
   (CE-3082). `Quantile` of data interpolates linearly between two sorted data
   (method 7 of Hyndman and Fan): `Quantile([1, 2, 3, 4], [0.1, 0.5, 0.9])` was
@@ -137,6 +159,29 @@
   and it gives the declaration to write: `let answer: integer = missing`. When
   the type of the value is known only at run time (a parameter with no type),
   the error is still at the call, with the same text.
+
+- **`Sort` orders a list of tuples, and a comparator that does not order
+  gives an error** (CE-3084). `sort([(2, "b"), (1, "a")])` stayed unevaluated;
+  it is now `[(1, "a"), (2, "b")]`: two tuples are ordered by their first
+  components that differ, as in Python, also for a sort key, `Ordering`,
+  `MaxBy`, `MinBy`, `ArgMax` and `ArgMin`.
+  `sort([3, 1, 2], (a, b) => (a, 0) < (b, 0))` gave `[3, 1, 2]`, because `<`
+  does not order tuples and a comparator result that is not a boolean or a
+  number was read as "greater". It is now an `incompatible-type` error that
+  names the tuple. A comparator
+  result that a value of a symbol can still decide (`a - b` for a symbol `x`)
+  leaves `Sort` unevaluated, and an element or a key that has no order (a
+  list, a boolean), as in `sort([[2], [1]])`, is an `incompatible-type`
+  error.
+
+- **A list or a point shown only under a condition compiles** (CE-3218). The
+  LaTeX of a Desmos restriction, `\{0 < c: q\}`, gives `Which(0 < c, q)`. With
+  `q: list<real>`, `Which(0 < c, 2q)` did not compile ("arms of two types"),
+  where `If(0 < c, 2q)` did. A `Which` of one clause and no `True` clause now
+  compiles as an `If` with no else: at `c = -1` its compiled value is a list
+  of `NaN` (for a point, a point of `NaN`), where the interpreter gives
+  `Missing`. A program that reads this value with `IsMissing`, `Coalesce`,
+  `Length` or `Rest` still does not compile.
 
 - **An Epsil pattern with three terms matches a sum of three terms**
   (CE-3172). `match x + y + z { a + b + c => [a, b, c]; _ => [] }` gave `[]`:

@@ -76,6 +76,7 @@ let double = x => 2x
 | `range(5, 0, -1)` | `Range(5, 1, -1)` |
 | `len(xs)` | `length(xs)` |
 | `sorted(xs)` / `sorted(xs, reverse=True)` | `sort(xs)` / `sort(xs, (a, b) => a > b)` |
+| `sorted(xs, key=lambda p: (p[1], p[0]))` | `sort(xs, p => (p[2], p[1]))` — tuples are ordered by their first components that differ, as in Python |
 | `sum`, `min`, `max`, `any`, `all` | `sum`, `min`, `max`, `any`, `all` |
 | `reversed(xs)` | `reverse(xs)` |
 | `zip(a, b)` | `zip(a, b)` |

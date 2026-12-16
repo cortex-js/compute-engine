@@ -111,6 +111,15 @@ To read one entry of a nested collection, give one index per level:
 // ➔ 9
 ```
 
+An index that is a list or a range selects several elements, and the indices
+after it read each selected element. So a range of rows followed by a column
+number is a column:
+
+```epsil
+[[2, 3, 4], [6, 7, 9]][1..2, 3]
+// ➔ [4, 9]
+```
+
 The [Linear Algebra](/epsil/reference/linear-algebra/) page has the
 operations on vectors, matrices and tensors.
 

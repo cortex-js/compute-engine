@@ -101,9 +101,7 @@ describe('LIST TENSOR ELIGIBILITY', () => {
       expect(expr.type.matches('list<number>')).toBe(false);
       expect(expr.type.matches('vector')).toBe(false);
     }
-    const absentRows = expressions.filter(
-      (x) => x.ops[0].operator === 'Which'
-    );
+    const absentRows = expressions.filter((x) => x.ops[0].operator === 'Which');
     for (const expr of expressions.filter(
       (x) => x.ops[0].operator !== 'Hold' && x.ops[0].operator !== 'Which'
     )) {
@@ -1592,7 +1590,10 @@ describe('SORT/SHUFFLE REBUILD AS LIST (regression)', () => {
   test.each<[string, Expression]>([
     ['Sort([])', ['Sort', ['List']]],
     ['Ordering([])', ['Ordering', ['List']]],
-    ['Sort([], x ↦ -x)', ['Sort', ['List'], ['Function', ['Negate', 'x'], 'x']]],
+    [
+      'Sort([], x ↦ -x)',
+      ['Sort', ['List'], ['Function', ['Negate', 'x'], 'x']],
+    ],
     [
       'Sort([], (x, y) ↦ x - y)',
       ['Sort', ['List'], ['Function', ['Subtract', 'x', 'y'], 'x', 'y']],
@@ -1677,12 +1678,15 @@ describe('FINITENESS GUARDS: COUNTIF/POSITION/ORDERING/DICTIONARYFROM/RECORDFROM
     ];
     const doubleKey: Expression = ['Function', ['Multiply', 2, 'x'], 'x'];
 
-    test('a key with incomparable values leaves Ordering unevaluated', () => {
-      const e = engine.box(['Ordering', listsOfOne, doubleKey]).evaluate();
-      expect(e.operator).toEqual('Ordering');
-      // `Sort` over the same input declines the same way.
-      const s = engine.box(['Sort', listsOfOne, doubleKey]).evaluate();
-      expect(s.operator).toEqual('Sort');
+    test('a key whose values have no order is an error of Ordering and Sort (CE-3084)', () => {
+      // No value can order two lists, so neither operator answers a
+      // permutation, and the error says why.
+      for (const op of ['Ordering', 'Sort']) {
+        const e = engine.box([op, listsOfOne, doubleKey]).evaluate();
+        expect(e.operator).toEqual('Error');
+        expect(e.toString()).toMatch(/incompatible-type/);
+        expect(JSON.stringify(e.json)).toContain(`["ErrorFrame","'${op}'",2]`);
+      }
     });
 
     test('a key with comparable values still answers the permutation', () => {
@@ -1759,12 +1763,15 @@ describe('FINITENESS GUARDS: COUNTIF/POSITION/ORDERING/DICTIONARYFROM/RECORDFROM
     test('with no key, both operators decline over elements that cannot be ordered', () => {
       // The no-key comparison declines an undecided pair, as the key
       // comparison does: a result that depended on the order of the input
-      // would not be a sort. Both `Sort` and `Ordering` stay unevaluated.
-      expect(engine.box(['Sort', listsOfOne]).evaluate().operator).toBe('Sort');
-      expect(engine.box(['Ordering', listsOfOne]).evaluate().operator).toBe(
-        'Ordering'
-      );
-      // The same holds for symbols and complex numbers, in any input order.
+      // would not be a sort. Elements that no value can order (lists) are
+      // an error of both `Sort` and `Ordering`, at the source (CE-3084).
+      for (const op of ['Sort', 'Ordering']) {
+        const e = engine.box([op, listsOfOne]).evaluate();
+        expect(e.operator).toBe('Error');
+        expect(JSON.stringify(e.json)).toContain(`["ErrorFrame","'${op}'",1]`);
+      }
+      // Symbols and complex numbers leave `Sort` unevaluated, in any input
+      // order.
       for (const xs of [
         ['List', 'x', 3, 1, 'y', 2],
         ['List', 2, 'y', 1, 3, 'x'],
@@ -3705,7 +3712,10 @@ describe('DICTIONARY LITERAL TYPE SYNTHESIS', () => {
 
   test('every synthesized record type round-trips through parseType', () => {
     const ce = new ComputeEngine();
-    for (const dict of [{ x: 1, y: 2 }, { 'a b': 1, true: 2, 'a-b': 3 }]) {
+    for (const dict of [
+      { x: 1, y: 2 },
+      { 'a b': 1, 'true': 2, 'a-b': 3 },
+    ]) {
       const s = ce.box({ dict }).type.toString();
       expect(ce.type(s).toString()).toBe(s);
     }
@@ -4117,7 +4127,9 @@ describe('THE MATERIALIZATION OPTION DESCRIBES THE RESULT, NOT THE OPERANDS', ()
         ce.box(pair as never).evaluate({ materialization: true }).json
       )
     ).toBe(`["Tuple",${expected},1]`);
-    const v = await ce.box(pair as never).evaluateAsync({ materialization: true });
+    const v = await ce
+      .box(pair as never)
+      .evaluateAsync({ materialization: true });
     expect(JSON.stringify(v.json)).toBe(`["Tuple",${expected},1]`);
   });
 });
@@ -4844,6 +4856,112 @@ describe('ZIP-SHAPED LAZINESS (review findings)', () => {
   });
 });
 
+// CE-3084: two tuples are ordered by their components, and a comparator
+// result or an element that no value can order is an error, not an order.
+describe('SORT OF TUPLES AND RESULTS THAT DO NOT ORDER', () => {
+  const sortOf = (...ops: Expression[]) =>
+    engine.box(['Sort', ...ops]).evaluate();
+  const lessOfPairs: Expression = [
+    'Function',
+    ['Less', ['Tuple', 'a', 0], ['Tuple', 'b', 0]],
+    'a',
+    'b',
+  ];
+
+  test.each<[Expression, string]>([
+    [['List', ['Tuple', 2, "'b'"], ['Tuple', 1, "'a'"]], '[(1, "a"),(2, "b")]'],
+    // The first pair of components that differ decides.
+    [
+      ['List', ['Tuple', 1, "'b'"], ['Tuple', 1, "'a'"], ['Tuple', 0, "'c'"]],
+      '[(0, "c"),(1, "a"),(1, "b")]',
+    ],
+    // A tuple that is the start of the other goes first.
+    [['List', ['Tuple', 1, 2, 3], ['Tuple', 1, 2]], '[(1, 2),(1, 2, 3)]'],
+    // Nested tuples, and a NaN component last, as a NaN element.
+    [
+      [
+        'List',
+        ['Tuple', ['Tuple', 2, 1], 0],
+        ['Tuple', ['Tuple', 1, 'NaN'], 0],
+        ['Tuple', ['Tuple', 1, 5], 0],
+      ],
+      '[((1, 5), 0),((1, NaN), 0),((2, 1), 0)]',
+    ],
+    // The second components are not read: the first ones decide.
+    [['List', ['Tuple', 2, 'x'], ['Tuple', 1, 'y']], '[(1, y),(2, x)]'],
+  ])('Sort(%j) is %s', (xs, expected) => {
+    expect(sortOf(xs).toString()).toBe(expected);
+  });
+
+  test('a pair of tuples whose deciding components are symbols stays unevaluated', () => {
+    const xs: Expression = ['List', ['Tuple', 1, 'x'], ['Tuple', 1, 'y']];
+    expect(sortOf(xs).operator).toBe('Sort');
+  });
+
+  test('a key function that gives tuples sorts by them', () => {
+    const key: Expression = [
+      'Function',
+      ['Tuple', ['Mod', 'x', 2], ['Negate', 'x']],
+      'x',
+    ];
+    expect(sortOf(['List', 3, 1, 2, 4], key).toString()).toBe('[4,2,3,1]');
+    expect(
+      engine
+        .box(['Ordering', ['List', 3, 1, 2, 4], key])
+        .evaluate()
+        .toString()
+    ).toBe('[4,3,1,2]');
+    expect(
+      engine
+        .box(['MaxBy', ['List', 3, 1, 2, 4], key])
+        .evaluate()
+        .toString()
+    ).toBe('1');
+    const pairs: Expression = [
+      'List',
+      ['Tuple', 1, 3],
+      ['Tuple', 2, 0],
+      ['Tuple', 1, 5],
+    ];
+    expect(engine.box(['ArgMax', pairs]).evaluate().toString()).toBe('2');
+    expect(engine.box(['ArgMin', pairs]).evaluate().toString()).toBe('1');
+  });
+
+  test('elements with no order are an error at the source', () => {
+    const e = sortOf(['List', 'True', 'False']);
+    expect(e.operator).toBe('Error');
+    expect(e.toString()).toMatch(/incompatible-type/);
+    expect(JSON.stringify(e.json)).toContain(`["ErrorFrame","'Sort'",1]`);
+  });
+
+  test('a comparator that compares tuples with < is an error', () => {
+    const e = sortOf(['List', 3, 1, 2], lessOfPairs);
+    expect(e.operator).toBe('Error');
+    // The tuple is the operand of `<` that has no order.
+    expect(e.toString()).toMatch(
+      /incompatible-type", "real \| string", "tuple<integer, integer>"/
+    );
+    expect(JSON.stringify(e.json)).toContain(`["ErrorFrame","'Sort'",2]`);
+  });
+
+  test('a comparator result that is not a boolean or a number is an error', () => {
+    const e = sortOf(
+      ['List', ['List', 2], ['List', 1]],
+      ['Function', ['Less', 'a', 'b'], 'a', 'b']
+    );
+    expect(e.operator).toBe('Error');
+    expect(e.toString()).toMatch(/incompatible-type", "boolean \| number"/);
+  });
+
+  test('a comparator result that has no sign yet leaves Sort unevaluated', () => {
+    const e = sortOf(
+      ['List', 'x', 'y'],
+      ['Function', ['Subtract', 'a', 'b'], 'a', 'b']
+    );
+    expect(e.operator).toBe('Sort');
+  });
+});
+
 describe('COLLECTION NITS (Take preview, Sort boolean comparator, GroupBy typo)', () => {
   test('lazy Take of an unknown-length source previews its own tail, not the source tail', () => {
     // Take(TakeWhile(...) [99 elements], 50): the [5,5] preview must sample
@@ -5422,22 +5540,52 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
     local.assign('d', local.expr(sorted));
 
     test.each<[Expression, Expression]>([
-      [['Sum', sorted], ['Add', 'x', 4]],
-      [['Product', sorted], ['Multiply', 3, 'x']],
-      [['Max', sorted], ['Max', 3, 'x']],
-      [['Min', sorted], ['Min', 1, 'x']],
-      [['Max', sorted, 7], ['Max', 7, 'x']],
+      [
+        ['Sum', sorted],
+        ['Add', 'x', 4],
+      ],
+      [
+        ['Product', sorted],
+        ['Multiply', 3, 'x'],
+      ],
+      [
+        ['Max', sorted],
+        ['Max', 3, 'x'],
+      ],
+      [
+        ['Min', sorted],
+        ['Min', 1, 'x'],
+      ],
+      [
+        ['Max', sorted, 7],
+        ['Max', 7, 'x'],
+      ],
       [['Count', sorted, 1], 1],
       [['Count', sorted, 'x'], 1],
       [['Count', sorted, 2], 0],
-      [['Sum', 'd'], ['Add', 'x', 4]],
-      [['Product', 'd'], ['Multiply', 3, 'x']],
-      [['Max', 'd'], ['Max', 3, 'x']],
-      [['Min', 'd'], ['Min', 1, 'x']],
+      [
+        ['Sum', 'd'],
+        ['Add', 'x', 4],
+      ],
+      [
+        ['Product', 'd'],
+        ['Multiply', 3, 'x'],
+      ],
+      [
+        ['Max', 'd'],
+        ['Max', 3, 'x'],
+      ],
+      [
+        ['Min', 'd'],
+        ['Min', 1, 'x'],
+      ],
       [['Count', 'd', 1], 1],
       // A key function does not change the elements.
       [
-        ['Sum', ['Sort', ['List', 3, 'x', 1], ['Function', ['Negate', 'a'], 'a']]],
+        [
+          'Sum',
+          ['Sort', ['List', 3, 'x', 1], ['Function', ['Negate', 'a'], 'a']],
+        ],
         ['Add', 'x', 4],
       ],
     ])('%j evaluates to %j', (input, expected) => {
@@ -5461,9 +5609,18 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
         ['Element', 2, sorted],
         ['Element', 2, sorted],
       ],
-      [['GCD', sortedIntegers], ['GCD', 2, 'n']],
-      [['LCM', sortedIntegers], ['LCM', 12, 'n']],
-      [['LCM', ['Reverse', sortedIntegers]], ['LCM', 12, 'n']],
+      [
+        ['GCD', sortedIntegers],
+        ['GCD', 2, 'n'],
+      ],
+      [
+        ['LCM', sortedIntegers],
+        ['LCM', 12, 'n'],
+      ],
+      [
+        ['LCM', ['Reverse', sortedIntegers]],
+        ['LCM', 12, 'n'],
+      ],
     ])('%j evaluates to %j', (input, expected) => {
       expect(local.expr(input).evaluate().json).toEqual(expected);
     });
@@ -5509,15 +5666,36 @@ describe('PEEK THROUGH COUNT/MEMBERSHIP-PRESERVING WRAPPERS', () => {
     // either: its wrappers are removed too (CE-1821).
     const reversed: Expression = ['Reverse', sorted];
     test.each<[Expression, Expression]>([
-      [['Sum', reversed], ['Add', 'x', 4]],
-      [['Product', reversed], ['Multiply', 3, 'x']],
-      [['Max', reversed], ['Max', 3, 'x']],
-      [['Min', reversed], ['Min', 1, 'x']],
+      [
+        ['Sum', reversed],
+        ['Add', 'x', 4],
+      ],
+      [
+        ['Product', reversed],
+        ['Multiply', 3, 'x'],
+      ],
+      [
+        ['Max', reversed],
+        ['Max', 3, 'x'],
+      ],
+      [
+        ['Min', reversed],
+        ['Min', 1, 'x'],
+      ],
       [['Count', reversed, 3], 1],
       [['Length', reversed], 3],
-      [['Sum', ['Reverse', reversed]], ['Add', 'x', 4]],
-      [['Reduce', reversed, 'Add', 0], ['Add', 'x', 4]],
-      [['Sum', ['Reverse', 'd']], ['Add', 'x', 4]],
+      [
+        ['Sum', ['Reverse', reversed]],
+        ['Add', 'x', 4],
+      ],
+      [
+        ['Reduce', reversed, 'Add', 0],
+        ['Add', 'x', 4],
+      ],
+      [
+        ['Sum', ['Reverse', 'd']],
+        ['Add', 'x', 4],
+      ],
     ])('%j evaluates to %j', (input, expected) => {
       expect(local.expr(input).evaluate().json).toEqual(expected);
     });
@@ -7299,7 +7477,6 @@ describe('Wolfram call forms of the list heads', () => {
           /is not supported by the compiler/
         );
       });
-
 });
 
 describe('Tabulate with any number of dimensions', () => {

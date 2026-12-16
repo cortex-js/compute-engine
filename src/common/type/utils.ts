@@ -410,6 +410,47 @@ export function isGroupedTypeText(text: string): boolean {
 }
 
 /**
+ * The type that the value of the operand of a `Typed` ascription must have,
+ * or `undefined` when the value is not judged.
+ *
+ * `text` is the type text of the ascription and `ascribed` its parsed type.
+ * An ungrouped signature text that states effects or a `where` clause
+ * (`(k: unknown) scope -> integer`) is the literal's own full signature
+ * (`docs/EFFECTS-MODEL.md`, "Encoding rulings"), whether the Epsil parser
+ * built it for a function that states an effect or a type parameter or the
+ * author wrote it: the value of the body is judged against the result of
+ * that signature. A result of `unknown` (no `->` was written) or one that
+ * names a type variable, known only at a call, is not judged. An ungrouped
+ * signature text with neither (`-> (number) -> number`) is not judged: its
+ * reading is ambiguous, because `functionLiteralDeclaredSignature` reads it
+ * as the literal's signature and a program can use it for a returned
+ * closure. A type with a free type variable, and an ungrouped text whose
+ * type is an alias of a signature, are not judged either. Any other
+ * ascription judges the value against its own type.
+ */
+export function ascribedValueType(
+  text: string,
+  ascribed: Type
+): Type | undefined {
+  if (freeTypeVariables(ascribed).size > 0) return undefined;
+  if (isGroupedTypeText(text)) return ascribed;
+  if (
+    typeof ascribed === 'object' &&
+    ascribed.kind === 'signature' &&
+    (ascribed.effects !== undefined || (ascribed.typeParams?.length ?? 0) > 0)
+  ) {
+    const result = ascribed.result;
+    if (result === 'unknown' || freeTypeVariables(result).size > 0)
+      return undefined;
+    return result;
+  }
+  const resolved = resolveTypeAlias(ascribed);
+  if (typeof resolved === 'object' && resolved.kind === 'signature')
+    return undefined;
+  return ascribed;
+}
+
+/**
  * The text to store in a `Function`-literal RETURN-type marker for `t`.
  *
  * The inverse of {@link isGroupedTypeText}: a result that is itself a signature

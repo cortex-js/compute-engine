@@ -270,7 +270,9 @@ describe('the tuple-consumption rule', () => {
     expect(declined(['Equal', ['Tuple', 'x', 1], ['List', 'x', 1]])).toMatch(
       /`Equal` of a tuple/
     );
-    expect(declined(['Less', ['Tuple', 'x', 1], 3])).toMatch(/`Less` of a tuple/);
+    expect(declined(['Less', ['Tuple', 'x', 1], 3])).toMatch(
+      /`Less` of a tuple/
+    );
     // No function maps over a tuple: the interpreter refuses it, and the
     // expression has the static type `error`.
     expect(declined(['Power', ['Tuple', 'x', 3], 2])).toMatch(
@@ -903,8 +905,8 @@ describe('the causes of the third corpus run', () => {
         D: [1, 2, 3],
       } as never)
     ).toEqual([NaN, NaN, NaN]);
-    // A `Which` and a boolean tuple give `Missing` in the interpreter, not
-    // a tuple of NaN.
+    // A boolean tuple gives `Missing` in the interpreter, not a tuple of
+    // NaN.
     expect(
       declined([
         'If',
@@ -912,9 +914,29 @@ describe('the causes of the third corpus run', () => {
         ['Tuple', ['Less', 'x', 1], ['Less', 'x', 2]],
       ])
     ).toMatch(/arms of two types/);
-    expect(declined(['Which', ['Less', 'x', 0], ['Tuple', 'x', 1]])).toMatch(
-      /arms of two types/
-    );
+    // A `Which` of one clause gives `Missing` in the interpreter: the
+    // compiled value is the tuple of NaN where no reader sees it as absent
+    // (CE-3218).
+    expect(
+      ir(['Which', ['Less', 'x', 0], ['Tuple', 'x', 1]]).run!({
+        x: 1,
+      } as never)
+    ).toEqual([NaN, NaN]);
+    const first = ir(['First', ['Which', ['Less', 'x', 0], ['Tuple', 'x', 1]]]);
+    expect(first.run!({ x: 1 } as never)).toEqual(NaN);
+    expect(first.run!({ x: -1 } as never)).toEqual(-1);
+    expect(
+      declined(['Length', ['Which', ['Less', 'x', 0], ['Tuple', 'x', 1]]])
+    ).toMatch(/a `Which` of one clause and no `True` clause/);
+    expect(
+      declined([
+        'Which',
+        ['Less', 'x', 0],
+        ['Tuple', 'x', 1],
+        ['Less', 'x', 1],
+        ['Tuple', 1, 'x'],
+      ])
+    ).toMatch(/arms of two types/);
     ce.pushScope();
     ce.declare('W', 'real<-10..10>');
     const glsl = compileSlice(box(json), { target: 'glsl' }).code;

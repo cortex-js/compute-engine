@@ -1,8 +1,10 @@
 /**
- * A chained access `At(R, i, j)` (`R[i, j]`) has the type and the value of
- * the nested access `At(At(R, i), j)`: the `evaluate` handler of `At` reads
- * the indices one at a time, and each index applies to the value that the
- * index before it selected. The compiler declines the chained form.
+ * A chained access `At(R, i, j)` (`R[i, j]`) with scalar indices has the type
+ * and the value of the nested access `At(At(R, i), j)`: the `evaluate`
+ * handler of `At` reads the indices one at a time, and each index applies to
+ * the value that the index before it selected. After a collection index, the
+ * next indices read each selected element (CE-3118). The compiler declines
+ * the chained form.
  */
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
@@ -29,14 +31,8 @@ describe('A chained read has the type of the nested read', () => {
     ['record{a: list<real>}', 'r', ['At', 'r', { str: 'a' }, 1], 'real'],
     ['list<record{a: real}>', 'L', ['At', 'L', 1, { str: 'a' }], 'real'],
     ['dictionary<list<real>>', 'd', ['At', 'd', { str: 'a' }, 1], 'real'],
-    [
-      'list<tuple<real, list<real>>>',
-      'tl',
-      ['At', 'tl', 1, 2, 1],
-      'real',
-    ],
+    ['list<tuple<real, list<real>>>', 'tl', ['At', 'tl', 1, 2, 1], 'real'],
     ['list<list<real>>', 'm', ['At', 'm', 1, ['List', 1, 2]], 'list<real>'],
-    ['list<list<real>>', 'm', ['At', 'm', ['List', 1, 2], 1], 'list<real>'],
   ] as const;
   test.each(BASES_OF_READS)('%s: %s', (type, name, read, expected) => {
     const ce = new ComputeEngine();
@@ -89,14 +85,34 @@ describe('A chained read has the type of the nested read', () => {
   // The marker has the domain of the read: a number gives `NaN`, as the nested
   // read does, also when a step goes through a record, a dictionary or a tuple.
   test.each([
-    ['list<tuple<real, string>>', 'X', ['List', ['Tuple', 1.5, "'a'"]], ['At', 'X', 9, 1]],
-    ['list<record{a: real}>', 'L', ['List', ['Dictionary', ['KeyValuePair', "'a'", 1.5]]], ['At', 'L', 9, { str: 'a' }]],
-    ['dictionary<list<real>>', 'd', ['Dictionary', ['KeyValuePair', "'a'", ['List', 1.5]]], ['At', 'd', { str: 'z' }, 1]],
+    [
+      'list<tuple<real, string>>',
+      'X',
+      ['List', ['Tuple', 1.5, "'a'"]],
+      ['At', 'X', 9, 1],
+    ],
+    [
+      'list<record{a: real}>',
+      'L',
+      ['List', ['Dictionary', ['KeyValuePair', "'a'", 1.5]]],
+      ['At', 'L', 9, { str: 'a' }],
+    ],
+    [
+      'dictionary<list<real>>',
+      'd',
+      ['Dictionary', ['KeyValuePair', "'a'", ['List', 1.5]]],
+      ['At', 'd', { str: 'z' }, 1],
+    ],
   ] as const)('%s: the marker is NaN', (type, name, value, read) => {
     const ce = new ComputeEngine();
     ce.declare(name, type);
     ce.assign(name, ce.box(value as never));
-    expect(ce.box(read as never).evaluate().toString()).toBe('NaN');
+    expect(
+      ce
+        .box(read as never)
+        .evaluate()
+        .toString()
+    ).toBe('NaN');
   });
 });
 
