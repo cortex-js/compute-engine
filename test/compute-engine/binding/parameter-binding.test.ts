@@ -2265,7 +2265,7 @@ describe('CE-3031: A NAME WHOSE VALUE IS A RESTRICTED LIST', () => {
     expect(value(ce, ['Multiply', 2, 'K']).toString()).toBe('[2,NaN,6]');
   });
   test('a name held until N is read as its evaluation reads it', () => {
-    // `evaluate()` keeps the name `H`.
+    // `evaluate()` keeps the name `H` at a position that is not lifted.
     const ce = engine();
     ce.declare('t', 'real');
     ce.declare('H', {
@@ -2275,6 +2275,98 @@ describe('CE-3031: A NAME WHOSE VALUE IS A RESTRICTED LIST', () => {
     define(ce, 'u', fn('x', 'x'));
     ce.assign('t', -1);
     expect(value(ce, ['u', 'H']).json).toBe('H');
+  });
+  test('a name held until N is lifted through its stored restriction', async () => {
+    // The broadcast maps over the cells of the held name `H`, so the lift
+    // reads its stored restriction: `2H` is `Missing`, as
+    // `2 If(0 < t, [1, 2, 3])` is, and not `[NaN, NaN, NaN]`.
+    const ce = engine();
+    ce.declare('t', 'real');
+    ce.declare('H', {
+      value: ce.box(['If', ['Less', 0, 't'], ['List', 1, 2, 3]]),
+      holdUntil: 'N',
+    } as never);
+    define(ce, 'u', fn('x', 'x'));
+    const twice: Json = ['Multiply', 2, 'H'];
+    ce.assign('t', -1);
+    expect(value(ce, twice).json).toBe('Missing');
+    expect(ce.box(twice as never).N().json).toBe('Missing');
+    expect((await ce.box(twice as never).evaluateAsync()).json).toBe('Missing');
+    expect(value(ce, ['Add', 'H', ['u', 'H']]).json).toBe('Missing');
+    ce.assign('t', 1);
+    expect(value(ce, twice).json).toEqual(['List', 2, 4, 6]);
+    expect((await ce.box(twice as never).evaluateAsync()).json).toEqual([
+      'List',
+      2,
+      4,
+      6,
+    ]);
+  });
+  test('one boxed held name at two positions is read at each position', () => {
+    // `ce.function` keeps the one object `h` at both positions: the lifted
+    // position reads the stored restriction, the other keeps the name, as
+    // when each operand is boxed on its own.
+    const ce = engine();
+    ce.declare('c', 'boolean');
+    ce.declare('H', {
+      value: ce.box(['If', 'c', ['List', 1, 2, 3]]),
+      holdUntil: 'N',
+    } as never);
+    define(
+      ce,
+      'w',
+      fn(['Pair', 'x', 'y'], typed('y', 'broadcastable<real>'), 'x')
+    );
+    const h = ce.box('H');
+    for (const c of [false, true]) {
+      ce.assign('c', c);
+      const shared = ce.function('w', [h, h]).evaluate().json;
+      expect([c, shared]).toEqual([c, value(ce, ['w', 'H', 'H']).json]);
+      if (!c) expect(shared).toBe('Missing');
+    }
+  });
+  test('a held name at a broadcastable parameter of a function literal is read through its stored restriction', async () => {
+    // `w` is declared a `function` before its value: a value definition
+    // holds the literal, and its call evaluates the operands first.
+    const ce = engine();
+    ce.declare('c', 'boolean');
+    ce.declare('H', {
+      value: ce.box(['If', 'c', ['List', 1, 2, 3]]),
+      holdUntil: 'N',
+    } as never);
+    ce.declare('w', 'function');
+    define(ce, 'w', fn('y', typed('y', 'broadcastable<real>')));
+    ce.assign('c', false);
+    expect(value(ce, ['w', 'H']).json).toBe('Missing');
+    expect((await ce.box(['w', 'H']).evaluateAsync()).json).toBe('Missing');
+    expect(value(ce, ['w', ['If', 'c', ['List', 1, 2, 3]]]).json).toBe(
+      'Missing'
+    );
+    ce.assign('c', true);
+    expect(value(ce, ['w', 'H']).json).toEqual(['List', 1, 2, 3]);
+    expect((await ce.box(['w', 'H']).evaluateAsync()).json).toEqual([
+      'List',
+      1,
+      2,
+      3,
+    ]);
+  });
+  test('the stored restriction of a held name is read once', () => {
+    const ce = engine();
+    let n = 0;
+    ce.declare('Tick', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => ce.number(++n),
+    } as never);
+    ce.declare('c', 'boolean');
+    ce.declare('H', {
+      value: ce.box(['If', 'c', ['List', ['Tick']]]),
+      holdUntil: 'N',
+    } as never);
+    ce.assign('c', true);
+    expect(value(ce, ['Add', 'H', 'H']).json).toEqual(['List', 2]);
+    expect(n).toBe(1);
   });
   test('the value of the name is read once', () => {
     const ce = engine();

@@ -14669,7 +14669,8 @@ function withEvaluatedRestriction(
  * condition, lifted or not: a condition with an effect (a random draw) that
  * is a guard at one position and a selection at another has one value.
  *
- * `readName` evaluates a name whose value is a restriction (`namedOperand`).
+ * `readName` evaluates a name whose value is a restriction (`namedOperand`),
+ * or the stored restriction of a name that its read kept (`keepsName`).
  * That read evaluates the condition and then the collection of the name, so
  * it comes after the conditions written in place: when one of those guards
  * is `False`, the call is `Missing` and no name is read. A name is read
@@ -14711,22 +14712,37 @@ function liftWholeRestrictions(
     if (inPlace.guards.some((k) => isSymbol(values[k], 'False')))
       return expr.engine.Missing;
   }
-  const reads = new Map<Expression, Expression>();
-  for (const { name, value } of names)
-    reads.set(
-      name,
-      readOfSameName(reads, name) ?? namedOperand(name, value, readName(name))
-    );
+  const lifts = liftedOperands(expr, def);
+  const nameReads = new Map<Expression, Expression>();
+  const storedReads = new Map<Expression, Expression>();
+  const reads = new Map<number, Expression>();
+  for (const { name, index, stored, value } of names) {
+    let read = readOfSameName(nameReads, name);
+    if (read === undefined) {
+      read = namedOperand(name, value, readName(name));
+      nameReads.set(name, read);
+    }
+    if (keepsName(name, read) && lifts(index)) {
+      let storedRead = readOfSameName(storedReads, name);
+      if (storedRead === undefined) {
+        storedRead = namedOperand(name, value, readName(stored));
+        storedReads.set(name, storedRead);
+      }
+      read = storedRead;
+    }
+    reads.set(index, read);
+  }
   const plan = wholeRestrictionPlan(expr, def, reads);
   if (plan === undefined) return undefined;
   return applyWholeRestrictionPlan(expr, plan, plan.conditions.map(condition));
 }
 
 /**
- * The read in `reads` of an operand that is the same name as `name` with
- * the same binding (`isSame`), `undefined` when there is none. Two operands
- * with one spelling can have two bindings (a name and a name that shadows
- * it, each boxed in its scope), and each binding has its own value.
+ * The read in `reads`, keyed by name, of an operand that is the same name
+ * as `name` with the same binding (`isSame`), `undefined` when there is
+ * none. Two operands with one spelling can have two bindings (a name and a
+ * name that shadows it, each boxed in its scope), and each binding has its
+ * own value.
  */
 function readOfSameName(
   reads: ReadonlyMap<Expression, Expression>,
@@ -14737,7 +14753,7 @@ function readOfSameName(
 }
 
 /** The reads of a call with no operand that is a restricted name. */
-const NO_READS: ReadonlyMap<Expression, Expression> = new Map();
+const NO_READS: ReadonlyMap<number, Expression> = new Map();
 
 /**
  * `evaluate` with one evaluation for each distinct condition (`isSame`):
@@ -14805,19 +14821,32 @@ function liftWholeRestrictionsAsync(
   // synchronous part.
   const condition = onceForEachCondition(evaluateCondition);
   const inPlace = wholeRestrictionPlan(expr, def, NO_READS);
+  const lifts = liftedOperands(expr, def);
   return (async () => {
     if (inPlace !== undefined) {
       const values = await valuesOf(inPlace.conditions, condition);
       if (inPlace.guards.some((k) => isSymbol(values[k], 'False')))
         return expr.engine.Missing;
     }
-    const reads = new Map<Expression, Expression>();
-    for (const { name, value } of names)
-      reads.set(
-        name,
-        readOfSameName(reads, name) ??
-          namedOperand(name, value, await readName(name))
-      );
+    const nameReads = new Map<Expression, Expression>();
+    const storedReads = new Map<Expression, Expression>();
+    const reads = new Map<number, Expression>();
+    for (const { name, index, stored, value } of names) {
+      let read = readOfSameName(nameReads, name);
+      if (read === undefined) {
+        read = namedOperand(name, value, await readName(name));
+        nameReads.set(name, read);
+      }
+      if (keepsName(name, read) && lifts(index)) {
+        let storedRead = readOfSameName(storedReads, name);
+        if (storedRead === undefined) {
+          storedRead = namedOperand(name, value, await readName(stored));
+          storedReads.set(name, storedRead);
+        }
+        read = storedRead;
+      }
+      reads.set(index, read);
+    }
     const plan = wholeRestrictionPlan(expr, def, reads);
     if (plan === undefined) return undefined;
     return applyWholeRestrictionPlan(
@@ -14846,14 +14875,16 @@ const PLANNED_RESTRICTION_CALLS = new WeakSet<Expression>();
  * collection with a condition of type `boolean`.
  *
  * An operand that is a name whose value is a restriction is replaced by its
- * read in `reads` (`restrictedNames`, `namedOperand`): with
- * `L := If(c, [1, 2, 3])`, `2L` is `If(c, 2[1, 2, 3])`, as
- * `2 If(c, [1, 2, 3])` is.
+ * read in `reads`, by its operand position (`restrictedNames`,
+ * `namedOperand`): with `L := If(c, [1, 2, 3])`, `2L` is
+ * `If(c, 2[1, 2, 3])`, as `2 If(c, [1, 2, 3])` is. The key is the position,
+ * not the operand: one boxed name can be the operand at two positions, and
+ * each position can read it in its own way (`keepsName`).
  */
 function wholeRestrictionPlan(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition,
-  reads: ReadonlyMap<Expression, Expression>
+  reads: ReadonlyMap<number, Expression>
 ):
   | {
       ops: ReadonlyArray<Expression>;
@@ -14869,8 +14900,8 @@ function wholeRestrictionPlan(
     }
   | undefined {
   // Most calls have no restriction operand: exit before any allocation.
-  const isCandidate = (op: Expression): boolean =>
-    reads.has(op) || (isFunction(op, 'If') && op.nops === 2);
+  const isCandidate = (op: Expression, i: number): boolean =>
+    reads.has(i) || (isFunction(op, 'If') && op.nops === 2);
   if (!expr.ops.some(isCandidate)) return undefined;
   const guards: number[] = [];
   const conditions: Expression[] = [];
@@ -14884,17 +14915,13 @@ function wholeRestrictionPlan(
     condition: number;
     value: Expression;
   }[] = [];
-  // A partial application does not map: its residual holds a list at a
-  // `broadcastable<T>` parameter whole, with its restriction.
-  const literal = lambdaLiteralOf(def);
-  const partial =
-    literal !== undefined && isPartialLambdaCall(literal, expr.ops);
+  const lifts = liftedOperands(expr, def);
   // True when the read of a name replaced the name (`namedOperand`): the
   // call is then rebuilt with the read, which is not read again.
   let readNames = false;
   const ops = expr.ops.map((op, i) => {
-    if (!isCandidate(op)) return op;
-    const restriction = reads.get(op) ?? op;
+    if (!isCandidate(op, i)) return op;
+    const restriction = reads.get(i) ?? op;
     if (restriction !== op) readNames = true;
     const parts = restrictionParts(restriction);
     if (
@@ -14903,7 +14930,7 @@ function wholeRestrictionPlan(
       !parts.condition.type.matches('boolean')
     )
       return restriction;
-    if (!liftsRestrictionAt(def, i, !partial)) {
+    if (!lifts(i)) {
       if (isUserFunctionDef(def))
         selections.push({
           index: i,
@@ -14924,26 +14951,122 @@ function wholeRestrictionPlan(
 
 /**
  * The operands of `expr` that are a name whose stored value is a
- * restriction `If(c, v)` and that present as a collection, each with the
- * collection `v` (`value`). A test with no
+ * restriction `If(c, v)` and that present as a collection, each with that
+ * restriction (`stored`) and the collection `v` (`value`). A test with no
  * evaluation: the stored value is read without its value provider (a call
  * to the host), and only for a name that presents as a collection. A name
  * that is the operand twice (`g(L, L)`) is listed twice, because each
  * operand is an expression of its own; the caller reads the name once.
  */
-function restrictedNames(
-  expr: BoxedFunction
-): { name: Expression; value: Expression }[] {
-  const result: { name: Expression; value: Expression }[] = [];
-  for (const op of expr.ops) {
-    if (!isSymbol(op)) continue;
+function restrictedNames(expr: BoxedFunction): {
+  name: Expression;
+  index: number;
+  stored: Expression;
+  value: Expression;
+}[] {
+  const result: {
+    name: Expression;
+    index: number;
+    stored: Expression;
+    value: Expression;
+  }[] = [];
+  expr.ops.forEach((op, index) => {
+    if (!isSymbol(op)) return;
     // Test the stored value first: `isCollection` of a name reads its
     // value, which calls its value provider.
     const stored = op._valueWithoutProvider;
-    if (!isFunction(stored, 'If') || stored.nops !== 2) continue;
-    if (op.isCollection === true) result.push({ name: op, value: stored.op2 });
-  }
+    if (!isFunction(stored, 'If') || stored.nops !== 2) return;
+    if (op.isCollection === true)
+      result.push({ name: op, index, stored, value: stored.op2 });
+  });
   return result;
+}
+
+/**
+ * The test of `liftsRestrictionAt` for the operand positions of `expr`, a
+ * call of `def`. A partial application does not map: its residual holds a
+ * list at a `broadcastable<T>` parameter whole, with its restriction.
+ */
+function liftedOperands(
+  expr: BoxedFunction,
+  def: BoxedOperatorDefinition
+): (i: number) => boolean {
+  const literal = lambdaLiteralOf(def);
+  const partial =
+    literal !== undefined && isPartialLambdaCall(literal, expr.ops);
+  return (i) => liftsRestrictionAt(def, i, !partial);
+}
+
+/**
+ * True when `read`, the evaluation of the name `name`, is that name with
+ * the same binding: its `holdUntil` kept the name (`holdUntil: 'N'`, also
+ * under `.N()` when the read is exact).
+ *
+ * The broadcast maps over the cells of a held name all the same, so at a
+ * position where the restriction is lifted (`liftedOperands`), the lift
+ * then reads the stored restriction of the name (`namedOperand`):
+ * otherwise `2H`, with `H` declared `holdUntil: 'N'` and holding
+ * `If(c, [1, 2, 3])`, is `[NaN, NaN, NaN]` when `c` is false, where
+ * `2 If(c, [1, 2, 3])` is `Missing`. The call of a name that holds a
+ * function literal does the same at a `broadcastable<T>` parameter
+ * (`heldRestrictedNames`). At a position that takes its argument whole (an
+ * untyped parameter of a user function), the operand stays the held name:
+ * `u(H)` with `u := x -> x` is `H` under `evaluate()`.
+ */
+function keepsName(name: Expression, read: Expression): boolean {
+  return isSymbol(read) && read.isSame(name);
+}
+
+/**
+ * The operands of a call of a function literal, `written`, whose read
+ * (`reads`, the evaluated operands) kept a name that holds a restriction
+ * `If(c, v)` and presents as a collection (`keepsName`, `restrictedNames`),
+ * at a parameter that maps (`broadcastableParamSlots` of `gateType`, the
+ * signature that decides the map; `undefined` for a partial application,
+ * which maps nothing). Each with the stored restriction, which the caller
+ * evaluates in place of the name, so that `broadcastRestrictionLift` lifts
+ * it: with `w := (y: broadcastable<real>) ↦ y` held by a value definition,
+ * `w(H)` is then `Missing` when `c` is false, not `[NaN, NaN, NaN]`.
+ */
+function heldRestrictedNames(
+  written: ReadonlyArray<Expression>,
+  reads: ReadonlyArray<Expression>,
+  gateType: Type | undefined
+): { index: number; stored: Expression }[] {
+  const slots =
+    gateType === undefined ? undefined : broadcastableParamSlots(gateType);
+  if (slots === undefined) return [];
+  const result: { index: number; stored: Expression }[] = [];
+  written.forEach((op, index) => {
+    if (!isSymbol(op) || !keepsName(op, reads[index])) return;
+    if (!slots.at(index).mappable) return;
+    const stored = op._valueWithoutProvider;
+    if (!isFunction(stored, 'If') || stored.nops !== 2) return;
+    if (op.isCollection === true) result.push({ index, stored });
+  });
+  return result;
+}
+
+/**
+ * The type that decides which parameters of a call of the function literal
+ * `value`, held by `def`, with `nops` arguments, map over a collection: the
+ * declared signature of the name when there is one, otherwise the type of
+ * the literal. `undefined` for a partial application, which maps nothing.
+ */
+function literalBroadcastGateType(
+  def: BoxedValueDefinition,
+  value: Expression,
+  nops: number
+): Type | undefined {
+  if (
+    isFunction(value, 'Function') &&
+    isPartialLiteralApplication(value.type.type, nops)
+  )
+    return undefined;
+  const declaredType = def.type?.type;
+  return typeof declaredType === 'object' && declaredType.kind === 'signature'
+    ? declaredType
+    : value.type.type;
 }
 
 /**
@@ -14958,15 +15081,18 @@ function restrictedNames(
  * `2 If(c, [1, 2, 3])` gives `Missing`.
  *
  * The name is read by its own evaluation, not through its
- * stored value: the read keeps the name when its `holdUntil` does not allow
- * the substitution, and tests a value that its declared type admitted on
- * overlap only. The read is exact: the call applies the numeric request,
- * so that an operator such as `Floor` reads its exact operand. A read that
- * holds the restriction (its condition is not decided) is that
- * restriction. A read that is `Missing` is the restriction with a false
- * condition, `If(False, v)`. Any other read (the collection, an error, the
- * name itself) is the operand as it is: the call does not read the name
- * again, so an effect of its value runs once.
+ * stored value: the read tests a value that its declared type admitted on
+ * overlap only. When the read keeps the name (`keepsName`: its `holdUntil`
+ * does not allow the substitution) at a position that is lifted, the
+ * caller reads the stored restriction in its place, with the same options,
+ * because the broadcast maps over the cells of the held name all the
+ * same; it reads it once for each name. The read is exact:
+ * the call applies the numeric request, so that an operator such as
+ * `Floor` reads its exact operand. A read that holds the restriction (its
+ * condition is not decided) is that restriction. A read that is `Missing`
+ * is the restriction with a false condition, `If(False, v)`. Any other
+ * read (the collection, an error) is the operand as it is: the call does
+ * not read the name again, so an effect of its value runs once.
  */
 function namedOperand(
   name: Expression,
@@ -20170,6 +20296,21 @@ async function applyFunctionLiteralAsync(
     ops = [];
     for (const x of expr.ops)
       ops.push(await x.evaluateAsync(operandOptions(carried)));
+    // As on the synchronous route (`applyFunctionLiteralWith`): a held name
+    // at a parameter that maps is read through its stored restriction.
+    const storedReads = new Map<Expression, Expression>();
+    for (const { index, stored } of heldRestrictedNames(
+      expr.ops,
+      ops,
+      literalBroadcastGateType(def, value, ops.length)
+    )) {
+      let read = storedReads.get(stored);
+      if (read === undefined) {
+        read = await stored.evaluateAsync(operandOptions(carried));
+        storedReads.set(stored, read);
+      }
+      ops[index] = read;
+    }
   }
   const result = !capturedCheckApplies(def, value)
     ? await runWithEvaluationEffects(
@@ -20650,13 +20791,25 @@ function applyFunctionLiteralWith(
   const partial =
     isFunction(value, 'Function') &&
     isPartialLiteralApplication(value.type.type, ops.length);
-  const broadcastGateType = partial
-    ? undefined
-    : typeof declaredType === 'object' && declaredType.kind === 'signature'
-      ? def.inferredType
-        ? declaredType
-        : declaredType
-      : value.type.type;
+  const broadcastGateType = literalBroadcastGateType(def, value, ops.length);
+  // A held name at a parameter that maps is read through its stored
+  // restriction (`heldRestrictedNames`). The asynchronous route did this
+  // when it evaluated the operands (`applyFunctionLiteralAsync`).
+  if (evaluatedOps === undefined) {
+    const storedReads = new Map<Expression, Expression>();
+    for (const { index, stored } of heldRestrictedNames(
+      expr.ops,
+      ops,
+      broadcastGateType
+    )) {
+      let read = storedReads.get(stored);
+      if (read === undefined) {
+        read = stored.evaluate(operandOptions(options));
+        storedReads.set(stored, read);
+      }
+      ops[index] = read;
+    }
+  }
   // A restriction over a list at a `broadcastable<T>` parameter selects the
   // list whole (`broadcastRestrictionLift`), as on the call of a name that
   // holds an operator definition (`liftWholeRestrictions`): `h(If(c, L))` is

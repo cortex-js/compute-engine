@@ -96,6 +96,14 @@
 
 ### Resolved Issues
 
+- **An operator applied to a name declared `holdUntil: 'N'` whose value is a
+  restricted list gives `Missing` when the restriction is false** (CE-3053).
+  With `H` declared `{ value: [1,2,3]\{0<t\}, holdUntil: 'N' }` and `t := -1`,
+  `2H` was `[NaN, NaN, NaN]` with `evaluate()` and with `.N()`; it is now
+  `Missing`, as `2[1,2,3]\{0<t\}` is. This is true for a function with a
+  `broadcastable<T>` parameter too (`w(H)`). A function that does not map over
+  the list (`u := x ↦ x`) still receives the name `H` with `evaluate()`.
+
 - **`Solve` and `NSolve` read a list of unknowns that is the value of a
   variable** (CE-3186). With `let vs = [x, y]`,
   `solve([x + y - 3, x - y - 1], vs)` was `[]`, which says that the system
