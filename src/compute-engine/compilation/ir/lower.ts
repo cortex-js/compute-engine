@@ -39,6 +39,7 @@
  * call.
  */
 
+import { constructVariant, variantType } from './lower-variants.js';
 import { keyName } from '../../scoped-registry.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
 import type { Type } from '../../../common/type/types.js';
@@ -2391,7 +2392,7 @@ function lowerOnce(
         decline(e, 'no common field at this position in every alternative');
       return b.op('sum.field', [l, b.constant(index, 'integer')], field);
     }
-    if (t.lane === 'sum' || t.lane === 'held') {
+    if (t.variant || t.lane === 'sum' || t.lane === 'held') {
       if (t.shape.length !== 1 || !isSubLane(type(i).lane, 'real'))
         decline(e, 'a list of alternatives needs a single numeric index');
       const n = t.shape[0];
@@ -3352,6 +3353,10 @@ function lowerOnce(
           );
         return records.payload(e, d);
       }
+      if (javascript) {
+        const variant = constructVariant(cx, e);
+        if (variant !== undefined) return variant;
+      }
       // A named tuple constructor supplies each field's expected type.
       if (d !== undefined && recordConstructor(e) !== undefined)
         return records.construct(e);
@@ -3470,7 +3475,7 @@ function lowerOnce(
           e,
           e.ops.map((op) => value(moved(op), true, itemType)!)
         );
-        if (elements.some((v) => type(v).lane === 'sum'))
+        if (elements.some((v) => type(v).variant || type(v).lane === 'sum'))
           return literalListed(e, elements, list(e, elements));
         // (JavaScript only, outside the interval and the bigint modes:
         // `rowLane()` declines elsewhere).
@@ -6426,6 +6431,12 @@ function lowerOnce(
 
   /** `ir`, the type of an input, is the IR type of the engine type `t`. */
   const sameInput = (ir: IRType, t: Type): boolean => {
+    if (ir.variant) {
+      const list = typeof t === 'object' && t.kind === 'list' && !t.dimensions;
+      const other = variantType(ce, list ? t.elements : t);
+      return !!other && ir.shape.length === (list ? 1 : 0) &&
+        isSubType(list ? elementType(ir) : ir, other);
+    }
     if (ir.lane === 'array')
       return sameArrayCells(arrayIRType(t)?.array, ir.array);
     if (ir.lane === 'record') {
@@ -6492,8 +6503,20 @@ function lowerOnce(
       frames[0].names.set(name, { v, role: positional ? 'index' : 'input' });
       return v;
     }
+    if (javascript && typeof t === 'object' && t.kind === 'list') {
+      const item = variantType(ce, t.elements);
+      if (item && !t.dimensions) {
+        const length = b.param(name, scalarType('integer'), true);
+        inputLengths.add(length);
+        const v = b.param(name, withShape(item, [{ v: length }]));
+        if (positional) b.positional += 2;
+        frames[0].names.set(name, { v, role: positional ? 'index' : 'input' });
+        return v;
+      }
+    }
     if (javascript || (options.glsl && cx.wide !== 'complex')) {
-      const record = numericRecordInput(ce, t) ?? fieldRecord(e, t);
+      const record = (javascript ? variantType(ce, t) : undefined) ??
+        numericRecordInput(ce, t) ?? fieldRecord(e, t);
       if (record !== undefined) {
         const v = b.param(name, record);
         if (positional) b.positional += 1;
@@ -7955,6 +7978,8 @@ function lowerOnce(
       };
       return check(0);
     }
+    if (t.variant && !t.shape.length)
+      return b.op('variant.absent', [v], scalarType('boolean'));
     if (scalarSum || (t.lane === 'held' && t.shape.length === 0))
       return b.op('sum.absent', [v], scalarType('boolean'));
     if (t.shape.length === 0 && isSubLane(t.lane, 'real')) return nan(v);
@@ -8044,7 +8069,7 @@ function lowerOnce(
       absent(e, e.ops[i], v),
       () => coalesce(e, i + 1, whole),
       () =>
-        t.lane === 'sum' && t.shape.length === 0 && t.mayMiss
+        (t.variant || t.lane === 'sum') && t.shape.length === 0 && t.mayMiss
           ? b.op('sum.rest', [v], presentSum(t))
           : v,
       true
@@ -8062,7 +8087,7 @@ function lowerOnce(
     if (!options.javascript && !interval)
       decline(e, '`AssertPresent` of a value that can be absent');
     const t = type(v);
-    if ((t.lane === 'sum' || t.lane === 'held') && t.shape.length === 0)
+    if ((t.variant || t.lane === 'sum' || t.lane === 'held') && t.shape.length === 0)
       return b.op('sum.present', [m, v], presentSum(t));
     if (t.shape.length === 0) return apply(e, ofOp('present'), [m, v]);
     // A point: each coordinate.
@@ -8409,7 +8434,7 @@ function lowerOnce(
         }
         // A sum or a folded tree is a local that holds the value, which no
         // statement writes.
-        if (type(v).lane === 'sum' || type(v).lane === 'held') {
+        if (type(v).variant || type(v).lane === 'sum' || type(v).lane === 'held') {
           if (e.ops.some((y) => facts(y).writes.has(n)))
             decline(
               s,

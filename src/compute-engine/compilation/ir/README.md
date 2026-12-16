@@ -4409,6 +4409,30 @@ once. This bounds storage and spreads the cost of copying over the discarded
 cells. The printer also compacts before a push would exceed the array limit. A
 final reversal and truncation expose only the live cells.
 
+## Declared sums
+
+`lower-variants.ts` reads the scoped declaration and its current members.
+The `variant` lane records the owner's registry key, concrete scalar type
+arguments and possible constructor names. A zero-parameter member such
+as `leaf` of `avl<T>` can join a concrete instance. A recursive field
+refers to a family by key and expands only when a pattern needs it.
+Constructor instructions are scalar `list` instructions carrying the
+layout and operand types. A list of variants has a length of its own.
+The CSE key distinguishes constructors even for identical operands.
+
+`variantMatch()` builds an ordered chain of conditions. Each conjunction
+short-circuits and has one continuation on failure. The verifier follows
+successful constructor tests and exclusions through branches, identifying
+a nested field by its path from the subject. Projections stay in their
+branches. A field of variable length reads its own length on that path.
+An indexed read can miss, so the match requires evidence of presence.
+The absence marker is `undefined`. A nullary variant can use `null`.
+
+The stored entry plan marks inputs and results containing variants.
+The result flag bypasses complex normalization, including inside tuples.
+See [Sums and objects](../../../../docs/COMPILATION-MODEL.md#sums-and-objects)
+for the public layout.
+
 ## Sum values
 
 A value whose type is known only when the code runs (CE-2563; the contract is in
@@ -4690,7 +4714,8 @@ tuple, the discharges of `absent()`.
   `options: dictionary`; CE-2580); a complex number, a colour or a record of a
   nominal type declines. `N` of `Nothing` is `Nothing`. A `Tuple` pattern of a
   `Match` does not take a value of a named tuple type (the interpreter's), and
-  declines on a record with no names. Every other reader declines: arithmetic,
+  declines on a record with no names unless a literal `Tuple` proves its head
+  on JavaScript (CE-3260). Every other reader declines: arithmetic,
   `Equal`, `Length` (but of the arguments of a rest parameter, below), `Map`. A
   field of a carried length is read with its length first (above).
 - **Lists of records** (stage 3 of

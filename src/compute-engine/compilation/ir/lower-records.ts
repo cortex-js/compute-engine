@@ -387,7 +387,7 @@ export function recordLowering(
       tuple &&
       elements.some(
         (v) =>
-          tuples.has(v) || type(v).lane === 'sum' || type(v).lane === 'held'
+          tuples.has(v) || type(v).variant || type(v).lane === 'sum' || type(v).lane === 'held'
       )
     )
       return false;

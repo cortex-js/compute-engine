@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- **JavaScript can compile declared sums and constructor patterns.**
+  With `type shape = circle(r: real) | square(s: real)`, a compiled
+  `circle(2)` returns `{ _tag: "circle", r: 2 }`. A compiled function
+  can match that input, including nested patterns and pure guards.
+  Distinguishable variants such as a leaf and a pair of children use
+  their values directly.
+
 - **JavaScript compilation can call a known function argument.** A user
   function such as `invoke(f, x) = f(x)` can take a closed function literal
   or an explicit named argument with a closed, unannotated body. Each callback

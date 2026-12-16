@@ -872,6 +872,9 @@ export type StoredEntryPlan = {
    * which only the `run()` of the compilation result gives it: a runtime
    * refuses to load a plan that has the flag. */
   arrays?: true;
+  /** A declared sum crosses the JavaScript boundary. Its representation
+   *  is already final, even for a variant with fields named re and im. */
+  variants?: 'input' | 'result';
   /** The symbols declared `boolean` (`vars` plans only). `broadcast()`
    * reads an empty array for one as an empty column. */
   booleans?: (string | number)[];

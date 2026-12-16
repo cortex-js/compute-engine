@@ -952,7 +952,7 @@ const cse: Pass = (p, rows) => {
   // of different aliases, even aliases of the same name in two scopes.
   const aliases = new Map<object, number>();
   const laneKey = (t: IRType): string => {
-    if (t.lane === 'record') return typeToString(t);
+    if (t.lane === 'record' || t.variant) return typeToString(t);
     if (t.lane !== 'held') return t.lane;
     const cell = heldCell(t)!;
     let id = aliases.get(cell);

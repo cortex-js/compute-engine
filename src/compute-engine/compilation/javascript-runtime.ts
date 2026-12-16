@@ -3439,6 +3439,9 @@ export function createSysRuntime(
             setReconstructionDigits(previous);
           }
         };
+        const finish = stored.entryPlan?.variants === 'result'
+          ? (x: unknown) => x
+          : normalizeRunResult;
         if (stored.calling === 'lambda') {
           const fn = withDigits(
             () =>
@@ -3453,7 +3456,7 @@ export function createSysRuntime(
             const checked = plan ? checkEntry(plan, args) : args;
             const previous = setReconstructionDigits(digits);
             try {
-              return normalizeRunResult(fn(...checked));
+              return finish(fn(...checked));
             } finally {
               setReconstructionDigits(previous);
             }
@@ -3477,7 +3480,7 @@ export function createSysRuntime(
           const checked = plan ? checkEntry(plan, args) : args;
           const previous = setReconstructionDigits(digits);
           try {
-            return normalizeRunResult(fn(...checked));
+            return finish(fn(...checked));
           } finally {
             setReconstructionDigits(previous);
           }
@@ -3744,6 +3747,8 @@ function storedExpressionRunner(
   // function, before it gives any task to a worker.
   if (stored.mode === 'bigint') throw bigintBroadcastError();
   if (stored.strings === true) throw stringBroadcastError();
+  if (stored.entryPlan?.variants)
+    throw new TypeError('A declared sum has no numeric batch representation');
   if (stored.rows === true) throw rowsBroadcastError();
   if (stored.calling === 'lambda')
     throw new Error(

@@ -50,6 +50,7 @@ export type Lane =
   // Immutable values that the program moves without inspecting their
   // representation. The CE alias identifies the elements of the stack.
   | 'held'
+  | 'variant'
   | 'sum';
 
 /** The space of a value of the lane `color` (`IRType.space`). */
@@ -150,6 +151,19 @@ export function opaqueLane(t: FieldType, marked: boolean): boolean {
   );
 }
 
+/** A closed declared sum. Only a constructor instruction needs its layout.
+ *  Recursive fields refer to a family by key, never by an expanded type. */
+export type Variant = {
+  owner: string;
+  args: readonly string[];
+  tags: readonly string[];
+  layout?: {
+    kind: 'tagged' | 'nothing' | 'tuple' | 'value';
+    keys: readonly string[];
+    operands: readonly FieldType[];
+  };
+};
+
 /** `storage`: a list that the host holds in a storage of that kind (the
  *  option `storage` of `compile()`), set after the passes; it is read only
  *  by `elem` and `at` and passed to calls (`holdStorage()` of `index.ts`).
@@ -164,6 +178,7 @@ export function opaqueLane(t: FieldType, marked: boolean): boolean {
  *  (none for a `Tuple` or a `List` literal of mixed lanes). A field of the
  *  lane `nothing` holds `Nothing`. */
 export type IRType = {
+  readonly variant?: Variant;
   readonly lane: Lane;
   readonly shape: readonly Length[];
   /** A field declared with a union type, or a copy of one (`FieldType`):
@@ -867,6 +882,10 @@ export function fitsHeldCell(
  *  `head`), so that a list of records and its element are of one record
  *  type (README, "Records"). */
 export function withShape(t: IRType, shape: readonly Length[]): IRType {
+  if (t.variant) {
+    const { layout: _, ...variant } = t.variant;
+    return { lane: 'variant', variant, shape };
+  }
   if (t.lane === 'held') {
     const cell = heldCell(t)!;
     return {
@@ -962,6 +981,13 @@ export function isSubType(
   b: FieldType,
   constant?: (v: V) => number | undefined
 ): boolean {
+  if (a.variant || b.variant) {
+    const x = a.variant, y = b.variant;
+    return !!x && !!y && x.owner === y.owner &&
+      (!x.args.length || x.args.join() === y.args.join()) &&
+      x.tags.every((tag) => y.tags.includes(tag)) &&
+      (!a.mayMiss || !!b.mayMiss) && subShape(a.shape, b.shape, constant);
+  }
   if (a.lane === 'held' || b.lane === 'held')
     return (
       heldCell(a) !== undefined &&
@@ -1026,6 +1052,8 @@ export function sameFields(
   // invariant in its cell type).
   if (a.lane === 'array' || b.lane === 'array')
     return a.lane === b.lane && sameArrayCells(a.array, b.array);
+  if (a.variant || b.variant)
+    return isSubType(a, b) && isSubType(b, a);
   // A folded field keeps the same alias and presence across every arm
   // or assignment, including two aliases with identical definitions.
   if (a.lane === 'held' || b.lane === 'held')
@@ -1258,6 +1286,18 @@ function commonConstants<T extends FieldType>(a: T, b: FieldType): T {
  *  carried length where they differ (`widens()`). */
 export function joinType(a: IRType, b: IRType): IRType | undefined {
   if (!sameShape(a.shape, b.shape)) return undefined;
+  if (a.variant || b.variant) {
+    const x = a.variant, y = b.variant;
+    if (!x || !y || x.owner !== y.owner ||
+        (x.args.length && y.args.length && x.args.join() !== y.args.join()))
+      return undefined;
+    const tags = [...new Set([...x.tags, ...y.tags])].sort();
+    return {
+      lane: 'variant', shape: a.shape,
+      variant: { owner: x.owner, args: x.args.length ? x.args : y.args, tags },
+      ...(a.mayMiss || b.mayMiss ? { mayMiss: true } : {}),
+    };
+  }
   if (a.lane === 'held' || b.lane === 'held')
     return isSubType(a, b) ? b : isSubType(b, a) ? a : undefined;
   // A sum and a value of one of its arms, or two sums of which one holds
@@ -1344,6 +1384,12 @@ export function typeToString(
    *  (`tuple<real, real>`) or -1, and a run-time length without its value. */
   axis: number | false = false
 ): string {
+  if (t.variant) {
+    const { owner, args, tags } = t.variant;
+    const name = owner + (args.length ? '<' + args.join() + '>' : '');
+    const key = axis === false ? name + ':' + tags.join('|') : name;
+    return t.shape.length === 0 ? key : 'list<' + key + '>';
+  }
   if (t.lane === 'held') {
     const name = heldCell(t)?.name ?? 'held';
     return t.shape.length === 0 ? name : `list<${name}>`;

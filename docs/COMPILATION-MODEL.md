@@ -1534,7 +1534,7 @@ P3; `compilation/ir/README.md`, "User functions"):
   even when the formal types of `P` leave the element type unsettled.
 
 No test of a shape runs in these calls. An input that the host declares
-with a union of shapes declines (R4): an input declared
+with an ordinary union of shapes declines (R4): an input declared
 `real | tuple<real, real>` or `real | list<real>` declines with
 `outside-profile`. A parameter of a user function declared with a union
 (`real | dictionary`), or `broadcastable<A | B>`, takes the type of the
@@ -5526,8 +5526,46 @@ lattice.
 
 ## Sums and objects
 
+**Declared sums on JavaScript (CE-3236).** A sum declared with `type` and
+`|` has a closed set of constructors. Each declaration has one layout,
+including for a call that only constructs one variant. The same layout
+applies to host inputs, locals, function arguments, list elements, record
+fields and results of `run()` and `load()`.
+
+- When all payloads have distinct, known JavaScript representations, a
+  fieldless variant is `null`, a unary positional constructor is its operand
+  and a tuple payload is an array in declaration order. A single named
+  field is a tuple. A list also occupies the array representation.
+- Otherwise every constructor yields an object with the constructor name
+  in `_tag` and one own property per field. For `type shape = circle(r: real)
+  | square(s: real)`, `circle(2)` gives `{ _tag: "circle", r: 2 }`. A fieldless
+  variant has only `_tag`. Positional fields and a field named `_tag` get
+  `_0`, `_1`, … by position, prepending underscores until the name is free.
+  Reserve every ordinary named field before assigning positional names.
+  A variant used as the payload of another sum requires a tag on the outer
+  sum because its raw definition alone cannot prove its representation.
+
+The host supplies immutable, finite values of the declared type. Shared
+children are allowed. No entry check walks a tree. A change to a declaration
+can change the representation, so rebuild saved inputs and compiled code
+together. A declared sum at the boundary disables numeric batches and
+implicit compilation. GLSL, interval JavaScript and bigint mode decline it.
+
+A constructor pattern tests the tag or the erased representation. A nested
+pattern tests children only after matching their parent. A pure boolean
+guard runs with the captured fields in scope. If any test fails, matching
+continues at the next case. A wildcard, binding or exhaustive unconditional
+coverage must close the match. Repeated captures and unsupported tests
+decline. A field needs a settled type to be constructed or extracted.
+Supported fields include real, integer, boolean, string, declared sums and
+flat lists of these. For example, a real value can initialize a `number`
+field, but projecting an arbitrary `number` field as a real declines because
+the host could supply a complex number. Generic applications require
+supported concrete scalar arguments. A result combining a declared sum
+with complex values that require normalization declines.
+
 The private tuple identity used within a compiled program does not extend
-to host inputs. An input whose type is a union of shapes declines (`real | string`: `outside-profile`; R4). A
+to host inputs. An input whose type is an ordinary union of shapes declines (`real | string`: `outside-profile`; R4). A
 parameter of a user function of a union type is not a sum: the argument of
 each call settles its type (R4). Mutable
 boxed objects do not cross into compiled code: a field read and a field

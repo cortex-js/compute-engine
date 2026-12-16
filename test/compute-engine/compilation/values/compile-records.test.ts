@@ -68,6 +68,7 @@ const PRELUDE = `
   function noFill(t: real) { let fig = circle((t, 0), 1); if fig.fillPaint is nothing { t } else { 2 } }
   function hasText(t: real) { let fig = filled(t); if fig.fillPaint is string { t } else { 2 } }
   function matchP(t: real) { match P(t, 3) { (u, v) => v; _ => 0 } }
+  function matchResult(t: real) { match pair(t) { (u, v) => v; _ => 0 } }
   function matchPair(t: real) { match ("a", t) { (u, v) => v; _ => 0 } }
   function twoTypes(t: real) { if t > 0 { filled(t) } else { circle((t, 0), 1) } }
   function many(t: real) { [P(k, t) for k in 1..3] }
@@ -176,6 +177,11 @@ function expectDeclines(
 describe('making a record', () => {
   const ce = engine();
 
+  test('a variant of a sum type (its tag is a value at run time)', () => {
+    const leaf = compile(ce.box(['Leaf', 't']), { fallback: false });
+    expect(leaf.run!({ t: 4 })).toEqual({ _tag: 'Leaf', v: 4 });
+  });
+
   test('an If can return two nominal types with the same fields', () => {
     expectAgrees(ce, ['If', ['Greater', 't', 0], ['A', 't'], ['B', 't']]);
   });
@@ -262,6 +268,10 @@ describe('reading a record', () => {
   test('x is T of a field is decided by the lane of the field', () => {
     expectAgrees(ce, ['noFill', 't']);
     expectAgrees(ce, ['hasText', 't']);
+  });
+
+  test('a literal Tuple proves the head of a record with no names', () => {
+    expectAgrees(ce, ['matchPair', 't']);
   });
 
   test('a Tuple pattern does not take a value of a named tuple type', () => {
@@ -359,10 +369,6 @@ describe('a record declines', () => {
     expectAgrees(ce, ['twoTypes', 't']);
   });
 
-  test('a variant of a sum type (its tag is a value at run time)', () => {
-    expectDeclines(ce, ['Leaf', 't'], /`Leaf` is not the library operator/);
-  });
-
   test('At of an index that is not a constant', () =>
     expectDeclines(
       ce,
@@ -377,7 +383,7 @@ describe('a record declines', () => {
   test('a Tuple pattern on a record with no names', () =>
     expectDeclines(
       ce,
-      ['matchPair', 't'],
+      ['matchResult', 't'],
       /a `Tuple` pattern of a `Match` on a record with no names/
     ));
 

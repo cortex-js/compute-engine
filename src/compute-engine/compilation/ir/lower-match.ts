@@ -6,6 +6,7 @@
  * `x is T` of a name that holds a sum (README, "Sum values"; CE-2563).
  */
 
+import { variantLayout } from './lower-variants.js';
 import { recordOfKey } from '../../scoped-registry.js';
 import type { Expression, IComputeEngine } from '../../global-types.js';
 import {
@@ -707,6 +708,95 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
     });
   };
 
+  // Each test runs inside the preceding success branch. A failed nested
+  // pattern or guard has one continuation, the rest of the cases.
+  const variantMatch = (e: Fn, subject: V, want: boolean): V | undefined => {
+    const t = cx.type(subject);
+    if (t.shape.length || t.mayMiss)
+      decline(e, 'a constructor pattern requires one present variant');
+    const left = new Set(t.variant!.tags);
+    const bool = scalarType('boolean');
+    const chain = (index: number): V | undefined => {
+      const c = e.ops[index];
+      if (!c || !isFunction(c, 'MatchCase') || c.nops < 2 || c.nops > 3)
+        decline(e, 'a match without an unconditional case for every variant');
+      const pattern = c.ops[0];
+      const guard = c.nops === 3 ? c.ops[1] : undefined;
+      const bindings = new Map<string, () => V>();
+      const tests: (() => V)[] = [];
+      const visit = (p: Expression, type: FieldType, read: () => V) => {
+        if (isSymbol(p, '_')) return;
+        if (isSymbol(p) && /^_[^_]/.test(p.symbol)) {
+          const name = p.symbol.slice(1);
+          if (bindings.has(name)) decline(p, 'a repeated pattern binding');
+          bindings.set(name, read);
+          return;
+        }
+        if (!type.shape.length && ((isNumber(p) && p.im === 0 &&
+            Number.isFinite(p.re) && isSubLane(type.lane, 'real')) ||
+            (isString(p) && type.lane === 'string'))) {
+          tests.push(() => cx.apply(e, 'Equal', [read(), cx.value(p)!]));
+          return;
+        }
+        if (!isFunction(p) || !type.variant || type.shape.length)
+          decline(p, 'an unsupported variant pattern');
+        const tag = p.operator;
+        const layout = variantLayout(e.engine, type.variant, tag);
+        if (!layout || layout.keys.length !== p.nops)
+          decline(p, 'a pattern outside the declared sum');
+        const tagValue = () => b.constant(tag, 'string');
+        if (layout.kind !== 'tagged' && (!layout.bucket ||
+            (layout.bucket === 'number' && !layout.operands[0])))
+          decline(p, 'a variant without a unique machine representation');
+        const choices = p === pattern ? left.size : type.variant.tags.length;
+        if (!type.variant.tags.includes(tag))
+          decline(p, 'a pattern outside the possible variants');
+        if (choices > 1) {
+          const test = layout.kind === 'tagged' ? 'tag' : layout.bucket;
+          tests.push(() => b.op('variant.' + test, [read(), tagValue()], bool));
+        }
+        p.ops.forEach((q, k) => {
+          if (isSymbol(q, '_')) return;
+          const field = layout.operands[k];
+          if (!field) decline(q, 'a pattern field without a settled type');
+          visit(q, field, () => {
+            const key = layout.kind === 'tagged' ? layout.keys[k] : String(k);
+            const args = [read(), tagValue(), b.constant(key, 'string')];
+            const shape = field.shape.length
+              ? [{ v: b.op(layout.kind === 'value' ? 'variant.size' : 'variant.length', args, scalarType('integer')) }]
+              : [];
+            return b.op(layout.kind === 'value' ? 'variant.value' : 'variant.field',
+              args, { ...field, shape });
+          });
+        });
+      };
+      if (isFunction(pattern) && !left.has(pattern.operator)) {
+        if (!variantLayout(e.engine, t.variant!, pattern.operator))
+          decline(pattern, 'an unsupported pattern on a declared sum');
+        return chain(index + 1);
+      }
+      visit(pattern, t, () => subject);
+      const evaluate = (body: Expression, needed: boolean) =>
+        caseBody(e, body, [...bindings.keys()], [...bindings.values()].map((read) => read()), needed);
+      if (guard) tests.push(() => {
+        const before = b.changes();
+        const v = evaluate(guard, true)!;
+        if (cx.type(v).lane !== 'boolean' || cx.type(v).shape.length || b.changes() !== before)
+          decline(e, 'a Match guard that is not a pure boolean');
+        return v;
+      });
+      else if (isFunction(pattern) && pattern.ops.every((p) =>
+        isSymbol(p) && p.symbol.startsWith('_'))) left.delete(pattern.operator);
+      const body = () => evaluate(c.ops[c.nops - 1], want);
+      const test = (i: number): V => i === tests.length - 1
+        ? tests[i]()
+        : cx.branch(e, tests[i](), () => test(i + 1),
+            () => b.constant(false, 'boolean'), true)!;
+      return tests.length ? cx.branch(e, test(0), body, () => chain(index + 1), want) : body();
+    };
+    return chain(1);
+  };
+
   /** `Match(subject, case…)`: the subject is evaluated once. A case of a
    *  constant is a clause of a `Which` on the subject (decided at compile
    *  time when the subject is a constant or of another kind); a `Tuple`
@@ -714,9 +804,10 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
    *  to the elements; `_` takes every value. A `Match` with no case that
    *  takes every value declines. */
   const match = (e: Fn, want: boolean): V | undefined => {
-    const arms = e.ops.slice(1).map(arm);
     const s = cx.value(e.ops[0])!;
     const t = cx.type(s);
+    if (t.variant) return variantMatch(e, s, want);
+    const arms = e.ops.slice(1).map(arm);
     const point = cx.tuples.get(s) === 0 && t.shape.length === 1;
     // A string of a known value (`Lowering.known()`; CE-1652, step 4c) is
     // decided as a constant.

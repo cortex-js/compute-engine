@@ -104,6 +104,26 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
   const fn = (name: string): IRFunction =>
     p.functions.find((f) => f.name === name) ?? fail(`no function ${name}`);
 
+  // A nested pattern can read the same immutable field twice, once
+  // in a guard and once in the body. Identify it by the path from the
+  // original subject. A short-circuit test yields false on failure, so
+  // its true branch inherits every test on the successful path.
+  const paths = new Map<V, string>();
+  const path = (v: V) => paths.get(v) ?? String(v);
+  type Fact = { subject: string; tag: string };
+  const tests = new Map<V, Fact[]>();
+  const falseValues = new Set<V>();
+  const directTests = new Set<V>();
+  const lengths = new Map<V, string>();
+  // Before hoisting, a conjunction is an if with a false alternative.
+  // After hoisting it can be a boolean and. Only success proves both.
+  const conjunction = (out: V, a: V, b: V) => {
+    const x = tests.get(a), y = tests.get(b);
+    if (x && y) tests.set(out, [...new Set([...x, ...y])]);
+    else if (x || y) tests.set(out, (x ?? y)!);
+  };
+  const active: Fact[] = [];
+  const excluded: Fact[] = [];
   const region = (r: Region, visible: Set<V>) => {
     const scope = new Set(visible);
     const define = (v: V) => {
@@ -121,10 +141,14 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'nothing',
           'array',
           'held',
+          'variant',
           'sum',
         ].includes(t.lane)
       )
         fail(`v${v}: lane ${t.lane}`);
+      if ((t.lane === 'variant') !== !!t.variant ||
+          (t.variant && (!t.variant.tags.length || t.shape.length > 1)))
+        fail('invalid declared sum');
       if (t.lane === 'held' && !heldCell(t)) fail(`v${v}: invalid folded type`);
       // A sum: two or more arms of different kinds, scalar or in a flat list.
       if ((t.lane === 'sum') !== (t.arms !== undefined))
@@ -188,7 +212,21 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
       for (const v of argsOf(i))
         if (!scope.has(v)) fail(`${i.k}: v${v} is not defined before its use`);
       // The regions first: an `if` reads the constants of its arms.
-      for (const inner of regionsOf(i)) region(inner, scope);
+      if (i.k === 'if') {
+        const facts = tests.get(i.cond) ?? [];
+        active.push(...facts);
+        region(i.then, scope);
+        active.length -= facts.length;
+        // Failure of a conjunction does not exclude its first tag.
+        const single = facts.length === 1 && directTests.has(i.cond);
+        if (single) excluded.push(facts[0]);
+        region(i.else, scope);
+        if (single) excluded.pop();
+        i.outs.forEach((out, k) => {
+          if (falseValues.has(i.else.yields[k]))
+            conjunction(out, i.cond, i.then.yields[k]);
+        });
+      } else for (const inner of regionsOf(i)) region(inner, scope);
       instr(i);
       outsOf(i).forEach(define);
     }
@@ -225,10 +263,14 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         if (!ok && !text)
           fail(`const v${i.out}: ${String(value)} is not a ${typeToString(t)}`);
         if (typeof value === 'number') constants.set(i.out, value);
+        if (value === false) falseValues.add(i.out);
         if (text) strings.set(i.out, value);
         return;
       }
       case 'op': {
+        if (i.op === 'and' && i.args.length === 2 &&
+            equal(type(i.out), scalarType('boolean')))
+          conjunction(i.out, i.args[0], i.args[1]);
         // The field at a constant index of a record: the type of that
         // field. A field whose first-axis length is carried is read with
         // the length that a `field.len` of the same record and index gave
@@ -312,6 +354,37 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           });
           return;
         }
+        if (i.op.startsWith('variant.') && i.op !== 'variant.absent') {
+          const [v, tagValue, key] = i.args;
+          const t = type(v);
+          const tag = strings.get(tagValue);
+          const subject = path(v);
+          if (!t.variant || t.shape.length || t.mayMiss || tag === undefined)
+            return fail('a variant operation needs one present subject and a tag');
+          if (i.args.length === 2) {
+            tests.set(i.out, [{ subject, tag }]);
+            directTests.add(i.out);
+          } else {
+            const proves = (f: Fact) => f.subject === subject && f.tag === tag;
+            if (!active.some(proves) && t.variant.tags.some((other) =>
+              other !== tag && !excluded.some((f) => f.subject === subject && f.tag === other)))
+              fail('a variant field read outside its constructor branch');
+            if (i.args.length !== 3 || !strings.has(key))
+              fail('a variant field needs a constant key');
+            const field = subject + JSON.stringify([tag, strings.get(key)]);
+            const out = type(i.out);
+            if (i.op === 'variant.size' || i.op === 'variant.length') {
+              if (!equal(out, scalarType('integer'))) fail('invalid variant field length');
+              lengths.set(i.out, field);
+            } else {
+              const n = out.shape[0];
+              if (n !== undefined && (typeof n === 'number' || lengths.get(n.v) !== field))
+                fail('a variant field needs its own length');
+              if (out.variant) paths.set(i.out, field);
+            }
+            return;
+          }
+        }
         if (i.op === 'tree.fold') {
           const cell = treeCell(type(i.out));
           const [v] = i.args;
@@ -355,11 +428,17 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         // of a sum, or of a value of one arm (a pass can replace the sum
         // with the value of the arm taken); `sum.rest` gives a sum of
         // arms of its operand.
+        if (i.op === 'sum.rest' && type(i.args[0]).variant) {
+          const out = type(i.out);
+          if (out.mayMiss || !isSubType(type(i.args[0]), { ...out, mayMiss: true }))
+            fail('wrong type after discharging an absent variant');
+          return;
+        }
         if (i.op === 'sum.present') {
           const out = type(i.out);
           if (
             i.args.length !== 2 ||
-            (out.lane !== 'sum' && out.lane !== 'held') ||
+            (!out.variant && out.lane !== 'sum' && out.lane !== 'held') ||
             out.mayMiss ||
             out.shape.length !== 0 ||
             !equal(type(i.args[0]), scalarType('boolean')) ||
@@ -463,7 +542,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         // A colour that can be of several spaces (`IRType.mixed`) is of
         // the type of its space.
         const { mixed: _, ...out } = type(i.out);
-        if (i.op === 'atu' && r.lane === 'held') {
+        if (i.op === 'atu' && (r.variant || r.lane === 'held')) {
           const n = type(i.args[0]).shape[0];
           const length = typeof n === 'number' ? n : constant(n.v);
           if (
@@ -496,6 +575,13 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
       }
       case 'list': {
         const t = type(i.out);
+        if (t.variant && !t.shape.length) {
+          const layout = t.variant.layout;
+          if (!layout || t.variant.tags.length !== 1 ||
+              layout.keys.length !== i.args.length || layout.operands.length !== i.args.length)
+            fail('invalid variant construction');
+          return i.args.forEach((v, k) => sub(v, layout!.operands[k], 'variant field'));
+        }
         // A record: one value per field, of the field's type.
         if (isRecord(t)) {
           if (t.fields?.length !== i.args.length)
@@ -525,7 +611,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               fail('unproven element of a recursive list');
           });
         }
-        if (t.shape[0] !== i.args.length)
+        if (!same(t.shape.slice(0, 1), [i.args.length]))
           fail(`list v${i.out}: length ${JSON.stringify(t.shape[0])}`);
         return i.args.forEach((a) => sub(a, element, 'list'));
       }

@@ -548,6 +548,22 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // the value as the sum of the arms left, where it does not (`sum.rest`,
   // whose result type the verifier reads from the value). The last two
   // emit no code.
+  // Declared sums. A field is read only in its constructor branch.
+  row(undefined, 1, [[['variant'], B, 'variant.absent']], list),
+  row(undefined, 2, [
+    [['variant', S], B, 'variant.tag'],
+    [['variant', S], B, 'variant.null'],
+    [['variant', S], B, 'variant.array'],
+    [['variant', S], B, 'variant.number'],
+    [['variant', S], B, 'variant.string'],
+    [['variant', S], B, 'variant.boolean'],
+  ], list),
+  row(undefined, 3, [
+    [['variant', S, S], 'variant', 'variant.value'],
+    [['variant', S, S], 'variant', 'variant.field'],
+    [['variant', S, S], I, 'variant.size'],
+    [['variant', S, S], I, 'variant.length'],
+  ], { ...list, effect: 'may-fail' }),
   row(undefined,      1,          [[[SUM], B, 'sum.absent']],     list),
   row(undefined,      2,          [[[B, SUM], SUM, 'sum.present']], { ...list, effect: 'may-fail' }),
   row(undefined,      1,          [[[SUM], B, 'sum.is.number']],  list),
