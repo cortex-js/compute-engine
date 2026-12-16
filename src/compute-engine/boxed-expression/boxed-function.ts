@@ -197,8 +197,10 @@ import {
 } from './listed-element.js';
 import {
   isHostFunctionDefinition,
+  isInertTagConstructor,
   isProgramFunctionDefinition,
 } from './definition-guards.js';
+import { tagConstructorEpoch } from './tag-constructor-epoch.js';
 import {
   MAX_SIZE_EAGER_COLLECTION,
   broadcastLengthMismatch,
@@ -1311,6 +1313,11 @@ export class BoxedFunction
 
   /** The same levels for `_isValueData()`, computed with `_literalData`. */
   private _valueData: 0 | 1 | 2 | undefined;
+
+  /** When the levels above read the definition of a tag constructor (this
+   * node or an operand is a tagged value of a nominal type): the
+   * `tagConstructorEpoch()` they were computed at. Else `undefined`. */
+  private _dataEpoch: number | undefined;
 
   /** The boxed operands. A store-backed list boxes them here, once, on the
    * first read; every other node has them from construction. */
@@ -6573,6 +6580,17 @@ export class BoxedFunction
    * the new node starts with empty caches, so its type, 7 to 10 ms more for
    * that list, is computed again as well.
    *
+   * A valid application of the constructor of a nominal type
+   * (`isInertTagConstructor()`: `node(1, leaf(), leaf())`) whose operands
+   * are such elements or such applications is its own value too
+   * (`_isValueData()`), but not written-out data: its head is a user name,
+   * which a walk of the names an expression reads must see. Its evaluation
+   * evaluates the operands and builds the same application again. A tree of
+   * such values was built again at each read of the symbol that held it, so
+   * a `match` on a binary tree of 255 keys took about 5 ms (CE-3134). The
+   * level of a node is made from the levels of its operands, so a new node
+   * over old subtrees reads only its own operands.
+   *
    * The answer is computed once per node, in one walk of the elements: a
    * node's definition is bound when it is made canonical, and whether `N()`
    * of a number literal is that literal does not depend on the precision of
@@ -6583,7 +6601,7 @@ export class BoxedFunction
     // A list that holds its numbers unboxed is data under every option, and
     // the walk would read its operands, which boxes every number.
     if (this._numericStore !== undefined) return true;
-    const needed = dataLevelNeeded(this._operator, options);
+    const needed = dataLevelNeeded(options);
     if (needed === 0) return false;
     this._computeDataLevels();
     return this._literalData! >= needed;
@@ -6591,10 +6609,11 @@ export class BoxedFunction
 
   /**
    * Is this node written-out data (`_isLiteralData()`), or such data in which
-   * some elements are the library constants `True` and `False`? Such a node
-   * also evaluates to itself and has no effect, but it holds symbols, so a
-   * walk that collects symbols must not skip it: use `_isLiteralData()` for
-   * that.
+   * some elements are the library constants `True` and `False`, or a tagged
+   * value of a nominal type whose operands are such values? Such a node
+   * also evaluates to itself and has no effect, but it holds symbols or user
+   * heads, so a walk that collects names must not skip it: use
+   * `_isLiteralData()` for that.
    *
    * A list of booleans was not data, so the effects of the list were
    * computed again, with a visit of each element, at each turn of a loop
@@ -6602,39 +6621,73 @@ export class BoxedFunction
    * `l[j]` from a list of 16,000 booleans took 1.5 s, against 0.09 s for a
    * list of numbers (CE-1369).
    */
-  private _isValueData(options?: Partial<EvaluateOptions>): boolean {
+  _isValueData(options?: Partial<EvaluateOptions>): boolean {
     if (this._numericStore !== undefined) return true;
-    const needed = dataLevelNeeded(this._operator, options);
+    const needed = dataLevelNeeded(options);
     if (needed === 0) return false;
     this._computeDataLevels();
     return this._valueData! >= needed;
   }
 
   /** Compute `_literalData` and `_valueData` once, in one walk of the
-   * elements. */
+   * elements. Levels that read the definition of a tag constructor, in this
+   * node or below it, are computed again when such a definition was
+   * replaced (`tagConstructorEpoch()`). */
   private _computeDataLevels(): void {
-    if (this._literalData !== undefined) return;
+    if (
+      this._literalData !== undefined &&
+      (this._dataEpoch === undefined ||
+        this._dataEpoch === tagConstructorEpoch())
+    )
+      return;
+    let level: 0 | 1 | 2;
+    // `value` is the level of `_valueData`, never lower than `level`.
+    let value: 0 | 1 | 2;
+    let tagged = false;
     if (
       this._operator !== 'List' &&
       this._operator !== 'Tuple' &&
       this._operator !== 'Error'
     ) {
-      this._literalData = this._valueData = 0;
-      return;
+      // A tagged value of a nominal type (`isInertTagConstructor()`). It is
+      // not data when an operand is a failed cell: the evaluation of an
+      // application with an `Error` operand does not build the application
+      // again.
+      const def = this._def;
+      if (
+        !this.isCanonical ||
+        !def ||
+        !isOperatorDef(def) ||
+        !isInertTagConstructor(def.operator) ||
+        !this.isValid
+      ) {
+        this._literalData = this._valueData = 0;
+        // The definition can become a tag constructor again (a constructor
+        // that `loosenMintedConstructor()` loosened, then restored).
+        this._dataEpoch =
+          def && isOperatorDef(def) ? tagConstructorEpoch() : undefined;
+        return;
+      }
+      // Its own value, but not written-out data: its head is a user name,
+      // which the walks that skip written-out data must still see (the
+      // `references` of an expression, the dependencies of a memo).
+      level = 0;
+      value = 2;
+      tagged = true;
+    } else {
+      // The node must be bound to the LIBRARY's `List` or `Tuple`. A host
+      // can declare an operator of its own under either name, with an
+      // `evaluate` handler that answers something else, and that handler
+      // must run.
+      level = this.isCanonical && this._isBoundToLibraryDefinition() ? 2 : 0;
+      value = level;
     }
-    // The node must be bound to the LIBRARY's `List` or `Tuple`. A host can
-    // declare an operator of its own under either name, with an `evaluate`
-    // handler that answers something else, and that handler must run.
-    let level = (
-      this.isCanonical && this._isBoundToLibraryDefinition() ? 2 : 0
-    ) as 0 | 1 | 2;
     if (this._operator === 'Error') {
       if (level !== 0 && !holdsOnlyData(this)) level = 0;
       this._literalData = this._valueData = level;
+      this._dataEpoch = undefined;
       return;
     }
-    // `value` is the level of `_valueData`, never lower than `level`.
-    let value: 0 | 1 | 2 = level;
     const ce = this.engine;
     for (const op of this._ops) {
       if (value === 0) break;
@@ -6658,12 +6711,14 @@ export class BoxedFunction
         // every option, and asking it would box them.
         if (op._numericStore !== undefined) continue;
         op._computeDataLevels();
+        if (op._dataEpoch !== undefined) tagged = true;
         level = Math.min(level, op._literalData!) as 0 | 1 | 2;
         value = Math.min(value, op._valueData!) as 0 | 1 | 2;
       } else level = value = 0;
     }
     this._literalData = level;
     this._valueData = value;
+    this._dataEpoch = tagged ? tagConstructorEpoch() : undefined;
   }
 
   /**
@@ -18275,22 +18330,35 @@ function listRank(t: Type): number {
   return (t.dimensions?.length ?? 1) + listRank(t.elements);
 }
 
-/** The data level (`BoxedFunction._literalData`) that a node with this
- * operator must have to be its own value under these options: `1` under
- * `evaluate()`, `2` under a numeric approximation, `0` when the node cannot
- * be data (another operator, or an option other than
- * `numericApproximation`, which takes the general route). */
+/** The data level (`BoxedFunction._literalData`) that a node must have to
+ * be its own value under these options: `1` under `evaluate()`, `2` under a
+ * numeric approximation, `0` when no node can be data (an option that can
+ * change the value, which takes the general route). A node that is not data
+ * has the level `0` (`_computeDataLevels()`).
+ *
+ * A handler receives its options with the context of the call (`engine`,
+ * `expression`, `precision`, `effects` and `materialization`, built in the
+ * evaluation of a function node), and a handler that evaluates an operand
+ * often gives it these options: `Match` evaluates its subject so. They do
+ * not change the value of data, so they are not refused, except a
+ * `materialization` that is set. */
 function dataLevelNeeded(
-  operator: string,
   options: Partial<EvaluateOptions> | undefined
 ): 0 | 1 | 2 {
-  if (operator !== 'List' && operator !== 'Tuple' && operator !== 'Error')
-    return 0;
   let numeric = false;
   if (options !== undefined)
     for (const k in options) {
-      if (k !== 'numericApproximation') return 0;
-      numeric = options.numericApproximation === true;
+      if (k === 'numericApproximation')
+        numeric = options.numericApproximation === true;
+      else if (k === 'materialization') {
+        if ((options.materialization ?? false) !== false) return 0;
+      } else if (
+        k !== 'engine' &&
+        k !== 'expression' &&
+        k !== 'precision' &&
+        k !== 'effects'
+      )
+        return 0;
     }
   return numeric ? 2 : 1;
 }

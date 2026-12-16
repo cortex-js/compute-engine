@@ -40,6 +40,7 @@ import {
   updateDef,
 } from './boxed-expression/utils.js';
 import { isReplaceableOperatorShell } from './boxed-expression/definition-guards.js';
+import { noteTagConstructorReplaced } from './boxed-expression/tag-constructor-epoch.js';
 import {
   functionLiteralParameters,
   functionLiteralReturnMarker,
@@ -766,6 +767,8 @@ export function loosenMintedConstructor(
   updateDef(ce, name, binding, { signature: 'function' });
   return () => {
     (binding as { operator: unknown }).operator = saved;
+    // The tagged values read again that the constructor is inert.
+    noteTagConstructorReplaced();
   };
 }
 

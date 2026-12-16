@@ -369,6 +369,26 @@ export function constructorFunctionType(
 }
 
 /**
+ * Whether the operator definition `def` is the constructor that a type
+ * declaration minted for a nominal type and that has no `evaluate` handler
+ * (`mintTypeConstructor()` in `type-constructors.ts`). An application of
+ * such a constructor is an inert tagged value: its evaluation evaluates the
+ * operands and builds the same application again. The constructor of an
+ * object type is minted with an `evaluate` handler, which builds an object,
+ * and a user constructor function has a marker of its own.
+ */
+export function isInertTagConstructor(
+  def: BoxedOperatorDefinition | undefined
+): boolean {
+  const d = def as { _mintedTypeConstructor?: string } | undefined;
+  return (
+    d?._mintedTypeConstructor === 'nominal' &&
+    def!.evaluate === undefined &&
+    def!.evaluateAsync === undefined
+  );
+}
+
+/**
  * The function literal of the user constructor function that the operator
  * definition `def` holds (see `constructorFunctionType()`); else
  * `undefined`. Such a definition has no `lambda`: its `evaluate` handler

@@ -222,6 +222,15 @@
   gives `NaN` at `x = -3` in less than 30 ms, not up to 500 ms. The value does
   not change.
 
+- **A `match` on a value of a sum type no longer reads the whole value**
+  (CE-3134). A value such as `node(k, left, right)` whose operands are
+  numbers, strings or such values is now its own value when it is evaluated,
+  and a case such as `node(k, _, _)`, `leaf()` or `_` reads it in place. In
+  Epsil, a `match` that reads the root of a balanced search tree of 255 keys
+  took about 5 ms and now takes about 0.1 ms, as for a tree of 15 keys. An
+  AVL tree of 100 keys that took more than 60 s to build is now built in
+  about 5 s. The results do not change.
+
 ### Resolved Issues
 
 - **A dictionary built from a list of pairs has the type of its values**

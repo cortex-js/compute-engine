@@ -290,22 +290,19 @@ function isAVL(t) -> boolean {
 }
 
 let avlKeys = lcg(5, 100) % 500
-// performance: matching a sum-type value costs time in proportion to the
-// size of the whole value, so the tree holds only the first 15 keys.
-let treeKeys = take(avlKeys, 15)
-let tree = fold((t, k) => insert(t, k), leaf(), treeKeys)
+let tree = fold((t, k) => insert(t, k), leaf(), avlKeys)
 let ordered = inorder(tree)
-// Python: sorted(set(keys[:15])): 15 keys, sum 3357, from 60 to 464.
-check("avl in-order", (length(ordered), sum(ordered), first(ordered), last(ordered)), (15, 3357, 60, 464))
-check("avl sorted", ordered == sort(treeKeys), true)
+// Python: sorted(set(keys)): 90 keys, sum 22601, from 11 to 498.
+check("avl in-order", (length(ordered), sum(ordered), first(ordered), last(ordered)), (90, 22601, 11, 498))
+check("avl sorted", all([ordered[i] < ordered[i + 1] for i in 1..89]), true)
 check("avl invariant", isAVL(tree), true)
-// Height bounds for n = 15 keys: at least ceil(log2(n + 1)) = 4, at most
-// 1.4405 log2(n + 2) - 0.3277 = 5.56 (Knuth, TAOCP 6.2.3).
-check("avl height", 4 <= height(tree) <= 5, true)
-check("avl lookup", (contains(tree, 237), contains(tree, 239)), (true, false))
-let pruned = fold((t, k) => remove(t, k), tree, take(treeKeys, 5))
-// Python: sorted(set(keys[:15]) - set(keys[:5])): 10 keys, sum 2059.
-check("avl delete", (length(inorder(pruned)), sum(inorder(pruned)), isAVL(pruned)), (10, 2059, true))
+// Height bounds for n = 90 keys: at least ceil(log2(n + 1)) = 7, at most
+// 1.4405 log2(n + 2) - 0.3277 = 9.07 (Knuth, TAOCP 6.2.3).
+check("avl height", 7 <= height(tree) <= 9, true)
+check("avl lookup", (contains(tree, 237), contains(tree, 200)), (true, false))
+let pruned = fold((t, k) => remove(t, k), tree, take(avlKeys, 5))
+// Python: sorted(set(keys) - set(keys[:5])): 85 keys, sum 21303.
+check("avl delete", (length(inorder(pruned)), sum(inorder(pruned)), isAVL(pruned)), (85, 21303, true))
 // Sorted insertion is the worst case of a plain BST; the AVL tree of 1..15
 // is the perfect tree of height 4.
 check("avl sorted input", height(fold((t, k) => insert(t, k), leaf(), 1..15)), 4)

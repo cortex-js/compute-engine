@@ -3620,6 +3620,15 @@ export interface FunctionInterface {
    * symbol and evaluates to itself. The answer is computed once per node.
    */
   _isLiteralData(): boolean;
+  /**
+   * Internal. Does this node evaluate to itself, with no effect: written-out
+   * data (`_isLiteralData()`), such data with the constants `True` and
+   * `False` among its elements, or a tagged value of a nominal type whose
+   * operands are such values (`node(1, leaf(), leaf())`)? Such a node holds
+   * no symbol other than `True` and `False`, but it can hold user names as
+   * heads.
+   */
+  _isValueData(): boolean;
   readonly op1: Expression;
   readonly op2: Expression;
   readonly op3: Expression;
