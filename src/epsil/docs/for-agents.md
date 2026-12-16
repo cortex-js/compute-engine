@@ -441,6 +441,11 @@ sort([3, 1, 4, 1, 5], (a, b) => a > b)
   treat `x` symbolically even if `x` has an assigned value; the *result*
   then evaluates with the value. So `let x = 2` followed by
   `N(D(x^3 + x, x))` is `13` — the derivative is taken first.
+  A parameter or a loop variable that holds a symbol is a name too, so
+  `[polynomialDegree(x^3 * y, v) for v in [x, y]]` is `[0, 0]`, and
+  `epsil check` warns
+  ([`variable-not-in-expression`](/epsil/errors/#variable-not-in-expression)).
+  Write one call for each variable.
 - **A variable that holds a formula is read by `D`, `integrate` and
   `series`**: `let G = sin(x); D(G, x)` is `cos(x)`, and
   `let G = sin(x); integrate(G, x)` is `-cos(x)`. The `x` in the value is

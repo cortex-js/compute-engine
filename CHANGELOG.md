@@ -156,6 +156,19 @@
   also for `Same(a, 1)` and `isSame(a, 1)`, and not for a parameter of a
   function or the variable of a `for` loop, which are replaced by their value.
 
+- **Epsil: `epsil check` warns when the variable of `D` or of a polynomial
+  operator is a parameter or a loop variable that the expression does not
+  contain** (CE-3188). The variable is a name, and its value is not read, so
+  `[polynomialDegree(x^3 * y, v) for v in [x, y]]` is `[0, 0]`, and with
+  `function g(f, v) { D(f, v) }`, `g(x^3, x)` is `0`. The new warning
+  `variable-not-in-expression` marks the variable. It is given for `D`,
+  `integrate`, `limit`, `series`, `polynomialDegree`, `coefficientList`,
+  `polynomialRoots`, `discriminant`, `polynomialQuotient`,
+  `polynomialRemainder`, `polynomialGCD` and `resultant`, also for a variable
+  with a value, and not when the expression, or the value of a variable that
+  it reads, contains the name, nor when the expression can be a function
+  (`D(f, a)` with a function `f` is the derivative at `a`).
+
 ### Resolved Issues
 
 - **Epsil: the loop variable `_` of a comprehension or a `for` loop is not a
