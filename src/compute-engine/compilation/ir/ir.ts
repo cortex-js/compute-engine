@@ -509,8 +509,7 @@ export type Instr =
 
 export type IRFunction = {
   readonly name: string;
-  /** The name of the user function this function compiles (absent for the
-   *  entry). */
+  /** The user function name, absent for the entry and callback literals. */
   readonly source?: string;
   /** The name of each parameter, for the host (the inputs of the entry). A
    *  `lengthOf` parameter is the length of the input of that name. */

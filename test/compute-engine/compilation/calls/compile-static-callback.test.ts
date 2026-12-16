@@ -80,16 +80,17 @@ function capture(n:integer) { invoke(plusOne,n) }`);
     expect(() => compile(expression, { fallback: false })).toThrow(/captured function/);
   });
 
+  const ode = readFileSync('test/epsil/applications/ode-solvers.epsil', 'utf8');
+  const part = (from: string, to: string) =>
+    ode.slice(ode.indexOf(from), ode.indexOf(to));
+  const solverSource =
+    part('type tableau', 'const explicitMethods') +
+    part('function stages', 'let orders') +
+    part('type direction', '// --- The pendulum');
+
   test('solveIVP can replace the derivative list returned by lotka', () => {
-    const source = readFileSync('test/epsil/applications/ode-solvers.epsil', 'utf8');
-    const part = (from: string, to: string) =>
-      source.slice(source.indexOf(from), source.indexOf(to));
     const ce = program(
-      part('type tableau', 'const explicitMethods') +
-      part('function stages', 'let orders') +
-      part('type direction', '// --- The pendulum') +
-      part('const sigma', 'let lz') +
-      part('lotka(t, z) =', 'let lv') +
+      solverSource + part('lotka(t, z) =', 'let lv') +
       'function update(f,t,y) { let fy=f(t,y); fy=f(t,fy); fy }'
     );
     const y = ['List', 10, 5] as const;
@@ -104,8 +105,130 @@ function capture(n:integer) { invoke(plusOne,n) }`);
       'solveIVP', 'lotka', 0, y, 15, 1e-6, 1e-9, ['List'], 5000,
     ]);
     expect(() => compile(solver, { fallback: false })).toThrow(/Apply.*Field/);
-    const captured = ce.expr(['update', 'lorenz', 0, ['List', 1, 1, 1]]);
-    expect(() => compile(captured, { fallback: false })).toThrow(/closed/);
+  });
+
+  test('the three ODE models capture only their own constants', () => {
+    const ce = program(
+      solverSource +
+      part('const gravity', 'checkNear("g/L') +
+      part('pendulum(t, y) =', 'let swing') +
+      part('const sigma', 'let lz') +
+      part('const betaS', 'let epidemic') +
+      'function derivative(f,t,y) { f(t,y) }'
+    );
+    for (const [model, state, constants, expected] of [
+      ['lorenz', [1, 1, 1], ['sigma', 'rho', 'betaL'], [0, 26, -5/3]],
+      ['sir', [0.999, 0.001], ['betaS', 'gammaS'], [-0.0002997, 0.0001997]],
+      ['pendulum', [1, 0], ['w2'], [0, -6.54 * Math.sin(1)]],
+    ] as const) {
+      const y = ['List', ...state] as const;
+      const symbolDeps = new Set<string>();
+      const expr = ce.expr(['derivative', model, 'inputN', y]);
+      const js = compile(expr, { fallback: false, symbolDeps });
+      expect(symbolDeps).toEqual(new Set(['derivative', model, ...constants]));
+      const actual = js.run!({ inputN: 0 } as never) as number[];
+      const reference = [...ce.expr(['derivative', model, 0, y]).evaluate().each()];
+      expect(actual).toHaveLength(expected.length);
+      expect(reference).toHaveLength(expected.length);
+      reference.forEach((x, i) => {
+        expect(actual[i]).toBeCloseTo(x.N().re, 13);
+        expect(actual[i]).toBeCloseTo(expected[i], 13);
+      });
+      const solver = ce.expr([
+        'solveIVP', model, 0, y, 1.5, 1e-6, 1e-9, ['List'], 5000,
+      ]);
+      expect(() => compile(solver, { fallback: false })).toThrow(/Apply.*Field/);
+    }
+  });
+
+  test('the chemistry RK4 callback captures both rate constants', () => {
+    const source = readFileSync('test/epsil/applications/chemistry.epsil', 'utf8');
+    const ce = program(source.slice(source.indexOf('const k1 ='), source.indexOf('let yEnd =')));
+    const callback = ce.expr('consecutive').evaluate();
+    const call = ce.expr(['rk4', callback, ['List', 1, 0, 0], 0, 3, 150]);
+    const symbolDeps = new Set<string>();
+    const js = compile(call, { fallback: false, symbolDeps });
+    const result = js.run!() as number[];
+    expect(symbolDeps).toEqual(new Set(['rk4', 'k1', 'k2']));
+    expect(result).toHaveLength(3);
+    const reference = [...call.evaluate().each()];
+    expect(reference).toHaveLength(3);
+    reference.forEach((x, i) => expect(result[i]).toBeCloseTo(x.re, 13));
+    const a = Math.exp(-1.5);
+    const b = (0.5 / (0.2 - 0.5)) * (a - Math.exp(-0.6));
+    [a, b, 1 - a - b].forEach((x, i) => expect(result[i]).toBeCloseTo(x, 8));
+  });
+
+  test('forwarded callbacks keep their lexical constants across specializations', () => {
+    const ce = program(`const gain=2
+const other=5
+scaleBy(x)=x*gain
+scaleTwo(x)=x*other
+function invoke(f,gain) { f(gain) }
+function relay(h,n) { invoke(h,n) }
+function inline(n) { relay(x=>x+gain,n) }`);
+    const calls = (n: number | string) => ce.expr(['List',
+      ['relay', 'scaleBy', n], ['relay', 'scaleTwo', n],
+      ['inline', n], ['relay', 'scaleBy', n],
+    ]);
+    const symbolDeps = new Set<string>();
+    const js = compile(calls('inputN'), { fallback: false, symbolDeps });
+    expect(symbolDeps).toEqual(new Set([
+      'invoke', 'relay', 'inline', 'scaleBy', 'scaleTwo', 'gain', 'other',
+    ]));
+    for (const n of [3, 7]) {
+      const result = js.run!({ inputN: n } as never);
+      expect(result).toEqual([2*n, 5*n, n+2, 2*n]);
+      expect(result).toEqual([...calls(n).evaluate().each()].map((x) => x.re));
+    }
+  });
+
+  test.each(['let gain=2', 'const gain=unknownZ+1', 'const gain=1/0'])(
+    'declines live or nonnumeric callback dependency %s',
+    (declaration) => {
+      const ce = program(invoke + declaration + '\nscaleBy(x)=x*gain');
+      const expr = ce.expr(['invoke', 'scaleBy', 'inputN']);
+      expect(() => compile(expr, { fallback: false })).toThrow(/closed/);
+    }
+  );
+
+  test('a host input or another constant of the same name cannot replace a capture', () => {
+    const ce = program(invoke + 'const gain=2\nscaleBy(x)=x*gain');
+    const expr = ce.expr(['invoke', 'scaleBy', 3]);
+    expect(compile(expr, { fallback: false }).run!()).toBe(6);
+    expect(() => compile(expr, { fallback: false, symbolic: ['gain'] })).toThrow(/closed/);
+    expect(() => compile(expr, {
+      fallback: false, vars: { gain: 'gain' }, hideValues: ['gain'],
+    })).toThrow(/gain/);
+    ce.pushScope();
+    try {
+      ce.declare('gain', { value: 8, isConstant: true });
+      expect(() => compile(expr, { fallback: false })).toThrow(/closed/);
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  test('a local constant belongs to one activation', () => {
+    const ce = program(invoke + `const gain=2
+function sample(n) { const gain=n; invoke(x=>x*gain,3) }`);
+    expect(ce.expr(['sample', 7]).evaluate().re).toBe(21);
+    expect(() => compile(ce.expr(['sample', 'inputN']), { fallback: false }))
+      .toThrow(/closed|capture/);
+  });
+
+  test('capturing a constant preserves argument effects', () => {
+    const ce = program(invoke + `const gain=2
+function sample(n:integer) {
+  let k=n
+  let a=invoke(x=>gain*x+x,do {k=k+1;k})
+  [a,k]
+}`);
+    const expr = ce.expr(['sample', 'inputN']);
+    const js = compile(expr, { fallback: false });
+    const reference = ce.expr(['sample', 2]).evaluate();
+    expect([...reference.each()].map((x) => x.re)).toEqual([9, 3]);
+    expect(js.run!({ inputN: 2 } as never)).toEqual([9, 3]);
   });
 
   test.each(['1..3', '(1,2)'])('a callback returning %s does not prove a list', (body) => {

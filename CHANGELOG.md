@@ -17,9 +17,11 @@
   their values directly.
 
 - **JavaScript compilation can call a known function argument.** A user
-  function such as `invoke(f, x) = f(x)` can take a closed function literal
-  or an explicit named argument with a closed, unannotated body. Each callback
-  gets its own specialization.
+  function such as `invoke(f, x) = f(x)` can take a function literal or
+  an explicit named argument with an unannotated body. Each callback
+  gets its own specialization. With `const gain = 2`, a callback such as
+  `x => gain * x` can read that constant. The `symbolDeps` option records
+  the actual named callback and its captured constants.
   A precision parameter in `N(x, digits)` can receive literal integers of
   at least 15 digits. Compiled arithmetic still uses machine precision.
 

@@ -3991,13 +3991,14 @@ defined function: the code is the closed form of the derivative
 (`f := t ↦ t^3` gives `3 * (_.x * _.x)` for `f'(x)`).
 
 On JavaScript, a user function can call a parameter directly when the
-argument identifies a closed function literal or a named user function
-with a closed body and an inferred signature. A named callback must be
+argument identifies a function literal or a named user function
+with an inferred signature. A named callback must be
 supplied at the entry. A free function name passed as an argument inside
 a user function is a capture and declines. For example,
 `function invoke(f, x) { f(x) }` accepts
 `invoke(t => t*t, 3)`. The callback takes one unannotated name per argument
-and reads only those parameters and system definitions. An explicit
+and can read those parameters, system definitions and the numeric
+constants described below. An explicit
 result annotation or a signature on the receiving parameter declines.
 Arguments are evaluated once, in order, even unused ones. Passing
 a callback through another such parameter preserves its identity. Calls
@@ -4005,8 +4006,19 @@ with different callbacks specialize separately. A callback chosen at run
 time, a variable holding a function, or a callback that captures a local
 declines.
 
+A callback may read a finite real number stored in a constant such as
+`const gain = 2` in `invoke(x => gain * x, 3)`. The lexical occurrence
+and the scope of compilation must name the same definition. A constant
+local to a call, a host input or reference, a symbolic expression and a
+mutable binding decline. The callback identity is part of the receiving
+function's specialization. The callback body is keyed by its literal,
+so calling through the same parameter with another callback preserves
+the second callback's bindings. `symbolDeps` records the actual named
+callback and the values embedded in the code. The formal parameter
+alone contributes no dependency.
+
 When a local initialized by such a call is replaced whole, the static
-list type of the closed callback body can supply the missing proof at
+list type of the callback body can supply the missing proof at
 the formal parameter. For example, a derivative `fy = f(t, y)` can be
 replaced by another vector. The local still checks the rank, element
 lane and tuple positions of every write. A range or tuple does not

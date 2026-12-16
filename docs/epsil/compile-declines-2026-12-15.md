@@ -282,6 +282,40 @@ also needs `ReplaceAll`. An explicit `decay` matched, while a function
 passing the free name `decay` still declined. Keep that distinction for
 CE-3252. Both RK4 and Dormand–Prince order probes remain interpreted.
 
+### Immutable callback captures, December 16
+
+The merged source at `167f7c18d` has 738 non-check functions, including
+`symbolic-calculus/atS`. Both detached trees ran all 26 unchanged
+applications on Node 26.13.0 under the box lock. A temporary copy of
+`benchmarks/epsil-applications.mts` recorded the ordinal of each slowest
+call in the baseline and selected that ordinal in the second run
+(`npx tsx benchmarks/cap-pair.mts --no-timing --json <file>`). The
+ordinals and full MathJSON of all 738 selected calls matched. The total
+number of calls to chemistry's `channel` varied, but both runs selected
+its first call. These are coverage counts only.
+
+| Compiler | Typed | Closed | Matched | Uncompared | Different |
+|---|---:|---:|---:|---:|---:|
+| Clean `167f7c18d` | 79 | 162 | 149 | 11 | 2 |
+| With immutable captures | 79 | 163 | 150 | 11 | 2 |
+
+The only gain was chemistry's `rk4`. Its callback reads `k1` and `k2`.
+At three seconds the compiled concentrations matched the interpreter
+within 1e-13 and the analytic solution within 1e-8. No successes were
+lost. Both `lcg` differences (CE-3234) and the failing chemistry check
+(CE-3226) remained. All program summaries were unchanged.
+
+Separate probes called the original Lorenz, SIR and pendulum derivatives
+through a function parameter at their initial states. All three had
+declined and now match the interpreter. These probes do not add three
+functions to the table. The recorded `solveIVP` call still uses Lotka
+and stops at `ev.g(t, y)`. With empty events each of the three models
+also reaches this call. With the original pendulum and SIR events the
+compiler stops earlier at the function literal stored in the event.
+In a separate midpoint probe, `stages` cannot yet append a vector to
+its initially empty list of derivatives. Passing a free function name
+such as `decay` inside the solver remains a decline (CE-3252).
+
 ### High-time programs
 
 A constructor or object boundary often prevents a value-preserving control. No estimate assumes that fixing that boundary would clear the rest of the program. In particular CE-3236 cannot be evaluated as if every first encounter with a variant were a success.

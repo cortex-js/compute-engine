@@ -1169,25 +1169,29 @@ export function userBinding(
   return { key, literal: value as Fn };
 }
 
-/** Whether every name of `x`, operator names included, is one of the
- *  given parameters or holds the definition of the system scope (a literal, `True`, `Pi`, `[]`, `{->}`):
- *  such a value reads no name of the program, so it can be inlined (a
- *  default of a protocol member, or of a function literal: `call()` of
- *  `lower-functions.ts`). */
-export function readsNoProgramName(
+// Defaults of protocol members and function literals must read only
+// system definitions, even when a callback could capture a constant.
+export function readsNoProgramName(ce: IComputeEngine, x: Expression): boolean {
+  return readsOnlyAllowedNames(ce, x);
+}
+
+/** Check operator and symbol bindings against the system scope, with
+ *  optional exceptions for callback parameters and immutable constants. */
+export function readsOnlyAllowedNames(
   ce: IComputeEngine,
   x: Expression,
-  parameters?: ReadonlySet<object>
+  parameters?: ReadonlySet<object>,
+  constant?: (x: Expression & { symbol: string }) => boolean
 ): boolean {
   const system = ce.contextStack[0]?.lexicalScope.bindings;
   const walk = (x: Expression): boolean => {
     if (isSymbol(x)) {
       if (x.valueDefinition && parameters?.has(x.valueDefinition)) return true;
       const d = system?.get(x.symbol);
+      if (d === undefined) return constant?.(x) ?? false;
       return (
-        d !== undefined &&
-        (('value' in d && d.value === x.valueDefinition) ||
-          ('operator' in d && d.operator === x.operatorDefinition))
+        ('value' in d && d.value === x.valueDefinition) ||
+        ('operator' in d && d.operator === x.operatorDefinition)
       );
     }
     if (isFunction(x)) {

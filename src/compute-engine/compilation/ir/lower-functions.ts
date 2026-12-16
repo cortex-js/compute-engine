@@ -2666,7 +2666,9 @@ export function functionLowering(
     const state = cx.stateOf(key);
     const ir: IRFunction = {
       name: `u${count++}_${e.operator.replace(/[^A-Za-z0-9]/g, '')}`,
-      source: e.operator,
+      // A callback is keyed by its literal. The head is only the formal
+      // parameter. callbackBinding records the actual named dependency.
+      source: key === written ? undefined : e.operator,
       paramNames: [],
       lengthOf: [],
       body: { params: [], body: [], yields: [] },

@@ -183,7 +183,7 @@ import {
   TUPLE_RULES,
   UNSETTLED_SHAPE,
   UntypedInputs,
-  readsNoProgramName,
+  readsOnlyAllowedNames,
   userBinding,
   type Binding,
   type Fn,
@@ -9982,8 +9982,25 @@ function lowerOnce(
   // A free function name read inside a user body is a capture, even if
   // the named function itself has no free names. Keep the two distinct.
   const capturedFunctions = new Set<number>();
+  // The symbol must read the very definition that nameValue will
+  // capture. A constant local can have a different value per activation,
+  // and a constant expression can still read a live variable.
+  const callbackConstant = (x: Expression & { symbol: string }): boolean => {
+    const d = x.valueDefinition;
+    if (
+      !d?.isConstant ||
+      isActivatedDefinition(d) ||
+      d !== resolvedValueDefinition(x) ||
+      held(x.symbol)?.definition !== d ||
+      isSymbolicCompileInput(x.symbol) ||
+      options.vars?.includes(x.symbol) ||
+      referencesInForce()?.has(x.symbol)
+    ) return false;
+    const v = d.value;
+    return isNumber(v) && v === d.storedValue && v.im === 0 && Number.isFinite(v.re);
+  };
   // A function parameter already carries the identity of its argument
-  // in the specialization key. Lower a closed literal as a separate
+  // in the specialization key. Lower the literal as a separate
   // function, so its parameters never see names in the calling frame.
   const callbackBinding = (e: Fn) => {
     if (!javascript || !e.valueDefinition) return undefined;
@@ -9998,9 +10015,11 @@ function lowerOnce(
       if (k !== undefined && capturedFunctions.has(k))
         decline(e, `a call through the captured function \`${argument.symbol}\``);
       const named = namedUser(argument);
+      const current = ce.lookupDefinition(argument.symbol);
       literal =
         named &&
         named.key === argument.operatorDefinition &&
+        current && 'operator' in current && current.operator === named.key &&
         argument.operatorDefinition?.inferredSignature
           ? named.literal
           : undefined;
@@ -10015,16 +10034,18 @@ function lowerOnce(
       functionLiteralReturnMarker(literal) !== undefined ||
       literal.nops !== e.nops + 1 ||
       !literal.ops.slice(1).every((p) => isSymbol(p) && p.valueDefinition) ||
-      !readsNoProgramName(
+      !readsOnlyAllowedNames(
         ce,
         literal.ops[0],
-        new Set(literal.ops.slice(1).map((p) => p.valueDefinition!))
+        new Set(literal.ops.slice(1).map((p) => p.valueDefinition!)),
+        callbackConstant
       )
     )
       decline(
         e,
         `a call of parameter \`${e.operator}\` without a closed, unannotated function of matching arity`
       );
+    if (isSymbol(argument)) b.captures.add(argument.symbol);
     return { key: literal, literal };
   };
   // The definitions of the system scope (`engineArgument()`), made once.
