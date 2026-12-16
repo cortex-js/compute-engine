@@ -23,11 +23,13 @@ import {
   isSymbol,
   isDictionary,
   isNumber,
+  isString,
   isFreeName,
   isFreeCallHead,
   freeBinding,
 } from './type-guards.js';
 import {
+  ANONYMOUS_SLOT_NAMES,
   functionLiteralParameterNames,
   isFunctionLiteralParameter,
 } from './function-literal.js';
@@ -947,6 +949,28 @@ export function boundVariableBindings(
   return map.size === 0 ? undefined : map;
 }
 
+/** True when `pipeStep()` (`library/core.ts`) lifts the pipe stage `stage`
+ * to a literal whose parameter is the piped value: a stage that is not a
+ * symbol or a `Function` literal, possibly parenthesized (a `Delimiter`
+ * with no delimiter string or with parentheses, which canonicalizes to its
+ * body). A symbol stage or a literal stage is applied as it is, so its
+ * slots are lexical. */
+function isLiftedPipeStage(stage: Expression): boolean {
+  while (isFunction(stage, 'Delimiter')) {
+    if (stage.nops === 2) {
+      const delim = stage.op2;
+      if (
+        !isString(delim) ||
+        !delim.string.startsWith('(') ||
+        !delim.string.endsWith(')')
+      )
+        break;
+    } else if (stage.nops !== 1) break;
+    stage = stage.op1;
+  }
+  return !isSymbol(stage) && !isFunction(stage, 'Function');
+}
+
 /**
  * Rewrite the symbols of `expr`, tracking which names are shadowed by binders
  * along the way — the shared skeleton of every "re-point some symbols at a
@@ -1201,6 +1225,20 @@ export function rewriteWithBinders(
       const own = ownIndexClauseAt(expr, i, binders);
       if (own !== undefined)
         return mapOwnIndexClause(op, own, shadowed, shadowedIn(i), rewrite);
+      // A stage of a `Pipe` that `pipeStep()` lifts to a literal takes its
+      // slots (`_`, `_1`…`_9`) from the piped value (`freeAnonymousSlots()`):
+      // a slot there is never the parameter of an enclosing literal, also
+      // when the stage is held and its slots carry no binding.
+      if (
+        i === 1 &&
+        expr.nops === 2 &&
+        isLibraryOperator(expr, 'Pipe') &&
+        isLiftedPipeStage(op)
+      )
+        return rewrite(
+          op,
+          new Set([...(shadowedIn(i) ?? []), ...ANONYMOUS_SLOT_NAMES])
+        );
       return rewrite(op, shadowedIn(i));
     });
     const replaced = visitApplication?.(expr, next, shadowed);

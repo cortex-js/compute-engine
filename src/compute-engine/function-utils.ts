@@ -1271,6 +1271,8 @@ function renameIsCaptured(expr: Expression, insideBinderOf1 = false): boolean {
     }
     return expr.nops > 0 && renameIsCaptured(expr.ops[0], inside);
   }
+  if (isPipeWithStage(expr))
+    return renameIsCaptured(expr.ops[0], insideBinderOf1);
   let captured = false;
   mapSlotOperands(expr, (x) => {
     captured ||= renameIsCaptured(x, insideBinderOf1);
@@ -1279,13 +1281,21 @@ function renameIsCaptured(expr: Expression, insideBinderOf1 = false): boolean {
   return captured;
 }
 
+/** True for `Pipe(value, stage)`. Its stage takes its slots (`_`,
+ * `_1`…`_9`) from the piped value, so a slot in the stage is not a slot of
+ * an enclosing shorthand literal (`freeAnonymousSlots`). */
+function isPipeWithStage(expr: Expression): boolean {
+  return isFunction(expr, 'Pipe') && expr.nops === 2;
+}
+
 /** A raw copy of `expr` in which the bare slot `_` is renamed `_1` where it
  * is free. A nested `Function` literal with no parameter list takes its own
  * slots, so it is not entered. A nested literal with a parameter list is
  * entered only when it does not declare `_`: its other `_` refer to the
  * enclosing literal (`freeAnonymousSlots`). A destructuring pattern is not
- * entered: its `_` skips a component (`mapSlotOperands()`). Unchanged
- * subtrees are shared, not copied. */
+ * entered: its `_` skips a component (`mapSlotOperands()`). The stage of a
+ * `Pipe` is not entered: its slots are the piped value
+ * (`freeAnonymousSlots`). Unchanged subtrees are shared, not copied. */
 function renameBareSlot(expr: Expression): Expression {
   if (isSymbol(expr, '_'))
     return expr.engine.symbol('_1', { canonical: false });
@@ -1299,7 +1309,7 @@ function renameBareSlot(expr: Expression): Expression {
   if ((expr as { _numericStore?: unknown })._numericStore !== undefined)
     return expr;
   const ops =
-    expr.operator === 'Function'
+    expr.operator === 'Function' || isPipeWithStage(expr)
       ? [renameBareSlot(expr.ops[0]), ...expr.ops.slice(1)]
       : mapSlotOperands(expr, renameBareSlot);
   if (ops.every((x, i) => x === expr.ops[i])) return expr;

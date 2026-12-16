@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- **The substitution of a parameter no longer enters the stage of a `Pipe`**
+  (CE-3150). A slot (`_`, `_1`…`_9`) in the stage of `Pipe(value, stage)` is
+  the piped value, also in a held expression. So
+  `["Apply", ["Function", ["Hold", ["Pipe", 100, ["Add", "_1", 1]]], "_1"], 5]`
+  now gives `Hold(Pipe(100, _1 + 1))`, which releases to `101`, the value of
+  the same pipe without `Hold`. It gave `Hold(Pipe(100, 5 + 1))`.
+
 - **`0^0` is `1`** (CE-3146). A finite base to the power 0 is `1`, the base 0
   included, on every route: canonicalization, `evaluate()`, `.N()`,
   `simplify()`, a list (`[0, 1, 2]^0` is `[1, 1, 1]`), `Mod`, and every compile
@@ -170,6 +177,13 @@
   (`D(f, a)` with a function `f` is the derivative at `a`).
 
 ### Resolved Issues
+
+- **Epsil: the placeholder `_` of a pipeline in a function no longer takes the
+  piped value of the pipeline that calls the function** (CE-3150). With
+  `let twice = m => [m, m] |> map(x => 2 * x, _)` and
+  `apply(f) = n => [2, 3] |> map(d => f(d), _)`, `apply(twice)(0)` gave an
+  `incompatible-type` error, because the `_` in `twice` received `[2, 3]`. It
+  now gives `[[4,4],[6,6]]`.
 
 - **`Solve` solves a linear equation whose coefficient of the unknown is a
   polynomial in a parameter** (CE-3176).
