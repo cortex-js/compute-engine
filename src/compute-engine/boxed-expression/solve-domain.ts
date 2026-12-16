@@ -66,7 +66,7 @@ import {
 } from '../library-shadowing.js';
 import { halfTurnAngle } from './trigonometry.js';
 import { isFiniteCount, smallCount } from './collection-count.js';
-import { heldVariableList } from '../function-utils.js';
+import { heldCollection, heldVariableList } from '../function-utils.js';
 
 /**
  * Inequality relational operators. A univariate `Solve` of one of these is
@@ -326,12 +326,34 @@ function implicitSolveNames(
  * or leaves the `Solve` unevaluated. A written unknown is never changed:
  * `Solve(p, p)` is `[0]`, except that a written unknown that holds a list
  * of symbols is replaced by those symbols (`heldUnknownLists()`).
+ *
+ * A first operand that is a name holding a system, a parameter of a running
+ * call or a variable with a value (`let eqs = [a + b == 3, a - b == 1]`,
+ * then `solve(eqs, [a, b])`), is replaced by that system, as when it is
+ * written in the call (`heldCollection()`). It is replaced before the
+ * reduction of the equation and the choice of the unknown, which read the
+ * equations of the system.
  */
 export function unknownAtEvaluation(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   expression: Expression | undefined
 ): ReadonlyArray<Expression> {
+  const system =
+    ops[0] === undefined ? undefined : heldCollection(ce, ops[0], SYSTEM_HEADS);
+  if (system !== undefined) {
+    // The unknown is chosen from the system, as `canonicalSolve()` chooses
+    // it for a system written in the call: when none is written, or when
+    // `canonicalSolve()` chose it from the name.
+    const chosen =
+      ops.length === 1 ||
+      (ops.length === 2 &&
+        expression !== undefined &&
+        CHOSEN_UNKNOWN.has(expression));
+    if (!chosen) return heldUnknownLists(ce, [system, ...ops.slice(1)]);
+    const unknown = implicitSolveUnknown(ce, system);
+    return unknown === undefined ? [system] : [system, ce.symbol(unknown)];
+  }
   if (expression === undefined || !CHOSEN_UNKNOWN.has(expression))
     return heldUnknownLists(ce, ops);
   if (ops.length !== 2) return ops;
@@ -344,6 +366,10 @@ export function unknownAtEvaluation(
 
 /** The collections that `canonicalSolve()` splats into specs. */
 const UNKNOWN_LIST_HEADS = ['List', 'Tuple', 'Set'];
+
+/** The operators of a system of equations that a name holds
+ * (`unknownAtEvaluation()`). */
+const SYSTEM_HEADS = ['List', 'Set', 'Tuple', 'And'];
 
 /**
  * `ops`, the operands of a `Solve` or an `NSolve`, with each spec that is a
@@ -926,7 +952,7 @@ function solveReducedOperands(
   // The first operand can be a collection only when it is written as a
   // `List`, `Set` or `Tuple` of equations, or as an `And` of equations. A
   // collection of other form is not an equation: a `Range`, a `Linspace`, a
-  // `Map`, an `Interval` or a symbol that holds a list. The solver finds no
+  // `Map`, an `Interval` or a symbol that holds a range. The solver finds no
   // root in such a collection, and an empty root list would state that there
   // is no solution. Report an `incompatible-type` error on the operand. A
   // string is also a collection, but it is a literal value and not a

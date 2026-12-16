@@ -11126,6 +11126,23 @@ export function heldVariableList(
   op: Expression,
   heads: ReadonlyArray<string> = ['List']
 ): (Expression & FunctionInterface) | undefined {
+  const value = heldCollection(ce, op, heads);
+  return value !== undefined && value.ops.every((x) => isSymbol(x))
+    ? value
+    : undefined;
+}
+
+/**
+ * The value of the held operand `op`, when `op` is a parameter of a running
+ * call or a variable with a value (a `let` of Epsil) and that value is a call
+ * of one of `heads`: with `eqs = [a + b == 3, a - b == 1]`, `Solve(eqs, [a,
+ * b])` solves the list. `undefined` otherwise.
+ */
+export function heldCollection(
+  ce: ComputeEngine,
+  op: Expression,
+  heads: ReadonlyArray<string>
+): (Expression & FunctionInterface) | undefined {
   if (!isSymbol(op)) return undefined;
   let value = inlineCallParameters(ce, op);
   if (isSymbol(value)) {
@@ -11148,9 +11165,7 @@ export function heldVariableList(
         value = def.value.value ?? value;
     }
   }
-  return isFunction(value) &&
-    heads.includes(value.operator) &&
-    value.ops.every((x) => isSymbol(x))
+  return isFunction(value) && heads.includes(value.operator)
     ? value
     : undefined;
 }

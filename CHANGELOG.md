@@ -264,6 +264,20 @@
 
 ### Resolved Issues
 
+- **`Solve` solves more linear systems with symbolic coefficients**
+  (CE-3164). `Solve([c4 == 0, q L^4 + c1 L^3 + c3 == 0, c2 == 0,
+  q L^2 + L c1 + c2 == 0], [c1, c2, c3, c4])` stayed unevaluated, and now
+  gives `[(-(L q), 0, 0, 0)]`. A system with more unknowns than equations
+  could give a wrong value: `Solve([y == 1, a x + y + z == 0], [x, y, z])`
+  gave `[(x, 1, -1)]`, and now gives `[((-z - 1) / a, 1, z)]`.
+
+- **`Solve` accepts a system held by a variable or a parameter** (CE-3164).
+  In Epsil, `let eqs = [a + b == 3, a - b == 1]` then `solve(eqs, [a, b])`
+  gave ``Expected `boolean | number`, got `list<boolean>` ``, and now gives
+  `[(2, 1)]`, as with the list written in the call. The same is true for a
+  parameter of a function, and for a symbol assigned a list with
+  `ce.assign()`.
+
 - **A `where` clause of a later statement no longer breaks a type
   declaration** (CE-3138). In an Epsil program,
   `type Box<T> = tuple<v: T>` followed by a statement with a `where` clause
