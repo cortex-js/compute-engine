@@ -254,6 +254,14 @@ Write `1 => { a = 2 }` to assign, or `1 => a == 2` if the comparison was meant. 
 
 The warning applies to the whole body of a `match` case, of a branch of a conditional expression and of a function, when the left side is a variable that the program declares, other than a constant, or an element or a field of a declared variable (`a[1] = 2`, `p.x = 2`), and nothing reads the value of the body. The body of a function counts as unread when each read of the function's name is a call whose value is discarded. A body whose value is read (`let r = match k { 1 => a = 2 }`, a function literal passed to `map` or `solve`, the last statement of the program) and an equation of a free name, of a constant, of a parameter or of a pattern variable, or of an element or a field of one, get no warning. It is a warning: the program still runs.
 
+## `same-of-variable`
+
+`===` compares its operands as they are written, after the engine puts them in canonical form, and does not evaluate them. A variable stays its name, so in `let a = 1; a === 1` the comparison is between the name `a` and the number `1`, and it is `false`. A variable inside an operand also stays its name: `b[1] === 1` and `a + 1 === 2` are `false` too. An operand that is an expression of numbers is in canonical form already a number (`1 + 1 === 2` is `true`), and `a === a` is `true` and gets no warning.
+
+Write `a == 1` to compare the values: `==` reads the value of each variable and compares numbers, strings, lists and tuples. Keep `===` to compare expressions as written, with names that have no value (`x + 1 === 1 + x`).
+
+A parameter of a function and a variable of a `for` loop, of a comprehension or of a `match` pattern get no warning: each one is replaced by its value before the comparison, so `filter(xs, e => e === 2)` keeps the elements `2`. A `let` or `const` of a block or of a function body is a variable and gets the warning. `Same(a, 1)` is the same comparison as `a === 1`. `isSame(a, 1)` also gets the warning: it compares its operands as written, without the canonical form, so `isSame(1 + 1, 2)` is `false`. It is a warning: the program still runs.
+
 ## `unused-variable`
 
 A `let` or `const` of a block, of a loop body or of a function body gives a name a value, and nothing in its scope reads the name. So in `function f(n) { let unused = n * 2; n + 1 }` the product is computed and thrown away. An unused name is often a sign of a mistake: a later line reads another name where it meant this one.
@@ -265,6 +273,12 @@ Remove the declaration, or read the name where it was meant. When the value has 
 A local variable is given a value, by its `let` or by an assignment statement, and the next statement of the same block that uses the name assigns it again, before anything reads the first value. So in `let s = 0; s = n * n; s` the value `0` is never read.
 
 Remove the first value (`let s = n * n`), or read the name where it was meant. The warning is given only when no path of the program can read the first value: not when the second assignment is in a branch, when a function, a comprehension or a held expression of the scope reads the name, when a `break` or a `continue` is between the two statements, for a `const`, or for a binding at the top level of a program. It is a warning: the program still runs.
+
+## `undecided-condition`
+
+The condition of an `if` or a `while` calls a function that the library, the host and the program do not define: `g(x) = "{x}" if isInteger(x) else "{N(x)}"`, where the library has no `isInteger`. A call of an unknown function is not an error: it stays as written, as a symbolic value. So the condition is neither `true` nor `false` and stays unevaluated: `g(2)` gives `If(isInteger(2), …)`.
+
+Call a function that exists (`epsil doc <keyword>` searches the library), or define the function in the program. To test the type of a value, write `x is integer`. It is a warning: the program still runs.
 
 ## `undecided-predicate`
 

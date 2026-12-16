@@ -367,16 +367,11 @@ check("beam FEM: element stiffness", expand(kBeam), [[12, 6h, -12, 6h], [6h, 4h^
   [-12, -6h, 12, -6h], [6h, 2h^2, -6h, 4h^2]])
 check("beam FEM: rigid-body motion has no strain energy", expand(dot(kBeam, [1, 0, 1, 0])), [0, 0, 0, 0])
 
-function atLength(e, v) { replaceAll(e, Rule(h, v)) }
-
 /// A cantilever of length len in ne equal elements, clamped at x = 0, with a
 /// point load P at the tip; returns the vector (w, theta) of the free nodes
 function cantilever(ne: integer, len, EIv, P) {
   let he = len / ne
-  // workaround (CE-3160): replaceAll holds its operand, so `replaceAll(kBeam[r][c], …)`
-  // applies the rule to the indexing expression and the h stays; a function
-  // argument is evaluated first
-  let ke = [[EIv / he^3 * atLength(kBeam[r][c], he) for c in 1..4] for r in 1..4]
+  let ke = [[EIv / he^3 * replaceAll(kBeam[r][c], Rule(h, he)) for c in 1..4] for r in 1..4]
   let n = 2 * (ne + 1)
   // assembly: element e couples the dofs 2e-1 .. 2e+2
   let K = [[sum([ke[r - 2 * e + 2][c - 2 * e + 2] for e in 1..ne

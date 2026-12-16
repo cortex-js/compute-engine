@@ -411,10 +411,8 @@ type objective = record{expr: any, vars: list, grad: list}
 function objective(expr: any, vars: list) {
   {expr, vars, grad: jacobianMatrix([expr], vars)[1]}
 }
-// workaround (CE-3160): the left side of a Rule is read when it is a loop
-// variable, not when it is vars[i]
 function evalAt(e, vars: list, p: list) {
-  replaceAll(e, [Rule(s, q) for (s, q) in zip(vars, p)])
+  replaceAll(e, [Rule(vars[i], p[i]) for i in 1..length(vars)])
 }
 valueAt(ob: objective, p: list) = evalAt(ob.expr, ob.vars, p)
 gradAt(ob: objective, p: list) = evalAt(ob.grad, ob.vars, p)

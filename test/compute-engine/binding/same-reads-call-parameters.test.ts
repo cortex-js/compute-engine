@@ -45,8 +45,14 @@ describe('A predicate written with === reads the parameter', () => {
 });
 
 describe('=== still does not read a declared or assigned name', () => {
-  test('let x = 5; x === 5', () =>
-    expect(run('let x = 5\n(x == 5, x === 5)')).toBe('("True", "False")'));
+  test('let x = 5; x === 5', () => {
+    // The static check warns (`same-of-variable`); the value does not change.
+    const r = executeEpsil(new ComputeEngine(), 'let x = 5\n(x == 5, x === 5)');
+    expect(r.diagnostics.map((d) => d.message)).toEqual([
+      ['same-of-variable', 'x', '==='],
+    ]);
+    expect(r.value?.toString()).toBe('("True", "False")');
+  });
   test('a parameter that receives a free symbol', () =>
     expect(run('let h = (e) => e === x; h(x)')).toBe('"True"'));
 });

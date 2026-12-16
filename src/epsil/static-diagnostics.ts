@@ -20,7 +20,6 @@ import { parallelLoopDiagnostics } from './parallel-checks.js';
 import type {
   EffectSet,
   FunctionSignature,
-  TupleType,
   Type,
 } from '../common/type/types.js';
 import {
@@ -68,6 +67,14 @@ import {
   programSourceOrder,
   programInterruption,
 } from '../compute-engine/library/control-structures.js';
+import {
+  buildCaseClosure,
+  getMatchPlan,
+} from '../compute-engine/boxed-expression/match-dispatch.js';
+import {
+  matchCaseNarrowing,
+  withNarrowing,
+} from '../compute-engine/boxed-expression/type-test-narrowing.js';
 import { diagnosticFlow, disjointForAssignment } from './diagnostic-flow.js';
 import {
   conditionalConformanceLiterals,
@@ -90,7 +97,7 @@ import {
   type BindingGroup,
 } from './occurrences.js';
 import { binderSitesOf } from './resolve-library-names.js';
-import { canonicalLibraryName } from './library-names.js';
+import { canonicalLibraryName, epsilNameOf } from './library-names.js';
 import { unusedBindingDiagnostics } from './unused-bindings.js';
 import { DefinitionRestorePoint } from '../compute-engine/boxed-expression/definition-restore-point.js';
 import { provisionalRegistryRollbackPoint } from '../compute-engine/boxed-expression/provisional-application.js';
@@ -1477,6 +1484,7 @@ function canonicalizationDiagnostics(
     });
     diagnostics.push(...absenceMarkerBindingDiagnostics(bindings));
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
+    diagnostics.push(...sameOfVariableDiagnostics(ast, source, bindings));
     diagnostics.push(
       ...unusedBindingDiagnostics(ast, source, bindings, shadowed)
     );
@@ -1794,8 +1802,48 @@ function canonicalizationDiagnostics(
           memberIndexOf.set(error, index);
         }
       }
+      // The errors in the guards and the bodies of the cases of the `match`
+      // expressions of the statement and of its members, each with the
+      // canonical closure that holds it (`matchCaseClosures()`). An error
+      // of a case of a member is located in the member as written.
+      const caseRoots = [boxed, ...members.map((m) => m.boxed)];
+      const caseClosures = matchCaseClosures(ce, caseRoots);
+      const caseTreeOf = new Map<MathJsonExpression, MathJsonExpression>();
+      const caseTwins = new Map<string, ReturnType<ComputeEngine['box']>[]>();
+      for (const { closure, root } of caseClosures) {
+        let json: MathJsonExpression;
+        try {
+          json = closure.json;
+        } catch (error) {
+          // As for the statement above.
+          if (error instanceof CancellationError) throw error;
+          continue;
+        }
+        const found: MathJsonExpression[] = [];
+        collectErrors(json, found);
+        if (found.length === 0) continue;
+        indexBoxedErrors(closure, caseTwins);
+        const member = root === 0 ? undefined : members[root - 1];
+        for (const error of found) {
+          errors.push(error);
+          caseTreeOf.set(error, json);
+          if (member !== undefined) {
+            memberIndexOf.set(error, memberSources.indexOf(member.source));
+          }
+        }
+      }
+      // An `if` whose condition calls a function that nothing defines.
+      diagnostics.push(
+        ...undecidedConditionDiagnostics(
+          ce,
+          [...caseRoots, ...caseClosures.map(({ closure }) => closure)],
+          new Set(defSites.keys()),
+          statementRange(statement, source)
+        )
+      );
       // The canonical tree that holds `error`.
       const treeOf = (error: MathJsonExpression): MathJsonExpression =>
+        caseTreeOf.get(error) ??
         memberOf.get(error)?.json ??
         (secondReadCanonical !== undefined && secondReadErrors.includes(error)
           ? secondReadCanonical
@@ -1837,6 +1885,12 @@ function canonicalizationDiagnostics(
           else boxedErrorsByJson.set(key, nodes);
         }
       }
+      // The twins of the errors of the cases follow, in the same order.
+      for (const [key, nodes] of caseTwins) {
+        const known = boxedErrorsByJson.get(key);
+        if (known !== undefined) known.push(...nodes);
+        else boxedErrorsByJson.set(key, nodes);
+      }
       const twinsOf = (error: MathJsonExpression) => {
         const key = JSON.stringify(error);
         return (
@@ -1862,6 +1916,14 @@ function canonicalizationDiagnostics(
         ...members.map((m) => ({
           root: m.boxed,
           member: memberSources.indexOf(m.source),
+        })),
+        // The pipes in the cases of a `match`.
+        ...caseClosures.map(({ closure, root }) => ({
+          root: closure,
+          member:
+            root === 0
+              ? undefined
+              : memberSources.indexOf(members[root - 1].source),
         })),
       ];
       for (const { site, member } of roots.flatMap(({ root, member }) =>
@@ -2836,6 +2898,155 @@ function equationBodyDiagnostics(
       ],
       range: [bodyRange[0], bodyRange[1], bodyRange[0]],
     });
+  }
+  return found;
+}
+
+/**
+ * An operand of `===` (`Same`, also written `Same(a, b)`) or of `isSame`
+ * (`IsSame`) that is a variable of the program with a value: a name of a `let`
+ * or a `const` with an initializer, or a name that a statement assigns. `Same`
+ * compares the canonical forms of its operands, `IsSame` the operands as
+ * written, and neither evaluates them, so the variable stays a name: after
+ * `let a = 1`, `a === 1` is `false`. A
+ * parameter or a binder variable (`for`, a comprehension, a pattern) is
+ * replaced by its value before the comparison, a free name is what a symbolic
+ * comparison means, and a declaration with no value (`let u: real`) gives the
+ * name no value to compare; none of these is reported. A variable anywhere in
+ * an operand is reported (`b[1] === 1`, `a + 1 === 2`), because the operand is
+ * not evaluated, and each read is reported once. A comparison whose operands
+ * are all the same variable (`a === a`) is not reported: it gives the same
+ * answer as a comparison of values. A call is reported only when the program
+ * does not define its callee, and `===` only when the program does not define
+ * `Same`.
+ */
+function sameOfVariableDiagnostics(
+  ast: MathJsonExpression,
+  source: string,
+  bindings: readonly BindingGroup[]
+): ParsingDiagnostic[] {
+  // The source offset of each name that a declaration with an initializer or
+  // an assignment statement gives a value.
+  const valued = new Set<number>();
+  const comparisons: { node: MathJsonExpression; spelling: string }[] = [];
+  // Whether a binding of the program named `Same` is visible at `offset`.
+  const sameGroups = bindings.filter(
+    (group) => group.name === 'Same' && group.kind !== 'free'
+  );
+  const definesSame = (offset: number | undefined): boolean =>
+    offset !== undefined &&
+    sameGroups.some(
+      ({ scope, visibleFrom, hidden }) =>
+        scope[0] <= offset &&
+        offset <= scope[1] &&
+        visibleFrom <= offset &&
+        (hidden === undefined || offset < hidden[0] || offset > hidden[1])
+    );
+  const visit = (node: MathJsonExpression): void => {
+    const op = operator(node);
+    if (op === '') return;
+    if (op === 'Declare' && declaredValue(node) !== null)
+      for (const leaf of declarationLeaves(operand(node, 1)))
+        valued.add(leaf.start);
+    if (op === 'Assign') {
+      const target = operand(node, 1);
+      const start =
+        target !== null && symbol(target) !== null
+          ? sourceRangeOf(target)?.[0]
+          : undefined;
+      if (start !== undefined) valued.add(start);
+    }
+    // `a === b` and `Same(a, b)` both parse to `Same`; only the source tells
+    // them apart. A call names its callee, which the program can define
+    // itself (`function Same(p, q) { p == q }`); a definition of `Same` also
+    // gives `===` its meaning.
+    const start = sourceRangeOf(node)?.[0];
+    const called =
+      start === undefined
+        ? undefined
+        : /^(?:Same|isSame|IsSame)(?=\s*\()/.exec(source.slice(start))?.[0];
+    if (op === 'Same' && called === undefined) {
+      if (!definesSame(start)) comparisons.push({ node, spelling: '===' });
+    } else if (
+      called !== undefined &&
+      (op === 'Same' ||
+        op === 'IsSame' ||
+        canonicalLibraryName(op) === 'IsSame')
+    ) {
+      const callee = occurrenceAt(bindings, start!);
+      if (callee === undefined || callee.group.kind === 'free')
+        comparisons.push({ node, spelling: called });
+    }
+    for (const child of operands(node)) visit(child);
+  };
+  visit(ast);
+
+  // The binding group of a read of a variable with a value, or `undefined`.
+  const valuedRead = (
+    leaf: MathJsonExpression
+  ): { group: BindingGroup; range: [number, number] } | undefined => {
+    const name = symbol(leaf);
+    const range = sourceRangeOf(leaf);
+    if (name === null || range === undefined) return undefined;
+    const at = occurrenceAt(bindings, range[0]);
+    if (
+      at === undefined ||
+      at.occurrence.role !== 'read' ||
+      at.group.kind !== 'variable' ||
+      at.group.name !== name
+    )
+      return undefined;
+    const hasValue = at.group.occurrences.some(
+      (occurrence) =>
+        occurrence.role === 'write' ||
+        (occurrence.role === 'definition' && valued.has(occurrence.start))
+    );
+    return hasValue ? { group: at.group, range } : undefined;
+  };
+
+  const found: ParsingDiagnostic[] = [];
+  // A read inside nested comparisons (`(a === 1) === true`) is reported once.
+  const reported = new Set<number>();
+  for (const { node, spelling } of comparisons) {
+    const ops = [...operands(node)];
+    // `a === a` compares one variable with itself: the comparison of names
+    // gives the same answer as a comparison of values.
+    const first = ops.length > 0 ? valuedRead(ops[0]) : undefined;
+    if (
+      first !== undefined &&
+      ops.every((op) => valuedRead(op)?.group === first.group)
+    )
+      continue;
+    // A variable anywhere in an operand stays its name, because `Same` does
+    // not evaluate the operand: `b[1] === 1`, `a + 1 === 2`. `IsSame`
+    // evaluates an operand wrapped in `Evaluate` or `ReleaseHold`
+    // (`isSame(Evaluate(a), 1)`), so such an operand is not walked.
+    // Only a direct operand is evaluated, and only by the library wrapper.
+    const forced = (operand: MathJsonExpression): boolean => {
+      if (spelling === '===' || spelling === 'Same') return false;
+      const op = operator(operand);
+      const name = canonicalLibraryName(op) ?? op;
+      if (name !== 'Evaluate' && name !== 'ReleaseHold') return false;
+      const start = sourceRangeOf(operand)?.[0];
+      const callee =
+        start === undefined ? undefined : occurrenceAt(bindings, start);
+      return callee === undefined || callee.group.kind === 'free';
+    };
+    const visit = (leaf: MathJsonExpression): void => {
+      const read = valuedRead(leaf);
+      if (read !== undefined) {
+        if (reported.has(read.range[0])) return;
+        reported.add(read.range[0]);
+        found.push({
+          severity: 'warning',
+          message: ['same-of-variable', read.group.name, spelling],
+          range: [read.range[0], read.range[1], read.range[0]],
+        });
+        return;
+      }
+      for (const child of operands(leaf)) visit(child);
+    };
+    for (const op of ops) if (!forced(op)) visit(op);
   }
   return found;
 }
@@ -4885,6 +5096,144 @@ function nominalTupleComparison(
     };
   }
   return undefined;
+}
+
+/**
+ * The guards and the bodies of the cases of the `match` expressions of the
+ * boxed trees `roots`, each canonicalized as the evaluation canonicalizes it
+ * when the case runs (`buildCaseClosure`, in `match-dispatch.ts`): a closure
+ * of the captures of the case, in the lexical scope of the `Match`, and for a
+ * body with the narrowing of the case (`matchCaseNarrowing()`). It evaluates
+ * nothing.
+ *
+ * `Match` keeps its cases raw, so the canonical form of a statement holds no
+ * error of a case: `"$" + String(v)` in a case is not an error of the
+ * statement, while the same sum in an arm of an `if` is. The closures hold
+ * them.
+ *
+ * The cases of a `match` in a closure are read too. The walk goes only
+ * through canonical nodes, as `pipeStageErrors()` does, and visits each node
+ * once. Each closure is given with the index of its root in `roots`.
+ */
+function matchCaseClosures(
+  ce: ComputeEngine,
+  roots: readonly ReturnType<ComputeEngine['box']>[]
+): { closure: ReturnType<ComputeEngine['box']>; root: number }[] {
+  type Boxed = ReturnType<ComputeEngine['box']>;
+  type Scope = Parameters<ComputeEngine['_inScope']>[0];
+  const result: { closure: Boxed; root: number }[] = [];
+  const visited = new Set<Boxed>();
+  const visit = (node: Boxed, scope: Scope, root: number): void => {
+    if (visited.has(node) || !node.isCanonical) return;
+    visited.add(node);
+    // `ops` and `values` are read structurally, as in `indexBoxedErrors`.
+    const ops = (node as { ops?: readonly Boxed[] }).ops;
+    const inner = node.localScope ?? scope;
+    if (node.operator === 'Match' && ops !== undefined && ops.length > 1) {
+      const plan = getMatchPlan(ce, ops);
+      if (plan.errorAlt === undefined) {
+        const closures: Boxed[] = [];
+        ce._inScope(scope, () => {
+          for (const cc of plan.segments.flatMap((seg) => seg.cases)) {
+            const guard =
+              cc.guard === undefined
+                ? undefined
+                : buildCaseClosure(ce, cc.guard, cc.captureNames);
+            const body = withNarrowing(
+              matchCaseNarrowing(ce, ops, cc.operandIndex),
+              () => buildCaseClosure(ce, cc.body, cc.captureNames)
+            );
+            for (const closure of [guard, body])
+              if (closure !== undefined) closures.push(closure);
+          }
+        });
+        for (const closure of closures) {
+          result.push({ closure, root });
+          visit(closure, scope, root);
+        }
+      }
+    }
+    const values = (node as { values?: readonly Boxed[] }).values;
+    if (Array.isArray(values))
+      for (const value of values) visit(value, inner, root);
+    if (ops !== undefined) for (const op of ops) visit(op, inner, root);
+  };
+  roots.forEach((root, index) => visit(root, undefined, index));
+  return result;
+}
+
+/**
+ * The `undecided-condition` warnings of the boxed trees `roots`: the
+ * condition of an `If` (an `if` statement, `a if c else b`, or the `If`
+ * that a `while` loop lowers to), or an operand of `&&`, `||` or `!` in it,
+ * is a call of a name that has no definition. Such a call stays an inert
+ * application, so when it is read the condition is neither true nor false
+ * and stays unevaluated: `isInteger(x)`, where the library has no
+ * `isInteger`. An `&&` with a literal `false` operand, or an `||` with a
+ * literal `true` operand, reads no other operand and is not reported.
+ *
+ * A name that the program binds anywhere (`programNames`, a function defined
+ * later included), that the host or the library defines, or that names a
+ * type is not reported. The suggestion is the Epsil spelling of the close
+ * library name, as for `unknown-function`, or `''`. Each call is reported
+ * once.
+ */
+function undecidedConditionDiagnostics(
+  ce: ComputeEngine,
+  roots: readonly ReturnType<ComputeEngine['box']>[],
+  programNames: ReadonlySet<string>,
+  fallback: [number, number]
+): ParsingDiagnostic[] {
+  type Boxed = ReturnType<ComputeEngine['box']>;
+  const result: ParsingDiagnostic[] = [];
+  const reported = new Set<string>();
+  const visited = new Set<Boxed>();
+  const check = (cond: Boxed): void => {
+    if (!isFunction(cond)) return;
+    const name = cond.operator;
+    if (name === 'And' || name === 'Or' || name === 'Not') {
+      // `true || foo(2)`: an operand that decides the operator, so the
+      // other operands are never read.
+      const decisive = name === 'And' ? 'False' : 'True';
+      if (name !== 'Not' && cond.ops.some((op) => isSymbol(op, decisive)))
+        return;
+      for (const op of cond.ops) check(op);
+      return;
+    }
+    if (
+      cond.operatorDefinition !== undefined ||
+      cond.valueDefinition !== undefined ||
+      programNames.has(name) ||
+      ce.lookupDefinition(name) !== undefined ||
+      ce.operatorInfo(name) !== undefined ||
+      ce._typeResolver.resolve(name) !== undefined
+    )
+      return;
+    const range = sourceOffsetsOfBoxed(cond) ?? fallback;
+    const key = `${name}@${range[0]}:${range[1]}`;
+    if (reported.has(key)) return;
+    reported.add(key);
+    const suggestion = ce.suggestOperatorName(name);
+    const spelled =
+      suggestion === undefined ? '' : (epsilNameOf(suggestion) ?? suggestion);
+    result.push({
+      severity: 'warning',
+      message: ['undecided-condition', name, spelled === name ? '' : spelled],
+      range: [range[0], range[1], range[0]],
+    });
+  };
+  const visit = (node: Boxed): void => {
+    if (visited.has(node) || !node.isCanonical) return;
+    visited.add(node);
+    const ops = (node as { ops?: readonly Boxed[] }).ops;
+    if (node.operator === 'If' && ops !== undefined && ops.length > 0)
+      check(ops[0]);
+    const values = (node as { values?: readonly Boxed[] }).values;
+    if (Array.isArray(values)) for (const value of values) visit(value);
+    if (ops !== undefined) for (const op of ops) visit(op);
+  };
+  for (const root of roots) visit(root);
+  return result;
 }
 
 /**

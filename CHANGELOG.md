@@ -149,6 +149,13 @@
   meaning (`->`, `=>`, `!=`), and `i--` keeps its diagnostic. `a<-1` is now
   the comparison `a < -1`.
 
+- **Epsil: `epsil check` warns when an operand of `===` is a variable that has
+  a value** (CE-3120). `===` does not evaluate its operands, so after
+  `let a = 1`, `a === 1` is `false`, while `a == 1` is `true`. The new warning
+  `same-of-variable` marks the variable and says to write `==`. It is given
+  also for `Same(a, 1)` and `isSame(a, 1)`, and not for a parameter of a
+  function or the variable of a `for` loop, which are replaced by their value.
+
 ### Resolved Issues
 
 - **Epsil: an assignment to a variable that started as `missing` or `nothing`
@@ -159,6 +166,44 @@
   and it gives the declaration to write: `let answer: integer = missing`. When
   the type of the value is known only at run time (a parameter with no type),
   the error is still at the call, with the same text.
+
+- **`ReplaceAll` reads an element of a list, a field of a record and a call
+  of a function of the program as their value** (CE-3160). With
+  `let k = [h^2, 3h]`, the Epsil `replaceAll(k[2], Rule(h, 2))` gave `3h`,
+  because the rule was applied to `k[2]` as written; it is now `6`, as after
+  `let e = k[2]`. The same holds for `r.a`, `first(k)` and `last(k)`, for a
+  call `f(h)` of a function that the program defines, for a rule that is an
+  element (`rules[1]`) and for the left side of a rule
+  (`Rule(names[1], 5)`). The operand stays as written when a rule names a
+  symbol of the index (`replaceAll(k[j], Rule(j, 2))`), a variable with a
+  value in the arguments of the call (`let x = 3`, then
+  `replaceAll(f(x), Rule(x, 5))` is `f(5)`), or is a pattern for the called
+  function.
+
+- **A number in a ranged type is accepted in the function literal of a
+  `map`** (CE-3144). In `map(g => f(g), xs)`, a store of `-1` in a cell of an
+  array of type `integer<-1..9>` was refused with "Expected
+  `integer<-1..9>`, got `-1`", and `0 is integer<0..9>` was `false`. Both now
+  give the value that they give outside a `map`.
+
+- **The derivative of a function of a list shown only under a condition
+  compiles** (CE-3044). With `q: list<real>` and
+  `f(u) = If(π < u, 2q - 0.5cos(u))`, `f'(x)`, `D(f(x), x)` and
+  `f(x) / f'(x)` did not compile, where `f(x)` did. They now compile: at
+  `x = 1` the compiled derivative is a list of `NaN`, where the interpreter
+  gives `Missing`. The same holds for a function literal applied to a number,
+  `Apply(Function(If(0 < u, u q), u), x)`. A program that reads the value with
+  `IsMissing`, `Coalesce`, `Length` or `Rest` still does not compile.
+
+- **`epsil check` reads the cases of a `match`, and warns about an unknown
+  function in the condition of an `if` or a `while`** (CE-3098). An error in a
+  case of a `match` was found only when the case ran: `"money" => "$" +
+  String(v)` now gives "Use `join` to concatenate strings", as the same sum in
+  a function body does, and the run does not report it a second time. A
+  condition that calls a function that the library, the host and the program
+  do not define is neither true nor false, so the `if` stays unevaluated:
+  `g(x) = "{x}" if isInteger(x) else "{N(x)}"` now gives the warning
+  `undecided-condition`, with the close library name when there is one.
 
 - **`Sort` orders a list of tuples, and a comparator that does not order
   gives an error** (CE-3084). `sort([(2, "b"), (1, "a")])` stayed unevaluated;

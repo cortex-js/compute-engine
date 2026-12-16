@@ -47,6 +47,7 @@ import {
   nextSerial,
 } from './boxed-object.js';
 import { noteObjectConstructed, recordObjectRead } from './object-deps.js';
+import { matchesForValueCheck } from './broadcast-cell-widening.js';
 import { chargeAllocation } from '../../common/interruptible.js';
 import { arrayJson } from './object-walk.js';
 import {
@@ -497,7 +498,7 @@ export class BoxedArray extends _BoxedExpression implements ArrayInterface {
 
     const spec = this._spec;
     if (spec.storage === 'expression') {
-      if (!value.type.matches(spec.cellType))
+      if (!matchesForValueCheck(value, spec.cellType))
         return this.engine.typeError(spec.cellType.type, value.type, value);
       const cells = this._cells as Expression[];
       if (isRedundantStore(cells[i], value)) return undefined;
@@ -1041,7 +1042,7 @@ function absentCell(ce: ComputeEngine, spec: CellSpec): Expression {
  */
 function machineNumber(spec: CellSpec, value: Expression): number | undefined {
   if (spec.storage === 'float64') {
-    if (!value.type.matches(spec.cellType)) return undefined;
+    if (!matchesForValueCheck(value, spec.cellType)) return undefined;
     const n = isNumber(value) ? value : value.N();
     if (!isNumber(n) || n.im !== 0) return undefined;
     const x = n.re;
@@ -1056,7 +1057,7 @@ function machineInteger(
   value: Expression,
   type: BoxedType | Type
 ): number | undefined {
-  if (!isNumber(value) || !value.type.matches(type)) return undefined;
+  if (!isNumber(value) || !matchesForValueCheck(value, type)) return undefined;
   const x = value.re;
   // `-0` is the integer 0: a store of it over a 0 changes nothing.
   return Number.isInteger(x) && value.im === 0 ? (x === 0 ? 0 : x) : undefined;
@@ -1163,7 +1164,7 @@ function convertCell(
   }
   if (!value.isValid) return { error: value };
   if (spec.storage === 'expression') {
-    if (!value.type.matches(spec.cellType))
+    if (!matchesForValueCheck(value, spec.cellType))
       return { error: ce.typeError(spec.cellType.type, value.type, value) };
     return {};
   }

@@ -3,6 +3,7 @@ import {
   beginBroadcastCell,
   endBroadcastCell,
   inBroadcastCell,
+  matchesForValueCheck,
 } from '../../../src/compute-engine/boxed-expression/broadcast-cell-widening';
 
 /**
@@ -117,6 +118,26 @@ describe('broadcast cell widening', () => {
         // The tier, not the value.
         expect(half.type.toString()).toBe('rational');
         expect(two.type.toString()).toBe('integer');
+      } finally {
+        endBroadcastCell(ce);
+      }
+    });
+
+    test('a value check reads the literal type while open', () => {
+      // `matchesForValueCheck()`: the tier `integer` is not a subtype of
+      // `integer<-1..9>`, so a check of `-1` against it would refuse a value
+      // that the type holds (CE-3144).
+      const minusOne = ce.box(-1);
+      const ranged = ce.type('integer<-1..9>');
+      beginBroadcastCell(ce);
+      try {
+        expect(minusOne.type.matches(ranged)).toBe(false);
+        expect(matchesForValueCheck(minusOne, ranged)).toBe(true);
+        expect(matchesForValueCheck(minusOne, ce.type('integer<0..9>'))).toBe(
+          false
+        );
+        // The window is still open after the read.
+        expect(inBroadcastCell(ce)).toBe(true);
       } finally {
         endBroadcastCell(ce);
       }
