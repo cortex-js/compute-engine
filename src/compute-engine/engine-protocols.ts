@@ -143,6 +143,12 @@ import { deferredLibraryEntry } from './boxed-expression/boxed-operator-definiti
 import { noteUncachedHostEvaluation } from './boxed-expression/shared-evaluation-memo.js';
 import { setProtocolMemberEffectsHook } from './boxed-expression/protocol-member-effects-hook.js';
 import {
+  beginEffectsDerivation,
+  endEffectsDerivation,
+  notePartialEffects,
+  type EffectsDerivation,
+} from './boxed-expression/effects-derivations.js';
+import {
   functionLiteralReturnMarker,
   markConformanceImplementation,
   optionalParameterTarget,
@@ -5430,10 +5436,12 @@ const QUALIFIED_MEMBER_EFFECTS = new WeakMap<
   >
 >();
 
-/** The `(record, member)` pairs whose effects are being computed. */
+/** The `(record, member)` pairs whose effects are being computed, each with
+ * the start of its computation (`startEffectsComputation()`). */
 const qualifiedMemberEffectsInFlight: {
   record: ProtocolRecord;
   member: string;
+  start: number;
 }[] = [];
 
 /**
@@ -5448,7 +5456,9 @@ const qualifiedMemberEffectsInFlight: {
  * the member again through the same protocol) contributes nothing, as the
  * in-flight case of `makeDispatcherDeriver` does. A result computed while
  * another pair or a dispatcher derivation is in flight (either can give a
- * partial set), or while a result may be discarded, is not kept.
+ * partial set), that read the partial answer of an older computation in
+ * progress (`EffectsDerivation.cut`), or while a result may be discarded, is
+ * not kept.
  */
 function qualifiedMemberEffects(
   ce: IComputeEngine,
@@ -5457,12 +5467,13 @@ function qualifiedMemberEffects(
 ): EffectSet | undefined {
   const record = qualifiedProtocolRecord(ce, protocol, member);
   if (record === undefined) return undefined;
-  if (
-    qualifiedMemberEffectsInFlight.some(
-      (x) => x.record === record && x.member === member
-    )
-  )
+  const inFlight = qualifiedMemberEffectsInFlight.find(
+    (x) => x.record === record && x.member === member
+  );
+  if (inFlight !== undefined) {
+    notePartialEffects(inFlight.start);
     return undefined;
+  }
   let perRecord = QUALIFIED_MEMBER_EFFECTS.get(record);
   if (perRecord === undefined) {
     perRecord = new Map();
@@ -5481,14 +5492,19 @@ function qualifiedMemberEffects(
     cached.scope?.deref() === scope
   )
     return cached.value;
-  qualifiedMemberEffectsInFlight.push({ record, member });
+  // Learns whether the value read the partial answer of an older
+  // computation.
+  const frame = beginEffectsDerivation(false);
+  qualifiedMemberEffectsInFlight.push({ record, member, start: frame.start });
   let value: EffectSet | undefined;
   try {
     value = recordMemberEffects(ce, record, member);
   } finally {
     qualifiedMemberEffectsInFlight.pop();
+    endEffectsDerivation(frame);
   }
   if (
+    frame.cut === undefined &&
     qualifiedMemberEffectsInFlight.length === 0 &&
     dispatcherDerivationsInFlight === 0 &&
     !ce._resultMayBeDiscarded()
@@ -5540,7 +5556,8 @@ setProtocolMemberEffectsHook((ce, protocol, member, scope) => {
  * static check, or the trial of an overload arm) the closure computes but
  * does NOT stamp: a memo stamped then would keep serving a union derived
  * from a discarded world afterwards. The first read afterwards recomputes.
- * (Same rule as `_BoxedOperatorDefinition._makeLiteralEffectsDeriver`.)
+ * Nor does it stamp a union that read the partial answer of a computation
+ * that started before it (`notePartialEffects()`, `effects-derivations.ts`).
  */
 function makeDispatcherDeriver(
   ce: IComputeEngine,
@@ -5559,9 +5576,13 @@ function makeDispatcherDeriver(
    * edges for one of the protocols. */
   let stampedScope: WeakRef<object> | undefined;
   let memo: EffectSet | undefined = undefined;
-  let inFlight = false;
+  /** The derivation in progress, if any. */
+  let inFlight: EffectsDerivation | undefined = undefined;
   return (): EffectSet | undefined => {
-    if (inFlight) return memo;
+    if (inFlight !== undefined) {
+      notePartialEffects(inFlight);
+      return memo;
+    }
     const records = protocolsWithMember(ce, member);
     const name = twin();
     const twinDef = name === undefined ? undefined : ce.lookupDefinition(name);
@@ -5578,16 +5599,19 @@ function makeDispatcherDeriver(
       stampedScope?.deref() === scope
     )
       return memo;
-    inFlight = true;
+    const derivation = beginEffectsDerivation();
+    inFlight = derivation;
     dispatcherDerivationsInFlight += 1;
     try {
       memo = derivedDispatcherEffects(ce, member, name);
       // A union that read a qualified call whose effects were in flight
-      // (`qualifiedMemberEffects()`) saw a partial set: it is returned, and
-      // computed again at the next read.
+      // (`qualifiedMemberEffects()`), or the partial set of a derivation
+      // that started before this one (`notePartialEffects()`), saw a partial
+      // set: it is returned, and computed again at the next read.
       if (
         !ce._resultMayBeDiscarded() &&
-        qualifiedMemberEffectsInFlight.length === 0
+        qualifiedMemberEffectsInFlight.length === 0 &&
+        derivation.cut === undefined
       ) {
         stampedConformance = ce._conformanceVersion;
         stampedCallable = ce._callableVersion;
@@ -5595,10 +5619,15 @@ function makeDispatcherDeriver(
         stampedTwin = twinDef;
         if (stampedScope?.deref() !== scope)
           stampedScope = scope === undefined ? undefined : new WeakRef(scope);
+      } else {
+        // `memo` holds the new union: the stamps of the previous one must
+        // not serve it, in this scope or in another.
+        stampedConformance = -1;
       }
       return memo;
     } finally {
-      inFlight = false;
+      inFlight = undefined;
+      endEffectsDerivation(derivation);
       dispatcherDerivationsInFlight -= 1;
     }
   };

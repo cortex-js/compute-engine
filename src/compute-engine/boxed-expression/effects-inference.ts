@@ -123,6 +123,10 @@ import {
 } from './function-literal.js';
 import { signatureResultType } from './callee-type-derivation.js';
 import { matchPatternReferences } from './pattern-utils.js';
+import {
+  notePartialEffects,
+  startEffectsComputation,
+} from './effects-derivations.js';
 
 /**
  * # The `Function`-literal construction seam (`docs/EFFECTS-MODEL.md`, "Inference")
@@ -4814,6 +4818,8 @@ const CALLED_PARAMETERS = new WeakMap<Expression, CalledParameters>();
 const calledParametersInFlight: {
   literal: Expression;
   cuts: Set<Expression>;
+  /** See `startEffectsComputation()`. */
+  start: number;
 }[] = [];
 
 /**
@@ -4830,11 +4836,13 @@ let calledParametersQuery:
   | Map<Expression, { result: CalledParameters; cuts: ReadonlySet<Expression> }>
   | undefined = undefined;
 
-/** Record that every scan in progress from the scan of `literal` on depends
- * on the incomplete answer of `literal`. */
+/** Record that every scan in progress from the scan of `literal` on, and
+ * every derivation of an effect set that started after it, depends on the
+ * incomplete answer of `literal`. */
 function noteCalledParametersCut(literal: Expression): void {
   const from = calledParametersInFlight.findIndex((f) => f.literal === literal);
   if (from < 0) return;
+  notePartialEffects(calledParametersInFlight[from].start);
   for (let k = from; k < calledParametersInFlight.length; k++)
     calledParametersInFlight[k].cuts.add(literal);
 }
@@ -4888,7 +4896,11 @@ function calledParameters(
 
   const outermost = calledParametersQuery === undefined;
   const query = (calledParametersQuery ??= new Map());
-  const frame = { literal, cuts: new Set<Expression>() };
+  const frame = {
+    literal,
+    cuts: new Set<Expression>(),
+    start: startEffectsComputation(),
+  };
   calledParametersInFlight.push(frame);
   try {
     const result: CalledParameters = {

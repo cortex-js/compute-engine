@@ -1237,6 +1237,7 @@ export function staticDiagnostics(
   // host `pushScope(undefined, 'epsil:static-check')` cannot forge the
   // surrogate and smuggle a nested `DeclareType` past the top-level rule).
   ce._staticTypeCheckDepth += 1;
+  ce._staticCheckEpoch += 1;
   // The pre-pass is one long WRITE: it applies the type effect of every
   // top-level statement onto real definitions (`_infer`,
   // `_setElementRefinement`, initializer contract preparation). None of that may
@@ -1346,6 +1347,10 @@ export function staticDiagnostics(
           shadowsCallable: false,
         })
       );
+    // After every write that puts back the state before the check: a memo
+    // keyed on the epoch, computed in the check or while its writes were
+    // put back, is then not served.
+    ce._staticCheckEpoch += 1;
     if (failure !== undefined && !bodyFailed) throw failure.error;
   }
 }

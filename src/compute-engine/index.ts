@@ -764,6 +764,9 @@ export class ComputeEngine implements IComputeEngine {
   /** See `IComputeEngine._staticTypeCheckDepth`. @internal */
   _staticTypeCheckDepth = 0;
 
+  /** See `IComputeEngine._staticCheckEpoch`. @internal */
+  _staticCheckEpoch = 0;
+
   /** See `IComputeEngine._epsilBatchId`. @internal */
   _epsilBatchId: number | undefined = undefined;
 

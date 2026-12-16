@@ -262,6 +262,17 @@
   AVL tree of 100 keys that took more than 60 s to build is now built in
   about 5 s. The results do not change.
 
+- **The check of a program whose functions call each other is faster**
+  (CE-3192). When a function calls a function held by a variable, or a
+  protocol member, the check of the program found the effects of each caller
+  again at each read of its signature, once for each path in the call graph.
+  The check now keeps them while it runs. The check of an Epsil interpreter of
+  about 100 functions (1,128 lines) is about 10 times faster. In a check and
+  in a run, a cycle of such functions no longer takes a time that grows
+  exponentially with its length: the check of a cycle of 12 functions took
+  more than 2 minutes and now takes less than 0.1 s. The diagnostics and the
+  effects do not change.
+
 ### Resolved Issues
 
 - **The Laplace transform of a polynomial has a value with a symbolic `s`**
