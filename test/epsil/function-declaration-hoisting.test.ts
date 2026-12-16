@@ -122,7 +122,7 @@ describe('A CALL BEFORE A FUNCTION STATEMENT RESOLVES WHEN ITS STATEMENT RUNS', 
   test('a hold function', () => {
     // Before: the Epsil runner answered "f(q + 1)".
     const src = 'let a = String(f(q + 1))\nhold f(e) = Head(e)\na';
-    expect(epsil(src)).toEqual({ value: '"Add"', diagnostics: [] });
+    expect(epsil(src)).toEqual({ value: 'Add', diagnostics: [] });
     expect(blockErrors(src)).toContain('read-before-declaration');
   });
 });
