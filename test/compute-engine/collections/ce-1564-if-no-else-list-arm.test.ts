@@ -6,7 +6,8 @@
  * is the list of NaN (of points of NaN) of the length of the arm, the
  * absent value of each element (`docs/COMPILATION-MODEL.md`, "Caveats of
  * compiled code"). A length that is made in the arm is not visible in the
- * other arm, and declines.
+ * other arm, and declines. A `Which` of one clause and no `True` clause
+ * (`{0 < x: L}`) is the same restriction (CE-3218).
  */
 
 import { compile } from '../../../src/compile';
@@ -142,13 +143,46 @@ describe('CE-1564: If with no else of a list arm on JavaScript', () => {
   test('a length made in the arm declines', () => {
     expect(
       failure(() => js(['If', positive, ['Range', 1, ['Floor', 'x']]]))
-    ).toMatch(/an `If` with no else whose list arm has a length made in the arm/);
+    ).toMatch(
+      /an `If` with no else whose list arm has a length made in the arm/
+    );
   });
 
-  test('a Which with no True clause still declines', () => {
-    expect(failure(() => js(['Which', positive, 'L']))).toMatch(
-      /arms of two types/
+  // CE-3218: a `Which` of one clause (the LaTeX of a Desmos restriction,
+  // `{0 < x: L}`) is an `If` with no else.
+  test('a Which of one clause and no True clause', () => {
+    const list = js(['Which', positive, ['Multiply', 2, 'L']]);
+    expect(list.run!({ x: 1, L: [1, 2] } as never)).toEqual([2, 4]);
+    expect(list.run!({ x: -1, L: [1, 2] } as never)).toEqual([NaN, NaN]);
+    const points = js(['Which', positive, 'P']);
+    expect(points.run!({ x: -1, P: [[1, 2]] } as never)).toEqual([[NaN, NaN]]);
+    const sum = js(['Sum', ['Which', positive, 'L']]);
+    expect(sum.run!({ x: 1, L: [1, 2] } as never)).toBe(3);
+  });
+
+  test.each([
+    ['IsMissing', ['IsMissing', ['Which', positive, 'L']]],
+    ['Coalesce', ['Coalesce', ['Which', positive, 'L'], ['List', 7]]],
+    ['Length', ['Length', ['Which', positive, 'L']]],
+    ['Rest', ['Rest', ['Which', positive, 'L']]],
+  ])('a Which of one clause read by %s declines', (_, json) => {
+    expect(failure(() => js(json))).toMatch(
+      /a `Which` of one clause and no `True` clause, of a list or tuple arm, whose value is read by other than/
     );
+  });
+
+  test('a Which of one clause whose arm has a length made in the arm', () => {
+    expect(
+      failure(() => js(['Which', positive, ['Range', 1, ['Floor', 'x']]]))
+    ).toMatch(
+      /a `Which` of one clause and no `True` clause whose list arm has a length made in the arm/
+    );
+  });
+
+  test('a Which of two clauses and no True clause still declines', () => {
+    expect(
+      failure(() => js(['Which', positive, 'L', ['Less', 1, 'x'], 'L']))
+    ).toMatch(/arms of two types/);
   });
 });
 
@@ -157,6 +191,17 @@ describe('CE-1564: If with no else of a list arm on GLSL', () => {
     const r = compile(box(['If', positive, 'V']), { ...OPTIONS, to: 'glsl' });
     expect(r.success).toBe(true);
     expect(r.code).toMatch(/v\d+ = V;/);
+    expect(r.code).toMatch(
+      /= vec3\(uintBitsToFloat\(0x7fc00000u\), uintBitsToFloat\(0x7fc00000u\), uintBitsToFloat\(0x7fc00000u\)\);/
+    );
+  });
+
+  test('a Which of one clause: the else is a vector of NaN (CE-3218)', () => {
+    const r = compile(box(['Which', positive, 'V']), {
+      ...OPTIONS,
+      to: 'glsl',
+    });
+    expect(r.success).toBe(true);
     expect(r.code).toMatch(
       /= vec3\(uintBitsToFloat\(0x7fc00000u\), uintBitsToFloat\(0x7fc00000u\), uintBitsToFloat\(0x7fc00000u\)\);/
     );

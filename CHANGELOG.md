@@ -81,6 +81,15 @@
 
 ### Resolved Issues
 
+- **A list or a point shown only under a condition compiles** (CE-3218). The
+  LaTeX of a Desmos restriction, `\{0 < c: q\}`, gives `Which(0 < c, q)`. With
+  `q: list<real>`, `Which(0 < c, 2q)` did not compile ("arms of two types"),
+  where `If(0 < c, 2q)` did. A `Which` of one clause and no `True` clause now
+  compiles as an `If` with no else: at `c = -1` its compiled value is a list
+  of `NaN` (for a point, a point of `NaN`), where the interpreter gives
+  `Missing`. A program that reads this value with `IsMissing`, `Coalesce`,
+  `Length` or `Rest` still does not compile.
+
 - **An Epsil pattern with three terms matches a sum of three terms**
   (CE-3172). `match x + y + z { a + b + c => [a, b, c]; _ => [] }` gave `[]`:
   the pattern `a + b + c` was a sum of two terms, `a + b` and `c`, and the
