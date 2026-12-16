@@ -194,6 +194,16 @@
   it reads, contains the name, nor when the expression can be a function
   (`D(f, a)` with a function `f` is the derivative at `a`).
 
+### Performance
+
+- **An integral that is `NaN` outside the domain of its integrand returns
+  sooner** (CE-3220). When the quadrature does not converge, the Monte Carlo
+  estimate now stops within 64 samples after the first `NaN` sample, and does
+  not draw its 10 million samples. So
+  `\int_x^\infty \frac{e^{-y/2}}{\sqrt{2\pi y}}\,dy`, compiled to JavaScript,
+  gives `NaN` at `x = -3` in less than 30 ms, not up to 500 ms. The value does
+  not change.
+
 ### Resolved Issues
 
 - **A stored `if` that waits for a value reads a variable after it changes
