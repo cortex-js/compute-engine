@@ -1,5 +1,8 @@
 # Which compiler changes would help Epsil applications? 2026-12-15
 
+See the [December 16 ranking](compile-declines-2026-12-16.md) for the
+remaining declines after protocol dispatch, common fields and captures.
+
 ## Ranking for unchanged source
 
 **Start with result aliases (CE-3240).** Five functions accounting for 4,071.59 ms of interpreter self time passed the equivalent expansion. For a second change, numeric row binding (CE-3268) brings the projected total to **seven functions and 5,622.72 ms**. For the largest function count, pair result aliases with integer loop inference (CE-3230) instead. That yields **nine functions and 4,356.07 ms**.
