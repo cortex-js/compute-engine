@@ -2,6 +2,14 @@
 
 ### Behavior Changes
 
+- **`Sort` and `Ordering` give an error for elements with no order, and stay
+  unevaluated for a comparator result with no sign** (CE-3084).
+  `Sort([[2], [1]])`, `Sort([True, False])` and a sort by a key that gives a
+  list stayed unevaluated; they are now an `incompatible-type` error.
+  `Sort([3, x, 2], (a, b) => b - a)` gave a list in an order that depended on
+  the input, because `b - x` was read as "greater"; it now stays unevaluated
+  until `x` has a value.
+
 - **An index after a list or a range of indices reads each selected element**
   (CE-3118). With `U = [[1, 2], [3, 4], [5, 6]]`, the Epsil `U[2..3, 1]`
   (`At(U, Range(2, 3), 1)`) was `[3, 4]`, the first of the selected rows, and
@@ -80,6 +88,20 @@
   `8.314 J/(mol*K)`.
 
 ### Resolved Issues
+
+- **`Sort` orders a list of tuples, and a comparator that does not order
+  gives an error** (CE-3084). `sort([(2, "b"), (1, "a")])` stayed unevaluated;
+  it is now `[(1, "a"), (2, "b")]`: two tuples are ordered by their first
+  components that differ, as in Python, also for a sort key, `Ordering`,
+  `MaxBy`, `MinBy`, `ArgMax` and `ArgMin`.
+  `sort([3, 1, 2], (a, b) => (a, 0) < (b, 0))` gave `[3, 1, 2]`, because `<`
+  does not order tuples and a comparator result that is not a boolean or a
+  number was read as "greater". It is now an `incompatible-type` error that
+  names the tuple. A comparator
+  result that a value of a symbol can still decide (`a - b` for a symbol `x`)
+  leaves `Sort` unevaluated, and an element or a key that has no order (a
+  list, a boolean), as in `sort([[2], [1]])`, is an `incompatible-type`
+  error.
 
 - **A list or a point shown only under a condition compiles** (CE-3218). The
   LaTeX of a Desmos restriction, `\{0 < c: q\}`, gives `Which(0 < c, q)`. With

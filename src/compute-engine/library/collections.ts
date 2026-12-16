@@ -207,6 +207,7 @@ import {
 import { admissionOf } from '../boxed-expression/value-membership.js';
 import { DISPLAY_MATERIALIZATION } from '../boxed-expression/abstract-boxed-expression.js';
 import {
+  errorValue,
   failedCellError,
   firstFailedElementError,
   isInvalidNonCollection,
@@ -394,7 +395,6 @@ import {
   isFreeCallHead,
   freeBinding,
 } from '../boxed-expression/type-guards.js';
-import { errorValue } from '../boxed-expression/error-value.js';
 import { BUILT_IN_FUNCTION_MEMBERS } from '../boxed-expression/definition-guards.js';
 import type { BoxedArray } from '../boxed-expression/boxed-array.js';
 import { widenValueTypes } from '../../common/type/widen-value.js';
@@ -22701,7 +22701,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
       {
         description:
-          'A key function of one element, whose values are sorted in ascending order, or a comparison of two elements that returns `True` or a negative number when the first goes first; by default, ascending order.',
+          'A key function of one element, whose values are sorted in ascending order, or a comparison of two elements that returns `True` or a negative number when the first goes first; by default, ascending order, with tuples ordered by their first components that differ.',
         sample: 'x => -x',
       },
     ],
@@ -30758,30 +30758,30 @@ function* sortedIndicesWalk(
   // Two constants whose order is not decided at a higher precision either
   // are a tie when they agree within the engine tolerance
   // (`tieWithinTolerance`, the last step of `exactOrder`); the sort is
-  // stable, so a tie keeps the order of the input.
+  // stable, so a tie keeps the order of the input. Two tuples are ordered by
+  // their components (`tupleOrder`). An element that has no order (a list,
+  // a boolean, a complex number: `unorderedValue`) gives an error, because
+  // no value of a symbol can order it.
   let undeterminedDefault = false;
+  // The first element that has no order (see `elementOrder`).
+  let unordered: Expression | undefined = undefined;
   const defaultCmp = (a: Expression, b: Expression) => {
-    // NaN sorts last (see `nanLastOrder`).
-    const nan = nanLastOrder(a, b);
-    if (nan !== undefined) return nan;
-    const exact = exactOrder(a, b, { tieWithinTolerance: true });
-    if (exact !== undefined) return exact;
-    // A tie is exact too: only two identical elements tie. `isEqual` alone
-    // would tie two different constants that agree within the engine
-    // tolerance. (`nanLastOrder` has already ordered a NaN beside a real
-    // number or another NaN; a NaN beside a symbol stays undetermined.)
-    if (a.isSame(b) && a.isEqual(b) === true) return 0;
-    undeterminedDefault = true;
+    const order = elementOrder(a, b);
+    if (typeof order === 'number') return order;
+    if (order === undefined) undeterminedDefault = true;
+    else unordered ??= order.unordered;
     return 0;
   };
 
   const f = fn ? applicable(fn) : undefined;
 
-  // A unary function is used as a sort KEY: sort ascending by `f(x)` using
-  // `compareKeys`, which has the same exact ordering as `defaultCmp`.
+  // A unary function is used as a sort KEY: sort ascending by `f(x)` with
+  // the order of `defaultCmp` (`elementOrder`).
   // Compute each key once (decorate-sort-undecorate). A key that cannot be
   // computed or an undetermined key comparison makes the whole sort
-  // undetermined (inert), matching `MaxBy`/`MinBy`/`ArgMax`/`ArgMin`. A binary function
+  // undetermined (inert), matching `MaxBy`/`MinBy`/`ArgMax`/`ArgMin`; a key
+  // that has no order gives an error, where those stay unevaluated (see
+  // `compareKeys`). A binary function
   // is used as a comparator (historical behavior); a statically-unknown
   // arity (bare `function`) is also treated as a comparator, so nothing
   // existing changes meaning.
@@ -30811,23 +30811,23 @@ function* sortedIndicesWalk(
       const aAbsent = absent.has(i);
       const bAbsent = absent.has(j);
       if (aAbsent || bAbsent) return aAbsent && bAbsent ? 0 : aAbsent ? 1 : -1;
-      // A NaN key sorts last (see `nanLastOrder`). This is done here and not
-      // in `compareKeys`, which `MaxBy`/`MinBy`/`ArgMax`/`ArgMin` share: an
-      // extremum over a NaN key stays undetermined.
-      const a = keys.get(i)!;
-      const b = keys.get(j)!;
-      const c = nanLastOrder(a, b) ?? compareKeys(a, b);
-      if (c === undefined) {
-        undetermined = true;
-        return 0;
-      }
-      return c;
+      // A NaN key sorts last (see `nanLastOrder`). `elementOrder` does this,
+      // and `compareKeys`, which `MaxBy`/`MinBy`/`ArgMax`/`ArgMin` share,
+      // does not: an extremum over a NaN key stays undetermined.
+      const c = elementOrder(keys.get(i)!, keys.get(j)!);
+      if (typeof c === 'number') return c;
+      if (c === undefined) undetermined = true;
+      else unordered ??= c.unordered;
+      return 0;
     });
+    if (unordered !== undefined) return unorderedValueError(unordered);
     return undetermined ? undefined : indices;
   }
 
   // The first error that the comparator gives (see `errorValue()`).
   let comparatorError: Expression | undefined = undefined;
+  // Whether a comparison has a result that does not order the pair yet.
+  let undeterminedComparator = false;
   const cmpFn = f
     ? function* (a: Expression, b: Expression) {
         // NaN sorts last whatever the comparator: a comparator that computes
@@ -30852,7 +30852,19 @@ function* sortedIndicesWalk(
         // `Array.prototype.sort`: read as "greater" it would say each of
         // the two elements goes after the other.
         if (r?.isNaN === true) return 0;
-        return r?.isNegative ? -1 : r?.isSame(0) ? 0 : 1;
+        if (r?.isNegative === true) return -1;
+        if (r?.isPositive === true) return 1;
+        if (r?.isSame(0) === true) return 0;
+        // Any other result does not order the pair. Read as "greater", it
+        // gave the order of the input with no diagnostic. A result that a
+        // value of a symbol can decide (`a − b` with a symbolic element)
+        // makes the sort undetermined; a result that no value can decide
+        // (`(1, 2) < (1, 3)`, a string) is an error.
+        const err =
+          r === undefined ? undefined : comparatorResultError(a.engine, r);
+        if (err !== undefined) comparatorError ??= err;
+        else undeterminedComparator = true;
+        return 0;
       }
     : undefined;
 
@@ -30884,6 +30896,8 @@ function* sortedIndicesWalk(
   }
 
   if (comparatorError !== undefined) return comparatorError;
+  if (unordered !== undefined) return unorderedValueError(unordered);
+  if (undeterminedComparator) return undefined;
   return f === undefined && undeterminedDefault ? undefined : indices;
 }
 
@@ -30950,22 +30964,162 @@ function nanLastOrder(a: Expression, b: Expression): -1 | 0 | 1 | undefined {
   return undefined;
 }
 
-/** Compare two (already evaluated) key values with the default element
- * ordering. Returns -1, 0, 1, or `undefined` when the order is undetermined
- * (symbolic keys). */
-function compareKeys(a: Expression, b: Expression): -1 | 0 | 1 | undefined {
+/**
+ * The default order of two (already evaluated) values: `-1`, `0` or `1`;
+ * `{ unordered }` when the pair has no order and no value of a symbol can
+ * give it one, with `unordered` the value that has no order
+ * (`unorderedValue`); or `undefined` when the order is undetermined
+ * (symbolic values, or a pair of values of different kinds, such as a number
+ * and a string).
+ */
+type ElementOrder = -1 | 0 | 1 | { unordered: Expression } | undefined;
+
+/**
+ * The default order of `Sort` and `Ordering`, for two elements or two keys
+ * (see `keyOrder`). NaN and an absent element sort last (`nanLastOrder`),
+ * also as a component of a tuple.
+ */
+function elementOrder(a: Expression, b: Expression): ElementOrder {
+  return nanLastOrder(a, b) ?? keyOrder(a, b, elementOrder);
+}
+
+/**
+ * The order of two values, with no rule for NaN (see `compareKeys`).
+ * Two tuples are ordered by their components, each pair with `component`
+ * (`tupleOrder`).
+ */
+function keyOrder(
+  a: Expression,
+  b: Expression,
+  component: (a: Expression, b: Expression) => ElementOrder = keyOrder
+): ElementOrder {
+  if (isFunction(a, 'Tuple') && isFunction(b, 'Tuple'))
+    return tupleOrder(a, b, component);
   // Two different numbers are ordered exactly, with no tolerance: see
   // `exactOrder`. Two constants whose order is not decided at a higher
-  // precision either are a tie within the engine tolerance, as in
-  // `defaultCmp`.
+  // precision either are a tie within the engine tolerance.
   const exact = exactOrder(a, b, { tieWithinTolerance: true });
   if (exact !== undefined) return exact;
-  // Only two identical keys tie. A pair that is neither ordered nor
-  // identical is undetermined, even when the two keys agree within the
+  // Only two identical values tie. A pair that is neither ordered nor
+  // identical is undetermined, even when the two values agree within the
   // engine tolerance. `isEqual` is asked of an identical pair only to keep
-  // `NaN ≠ NaN` (see `defaultCmp` in `sortedIndices`).
+  // `NaN ≠ NaN`.
   if (a.isSame(b) && a.isEqual(b) === true) return 0;
+  if (unorderedValue(a)) return { unordered: a };
+  if (unorderedValue(b)) return { unordered: b };
   return undefined;
+}
+
+/**
+ * The lexicographic order of two tuples, as in Python and Julia: the order
+ * of the first pair of components that are not a tie, or, when one tuple is
+ * the start of the other, the shorter one first. A pair of components that
+ * is undetermined or has no order decides the pair of tuples, because the
+ * components after it are read only after a tie.
+ */
+function tupleOrder(
+  a: Expression & FunctionInterface,
+  b: Expression & FunctionInterface,
+  component: (a: Expression, b: Expression) => ElementOrder
+): ElementOrder {
+  const n = Math.min(a.nops, b.nops);
+  for (let k = 0; k < n; k++) {
+    const c = component(a.ops[k], b.ops[k]);
+    if (c !== 0) return c;
+  }
+  return a.nops === b.nops ? 0 : a.nops < b.nops ? -1 : 1;
+}
+
+/**
+ * True when `x` is a value that the default order of `Sort` never orders,
+ * whatever the other value: a boolean, or a collection other than a string
+ * or a tuple (a list, a set, a record, a dictionary). A value with an
+ * unknown is not judged, because the type of the unknown can be a guess. A
+ * complex number is not included: it leaves the sort unevaluated, as it
+ * leaves `Max` and `ArgMax` unevaluated.
+ */
+function unorderedValue(x: Expression): boolean {
+  if (x.unknowns.length > 0) return false;
+  const s = sym(x);
+  if (s === 'True' || s === 'False') return true;
+  if (isString(x) || isFunction(x, 'Tuple')) return false;
+  return x.isCollection === true;
+}
+
+/** The `incompatible-type` error of the value `x`, which has no order
+ * (`unorderedValue`). */
+function unorderedValueError(x: Expression): Expression {
+  return x.engine.typeError(ORDERED_VALUE_TYPE, x.type, x);
+}
+
+/** The values that the default order of `Sort` orders, for its message. */
+const ORDERED_VALUE_TYPE: Type = {
+  kind: 'union',
+  types: ['real', 'string', 'tuple'],
+};
+
+/** The operands that `<` orders, for the message of a comparator. */
+const COMPARED_VALUE_TYPE: Type = { kind: 'union', types: ['real', 'string'] };
+
+/** The results of a comparator, for its message. */
+const COMPARATOR_RESULT_TYPE: Type = {
+  kind: 'union',
+  types: ['boolean', 'number'],
+};
+
+/**
+ * The error of a comparator result `r` that is neither a boolean nor a
+ * number with a sign, when no value of a symbol can make it one: a value of
+ * another type (a string, a list of booleans), or a comparison whose operand
+ * has no order (`(1, 2) < (1, 3)`: `<` does not order tuples). `undefined`
+ * when a value can still decide `r` (it holds an unknown, or an operator
+ * with only an `evaluateAsync` handler), or when the reason is not found.
+ */
+function comparatorResultError(
+  ce: ComputeEngine,
+  r: Expression
+): Expression | undefined {
+  if (r.unknowns.length > 0 || hasAsyncOnlyApplication(r)) return undefined;
+  const type = r.type;
+  if (type.isUnknown || type.type === 'any') return undefined;
+  if (!type.matches('boolean | number'))
+    return ce.typeError(COMPARATOR_RESULT_TYPE, type, r);
+  const operand = unorderedComparisonOperand(r);
+  if (operand === undefined) return undefined;
+  return ce.typeError(COMPARED_VALUE_TYPE, operand.type, operand);
+}
+
+/** The first operand of a call of `<`, `<=`, `>` or `>=` in `x` that has no
+ * order for these operators: a tuple, or a value with no order at all
+ * (`unorderedValue`). */
+function unorderedComparisonOperand(x: Expression): Expression | undefined {
+  if (!isFunction(x)) return undefined;
+  if (
+    isLibraryOperator(x, 'Less') ||
+    isLibraryOperator(x, 'LessEqual') ||
+    isLibraryOperator(x, 'Greater') ||
+    isLibraryOperator(x, 'GreaterEqual')
+  ) {
+    const operand = x.ops.find(
+      (op) => isFunction(op, 'Tuple') || unorderedValue(op)
+    );
+    if (operand !== undefined) return operand;
+  }
+  for (const op of x.ops) {
+    const operand = unorderedComparisonOperand(op);
+    if (operand !== undefined) return operand;
+  }
+  return undefined;
+}
+
+/** Compare two (already evaluated) key values with the default element
+ * ordering (`keyOrder`). Returns -1, 0, 1, or `undefined` when the order is
+ * undetermined (symbolic keys) or the keys have no order. The extremum
+ * operators (`MaxBy`, `MinBy`, `ArgMax`, `ArgMin`) stay unevaluated for keys
+ * with no order (a list key), where a sort gives an error. */
+function compareKeys(a: Expression, b: Expression): -1 | 0 | 1 | undefined {
+  const order = keyOrder(a, b);
+  return typeof order === 'number' ? order : undefined;
 }
 
 /**
@@ -31751,14 +31905,19 @@ function* orderingWalk(
   const indices = yield* sortedIndicesWalk(source, fn, route);
   // `sortedIndices` returns `undefined` when the order cannot be decided —
   // a key that cannot be computed, or a pair of keys that compare neither
-  // equal nor less in either direction (a list key; a NaN key sorts
-  // last, see `nanLastOrder`). A
+  // equal nor less in either direction (a symbolic key; a NaN key sorts
+  // last, see `nanLastOrder`; a list key has no order and gives an error,
+  // see `elementOrder`). A
   // permutation of N elements has N entries, so a truncated or empty index
   // list would be a wrong count, not a decline. Stay unevaluated, the same
   // answer `Sort` gives for the same input. Fixed 2026-09-22.
   if (!indices) return undefined;
+  // Without a callback, the error is of an element with no order.
   if (!Array.isArray(indices))
-    return errorValue(indices, { operator: 'Ordering', index: 2 });
+    return errorValue(indices, {
+      operator: 'Ordering',
+      index: fn === undefined ? 1 : 2,
+    });
   return ce.function('List', indices);
 }
 
@@ -31802,8 +31961,12 @@ function* sortWalk(
   if (cmpError) return cmpError;
   const indices = yield* sortedIndicesWalk(source, fn, route);
   if (!indices) return undefined;
+  // Without a callback, the error is of an element with no order.
   if (!Array.isArray(indices))
-    return errorValue(indices, { operator: 'Sort', index: 2 });
+    return errorValue(indices, {
+      operator: 'Sort',
+      index: fn === undefined ? 1 : 2,
+    });
   const elements = indices.map((i) => source.at(i)!);
   // The string arm: a sorted string is a string. `Sort` is eager and has
   // no lazy collection handlers, so the join happens here rather than in

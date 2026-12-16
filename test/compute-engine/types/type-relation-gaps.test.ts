@@ -1,8 +1,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
-import {
-  cyclePairKey,
-} from '../../../src/common/type/subtype';
+import { cyclePairKey } from '../../../src/common/type/subtype';
 
 /**
  * Consistency of the subtype relation (`matches`) and of the overlap
@@ -365,7 +363,10 @@ describe('THE TYPE-VARIABLE SOLVER AND AN ALIAS OPERAND', () => {
     expect(ce.box(['Sort', 'r']).type.toString()).toBe('list<R>');
     expect(ce.box(['First', 'r']).type.toString()).toBe('R');
     expect(ce.box(['Sort', 'j']).type.toString()).toBe('list<J>');
+    // A list element has no order, so this sort is an error (CE-3084).
     ce.assign('j', ce.box(['List', 3, ['List', 1, 2]]));
+    expect(ce.box(['Sort', 'j']).evaluate().operator).toBe('Error');
+    ce.assign('j', ce.box(['List', 3, 1]));
     expectSound(ce.box(['Sort', 'j']));
   });
 
@@ -416,11 +417,7 @@ describe('A `Missing` ELEMENT OF A LIST LITERAL', () => {
   // A row of `Zip` whose coordinates are all absent stays a tuple (it is not
   // one `Missing`), so the element type has no whole-element `missing` arm.
   it('is an absent element for `Zip` (box route)', () => {
-    const e = ce.box([
-      'Zip',
-      ['List', 1, 'Missing'],
-      ['List', 2, 'Missing'],
-    ]);
+    const e = ce.box(['Zip', ['List', 1, 'Missing'], ['List', 2, 'Missing']]);
     expect(e.type.toString()).toBe(
       'list<tuple<integer | missing, integer | missing>>'
     );
