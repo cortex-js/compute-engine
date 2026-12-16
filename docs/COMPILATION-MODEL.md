@@ -4871,7 +4871,11 @@ where each occurrence of the name in the program is in one of these places
 (`At(C, 1)` is `NaN` at `x = 7`); it declines when the program also reads the
 name in another way (`At(C, 1) + Length(C)`), and when the value of another
 name or the body of a user function that the program reaches has the name
-(`M` with the value `At(C, 1)`, `g(t) ≔ t + At(C, 1)`). A length that the
+(`M` with the value `At(C, 1)`, `g(t) ≔ t + At(C, 1)`). The closed form of a
+derivative has the places of the derivative that it replaces, and the body of
+a function literal applied to arguments that it is not mapped over has the
+places of the `Apply`: with `f(u) = (u·L)\{u > 0\}`, `D(f(x), x)`, `f'(x)`
+and `f(x) / f'(x)` compile, and `Length(f'(x))` declines. A length that the
 restricted value makes itself (`Range(1, ⌊x⌋)\{x > 0\}`) declines too. A
 restriction of one point gives the point of `NaN`; written as an `If`, the
 interpreter gives that point too, and written as a `Which`

@@ -89,6 +89,15 @@
 
 ### Resolved Issues
 
+- **The derivative of a function of a list shown only under a condition
+  compiles** (CE-3044). With `q: list<real>` and
+  `f(u) = If(π < u, 2q - 0.5cos(u))`, `f'(x)`, `D(f(x), x)` and
+  `f(x) / f'(x)` did not compile, where `f(x)` did. They now compile: at
+  `x = 1` the compiled derivative is a list of `NaN`, where the interpreter
+  gives `Missing`. The same holds for a function literal applied to a number,
+  `Apply(Function(If(0 < u, u q), u), x)`. A program that reads the value with
+  `IsMissing`, `Coalesce`, `Length` or `Rest` still does not compile.
+
 - **`epsil check` reads the cases of a `match`, and warns about an unknown
   function in the condition of an `if` or a `while`** (CE-3098). An error in a
   case of a `match` was found only when the case ran: `"money" => "$" +

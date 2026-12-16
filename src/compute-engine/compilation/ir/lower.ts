@@ -1017,13 +1017,46 @@ function lowerOnce(
   //   each occurrence of that name in the program is itself in such a
   //   place, and no value of another name and no body of a user function
   //   that the program reaches has the name (`heldAsAbsent()`); the places
-  //   in the value are known once the value is lowered.
+  //   in the value are known once the value is lowered;
+  // - a closed form that is lowered in place of a node (`closedForm()`),
+  //   when that node is itself in such a place (`replaced`);
+  // - the body of a function literal (written, or the closed form of a
+  //   `Derivative`), when each place of the literal is the function of an
+  //   `Apply` that is lowered as its body and never mapped over a list
+  //   argument (`applies`), and whose own value is in such a place
+  //   (`appliedWhole()`).
   // Any other place (a binding, an argument of a function, an element of a
   // list or of a tuple, a value of a dictionary, another list operator) can
   // give the value to a reader that tells an absent list from a list of
   // NaN. Another node that is not in the program (an expression of a
   // compile handler) has no known reader.
   const bodies = new Map<Expression, { nan: () => boolean; read: boolean }>();
+  // For each closed form, the nodes in whose place it is lowered.
+  const replaced = new Map<Expression, Expression[]>();
+  // For each lowered `Apply` node of a function literal, whether its value
+  // is the body of the literal: `false` once a lowering maps it over a list
+  // argument (one node of a user function body is lowered once for each
+  // lane of its parameters).
+  const applies = new Map<Expression, boolean>();
+  const appliedWhole = (f: Expression): boolean => {
+    const at = readers.get(f) ?? [];
+    const stand = replaced.get(f) ?? [];
+    return (
+      at.length + stand.length > 0 &&
+      at.every(
+        ([r, i]) => i === 0 && applies.get(r) === true && nanForAbsent(r)
+      ) &&
+      stand.every(appliedWhole)
+    );
+  };
+  const markApply = (e: Expression, whole: boolean) => {
+    const known = applies.get(e);
+    if (known === false || known === whole) return;
+    applies.set(e, whole);
+    unreadAsAbsent.clear();
+    if (!whole)
+      for (const x of nanAccepted) if (!nanForAbsent(x)) declineNanList(x);
+  };
   // For each held value that `expression()` lowers, the names that hold it,
   // and whether one of them is read other than by a node of the program
   // (in the value of another name, in an expression of a compile handler).
@@ -1075,8 +1108,10 @@ function lowerOnce(
     let known = body === undefined ? unreadAsAbsent.get(e) : undefined;
     if (known !== undefined) return known;
     const h = holders.get(e);
+    const stand = replaced.get(e);
+    const places = readers.get(e) ?? (body || h || stand ? [] : undefined);
     known =
-      (readers.get(e) ?? (body || h ? [] : undefined))?.every(([reader, i]) => {
+      places?.every(([reader, i]) => {
         if (!isFunction(reader)) return false;
         if (reader === root && reader.operator === 'Function') return i === 0;
         if (!isLibrary(reader)) return false;
@@ -1089,6 +1124,8 @@ function lowerOnce(
             return i === reader.nops - 1 && nanForAbsent(reader);
           case 'Typed':
             return i === 0 && nanForAbsent(reader);
+          case 'Function':
+            return i === 0 && appliedWhole(reader);
           case 'At':
             // An index that is not proved a number can be a list or a
             // `Range`: the `At` then gives a list of NaN.
@@ -1112,6 +1149,8 @@ function lowerOnce(
         );
       }) ?? false;
     if (h !== undefined && !heldAsAbsent(h)) known = false;
+    if (known && stand !== undefined && !stand.every(nanForAbsent))
+      known = false;
     if (bodies.size === 0) unreadAsAbsent.set(e, known);
     return known;
   };
@@ -4358,7 +4397,7 @@ function lowerOnce(
           held(v.symbol)?.value !== undefined;
         if (e.ops.slice(1).some(valued))
           decline(e, 'a variable of a derivative that holds a value');
-        const c = closedForm(e, () => derivativeClosedForm('D', e.ops));
+        const c = closedForm(e, () => derivativeClosedForm('D', e.ops), true);
         if (c !== undefined) return value(c, want);
         const name = e.nops === 2 && isSymbol(x) ? x.symbol : '';
         if (!options.javascript || !name || body.isPure !== true)
@@ -4490,7 +4529,11 @@ function lowerOnce(
           const large =
             k >= 3 && lit !== undefined && prefersJetDerivative(lit, k);
           if (!large)
-            f = closedForm(g, () => derivativeClosedForm('Derivative', g.ops));
+            f = closedForm(
+              g,
+              () => derivativeClosedForm('Derivative', g.ops),
+              true
+            );
           if (f === g || f === undefined) {
             // Only when the derivative stays whole does N() take the
             // same stencil (numericDerivativeOfApply). A partial closed
@@ -4731,6 +4774,8 @@ function lowerOnce(
         if (new Set(mapped.flatMap((s) => constant(s.length) ?? [])).size > 1)
           decline(e, '`Apply` of lists of different lengths');
         if (mapped.length > 0) {
+          // The body is an element of the value of `e` (`appliedWhole()`).
+          markApply(e, false);
           const length =
             broadcast === undefined
               ? lists.shortest(e, mapped)
@@ -4754,6 +4799,8 @@ function lowerOnce(
             applied
           );
         }
+        // The value of `e` is the body (`appliedWhole()`).
+        markApply(e, true);
         return withFrame(false, (frame) => {
           names.forEach((n, i) =>
             frame.names.set(n, { v: values[i], role: 'index' })
@@ -5370,8 +5417,13 @@ function lowerOnce(
    *  reads a name that the walk would read in another binding (`foreign()`).
    *  An accepted closed form keeps the names that it absorbed as
    *  dependencies of the code (`symbolDeps`): each name of `e` or of a value
-   *  that `e` reaches that holds a value, and each user function it reaches. */
-  const closedForm = (e: Fn, ask: () => Expression | undefined) => {
+   *  that `e` reaches that holds a value, and each user function it reaches.
+   *  `inPlace`: the caller lowers the closed form in place of `e`. */
+  const closedForm = (
+    e: Fn,
+    ask: () => Expression | undefined,
+    inPlace = false
+  ) => {
     // `withVarsValuesHidden()` hides no value of a constant or of a name
     // whose type is inferred from its value.
     const fixed = (n: string) => {
@@ -5391,6 +5443,25 @@ function lowerOnce(
     const c = withVarsValuesHidden(e, vars && Object.fromEntries(vars), ask);
     if (c !== undefined && (facts(c).size > CLOSED_SIZE || foreign(e, c)))
       decline(e, NO_CLOSED_FORM);
+    // The closed form is lowered in place of `e`: it has the places of `e`,
+    // and its nodes are read by it (`nanForAbsent()`). A partial closed form
+    // that holds `e` itself gets no place: the places of `e` would then
+    // include those of the closed form, and each would ask the other.
+    const holds = (x: Expression): boolean =>
+      x === e || (isFunction(x) && x.ops.some(holds));
+    if (
+      inPlace &&
+      c !== undefined &&
+      !holds(c) &&
+      !replaced.get(c)?.includes(e)
+    ) {
+      const stand = replaced.get(c);
+      if (stand === undefined) replaced.set(c, [e]);
+      else stand.push(e);
+      reachBody(c);
+      unreadAsAbsent.clear();
+      for (const x of nanAccepted) if (!nanForAbsent(x)) declineNanList(x);
+    }
     // The names of the node not bound in the walk or by `e`, the names of the
     // values that it reaches (which their definitions bind), its functions.
     const fns = new Set<string>();
