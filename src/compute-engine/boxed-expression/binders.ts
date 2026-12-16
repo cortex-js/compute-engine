@@ -2,6 +2,7 @@ import {
   activationOnLinks,
   callFrameBodyOf,
   functionValueTemplateOf,
+  markValueFreeScope,
   scopeActivationTemplate,
 } from './ambient-chain.js';
 import {
@@ -281,12 +282,15 @@ export function withBorrowedBinding<T>(
   // The scope holds only the borrowed binding. A name that the build
   // declares automatically (a new symbol of a raw operand) goes to the
   // enclosing scope: a declaration in this scope would be lost when the
-  // scope is popped.
-  ce.pushScope({
+  // scope is popped. It holds no values (`markValueFreeScope()`): a function
+  // literal that `build` boxes reads the activations of the enclosing scopes.
+  const borrowed: Scope = {
     parent: ce.context.lexicalScope,
     bindings,
     noAutoDeclare: true,
-  });
+  };
+  markValueFreeScope(borrowed);
+  ce.pushScope(borrowed);
   if (borrowsOperator) markBorrowedOperator(ce.context.lexicalScope, name);
   try {
     return build();
@@ -341,11 +345,15 @@ export function withLibraryBindings<T>(
     (bindings ??= new Map()).set(name, library);
   }
   if (bindings === undefined) return build();
-  ce.pushScope({
+  // The scope holds no values (`markValueFreeScope()`), as in
+  // `withBorrowedBinding()`.
+  const borrowed: Scope = {
     parent: ce.context.lexicalScope,
     bindings,
     noAutoDeclare: true,
-  });
+  };
+  markValueFreeScope(borrowed);
+  ce.pushScope(borrowed);
   for (const [name, library] of bindings)
     if ('operator' in library)
       markBorrowedOperator(ce.context.lexicalScope, name);

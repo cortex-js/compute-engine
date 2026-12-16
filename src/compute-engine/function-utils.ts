@@ -150,6 +150,7 @@ import {
   activationOnLinks,
   activationRecordOf,
   functionValueTemplateOf,
+  isValueFreeScope,
   registerCallFrame,
   registerFunctionValueScope,
   scopeActivation,
@@ -9852,6 +9853,27 @@ function bodyScopeTemplate(scope: Scope): Scope {
 }
 
 /**
+ * The activation of `scope` on the links from the current lexical scope
+ * (`activationOnLinks()`). A scope that holds no values
+ * (`markValueFreeScope()`) is never evaluated as a node, so it is on the links
+ * only while an evaluation runs in it: when it is not, its activation is a
+ * copy of it linked to the activation of its parent, when that one is on the
+ * links. `scope` when there is none.
+ *
+ * With `let i = g(x => x + E)` in a function body, the literal is boxed in
+ * the frame of the outer `i` (`withOuterNames()`), and the function value
+ * keeps the activation of the body through that copy: `g` reads `E` when it
+ * calls the value.
+ */
+function liveScopeOf(ce: ComputeEngine, scope: Scope): Scope {
+  const active = activationOnLinks(ce.context.lexicalScope, scope);
+  if (active !== scope || !isValueFreeScope(scope) || !scope.parent)
+    return active;
+  const parent = liveScopeOf(ce, scope.parent);
+  return parent === scope.parent ? scope : scopeActivation(parent, scope);
+}
+
+/**
  * The function value that the evaluation of the function literal `fn`
  * makes when the scope it is written in is a block, a loop or a binder that
  * is being evaluated, or `undefined` when there is none. The value keeps the
@@ -9877,7 +9899,7 @@ export function captureNestedLocals(
   if (!isFunction(block)) return undefined;
   const scope = block.localScope;
   if (!scope?.parent) return undefined;
-  const live = activationOnLinks(ce.context.lexicalScope, scope.parent);
+  const live = liveScopeOf(ce, scope.parent);
   if (
     scopeActivationTemplate(live) === undefined &&
     callFrameBodyOf(live) === undefined

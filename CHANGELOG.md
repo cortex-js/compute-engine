@@ -224,6 +224,14 @@
 
 ### Resolved Issues
 
+- **A function literal in the initial value of a `let` reads the locals of
+  its block when a callee calls it** (CE-3088). When the declared name also
+  names something outside the block (`i`, the imaginary unit, or a local of
+  an enclosing block), the literal could not read the other locals of the
+  block. In a function body, `let E = D` then
+  `let (i, j) = argMinPair(3, (a, b) => E[a][b])` gave the error
+  `read-before-initialization` for `E`. It now gives the value of the call.
+
 - **An element-wise operation on a name declared
   `indexed_collection<number>` is typed as a list** (CE-3051). Such a name
   holds a list or a range, never a point, but the types of `Abs`, `Hypot`,

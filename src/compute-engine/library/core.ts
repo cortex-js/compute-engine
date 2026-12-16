@@ -119,6 +119,7 @@ import {
 } from '../function-utils.js';
 import {
   activationRecordOf,
+  markValueFreeScope,
   scopeActivationTemplate,
 } from '../boxed-expression/ambient-chain.js';
 import { setExactValueSource } from '../boxed-expression/exact-argument-source.js';
@@ -1089,25 +1090,22 @@ function withOuterNames<T>(
   if (outer.size === 0) return build(initializer);
   const held = boxStoredFunctionLiterals(ce, initializer);
   // The names are shadowed in the block (`canonicalBlock()`): a frame of the
-  // same names, with the outer binding of each, comes first.
-  return ce._inScope(
-    { parent: scope, bindings: outer, noAutoDeclare: true },
-    () => {
-      ce._pushShadowedParameters(
-        [...outer.keys()],
-        undefined,
-        undefined,
-        scope
-      );
-      try {
-        for (const [name, binding] of outer)
-          ce._setShadowedParameterDef(name, binding);
-        return build(held);
-      } finally {
-        ce._popShadowedParameters();
-      }
+  // same names, with the outer binding of each, comes first. The frame holds
+  // no values: a function literal of the initializer that is called after
+  // the declaration (`let i = g(x => x + E)`) reads `E` in the activation of
+  // the block (`markValueFreeScope()`).
+  const frame: Scope = { parent: scope, bindings: outer, noAutoDeclare: true };
+  markValueFreeScope(frame);
+  return ce._inScope(frame, () => {
+    ce._pushShadowedParameters([...outer.keys()], undefined, undefined, scope);
+    try {
+      for (const [name, binding] of outer)
+        ce._setShadowedParameterDef(name, binding);
+      return build(held);
+    } finally {
+      ce._popShadowedParameters();
     }
-  );
+  });
 }
 
 /**
