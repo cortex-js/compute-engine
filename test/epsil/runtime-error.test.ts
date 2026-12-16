@@ -74,4 +74,27 @@ describe('EPSIL RuntimeError', () => {
     const structured = run('RuntimeError(ErrorCode("bad-arg", 3))');
     expect(structured.value?.toString()).toBe('Error(ErrorCode("bad-arg", 3))');
   });
+
+  // CE-3154: the failing arm made the type of the whole `if` `never`, so a
+  // record field computed by such a function was typed `never`, and a
+  // callback that captured the record refused it.
+  test('a field computed by a function that can fail keeps its type', () => {
+    const r = run(`type alias key = record{n: integer, d: integer}
+function inv(a: integer, m: integer) -> integer {
+  if gcd(a, m) != 1 { RuntimeError("not-invertible") } else { modularInverse(a, m) }
+}
+function mk(n: integer) -> key { {n, d: inv(17, 3120)} }
+dec(k: key, c: integer) = powerMod(c, k.d, k.n)
+let k = mk(3233)
+[65] |> map(m => dec(k, m), _)`);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value?.toString()).toBe('[588]');
+  });
+
+  test('a function with a failing branch has the type of its other branch', () => {
+    const r = run(
+      'function inv(a: integer) -> integer { if a > 1 { RuntimeError("x") } else { 2 } }\ninv'
+    );
+    expect(r.value?.type.toString()).toBe('(a: integer) -> integer');
+  });
 });

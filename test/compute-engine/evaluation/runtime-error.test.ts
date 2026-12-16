@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { compile } from '../../../src/compute-engine/compilation/compile-expression';
 import { isFunction } from '../../../src/compute-engine/boxed-expression/type-guards';
+import { expectTypeBetween } from '../../utils';
 
 //
 // `RuntimeError(code)` — the runtime counterpart of a written `Error(…)`
@@ -55,7 +56,42 @@ describe('RuntimeError — the boxed application', () => {
       'x',
     ]);
     expect(g.isValid).toBe(true);
-    expect(g.type.toString()).toBe('(x: unknown) -> number');
+    // The result is the type of the other arm, `x`, whose type is `unknown`:
+    // the same type as with an arm that does not fail (`If(x > 0, x, 3)`).
+    expect(g.type.toString()).toBe('(x: unknown) -> unknown');
+  });
+
+  // CE-3154: a failing operand of a selecting operator does not make the
+  // application `never`: another operand can still give the value.
+  test('a failing arm does not make the selection `never`', () => {
+    ce.declare('a', 'integer');
+    ce.declare('b', 'boolean');
+    const fail = ['RuntimeError', "'x'"];
+    const typed = (json: unknown, atMost: string) =>
+      expectTypeBetween(ce.box(json as any), { atMost });
+    typed(['If', ['Greater', 'a', 1], fail, 2], 'integer');
+    typed(['If', ['Greater', 'a', 1], 2, fail], 'integer');
+    typed(['Which', ['Greater', 'a', 1], fail, 'True', 2], 'integer');
+    typed(['And', 'b', fail], 'boolean');
+    typed(['Add', ['If', ['Greater', 'a', 1], fail, 2], 1], 'integer');
+    // A later operand decides: `And(RuntimeError("x"), False)` is `False`.
+    typed(['And', fail, 'b'], 'boolean');
+    expect(ce.box(['And', fail, 'False']).evaluate().isSame(ce.False)).toBe(
+      true
+    );
+    expect(ce.box(['Or', fail, 'True']).evaluate().isSame(ce.True)).toBe(true);
+  });
+
+  test('an arithmetic over a selection with a failing arm evaluates', () => {
+    ce.declare('a', 'integer');
+    const e = ce.box([
+      'Add',
+      ['If', ['Greater', 'a', 1], ['RuntimeError', "'x'"], 2],
+      1,
+    ]);
+    expect(e.isValid).toBe(true);
+    expect(e.subs({ a: 0 }).evaluate().toString()).toBe('3');
+    expect(e.subs({ a: 5 }).evaluate().toString()).toBe('Error("x")');
   });
 
   test('a user function returns the error value on the failing branch', () => {

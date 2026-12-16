@@ -18910,10 +18910,14 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       // would build its literal type — which a container handler (`Tuple`,
       // `List`) deliberately never asks for — so literal operands are
       // skipped here.
-      // Coalesce derives reachability itself: a failing fallback need not
-      // be evaluated, so it cannot erase every earlier successful result.
+      // A selecting operator (`selectsOperands`: `If`, `Which`, `And`,
+      // `Or`, `Coalesce`, …) is exempt: an operand of type `never`
+      // (`RuntimeError("e")`) is a failure on one path, and another operand
+      // can still give the value. `If(c, RuntimeError("e"), 2)` has the type
+      // of its other arm, `integer`, and `And(RuntimeError("e"), False)` is
+      // `False`. A failing fallback of `Coalesce` need not be evaluated.
       if (
-        !(expr.operator === 'Coalesce' && def.selectsOperands) &&
+        !def.selectsOperands &&
         descriptors.some((d, i) => !isNumber(expr.ops[i]) && d.type === 'never')
       )
         calculatedType = BoxedType.forResult(
@@ -18947,7 +18951,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         // immutable result types, along with their lazily computed facts.
       }
     } else if (
-      !(expr.operator === 'Coalesce' && def.selectsOperands) &&
+      !def.selectsOperands &&
       expr.ops.some((x) => x.type.type === 'never')
     ) {
       // The same rule both handler shapes apply above, for a head with NO

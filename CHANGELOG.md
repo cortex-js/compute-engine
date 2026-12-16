@@ -171,6 +171,20 @@
 
 ### Resolved Issues
 
+- **A branch that is `RuntimeError(…)` no longer gives the whole `If` the type
+  `never`** (CE-3154). `RuntimeError` has the type `never`, and an operand of
+  type `never` made the type of every application `never`, also an arm of
+  `If`, `Which`, `And` or `Or` that is not always evaluated. So
+  `If(a > 1, RuntimeError("x"), 2)` had the type `never` in place of
+  `integer`, `If(a > 1, RuntimeError("x"), 2) + 1` was an `incompatible-type`
+  error, and in Epsil a record field computed by
+  `function inv(a: integer) -> integer { if … { RuntimeError("e") } else { … } }`
+  had the type `never`, so a callback that read the record gave
+  "Expected `record{n: integer, d: never}`, got `record{n: integer, d: integer}`".
+  An operand of type `never` now does not change the type of a selection:
+  `And(RuntimeError("x"), b)` has the type `boolean`, and with `b = False`
+  its value is `False`.
+
 - **Epsil: the `if` of a comprehension that is neither true nor false gives a
   warning** (CE-3198). `[k for k in 1..3 if q(k) != 5]`, with `q` that has no
   definition, gave `[]` with no diagnostic, so a check such as
