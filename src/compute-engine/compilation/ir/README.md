@@ -1245,15 +1245,16 @@ is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 `_SYS`): `Add`, `Subtract`, `Negate`, `Multiply`, `Abs` (`babs`), `Mod`
 (`bfloorMod`), `Max`, `Min` (`bmax`, `bmin`), `Sign` (`bsign`), `Power`
 (`bpow`), `Factorial` (`bfactorial`), `Binomial`, `Choose`, `GCD`, `LCM`
-(`bbinomial`, `bgcd`, `blcm`, rows of the integer lane only), the comparisons,
-`And`, `Or`, `Not`, `If`, `Which`, `Block`, `Sum` and `Product` with integer
-bounds, `List`, `Range`, `Length`, `At` (`bat`), `Sort` (`bsort`), `Map`,
-`Filter`, `Reduce`, `ReplaceAt` (`bwix`), `Loop`, user functions with integer
-parameters (declared, as `(integer) -> integer`), and a root function literal
-with integer parameters. A closed node is the exact value of `evaluate()` (`N()`
-of `2^70 + 1` is rounded); a closed node whose value is not an integer
-(`Mod(5, 0)`, `(−1)!`) is lowered as written, so its helper throws the pole
-where it is evaluated.
+(`bbinomial`, `bgcd`, `blcm`, rows of the integer lane only), `BitAnd`, `BitOr`,
+`BitXor`, `BitNot` (the `bigint` operators), `BitShiftLeft`, `BitShiftRight`
+(`bshiftLeft`, `bshiftRight`), the comparisons, `And`, `Or`, `Not`, `If`,
+`Which`, `Block`, `Sum` and `Product` with integer bounds, `List`, `Range`,
+`Length`, `At` (`bat`), `Sort` (`bsort`), `Map`, `Filter`, `Reduce`, `ReplaceAt`
+(`bwix`), `Loop`, user functions with integer parameters (declared, as
+`(integer) -> integer`), and a root function literal with integer parameters. A
+closed node is the exact value of `evaluate()` (`N()` of `2^70 + 1` is rounded);
+a closed node whose value is not an integer (`Mod(5, 0)`, `(−1)!`) is lowered as
+written, so its helper throws the pole where it is evaluated.
 
 Every value is an integer or a boolean, also a loop index, a list index and a
 length: a loop counts with a `bigint` counter, and the code converts with

@@ -27,7 +27,8 @@ import {
   estimatedBinomialDigits,
   estimatedFactorialDigits,
 } from '../numerics/special-functions.js';
-import { integerDigitCount } from '../numerics/bigint.js';
+import { integerDigitCount, shiftBits } from '../numerics/bigint.js';
+import { bitLength } from '../../big-decimal/utils.js';
 
 /**
  * Thrown by a bigint helper at a pole. `value` is the `number` that the
@@ -140,6 +141,36 @@ export function bpow(a: bigint, e: bigint): bigint {
   if (!(digits <= MAX_EXACT_DIGITS))
     throw sizeLimitError(`Power(${String(a)}, ${String(e)})`, digits);
   return a ** e;
+}
+
+// ---------------------------------------------------------------------------
+// Bit shifts
+// ---------------------------------------------------------------------------
+
+/**
+ * `BitShiftLeft(a, k)`: `⌊a · 2^k⌋`, a shift to the right for `k < 0`, as
+ * the interpreter's (`shiftBits`). A result above `MAX_SHIFT_BITS` bits,
+ * which the interpreter leaves unevaluated, throws a `RangeError`.
+ */
+export function bshiftLeft(a: bigint, k: bigint): bigint {
+  return shift('BitShiftLeft', a, k, k);
+}
+
+/** `BitShiftRight(a, k)`: `BitShiftLeft(a, -k)`. */
+export function bshiftRight(a: bigint, k: bigint): bigint {
+  return shift('BitShiftRight', a, k, -k);
+}
+
+/** `⌊a · 2^left⌋`; the error past the size limit names the operator
+ *  `name` and its operands `a` and `k`. */
+function shift(name: string, a: bigint, k: bigint, left: bigint): bigint {
+  const result = shiftBits(a, left);
+  if (result === undefined)
+    throw sizeLimitError(
+      `${name}(${String(a)}, ${String(k)})`,
+      (bitLength(a) + Number(left)) * Math.log10(2)
+    );
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -338,6 +369,8 @@ export const BIGINT_HELPERS = {
   bfloorMod,
   bremainder,
   bpow,
+  bshiftLeft,
+  bshiftRight,
   babs,
   bsign,
   bmin,

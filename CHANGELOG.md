@@ -153,6 +153,16 @@
 
 ### New Features
 
+- **The bitwise operators `BitAnd`, `BitOr`, `BitXor`, `BitNot`,
+  `BitShiftLeft` and `BitShiftRight` of integers of any size** (CE-3102), in
+  Epsil `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `bitShiftLeft` and
+  `bitShiftRight`. A negative integer is read in two's complement:
+  `bitXor(6, 3)` is `5`, `bitAnd(-1, 255)` is `255`, `bitNot(12)` is `-13`,
+  and `bitShiftRight(-5, 1)` is `-3`. `BitAnd`, `BitOr` and `BitXor` take two
+  or more integers, and each operator applies to each element of a list. They
+  compile to JavaScript, also in the `bigint` mode, so a checksum or a cipher
+  no longer has to work on lists of binary digits.
+
 - **Epsil: a unit literal can have a group of units after the slash**:
   `8.314 J/(mol*K)`.
 

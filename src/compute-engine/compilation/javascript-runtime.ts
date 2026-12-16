@@ -1660,6 +1660,42 @@ export function realPow(a: number, b: number): number {
 }
 
 /**
+ * The bitwise operation `big` of the integers `a` and `b` (`BitAnd`,
+ * `BitOr`, `BitXor`), read in two's complement as the interpreter reads
+ * them: the native 32-bit operator `small` when both fit in 32 bits
+ * (signed, or both unsigned), else
+ * the `bigint` operator, exact for every integer that a double holds. NaN
+ * when an operand is not an integer (NaN or ±∞ after a pole).
+ */
+function bitwise(
+  a: number,
+  b: number,
+  small: (a: number, b: number) => number,
+  big: (a: bigint, b: bigint) => bigint
+): number {
+  if ((a | 0) === a && (b | 0) === b) return small(a, b);
+  // Two unsigned 32-bit operands (a checksum, `0xFFFFFFFF`): the same 32
+  // bits, and a result that is not negative.
+  if (a >>> 0 === a && b >>> 0 === b) return small(a, b) >>> 0;
+  if (!Number.isInteger(a) || !Number.isInteger(b)) return NaN;
+  return Number(big(BigInt(a), BigInt(b)));
+}
+
+/**
+ * `BitShiftLeft(a, k)`: `⌊a · 2^k⌋`, a shift to the right for `k < 0`,
+ * rounded toward -∞ as the interpreter's. A division of an integer by a
+ * power of two below 2^1024 is exact, and past it the result is 0 or -1.
+ * A shift to the left past the doubles is ±∞.
+ */
+function bitShiftLeft(a: number, k: number): number {
+  if (!Number.isInteger(a) || !Number.isInteger(k)) return NaN;
+  if (a === 0) return 0;
+  if (k >= 0) return a * 2 ** k;
+  if (k < -1023) return a < 0 ? -1 : 0;
+  return Math.floor(a / 2 ** -k);
+}
+
+/**
  * The real functions of the profile `ir`, by the name of their IR
  * operation (`_SYS.ir.<name>`); the fold of their row computes them. Each
  * one gives the interpreter's real value within the precision of a double
@@ -1709,6 +1745,32 @@ export const REAL_FUNCTIONS = Object.freeze({
   // that are not integers (`realGcd`, `realLcm`).
   gcd: (a: number, b: number): number => gcd(a, b),
   lcm: (a: number, b: number): number => lcm(a, b),
+  // `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft` and
+  // `BitShiftRight` of integers; NaN for a real that is not an integer.
+  bitand: (a: number, b: number): number =>
+    bitwise(
+      a,
+      b,
+      (x, y) => x & y,
+      (x, y) => x & y
+    ),
+  bitor: (a: number, b: number): number =>
+    bitwise(
+      a,
+      b,
+      (x, y) => x | y,
+      (x, y) => x | y
+    ),
+  bitxor: (a: number, b: number): number =>
+    bitwise(
+      a,
+      b,
+      (x, y) => x ^ y,
+      (x, y) => x ^ y
+    ),
+  bitnot: (a: number): number => (Number.isInteger(a) ? -a - 1 : NaN),
+  bitshiftleft: (a: number, k: number): number => bitShiftLeft(a, k),
+  bitshiftright: (a: number, k: number): number => bitShiftLeft(a, -k),
   // The library's special functions and steps, by the kernels of the
   // interpreter. Where the interpreter's value of real operands is not real
   // (`CosIntegral(-1)`, `EllipticK(2)`), NaN.

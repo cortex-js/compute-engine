@@ -4,8 +4,10 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
   OperandDescriptor,
+  OperatorDefinition,
   SymbolDefinitions,
 } from '../global-types.js';
+import { shiftBits } from '../numerics/bigint.js';
 import { asRational, toBigint } from '../boxed-expression/numerics.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { dividesByForm } from '../boxed-expression/operand-facts.js';
@@ -593,6 +595,49 @@ function baseResidue(a: Expression, m: bigint): bigint | null {
   if (inverse === null) return null;
   const p = ((BigInt(q[0]) % m) + m) % m;
   return (p * inverse) % m;
+}
+
+/** The values of operands that are all integers, or `undefined`.
+ *  `toBigint` alone rounds a non-integer (`2.5` to `3`). */
+function integerOperands(ops: ReadonlyArray<Expression>): bigint[] | undefined {
+  const values: bigint[] = [];
+  for (const op of ops) {
+    const v = op.isInteger === true ? toBigint(op) : null;
+    if (v === null) return undefined;
+    values.push(v);
+  }
+  return values;
+}
+
+/** The definition of the bitwise operation `op` of two or more integers. */
+function bitwiseFold(
+  name: 'BitAnd' | 'BitOr' | 'BitXor',
+  op: (a: bigint, b: bigint) => bigint,
+  description: string,
+  example: string
+): OperatorDefinition {
+  return {
+    description,
+    keywords: ['bitwise', 'binary'],
+    signature: '(broadcastable<integer>, broadcastable<integer>+) -> integer',
+    parameters: [
+      {
+        description:
+          'An integer; a negative one is read in two’s complement, with infinitely many leading 1 bits.',
+        sample: '12',
+      },
+      {
+        description: `A further integer, combined with the result of the integers before it by \`${name}\`.`,
+        sample: '10',
+      },
+    ],
+    examples: [example],
+    evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+      const values = integerOperands(ops);
+      if (values === undefined) return undefined;
+      return ce.number(values.reduce(op));
+    }),
+  };
 }
 
 /**
@@ -1774,6 +1819,92 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         const r = ce.number([p, q]);
         return floatIfFloatOperand(termOps, numericApproximation ? r.N() : r);
       },
+    },
+
+    BitAnd: bitwiseFold(
+      'BitAnd',
+      (a, b) => a & b,
+      'Return the bitwise AND of two or more integers: a bit of the result is 1 when that bit is 1 in every integer. A negative integer is read in two’s complement.',
+      'BitAnd(12, 10)  // 8'
+    ),
+
+    BitOr: bitwiseFold(
+      'BitOr',
+      (a, b) => a | b,
+      'Return the bitwise OR of two or more integers: a bit of the result is 1 when that bit is 1 in at least one integer. A negative integer is read in two’s complement.',
+      'BitOr(12, 10)  // 14'
+    ),
+
+    BitXor: bitwiseFold(
+      'BitXor',
+      (a, b) => a ^ b,
+      'Return the bitwise exclusive OR of two or more integers: a bit of the result is 1 when that bit is 1 in an odd number of the integers. A negative integer is read in two’s complement.',
+      'BitXor(12, 10)  // 6'
+    ),
+
+    BitNot: {
+      description:
+        'Return the bitwise NOT of an integer `n`: each bit of its two’s complement is inverted, which gives `-n - 1`.',
+      keywords: ['bitwise', 'binary', 'complement'],
+      signature: '(broadcastable<integer>) -> integer',
+      parameters: [
+        {
+          description: 'The integer whose bits are inverted.',
+          sample: '12',
+        },
+      ],
+      examples: ['BitNot(12)  // -13'],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        return ce.number(~values[0]);
+      }),
+    },
+
+    BitShiftLeft: {
+      description:
+        'Return the integer `n` shifted `k` bits to the left: `n · 2^k`. A negative `k` shifts to the right, as `BitShiftRight(n, -k)`.',
+      keywords: ['bitwise', 'binary', 'shift'],
+      signature:
+        '(n: broadcastable<integer>, k: broadcastable<integer>) -> integer',
+      parameters: {
+        n: { description: 'The integer to shift.', sample: '3' },
+        k: {
+          description:
+            'The number of bits; a negative number shifts to the right.',
+          sample: '4',
+        },
+      },
+      examples: ['BitShiftLeft(3, 4)  // 48'],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        const result = shiftBits(values[0], values[1]);
+        return result === undefined ? undefined : ce.number(result);
+      }),
+    },
+
+    BitShiftRight: {
+      description:
+        'Return the integer `n` shifted `k` bits to the right: `n / 2^k` rounded toward negative infinity, so that a negative `n` stays negative (`BitShiftRight(-5, 1)` is -3). A negative `k` shifts to the left, as `BitShiftLeft(n, -k)`.',
+      keywords: ['bitwise', 'binary', 'shift'],
+      signature:
+        '(n: broadcastable<integer>, k: broadcastable<integer>) -> integer',
+      parameters: {
+        n: { description: 'The integer to shift.', sample: '48' },
+        k: {
+          description:
+            'The number of bits; a negative number shifts to the left.',
+          sample: '4',
+        },
+      },
+      examples: ['BitShiftRight(48, 4)  // 3', 'BitShiftRight(-5, 1)  // -3'],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        const result = shiftBits(values[0], -values[1]);
+        return result === undefined ? undefined : ce.number(result);
+      }),
     },
 
     IntegerDigits: {
