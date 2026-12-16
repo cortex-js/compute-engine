@@ -6,6 +6,8 @@ import { packTensor } from '../../../src/compute-engine/boxed-expression/tensor-
 import { makeTensor } from '../../../src/compute-engine/tensor/tensors';
 import { getSupertype } from '../../../src/compute-engine/tensor/tensor-fields';
 import { isSubtype } from '../../../src/common/type/subtype';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import { withoutUnreadLocals } from '../../utils';
 
 const v2_n: Expression = ['List', 7, 11];
 
@@ -4031,9 +4033,9 @@ describe('Dot / Cross', () => {
       eng.popScope();
     });
 
-    it('keeps the matrix product typed value (not number)', () => {
+    it('types the matrix product as a matrix (not number)', () => {
       const e = ce.expr(['Dot', m, m]);
-      expect(e.type.toString()).toBe('value');
+      expect(e.type.toString()).toBe('matrix<integer^(2x2)>');
     });
   });
 });
@@ -5430,5 +5432,113 @@ describe('DOT OF TWO EMPTY VECTORS (CE-220)', () => {
     expect(dot.evaluate().toString()).toBe('[]');
     const compiled = compile(dot) as any;
     expect(compiled.run({ P: [], Q: [] })).toEqual([]);
+  });
+});
+
+//
+// CE-3080: the product of a matrix by a matrix or by a vector has the type
+// of a matrix or of a vector, as `MatrixMultiply` has (`matrixProductType()`
+// in `library/linear-algebra.ts`). With the type `value`,
+// `inverse(dot(a, b))` was refused before the program ran.
+//
+
+function runEpsil(source: string): { value: unknown; diagnostics: string[] } {
+  const engine = new ComputeEngine();
+  const { value, diagnostics } = executeEpsil(engine, source);
+  return {
+    value: value.json,
+    diagnostics: withoutUnreadLocals(diagnostics).map((d) =>
+      d.message.map(String).join(' ')
+    ),
+  };
+}
+
+describe('CE-3080: THE TYPE OF A MATRIX PRODUCT WRITTEN `Dot`', () => {
+  const M: Expression = ['List', ['List', 2, 1], ['List', 1, 3]];
+
+  test('matrices of known extents', () => {
+    const ce = new ComputeEngine();
+    expect(ce.box(['Dot', M, M]).type.toString()).toBe('matrix<integer^(2x2)>');
+    expect(ce.box(['Dot', M, ['List', 1, 2]]).type.toString()).toBe(
+      'vector<integer^2>'
+    );
+    expect(ce.box(['Dot', ['List', 1, 2], M]).type.toString()).toBe(
+      'vector<integer^2>'
+    );
+  });
+
+  test('inner extents that are not equal keep the wide type', () => {
+    const ce = new ComputeEngine();
+    const R: Expression = ['List', ['List', 1, 2, 3], ['List', 4, 5, 6]];
+    const e = ce.box(['Dot', R, R]);
+    expect(e.type.toString()).toBe('value');
+    expect(e.evaluate().toString()).toContain('incompatible-dimensions');
+  });
+
+  test('a list of lists of numbers is a matrix of unknown extents', () => {
+    const ce = new ComputeEngine();
+    ce.declare('a', 'list<list<number>>');
+    ce.declare('b', 'list<list<real>>');
+    ce.declare('v', 'list<number>');
+    ce.declare('n', 'matrix');
+    expect(ce.box(['Dot', 'a', 'a']).type.toString()).toBe('matrix');
+    expect(ce.box(['Dot', 'b', 'b']).type.toString()).toBe('matrix<real>');
+    expect(ce.box(['Dot', 'a', 'v']).type.toString()).toBe('vector');
+    expect(ce.box(['Dot', 'v', 'b']).type.toString()).toBe('vector');
+    expect(ce.box(['Dot', 'n', 'n']).type.toString()).toBe('matrix');
+    // `MatrixMultiply` gives the same type.
+    expect(ce.box(['MatrixMultiply', 'n', 'n']).type.toString()).toBe('matrix');
+    expect(ce.box(['MatrixMultiply', 'b', 'b']).type.toString()).toBe(
+      'matrix<real>'
+    );
+    expect(ce.box(['Inverse', ['Dot', 'a', 'a']]).isValid).toBe(true);
+  });
+
+  test('the product of a ragged list is an error', () => {
+    const ce = new ComputeEngine();
+    ce.declare('r', 'list<list<number>>');
+    ce.assign('r', ce.box(['List', ['List', 1, 2], ['List', 3]]));
+    const e = ce.box(['Dot', 'r', 'r']);
+    expect(e.type.toString()).toBe('matrix');
+    expect(e.evaluate().type.toString()).toBe('error');
+  });
+
+  test('a list of points keeps the type of its broadcast', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Dot',
+      ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
+      ['Tuple', 1, 1],
+    ]);
+    expect(e.type.toString()).toBe('list<integer>');
+    expect(e.evaluate().toString()).toBe('[3,7]');
+  });
+
+  test('Epsil: the inverse of a product of two matrices', () => {
+    expect(
+      runEpsil('let m = [[2, 1], [1, 3]]\ninverse(dot(transpose(m), m))')
+    ).toEqual({
+      value: [
+        'List',
+        ['List', ['Rational', 2, 5], ['Rational', -1, 5]],
+        ['List', ['Rational', -1, 5], ['Rational', 1, 5]],
+      ],
+      diagnostics: [],
+    });
+  });
+
+  test('Epsil: a quadratic form', () => {
+    expect(
+      runEpsil('let m = [[2, 1], [1, 3]]\nlet w = [1, 2]\ndot(w, dot(m, w))')
+    ).toEqual({ value: 18, diagnostics: [] });
+    expect(
+      runEpsil('let m = [[2, 1], [1, 3]]\nlet w = [1, 2]\ndot(dot(w, m), w)')
+    ).toEqual({ value: 18, diagnostics: [] });
+  });
+
+  test('Epsil: the determinant of a product of a matrix and a literal', () => {
+    expect(
+      runEpsil('let m = [[1, 2], [3, 4]]\ndet(dot(m, [[0, 1], [1, 0]]))')
+    ).toEqual({ value: 2, diagnostics: [] });
   });
 });

@@ -48,11 +48,11 @@ function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
 // --- Netlist ---------------------------------------------------------------
 
 type element = resistor(name: string, a: integer, b: integer, r: number)
-| capacitor(name: string, a: integer, b: integer, c: number)
-| inductor(name: string, a: integer, b: integer, l: number)
-| vsource(name: string, a: integer, b: integer, v: number)
-| isource(name: string, a: integer, b: integer, i: number)
-| diode(name: string, a: integer, b: integer, is: number, vt: number)
+  | capacitor(name: string, a: integer, b: integer, c: number)
+  | inductor(name: string, a: integer, b: integer, l: number)
+  | vsource(name: string, a: integer, b: integer, v: number)
+  | isource(name: string, a: integer, b: integer, i: number)
+  | diode(name: string, a: integer, b: integer, is: number, vt: number)
 
 // SPICE scale suffixes (case-insensitive, so `m` is milli and `meg` is mega)
 const suffixes = {
@@ -114,7 +114,11 @@ function parseNetlist(text: string) -> list<element> {
 //   laplace(s)    the same with a symbolic s
 //   tran(h, x)    backward Euler with step h; x holds the previous solution
 //   newton(x)     a diode linearized around the previous iterate x
-type analysis = dcOp | ac(w: real) | laplace(s: any) | tran(h: real, x: list) | newton(x: list)
+type analysis = dcOp
+  | ac(w: real)
+  | laplace(s: any)
+  | tran(h: real, x: list)
+  | newton(x: list)
 
 function hasBranch(e: element) -> boolean { e is vsource or e is inductor }
 
@@ -686,7 +690,14 @@ check("step: DC gain", evalTf(T, 0), 1)
 
 // --- Discrete PID on a first-order plant ---------------------------------------------
 
-type pid = object{kp: real, ki: real, kd: real, dt: real, integ: real, prev: real}
+type pid = object{
+  kp: real,
+  ki: real,
+  kd: real,
+  dt: real,
+  integ: real,
+  prev: real
+}
 
 function pidStep(c: pid, e: real) state -> real {
   c.integ = c.integ + e * c.dt

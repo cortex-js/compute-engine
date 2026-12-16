@@ -339,11 +339,14 @@ function fixedSince(all, closedText) {
 
 /**
  * The status files that `scripts/roadmap-batch.mjs` writes, one per batch
- * (see its header): every batch whose process is alive and that has not
- * ended, then the last one that ended or stopped. `alive` is false for a
- * batch that ended, and for one whose process is gone without an end time
- * (it stopped before the end).
+ * (see its header): every batch that runs, then the last one that ended or
+ * stopped. `alive` is false for a batch that ended, and for one that stopped
+ * before the end: its process is gone, or its status file is older than
+ * `BATCH_STALE_MS`. A running batch writes the file once a minute, and the
+ * process id alone is not enough, because the system gives the id of an ended
+ * process to a new one.
  */
+const BATCH_STALE_MS = 5 * 60_000;
 const BATCH_DIR = path.join(
   os.homedir(),
   '.local',
@@ -364,7 +367,10 @@ function batches() {
   for (const n of names) {
     try {
       const b = JSON.parse(fs.readFileSync(path.join(BATCH_DIR, n), 'utf8'));
-      b.alive = !b.finished && processAlive(b.pid);
+      b.alive =
+        !b.finished &&
+        Date.now() - Date.parse(b.updated) < BATCH_STALE_MS &&
+        processAlive(b.pid);
       list.push(b);
     } catch {}
   }

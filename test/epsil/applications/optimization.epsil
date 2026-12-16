@@ -46,7 +46,8 @@ function checkTrue(name: string, cond) scope console {
 }
 
 /// The result of an iterative method, as scipy's OptimizeResult.success.
-type outcome = converged(x: any, iterations: integer) | gaveUp(reason: string, last: any)
+type outcome = converged(x: any, iterations: integer)
+  | gaveUp(reason: string, last: any)
 
 /// The point of a converged result, or NaN.
 solution(r: outcome) = match r {

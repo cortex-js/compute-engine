@@ -598,7 +598,10 @@ checkNear(
 // The direct method: with propensities a_j(x), wait an exponential time of
 // rate a0 = sum a_j, then fire reaction j with probability a_j / a0.
 
-type channel = record{propensity: (list<integer>) -> number, change: list<integer>}
+type channel = record{
+  propensity: (list<integer>) -> number,
+  change: list<integer>
+}
 function channel(propensity: (list<integer>) -> number, change: list<integer>) {
   {propensity, change}
 }

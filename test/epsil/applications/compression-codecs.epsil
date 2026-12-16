@@ -20,7 +20,7 @@ function check(name: string, actual, expected) scope console {
   if match actual == expected {
     true => true
     _ => false
-  }  {
+  } {
     passed = passed + 1
   } else {
     failures = [...failures, name]
@@ -31,7 +31,7 @@ function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if match abs(N(actual) - N(expected)) <= tol {
     true => true
     _ => false
-  }  {
+  } {
     passed = passed + 1
   } else {
     failures = [...failures, name]
@@ -113,7 +113,8 @@ check("RLE run count of abracadabra", length(rleEncode(bytes(abra))), 11)
 // Huffman coding with canonical codes
 // ---------------------------------------------------------------------------
 
-type htree = leaf(sym: integer, w: integer) | branch(l: htree, r: htree, w: integer)
+type htree = leaf(sym: integer, w: integer)
+  | branch(l: htree, r: htree, w: integer)
 
 weight(t: htree) = match t {
   leaf(_, w) => w
@@ -646,7 +647,11 @@ check(
 // All codecs as values: one round-trip table
 // ---------------------------------------------------------------------------
 
-type codec = record{name: string, enc: (list<integer>) -> any, dec: (any) -> list<integer>}
+type codec = record{
+  name: string,
+  enc: (list<integer>) -> any,
+  dec: (any) -> list<integer>
+}
 function codec(name: string, enc, dec) { {name, enc, dec} }
 
 let codecs = [

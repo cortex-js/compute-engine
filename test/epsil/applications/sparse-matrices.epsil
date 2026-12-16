@@ -83,7 +83,13 @@ protocol LinearOperator {
   function size(self: Self) -> integer
 }
 
-type CSR = record{m: integer, n: integer, indptr: list<integer>, indices: list<integer>, data: list<number>} is LinearOperator {
+type CSR = record{
+  m: integer,
+  n: integer,
+  indptr: list<integer>,
+  indices: list<integer>,
+  data: list<number>
+} is LinearOperator {
   function apply(self: CSR, x: list<number>) -> list<number> {
     [
       sum([
@@ -271,7 +277,8 @@ check(
 // They stop when ||b - A x|| <= tol ||b||. The result says whether the
 // iteration converged.
 
-type Outcome = converged(x: list<number>, iterations: integer) | stopped(x: list<number>, iterations: integer)
+type Outcome = converged(x: list<number>, iterations: integer)
+  | stopped(x: list<number>, iterations: integer)
 
 residualNorm(A: CSR, x, b) = vnorm(b - apply(A, x))
 

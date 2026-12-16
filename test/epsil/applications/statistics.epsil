@@ -118,6 +118,10 @@ check("median agrees with the library", medianOf(a), median(a))
 checkNear("percentile 25", percentile(a, 25), 5.15)
 checkNear("percentile 75", percentile(a, 75), 5.975)
 checkNear("percentile 90", percentile(a, 90), 6.11)
+// np.quantile(a, 0.25), (a, 0.75), (a, 0.9): the library uses the same rule
+checkNear("library quantile 25", quantile(a, 0.25), 5.15)
+checkNear("library quantile 75", quantile(a, 0.75), 5.975)
+checkNear("library quantile 90", quantile(a, 0.9), 6.11)
 // The library's quartiles use the Moore-McCabe hinges: the medians of the
 // lower and upper halves (5 values each here), so Q1 = 5.1 and Q3 = 6.0.
 check("library quartiles (Moore-McCabe)", quartiles(a), (5.1, 5.65, 6.0))
@@ -265,11 +269,11 @@ checkNear(
 // ---------------------------------------------------------------------------
 
 type dist = gauss(mu: real, sigma: real)
-| tdist(nu: real)
-| chi2(k: real)
-| fdist(d1: real, d2: real)
-| binom(n: integer, p: real)
-| pois(lambda: real)
+  | tdist(nu: real)
+  | chi2(k: real)
+  | fdist(d1: real, d2: real)
+  | binom(n: integer, p: real)
+  | pois(lambda: real)
 
 /// Cumulative distribution function, each family reduced to erfc, P or I
 function cdfOf(d: dist, x: real) -> real {
@@ -702,4 +706,4 @@ let ys = map(density, grid)
 checkNear("KDE integrates to 1", (sum(ys) - (ys[1] + ys[-1]) / 2) / 50, 1, 1e-6)
 
 "{passed} passed, {length(failures)} failed"
-// ➔ "87 passed, 0 failed"
+// ➔ "90 passed, 0 failed"

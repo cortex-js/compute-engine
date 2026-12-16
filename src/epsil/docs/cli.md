@@ -309,7 +309,10 @@ style has no options:
   (a long string, a comment).
 - `^` and `..` are written tight (`x^2`, `1..10`); every other infix operator
   has a space on each side (`1 / k`, `2 * x`). A type keeps its spelling
-  (`list<real>`).
+  (`list<real>`). A type written on several lines is put on one line. A type
+  declaration that does not fit has each field of its record type on a line,
+  with no comma after the last field, or each variant of its sum type on a
+  line that starts with `|`. A field whose type is a record stays on one line.
 - A list, a tuple or an argument list that does not fit has one element per
   line and a trailing comma. A list of literals (numbers, strings, names, and
   lists or tuples of them) fills each line instead. When the last argument of

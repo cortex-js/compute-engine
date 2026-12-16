@@ -1124,6 +1124,27 @@ match z {
 }
 ```
 
+A chain of `+`, `*`, `and` or `or` is one pattern with one operand for each
+term, because the subject is one sum, product or connective: `a + b + c`
+matches a sum of three terms, and `a + b` does not match it. To match a sum
+with any number of terms, bind the other terms with `...`:
+
+```epsil
+match x + y + z {
+  a + b => [a, b]
+  a + b + c => [a, b, c]
+  _ => []
+}
+// ➔ [x, y, z]
+```
+
+```epsil
+match x + y + z {
+  a + ...rest => rest
+}
+// ➔ y + z
+```
+
 A call pattern names its operator as an expression does: a library spelling
 is the library operator, so `sin(a)` matches `sin(1)` and `set(a, b)` matches
 a set of two elements, and a function of the program with the same name

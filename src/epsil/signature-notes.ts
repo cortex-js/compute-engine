@@ -445,12 +445,14 @@ function argumentClause(
     default:
       // `incompatible-type`: the message already says which type was expected
       // and which arrived, so the note only has to say which parameter that
-      // was. A parameter of type `any` admits every value, so its signature
-      // does not explain the error (the domain of a loop clause,
-      // `Element(i, n)` with `n = 5`), and there is no note.
+      // was. It says "parameter", not "argument": the type it shows is the
+      // type of the parameter, not of the argument that did not fit. A
+      // parameter of type `any` admits every value, so its signature does
+      // not explain the error (the domain of a loop clause, `Element(i, n)`
+      // with `n = 5`), and there is no note.
       return param === undefined || param.type === 'any'
         ? undefined
-        : `; argument ${index} is \`${elementText(param)}\``;
+        : `; parameter ${index} is \`${elementText(param)}\``;
   }
 }
 

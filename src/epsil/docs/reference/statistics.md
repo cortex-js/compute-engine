@@ -631,10 +631,10 @@ populationVariance([1, 2, 3, 4])
 
 MathJSON `Quantile` · `(collection<number> | distribution, broadcastable<real<0..1>>) -> nan | real | signed_infinity`
 
-- argument 1 — The distribution, or a collection of numbers whose empirical quantile agrees with `Quartiles` at 1/4, 1/2 and 3/4. Sample: `normalDistribution(0, 1)`.
+- argument 1 — The distribution, or a collection of numbers, whose quantile interpolates linearly between two sorted data (method 7 of Hyndman and Fan). Sample: `normalDistribution(0, 1)`.
 - argument 2 — The probability p, from 0 to 1; 0 and 1 give the ends of the support, or the least and the greatest datum. Sample: `0.975`.
 
-Quantile (inverse CDF): the least x with CDF(x) ≥ p, for p in [0, 1]. The first argument may also be a data collection, in which case the empirical quantile is returned. A list of probabilities returns one quantile per probability for the same sample or distribution.
+Quantile (inverse CDF) of a distribution: the least x with CDF(x) ≥ p, for p in [0, 1]. The first argument may also be a data collection. The quantile of n sorted data x₁ ≤ … ≤ xₙ then interpolates linearly between two of them: with h = (n − 1)·p + 1, it is x_⌊h⌋ + (h − ⌊h⌋)·(x_⌊h⌋₊₁ − x_⌊h⌋). This is method 7 of Hyndman and Fan, the default of numpy, R and Julia. At p = 1/2 it is the median. At 1/4 and 3/4 it can differ from `quartiles`, which takes the medians of the two halves of the data. A list of probabilities returns one quantile per probability for the same sample or distribution.
 
 ```epsil
 quantile(normalDistribution(0, 1), 0.975)
@@ -642,8 +642,13 @@ quantile(normalDistribution(0, 1), 0.975)
 ```
 
 ```epsil
+quantile([1, 2, 3, 4], [0.1, 0.5, 0.9])
+// ➔ [1.3,2.5,3.7]
+```
+
+```epsil
 quantile([1, 2, 3, 4, 5], 1/4)
-// ➔ 3/2
+// ➔ 2
 ```
 
 ```epsil
@@ -657,7 +662,7 @@ MathJSON `Quartiles` · `((collection<number> | number)+) -> tuple<lower: nan | 
 
 - arguments 1, … — The data, as collections or single numbers that form one sample; no data gives a triple of `NaN`. Sample: `[1, 2, 3, 4, 5]`.
 
-Lower quartile, median, and upper quartile of a collection. Uses the Moore–McCabe (exclusive-hinges) convention: the sample is split at its median, and Q1/Q3 are the medians of the lower/upper halves with the overall median excluded from both halves when the sample size is odd.
+Lower quartile, median, and upper quartile of a collection. Uses the Moore–McCabe (exclusive-hinges) convention: the sample is split at its median, and Q1/Q3 are the medians of the lower/upper halves with the overall median excluded from both halves when the sample size is odd. `quantile` at 1/4 and 3/4 can differ: it interpolates linearly between two data (method 7 of Hyndman and Fan).
 
 ```epsil
 quartiles([1, 2, 3, 4, 5])

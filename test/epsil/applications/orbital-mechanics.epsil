@@ -218,9 +218,20 @@ checkVec(
 // 4. Classical orbital elements
 // ---------------------------------------------------------------------------
 
-type alias elements = record{p: real, a: real, ecc: real, inc: real, raan: real, argp: real, nu: real}
+type alias elements = record{
+  p: real,
+  a: real,
+  ecc: real,
+  inc: real,
+  raan: real,
+  argp: real,
+  nu: real
+}
 
-type conic = circle(r: real) | ellipse(a: real, ecc: real) | parabola(p: real) | hyperbola(a: real, ecc: real)
+type conic = circle(r: real)
+  | ellipse(a: real, ecc: real)
+  | parabola(p: real)
+  | hyperbola(a: real, ecc: real)
 
 function shapeOf(o: elements) -> conic {
   if o.ecc < 1e-10 {
@@ -625,7 +636,14 @@ checkNear("Jacobi constant conserved", jacobi(s3end), jacobi(s3), 1e-7)
 // 10. Time: Julian dates and sidereal time
 // ---------------------------------------------------------------------------
 
-type alias epoch = record{year: integer, month: integer, day: integer, hour: integer, minute: integer, second: real}
+type alias epoch = record{
+  year: integer,
+  month: integer,
+  day: integer,
+  hour: integer,
+  minute: integer,
+  second: real
+}
 
 /// Julian date of a Gregorian calendar date, 1900-2100 (Vallado, algorithm 14).
 function julianDate(t: epoch) -> real {

@@ -38,8 +38,12 @@ function check(name: string, actual, expected) scope console {
 // ---------------------------------------------------------------------------
 
 /// A JSON value. An object keeps its members in source order.
-type json = jnull | jbool(b: boolean) | jnum(n: number) | jstr(s: string)
-| jarr(items: list<json>) | jobj(members: list<tuple<string, json>>)
+type json = jnull
+  | jbool(b: boolean)
+  | jnum(n: number)
+  | jstr(s: string)
+  | jarr(items: list<json>)
+  | jobj(members: list<tuple<string, json>>)
 
 /// A cursor over the characters of a source text, advanced in place.
 type Cursor = object{cs: list<character>, pos: integer}
@@ -689,7 +693,9 @@ function inline(s: string) -> string {
 }
 
 /// A block of Markdown: a heading, a list or a paragraph.
-type block = heading(level: integer, text: string) | bullets(items: list<string>) | para(text: string)
+type block = heading(level: integer, text: string)
+  | bullets(items: list<string>)
+  | para(text: string)
 
 function blocks(md: string) -> list<block> {
   let out = []
@@ -980,8 +986,8 @@ check("regex durations in ms", durations, [30000, 1250])
 // ---------------------------------------------------------------------------
 
 type arg = flag(long: string, short: string)
-| option(long: string, short: string, default: string | integer)
-| positional(name: string, many: boolean)
+  | option(long: string, short: string, default: string | integer)
+  | positional(name: string, many: boolean)
 
 let spec = [
   flag("verbose", "v"),

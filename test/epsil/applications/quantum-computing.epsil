@@ -106,7 +106,9 @@ check("shape of a tensor product", shape(kron(gI, kron(gX, gH))), (8, 8))
 // 2. Circuits: a gate sum type and a circuit object
 // ---------------------------------------------------------------------------
 
-type gate = single(q: integer, m: list) | controlled(c: integer, t: integer, m: list) | swapGate(a: integer, b: integer)
+type gate = single(q: integer, m: list)
+  | controlled(c: integer, t: integer, m: list)
+  | swapGate(a: integer, b: integer)
 
 type Circuit = object{n: integer, ops: list}
 
@@ -412,7 +414,9 @@ checkNear("phase estimation probabilities sum to 1", sum(pe3), 1, 1e-12)
 // 9. Noise channels (Kraus operators)
 // ---------------------------------------------------------------------------
 
-type channel = depolarizing(p: real) | amplitudeDamping(gamma: real) | phaseDamping(lambda: real)
+type channel = depolarizing(p: real)
+  | amplitudeDamping(gamma: real)
+  | phaseDamping(lambda: real)
 
 function kraus(ch: channel) -> list {
   match ch {

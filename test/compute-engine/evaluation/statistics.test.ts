@@ -508,29 +508,93 @@ describe('PolynomialFit', () => {
 });
 
 describe('empirical Quantile', () => {
-  test('agrees with Quartiles and Median (odd-length data)', () => {
-    const xs = L([1, 2, 3, 4, 5]);
-    const [q1, q2, q3] = ce
-      .box(['Quartiles', xs])
-      .evaluate()
-      .ops!.map((x) => x.toString());
-    expect(ce.box(['Quantile', xs, ['Rational', 1, 4]]).evaluate().toString()).toBe(q1);
-    expect(ce.box(['Quantile', xs, ['Rational', 1, 2]]).evaluate().toString()).toBe(q2);
-    expect(ce.box(['Quantile', xs, ['Rational', 3, 4]]).evaluate().toString()).toBe(q3);
-    expect(ce.box(['Quantile', xs, ['Rational', 1, 2]]).evaluate().toString()).toBe(
-      ce.box(['Median', xs]).evaluate().toString()
+  // Method 7 of Hyndman and Fan, the default of `numpy.quantile`:
+  //   np.quantile([1, 2, 3, 4], [0.1, 0.3, 0.5, 0.9]) → [1.3, 1.9, 2.5, 3.7]
+  //   np.quantile(np.arange(1, 21), 0.1) → 2.9
+  //   np.quantile(NX, [0.25, 0.75]) → [2.65, 5.1]
+  test('interpolates linearly between the sorted data (numpy default)', () => {
+    const q = ce
+      .box(['Quantile', L([4, 1, 3, 2]), L([0.1, 0.3, 0.5, 0.9])])
+      .evaluate();
+    expect(q.ops!.map((x) => x.re)).toEqual([1.3, 1.9, 2.5, 3.7]);
+    const r = Array.from({ length: 20 }, (_, i) => i + 1);
+    expect(ce.box(['Quantile', L(r), 0.1]).evaluate().re).toBeCloseTo(2.9, 14);
+    const nx = ce.box(['Quantile', L(NX), L([0.25, 0.75])]).N();
+    expect(nx.ops![0].re).toBeCloseTo(2.65, 14);
+    expect(nx.ops![1].re).toBeCloseTo(5.1, 14);
+  });
+
+  test('is the median at 1/2, and differs from Quartiles at 1/4 and 3/4', () => {
+    for (const xs of [L([1, 2, 3, 4, 5]), L([1, 2, 3, 4, 5, 6])])
+      expect(
+        ce.box(['Quantile', xs, ['Rational', 1, 2]]).evaluate().toString()
+      ).toBe(ce.box(['Median', xs]).evaluate().toString());
+    const quartile = (xs: any, n: number) =>
+      ce.box(['Quantile', xs, ['Rational', n, 4]]).evaluate().toString();
+    // `Quartiles` (Moore–McCabe) gives (3/2, 3, 9/2) and (2, 7/2, 5).
+    expect([1, 3].map((n) => quartile(L([1, 2, 3, 4, 5]), n))).toEqual([
+      '2',
+      '4',
+    ]);
+    expect([1, 3].map((n) => quartile(L([1, 2, 3, 4, 5, 6]), n))).toEqual([
+      '9/4',
+      '19/4',
+    ]);
+  });
+
+  test('a rank just below an order statistic takes the datum below it', () => {
+    // h = 3·p = 2 − 10⁻²⁰: the weight of x₂ = 10 is 0, so the quantile is
+    // 2 + (1 − 10⁻²⁰)·1. A float floor of h rounds up to 2 and would give
+    // 3 − 7·10⁻²⁰.
+    const p = [
+      'Rational',
+      { num: '199999999999999999999' },
+      { num: '300000000000000000000' },
+    ];
+    expect(
+      ce.box(['Quantile', L([1, 2, 3, 10]), p]).evaluate().toString()
+    ).toBe('299999999999999999999/1e+20');
+    // p = 1 − 10⁻³⁰ is not 1: 10 − 7·10⁻³⁰, not the greatest datum.
+    const q = ce
+      .box(['Quantile', L([1, 2, 3, 10]), ['Subtract', 1, ['Power', 10, -30]]])
+      .evaluate();
+    expect(q.isExact).toBe(true);
+    expect(q.toString()).not.toBe('10');
+  });
+
+  test('an infinite datum next to the rank', () => {
+    const inf = 'PositiveInfinity';
+    const ninf = 'NegativeInfinity';
+    const half = ['Rational', 1, 2];
+    const q = (xs: any[], p: any) =>
+      ce.box(['Quantile', L(xs), p]).evaluate().toString();
+    // At an order statistic the datum is the answer, as for `Median`.
+    expect(q([1, 2, inf], half)).toBe('2');
+    expect(q([ninf, 2, 3], half)).toBe('2');
+    expect(q([1, 2, inf], 0.5)).toBe('2');
+    // Between a datum and an infinity, the infinity.
+    expect(q([1, 2, inf], ['Rational', 3, 4])).toBe('+oo');
+    expect(q([ninf, 2, 3], ['Rational', 1, 4])).toBe('-oo');
+    expect(q([inf, inf, 1], ['Rational', 3, 4])).toBe('+oo');
+    // Between −∞ and +∞, no value.
+    expect(ce.box(['Quantile', L([ninf, inf]), half]).evaluate().isNaN).toBe(
+      true
     );
   });
 
-  test('agrees with Quartiles (even-length data)', () => {
-    const xs = L([1, 2, 3, 4, 5, 6]);
-    const [q1, q2, q3] = ce
-      .box(['Quartiles', xs])
-      .evaluate()
-      .ops!.map((x) => x.toString());
-    expect(ce.box(['Quantile', xs, ['Rational', 1, 4]]).evaluate().toString()).toBe(q1);
-    expect(ce.box(['Quantile', xs, ['Rational', 1, 2]]).evaluate().toString()).toBe(q2);
-    expect(ce.box(['Quantile', xs, ['Rational', 3, 4]]).evaluate().toString()).toBe(q3);
+  test('finite data beyond the double range are sorted and interpolated', () => {
+    // `.re` of each datum is `Infinity`: the sort and the infinity test read
+    // the exact values.
+    const big = (k: number) => ['Multiply', k, ['Power', 10, 400]];
+    const q = (xs: any[], p: any) =>
+      ce.box(['Quantile', L(xs), p]).evaluate().toString();
+    expect(q([big(3), big(1), big(2)], ['Rational', 1, 4])).toBe('15e+399');
+    expect(q([big(2), big(1)], ['Rational', 1, 2])).toBe('15e+399');
+  });
+
+  test('a float p gives a float, also at an order statistic', () => {
+    const q = ce.box(['Quantile', L([1, 2, 3]), 0.5]).evaluate();
+    expect([q.re, q.isExact]).toEqual([2, false]);
   });
 
   test('Quantile maps only the probabilities, even for equally long lists', () => {
@@ -548,25 +612,23 @@ describe('empirical Quantile', () => {
     expect(ce.box(['Quantile', xs, 1]).evaluate().toString()).toBe('9');
   });
 
-  test('exact rational p between anchors yields an exact result', () => {
-    // n = 8: rank(Q1) = 2.5, rank(median) = 4.5; p = 3/8 maps to rank 3.5
-    // → (x₃ + x₄)/2 = 7/2
+  test('exact rational p yields an exact result', () => {
+    // n = 8, p = 3/8: h = 7·3/8 = 21/8, so x₂ + (5/8)·(x₃ − x₂) = 29/8
+    // (0-based ranks).
     expect(
       ce
         .box(['Quantile', L([1, 2, 3, 4, 5, 6, 7, 8]), ['Rational', 3, 8]])
         .evaluate()
         .toString()
-    ).toBe('7/2');
+    ).toBe('29/8');
   });
 
-  test('large-n percentile uses order statistics, not the Q3-max chord', () => {
-    // xs = 1..99 plus a big outlier at 1000. The 90th percentile must land in
-    // the rank-90 region (≈ 90–91); interpolating the anchor VALUES instead
-    // would put it on the Q3–max chord (≈ 75.5 → 1000, i.e. well above 100).
+  test('large-n percentile uses order statistics, not an outlier', () => {
+    // xs = 1..99 plus a big outlier at 1000: h = 99·0.9 = 89.1, so the
+    // 90th percentile is 90 + 0.1·(91 − 90) (np.quantile gives 90.1).
     const big = [...Array.from({ length: 99 }, (_, i) => i + 1), 1000];
     const q90 = ce.box(['Quantile', L(big), 0.9]).N().re;
-    expect(q90).toBeGreaterThan(89);
-    expect(q90).toBeLessThan(92);
+    expect(q90).toBeCloseTo(90.1, 12);
 
     // Monotonicity in p.
     const q80 = ce.box(['Quantile', L(big), 0.8]).N().re;
@@ -899,9 +961,13 @@ describe('One-sample statistics on complex data', () => {
     expect(
       ce.box(['InterquartileRange', L([1, inf, 5])]).evaluate().toString()
     ).toBe('+oo');
+    // At 1/2 the quantile is the median.
     expect(
-      ce.box(['Quantile', L([1, inf, 5]), ['Rational', 1, 2]]).evaluate().isNaN
-    ).toBe(true);
+      ce
+        .box(['Quantile', L([1, inf, 5]), ['Rational', 1, 2]])
+        .evaluate()
+        .toString()
+    ).toBe('5');
   });
 
   test('`~oo` reads as NaN in every univariate head, under BOTH spellings', () => {

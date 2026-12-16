@@ -2,6 +2,16 @@
 
 ### Behavior Changes
 
+- **The quantile of a list of data is now the one of numpy, R and Julia**
+  (CE-3082). `Quantile` of data interpolates linearly between two sorted data
+  (method 7 of Hyndman and Fan): `Quantile([1, 2, 3, 4], [0.1, 0.5, 0.9])` was
+  `[1.2, 2.5, 3.8]` and is now `[1.3, 2.5, 3.7]`, and
+  `Quantile([1, 2, 3, 4, 5], 1/4)` was `3/2` and is now `2`. At 1/2 it is the
+  median, also with an infinite datum: `Quantile([1, +oo, 5], 1/2)` was `NaN`
+  and is now `5`. `Quartiles` keeps its rule, so at 1/4 and 3/4 the two can
+  differ. In Epsil, `let a = [1, 2, 3, 4]; quantile(a, [0.5, 0.9])` no longer
+  reports an `incompatible-type` error for the list of probabilities.
+
 - **Epsil: a function that returns a lazy list gives the elements of that call**
   (CE-3056). With
   `function g() { let keep = [1, 2]; [[r * c for c in keep] for r in keep] }`,
@@ -13,6 +23,14 @@
   `{"a": [1, 4, 9]}`. `Diagonal` and `ConjugateTranspose` accept a matrix that
   is a comprehension of rows, as `Transpose` does, and `Diagonal(1..3)` is now
   the diagonal matrix.
+
+- **`epsil format` breaks a type declaration that does not fit in the margin**
+  (CE-3204). It kept the declaration on one line. Now each field of a record
+  type is on a line, with no comma after the last field, and each variant of
+  a sum type is on a line that starts with `|`:
+  `type analysis = dcOp | ac(w: real) | …` becomes `type analysis = dcOp`,
+  then `  | ac(w: real)` and so on. A field whose type is a record stays on
+  one line.
 
 - **Epsil: a record returned by a function is checked against the declared
   result** (CE-3072). With `type sp = record{n: integer}`, a function declared
@@ -32,12 +50,49 @@
   (CE-3106). With `let vs = [u, v]`, `jacobianMatrix([u^2 * v], vs)` was
   `[[0]]`; it is now `[[2u * v, u^2]]`.
 
+- **`MatrixMultiply` of a matrix of unknown rank or of `number` cells is typed
+  a matrix** (CE-3080). With `m: list<list<real>>` or `m: matrix`,
+  `MatrixMultiply(m, m)` was typed `matrix | number | vector`; it is now
+  `matrix<real>` or `matrix`.
+
+- **Epsil: the note of a type error names the parameter** (CE-3080). For
+  `foo(1, 2)` with `function foo(x: string, n: integer)`, the note said
+  "argument 1 is `x: string`"; it now says "parameter 1 is `x: string`", because
+  the type is the type of the parameter, not of the argument.
+
 ### New Features
 
 - **Epsil: a unit literal can have a group of units after the slash**:
   `8.314 J/(mol*K)`.
 
 ### Resolved Issues
+
+- **An Epsil pattern with three terms matches a sum of three terms**
+  (CE-3172). `match x + y + z { a + b + c => [a, b, c]; _ => [] }` gave `[]`:
+  the pattern `a + b + c` was a sum of two terms, `a + b` and `c`, and the
+  subject is one sum of three terms. A chain of `+`, `*`, `and` or `or` in a
+  pattern is now one sum, product or connective, so the match gives
+  `[x, y, z]`.
+
+- **A computed list is equal to a list of the same values** (CE-3170). With
+  `let c = map(k => integrate(exp(-k * t), (t, 0, Infinity)), [2, 3])`,
+  `c == [1/2, 1/3]` was `false`, although `c` is `[1/2, 1/3]`: the elements of
+  the `map` were computed numerically, and the integrals gave values that
+  differ from `1/3` in the last digit. The elements of a list are now
+  evaluated, then compared one by one, so the comparison is `true`.
+
+- **A point that holds an iterator keeps its type at a `broadcastable` point
+  parameter** (CE-3214). With `n: real` and
+  `f: (broadcastable<tuple<real, real>>) -> real`,
+  `["Comprehension", ["f", ["Tuple", "i", 0]], ["Element", "i", ["Range", 1, "n"]]]`
+  was typed `list | missing`, and the point `missing | tuple`. They are now
+  `list<real>` and `tuple<integer, integer>`.
+
+- **The product of two matrices written `Dot` has the type of a matrix**
+  (CE-3080). With `let m = [[2, 1], [1, 3]]`, `inverse(dot(transpose(m), m))`
+  was refused before the program ran, with ``expected `matrix`, got `value` ``;
+  it is now `[[2/5, -1/5], [-1/5, 1/5]]`. A matrix by a vector is a vector, so
+  `dot(w, dot(m, w))` is accepted too.
 
 - **More functions compile in the `strict` mode when their inferred integer
   result can be `NaN`** (CE-3032). `S(u) = 2 If(u < 1, 1)` has compiled since
@@ -66,6 +121,12 @@
 - **`epsil format` accepts a protocol member whose result type ends with `>`.**
   It refused a program with
   `protocol P { function f(self: Self) -> list<real> }`.
+
+- **`epsil format` accepts a type written on several lines** (CE-3204). It
+  refused the whole program for `type point = record{` … `}` with a field on
+  each line, for a record type with two spaces after a comma, and for a
+  protocol member with its parameters on two lines. Such a type is now put on
+  one line.
 
 - **Epsil: a call can spread a computed list** (CE-3068). `f(...ys)` stayed
   unevaluated when `ys` was a comprehension, a `map` or a range.

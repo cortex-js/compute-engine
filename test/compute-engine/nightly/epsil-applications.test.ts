@@ -23,13 +23,11 @@ const describeNightly = NIGHTLY ? describe : describe.skip;
 const DIR = join(__dirname, '../../epsil/applications');
 const TIMEOUT = 120_000;
 
-/** The programs that the formatter refuses: each has a type on several lines
- * (CE-3204). Remove a name when the formatter accepts the program. */
+/** The programs that the formatter refuses: each has a `match` case that
+ * is a long chain of operators (CE-3223). Remove a name when the formatter
+ * accepts the program. */
 const NOT_FORMATTED = new Set([
-  'bioinformatics.epsil',
   'data-structures.epsil',
-  'monkey-interpreter.epsil',
-  'ode-solvers.epsil',
   'pde-and-structures.epsil',
 ]);
 

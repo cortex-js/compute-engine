@@ -2681,7 +2681,9 @@ export function threadableGate(
  * `opDef.signature.type` alone does not, since a bare overload set can be
  * the clauses of a user function, which take a list whole.
  */
-function operatorThreadableGate(opDef: BoxedOperatorDefinition): Threadable {
+export function operatorThreadableGate(
+  opDef: BoxedOperatorDefinition
+): Threadable {
   const handlerPlan = handlerBroadcastPlan(opDef);
   if (handlerPlan !== undefined)
     return (i: number) => handlerPlan.at(i).declared === true;

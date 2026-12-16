@@ -3938,7 +3938,8 @@ function isPointListType(t: Type): boolean {
  * and nothing when several arms admit one. A tensor parameter of unknown rank
  * (`tensor`, `tensor<integer>`) distributes nothing: its element type
  * `T | tensor<T>` admits a list, so a cell of that type would remove the
- * shape of the literal. A valueless symbol cell gets the
+ * shape of the literal. A tuple literal at `broadcastable<T>` is one `T`,
+ * because a call does not map over a tuple. A valueless symbol cell gets the
  * element type without its `nothing` member, and a symbol cell that holds a
  * value gets no type (`symbolCellType()`).
  */
@@ -3975,6 +3976,20 @@ function distributeLiteralElementInference(op: Expression, param: Type): void {
         typesOverlap(literal, arm) && (showsPoint || !isPointListType(arm))
     );
     if (arms.length === 1) distributeLiteralElementInference(op, arms[0]);
+    return;
+  }
+  // A call does not map over a tuple, so a tuple literal at a parameter
+  // declared `broadcastable<T>` is one `T`, and its slots get the slot types
+  // of `T`. Its slots are not cells of type `T`: with
+  // `f: (broadcastable<tuple<real, real>>) -> real`, `f((i, 0))` gives `i`
+  // the type `real`. The type `tuple<real, real>` would make an iterator `i`
+  // of type `integer` `never`.
+  if (
+    op.operator === 'Tuple' &&
+    typeof resolved === 'object' &&
+    resolved.kind === 'broadcastable'
+  ) {
+    distributeLiteralElementInference(op, resolved.elements);
     return;
   }
   if (op.operator === 'Tuple' && param.kind === 'tuple') {

@@ -493,7 +493,11 @@ check(
 // 9. Base64, base32 and hex (RFC 4648)
 // ---------------------------------------------------------------------------
 
-type alias codec = record{alphabet: string, bitsPerChar: integer, groupBytes: integer}
+type alias codec = record{
+  alphabet: string,
+  bitsPerChar: integer,
+  groupBytes: integer
+}
 
 const base64Codec: codec = {
   alphabet: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",

@@ -767,7 +767,11 @@ check("cyclotomic prime", cyclotomic(13), repeat(1, 13))
 
 // Each family from its three-term recurrence p(n+1) = (a x + b) p(n) - c p(n-1),
 // with the coefficients given as functions of n.
-type alias family = record{p0: poly, p1: poly, step: (integer) -> tuple<number, number, number>}
+type alias family = record{
+  p0: poly,
+  p1: poly,
+  step: (integer) -> tuple<number, number, number>
+}
 
 function orthogonal(fam: family, n: integer) -> poly {
   let (prev, cur) = (fam.p0, fam.p1)
