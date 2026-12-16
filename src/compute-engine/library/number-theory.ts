@@ -671,7 +671,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
   {
     FactorInteger: {
       description:
-        'Return the prime factorization of an integer `n` as a list of `[prime, exponent]` tuples, ordered by ascending prime. For a negative `n`, a leading `[-1, 1]` tuple carries the sign. A rational `p/q` is factored as `p` and `q`, the exponents of the primes of `q` being negative.',
+        'Return the prime factorization of an integer `n` as a list of `[prime, exponent]` tuples, ordered by ascending prime. For a negative `n`, a leading `[-1, 1]` tuple carries the sign. A rational `p/q` is factored as `p` and `q`, the exponents of the primes of `q` being negative. The integers 0, 1 and -1 have no prime factor, and give the one tuple `[0, 1]`, `[1, 1]` and `[-1, 1]` (the convention of Mathematica), so a tuple can hold a value that is not a prime: a product over the tuples, such as a multiplicative function, must skip the tuples whose first element is less than 2.',
       signature: '(broadcastable<rational>) -> list<tuple<integer, integer>>',
       parameters: [
         {
@@ -683,6 +683,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       examples: [
         'FactorInteger(360)  // [(2, 3), (3, 2), (5, 1)]',
         'FactorInteger(12/35)  // [(2, 2), (3, 1), (5, -1), (7, -1)]',
+        'FactorInteger(1)  // [(1, 1)]',
       ],
       // Complete precondition: any integer (0 and ±1 have defined
       // degenerate factorizations) — see `canEnumerate` (types-definitions.ts).

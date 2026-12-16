@@ -196,6 +196,14 @@
 
 ### Resolved Issues
 
+- **The description of `FactorInteger` states the result for 0, 1 and -1**
+  (CE-3158). `FactorInteger(1)` gives `[(1, 1)]`, as in Mathematica, and the
+  description said only "a list of `[prime, exponent]` tuples". It now says
+  that 0, 1 and -1 give the one tuple `[0, 1]`, `[1, 1]` and `[-1, 1]`, and
+  that a product over the tuples, such as a multiplicative function, must
+  skip the tuples whose first element is less than 2. The value does not
+  change.
+
 - **A list from a `match` keeps its type** (CE-3128). In Epsil, with
   `let w = match c { 1 => [3, 4]; _ => [5, 6] }`, the assignment
   `v = w / 5` to a list `v` gave the error "`v` has the type `list<number>`,
