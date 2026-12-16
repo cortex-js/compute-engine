@@ -186,6 +186,14 @@
 
 ### Resolved Issues
 
+- **`ListFrom` accepts an array of values of a sum type** (CE-3094). In Epsil,
+  with `type obj = intV(v: integer) | nullV`, `listFrom(st)` of an array
+  `st = arrayFrom(repeat(nullV(), 3), "obj")` was refused with the message
+  that the cells must hold no object and no array. It now gives the list of
+  the cells, as for a recursive sum type such as
+  `type lst = cons(h: integer, t: lst) | nil`. An array of a sum type with a
+  field that holds an object or an array is still refused.
+
 - **The number of entries of a dictionary is an `integer`** (CE-3092).
   `Length` and `Count` of a dictionary, and of `Keys` or `Values` of one, have
   the type `integer`; they had the type `integer | +oo`. In Epsil, with

@@ -247,7 +247,10 @@ import {
   listTensorRank,
   makeRecordType,
 } from '../../common/type/types.js';
-import { typeToString } from '../../common/type/serialize.js';
+import {
+  typeToIdentityKey,
+  typeToString,
+} from '../../common/type/serialize.js';
 import {
   broadcastableIndexElementTypeOf,
   collectionElementType,
@@ -1261,31 +1264,52 @@ function arrayAt(
 /**
  * True when no value of the type `t` is, or holds, an object or an array:
  * a machine cell, a number, a boolean, a string, and a list, a set, a tuple,
- * a record or a dictionary of such values. `ListFrom` of an array whose
- * cells can hold a reference is refused (`arrayOfReferencesError()`).
+ * a record or a dictionary of such values, and a named type whose
+ * definition is such a type (a variant of a sum type, `nullV` or
+ * `intV(v: integer)`). `ListFrom` of an array whose cells can hold a
+ * reference is refused (`arrayOfReferencesError()`).
+ *
+ * `seen` holds the named types already checked, by definition and type
+ * arguments: the result is the conjunction of a check of each type that
+ * `t` reaches, so a named type met again (a recursive sum type,
+ * `cons(h: integer, t: lst) | nil`) adds nothing.
  */
-function cellsHoldNoReference(t: Type, depth = 0): boolean {
+function cellsHoldNoReference(
+  t: Type,
+  depth = 0,
+  seen = new Map<Type, Set<string>>()
+): boolean {
   if (depth > 16) return false;
   if (arrayStorageKind(t).storage !== 'expression') return true;
   if (t === 'never' || t === 'nothing' || t === 'missing') return true;
   for (const leaf of ['number', 'boolean', 'string', 'character'] as const)
     if (isSubtype(t, leaf)) return true;
-  const r = resolveTypeReference(t) ?? t;
-  if (typeof r === 'string') return false;
-  switch (r.kind) {
+  if (typeof t === 'string') return false;
+  if (t.kind === 'reference') {
+    if (t.def === undefined) return false;
+    // The identity key, not the name: two scoped types of one name are two
+    // types (`P` and `P#2`).
+    const args = (t.args ?? []).map((a) => typeToIdentityKey(a)).join(',');
+    const checked = seen.get(t.def) ?? new Set<string>();
+    if (checked.has(args)) return true;
+    checked.add(args);
+    seen.set(t.def, checked);
+    const r = resolveTypeReference(t);
+    return r !== undefined && cellsHoldNoReference(r, depth + 1, seen);
+  }
+  const next = (e: Type) => cellsHoldNoReference(e, depth + 1, seen);
+  switch (t.kind) {
     case 'list':
     case 'set':
-      return cellsHoldNoReference(r.elements, depth + 1);
+      return next(t.elements);
     case 'tuple':
-      return r.elements.every((e) => cellsHoldNoReference(e.type, depth + 1));
+      return t.elements.every((e) => next(e.type));
     case 'record':
-      return Object.values(r.elements).every((e) =>
-        cellsHoldNoReference(e, depth + 1)
-      );
+      return Object.values(t.elements).every(next);
     case 'dictionary':
-      return cellsHoldNoReference(r.values, depth + 1);
+      return next(t.values);
     case 'union':
-      return r.types.every((e) => cellsHoldNoReference(e, depth + 1));
+      return t.types.every(next);
     default:
       return false;
   }

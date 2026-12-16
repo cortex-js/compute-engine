@@ -220,9 +220,9 @@ arrayFrom(a, "tuple<integer<0..255>, integer<0..100>, integer<0..255>, integer<0
   });
 
   test('a source with no finite length stays unevaluated', () => {
-    expect(evaluate(['ArrayFrom', ['Range', 1, 'PositiveInfinity']]).operator).toBe(
-      'ArrayFrom'
-    );
+    expect(
+      evaluate(['ArrayFrom', ['Range', 1, 'PositiveInfinity']]).operator
+    ).toBe('ArrayFrom');
   });
 
   test('an array of objects holds the objects by reference', () => {
@@ -376,6 +376,53 @@ listFrom(arrayFrom([P(x: 1)]))`)
     expect(errorCode(run('listFrom(arrayFrom([1], "any"))'))).toBe(
       'incompatible-type'
     );
+  });
+
+  // CE-3094: a variant of a sum type is a named type; its definition, not
+  // its name, tells whether it holds an object or an array.
+  test('listFrom of an array of values of a sum type (CE-3094)', () => {
+    expect(
+      run(`type obj = intV(v: integer) | nullV
+let st = arrayFrom(repeat(nullV(), 3), "obj")
+st[2] = intV(5)
+listFrom(st)`).json
+    ).toEqual(['List', ['nullV'], ['intV', 5], ['nullV']]);
+  });
+
+  test('listFrom of an array of values of a recursive sum type', () => {
+    expect(
+      run(`type lst = cons(h: integer, t: lst) | nil
+let st = arrayFrom(repeat(nil(), 2), "lst")
+st[1] = cons(1, cons(2, nil()))
+listFrom(st)`).json
+    ).toEqual(['List', ['cons', 1, ['cons', 2, ['nil']]], ['nil']]);
+    expect(
+      run(`type tree<T> = leaf(v: T) | node(l: tree<T>, r: tree<T>)
+listFrom(arrayFrom([leaf(1)], "tree<integer>"))`).json
+    ).toEqual(['List', ['leaf', 1]]);
+  });
+
+  test('listFrom of an array of a sum type with an object or an array field is an error', () => {
+    expect(
+      errorCode(
+        run(`type P = object{x: integer}
+type w = boxed(p: P) | none
+listFrom(arrayFrom(repeat(none(), 2), "w"))`)
+      )
+    ).toBe('incompatible-type');
+    expect(
+      errorCode(
+        run(`type w = holds(a: array<integer>) | none
+listFrom(arrayFrom(repeat(none(), 2), "w"))`)
+      )
+    ).toBe('incompatible-type');
+    expect(
+      errorCode(
+        run(`type P = object{x: integer}
+type tree<T> = leaf(v: T) | node(l: tree<T>, r: tree<T>)
+listFrom(arrayFrom([leaf(P(x: 1))], "tree<P>"))`)
+      )
+    ).toBe('incompatible-type');
   });
 });
 
@@ -582,15 +629,16 @@ describe('THE CELL TYPE OF ARRAYFROM WITH NO TYPE OPERAND', () => {
     run('function f(x) { arrayFrom(x) }');
     const value = run('f(arrayFrom([1, 2], "integer<0..255>"))');
     expect(value.type.toString()).toBe('array<any>');
-    expect(
-      ce.box(['f', ['ArrayFrom', ['List', 1]]]).type.toString()
-    ).toBe('array<any>');
+    expect(ce.box(['f', ['ArrayFrom', ['List', 1]]]).type.toString()).toBe(
+      'array<any>'
+    );
     const a = asArray(value);
     expect([a._read(1).json, a._read(2).json]).toEqual([1, 2]);
   });
 
   test('a source typed an array gives its cell type', () => {
-    const value = run(`let t: array<integer<0..255>> = arrayFrom([1, 2], "integer<0..255>")
+    const value =
+      run(`let t: array<integer<0..255>> = arrayFrom([1, 2], "integer<0..255>")
 arrayFrom(t)`);
     expect(value.type.toString()).toBe('array<integer<0..255>>');
     ce.declare('w', 'array<integer<0..255>>');
@@ -605,7 +653,11 @@ describe('THE FILL OF REPEAT', () => {
     ce.maxCollectionSize = 10;
     const fn = jest.spyOn(ce, '_fn');
     const a = asArray(
-      evaluate(['ArrayFrom', ['Repeat', 7, 5_000_000], { str: 'integer<0..255>' }])
+      evaluate([
+        'ArrayFrom',
+        ['Repeat', 7, 5_000_000],
+        { str: 'integer<0..255>' },
+      ])
     );
     const longest = Math.max(
       0,
@@ -649,7 +701,9 @@ describe('THE FILL OF REPEAT', () => {
 
   test('a repeat of no element is an array of no cell', () => {
     for (const v of [{ str: 'x' }, 0]) {
-      const a = asArray(evaluate(['ArrayFrom', ['Repeat', v, 0], { str: 'real' }]));
+      const a = asArray(
+        evaluate(['ArrayFrom', ['Repeat', v, 0], { str: 'real' }])
+      );
       expect(a.count).toBe(0);
     }
   });
