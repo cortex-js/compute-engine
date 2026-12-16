@@ -7506,6 +7506,30 @@ function isRestParameterOperand(source: OperandStructure | undefined): boolean {
   );
 }
 
+/**
+ * Whether the operand of type `type` whose structure is `source` is a
+ * dictionary, or `Keys` or `Values` of one: a dictionary has finitely many
+ * entries, so `Count` and `Length` of it are `integer`. The type
+ * `list<string>` of `Keys(d)` does not say that the list is finite, so the
+ * head is read, as the library operator only: a user definition with one of
+ * these names can give any value. Neither test dispatches a collection
+ * handler.
+ */
+function isDictionaryOrItsKeysOrValues(
+  engine: TypeHandlerContext['engine'],
+  type: Type,
+  source: OperandStructure | undefined
+): boolean {
+  if (
+    source?.kind === 'application' &&
+    (source.head === 'Keys' || source.head === 'Values') &&
+    source.callee === undefined &&
+    resolvesToSystemBinding(engine, source.head)
+  )
+    return true;
+  return isSubtype(type, 'dictionary');
+}
+
 function parameterIndexReadType(
   xs: Expression,
   index: Expression,
@@ -14201,7 +14225,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // therefore follows `Count`'s one-operand rule: the exact `integer` for
     // the cases that are finite by construction and can be decided without
     // dispatching a collection handler — a literal `List`/`Set` node, a list
-    // type with declared DIMENSIONS, a tuple, a string, and a `Range` whose
+    // type with declared DIMENSIONS, a tuple, a string, a dictionary and
+    // `Keys` or `Values` of one, and a `Range` whose
     // bounds and step are finite number literals or are typed finite — and
     // `integer | +oo` otherwise. A
     // collection TYPE does not tell a finite value from an infinite one
@@ -14227,7 +14252,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           (source?.kind === 'application' && source.head === 'Set')
         )
           return BoxedType.forResult('integer', context.engine._typeResolver);
-        if (source?.kind === 'tuple' || isRestParameterOperand(source))
+        if (
+          source?.kind === 'tuple' ||
+          isRestParameterOperand(source) ||
+          isDictionaryOrItsKeysOrValues(context.engine, xs.type, source)
+        )
           return BoxedType.forResult('integer', context.engine._typeResolver);
         if (
           source?.kind === 'application' &&
@@ -16094,9 +16123,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // anything: a literal `List`/`Set` node holds exactly the operands it was
     // written with, a list type carrying declared DIMENSIONS
     // (`vector<integer^3>`, `matrix<real^(2x3)>`) fixes the element count in the
-    // type itself, and a rest parameter that the body does not assign holds
-    // the finite `List` of its arguments. All are finite, so they report the
-    // exact `integer`.
+    // type itself, a rest parameter that the body does not assign holds the
+    // finite `List` of its arguments, and a dictionary, with `Keys` and
+    // `Values` of it, has finitely many entries. All are finite, so they
+    // report the exact `integer`.
     //
     // The handler's `+oo` singleton does not survive as written: a handler
     // result is passed through `widenValueTypes()`
@@ -16124,7 +16154,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // A rest parameter holds the finite `List` of its arguments (D11 of
         // `docs/plans/2026-11-29-tuple-as-value.md`). The signature refuses a
         // tuple, so no tuple reaches this handler.
-        if (isRestParameterOperand(source))
+        if (
+          isRestParameterOperand(source) ||
+          isDictionaryOrItsKeysOrValues(context.engine, xs.type, source)
+        )
           return BoxedType.forResult('integer', context.engine._typeResolver);
         const t = xs.type;
         if (typeof t !== 'string' && t.kind === 'list' && t.dimensions)

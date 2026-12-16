@@ -186,6 +186,13 @@
 
 ### Resolved Issues
 
+- **The number of entries of a dictionary is an `integer`** (CE-3092).
+  `Length` and `Count` of a dictionary, and of `Keys` or `Values` of one, have
+  the type `integer`; they had the type `integer | +oo`. In Epsil, with
+  `let d = {a: 1, b: 2}` and `let m: dictionary<integer> = {}`, the statement
+  `m["n"] = length(keys(d))` was refused as a type mismatch and now stores
+  `2`.
+
 - **A function can convert a quantity to a unit that its caller gives**
   (CE-3090). In Epsil, `function inUnit(q, target: string) { unitConvert(q,
   target) }` then `inUnit(2 km, "m")` gave ``error: Expected `target`, got

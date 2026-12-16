@@ -310,7 +310,6 @@ check(
 function lzwEncode(s: string) -> list<integer> {
   let dict: dictionary<integer> =
     dictionaryFrom([(stringFrom(k), k) for k in 0..255])
-  let next: integer = 256
   let w = ""
   let out: list<integer> = []
   for c in characters(s) {
@@ -319,9 +318,7 @@ function lzwEncode(s: string) -> list<integer> {
       w = wc
     } else {
       out = [...out, dict[w]]
-      // workaround (CE-3092): `length(keys(dict))` is typed `integer | signed_infinity`
-      dict[wc] = next
-      next += 1
+      dict[wc] = length(keys(dict))
       w = String(c)
     }
   }
