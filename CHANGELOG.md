@@ -96,6 +96,14 @@
 
 ### Resolved Issues
 
+- **`Solve` and `NSolve` read a list of unknowns that is the value of a
+  variable** (CE-3186). With `let vs = [x, y]`,
+  `solve([x + y - 3, x - y - 1], vs)` was `[]`, which says that the system
+  has no solution; it is now `[(2, 1)]`, as with `[x, y]` in the call. A
+  parameter of a function, and a symbol assigned with `ce.assign()`, are read
+  the same way. A spread of such a name in the list, `[...vs, z]`, was an
+  error; it is now read as the unknowns of the name.
+
 - **The type of an element-wise operation holds its value when an operand
   can be a list of any shape** (CE-1977, CE-2381, CE-2405, CE-2856, CE-2858,
   CE-2461). With `u: indexed_collection<number>`, the list arm of `Abs(u)` was

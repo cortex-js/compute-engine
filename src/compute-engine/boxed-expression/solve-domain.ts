@@ -66,6 +66,7 @@ import {
 } from '../library-shadowing.js';
 import { halfTurnAngle } from './trigonometry.js';
 import { isFiniteCount, smallCount } from './collection-count.js';
+import { heldVariableList } from '../function-utils.js';
 
 /**
  * Inequality relational operators. A univariate `Solve` of one of these is
@@ -323,24 +324,84 @@ function implicitSolveNames(
  * are the equation alone, as in the canonical form of an equation with no
  * unknown, and the evaluation chooses the unknown from the reduced equation
  * or leaves the `Solve` unevaluated. A written unknown is never changed:
- * `Solve(p, p)` is `[0]`.
+ * `Solve(p, p)` is `[0]`, except that a written unknown that holds a list
+ * of symbols is replaced by those symbols (`heldUnknownLists()`).
  */
 export function unknownAtEvaluation(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   expression: Expression | undefined
 ): ReadonlyArray<Expression> {
-  if (
-    expression === undefined ||
-    !CHOSEN_UNKNOWN.has(expression) ||
-    ops.length !== 2
-  )
-    return ops;
+  if (expression === undefined || !CHOSEN_UNKNOWN.has(expression))
+    return heldUnknownLists(ce, ops);
+  if (ops.length !== 2) return ops;
   const chosen = sym(ops[1]);
   if (chosen === undefined || loneSymbolFormula(ce, chosen) === undefined)
     return ops;
   const unknown = implicitSolveUnknown(ce, ops[0]);
   return unknown === undefined ? [ops[0]] : [ops[0], ce.symbol(unknown)];
+}
+
+/** The collections that `canonicalSolve()` splats into specs. */
+const UNKNOWN_LIST_HEADS = ['List', 'Tuple', 'Set'];
+
+/**
+ * `ops`, the operands of a `Solve` or an `NSolve`, with each spec that is a
+ * name holding a list of symbols replaced by those symbols, as
+ * `canonicalSolve()` splats a list written in the call: with
+ * `vs = [x, y]`, `Solve(eqs, vs)` and `Solve(eqs, [...vs])` are
+ * `Solve(eqs, x, y)`, and `Solve(eqs, vs, Integers)` is
+ * `Solve(eqs, x ∈ ℤ, y ∈ ℤ)`. The name is a parameter of a running call or
+ * a variable with a value, such as a `let` of Epsil (`heldVariableList()`):
+ * it gets its value after the canonical form is made, so it is read here.
+ * Without this, the name was the unknown, and the solver solved a system in
+ * `x` and `y` for `vs`. A spread `...vs` whose name does not hold a list of
+ * symbols stays, and `parseSolveSpecs()` then leaves the `Solve`
+ * unevaluated.
+ */
+function heldUnknownLists(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  if (ops.length < 2) return ops;
+  const heldNames = (spec: Expression | undefined) =>
+    spec === undefined
+      ? undefined
+      : heldVariableList(
+          ce,
+          isFunction(spec, 'Spread') ? spec.op1 : spec,
+          UNKNOWN_LIST_HEADS
+        );
+  let changed = false;
+  const result: Expression[] = [ops[0]];
+  for (const spec of ops.slice(1)) {
+    const list = heldNames(spec);
+    if (list !== undefined) {
+      result.push(...list.ops);
+      changed = true;
+      continue;
+    }
+    // The trailing domain of `Solve(eqs, vs, Integers)` made the spec
+    // `Element(vs, Integers)` (`canonicalSolve()`).
+    if (isFunction(spec, 'Element') && spec.nops === 2) {
+      const inner = heldNames(spec.op1);
+      if (inner !== undefined) {
+        for (const x of inner.ops)
+          result.push(ce.function('Element', [x, spec.op2]));
+        changed = true;
+        continue;
+      }
+    }
+    result.push(spec);
+  }
+  return changed ? result : ops;
+}
+
+/** Whether `spec` is a spread of a name, `...vs` (`heldUnknownLists()`). */
+function isSpreadOfName(spec: Expression): boolean {
+  return (
+    isFunction(spec, 'Spread') && spec.nops === 1 && sym(spec.op1) !== undefined
+  );
 }
 
 /**
@@ -417,6 +478,8 @@ export function canonicalSolve(
       const domain = last.canonical;
       if (domain.isCollection) {
         const specs = specOps.slice(0, -1).map((spec) => {
+          // `...vs` is read at evaluation (`heldUnknownLists()`).
+          if (isSpreadOfName(spec)) return ce._fn('Element', [spec, domain]);
           const s = sym(spec);
           const wrapped =
             s !== undefined
@@ -437,6 +500,10 @@ export function canonicalSolve(
 function canonicalSolveSpec(ce: ComputeEngine, spec: Expression): Expression {
   // A bare symbol: exactly today's behavior.
   if (sym(spec) !== undefined) return spec;
+
+  // A spread of a name, `[...vs, z]`: the name gets its list of unknowns
+  // at evaluation (`heldUnknownLists()`).
+  if (isSpreadOfName(spec)) return spec;
 
   // `Element(symbol, collection[, condition])`.
   if (isFunction(spec, 'Element')) {

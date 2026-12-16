@@ -88,6 +88,7 @@ import {
   isFreeCallHead,
   freeBinding,
   readBinding,
+  resolvedValueDefinition,
 } from './boxed-expression/type-guards.js';
 import {
   adoptLazyView,
@@ -10551,6 +10552,49 @@ export function inlineCallParameters(
             : applyFunctionValue(value, app, ops);
         }
   );
+}
+
+/**
+ * The list of variables that the held operand `op` holds, when `op` is a
+ * parameter of a running call or a variable with a value (a `let` of Epsil)
+ * and that value is a collection of symbols whose operator is one of
+ * `heads`: with `vs = [u, v]`, `JacobianMatrix(f, vs)` differentiates with
+ * respect to `u` and `v`, and `Solve(eqs, vs)` solves for `u` and `v`.
+ * `undefined` otherwise, so a symbol with no value, or one that holds a
+ * single symbol, stays the variable itself: a list is never a variable.
+ */
+export function heldVariableList(
+  ce: ComputeEngine,
+  op: Expression,
+  heads: ReadonlyArray<string> = ['List']
+): (Expression & FunctionInterface) | undefined {
+  if (!isSymbol(op)) return undefined;
+  let value = inlineCallParameters(ce, op);
+  if (isSymbol(value)) {
+    if (value.isCanonical) {
+      // A free name (a symbol boxed before its name had a definition)
+      // reads the definition that its name resolves to
+      // (`resolvedValueDefinition()`), as its `value` does.
+      if (resolvedValueDefinition(value)?.holdUntil === 'evaluate')
+        value = value.value ?? value;
+    } else {
+      // A raw symbol (the held operand of a lazy operator) has no binding:
+      // its name is looked up in the current scope, and it is not boxed,
+      // which would declare an undeclared name in that scope.
+      const def = ce.lookupDefinition(value.symbol);
+      if (
+        def !== undefined &&
+        'value' in def &&
+        def.value.holdUntil === 'evaluate'
+      )
+        value = def.value.value ?? value;
+    }
+  }
+  return isFunction(value) &&
+    heads.includes(value.operator) &&
+    value.ops.every((x) => isSymbol(x))
+    ? value
+    : undefined;
 }
 
 /**

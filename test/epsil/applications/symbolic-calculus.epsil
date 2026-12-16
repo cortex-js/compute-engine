@@ -264,9 +264,8 @@ check("laplacian polynomial", laplacian(x^2 + y^2 + z^2), 6)
 function lagrangeEquations(f, g, vars) {
   [...(gradient(f, vars) - lam * gradient(g, vars)), g]
 }
-// workaround: `solve(eqs, ...)` with the list in a variable (CE-3164), and
-// `solve(eqs, [...vars, lam])` with a computed list of unknowns (CE-3186),
-// are type errors, so each system is solved at the top level with the
+// workaround: `solve(eqs, ...)` with the list of equations in a variable is
+// a type error (CE-3164), so each system is solved at the top level with the
 // equations written out as a list literal.
 
 // Maximize x y on x + y = 10: x = y = 5, lam = 5.
