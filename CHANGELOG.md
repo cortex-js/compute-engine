@@ -196,6 +196,16 @@
 
 ### Resolved Issues
 
+- **A list from a `match` keeps its type** (CE-3128). In Epsil, with
+  `let w = match c { 1 => [3, 4]; _ => [5, 6] }`, the assignment
+  `v = w / 5` to a list `v` gave the error "`v` has the type `list<number>`,
+  and the value has the type `number`". A case of a `match` whose value is a
+  list or a tuple of number and string literals now has the type of that
+  list or tuple, so `w` is a `vector<integer^2>` and `w / 5` is a list. A
+  case whose value reads a name (`[n, 2]`) still makes the type of the
+  `match` unknown; declare the type of the variable to use such a value in
+  an arithmetic operation (`let w: list<number> = match …`).
+
 - **A name that a `match` case binds is no longer an error when the program
   declares the same name later** (CE-3126). In Epsil,
   `let s = match 2 { k => k + 1 }` followed by `const k = 5` gave the error

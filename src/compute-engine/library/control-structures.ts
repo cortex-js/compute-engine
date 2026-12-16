@@ -214,6 +214,7 @@ import {
   resolvesToSystemBinding,
   deriveApplicationOf,
   describeBoundSymbol,
+  describeType,
 } from '../boxed-expression/operand-descriptor.js';
 import {
   isAbsentSymbol,
@@ -680,6 +681,84 @@ function isWildcardPattern(pattern: OperandDescriptor): boolean {
       s.head === 'WildcardSequence' ||
       s.head === 'WildcardOptionalSequence')
   );
+}
+
+/** The type of a case body of a `Match`. The body is raw: a number or a
+ * string has its type, and a raw symbol or application has the type
+ * `unknown`. A list or a tuple whose elements have a type by this rule, at
+ * any depth, has the type of the list or the tuple of those elements:
+ * `[3, 4]` is `vector<integer^2>`, `[[1, 2], [3, 4]]` is
+ * `matrix<integer^(2x2)>`, `[(1, "a")]` is `list<tuple<integer, string>^1>`.
+ * Such a body reads no name, so its type does not depend on the captures of
+ * the case or on the scope. Every other body is `unknown`. */
+function matchCaseBodyType(
+  body: OperandDescriptor,
+  context: TypeHandlerContext,
+  // The type of each list or tuple already walked: a node shared by several
+  // parents (`List(t, t)`) has one descriptor, and is typed once.
+  memo: Map<OperandDescriptor, Type> = new Map()
+): Type {
+  if (body.type !== 'unknown') return body.type;
+  const known = memo.get(body);
+  if (known !== undefined) return known;
+  const s = body.structureOf?.();
+  const isTuple = s?.kind === 'tuple' && s.library === true;
+  if (s?.kind !== 'list-literal' && !isTuple) return 'unknown';
+  const result = matchCaseCollectionType(s.elements, isTuple, context, memo);
+  memo.set(body, result);
+  return result;
+}
+
+/** Whether the pattern of a `MatchCase` may bind the name `List` or `Tuple`
+ * (`_List`, `Wildcard(Tuple)`, or a name in another binding form): the case
+ * body then reads that capture where it calls `List` or `Tuple`, so its
+ * value is not the list or the tuple that `matchCaseBodyType()` reads. In
+ * Epsil, `match g { List => [1] }` gives `g(1)`. The test reads every
+ * symbol and string of the pattern, at any depth. */
+function mayBindCollectionHead(pattern: OperandDescriptor): boolean {
+  const s = pattern.structureOf?.();
+  if (s === undefined) return false;
+  const isHead = (name: string) => {
+    const n = name.replace(/^_+/, '');
+    return n === 'List' || n === 'Tuple';
+  };
+  switch (s.kind) {
+    case 'symbol':
+      return isHead(s.name);
+    case 'string':
+      return isHead(s.text);
+    case 'application':
+      return s.children.some(mayBindCollectionHead);
+    case 'list-literal':
+    case 'tuple':
+      return s.elements.some(mayBindCollectionHead);
+    default:
+      return false;
+  }
+}
+
+/** The type of a raw list or tuple of literals (`matchCaseBodyType()`), from
+ * its elements, or `unknown`. */
+function matchCaseCollectionType(
+  items: ReadonlyArray<OperandDescriptor>,
+  isTuple: boolean,
+  context: TypeHandlerContext,
+  memo: Map<OperandDescriptor, Type>
+): Type {
+  const elements: OperandDescriptor[] = [];
+  for (const e of items) {
+    const t = matchCaseBodyType(e, context, memo);
+    if (t === 'unknown') return 'unknown';
+    // A number literal keeps its descriptor, which carries its value. A
+    // nested list keeps its structure, from which `List` reads the shape of
+    // a matrix.
+    elements.push(
+      e.type === 'unknown'
+        ? { ...describeType(t), structureOf: e.structureOf }
+        : e
+    );
+  }
+  return context.derive(isTuple ? 'Tuple' : 'List', elements) ?? 'unknown';
 }
 
 /** The heads whose `unknown` type `untypedArm` does not read as the type
@@ -1591,7 +1670,8 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
       type: (ops, context) => {
         // Result is the widened type of the case bodies (the last operand of
         // each `MatchCase`), mirroring `If`/`Which`. The bodies are raw, so
-        // only a literal body (a number, a string) has a type; any other
+        // only a literal body (a number, a string, a list or a tuple of
+        // literals: `matchCaseBodyType()`) has a type; any other
         // body is `unknown`, and it makes the `Match` `unknown`, because
         // `widen()` would leave it out: `match s { == "a" => t / 2; _ => 0 }`
         // is not an `integer` (its value at `t = 3` is `3/2`). A case whose
@@ -1613,7 +1693,12 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
             bodyTypes.push('unknown');
             continue;
           }
-          bodyTypes.push(st.children[st.children.length - 1].type);
+          const body = st.children[st.children.length - 1];
+          bodyTypes.push(
+            mayBindCollectionHead(st.children[0])
+              ? body.type
+              : matchCaseBodyType(body, context)
+          );
           if (st.children.length === 2 && isWildcardPattern(st.children[0]))
             takesEveryValue = true;
         }
