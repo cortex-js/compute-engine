@@ -171,6 +171,18 @@
 
 ### Resolved Issues
 
+- **The type of `ListFrom` or `SetFrom` of a `Map` or a `Partition` no longer
+  evaluates a call of a function** (CE-3210). To find the type of
+  `ListFrom(Map(f, s))`, the engine evaluated `s` also when `s` held the call
+  of a user function, a function literal, a scoped operator such as `Sum`, or
+  the name of a user function (`Sort(xs, cmp)`), so the call ran once more
+  for the type. Such a `ListFrom` or `SetFrom` can now have the type `list`
+  or `set`, with no element type (`ListFrom(Map(x ↦ 2x, Sort(h(3))))`); its
+  value does not change.
+  In Epsil, `listFrom(map(g => gradient(g, vars), gradient(f, vars)))` in the
+  body of a function could stay unevaluated in a development build, and now
+  gives its value.
+
 - **Epsil: a comment that gives a range, such as `// 0..25`, no longer gives
   the warning `floor-division-comment`** (CE-3166). `let x = 5 - 3 // 0..25`
   gave ``warning: `//` starts a comment: it is not a floor division``. No
