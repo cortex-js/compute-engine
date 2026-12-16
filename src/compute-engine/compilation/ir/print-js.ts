@@ -236,6 +236,12 @@ const OTHER_LANES = {
   'rbinomial': '_SYS.binomial($0, $1)',
   'rgcd': '_SYS.ir.gcd($0, $1)',
   'rlcm': '_SYS.ir.lcm($0, $1)',
+  'rbitand': '_SYS.ir.bitand($0, $1)',
+  'rbitor': '_SYS.ir.bitor($0, $1)',
+  'rbitxor': '_SYS.ir.bitxor($0, $1)',
+  'rbitnot': '_SYS.ir.bitnot($0)',
+  'rbitshiftleft': '_SYS.ir.bitshiftleft($0, $1)',
+  'rbitshiftright': '_SYS.ir.bitshiftright($0, $1)',
 };
 
 /** `Flatten` of a value of the lane `rows` (`rows.flat`,
@@ -879,6 +885,14 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'lcm': '_SYS.blcm($0, $1)',
     'remainder.int': '_SYS.bremainder($0, $1)',
     'fibonacci.int': '_SYS.bfibonacci($0)',
+    // The `bigint` operators read their operands in two's complement, as
+    // the interpreter does.
+    'bitand': '($0 & $1)',
+    'bitor': '($0 | $1)',
+    'bitxor': '($0 ^ $1)',
+    'bitnot': '(~$0)',
+    'bitshiftleft': '_SYS.bshiftLeft($0, $1)',
+    'bitshiftright': '_SYS.bshiftRight($0, $1)',
     ...COMPARISONS,
     'eq': JS.ops.eq,
     'ne': JS.ops.ne,

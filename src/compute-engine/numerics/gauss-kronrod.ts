@@ -695,6 +695,90 @@ function ulpOf(x: number): number {
   return 2 ** (Math.floor(Math.log2(m)) - 52);
 }
 
+/** A step of `staircaseError` is resolved when its chord's slope differs
+ * from the slopes next to it by less than this fraction of the change over
+ * the step. Smooth integrands that the doubles resolve have a small
+ * fraction (about `1/64` for `e^(−(x − 10¹⁴)²)`, whose doubles are `1/64`
+ * apart); a peak narrower than the spacing has 1. */
+const STAIRCASE_RESOLVED = 0.5;
+
+/**
+ * The area that the rounding of the samples' positions to the doubles can
+ * move, for a quadrature over a variable other than `x` (the map of a
+ * semi-infinite interval, see `quadrature`): `samples` holds the value of the
+ * integrand at each double `x` where it was sampled. Each double stands for
+ * the positions that round to it, so the integrand that the quadrature sees
+ * is a staircase of the doubles, and the quadrature integrates the staircase.
+ * Where it sampled two consecutive doubles `x₀ < x₁`, it resolved a step of
+ * the staircase: over `[x₀, x₁]`, the staircase has the area of the chord
+ * of the two samples, and the integrand can differ from the chord. When the
+ * slope of the integrand on `[x₀, x₁]` is between the slope of the chord and
+ * the slopes of the chords to the nearest samples on each side, the
+ * difference is at most `(x₁ − x₀)²` times the largest difference of these
+ * slopes (`bend`) divided by 4 (a tent reaches it). When the integrand is
+ * monotone on `[x₀, x₁]`, it is at most `(x₁ − x₀)·|f(x₁) − f(x₀)|/2`. The
+ * samples cannot show which case holds: the samples 1, 0, 0 at three
+ * consecutive doubles are those of a smooth integrand and those of a peak
+ * narrower than the spacing. So the first bound is the area of the step
+ * only when the slopes change by much less than the slope of the chord
+ * (`STAIRCASE_RESOLVED`). Otherwise the area is `x₁ − x₀` times the larger
+ * of `|f(x₁) − f(x₀)|` and `(x₁ − x₀)·bend`, the change of the integrand
+ * that the samples next to the step show: a step whose two samples are
+ * equal can hold a peak. A step with no sample on either side, or a sample
+ * that is not finite next to it, has `(x₁ − x₀)·|f(x₁) − f(x₀)|`. A peak
+ * between two doubles whose samples there and next to them barely change is
+ * not seen, as a peak between the nodes of a panel is not: with the doubles
+ * 1/8 apart next to 10¹⁵, `e^(−((x − c − 1/16)/0.03)²)` from `c = 10¹⁵` has
+ * the value `0.0024 ± 0.0049` for an exact 0.053.
+ *
+ * The rounding of the nodes of a quadrature over `x` is in the error of each
+ * panel (`positionShift`); over another variable, the panels can be much
+ * narrower than the spacing of the doubles of `x`, and a panel whose samples
+ * are all at one double sees no change. Next to 10²⁰ the doubles are 16,384
+ * apart, and `∫ e^(−(x − 10²⁰)²) dx` from 10²⁰ to ∞ integrates 1 up to
+ * 10²⁰ + 8,192 and 0 above: it was `8191.99999999 ± 4·10⁻⁷` for an exact
+ * `√π/2`. With the first area alone, the error of
+ * `∫ e^(−(x − 10¹⁴)²) + 1/(x ln² x) dx` from 10¹⁴, where the doubles are
+ * 1/64 apart and the peak is resolved, was `0.016` for a true error of
+ * about `5·10⁻⁷`.
+ */
+function staircaseError(samples: Map<number, number>): number {
+  const xs = Float64Array.from(samples.keys()).sort();
+  const ys = xs.map((x) => samples.get(x)!);
+  const n = xs.length;
+  // The slope of the chord from sample `i` to sample `i + 1`, or `+∞` when
+  // it is not finite.
+  const slope = (i: number) => {
+    const s = (ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]);
+    return Number.isFinite(s) ? s : Number.POSITIVE_INFINITY;
+  };
+  let area = 0;
+  for (let i = 0; i + 1 < n; i++) {
+    // `x₁ − x₀` is exact for two doubles that are close, and their midpoint
+    // rounds to one of them only when no double is between them.
+    const width = xs[i + 1] - xs[i];
+    if (!Number.isFinite(width)) continue;
+    const mid = xs[i] + 0.5 * width;
+    if (mid !== xs[i] && mid !== xs[i + 1]) continue;
+    const step = Math.abs(ys[i + 1] - ys[i]);
+    if (!Number.isFinite(step)) continue;
+    const chord = slope(i);
+    let bend = i > 0 || i + 2 < n ? 0 : Number.POSITIVE_INFINITY;
+    if (i > 0) bend = Math.max(bend, Math.abs(chord - slope(i - 1)));
+    if (i + 2 < n) bend = Math.max(bend, Math.abs(slope(i + 1) - chord));
+    if (!(bend < Number.POSITIVE_INFINITY)) bend = Number.POSITIVE_INFINITY;
+    const change = width * bend;
+    area +=
+      width *
+      (change < STAIRCASE_RESOLVED * step
+        ? change / 4
+        : bend < Number.POSITIVE_INFINITY
+          ? Math.max(step, change)
+          : step);
+  }
+  return area;
+}
+
 /** The distance from an endpoint of a panel to the probe of
  * `hiddenEdgeError`, as a fraction of the distance from the endpoint to the
  * nearest node. */
@@ -1117,17 +1201,21 @@ export function initialPanelsForDimensions(dimensions: number): number {
  * So reserve the fallback for results Monte Carlo could actually improve: a
  * non-finite estimate, or an error bound no better than the sampler's floor.
  * A near-zero estimate has no relative scale to compare against and keeps the
- * historical fallback.
+ * historical fallback. A result whose error holds the area that the rounding
+ * of the samples' positions can move (`roundedPositions`) is kept whatever
+ * its error: the random samples are doubles too, and Monte Carlo gave
+ * `15.1 ± 0.76` for `∫ e^(−(x − 10²⁰)²) dx` from 10²⁰ to ∞ (exact `√π/2`).
  *
  * @param monteCarloSamples the sample count the caller would spend on the
  * fallback — the floor is `1/√n` relative, so a smaller budget accepts a looser
  * quadrature bound.
  */
 export function quadratureBeatsMonteCarlo(
-  r: { estimate: number; error: number },
+  r: { estimate: number; error: number; roundedPositions?: true },
   monteCarloSamples: number
 ): boolean {
   if (!Number.isFinite(r.estimate) || !Number.isFinite(r.error)) return false;
+  if (r.roundedPositions === true) return true;
   const scale = Math.abs(r.estimate);
   if (!(scale > 0)) return false;
   return r.error <= scale / Math.sqrt(monteCarloSamples);
@@ -3032,6 +3120,13 @@ type AdaptiveQuadratureResult = {
    * must not sample the integrand (Monte Carlo), whose mean is then also
    * `NaN`. See `GaussKronrodOutcome` in `endpoint-quadrature.ts`. */
   nanRegion?: true;
+  /** Set on a semi-infinite interval when the area that the rounding of the
+   * samples' positions to the doubles can move (`staircaseError`), which is
+   * in `error`, is larger than the tolerance and than the other errors of
+   * the result. A caller keeps this result
+   * against Monte Carlo (`quadratureBeatsMonteCarlo`): the random samples
+   * are doubles too, and their standard error does not show that area. */
+  roundedPositions?: true;
   /** Set only with `nestedErrors`: the integrand computed an integral with
    * this function during at least one evaluation. A caller must not sample
    * such an integrand with Monte Carlo, because each sample would run a
@@ -3595,9 +3690,42 @@ function quadrature(
     // t ∈ [0, 1), dx = dt/(1 − t)², integrated as one finite interval.
     const c = bInf ? a : b;
     const side = bInf ? 1 : -1;
+    // The samples of `f` by their position, for the area that the rounding
+    // of the positions can move (`staircaseError`), which is added to the
+    // error of each finite result below. The samples of a split that is not
+    // kept are removed before the one interval. In the last path, the samples
+    // of the one interval and of the split after it are both counted,
+    // whichever result is kept: they are values of the same integrand, so
+    // they add steps, and they change the bend of a step only toward its
+    // true value. The result is kept against Monte Carlo (`roundedPositions`)
+    // only when the area is larger than the tolerance and than the other
+    // errors: otherwise Monte Carlo can still improve them.
+    const samples = new Map<number, number>();
+    const fx = (x: number) => {
+      const v = f(x);
+      samples.set(x, v);
+      return v;
+    };
+    const withStaircase = (
+      r: AdaptiveQuadratureResult
+    ): AdaptiveQuadratureResult => {
+      if (r.divergent || !Number.isFinite(r.estimate + r.error)) return r;
+      const area = staircaseError(samples);
+      if (area === 0) return r;
+      const tolerance = Math.max(atol, rtol * Math.abs(r.estimate));
+      const error = r.error + area;
+      return {
+        ...r,
+        error,
+        converged: r.converged && error <= tolerance,
+        ...(area > tolerance && area >= r.error
+          ? { roundedPositions: true as const }
+          : {}),
+      };
+    };
     const near = (t: number) => {
       const om = 1 - t;
-      return f(c + side * (t / om)) / (om * om);
+      return fx(c + side * (t / om)) / (om * om);
     };
     const scale = Math.max(1, Math.abs(c));
     // The integral split in parts (see the comment after the one interval
@@ -3622,11 +3750,11 @@ function quadrature(
       // still accurate.
       const far = (s: number) => {
         if (s > 0 && s < deepest) deepest = s;
-        return f(c + side * ((1 - s) / s)) / s / s;
+        return fx(c + side * ((1 - s) / s)) / s / s;
       };
       const middle = (u: number) => {
         const d = Math.exp(u);
-        return f(c + side * d) * d;
+        return fx(c + side * d) * d;
       };
       // Each part gets half the starting panels (at least one).
       const partOptions = {
@@ -3691,7 +3819,8 @@ function quadrature(
       options?.singularEndpoints === true && scale >= LARGE_FINITE_BOUND;
     if (largeBound) {
       const split = trustedSplit(maxIntervals, false);
-      if (split !== undefined) return split;
+      if (split !== undefined) return withStaircase(split);
+      samples.clear();
     }
     let evaluations = 0;
     const whole = quadrature(
@@ -3752,7 +3881,7 @@ function quadrature(
       largeBound ||
       (whole.singularCorner !== true && !whole.divergent)
     )
-      return whole;
+      return withStaircase(whole);
     // After the one interval, the split uses the panels of the budget that
     // the one interval did not use. When |c| is at least
     // `LARGE_FINITE_BOUND`, the split gets the whole budget, and so does the
@@ -3786,7 +3915,7 @@ function quadrature(
     // there is `f(c)·eᵘ`, smooth on an interval of length ln L. The near
     // part stays the interval `[c, c ± 1]`, so that a peak of width 1 next
     // to `c` is sampled as before.
-    return (
+    return withStaircase(
       trustedSplit(
         maxIntervals - Math.ceil(evaluations / 15),
         whole.divergent

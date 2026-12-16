@@ -3470,11 +3470,12 @@ const UNDECIDED_SNIPPET_LENGTH = 80;
  * `executeEpsil` installs on the engine (`_epsilUndecidedPredicateHook`),
  * and `flush`, which the run calls at the end of each top-level statement.
  *
- * The predicate of `filter`, `count` or `countIf` that gives a boolean that
+ * The predicate of `filter`, `count` or `countIf`, or the `if` of a
+ * comprehension (the operator `Comprehension`), that gives a boolean that
  * is neither `True` nor `False` for an element (`t => t != 0` for the
  * element `y` with no value) does not decide whether the element is
- * selected. A `filter` that the run lists leaves the element out, and a
- * count stays unevaluated; neither says why. So `flush` adds one
+ * selected. A `filter` that the run lists and a comprehension leave the
+ * element out, and a count stays unevaluated; none of them says why. So `flush` adds one
  * `undecided-predicate` warning for each operator that met such an element
  * in the statement. It names the first element and its test, and the
  * number of the other elements: a walk of a collection can run more than

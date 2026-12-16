@@ -68,7 +68,6 @@ import {
   widen,
 } from '../../common/type/subtype.js';
 import { reduceType } from '../../common/type/reduce.js';
-import { parseType } from '../../common/type/parse.js';
 import { kindGeneration, kindTypeNames } from './value-kinds.js';
 import type {
   BoxedOperatorDefinition,
@@ -89,8 +88,6 @@ import {
   typeCouldBeCollection,
   mayCarryDimensions,
   shapedBroadcastResultType,
-  holdsNumericPoint,
-  pointScaledByCollectionsTypes,
   shapedOrPlainListType,
   broadcastCellTypeOf,
   broadcastElementTypeOf,
@@ -3374,27 +3371,10 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // needs every trigger to be a union), under the heads of
     // `typesPointArmTrigger`. Typed arm by arm, the point arm beside a number
     // cell has no sum and is left out, and `U + W` is `list<real>`.
-    //
-    // Not under `Multiply` or `Divide` for a union of collections only
-    // (`isCollectionOnlyUnion`) beside another collection operand, when a
-    // trigger is an `indexed_collection` of numbers (`holdsNumericPoint`):
-    // such a trigger can hold a point, which these heads scale by each cell
-    // of the other operand (with `a: list<number> | list<tuple<number,
-    // number>>`, `a · u` for `u := (1, 2, 3)` and `a := [1, 2]` is a list of
-    // points of length 3), and the arms of its element (`number`) do not
-    // describe that value. The typing below adds those lists of points
-    // (`asIndexedCollectionResult`), as it did before such a union was typed
-    // arm by arm.
-    const scalesPointByCollectionUnion =
-      (input.operator === 'Multiply' || input.operator === 'Divide') &&
-      types.some((t) => holdsNumericPoint(t)) &&
-      types.some((t) => isCollectionOnlyUnion(t)) &&
-      types.length + fixedShapeLists.filter((t) => t !== undefined).length > 1;
     if (
       (!fixedShapeBesideTriggers || readsFixedShape) &&
       input.armwiseTupleArms === true &&
-      input.armCellResult !== undefined &&
-      !scalesPointByCollectionUnion
+      input.armCellResult !== undefined
     ) {
       // A `broadcastable<E>` trigger that holds a collection now holds the
       // collection arm of the broadcastable (`broadcastCollectionArm`):
@@ -3498,32 +3478,16 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // whichever arm of the union holds: with `s: number | list<number>` and
     // `b: broadcastable<number>` holding a 2 by 2 matrix, `s / b` is a 2 by
     // 2 matrix for `s := [1, 2]` as for `s := 1`. The tensor arm joins the
-    // union. A union arm `indexed_collection<number>` can hold a point,
-    // which a product or a quotient scales by each cell of the tensor
-    // (`pointScaledByCollectionsTypes`): with `a: indexed_collection<number>
-    // | number`, `a := (1, 2)` and `b := [1, 2]`, `a · b` is
-    // `[(1, 2), (2, 4)]`.
+    // union.
     if (loneUnionResult !== undefined) {
       if (possibleTensors.length === 0) return loneUnionResult;
-      const arms = [
-        loneUnionResult,
-        shapedBroadcastResultType(possibleTensors, loneUnionCell),
-      ];
-      if (
-        input.armwiseTupleArms === true &&
-        (input.operator === 'Multiply' || input.operator === 'Divide')
-      ) {
-        const positions = broadcasting.map((v) => views.indexOf(v));
-        arms.push(
-          ...pointScaledByCollectionsTypes(
-            [...types, ...possibleTensors],
-            (k) =>
-              k < types.length &&
-              (input.operator === 'Multiply' || positions[k] === 0)
-          )
-        );
-      }
-      return reduceType({ kind: 'union', types: arms });
+      return reduceType({
+        kind: 'union',
+        types: [
+          loneUnionResult,
+          shapedBroadcastResultType(possibleTensors, loneUnionCell),
+        ],
+      });
     }
 
     // A handler that owns its collection typing and answered a SHAPED
@@ -3622,36 +3586,7 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // dimensions, that is, when it cannot be a list (`Sin(M)` is a
     // `matrix<2x2>`, `M < 3` is a `matrix<boolean^(2x2)>`), and spelled as
     // nested plain lists otherwise.
-    const shaped = shapedBroadcastResultType(
-      shapeTypes,
-      cellComponent,
-      absentCell
-    );
-    if (input.armwiseTupleArms === true)
-      return asIndexedCollectionResult(
-        shaped,
-        input.operator,
-        types,
-        broadcasting.map((v) => views.indexOf(v)),
-        shapeTypes,
-        // A collection of a fixed shape, mapped cell by cell but not a
-        // trigger under a handler that owns its collection typing
-        // (`u · [1, 2]` under `Multiply`).
-        views
-          .filter((_, i) => fixedShapeLists[i] !== undefined)
-          .map((v) => v.type),
-        absentCell
-      );
-    // The signature is read only for an operator that maps every operand
-    // and is not user code: the
-    // signature of a function literal can be derived when it is read.
-    if (
-      input.def._mapsEveryOperand === true &&
-      !input.def.isUserFunctionDefinition &&
-      someParameterNamesTupleBesideNumbers(input.def)
-    )
-      return withPointNormResult(input.operator, shaped, types);
-    return shaped;
+    return shapedBroadcastResultType(shapeTypes, cellComponent, absentCell);
   }
 
   // Arm 2 (possibly a collection): the operand's collection-ness is not
@@ -3929,130 +3864,6 @@ function hasTupleCell(t: Type, seen?: AliasDescent): boolean {
   if (typeof r !== 'string' && r.kind === 'union')
     return r.types.some((m) => hasTupleCell(m, unfolded.seen));
   return hasTupleArm(r, unfolded.seen);
-}
-
-/**
- * The result `list<C>` of the visible-collection lift as
- * `indexed_collection<C>` when a trigger is typed `indexed_collection<E>`
- * with numeric elements `E`, and `result` unchanged otherwise.
- *
- * Such a trigger can hold a list or a point (`u := [1, 2]` or
- * `u := (1, 2)`), and a head whose tuple operand is a cell of its own
- * (`armwiseTupleArms`) maps a point to a point: with
- * `u: indexed_collection<number>` and `u := (1, 2)`, `u/5` is `(0.2, 0.4)`.
- * So `list<C>` does not hold the point, and `indexed_collection<C>`, which
- * holds both, does. The result keeps no dimensions.
- *
- * A trigger or a collection of a fixed shape (`fixedShapes`) typed as a
- * plain list never holds a point, and the result is then a list: `result` is
- * kept, and is not widened to `indexed_collection<C>`.
- *
- * Under `Multiply` and `Divide`, which scale a point by a number, a list
- * beside a trigger that holds a point gives a list of points: with
- * `u := (1, 2)`, `u / [1, 2]` is `[(1, 2), (0.5, 1)]`. The result is then
- * joined with the shape of the other collection operands (`shapeTypes`
- * without that trigger, and `fixedShapes`) with a point of unknown length,
- * `tuple`, as its cell (`pointScaledByCollectionsTypes`): `u / [1, 2]` is
- * `list<number> | list<tuple^2>`. Only the numerator of a `Divide` gives
- * this arm: a quotient by a point is an error. The other heads read a point
- * beside a list by position, and give a list of `C`.
- *
- * `triggers[k]` is the type of the operand at position `positions[k]`, and
- * `shapeTypes[k]` its type in the shape of the result. `fixedShapes` are
- * the types of the collections of a fixed shape that are mapped cell by
- * cell but are not triggers.
- */
-function asIndexedCollectionResult(
-  result: Type,
-  operator: string,
-  triggers: ReadonlyArray<Type>,
-  positions: ReadonlyArray<number>,
-  shapeTypes: ReadonlyArray<Type>,
-  fixedShapes: ReadonlyArray<Type>,
-  absentCell: Type | undefined
-): Type {
-  if (!triggers.some((t) => holdsNumericPoint(t))) return result;
-  const elements = numericListResultBesidePoint(result, triggers);
-  const besideList = [...triggers, ...fixedShapes].some((t) => {
-    const r = resolveTypeAlias(t);
-    return typeof r !== 'string' && r.kind === 'list';
-  });
-  // A result of a rank higher than 1 (beside `n: list<list<number>>`) is
-  // kept, and gets the arms of the lists of points below. A tensor of
-  // unknown rank (beside `b: broadcastable<number>`) is kept beside
-  // `indexed_collection<C>`: `b` can hold a matrix, and the value is then a
-  // matrix, or a number, and the value is then a point.
-  const arms: Type[] = [];
-  if (besideList || elements === undefined) arms.push(result);
-  else {
-    arms.push({ kind: 'indexed_collection', elements });
-    const r = resolveTypeAlias(result);
-    if (typeof r !== 'string' && r.kind === 'list' && r.dimensions === null)
-      arms.push(result);
-  }
-  if (operator === 'Multiply' || operator === 'Divide')
-    arms.push(
-      ...pointScaledByCollectionsTypes(
-        [...shapeTypes, ...fixedShapes],
-        (k) =>
-          k < triggers.length &&
-          (operator === 'Multiply' || positions[k] === 0),
-        absentCell
-      )
-    );
-  return arms.length === 1
-    ? arms[0]
-    : reduceType({ kind: 'union', types: arms });
-}
-
-/**
- * The result `list<C>` of the visible-collection lift as `N | C | list<C>`,
- * where `N` is the type of the norm of a point, under a norm head (a head
- * with a parameter that names a tuple beside numbers,
- * {@link someParameterNamesTupleBesideNumbers}) when a trigger is typed
- * `indexed_collection<E>` with numeric elements `E`, and `result` unchanged
- * otherwise.
- *
- * Such a trigger can hold a point (`u := (1, 2)`), and a norm head reads a
- * point as one value whose norm is a number: with
- * `u: indexed_collection<number>`, `|u|` is `√5`. The scalar arm is `C`
- * joined with the type of that value, not `C` alone, because `C` is the
- * handler's answer for one element (`integer` elements could give a type
- * that `√5` is not), and it leaves out `NaN`, the norm of a point with a
- * `NaN` coordinate. The norm of a point of numbers is a nonnegative real,
- * `+∞` or `NaN`. `Hypot` takes the norm as one leg, so its result for a
- * point is a number, or a list of `C` beside a list leg.
- */
-function withPointNormResult(
-  operator: string,
-  result: Type,
-  triggers: ReadonlyArray<Type>
-): Type {
-  const elements = numericListResultBesidePoint(result, triggers);
-  if (elements === undefined) return result;
-  const norm = operator === 'Abs' ? POINT_NORM_TYPE : 'number';
-  return reduceType({ kind: 'union', types: [elements, norm, result] });
-}
-
-/** The type of the norm of a point of numbers. */
-const POINT_NORM_TYPE: Type = parseType('nan | real<0..> | signed_infinity');
-
-/**
- * The elements `C` of `result` when `result` is a list of rank 1 of numbers
- * `list<C>` and some trigger is typed `indexed_collection<E>` with numeric
- * elements `E`, which can hold a point as well as a list. `undefined`
- * otherwise.
- */
-function numericListResultBesidePoint(
-  result: Type,
-  triggers: ReadonlyArray<Type>
-): Type | undefined {
-  if (!triggers.some((t) => holdsNumericPoint(t))) return undefined;
-  const r = resolveTypeAlias(result);
-  if (typeof r === 'string' || r.kind !== 'list') return undefined;
-  if (r.dimensions != null && r.dimensions.length !== 1) return undefined;
-  if (!isSubtype(r.elements, 'number')) return undefined;
-  return r.elements;
 }
 
 /** The cell type `E` of an operand that may be a scalar or a tensor of `E`

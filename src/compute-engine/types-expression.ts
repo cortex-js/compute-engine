@@ -765,7 +765,10 @@ export type OperatorCompileContext = {
    * `"interval-javascript"`. */
   readonly language: string;
   /** The operand type including facts established by this compilation's local
-   * bindings. The expression's type remains the target-independent contract. */
+   * bindings. For a call of a function with no stated result type, whose
+   * body a `compile` handler rewrites, it is the type of the expression
+   * that the handler gives for the value of the body. The expression's type
+   * remains the target-independent contract. */
   readonly typeOf?: (expr: Expression) => Type;
   /** Set on the handler of a definition made with
    * `ce.declare(name, { compile }, { extend: true })`: the `compile` handler

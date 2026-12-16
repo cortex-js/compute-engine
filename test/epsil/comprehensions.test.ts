@@ -250,6 +250,32 @@ describe('EPSIL COMPREHENSIONS — evaluation', () => {
     );
   });
 
+  test('a computed key `[key]` has the meaning it has in a literal', () => {
+    expect(run('{["a{k}"]: k for k in [1, 2]}')).toBe('{"a1" -> 1, "a2" -> 2}');
+    expect(run('{[s]: length(s) for s in ["ab", "cde"]}')).toBe(
+      '{"ab" -> 2, "cde" -> 3}'
+    );
+    // The same lowering as the key without brackets.
+    expect(validEpsil('{[k]: v for (k, v) in pairs}')).toStrictEqual(
+      validEpsil('{k: v for (k, v) in pairs}')
+    );
+    // In parentheses too, as in a literal.
+    expect(run('{([s]): 1 for s in ["ab"]}')).toBe('{"ab" -> 1}');
+  });
+
+  test('brackets that do not hold one key expression are an error', () => {
+    for (const source of [
+      '{[]: 1 for k in ks}',
+      '{[k, 1]: 1 for k in ks}',
+      '{[...ks]: 1 for k in ks}',
+    ]) {
+      const [, errors] = parseEpsil(source);
+      expect(errors.map((e) => e.message[0])).toStrictEqual([
+        'computed-key-expression-expected',
+      ]);
+    }
+  });
+
   test('a dictionary comprehension needs string keys', () => {
     expect(run('{n: n^2 for n in 1..3}')).toMatch(/incompatible-type/);
   });
@@ -264,8 +290,13 @@ describe('EPSIL COMPREHENSIONS — evaluation', () => {
 
   test('an undecided guard excludes the element', () => {
     // `a` has no value: `x > a` cannot decide, and an element the guard cannot
-    // keep is not in the comprehension.
-    expect(run('[x for x in 1..3 if x > a]')).toBe('[]');
+    // keep is not in the comprehension. The run gives the warning
+    // `undecided-predicate` for it (CE-3198).
+    const r = executeEpsil(new ComputeEngine(), '[x for x in 1..3 if x > a]');
+    expect(r.value.toString()).toBe('[]');
+    expect(r.diagnostics.map((d) => d.message)).toEqual([
+      ['undecided-predicate', 'Comprehension', '1', 'a < 1', '2'],
+    ]);
   });
 });
 
@@ -320,13 +351,23 @@ describe('EPSIL COMPREHENSIONS — the result is a list', () => {
     const sync = executeEpsil(syncEngine, source);
     expect(sync.diagnostics).toEqual([]);
     expect(sync.value.symbol).toBe('Nothing');
-    expect(syncEngine.box(['ListFrom', 'xs']).evaluate().json).toEqual(['List', 2, 4, 6]);
+    expect(syncEngine.box(['ListFrom', 'xs']).evaluate().json).toEqual([
+      'List',
+      2,
+      4,
+      6,
+    ]);
 
     const asyncEngine = new ComputeEngine();
     const async = await executeEpsilAsync(asyncEngine, source);
     expect(async.diagnostics).toEqual([]);
     expect(async.value.symbol).toBe('Nothing');
-    expect(asyncEngine.box(['ListFrom', 'xs']).evaluate().json).toEqual(['List', 2, 4, 6]);
+    expect(asyncEngine.box(['ListFrom', 'xs']).evaluate().json).toEqual([
+      'List',
+      2,
+      4,
+      6,
+    ]);
   });
 
   test('an infinite comprehension stays as it is', async () => {
@@ -489,7 +530,8 @@ describe('EPSIL COMPREHENSIONS — the result is a list', () => {
     // gives an error cell, and the walk does not read the empty domain of
     // the second clause for them. The comprehension has 2 elements, not the
     // 4 × 0 that the domains give.
-    const source = '[j for (p, q) in [(1, 2), 5, (3, 4), 6], j in take(1..3, 0)]';
+    const source =
+      '[j for (p, q) in [(1, 2), 5, (3, 4), 6], j in take(1..3, 0)]';
     const value = (max: number) => {
       const ce = new ComputeEngine();
       ce.maxCollectionSize = max;

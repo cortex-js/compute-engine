@@ -820,6 +820,24 @@ describe('String operator joins values, not serialized forms', () => {
       'x is 42'
     );
   });
+
+  test('CE-3100: a name with no value is its name, a boolean its word', () => {
+    expect(
+      ce
+        .box([
+          'String',
+          'mass',
+          { str: ' ' },
+          'True',
+          { str: ' ' },
+          ['f', 'xy'],
+        ])
+        .evaluate().string
+    ).toBe('mass true f(xy)');
+    expect(
+      ce.box(['String', ['List', 'mass', 'False']]).evaluate().string
+    ).toBe('massfalse');
+  });
 });
 
 describe('StringJoin joins a collection of strings', () => {

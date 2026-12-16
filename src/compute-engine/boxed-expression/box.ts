@@ -3973,6 +3973,7 @@ function makeCanonicalFunctionCore(
       undefined
     );
     const dict = new BoxedDictionary(ce, ce._fn('Dictionary', boxedOps), {
+      metadata,
       canonical: true,
     });
     // A malformed entry (a non-pair element, a `Nothing` or non-string key, a

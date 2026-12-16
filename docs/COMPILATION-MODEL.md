@@ -3048,6 +3048,14 @@ at `n = 25` is `NaN` where the interpreter gives `7`. The interval target
 calls the integer `gcd` and `lcm`, with no such test: its value is the
 value of the double. A closed node keeps the interpreter's value
 (`Mod(2^60 + 1, 3)` is `2`). The remedy for the host is the `bigint` mode.
+`BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft` and `BitShiftRight`
+on the JavaScript target compute on the integer that the double holds, in
+two's complement, with no guard either: an operand of 32 bits takes the
+native operator, a larger one the `bigint` operator, so
+`BitAnd(2^40 + 7, 6)` is `6`, not cut to 32 bits; a result past 2^53 is
+rounded to a double, and a shift to the left past the doubles is `±∞`. A
+real operand (a local of no stated type that a loop writes) that is not an
+integer gives `NaN`.
 
 `IsPrime`, `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Totient`, `Sigma0`,
 `Divisors` and `PrimeFactors` read the factors of their operand, and
@@ -3067,8 +3075,9 @@ The `bigint` mode of the JavaScript target (`compile(expr, { mode:
 'bigint' })`, "Compile modes") is exact beyond this range. It computes every
 integer value of an integer-typed expression as a `bigint`, so `Mod(n, 10)`
 at `n = 2^60 + 1` gives `7n`, and `Mod`, `Remainder`, `GCD` and `LCM` do not
-throw. It has a size limit: `Power`, `Factorial`, `Factorial2`, `Binomial`
-and `Fibonacci` throw a `RangeError` when their result would have more than
+throw. It has a size limit: `Power`, `Factorial`, `Factorial2`, `Binomial`,
+`Fibonacci`, `BitShiftLeft` and `BitShiftRight` throw a `RangeError` when
+their result would have more than
 1,000,000 decimal digits, where the interpreter leaves the expression
 unevaluated. Both mean that there is no value, but the host receives a
 different answer from each.
@@ -3224,6 +3233,14 @@ options `target`, `functions`, `operators`, `imports`, `preamble`,
 `profile: 'ir'` and `callerLocals` are accepted and have no effect. An operator's
 `compile` handler returns an `Expression`, which is lowered in place of the
 node, or `undefined` to defer; a handler that returns code text declines.
+The result of a function with no stated result type is the type of the
+expression that a handler gives for the value of its body, not the type
+that the engine gave the body before the rewrite, and `context.typeOf` of a
+call of the function gives that type (CE-3046). With a `Which` handler that
+rewrites the arm `-1` to `[-1, -1]`, `C(u, 4)` and `C(u, 4)[1]` of
+`C := (a: real, b: real) ↦ Which(b < a, [a, b], True, -1)` compile; a
+result type stated with the body (`integer | list<real>`) is checked as it is
+written, and the call declines.
 
 An input of type `unknown` or `any` is refused, on `javascript`, `glsl` and
 `interval-js`, with the `untyped-input` diagnostic (all such names in
@@ -3711,7 +3728,8 @@ lists the operations).
 **Which nodes compile.** Every value is an integer or a boolean. The
 arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Abs`,
 `Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` with an exponent proved
-nonnegative, `(-1)^j` of any integer `j`, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`),
+nonnegative, `(-1)^j` of any integer `j`, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
+`BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`),
 the comparisons (also a chain, `0 < n < m`), `And`, `Or`, `Not`, `If` with
 an else, `Which` with a `True` clause, `Block`, `Sum` and `Product` with
 integer bounds, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,

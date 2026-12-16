@@ -76,8 +76,10 @@ const MAX_SIZE_OVER_ONE_DENOMINATOR = 40;
  * The number of nodes of `expr` when it is a polynomial: a number, a symbol,
  * or a sum, a product or a negation of polynomials, or a polynomial raised to
  * a positive integer. `Infinity` for any other expression (a root, a call).
+ * With `quotients`, a quotient of such expressions is accepted too, at any
+ * depth: the size of `(p − 1)/b + p` is then 6.
  */
-function polynomialSize(expr: Expression): number {
+function polynomialSize(expr: Expression, quotients = false): number {
   if (isNumber(expr) || isSymbol(expr)) return 1;
   if (!isFunction(expr)) return Infinity;
   const op = expr.operator;
@@ -86,13 +88,25 @@ function polynomialSize(expr: Expression): number {
     // high degree (`x^500000 + 1`) is not a small polynomial.
     const n = expr.op2.re;
     if (!expr.op2.isInteger || !(n > 0)) return Infinity;
-    return 1 + n * polynomialSize(expr.op1);
+    return 1 + n * polynomialSize(expr.op1, quotients);
   }
-  if (op !== 'Add' && op !== 'Subtract' && op !== 'Multiply' && op !== 'Negate')
+  if (
+    op !== 'Add' &&
+    op !== 'Subtract' &&
+    op !== 'Multiply' &&
+    op !== 'Negate' &&
+    !(quotients && op === 'Divide')
+  )
     return Infinity;
   let size = 1;
-  for (const x of expr.ops) size += polynomialSize(x);
+  for (const x of expr.ops) size += polynomialSize(x, quotients);
   return size;
+}
+
+/** True when `expr` holds a `Divide` node at any depth. */
+function holdsQuotient(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  return expr.operator === 'Divide' || expr.ops.some(holdsQuotient);
 }
 
 /**
@@ -486,6 +500,9 @@ export const SIMPLIFY_RULES: Rule[] = [
   // The operands of an `Add` are not simplified before this rule
   // (`simplifyOperands()`), so a term such as `(a² − b²)/(a + b)` is not yet
   // reduced here.
+  // The numerator and the denominator of a term can hold quotients
+  // themselves: `b·p/(b·((p − 1)/b + p) + 1) + (p − 1)/((1 − p)/b − p + 1)`
+  // is `0`. `together()` puts such a compound quotient over one denominator.
   (x): RuleStep | undefined => {
     if (!isFunction(x, 'Add')) return undefined;
     const ops = x.ops;
@@ -494,12 +511,17 @@ export const SIMPLIFY_RULES: Rule[] = [
     if (ops.some(isCollectionShaped)) return undefined;
     let quotients = 0;
     let size = 0;
+    const compound: boolean[] = [];
     for (const op of ops) {
       const term = isFunction(op, 'Negate') ? op.op1 : op;
       if (isFunction(term, 'Divide')) {
         if (term.op2.unknowns.length > 0) quotients += 1;
-        size += polynomialSize(term.op1) + polynomialSize(term.op2);
-      } else size += polynomialSize(term);
+        size += polynomialSize(term.op1, true) + polynomialSize(term.op2, true);
+        compound.push(holdsQuotient(term.op1) || holdsQuotient(term.op2));
+      } else {
+        size += polynomialSize(term);
+        compound.push(false);
+      }
       if (!Number.isFinite(size) || size > MAX_SIZE_OVER_ONE_DENOMINATOR)
         return undefined;
     }
@@ -517,10 +539,12 @@ export const SIMPLIFY_RULES: Rule[] = [
     // degree than each denominator (`1/(x(x + 1)) + 1/(x(x − 1))` is
     // `2/(x² − 1)`). The denominator of the sum of the reciprocals is not a
     // bound: `togetherReduced()` does not always reduce it to lowest terms.
+    // The denominator of a compound term is the one of the quotient that
+    // `together()` makes of it.
     const ce = x.engine;
     let lcmDegree = 0;
-    for (const op of ops) {
-      const [, d] = op.numeratorDenominator;
+    for (const [i, op] of ops.entries()) {
+      const [, d] = (compound[i] ? together(op) : op).numeratorDenominator;
       if (isSymbol(d, 'Nothing')) return undefined;
       lcmDegree = Math.max(lcmDegree, polynomialTotalDegree(d));
     }
@@ -1225,8 +1249,9 @@ export const SIMPLIFY_RULES: Rule[] = [
   // The inversion identity of ₂F₁(1, a; a + 1; w) between the terms of a sum
   simplifyHypergeometricSum,
 
-  // Odd special functions: f(-x) = -f(x), for `Negate(x)` and for a finite
-  // negative constant (`negatedArgument()`). Each function is entire and odd,
+  // Odd special functions: f(-x) = -f(x), for `Negate(x)`, a finite negative
+  // constant, or an argument written with a minus sign in front, such as
+  // `−2x` (`negatedArgument()`). Each function is entire and odd,
   // so the identity is true for every complex x.
   (x): RuleStep | undefined => {
     if (!ODD_SPECIAL_FUNCTIONS.has(x.operator) || !isFunction(x))

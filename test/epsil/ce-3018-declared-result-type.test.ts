@@ -75,7 +75,7 @@ describe('CE-3018 DECLARED RESULT TYPE', () => {
     // A call with a list argument accepts a broadcast of the result.
     'function f(B: list<integer>) -> integer { 2 * B }',
     // The result of a constructor function is its payload.
-    'type point = tuple<x: real, y: real>\nfunction mk(a: real) -> point { (a, a) }',
+    'type point = tuple<x: real, y: real>\nfunction point(a: real) -> point { (a, a) }',
     // A function type in parentheses is the type of the result.
     'function hof() -> ((real) -> real) { (x) => x }',
     // A one-cluster string is a character.

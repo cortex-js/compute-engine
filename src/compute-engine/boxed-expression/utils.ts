@@ -389,10 +389,11 @@ const TRANSFORMER_HEADS = new Set([
  * `Integrate`, `Limit`) has no rule for these operators, so it reduces such a
  * call to its closed form first (`reduceClosedFormCall()`). `Sum` is a
  * member only in the form over a collection (one operand); the form with
- * `Limits` has rules of its own in these algorithms. `Product` is not a
- * member: over a list of symbols it evaluates to a `Reduce` call, not to a
- * closed form. `Max` and `Min` are not members: `PiecewiseExpand` rewrites
- * them, and `D` has rules for them.
+ * `Limits` has rules of its own in these algorithms. A `Product` over a
+ * collection is a `Reduce` call in canonical form, so `Reduce` is a member.
+ * `CharacteristicPolynomial`, `Polynomial` and `Normal` (of a `Series`)
+ * give a polynomial. `Max` and `Min` are not members: `PiecewiseExpand`
+ * rewrites them, and `D` has rules for them.
  */
 const CLOSED_FORM_HEADS = new Set([
   'Determinant',
@@ -401,6 +402,10 @@ const CLOSED_FORM_HEADS = new Set([
   'Norm',
   'Mean',
   'Sum',
+  'Reduce',
+  'CharacteristicPolynomial',
+  'Polynomial',
+  'Normal',
 ]);
 
 /**
@@ -421,19 +426,70 @@ export function isClosedFormCandidate(expr: Expression): boolean {
  * `CLOSED_FORM_HEADS` whose evaluation gives a number expression with another
  * operator; `undefined` otherwise. An evaluation that keeps the operator
  * (`Mean` of symbols, `Sum` of a symbol) gives `undefined`, so the call stays
- * as it is. So does an evaluation whose type is not a number type:
+ * as it is. So does an evaluation whose type is not a number type, unless it
+ * is made only of scalar arithmetic (`isScalarArithmetic()`):
  * `Dot([x, 1], [x, 1])` with `x` of type `unknown` is
  * `MatrixMultiply([x, 1], [x, 1])`, because `x` can be a vector.
  *
  * The evaluation substitutes the values of the symbols, as the evaluation of
  * a `TRANSFORMER_HEADS` member does: a caller that must keep a variable
  * symbolic shields it (`withValueShield()`).
+ *
+ * A call that reads a variable of an enclosing binder (`binderNames`) is not
+ * evaluated: the variable has no value here. In
+ * `Sum([Product([(x - j) for j in 1..3 if j != i]) for i in 1..3])`, the
+ * product evaluated alone filtered out every `j`, as the test `j != i`
+ * with `i` unknown is not decided, and the product became `1`.
  */
-export function reduceClosedFormCall(expr: Expression): Expression | undefined {
+export function reduceClosedFormCall(
+  expr: Expression,
+  binderNames: ReadonlySet<string> = EMPTY_NAME_SET
+): Expression | undefined {
   if (!isClosedFormCandidate(expr)) return undefined;
+  if (capturedUnder(expr, binderNames)) return undefined;
   const value = expr.evaluate();
   if (value.operator === expr.operator) return undefined;
-  return value.type.matches('number') ? value : undefined;
+  return value.type.matches('number') || isScalarArithmetic(value)
+    ? value
+    : undefined;
+}
+
+/** The operators of `isScalarArithmetic()`. */
+const SCALAR_ARITHMETIC_HEADS = new Set([
+  'Add',
+  'Subtract',
+  'Negate',
+  'Multiply',
+  'Divide',
+  'Power',
+  'Sqrt',
+  'Root',
+]);
+
+/**
+ * Whether `expr` is made only of numbers, symbols whose type is `unknown` or
+ * a number type, and the scalar arithmetic operators
+ * (`SCALAR_ARITHMETIC_HEADS`), with no list.
+ *
+ * The evaluation of a closed-form call gives such an expression when it
+ * reads each element as a scalar, also when the static type of a symbol in it
+ * does not exclude a list. That type then makes the type of the arithmetic a
+ * union with lists: with `t` of type `unknown`, the body of
+ * `lagrange(xs, ys, t)` evaluates to `3t(2 - t) + …`, whose type is
+ * `list<…> | number | tuple`. The evaluation of `Dot([x, 1], [x, 1])` reads
+ * `x` as a possible vector and gives `MatrixMultiply(…)`, which is not such
+ * an expression.
+ */
+function isScalarArithmetic(expr: Expression): boolean {
+  if (isNumber(expr)) return true;
+  // A symbol declared as a list or a matrix (`A + B`) is not a scalar.
+  if (isSymbol(expr)) return expr.type.isUnknown || expr.type.matches('number');
+  return (
+    isFunction(expr) &&
+    SCALAR_ARITHMETIC_HEADS.has(expr.operator) &&
+    isLibraryOperator(expr) &&
+    expr.ops.every(isScalarArithmetic)
+  );
 }
 
 /**
@@ -800,7 +856,7 @@ function reduceTransformerHeads(
     const value = expr.evaluate();
     return capturedUnder(value, binderNames) ? expr : value;
   }
-  const closedForm = reduceClosedFormCall(expr);
+  const closedForm = reduceClosedFormCall(expr, binderNames);
   if (closedForm !== undefined)
     return capturedUnder(closedForm, binderNames) ? expr : closedForm;
   const hostValue = hostCallValueUnder(expr, binderNames, onHostError);
@@ -2262,7 +2318,7 @@ function reduceProducerHeads(
     const value = expr.evaluate();
     return capturedUnder(value, binderNames) ? expr : value;
   }
-  const closedForm = reduceClosedFormCall(expr);
+  const closedForm = reduceClosedFormCall(expr, binderNames);
   if (closedForm !== undefined)
     return capturedUnder(closedForm, binderNames) ? expr : closedForm;
   const hostValue = hostCallValueUnder(expr, binderNames);

@@ -1,5 +1,8 @@
 import { monteCarloEstimate } from '../../../src/compute-engine/numerics/monte-carlo';
-import { foldSeed, frameDraw } from '../../../src/compute-engine/numerics/random';
+import {
+  foldSeed,
+  frameDraw,
+} from '../../../src/compute-engine/numerics/random';
 
 // Monte Carlo is stochastic, but this suite is NOT: every estimate draws from
 // a fixed-seed PCG3D substream (the engine's own counter-based generator, the
@@ -166,6 +169,47 @@ describe('Monte Carlo integration', () => {
         seededDraw('improper-finite')
       );
       expect(isFinite(estimate)).toBe(true);
+    });
+  });
+
+  describe('an integrand that is NaN on a part of the range', () => {
+    // CE-3220: the chi-squared density with k = 1 is NaN for y < 0, so
+    // ∫_{-1}^∞ is NaN. The sum is NaN after the first NaN sample: the loop
+    // stops at the next check, not after the whole budget.
+    test('stops soon after the sum is NaN', () => {
+      let calls = 0;
+      const { estimate, error } = monteCarloEstimate(
+        (y) => {
+          calls++;
+          return Math.exp(-y / 2) / Math.sqrt(2 * Math.PI * y);
+        },
+        -1,
+        Infinity,
+        1e7,
+        undefined,
+        seededDraw('nan-region')
+      );
+      expect(estimate).toBeNaN();
+      expect(error).toBeNaN();
+      expect(calls).toBeLessThan(1000);
+    });
+
+    test('a sum of +∞ and -∞ samples is NaN too', () => {
+      let calls = 0;
+      const { estimate } = monteCarloEstimate(
+        (x) => {
+          calls++;
+          if (x < 0.3) return -Infinity;
+          return x > 0.7 ? Infinity : 1;
+        },
+        0,
+        1,
+        1e7,
+        undefined,
+        seededDraw('opposite-infinities')
+      );
+      expect(estimate).toBeNaN();
+      expect(calls).toBeLessThan(1000);
     });
   });
 

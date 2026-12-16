@@ -10984,7 +10984,7 @@ export class Parser {
         const pair = this.wrap(
           [
             'Tuple',
-            operand(body, 1) ?? 'Nothing',
+            this.comprehensionKey(operand(body, 1) ?? 'Nothing'),
             operand(body, 2) ?? 'Nothing',
           ] as MathJsonExpression[],
           bodyOffsets ? bodyOffsets[0] - this.baseOffset : open.start,
@@ -11047,6 +11047,31 @@ export class Parser {
       open.start,
       end
     );
+  }
+
+  /** The key of a dictionary comprehension `{key: value for …}`. The key is
+   * already an expression there, but `{[key]: value}` is how a literal
+   * computes a key, so a key written in brackets with one expression is that
+   * expression: `{["a{k}"]: k for k in ks}` is `{"a{k}": k for k in ks}`. A
+   * list is never a valid key, so no valid program changes. Brackets with no
+   * expression, several expressions or a spread are the
+   * `computed-key-expression-expected` error, as in a literal. */
+  private comprehensionKey(key: MathJsonExpression): MathJsonExpression {
+    // The same test as the computed key of a literal (`buildDictionary`).
+    if (operator(key) !== 'List') return key;
+    const computed = operand(key, 1);
+    if (
+      computed === null ||
+      operator(computed) === 'Spread' ||
+      operands(key).length !== 1
+    ) {
+      const start = this.localStart(key);
+      const end = this.localEnd(key);
+      if (start !== undefined && end !== undefined)
+        this.error(['computed-key-expression-expected'], start, end);
+      return key;
+    }
+    return computed;
   }
 
   /** Whether `node` is an `Equal` written with `=` (not `==`): the parser
@@ -12803,7 +12828,10 @@ function collectParamNames(p: MathJsonExpression, out: Set<string>): void {
  *   `1 + (ys |> _ * 2)` as a pipe stage is not an implicit lambda;
  * - a literal with a parameter list binds only the names it declares, so
  *   the walk enters its body and ignores those names. The `_` in
- *   `10 + ((y => y * _)(3))` is free there and is the pipe topic. */
+ *   `10 + ((y => y * _)(3))` is free there and is the pipe topic.
+ * A loop binds the symbol index of each `Element` clause in the condition
+ * of the clause, the later clauses and the body, and a destructuring index
+ * is not read: `[0 for _ in 1..2]` mentions no placeholder. */
 function mentionsWildcard(
   node: MathJsonExpression,
   bound?: ReadonlySet<string>
@@ -12822,6 +12850,36 @@ function mentionsWildcard(
     const names = new Set(bound);
     for (let i = 2; i < args.length; i++) collectParamNames(args[i], names);
     return mentionsWildcard(args[1], names);
+  }
+  const head = symbol(args[0]);
+  if (
+    head === 'Loop' ||
+    head === 'Comprehension' ||
+    head === 'ParallelLoop' ||
+    head === 'ParallelComprehension'
+  ) {
+    let names = bound;
+    for (let i = 2; i < args.length; i++) {
+      const clause = nodeArgs(args[i]);
+      if (clause === undefined || symbol(clause[0]) !== 'Element') {
+        if (mentionsWildcard(args[i], names)) return true;
+        continue;
+      }
+      if (clause[2] !== undefined && mentionsWildcard(clause[2], names))
+        return true;
+      const index = clause[1];
+      const s = index === undefined ? null : symbol(index);
+      if (s !== null) names = new Set([...(names ?? []), s]);
+      else if (
+        index !== undefined &&
+        operator(index) !== 'Tuple' &&
+        mentionsWildcard(index, names)
+      )
+        return true;
+      for (let j = 3; j < clause.length; j++)
+        if (mentionsWildcard(clause[j], names)) return true;
+    }
+    return args[1] !== undefined && mentionsWildcard(args[1], names);
   }
   for (let i = 1; i < args.length; i++)
     if (mentionsWildcard(args[i], bound)) return true;

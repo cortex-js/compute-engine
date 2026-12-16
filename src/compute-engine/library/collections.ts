@@ -231,6 +231,7 @@ import {
 } from '../boxed-expression/element-steps.js';
 import { isWildcard } from '../boxed-expression/pattern-utils.js';
 import {
+  indexReadSlotsAdmitCollections,
   isIndexReadTuple,
   markIndexReadTuple,
 } from '../boxed-expression/index-read-tuple.js';
@@ -247,7 +248,10 @@ import {
   listTensorRank,
   makeRecordType,
 } from '../../common/type/types.js';
-import { typeToString } from '../../common/type/serialize.js';
+import {
+  typeToIdentityKey,
+  typeToString,
+} from '../../common/type/serialize.js';
 import {
   broadcastableIndexElementTypeOf,
   collectionElementType,
@@ -666,13 +670,14 @@ export function joinCharacters(
  * gives one element for each character of the source, and the evaluation of
  * the view (`evaluateStringPreservingCollection`) compares the two counts.
  * A source that can be a string but is not a string literal or a symbol that
- * holds one gives `undefined`.
+ * holds one gives `undefined`. The count of a source that cannot be a string
+ * is read with {@link viewSourceCount}.
  */
 function countOfReorderedSource(
   src: Expression,
   reorder: (chars: string[]) => string[]
 ): number | bigint | undefined {
-  if (src.type.isDisjointFrom('string')) return src.count;
+  if (src.type.isDisjointFrom('string')) return viewSourceCount(src);
   // The value of a symbol is read, but an application is not evaluated: a
   // count is read without an evaluation (`RandomShuffle` would draw).
   const value = isSymbol(src) ? src.value : undefined;
@@ -1261,31 +1266,52 @@ function arrayAt(
 /**
  * True when no value of the type `t` is, or holds, an object or an array:
  * a machine cell, a number, a boolean, a string, and a list, a set, a tuple,
- * a record or a dictionary of such values. `ListFrom` of an array whose
- * cells can hold a reference is refused (`arrayOfReferencesError()`).
+ * a record or a dictionary of such values, and a named type whose
+ * definition is such a type (a variant of a sum type, `nullV` or
+ * `intV(v: integer)`). `ListFrom` of an array whose cells can hold a
+ * reference is refused (`arrayOfReferencesError()`).
+ *
+ * `seen` holds the named types already checked, by definition and type
+ * arguments: the result is the conjunction of a check of each type that
+ * `t` reaches, so a named type met again (a recursive sum type,
+ * `cons(h: integer, t: lst) | nil`) adds nothing.
  */
-function cellsHoldNoReference(t: Type, depth = 0): boolean {
+function cellsHoldNoReference(
+  t: Type,
+  depth = 0,
+  seen = new Map<Type, Set<string>>()
+): boolean {
   if (depth > 16) return false;
   if (arrayStorageKind(t).storage !== 'expression') return true;
   if (t === 'never' || t === 'nothing' || t === 'missing') return true;
   for (const leaf of ['number', 'boolean', 'string', 'character'] as const)
     if (isSubtype(t, leaf)) return true;
-  const r = resolveTypeReference(t) ?? t;
-  if (typeof r === 'string') return false;
-  switch (r.kind) {
+  if (typeof t === 'string') return false;
+  if (t.kind === 'reference') {
+    if (t.def === undefined) return false;
+    // The identity key, not the name: two scoped types of one name are two
+    // types (`P` and `P#2`).
+    const args = (t.args ?? []).map((a) => typeToIdentityKey(a)).join(',');
+    const checked = seen.get(t.def) ?? new Set<string>();
+    if (checked.has(args)) return true;
+    checked.add(args);
+    seen.set(t.def, checked);
+    const r = resolveTypeReference(t);
+    return r !== undefined && cellsHoldNoReference(r, depth + 1, seen);
+  }
+  const next = (e: Type) => cellsHoldNoReference(e, depth + 1, seen);
+  switch (t.kind) {
     case 'list':
     case 'set':
-      return cellsHoldNoReference(r.elements, depth + 1);
+      return next(t.elements);
     case 'tuple':
-      return r.elements.every((e) => cellsHoldNoReference(e.type, depth + 1));
+      return t.elements.every((e) => next(e.type));
     case 'record':
-      return Object.values(r.elements).every((e) =>
-        cellsHoldNoReference(e, depth + 1)
-      );
+      return Object.values(t.elements).every(next);
     case 'dictionary':
-      return cellsHoldNoReference(r.values, depth + 1);
+      return next(t.values);
     case 'union':
-      return r.types.every((e) => cellsHoldNoReference(e, depth + 1));
+      return t.types.every(next);
     default:
       return false;
   }
@@ -2794,6 +2820,10 @@ function callbackCompatibilityError(
   } else opType = widenUnannotatedLiteralParams(fn, fn.type.type);
   if (opType === undefined || typeof opType === 'string') return undefined;
   if (freeTypeVariables(opType).size > 0) return undefined;
+  // A parameter typed by its index reads only also takes a list
+  // (`indexReadSlotsAdmitCollections()`): `Map(f, [[1, 2], [3, 4]])` with
+  // `f(p) = p[1] + p[2]`.
+  opType = indexReadSlotsAdmitCollections(opType);
 
   const sources = arity.sources ?? (arity.source ? [arity.source] : []);
   if (sources.length === 0) return undefined;
@@ -5199,6 +5229,49 @@ function countOfSource(xs: Expression): number | undefined {
   return smallCount(eagerViewSource(xs));
 }
 
+/**
+ * The count of the source `xs` of a view whose count follows the count of
+ * its source (`Reverse`, `RotateLeft`, `RotateRight`, `Rest`, `Most`,
+ * `Take`, `Drop`): the count of `xs`, or, when `xs` has none and cannot be a
+ * string, the count of the value of an eager source
+ * ({@link eagerViewSource}). A `count` that is not a safe integer (a
+ * `bigint`) is returned as it is.
+ *
+ * A source that can be a string is not evaluated: an unevaluated string
+ * source (`Sort("cab")`) gives no element by position, so with a count the
+ * walk of a view over the view (`Reverse(Take(Sort("cab"), 2))`) read no
+ * element and gave an empty result. The evaluation of the view reads the
+ * string instead.
+ *
+ * The source of a view is not evaluated when the view is an operand of a
+ * lazy view: in `Map(f, Reverse(Characters("abc")))`, `Characters("abc")`
+ * has no collection handlers and no count. The walk of `Reverse` reads the
+ * evaluated source, but its count did not, so the `Map` had no count, and a
+ * `Reverse` of the `Map`, which needs the count of its source, stayed
+ * unevaluated: `Reverse(Map(f, Reverse(Characters("abc"))))`.
+ */
+function viewSourceCount(xs: Expression): number | bigint | undefined {
+  const count = xs.count;
+  if (count !== undefined || !xs.type.isDisjointFrom('string')) return count;
+  return smallCount(eagerViewSource(xs));
+}
+
+/**
+ * The emptiness of the source `xs` of a view that keeps the number of
+ * elements of its source (`Reverse`, `RotateLeft`, `RotateRight`): the
+ * emptiness of `xs`, or, when `xs` does not know it, whether its count
+ * ({@link viewSourceCount}) is 0. It agrees with the `count` handler: an
+ * unevaluated `Characters("")` has the count 0, and a `Map` over its
+ * `Reverse`, which is not materialized while its emptiness is not known,
+ * stayed unevaluated.
+ */
+function viewSourceIsEmpty(xs: Expression): boolean | undefined {
+  const empty = xs.isEmptyCollection;
+  if (empty !== undefined) return empty;
+  const count = viewSourceCount(xs);
+  return count === undefined ? undefined : count === 0;
+}
+
 // Rebuild the operand list with `first` in place of `op1`, dropping nothing
 // else. Used by the peek handlers after stripping a wrapper from op1.
 function withFirst(
@@ -7506,6 +7579,30 @@ function isRestParameterOperand(source: OperandStructure | undefined): boolean {
   );
 }
 
+/**
+ * Whether the operand of type `type` whose structure is `source` is a
+ * dictionary, or `Keys` or `Values` of one: a dictionary has finitely many
+ * entries, so `Count` and `Length` of it are `integer`. The type
+ * `list<string>` of `Keys(d)` does not say that the list is finite, so the
+ * head is read, as the library operator only: a user definition with one of
+ * these names can give any value. Neither test dispatches a collection
+ * handler.
+ */
+function isDictionaryOrItsKeysOrValues(
+  engine: TypeHandlerContext['engine'],
+  type: Type,
+  source: OperandStructure | undefined
+): boolean {
+  if (
+    source?.kind === 'application' &&
+    (source.head === 'Keys' || source.head === 'Values') &&
+    source.callee === undefined &&
+    resolvesToSystemBinding(engine, source.head)
+  )
+    return true;
+  return isSubtype(type, 'dictionary');
+}
+
 function parameterIndexReadType(
   xs: Expression,
   index: Expression,
@@ -9028,11 +9125,17 @@ function provablyNonEmptyCollection(coll: OperandDescriptor): boolean {
  * is (its collection handlers are what `isCollection` consulted). A symbol
  * whose HELD value is a provably infinite collection still qualifies,
  * through the `finiteCollection === false` arm, which reads that value.
+ *
+ * A dictionary has a finite number of entries, so an operand of a dictionary
+ * or record type contributes its entries: the computed entry `{[k]: 1}` is
+ * `DictionaryFrom(Join(ListFrom(DictionaryFrom([(k, 1)]))))`, whose inner
+ * `ListFrom` has the type `list<tuple<string, integer>>`, not `list`.
  */
 function unboundedCollectionOperand(d: OperandDescriptor): boolean {
   if (d.facts.finiteCollection === false) return true;
   return (
     d.facts.collection === true &&
+    !isSubtype(d.type, 'dictionary') &&
     d.facts.finiteCollection === undefined &&
     isApplicationOperand(d)
   );
@@ -14195,7 +14298,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // therefore follows `Count`'s one-operand rule: the exact `integer` for
     // the cases that are finite by construction and can be decided without
     // dispatching a collection handler — a literal `List`/`Set` node, a list
-    // type with declared DIMENSIONS, a tuple, a string, and a `Range` whose
+    // type with declared DIMENSIONS, a tuple, a string, a dictionary and
+    // `Keys` or `Values` of one, and a `Range` whose
     // bounds and step are finite number literals or are typed finite — and
     // `integer | +oo` otherwise. A
     // collection TYPE does not tell a finite value from an infinite one
@@ -14221,7 +14325,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           (source?.kind === 'application' && source.head === 'Set')
         )
           return BoxedType.forResult('integer', context.engine._typeResolver);
-        if (source?.kind === 'tuple' || isRestParameterOperand(source))
+        if (
+          source?.kind === 'tuple' ||
+          isRestParameterOperand(source) ||
+          isDictionaryOrItsKeysOrValues(context.engine, xs.type, source)
+        )
           return BoxedType.forResult('integer', context.engine._typeResolver);
         if (
           source?.kind === 'application' &&
@@ -16088,9 +16196,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // anything: a literal `List`/`Set` node holds exactly the operands it was
     // written with, a list type carrying declared DIMENSIONS
     // (`vector<integer^3>`, `matrix<real^(2x3)>`) fixes the element count in the
-    // type itself, and a rest parameter that the body does not assign holds
-    // the finite `List` of its arguments. All are finite, so they report the
-    // exact `integer`.
+    // type itself, a rest parameter that the body does not assign holds the
+    // finite `List` of its arguments, and a dictionary, with `Keys` and
+    // `Values` of it, has finitely many entries. All are finite, so they
+    // report the exact `integer`.
     //
     // The handler's `+oo` singleton does not survive as written: a handler
     // result is passed through `widenValueTypes()`
@@ -16118,7 +16227,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // A rest parameter holds the finite `List` of its arguments (D11 of
         // `docs/plans/2026-11-29-tuple-as-value.md`). The signature refuses a
         // tuple, so no tuple reaches this handler.
-        if (isRestParameterOperand(source))
+        if (
+          isRestParameterOperand(source) ||
+          isDictionaryOrItsKeysOrValues(context.engine, xs.type, source)
+        )
           return BoxedType.forResult('integer', context.engine._typeResolver);
         const t = xs.type;
         if (typeof t !== 'string' && t.kind === 'list' && t.dimensions)
@@ -20630,7 +20742,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // elements to drop, so its count is not known, not infinite.
         if (dropped !== null && dropped !== undefined && dropped < 0)
           return negativeCountWindow(xs, dropped, 'Drop')?.length;
-        const count = xs.count;
+        const count = viewSourceCount(xs);
         if (count === undefined) return undefined;
         if (xs.isEmptyCollection) return 0;
         // A symbolic count is read BEFORE the infinite-source branch below:
@@ -21011,7 +21123,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isLazy: (_expr) => true,
       count: (expr) => {
         if (!isFunction(expr)) return undefined;
-        const count = expr.op1.count;
+        const count = viewSourceCount(expr.op1);
         if (count === undefined) return undefined;
         // A source count that is not a safe integer is a `bigint`: subtract
         // with `bigint` arithmetic (mixing a `bigint` and a `number` throws).
@@ -21021,7 +21133,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isEmpty: (expr) => {
         if (!isFunction(expr)) return undefined;
         if (expr.op1.isEmptyCollection) return true;
-        const count = expr.op1.count;
+        const count = viewSourceCount(expr.op1);
         if (count === undefined) return undefined;
         return count <= 1;
       },
@@ -21095,7 +21207,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isLazy: (_expr) => true,
       count: (expr) => {
         if (!isFunction(expr)) return undefined;
-        const count = expr.op1.count;
+        const count = viewSourceCount(expr.op1);
         if (count === undefined) return undefined;
         // A source count that is not a safe integer is a `bigint`: subtract
         // with `bigint` arithmetic (mixing a `bigint` and a `number` throws).
@@ -21108,7 +21220,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
       isEmpty: (expr) => {
         if (!isFunction(expr)) return undefined;
-        const count = expr.op1.count;
+        const count = viewSourceCount(expr.op1);
         if (count === undefined) return undefined;
         return count <= 1;
       },
@@ -21338,7 +21450,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
       isEmpty: (expr) => {
         if (!isFunction(expr)) return undefined;
-        return expr.op1.isEmptyCollection;
+        return viewSourceIsEmpty(expr.op1);
       },
       isFinite: (expr) => {
         if (!isFunction(expr)) return undefined;
@@ -21999,7 +22111,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isEmpty: (expr) => {
         if (!isFunction(expr) || integerParam(expr.op2) === null)
           return undefined;
-        return expr.op1.isEmptyCollection;
+        return viewSourceIsEmpty(expr.op1);
       },
       isFinite: (expr) => {
         if (!isFunction(expr) || integerParam(expr.op2) === null)
@@ -25079,11 +25191,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // `broadcast-lift-type.ts`).
     // The dictionary merge `{...d, "b" -> 2}` has the type of its segments
     // (`mergedDictionaryType`): a record type when it spreads a value of a
-    // declared record type and each segment has known fields, so that the
-    // copy matches the record argument of the constructor of the type
-    // (`Fig({...f, kind -> "x"})`, CE-1913), otherwise a dictionary of the
-    // join of the value types of the segments, so that the merge can be
-    // assigned to a local of a dictionary type (`d = {...d, "b" -> 2}`).
+    // record type or of a declared record type and each segment has known
+    // fields, so that the copy matches a record parameter (`f({...p, y ->
+    // 5})` for `p: pt`, CE-3086) and the record argument of the constructor
+    // of the type (`Fig({...f, kind -> "x"})`, CE-1913), otherwise a
+    // dictionary of the join of the value types of the segments, so that the
+    // merge can be assigned to a local of a dictionary type (`d = {...d, "b"
+    // -> 2}`).
     // A list literal of pairs is one segment:
     // `DictionaryFrom([("a", 1)])` is a `dictionary<integer>`.
     type: ([xs], context) => {
@@ -25177,19 +25291,20 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
  *   `boxed-dictionary.ts`). A key that is not a string literal leaves the
  *   fields unknown.
  *
- * A merge with a spread of a value of a declared record type, whose
- * segments all have known fields, gets the record type. A later field
- * replaces an earlier one, as the merge does. Record types are closed, so
- * the value has exactly these fields. An optional field of a later segment
- * does not replace a field of an earlier one: the value can hold either, so
- * the fields are unknown.
+ * A merge with a spread of a value of a record type or of a declared record
+ * type, whose segments all have known fields, gets the record type, so that
+ * the copy with one field changed, `{...p, y -> 5}`, is a value of the
+ * record type of `p` (CE-3086). A later field replaces an earlier one, as
+ * the merge does. Record types are closed, so the value has exactly these
+ * fields. An optional field of a later segment does not replace a field of
+ * an earlier one: the value can hold either, so the fields are unknown.
  *
  * Any other merge gets `dictionary<V>`, with `V` the join of the value types
- * of the segments, not a record type: a local made with a spread
- * (`let opts = {...defaults, b -> 2}`) can be given a copy with more keys
- * later, and a local of type `dictionary<V>` can be given a merge of itself
- * (`d = {...d, "b" -> 2}`). A value type that holds an open type variable
- * cannot be joined, and gives `undefined`.
+ * of the segments, not a record type: a local of type `dictionary<V>` can be
+ * given a merge of itself (`d = {...d, "b" -> 2}`), and a merge with a
+ * computed key (`{...p, [k] -> 5}`) can have a key that `p` does not have. A
+ * value type that holds an open type variable cannot be joined, and gives
+ * `undefined`.
  */
 function mergedDictionaryType(
   engine: TypeHandlerContext['engine'],
@@ -25207,7 +25322,7 @@ function mergedDictionaryType(
   const elements: Record<string, Type> = Object.create(null);
   const optional = new Set<string>();
   const values: Type[] = [];
-  let hasDeclaredRecord = false;
+  let hasRecordSpread = false;
   let fieldsKnown = true;
   for (const segment of segments) {
     const ss = segment.structureOf?.();
@@ -25242,8 +25357,6 @@ function mergedDictionaryType(
     // A transparent alias of a declared record type is read through.
     // `resolveTypeAlias` stops on an alias cycle and returns the alias.
     const own = resolveTypeAlias(ss.children[0].type);
-    if (typeof own === 'object' && own.kind === 'reference' && !own.alias)
-      hasDeclaredRecord = true;
     const t = resolveTypeReference(own) ?? own;
     if (typeof t === 'object' && t.kind === 'dictionary') {
       values.push(t.values);
@@ -25251,6 +25364,7 @@ function mergedDictionaryType(
       continue;
     }
     if (typeof t !== 'object' || t.kind !== 'record') return undefined;
+    hasRecordSpread = true;
     for (const [key, fieldType] of Object.entries(t.elements)) {
       values.push(fieldType);
       const isOptional = t.optional?.includes(key) ?? false;
@@ -25260,8 +25374,7 @@ function mergedDictionaryType(
       else optional.delete(key);
     }
   }
-  if (hasDeclaredRecord && fieldsKnown)
-    return makeRecordType(elements, optional);
+  if (hasRecordSpread && fieldsKnown) return makeRecordType(elements, optional);
   if (values.some((v) => freeTypeVariables(v).size > 0)) return undefined;
   // A join of types derived from a value: an `unknown` value type (a
   // `dictionary<unknown>` operand) stays an arm, not a neutral element.
@@ -33324,7 +33437,9 @@ function* dropAtSteps(
   // not move the tail, so `xs.at(index)` is already correct — but reject
   // indices that would reach back into the dropped prefix.
   if (index < 0) {
-    const count = smallCount(xs);
+    // An eager source (`Divisors(12)`) has a count once it is evaluated
+    // (`countOfSource()`).
+    const count = countOfSource(xs);
     if (count !== undefined && -index > count - n) return undefined;
     return route === undefined
       ? xs.at(index)
@@ -33380,7 +33495,9 @@ function restCells(expr: Expression, route: CallbackRoute): ElementSteps {
     countBeforeListing(op1) === undefined
   )
     return walkAfter(op1, 1);
-  const count = op1.count;
+  // The count of the `count` handler: an empty eager source
+  // (`Characters("")`) ends the walk with no missed element.
+  const count = viewSourceCount(op1);
   return (function* () {
     for (let index = 2; ; index++) {
       // Terminate at the end of a finite collection. `List.at()` returns an
@@ -33488,7 +33605,8 @@ function* mostAtSteps(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (typeof index !== 'number') return undefined;
   if (!isFunction(expr)) return undefined;
-  const count = expr.op1.count;
+  // The count of the `count` handler (`viewSourceCount()`).
+  const count = viewSourceCount(expr.op1);
   // A source count that is not a safe integer is a `bigint`. A positive
   // index that is a safe integer is then always before the omitted last
   // element: it is less than 2^53, and the count of `Most` is at least 2^53.
@@ -33589,10 +33707,12 @@ function reverseCells(expr: Expression, route: CallbackRoute): ElementSteps {
       if (value === undefined) {
         // A first read that finds nothing, in a source with no count that is
         // not known to be empty, is a read the source cannot answer: the walk
-        // misses its elements (see `enumerableFromSmallSource()`).
+        // misses its elements (see `enumerableFromSmallSource()`). The count
+        // is the one of the `count` handler (`viewSourceCount()`), so an
+        // empty eager source (`Characters("")`) misses no element.
         if (
           index === -1 &&
-          op1.count === undefined &&
+          viewSourceCount(op1) === undefined &&
           op1.isEmptyCollection !== true
         )
           noteIncompleteWalk();
@@ -33668,7 +33788,8 @@ function* rotationAtSteps(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (typeof index !== 'number') return undefined;
   if (!isFunction(expr)) return undefined;
-  const l = smallCount(expr.op1);
+  // The count of the walk (`rotationCells()`).
+  const l = countOfSource(expr.op1);
   if (l === undefined || l <= 0) return undefined;
   if (index < 1) index = l + 1 + index;
   if (index < 1 || index > l) return undefined;
@@ -33917,7 +34038,7 @@ function takeCount(expr: Expression): number | undefined {
   // The window reads the count of the source itself: a second read walks
   // a source whose count a walk reads again.
   if (n < 0) return negativeCountWindow(xs, n, 'Take')?.length;
-  const count = xs.count;
+  const count = viewSourceCount(xs);
   if (count === undefined) return undefined;
   if (!Number.isFinite(n)) return Infinity;
   // A source count that is not a safe integer (a `bigint`) is larger than

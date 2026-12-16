@@ -658,6 +658,26 @@ function bodyResult(
   return !isUntyped(s) && isSubtype(s, r) && !isSubtype(r, s) ? s : r;
 }
 
+/** The static type of the expression that the host's `compile` handler
+ *  gives (`answer`, `Lowering.handled`) for the node of the value of the
+ *  body of `literal`, the last statement of a `Block`: the code computes
+ *  that expression, not the node, so its type is the result that the body
+ *  gives (CE-3046). `undefined` when no handler answers for that node with
+ *  an expression of a stated type. */
+function answeredResult(
+  literal: Fn,
+  answer: ((x: Fn) => Expression | string | undefined) | undefined
+): Type | undefined {
+  if (answer === undefined) return undefined;
+  let x = literal.ops[0];
+  while (isFunction(x, 'Block') && x.nops > 0) x = x.ops[x.nops - 1];
+  if (!isFunction(x)) return undefined;
+  const a = answer(x);
+  if (typeof a !== 'object') return undefined;
+  const t = a.type.type;
+  return isUntyped(t) ? undefined : t;
+}
+
 /** The declared result `r` settles no IR type, and the body does not decide
  *  it either (the `record` case of `signatureTypes()`): not a scalar, not a
  *  list or a tuple of numbers, not an open type, and not a nominal type. */
@@ -706,14 +726,17 @@ function bindingSignature(
  *  `implementation`: `literal` is the implementation of a protocol member
  *  (`lower-protocols.ts`), whose head `e` is the dispatcher: its result is
  *  the one that its body declares (`Typed(body, "boolean")`), in its own
- *  signature. `bigint`: the `bigint` mode (`bodyResult()`). */
+ *  signature. `bigint`: the `bigint` mode (`bodyResult()`). `answer`: the
+ *  answer of the host's `compile` handler for a node (`Lowering.handled`),
+ *  which can give an inferred result (`answeredResult()`). */
 function signatureTypes(
   e: Fn,
   literal: Fn,
   wide: 'real' | 'complex',
   implementation = false,
   bigint = false,
-  javascript = false
+  javascript = false,
+  answer?: (x: Fn) => Expression | string | undefined
 ) {
   // Read the outer layout of a transparent alias at a call boundary.
   // Leave nominal types and recursive tree identities intact.
@@ -943,7 +966,7 @@ function signatureTypes(
   // Keep the declared tree even when the body is a more specific list.
   // A recursive call must see the same alias as the outer call.
   const tree = treeType(declaredResult);
-  const resultType = tree
+  const typed = tree
     ? declaredResult
     : bodyResult(
         literal,
@@ -951,8 +974,6 @@ function signatureTypes(
         wide,
         bigint
       );
-  // Narrowing an open result to the body can introduce another alias.
-  const r = resultType === undefined ? undefined : layout(resultType);
   // The result is the type that the engine inferred from the body, not a
   // stated one: the signature of a literal that declares none, or a result
   // written `unknown`. The engine types the body with each parameter of no
@@ -983,6 +1004,15 @@ function signatureTypes(
       (od?._isLambda
         ? od._derivedSignature === true
         : vd !== undefined && isPreparedInferredRow({ value: vd })));
+  // An inferred result is the type of the body before a host's `compile`
+  // handler rewrites it: the type of the expression that the handler gives
+  // for the node of the value of the body replaces it (CE-3046).
+  const answered =
+    inferredResult && !tree ? answeredResult(literal, answer) : undefined;
+  const resultType = answered ?? typed;
+  // Narrowing an open result to the body, or the answer of a handler, can
+  // introduce another alias.
+  const r = resultType === undefined ? undefined : layout(resultType);
   // A flat list (including strings on JS) can have a length computed
   // by the body. A point or list of points keeps its tuple axis.
   const ir =
@@ -1109,6 +1139,9 @@ function signatureTypes(
     list,
     tuple,
     r,
+    /** `r` is the type of the answer of a host's `compile` handler
+     *  (`answeredResult()`). */
+    answered: answered !== undefined,
     open,
     points,
     shaped,
@@ -1347,6 +1380,8 @@ export function functionLowering(
   /** The IR functions of each binding, one per lane key (`laneKey()`). */
   const functions = new Map<object, Map<string, UserFunction>>();
   const signatures = new Map<object, ReturnType<typeof signatureTypes>>();
+  /** The bindings whose signature `answeredCallType` computes. */
+  const answering = new Set<object>();
   // A call still produces its own length value. Only result checking
   // follows these equalities, keyed by fresh values of this lowering.
   const forwardedLengths = new Map<V, V>();
@@ -2383,7 +2418,10 @@ export function functionLowering(
       // A list of lists of two lengths not stated, bound whole (`rowsAt()`):
       // the parameter is of the lane `rows`, of the lane of the elements of
       // the argument of the first call.
-      if (t?.lane === 'rows' && (openRows(sig, i) || rowsAt(sig, i, e.ops[i]))) {
+      if (
+        t?.lane === 'rows' &&
+        (openRows(sig, i) || rowsAt(sig, i, e.ops[i]))
+      ) {
         const element = cx.rowsElements.get(v!) ?? cx.rowsLaneOf(e.ops[i]);
         if (element !== undefined)
           return { lane: 'rows' as const, shape: [], element };
@@ -3265,7 +3303,8 @@ export function functionLowering(
       if (
         (x.operator === 'At' &&
           isSymbol(x.ops[0], name) &&
-          x.nops >= 2 && !isNumber(x.ops[1])) ||
+          x.nops >= 2 &&
+          !isNumber(x.ops[1])) ||
         (x.operator === 'Map' && x.ops.some((v) => isSymbol(v, name)))
       )
         return true;
@@ -3332,14 +3371,22 @@ export function functionLowering(
   ) => {
     let sig = signatures.get(binding.key);
     if (sig === undefined) {
-      sig = signatureTypes(
-        e,
-        binding.literal,
-        cx.wide,
-        binding.implementation,
-        cx.bigint,
-        javascript
-      );
+      // A handler of the body that asks about a call of this function
+      // gets the engine's type (`answeredCallType`).
+      answering.add(binding.key);
+      try {
+        sig = signatureTypes(
+          e,
+          binding.literal,
+          cx.wide,
+          binding.implementation,
+          cx.bigint,
+          javascript,
+          cx.handled
+        );
+      } finally {
+        answering.delete(binding.key);
+      }
       signatures.set(binding.key, sig);
     }
     return sig;
@@ -3534,7 +3581,9 @@ export function functionLowering(
             readsRows(binding.literal.ops[0], sig.names[i])
           ) {
             const rows = lists.rowsArgument(op, 'real');
-            return sig.untypedAt[i] ? rows : (lists.matrixRows(e, rows) ?? rows);
+            return sig.untypedAt[i]
+              ? rows
+              : (lists.matrixRows(e, rows) ?? rows);
           }
           const holds =
             javascript && p !== undefined && 'record' in p && p.record === true;
@@ -4339,6 +4388,35 @@ export function functionLowering(
       e: Fn,
       binding: { key: object; literal: Fn; implementation?: boolean }
     ): boolean => signatureOf(e, binding).nothing,
+    /** The result of the call `e` of a user function whose inferred result
+     *  is the type of the answer of a host's `compile` handler for the value
+     *  of its body (`answeredResult()`, CE-3046), for the `typeOf` that a
+     *  host's handler asks about `e`. `undefined` for any other node, for a
+     *  call that can give a list at a parameter of no stated type or at a
+     *  `broadcastable` one, and while the signature of that function is
+     *  computed (a handler of its body that asks about a call of it). */
+    answeredCallType: (e: Fn): Type | undefined => {
+      try {
+        const binding = userBinding(e);
+        if (binding === undefined || binding.declared !== undefined) return;
+        if (answering.has(binding.key)) return;
+        const sig = signatureOf(e, binding);
+        if (!sig.answered || sig.rest) return undefined;
+        // `r` is the result of one call of scalars: a list at a parameter
+        // that maps it, or at one of no stated type (which maps it or binds
+        // it whole), gives another value.
+        const maps = callMapsAt(e, binding.literal);
+        const scalars = e.ops.every(
+          (op, i) =>
+            !(sig.untypedAt[i] || maps(i)) || cannotHoldAList(op.type.type)
+        );
+        return scalars ? sig.r : undefined;
+      } catch (error) {
+        if (error instanceof Error && error.name === 'CancellationError')
+          throw error;
+        return undefined;
+      }
+    },
     /** The function being lowered that the recursive call `e` reaches
      *  (`recursive()`) declares the result `nothing`. */
     recursiveNothing: (e: Fn): boolean =>

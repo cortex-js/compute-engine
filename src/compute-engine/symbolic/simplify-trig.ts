@@ -62,7 +62,7 @@ export { negatedArgument } from '../boxed-expression/negated-argument.js';
  */
 export function oddEvenStep(
   op: string,
-  negated: { inner: Expression; literal: boolean },
+  negated: { inner: Expression; transform: boolean },
   odd: boolean,
   ce: ComputeEngine
 ): RuleStep {
@@ -70,7 +70,7 @@ export function oddEvenStep(
     ? ce._fn(op, [negated.inner]).neg()
     : ce._fn(op, [negated.inner]);
   const because = odd ? `${op}(-x) -> -${op}(x)` : `${op}(-x) -> ${op}(x)`;
-  return negated.literal
+  return negated.transform
     ? { value, because, purpose: 'transform' }
     : { value, because };
 }
@@ -358,7 +358,8 @@ export function simplifyTrig(x: Expression): RuleStep | undefined {
 
     // Odd/even function properties with negation: f(-x) = -f(x) for an odd
     // function, f(-x) = f(x) for an even function. The argument is
-    // `Negate(x)` or a finite negative constant (`negatedArgument()`).
+    // `Negate(x)`, a finite negative constant, or an argument written with a
+    // minus sign in front, such as `−2x` (`negatedArgument()`).
     const negated = negatedArgument(arg);
     if (negated) {
       if (ODD_TRIG.has(op)) return oddEvenStep(op, negated, true, ce);

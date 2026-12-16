@@ -125,19 +125,21 @@ survey(
   'indexed_collection<integer>',
   ['Range', 3, 5],
   [
-    // A tuple is not an indexed collection and no function maps over it, so
-    // a function that maps a collection types a list (CE-1583). A user
+    // A tuple is not an indexed collection, so `L` never holds a point, and
+    // an application that maps `L` types a list (CE-1583, CE-3051). The sum
+    // with a list joins the types of its operands, and keeps the kind
+    // `indexed_collection`. A user
     // function binds its argument whole (parameter-binding model, P1), so
     // `f(L)` is typed from the body `x^2`, as `Power(L, 2)` is.
     ['Sin(L)', ['Sin', 'L'], 'list<number>'],
     ['Mod(L, 2)', ['Mod', 'L', 2], 'list<integer>'],
-    ['Multiply(2, L)', ['Multiply', 2, 'L'], 'indexed_collection<integer>'],
+    ['Multiply(2, L)', ['Multiply', 2, 'L'], 'list<integer>'],
     [
       'Add([1,2], L)',
       ['Add', ['List', 1, 2], 'L'],
       'indexed_collection<integer>',
     ],
-    ['Negate(L)', ['Negate', 'L'], 'indexed_collection<integer>'],
+    ['Negate(L)', ['Negate', 'L'], 'list<integer>'],
     ['f(L)', ['f', 'L'], 'list<number>'],
   ]
 );

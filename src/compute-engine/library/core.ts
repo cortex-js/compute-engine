@@ -119,6 +119,7 @@ import {
 } from '../function-utils.js';
 import {
   activationRecordOf,
+  markValueFreeScope,
   scopeActivationTemplate,
 } from '../boxed-expression/ambient-chain.js';
 import { setExactValueSource } from '../boxed-expression/exact-argument-source.js';
@@ -859,6 +860,19 @@ function delimitedOperands(
     : [op1];
 }
 
+/** The text of a value in the output of `Print` and in a string built by
+ * `String`: a string or a character is its content, without the quotes.
+ * Another value is its textual form, with a symbol written as its name and
+ * the booleans and the absence markers as the words `true`, `false`,
+ * `nothing` and `missing`, at any depth. The textual form quotes a name of
+ * more than one character (`"zz"`) and the constant `True`; in this text,
+ * where a string has no quotes, the quotes would make them read as strings.
+ * A string inside a collection keeps its quotes (`["a", zz]`). */
+function valueText(x: Expression): string {
+  if (isString(x) || isCharacter(x)) return x.string;
+  return textualForm(x, { symbols: LITERAL_CONSTANT_WORDS, bareSymbols: true });
+}
+
 /**
  * True when no value of type `t` is absent. The absent values (`Missing`,
  * `NaN`) have the types `missing` and `nan`,
@@ -1076,25 +1090,22 @@ function withOuterNames<T>(
   if (outer.size === 0) return build(initializer);
   const held = boxStoredFunctionLiterals(ce, initializer);
   // The names are shadowed in the block (`canonicalBlock()`): a frame of the
-  // same names, with the outer binding of each, comes first.
-  return ce._inScope(
-    { parent: scope, bindings: outer, noAutoDeclare: true },
-    () => {
-      ce._pushShadowedParameters(
-        [...outer.keys()],
-        undefined,
-        undefined,
-        scope
-      );
-      try {
-        for (const [name, binding] of outer)
-          ce._setShadowedParameterDef(name, binding);
-        return build(held);
-      } finally {
-        ce._popShadowedParameters();
-      }
+  // same names, with the outer binding of each, comes first. The frame holds
+  // no values: a function literal of the initializer that is called after
+  // the declaration (`let i = g(x => x + E)`) reads `E` in the activation of
+  // the block (`markValueFreeScope()`).
+  const frame: Scope = { parent: scope, bindings: outer, noAutoDeclare: true };
+  markValueFreeScope(frame);
+  return ce._inScope(frame, () => {
+    ce._pushShadowedParameters([...outer.keys()], undefined, undefined, scope);
+    try {
+      for (const [name, binding] of outer)
+        ce._setShadowedParameterDef(name, binding);
+      return build(held);
+    } finally {
+      ce._popShadowedParameters();
     }
-  );
+  });
 }
 
 /**
@@ -1693,7 +1704,11 @@ function applyLiteralMaps(
  * restriction selects the list whole, so the call is
  * `If(c, Apply(fn, …, L, …))`, which is `Missing` when `c` is false, not a
  * list of absent cells (`broadcastRestrictionLift`). `ops` is
- * `[fn, …args]`, evaluated, so each condition is evaluated. The answer is
+ * `[fn, …args]`, evaluated, so each condition is evaluated. A restriction
+ * written as an argument, or the value of a name, was lifted before the
+ * arguments were evaluated (step 1c of the evaluation of a function,
+ * `liftWholeRestrictions` in `boxed-function.ts`): this step lifts a held
+ * restriction that the evaluation of an argument gives. The answer is
  * the application over the lifted arguments (`call`), which the caller
  * evaluates (or awaits) and then holds by the conditions (`guards`,
  * `heldByRestrictions`). `undefined` when there is nothing to lift, and
@@ -13566,7 +13581,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     // This is a string interpolation function
     String: {
       description:
-        'A string created by joining its arguments. The arguments are converted to their default string representation.',
+        'A string created by joining its arguments. A string argument ' +
+        'contributes its content; another argument its text form as ' +
+        '`Print` writes it, with a symbol written as its name and a ' +
+        'boolean or an absence marker as `true`, `false`, `nothing` or ' +
+        '`missing`.',
       // A LONE collection argument is consumed whole by the evaluate handler
       // (its elements are JOINED — what makes `String(Characters(s)) == s`
       // hold), never mapped over. Multi-argument calls keep the
@@ -13594,29 +13613,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           if (!isWalkableFiniteCollection(ops[0])) return undefined;
           return engine.string(
             [...ops[0].each()]
-              .map((x) =>
-                isString(x) || isCharacter(x)
-                  ? x.string
-                  : (settledTypeText(x) ?? x.toString())
-              )
+              .map((x) => settledTypeText(x) ?? valueText(x))
               .join('')
           );
         }
         // Join the *values*: a string (or character) operand contributes its
-        // content — `.toString()` on a string is its serialized form, with
-        // quotes, which used to leak into the result (`String("x = ", 3)`
-        // produced the content `"x = "3`). A TYPE VALUE likewise contributes
-        // its canonical TEXT, not its constructor form: the interpolation
-        // idiom `"x has type \(Type(x))"` must read "… has type integer",
-        // never "… has type TypeFrom(\"integer\")".
+        // content, a symbol its name and a boolean its word (`valueText()`):
+        // `.toString()` quotes each of them, and the quotes would be in the
+        // content (`String("x = ", 3)` would be `"x = "3`). A TYPE VALUE
+        // contributes its canonical TEXT, not its constructor form: the
+        // interpolation idiom `"x has type {type(x)}"` must read "… has type
+        // integer", never "… has type TypeFrom(\"integer\")".
         return engine.string(
-          ops
-            .map((x) =>
-              isString(x) || isCharacter(x)
-                ? x.string
-                : (settledTypeText(x) ?? x.toString())
-            )
-            .join('')
+          ops.map((x) => settledTypeText(x) ?? valueText(x)).join('')
         );
       },
     },
@@ -14969,8 +14978,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Print the operands to the host console, separated by spaces and ' +
         'followed by a newline. String operands print their content ' +
         '(without quotes); other expressions print their text form, with ' +
-        'the booleans and the absence markers written `true`, `false`, ' +
-        '`nothing` and `missing`, also inside a collection. ' +
+        'a symbol written as its name, without quotes, and the booleans ' +
+        'and the absence markers written `true`, `false`, `nothing` and ' +
+        '`missing`, also inside a collection. ' +
         'Evaluates to `Nothing`. On a host without a console, prints ' +
         'nothing. When the host denies console access, evaluates to a ' +
         '`capability-denied` error.',
@@ -14986,17 +14996,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       evaluate: (ops, { engine: ce, effects }) => {
         const console_ = effects.console;
         if (console_ === null) return capabilityDenied(ce, 'console');
-        // The textual form of a value quotes `True` as it quotes a string;
-        // here a boolean and an absence marker are words, at any depth.
-        console_.log(
-          ops
-            .map((op) =>
-              isString(op) || isCharacter(op)
-                ? op.string
-                : textualForm(op, { symbols: LITERAL_CONSTANT_WORDS })
-            )
-            .join(' ')
-        );
+        console_.log(ops.map(valueText).join(' '));
         return ce.Nothing;
       },
     },

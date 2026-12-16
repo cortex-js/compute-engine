@@ -63,6 +63,7 @@ import {
   isExpression,
   isFunction,
   isNumber,
+  isString,
   isSymbol,
   sym,
   readBinding,
@@ -71,6 +72,7 @@ import {
   ANONYMOUS_SLOT_NAMES,
   functionLiteralParameterName,
   functionLiteralParameterNames,
+  isFunctionLiteralParameter,
 } from '../boxed-expression/function-literal.js';
 import {
   broadcastableParamSlots,
@@ -98,6 +100,7 @@ import {
   isRestriction,
 } from '../boxed-expression/conditional-value.js';
 import {
+  binderBindingOf,
   boundVariableBindings,
   boundVariableNames,
   boundVariableNamesInOperand,
@@ -464,6 +467,60 @@ function independentParameterNames(
     if (
       v !== undefined &&
       variables.some((n) => v.has(n)) &&
+      !variables.some((n) => parameterValueVariesWith(ce, v, n))
+    )
+      names.add(name);
+    return s;
+  });
+  return [...names];
+}
+
+/**
+ * The names of the parameters of the running function call that `operand`
+ * reads whose value is a collection that arithmetic maps over (a list, a
+ * tensor, a lazy collection; not a string and not a tuple), when a variable
+ * of `variables` names a parameter of the call whose value is such a
+ * collection too. `scope` is the scope around the binder: its variables
+ * hide the parameters of the same names inside it. Call it inside the
+ * evaluation of the binder.
+ *
+ * The derivative of an operand that holds a list is a list, one derivative
+ * for each element, and the call then puts the value of the variable in
+ * each element. In `g := (x, p) ↦ D(x^2·p, x)` applied at
+ * `([1, 2], [10, 100])`, the derivative `[20x, 200x]` at `[1, 2]` gave the
+ * table `[[20, 40], [200, 400]]`, where `x^2·p` itself gives `[10, 400]`.
+ * The binder shields these parameters, so that the derivative is the closed
+ * form `2x·p`, and the call puts the two lists in it together: `[20, 400]`.
+ */
+function collectionParameterNames(
+  ce: ComputeEngine,
+  operand: Expression,
+  variables: readonly string[],
+  scope: Scope | undefined
+): string[] {
+  if (scope === undefined) return [];
+  const isMapped = (v: Expression | undefined): boolean =>
+    v !== undefined &&
+    v.isCollection === true &&
+    !isString(v) &&
+    !isFunction(v, 'Tuple');
+  const atCollection = variables.some((n) => {
+    const def = binderBindingOf(ce, n, scope);
+    return isFunctionLiteralParameter(def) && isMapped(def?.value);
+  });
+  if (!atCollection) return [];
+  const names = new Set<string>();
+  rewriteWithBinders(operand, (s, shadowed) => {
+    const name = s.symbol;
+    if (shadowed?.has(name) || variables.includes(name) || names.has(name))
+      return s;
+    // A value that varies with a variable is read during the
+    // differentiation (`formulaValueOf`), and is not shielded: with `y`
+    // free, `(x, p) ↦ D(x·p, x, y)` at `([1, 2], [y, y^2])` is `[1, 2y]`.
+    const v = parameterActivationValue(ce, s);
+    if (
+      v !== undefined &&
+      isMapped(v) &&
       !variables.some((n) => parameterValueVariesWith(ce, v, n))
     )
       names.add(name);
@@ -8360,6 +8417,17 @@ volumes
         // changed (see `withDerivativeMemo`): a derivative with no closed
         // form is its own node, and a closed form is the recorded one,
         // re-bound below as a new result is.
+        const body = isFunction(operand, 'Function') ? operand.op1 : operand;
+        // A parameter that holds a list is shielded too when a
+        // differentiation variable is a parameter that holds a list, and its
+        // value is put in the closed form with the value of the variable
+        // (`collectionParameterNames`).
+        const collections = collectionParameterNames(
+          ce,
+          body,
+          diffVars,
+          expression?.localScope?.parent ?? undefined
+        );
         const recorded = recordedDerivative(
           expression,
           numericApproximation === true
@@ -8375,11 +8443,9 @@ volumes
             // with a differentiation variable but holds a symbol with its
             // name is shielded too: its value is put in by the call, after
             // the derivative (`independentParameterNames`).
-            const independent = independentParameterNames(
-              ce,
-              isFunction(operand, 'Function') ? operand.op1 : operand,
-              diffVars
-            );
+            const independent = independentParameterNames(ce, body, diffVars);
+            for (const name of collections)
+              if (!independent.includes(name)) independent.push(name);
             // The derivative of the operand `f0`; `undefined`, or a `D`
             // node, when it has none.
             const derive = (f0: Expression): Expression | undefined => {
@@ -8503,7 +8569,7 @@ volumes
           : rebindEscapingBinderResult(
               ce,
               result,
-              diffVars,
+              [...diffVars, ...collections],
               numericApproximation,
               expression
             );

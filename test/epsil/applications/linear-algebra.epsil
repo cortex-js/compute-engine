@@ -770,11 +770,10 @@ check("D4 times its inverse", D4 * gaussJordanInverse(D4), eye(4))
 // Two 1 kg masses between three springs of 100 N/m: K = [[200, -100],
 // [-100, 200]] N/m, and omega^2 is an eigenvalue of K / m.
 
-// workaround (CE-3126): a top-level `k` makes the match binding `k` above a read-before-declaration
-const kSpring = 100 N/m
+const k = 100 N/m
 const mass = 1 kg
 const ev2 = eigenvalues([[2, -1], [-1, 2]]) // [3, 1] by hand
-let omegas = sort([sqrt(l * kSpring / mass) for l in ev2])
+let omegas = sort([sqrt(l * k / mass) for l in ev2])
 // omega = sqrt(100) = 10 rad/s and sqrt(300) = 17.32 rad/s
 checkNear(
   "lowest natural frequency",

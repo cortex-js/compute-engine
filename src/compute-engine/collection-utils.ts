@@ -3153,13 +3153,6 @@ function pointArmArities(param: Readonly<Type>): number[] {
     .filter((k): k is number => k !== undefined);
 }
 
-/** Whether `param` is a point type, or a union with an arm that is a point
- * type, such as `tuple<real, real> | string`: the parameter types where a
- * point of `NaN` coordinates can be accepted (`acceptsNaNPointAt()`). */
-export function hasPointArm(param: Readonly<Type>): boolean {
-  return pointArmArities(param).length > 0;
-}
-
 /**
  * Whether the point of `n` coordinates that are all `NaN` is accepted at the
  * parameter type `param` of a user function: `param` is a point type of
@@ -3181,25 +3174,115 @@ export function acceptsNaNPointAt(param: Readonly<Type>, n: number): boolean {
  * arity (`acceptsNaNPointAt()`). At a parameter declared `broadcastable<T>`
  * the value is read as a `T`.
  *
+ * A record or a tuple is accepted when the parameter accepts it with each
+ * field or element that this rule accepts read as the type that the
+ * parameter declares for it (`acceptsAbsentOrNaNComponentsAt()`): the record
+ * `{a: NaN}` at `record{a: real}`, as `NaN` is at `real` and an element
+ * `NaN` is at `list<real>` (`listElementsAdmitted()`).
+ *
  * Each route reads the admission here: the validation of a call at boxing
  * and of the evaluated arguments (`acceptsNaNArgument()`,
  * `boxed-expression/validate.ts`; `makeLambda()`, `function-utils.ts`)
  * through {@link acceptsAbsentOrNaNValueAt}, and the type of a call
  * (`literalAnnotationsRefuse()`, `boxed-expression/boxed-function.ts`) on
- * the type of the argument.
+ * the type of the argument. `depth` limits the walk through the arms and
+ * components of `param`, as in `pointArity()`.
  */
-export function acceptsAbsentOrNaNTypeAt(t: Type, param: Type): boolean {
+export function acceptsAbsentOrNaNTypeAt(
+  t: Type,
+  param: Type,
+  depth = 0
+): boolean {
   if (typeof param === 'object' && param.kind === 'broadcastable')
     param = param.elements;
   const r = resolveTypeAlias(t);
   if (isSubtype(param, 'number')) return r === 'missing' || isSubtype(r, 'nan');
   if (r === 'missing') return pointArity(param) !== undefined;
-  return (
+  if (
     typeof r !== 'string' &&
     r.kind === 'tuple' &&
     r.elements.length > 0 &&
     r.elements.every((x) => isSubtype(x.type, 'nan')) &&
     acceptsNaNPointAt(param, r.elements.length)
+  )
+    return true;
+  return acceptsAbsentOrNaNComponentsAt(r, param, depth);
+}
+
+/**
+ * Whether the record or tuple type `r` is accepted at the parameter type
+ * `param` (or at an arm of it) once each field or element of `r` that the
+ * parameter refuses, and that {@link acceptsAbsentOrNaNTypeAt} accepts at
+ * the type the parameter declares for it, is read as that type. At least one
+ * component must be read so: a type that the parameter accepts as it is
+ * needs no admission. The other components, the keys and the length are
+ * checked by subtyping, so `{a: NaN, b: "x"}` stays refused at
+ * `record{a: real, b: real}`.
+ */
+function acceptsAbsentOrNaNComponentsAt(
+  r: Type,
+  param: Type,
+  depth: number
+): boolean {
+  if (depth > 8 || typeof r === 'string') return false;
+  if (r.kind !== 'record' && r.kind !== 'tuple') return false;
+  const p = resolveTypeAlias(param);
+  if (typeof p === 'string') return false;
+  if (p.kind === 'union')
+    return p.types.some((arm) =>
+      acceptsAbsentOrNaNComponentsAt(r, arm, depth + 1)
+    );
+  // The type that the parameter declares for a component, when the
+  // component's own type is refused there and the rule accepts it.
+  const readAs = (ct: Type, pt: Type | undefined): Type | undefined =>
+    pt !== undefined &&
+    !isSubtype(ct, pt) &&
+    acceptsAbsentOrNaNTypeAt(ct, pt, depth + 1)
+      ? pt
+      : undefined;
+  if (r.kind === 'record' && p.kind === 'record') {
+    let read = false;
+    // No prototype: a field named `__proto__` is an own key, as in the
+    // record types that `isSubtype()` compares.
+    const elements: Record<string, Type> = Object.create(null);
+    for (const [key, ct] of Object.entries(r.elements)) {
+      const pt = Object.prototype.hasOwnProperty.call(p.elements, key)
+        ? p.elements[key]
+        : undefined;
+      const as = readAs(ct, pt);
+      if (as !== undefined) read = true;
+      elements[key] = as ?? ct;
+    }
+    return read && isSubtype({ ...r, elements }, p);
+  }
+  if (
+    r.kind === 'tuple' &&
+    p.kind === 'tuple' &&
+    r.elements.length === p.elements.length
+  ) {
+    let read = false;
+    const elements = r.elements.map((x, i) => {
+      const as = readAs(x.type, p.elements[i].type);
+      if (as === undefined) return x;
+      read = true;
+      return { ...x, type: as };
+    });
+    return read && isSubtype({ ...r, elements }, p);
+  }
+  return false;
+}
+
+/** Whether `param` is a record or a tuple type, or a union with such an
+ * arm: the parameter types where `acceptsAbsentOrNaNComponentsAt()` can
+ * accept a value. */
+export function hasRecordOrTupleArm(param: Type, depth = 0): boolean {
+  if (depth > 8) return false;
+  const p = resolveTypeAlias(param);
+  if (typeof p === 'string') return false;
+  if (p.kind === 'record' || p.kind === 'tuple') return true;
+  return (
+    p.kind === 'union' &&
+    p.types.some((arm) => hasRecordOrTupleArm(arm, depth + 1))
   );
 }
 
@@ -3216,9 +3299,22 @@ export function acceptsAbsentOrNaNValueAt(
       : param;
   if (isSubtype(p, 'number')) {
     if (op.isNaN === true || isAbsentSymbol(op)) return true;
-  } else if (isNaNPointValue(op) && isFunction(op))
-    return acceptsNaNPointAt(p, op.nops);
-  return acceptsAbsentOrNaNTypeAt(op.type.type, p);
+  } else if (
+    isNaNPointValue(op) &&
+    isFunction(op) &&
+    acceptsNaNPointAt(p, op.nops)
+  )
+    return true;
+  if (acceptsAbsentOrNaNTypeAt(op.type.type, p)) return true;
+  // A symbol that holds a record or a tuple is read through its value, as
+  // `op.isNaN` reads it for a number: the type of `t` in
+  // `let t = (1, NaN)` is widened to `tuple<number, number>`, which no
+  // longer shows the `NaN` element.
+  if (isSymbol(op) && hasRecordOrTupleArm(p)) {
+    const v = op.value;
+    if (v !== undefined && !isSymbol(v)) return acceptsAbsentOrNaNValueAt(v, p);
+  }
+  return false;
 }
 
 /**
@@ -3491,55 +3587,6 @@ export function shapedBroadcastResultType(
     absentCell
   );
   return withoutUnspellableDimensions(shaped);
-}
-
-/**
- * Whether `t` is typed `indexed_collection<E>` with numeric elements `E`, or
- * is a union with such an arm (`indexed_collection<number> | number`). Such
- * an operand can hold a point as well as a list (`u := (1, 2)` or
- * `u := [1, 2]`).
- */
-export function holdsNumericPoint(
-  t: Readonly<Type>,
-  seen?: AliasDescent
-): boolean {
-  // The alias unfold runs under the descent guard: an alias that names
-  // itself as a union arm (`type alias c = list<integer> | (c | integer)`)
-  // stops at its first repeat on a path.
-  const unfolded = unfoldAliasOnDescent(t, seen);
-  if (unfolded === undefined) return false;
-  const r = unfolded.type;
-  if (typeof r === 'string') return false;
-  if (r.kind === 'union')
-    return r.types.some((x) => holdsNumericPoint(x, unfolded.seen));
-  return r.kind === 'indexed_collection' && isSubtype(r.elements, 'number');
-}
-
-/**
- * The types of the lists of points that a product or a quotient can give
- * when the operand `operandTypes[k]` holds a point, for each `k` where
- * `canBePoint(k)` is true and `operandTypes[k]` is an
- * `indexed_collection<E>` of numbers ({@link holdsNumericPoint}).
- *
- * `Multiply` and `Divide` scale a point by a number, so a point beside
- * collections of numbers is scaled by each of their cells: with
- * `u := (1, 2)`, `u · [1, 2]` is `[(1, 2), (2, 4)]`. The result has the
- * shape of the other collections, with a point of unknown length (`tuple`)
- * as its cell. A point beside no other collection gives no list.
- */
-export function pointScaledByCollectionsTypes(
-  operandTypes: ReadonlyArray<Readonly<Type>>,
-  canBePoint: (k: number) => boolean,
-  absentCell?: Readonly<Type>
-): Type[] {
-  const result: Type[] = [];
-  operandTypes.forEach((t, k) => {
-    if (!canBePoint(k) || !holdsNumericPoint(t)) return;
-    const others = operandTypes.filter((_, j) => j !== k);
-    if (others.length > 0)
-      result.push(shapedBroadcastResultType(others, 'tuple', absentCell));
-  });
-  return result;
 }
 
 /**

@@ -295,6 +295,16 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('Choose',       2,          [[[I, I], I, 'binomial'], [[R, R], R, 'rbinomial']], { fold: binomial }),
   row('GCD',          'variadic', [[[I], I, 'gcd'], [[R], R, 'rgcd']], { ...list, fold: F.gcd }),
   row('LCM',          'variadic', [[[I], I, 'lcm'], [[R], R, 'rlcm']], { ...list, fold: F.lcm }),
+  // Threaded over a list, as the interpreter's. An integer signature first:
+  // the bigint mode spells it. A real operand is a local of no stated type
+  // that a loop writes (`let c = 0xFF`), whose value is an integer: NaN
+  // where it is not one, which the interpreter refuses.
+  row('BitAnd',       'variadic', [[[I], I, 'bitand'], [[R], R, 'rbitand']], { fold: F.bitand }),
+  row('BitOr',        'variadic', [[[I], I, 'bitor'], [[R], R, 'rbitor']], { fold: F.bitor }),
+  row('BitXor',       'variadic', [[[I], I, 'bitxor'], [[R], R, 'rbitxor']], { fold: F.bitxor }),
+  row('BitNot',       1,          [[[I], I, 'bitnot'], [[R], R, 'rbitnot']], { fold: F.bitnot }),
+  row('BitShiftLeft', 2,          [[[I, I], I, 'bitshiftleft'], [[R, R], R, 'rbitshiftleft']], { fold: F.bitshiftleft }),
+  row('BitShiftRight', 2,         [[[I, I], I, 'bitshiftright'], [[R, R], R, 'rbitshiftright']], { fold: F.bitshiftright }),
   row('Factorial2',   1,          [[[R], R, 'factorial2']],      { fold: F.factorial2 }),
   // Of a complex `s`, the interpreter's Hurwitz kernel at `a = 1`
   // (`czeta`), as the interpreter evaluates it (CE-1600).

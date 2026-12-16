@@ -6,6 +6,7 @@ import { add } from './arithmetic-add.js';
 import { expand, expandAll } from './expand.js';
 import { multivariateGCD } from './multivariate-gcd.js';
 import { isNumber, isFunction, isSymbol } from './type-guards.js';
+import { isConstantThatMayBeZero } from './maybe-zero.js';
 
 // Re-export degree functions from leaf module (no circular deps)
 export { totalDegree, maxDegree, lex, revlex } from './polynomial-degree.js';
@@ -865,14 +866,31 @@ export function cancelCommonFactors(
   // An operand that holds a product of sums inside a sum, as `together()`
   // builds it (`(a − b)·((a + b)·(…) + …) + …`), is expanded at every level.
   // When nothing cancels, `expr` is returned as it is.
-  const [numerator] = withCoefficients(expr.op1, variable);
-  const [denominator] = withCoefficients(expr.op2, variable);
+  const [numerator, numCoeffs] = withCoefficients(expr.op1, variable);
+  const [denominator, denCoeffs] = withCoefficients(expr.op2, variable);
 
   // A quotient by the number 0 has no common factor to cancel. It is kept by
   // `canonicalDivide` when the numerator may be zero (`x/0` is `0/0` at
   // `x = 0`), and the division by the zero polynomial below folded it to
   // `ComplexInfinity`.
   if (isNumber(denominator) && denominator.isSame(0)) return expr;
+
+  // A numerator that is the zero polynomial, over a denominator that is not,
+  // is 0, as `0/x` is: the denominator divides it. The GCD below does not
+  // always find it with several unknowns: the sum of the quotients
+  // `−1/(CLs² + CRs + 1) − 1/(−CLs² − CRs − 1)`, over one denominator, has
+  // the numerator `CLs² − CLs² + CRs − CRs`, and the GCD in `C` (the
+  // denominator, monic in `C`, with quotients in its coefficients) does not
+  // divide the denominator under `polynomialDivide()`. As for the rule
+  // `0/a -> 0`, a denominator that holds a constant whose value may be zero
+  // keeps the quotient: `0/(z·x)` with `z` a constant of value 0 is `0/0`.
+  if (
+    numCoeffs?.every((c) => c.isSame(0)) &&
+    denCoeffs?.some((c) => !c.isSame(0)) &&
+    !isConstantThatMayBeZero(expr.op2) &&
+    !isConstantThatMayBeZero(denominator)
+  )
+    return expr.engine.Zero;
 
   // Check if both are polynomials
   const numDeg = polynomialDegree(numerator, variable);

@@ -2770,13 +2770,19 @@ answer and the fix landed. An entry with no FIXED date is still open.
   runtime counterpart instead of exempting held bodies from the validity
   rule: `RuntimeError("neg")` is a valid application, typed `never` because
   a signature describes the successes (§4) and it has none, whose evaluation
-  produces `Error("neg")`. So `(x) => If(x > 0, x, RuntimeError("neg"))`
-  types `(unknown) -> number`, is declarable, and answers `Error("neg")`
+  produces `Error("neg")`. An operand of type `never` of a selecting
+  operator (`selectsOperands`: `If`, `Which`, `And`, `Or`, `Implies`, …)
+  does not make the selection `never`, because another operand can still
+  give the value: `If(c, RuntimeError("e"), 2)` has the type `integer`, and
+  `And(RuntimeError("e"), False)` is `False` (CE-3154).
+  So `(x) => If(x > 0, x, RuntimeError("neg"))` types
+  `(unknown) -> unknown`, as with any other second arm, is declarable, and
+  answers `Error("neg")`
   for a non-positive argument. Only the code is taken — the `where` operand
   of `Error` names the offending sub-expression of a static diagnostic,
   which a runtime failure does not have (user ruling). The `javascript`
   target has no lowering and fails closed, naming the operator. Pinned by
-  `test/compute-engine/runtime-error.test.ts` and
+  `test/compute-engine/evaluation/runtime-error.test.ts` and
   `test/epsil/runtime-error.test.ts`.
 - **FIXED 2026-09-03: a user function answers with the error value its
   body evaluates to.** Application of a function literal (`makeLambda`,

@@ -196,7 +196,7 @@ describe('BOXED ARGUMENT ERRORS SURVIVE REASSIGNMENT', () => {
     expect(call.type.toString()).toBe('error');
     ce.assign('h', ce.expr(['Function', 1, 'u']));
     expect(value(call)).toBe('1');
-    expect(call.type.toString()).toBe('integer | signed_infinity');
+    expect(call.type.toString()).toBe('integer');
   });
 
   test('a user function, a declared `function` in the operand is reassigned', () => {

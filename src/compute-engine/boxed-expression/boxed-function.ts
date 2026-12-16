@@ -327,6 +327,7 @@ import {
   freeBinding,
   hasInferredType,
   isAbsentValue,
+  isDeclaredUnknownSymbol,
   isExpectedFunctionError,
 } from './type-guards.js';
 import {
@@ -678,6 +679,7 @@ import {
   isFunctionLiteralParameter,
   isRestParameter,
   isScalarType,
+  literalRestrictionLifts,
   optionalParameterTarget,
   capturedTypesWidened,
   resultOutsideCallType,
@@ -10549,7 +10551,13 @@ export class BoxedFunction
       // 1c/ A restricted collection with a scalar condition is selected
       // whole, so an operator that maps over its operands lifts the guard
       // instead of zipping the restricted cells (`liftWholeRestrictions`).
-      if (def._mapsEveryOperand || isUserFunctionDef(def)) {
+      // An application of a function literal lifts at its `broadcastable<T>`
+      // parameters (`isLiteralApplication`).
+      if (
+        def._mapsEveryOperand ||
+        isUserFunctionDef(def) ||
+        isLiteralApplication(this, def)
+      ) {
         const lifted = liftWholeRestrictions(
           this,
           def,
@@ -11962,7 +11970,10 @@ export class BoxedFunction
       // in the block, where `n` is `2`, into the one cell `n + 1`, and
       // evaluate that cell the same way, with no end.
       const lifting =
-        !afterLift && (def._mapsEveryOperand || isUserFunctionDef(def))
+        !afterLift &&
+        (def._mapsEveryOperand ||
+          isUserFunctionDef(def) ||
+          isLiteralApplication(this, def))
           ? liftWholeRestrictionsAsync(
               this,
               def,
@@ -14996,15 +15007,56 @@ function restrictedNames(expr: BoxedFunction): {
  * The test of `liftsRestrictionAt` for the operand positions of `expr`, a
  * call of `def`. A partial application does not map: its residual holds a
  * list at a `broadcastable<T>` parameter whole, with its restriction.
+ *
+ * For an application of a function literal (`isLiteralApplication`), the
+ * positions of the arguments that the literal lifts
+ * (`literalRestrictionLifts`), shifted by one for the callee.
  */
 function liftedOperands(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition
 ): (i: number) => boolean {
+  if (isLiteralApplication(expr, def)) {
+    // An argument that its canonical form made an error (an argument that
+    // does not match an annotated parameter) is the value of the
+    // application: it is not held under a restriction, where it would
+    // become `Missing` when the condition is false.
+    const sig = expr.ops[0].type.type;
+    const lifts =
+      isPartialLiteralApplication(sig, expr.nops - 1) ||
+      expr.ops.some((x) => isFunction(x, 'Error'))
+        ? undefined
+        : literalRestrictionLifts(sig);
+    return (i) => i > 0 && lifts !== undefined && lifts(i - 1);
+  }
   const literal = lambdaLiteralOf(def);
   const partial =
     literal !== undefined && isPartialLambdaCall(literal, expr.ops);
   return (i) => liftsRestrictionAt(def, i, !partial);
+}
+
+/**
+ * True when `expr`, a call of `def`, is the library `Apply` of a function
+ * literal written as its callee (`Apply(⟨literal⟩, …args)`, also the
+ * canonical form of a literal applied directly). Its restrictions are
+ * lifted from the written arguments (`liftWholeRestrictions`), as for the
+ * call of a name that holds the literal: the handler of `Apply` receives the
+ * evaluated arguments, where a restriction whose condition is false is
+ * already `Missing`, and a broadcast then pairs that scalar with each
+ * element of another list.
+ */
+function isLiteralApplication(
+  expr: BoxedFunction,
+  def: BoxedOperatorDefinition
+): boolean {
+  // A host definition that replaces `Apply` can discharge an absent
+  // argument itself: only the library `Apply` is lifted.
+  return (
+    expr.operator === 'Apply' &&
+    !isUserFunctionDef(def) &&
+    isFunction(expr.ops[0], 'Function') &&
+    isLibraryOperator(expr, 'Apply')
+  );
 }
 
 /**
@@ -18854,7 +18906,23 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         if (stripped === 'never') return undefined;
         return stripped;
       };
-      handlerOperandType = strippedFor;
+      // A symbol declared `unknown` can hold `NaN`, but its occurrence reads
+      // the meet of `unknown` and the parameter type (`real` for `Mod`),
+      // which has no `nan` arm. In a `propagate` slot its descriptor gets
+      // the arm, so that a handler does not claim a NaN-free result
+      // (`Mod(v, 3)` is `nan | real`, CE-2453).
+      const descriptorTypeFor = (i: number): Type | undefined => {
+        const t = strippedFor(i);
+        const x = expr.ops[i];
+        if (
+          !isDeclaredUnknownSymbol(x) ||
+          !(def instanceof _BoxedOperatorDefinition) ||
+          def.resolvedNanBehaviorAt(i, resolvedOf()) !== 'propagate'
+        )
+          return t;
+        return widenWithNan(t ?? x.type.type);
+      };
+      handlerOperandType = descriptorTypeFor;
       // One descriptor memo for the whole application: a node shared
       // between two operands is described once (see `DescriptorMemo`).
       // Allocated only when two operands could share a node.
@@ -18870,7 +18938,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           i === 0 && expr.operator === 'Apply'
             ? (constantFieldLiteral(x) ?? x)
             : x,
-          strippedFor(i),
+          descriptorTypeFor(i),
           walk
         )
       );
@@ -18910,10 +18978,14 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
       // would build its literal type — which a container handler (`Tuple`,
       // `List`) deliberately never asks for — so literal operands are
       // skipped here.
-      // Coalesce derives reachability itself: a failing fallback need not
-      // be evaluated, so it cannot erase every earlier successful result.
+      // A selecting operator (`selectsOperands`: `If`, `Which`, `And`,
+      // `Or`, `Coalesce`, …) is exempt: an operand of type `never`
+      // (`RuntimeError("e")`) is a failure on one path, and another operand
+      // can still give the value. `If(c, RuntimeError("e"), 2)` has the type
+      // of its other arm, `integer`, and `And(RuntimeError("e"), False)` is
+      // `False`. A failing fallback of `Coalesce` need not be evaluated.
       if (
-        !(expr.operator === 'Coalesce' && def.selectsOperands) &&
+        !def.selectsOperands &&
         descriptors.some((d, i) => !isNumber(expr.ops[i]) && d.type === 'never')
       )
         calculatedType = BoxedType.forResult(
@@ -18947,7 +19019,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         // immutable result types, along with their lazily computed facts.
       }
     } else if (
-      !(expr.operator === 'Coalesce' && def.selectsOperands) &&
+      !def.selectsOperands &&
       expr.ops.some((x) => x.type.type === 'never')
     ) {
       // The same rule both handler shapes apply above, for a head with NO

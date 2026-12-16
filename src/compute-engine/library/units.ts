@@ -460,6 +460,64 @@ export function unitOperand(ce: ComputeEngine, unit: Expression): Expression {
 }
 
 /**
+ * The canonical form of the unit operand `unit` of `UnitConvert`,
+ * `IsCompatibleUnit` or `UnitDimension`, which `unitValue()` reads when the
+ * operator is evaluated. `toUnit` gives the form of a unit
+ * (`canonicalUnit()` for `UnitConvert`).
+ *
+ * - A name is a canonical symbol, bound to the definition of its name or a
+ *   free name, which declares nothing: it can be a variable, and a free name
+ *   reads a later assignment of its name. An interval alias (`deltaT`)
+ *   keeps its name: `unitValue()` reads it as its interval unit when it has
+ *   no value.
+ * - A string is read as a unit (`unitOperand()`). When the unit is a name
+ *   bound to a variable (`"m"` with a variable `m`), the string stays a
+ *   string: a quoted unit never reads a variable.
+ * - Another operand is read as a unit (`unitOperand()`).
+ */
+function unitOrVariable(
+  ce: ComputeEngine,
+  unit: Expression,
+  toUnit: (unit: Expression) => Expression = (x) => x
+): Expression {
+  if (isSymbol(unit)) return unit.canonical;
+  const result = unitOperand(ce, unit);
+  if (
+    isString(unit) &&
+    isSymbol(result) &&
+    result.valueDefinition !== undefined
+  )
+    return unit;
+  return toUnit(result);
+}
+
+/**
+ * The unit named by the canonical unit operand `unit` of `UnitConvert`,
+ * `IsCompatibleUnit` or `UnitDimension` (`unitOrVariable()`) when it is
+ * evaluated: the value of a variable or a string, read as a unit, or the
+ * operand as it is.
+ *
+ * A name that has a value (a `let` of an Epsil program, a parameter of a
+ * function, an assignment of the host) takes precedence over the unit of
+ * the same name: `UnitConvert(Quantity(2, km), u)` with `u` assigned `"m"`
+ * converts to `m`. A string value is read as a unit (`unitOperand()`). A
+ * name with no value, such as `m` or a declared variable that was never
+ * assigned, is the unit of that name.
+ *
+ * These operators have no LaTeX form, so the rule does not apply to the
+ * unit of a LaTeX quantity (`3\,\mathrm{m}`).
+ */
+function unitValue(ce: ComputeEngine, unit: Expression): Expression {
+  if (isString(unit)) return canonicalUnit(ce, unitOperand(ce, unit));
+  if (!isSymbol(unit) || unit.operatorDefinition !== undefined) return unit;
+  const value = unit.value;
+  // A name with no value is a unit: an interval alias (`deltaT`) is its
+  // interval unit (`unitOperand()`).
+  if (value === undefined) return unitOperand(ce, unit);
+  return canonicalUnit(ce, unitOperand(ce, value));
+}
+
+/**
  * The magnitude `mag` when `unit` is a compound unit whose factors all
  * cancel (`m/m`, `m·s/(s·m)`): the quantity `mag unit` is then the plain
  * number `mag`, as in the quantity arithmetic, where `(6 m)/(2 m)` is `3`.
@@ -757,6 +815,8 @@ function convertQuantity(
   if (!quantity || !isFunction(quantity) || quantity.operator !== 'Quantity')
     return undefined;
 
+  if (targetUnitExpr !== undefined)
+    targetUnitExpr = unitValue(ce, targetUnitExpr);
   if (targetUnitExpr === undefined) {
     const target = preferredMetricUnit(ce, quantity.op2);
     if (target === null) return ce.error('missing', 'unit');
@@ -953,15 +1013,14 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
     canonical: (args, { engine: ce }) => {
       if (args.length === 1) return ce._fn('UnitConvert', [args[0].canonical]);
       if (args.length !== 2) return ce.error('incompatible-type');
-      // Canonicalize the quantity (first arg) but leave the target unit as-is.
-      // The target unit is boxed resolve-only, as the unit of a `Quantity`:
-      // a unit name is not declared in the current scope.
-      // The target unit takes its canonical form, which is the unit of the
-      // result (see `canonicalUnit()`). A string target (`"min"`) is read
-      // as a unit (see `unitOperand()`).
+      // Canonicalize the quantity (first arg). A target unit takes its
+      // canonical form, which is the unit of the result (see
+      // `canonicalUnit()`). A string target (`"min"`) is read as a unit
+      // (see `unitOperand()`). A name can be a variable, which the
+      // evaluation reads (`unitOrVariable()`, `unitValue()`).
       return ce._fn('UnitConvert', [
         args[0].canonical,
-        canonicalUnit(ce, unitOperand(ce, args[1])),
+        unitOrVariable(ce, args[1], (unit) => canonicalUnit(ce, unit)),
       ]);
     },
     evaluate: (ops, { numericApproximation, engine: ce }) => {
@@ -1070,18 +1129,20 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
     signature: '(value, value) -> value',
     canonical: (args, { engine: ce }) => {
       if (args.length !== 2) return ce.error('incompatible-type');
-      // Don't canonicalize unit arguments — they may be symbols like 'N'
-      // that conflict with function definitions. A string (`"lb"`) is read
-      // as a unit (see `unitOperand()`).
+      // A name is a canonical symbol that can be a variable; a name with an
+      // operator definition (`N`) is the unit of its name (`unitValue()`).
+      // A string (`"lb"`) is read as a unit, and a compound unit is left
+      // raw (`unitOperand()`). See `unitOrVariable()`.
       return ce._fn(
         'IsCompatibleUnit',
-        args.map((x) => unitOperand(ce, x))
+        args.map((x) => unitOrVariable(ce, x))
       );
     },
     evaluate: (ops, { engine: ce }) => {
-      // Support both simple symbols and compound unit expressions
-      const aUE = boxedToUnitExpression(ops[0]);
-      const bUE = boxedToUnitExpression(ops[1]);
+      // Support both simple symbols and compound unit expressions. A
+      // variable is read as the unit of its value (`unitValue()`).
+      const aUE = boxedToUnitExpression(unitValue(ce, ops[0]));
+      const bUE = boxedToUnitExpression(unitValue(ce, ops[1]));
       if (!aUE || !bUE) return undefined;
 
       const da = getExpressionDimension(aUE);
@@ -1111,12 +1172,13 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
     signature: '(value) -> value',
     canonical: (args, { engine: ce }) => {
       if (args.length !== 1) return ce.error('incompatible-type');
-      // Don't canonicalize unit argument — same reason as IsCompatibleUnit
-      return ce._fn('UnitDimension', [unitOperand(ce, args[0])]);
+      // The unit operand has the form of the operands of IsCompatibleUnit
+      return ce._fn('UnitDimension', [unitOrVariable(ce, args[0])]);
     },
     evaluate: (ops, { engine: ce }) => {
-      // Support both simple symbols and compound unit expressions
-      const ue = boxedToUnitExpression(ops[0]);
+      // Support both simple symbols and compound unit expressions. A
+      // variable is read as the unit of its value (`unitValue()`).
+      const ue = boxedToUnitExpression(unitValue(ce, ops[0]));
       if (!ue) return undefined;
 
       const dim = getExpressionDimension(ue);

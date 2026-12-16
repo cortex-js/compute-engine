@@ -90,7 +90,11 @@ import { copyContextStack } from './evaluation-epoch.js';
 
 import { DEFAULT_COMPLEXITY } from './constants.js';
 import { isThenable } from '../../common/interruptible.js';
-import { isExpression, isFunction } from './type-guards.js';
+import {
+  isDeclaredUnknownSymbol,
+  isExpression,
+  isFunction,
+} from './type-guards.js';
 import {
   functionLiteralBody,
   functionLiteralParameters,
@@ -1961,7 +1965,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       // discharged — the early exit above already answered the other
       // unlifted cases.)
       if (provenNan(opT)) return lifted ? 'widen-nan-cells' : 'is-nan';
-      if (isSubtype('nan', opT))
+      if (isSubtype('nan', opT) || isDeclaredUnknownSymbol(ops[i]))
         return lifted ? 'widen-nan-cells' : 'widen-nan';
       // Broadcast operands carry their numbers in CELLS: for a
       // broadcastable operator a collection operand in a numeric

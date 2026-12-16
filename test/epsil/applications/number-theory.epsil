@@ -476,7 +476,7 @@ check(
 type alias primePowerRule = (integer, integer) -> integer
 
 function multiplicative(rule: primePowerRule) {
-  // workaround (CE-3158): factorInteger(1) is [(1, 1)], so the prime 1 is dropped
+  // factorInteger(1) is [(1, 1)], and 1 is not a prime: drop its tuple
   (n: integer) => factorInteger(n)
     |> filter(_, ((p, e)) => p > 1)
     |> map(((p, e)) => rule(p, e), _)

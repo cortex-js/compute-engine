@@ -950,7 +950,8 @@ function lowerOnce(
             ? 'interval-javascript'
             : options.javascript
               ? 'javascript'
-              : 'glsl'
+              : 'glsl',
+          (x) => fns.answeredCallType(x)
         );
     const mark = (x: Expression) => {
       if (x === e)
@@ -9603,6 +9604,7 @@ function lowerOnce(
     root,
     heldParams: new Set<V>(),
     handlerLists: new WeakSet(),
+    handled,
     appliedParams: new WeakMap(),
     realParams,
     staticType,

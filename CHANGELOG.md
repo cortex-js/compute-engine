@@ -12,6 +12,39 @@
   `sums([[1,2],[3]])` now compiles to JavaScript and gives `[3,3]`.
   Previously the parameter needed an explicit nested list type.
 
+- **A function literal applied to a restricted list and a second list gives
+  `Missing` when the restriction is false** (CE-3045). With
+  `m = (x: broadcastable<real>, y: broadcastable<real>) ↦ x + y` and
+  `t := -1`, `m` applied directly or by `Apply` to `[1,2,3]\{0<t\}` and
+  `[10, 20, 30]` gave `[Missing, Missing, Missing]`. It is now `Missing`, as
+  the call of a name that holds `m` is. The same is true when the restricted
+  list is the value of a name. When the condition is false, the other
+  arguments are not evaluated.
+
+- **The type of `Mod`, `Floor` or `Heaviside` of a symbol declared `unknown`
+  includes `nan`** (CE-2453). Such a symbol can hold `NaN`, and these
+  operators then give `NaN`. After `ce.declare('v', 'unknown')`, the type of
+  `Mod(v, 3)` was `real` and is now `nan | real`; `Floor(v)` was
+  `infinity | integer` and is now `infinity | integer | nan`. The same holds
+  for each library operator that gives `NaN` for a `NaN` operand. In Epsil,
+  `let a: real = Mod(v, 3)` is not reported: a `NaN` there can only come
+  from `v`, and the run time refuses it.
+
+- **A unit operand that names a variable reads the variable** (CE-3090). In
+  `UnitConvert`, `IsCompatibleUnit` and `UnitDimension`, a name that has a
+  value takes precedence over the unit of the same name. In Epsil, with
+  `let t = "km/h"`, `unitDimension(t)` gave the dimension of the tonne and now
+  gives that of `km/h`. With `let m = 3`, `unitConvert(2 km, m)` gave
+  `2000 m` and is now left unevaluated, since `3` is not a unit; write
+  `unitConvert(2 km, "m")`.
+
+- **The substitution of a parameter no longer enters the stage of a `Pipe`**
+  (CE-3150). A slot (`_`, `_1`…`_9`) in the stage of `Pipe(value, stage)` is
+  the piped value, also in a held expression. So
+  `["Apply", ["Function", ["Hold", ["Pipe", 100, ["Add", "_1", 1]]], "_1"], 5]`
+  now gives `Hold(Pipe(100, _1 + 1))`, which releases to `101`, the value of
+  the same pipe without `Hold`. It gave `Hold(Pipe(100, 5 + 1))`.
+
 - **`0^0` is `1`** (CE-3146). A finite base to the power 0 is `1`, the base 0
   included, on every route: canonicalization, `evaluate()`, `.N()`,
   `simplify()`, a list (`[0, 1, 2]^0` is `[1, 1, 1]`), `Mod`, and every compile
@@ -148,6 +181,16 @@
 
 ### New Features
 
+- **The bitwise operators `BitAnd`, `BitOr`, `BitXor`, `BitNot`,
+  `BitShiftLeft` and `BitShiftRight` of integers of any size** (CE-3102), in
+  Epsil `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `bitShiftLeft` and
+  `bitShiftRight`. A negative integer is read in two's complement:
+  `bitXor(6, 3)` is `5`, `bitAnd(-1, 255)` is `255`, `bitNot(12)` is `-13`,
+  and `bitShiftRight(-5, 1)` is `-3`. `BitAnd`, `BitOr` and `BitXor` take two
+  or more integers, and each operator applies to each element of a list. They
+  compile to JavaScript, also in the `bigint` mode, so a checksum or a cipher
+  no longer has to work on lists of binary digits.
+
 - **Epsil: a unit literal can have a group of units after the slash**:
   `8.314 J/(mol*K)`.
 
@@ -166,6 +209,29 @@
   also for `Same(a, 1)` and `isSame(a, 1)`, and not for a parameter of a
   function or the variable of a `for` loop, which are replaced by their value.
 
+- **Epsil: `epsil check` warns when the variable of `D` or of a polynomial
+  operator is a parameter or a loop variable that the expression does not
+  contain** (CE-3188). The variable is a name, and its value is not read, so
+  `[polynomialDegree(x^3 * y, v) for v in [x, y]]` is `[0, 0]`, and with
+  `function g(f, v) { D(f, v) }`, `g(x^3, x)` is `0`. The new warning
+  `variable-not-in-expression` marks the variable. It is given for `D`,
+  `integrate`, `limit`, `series`, `polynomialDegree`, `coefficientList`,
+  `polynomialRoots`, `discriminant`, `polynomialQuotient`,
+  `polynomialRemainder`, `polynomialGCD` and `resultant`, also for a variable
+  with a value, and not when the expression, or the value of a variable that
+  it reads, contains the name, nor when the expression can be a function
+  (`D(f, a)` with a function `f` is the derivative at `a`).
+
+### Performance
+
+- **An integral that is `NaN` outside the domain of its integrand returns
+  sooner** (CE-3220). When the quadrature does not converge, the Monte Carlo
+  estimate now stops within 64 samples after the first `NaN` sample, and does
+  not draw its 10 million samples. So
+  `\int_x^\infty \frac{e^{-y/2}}{\sqrt{2\pi y}}\,dy`, compiled to JavaScript,
+  gives `NaN` at `x = -3` in less than 30 ms, not up to 500 ms. The value does
+  not change.
+
 ### Resolved Issues
 
 - **JavaScript compilation keeps integer loop counters and helper results**
@@ -176,6 +242,301 @@
 - **JavaScript compilation specializes an unannotated factor** (CE-3266).
   In `scale(p: poly, c) = trim(p * c)`, the compiler can use a numeric
   argument for `c` and still bind a list whole at another call.
+
+- **`simplify()` reduces more sums that are always zero** (CE-3116).
+  `erf((a + c)/d) + erf((-a - c)/d)` and `sin(-2x) + sin(2x)` were unchanged
+  and are now `0`: an odd or even function moves the sign out of an argument
+  written with a minus sign in front (`-2x`, `-a - c`, `(-a - c)/d`), so
+  `sin(-2x)` is now `-sin(2x)` and `cos(-x - 1)` is `cos(x + 1)`.
+  `-1/(CLs^2 + CRs + 1) - 1/(-CLs^2 - CRs - 1)` and
+  `bp/(b((p - 1)/b + p) + 1) + (p - 1)/((1 - p)/b - p + 1)` were unchanged
+  and are now `0`. `Together` and `Factor` put a quotient whose numerator or
+  denominator holds a quotient over one denominator: `Together` of
+  `1/(1/x + 1/y)` was unchanged and is now `xy/(x + y)`.
+
+- **A function that reads its parameter by index can be mapped over a list
+  of lists** (CE-3114). In Epsil, with `f(p) = p[1] + p[2]`,
+  `map(f, [[1, 2], [3, 4]])` gave the error `incompatible-type`, because the
+  reads typed `p` as `tuple<number, number>` and a list is not a tuple. It
+  now gives `[3, 7]`, as `[f([1, 2]), f([3, 4])]` does. The same is true for
+  each operator that takes a callback, and for a parameter of a user function
+  with a function type.
+
+- **A function literal in the initial value of a `let` reads the locals of
+  its block when a callee calls it** (CE-3088). When the declared name also
+  names something outside the block (`i`, the imaginary unit, or a local of
+  an enclosing block), the literal could not read the other locals of the
+  block. In a function body, `let E = D` then
+  `let (i, j) = argMinPair(3, (a, b) => E[a][b])` gave the error
+  `read-before-initialization` for `E`. It now gives the value of the call.
+
+- **An element-wise operation on a name declared
+  `indexed_collection<number>` is typed as a list** (CE-3051). Such a name
+  holds a list or a range, never a point, but the types of `Abs`, `Hypot`,
+  `Multiply`, `Divide` and `Negate` had arms for a point. With
+  `ce.declare('u', 'indexed_collection<number>')`, `Abs(u)` was typed
+  `list<nan | real<0..> | signed_infinity> | nan | real<0..> | signed_infinity`
+  and is now `list<nan | real<0..> | signed_infinity>`; `u / 5` was
+  `indexed_collection<number>` and is now `list<number>`. A read of one
+  element keeps its type: `At(Abs(u), 1)` was `unknown` and is now
+  `nan | real<0..> | signed_infinity`. The values do not change.
+
+- **The error of a numeric integral from a very large bound includes the
+  rounding of `x`** (CE-3049). Next to 10²⁰ the doubles are 16,384 apart, so
+  the integrand is sampled only at those doubles. The value of
+  `\int_{10^{20}}^{\infty} e^{-(x-10^{20})^2} dx` with `.N()` was
+  `8191.99999999 ± 0.00000040`, for an exact `√π/2`. It is now
+  `8000 ± 33000`: the value is still wrong, but its error includes it. From
+  10¹⁵, `e^{-(x-10^{15})}` gives `1.0013 ± 0.0041` in place of
+  `1.00130 ± 0.00032`, for an exact `1`.
+
+- **A function whose body a `compile` handler rewrites to another shape
+  compiles** (CE-3046). When the function has no stated result type and a
+  handler gives another expression for the value of its body, the compiled
+  function now has the type of that expression. Before, it kept the type of
+  the body before the rewrite, and the compilation declined. For example, a
+  `Which` handler that rewrites the arm `-1` to `[-1, -1]` makes
+  `C := (a: real, b: real) ↦ Which(b < a, [a, b], True, -1)` give a list of
+  two numbers: `C(u, 4)` and `C(u, 4)[1]` now compile. `context.typeOf` of
+  the call `C(u, 4)` also gives that list type to a handler.
+
+- **A stored `if` that waits for a value reads a variable after it changes
+  it** (CE-3216). With `m` free, `let n = 0` then
+  `let y = if m > 0 { n = 7; n } else { 0 }` stored
+  `If(0 < m, {Assign(n, 7); 0}, {0})`: the read of `n` after the assignment
+  was replaced with `0`, the value of `n` at the store, and `AddTo` lost its
+  target the same way. After `ce.assign('m', 5)`, the value gave `0`; it now
+  gives `7`. A read that an assignment in the stored value can precede keeps
+  the name of the variable; the other reads still copy the value at the
+  store.
+
+- **Epsil: `epsil check` reports a plain value where a nominal type is
+  declared** (CE-3196). With `type sp = record{n: integer}`, the function
+  `function make(k: integer) -> sp { {n: k} }` gave an `incompatible-type`
+  error when it ran, and `epsil check` reported nothing. A list, tuple, set or
+  dictionary literal builds a plain value, which is never a value of a nominal
+  type. `epsil check` now reports such a literal at a declared type, such as
+  `let x: sp = {n: k}` in a function body, and a dictionary literal or a list
+  or tuple of numbers, strings and booleans at a declared result type, also
+  when the type is a union such as `sp | nothing`. Make the value with the
+  constructor function of the type (`function sp(k: integer) { {n: k} }`,
+  then `sp(k)`). The body of the constructor function itself gives the
+  payload, and is not reported.
+
+- **A record or a tuple with a `NaN` component is accepted at a numeric
+  component of a parameter** (CE-3194). A `NaN` argument was accepted at a
+  `real` parameter, and a `NaN` element at a `list<real>` parameter, but
+  `function h(p: record{a: real}) { 1 }` refused `h({a: 0 / 0})` with
+  `incompatible-type`, also when the record came from a function declared to
+  return a `record{a: real}`. The call now gives `1`, and so does
+  `h((1, NaN))` for `h(p: tuple<real, real>)`. The other fields, the keys and
+  the length are still checked: `h({a: NaN, b: "x"})` for
+  `h(p: record{a: real, b: real})` stays an error.
+
+- **Epsil: a dictionary comprehension accepts a computed key `[key]`**
+  (CE-3182). `{["a{k}"]: k for k in [1, 2]}` gave the error "Expected
+  `string`, got `list<string^1>`". A key in brackets now has the meaning it
+  has in a dictionary literal, so the result is `{"a1": 1, "a2": 2}`, as with
+  `{"a{k}": k for k in [1, 2]}`. Brackets that hold no expression, more than
+  one expression or a spread are the error `computed-key-expression-expected`,
+  as in a literal.
+
+- **The description of `FactorInteger` states the result for 0, 1 and -1**
+  (CE-3158). `FactorInteger(1)` gives `[(1, 1)]`, as in Mathematica, and the
+  description said only "a list of `[prime, exponent]` tuples". It now says
+  that 0, 1 and -1 give the one tuple `[0, 1]`, `[1, 1]` and `[-1, 1]`, and
+  that a product over the tuples, such as a multiplicative function, must
+  skip the tuples whose first element is less than 2. The value does not
+  change.
+
+- **A list from a `match` keeps its type** (CE-3128). In Epsil, with
+  `let w = match c { 1 => [3, 4]; _ => [5, 6] }`, the assignment
+  `v = w / 5` to a list `v` gave the error "`v` has the type `list<number>`,
+  and the value has the type `number`". A case of a `match` whose value is a
+  list or a tuple of number and string literals now has the type of that
+  list or tuple, so `w` is a `vector<integer^2>` and `w / 5` is a list. A
+  case whose value reads a name (`[n, 2]`) still makes the type of the
+  `match` unknown; declare the type of the variable to use such a value in
+  an arithmetic operation (`let w: list<number> = match …`).
+
+- **A name that a `match` case binds is no longer an error when the program
+  declares the same name later** (CE-3126). In Epsil,
+  `let s = match 2 { k => k + 1 }` followed by `const k = 5` gave the error
+  "`k` is used before the statement that declares it" and did not run; `s` is
+  now `3`. The same applies to a name that a block or a comprehension in the
+  guard or the body of a case declares. In the other direction, a read of a
+  local before its declaration is now an error also where the read has the
+  name of the index of a comprehension or a `for` loop, in the domain of
+  that index (`[k * 2 for k in 1..k]` before `let k = 3`), or the name that a
+  nested `let` declares, in its own initializer (`do { let k = k + 1; k }`
+  before `let k = 3`): the domain and the initializer read the local
+  (CE-3295).
+
+- **`Expand`, `D`, `Solve`, `Integrate` and the polynomial operators read a
+  characteristic polynomial, a product of a list, a `Polynomial` or the
+  `Normal` of a series in their operand** (CE-3122). In Epsil,
+  `expand(characteristicPolynomial([[1, 2], [3, 4]]))` stayed unevaluated; it
+  is now `x^2 - 5x - 2`. `expand(product([(x - m) for m in 1..2]))` is
+  `x^2 - 3x + 2`, and
+  `coefficientList(normal(series(ln(1 + x), x, 0, 4)), x)` is
+  `[-1/4, 1/3, -1/2, 1, 0]`. A function of the program whose body is a sum of
+  such products, such as a Lagrange interpolation, now expands too.
+  `Polynomial` accepts a variable that holds its coefficients, or a call that
+  gives them: with `c = [1, 2, 3]`, `polynomial(c, x)` stayed
+  `Polynomial(c, x)` and is now `x^2 + 2x + 3`.
+
+- **`Print` writes a symbol with no value as its name, without quotes**
+  (CE-3100). In Epsil, `print(zz, zz + 1, [zz])` printed `"zz" "zz" + 1 ["zz"]`,
+  as if `zz` were a string; it now prints `zz zz + 1 [zz]`. `String` and an
+  interpolation do the same, and they write a boolean or an absence marker as
+  the word `true`, `false`, `nothing` or `missing`: `String(mass)` was a string
+  of 6 characters, `"mass"` with its quotes, and is now `mass`; with
+  `t = 1 > 0`, `"t is {t}"` was `t is "True"` and is now `t is true`, and
+  `"{nothing}"` was `"Nothing"` with its quotes and is now `nothing`.
+
+- **`reverse` of a `map` over the reversed characters of a string gives a
+  value** (CE-3096). In Epsil,
+  `stringJoin(reverse(map(g => stringJoin(g), partition(reverse(characters("abc")), 2))))`
+  gave the call back with no diagnostic; it now gives `"acb"`. The same holds
+  for `Reverse`, `Most`, `Rest`, `RotateLeft`, `Take` and `Drop` of a `Map`
+  over `Reverse`, `RotateLeft`, `RotateRight`, `Rest`, `Most`, `Take` or
+  `Drop` of `Characters(s)` or `Divisors(12)`.
+
+- **`ListFrom` accepts an array of values of a sum type** (CE-3094). In Epsil,
+  with `type obj = intV(v: integer) | nullV`, `listFrom(st)` of an array
+  `st = arrayFrom(repeat(nullV(), 3), "obj")` was refused with the message
+  that the cells must hold no object and no array. It now gives the list of
+  the cells, as for a recursive sum type such as
+  `type lst = cons(h: integer, t: lst) | nil`. An array of a sum type with a
+  field that holds an object or an array is still refused.
+
+- **The number of entries of a dictionary is an `integer`** (CE-3092).
+  `Length` and `Count` of a dictionary, and of `Keys` or `Values` of one, have
+  the type `integer`; they had the type `integer | +oo`. In Epsil, with
+  `let d = {a: 1, b: 2}` and `let m: dictionary<integer> = {}`, the statement
+  `m["n"] = length(keys(d))` was refused as a type mismatch and now stores
+  `2`.
+
+- **A function can convert a quantity to a unit that its caller gives**
+  (CE-3090). In Epsil, `function inUnit(q, target: string) { unitConvert(q,
+  target) }` then `inUnit(2 km, "m")` gave ``error: Expected `target`, got
+  `km` ``. It now gives `2000 m`. In `UnitConvert`, `IsCompatibleUnit` and
+  `UnitDimension`, a name that has a value (a `let`, a parameter, an
+  assignment of the host) now gives the unit of its value, a string being
+  read as a unit. A name with no value is still the unit of that name, and
+  a quoted unit (`"m"`) never reads a variable.
+
+- **A copy of a record with one field changed is a value of the record type**
+  (CE-3086). In Epsil, with `type alias pt = record{x: real, y: real}`,
+  `f(p: pt) = p.x + p.y` and `let a: pt = {x: 1, y: 2}`, the call
+  `f({...a, y: 5})` gave ``error: Expected `pt`, got `dictionary<real>` ``. It
+  now gives `6`. A merge that spreads a value of a record type (an alias or a
+  `record{…}` type) now has a record type: the fields of the spread value, each
+  replaced by a field of the same name given after the spread. Only the spread
+  of a declared record type did. So a copy with one field changed is a value of
+  the record type when the new value has the type of the field. A computed
+  entry also keeps the type of its value: `{[k]: 1}` is a
+  `dictionary<integer>`, and a function that takes a `dictionary<integer>`
+  takes it. It was a `dictionary<any>`. For the same reason, `ListFrom` and
+  `SetFrom` of an expression whose value is a dictionary now have the element
+  type `tuple<string, V>`, not a bare `list` or `set`.
+
+- **A `filter` in the body of a comprehension reads the comprehension
+  variable** (CE-3180). In Epsil,
+  `function g(t) { [mean(map(r => r, filter(t, f => f == c))) for c in [1, 2]] }`
+  with `g([1, 2, 2])` gave `[Mean(…), Mean(…)]` unevaluated and the warning
+  `undecided-predicate` for `f == c`: the `filter` was read after the call of
+  `g`, where `c` has no value. It now gives `[1, 2]`. The same was true at the
+  top level when a function maps a `map` argument again:
+  `h(rs) = mean(map(r => r, rs))` and
+  `[h(map(f => f, filter(t, f => f == c))) for c in [1, 2]]`.
+
+- **A function defined as a derivative, called with two lists, gives one value
+  for each pair** (CE-3222). With `f := (x, p) ↦ x^2·p` and
+  `g := (x, p) ↦ D(f(x, p), x)`, `g([1, 2], [10, 100])` gave the table
+  `[[20, 40], [200, 400]]`. It now gives `[20, 400]`, the value of `2x·p` at
+  the two lists, as `f` pairs the elements of the lists. Lists of different
+  lengths are an `incompatible-dimensions` error, as for `f`.
+
+- **Epsil: the placeholder `_` of a pipeline in a function no longer takes the
+  piped value of the pipeline that calls the function** (CE-3150). With
+  `let twice = m => [m, m] |> map(x => 2 * x, _)` and
+  `apply(f) = n => [2, 3] |> map(d => f(d), _)`, `apply(twice)(0)` gave an
+  `incompatible-type` error, because the `_` in `twice` received `[2, 3]`. It
+  now gives `[[4,4],[6,6]]`.
+
+- **`Solve` solves a linear equation whose coefficient of the unknown is a
+  polynomial in a parameter** (CE-3176).
+  `s^2 u + 3s u + 2u - s - 3 = 0` for `u` stayed unevaluated, with no
+  diagnostic. It now gives `[(s + 3) / (s^2 + 3s + 2)]`. The check of the
+  root sampled the equation at `s = -1`, where the coefficient is zero, and
+  removed the root. An exact root `-c₀/c₁` of `c₁·u + c₀ = 0` is now not
+  substituted back into the equation, as the roots of the quadratic formula
+  are not. A coefficient that expands to `0`, such as
+  `(a + 1)^2 - a^2 - 2a - 1`, now gives no root, where it gave
+  `-1 / (-a^2 + (a + 1)^2 - 2a - 1)`.
+
+- **The type of `ListFrom` or `SetFrom` of a `Map` or a `Partition` no longer
+  evaluates a call of a function** (CE-3210). To find the type of
+  `ListFrom(Map(f, s))`, the engine evaluated `s` also when `s` held the call
+  of a user function, a function literal, a scoped operator such as `Sum`, or
+  the name of a user function (`Sort(xs, cmp)`), so the call ran once more
+  for the type. Such a `ListFrom` or `SetFrom` can now have the type `list`
+  or `set`, with no element type (`ListFrom(Map(x ↦ 2x, Sort(h(3))))`); its
+  value does not change.
+  In Epsil, `listFrom(map(g => gradient(g, vars), gradient(f, vars)))` in the
+  body of a function could stay unevaluated in a development build, and now
+  gives its value.
+
+- **Epsil: a comment that gives a range, such as `// 0..25`, no longer gives
+  the warning `floor-division-comment`** (CE-3166). `let x = 5 - 3 // 0..25`
+  gave ``warning: `//` starts a comment: it is not a floor division``. No
+  divisor is a range, so a comment that holds `..` now gives no warning.
+  `let q = 7 // 2` still gives it, and it now also does in a source with
+  CRLF line ends, where it gave no warning.
+
+- **A branch that is `RuntimeError(…)` no longer gives the whole `If` the type
+  `never`** (CE-3154). `RuntimeError` has the type `never`, and an operand of
+  type `never` made the type of every application `never`, also an arm of
+  `If`, `Which`, `And` or `Or` that is not always evaluated. So
+  `If(a > 1, RuntimeError("x"), 2)` had the type `never` in place of
+  `integer`, `If(a > 1, RuntimeError("x"), 2) + 1` was an `incompatible-type`
+  error, and in Epsil a record field computed by
+  `function inv(a: integer) -> integer { if … { RuntimeError("e") } else { … } }`
+  had the type `never`, so a callback that read the record gave
+  "Expected `record{n: integer, d: never}`, got `record{n: integer, d: integer}`".
+  An operand of type `never` now does not change the type of a selection:
+  `And(RuntimeError("x"), b)` has the type `boolean`, and with `b = False`
+  its value is `False`.
+
+- **Epsil: the `if` of a comprehension that is neither true nor false gives a
+  warning** (CE-3198). `[k for k in 1..3 if q(k) != 5]`, with `q` that has no
+  definition, gave `[]` with no diagnostic, so a check such as
+  `[x for x in xs if f(x) != g(x)]` gave `[]` ("no difference") also when `f`
+  did not run. The value is still `[]`, and the run now gives the warning
+  `undecided-predicate`, as `filter` does: it names the first element and the
+  value of its test (`q(1) != 5`). Write `isTrue(…)` around the test to
+  decide it.
+
+- **Epsil: a default value that is a `const` with a computed value is
+  accepted** (CE-3152). With `const unity = tf([1], [1])` for a type `tf`,
+  `function g(h: tf = unity) { h.den }` gave the error "Expected `tf`, got
+  `unknown` at `unity`", because the check of the program before the run does
+  not know the type of a computed constant. The default is now accepted, and
+  `g()` gives `[1]`; the function statement checks the type of the constant
+  when it runs. A constructor function has no default values: the page
+  "Default values" now says so.
+
+- **Epsil: the loop variable `_` of a comprehension or a `for` loop is not a
+  placeholder** (CE-3136). With
+  `function newBox() { Box(n: [0 for _ in 1..2][1]) }`, the call `newBox()`
+  had the static type `(unknown) -> any`, so `f(newBox())` for a parameter
+  declared `Box` gave the error "expected `Box`, got `function`". The `_` was
+  read as the placeholder of a function literal, as in `_ + 1`. It is now the
+  loop variable, in the body and the condition of the loop; a `_` in the
+  collection (`[0 for k in 1.._]`) is still a placeholder. A `_` of a
+  destructuring loop index (`for (k, _) in v`) is not a placeholder either, in
+  a `parallel for` too.
 
 - **Epsil: a call of a local function in a comprehension that a function
   returns gives no "Unknown function" warning** (CE-3130). With

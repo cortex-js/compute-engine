@@ -83,7 +83,13 @@ import {
   withNarrowing,
 } from '../boxed-expression/type-test-narrowing.js';
 import {
+  binderBoundAt,
+  clauseOperandShadow,
   declaredBinders,
+  type DeclaredBinders,
+  flatBoundIndexAt,
+  OWN_INDEX_OUTSIDE_BINDERS,
+  ownIndexClauseAt,
   rangeElementIndexType,
 } from '../boxed-expression/binding-sites.js';
 import {
@@ -208,6 +214,7 @@ import {
   resolvesToSystemBinding,
   deriveApplicationOf,
   describeBoundSymbol,
+  describeType,
 } from '../boxed-expression/operand-descriptor.js';
 import {
   isAbsentSymbol,
@@ -674,6 +681,84 @@ function isWildcardPattern(pattern: OperandDescriptor): boolean {
       s.head === 'WildcardSequence' ||
       s.head === 'WildcardOptionalSequence')
   );
+}
+
+/** The type of a case body of a `Match`. The body is raw: a number or a
+ * string has its type, and a raw symbol or application has the type
+ * `unknown`. A list or a tuple whose elements have a type by this rule, at
+ * any depth, has the type of the list or the tuple of those elements:
+ * `[3, 4]` is `vector<integer^2>`, `[[1, 2], [3, 4]]` is
+ * `matrix<integer^(2x2)>`, `[(1, "a")]` is `list<tuple<integer, string>^1>`.
+ * Such a body reads no name, so its type does not depend on the captures of
+ * the case or on the scope. Every other body is `unknown`. */
+function matchCaseBodyType(
+  body: OperandDescriptor,
+  context: TypeHandlerContext,
+  // The type of each list or tuple already walked: a node shared by several
+  // parents (`List(t, t)`) has one descriptor, and is typed once.
+  memo: Map<OperandDescriptor, Type> = new Map()
+): Type {
+  if (body.type !== 'unknown') return body.type;
+  const known = memo.get(body);
+  if (known !== undefined) return known;
+  const s = body.structureOf?.();
+  const isTuple = s?.kind === 'tuple' && s.library === true;
+  if (s?.kind !== 'list-literal' && !isTuple) return 'unknown';
+  const result = matchCaseCollectionType(s.elements, isTuple, context, memo);
+  memo.set(body, result);
+  return result;
+}
+
+/** Whether the pattern of a `MatchCase` may bind the name `List` or `Tuple`
+ * (`_List`, `Wildcard(Tuple)`, or a name in another binding form): the case
+ * body then reads that capture where it calls `List` or `Tuple`, so its
+ * value is not the list or the tuple that `matchCaseBodyType()` reads. In
+ * Epsil, `match g { List => [1] }` gives `g(1)`. The test reads every
+ * symbol and string of the pattern, at any depth. */
+function mayBindCollectionHead(pattern: OperandDescriptor): boolean {
+  const s = pattern.structureOf?.();
+  if (s === undefined) return false;
+  const isHead = (name: string) => {
+    const n = name.replace(/^_+/, '');
+    return n === 'List' || n === 'Tuple';
+  };
+  switch (s.kind) {
+    case 'symbol':
+      return isHead(s.name);
+    case 'string':
+      return isHead(s.text);
+    case 'application':
+      return s.children.some(mayBindCollectionHead);
+    case 'list-literal':
+    case 'tuple':
+      return s.elements.some(mayBindCollectionHead);
+    default:
+      return false;
+  }
+}
+
+/** The type of a raw list or tuple of literals (`matchCaseBodyType()`), from
+ * its elements, or `unknown`. */
+function matchCaseCollectionType(
+  items: ReadonlyArray<OperandDescriptor>,
+  isTuple: boolean,
+  context: TypeHandlerContext,
+  memo: Map<OperandDescriptor, Type>
+): Type {
+  const elements: OperandDescriptor[] = [];
+  for (const e of items) {
+    const t = matchCaseBodyType(e, context, memo);
+    if (t === 'unknown') return 'unknown';
+    // A number literal keeps its descriptor, which carries its value. A
+    // nested list keeps its structure, from which `List` reads the shape of
+    // a matrix.
+    elements.push(
+      e.type === 'unknown'
+        ? { ...describeType(t), structureOf: e.structureOf }
+        : e
+    );
+  }
+  return context.derive(isTuple ? 'Tuple' : 'List', elements) ?? 'unknown';
 }
 
 /** The heads whose `unknown` type `untypedArm` does not read as the type
@@ -1585,7 +1670,8 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
       type: (ops, context) => {
         // Result is the widened type of the case bodies (the last operand of
         // each `MatchCase`), mirroring `If`/`Which`. The bodies are raw, so
-        // only a literal body (a number, a string) has a type; any other
+        // only a literal body (a number, a string, a list or a tuple of
+        // literals: `matchCaseBodyType()`) has a type; any other
         // body is `unknown`, and it makes the `Match` `unknown`, because
         // `widen()` would leave it out: `match s { == "a" => t / 2; _ => 0 }`
         // is not an `integer` (its value at `t = 3` is `3/2`). A case whose
@@ -1607,7 +1693,12 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
             bodyTypes.push('unknown');
             continue;
           }
-          bodyTypes.push(st.children[st.children.length - 1].type);
+          const body = st.children[st.children.length - 1];
+          bodyTypes.push(
+            mayBindCollectionHead(st.children[0])
+              ? body.type
+              : matchCaseBodyType(body, context)
+          );
           if (st.children.length === 2 && isWildcardPattern(st.children[0]))
             takesEveryValue = true;
         }
@@ -6230,6 +6321,29 @@ function localFunctionName(
 }
 
 /**
+ * The names that the statements of the `Block` `block` declare: the
+ * targets of its `Declare` statements and the names of its function
+ * statements (`localFunctionName()`).
+ */
+function blockDeclaredNames(ce: ComputeEngine, block: Expression): string[] {
+  if (!isFunction(block)) return [];
+  const names: string[] = [];
+  for (const raw of block.ops) {
+    const op = typedStatement(raw);
+    const local = localFunctionName(ce, op);
+    if (local !== undefined) names.push(local);
+    if (!isFunction(op, 'Declare')) continue;
+    if (isFunction(op.ops[0], 'Tuple'))
+      names.push(...tuplePatternNames(op.ops[0]));
+    else {
+      const name = sym(op.ops[0]);
+      if (name !== undefined) names.push(name);
+    }
+  }
+  return names;
+}
+
+/**
  * The type of the local that the function statement `op` declares: the
  * signature that its literal writes, when it writes a type. An unannotated
  * parameter is `unknown`, and so is an absent result type; nothing is read
@@ -6348,9 +6462,12 @@ function literalNamesSignature(
  *
  * A use in a function literal is not counted: it runs when the function is
  * called, which can be after the declaration. A use in a nested scope that
- * binds the same name (a nested block that declares it, a loop index) is a
- * use of that binding. The error carries the source range of the use, when
- * it has one, on its `ErrorCode` operand.
+ * binds the same name (a nested block that declares it, a loop index, a
+ * capture of a `Match` case in its guard and its body) is a use of that
+ * binding, except where the binding is not yet in scope: the domain of the
+ * clause of a loop index, and the initializer of the declaration of the
+ * nested block. The error carries the source range of the use, when it has
+ * one, on its `ErrorCode` operand.
  *
  * This replaces the error value at run time: every local has its value
  * from the statement that declares it, so a program that passes this check
@@ -6456,12 +6573,121 @@ export function useBeforeDeclarationCheck(
       const names = [...declaredAt.keys()].filter((n) => bindings.has(n));
       if (names.length > 0) inner = new Set([...shadowed, ...names]);
     }
-    for (const op of e.ops) {
-      const found = findUse(op, limit, inner);
+    // A `MatchCase` keeps its operands as written, so neither it nor a node
+    // of its guard or its body has a scope. Such a node binds the names that
+    // its definition gives (`declaredBinders()`): the captures of a
+    // `MatchCase` in its guard and its body, the index of a comprehension.
+    // A `Block` binds the names that its statements declare.
+    const scopeless =
+      bindings === undefined && (!e.isCanonical || e.operator === 'MatchCase');
+    const binders = scopeless ? declaredBinders(e) : undefined;
+    if (scopeless && e.operator === 'Block') {
+      const names = blockDeclaredNames(ce, e).filter(
+        (n) => declaredAt.has(n) && !inner.has(n)
+      );
+      if (names.length > 0) inner = new Set([...inner, ...names]);
+    }
+    // The clause ordering of a binder whose own clause reads the enclosing
+    // binding of its index (`ownIndexClauseAt()`): the collection of
+    // `k in 1..k` is outside the scope of `k`.
+    const clauses =
+      binders ??
+      (bindings !== undefined && OWN_INDEX_OUTSIDE_BINDERS.has(e.operator)
+        ? declaredBinders(e, 'post')
+        : undefined);
+    for (const [j, op] of e.ops.entries()) {
+      let scope = inner;
+      if (binders !== undefined) {
+        const names = [...binders.visibleFrom.keys()].filter(
+          (n) =>
+            declaredAt.has(n) && !inner.has(n) && binderBoundAt(binders, n, j)
+        );
+        if (names.length > 0) scope = new Set([...inner, ...names]);
+      }
+      const found =
+        e.operator === 'Block'
+          ? findUseInStatement(op, limit, shadowed, scope)
+          : findUseInClause(e, j, clauses, limit, shadowed, scope);
       if (found !== undefined) return found;
     }
     if (visits === undefined) walked.set(e, (visits = new Set()));
     visits.add(visitKey);
+    return undefined;
+  };
+
+  // `findUse()` for the statement `op` of a nested block, where `outer` is
+  // the set shadowed outside the block and `scope` the set shadowed in it.
+  // The target of a declaration is not a read, and its initializer reads
+  // the enclosing binding of each name that it declares
+  // (`withOuterNames()`, `core.ts`): in `do { let k = k + 1; k }`, the `k`
+  // of `k + 1` is the `k` outside the block.
+  const findUseInStatement = (
+    op: Expression,
+    limit: number,
+    outer: ReadonlySet<string>,
+    scope: ReadonlySet<string>
+  ): ReturnType<typeof findUse> => {
+    const declaration = typedStatement(op);
+    if (!isFunction(declaration, 'Declare')) return findUse(op, limit, scope);
+    const target = declaration.ops[0];
+    const names = isFunction(target, 'Tuple')
+      ? tuplePatternNames(target)
+      : [sym(target)];
+    const own = names.filter(
+      (n): n is string => n !== undefined && scope.has(n) && !outer.has(n)
+    );
+    const initializerScope =
+      own.length === 0
+        ? scope
+        : new Set([...scope].filter((n) => !own.includes(n)));
+    // The type of a `Typed` statement.
+    const parts = [
+      ...(op === declaration || !isFunction(op)
+        ? []
+        : op.ops.slice(1).map((part) => [part, scope] as const)),
+      ...declaration.ops
+        .slice(1)
+        .map((part) => [part, initializerScope] as const),
+    ];
+    for (const [part, partScope] of parts) {
+      const found = findUse(part, limit, partScope);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+
+  // `findUse()` for operand `j` of the binder `e`, where `clauses` is its
+  // clause ordering, `outer` the set shadowed outside `e` and `scope` the set
+  // shadowed in the operand. An operand of a clause that reads the enclosing
+  // binding of the index of the clause (`ownIndexClauseAt()`) is walked
+  // without that index.
+  const findUseInClause = (
+    e: Expression,
+    j: number,
+    clauses: DeclaredBinders | undefined,
+    limit: number,
+    outer: ReadonlySet<string>,
+    scope: ReadonlySet<string>
+  ): ReturnType<typeof findUse> => {
+    if (!isFunction(e)) return undefined;
+    const op = e.ops[j];
+    // A bound of a clause in the flat spelling (`Sum(k, k, 1, k)`) reads the
+    // enclosing binding of the index (`flatBoundIndexAt()`).
+    const flat =
+      clauses === undefined ? undefined : flatBoundIndexAt(e, j, clauses);
+    if (flat !== undefined && scope.has(flat) && !outer.has(flat))
+      return findUse(op, limit, new Set([...scope].filter((n) => n !== flat)));
+    const own =
+      clauses === undefined ? undefined : ownIndexClauseAt(e, j, clauses);
+    if (own === undefined || !isFunction(op)) return findUse(op, limit, scope);
+    for (const [k, part] of op.ops.entries()) {
+      const found = findUse(
+        part,
+        limit,
+        clauseOperandShadow(outer, scope, own, k) ?? scope
+      );
+      if (found !== undefined) return found;
+    }
     return undefined;
   };
 
@@ -9230,7 +9456,12 @@ function* runNested(
     // when the guard evaluates to `True` with the index bound to it. A
     // `False` guard skips the element; so does one that stays undecided (a
     // symbolic comparison) or is not a boolean at all — a comprehension is a
-    // value, and an element it cannot decide to keep is not in it.
+    // value, and an element it cannot decide to keep is not in it. Such a
+    // verdict (`q(1) != 5` with `q` that has no definition, `0 < y` with `y`
+    // that has no value, `2` for the guard `k + 1`) is reported to the run
+    // of an Epsil program (`_epsilUndecidedPredicateHook`), as the
+    // undecided predicate of a `Filter` is, because the list that leaves
+    // the element out does not say why. The value does not change.
     const guard = elem.ops[2];
     if (guard !== undefined && sym(guard) !== 'Nothing') {
       const verdict = guard.evaluate();
@@ -9258,6 +9489,8 @@ function* runNested(
         state.count += 1;
         if (state.count > ce.iterationLimit)
           throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+        if (sym(verdict) !== 'False')
+          ce._epsilUndecidedPredicateHook?.('Comprehension', value, verdict);
         continue;
       }
     }

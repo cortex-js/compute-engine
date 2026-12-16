@@ -112,12 +112,6 @@ function partial(f, v) {
   replaceAll(derivative, Rule(dvar, v))
 }
 gradient(f, vars) = listFrom(map(v => partial(f, v), vars))
-// The root of an expression linear in u: u = -e(0) / (de/du).
-function solveLinear(e, u) {
-  let slope = partial(e, u)
-  let rest = replaceAll(e, Rule(u, 0))
-  simplify(-rest / slope)
-}
 hessian(f, vars) = [gradient(g, vars) for g in gradient(f, vars)]
 jacobian(fs, vars) = jacobianMatrix(fs, vars)
 
@@ -390,9 +384,7 @@ checkNear("laplace t cos t at 2", N(laplaceAt(t * cos(t), 2)), 3 / 25)
 
 // Solve y'' + 3y' + 2y = 0, y(0) = 1, y'(0) = 0 with the transform:
 // s^2 Y - s + 3 (s Y - 1) + 2 Y = 0, so Y = (s + 3) / ((s + 1)(s + 2)).
-// workaround: `solve(... == 0, yy)` stays unevaluated on this equation,
-// linear in yy (CE-3176), so it is solved by hand.
-let Ys = solveLinear(s^2 * yy - s + 3 * (s * yy - 1) + 2 * yy, yy)
+let Ys = solve(s^2 * yy - s + 3 * (s * yy - 1) + 2 * yy == 0, yy)[1]
 check("laplace Y(s)", simplify(Ys - (s + 3) / ((s + 1) * (s + 2))), 0)
 let parts = apart(Ys, s)
 

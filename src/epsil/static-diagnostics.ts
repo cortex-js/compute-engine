@@ -81,6 +81,7 @@ import {
   groundedConformanceLiterals,
 } from '../compute-engine/engine-protocols.js';
 import {
+  isDeclaredUnknownSymbol,
   isDictionary,
   isFunction,
   isNumber,
@@ -926,9 +927,10 @@ function listForTupleValue(
  * time (`ascriptionViolation`): the value is judged against
  * `ascribedValueType()`, which is the result of the signature when the
  * function states an effect or a type parameter (`function m(k) scope ->
- * integer { "a" }`), and a nominal type, the result of a constructor
- * function, is not judged. A statement at the end of the body (`x = 2`) is
- * not judged either.
+ * integer { "a" }`), and the body of the constructor function of a nominal
+ * type (`function sp(k) -> sp { {n: k} }`), whose value is the payload, is
+ * not judged. A statement at the end of the body (`x = 2`) is not judged
+ * either.
  */
 function declaredResultMismatches(
   ce: ComputeEngine,
@@ -943,7 +945,8 @@ function declaredResultMismatches(
   const reported = new Set<string>();
   const check = (
     marker: ReturnType<ComputeEngine['box']>,
-    fn: ReturnType<ComputeEngine['box']>
+    fn: ReturnType<ComputeEngine['box']>,
+    name: string | undefined
   ): void => {
     if (!isFunction(marker, 'Typed') || marker.nops !== 2) return;
     const [body, typeOp] = marker.ops;
@@ -957,9 +960,17 @@ function declaredResultMismatches(
     const t = ascribedValueType(typeOp.string, ascribed);
     if (t === undefined) return;
     const resolved = resolveTypeAlias(t);
-    if (typeof resolved === 'object' && resolved.kind === 'reference') return;
+    // The body of the constructor function of a nominal type gives the
+    // payload, which the constructor checks and tags.
+    if (
+      typeof resolved === 'object' &&
+      resolved.kind === 'reference' &&
+      resolved.name === name
+    )
+      return;
     const declared = ce.type(t);
     const broadcast = parametersMayHoldCollection(fn.type.type);
+    const nominal = hasNominalMember(t);
 
     // Each value that the body can end with is judged on its own: a branch
     // of an `if` and a case of a `match` that cannot give a value of the
@@ -978,6 +989,11 @@ function declaredResultMismatches(
       if (broadcast && mayBeCollection(value.type.type)) continue;
       // A statement gives `Nothing` (`statementAscriptionValue`).
       if (isFunction(value, 'Assign') || isFunction(value, 'Declare')) continue;
+      // At a nominal type, the run judges only a dictionary and a value whose
+      // type holds numbers, strings and booleans (`ascriptionViolation`):
+      // `[sp(k)]` at `list<sp>` passes there (CE-3301).
+      if (nominal && !isDictionary(value) && !holdsOnlyScalars(value.type.type))
+        continue;
       const compared = compareWithDeclaredType(ce, value, declared);
       if (compared === undefined || !compared.mismatch) continue;
       reported.add(key);
@@ -1002,7 +1018,11 @@ function declaredResultMismatches(
       });
     }
   };
-  const visit = (expr: ReturnType<ComputeEngine['box']>): void => {
+  // `name` is the name that a `DefineFunction` gives to `expr`.
+  const visit = (
+    expr: ReturnType<ComputeEngine['box']>,
+    name?: string
+  ): void => {
     const values = (expr as { values?: readonly (typeof expr)[] }).values;
     if (Array.isArray(values)) for (const value of values) visit(value);
     if (!isFunction(expr)) return;
@@ -1013,10 +1033,16 @@ function declaredResultMismatches(
         isFunction(body, 'Block') && body.nops > 0
           ? body.ops[body.nops - 1]
           : body,
-        expr
+        expr,
+        name
       );
     }
-    for (const op of expr.ops) visit(op);
+    const defined =
+      expr.operator === 'DefineFunction' && isSymbol(expr.ops[0])
+        ? expr.ops[0].symbol
+        : undefined;
+    for (const [i, op] of expr.ops.entries())
+      visit(op, i === 1 ? defined : undefined);
   };
   visit(boxed);
   return result;
@@ -1485,6 +1511,7 @@ function canonicalizationDiagnostics(
     diagnostics.push(...absenceMarkerBindingDiagnostics(bindings));
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
     diagnostics.push(...sameOfVariableDiagnostics(ast, source, bindings));
+    diagnostics.push(...variableOperandDiagnostics(ce, ast, source, bindings));
     diagnostics.push(
       ...unusedBindingDiagnostics(ast, source, bindings, shadowed)
     );
@@ -3052,6 +3079,393 @@ function sameOfVariableDiagnostics(
 }
 
 /**
+ * The operators that take a variable as a name and do not read its value,
+ * with the positions of their expression operands and of their variable
+ * operands. With a variable that does not occur in the expressions, each
+ * one gives the value for a constant: `D` and `PolynomialDegree` give `0`,
+ * `Integrate(f, v)` gives `f·v`, `Limit` and `Series` give the expression.
+ * `Solve` is not listed: it reads the unknowns that a variable holds.
+ */
+type VariableOperator = {
+  expressions: readonly number[];
+  variables: (count: number) => number[];
+};
+const VARIABLE_OPERATORS: ReadonlyMap<string, VariableOperator> = new Map<
+  string,
+  VariableOperator
+>([
+  ['D', { expressions: [0], variables: (n) => fromOne(n) }],
+  ['Integrate', { expressions: [0], variables: (n) => fromOne(n) }],
+  ['Limit', { expressions: [0], variables: (n) => (n >= 3 ? [1] : []) }],
+  ['Series', { expressions: [0], variables: () => [1] }],
+  ['PolynomialDegree', { expressions: [0], variables: () => [1] }],
+  ['CoefficientList', { expressions: [0], variables: () => [1] }],
+  ['PolynomialRoots', { expressions: [0], variables: () => [1] }],
+  ['Discriminant', { expressions: [0], variables: () => [1] }],
+  ['PolynomialQuotient', { expressions: [0, 1], variables: () => [2] }],
+  ['PolynomialRemainder', { expressions: [0, 1], variables: () => [2] }],
+  ['PolynomialGCD', { expressions: [0, 1], variables: () => [2] }],
+  ['Resultant', { expressions: [0, 1], variables: () => [2] }],
+]);
+
+/** The operand forms whose first element is the variable: the order of a
+ * derivative (`D(f, [v, 2])`) and the bounds of an integral
+ * (`integrate(f, (v, 0, 1))`). */
+const VARIABLE_SPECIFICATIONS: ReadonlySet<string> = new Set([
+  'List',
+  'Tuple',
+  'Pair',
+  'Triple',
+  'Limits',
+  'Delimiter',
+]);
+
+/** The positions `1` to `count - 1`. */
+function fromOne(count: number): number[] {
+  return Array.from({ length: Math.max(0, count - 1) }, (_, i) => i + 1);
+}
+
+/**
+ * A variable operand of an operator of `VARIABLE_OPERATORS` that is a
+ * parameter, a binder variable (`for`, a comprehension, a pattern) or a
+ * variable of the program with a value, when the expression operands cannot
+ * hold the name. The operator takes the name and does not read its value, so
+ * in `[polynomialDegree(x^3 * y, v) for v in [x, y]]` the degree is in `v`,
+ * and it is `0`.
+ *
+ * The expressions can hold the name when one of them, or the initializer of
+ * a variable that one of them reads, has a symbol with the spelling of the
+ * variable. They also can hold it when they read a name whose value the walk
+ * does not know: a variable that a statement assigns, a declaration with no
+ * initializer or with a destructuring target, an import, a binding made
+ * inside the scope of the variable (its value can be computed from the
+ * variable), a parameter of the scope of a variable that is not a parameter,
+ * or a call of a function of the program. In each of these cases nothing is
+ * reported. A parameter of the same function as the variable, and a binding
+ * of an enclosing scope, get their value outside the scope of the variable,
+ * where the name of the variable is another symbol: with
+ * `function g(f, v) { D(f, v) }`, `g(x^3, x)` is `0`. A call is reported only
+ * when the program does not define its callee, and only when no expression
+ * operand can be a function (`mayBeFunction`): with a function, the second
+ * operand of `D` and of `Limit` is a point, whose value is read. A call of
+ * `Parse` can hold any name.
+ */
+function variableOperandDiagnostics(
+  ce: ComputeEngine,
+  ast: MathJsonExpression,
+  source: string,
+  bindings: readonly BindingGroup[]
+): ParsingDiagnostic[] {
+  // The initializer of each name that a declaration with a symbol target
+  // gives a value, by the source offset of the name, and the offsets of the
+  // names of every declaration with a value.
+  const initializers = new Map<number, MathJsonExpression>();
+  const valued = new Set<number>();
+  const calls: { node: MathJsonExpression; name: string }[] = [];
+  // For each parameter of a function definition (`function g(f, v) {…}`),
+  // by the source offset of its name: the offset of the name of the
+  // function and the position of the parameter.
+  const parameterOf = new Map<number, { fn: number; index: number }>();
+  // The arguments of each call of a function of the program, by the offset
+  // of the definition of its name.
+  const argumentsOf = new Map<number, (readonly MathJsonExpression[])[]>();
+  // The offsets of the heads of these calls.
+  const callHeads = new Set<number>();
+  const collect = (node: MathJsonExpression): void => {
+    const op = operator(node);
+    if (op === '') return;
+    if (op === 'DefineFunction') {
+      const fn = sourceRangeOf(operand(node, 1))?.[0];
+      const literal = operand(node, 2);
+      if (fn !== undefined && operator(literal) === 'Function')
+        [...operands(literal)].slice(1).forEach((parameter, index) => {
+          const start = sourceRangeOf(parameter)?.[0];
+          if (start !== undefined) parameterOf.set(start, { fn, index });
+        });
+    }
+    const head = readAt(node, op);
+    if (head?.kind === 'function') {
+      const definition = head.occurrences.find((o) => o.role === 'definition');
+      const start = sourceRangeOf(node)?.[0];
+      if (start !== undefined) callHeads.add(start);
+      if (definition !== undefined) {
+        const list = argumentsOf.get(definition.start) ?? [];
+        list.push([...operands(node)]);
+        argumentsOf.set(definition.start, list);
+      }
+    }
+    if (op === 'Declare') {
+      const value = declaredValue(node);
+      if (value !== null) {
+        const leaves = declarationLeaves(operand(node, 1));
+        for (const leaf of leaves) valued.add(leaf.start);
+        const target = operand(node, 1);
+        if (leaves.length === 1 && operator(target) !== 'Tuple')
+          initializers.set(leaves[0].start, value);
+      }
+    }
+    const name = canonicalLibraryName(op) ?? op;
+    if (VARIABLE_OPERATORS.has(name)) {
+      const start = sourceRangeOf(node)?.[0];
+      const callee =
+        start === undefined ? undefined : occurrenceAt(bindings, start);
+      if (
+        start !== undefined &&
+        (callee === undefined ||
+          callee.group.name !== op ||
+          callee.group.kind === 'free')
+      )
+        calls.push({ node, name });
+    }
+    for (const child of operands(node)) collect(child);
+  };
+
+  const hasValue = (group: BindingGroup): boolean =>
+    group.kind === 'parameter' ||
+    group.kind === 'loop' ||
+    group.kind === 'pattern' ||
+    (group.kind === 'variable' &&
+      group.occurrences.some(
+        (occurrence) =>
+          occurrence.role === 'write' ||
+          (occurrence.role === 'definition' && valued.has(occurrence.start))
+      ));
+
+  // The group of the read at the start of `node`, when `node` is a read of
+  // the symbol `name`.
+  const readAt = (
+    node: MathJsonExpression,
+    name: string
+  ): BindingGroup | undefined => {
+    const start = sourceRangeOf(node)?.[0];
+    if (start === undefined) return undefined;
+    const at = occurrenceAt(bindings, start);
+    return at !== undefined &&
+      at.occurrence.role === 'read' &&
+      at.group.name === name
+      ? at.group
+      : undefined;
+  };
+
+  const inside = (inner: [number, number], outer: [number, number]) =>
+    outer[0] <= inner[0] && inner[1] <= outer[1];
+
+  // The binding of the variable operand `node`, named `name`, of the call
+  // at `callRange`. A call of `D` or `Integrate` binds its variable
+  // (`binderSitesOf()`), and that binding hides the one that the name has
+  // outside the call, which is the one the program gives a value: the
+  // innermost non-free binding of the name that is visible at the operand
+  // and whose scope is not in the call. A binding that a call makes has no
+  // `definition` occurrence, also when its scope holds this call
+  // (`D(integrate(f, x), x)`), and is skipped.
+  const bindingOutside = (
+    name: string,
+    node: MathJsonExpression,
+    callRange: [number, number]
+  ): BindingGroup | undefined => {
+    const offset = sourceRangeOf(node)?.[0];
+    if (offset === undefined) return undefined;
+    let best: BindingGroup | undefined;
+    for (const group of bindings) {
+      if (
+        group.name !== name ||
+        group.kind === 'free' ||
+        inside(group.scope, callRange) ||
+        (group.kind !== 'variable' &&
+          !group.occurrences.some((o) => o.role === 'definition')) ||
+        offset < group.scope[0] ||
+        offset >= group.scope[1] ||
+        offset < group.visibleFrom ||
+        (group.hidden !== undefined &&
+          offset >= group.hidden[0] &&
+          offset < group.hidden[1])
+      )
+        continue;
+      if (best === undefined || inside(group.scope, best.scope)) best = group;
+    }
+    return best;
+  };
+
+  // Whether `node` can hold the name of `variable`, whose binding is `group`.
+  const canHold = (
+    node: MathJsonExpression | null,
+    variable: string,
+    group: BindingGroup,
+    seen: Set<BindingGroup>
+  ): boolean => {
+    if (node === null) return false;
+    const name = symbol(node);
+    if (name !== null) {
+      if (name === variable) return true;
+      const read = readAt(node, name);
+      if (read === undefined || read.kind === 'free' || seen.has(read))
+        return false;
+      seen.add(read);
+      if (read.kind === 'type' || read.kind === 'function') return false;
+      if (read.kind === 'variable') {
+        if (read.occurrences.some((o) => o.role === 'write')) return true;
+        const definitions = read.occurrences.filter(
+          (o) => o.role === 'definition'
+        );
+        if (definitions.length !== 1) return true;
+        const value = initializers.get(definitions[0].start);
+        return value === undefined || canHold(value, variable, group, seen);
+      }
+      if (read.kind === 'import') return true;
+      // A parameter, a loop or a pattern variable.
+      const sameScope =
+        read.scope[0] === group.scope[0] && read.scope[1] === group.scope[1];
+      if (sameScope)
+        return !(read.kind === 'parameter' && group.kind === 'parameter');
+      return inside(read.scope, group.scope);
+    }
+    const op = operator(node);
+    if (op === '') return false;
+    // A call of a function of the program can compute the name in its body,
+    // and `parse("y^2")` reads it from a string.
+    const callee = readAt(node, op);
+    if (callee !== undefined && callee.kind !== 'free') return true;
+    if ((canonicalLibraryName(op) ?? op) === 'Parse') return true;
+    return operands(node).some((child) =>
+      canHold(child, variable, group, seen)
+    );
+  };
+
+  // Whether the expression operand `node` can be a function. With a
+  // function, `D(f, a)` and `limit(f, a, 1)` read `a` as the point, and
+  // read its value. A function is a function literal, a function of the
+  // program, a library name (`sin`), a call of a function of the program, or
+  // a library call with an operand that can be a function
+  // (`inverseFunction(sin)`), or
+  // a name whose value can be one: a loop or a pattern variable, an import,
+  // an assigned variable, a variable whose initializer can be a function,
+  // and a parameter of a function definition when a call of the function
+  // gives that parameter an argument that can be a function, or when no call
+  // shows its argument. A free name that is not a library name is not a
+  // function (`x`).
+  const mayBeFunction = (
+    node: MathJsonExpression | null,
+    seen: Set<BindingGroup>
+  ): boolean => {
+    if (node === null) return false;
+    const name = symbol(node);
+    if (name === null) {
+      const op = operator(node);
+      if (op === '') return false;
+      if (op === 'Function') return true;
+      const callee = readAt(node, op);
+      if (callee !== undefined && callee.kind !== 'free') return true;
+      // A library call with a function operand can give a function
+      // (`inverseFunction(sin)`).
+      return operands(node).some((child) => mayBeFunction(child, seen));
+    }
+    const read = readAt(node, name);
+    // A free name is a function when the engine defines it as an operator
+    // (`sin`), not when it has a value (`pi`) or no definition (`x`).
+    if (read === undefined || read.kind === 'free') {
+      const definition = ce.lookupDefinition(
+        canonicalLibraryName(name) ?? name
+      );
+      return definition !== undefined && !isValueDef(definition);
+    }
+    // A cycle (a recursive call that passes the parameter on) shows nothing.
+    // `seen` holds the bindings of the current path only, so that two calls
+    // that pass the same variable both read it.
+    if (seen.has(read)) return true;
+    seen.add(read);
+    const result = bindingMayBeFunction(read, seen);
+    seen.delete(read);
+    return result;
+  };
+
+  // Whether the value of the binding `read` can be a function.
+  const bindingMayBeFunction = (
+    read: BindingGroup,
+    seen: Set<BindingGroup>
+  ): boolean => {
+    if (read.kind === 'type') return false;
+    if (read.kind === 'variable') {
+      if (read.occurrences.some((o) => o.role === 'write')) return true;
+      const definitions = read.occurrences.filter(
+        (o) => o.role === 'definition'
+      );
+      if (definitions.length !== 1) return true;
+      const value = initializers.get(definitions[0].start);
+      return value === undefined || mayBeFunction(value, seen);
+    }
+    if (read.kind !== 'parameter') return true;
+    const definition = read.occurrences.find((o) => o.role === 'definition');
+    const parameter =
+      definition === undefined ? undefined : parameterOf.get(definition.start);
+    if (parameter === undefined) return true;
+    const callArguments = argumentsOf.get(parameter.fn) ?? [];
+    if (callArguments.length === 0) return true;
+    // A read of the function that is not the head of a call
+    // (`let d = deriv`, `map(xs, deriv)`) calls it with unknown arguments.
+    const fn = occurrenceAt(bindings, parameter.fn)?.group;
+    if (
+      fn === undefined ||
+      fn.occurrences.some((o) => o.role === 'read' && !callHeads.has(o.start))
+    )
+      return true;
+    return callArguments.some(
+      (args) =>
+        args.length <= parameter.index ||
+        // A spread argument (`deriv(...args)`) moves the positions.
+        args
+          .slice(0, parameter.index + 1)
+          .some((arg) => operator(arg) === 'Spread') ||
+        // A named argument (`g(f: sin, v: 2)`) can name any parameter.
+        args.some((arg) => operator(arg) === 'NamedArgument') ||
+        mayBeFunction(args[parameter.index], seen)
+    );
+  };
+
+  collect(ast);
+
+  const found: ParsingDiagnostic[] = [];
+  for (const { node, name } of calls) {
+    const { expressions, variables } = VARIABLE_OPERATORS.get(name)!;
+    const callRange = sourceRangeOf(node)!;
+    // The operator as the program spells it (`polynomialDegree`).
+    const spelling =
+      /^[\p{L}_][\p{L}\p{N}_]*/u.exec(source.slice(callRange[0]))?.[0] ?? name;
+    const ops = [...operands(node)];
+    // With a function, the second operand is a point, not a variable.
+    if (expressions.some((j) => mayBeFunction(ops[j] ?? null, new Set())))
+      continue;
+    // `D(f, v, v)` is reported once.
+    const reported = new Set<string>();
+    for (const i of variables(ops.length)) {
+      // The variable of `D(f, [v, 2])` and of `integrate(f, (v, 0, 1))` is
+      // the first element of the operand.
+      const variableOperand = VARIABLE_SPECIFICATIONS.has(operator(ops[i]))
+        ? operand(ops[i], 1)
+        : ops[i];
+      if (variableOperand === null || variableOperand === undefined) continue;
+      const variable = symbol(variableOperand);
+      if (variable === null || reported.has(variable)) continue;
+      reported.add(variable);
+      const group = bindingOutside(variable, variableOperand, callRange);
+      if (group === undefined || !hasValue(group)) continue;
+      if (
+        expressions.some((j) =>
+          canHold(ops[j] ?? null, variable, group, new Set())
+        )
+      )
+        continue;
+      const range = sourceRangeOf(variableOperand)!;
+      found.push({
+        severity: 'warning',
+        message: ['variable-not-in-expression', variable, spelling],
+        range: [range[0], range[1], range[0]],
+      });
+    }
+  }
+  return found;
+}
+
+/**
  * The names a `Declare` statement declares, read from the raw AST: the symbol
  * target, or each leaf of a destructuring tuple pattern (`let (p, q) = t`).
  * `_` discards a component and `Nothing` is a value, not a name; neither
@@ -4149,10 +4563,80 @@ function compareWithDeclaredType(
   // A closed literal is judged as the store judges it when the statement
   // runs (`storeAdmission`): a string literal, typed `string`, fits a
   // declared `"<" | ">"`, and so does `["a"]` at `list<"a" | "b">` (CE-3022).
-  const mismatch = isClosedLiteral
-    ? storeAdmission(ce, value, declared, false) === 'refuse'
-    : disjointForAssignment(valueType.type, declared.type);
+  const mismatch =
+    plainStructureAtNominal(value, valueType.type, declared.type) ||
+    (isClosedLiteral
+      ? storeAdmission(ce, value, declared, false) === 'refuse'
+      : disjointForAssignment(valueType.type, declared.type));
   return { mismatch, valueType };
+}
+
+/**
+ * Whether `value` is a list, tuple, set or dictionary literal and `declared`
+ * is a nominal type, or a union whose other members are disjoint from the
+ * type `valueType` of the value: such a literal builds a plain value, which
+ * is never a value of a nominal type, whatever its elements are. With `type
+ * sp = record{n: integer}`, `{n: k}` is not an `sp`, and not an
+ * `sp | nothing`: the constructor function `sp` makes an `sp`.
+ */
+function plainStructureAtNominal(
+  value: ReturnType<ComputeEngine['box']>,
+  valueType: Type,
+  declared: Type
+): boolean {
+  if (
+    !isDictionary(value) &&
+    !isFunction(value, 'List') &&
+    !isFunction(value, 'Tuple') &&
+    !isFunction(value, 'Set')
+  )
+    return false;
+  const members = resolvedUnionMembers(declared);
+  return (
+    members.some(isNominalType) &&
+    members.every(
+      (t) => isNominalType(t) || disjointForAssignment(valueType, t)
+    )
+  );
+}
+
+/** Whether `t` is a nominal type: a reference to a type definition that is
+ * not an alias. */
+function isNominalType(t: Type): boolean {
+  return (
+    typeof t === 'object' &&
+    t.kind === 'reference' &&
+    !t.alias &&
+    t.def !== undefined
+  );
+}
+
+/** The members of `t` with their aliases resolved: of a union, each member;
+ * else `t` itself. */
+function resolvedUnionMembers(t: Type): Type[] {
+  const resolved = resolveTypeAlias(t);
+  return typeof resolved === 'object' && resolved.kind === 'union'
+    ? resolved.types.map((member) => resolveTypeAlias(member))
+    : [resolved];
+}
+
+/** Whether `t` is a nominal type, or a union with a nominal member. */
+function hasNominalMember(t: Type): boolean {
+  return resolvedUnionMembers(t).some(isNominalType);
+}
+
+/** Whether every value of type `t` is a number, a string, a boolean, or a
+ * list or tuple of such values: the values that the check of a declared
+ * result judges when the program runs (`concreteValueOf`). A value of a
+ * nominal type (`meters(5)`) is tagged, and is not judged there. */
+function holdsOnlyScalars(t: Type): boolean {
+  if (hasNominalMember(t)) return false;
+  if (isSubtype(t, 'number | string | boolean')) return true;
+  if (typeof t !== 'object') return false;
+  if (t.kind === 'list') return holdsOnlyScalars(t.elements);
+  if (t.kind === 'tuple')
+    return t.elements.every((element) => holdsOnlyScalars(element.type));
+  return false;
 }
 
 type DeclaredTypeMismatch = {
@@ -4318,6 +4802,15 @@ function nanPassesThroughOnly(
   value: ReturnType<ComputeEngine['box']>
 ): boolean {
   let readsNaNName = false;
+  // A name declared `unknown` admits `NaN`, although its occurrence in an
+  // operand slot reads the meet with the parameter type (`real` in
+  // `Mod(d, 3)`), which has no `nan` arm (CE-2453).
+  const admitsNaN = (x: ReturnType<ComputeEngine['box']>): boolean => {
+    const xt = x.type.type;
+    return (
+      (xt !== 'never' && isSubtype('nan', xt)) || isDeclaredUnknownSymbol(x)
+    );
+  };
   const visit = (
     expr: ReturnType<ComputeEngine['box']>,
     bound: ReadonlySet<string>
@@ -4327,8 +4820,7 @@ function nanPassesThroughOnly(
     const t = expr.type.type;
     if (t !== 'never' && isSubtype(t, 'nan')) return false;
     if (isSymbol(expr)) {
-      if (!bound.has(expr.symbol) && t !== 'never' && isSubtype('nan', t))
-        readsNaNName = true;
+      if (!bound.has(expr.symbol) && admitsNaN(expr)) readsNaNName = true;
       return true;
     }
     if (!isFunction(expr)) return true;
@@ -4348,13 +4840,7 @@ function nanPassesThroughOnly(
     if (adjust === 'widen-marker' || adjust === 'is-marker') return false;
     // An application that admits `NaN` while no argument does makes the
     // `NaN` itself (`find(xs, x => x > d)` when no element matches).
-    if (
-      t !== 'never' &&
-      isSubtype('nan', t) &&
-      !expr.ops.some(
-        (x) => x.type.type !== 'never' && isSubtype('nan', x.type.type)
-      )
-    )
+    if (t !== 'never' && isSubtype('nan', t) && !expr.ops.some(admitsNaN))
       return false;
     return expr.ops.every((x) => visit(x, bound));
   };

@@ -25,6 +25,7 @@ import {
   executeEpsil,
   executeEpsilAsync,
 } from '../../../src/epsil/execute-epsil';
+import { lowerMapSpine } from '../../../src/compute-engine/library/map-lowering';
 import { withoutUnreadLocals } from '../../utils';
 
 type Json = any;
@@ -1210,5 +1211,108 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION: MORE SHAPES', () => {
         expect(read()).toEqual(['List', 3, 4]);
       }
     }
+  });
+});
+
+// CE-3180. A view in the body of a comprehension reads the index of the
+// comprehension. Two routes lost it:
+// - a comprehension that a call returns is read after the call, and the end
+//   of the call gave a held view of its body (the `Filter` that a `Map`
+//   holds) the activation of the call, where the index has no value
+//   (`adoptHeldLazyViews`, `function-utils.ts`);
+// - a `Map` over a `Map` argument fused the two levels, so the source of the
+//   argument was read in the activation of the outer `Map`, not in the one
+//   that the argument keeps (`lowerMapSpine`, `map-lowering.ts`).
+describe('A VIEW IN THE BODY OF A COMPREHENSION READS ITS INDEX', () => {
+  function run(source: string): Json {
+    const r = executeEpsil(new ComputeEngine(), source);
+    expect(r.diagnostics).toEqual([]);
+    return r.value!.json;
+  }
+
+  const cases: [string, string, Json][] = [
+    [
+      'a comprehension that a function returns',
+      'function g(t) { [mean(map(r => r, filter(t, f => f == c))) for c in [1, 2]] }\ng([1, 2, 2])',
+      ['List', 1, 2],
+    ],
+    [
+      'a dictionary comprehension that a function returns',
+      'function g(t: list<integer>) { {String(c): length(map(r => r, filter(t, f => f == c))) for c in [1, 2]} }\ng([1, 2, 2])',
+      { dict: { '1': 1, '2': 2 } },
+    ],
+    [
+      'a nested comprehension that a function returns',
+      'function g(t) { [[mean(map(x => x, filter(t, y => y >= c + d))) for d in [0, 1]] for c in [1, 2]] }\ng([1, 2, 3])',
+      [
+        'List',
+        ['List', 2, ['Rational', 5, 2]],
+        ['List', ['Rational', 5, 2], 3],
+      ],
+    ],
+    [
+      'a block local of the function and an index',
+      'function g(L) { let k = 10; [mean(map(x => x + k, filter(L, y => y > c))) for c in [1, 2]] }\ng([1, 2, 3])',
+      ['List', ['Rational', 25, 2], 13],
+    ],
+    [
+      'a map argument of a function that maps it again',
+      'h(rs) = mean(map(r => r, rs))\nconst t = [1, 2, 2]\n[h(map(f => f, filter(t, f => f == c))) for c in [1, 2]]',
+      ['List', 1, 2],
+    ],
+    [
+      'a map argument of a function that maps it again, in a function',
+      'h(rs) = map(r => r * 2, rs)\nfunction g(L) { let k = 1; [sum(h(map(f => f + k, filter(L, f => f > c)))) for c in [0, 1]] }\ng([1, 2, 3])',
+      ['List', 18, 14],
+    ],
+    [
+      'the program of the issue',
+      `type species = setosa | versicolor
+const classes = [setosa(), versicolor()]
+type alias flower = record{x: list<real>, kind: species}
+const rows: list<flower> = [{x: [1.0], kind: setosa()}, {x: [2.0], kind: versicolor()}]
+colMeans(rs: list<list<real>>) = [mean(map(r => r[j], rs)) for j in 1..length(rs[1])]
+function groupMeans(table: list<flower>) {
+  {String(c): colMeans(map(f => f.x, filter(table, f => f.kind == c))) for c in classes}
+}
+groupMeans(rows)`,
+      {
+        dict: {
+          'setosa()': [{ num: '1.0' }],
+          'versicolor()': [{ num: '2.0' }],
+        },
+      },
+    ],
+  ];
+
+  for (const [name, source, expected] of cases)
+    test(name, () => expect(run(source)).toEqual(expected));
+
+  test('a chain of maps that a call returns and that reads no name of the call is still fused', () => {
+    const ce = engine([
+      [
+        'g',
+        [
+          'Function',
+          [
+            'Map',
+            ['Function', ['Multiply', 2, 'x'], 'x'],
+            ['Map', ['Function', ['Add', 'f', 1], 'f'], 'L'],
+          ],
+          'L',
+          'k',
+        ],
+      ],
+    ]);
+    const view = ce.box(['g', ['List', 1, 2, 3], 1]).evaluate();
+    const spine = lowerMapSpine(view)!;
+    expect(spine.levels.length).toBe(2);
+    expect(spine.bases[0].operator).toBe('List');
+    expect(ce.function('ListFrom', [view]).evaluate().json).toEqual([
+      'List',
+      4,
+      6,
+      8,
+    ]);
   });
 });

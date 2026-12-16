@@ -438,11 +438,14 @@ export function hasOwnLowering(
  *  returns, or the cause of a decline (text, a call of the `compile`
  *  callback, a throw). The callback gives `'0'`, so that a handler that
  *  builds code text from its operands' code declines and does not see
- *  their code. README, "Selecting the pipeline". */
+ *  their code. `callType`: the type of a node that the lowering knows
+ *  better than its static type (`answeredCallType` of
+ *  `lower-functions.ts`). README, "Selecting the pipeline". */
 export function handlerAnswer(
   e: Fn,
   lists: WeakSet<object>,
-  language: string
+  language: string,
+  callType?: (x: Fn) => Type | undefined
 ): Expression | string | undefined {
   const own = `the definition of \`${e.operator}\` has a \`compile\` handler that returns code text, which 0.194.0 removed; return an Expression instead`;
   const handler = e.operatorDefinition?.compile;
@@ -454,7 +457,7 @@ export function handlerAnswer(
       typeOf: (x) =>
         isSymbol(x) && x.valueDefinition && lists.has(x.valueDefinition)
           ? { kind: 'list', elements: 'number' }
-          : x.type.type,
+          : ((isFunction(x) ? callType?.(x) : undefined) ?? x.type.type),
     });
     if (!asked && (r == null || r === '')) return undefined;
     return !asked && isExpression(r) ? r : own;
@@ -725,6 +728,11 @@ export type Lowering = {
   /** Proven numeric list parameters in a fresh copy of a function
    *  (`asAny()`), by definition, for a host's `compile` handler. */
   readonly handlerLists: WeakSet<object>;
+  /** The answer of the host's `compile` handler for the node `e`
+   *  (`handlerAnswer()`), asked once per node: `undefined` when there is no
+   *  such handler or it defers, the expression that it returns, or the
+   *  cause of a decline. */
+  handled(e: Fn): Expression | string | undefined;
   /** The definition of each parameter of a stated union type of a function
    *  literal that `Apply` applies, boxed again with the parameter declared
    *  `any` (`retypeApplied()` of `lower-functions.ts`; CE-2876), and the

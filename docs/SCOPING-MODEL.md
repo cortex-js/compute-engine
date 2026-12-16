@@ -1203,7 +1203,17 @@ the substitution of the index values into an element of a comprehension
 (the inner comprehension of `[[r * c for c in keep] for r in keep]`, which
 reads the local `keep` of the call that returns it). A held
 collection that a call returns without evaluating it takes the activation
-of the call (`adoptHeldLazyViews`, `function-utils.ts`).
+of the call (`adoptHeldLazyViews`, `function-utils.ts`), except in an operand
+of a node that binds a name (a comprehension, a `Sum`, a loop). Such a
+collection keeps no activation and is read in the context of its reader: the
+node reads it under the activation of the node itself (its own record, or the
+activation of the call when it is held), and reads its body in its own scope,
+where the name has a value. In
+`[Mean(Map(r ↦ r, Filter(t, f ↦ f = c))) for c in …]` that a call returns,
+the `Filter` reads `c`. A stack of `Map` views is fused into one loop
+(`lowerMapSpine`, `library/map-lowering.ts`) only down to a level that keeps
+another activation than the drained map: that level is read through its own
+handlers, in its activation.
 
 An assignment that stores a lazy collection replaces each operand that is a
 variable with the value it holds then (`withOperandValues`,

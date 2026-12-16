@@ -233,6 +233,29 @@ describe('the Epsil routes', () => {
     expect(r.value.toString()).toBe('27.270589');
     expect(r.diagnostics).toEqual([]);
 
+    // A name that the host declares `unknown` admits `NaN` too: the
+    // `nan` arm of `Mod(u, 3)` can only come from `u` (CE-2453).
+    const host = new ComputeEngine();
+    host.declare('u', 'unknown');
+    for (const value of ['Mod(u, 3)', 'Floor(u)', 'Heaviside(u)']) {
+      const fromHost = executeEpsil(host, `let a: real = ${value}\na`);
+      expect(fromHost.diagnostics).toEqual([]);
+    }
+    // A `NaN` that the operation makes itself is still reported next to
+    // `u`: `m` can be 0, `Fract(u)` has no value for an infinite `u`, and a
+    // `NaN` literal makes one.
+    host.declare('m', 'real');
+    for (const value of [
+      'Mod(u, m)',
+      'Fract(u)',
+      'If(u > 0, NaN, Mod(u, 3))',
+    ]) {
+      const fromHost = executeEpsil(host, `let a: real = ${value}\na`);
+      expect(fromHost.diagnostics.map((d) => d.message).join('\n')).toMatch(
+        /may be `NaN`/
+      );
+    }
+
     // The run time still refuses a `NaN`.
     const nan = run(
       'let d = 3\nd = NaN\nlet a: real = Mod(d, 29.530589)\na'
