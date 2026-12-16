@@ -224,6 +224,15 @@
 
 ### Resolved Issues
 
+- **A dictionary built from a list of pairs has the type of its values**
+  (CE-3124). `DictionaryFrom` of a collection of `(key, value)` pairs with a
+  string or character key has the type `dictionary<V>`, not `dictionary`. In
+  Epsil, a dictionary comprehension such as
+  `{"k{i}": [i, i + 1] for i in 1..3}` was refused by a parameter declared
+  `dictionary<list<integer>>`, with ``Expected `dictionary<list<integer>>`,
+  got `dictionary` ``, and is now accepted. The same is true for
+  `dictionaryFrom(filter(listFrom(d), …))`.
+
 - **`simplify()` reduces more sums that are always zero** (CE-3116).
   `erf((a + c)/d) + erf((-a - c)/d)` and `sin(-2x) + sin(2x)` were unchanged
   and are now `0`: an odd or even function moves the sign out of an argument
