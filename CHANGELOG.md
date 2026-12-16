@@ -2,6 +2,15 @@
 
 ### Behavior Changes
 
+- **A function literal applied to a restricted list and a second list gives
+  `Missing` when the restriction is false** (CE-3045). With
+  `m = (x: broadcastable<real>, y: broadcastable<real>) ↦ x + y` and
+  `t := -1`, `m` applied directly or by `Apply` to `[1,2,3]\{0<t\}` and
+  `[10, 20, 30]` gave `[Missing, Missing, Missing]`. It is now `Missing`, as
+  the call of a name that holds `m` is. The same is true when the restricted
+  list is the value of a name. When the condition is false, the other
+  arguments are not evaluated.
+
 - **The type of `Mod`, `Floor` or `Heaviside` of a symbol declared `unknown`
   includes `nan`** (CE-2453). Such a symbol can hold `NaN`, and these
   operators then give `NaN`. After `ce.declare('v', 'unknown')`, the type of

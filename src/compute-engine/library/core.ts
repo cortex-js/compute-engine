@@ -1706,7 +1706,11 @@ function applyLiteralMaps(
  * restriction selects the list whole, so the call is
  * `If(c, Apply(fn, …, L, …))`, which is `Missing` when `c` is false, not a
  * list of absent cells (`broadcastRestrictionLift`). `ops` is
- * `[fn, …args]`, evaluated, so each condition is evaluated. The answer is
+ * `[fn, …args]`, evaluated, so each condition is evaluated. A restriction
+ * written as an argument, or the value of a name, was lifted before the
+ * arguments were evaluated (step 1c of the evaluation of a function,
+ * `liftWholeRestrictions` in `boxed-function.ts`): this step lifts a held
+ * restriction that the evaluation of an argument gives. The answer is
  * the application over the lifted arguments (`call`), which the caller
  * evaluates (or awaits) and then holds by the conditions (`guards`,
  * `heldByRestrictions`). `undefined` when there is nothing to lift, and

@@ -679,6 +679,7 @@ import {
   isFunctionLiteralParameter,
   isRestParameter,
   isScalarType,
+  literalRestrictionLifts,
   optionalParameterTarget,
   capturedTypesWidened,
   resultOutsideCallType,
@@ -10550,7 +10551,13 @@ export class BoxedFunction
       // 1c/ A restricted collection with a scalar condition is selected
       // whole, so an operator that maps over its operands lifts the guard
       // instead of zipping the restricted cells (`liftWholeRestrictions`).
-      if (def._mapsEveryOperand || isUserFunctionDef(def)) {
+      // An application of a function literal lifts at its `broadcastable<T>`
+      // parameters (`isLiteralApplication`).
+      if (
+        def._mapsEveryOperand ||
+        isUserFunctionDef(def) ||
+        isLiteralApplication(this, def)
+      ) {
         const lifted = liftWholeRestrictions(
           this,
           def,
@@ -11963,7 +11970,10 @@ export class BoxedFunction
       // in the block, where `n` is `2`, into the one cell `n + 1`, and
       // evaluate that cell the same way, with no end.
       const lifting =
-        !afterLift && (def._mapsEveryOperand || isUserFunctionDef(def))
+        !afterLift &&
+        (def._mapsEveryOperand ||
+          isUserFunctionDef(def) ||
+          isLiteralApplication(this, def))
           ? liftWholeRestrictionsAsync(
               this,
               def,
@@ -14997,15 +15007,56 @@ function restrictedNames(expr: BoxedFunction): {
  * The test of `liftsRestrictionAt` for the operand positions of `expr`, a
  * call of `def`. A partial application does not map: its residual holds a
  * list at a `broadcastable<T>` parameter whole, with its restriction.
+ *
+ * For an application of a function literal (`isLiteralApplication`), the
+ * positions of the arguments that the literal lifts
+ * (`literalRestrictionLifts`), shifted by one for the callee.
  */
 function liftedOperands(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition
 ): (i: number) => boolean {
+  if (isLiteralApplication(expr, def)) {
+    // An argument that its canonical form made an error (an argument that
+    // does not match an annotated parameter) is the value of the
+    // application: it is not held under a restriction, where it would
+    // become `Missing` when the condition is false.
+    const sig = expr.ops[0].type.type;
+    const lifts =
+      isPartialLiteralApplication(sig, expr.nops - 1) ||
+      expr.ops.some((x) => isFunction(x, 'Error'))
+        ? undefined
+        : literalRestrictionLifts(sig);
+    return (i) => i > 0 && lifts !== undefined && lifts(i - 1);
+  }
   const literal = lambdaLiteralOf(def);
   const partial =
     literal !== undefined && isPartialLambdaCall(literal, expr.ops);
   return (i) => liftsRestrictionAt(def, i, !partial);
+}
+
+/**
+ * True when `expr`, a call of `def`, is the library `Apply` of a function
+ * literal written as its callee (`Apply(⟨literal⟩, …args)`, also the
+ * canonical form of a literal applied directly). Its restrictions are
+ * lifted from the written arguments (`liftWholeRestrictions`), as for the
+ * call of a name that holds the literal: the handler of `Apply` receives the
+ * evaluated arguments, where a restriction whose condition is false is
+ * already `Missing`, and a broadcast then pairs that scalar with each
+ * element of another list.
+ */
+function isLiteralApplication(
+  expr: BoxedFunction,
+  def: BoxedOperatorDefinition
+): boolean {
+  // A host definition that replaces `Apply` can discharge an absent
+  // argument itself: only the library `Apply` is lifted.
+  return (
+    expr.operator === 'Apply' &&
+    !isUserFunctionDef(def) &&
+    isFunction(expr.ops[0], 'Function') &&
+    isLibraryOperator(expr, 'Apply')
+  );
 }
 
 /**

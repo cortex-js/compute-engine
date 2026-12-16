@@ -421,8 +421,12 @@ Corollary rules for the strict regime:
     `f := (x: broadcastable<real>) ↦ 2x`, `f([1,2,3]\{0<t\})` is
     `If(0 < t, [2, 4, 6])`, and `Missing` at `t = -1`, also through
     `Apply` and for a literal applied directly
-    (`broadcastRestrictionLift()` in
-    `boxed-expression/function-literal.ts`). A partial application does
+    (`literalRestrictionLifts()` in
+    `boxed-expression/function-literal.ts`). `Apply` lifts the restriction
+    written as its argument, or held by a name, before the argument is
+    evaluated, as the call of a name does: with a second argument
+    `[10, 20, 30]`, the value at `t = -1` is `Missing`, not a list of
+    absent cells. A partial application does
     not lift it: its residual holds the restricted list whole. A generic
     signature (`where T`) does not lift it either: the bound of `T` can
     admit `Missing`, which the body discharges. A user function

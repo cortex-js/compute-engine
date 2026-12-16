@@ -1709,6 +1709,34 @@ export function literalBroadcastElements(t: Type): Type | undefined {
 }
 
 /**
+ * The test of the argument positions of a function literal of signature
+ * `sig` at which a restricted collection `If(c, L)` is lifted over the
+ * call: a parameter declared `broadcastable<T>`, where `T` is a scalar type
+ * that cannot hold `Missing`. `undefined` when the signature is not a
+ * signature, or is generic: the bound of `T` in `broadcastable<T>` can
+ * admit `Missing` (`where T: real | missing`), which the body then
+ * discharges (`Coalesce(x, 0)`), and the lift would skip the body. The call
+ * then keeps one restricted cell per element.
+ */
+export function literalRestrictionLifts(
+  sig: Type | undefined
+): ((i: number) => boolean) | undefined {
+  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
+  if (sig.typeParams !== undefined) return undefined;
+  const params = sig.args ?? [];
+  return (i) => {
+    const p = params[i]?.type;
+    const t = p === undefined ? undefined : literalBroadcastElements(p);
+    return (
+      t !== undefined &&
+      t !== 'unknown' &&
+      isScalarType(t) &&
+      !typeCouldHoldMissing(t)
+    );
+  };
+}
+
+/**
  * The restrictions to lift over a call of a function literal of signature
  * `sig` with the evaluated arguments `args`: each argument `If(c, L)` at a
  * parameter declared `broadcastable<T>`, where `T` is a scalar type that
@@ -1724,8 +1752,11 @@ export function literalBroadcastElements(t: Type): Type | undefined {
  * `undefined` when there is nothing to lift. The caller does not call it
  * for a partial application: its residual holds a list whole.
  *
- * The call of a name that holds an operator definition lifts its
- * restrictions in `liftWholeRestrictions` (`boxed-function.ts`).
+ * The call of a name that holds an operator definition, and an `Apply` of a
+ * function literal, lift the restrictions written as their operands in
+ * `liftWholeRestrictions` (`boxed-function.ts`), before the operands are
+ * evaluated: a restriction whose condition is false evaluates to `Missing`,
+ * which this function cannot tell from an absent scalar.
  */
 export function broadcastRestrictionLift(
   sig: Type | undefined,
@@ -1735,22 +1766,12 @@ export function broadcastRestrictionLift(
   // An error argument is the value of the call: it is not held under the
   // restriction, where it would become `Missing` when `c` is false.
   if (args.some((a) => isFunction(a, 'Error'))) return undefined;
-  // A generic signature is not lifted: the bound of `T` in
-  // `broadcastable<T>` can admit `Missing` (`where T: real | missing`),
-  // which the body then discharges (`Coalesce(x, 0)`), and the lift would
-  // skip the body. The call keeps one restricted cell per element.
-  if (typeof sig !== 'object' || sig.kind !== 'signature') return undefined;
-  if (sig.typeParams !== undefined) return undefined;
-  const params = sig.args ?? [];
+  const lifts = literalRestrictionLifts(sig);
+  if (lifts === undefined) return undefined;
   const guards: Expression[] = [];
   const lifted = args.map((a, i) => {
-    const p = params[i]?.type;
-    const t = p === undefined ? undefined : literalBroadcastElements(p);
     if (
-      t === undefined ||
-      t === 'unknown' ||
-      !isScalarType(t) ||
-      typeCouldHoldMissing(t) ||
+      !lifts(i) ||
       !isFunction(a, 'If') ||
       a.nops !== 2 ||
       a.isCollection !== true ||
