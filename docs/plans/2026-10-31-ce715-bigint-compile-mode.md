@@ -327,7 +327,7 @@ and helpers stay `bigint`-only. A helper at a pole throws an internal
 `NonFiniteValue` that carries a `number`: `Infinity` for a `~oo`
 (`bfactorial` of a negative, a zero divisor with a non-zero dividend, `0` to
 a negative power), `NaN` for an `Indeterminate` (`bfloorMod(a, 0n)`, `0/0`,
-`0^0`, `bisqrt` of a negative, an out-of-range `bindex`). These are the
+`bisqrt` of a negative, an out-of-range `bindex`). These are the
 projections that the double mode uses (`docs/COMPILATION-MODEL.md`,
 "Divergences of the `Infinity` projection"). One `try`/`catch` around the
 body of the compiled entry, and around the body of a closure returned to the
@@ -440,7 +440,7 @@ interpreter values below were measured on 2026-10-31; each row is a test.
 | `bfloorMod(a, b)` | `b = 0`                      | `Indeterminate`    | carries `NaN`                  |
 |                   | `−7, 3`                      | `2`                | `2n` (sign of the divisor)     |
 | `bremainder`      | `b = 0` / `−7, 3` / `25, 15` / `7, 2` | `Indeterminate` / `−1` / `−5` / `−1` | carries `NaN` / `−1n` / `−5n` / `−1n`: `a − b·q`, with `q` the quotient `a/b` rounded to the nearest integer and a tie rounded toward +∞, as the interpreter does (measured 2026-10-31; the first text of this row said "sign of the dividend", which gives `10` for `25, 15`) |
-| `bpow(a, e)`      | `0, 0`                       | `Indeterminate`    | carries `NaN`                  |
+| `bpow(a, e)`      | `0, 0`                       | `1` (CE-3146; was `Indeterminate`) | `1n`              |
 |                   | `−2, 3`                      | `−8`               | `−8n`                          |
 |                   | `1, 10^7` / `−1, 10^7`       | `1` / `−1`         | `1n` / `−1n` (no size limit for `\|a\| ≤ 1`) |
 |                   | result past the size limit   | stays symbolic     | throws `RangeError` (§3.9)     |

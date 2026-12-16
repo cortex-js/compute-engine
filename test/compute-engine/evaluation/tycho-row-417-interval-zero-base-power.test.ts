@@ -16,9 +16,10 @@
  * exponent interval), negative (undefined). A wholly negative exponent
  * leaves no defined point in the box, so the answer is `empty`, not a
  * clipped enclosure with an infinite bound; both kernels gave the latter.
- * The exact point `[0, 0]^[0, 0]` is `empty` too: zero to the power zero is
- * a form with no value, `NaN` in the interpreter and the JavaScript targets
- * (`docs/COMPILATION-MODEL.md`, CE-1372).
+ * The exact point `[0, 0]^[0, 0]` is `[1, 1]`: zero to the power zero is 1,
+ * as in the interpreter and the JavaScript targets, and an exponent interval
+ * `[0, d]` over the point base is a jump at the exponent 0
+ * (`docs/COMPILATION-MODEL.md`, CE-3146).
  */
 
 import { ComputeEngine, compile } from '../../../src/compute-engine';
@@ -53,7 +54,8 @@ describe('Tycho 417 — the point base 0 under an interval exponent', () => {
   });
 
   test('an exponent interval reaching 0 from above contains the value 1', () => {
-    expect(shape(powInterval(I(0, 0), I(0, 0.5)))).toEqual(['interval', 0, 1]);
+    // `0^0 = 1` and `0^y = 0` for `y > 0`: a jump at the exponent 0.
+    expect(shape(powInterval(I(0, 0), I(0, 0.5)))).toEqual(['singular', 0, 1]);
   });
 
   test('an exponent interval reaching below 0 is clipped', () => {
@@ -116,8 +118,8 @@ describe('Tycho 417 — the point base 0 under an interval exponent', () => {
       1,
     ]);
     expect(shape(powInterval(I(0, 0), I(2, 2)))).toEqual(['interval', 0, 0]);
-    // `0^0` has no value (CE-1372).
-    expect(shape(powInterval(I(0, 0), I(0, 0)))).toEqual(['empty']);
+    // `0^0` is 1 (CE-3146).
+    expect(shape(powInterval(I(0, 0), I(0, 0)))).toEqual(['interval', 1, 1]);
     const [kind, lo] = shape(powInterval(I(0, 2), I(0.2, 0.4)));
     expect(kind).toBe('interval');
     expect(lo).toBe(0);

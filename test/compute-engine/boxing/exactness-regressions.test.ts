@@ -226,10 +226,9 @@ describe('powers of 0, 1 and -1 to a huge integer exponent are evaluated', () =>
     expect(p.N().toString()).toEqual(expected);
   });
 
-  test('the base 0 to a zero or a negative exponent is not changed', () => {
-    expect(ce.box(['Power', 0, 0]).evaluate().toString()).toEqual(
-      'NaN'
-    );
+  test('the base 0 to a zero or a negative exponent keeps its value', () => {
+    // `0^0` is 1 (CE-3146).
+    expect(ce.box(['Power', 0, 0]).evaluate().toString()).toEqual('1');
     expect(ce.box(['Power', 0, -10_000_000]).evaluate().toString()).toEqual(
       '~oo'
     );

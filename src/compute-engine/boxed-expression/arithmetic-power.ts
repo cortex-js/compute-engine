@@ -40,7 +40,11 @@ import {
 } from './apply.js';
 import { isNumber, isFunction, isSymbol, numericValue } from './type-guards.js';
 import { staticFact, staticallyTrue } from './static-fact.js';
-import { isConstantThatMayBeZero, isConstantZero } from './maybe-zero.js';
+import {
+  isConstantThatMayBeZero,
+  isConstantZero,
+  zeroFactorValue,
+} from './maybe-zero.js';
 import {
   isLibraryOperator,
   isShadowedSymbol,
@@ -456,7 +460,19 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
       // when `g(x)` is a matrix
       if (isExactLiteral(exponent, 1)) return base;
       // `(a^n)^0` is `a^0`, with the rules for a zero exponent below:
-      // `(z^2)^0` with `z` a constant of value 0 is `NaN`, as `z^0` is
+      // `(z^2)^0` with `z` a constant of value 0 is `1`, as `z^0` is. Not
+      // when `a^n` may be `0^n` with `n` not positive, which is `~∞`:
+      // `(z^{-2})^0` is `NaN`, not `z^0`, and such a power whose value is
+      // not known is kept. The outer exponent 0 is read as written, since
+      // the product `n·0` stays a product when `n` may be infinite:
+      // `(0^n)^0` is kept, as `(0^{-1})^0` is `NaN`.
+      if (fullyCanonical && isExactLiteral(b, 0)) {
+        if (
+          (isConstantZero(base) || isConstantThatMayBeZero(base)) &&
+          staticFact(aPow, (x) => x.isPositive) !== true
+        )
+          return zeroFactorValue(a) === 'nonfinite' ? ce.NaN : unchanged();
+      }
       if (fullyCanonical && isExactLiteral(exponent, 0))
         return canonicalPower(base, exponent);
       return ce._fn('Power', [base, exponent]);
@@ -579,10 +595,13 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
     // A literal only: `isNaN` of a symbol reads its current value, which a
     // canonical form must not depend on (see `canonicalDivide`).
     if (isNumber(b) && b.isNaN) return ce.NaN;
-    // `0^(imaginary)` and `0^0` have no value: `NaN`.
+    // `0^(imaginary)` has no value: `NaN`.
     if (b.type.matches('imaginary' as NumericPrimitiveType)) return ce.NaN;
 
-    if (b.isSame(0)) return ce.NaN;
+    // `0^0` is `1`, as `y^0` is for every finite `y` (`docs/ERROR-MODEL.md`).
+    // A float exponent `0.0` is left to `evaluate()`, which gives the float
+    // `1`, as for `2^{0.0}`.
+    if (b.isSame(0)) return isExactLiteral(b, 0) ? ce.One : unchanged();
 
     // The folds below read the value of the exponent (its sign, or whether
     // it is infinite). A canonical form must not depend on a value that can
@@ -627,14 +646,20 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
     // A symbol whose value is `NaN` is left to `evaluate()`, which
     // substitutes the value first (see `canonicalDivide`).
     if (a.isNaN === true && !isNumber(a)) return unchanged();
-    // A constant symbol whose value is the number 0 gives `NaN`, as the
-    // literal `0^0` does: the value of a constant does not change. So does a
-    // number base that holds one as a factor (`(-z)^0`, `(2z)^0`), whose
-    // value is `0`, an infinity or `NaN` (`isConstantZero()`). A constant
-    // whose value may be zero (`isConstantThatMayBeZero()`) keeps the power,
-    // and `evaluate()` decides.
-    if (isConstantZero(a) && a.type.matches('number' as NumericPrimitiveType))
-      return ce.NaN;
+    // A number base that holds a constant of value 0 as a factor has the
+    // value `0`, an infinity or `NaN` (`isConstantZero()`): the value of a
+    // constant does not change, so the canonical form reads which one
+    // (`zeroFactorValue()`). Its power is `1` for the value `0`, as the
+    // literal `0^0` is (`z^0`, `(-z)^0`, `(2z)^0`, `(z·t)^0` with `t`
+    // finite), and `NaN` for the others (`(1/z)^0`, `(t/z)^0`). A float
+    // exponent `0.0` and a base that gives neither keep the power, and
+    // `evaluate()` decides. So does the power of a constant whose value may
+    // be zero (`isConstantThatMayBeZero()`).
+    if (isConstantZero(a) && a.type.matches('number' as NumericPrimitiveType)) {
+      const value = zeroFactorValue(a);
+      if (value === 'nonfinite') return ce.NaN;
+      return value === 'zero' && isExactLiteral(b, 0) ? ce.One : unchanged();
+    }
     if (isConstantThatMayBeZero(a)) return unchanged();
     const finite = aIsNum ? staticFact(a, (x) => x.isFinite) : undefined;
     if (finite !== undefined && (finite === false || isExactLiteral(b, 0)))
@@ -1469,15 +1494,29 @@ function complexPowN(
   const [expRe, expIm] = typeof exp === 'number' ? [exp, 0] : [exp.re, exp.im];
   // A NaN operand propagates.
   if ([x.re, x.im, expRe, expIm].some((v) => Number.isNaN(v))) return ce.NaN;
-  // A zero base: 0^w is 0 when the real part of w is positive. Otherwise it
-  // has no value (a pole or an undefined point), so the result is NaN, and
-  // the polar form below must not run (ln 0 is -∞). The test reads the
+  // The exponent 0: an infinite base (the value `~oo` of a symbol) has no
+  // value (`∞^0`). A finite base, 0 included (`0^0`, CE-3146), is 1. The
+  // double projections `re` and `im` do not show it: they are infinite for a
+  // finite base whose big-decimal parts are too large (`10^{400}(1+i)`).
+  const zeroExponent = expRe === 0 && expIm === 0;
+  if (zeroExponent && x.isFinite === false) return ce.NaN;
+  // A zero base: 0^w is 0 when the real part of w is positive, and 1 when
+  // w is 0. Otherwise it has no value (a pole or an undefined point), so
+  // the result is NaN, and the polar form below must not run (ln 0 is
+  // -∞). The test reads the
   // numeric value, not the double projections `re` and `im`: a base whose
   // big-decimal parts are too small for a double (`10^{-800}(1+i)`) has
   // double projections `0` and `0`, but it is not zero.
   const baseValue = x.numericValue;
-  if (typeof baseValue === 'number' ? baseValue === 0 : baseValue.isZero)
+  if (typeof baseValue === 'number' ? baseValue === 0 : baseValue.isZero) {
+    if (zeroExponent)
+      return boxComplexKernelResult(
+        ce,
+        { re: 1, im: 0 },
+        typeof exp === 'number' ? [x] : [x, exp]
+      );
     return expRe > 0 ? ce.Zero : ce.NaN;
+  }
   // Above machine precision, the big-decimal power computes both parts at
   // the working precision. The double kernel below is used otherwise.
   const viaNumericValue = complexNumericValueRoute(
@@ -1641,20 +1680,14 @@ export function pow(
   // is evaluated (`x^∞` with `x := 0.5`).
   //
   if (numericApproximation && !isSignedInfiniteExponent(exp)) {
-    // 0^0 is indeterminate → NaN, matching the exact canonical fold
-    // (`canonicalPower` returns NaN for a literal 0^0). Under `.N()` a
-    // value-bound-symbol base/exponent (x=0, y=0) is pre-numericized to
-    // literal 0 before reaching here, where the machine/bignum path would
-    // otherwise return `Math.pow(0, 0) = 1` — diverging from both the literal
-    // and the symbolic `evaluate()` result. (CORRECTNESS_FINDINGS #30.)
+    // An infinite base to the power 0 has no value (`∞^0`): the numeric
+    // kernels would give `1` for the value `+∞` of a symbol (`Math.pow`).
     if (
       isNumber(x) &&
-      x.isSame(0) &&
-      ((typeof exp === 'number' && exp === 0) ||
-        (typeof exp !== 'number' && isNumber(exp) && exp.isSame(0)))
+      x.isFinite === false &&
+      (typeof exp === 'number' ? exp === 0 : isNumber(exp) && exp.isSame(0))
     )
       return x.engine.NaN;
-
     if (isNumber(x)) {
       // e^exp, fast path. Exp(x) canonicalizes to Power(E, x), and under N()
       // the E base is numericized to e *before* reaching pow(). Evaluating
@@ -1871,8 +1904,7 @@ export function pow(
   // the exact `1` for a finite `y` (`canonicalPower` folds only the exact
   // exponent `0`). The bases are the ones that `canonicalPower` folds for
   // the exact `0`: a number, a symbol or a negation that has a finite value.
-  // A literal zero base does not get here: `0^{0.0}` is the indeterminate
-  // form, which `canonicalPower` answers above. A base that holds a constant
+  // The base `0` is finite: `0^{0.0}` is the float `1`. A base that holds a constant
   // whose value may be zero (the symbol or its negation) keeps the power, as
   // in `canonicalPower`.
   if (
@@ -2052,11 +2084,22 @@ export function pow(
     }
   }
 
+  // The exponent 0 is not distributed over the operands of a power or a
+  // quotient below: `0^0` is `1`, so `(1/0)^0` would be `1^0/0^0 = 1` and
+  // `(0^{-1})^0` would be `0^0 = 1`, where the base `~∞` gives `NaN`. The
+  // power is decided whole, by `canonicalPower()` at the end.
+  const zeroExponent =
+    typeof exp === 'number' ? exp === 0 : isNumber(exp) && exp.isSame(0);
+
   // (a^b)^c -> a^(b*c) only when mathematically safe: base non-negative, or
   // outer exponent c integer. An odd inner exponent is NOT sufficient — see
   // the matching note in canonicalPower for why (principal-branch phase).
   // A call of a user function `Power` is a value, not a power.
-  if (isFunction(x, 'Power') && isLibraryOperator(x, 'Power')) {
+  if (
+    !zeroExponent &&
+    isFunction(x, 'Power') &&
+    isLibraryOperator(x, 'Power')
+  ) {
     const [base, power] = x.ops;
     const expExpr = typeof exp === 'number' ? ce.number(exp) : exp;
     const outerIsInteger =
@@ -2071,7 +2114,11 @@ export function pow(
   // (a/b)^c -> a^c / b^c
   // Only distribute when exponent is integer or both operands are non-negative
   // A call of a user function `Divide` is a value, not a quotient.
-  if (isFunction(x, 'Divide') && isLibraryOperator(x, 'Divide')) {
+  if (
+    !zeroExponent &&
+    isFunction(x, 'Divide') &&
+    isLibraryOperator(x, 'Divide')
+  ) {
     const [num, denom] = x.ops;
     const expIsInteger =
       typeof exp === 'number' ? Number.isInteger(exp) : exp.isInteger === true;
@@ -2303,7 +2350,8 @@ export function pow(
  * radicand is 0 under a negative index, or the index is 0: `Root(a, b)` IS `Power(a, 1/b)` (ruled 2026-09-01), so
  * the value is `pow`'s at the exponent `1/b`, computed with the engine's
  * extended arithmetic (`1/±∞ = 1/~oo = 0`, `1/0 = ~oo`). Concretely:
- * `Root(2, ±∞) = 2^0 = 1`, `Root(0, ±∞) = 0^0 = NaN`, `Root(±∞, ±∞) =
+ * `Root(2, ±∞) = 2^0 = 1`, `Root(0, ±∞) = NaN` (the limit form
+ * `0^{1/∞}`, not the value `0^0 = 1`), `Root(±∞, ±∞) =
  * NaN`, `Root(±∞, 3)` and `Root(~oo, 3)` follow `Power`'s infinite-base
  * arms (`−∞`, `~oo`), `Root(0, −2) = 0^(−1/2) = ~oo`, NaN propagates. An
  * index of 0 is left alone: the `Root` definition declares it a violated
@@ -2323,7 +2371,10 @@ function rootAtExceptionalPoint(
     if (b.isSame(0)) return undefined;
     if (b.isInfinity === true) {
       // The exponent `1/b` is 0: `a^0` is 1 for a finite non-zero base and
-      // the indeterminate NaN for a zero or infinite one.
+      // the indeterminate NaN for an infinite one. A zero base is also
+      // `NaN`: an infinite index makes the exponent the limit `1/b → 0`,
+      // and `0^{1/b}` is `0` for every finite `b`, so `0^0 = 1` is not the
+      // value there.
       if (!isNumber(a)) return undefined;
       if (a.isSame(0) || a.isInfinity === true) return ce.NaN;
       return ce.One;

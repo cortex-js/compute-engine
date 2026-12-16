@@ -1341,7 +1341,7 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
     expect(ev(['PDF', ['GeometricDistribution', 1], 0])).toBe('1');
     expect(ev(['Quantile', ['GeometricDistribution', 1], 0.7])).toBe('0');
     expect(ev(['PDF', ['GeometricDistribution', 'p'], 'k'])).toBe(
-      'Which(floor(k) == k && 0 <= k, Which(k == 0, p, "True", p * (1 - p)^k), "True", 0)'
+      'Which(floor(k) == k && 0 <= k, p * (1 - p)^k, "True", 0)'
     );
   });
 

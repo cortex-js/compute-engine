@@ -10433,7 +10433,7 @@ export class Parser {
     const next = this.current;
     if (
       next.start === end &&
-      (next.type === 'SUPERSCRIPT' || /^(?:\^|\*\*)-?$/.test(next.text))
+      (next.type === 'SUPERSCRIPT' || ['^', '**'].includes(next.text))
     )
       this.error(['ambiguous-unit', 'power'], next.start, next.end);
     // After a parenthesized denominator, a tight `*` or `/` would read as

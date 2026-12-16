@@ -379,7 +379,7 @@ function solveIVP(
   let found = []
   let rejected = 0
   let gPrev = [ev.g(t, y) for ev in events]
-  let status: status = finished() // workaround (CE-3156): a variant initializer types the variable as that variant
+  let status: status = finished() // without the type, a variant gives the variable its own type
   let steps = 0
   while t < t1 {
     if steps >= maxSteps {

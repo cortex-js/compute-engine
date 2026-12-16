@@ -1,5 +1,6 @@
 import { clauseRedefinitionMessage } from '../compute-engine/declaration-origin.js';
 import type { MathJsonExpression } from '../math-json/types.js';
+import { isValidSymbol } from '../math-json/symbols.js';
 import { CancellationError, checkDeadline } from '../common/interruptible.js';
 import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
 import { storeAdmission } from '../compute-engine/boxed-expression/effects-inference.js';
@@ -5415,6 +5416,14 @@ function errorSite(error: MathJsonExpression): MathJsonExpression | null {
     : second;
 }
 
+/** The message for an assignment to the variable `name`, which started as
+ * `missing` or `nothing` (`absent`) with no type, of a value of the type
+ * `type` (CE-3156). With no `type`, the message shows an example: the type of
+ * one list (`vector<integer^2>`) refuses a list of another length. */
+function absentOnlyVariable(name: string, absent: string, type?: string) {
+  return `\`${name}\` can hold only \`${absent}\`, the value it starts with: declare the type of the values to come, ${type === undefined ? 'as in ' : ''}\`let ${name}: ${type ?? 'list<number>'} = missing\``;
+}
+
 /**
  * A human-readable description of an `["Error", cause, where?]` node: its
  * error code, the code's payload, and — separately — the offending
@@ -5479,6 +5488,25 @@ export function describeError(error: MathJsonExpression): string {
           : `expected a function (${payload.join(', ')})`;
       break;
     case 'incompatible-type':
+      // A variable that started as `missing` with no type gets a value whose
+      // type is known only when the program runs (CE-3156).
+      if (
+        payload.length === 2 &&
+        (payload[0] === 'missing' || payload[0] === 'nothing') &&
+        stringValue(operand(error, 2)) !== null &&
+        isValidSymbol(siteText)
+      )
+        return absentOnlyVariable(
+          siteText,
+          payload[0],
+          /^[-+]?[\d.]/.test(payload[1])
+            ? 'number'
+            : payload[1].startsWith('"')
+              ? 'string'
+              : /^\w+$/.test(payload[1])
+                ? payload[1]
+                : undefined
+        );
       detail =
         payload.length === 2
           ? `expected \`${payload[0]}\`, got \`${payload[1]}\``
@@ -5651,7 +5679,9 @@ export function describeError(error: MathJsonExpression): string {
       detail =
         payload.length < 3
           ? 'the value does not have the type of the local'
-          : `\`${payload[0]}\` has the type \`${payload[1]}\`, and the value has the type \`${payload[2]}\``;
+          : payload[1] === 'missing' || payload[1] === 'nothing'
+            ? absentOnlyVariable(payload[0], payload[1], payload[2])
+            : `\`${payload[0]}\` has the type \`${payload[1]}\`, and the value has the type \`${payload[2]}\``;
       break;
     case 'dot-call-not-a-protocol-function': {
       // Payload: [name, receiver type]. The dot reaches protocol members

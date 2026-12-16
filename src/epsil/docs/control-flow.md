@@ -701,6 +701,84 @@ if x > 0 { 1 } else if x < 0 { 2 } else { 3 }
 A `{ }` block's value is its last expression — the same block semantics
 as a multi-statement program (see [Blocks](#blocks) below).
 
+### A condition that is neither true nor false {#undecided-condition}
+
+A condition can be neither `true` nor `false`: a comparison with a name that
+has no value (`m > 0` with `m` free), or a comparison that is not defined
+(`(1, 1) < (2, 1)`). What the `if` does then depends on whether it is used
+as a statement or as a value.
+
+An `if` is a **statement** when its value is discarded (it is not the last
+statement of its block, function body or program), and when it is the last
+statement and one of its branches is run for its effect: the branch assigns
+or stores into a variable that outlives the block that the `if` ends, prints,
+calls a function that changes a variable outside it, or runs `break` or
+`continue`. A variable outlives the block unless the block declares it, the
+branch itself declares it, or it is a parameter of the function whose body
+the `if` ends. A loop body, a `do` block and a branch are blocks of their
+own, and the variables of a program outlive each of its statements. Such an
+`if` gives an `incompatible-type` error at the condition, as the condition of
+a [`while`](#loops) does, and neither branch runs:
+
+<!-- epsil-test: expect-diagnostics -->
+```epsil
+let n = 0
+if m > 0 { n = 1 } else { n = 2 }
+n
+// ➔ 0, and the error incompatible-type at `m > 0`:
+//   incompatible type: boolean at `0 < m`
+```
+
+In an `else if` chain the error names the condition that is undecided, and
+an `if` without `else` gives the error too. An error in a function body ends
+the call, and the error is the value of the call. The `if` that ends the body
+of a loop is a statement when it changes a variable of the function:
+
+<!-- epsil-test: expect-diagnostics -->
+```epsil
+function total(xs, m) {
+  let s = 0
+  for x in xs { if x > m { s = s + x } }
+  s
+}
+let t = total([1, 2, 3], q)
+t
+// ➔ the error incompatible-type, when the call runs:
+//   incompatible type: boolean at `q < x`
+```
+
+With `total([1, 2, 3], 1)` the value is `5`. The same holds for a function
+that counts the checks it makes:
+
+<!-- epsil-test: expect-diagnostics -->
+```epsil
+let passed = 0
+let failed = 0
+function check(actual, expected) scope {
+  if actual == expected { passed = passed + 1 } else { failed = failed + 1 }
+}
+check(m, 2)
+[passed, failed]
+// ➔ [0, 0], and the error incompatible-type when the call runs:
+//   incompatible type: boolean at `m == 2`
+```
+
+An `if` used as a **value** stays symbolic: an initializer, an operand, an
+argument, and the last statement when its branches give values (a branch can
+assign a variable that the block declares and then give a value: in
+`function f(a) { let k = a; if t > 0 { k = k + 1; k } else { 0 } }`, `k`
+dies with the body). It can become decidable when its names get values:
+
+```epsil-live
+function size(x) { if x > 0 { "big" } else { "small" } }
+size(m)
+// ➔ If(0 < m, {"big"}, {"small"})
+```
+
+The [conditional expression](#the-conditional-expression-a-if-c-else-b)
+`a if c else b` is always a value. To run a branch only when a condition is
+known to be `true`, write `isTrue(c)`: it is `false` when `c` is undecided.
+
 ### The conditional expression `a if c else b`
 
 When both branches are single expressions, the braces are noise. The
@@ -1015,10 +1093,18 @@ structural meaning; membership applies at the top level of a case pattern (or
 of an or-alternative). A `Range` whose bounds are not literals is likewise
 still an ordinary structural pattern.
 
-Because a run of operator characters lexes as one token, a **negative upper
-bound needs a space**: write `0 .. -1`, not `0..-1` (the same maximal-munch
-rule that makes `3! ^ 2` require its space). The formatter always spaces `..`
-in pattern position for this reason.
+A negative upper bound may touch the `..`: `-5..-1` is `-5 .. -1`, because a
+run of operator characters that is an infix operator followed by a prefix `-`
+reads as these two tokens (see [the whitespace
+rule](/epsil/operators/#the-whitespace-rule)). The formatter writes `-5 .. -1`.
+
+```epsil-live
+match -3 {
+  -5..-1 => "negative"
+  _ => "other"
+}
+// ➔ "negative"
+```
 
 ### Guards
 
@@ -1322,7 +1408,9 @@ Two differences are worth remembering when the subject may be symbolic.
 `match` is **structural**: a symbolic `x` is not `0`, even though it might turn
 out to be zero, so it takes the wildcard case. And `match` is **total**: it
 always selects a case (or returns a `match-no-case` error), where an `if` on an
-undecidable condition can stay inert. When you want the semantic question —
+undecidable condition stays symbolic when it is used as a value, and is an
+error when it is a statement ([see above](#undecided-condition)). When you
+want the semantic question —
 "is this actually zero?" — use `if`.
 
 ## Loops

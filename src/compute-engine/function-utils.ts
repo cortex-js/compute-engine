@@ -101,6 +101,7 @@ import {
   shareLazyViewRecord,
   wasCanonicalizedIn,
 } from './boxed-expression/lazy-view-context.js';
+import { hasListingEffect } from './boxed-expression/listed-element.js';
 import {
   isAssignedLocal,
   markAssignedParameter,
@@ -228,7 +229,12 @@ import {
   presentedValueType,
 } from './boxed-expression/effects-inference.js';
 import { isTestedAtRead } from './boxed-expression/store-admission.js';
-import { effectsOf } from './boxed-expression/effects-of.js';
+import {
+  effectsOf,
+  operatorDefinitionOf,
+  publicEffects,
+  shallowApplicationEffects,
+} from './boxed-expression/effects-of.js';
 import { readsOtherBindings } from './boxed-expression/names-read.js';
 import { isOperatorDef } from './boxed-expression/definition-guards.js';
 import { releaseKeptEagerSourceValues } from './boxed-expression/eager-source-values.js';
@@ -4611,6 +4617,7 @@ export function evaluateStatements(
           : program
             ? evaluate()
             : op.evaluate(i === last ? lastStatementOptions : undefined);
+      result = undecidedStatementIf(ce, ops, i, result, program) ?? result;
       // A statement can make a collection over the allocation limit of the
       // run with no check after it (the last act of a handler): the
       // statement, not the next one, gets the error (`AllocationBudget`).
@@ -4706,6 +4713,243 @@ function statementCheckValue(
   const check = ce._epsilStatementCheck;
   if (check === undefined || result.operator === 'Error') return undefined;
   return check(op, i, result);
+}
+
+/** The effect labels of a call that changes a state or makes an output
+ * (`callHasEffect()`). A read (`time`, `random`, `fs_read`) is not one of
+ * them, nor `any`, the unknown effects of a call of a name with no
+ * definition. */
+const OUTPUT_EFFECTS: ReadonlySet<string> = new Set([
+  'console',
+  'fs_write',
+  'network',
+  'scope',
+  'state',
+]);
+
+/**
+ * True when the branch `arm` of an `If` is run for its effect
+ * (`undecidedStatementIf()`): it writes a variable that outlives the
+ * statement list that the `If` ends (`writesOuterVariable()`), it holds a
+ * jump (`Return`, or a `Break` or a `Continue` outside a loop of the
+ * branch), or it holds a call with an effect of `OUTPUT_EFFECTS` (a `print`,
+ * a function that changes a variable outside it). `locals` are the
+ * variables that die with that statement list (`listLocals()`): a write to
+ * one of them (`{ k = k + 1; k }`, with `let k` in the function body that
+ * the `If` ends) is not an effect.
+ */
+function branchRunsForEffect(
+  arm: Expression,
+  locals: ReadonlySet<string>
+): boolean {
+  return (
+    writesOuterVariable(arm, locals) ||
+    hasJump(arm, false) ||
+    callHasEffect(arm)
+  );
+}
+
+/** The parameter names of a function, keyed by the statements of its body
+ * (`makeLambda()`). A list of statements that is found here is the body of
+ * a function activation, and a parameter dies with the activation. */
+const FUNCTION_BODY_PARAMETERS = new WeakMap<
+  ReadonlyArray<Expression>,
+  ReadonlyArray<string>
+>();
+
+/** Record that `ops` are the statements of the body of a function with the
+ * parameters `names` (`listLocals()`). */
+function noteFunctionBodyParameters(
+  ops: ReadonlyArray<Expression>,
+  names: ReadonlyArray<string>
+): void {
+  if (!FUNCTION_BODY_PARAMETERS.has(ops))
+    FUNCTION_BODY_PARAMETERS.set(ops, names);
+}
+
+/** The names that the `Declare` statements of the list `ops` declare. A
+ * `Block` hoists its declarations to its own statements, so the names
+ * declared by a block are the names of its direct `Declare` statements. */
+function declaredNames(ops: ReadonlyArray<Expression>): string[] {
+  const names: string[] = [];
+  for (const op of ops)
+    if (isFunction(op, 'Declare') && op.nops > 0)
+      names.push(...tuplePatternNames(op.ops[0]));
+  return names;
+}
+
+/**
+ * The variables that die with the list of statements `ops`: the names that
+ * the list declares, and, when the list is the body of a function
+ * (`FUNCTION_BODY_PARAMETERS`), the parameters of the activation. The
+ * variables of a `Program` outlive each of its statements, so a program has
+ * none. A loop body, a `do` block and a branch are lists of their own: a
+ * variable of the function that holds them is not one of their locals.
+ */
+function listLocals(
+  ops: ReadonlyArray<Expression>,
+  program: boolean
+): ReadonlySet<string> {
+  if (program) return new Set();
+  return new Set([
+    ...declaredNames(ops),
+    ...(FUNCTION_BODY_PARAMETERS.get(ops) ?? []),
+  ]);
+}
+
+/**
+ * True when `x` assigns or stores into a variable that is not in `locals`
+ * and that no block of the branch around the write declares: the target of
+ * an `Assign` or an `AddTo` (a symbol, the leaves of a destructuring
+ * pattern, or the root of an element or a field, `a[1]`, `a.f`). A target
+ * of another shape is a write to an outer variable. The body of a function
+ * literal is not read: it runs when the function is called.
+ */
+function writesOuterVariable(
+  x: Expression,
+  locals: ReadonlySet<string>
+): boolean {
+  if (!isFunction(x)) return false;
+  const h = x.operator;
+  if (h === 'Function') return false;
+  let inner = locals;
+  if (h === 'Block') {
+    const declared = declaredNames(x.ops);
+    if (declared.length > 0) inner = new Set([...locals, ...declared]);
+  }
+  if (h === 'Assign' || h === 'AddTo') {
+    const names = writtenRootNames(x.op1);
+    if (names === undefined || names.some((name) => !inner.has(name)))
+      return true;
+  }
+  return x.ops.some((op) => writesOuterVariable(op, inner));
+}
+
+/** The names of the variables that a write to the target `target` changes:
+ * a symbol, the leaves of a destructuring pattern, or the root of an
+ * element or a field (`At(a, 1)`, `Field(a, "f")`). `undefined` for a
+ * target of another shape. */
+function writtenRootNames(target: Expression): string[] | undefined {
+  if (isSymbol(target)) return [target.symbol];
+  if (isFunction(target, 'Tuple')) return tuplePatternNames(target);
+  if (isFunction(target) && target.nops > 0)
+    return writtenRootNames(target.ops[0]);
+  return undefined;
+}
+
+function hasJump(x: Expression, inLoop: boolean): boolean {
+  if (!isFunction(x)) return false;
+  const h = x.operator;
+  if (h === 'Function') return false;
+  if (h === 'Return') return true;
+  if ((h === 'Break' || h === 'Continue') && !inLoop) return true;
+  const loop = inLoop || h === 'Loop' || h === 'ParallelLoop';
+  return x.ops.some((op) => hasJump(op, loop));
+}
+
+/**
+ * True when `x` holds a call with an effect of `OUTPUT_EFFECTS`. Each node is
+ * judged by what it does itself (`shallowApplicationEffects()`: the effects
+ * of its operator or of the function it calls, and the latent effects of a
+ * function that it invokes, such as the callback of a `Map`), and its
+ * operands are walked. The effects of a node also hold those of its
+ * operands, and so the `scope` effect of each assignment in them, also of
+ * a local: an assignment is judged by `writesOuterVariable()`, so its own
+ * effect is not read here. A function literal is not walked: its effects
+ * are the latent effects of the call that invokes it. The operand of a
+ * `Hold` is not evaluated, so it is not walked. A `ReleaseHold` of a `Hold`
+ * evaluates the content, which is walked; for another operand (a constant
+ * that holds one), the effects of the node say what the content does.
+ */
+function callHasEffect(x: Expression): boolean {
+  if (!isFunction(x)) return false;
+  const h = x.operator;
+  if (h === 'Function') return false;
+  const isOutput = (effects: typeof x.effects): boolean =>
+    Array.isArray(effects) && effects.some((e) => OUTPUT_EFFECTS.has(e));
+  const isQuote = (e: Expression): boolean =>
+    isFunction(e) && operatorDefinitionOf(e)?.holdClass === 'quote';
+  if (isQuote(x)) return false;
+  if (operatorDefinitionOf(x)?.holdClass === 'release')
+    return x.ops.some((op) =>
+      isFunction(op) && isQuote(op)
+        ? op.ops.some(callHasEffect)
+        : isOutput(x.effects)
+    );
+  if (
+    h !== 'Assign' &&
+    h !== 'AddTo' &&
+    h !== 'Declare' &&
+    isOutput(publicEffects(shallowApplicationEffects(x)))
+  )
+    return true;
+  return x.ops.some(callHasEffect);
+}
+
+/**
+ * The `incompatible-type` error (a `boolean` expected, at the condition)
+ * when the statement `ops[i]` of a list of statements is an `If` from source
+ * (it has `sourceOffsets`: Epsil) used as a statement, and its value
+ * `result` is held because the condition of the `If`, or of an `If` of its
+ * `else if` chain, is neither `True` nor `False`. Otherwise `undefined`.
+ *
+ * The `If` is a statement when its value is discarded (it is not the last
+ * statement), or when it is the last statement and a branch is run for its
+ * effect (`branchRunsForEffect()`) on the variables that outlive the list
+ * (`listLocals()`, with `program` for the statements of a `Program`): a
+ * held `If` would run neither branch and say nothing, as the guard of a
+ * `while` would (`whileGuardResult()`, `library/control-structures.ts`).
+ * An `If` used as a value (an operand, an initializer, a returned value,
+ * the last statement with branches that are values) stays symbolic. User
+ * decision 2026-12-15, CE-3078.
+ *
+ * The `If` of the chain whose condition is undecided is the one whose
+ * branches the held value keeps: `evaluateIf()` rebuilds the held `If`
+ * around the evaluated condition and the same branches.
+ */
+function undecidedStatementIf(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  i: number,
+  result: Expression,
+  program: boolean
+): Expression | undefined {
+  const op = ops[i];
+  if (!isFunction(result, 'If') || op.sourceOffsets === undefined)
+    return undefined;
+  // The last statement of a function body is under the return-type
+  // annotation `Typed` (`isBindingStatement()`).
+  const stmt = isFunction(op, 'Typed') ? op.op1 : op;
+  // The branches of an `if` statement are blocks; those of the conditional
+  // expression `a if c else b` are not.
+  if (!isFunction(stmt, 'If') || !isFunction(stmt.op2, 'Block'))
+    return undefined;
+  const heldOps = result.ops;
+  let node: Expression | undefined = stmt;
+  let cond: Expression | undefined;
+  // The frames of the error, innermost first: argument 1 of the `If` whose
+  // condition is undecided, then the else branch (argument 3) of each `If`
+  // of the chain before it.
+  const frames = [{ operator: 'If', index: 1 }];
+  while (cond === undefined && isFunction(node, 'If')) {
+    const ops: ReadonlyArray<Expression> = node.ops;
+    if (
+      ops.length === heldOps.length &&
+      ops.every((x, k) => k === 0 || x === heldOps[k])
+    )
+      cond = ops[0];
+    else {
+      node = ops.length === 3 ? ops[2] : undefined;
+      frames.push({ operator: 'If', index: 3 });
+    }
+  }
+  if (cond === undefined) return undefined;
+  if (i === ops.length - 1) {
+    const locals = listLocals(ops, program);
+    if (!stmt.ops.slice(1).some((arm) => branchRunsForEffect(arm, locals)))
+      return undefined;
+  }
+  return withErrorFrames(ce.typeError('boolean', undefined, cond), frames);
 }
 
 /** Convert ordinary Program statement throws to values. Cancellation stops
@@ -5105,6 +5349,7 @@ export async function evaluateStatementsAsync(
             : evaluate()
         )
       );
+      result = undecidedStatementIf(ce, ops, i, result, program) ?? result;
       // As on the synchronous route: the statement gets the error of a
       // collection that it made over the allocation limit as its last act.
       // After the `await`, the frame on the engine is the frame outside the
@@ -9556,6 +9801,54 @@ function adoptHeldLazyViews(
   return visit(result);
 }
 
+/** For the body of each function literal, its function nodes. Computed
+ * once per body, and only for a body whose call gives a lazy collection
+ * with an effect (`freshBodyView`). */
+const BODY_NODES = new WeakMap<Expression, ReadonlySet<Expression>>();
+
+function bodyNodes(body: Expression): ReadonlySet<Expression> {
+  const known = BODY_NODES.get(body);
+  if (known !== undefined) return known;
+  const nodes = new Set<Expression>();
+  const visit = (expr: Expression): void => {
+    if (!isFunction(expr) || nodes.has(expr)) return;
+    nodes.add(expr);
+    for (const op of expr.ops) visit(op);
+  };
+  visit(body);
+  BODY_NODES.set(body, nodes);
+  return nodes;
+}
+
+/**
+ * The value `result` of a call of the function whose body is `body`, with a
+ * new instance in place of a lazy collection with an effect that is a node
+ * of the body (`function f(x) { [bump(i) for i in 1..2] }`: the
+ * comprehension reads no parameter, and evaluates to itself). Without it,
+ * every call gives the same instance, and its element memo (a random body)
+ * or the memo of a listing gives the elements of an earlier call, with no
+ * effect (CE-3190). The new instance keeps the scope and the record of the
+ * node.
+ */
+function freshBodyView(
+  ce: ComputeEngine,
+  result: Expression,
+  body: Expression
+): Expression {
+  if (
+    !isFunction(result) ||
+    !result.isLazyCollection ||
+    !hasListingEffect(result) ||
+    !bodyNodes(body).has(result)
+  )
+    return result;
+  const fresh = ce._fn(result.operator, [...result.ops], {
+    scope: result.localScope,
+  });
+  shareLazyViewRecord(result, fresh);
+  return fresh;
+}
+
 /**
  * The binding of `name` on the scope chain from `start` that is the binding
  * `own`, or `undefined` when the chain has no such binding.
@@ -10974,6 +11267,7 @@ function makeLambda(
           ce._evalContextStack,
           freshScope
         );
+        result = freshBodyView(ce, result, nullaryBody);
         // The locals of the body that the result names get their values:
         // they have none once the call has ended.
         result = resultOverRunLocals(ce, result);
@@ -12524,6 +12818,8 @@ function makeLambda(
     if (bound.error !== undefined) return bound.error;
     const leaves = bound.leaves;
     const paramNames = leaves.map((l) => l.name);
+    // A parameter dies with the activation (`undecidedStatementIf()`).
+    noteFunctionBodyParameters(bodyFn.ops, paramNames);
     const parameterValues = new Map<BoxedValueDefinition, Expression>();
     for (const leaf of leaves)
       // Arguments were validated in step 4b, so a strict-mode typed binding
@@ -12657,6 +12953,7 @@ function makeLambda(
         ce._evalContextStack,
         freshScope
       );
+      result = freshBodyView(ce, result, body);
 
       // Substitute unresolved parameter occurrences with their final values.
       // Match the literal's binding: a same-named free symbol from an argument

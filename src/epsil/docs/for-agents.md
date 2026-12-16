@@ -81,7 +81,8 @@ g(x) + f(2)
   chain broken before its dots: `b.grow(2)` then `  .grow(3)`).
 - **Whitespace rule**: an infix operator has spaces on both sides or neither
   (`a + b` or `a+b`; `a +b` is a diagnostic). Prefix `-x`/`!x` and postfix
-  `n!` must touch their operand.
+  `n!` must touch their operand. An infix operator may touch a following
+  prefix `-` or `!`: `10^-3` is `10 ^ -3`, `x=-1` is `x = -1`.
 - **Types** (optional) use the Compute Engine type language:
   `let n: integer = 4`, `f(x: real) -> real = x^2`. Parameter types are
   enforced at call time.
@@ -376,7 +377,9 @@ search by concept with `epsil doc <keywords>`.
 - **Dictionaries**: `keys`, `values`.
 - **Absence**: `missing` preserves a missing position; `nothing` is the value
   of an empty block, kept as an element like any other value; `isMissing`,
-  `Coalesce`.
+  `Coalesce`. A variable with no value yet: `let best: integer = missing`
+  (with the type; `let best = missing` can hold only `missing`), then
+  `isMissing(best)` or `best ?? 0`, not `best == missing`.
 - **Symbolic**: `simplify`, `HoldValues(body)` (evaluate `body` with its
   assigned symbols kept symbolic), `solve(eq == v, x)`, `D(expr, x)`,
   `derivative(f)`, `integrate`, `N`, `type`, `isError(x)` (true for an error

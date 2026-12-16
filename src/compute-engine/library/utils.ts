@@ -1980,8 +1980,8 @@ function namedSeriesClosedForm(
     if (a > 0) {
       const terms: Expression[] = [value];
       // The term for j = 0 is 1, as in the power series of `e^r`. Written
-      // `r^0`, it would stay `r^0` for a free `r` (the engine keeps `x^0`
-      // because `0^0` has no value), and `Σ_{k=1}^∞ x^k/k!` gave
+      // `r^0`, it would stay `r^0` for a free `r` whose finiteness is not
+      // known (`∞^0` is `NaN`), and `Σ_{k=1}^∞ x^k/k!` gave
       // `e^x − x^0` instead of `e^x − 1`.
       for (let j = 0, fact = 1; j < a; fact *= ++j)
         terms.push(

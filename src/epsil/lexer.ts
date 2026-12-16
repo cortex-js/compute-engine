@@ -17,6 +17,11 @@ import {
 } from './characters.js';
 import { isValidSymbol } from '../math-json/symbols.js';
 import { checkDeadline, type DeadlineFrame } from '../common/interruptible.js';
+import {
+  infixOperatorForSymbol,
+  postfixOperatorForSymbol,
+  prefixOperatorForSymbol,
+} from './operators.js';
 
 /**
  * The canonical symbol a single-codepoint glyph aliases — the CAPITALIZED
@@ -108,6 +113,25 @@ const RBRACE_ESCAPE = 0x7d; // }
 const OPERATOR_CHARS = new Set(
   [...'+-*/^=<>!&|~:?%.'].map((c) => c.codePointAt(0)!)
 );
+
+/**
+ * Whether a run of operator characters is an infix operator of the table
+ * followed by a prefix `-` or `!` (`^-`, `=-`, `==!`), and is not an operator
+ * itself. Such a run lexes as two tokens, so `10^-3` reads as `10 ^ -3`. A run
+ * that is an operator keeps its meaning (`->`, `=>`), and `--` stays one token
+ * for the `i--` diagnostic.
+ */
+function isInfixThenPrefix(run: string): boolean {
+  if (run.length < 2 || run === '--') return false;
+  if (!run.endsWith('-') && !run.endsWith('!')) return false;
+  if (
+    infixOperatorForSymbol(run) !== undefined ||
+    prefixOperatorForSymbol(run) !== undefined ||
+    postfixOperatorForSymbol(run) !== undefined
+  )
+    return false;
+  return infixOperatorForSymbol(run.slice(0, -1)) !== undefined;
+}
 
 export class Lexer {
   readonly source: string;
@@ -413,6 +437,9 @@ export class Lexer {
     const start = this.pos;
     // Maximal munch: `===` is one token, not `==` then `=`.
     while (!this.atEnd() && OPERATOR_CHARS.has(this.cp())) this.pos += 1;
+    // A run that is not an operator but is an infix operator followed by a
+    // prefix `-` or `!` is these two tokens: `10^-3` reads as `10 ^ -3`.
+    if (isInfixThenPrefix(this.source.slice(start, this.pos))) this.pos -= 1;
     return this.makeToken('OPERATOR', start);
   }
 

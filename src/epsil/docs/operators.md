@@ -142,6 +142,18 @@ parser recovers as infix `Add` but reports an
 `asymmetric-operator-whitespace` diagnostic (with a fix-it), since this is
 more useful to the author than silently ending the statement.
 
+An infix operator may touch a prefix `-` or `!` that follows it: `10^-3` is
+`10 ^ -3`, `x=-1` is `x = -1`, and `p&&!q` is `p && !q`. The lexer reads a
+run of operator characters as one token, but a run that is not an operator
+and is an infix operator followed by `-` or `!` is read as these two tokens.
+A run that is an operator keeps its meaning (`->`, `=>`, `!=`), and the
+precedence is that of the spaced form: `2^-x^2` is `2 ^ -(x^2)`.
+
+```epsil-live
+[10^-3, 2*-3, 5==-5]
+// ➔ [1/1000, -6, false]
+```
+
 ## Pipe: `|>` and `~>` {#pipe}
 
 `x |> f` gives the value `x` to the function `f`: `16 |> sqrt` is `sqrt(16)`.

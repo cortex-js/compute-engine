@@ -146,7 +146,11 @@ import {
 } from '../boxed-expression/function-literal.js';
 
 import { flatten, flattenSequence } from '../boxed-expression/flatten.js';
-import { listedBroadcastCells } from '../boxed-expression/listed-element.js';
+import {
+  hasListingEffect,
+  listedBroadcastCells,
+  listedHostArguments,
+} from '../boxed-expression/listed-element.js';
 
 import { fromDigits } from '../numerics/strings.js';
 import { MAX_RANDOM_ELEMENT_COUNT } from '../numerics/random.js';
@@ -5008,7 +5012,11 @@ function randomListType(
  *
  * A lazy collection that reads no variable (a range, a `Map` over a range)
  * is left as it is: nothing can change under it, and listing a range of a
- * million elements would cost memory for no gain.
+ * million elements would cost memory for no gain. One that has an effect
+ * (`hasListingEffect()`: its function assigns a variable outside itself,
+ * prints or draws a random number, also through a named function) is
+ * listed as one that reads a variable is, so that the effect happens once,
+ * at the statement, and not again at each read (CE-3190).
  *
  * A lazy collection that reads a variable but cannot be listed stays lazy,
  * as a call that keeps the activation it was made in
@@ -5120,7 +5128,9 @@ function listedAssignedValueUncached(
     return ce.function(value.operator, next);
   }
   if (!value.isValid || !value.isLazyCollection) return value;
-  if (!readsVariable(ce, value)) return value;
+  // A collection that has an effect is listed too, so that the effect
+  // happens once, here, and not again at each read (CE-3190).
+  if (!readsVariable(ce, value) && !hasListingEffect(value)) return value;
   // A collection that stays lazy holds the values of its variable operands.
   const kept = () => withOperandValues(ce, value);
   if (!isWalkableFiniteCollection(value)) return kept();
@@ -5227,6 +5237,8 @@ function letFunctionLiteral(
  * literal source: the callback then runs for every element at the
  * assignment, where the documented contract is that it runs only for the
  * elements a consumer reads (`test/compute-engine/collections/lazy-callback-count.test.ts`).
+ * A callback with an effect is the exception: `listedAssignedValue` lists
+ * its collection by `hasListingEffect()` (CE-3190).
  *
  * A collection that keeps the activation of a call or a block
  * (`keepsActivation()`) reads a variable too, also when its name is not
@@ -5553,7 +5565,8 @@ function rawDeclaredValue(
  * value whose type is `unknown`, `any`, or holds one of them (a free
  * symbol), and a value that is absent or has no value (`never`, `nothing`,
  * `missing`, `error`), is accepted. A union is accepted when one of its
- * members is accepted.
+ * members is accepted. A local whose own type is `missing` or `nothing`
+ * refuses every value whose type is settled.
  */
 function localAssignmentMismatch(
   ce: ComputeEngine,
@@ -5571,7 +5584,22 @@ function localAssignmentMismatch(
   // not turn off the check of a local with a declared type.
   const open = (t: BoxedType): boolean =>
     /\b(any|unknown|never|nothing|missing|error)\b/.test(t.toString());
-  if (open(valueType) || open(local.type)) return undefined;
+  if (open(valueType)) return undefined;
+  // A local with the type `missing` or `nothing` (`let answer = missing`)
+  // can hold no other value, so a value of a settled type is refused
+  // (CE-3156). `let answer: integer = missing` states the type to come. The
+  // type in the error is the one that the message proposes to declare.
+  if (local.type.type === 'missing' || local.type.type === 'nothing') {
+    const t = valueType.type;
+    const named = t === 'integer' || t === 'rational' || t === 'real';
+    return ce.error([
+      'assignment-type-mismatch',
+      name,
+      local.type.toString(),
+      ce.type(named ? t : widenLocalType(ce, t)).toString(),
+    ]);
+  }
+  if (open(local.type)) return undefined;
   const declared =
     isDeclaredLocal(local) || local._fixedInitializationType === true;
   const target = declared
@@ -8953,9 +8981,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return applyCellsValue(engine, before, results, numericApproximation);
         }
         if (before !== undefined) return before;
+        // An argument that is a finite lazy collection with an effect is
+        // listed, as for a named function (CE-3190).
         const result = apply(
           ops[0],
-          ops.slice(1),
+          listedHostArguments(
+            engine,
+            ops.slice(1),
+            numericApproximation === true,
+            true
+          ),
           applyApplicationOptions(engine, ops, expression, numericApproximation)
         );
         // A closed form that is `0/0` at the point: the value from the series.
@@ -9014,7 +9049,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // With `awaitStatements`, `apply()` answers a `Promise` for a
         // function literal or a composition, and an expression when it
         // declines to await (an argument with a free symbol).
-        const result = await apply(ops[0], ops.slice(1), {
+        const args = listedHostArguments(
+          engine,
+          ops.slice(1),
+          numericApproximation === true,
+          true
+        );
+        const result = await apply(ops[0], args, {
           ...awaitedOperandOptions(options),
           ...applyApplicationOptions(
             engine,

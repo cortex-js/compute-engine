@@ -310,9 +310,9 @@ describe('CE-1602 EAGER APPLY COLLECTION WALK', () => {
     expect(calls()).toBe(2);
   });
 
-  test('a callback bound whole reads the state before the source is drained', () => {
-    // `j` binds the lazy `Map` whole: the body reads `L` (`Count([0])`
-    // is 0) before the elements of the `Map` are computed.
+  test('a source with an effect is drained before the body reads the state', () => {
+    // `j` binds the lazy `Map` whole. Its callback has an effect, so the call
+    // lists it (CE-3190) before the body reads `L`, which is then `[30]`.
     const { ce, calls } = engine();
     const writes: number[] = [];
     ce.assign('L', list(ce, [0]));
@@ -338,7 +338,7 @@ describe('CE-1602 EAGER APPLY COLLECTION WALK', () => {
         ['Range', 1, 3],
       ],
     ]);
-    expect(expr.evaluate().json).toEqual(['List', 1, 2, 3]);
+    expect(expr.evaluate().json).toEqual(['List', 31, 32, 33]);
     expect(writes).toEqual([1, 2, 3]);
     expect(calls()).toBe(1);
   });

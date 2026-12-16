@@ -231,7 +231,9 @@ Those passages are kept as history.
 
 1. **`Indeterminate` is not a value.** The exact route gives `NaN` for a
    form that has no value, as `.N()` and every compiled target do: `0/0`,
-   `∞ − ∞`, `0^0`, `Mod(5, 0)` and `Variance([3])` are `NaN`. An operator
+   `∞ − ∞`, `Mod(5, 0)` and `Variance([3])` are `NaN`. (`0^0` was one of
+   these forms; it is `1` since the user decision of 2026-12-15, see
+   "Zero to the power zero" below.) An operator
    over `NaN` gives `NaN`: `Mean([1, 0/0])` and `Max(1, 0/0)` are `NaN`.
    `NaN` keeps its IEEE behavior. The API has no `ce.Indeterminate`, no
    `Expression.isIndeterminate`, no `INDETERMINATE_VALUE` and no
@@ -881,7 +883,7 @@ also serves as the *absence* marker inside numeric domains.
 **A form with no value is `NaN` on every route** (user decision of
 2026-11-02, "One static error, one dynamic non-value per domain", above).
 The exact route answers `NaN` for a form that has no value: `0/0`, `∞/∞`,
-`0·∞`, `∞ − ∞`, `0^0`, `∞^0`, `1^∞`, `(−1)^±∞`, `Mod(x, 0)`,
+`0·∞`, `∞ − ∞`, `∞^0`, `1^∞`, `(−1)^±∞`, `Mod(x, 0)`,
 `Remainder(x, 0)`, `Fract(±∞)`, `Log(1, 1)`, a special function at an
 infinite point where it has no limit (`Gamma(−∞)`), the sample variance and
 standard deviation of one datum (`Variance([5])`), and the skewness and
@@ -895,6 +897,24 @@ compared with 1 after it is rounded to the working precision, so a base
 closer to 1 than that precision can show is read as `1`: at
 `ce.precision = 21`, with `x := (10^{100} + 1)/10^{100}`, `x^∞` evaluates
 to `+∞` but its `.N()` is `NaN`. A pole stays `~oo` (`5/0`, `Gamma(0)`).
+
+**Zero to the power zero** (user decision of 2026-12-15, CE-3146). A
+finite base to the power 0 is `1` on every route, `0^0` included: at
+canonicalization, under `evaluate()`, `.N()` and `simplify()`, over a
+list (`[0, 1, 2]^0` is `[1, 1, 1]`), in a residue (`Mod(0^0, 5)` is `1`)
+and on every compile target. This holds for an exact `0`, for `0.0` and
+`-0.0`, for a complex 0, for a variable or a constant whose value is 0,
+and for an exponent known only at run time: compiled JavaScript cannot tell
+`0` from `0.0`, and a power series written from `k = 0` (`Σ x^k/k!`) or
+the row `[t^j for j in 0..n]` of a Vandermonde matrix must have its first
+term `1` at 0. `∞^0`, `NaN^0`, `1^∞`, `0^{-1}` (`~oo`) and a base whose
+finiteness is not known (it keeps its power) do not change. `Root(0, ±∞)`
+stays `NaN`: the exponent `1/n` is a limit there, and `0^{1/n}` is 0 for
+every finite `n`. `Limit` does not read this value: in a limit, `0^0` is an
+indeterminate form (`x^x` at `0⁺` is 1, `0^x` at `0⁺` is 0), and a limit
+that does not exist is `NaN`. On `interval-js`, `x^0` is `[1, 1]` for every
+base box, and the point base `0` with an exponent box `[0, d]` is a
+`singular` jump enclosed by `[0, 1]` (`docs/COMPILATION-MODEL.md`).
 
 **`Missing` — the position-preserving absent datum.** For non-numeric
 domains, "there is no element there" is answered by the `Missing` symbol

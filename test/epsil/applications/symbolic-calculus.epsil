@@ -21,9 +21,8 @@ let passed = 0
 let failures = []
 let called = 0 // every call of a check helper, counted on entry
 
-// workaround: an `if` whose condition stays undecided (`2x == 3x`) stays an
-// inert expression and runs neither branch, so a check would vanish with no
-// diagnostic (CE-3078). `isTrue` decides every test.
+// An `if` whose condition stays undecided (`2x == 3x`) is an error, which
+// would end the check. `isTrue` decides every test.
 function check(name: string, actual, expected) scope console {
   called = called + 1
   if isTrue(actual == expected) {

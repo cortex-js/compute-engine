@@ -506,6 +506,8 @@ export class Product {
             this.mul(this.engine.ComplexInfinity, [1, 1], inversePower);
             return;
           }
+          // A zero exponent makes the factor `0^0`, which is `1`.
+          if (isZero(exp)) return;
           // infinity * 0 -> NaN (indeterminate form). The unsigned complex
           // infinity counts too. Canonical sorting places `~oo` before the
           // zero, so `Multiply(~oo, 0)` — and with it every broadcast
@@ -523,10 +525,10 @@ export class Product {
             return;
           }
           // A float `0` absorbs the product and keeps it a float: `0.0·x`
-          // is the float `0`. A zero exponent is the indeterminate form `0^0`.
+          // is the float `0`.
           this.coefficient =
-            isZero(exp) || !isNumber(term) || term.isExact
-              ? this.engine._numericValue(isZero(exp) ? NaN : 0)
+            !isNumber(term) || term.isExact
+              ? this.engine._numericValue(0)
               : this.engine._numericValue(num);
           return;
         }
@@ -738,11 +740,10 @@ export class Product {
     // (isLiteral for the value-independent folds. `.isSame()` is strictly
     // syntactic, so the `isSame(0) === false` guard admits ANY non-literal
     // base to the x^0 → 1 fold — a generic-symbol fold like x/x → 1: `z^0`
-    // canonicalizes to 1 even while `z := 0`. Only the literal `0^0` falls
-    // through and canonicalizes to NaN.)
+    // canonicalizes to 1, and so does `0^0`.)
     // A constant symbol whose value may be zero is not a generic symbol
-    // (`isConstantThatMayBeZero()`): with `c` a constant of value 0, `c^0` is
-    // `0^0`. The factor is the canonical power: `NaN` when the value is the
+    // (`isConstantThatMayBeZero()`): its value may be infinite, and `∞^0` is
+    // `NaN`. The factor is the canonical power: `1` when the value is the
     // number 0, and otherwise the power, kept as one term.
     // An exact 1 is dropped at any exponent: `exp` is a rational, and 1 to a
     // rational power is 1. The numerator of `(1/x)^2` reaches here as `1`
@@ -758,8 +759,8 @@ export class Product {
       return;
     }
     if (isLiteral(term, 0)) {
-      if (exp && isZero(exp)) this.coefficient = this.engine._numericValue(NaN);
-      else this.coefficient = this.engine._numericValue(0);
+      // `0^0` is `1`: the factor is dropped.
+      if (!(exp && isZero(exp))) this.coefficient = this.engine._numericValue(0);
       return;
     }
 
@@ -1820,7 +1821,7 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
   //   would report is being swallowed — the carrier
   //   `(complex | infinity, (complex | infinity)+)` has no off-carrier
   //   point at all. `canonicalPower` keeps the analogous in-carrier folds
-  //   (`0^0`, `1^∞`) for the same reason; what it had to stop folding was
+  //   (`1^∞`, `∞^0`) for the same reason; what it had to stop folding was
   //   the OFF-carrier points, which do carry an error.
   // - The fold is SHARPER. `Divide` declares the top numeric result
   //   `number` (the compiled lanes' kind preservation relies on it), and

@@ -486,6 +486,11 @@ actually produced. A view created inside a frame but materialized after the
 frame has exited draws from whatever frame is active at that later moment. This
 is dynamic scoping applied consistently, not a defect.
 
+An assignment statement (`Assign`, `Declare` with a value, an Epsil `let`
+or `=`) and a call of a function of the program are materializations: a
+finite view whose body has an effect (a draw among them) is listed there,
+so it draws once, at the statement or the call (CE-3190).
+
 A caller who wants framed values therefore **materializes inside the frame**:
 
 ```

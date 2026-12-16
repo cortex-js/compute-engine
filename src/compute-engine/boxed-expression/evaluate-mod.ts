@@ -199,15 +199,15 @@ export const subtractModHook: ModHook = (ops, m, { mod }) => {
 };
 
 /**
- * `Power(b, e)` for an exact positive integer `e`, by square-and-multiply on
- * the residue of `b`. `e` is evaluated before `b` is read, and a negative or
- * non-integer exponent declines. So does `e = 0`: `0^0` is `NaN`, and a residue
- * of 0 does not tell a zero base from a multiple of the modulus.
+ * `Power(b, e)` for an exact non-negative integer `e`, by square-and-multiply
+ * on the residue of `b`. `e` is evaluated before `b` is read, and a negative
+ * or non-integer exponent declines. `e = 0` gives the residue of `1`, also
+ * for a zero base: `0^0` is `1`.
  */
 export const powerModHook: ModHook = ([b, e], m, { mod }) => {
   if (b === undefined || e === undefined) return undefined;
   const exponent = exactIntegerValueOf(e);
-  if (exponent === undefined || exponent <= 0n) return undefined;
+  if (exponent === undefined || exponent < 0n) return undefined;
   const r = mod(b);
   return r === undefined ? undefined : modPow(r, exponent, m);
 };

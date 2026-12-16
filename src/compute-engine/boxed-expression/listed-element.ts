@@ -496,17 +496,29 @@ export function listedLiteralElements(
  * listed by the rules of `listedElement()`: a nested `Range` stays a range.
  * Under a numeric approximation, a listed argument is approximated, as an
  * element of a list literal is (`listedLiteralElements()`).
+ *
+ * With `effectsOnly`, the arguments of a call of a function of the program
+ * (a function literal, a function of several clauses), only an argument
+ * that has an effect (`hasListingEffect()`) is listed, an indexed one or a
+ * set: the function reads its parameter as one value, so the effects of
+ * its elements happen once, at the call, and not again at each read in the
+ * body (CE-3190). An argument with no effect stays lazy.
  */
 export function listedHostArguments(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
-  numericApproximation: boolean
+  numericApproximation: boolean,
+  effectsOnly = false
 ): ReadonlyArray<Expression> {
   let result: Expression[] | undefined;
   for (let i = 0; i < ops.length; i++) {
     const x = ops[i];
     let listed = x;
-    if (x.isValid && x.isLazyCollection && x.isIndexedCollection === true) {
+    if (
+      x.isValid &&
+      x.isLazyCollection &&
+      (effectsOnly ? hasListingEffect(x) : x.isIndexedCollection === true)
+    ) {
       const budget = { used: 0, max: ce.maxCollectionSize };
       listed = listedElement(ce, x, budget, true, false, true);
       if (listed !== x && numericApproximation)
@@ -516,6 +528,24 @@ export function listedHostArguments(
     if (result !== undefined) result.push(listed);
   }
   return result ?? ops;
+}
+
+/**
+ * Whether the lazy collection `x` has an effect that a computation of its
+ * elements makes again at each read: its function assigns a variable
+ * outside itself, prints, draws a random number, or calls a function that
+ * does. Such a collection is listed when it is assigned
+ * (`listedAssignedValue()` of `library/core.ts`) or passed to a function of
+ * the program (`listedHostArguments()`), so that its effects happen once
+ * (CE-3190).
+ *
+ * The effects of the node (`isPure`) are cached on it, so a collection with
+ * no effect costs that read only. A node that is not pure is checked again
+ * by `isTransitivelyPure()`, which accepts the writes of a function that
+ * stay in its call.
+ */
+export function hasListingEffect(x: Expression): boolean {
+  return x.isPure !== true && !isTransitivelyPure(x);
 }
 
 /**

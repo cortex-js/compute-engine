@@ -702,7 +702,7 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
     // literal operand takes the same delegation: `Root(x, n)` is
     // `Power(x, 1/n)` at every point (ruled 2026-09-01), and the evaluate
     // route folds those exact values (`Root(2, ±∞) = 1`, `Root(0, +∞) =
-    // 0^0 = NaN`, `Root(+∞, +∞) = NaN`, `Root(~oo, 3) = ~oo`) — the
+    // NaN`, `Root(+∞, +∞) = NaN`, `Root(~oo, 3) = ~oo`) — the
     // hand-written arms this rule used to keep for them had drifted.
     if (
       isNumber(arg) &&
@@ -1175,7 +1175,7 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
     }
 
     // 0^x -> 0 when x is positive (including symbolic like π)
-    // Note: 0^0 = NaN and 0^(-x) = ComplexInfinity are handled elsewhere
+    // Note: 0^0 = 1 and 0^(-x) = ComplexInfinity are handled elsewhere
     // A float base or exponent (`0.0^x`, `0^{2.5}`) gives the float `0`, as
     // `canonicalPower` does for a number exponent.
     if (base.isSame(0) && exp.isPositive === true) {

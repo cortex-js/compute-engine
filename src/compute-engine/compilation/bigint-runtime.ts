@@ -7,7 +7,7 @@
  * calls them.
  *
  * Each helper takes and returns `bigint` values. A value that is not finite
- * (a "pole": `n!` at `n < 0`, a division by zero, `0^0`) has no `bigint`
+ * (a "pole": `n!` at `n < 0`, a division by zero, `0^{-1}`) has no `bigint`
  * form, so the helper throws a `NonFiniteValue` that carries the `number`
  * the double mode gives for it: `Infinity` for the interpreter's `~oo`, and
  * `NaN` for its `NaN`. The compiled entry catches it and returns
@@ -111,17 +111,14 @@ export function bremainder(a: bigint, b: bigint): bigint {
 // ---------------------------------------------------------------------------
 
 /**
- * `a^e` for `e ≥ 0`. `0^0` is a pole carrying `NaN`. A base of absolute
+ * `a^e` for `e ≥ 0`. `0^0` is `1n`. A base of absolute
  * value 1 or less has no size limit (`1^(10^7)` is `1n`). A negative
  * exponent is accepted for a base `±1` only; for a base `0` it is a pole
  * carrying `Infinity`, and for any other base the value is not an integer,
  * which throws a `RangeError`.
  */
 export function bpow(a: bigint, e: bigint): bigint {
-  if (e === 0n) {
-    if (a === 0n) throw new NonFiniteValue(NaN);
-    return 1n;
-  }
+  if (e === 0n) return 1n;
   if (a === 0n) {
     if (e < 0n) throw new NonFiniteValue(Infinity);
     return 0n;

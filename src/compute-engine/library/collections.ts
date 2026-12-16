@@ -207,6 +207,7 @@ import {
 import { admissionOf } from '../boxed-expression/value-membership.js';
 import { DISPLAY_MATERIALIZATION } from '../boxed-expression/abstract-boxed-expression.js';
 import {
+  errorValue,
   failedCellError,
   firstFailedElementError,
   isInvalidNonCollection,
@@ -394,7 +395,6 @@ import {
   isFreeCallHead,
   freeBinding,
 } from '../boxed-expression/type-guards.js';
-import { errorValue } from '../boxed-expression/error-value.js';
 import { BUILT_IN_FUNCTION_MEMBERS } from '../boxed-expression/definition-guards.js';
 import type { BoxedArray } from '../boxed-expression/boxed-array.js';
 import { widenValueTypes } from '../../common/type/widen-value.js';

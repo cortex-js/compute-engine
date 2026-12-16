@@ -2,6 +2,60 @@
 
 ### Behavior Changes
 
+- **`0^0` is `1`** (CE-3146). A finite base to the power 0 is `1`, the base 0
+  included, on every route: canonicalization, `evaluate()`, `.N()`,
+  `simplify()`, a list (`[0, 1, 2]^0` is `[1, 1, 1]`), `Mod`, and every compile
+  target. It was `NaN`, while `t^0` with `t` a variable was already `1`, so in
+  Epsil `(0^0, [t^0 for t in 0..2], (0..2)^0)` was `(NaN, [1,1,1], [NaN,1,1])`
+  and is now `(1, [1,1,1], [1,1,1])`. A power series or a polynomial written
+  from the term of degree 0 now has its value at 0: `\sum_{k=0}^{3} x^k/k!` at
+  `x = 0` is `1`, and the derivative `y·x^{y−1}` of `x^y` at `x = 0`, `y = 1` is
+  `1` in compiled code too. `0.0^0`, `0^{0.0}` (the float `1`) and a constant
+  of value 0 follow the same rule. `∞^0`, `NaN^0` and `1^∞` stay `NaN`,
+  `0^{-1}` stays `~oo`, a base that holds a constant of value 0 and is not
+  finite (`(1/z)^0`) is `NaN`, and `Root(0, ∞)` stays `NaN`. A symbol whose
+  value is `+∞`, `−∞` or `~oo`, to the power 0, is now `NaN` under
+  `evaluate()` and `.N()`; it was `1`. `Limit` does not
+  use the value: in a limit, `0^0` is an indeterminate form, so the limit of
+  `0^x` at `0⁺` is still `0`. On `interval-js`, `x^0` is `[1, 1]` for every
+  base box, and the point base `0` with an exponent box `[0, d]` is a
+  `singular` jump with the enclosure `[0, 1]`.
+
+- **Epsil: an `if` statement whose condition is neither true nor false is an
+  error** (CE-3078). With `let n = 0`, `if m > 0 { n = 1 } else { n = 2 }`
+  ran neither branch and gave no diagnostic; it now gives an
+  `incompatible-type` error at the condition, as the condition of a `while`
+  does. An `if` is a statement when its value is discarded, or when it is the
+  last statement of a block, function body or program and one of its
+  branches assigns or stores into a variable that outlives the block that the
+  `if` ends, prints, calls a function that changes a variable outside it, or
+  runs `break` or `continue`. A loop body is a block of its own: in
+  `function total(xs, m) { let s = 0; for x in xs { if x > m { s = s + x } }; s }`,
+  `total([1, 2, 3], q)` was `0` and is now the error. An `else if` chain names
+  the condition that is undecided. An `if` used as a value (an initializer, an
+  operand, an argument, the last statement when its branches give values,
+  also after an assignment to a variable that the block declares,
+  `{ k = k + 1; k }`) and the conditional expression `a if c else b` stay
+  symbolic, as does the `If` of MathJSON and LaTeX.
+
+- **Epsil: a lazy collection with an effect is computed once when it is
+  assigned or passed to a function** (CE-3190). A finite comprehension or `map`
+  whose function assigns a variable outside itself, prints, draws a random
+  number, or calls a function that does, is now listed at the `let`, the `=`
+  or the call, so its effects happen once, there. With
+  `function bump(x) scope { c = c + 1; c }`,
+  `let a = [bump(k) for k in 1..3]` followed by `(sum(a), sum(a), c)` gave
+  `(6, 15, 6)`; it is now `(6, 6, 3)`. A function that reads its parameter
+  twice, `function two(xs) { (listFrom(xs), listFrom(xs)) }`, gave
+  `([1, 2, 3], [4, 5, 6])` for `two(map(bump, 1..3))`; it is now
+  `([1, 2, 3], [1, 2, 3])`. Each row of a nested comprehension, and the value
+  of each call of a function that returns such a collection, is computed
+  separately: `[[random() for i in 1..2] for j in 1..2]` has two different
+  rows. A comprehension over a list that has an effect,
+  `[x for x in [random() for i in 1..5] if x > 0.5]`, stayed symbolic, also
+  when it was assigned; it now gives its elements. A collection with no
+  effect, and one with no last element, stay lazy.
+
 - **The quantile of a list of data is now the one of numpy, R and Julia**
   (CE-3082). `Quantile` of data interpolates linearly between two sorted data
   (method 7 of Hyndman and Fan): `Quantile([1, 2, 3, 4], [0.1, 0.5, 0.9])` was
@@ -65,7 +119,24 @@
 - **Epsil: a unit literal can have a group of units after the slash**:
   `8.314 J/(mol*K)`.
 
+- **Epsil: an infix operator may touch a following prefix `-` or `!`**
+  (CE-3132). `10^-3`, `x=-1`, `a==-1`, `2*-3`, `0..-1` and `p&&!q` were syntax
+  errors (``Unexpected symbol `^-` ``); they now parse as `10 ^ -3`, `x = -1`,
+  and so on, with the precedence of the spaced form (`2^-x^2` is
+  `2 ^ -(x^2)`). A run of operator characters that is an operator keeps its
+  meaning (`->`, `=>`, `!=`), and `i--` keeps its diagnostic. `a<-1` is now
+  the comparison `a < -1`.
+
 ### Resolved Issues
+
+- **Epsil: an assignment to a variable that started as `missing` or `nothing`
+  with no type is reported before the program runs** (CE-3156). With
+  `let answer = missing`, a later `answer = n` gave ``Expected `missing`, got
+  `3` `` when the program ran, at the line of the call, and `epsil check`
+  reported nothing. The error is now at the assignment, also in `epsil check`,
+  and it gives the declaration to write: `let answer: integer = missing`. When
+  the type of the value is known only at run time (a parameter with no type),
+  the error is still at the call, with the same text.
 
 - **An Epsil pattern with three terms matches a sum of three terms**
   (CE-3172). `match x + y + z { a + b + c => [a, b, c]; _ => [] }` gave `[]`:

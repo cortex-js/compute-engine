@@ -246,6 +246,7 @@ import {
   getMatchPlan,
 } from '../boxed-expression/match-dispatch.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { hasListingEffect } from '../boxed-expression/listed-element.js';
 import { readsApproximatedParameter } from '../boxed-expression/constraint-subject.js';
 import {
   evaluateChainForCondition,
@@ -8160,10 +8161,23 @@ function* comprehensionStream(
         return;
       }
       if (indexNames.length > 0) subs = frame.subs(indexNames);
-      const value =
+      let value =
         subs !== undefined && r.value.has(indexNames)
           ? substituteBinderValues(r.value, subs, () => scope)
           : r.value;
+      // A body that is a lazy collection with an effect, and that reads no
+      // index (`[[bump(i) for i in 1..2] for j in 1..2]`), evaluates to
+      // itself: the same instance for each element, with one element memo
+      // and one draw set. Each element is a new evaluation of the body, so
+      // it gets its own instance, and its effects happen for each element
+      // (CE-3190).
+      if (
+        value === body &&
+        isFunction(value) &&
+        value.isLazyCollection &&
+        hasListingEffect(value)
+      )
+        value = ce._fn(value.operator, value.ops, { scope: value.localScope });
       carryLazyViewContexts(r.value, value);
       yield value;
     }
@@ -8615,6 +8629,15 @@ function comprehensionIsFinite(expr: Expression): boolean | undefined {
         if (shape !== undefined) {
           finite = true;
           valuesFinite = shape.valuesFinite;
+        } else if (
+          domain.isLazyCollection &&
+          domain.isFiniteCollection === true
+        ) {
+          // A lazy collection as written (`[bump(i) for i in 1..3]`): its
+          // finiteness is read from its form, which runs no user code
+          // either (CE-3190).
+          finite = true;
+          valuesFinite = collectionHoldsFiniteReals(domain);
         }
       } else {
         const coll = domain.evaluate();

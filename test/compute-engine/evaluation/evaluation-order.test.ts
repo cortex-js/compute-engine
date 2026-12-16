@@ -391,12 +391,20 @@ for y in Filter([1, 2, 3], (x) => mark(x) > 1) { s = s * 10 + y }
   test('a LAZY `Map` only runs the callback for the elements that are forced', () => {
     expect(
       run(
+        `let a = Map((x) => mark(x) + 1, [1, 2, 3])[2]
+(a, log)`,
+        ''
+      )
+    ).toBe('(3, 2)');
+    // The callback has an effect, so an assignment lists the `Map` (CE-3190).
+    expect(
+      run(
         `let m = Map((x) => mark(x) + 1, [1, 2, 3])
 let a = m[2]
 (a, log)`,
         ''
       )
-    ).toBe('(3, 2)');
+    ).toBe('(3, 123)');
   });
 
   test('`Take` of a lazy `Map` over a long range forces only the taken prefix', () => {

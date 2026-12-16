@@ -375,19 +375,15 @@ function stepSection(s: biquad, d: delays, v) {
 /// scipy.signal.sosfilt: each sample flows through every section in turn.
 function sosfilt(sections: list, x: list) -> list {
   let state = [delays(s1: 0, s2: 0) for _ in sections]
-  // workaround: a comprehension with effects stays lazy and runs again at
-  // each read of its result, so the samples are collected in a loop (CE-3190)
-  let out = []
-  for u in x {
-    out = [
-      ...out,
-      reduce(
-        1..length(sections),
-        (v, k) => stepSection(sections[k], state[k], v),
-        u,
-      ),
-    ]
-  }
+  // The assignment computes the samples once, in order
+  let out = [
+    reduce(
+      1..length(sections),
+      (v, k) => stepSection(sections[k], state[k], v),
+      u,
+    )
+    for u in x
+  ]
   out
 }
 

@@ -216,14 +216,13 @@ export function simplifyInfinity(x: Expression): RuleStep | undefined {
         return { value: ce.NaN, because: 'inf^0 -> NaN' };
       }
 
-      // x^0 -> 1 when x is not zero and finite. A float exponent `0.0` (or
-      // a float base) gives the float `1`, as `pow()` does for `y^{0.0}`.
-      // Not for a constant whose value may be zero
-      // (`isConstantThatMayBeZero()`): `z^0` with `z` a constant of value 0
-      // is `0^0`.
+      // x^0 -> 1 when x is finite, 0 included (`0^0` is `1`). A float
+      // exponent `0.0` (or a float base) gives the float `1`, as `pow()`
+      // does for `y^{0.0}`. Not for a base that holds a constant whose value
+      // may be zero (`isConstantThatMayBeZero()`): with `z` a constant of
+      // value 0, `(1/z)^0` is `(~∞)^0`, which is `NaN`.
       if (
         exp.isSame(0) &&
-        base.isSame(0) === false &&
         base.isFinite === true &&
         !isConstantThatMayBeZero(base)
       ) {

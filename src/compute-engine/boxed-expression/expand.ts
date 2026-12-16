@@ -153,9 +153,9 @@ function expandPower(base: Expression, exp: number): Expression | null {
     const expr = expandPower(base, -exp);
     return expr ? expr.inv() : null;
   }
-  // A constant symbol whose value may be zero keeps the power
-  // (`isConstantThatMayBeZero()`): `z^0` with `z` a constant of value 0 is
-  // `0^0`.
+  // A base that holds a constant symbol whose value may be zero keeps the
+  // power (`isConstantThatMayBeZero()`): with `z` a constant of value 0,
+  // `(1/z)^0` is `(~∞)^0`, which is `NaN`, not `1`.
   if (exp === 0) return isConstantThatMayBeZero(base) ? null : ce.One;
   if (exp === 1) return expand(base);
   if (isFunction(base, 'Negate')) {

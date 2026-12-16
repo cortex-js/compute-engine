@@ -427,7 +427,7 @@ part (`∞ + i`) types `infinity`. Every spelling of the same value — the
 finiteness promise; NaN answers `false` to it.
 
 Two non-finite results are kept apart. A pole is `~oo` (`5/0`, `Gamma(0)`). A
-form with no value (`0/0`, `0·∞`, `∞ − ∞`, `0^0`, `Mod(5, 0)`) and a
+form with no value (`0/0`, `0·∞`, `∞ − ∞`, `∞^0`, `Mod(5, 0)`) and a
 floating-point failure (`0.0/0.0`) are `NaN`, on the exact route, under `.N()`
 and in every compiled target. `Indeterminate` is an input spelling of `NaN`
 only (user decision of 2026-11-02, `docs/ERROR-MODEL.md`, "One static error,

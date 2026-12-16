@@ -287,7 +287,6 @@ check(
 )
 // Monotone data gives a monotone interpolant: no overshoot on a fine grid.
 let fine = [hermite(px, py, pd, t) for t in Range(0, 5, 1 / 10)]
-// workaround (CE-3132): `fine[2..-1]` lexes `..-` as one symbol, and `2 .. -1` is an empty range
 check(
   "pchip monotone",
   count([fine[k + 1] - fine[k] < 0 for k in 1..length(fine) - 1], b => b),
@@ -331,8 +330,7 @@ let chebErr = max(
   )
 )
 let equi = N(Range(-1, 1, 1 / 8))
-// workaround (CE-3190): without listFrom the weights are recomputed at every use (8 s instead of 0.5 s)
-let equiWeights = listFrom(generalWeights(equi))
+let equiWeights = generalWeights(equi)
 let equiErr = max(
   abs(
     [barycentric(equi, runge(equi), equiWeights, t) for t in grid] - runge(grid)
@@ -355,8 +353,7 @@ horner(cs: list, t) = reduce(reverse(cs), (acc, c) => acc * t + c, 0)
 /// Coefficients c0..cd minimizing Σ (y - p(x))², by the normal equations
 /// (VᵀV) c = Vᵀy on exact data.
 function polyfit(xs: list, ys: list, degree: integer) -> list {
-  // workaround (CE-3146): t^j is NaN at t = 0, j = 0 (0^0), so the column of ones is explicit
-  let V = [[1, ...[t^j for j in 1..degree]] for t in xs]
+  let V = [[t^j for j in 0..degree] for t in xs]
   let Vt = transpose(V)
   linearSolve(matrixMultiply(Vt, V), matrixMultiply(Vt, ys))
 }

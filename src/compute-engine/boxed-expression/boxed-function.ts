@@ -195,7 +195,10 @@ import {
   producesKeyed,
   producesSet,
 } from './listed-element.js';
-import { isHostFunctionDefinition } from './definition-guards.js';
+import {
+  isHostFunctionDefinition,
+  isProgramFunctionDefinition,
+} from './definition-guards.js';
 import {
   MAX_SIZE_EAGER_COLLECTION,
   broadcastLengthMismatch,
@@ -11565,10 +11568,14 @@ export class BoxedFunction
       }
       // A function of the host receives the `List` of each argument that is
       // a finite lazy indexed collection, as compiled code passes it
-      // (`listedHostArguments()`, CE-1807).
+      // (`listedHostArguments()`, CE-1807). A function of the program
+      // receives the `List` of each argument that has an effect, so that the
+      // effect happens once, at the call (CE-3190).
       const hostOperands = isHostFunctionDefinition(def)
         ? listedHostArguments(this.engine, tail, numericApproximation)
-        : tail;
+        : isProgramFunctionDefinition(def)
+          ? listedHostArguments(this.engine, tail, numericApproximation, true)
+          : tail;
       if (
         this.engine.strict &&
         def.lazy !== true &&
@@ -12996,10 +13003,13 @@ export class BoxedFunction
       }
       // A function of the host receives the `List` of each argument that is
       // a finite lazy indexed collection, as on the synchronous route; so
-      // does one that has only an `evaluateAsync` handler.
+      // does one that has only an `evaluateAsync` handler. A function of the
+      // program receives the `List` of each argument that has an effect.
       const hostOperands = isHostFunctionDefinition(def, true)
         ? listedHostArguments(this.engine, tail, numericApproximation)
-        : tail;
+        : isProgramFunctionDefinition(def)
+          ? listedHostArguments(this.engine, tail, numericApproximation, true)
+          : tail;
       if (
         this.engine.strict &&
         def.lazy !== true &&
@@ -20796,9 +20806,16 @@ function applyFunctionLiteralWith(
       recordsWrittenArguments(expr.engine, options?.numericApproximation)
         ? exactArgumentSources(expr.engine, expr.ops)
         : undefined;
+    // An argument that is a finite lazy collection with an effect is
+    // listed, as for a function of the program (CE-3190).
     return apply(
       value,
-      ops,
+      listedHostArguments(
+        expr.engine,
+        ops,
+        options?.numericApproximation === true,
+        true
+      ),
       awaitBody
         ? { ...options, awaitStatements: true, arityFrame, exactSources }
         : { ...options, arityFrame, exactSources },
