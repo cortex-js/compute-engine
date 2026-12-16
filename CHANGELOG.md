@@ -196,6 +196,16 @@
 
 ### Resolved Issues
 
+- **A record or a tuple with a `NaN` component is accepted at a numeric
+  component of a parameter** (CE-3194). A `NaN` argument was accepted at a
+  `real` parameter, and a `NaN` element at a `list<real>` parameter, but
+  `function h(p: record{a: real}) { 1 }` refused `h({a: 0 / 0})` with
+  `incompatible-type`, also when the record came from a function declared to
+  return a `record{a: real}`. The call now gives `1`, and so does
+  `h((1, NaN))` for `h(p: tuple<real, real>)`. The other fields, the keys and
+  the length are still checked: `h({a: NaN, b: "x"})` for
+  `h(p: record{a: real, b: real})` stays an error.
+
 - **Epsil: a dictionary comprehension accepts a computed key `[key]`**
   (CE-3182). `{["a{k}"]: k for k in [1, 2]}` gave the error "Expected
   `string`, got `list<string^1>`". A key in brackets now has the meaning it

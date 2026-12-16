@@ -167,6 +167,15 @@ function first(xs: list<integer>) -> integer { xs[1] }
 first([1, NaN])   // 1
 ```
 
+The same holds for a field of a record and an element of a tuple: `{a: NaN}`
+is accepted at `record{a: real}`, and `(1, NaN)` at `tuple<real, real>`. The
+other fields and elements are still checked.
+
+```epsil
+function f(p: record{a: real}) { p.a + 1 }
+f({a: 0 / 0})   // NaN
+```
+
 A **return** annotation (`-> integer`) is recorded in the function's
 signature and shown by `about`. The value that a call returns is checked
 against it, and a value of another type is an `incompatible-type` error:

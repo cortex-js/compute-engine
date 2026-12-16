@@ -159,7 +159,7 @@ import { isErrorTypedOperand } from './boxed-expression/error-typed-operand.js';
 import { assignedNamesOf } from './boxed-expression/type-test-narrowing.js';
 import {
   acceptsAbsentOrNaNValueAt,
-  hasPointArm,
+  hasRecordOrTupleArm,
   pointArity,
 } from './collection-utils.js';
 import {
@@ -11616,14 +11616,16 @@ function makeLambda(
     if (t !== undefined && isSubtype(t, 'number')) acc.push(i);
     return acc;
   }, []);
-  /** The type of each parameter annotated as a point, or as a union with a
-   * point arm (`hasPointArm()`), where a `NaN` point of the arity of a
-   * point arm is accepted (`acceptsNaNPointAt()`): at
-   * `tuple<real, real> | string`, the point `(NaN, NaN)` is accepted. */
-  const pointParamTypes = new Map<number, Type>();
-  slotTypes.forEach((t, i) => {
-    if (t !== undefined && hasPointArm(t)) pointParamTypes.set(i, t);
-  });
+  /** Whether a parameter is annotated as a record or a tuple, or as a union
+   * with such an arm (`hasRecordOrTupleArm()`). A `NaN` point of the arity
+   * of a point arm is accepted there (`acceptsNaNPointAt()`): at
+   * `tuple<real, real> | string`, the point `(NaN, NaN)` is accepted. So is
+   * a record or a tuple with a `NaN` or absent component at a numeric
+   * component of the annotation (`acceptsAbsentOrNaNTypeAt()`): at
+   * `record{a: real}`, the record `{a: NaN}` is accepted. */
+  const hasComponentParam = slotTypes.some(
+    (t) => t !== undefined && hasRecordOrTupleArm(t)
+  );
   /** The parameters where `Missing` makes the call `Missing`: the numeric
    * parameters and the parameters annotated as a point. */
   const absentResultParamIndexes = slotTypes.reduce<number[]>((acc, t, i) => {
@@ -11635,15 +11637,15 @@ function makeLambda(
     return acc;
   }, []);
   /** `t` with the slot of each numeric parameter whose argument in `values`
-   * is `NaN` or `Missing`, and of each point parameter whose argument is a
-   * `NaN` point, widened to `any`, so that the validation accepts that
-   * value. */
+   * is `NaN` or `Missing`, of each point parameter whose argument is a
+   * `NaN` point, and of each record or tuple parameter whose argument has a
+   * `NaN` or absent component that the annotation accepts, widened to
+   * `any`, so that the validation accepts that value. */
   const acceptNaNAtNumericParams = (
     t: Type,
     values: ReadonlyArray<Expression>
   ): Type => {
-    if (numericParamIndexes.length === 0 && pointParamTypes.size === 0)
-      return t;
+    if (numericParamIndexes.length === 0 && !hasComponentParam) return t;
     if (typeof t === 'string' || t.kind !== 'signature') return t;
     // Slot `i` of `optArgs` (the parameters with a default value) is the
     // parameter at position `args.length + i`.
