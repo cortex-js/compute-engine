@@ -196,6 +196,16 @@
 
 ### Resolved Issues
 
+- **A stored `if` that waits for a value reads a variable after it changes
+  it** (CE-3216). With `m` free, `let n = 0` then
+  `let y = if m > 0 { n = 7; n } else { 0 }` stored
+  `If(0 < m, {Assign(n, 7); 0}, {0})`: the read of `n` after the assignment
+  was replaced with `0`, the value of `n` at the store, and `AddTo` lost its
+  target the same way. After `ce.assign('m', 5)`, the value gave `0`; it now
+  gives `7`. A read that an assignment in the stored value can precede keeps
+  the name of the variable; the other reads still copy the value at the
+  store.
+
 - **Epsil: `epsil check` reports a plain value where a nominal type is
   declared** (CE-3196). With `type sp = record{n: integer}`, the function
   `function make(k: integer) -> sp { {n: k} }` gave an `incompatible-type`

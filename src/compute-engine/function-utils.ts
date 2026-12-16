@@ -5846,9 +5846,22 @@ export function resolveEscapingLambda(
  *   clause, which read the enclosing variable (`Sum(x, Limits(x, 1, x))`
  *   stores the upper bound `3`). A name bound by a binder stays bound in
  *   the binders nested in it.
- * - The target of a storing operator (`Assign`, `Declare`): a name, not a
- *   read, so `Hold(Assign(b, 4))` keeps `b`.
+ * - The target of a storing operator (`STORING_OPERATORS`: `Assign`,
+ *   `AddTo`, `Declare`): a name, not a read, so `Hold(Assign(b, 4))` keeps
+ *   `b`. The index of an element target is a read: `AddTo(At(L, k), 7)`
+ *   stores the value of `k`.
  * - A variable with no value, and any other symbol (a global, a constant).
+ * - A variable read where an assignment of it in the value can come first
+ *   (`namesWrittenBy()`): with `m` free,
+ *   `let y = if m > 0 { n = 7; n } else { n }` stores
+ *   `If(0 < m, Block(Assign(n, 7), n), <value of n>)`. Replacing the read
+ *   after the write would give the old value of `n` once the branch is
+ *   taken. An operator evaluates its operands in order, so a write comes
+ *   before the later operands only (the branches of an `If` after its
+ *   condition only, the value of a storing operator before its write); a
+ *   loop (`REPEATING_OPERATORS`, an operator with an index) keeps a name
+ *   that it writes in all its operands, because it evaluates a read again
+ *   after the write.
  * - A symbol bound to a constant definition that is not the binding of its
  *   name in the current scope: the library `Pi` in a result that the engine
  *   built (`Sum(1/n², n, 1, ∞)` is `π²/6`) inside a block whose local is
@@ -5872,6 +5885,10 @@ export function snapshotRunVariables(
 ): Expression {
   if ((!isFunction(value) && !isDictionary(value)) || value.isLazyCollection)
     return value;
+  const writesOf = namesWrittenBy();
+  // Not `writesOf(value)`: the writes in a `Hold` count for the later
+  // operands of its own operand.
+  const anyWrite = holdsStore(value);
   // A variable of the run is a parameter of a function literal, whose value
   // a call holds, or a binding of the scope of a list of statements
   // being run (`isStatementListScope`: a `Block`, a function body).
@@ -6018,17 +6035,89 @@ export function snapshotRunVariables(
       return new Set(shadowed ? [...shadowed, ...here] : here);
     };
     const ops = e.ops;
+    // A variable that a write can precede in operand `i` keeps its name
+    // there: with `If(c, Block(Assign(n, 7), n), 0)`, replacing the read of
+    // `n` and not the write gives the old value of `n` once the branch is
+    // taken. An operator of `IN_ORDER_OPERATORS` evaluates each operand at
+    // most once, in order, so a write precedes only the later operands; so
+    // does a storing operator (its value before its write), an operator that
+    // is not lazy and the call of a variable (all their operands before the
+    // function runs). A loop (`REPEATING_OPERATORS`) can evaluate an operand
+    // again after a write, so every name it writes keeps its name in each
+    // operand. Any other lazy operator can run one operand and not another
+    // (`Which`, `Match`): a write in one operand precedes no read of
+    // another, and the reads copy the value at the store.
+    const def = e.operatorDefinition;
+    const order =
+      IN_ORDER_OPERATORS.has(e.operator) ||
+      STORING_OPERATORS.has(e.operator) ||
+      e.valueDefinition !== undefined ||
+      (def !== undefined && !def.lazy)
+        ? 'in-order'
+        : REPEATING_OPERATORS.has(e.operator)
+          ? 'repeating'
+          : 'apart';
+    // `prefix[i]`: the writes of the operands before `i`, made in one pass.
+    let prefix: ReadonlySet<string>[] | undefined;
+    const writtenBefore = (i: number): ReadonlySet<string> => {
+      if (!anyWrite || order === 'apart') return NO_NAMES;
+      if (order === 'repeating') return writesOf(e);
+      if (prefix === undefined) {
+        prefix = [NO_NAMES];
+        for (let j = 0; j < ops.length; j++) {
+          const w = writesOf(ops[j]);
+          const last = prefix[j];
+          prefix.push(
+            w.size === 0 ? last : last.size === 0 ? w : new Set([...last, ...w])
+          );
+        }
+      }
+      // The branches of an `If` follow its condition, not each other.
+      return prefix[e.operator === 'If' ? Math.min(i, 1) : i];
+    };
+    const keep = (
+      names: ReadonlySet<string> | undefined,
+      written: ReadonlySet<string>
+    ): ReadonlySet<string> | undefined =>
+      written.size === 0 ? names : new Set([...(names ?? []), ...written]);
+    // The target of a storing operator: its name is not a read, and the
+    // index of an element target (the `k` of `AddTo(At(L, k), 7)`) is read
+    // before the write. Any other target is kept as is: the `n` of the
+    // sequence definition `Assign(Subscript(a, n), …)` is its own index.
+    const target = (
+      t: Expression,
+      names: ReadonlySet<string> | undefined
+    ): Expression => {
+      if (!isFunction(t, 'At') || t.nops === 0) return t;
+      const base = target(t.ops[0], names);
+      // The indices are read in order: a write in one precedes the next.
+      let seen = names;
+      const rest = t.ops.slice(1).map((o) => {
+        const r = walk(o, seen);
+        if (anyWrite) seen = keep(seen, writesOf(o));
+        return r;
+      });
+      if (base === t.ops[0] && rest.every((o, j) => o === t.ops[j + 1]))
+        return t;
+      return ce.function(t.operator, [base, ...rest], {
+        form: t.isCanonical ? 'canonical' : 'raw',
+      });
+    };
     const next = ops.map((op, i) => {
-      // The target of a storing operator is a name, not a read: in
-      // `Hold(Assign(b, 4))` the `b` stays `b`.
-      if (i === 0 && (e.operator === 'Assign' || e.operator === 'Declare'))
-        return op;
+      // `Hold(Assign(b, 4))` keeps `b`, and `AddTo(b, 4)` too.
+      if (i === 0 && STORING_OPERATORS.has(e.operator))
+        return target(op, shadowedIn(0));
+      const written = writtenBefore(i);
       const own = ownIndexClauseAt(e, i, binders);
       if (own !== undefined)
-        return mapOwnIndexClause(op, own, shadowed, shadowedIn(i), (o, s) =>
-          walk(o, s)
+        return mapOwnIndexClause(
+          op,
+          own,
+          keep(shadowed, written),
+          keep(shadowedIn(i), written),
+          (o, s) => walk(o, s)
         );
-      return walk(op, shadowedIn(i));
+      return walk(op, keep(shadowedIn(i), written));
     });
     const form = e.isCanonical
       ? 'canonical'
@@ -6616,6 +6705,107 @@ function mayWriteLocal(
     return visit(held(e.operator)) || e.ops.some(visit);
   };
   return visit(expr);
+}
+
+/** The operators that evaluate each operand at most once, in order. */
+const IN_ORDER_OPERATORS: ReadonlySet<string> = new Set([
+  'Block',
+  'If',
+  'Hold',
+]);
+
+/** The operators that can evaluate an operand more than once: a write in
+ * one evaluation precedes the reads of the next. */
+const REPEATING_OPERATORS: ReadonlySet<string> = new Set([
+  ...LOOP_OPERATORS,
+  'Repeat',
+  'Table',
+  'Map',
+  'Fold',
+  'Reduce',
+  'Sum',
+  'Product',
+  'Integrate',
+  'NIntegrate',
+]);
+
+const NO_NAMES: ReadonlySet<string> = new Set();
+
+/**
+ * True when `expr` holds an `Assign` or an `AddTo` outside a function
+ * literal, also in a `Hold`. A shared node is visited once.
+ */
+function holdsStore(expr: Expression): boolean {
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): boolean => {
+    if ((!isFunction(e) && !isDictionary(e)) || seen.has(e)) return false;
+    seen.add(e);
+    if (isDictionary(e)) return e.keys.some((k) => visit(e.get(k)!));
+    if (e.operator === 'Function') return false;
+    if (e.operator === 'Assign' || e.operator === 'AddTo') return true;
+    return e.ops.some(visit);
+  };
+  return visit(expr);
+}
+
+/**
+ * A function that gives the names that evaluating an expression writes in
+ * its own syntax: the variable of the target of an `Assign` or an `AddTo`
+ * (`L` for `At(L, k)`, each leaf of a destructuring `Tuple`). A name that a
+ * binder of the expression binds around its write (a local that a `Block`
+ * declares, an index) is not a write of the enclosing variable.
+ *
+ * Not a write, because it does not run when the expression is evaluated: the
+ * body of a function literal, and the operand of a `Hold` (except in a
+ * `ReleaseHold(Hold(…))`).
+ *
+ * Not followed: a function that the expression calls (`c()`, `helper(x)`,
+ * `Map(c, L)`). Which variable such a function writes depends on its scope,
+ * not on its name, so the reads after the call copy the value at the store,
+ * as they did before CE-3216 (CE-3307). The results are memoized for the
+ * life of the function.
+ */
+function namesWrittenBy(): (expr: Expression) => ReadonlySet<string> {
+  const memo = new Map<Expression, ReadonlySet<string>>();
+  // The names of the variables that the target `t` of a storing operator
+  // writes.
+  const targetNames = (t: Expression, into: Set<string>): void => {
+    if (isSymbol(t)) into.add(t.symbol);
+    else if (isFunction(t, 'Tuple'))
+      for (const op of t.ops) targetNames(op, into);
+    // An element target writes its collection; a call target `f(x)` defines
+    // `f` and writes no variable.
+    else if ((isFunction(t, 'At') || isFunction(t, 'Subscript')) && t.nops > 0)
+      targetNames(t.ops[0], into);
+  };
+  const writesOf = (e: Expression): ReadonlySet<string> => {
+    if (!isFunction(e) && !isDictionary(e)) return NO_NAMES;
+    const known = memo.get(e);
+    if (known !== undefined) return known;
+    const found = new Set<string>();
+    const add = (names: ReadonlySet<string>) => {
+      for (const n of names) found.add(n);
+    };
+    if (isDictionary(e)) for (const k of e.keys) add(writesOf(e.get(k)!));
+    else if (isFunction(e)) {
+      if (e.operator === 'ReleaseHold') {
+        for (const op of e.ops)
+          add(isFunction(op, 'Hold') ? writesOf(op.op1) : writesOf(op));
+      } else if (e.operator !== 'Function' && e.operator !== 'Hold') {
+        if (
+          (e.operator === 'Assign' || e.operator === 'AddTo') &&
+          e.op1 !== undefined
+        )
+          targetNames(e.op1, found);
+        for (const op of e.ops) add(writesOf(op));
+        for (const n of boundVariableNames(e)) found.delete(n);
+      }
+    }
+    const result = found.size === 0 ? NO_NAMES : found;
+    memo.set(e, result);
+    return result;
+  };
+  return writesOf;
 }
 
 /** Find a referenced name in a value, including the values of a dictionary.
