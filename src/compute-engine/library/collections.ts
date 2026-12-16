@@ -11617,11 +11617,13 @@ function chainAbsorbMarker(
         (r.kind === 'dictionary' || r.kind === 'record' || r.kind === 'tuple'))
     )
       peelIsImprecise = true;
-    const peeled = collectionElementType(t) ?? 'any';
-    t = isCollectionIndex(ops[i])
-      ? ({ kind: 'list', elements: peeled } as ListType)
-      : peeled;
+    t = collectionElementType(t) ?? 'any';
   }
+  // A collection index selects a list, and the indices after it read each
+  // selected element: the result is a list of the element read.
+  for (let i = ops.length - 1; i >= fromIndex; i--)
+    if (isCollectionIndex(ops[i]))
+      t = { kind: 'list', elements: t } as ListType;
   if (t === 'unknown' || t === 'any' || t === 'never' || peelIsImprecise) {
     if (readType !== undefined)
       return absentMarkerIsNumeric(readType, undefined)
@@ -19241,7 +19243,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     description: [
       'Access an element of an indexed collection.',
       'If the index is negative, it is counted from the end.',
-      'Multiple indices can be provided to access nested collections (e.g., matrices).',
+      'Multiple indices can be provided to access nested collections (e.g., matrices): each index reads the value that the index before it selected. After a collection of indices, the next indices read each selected element, so `[[1, 2], [3, 4], [5, 6]][2..3, 1]` is the column `[3, 5]`.',
       'If the index is a finite collection of booleans, returns the elements where the mask is True (a mask is a filter over the positions up to the shorter of the mask and the collection; a `Missing` or `NaN` member keeps nothing).',
       'If the index is a finite collection of integers, returns the elements at those indices, preserving position: an out-of-range index yields the absence marker, it is not dropped.',
       'Out-of-band access (an out-of-range index, or a dictionary key that is not present) yields a POSITION-PRESERVING marker: `NaN` when the collection’s elements are numeric, `Missing` otherwise. It never yields `Nothing`, which would erase the position.',
@@ -19684,29 +19686,57 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       }
 
       // CHAINED form `At(x, i₁, i₂, …)`: `evaluate` walks the indices, and each
-      // index applies to the value that the index before it selected, so the
-      // read is the nested read `At(At(x, i₁), i₂, …)`, and it has the type of
-      // the nested read. Each step uses the rule of a single index above: a
-      // slot of a tuple, a field of a record, a value of a dictionary, an
-      // element of a list, or a list for a gather. `At(t, 1, 2)` with
+      // scalar index applies to the value that the index before it selected,
+      // so up to the first collection index the read is the nested read
+      // `At(At(x, i₁), i₂, …)`, and it has the type of the nested read. Each
+      // step uses the rule of a single index above: a slot of a tuple, a
+      // field of a record, a value of a dictionary, an element of a list, or
+      // a list for a gather at the last index. `At(t, 1, 2)` with
       // `t: tuple<list<real>, real>` is `real`, and `At(L, 1, "a")` with
-      // `L: list<record{a: real}>` is `real`. The compiler reads a chained
-      // access as this nested access. When boxing the
-      // nested read writes a type on an inferred base, or refuses a marker as
-      // a base, the two types can differ; that nested read then declines.
-      let current: OperandDescriptor = ops[0];
-      for (let i = 1; i < ops.length; i++) {
-        const type = context.derive('At', [current, ops[i]]) ?? ('any' as Type);
-        // A step that is an error (an index into a scalar) ends the read: the
-        // next step would read a base of type `error` as an unknown value.
-        if (type === 'error') return context.engine.type('error');
-        const children = [current, ops[i]];
-        current = {
-          ...describeType(type, false),
-          structureOf: () => ({ kind: 'application', head: 'At', children }),
-        };
-      }
-      return BoxedType.forResult(current.type, context.engine._typeResolver);
+      // `L: list<record{a: real}>` is `real`.
+      // A collection index (a gather or a mask) that is not the last index
+      // selects a list, and the indices after it read EACH selected element:
+      // the read is a list of the read of an element. `At(L, [1, 2], 2)` with
+      // `L: list<tuple<integer, string>>` is a list of strings.
+      const chained = (
+        base: OperandDescriptor,
+        from: number
+      ): Type | 'error' => {
+        let current = base;
+        for (let i = from; i < ops.length; i++) {
+          const type =
+            context.derive('At', [current, ops[i]]) ?? ('any' as Type);
+          // A step that is an error (an index into a scalar) ends the read:
+          // the next step would read a base of type `error` as an unknown
+          // value.
+          if (type === 'error') return 'error';
+          // Only a read that gathers: the base is a list or an array (a
+          // dictionary or a record takes a key, and a key typed `string` is
+          // an indexed collection too), and the index is not a string.
+          if (
+            i + 1 < ops.length &&
+            isGatherIndex(ops[i]) &&
+            !isSubtype(ops[i].type, 'string') &&
+            (isArrayType(current.type) ||
+              isSubtype(current.type, INDEXED_COLLECTION_OR_TUPLE_TYPE))
+          ) {
+            // The element of the selected list, read with the next indices.
+            const element = collectionElementType(type) ?? 'any';
+            const rest = chained(describeType(element, false), i + 1);
+            if (rest === 'error') return 'error';
+            return { kind: 'list', elements: rest } as ListType;
+          }
+          const children = [current, ops[i]];
+          current = {
+            ...describeType(type, false),
+            structureOf: () => ({ kind: 'application', head: 'At', children }),
+          };
+        }
+        return current.type;
+      };
+      const result = chained(ops[0], 1);
+      if (result === 'error') return context.engine.type('error');
+      return BoxedType.forResult(result, context.engine._typeResolver);
     },
 
     // Custom canonical handler delegating operand validation to
@@ -19834,8 +19864,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // Chained `At(x, i₁, i₂, …)`: any absent intermediate (`Missing` OR
       // `NaN`, provenance irrelevant, I6) short-circuits the remaining steps;
       // the result is absence in the FINAL position's domain (§3.C).
-      let expr = ops[0];
-      let index = 1;
+      // A collection index (a gather or a mask) that is not the last index
+      // selects a list, and the indices after it read EACH selected element,
+      // as in numpy, Julia and Mathematica: `At([[1, 2], [3, 4], [5, 6]],
+      // [2, 3], 1)` is the column `[3, 5]`, not the first selected row.
       // The type of the read as written. It decides the marker of a read
       // outside a value that does not show the domain of its elements: with
       // `E: list<integer>` assigned `[]`, `At(E, 5)` is typed `integer | nan`
@@ -19845,15 +19877,17 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // read itself (an element read of a lazy list at each element of
       // another). The same holds for `declaredBase()`.
       let readTypeMemo: { type: Type | undefined } | undefined;
-      const readType = (): Type | undefined =>
+      const writtenReadType = (): Type | undefined =>
         (readTypeMemo ??= { type: expression?.type.type }).type;
       // The declared element type of the collection that the index at
       // position `step` reads: the type of the base as written, peeled
-      // through the indices before `step`, as `chainAbsorbMarker()` peels.
-      // A gather that is not the last index builds an intermediate list of
-      // these elements, and its markers must keep the declared domain: with
-      // `E: list<integer>` assigned `[]`, `At(E, [1], 1)` is `NaN`, as
-      // `At(At(E, [1]), 1)` is (user decision 2026-10-20).
+      // through the indices before `step`. An index before `step` that is a
+      // collection index reads each selected element with the next indices,
+      // so it peels one level, as a scalar index does. A gather that is not
+      // the last index makes markers for the elements that the next indices
+      // read, and these markers must keep the declared domain: with
+      // `M: list<list<integer>>` assigned `[]`, `At(M, [1, 2], 1)` is
+      // `[NaN, NaN]` (user decision 2026-10-20).
       let declaredBaseMemo: { type: Type | undefined } | undefined;
       const declaredBase = (): Type | undefined =>
         (declaredBaseMemo ??= {
@@ -19865,18 +19899,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         const base = declaredBase();
         if (base === undefined) return undefined;
         let t: Type = base;
-        for (let i = 1; i < step; i++) {
-          const peeled = collectionElementType(t) ?? 'any';
-          t = isCollectionIndex(ops[i])
-            ? ({ kind: 'list', elements: peeled } as ListType)
-            : peeled;
-        }
+        for (let i = 1; i < step; i++) t = collectionElementType(t) ?? 'any';
         return collectionElementType(t);
       };
       // The record type that the string key at position `step` reads, as
       // written: the type of the base, followed through the indices before
-      // `step`: a string key through a field of a record type, an integer
-      // through the elements of a list or a tuple. With
+      // `step`: a string key through a field of a record type, an integer or
+      // a collection index through the elements of a list or a tuple. With
       // `r: record{p: record{a: integer, b: string?}}`, the key `"b"` of
       // `At(r, "p", "b")` reads `record{a: integer, b: string?}`, and with
       // `L: list<record{a: integer, b: string?}>`, the key `"b"` of
@@ -19896,407 +19925,468 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
                 : undefined;
           else
             t =
-              isNumber(k) && !isCollectionIndex(k)
+              isNumber(k) || isCollectionIndex(k)
                 ? indexElementType(r)
                 : undefined;
         }
         return t;
       };
-      while (ops[index]) {
-        // Value-level absorption: an absent current value (an absent base, or
-        // an absent intermediate produced by a prior step) short-circuits the
-        // remaining indices into the final position's domain.
-        // An absent BASE (a restricted collection whose condition is false)
-        // has no type of its own left to peel: its value is the `Missing`
-        // symbol. The marker is then that of the application's codomain
-        // (`absentOperandMarker`): `NaN` for a numeric element, as when the
-        // restriction was lifted out before its condition was decided, the
-        // point of `NaN` coordinates for a point (`pointArity()`), and
-        // `Missing` otherwise (a row).
-        if (index === 1 && isAbsentSymbol(expr))
-          return absentOperandMarker(ce, expression);
-        // An absent INTERMEDIATE value (a row that is `Missing`) has no
-        // element type to peel, so the type of the read as written decides:
-        // with `M: list<list<integer> | missing>` assigned `[Missing]`,
-        // `At(M, 1, 1)` is `NaN`, as `First(First(M))` is (user decision
-        // 2026-10-20).
-        if (isAbsentValue(expr))
-          return chainAbsorbMarker(ce, expr.type.type, ops, index, readType());
-
-        // An INTERMEDIATE value that is a restriction whose condition is not
-        // decided yet — the row `[1, 2] {0 < t}` of `[[1, 2] {0 < t}, [3, 4]]`
-        // — has no elements of its own, and the dispatch below would read
-        // every position of it as absent. The remaining indices are applied
-        // to it as a new `At`, whose conditional-value lift moves the
-        // condition out: `At([[1, 2] {0 < t}, [3, 4]], 1, 2)` is `2 {0 < t}`.
-        // The base itself (`index === 1`) was already lifted before this
-        // handler ran (`threadsConditionals`), so a conditional base here
-        // is one the lift left in place, and is not applied again.
-        if (index > 1 && isConditionalValue(expr))
-          return ce.function('At', [expr, ...ops.slice(index)]).evaluate();
-
-        const opAtIndex = ops[index];
-
-        // An absent INDEX (`Missing`/`NaN`) is absorbing too (`At` strips its
-        // index position): the result is absence in the final domain.
-        // An infinite index (`+∞`,
-        // `-∞`, `~∞`) names no position either, as a non-integer index
-        // (`1.5`) does not.
-        if (
-          isAbsentValue(opAtIndex) ||
-          (isNumber(opAtIndex) && opAtIndex.isInfinity === true)
-        )
-          return chainAbsorbMarker(ce, expr.type.type, ops, index, readType());
-
-        // A string key, or a CHARACTER key read as its text: a character and
-        // the one-character string with the same content are the same value,
-        // so `d[c]` finds the entry `d["a"]` finds when `c` is the character
-        // `a`.
-        const key =
-          isString(opAtIndex) || isCharacter(opAtIndex)
-            ? opAtIndex.string
-            : undefined;
-
-        // An array: one index at each step (`arrayAt()`).
-        if (isMutableArray(expr)) {
-          const v =
-            key === undefined ? arrayAt(ce, expr, opAtIndex) : undefined;
-          if (v === undefined) return undefined;
-          expr = v;
-          index += 1;
-          continue;
-        }
-
-        // Dictionary key access: a `dictionary` is a keyed (not indexed)
-        // collection with no `collection.at` handler, so look the value up by
-        // its string key directly. Only string (or character) keys are
-        // supported; a missing key yields the absence marker, any other index
-        // leaves `At` unevaluated.
-        // A key that the value leaves out, at the last index, read through
-        // a record type that lists it (an optional field), reads as the
-        // absent value of the field type (`optionalFieldAbsenceMarker()`,
-        // `writtenRecordAt()`): with `r: record{a: integer, b: string?}` and
-        // `r = {a -> 1}`, `r["b"]` is `Missing`, not the `NaN` that the
-        // integer field `a` of the value would choose.
-        if (isDictionary(expr)) {
-          if (key === undefined) return undefined;
-          const v = expr.get(key);
-          if (v === undefined)
-            return index + 1 < ops.length
-              ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
-              : (optionalFieldAbsenceMarker(ce, writtenRecordAt(index), key) ??
-                  absenceMarker(ce, expr, readType()));
-          expr = v;
-          index += 1;
-          continue;
-        }
-
-        // A negative index, a boolean mask and a gather with a negative entry
-        // need the count of the collection. A finite indexed collection with
-        // no count (`At(FlatMap([1, 2, 3], x ↦ [x, x]), -1)`) is listed once,
-        // and the list is read. An index that is a number or a `List` is
-        // tested before the count is read, because the test reads no lazy
-        // collection: the count of a lazy collection whose source is not pure
-        // evaluates that source, and the read of the element evaluates it
-        // again, so `[b for a in [1], b in (do { c = c + 1; [c] })][1]`
-        // would add 2 to `c`. Another index is tested after the count, because
-        // the test walks it, and the gather below walks it again.
-        const indexTestIsCheap =
-          isNumber(opAtIndex) || isFunction(opAtIndex, 'List');
-        // When the source of a comprehension is not pure, its count is not
-        // read at all (`countIsApartFromWalk()`): a read that needs it lists
-        // the comprehension by one walk, and reads the list. A gather of
-        // several positive positions reads its elements from one walk
-        // (`gathered`, below): one walk for each position could read two
-        // evaluations of the source. The entries of a collection index are
-        // read once (`indexEntries`), before the source is walked, and the
-        // count probe below is skipped.
-        let gathered: Map<number, Expression> | undefined;
-        let indexEntries: Expression[] | undefined;
-        const apart = key === undefined && countIsApartFromWalk(expr);
-        if (apart) {
-          if (
-            !isNumber(opAtIndex) &&
-            opAtIndex.isCollection &&
-            isWalkableFiniteCollection(opAtIndex)
-          )
-            indexEntries = Array.from(opAtIndex.each());
-          const needsCount =
-            indexEntries === undefined
-              ? indexNeedsCount(opAtIndex)
-              : indexEntries.some(
-                  (m) =>
-                    sym(m) === 'True' ||
-                    sym(m) === 'False' ||
-                    (isNumber(m) && m.re < 0)
-                );
-          if (needsCount) {
-            const listed = listImpureComprehension(expr);
-            if (listed === undefined) return undefined;
-            expr = ce._fn('List', listed);
-          } else if (indexEntries !== undefined && indexEntries.length > 1) {
-            const positions = new Set<number>();
-            for (const m of indexEntries) {
-              const k = m.re;
-              // An entry that is not a safe integer could be inside the
-              // comprehension past the walk: the read stays unevaluated.
-              if (Number.isInteger(k) && !Number.isSafeInteger(k))
-                return undefined;
-              if (Number.isInteger(k) && k > 0) positions.add(k);
-            }
-            gathered = impureComprehensionElementsAt(expr, positions);
-            if (gathered === undefined) return undefined;
+      // The read of `expr` with the indices from position `index`. `readType`
+      // is the type, as written, of the value that this read gives: the
+      // type of the whole read, or the element type of it, once for each
+      // collection index before `index`.
+      const read = (
+        expr: Expression,
+        index: number,
+        readType: () => Type | undefined
+      ): Expression | undefined => {
+        // The read of each element that a collection index selected, with
+        // the indices from position `next`. The read stays unevaluated when
+        // the read of one element does, and an index that goes deeper than
+        // an element (`At([1, 2], [1, 2], 1)`) is the error of that element
+        // read.
+        const readEach = (
+          picked: ReadonlyArray<Expression>,
+          next: number
+        ): Expression | undefined => {
+          let elementTypeMemo: { type: Type | undefined } | undefined;
+          const elementReadType = (): Type | undefined => {
+            elementTypeMemo ??= { type: readType() };
+            const t = elementTypeMemo.type;
+            return t === undefined ? undefined : collectionElementType(t);
+          };
+          const cells: Expression[] = [];
+          for (const p of picked) {
+            const v = read(p, next, elementReadType);
+            if (v === undefined || isFunction(v, 'Error')) return v;
+            cells.push(v);
           }
-        }
-        if (
-          !apart &&
-          key === undefined &&
-          expr.isIndexedCollection === true &&
-          (indexTestIsCheap
-            ? indexNeedsCount(opAtIndex) && expr.count === undefined
-            : expr.count === undefined && indexNeedsCount(opAtIndex))
-        ) {
-          const listed = listFiniteUncountedCollection(expr);
-          if (listed !== undefined) expr = ce._fn('List', listed);
-        }
-
-        const def = expr.baseDefinition;
-        // A STRING implements element access on the boxed VALUE
-        // (`BoxedString.at`) rather than through an operator definition's
-        // `collection` handlers — a string literal has no operator definition
-        // to carry them — so there is nothing for the dispatch below to find.
-        // Fall back to the value's own accessor, which applies the same
-        // 1-based / negative-from-the-end convention every other indexed
-        // collection uses.
-        const at =
-          def?.collection?.at ??
-          (isString(expr)
-            ? (xs: Expression, i: number | string) =>
-                typeof i === 'number' ? xs.at(i) : undefined
-            : undefined);
-        if (!at) {
-          // The current value offers no element access. When at least one
-          // index has already been consumed and the value is PROVABLY not
-          // indexable — `At([10,20,30], 1, 2)`, whose first step yields the
-          // scalar `10` — the remaining indices can never be consumed. Report
-          // a dimension mismatch instead of silently returning the inert
-          // expression, which let a mis-parse flow on as a plausible value.
-          // A value that could still resolve to a collection at runtime (an
-          // unbound symbol, an `unknown`-typed intermediate) keeps `At`
-          // unevaluated, as before.
-          if (
-            index > 1 &&
-            !expr.type.couldMatch('indexed_collection') &&
-            !expr.type.couldMatch('dictionary')
-          )
-            return ce.error(
-              'incompatible-dimensions',
-              `${ops.length - 1} indices vs ${index - 1}-dimensional collection`
+          return ce._fn('List', cells);
+        };
+        while (ops[index]) {
+          // Value-level absorption: an absent current value (an absent base, or
+          // an absent intermediate produced by a prior step) short-circuits the
+          // remaining indices into the final position's domain.
+          // An absent BASE (a restricted collection whose condition is false)
+          // has no type of its own left to peel: its value is the `Missing`
+          // symbol. The marker is then that of the application's codomain
+          // (`absentOperandMarker`): `NaN` for a numeric element, as when the
+          // restriction was lifted out before its condition was decided, the
+          // point of `NaN` coordinates for a point (`pointArity()`), and
+          // `Missing` otherwise (a row).
+          if (index === 1 && isAbsentSymbol(expr))
+            return absentOperandMarker(ce, expression);
+          // An absent INTERMEDIATE value (a row that is `Missing`) has no
+          // element type to peel, so the type of the read as written decides:
+          // with `M: list<list<integer> | missing>` assigned `[Missing]`,
+          // `At(M, 1, 1)` is `NaN`, as `First(First(M))` is (user decision
+          // 2026-10-20).
+          if (isAbsentValue(expr))
+            return chainAbsorbMarker(
+              ce,
+              expr.type.type,
+              ops,
+              index,
+              readType()
             );
-          return undefined;
-        }
 
-        // Case A: string (or character) key, dictionary-style access.
-        if (key !== undefined) {
-          // A STRING is an INDEXED collection of its characters: it has no
-          // keys at all, so `At("abc", "b")` is not a lookup that missed, it
-          // is a lookup a string does not offer. The string fallback accessor
-          // installed above answers numeric indices only and returns
-          // `undefined` for a key, which the branch below would read as an
-          // absent key and answer with the absence marker. Decline the
-          // dispatch instead, leaving the expression unevaluated.
-          if (isString(expr)) return undefined;
-          const v = at(expr, key);
-          if (v === undefined)
-            return index + 1 < ops.length
-              ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
-              : absenceMarker(ce, expr, readType());
-          expr = v;
-          index += 1;
-          continue;
-        }
+          // An INTERMEDIATE value that is a restriction whose condition is not
+          // decided yet — the row `[1, 2] {0 < t}` of `[[1, 2] {0 < t}, [3, 4]]`
+          // — has no elements of its own, and the dispatch below would read
+          // every position of it as absent. The remaining indices are applied
+          // to it as a new `At`, whose conditional-value lift moves the
+          // condition out: `At([[1, 2] {0 < t}, [3, 4]], 1, 2)` is `2 {0 < t}`.
+          // The base itself (`index === 1`) was already lifted before this
+          // handler ran (`threadsConditionals`), so a conditional base here
+          // is one the lift left in place, and is not applied again.
+          if (index > 1 && isConditionalValue(expr))
+            return ce.function('At', [expr, ...ops.slice(index)]).evaluate();
 
-        // Case B: finite collection index — boolean mask or integer list.
-        if (opAtIndex.isCollection && isWalkableFiniteCollection(opAtIndex)) {
-          const indices =
-            indexEntries ?? (Array.from(opAtIndex.each()) as Expression[]);
-          // A MASK: every member `True`, `False` or undefined (`Missing`,
-          // `NaN`), with at least one `True` or `False`. An undefined member
-          // keeps nothing. An EMPTY index list, and one of undefined members
-          // only, are a gather (the empty list; an absence marker per entry).
-          const boolean = (m: Expression) =>
-            sym(m) === 'True' || sym(m) === 'False';
-          const isMask =
-            indices.some(boolean) &&
-            indices.every((m) => boolean(m) || isAbsentValue(m));
+          const opAtIndex = ops[index];
 
-          const picked: Expression[] = [];
-          if (isMask) {
-            // A boolean MASK is a filter over the positions from 1 to the
-            // SHORTER of the mask and the collection: a shorter mask keeps
-            // nothing past its end, a longer one is read only as far as the
-            // collection goes. Stay symbolic if the source length is unknown.
-            const srcLen = expr.count;
-            if (srcLen === undefined) return undefined;
-            const n = srcLen < indices.length ? Number(srcLen) : indices.length;
-            for (let i = 0; i < n; i++) {
-              if (sym(indices[i]) !== 'True') continue;
-              const v = at(expr, i + 1);
-              if (v !== undefined) picked.push(v);
+          // An absent INDEX (`Missing`/`NaN`) is absorbing too (`At` strips its
+          // index position): the result is absence in the final domain.
+          // An infinite index (`+∞`,
+          // `-∞`, `~∞`) names no position either, as a non-integer index
+          // (`1.5`) does not.
+          if (
+            isAbsentValue(opAtIndex) ||
+            (isNumber(opAtIndex) && opAtIndex.isInfinity === true)
+          )
+            return chainAbsorbMarker(
+              ce,
+              expr.type.type,
+              ops,
+              index,
+              readType()
+            );
+
+          // A string key, or a CHARACTER key read as its text: a character and
+          // the one-character string with the same content are the same value,
+          // so `d[c]` finds the entry `d["a"]` finds when `c` is the character
+          // `a`.
+          const key =
+            isString(opAtIndex) || isCharacter(opAtIndex)
+              ? opAtIndex.string
+              : undefined;
+
+          // An array: one index at each step (`arrayAt()`). A gather or a
+          // mask that is not the last index selects cells, and the next
+          // indices read each selected cell, as for a list (Case B).
+          if (isMutableArray(expr)) {
+            const v =
+              key === undefined ? arrayAt(ce, expr, opAtIndex) : undefined;
+            if (v === undefined) return undefined;
+            if (
+              index + 1 < ops.length &&
+              opAtIndex.isCollection &&
+              isFunction(v, 'List')
+            )
+              return readEach(v.ops, index + 1);
+            expr = v;
+            index += 1;
+            continue;
+          }
+
+          // Dictionary key access: a `dictionary` is a keyed (not indexed)
+          // collection with no `collection.at` handler, so look the value up by
+          // its string key directly. Only string (or character) keys are
+          // supported; a missing key yields the absence marker, any other index
+          // leaves `At` unevaluated.
+          // A key that the value leaves out, at the last index, read through
+          // a record type that lists it (an optional field), reads as the
+          // absent value of the field type (`optionalFieldAbsenceMarker()`,
+          // `writtenRecordAt()`): with `r: record{a: integer, b: string?}` and
+          // `r = {a -> 1}`, `r["b"]` is `Missing`, not the `NaN` that the
+          // integer field `a` of the value would choose.
+          if (isDictionary(expr)) {
+            if (key === undefined) return undefined;
+            const v = expr.get(key);
+            if (v === undefined)
+              return index + 1 < ops.length
+                ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
+                : (optionalFieldAbsenceMarker(
+                    ce,
+                    writtenRecordAt(index),
+                    key
+                  ) ?? absenceMarker(ce, expr, readType()));
+            expr = v;
+            index += 1;
+            continue;
+          }
+
+          // A negative index, a boolean mask and a gather with a negative entry
+          // need the count of the collection. A finite indexed collection with
+          // no count (`At(FlatMap([1, 2, 3], x ↦ [x, x]), -1)`) is listed once,
+          // and the list is read. An index that is a number or a `List` is
+          // tested before the count is read, because the test reads no lazy
+          // collection: the count of a lazy collection whose source is not pure
+          // evaluates that source, and the read of the element evaluates it
+          // again, so `[b for a in [1], b in (do { c = c + 1; [c] })][1]`
+          // would add 2 to `c`. Another index is tested after the count, because
+          // the test walks it, and the gather below walks it again.
+          const indexTestIsCheap =
+            isNumber(opAtIndex) || isFunction(opAtIndex, 'List');
+          // When the source of a comprehension is not pure, its count is not
+          // read at all (`countIsApartFromWalk()`): a read that needs it lists
+          // the comprehension by one walk, and reads the list. A gather of
+          // several positive positions reads its elements from one walk
+          // (`gathered`, below): one walk for each position could read two
+          // evaluations of the source. The entries of a collection index are
+          // read once (`indexEntries`), before the source is walked, and the
+          // count probe below is skipped.
+          let gathered: Map<number, Expression> | undefined;
+          let indexEntries: Expression[] | undefined;
+          const apart = key === undefined && countIsApartFromWalk(expr);
+          if (apart) {
+            if (
+              !isNumber(opAtIndex) &&
+              opAtIndex.isCollection &&
+              isWalkableFiniteCollection(opAtIndex)
+            )
+              indexEntries = Array.from(opAtIndex.each());
+            const needsCount =
+              indexEntries === undefined
+                ? indexNeedsCount(opAtIndex)
+                : indexEntries.some(
+                    (m) =>
+                      sym(m) === 'True' ||
+                      sym(m) === 'False' ||
+                      (isNumber(m) && m.re < 0)
+                  );
+            if (needsCount) {
+              const listed = listImpureComprehension(expr);
+              if (listed === undefined) return undefined;
+              expr = ce._fn('List', listed);
+            } else if (indexEntries !== undefined && indexEntries.length > 1) {
+              const positions = new Set<number>();
+              for (const m of indexEntries) {
+                const k = m.re;
+                // An entry that is not a safe integer could be inside the
+                // comprehension past the walk: the read stays unevaluated.
+                if (Number.isInteger(k) && !Number.isSafeInteger(k))
+                  return undefined;
+                if (Number.isInteger(k) && k > 0) positions.add(k);
+              }
+              gathered = impureComprehensionElementsAt(expr, positions);
+              if (gathered === undefined) return undefined;
             }
-          } else {
-            // Integer-list pick (gather): select the element at each integer
-            // index. POSITION-PRESERVING — an out-of-range index contributes
-            // the absence marker, so the result has the same length as the
-            // index list (BREAKING — previously such entries were dropped).
-            // When the gather is the last index, the type of the read is a
-            // list, and its element type decides the marker of a value that
-            // does not show the domain of its elements (`absenceMarker()`).
-            // When more indices follow, the declared element type of the
-            // collection that the gather reads decides
-            // (`declaredElementType`).
-            let marker: Expression | undefined;
-            const lastReadType =
-              index + 1 === ops.length ? readType() : undefined;
-            const gatherReadType =
-              lastReadType !== undefined
-                ? collectionElementType(lastReadType)
-                : declaredElementType(index);
-            // A tuple is not a collection: its components are read by
-            // position, as for a scalar index (Case C).
-            const components = tupleComponents(expr);
-            for (const m of indices) {
-              // An absent entry (`NaN`, `Missing`)
-              // or an infinite entry names no position. It contributes the
-              // absence marker in its own slot, the hole a scalar index of
-              // the same kind gives, and the other entries are read as
-              // usual. Without this test such an entry left the whole gather
-              // unevaluated (Tycho ledger row 401).
-              if (isAbsentValue(m) || (isNumber(m) && m.isInfinity === true)) {
-                picked.push(
-                  (marker ??= absenceMarker(ce, expr, gatherReadType))
-                );
-                continue;
+          }
+          if (
+            !apart &&
+            key === undefined &&
+            expr.isIndexedCollection === true &&
+            (indexTestIsCheap
+              ? indexNeedsCount(opAtIndex) && expr.count === undefined
+              : expr.count === undefined && indexNeedsCount(opAtIndex))
+          ) {
+            const listed = listFiniteUncountedCollection(expr);
+            if (listed !== undefined) expr = ce._fn('List', listed);
+          }
+
+          const def = expr.baseDefinition;
+          // A STRING implements element access on the boxed VALUE
+          // (`BoxedString.at`) rather than through an operator definition's
+          // `collection` handlers — a string literal has no operator definition
+          // to carry them — so there is nothing for the dispatch below to find.
+          // Fall back to the value's own accessor, which applies the same
+          // 1-based / negative-from-the-end convention every other indexed
+          // collection uses.
+          const at =
+            def?.collection?.at ??
+            (isString(expr)
+              ? (xs: Expression, i: number | string) =>
+                  typeof i === 'number' ? xs.at(i) : undefined
+              : undefined);
+          if (!at) {
+            // The current value offers no element access. When at least one
+            // index has already been consumed and the value is PROVABLY not
+            // indexable — `At([10,20,30], 1, 2)`, whose first step yields the
+            // scalar `10` — the remaining indices can never be consumed. Report
+            // a dimension mismatch instead of silently returning the inert
+            // expression, which let a mis-parse flow on as a plausible value.
+            // A value that could still resolve to a collection at runtime (an
+            // unbound symbol, an `unknown`-typed intermediate) keeps `At`
+            // unevaluated, as before.
+            if (
+              index > 1 &&
+              !expr.type.couldMatch('indexed_collection') &&
+              !expr.type.couldMatch('dictionary')
+            )
+              return ce.error(
+                'incompatible-dimensions',
+                `${ops.length - 1} indices vs ${index - 1}-dimensional collection`
+              );
+            return undefined;
+          }
+
+          // Case A: string (or character) key, dictionary-style access.
+          if (key !== undefined) {
+            // A STRING is an INDEXED collection of its characters: it has no
+            // keys at all, so `At("abc", "b")` is not a lookup that missed, it
+            // is a lookup a string does not offer. The string fallback accessor
+            // installed above answers numeric indices only and returns
+            // `undefined` for a key, which the branch below would read as an
+            // absent key and answer with the absence marker. Decline the
+            // dispatch instead, leaving the expression unevaluated.
+            if (isString(expr)) return undefined;
+            const v = at(expr, key);
+            if (v === undefined)
+              return index + 1 < ops.length
+                ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
+                : absenceMarker(ce, expr, readType());
+            expr = v;
+            index += 1;
+            continue;
+          }
+
+          // Case B: finite collection index — boolean mask or integer list.
+          if (opAtIndex.isCollection && isWalkableFiniteCollection(opAtIndex)) {
+            const indices =
+              indexEntries ?? (Array.from(opAtIndex.each()) as Expression[]);
+            // A MASK: every member `True`, `False` or undefined (`Missing`,
+            // `NaN`), with at least one `True` or `False`. An undefined member
+            // keeps nothing. An EMPTY index list, and one of undefined members
+            // only, are a gather (the empty list; an absence marker per entry).
+            const boolean = (m: Expression) =>
+              sym(m) === 'True' || sym(m) === 'False';
+            const isMask =
+              indices.some(boolean) &&
+              indices.every((m) => boolean(m) || isAbsentValue(m));
+
+            const picked: Expression[] = [];
+            if (isMask) {
+              // A boolean MASK is a filter over the positions from 1 to the
+              // SHORTER of the mask and the collection: a shorter mask keeps
+              // nothing past its end, a longer one is read only as far as the
+              // collection goes. Stay symbolic if the source length is unknown.
+              const srcLen = expr.count;
+              if (srcLen === undefined) return undefined;
+              const n =
+                srcLen < indices.length ? Number(srcLen) : indices.length;
+              for (let i = 0; i < n; i++) {
+                if (sym(indices[i]) !== 'True') continue;
+                const v = at(expr, i + 1);
+                if (v !== undefined) picked.push(v);
               }
-              const k = m.re;
-              if (components !== undefined && Number.isInteger(k)) {
-                picked.push(
-                  components[k < 0 ? components.length + k : k - 1] ??
-                    (marker ??= absenceMarker(ce, expr, gatherReadType))
-                );
-                continue;
-              }
-              // An entry that is not a safe integer is read exactly (see
-              // `elementAtLargePosition()`).
-              if (Number.isInteger(k) && !Number.isSafeInteger(k)) {
-                const large = elementAtLargePosition(expr, m);
-                if (large === 'outside') {
+            } else {
+              // Integer-list pick (gather): select the element at each integer
+              // index. POSITION-PRESERVING — an out-of-range index contributes
+              // the absence marker, so the result has the same length as the
+              // index list (BREAKING — previously such entries were dropped).
+              // When the gather is the last index, the type of the read is a
+              // list, and its element type decides the marker of a value that
+              // does not show the domain of its elements (`absenceMarker()`).
+              // When more indices follow, the declared element type of the
+              // collection that the gather reads decides
+              // (`declaredElementType`).
+              let marker: Expression | undefined;
+              const lastReadType =
+                index + 1 === ops.length ? readType() : undefined;
+              const gatherReadType =
+                lastReadType !== undefined
+                  ? collectionElementType(lastReadType)
+                  : declaredElementType(index);
+              // A tuple is not a collection: its components are read by
+              // position, as for a scalar index (Case C).
+              const components = tupleComponents(expr);
+              for (const m of indices) {
+                // An absent entry (`NaN`, `Missing`)
+                // or an infinite entry names no position. It contributes the
+                // absence marker in its own slot, the hole a scalar index of
+                // the same kind gives, and the other entries are read as
+                // usual. Without this test such an entry left the whole gather
+                // unevaluated (Tycho ledger row 401).
+                if (
+                  isAbsentValue(m) ||
+                  (isNumber(m) && m.isInfinity === true)
+                ) {
                   picked.push(
                     (marker ??= absenceMarker(ce, expr, gatherReadType))
                   );
                   continue;
                 }
-                if (large !== undefined) {
-                  picked.push(large);
+                const k = m.re;
+                if (components !== undefined && Number.isInteger(k)) {
+                  picked.push(
+                    components[k < 0 ? components.length + k : k - 1] ??
+                      (marker ??= absenceMarker(ce, expr, gatherReadType))
+                  );
                   continue;
                 }
-              }
-              if (!Number.isInteger(k)) {
-                // An entry that is provably not an integer selects nothing:
-                // the marker, in place, like an out-of-range entry.
-                if (!isProvablyNonIntegerIndex(m)) return undefined;
-                picked.push(
-                  (marker ??= absenceMarker(ce, expr, gatherReadType))
-                );
-                continue;
-              }
-              // A position that the one walk of an impure comprehension did
-              // not give is outside it (`impureComprehensionElementsAt()`).
-              if (gathered !== undefined) {
-                picked.push(
-                  gathered.get(k) ??
+                // An entry that is not a safe integer is read exactly (see
+                // `elementAtLargePosition()`).
+                if (Number.isInteger(k) && !Number.isSafeInteger(k)) {
+                  const large = elementAtLargePosition(expr, m);
+                  if (large === 'outside') {
+                    picked.push(
+                      (marker ??= absenceMarker(ce, expr, gatherReadType))
+                    );
+                    continue;
+                  }
+                  if (large !== undefined) {
+                    picked.push(large);
+                    continue;
+                  }
+                }
+                if (!Number.isInteger(k)) {
+                  // An entry that is provably not an integer selects nothing:
+                  // the marker, in place, like an out-of-range entry.
+                  if (!isProvablyNonIntegerIndex(m)) return undefined;
+                  picked.push(
                     (marker ??= absenceMarker(ce, expr, gatherReadType))
+                  );
+                  continue;
+                }
+                // A position that the one walk of an impure comprehension did
+                // not give is outside it (`impureComprehensionElementsAt()`).
+                if (gathered !== undefined) {
+                  picked.push(
+                    gathered.get(k) ??
+                      (marker ??= absenceMarker(ce, expr, gatherReadType))
+                  );
+                  continue;
+                }
+                // Route through the dispatcher so negative indices normalize.
+                const walksBefore = incompleteWalkCount();
+                const v = expr.at(k);
+                // A miss at a position that is not provably outside the
+                // collection (its length is not known, or the read met an
+                // inner collection that it cannot walk) leaves the whole
+                // gather unevaluated, as a scalar index does below.
+                if (
+                  v === undefined &&
+                  (missIsNotAProof(walksBefore) ||
+                    !isProvablyOutOfRange(expr, k))
+                )
+                  return undefined;
+                picked.push(
+                  v ?? (marker ??= absenceMarker(ce, expr, gatherReadType))
                 );
-                continue;
               }
-              // Route through the dispatcher so negative indices normalize.
-              const walksBefore = incompleteWalkCount();
-              const v = expr.at(k);
-              // A miss at a position that is not provably outside the
-              // collection (its length is not known, or the read met an
-              // inner collection that it cannot walk) leaves the whole
-              // gather unevaluated, as a scalar index does below.
-              if (
-                v === undefined &&
-                (missIsNotAProof(walksBefore) || !isProvablyOutOfRange(expr, k))
-              )
-                return undefined;
-              picked.push(
-                v ?? (marker ??= absenceMarker(ce, expr, gatherReadType))
-              );
             }
+
+            if (index + 1 === ops.length) return ce._fn('List', picked);
+            return readEach(picked, index + 1);
           }
 
-          expr = ce._fn('List', picked);
-          index += 1;
-          continue;
-        }
-
-        // Case C: primitive integer index. Route through the dispatcher so
-        // negative indices normalize (count from the end). An out-of-range
-        // index yields the absence marker; if more indices remain it absorbs
-        // into the final domain (chained short-circuit).
-        const i = opAtIndex.re;
-        // A provably non-integer index (`2.5`, `3/2`, `5 + √17`) selects no
-        // element: out-of-band, so the marker, as for an out-of-range
-        // integer. An index the numeric reading cannot decide stays inert.
-        if (!Number.isInteger(i)) {
-          if (!isProvablyNonIntegerIndex(opAtIndex)) return undefined;
-          return index + 1 < ops.length
-            ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
-            : absenceMarker(ce, expr, readType());
-        }
-        // An index that is not a safe integer is read exactly (see
-        // `elementAtLargePosition()`).
-        if (!Number.isSafeInteger(i)) {
-          const large = elementAtLargePosition(expr, opAtIndex);
-          if (large === 'outside')
+          // Case C: primitive integer index. Route through the dispatcher so
+          // negative indices normalize (count from the end). An out-of-range
+          // index yields the absence marker; if more indices remain it absorbs
+          // into the final domain (chained short-circuit).
+          const i = opAtIndex.re;
+          // A provably non-integer index (`2.5`, `3/2`, `5 + √17`) selects no
+          // element: out-of-band, so the marker, as for an out-of-range
+          // integer. An index the numeric reading cannot decide stays inert.
+          if (!Number.isInteger(i)) {
+            if (!isProvablyNonIntegerIndex(opAtIndex)) return undefined;
             return index + 1 < ops.length
               ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
               : absenceMarker(ce, expr, readType());
-          if (large !== undefined) {
-            expr = large;
-            index += 1;
-            continue;
           }
+          // An index that is not a safe integer is read exactly (see
+          // `elementAtLargePosition()`).
+          if (!Number.isSafeInteger(i)) {
+            const large = elementAtLargePosition(expr, opAtIndex);
+            if (large === 'outside')
+              return index + 1 < ops.length
+                ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
+                : absenceMarker(ce, expr, readType());
+            if (large !== undefined) {
+              expr = large;
+              index += 1;
+              continue;
+            }
+          }
+          const walksBefore = incompleteWalkCount();
+          // A tuple is not a collection: its components are read by position.
+          const components = tupleComponents(expr);
+          const v =
+            components === undefined
+              ? expr.at(i)
+              : components[i < 0 ? components.length + i : i - 1];
+          // A miss is out-of-band only when the index is provably outside the
+          // collection. When the length is not known — `At(Range(0, n), 1)`
+          // with `n` unassigned — the read is undecided and `At` stays
+          // unevaluated, as it does for a symbolic index. The read is undecided
+          // too when it met an inner collection that it cannot walk
+          // (`missIsNotAProof()`).
+          if (
+            v === undefined &&
+            components === undefined &&
+            (missIsNotAProof(walksBefore) || !isProvablyOutOfRange(expr, i))
+          )
+            return undefined;
+          if (v === undefined)
+            return index + 1 < ops.length
+              ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
+              : absenceMarker(ce, expr, readType());
+          expr = v;
+          index += 1;
         }
-        const walksBefore = incompleteWalkCount();
-        // A tuple is not a collection: its components are read by position.
-        const components = tupleComponents(expr);
-        const v =
-          components === undefined
-            ? expr.at(i)
-            : components[i < 0 ? components.length + i : i - 1];
-        // A miss is out-of-band only when the index is provably outside the
-        // collection. When the length is not known — `At(Range(0, n), 1)`
-        // with `n` unassigned — the read is undecided and `At` stays
-        // unevaluated, as it does for a symbolic index. The read is undecided
-        // too when it met an inner collection that it cannot walk
-        // (`missIsNotAProof()`).
-        if (
-          v === undefined &&
-          components === undefined &&
-          (missIsNotAProof(walksBefore) || !isProvablyOutOfRange(expr, i))
-        )
-          return undefined;
-        if (v === undefined)
-          return index + 1 < ops.length
-            ? chainAbsorbMarker(ce, expr.type.type, ops, index, readType())
-            : absenceMarker(ce, expr, readType());
-        expr = v;
-        index += 1;
-      }
-      return expr;
+        return expr;
+      };
+      return read(ops[0], 1, writtenReadType);
     },
   },
 

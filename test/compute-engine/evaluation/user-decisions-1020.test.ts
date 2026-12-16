@@ -521,21 +521,36 @@ describe('A LIST BUILT FROM A VIEW THAT YIELDS NOTHING AGREES WITH ITSELF', () =
 describe('A CHAINED READ KEEPS THE DECLARED DOMAIN AT EVERY STEP', () => {
   // The marker of a read outside a declared list is that of the declared
   // element type at every index of a chained `At` (user decision
-  // 2026-10-20): a gather followed by an index gives the marker of the final
-  // declared domain. (A declared list whose rows may be absent cannot be
-  // declared: `docs/ERROR-MODEL.md`, "`Missing` is a result only".)
+  // 2026-10-20). A gather followed by an index reads each selected element
+  // (CE-3118), so it gives the marker of the final declared domain at each
+  // position. (A declared list whose rows may be absent cannot be declared:
+  // `docs/ERROR-MODEL.md`, "`Missing` is a result only".)
   const ce = new ComputeEngine();
   ce.declare('E', 'list<integer>');
   ce.assign('E', ce.box(['List']));
+  ce.declare('M', 'list<list<integer>>');
+  ce.assign('M', ce.box(['List']));
+  ce.declare('S', 'list<list<string>>');
+  ce.assign('S', ce.box(['List']));
 
-  test.each([
-    ['a gather, then an index', ['At', 'E', ['List', 1], 1]],
-    ['the same read in two steps', ['At', ['At', 'E', ['List', 1]], 1]],
-  ] as [string, MathJsonExpression][])('%s is NaN', (_label, json) => {
-    expect(markerOf(ce.box(json))).toBe('NaN');
+  test('a gather, then an index in two steps, is NaN', () => {
+    expect(markerOf(ce.box(['At', ['At', 'E', ['List', 1]], 1]))).toBe('NaN');
   });
 
+  test.each([
+    ['M', '[NaN,NaN]'],
+    ['S', '["Missing","Missing"]'],
+  ])(
+    'a gather, then an index, of %s: a marker for each position',
+    (name, value) => {
+      const read = ce.box(['At', name, ['List', 1, 2], 1]);
+      expect(read.evaluate().toString()).toBe(value);
+    }
+  );
+
   test('parse route', () => {
-    expect(markerOf(ce.parse('\\mathrm{At}(E, [1], 1)'))).toBe('NaN');
+    expect(ce.parse('\\mathrm{At}(M, [1], 1)').evaluate().toString()).toBe(
+      '[NaN]'
+    );
   });
 });
