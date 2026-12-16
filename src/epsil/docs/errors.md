@@ -266,6 +266,12 @@ A local variable is given a value, by its `let` or by an assignment statement, a
 
 Remove the first value (`let s = n * n`), or read the name where it was meant. The warning is given only when no path of the program can read the first value: not when the second assignment is in a branch, when a function, a comprehension or a held expression of the scope reads the name, when a `break` or a `continue` is between the two statements, for a `const`, or for a binding at the top level of a program. It is a warning: the program still runs.
 
+## `undecided-condition`
+
+The condition of an `if` or a `while` calls a function that the library, the host and the program do not define: `g(x) = "{x}" if isInteger(x) else "{N(x)}"`, where the library has no `isInteger`. A call of an unknown function is not an error: it stays as written, as a symbolic value. So the condition is neither `true` nor `false` and stays unevaluated: `g(2)` gives `If(isInteger(2), …)`.
+
+Call a function that exists (`epsil doc <keyword>` searches the library), or define the function in the program. To test the type of a value, write `x is integer`. It is a warning: the program still runs.
+
 ## `undecided-predicate`
 
 The test of a `filter`, a `count` or a `countIf` gave a value that is neither `true` nor `false` for an element. A comparison with a name that has no value stays a comparison: for the element `z^2 + y`, the test `t => t != 0` gives `z^2 + y != 0`. A `filter` keeps an element only when its test is `true`, so this element is not kept, and `count` and `countIf` stay unevaluated.

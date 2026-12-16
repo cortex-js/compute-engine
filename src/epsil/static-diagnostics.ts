@@ -19,7 +19,6 @@ import { parallelLoopDiagnostics } from './parallel-checks.js';
 import type {
   EffectSet,
   FunctionSignature,
-  TupleType,
   Type,
 } from '../common/type/types.js';
 import {
@@ -67,6 +66,14 @@ import {
   programSourceOrder,
   programInterruption,
 } from '../compute-engine/library/control-structures.js';
+import {
+  buildCaseClosure,
+  getMatchPlan,
+} from '../compute-engine/boxed-expression/match-dispatch.js';
+import {
+  matchCaseNarrowing,
+  withNarrowing,
+} from '../compute-engine/boxed-expression/type-test-narrowing.js';
 import { diagnosticFlow, disjointForAssignment } from './diagnostic-flow.js';
 import {
   conditionalConformanceLiterals,
@@ -89,7 +96,7 @@ import {
   type BindingGroup,
 } from './occurrences.js';
 import { binderSitesOf } from './resolve-library-names.js';
-import { canonicalLibraryName } from './library-names.js';
+import { canonicalLibraryName, epsilNameOf } from './library-names.js';
 import { unusedBindingDiagnostics } from './unused-bindings.js';
 import { DefinitionRestorePoint } from '../compute-engine/boxed-expression/definition-restore-point.js';
 import { provisionalRegistryRollbackPoint } from '../compute-engine/boxed-expression/provisional-application.js';
@@ -1793,8 +1800,48 @@ function canonicalizationDiagnostics(
           memberIndexOf.set(error, index);
         }
       }
+      // The errors in the guards and the bodies of the cases of the `match`
+      // expressions of the statement and of its members, each with the
+      // canonical closure that holds it (`matchCaseClosures()`). An error
+      // of a case of a member is located in the member as written.
+      const caseRoots = [boxed, ...members.map((m) => m.boxed)];
+      const caseClosures = matchCaseClosures(ce, caseRoots);
+      const caseTreeOf = new Map<MathJsonExpression, MathJsonExpression>();
+      const caseTwins = new Map<string, ReturnType<ComputeEngine['box']>[]>();
+      for (const { closure, root } of caseClosures) {
+        let json: MathJsonExpression;
+        try {
+          json = closure.json;
+        } catch (error) {
+          // As for the statement above.
+          if (error instanceof CancellationError) throw error;
+          continue;
+        }
+        const found: MathJsonExpression[] = [];
+        collectErrors(json, found);
+        if (found.length === 0) continue;
+        indexBoxedErrors(closure, caseTwins);
+        const member = root === 0 ? undefined : members[root - 1];
+        for (const error of found) {
+          errors.push(error);
+          caseTreeOf.set(error, json);
+          if (member !== undefined) {
+            memberIndexOf.set(error, memberSources.indexOf(member.source));
+          }
+        }
+      }
+      // An `if` whose condition calls a function that nothing defines.
+      diagnostics.push(
+        ...undecidedConditionDiagnostics(
+          ce,
+          [...caseRoots, ...caseClosures.map(({ closure }) => closure)],
+          new Set(defSites.keys()),
+          statementRange(statement, source)
+        )
+      );
       // The canonical tree that holds `error`.
       const treeOf = (error: MathJsonExpression): MathJsonExpression =>
+        caseTreeOf.get(error) ??
         memberOf.get(error)?.json ??
         (secondReadCanonical !== undefined && secondReadErrors.includes(error)
           ? secondReadCanonical
@@ -1836,6 +1883,12 @@ function canonicalizationDiagnostics(
           else boxedErrorsByJson.set(key, nodes);
         }
       }
+      // The twins of the errors of the cases follow, in the same order.
+      for (const [key, nodes] of caseTwins) {
+        const known = boxedErrorsByJson.get(key);
+        if (known !== undefined) known.push(...nodes);
+        else boxedErrorsByJson.set(key, nodes);
+      }
       const twinsOf = (error: MathJsonExpression) => {
         const key = JSON.stringify(error);
         return (
@@ -1861,6 +1914,14 @@ function canonicalizationDiagnostics(
         ...members.map((m) => ({
           root: m.boxed,
           member: memberSources.indexOf(m.source),
+        })),
+        // The pipes in the cases of a `match`.
+        ...caseClosures.map(({ closure, root }) => ({
+          root: closure,
+          member:
+            root === 0
+              ? undefined
+              : memberSources.indexOf(members[root - 1].source),
         })),
       ];
       for (const { site, member } of roots.flatMap(({ root, member }) =>
@@ -4884,6 +4945,144 @@ function nominalTupleComparison(
     };
   }
   return undefined;
+}
+
+/**
+ * The guards and the bodies of the cases of the `match` expressions of the
+ * boxed trees `roots`, each canonicalized as the evaluation canonicalizes it
+ * when the case runs (`buildCaseClosure`, in `match-dispatch.ts`): a closure
+ * of the captures of the case, in the lexical scope of the `Match`, and for a
+ * body with the narrowing of the case (`matchCaseNarrowing()`). It evaluates
+ * nothing.
+ *
+ * `Match` keeps its cases raw, so the canonical form of a statement holds no
+ * error of a case: `"$" + String(v)` in a case is not an error of the
+ * statement, while the same sum in an arm of an `if` is. The closures hold
+ * them.
+ *
+ * The cases of a `match` in a closure are read too. The walk goes only
+ * through canonical nodes, as `pipeStageErrors()` does, and visits each node
+ * once. Each closure is given with the index of its root in `roots`.
+ */
+function matchCaseClosures(
+  ce: ComputeEngine,
+  roots: readonly ReturnType<ComputeEngine['box']>[]
+): { closure: ReturnType<ComputeEngine['box']>; root: number }[] {
+  type Boxed = ReturnType<ComputeEngine['box']>;
+  type Scope = Parameters<ComputeEngine['_inScope']>[0];
+  const result: { closure: Boxed; root: number }[] = [];
+  const visited = new Set<Boxed>();
+  const visit = (node: Boxed, scope: Scope, root: number): void => {
+    if (visited.has(node) || !node.isCanonical) return;
+    visited.add(node);
+    // `ops` and `values` are read structurally, as in `indexBoxedErrors`.
+    const ops = (node as { ops?: readonly Boxed[] }).ops;
+    const inner = node.localScope ?? scope;
+    if (node.operator === 'Match' && ops !== undefined && ops.length > 1) {
+      const plan = getMatchPlan(ce, ops);
+      if (plan.errorAlt === undefined) {
+        const closures: Boxed[] = [];
+        ce._inScope(scope, () => {
+          for (const cc of plan.segments.flatMap((seg) => seg.cases)) {
+            const guard =
+              cc.guard === undefined
+                ? undefined
+                : buildCaseClosure(ce, cc.guard, cc.captureNames);
+            const body = withNarrowing(
+              matchCaseNarrowing(ce, ops, cc.operandIndex),
+              () => buildCaseClosure(ce, cc.body, cc.captureNames)
+            );
+            for (const closure of [guard, body])
+              if (closure !== undefined) closures.push(closure);
+          }
+        });
+        for (const closure of closures) {
+          result.push({ closure, root });
+          visit(closure, scope, root);
+        }
+      }
+    }
+    const values = (node as { values?: readonly Boxed[] }).values;
+    if (Array.isArray(values))
+      for (const value of values) visit(value, inner, root);
+    if (ops !== undefined) for (const op of ops) visit(op, inner, root);
+  };
+  roots.forEach((root, index) => visit(root, undefined, index));
+  return result;
+}
+
+/**
+ * The `undecided-condition` warnings of the boxed trees `roots`: the
+ * condition of an `If` (an `if` statement, `a if c else b`, or the `If`
+ * that a `while` loop lowers to), or an operand of `&&`, `||` or `!` in it,
+ * is a call of a name that has no definition. Such a call stays an inert
+ * application, so when it is read the condition is neither true nor false
+ * and stays unevaluated: `isInteger(x)`, where the library has no
+ * `isInteger`. An `&&` with a literal `false` operand, or an `||` with a
+ * literal `true` operand, reads no other operand and is not reported.
+ *
+ * A name that the program binds anywhere (`programNames`, a function defined
+ * later included), that the host or the library defines, or that names a
+ * type is not reported. The suggestion is the Epsil spelling of the close
+ * library name, as for `unknown-function`, or `''`. Each call is reported
+ * once.
+ */
+function undecidedConditionDiagnostics(
+  ce: ComputeEngine,
+  roots: readonly ReturnType<ComputeEngine['box']>[],
+  programNames: ReadonlySet<string>,
+  fallback: [number, number]
+): ParsingDiagnostic[] {
+  type Boxed = ReturnType<ComputeEngine['box']>;
+  const result: ParsingDiagnostic[] = [];
+  const reported = new Set<string>();
+  const visited = new Set<Boxed>();
+  const check = (cond: Boxed): void => {
+    if (!isFunction(cond)) return;
+    const name = cond.operator;
+    if (name === 'And' || name === 'Or' || name === 'Not') {
+      // `true || foo(2)`: an operand that decides the operator, so the
+      // other operands are never read.
+      const decisive = name === 'And' ? 'False' : 'True';
+      if (name !== 'Not' && cond.ops.some((op) => isSymbol(op, decisive)))
+        return;
+      for (const op of cond.ops) check(op);
+      return;
+    }
+    if (
+      cond.operatorDefinition !== undefined ||
+      cond.valueDefinition !== undefined ||
+      programNames.has(name) ||
+      ce.lookupDefinition(name) !== undefined ||
+      ce.operatorInfo(name) !== undefined ||
+      ce._typeResolver.resolve(name) !== undefined
+    )
+      return;
+    const range = sourceOffsetsOfBoxed(cond) ?? fallback;
+    const key = `${name}@${range[0]}:${range[1]}`;
+    if (reported.has(key)) return;
+    reported.add(key);
+    const suggestion = ce.suggestOperatorName(name);
+    const spelled =
+      suggestion === undefined ? '' : (epsilNameOf(suggestion) ?? suggestion);
+    result.push({
+      severity: 'warning',
+      message: ['undecided-condition', name, spelled === name ? '' : spelled],
+      range: [range[0], range[1], range[0]],
+    });
+  };
+  const visit = (node: Boxed): void => {
+    if (visited.has(node) || !node.isCanonical) return;
+    visited.add(node);
+    const ops = (node as { ops?: readonly Boxed[] }).ops;
+    if (node.operator === 'If' && ops !== undefined && ops.length > 0)
+      check(ops[0]);
+    const values = (node as { values?: readonly Boxed[] }).values;
+    if (Array.isArray(values)) for (const value of values) visit(value);
+    if (ops !== undefined) for (const op of ops) visit(op);
+  };
+  for (const root of roots) visit(root);
+  return result;
 }
 
 /**

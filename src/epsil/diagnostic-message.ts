@@ -164,6 +164,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
           : 'is not counted, and the count stays unevaluated';
       return `The test of \`${args[0]}\` is neither true nor false for the element \`${args[1]}\`${others}: it gives \`${args[2]}\`, so the element ${effect}. Write \`isTrue(…)\` around the test to decide it: \`isTrue(p)\` is \`false\` when \`p\` is not \`true\``;
     }
+    case 'undecided-condition':
+      return `\`${args[0]}\` is not a function of the library or of the program: when the condition calls it, the condition is neither true nor false and stays unevaluated${args[1] ? `. Did you mean \`${args[1]}\`?` : ''}`;
     case 'zero-index':
       return `Indexing is 1-based: \`xs[1]\` is the first element (the index \`0\` gives \`NaN\`)`;
     case 'pattern-binding-expected':

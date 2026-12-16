@@ -1313,6 +1313,12 @@ function* executeEpsilSteps(
   // Names already surfaced as `unknown-function` — one diagnostic per unknown
   // name per program run, not per occurrence.
   const reportedUnknowns = new Set<string>();
+  // A name that the static pass reported in the condition of an `if` or a
+  // `while` (`undecided-condition`, with its suggestion) is not reported
+  // again.
+  for (const d of diagnostics)
+    if (d.message[0] === 'undecided-condition')
+      reportedUnknowns.add(String(d.message[1]));
 
   // The names that the program can bind, for the scan of the canonical form
   // of each statement below (`scanUnknownFunctions` with `bound`). `undefined`
@@ -2242,11 +2248,17 @@ function repeatsStaticError(
     return true;
   // `s + "b"`: the check reports the sum, and the run reports an operand that
   // the sum refuses. An error inside an operand has another innermost frame.
-  return (
-    checked.message[0] === 'add-of-strings' &&
-    checked.range[0] <= runtime.range[0] &&
-    runtime.range[1] <= checked.range[1] &&
-    String(runtime.message[2]).startsWith('in Add argument ')
+  // A sum in a function body that a call runs (a case of a `match`, which
+  // the run does not check before the call) is reported at the call: the
+  // operand that the error value names is then in the sum.
+  if (
+    checked.message[0] !== 'add-of-strings' ||
+    !String(runtime.message[2]).startsWith('in Add argument ')
+  )
+    return false;
+  return [runtime.range, site].some(
+    (at) =>
+      at !== undefined && checked.range[0] <= at[0] && at[1] <= checked.range[1]
   );
 }
 

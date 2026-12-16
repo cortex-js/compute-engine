@@ -89,6 +89,16 @@
 
 ### Resolved Issues
 
+- **`epsil check` reads the cases of a `match`, and warns about an unknown
+  function in the condition of an `if` or a `while`** (CE-3098). An error in a
+  case of a `match` was found only when the case ran: `"money" => "$" +
+  String(v)` now gives "Use `join` to concatenate strings", as the same sum in
+  a function body does, and the run does not report it a second time. A
+  condition that calls a function that the library, the host and the program
+  do not define is neither true nor false, so the `if` stays unevaluated:
+  `g(x) = "{x}" if isInteger(x) else "{N(x)}"` now gives the warning
+  `undecided-condition`, with the close library name when there is one.
+
 - **`Sort` orders a list of tuples, and a comparator that does not order
   gives an error** (CE-3084). `sort([(2, "b"), (1, "a")])` stayed unevaluated;
   it is now `[(1, "a"), (2, "b")]`: two tuples are ordered by their first
