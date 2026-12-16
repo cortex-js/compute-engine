@@ -275,6 +275,15 @@
 
 ### Resolved Issues
 
+- **An Epsil function can call its local function from a lambda that
+  `count`, `any` or `indexWhere` applies** (CE-3208). With
+  `function go(l) { m[l] = 1; true }` local to `f` and `m` a local array
+  of `f`, `count(1..n, l => go(l))` in `f` no longer requires the `scope`
+  effect on `f`. The same is true for `countIf` and `all`. These operators
+  now declare `keeps: false` at their predicate. A lambda given to `map` or
+  `filter` still requires `scope`, because their lazy result keeps the
+  lambda.
+
 - **The Laplace transform of a polynomial has a value with a symbolic `s`**
   (CE-3168). `Integrate(t e^(-s t), (t, 0, Infinity))` gave
   `If(0 < s, NaN)`, and now gives `If(0 < s, 1/s^2)`. The same is true for

@@ -16147,6 +16147,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // The optional third operand is a level specification (Wolfram's
     // `Count[expr, pattern, levelspec]`), for the value form: see
     // `countAtLevels`.
+    // The predicate runs only while the count runs: the result is a number
+    // (CE-3208, `docs/EFFECTS-MODEL.md`).
+    keeps: { 1: false },
     signature:
       '(xs: collection<any>, element: any?, levels: (integer<1..> | +oo | list<(integer<0..> | +oo)^1> | list<(integer<0..> | +oo)^2>)?) -> integer | infinity',
     parameters: {
@@ -16524,6 +16527,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // was not an indexed collection, and a list result materialized as a
     // `Set` of restricted cells.
     threadsConditionals: true,
+    // The predicate runs only while the test runs: the result is a boolean
+    // (CE-3208, `docs/EFFECTS-MODEL.md`).
+    keeps: { 1: false },
     signature:
       '(xs: collection<T>, predicate: ((T) any -> boolean)?) -> boolean where T',
     parameters: {
@@ -16599,6 +16605,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // was not an indexed collection, and a list result materialized as a
     // `Set` of restricted cells.
     threadsConditionals: true,
+    // As for `Any` (CE-3208).
+    keeps: { 1: false },
     signature:
       '(xs: collection<T>, predicate: ((T) any -> boolean)?) -> boolean where T',
     parameters: {
@@ -22533,6 +22541,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // An index is a position, so the collection must be indexed (see
     // `IndexOf`): with the wider `collection<T>` a set reached the handler and
     // answered `0` whatever the predicate.
+    // The predicate runs only while the search runs: the result is a number
+    // (CE-3208, `docs/EFFECTS-MODEL.md`).
+    keeps: { 1: false },
     signature:
       '(xs: indexed_collection<T>, predicate: (T) any -> boolean) -> integer where T',
     parameters: {
@@ -22666,6 +22677,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // with a number-only predicate — is now rejected at canonicalization),
     // `(T)` contextually types an inline literal there, and the `any` effect
     // slot keeps effectful predicates admitted. The result type is unchanged.
+    // The predicate runs only while the count runs: the result is a number
+    // (CE-3208, `docs/EFFECTS-MODEL.md`).
+    keeps: { 1: false },
     signature:
       '(xs: collection<T>, predicate: (T) any -> boolean) -> integer where T',
     parameters: {

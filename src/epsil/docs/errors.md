@@ -540,7 +540,7 @@ To hold a new value, declare a name of the run: `let x = 3` makes a new binding 
 
 A function changes a variable outside it or makes an assumption, and it does not declare the `scope` effect. A function that writes outside itself must say so: an assignment to a top-level `let`, to a parameter or to a local of an enclosing function, an `assume`, or a call of a function that does one of these, in its body. A new function is not defined, and each call of it is not evaluated; a function that had a definition keeps it.
 
-A local function that the body only calls, and that changes only names that the body declares before it, does not write outside the body: `function w() { let a = 1; function bump() { a = a + 1 }; bump(); a }` needs no effect. When the body returns, stores or passes the local function, or calls it from another function literal, its writes count as writes outside the body.
+A local function that the body only calls, and that changes only names that the body declares before it, does not write outside the body: `function w() { let a = 1; function bump() { a = a + 1 }; bump(); a }` needs no effect. When the body returns, stores or passes the local function, or calls it from another function literal, its writes count as writes outside the body. A call from a function literal that `count`, `any`, `all` or `indexWhere` applies is a call of the body: the result of these functions cannot keep the literal.
 
 With `let a = 1`, `function f(x) { a = 2; x }` is this error. Declare the effect after the parameters: `function f(x) scope { a = 2; x }`. A function literal cannot declare effects, so a function assigned as `g = (k) => { a = k }` is written as a `function` statement: `function g(k) scope { a = k }`.
 

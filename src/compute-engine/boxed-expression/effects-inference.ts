@@ -2672,6 +2672,11 @@ function walkBody(
  * runs only while the caller runs, so it keeps the callee when the caller
  * is kept. The result is the largest set closed under this rule: a local
  * function that an excluded one calls is excluded.
+ *
+ * A literal that a library operator applies only while it runs
+ * ({@link appliesOnlyDuringCall}, CE-3208), as in `Count(xs, l ↦ go(l))`,
+ * is read as the code that holds it: a call there runs only while that
+ * code runs. A mention in its parameter list still excludes the name.
  */
 function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
   // Without a candidate, there is no need to scan nested literals or
@@ -2750,6 +2755,19 @@ function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
     if (isFunction(expr)) {
       noteCall(expr.operator, expr.nops);
       if (owner !== undefined) noteEdge(owner, expr.operator);
+      // A literal that a library operator applies only while it runs is
+      // read as the code around it (CE-3208); its parameter list is a
+      // nested literal's.
+      expr.ops.forEach((op, i) => {
+        if (!isFunction(op, 'Function') || !appliesOnlyDuringCall(expr, i))
+          scan(op, false, owner);
+        else {
+          for (const p of op.ops.slice(1))
+            collectLiteralMentions(p, new Set(), excluded);
+          scan(op.ops[0], false, owner);
+        }
+      });
+      return;
     }
     for (const op of ops) scan(op, false, owner);
   };
@@ -3099,7 +3117,12 @@ class Walker {
      * calls, the group of the local functions of that body. */
     private outerGroup: HelperGroup | undefined
   ) {
-    this.ownGroup = { members: localLiterals, active: new Set() };
+    this.ownGroup = {
+      members: localLiterals,
+      active: new Set(),
+      parent: outerGroup,
+      binds: (name) => params.has(name) || this.reboundInBody().has(name),
+    };
   }
 
   /** The local functions of this body that it only calls, for the walks
@@ -3800,6 +3823,12 @@ class Walker {
       )
         continue;
       const project = (): void => {
+        // The local functions of this body are visible to the walk of an
+        // inline literal: a call there of one that the body only calls
+        // (`onlyCalledLocalLiterals()`, which reads a literal that the
+        // operator applies only while it runs as the body, CE-3208) is
+        // walked as a call of the body is. A local function that the
+        // literal can outlive is excluded there, and keeps the general rule.
         if (literal)
           walkLiteral(
             this.ce,
@@ -3807,7 +3836,10 @@ class Walker {
             this.state,
             this.selfName,
             this.depth + 1,
-            this.expanding
+            this.expanding,
+            undefined,
+            undefined,
+            this.ownGroup
           );
         else this.applyNamed(name);
       };
@@ -4064,11 +4096,30 @@ class Walker {
     }
 
     // In the literal of a local function that its body only calls, a call
-    // of another local function of that body, or of itself.
-    const member = this.outerGroup?.members.get(name);
-    if (member !== undefined && member.inherited !== undefined) {
-      this.applyLocal(member, this.outerGroup!);
-      return;
+    // of another local function of that body, or of itself. In a literal
+    // that a body runs only while it runs (CE-3208), a call of a local
+    // function of that body, or of a body that encloses it. The nearest
+    // group that binds the name answers: a parameter or a `let` of the
+    // name in a body between, or in this body, hides the members of the
+    // outer groups.
+    for (
+      let group =
+        this.outerGroup !== undefined && !this.reboundInBody().has(name)
+          ? this.outerGroup
+          : undefined;
+      group !== undefined;
+      group = group.parent
+    ) {
+      const member = group.members.get(name);
+      if (member === undefined) {
+        if (group.binds(name)) break;
+        continue;
+      }
+      if (member.inherited !== undefined) {
+        this.applyLocal(member, group);
+        return;
+      }
+      break;
     }
 
     // A self-call is neutral: the definition under construction is this very
@@ -4694,6 +4745,30 @@ function acceptsCallableAt(
 }
 
 /**
+ * Whether the call `expr` applies a function value that it receives at the
+ * operand `index` only while it runs (CE-3208): `expr` is a call of a pure
+ * operator of the standard library that can invoke that operand and
+ * declares `keeps: false` there (`keepsAt()`). `Count(xs, p)`, `CountIf`,
+ * `Any`, `All` and `IndexWhere` are such calls. `Map(xs, f)` is not: its
+ * lazy result keeps `f`. `ForAll(p, S)` and `Limit(f, 0)` are not either:
+ * staying unevaluated, with the literal, is their usual result.
+ *
+ * A call of an admitted operator that stays unevaluated (its collection has
+ * no value or is unbounded, a verdict of the predicate is undecided, a limit
+ * is reached) holds the literal, as `Hold(go(1))` holds a call of a local
+ * function that the body only calls: both are read as calls during the
+ * application.
+ */
+function appliesOnlyDuringCall(expr: Expression, index: number): boolean {
+  if (!isFunction(expr) || !isLibraryOperator(expr)) return false;
+  const def =
+    expr.operatorDefinition ?? operatorDefinitionOf(expr.engine, expr.operator);
+  if (def === undefined || !def.invokesAt(index) || def.keepsAt(index))
+    return false;
+  return def.effects === undefined || def.effects.length === 0;
+}
+
+/**
  * Whether a call of the name `name` with the operands `args` is known to
  * invoke its operand `at`.
  *
@@ -5209,6 +5284,14 @@ interface HelperGroup {
   members: ReadonlyMap<string, LocalLiteral>;
   /** The literals of the group that the walk is inside. */
   active: Set<Expression>;
+  /** The group of the body that encloses this body, when this body is the
+   * literal of a local function that the enclosing body only calls: a
+   * literal that this body runs only while it runs (CE-3208) can call a
+   * member of either group. */
+  parent: HelperGroup | undefined;
+  /** Whether the body binds `name` (a parameter, a `let`, a loop variable):
+   * a binding there hides a member of a `parent` group of the same name. */
+  binds: (name: string) => boolean;
 }
 
 /** True when `a` and `b` are both absent or hold the same names. */
