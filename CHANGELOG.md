@@ -49,6 +49,13 @@
 
 ### Resolved Issues
 
+- **A computed list is equal to a list of the same values** (CE-3170). With
+  `let c = map(k => integrate(exp(-k * t), (t, 0, Infinity)), [2, 3])`,
+  `c == [1/2, 1/3]` was `false`, although `c` is `[1/2, 1/3]`: the elements of
+  the `map` were computed numerically, and the integrals gave values that
+  differ from `1/3` in the last digit. The elements of a list are now
+  evaluated, then compared one by one, so the comparison is `true`.
+
 - **A point that holds an iterator keeps its type at a `broadcastable` point
   parameter** (CE-3214). With `n: real` and
   `f: (broadcastable<tuple<real, real>>) -> real`,

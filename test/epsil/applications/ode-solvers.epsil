@@ -137,7 +137,7 @@ function algebraicOrder(t: tableau) -> integer {
 check("row sums equal c", all([rowSums(t) == t.c for t in explicitMethods]), true)
 // The order conditions give back the documented order of each method
 // (Hairer-Norsett-Wanner I, Table II.1.1 and Section II.5).
-check("algebraic orders", [algebraicOrder(t) for t in explicitMethods], [1, 2, 2, 3, 4, 5])  // workaround (CE-3170): map(...) == list gave false here
+check("algebraic orders", map(algebraicOrder, explicitMethods), [1, 2, 2, 3, 4, 5])
 // The embedded weights of Dormand-Prince make a method of order 4: they meet
 // every condition of order 4 and miss one of order 5.
 const dopriHat = tableau("DP embedded", dopriA, dopri.bhat, dopri.c, 4, [])

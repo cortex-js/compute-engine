@@ -4131,10 +4131,17 @@ function equalValues(
 
 /**
  * The value of the canonical operand `x` that `eq()` compares: `x` itself
- * when it has unknowns, its exact evaluation when it is a pure collection
- * of exact values (`[1, 2, 3]/3` is `[1/3, 2/3, 1]`: under `.N()` its last
- * element is `0.999…`, and the elements are compared with no tolerance),
- * and `x.N()` otherwise.
+ * when it has unknowns, its exact evaluation when it is a pure indexed
+ * collection, and `x.N()` otherwise.
+ *
+ * The evaluated collection gives evaluated elements, and the element walk
+ * of `eqImpl()` compares them one by one, each by `eq()`. So a collection
+ * is not given to `.N()` whole: `[1, 2, 3]/3` is
+ * `[1/3, 2/3, 1]`, but under `.N()` its last element is `0.999…`; and the
+ * elements of `Map(k ↦ ∫₀^∞ e^{-kt} dt, [2, 3])` are `1/2` and `1/3`, but
+ * under `.N()` they are the values of a numeric quadrature, and the
+ * elements are compared with no tolerance. An operand that is not a
+ * collection is still given to `.N()` (CE-3225).
  */
 function valueForEquality(x: Expression): Expression {
   if (x.unknowns.length > 0) return x;
@@ -4143,8 +4150,7 @@ function valueForEquality(x: Expression): Expression {
   if (
     isFunction(x) &&
     x.type.matches('indexed_collection<any>') &&
-    x.isPure === true &&
-    hasOnlyExactValues(x)
+    x.isPure === true
   )
     return x.evaluate();
   return x.N();

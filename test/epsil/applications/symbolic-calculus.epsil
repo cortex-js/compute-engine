@@ -384,18 +384,9 @@ check("parseval basel", sum(1 / n^2, (n, 1, Infinity)), pi^2 / 6)
 laplaceAt(f, sv) = integrate(f * exp(-sv * t), (t, 0, Infinity))
 
 let svals = [2, 3, 5]
-// workaround: `==` between this lazy `map` and a list is false (CE-3170).
-check("laplace 1", listFrom(map(sv => laplaceAt(1, sv), svals)), 1 / svals)
-check(
-  "laplace t^2",
-  listFrom(map(sv => laplaceAt(t^2, sv), svals)),
-  2 / svals^3,
-)
-check(
-  "laplace e^t",
-  listFrom(map(sv => laplaceAt(exp(t), sv), svals)),
-  1 / (svals - 1),
-)
+check("laplace 1", map(sv => laplaceAt(1, sv), svals), 1 / svals)
+check("laplace t^2", map(sv => laplaceAt(t^2, sv), svals), 2 / svals^3)
+check("laplace e^t", map(sv => laplaceAt(exp(t), sv), svals), 1 / (svals - 1))
 checkNear("laplace sin 2t at 3", N(laplaceAt(sin(2t), 3)), 2 / 13)
 checkNear("laplace t cos t at 2", N(laplaceAt(t * cos(t), 2)), 3 / 25)
 
