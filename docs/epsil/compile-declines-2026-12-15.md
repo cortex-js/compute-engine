@@ -903,7 +903,48 @@ function ff(keys:list,x){compare(keys[1],x)}
 ff([1,2], 1)
 ```
 
-For numeric keys only, compare keys[mid] < x directly. Do not substitute this for arbitrary Ordered implementations. State which receiver needs specialization.
+**C043 follow-up, December 16.** On the unchanged `data-structures`
+program at `167f7c18d`, JavaScript compiled 9 of 70 closed calls before
+the change, 15 with primitive dispatch, and 17 after specializing
+protocol-bound keys in declared sums. Typed wrappers stayed at 2.
+All three runs reported 56 checks passed. No previous success was lost.
+
+| New closed calls | Baseline interpreter self time (ms) |
+| --- | ---: |
+| `lowerBound` | 283.21 |
+| `put` | 235.72 |
+| `lookup`, `floorKey`, `ceilingKey`, `countBetween` | 4.63 |
+| `insert` | 1,598.04 |
+| `contains` | 37.74 |
+
+Together the eight functions accounted for 2,159.35 of 7,220.96 ms
+(29.90%). Seven benchmark matches accounted for 2,157.94 ms (29.88%).
+The other call, `floorKey(sm, 5)`, returned `Missing` in the interpreter
+and `NaN` in JavaScript, permitted by the compilation caveats. The
+benchmark prints that NaN as JSON `null`. The existing `lcg` difference
+(CE-3234) persisted. These figures measure coverage of sampled calls.
+They do not measure speedup or compilation of the whole program.
+
+The benchmark's typed entry still lacks a list element type for
+`lowerBound`, a supported `SortedMap` input and a binding for AVL's `T`.
+Closed `remove` reaches a tuple of constructor patterns. A local probe
+past that decline reached the partial match in `minKey`, where an
+exhaustiveness proof needs to exclude `leaf`. A hash method for
+`integer` alone cannot cover the real input of `bucketOf`.
+
+Run `npx tsx benchmarks/epsil-applications.mts --no-timing --json <file> data-structures`
+on Node 26.13.0 with default precision, one run per mode. Exclude the
+two names starting with `check`. Local instrumentation saved the baseline
+operands as MathJSON and replayed them when the slowest call changed.
+The verification runs retained each live operand whose MathJSON matched
+and reboxed only changed operands. All 72 calls then matched the saved
+MathJSON in both runs. Reboxing whole argument lists in the first
+replays had changed some mutable trie objects. No verdict changed.
+A separate present-key check of `floorKey(sm, 250)` gave 242 in both modes.
+
+Box load on 18 cores was 3.2 / 5.8 / 8.3 to 3.6 / 5.8 / 8.2 at baseline,
+3.5 / 5.7 / 8.2 to 3.6 / 5.5 / 8.0 for the first replays and
+3.8 / 4.9 / 7.5 to 4.2 / 4.9 / 7.4 for verification.
 
 ### C044 · Whole tuple reassignment
 

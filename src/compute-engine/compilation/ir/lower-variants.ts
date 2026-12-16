@@ -98,12 +98,18 @@ export function constructVariant(cx: Lowering, e: Fn): number | undefined {
   if (typeof ref !== 'object' || ref.kind !== 'reference' || !family(e.engine, ref))
     return undefined;
   // A constructor in a pattern body may have a type argument inferred
-  // as unknown. The lowered argument at a bare type variable proves it.
+  // as unknown, or as never when the children are empty (node(x,
+  // leaf(), leaf(), 1)). The bare field supplies the type in that case.
+  // The layout check below still verifies every operand against it.
   const values = e.ops.map((x) => cx.value(x)!);
   const def = ref.def;
   const params = declarationOf(ref).typeParams;
   const args = ref.args?.map((a, k) => {
-    if (a !== 'unknown' || typeof def !== 'object' || def.kind !== 'tuple') return a;
+    if (
+      (a !== 'unknown' && a !== 'never') ||
+      typeof def !== 'object' ||
+      def.kind !== 'tuple'
+    ) return a;
     const index = def.elements.findIndex(({ type }) =>
       typeof type === 'object' && type.kind === 'variable' && type.name === params?.[k].name);
     if (index < 0 || values[index] === undefined) return a;

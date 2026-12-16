@@ -14,6 +14,10 @@
  * final one (CE-2255).
  */
 
+import {
+  instantiateSolvedArm,
+  solveArm,
+} from '../../boxed-expression/generic-instantiation.js';
 import { variantType } from './lower-variants.js';
 import { keyName, recordKey } from '../../scoped-registry.js';
 import type {
@@ -800,7 +804,38 @@ function signatureTypes(
       }
     | undefined;
   const vd = od?._isLambda ? undefined : e.valueDefinition;
-  const signature = bindingSignature(e);
+  // A protocol-bound key shared with a declared sum (avl<T>, T).
+  // Solve the whole signature together, including the recursive result.
+  // signatureOf caches one signature per binding. The ordinary checks of
+  // every call against its parameters reject a different specialization.
+  const declared = bindingSignature(e);
+  let signature = declared;
+  if (
+    javascript &&
+    !implementation &&
+    declared?.typeParams?.length === 1 &&
+    declared.typeParams[0].protocols?.length &&
+    declared.args?.some(({ type }) =>
+      typeof type === 'object' && type.kind === 'variable'
+    )
+  ) {
+    const solved = solveArm(declared, e.ops, { resolver: e.engine._typeResolver });
+    const key = solved.bindings[declared.typeParams[0].name];
+    if (
+      solved.matched &&
+      !solved.failures.length &&
+      !solved.absorbed.size &&
+      !solved.unbound.size &&
+      !solved.resultBindings &&
+      (key === 'integer' || key === 'real' || key === 'string' || key === 'boolean')
+    ) {
+      const ground = instantiateSolvedArm(declared, solved);
+      if (ground.args?.some(({ type }) =>
+        variantType(e.engine, type)?.variant?.args.includes(key)
+      ))
+        signature = ground;
+    }
+  }
   // The signature as written, when its `unknown` slots are refined from the
   // body (`(real) -> unknown` reports `(real) -> complex`), on the value
   // definition or on the operator definition of a lambda.
@@ -1098,7 +1133,9 @@ function signatureTypes(
     r === 'number' ||
     r === 'any' ||
     r === 'value' ||
-    loose(r) ||
+    // The instantiated sum supplies the result of a recursive call
+    // before the body is available, even when expressed as a union.
+    (loose(r) && !(tree && signature !== declared)) ||
     isScalarSum(r) ||
     refinedComplex;
   const points = list === undefined && r ? pointLength(r) : undefined;

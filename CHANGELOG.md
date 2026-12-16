@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- **JavaScript can compile Epsil protocol methods on numbers, strings and
+  booleans.** For example, `compare(keys[mid], x)` can call the numeric
+  implementation directly when it covers every possible key. A separate
+  integer implementation makes a real input ambiguous at compile time.
+
 - **JavaScript can compile declared sums and constructor patterns.**
   With `type shape = circle(r: real) | square(s: real)`, a compiled
   `circle(2)` returns `{ _tag: "circle", r: 2 }`. A compiled function

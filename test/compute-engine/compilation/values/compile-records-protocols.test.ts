@@ -434,16 +434,15 @@ describe('a protocol method declines', () => {
     );
   });
 
-  test('a first operand that is not a record', () => {
+  test('a real receiver with one implementation compiles on JavaScript', () => {
     const ce2 = engine(`
       protocol Describable { function describe(self: Self) -> real }
       type real is Describable { function describe(self: real) -> real { 2 * self } }
     `);
-    expectDeclines(
-      ce2,
-      '(t: real) => describe(t)',
-      /the protocol method `describe` on a value that is not a record/
-    );
+    const source = '(t: real) => describe(t)';
+    expectAgrees(ce2, source);
+    for (const to of ['glsl', 'interval-js'] as const)
+      expect(compileTo(ce2, source, to).ok).toBe(false);
   });
 
   test('two protocols that implement the member for the type', () => {

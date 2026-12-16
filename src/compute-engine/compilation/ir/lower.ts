@@ -3281,7 +3281,7 @@ function lowerOnce(
       );
       if (refused !== undefined) decline(e, refused);
     }
-    // A protocol method on a record: the implementation that the
+    // A protocol method: the implementation that the
     // interpreter selects for every value of its type (`lower-protocols.ts`).
     const dispatched = user === undefined ? protocols.dispatch(e) : undefined;
     if (dispatched !== undefined) {
@@ -9813,7 +9813,7 @@ function lowerOnce(
     }
   );
   const matches = matchLowering(cx, records, javascript);
-  const protocols = protocolLowering(cx);
+  const protocols = protocolLowering(cx, javascript);
   // The program reads or makes an enclosure (`Program.valueKinds`).
   let enclosure = false;
   const enclosures = enclosureLowering(cx, () => (enclosure = true));

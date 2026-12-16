@@ -4977,11 +4977,13 @@ tuple, the discharges of `absent()`.
   declines (`recordLocal()`).
 - **Protocol methods.** A call whose head is the dispatcher of a protocol member
   (`rotateAbout(c, a, p)`, and the member call `c.rotateAbout(a, p)`, which has
-  the same canonical form) and whose first operand is a record of a named type
-  `T` is dispatched at compile time (`lower-protocols.ts`; CE-1652, step 4). The
+  the same canonical form) can dispatch at compile time (`lower-protocols.ts`).
+  Use the nominal type of a named record for `T`. On JavaScript a primitive
+  receiver can also supply `T`, from its string or boolean lane, or from
+  `number` narrowed only by `staticType()` or `provenInteger()`. The
   interpreter (`dispatchMember()` of `engine-protocols.ts`) selects the most
   specific of the edges whose target holds the type of the value at run time;
-  the type of a record is its nominal type, so the compiler requires exactly one
+  the compiler requires exactly one
   edge of `protocolDispatchCandidates()` that overlaps `T` (`typesOverlap()`), a
   target that holds `T`, no condition and an Epsil implementation: that edge is
   then the one selected for every value of `T`. The arguments are those that the
@@ -5001,7 +5003,7 @@ tuple, the discharges of `absent()`.
   at `Self` = the target) is its declared result, which the body must prove, as
   for a user function (`signatureTypes()`). Two edges that overlap `T` (two
   protocols that declare the member), a conditional edge, a host callback, a
-  first operand that is not a record, a record of no named type and a record of
+  record of no named type and a record of
   a parameterized type decline. The qualified call (`ProtocolMember`) still
   declines.
 - **Values settled per lowered function** (CE-1652, step 4b). A user function is

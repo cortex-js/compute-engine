@@ -4870,15 +4870,27 @@ the integer type when all elements are proven integers. The first
 coordinate of `(n,n+0.5)` alone does not establish that proof. A caller
 that needs an integer result from this read can still decline.
 
-**Protocol methods.** A method of a protocol called on a record
-(`circle((2, 0), 0.2).rotateAbout(t, (0, 0))`) is dispatched when the code
-is compiled, from the nominal type `T` of the record: it compiles when exactly
-one conformance overlaps `T`, holds `T`, has no condition and is implemented
-in Epsil, so the interpreter selects it for every value of `T`; a parameter
-that the call leaves out takes the default of the requirement (a constant
-default is in `symbolDeps`; a symbol default with no value declines), and a
-body that does not prove the result that the implementation declares
-declines. An argument at a parameter declared `integer` must be proven an
+**Protocol methods.** JavaScript can dispatch a method at compile time
+on a named record (`circle((2, 0), 0.2).rotateAbout(t, (0, 0))`), a
+string, a boolean or a number. The receiver type `T` must overlap exactly
+one implementation, which must cover all of `T`, have no condition and
+be written in Epsil. A record keeps its nominal identity. A numeric lane
+proves only `number` for dispatch. An integer proof or the static type
+can narrow it to `integer` or `real`. For example, a `number` and a
+`string` implementation of `compare` let a numeric list element select
+the former. Adding an `integer` implementation makes a `real` receiver
+decline because some inputs select that implementation.
+
+For a function with one protocol-bound type parameter shared by a
+declared sum and a key (`avl<T>`, `T`), a call can settle the type
+parameter to `integer`, `real`, `boolean` or `string`. The same substitution
+applies to the recursive result. Each call in the compilation must fit
+the same instantiated signature. An open key type still declines.
+
+A parameter that the call leaves out takes the default of the requirement
+when present. A constant default is in `symbolDeps`. A symbol default
+with no value declines, as does a body that fails to prove its declared
+result. An argument at a parameter declared `integer` must be proven an
 integer: by its static type, or as a parameter of no stated type given a
 proven integer, an integer constant, or a sum, difference, product, negation
 or absolute value of such values (`x + 1`; CE-2050). `x / 2` and
@@ -4894,7 +4906,7 @@ parameter `real` compile as they do for `t: real`, and so does
 `(u: real) => turn(u)` with `let turn = (t) => s.rot(t / 100)`; `sqrt(t)`
 declines, of type `complex`. Two protocols that implement
 the member for `T`, a conditional conformance, an implementation of the host,
-a first operand that is not a record, and a record of no named type decline.
+and records with no nominal type or with type parameters decline.
 
 **Tests decided from types.** A function is compiled once for each type of
 its arguments, so inside one copy a parameter of no stated type, of type
