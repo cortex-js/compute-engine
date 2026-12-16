@@ -112,10 +112,10 @@ the suite off.
 
 Read `<out>/summary.md` and each `<out>/<id>.report.md`. Then:
 
-- **Witnesses.** Read the `Witness:` line of each report. An item whose value now
-  is not the value that its issue expects is not fixed: when its issue file is
-  gone, restore the text (`git show <hash>~1:issues/<id>.md`) into a file with
-  the same id and state `open`, with what remains. A report with no
+- **Witnesses.** Read the `Witness:` line of each report. An item whose value
+  now is not the value that its issue expects is not fixed: when its issue file
+  is gone, restore the text (`git show <hash>~1:issues/<id>.md`) into a file
+  with the same id and state `open`, with what remains. A report with no
   `Witness:` line: run the witness yourself.
 - **Review gaps.** For each committed item whose report says "own reading", read
   the commit (`git show --stat <hash>`). When it changes more than about five
