@@ -2,6 +2,20 @@
 
 ### Behavior Changes
 
+- **JavaScript compilation preserves rectangular arguments across calls.**
+  A helper that takes `list<list<real>>` can use matrix multiplication
+  when the argument proves that it has at least one row and all rows
+  have the same length.
+
+- **JavaScript compilation accepts more Epsil list and pattern operations.**
+  A numeric table can grow rows of different lengths or come from a
+  record field. A comprehension can unpack pairs, a match can test a
+  guard after binding its names, and `xs |> map(x => x + 1, _)` can
+  supply its list explicitly. Lists bound together can be swapped.
+- **Compiled `IntegerDigits` accepts a width.** For example,
+  `IntegerDigits(-259, 256, 4)` gives `[0, 0, 1, 3]` on JavaScript.
+  A smaller width keeps the least significant digits.
+
 - **JavaScript compilation accepts more functions with type aliases**
   (CE-3240, CE-3232). With `type alias poly = list<number>`,
   `function pass(p: poly) -> poly { p }` now compiles as it did with

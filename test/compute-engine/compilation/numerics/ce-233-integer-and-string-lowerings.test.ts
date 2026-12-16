@@ -30,6 +30,10 @@ const VALUES: [json: unknown, point: Point, expected: unknown][] = [
   [['IntegerDigits', 'n'], { n: -907 }, [9, 0, 7]],
   [['IntegerDigits', 'n'], { n: 0 }, [0]],
   [['IntegerDigits', 'n', 'b'], { n: 255, b: 16 }, [15, 15]],
+  // Byte packing in mdPad and make (CE-3258).
+  [['IntegerDigits', 'n', 256, 'm'], { n: -259, m: 4 }, [0, 0, 1, 3]],
+  [['IntegerDigits', 'n', 256, 1], { n: 259 }, [3]],
+  [['IntegerDigits', 'n', 2, 0], { n: 0 }, []],
   [['Divisors', 'n'], { n: -36 }, [1, 2, 3, 4, 6, 9, 12, 18, 36]],
   [['PrimeFactors', 'n'], { n: -600851475143 }, [71, 839, 1471, 6857]],
   [['PrimeFactors', 'n'], { n: 1 }, []],
@@ -87,6 +91,12 @@ describe('CE-233: operands out of the domain', () => {
     );
   });
 
+  test('a computed digit width is bounded even for zero', () => {
+    for (const m of [-1, 1_000_001])
+      expect(() => run(['IntegerDigits', 'n', 256, 'm'], { n: 0, m })).toThrow(RangeError);
+    expect(() => run(['IntegerDigits', 'n', 2, 1], { n: 2 ** 60 })).toThrow(RangeError);
+  });
+
   test('an operand beyond the safe integer range throws', () => {
     // The double 2^60 + 1 is 2^60: its digits are those of another number.
     expect(() => run(['IntegerDigits', 'n'], { n: 2 ** 60 })).toThrow(
@@ -102,6 +112,8 @@ describe('CE-233: operands out of the domain', () => {
       ['IntegerString', 5, 37],
       ['Divisors', 0],
       ['IntegerDigits', 'n', 1],
+      ['IntegerDigits', 'n', 2, -1],
+      ['IntegerDigits', 'n', 2, 1_000_001],
       ['PowerMod', 2, -1, 4],
       ['NumberFrom', { str: 'abc' }],
       ['NumberFrom', 's', 40],

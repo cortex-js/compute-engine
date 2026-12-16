@@ -17,6 +17,11 @@ when it compiles. A difference that this list does not name is a defect.
   test and even the shape of a result (CE-3254). In polynomial division
   the exact coefficients 8/9 and −8/9 cancel, but their computed sum
   can be nonzero. Use the interpreter for exact polynomial GCDs.
+  The same applies to exact Runge–Kutta order tests (CE-3252).
+  The RK4 weights sum to 1 exactly. A double dot product with a vector
+  of ones can leave a residual of −1.1102230246251565e−16 after
+  subtracting 1. Testing that residual for equality to zero can give
+  order 0 in place of 4.
 - A value where the interpreter stops at `ce.iterationLimit`. With no
   `iterationBudget`, a compiled `Loop` counts no passes and gives its value
   where the interpreter throws `iteration-limit-exceeded` (see "A limit on
@@ -2807,6 +2812,17 @@ again: at `g = [[1, 2, 3], [4]]`, `let t = g` followed by three passes of
 Range(1, 2))` gives `[[3, 4, 5], [6]]`. A write or a step that gives reals
 where the list held integers gives reals, as the interpreter's.
 
+JavaScript can also use this representation for a numeric table stored
+in a record (CE-3248). For a field declared as nested numeric lists the
+compiler checks the individual row layouts. A positional list of flat
+numeric lists then supplies the same arrays, without copying or assuming
+a common width. A single empty row passed to a nested list parameter
+is one row (CE-3262). A local rebuilt by whole writes can start with
+a rectangular numeric literal such as `[[x]]` and grow longer rows,
+or start with `let a:list<list<real>> = []` or its integer counterpart
+(CE-3244, CE-3246). The integer declaration rejects a real row. A bare
+`[]` still starts a flat integer list.
+
 A matrix operator reads a list of lists of run-time length only when its
 rows have one length: a `Map` (or a `Filter` of one) whose row length does
 not depend on the element, read directly or through a local, a `Map` of each
@@ -2820,6 +2836,19 @@ and a value with rows of different lengths is outside the type (R5; the
 engine refuses one as the value of such a variable, and the interpreter gives
 `incompatible-type` for one at such a parameter, so a call whose argument is
 a `list<list<real>>` input or a value whose rows can differ declines there).
+On JavaScript a named function with a `list<list<real>>` or
+`list<list<integer>>` parameter can use the argument's matrix shape.
+The compiler must prove that the argument has at least one row and
+that all rows have one length. For example, with
+`function mv(a: list<list<real>>) { matrixMultiply(a, [1,2]) }`,
+`mv([[1,2],[3,4]])` gives `[5,11]`. The proof belongs to that call.
+`mv([[1],[2,3]])` still declines, as does a call on an input known
+only as `list<list<real>>`. An empty outer list has rank one. A
+recursive function, including one that calls itself through another
+function, keeps the general list binding because the next call may
+drop or exchange rows. Declare a matrix parameter when
+every recursive call supplies a matrix.
+
 A nonrecursive JavaScript call preserves a uniform width proved by its
 body, even for a result declared `list<list<integer>>`. For example,
 `map(i => 1..n, 1..n)` has this proof and `map(i => 1..i, 1..n)` lacks it.
@@ -3063,7 +3092,11 @@ integer gives `NaN`.
 `PowerMod` read its digits, so they throw a `RangeError` for an operand
 beyond that range instead of answering for the double: compiled
 `IntegerDigits(2^1000)` throws, where the interpreter lists the 302 digits
-(CE-233). `PowerMod` computes on `bigint` values, so only its operands, not
+(CE-233). JavaScript accepts a third operand of `IntegerDigits`, a
+width from 0 through 1,000,000 (CE-3258). The result contains the
+least significant digits of the absolute value, padded on the left
+with zeros. An invalid literal width declines and an invalid computed
+width throws. `PowerMod` computes on `bigint` values, so only its operands, not
 its intermediate products, must be safe integers. `PrimePi` and
 `NthPrime` throw past 20,000,768, where the interpreter gives an error (it
 scans at most 10⁷ odd numbers, checked every 1,024). Where the interpreter
@@ -3879,6 +3912,12 @@ the same. A complex declaration still selects complex arithmetic, so
 `sqrt` of a declared complex result of −1 gives i. An open result such
 as `-> any` can also carry a numeric matrix of fixed width or a flat list
 of strings. A declared `list<string>` still requires string elements.
+
+A destructuring declaration such as `let (u,v) = (x,y)` can bind
+lists that the block replaces whole (CE-3242). A simultaneous write
+such as `(u,v) := (v,u)` reads all the sources before it changes either
+binding. Computed list replacements in simultaneous assignments still
+decline, including the polynomial remainder in `pgcd` (CE-3254).
 
 For a JavaScript local without a type annotation the compiler tries the
 integer lane when the initializer is an integer. A loop carries that
@@ -4981,6 +5020,19 @@ An infinite collection declines: a `Range` with an infinite end ("a Range of
 an operand that is a constant infinity or NaN") and an `Iterate`, also under
 `Take` or `TakeWhile` (`compilation/ir/README.md`, "Lists", lists the list
 operators that compile).
+
+On JavaScript a comprehension can bind the two coordinates of a
+numeric point of known length two (CE-3250). With a filter the compiler
+requires integer coordinates. In particular the guarded comprehension
+over real residuals in `algebraicOrder` still declines (CE-3252).
+A `Match` can bind a number or unpack a tuple before testing a pure
+boolean guard (CE-3260). A failed guard continues to the next case.
+A later guard runs only if the earlier cases fail. A case that covers
+every remaining value is still required.
+
+JavaScript also compiles `xs |> map(x => x+1, _)` as the direct call
+with the topic in the second slot (CE-3256). The callback is a unary
+literal without another placeholder.
 
 A `Pipe` compiles as the call that the interpreter evaluates. With a stage
 that is a function, the static types select that call: the call of the

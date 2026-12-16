@@ -388,8 +388,31 @@ describe('Match', () => {
     expectAgrees(ce, ['constantNumber', 'x'], [{ x: 1.5 }]);
   });
 
-  test('a case with a guard declines', () =>
-    expectDeclines(ce, ['guarded', 'x'], /a case of a `Match` with a guard/));
+  test('a numeric guard falls through on false (CE-3260)', () =>
+    expectAgrees(ce, ['guarded', 'x'], [{ x: 1 }, { x: 2 }], {
+      interval: /with a guard/,
+      glsl: /with a guard/,
+    }));
+
+  test('a later guard runs only after a failed case', () => {
+    const local = engine(`
+      function choose(n: integer) {
+        match n {
+          k if k < 0 => k
+          k if length(integerDigits(3, 2, k)) > 0 => k + 1
+          _ => 0
+        }
+      }`);
+    const result = compileTo(local, ['choose', 'n'], 'javascript');
+    if (!result.ok) throw new Error(result.message);
+    for (const n of [-1, 0, 3])
+      expect(result.run({ n })).toBe(interpreted(local, ['choose', 'n'], { n }));
+  });
+
+  test('a guarded case alone is not exhaustive', () => {
+    const local = engine('function pos(n: integer) { match n { k if k > 0 => k } }');
+    expect(compileTo(local, ['pos', 'n'], 'javascript')).toMatchObject({ ok: false });
+  });
 
   test('a pattern of another kind declines', () =>
     expectDeclines(

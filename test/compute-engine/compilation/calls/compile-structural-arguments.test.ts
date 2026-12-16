@@ -312,6 +312,139 @@ function sample(n: integer) { indirect({a:n,b:2}) }`,
   });
 });
 
+describe('Epsil application bindings', () => {
+  test('winding binds each edge in both guards (CE-3260)', () => {
+    agrees(`
+type alias P = tuple<real, real>
+cross2(u: P, v: P) = u[1] * v[2] - u[2] * v[1]
+orient(a: P, b: P, c: P) = sign(cross2(b - a, c - a))
+function winding(vs: list<P>, q: P) -> integer {
+  let n = length(vs)
+  sum([
+    match (vs[i], vs[i % n + 1]) {
+      (a, b) if a[2] <= q[2] and b[2] > q[2] and orient(a, b, q) > 0 => 1
+      (a, b) if a[2] > q[2] and b[2] <= q[2] and orient(a, b, q) < 0 => -1
+      _ => 0
+    }
+    for i in 1..n
+  ])
+}
+function sample(n: integer) { winding([(0,0),(4,0),(0,4)], (n,1)) }`);
+  });
+
+  test('quadrature rule fields are proven from the actual lists', () => {
+    agrees(`
+type rule = record{nodes: list<real>, weights: list<real>}
+function rule(nodes: list, weights: list, degree: integer) { {nodes, weights} }
+function sample(n: integer) {
+  let r = rule([n,0.5],[0.25,1],n)
+  [...r.nodes,...r.weights]
+}`);
+  });
+
+  test('mdPad packs the length in either byte order (CE-3258)', () => {
+    agrees(`
+function mdPad(msg: list<integer>, littleEndian: boolean = false) -> list<integer> {
+  let n = length(msg)
+  let zeros = (55 - n) % 64
+  let len = integerDigits(8n, 256, 8)
+  [...msg, 0x80, ...repeat(0, zeros), ...(reverse(len) if littleEndian else len)]
+}
+function sample(n: integer) { mdPad(repeat(65, n), n > 1) }`);
+  });
+
+  test('an explicit map topic packs big-endian words (CE-3256)', () => {
+    agrees(`
+beWords(bytes) = partition(bytes, 4) |> map(b => fromDigits(b, 256), _)
+function sample(n: integer) { beWords([1,2,n,4,5,6,7,8]) }`);
+    declines('function sample(n: integer) { [n] |> map(_,_) }', /Pipe/);
+  });
+
+  test('a pair binds both coordinates in the filter and body (CE-3250)', () => {
+    agrees(`
+function addPairs(a:list<tuple<integer,integer>>) { [x+y for (x,y) in a if x < y] }
+function sample(n: integer) { addPairs([(n,1),(2,n)]) }`);
+    agrees(`
+function addPairs(a) { [x+y for (x,y) in a] }
+function sample(n: integer) { addPairs([(n,1),(2,n)]) }`);
+    declines(`
+function sample(n: integer) { [r == 0 for (q,r) in [(1,0.5),(2,0.25)] if q == n] }`,
+      /guarded comprehension/);
+  });
+
+  test('leapfrog keeps the previous time step during the parallel update (CE-3242)', () => {
+    agrees(`
+function interior(u: list) { drop(drop(u, 1), -1) }
+function lefts(u: list) { drop(u, -2) }
+function rights(u: list) { drop(u, 2) }
+function withBoundary(v, a, b) -> list { [a, ...v, b] }
+function leapfrog(u0: list, c2: real, steps: integer) -> list {
+  let prev: any = u0
+  let cur: any = withBoundary(interior(u0) + c2 / 2 * (lefts(u0) - 2 * interior(u0) + rights(u0)), 0, 0)
+  for k in 2..steps {
+    let next = withBoundary(2 * interior(cur) - interior(prev) + c2 * (lefts(cur) - 2 * interior(cur) + rights(cur)), 0, 0)
+    (prev, cur) := (cur, next)
+  }
+  cur
+}
+function sample(n: integer) { leapfrog([0,0.5,1,0.5,0],1,n+1) }`);
+  });
+
+  test('whole lists can be replaced and swapped after destructuring (CE-3242)', () => {
+    agrees(`
+function swap(x:list<real>, y:list<real>) {
+  let (u,v) = (x,y)
+  (u,v) := (v,u)
+  (u,v)
+}
+function sample(n: integer) { swap([n,1],[2]) }`);
+    declines(`
+function sample(n: integer) { let (u,v) = ([n],[2]); (u,v) := (v,reverse(u)); u }`,
+      /computed list/);
+  });
+
+  test('a local table can grow from one row or no rows (CE-3244, CE-3246)', () => {
+    agrees(`
+function sample(n: integer) {
+  let a:list<list<real>> = []
+  let r = [[n]]
+  for k in 1..n { a = [...a,[n,k]]; r = [...r,[k,n]] }
+  [sum(row) for row in r] + [0,...[sum(row) for row in a]]
+}`);
+    declines(`
+function sample(n: integer) {
+  let a:list<list<integer>>=[]
+  for k in 1..n { a=[...a,[k,0.5]] }
+  a
+}`, /real row/);
+    declines(`
+function sample(n: integer) { let a:list<list<real>>=[]; a=[...a,["x"]]; a }`,
+      /list|type/i);
+  });
+
+  test('an integer table rejects a real cell in a record', () => {
+    declines(`
+type tbl = record{a:list<list<integer>>}
+function tbl(a:list) { {a} }
+function sample(n: integer) { tbl([[n],[2,0.5]]) }`, /payload|type/);
+  });
+
+  test('a tableau retains empty and unequal rows (CE-3248, CE-3262)', () => {
+    agrees(`
+type tableau = record{a:list<list<number>>, b:list<number>}
+function tableau(a:list,b:list) { {a,b} }
+function rowSums(t: tableau) { [sum(row) for row in t.a] }
+function aTimes(t: tableau, v: list) {
+  [sum([t.a[i][j] * v[j] for j in 1..i - 1]) for i in 1..length(t.b)]
+}
+function sums(a:list<list<real>>) { [sum(row) for row in a] }
+function sample(n: integer) {
+  let t = tableau([[],[1/2],[0,n]], [1,2,3])
+  (rowSums(t), aTimes(t,[1,2,3]), sums([[]]))
+}`);
+  });
+});
+
 describe('numeric rows at whole bindings (CE-3268)', () => {
   test('indexes ragged rows at a list parameter', () => {
     agrees(`

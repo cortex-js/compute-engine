@@ -1972,7 +1972,7 @@ function bigintModularInverse(a: bigint, m: bigint): bigint | undefined {
  *  `IntegerDigits(n, base)` (CE-233): `[0]` for 0. A base that is not an
  *  integer of at least 2, and an `n` that is not an integer, throw: the
  *  interpreter leaves the call unevaluated. */
-function integerDigits(n: number, base: number): number[] {
+function integerDigits(n: number, base: number, width?: number): number[] {
   const b = integerOperand('IntegerDigits', base);
   let m = Math.abs(integerOperand('IntegerDigits', n));
   if (!Number.isInteger(b) || b < 2 || !Number.isInteger(m))
@@ -1984,6 +1984,14 @@ function integerDigits(n: number, base: number): number[] {
     digits.push(m % b);
     m = Math.floor(m / b);
   } while (m > 0);
+  if (width !== undefined) {
+    // The interpreter limits both enumeration and padding to a million digits.
+    if (!Number.isInteger(width) || width < 0 || width > 1_000_000)
+      throw new RangeError(`Invalid IntegerDigits length ${width}`);
+    const count = digits.length;
+    digits.length = width;
+    if (width > count) digits.fill(0, count);
+  }
   return digits.reverse();
 }
 

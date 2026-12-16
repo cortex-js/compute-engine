@@ -33,6 +33,7 @@ import type {
 } from '../../global-types.js';
 import {
   freeBinding,
+  readBinding,
   isDictionary,
   isFreeCallHead,
   isNumber,
@@ -720,6 +721,30 @@ function bindingSignature(
     : undefined;
 }
 
+/** A recursive call can drop rows or swap two tables. Keep the general
+ *  rows parameter on a cycle, including through a helper whose call head
+ *  was free when it was defined. Visit shared expressions only once. */
+function callsBack(body: Expression, name: string): boolean {
+  const seen = new Set<Expression>();
+  const visit = (x: Expression): boolean => {
+    if (seen.has(x)) return false;
+    seen.add(x);
+    if (isDictionary(x)) return x.values.some(visit);
+    // A named callback such as the second operand of Map is a symbol.
+    if (!isFunction(x) && !isSymbol(x)) return false;
+    if ((isSymbol(x) ? x.symbol : x.operator) === name) return true;
+    const d = readBinding(x);
+    const f = d && ('operator' in d
+      ? (d.operator as { _lambdaLiteral?: Expression })._lambdaLiteral
+      : d.value.value);
+    return (
+      (isFunction(f, 'Function') && visit(f.ops[0])) ||
+      (isFunction(x) && x.ops.some(visit))
+    );
+  };
+  return visit(body);
+}
+
 /** The parameter names of a function literal, and its signature's types.
  *  `wide` is `cx.wide`: in `'real'` (`mode: 'strict'`), a result written
  *  `unknown` that the engine refined to a complex scalar is open.
@@ -869,6 +894,7 @@ function signatureTypes(
   // `(L, n: integer) |-> Mean(L) + n`) is not stated: it types the body
   // only (P1).
   const statedAt = names.map((_, i) => annotated(i) !== undefined);
+  let recursiveRows: boolean | undefined;
   const params = names.map((p, i) => {
     const d = declaredTypes[i];
     const tree = treeType(d);
@@ -884,7 +910,12 @@ function signatureTypes(
     // structural record check needs the layout of a named parameter.
     const structural = layout(t);
     const rows = rowsParameter(t, wide);
-    if (rows) return rows;
+    if (rows) {
+      const specializeRows =
+        javascript && !rows.width &&
+        !(recursiveRows ??= callsBack(literal.ops[0], e.operator));
+      return { ...rows, specializeRows };
+    }
     // An array type: the parameter takes an array of those cells
     // (`held()`; `lower-arrays.ts`).
     if (arrayCells(t) !== undefined)
@@ -1273,9 +1304,9 @@ type UserFunction = {
     taken?: string;
     /** Of the lane `rows`: the lane of the elements. */
     element?: 'integer' | 'real';
-    /** Of the lane `rows` and of a matrix type (`isFreeMatrix()`): its rows
-     *  have one length (`rowWidths`), and an argument must have the fact. */
-    width?: boolean;
+    /** Uniform width from a matrix declaration (true) or from an argument
+     *  that also proves the table has a row ('proved'). */
+    width?: boolean | 'proved';
     /** The type held by the parameter, including the fields of a
      *  record or the alias of a recursive tree. */
     type?: IRType;
@@ -1415,6 +1446,27 @@ export function functionLowering(
     !cx.tuples.has(v) &&
     type(v).shape.length === 1 &&
     type(v).lane === 'real';
+  /** A matrix parameter proves both uniform width and a positive row
+   *  count. A list of lists can supply these facts at a particular call.
+   *  The empty list has rank one, even if a build fixes the row width. */
+  const provesMatrix = (v: V): boolean => {
+    const t = type(v);
+    if (t.lane === 'rows') {
+      const count = cx.rowCounts.get(v);
+      return (
+        cx.rowWidths.has(v) &&
+        (cx.matrixValues.has(v) || (count !== undefined && cx.positive(count)))
+      );
+    }
+    if (t.shape.length !== 2 || cx.tuples.has(v)) return false;
+    const n = t.shape[0];
+    return typeof n === 'number' ? n > 0 : cx.positive(n.v);
+  };
+  const matrixAt = (
+    p: ReturnType<typeof signatureTypes>['params'][number],
+    v: V | undefined
+  ) =>
+    'specializeRows' in p && p.specializeRows && v !== undefined && provesMatrix(v);
   /** A scalar number `v` (of the expression `op`) whose static type proves
    *  `real` (`cx.staticType()`; CE-2104), the argument of the parameter
    *  `param`, which holds a real by this proof. */
@@ -1554,6 +1606,7 @@ export function functionLowering(
         // shape, beside the one of a scalar (CE-1652, step 4b).
         const v = args?.[i];
         const s = v === undefined ? undefined : type(v);
+        if (matrixAt(p, v)) return 'm';
         // The rows lane alone does not distinguish integer and real cells.
         if (v !== undefined && s?.lane === 'rows' && openRows(sig, i))
           return `rows:${cx.rowsElements.get(v)}`;
@@ -2374,6 +2427,8 @@ export function functionLowering(
         }
         return { lane: h.lane, shape: [], type: h };
       }
+      if (matrixAt(declared, args?.[i]))
+        return { ...declared, width: 'proved' as const };
       if (complexAt(declared, args?.[i]))
         return { ...declared, lane: 'complex' as const };
       // A list of reals at a list parameter of integers: on the real lane.
@@ -2686,7 +2741,7 @@ export function functionLowering(
         // A parameter of a matrix type: the length of its rows, made at the
         // start of the body so that every region of it reads one value.
         params.forEach((t, i) => {
-          if ('width' in t && t.width === true) {
+          if ('width' in t && t.width) {
             cx.matrixValues.add(values[i]);
             cx.rowWidths.set(
               values[i],
@@ -3176,6 +3231,9 @@ export function functionLowering(
         op,
         `${label()}, a list of lists of two lengths not stated, that is not a list of lists of run-time length`
       );
+    // A recursive call can reuse its caller's specialization directly.
+    if (p.width === 'proved' && !provesMatrix(raw))
+      decline(op, `${label()} without a proved nonempty rectangular layout`);
     if (p.width && !cx.rowWidths.has(v))
       decline(
         op,
@@ -3539,6 +3597,8 @@ export function functionLowering(
           sig.params.some((_, i) => sig.pointsAt(i)) ||
           sig.params.some(
             (p) =>
+              // A list of lists can carry a matrix proof at this call.
+              ('specializeRows' in p && p.specializeRows) ||
               ('open' in p && p.open) ||
               ('whole' in p && p.whole) ||
               // A parameter that can hold a record (`held()`).

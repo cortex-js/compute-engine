@@ -3068,6 +3068,16 @@ function lowerOnce(
       // lane `rows` is read whole (a reader of the rows, a local, an arm,
       // the result).
       const v = value(e, true, expected, entryResult)!;
+      if (javascript && isFunction(e, 'Field') && rowsLaneOf(e) !== undefined &&
+          !isFreeMatrix(e.type.type)) {
+        const lane = records.tableLane(type(v));
+        if (lane !== undefined) {
+          const rows = b.op('rows.record', [v], scalarType('rows'));
+          rowsParams.add(rows);
+          rowsElements.set(rows, lane);
+          return rows;
+        }
+      }
       return freeMatrix(v) ? rowsOfMatrix(v) : v;
     } finally {
       rowsRead = undefined;
@@ -8001,6 +8011,15 @@ function lowerOnce(
         );
       return call;
     }
+    // An explicit Map topic follows a function literal, so completing
+    // the call neither moves an evaluation nor duplicates the topic.
+    if (javascript && isFunction(stage, 'Map') && !stage.isCanonical &&
+        stage.nops === 2 && isFunction(stage.ops[0], 'Function') &&
+        stage.ops[0].nops === 2 && !stage.ops[0].has('_') &&
+        isSymbol(stage.ops[1], '_')) {
+      const call = inScope(() => ce.function('Map', [stage.ops[0], topic]));
+      if (isFunction(call, 'Map') && cx.isLibrary(call)) return call;
+    }
     const completed = inScope(() => pipeStageAsCall(ce as never, topic, stage));
     return completed?.topicAt !== undefined ? completed.call : undefined;
   };
@@ -8505,8 +8524,14 @@ function lowerOnce(
               if (
                 type(v).shape.length > 0 &&
                 e.ops.slice(i + 1).some((y) => facts(y).writes.has(n))
-              )
-                decline(s, `a list or a point ${n} that the block writes`);
+              ) {
+                if (!x || !x.type.matches('list') || x.type.matches('range') ||
+                    isSymbol(constant, 'True') ||
+                    !rebuiltOnly(e.ops.slice(i + 1), n))
+                  decline(s, `a list or a point ${n} that the block writes`);
+                frame.names.set(n, wholeLocal(s, v, undefined, typeName));
+                continue;
+              }
               bindLocal(s, i, n, v, x, typeName, constant, declaration);
             }
             return void (result = undefined);
@@ -8691,6 +8716,25 @@ function lowerOnce(
             frame.names.set(name.symbol, { v, role: 'local', sum });
             return void (result = undefined);
           }
+          // An explicit empty table has no row from which to infer the
+          // cell type. Keep an unannotated [] on its usual flat lane.
+          if (javascript && rebuilt && isEmptyList(value) &&
+              typeof stated === 'object' && stated.kind === 'list' &&
+              stated.dimensions === undefined &&
+              typeof stated.elements === 'object' && stated.elements.kind === 'list' &&
+              stated.elements.dimensions === undefined) {
+            const lane = stated.elements.elements;
+            if (lane === 'real' || lane === 'integer') {
+              if (isSymbol(constant, 'True'))
+                decline(s, 'a write to a constant list local');
+              const v = lists.rowsList(s, [], lane);
+              frame.names.set(name.symbol, {
+                v, lane: 'rows', role: 'local',
+                rows: { lane, declaration: s, declared: true },
+              });
+              return void (result = v);
+            }
+          }
           if (!scalarLocal && listType === undefined && wholeType === undefined)
             decline(s, `a local of type \`${typeName}\``);
           // A constant list that a later statement writes declines (the
@@ -8716,6 +8760,18 @@ function lowerOnce(
               ? (tupleContext ?? value.type.type)
               : ce.type(typeName).type
           );
+          // A whole replacement can change both dimensions. Do not
+          // carry the initial width into the next iteration (CE-3244).
+          if (javascript && rebuilt && typeName === 'unknown' &&
+              isFunction(value, 'List') && type(v).shape.length === 2 &&
+              !tuples.has(v)) {
+            const rows = lists.asRows(s, v);
+            if (rows !== undefined) {
+              if (isSymbol(constant, 'True')) decline(s, 'a write to a constant list local');
+              bindLocal(s, i, name.symbol, rows, value, 'unknown', constant);
+              return;
+            }
+          }
           if (rebuilt && (!scalarLocal || type(v).shape.length > 0)) {
             if (isSymbol(constant, 'True'))
               decline(s, 'a write to a constant list local');
@@ -9720,7 +9776,7 @@ function lowerOnce(
       libraryName: (n) => held(n)?.library === true,
     }
   );
-  const matches = matchLowering(cx, records);
+  const matches = matchLowering(cx, records, javascript);
   const protocols = protocolLowering(cx);
   // The program reads or makes an enclosure (`Program.valueKinds`).
   let enclosure = false;

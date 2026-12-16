@@ -963,7 +963,9 @@ region `text.scalars` (`_SYS.tscalars`, a list of integers), of the same form; a
 `RegExp` separator declines. `IntegerDigits(n)`, `IntegerDigits(n, base)`,
 `Divisors(n)` and `PrimeFactors(n)` of reals are the regions `int.digits`,
 `int.divisors` and `int.primefactors` of that form, JavaScript only (CE-233);
-the helper throws for an operand that is not a safe integer. `StringJoin(L)` and
+the helper throws for an operand that is not a safe integer.
+`int.digits.width` calls the same helper with a third operand. It adjusts
+the length before reversing the least-significant-first digits (CE-3258). `StringJoin(L)` and
 `StringJoin(L, sep)` of a list are `text.joinl` and `text.joinl.sep`
 (`_SYS.tjoinl`: each element conditioned, then joined). Each read of an element
 conditions it: `text.elem` (`_SYS.tel`, from 0) is the element of
@@ -1158,7 +1160,16 @@ is taken as its rows, a `rows.build` of them (`asRows()`) whose `rowCounts` and
 `rowWidths` are its two lengths; a `list<list<real>>` input, a value whose rows
 can differ (a `Filter` inside the rows) and a join decline ("…, a matrix, whose
 rows can have different lengths"), since the interpreter gives
-`incompatible-type` for rows of different lengths. A completed nonrecursive
+`incompatible-type` for rows of different lengths.
+
+At a named function's list-of-lists parameter, `matrixAt()` distinguishes
+arguments with a proved common width and positive row count in `laneKey()`.
+The body reads the width from its own parameter. The key records only the
+proof, so different matrix sizes can share the same body. A function on a
+cycle of named calls keeps the generic binding (`callsBack()`). Any call that reuses a
+specialized body must supply both facts again (`checkRows()`).
+
+A completed nonrecursive
 JavaScript call preserves the proof of uniform width when its body has one. The
 caller uses `rows.width` on the returned value, since the body's width
 expression can refer to local values. A result annotation alone supplies no
@@ -3985,7 +3996,8 @@ which maps over a list as above; it declines when the static types do not select
 one (a piped value typed `list<any>`); of a call that takes the topic as an
 implicit argument (`L |> Take(2)`, `L |> Map(g)`) the completed call of
 `pipeStageAsCall()`. A chain `Pipe(Pipe(x, f), g)` lowers the inner pipe as the
-topic. Any other stage declines (a composition, a call with a free slot `_`). A
+topic. JavaScript also completes `Map(f, _)` for a unary literal without
+another placeholder (CE-3256). Other free slots decline. A
 list argument of a call of a function at a parameter where the call is lowered
 as a map (`listMapsAt()`, above) is mapped (`mapOver()`): the arguments are
 lowered once, in order, then a build over the length of the lists (on GLSL the
@@ -4262,7 +4274,10 @@ program whose last statement is a definition is `Nothing` and declines.
   (`match "rect" { == "circ" => [1, 2]; == "rect" => t }` is `t`). Each body is
   the body of the function literal of its case (`buildCaseClosure()`), made
   canonical in the innermost local scope of the walk and lowered in the scope of
-  that literal, as the interpreter runs it. A guard, a pattern of another kind
+  that literal, as the interpreter runs it. JavaScript lowers a pure boolean
+  guard on a numeric binding or tuple pattern in the preceding false branch
+  with the same captures as the body (CE-3260). A literal tuple can supply
+  positional fields, including two points. Other guards, a pattern of another kind
   (a name, `Pin`, a list, a range), a `Match` with no case that takes every
   value, and cases whose results have two shapes (`arms of two types`) decline.
   A string compiles on JavaScript only.

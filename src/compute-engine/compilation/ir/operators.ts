@@ -651,6 +651,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // `lower.ts`), read as its rows: the same array of arrays, so that the
   // readers of the lane `rows` read it (README, "Matrices").
   row(undefined,      1,          [[['list'], 'rows', 'rows.of']], list),
+  row(undefined,      1,          [[['record'], 'rows', 'rows.record']], list),
   // Two lengths that an operation reads, which the lowering does not prove
   // equal (`lower-lists.ts`, `agree()`): of two flat lists of an
   // element-wise operation, of a call mapped over lists or of `Dot`, the
@@ -988,6 +989,7 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
   ...(
     [
       ['int.digits', [R, R], I],
+      ['int.digits.width', [R, R, R], I],
       ['int.divisors', [R], I],
       ['int.primefactors', [R], I],
       ['text.scalars', [S], I],

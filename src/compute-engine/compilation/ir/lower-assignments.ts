@@ -273,7 +273,9 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
           e,
           `a value of type \`${typeToString(type(x), tuples.get(x) ?? -1)}\` written to a local that holds a list of lists of run-time length`
         );
-      if (binding.rows.lane === 'integer' && elements === 'real')
+      if (binding.rows.lane === 'integer' && elements === 'real') {
+        if (binding.rows.declared)
+          decline(e, 'a real row written to a declared table of integers');
         try {
           decline(
             e,
@@ -282,6 +284,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         } catch (d) {
           throw new WidenList(d as Decline, binding.rows.declaration);
         }
+      }
       binding.v = x;
       // The value of the write is read whole only where it is admitted
       // (`wholeOnly()`): a statement gives none.
@@ -426,7 +429,14 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         );
     });
     if (bindings.some((x) => x.sum !== undefined)) sumWrite(e);
-    const vs = values.ops.map((x, k) => writtenScalar(e, scalar(x), bindings[k]));
+    const vs = values.ops.map((x, k) => {
+      const target = bindings[k];
+      if (!target.whole) return writtenScalar(e, scalar(x), target);
+      // Snapshot a list name before any target changes. A computed
+      // replacement (notably a polynomial remainder) still declines.
+      if (!isSymbol(x)) decline(e, 'a computed list in a parallel assignment');
+      return fitWhole(e, value(x), target.whole, target.lane!);
+    });
     bindings.forEach((x, k) => {
       x.v = vs[k];
       stageWrite(names.ops[k], x);
@@ -886,7 +896,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   /** Every write of the local `name` in `scope` (the statements of its block
    *  after its declaration) is `Assign(name, value)` of a whole value: no
    *  `ReplaceAt(name, …)` value and no `AddTo` (the forms written in place,
-   *  `listLocal()`), no parallel assignment, no write in a function literal
+   *  `listLocal()`), no write in a function literal
    *  and no declaration of `name` again. */
   const rebuiltOnly = (scope: readonly Expression[], name: string): boolean => {
     const own = (y: Expression) => isSymbol(y, name);
@@ -896,13 +906,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       const [t, r] = x.ops;
       if (x.operator === 'Assign' && own(t))
         return !(isFunction(r, 'ReplaceAt') && own(r.ops[0])) && ok(r);
-      if (
-        (x.operator === 'Assign' &&
-          isFunction(t, 'Tuple') &&
-          t.ops.some(own)) ||
-        (x.operator === 'AddTo' &&
+      if (x.operator === 'Assign' && isFunction(t, 'Tuple') && t.ops.some(own))
+        return isFunction(r, 'Tuple') && ok(r);
+      if (x.operator === 'AddTo' &&
           (own(t) || (isFunction(t, 'At') && own(t.ops[0]))))
-      )
         return false;
       return x.ops.every(ok);
     };
