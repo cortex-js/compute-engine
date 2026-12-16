@@ -89,6 +89,12 @@
 
 ### Resolved Issues
 
+- **A number in a ranged type is accepted in the function literal of a
+  `map`** (CE-3144). In `map(g => f(g), xs)`, a store of `-1` in a cell of an
+  array of type `integer<-1..9>` was refused with "Expected
+  `integer<-1..9>`, got `-1`", and `0 is integer<0..9>` was `false`. Both now
+  give the value that they give outside a `map`.
+
 - **The derivative of a function of a list shown only under a condition
   compiles** (CE-3044). With `q: list<real>` and
   `f(u) = If(π < u, 2q - 0.5cos(u))`, `f'(x)`, `D(f(x), x)` and
