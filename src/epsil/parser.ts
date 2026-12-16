@@ -10984,7 +10984,7 @@ export class Parser {
         const pair = this.wrap(
           [
             'Tuple',
-            operand(body, 1) ?? 'Nothing',
+            this.comprehensionKey(operand(body, 1) ?? 'Nothing'),
             operand(body, 2) ?? 'Nothing',
           ] as MathJsonExpression[],
           bodyOffsets ? bodyOffsets[0] - this.baseOffset : open.start,
@@ -11047,6 +11047,31 @@ export class Parser {
       open.start,
       end
     );
+  }
+
+  /** The key of a dictionary comprehension `{key: value for …}`. The key is
+   * already an expression there, but `{[key]: value}` is how a literal
+   * computes a key, so a key written in brackets with one expression is that
+   * expression: `{["a{k}"]: k for k in ks}` is `{"a{k}": k for k in ks}`. A
+   * list is never a valid key, so no valid program changes. Brackets with no
+   * expression, several expressions or a spread are the
+   * `computed-key-expression-expected` error, as in a literal. */
+  private comprehensionKey(key: MathJsonExpression): MathJsonExpression {
+    // The same test as the computed key of a literal (`buildDictionary`).
+    if (operator(key) !== 'List') return key;
+    const computed = operand(key, 1);
+    if (
+      computed === null ||
+      operator(computed) === 'Spread' ||
+      operands(key).length !== 1
+    ) {
+      const start = this.localStart(key);
+      const end = this.localEnd(key);
+      if (start !== undefined && end !== undefined)
+        this.error(['computed-key-expression-expected'], start, end);
+      return key;
+    }
+    return computed;
   }
 
   /** Whether `node` is an `Equal` written with `=` (not `==`): the parser

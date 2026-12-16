@@ -633,7 +633,9 @@ A list comprehension is the engine's `Comprehension`, a lazy collection like
 iterated. A set comprehension deduplicates its values. In a dictionary
 comprehension the key is an **expression** — it is evaluated, and must produce
 a string — unlike the unquoted key of a literal `{one: 1}`, which is the
-string `"one"`. A repeated key keeps the last value.
+string `"one"`. A key in brackets has the meaning it has in a literal, so
+`{["a{k}"]: k for k in [1, 2]}` is the same as `{"a{k}": k for k in [1, 2]}`,
+`{"a1": 1, "a2": 2}`. A repeated key keeps the last value.
 
 The collection and the guard are read above the conditional expression, so a
 conditional, a pipeline, a `??` or a `->` in either position must be

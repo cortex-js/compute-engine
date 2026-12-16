@@ -250,6 +250,32 @@ describe('EPSIL COMPREHENSIONS — evaluation', () => {
     );
   });
 
+  test('a computed key `[key]` has the meaning it has in a literal', () => {
+    expect(run('{["a{k}"]: k for k in [1, 2]}')).toBe('{"a1" -> 1, "a2" -> 2}');
+    expect(run('{[s]: length(s) for s in ["ab", "cde"]}')).toBe(
+      '{"ab" -> 2, "cde" -> 3}'
+    );
+    // The same lowering as the key without brackets.
+    expect(validEpsil('{[k]: v for (k, v) in pairs}')).toStrictEqual(
+      validEpsil('{k: v for (k, v) in pairs}')
+    );
+    // In parentheses too, as in a literal.
+    expect(run('{([s]): 1 for s in ["ab"]}')).toBe('{"ab" -> 1}');
+  });
+
+  test('brackets that do not hold one key expression are an error', () => {
+    for (const source of [
+      '{[]: 1 for k in ks}',
+      '{[k, 1]: 1 for k in ks}',
+      '{[...ks]: 1 for k in ks}',
+    ]) {
+      const [, errors] = parseEpsil(source);
+      expect(errors.map((e) => e.message[0])).toStrictEqual([
+        'computed-key-expression-expected',
+      ]);
+    }
+  });
+
   test('a dictionary comprehension needs string keys', () => {
     expect(run('{n: n^2 for n in 1..3}')).toMatch(/incompatible-type/);
   });

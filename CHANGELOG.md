@@ -196,6 +196,14 @@
 
 ### Resolved Issues
 
+- **Epsil: a dictionary comprehension accepts a computed key `[key]`**
+  (CE-3182). `{["a{k}"]: k for k in [1, 2]}` gave the error "Expected
+  `string`, got `list<string^1>`". A key in brackets now has the meaning it
+  has in a dictionary literal, so the result is `{"a1": 1, "a2": 2}`, as with
+  `{"a{k}": k for k in [1, 2]}`. Brackets that hold no expression, more than
+  one expression or a spread are the error `computed-key-expression-expected`,
+  as in a literal.
+
 - **The description of `FactorInteger` states the result for 0, 1 and -1**
   (CE-3158). `FactorInteger(1)` gives `[(1, 1)]`, as in Mathematica, and the
   description said only "a list of `[prime, exponent]` tuples". It now says
