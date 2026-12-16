@@ -56,9 +56,9 @@ describe('WHERE CLAUSE — positive forms', () => {
   });
 
   test('callback-carrying signature', () => {
-    expect(
-      roundTrip('(list<T>, (T) any -> U) -> list<U> where T, U')
-    ).toBe('(list<T>, (T) any -> U) -> list<U> where T, U');
+    expect(roundTrip('(list<T>, (T) any -> U) -> list<U> where T, U')).toBe(
+      '(list<T>, (T) any -> U) -> list<U> where T, U'
+    );
   });
 
   test('clause after the effects slot', () => {
@@ -233,9 +233,9 @@ describe('WHERE CLAUSE — legacy `forall` migration diagnostic', () => {
   });
 
   test('parenthesized (overload-arm) prefix form', () => {
-    expect(parseError('(forall T. (list<T>) -> T) & ((set) -> boolean)')).toMatch(
-      /replaced by a trailing `where` clause/
-    );
+    expect(
+      parseError('(forall T. (list<T>) -> T) & ((set) -> boolean)')
+    ).toMatch(/replaced by a trailing `where` clause/);
   });
 });
 
@@ -268,6 +268,25 @@ describe('WHERE CLAUSE — prefix-mode extent', () => {
     const source = '(integer) -> integer where x: number';
     const { end } = parseTypePrefix(source);
     expect(source.slice(end).trim()).toBe('where x: number');
+  });
+
+  test('a `where` of later source does not quantify the type (CE-3138)', () => {
+    // The Epsil statement after the body has its own clause; `T` of the
+    // body stays a name of the resolver.
+    const names = new Set(['T', 'Box']);
+    const resolver = {
+      get names() {
+        return [...names];
+      },
+      forward: () => undefined,
+      resolve: (n: string) => (names.has(n) ? (n as never) : undefined),
+    };
+    const source = 'tuple<v: T>\ntype Box<T> is P where T is P';
+    const { type, end } = parseTypePrefix(source, resolver, undefined, {
+      allowWhere: true,
+    });
+    expect(source.slice(0, end)).toBe('tuple<v: T>');
+    expect(typeToString(type)).toBe('tuple<v: T>');
   });
 });
 

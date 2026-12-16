@@ -217,6 +217,13 @@
 
 ### New Features
 
+- **A type with type parameters can conform to a protocol** (CE-3138). In
+  Epsil, `type Bag<inout T> = object{items: list<T>} is Sized { … }` gave
+  ``the type `Bag` is unknown``; now every `Bag<…>` conforms, and
+  `size(Bag(items: [1, 2]))` is `2`. The standalone forms `type Bag is Sized`
+  and `type Bag<T> is Sized` (with the names of the declared parameters) do
+  the same, and so does `ce.declareProtocolImplementation('Bag', …)`.
+
 - **The bitwise operators `BitAnd`, `BitOr`, `BitXor`, `BitNot`,
   `BitShiftLeft` and `BitShiftRight` of integers of any size** (CE-3102), in
   Epsil `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `bitShiftLeft` and
@@ -268,13 +275,80 @@
   gives `NaN` at `x = -3` in less than 30 ms, not up to 500 ms. The value does
   not change.
 
+- **A `match` on a value of a sum type no longer reads the whole value**
+  (CE-3134). A value such as `node(k, left, right)` whose operands are
+  numbers, strings or such values is now its own value when it is evaluated,
+  and a case such as `node(k, _, _)`, `leaf()` or `_` reads it in place. In
+  Epsil, a `match` that reads the root of a balanced search tree of 255 keys
+  took about 5 ms and now takes about 0.1 ms, as for a tree of 15 keys. An
+  AVL tree of 100 keys that took more than 60 s to build is now built in
+  about 5 s. The results do not change.
+
+- **The check of a program whose functions call each other is faster**
+  (CE-3192). When a function calls a function held by a variable, or a
+  protocol member, the check of the program found the effects of each caller
+  again at each read of its signature, once for each path in the call graph.
+  The check now keeps them while it runs. The check of an Epsil interpreter of
+  about 100 functions (1,128 lines) is about 10 times faster. In a check and
+  in a run, a cycle of such functions no longer takes a time that grows
+  exponentially with its length: the check of a cycle of 12 functions took
+  more than 2 minutes and now takes less than 0.1 s. The diagnostics and the
+  effects do not change.
+
 ### Resolved Issues
+
+- **An Epsil function can call its local function from a lambda that
+  `count`, `any` or `indexWhere` applies** (CE-3208). With
+  `function go(l) { m[l] = 1; true }` local to `f` and `m` a local array
+  of `f`, `count(1..n, l => go(l))` in `f` no longer requires the `scope`
+  effect on `f`. The same is true for `countIf` and `all`. These operators
+  now declare `keeps: false` at their predicate. A lambda given to `map` or
+  `filter` still requires `scope`, because their lazy result keeps the
+  lambda.
+
+- **The Laplace transform of a polynomial has a value with a symbolic `s`**
+  (CE-3168). `Integrate(t e^(-s t), (t, 0, Infinity))` gave
+  `If(0 < s, NaN)`, and now gives `If(0 < s, 1/s^2)`. The same is true for
+  each polynomial times `e^(c t)` with a symbolic rate `c`: the integral of
+  `(t + 1) e^(-s t)` from `0` to `Infinity` is `If(0 < s, (1/s + 1)/s)`.
+
+- **`Solve` solves more linear systems with symbolic coefficients**
+  (CE-3164). `Solve([c4 == 0, q L^4 + c1 L^3 + c3 == 0, c2 == 0,
+  q L^2 + L c1 + c2 == 0], [c1, c2, c3, c4])` stayed unevaluated, and now
+  gives `[(-(L q), 0, 0, 0)]`. A system with more unknowns than equations
+  could give a wrong value: `Solve([y == 1, a x + y + z == 0], [x, y, z])`
+  gave `[(x, 1, -1)]`, and now gives `[((-z - 1) / a, 1, z)]`.
+
+- **`Solve` accepts a system held by a variable or a parameter** (CE-3164).
+  In Epsil, `let eqs = [a + b == 3, a - b == 1]` then `solve(eqs, [a, b])`
+  gave ``Expected `boolean | number`, got `list<boolean>` ``, and now gives
+  `[(2, 1)]`, as with the list written in the call. The same is true for a
+  parameter of a function, and for a symbol assigned a list with
+  `ce.assign()`.
+
+- **A `where` clause of a later statement no longer breaks a type
+  declaration** (CE-3138). In an Epsil program,
+  `type Box<T> = tuple<v: T>` followed by a statement with a `where` clause
+  that names `T` (`function f(x: T) -> T where T { x }`, or
+  `type Box<T> is P where T is P`) gave
+  ``The type variable `T` is not quantified by a `where` clause`` at the
+  declaration, and `Box` was not declared. The declaration is now read alone.
+
+- **A dictionary built from a list of pairs has the type of its values**
+  (CE-3124). `DictionaryFrom` of a collection of `(key, value)` pairs with a
+  string or character key has the type `dictionary<V>`, not `dictionary`. In
+  Epsil, a dictionary comprehension such as
+  `{"k{i}": [i, i + 1] for i in 1..3}` was refused by a parameter declared
+  `dictionary<list<integer>>`, with ``Expected `dictionary<list<integer>>`,
+  got `dictionary` ``, and is now accepted. The same is true for
+  `dictionaryFrom(filter(listFrom(d), …))`.
 
 - **JavaScript compilation keeps integer loop counters and helper results**
   (CE-3230, CE-3264). A counter initialized with `let x = 0` can supply an
   integer result when every assignment preserves the integer. A helper
   returning `length(p) - 1` can supply an integer argument without a result
   annotation.
+
 - **JavaScript compilation specializes an unannotated factor** (CE-3266).
   In `scale(p: poly, c) = trim(p * c)`, the compiler can use a numeric
   argument for `c` and still bind a list whole at another call.

@@ -183,7 +183,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     );
 
   // Check every scalar write before updating the binding, including
-  // intermediate writes that a subsequent assignment overwrites.
+  // intermediate writes that a subsequent assignment overwrites. A write
+  // that is not an integer to a local on its integer trial lowers the
+  // program again with that local real, so a write that a real local does
+  // not take either (a complex) declines with the cause of a real local.
   const writtenScalar = (e: Fn, v: V, binding: Binding): V => {
     try {
       return local(e, v, binding.lane!);
@@ -191,7 +194,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       if (
         !(error instanceof Decline) ||
         binding.integerDeclaration === undefined ||
-        type(v).lane !== 'real'
+        type(v).lane === 'integer'
       )
         throw error;
       throw new WidenList(error, binding.integerDeclaration);

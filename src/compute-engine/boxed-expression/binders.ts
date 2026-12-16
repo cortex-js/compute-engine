@@ -1583,8 +1583,12 @@ export function evaluateInOwnBindings(
   // `(2 − 2·PointZ(C)).N()` for a `C` of ten thousand points. Whether a node
   // is written-out data is computed once per node (`_isLiteralData`), and a
   // dictionary is never one, so the unsound shortcut described above is not
-  // taken here.
-  if (isFunction(value) && value._isLiteralData()) return evaluated();
+  // taken here. A node that is its own value (`_isValueData()`: such data
+  // with the constants `True` and `False`, or a tagged value of a nominal
+  // type over such values) holds no other symbol, and the scope does not
+  // change its value: the walk visited every node of a tree at each read
+  // (CE-3134).
+  if (isFunction(value) && value._isValueData()) return evaluated();
 
   const env = ownBindingEnvironment(ce, value);
   if (env === undefined) return evaluated();
@@ -1757,7 +1761,7 @@ export async function evaluateInOwnBindingsAsync(
   const inContext = <T>(fn: () => T): T =>
     ce.withEvaluationContext(carried, fn);
   const env = inContext(() =>
-    isNumber(value) || (isFunction(value) && value._isLiteralData())
+    isNumber(value) || (isFunction(value) && value._isValueData())
       ? undefined
       : ownBindingEnvironment(ce, value)
   );

@@ -390,6 +390,170 @@ describe('A LOCAL FUNCTION THAT THE FUNCTION ONLY CALLS WRITES ITS LOCALS (CE-29
   });
 });
 
+//
+// CE-3208: a lambda that a pure library operator applies only while it runs
+// (it declares `keeps: false` at that operand: `count`, `countIf`, `any`,
+// `all`, `indexWhere`) is read as the code around it. A local function that
+// the lambda calls is then a local function that the function only calls.
+// A lambda given to an operator that can keep it (`map`, `filter`,
+// `forAll`) keeps the general rule.
+//
+describe('A LOCAL FUNCTION CALLED FROM A LAMBDA THAT AN OPERATOR APPLIES (CE-3208)', () => {
+  test('a store into a local array from `count` (the witness)', () => {
+    const { ce, value, diagnostics } = run(`function f(n: integer) -> integer {
+  let m = arrayFrom(repeat(0, n), "integer<0..100>")
+  function go(l: integer) {
+    let found = false
+    for r in 1..n { if not found and m[r] == 0 { m[r] = l; found = true } }
+    found
+  }
+  count(1..n, l => go(l))
+}
+f(3)`);
+    expect(diagnostics).toEqual([]);
+    expect(value).toBe(3);
+    expect(ce.box('f').type.toString()).not.toContain('scope');
+  });
+
+  test('a write to a local variable from `any` and `indexWhere`', () => {
+    const { value, diagnostics } = run(`function f(n: integer) -> list {
+  let calls = 0
+  function test(l: integer) { calls += 1; l == 2 }
+  let found = any(1..n, l => test(l))
+  let at = indexWhere(1..n, l => test(l))
+  [found, at, calls]
+}
+f(3)`);
+    expect(diagnostics).toEqual([]);
+    expect(value).toEqual(['List', 'True', 2, 4]);
+  });
+
+  test('a write to a local variable from `all` and `countIf`', () => {
+    const { value, diagnostics } = run(`function f(n: integer) -> list {
+  let calls = 0
+  function test(l: integer) { calls += 1; l < 3 }
+  [all(1..n, l => test(l)), countIf(1..n, l => test(l)), calls]
+}
+f(4)`);
+    expect(diagnostics).toEqual([]);
+    expect(value).toEqual(['List', 'False', 2, 7]);
+  });
+
+  test('a parameter between the lambda and a local function hides it', () => {
+    // `add` in the lambda is the parameter of `each`, not the local
+    // function `add` of `f`, which draws and which `f` never calls.
+    const { diagnostics } = run(`function f(n: integer) pure -> integer {
+  function add(l: integer) { random() > 2 }
+  function each(add, k: integer) { count(1..k, l => add(l)) }
+  each(l => true, n)
+}
+f(2)`);
+    expect(diagnostics).toEqual([]);
+  });
+
+  test('a `let` between the lambda and a local function hides it', () => {
+    const { diagnostics } = run(`function f(n: integer) pure -> integer {
+  function add(l: integer) { random() > 2 }
+  function each(k: integer) {
+    let add = (l: integer) => true
+    count(1..k, l => add(l))
+  }
+  each(n)
+}
+f(2)`);
+    expect(diagnostics).toEqual([]);
+  });
+
+  test('a lambda in a local function that calls another local function', () => {
+    const { value, diagnostics } = run(`function f(n: integer) -> integer {
+  let total = 0
+  function add(l: integer) { total += l; true }
+  function each(k: integer) { count(1..k, l => add(l)) }
+  each(n)
+  total
+}
+f(3)`);
+    expect(diagnostics).toEqual([]);
+    expect(value).toBe(6);
+  });
+
+  test('a local function that calls itself through `count`', () => {
+    const { value, diagnostics } = run(`function f(n: integer) -> integer {
+  let calls = 0
+  function visit(k: integer) {
+    calls += 1
+    if k > 0 { count(1..1, j => visit(k - 1)) }
+    true
+  }
+  visit(n)
+  calls
+}
+f(3)`);
+    expect(diagnostics).toEqual([]);
+    expect(value).toBe(4);
+  });
+
+  test('the effects of the local function still reach the function', () => {
+    const { diagnostics } = run(`function f(n: integer) pure -> real {
+  let total = 0
+  function draw(l: integer) { total += random(); true }
+  count(1..n, l => draw(l))
+  total
+}
+f(2)`);
+    expect(diagnostics.some((d) => d.includes('random'))).toBe(true);
+  });
+
+  test('a lambda given to `map`, which returns a lazy collection', () => {
+    expectScopeError(`function f(n: integer) -> list {
+  let calls = 0
+  function go(l: integer) { calls += 1; l }
+  map(l => go(l), 1..n)
+}
+f(3)`);
+  });
+
+  test('a lambda given to `filter`', () => {
+    expectScopeError(`function f(n: integer) -> list {
+  let calls = 0
+  function go(l: integer) { calls += 1; l > 1 }
+  filter(1..n, l => go(l))
+}
+f(3)`);
+  });
+
+  test('a lambda nested in the lambda that `count` applies', () => {
+    // The inner lambda is stored in `keep`, which the function returns, so
+    // `go` can run after the call of `f`.
+    expectScopeError(`function f(n: integer) -> function {
+  let calls = 0
+  let keep = () => 0
+  function go(l: integer) { calls += 1; calls }
+  count(1..n, l => { keep = () => go(l); true })
+  keep
+}
+f(3)`);
+  });
+
+  test('a lambda given to `forAll`, which can stay unevaluated', () => {
+    expectScopeError(`function f() {
+  let calls = 0
+  function go(x) { calls += 1; true }
+  [forAll(x => go(x), Integers), () => calls]
+}
+f()`);
+  });
+
+  test('a write of the lambda itself to a local of the function', () => {
+    expectScopeError(`function f(n: integer) -> integer {
+  let calls = 0
+  count(1..n, l => { calls += 1; true })
+  calls
+}
+f(3)`);
+  });
+});
+
 describe('THE SCOPE OF A NAME IS DECIDED WHERE THE FUNCTION IS DEFINED', () => {
   test('a top-level `let` after the function is not written', () => {
     const { ce, value, diagnostics } = run(

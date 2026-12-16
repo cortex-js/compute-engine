@@ -49,6 +49,13 @@ import {
   refineDeclaredPlaceholders,
 } from './effects-inference.js';
 import { signatureResultType } from './callee-type-derivation.js';
+import {
+  beginEffectsDerivation,
+  endEffectsDerivation,
+  notePartialEffects,
+  type EffectsDerivation,
+} from './effects-derivations.js';
+import { stackDependentAnswerCount } from '../static-typing-view.js';
 import { installParameterDefaults } from './parameter-defaults.js';
 
 import type {
@@ -831,7 +838,8 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    *   so it re-runs its own body inference instead of freezing.
    *
    * The closure owns its memoization — version-stamped on the engine's
-   * `_conformanceVersion` and `_callableVersion` — and its own re-entrancy
+   * `_conformanceVersion` and `_callableVersion` (and, for a lambda-backed
+   * definition, `_staticCheckEpoch`) — and its own re-entrancy
    * guard; nothing here caches its result beyond the `_effects` it installs.
    * The getters apply what it returns through {@link _setEffects}, so
    * `_effects` and the signature's arrow stay in lockstep. */
@@ -1337,8 +1345,9 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     // Not stored while a result may be discarded (`_resultMayBeDiscarded()`):
     // the static check puts back the definitions it wrote by raw writes that
     // advance no counter of the key, and a trial reads its own environment
-    // first, so a result computed then would still match after (the effects
-    // memo below refuses to stamp there for the same reason).
+    // first, so a result computed then would still match after (the memo of
+    // `_makeLiteralEffectsDeriver()` keys on the static-check epoch, and does
+    // not stamp in a trial, for the same reason).
     // Nor while a list-hypothesis pass of any definition runs: this
     // derivation may have read a hypothesis that is then refuted
     // (`inListHypothesisPass`). Nor when it read the provisional signature
@@ -2068,15 +2077,24 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * the body reads (a dispatcher's union, a callee's own derived stamp) is
    * read live through the refreshing accessors. Two things bound the cost:
    *
-   * - **Memoization** on the pair of monotone counters that can change the
+   * - **Memoization** on the monotone counters that can change the
    *   answer — the engine's conformance-registry version (a new conformer can
-   *   widen a dispatcher's union) and its `callable` version (reassigning an
-   *   ordinary function re-derives its effects). Unchanged pair ⇒ the last
-   *   result, which is exactly what `_effects` holds.
+   *   widen a dispatcher's union), its `callable` version (reassigning an
+   *   ordinary function re-derives its effects) and its static-check epoch
+   *   (`_staticCheckEpoch`, below). Unchanged counters ⇒ the last result,
+   *   which is exactly what `_effects` holds.
    * - **A re-entrancy guard**, returning the current `_effects` uncached: a
    *   body that reaches its own definition through a dispatcher would
    *   otherwise recurse, and the partially-built value is the sound answer
    *   for the cycle (every non-cyclic contribution is unioned on the way).
+   *   A derivation that started after this one and read that partial set
+   *   depends on what was in progress (`notePartialEffects()`,
+   *   `effects-derivations.ts`): its memo is served only while this one is
+   *   in progress, when the partial set is the same. A derivation that read
+   *   another answer that depends on the computations in progress (the
+   *   partial answer of a computation that is not a derivation,
+   *   `noteStackDependentAnswer()` in `static-typing-view.ts`) is not
+   *   memoized.
    *
    * `_inferredDraws` — and, when the definition's frame-participation bit is
    * inference-managed (`restampFrameRead`), `readsRandomFrame` — are updated
@@ -2086,13 +2104,14 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * never overwritten, mirroring the install-time `def.readsRandomFrame ===
    * undefined` gate.
    *
-   * The refresh may run while a result may be discarded
-   * (`_resultMayBeDiscarded()`): in the Epsil static check, which puts back
-   * the definitions it wrote through raw slot writes that advance no
-   * version counter, or in the trial of an overload arm, which reads its
-   * own environment first. A refresh that stamped its memo there would keep
-   * serving a set inferred from the discarded world afterwards — the stamps
-   * would still match. So then the closure computes and applies, but does
+   * The Epsil static check puts back the definitions it wrote through raw
+   * slot writes that advance no version counter. A memo stamped in the check
+   * is kept while the check runs, where each read of a signature asks for
+   * the set again (each derivation reads the sets of its callees, so a
+   * check that did not keep them ran the inference once per path in the
+   * call graph, CE-3192), and is not served afterwards: the epoch of the
+   * stamp is then out of date. In the trial of an overload arm, which reads
+   * its own environment first, the closure computes and applies, but does
    * NOT stamp: the first read afterwards recomputes and corrects every field
    * it touched.
    */
@@ -2102,17 +2121,37 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
   ): () => EffectSet | undefined {
     let stampedConformance = -1;
     let stampedCallable = -1;
-    let inFlight = false;
+    let stampedEpoch = -1;
+    /** When the memo read the partial set of a derivation in progress: that
+     * derivation. The memo is served only while it is in progress. */
+    let stampedWhile: EffectsDerivation | undefined = undefined;
+    /** The derivation in progress, if any. */
+    let inFlight: EffectsDerivation | undefined = undefined;
     return (): EffectSet | undefined => {
-      if (inFlight) return this._effects;
+      if (inFlight !== undefined) {
+        notePartialEffects(inFlight);
+        return this._effects;
+      }
       const ce = this.engine;
       if (
         stampedConformance === ce._conformanceVersion &&
-        stampedCallable === ce._callableVersion
-      )
-        return this._effects;
+        stampedCallable === ce._callableVersion &&
+        stampedEpoch === ce._staticCheckEpoch
+      ) {
+        if (stampedWhile === undefined) return this._effects;
+        if (!stampedWhile.ended) {
+          // The reader reads the same partial set.
+          notePartialEffects(stampedWhile);
+          return this._effects;
+        }
+      }
       beforeDefinitionWrite(this);
-      inFlight = true;
+      const frame = beginEffectsDerivation();
+      inFlight = frame;
+      const stackDependent = stackDependentAnswerCount();
+      // Read before the inference: a check that starts and ends during it
+      // leaves a later epoch on a set read in the world of the check.
+      const epoch = ce._staticCheckEpoch;
       try {
         const reInferred = inferFunctionLiteralEffects(ce, literal, {
           selfName: this.name,
@@ -2120,13 +2159,21 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         this._inferredDraws = reInferred.draws;
         if (restampFrameRead)
           this.readsRandomFrame = reInferred.readsRandomFrame;
-        if (!ce._resultMayBeDiscarded()) {
+        if (
+          frame.cut !== 'lasting' &&
+          stackDependentAnswerCount() === stackDependent &&
+          ce._staticCheckEpoch === epoch &&
+          ce._boxingState.trialEnvironment() === undefined
+        ) {
           stampedConformance = ce._conformanceVersion;
           stampedCallable = ce._callableVersion;
+          stampedEpoch = epoch;
+          stampedWhile = frame.cut;
         }
         return reInferred.effects;
       } finally {
-        inFlight = false;
+        inFlight = undefined;
+        endEffectsDerivation(frame);
       }
     };
   }

@@ -364,6 +364,24 @@ name: the local function can then outlive the call, and a body that calls it
 or assigns a local that it assigns must declare the `scope` effect.
 A local function may call itself, or another local function of the body
 that the body only calls: such a call runs only while the body runs.
+A call from a function literal that `count`, `any`, `all` or `indexWhere`
+applies counts as a call of the body, because the result of these functions
+cannot keep the function literal. This function needs no effect specifier
+either:
+
+```epsil
+function countPositive(xs) {
+  let n = 0
+  function visit(x) { if x > 0 { n = n + 1 }; true }
+  count(xs, x => visit(x))
+  n
+}
+countPositive([1, -2, 3])
+// ➔ 2
+```
+
+A function literal given to `map` or `filter` does not count: their result
+keeps it.
 
 A function that passes a function literal to a function that **keeps** it does not
 need the `scope` effect for the assignments of the function literal: they happen when

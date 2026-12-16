@@ -320,9 +320,28 @@ calling `let f: () random scope -> unknown = …` adds only `random` when
 all writes are confined. A declaration of `any` stays `any`, but the walk
 still records actual random draws for seeded evaluation.
 
+A literal that a call applies only while the call runs counts as the code
+around it *(CE-3208)*: an operand of a pure operator of the standard
+library at a position that can invoke it and that the operator declares
+`keeps: false` (`Count`, `CountIf`, `Any`, `All` and `IndexWhere` at their
+predicate, as in `count(xs, l => go(l))`). A call of a local function in
+that literal runs only while the code around it runs. A mention of the name
+in the parameter list of the literal, or in a literal nested in it, still
+excludes the name, and the writes of the literal itself are still counted
+in the closure-capture set. A parameter or a `let` of the name in a body
+between the literal and the local function hides the local function. An
+operand of `map` or `filter` is not such a literal: their result is a lazy
+collection that keeps it. Neither is an operand of `ForAll` or `Limit`:
+staying unevaluated, with the literal, is their usual result. A call of the
+admitted operators that stays unevaluated (its collection has no value or
+is unbounded, a verdict of the predicate is undecided, a limit is reached)
+also keeps the literal, as `Hold(go(1))` keeps a call: both are read as
+calls during the application.
+
 The test uses spelling and is conservative. A mention of the name
 inside any other nested literal excludes it, so a helper that a lambda
-calls, or that an excluded helper calls, keeps the general rule. A
+calls (other than a lambda that `count`, `any` or a similar operator
+applies), or that an excluded helper calls, keeps the general rule. A
 recursive helper is accepted:
 
 ```epsil
@@ -351,8 +370,8 @@ count([1, -2, 3])
 ```
 
 `count` infers pure. When the body also returns `visit`, stores it in a list
-or calls it from a lambda, the general rule applies and `count` must declare
-`scope`.
+or calls it from a lambda that `map` applies, the general rule applies and
+`count` must declare `scope`.
 
 `Assume` is **never** confined. Destructuring and compound
 targets are judged per target symbol; a `Field` target

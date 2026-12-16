@@ -624,6 +624,27 @@ unless `string` is made `Summable` too. The conformance is recursive for
 free — `list<list<integer>>` conforms because `list<integer>` does, as the
 second call shows.
 
+A type you declare with type parameters conforms for every argument when
+the conformance names the type without a `where` clause, in the declaration
+(`type Bag<inout T> = … is Sized`) or after it (`type Bag is Sized` or
+`type Bag<T> is Sized`, with the names of the declared parameters):
+
+```epsil-live
+protocol Sized { function size(self: Self) -> integer }
+
+type Bag<inout T> = object{items: list<T>} is Sized {
+  function size(self: Self) -> integer { length(self.items) }
+}
+
+(size(Bag(items: [1, 2])), size(Bag(items: ["a"])))
+// ➔ (2, 1)
+```
+
+This is a conditional conformance whose clause has no requirement: each
+parameter keeps the bound of the declaration. A built-in type such as
+`list<T>` has no declared parameters, so its conformance names its variables
+in a `where` clause (`type list<T> is Sized where T`).
+
 In the body of a member, the type of a local or of a type test (`x is T`)
 can name a clause variable or `Self`. Each call reads them at its receiver: for a `list<list<integer>>`,
 `T` is `list<integer>` and `Self` is `list<list<integer>>`.

@@ -831,7 +831,9 @@ export interface IComputeEngine {
    * definitions it wrote without moving every version a cache keys on), or
    * the trial of an overload arm is in progress (a read takes the entry of
    * the trial environment first, `EngineBoxingState.withTrial()`). A cache
-   * does not store a result then.
+   * does not store a result then, except a cache keyed on
+   * {@link IComputeEngine._staticCheckEpoch}, which may store one in the
+   * check (not in a trial).
    * @internal */
   _resultMayBeDiscarded(): boolean;
 
@@ -1046,7 +1048,12 @@ export interface IComputeEngine {
    * PATTERN naming the variables (`'list<T>'`) and `where` is the clause SOURCE
    * that binds them (`'where T is Comparable'`; the `where` word may be
    * omitted). A malformed clause, or a head variable the clause does not bind,
-   * throws. */
+   * throws.
+   *
+   * Without `options.where`, a declared type with type parameters, given by
+   * its name (`'Bag'`) or with the names of its declared parameters
+   * (`'Bag<T>'`), makes every application of the type conform
+   * (`Bag<integer>`, `Bag<string>`, …). */
   declareProtocolImplementation(
     type: string,
     protocol: string,
@@ -1074,6 +1081,14 @@ export interface IComputeEngine {
    * with the same name cannot forge the surrogate.
    * @internal */
   _staticTypeCheckDepth: number;
+
+  /** A counter that increases when a static type-check pass starts and
+   * after it has put back what it wrote. A memo that a pass may make
+   * stale with a write that moves no other version (the pass puts back
+   * the definitions it wrote) keys on it, so that a result computed in one
+   * pass is not served after it, nor in another pass.
+   * @internal */
+  _staticCheckEpoch: number;
 
   /** The id of the Epsil BATCH currently executing — one `executeEpsil` run,
    * spanning BOTH its static pre-pass and its evaluation loop — or

@@ -2,10 +2,12 @@ import { assertKindHeadWritable } from './value-kinds.js';
 import { assertWritableImport } from './prepared-import-binding.js';
 import { withHiddenValues } from './hidden-values.js';
 import {
+  isInertTagConstructor,
   isOperatorDef,
   isValueDef,
   protocolDispatcherMarks,
 } from './definition-guards.js';
+import { noteTagConstructorReplaced } from './tag-constructor-epoch.js';
 import { implicitVariableCandidates } from './implicit-variable-rule.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 import type {
@@ -3188,6 +3190,9 @@ export function updateDef(
   )
     assertKindHeadWritable(ce, supersededOperator);
   beforeDefinitionWrite(def);
+  // A tagged value bound to this record reads the definition for its data
+  // level (`tagConstructorEpoch()`).
+  if (isInertTagConstructor(supersededOperator)) noteTagConstructorReplaced();
 
   // A definition CONSTRUCTED by this call (as opposed to one the caller
   // passed in already boxed). Only such a half receives the provenance

@@ -16147,6 +16147,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // The optional third operand is a level specification (Wolfram's
     // `Count[expr, pattern, levelspec]`), for the value form: see
     // `countAtLevels`.
+    // The predicate runs only while the count runs: the result is a number
+    // (CE-3208, `docs/EFFECTS-MODEL.md`).
+    keeps: { 1: false },
     signature:
       '(xs: collection<any>, element: any?, levels: (integer<1..> | +oo | list<(integer<0..> | +oo)^1> | list<(integer<0..> | +oo)^2>)?) -> integer | infinity',
     parameters: {
@@ -16524,6 +16527,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // was not an indexed collection, and a list result materialized as a
     // `Set` of restricted cells.
     threadsConditionals: true,
+    // The predicate runs only while the test runs: the result is a boolean
+    // (CE-3208, `docs/EFFECTS-MODEL.md`).
+    keeps: { 1: false },
     signature:
       '(xs: collection<T>, predicate: ((T) any -> boolean)?) -> boolean where T',
     parameters: {
@@ -16599,6 +16605,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // was not an indexed collection, and a list result materialized as a
     // `Set` of restricted cells.
     threadsConditionals: true,
+    // As for `Any` (CE-3208).
+    keeps: { 1: false },
     signature:
       '(xs: collection<T>, predicate: ((T) any -> boolean)?) -> boolean where T',
     parameters: {
@@ -22533,6 +22541,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // An index is a position, so the collection must be indexed (see
     // `IndexOf`): with the wider `collection<T>` a set reached the handler and
     // answered `0` whatever the predicate.
+    // The predicate runs only while the search runs: the result is a number
+    // (CE-3208, `docs/EFFECTS-MODEL.md`).
+    keeps: { 1: false },
     signature:
       '(xs: indexed_collection<T>, predicate: (T) any -> boolean) -> integer where T',
     parameters: {
@@ -22666,6 +22677,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // with a number-only predicate — is now rejected at canonicalization),
     // `(T)` contextually types an inline literal there, and the `any` effect
     // slot keeps effectful predicates admitted. The result type is unchanged.
+    // The predicate runs only while the count runs: the result is a number
+    // (CE-3208, `docs/EFFECTS-MODEL.md`).
+    keeps: { 1: false },
     signature:
       '(xs: collection<T>, predicate: (T) any -> boolean) -> integer where T',
     parameters: {
@@ -25199,7 +25213,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // merge can be assigned to a local of a dictionary type (`d = {...d, "b"
     // -> 2}`).
     // A list literal of pairs is one segment:
-    // `DictionaryFrom([("a", 1)])` is a `dictionary<integer>`.
+    // `DictionaryFrom([("a", 1)])` is a `dictionary<integer>`. So is any
+    // other collection of pairs with a string or character key (a
+    // comprehension, a filtered list): `dictionary<V>` for
+    // `list<tuple<string, V>>` (`pairValueType`).
     type: ([xs], context) => {
       if (xs === undefined) return undefined;
       if (typeCouldHoldMissing(xs.type))
@@ -25290,6 +25307,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
  *   as the cell of a dictionary literal (`storedCellType` in
  *   `boxed-dictionary.ts`). A key that is not a string literal leaves the
  *   fields unknown.
+ * - Any other segment whose elements are pairs with a string or character
+ *   key (a comprehension `{k: v for …}`) has the value type of its pairs
+ *   (`pairValueType`), and leaves the fields unknown.
  *
  * A merge with a spread of a value of a record type or of a declared record
  * type, whose segments all have known fields, gets the record type, so that
@@ -25352,8 +25372,13 @@ function mergedDictionaryType(
       ss.head !== 'ListFrom' ||
       !isLibrary(ss) ||
       ss.children.length !== 1
-    )
-      return undefined;
+    ) {
+      const value = pairValueType(segment.type);
+      if (value === undefined) return undefined;
+      values.push(value);
+      fieldsKnown = false;
+      continue;
+    }
     // A transparent alias of a declared record type is read through.
     // `resolveTypeAlias` stops on an alias cycle and returns the alias.
     const own = resolveTypeAlias(ss.children[0].type);
@@ -25382,6 +25407,28 @@ function mergedDictionaryType(
     kind: 'dictionary',
     values: values.length === 0 ? 'never' : joinUnresolvedArm(values),
   };
+}
+
+/**
+ * The value type of the dictionary that `DictionaryFrom` builds from a
+ * collection of type `t`, when each element of `t` is a pair whose key is a
+ * string or a character: `V` for `list<tuple<string, V>>`, with the literal
+ * tiers of `V` widened as in a dictionary literal. `undefined` for any other
+ * collection, whose elements can be refused when the dictionary is built.
+ *
+ * A comprehension `{"k{i}": [i, i + 1] for i in 1..3}` lowers to
+ * `DictionaryFrom` of a `list<tuple<string, list<integer>>>`, and its value is
+ * then a `dictionary<list<integer>>` that a parameter of this type accepts.
+ */
+function pairValueType(t: Type): Type | undefined {
+  const element = collectionElementType(t);
+  if (element === undefined) return undefined;
+  const pair = resolveTypeAlias(element);
+  if (typeof pair === 'string' || pair.kind !== 'tuple') return undefined;
+  if (pair.elements.length !== 2) return undefined;
+  const [key, value] = pair.elements;
+  if (!isSubtype(key.type, CHARACTER_OR_STRING_TYPE)) return undefined;
+  return widenValueTypes(value.type);
 }
 
 /**

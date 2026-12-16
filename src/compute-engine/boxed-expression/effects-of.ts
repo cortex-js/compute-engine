@@ -56,6 +56,11 @@ import {
   equivalentChains,
   isActivatedDefinition,
 } from './ambient-chain.js';
+import {
+  beginEffectsDerivation,
+  endEffectsDerivation,
+  notePartialEffects,
+} from './effects-derivations.js';
 
 /**
  * # The runtime effect channel (`docs/EFFECTS-MODEL.md`, "Runtime counterpart")
@@ -1135,7 +1140,11 @@ export function protocolAccessorEffects(
   // selects a DIFFERENT union: a qualified site sees one protocol's accessors,
   // an unqualified one sees every protocol declaring the name.
   const memoKey = `${accessor}\u0000${protocol ?? ''}\u0000${name}`;
-  if (accessorEffectsInFlight.has(memoKey)) return undefined;
+  const inFlight = accessorEffectsInFlight.get(memoKey);
+  if (inFlight !== undefined) {
+    notePartialEffects(inFlight);
+    return undefined;
+  }
 
   let perEngine = accessorEffectsMemo.get(ce);
   if (perEngine === undefined) {
@@ -1160,7 +1169,10 @@ export function protocolAccessorEffects(
   )
     return cached.value;
 
-  accessorEffectsInFlight.add(memoKey);
+  // Learns whether the union read the partial answer of an older
+  // computation.
+  const frame = beginEffectsDerivation(false);
+  accessorEffectsInFlight.set(memoKey, frame.start);
   let union: EffectSet | undefined;
   try {
     union = accessorEffectsUnion(
@@ -1171,6 +1183,7 @@ export function protocolAccessorEffects(
     );
   } finally {
     accessorEffectsInFlight.delete(memoKey);
+    endEffectsDerivation(frame);
   }
   // A value computed while an outer resolution was in flight saw a partial
   // union — a cyclic accessor's union is a fixed point and cutting the cycle
@@ -1179,7 +1192,9 @@ export function protocolAccessorEffects(
   // `BoxedFunction._effectsOf` applies to a provisional read. The consequence
   // to know: for a SELF-REFERENTIAL accessor the exact set can differ between
   // the first read and later ones.
-  if (accessorEffectsInFlight.size === 0)
+  // Nor is one that read the partial answer of an older computation in
+  // progress, such as a derivation (`EffectsDerivation.cut`).
+  if (accessorEffectsInFlight.size === 0 && frame.cut === undefined)
     perEngine.set(memoKey, {
       conformance: ce._conformanceVersion,
       callable: ce._callableVersion,
@@ -1191,10 +1206,11 @@ export function protocolAccessorEffects(
 }
 
 /** Keys (`accessor\0name`) whose union is currently being computed — the
- * cycle breaker described on {@link protocolAccessorEffects}. Module-level
+ * cycle breaker described on {@link protocolAccessorEffects} — each with
+ * the start of its computation (`startEffectsComputation()`). Module-level
  * rather than per-engine because the recursion it guards is a single
  * synchronous call stack. */
-const accessorEffectsInFlight = new Set<string>();
+const accessorEffectsInFlight = new Map<string, number>();
 
 /** The {@link protocolAccessorEffects} memo, per engine and per
  * `(accessor, name)`, stamped on the conformance and callable versions. */

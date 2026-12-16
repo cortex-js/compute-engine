@@ -4,6 +4,7 @@ import type {
   BoxedValueDefinition,
 } from '../types-definitions.js';
 import type { Scope as KernelScope } from '../types-kernel-evaluation.js';
+import { noteTagConstructorReplaced } from './tag-constructor-epoch.js';
 
 // No import of `types-engine.ts` or `global-types.ts`, also not of a type:
 // `types-engine.ts` imports `binding-unit.ts`, which imports this module.
@@ -127,6 +128,9 @@ export class DefinitionRestorePoint {
     this._restores.set(binding, () => {
       restoreTables();
       const current = record.value as BoxedValueDefinition | undefined;
+      // A tagged value bound to this record read its operator half for its
+      // data level (`tagConstructorEpoch()`).
+      if (record.operator !== operator) noteTagConstructorReplaced();
       if (value !== undefined) record.value = value;
       else delete record.value;
       if (operator !== undefined) record.operator = operator;

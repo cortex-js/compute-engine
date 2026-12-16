@@ -1586,13 +1586,15 @@ export function functionLowering(
    *  complex argument each call a function of the lane of its argument,
    *  and so do a call with a list of reals and a call with a list of
    *  integers at a list parameter of integers. `listedAt`: the `Listed` of
-   *  an argument, as `define()` reads it (`call()`). */
+   *  an argument, as `define()` reads it (`call()`). `realCells`: a list
+   *  of lists of integers of fixed lengths has the key of rows of reals. */
   const laneKey = (
     sig: ReturnType<typeof signatureTypes>,
     args: V[] | undefined,
     ops: readonly Expression[],
     name: string,
-    listedAt: (v: V) => Listed
+    listedAt: (v: V) => Listed,
+    realCells = false
   ) =>
     sig.params
       .map((p, i) => {
@@ -1614,9 +1616,22 @@ export function functionLowering(
         const v = args?.[i];
         const s = v === undefined ? undefined : type(v);
         if (matrixAt(p, v)) return 'm';
-        // The rows lane alone does not distinguish integer and real cells.
-        if (v !== undefined && s?.lane === 'rows' && openRows(sig, i))
-          return `rows:${cx.rowsElements.get(v)}`;
+        // The rows lane alone does not distinguish integer and real cells:
+        // the lane of the cells follows the key of the other rules. At a
+        // parameter declared `list` or `collection` (`heldArgument()` keys a
+        // fixed matrix at an untyped one), a list of lists of fixed lengths
+        // has the same key as rows of its lane, so a call with the value of
+        // an earlier call calls the same function.
+        const cells =
+          v === undefined || !openRows(sig, i)
+            ? ''
+            : s?.lane === 'rows'
+              ? `:${cx.rowsElements.get(v)}`
+              : s?.shape.length === 2 &&
+                  (s.lane === 'integer' || s.lane === 'real') &&
+                  !cx.tuples.has(v)
+                ? `:${realCells ? 'real' : s.lane}`
+                : '';
         const whole =
           v !== undefined &&
           !cx.tuples.has(v) &&
@@ -1649,7 +1664,8 @@ export function functionLowering(
               ? 'l'
               : 'r') +
           point +
-          listed
+          listed +
+          cells
         );
       })
       .join('');
@@ -3831,7 +3847,17 @@ export function functionLowering(
         sig,
         early
       );
-      const lane = laneKey(sig, early, e.ops, e.operator, listedAt);
+      let lane = laneKey(sig, early, e.ops, e.operator, listedAt);
+      // A list of lists of integers of fixed lengths calls the function of
+      // rows of reals when no function of its own lane exists: that
+      // function takes integer cells (`checkRows()`).
+      const has = (k: string) =>
+        variants !== undefined &&
+        [k, k + '?', k + 'n'].some((x) => variants.has(x));
+      if (!has(lane)) {
+        const real = laneKey(sig, early, e.ops, e.operator, listedAt, true);
+        if (real !== lane && has(real)) lane = real;
+      }
       const both = variants?.get(lane);
       fn = variants?.get(lane + '?') as UserFunction;
       if (fn === undefined)
