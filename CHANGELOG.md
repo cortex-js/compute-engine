@@ -96,6 +96,13 @@
 
 ### Resolved Issues
 
+- **Epsil: a call of a local function in a comprehension that a function
+  returns gives no "Unknown function" warning** (CE-3130). With
+  `function f(n) { let m = n; colOf(s) = Mod(s, m); [colOf(s) for s in 1..m] }`,
+  the program `f(2)` gave the right value and the warning "Unknown function
+  `colOf`. Did you mean `Colon`?". A call of a name that the program does not
+  define is still reported.
+
 - **An operator applied to a name declared `holdUntil: 'N'` whose value is a
   restricted list gives `Missing` when the restriction is false** (CE-3053).
   With `H` declared `{ value: [1,2,3]\{0<t\}, holdUntil: 'N' }` and `t := -1`,

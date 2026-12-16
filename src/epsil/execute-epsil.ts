@@ -60,6 +60,7 @@ import {
 } from '../compute-engine/epsil-run-fields.js';
 import { isDeclarationTypeErrorValue } from '../compute-engine/boxed-expression/type-compatibility-error.js';
 import { listedElement } from '../compute-engine/boxed-expression/listed-element.js';
+import { OWN_INDEX_OUTSIDE_BINDERS } from '../compute-engine/boxed-expression/binding-sites.js';
 import { visiblePendingConformances } from '../compute-engine/engine-protocols.js';
 import {
   displayTypeText,
@@ -4109,7 +4110,11 @@ function diagnosticCallTree(expr: Expression): MathJsonExpression {
  * holds the calls of bound functions as the canonical form does: the scan
  * continues in the literal with `literalNames` and the parameters of the
  * literal as `bound`. When `literalNames` is `undefined`, the literal is not
- * scanned.
+ * scanned. The body of an operator that binds an index
+ * ({@link OWN_INDEX_OUTSIDE_BINDERS}) is not evaluated either when it is in a
+ * result: a lazy comprehension (`[g(s) for s in xs]` in the body of a
+ * function, with `g` a local function of that body) is scanned in the same
+ * way, with `literalNames` as `bound`.
  *
  * `seen` holds the applications already scanned, for each `bound`: an
  * application that `expr` holds more than once (the same array, see
@@ -4201,6 +4206,9 @@ function scanUnknownFunctions(
   if (bound === undefined && head === 'Function') {
     if (literalNames === undefined) return;
     bound = withBoundParameters(expr, literalNames);
+  } else if (bound === undefined && OWN_INDEX_OUTSIDE_BINDERS.has(head)) {
+    if (literalNames === undefined) return;
+    bound = literalNames;
   }
 
   for (const op of operands(expr))

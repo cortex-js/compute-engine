@@ -144,6 +144,26 @@ function unresolved() { rnage(1) }
     ).toEqual([]);
   });
 
+  // CE-3130: the value of `f(2)` is a lazy comprehension, and its body holds
+  // the calls of the local functions of `f`. `colOf` is near `Colon`.
+  test('a local function called in the body of a lazy comprehension', () => {
+    expect(
+      run(`function f(n: integer) {
+  let side = n^2
+  rowOf(s) = floor(s / side)
+  colOf(s) = Mod(s, side)
+  let squares = 1..side
+  [rowOf(s) + colOf(s) for s in squares]
+}
+f(2)`).diagnostics
+    ).toEqual([]);
+    // A name that the program does not bind is still reported.
+    expect(
+      run('function f(n: integer) { [colOf(s) for s in 1..n] }; f(2)')
+        .diagnostics
+    ).toEqual([['unknown-function', 'colOf', 'Colon']]);
+  });
+
   test('an unbound function called in the body of a lambda value', () => {
     expect(
       run('function draw(x) { x }; let f = () => redraw(); 1')
