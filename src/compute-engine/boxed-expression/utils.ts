@@ -3064,6 +3064,16 @@ export function defIsCallableShaped(def: BoxedDefinition | undefined): boolean {
   if (def === undefined) return false;
   if ('operator' in def) return true;
   if (!('value' in def)) return false;
+  // A declared signature with `unknown` slots is callable whatever its slots
+  // are, so do not read `type`, which derives them from the body. That read
+  // is slow, and it can run while the signature of this definition is being
+  // derived: a copy of the body of a callee is boxed, and a parameter of the
+  // callee has the name of this function. The read is then of a provisional
+  // signature, the results of the derivations in progress are not kept
+  // (`noteReentrantSignatureRead()`), and each call derives its callees again
+  // (CE-3200).
+  if (def.value._signatureSkeleton !== undefined && !def.value.inferredType)
+    return true;
   if (containsSignatureArm(def.value.type?.type)) return true;
   const v = def.value.value;
   if (v === undefined) return false;

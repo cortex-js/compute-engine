@@ -84,6 +84,12 @@
   `solve(D(x^4 - 3x^3 + 2, x) == 0, x)` stayed unevaluated; it is now
   `[0, 9/4]`.
 
+- **A recursive function can be defined when the functions it calls have a
+  parameter with its name** (CE-3200). With `P(k, Q)` declared with an `unknown`
+  result, and calling `d(P)` and itself, the assignment of `P` could run without
+  end and use all the memory. It now takes as long as with any other parameter
+  name.
+
 ## 0.224.0 _2026-12-15_
 
 ### Behavior Changes
