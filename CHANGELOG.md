@@ -178,6 +178,21 @@
 
 ### Resolved Issues
 
+- **A copy of a record with one field changed is a value of the record type**
+  (CE-3086). In Epsil, with `type alias pt = record{x: real, y: real}`,
+  `f(p: pt) = p.x + p.y` and `let a: pt = {x: 1, y: 2}`, the call
+  `f({...a, y: 5})` gave ``error: Expected `pt`, got `dictionary<real>` ``. It
+  now gives `6`. A merge that spreads a value of a record type (an alias or a
+  `record{…}` type) now has a record type: the fields of the spread value, each
+  replaced by a field of the same name given after the spread. Only the spread
+  of a declared record type did. So a copy with one field changed is a value of
+  the record type when the new value has the type of the field. A computed
+  entry also keeps the type of its value: `{[k]: 1}` is a
+  `dictionary<integer>`, and a function that takes a `dictionary<integer>`
+  takes it. It was a `dictionary<any>`. For the same reason, `ListFrom` and
+  `SetFrom` of an expression whose value is a dictionary now have the element
+  type `tuple<string, V>`, not a bare `list` or `set`.
+
 - **A `filter` in the body of a comprehension reads the comprehension
   variable** (CE-3180). In Epsil,
   `function g(t) { [mean(map(r => r, filter(t, f => f == c))) for c in [1, 2]] }`

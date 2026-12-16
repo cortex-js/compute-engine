@@ -9028,11 +9028,17 @@ function provablyNonEmptyCollection(coll: OperandDescriptor): boolean {
  * is (its collection handlers are what `isCollection` consulted). A symbol
  * whose HELD value is a provably infinite collection still qualifies,
  * through the `finiteCollection === false` arm, which reads that value.
+ *
+ * A dictionary has a finite number of entries, so an operand of a dictionary
+ * or record type contributes its entries: the computed entry `{[k]: 1}` is
+ * `DictionaryFrom(Join(ListFrom(DictionaryFrom([(k, 1)]))))`, whose inner
+ * `ListFrom` has the type `list<tuple<string, integer>>`, not `list`.
  */
 function unboundedCollectionOperand(d: OperandDescriptor): boolean {
   if (d.facts.finiteCollection === false) return true;
   return (
     d.facts.collection === true &&
+    !isSubtype(d.type, 'dictionary') &&
     d.facts.finiteCollection === undefined &&
     isApplicationOperand(d)
   );
@@ -25079,11 +25085,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // `broadcast-lift-type.ts`).
     // The dictionary merge `{...d, "b" -> 2}` has the type of its segments
     // (`mergedDictionaryType`): a record type when it spreads a value of a
-    // declared record type and each segment has known fields, so that the
-    // copy matches the record argument of the constructor of the type
-    // (`Fig({...f, kind -> "x"})`, CE-1913), otherwise a dictionary of the
-    // join of the value types of the segments, so that the merge can be
-    // assigned to a local of a dictionary type (`d = {...d, "b" -> 2}`).
+    // record type or of a declared record type and each segment has known
+    // fields, so that the copy matches a record parameter (`f({...p, y ->
+    // 5})` for `p: pt`, CE-3086) and the record argument of the constructor
+    // of the type (`Fig({...f, kind -> "x"})`, CE-1913), otherwise a
+    // dictionary of the join of the value types of the segments, so that the
+    // merge can be assigned to a local of a dictionary type (`d = {...d, "b"
+    // -> 2}`).
     // A list literal of pairs is one segment:
     // `DictionaryFrom([("a", 1)])` is a `dictionary<integer>`.
     type: ([xs], context) => {
@@ -25177,19 +25185,20 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
  *   `boxed-dictionary.ts`). A key that is not a string literal leaves the
  *   fields unknown.
  *
- * A merge with a spread of a value of a declared record type, whose
- * segments all have known fields, gets the record type. A later field
- * replaces an earlier one, as the merge does. Record types are closed, so
- * the value has exactly these fields. An optional field of a later segment
- * does not replace a field of an earlier one: the value can hold either, so
- * the fields are unknown.
+ * A merge with a spread of a value of a record type or of a declared record
+ * type, whose segments all have known fields, gets the record type, so that
+ * the copy with one field changed, `{...p, y -> 5}`, is a value of the
+ * record type of `p` (CE-3086). A later field replaces an earlier one, as
+ * the merge does. Record types are closed, so the value has exactly these
+ * fields. An optional field of a later segment does not replace a field of
+ * an earlier one: the value can hold either, so the fields are unknown.
  *
  * Any other merge gets `dictionary<V>`, with `V` the join of the value types
- * of the segments, not a record type: a local made with a spread
- * (`let opts = {...defaults, b -> 2}`) can be given a copy with more keys
- * later, and a local of type `dictionary<V>` can be given a merge of itself
- * (`d = {...d, "b" -> 2}`). A value type that holds an open type variable
- * cannot be joined, and gives `undefined`.
+ * of the segments, not a record type: a local of type `dictionary<V>` can be
+ * given a merge of itself (`d = {...d, "b" -> 2}`), and a merge with a
+ * computed key (`{...p, [k] -> 5}`) can have a key that `p` does not have. A
+ * value type that holds an open type variable cannot be joined, and gives
+ * `undefined`.
  */
 function mergedDictionaryType(
   engine: TypeHandlerContext['engine'],
@@ -25207,7 +25216,7 @@ function mergedDictionaryType(
   const elements: Record<string, Type> = Object.create(null);
   const optional = new Set<string>();
   const values: Type[] = [];
-  let hasDeclaredRecord = false;
+  let hasRecordSpread = false;
   let fieldsKnown = true;
   for (const segment of segments) {
     const ss = segment.structureOf?.();
@@ -25242,8 +25251,6 @@ function mergedDictionaryType(
     // A transparent alias of a declared record type is read through.
     // `resolveTypeAlias` stops on an alias cycle and returns the alias.
     const own = resolveTypeAlias(ss.children[0].type);
-    if (typeof own === 'object' && own.kind === 'reference' && !own.alias)
-      hasDeclaredRecord = true;
     const t = resolveTypeReference(own) ?? own;
     if (typeof t === 'object' && t.kind === 'dictionary') {
       values.push(t.values);
@@ -25251,6 +25258,7 @@ function mergedDictionaryType(
       continue;
     }
     if (typeof t !== 'object' || t.kind !== 'record') return undefined;
+    hasRecordSpread = true;
     for (const [key, fieldType] of Object.entries(t.elements)) {
       values.push(fieldType);
       const isOptional = t.optional?.includes(key) ?? false;
@@ -25260,8 +25268,7 @@ function mergedDictionaryType(
       else optional.delete(key);
     }
   }
-  if (hasDeclaredRecord && fieldsKnown)
-    return makeRecordType(elements, optional);
+  if (hasRecordSpread && fieldsKnown) return makeRecordType(elements, optional);
   if (values.some((v) => freeTypeVariables(v).size > 0)) return undefined;
   // A join of types derived from a value: an `unknown` value type (a
   // `dictionary<unknown>` operand) stays an arm, not a neutral element.

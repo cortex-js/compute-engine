@@ -1038,6 +1038,19 @@ let q = deleteAt(p, "y")
 // ➔ ({"x": 1}, {"x": 1, "y": 2}, TypeFrom("record\{x: integer\}"))
 ```
 
+A copy made with the spread of a value of a record type has the fields of
+that type, and a field given after the spread replaces the field of the same
+name. So a copy with one field changed is a value of the record type, and a
+function that takes the record takes the copy:
+
+```epsil-live
+type alias pt = record{x: real, y: real}
+function norm1(p: pt) { abs(p.x) + abs(p.y) }
+let a: pt = {x: 1, y: 2}
+norm1({...a, y: -5})
+// ➔ 6
+```
+
 A **dictionary** has any keys, with values of one type: declare it
 `dictionary<V>` when a program reads keys that are not known in advance. A
 key that it does not have reads as the absent value of `V`:
