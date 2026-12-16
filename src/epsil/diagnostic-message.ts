@@ -158,6 +158,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
         args[3] === undefined || args[3] === '0'
           ? ''
           : ` (and for ${args[3]} other element${args[3] === '1' ? '' : 's'})`;
+      if (args[0] === 'Comprehension')
+        return `The \`if\` test of a comprehension is neither true nor false for the element \`${args[1]}\`${others}: it gives \`${args[2]}\`, so the element is not in the list. Write \`isTrue(…)\` around the test to decide it: \`isTrue(p)\` is \`false\` when \`p\` is not \`true\``;
       const effect =
         args[0] === 'filter'
           ? 'is not kept (or the result stays unevaluated)'

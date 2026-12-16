@@ -214,7 +214,7 @@ Remove the first value (\`let s = n * n\`), or read the name where it was meant.
 
 Call a function that exists (\`epsil doc <keyword>\` searches the library), or define the function in the program. To test the type of a value, write \`x is integer\`. It is a warning: the program still runs.`,
 
-  'undecided-predicate': `The test of a \`filter\`, a \`count\` or a \`countIf\` gave a value that is neither \`true\` nor \`false\` for an element. A comparison with a name that has no value stays a comparison: for the element \`z^2 + y\`, the test \`t => t != 0\` gives \`z^2 + y != 0\`. A \`filter\` keeps an element only when its test is \`true\`, so this element is not kept, and \`count\` and \`countIf\` stay unevaluated.
+  'undecided-predicate': `The test of a \`filter\`, a \`count\`, a \`countIf\` or the \`if\` of a comprehension gave a value that is neither \`true\` nor \`false\` for an element. A comparison with a name that has no value stays a comparison: for the element \`z^2 + y\`, the test \`t => t != 0\` gives \`z^2 + y != 0\`, and a call of a function that has no definition stays a call. A \`filter\` and a comprehension keep an element only when its test is \`true\`, so this element is not kept, and \`count\` and \`countIf\` stay unevaluated.
 
 Write \`isTrue(…)\` around the test to decide it: \`isTrue(p)\` is \`true\` when \`p\` is \`true\`, and \`false\` otherwise. So \`filter(pairs, t => !isTrue(t[2] == 0))\` keeps each pair whose second element is not known to be \`0\`, and \`filter(pairs, t => isTrue(t[2] != 0))\` keeps each pair whose second element is known not to be \`0\`.
 

@@ -9230,7 +9230,12 @@ function* runNested(
     // when the guard evaluates to `True` with the index bound to it. A
     // `False` guard skips the element; so does one that stays undecided (a
     // symbolic comparison) or is not a boolean at all — a comprehension is a
-    // value, and an element it cannot decide to keep is not in it.
+    // value, and an element it cannot decide to keep is not in it. Such a
+    // verdict (`q(1) != 5` with `q` that has no definition, `0 < y` with `y`
+    // that has no value, `2` for the guard `k + 1`) is reported to the run
+    // of an Epsil program (`_epsilUndecidedPredicateHook`), as the
+    // undecided predicate of a `Filter` is, because the list that leaves
+    // the element out does not say why. The value does not change.
     const guard = elem.ops[2];
     if (guard !== undefined && sym(guard) !== 'Nothing') {
       const verdict = guard.evaluate();
@@ -9258,6 +9263,8 @@ function* runNested(
         state.count += 1;
         if (state.count > ce.iterationLimit)
           throw new CancellationError({ cause: 'iteration-limit-exceeded' });
+        if (sym(verdict) !== 'False')
+          ce._epsilUndecidedPredicateHook?.('Comprehension', value, verdict);
         continue;
       }
     }

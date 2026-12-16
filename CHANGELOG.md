@@ -171,6 +171,15 @@
 
 ### Resolved Issues
 
+- **Epsil: the `if` of a comprehension that is neither true nor false gives a
+  warning** (CE-3198). `[k for k in 1..3 if q(k) != 5]`, with `q` that has no
+  definition, gave `[]` with no diagnostic, so a check such as
+  `[x for x in xs if f(x) != g(x)]` gave `[]` ("no difference") also when `f`
+  did not run. The value is still `[]`, and the run now gives the warning
+  `undecided-predicate`, as `filter` does: it names the first element and the
+  value of its test (`q(1) != 5`). Write `isTrue(…)` around the test to
+  decide it.
+
 - **Epsil: a default value that is a `const` with a computed value is
   accepted** (CE-3152). With `const unity = tf([1], [1])` for a type `tf`,
   `function g(h: tf = unity) { h.den }` gave the error "Expected `tf`, got
