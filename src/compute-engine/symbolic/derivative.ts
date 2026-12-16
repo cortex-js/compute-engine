@@ -4,7 +4,10 @@ import {
   type DerivativeBudget,
 } from '../../common/interruptible.js';
 import { mul } from '../boxed-expression/arithmetic-mul-div.js';
-import { mayBeMatrixValued } from '../boxed-expression/matrix-operand.js';
+import {
+  mayBeMatrixValued,
+  typeMayHoldNumber,
+} from '../boxed-expression/matrix-operand.js';
 import { restrictionParts } from '../boxed-expression/conditional-value.js';
 import { asSmallInteger } from '../boxed-expression/numerics.js';
 import { expandOrthogonalPolynomial } from './orthogonal-expansion.js';
@@ -2986,13 +2989,42 @@ function isPointValued(expr: Expression): boolean {
   return expr.type.matches('tuple') || expr.type.matches('list<tuple>');
 }
 
+/** Whether the component `c` of a `PointList` can be a number: its type is a
+ * number type, or an open type that does not exclude a number
+ * (`broadcastable<number>`, the type of `PointX(P)` for a `P` with no type).
+ * When the value of such a component is a list, the `PointList` is a list of
+ * points, and the derivative of its norm is the list of the derivatives. A
+ * component whose type is a collection is not read here. */
+function mayBeCoordinate(c: Expression): boolean {
+  return typeMayHoldNumber(c) && !isSubtype(c.type.type, 'collection');
+}
+
+/** Whether the product of the component `c` of a point and its derivative
+ * `cPrime` with respect to `v` can be a matrix product, which is not the
+ * product cell by cell: both can be a matrix (`W·x` and `W`, with `W`
+ * declared `broadcastable<number>`). The variable `v` is a number, also when
+ * its type is `broadcastable<number>`. */
+function mayBeMatrixProduct(
+  c: Expression,
+  cPrime: Expression,
+  v: string
+): boolean {
+  const atNumber = { [v]: c.engine.One };
+  return (
+    mayBeMatrixValued(cPrime) &&
+    mayBeMatrixValued(c) &&
+    mayBeMatrixValued(cPrime.subs(atNumber)) &&
+    mayBeMatrixValued(c.subs(atNumber))
+  );
+}
+
 /**
  * The components of `vec`, the operand of a norm `|vec|`, or `null` when
  * they are not known statically.
  *
- * A `Tuple` has its operands as components, and so does a `PointList` of
- * number operands (a single point). A call that has such a value is
- * expanded, and the expansion gives the components: the call of a user
+ * A `Tuple` has its operands as components, and so does a `PointList` whose
+ * operands can all be numbers (`mayBeCoordinate()`). A call that has such a
+ * value is expanded, and the expansion gives the components: the call of a user
  * function that is not recursive (`userFunctionBody()`: the arguments in
  * place of the parameters of its literal, or, with no literal, the
  * evaluation of the call over wildcards), the application of a function
@@ -3012,7 +3044,7 @@ function normComponents(
 ): ReadonlyArray<Expression> | null {
   if (isFunction(vec, 'Tuple')) return vec.ops;
   if (isFunction(vec, 'PointList'))
-    return vec.ops.every((op) => op.type.matches('number')) ? vec.ops : null;
+    return vec.ops.every(mayBeCoordinate) ? vec.ops : null;
   if (depth === 0 || !isFunction(vec)) return null;
   const ce = vec.engine;
   let expanded: Expression | undefined;
@@ -4690,6 +4722,7 @@ function differentiateNode(
     for (const c of comps) {
       const cPrime = differentiate(c, v, depth + 1, trace);
       if (cPrime === undefined) return undefined;
+      if (mayBeMatrixProduct(c, cPrime, v)) return undefined;
       terms.push(numeratorTerm(c, cPrime));
     }
     recordD(trace, expr, v, 'derivative.tuple-norm', () =>
