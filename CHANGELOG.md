@@ -394,9 +394,11 @@
   `If(0 < m, {Assign(n, 7); 0}, {0})`: the read of `n` after the assignment
   was replaced with `0`, the value of `n` at the store, and `AddTo` lost its
   target the same way. After `ce.assign('m', 5)`, the value gave `0`; it now
-  gives `7`. A read that an assignment in the stored value can precede keeps
-  the name of the variable; the other reads still copy the value at the
-  store.
+  gives `7` at the top level of a program. When `n` is a local of a function
+  that has returned, the value is now a `read-before-initialization` error, not
+  the wrong `0` (CE-3305). A read that an assignment in the stored value can
+  precede keeps the name of the variable; the other reads still copy the value
+  at the store.
 
 - **Epsil: `epsil check` reports a plain value where a nominal type is
   declared** (CE-3196). With `type sp = record{n: integer}`, the function
