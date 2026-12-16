@@ -3215,6 +3215,14 @@ options `target`, `functions`, `operators`, `imports`, `preamble`,
 `profile: 'ir'` and `callerLocals` are accepted and have no effect. An operator's
 `compile` handler returns an `Expression`, which is lowered in place of the
 node, or `undefined` to defer; a handler that returns code text declines.
+The result of a function with no stated result type is the type of the
+expression that a handler gives for the value of its body, not the type
+that the engine gave the body before the rewrite, and `context.typeOf` of a
+call of the function gives that type (CE-3046). With a `Which` handler that
+rewrites the arm `-1` to `[-1, -1]`, `C(u, 4)` and `C(u, 4)[1]` of
+`C := (a: real, b: real) ↦ Which(b < a, [a, b], True, -1)` compile; a
+result type stated with the body (`integer | list<real>`) is checked as it is
+written, and the call declines.
 
 An input of type `unknown` or `any` is refused, on `javascript`, `glsl` and
 `interval-js`, with the `untyped-input` diagnostic (all such names in

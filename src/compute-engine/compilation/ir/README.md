@@ -69,16 +69,28 @@ asked about a node of more than `MAX_FOLD_EXPANDED_NODES` nodes as a tree
 operands, and a value that shares its nodes (a host's height map: 236,663 nodes,
 2.5e10 as a tree) has a text of exponential length; such a node declines. A
 handler is called once per node of a lowering (the `answers` of `lower()`, which
-live in that call only). `idOf()` keys a created node apart, so that it shares
-no lowering with an authored node of its structure that consults a handler.
-`facts()` reads the answer in place of the node (its names, its loops;
-`answered`): a node with a handler that does not defer is not in the slice, so a
-closed node above it is not evaluated as the library's, a `Range` above it is
-not evaluated by the interpreter, and a `D` or an `Integrate` over it declines
-(its closed form is computed with the library's operator). `isLibrary()` is
-false for such a node, so `literalList()`, a `Range` read as a list source and
-`speculatable()` lower it through `value()`; a node whose handler defers is the
-library's everywhere. A definition made by
+live in that call only). A user function of an inferred result (no stated
+result, `inferredResult` of `signatureTypes()`) whose node of the value of its
+body (the last statement of a `Block`) gets an expression from a handler has the
+static type of that expression as its result (`answeredResult()`; CE-3046): the
+engine types the body before the rewrite, and the code computes the answer.
+`typeOf` of a call of such a function gives that result (`answeredCallType`),
+except for a call whose argument can be a list at a parameter of no stated type
+or at a `broadcastable` one (the call maps the list or binds it whole), for a
+function with a rest parameter or the constructor of a declared record type, and
+while the signature of the function is computed (a handler of its body that asks
+about a recursive call, or about a call of a function whose signature this
+computation reaches, sees the engine's type; with mutual recursion, which
+handler sees it depends on the order of the lowering). `idOf()` keys a created
+node apart, so that it shares no lowering with an authored node of its structure
+that consults a handler. `facts()` reads the answer in place of the node (its
+names, its loops; `answered`): a node with a handler that does not defer is not
+in the slice, so a closed node above it is not evaluated as the library's, a
+`Range` above it is not evaluated by the interpreter, and a `D` or an
+`Integrate` over it declines (its closed form is computed with the library's
+operator). `isLibrary()` is false for such a node, so `literalList()`, a `Range`
+read as a list source and `speculatable()` lower it through `value()`; a node
+whose handler defers is the library's everywhere. A definition made by
 `ce.declare(name, { evaluate, compile }, { extend: true })` from a library
 definition is a library head for this test (`isLibraryLowering()`, which also
 accepts what `isLibraryOperator()` does) when `compile` is `'inherit'`, or a

@@ -224,6 +224,16 @@
 
 ### Resolved Issues
 
+- **A function whose body a `compile` handler rewrites to another shape
+  compiles** (CE-3046). When the function has no stated result type and a
+  handler gives another expression for the value of its body, the compiled
+  function now has the type of that expression. Before, it kept the type of
+  the body before the rewrite, and the compilation declined. For example, a
+  `Which` handler that rewrites the arm `-1` to `[-1, -1]` makes
+  `C := (a: real, b: real) ↦ Which(b < a, [a, b], True, -1)` give a list of
+  two numbers: `C(u, 4)` and `C(u, 4)[1]` now compile. `context.typeOf` of
+  the call `C(u, 4)` also gives that list type to a handler.
+
 - **A stored `if` that waits for a value reads a variable after it changes
   it** (CE-3216). With `m` free, `let n = 0` then
   `let y = if m > 0 { n = 7; n } else { 0 }` stored
