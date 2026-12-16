@@ -178,6 +178,13 @@
 
 ### Resolved Issues
 
+- **A function defined as a derivative, called with two lists, gives one value
+  for each pair** (CE-3222). With `f := (x, p) ↦ x^2·p` and
+  `g := (x, p) ↦ D(f(x, p), x)`, `g([1, 2], [10, 100])` gave the table
+  `[[20, 40], [200, 400]]`. It now gives `[20, 400]`, the value of `2x·p` at
+  the two lists, as `f` pairs the elements of the lists. Lists of different
+  lengths are an `incompatible-dimensions` error, as for `f`.
+
 - **Epsil: the placeholder `_` of a pipeline in a function no longer takes the
   piped value of the pipeline that calls the function** (CE-3150). With
   `let twice = m => [m, m] |> map(x => 2 * x, _)` and
