@@ -44,6 +44,7 @@ export const MATRIX_HEADS: readonly string[] = Object.freeze([
   'Fourier',
   'InverseFourier',
   'MatrixMultiply',
+  'LinearSolve',
   'RowReduce',
   'Rank',
   'Shape',
@@ -245,7 +246,7 @@ export function matrixLowering(
         order,
       ]);
     const out =
-      e.operator === 'Inverse'
+      e.operator === 'Inverse' || e.operator === 'LinearSolve'
         ? b.op('rows.inverse', [rows, order], scalarType('rows'))
         : b.op('rows.power', [rows, exponent(e), order], scalarType('rows'));
     cx.rowsParams.add(out);
@@ -279,11 +280,22 @@ export function matrixLowering(
    *  product of two vectors, each entry the sum from 0 of the products in
    *  the order of the inner index. */
   const product = (e: Fn): V => {
-    const a = numbers(e, e.ops[0]);
+    let a = numbers(e, e.ops[0]);
     const c = cx.withMaterializedMatrices((keep) => {
       keep(a);
       return numbers(e, e.ops[1]);
     });
+    // LinearSolve evaluates both operands before forming Inverse(A)·B.
+    if (e.operator === 'LinearSolve') {
+      if (!checks || type(a).shape.length !== 2)
+        decline(e, 'LinearSolve requires a matrix on JavaScript');
+      if (type(a).shape.every((d) => typeof d === 'number')) {
+        order(e, a);
+        a = cx.apply(e, op('minverse'), [a]);
+      } else {
+        a = cx.asMatrix(e, kernel(e, a))!;
+      }
+    }
     const [sa, sc] = [type(a).shape, type(c).shape];
     if (sa.length === 0 || sc.length === 0)
       decline(e, '`MatrixMultiply` of a scalar');
@@ -501,6 +513,7 @@ export function matrixLowering(
       ]);
     }
     const arity =
+      h === 'LinearSolve' ||
       h === 'MatrixMultiply' ||
       h === 'Reshape' ||
       h === 'Cross' ||
@@ -514,7 +527,7 @@ export function matrixLowering(
     if (h === 'Cross') return cross(e);
     if (cx.interval && h !== 'Matrix') decline(e, `${h} on interval-js`);
     if (h === 'Matrix') return cx.value(e.ops[0])!;
-    if (h === 'MatrixMultiply') return product(e);
+    if (h === 'MatrixMultiply' || h === 'LinearSolve') return product(e);
     if (h === 'Reshape') return reshape(e);
     if (h === 'Flatten') {
       const v = flattenRows(e);

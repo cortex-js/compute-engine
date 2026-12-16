@@ -16,6 +16,14 @@
   A precision parameter in `N(x, digits)` can receive literal integers of
   at least 15 digits. Compiled arithmetic still uses machine precision.
 
+- **JavaScript compilation accepts `LinearSolve` with a real square matrix.**
+  For example, `LinearSolve([[2]], [3])` gives `[1.5]`. The right side
+  can also be a matrix.
+
+- **A compiled JavaScript function can replace a list returned by a known
+  callback.** For example, `let fy = f(t, y)` followed by `fy = f(t, fy)`
+  compiles when the callback body proves a compatible numeric list.
+
 - **JavaScript compilation preserves rectangular arguments across calls.**
   A helper that takes `list<list<real>>` can use matrix multiplication
   when the argument proves that it has at least one row and all rows

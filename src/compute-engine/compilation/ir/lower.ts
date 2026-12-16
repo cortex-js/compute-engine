@@ -4186,6 +4186,7 @@ function lowerOnce(
       case 'Fourier':
       case 'InverseFourier':
       case 'MatrixPower':
+      case 'LinearSolve':
       case 'MatrixMultiply':
       case 'RowReduce':
       case 'Rank':
@@ -8804,7 +8805,13 @@ function lowerOnce(
           if (rebuilt && (!scalarLocal || type(v).shape.length > 0)) {
             if (isSymbol(constant, 'True'))
               decline(s, 'a write to a constant list local');
-            const proof = cx.heldParams.has(v) ? type(v).proven : undefined;
+            // The formal's result can be unknown even when the closed
+            // callback body proves a list. A range has the same IR shape.
+            const proof = cx.heldParams.has(v)
+              ? type(v).proven
+              : isFunction(value)
+                ? callbackBinding(value)?.literal.ops[0].type.type
+                : undefined;
             if (
               typeName === 'unknown' &&
               !(typeof proof === 'object' && proof.kind === 'list') &&

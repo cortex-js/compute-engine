@@ -2906,6 +2906,13 @@ result is read (`Length(Inverse(M))`, `Shape(MatrixPower(M, 2))`). At `M = [[1, 
 stated order. `RowReduce` and `Reshape` of such a list of
 rank 2 decline; its transpose compiles (with `P: list<list<real^2>>` at
 `P = [[1, 2], [3, 4], [5, 6]]`, `Transpose(P)` gives `[[1, 3, 5], [2, 4, 6]]`).
+On JavaScript, `LinearSolve(A, b)` uses the same inverse and product as
+the interpreter, in machine arithmetic. Both operands are evaluated once
+before inversion. The coefficient matrix must have a uniform row width.
+The real vector or matrix on the right determines the rank of the result.
+The inverse checks squareness and the product checks the inner lengths
+when the dimensions are unknown. A singular pivot gives NaN entries.
+
 A `list<list<…>>` input, a value after
 an `If` or a `Coalesce`, a value that a loop carries, a call with no proof of uniform width, a
 join and a literal decline, since their rows can have different lengths:
@@ -3990,6 +3997,13 @@ a callback through another such parameter preserves its identity. Calls
 with different callbacks specialize separately. A callback chosen at run
 time, a variable holding a function, or a callback that captures a local
 declines.
+
+When a local initialized by such a call is replaced whole, the static
+list type of the closed callback body can supply the missing proof at
+the formal parameter. For example, a derivative `fy = f(t, y)` can be
+replaced by another vector. The local still checks the rank, element
+lane and tuple positions of every write. A range or tuple does not
+establish a list merely by having the same storage.
 
 On JavaScript, a function value given to a function of the host compiles
 (CE-1911): a name bound to a function (`inc = (i: integer) => i + 1`), a user

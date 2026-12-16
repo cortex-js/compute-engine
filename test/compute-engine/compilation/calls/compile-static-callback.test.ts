@@ -80,6 +80,75 @@ function capture(n:integer) { invoke(plusOne,n) }`);
     expect(() => compile(expression, { fallback: false })).toThrow(/captured function/);
   });
 
+  test('solveIVP can replace the derivative list returned by lotka', () => {
+    const source = readFileSync('test/epsil/applications/ode-solvers.epsil', 'utf8');
+    const part = (from: string, to: string) =>
+      source.slice(source.indexOf(from), source.indexOf(to));
+    const ce = program(
+      part('type tableau', 'const explicitMethods') +
+      part('function stages', 'let orders') +
+      part('type direction', '// --- The pendulum') +
+      part('const sigma', 'let lz') +
+      part('lotka(t, z) =', 'let lv') +
+      'function update(f,t,y) { let fy=f(t,y); fy=f(t,fy); fy }'
+    );
+    const y = ['List', 10, 5] as const;
+    const call = ce.expr(['update', 'lotka', 'inputN', y]);
+    const value = compile(call, { fallback: false }).run!({ inputN: 0 } as never);
+    const reference = ce.expr(['update', 'lotka', 0, y]).evaluate();
+    expect(value).toEqual([...reference.each()].map((x) => x.re));
+    expect(value).toEqual([1172.5, -1330]);
+
+    // Even with no events the solver lowers the call of the event field.
+    const solver = ce.expr([
+      'solveIVP', 'lotka', 0, y, 15, 1e-6, 1e-9, ['List'], 5000,
+    ]);
+    expect(() => compile(solver, { fallback: false })).toThrow(/Apply.*Field/);
+    const captured = ce.expr(['update', 'lorenz', 0, ['List', 1, 1, 1]]);
+    expect(() => compile(captured, { fallback: false })).toThrow(/closed/);
+  });
+
+  test.each(['1..3', '(1,2)'])('a callback returning %s does not prove a list', (body) => {
+    const ce = program(`function step(f,x) { let a=f(x); a=[3,4]; a }
+function entry(q) { step(x=>${body},q) }`);
+    expect(() => compile(ce.expr(['entry', 'inputN']), { fallback: false }))
+      .toThrow(/list local written whole/);
+  });
+
+  test.each([
+    ['1', [3/32, 1/8, 3/32]],
+    ['t', [5/128, 1/16, 7/128]],
+    ['pi^2 * sin(pi * t)', [Math.SQRT1_2, 1, Math.SQRT1_2]],
+  ] as const)('fem1d with load %s', (load, expected) => {
+    const source = readFileSync('test/epsil/applications/pde-and-structures.epsil', 'utf8');
+    const start = source.indexOf('function fem1d(');
+    const fem = source.slice(start, source.indexOf('\n}', start) + 2);
+    const ce = program(`${fem}
+function sample(n:integer) { fem1d(t => ${load}, n) }`);
+    const js = compile(ce.expr(['sample', 'inputN']), { fallback: false });
+    const values = js.run!({ inputN: 4 } as never) as number[];
+    const reference = [...ce.expr(['sample', 4]).evaluate().each()];
+    expect(values).toHaveLength(expected.length);
+    values.forEach((x, i) => {
+      expect(x).toBeCloseTo(reference[i].N().re, 12);
+      expect(x).toBeCloseTo(expected[i], 12);
+    });
+  });
+
+  test('polyfit solves the normal equations from two matrix products', () => {
+    const start = application.indexOf('function polyfit(');
+    const source = application.slice(start, application.indexOf('\n}', start) + 2);
+    const ce = program(source);
+    const call = ce.expr(['polyfit', ['Range', 0, 5], ['List', 1, 2, 2, 4, 5, 8], 2]);
+    const values = compile(call, { fallback: false }).run!() as number[];
+    const reference = [...call.evaluate().each()];
+    expect(values).toHaveLength(3);
+    [17/14, 9/140, 1/4].forEach((x, i) => {
+      expect(values[i]).toBeCloseTo(reference[i].N().re, 12);
+      expect(values[i]).toBeCloseTo(x, 12);
+    });
+  });
+
   test('keeps captured ODE callbacks interpreted (CE-3252)', () => {
     const source = readFileSync('test/epsil/applications/ode-solvers.epsil', 'utf8');
     const ce = program(

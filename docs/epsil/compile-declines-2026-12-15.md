@@ -241,6 +241,47 @@ argument changed to a callback reading `u1`. A separate explicit
 midpoint step with `decay`, t = 0, y = 1 and h = 1/16 matched the
 interpreter. The typed entry points still lack a known callback.
 
+### Callback results and LinearSolve, December 16
+
+The comparison used Node 26.13.0 and
+`npx tsx benchmarks/epsil-applications.mts --no-timing --json <file>`
+under the box lock. Two detached trees at `9d4db7c5c` ran the original
+harness on the same 26 programs. Only the second had the solver patch.
+Both yielded 737 functions after excluding the 56 check helpers.
+
+| Compiler | Typed | Closed | Matched | Uncompared | Different |
+|---|---:|---:|---:|---:|---:|
+| Clean HEAD | 55 | 128 | 107 | 19 | 2 |
+| With solver changes | 55 | 131 | 111 | 18 | 2 |
+
+**Two additional closed calls matched on identical inputs.** Both used
+`LinearSolve`. The sinusoidal load of `fem1d` gave the three interior
+values of sin(πx) to machine precision. The regression tests also check
+the constant and linear loads. The quadratic `polyfit` gave coefficients
+17/14, 9/140 and 1/4 to within 1e-12. The typed entries still lack a
+known integrand and concrete list types respectively.
+
+The harness picks the slowest interpreted call. In `onQubit` a callback
+that reads `c` changed to `k => true`, which also compiled and matched
+on clean HEAD. In `branchStamp` numeric arguments replaced symbolic ones.
+Neither counts as a gain. No closed or typed success disappeared.
+Both runs still had two `lcg` differences (CE-3234) and one failing
+chemistry check (CE-3226).
+
+**ODE boundaries.** With `lotka`, the callback body proves the list type
+of `fy`. The next decline is `ev.g(t, y)` in the initial comprehension,
+even for an empty event list. Event records need a way to identify
+their function fields, or the compiler needs proof that the iteration
+is empty. The typed entry stops at the collection type of `events`.
+
+A separate probe passed the original models through a two-argument
+callback. Lorenz, SIR and the pendulum read model constants. Supporting
+these would require distinguishing immutable bindings from live captures
+and tracking their dependencies. Robertson reads symbolic variables and
+also needs `ReplaceAll`. An explicit `decay` matched, while a function
+passing the free name `decay` still declined. Keep that distinction for
+CE-3252. Both RK4 and Dormand–Prince order probes remain interpreted.
+
 ### High-time programs
 
 A constructor or object boundary often prevents a value-preserving control. No estimate assumes that fixing that boundary would clear the rest of the program. In particular CE-3236 cannot be evaluated as if every first encounter with a variant were a success.
