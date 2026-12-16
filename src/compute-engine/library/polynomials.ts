@@ -6,6 +6,8 @@ import {
   partialFraction,
 } from '../boxed-expression/factor.js';
 import { distribute } from '../symbolic/distribute.js';
+import { isWalkableFiniteCollection } from '../collection-utils.js';
+import { unlessWalkMissedElements } from '../boxed-expression/incomplete-walks.js';
 import { checkArity, checkType } from '../boxed-expression/validate.js';
 import {
   factorNumberFieldExpression,
@@ -191,6 +193,39 @@ function storedValueVariable(ops: Expression[]): string | undefined {
   if (names.size === 1) return names.values().next().value;
   if (names.has('x')) return 'x';
   return undefined;
+}
+
+/**
+ * The held coefficient operand `op` of `Polynomial(coefficients, variable)`,
+ * read: `operand` is the operand as read, and `coeffs` its elements, or
+ * `undefined` when it is not a finite collection whose elements are all
+ * known.
+ *
+ * `Polynomial` holds its operands only to keep `variable` symbolic, so the
+ * operand is read as `Expand` reads its operand
+ * (`reduceTransformerOperand()`): a variable that holds the list
+ * (`let c = [1, 2, 3]`) stands for its value. Any other call is evaluated,
+ * as the operand of an operator that does not hold it is:
+ * `Polynomial(CoefficientList(p, x), t)` and `Polynomial(Reverse(c), x)`.
+ * `variable` keeps no value meanwhile (`withValueShield()`). A walk that
+ * misses an element (a `Filter` whose test is not decided for one element)
+ * gives no coefficients (`unlessWalkMissedElements()`).
+ */
+function coefficientsOperand(
+  op: Expression,
+  variable: string
+): { operand: Expression; coeffs?: ReadonlyArray<Expression> } {
+  const reduced = reduceTransformerOperand(op.canonical, new Set([variable]));
+  if (isFunction(reduced, 'List'))
+    return { operand: reduced, coeffs: reduced.ops };
+  if (!isFunction(reduced)) return { operand: reduced };
+  return withValueShield(reduced.engine, [variable], () => {
+    const value = reduced.evaluate();
+    if (isFunction(value, 'List')) return { operand: value, coeffs: value.ops };
+    if (!isWalkableFiniteCollection(value)) return { operand: value };
+    const coeffs = unlessWalkMissedElements(() => [...value.each()]);
+    return { operand: value, coeffs };
+  });
 }
 
 /**
@@ -1135,11 +1170,17 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         const variable = sym(varExpr.canonical);
         if (!variable) return undefined;
 
-        const canonical = coeffList.canonical;
-        if (!isFunction(canonical, 'List')) return undefined;
-
-        const coeffs = canonical.ops;
-        if (coeffs.length === 0) return undefined;
+        const held = coeffList.canonical;
+        const { operand, coeffs } = coefficientsOperand(held, variable);
+        // A call that stays unevaluated keeps the operand as it was read, so
+        // that the evaluation of a call in it is not lost (and not repeated).
+        if (coeffs === undefined || coeffs.length === 0)
+          return operand === held
+            ? undefined
+            : coeffList.engine.function('Polynomial', [
+                operand,
+                varExpr.canonical,
+              ]);
 
         // Input is descending order, fromCoefficients expects ascending
         const ascending = [...coeffs].reverse();

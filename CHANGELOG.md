@@ -196,6 +196,19 @@
 
 ### Resolved Issues
 
+- **`Expand`, `D`, `Solve`, `Integrate` and the polynomial operators read a
+  characteristic polynomial, a product of a list, a `Polynomial` or the
+  `Normal` of a series in their operand** (CE-3122). In Epsil,
+  `expand(characteristicPolynomial([[1, 2], [3, 4]]))` stayed unevaluated; it
+  is now `x^2 - 5x - 2`. `expand(product([(x - m) for m in 1..2]))` is
+  `x^2 - 3x + 2`, and
+  `coefficientList(normal(series(ln(1 + x), x, 0, 4)), x)` is
+  `[-1/4, 1/3, -1/2, 1, 0]`. A function of the program whose body is a sum of
+  such products, such as a Lagrange interpolation, now expands too.
+  `Polynomial` accepts a variable that holds its coefficients, or a call that
+  gives them: with `c = [1, 2, 3]`, `polynomial(c, x)` stayed
+  `Polynomial(c, x)` and is now `x^2 + 2x + 3`.
+
 - **`Print` writes a symbol with no value as its name, without quotes**
   (CE-3100). In Epsil, `print(zz, zz + 1, [zz])` printed `"zz" "zz" + 1 ["zz"]`,
   as if `zz` were a string; it now prints `zz zz + 1 [zz]`. `String` and an

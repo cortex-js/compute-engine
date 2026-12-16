@@ -1,6 +1,6 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
 
-describe("List reductions", () => {
+describe('List reductions', () => {
   /**
    * The derivative of a number that an operator computes from a whole list
    * (`Mean`, `Norm`, `Variance` of a list) stays a `D`: the chain rule
@@ -19,7 +19,6 @@ describe("List reductions", () => {
    * to N points. With a list for each derivative, the value of the quotient
    * had more than 12 million nodes for 64 points.
    */
-
 
   const x2 = ['Power', 'x', 2];
   const shifted = ['Power', ['Add', 'x', -1], 2];
@@ -95,7 +94,9 @@ describe("List reductions", () => {
     test('an operator applied to each element keeps the chain rule', () => {
       const ce = engine();
       // `Sin` of a list is a list: the chain rule applies to each element.
-      expect(ce.expr(['D', ['Sin', list], 'x'] as never).evaluate().json).toEqual(
+      expect(
+        ce.expr(['D', ['Sin', list], 'x'] as never).evaluate().json
+      ).toEqual(
         ce
           .expr([
             'List',
@@ -144,7 +145,11 @@ describe("List reductions", () => {
       const ce = engine();
       const points = [
         'List',
-        ...Array.from({ length: 12 }, (_, k) => ['Tuple', k / 12, (k * k) / 144]),
+        ...Array.from({ length: 12 }, (_, k) => [
+          'Tuple',
+          k / 12,
+          (k * k) / 144,
+        ]),
       ];
       const distances = [
         'Add',
@@ -166,7 +171,9 @@ describe("List reductions", () => {
         'Sqrt',
         ['Add', ['Power', ['D', gap, 'x'], 2], ['Power', ['D', gap, 'y'], 2]],
       ];
-      const result = ce.expr(['Divide', ['Abs', gap], slope] as never).evaluate();
+      const result = ce
+        .expr(['Divide', ['Abs', gap], slope] as never)
+        .evaluate();
       // The quotient is one number: with a list for each derivative, it was a
       // `Which` of a list of 12 conditions and two lists of 12 quotients.
       expect(result.operator).toBe('Divide');
@@ -175,7 +182,7 @@ describe("List reductions", () => {
   });
 });
 
-describe("Collection-valued arguments that bind whole", () => {
+describe('Collection-valued arguments that bind whole', () => {
   /**
    * The chain rule `F′(g)·g′` multiplies each element of `g′`. For an argument
    * that can be a collection, that is correct only when the call is the list
@@ -188,7 +195,6 @@ describe("Collection-valued arguments that bind whole", () => {
    * a list that is not the list of the element calls, and an argument whose
    * type is a union with a collection member.
    */
-
 
   const x2 = ['Power', 'x', 2];
   const shifted = ['Power', ['Add', 'x', -1], 2];
@@ -227,18 +233,25 @@ describe("Collection-valued arguments that bind whole", () => {
       expect(result.type.matches('tuple')).toBe(true);
     });
 
-    test('CharacteristicPolynomial of a matrix stays a D, and a number', () => {
+    // CE-3122: the call is reduced to its closed form, a number. The
+    // polynomial variable is `x`, the symbol of the matrix: the value of
+    // the call is `-1`, as the interpreter gives it, and its derivative `0`.
+    test('CharacteristicPolynomial of a matrix is the derivative of its value', () => {
       const ce = engine();
       const matrix = ['List', ['List', 'x', 1], ['List', 1, x2]];
+      expect(
+        ce.expr(['CharacteristicPolynomial', matrix] as never).evaluate().json
+      ).toBe(-1);
       const result = derivative(ce, ['CharacteristicPolynomial', matrix]);
-      expect(result.operator).toBe('D');
-      expect(result.type.matches('number')).toBe(true);
+      expect(result.json).toBe(0);
     });
 
     test('a call that gives a list but does not map stays a D', () => {
       const ce = engine();
       ce.declare('g', '(list<number>) -> list<number>');
-      expect(derivative(ce, ['Sort', ['Multiply', 'x', 'V']]).operator).toBe('D');
+      expect(derivative(ce, ['Sort', ['Multiply', 'x', 'V']]).operator).toBe(
+        'D'
+      );
       expect(derivative(ce, ['g', ['Multiply', 'x', 'V']]).operator).toBe('D');
     });
 
@@ -294,7 +307,10 @@ describe("Collection-valued arguments that bind whole", () => {
 
     test('a scalar argument of a call over a list keeps the chain rule', () => {
       const ce = engine();
-      ce.declare('h', '(broadcastable<number>, broadcastable<number>) -> number');
+      ce.declare(
+        'h',
+        '(broadcastable<number>, broadcastable<number>) -> number'
+      );
       const result = derivative(ce, ['h', 'x', ['Multiply', 'x', 'V']]);
       expect(result.operator).toBe('Add');
       expect(result.type.matches('list<number>')).toBe(true);
@@ -302,7 +318,7 @@ describe("Collection-valued arguments that bind whole", () => {
   });
 });
 
-describe("Broadcasting over lists", () => {
+describe('Broadcasting over lists', () => {
   /**
    * A call that maps over a list written out as a `List` literal is the list
    * of the calls on its elements, so its derivative is the list of their
@@ -315,7 +331,6 @@ describe("Broadcasting over lists", () => {
    * declared `number` is an error, and a call of a function that is not
    * declared is one value.
    */
-
 
   const ce = new ComputeEngine();
   ce.declare('f', '(broadcastable<number>) -> number');
@@ -403,7 +418,9 @@ describe("Broadcasting over lists", () => {
       );
       // `unknown` can hold a list: the evaluation maps one rank only.
       ce.declare('fu', '(broadcastable<unknown>) -> number');
-      expect(d(['fu', ['List', ['List', 'x', x2]]])).toBe('D(fu([[x,x^2]]), x)');
+      expect(d(['fu', ['List', ['List', 'x', x2]]])).toBe(
+        'D(fu([[x,x^2]]), x)'
+      );
     });
 
     test('a string or a function argument stays whole', () => {
@@ -413,7 +430,9 @@ describe("Broadcasting over lists", () => {
       );
       ce.declare('fa', '((number) -> number, broadcastable<number>) -> number');
       ce.assign('fa', ce.box(['Function', ['Apply', 'h', 't'], 'h', 't']));
-      expect(d(['fa', 'Sin', ['List', 'x', x2]])).toBe('[cos(x),2x * cos(x^2)]');
+      expect(d(['fa', 'Sin', ['List', 'x', x2]])).toBe(
+        '[cos(x),2x * cos(x^2)]'
+      );
     });
 
     test('a scalar argument is unchanged', () => {
