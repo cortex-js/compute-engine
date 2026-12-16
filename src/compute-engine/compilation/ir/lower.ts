@@ -3620,6 +3620,10 @@ function lowerOnce(
         return replaceAt(e);
       case 'At': {
         if (e.nops !== 2) decline(e, '`At` with an index for each level');
+        // A string is indexed by grapheme cluster, as in Characters(s).
+        if (options.javascript && !bigint && stringOperand(e.ops[0])) {
+          return apply(e, ofOp('text.at'), [characters(e, cx), scalar(e.ops[1])]);
+        }
         // A mutable array: a cell, or the cells at a range or a list of
         // indexes; an element of a tuple cell (`lower-arrays.ts`).
         const element = tupleElement(

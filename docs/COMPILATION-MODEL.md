@@ -99,9 +99,11 @@ when it compiles. A difference that this list does not name is a defect.
   (`IsMissing(P[i])`, `Length(P[i])`, `P[i] + P[j]`, `(P[i], 1)`). A colour read out
   of range refuses after the passes, so `IsMissing` of a colour declines,
   while `Coalesce` and `AssertPresent` keep the colour as their value. A
-  string read out of range (`At` of a list of strings) is `undefined` on
-  `javascript`, its test; it is read only by a discharge or as the result,
-  and any other read of it refuses after the passes (CE-1556). A point (a
+  string read out of range is `undefined` on `javascript`. A discharge
+  or the result can read it. Equality and inequality can also use a
+  character read from a string or its grapheme clusters. The result of
+  a comparison involving an absent character is unspecified. Other
+  uses of a possibly absent string decline after the passes (CE-1556). A point (a
   tuple of numbers, `tuple<real,
   real>` included) is tested at a discharge with the point
   test, which also reads the point of `NaN` coordinates as absent: no point
@@ -202,6 +204,7 @@ once, or an issue file.
 One line each: the target, the program, the compiled value, the
 interpreter's value. A line is removed when the case declines or is fixed.
 
+- `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
 - `javascript` and `glsl` (crafted): `Root(x, n)` at `x = 0` with an
   infinite `n` gives `1` (it computes `x^(1/n)`, which is `0^0`); the
@@ -3980,7 +3983,11 @@ reads as a collection has a collection type: in `s ↦ Length(s)`, `s` is a
 type `string`, a literal, the text operators: "The string lane" of
 `src/compute-engine/compilation/ir/README.md`) and a list of strings (a
 literal, `Characters(s)`, a list operation or an input, read by `StringJoin`,
-an element read, `Sort` or as the result), but no collection read of a string, so `g(t)` with
+an element read, `Sort` or as the result). On a string, `At(s, i)`
+reads one grapheme cluster, counting from 1 or from the end for
+negative indices. The result can participate in equality and
+inequality comparisons. To test absence use `IsMissing`.
+A general collection parameter still cannot take a string, so `g(t)` with
 `g := s ↦ Length(s)` and `t: string`,
 and `g("abc")`, decline (`outside-profile`) and run on the interpreter;
 `Length(t)` compiles. Every other target declines a string.
@@ -5012,6 +5019,19 @@ their masks element by element. Each operand is lowered once. With
 so a chain of equality comparisons with a list still declines. A scalar
 condition can select between flat boolean masks of different lengths,
 including an empty mask. The selected length travels with the mask.
+
+On JavaScript, a pure two-argument comparator can sort a list of
+numeric tuples. It receives the two tuples, so it can order distances
+by the first coordinate and break ties with the second. A scalar
+`NaN` sorts last. A tuple with a `NaN` coordinate still goes to the
+comparator.
+
+For `IndexOf`, `Contains` and `Element`, JavaScript can establish that
+a local numeric list has integer elements from the compiled list.
+A search value can also be the minimum or maximum of an integer list.
+For example, `indexOf(votes, max(votes))` finds the first class tied
+for the most votes. A search that would equate an exact fraction with
+its rounded approximation still declines.
 
 A tuple is a value, not a collection (`docs/TYPE-SYSTEM.md`), and compiled
 code reads it as the interpreter does. `At`, `First`, `Second`, `Third`,

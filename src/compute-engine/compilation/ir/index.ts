@@ -400,7 +400,8 @@ function nothingRefusal(p: Program): Refusal | undefined {
  * operation on a string takes: it is used only by `text.isundef`, as the
  * operand 1 of `text.present`, as the yield of the `else` arm of an `if`
  * whose condition is `text.isundef` of it (`Coalesce`), or as a result of
- * the entry. Any other use refuses.
+ * the entry. Character reads also admit equality and inequality, which
+ * compare strings directly and cannot throw on an absent character.
  */
 function stringListRefusal(p: Program): Refusal | undefined {
   const entry = entryOf(p);
@@ -417,10 +418,16 @@ function stringListRefusal(p: Program): Refusal | undefined {
   };
   // The values of `text.at`, and the operand of each `text.isundef`.
   const reads = new Set<V>();
+  const clusters = new Set<V>();
+  const characters = new Set<V>();
   const tested = new Map<V, V>();
   const index = (r: Region): void =>
     r.body.forEach((i) => {
-      if (i.k === 'op' && i.op === 'text.at') reads.add(i.out);
+      if (i.k === 'region' && i.op === 'text.chars') clusters.add(i.outs[1]);
+      if (i.k === 'op' && i.op === 'text.at') {
+        reads.add(i.out);
+        if (clusters.has(i.args[0])) characters.add(i.out);
+      }
       if (i.k === 'op' && i.op === 'text.isundef') tested.set(i.out, i.args[0]);
       regionsOf(i).forEach(index);
     });
@@ -498,6 +505,11 @@ function stringListRefusal(p: Program): Refusal | undefined {
         argsOf(i).some(
           (v, k) =>
             reads.has(v) &&
+            !(
+              characters.has(v) &&
+              i.k === 'op' &&
+              (i.op === 'text.eq' || i.op === 'text.ne')
+            ) &&
             !(i.k === 'list' && resultOnly.has(i.out)) &&
             !(i.k === 'op' && i.op === 'text.isundef') &&
             !(i.k === 'op' && i.op === 'text.present' && k === 1)

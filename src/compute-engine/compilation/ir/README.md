@@ -982,7 +982,10 @@ list is passed as the host gave it, with no walk and no copy at the entry; a
 string for it throws (`plan.lists`). No string helper takes `undefined`: a value
 of `text.at` is used only by `text.isundef`, as the operand 1 of `text.present`,
 as the yield of the `else` arm of an `if` whose condition is `text.isundef` of
-it (`Coalesce`), or as a result of the entry, and any other use refuses ("a
+it (`Coalesce`), or as a result of the entry. For `At(s, i)` on a
+string, the source of `text.at` is the list from `text.chars`, as for
+`At(Characters(s), i)`. These character reads can also feed `text.eq`
+and `text.ne` directly. Any other use refuses ("a
 string read of a list that can be out of range"; the remedy is
 `Coalesce(At(L, i), "")`). This is a check of the program after the passes, not
 of the passes: no pass makes `text.elem` or `text.at`, and a pass that
@@ -2635,8 +2638,10 @@ interpreter's value for every length, also 0:
   key, a library operator by its signature), a comparator otherwise, so
   `Sort(L, Floor)` (whose second parameter is optional) is a comparator, and
   declines, since `Floor` does not take two arguments in the compiled code.
-  Elements that are not real numbers, a comparator with an effect and a variadic
-  library operator (`Max`) decline; JavaScript only. `Unique(L)` is a `filter`
+  A comparator can also order numeric tuples. The same permutation
+  orders the tuples, with no scalar NaN test on the whole tuple.
+  Other element types, a comparator with an effect and a variadic
+  library operator (`Max`) decline. This support is JavaScript only. `Unique(L)` is a `filter`
   of the elements that no earlier element equals (NaN equals NaN, as in the
   interpreter): a loop over the elements before, quadratic in the length. GLSL
   has none of these four operations.
@@ -2693,7 +2698,10 @@ interpreter's value for every length, also 0:
   compiles only where the doubles are its values: a list of integers and an
   integer (statically, or a needle of the integer lane: `Mod(i, n) + 1` of the
   parameter of a `Map` over a `Range` is typed `real`; #638), or inputs, float
-  literals and lists of them; another operand declines. The interpreter stops at
+  literals and lists of them. JavaScript also recognizes a local
+  `list<number>` whose compiled elements have the integer lane, and a
+  needle in `integerExtrema` (`Min` or `Max` of an integer list, where
+  the real lane preserves NaN for the empty case). Other operands decline. The interpreter stops at
   the first element that decides, so a list or a predicate with an effect
   declines; the compiled code tests every element (a predicate that fails after
   the deciding element is a known limitation). GLSL can count matches on a
@@ -3235,8 +3243,9 @@ that can give one, an `at` out of range, refuses only after the passes: the
 constant `false` of `IsMissing` would let `dce` remove it first, so `IsMissing`
 of a colour declines, while `Coalesce` and `AssertPresent` keep the colour as
 their value and the producer still refuses. A string read out of range
-(`text.at`) is `undefined`, which only a discharge or the result reads
-(`stringListRefusal()`); its test keeps the read. A point of complex numbers
+(`text.at`) is `undefined`. A discharge, the result and, for character
+reads, equality and inequality can read it (`stringListRefusal()`).
+Its test keeps the read. A point of complex numbers
 declines. The written symbol `Missing` (of the library) is the constant NaN, as
 a selection that takes no arm; a `Tuple` with it as a coordinate declines (the
 point of NaN coordinates is absent; the interpreter's tuple of `Missing` is

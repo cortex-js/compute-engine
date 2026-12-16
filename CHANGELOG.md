@@ -2,6 +2,12 @@
 
 ### Behavior Changes
 
+- **JavaScript compiles more searches, sorts and string comparisons.**
+  A comparator can sort numeric tuples such as distance and row number.
+  Integer searches can use a local list of counts and its maximum.
+  Indexing a string reads a grapheme cluster, including when counting
+  from the end.
+
 - **JavaScript compiles more integer algorithms.** It computes
   `ModularInverse` with exact intermediate arithmetic, recognizes exact
   halving after an evenness test in a loop and supports local

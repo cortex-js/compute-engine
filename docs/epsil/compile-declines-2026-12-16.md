@@ -1,5 +1,56 @@
 # Epsil compilation after protocol dispatch, common fields and captures · December 16, 2026
 
+## Integer search, tuple comparators and character reads
+
+**Six more closed calls compiled, including all four projected gains.**
+On a fresh sample at `49d66f7f6`, closed coverage went from **180 to
+186 of 738** and typed coverage from **88 to 92**. No success was lost.
+Every new closed value matched. The previous sample recorded 184 closed
+successes for this compiler. The slowest call selected for a function
+can change between runs, so compare each pair within its own sample.
+
+| Required changes | Newly compiled calls | Closed | Typed | Baseline self ms |
+|---|---|---:|---:|---:|
+| Integer search and tuple comparator together | `knnPredict` | 1 | 1 | 832.33 |
+| Character reads and comparisons | `smithWaterman`, `editDistance`, `levenshtein` | 3 | 2 | 379.20 |
+| Integer search | `mtfEncode`, `allocate` | 2 | 1 | 252.89 |
+| Combined, counting each function once | | **6** | **4** | **1,464.42** |
+
+The same baseline weights give 32,776.96 and 34,241.39 of 111,895.38 ms,
+or **29.29% and 30.60%** of interpreter self time. The weights describe
+the functions that compiled. They do not measure a speedup.
+
+- In `knnPredict`, sorting distance and row pairs still leaves a search
+  for the first class tied for the most votes. The two changes together
+  matched all 37 distinct calls in the 55 observed invocations. An
+  independent calculation agreed on 95 additional combinations of query
+  and neighbor count, including ties in distance and class votes.
+- The character checks matched three alignments, three edit distances
+  and the five pairs in the text application. `levenshtein` indexes a
+  list from `Characters` explicitly. The other two functions index
+  strings directly. The benchmark still declines the typed input
+  `affine` in `smithWaterman`.
+- All seven distinct move-to-front inputs and both cent allocations
+  matched. `allocate` searches the sorted list of integer positions.
+  The typed benchmark still declines its bare `list` input.
+
+The six other calls stopped first by tuple sorting still decline.
+`canonicalTriples` and `toCSR` reach a local `list<Triple>`,
+`canonicalCodes` and `huffmanEncode` reach a write to the `codes` record,
+`hull` reaches a user-defined `chain` and `buildKd` an unsupported field
+of `node`.
+
+A scratch copy of `benchmarks/epsil-applications.mts` ran once per
+compiler with Node 26.13.0, default precision and `--no-timing`, under
+the box lock. It replayed each selected call by ordinal and compared
+SHA-256 hashes of the full MathJSON. All 738 matched, including
+chemistry’s `channel`, whose total call count varied. Matches rose from
+166 to 172. The same 12 results went unexamined and the two known
+`lcg` differences (CE-3234) remained. Every program retained its check
+summary, including the chemistry failure under CE-3226.
+
+## Modular inverse, guarded halving and integer arrays
+
 **The three changes projected to cover eight functions now cover ten.**
 On the unchanged applications, modular inverse, guarded halving and local
 integer arrays together raised closed coverage from **174 to 184 of 738**

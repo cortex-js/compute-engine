@@ -27,8 +27,9 @@ import type { OperatorRow } from './operators.js';
  *  Each reads the list as its first operand and conditions each element
  *  that it reads: `StringJoin`, an element from 0 in range (`text.elem`,
  *  the reads of `Map`, `Filter`, `Count`, …) and `At` (`text.at`, from 1,
- *  `undefined` out of range, read only by a discharge or as the result;
- *  CE-1556), and the order of `Sort` (`text.ordering`, CE-1574). */
+ *  `undefined` out of range, read by a discharge or as the result, and
+ *  also by equality or inequality for a character read from `text.chars`),
+ *  and the order of `Sort` (`text.ordering`, CE-1574). */
 export const TEXT_LIST_READS: readonly string[] = Object.freeze([
   'text.joinl',
   'text.joinl.sep',
@@ -196,11 +197,11 @@ export function patternReplace(
   );
 }
 
-/** `Characters(s)` and `GraphemeClusters(s)` of a string `s`: the region
+/** `Characters(s)`, `GraphemeClusters(s)` and the source of `At(s, i)`: the region
  *  `text.chars`, whose list result has the count of the clusters as its
  *  length. */
 export function characters(e: Fn, cx: Lowering): V {
-  if (e.nops !== 1 || !isText(e.ops[0]))
+  if (e.operator !== 'At' && (e.nops !== 1 || !isText(e.ops[0])))
     decline(e, `\`${e.operator}\` of an operand that is not a string`);
   const s = cx.scalar(e.ops[0]);
   if (cx.type(s).lane !== 'string')

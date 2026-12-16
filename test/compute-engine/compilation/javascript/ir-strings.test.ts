@@ -9,14 +9,14 @@
  * `compile-ir-list-of-strings.test.ts`.
  */
 
-import { compile } from '../../../../src/compile';
-import { createJavaScriptRuntime } from '../../../../src/runtime';
-import { TEXT_HELPERS } from '../../../../src/compute-engine/compilation/text-runtime';
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { compile } from '../../../../src/compile.js';
+import { createJavaScriptRuntime } from '../../../../src/runtime.js';
+import { TEXT_HELPERS } from '../../../../src/compute-engine/compilation/text-runtime.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
 import {
   isFunction,
   isString,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 type Json = unknown;
 
@@ -267,6 +267,7 @@ describe('declines', () => {
     ['interval-js', { to: 'interval-js' }],
     ['the bigint mode', { mode: 'bigint' }],
   ])('a string on %s', (_, options) => {
+    expect(cause(['At', 's', 1], options)).not.toBe('compiled');
     expect(cause(['Length', ['ToUpperCase', 's']], options)).not.toBe(
       'compiled'
     );
@@ -276,9 +277,6 @@ describe('declines', () => {
   });
 
   test.each<[string, Json]>([
-    // A read of an element of a list of strings and `Equal` of strings
-    // compile (CE-1556, `compile-ir-list-of-strings.test.ts`).
-    ['At of a string', ['At', 's', 1]],
     // A string and a number as the arms of an `If` compile when the value is
     // the result (CE-2563, `compile-sum-values-ce2563.test.ts`); read by an
     // operator, the value declines.
@@ -357,6 +355,7 @@ describe('declines', () => {
     const rt = createJavaScriptRuntime();
     for (const [json, value] of [
       [['Length', 's'], 2],
+      [['At', 's', 1], 'a'],
       [['StringRepeat', { str: 'a' }, 'n'], 'aa'],
     ] as const) {
       const r = js(json);

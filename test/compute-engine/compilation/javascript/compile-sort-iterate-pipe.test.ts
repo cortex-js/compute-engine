@@ -2,8 +2,9 @@
 // `Iterate` under a consumer that bounds it, and of `Pipe`. Each compiled
 // value is compared with the value of the interpreter for the same input.
 
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
+import { executeEpsil } from '../../../../src/epsil.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
 
 type Json = any;
 
@@ -51,6 +52,29 @@ function complexParts(value: any): [number, number] {
 const comparator = (body: Json): Json => ['Function', body, 'a', 'b'];
 
 describe('COMPILED SORT WITH A COMPARATOR', () => {
+  test.each([
+    ['p[1] - q[1]', [30, 20, 10]],
+    ['p[1] < q[1] or (p[1] == q[1] and p[2] < q[2])', [20, 30, 10]],
+  ] as const)('sorts real distances and integer indices by %s', (order, expected) => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    engine.declare('distances', 'list<real>');
+    const { diagnostics } = executeEpsil(engine, `
+function ranked(d: list<real>, labels: list<integer>) {
+  let pairs = [(d[i], i) for i in 1..length(d)]
+  let rankedPairs = sort(reverse(pairs), (p, q) => ${order})
+  [labels[t[2]] for t in rankedPairs]
+}`);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const call = engine.expr(['ranked', 'distances', ['List', 10, 20, 30]]);
+    const result = compile(call, { fallback: false });
+    const distances = [2.5, 0.25, 0.25];
+    const reference = call.subs({ distances: ['List', ...distances] }).evaluate();
+    expect(Array.from(reference.each(), (v) => v.re)).toEqual(expected);
+    expect(result.run!({ distances } as never)).toEqual(expected);
+    expect(result.run!({ distances: [] } as never)).toEqual([]);
+  });
+
   // A declared input cannot hold an absent element (a declared type cannot
   // name `missing`, `docs/ERROR-MODEL.md`, "`Missing` is a result only"), so
   // the absent element is written in the list, and only the interpreter is
