@@ -87,6 +87,13 @@
 - **Epsil: a unit literal can have a group of units after the slash**:
   `8.314 J/(mol*K)`.
 
+- **Epsil: `epsil check` warns when an operand of `===` is a variable that has
+  a value** (CE-3120). `===` does not evaluate its operands, so after
+  `let a = 1`, `a === 1` is `false`, while `a == 1` is `true`. The new warning
+  `same-of-variable` marks the variable and says to write `==`. It is given
+  also for `Same(a, 1)` and `isSame(a, 1)`, and not for a parameter of a
+  function or the variable of a `for` loop, which are replaced by their value.
+
 ### Resolved Issues
 
 - **A number in a ranged type is accepted in the function literal of a

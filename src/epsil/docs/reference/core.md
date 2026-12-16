@@ -168,11 +168,11 @@ value of a declared or assigned name.
 // ➔ (true, false, false, true)
 ```
 
-```epsil
-let x = 5
-(x == 5, x === 5)
-// ➔ (true, false)
-```
+So after `let x = 5`, `(x == 5, x === 5)` is `(true, false)`: `===`
+compares the name `x` with `5`. `epsil check` warns when an operand of `===`
+is a variable that has a value
+([`same-of-variable`](/epsil/errors/#same-of-variable)); write `==` to compare
+values.
 
 A parameter of a function, and the variable of a `for` loop or of a
 comprehension, is replaced by its argument before the comparison, so `===`

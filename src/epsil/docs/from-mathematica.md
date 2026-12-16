@@ -90,6 +90,14 @@ One caveat for Wolfram users: `SameQ[1, 1.]` is `False` there, because `1` and
 lexer folds `1.0` to the integer literal `1`, and `===` compares number leaves
 by exact value, so `0.5 === 1/2` is `True` too.
 
+A second caveat: Wolfram evaluates the arguments of `SameQ`, so after `a = 1`,
+`a === 1` is `True` there. Epsil's `===` does not evaluate its operands, and a
+variable stays its name: after `let a = 1`, `a === 1` is `false`, and
+`epsil check` warns ([`same-of-variable`](/epsil/errors/#same-of-variable)).
+Write `a == 1` to compare the value. A parameter of a function and the
+variable of a `for` loop are replaced by their value, so in
+`filter(xs, e => e === 2)` the comparison reads each element.
+
 ## Lists and Parts
 
 | Wolfram | Epsil |

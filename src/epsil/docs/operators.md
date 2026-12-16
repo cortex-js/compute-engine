@@ -976,7 +976,16 @@ Three spellings, two meanings:
 
 - **`:=` always assigns.** It never compares.
 - **`==` always compares** (and `===` is `Same`, structural identity).
-  A third comparison tier asks the prover whether the two sides are equal
+  `===` compares its operands as written, in canonical form, and does not
+  evaluate them, so a variable stays its name: after `let a = 1`,
+  `(a === 1, 1 + 1 === 2, a == 1)` is `(false, true, true)`. `1 + 1` is
+  already `2` in canonical form, and `a` is the name `a`, not `1`.
+  A parameter of a function and a variable of a `for` loop or of a
+  comprehension are replaced by their value, so `filter(xs, e => e === 2)`
+  keeps the elements `2`. `epsil check` warns when an operand of `===` is a
+  variable that has a value
+  ([`same-of-variable`](/epsil/errors/#same-of-variable)); write `==` to
+  compare values. A third comparison tier asks the prover whether the two sides are equal
   for **every** value of their free variables:
   `identicallyEqual(sin(t)^2 + cos(t)^2, 1)` is `True`, where `==` leaves
   the equation as an inert condition. It is deliberately spelled as a call,

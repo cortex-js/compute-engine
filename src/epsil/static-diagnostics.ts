@@ -1483,6 +1483,7 @@ function canonicalizationDiagnostics(
     });
     diagnostics.push(...absenceMarkerBindingDiagnostics(bindings));
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
+    diagnostics.push(...sameOfVariableDiagnostics(ast, source, bindings));
     diagnostics.push(
       ...unusedBindingDiagnostics(ast, source, bindings, shadowed)
     );
@@ -2896,6 +2897,155 @@ function equationBodyDiagnostics(
       ],
       range: [bodyRange[0], bodyRange[1], bodyRange[0]],
     });
+  }
+  return found;
+}
+
+/**
+ * An operand of `===` (`Same`, also written `Same(a, b)`) or of `isSame`
+ * (`IsSame`) that is a variable of the program with a value: a name of a `let`
+ * or a `const` with an initializer, or a name that a statement assigns. `Same`
+ * compares the canonical forms of its operands, `IsSame` the operands as
+ * written, and neither evaluates them, so the variable stays a name: after
+ * `let a = 1`, `a === 1` is `false`. A
+ * parameter or a binder variable (`for`, a comprehension, a pattern) is
+ * replaced by its value before the comparison, a free name is what a symbolic
+ * comparison means, and a declaration with no value (`let u: real`) gives the
+ * name no value to compare; none of these is reported. A variable anywhere in
+ * an operand is reported (`b[1] === 1`, `a + 1 === 2`), because the operand is
+ * not evaluated, and each read is reported once. A comparison whose operands
+ * are all the same variable (`a === a`) is not reported: it gives the same
+ * answer as a comparison of values. A call is reported only when the program
+ * does not define its callee, and `===` only when the program does not define
+ * `Same`.
+ */
+function sameOfVariableDiagnostics(
+  ast: MathJsonExpression,
+  source: string,
+  bindings: readonly BindingGroup[]
+): ParsingDiagnostic[] {
+  // The source offset of each name that a declaration with an initializer or
+  // an assignment statement gives a value.
+  const valued = new Set<number>();
+  const comparisons: { node: MathJsonExpression; spelling: string }[] = [];
+  // Whether a binding of the program named `Same` is visible at `offset`.
+  const sameGroups = bindings.filter(
+    (group) => group.name === 'Same' && group.kind !== 'free'
+  );
+  const definesSame = (offset: number | undefined): boolean =>
+    offset !== undefined &&
+    sameGroups.some(
+      ({ scope, visibleFrom, hidden }) =>
+        scope[0] <= offset &&
+        offset <= scope[1] &&
+        visibleFrom <= offset &&
+        (hidden === undefined || offset < hidden[0] || offset > hidden[1])
+    );
+  const visit = (node: MathJsonExpression): void => {
+    const op = operator(node);
+    if (op === '') return;
+    if (op === 'Declare' && declaredValue(node) !== null)
+      for (const leaf of declarationLeaves(operand(node, 1)))
+        valued.add(leaf.start);
+    if (op === 'Assign') {
+      const target = operand(node, 1);
+      const start =
+        target !== null && symbol(target) !== null
+          ? sourceRangeOf(target)?.[0]
+          : undefined;
+      if (start !== undefined) valued.add(start);
+    }
+    // `a === b` and `Same(a, b)` both parse to `Same`; only the source tells
+    // them apart. A call names its callee, which the program can define
+    // itself (`function Same(p, q) { p == q }`); a definition of `Same` also
+    // gives `===` its meaning.
+    const start = sourceRangeOf(node)?.[0];
+    const called =
+      start === undefined
+        ? undefined
+        : /^(?:Same|isSame|IsSame)(?=\s*\()/.exec(source.slice(start))?.[0];
+    if (op === 'Same' && called === undefined) {
+      if (!definesSame(start)) comparisons.push({ node, spelling: '===' });
+    } else if (
+      called !== undefined &&
+      (op === 'Same' ||
+        op === 'IsSame' ||
+        canonicalLibraryName(op) === 'IsSame')
+    ) {
+      const callee = occurrenceAt(bindings, start!);
+      if (callee === undefined || callee.group.kind === 'free')
+        comparisons.push({ node, spelling: called });
+    }
+    for (const child of operands(node)) visit(child);
+  };
+  visit(ast);
+
+  // The binding group of a read of a variable with a value, or `undefined`.
+  const valuedRead = (
+    leaf: MathJsonExpression
+  ): { group: BindingGroup; range: [number, number] } | undefined => {
+    const name = symbol(leaf);
+    const range = sourceRangeOf(leaf);
+    if (name === null || range === undefined) return undefined;
+    const at = occurrenceAt(bindings, range[0]);
+    if (
+      at === undefined ||
+      at.occurrence.role !== 'read' ||
+      at.group.kind !== 'variable' ||
+      at.group.name !== name
+    )
+      return undefined;
+    const hasValue = at.group.occurrences.some(
+      (occurrence) =>
+        occurrence.role === 'write' ||
+        (occurrence.role === 'definition' && valued.has(occurrence.start))
+    );
+    return hasValue ? { group: at.group, range } : undefined;
+  };
+
+  const found: ParsingDiagnostic[] = [];
+  // A read inside nested comparisons (`(a === 1) === true`) is reported once.
+  const reported = new Set<number>();
+  for (const { node, spelling } of comparisons) {
+    const ops = [...operands(node)];
+    // `a === a` compares one variable with itself: the comparison of names
+    // gives the same answer as a comparison of values.
+    const first = ops.length > 0 ? valuedRead(ops[0]) : undefined;
+    if (
+      first !== undefined &&
+      ops.every((op) => valuedRead(op)?.group === first.group)
+    )
+      continue;
+    // A variable anywhere in an operand stays its name, because `Same` does
+    // not evaluate the operand: `b[1] === 1`, `a + 1 === 2`. `IsSame`
+    // evaluates an operand wrapped in `Evaluate` or `ReleaseHold`
+    // (`isSame(Evaluate(a), 1)`), so such an operand is not walked.
+    // Only a direct operand is evaluated, and only by the library wrapper.
+    const forced = (operand: MathJsonExpression): boolean => {
+      if (spelling === '===' || spelling === 'Same') return false;
+      const op = operator(operand);
+      const name = canonicalLibraryName(op) ?? op;
+      if (name !== 'Evaluate' && name !== 'ReleaseHold') return false;
+      const start = sourceRangeOf(operand)?.[0];
+      const callee =
+        start === undefined ? undefined : occurrenceAt(bindings, start);
+      return callee === undefined || callee.group.kind === 'free';
+    };
+    const visit = (leaf: MathJsonExpression): void => {
+      const read = valuedRead(leaf);
+      if (read !== undefined) {
+        if (reported.has(read.range[0])) return;
+        reported.add(read.range[0]);
+        found.push({
+          severity: 'warning',
+          message: ['same-of-variable', read.group.name, spelling],
+          range: [read.range[0], read.range[1], read.range[0]],
+        });
+        return;
+      }
+      for (const child of operands(leaf)) visit(child);
+    };
+    for (const op of ops) if (!forced(op)) visit(op);
   }
   return found;
 }

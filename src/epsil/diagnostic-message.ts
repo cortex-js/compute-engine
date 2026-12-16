@@ -184,6 +184,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `The \`match\` on a \`${args[0]}\` value has no case for ${args[1]}. Add a case for each, or a final \`_\` case`;
     case 'equation-not-assignment':
       return `\`${args[0]}\` is an equation here, not an assignment, and nothing reads its value. Write \`do { ${args[0]} }\` to assign, or \`==\` to compare. A function that changes a variable outside itself also needs the \`scope\` effect`;
+    case 'same-of-variable':
+      return `\`${args[1]}\` compares the name as written, not the value that it holds. Write \`==\` to compare values`;
     case 'unused-variable':
       return `\`${args[0]}\` is never read. Remove the declaration, or start the name with \`_\``;
     case 'overwritten-before-read':
