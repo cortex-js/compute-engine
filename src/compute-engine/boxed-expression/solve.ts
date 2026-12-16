@@ -5973,15 +5973,33 @@ function univariateRoots(
     // `a·x + b`, so solve it from its coefficients, `x = -c₀/c₁`. A single
     // coefficient (`5x - 10`) is left to the linear template, which a host
     // can replace (`ce.solveRules`).
+    // The root is a root by construction wherever `c₁ ≠ 0`, thus for the
+    // original equation it is not substituted back (`formulaRoots`): with
+    // a `c₁` that has a parameter, the check samples the residual at a pole
+    // of `c₁` (`s = -1` for `(s² + 3s + 2)·u - s - 3 = 0`), where the
+    // residual is `~∞` and not `0`, and the root was removed. A `c₁` that is
+    // zero for each value of its parameters (`(a + 1)² - a² - 2a - 1`) gives
+    // no root; the substitution would not remove it, because it cancels
+    // `c₁/c₁`. The samples do not decide that `c₁` is zero, since a small
+    // `c₁` (`10^{-30}·(s² + 1)`) is within the tolerance of `0` at each
+    // sample: they only select the `c₁` whose expansion is simplified.
     if (result.length === 0 && polyExpr !== null) {
       const coeffs =
         polynomialDegree(polyExpr, x) === 1
           ? getPolynomialCoefficients(polyExpr, x)
           : null;
       if (coeffs !== null && isFunction(coeffs[1], 'Add')) {
-        const root = coeffs[0].neg().div(coeffs[1]);
-        traceStep(trace, 'solve.linear', rootsAsEquations(ce, x, [root]));
-        result = [root];
+        const c1 = coeffs[1];
+        const isZero = (): boolean => {
+          const expanded = expand(c1);
+          return expanded.isSame(0) || expanded.simplify().isSame(0);
+        };
+        if (eqWithinTolerance(c1, 0, true) !== true || !isZero()) {
+          const root = coeffs[0].neg().div(c1);
+          traceStep(trace, 'solve.linear', rootsAsEquations(ce, x, [root]));
+          result = [root];
+          formulaRoots = polyExpr === originalExpr;
+        }
       }
     }
 

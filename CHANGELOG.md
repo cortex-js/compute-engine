@@ -171,6 +171,17 @@
 
 ### Resolved Issues
 
+- **`Solve` solves a linear equation whose coefficient of the unknown is a
+  polynomial in a parameter** (CE-3176).
+  `s^2 u + 3s u + 2u - s - 3 = 0` for `u` stayed unevaluated, with no
+  diagnostic. It now gives `[(s + 3) / (s^2 + 3s + 2)]`. The check of the
+  root sampled the equation at `s = -1`, where the coefficient is zero, and
+  removed the root. An exact root `-c₀/c₁` of `c₁·u + c₀ = 0` is now not
+  substituted back into the equation, as the roots of the quadratic formula
+  are not. A coefficient that expands to `0`, such as
+  `(a + 1)^2 - a^2 - 2a - 1`, now gives no root, where it gave
+  `-1 / (-a^2 + (a + 1)^2 - 2a - 1)`.
+
 - **The type of `ListFrom` or `SetFrom` of a `Map` or a `Partition` no longer
   evaluates a call of a function** (CE-3210). To find the type of
   `ListFrom(Map(f, s))`, the engine evaluated `s` also when `s` held the call
