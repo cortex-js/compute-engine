@@ -201,7 +201,7 @@ describe('ABS AND HYPOT: a tuple arm beside other types is not a norm', () => {
     [
       'Abs',
       'indexed_collection<number>',
-      'list<real<0..> | signed_infinity> | nan | real<0..> | signed_infinity',
+      'list<nan | real<0..> | signed_infinity> | nan | real<0..> | signed_infinity',
     ],
   ])('%s(u) with u: %s is typed %s', (op, decl, expected) => {
     const ce2 = new ComputeEngine();

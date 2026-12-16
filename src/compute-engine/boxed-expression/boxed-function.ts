@@ -16556,13 +16556,27 @@ function lambdaBroadcastType(
   // are not derived from the body either: with
   // `f: (x: broadcastable<value>) -> tuple<value, value>`, the same `u` gives
   // `list<tuple<value, value>> | tuple<value, value>`.
+  //
+  // At a slot whose element type cannot hold a list, the same typing runs
+  // when an arm that the call binds whole is a collection that the slot
+  // takes as one value (`wholeCollectionArmAt`): with
+  // `f: (x: broadcastable<T>) -> tuple<T, T> where T: set<integer>` and
+  // `u: list<set<integer>> | set<integer>`, `f(u)` is
+  // `list<tuple<set<integer>, set<integer>>> |
+  // tuple<set<integer>, set<integer>>`. Typed once for the whole union, the
+  // answer was the list, which the value for a set, one pair, is not.
   if (operandTypes === undefined && armResult !== undefined) {
     const byArms = operandArmsCallType(
-      ops.map((x, i) =>
-        mappable(i) && slotMapsOneRank(slots, i)
-          ? definiteOperandArms(x.type)
-          : undefined
-      ),
+      ops.map((x, i) => {
+        if (!mappable(i)) return undefined;
+        if (slotMapsOneRank(slots, i)) return definiteOperandArms(x.type);
+        const elements = slots.at(i).elements;
+        if (elements === undefined) return undefined;
+        const arms = definiteOperandArms(x.type);
+        return arms?.some((arm) => wholeCollectionArmAt(arm, elements))
+          ? arms
+          : undefined;
+      }),
       (arms) => {
         const result = armResult(arms.map((arm) => arm?.type));
         return (
@@ -17729,6 +17743,22 @@ function definiteOperandArms(t0: Type): ReadonlyArray<OperandArm> | undefined {
   return arms.some((arm) => arm.mapped && isBroadcastable(arm.type))
     ? undefined
     : arms;
+}
+
+/**
+ * Whether `arm`, an arm of the type of an operand (`operandArms`), is an arm
+ * that the call binds whole, whose values are collections (a set, a
+ * dictionary) that a slot declared `broadcastable<T>` takes as one `T`:
+ * `set<integer>` at `T = set<integer>`. A scalar arm is not one: the typing
+ * of a scalar-or-list union (`loneUnionBroadcastResultType`) keeps it.
+ */
+function wholeCollectionArmAt(arm: OperandArm, elements: Type): boolean {
+  return (
+    !arm.mapped &&
+    arm.type !== 'never' &&
+    isSubtype(arm.type, COLLECTION_SHAPE_TYPE) &&
+    isSubtype(arm.type, elements)
+  );
 }
 
 /**

@@ -96,6 +96,20 @@
 
 ### Resolved Issues
 
+- **The type of an element-wise operation holds its value when an operand
+  can be a list of any shape** (CE-1977, CE-2381, CE-2405, CE-2856, CE-2858,
+  CE-2461). With `u: indexed_collection<number>`, the list arm of `Abs(u)` was
+  `list<real<0..> | signed_infinity>`, which leaves out `NaN`; it is now
+  `list<nan | real<0..> | signed_infinity>`, as for `u: list<number>`. With
+  `xs: collection<number> | list<tuple> | real`, `1 + xs` was typed
+  `list<number | tuple>` and is `6` for `xs := 5`; it is now
+  `broadcastable<number | tuple>`. With `v: broadcastable<list<integer>>`,
+  `v < [1, 2]` was typed `list<boolean^2>`, and is `[[False, False], [False]]`
+  for `v := [[1, 2], [3]]`; it is now `list<boolean | list<any>>`. With
+  `w: tensor<real>` and `p: tuple<real, real> | list<list<real>>`, `w + p` is
+  now a `tensor<real>`, not a `list<list<real>>`. `Abs(Range(1, 3))` is now
+  typed `list<integer<0..>>`.
+
 - **`ReplaceAll` reads an element of a list, a field of a record and a call
   of a function of the program as their value** (CE-3160). With
   `let k = [h^2, 3h]`, the Epsil `replaceAll(k[2], Rule(h, 2))` gave `3h`,

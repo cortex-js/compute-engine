@@ -37,7 +37,7 @@ describe('CE-1841: a point beside a list under Multiply and Divide', () => {
       'indexed_collection<number> | list<tuple^2>',
     ],
     [['Divide', 'u', ['List', 1, 2]], 'list<number> | list<tuple^2>'],
-    [['Multiply', 'u', 'w'], 'list<number | tuple>'],
+    [['Multiply', 'u', 'w'], 'list<number> | list<tuple>'],
     [['Divide', 'u', 'v'], 'indexed_collection<number> | list<tuple>'],
     [
       ['Multiply', 'u', M],

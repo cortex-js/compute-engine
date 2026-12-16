@@ -81,13 +81,15 @@ describe('CE-1583: the lift over an indexed_collection<number> operand', () => {
 // norm is a number, so the result is a number or a list.
 describe('CE-1840: a norm head over an indexed_collection<number> operand', () => {
   test.each([
+    // The cell of the list arm is that of `list<number>`, `NaN` included
+    // (CE-1977).
     [
       ['Abs', 'u'],
-      'list<real<0..> | signed_infinity> | nan | real<0..> | signed_infinity',
+      'list<nan | real<0..> | signed_infinity> | nan | real<0..> | signed_infinity',
     ],
     [
       ['Abs', ['Divide', 'u', 5]],
-      'list<real<0..> | signed_infinity> | nan | real<0..> | signed_infinity',
+      'list<nan | real<0..> | signed_infinity> | nan | real<0..> | signed_infinity',
     ],
     [['Hypot', 'u', 3], 'list<number> | number'],
     [['Hypot', 'u', 'u'], 'list<number> | number'],

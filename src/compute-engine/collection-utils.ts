@@ -4012,7 +4012,39 @@ function collectionBranchArms(
       }));
     }
   }
-  return cells.map((cell) => ({ cell, rewrap: wrap, group }));
+  // A cell that can hold a list whose length the type does not fix (the
+  // `any` of a bare `list`): the broadcast maps into such a cell to a depth
+  // that the type does not give, so the handler's answer for the cell is
+  // not the result cell, and the branch is not armed. With
+  // `p: tuple<number, number> | list`, `p / 2` is `[[1/2, 1]]` for
+  // `p := [[1, 2]]`, which `list<number>` does not hold. A list of a fixed
+  // shape (`vector<2>`) is a cell whose levels the caller counts.
+  if (
+    cells.some((c) => {
+      const cr = resolveTypeAlias(c);
+      if (
+        typeof cr !== 'string' &&
+        cr.kind === 'list' &&
+        cr.dimensions != null &&
+        cr.dimensions.every((d) => d >= 0)
+      )
+        return false;
+      return !cannotHoldAList(cr);
+    })
+  )
+    return undefined;
+  // A tensor of an open rank (`tensor<real>`, a list whose `dimensions` is
+  // `null`) has as many list levels as its value: its wrap, a tensor of the
+  // same open rank, takes over the wrap of an arm of a fixed number of
+  // levels. With `w: tensor<real>` and `p: tuple<real, real> |
+  // list<list<real>>`, `w + p` is a `tensor<real>`: a list of lists would
+  // not hold the value for a `w` of rank 3.
+  const r = resolveTypeAlias(b);
+  const levels =
+    typeof r !== 'string' && r.kind === 'list' && r.dimensions === null
+      ? Infinity
+      : undefined;
+  return cells.map((cell) => ({ cell, rewrap: wrap, group, levels }));
 }
 
 /**
