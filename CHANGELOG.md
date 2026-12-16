@@ -49,6 +49,13 @@
 
 ### Resolved Issues
 
+- **A point that holds an iterator keeps its type at a `broadcastable` point
+  parameter** (CE-3214). With `n: real` and
+  `f: (broadcastable<tuple<real, real>>) -> real`,
+  `["Comprehension", ["f", ["Tuple", "i", 0]], ["Element", "i", ["Range", 1, "n"]]]`
+  was typed `list | missing`, and the point `missing | tuple`. They are now
+  `list<real>` and `tuple<integer, integer>`.
+
 - **The product of two matrices written `Dot` has the type of a matrix**
   (CE-3080). With `let m = [[2, 1], [1, 3]]`, `inverse(dot(transpose(m), m))`
   was refused before the program ran, with ``expected `matrix`, got `value` ``;
