@@ -153,7 +153,12 @@ check("tvm exact inverse", pv(1 / 100, 12, 0, fv(1 / 100, 12, 0, -1000)), -1000)
 //    the last payment adjusted to clear the balance
 // ---------------------------------------------------------------------------
 
-type alias installment = record{k: integer, interest: number, principal: number, balance: number}
+type alias installment = record{
+  k: integer,
+  interest: number,
+  principal: number,
+  balance: number
+}
 
 function amortize(principal, annualRate, months: integer) -> list<installment> {
   let i = annualRate / 12
@@ -202,7 +207,12 @@ check(
 // 4. Bonds: price, yield, duration, convexity
 // ---------------------------------------------------------------------------
 
-type alias bond = record{face: number, coupon: number, years: integer, frequency: integer}
+type alias bond = record{
+  face: number,
+  coupon: number,
+  years: integer,
+  frequency: integer
+}
 
 /// Cash flows of a bond as (time in years, amount).
 function flows(b: bond) -> list<tuple<number, number>> {

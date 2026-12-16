@@ -256,7 +256,13 @@ check(
 // (rows, columns, boxes) and the peers of every square, computed once.
 
 // workaround (CE-3204): a type on two lines stops the formatter
-type alias board = record{side: integer, digits: string, units: list<list<integer>>, unitsOf: list<list<list<integer>>>, peers: list<list<integer>>}
+type alias board = record{
+  side: integer,
+  digits: string,
+  units: list<list<integer>>,
+  unitsOf: list<list<list<integer>>>,
+  peers: list<list<integer>>
+}
 
 function makeBoard(n: integer) -> board {
   let side = n^2

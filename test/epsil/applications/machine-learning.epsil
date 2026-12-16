@@ -241,7 +241,11 @@ check(
 
 /// The model: per-class means and variances (ddof = 0) with sklearn's
 /// var_smoothing of 1e-9 times the largest feature variance
-type alias gnbModel = record{theta: list<list<real>>, sigma2: list<list<real>>, prior: list<real>}
+type alias gnbModel = record{
+  theta: list<list<real>>,
+  sigma2: list<list<real>>,
+  prior: list<real>
+}
 
 function fitGnb(X: list<list<real>>, labels: list<integer>) -> gnbModel {
   let smoothing = 1e-9 * max(colStds(X)^2)
@@ -353,7 +357,7 @@ checkVec(
 // ---------------------------------------------------------------------------
 
 type tree = leaf(label: integer, size: integer)
-| split(feature: integer, threshold: real, left: tree, right: tree)
+  | split(feature: integer, threshold: real, left: tree, right: tree)
 
 function gini(labels: list<integer>) -> real {
   if length(labels) == 0 {
@@ -585,7 +589,12 @@ checkNear(
 // ---------------------------------------------------------------------------
 
 /// 2-2-1 sigmoid network, squared error, full-batch backpropagation
-type Net = object{W1: list<list<real>>, b1: list<real>, W2: list<real>, b2: real}
+type Net = object{
+  W1: list<list<real>>,
+  b1: list<real>,
+  W2: list<real>,
+  b2: real
+}
 
 const xorX = [[0, 0], [0, 1], [1, 0], [1, 1]]
 const xorT = [0, 1, 1, 0]

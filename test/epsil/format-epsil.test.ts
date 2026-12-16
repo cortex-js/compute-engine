@@ -981,3 +981,153 @@ describe('formatEpsil: the type names of the host', () => {
     );
   });
 });
+
+describe('formatEpsil: a type written on several lines', () => {
+  test.each([
+    [
+      'a record type on several lines',
+      'type point = record{\n  x: real,\n  y: real\n}\n',
+      'type point = record{x: real, y: real}\n',
+    ],
+    [
+      'a record type with two spaces',
+      'type point = record{x: real,  y: real}\n',
+      'type point = record{x: real, y: real}\n',
+    ],
+    [
+      'a parameter type on two lines',
+      'function f(p: record{x: real,\n   y: real}) -> real { p.x }\n',
+      'function f(p: record{x: real, y: real}) -> real { p.x }\n',
+    ],
+    [
+      'a protocol member with its parameters on two lines',
+      'protocol P {\n  function f(self: Self, x: real,\n    y: real) -> real\n}\n',
+      'protocol P { function f(self: Self, x: real, y: real) -> real }\n',
+    ],
+    [
+      'a sum type with a variant on a line',
+      'type shape = circle(r: real)\n  | square(s: real)\n',
+      'type shape = circle(r: real) | square(s: real)\n',
+    ],
+    [
+      'a variant on a line with no space after `|`',
+      'type u = a\n|b\n',
+      'type u = a | b\n',
+    ],
+    [
+      'a variant on a line after a type that ends with `>`',
+      'type u = list<integer>\n  | string\n',
+      'type u = list<integer> | string\n',
+    ],
+    [
+      'a long variant that ends with `>`',
+      'type result = list<tuple<real, real, real, real, real, real, real, real, real, real>> | nothing\n',
+      'type result = list<tuple<real, real, real, real, real, real, real, real, real, real>>\n  | nothing\n',
+    ],
+    [
+      'a record in the arguments of a variant has no comma after its last field',
+      'type event = data(record{alpha: real, beta: real, gamma: real, delta: real, epsilon: real}) | empty\n',
+      'type event = data(\n  record{alpha: real, beta: real, gamma: real, delta: real, epsilon: real}\n)\n  | empty\n',
+    ],
+  ])('%s', (_, source, expected) => {
+    expect(format(source)).toBe(expected);
+    expect(format(expected)).toBe(expected);
+  });
+
+  test('a long record type has a field on each line, with no comma after the last', () => {
+    expect(
+      format(
+        'type state = record{position: tuple<real, real>, velocity: tuple<real, real>, mass: real, name: string}'
+      )
+    ).toBe(
+      [
+        'type state = record{',
+        '  position: tuple<real, real>,',
+        '  velocity: tuple<real, real>,',
+        '  mass: real,',
+        '  name: string',
+        '}',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('the arguments of a variant break, and a type among them stays on one line', () => {
+    const expected = [
+      'type event = data(',
+      '  record{alpha: real, beta: real, gamma: real, delta: real},',
+      '  integer',
+      ')',
+      '  | empty',
+      '',
+    ].join('\n');
+    expect(
+      format(
+        'type event = data(record{alpha: real, beta: real, gamma: real, delta: real}, integer) | empty',
+        40
+      )
+    ).toBe(expected);
+    expect(format(expected, 40)).toBe(expected);
+  });
+
+  test('a type on two lines among the arguments of a variant', () => {
+    expect(
+      format(
+        'type ev = data(record{alpha: real,\n  beta: real}, list<integer>) | empty\n'
+      )
+    ).toBe(
+      'type ev = data(record{alpha: real, beta: real}, list<integer>) | empty\n'
+    );
+  });
+
+  test('an exported sum type keeps its variant lines', () => {
+    const expected = [
+      'export type event = click(x: integer, y: integer)',
+      '  | key(code: integer)',
+      '  | scroll(delta: real, horizontal: boolean)',
+      '',
+    ].join('\n');
+    expect(
+      format(
+        'export type event = click(x: integer, y: integer) | key(code: integer) | scroll(delta: real, horizontal: boolean)'
+      )
+    ).toBe(expected);
+    expect(format(expected)).toBe(expected);
+  });
+
+  test('a comment after a field keeps the fields on lines of their own', () => {
+    const source =
+      'type point = record{\n  x: real, // abscissa\n  y: real\n}\n';
+    expect(format(source)).toBe(source);
+  });
+
+  test('a long sum type has a variant on each line, after `|`', () => {
+    expect(
+      format(
+        'type event = click(x: integer, y: integer) | key(code: integer) | scroll(delta: real, horizontal: boolean)'
+      )
+    ).toBe(
+      [
+        'type event = click(x: integer, y: integer)',
+        '  | key(code: integer)',
+        '  | scroll(delta: real, horizontal: boolean)',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('a short sum type keeps its spelling, and a union in `<…>` does not break', () => {
+    expect(format('type u = a|b')).toBe('type u = a|b\n');
+    const union =
+      'type u = list<integer | string | boolean | real | complex | tuple<real, real, real, real>>\n';
+    expect(format(union)).toBe(union);
+  });
+});
+
+describe('formatEpsil: an `if` whose condition is a `match`', () => {
+  test('one space before the body', () => {
+    const source =
+      'function f(a, b) {\n  if match a == b {\n    true => true\n    _ => false\n  } {\n    1\n  } else {\n    2\n  }\n}\n';
+    expect(format(source)).toBe(source);
+  });
+});

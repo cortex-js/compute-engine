@@ -99,7 +99,12 @@ checkNear("library Frobenius norm", norm(B, "Frobenius"), frobenius(B))
 // list of the original row of each row of U, and its sign for the
 // determinant.
 
-type alias LU = record{L: list<list<number>>, U: list<list<number>>, perm: list<integer>, sign: integer}
+type alias LU = record{
+  L: list<list<number>>,
+  U: list<list<number>>,
+  perm: list<integer>,
+  sign: integer
+}
 
 function luFactor(A) -> LU {
   let n = rows(A)
@@ -337,7 +342,11 @@ function jacobiRotation(A, p, q) {
   J
 }
 
-type alias Eigen = record{values: list<number>, vectors: list<list<number>>, sweeps: integer}
+type alias Eigen = record{
+  values: list<number>,
+  vectors: list<list<number>>,
+  sweeps: integer
+}
 
 function jacobiEigen(A, tol = 1e-12) -> Eigen {
   let n = rows(A)

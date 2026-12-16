@@ -24,6 +24,14 @@
   is a comprehension of rows, as `Transpose` does, and `Diagonal(1..3)` is now
   the diagonal matrix.
 
+- **`epsil format` breaks a type declaration that does not fit in the margin**
+  (CE-3204). It kept the declaration on one line. Now each field of a record
+  type is on a line, with no comma after the last field, and each variant of
+  a sum type is on a line that starts with `|`:
+  `type analysis = dcOp | ac(w: real) | …` becomes `type analysis = dcOp`,
+  then `  | ac(w: real)` and so on. A field whose type is a record stays on
+  one line.
+
 - **Epsil: a record returned by a function is checked against the declared
   result** (CE-3072). With `type sp = record{n: integer}`, a function declared
   `-> sp`, with no effect, that returns `{n: 2}` now gives an
@@ -106,6 +114,12 @@
 - **`epsil format` accepts a protocol member whose result type ends with `>`.**
   It refused a program with
   `protocol P { function f(self: Self) -> list<real> }`.
+
+- **`epsil format` accepts a type written on several lines** (CE-3204). It
+  refused the whole program for `type point = record{` … `}` with a field on
+  each line, for a record type with two spaces after a comma, and for a
+  protocol member with its parameters on two lines. Such a type is now put on
+  one line.
 
 - **Epsil: a call can spread a computed list** (CE-3068). `f(...ys)` stayed
   unevaluated when `ys` was a comprehension, a `map` or a range.

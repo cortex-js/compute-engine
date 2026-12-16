@@ -661,7 +661,11 @@ check("kruskal K5", (length(kruskal(K5)), prim(K5)), (4, 4))
 // Maximum flow (Edmonds-Karp) and minimum cut
 // ---------------------------------------------------------------------------
 
-type alias FlowResult = record{value: number, sourceSide: list<integer>, cut: number}
+type alias FlowResult = record{
+  value: number,
+  sourceSide: list<integer>,
+  cut: number
+}
 
 /// Edmonds-Karp on a residual capacity matrix (a list of arrays). Parallel
 /// arcs add their capacities.

@@ -269,11 +269,11 @@ checkNear(
 // ---------------------------------------------------------------------------
 
 type dist = gauss(mu: real, sigma: real)
-| tdist(nu: real)
-| chi2(k: real)
-| fdist(d1: real, d2: real)
-| binom(n: integer, p: real)
-| pois(lambda: real)
+  | tdist(nu: real)
+  | chi2(k: real)
+  | fdist(d1: real, d2: real)
+  | binom(n: integer, p: real)
+  | pois(lambda: real)
 
 /// Cumulative distribution function, each family reduced to erfc, P or I
 function cdfOf(d: dist, x: real) -> real {

@@ -449,7 +449,9 @@ checkSym("first order variable coefficient", y2, t^3 / 4 + C1 / t)
 // Second order with constant coefficients, y'' + b y' + c y = 0: the shape
 // of the general solution follows from the roots of the characteristic
 // polynomial.
-type charRoots = distinct(r1: number, r2: number) | repeated(r: number) | complexPair(re: number, im: number)
+type charRoots = distinct(r1: number, r2: number)
+  | repeated(r: number)
+  | complexPair(re: number, im: number)
 
 function classifyRoots(b, c) -> charRoots {
   let disc = b^2 - 4c
@@ -533,11 +535,11 @@ check("table of binomials", sum(choose(10, 0..10)), 2^10)
 // strings. The variables are one-letter names: `String(mass)` is the
 // 6-character string "\"mass\"".
 type ex = lit(value: number)
-| sym(name: string)
-| add(l: ex, r: ex)
-| mul(l: ex, r: ex)
-| pow(base: ex, exponent: ex)
-| fn(name: string, arg: ex)
+  | sym(name: string)
+  | add(l: ex, r: ex)
+  | mul(l: ex, r: ex)
+  | pow(base: ex, exponent: ex)
+  | fn(name: string, arg: ex)
 
 // From an engine expression to a tree. n-ary sums and products become
 // right-nested binary nodes with `a + ...rest`.
