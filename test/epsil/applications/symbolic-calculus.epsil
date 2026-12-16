@@ -499,7 +499,7 @@ check(
 let yg = generalSolution(2, 5)
 // workaround: written inline in the list given to `solve`, `yg` is not
 // read and the call stays unevaluated, and `replaceAll(D(yg, t), Rule(t, 0))`
-// leaves t in place (CE-3160); the conditions are computed first.
+// leaves t in place (CE-3231); the conditions are computed first.
 let atZero = replaceAll(yg, Rule(t, 0))
 let slope = D(yg, t)
 let slopeAtZero = replaceAll(slope, Rule(t, 0))

@@ -96,6 +96,19 @@
 
 ### Resolved Issues
 
+- **`ReplaceAll` reads an element of a list, a field of a record and a call
+  of a function of the program as their value** (CE-3160). With
+  `let k = [h^2, 3h]`, the Epsil `replaceAll(k[2], Rule(h, 2))` gave `3h`,
+  because the rule was applied to `k[2]` as written; it is now `6`, as after
+  `let e = k[2]`. The same holds for `r.a`, `first(k)` and `last(k)`, for a
+  call `f(h)` of a function that the program defines, for a rule that is an
+  element (`rules[1]`) and for the left side of a rule
+  (`Rule(names[1], 5)`). The operand stays as written when a rule names a
+  symbol of the index (`replaceAll(k[j], Rule(j, 2))`), a variable with a
+  value in the arguments of the call (`let x = 3`, then
+  `replaceAll(f(x), Rule(x, 5))` is `f(5)`), or is a pattern for the called
+  function.
+
 - **A number in a ranged type is accepted in the function literal of a
   `map`** (CE-3144). In `map(g => f(g), xs)`, a store of `-1` in a cell of an
   array of type `integer<-1..9>` was refused with "Expected

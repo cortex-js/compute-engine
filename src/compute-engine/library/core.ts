@@ -12323,6 +12323,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'variable can hold a rule or a list of rules. A symbol with no value,',
         'a mathematical constant such as `Pi` and the name of a function stay',
         'the symbol.',
+        'An argument that reads a part of a list or of a record is read as',
+        'that part: with `k = [h^2, 3h]`, `ReplaceAll(At(k, 2), Rule(h, 2))`',
+        'is `6`, and so is a rule or the left side of a rule. An expression',
+        'to replace in that is a call of a function of the program is read as',
+        'the value of the call. Such an argument stays as written when a',
+        'rule names a symbol of the arguments of the access',
+        '(`At(k, j)` with `Rule(j, 2)`), a symbol with a value in the',
+        'arguments of the call, or is a pattern for its operator. A call',
+        'inside the expression, and a call on the left side of a rule, which',
+        'is a pattern, stay as written.',
       ],
       // Hold the arguments: the target must not evaluate before substitution,
       // and the rules carry raw `To`/`Rule` forms.
@@ -12357,16 +12367,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // (`let e = x + f(x); replaceAll(e, x → 5)` is `5 + f(5)`).
         const held = ops[0]?.canonical;
         if (held === undefined) return undefined;
-        const target = heldVariableValue(inlineCallParameters(ce, held));
 
         // Gather the rule operands: the 2nd and any further arguments, plus the
         // members of a `List`/`Set` of rules. An operand or a member that is
         // a parameter or a variable holding the rules
-        // (`(e, r) ↦ ReplaceAll(e, r)`, `[r1, r2]`) reads as its value.
-        const read = (x: Expression): Expression =>
-          isSymbol(x)
-            ? heldVariableValue(inlineCallParameters(ce, x.canonical))
-            : x;
+        // (`(e, r) ↦ ReplaceAll(e, r)`, `[r1, r2]`), or a part of a
+        // collection (`rules[1]`), reads as its value.
+        const read = (x: Expression): Expression => {
+          if (isSymbol(x))
+            return heldVariableValue(inlineCallParameters(ce, x.canonical));
+          if (isPartAccess(x))
+            return heldPartValue(inlineCallParameters(ce, x.canonical), false);
+          return x;
+        };
         // A finite lazy collection of rules (a comprehension, a `Map`),
         // written in the call or held by a variable, gives its elements.
         const ruleOps: Expression[] = [];
@@ -12394,6 +12407,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const substitution: Record<string, Expression> = Object.create(null);
         const patternRules: PatternRule[] = [];
         const order: ReplaceAllRule[] = [];
+        // The operators of the left sides of the pattern rules, and the
+        // names that a rule replaces, with or without a condition.
+        const patternOperators = new Set<string>();
+        const ruleNames = new Set<string>();
         for (const r of ruleOps) {
           if (!isFunction(r, 'To') && !isFunction(r, 'Rule')) return undefined;
           // Each side is canonicalized BEFORE its parameters are inlined: the
@@ -12403,9 +12420,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // left side (`_`, `_x`) are never parameters: an anonymous function
           // takes a `_` of its body as its parameter, also when the `_` is a
           // pattern wildcard (`ReplaceAll(a^2, _^2 → 0)`).
-          const lhs = inlineCallParameters(ce, r.op1.canonical, {
+          // A left side that reads a part of a collection reads as that
+          // part (`Rule(names[1], 5)`); a call on the left side is a
+          // pattern, which stays as written.
+          // The left side as written is a pattern rule too, so that the
+          // same access held in the target (`names[1] * y`) still matches.
+          const heldLhs = inlineCallParameters(ce, r.op1.canonical, {
             keepWildcards: true,
           });
+          const lhs = heldPartValue(heldLhs, false);
           const rhs = inlineCallParameters(ce, r.op2.canonical);
           // A third operand of `Rule` is a predicate: the rule replaces only
           // the matches for which it gives `True`.
@@ -12418,6 +12441,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             if (condition === undefined) return undefined;
           }
           const s = sym(lhs);
+          if (s !== undefined) ruleNames.add(s);
           if (s !== undefined && condition === undefined) {
             // The first rule for a name wins, as at any other part.
             if (!Object.hasOwn(substitution, s)) {
@@ -12428,8 +12452,43 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             const rule = patternRule(lhs, rhs, condition);
             patternRules.push(rule);
             order.push(rule);
+            if (isFunction(lhs)) patternOperators.add(lhs.operator);
+          }
+          if (lhs !== heldLhs) {
+            const rule = patternRule(heldLhs, rhs, condition);
+            patternRules.push(rule);
+            // Its operator, an accessor, does not hold the target: the
+            // target `names[1]` reads as the same value as this left side.
+            order.push(rule);
           }
         }
+
+        // An operand that reads a part of a collection or of a record, or
+        // that calls a function of the program, reads as its value too
+        // (`ReplaceAll(k[2], h → 2)`, `heldPartValue()`). It stays as
+        // written when the evaluation would read a part that a rule
+        // replaces: a name of a rule in the arguments of an access
+        // (`k[j]` with `j → 2`), a name of a rule with a value in the
+        // arguments of a call (`f(x)` with `x → 5` after `let x = 3`), or
+        // a pattern for its operator or for a part of its arguments
+        // (`f(_a) → 0`, `k[g(1)]` with `g(_a) → 2`). A call whose arguments
+        // hold a name of a rule with no value is evaluated: `f(h)` with
+        // `h → 2` replaces also the `h` that the body of `f` gives.
+        const target = heldPartValue(
+          heldVariableValue(inlineCallParameters(ce, held)),
+          true,
+          (op) =>
+            patternOperators.has(op.operator) ||
+            op.ops.some(
+              (arg) =>
+                holdsOperator(arg, patternOperators) ||
+                arg.symbols.some(
+                  (name) =>
+                    ruleNames.has(name) &&
+                    (isPartAccess(op) || ce.symbol(name).value !== undefined)
+                )
+            )
+        );
 
         const hasSymbolRules = Object.keys(substitution).length > 0;
         if (!hasSymbolRules)
@@ -16555,6 +16614,81 @@ type ReplaceAllRule = { symbol: string } | PatternRule;
 function heldVariableValue(op: Expression): Expression {
   if (!isSymbol(op) || op.valueDefinition?.holdUntil !== 'evaluate') return op;
   return op.value ?? op;
+}
+
+/** The operators that read a part of a collection or of a record: `k[2]`
+ * is `At(k, 2)` and `r.a` is `Field(r, "a")`. */
+const PART_ACCESSORS: ReadonlySet<string> = new Set([
+  'At',
+  'Field',
+  'First',
+  'Second',
+  'Third',
+  'Last',
+]);
+
+/** True when the held operand `op` reads a part of a collection or of a
+ * record (`PART_ACCESSORS`). */
+function isPartAccess(op: Expression): boolean {
+  return isFunction(op) && PART_ACCESSORS.has(op.operator);
+}
+
+/** True when `expr`, or a part of it, is a call of an operator in
+ * `operators`. */
+function holdsOperator(
+  expr: Expression,
+  operators: ReadonlySet<string>
+): boolean {
+  if (operators.size === 0 || !isFunction(expr)) return false;
+  return (
+    operators.has(expr.operator) ||
+    expr.ops.some((op) => holdsOperator(op, operators))
+  );
+}
+
+/**
+ * The value of a held operand of `ReplaceAll` that reads a value of the
+ * program, or the operand itself. Such an operand is a part of a collection
+ * or of a record (`k[2]`, `r.a`, `First(k)`), and, with `calls`, a call of
+ * a function of the program (a function literal or a function of several
+ * clauses). It is evaluated, so `ReplaceAll(k[2], h → 2)` replaces `h` in
+ * the element, as it does after `let e = k[2]`. A host function is not
+ * called, because its call can have an effect (`isImpureHostDefinition()`).
+ *
+ * The operand stays as written when `keep` is true for it: the caller
+ * keeps an operand that a rule can replace a part of, so that the rule
+ * applies before the evaluation reads that part.
+ *
+ * The operand is evaluated once, and its value is the result, also when it
+ * is `NaN` or an error: an effect of an index (`k[next()]`) is not run again.
+ */
+function heldPartValue(
+  op: Expression,
+  calls: boolean,
+  keep?: (
+    op: Expression & { readonly ops: ReadonlyArray<Expression> }
+  ) => boolean
+): Expression {
+  if (!isFunction(op)) return op;
+  const name = op.operator;
+  // A function of the program can have the name of an accessor
+  // (`function First(u) { … }`): it is a call.
+  if (!PART_ACCESSORS.has(name) || !isLibraryOperator(op, name)) {
+    if (!calls) return op;
+    // A function of the program is an operator defined by a function
+    // literal or by clauses (`function f(u) { … }`), or a variable that
+    // holds a function literal (`let g = (u) => …`).
+    const def = op.operatorDefinition as
+      { _isLambda?: boolean; _isMultiClause?: boolean } | undefined;
+    if (
+      def?._isLambda !== true &&
+      def?._isMultiClause !== true &&
+      !isFunction(op.valueDefinition?.value, 'Function')
+    )
+      return op;
+  }
+  if (keep?.(op) === true) return op;
+  return op.evaluate();
 }
 
 /** The pattern rule `lhs → rhs` of `ReplaceAll`, with its condition. */
