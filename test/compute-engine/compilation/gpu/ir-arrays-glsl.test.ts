@@ -378,7 +378,15 @@ function tup(t: tuple<Byte, Byte, Byte, Byte>) { t[1] }
 function opaque() -> Pixel { (1, 2, 3, 4) }
 `
   );
-  if (source.diagnostics.some((d) => d.severity === 'error'))
+  // `opaque` returns a tuple where `Pixel` is declared, on purpose: the
+  // static check reports it (CE-3196), and the case below needs it.
+  if (
+    source.diagnostics.some(
+      (d) =>
+        d.severity === 'error' &&
+        !(d.code === 'incompatible-type' && d.args?.[0] === 'Pixel')
+    )
+  )
     throw new Error('the Epsil source has an error');
   pe.declare('src', 'array<Pixel>');
   pe.declare('i', 'integer');
