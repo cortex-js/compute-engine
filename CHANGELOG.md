@@ -196,6 +196,19 @@
 
 ### Resolved Issues
 
+- **Epsil: `epsil check` reports a plain value where a nominal type is
+  declared** (CE-3196). With `type sp = record{n: integer}`, the function
+  `function make(k: integer) -> sp { {n: k} }` gave an `incompatible-type`
+  error when it ran, and `epsil check` reported nothing. A list, tuple, set or
+  dictionary literal builds a plain value, which is never a value of a nominal
+  type. `epsil check` now reports such a literal at a declared type, such as
+  `let x: sp = {n: k}` in a function body, and a dictionary literal or a list
+  or tuple of numbers, strings and booleans at a declared result type, also
+  when the type is a union such as `sp | nothing`. Make the value with the
+  constructor function of the type (`function sp(k: integer) { {n: k} }`,
+  then `sp(k)`). The body of the constructor function itself gives the
+  payload, and is not reported.
+
 - **A record or a tuple with a `NaN` component is accepted at a numeric
   component of a parameter** (CE-3194). A `NaN` argument was accepted at a
   `real` parameter, and a `NaN` element at a `list<real>` parameter, but

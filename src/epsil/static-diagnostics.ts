@@ -926,9 +926,10 @@ function listForTupleValue(
  * time (`ascriptionViolation`): the value is judged against
  * `ascribedValueType()`, which is the result of the signature when the
  * function states an effect or a type parameter (`function m(k) scope ->
- * integer { "a" }`), and a nominal type, the result of a constructor
- * function, is not judged. A statement at the end of the body (`x = 2`) is
- * not judged either.
+ * integer { "a" }`), and the body of the constructor function of a nominal
+ * type (`function sp(k) -> sp { {n: k} }`), whose value is the payload, is
+ * not judged. A statement at the end of the body (`x = 2`) is not judged
+ * either.
  */
 function declaredResultMismatches(
   ce: ComputeEngine,
@@ -943,7 +944,8 @@ function declaredResultMismatches(
   const reported = new Set<string>();
   const check = (
     marker: ReturnType<ComputeEngine['box']>,
-    fn: ReturnType<ComputeEngine['box']>
+    fn: ReturnType<ComputeEngine['box']>,
+    name: string | undefined
   ): void => {
     if (!isFunction(marker, 'Typed') || marker.nops !== 2) return;
     const [body, typeOp] = marker.ops;
@@ -957,9 +959,17 @@ function declaredResultMismatches(
     const t = ascribedValueType(typeOp.string, ascribed);
     if (t === undefined) return;
     const resolved = resolveTypeAlias(t);
-    if (typeof resolved === 'object' && resolved.kind === 'reference') return;
+    // The body of the constructor function of a nominal type gives the
+    // payload, which the constructor checks and tags.
+    if (
+      typeof resolved === 'object' &&
+      resolved.kind === 'reference' &&
+      resolved.name === name
+    )
+      return;
     const declared = ce.type(t);
     const broadcast = parametersMayHoldCollection(fn.type.type);
+    const nominal = hasNominalMember(t);
 
     // Each value that the body can end with is judged on its own: a branch
     // of an `if` and a case of a `match` that cannot give a value of the
@@ -978,6 +988,11 @@ function declaredResultMismatches(
       if (broadcast && mayBeCollection(value.type.type)) continue;
       // A statement gives `Nothing` (`statementAscriptionValue`).
       if (isFunction(value, 'Assign') || isFunction(value, 'Declare')) continue;
+      // At a nominal type, the run judges only a dictionary and a value whose
+      // type holds numbers, strings and booleans (`ascriptionViolation`):
+      // `[sp(k)]` at `list<sp>` passes there (CE-3301).
+      if (nominal && !isDictionary(value) && !holdsOnlyScalars(value.type.type))
+        continue;
       const compared = compareWithDeclaredType(ce, value, declared);
       if (compared === undefined || !compared.mismatch) continue;
       reported.add(key);
@@ -1002,7 +1017,11 @@ function declaredResultMismatches(
       });
     }
   };
-  const visit = (expr: ReturnType<ComputeEngine['box']>): void => {
+  // `name` is the name that a `DefineFunction` gives to `expr`.
+  const visit = (
+    expr: ReturnType<ComputeEngine['box']>,
+    name?: string
+  ): void => {
     const values = (expr as { values?: readonly (typeof expr)[] }).values;
     if (Array.isArray(values)) for (const value of values) visit(value);
     if (!isFunction(expr)) return;
@@ -1013,10 +1032,16 @@ function declaredResultMismatches(
         isFunction(body, 'Block') && body.nops > 0
           ? body.ops[body.nops - 1]
           : body,
-        expr
+        expr,
+        name
       );
     }
-    for (const op of expr.ops) visit(op);
+    const defined =
+      expr.operator === 'DefineFunction' && isSymbol(expr.ops[0])
+        ? expr.ops[0].symbol
+        : undefined;
+    for (const [i, op] of expr.ops.entries())
+      visit(op, i === 1 ? defined : undefined);
   };
   visit(boxed);
   return result;
@@ -4537,10 +4562,80 @@ function compareWithDeclaredType(
   // A closed literal is judged as the store judges it when the statement
   // runs (`storeAdmission`): a string literal, typed `string`, fits a
   // declared `"<" | ">"`, and so does `["a"]` at `list<"a" | "b">` (CE-3022).
-  const mismatch = isClosedLiteral
-    ? storeAdmission(ce, value, declared, false) === 'refuse'
-    : disjointForAssignment(valueType.type, declared.type);
+  const mismatch =
+    plainStructureAtNominal(value, valueType.type, declared.type) ||
+    (isClosedLiteral
+      ? storeAdmission(ce, value, declared, false) === 'refuse'
+      : disjointForAssignment(valueType.type, declared.type));
   return { mismatch, valueType };
+}
+
+/**
+ * Whether `value` is a list, tuple, set or dictionary literal and `declared`
+ * is a nominal type, or a union whose other members are disjoint from the
+ * type `valueType` of the value: such a literal builds a plain value, which
+ * is never a value of a nominal type, whatever its elements are. With `type
+ * sp = record{n: integer}`, `{n: k}` is not an `sp`, and not an
+ * `sp | nothing`: the constructor function `sp` makes an `sp`.
+ */
+function plainStructureAtNominal(
+  value: ReturnType<ComputeEngine['box']>,
+  valueType: Type,
+  declared: Type
+): boolean {
+  if (
+    !isDictionary(value) &&
+    !isFunction(value, 'List') &&
+    !isFunction(value, 'Tuple') &&
+    !isFunction(value, 'Set')
+  )
+    return false;
+  const members = resolvedUnionMembers(declared);
+  return (
+    members.some(isNominalType) &&
+    members.every(
+      (t) => isNominalType(t) || disjointForAssignment(valueType, t)
+    )
+  );
+}
+
+/** Whether `t` is a nominal type: a reference to a type definition that is
+ * not an alias. */
+function isNominalType(t: Type): boolean {
+  return (
+    typeof t === 'object' &&
+    t.kind === 'reference' &&
+    !t.alias &&
+    t.def !== undefined
+  );
+}
+
+/** The members of `t` with their aliases resolved: of a union, each member;
+ * else `t` itself. */
+function resolvedUnionMembers(t: Type): Type[] {
+  const resolved = resolveTypeAlias(t);
+  return typeof resolved === 'object' && resolved.kind === 'union'
+    ? resolved.types.map((member) => resolveTypeAlias(member))
+    : [resolved];
+}
+
+/** Whether `t` is a nominal type, or a union with a nominal member. */
+function hasNominalMember(t: Type): boolean {
+  return resolvedUnionMembers(t).some(isNominalType);
+}
+
+/** Whether every value of type `t` is a number, a string, a boolean, or a
+ * list or tuple of such values: the values that the check of a declared
+ * result judges when the program runs (`concreteValueOf`). A value of a
+ * nominal type (`meters(5)`) is tagged, and is not judged there. */
+function holdsOnlyScalars(t: Type): boolean {
+  if (hasNominalMember(t)) return false;
+  if (isSubtype(t, 'number | string | boolean')) return true;
+  if (typeof t !== 'object') return false;
+  if (t.kind === 'list') return holdsOnlyScalars(t.elements);
+  if (t.kind === 'tuple')
+    return t.elements.every((element) => holdsOnlyScalars(element.type));
+  return false;
 }
 
 type DeclaredTypeMismatch = {
