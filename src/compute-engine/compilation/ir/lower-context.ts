@@ -511,6 +511,10 @@ export type Binding = {
   v: V;
   lane?: Lane;
   exact?: Expression;
+  /** Lexical definition of a parameter holding a function argument. */
+  callback?: object;
+  /** Proof shared by all calls to this specialization, including back edges. */
+  precision?: { definition: object; valid: boolean; used: boolean };
   /** An inferred integer local to lower again as real on a real write. */
   integerDeclaration?: Expression;
   role: 'input' | 'local' | 'constant' | 'index' | 'list';
@@ -1156,15 +1160,20 @@ export function userBinding(
   return { key, literal: value as Fn };
 }
 
-/** Whether every name of `x`, operator names included, holds the
- *  definition of the system scope (a literal, `True`, `Pi`, `[]`, `{->}`):
+/** Whether every name of `x`, operator names included, is one of the
+ *  given parameters or holds the definition of the system scope (a literal, `True`, `Pi`, `[]`, `{->}`):
  *  such a value reads no name of the program, so it can be inlined (a
  *  default of a protocol member, or of a function literal: `call()` of
  *  `lower-functions.ts`). */
-export function readsNoProgramName(ce: IComputeEngine, x: Expression): boolean {
+export function readsNoProgramName(
+  ce: IComputeEngine,
+  x: Expression,
+  parameters?: ReadonlySet<object>
+): boolean {
   const system = ce.contextStack[0]?.lexicalScope.bindings;
   const walk = (x: Expression): boolean => {
     if (isSymbol(x)) {
+      if (x.valueDefinition && parameters?.has(x.valueDefinition)) return true;
       const d = system?.get(x.symbol);
       return (
         d !== undefined &&

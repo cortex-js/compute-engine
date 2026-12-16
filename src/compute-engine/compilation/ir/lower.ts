@@ -93,7 +93,10 @@ import {
 import { pipeFunctionCall, pipeStageAsCall } from '../../library/core.js';
 import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
 import { COLOR_MEMBERS } from '../../library/colors.js';
-import { literalMappedParameters } from '../../boxed-expression/function-literal.js';
+import {
+  functionLiteralReturnMarker,
+  literalMappedParameters,
+} from '../../boxed-expression/function-literal.js';
 import {
   Builder,
   elementIndex,
@@ -179,6 +182,7 @@ import {
   TUPLE_RULES,
   UNSETTLED_SHAPE,
   UntypedInputs,
+  readsNoProgramName,
   userBinding,
   type Binding,
   type Fn,
@@ -3264,7 +3268,7 @@ function lowerOnce(
     if (interval && typeof claim === 'object' && claim.kind === 'value')
       if (typeof claim.value === 'boolean' && e.isPure === true)
         return b.constant(claim.value, 'boolean');
-    const user = userBinding(e);
+    const user = callbackBinding(e) ?? userBinding(e);
     // The value kind `enclosure`: a call that the kind cannot lower
     // declines (`enclosureRefusal()`).
     if (interval) {
@@ -9941,6 +9945,55 @@ function lowerOnce(
   // The function values that the code gives to a function of the host
   // (`engineArgument()`), by the index of `IRType.engine`.
   const engineValues: Expression[] = [];
+  // A named callback supplied by the entry can be forwarded unchanged.
+  // A free function name read inside a user body is a capture, even if
+  // the named function itself has no free names. Keep the two distinct.
+  const capturedFunctions = new Set<number>();
+  // A function parameter already carries the identity of its argument
+  // in the specialization key. Lower a closed literal as a separate
+  // function, so its parameters never see names in the calling frame.
+  const callbackBinding = (e: Fn) => {
+    if (!javascript || !e.valueDefinition) return undefined;
+    const binding = lookup(e.operator)?.binding;
+    if (binding?.callback !== e.valueDefinition) return undefined;
+    const k = type(binding.v).engine;
+    const argument = k === undefined ? undefined : engineValues[k];
+    // A declared function has a fixed operator binding. A variable
+    // holding a function could be rebound before the call.
+    let literal = argument;
+    if (isSymbol(argument)) {
+      if (k !== undefined && capturedFunctions.has(k))
+        decline(e, `a call through the captured function \`${argument.symbol}\``);
+      const named = namedUser(argument);
+      literal =
+        named &&
+        named.key === argument.operatorDefinition &&
+        argument.operatorDefinition?.inferredSignature
+          ? named.literal
+          : undefined;
+    }
+    // signatureTypes reads the call head, which here is the formal.
+    // Never discard a result annotation or reuse a literal under a
+    // signature imposed by another caller.
+    const formal = e.valueDefinition.type.type;
+    if (
+      typeof formal === 'object' ||
+      !isFunction(literal, 'Function') ||
+      functionLiteralReturnMarker(literal) !== undefined ||
+      literal.nops !== e.nops + 1 ||
+      !literal.ops.slice(1).every((p) => isSymbol(p) && p.valueDefinition) ||
+      !readsNoProgramName(
+        ce,
+        literal.ops[0],
+        new Set(literal.ops.slice(1).map((p) => p.valueDefinition!))
+      )
+    )
+      decline(
+        e,
+        `a call of parameter \`${e.operator}\` without a closed, unannotated function of matching arity`
+      );
+    return { key: literal, literal };
+  };
   // The definitions of the system scope (`engineArgument()`), made once.
   let libraryDefinitions: Set<object> | undefined;
   // The record of compiled code (CE-1988, `recordLiteral()`): its slots,
@@ -10140,10 +10193,12 @@ function lowerOnce(
       lookup(n) !== undefined || (options.vars?.includes(n) ?? false);
     if (isSymbol(op)) {
       const known = lookup(op.symbol);
-      if (known !== undefined)
-        return type(known.binding.v).engine !== undefined
-          ? known.binding.v
-          : undefined;
+      if (known !== undefined) {
+        if (type(known.binding.v).engine === undefined) return undefined;
+        if (known.binding.callback && known.binding.callback !== op.valueDefinition)
+          decline(op, `a different binding of function parameter \`${op.symbol}\``);
+        return known.binding.v;
+      }
       if (given(op.symbol) || !isSubtype(op.type.type, 'function'))
         return undefined;
     } else if (!isFunction(op, 'Function')) return undefined;
@@ -10320,16 +10375,19 @@ function lowerOnce(
         op,
         `a function value given to a function that reads ${n}, a name of the compiled code or an input, which the engine does not hold`
       );
+    const capturedName = isSymbol(op) && cx.inFunction !== undefined;
     let k = engineValues.findIndex(
-      (x) =>
-        x === op ||
-        (isSymbol(x) &&
-          isSymbol(op) &&
-          x.symbol === op.symbol &&
-          x.valueDefinition === op.valueDefinition &&
-          x.operatorDefinition === op.operatorDefinition)
+      (x, i) =>
+        capturedFunctions.has(i) === capturedName &&
+        (x === op ||
+          (isSymbol(x) &&
+            isSymbol(op) &&
+            x.symbol === op.symbol &&
+            x.valueDefinition === op.valueDefinition &&
+            x.operatorDefinition === op.operatorDefinition))
     );
     if (k < 0) k = engineValues.push(op) - 1;
+    if (capturedName) capturedFunctions.add(k);
     if (captures.size > 0) recordLiteral(op, k, captures, host);
     return b.op('nothing', [], { lane: 'nothing', shape: [], engine: k });
   };

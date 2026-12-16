@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- **JavaScript compilation can call a known function argument.** A user
+  function such as `invoke(f, x) = f(x)` can take a closed function literal
+  or an explicit named argument with a closed, unannotated body. Each callback
+  gets its own specialization.
+  A precision parameter in `N(x, digits)` can receive literal integers of
+  at least 15 digits. Compiled arithmetic still uses machine precision.
+
 - **JavaScript compilation preserves rectangular arguments across calls.**
   A helper that takes `list<list<real>>` can use matrix multiplication
   when the argument proves that it has at least one row and all rows

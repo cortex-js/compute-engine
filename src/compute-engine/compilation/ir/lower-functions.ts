@@ -99,6 +99,7 @@ import {
   branchOnlyParameters,
   pointwiseUntypedParameters,
 } from './pointwise-parameters.js';
+import { machinePrecision } from './lower-match.js';
 import { parameterName, type listLowering } from './lower-lists.js';
 
 /**
@@ -1314,6 +1315,7 @@ type UserFunction = {
   /** The `Listed` of the argument of the first call at each parameter
    *  (CE-1652, step 5). */
   paramsListed: Listed[];
+  precision: Binding['precision'][];
   /** At each parameter that holds a proven real (`realAt()`), its value
    *  in `Lowering.realParams` (CE-2104). */
   real: (V | undefined)[];
@@ -2669,11 +2671,30 @@ export function functionLowering(
         cx.rowsElements.set(v, t.element);
       return v;
     });
+    const own = names.map((name, i): [string, Binding] => {
+      const v = values[i];
+      const binding: Binding = { v, role: 'index' };
+      if (javascript) {
+        const p = literal.ops[i + 1];
+        const definition = (isFunction(p, 'Typed') ? p.ops[0] : p).valueDefinition;
+        if (type(v).engine !== undefined) binding.callback = definition;
+        if (
+          definition &&
+          type(v).lane === 'integer' &&
+          type(v).shape.length === 0 &&
+          e.ops[i] &&
+          machinePrecision(e.ops[i])
+        )
+          binding.precision = { definition, valid: true, used: false };
+      }
+      return [name, binding];
+    });
     const fn: UserFunction = {
       key,
       params,
       own: (ir.lifted = ir.body.params.length),
       paramsListed,
+      precision: own.map(([, binding]) => binding.precision),
       real,
       result,
       record: record || params.some((p) => p.lane === 'record'),
@@ -2706,10 +2727,6 @@ export function functionLowering(
     const before = pending.get(e.operator);
     pending.set(e.operator, fn);
     lowering.add(fn);
-    const own = names.map((p, i): [string, Binding] => [
-      p,
-      { v: values[i], role: 'index' },
-    ]);
     const outer = cx.frames.splice(0, cx.frames.length, {
       names: new Map(own),
       loop: false,
@@ -3948,6 +3965,17 @@ export function functionLowering(
         return [];
       }
       // A tuple argument for a tuple parameter only.
+      // A pending recursive call may bypass lane selection. Function
+      // values all use the same placeholder lane, even for different bodies.
+      if (declared.engine !== t.engine)
+        decline(op, `a different function argument for \`${e.operator}\``);
+      const proof = fn.precision[i];
+      if (proof && !machinePrecision(op)) {
+        // A recursive call can precede the N that needs this proof.
+        proof.valid = false;
+        if (proof.used)
+          decline(op, `a call of \`${e.operator}\` without the required literal precision`);
+      }
       if (!matchesParameter(v, p, declared))
         decline(
           op,

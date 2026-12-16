@@ -3967,8 +3967,19 @@ engine's differentiation is bounded by its own limit (`MAX_DERIVATIVE_NODES`):
 `D(r(x), x, x, x)` of a radical `r` of four levels takes about 4 s, of five
 about 10 s, and declines; a function whose body applies its own derivative
 declines after about 9 s. There is no forward-mode lowering and no vector
-stencil (a body that is a list or a point). A function value other than the
-literal of a `Map`, a `Filter`, an `Apply` or the root declines. A name of a
+stencil (a body that is a list or a point). On JavaScript, a call through
+a parameter can use the function value recorded by `engineArgument()`.
+The parameter definition must match the call head. The argument identifies
+a literal or a named definition whose body reads only its own bare
+parameters and system bindings. A declared signature or a result
+annotation requires a separate check and declines. The argument index
+(`IRType.engine`) is part of the caller's lane key. A name captured inside
+a user function has a distinct index from the same definition supplied
+at entry. Only the latter can be called through the parameter. The
+literal itself keys the callback body.
+The usual user call lowering evaluates operands in order and gives the
+callback a fresh frame. A recursive call that bypasses lane selection
+must still pass the same function value. A name of a
 library operator of a row in the place of a literal of a `Map`, a `Filter` or
 the root is the literal `(p1, …, pn) ↦ Op(p1, …, pn)`, as the interpreter
 applies it (`operatorLiteral()`): at the arity of its row, or for a variadic row
@@ -4234,7 +4245,11 @@ program whose last statement is a definition is `Nothing` and declines.
 - `N(x)` and `N(x, p)` of a number (an integer, a rational, a real or a
   complex), a string or a boolean is `x`. `p`, when given, is a literal integer
   of at least 15: the interpreter rounds to `p` digits, and `N(1/3, 15)` is
-  `0.333333333333333`, 1e-15 from the double. On JavaScript, `N` of a list or a
+  `0.333333333333333`, 1e-15 from the double. On JavaScript an integer
+  parameter can carry this proof from a literal argument. A call with
+  insufficient precision revokes the proof before use or declines after
+  use. This also checks a recursive call encountered before the `N`.
+  On JavaScript, `N` of a list or a
   tuple of real numbers, or of lists and tuples of them (a list of points, a
   pair of points, `N(((-2, -2), (t, 2)), 15)`; CE-2088), is `x` too, and so is
   `N` of a dictionary literal of such values (below, "Records"). Another

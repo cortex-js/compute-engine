@@ -190,6 +190,57 @@ type alone allows ragged rows, so both typed attempts still decline.
 Recursive calls keep the general row representation because a later call
 can supply rows of different lengths.
 
+### Known callbacks and literal precision, December 16
+
+Both runs used Node 26.13.0 under the box lock, with the compiler loaded
+from source in a detached worktree at `1030125a8`. The second run applied
+only the compiler patch. The command was
+`npx tsx benchmarks/epsil-applications.mts --no-timing --json <file>`.
+The harness records the slowest interpreted call, so the selected inputs
+can change. These are coverage counts, with no timing comparison.
+
+All 26 unchanged programs ran, with the same 737 non-check functions.
+
+| Compiler | Typed | Closed | Matched by harness | Uncompared | Different |
+|---|---:|---:|---:|---:|---:|
+| Clean `1030125a8` | 55 | 124 | 103 | 19 | 2 |
+| With callback and precision changes | 55 | 127 | 105 | 20 | 2 |
+
+The three new closed calls all used identical recorded inputs and
+matched. No success was lost. The harness recorded a symbolic call of
+`branchStamp` that reads `L` and `s` on the second run. Replaying the
+baseline `branchStamp(1, 0, 3, 0)` matched. The same two `lcg` calls
+differed (CE-3234), and chemistry still had one failing check.
+
+**C004.** Calling the closed literal is sufficient for `richardson`.
+In `romberg` the engine does not infer a numeric table from a callback
+result. The lowered loop variable already holds rows, so the join can
+use the same checked row conversion as a statically typed table. Both
+original integrands agree with the interpreter in the regression tests.
+
+**C034.** With callback lowering alone, `tanhSinh` reached
+`N(sum(terms), digits)` and declined. Each original call supplies 40.
+The precision proof checks every call to the specialization, including
+recursive calls. The log and semicircle integrals agree with the
+interpreter and with −π²/12 and π/4 to machine precision.
+
+**Limits.** Free function names read inside a user body are captures.
+Allowing the captured `decay` through `solveFixed` exposed the documented
+amplification in [CE-3252](../../issues/CE-3252.md). For Dormand–Prince
+the interpreter gave 4.790000626817823 and the provisional compiled
+version gave 4.790050552986543. Both RK4 and Dormand–Prince
+`observedOrder` calls remain interpreted. The provisional run also
+selected `nodeV([], 2)`. The interpreter returned `Missing` and JavaScript
+returned `NaN`, a permitted difference.
+
+**Next declines.** Optimization's `bisect`, `secant`, `brent` and `golden`
+now reach variant constructors (`gaveUp` or `converged`). The next
+blocker for `fem1d` is `LinearSolve`. In `solveIVP` the compiler lacks a
+list proof for the whole replacement of `fy`. The recorded `stages`
+argument changed to a callback reading `u1`. A separate explicit
+midpoint step with `decay`, t = 0, y = 1 and h = 1/16 matched the
+interpreter. The typed entry points still lack a known callback.
+
 ### High-time programs
 
 A constructor or object boundary often prevents a value-preserving control. No estimate assumes that fixing that boundary would clear the rest of the program. In particular CE-3236 cannot be evaluated as if every first encounter with a variant were a success.
@@ -282,7 +333,10 @@ function ff(f,x){f(x)}
 ff(t=>exp(t), 1)
 ```
 
-Specialize the integrand as a named definition. The diagnostic should identify the formal parameter instead of suggesting a shadowed library operator.
+The December 16 follow-up below the original ranking admits closed
+literals and explicit named arguments on JavaScript. The example now
+compiles. The diagnostic for a callback that is not closed names the
+parameter.
 
 ### C005 · Array cell representation
 
@@ -685,7 +739,10 @@ function ff(x,d:integer){N(x,d)}
 ff(1, 40)
 ```
 
-Specialize digits to the literal 40 in tanhSinh. The diagnostic already says a literal of at least 15 is required. The compiled answer remains a machine approximation.
+The December 16 follow-up propagates the precision proof from the
+integer argument. The example now compiles on JavaScript. A precision
+chosen at run time still declines. The compiled answer remains a machine
+approximation.
 
 ### C035 · Whole composite-list write
 

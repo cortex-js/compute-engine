@@ -1747,15 +1747,23 @@ export function listLowering(cx: Lowering, sums: boolean) {
   /** `Join` or `ListJoin` of lists of lists, one of them of the lane
    *  `rows` (CE-1736): the rows of the operands in order; a list of rank 2
    *  is its rows, and an operand of another shape declines. `undefined`
-   *  when no operand is of the lane, or no operand is a list of lists of
-   *  numbers by its engine type: the operands are lowered in an attempt
+   *  when no operand is of the lane, or neither the engine type nor the IR
+   *  binding proves a table: the operands are lowered in an attempt
    *  (`cx.attempt()`), which is then discarded, so that the other paths
    *  lower each operand once. */
   const rowsJoin = (e: Fn): V | undefined => {
     if (!cx.runtimeLengths || cx.interval || cx.bigint || e.nops === 0)
       return undefined;
-    if (!e.ops.some((x) => x.type.matches('list<list<number>>')))
-      return undefined;
+    // A callback result can leave the engine's element type unknown.
+    // A loop-carried table already proves the rows representation.
+    const table = (x: Expression) => {
+      const v = isSymbol(x) ? cx.bound(x.symbol) : undefined;
+      return (
+        (v !== undefined && cx.rowsElements.has(v)) ||
+        x.type.matches('list<list<number>>')
+      );
+    };
+    if (!e.ops.some(table)) return undefined;
     // The operand that is not a list of lists of numbers, and the reason.
     let refused: [Expression, string] | undefined;
     const v = cx.attempt(

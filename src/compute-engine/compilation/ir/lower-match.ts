@@ -152,6 +152,12 @@ function valueTypeOf(
  *  `0.333333333333333`, 1e-15 from the double). */
 const DOUBLE_DIGITS = 15;
 
+export function machinePrecision(p: Expression): boolean {
+  return (
+    isNumber(p) && p.im === 0 && Number.isInteger(p.re) && p.re >= DOUBLE_DIGITS
+  );
+}
+
 /** A case of a `Match` that the compiler reads: a constant (a string or a
  *  real number), `_`, or a `Tuple` of names (`undefined` for `_`). */
 type Arm =
@@ -182,20 +188,29 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
     scope === undefined ? f() : e.engine._inScope(scope, f);
 
   /** `N(x)` or `N(x, p)`: the value of `x` when it is a number, a string or
-   *  a boolean. `p`, when given, is a literal of at least
+   *  a boolean. `p`, when given, must prove a literal of at least
    *  `DOUBLE_DIGITS`: the interpreter rounds to `p` digits. */
   const numeric = (e: Fn, want: boolean): V | undefined => {
     if (e.nops < 1 || e.nops > 2)
       decline(e, '`N` of other than one or two operands');
     const [x, p] = e.ops;
-    if (
-      p !== undefined &&
-      !(isNumber(p) && Number.isInteger(p.re) && p.re >= DOUBLE_DIGITS)
-    )
-      decline(
-        e,
-        `\`N\` of a precision that is not a literal integer of at least ${DOUBLE_DIGITS} digits`
-      );
+    if (p !== undefined && !machinePrecision(p)) {
+      const parameter = javascript && isSymbol(p)
+        ? cx.frames[0].names.get(p.symbol)
+        : undefined;
+      const proof = parameter?.precision;
+      if (
+        !proof?.valid ||
+        p.valueDefinition !== proof.definition ||
+        !isSymbol(p) ||
+        cx.bound(p.symbol) !== parameter?.v
+      )
+        decline(
+          e,
+          `\`N\` of a precision that is not a literal integer of at least ${DOUBLE_DIGITS} digits`
+        );
+      proof.used = true;
+    }
     const t = x.type.type;
     const number = isSubtype(t, 'number');
     if (number || isSubtype(t, 'string') || isSubtype(t, 'boolean')) {

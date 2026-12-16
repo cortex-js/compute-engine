@@ -3976,6 +3976,21 @@ by its name to `Map` compiles (`Map(Sin, L)`). A derivative callee,
 defined function: the code is the closed form of the derivative
 (`f := t ↦ t^3` gives `3 * (_.x * _.x)` for `f'(x)`).
 
+On JavaScript, a user function can call a parameter directly when the
+argument identifies a closed function literal or a named user function
+with a closed body and an inferred signature. A named callback must be
+supplied at the entry. A free function name passed as an argument inside
+a user function is a capture and declines. For example,
+`function invoke(f, x) { f(x) }` accepts
+`invoke(t => t*t, 3)`. The callback takes one unannotated name per argument
+and reads only those parameters and system definitions. An explicit
+result annotation or a signature on the receiving parameter declines.
+Arguments are evaluated once, in order, even unused ones. Passing
+a callback through another such parameter preserves its identity. Calls
+with different callbacks specialize separately. A callback chosen at run
+time, a variable holding a function, or a callback that captures a local
+declines.
+
 On JavaScript, a function value given to a function of the host compiles
 (CE-1911): a name bound to a function (`inc = (i: integer) => i + 1`), a user
 function, or a function literal. The host receives the engine's value of the argument, as from
@@ -3997,8 +4012,8 @@ conformance) declines. A function that reads a parameter or a local of the
 compiled code (`box.apply((i) => i + t)` in `(t: integer) => …`) declines,
 unless the host declares the position
 `keeps: false` (below). A function that reads an input of the compilation (a
-name with no value) declines, and so does any other use of the parameter
-that holds a function value (`f(3)`, `f + 1`).
+name with no value) declines, and so does arithmetic on a parameter
+that holds a function value (`f + 1`).
 
 A function literal that reads a parameter or a local of the compiled code
 compiles on plain JavaScript when each position of the host that it reaches
@@ -4067,8 +4082,8 @@ points, and the type otherwise.
 Every other function value declines, with a reason that names the form:
 
 - a partial application or a curried call: `Apply(Apply(f, 1), u)`;
-- a function value passed as an argument to a user function that calls it or
-  computes with it (`h(x ↦ x + u)`), or held in a block local
+- a function value outside the cases above, such as a callback that reads
+  a free input (`h(x ↦ x + u)`), or one held in a block local
   (`Declare(h, "function", t ↦ 2t)`);
 - a parameter of the root declared with a function type
   (`(h: (real) -> real) ↦ Map(h, [1, 2])`);
@@ -4896,6 +4911,12 @@ dictionaries of them, the dictionary (`N(options, 15)` of
 `{bounds -> ((0, 0), (t, 1)), grid -> true}`; CE-1970). A condition made only of such tests
 lowers only the arm taken (the second exception to the comparison of the
 arms of a conditional, under "Fail closed").
+
+**Precision arguments.** On JavaScript, `N(x, d)` can use an integer
+parameter when every call to that specialization supplies a literal integer
+of at least 15 for `d`. The code keeps the actual argument for other uses
+of `d`. A smaller or unknown precision declines, including on a recursive
+call. A precision of 40 still gives a machine approximation.
 
 **String constants.** On JavaScript, a program that declines where a string
 of a known value was (a literal, a protocol default, a parameter given such a
