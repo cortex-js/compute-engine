@@ -2,6 +2,20 @@
 
 ### Behavior Changes
 
+- **An index after a list or a range of indices reads each selected element**
+  (CE-3118). With `U = [[1, 2], [3, 4], [5, 6]]`, the Epsil `U[2..3, 1]`
+  (`At(U, Range(2, 3), 1)`) was `[3, 4]`, the first of the selected rows, and
+  is now the column `[3, 5]`, as in numpy, Julia and Mathematica. A boolean
+  mask works the same way: `U[[true, false, true], 2]` is `[2, 6]`. The old
+  value is still `U[2..3][1]`.
+
+- **Epsil: a function that states an effect checks its declared result type**
+  (CE-3206). `function m(k) scope -> integer { "a" }` returned `"a"`; `m(2)`
+  is now an `incompatible-type` error, and `epsil check` reports the body, as
+  for the same function with no `scope`. This holds for every effect (`any`,
+  `random`, ...) and for a function with a type parameter whose result names
+  none (`function m<T>(x: T) -> integer { "a" }`).
+
 - **The quantile of a list of data is now the one of numpy, R and Julia**
   (CE-3082). `Quantile` of data interpolates linearly between two sorted data
   (method 7 of Hyndman and Fan): `Quantile([1, 2, 3, 4], [0.1, 0.5, 0.9])` was

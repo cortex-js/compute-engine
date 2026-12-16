@@ -23,6 +23,7 @@ import type {
   Type,
 } from '../common/type/types.js';
 import {
+  ascribedValueType,
   collectionElementType,
   isGroupedTypeText,
   isWildcardFunctionType,
@@ -914,10 +915,12 @@ function listForTupleValue(
  * ascription, which has the source range of that statement. The value is
  * compared with the type as a declaration compares its value
  * (`compareWithDeclaredType`), and with the exceptions of the check at run
- * time (`ascriptionViolation`): a type with a free type variable, a function
- * type that is the literal's own signature, and a nominal type, the result
- * of a constructor function, are not judged. A statement at the end of the
- * body (`x = 2`) is not judged either.
+ * time (`ascriptionViolation`): the value is judged against
+ * `ascribedValueType()`, which is the result of the signature when the
+ * function states an effect or a type parameter (`function m(k) scope ->
+ * integer { "a" }`), and a nominal type, the result of a constructor
+ * function, is not judged. A statement at the end of the body (`x = 2`) is
+ * not judged either.
  */
 function declaredResultMismatches(
   ce: ComputeEngine,
@@ -937,21 +940,17 @@ function declaredResultMismatches(
     if (!isFunction(marker, 'Typed') || marker.nops !== 2) return;
     const [body, typeOp] = marker.ops;
     if (sourceOffsetsOfBoxed(marker) === undefined || !isString(typeOp)) return;
-    let declared: ReturnType<ComputeEngine['type']>;
+    let ascribed: Type;
     try {
-      declared = ce.type(typeOp.string);
+      ascribed = ce.type(typeOp.string).type;
     } catch {
       return;
     }
-    const t = declared.type;
-    if (freeTypeVariables(t).size > 0) return;
+    const t = ascribedValueType(typeOp.string, ascribed);
+    if (t === undefined) return;
     const resolved = resolveTypeAlias(t);
-    if (
-      typeof resolved === 'object' &&
-      ((resolved.kind === 'signature' && !isGroupedTypeText(typeOp.string)) ||
-        resolved.kind === 'reference')
-    )
-      return;
+    if (typeof resolved === 'object' && resolved.kind === 'reference') return;
+    const declared = ce.type(t);
     const broadcast = parametersMayHoldCollection(fn.type.type);
 
     // Each value that the body can end with is judged on its own: a branch
