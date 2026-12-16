@@ -2,6 +2,14 @@
 
 ### Behavior Changes
 
+- **A unit operand that names a variable reads the variable** (CE-3090). In
+  `UnitConvert`, `IsCompatibleUnit` and `UnitDimension`, a name that has a
+  value takes precedence over the unit of the same name. In Epsil, with
+  `let t = "km/h"`, `unitDimension(t)` gave the dimension of the tonne and now
+  gives that of `km/h`. With `let m = 3`, `unitConvert(2 km, m)` gave
+  `2000 m` and is now left unevaluated, since `3` is not a unit; write
+  `unitConvert(2 km, "m")`.
+
 - **The substitution of a parameter no longer enters the stage of a `Pipe`**
   (CE-3150). A slot (`_`, `_1`…`_9`) in the stage of `Pipe(value, stage)` is
   the piped value, also in a held expression. So
@@ -177,6 +185,15 @@
   (`D(f, a)` with a function `f` is the derivative at `a`).
 
 ### Resolved Issues
+
+- **A function can convert a quantity to a unit that its caller gives**
+  (CE-3090). In Epsil, `function inUnit(q, target: string) { unitConvert(q,
+  target) }` then `inUnit(2 km, "m")` gave ``error: Expected `target`, got
+  `km` ``. It now gives `2000 m`. In `UnitConvert`, `IsCompatibleUnit` and
+  `UnitDimension`, a name that has a value (a `let`, a parameter, an
+  assignment of the host) now gives the unit of its value, a string being
+  read as a unit. A name with no value is still the unit of that name, and
+  a quoted unit (`"m"`) never reads a variable.
 
 - **A copy of a record with one field changed is a value of the record type**
   (CE-3086). In Epsil, with `type alias pt = record{x: real, y: real}`,
