@@ -1176,7 +1176,7 @@ describe('Epsil CLI signature error notes', () => {
 
     const mismatch = makeIo();
     expect(await main(['-e', `${FOO}foo(1, 2)`], mismatch.io)).toBe(1);
-    expect(prose(mismatch.stderr())).toContain('argument 1 is `x: string`');
+    expect(prose(mismatch.stderr())).toContain('parameter 1 is `x: string`');
   });
 
   test('lists every arm of an overload set', async () => {

@@ -32,12 +32,28 @@
   (CE-3106). With `let vs = [u, v]`, `jacobianMatrix([u^2 * v], vs)` was
   `[[0]]`; it is now `[[2u * v, u^2]]`.
 
+- **`MatrixMultiply` of a matrix of unknown rank or of `number` cells is typed
+  a matrix** (CE-3080). With `m: list<list<real>>` or `m: matrix`,
+  `MatrixMultiply(m, m)` was typed `matrix | number | vector`; it is now
+  `matrix<real>` or `matrix`.
+
+- **Epsil: the note of a type error names the parameter** (CE-3080). For
+  `foo(1, 2)` with `function foo(x: string, n: integer)`, the note said
+  "argument 1 is `x: string`"; it now says "parameter 1 is `x: string`", because
+  the type is the type of the parameter, not of the argument.
+
 ### New Features
 
 - **Epsil: a unit literal can have a group of units after the slash**:
   `8.314 J/(mol*K)`.
 
 ### Resolved Issues
+
+- **The product of two matrices written `Dot` has the type of a matrix**
+  (CE-3080). With `let m = [[2, 1], [1, 3]]`, `inverse(dot(transpose(m), m))`
+  was refused before the program ran, with ``expected `matrix`, got `value` ``;
+  it is now `[[2/5, -1/5], [-1/5, 1/5]]`. A matrix by a vector is a vector, so
+  `dot(w, dot(m, w))` is accepted too.
 
 - **More functions compile in the `strict` mode when their inferred integer
   result can be `NaN`** (CE-3032). `S(u) = 2 If(u < 1, 1)` has compiled since

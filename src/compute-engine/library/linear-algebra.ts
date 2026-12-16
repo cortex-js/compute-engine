@@ -2707,6 +2707,77 @@ function matrixOperandShape(
   return { dims, tier };
 }
 
+/** The type of a list of lists of numbers: a matrix, or a ragged list. */
+const LIST_OF_NUMBER_LISTS: Type = {
+  kind: 'list',
+  elements: { kind: 'list', elements: 'number' },
+};
+
+/**
+ * The dimensions of an operand of a matrix product, and its cell tier when
+ * the cells are in one, or `undefined` when the operand is not provably a
+ * vector or a matrix of numbers.
+ *
+ * This reads the operand as `matrixOperandShape()` does, and also admits two
+ * operands that `matrixOperandShape()` refuses: cells of type `number`,
+ * which are in no tier (`tier` is then `undefined`), and a
+ * `list<list<number>>`, whose rows can have different lengths, so that
+ * `staticCollectionDims()` gives it no rank. Such an operand is read as a
+ * matrix of unknown extents: the product of a ragged list is an
+ * `incompatible-type` error, and the type of the product is the type of
+ * every value that the product has.
+ *
+ * The operand must be a list of numbers or a list of lists of numbers. A
+ * list of points (`list<tuple<integer, integer>>`) also has a rank and
+ * number cells, but `Dot` broadcasts over it, and its product with a vector
+ * or a matrix is not computed.
+ */
+function matrixProductOperand(
+  t: Type
+): { dims: number[]; tier?: MatrixCellTier } | undefined {
+  if (isSubtype(t, 'never')) return undefined;
+  if (!isSubtype(t, 'vector') && !isSubtype(t, LIST_OF_NUMBER_LISTS))
+    return undefined;
+  const dims =
+    staticCollectionDims(t) ??
+    (isSubtype(t, LIST_OF_NUMBER_LISTS) ? [-1, -1] : null);
+  if (dims === null || dims.length === 0) return undefined;
+  const cell = broadcastCellType(t);
+  if (isSubtype(cell, 'never') || !isSubtype(cell, 'number')) return undefined;
+  return { dims, tier: MATRIX_CELL_TIERS.find((t) => isSubtype(cell, t)) };
+}
+
+/**
+ * The type of the matrix product of two operands, from their static shapes,
+ * or `undefined` when an operand is not provably a vector or a matrix of
+ * numbers (`matrixProductOperand()`), or the inner extents are known and not
+ * equal.
+ *
+ * An m×n matrix times an n×p matrix is m×p, times a vector of n cells is a
+ * vector of m cells, and a vector of m cells times an m×n matrix is a vector
+ * of n cells (`matrixProductDims()`). The cells are sums of products of
+ * cells (`matrixResultCellType()`, `'ring'`), or `number` when the cells of
+ * an operand are in no tier. Two vectors of the same extent give a scalar of
+ * that cell type.
+ */
+function matrixProductType(
+  a: OperandDescriptor | undefined,
+  b: OperandDescriptor | undefined
+): Type | undefined {
+  if (a === undefined || b === undefined) return undefined;
+  const A = matrixProductOperand(a.type);
+  const B = matrixProductOperand(b.type);
+  if (A === undefined || B === undefined) return undefined;
+  const cell =
+    A.tier === undefined || B.tier === undefined
+      ? 'number'
+      : matrixResultCellType(widerCellTier(A.tier, B.tier), 'ring');
+  if (A.dims.length === 1 && B.dims.length === 1)
+    return commonExtent(A.dims[0], B.dims[0]) === undefined ? undefined : cell;
+  const dims = matrixProductDims(A.dims, B.dims);
+  return dims === undefined ? undefined : tensorType(cell, dims);
+}
+
 /**
  * Is the operand a matrix literal whose cells are all exact rational number
  * literals (`[[1, 2], [3, 1/2]]`)? A float cell (`2.0`), a radical, a
@@ -4442,33 +4513,11 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           sample: '[[5, 6], [7, 8]]',
         },
       ],
-      // An m×n matrix times an n×p matrix is m×p, times a vector of n cells
-      // is a vector of m cells, and a vector of m cells times an m×n matrix
-      // is a vector of n cells (`matrixProductDims()`). The cells are sums of
-      // products of cells (`matrixResultCellType()`, `'ring'`). Two vectors
-      // of the same extent give a scalar of that cell type. The handler
-      // declines for inner extents that are known and not equal.
       type: ([a, b], context) => {
-        const A = matrixOperandShape(a);
-        const B = matrixOperandShape(b);
-        if (A === undefined || B === undefined) return undefined;
-        if (A.dims.length === 1 && B.dims.length === 1) {
-          if (commonExtent(A.dims[0], B.dims[0]) === undefined)
-            return undefined;
-          return BoxedType.forResult(
-            matrixResultCellType(widerCellTier(A.tier, B.tier), 'ring'),
-            context.engine._typeResolver
-          );
-        }
-        const dims = matrixProductDims(A.dims, B.dims);
-        if (dims === undefined) return undefined;
-        return BoxedType.forResult(
-          tensorType(
-            matrixResultCellType(widerCellTier(A.tier, B.tier), 'ring'),
-            dims
-          ),
-          context.engine._typeResolver
-        );
+        const t = matrixProductType(a, b);
+        return t === undefined
+          ? undefined
+          : BoxedType.forResult(t, context.engine._typeResolver);
       },
       // Provable declines only (both operands must be tensor values); success
       // is not cheaply decidable — see `canEnumerateTensorOperands`.
@@ -4676,12 +4725,17 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       // (`threadsConditionals`, see `types-definitions.ts`).
       threadsConditionals: true,
       // The result is a collection only for matrix-ish and point-list
-      // operands, and the static type stays the wide `value` for a matrix
-      // product — which the facet's type fallthrough misread as a definite
-      // `false` while `Dot(m1, m2)` evaluates to a matrix. Three-tier answer:
+      // operands, and the static type can be the wide `value` (tier 5 of
+      // the `type` handler) — which the facet's type fallthrough misread as
+      // a definite `false` while `Dot(m1, m2)` evaluates to a matrix.
+      // Four-case answer:
       //
       // - a SHARPENED scalar result (two provable rank-1 numeric operands —
       //   see the `type` handler) has nothing to walk, definite `false`;
+      // - a matrix product (tier 4 of the `type` handler, two operands that
+      //   `matrixProductOperand` reads) is computed by the tensor kernel, so
+      //   it answers from the operands, as `MatrixMultiply` does (never
+      //   `true`);
       // - a `broadcastable<number>` result — the point-list case, where the
       //   value is a number for a point and a list for a point list — cannot
       //   be decided from the type, so it declines to answer. Reading the
@@ -4693,10 +4747,12 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         if (!isFunction(expr)) return undefined;
         const t = expr.type.type;
         if (isSubtype(t, 'number')) return false;
+        if (expr.ops.every((op) => matrixProductOperand(op.type.type)))
+          return canEnumerateTensorOperands(expr);
         if (isNumberOrNumericCollection(t)) return undefined;
         return canEnumerateTensorOperands(expr);
       },
-      // The claim is made at one of three strengths, from the operand types
+      // The claim is made in one of five tiers, from the operand types
       // alone.
       //
       // 1. Two provable rank-1 NUMERIC operands reduce to the inner product,
@@ -4727,7 +4783,17 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       //    2026-09-22). Both element points must be provably numeric, so a
       //    list of string pairs keeps the wide `value`.
       //
-      // 4. Everything else keeps the wide `value`: a matrix product, a vector
+      // 4. A matrix against a matrix or a vector whose cells are numbers
+      //    (`matrixProductOperand`), also of unknown extents, such as a
+      //    `list<list<number>>`. The evaluate handler computes it as
+      //    `MatrixMultiply` does, so the claim is the one of
+      //    `MatrixMultiply` (`matrixProductType`): an m×n matrix by an n×p
+      //    matrix is an m×p matrix, by a vector of n cells a vector of m
+      //    cells. Typed `value`, `inverse(dot(a, b))` was refused before the
+      //    program ran.
+      //
+      // 5. Everything else keeps the wide `value`: a matrix product whose
+      //    inner extents are known and not equal, a vector
       //    paired with a broadcastable tuple, two tuples of different
       //    lengths, and above all a tuple with a component the engine cannot
       //    prove numeric. An undeclared symbol could be a string or a nested
@@ -4794,7 +4860,10 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             );
           }
         }
-        return BoxedType.forResult('value', engine._typeResolver);
+        return BoxedType.forResult(
+          matrixProductType(a, b) ?? 'value',
+          engine._typeResolver
+        );
       },
       // `Dot` is Mathematica's `.`: it reduces to the inner product for two
       // vectors and to the matrix product otherwise — exactly what
