@@ -216,7 +216,7 @@ const READS_ACTIVATED_NAME = new WeakSet<Expression>();
  * activation holds: a parameter, a binder variable or a block local
  * (`isActivatedDefinition`). A symbol with no definition (held content)
  * may be such a name. A collection that reads none needs no activation. */
-function readsActivatedName(expr: Expression): boolean {
+export function readsActivatedName(expr: Expression): boolean {
   if (READS_ACTIVATED_NAME.has(expr)) return true;
   const visited = new Set<Expression>();
   // The definitions that a scope of `expr` binds: an occurrence of one is

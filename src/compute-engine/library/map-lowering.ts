@@ -26,6 +26,10 @@ import {
   lazyBroadcastOrigin,
   lazyOperatorBroadcastFrame,
 } from '../collection-utils.js';
+import {
+  lazyViewActivationOf,
+  readsActivatedName,
+} from '../boxed-expression/lazy-view-context.js';
 
 // The broadcast-shape walk moved to `map-broadcast-shape.js` (a leaf shared
 // with `map-auto-compile.js`, which cannot import this module — it is imported
@@ -179,13 +183,29 @@ export function lowerMapSpine(expr: Expression): LoweredSpine | undefined {
   // of its spine, so the base row is the row of its own sources, which those
   // handlers read.
   const single = lazyBroadcastOrigin(expr) !== undefined;
+  // The activation in which the levels walked so far are read: the record of
+  // the drained map, else the context of its reader (`undefined`). A source
+  // map that keeps another activation (`lazy-view-context.ts`) is a base:
+  // its callbacks and its own source read the names of that activation, and
+  // a level of the spine runs in the context of the drained map. In
+  // `[h(Map(f ↦ f, Filter(t, f ↦ f = c))) for c in …]` with
+  // `h(rs) = Mean(Map(r ↦ r, rs))`, the argument keeps the activation of the
+  // comprehension, where `c` has a value, and the map of `h` keeps the
+  // activation of the call of `h`. A source that reads no name of its
+  // activation (`readsActivatedName`) needs none, and is fused: a chain
+  // `Map(x ↦ 2x, Map(f ↦ f + 1, L))` that a call returns stays one loop.
+  const activation = lazyViewActivationOf(expr);
   for (;;) {
     if (level.arity !== 1 || single) {
       bases = [...level.sources];
       break;
     }
     const source = level.sources[0];
-    if (lazyBroadcastOrigin(source) !== undefined) {
+    const own = lazyViewActivationOf(source);
+    if (
+      lazyBroadcastOrigin(source) !== undefined ||
+      (own !== undefined && own !== activation && readsActivatedName(source))
+    ) {
       bases = [source];
       break;
     }

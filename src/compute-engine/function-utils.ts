@@ -9817,11 +9817,12 @@ function adoptHeldLazyViews(
         );
     } else if (isFunction(expr) && canHoldLazyView(expr)) {
       let ops: Expression[] | undefined;
-      expr.ops.forEach((op, i) => {
-        const v = visit(op);
-        if (v !== op && ops === undefined) ops = expr.ops.slice(0, i);
-        ops?.push(v);
-      });
+      if (!bindsNames(expr))
+        expr.ops.forEach((op, i) => {
+          const v = visit(op);
+          if (v !== op && ops === undefined) ops = expr.ops.slice(0, i);
+          ops?.push(v);
+        });
       const adopt =
         (held?.has(expr) === true ||
           (canonicalized &&
@@ -9840,6 +9841,18 @@ function adoptHeldLazyViews(
     return next;
   };
   return visit(result);
+}
+
+/** Whether the node `expr` binds a name in its own scope (`binderNames`: the
+ * index of a comprehension, of a `Sum` or of a loop). `expr` reads its
+ * operands under its own activation, and its body in that scope, so a view
+ * among them that reads such a name
+ * (`Map(r ↦ r, Filter(t, f ↦ f = c))` in the body of a comprehension over
+ * `c`) must be read in the context of its reader, not in the activation of
+ * the call (`adoptHeldLazyViews`), where `c` has no value. */
+function bindsNames(expr: Expression): boolean {
+  const names = expr.localScope?.binderNames;
+  return names !== undefined && names.size > 0;
 }
 
 /** For the body of each function literal, its function nodes. Computed

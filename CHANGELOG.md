@@ -178,6 +178,16 @@
 
 ### Resolved Issues
 
+- **A `filter` in the body of a comprehension reads the comprehension
+  variable** (CE-3180). In Epsil,
+  `function g(t) { [mean(map(r => r, filter(t, f => f == c))) for c in [1, 2]] }`
+  with `g([1, 2, 2])` gave `[Mean(…), Mean(…)]` unevaluated and the warning
+  `undecided-predicate` for `f == c`: the `filter` was read after the call of
+  `g`, where `c` has no value. It now gives `[1, 2]`. The same was true at the
+  top level when a function maps a `map` argument again:
+  `h(rs) = mean(map(r => r, rs))` and
+  `[h(map(f => f, filter(t, f => f == c))) for c in [1, 2]]`.
+
 - **A function defined as a derivative, called with two lists, gives one value
   for each pair** (CE-3222). With `f := (x, p) ↦ x^2·p` and
   `g := (x, p) ↦ D(f(x, p), x)`, `g([1, 2], [10, 100])` gave the table
