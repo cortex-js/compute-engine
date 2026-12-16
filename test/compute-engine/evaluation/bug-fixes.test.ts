@@ -153,19 +153,18 @@ describe('Playground regressions', () => {
     });
   });
 
-  describe('CORRECTNESS_FINDINGS #30: interpreted Power(0,0) is consistently NaN', () => {
-    test('literal and value-bound-symbol 0^0 agree (NaN) under both evaluate() and N()', () => {
+  describe('CORRECTNESS_FINDINGS #30: interpreted Power(0,0) is consistently 1', () => {
+    test('literal and value-bound-symbol 0^0 agree (1) under both evaluate() and N()', () => {
+      // `0^0` is 1 (CE-3146); the routes must still agree.
       const ce = new ComputeEngine();
-      expect(ce.box(['Power', 0, 0]).evaluate().isNaN).toBe(true);
-      expect(ce.box(['Power', 0, 0]).N().isNaN).toBe(true);
+      expect(ce.box(['Power', 0, 0]).evaluate().re).toBe(1);
+      expect(ce.box(['Power', 0, 0]).N().re).toBe(1);
 
       const ce2 = new ComputeEngine();
       ce2.assign('x', 0);
       ce2.assign('y', 0);
-      expect(ce2.box(['Power', 'x', 'y']).evaluate().isNaN).toBe(true);
-      // Regression: this used to return 1 (Math.pow(0,0)) — inconsistent with
-      // the literal and the symbolic evaluate() result.
-      expect(ce2.box(['Power', 'x', 'y']).N().isNaN).toBe(true);
+      expect(ce2.box(['Power', 'x', 'y']).evaluate().re).toBe(1);
+      expect(ce2.box(['Power', 'x', 'y']).N().re).toBe(1);
     });
 
     test('ordinary powers are unaffected', () => {

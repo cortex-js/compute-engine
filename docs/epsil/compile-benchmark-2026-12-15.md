@@ -1,0 +1,95 @@
+# Compiled Epsil: the application programs, 2026-12-15
+
+What compiles in the 26 programs of `test/epsil/applications/`, what stops the
+rest, and which compiled functions are slower than they should be.
+
+## Method
+
+`epsil --compile` declines each program as a whole, at its first `type`
+statement. So `benchmarks/epsil-applications.mts` measures functions. It runs a
+program with automatic compilation off, keeps the operands of the slowest call
+of each top-level function, compiles that call for JavaScript, and compares the
+value and the time with the interpreter.
+
+- Source: the code of `68c4ffd01eb0cd553865db515a6620bb51bade34`. Node 26.13, one
+  Mac with 18 cores, under the box lock.
+- The functions `check…` of the programs are not counted: 735 functions are.
+- The operands are constants in the compiled code, so V8 can simplify a short
+  function. A gain above about 1,000 times shows only that the function is fast.
+
+## Results
+
+- **95 of 735 functions compile (13%).** They take 9.5% of the time that the
+  interpreter spends in these functions. No function compiles in
+  `linear-algebra`, `monkey-interpreter`, `quantum-computing` and
+  `search-and-puzzles`.
+- Compilation is quick: at most 20 ms for one function.
+- **The compiled values are right, with one exception** (CE-3234): the two
+  random-number generators. Results that are records or formulas, and calls
+  that read a free variable, were not compared.
+- The median gain of the 90 functions that were timed is about 12,000. The gains
+  below 100 are in the next table, without `tableau` and `CSR`, which only build
+  a record.
+
+| Function | Gain | Compiled time | Reason |
+| --- | --- | --- | --- |
+| `thomas`, `thetaMethod` (pde-and-structures) | 33, 53 | 76 µs, 756 µs | creation of arrays (CE-3228) |
+| `lcg` (graph-algorithms, data-structures) | 80, 90 | 154 µs, 123 µs | creation of arrays (CE-3228) |
+| `percentile` (statistics) | 99 | 7.8 µs | none: a sort of a long list |
+| `gammaEncode`, `isoText` | 28, 32 | 1.3 µs, 2.3 µs | work on strings; not examined |
+
+## What stops compilation
+
+The first cause that the compiler reports for the call, and the share of the
+interpreter's time of the functions that it stops. **A function often has a
+second cause behind the first**: with the record types written out in 23
+programs, which removes the cause "record parameter" for many functions, only
+one more function compiled. So the shares do not add up to a gain.
+
+| First cause | Functions | Time |
+| --- | --- | --- |
+| a value of a sum type or of another type of the program, `circle(2)` | 107 | 15% |
+| a parameter that is a record, or a list of records | 89 | 14% |
+| an object as an argument | 71 | 9% |
+| a local that holds a list of a type that is not settled | 28 | 8% |
+| an array of `integer`, `boolean` or another type with no machine cell | 17 | 6% |
+| a read or a write of a record that is not at a constant position | 18 | 6% |
+| a function as an argument | 38 | 6% |
+| an operator with no compiled form (`ReplaceAll` 10, `SetFrom` 5, `IntegerSqrt` 3, `Eigenvalues` 3, …) | 42 | 4% |
+| a call made for its effect | 29 | 3% |
+| a declared result that the body does not prove | 14 | 2% |
+| a `match` with a guard or a structured pattern | 11 | 1% |
+| others | 176 | 17% |
+
+Types that the program defines are the main obstacle: sum types, records and
+objects are the first three causes.
+
+## Issues
+
+| Issue | Finding |
+| --- | --- |
+| CE-3228 | the creation of an array costs about 0.3 µs for each cell; the fast path exists and is not reached |
+| CE-3230 | `let x = 0; while x < n { x = x + 1 }; x` declines when the result is declared `-> integer` |
+| CE-3232 | a record parameter compiles when its type is written out, and declines when the type has a name |
+| CE-3234 | `(1103515245 * x + 12345) % 2147483648` gives other numbers when compiled; it will give `NaN` |
+| CE-3226 | `ndSolve` gives its call back when automatic compilation is off |
+
+## Capabilities to consider
+
+These are not defects. Only the first one is recorded elsewhere.
+
+1. Sum types, and `match` on them, in compiled JavaScript (CE-3236 in
+   `ROADMAP.md`). The bytecode machine and the circuit solver need them.
+2. `array<integer>` and `array<boolean>`: the usual way to write a sieve or a
+   table. The compiler asks for a range, `integer<0..255>`.
+3. A named function or a function literal as an argument: every solver
+   (`rk4(f, …)`, `bisect(f, …)`) takes one.
+4. `--compile` that compiles the functions that it can and interprets the rest.
+   Today one decline stops the whole program.
+
+## Limits
+
+- One call of each function was measured, the slowest.
+- The interpreter was measured as the baseline only. Its slowest functions were
+  not examined.
+- The text of a decline is the first cause that the compiler meets.

@@ -1143,6 +1143,31 @@ the interpreter's values; the number of lines removed from the compilation
 directory; the corpus declines before and after (not measured when this entry
 was written), and 0 changed values.
 
+### CE-3236. Compile the sum types of a program, and `match` on them
+
+**Status:** waits for user (design); capability, L. [Measurement](docs/epsil/compile-benchmark-2026-12-15.md).
+**Witness:** corpus; 107 of the 735 functions of the programs of `test/epsil/applications/` decline first on a value of a type of the program, most of them a variant of a sum type. They take 15% of the time that the interpreter spends in these functions, the largest share of one cause.
+
+With `type shape = circle(r: real) | square(s: real)` and
+`function f(x: shape) -> real { match x { circle(r) => 3 * r^2; square(s) => s^2 } }`,
+`f(circle(2))` declines: "`circle` is not the library operator here (a user
+definition)". A compiled function can hold no value that is one of several
+shapes, and `docs/COMPILATION-MODEL.md`, "Sums and objects", states that limit.
+
+The design settles, for the JavaScript target:
+
+- the form of a value in the code (a tag and the fields of its variant), as an
+  argument, a local, an element of a list and the result of `run()`;
+- recursive types, such as the syntax tree of `monkey-interpreter`;
+- variants with no field, which are the usual enumeration;
+- `match` with a pattern for each variant, with nested patterns and guards;
+- what the targets with no such value do (`glsl`, `interval-js`, the `bigint`
+  mode): a decline, unless the design finds a simple form.
+
+The gain must be measured: a function often has a second cause of decline
+behind the first. Records with a named type (CE-3232) and arrays of `integer`
+are used by many of the same functions.
+
 ## LaTeX parsing and serialization
 
 ### CE-297. The lenient grammar makes reading choices that a host cannot detect

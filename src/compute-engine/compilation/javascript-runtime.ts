@@ -1224,10 +1224,12 @@ export const SYS_HELPERS = {
     im: Math.atan2(z.im, z.re) / Math.LN10,
   }),
   // A ZERO base is answered here, as the interpreter answers it: `0` for an
-  // exponent with a positive real part, the unsigned pole `~oo` for a
-  // negative real exponent (`0⁻²`), and `NaN` otherwise (`0⁰`, `0ⁱ`,
-  // `0⁻¹⁺ⁱ`). The complex library answers `−∞` for `0⁻²`, `−∞·i` for `0⁻¹`,
-  // `NaN` for `0^(−1/2)` and `1` for `0⁰`.
+  // exponent with a positive real part, `1` for the exponent 0 (`0⁰`,
+  // CE-3146), the unsigned pole `~oo` for a negative real exponent (`0⁻²`),
+  // and `NaN` otherwise (`0ⁱ`, `0⁻¹⁺ⁱ`). The complex library answers `−∞`
+  // for `0⁻²`, `−∞·i` for `0⁻¹` and `NaN` for `0^(−1/2)`. A base with an
+  // infinite or NaN part to the power 0 is `NaN`, as in the interpreter
+  // (`∞⁰`); the complex library answers `1`.
   //
   // A NEGATIVE real base with a real exponent that is not an integer has
   // the real root the interpreter answers when the exponent is a rational
@@ -1243,9 +1245,17 @@ export const SYS_HELPERS = {
       typeof w === 'number' ? new Complex(w, 0) : new Complex(w.re, w.im);
     if (zz.re === 0 && zz.im === 0) {
       if (ww.re > 0) return { re: 0, im: 0 };
+      // `0^0` is `1`.
+      if (ww.re === 0 && ww.im === 0) return { re: 1, im: 0 };
       if (ww.re < 0 && ww.im === 0) return complexPole();
       return { re: NaN, im: NaN };
     }
+    if (
+      ww.re === 0 &&
+      ww.im === 0 &&
+      !(Number.isFinite(zz.re) && Number.isFinite(zz.im))
+    )
+      return { re: NaN, im: NaN };
     if (zz.im === 0 && ww.im === 0) {
       const r = negativeBaseRealPow(zz.re, null, ww.re);
       if (r !== undefined) return { re: r, im: 0 };
@@ -1625,8 +1635,8 @@ export const MAX_PRODUCT_EXPONENT = 16;
 /**
  * The real power of the profile `ir` (`_SYS.ir.pow`, and the fold): an
  * integer exponent 1 to 16 by multiplications from the left (exact on
- * integers in range); the exponent 0 gives 1 for a finite base other than
- * 0, and NaN for 0, NaN and an infinity (the interpreter's values); a
+ * integers in range); the exponent 0 gives 1 for a finite base, 0
+ * included, and NaN for NaN and an infinity (the interpreter's values); a
  * negative base with a non-integer exponent gives the interpreter's real
  * root when the exponent is `p/q` with an odd `q`
  * (`negativeBaseRealPow()`, the rule of `Power` on machine numbers, read to
@@ -1639,7 +1649,7 @@ export function realPow(a: number, b: number): number {
     for (let i = 1; i < b; i++) r *= a;
     return r;
   }
-  if (b === 0) return a !== 0 && Number.isFinite(a) ? 1 : NaN;
+  if (b === 0) return Number.isFinite(a) ? 1 : NaN;
   // A half-integer exponent is `p/2`: no real value, without the search
   // for the terms of the exponent (`x^1.5` of a negative `x` in a loop).
   if (a < 0 && !Number.isInteger(b))

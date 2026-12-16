@@ -298,7 +298,8 @@ xs = filter(xs, c => c > 2)
 
 Two lazy collections stay lazy when they are assigned: one with no last
 element (`filter(1..oo, p)`), which cannot be listed, and one that reads no
-variable (`map(f, 1..1000000)`), which nothing can change. A `filter` over a
+variable and has no effect (`map(f, 1..1000000)`), which nothing can
+change. A `filter` over a
 dictionary also stays lazy. Such a collection is made as a call is: a
 variable that is one of its operands (`xs` in `filter(xs, p)`, `f` in
 `map(f, xs)`) gives the value that it holds at that statement, and its inline
@@ -329,6 +330,45 @@ firsts
 A lazy collection that is not assigned (an argument, an operand) still reads
 program state **at materialization time**, like a generator in Python.
 
+A finite lazy collection **with an effect** is listed when it is assigned
+and when it is passed to a function of the program. It has an effect when
+its function assigns a variable outside itself, prints, draws a random
+number, or calls a function that does; here a named function counts. Its
+effects happen once, in the order of the elements, at the statement or at
+the call, and a read of the variable or of the parameter does not make them
+again:
+
+```epsil
+let c = 0
+function bump(x) scope { c = c + 1; c }
+let a = [bump(k) for k in 1..3]
+(sum(a), sum(a), c)
+// ➔ (6, 6, 3)
+```
+
+```epsil
+let c = 0
+function bump(x) scope { c = c + 1; c }
+function two(xs) { (listFrom(xs), listFrom(xs)) }
+(two(map(bump, 1..3)), c)
+// ➔ (([1, 2, 3], [1, 2, 3]), 3)
+```
+
+Each element of a comprehension is a computation of its own, also when it
+is a collection that reads no index:
+
+```epsil
+let c = 0
+function bump(x) scope { c = c + 1; c }
+let t = [[bump(i) for i in 1..2] for j in 1..2]
+(t, c)
+// ➔ ([[1, 2], [3, 4]], 4)
+```
+
+A collection with an effect and no last element (`map(bump, 1..oo)`) stays
+lazy: its function runs when an element is read, at each read. A
+collection with no effect stays lazy too, whatever its length.
+
 The **value of a program**, that is the value of its last statement, is a
 snapshot too. When the last statement gives a finite lazy collection, the
 program gives the list (or the set, or the dictionary) of its elements, so
@@ -350,7 +390,7 @@ gives is not listed: nothing reads its value.
 flowchart TD
   rhs["let xs = … or xs = …"] --> lit{"right-hand side<br/>is a literal?"}
   lit -- yes --> snap["stored as its elements: a snapshot"]
-  lit -- "no: a lazy collection" --> reads{"reads a variable, as written?<br/>(an inline function counts;<br/>a named function is not inspected)"}
+  lit -- "no: a lazy collection" --> reads{"reads a variable, as written?<br/>(an inline function counts;<br/>a named function is not inspected)<br/>or has an effect?"}
   reads -- "no, as map(f, 1..1000000)" --> lazy["stays lazy: enumerated when materialized"]
   reads -- yes --> fin{"has a last element?"}
   fin -- "no, as filter(1..oo, c => c > k)" --> bound["stays lazy: its variable operands<br/>are read now, its function<br/>when an element is computed"]

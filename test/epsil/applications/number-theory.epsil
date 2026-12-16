@@ -20,8 +20,8 @@
 
 let passed = 0
 let failures = []
-// workaround (CE-3078): `if` runs neither branch when `actual == expected` stays
-// undecided; isTrue sends an undecided comparison to the failure branch
+// `isTrue`: an undecided comparison is an error as the condition of an `if`;
+// here it goes to the failure branch.
 function check(name: string, actual, expected) scope console {
   if isTrue(actual == expected) {
     passed = passed + 1
@@ -271,10 +271,9 @@ function bsgs(g: integer, h: integer, p: integer) {
     {String(powerMod(g, j, p)): j for j in 0..(m - 1)}
   let giant = powerMod(g, -m, p)
   let gamma = h
-  // workaround (CE-3156): `let answer = missing` fixes the type of answer to `missing`
-  let answer = -1
+  let answer: integer = missing
   let i = 0
-  while i < m and answer < 0 {
+  while i < m and isMissing(answer) {
     let j = table[String(gamma)]
     if not isMissing(j) { answer = i * m + j }
     gamma = (gamma * giant) % p
@@ -648,7 +647,7 @@ function ecAdd(E: curve, P: ecpoint, Q: ecpoint) -> ecpoint {
 
 /// k P by double-and-add over the binary digits of k.
 function ecMul(E: curve, k: integer, P: ecpoint) -> ecpoint {
-  // workaround (CE-3156): `let R = zero()` gives R the contract `zero`, not `ecpoint`
+  // `let R = zero()` would give R the type `zero`, not `ecpoint`
   let R: ecpoint = zero()
   for bit in integerDigits(k, 2) {
     R = ecAdd(E, R, R)

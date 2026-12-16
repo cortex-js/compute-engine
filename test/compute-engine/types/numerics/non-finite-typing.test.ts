@@ -1097,8 +1097,9 @@ describe('EXTENDED-REAL NARROWING: POLES, INFINITE RANGES, MATRICES', () => {
     [['Power', 'k', 'k'], 'infinity | nan | real'],
     // A non-negative exponent has no pole.
     [['Power', 'x', 2], 'real<0..>'],
-    // `0^0` is NaN: a base and an exponent that may both be 0.
-    [['Power', 'x', 'n'], 'nan | real'],
+    // `0^0` is 1 (CE-3146): a base and an exponent that may both be 0 add
+    // no `nan`.
+    [['Power', 'x', 'n'], 'real'],
     [['Power', 2, 'n'], 'integer'],
     // `Range(1, ∞)` is infinite: its maximum and sum are not finite.
     [['Max', ['Range', 1, 'PositiveInfinity']], 'number'],

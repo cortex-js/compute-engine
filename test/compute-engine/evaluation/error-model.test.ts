@@ -1329,7 +1329,6 @@ describe('ERROR-MODEL §4 — a NaN argument PROPAGATES through a numeric operat
     // `NaN` (`NaN` under N()), and the genuine extended values are
     // untouched.
     for (const [a, b] of [
-      [0, 0],
       [1, POS],
       [POS, 0],
       [COO, 0],
@@ -1340,6 +1339,9 @@ describe('ERROR-MODEL §4 — a NaN argument PROPAGATES through a numeric operat
       ).toBe(true);
       expect(isNaNValue(ce2, ce2.box(['Power', a, b]).N())).toBe(true);
     }
+    // `0^0` is 1 (CE-3146)
+    expect(ce2.box(['Power', 0, 0]).evaluate().re).toBe(1);
+    expect(ce2.box(['Power', 0, 0]).N().re).toBe(1);
     expect(
       ce2.box(['Power', 2, POS]).evaluate().isSame(ce2.PositiveInfinity)
     ).toBe(true);

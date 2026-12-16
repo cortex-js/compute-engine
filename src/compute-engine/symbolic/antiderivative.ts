@@ -3488,7 +3488,8 @@ function tryLinearPower(fn: Expression, index: string): Expression | null {
   const terms: Expression[] = [];
   for (let k = 0; k <= m; k++) {
     const binom = ce.number(binomialCoefficient(m, k));
-    // (−a)^{m−k}; the exponent-0 case is 1 even when a = 0 (avoid 0^0 → NaN)
+    // (−a)^{m−k}; the exponent-0 case is written as 1: the power of an `a`
+    // whose finiteness is not known keeps its form
     const aPow = m - k === 0 ? ce.One : a.neg().pow(ce.number(m - k));
     const tp1 = p.add(ce.number(k + 1)); // (k + p) + 1
     const inner = tp1.is(0)

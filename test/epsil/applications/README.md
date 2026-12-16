@@ -12,8 +12,8 @@ results of the first run are in
 - A program checks itself. It ends with the string `"<n> passed, <m> failed"`,
   and the last `// ➔` line repeats that string with 0 failed.
 - A check compares with `isTrue(actual == expected)`. A comparison that stays
-  unevaluated is then a failed check. With `if actual == expected`, neither
-  branch runs and the check is not counted (CE-3078).
+  unevaluated is then a failed check. With `if actual == expected`, it is an
+  `incompatible-type` error, which ends the call of the check.
 - A list of failures uses `if not isTrue(a == b)` for the same reason (CE-3198).
 - An expected value comes from another source: numpy, scipy, sympy, a published
   table or an exact identity. A comment names the source.

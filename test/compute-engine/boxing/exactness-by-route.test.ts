@@ -310,8 +310,9 @@ describe('A FLOAT ±1 OR 0 IS NOT AN IDENTITY', () => {
     expect(
       leaves(ce.function('Expand', [ce.parse('x^{0.0}')]).evaluate())
     ).toBe('Power(x, 0~)');
-    // `0^0` is the indeterminate form, also with a float exponent
-    expect(ce.parse('0^{0.0}').evaluate().isNaN).toBe(true);
+    // `0^0` is 1, and the float exponent gives the float 1 (CE-3146)
+    expect(leaves(ce.parse('0^{0.0}').evaluate())).toBe('1~');
+    expect(leaves(ce.parse('0^{0.0}').N())).toBe('1~');
   });
 
   test('the exact 0 divided by a float is the float 0', () => {

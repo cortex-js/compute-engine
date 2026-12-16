@@ -1779,13 +1779,9 @@ describe('EPSIL PARSING OPERATORS', () => {
       'Error',
       ['String', ['asymmetric-operator-whitespace', '*']],
     ]);
-    // `-1+-2`: the lexer maximal-munches `+-` into one (non-operator) token, so
-    // `-1` ends the first expression; `+-2` on the same line with no separator
-    // is a diagnostic (language-review §2.5), no longer a silent `Block`.
-    expect(invalidEpsil('-1+-2')).toStrictEqual([
-      'Error',
-      ['String', ['unexpected-symbol', '+-']],
-    ]);
+    // `-1+-2`: the run `+-` is not an operator, but it is the infix `+`
+    // followed by the prefix `-`, so it lexes as two tokens (CE-3132).
+    expect(validEpsil('-1+-2')).toStrictEqual(['Add', -1, -2]);
   });
   test('Logic Operators', () => {
     expect(validEpsil('x && y && (a || b)')).toStrictEqual([

@@ -164,11 +164,13 @@ describe('The complex kernels at an exact pole', () => {
     expect(interpreted(['Power', 0, exponent], {})).toBeNaN();
   });
 
-  test('z^y at z = 0 and y = 0 is NaN', () => {
+  test('z^y at z = 0 and y = 0 is 1', () => {
     // A literal exponent `0` is folded to `1` before the compiler sees it.
+    // `0^0` is 1 (CE-3146).
     const got = run(['Power', 'z', 'y'], { z: ZERO, y: 0 }) as Cell;
-    expect(typeof got === 'number' ? got : got.re).toBeNaN();
-    expect(interpreted(['Power', 0, 0], {})).toBeNaN();
+    expect(typeof got === 'number' ? got : got.re).toBe(1);
+    if (typeof got !== 'number') expect(got.im).toBe(0);
+    expect(interpreted(['Power', 0, 0], {})).toBe(1);
   });
 
   test('the argument of the unsigned pole is NaN', () => {

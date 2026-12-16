@@ -328,6 +328,26 @@ export function isHostFunctionDefinition(
 }
 
 /**
+ * Whether `def` is a function of the program: a function made from a
+ * function literal (an Epsil `function f(x) { … }`, `_isLambda`) or a
+ * function of several clauses (`_isMultiClause`). The interpreter lists
+ * each argument of such a function that is a finite lazy collection with
+ * an effect (`listedHostArguments()` of `listed-element.ts`, CE-3190).
+ */
+export function isProgramFunctionDefinition(
+  def: BoxedOperatorDefinition | undefined
+): boolean {
+  const d = def as
+    | { lazy?: boolean; _isLambda?: boolean; _isMultiClause?: boolean }
+    | undefined;
+  return (
+    d !== undefined &&
+    d.lazy !== true &&
+    (d._isLambda === true || d._isMultiClause === true)
+  );
+}
+
+/**
  * The nominal type that the operator definition `def` constructs, when `def`
  * is a user constructor function (a function that has the name of a nominal
  * type, installed by `installConstructorFunction()` in

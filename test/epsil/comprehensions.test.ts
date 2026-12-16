@@ -421,11 +421,13 @@ describe('EPSIL COMPREHENSIONS — the result is a list', () => {
     expect(JSON.stringify(run('calls').value.json)).toBe('0');
   });
 
-  test('a `let` of a comprehension does not call the callback of a domain', () => {
+  test('a `let` of a comprehension calls the callback of a domain once', () => {
     // The assignment asks whether the value is a finite collection that can
     // be walked. That test is read from the form of the domains: `1..i` is
     // finite for each `i` of `1..3`, and so is a filter of it. It does not
-    // walk the domains, so `keep` is not called.
+    // walk the domains. `keep` has an effect, so the assignment lists the
+    // comprehension (CE-3190): its one walk calls `keep` once for each
+    // element of each domain, and a read of `r` calls it no more.
     const ce = new ComputeEngine();
     const parseLatex = (latex: string): MathJsonExpression =>
       ce.parse(latex).json;
@@ -433,13 +435,9 @@ describe('EPSIL COMPREHENSIONS — the result is a list', () => {
     run('let calls = 0');
     run('function keep(j) scope { calls = calls + 1; j > 0 }');
     run('let r = [i for i in 1..3, j in filter(1..i, keep)]');
-    expect(JSON.stringify(run('calls').value.json)).toBe('0');
+    expect(JSON.stringify(run('calls').value.json)).toBe('6');
     const r = run('r').value;
-    expect(r.operator).toBe('Comprehension');
-    expect(r.isFiniteCollection).toBe(true);
-    expect(JSON.stringify(run('calls').value.json)).toBe('0');
-    // The walk calls `keep` once for each element of each domain, and the
-    // count agrees with the walk.
+    expect(r.operator).toBe('List');
     expect([...r.each()].map((x) => x.toString())).toEqual([
       '1',
       '2',
@@ -448,8 +446,8 @@ describe('EPSIL COMPREHENSIONS — the result is a list', () => {
       '3',
       '3',
     ]);
-    expect(JSON.stringify(run('calls').value.json)).toBe('6');
     expect(r.count).toBe(6);
+    expect(JSON.stringify(run('calls').value.json)).toBe('6');
   });
 
   test('a guard that gives an error before an empty clause gives error cells', () => {

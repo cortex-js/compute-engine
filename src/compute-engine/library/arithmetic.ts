@@ -3298,39 +3298,6 @@ function mapProductCells(
 }
 
 /**
- * Add the `nan` arm to the type of `base^exp` when the power may be the
- * indeterminate form `0^0`, which evaluates to NaN: the base may be 0 and
- * the exponent may be 0. `x^n` with `x: real` and `n: integer<0..>` was
- * typed `real`, although `x = 0, n = 0` gives NaN. The claim is unchanged
- * when an operand is not an extended real, when the type already admits
- * NaN, or when it is `number`.
- */
-function withZeroToZeroNaN(
-  ops: ReadonlyArray<OperandDescriptor>,
-  context: {
-    engine: { _typeResolver: Parameters<typeof BoxedType.forResult>[1] };
-  },
-  claim: BoxedType | undefined
-): BoxedType | undefined {
-  if (claim === undefined || ops.length !== 2) return claim;
-  const [base, exp] = ops;
-  if (!isExtendedRealOperand(base) || !isExtendedRealOperand(exp)) return claim;
-  const mayBeZero = (d: OperandDescriptor): boolean => {
-    if (provablyNonZeroSign(d)) return false;
-    const range = intervalOfType(d.type);
-    return range === undefined || (range.lo <= 0 && range.hi >= 0);
-  };
-  if (!mayBeZero(base) || !mayBeZero(exp)) return claim;
-  const t = claim.type;
-  if (t === 'number' || !isSubtype(t, 'number') || isSubtype('nan', t))
-    return claim;
-  return BoxedType.forResult(
-    reduceType({ kind: 'union', types: [t, 'nan'] }),
-    context.engine._typeResolver
-  );
-}
-
-/**
  * Can `base^exp` be the pole `0^−k = ~oo`? True when the base may be 0 (its
  * sign does not prove it non-zero and its interval, when known, contains 0)
  * and the exponent may be negative.
@@ -9543,7 +9510,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // quotient has a value at every pair of admitted operands, or the
       // pair is an indeterminate FORM whose value is `NaN` (`0/0`, `∞/∞`,
       // `~oo/~oo`, `~oo/∞`, `∞/~oo`) — the same arrangement `Power` makes
-      // for `0^0`. There is therefore NO off-carrier point and no error
+      // for `∞^0`. There is therefore NO off-carrier point and no error
       // this declaration adds. `NaN` propagates, declared explicitly
       // because the extended carrier is not a subtype of `complex`, so the
       // policy derived from the signature would be `reject` (see
@@ -14234,7 +14201,13 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
 
     Power: {
       evaluateMod: powerModHook,
-      description: 'Exponentiation: raise a base to a power.',
+      description: [
+        'Exponentiation: raise a base to a power.',
+        'A finite base to the power 0 is 1, the base 0 included: 0^0 is 1, as',
+        'in a power series or a polynomial written from the term of degree 0.',
+        'An infinite base to the power 0, 1 to an infinite power and 0 to a',
+        'negative power are not numbers: NaN, NaN and ComplexInfinity.',
+      ],
       keywords: ['exponent', 'exponentiation'],
       wikidata: 'Q33456',
       complexity: 3500,
@@ -14250,7 +14223,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       //   in every case — so `2^~oo`, `0^~oo`, `(~oo)^~oo`, and
       //   `Exp(~oo)`/`Exp2(~oo)` (which canonicalize to `Power`) are
       //   incompatible-type errors. Indeterminate FORMS between admitted
-      //   operands keep their NaN value (`0^0`, `1^∞`, `(±∞)^0`).
+      //   operands keep their NaN value (`1^∞`, `(±∞)^0`); `0^0` is `1`.
       // A PROVABLE violation errors at boxing, through the validation
       // seam that checks a `canonical`-handler head against its
       // declaration; a violation only a VALUE reveals surfaces at
@@ -14269,9 +14242,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       examples: ['[2^10, 2^(1/2), x^2 * x^3]'],
       nanBehavior: 'propagate',
       type: (ops, context) =>
-        withZeroToZeroNaN(
-          ops,
-          context,
+        (
           ((): BoxedType | undefined => {
             const [base, exp] = ops;
             // A power that holds a residue class, in its base or in its
@@ -14344,8 +14315,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
                 context.engine._typeResolver
               );
             }
-            // `0` raised to a non-positive power is a pole: `0^0` is indeterminate
-            // and `0^-k = ±∞` (P0-11: `0^(−0.5) = +∞`).
+            // `0` raised to a power that is not positive is `1` (`0^0`) or a
+            // pole (`0^-k = ±∞`, P0-11: `0^(−0.5) = +∞`).
             if (
               operandLiteralValueOnTypes(base) === 0 &&
               positiveSign(expSgn) !== true
@@ -14372,7 +14343,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               // keeps the invariant local.)
               // Any NONZERO safe integer: a negative exponent is the reciprocal
               // of the positive power (`powIntervalSigned`); `n = 0` stays out
-              // — `0^0` is the pole guard's business above.
+              // — the base `0` is the pole guard's business above.
               return nv !== undefined && Number.isSafeInteger(nv) && nv !== 0
                 ? nv
                 : undefined;
@@ -14983,8 +14954,10 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       // and the index admits every number except NaN too, because `1/n`
       // is then a signed infinity (`n = 0`), 0 (`n = ±∞` or `~oo`), or a
       // finite number, and `Power` decides from there: `Root(x, ±∞) =
-      // x^0 = 1` for a finite non-zero `x` and NaN for `Root(0, ±∞)` and
-      // `Root(±∞, ±∞)` (the `0^0`/`∞^0` forms), `Root(2, 1/2) = 2^2 = 4`.
+      // x^0 = 1` for a finite non-zero `x` and NaN for `Root(±∞, ±∞)` (the
+      // `∞^0` form). The one exception is `Root(0, ±∞)`, which is NaN and
+      // not `0^0 = 1`: the exponent `1/n` is the limit of `0^{1/n} = 0`
+      // there. `Root(2, 1/2) = 2^2 = 4`.
       // The one index with NO value is 0: `1/0 = ~oo`, and a `~oo`
       // exponent is outside `Power`'s domain, so `Root(x, 0)` is an
       // Error — declared as the `requires` precondition, which the
@@ -15069,7 +15042,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         }
         // Root(x, n) = x^(1/n). A non-finite base or index makes the result
         // indeterminate: Root(±∞, n) ∈ {0, ±∞, complex}, Root(x, ±∞) = x^0
-        // (often 1 but 0^0/∞^0 are NaN). Widen to the top type.
+        // (1 for a finite non-zero `x`, NaN for `Root(0, ±∞)` and for an
+        // infinite `x`). Widen to the top type.
         if (
           operandNonFiniteNumberOnTypes(base) ||
           operandNonFiniteNumberOnTypes(exp)

@@ -3,6 +3,7 @@ import { isLibraryOperator } from '../library-shadowing.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 import { sgn } from './sgn.js';
 import { hasAssignedVariable } from './utils.js';
+import { staticFact } from './static-fact.js';
 
 /**
  * Whether the numerator `x` of a quotient by zero is provably not zero, so
@@ -32,11 +33,11 @@ export function isProvablyNonZeroNumerator(x: Expression): boolean {
  * or a negation, a product, a quotient, a power, a square root or a root that
  * holds one as a factor (see `holdsFactor()`). The rules that are correct
  * only for a nonzero operand do not apply to it: with `z` a constant of value
- * 0, `z/z` and `0/z` are `0/0` and `z^0` is `0^0`, which have no value, so
- * they are not `1`, `0` and `1`; the same holds for `(-z)^0`, `0/(z·x)` and
- * `z^n/z^n`, and for the number 0 in the place of `z`: `0/(0·x)` and
- * `0^n/0^n`. A caller answers for an operand that is the number 0 itself
- * before it asks.
+ * 0, `z/z` and `0/z` are `0/0`, which has no value, so they are not `1` and
+ * `0`; the same holds for `0/(z·x)` and `z^n/z^n`, and for the number 0 in
+ * the place of `z`: `0/(0·x)` and `0^n/0^n`. `z^0` is `0^0`, which is `1`,
+ * but `(1/z)^0` is `(~∞)^0`, which is `NaN` (`zeroFactorValue()`). A caller
+ * answers for an operand that is the number 0 itself before it asks.
  * The value of a constant does not change, so the canonical form may read it.
  * A constant with no value is not read: `c/c` is `1`, as `x/x` is for a free
  * variable. A value that is not a number and has no known sign (a sum with a
@@ -57,9 +58,9 @@ export function isConstantThatMayBeZero(x: Expression): boolean {
  * power, a square root or a root that holds one as a factor (see
  * `holdsFactor()`). The value of such an
  * operand, when it is a number, is `0`, an infinity or `NaN` (`0·∞`, `x/0`,
- * `0^{-1}`), so its power `0` is `NaN` in each case. An operand that may be a
+ * `0^{-1}`): `zeroFactorValue()` tells which. An operand that may be a
  * collection (`z·L` with `L` a list) has a collection value: a caller that
- * folds to `NaN` checks that the type is a number, as `canonicalPower` does.
+ * folds checks that the type is a number, as `canonicalPower` does.
  */
 export function isConstantZero(x: Expression): boolean {
   return holdsFactor(x, (s) => {
@@ -67,6 +68,78 @@ export function isConstantZero(x: Expression): boolean {
     const value = s.value;
     return value !== undefined && isNumber(value) && value.isSame(0);
   });
+}
+
+/**
+ * For an operand that holds a constant of value 0 or the number 0 as a factor
+ * (`isConstantZero()`), whether its value is `0` (`'zero'`: `z`, `-z`,
+ * `2z`, `z·t` with `t` finite, `z^2`, `√z`, `z/3`) or not finite
+ * (`'nonfinite'`: `1/z`, `z^{-1}`, `t/z`, which are `~∞` or `NaN`, and `z·w`
+ * with `w` infinite, which is `NaN`). `undefined` when the operand gives
+ * neither from what an assignment cannot change (`staticFact()`): `z·t` with
+ * `t` of unknown finiteness, `z/t` with `t` that may be 0, `z^t`. Only the
+ * values of constants are read, so a canonical form may use the answer:
+ * `(z·t)^0` is `1` and `(1/z)^0` is `NaN`.
+ */
+export function zeroFactorValue(
+  x: Expression
+): 'zero' | 'nonfinite' | undefined {
+  if (isNumber(x)) return x.isSame(0) ? 'zero' : undefined;
+  if (isSymbol(x)) {
+    if (!x.isConstant) return undefined;
+    const value = x.value;
+    return value !== undefined && isNumber(value) && value.isSame(0)
+      ? 'zero'
+      : undefined;
+  }
+  if (!isFunction(x) || !isLibraryOperator(x)) return undefined;
+  const finite = (e: Expression) =>
+    staticFact(e, (y) => y.isFinite) === true;
+  const notFinite = (e: Expression) =>
+    staticFact(e, (y) => y.isFinite) === false;
+  switch (x.operator) {
+    case 'Negate':
+    case 'Sqrt':
+      return zeroFactorValue(x.op1);
+    case 'Multiply': {
+      const values = x.ops.map(zeroFactorValue);
+      if (values.includes('nonfinite')) return 'nonfinite';
+      if (!values.includes('zero')) return undefined;
+      // `0·∞` is `NaN`
+      if (x.ops.some((op, i) => values[i] === undefined && notFinite(op)))
+        return 'nonfinite';
+      return x.ops.every((op, i) => values[i] === 'zero' || finite(op))
+        ? 'zero'
+        : undefined;
+    }
+    case 'Divide': {
+      // A divisor of value 0 or not finite: `x/0` is `~∞` or `NaN`, and
+      // `0/∞` reads as `NaN` here too (the caller only needs `nonfinite`
+      // to be a value whose power `0` is `NaN`).
+      const den = zeroFactorValue(x.op2);
+      if (den !== undefined) return 'nonfinite';
+      const num = zeroFactorValue(x.op1);
+      if (num === 'nonfinite') return 'nonfinite';
+      if (num === 'zero' && finite(x.op2) && isProvablyNonZeroNumerator(x.op2))
+        return 'zero';
+      return undefined;
+    }
+    case 'Power':
+    case 'Root': {
+      const base = zeroFactorValue(x.op1);
+      if (base !== 'zero') return base;
+      const e = x.op2;
+      if (x.operator === 'Root') {
+        if (!isNumber(e) || e.isSame(0)) return undefined;
+        // `Root(0, ±∞)` is `NaN`
+        if (e.isFinite === false) return 'nonfinite';
+      }
+      if (staticFact(e, (y) => y.isPositive) === true) return 'zero';
+      if (staticFact(e, (y) => y.isNegative) === true) return 'nonfinite';
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 /**

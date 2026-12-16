@@ -194,6 +194,9 @@ once, or an issue file.
 One line each: the target, the program, the compiled value, the
 interpreter's value. A line is removed when the case declines or is fixed.
 
+- `javascript` and `glsl` (crafted): `Root(x, n)` at `x = 0` with an
+  infinite `n` gives `1` (it computes `x^(1/n)`, which is `0^0`); the
+  interpreter gives `NaN`.
 - `glsl` (crafted): an array input of more than 16,777,216 cells. The index
   is a float, exact only to that count: with `A: array<integer<0..255>>` of
   16,777,218 cells, `At(A, i)` at `i = 16777217` reads the cell 16,777,216;
@@ -323,11 +326,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   quotient: at `x = 49` it gives `0`, where the interpreter gives `1` (the
   canonical form divides by 49 and gives `1`). `interval-js` gives a
   `singular` enclosure that holds the value.
-- `javascript` and `glsl` (crafted): `z^m` with `z` and `m` two constants
-  of value 0 (`ce.declare('z', { value: 0, isConstant: true })`) gives the
-  complex `NaN` (`{ re: NaN, im: NaN }`, a `vec2` on GLSL), where the
-  interpreter gives the real `NaN`; `x + z^m` is then a complex value. The
-  power `z^0` is `NaN` in the canonical form and compiles to the real `NaN`.
 
 - `javascript` and `interval-js` (crafted): an input declared again in a
   nested scope. With `x: real`, `k(v) := v + x`, then in a pushed scope
@@ -343,11 +341,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `(t: real) => h(sqrt(t))` at `t = -4` gives `2`; the interpreter gives an
   `incompatible-type` error. A protocol member declines the same argument.
   CE-2104.
-- `plausible?` — `javascript` and `interval-js`, `x: real`,
-  `y: real`: `D(x^y, x)` at `x = 0`, `y = 1`. The interpreter gives `1`. The
-  compiled derivative is the general form `y·x^(y - 1)`, whose factor is
-  `0^0` there: `javascript` gives `NaN` and `interval-js` gives `empty` at
-  the point box (a box that holds other points is not affected).
 - `interval-js` (crafted): `y^x` over `y = [-1, 0]`,
   `x = [-1.5, -0.5]` gives the interval `[-∞, +∞]` with no mark, where the
   base 0 is a pole (`0^-1` is `~oo` in the interpreter). The enclosure holds
@@ -2576,15 +2569,31 @@ decline. `NaN` remains reserved for the
 genuinely indeterminate (`0/0`, `0 · ∞`) and for NaN propagation under
 Contract B's `propagate` policy.
 
-For a form with no value (`0/0`, `0 · ∞`, `0^0`, `Mod(x, 0)`) the
+For a form with no value (`0/0`, `0 · ∞`, `∞^0`, `Mod(x, 0)`) the
 interpreter answers `NaN` on the exact route, with a float operand and
 under `.N()`, and every compiled target answers the IEEE `NaN`: `NaN` in
-JavaScript and `uintBitsToFloat(0x7fc00000u)` in GLSL. On `interval-js`, `0^0` and `0/0`
-at a box that is that one point are `empty` (`y^x` and `x/y` at
+JavaScript and `uintBitsToFloat(0x7fc00000u)` in GLSL. On `interval-js`, `0/0`
+at a box that is that one point is `empty` (`x/y` at
 `x = y = [0, 0]`), and a comparison with an `empty` operand is `'false'`,
 except `NotEqual`, which is `'true'`; `Mod(x, 0)` is `singular`. A box that
-holds such a point and others encloses the values at its other points
-(`y^x` at `x = [0, 0]`, `y = [0, 1]` is `[1, 1]`). The input
+holds such a point and others encloses the values at its other points.
+
+`0^0` is `1` on every target, as in the interpreter (`docs/ERROR-MODEL.md`,
+"Zero to the power zero"): `javascript` and `bigint` give `1`, GLSL gives
+`1.0` (also in `_gpu_ir_pow_nonnegative` and the complex power, where the
+builtin `pow` is undefined at `0^0`). On `interval-js`, `x^0` with the
+exponent the point 0 is `[1, 1]` for every base box, the point `[0, 0]`
+included, with no mark: `x^0` is continuous, and `Σ_{k=0}^{n} x^k` has no
+break at `x = 0`. The point base `[0, 0]` with an exponent box `[0, d]`,
+`d > 0` (`0^x` over `x = [0, 1]`, a slider at 0 in `T^x`) is a `singular`
+jump with the enclosure `[0, 1]` and `at: 0` in the coordinate of the
+exponent (`atOperand: 1`); an exponent that is itself a jump (`0^{⌊x⌋}`)
+keeps its own location. A base box that holds 0 and other points with an
+exponent box that holds 0 and positive values (`x^y` over
+`[0, 2] × [0, 1]`) gets the enclosure only (`[0, 2]`), with no mark: the
+kernel cannot tell `x^y`, which jumps at the origin, from `x^x` or
+`(x² + y²)^{xy}`, which are continuous there, and a mark on those would
+stay at every subdivision of a box that touches 0. The input
 spelling `Indeterminate` is `NaN` (user decision of 2026-11-02,
 `docs/ERROR-MODEL.md`, "One static error, one dynamic non-value per
 domain").

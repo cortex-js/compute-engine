@@ -188,18 +188,11 @@ function heapPop(h: MinHeap) -> tuple<number, integer> {
 // Heapsort as a check of the heap: the pops come out in order.
 let hs = minHeap(10)
 for x in [5, 3, 9, 1, 7, 1 / 2, 8, 2] { heapPush(hs, x, 0) }
-// workaround (CE-3190): a comprehension or map with side effects given to a
-// function stays lazy and its `==` stays undecided, so list it first.
-check("heap order", listFrom([heapPop(hs)[1] for _ in 1..8]), [
-  1 / 2,
-  1,
-  2,
-  3,
-  5,
-  7,
-  8,
-  9,
-])
+check(
+  "heap order",
+  [heapPop(hs)[1] for _ in 1..8],
+  [1 / 2, 1, 2, 3, 5, 7, 8, 9],
+)
 
 // ---------------------------------------------------------------------------
 // Traversals: breadth-first and depth-first search
@@ -617,7 +610,7 @@ function union(ds: DisjointSets, a: integer, b: integer) -> boolean {
 function kruskal(g: Graph) -> list<Edge> {
   let ds = disjointSets(g.n)
   let byWeight = sort(g.edges, (a, b) => a.w < b.w)
-  // workaround (CE-3190): the filter has a side effect, so list it
+  // The filter has an effect, so list it here: a returned value stays lazy
   listFrom(filter(byWeight, e => union(ds, e.u, e.v)))
 }
 

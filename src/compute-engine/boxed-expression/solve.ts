@@ -1305,7 +1305,8 @@ const MAX_POWER_DEGREE = 10000;
  * `x^{2.0} + 3x + 2 = 0` is the quadratic `x^2 + 3x + 2 = 0`. A float
  * exponent that is not an integer (`x^{2.5}`) is not changed, and an
  * exponent larger than `maxDegree` is not changed. The exponent
- * `0.0` is not changed: `x^0` is `1`, but `0^{0.0}` has no value.
+ * `0.0` is not changed: `x^{0.0}` is the float `1` for a finite `x` only,
+ * and the power keeps that condition.
  * @internal exported for the polynomial test of `Solve` over a domain
  * (`solve-domain.ts`).
  */

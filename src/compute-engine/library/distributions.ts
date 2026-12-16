@@ -1641,23 +1641,16 @@ function guardedMass(
 }
 
 /** The probability of a particular sequence of trials includes a factor
- * of one for an outcome that occurs zero times, even if it is impossible.
- * Keep that case when substitution could turn the power into 0^0. */
+ * of one for an outcome that occurs zero times, even if it is impossible:
+ * `0^0` is `1`. A count of 0 gives `1` also for a probability whose
+ * finiteness is not known, which the canonical power keeps. */
 function trialPower(
   ce: ComputeEngine,
   probability: Expression,
   count: Expression
 ): Expression {
   if (isNumber(count) && count.isSame(0)) return ce.One;
-  const power = ce.function('Power', [probability, count]);
-  if (isNumber(count) || (isNumber(probability) && !probability.isSame(0)))
-    return power;
-  return ce.function('Which', [
-    ce.function('Equal', [count, ce.Zero]),
-    ce.One,
-    ce.True,
-    power,
-  ]);
+  return ce.function('Power', [probability, count]);
 }
 
 function distributionPDF(
@@ -1867,17 +1860,6 @@ function distributionPDF(
           : distOps(dist);
       if (isFiniteRealLiteral(x) && x.isNegative === true) return ce.Zero;
       const k = x;
-      // At p = 1 every trial succeeds: the mass is all at 0. The closed form
-      // would read `0^0` there, which the engine leaves as `NaN`.
-      if (isNumber(p) && p.isSame(1)) {
-        if (isFiniteRealLiteral(k)) return k.is(0) ? ce.One : ce.Zero;
-        return fn('Which', [
-          fn('Equal', [k, ce.Zero]),
-          ce.One,
-          ce.True,
-          ce.Zero,
-        ]);
-      }
       const closed = mul([
         n.isSame(1) ? ce.One : fn('Binomial', [add([n, k, ce.NegativeOne]), k]),
         pow(p, n),

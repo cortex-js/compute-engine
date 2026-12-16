@@ -169,12 +169,13 @@ apart.
   infinity (`complexInfinity`, displayed as `~oo`): an infinity with no
   direction. Arithmetic on a signed
   infinity (`oo`, `-oo`) gives a signed infinity.
-- An **indeterminate form**, such as `0/0`, `oo - oo` or `oo * 0`, gives
-  `NaN`: a question with no value.
+- An **indeterminate form**, such as `0/0`, `oo - oo`, `oo * 0` or `oo^0`,
+  gives `NaN`: a question with no value. `0^0` is not one of them: it is `1`,
+  as every finite number to the power `0` is.
 
 ```epsil
-[1/0, 0/0, oo + 1, oo - oo, oo * 0, 1/oo]
-// ➔ [~oo, NaN, +oo, NaN, NaN, 0]
+[1/0, 0/0, oo + 1, oo - oo, oo * 0, 1/oo, 0^0, oo^0]
+// ➔ [~oo, NaN, +oo, NaN, NaN, 0, 1, NaN]
 ```
 
 `NaN` propagates: a numeric function of `NaN` is `NaN`. This is true for

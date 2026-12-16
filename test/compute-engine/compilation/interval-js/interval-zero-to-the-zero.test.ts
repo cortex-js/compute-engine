@@ -1,13 +1,13 @@
 /**
- * CE-1372: zero to the power zero has no value in the engine. The
- * interpreter and the JavaScript targets answer `NaN`
- * (`docs/COMPILATION-MODEL.md`, forms with no value). The interval power
- * answers `empty` when the box is that one point: the point base `[0, 0]`
- * with the point exponent 0, as `1/[0, 0]` is `empty`. A box that holds the
- * point and others keeps its enclosure, which holds every value the
- * interpreter has at the other points. The power kernels answered the point
- * `[1, 1]` at `0^0`, so a comparison built on it was decided where the
- * interpreter decides the other way.
+ * CE-3146: zero to the power zero is 1 (user decision of 2026-12-15, which
+ * replaces the `NaN` of CE-1372). The interpreter and the JavaScript targets
+ * answer `1`, and the interval power answers `[1, 1]` for the point
+ * exponent 0 over every base box, the point `[0, 0]` included, with no mark:
+ * `x^0` is continuous. The point base `[0, 0]` with an exponent box
+ * `[0, d]`, `d > 0`, is a `singular` jump with the enclosure `[0, 1]`
+ * (`0^y` is 1 at `y = 0` and 0 above). A base box that holds 0 and other
+ * points is not marked: the kernel cannot tell `x^y` from `x^x`
+ * (`docs/COMPILATION-MODEL.md`, "Zero to the power zero").
  */
 
 import { ComputeEngine } from '../../../../src/compute-engine';
@@ -31,13 +31,13 @@ function shape(r: unknown): unknown[] {
   return out;
 }
 
-describe('CE-1372, the kernels: x^0', () => {
+describe('CE-3146, the kernels: x^0', () => {
   // Each base with the point exponent 0, through every entry point that
   // reaches the integer power.
   const table: Array<[string, { lo: number; hi: number }, unknown[]]> = [
-    ['the point 0', I(0, 0), ['empty']],
-    ['the point -0', I(-0, -0), ['empty']],
-    ['the point [-0, 0]', I(-0, 0), ['empty']],
+    ['the point 0', I(0, 0), ['interval', 1, 1]],
+    ['the point -0', I(-0, -0), ['interval', 1, 1]],
+    ['the point [-0, 0]', I(-0, 0), ['interval', 1, 1]],
     ['0 at the lower end', I(0, 2), ['interval', 1, 1]],
     ['0 at the upper end', I(-2, 0), ['interval', 1, 1]],
     ['0 inside', I(-1, 2), ['interval', 1, 1]],
@@ -53,10 +53,11 @@ describe('CE-1372, the kernels: x^0', () => {
     });
 });
 
-describe('CE-1372, the kernels: an exponent interval that holds 0', () => {
-  // Only the point box changes: every other box keeps its enclosure.
+describe('CE-3146, the kernels: an exponent interval that holds 0', () => {
+  // The point base 0 with an exponent `[0, d]` is a jump; every other box
+  // keeps its enclosure, which holds 1 where the box holds the exponent 0.
   const grid: Array<[[number, number], [number, number], unknown[]]> = [
-    [[0, 0], [0, 1], ['interval', 0, 1]],
+    [[0, 0], [0, 1], ['singular', 0, 1]],
     [[0, 0], [-1, 1], ['partial', 0, 1, 'lo']],
     [[0, 0], [-1, 0], ['partial', 1, 1, 'lo']],
     [[0, 0], [0.5, 1], ['interval', 0, 0]],
@@ -73,7 +74,7 @@ describe('CE-1372, the kernels: an exponent interval that holds 0', () => {
     });
 });
 
-describe('CE-1372, both interval targets against the interpreter', () => {
+describe('CE-3146, both interval targets against the interpreter', () => {
   const ce = new ComputeEngine();
   ce.declare('x', 'real');
   ce.declare('y', 'real');
@@ -98,26 +99,28 @@ describe('CE-1372, both interval targets against the interpreter', () => {
   const interpret = (json: Json, p: Record<string, number>) =>
     ce.box(json as never).subs(p).N();
 
-  test('the witnesses of the issue', () => {
+  test('the witnesses of CE-1372', () => {
     const power = ['Power', 'y', 'x'];
-    expect(interpret(power, { x: 0, y: 0 }).isNaN).toBe(true);
+    expect(interpret(power, { x: 0, y: 0 }).re).toBe(1);
     for (const run of targets(power))
-      expect(shape(run(box({ x: [0, 0], y: [0, 0] })))).toEqual(['empty']);
-    // A comparison with an `empty` operand is `'false'`, the interpreter's
-    // verdict at the point (`comparison.ts`, `hasEmptyOperand`).
+      expect(shape(run(box({ x: [0, 0], y: [0, 0] })))).toEqual([
+        'interval',
+        1,
+        1,
+      ]);
+    // The comparison is decided as at the point in the interpreter.
     const less = [
       'Less',
       0,
       ['Add', ['Multiply', 'y', ['Power', 'y', ['Floor', 'x']]], 1],
     ];
-    expect(interpret(less, { x: 0.5, y: 0 }).symbol).toBe('False');
+    expect(interpret(less, { x: 0.5, y: 0 }).symbol).toBe('True');
     for (const run of targets(less))
-      expect(run(box({ x: [0.5, 0.5], y: [0, 0] }))).toBe('false');
+      expect(run(box({ x: [0.5, 0.5], y: [0, 0] }))).toBe('true');
   });
 
-  // Each form at a box. An `empty` box: the interpreter has no value at its
-  // points. Any other box keeps the result it had, which contains the
-  // interpreter's values at the listed points.
+  // Each form at a box. The result contains the interpreter's values at the
+  // listed points.
   const sum = ['Sum', ['Power', 'x', 'k'], ['Limits', 'k', 0, 3]];
   const forms: Array<
     [
@@ -128,16 +131,19 @@ describe('CE-1372, both interval targets against the interpreter', () => {
       Array<Record<string, number>>,
     ]
   > = [
-    ['y^x at (0, 0)', ['Power', 'y', 'x'], { x: [0, 0], y: [0, 0] }, ['empty'], []],
+    ['y^x at (0, 0)', ['Power', 'y', 'x'], { x: [0, 0], y: [0, 0] }, ['interval', 1, 1], [{ x: 0, y: 0 }]],
     ['y^x, a base across 0', ['Power', 'y', 'x'], { x: [0, 0], y: [0, 1] }, ['interval', 1, 1], [{ x: 0, y: 0.5 }, { x: 0, y: 1 }]],
-    ['y^x, an exponent across 0', ['Power', 'y', 'x'], { x: [0, 1], y: [0, 0] }, ['interval', 0, 1], [{ x: 0.5, y: 0 }, { x: 1, y: 0 }]],
-    ['0^x at 0', ['Power', 0, 'x'], { x: [0, 0] }, ['empty'], []],
+    ['y^x, an exponent across 0', ['Power', 'y', 'x'], { x: [0, 1], y: [0, 0] }, ['singular', 0, 1], [{ x: 0, y: 0 }, { x: 0.5, y: 0 }, { x: 1, y: 0 }]],
+    ['y^x, both across 0', ['Power', 'y', 'x'], { x: [0, 1], y: [0, 2] }, ['interval', 0, 2.0000000000000004], [{ x: 0, y: 0 }, { x: 0.5, y: 0 }, { x: 0, y: 2 }, { x: 1, y: 2 }]],
+    ['0^x at 0', ['Power', 0, 'x'], { x: [0, 0] }, ['interval', 1, 1], [{ x: 0 }]],
     ['0^x, x > 0', ['Power', 0, 'x'], { x: [0.5, 0.5] }, ['interval', 0, 0], [{ x: 0.5 }]],
-    ['0^x, a box from 0', ['Power', 0, 'x'], { x: [0, 1] }, ['interval', 0, 1], [{ x: 0.5 }, { x: 1 }]],
-    ['y^Floor(x), y = 0, x in [0, 1)', ['Power', 'y', ['Floor', 'x']], { x: [0, 0.9], y: [0, 0] }, ['empty'], []],
+    ['0^x, a box from 0', ['Power', 0, 'x'], { x: [0, 1] }, ['singular', 0, 1], [{ x: 0 }, { x: 0.5 }, { x: 1 }]],
+    ['y^Floor(x), y = 0, x in [0, 1)', ['Power', 'y', ['Floor', 'x']], { x: [0, 0.9], y: [0, 0] }, ['interval', 1, 1], [{ x: 0.5, y: 0 }]],
+    ['x^x from 0', ['Power', 'x', 'x'], { x: [0, 0.5] }, ['interval', 0, 1.0000000000000002], [{ x: 0 }, { x: 0.25 }, { x: 0.5 }]],
     ['|y|^x', ['Power', ['Abs', 'y'], 'x'], { x: [0, 0], y: [-1, 1] }, ['interval', 1, 1], [{ x: 0, y: -0.5 }]],
     ['Sqrt(y)^x', ['Power', ['Sqrt', 'y'], 'x'], { x: [0, 0], y: [0, 1] }, ['interval', 1, 1], [{ x: 0, y: 0.25 }]],
-    ['Sum(x^k, k = 0..3) at 0', sum, { x: [0, 0] }, ['empty'], []],
+    ['Sum(x^k, k = 0..3) at 0', sum, { x: [0, 0] }, ['interval', 1, 1], [{ x: 0 }]],
+    ['Sum(x^k, k = 0..3) from 0', sum, { x: [0, 0.5] }, ['interval', 1, 1.875], [{ x: 0 }, { x: 0.5 }]],
     ['Sum(x^k, k = 0..3) across 0', sum, { x: [-1, 1] }, ['interval', -1, 4], [{ x: -1 }, { x: 0.5 }, { x: 1 }]],
     ['Sum(x^k, k = 0..3) at 2', sum, { x: [2, 2] }, ['interval', 15, 15], [{ x: 2 }]],
   ];
@@ -152,12 +158,6 @@ describe('CE-1372, both interval targets against the interpreter', () => {
           expect(r.value!.hi).toBeGreaterThanOrEqual(v);
         }
       }
-      if (expected[0] === 'empty') {
-        const corner = Object.fromEntries(
-          Object.entries(b).map(([n, [lo]]) => [n, lo])
-        );
-        expect(interpret(json, corner).isNaN).toBe(true);
-      }
     });
 
   test('a literal exponent 0 is 1 before any kernel', () => {
@@ -168,7 +168,7 @@ describe('CE-1372, both interval targets against the interpreter', () => {
       expect(shape(run(box({ y: [0, 0] })))).toEqual(['interval', 1, 1]);
   });
 
-  test('an integral whose integrand has 0^0 at one end keeps its closed form', () => {
+  test('an integral whose integrand has 0^0 at one end has its closed form', () => {
     const integral = [
       'Integrate',
       ['Function', ['Sum', ['Divide', ['Power', 't', 'k'], ['Factorial', 'k']], ['Limits', 'k', 0, 4]], 't'],

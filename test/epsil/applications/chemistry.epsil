@@ -17,7 +17,7 @@
 
 let passed = 0
 let failures = []
-// `isTrue`: an undecided comparison runs neither branch of an `if` (CE-3078),
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
 // so the helpers make it false.
 function check(name: string, actual, expected) scope console {
   if isTrue(actual == expected) {

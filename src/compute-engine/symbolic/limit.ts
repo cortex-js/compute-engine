@@ -3498,19 +3498,21 @@ const HEADS_WITH_INFINITE_PARTS = new Set([
 ]);
 
 /**
- * Whether `e` holds a `Power` or a `Root` whose base contains `x` and is the
- * number 0 at `x = a`, and whose exponent or degree at `x = a` is not known
- * to be positive. The substitution `x = a` into such a term gives `0^k`,
- * which is 0 only when `k > 0`: when `k < 0`, `t^k` grows without bound as
- * `t` tends to 0. For example, with `n < 0`, `Root(x, n)` at `x = 0` gives
- * `Root(0, n)`, while the limit from the right is `+∞`. The check is on the
- * expression before the substitution is evaluated, because the evaluation
- * folds a product with a zero factor: `x · x^m` at 0 evaluates to
+ * Whether `e` holds a `Power` or a `Root` whose base or exponent contains
+ * `x`, whose base is the number 0 at `x = a`, and whose exponent or degree
+ * at `x = a` is not known to be positive. The substitution `x = a` into such
+ * a term gives `0^k`, which is the limit only when `k > 0`: when `k < 0`,
+ * `t^k` grows without bound as `t` tends to 0. For example, with `n < 0`,
+ * `Root(x, n)` at `x = 0` gives `Root(0, n)`, while the limit from the right
+ * is `+∞`. When `k = 0`, the value `0^0 = 1` is not the limit either: `0^0`
+ * is an indeterminate form there (`0^x` at `0⁺` is 0, `x^x` is 1). The check
+ * is on the expression before the substitution is evaluated, because the
+ * evaluation folds a product with a zero factor: `x · x^m` at 0 evaluates to
  * `0 · 0^m = 0`, which is wrong for `m < −1`.
  */
 function hasPowerOfZeroAt(e: Expression, x: string, a: Expression): boolean {
   if (!isFunction(e) || !e.has(x)) return false;
-  if ((e.operator === 'Power' || e.operator === 'Root') && e.op1.has(x)) {
+  if (e.operator === 'Power' || e.operator === 'Root') {
     const base = e.op1.subs({ [x]: a }).evaluate();
     // `isUnfoldedZero` finds a base that is 0 but does not fold to the
     // number 0, such as `(1 + π)² − 1 − 2π − π²`. The substitution replaces

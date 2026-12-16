@@ -139,8 +139,10 @@ const COMPLEX: Record<string, [binary: boolean, ...body: string[]]> = {
   mul: [true, 'return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);'],
   div: [true, 'return vec2(a.x * b.x + a.y * b.y, a.y * b.x - a.x * b.y) / dot(b, b);'],
   // A product for an integer exponent from 1 to 16, as `_gpu_ir_pow` (no
-  // `ln` of the base: `z^2 + c` at `z = 0`); otherwise `exp(b·ln(a))`.
+  // `ln` of the base: `z^2 + c` at `z = 0`); `1` for `0^0`; otherwise
+  // `exp(b·ln(a))`.
   pow: [true,
+    'if (a == vec2(0.0) && b == vec2(0.0)) return vec2(1.0, 0.0);',
     'if (b.y == 0.0 && b.x == floor(b.x) && b.x >= 1.0 && b.x <= 16.0) {',
     '  vec2 r = a;',
     '  for (int i = 1; i < int(b.x); i++) r = vec2(r.x * a.x - r.y * a.y, r.x * a.y + r.y * a.x);',
@@ -1024,9 +1026,9 @@ export const GLSL: Syntax = deepFreeze({
   helpers: {
     // The real power: an exact product for an integer exponent from 1 to 16
     // (the builtin is off by ulps: `10^3` is 999.99994), the sign of an
-    // integer exponent of a negative base, NaN for a non-integer one, at
-    // 0^0 and for a NaN operand (SwiftShader's `pow(NaN, 0.5)` is finite),
-    // ∞ at 0^b for b < 0 (where `pow` is undefined). Each case is a select
+    // integer exponent of a negative base, NaN for a non-integer one, 1 at
+    // 0^0, NaN at ∞^0 and for a NaN operand (SwiftShader's `pow(NaN, 0.5)`
+    // is finite), ∞ at 0^b for b < 0 (where `pow` is undefined). Each case is a select
     // of `mix`, with no branch and no loop, which SwiftShader renders
     // faster.
     _gpu_ir_pow: `float _gpu_ir_pow(float a, float b) {
@@ -1038,15 +1040,17 @@ export const GLSL: Syntax = deepFreeze({
   r = mix(r, mix(${NAN}, mix(-r, r, mod(b, 2.0) == 0.0), k), a < 0.0);
   r = mix(r, 1.0, b == 0.0);
   r = mix(r, uintBitsToFloat(0x7f800000u), a == 0.0 && b < 0.0);
-  r = mix(r, ${NAN}, isnan(a) || isnan(b) || (b == 0.0 && (a == 0.0 || isinf(a))));
+  r = mix(r, ${NAN}, isnan(a) || isnan(b) || (b == 0.0 && isinf(a)));
   return mix(r, q, k && b >= 1.0 && b <= 16.0);
 }`,
     // A base `>= 0` or NaN: the builtin, within a few ulps also for an
     // integer exponent (the product costs half the render time of a loop
-    // that calls it), NaN at `0^b` for `b <= 0` and for a NaN operand
-    // (`!(a >= 0.0)` is the NaN test of such a base, cheaper than `isnan`).
+    // that calls it), 1 at `0^0` (where `pow` is undefined), NaN at `0^b`
+    // for `b < 0` and for a NaN operand (`!(a >= 0.0)` is the NaN test of
+    // such a base, cheaper than `isnan`).
     _gpu_ir_pow_nonnegative: `float _gpu_ir_pow_nonnegative(float a, float b) {
-  return mix(pow(a, b), ${NAN}, !(a >= 0.0) || isnan(b) || (a == 0.0 && b <= 0.0));
+  float r = mix(pow(a, b), ${NAN}, !(a >= 0.0) || isnan(b) || (a == 0.0 && b < 0.0));
+  return mix(r, 1.0, a == 0.0 && b == 0.0);
 }`,
     // Half away from zero, with no addition of 0.5 (which rounds up just
     // below 0.5 and near 2^23).

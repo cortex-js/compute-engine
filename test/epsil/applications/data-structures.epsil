@@ -154,17 +154,15 @@ let hp = binaryHeap(60)
 for x in heapData { heapPush(hp, x) }
 check("heap size", hp.size(), 60)
 // Python: sorted(data)[:10], with data = [x % 1000 for x in lcg(42, 60)].
-// workaround (CE-3190): a comprehension with side effects given to a function
-// stays lazy (and `==` with a list is false), so list it first.
-check("heap pops", listFrom([heapPop(hp) for _ in 1..10]), [10, 33, 59, 65, 71, 71, 81, 83, 87, 93])
+check("heap pops", [heapPop(hp) for _ in 1..10], [10, 33, 59, 65, 71, 71, 81, 83, 87, 93])
 check("heap after pops", size(hp), 50)
 let hf = heapify(heapData)
-let drained = listFrom([heapPop(hf) for _ in 1..60])
+let drained = [heapPop(hf) for _ in 1..60]
 check("heapify drains sorted", (drained == sort(heapData), sum(drained)), (true, 28074))
 // Exact keys keep their order: 1/3 < 0.34 < 1/2.
 let hq = binaryHeap(4)
 for x in [1/2, 0.34, 1/3] { heapPush(hq, x) }
-check("heap exact keys", listFrom([heapPop(hq) for _ in 1..3]), [1/3, 0.34, 1/2])
+check("heap exact keys", [heapPop(hq) for _ in 1..3], [1/3, 0.34, 1/2])
 check("heap empty", isEmpty(hq), true)
 
 // ---------------------------------------------------------------------------

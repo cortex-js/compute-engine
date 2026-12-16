@@ -2132,32 +2132,45 @@ describe('INTERVAL JS - APPLIED DERIVATIVE OF A FUNCTION OF TWO ARGUMENTS', () =
   });
 });
 
-describe('INTERVAL JS COMPILATION - ZERO TO THE POWER ZERO (CE-1372)', () => {
-  // `0^0` has no value, as the interpreter and the JavaScript targets read
-  // it (`NaN`): the point is `empty`, and a comparison on it is `'false'`.
-  // A box that holds the point and others keeps its enclosure.
-  test('y^x at (0, 0) is empty', () => {
+describe('INTERVAL JS COMPILATION - ZERO TO THE POWER ZERO (CE-3146)', () => {
+  // `0^0` is 1, as the interpreter and the JavaScript targets read it. The
+  // point exponent 0 gives `[1, 1]` for every base box. The point base 0
+  // with an exponent box `[0, d]` is a jump at the exponent 0.
+  test('y^x at (0, 0) is 1, and 0^x over [0, 1] is a jump', () => {
     const fn = compile(ce.box(['Power', 'y', 'x']), { to: 'interval-js' });
     expect(fn.success).toBe(true);
     const point = { lo: 0, hi: 0 };
-    expect(fn.run!({ x: point, y: point })).toEqual({ kind: 'empty' });
+    expect(fn.run!({ x: point, y: point })).toEqual({
+      kind: 'interval',
+      value: { lo: 1, hi: 1 },
+    });
     expect(fn.run!({ x: point, y: { lo: 0, hi: 1 } })).toEqual({
       kind: 'interval',
       value: { lo: 1, hi: 1 },
     });
+    expect(fn.run!({ x: { lo: 0, hi: 1 }, y: point })).toEqual({
+      kind: 'singular',
+      at: 0,
+      atOperand: 1,
+      value: { lo: 0, hi: 1 },
+    });
   });
 
-  test('a comparison on 0^0 is not decided true', () => {
-    const fn = compile(
-      ce.box([
-        'Less',
-        0,
-        ['Add', ['Multiply', 'y', ['Power', 'y', ['Floor', 'x']]], 1],
-      ]),
-      { to: 'interval-js' }
-    );
+  test('a comparison on 0^0 is decided as the interpreter decides it', () => {
+    const less = [
+      'Less',
+      0,
+      ['Add', ['Multiply', 'y', ['Power', 'y', ['Floor', 'x']]], 1],
+    ];
+    const fn = compile(ce.box(less as never), { to: 'interval-js' });
     expect(fn.run!({ x: { lo: 0.5, hi: 0.5 }, y: { lo: 0, hi: 0 } })).toBe(
-      'false'
+      'true'
     );
+    expect(
+      ce
+        .box(less as never)
+        .subs({ x: 0.5, y: 0 })
+        .evaluate().symbol
+    ).toBe('True');
   });
 });

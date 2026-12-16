@@ -1,6 +1,7 @@
 /**
- * The exact indeterminate forms (`0/0`, `0·∞`, `∞ − ∞`, `0^0`, `Mod(5, 0)`
+ * The exact indeterminate forms (`0/0`, `0·∞`, `∞ − ∞`, `∞^0`, `Mod(5, 0)`
  * and the others) give `NaN` on every route, as `.N()` and compiled code do.
+ * `0^0` is not one of them: it is 1 (CE-3146).
  * `Indeterminate` is only an input spelling of `NaN`: the MathJSON symbol,
  * `\\operatorname{Indeterminate}` in LaTeX, the Epsil word and the string
  * read by `NumberFrom` give `NaN`, and every serializer writes `NaN`.
@@ -86,7 +87,6 @@ describe('INDETERMINATE FORMS — the producers: the arithmetic forms', () => {
       ['Subtract', 'PositiveInfinity', 'PositiveInfinity'],
       ['Add', 'NegativeInfinity', 'PositiveInfinity'],
     ],
-    [['Power', 0, 0], INDET],
     [['Power', 'PositiveInfinity', 0], INDET],
     [['Power', 'ComplexInfinity', 0], INDET],
     [['Power', 1, 'PositiveInfinity'], INDET],
@@ -147,7 +147,6 @@ describe('INDETERMINATE FORMS — the producers: the arithmetic forms', () => {
   test('the parse route', () => {
     for (const latex of [
       '\\frac{0}{0}',
-      '0^0',
       '\\infty-\\infty',
       '0\\cdot\\infty',
       '1^\\infty',
@@ -170,7 +169,6 @@ describe('INDETERMINATE FORMS — the producers: the arithmetic forms', () => {
       '0/0',
       'oo - oo',
       '0 * oo',
-      '0^0',
       '1^oo',
       '(-1)^oo',
       'oo^i',
@@ -185,6 +183,27 @@ describe('INDETERMINATE FORMS — the producers: the arithmetic forms', () => {
       ]);
     expect(epsil('N(0/0)').toString()).toBe('NaN');
   });
+
+  test('0^0 is 1 on every route (CE-3146)', () => {
+    expect(ce.box(['Power', 0, 0]).json).toBe(1);
+    expect(ce.box(['Power', 0, 0], { form: 'raw' }).evaluate().re).toBe(1);
+    expect(boxN(['Power', 0, 0]).re).toBe(1);
+    expect(parse('0^0').re).toBe(1);
+    expect(ce.parse('0^0').N().re).toBe(1);
+    expect(epsil('0^0').re).toBe(1);
+    expect(epsil('(0^0, [t^0 for t in 0..2], (0..2)^0)').toString()).toBe(
+      '(1, [1,1,1], [1,1,1])'
+    );
+    // A float operand gives the float 1
+    for (const json of [
+      ['Power', { num: '0.0' }, 0],
+      ['Power', 0, { num: '0.0' }],
+      ['Power', { num: '-0.0' }, { num: '0.0' }],
+    ] as MathJsonExpression[]) {
+      expect(ce.box(json).evaluate().re).toBe(1);
+      expect(boxN(json).re).toBe(1);
+    }
+  });
 });
 
 describe('INDETERMINATE FORMS — the producers: a float operand gives NaN', () => {
@@ -195,8 +214,6 @@ describe('INDETERMINATE FORMS — the producers: a float operand gives NaN', () 
     [['Multiply', { num: '0.0' }, 'PositiveInfinity']],
     [['Multiply', { num: '2.5' }, 'PositiveInfinity', 0]],
     [['Add', 'PositiveInfinity', 'NegativeInfinity', { num: '1.5' }]],
-    [['Power', { num: '0.0' }, 0]],
-    [['Power', 0, { num: '0.0' }]],
     [['Power', 'PositiveInfinity', { num: '0.0' }]],
     [['Power', { num: '1.0' }, 'PositiveInfinity']],
     [['Power', { num: '1.0' }, 'NegativeInfinity']],
@@ -386,9 +403,8 @@ describe('INDETERMINATE FORMS — the producers: symbols, simplification, compil
     expect(quotient.json).toEqual(['Divide', 'x', 'x']);
     expect(quotient.evaluate().toString()).toBe('NaN');
     expect(quotient.N().toString()).toBe('NaN');
-    expect(ce2.box(['Power', 'x', 'x']).evaluate().toString()).toBe(
-      'NaN'
-    );
+    // `0^0` is 1 (CE-3146)
+    expect(ce2.box(['Power', 'x', 'x']).evaluate().toString()).toBe('1');
     ce2.assign('x', 0.0);
     ce2.assign('y', { num: '0.0' });
     expect(ce2.box(['Divide', 'y', 'y']).evaluate().toString()).toBe('NaN');

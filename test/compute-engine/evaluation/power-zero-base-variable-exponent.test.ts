@@ -19,9 +19,10 @@ describe('POWER — a zero base with a variable exponent', () => {
     expect(e.N().json).toBe('ComplexInfinity');
     ce.assign('x', 3);
     expect(e.evaluate().json).toBe(0);
+    // `0^0` is 1 (CE-3146)
     ce.assign('x', 0);
-    expect(e.evaluate().json).toBe('NaN');
-    expect(e.N().json).toBe('NaN');
+    expect(e.evaluate().json).toBe(1);
+    expect(e.N().json).toBe(1);
     ce.assign('x', -Infinity);
     expect(e.evaluate().json).toBe('ComplexInfinity');
   });
