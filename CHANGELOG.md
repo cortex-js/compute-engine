@@ -224,6 +224,15 @@
 
 ### Resolved Issues
 
+- **The error of a numeric integral from a very large bound includes the
+  rounding of `x`** (CE-3049). Next to 10²⁰ the doubles are 16,384 apart, so
+  the integrand is sampled only at those doubles. The value of
+  `\int_{10^{20}}^{\infty} e^{-(x-10^{20})^2} dx` with `.N()` was
+  `8191.99999999 ± 0.00000040`, for an exact `√π/2`. It is now
+  `8000 ± 33000`: the value is still wrong, but its error includes it. From
+  10¹⁵, `e^{-(x-10^{15})}` gives `1.0013 ± 0.0041` in place of
+  `1.00130 ± 0.00032`, for an exact `1`.
+
 - **A function whose body a `compile` handler rewrites to another shape
   compiles** (CE-3046). When the function has no stated result type and a
   handler gives another expression for the value of its body, the compiled
