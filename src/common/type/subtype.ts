@@ -42,7 +42,6 @@ import type {
   PrimitiveType,
   RecordType,
   SetType,
-  TupleType,
   Type,
   TypeCompatibility,
   TypeParameter,

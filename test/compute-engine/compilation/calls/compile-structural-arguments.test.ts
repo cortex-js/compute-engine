@@ -26,6 +26,7 @@ function plain(value: Expression): unknown {
 
 function agrees(source: string) {
   const ce = program(source);
+  ce.jit = 'off';
   const result = compile(ce.expr(['sample', 'n']), { fallback: false });
   for (const n of [0, 1, 3])
     expect(result.run!({ n } as never)).toEqual(
@@ -267,5 +268,115 @@ function step(v: any, k: integer) -> integer {
 }
 function sample(n: integer) { step([[n,1],[2,n]],n) }`,
       /recursive call .*different matrix shape/);
+  });
+});
+
+describe('result aliases (CE-3240)', () => {
+  test.each(['-> poly', '', '-> list', '-> collection'])('keeps a polynomial result %s', (result) => {
+    agrees(`
+type alias poly = list<number>
+function pass(p: poly) ${result} { p }
+function sample(n: integer) { pass([n, n+1]) }`);
+  });
+
+  test('keeps the tuple axis of a point', () => {
+    agrees(`
+type alias P = tuple<real, real>
+function center(x: real) -> P { (x, 2*x) }
+function sample(n: integer) { center(n) }`);
+  });
+
+  test('a real list does not prove an integer result', () => {
+    declines(`
+type alias poly = list<integer>
+function sample(n: integer) -> poly { [n, n/2] }`,
+      /body of .*sample.* is not .*list<integer>/);
+  });
+});
+
+describe('named record parameters (CE-3232)', () => {
+  test('uses the layout at each call, including reordered fields', () => {
+    agrees(`
+type alias P = record{a: real, b: real}
+function diff(p: P) -> real { p.a - p.b }
+function sample(n: integer) { (diff({a:n,b:2}), diff({b:n,a:1})) }`);
+  });
+
+  test('requires proof of the declared fields', () => {
+    declines(`
+type alias P = record{a: real, b: real}
+function diff(p: P) -> real { p.a - p.b }
+function indirect(t: any) { diff(t) }
+function sample(n: integer) { indirect({a:n,b:2}) }`,
+      /parameter .* is not a scalar/);
+  });
+});
+
+describe('numeric rows at whole bindings (CE-3268)', () => {
+  test('indexes ragged rows at a list parameter', () => {
+    agrees(`
+function heads(a: list) { [a[i][1] for i in 1..length(a)] }
+function sample(n: integer) { heads([[n,2],[3]]) }`);
+  });
+
+  test('specializes an untyped map for integer and real rows', () => {
+    agrees(`
+function sums(a) { map(p => sum(p), a) }
+function sample(n: integer) { (sums([[n,2],[3]]), sums([[n],[2,0.5]])) }`);
+  });
+
+  test('counts changes of sign along a polynomial chain', () => {
+    agrees(`
+type alias poly = list<number>
+peval(p: poly, a) = fold((acc, c) => acc * a + c, 0, reverse(p))
+function signChanges(chain, a) -> integer {
+  let signs = filter(map(p => sign(peval(p, a)), chain), s => s != 0)
+  count(1..length(signs) - 1, k => signs[k] != signs[k + 1])
+}
+function sample(n: integer) { signChanges([[-1,0,1],[0,2],[1]], n) }`);
+  });
+
+  test('combines stage vectors into a copy of the initial state', () => {
+    agrees(`
+function combine(y, h, w: list, ks: list) {
+  let r = y
+  for i in 1..length(w) { if w[i] != 0 { r = r + h * w[i] * ks[i] } }
+  r
+}
+function sample(n: integer) { combine([1.25,n], 0.5, [1,2], [[1,2],[3,4]]) }`);
+  });
+
+  test('a nonnumeric row cannot supply the cell type', () => {
+    declines(`
+function heads(a: list) { [a[i][1] for i in 1..length(a)] }
+function sample(n: integer) { heads([[n,2],["a"]]) }`, /a list is required/);
+  });
+
+  test('a copy and a constant read retain the positional layout', () => {
+    agrees(`
+function pack(a: list) { (a, a[1]) }
+function sample(n: integer) { pack([[n,2],[3]]) }`);
+  });
+
+  test('ragged rows cannot establish a matrix width', () => {
+    declines(`
+function flip(a: list) { transpose(a) }
+function sample(n: integer) { flip([[n,2],[3]]) }`, /Transpose/);
+  });
+});
+
+describe('alias layouts inside function signatures (CE-3240)', () => {
+  test('returns a chain whose rows retain a polynomial alias', () => {
+    agrees(`
+type alias poly = list<number>
+function chain(p: poly, k: integer) -> list<poly> { [p, take(p,k)] }
+function sample(n: integer) { chain([n,2.5],n) }`);
+  });
+
+  test('keeps the argument width for a cross product', () => {
+    agrees(`
+type alias vec3 = list<real>
+function normal(r: vec3, v: vec3) { cross(r,v) }
+function sample(n: integer) { normal([n,2,3], [4,5,6]) }`);
   });
 });

@@ -603,7 +603,7 @@ export function lower(
   }
 }
 
-/** `lowerOnce()`, again with one more list local on the real lane at each
+/** `lowerOnce()`, again with one more local on the real lane at each
  *  `WidenList`, with the `Listed` of the values tracked after a
  *  `NeedsListed`, and with a call of a function being lowered taken as
  *  `effectful` after another decline of a lowering that took such a call
@@ -614,7 +614,8 @@ function lowerWide(
   root: Expression,
   rows: readonly OperatorRow[],
   options: LowerOptions,
-  strings: StringConstants
+  strings: StringConstants,
+  tryIntegers = options.javascript === true
 ): Program {
   // Each retry widens one more declaration; past `MAX_WIDENED` (a bound on
   // the retries, each a whole lowering) the program declines.
@@ -642,6 +643,7 @@ function lowerWide(
         wide,
         marked,
         strings,
+        tryIntegers,
         track,
         assumption
       );
@@ -669,7 +671,12 @@ function lowerWide(
         wide.has(error.declaration) ||
         (error.marked && marked.has(error.declaration)) ||
         wide.size + marked.size >= MAX_WIDENED
-      )
+      ) {
+        // Scalar trials share the retry budget with lists and records.
+        // A program with many real accumulators could already compile
+        // before those trials. Give it the original budget without them.
+        if (tryIntegers)
+          return lowerWide(root, rows, options, strings, false);
         throw (
           first ??
           new Decline(
@@ -680,6 +687,7 @@ function lowerWide(
             error.expr
           )
         );
+      }
       (error.marked ? marked : wide).add(error.declaration);
     }
   }
@@ -732,6 +740,7 @@ function lowerOnce(
   wide: ReadonlySet<Expression>,
   marked: ReadonlySet<Expression>,
   strings: StringConstants,
+  tryIntegers: boolean,
   trackListed = false,
   assumption?: EffectAssumption
 ): Program {
@@ -8234,17 +8243,17 @@ function lowerOnce(
     s: Expression,
     p: Expression,
     x: Expression | V
-  ): [string, V, Expression | undefined][] => {
+  ): [string, V, Expression | undefined, Expression][] => {
     if (interval) decline(s, 'a destructuring pattern in the interval mode');
     const names = patternNames(p);
     const twice = names.find((n, k) => names.indexOf(n) !== k);
     if (twice !== undefined) decline(s, `a pattern that names ${twice} twice`);
-    const out: [string, V, Expression | undefined][] = [];
+    const out: [string, V, Expression | undefined, Expression][] = [];
     const bind = (q: Expression, y: Expression | V): void => {
       if (isSymbol(q)) {
         const v = typeof y === 'number' ? y : value(y)!;
         if (q.symbol !== '_')
-          out.push([q.symbol, v, typeof y === 'number' ? undefined : y]);
+          out.push([q.symbol, v, typeof y === 'number' ? undefined : y, q]);
         return;
       }
       if (!isFunction(q, 'Tuple'))
@@ -8324,7 +8333,8 @@ function lowerOnce(
         v: V,
         x: Expression | undefined,
         typeName: string,
-        constant: Expression | undefined
+        constant: Expression | undefined,
+        declaration = s
       ): void => {
         if (type(v).shape.length > 0) {
           if (typeName !== 'unknown')
@@ -8384,17 +8394,24 @@ function lowerOnce(
           frame.names.set(n, { v, role: 'constant' });
           return void (result = v);
         }
-        // With no type, a number is a real: a later write of a real to
-        // `let t = 0` is valid. An integer stays one in the bigint mode,
-        // and where a later read has an integer engine type (its type
-        // after every write) and no `Power` follows (`readType()`): a
-        // write that is not an integer then declines (`local()`).
+        // On JavaScript try the initializer's integer lane. Every write
+        // must preserve it, including both arms of a join and every loop
+        // pass. A real write restarts lowering from the declaration, so
+        // earlier reads and calls see the wider lane too (CE-3230).
+        const inferInteger =
+          tryIntegers &&
+          javascript &&
+          typeName === 'unknown' &&
+          type(v).lane === 'integer' &&
+          !wide.has(declaration);
         const lane: Lane =
           typeName !== 'unknown'
             ? (typeName as Lane)
             : bigint ||
+                inferInteger ||
                 !isSubLane(type(v).lane, 'real') ||
-                (type(v).lane === 'integer' &&
+                ((!javascript || !tryIntegers) &&
+                  type(v).lane === 'integer' &&
                   isSubtype(readType(e.ops.slice(i), n), 'integer'))
               ? type(v).lane
               : 'real';
@@ -8423,6 +8440,7 @@ function lowerOnce(
         frame.names.set(n, {
           v: result,
           lane,
+          integerDeclaration: inferInteger ? declaration : undefined,
           role: isSymbol(constant, 'True') ? 'constant' : 'local',
           exact: unwritten && x !== undefined ? literalNumber(x) : undefined,
           ...(colorLocal
@@ -8482,13 +8500,13 @@ function lowerOnce(
             // one does not fit.
             if (typeName !== 'unknown')
               decline(s, 'a destructuring declaration that states a type');
-            for (const [n, v, x] of destructure(s, pattern, value)) {
+            for (const [n, v, x, declaration] of destructure(s, pattern, value)) {
               if (
                 type(v).shape.length > 0 &&
                 e.ops.slice(i + 1).some((y) => facts(y).writes.has(n))
               )
                 decline(s, `a list or a point ${n} that the block writes`);
-              bindLocal(s, i, n, v, x, typeName, constant);
+              bindLocal(s, i, n, v, x, typeName, constant, declaration);
             }
             return void (result = undefined);
           }
@@ -8700,8 +8718,10 @@ function lowerOnce(
           if (rebuilt && (!scalarLocal || type(v).shape.length > 0)) {
             if (isSymbol(constant, 'True'))
               decline(s, 'a write to a constant list local');
+            const proof = cx.heldParams.has(v) ? type(v).proven : undefined;
             if (
               typeName === 'unknown' &&
+              !(typeof proof === 'object' && proof.kind === 'list') &&
               (!value.type.matches('list') || value.type.matches('range'))
             )
               decline(

@@ -464,9 +464,13 @@ before the list, read from the argument. A list element of type `unknown` or
 A `Declare` in a `Block` has a value, positional or in its attributes
 (`Declare(t, {value: 0})`; a declaration with no value is an error of the
 canonical form), and a type `real`, `integer` or `boolean`, as a string or a
-symbol; with the type `unknown`, or none, the local is a real (a boolean for a
-boolean value), as the interpreter admits a real write to `let t = 0`. The
-attribute `constant` (`Declare(K, {value: 240, constant: True})`) makes a local
+symbol. With no type or `unknown`, a boolean stays boolean. On JavaScript
+an integer initializer starts an integer trial (CE-3230). The same binding
+supplies each loop parameter and both arms of a branch. A real write in
+`writtenScalar()` throws `WidenList` to lower the program again with that
+binding real from the start. The key is the declaration, or the individual
+name in a pattern. At the retry limit `lowerWide()` falls back to the
+`readType()` rule used on other targets. The attribute `constant` (`Declare(K, {value: 240, constant: True})`) makes a local
 that an `Assign` does not write: such an `Assign` declines, as the interpreter
 refuses it. Another attribute declines. A local of no stated type whose value is
 a list or a tuple (`Declare(H, {value: Comprehension(…)})`) is that value; an
@@ -1035,6 +1039,11 @@ typed parameter of `Apply`, which binds its argument whole as a parameter of a
 user function does. An element type `number` is a real, except in the mode
 `complex` (`rowsElementLane()` with `wide`). A parameter of a user function
 whose type states no lane (`g: list`, or no type: `point` of `signatureTypes()`)
+can take a nonempty numeric list of rows before the literal becomes a
+record of unequal widths. `readsRows()` selects this layout for a map or
+a dynamic index. A copy or constant projection keeps the positional
+layout. The specialization key includes the element
+lane for these open bindings (CE-3268). The parameter
 is of the lane when the argument of its first call is (`rowsAt()` of
 `lower-functions.ts`, where the interpreter binds the argument whole), with the
 lane of the elements of that argument; such a name has no type of rows, so the
@@ -4699,8 +4708,9 @@ tuple, the discharges of `absent()`.
   `-> collection`) is replaced by the static type of the body when that type is
   narrower (`bodyResult()`; CE-2716): `-> tuple` over the body `(t, 2 * t)` is
   the point `tuple<real, real>`. On JavaScript, `define()` checks the lowered
-  value against a plain `-> real` and retains a proved integer lane if no
-  recursive call depends on the declaration. Both use a JS number. An open
+  value against a plain `-> real` or an inferred real result and retains
+  a proved scalar integer lane if no recursive call depends on the result
+  (CE-3264). Both use a JS number. An open
   result also accepts a numeric matrix with a fixed inner dimension or a flat
   string list. An explicit string list goes through the usual list length and
   lane checks. In the `bigint` mode, a declared `-> real` or `-> complex` over a
@@ -4811,8 +4821,10 @@ tuple, the discharges of `absent()`.
   constant key, and a number read so, given to a parameter of type `any`, keeps
   its lane (`held()`), so a test of its type is decided by the lane as for a
   field itself. `Element` of a string in a `List` literal of strings is the `Or`
-  of `Equal`s (`search()` of `lower-lists.ts`). A parameter of a `record` type
-  declines ("not a scalar"). As the result of the code a dictionary is an object
+  of `Equal`s (`search()` of `lower-lists.ts`). A structural record parameter,
+  including a transparent alias, accepts a dictionary whose static type
+  proves the fields. The specialization keeps their order (CE-3232).
+  As the result of the code a dictionary is an object
   of its keys, and at a function of the host it is the engine's dictionary of
   its keys (`boxValue()` of `print-js.ts`). The values of a dictionary are nodes
   of the program (`readers` of `lower.ts`, with the dictionary as their reader),

@@ -2,6 +2,16 @@
 
 ### Behavior Changes
 
+- **JavaScript compilation accepts more functions with type aliases**
+  (CE-3240, CE-3232). With `type alias poly = list<number>`,
+  `function pass(p: poly) -> poly { p }` now compiles as it did with
+  `-> list<number>`. An inferred result can keep the alias too. A
+  record parameter can use an alias when the argument proves its fields.
+- **Numeric rows can supply their element type at a function call**
+  (CE-3268). With `function sums(a) { map(p => sum(p), a) }`,
+  `sums([[1,2],[3]])` now compiles to JavaScript and gives `[3,3]`.
+  Previously the parameter needed an explicit nested list type.
+
 - **`0^0` is `1`** (CE-3146). A finite base to the power 0 is `1`, the base 0
   included, on every route: canonicalization, `evaluate()`, `.N()`,
   `simplify()`, a list (`[0, 1, 2]^0` is `[1, 1, 1]`), `Mod`, and every compile
@@ -157,6 +167,15 @@
   function or the variable of a `for` loop, which are replaced by their value.
 
 ### Resolved Issues
+
+- **JavaScript compilation keeps integer loop counters and helper results**
+  (CE-3230, CE-3264). A counter initialized with `let x = 0` can supply an
+  integer result when every assignment preserves the integer. A helper
+  returning `length(p) - 1` can supply an integer argument without a result
+  annotation.
+- **JavaScript compilation specializes an unannotated factor** (CE-3266).
+  In `scale(p: poly, c) = trim(p * c)`, the compiler can use a numeric
+  argument for `c` and still bind a list whole at another call.
 
 - **Epsil: a call of a local function in a comprehension that a function
   returns gives no "Unknown function" warning** (CE-3130). With

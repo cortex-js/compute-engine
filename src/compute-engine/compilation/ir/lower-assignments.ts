@@ -32,7 +32,7 @@ import {
   typeMismatch,
   WidenList,
   type Binding,
-  type Decline,
+  Decline,
   type Fn,
   type Lowering,
   type LowerOptions,
@@ -181,6 +181,22 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       e,
       'a write other than `=` of one name to a local declared with a union type (`real | string`)'
     );
+
+  // Check every scalar write before updating the binding, including
+  // intermediate writes that a subsequent assignment overwrites.
+  const writtenScalar = (e: Fn, v: V, binding: Binding): V => {
+    try {
+      return local(e, v, binding.lane!);
+    } catch (error) {
+      if (
+        !(error instanceof Decline) ||
+        binding.integerDeclaration === undefined ||
+        type(v).lane !== 'real'
+      )
+        throw error;
+      throw new WidenList(error, binding.integerDeclaration);
+    }
+  };
 
   const assign = (e: Fn, want: boolean): V | undefined => {
     const name = e.ops[0];
@@ -376,7 +392,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       // The value of the write can be a sum: a statement gives none.
       return want ? x : undefined;
     }
-    const v = local(e, scalar(e.ops[1]), binding.lane!);
+    const v = writtenScalar(e, scalar(e.ops[1]), binding);
     binding.v = v;
     stageWrite(name, binding);
     return v;
@@ -410,7 +426,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         );
     });
     if (bindings.some((x) => x.sum !== undefined)) sumWrite(e);
-    const vs = values.ops.map((x, k) => local(e, scalar(x), bindings[k].lane!));
+    const vs = values.ops.map((x, k) => writtenScalar(e, scalar(x), bindings[k]));
     bindings.forEach((x, k) => {
       x.v = vs[k];
       stageWrite(names.ops[k], x);
@@ -472,10 +488,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     const binding = writable(e, target);
     if (binding.sum !== undefined) sumWrite(e);
     const before = binding.v;
-    const v = local(
+    const v = writtenScalar(
       e,
       apply(e, 'Add', [before, scalar(increment)]),
-      binding.lane!
+      binding
     );
     binding.v = v;
     stageWrite(target, binding);

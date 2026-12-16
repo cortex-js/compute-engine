@@ -9,9 +9,9 @@
  * interpreter's.
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil.js';
 
 function run(
   program: string,
@@ -136,5 +136,95 @@ function g(x: real) -> real {
 }`);
     expect(r.expected).toBe(4);
     expect(r.error).toMatch(/Could not compile/);
+  });
+});
+
+describe('inferred numeric types at JavaScript calls', () => {
+  function engine(source: string) {
+    const ce = new ComputeEngine();
+    ce.jit = 'off';
+    expect(executeEpsil(ce, source).diagnostics).toEqual([]);
+    return ce;
+  }
+
+  const degree = `type alias poly = list<number>
+degree(p: poly) = length(p)-1
+shift(k: integer) = k+1`;
+
+  test('CE-3264: the difference of two inferred degrees is an integer', () => {
+    const ce = engine(`${degree}
+function ff(p: poly, q: poly) {
+  let r = p
+  while degree(r) > degree(q) { r = q }
+  shift(degree(r)-degree(q))
+}`);
+    ce.declare('P', 'list<number>');
+    const f = compile(ce.box(['ff', 'P', ['List', 1]]), { fallback: false });
+    for (const P of [[], [1], [1,2]])
+      expect(f.run!({ P })).toBe(
+        ce.box(['ff', ['List', ...P], ['List', 1]]).evaluate().re
+      );
+  });
+
+  test('CE-3264: a real arm prevents an integer result even when untaken', () => {
+    const ce = engine(`${degree}
+maybe(p: poly) = if length(p)>0 { degree(p) } else { 0.5 }
+function ff(p: poly) { shift(maybe(p)) }`);
+    ce.declare('P', 'list<number>');
+    expect(() => compile(ce.box(['ff', 'P']), { fallback: false }))
+      .toThrow(/an argument of `shift` that is not `integer`/);
+  });
+
+  const scale = `type alias poly = list<number>
+function trim(p: poly) -> list<number> { p }
+scale(p: poly, c) = trim(p*c)`;
+
+  test.each(['2', 'n/2', '[n,n+1]'])(
+    'CE-3266: specialize scale for %s and a whole list in either order',
+    (factor) => {
+      const a = `scale([1,2],${factor})`;
+      const b = 'scale([1,2],[n+1,n])';
+      for (const [first, second] of [[a, b], [b, a]]) {
+        const ce = engine(`${scale}
+function ff(n: integer) { ${first}[1] + ${second}[2] }`);
+        ce.declare('N', 'integer');
+        const f = compile(ce.box(['ff', 'N']), { fallback: false });
+        for (const N of [1, 4])
+          expect(f.run!({ N })).toBe(ce.box(['ff', N]).evaluate().re);
+      }
+    }
+  );
+
+  test('CE-3266: a named call and Apply bind the same scalar or list', () => {
+    const ce = engine(scale);
+    for (const factor of [2, ['List', 3, 4]]) {
+      const literal = [
+        'Function',
+        ['trim', ['Multiply', 'p', 'c']],
+        ['Typed', 'p', "'list<number>'"],
+        'c',
+      ];
+      for (const head of ['scale', literal]) {
+        const call = ce.box(['Apply', head, ['List', 1, 2], factor] as never);
+        expect(compile(call, { fallback: false }).run!({})).toEqual(
+          [...call.evaluate().each()].map((x) => x.re)
+        );
+      }
+    }
+  });
+
+  test('CE-3266: an explicit scalar parameter still rejects a list', () => {
+    const ce = engine(scale.replace('p: poly, c)', 'p: poly, c: integer)'));
+    const call = ce.box(['scale', ['List', 1, 2], ['List', 3, 4]]);
+    expect(() => compile(call, { fallback: false })).toThrow(/static type error/);
+  });
+
+  test('CE-3266: a list remains whole when its length differs', () => {
+    const ce = engine(scale);
+    expect(() =>
+      compile(ce.box(['scale', ['List', 1, 2], ['List', 3, 4, 5]]), {
+        fallback: false,
+      })
+    ).toThrow(/different lengths/);
   });
 });

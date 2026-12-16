@@ -13,7 +13,10 @@ when it compiles. A difference that this list does not name is a defect.
 
 - The precision of the target: `f32` arithmetic on `glsl`, a
   different order of summation, a different library routine for `Sin`,
-  `Exp` or `Gamma`.
+  `Exp` or `Gamma`. Rounding can change the outcome of an exact zero
+  test and even the shape of a result (CE-3254). In polynomial division
+  the exact coefficients 8/9 and −8/9 cancel, but their computed sum
+  can be nonzero. Use the interpreter for exact polynomial GCDs.
 - A value where the interpreter stops at `ce.iterationLimit`. With no
   `iterationBudget`, a compiled `Loop` counts no passes and gives its value
   where the interpreter throws `iteration-limit-exceeded` (see "A limit on
@@ -1672,6 +1675,10 @@ gives `4` at `t = 1`. These rules apply:
   holds as an annotation of the parameter. A union that the engine infers
   for a parameter of no stated type (`L` in `(L, n: integer) ↦ Mean(L) + n`)
   types the body only (P1), and the parameter is one of no stated type.
+  On JavaScript this includes a parameter beside an annotated one.
+  In `scale(p: poly, c) = trim(p * c)` the inferred `poly | value`
+  leaves the shape of `c` open. A numeric scalar and a whole list at
+  different calls get distinct copies. An annotation on `c` still applies.
 - The static type of the argument must prove the union, as the interpreter
   checks the argument at the call. `sqrt(t - 5)`, of type `complex`, at
   `v: real | string` declines ("an argument of `inner` of type `complex` for
@@ -2757,6 +2764,17 @@ of numbers of its element type decline; after the write the name holds that
 list of rank 2, which a second call `step(g)` takes as its rows, so
 `g = step(g); g = step(g)` compiles (#638).
 
+On JavaScript, a nonempty literal of numeric rows can also supply the
+element type at a whole binding to `list` or to an unannotated parameter
+when the body maps over the rows or indexes them with a variable
+(CE-3268). A copy or a constant projection can instead keep each row's
+fixed length. For example, `function sums(a) { map(p => sum(p), a) }`
+accepts `sums([[1,2],[3]])`. The compiler distinguishes integer and real
+rows across calls. It does not infer a common width from ragged rows
+or a numeric cell type from a list of pairs. A flat numeric list passed
+whole to an untyped parameter can also initialize a local that is
+reassigned as a list, as in the state vector of an ODE step.
+
 A list of lists of real or integer numbers that the program makes, whose
 rows have a run-time length, is such a value too, on `javascript` outside the
 bigint and interval modes (CE-1736, #638): a `Map` or a `Comprehension` whose
@@ -3818,14 +3836,42 @@ point of two reals. A declared result that states a numeric type (`-> real`,
 `-> list<real>`, `-> tuple<real, real>`) or names a type (`-> Point`) keeps
 its type with two exceptions.
 
-On JavaScript, after checking a plain `-> real` declaration, the compiler
-keeps a scalar integer proved by the lowered body of a nonrecursive
-function. An integer parameter can therefore accept the result of
+On JavaScript, a transparent alias of a list, tuple or record gives
+the same outer layout as its definition (CE-3240). This applies both
+to a written result and to an inferred result that retains the name
+of a parameter type. With `type alias poly = list<number>`, both
+`function pass(p: poly) -> poly { p }` and `function pass(p: poly) { p }`
+return a list. The same applies when the body narrows an open result
+such as `-> collection` to `poly`, or when a result of type `list<poly>`
+contains rows with different lengths. At a vector parameter an alias
+such as `type alias vec3 = list<real>` can keep the length proved by the
+argument, so `cross(r,v)` can use two vectors of length three.
+The body must still satisfy the declared result. Nominal
+types and recursive tree aliases keep their identities.
+
+On JavaScript the compiler keeps a scalar integer proved by the lowered
+body of a nonrecursive function with an inferred result or a checked
+plain `-> real` declaration. For example, `degree(p: list<number>) =
+length(p) - 1` gives an integer, so the difference of two degrees can
+supply an integer shift. Both arms of a conditional must prove the
+integer when the choice is only known at run time. An integer parameter
+can therefore accept the result of
 `function next(n: integer) -> real { n + 1 }`. The public signature stays
 the same. A complex declaration still selects complex arithmetic, so
 `sqrt` of a declared complex result of −1 gives i. An open result such
 as `-> any` can also carry a numeric matrix of fixed width or a flat list
 of strings. A declared `list<string>` still requires string elements.
+
+For a JavaScript local without a type annotation the compiler tries the
+integer lane when the initializer is an integer. A loop carries that
+lane from the first test through the last pass only if every write
+preserves it. This includes both branches, simultaneous assignments and
+`+=`. A real write restarts lowering with that binding on the real lane,
+including earlier uses. Each name in a destructuring declaration can
+widen separately. If the widening budget runs out, the compiler retries
+without these scalar trials. For example, `let x = 0` followed by
+`while x < n { x = x + 1 }` can return an integer. A write of `x / 2`
+does not prove an integer, even when the call runs zero passes.
 
 The `bigint` mode computes no real value. There a
 declared `-> real` (or `-> complex`) over a body of a numeric type states no
@@ -4723,6 +4769,7 @@ declare a local of each element (`let a: real = fig.matrix[1]`).
 
 On JavaScript a structural tuple or record parameter can bind a positional
 tuple or dictionary when the argument's static type proves the declaration.
+A transparent alias of the record uses the same check (CE-3232).
 For example, `function read(r: record{a: integer}) { r.a }` accepts
 `read({a:n})` for integer `n`. The compiler specializes the function for
 the actual field order. An argument typed `any` cannot establish that
