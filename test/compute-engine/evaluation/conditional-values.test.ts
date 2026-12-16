@@ -585,16 +585,18 @@ describe('CONDITIONAL VALUES — Solve emission (Phase 2)', () => {
   it('symbolic a·sin(x) + b = 0 → both branches guarded by |−b/a| ≤ 1', () => {
     const eq = ['Equal', ['Add', ['Multiply', 'a', ['Sin', 'x']], 'b'], 0];
     expect(solveStrings(ce, eq, 'x')).toEqual([
-      'If(|-b / a| <= 1, arcsin(-b / a) + 2pi * ArbitraryInteger(1))',
-      'If(|-b / a| <= 1, -arcsin(-b / a) + pi + 2pi * ArbitraryInteger(1))',
+      // arcsin is odd: the sign of `-b/a` moves out (CE-3116).
+      'If(|-b / a| <= 1, -arcsin(b / a) + 2pi * ArbitraryInteger(1))',
+      'If(|-b / a| <= 1, arcsin(b / a) + pi + 2pi * ArbitraryInteger(1))',
     ]);
   });
 
   it('symbolic a·cos(x) + b = 0 → both branches guarded by |−b/a| ≤ 1', () => {
     const eq = ['Equal', ['Add', ['Multiply', 'a', ['Cos', 'x']], 'b'], 0];
     expect(solveStrings(ce, eq, 'x')).toEqual([
-      'If(|-b / a| <= 1, arccos(-b / a) + 2pi * ArbitraryInteger(1))',
-      'If(|-b / a| <= 1, -arccos(-b / a) + 2pi * ArbitraryInteger(1))',
+      // arccos(-x) = π - arccos(x) moves the sign of `-b/a` out (CE-3116).
+      'If(|-b / a| <= 1, -arccos(b / a) + pi + 2pi * ArbitraryInteger(1))',
+      'If(|-b / a| <= 1, arccos(b / a) + 2pi * ArbitraryInteger(1) - pi)',
     ]);
   });
 
