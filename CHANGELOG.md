@@ -264,6 +264,12 @@
 
 ### Resolved Issues
 
+- **The Laplace transform of a polynomial has a value with a symbolic `s`**
+  (CE-3168). `Integrate(t e^(-s t), (t, 0, Infinity))` gave
+  `If(0 < s, NaN)`, and now gives `If(0 < s, 1/s^2)`. The same is true for
+  each polynomial times `e^(c t)` with a symbolic rate `c`: the integral of
+  `(t + 1) e^(-s t)` from `0` to `Infinity` is `If(0 < s, (1/s + 1)/s)`.
+
 - **`Solve` solves more linear systems with symbolic coefficients**
   (CE-3164). `Solve([c4 == 0, q L^4 + c1 L^3 + c3 == 0, c2 == 0,
   q L^2 + L c1 + c2 == 0], [c1, c2, c3, c4])` stayed unevaluated, and now

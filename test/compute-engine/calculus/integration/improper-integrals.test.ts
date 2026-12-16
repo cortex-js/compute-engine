@@ -83,6 +83,61 @@ describe('IMPROPER INTEGRATION (ROADMAP B3)', () => {
       `x * e^(-x) + e^(-x)`
     ));
 
+  // With a symbolic rate `s`, the leak `e^{(−∞)·s}` is 0 for `s > 0`, and
+  // the polynomial factor left `∞·0`: the Laplace transform of `t` was
+  // `If(0 < s, NaN)` (CE-3168). The limit is taken term by term.
+  test('∫₀^∞ t e^(−st) → 1/s² under 0 < s (CE-3168)', () =>
+    expect(evaluate('\\int_0^\\infty t e^{-st} dt')).toMatchInlineSnapshot(
+      `If(0 < s, s^(-2))`
+    ));
+
+  test('∫₀^∞ t³ e^(−st) → 6/s⁴ under 0 < s (CE-3168)', () =>
+    expect(evaluate('\\int_0^\\infty t^3 e^{-st} dt')).toMatchInlineSnapshot(
+      `If(0 < s, 6 / s^4)`
+    ));
+
+  test('∫₀^∞ (t+1) e^(−st), a sum in a quotient of the antiderivative (CE-3168)', () =>
+    expect(evaluate('\\int_0^\\infty (t+1) e^{-st} dt')).toMatchInlineSnapshot(
+      `If(0 < s, (1 / s + 1) / s)`
+    ));
+
+  test('∫₁^∞ t e^(−st), a finite bound with a nonzero value (CE-3168)', () =>
+    expect(evaluate('\\int_1^\\infty t e^{-st} dt')).toMatchInlineSnapshot(
+      `If(0 < s, e^(-s) / s + e^(-s) / s^2)`
+    ));
+
+  test('∫_{−∞}^0 t e^(st) and ∫₀^∞ t e^(st): the sign of the guard (CE-3168)', () => {
+    expect(evaluate('\\int_{-\\infty}^0 t e^{st} dt')).toMatchInlineSnapshot(
+      `If(0 < s, -(s^(-2)))`
+    );
+    expect(evaluate('\\int_0^\\infty t e^{st} dt')).toMatchInlineSnapshot(
+      `If(0 < -s, s^(-2))`
+    );
+  });
+
+  test('∫_{−∞}^∞ t e^(−st) has no value for any s: unevaluated (CE-3168)', () =>
+    expect(
+      engine.parse('\\int_{-\\infty}^\\infty t e^{-st} dt').evaluate().operator
+    ).toBe('Integrate'));
+
+  test('∫₀^∞ (e^(−st) + e^(2st)) needs s > 0 and s < 0: unevaluated (CE-3168)', () =>
+    expect(
+      engine
+        .parse('\\int_0^\\infty (e^{-st}+e^{2st}) dt')
+        .evaluate().operator
+    ).toBe('Integrate'));
+
+  test('∫₀^∞ t sin(t) e^(−st), a term that is not P(t)·e^(ct), stays unevaluated (CE-3168)', () =>
+    expect(
+      engine.parse('\\int_0^\\infty t \\sin(t) e^{-st} dt').evaluate().operator
+    ).toBe('Integrate'));
+
+  test('∫₀^∞ t e^(−st) at s = 3 agrees with the closed form (CE-3168)', () => {
+    const F = engine.parse('\\int_0^\\infty t e^{-st} dt').evaluate();
+    expect(F.op2.subs({ s: 3 }).N().re).toBeCloseTo(1 / 9, 12);
+    expect(N('\\int_0^\\infty t e^{-3t} dt')).toBeCloseTo(1 / 9, 12);
+  });
+
   // χ²-tail shape (k=5): the antiderivative (an Erf form) needs both Erf(∞)=1
   // and lim_{y→∞} poly·e^{−y/2}=0 at the ∞ endpoint. The built-in
   // antiderivative can't close this integrand (no Erf), so on the shared engine

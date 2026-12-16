@@ -370,14 +370,23 @@ check("parseval basel", sum(1 / n^2, (n, 1, Infinity)), pi^2 / 6)
 // ---------------------------------------------------------------------------
 
 // L{f}(s) = integral from 0 to oo of f(t) e^(-s t) dt. With a symbolic s the
-// integral of t e^(-s t) gives If(0 < s, NaN) (CE-3168), so the transform
-// is evaluated at numeric values of s and compared with the table.
-// workaround: numeric s.
+// transform of a polynomial is a value under the condition 0 < s; it is
+// compared with the table at numeric values of s.
+laplace(f) = integrate(f * exp(-s * t), (t, 0, Infinity))
 laplaceAt(f, sv) = integrate(f * exp(-sv * t), (t, 0, Infinity))
+function atS(F, svals) { map(sv => replaceAll(F, Rule(s, sv)), svals) }
 
 let svals = [2, 3, 5]
-check("laplace 1", map(sv => laplaceAt(1, sv), svals), 1 / svals)
-check("laplace t^2", map(sv => laplaceAt(t^2, sv), svals), 2 / svals^3)
+check("laplace 1", atS(laplace(1), svals), 1 / svals)
+check("laplace t", atS(laplace(t), svals), 1 / svals^2)
+check("laplace t^2", atS(laplace(t^2), svals), 2 / svals^3)
+check(
+  "laplace t^3 + 2t",
+  atS(laplace(t^3 + 2t), svals),
+  6 / svals^4 + 2 / svals^2,
+)
+// The transforms of e^t, sin(2t) and t cos(t) stay unevaluated with a
+// symbolic s: they are evaluated at numeric values of s.
 check("laplace e^t", map(sv => laplaceAt(exp(t), sv), svals), 1 / (svals - 1))
 checkNear("laplace sin 2t at 3", N(laplaceAt(sin(2t), 3)), 2 / 13)
 checkNear("laplace t cos t at 2", N(laplaceAt(t * cos(t), 2)), 3 / 25)
@@ -698,4 +707,4 @@ check(
 check("all checks counted", called, passed + length(failures))
 
 "{passed} passed, {length(failures)} failed"
-// ➔ "108 passed, 0 failed"
+// ➔ "110 passed, 0 failed"

@@ -1492,6 +1492,136 @@ function improperEndpointValue(
   return result.isNaN === true ? undefined : result;
 }
 
+/**
+ * The rates `c` of an expression that is a sum of terms `P(x)·e^{c·x + d}`,
+ * where `x` is `variable`, `P` is a polynomial in `x` and `c`, `d` are free
+ * of `x`, written with any nesting of sums, negations, products and
+ * quotients by a factor free of `x`: `(−e^{−st}/s − e^{−st})/s`. Returns
+ * `undefined` when `expr` is not of this form, or has a term with no
+ * exponential factor (a term free of `x` included).
+ */
+function polyExpRates(
+  expr: Expression,
+  variable: string
+): Expression[] | undefined {
+  if (isFunction(expr, 'Negate')) return polyExpRates(expr.op1, variable);
+  if (isFunction(expr, 'Divide')) {
+    if (expr.op2.has(variable)) return undefined;
+    return polyExpRates(expr.op1, variable);
+  }
+  if (isFunction(expr, 'Add') || isFunction(expr, 'Subtract')) {
+    const rates: Expression[] = [];
+    for (const op of expr.ops) {
+      const r = polyExpRates(op, variable);
+      if (r === undefined) return undefined;
+      rates.push(...r);
+    }
+    return rates;
+  }
+  if (isFunction(expr, 'Multiply')) {
+    let rates: Expression[] | undefined;
+    for (const f of expr.ops) {
+      if (polynomialDegree(f, variable) >= 0) continue;
+      if (rates !== undefined) return undefined;
+      rates = polyExpRates(f, variable);
+      if (rates === undefined) return undefined;
+    }
+    return rates;
+  }
+  if (
+    (isFunction(expr, 'Power') && isSymbol(expr.op1, 'ExponentialE')) ||
+    isFunction(expr, 'Exp')
+  ) {
+    const q = expr.operator === 'Exp' ? expr.op1 : expr.op2;
+    if (polynomialDegree(q, variable) !== 1) return undefined;
+    const coefs = getPolynomialCoefficients(q, variable);
+    if (!coefs || coefs.length !== 2) return undefined;
+    return [coefs[1].evaluate()];
+  }
+  return undefined;
+}
+
+/**
+ * The definite value `F(upper) − F(lower)` of an antiderivative `F` that
+ * is a sum of terms free of `variable` and terms `P(x)·e^{c·x + d}`
+ * (`polyExpRates`), when at least one bound is a signed real infinity.
+ *
+ * At `+∞`, such a term tends to `0` when `Re(c) < 0`, whatever the degree of
+ * `P`, and at `−∞` when `Re(c) > 0`: the value at the infinite bound is the
+ * sum of the terms free of `x`, under the conjunction of these guards. The
+ * substitution of the bound cannot give this value when `c` is symbolic:
+ * the antiderivative `−t·e^{−st}/s − e^{−st}/s²` of `t·e^{−st}` gives
+ * `−∞·e^{(−∞)·s}/s`, and the leak `e^{(−∞)·s}` is `0` for `s > 0`
+ * (`resolveEndpointLeaks`), which leaves `∞·0`. A finite bound is
+ * substituted, and must give a value that holds no infinity.
+ *
+ * Returns `undefined` when `F` is not of this form, when a bound is not a
+ * signed real number or infinity, or when the guards contradict each other
+ * (`∫_{−∞}^{∞} e^{−sx} dx`).
+ */
+function polyExpEndpointValue(
+  antideriv: Expression,
+  variable: string,
+  lower: Expression,
+  upper: Expression,
+  ce: ComputeEngine,
+  numericApproximation: boolean
+): { value: Expression; guard: Expression } | undefined {
+  if (lower.isInfinity !== true && upper.isInfinity !== true) return undefined;
+  // Each term converges when `Re(d) > 0` for its `d` in `decays`.
+  const decays: Expression[] = [];
+  const endpoint = (bound: Expression): Expression | undefined => {
+    if (bound.isInfinity !== true) {
+      const v = antideriv
+        .subs({ [variable]: bound })
+        .evaluate({ numericApproximation });
+      if (!v.isValid || v.isNaN === true || holdsInfinity(v)) return undefined;
+      return v;
+    }
+    const side =
+      bound.isPositive === true ? 1 : bound.isNegative === true ? -1 : 0;
+    if (side === 0) return undefined;
+    const terms = isFunction(antideriv, 'Add') ? antideriv.ops : [antideriv];
+    const constants: Expression[] = [];
+    let decaying = 0;
+    for (const term of terms) {
+      if (!term.has(variable)) {
+        constants.push(term);
+        continue;
+      }
+      const rates = polyExpRates(term, variable);
+      if (rates === undefined) return undefined;
+      decaying += 1;
+      for (const rate of rates) {
+        // `Re(c) < 0` is written `Re(−c) > 0`, the form of the guard of the
+        // leak `e^{(−∞)·s}` (`classifyExpEndpointLeak`): `0 < s`.
+        const decay = side > 0 ? rate.neg() : rate;
+        if (!decays.some((d) => d.isSame(decay))) decays.push(decay);
+      }
+    }
+    if (decaying === 0) return undefined;
+    return ce.function('Add', constants).evaluate({ numericApproximation });
+  };
+  const fUpper = endpoint(upper);
+  if (fUpper === undefined) return undefined;
+  const fLower = endpoint(lower);
+  if (fLower === undefined) return undefined;
+  // `Re(d) > 0` and `Re(e) > 0` hold for no value of the parameters when
+  // `e` is a negative multiple of `d` (`d = s`, `e = −2s`).
+  const opposite = (d: Expression, e: Expression): boolean => {
+    const q = e.div(d).evaluate();
+    return isNumber(q) && q.isNegative === true;
+  };
+  if (decays.some((d) => decays.some((e) => opposite(d, e)))) return undefined;
+  const value = fUpper.sub(fLower).evaluate({ numericApproximation });
+  if (value.isNaN === true || holdsInfinity(value)) return undefined;
+  const guards = decays.map((d) =>
+    ce.function('Greater', [guardRealPart(d, ce), ce.Zero])
+  );
+  const guard = guards.length === 1 ? guards[0] : ce.function('And', guards);
+  return { value, guard };
+}
+
 /** An `Abs(u)` or `Sign(u)` subexpression of an integrand whose argument is
  * a polynomial of degree 1 or 2 in the integration variable, with
  * coefficients free of the variable. The integrand has a kink (or a jump) at
@@ -11016,8 +11146,39 @@ volumes
                 raw = ce.NaN;
               // A NaN result is an unresolved indeterminate, not a leak-free
               // value — fail closed (inert) rather than leak the NaN.
-              const resolved =
+              let resolved =
                 raw.isNaN === true ? null : resolveEndpointLeaks(raw, ce);
+              // A resolved leak can leave an `∞·0` product, which evaluates
+              // to `NaN`: `−∞·e^{(−∞)·s}/s` for `∫₀^∞ t·e^{−st} dt`. The
+              // limit of a polynomial times an exponential is then taken
+              // term by term (`polyExpEndpointValue`).
+              let resolvedValue =
+                resolved === null || isSymbol(resolved.guard, 'True')
+                  ? undefined
+                  : resolved.value.evaluate({ numericApproximation });
+              if (
+                noValue === undefined &&
+                (resolved === null || resolvedValue?.isNaN === true)
+              ) {
+                const viaTerms = polyExpEndpointValue(
+                  antideriv,
+                  variable,
+                  lower,
+                  upper,
+                  ce,
+                  numericApproximation ?? false
+                );
+                if (viaTerms !== undefined) {
+                  resolved = viaTerms;
+                  raw = viaTerms.value;
+                  resolvedValue = viaTerms.value;
+                } else if (resolvedValue?.isNaN === true) {
+                  // Still `NaN`: no value, as an unresolvable leak is. The
+                  // bounded definite reduction can still give the value.
+                  resolved = null;
+                  resolvedValue = undefined;
+                }
+              }
               const lostExactness =
                 !numericApproximation &&
                 exactExpression(integrand) &&
@@ -11077,7 +11238,8 @@ volumes
                     ? null
                     : conditionalValue(
                         ce,
-                        resolved.value.evaluate({ numericApproximation }),
+                        resolvedValue ??
+                          resolved.value.evaluate({ numericApproximation }),
                         resolved.guard
                       );
                 expr =
