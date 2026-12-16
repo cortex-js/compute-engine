@@ -4808,6 +4808,7 @@ const INTEGER_DOMAINS: Readonly<Record<string, [index: number, min?: number, max
   Sigma0: [[0]],
   // A rational base or exponent has a value (`PowerMod(1/2, 2, 7)` is 2).
   PowerMod: [[2, 1]],
+  ModularInverse: [[0, -Infinity], [1]],
 };
 
 /** Decline `e`, a call of an operator of `INTEGER_DOMAINS`, when a literal

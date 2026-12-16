@@ -1,13 +1,13 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { compile } from '../../../src/compile';
-import { CancellationError } from '../../../src/common/interruptible';
-import { _withIrProfileTestExtension } from '../../../src/compute-engine/compilation/ir/adapter';
-import { implicitCompile } from '../../../src/compute-engine/implicit-compile';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { compile } from '../../../src/compile.js';
+import { CancellationError } from '../../../src/common/interruptible.js';
+import { _withIrProfileTestExtension } from '../../../src/compute-engine/compilation/ir/adapter.js';
+import { implicitCompile } from '../../../src/compute-engine/implicit-compile.js';
 import type {
   CompilationResult,
   CompileDiagnostic,
-} from '../../../src/compute-engine/compilation/types';
-import type { Expression } from '../../../src/compute-engine/global-types';
+} from '../../../src/compute-engine/compilation/types.js';
+import type { Expression } from '../../../src/compute-engine/global-types.js';
 import {
   COMPLEX_FUNCTIONS,
   createJavaScriptRuntime,
@@ -17,21 +17,21 @@ import {
   REAL_FUNCTIONS,
   RUNTIME_VERSION,
   type StoredJavaScript,
-} from '../../../src/compute-engine/compilation/javascript-runtime';
-import { JS } from '../../../src/compute-engine/compilation/ir/print-js';
+} from '../../../src/compute-engine/compilation/javascript-runtime.js';
+import { JS, runtimeOf } from '../../../src/compute-engine/compilation/ir/print-js.js';
 import {
   compileSlice,
   sliceProgram,
-} from '../../../src/compute-engine/compilation/ir';
-import { ALL_PASSES } from '../../../src/compute-engine/compilation/ir/passes';
-import { rangeCount } from '../../../src/compute-engine/numerics/range-count';
+} from '../../../src/compute-engine/compilation/ir/index.js';
+import { ALL_PASSES } from '../../../src/compute-engine/compilation/ir/passes.js';
+import { rangeCount } from '../../../src/compute-engine/numerics/range-count.js';
 import {
   agrees,
   interpret,
   makeEngine,
   pointsFor,
   PROGRAMS,
-} from '../ir-slice-oracle';
+} from '../ir-slice-oracle.js';
 
 // The profile `ir` of `compile()` (experimental): the IR compiler of
 // `src/compute-engine/compilation/ir`, selected with `profile: 'ir'` on the
@@ -802,6 +802,14 @@ describe('stored code', () => {
   });
   test('every member of the runtime that the code calls is a member of _SYS', () => {
     const sys = createSysRuntime() as unknown as Record<string, unknown>;
+    // Array helpers belong to the engine that owns the cells.
+    const bound = runtimeOf(ce, undefined, {
+      names: [],
+      refs: [],
+      makers: [],
+      stores: false,
+      cellAccess: true,
+    }) as unknown as Record<string, unknown>;
     const names = new Set<string>();
     const spellings = [
       ...Object.values(JS.ops).map((s) => (typeof s === 'string' ? s : s.text)),
@@ -827,10 +835,11 @@ describe('stored code', () => {
       // `_SYS.hosts` and `_SYS.arrays` are: code that calls it is not stored.
       // So is `_SYS.slots`, the record of compiled code (CE-1988).
       if (head === 'state' || head === 'slots') continue;
+      const entry = head === 'arrays' ? bound[head] : sys[head];
       const value =
         member === undefined
-          ? sys[head]
-          : (sys[head] as Record<string, unknown>)[member];
+          ? entry
+          : (entry as Record<string, unknown>)[member];
       expect([path, typeof value]).toEqual([path, 'function']);
     }
     // `_SYS.ir` holds the functions that the folds compute.

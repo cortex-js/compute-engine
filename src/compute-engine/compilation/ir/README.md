@@ -477,7 +477,11 @@ A `Declare` in a `Block` has a value, positional or in its attributes
 (`Declare(t, {value: 0})`; a declaration with no value is an error of the
 canonical form), and a type `real`, `integer` or `boolean`, as a string or a
 symbol. With no type or `unknown`, a boolean stays boolean. On JavaScript
-an integer initializer starts an integer trial (CE-3230). The same binding
+an integer initializer starts an integer trial (CE-3230). In the rest
+of a loop body after the negated parity test would break, `evenOnPass`
+identifies the tested SSA value. For that value `isHalving` recognizes
+division by two or multiplication by the exact half. The identity
+`floor` on this quotient gives it the integer lane. The same binding
 supplies each loop parameter and both arms of a branch. A real write in
 `writtenScalar()` throws `WidenList` to lower the program again with that
 binding real from the start. The key is the declaration, or the individual
@@ -5263,7 +5267,13 @@ How an array reaches the code (`lower-arrays.ts`, `adapter.ts`):
 - `ArrayFrom`: a call of `_SYS.arrays.make[k]`, which evaluates the engine's
   `ArrayFrom` with the binding of the node.
 
-A read is `+a._cells[i > 0 ? i - 1 : a._cells.length + i]`: outside the cells a
+A local `ArrayFrom` with the literal type `"integer"` and an integer
+list or repeated integer uses expression cells. The effectful operations
+`arr.get.boxed` and `arr.set.boxed` call the engine's `_read` and
+`_store`. The latter owns version and state changes, so these stores
+need no bulk notification. An input of this type still declines.
+
+For machine cells a read is `+a._cells[i > 0 ? i - 1 : a._cells.length + i]`: outside the cells a
 typed array gives `undefined`, and the unary plus makes it `NaN`, the
 interpreter's value. A store is `(a._version++, a._cells[…] = v)`, with no range
 test. A tuple cell is four bytes at `4k` to `4k + 3`: the read of one field is

@@ -2003,6 +2003,10 @@ function lowerOnce(
         return out;
       }
       const out = b.op(signature[2], operands, t);
+      // An even integer divided by two is still an integer. Floor is
+      // the identity here and gives the result its integer IR type.
+      if (even !== undefined && isHalving(node, signature[2], operands, even))
+        return b.op('floor', [out], scalarType('integer'));
       return tuple === undefined
         ? out
         : keep(tuple, out, t.shape.length - type(tuple).shape.length);
@@ -2296,7 +2300,13 @@ function lowerOnce(
     // A second index after a gather of numbers reads the gathered list.
     // Leave the array to that lowering: constructing it here as well would
     // repeat its allocation and any effects in its source.
-    if (component && typeof cells === 'object' && !cells.tuple && !cells.color)
+    // Expression cells have no tuple or color component either. Their
+    // construction can still compile for a local integer array.
+    if (
+      component &&
+      cells !== undefined &&
+      (typeof cells === 'string' || (!cells.tuple && !cells.color))
+    )
       return undefined;
     let array = cells !== undefined;
     if (!array && isSymbol(x)) {
@@ -5172,6 +5182,53 @@ function lowerOnce(
       nv.radical === 1
       ? [BigInt(nv.rational[0]), BigInt(nv.rational[1])]
       : undefined;
+  };
+
+  // The SSA value proved even on the current path through a loop body.
+  // A write, a shadowing declaration or a nested loop that carries the
+  // local supplies a different value. No fact attaches to the name.
+  let even: V | undefined;
+
+  /** Epsil lowers while to a break on the negated test. When SKIP is
+   *  false, a branch that sets it to true was not taken. Read the actual
+   *  IR operations so a user definition cannot establish the proof. */
+  const evenOnPass = (skip: V): V | undefined => {
+    if (!javascript || options.mode === 'complex') return;
+    const jump = b.producers.get(skip);
+    if (jump?.k !== 'if') return;
+    const slot = jump.outs.indexOf(skip);
+    if (b.constants.get(jump.then.yields[slot]) !== true) return;
+    const not = b.defs.get(jump.cond);
+    if (not?.op !== 'not') return;
+    const eq = b.defs.get(not.args[0]);
+    if (
+      eq?.op !== 'eq' ||
+      type(eq.args[1]).lane !== 'integer' ||
+      b.constants.get(eq.args[1]) !== 0
+    )
+      return;
+    const mod = b.defs.get(eq.args[0]);
+    if (mod?.op !== 'mod.int' || b.constants.get(mod.args[1]) !== 2) return;
+    const x = mod.args[0];
+    if (type(x).shape.length === 0) return x;
+  };
+
+  /** The canonical product by the exact rational 1/2, or a division
+   *  that kept its literal divisor. */
+  const isHalving = (node: Expression, op: string, args: V[], x: V) => {
+    if (!isFunction(node) || node.nops !== 2) return false;
+    if (op === 'div' && node.operator === 'Divide')
+      return (
+        args[0] === x &&
+        b.constants.get(args[1]) === 2 &&
+        isNumber(node.ops[1]) &&
+        node.ops[1].isSame(2)
+      );
+    if (op !== 'mul' || node.operator !== 'Multiply') return false;
+    const i = args.indexOf(x);
+    if (i < 0 || b.constants.get(args[1 - i]) !== 0.5) return false;
+    const half = rational(node.ops[1 - i]);
+    return half?.[0] === 1n && half[1] === 2n;
   };
 
   /** The bigint mode: `(a − Mod(a, c)) / c` is `⌊a/c⌋`, the floor division
@@ -8913,7 +8970,16 @@ function lowerOnce(
             continue;
           if (b.constants.get(skip.v) !== true) {
             if (want) decline(e, 'a value after a `Break` or a `Continue`');
-            const rest = () => (statements(i + 1), undefined);
+            const rest = () => {
+              const outer = even;
+              even = evenOnPass(skip.v) ?? outer;
+              try {
+                statements(i + 1);
+              } finally {
+                even = outer;
+              }
+              return undefined;
+            };
             branch(e, skip.v, () => undefined, rest, false);
           }
           return;

@@ -165,7 +165,7 @@ when it compiles. A difference that this list does not name is a defect.
   input left out, or for an error that the static type does not show.
   "Shapes are settled at compile time" (R5) and "Fail closed" below list
   these cases.
-- A store to a cell of a mutable array that the interpreter refuses
+- A store to a machine cell of a mutable array that the interpreter refuses
   ("Arrays" below). A store at an index that is 0, not an integer or out of
   range writes nothing, where the interpreter gives `out-of-range`. A store
   of a value outside the cell type writes what JavaScript writes in the
@@ -202,6 +202,7 @@ once, or an issue file.
 One line each: the target, the program, the compiled value, the
 interpreter's value. A line is removed when the case declines or is fixed.
 
+- `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
 - `javascript` and `glsl` (crafted): `Root(x, n)` at `x = 0` with an
   infinite `n` gives `1` (it computes `x^(1/n)`, which is `0^0`); the
   interpreter gives `NaN`.
@@ -3110,8 +3111,13 @@ beyond that range instead of answering for the double: compiled
 width from 0 through 1,000,000 (CE-3258). The result contains the
 least significant digits of the absolute value, padded on the left
 with zeros. An invalid literal width declines and an invalid computed
-width throws. `PowerMod` computes on `bigint` values, so only its operands, not
-its intermediate products, must be safe integers. `PrimePi` and
+width throws. `PowerMod` and `ModularInverse` compute on `bigint` values.
+Only the operands must be safe integers. `ModularInverse` accepts a
+coefficient on the real lane and checks its value. The residue follows
+the sign of the modulus. A fractional literal or a literal zero modulus
+declines. A computed operand outside the domain or a pair with no
+inverse throws a `RangeError`. A `NaN` coefficient could keep polynomial
+division from reducing the degree of the remainder. `PrimePi` and
 `NthPrime` throw past 20,000,768, where the interpreter gives an error (it
 scans at most 10⁷ odd numbers, checked every 1,024). Where the interpreter
 leaves the call unevaluated (`MoebiusMu(0)`, `NthPrime(0)`,
@@ -3941,8 +3947,10 @@ preserves it. This includes both branches, simultaneous assignments and
 including earlier uses. Each name in a destructuring declaration can
 widen separately. If the widening budget runs out, the compiler retries
 without these scalar trials. For example, `let x = 0` followed by
-`while x < n { x = x + 1 }` can return an integer. A write of `x / 2`
-does not prove an integer, even when the call runs zero passes.
+`while x < n { x = x + 1 }` can return an integer. In the default JavaScript
+mode, the test in `while x % 2 == 0 { x = x / 2 }` proves that the
+quotient is an integer. The proof applies to the tested value only.
+An unguarded division can widen the local even on a call with no passes.
 
 The `bigint` mode computes no real value. There a
 declared `-> real` (or `-> complex`) over a body of a numeric type states no
@@ -5634,7 +5642,15 @@ array input is read on GLSL ("Arrays" below).
 A mutable array (`array<T>`, `docs/plans/2026-11-25-mutable-arrays-spec.md`)
 whose cells are machine cells compiles on `javascript`, in the default mode.
 Machine cells are a bounded integer type (`integer<0..255>`), `real`, a
-tuple of four bytes, and `color`; an array of any other cell type declines.
+tuple of four bytes, and `color`.
+
+JavaScript also compiles `ArrayFrom(xs, "integer")` when `xs` is an
+integer list or a repeated integer. The engine keeps one expression per
+cell. Counts can exceed 32 bits and arithmetic has JavaScript number
+precision. An input or captured `array<integer>` can already contain
+symbolic values and declines. A read of a symbolic cell supplied by a
+host after allocation throws. A rejected store throws. The engine
+reports each effective change as it does in the interpreter.
 
 ```js
 executeEpsil(ce, `let screen = arrayFrom(repeat(0, 64000), "integer<0..255>")
@@ -5648,7 +5664,7 @@ result.run(1);             // writes the cells of the engine's array
 ```
 
 **One storage.** The cells exist once: the interpreter, the code and the
-host read and write the same typed array. `run()` copies no cell. The code
+host share the same array. For machine cells this is a typed array. `run()` copies no cell. The code
 reads the storage and the count from the array at each use, so an exchange
 of two storages (`Swap`, the host's `swapCells()`) between two uses is seen.
 
@@ -5779,7 +5795,7 @@ executeEpsil(ce, 'let dim = (i: integer) => do { let c = px[i]; px[i] = rgb(0.5 
 compile(ce.box('dim').evaluate()).run(1);   // the bytes are 128, 64, 0, 255
 ```
 
-**The values.**
+**The values for machine cells.**
 
 - A read gives the interpreter's value for every index: from 1, from the
   end when negative, `NaN` for an index that is 0, not an integer or out of
@@ -5806,7 +5822,7 @@ last statement of an arm of an `if` that is
 (`do { if t > 1 { for … } }`, `do { if t > 1 { screen[1] = t } }`): `run()`
 gives `NaN` there too, also when no arm is taken.
 
-**These decline:** an array of expression cells, and a value typed bare
+**These decline:** other arrays of expression cells, and a value typed bare
 `array`; an array as the result of the code, alone or in a record or a
 list; a host call whose result is an array; a read or a store in the body
 of a function literal that is an operand or a value

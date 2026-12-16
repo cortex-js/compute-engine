@@ -365,6 +365,8 @@ export const JS: Syntax = deepFreeze({
     // of the storage; at an index on the real lane (`.r`), one that is not
     // an integer names no cell or byte (`c.length + i` of a fraction can
     // round to an integer).
+    'arr.get.boxed': '_SYS.arrays.readInteger($0, $1)',
+    'arr.set.boxed': '_SYS.arrays.storeInteger($0, $1, $2)',
     'arr.get': '(+$0._cells[$1 > 0 ? $1 - 1 : $0._cells.length + $1])',
     'arr.set':
       '($0._version++, $0._cells[$1 > 0 ? $1 - 1 : $0._cells.length + $1] = $2)',
@@ -1035,6 +1037,19 @@ export function runtimeOf(
     Object.defineProperty(sys, 'arrays', {
       value: Object.freeze({
         refs: Object.freeze([...arrays.refs]),
+        // A host that kept the array at creation can replace a cell with
+        // an unevaluated integer expression. It has no numeric value here.
+        readInteger(a: ArrayInterface, i: number) {
+          const x = a._read(i);
+          if (!isNumber(x))
+            throw new TypeError('Expected a numeric integer cell.');
+          return x.re;
+        },
+        storeInteger(a: ArrayInterface, i: number, x: number) {
+          const error = a._store(i, ce.number(x));
+          if (error !== undefined) throw new Error(error.toString());
+          return x;
+        },
         make: Object.freeze(
           arrays.makers.map((m) => {
             const make = arrayMaker(ce, m);

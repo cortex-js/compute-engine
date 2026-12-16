@@ -78,8 +78,8 @@ export function colorSpaceOfOp(op: string): ColorSpace | undefined {
 }
 
 /** The cells of a value of the lane `array`, a mutable array of the engine
- *  of machine cells (`lower-arrays.ts`, `arrayStorageKind()`): `cell`, its
- *  cell type spelled (`typeToString()` of the engine); `type`, that cell
+ *  of machine cells or a local array of boxed integers (`lower-arrays.ts`):
+ *  `cell`, its cell type spelled (`typeToString()` of the engine); `type`, that cell
  *  type; `layout`, the ordered fields and ranges of a tuple cell; `lane`, the lane of a
  *  cell of one number or of each byte of a tuple cell; `tuple`, for the
  *  tuple cell of four bytes, the head of the value of a cell (the name of
@@ -601,10 +601,11 @@ export type Program = {
  *  the arrays that a value of a name holds (a field of a named tuple),
  *  which the operation `arr.ref` of index `k` reads (`_SYS.arrays.refs`);
  *  `makers`, the constructions `ArrayFrom(xs, type)` that the code asks the
- *  engine for (`_SYS.arrays.make`); `stores`, the program stores to a cell
+ *  engine for (`_SYS.arrays.make`); `stores`, the program writes a machine cell
  *  or exchanges two arrays, so the code advances the store epoch of the
  *  engine and registers one state event before each call of a function of
- *  the host and when `run()` returns or throws; `cellAccess`, the program
+ *  the host and when `run()` returns or throws (boxed integer stores report
+ *  their own state events through `_store()`); `cellAccess`, the program
  *  reads or stores a cell or exchanges two arrays, so the JavaScript code
  *  runs the fetch of a stale array (`markStale()`) that it can reach, at
  *  the points of `arraySync()` of `print-js.ts`. A program that does

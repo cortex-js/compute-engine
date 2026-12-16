@@ -466,10 +466,12 @@ The type of the cells chooses the storage:
 | A tuple of four integers in `0..255` (a pixel)     | Four bytes for each cell         |
 | Any other type                                     | One value for each cell          |
 
-Only an array of machine cells (the first three rows, and `color`) compiles.
-An array of any other cell type, `"integer"` with no bound included, runs in
-the interpreter: give the range of the integers, such as `"integer<-1..1>"`
-for steps of -1, 0 and 1, to get machine cells. An integer cell holds its
+JavaScript compiles machine cells (the first three rows and `color`).
+It also compiles a local array made with `"integer"` from a list of
+integers or a repeated integer. Compiled arithmetic uses JavaScript
+numbers. For an array input, give the range of the integers, such as
+`"integer<-1..1>"` for steps of -1, 0 and 1, to get machine cells.
+In the interpreter an integer cell holds its
 value exactly. A `real` cell holds the machine
 number of the value, so `a[1] = 1/3` reads back as `0.3333333333333333`,
 where a list keeps `1/3`; declare `array<rational>` or `array<number>` to keep

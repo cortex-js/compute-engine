@@ -6,14 +6,15 @@
  * compared with the interpreter's where both have one.
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import type { Expression } from '../../../../src/compute-engine';
-import type { ArrayInterface } from '../../../../src/compute-engine/types-expression';
-import { isMutableArray } from '../../../../src/compute-engine/boxed-expression/type-guards';
-import { implicitCompile } from '../../../../src/compute-engine/implicit-compile';
-import { executeEpsil } from '../../../../src/epsil';
-import { createJavaScriptRuntime } from '../../../../src/runtime';
+import { readFileSync } from 'node:fs';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import type { Expression } from '../../../../src/compute-engine.js';
+import type { ArrayInterface } from '../../../../src/compute-engine/types-expression.js';
+import { isMutableArray } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
+import { implicitCompile } from '../../../../src/compute-engine/implicit-compile.js';
+import { executeEpsil } from '../../../../src/epsil.js';
+import { createJavaScriptRuntime } from '../../../../src/runtime.js';
 
 type Run = (...args: unknown[]) => unknown;
 type Arr = Expression & ArrayInterface;
@@ -1071,7 +1072,7 @@ let k = (i: integer) => h(a, i)`);
 
   // CE-2096: `"integer"` with no bound is an expression cell; the message
   // names the cell types that compile, and a range makes machine cells.
-  test('an array of unbounded integer cells declines and names the remedy', () => {
+  test('a global array of unbounded integer cells declines and names the remedy', () => {
     const { ce } = engine(`let a = arrayFrom(repeat(0, 10), "integer")
 let s = arrayFrom(repeat(0, 10), "integer<-1..1>")
 let f = (i: integer) => do { a[i] = a[i] + 1; a[i] }
@@ -1081,6 +1082,129 @@ let g = (i: integer) => do { s[i] = -1; s[i] }`);
     );
     expect(compiled(ce, 'g').run(2)).toBe(-1);
     expect(cells(ce, 's')).toEqual([0, -1, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+});
+
+describe('Local integer arrays', () => {
+  function application(program: string, name: string) {
+    const text = readFileSync(`test/epsil/applications/${program}.epsil`, 'utf8');
+    const start = text.indexOf(`function ${name}(`);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const { ce } = engine(text.slice(start, text.indexOf('\n}', start) + 2));
+    ce.jit = 'off';
+    return ce;
+  }
+
+  test.each([
+    ['coinWays', [1, 5, 10, 25, 50], 100, 292],
+    ['fewestCoins', [1, 5, 10, 21, 25], 63, 3],
+  ] as const)('%s', (name, coins, amount, expected) => {
+    const ce = application('search-and-puzzles', name);
+    const call = ce.box([name, ['List', ...coins], amount]);
+    expect(call.evaluate().re).toBe(expected);
+    expect(compile(call, { fallback: false }).run!({})).toBe(expected);
+  });
+
+  test('partitionTable keeps every entry through p(200) without narrowing', () => {
+    const ce = application('number-theory', 'partitionTable');
+    const call = ce.box(['partitionTable', 200]);
+    const expected = [...call.evaluate().each()].map((x) => x.re);
+    expect(expected[200]).toBe(3972999029388);
+    expect(compile(call, { fallback: false }).run!({})).toEqual(expected);
+  });
+
+  test('indexing a gather constructs the integer array once', () => {
+    const { ce } = engine(
+      'let f = (i: integer) => arrayFrom([3, 5], "integer")[1..2][i]'
+    );
+    const { run } = compiled(ce, 'f');
+    let count = 0;
+    ce.arrayCreated = (a) => void a._store(1, ce.number(++count));
+    expect(run(1)).toBe(1);
+    expect(count).toBe(1);
+  });
+
+  test('an alias shares the boxed cells, a snapshot keeps its own values', () => {
+    const { ce } = engine(`let f = (v: integer) => do {
+  let a = arrayFrom([0, 1], "integer")
+  let b = a
+  let before = listFrom(a)
+  b[-1] += v
+  b[-1] = b[-1]
+  (before, listFrom(a))
+}`);
+    const { run } = compiled(ce, 'f');
+    const created: Arr[] = [];
+    ce.arrayCreated = (a) => void created.push(a);
+    const epoch = ce._objectStoreEpoch;
+    expect(run(-4294967297)).toEqual([[0, 1], [0, -4294967296]]);
+    expect(created).toHaveLength(1);
+    expect(created[0]._read(2).re).toBe(-4294967296);
+    expect(created[0].version).toBe(1);
+    expect(ce._objectStoreEpoch).toBe(epoch + 1);
+  });
+
+  test('reads the current storage after an exchange', () => {
+    const { ce } = engine(`let f = (v: integer) => do {
+  let a = arrayFrom([0, 1], "integer")
+  let b = arrayFrom([v], "integer")
+  swap(a, b)
+  (listFrom(a), listFrom(b))
+}`);
+    expect(compiled(ce, 'f').run(3)).toEqual([[3], [0, 1]]);
+  });
+
+  test('the engine handles negative, absent and invalid indices', () => {
+    const { ce } = engine(`let f = (i: real) => do {
+  let a = arrayFrom([1, 2], "integer")
+  a[i]
+}
+let g = (i: real) => do {
+  let a = arrayFrom([1, 2], "integer")
+  a[i] = 7
+  a[1]
+}`);
+    const read = compiled(ce, 'f').run;
+    const write = compiled(ce, 'g').run;
+    expect(read(-1)).toBe(2);
+    expect(write(-2)).toBe(7);
+    for (const i of [0, -3, 3, 1.5]) {
+      expect(read(i)).toBeNaN();
+      expect(() => write(i)).toThrow(/out-of-range/);
+    }
+  });
+
+  test('a host can change the cells but cannot feed a symbolic integer to arithmetic', () => {
+    const { ce } = engine(
+      'let f = (v: integer) => do { let a = arrayFrom([v], "integer"); a[1] + 1 }'
+    );
+    ce.declare('unresolved', 'integer');
+    const { run } = compiled(ce, 'f');
+    ce.arrayCreated = (a) => void a._store(1, ce.number(9));
+    expect(run(2)).toBe(10);
+    ce.arrayCreated = (a) => void a._store(1, ce.box('unresolved'));
+    expect(() => run(2)).toThrow(/numeric integer cell/);
+  });
+
+  test.each([
+    'let a = arrayFrom([v / 2], "integer"); a[1]',
+    'let a = arrayFrom(repeat(v / 2, 2), "integer"); a[1]',
+    'let a = arrayFrom([v], "integer"); a[1] = v / 2; a[1]',
+    'let a = arrayFrom([v], "integer"); a',
+    'let a = arrayFrom([v], "rational"); a[1]',
+  ])('declines %s', (body) => {
+    const { ce } = engine(`let f = (v: integer) => do { ${body} }`);
+    expect(declined(ce, 'f')).not.toBe('');
+  });
+
+  test('an integer array input and other compile modes still decline', () => {
+    const { ce } = engine(`let f = (a: array<integer>) => a[1]
+let g = (v: integer) => do { let a = arrayFrom([v], "integer"); a[1] }`);
+    expect(declined(ce, 'f')).toMatch(/expression cells/);
+    for (const mode of ['complex', 'bigint'] as const)
+      expect(compile(fn(ce, 'g'), { mode }).success).toBe(false);
+    for (const to of ['glsl', 'interval-js'] as const)
+      expect(compile(fn(ce, 'g'), { to }).success).toBe(false);
   });
 });
 

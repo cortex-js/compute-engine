@@ -415,6 +415,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('IsEven',       1,          [[[R], B, 'iseven']],          { effect: 'may-fail' }),
   row('DigitSum',     1,          [[[R], I, 'digitsum10']],      { effect: 'may-fail' }),
   row('DigitSum',     2,          [[[R, R], I, 'digitsum']],     { effect: 'may-fail' }),
+  // A polynomial coefficient may have a real lane. Check both operands
+  // before computing the inverse on bigint values.
+  row('ModularInverse', 2,        [[[R, R], I, 'modularinverse']], { effect: 'may-fail' }),
   row('PowerMod',     3,          [[[I, I, I], I, 'powermod']],  { effect: 'may-fail' }),
   // `Max` of a list is its largest element: a reduction, not threaded.
   row('Max',          'variadic', arith('max', 1),               { fold: Math.max, ...list }),
@@ -498,6 +501,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // array result, not these signatures. On GLSL a tuple cell is read whole,
   // one texel of four channels (`arr.get4`, a list of four integers, or
   // four NaN where the index names no cell).
+  // The engine reads and stores a boxed integer at either index lane.
+  row(undefined,      2,          [[['array', R], I, 'arr.get.boxed']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['array', R, I], I, 'arr.set.boxed']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['array', R], R, 'arr.get'], [['array', R], I, 'arr.get.int'], [['array', R], R, 'arr.get.r'], [['array', R], I, 'arr.get.int.r'], [['array', R], I, 'arr.get4']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, R], R, 'arr.set'], [['array', R, I], I, 'arr.set.int'], [['array', R, R], R, 'arr.set.r'], [['array', R, I], I, 'arr.set.int.r']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, I], I, 'arr.byte'], [['array', R, I], I, 'arr.byte.r']], { ...list, effect: 'effectful' }),

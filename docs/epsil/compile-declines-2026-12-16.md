@@ -1,5 +1,40 @@
 # Epsil compilation after protocol dispatch, common fields and captures · December 16, 2026
 
+**The three changes projected to cover eight functions now cover ten.**
+On the unchanged applications, modular inverse, guarded halving and local
+integer arrays together raised closed coverage from **174 to 184 of 738**
+and typed coverage from **80 to 88**. All ten new closed values matched.
+No success was lost in either form.
+
+| Compiler change | Newly compiled calls | Closed | Typed | Baseline self ms |
+|---|---|---:|---:|---:|
+| Modular inverse | `fdivmod`, `fpowmod`, `rsaKeyFromPrimes` | 3 | 1 | 4,642.47 |
+| Exact halving after an evenness test | `oddPart`, `strongProbablePrime`, `millerRabin`, `jacobi` in number theory | 4 | 4 | 855.38 |
+| Local integer arrays | `partitionTable`, `coinWays`, `fewestCoins` | 3 | 3 | 444.38 |
+| Combined, counting each function once | | **10** | **8** | **5,942.22** |
+
+The two polynomial functions still decline on a typed input of type
+`field`. In `jacobi`, halving keeps `x` integral through the swap with
+`m`. The membership test on `m % 8` now compiles. All 465 checks for
+numerators from −10 to 20 and odd moduli from 3 to 31 matched.
+
+The paired run started at `e59a5451e` and used the same 26 programs.
+We selected the slowest call on that baseline and replayed its ordinal.
+The full MathJSON hashes agreed for 737 calls. For chemistry’s `channel`,
+the call count varied. A separate replay matched the original hash at
+ordinal 1,405 instead of 1,427 and confirmed the same decline. The
+benchmark reported 169 matches, 12 unexamined values and three unchanged
+flags (two `lcg` calls under CE-3234 and the permitted `Missing` to `NaN`
+conversion in `floorKey`). The chemistry check under CE-3226 failed on
+both runs. No program’s check summary changed.
+
+Using baseline self time for both sets, coverage rose from 29,263.55 to
+35,205.78 of 113,020.82 ms **(25.89% to 31.15%)**. These weights measure
+coverage, not execution speed. The original ranking and tables below
+use a separate sample taken before these changes.
+
+## Original projection
+
 **Start with modular inverse for interpreter time, or even integer division
 for function count.** Changing only the inverse in `fdivmod` let that function
 and `fpowmod` compile in scratch tests. Their combined weight was 4,247.97 ms.
@@ -7,7 +42,7 @@ Proving the division in `oddPart` exact would address three matching controls
 with 780.19 ms. The two changes together have evidence for **five functions
 and 5,028.16 ms**, about 6.1% of the remaining interpreter time.
 
-The unchanged programs now have **173 of 738 closed calls compiling**.
+The original sample had **173 of 738 closed calls compiling**.
 They account for 25.11% of interpreter self time. No new compiled value
 difference appeared.
 

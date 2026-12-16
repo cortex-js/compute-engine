@@ -9,6 +9,7 @@ import {
   centeredDiffHigherOrderVector,
   isBeyondSafeInteger,
 } from '../numerics/numeric.js';
+import { modularInverse } from '../numerics/numeric-bigint.js';
 import { isPrime as isPrimeNumber } from '../numerics/primes.js';
 import { negativePolygamma } from '../numerics/negative-polygamma.js';
 import { MAX_CHUNK_COUNT } from '../numerics/value-scaled-caps.js';
@@ -1913,6 +1914,18 @@ export const REAL_FUNCTIONS = Object.freeze({
   // `DigitSum(n)` and `DigitSum(n, base)` (`digitSum()`).
   digitsum: (n: number, base: number): number => digitSum(n, base),
   digitsum10: (n: number): number => digitSum(n, 10),
+  // Throw on a missing inverse. A NaN coefficient can keep polynomial
+  // division from reducing the degree of the remainder.
+  modularinverse: (a: number, m: number): number => {
+    const x = integerOperand('ModularInverse', a);
+    const n = integerOperand('ModularInverse', m);
+    if (!Number.isInteger(x) || !Number.isInteger(n))
+      throw new RangeError('`ModularInverse` requires integer operands');
+    const inv = modularInverse(BigInt(x), BigInt(n));
+    if (inv === null)
+      throw new RangeError(`No inverse of ${x} modulo ${n}`);
+    return Number(inv);
+  },
   // `PowerMod(a, b, m)` of integers, in [0, m), computed on `bigint`
   // values: NaN for a modulus below 1, and for a negative `b` when `a` has
   // no inverse modulo `m`, where the interpreter leaves the call
@@ -1924,8 +1937,8 @@ export const REAL_FUNCTIONS = Object.freeze({
     let base = ((BigInt(x) % mod) + mod) % mod;
     let e = BigInt(k);
     if (e < 0n) {
-      const inv = bigintModularInverse(base, mod);
-      if (inv === undefined) return NaN;
+      const inv = modularInverse(base, mod);
+      if (inv === null) return NaN;
       base = inv;
       e = -e;
     }
@@ -1952,20 +1965,6 @@ function digitSum(n: number, base: number): number {
     m = Math.floor(m / b);
   }
   return s;
-}
-
-/** The inverse of `a` modulo `m > 0`, in [0, m), or `undefined` when `a`
- *  and `m` are not coprime. */
-function bigintModularInverse(a: bigint, m: bigint): bigint | undefined {
-  let [r0, r1] = [a, m];
-  let [s0, s1] = [1n, 0n];
-  while (r1 !== 0n) {
-    const q = r0 / r1;
-    [r0, r1] = [r1, r0 - q * r1];
-    [s0, s1] = [s1, s0 - q * s1];
-  }
-  if (r0 !== 1n) return m === 1n ? 0n : undefined;
-  return ((s0 % m) + m) % m;
 }
 
 /** The digits of the integer `|n|` in `base`, most significant first, as

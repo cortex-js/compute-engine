@@ -2,6 +2,11 @@
 
 ### Behavior Changes
 
+- **JavaScript compiles more integer algorithms.** It computes
+  `ModularInverse` with exact intermediate arithmetic, recognizes exact
+  halving after an evenness test in a loop and supports local
+  `arrayFrom` tables of type `"integer"` with counts beyond 32 bits.
+
 - **JavaScript can compile Epsil protocol methods on numbers, strings and
   booleans.** For example, `compare(keys[mid], x)` can call the numeric
   implementation directly when it covers every possible key. A separate
