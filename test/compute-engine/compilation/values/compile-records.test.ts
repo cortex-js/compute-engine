@@ -374,12 +374,11 @@ describe('a record declines', () => {
   test('a list of records on GLSL', () =>
     expectDeclines(ce, ['many', 't'], /record/, 'glsl'));
 
-  test('a Tuple pattern on a record with no names', () =>
-    expectDeclines(
-      ce,
-      ['matchPair', 't'],
-      /a `Tuple` pattern of a `Match` on a record with no names/
-    ));
+  // A written `Tuple` of two lanes is a positional record: a `Tuple` pattern
+  // of its length takes it on JavaScript (`matchLowering()`).
+  test('a Tuple pattern on a written tuple of two lanes', () => {
+    expectAgrees(ce, ['matchPair', 't']);
+  });
 
   test('Length and Reverse of a record', () => {
     expectDeclines(
