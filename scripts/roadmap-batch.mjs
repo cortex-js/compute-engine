@@ -89,7 +89,9 @@
  * Status, for the Progress tab of the issue web app (`scripts/issues-ui.mjs`):
  * one JSON file per batch in `~/.local/state/compute-engine-batch/`, named by
  * the start time and the process id, and written again each time an item
- * starts or ends. It holds the process id, the output directory, the time the
+ * starts or ends and once a minute, because the process id alone does not
+ * show that the batch runs: the system gives the id of an ended process to a
+ * new one. It holds the process id, the output directory, the time the
  * batch ended (null while it runs) and, for each item, its priority from the
  * queue file, its state (`waiting`,
  * `running` or `ended`), its start and end times and the `Result:` line of its
@@ -184,7 +186,8 @@ const statusDir = join(homedir(), '.local', 'state', 'compute-engine-batch');
 const STOP_FILE = 'stop';
 
 // --stop: write the stop file of each batch that runs (a status file with no
-// end time whose process is alive), then exit.
+// end time, whose process is alive and that was written in the last five
+// minutes: a running batch writes it once a minute), then exit.
 if (values.stop) {
   let names = [];
   try {
@@ -195,6 +198,7 @@ if (values.stop) {
     try {
       const b = JSON.parse(readFileSync(join(statusDir, n), 'utf8'));
       if (b.finished) continue;
+      if (Date.now() - Date.parse(b.updated) > 5 * 60_000) continue;
       process.kill(b.pid, 0); // throws when the process is gone
       writeFileSync(join(b.out, STOP_FILE), new Date().toISOString() + '\n');
       const now = b.items.filter((x) => x.state === 'running');
@@ -941,8 +945,13 @@ function schedule() {
   }
 }
 
-// Other sessions can end at any time: look again every minute.
-setInterval(schedule, 60_000);
+// Other sessions can end at any time: look again every minute. The status
+// file is written each time too (see the header); `schedule()` exits the
+// process when the batch ends, so this never replaces the end time.
+setInterval(() => {
+  schedule();
+  writeStatus();
+}, 60_000);
 writeFileSync(
   join(values.out, 'summary.md'),
   `# Batch of ${new Date().toISOString()}\n\n`

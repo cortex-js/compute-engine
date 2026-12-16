@@ -407,7 +407,8 @@ whose count reads `n of m`; the lint-error list and Close all ignore them.
 - The batch of `scripts/roadmap-batch.mjs` that runs: one row per item, with
   its state (waiting, running, ended), its time and the `Result:` line of its
   report. The batch writes a status file in `~/.local/state/compute-engine-batch/`
-  each time an item starts or ends; the header of the script describes it.
+  each time an item starts or ends and once a minute; the header of the script
+  describes it.
 - The items with `state: in-progress`, with their owner and start date.
 - The issues fixed since the last release, that is the newest tag `v<x.y.z>`
   that HEAD contains. First the Tycho issues with `state: fixed` whose fix is
