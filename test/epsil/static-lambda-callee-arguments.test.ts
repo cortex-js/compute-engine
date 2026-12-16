@@ -343,3 +343,22 @@ describe('AN ALIAS OF A BINDING THAT HOLDS A FUNCTION LITERAL', () => {
     ]);
   });
 });
+
+describe('A LIBRARY OPERATOR CALLED WITH A BINDING THAT HOLDS A VALUE', () => {
+  // The value that a binding holds is checked against the signature with
+  // the positions that boxing maps: a list at a parameter declared
+  // `broadcastable<T>` is mapped, not compared whole with `T`.
+  test.each([
+    ['let a = [1, 2, 3, 4]\nquantile(a, [0.5, 0.9])'],
+    ['let q = [0.5, 0.9]\nquantile([1, 2, 3, 4], q)'],
+  ])('%s is not reported', (source) => {
+    const r = run(source);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.toString()).toBe('[2.5,3.7]');
+  });
+
+  test('a list of strings at the probability is still reported', () => {
+    const r = run('let a = [1, 2, 3, 4]\nquantile(a, ["x"])');
+    expect(r.diagnostics.map((d) => d.code)).toEqual(['incompatible-type']);
+  });
+});

@@ -18,6 +18,7 @@ import {
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
 import {
+  operatorThreadableGate,
   threadableGate,
   validatedLiteralApplicationOperands,
 } from '../compute-engine/boxed-expression/box.js';
@@ -215,7 +216,10 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
         args,
         definition.signature.type,
         definition.lazy,
-        definition._mapsEveryOperand,
+        // The positions that boxing maps, so that a list at a parameter
+        // declared `broadcastable<T>` is mapped here too
+        // (`quantile(a, [0.5, 0.9])`).
+        operatorThreadableGate(definition),
         undefined,
         {
           noInference: true,

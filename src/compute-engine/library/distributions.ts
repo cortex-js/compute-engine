@@ -29,6 +29,7 @@ import {
   hasFloatOperand,
 } from '../boxed-expression/float-result.js';
 import { isSubtype } from '../../common/type/subtype.js';
+import { exactOrder } from '../boxed-expression/compare.js';
 import { nonNegativeSign, positiveSign } from '../boxed-expression/sgn.js';
 import {
   infinitePoint,
@@ -1446,13 +1447,17 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
 
     Quantile: {
       description:
-        'Quantile (inverse CDF): the least x with CDF(x) ≥ p, for p in [0, 1]. ' +
-        'The first argument may also be a data collection, in which case the ' +
-        'empirical quantile is returned. A list of probabilities returns one quantile per probability for the same sample or distribution.',
+        'Quantile (inverse CDF) of a distribution: the least x with CDF(x) ≥ p, for p in [0, 1]. ' +
+        'The first argument may also be a data collection. The quantile of n sorted data x₁ ≤ … ≤ xₙ then interpolates linearly between two of them: ' +
+        'with h = (n − 1)·p + 1, it is x_⌊h⌋ + (h − ⌊h⌋)·(x_⌊h⌋₊₁ − x_⌊h⌋). ' +
+        'This is method 7 of Hyndman and Fan, the default of numpy, R and Julia. ' +
+        'At p = 1/2 it is the median. At 1/4 and 3/4 it can differ from `Quartiles`, which takes the medians of the two halves of the data. ' +
+        'A list of probabilities returns one quantile per probability for the same sample or distribution.',
       complexity: 7500,
       examples: [
         'Quantile(NormalDistribution(0, 1), 0.975)  // 1.96',
-        'Quantile([1, 2, 3, 4, 5], 1/4)  // 3/2',
+        'Quantile([1, 2, 3, 4], [0.1, 0.5, 0.9])  // [1.3, 2.5, 3.7]',
+        'Quantile([1, 2, 3, 4, 5], 1/4)  // 2',
         'Quantile([1, 2, 3], [0, 1/2, 1])  // [1, 2, 3]',
       ],
       signature:
@@ -1460,7 +1465,7 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
       parameters: [
         {
           description:
-            'The distribution, or a collection of numbers whose empirical quantile agrees with `Quartiles` at 1/4, 1/2 and 3/4.',
+            'The distribution, or a collection of numbers, whose quantile interpolates linearly between two sorted data (method 7 of Hyndman and Fan).',
           sample: 'normalDistribution(0, 1)',
         },
         {
@@ -2675,32 +2680,18 @@ function continuousQuantileValue(
 }
 
 //
-// Empirical quantile of a data collection, self-consistent with the
-// `Quartiles` operator (Moore–McCabe convention) but interpolating in RANK
-// space so all order statistics are used:
+// Empirical quantile of a data collection: method 7 of Hyndman and Fan, the
+// default of numpy, R, Julia and Excel's `PERCENTILE.INC`. With the n data
+// sorted as x₀ ≤ … ≤ xₙ₋₁, h = (n − 1)·p and l = ⌊h⌋, the quantile is
+// x_l + (h − l)·(x_l₊₁ − x_l). p = 0 gives the least datum, p = 1 the
+// greatest, and p = ½ the median.
 //
-// 1. The Moore–McCabe anchors have (possibly half-integer) 1-based ranks in
-//    the sorted data: min → 1; Q1 → (⌊n/2⌋+1)/2 (the median rank of the
-//    lower half); median → (n+1)/2; Q3 → the mirrored upper-half rank;
-//    max → n.
-// 2. p maps piecewise-linearly through the anchor ranks: p ∈ [0, ¼] spans
-//    [rank(min), rank(Q1)], p ∈ [¼, ½] spans [rank(Q1), rank(median)], etc.
-// 3. The fractional rank r interpolates linearly between adjacent order
-//    statistics: x_⌊r⌋ + (r − ⌊r⌋)·(x_⌊r⌋₊₁ − x_⌊r⌋).
+// `Quartiles` uses another rule (Moore–McCabe), so `Quantile` at ¼ and ¾
+// can differ from it; both rules are in the descriptions of the operators.
 //
-// At p = ¼/½/¾ the mapped rank IS the anchor rank, so the result agrees
-// exactly with `Quartiles`/`Median`; p = 0/1 give min/max; the map is
-// monotone and continuous in p. Unlike interpolating the five anchor VALUES
-// directly, large-n percentiles land on the right order statistics (n = 100,
-// p = 0.9 lands near rank 90, not on a Q3–max chord that a big outlier would
-// distort). No single plotting-position formula matches Moore–McCabe
-// quartiles for both parities of n, which is why the map goes through the
-// anchor ranks.
-//
-// The interpolation weight is built symbolically from `p` with integer
-// coefficients (anchor ranks are integers or half-integers), so exact data +
-// exact p yield an exact result; the caller evaluates/numericizes the
-// returned tree. A symbolic `p` (no literal value) stays symbolic.
+// The weight h − l is built from `p` with integer coefficients, so exact data
+// and an exact p give an exact result; the caller evaluates or numericizes
+// the returned tree. A symbolic `p` (no literal value) stays symbolic.
 //
 function empiricalQuantile(
   ce: ComputeEngine,
@@ -2781,43 +2772,50 @@ function empiricalQuantile(
   // which is what the other order statistics answer for the same sample.
   if (data.some(hasNonFiniteImaginaryPart)) return ce.NaN;
 
-  const sorted = [...data].sort((a, b) => a.re - b.re);
-  if (pv <= 0) return sorted[0];
-  if (pv >= 1) return sorted[n - 1];
-  if (n === 1) return sorted[0];
+  // The order of `.re`, and the exact order when two `.re` tie or overflow:
+  // `10^400` and `3·10^400` both have the `.re` `Infinity`. Two data that
+  // cannot be ordered leave the quantile unevaluated.
+  let undecided = false;
+  const sorted = [...data].sort((a, b) => {
+    const d = a.re - b.re;
+    if (d !== 0 && !Number.isNaN(d)) return d;
+    const order = exactOrder(a, b);
+    if (order === undefined) undecided = true;
+    return order ?? 0;
+  });
+  if (undecided) return undefined;
 
-  // Anchor ranks ×2 (kept as integers to avoid floats): min, Q1, median, Q3,
-  // max at p = 0, ¼, ½, ¾, 1. rank(Q1)·2 = mid + 1; rank(median)·2 = n + 1;
-  // rank(Q3)·2 = 2·upperStart + mid + 1 (mirror of Q1 in the upper half).
-  const mid = Math.floor(n / 2);
-  const upperStart = mid + (n % 2);
-  const ranks2 = [2, mid + 1, n + 1, 2 * upperStart + mid + 1, 2 * n];
-  const fracs = [0, 0.25, 0.5, 0.75, 1];
-
-  // Locate the p-segment [i, i+1] and the fractional rank within it.
-  let i = 0;
-  while (i < 3 && pv > fracs[i + 1]) i++;
-  const ra2 = ranks2[i];
-  const rb2 = ranks2[i + 1];
-  const rNum = (ra2 + ((pv - fracs[i]) / 0.25) * (rb2 - ra2)) / 2;
-
-  // Bracketing order statistics x_lo, x_lo+1 (1-based). A float-rounding
-  // error in `lo` self-corrects: the symbolic weight t = r − lo is exact, so
-  // t = 1 reproduces x_lo+1 exactly.
-  const lo = Math.min(Math.max(Math.floor(rNum + 1e-12), 1), n - 1);
-  const xa = sorted[lo - 1];
-  const xb = sorted[lo];
-
-  // Weight t = r − lo, built exactly from p:
-  //   r = ra + (p − pa)/(¼)·(rb − ra)   with ra = ra2/2, pa = i/4
-  //   t = 2·(rb2 − ra2)·(p − pa) + (ra2 − 2·lo)/2
-  const sub = (a: Expression, b: Expression) => ce.function('Subtract', [a, b]);
-  const pa = ce.function('Divide', [ce.number(i), ce.number(4)]);
-  const t = ce.function('Add', [
-    ce.function('Multiply', [ce.number(2 * (rb2 - ra2)), sub(p, pa)]),
-    ce.function('Divide', [ce.number(ra2 - 2 * lo), ce.number(2)]),
+  // The 0-based rank h = (n − 1)·p and l = ⌊h⌋, computed by the engine so
+  // that an exact p gives an exact l: the float of a rational just below an
+  // integer can round up to it (p = 1 − 10⁻³⁰ is not 1).
+  const h = ce.function('Multiply', [ce.number(n - 1), p]).evaluate();
+  const floor = ce.function('Floor', [h]).evaluate();
+  if (!isNumber(h) || !isNumber(floor) || !Number.isFinite(floor.re))
+    return undefined;
+  // At an order statistic the datum is the answer, also when its neighbor
+  // is infinite (`0·∞` would make it `NaN`): `Quantile([1, 2, +oo], 1/2)` is
+  // 2, the median. A float p makes it a float, as the interpolation does.
+  const datum = (x: Expression) => floatIfFloatOperand([p], x) ?? x;
+  if (floor.re >= n - 1) return datum(sorted[n - 1]);
+  if (floor.re < 0) return datum(sorted[0]);
+  const lo = floor.re;
+  if (h.isInteger === true) return datum(sorted[lo]);
+  const xa = sorted[lo];
+  const xb = sorted[lo + 1];
+  const t = ce.function('Subtract', [h, ce.number(lo)]).evaluate();
+  // Between an infinite datum and another one, the interpolation is that
+  // infinity, and between −∞ and +∞ it has no value. The test reads the
+  // datum, not `.re`: a finite `10^400` has the `.re` `Infinity`. The data
+  // are sorted, so an infinite `xa` is −∞ unless `xb` is +∞ too.
+  const aInf = xa.isInfinity === true;
+  const bInf = xb.isInfinity === true;
+  if (aInf && bInf) return xa.re === xb.re ? xa : ce.NaN;
+  if (aInf) return xa;
+  if (bInf) return xb;
+  return ce.function('Add', [
+    xa,
+    ce.function('Multiply', [t, ce.function('Subtract', [xb, xa])]),
   ]);
-  return ce.function('Add', [xa, ce.function('Multiply', [t, sub(xb, xa)])]);
 }
 
 //

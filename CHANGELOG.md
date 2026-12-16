@@ -2,6 +2,16 @@
 
 ### Behavior Changes
 
+- **The quantile of a list of data is now the one of numpy, R and Julia**
+  (CE-3082). `Quantile` of data interpolates linearly between two sorted data
+  (method 7 of Hyndman and Fan): `Quantile([1, 2, 3, 4], [0.1, 0.5, 0.9])` was
+  `[1.2, 2.5, 3.8]` and is now `[1.3, 2.5, 3.7]`, and
+  `Quantile([1, 2, 3, 4, 5], 1/4)` was `3/2` and is now `2`. At 1/2 it is the
+  median, also with an infinite datum: `Quantile([1, +oo, 5], 1/2)` was `NaN`
+  and is now `5`. `Quartiles` keeps its rule, so at 1/4 and 3/4 the two can
+  differ. In Epsil, `let a = [1, 2, 3, 4]; quantile(a, [0.5, 0.9])` no longer
+  reports an `incompatible-type` error for the list of probabilities.
+
 - **Epsil: a function that returns a lazy list gives the elements of that call**
   (CE-3056). With
   `function g() { let keep = [1, 2]; [[r * c for c in keep] for r in keep] }`,

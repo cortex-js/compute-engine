@@ -1492,7 +1492,8 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'Uses the Moore–McCabe (exclusive-hinges) convention: the sample is ' +
         'split at its median, and Q1/Q3 are the medians of the lower/upper ' +
         'halves with the overall median excluded from both halves when the ' +
-        'sample size is odd.',
+        'sample size is odd. `Quantile` at 1/4 and 3/4 can differ: it ' +
+        'interpolates linearly between two data (method 7 of Hyndman and Fan).',
       keywords: ['percentile'],
       complexity: 1200,
       // Each component carries the same claim `Median` does, for the same

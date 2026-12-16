@@ -535,7 +535,8 @@ parametricVaR(rs, c) = -(
 )
   * position
 /// Historical VaR: the empirical quantile, the least return with CDF >= 1 - c.
-// workaround: quantile(rs, p) of data interpolates by an undocumented rule (CE-3082)
+/// `quantile(rs, p)` interpolates between two returns (numpy's default), so
+/// the order statistic is read directly.
 historicalVaR(rs, c) = -sort(rs)[ceil(length(rs) * (1 - c))] * position
 
 check("mean return", mean(returns), -0.001)
@@ -548,6 +549,8 @@ checkNear(
 )
 // numpy.quantile(returns, 0.10, method="inverted_cdf") = -0.035
 check("historical var 90", historicalVaR(returns, 0.90), 35000)
+// numpy.quantile(returns, 0.10) = -0.0278
+checkNear("quantile of returns", quantile(returns, 0.10), -0.0278, 1e-15)
 
 let marketReturns =
   [0.012, -0.008, 0.021, 0.005, -0.015, 0.018, 0.003, -0.002, 0.011, 0.007]
@@ -713,4 +716,4 @@ checkNear(
 )
 
 "{passed} passed, {length(failures)} failed"
-// ➔ "79 passed, 0 failed"
+// ➔ "80 passed, 0 failed"
