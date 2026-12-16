@@ -75,6 +75,34 @@ describe('EPSIL print', () => {
     ]);
   });
 
+  test('CE-3100: prints a name with no value without quotes, also in a collection', () => {
+    const { diagnostics } = run(
+      [
+        'print(zz, zz + 1, [zz])',
+        'print({a: zz}, ["s", zz], x_1, sin(ab))',
+        'print(head(zz))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(logged).toEqual([
+      'zz zz + 1 [zz]',
+      '{"a" -> zz} ["s",zz] x_1 sin(ab)',
+      'Symbol',
+    ]);
+  });
+
+  test('CE-3100: a string built from a name or a boolean holds no quotes', () => {
+    const { diagnostics } = run(
+      [
+        'let t = 1 > 0',
+        'print(length(String(mass)), String(mass) == "mass")',
+        'print(length(String(t)), "v: {mass} {t} {nothing}" == "v: mass true nothing")',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(logged).toEqual(['4 true', '4 true']);
+  });
+
   test('the capitalized operator spelling works too', () => {
     const { diagnostics } = run('Print("caps")');
     expect(diagnostics).toEqual([]);
@@ -106,8 +134,7 @@ describe('EPSIL input', () => {
     delete proc.getBuiltinModule;
   });
   afterEach(() => {
-    if (savedGetBuiltin !== undefined)
-      proc.getBuiltinModule = savedGetBuiltin;
+    if (savedGetBuiltin !== undefined) proc.getBuiltinModule = savedGetBuiltin;
     delete (globalThis as Record<string, unknown>).prompt;
   });
 

@@ -186,6 +186,15 @@
 
 ### Resolved Issues
 
+- **`Print` writes a symbol with no value as its name, without quotes**
+  (CE-3100). In Epsil, `print(zz, zz + 1, [zz])` printed `"zz" "zz" + 1 ["zz"]`,
+  as if `zz` were a string; it now prints `zz zz + 1 [zz]`. `String` and an
+  interpolation do the same, and they write a boolean or an absence marker as
+  the word `true`, `false`, `nothing` or `missing`: `String(mass)` was a string
+  of 6 characters, `"mass"` with its quotes, and is now `mass`; with
+  `t = 1 > 0`, `"t is {t}"` was `t is "True"` and is now `t is true`, and
+  `"{nothing}"` was `"Nothing"` with its quotes and is now `nothing`.
+
 - **`reverse` of a `map` over the reversed characters of a string gives a
   value** (CE-3096). In Epsil,
   `stringJoin(reverse(map(g => stringJoin(g), partition(reverse(characters("abc")), 2))))`

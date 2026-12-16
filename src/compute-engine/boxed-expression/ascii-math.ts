@@ -220,6 +220,12 @@ export type AsciiMathSerializer = (
 export type AsciiMathOptions = {
   /** Print dictionary and string literals for the Epsil reader. */
   epsilLiterals?: boolean;
+  /** Write a symbol that has no spelling in `symbols` or in the default
+   * tables as its name, without the quotes that the textual form puts
+   * around a name of more than one character (`zz`, not `"zz"`). For a
+   * text that is shown with the content of its strings, where the quotes
+   * would make the name read as a string. */
+  bareSymbols?: boolean;
   symbols: Record<string, string>;
   operators: Record<string, [string | ((expr: Expression) => string), number]>;
   functions: Record<
@@ -1200,7 +1206,7 @@ function serializeSymbol(
     return FUNCTIONS[symbol];
 
   // Otherwise, quote the symbol if it's not a single character
-  return symbol.length === 1 ? symbol : `"${symbol}"`;
+  return symbol.length === 1 || options.bareSymbols ? symbol : `"${symbol}"`;
 }
 
 export function toAsciiMath(
@@ -1223,7 +1229,7 @@ export function toAsciiMath(
       !(options.symbols && Object.hasOwn(options.symbols, expr.symbol)) &&
       namesProgramDefinitionOfLibraryName(expr)
     )
-      return `"${expr.symbol}"`;
+      return options.bareSymbols ? expr.symbol : `"${expr.symbol}"`;
     return serializeSymbol(expr.symbol, options);
   }
 
