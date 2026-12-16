@@ -171,6 +171,15 @@
 
 ### Resolved Issues
 
+- **Epsil: a default value that is a `const` with a computed value is
+  accepted** (CE-3152). With `const unity = tf([1], [1])` for a type `tf`,
+  `function g(h: tf = unity) { h.den }` gave the error "Expected `tf`, got
+  `unknown` at `unity`", because the check of the program before the run does
+  not know the type of a computed constant. The default is now accepted, and
+  `g()` gives `[1]`; the function statement checks the type of the constant
+  when it runs. A constructor function has no default values: the page
+  "Default values" now says so.
+
 - **Epsil: the loop variable `_` of a comprehension or a `for` loop is not a
   placeholder** (CE-3136). With
   `function newBox() { Box(n: [0 for _ in 1..2][1]) }`, the call `newBox()`

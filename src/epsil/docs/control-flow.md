@@ -119,6 +119,19 @@ canonicalize `["Declare", "W", {"value": 5, "constant": "True"}]` without
 evaluating it: `(k = W) => k` is then accepted as a constant default, and a
 call of it reads the variable `W`. The parameters with a
 default come after the parameters without one. A function with a rest parameter (`...xs`) has no defaults.
+A [constructor function](/epsil/types/#constructor-functions) has no
+defaults either: `function tb(n: string, k: integer = 1)` after
+`type tb = record{n: string, k: integer}` is an error. Write a second
+function that calls the constructor, or pass the argument.
+
+The type of a `const` default must fit the parameter type. When the value of
+the `const` is a computed value, its type is known only when the `const`
+statement runs. The check of the program before the run then accepts the
+default, and the function statement checks its type when it runs: with
+`type tf = tuple<num: list<number>, den: list<number>>` and
+`const unity = tf([1], [1])`, `function g(h: tf = unity) { h.den }` gives
+`g()` = `[1]`, and `function g(h: string = unity) { h }` is an error when it
+runs.
 
 A default fills an argument that the call leaves out, and nothing else: an
 argument that the call supplies is passed to the body as it is, also when it

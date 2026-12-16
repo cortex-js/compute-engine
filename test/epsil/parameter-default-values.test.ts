@@ -58,9 +58,7 @@ function run(source: string) {
     ce,
     value: result.value?.json,
     // Some programs below bind a local that they never read.
-    diagnostics: withoutUnreadLocals(result.diagnostics).map(
-      (d) => d.message
-    ),
+    diagnostics: withoutUnreadLocals(result.diagnostics).map((d) => d.message),
   };
 }
 
@@ -1062,6 +1060,65 @@ describe('PARAMETER DEFAULT VALUES — evaluate', () => {
         'function g() { const W = 5; do { let h = (k = W) => k + 1; h() } }; g()'
       )
     ).toBe(6);
+  });
+
+  // CE-3152: the static check of the program does not run the `const`, so a
+  // constant whose value is a call has the type `unknown` there. The default
+  // is accepted, and the definition checks its type when it runs.
+  test('a `const` whose type is known only when it runs', () => {
+    const tf = 'type tf = tuple<num: list<number>, den: list<number>>\n';
+    expect(
+      value(
+        `${tf}const unity = tf([1], [1])\nfunction g(h: tf = unity) { h.den }\ng()`
+      )
+    ).toEqual(['List', 1]);
+    expect(
+      value(
+        `${tf}const unity = tf([1], [1])\nlet k = (h: tf = unity) => h.num\nk()`
+      )
+    ).toEqual(['List', 1]);
+    expect(
+      value('const u = sqrt(2)\nfunction g(h: real = u) { h * h }\ng()')
+    ).toBe(2);
+    expect(
+      value(
+        'function mk() { [1] }\nconst u = mk()\nfunction g(h: list<number> = u) { h }\ng()'
+      )
+    ).toEqual(['List', 1]);
+    // A value of another type is refused when the function statement runs.
+    expect(
+      JSON.stringify(
+        run(
+          `${tf}const unity = tf([1], [1])\nfunction g(h: string = unity) { h }\ng()`
+        ).diagnostics
+      )
+    ).toContain(
+      'the default value unity of the parameter `h` does not match its type `string`'
+    );
+    // A constant whose type is known is still checked before the run.
+    expect(
+      JSON.stringify(
+        run('const W = "abc"\nfunction f(k: real = W) { k }').diagnostics
+      )
+    ).toContain('expected `real`, got `string` at `W`');
+  });
+
+  // CE-3152: a constructor function has no defaults (control-flow.md,
+  // "Default values"); a second function that calls it does the same work.
+  test('a constructor function has no defaults', () => {
+    const tb = 'type tb = record{n: string, k: integer}\n';
+    expect(
+      JSON.stringify(
+        run(
+          `${tb}function tb(n: string, k: integer = 1) { {n: n, k: k} }\ntb("a", 2)`
+        ).diagnostics
+      )
+    ).toContain('a default value in an overloaded signature');
+    expect(
+      value(
+        `${tb}function tb(n: string, k: integer) { {n: n, k: k} }\nfunction tb1(n: string) { tb(n, 1) }\ntb1("a")`
+      )
+    ).toEqual(['tb', { dict: { n: 'a', k: 1 } }]);
   });
 
   // A program run again on the same engine (a notebook cell edited and run

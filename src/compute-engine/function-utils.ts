@@ -1938,6 +1938,11 @@ export function canonicalFunctionLiteralArguments(
     // it: it was checked before the default was canonicalized.
     if (d.kind === 'symbol' && literalSymbolNames(type).includes(d.name))
       return;
+    // A constant whose type is `unknown` until its value is computed (`const
+    // c = f(1)`, checked before the program runs) may fit: the call that
+    // the default completes checks it, as it checks the same argument
+    // written out.
+    if (d.kind === 'symbol' && defaultOp.type.isUnknown) return;
     if (!defaultOp.type.matches(type))
       params[i] = ce.typeError(type, defaultOp.type, defaultOp);
   });
