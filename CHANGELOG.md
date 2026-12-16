@@ -186,6 +186,14 @@
 
 ### Resolved Issues
 
+- **`reverse` of a `map` over the reversed characters of a string gives a
+  value** (CE-3096). In Epsil,
+  `stringJoin(reverse(map(g => stringJoin(g), partition(reverse(characters("abc")), 2))))`
+  gave the call back with no diagnostic; it now gives `"acb"`. The same holds
+  for `Reverse`, `Most`, `Rest`, `RotateLeft`, `Take` and `Drop` of a `Map`
+  over `Reverse`, `RotateLeft`, `RotateRight`, `Rest`, `Most`, `Take` or
+  `Drop` of `Characters(s)` or `Divisors(12)`.
+
 - **`ListFrom` accepts an array of values of a sum type** (CE-3094). In Epsil,
   with `type obj = intV(v: integer) | nullV`, `listFrom(st)` of an array
   `st = arrayFrom(repeat(nullV(), 3), "obj")` was refused with the message

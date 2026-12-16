@@ -669,13 +669,14 @@ export function joinCharacters(
  * gives one element for each character of the source, and the evaluation of
  * the view (`evaluateStringPreservingCollection`) compares the two counts.
  * A source that can be a string but is not a string literal or a symbol that
- * holds one gives `undefined`.
+ * holds one gives `undefined`. The count of a source that cannot be a string
+ * is read with {@link viewSourceCount}.
  */
 function countOfReorderedSource(
   src: Expression,
   reorder: (chars: string[]) => string[]
 ): number | bigint | undefined {
-  if (src.type.isDisjointFrom('string')) return src.count;
+  if (src.type.isDisjointFrom('string')) return viewSourceCount(src);
   // The value of a symbol is read, but an application is not evaluated: a
   // count is read without an evaluation (`RandomShuffle` would draw).
   const value = isSymbol(src) ? src.value : undefined;
@@ -5221,6 +5222,49 @@ function countOfSource(xs: Expression): number | undefined {
   const count = xs.count;
   if (count !== undefined) return typeof count === 'bigint' ? undefined : count;
   return smallCount(eagerViewSource(xs));
+}
+
+/**
+ * The count of the source `xs` of a view whose count follows the count of
+ * its source (`Reverse`, `RotateLeft`, `RotateRight`, `Rest`, `Most`,
+ * `Take`, `Drop`): the count of `xs`, or, when `xs` has none and cannot be a
+ * string, the count of the value of an eager source
+ * ({@link eagerViewSource}). A `count` that is not a safe integer (a
+ * `bigint`) is returned as it is.
+ *
+ * A source that can be a string is not evaluated: an unevaluated string
+ * source (`Sort("cab")`) gives no element by position, so with a count the
+ * walk of a view over the view (`Reverse(Take(Sort("cab"), 2))`) read no
+ * element and gave an empty result. The evaluation of the view reads the
+ * string instead.
+ *
+ * The source of a view is not evaluated when the view is an operand of a
+ * lazy view: in `Map(f, Reverse(Characters("abc")))`, `Characters("abc")`
+ * has no collection handlers and no count. The walk of `Reverse` reads the
+ * evaluated source, but its count did not, so the `Map` had no count, and a
+ * `Reverse` of the `Map`, which needs the count of its source, stayed
+ * unevaluated: `Reverse(Map(f, Reverse(Characters("abc"))))`.
+ */
+function viewSourceCount(xs: Expression): number | bigint | undefined {
+  const count = xs.count;
+  if (count !== undefined || !xs.type.isDisjointFrom('string')) return count;
+  return smallCount(eagerViewSource(xs));
+}
+
+/**
+ * The emptiness of the source `xs` of a view that keeps the number of
+ * elements of its source (`Reverse`, `RotateLeft`, `RotateRight`): the
+ * emptiness of `xs`, or, when `xs` does not know it, whether its count
+ * ({@link viewSourceCount}) is 0. It agrees with the `count` handler: an
+ * unevaluated `Characters("")` has the count 0, and a `Map` over its
+ * `Reverse`, which is not materialized while its emptiness is not known,
+ * stayed unevaluated.
+ */
+function viewSourceIsEmpty(xs: Expression): boolean | undefined {
+  const empty = xs.isEmptyCollection;
+  if (empty !== undefined) return empty;
+  const count = viewSourceCount(xs);
+  return count === undefined ? undefined : count === 0;
 }
 
 // Rebuild the operand list with `first` in place of `op1`, dropping nothing
@@ -20693,7 +20737,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // elements to drop, so its count is not known, not infinite.
         if (dropped !== null && dropped !== undefined && dropped < 0)
           return negativeCountWindow(xs, dropped, 'Drop')?.length;
-        const count = xs.count;
+        const count = viewSourceCount(xs);
         if (count === undefined) return undefined;
         if (xs.isEmptyCollection) return 0;
         // A symbolic count is read BEFORE the infinite-source branch below:
@@ -21074,7 +21118,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isLazy: (_expr) => true,
       count: (expr) => {
         if (!isFunction(expr)) return undefined;
-        const count = expr.op1.count;
+        const count = viewSourceCount(expr.op1);
         if (count === undefined) return undefined;
         // A source count that is not a safe integer is a `bigint`: subtract
         // with `bigint` arithmetic (mixing a `bigint` and a `number` throws).
@@ -21084,7 +21128,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isEmpty: (expr) => {
         if (!isFunction(expr)) return undefined;
         if (expr.op1.isEmptyCollection) return true;
-        const count = expr.op1.count;
+        const count = viewSourceCount(expr.op1);
         if (count === undefined) return undefined;
         return count <= 1;
       },
@@ -21158,7 +21202,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isLazy: (_expr) => true,
       count: (expr) => {
         if (!isFunction(expr)) return undefined;
-        const count = expr.op1.count;
+        const count = viewSourceCount(expr.op1);
         if (count === undefined) return undefined;
         // A source count that is not a safe integer is a `bigint`: subtract
         // with `bigint` arithmetic (mixing a `bigint` and a `number` throws).
@@ -21171,7 +21215,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
       isEmpty: (expr) => {
         if (!isFunction(expr)) return undefined;
-        const count = expr.op1.count;
+        const count = viewSourceCount(expr.op1);
         if (count === undefined) return undefined;
         return count <= 1;
       },
@@ -21401,7 +21445,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
       isEmpty: (expr) => {
         if (!isFunction(expr)) return undefined;
-        return expr.op1.isEmptyCollection;
+        return viewSourceIsEmpty(expr.op1);
       },
       isFinite: (expr) => {
         if (!isFunction(expr)) return undefined;
@@ -22062,7 +22106,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isEmpty: (expr) => {
         if (!isFunction(expr) || integerParam(expr.op2) === null)
           return undefined;
-        return expr.op1.isEmptyCollection;
+        return viewSourceIsEmpty(expr.op1);
       },
       isFinite: (expr) => {
         if (!isFunction(expr) || integerParam(expr.op2) === null)
@@ -33388,7 +33432,9 @@ function* dropAtSteps(
   // not move the tail, so `xs.at(index)` is already correct — but reject
   // indices that would reach back into the dropped prefix.
   if (index < 0) {
-    const count = smallCount(xs);
+    // An eager source (`Divisors(12)`) has a count once it is evaluated
+    // (`countOfSource()`).
+    const count = countOfSource(xs);
     if (count !== undefined && -index > count - n) return undefined;
     return route === undefined
       ? xs.at(index)
@@ -33444,7 +33490,9 @@ function restCells(expr: Expression, route: CallbackRoute): ElementSteps {
     countBeforeListing(op1) === undefined
   )
     return walkAfter(op1, 1);
-  const count = op1.count;
+  // The count of the `count` handler: an empty eager source
+  // (`Characters("")`) ends the walk with no missed element.
+  const count = viewSourceCount(op1);
   return (function* () {
     for (let index = 2; ; index++) {
       // Terminate at the end of a finite collection. `List.at()` returns an
@@ -33552,7 +33600,8 @@ function* mostAtSteps(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (typeof index !== 'number') return undefined;
   if (!isFunction(expr)) return undefined;
-  const count = expr.op1.count;
+  // The count of the `count` handler (`viewSourceCount()`).
+  const count = viewSourceCount(expr.op1);
   // A source count that is not a safe integer is a `bigint`. A positive
   // index that is a safe integer is then always before the omitted last
   // element: it is less than 2^53, and the count of `Most` is at least 2^53.
@@ -33653,10 +33702,12 @@ function reverseCells(expr: Expression, route: CallbackRoute): ElementSteps {
       if (value === undefined) {
         // A first read that finds nothing, in a source with no count that is
         // not known to be empty, is a read the source cannot answer: the walk
-        // misses its elements (see `enumerableFromSmallSource()`).
+        // misses its elements (see `enumerableFromSmallSource()`). The count
+        // is the one of the `count` handler (`viewSourceCount()`), so an
+        // empty eager source (`Characters("")`) misses no element.
         if (
           index === -1 &&
-          op1.count === undefined &&
+          viewSourceCount(op1) === undefined &&
           op1.isEmptyCollection !== true
         )
           noteIncompleteWalk();
@@ -33732,7 +33783,8 @@ function* rotationAtSteps(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   if (typeof index !== 'number') return undefined;
   if (!isFunction(expr)) return undefined;
-  const l = smallCount(expr.op1);
+  // The count of the walk (`rotationCells()`).
+  const l = countOfSource(expr.op1);
   if (l === undefined || l <= 0) return undefined;
   if (index < 1) index = l + 1 + index;
   if (index < 1 || index > l) return undefined;
@@ -33981,7 +34033,7 @@ function takeCount(expr: Expression): number | undefined {
   // The window reads the count of the source itself: a second read walks
   // a source whose count a walk reads again.
   if (n < 0) return negativeCountWindow(xs, n, 'Take')?.length;
-  const count = xs.count;
+  const count = viewSourceCount(xs);
   if (count === undefined) return undefined;
   if (!Number.isFinite(n)) return Infinity;
   // A source count that is not a safe integer (a `bigint`) is larger than
