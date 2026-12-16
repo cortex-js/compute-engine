@@ -22,16 +22,14 @@ describe('factor() on a nested quotient', () => {
 
   // The factored form of each nested quotient. These are the answers
   // `factor()` gave before the memo was added, kept here so that a change to
-  // them has to be deliberate.
+  // them has to be deliberate. A quotient whose denominator is a sum of
+  // quotients is put over one denominator (`together()`, CE-3116).
   const CASES: [latex: string, factored: string][] = [
     ['\\frac{\\frac{a}{b}}{\\frac{c}{d}}', 'a * d * 1 / (b * c)'],
     ['\\frac{\\frac{1}{x+1}}{\\frac{1}{x-1}}', '1 / (x + 1) * (x - 1)'],
-    ['\\frac{1}{\\frac{1}{x}+\\frac{1}{y}}', '1 / (1 / x + 1 / y)'],
+    ['\\frac{1}{\\frac{1}{x}+\\frac{1}{y}}', 'x * y * 1 / (x + y)'],
     ['\\frac{x}{\\frac{x}{\\frac{x}{x+1}}}', 'x * 1 / (x + 1)'],
-    [
-      '\\frac{1}{1+\\frac{1}{1+\\frac{1}{1+x}}}',
-      '1 / (1 / (1 / (x + 1) + 1) + 1)',
-    ],
+    ['\\frac{1}{1+\\frac{1}{1+\\frac{1}{1+x}}}', '1 / (2x + 3) * (x + 2)'],
     [
       '\\frac{\\frac{1}{2\\sqrt{x}}}{2\\sqrt{x+\\sqrt{x}}}',
       '1/4 * 1 / sqrt(x) * 1 / sqrt(x + sqrt(x))',

@@ -164,8 +164,9 @@ function containsConstantQuotient(expr: Expression): boolean {
 
 /**
  * Check if an expression contains a call f(-x) of an odd or even function
- * f, where the argument is `Negate(x)` or a finite constant with a negative
- * value (`−1/2`, `−3 + 2√2`; see `negatedArgument()`). In
+ * f, where the argument is `Negate(x)`, a finite constant with a negative
+ * value (`−1/2`, `−3 + 2√2`), or an expression written with a minus sign in
+ * front (`−2x`, `−a − c`, `(−a − c)/d`; see `negatedArgument()`). In
  * a sum or a product, such an operand must be simplified, so that the sign
  * moves out of the argument: then `f(1) - f(-1)` becomes `2f(1)` and
  * `f(x) + f(-x)` becomes `0` for an odd f. A user definition that shadows

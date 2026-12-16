@@ -25,6 +25,7 @@ import { beginStoreGuard } from './store-guard.js';
 import { holdsKindValue, residueFoldOrKeep } from './residue-class.js';
 import { factorRationalExpression } from '../polynomial/boxed-factor.js';
 import { isMergeable } from './effects-of.js';
+import { isConstantThatMayBeZero } from './maybe-zero.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import {
   MPoly,
@@ -46,6 +47,17 @@ function hasNonTrivialRadical(value: unknown): boolean {
   );
 }
 
+/**
+ * True when `expr` holds, at any depth, a `Divide` or a power with a negative
+ * exponent: an operand that `together()` can turn into a quotient.
+ */
+function mayHoldQuotient(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  if (expr.operator === 'Divide') return true;
+  if (expr.operator === 'Power' && expr.op2.isNegative === true) return true;
+  return expr.ops.some(mayHoldQuotient);
+}
+
 /** Combine rational expressions into a single fraction */
 export function together(op: Expression): Expression {
   const ce = op.engine;
@@ -61,7 +73,32 @@ export function together(op: Expression): Expression {
     // operation (`isLibraryOperator()`): it is kept, with its operands.
     if (!isLibraryOperator(op)) return op;
 
-    if (h === 'Divide') return op.ops[0].div(op.ops[1]);
+    if (h === 'Divide') {
+      // A compound quotient, whose numerator or denominator is a quotient once
+      // put over one denominator, is one quotient:
+      // (n₁/n₂)/(d₁/d₂) = (n₁·d₂)/(n₂·d₁). Each operand is used once, so a
+      // denominator that draws is not copied. A `Divide` that the host
+      // declared with its own definition is not a quotient, and an inner
+      // quotient by a divisor that may be zero is kept: `2/(x/0)` holds
+      // `0/0` at `x = 0`, which `(2·0)/x` would lose.
+      const [num, den] = op.ops;
+      if (!mayHoldQuotient(num) && !mayHoldQuotient(den)) return num.div(den);
+      const asQuotient = (t: Expression): [Expression, Expression] =>
+        isFunction(t, 'Divide') && isLibraryOperator(t)
+          ? [t.op1, t.op2]
+          : [t, ce.One];
+      const [n1, n2] = asQuotient(together(num));
+      const [d1, d2] = asQuotient(together(den));
+      if (n2.isSame(1) && d2.isSame(1)) return num.div(den);
+      if ([n2, d2].some((x) => x.isSame(0) || isConstantThatMayBeZero(x)))
+        return num.div(den);
+      // A quotient is element-wise and a product of matrices is not, so an
+      // operand that may be a matrix keeps the quotient as written: with
+      // matrices `A` and `B`, `A/(1/B + 1)` is not `(A·B)/(B + 1)`.
+      if ([num, den, n1, n2, d1, d2].some(mayBeTensorProductOperand))
+        return num.div(den);
+      return ce.function('Divide', [mul(n1, d2), mul(n2, d1)]);
+    }
 
     if (h === 'Negate') return together(op.ops[0]).neg();
 

@@ -224,6 +224,17 @@
 
 ### Resolved Issues
 
+- **`simplify()` reduces more sums that are always zero** (CE-3116).
+  `erf((a + c)/d) + erf((-a - c)/d)` and `sin(-2x) + sin(2x)` were unchanged
+  and are now `0`: an odd or even function moves the sign out of an argument
+  written with a minus sign in front (`-2x`, `-a - c`, `(-a - c)/d`), so
+  `sin(-2x)` is now `-sin(2x)` and `cos(-x - 1)` is `cos(x + 1)`.
+  `-1/(CLs^2 + CRs + 1) - 1/(-CLs^2 - CRs - 1)` and
+  `bp/(b((p - 1)/b + p) + 1) + (p - 1)/((1 - p)/b - p + 1)` were unchanged
+  and are now `0`. `Together` and `Factor` put a quotient whose numerator or
+  denominator holds a quotient over one denominator: `Together` of
+  `1/(1/x + 1/y)` was unchanged and is now `xy/(x + y)`.
+
 - **A function that reads its parameter by index can be mapped over a list
   of lists** (CE-3114). In Epsil, with `f(p) = p[1] + p[2]`,
   `map(f, [[1, 2], [3, 4]])` gave the error `incompatible-type`, because the

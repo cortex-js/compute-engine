@@ -150,7 +150,8 @@ export function simplifyHyperbolic(x: Expression): RuleStep | undefined {
 
     // Odd/even function properties with negation: f(-x) = -f(x) for an odd
     // function, f(-x) = f(x) for an even function. The argument is
-    // `Negate(x)` or a finite negative constant (`negatedArgument()`).
+    // `Negate(x)`, a finite negative constant, or an argument written with a
+    // minus sign in front, such as `−2x` (`negatedArgument()`).
     const negated = negatedArgument(arg);
     if (negated) {
       if (ODD_HYPERBOLIC.has(op)) return oddEvenStep(op, negated, true, ce);
