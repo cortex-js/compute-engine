@@ -172,7 +172,7 @@ export class Decline extends Error {
   }
 }
 
-/** The decline of a real written to a list local written in place whose
+/** The decline of a real written to an inferred integer scalar or a list local written in place whose
  *  integer lane comes from its value (`listWrite()` of `lower-assignments.ts`), or of
  *  reals written to a local that holds a list of lists of run-time length
  *  of integers (`assign()`): `lower()` lowers the program again with the
@@ -511,6 +511,8 @@ export type Binding = {
   v: V;
   lane?: Lane;
   exact?: Expression;
+  /** An inferred integer local to lower again as real on a real write. */
+  integerDeclaration?: Expression;
   role: 'input' | 'local' | 'constant' | 'index' | 'list';
   whole?: {
     readonly inner: readonly number[];
@@ -528,7 +530,7 @@ export type Binding = {
    *  the value that a loop carries (`rowsElements` of its parameter), and
    *  the declaration that `WidenList` puts on the real lane where a write
    *  gives reals. */
-  rows?: { lane: 'integer' | 'real'; declaration: Expression };
+  rows?: { lane: 'integer' | 'real'; declaration: Expression; declared?: boolean };
   /** A local of the lane `record` that statements write whole (CE-1919):
    *  the type that a loop carries, of which each value written is a
    *  subtype (`looseRecord()` of `lower.ts`), and the declaration that

@@ -475,6 +475,7 @@ export const JS: Syntax = deepFreeze({
     'rows.width': '($0.length === 0 ? 0 : $0[0].length)',
     // The host's array of arrays, as it is.
     'rows.of': '$0',
+    'rows.record': '$0',
     'rows.agree': { text: '_agree($0, $1)', helpers: ['_agree'] },
     'rows.square': { text: '_square($0, $1)', helpers: ['_square'] },
     'rows.order': { text: '_order($0, $1)', helpers: ['_order'] },
@@ -572,6 +573,7 @@ export const JS: Syntax = deepFreeze({
     ...TEXT_REGIONS,
     // The integer lists of CE-233 (`javascript-runtime.ts`).
     'int.digits': helperList('idigits'),
+    'int.digits.width': helperList('idigits'),
     'int.divisors': helperList('idivisors'),
     'int.primefactors': helperList('iprimefactors'),
     'integrate': ({ outs: [out], args: [a, b], params: [t] }) => ({

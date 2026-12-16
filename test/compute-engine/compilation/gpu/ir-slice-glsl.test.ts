@@ -88,6 +88,8 @@ describe('IR slice: GLSL text', () => {
       'rows.width', 'rows.agree', 'rows.square',
       // A matrix input of the entry, a list of rank 2, read as its rows.
       'rows.of',
+      // A positional list of numeric rows read from a record (CE-3248).
+      'rows.record',
       // The order of a matrix of run-time size, and the kernels of one.
       'rows.order', 'rows.inverse', 'rows.power',
       // The rows of two values of the lane, in order (CE-1736).

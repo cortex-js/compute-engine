@@ -1660,7 +1660,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
       return typeof n === 'number' ? n : cx.constant(n.v);
     });
     if (lengths.every((n) => n !== undefined)) {
-      if (!rowsArguments.has(e) || lengths.every((n) => n === lengths[0]))
+      if (!rowsArguments.has(e) || (lengths[0] !== 0 && lengths.every((n) => n === lengths[0])))
         return undefined;
     }
     return rowsList(e, elements);
@@ -1798,24 +1798,49 @@ export function listLowering(cx: Lowering, sums: boolean) {
       !isFunction(c, 'Element') ||
       c.nops < 2 ||
       c.nops > 3 ||
-      !isSymbol(c.ops[0])
+      !(isSymbol(c.ops[0]) || isFunction(c.ops[0], 'Tuple'))
     )
       decline(
         e,
         'a `Comprehension` that is not of one clause `Element(i, L)` or `Element(i, L, condition)`'
       );
-    const name = c.ops[0].symbol;
+    const binder = c.ops[0];
+    let name: string;
+    let second: string | undefined;
+    if (isSymbol(binder)) name = binder.symbol;
+    else {
+      const [a, b] = binder.ops;
+      if (!sums || binder.nops !== 2 ||
+          !isSymbol(a) || !isSymbol(b) || a.symbol === '_' || b.symbol === '_' ||
+          a.symbol === b.symbol)
+        decline(e, 'a comprehension pair requires two distinct names');
+      name = a.symbol;
+      second = b.symbol;
+    }
+    const bind = (body: Expression) => second !== undefined ? (x: V) => {
+      const t = type(x);
+      if (cx.tuples.get(x) !== 0 || t.shape.length !== 1 || t.shape[0] !== 2 ||
+          (t.lane !== 'integer' && t.lane !== 'real'))
+        decline(e, 'a comprehension pair requires a numeric point of length two');
+      // A filter can select by exact cancellation of a computed residual
+      // (CE-3252). Keep guarded pairs on the integer lane for now.
+      if (c.nops === 3 && t.lane !== 'integer')
+        decline(e, 'a guarded comprehension over pairs of reals');
+      const cell = (i: number) => b.op('elem', [x, integer(i)], scalarType(t.lane));
+      return indexed(name, cell(0), () =>
+        indexed(second!, cell(1), () => cx.value(body)!));
+    } : body;
     let s = source(c.ops[1]);
     const before = b.changes();
     if (c.nops === 3) {
       // The rows kept of a list of lists of run-time length are of the lane
       // `rows` (CE-1736).
-      const kept = over(e, s, name, c.ops[2], true, c);
+      const kept = over(e, s, name, bind(c.ops[2]), true, c);
       const lane = cx.rowsElements.get(kept);
       s =
         lane === undefined ? listSource(kept) : rowsOf(e, kept, lane).source();
     }
-    const v = over(e, s, name, e.ops[0], false, e);
+    const v = over(e, s, name, bind(e.ops[0]), false, e);
     if (b.changes() > before)
       decline(
         e,
@@ -4706,10 +4731,10 @@ export function listLowering(cx: Lowering, sums: boolean) {
  *  `PrimeFactors(n)` of reals (CE-233): the regions `int.digits` (the base
  *  10 when it is absent), `int.divisors` and `int.primefactors`, whose list
  *  result has its count as its length. The helper throws for an operand
- *  that is not an integer, an error of the interpreter. Another lane, and
- *  the length operand of `IntegerDigits`, decline. */
+ *  that is not an integer, an error of the interpreter. An optional width pads or truncates
+ *  the digits before the region reports their count (CE-3258). */
 export function integerList(e: Fn, cx: Lowering): V {
-  const n = e.operator === 'IntegerDigits' ? 2 : 1;
+  const n = e.operator === 'IntegerDigits' ? 3 : 1;
   if (e.nops < 1 || e.nops > n)
     decline(e, `\`${e.operator}\` of ${e.nops} operands`);
   const args = e.ops.map((x) => cx.scalar(x));
@@ -4719,7 +4744,7 @@ export function integerList(e: Fn, cx: Lowering): V {
     args.push(cx.b.constant(10, 'integer'));
   const op =
     e.operator === 'IntegerDigits'
-      ? 'int.digits'
+      ? args.length === 3 ? 'int.digits.width' : 'int.digits'
       : e.operator === 'Divisors'
         ? 'int.divisors'
         : 'int.primefactors';
@@ -4752,7 +4777,7 @@ export function fromDigits(e: Fn, cx: Lowering): V {
  *  (`min` undefined). */
 // prettier-ignore
 const INTEGER_DOMAINS: Readonly<Record<string, [index: number, min?: number, max?: number][]>> = {
-  IntegerDigits: [[0, -Infinity], [1, 2]],
+  IntegerDigits: [[0, -Infinity], [1, 2], [2, 0, 1_000_000]],
   DigitSum: [[0, -Infinity], [1, 2]],
   IntegerString: [[0, -Infinity], [1, 2, 36]],
   NumberFrom: [[1, 2, 36]],

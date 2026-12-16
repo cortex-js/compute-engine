@@ -33,8 +33,10 @@ import type {
 } from '../../global-types.js';
 import {
   freeBinding,
+  readBinding,
   isDictionary,
   isFreeCallHead,
+  isNumber,
   isFunction,
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
@@ -233,7 +235,7 @@ function rowsElement(t: Type): Type | undefined {
   t = present(t);
   if (isFreeMatrix(t)) return present((t as ListType).elements);
   if (!free(t)) return undefined;
-  const inner = present(t.elements);
+  const inner = resolveTypeAlias(present(t.elements));
   return free(inner) ? present(inner.elements) : undefined;
 }
 
@@ -719,6 +721,30 @@ function bindingSignature(
     : undefined;
 }
 
+/** A recursive call can drop rows or swap two tables. Keep the general
+ *  rows parameter on a cycle, including through a helper whose call head
+ *  was free when it was defined. Visit shared expressions only once. */
+function callsBack(body: Expression, name: string): boolean {
+  const seen = new Set<Expression>();
+  const visit = (x: Expression): boolean => {
+    if (seen.has(x)) return false;
+    seen.add(x);
+    if (isDictionary(x)) return x.values.some(visit);
+    // A named callback such as the second operand of Map is a symbol.
+    if (!isFunction(x) && !isSymbol(x)) return false;
+    if ((isSymbol(x) ? x.symbol : x.operator) === name) return true;
+    const d = readBinding(x);
+    const f = d && ('operator' in d
+      ? (d.operator as { _lambdaLiteral?: Expression })._lambdaLiteral
+      : d.value.value);
+    return (
+      (isFunction(f, 'Function') && visit(f.ops[0])) ||
+      (isFunction(x) && x.ops.some(visit))
+    );
+  };
+  return visit(body);
+}
+
 /** The parameter names of a function literal, and its signature's types.
  *  `wide` is `cx.wide`: in `'real'` (`mode: 'strict'`), a result written
  *  `unknown` that the engine refined to a complex scalar is open.
@@ -737,6 +763,18 @@ function signatureTypes(
   javascript = false,
   answer?: (x: Fn) => Expression | string | undefined
 ) {
+  // Read the outer layout of a transparent alias at a call boundary.
+  // Leave nominal types and recursive tree identities intact.
+  const layout = (t: Type): Type => {
+    if (!javascript) return t;
+    const resolved = resolveTypeAlias(t);
+    return typeof resolved === 'object' &&
+      (resolved.kind === 'list' ||
+        resolved.kind === 'tuple' ||
+        resolved.kind === 'record')
+      ? resolved
+      : t;
+  };
   // A tree crosses a call as a single immutable value. Its declared
   // alias fixes the representation even on a recursive call.
   const treeType = (t: Type | undefined): IRType | undefined => {
@@ -819,18 +857,31 @@ function signatureTypes(
       ? slot(own, i)
       : undefined;
   };
-  // The declared type of each parameter (`argument()`).
-  const declaredTypes: Type[] = names.map((_, i) =>
-    rest !== undefined
-      ? 'unknown'
-      : ((signature && slot(signature, i)) ?? annotated(i) ?? 'unknown')
-  );
   // The parameters of no stated type: no declared type (or `unknown`), and,
   // in a signature that the engine inferred, no annotation in the literal.
   // An inferred parameter type types the body only (P1).
   const inferredParams = od?._isLambda
     ? od.inferredSignature === true
     : (vd as { inferredType?: boolean } | undefined)?.inferredType === true;
+  const declaredTypes: Type[] = names.map((_, i) => {
+    if (rest !== undefined) return 'unknown';
+    const t = (signature && slot(signature, i)) ?? annotated(i) ?? 'unknown';
+    // In a partially annotated lambda the signature is derived. A union
+    // inferred for a bare parameter (poly | value in scale(p: poly, c))
+    // types the body only. Use the ordinary specialization key and binding
+    // for an undeclared parameter, including whole lists (CE-3266).
+    if (
+      javascript &&
+      !implementation &&
+      (inferredParams || od?._derivedSignature === true) &&
+      annotated(i) === undefined &&
+      typeof t === 'object' &&
+      t.kind === 'union' &&
+      loose(t)
+    )
+      return 'unknown';
+    return t;
+  });
   const untypedAt = names.map(
     (_, i) =>
       rest === undefined &&
@@ -843,6 +894,7 @@ function signatureTypes(
   // `(L, n: integer) |-> Mean(L) + n`) is not stated: it types the body
   // only (P1).
   const statedAt = names.map((_, i) => annotated(i) !== undefined);
+  let recursiveRows: boolean | undefined;
   const params = names.map((p, i) => {
     const d = declaredTypes[i];
     const tree = treeType(d);
@@ -854,8 +906,16 @@ function signatureTypes(
     // A union that the program states (CE-2544); `broadcastable<A | B>` has
     // its own rule (`define()`; CE-2239).
     const union = isUnionParam(t, statedAt[i] && t === d);
+    // Keep the call's length specialization for vector aliases. Only the
+    // structural record check needs the layout of a named parameter.
+    const structural = layout(t);
     const rows = rowsParameter(t, wide);
-    if (rows) return rows;
+    if (rows) {
+      const specializeRows =
+        javascript && !rows.width &&
+        !(recursiveRows ??= callsBack(literal.ops[0], e.operator));
+      return { ...rows, specializeRows };
+    }
     // An array type: the parameter takes an array of those cells
     // (`held()`; `lower-arrays.ts`).
     if (arrayCells(t) !== undefined)
@@ -914,9 +974,9 @@ function signatureTypes(
           structural:
             statedAt[i] &&
             t === d &&
-            typeof t === 'object' &&
-            (t.kind === 'tuple' || t.kind === 'record')
-              ? t
+            typeof structural === 'object' &&
+            (structural.kind === 'tuple' || structural.kind === 'record')
+              ? structural
               : undefined,
           // Declared `color`: the colour of its argument, of its space
           // (`held()`; CE-1952).
@@ -939,7 +999,12 @@ function signatureTypes(
   const tree = treeType(declaredResult);
   const typed = tree
     ? declaredResult
-    : bodyResult(literal, declaredResult, wide, bigint);
+    : bodyResult(
+        literal,
+        declaredResult === undefined ? undefined : layout(declaredResult),
+        wide,
+        bigint
+      );
   // The result is the type that the engine inferred from the body, not a
   // stated one: the signature of a literal that declares none, or a result
   // written `unknown`. The engine types the body with each parameter of no
@@ -959,8 +1024,8 @@ function signatureTypes(
   // inferred one, and its result is still inferred when the body states none.
   // So is the result of a function row of a Document that states none: its
   // value definition holds the closed type of the row
-  // (`isPreparedInferredRow()`). These two only let a real body stand for an
-  // integer result (`realBody` in `define()`). The body does not decide the
+  // (`isPreparedInferredRow()`). These two also let the lowered scalar
+  // body settle the numeric lane. The body does not decide the
   // rest of their result: a recursive call needs a result type, and there is
   // none while the body decides it.
   const inferredResult =
@@ -975,7 +1040,10 @@ function signatureTypes(
   // for the node of the value of the body replaces it (CE-3046).
   const answered =
     inferredResult && !tree ? answeredResult(literal, answer) : undefined;
-  const r = answered ?? typed;
+  const resultType = answered ?? typed;
+  // Narrowing an open result to the body, or the answer of a handler, can
+  // introduce another alias.
+  const r = resultType === undefined ? undefined : layout(resultType);
   // A flat list (including strings on JS) can have a length computed
   // by the body. A point or list of points keeps its tuple axis.
   const ir =
@@ -1236,9 +1304,9 @@ type UserFunction = {
     taken?: string;
     /** Of the lane `rows`: the lane of the elements. */
     element?: 'integer' | 'real';
-    /** Of the lane `rows` and of a matrix type (`isFreeMatrix()`): its rows
-     *  have one length (`rowWidths`), and an argument must have the fact. */
-    width?: boolean;
+    /** Uniform width from a matrix declaration (true) or from an argument
+     *  that also proves the table has a row ('proved'). */
+    width?: boolean | 'proved';
     /** The type held by the parameter, including the fields of a
      *  record or the alias of a recursive tree. */
     type?: IRType;
@@ -1378,6 +1446,27 @@ export function functionLowering(
     !cx.tuples.has(v) &&
     type(v).shape.length === 1 &&
     type(v).lane === 'real';
+  /** A matrix parameter proves both uniform width and a positive row
+   *  count. A list of lists can supply these facts at a particular call.
+   *  The empty list has rank one, even if a build fixes the row width. */
+  const provesMatrix = (v: V): boolean => {
+    const t = type(v);
+    if (t.lane === 'rows') {
+      const count = cx.rowCounts.get(v);
+      return (
+        cx.rowWidths.has(v) &&
+        (cx.matrixValues.has(v) || (count !== undefined && cx.positive(count)))
+      );
+    }
+    if (t.shape.length !== 2 || cx.tuples.has(v)) return false;
+    const n = t.shape[0];
+    return typeof n === 'number' ? n > 0 : cx.positive(n.v);
+  };
+  const matrixAt = (
+    p: ReturnType<typeof signatureTypes>['params'][number],
+    v: V | undefined
+  ) =>
+    'specializeRows' in p && p.specializeRows && v !== undefined && provesMatrix(v);
   /** A scalar number `v` (of the expression `op`) whose static type proves
    *  `real` (`cx.staticType()`; CE-2104), the argument of the parameter
    *  `param`, which holds a real by this proof. */
@@ -1452,14 +1541,25 @@ export function functionLowering(
       !('point' in p) ||
       p.point === undefined ||
       v === undefined ||
-      type(v).lane !== 'integer'
+      (type(v).lane !== 'integer' && type(v).lane !== 'real')
     )
       return h;
     const source = mapping && mapping.given === args ? mapping.args[i] : v;
     const t = type(source);
-    if (t.shape.length !== 1 || t.lane !== 'integer') return undefined;
+    if (t.shape.length !== 1) return undefined;
     const proof = cx.heldParams.has(source) ? t.proven : op?.type.type;
     if (typeof proof !== 'object') return undefined;
+    // A whole numeric list can initialize a mutable list local. Keep
+    // its proof distinct from a range, even with the same IR shape.
+    if (t.lane === 'real')
+      return source === v &&
+        !cx.tuples.has(v) &&
+        proof.kind === 'list' &&
+        isSubtype(proof, 'list<number>') &&
+        !sig.mapsAt(i, false, listPositions(ops))
+        ? { ...t, proven: proof }
+        : undefined;
+    if (t.lane !== 'integer') return undefined;
     if (cx.tuples.has(source))
       return cx.tuples.get(source) === 0 &&
         proof.kind === 'tuple' &&
@@ -1506,6 +1606,10 @@ export function functionLowering(
         // shape, beside the one of a scalar (CE-1652, step 4b).
         const v = args?.[i];
         const s = v === undefined ? undefined : type(v);
+        if (matrixAt(p, v)) return 'm';
+        // The rows lane alone does not distinguish integer and real cells.
+        if (v !== undefined && s?.lane === 'rows' && openRows(sig, i))
+          return `rows:${cx.rowsElements.get(v)}`;
         const whole =
           v !== undefined &&
           !cx.tuples.has(v) &&
@@ -2323,6 +2427,8 @@ export function functionLowering(
         }
         return { lane: h.lane, shape: [], type: h };
       }
+      if (matrixAt(declared, args?.[i]))
+        return { ...declared, width: 'proved' as const };
       if (complexAt(declared, args?.[i]))
         return { ...declared, lane: 'complex' as const };
       // A list of reals at a list parameter of integers: on the real lane.
@@ -2367,12 +2473,14 @@ export function functionLowering(
       // A list of lists of two lengths not stated, bound whole (`rowsAt()`):
       // the parameter is of the lane `rows`, of the lane of the elements of
       // the argument of the first call.
-      if (t?.lane === 'rows' && rowsAt(sig, i, e.ops[i]))
-        return {
-          lane: 'rows' as const,
-          shape: [],
-          element: cx.rowsElements.get(v!) ?? cx.rowsLaneOf(e.ops[i])!,
-        };
+      if (
+        t?.lane === 'rows' &&
+        (openRows(sig, i) || rowsAt(sig, i, e.ops[i]))
+      ) {
+        const element = cx.rowsElements.get(v!) ?? cx.rowsLaneOf(e.ops[i]);
+        if (element !== undefined)
+          return { lane: 'rows' as const, shape: [], element };
+      }
       if (
         cx.tuples.get(v!) === 0 &&
         t?.shape.length === 1 &&
@@ -2464,6 +2572,7 @@ export function functionLowering(
     const inferFromBody =
       sig.bodyDecidesResult &&
       params.some((p, i) => {
+        if (p.lane === 'rows' && sig.untypedAt[i]) return true;
         if (p.shape.length === 0) return false;
         if (sig.untypedAt[i]) return true;
         const d = sig.declaredTypes[i];
@@ -2632,7 +2741,7 @@ export function functionLowering(
         // A parameter of a matrix type: the length of its rows, made at the
         // start of the body so that every region of it reads one value.
         params.forEach((t, i) => {
-          if ('width' in t && t.width === true) {
+          if ('width' in t && t.width) {
             cx.matrixValues.add(values[i]);
             cx.rowWidths.set(
               values[i],
@@ -3012,9 +3121,10 @@ export function functionLowering(
         // call already relies on the result it took from the signature.
         if (
           javascript &&
-          r === 'real' &&
+          (r === 'real' || sig.inferredResult) &&
           fn.result?.lane === 'real' &&
           type(v).lane === 'integer' &&
+          type(v).shape.length === 0 &&
           fn.recursive.length === 0 &&
           !fn.guess &&
           !fn.assumed
@@ -3121,6 +3231,9 @@ export function functionLowering(
         op,
         `${label()}, a list of lists of two lengths not stated, that is not a list of lists of run-time length`
       );
+    // A recursive call can reuse its caller's specialization directly.
+    if (p.width === 'proved' && !provesMatrix(raw))
+      decline(op, `${label()} without a proved nonempty rectangular layout`);
     if (p.width && !cx.rowWidths.has(v))
       decline(
         op,
@@ -3233,6 +3346,44 @@ export function functionLowering(
               ? 'real'
               : undefined;
     return lane === undefined ? undefined : cx.emptyList(op, lane);
+  };
+
+  // Rows of different constant lengths also have a positional layout.
+  // Keep it for copies and constant projections, which can return a row
+  // of known length. Iteration and dynamic indexing need a common lane.
+  const readsRows = (body: Expression, name: string): boolean => {
+    const seen = new Set<Expression>();
+    const visit = (x: Expression): boolean => {
+      if (seen.has(x)) return false;
+      seen.add(x);
+      if (isDictionary(x)) return x.values.some(visit);
+      if (!isFunction(x)) return false;
+      if (
+        (x.operator === 'At' &&
+          isSymbol(x.ops[0], name) &&
+          x.nops >= 2 &&
+          !isNumber(x.ops[1])) ||
+        (x.operator === 'Map' && x.ops.some((v) => isSymbol(v, name)))
+      )
+        return true;
+      return x.ops.some(visit);
+    };
+    return visit(body);
+  };
+
+  // The argument supplies the element type at a whole binding. An
+  // unannotated parameter can have an inferred collection type from Map.
+  const openRows = (sig: ReturnType<typeof signatureTypes>, i: number) => {
+    const d = sig.declaredTypes[i];
+    return (
+      javascript &&
+      (sig.untypedAt[i] ||
+        d === 'list' ||
+        (typeof d === 'object' &&
+          d.kind === 'collection' &&
+          d.elements === 'unknown')) &&
+      !sig.mapsAt(i, false)
+    );
   };
 
   /** Whether the parameter `i` of `sig`, of a type that states no lane
@@ -3446,6 +3597,8 @@ export function functionLowering(
           sig.params.some((_, i) => sig.pointsAt(i)) ||
           sig.params.some(
             (p) =>
+              // A list of lists can carry a matrix proof at this call.
+              ('specializeRows' in p && p.specializeRows) ||
               ('open' in p && p.open) ||
               ('whole' in p && p.whole) ||
               // A parameter that can hold a record (`held()`).
@@ -3476,10 +3629,22 @@ export function functionLowering(
         // literals among the arguments, after the last one (CE-1988).
         const stores = cx.recordStores();
         early = e.ops.map((op, i) => {
-          // `Nothing` at a parameter of no stated type or of type `any`: a
-          // value of the type `nothing`, which the parameter holds
-          // (`held()`; CE-1652, step 4b).
           const p = sig.params[i];
+          // A literal of unequal widths would otherwise become a record.
+          // For nonempty literals rowsArgument reads the actual cell lanes.
+          // Keep fixed matrices at untyped parameters specialized by size.
+          if (
+            isFunction(op, 'List') &&
+            op.nops > 0 &&
+            openRows(sig, i) &&
+            staticProves(op, 'list<list<number>>') &&
+            readsRows(binding.literal.ops[0], sig.names[i])
+          ) {
+            const rows = lists.rowsArgument(op, 'real');
+            return sig.untypedAt[i]
+              ? rows
+              : (lists.matrixRows(e, rows) ?? rows);
+          }
           const holds =
             javascript && p !== undefined && 'record' in p && p.record === true;
           if (!holds)
@@ -3492,6 +3657,7 @@ export function functionLowering(
           // A function value at such a parameter: the value of the engine
           // that the function passes on to a function of the host, one
           // function per value (`held()`; CE-1911).
+          // A parameter of no stated type or of type `any` can hold Nothing.
           if (isSymbol(op, 'Nothing'))
             return b.op('nothing', [], { lane: 'nothing', shape: [] });
           const lowered = () => {

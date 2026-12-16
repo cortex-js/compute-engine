@@ -1,5 +1,5 @@
-import { ComputeEngine, compile } from '../../../../src/compute-engine';
-import type { Expression } from '../../../../src/compute-engine/global-types';
+import { ComputeEngine, compile } from '../../../../src/compute-engine.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
 
 // An input, a typed parameter of a function literal or of `Apply`, and a
 // parameter of a user function, of a matrix type of no stated dimensions
@@ -773,6 +773,104 @@ describe('a parameter of no declared type that the body reads as a matrix', () =
     ['GLSL', F(['Determinant', 'm'], 'm'), /the parameter `m` of no declared type, read as `matrix`/, { to: 'glsl' }],
   ])('declines: %s', (_, json, message, options = {}) => {
     expect(declines(json, options as object)).toMatch(message as RegExp);
+  });
+});
+
+describe('matrix facts at a list of lists parameter', () => {
+  const rect = ['List', ['List', 'n', 2], ['List', 3, 4]];
+  const ragged = ['List', ['List', 'n'], ['List', 2, 3]];
+  ce.declare('productRows', '(list<list<real>>, list<real>) -> list<real>');
+  ce.assign('productRows', box(F(['MatrixMultiply', 'm', 'x'], 'm', 'x')));
+  ce.declare('gramRows', '(list<list<real>>, list<real>) -> list<real>');
+  ce.assign(
+    'gramRows',
+    box(F(['MatrixMultiply', ['Transpose', 'm'], ['MatrixMultiply', 'm', 'x']], 'm', 'x'))
+  );
+  ce.declare('flipRows', '(list<list<real>>) -> list<list<real>>');
+  ce.assign('flipRows', box(F(['Transpose', 'm'], 'm')));
+  ce.declare('countRows', '(list<list<real>>) -> integer');
+  ce.assign('countRows', box(F(['Length', 'm'], 'm')));
+
+  test('a literal, a fixed size input and a matrix of run-time size', () => {
+    check(['productRows', rect, ['List', 1, 2]]);
+    check(['flipRows', 'K']);
+    check(['productRows', 'M', 'v']);
+    check(['gramRows', 'M', 'v']);
+    check(['Apply', 'flipRows', 'K']);
+    check(['Apply', F(['Transpose', 'm'], typed('m', 'list<list<real>>')), 'K']);
+  });
+
+  test('a transpose can have no rows when its argument has zero columns', () => {
+    expect(declines(['flipRows', ['flipRows', 'M']])).toMatch(
+      /rows can have different lengths/
+    );
+  });
+
+  test('a ragged call can still read the rows in either call order', () => {
+    for (const [a, b] of [[rect, ragged], [ragged, rect]])
+      check(['Add', ['countRows', a], ['countRows', b]]);
+  });
+
+  test('a free self-call can filter away every row', () => {
+    ce.assign('trimRows', box(F(
+      ['If', ['LessEqual', 'k', 0], ['Length', 'm'],
+        ['trimRows',
+          ['Filter', 'm', F(['Greater', ['Length', 'r'], 'k'], 'r')],
+          ['Subtract', 'k', 1]]],
+      typed('m', 'list<list<real>>'), 'k'
+    )));
+    check(['trimRows', rect, 2]);
+  });
+
+  test('a declared self-call can swap a matrix and a ragged table', () => {
+    ce.declare('swapRows', '(list<list<real>>, list<list<real>>, integer) -> integer');
+    ce.assign('swapRows', box(F(
+      ['If', ['LessEqual', 'k', 0], ['Length', 'a'],
+        ['swapRows', 'b', 'a', ['Subtract', 'k', 1]]],
+      'a', 'b', 'k'
+    )));
+    check(['swapRows', rect, [...ragged, ['List', 3]], 'n']);
+  });
+
+  test('a pair of mutually recursive functions can exchange tables', () => {
+    const signature = '(list<list<real>>, list<list<real>>, integer) -> integer';
+    ce.declare('swapA', signature);
+    ce.declare('swapB', signature);
+    ce.assign('swapA', box(F(
+      ['If', ['LessEqual', 'k', 0], ['Length', 'a'],
+        ['swapB', 'b', 'a', ['Subtract', 'k', 1]]],
+      'a', 'b', 'k'
+    )));
+    ce.assign('swapB', box(F(['swapA', 'a', 'b', 'k'], 'a', 'b', 'k')));
+    check(['swapA', rect, [...ragged, ['List', 3]], 'n']);
+  });
+
+  test('a named Map callback can re-enter with a different layout', () => {
+    ce.declare('walkRows', '(list<list<real>>, integer) -> integer');
+    ce.declare('viaRagged', '(integer) -> integer');
+    ce.declare('viaRect', '(integer) -> integer');
+    const a = ['List', ['List', 1, 2], ['List', 3, 4]];
+    const b = ['List', ['List', 1], ['List', 2, 3], ['List', 4]];
+    ce.assign('viaRagged', box(F(['walkRows', b, 'j'], 'j')));
+    ce.assign('viaRect', box(F(['walkRows', a, 'j'], 'j')));
+    const next = ['List', ['Subtract', 'k', 1]];
+    ce.assign('walkRows', box(F(
+      ['If', ['LessEqual', 'k', 0], ['Length', 'm'],
+        ['If', ['Equal', 'k', 1],
+          ['Sum', ['Map', 'viaRagged', next]],
+          ['Sum', ['Map', 'viaRect', next]]]],
+      'm', 'k'
+    )));
+    check(['walkRows', a, 'n']);
+  });
+
+  test('a prior rectangular argument cannot prove width for another call', () => {
+    for (const x of [ragged, 'g', ['List']]) {
+      expect(declines(['flipRows', x])).toMatch(/rows can have different lengths/);
+      const first = ['Length', ['flipRows', rect]];
+      const next = ['Length', ['flipRows', x]];
+      expect(declines(['Add', first, next])).toMatch(/rows can have different lengths/);
+    }
   });
 });
 

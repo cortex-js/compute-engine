@@ -4,7 +4,7 @@
 
 **Start with result aliases (CE-3240).** Five functions accounting for 4,071.59 ms of interpreter self time passed the equivalent expansion. For a second change, numeric row binding (CE-3268) brings the projected total to **seven functions and 5,622.72 ms**. For the largest function count, pair result aliases with integer loop inference (CE-3230) instead. That yields **nine functions and 4,356.07 ms**.
 
-These are candidates for changes to the JavaScript compiler. No compiler change was tested. The evidence is the value of a scratch control that supplies the fact the compiler would have to prove or performs the lowering it would have to implement. The original programs stay as written. A compiler must still decline when the proof fails.
+These are candidates for changes to the JavaScript compiler. The original ranking used scratch controls. The follow-up measurement below tests six implemented changes. The evidence is the value of a scratch control that supplies the fact the compiler would have to prove or performs the lowering it would have to implement. The original programs stay as written. A compiler must still decline when the proof fails.
 
 ### Best sets of analysis fixes
 
@@ -74,6 +74,121 @@ For comparison, if **all** those conditions could be met without changing the so
 | 4 | C004 + C034 + CE-3240 + CE-3268 | 9 | 6,635.54 | CE-3230 + CE-3232 + CE-3240 + CE-3268 | 14 | 5,951.04 |
 | 5 | C004 + C034 + C042 + CE-3240 + CE-3268 | 11 | 7,276.96 | C042 + CE-3230 + CE-3232 + CE-3240 + CE-3268 | 16 | 6,592.46 |
 | 6 | C004 + C034 + C042 + CE-3240 + CE-3258 + CE-3268 | 13 | 7,625.92 | C042 + CE-3230 + CE-3232 + CE-3240 + CE-3258 + CE-3268 | 18 | 6,941.42 |
+
+### Follow-up measurement of six fixes
+
+All **16 predicted functions** compiled with CE-3230, CE-3232, CE-3240, CE-3264, CE-3266 and CE-3268 together. They accounted for 6,350.90 ms of the baseline’s 87,147.99 ms in declined functions (7.29%). This set tests the first two implementation tracks. The six-fix time winner above includes digit width instead of named record parameters.
+
+| Source at d07ba1bf9 | Typed | Closed | Matched by harness | Uncompared | Different |
+|---|---:|---:|---:|---:|---:|
+| Baseline | 47 | 95 | 76 | 17 | 2 |
+| Numeric changes alone | 52 | 99 | 80 | 17 | 2 |
+| Aliases and rows alone | 47 | 105 | 86 | 17 | 2 |
+| Combined | 52 | 112 | 92 | 18 | 2 |
+
+Only the combined compiler accepted both `pdivmod` and `sturmSequence`. Neither patch alone accepted either recorded call. Together those functions accounted for 859.43 ms. The next stop in `isolate` was a join of two different types. The simultaneous list update in `squareFree` still declines, and the exact cancellation risk in CE-3254 remains.
+
+The combined run retained every baseline success. Of the 17 new closed calls, 16 matched automatically. A separate field comparison verified the record from `reduceForm`. The two differences remain the known `lcg` cases (CE-3234). The program check summaries were unchanged, including the chemistry failure. The typed gain includes `pollardRho`, whose large recorded integer still prevents closed compilation.
+
+The seventeenth closed success was `partialTrace`. The slowest call changed between runs. Replaying both inputs showed that the real Bell matrix now gives the expected diagonal matrix with entries ½. The baseline’s complex matrix still declines. The aliases-only run selected the positional Euler call to `tableau`, which declines, while the baseline and combined runs selected record constructors that compile. The 16-function estimate above excludes this call-dependent gain. Different calls to the same function can also have different costs, so the time figures measure function coverage only.
+
+These runs used `npx tsx benchmarks/epsil-applications.mts --no-timing --json <file>` under the box lock on Node 26.13.0 with the harness defaults. Each ran all 26 unchanged programs once per mode. At this revision the same filter retained 738 functions. The earlier `pde-and-structures/atLength` is absent. All weights here come from the fresh baseline. The ranking above and traces below retain their original population.
+
+### Follow-up measurement of digit widths, patterns and numeric tables
+
+The next paired run used isolated worktrees at `696f6b524`, one with the
+compiler changes below. Both ran all 26 unchanged programs on Node 26.13.0
+under the box lock with
+`npx tsx benchmarks/epsil-applications.mts --no-timing --json <file>`.
+The harness defaults ran each program once per mode. Removing the 56
+`check…` rows from 794 left the same 738 functions. The later merge
+`9915d4003` changed five application files and is outside this comparison.
+
+| Compiler | Typed | Closed | Matched by harness | Uncompared | Different |
+|---|---:|---:|---:|---:|---:|
+| Six fixes at `696f6b524` | 52 | 111 | 91 | 18 | 2 |
+| With these changes | 55 | 122 | 101 | 19 | 2 |
+
+Every earlier success remained. **Eleven additional closed calls and
+three additional typed functions compiled.** The eleven functions took
+879.03 ms of interpreter self time in this baseline. This measures coverage,
+not speedup. No program check summary changed. Chemistry still had one
+failing check. Both differences are the known `lcg` cases (CE-3234).
+
+| Analysis | New closed successes | Also new typed successes |
+|---|---|---|
+| Digit width (CE-3258) | `mdPad`, `make` | both |
+| Guarded cases (CE-3260) | `winding` | |
+| Record fields and empty rows (CE-3248, CE-3262) | `rowSums`, `aTimes`, `orderConditions`, `rule`, `clenshawCurtis` | `clenshawCurtis` |
+| Pair binders (CE-3250) | `macaulay`, `convexity` | |
+| Whole-list simultaneous writes (CE-3242) | `leapfrog` | |
+
+Nine of the eleven matched automatically. For the two quadrature records
+the harness skips, a separate check compared both the lengths and all the
+entries of `nodes` and `weights` at 4 and 16 against the interpreter. The
+largest absolute difference was 2.23 × 10⁻¹⁶ or less. An existing success,
+`branchStamp`, switched from a call with free symbols to a comparable one.
+That accounts for the tenth additional automatic match.
+
+Both runs picked a complex `partialTrace`, which declines. Replaying the
+real Bell matrix as a closed argument on both compilers gave the diagonal
+matrix with entries ½. This explains the earlier 112. The selected calls
+also varied for `winding`, `mdPad`, `make` and `aTimes`. The harness keeps
+only the first 160 characters of each printed call.
+
+The new first declines help separate analysis from design work.
+
+- The explicit map topic (CE-3256) works in `beWords`, which has no
+  measured row. `encode` reaches the limit on partitioning a computed
+  list and `decode` needs proof of an integer count. Both CRC programs
+  reach integer argument checks. `millerRabin` and `factorize` reach the
+  result proof for `oddPart`, where division can give a real.
+- Starting a table with one row or a typed empty list (CE-3244, CE-3246)
+  works in isolation. `romberg` still calls a function parameter.
+  `squareFree` starts with an untyped empty list and reaches a computed
+  simultaneous replacement inside `pgcd`. Compiling the polynomial
+  remainder without an exactness strategy risks CE-3254.
+- A numeric table field supports variable row lengths. It does not prove
+  that a matrix is rectangular. `observedOrder` reaches a callback.
+  `algebraicOrder` reaches a guarded comprehension over real pairs.
+  Keep this exact test interpreted. The RK4 control in CE-3252 returned
+  4 interpreted and 0 compiled. Four quarters gave 4 on both paths.
+  Comparing an approximate residual with zero needs an explicit numerical
+  policy, even though the residual itself passes the harness tolerance.
+- A pair from an untyped list can still lack integer coordinates in
+  `simpleGraph` and `kuhnMatching`. String indexing stops `smithWaterman`
+  and `mazeMoves`. The sparse graph functions reach the `COO` parameter
+  of `toCSR`.
+
+### Rectangular matrix arguments after the sync
+
+I repeated the command above on Node 26.13.0 under the box lock, comparing
+clean `9915d4003` with both changes together. All 26 programs ran unchanged.
+Both runs measured the same 737 non-check functions. The earlier
+`symbolic-calculus.solveLinear` row was absent from both.
+
+| Compiler | Typed | Closed | Matched by harness | Uncompared | Different |
+|---|---:|---:|---:|---:|---:|
+| Clean `9915d4003` | 52 | 111 | 91 | 18 | 2 |
+| With both changes | 55 | 124 | 103 | 19 | 2 |
+
+The eleven closed gains and three typed gains above held. Two more
+closed calls compiled, with **no lost successes**. The 13 functions
+accounted for 2,034.03 ms of baseline interpreter self time. This is
+coverage. The run did not time compiled code. The slowest recorded input
+changed for three gains, `mdPad`, `make` and `aTimes`. The harness matched
+11 of the 13 gains and skipped the two record comparisons discussed
+above. The only differences were the same two `lcg` cases (CE-3234).
+Chemistry still reported one failing check.
+
+In `machine-learning.epsil`, `fitLogistic` (1,029.98 ms) and
+`powerIteration` (15.85 ms) both matched the interpreter on identical
+recorded calls. Together they account for 1,045.83 ms of the gain.
+The JavaScript compiler now preserves the caller's proof that a numeric
+table is rectangular and has at least one row. The declared nested list
+type alone allows ragged rows, so both typed attempts still decline.
+Recursive calls keep the general row representation because a later call
+can supply rows of different lengths.
 
 ### High-time programs
 
@@ -184,7 +299,7 @@ Use a proved bounded integer type or real. For sieve encode flags as 0 and 1. Fo
 
 ### C006 · Named record parameters
 
-**Gap [CE-3232](../../issues/CE-3232.md)**. First 36 (6,086.86 ms). Seen 37 (6,140.89 ms). Typed 0 (0.00 ms).
+**Gap CE-3232**. First 36 (6,086.86 ms). Seen 37 (6,140.89 ms). Typed 0 (0.00 ms).
 
 In `lower-functions.ts:519 (scalarOf)`, for example in `polynomial-algebra/fdivmod`. The diagnostic reads “the parameter `p` of `ff` is not a scalar (`P`)”.
 
@@ -211,7 +326,7 @@ For nonnegative fitting inputs extract position k as floor(x/base^(w-k)) % base.
 
 ### C008 · Result aliases
 
-**Gap [CE-3240](../../issues/CE-3240.md)**. First 9 (4,140.21 ms). Seen 11 (5,127.16 ms). Typed 0 (0.00 ms).
+**Gap CE-3240**. First 9 (4,140.21 ms). Seen 11 (5,127.16 ms). Typed 0 (0.00 ms).
 
 In `lower-functions.ts:519 (scalarOf)`, for example in `polynomial-algebra/trim`. The diagnostic reads “the result of `ff` is not a scalar (`poly`)”.
 
@@ -437,7 +552,7 @@ Sort indices with a numeric comparator, keeping a deterministic tie rule. knnPre
 
 ### C025 · Loop integers
 
-**Gap [CE-3230](../../issues/CE-3230.md)**. First 10 (1,205.49 ms). Seen 12 (1,595.66 ms). Typed 8 (1,191.48 ms).
+**Gap CE-3230**. First 10 (1,205.49 ms). Seen 12 (1,595.66 ms). Typed 8 (1,191.48 ms).
 
 In `lower-functions.ts:2940 (define)`, `lower-functions.ts:2972 (define)`, for example in `number-theory/pollardRho`. The diagnostic reads “a body of `ff` that is not `integer`”.
 
@@ -463,7 +578,7 @@ Bind one element and read positions 1 and 2, including in the guard. simpleGraph
 
 ### C027 · Numeric row binding
 
-**Gap [CE-3268](../../issues/CE-3268.md)**. First 2 (1,551.12 ms). Seen 2 (1,551.12 ms). Typed 0 (0.00 ms).
+**Gap CE-3268**. First 2 (1,551.12 ms). Seen 2 (1,551.12 ms). Typed 0 (0.00 ms).
 
 In `lower-functions.ts:519 (scalarOf)`, for example in `ode-solvers/combine`. The diagnostic reads “the parameter `ks` of `ff` is not a scalar (`list`)”.
 
@@ -529,7 +644,7 @@ Deduplicate outside the numeric kernel. Do not substitute a list unless ordering
 
 ### C032 · Inferred degree result
 
-**Gap [CE-3264](../../issues/CE-3264.md)**. First 1 (967.09 ms). Seen 5 (1,034.03 ms). Typed 0 (0.00 ms).
+**Gap CE-3264**. First 1 (967.09 ms). Seen 5 (1,034.03 ms). Typed 0 (0.00 ms).
 
 In `lower-functions.ts:3744 (call)`, for example in `polynomial-algebra/pdivmod`. The diagnostic reads “an argument of `shift` that is not `integer`”.
 
@@ -545,7 +660,7 @@ Keep the integer proof of length(p)−1 across helper calls. An explicit result 
 
 ### C033 · Inferred scalar multiplier
 
-**Gap [CE-3266](../../issues/CE-3266.md)**. First 0 (0.00 ms). Seen 5 (1,034.03 ms). Typed 0 (0.00 ms).
+**Gap CE-3266**. First 0 (0.00 ms). Seen 5 (1,034.03 ms). Typed 0 (0.00 ms).
 
 In `lower-functions.ts:519 (scalarOf)`, for example in `polynomial-algebra/pdivmod`. The diagnostic reads “the parameter `c` of `scale` is not a scalar (`poly | value`)”.
 

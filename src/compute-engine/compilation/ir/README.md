@@ -476,9 +476,13 @@ before the list, read from the argument. A list element of type `unknown` or
 A `Declare` in a `Block` has a value, positional or in its attributes
 (`Declare(t, {value: 0})`; a declaration with no value is an error of the
 canonical form), and a type `real`, `integer` or `boolean`, as a string or a
-symbol; with the type `unknown`, or none, the local is a real (a boolean for a
-boolean value), as the interpreter admits a real write to `let t = 0`. The
-attribute `constant` (`Declare(K, {value: 240, constant: True})`) makes a local
+symbol. With no type or `unknown`, a boolean stays boolean. On JavaScript
+an integer initializer starts an integer trial (CE-3230). The same binding
+supplies each loop parameter and both arms of a branch. A real write in
+`writtenScalar()` throws `WidenList` to lower the program again with that
+binding real from the start. The key is the declaration, or the individual
+name in a pattern. At the retry limit `lowerWide()` falls back to the
+`readType()` rule used on other targets. The attribute `constant` (`Declare(K, {value: 240, constant: True})`) makes a local
 that an `Assign` does not write: such an `Assign` declines, as the interpreter
 refuses it. Another attribute declines. A local of no stated type whose value is
 a list or a tuple (`Declare(H, {value: Comprehension(…)})`) is that value; an
@@ -959,7 +963,9 @@ region `text.scalars` (`_SYS.tscalars`, a list of integers), of the same form; a
 `RegExp` separator declines. `IntegerDigits(n)`, `IntegerDigits(n, base)`,
 `Divisors(n)` and `PrimeFactors(n)` of reals are the regions `int.digits`,
 `int.divisors` and `int.primefactors` of that form, JavaScript only (CE-233);
-the helper throws for an operand that is not a safe integer. `StringJoin(L)` and
+the helper throws for an operand that is not a safe integer.
+`int.digits.width` calls the same helper with a third operand. It adjusts
+the length before reversing the least-significant-first digits (CE-3258). `StringJoin(L)` and
 `StringJoin(L, sep)` of a list are `text.joinl` and `text.joinl.sep`
 (`_SYS.tjoinl`: each element conditioned, then joined). Each read of an element
 conditions it: `text.elem` (`_SYS.tel`, from 0) is the element of
@@ -1047,6 +1053,11 @@ typed parameter of `Apply`, which binds its argument whole as a parameter of a
 user function does. An element type `number` is a real, except in the mode
 `complex` (`rowsElementLane()` with `wide`). A parameter of a user function
 whose type states no lane (`g: list`, or no type: `point` of `signatureTypes()`)
+can take a nonempty numeric list of rows before the literal becomes a
+record of unequal widths. `readsRows()` selects this layout for a map or
+a dynamic index. A copy or constant projection keeps the positional
+layout. The specialization key includes the element
+lane for these open bindings (CE-3268). The parameter
 is of the lane when the argument of its first call is (`rowsAt()` of
 `lower-functions.ts`, where the interpreter binds the argument whole), with the
 lane of the elements of that argument; such a name has no type of rows, so the
@@ -1149,7 +1160,16 @@ is taken as its rows, a `rows.build` of them (`asRows()`) whose `rowCounts` and
 `rowWidths` are its two lengths; a `list<list<real>>` input, a value whose rows
 can differ (a `Filter` inside the rows) and a join decline ("…, a matrix, whose
 rows can have different lengths"), since the interpreter gives
-`incompatible-type` for rows of different lengths. A completed nonrecursive
+`incompatible-type` for rows of different lengths.
+
+At a named function's list-of-lists parameter, `matrixAt()` distinguishes
+arguments with a proved common width and positive row count in `laneKey()`.
+The body reads the width from its own parameter. The key records only the
+proof, so different matrix sizes can share the same body. A function on a
+cycle of named calls keeps the generic binding (`callsBack()`). Any call that reuses a
+specialized body must supply both facts again (`checkRows()`).
+
+A completed nonrecursive
 JavaScript call preserves the proof of uniform width when its body has one. The
 caller uses `rows.width` on the returned value, since the body's width
 expression can refer to local values. A result annotation alone supplies no
@@ -3976,7 +3996,8 @@ which maps over a list as above; it declines when the static types do not select
 one (a piped value typed `list<any>`); of a call that takes the topic as an
 implicit argument (`L |> Take(2)`, `L |> Map(g)`) the completed call of
 `pipeStageAsCall()`. A chain `Pipe(Pipe(x, f), g)` lowers the inner pipe as the
-topic. Any other stage declines (a composition, a call with a free slot `_`). A
+topic. JavaScript also completes `Map(f, _)` for a unary literal without
+another placeholder (CE-3256). Other free slots decline. A
 list argument of a call of a function at a parameter where the call is lowered
 as a map (`listMapsAt()`, above) is mapped (`mapOver()`): the arguments are
 lowered once, in order, then a build over the length of the lists (on GLSL the
@@ -4253,7 +4274,10 @@ program whose last statement is a definition is `Nothing` and declines.
   (`match "rect" { == "circ" => [1, 2]; == "rect" => t }` is `t`). Each body is
   the body of the function literal of its case (`buildCaseClosure()`), made
   canonical in the innermost local scope of the walk and lowered in the scope of
-  that literal, as the interpreter runs it. A guard, a pattern of another kind
+  that literal, as the interpreter runs it. JavaScript lowers a pure boolean
+  guard on a numeric binding or tuple pattern in the preceding false branch
+  with the same captures as the body (CE-3260). A literal tuple can supply
+  positional fields, including two points. Other guards, a pattern of another kind
   (a name, `Pin`, a list, a range), a `Match` with no case that takes every
   value, and cases whose results have two shapes (`arms of two types`) decline.
   A string compiles on JavaScript only.
@@ -4712,8 +4736,9 @@ tuple, the discharges of `absent()`.
   `-> collection`) is replaced by the static type of the body when that type is
   narrower (`bodyResult()`; CE-2716): `-> tuple` over the body `(t, 2 * t)` is
   the point `tuple<real, real>`. On JavaScript, `define()` checks the lowered
-  value against a plain `-> real` and retains a proved integer lane if no
-  recursive call depends on the declaration. Both use a JS number. An open
+  value against a plain `-> real` or an inferred real result and retains
+  a proved scalar integer lane if no recursive call depends on the result
+  (CE-3264). Both use a JS number. An open
   result also accepts a numeric matrix with a fixed inner dimension or a flat
   string list. An explicit string list goes through the usual list length and
   lane checks. In the `bigint` mode, a declared `-> real` or `-> complex` over a
@@ -4824,8 +4849,10 @@ tuple, the discharges of `absent()`.
   constant key, and a number read so, given to a parameter of type `any`, keeps
   its lane (`held()`), so a test of its type is decided by the lane as for a
   field itself. `Element` of a string in a `List` literal of strings is the `Or`
-  of `Equal`s (`search()` of `lower-lists.ts`). A parameter of a `record` type
-  declines ("not a scalar"). As the result of the code a dictionary is an object
+  of `Equal`s (`search()` of `lower-lists.ts`). A structural record parameter,
+  including a transparent alias, accepts a dictionary whose static type
+  proves the fields. The specialization keeps their order (CE-3232).
+  As the result of the code a dictionary is an object
   of its keys, and at a function of the host it is the engine's dictionary of
   its keys (`boxValue()` of `print-js.ts`). The values of a dictionary are nodes
   of the program (`readers` of `lower.ts`, with the dictionary as their reader),

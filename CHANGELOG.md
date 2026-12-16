@@ -2,6 +2,30 @@
 
 ### Behavior Changes
 
+- **JavaScript compilation preserves rectangular arguments across calls.**
+  A helper that takes `list<list<real>>` can use matrix multiplication
+  when the argument proves that it has at least one row and all rows
+  have the same length.
+
+- **JavaScript compilation accepts more Epsil list and pattern operations.**
+  A numeric table can grow rows of different lengths or come from a
+  record field. A comprehension can unpack pairs, a match can test a
+  guard after binding its names, and `xs |> map(x => x + 1, _)` can
+  supply its list explicitly. Lists bound together can be swapped.
+- **Compiled `IntegerDigits` accepts a width.** For example,
+  `IntegerDigits(-259, 256, 4)` gives `[0, 0, 1, 3]` on JavaScript.
+  A smaller width keeps the least significant digits.
+
+- **JavaScript compilation accepts more functions with type aliases**
+  (CE-3240, CE-3232). With `type alias poly = list<number>`,
+  `function pass(p: poly) -> poly { p }` now compiles as it did with
+  `-> list<number>`. An inferred result can keep the alias too. A
+  record parameter can use an alias when the argument proves its fields.
+- **Numeric rows can supply their element type at a function call**
+  (CE-3268). With `function sums(a) { map(p => sum(p), a) }`,
+  `sums([[1,2],[3]])` now compiles to JavaScript and gives `[3,3]`.
+  Previously the parameter needed an explicit nested list type.
+
 - **A function literal applied to a restricted list and a second list gives
   `Missing` when the restriction is false** (CE-3045). With
   `m = (x: broadcastable<real>, y: broadcastable<real>) ↦ x + y` and
@@ -256,6 +280,16 @@
   `dictionary<list<integer>>`, with ``Expected `dictionary<list<integer>>`,
   got `dictionary` ``, and is now accepted. The same is true for
   `dictionaryFrom(filter(listFrom(d), …))`.
+
+- **JavaScript compilation keeps integer loop counters and helper results**
+  (CE-3230, CE-3264). A counter initialized with `let x = 0` can supply an
+  integer result when every assignment preserves the integer. A helper
+  returning `length(p) - 1` can supply an integer argument without a result
+  annotation.
+
+- **JavaScript compilation specializes an unannotated factor** (CE-3266).
+  In `scale(p: poly, c) = trim(p * c)`, the compiler can use a numeric
+  argument for `c` and still bind a list whole at another call.
 
 - **`simplify()` reduces more sums that are always zero** (CE-3116).
   `erf((a + c)/d) + erf((-a - c)/d)` and `sin(-2x) + sin(2x)` were unchanged

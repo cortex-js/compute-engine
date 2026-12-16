@@ -162,7 +162,8 @@ type Arm =
       body: Expression;
     }
   | { kind: 'default'; body: Expression }
-  | { kind: 'tuple'; names: (string | undefined)[]; body: Expression };
+  | { kind: 'binding'; name: string; guard: Expression; body: Expression }
+  | { kind: 'tuple'; guard?: Expression; names: (string | undefined)[]; body: Expression };
 
 /** The reads of a record that `MatchesType` of a field needs: the `named`
  *  and `at` of `recordLowering()` (`lower-records.ts`). Declared here, not
@@ -172,7 +173,7 @@ type RecordReads = {
   at(e: Expression, r: V, i: V): V;
 };
 
-export function matchLowering(cx: Lowering, records: RecordReads) {
+export function matchLowering(cx: Lowering, records: RecordReads, javascript: boolean) {
   const { b } = cx;
 
   /** `f` run in the innermost local scope of the walk (`Lowering.scopes`),
@@ -628,8 +629,15 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
   const arm = (c: Expression): Arm => {
     if (!isFunction(c, 'MatchCase') || c.nops < 2 || c.nops > 3)
       decline(c, 'a case of a `Match` that is not a `MatchCase`');
-    if (c.nops === 3) decline(c, 'a case of a `Match` with a guard');
-    const [p, body] = c.ops;
+    const p = c.ops[0];
+    const body = c.ops[c.nops - 1];
+    const guard = c.nops === 3 ? c.ops[1] : undefined;
+    if (guard) {
+      if (javascript && isSymbol(p) && /^_[^_]/.test(p.symbol))
+        return { kind: 'binding', name: p.symbol.slice(1), guard, body };
+      if (!javascript || !isFunction(p, 'Tuple'))
+        decline(c, 'a case of a `Match` with a guard');
+    }
     if (isSymbol(p, '_')) return { kind: 'default', body };
     if (isString(p))
       return { kind: 'constant', value: p.string, literal: p, body };
@@ -645,7 +653,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
       );
       const named = names.filter((n) => typeof n === 'string');
       if (!names.includes(null) && new Set(named).size === named.length)
-        return { kind: 'tuple', names: names as (string | undefined)[], body };
+        return { kind: 'tuple', guard, names: names as (string | undefined)[], body };
     }
     decline(
       c,
@@ -703,10 +711,44 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     // Each case that can be taken: its condition (`undefined` when it takes
     // every value that reaches it) and its body. The cases after one that
     // takes every value are not read.
-    const live: [V | undefined, () => V | undefined][] = [];
+    // Lower a guard inside the preceding false branch. Even a pure guard
+    // can throw, and must not run after a successful case (CE-3260).
+    type Test = V | (() => V) | undefined;
+    const live: [Test, () => V | undefined][] = [];
+    const capture = (
+      a: Extract<Arm, { kind: 'binding' | 'tuple' }>,
+      names: (string | undefined)[],
+      values: V[]
+    ) => {
+      const guard = a.guard;
+      const condition = () => {
+        const before = b.changes();
+        const v = caseBody(e, guard!, names, values, true)!;
+        if (cx.type(v).lane !== 'boolean' || cx.type(v).shape.length || b.changes() !== before)
+          decline(e, 'a Match guard that is not a pure boolean');
+        return v;
+      };
+      live.push([guard ? condition : undefined, () => caseBody(e, a.body, names, values, want)]);
+    };
     for (const a of arms) {
       let test: V | undefined;
+      if (a.kind === 'binding') {
+        if (t.shape.length || !isSubLane(t.lane, 'real'))
+          decline(e, 'a guarded name pattern requires a real number');
+        capture(a, [a.name], [s]);
+        continue;
+      }
       if (a.kind === 'tuple') {
+        // A written pair of points is a positional record in the IR.
+        // The literal itself proves the tuple head even when unmarked.
+        if (javascript && isRecord(t) && isFunction(e.ops[0], 'Tuple') &&
+            cx.isLibrary(e.ops[0]) && t.names === undefined) {
+          if (t.fields!.length !== a.names.length) continue;
+          capture(a, a.names, a.names.map((_, k) =>
+            records.at(e, s, b.constant(k + 1, 'integer'))));
+          if (a.guard) continue;
+          break;
+        }
         if (t.shape.length > 0 && !point)
           decline(e, 'a `Tuple` pattern of a `Match` on a list');
         // A value of a named tuple type is not taken by a `Tuple` pattern
@@ -723,10 +765,8 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
         const values = a.names.map((_, k) =>
           b.op('elem', [s, b.constant(k, 'integer')], scalarType(t.lane))
         );
-        live.push([
-          undefined,
-          () => caseBody(e, a.body, a.names, values, want),
-        ]);
+        capture(a, a.names, values);
+        if (a.guard) continue;
         break;
       }
       if (a.kind === 'constant') {
@@ -756,7 +796,7 @@ export function matchLowering(cx: Lowering, records: RecordReads) {
     const chain = (i: number): V | undefined => {
       const [test, body] = live[i];
       if (test === undefined) return body();
-      return cx.branch(e, test, body, () => chain(i + 1), want);
+      return cx.branch(e, typeof test === 'function' ? test() : test, body, () => chain(i + 1), want);
     };
     return chain(0);
   };
