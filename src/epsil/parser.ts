@@ -9153,6 +9153,19 @@ export class Parser {
       );
     }
 
+    // A pattern is held raw, but the subject is canonical, and the canonical
+    // form of `x + y + z` is one sum of three terms. So a pattern
+    // `a + b + c` (or `(a + b) + c`) is one sum of three terms too.
+    if (position === 'pattern' && ASSOCIATIVE_PATTERN_OPERATORS.has(def.name)) {
+      const terms = (p: MathJsonExpression): MathJsonExpression[] =>
+        operatorOf(p) === def.name ? fnOps(p)!.slice(1) : [p];
+      return this.wrap(
+        [def.name, ...terms(left), ...terms(right)] as MathJsonExpression[],
+        start,
+        end
+      );
+    }
+
     return this.markInfixRelation(
       def,
       this.wrap([def.name, left, right] as MathJsonExpression[], start, end)
@@ -11952,6 +11965,15 @@ export class Parser {
 //   • Decimal fractions and exponents, and hex/binary literals, are normalized
 //     by the numeric-conversion arithmetic (for example, `1.2000 → 1.2`).
 //
+
+/** The associative infix operators whose canonical form is one flat call. A
+ * pattern with a chain of one of them is one call too (see `combineInfix`). */
+const ASSOCIATIVE_PATTERN_OPERATORS: ReadonlySet<string> = new Set([
+  'Add',
+  'Multiply',
+  'And',
+  'Or',
+]);
 
 /** Whether `expr` is a bare number literal node (`{num}`). */
 function isNumberNode(expr: MathJsonExpression): boolean {

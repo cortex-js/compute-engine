@@ -67,6 +67,13 @@
 
 ### Resolved Issues
 
+- **An Epsil pattern with three terms matches a sum of three terms**
+  (CE-3172). `match x + y + z { a + b + c => [a, b, c]; _ => [] }` gave `[]`:
+  the pattern `a + b + c` was a sum of two terms, `a + b` and `c`, and the
+  subject is one sum of three terms. A chain of `+`, `*`, `and` or `or` in a
+  pattern is now one sum, product or connective, so the match gives
+  `[x, y, z]`.
+
 - **A computed list is equal to a list of the same values** (CE-3170). With
   `let c = map(k => integrate(exp(-k * t), (t, 0, Infinity)), [2, 3])`,
   `c == [1/2, 1/3]` was `false`, although `c` is `[1/2, 1/3]`: the elements of
