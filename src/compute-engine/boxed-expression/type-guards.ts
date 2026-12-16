@@ -131,6 +131,34 @@ export function resolvedValueDefinition(
 }
 
 /**
+ * True when the symbol `expr` reads a value definition declared `unknown`
+ * (`ce.declare('v', 'unknown')`). Such a symbol can hold `NaN`, but an
+ * occurrence of it in an operand slot reads the meet of `unknown` and the
+ * parameter type (`real` for `Mod`), and that type has no `nan` arm.
+ *
+ * The definition is the one that the type of the occurrence reads
+ * (`BoxedSymbol._readDefinition()`): for a free name, a declaration made
+ * after the boxing; for another symbol that does not read an activation, a
+ * declaration that hides its own on its home chain. A parameter, the
+ * variable of a binder and the local of a block read their own definition.
+ */
+export function isDeclaredUnknownSymbol(
+  expr: Expression | null | undefined
+): boolean {
+  if (!isSymbol(expr)) return false;
+  const read = (
+    expr as unknown as { _readDefinition?(): BoxedDefinition | undefined }
+  )._readDefinition?.();
+  const def =
+    read === undefined
+      ? expr.valueDefinition
+      : 'value' in read
+        ? read.value
+        : undefined;
+  return def !== undefined && !def.inferredType && def.declaredType.isUnknown;
+}
+
+/**
  * The binding that the symbol or call `expr` reads: its own value or
  * operator definition, or, for a free name (`isFreeName()`) or a free call
  * head (`isFreeCallHead()`), the definition that its name resolves to from

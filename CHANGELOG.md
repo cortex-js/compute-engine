@@ -2,6 +2,15 @@
 
 ### Behavior Changes
 
+- **The type of `Mod`, `Floor` or `Heaviside` of a symbol declared `unknown`
+  includes `nan`** (CE-2453). Such a symbol can hold `NaN`, and these
+  operators then give `NaN`. After `ce.declare('v', 'unknown')`, the type of
+  `Mod(v, 3)` was `real` and is now `nan | real`; `Floor(v)` was
+  `infinity | integer` and is now `infinity | integer | nan`. The same holds
+  for each library operator that gives `NaN` for a `NaN` operand. In Epsil,
+  `let a: real = Mod(v, 3)` is not reported: a `NaN` there can only come
+  from `v`, and the run time refuses it.
+
 - **A unit operand that names a variable reads the variable** (CE-3090). In
   `UnitConvert`, `IsCompatibleUnit` and `UnitDimension`, a name that has a
   value takes precedence over the unit of the same name. In Epsil, with

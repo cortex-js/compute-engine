@@ -81,6 +81,7 @@ import {
   groundedConformanceLiterals,
 } from '../compute-engine/engine-protocols.js';
 import {
+  isDeclaredUnknownSymbol,
   isDictionary,
   isFunction,
   isNumber,
@@ -4801,6 +4802,15 @@ function nanPassesThroughOnly(
   value: ReturnType<ComputeEngine['box']>
 ): boolean {
   let readsNaNName = false;
+  // A name declared `unknown` admits `NaN`, although its occurrence in an
+  // operand slot reads the meet with the parameter type (`real` in
+  // `Mod(d, 3)`), which has no `nan` arm (CE-2453).
+  const admitsNaN = (x: ReturnType<ComputeEngine['box']>): boolean => {
+    const xt = x.type.type;
+    return (
+      (xt !== 'never' && isSubtype('nan', xt)) || isDeclaredUnknownSymbol(x)
+    );
+  };
   const visit = (
     expr: ReturnType<ComputeEngine['box']>,
     bound: ReadonlySet<string>
@@ -4810,8 +4820,7 @@ function nanPassesThroughOnly(
     const t = expr.type.type;
     if (t !== 'never' && isSubtype(t, 'nan')) return false;
     if (isSymbol(expr)) {
-      if (!bound.has(expr.symbol) && t !== 'never' && isSubtype('nan', t))
-        readsNaNName = true;
+      if (!bound.has(expr.symbol) && admitsNaN(expr)) readsNaNName = true;
       return true;
     }
     if (!isFunction(expr)) return true;
@@ -4831,13 +4840,7 @@ function nanPassesThroughOnly(
     if (adjust === 'widen-marker' || adjust === 'is-marker') return false;
     // An application that admits `NaN` while no argument does makes the
     // `NaN` itself (`find(xs, x => x > d)` when no element matches).
-    if (
-      t !== 'never' &&
-      isSubtype('nan', t) &&
-      !expr.ops.some(
-        (x) => x.type.type !== 'never' && isSubtype('nan', x.type.type)
-      )
-    )
+    if (t !== 'never' && isSubtype('nan', t) && !expr.ops.some(admitsNaN))
       return false;
     return expr.ops.every((x) => visit(x, bound));
   };

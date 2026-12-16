@@ -327,6 +327,7 @@ import {
   freeBinding,
   hasInferredType,
   isAbsentValue,
+  isDeclaredUnknownSymbol,
   isExpectedFunctionError,
 } from './type-guards.js';
 import {
@@ -18854,7 +18855,23 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
         if (stripped === 'never') return undefined;
         return stripped;
       };
-      handlerOperandType = strippedFor;
+      // A symbol declared `unknown` can hold `NaN`, but its occurrence reads
+      // the meet of `unknown` and the parameter type (`real` for `Mod`),
+      // which has no `nan` arm. In a `propagate` slot its descriptor gets
+      // the arm, so that a handler does not claim a NaN-free result
+      // (`Mod(v, 3)` is `nan | real`, CE-2453).
+      const descriptorTypeFor = (i: number): Type | undefined => {
+        const t = strippedFor(i);
+        const x = expr.ops[i];
+        if (
+          !isDeclaredUnknownSymbol(x) ||
+          !(def instanceof _BoxedOperatorDefinition) ||
+          def.resolvedNanBehaviorAt(i, resolvedOf()) !== 'propagate'
+        )
+          return t;
+        return widenWithNan(t ?? x.type.type);
+      };
+      handlerOperandType = descriptorTypeFor;
       // One descriptor memo for the whole application: a node shared
       // between two operands is described once (see `DescriptorMemo`).
       // Allocated only when two operands could share a node.
@@ -18870,7 +18887,7 @@ function boundCallType(expr: BoxedFunction): Type | BoxedType {
           i === 0 && expr.operator === 'Apply'
             ? (constantFieldLiteral(x) ?? x)
             : x,
-          strippedFor(i),
+          descriptorTypeFor(i),
           walk
         )
       );
