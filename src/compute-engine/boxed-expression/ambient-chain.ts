@@ -220,6 +220,34 @@ export function activationOnLinks(
 }
 
 /**
+ * The parent of a call frame of the function literal whose body scope is
+ * `bodyScope`, for a call made while `from` is the lexical scope: the
+ * activation of the scope that the literal is written in on the links from
+ * `from` (`activationOnLinks()`), or that scope itself.
+ *
+ * A defining scope with no activation on the links is a copy whose parent
+ * is the activation of the nearest enclosing scope that has one: a scope
+ * that holds no values (`markValueFreeScope()`, the frame of the outer
+ * names of a `let`) is never on the links, and the body of a callback that a
+ * lazy `Map` lowered is not when the callback was never applied. Without
+ * the copy, the chain goes on to a template that holds no values, and a
+ * local or a parameter of the enclosing call read in the body has none.
+ */
+export function definingActivation(
+  from: Scope | null | undefined,
+  bodyScope: Scope
+): Scope | null {
+  const scope = bodyScope.parent;
+  if (!scope) return scope;
+  const active = activationOnLinks(from, scope);
+  if (active !== scope) return active;
+  const outer = definingActivation(from, scope);
+  return outer === scope.parent || !outer
+    ? scope
+    : scopeActivation(outer, scope);
+}
+
+/**
  * Whether `scope` is reached by walking the parent links up from `from`
  * (`from` itself included). A root scope's parent link may be `undefined`
  * rather than `null` (the first frame is pushed with no context to read a
