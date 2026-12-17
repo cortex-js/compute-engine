@@ -25,8 +25,7 @@ results of the first run are in
   reader, and an untyped one can stop the compilation of its callers. A helper
   is for what the library does not have, such as `add32`, the sum modulo 2^32.
 - A program is in the style of `epsil fix`:
-  `npx tsx src/cli/epsil.ts fix --write <file>`. The formatter refuses two
-  programs, `data-structures` and `pde-and-structures` (CE-3223).
+  `npx tsx src/cli/epsil.ts fix --write <file>`.
 
 ## Running
 

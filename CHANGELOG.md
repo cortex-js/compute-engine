@@ -378,6 +378,14 @@
 
 ### Resolved Issues
 
+- **`epsil format` formats a `match` case that is a long chain of
+  operators** (CE-3223). It broke the chain before each operator, and a line
+  that starts with an operator starts the next case, so the command refused
+  the whole program. After the `=>` of a case, the chain now breaks after
+  each operator:
+  `laxWendroff() => u -` then `c / 2 * (ahead(u) - back(u)) +` on the next
+  line.
+
 - **A list whose rows come from `reverse`, `take`, `map` or a range is a
   matrix in a product** (CE-3342). With `M = [[2, 1], [4, 3]]` and
   `A = [reverse(r) for r in M]`, `A * A` gave `[[1,4],[9,16]]`, the product
