@@ -205,9 +205,9 @@ describe('what stays lazy', () => {
     const held = ce.box('evens').evaluate();
     expect(held.operator).toBe('Filter');
     expect(ce.box(['First', 'evens']).evaluate().toString()).toBe('4');
-    // The callback reads the global `k` when an element is computed.
+    // The callback holds the value that `k` had at the assignment.
     ce.assign('k', 10);
-    expect(ce.box(['First', 'evens']).evaluate().toString()).toBe('11');
+    expect(ce.box(['First', 'evens']).evaluate().toString()).toBe('4');
   });
 
   test('a lazy collection that reads no variable', () => {
@@ -241,12 +241,12 @@ describe('what stays lazy', () => {
     const held = ce.box('z').evaluate();
     expect(held.operator).toBe(before.operator);
     expect(held.operator).not.toBe('List');
-    // The callback reads the global `k` when an element is computed.
+    // The callback holds the value that `k` had at the assignment.
     ce.assign('k', 10);
-    expect(ce.box(['Length', 'z']).evaluate().toString()).toBe('0');
+    expect(ce.box(['Length', 'z']).evaluate().toString()).toBe('1');
   });
 
-  test('a very large collection is listed, not left as a live view', () => {
+  test('a very large collection stays lazy, and is not a live view', () => {
     const ce = new ComputeEngine();
     ce.assign('k', 2);
     ce.box([
@@ -254,6 +254,7 @@ describe('what stays lazy', () => {
       'big',
       ['Map', ['Function', ['Multiply', 'c', 'k'], 'c'], ['Range', 1, 300000]],
     ]).evaluate();
+    expect(ce.box('big').evaluate().operator).toBe('Map');
     ce.assign('k', 10);
     expect(ce.box(['At', 'big', 300000]).evaluate().toString()).toBe('600000');
   });
@@ -273,51 +274,48 @@ describe('what stays lazy', () => {
   });
 });
 
-// A lazy collection that an assignment cannot list stays lazy, as a call
-// that keeps the activation it was made in: an operand that is a variable is
-// replaced with the value it holds then, and the callback, a function value,
-// reads a local through that activation and a global when an element is
-// computed (`withOperandValues`, `library/core.ts`;
-// `boxed-expression/lazy-view-context.ts`).
-describe('a lazy collection that stays lazy reads its variables when an element is computed', () => {
+// A lazy collection that an assignment does not list holds the values that its
+// variables have at the assignment: those of its operands
+// (`withOperandValues`, `library/core.ts`) and those that its callback reads
+// (`viewOverSavedValues`, `function-utils.ts`) (CE-3184).
+describe('a lazy collection that stays lazy holds the values of its variables', () => {
   test.each([
     [
       'a filter over an infinite range',
       'let k = 3\nlet big = filter(1..oo, c => c > k)\nlet a = first(big)\nk = 10\n[a, first(big)]',
-      '[4,11]',
+      '[4,4]',
     ],
     [
       'a filter over a set held by a local typed collection<any>',
       'let k = 1\nlet s: collection<any> = set(1, 2, 3)\nlet z = filter(s, c => c > k)\nlet a = length(z)\nk = 2\n[a, length(z)]',
-      '[2,1]',
+      '[2,2]',
     ],
     [
       'a local of a block',
       'do { let k = 3; let big = filter(1..oo, c => c > k); k = 10; first(big) }',
-      '11',
+      '4',
     ],
     [
       'a parameter that the function body assigns later',
       'function h(k) { let big = filter(1..oo, c => c > k)\n k = 10\n first(big) }\nh(3)',
-      '11',
+      '4',
     ],
     // The source operand is the collection that `xs` held before the
     // statement.
     [
       'a variable assigned a filter over itself',
       'let k = 3\nlet xs = 1..oo\nxs = filter(xs, c => c > k)\nk = 10\nfirst(xs)',
-      '11',
+      '4',
     ],
     [
       'a variable that holds the source view',
       'let k = 3\nlet v = filter(1..oo, c => c > k)\nlet w = map(c => c * k, v)\nk = 10\nfirst(w)',
-      '110',
+      '12',
     ],
-    // The callback reads `g` when an element is computed.
     [
       'a variable called in the callback',
       'let k = 3\nlet g = (c) => c > k\nlet big = filter(1..oo, c => g(c))\ng = (c) => c > 100\nfirst(big)',
-      '101',
+      '4',
     ],
   ])('%s', (_label, src, expected) => {
     expect(run(src)).toBe(expected);
@@ -330,12 +328,12 @@ describe('a lazy collection that stays lazy reads its variables when an element 
       run(
         'let c = 50\nlet k = 3\nlet big = filter(1..oo, c => c > k)\nk = 10\nc = 0\nfirst(big)'
       )
-    ).toBe('11');
+    ).toBe('4');
     expect(
       run(
         'let k = 3\nlet j = 100\nlet big = filter(1..oo, c => c > sum([j for j in 1..k]))\nk = 10\nj = 0\nfirst(big)'
       )
-    ).toBe('56');
+    ).toBe('7');
   });
 
   // A callback that assigns a variable writes the variable itself.
@@ -358,13 +356,34 @@ describe('a lazy collection that stays lazy reads its variables when an element 
     expect(ce.box('big').evaluate().has('n')).toBe(true);
   });
 
-  // The callback reads `k` when an element is computed.
+  // A collection with an effect is not changed: its callback reads `k` when
+  // an element is computed.
   test('a collection that writes one variable and reads another', () => {
     expect(
       run(
         'let n = 0\nlet k = 3\nlet big = map(c => do { n = n + 1; c + k }, 1..oo)\nk = 100\nfirst(big)'
       )
     ).toBe('101');
+  });
+
+  // So is a collection whose callback is a closure with an effect: a write by
+  // another closure of the same call is read.
+  test('a closure with an effect reads a variable that another closure writes', () => {
+    expect(
+      run(
+        'let t = 0\nfunction mk() { let n = 1; let g = x => { t = t + 1; x + n }; let bump = () => { n = 10; n }; (g, bump) }\nlet p = mk()\nlet g = p[1]\nlet bump = p[2]\nlet r = map(g, 1..oo)\nbump()\nr[1]'
+      )
+    ).toBe('11');
+  });
+
+  // `m` is saved, and `z`, which has no value then, is still read in the
+  // activation of the call.
+  test('a closure with one variable that has no value', () => {
+    expect(
+      run(
+        'function mk(m) { let z: integer; let v = map(x => x * m + (if x > 100 { z } else { 0 }), 1..oo); m = 50; z = 7; v }\nlet r = mk(3)\n[r[2], r[101]]'
+      )
+    ).toBe('[6,310]');
   });
 
   // `bump` writes `n`, and the callback reads `n` after the call.
@@ -384,6 +403,117 @@ describe('a lazy collection that stays lazy reads its variables when an element 
         'let f = (f) => f + 1\nlet big = map(f, 1..oo)\nf = (x) => 100\nfirst(big)'
       )
     ).toBe('2');
+  });
+});
+
+// The same program over a short source (listed), over a source longer than
+// `ce.maxCollectionSize` and over an infinite source (both lazy) gives the same
+// elements (CE-3184).
+describe('the length of the source does not change the elements', () => {
+  const G = 'function g(k) { filter(SOURCE, c => c > k) }\n';
+  test.each([
+    ['let k = 3\nlet r = filter(SOURCE, c => c > k)\nk = 10\nr[1]', '4'],
+    ['let k = 3\nlet r = [i * k for i in SOURCE]\nk = 10\nr[2]', '6'],
+    [`${G}let r = g(3)\nlet s = g(7)\n[r[1], s[1]]`, '[4,8]'],
+    [
+      'let k = 3\nlet g = c => c > k\nlet r = filter(SOURCE, c => g(c))\nk = 10\nr[1]',
+      '4',
+    ],
+    // The value of a `let` in the callback is a read of `k`.
+    [
+      'let k = 3\nlet r = map(c => do { let m = k; m = m + 1; m + c }, SOURCE)\nk = 10\nr[1]',
+      '5',
+    ],
+    // `f` reads the global `k`, not the local of the function that calls it.
+    [
+      'let k = 1\nlet f = x => x + k\nfunction g() { let k = 100; let r = map(c => f(c) + k, SOURCE); k = 7; r }\nlet r = g()\nk = 50\nr[1]',
+      '102',
+    ],
+    // Each closure reads the variables of the call that made it.
+    [
+      'function mk(k, h) { x => x * k + h(x) }\nlet f = mk(2, mk(3, x => x))\nlet j = 1\nlet r = map(x => f(x) + j, SOURCE)\nj = 0\nr[2]',
+      '13',
+    ],
+    [
+      'function h() { let n = 1; let f = x => x + n; let g = x => f(x) * n; let r = map(x => g(x), SOURCE); n = 9; r }\nlet q = h()\nq[2]',
+      '3',
+    ],
+    // A local of the callback is not the variable of the same name.
+    [
+      'let k = 3\nlet r = map(c => do { let k = 7; k = k + 1; k + c }, SOURCE)\nk = 10\nr[1]',
+      '9',
+    ],
+    // `x` is free in the value of `k`, and is the parameter of the callback.
+    ['let k = x + 1\nlet r = map(x => x * k, SOURCE)\nr[2]', '2(x + 1)'],
+    [
+      'let fac = n => 1 if n <= 1 else n * fac(n - 1)\nlet k = 2\nlet r = map(x => k * fac(x), SOURCE)\nk = 0\nr[4]',
+      '48',
+    ],
+    [
+      'let a = arrayFrom([3], "integer")\nlet r = filter(SOURCE, c => c > a[1])\na = arrayFrom([10], "integer")\nr[1]',
+      '4',
+    ],
+  ])('%s', (src, expected) => {
+    for (const source of ['1..20', '1..10_001', '1..oo'])
+      expect(run(src.replace('SOURCE', source))).toBe(expected);
+  });
+
+  test('a filter over a source of a billion elements is not listed', () => {
+    expect(
+      run('let k = 3\nlet r = filter(1..1_000_000_000, c => c > k)\nr[1]')
+    ).toBe('4');
+  });
+
+  // The elements of a finite collection are those of the assignment. An
+  // infinite collection holds the array itself.
+  test('a write to an element of an array', () => {
+    const src =
+      'let a = arrayFrom([3], "integer")\nlet r = filter(SOURCE, c => c > a[1])\na[1] = 10\nr[1]';
+    expect(run(src.replace('SOURCE', '1..20'))).toBe('4');
+    expect(run(src.replace('SOURCE', '1..10_001'))).toBe('4');
+    expect(run(src.replace('SOURCE', '1..oo'))).toBe('11');
+  });
+
+  test('a write to an array that is an element of the source', () => {
+    for (const n of ['20', '10_001'])
+      expect(
+        run(
+          `let a = arrayFrom([3], "integer")\nlet k = 1\nlet src = [a for _ in 1..${n}]\nlet r = map(c => c[1] + k, src)\na[1] = 10\nr[1]`
+        )
+      ).toBe('4');
+  });
+
+  // `z` gets its value after the assignment: the collection is listed.
+  test.each(['1..3', '1..10_001'])(
+    'a function over %s that reads a variable with no value',
+    (source) => {
+      const r = executeEpsil(
+        new ComputeEngine(),
+        `let z: integer\nfunction f(x) { x + z }\nlet k = 1\nlet r = map(x => f(x) + k, ${source})\nz = 7\nr[1]`
+      );
+      expect(String(r.value)).toContain('read-before-initialization');
+    }
+  );
+
+  // `v` has no value to save: the collection is listed, which reports the read.
+  test.each(['1..3', '1..10_001'])(
+    'a collection over %s that reads the variable it initializes',
+    (source) => {
+      const r = executeEpsil(
+        new ComputeEngine(),
+        `let v = map(x => x + v, ${source})\nv[1]`
+      );
+      expect(String(r.value)).toContain('read-before-initialization');
+    }
+  );
+
+  // Each turn would add a view over the view of the turn before.
+  test('a long list that a loop replaces with a map of itself', () => {
+    expect(
+      run(
+        'let k = 1\nlet xs = [i for i in 1..10_001]\nfor t in 1..12 { xs = map(x => x + k, xs) }\nk = 0\n[xs[1], xs[10_001]]'
+      )
+    ).toBe('[13,10013]');
   });
 });
 

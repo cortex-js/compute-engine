@@ -287,12 +287,13 @@ gives the value it holds at the assignment, so `xs = filter(xs, c => c > 2)`
 filters the collection that `xs` held before. Each iteration of a loop has
 its own activation, so with
 `for d in [3, 6] { if d == 3 { h = map(x => x + d, R) } }`, `h` reads
-`d = 3`. With `let d = 3`, `let t = map(x => x + d, 1..oo)` and `d = 5`,
-`take(t, 2)` gives `[6, 7]`. A program that needs the elements at a
-statement lists them there: `listFrom(take(map(x => x + d, 1..oo), 2))` is
-`[4, 5]` after `d = 5`. A finite lazy collection that reads a variable is
-listed when it is assigned (`listedAssignedValue()`, `library/core.ts`):
-with `let k = 3`, `let t = map(x => x + k, 1..4)` and `k = 10`, `t` is
+`d = 3`. An assignment saves with the collection the values of the variables
+that its callback reads (`viewOverSavedValues()`, `function-utils.ts`): with
+`let d = 3`, `let t = map(x => x + d, 1..oo)` and `d = 5`, `take(t, 2)` gives
+`[4, 5]`. A finite lazy collection that reads a variable is listed when it is
+assigned (`listedAssignedValue()`, `library/core.ts`), unless its source has
+more than `ce.maxCollectionSize` elements and the saved values decide every
+element: with `let k = 3`, `let t = map(x => x + k, 1..4)` and `k = 10`, `t` is
 `[4, 5, 6, 7]`.
 
 A call created before its function is defined is a forward reference. Its
@@ -1215,7 +1216,14 @@ handlers, in its activation.
 An assignment that stores a lazy collection replaces each operand that is a
 variable with the value it holds then (`withOperandValues`,
 `library/core.ts`): `xs = filter(xs, p)` filters the collection that `xs`
-held before the statement.
+held before the statement. Each variable that a callback reads is replaced in
+the same way (`viewOverSavedValues()`, `function-utils.ts`), read in the
+activation of the collection that reads it. A collection that then reads no
+name of its activation does not keep it. Not replaced: the variables of a
+collection with an effect, other than a random draw, and what a function
+defined by a `function` statement reads. A function value that is inserted has
+its own variables replaced, read in the scope of its body. An object and an
+array are inserted as references.
 
 ## Temporary names
 

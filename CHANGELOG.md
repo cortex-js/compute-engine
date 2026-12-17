@@ -571,6 +571,16 @@
   each entry, and now gives `[[7,10],[15,22]]`, as `A^2` does. `A * [1, 10]`
   gave `[[1,2],[30,40]]` and now gives `[21,43]`.
 
+- **A long or infinite lazy collection keeps the values of its variables when it
+  is assigned** (CE-3184). With `let k = 3`, the assignment
+  `let r = filter(1..1000000000, c => c > k)` computed every element and ran out
+  of memory. It now stays lazy, and `r[1]` gives `4` at once. After `k = 10`, a
+  filter over `1..oo` read the new `k` and gave `11`; it now gives `4`, as a
+  filter over a short range does. This changes the value of a program that
+  relied on an assigned infinite collection reading later values. A `map` whose
+  function copies a variable to a local (`let m = k`) also keeps the value of
+  the assignment.
+
 - **A field of an object keeps the list that was assigned to it** (CE-3344). An
   assignment to a field stored a comprehension, `map` or `filter` unevaluated,
   so the field changed with the variables that it reads. With `u.b = [5, 6]`,

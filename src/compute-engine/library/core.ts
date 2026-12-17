@@ -128,7 +128,9 @@ import {
   noteShieldedResult,
   shadowsQualifiedName,
   snapshotRunVariables,
+  viewOverSavedValues,
   type ApplyOptions,
+  type SavedView,
 } from '../function-utils.js';
 import {
   activationRecordOf,
@@ -162,6 +164,7 @@ import {
 import { flatten, flattenSequence } from '../boxed-expression/flatten.js';
 import {
   hasListingEffect,
+  listingCountUpperBound,
   listedBroadcastCells,
   listedHostArguments,
 } from '../boxed-expression/listed-element.js';
@@ -5091,17 +5094,18 @@ function randomListType(
  * listed as one that reads a variable is, so that the effect happens once,
  * at the statement, and not again at each read (CE-3190).
  *
- * A lazy collection that reads a variable but cannot be listed stays lazy,
- * as a call that keeps the activation it was made in
- * (`boxed-expression/lazy-view-context.ts`): an operand that is a variable
- * is replaced with the value it holds now (`withOperandValues`), and the
- * callback, a function value, reads a local through that activation and a
- * global when an element is computed. With `k = 3`,
- * `let big = filter(1..oo, c => c > k)`, then `k = 10`, `first(big)` is
- * `11`; `xs = filter(xs, c => c > k)` filters the collection that `xs`
- * held before the statement. A program that wants the elements of the
- * statement's time lists the collection then. These collections are:
+ * A lazy collection that reads a variable but is not listed stays lazy, with
+ * the values of its variables: an operand that is a variable is replaced
+ * with the value it holds now (`withOperandValues`), and so is each variable
+ * that a callback reads (`viewOverSavedValues`, CE-3184). With `k = 3`,
+ * `let big = filter(1..oo, c => c > k)`, then `k = 10`, `first(big)` is `4`;
+ * `xs = filter(xs, c => c > k)` filters the collection that `xs` held before
+ * the statement. These collections are:
  *
+ * - a collection whose source has more than `ce.maxCollectionSize`
+ *   elements, when the saved values decide every element (`complete`): a
+ *   filter of a billion numbers answers its first element at once. When they
+ *   do not (the callback reads an array), it is listed;
  * - a collection that is not known to be finite;
  * - a lazy collection that is neither indexed (a list) nor typed as a set:
  *   a `Filter` over a dictionary is a dictionary, and listing it would
@@ -5215,8 +5219,12 @@ function listedAssignedValueUncached(
   // A collection that has an effect is listed too, so that the effect
   // happens once, here, and not again at each read (CE-3190).
   if (!readsVariable(ce, value) && !hasListingEffect(value)) return value;
-  // A collection that stays lazy holds the values of its variable operands.
-  const kept = () => withOperandValues(ce, value);
+  // A collection that stays lazy holds the values of its variable operands
+  // and of the variables that its functions read.
+  let saved: SavedView | undefined;
+  const save = (): SavedView =>
+    (saved ??= viewOverSavedValues(ce, withOperandValues(ce, value)));
+  const kept = () => save().view;
   if (!isWalkableFiniteCollection(value)) return kept();
   // The kind of the stored value: a list for an indexed collection, read
   // from the VALUE (the type of a `Filter` over a local whose type was
@@ -5224,6 +5232,14 @@ function listedAssignedValueUncached(
   // typed as a set. Anything else is left lazy.
   const isSet = !value.isIndexedCollection && value.type.matches('set<any>');
   if (!isSet && !value.isIndexedCollection) return kept();
+  // A long collection stays lazy when the saved values decide its elements.
+  // The bound reads the length of the source and runs no function.
+  if (
+    (listingCountUpperBound(value) ?? 0) > ce.maxCollectionSize &&
+    !hasListingEffect(value) &&
+    save().complete
+  )
+    return kept();
   try {
     const listed = ce
       .function(isSet ? 'SetFrom' : 'ListFrom', [value])
@@ -5409,13 +5425,18 @@ function namesIn(expr: Expression): ReadonlySet<string> {
   let largest = NO_NAMES;
   const own: string[] = [expr.operator];
   const parts: ReadonlySet<string>[] = [];
-  for (const op of expr.ops) {
+  const addNames = (op: Expression): void => {
     if (isSymbol(op)) own.push(op.symbol);
+    else if (isDictionary(op)) op.values.forEach(addNames);
     else if (isFunction(op)) {
       const names = namesIn(op);
       if (names.size > largest.size) largest = names;
       parts.push(names);
     }
+  };
+  // The value of a `Declare` statement is in a dictionary.
+  for (const op of expr.ops) {
+    addNames(op);
   }
   let result: Set<string> | undefined;
   const add = (name: string): void => {

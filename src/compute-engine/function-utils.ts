@@ -104,6 +104,7 @@ import {
   sym,
   isFreeName,
   isFreeCallHead,
+  isObjectOrArray,
   freeBinding,
   readBinding,
   resolvedValueDefinition,
@@ -114,9 +115,13 @@ import {
   canonicalizedLazyViewsIn,
   carryLazyViewContexts,
   hasLazyViewRecord,
+  inLazyViewContext,
+  inScopeContext,
   isLazyCallbackView,
   lazyViewActivationOf,
   lazyViewRecordSerial,
+  noteOwnNames,
+  readsActivatedName,
   shareLazyViewRecord,
   wasCanonicalizedIn,
 } from './boxed-expression/lazy-view-context.js';
@@ -6921,6 +6926,360 @@ function bindingKeyedSubs(
   );
 }
 
+/** A lazy collection with the values of the variables that it reads
+ * (`viewOverSavedValues()`). */
+export type SavedView = {
+  view: Expression;
+  /** True when the elements of `view` are the same at every later time: no
+   * assignment, in the program or through a shared object, can change them.
+   * An element that stays symbolic can still name a symbol with no value. */
+  complete: boolean;
+};
+
+/** The most lazy collections, one the source of the other, that a complete
+ * `SavedView` holds. A loop that replaces a long collection with a `map` of
+ * itself adds one at each turn, and a read goes through all of them. */
+const MAX_SAVED_VIEW_DEPTH = 4;
+
+/**
+ * The lazy collection `view`, which an assignment stores, with each variable
+ * that its functions read replaced with the value that the variable holds
+ * now: with `k = 3`, `Filter(1..oo, c ↦ c > k)` is `Filter(1..oo, c ↦ c > 3)`.
+ * The caller has replaced the operands that are variables
+ * (`withOperandValues()`, `library/core.ts`).
+ *
+ * A variable is read in the activation of the collection that reads it, so
+ * the value of `g(3)` with `g(k) = filter(1..oo, c => c > k)` keeps `3`.
+ *
+ * A function that a `let` gives a name is a variable: its literal is
+ * inserted, with the variables that it reads replaced too. These are read in
+ * the scope of the function, not in the one of the collection: with `k = 1`
+ * and `f = x => x + k`, a collection that calls `f` in a block with a local
+ * `k` saves `f` with `1`.
+ *
+ * These stay as they are, and `complete` is false:
+ * - every variable of a collection that has an effect: its function can
+ *   write what it reads, also through a call. A collection that only draws
+ *   random numbers is not one of these;
+ * - an object or an array, in a source or in a value, is a reference, so a
+ *   later write of its content is seen;
+ * - a function defined with `function` is not inspected by the assignment.
+ *   It makes the result incomplete only when it reads a variable;
+ * - a variable that has no value;
+ * - a substitution that would let a binder capture a name of a value.
+ *
+ * `complete` is also false when a value inserted in a function is itself a
+ * lazy collection other than a range, or when the collections are nested
+ * deeper than `MAX_SAVED_VIEW_DEPTH`: each read would compute elements
+ * again at each level.
+ */
+export function viewOverSavedValues(
+  ce: ComputeEngine,
+  view: Expression
+): SavedView {
+  const saved = savedView(ce, view, new Set());
+  return saved.depth > MAX_SAVED_VIEW_DEPTH
+    ? { view: saved.view, complete: false }
+    : saved;
+}
+
+/** The complete result of `savedView()` for a collection that it made. A loop
+ * that replaces a collection with a `map` of itself does not walk the chain of
+ * the turns before again. */
+const SAVED_DEPTH = new WeakMap<Expression, number>();
+
+function savedView(
+  ce: ComputeEngine,
+  view: Expression,
+  active: Set<Expression>
+): SavedView & { depth: number } {
+  if (!isFunction(view) || !view.isLazyCollection || isPlainRange(view))
+    return { view, complete: true, depth: 0 };
+  const known = SAVED_DEPTH.get(view);
+  if (known !== undefined) return { view, complete: true, depth: known };
+
+  // The sources first: each one reads its variables in its own activation.
+  let complete = true;
+  let depth = 0;
+  const hasEffect = hasListingEffect(view) && !onlyDrawsRandomNumbers(view);
+  const sources = new Set<Expression>();
+  const ops = view.ops.map((op) => {
+    if (!hasEffect && isFunction(op, 'Function') && keepsActivation(op)) {
+      const callback = literalOverSavedValues(ce, op, active);
+      complete &&= callback.complete;
+      sources.add(callback.expr);
+      return callback.expr;
+    }
+    if (!op.isLazyCollection) return op;
+    const source = savedView(ce, op, active);
+    complete &&= source.complete;
+    depth = Math.max(depth, source.depth);
+    sources.add(source.view);
+    return source.view;
+  });
+  let result: Expression = view;
+  if (ops.some((op, i) => op !== view.ops[i])) {
+    result = ce._fn(view.operator, ops, { scope: view.localScope });
+    shareLazyViewRecord(view, result);
+  }
+  depth += 1;
+
+  if (hasEffect) return { view: result, complete: false, depth };
+
+  const saved = inLazyViewContext(view, () =>
+    overSavedValues(ce, result, sources, active)
+  );
+  if (saved.expr !== result) {
+    // The collection keeps its activation only when it still reads it.
+    if (readsActivatedName(saved.expr)) shareLazyViewRecord(view, saved.expr);
+    result = saved.expr;
+  }
+  complete &&= saved.complete;
+  if (complete) SAVED_DEPTH.set(result, depth);
+  return { view: result, complete, depth };
+}
+
+/** `overSavedValues()` for a function literal, in the scope of its body. */
+function literalOverSavedValues(
+  ce: ComputeEngine,
+  literal: Expression,
+  active: Set<Expression>
+): { expr: Expression; complete: boolean } {
+  if (active.has(literal)) return { expr: literal, complete: false };
+  active.add(literal);
+  try {
+    return inBodyScope(ce, literal, () =>
+      overSavedValues(ce, literal, new Set(), active)
+    );
+  } finally {
+    active.delete(literal);
+  }
+}
+
+/** Run `fn` in the scope of the body of the function literal `literal`. */
+function inBodyScope<T>(
+  ce: ComputeEngine,
+  literal: Expression,
+  fn: () => T
+): T {
+  const scope = isFunction(literal) ? literal.op1.localScope : undefined;
+  return scope === undefined ? fn() : inScopeContext(ce, scope, fn);
+}
+
+function onlyDrawsRandomNumbers(e: Expression): boolean {
+  const effects = effectsOf(e);
+  return (
+    Array.isArray(effects) &&
+    effects.length > 0 &&
+    effects.every((label) => label === 'random')
+  );
+}
+
+/** True for a lazy collection that computes each element from its bounds. */
+function isPlainRange(e: Expression): boolean {
+  return (
+    (isFunction(e, 'Range') || isFunction(e, 'Linspace')) &&
+    e.ops.every((op) => isNumber(op) || op.isConstant)
+  );
+}
+
+/**
+ * `expr`, a lazy collection or a function literal, with each variable that
+ * it reads replaced with its value in the current context. The nodes of
+ * `kept` are not read. `active` holds the function literals in progress, so a
+ * function that calls itself stops.
+ */
+function overSavedValues(
+  ce: ComputeEngine,
+  expr: Expression,
+  kept: Set<Expression>,
+  active: Set<Expression>
+): { expr: Expression; complete: boolean } {
+  let complete = true;
+  const subs: ParameterSub[] = [];
+  const bound = new Set<object>();
+  const seen = new Set<unknown>();
+
+  // The value to insert for a variable that holds `value`.
+  const savedValue = (value: Expression): Expression => {
+    if (isFunction(value, 'Function')) {
+      const literal = literalOverSavedValues(ce, value, active);
+      complete &&= literal.complete;
+      return literal.expr;
+    }
+    if (
+      (value.isLazyCollection && !isPlainRange(value)) ||
+      holdsSharedValue(value)
+    )
+      complete = false;
+    return value;
+  };
+
+  const read = (
+    name: string,
+    own: BoxedValueDefinition | undefined,
+    binding: BoxedDefinition | undefined
+  ): void => {
+    if (binding === undefined || seen.has(binding)) return;
+    if ('value' in binding) {
+      seen.add(binding);
+      if (binding.value.isConstant) return;
+      const value = binding.value.storedValue;
+      // A symbol with no value stays a symbol, and so does one whose value
+      // names it (`t := t + 1` with `t` given no value first). The result is
+      // not complete: a read of `v` in `let v = map(x => x + v, 1..20_000)` is
+      // an error, which the listing reports.
+      if (value === undefined || value.has(name)) {
+        complete = false;
+        return;
+      }
+      subs.push([
+        own ?? binding.value,
+        name,
+        savedValue(value),
+        false,
+        binding,
+      ]);
+      return;
+    }
+    const literal = binding.operator._lambdaLiteral;
+    if (
+      (binding as { _declaredByStatement?: boolean })._declaredByStatement ===
+        true &&
+      literal !== undefined
+    ) {
+      seen.add(binding);
+      subs.push([undefined, name, savedValue(literal), false, binding]);
+      return;
+    }
+    seen.add(binding);
+    if (
+      isLibraryDefinition(ce, name, binding) ||
+      binding.operator.lambda === undefined
+    )
+      return;
+    if (literal === undefined || readsVariableValue(ce, literal))
+      complete = false;
+  };
+
+  const resolve = (
+    e: Expression,
+    name: string,
+    own: BoxedValueDefinition | BoxedOperatorDefinition | undefined
+  ): void => {
+    if (own !== undefined && bound.has(own)) return;
+    // An occurrence bound to a constant reads its own definition, also under
+    // a local of the same name.
+    if (e.valueDefinition?.isConstant === true) return;
+    const free = isFreeName(e) || isFreeCallHead(e);
+    read(
+      name,
+      e.valueDefinition,
+      free ? freeBinding(e) : bindingInContext(ce, name, own)
+    );
+  };
+
+  const visited = new Set<Expression>();
+  const visit = (e: Expression): void => {
+    if (visited.has(e) || kept.has(e) || isConstructedQuotation(e)) return;
+    visited.add(e);
+    if (isObjectOrArray(e)) {
+      complete = false;
+      return;
+    }
+    // A closure in the body reads its variables in its own activation.
+    if (e !== expr && keepsActivation(e)) {
+      kept.add(e);
+      if (readsVariableValue(ce, e)) complete = false;
+      return;
+    }
+    if (isSymbol(e)) {
+      resolve(e, e.symbol, e.valueDefinition ?? e.operatorDefinition);
+      return;
+    }
+    if (isDictionary(e)) {
+      e.values.forEach(visit);
+      return;
+    }
+    if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
+      return;
+    noteOwnNames(e, bound);
+    resolve(e, e.operator, e.valueDefinition ?? e.operatorDefinition);
+    e.ops.forEach(visit);
+  };
+  visit(expr);
+
+  if (subs.length === 0) return { expr, complete };
+  try {
+    return { expr: bindingKeyedSubs(expr, subs, kept), complete };
+  } catch (e) {
+    if (!(e instanceof UnavoidableCapture)) throw e;
+    return { expr, complete: false };
+  }
+}
+
+/** Whether the function literal `literal` reads a variable, with a value or not,
+ * or an object or an array, directly or in a function that it calls. */
+function readsVariableValue(
+  ce: ComputeEngine,
+  literal: Expression,
+  visited: Set<Expression> = new Set()
+): boolean {
+  const bound = new Set<object>();
+  const visit = (e: Expression): boolean => {
+    if (visited.has(e)) return false;
+    visited.add(e);
+    if (isObjectOrArray(e)) return true;
+    if (isDictionary(e)) return e.values.some(visit);
+    const call = isFunction(e);
+    if (call && (e._numericStore !== undefined || e._isLiteralData()))
+      return false;
+    if (!call && !isSymbol(e)) return false;
+    if (call) noteOwnNames(e, bound);
+    const name = call ? e.operator : e.symbol;
+    const own = e.valueDefinition ?? e.operatorDefinition;
+    if (own === undefined || !bound.has(own)) {
+      const binding =
+        isFreeName(e) || isFreeCallHead(e)
+          ? freeBinding(e)
+          : bindingInContext(ce, name, own);
+      if (binding !== undefined && 'value' in binding) {
+        // A variable with no value counts: a later statement can give it one.
+        if (!binding.value.isConstant) return true;
+      } else if (
+        binding !== undefined &&
+        !isLibraryDefinition(ce, name, binding) &&
+        binding.operator.lambda !== undefined
+      ) {
+        const callee = binding.operator._lambdaLiteral;
+        if (callee === undefined || readsVariableValue(ce, callee, visited))
+          return true;
+      }
+    }
+    return call && e.ops.some(visit);
+  };
+  return inBodyScope(ce, literal, () => visit(literal));
+}
+
+/** Whether `value` is or holds an object or an array, whose content a later
+ * statement can change, or a lazy collection or a function in a list, a tuple
+ * or a dictionary. */
+function holdsSharedValue(value: Expression): boolean {
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): boolean => {
+    if (isObjectOrArray(e)) return true;
+    if (isDictionary(e)) return e.values.some(visit);
+    if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
+      return false;
+    if (seen.has(e)) return false;
+    seen.add(e);
+    if (e !== value && (e.operator === 'Function' || e.isLazyCollection))
+      return !isPlainRange(e);
+    return e.ops.some(visit);
+  };
+  return visit(value);
+}
+
 /** A bit of `parameterWrites`: a write outside every `Function` literal. */
 const WRITE_OUTSIDE_LITERAL = 1;
 /** A bit of `parameterWrites`: a write inside a `Function` literal. */
@@ -7367,10 +7726,14 @@ function parameterSubVisitors(subs: ReadonlyArray<ParameterSub>): {
       return undefined;
     }
     const raw = def === undefined && app.operatorDefinition === undefined;
-    for (const [binding, param, value, ambiguous] of subs) {
+    for (const [binding, param, value, ambiguous, captured] of subs) {
       if (param !== name) continue;
+      // `captured` is the function that a `let` gives the name.
       const bound =
         raw ||
+        (captured !== undefined &&
+          'operator' in captured &&
+          captured.operator === app.operatorDefinition) ||
         (def !== undefined &&
           binding !== undefined &&
           sameBindingDef(def, binding) &&
