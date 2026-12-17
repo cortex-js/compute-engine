@@ -921,15 +921,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     );
   };
 
-  /** The binding of a list local of the value `v` that its block writes
-   *  whole (`rebuiltOnly()`): an SSA value per write, as a scalar local,
-   *  whose length can change at each write. Its type (`declared`, of the
-   *  stated type `typeName`, or that of `v`) is a list of reals, integers or
-   *  booleans, or a list of points of reals or integers, of a run-time
-   *  length; a write keeps the rest of its shape. A `Loop` carries its
-   *  length and its list (`loop()`), an `if` joins two lengths (`branch()`).
-   *  No array is written in place, so a read of the local can share the
-   *  array (`M = L`, `f(L)`). JavaScript only. */
+  /** Each whole assignment replaces the local's value. A numeric tuple
+   *  keeps its length. A list of numbers, booleans or points can change
+   *  length, so a loop carries that length and an `if` joins two lengths.
+   *  Reads can share the array because no write changes it in place. */
   const wholeLocal = (
     s: Fn,
     v: V | undefined,
@@ -944,16 +939,17 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         ? tupleAxis(ce.type(typeName).type) === 1
         : tuples.get(v!) === 1;
     const [n, ...inner] = t.shape;
+    const point = declared === undefined && tuples.get(v!) === 0;
     if (
       (declared === undefined && typeName !== 'unknown') ||
       (declared !== undefined && n !== 'run-time') ||
-      (declared === undefined && tuples.get(v!) === 0) ||
+      (point && typeof n !== 'number') ||
       t.shape.length !== (points ? 2 : 1) ||
       !inner.every((x): x is number => typeof x === 'number') ||
       !(
         t.lane === 'real' ||
         t.lane === 'integer' ||
-        (t.lane === 'boolean' && !points)
+        (t.lane === 'boolean' && !points && !point)
       )
     )
       decline(
@@ -968,6 +964,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         ? 'real'
         : t.lane;
     const whole = {
+      tupleLength: point && typeof n === 'number' ? n : undefined,
       inner,
       points,
       widen: declared === undefined && lane === 'integer' ? s : undefined,
@@ -987,25 +984,31 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     lane: Lane
   ): V => {
     const t = x === undefined ? { lane, shape: [0] } : type(x);
-    if (x === undefined || (t.shape.length === 1 && t.shape[0] === 0))
+    const size = whole.tupleLength;
+    if (
+      size === undefined &&
+      (x === undefined || (t.shape.length === 1 && t.shape[0] === 0))
+    )
       return emptyList(e, lane, (zero) =>
         whole.points ? tuple(e, Array<V>(whole.inner[0]).fill(zero)) : zero
       );
+    const axis = size !== undefined ? 0 : whole.points ? 1 : undefined;
+    const mark = x === undefined ? undefined : tuples.get(x);
     const shaped =
+      mark === axis &&
+      (size === undefined || t.shape[0] === size) &&
       t.shape.length === 1 + whole.inner.length &&
-      whole.inner.every((n, k) => t.shape[k + 1] === n) &&
-      (tuples.get(x) === 1) === whole.points &&
-      tuples.get(x) !== 0;
-    if (shaped && isSubLane(t.lane, lane)) return x;
+      whole.inner.every((n, k) => t.shape[k + 1] === n);
+    if (x !== undefined && shaped && isSubLane(t.lane, lane)) return x;
     const mismatch = () => {
-      const actual = typeToString(t, tuples.get(x) ?? -1);
+      const actual = typeToString(t, mark ?? -1);
       const expected = typeToString(
-        { lane, shape: [{ v: 0 }, ...whole.inner] },
-        whole.points ? 1 : -1
+        { lane, shape: [size ?? { v: 0 }, ...whole.inner] },
+        axis ?? -1
       );
       return decline(
         e,
-        `a value of type \`${actual}\` written to a list local of type \`${expected}\``,
+        `a value of type \`${actual}\` written to a ${size === undefined ? 'list' : 'tuple'} local of type \`${expected}\``,
         typeMismatch(expected, actual, OUTSIDE_PROFILE)
       );
     };

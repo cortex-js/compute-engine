@@ -342,6 +342,28 @@ function sample(n: integer) {
 }`);
   });
 
+  test('a whole digit list keeps its integer lane through a helper', () => {
+    agrees(`
+bits(x: integer, n: integer = 32) = integerDigits(x, 2, n)
+fromBits(v) = fromDigits(v, 2)
+function sample(n: integer) -> integer {
+  let v = bits(n, 8)
+  fromBits((v + rotateLeft(v, 1) + bits(0x63, 8)) % 2)
+}`);
+    agrees('function sample(n: integer) -> integer { fromDigits([1,n]) }');
+  });
+
+  test.each(['[1,n+0.5], 2', '[1,n], 2.5'])(
+    'fractional digits or bases stay real in fromDigits(%s)',
+    (args) => {
+      agrees(`function sample(n: integer) { fromDigits(${args}) }`);
+      declines(
+        `function sample(n: integer) -> integer { fromDigits(${args}) }`,
+        /body of .*sample.* is not .*integer/
+      );
+    }
+  );
+
   test('mdPad packs the length in either byte order (CE-3258)', () => {
     agrees(`
 function mdPad(msg: list<integer>, littleEndian: boolean = false) -> list<integer> {

@@ -1593,16 +1593,17 @@ export function functionLowering(
     if (t.shape.length !== 1) return undefined;
     const proof = cx.heldParams.has(source) ? t.proven : op?.type.type;
     if (typeof proof !== 'object') return undefined;
-    // A whole numeric list can initialize a mutable list local. Keep
-    // its proof distinct from a range, even with the same IR shape.
-    if (t.lane === 'real')
-      return source === v &&
-        !cx.tuples.has(v) &&
-        proof.kind === 'list' &&
-        isSubtype(proof, 'list<number>') &&
-        !sig.mapsAt(i, false, listPositions(ops))
-        ? { ...t, proven: proof }
-        : undefined;
+    // A whole numeric list keeps its lane and its actual static proof.
+    // For example, a remainder modulo 2 on the integer lane can have
+    // type list<nan | real>. That type does not prove a mapped integer.
+    if (
+      source === v &&
+      !cx.tuples.has(v) &&
+      proof.kind === 'list' &&
+      isSubtype(proof, 'list<number>') &&
+      !sig.mapsAt(i, false, listPositions(ops))
+    )
+      return { ...t, proven: proof };
     if (t.lane !== 'integer') return undefined;
     if (cx.tuples.has(source))
       return cx.tuples.get(source) === 0 &&

@@ -3127,6 +3127,13 @@ leaves the call unevaluated (`MoebiusMu(0)`, `NthPrime(0)`,
 `PowerMod(2, -1, 4)`), the compiled value is `NaN`; `Divisors(0)` and
 `PrimeFactors(0)`, whose value would be a list, throw. The `bigint` mode does not spell these operators.
 
+In default JavaScript mode, `FromDigits` has an integer result when the
+list elements and the base have the integer lane. The default base is
+10. A helper with an untyped parameter can retain the integer lane of
+a whole list even when its static element type is broader. A real base
+or real digits keep the result on the real lane. The computation uses
+JavaScript numbers and has their usual precision limits.
+
 The `bigint` mode of the JavaScript target (`compile(expr, { mode:
 'bigint' })`, "Compile modes") is exact beyond this range. It computes every
 integer value of an integer-typed expression as a `bigint`, so `Mod(n, 10)`
@@ -5314,9 +5321,15 @@ of its points, or a lane that is not a sub-lane declines, except a real list
 written to a list of integers of no declared type, which puts the local on
 reals as above.
 
+JavaScript also accepts whole assignments to a local initialized
+with a numeric tuple and no type annotation. In `let best = (0, 0)`,
+a loop can update `best` with a new pair. Every write must supply the
+same number of coordinates. A real coordinate can widen the local.
+A list in place of the pair, a tuple of a different length and whole
+writes to an explicitly declared tuple still decline.
+
 Every other write to a list local declines: a local with both a whole write
-and a write in place (`L = [...L, 2]` and `L[1] = 5`), a tuple (a point)
-written whole, a write in a
+and a write in place (`L = [...L, 2]` and `L[1] = 5`), a write in a
 `Sum` or a `Product` body to a list local declared outside it, and
 `xs = Append(xs, v)` (the operator `Append` is not compiled). GLSL and the
 interval mode decline a list local that its block writes.
@@ -5667,10 +5680,18 @@ tuple of four bytes, and `color`.
 JavaScript also compiles `ArrayFrom(xs, "integer")` when `xs` is an
 integer list or a repeated integer. The engine keeps one expression per
 cell. Counts can exceed 32 bits and arithmetic has JavaScript number
-precision. An input or captured `array<integer>` can already contain
-symbolic values and declines. A read of a symbolic cell supplied by a
-host after allocation throws. A rejected store throws. The engine
+precision. A compiled function can also capture an `array<integer>`
+by name from the engine. It reads the current binding on each call.
+The read checks only the cell it accesses. Reading a symbolic integer
+throws a `TypeError`, whether the cell was symbolic before compilation
+or changed later. An `array<integer>` parameter still declines. A rejected store throws. The engine
 reports each effective change as it does in the interpreter.
+
+The precision caveat applies even to a copy between cells. With
+`a = arrayFrom([9007199254740993, 0], "integer")`, compiled
+`a[2] = a[1]` leaves the source exact and writes `9007199254740992`
+to the destination. The interpreter copies the exact value. Use the
+interpreter to preserve integers outside the safe range.
 
 ```js
 executeEpsil(ce, `let screen = arrayFrom(repeat(0, 64000), "integer<0..255>")

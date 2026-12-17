@@ -1,5 +1,83 @@
 # Epsil compilation after protocol dispatch, common fields and captures · December 16, 2026
 
+## Captured integer tables, digit conversion and tuple assignment
+
+**Next by interpreter time, address the two sparse matrix declines together.**
+The best pair for function count is the two integer date proofs. The
+table ranks subsets of the remaining causes with successful scratch
+controls. Each function contributes its baseline self time once, only
+when the set covers every requirement identified for it.
+
+| Causes | Most time | Calls | ms | Most calls (ties by time) | Calls | ms |
+| ---: | --- | ---: | ---: | --- | ---: | ---: |
+| 1 | Known function field | 1 | 93.47 | Known function field | 1 | 93.47 |
+| 2 | Sparse pair | 2 | 456.13 | Date pair | 3 | 13.51 |
+| 3 | Sparse pair + field | 3 | 549.60 | Date pair + field | 4 | 106.98 |
+| 4 | Sparse pair + sieve pair | 3 | 699.66 | Sparse pair + date pair | 5 | 469.64 |
+
+In `sparse-matrices`, the local `out` in `canonicalTriples` needs both
+the layout of `list<Triple>` and a way to update one tuple while the
+list can grow. The same local stops its caller `toCSR`. Expanding the
+alias to `list<tuple<integer, integer, number>>` alone still declined.
+Replacing the last tuple by rebuilding the prefix and appending the
+new value alone still declined. With both edits in scratch, the full
+list and all five CSR fields (`m`, `n`, `indptr`, `indices`, `data`)
+matched the original interpreter on the recorded inputs. All three
+scratch variants also agreed in the interpreter. Rebuilding the list
+was a control. It would copy the prefix on each update.
+
+The date pair covers `dayNumber` with the first proof and `days` and
+`yearFraction` with both. The sieve pair requires boolean cells and
+stable reads of the finished table. The field is the force callback
+in `symplecticEuler`. The search also included local functions for
+`sylvester` and bit formatting for `toBits`. Except for the sparse pair,
+these use the earlier controls below, filtered to calls still declining
+and weighted again. The projections cover nine calls. Other combinations remain unmeasured.
+
+### Measured change on the original programs
+
+On a fresh run of `823a746fe` and a replay with the compiler changes,
+**189 → 194 closed** and **92 → 97 typed** among 738 non-check rows.
+No success was lost. The same five rows gained both forms. Four matched
+and one exposed another example of [CE-3234](../../issues/CE-3234.md).
+
+| Program | Function | What changed | Baseline self ms | Closed value |
+| --- | --- | --- | ---: | --- |
+| hashes-and-ciphers | `sboxEntry` | Read the captured integer tables and prove the digit sum integral through the helper | 783.94 | Same |
+| compression-codecs | `longestMatch` | Carry a fixed-width numeric tuple through the loop | 260.35 | Same |
+| hashes-and-ciphers | `crc32` | Preserve the integer result through the bit operations | 134.56 | Same |
+| compression-codecs | `crc32` | Preserve the integer result through the bit operations | 40.39 | Same |
+| hashes-and-ciphers | `mtInit` | Prove the word can be stored in an integer cell | 327.44 | Different |
+
+The four matches account for **1,219.24 ms**. Gross closed coverage
+rose from 30.61% to 32.01% of 109,913.35 ms including the differing
+row. The five rows together account for 1,546.67 ms before rounding.
+These weights are exclusive interpreter time, with no compiled timings.
+The two S-box tables are live captures. All 256 inputs agreed across
+the interpreter, closed and parameterized JavaScript and an independent
+finite-field inverse and rotation calculation. The same four-way check
+with a direct match search passed at 54 positions across two strings.
+
+The benchmark selected the slowest call per function on the baseline
+and replayed its ordinal in all 26 programs using Node 26.13.0.
+All selected MathJSON hashes agreed. Earlier samples selected other
+calls. Compare within each pair. The closed results went from 173 to
+177 matches, 12 uncompared in both, and four to five flags.
+
+- `mtInit(5489)` first differs at word three, 2938499072 in place of
+  2938499221. The integer lane proves integrality. JavaScript rounds the
+  dividend 2359549185891889301 before taking its remainder modulo 2^32.
+  This also explains the two existing `lcg` flags. Use the interpreter
+  for the seed table. A copy through a captured integer cell likewise
+  uses double precision, even if the engine holds the original exactly.
+- The existing `floorKey` flag is an absent result versus NaN.
+  For `subPoint`, evaluating the longitude formula with the original
+  Julian date 2451545.04820708243889 and its nearest double reproduces
+  the two longitudes within 10⁻¹² degrees. These fall under the absence
+  and target precision caveats in the compilation model.
+- All program check summaries were unchanged, including the existing
+  chemistry failure (CE-3226).
+
 ## Integer search, tuple comparators and character reads
 
 **Six more closed calls compiled, including all four projected gains.**

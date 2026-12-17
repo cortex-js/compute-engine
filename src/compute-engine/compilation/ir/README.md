@@ -969,7 +969,12 @@ region `text.scalars` (`_SYS.tscalars`, a list of integers), of the same form; a
 `int.divisors` and `int.primefactors` of that form, JavaScript only (CE-233);
 the helper throws for an operand that is not a safe integer.
 `int.digits.width` calls the same helper with a third operand. It adjusts
-the length before reversing the least-significant-first digits (CE-3258). `StringJoin(L)` and
+the length before reversing the least-significant-first digits (CE-3258).
+`FromDigits` uses the `numeric-element` result rule. Its Horner sum
+has the integer lane when both the digit list and base do. An untyped
+helper receiving a whole numeric list keeps its lane and the actual
+static type of the list separately.
+`StringJoin(L)` and
 `StringJoin(L, sep)` of a list are `text.joinl` and `text.joinl.sep`
 (`_SYS.tjoinl`: each element conditioned, then joined). Each read of an element
 conditions it: `text.elem` (`_SYS.tel`, from 0) is the element of
@@ -2285,7 +2290,10 @@ it as a result before the lists. The gasket's `fillGap` and `generations`
 (`out = [...out, (…)]`, `out = fillGap(…, out)`,
 `out = [...take(out, i), c, ...drop(out, i)]`) compile this way. A local with
 both a whole write and a write in place declines with the cause of the paragraph
-above; so does a point written whole. An empty list of no stated type takes the
+above. For a numeric tuple local with no type annotation,
+`wholeLocal()` records the fixed `tupleLength`. A loop carries one
+value and preserves its tuple axis. Each assignment must replace the
+tuple with one of the same length. An empty list of no stated type takes the
 integer lane, which a write of reals widens (CE-1918). GLSL (no run-time
 length), the interval mode and the `bigint` mode decline such a local.
 
@@ -5280,7 +5288,10 @@ A local `ArrayFrom` with the literal type `"integer"` and an integer
 list or repeated integer uses expression cells. The effectful operations
 `arr.get.boxed` and `arr.set.boxed` call the engine's `_read` and
 `_store`. The latter owns version and state changes, so these stores
-need no bulk notification. An input of this type still declines.
+need no bulk notification. On JavaScript, `namedCells()` selects the
+same operations for an engine binding of type `array<integer>`.
+Each read checks the current cell and throws on symbolic values.
+An array parameter of this type still declines.
 
 For machine cells a read is `+a._cells[i > 0 ? i - 1 : a._cells.length + i]`: outside the cells a
 typed array gives `undefined`, and the unary plus makes it `NaN`, the

@@ -231,11 +231,14 @@ function sample(n:integer) {
     expect(js.run!({ inputN: 2 } as never)).toEqual([9, 3]);
   });
 
-  test.each(['1..3', '(1,2)'])('a callback returning %s does not prove a list', (body) => {
+  test.each([
+    ['1..3', /list local written whole/],
+    ['(1,2)', /list<integer\^2>.*written to a tuple local/],
+  ] as const)('a callback returning %s does not prove a list', (body, message) => {
     const ce = program(`function step(f,x) { let a=f(x); a=[3,4]; a }
 function entry(q) { step(x=>${body},q) }`);
     expect(() => compile(ce.expr(['entry', 'inputN']), { fallback: false }))
-      .toThrow(/list local written whole/);
+      .toThrow(message);
   });
 
   test.each([

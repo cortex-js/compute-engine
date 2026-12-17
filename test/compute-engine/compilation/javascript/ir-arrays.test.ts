@@ -1070,16 +1070,76 @@ let k = (i: integer) => h(a, i)`);
     expect(declined(ce, 'k')).toMatch(/the bare type `array`/);
   });
 
-  // CE-2096: `"integer"` with no bound is an expression cell; the message
-  // names the cell types that compile, and a range makes machine cells.
-  test('a global array of unbounded integer cells declines and names the remedy', () => {
-    const { ce } = engine(`let a = arrayFrom(repeat(0, 10), "integer")
-let s = arrayFrom(repeat(0, 10), "integer<-1..1>")
-let f = (i: integer) => do { a[i] = a[i] + 1; a[i] }
+  test('a captured integer array shares writes and swaps with its aliases', () => {
+    const { ce } = engine(`let a = arrayFrom([1, 2], "integer")
+let b = arrayFrom([3], "integer")
+let f = (v: integer) => do {
+  let alias = a
+  alias[1] += v
+  swap(a, b)
+  (alias[1], b[1..2][1])
+}`);
+    const { run } = compiled(ce, 'f');
+    expect(run(4294967296)).toEqual([3, 4294967297]);
+    expect(array(ce, 'b')._read(1).re).toBe(4294967297);
+  });
+
+  test('a captured table keeps exact cells until compiled code writes them', () => {
+    const { ce } = engine(`let a = arrayFrom([9007199254740993, 0], "integer")
+let f = (i: integer) => do { a[2] = a[i]; a[2] }`);
+    const source = array(ce, 'a');
+    const exact = { num: '9007199254740993' };
+    expect(source._read(1).json).toEqual(exact);
+    const { run } = compiled(ce, 'f');
+    expect(run(1)).toBe(2 ** 53);
+    expect(source._read(1).json).toEqual(exact);
+    expect(source._read(2).re).toBe(2 ** 53);
+    expect(source._read(2).json).not.toEqual(exact);
+  });
+
+  test('a nested lookup checks the current cell of each captured table', () => {
+    const { ce } = engine(`let a = arrayFrom([1, 2], "integer")
+let b = arrayFrom([11, 13], "integer")
+let c = arrayFrom([17, 19], "integer")
+lookup(i: integer) = b[a[i]]
+let f = (i: integer) => lookup(i) + 1`);
+    ce.declare('unresolved', 'integer');
+    array(ce, 'b')._store(2, ce.box('unresolved'));
+    const { result, run } = compiled(ce, 'f');
+    expect(result.arrays?.slice().sort()).toEqual(['a', 'b']);
+    expect(run(1)).toBe(12);
+    expect(() => run(2)).toThrow(/numeric integer cell/);
+    ce.box(['Assign', 'b', 'c']).evaluate();
+    expect(run(2)).toBe(20);
+    array(ce, 'c')._store(2, ce.box('unresolved'));
+    expect(() => run(2)).toThrow(/numeric integer cell/);
+    for (const mode of ['complex', 'bigint'] as const)
+      expect(compile(fn(ce, 'f'), { mode }).success).toBe(false);
+    for (const to of ['glsl', 'interval-js'] as const)
+      expect(compile(fn(ce, 'f'), { to }).success).toBe(false);
+  });
+
+  test('a host can rebind a captured integer table between reads', () => {
+    const { ce } = engine(`let a = arrayFrom([2], "integer")
+let b = arrayFrom([4], "integer")`);
+    ce.declare('replaceTable', {
+      signature: '(any) -> nothing',
+      evaluate: () => {
+        ce.box(['Assign', 'a', 'b']).evaluate();
+        return ce.symbol('Nothing');
+      },
+    });
+    executeEpsil(ce, `let f = (i: integer) => do {
+  let before = a[i]
+  replaceTable(i)
+  (before, a[i])
+}`);
+    expect(compiled(ce, 'f').run(1)).toEqual([2, 4]);
+  });
+
+  test('a bounded integer array uses machine cells', () => {
+    const { ce } = engine(`let s = arrayFrom(repeat(0, 10), "integer<-1..1>")
 let g = (i: integer) => do { s[i] = -1; s[i] }`);
-    expect(declined(ce, 'f')).toMatch(
-      /`array<integer>`\).*an integer type with a range such as `integer<0\.\.255>`/
-    );
     expect(compiled(ce, 'g').run(2)).toBe(-1);
     expect(cells(ce, 's')).toEqual([0, -1, 0, 0, 0, 0, 0, 0, 0, 0]);
   });

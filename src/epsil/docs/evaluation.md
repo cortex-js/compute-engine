@@ -467,9 +467,11 @@ The type of the cells chooses the storage:
 | Any other type                                     | One value for each cell          |
 
 JavaScript compiles machine cells (the first three rows and `color`).
-It also compiles a local array made with `"integer"` from a list of
-integers or a repeated integer. Compiled arithmetic uses JavaScript
-numbers. For an array input, give the range of the integers, such as
+For unbounded `"integer"` cells, compiled code can use a named array
+from the engine or make a local array from a list of integers or a
+repeated integer. It reads the current cells and throws if a cell holds
+a symbolic value. Compiled arithmetic uses JavaScript numbers.
+For an array parameter, give the range of the integers, such as
 `"integer<-1..1>"` for steps of -1, 0 and 1, to get machine cells.
 In the interpreter an integer cell holds its
 value exactly. A `real` cell holds the machine

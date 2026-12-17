@@ -1491,7 +1491,8 @@ function lowerOnce(
   // A callback parameter can retain its provisional type even in the
   // branch where a type test has selected its string arm.
   const stringOperand = (x: Expression): boolean => {
-    if (isSubtype(x.type.type, 'string')) return true;
+    // A tuple loop binding can have type never. It proves no string lane.
+    if (x.type.type !== 'never' && isSubtype(x.type.type, 'string')) return true;
     if (!isSymbol(x)) return false;
     const v = bound(x.symbol);
     return v !== undefined && b.defs.get(v)?.op === 'sum.take.string';
@@ -6291,7 +6292,7 @@ function lowerOnce(
     const h = held(name)!;
     if (cx.inFunction === undefined)
       return arrays.named(e, name, h.definition, h.value!);
-    const cells = arrays.cellsOf(e, h.value!.type.type)!;
+    const cells = arrays.namedCells(e, h.value!.type.type);
     const v = fns.capture(
       e,
       name,
@@ -8875,6 +8876,7 @@ function lowerOnce(
                 : undefined;
             if (
               typeName === 'unknown' &&
+              tuples.get(v) !== 0 &&
               !(typeof proof === 'object' && proof.kind === 'list') &&
               (!value.type.matches('list') || value.type.matches('range'))
             )
@@ -9083,10 +9085,12 @@ function lowerOnce(
     // the list of that length (`wholeLocal()`). `slot` is the position of
     // the value of each binding.
     let slots = 0;
-    const slot = carried.map((x) => (slots += x.whole ? 2 : 1) - 1);
+    const slot = carried.map((x) =>
+      (slots += x.whole && x.whole.tupleLength === undefined ? 2 : 1) - 1
+    );
     const exit = done ? { exit: slots - 1 } : {};
     const carry = (x: Binding): V[] => {
-      if (x.whole === undefined) return [x.v];
+      if (!x.whole || x.whole.tupleLength !== undefined) return [x.v];
       // The carried length is a new value, which `rowLengths` does not
       // name: a row that can be absent would read as present after the
       // loop.
@@ -9130,6 +9134,10 @@ function lowerOnce(
             rowsElements.set(p, x.rows.lane);
           }
           return [p];
+        }
+        if (x.whole.tupleLength !== undefined) {
+          const shape = [x.whole.tupleLength];
+          return [keep(x.v, b.newValue({ lane: x.lane!, shape }))];
         }
         const n = b.newValue(scalarType('integer'));
         const shape = [{ v: n }, ...x.whole.inner];
@@ -11146,7 +11154,7 @@ function lowerOnce(
           !isMutableArray(h.value)
         )
           continue;
-        const array = arrays.cellsOf(f, h.value.type.type)!;
+        const array = arrays.namedCells(f, h.value.type.type);
         out.push({
           name,
           definition: h.definition,

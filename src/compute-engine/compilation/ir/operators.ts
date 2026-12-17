@@ -78,10 +78,10 @@ export type Operand = Lane | 'list';
 
 /** The operands (one for every operand of a `variadic` or `chain` row), the
  *  result (a lane, the element of the list operand, or a real of the shape
- *  of that element), the IR operation. */
+ *  of that element, always or only for a real operand), the IR operation. */
 export type Signature = readonly [
   args: readonly Operand[],
-  result: Lane | 'element' | 'real-element',
+  result: Lane | 'element' | 'real-element' | 'numeric-element',
   op: string,
 ];
 
@@ -635,7 +635,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[['list'], I, 'text.ordering.cp']], list),
   row(undefined,      1,          [[['list'], 'real-element', 'median']], list),
   // `FromDigits(l, b)` of a list of reals and a real base (CE-233).
-  row(undefined,      2,          [[['list', R], 'real-element', 'fromdigits']], list),
+  // The Horner sum is integral when the digits and the base are integral.
+  row(undefined,      2,          [[['list', R], 'numeric-element', 'fromdigits']], list),
   // The other statistics of one list of real numbers and of two, the
   // interpreter's kernels of `numerics/statistics.ts` (`README.md`,
   // "Lists"): the mode, the lower and the upper quartile (`Quartiles`,
@@ -1316,8 +1317,12 @@ export function resultType(
   // not compared (the two groups of `Partition(L, p)`).
   if (result === 'rows') return { lane: result, shape: [] };
   if (result === 'element') return elementType(types[args.indexOf('list')]);
-  if (result === 'real-element')
-    return { ...elementType(types[args.indexOf('list')]), lane: R };
+  if (result === 'real-element' || result === 'numeric-element') {
+    const lane = result === 'numeric-element' && types.every((t) => t.lane === I)
+      ? I
+      : R;
+    return { ...elementType(types[args.indexOf('list')]), lane };
+  }
   const lists = types.filter((t) => t.shape.length > 0);
   const shape = lists[0]?.shape ?? [];
   // The outer axis: a run-time length fits any length, and the result has

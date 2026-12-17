@@ -499,7 +499,7 @@ export function decline(
  *  writes. A `list` is a list local that its block writes in place: `v` is
  *  the array that it owns, which its writes change (`README.md`, "Lists").
  *  `exact` is the number literal of a local that no `Assign` of its block
- *  writes. `whole`: a `local` that holds a list, which its block writes
+ *  writes. `whole`: a `local` that holds a list or point written
  *  whole (`Assign(L, value)`): the lengths of its shape after the first,
  *  which a write keeps, and the tuple mark of a list of points; `lane` is
  *  the lane of its elements; `widen`, the declaration of a list of integers
@@ -519,6 +519,8 @@ export type Binding = {
   integerDeclaration?: Expression;
   role: 'input' | 'local' | 'constant' | 'index' | 'list';
   whole?: {
+    /** A numeric tuple is carried without a separate list length. */
+    readonly tupleLength?: number;
     readonly inner: readonly number[];
     readonly points: boolean;
     readonly widen?: Expression;
