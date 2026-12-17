@@ -1374,6 +1374,27 @@ export function machineListFrom(
   return ce._list(out, kind === 'float');
 }
 
+/**
+ * The list of `n` copies of `value` that holds its numbers unboxed, when it
+ * is the same list as the `List` of `n` boxed copies: `value` is an exact
+ * integer that a double holds, at any precision, or a number that
+ * {@link machineListFrom} admits. `undefined` otherwise, and for no element.
+ */
+export function machineListOfCopies(
+  ce: Expression['engine'],
+  value: Expression,
+  n: number
+): Expression | undefined {
+  if (n < 1 || !isNumber(value)) return undefined;
+  const x = machineNumberOf(value);
+  if (x === undefined) return undefined;
+  if (value.isExact && Number.isSafeInteger(x))
+    return ce._list(new Array<number>(n).fill(x), false);
+  const one = machineListFrom(ce, [value]);
+  if (one === undefined || !isFunction(one)) return undefined;
+  return ce._list(new Array<number>(n).fill(x), one._machineFloats === true);
+}
+
 /** The answer of {@link holdsDoubles} for a list, which does not change: the
  * operands of a boxed list are immutable. */
 const holdsDoublesMemo = new WeakMap<Expression, boolean>();

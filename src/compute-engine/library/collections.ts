@@ -376,7 +376,10 @@ import {
   producesSet,
   type SnapshotBudget,
 } from '../boxed-expression/listed-element.js';
-import { machineListFrom } from '../boxed-expression/machine-broadcast.js';
+import {
+  machineListFrom,
+  machineListOfCopies,
+} from '../boxed-expression/machine-broadcast.js';
 import {
   inLazyViewContext,
   lazyViewActivationOf,
@@ -1461,6 +1464,56 @@ function arrayAllocationRefused(ce: ComputeEngine, count: number): Expression {
   ]);
 }
 
+/** Is `x` a call `Repeat(v, n)` of the library that `ArrayFrom` holds, to
+ * fill its storage with `v`? A call that applies an operator with only an
+ * `evaluateAsync` handler, or that names one as a callback, is not held: the
+ * handler of `ArrayFrom` evaluates a held operand synchronously. */
+function isRepeatToFill(
+  x: Expression | undefined
+): x is Expression & FunctionInterface {
+  return (
+    x !== undefined &&
+    isFunction(x, 'Repeat') &&
+    x.nops === 2 &&
+    isLibraryOperator(x) &&
+    !hasAsyncOnlyApplication(x, true)
+  );
+}
+
+/**
+ * The source of `ArrayFrom(xs)` when `xs` is held (`isRepeatToFill()`):
+ * `Repeat(v, n)` with `v` and `n` evaluated, when the storage can be filled
+ * with `v`, and the value of the `Repeat` otherwise (a `v` that is not pure
+ * is evaluated for each element, a count that is not an integer is an
+ * error). Each operand is evaluated once, `n` first, as `Repeat` does.
+ */
+function repeatSource(
+  xs: Expression & FunctionInterface,
+  options: Partial<EvaluateOptions>
+): Expression {
+  // The operand of an `integer` parameter is evaluated exactly, also under
+  // `N()`.
+  const n = xs.op2.evaluate();
+  // `toInteger()` rounds: the count must be an integer before it is read.
+  const count = isNumber(n) && n.isInteger ? toInteger(n) : null;
+  if (!xs.op1.isPure || count === null || count < 1)
+    return withOperands(xs, [xs.op1, n]).evaluate(options);
+  return withOperands(xs, [xs.op1.evaluate(options), n]);
+}
+
+/** The application `x` over the operands `ops`, of the same definition, also
+ * where the program shadows the name of its operator. */
+function withOperands(
+  x: Expression & FunctionInterface,
+  ops: ReadonlyArray<Expression>
+): Expression {
+  return (
+    x as unknown as {
+      _withSameBinding(ops: ReadonlyArray<Expression>): Expression;
+    }
+  )._withSameBinding(ops);
+}
+
 /**
  * The evaluation of `ArrayFrom(xs, type?)`, with `xs` and the type operand
  * evaluated. A new array each time; `undefined` (unevaluated) for a source
@@ -1468,13 +1521,11 @@ function arrayAllocationRefused(ce: ComputeEngine, count: number): Expression {
  *
  * With no type operand, the cell type comes from `staticType`, the static
  * type of the canonical source (`arrayFromCellType()`, as the `type` handler
- * gives it), and from the value only for bare `array`. A source that is
- * still `Repeat(v, n)` after its evaluation (`Repeat` stays unevaluated for
- * a count above `ce.maxCollectionSize`), with `v` pure and `n` a safe
- * integer of at least 1, fills the storage with `v` and builds no list.
- * Compiled code calls it with the values that it computed
- * (`arrayMaker()` of `print-js.ts`), and so gives `Repeat(v, n)` for every
- * count.
+ * gives it), and from the value only for bare `array`. A source
+ * `Repeat(v, n)`, with `v` pure and `n` a safe integer of at least 1, fills
+ * the storage with `v` and builds no list. The interpreter
+ * (`repeatSource()`) and compiled code (`arrayMaker()` of `print-js.ts`)
+ * give it with `v` and `n` evaluated.
  */
 export function evaluateArrayFrom(
   ce: ComputeEngine,
@@ -24641,9 +24692,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return engine._fn('List', elements);
       }
       if (n === 0) return engine._fn('List', []);
-      return engine._fn(
-        'List',
-        Array(n).fill(value.evaluate({ numericApproximation }))
+      const element = value.evaluate({ numericApproximation });
+      return (
+        machineListOfCopies(engine, element, n) ??
+        engine._fn('List', Array(n).fill(element))
       );
     },
     // A repeat count that is not a safe integer is read exactly, with
@@ -24996,17 +25048,42 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       }
       return ce._fn('ArrayFrom', args);
     },
+    // A `Repeat(v, n)` is held, so that its value is not listed only to be
+    // copied into the cells. Any other source is a `value`. As for the
+    // function of `Iterate`, the role depends on the operand as written.
+    operands: (ops) => [
+      isRepeatToFill(ops[0]) ? { kind: 'held' } : { kind: 'value' },
+      { kind: 'value' },
+    ],
     // The cell type comes from the static type of the canonical source, the
     // type that the `type` handler reads.
-    evaluate: (ops, { engine: ce, expression }) =>
-      evaluateArrayFrom(
-        ce,
-        ops[0],
-        ops[1],
+    evaluate: (ops, { engine: ce, expression, numericApproximation }) => {
+      const [xs, type] = ops;
+      const call =
         isFunction(expression) && expression.nops === ops.length
-          ? expression.op1.type.type
-          : ops[0].type.type
-      ),
+          ? expression
+          : undefined;
+      // An operand that was not held is a value, which can be a `Repeat` too
+      // (a symbol that holds a long one): it is not evaluated again.
+      const held = call === undefined || xs === call.op1;
+      const source =
+        held && isRepeatToFill(xs)
+          ? repeatSource(xs, { numericApproximation })
+          : xs;
+      // An error of the `Repeat` is an operand that is an error: the call over
+      // it gives that error, with its trace, as for any other source.
+      if (source !== xs && source.operator === 'Error' && call !== undefined)
+        return withOperands(call, [source, ...ops.slice(1)]).evaluate({
+          numericApproximation,
+        });
+      const staticType = (call?.op1 ?? xs).type.type;
+      const result = evaluateArrayFrom(ce, source, type, staticType);
+      // A call that stays unevaluated (a count with no value) keeps the
+      // evaluated source, as the call of any operator does.
+      if (result !== undefined || source === xs || call === undefined)
+        return result;
+      return withOperands(call, [source, ...ops.slice(1)]);
+    },
   },
 
   Swap: {

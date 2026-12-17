@@ -357,13 +357,17 @@
   `[0, 0, 0]` and `[1, 1, 1]` respectively. A nonpositive length gives
   an empty list.
 
-- **Compiled code makes an array of repeated values with no list of its cells**
-  (CE-3228). `ArrayFrom(Repeat(0, n), "integer<0..32767>")` in compiled
-  JavaScript took about 0.3 ms for 1,000 cells and 3 ms for 10,000. It now fills
-  the storage with the value: about 10 µs for any count up to 10,000. The
-  interpreter checks a number that a list repeats against the cell type once, so
-  the same construction takes about half the time it took. The values do not
-  change.
+- **An array of repeated values is made with no list of its cells** (CE-3228).
+  `ArrayFrom(Repeat(0, n), "integer<0..32767>")` evaluated the `Repeat` to a
+  list of `n` numbers first. It now fills the storage with the value, so its
+  time no longer grows with each cell: for 1,000 cells, about 10 µs in place of
+  300 µs in compiled JavaScript, and 16 µs in place of 350 µs in the
+  interpreter. The values do not change.
+
+- **`Repeat(v, n)` of a number is faster** (CE-3228). When `v` is a safe
+  integer, or a float at machine precision, the list keeps its numbers unboxed,
+  as `ce.list()` does: about 20 µs in place of 300 µs for 1,000 elements. The
+  list is equal to the one it was, with the same type.
 
 - **An integral that is `NaN` outside the domain of its integrand returns
   sooner** (CE-3220). When the quadrature does not converge, the Monte Carlo
