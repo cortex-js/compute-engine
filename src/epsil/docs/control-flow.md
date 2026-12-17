@@ -1773,6 +1773,17 @@ The implicit argument only fills a hole. A call that is already complete is
 never rewritten: `xs |> f(y)` applies the *value* of `f(y)` to `xs`, exactly
 as if the pipe were not there.
 
+The variable of `solve`, `D`, `factor`, `series` and the polynomial functions
+can be left out, so `solve(x)` is already complete: it solves the expression
+`x`. Write the `_` to pipe an expression into one of these functions with a
+variable. Without it, `epsil check` warns
+([`pipe-into-variable`](/epsil/errors/#pipe-into-variable)).
+
+```epsil
+(x^2 == 4 |> solve(_, x), x^3 |> D(_, x))
+// ➔ ([2, -2], 3x^2)
+```
+
 A stage that is a **function** of one element of the piped list is applied to
 each element, so the pipeline above can shed its `map` entirely —
 `[1, 2, 3] |> n => n^2` and `[1, 2, 3] |> _^2` also produce `[1, 4, 9]` — and

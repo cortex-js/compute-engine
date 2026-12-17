@@ -16,6 +16,11 @@
   parameter `v` that supplies a pattern, use `Rule(evaluate(v), 3)`.
   This changes the behavior introduced for #476.
 
+- **`epsil check` warns when a pipe stage has only a variable**
+  (`pipe-into-variable`, CE-3371). In `x^2 == 4 |> solve(x)`, `solve(x)` is
+  a complete call that solves the expression `x`, so the result is `[0]`.
+  The warning suggests `solve(_, x)`. The results do not change.
+
 - **A rule stored in a variable keeps its pattern.** With `let x = 7` and
   `let r = Rule(x, 3)`, `r` was `Rule(7, 3)`, so `replaceAll(x^2, r)` replaced
   nothing and gave `49`. It now gives `9`, as with the rule in the call. The

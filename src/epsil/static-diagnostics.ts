@@ -7,6 +7,7 @@ import { storeAdmission } from '../compute-engine/boxed-expression/effects-infer
 import { widenValueTypes } from '../common/type/widen-value.js';
 import {
   isDictionaryObject,
+  isNumberExpression,
   machineValue,
   nops,
   operand,
@@ -1516,6 +1517,7 @@ function canonicalizationDiagnostics(
     diagnostics.push(...absenceMarkerBindingDiagnostics(bindings));
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
     diagnostics.push(...sameOfVariableDiagnostics(ast, source, bindings));
+    diagnostics.push(...pipedExpressionDiagnostics(ce, ast, source, bindings));
     diagnostics.push(
       ...unusedBindingDiagnostics(ast, source, bindings, shadowed)
     );
@@ -3079,6 +3081,105 @@ function sameOfVariableDiagnostics(
     };
     for (const op of ops) if (!forced(op)) visit(op);
   }
+  return found;
+}
+
+/** The library operators that take an expression, then an optional variable
+ * or list of variables. The variable can be left out, so `solve(x)` is a
+ * complete call. `test/epsil/pipe-fills-variable.test.ts` checks this set
+ * against the signatures of the library. */
+export const OPTIONAL_VARIABLE_OPERATORS: ReadonlySet<string> = new Set([
+  'Apart',
+  'Cancel',
+  'CharacteristicPolynomial',
+  'CoefficientList',
+  'D',
+  'Discriminant',
+  'Factor',
+  'JacobianMatrix',
+  'NSolve',
+  'PartialFraction',
+  'PolynomialDegree',
+  'PolynomialRoots',
+  'Series',
+  'Solve',
+]);
+
+/**
+ * A pipe stage such as the `solve(x)` of `x^2 == 4 |> solve(x)`: a call of an
+ * operator of `OPTIONAL_VARIABLE_OPERATORS` whose written arguments are all
+ * variables. A pipe adds the piped value to a call only when a required
+ * argument is missing. This call is complete, so `x` is the expression and
+ * the stage is the function `x => solve(x)`: the result is `[0]`, and
+ * `x^2 - y^2 |> factor(x)` is not a factorization.
+ *
+ * A variable is a name, or a list that starts with a name and holds names and
+ * numbers (`[x, y]` for a system, `[x, 2]` for a second derivative). Not
+ * reported: a stage with a `_` or a named argument, a name of a function
+ * (`D(f)`), and a callee that the program defines. A qualified call
+ * (`std::solve(x)`) is always the library operator.
+ */
+function pipedExpressionDiagnostics(
+  ce: ComputeEngine,
+  ast: MathJsonExpression,
+  source: string,
+  bindings: readonly BindingGroup[]
+): ParsingDiagnostic[] {
+  const isVariable = (arg: MathJsonExpression): boolean => {
+    const name = symbol(arg);
+    const range = sourceRangeOf(arg);
+    if (name === null || name.startsWith('_') || range === undefined)
+      return false;
+    const group = occurrenceAt(bindings, range[0])?.group;
+    if (group !== undefined && group.kind === 'function') return false;
+    if (group !== undefined && group.kind !== 'free') return true;
+    const def = ce.lookupDefinition(canonicalLibraryName(name) ?? name);
+    return def === undefined || !('operator' in def);
+  };
+  const isVariableSpec = (op: string, arg: MathJsonExpression): boolean => {
+    if (operator(arg) !== 'List') return isVariable(arg);
+    const [first, ...rest] = operands(arg);
+    if (first === undefined || !isVariable(first)) return false;
+    // The list of `D` is a variable and an order.
+    if (op === 'D') return rest.length === 1 && isNumberExpression(rest[0]);
+    return rest.every((x) => isVariable(x) || isNumberExpression(x));
+  };
+
+  const found: ParsingDiagnostic[] = [];
+  const check = (stage: MathJsonExpression): void => {
+    let callee = operator(stage);
+    let args = [...operands(stage)];
+    const range = sourceRangeOf(stage);
+    if (range === undefined || args.length === 0) return;
+    const module = callee === 'Apply' ? args[0] : undefined;
+    if (module !== undefined) {
+      if (operator(module) !== 'Module') return;
+      callee = symbol(operand(module, 1)) ?? '';
+      args = args.slice(1);
+    } else {
+      const group = occurrenceAt(bindings, range[0])?.group;
+      if (group !== undefined && group.kind !== 'free') return;
+    }
+    const op = canonicalLibraryName(callee) ?? callee;
+    if (!OPTIONAL_VARIABLE_OPERATORS.has(op) || args.length === 0) return;
+    if (!args.every((arg) => isVariableSpec(op, arg))) return;
+
+    const first = sourceRangeOf(args[0])!;
+    const last = sourceRangeOf(args[args.length - 1])!;
+    const written = source.slice(range[0], first[0]).replace(/\s*\(\s*$/, '');
+    found.push({
+      severity: 'warning',
+      message: ['pipe-into-variable', written, source.slice(first[0], last[1])],
+      range: [range[0], range[1], range[0]],
+      fixits: [[first[0], first[0], '_, ']],
+    });
+  };
+  const visit = (node: MathJsonExpression): void => {
+    const args = [...operands(node)];
+    if (operator(node) === 'Pipe' && args.length === 2) check(args[1]);
+    for (const arg of args) visit(arg);
+  };
+  visit(ast);
   return found;
 }
 

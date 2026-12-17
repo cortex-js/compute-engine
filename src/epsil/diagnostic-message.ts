@@ -188,6 +188,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `\`${args[0]}\` is an equation here, not an assignment, and nothing reads its value. Write \`do { ${args[0]} }\` to assign, or \`==\` to compare. A function that changes a variable outside itself also needs the \`scope\` effect`;
     case 'same-of-variable':
       return `\`${args[1]}\` compares the name as written, not the value that it holds. Write \`==\` to compare values`;
+    case 'pipe-into-variable':
+      return `\`${args[1]}\` is the expression of \`${args[0]}\` here, not the variable. To use the piped value as the expression, write \`${args[0]}(_, ${args[1]})\``;
     case 'unused-variable':
       return `\`${args[0]}\` is never read. Remove the declaration, or start the name with \`_\``;
     case 'overwritten-before-read':

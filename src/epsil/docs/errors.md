@@ -262,6 +262,12 @@ Write `a == 1` to compare the values: `==` reads the value of each variable and 
 
 A parameter of a function and a variable of a `for` loop, of a comprehension or of a `match` pattern get no warning: each one is replaced by its value before the comparison, so `filter(xs, e => e === 2)` keeps the elements `2`. A `let` or `const` of a block or of a function body is a variable and gets the warning. `Same(a, 1)` is the same comparison as `a === 1`. `isSame(a, 1)` also gets the warning: it compares its operands as written, without the canonical form, so `isSame(1 + 1, 2)` is `false`. It is a warning: the program still runs.
 
+## `pipe-into-variable`
+
+A pipe adds the piped value to a call only when a required argument is missing. The variable of `solve`, `D`, `factor`, `series` and the other operators on polynomials can be left out (`solve(x^2 == 4)` finds its unknown), so `solve(x)` is a complete call that solves the expression `x`. As a result, `x^2 == 4 |> solve(x)` gives `[0]`, and `x^3 |> D(x)` gives `1`.
+
+Write `_` where the piped value goes: `x^2 == 4 |> solve(_, x)` gives `[2, -2]`, and `x^3 |> D(_, x)` gives `3x^2`. When the variable can be left out, name the function alone: `x^2 == 4 |> solve`. It is a warning: the program still runs.
+
 ## `unused-variable`
 
 A `let` or `const` of a block, of a loop body or of a function body gives a name a value, and nothing in its scope reads the name. So in `function f(n) { let unused = n * 2; n + 1 }` the product is computed and thrown away. An unused name is often a sign of a mistake: a later line reads another name where it meant this one.
