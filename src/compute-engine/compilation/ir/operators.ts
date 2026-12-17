@@ -70,7 +70,7 @@ export type { Effect };
  * - `chain`: two or more operands, the conjunction of the operation on each
  *   pair of neighbours (`a < b < c`).
  */
-export type Arity = 0 | 1 | 2 | 3 | 4 | 6 | 'variadic' | 'chain';
+export type Arity = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 'variadic' | 'chain';
 
 /** An operand: a scalar of a sub-lane of the lane (each element of a list,
  *  when the row threads), or a whole list (`list`). */
@@ -726,6 +726,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // loop: a `RangeError` where the range from the first to the second operand
   // has no term, the interpreter's `incompatible-type`.
   row(undefined,      2,          [[[I, I], I, 'range.first']], { ...list, effect: 'may-fail' }),
+  // Dense product of two matrices with stated dimensions m, k and n.
+  row(undefined,      5,          [[['list', 'list', I, I, I], 'rows', 'rows.product']], { ...list, effect: 'may-fail' }),
   // The inverse and the power by an integer of a square matrix of the lane
   // `rows` of the order read last (`matrix-runtime.ts`): rows of reals of
   // that order.

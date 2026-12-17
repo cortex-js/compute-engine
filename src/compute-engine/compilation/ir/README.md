@@ -2152,9 +2152,11 @@ The combined build can feed another such operation. A possible failure
 or effect ends the group, including a build whose length can reach 2^32.
 That build can start the next group.
 
-On the same target, `forward` can compute a pure element-wise boolean
-mask at its only read in a build. The build must use its own index and
-the same run-time length, known to fit an array. Conditions can guard
+On the same target, `forward` can compute a pure element-wise numeric
+list or boolean mask at its only indexed read in a build or reduction.
+The run-time length must fit an array. A build uses its own index and
+the same length. A reduction must visit each index at most once, as in
+`Sum(Sin(L) + 2)`. Conditions can guard
 the read. In `Which(S < 0, -1, S > 0, 1, True, 0)`, the first read of
 the element of `S` is visible in the second condition. After `cse` merges
 the reads, `forward` can compute even a sum of rotations there once per
@@ -3306,6 +3308,11 @@ rank above 2 and another number of operands decline. On JavaScript:
   `v: list<real>`). GLSL (which has no list of rank 2 and no list of a run-time
   length) and the bigint mode compare no run-time length: such lengths that
   differ give an unspecified value there.
+  On JavaScript outside interval and bigint modes, a matrix product with
+  all dimensions stated, inner length above 16 and at least eight output
+  columns uses `rows.product`. Its helper reads the original rows, updates
+  eight sums together in inner-index order and finishes remaining columns
+  one at a time. Each block charges at most 1024 products to the deadline.
 - `Determinant`, `Inverse`, `MatrixPower` and `RowReduce` are the rows `mdet`,
   `minverse`, `mpower` and `mrowreduce`, the kernels `_SYS.matrixDeterminant`,
   `matrixInverse`, `matrixPower` and `matrixRowReduce` of `matrix-runtime.ts`:
@@ -5768,8 +5775,13 @@ in `adapter.ts` (JavaScript), `adapter-glsl.ts` and `adapter-interval.ts`, and
   `makeRunAsync()`, `makeWillParallelize()`) over the raw call of the code, its
   entry plan and the result as stored code, which a worker loads. Each cell is
   the value of `run()` at that cell; a list input is shared by the cells, also
-  with `entryChecks: false`. There is no batch body (CE-410). In the `bigint`
-  mode a batch is refused with an error.
+  with `entryChecks: false`. In the `bigint` mode a batch is refused with
+  an error. A live synchronous strict JavaScript `broadcast()` on a grid
+  of two Float64 axes may generate a loop for that axis order on first use.
+  For straight-line arithmetic with unary Math calls such as
+  `Sin(x) * Cos(y)`, it computes row values once per row and saves at most
+  one array of column values. Paired cells, branches, host bindings,
+  stored code and asynchronous calls keep the generic path.
 
   `runAsync()` (`run-async.ts`; design note
   `docs/plans/2026-11-18-ir-parallel-for-and-list-locals.md`, section 6) sends a

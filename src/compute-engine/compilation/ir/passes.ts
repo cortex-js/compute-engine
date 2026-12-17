@@ -2100,7 +2100,9 @@ const forward = (
     if (
       i.k === 'op' &&
       p.types[i.out].shape.length === 1 &&
-      (mode === 'static' || (!staticOnly && p.types[i.out].lane === 'boolean')) &&
+      (mode === 'static' ||
+        (!staticOnly &&
+          ['boolean', 'real', 'integer'].includes(p.types[i.out].lane))) &&
       threads(rows, i.op) &&
       fx.speculatable(i) &&
       i.args.every((v) => p.types[v].shape.length <= 1)
@@ -2119,18 +2121,20 @@ const forward = (
         if (typeof n === 'number' && n > 0) scalar.set(read.i, i);
         continue;
       }
-      // A mask read once per position can compute its comparison there.
+      // A single-use list can compute its operation at the indexed read.
       // CSE shares a common input read across successive conditions, so
       // the next round can forward its build without duplicating work.
       if (typeof n === 'number' || !bounded.has(n.v)) continue;
+      if (p.types[read.i.out].lane !== p.types[i.out].lane) continue;
       const loops = between(read, site).filter((x) => x.k !== 'if');
       const [build] = loops;
       if (
         loops.length === 1 &&
-        build.k === 'region' &&
-        build.op === 'build' &&
-        build.args[0] === n.v &&
-        build.regions[0].params[0] === read.i.args[1]
+        ((build.k === 'loop' && reads(read.i, loops, n.v)) ||
+          (build.k === 'region' &&
+            build.op === 'build' &&
+            build.args[0] === n.v &&
+            build.regions[0].params[0] === read.i.args[1]))
       )
         scalar.set(read.i, i);
     }

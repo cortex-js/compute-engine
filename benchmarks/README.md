@@ -575,6 +575,27 @@ node --import tsx benchmarks/numeric-selection.mjs BASELINE_ROOT CANDIDATE_ROOT 
 node --import tsx benchmarks/numeric-selection.mjs BASELINE_ROOT CANDIDATE_ROOT
 ```
 
+## JavaScript compiler kernels
+
+`compiler-kernels.mjs` compares two source checkouts on Cartesian grids,
+paired samples, dense products and list consumers. Run it with the Life
+benchmark above under the shared box lock, without competing tests.
+Add `--check` to verify both checkouts against direct JavaScript calculations
+without timing. Both roots need dependencies installed.
+
+```bash
+node --import tsx benchmarks/compiler-kernels.mjs BASELINE_ROOT CANDIDATE_ROOT
+```
+
+The harness uses JavaScript numbers, three warmup rounds and nine measured
+rounds with alternating order. `before` and `after` are median microseconds
+per public call. The ratio is baseline time divided by candidate time.
+Grid and paired calls reuse output buffers. Products and list results
+include allocation. Compilation and the first call are outside timing.
+`chars` counts the emitted code and one-time preamble, excluding any loop
+generated later for a grid. The paired samples, small products and rotated
+neighbors serve as controls.
+
 ## Evaluation lifetimes (`evaluation-lifetimes.mjs`)
 
 Use this paired interpreter harness for ordinary calls with distinct arguments,

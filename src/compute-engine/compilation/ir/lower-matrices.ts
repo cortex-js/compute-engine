@@ -554,6 +554,29 @@ export function matrixLowering(
     // A constant inner length, when there is one, so that a short sum is
     // written out.
     const k = ca !== undefined ? ka : kc;
+    // The JavaScript kernel accumulates eight columns of a dense product
+    // at a time. Keep short, unrolled dots and dynamic shape checks here.
+    if (
+      checks &&
+      e.operator === 'MatrixMultiply' &&
+      sa.length === 2 &&
+      sc.length === 2 &&
+      typeof sa[0] === 'number' && typeof sa[1] === 'number' &&
+      typeof sc[0] === 'number' && typeof sc[1] === 'number' &&
+      sa[1] > 16 && sc[1] >= 8 &&
+      Math.max(sa[0], sa[1], sc[1]) < 2 ** 32
+    ) {
+      const m = integer(sa[0]);
+      const n = integer(sc[1]);
+      return kernelMatrix(
+        e,
+        'rows.product',
+        [a, c, m, k, n],
+        m,
+        n,
+        type(a).lane === 'integer' && type(c).lane === 'integer' ? 'integer' : 'real'
+      );
+    }
     // The check of inner lengths that are not proved equal (`agree()`): the
     // interpreter's value of other lengths is `incompatible-dimensions`.
     const zero = agree(ka, kc);

@@ -91,7 +91,7 @@ describe('IR slice: GLSL text', () => {
       // A positional list of numeric rows read from a record (CE-3248).
       'rows.record',
       // The order of a matrix of run-time size, and the kernels of one.
-      'rows.order', 'rows.inverse', 'rows.power',
+      'rows.order', 'rows.product', 'rows.inverse', 'rows.power',
       'rows.adjugate', 'rows.cholesky', 'rows.lu', 'rows.qr', 'rows.svd',
       'rows.singular', 'rows.slice', 'rows.rank', 'rows.norm',
       'rows.frobenius', 'rows.rowreduce', 'rows.symmetric', 'rows.diagonal',

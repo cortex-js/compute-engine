@@ -326,10 +326,10 @@ describe('lists of two run-time lengths: one check', () => {
 
   test('the check is a statement before the loop of the operation', () => {
     const { code } = check(['Sum', ['Power', sub('L', 'M'), 2]]);
-    const at = code.indexOf('_agree(');
-    expect(code.slice(at).match(/for \(/g)).not.toBeNull();
-    expect(code).toMatch(
-      /\n {2}const (v\d+) = _agree\(_\.L\.length, _\.M\.length\);\n {2}const (v\d+) = \(_\.L\.length \+ \1\);/
+    expect(code.match(/for \(/g)).toHaveLength(2); // block and index
+    expect(code).not.toContain('new Array(');
+    expect(code.slice(0, code.indexOf('for ('))).toMatch(
+      /const (v\d+) = _agree\(_\.L\.length, _\.M\.length\);[\s\S]*Math\.floor\(\(\(_\.L\.length \+ \1\) - 1\)/
     );
   });
 });

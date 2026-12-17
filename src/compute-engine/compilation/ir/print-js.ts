@@ -25,6 +25,7 @@ import type {
   IComputeEngine as ComputeEngine,
   Expression,
 } from '../../global-types.js';
+import type { GridLoop } from '../broadcast.js';
 import { isCancellationError } from '../../interval/run-support.js';
 import type { CompiledColor } from '../types.js';
 import { interpretedColorValue } from '../compiler-tables.js';
@@ -90,6 +91,7 @@ import {
   LOGIC,
   expressionOf,
   printProgram,
+  spellingOf,
   type Printed,
   type RegionSpelling,
   type Syntax,
@@ -508,6 +510,7 @@ export const JS: Syntax = deepFreeze({
     'fft2.complex': '_SYS.complexFourier2($0, $1, $2)',
     'mpower': '_SYS.matrixPower($0, $1)',
     // Of a matrix of the lane `rows`, of the order `rows.order`.
+    'rows.product': { text: '_mmul($0, $1, $2, $3, $4)', helpers: ['_mmul'] },
     'rows.inverse': '_SYS.matrixInverse($0, $1)',
     'rows.power': '_SYS.matrixPower($0, $1, $2)',
     'rows.adjugate': '_SYS.matrixAdjugate($0, $1)',
@@ -700,6 +703,38 @@ export const JS: Syntax = deepFreeze({
     }),
   },
   helpers: {
+    // Each accumulator visits the inner index in order. Charge at most
+    // 1024 multiply-adds per tick and include both output dimensions.
+    _mmul: `function _mmul(a, b, m, k, n) {
+  const result = new Array(m);
+  for (let i = 0; i < m; i++) {
+    const r = a[i], out = result[i] = new Array(n);
+    let j = 0;
+    for (; j + 8 <= n; j += 8) {
+      let s0=0, s1=0, s2=0, s3=0, s4=0, s5=0, s6=0, s7=0;
+      for (let start = 0; start < k; start += 128) {
+        const end = Math.min(k, start + 128);
+        for (let t = start; t < end; t++) {
+          const x = r[t], y = b[t];
+          s0 += x*y[j];   s1 += x*y[j+1]; s2 += x*y[j+2]; s3 += x*y[j+3];
+          s4 += x*y[j+4]; s5 += x*y[j+5]; s6 += x*y[j+6]; s7 += x*y[j+7];
+        }
+        _SYS.tick(8 * (end - start));
+      }
+      out[j]=s0; out[j+1]=s1; out[j+2]=s2; out[j+3]=s3;
+      out[j+4]=s4; out[j+5]=s5; out[j+6]=s6; out[j+7]=s7;
+      _SYS.tick(8);
+    }
+    for (; j < n; j++) {
+      let sum = 0;
+      ${blocks(NUMBERS, 't', 'k')} sum += r[t] * b[t][j]; }
+      out[j] = sum;
+      _SYS.tick(1);
+    }
+    _SYS.tick(1);
+  }
+  return result;
+}`,
     _recordTags:
       'const _recordTags = new WeakMap(), _markRecord = (x, k) => { _recordTags.set(x, k); return x; };',
     _tupleTags:
@@ -1961,6 +1996,87 @@ function onceLists(
     }
   colors.forEach((c) => once.add(c));
   return once;
+}
+
+/** Print a Cartesian product of two independent numeric expressions.
+ *  Only straight-line arithmetic and unary Math calls can move. In
+ *  particular, never evaluate an arm, a draw or a host call early. */
+export function axisGrid(p: Program) {
+  const { body: r, paramNames, tuple, partOf, lengthOf } = entryOf(p);
+  if (tuple || paramNames.length !== 2 || partOf || lengthOf.some(Boolean))
+    return undefined;
+  const cache = new Map<string, GridLoop | undefined>();
+  return (x: string, y: string): GridLoop | undefined => {
+    if (!paramNames.includes(x) || !paramNames.includes(y)) return undefined;
+    if (!cache.has(x)) cache.set(x, printGrid(p, r, paramNames.indexOf(x)));
+    return cache.get(x);
+  };
+}
+
+function printGrid(p: Program, r: Region, column: number): GridLoop | undefined {
+  const [result] = r.yields;
+  const real = (v: V) => {
+    const t = p.types[v];
+    return t.shape.length === 0 && (t.lane === 'real' || t.lane === 'integer');
+  };
+  if (r.yields.length !== 1 || !r.params.every(real)) return undefined;
+  // Bits 1 and 2 mark dependence on the column and row respectively.
+  const deps = new Map<V, number>([[r.params[column], 1], [r.params[1 - column], 2]]);
+  const lines: string[][] = [[], [], [], []];
+  let costly = false;
+  const columns = new Set<V>();
+  for (const i of r.body) {
+    if (i.k === 'const' && typeof i.value.value === 'number') {
+      deps.set(i.out, 0);
+      lines[0].push(`const v${i.out} = ${JS.constant(i.value)};`);
+      continue;
+    }
+    if (i.k !== 'op' || !real(i.out)) return undefined;
+    const text = spellingOf(JS, i.op)?.text;
+    if (!text || i.args.length !== (text.includes('$1') ? 2 : 1))
+      return undefined;
+    const d = i.args.reduce((bits, v) => bits | deps.get(v)!, 0);
+    if (/^Math\.[a-z]+\(\$0\)$/.test(text)) {
+      if (d === 1 || d === 2) costly = true;
+    } else if (!Object.values(ARITHMETIC).includes(text)) return undefined;
+    deps.set(i.out, d);
+    const expr = text.replace(/\$(\d)/g, (_, k) => {
+      const v = i.args[Number(k)];
+      if (d !== 3 || deps.get(v) !== 1) return `v${v}`;
+      if (v === r.params[column]) return 'x[j]';
+      // Keep at most one column of scratch storage.
+      columns.add(v);
+      return 'values[j]';
+    });
+    lines[d].push(`const v${i.out} = ${expr};`);
+  }
+  if (!costly || columns.size > 1 || deps.get(result) !== 3) return undefined;
+  // Source contains only numeric literals, SSA indices and the printer's
+  // own spellings. Input names never enter the generated text.
+  const [saved] = columns;
+  const prepare = saved === undefined ? '' : `
+    const values = new Float64Array(x.length);
+    for (let j = 0; j < x.length; j++) {
+      const v${r.params[column]} = x[j];
+      ${lines[1].join(' ')}
+      values[j] = v${saved};
+    }`;
+  try {
+    return new Function('x', 'y', 'out', `"use strict";
+      ${lines[0].join(' ')}
+      ${prepare}
+      let k = 0;
+      for (let i = 0; i < y.length; i++) {
+        const v${r.params[1 - column]} = y[i];
+        ${lines[2].join(' ')}
+        for (let j = 0; j < x.length; j++) {
+          ${lines[3].join(' ')}
+          out[k++] = v${result};
+        }
+      }`) as GridLoop;
+  } catch {
+    return undefined; // The host can disable dynamic code after compilation.
+  }
 }
 
 /** The pool loops of a program, as the printer reads them (the `Outline`

@@ -585,6 +585,8 @@ function numberOf(r: unknown): number {
   return NaN;
 }
 
+export type GridLoop = (x: Float64Array, y: Float64Array, out: Float64Array) => void;
+
 /**
  * Evaluate a compiled `javascript` body over a batch.
  *
@@ -603,7 +605,8 @@ export function broadcastNumbers(
   inputs: BroadcastInputs,
   options?: BroadcastOptions,
   defaultOutputs?: number,
-  batch?: BroadcastBatchBody
+  batch?: BroadcastBatchBody,
+  gridLoop?: (x: string, y: string) => GridLoop | undefined
 ): Float64Array {
   const shape = readShape(
     inputs,
@@ -614,6 +617,22 @@ export function broadcastNumbers(
   );
   const stride = broadcastStride(options, defaultOutputs);
   const out = outputArray(options?.out, stride * shape.count);
+  // Only an explicit Cartesian layout permits reuse across rows. Keep
+  // the ordinary validation, key order and output alias handling.
+  if (gridLoop && shape.grid && stride === 1 && shape.count > 0) {
+    const axes = shape.grid.flatMap((axis, k) => axis.stride ? [k] : []);
+    if (axes.length === 2) {
+      const [x, y] = axes.map((k) => shape.arrays[k]);
+      if (x instanceof Float64Array && y instanceof Float64Array) {
+        const run = gridLoop(shape.names[axes[0]], shape.names[axes[1]]);
+        if (run) {
+          const [a, b] = unaliasedInputs([x, y], out);
+          run(a!, b!, out);
+          return out;
+        }
+      }
+    }
+  }
   try {
     broadcastNumbersRange(
       call,
