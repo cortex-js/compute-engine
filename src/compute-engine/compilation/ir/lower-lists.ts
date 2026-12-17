@@ -4748,6 +4748,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
     source,
     chunks,
     listSource,
+    int,
     built,
     checks,
     agree,
@@ -4778,7 +4779,8 @@ export function listLowering(cx: Lowering, sums: boolean) {
 }
 
 /** `IntegerDigits(n)`, `IntegerDigits(n, base)`, `Divisors(n)` and
- *  `PrimeFactors(n)` of reals (CE-233): the regions `int.digits` (the base
+ *  `PrimeFactors(n)` of reals (CE-233), and `FactorInteger(n)` of an integer,
+ *  a list of pairs: the regions `int.digits` (the base
  *  10 when it is absent), `int.divisors` and `int.primefactors`, whose list
  *  result has its count as its length. The helper throws for an operand
  *  that is not an integer, an error of the interpreter. An optional width pads or truncates
@@ -4788,8 +4790,18 @@ export function integerList(e: Fn, cx: Lowering): V {
   if (e.nops < 1 || e.nops > n)
     decline(e, `\`${e.operator}\` of ${e.nops} operands`);
   const args = e.ops.map((x) => cx.scalar(x));
-  if (args.some((v) => !isSubLane(cx.type(v).lane, 'real')))
-    decline(e, `\`${e.operator}\` of an operand that is not a real`);
+  // `FactorInteger` of a rational has exponents below 0.
+  const lane = e.operator === 'FactorInteger' ? 'integer' : 'real';
+  if (args.some((v) => !isSubLane(cx.type(v).lane, lane)))
+    decline(
+      e,
+      `\`${e.operator}\` of an operand that is not ${lane === 'real' ? 'a real' : 'an integer'}`
+    );
+  if (e.operator === 'FactorInteger') {
+    const v = cx.region('int.factors', args, [], () => [], e)[1];
+    cx.tuples.set(v, 1);
+    return v;
+  }
   if (e.operator === 'IntegerDigits' && args.length === 1)
     args.push(cx.b.constant(10, 'integer'));
   const op =
@@ -4834,6 +4846,15 @@ const INTEGER_DOMAINS: Readonly<Record<string, [index: number, min?: number, max
   Divisors: [[0]],
   PrimeFactors: [[0]],
   Sigma0: [[0]],
+  Sigma1: [[0]],
+  FactorInteger: [[0, -Infinity]],
+  IntegerSqrt: [[0, 0]],
+  CatalanNumber: [[0, 0]],
+  Subfactorial: [[0, 0]],
+  BellNumber: [[0, 0]],
+  Stirling: [[0, 0], [1, 0]],
+  Eulerian: [[0, 0], [1, 0]],
+  JacobiSymbol: [[0, -Infinity], [1, 1]],
   // A rational base or exponent has a value (`PowerMod(1/2, 2, 7)` is 2).
   PowerMod: [[2, 1]],
   ModularInverse: [[0, -Infinity], [1]],

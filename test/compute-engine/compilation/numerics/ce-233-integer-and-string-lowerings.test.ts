@@ -152,7 +152,7 @@ describe('CE-233: operands out of the domain', () => {
     ).toThrow(/not a string/);
   });
 
-  test('GLSL, the interval target and the bigint mode decline', () => {
+  test('GLSL and the interval target decline', () => {
     for (const json of [
       ['IsOdd', 'n'],
       ['ModularInverse', 'n', 7],
@@ -160,17 +160,10 @@ describe('CE-233: operands out of the domain', () => {
       ['Length', ['IntegerDigits', 'n']],
       ['FromDigits', ['List', 1, 'n']],
     ])
-      for (const opts of [
-        { to: 'glsl' },
-        { to: 'interval-js' },
-        { to: 'javascript', mode: 'bigint' },
-      ]) {
-        // The bigint mode spells `IsOdd`.
-        if (json[0] === 'IsOdd' && 'mode' in opts) continue;
+      for (const to of ['glsl', 'interval-js'])
         expect(() =>
-          compile(ce.box(json as any), { ...opts, fallback: false } as any)
+          compile(ce.box(json as any), { to, fallback: false } as any)
         ).toThrow(/Could not compile/);
-      }
   });
 });
 

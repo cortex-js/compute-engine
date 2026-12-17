@@ -191,13 +191,18 @@ export function add(lhs: Rational, rhs: Rational): Rational {
     return [bigRhs[1] * lhs[0] + bigRhs[0] * lhs[1], bigRhs[1] * lhs[1]];
   }
 
-  const n =
-    (rhsNum[1] as number) * (lhs[0] as number) +
-    (rhsNum[0] as number) * (lhs[1] as number);
+  // Each product is tested, not only their sum: two products beyond the
+  // safe-integer range are rounded, and can cancel to a small sum.
+  const p = (rhsNum[1] as number) * (lhs[0] as number);
+  const q = (rhsNum[0] as number) * (lhs[1] as number);
   const d = (rhsNum[1] as number) * (lhs[1] as number);
-
-  if (n <= 9007199254740991 && n >= -9007199254740991 && d <= 9007199254740991)
-    return [n, d];
+  if (
+    Number.isSafeInteger(p) &&
+    Number.isSafeInteger(q) &&
+    Number.isSafeInteger(p + q) &&
+    Number.isSafeInteger(d)
+  )
+    return [p + q, d];
 
   // The inputs are finite (the non-finite operands returned above), so a
   // machine sum that left the safe-integer range is computed again exactly

@@ -37,8 +37,30 @@ import {
   isSquareBigint,
   isTriangularBigint,
 } from '../numerics/figurate-numbers.js';
-import { isPrimeBigint } from '../numerics/primes.js';
-import { bitLength } from '../../big-decimal/utils.js';
+import {
+  bellNumber,
+  catalanNumber,
+  digitsOf,
+  digitSum,
+  distinctPrimes,
+  eulerianNumber,
+  eulerPhi,
+  factorization,
+  lucasNumber,
+  moebius,
+  partitionCount,
+  positiveDivisors,
+  powerMod,
+  primeAfter,
+  sigma0,
+  sigma1,
+  stirlingSecondKind,
+  subfactorial,
+} from '../numerics/integer-functions.js';
+import { jacobiSymbol } from '../numerics/factoring-arithmetic.js';
+import { modularInverse } from '../numerics/numeric-bigint.js';
+import { bigPrimeFactors, isPrimeBigint } from '../numerics/primes.js';
+import { bigintSqrt, bitLength } from '../../big-decimal/utils.js';
 
 /**
  * Thrown by a bigint helper at a pole. `value` is the `number` that the
@@ -445,6 +467,85 @@ export function bcongruent(a: bigint, b: bigint, m: bigint): boolean {
   return (a - b) % m === 0n;
 }
 
+// ---------------------------------------------------------------------------
+// Exact functions of an integer
+// ---------------------------------------------------------------------------
+
+/** `f` with the pole `NaN` where the interpreter leaves the call
+ *  unevaluated: an operand out of the domain, or a result too large to
+ *  compute. */
+const defined =
+  <A extends bigint[], T>(f: (...args: A) => T | undefined | null) =>
+  (...args: A): T => {
+    const value = f(...args);
+    if (value === undefined || value === null) throw new NonFiniteValue(NaN);
+    return value;
+  };
+
+/** The functions of integers with an integer value, by the name of their
+ *  operation. The mode calls them, and the double mode too, for operands in
+ *  the safe integer range (`exactly()` of `javascript-runtime.ts`). */
+export const INTEGER_FUNCTIONS = {
+  integersqrt: defined((n: bigint) => (n < 0n ? undefined : bigintSqrt(n))),
+  totient: (n: bigint): bigint => (n === 0n ? 0n : eulerPhi(abs(n))),
+  moebiusmu: defined((n: bigint) => {
+    const mu = moebius(n);
+    return mu === undefined ? undefined : BigInt(mu);
+  }),
+  // `bigPrimeFactors(1n)` gives 1 as its own factor.
+  primenu: defined((n: bigint) =>
+    n === 0n ? undefined : BigInt(distinctPrimes(n).length)
+  ),
+  primeomega: defined((n: bigint) => {
+    const m = abs(n);
+    if (m <= 1n) return m === 0n ? undefined : 0n;
+    let count = 0;
+    for (const e of bigPrimeFactors(m).values()) count += e;
+    return BigInt(count);
+  }),
+  sigma0: defined((n: bigint) => (n === 0n ? undefined : sigma0(abs(n)))),
+  sigma1: defined((n: bigint) => (n === 0n ? undefined : sigma1(abs(n)))),
+  nextprime: (n: bigint): bigint => nextPrime(n, 1n),
+  nextprimek: (n: bigint, k: bigint): bigint => nextPrime(n, k),
+  lucas: defined((n: bigint) => lucasNumber(n)),
+  catalan: defined((n: bigint) => catalanNumber(n)),
+  subfactorial: defined((n: bigint) => subfactorial(n)),
+  bell: defined((n: bigint) => bellNumber(n)),
+  npartition: defined((n: bigint) => partitionCount(n)),
+  stirling: defined((n: bigint, m: bigint) => stirlingSecondKind(n, m)),
+  eulerian: defined((n: bigint, m: bigint) => eulerianNumber(n, m)),
+  jacobi: defined((a: bigint, n: bigint) =>
+    n <= 0n || n % 2n === 0n ? undefined : BigInt(jacobiSymbol(a, n))
+  ),
+  digitsum: defined((n: bigint, base: bigint) => digitSum(n, base)),
+  digitsum10: defined((n: bigint) => digitSum(n, 10n)),
+  powermod: defined((a: bigint, b: bigint, m: bigint) => powerMod(a, b, m)),
+  modularinverse: defined((a: bigint, m: bigint) =>
+    m === 0n ? undefined : m * m === 1n ? 0n : modularInverse(a, m)
+  ),
+};
+
+const nextPrime = defined((n: bigint, k: bigint) => primeAfter(n, k));
+
+/** The lists of integers: the digits of `|n|`, its divisors, its prime
+ *  factors, and the pairs of a prime factor and its exponent. */
+export const INTEGER_LISTS = {
+  digits: defined((n: bigint, base: bigint, length?: bigint) =>
+    digitsOf(n, base, length)
+  ),
+  divisors: defined((n: bigint) => positiveDivisors(n)),
+  primefactors: defined((n: bigint) =>
+    n === 0n ? undefined : distinctPrimes(n)
+  ),
+  factors: (n: bigint): [bigint, bigint][] =>
+    factorization(n).map(([p, e]) => [p, BigInt(e)]),
+};
+
+/** `FromDigits(digits, base)`, by Horner's rule. */
+export function bfromDigits(digits: readonly bigint[], base: bigint): bigint {
+  return digits.reduce((sum, d) => sum * base + d, 0n);
+}
+
 /** The helpers of the mode, as they are added to `_SYS`. */
 export const BIGINT_HELPERS = {
   NonFiniteValue,
@@ -473,6 +574,9 @@ export const BIGINT_HELPERS = {
   bisTriangular: isTriangularBigint,
   bdivides,
   bcongruent,
+  bint: INTEGER_FUNCTIONS,
+  blist: INTEGER_LISTS,
+  bfromDigits,
   bat,
   bsort,
   bwix,

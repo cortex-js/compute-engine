@@ -273,6 +273,7 @@ import {
   MATRIX_HEADS,
   matrixLowering,
 } from './lower-matrices.js';
+import { DATA_HEADS, dataLowering } from './lower-data.js';
 import { matchLowering } from './lower-match.js';
 import { protocolLowering } from './lower-protocols.js';
 import {
@@ -398,6 +399,7 @@ const CONSTRUCTS = new Set([
   'ContainsSequence',
   // The matrix operators (`matrices.matrix()`, `decomposition()`).
   ...MATRIX_HEADS,
+  ...DATA_HEADS,
   ...DECOMPOSITION_HEADS,
 ]);
 /** The heads of a body of draws over literals that a held value folds
@@ -3996,6 +3998,7 @@ function lowerOnce(
       case 'IntegerDigits':
       case 'Divisors':
       case 'PrimeFactors':
+      case 'FactorInteger':
         return integerList(e, cx);
       case 'FromDigits':
         return fromDigits(e, cx);
@@ -4271,6 +4274,13 @@ function lowerOnce(
       case 'ZeroMatrix':
       case 'OnesMatrix':
         return matrices.matrix(e);
+      case 'Differences':
+      case 'Quantile':
+      case 'LinearRegression':
+      case 'PolynomialFit':
+      case 'BinCounts':
+      case 'Histogram':
+        return data(e);
       // A tuple of matrices. A pattern (`destructure()`) and a read at a
       // constant index (`part()`) take the factors without the tuple.
       case 'LUDecomposition':
@@ -10002,6 +10012,7 @@ function lowerOnce(
   };
   const lists = listLowering(cx, sums);
   const matrices = matrixLowering(cx, lists);
+  const data = dataLowering(cx, lists, matrices.kernelMatrix);
   const colors = colorLowering(cx);
   // The target holds records (JavaScript, not the interval or the
   // `bigint` mode).

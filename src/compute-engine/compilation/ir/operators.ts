@@ -425,6 +425,21 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('Congruent',    3,          [[[R, R, R], B, 'congruent']], { ...list, effect: 'may-fail' }),
   row('DigitSum',     1,          [[[R], I, 'digitsum10']],      { effect: 'may-fail' }),
   row('DigitSum',     2,          [[[R, R], I, 'digitsum']],     { effect: 'may-fail' }),
+  // The integer functions computed on `bigint` values in both modes
+  // (`INTEGER_FUNCTIONS` of `bigint-runtime.ts`); NaN where the interpreter
+  // leaves the call unevaluated. `NextPrime` reads a real.
+  row('IntegerSqrt',  1,          [[[I], I, 'integersqrt']],     { effect: 'may-fail' }),
+  row('Sigma1',       1,          [[[I], I, 'sigma1']],          { effect: 'may-fail' }),
+  row('NextPrime',    1,          [[[R], I, 'nextprime']],       { effect: 'may-fail' }),
+  row('NextPrime',    2,          [[[R, I], I, 'nextprimek']],   { effect: 'may-fail' }),
+  row('LucasL',       1,          [[[I], I, 'lucas']],           { effect: 'may-fail' }),
+  row('CatalanNumber', 1,         [[[I], I, 'catalan']],         { effect: 'may-fail' }),
+  row('Subfactorial', 1,          [[[I], I, 'subfactorial']],    { effect: 'may-fail' }),
+  row('BellNumber',   1,          [[[I], I, 'bell']],            { effect: 'may-fail' }),
+  row('NPartition',   1,          [[[I], I, 'npartition']],      { effect: 'may-fail' }),
+  row('Stirling',     2,          [[[I, I], I, 'stirling']],     { effect: 'may-fail' }),
+  row('Eulerian',     2,          [[[I, I], I, 'eulerian']],     { effect: 'may-fail' }),
+  row('JacobiSymbol', 2,          [[[I, I], I, 'jacobi']],       { effect: 'may-fail' }),
   // A polynomial coefficient may have a real lane. Check both operands
   // before computing the inverse on bigint values.
   row('ModularInverse', 2,        [[[R, R], I, 'modularinverse']], { effect: 'may-fail' }),
@@ -725,6 +740,15 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[['rows'], 'rows', 'rows.svd']], list),
   row(undefined,      1,          [[['rows'], 'rows', 'rows.singular']], list),
   row(undefined,      3,          [[['rows', I, I], 'rows', 'rows.slice']], list),
+  // The operators of a data set (`lower-data.ts`): the quantile of a sorted
+  // list; the coefficients of a least-squares polynomial, the edges of bins
+  // of equal width and the counts of the bins, each as one row. The last
+  // three fail where the interpreter's value is an error or the call
+  // unevaluated.
+  row(undefined,      2,          [[['list', R], 'real-element', 'quantile']], list),
+  row(undefined,      3,          [[['list', 'list', I], 'rows', 'rows.fit']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['list', I], 'rows', 'rows.edges']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['list', 'list'], 'rows', 'rows.bins']], { ...list, effect: 'may-fail' }),
   // The rank; the norm of the order 1, 2 or ∞, and the norm of Frobenius;
   // the tests of a matrix and of the length of its rows.
   row(undefined,      1,          [[['rows'], I, 'rows.rank']], list),
@@ -1054,6 +1078,7 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
       ['int.digits.width', [R, R, R], I],
       ['int.divisors', [R], I],
       ['int.primefactors', [R], I],
+      ['int.factors', [I], I],
       ['text.scalars', [S], I],
       ['text.split', [S], S],
       ['text.split.sep', [S, S], S],
@@ -1067,7 +1092,11 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
       ys.length === 0
         ? [
             { lane: I, shape: [] },
-            { lane, shape: [{ v: count }] },
+            // The pairs of a prime factor and its exponent.
+            {
+              lane,
+              shape: op === 'int.factors' ? [{ v: count }, 2] : [{ v: count }],
+            },
           ]
         : undefined,
   })),

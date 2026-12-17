@@ -95,6 +95,11 @@ describe('IR slice: GLSL text', () => {
       'rows.adjugate', 'rows.cholesky', 'rows.lu', 'rows.qr', 'rows.svd',
       'rows.singular', 'rows.slice', 'rows.rank', 'rows.norm',
       'rows.frobenius', 'rows.rowreduce', 'rows.symmetric', 'rows.diagonal',
+      // The exact functions of integers.
+      'integersqrt', 'sigma1', 'nextprime', 'nextprimek', 'lucas', 'catalan',
+      'subfactorial', 'bell', 'npartition', 'stirling', 'eulerian', 'jacobi',
+      // The kernels of the operators of a data set.
+      'quantile', 'rows.fit', 'rows.edges', 'rows.bins',
       // An extent of a constant matrix, checked at run time.
       'rows.extent',
       // The rows of two values of the lane, in order (CE-1736).

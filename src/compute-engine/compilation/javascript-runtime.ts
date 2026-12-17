@@ -107,12 +107,16 @@ import {
   tailReachesInfinity,
 } from '../numerics/divergent-tail.js';
 import { rangeCount } from '../numerics/range-count.js';
+import { MAX_FIT_DEGREE, polynomialFit } from '../numerics/polynomial-fit.js';
 import {
   correlation,
+  countInBins,
   covariance,
+  equalBinEdges,
   kurtosis,
   mode,
   populationCovariance,
+  quantileOfSorted,
   quartiles,
   skewness,
 } from '../numerics/statistics.js';
@@ -179,7 +183,13 @@ import {
   type DeadlineFrame,
 } from '../../common/interruptible.js';
 import { CapabilityDeniedError } from '../effects-registry.js';
-import { BIGINT_HELPERS, bbitLength } from './bigint-runtime.js';
+import {
+  BIGINT_HELPERS,
+  bbitLength,
+  INTEGER_FUNCTIONS,
+  INTEGER_LISTS,
+  NonFiniteValue,
+} from './bigint-runtime.js';
 import { rotateBits } from '../numerics/bigint.js';
 import { MATRIX_HELPERS } from './matrix-runtime.js';
 import { TEXT_HELPERS } from './text-runtime.js';
@@ -776,6 +786,12 @@ export const SYS_HELPERS = {
   idigits: integerDigits,
   idivisors: (n: number): number[] => divisorsOf('Divisors', n, false),
   iprimefactors: (n: number): number[] => divisorsOf('PrimeFactors', n, true),
+  // The pairs of `FactorInteger`.
+  ifactors: (n: number): number[][] => {
+    if (!Number.isInteger(integerOperand('FactorInteger', n)))
+      throw new RangeError(`\`FactorInteger\`: ${String(n)} is not an integer`);
+    return INTEGER_LISTS.factors(BigInt(n)).map((pair) => pair.map(Number));
+  },
   cdivedge: (ar: number, ai: number, br: number, bi: number): ComplexResult => {
     if (ar !== ar || ai !== ai || br !== br || bi !== bi)
       return { re: NaN, im: NaN };
@@ -1120,6 +1136,49 @@ export const SYS_HELPERS = {
   covariance,
   populationCovariance,
   correlation,
+  quantileOfSorted,
+  // `LinearRegression`, `PolynomialFit`, `BinCounts` and `Histogram`, whose
+  // values are one row each. They throw where the interpreter's value is an
+  // error or the call unevaluated.
+  polynomialFit: (
+    xs: readonly number[],
+    ys: readonly number[],
+    degree: number
+  ): number[][] => {
+    if (xs.length !== ys.length)
+      throw new RangeError(
+        `A fit of lists of two lengths: ${xs.length} and ${ys.length}`
+      );
+    if (!(degree >= 0 && degree <= MAX_FIT_DEGREE && degree < xs.length))
+      throw new RangeError(
+        `A fit of the degree ${degree} of ${xs.length} points`
+      );
+    const c = polynomialFit(xs, ys, degree);
+    if (c === undefined)
+      throw new RangeError(
+        `A fit of the degree ${degree} of points with too few distinct abscissas`
+      );
+    return [c];
+  },
+  binEdges: (data: readonly number[], count: number): number[][] => {
+    if (data.length === 0 || !(count >= 1))
+      throw new RangeError(`${count} bins of ${data.length} numbers`);
+    return [equalBinEdges(data, count)];
+  },
+  binCounts: (
+    data: readonly number[],
+    edges: readonly number[]
+  ): number[][] => {
+    const finite = (l: readonly number[]) => l.every((x) => Number.isFinite(x));
+    if (
+      data.length === 0 ||
+      edges.length < 2 ||
+      !finite(data) ||
+      !finite(edges)
+    )
+      throw new RangeError('Bins of no number, or of one that is not finite');
+    return [countInBins(data, edges)];
+  },
   // `Chunk(l, k)` and `Partition(l, n)` of a list of numbers or booleans
   // whose rows can have different lengths, as the interpreter's (`Chunk`,
   // `partitionWalk()` of `library/collections.ts`): `k` rows of
@@ -1726,6 +1785,25 @@ function bitRotate(a: number, k: number, width: number): number {
   return result === undefined ? NaN : Number(result);
 }
 
+/** The function `name` of `INTEGER_FUNCTIONS` on doubles: the exact value
+ *  for integers of the safe range, rounded to a double. NaN for an operand
+ *  that is not an integer and where the interpreter has no value. */
+function exactly(
+  operator: string,
+  name: keyof typeof INTEGER_FUNCTIONS,
+  ...args: number[]
+): number {
+  for (const x of args) integerOperand(operator, x);
+  if (!args.every(Number.isInteger)) return NaN;
+  const f = INTEGER_FUNCTIONS[name] as (...args: bigint[]) => bigint;
+  try {
+    return Number(f(...args.map(BigInt)));
+  } catch (e) {
+    if (e instanceof NonFiniteValue) return e.value;
+    throw e;
+  }
+}
+
 /**
  * The real functions of the profile `ir`, by the name of their IR
  * operation (`_SYS.ir.<name>`); the fold of their row computes them. Each
@@ -1960,7 +2038,7 @@ export const REAL_FUNCTIONS = Object.freeze({
   iseven: (n: number): boolean =>
     Number.isInteger(integerOperand('IsEven', n)) && n % 2 === 0,
   // `IsComposite`, `IsSquare`, `IsTriangular` and `Divides`, with the same
-  // check; each is false for a number that is not an integer.
+  // check. The first three are false for a number that is not an integer.
   iscomposite: (n: number): boolean =>
     Number.isInteger(integerOperand('IsComposite', n)) &&
     n > 3 &&
@@ -1993,6 +2071,26 @@ export const REAL_FUNCTIONS = Object.freeze({
     // The difference of the remainders, below 2|n| in magnitude.
     return ((x % n) - (y % n)) % n === 0;
   },
+  integersqrt: (n: number): number => exactly('IntegerSqrt', 'integersqrt', n),
+  sigma1: (n: number): number => exactly('Sigma1', 'sigma1', n),
+  // The primes after a real follow its floor, and those before it its
+  // ceiling.
+  nextprime: (n: number): number =>
+    exactly('NextPrime', 'nextprime', Math.floor(n)),
+  nextprimek: (n: number, k: number): number =>
+    exactly('NextPrime', 'nextprimek', k < 0 ? Math.ceil(n) : Math.floor(n), k),
+  lucas: (n: number): number => exactly('LucasL', 'lucas', n),
+  catalan: (n: number): number => exactly('CatalanNumber', 'catalan', n),
+  subfactorial: (n: number): number =>
+    exactly('Subfactorial', 'subfactorial', n),
+  bell: (n: number): number => exactly('BellNumber', 'bell', n),
+  npartition: (n: number): number => exactly('NPartition', 'npartition', n),
+  stirling: (n: number, m: number): number =>
+    exactly('Stirling', 'stirling', n, m),
+  eulerian: (n: number, m: number): number =>
+    exactly('Eulerian', 'eulerian', n, m),
+  jacobi: (n: number, m: number): number =>
+    exactly('JacobiSymbol', 'jacobi', n, m),
   // `DigitSum(n)` and `DigitSum(n, base)` (`digitSum()`).
   digitsum: (n: number, base: number): number => digitSum(n, base),
   digitsum10: (n: number): number => digitSum(n, 10),

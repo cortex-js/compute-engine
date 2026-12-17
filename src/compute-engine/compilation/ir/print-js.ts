@@ -456,6 +456,7 @@ export const JS: Syntax = deepFreeze({
     'fromdigits': { text: '_fromdigits($0, $1)', helpers: ['_fromdigits'] },
     // The interpreter's statistics (`javascript-runtime.ts`).
     'mode': '_SYS.mode($0)',
+    'quantile': '_SYS.quantileOfSorted($0, $1)',
     'quartile1': '_SYS.quartile($0, 0)',
     'quartile3': '_SYS.quartile($0, 2)',
     'skewness': '_SYS.skewness($0)',
@@ -515,6 +516,9 @@ export const JS: Syntax = deepFreeze({
     'rows.qr': '_SYS.matrixQR($0)',
     'rows.svd': '_SYS.matrixSVD($0)',
     'rows.singular': '_SYS.matrixSingularValues($0)',
+    'rows.fit': '_SYS.polynomialFit($0, $1, $2)',
+    'rows.edges': '_SYS.binEdges($0, $1)',
+    'rows.bins': '_SYS.binCounts($0, $1)',
     'rows.slice': '$0.slice($1, $2)',
     'rows.rank': '_SYS.matrixRank($0)',
     'rows.norm': '_SYS.matrixNorm($0, $1)',
@@ -597,6 +601,7 @@ export const JS: Syntax = deepFreeze({
     'int.digits.width': helperList('idigits'),
     'int.divisors': helperList('idivisors'),
     'int.primefactors': helperList('iprimefactors'),
+    'int.factors': helperList('ifactors'),
     'integrate': ({ outs: [out], args: [a, b], params: [t] }) => ({
       open: [`const ${out} = _SYS.irIntegrate((${t}) => {`],
       close: ([y]) => [`  return ${y};`, `}, ${a}, ${b});`],
@@ -885,6 +890,8 @@ export const JS: Syntax = deepFreeze({
     ].join('\n'),
 });
 
+const bigint = (n: string): string => `BigInt(${n})`;
+
 /**
  * The syntax of `mode: 'bigint'`: every integer is a JavaScript `bigint`
  * (`5n`), also an index and a length, converted with `Number()` where
@@ -929,6 +936,28 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'istriangular': '_SYS.bisTriangular($0)',
     'divides': '_SYS.bdivides($0, $1)',
     'congruent': '_SYS.bcongruent($0, $1, $2)',
+    'integersqrt': '_SYS.bint.integersqrt($0)',
+    'totient': '_SYS.bint.totient($0)',
+    'moebiusmu': '_SYS.bint.moebiusmu($0)',
+    'primenu': '_SYS.bint.primenu($0)',
+    'primeomega': '_SYS.bint.primeomega($0)',
+    'sigma0': '_SYS.bint.sigma0($0)',
+    'sigma1': '_SYS.bint.sigma1($0)',
+    'nextprime': '_SYS.bint.nextprime($0)',
+    'nextprimek': '_SYS.bint.nextprimek($0, $1)',
+    'lucas': '_SYS.bint.lucas($0)',
+    'catalan': '_SYS.bint.catalan($0)',
+    'subfactorial': '_SYS.bint.subfactorial($0)',
+    'bell': '_SYS.bint.bell($0)',
+    'npartition': '_SYS.bint.npartition($0)',
+    'stirling': '_SYS.bint.stirling($0, $1)',
+    'eulerian': '_SYS.bint.eulerian($0, $1)',
+    'jacobi': '_SYS.bint.jacobi($0, $1)',
+    'digitsum': '_SYS.bint.digitsum($0, $1)',
+    'digitsum10': '_SYS.bint.digitsum10($0)',
+    'powermod': '_SYS.bint.powermod($0, $1, $2)',
+    'modularinverse': '_SYS.bint.modularinverse($0, $1)',
+    'fromdigits': '_SYS.bfromDigits($0, $1)',
     // The `bigint` operators read their operands in two's complement, as
     // the interpreter does.
     'bitand': '($0 & $1)',
@@ -953,7 +982,14 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'rangecount': '_SYS.brangeCount($0, $1, $2)',
     'rangestep': '($1 >= $0 ? 1n : -1n)',
   },
-  regions: builds(BIGINTS, (out) => `BigInt(${out}.length)`),
+  regions: {
+    ...builds(BIGINTS, (out) => `BigInt(${out}.length)`),
+    'int.digits': helperList('blist.digits', bigint),
+    'int.digits.width': helperList('blist.digits', bigint),
+    'int.divisors': helperList('blist.divisors', bigint),
+    'int.primefactors': helperList('blist.primefactors', bigint),
+    'int.factors': helperList('blist.factors', bigint),
+  },
   loopOpen: loopOpen(BIGINTS),
   constant: (l) =>
     l.lane !== 'integer'

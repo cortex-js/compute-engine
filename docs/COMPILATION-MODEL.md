@@ -3195,9 +3195,20 @@ scans at most 10⁷ odd numbers, checked every 1,024). Where the interpreter
 leaves the call unevaluated (`MoebiusMu(0)`, `NthPrime(0)`,
 `PowerMod(2, -1, 4)`), the compiled value is `NaN`; `Divisors(0)` and
 `PrimeFactors(0)`, whose value would be a list, throw, and so does
-`Congruent(a, b, 0)`, whose value would be a boolean. Of these operators, the
-`bigint` mode spells `IsPrime`, `IsComposite`, `IsOdd`, `IsEven`, `IsSquare`,
-`IsTriangular`, `Divides` and `Congruent`, with no limit of range.
+`Congruent(a, b, 0)`, whose value would be a boolean.
+
+`IntegerSqrt`, `Sigma1`, `NextPrime`, `LucasL`, `CatalanNumber`,
+`Subfactorial`, `BellNumber`, `NPartition`, `Stirling`, `Eulerian`,
+`JacobiSymbol` and `FactorInteger` compute on `bigint` values for operands of
+the safe range, and give the nearest double of the exact value: compiled
+`BellNumber(60)` is `9.769393074670076e+59`. They are `NaN` where the
+interpreter leaves the call unevaluated (`BellNumber(-1)`, or a result of more
+than a million digits). `BellNumber(n, x)`, `CatalanNumber` of a real and
+`FactorInteger` of a rational decline.
+
+The `bigint` mode computes the operators of this section, but `PrimePi`,
+`NthPrime` and `IntegerString`, with no limit of range. A call with no value is
+`NaN` there, also for a list: `Divisors(0)`, `ModularInverse(2, 4)`.
 
 In default JavaScript mode, `FromDigits` has an integer result when the
 list elements and the base have the integer lane. The default base is
@@ -3868,12 +3879,16 @@ nonnegative, `(-1)^j` of any integer `j`, `Factorial`, `Binomial`, `Choose`, `GC
 `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
 `BitGet`, `BitLength`, `BitRotateLeft`, `BitRotateRight`),
 `IsPrime`, `IsComposite`, `IsOdd`, `IsEven`, `IsSquare`, `IsTriangular`,
-`Divides`, `Congruent`,
+`Divides`, `Congruent`, `IntegerSqrt`, `Totient`, `MoebiusMu`, `PrimeNu`,
+`PrimeOmega`, `Sigma0`, `Sigma1`, `NextPrime`, `FactorInteger`,
+`PrimeFactors`, `Divisors`, `LucasL`, `CatalanNumber`, `Subfactorial`,
+`BellNumber`, `NPartition`, `Stirling`, `Eulerian`, `JacobiSymbol`,
+`PowerMod`, `ModularInverse`, `DigitSum`, `IntegerDigits`, `FromDigits`,
 the comparisons (also a chain, `0 < n < m`), `And`, `Or`, `Not`, `Xor`,
 `Equivalent`, `Nand`, `Nor`, `Implies`, `If` with
 an else, `Which` with a `True` clause, `Block`, `Sum` and `Product` with
 integer bounds, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,
-`Reduce`, `ReplaceAt`, `Loop` and user functions with integer parameters
+`Reduce`, `Differences`, `ReplaceAt`, `Loop` and user functions with integer parameters
 compile. A loop counts with a `bigint` index, so `Sum(Mod(k, 7), k = 1..n)`
 is exact at any `n`. `Floor`, `Ceil`, `Round` and `Truncate` of a product
 of integers and rational constants compile to an exact division of integers:
@@ -3899,7 +3914,7 @@ decline does. Examples, with `n`, `m: integer` and `x: real`:
 | `n^m`, `2^m`                                  | the exponent is not proved nonnegative (`n^m` is a rational at `m < 0`; `(-1)^m` compiles) |
 | `Factorial2(n)`                               | its value is not an integer (`(−5)!! = 1/3`)                  |
 | `If(n < 0, n)`                                | an `If` with no else has the value `NaN`                      |
-| `DigitSum(n)`, `String(n)`                    | an operator that the mode does not spell                      |
+| `NthPrime(n)`, `String(n)`                    | an operator that the mode does not spell                      |
 
 `Floor`, `Ceil`, `Round` and `Truncate`, `Max` and `Min` of a list, a
 `Sum` or a `Product` with an `iterationBudget`, a draw, an integral and

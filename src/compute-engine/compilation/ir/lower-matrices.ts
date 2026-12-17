@@ -904,5 +904,5 @@ export function matrixLowering(
     return cx.apply(e, op('mpower'), [m, exponent(e)]);
   };
 
-  return { matrix, decomposition, elementwise };
+  return { matrix, decomposition, elementwise, kernelMatrix };
 }
