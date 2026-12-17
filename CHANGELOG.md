@@ -336,6 +336,11 @@
 
 ### Performance
 
+- **JavaScript now compiles indexed replacements in growing lists of numeric
+  tuples.** With `type alias Pair = tuple<integer, integer>`, a function
+  that starts with `let p: list<Pair> = []`, appends `(2,3)` and writes
+  `p[-1] = (2,5)` now returns `[(2,5)]` in compiled code. It used to decline.
+
 - **JavaScript now compiles functions with numeric tuple aliases as parameters.**
   With `type alias pair = tuple<integer, integer>` and
   `function total(p: pair) -> integer { p[1] + p[2] }`, the call

@@ -354,6 +354,110 @@ describe('A list local written whole (CE-1481)', () => {
   });
 });
 
+describe('Indexed replacement in a growing list of tuples', () => {
+  const aliases = `
+type alias Pair = tuple<integer, integer>
+type alias Entry = Pair
+`;
+
+  test('a loop carries the list and returns its declared element layout', () => {
+    const ce = engine(aliases + `
+function grow(k: integer) {
+  let v: list<Entry> = []
+  for i in 1..k {
+    v = [...v, (i, 1)]
+    v[-1] = (i, i + 1)
+  }
+  v
+}`);
+    ce.jit = 'off';
+    ce.declare('n', 'integer');
+    const js = compiled(ce, ['grow', 'n']);
+    for (const n of [0, 1, 5, 2]) {
+      const got = js.run({ n });
+      expect(got).toEqual(Array.from({ length: n }, (_, i) => [i + 1, i + 2]));
+      expect(got).toEqual(read(ce.expr(['grow', n]).evaluate()));
+    }
+  });
+
+  test('replacement keeps earlier reads and counts from either end', () => {
+    const ce = engine(aliases + `
+function edit(k: integer) {
+  let v: list<Entry> = [(1,2),(2,3)]
+  let old = v
+  v[k] = (5,6)
+  [old[1],old[2],v[1],v[2]]
+}`);
+    ce.declare('idx', 'integer');
+    ce.jit = 'off';
+    const js = compiled(ce, ['edit', 'idx']);
+    for (const idx of [1, 2, -1, -2])
+      expect(js.run({ idx })).toEqual(read(ce.expr(['edit', idx]).evaluate()));
+    for (const idx of [0, 3, -3])
+      expect(() => js.run({ idx })).toThrow(/out-of-range/);
+  });
+
+  test.each(['', ': Path'])('the initializer or list alias supplies the tuple axis %s', (type) => {
+    agrees(aliases + `
+type alias Path = list<Pair>
+function edit(k: integer) {
+  let v${type} = [(1,2),(2,3)]
+  v[k] = (5,6)
+  v
+}`, ['edit', -1]);
+  });
+
+  test('a copying replacement can widen and evaluates index before coordinates', () => {
+    const ce = new ComputeEngine();
+    ce.jit = 'off';
+    const pairs = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]];
+    const index = ['Add', 1, ['Floor', ['Multiply', 2, ['Random']]]];
+    const call = [
+      'WithRandomSeed', 3,
+      ['ReplaceAt', pairs, index, ['Tuple', ['Random'], ['Random']]],
+    ];
+    const got = compiled(ce, call, { constantFold: false }).run({});
+    expect(agree(got, read(ce.expr(call as never).evaluate().N()))).toBe(true);
+    const fixed = ['ReplaceAt', pairs, -1, ['Tuple', 0.5, 1]];
+    expect(compiled(ce, fixed).run({})).toEqual([[1, 2], [0.5, 1]]);
+    for (const options of [{ to: 'glsl' }, { to: 'interval-js' }, { mode: 'bigint' }])
+      expect(() => compiled(ce, fixed, options)).toThrow();
+  });
+
+  test('duplicate sparse entries merge and cancelling entries drop out', () => {
+    const ce = engine(`
+type alias Triple = tuple<integer, integer, number>
+function merge(entries) {
+  let out: list<Triple> = []
+  for (i,j,v) in entries {
+    if length(out) > 0 and last(out)[1] == i and last(out)[2] == j {
+      out[-1] = (i,j,last(out)[3] + v)
+    } else {
+      out = [...out,(i,j,v)]
+    }
+  }
+  filter(out, t => t[3] != 0)
+}`);
+    ce.jit = 'off';
+    const entries = ['List', ['Tuple', 1, 2, 3], ['Tuple', 1, 2, -3],
+      ['Tuple', 1, 3, 7], ['Tuple', 2, 1, 1.25], ['Tuple', 2, 1, -1]];
+    const call = ['merge', entries];
+    const got = compiled(ce, call).run({});
+    expect(got).toEqual([[1, 3, 7], [2, 1, 0.25]]);
+    expect(got).toEqual(read(ce.expr(call as never).evaluate()));
+  });
+
+  test('the replacement must keep the tuple mark, width and numeric lane', () => {
+    for (const rhs of ['[3,4]', '(3,4,5)', '(3,0.5)', '4'])
+      expect(declines(aliases + `
+function edit() {
+  let v: list<Entry> = [(1,2)]
+  v[-1] = ${rhs}
+  v
+}`, ['edit'])).toMatch(/replacement|written to a list local/);
+  });
+});
+
 describe('A numeric tuple local written whole', () => {
   test('a point keeps its length, including across a conditional loop update', () => {
     agrees('function f(n: integer) { let p = (1, 2); p = (n, 3); p }', ['f', 4]);

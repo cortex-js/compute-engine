@@ -37,7 +37,7 @@ import {
   type Lowering,
   type LowerOptions,
 } from './lower-context.js';
-import { inputType, tupleAxis } from './lower-functions.js';
+import { inputType } from './lower-functions.js';
 import type { arrayLowering } from './lower-arrays.js';
 import type { ColorLowering } from './lower-colors.js';
 import type { recordLowering } from './lower-records.js';
@@ -84,7 +84,6 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     bigint,
     widen,
   } = cx;
-  const ce = cx.root.engine;
   const {
     options,
     wide,
@@ -520,9 +519,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   /** `ReplaceAt(L, i, v)` copies the list of numbers or booleans, replacing
    *  element `i` (from 1, from the end when negative) with `v`. A real `v`
    *  widens an integer list to reals. JavaScript outside bigint and interval
-   *  modes also accepts sum elements and can introduce a sum by replacing
-   *  one element with a numeric list literal. See `assign()` for writes to
-   *  list locals. The interpreter leaves an index that is 0
+   *  modes also copies lists of numeric tuples for a replacement tuple
+   *  of the same width. It accepts sum elements and can introduce a sum
+   *  by replacing one element with a numeric list literal. See `assign()`
+   *  for writes to list locals. The interpreter leaves an index that is 0
    *  or out of range unevaluated and gives an error for one that is not an
    *  integer: a constant index declines, one known at run time throws
    *  (`wix`, JavaScript only). */
@@ -547,15 +547,23 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     make: (old: () => V) => V
   ): V => {
     const t = type(l);
+    const points =
+      sums &&
+      e.operator === 'ReplaceAt' &&
+      tuples.get(l) === 1 &&
+      t.shape.length === 2 &&
+      typeof t.shape[1] === 'number' &&
+      isSubLane(t.lane, 'real');
     if (
-      t.shape.length !== 1 ||
-      tuples.has(l) ||
-      !(isSubLane(t.lane, 'real') || t.lane === 'boolean' || t.lane === 'sum')
+      !points &&
+      (t.shape.length !== 1 ||
+        tuples.has(l) ||
+        !(isSubLane(t.lane, 'real') || t.lane === 'boolean' || t.lane === 'sum'))
     )
       decline(
         e,
         '`ReplaceAt` of a value that is not a list of reals, integers or booleans' +
-          (sums ? ' or a list of sums' : '')
+          (sums ? ', numeric tuples or sums' : '')
       );
     const i = scalar(index);
     if (!isSubLane(type(i).lane, 'real'))
@@ -567,6 +575,17 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     // a stated length is the position `at`.
     const element = (k: V): V => {
       const x = make(() => source.at(k));
+      if (points) {
+        const u = type(x);
+        if (
+          tuples.get(x) !== 0 ||
+          u.shape.length !== 1 ||
+          u.shape[0] !== t.shape[1] ||
+          !isSubLane(u.lane, 'real')
+        )
+          decline(e, 'a replacement that is not a numeric tuple of the same length');
+        return x;
+      }
       if (
         type(x).shape.length > 0 ||
         type(x).lane === 'sum' ||
@@ -896,19 +915,23 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     return scope.some(other);
   };
 
-  /** Every write of the local `name` in `scope` (the statements of its block
-   *  after its declaration) is `Assign(name, value)` of a whole value: no
-   *  `ReplaceAt(name, …)` value and no `AddTo` (the forms written in place,
-   *  `listLocal()`), no write in a function literal
-   *  and no declaration of `name` again. */
-  const rebuiltOnly = (scope: readonly Expression[], name: string): boolean => {
+  /** Every write of `name` after its declaration replaces the whole value.
+   *  A list of points uses the copying `ReplaceAt` even for an
+   *  indexed write. Flat lists reserve that form for `listLocal()`. */
+  const rebuiltOnly = (
+    scope: readonly Expression[],
+    name: string,
+    points = false
+  ): boolean => {
     const own = (y: Expression) => isSymbol(y, name);
     const ok = (x: Expression): boolean => {
       if (!isFunction(x) || !facts(x).writes.has(name)) return true;
       if (x.operator === 'Function') return false;
       const [t, r] = x.ops;
       if (x.operator === 'Assign' && own(t))
-        return !(isFunction(r, 'ReplaceAt') && own(r.ops[0])) && ok(r);
+        return (
+          (points || !(isFunction(r, 'ReplaceAt') && own(r.ops[0]))) && ok(r)
+        );
       if (x.operator === 'Assign' && isFunction(t, 'Tuple') && t.ops.some(own))
         return isFunction(r, 'Tuple') && ok(r);
       if (x.operator === 'AddTo' &&
@@ -929,15 +952,13 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     s: Fn,
     v: V | undefined,
     declared: ReturnType<typeof inputType>,
-    typeName: string
+    typeName: string,
+    declaredPoints = false
   ): Binding => {
     if (!options.javascript || bigint || !options.runtimeLengths)
       decline(s, 'a list local that its block writes whole (JavaScript only)');
     const t = declared ?? type(v!);
-    const points =
-      declared !== undefined
-        ? tupleAxis(ce.type(typeName).type) === 1
-        : tuples.get(v!) === 1;
+    const points = declared !== undefined ? declaredPoints : tuples.get(v!) === 1;
     const [n, ...inner] = t.shape;
     const point = declared === undefined && tuples.get(v!) === 0;
     if (

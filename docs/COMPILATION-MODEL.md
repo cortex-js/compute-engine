@@ -2148,6 +2148,13 @@ to be real, three axes or more unless each extent is a constant, two axes of
 a run-time length whose elements are booleans, points or lists, the bigint and
 interval modes, and the shaders.
 
+### Lists of numeric tuples
+
+JavaScript follows transparent aliases of a list and its tuple element for
+a local written whole and for a function result. The list has a variable
+outer length and a fixed tuple width. An initializer can also establish
+that layout. See [List updates](#list-updates) for indexed replacement.
+
 ## Fail closed
 
 Compilation is an optional acceleration route. A target emits code only when
@@ -5363,8 +5370,8 @@ array in place, with these rules:
   another lane declines: a real for a declared `list<integer>` (the
   interpreter gives an `incompatible-type` error), a complex number or a
   boolean for a list of integers.
-- A list of tuples (of points) written in place declines (one written
-  whole compiles, below).
+- A list of numeric tuples uses the copying update below for an indexed
+  replacement. In-place arithmetic updates of a tuple still decline.
 - A negative index counts from the end, as in the interpreter. An index out
   of range, 0 or not an integer throws `out-of-range` at run time, where the
   interpreter gives an error; a constant index out of a stated length
@@ -5397,6 +5404,15 @@ of its points, or a lane that is not a sub-lane declines, except a real list
 written to a list of integers of no declared type, which puts the local on
 reals as above.
 
+On JavaScript outside bigint and interval modes, `ReplaceAt` also copies
+a list of numeric tuples. The replacement must be a tuple of the same
+width. Its coordinates and the original coordinates must fit a common
+numeric lane. A local of this shape can mix a write such as
+`out[-1] = (i, j, v)` with `out = [...out, (i, j, v)]`. The indexed write
+evaluates the index once before the replacement and builds a new list,
+so a previous read still gives the old value. A write back to a declared
+integer tuple list must still fit the integer lane.
+
 JavaScript also accepts whole assignments to a local initialized
 with a numeric tuple and no type annotation. In `let best = (0, 0)`,
 a loop can update `best` with a new pair. Every write must supply the
@@ -5404,7 +5420,7 @@ same number of coordinates. A real coordinate can widen the local.
 A list in place of the pair, a tuple of a different length and whole
 writes to an explicitly declared tuple still decline.
 
-Every other write to a list local declines: a local with both a whole write
+Every other write to a list local declines: a flat list with both a whole write
 and a write in place (`L = [...L, 2]` and `L[1] = 5`), a write in a
 `Sum` or a `Product` body to a list local declared outside it, and
 `xs = Append(xs, v)` (the operator `Append` is not compiled). GLSL and the
