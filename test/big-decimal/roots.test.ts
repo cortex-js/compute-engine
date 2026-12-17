@@ -17,6 +17,28 @@ afterAll(() => {
 // ================================================================
 
 describe('BigDecimal sqrt', () => {
+  test.each([
+    ['1.562499999999999999999999999999999999', '1.2'],
+    ['1.5625', '1.3'],
+    ['1.562500000000000000000000000000000001', '1.3'],
+    ['1.822499999999999999999999999999999999', '1.3'],
+    ['1.8225', '1.4'],
+    ['99.0025', '10'],
+    ['2.6e-999999999999', '5.1e-500000000000'],
+    ['6.25e1000000000000', '2.5e500000000000'],
+  ])('sqrt(%s) rounds once to two digits, ties up', (input, expected) => {
+    expect(new BigDecimal(input).sqrt(2).eq(new BigDecimal(expected))).toBe(true);
+  });
+
+  test('directed roots retain a discarded tail on either side of a square', () => {
+    const below = new BigDecimal('1.439999999999999999999999999999999999');
+    const above = new BigDecimal('1.440000000000000000000000000000000001');
+    expect(below.sqrtToward('floor', 2).toString()).toBe('1.1');
+    expect(below.sqrtToward('ceiling', 2).toString()).toBe('1.2');
+    expect(above.sqrtToward('floor', 2).toString()).toBe('1.2');
+    expect(above.sqrtToward('ceiling', 2).toString()).toBe('1.3');
+  });
+
   test('sqrt(4) = 2', () => {
     const result = new BigDecimal('4').sqrt();
     expect(result.eq(new BigDecimal('2'))).toBe(true);

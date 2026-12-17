@@ -5,7 +5,7 @@
  * via declaration merging. It is imported for side effects in index.ts.
  */
 
-import { BigDecimal, fromRaw } from './big-decimal.js';
+import { BigDecimal, decimalSqrt, fromRaw } from './big-decimal.js';
 import {
   bigintAbs,
   bitLength,
@@ -259,7 +259,7 @@ const MAX_SAFE_EXPONENT = BigInt(Number.MAX_SAFE_INTEGER);
 
 // `exp`/`ln` factor the decimal exponent out of their argument using ln(10).
 // Cache its fixed-point value, keyed by the scale (working precision), so the
-// Newton iteration in `fpln` runs at most once per precision change.
+// logarithm runs only when a higher precision is requested.
 let _ln10Cache: { bits: number; value: bigint } | null = null;
 function ln10Fixed(bits: number): bigint {
   // "Compute high, downshift for lower." ln() and exp() reduce at slightly
@@ -285,39 +285,7 @@ function ln10Fixed(bits: number): bigint {
 BigDecimal.prototype.sqrt = function (
   targetPrec: number = BigDecimal.precision
 ): BigDecimal {
-  // Special cases
-  if (this.isNaN()) return BigDecimal.NAN;
-  if (this.isZero()) return BigDecimal.ZERO;
-
-  if (!this.isFinite()) {
-    // sqrt(+Inf) = +Inf, sqrt(-Inf) = NaN
-    if (this.significand > 0n) return BigDecimal.POSITIVE_INFINITY;
-    return BigDecimal.NAN;
-  }
-
-  // sqrt of negative → NaN
-  if (this.significand < 0n) return BigDecimal.NAN;
-
-  // Working precision with guard digits
-  const workingPrec = targetPrec + 10;
-
-  // Range reduction: write x = m·10^(2k) with m ∈ [1, 100), so
-  // sqrt(x) = sqrt(m)·10^k. The fixed-point kernel only ever sees m, an
-  // O(1) value — a tiny x (e.g. 1e-100) no longer underflows the
-  // absolute-precision fixed-point grid to 0, and the bridge keeps full
-  // relative precision for any decimal exponent.
-  const e = decimalExponent(this);
-  const k = Math.floor(e / 2);
-  const m = fromRaw(this.significand, this.exponent - 2 * k); // m ∈ [1, 100)
-
-  const [fp, bits] = toFixedPoint(m, workingPrec);
-
-  // Compute fixed-point sqrt
-  const sqrtFp = fpsqrt(fp, bits);
-
-  // Reattach the decimal exponent: sqrt(m)·10^k.
-  const root = fromFixedPoint(sqrtFp, bits, targetPrec);
-  return fromRaw(root.significand, root.exponent + k);
+  return decimalSqrt(this, targetPrec, 'nearest');
 };
 
 // ---------- cbrt ----------
@@ -553,10 +521,9 @@ BigDecimal.prototype.ln = function (
   const workingPrec = targetPrec + 20 + eDigits + nearOneGuard;
 
   const [mFp, bits] = toFixedPoint(m, workingPrec);
-  const l10 = ln10Fixed(bits);
-
-  // ln(x)·scale = ln(m)·scale + e·ln(10)·scale (exact bigint arithmetic).
-  const resultFp = fpln(mFp, bits) + BigInt(e) * l10;
+  // Avoid computing ln(10) on a cold cache for inputs in [1, 10).
+  let resultFp = fpln(mFp, bits);
+  if (e !== 0) resultFp += BigInt(e) * ln10Fixed(bits);
   return fromFixedPoint(resultFp, bits, targetPrec);
 };
 

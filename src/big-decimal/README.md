@@ -35,7 +35,7 @@ Special values use sentinel exponents:
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `big-decimal.ts`     | Core class: construction, arithmetic, comparison, conversion, formatting, directed-rounding `divToward`/`sqrtToward`                                                                                                                           |
 | `transcendentals.ts` | `sqrt`, `cbrt`, `nthRoot`, `exp`, `expm1`, `ln`, `log`, `log2`, `log1p`, `sin`, `cos`, `tan`, `atan`, `asin`, `acos`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` -- attached to `BigDecimal.prototype` via declaration merging |
-| `utils.ts`           | Fixed-point bigint primitives (`fpsqrt`, `fpexp`, `fpln` [giant_steps Newton + AGM], `fpsincos`, `fpatan`), `pow10` cache, `bigintDigits`/`bitLength`, `bigintSqrt`, Chudnovsky π / binary-split ln 2, PI table (2370 digits)                  |
+| `utils.ts`           | Fixed-point bigint primitives (`fpsqrt`, `fpexp`, `fpln` [direct correction + AGM], `fpsincos`, `fpatan`), `pow10` cache, `bigintDigits`/`bitLength`, `bigintSqrt`, Chudnovsky π / binary-split ln 2, PI table (2370 digits)                  |
 | `index.ts`           | Barrel export; imports `transcendentals.ts` for side effects                                                                                                                                                                                   |
 
 ## Precision Model
@@ -84,7 +84,7 @@ engine uses exact rationals for this exact-arithmetic case.
 
 ### Fixed-point kernel
 
-All transcendental functions work in a **base-2 fixed-point bigint**
+The transcendental kernels use a **base-2 fixed-point bigint**
 representation: `fp / 2^bits`. Scaling by the radix is then a bit-shift
 (`>> bits` / `<< bits`) rather than a division by `10^p`, which is the dominant
 cost in the Taylor/Newton inner loops — 2–4× faster at identical accuracy (see
@@ -96,13 +96,19 @@ convert decimal↔binary once at the boundary; the user-facing
 
 ### Square root
 
-Newton/Heron iteration in fixed-point (`fpsqrt`). Seeded from `Math.sqrt` when
-values fit in float64, otherwise from a digit-count-based estimate. Converges
-quadratically.
+For a result with decimal exponent d, scale the radicand by 10^(-2d).
+An integer square root then gives the significant digits directly. For a
+fractional radicand R, taking the integer root of floor(4R) retains the
+half-unit bit. The ordinary square root rounds to nearest with ties up.
+Directed roots round outward and keep exact results unchanged.
+
+The integer kernel takes a floating-point seed from at most 96 bits, then
+approximately doubles the root width per Heron step. One final square
+selects the requested rounding. Binary fixed-point callers share this kernel.
 
 ### Cube root
 
-Newton iteration on `f(y) = y^3 - fp*scale^2`. Same seeding strategy as sqrt.
+Newton iteration on `f(y) = y^3 - fp*scale^2`. The iteration works on the binary grid.
 
 ### Exponential
 
@@ -115,10 +121,13 @@ full-width bigint multiplications.
 
 ### Natural logarithm
 
-Newton's method on `f(y) = exp(y) - x`. For very high precisions where the input
-overflows float64, argument reduction via repeated `sqrt` brings the value into
-`[0.5, 2]` before seeding. A stall-detection heuristic terminates iteration when
-truncation noise prevents further convergence.
+Split x into a decimal mantissa m and a power of ten. For m in [1, 10),
+a floating-point estimate y leaves a small correction
+`ln(m) − y = 2 atanh((m exp(−y) − 1)/(m exp(−y) + 1))`.
+Short series accumulate directly. Longer series share the rectangular
+splitting code with arctangent. At very high precision the kernel switches
+to the arithmetic-geometric mean. The working precision includes extra
+digits for cancellation near one.
 
 ### Sine / Cosine
 

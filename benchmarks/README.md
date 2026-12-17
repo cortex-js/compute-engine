@@ -397,6 +397,15 @@ Narrow experiments on the arbitrary-precision `src/big-decimal/` core itself
 (not the whole CE pipeline) — they measure a component, not a user-facing
 capability:
 
+- `node benchmarks/big-decimal/decimal-kernels.mjs` compares the working
+  tree with `BASELINE` (default `c19fb710c`) on Node and the macOS JSC shell.
+  Run at the repository root under the box lock. It needs Python 3 and
+  mpmath. Pass digit counts to override the 21–5,000 sweep or use
+  `--check 21 5000` for a reference check without timing. Each precision
+  runs in a fresh process per engine. Standard output is JSON with public
+  and kernel medians in µs, sample counts, individual samples and load.
+  Above 5,000 digits the sweep covers only square root and logarithm.
+  See [the measurements](big-decimal/DECIMAL-KERNELS.md) for the comparison.
 - `node --import tsx benchmarks/big-decimal/special-function-layers.ts` times
   `Zeta(1.2)`, `Zeta(3)`, and `Gamma(1/3)` at 50, 200, and 1,000 digits. It
   reports median milliseconds for the direct kernel, repeated `.N()` on
