@@ -159,24 +159,31 @@ f(a + 1)
 
 The `==` operator compares **values**. It approximates an exact value when
 the other operand is a float, and it uses no tolerance: `1e-12 == 0` is
-`false`. The `===` operator compares the expressions as they are
-**written** (after canonicalization). It never evaluates and never reads the
-value of a declared or assigned name.
+`false`. The `===` operator evaluates its operands and compares the
+structure of the resulting values. Use `isSame` to compare the expressions
+as written.
 
 ```epsil
-(sin(pi) == 0, sin(pi) === 0, 1e-12 == 0, 1e-12 > 0)
-// ➔ (true, false, false, true)
+(sin(pi) == 0, sin(pi) === 0, isSame(sin(pi), 0), 1e-12 == 0, 1e-12 > 0)
+// ➔ (true, true, false, false, true)
 ```
 
-So after `let x = 5`, `(x == 5, x === 5)` is `(true, false)`: `===`
-compares the name `x` with `5`. `epsil check` warns when an operand of `===`
-is a variable that has a value
-([`same-of-variable`](/epsil/errors/#same-of-variable)); write `==` to compare
-values.
+```epsil
+let x = 5
+(x == 5, x === 5)
+// ➔ (true, true)
+```
 
-A parameter of a function, and the variable of a `for` loop or of a
-comprehension, is replaced by its argument before the comparison, so `===`
-can be used in a predicate:
+To compare canonical expressions without reading the value of `x`,
+canonicalize the contents of a quotation and compare the held results.
+
+```epsil
+let x = 3
+(canonicalForm(Hold(x + 0)) === Hold(x), canonicalForm(Hold(x + 0)) === Hold(3))
+// ➔ (true, false)
+```
+
+The same value comparison works in a predicate.
 
 ```epsil
 filter([1, 2, 3], e => e === 2)
@@ -530,6 +537,8 @@ MathJSON `CanonicalForm` · `(any, (string | symbol)*) -> any`
 - arguments 2, … — A canonical form to apply: "InvisibleOperator", "Number", "Multiply", "Add", "Power", "Divide", "Flatten" or "Order". Sample: `"Order"`.
 
 Return the canonical form of an expression.
+
+For a quotation, return the canonical contents inside Hold. Use `canonicalForm(evaluate(h))` for a stored quotation. The contents are never evaluated.
 
 Can be used to sort arguments of an expression.
 

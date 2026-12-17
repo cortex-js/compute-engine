@@ -323,12 +323,16 @@
   `=>`, `!=`), and `i--` keeps its diagnostic. `a<-1` is now the comparison
   `a < -1`.
 
-- **Epsil: `epsil check` warns when an operand of `===` is a variable that has a
-  value** (CE-3120). `===` does not evaluate its operands, so after `let a = 1`,
-  `a === 1` is `false`, while `a == 1` is `true`. The new warning
-  `same-of-variable` marks the variable and says to write `==`. It is given also
-  for `Same(a, 1)` and `isSame(a, 1)`, and not for a parameter of a function or
-  the variable of a `for` loop, which are replaced by their value.
+- **`Same` and Epsil `===` compare evaluated values structurally** (CE-3120,
+  CE-3333). Each operand runs once, from left to right, including calls with
+  side effects. After `let a = 1`, `a === 1` is true. To compare expressions
+  as written, use `isSame(a, 1)`, which is false even for a parameter or a
+  loop variable named `a`. Only `isSame` can trigger `same-of-variable`.
+  To compare canonical forms without reading assignments, use
+  `canonicalForm(Hold(x + 0)) === Hold(x)`.
+
+- **`ReleaseHold` releases one layer in value arguments** (CE-3373).
+  For example, `(0, ReleaseHold(Hold(2 + 3)))` gives `(0, 5)`.
 
 ### Performance
 

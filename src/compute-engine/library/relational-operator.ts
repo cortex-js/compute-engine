@@ -35,6 +35,7 @@ import {
   eqIdentical,
   isExactConstantExpression,
   isExactSymbol,
+  sameValue,
 } from '../boxed-expression/compare.js';
 import { holdsDoubles } from '../boxed-expression/machine-broadcast.js';
 import {
@@ -73,8 +74,6 @@ import {
   readsApproximatedParameter,
 } from '../boxed-expression/constraint-subject.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
-import { inlineCallParameters } from '../function-utils.js';
-import { isOperatorDef } from '../boxed-expression/definition-guards.js';
 import { getInequalityBoundsFromAssumptions } from '../boxed-expression/inequality-bounds.js';
 import {
   isKindValue,
@@ -1512,18 +1511,11 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
     lazy: true,
     signature: '(any, any) -> boolean',
 
-    // Since we want to work on non-canonical expressions,
-    // do nothing to canonicalize the arguments (the lazy flag will prevent
-    // canonicalization of the arguments). A name bound by a running call or
-    // binder denotes its argument, as in `Same`. A raw operand has no scopes,
-    // so the walk cannot see that a nested scoped operator (`Sum`, `Block`,
-    // ...) binds a name again: such an operator is compared as written
-    // (`IsSame(Sum(k, Limits(k, 1, 2)), …)` in a `Sum` over `k`), and the
-    // names outside it are replaced (`inlineOutsideScoped`).
+    // Only direct requests have been evaluated by holdMap. Keep all
+    // other operands raw, including names bound by a call or loop.
     evaluate: (ops, { engine: ce }) => {
       if (ops.length !== 2) return undefined;
-      const [lhs, rhs] = ops.map((op) => inlineOutsideScoped(op));
-      return lhs.isSame(rhs) ? ce.True : ce.False;
+      return ops[0].isSame(ops[1]) ? ce.True : ce.False;
     },
   },
 
@@ -1727,68 +1719,18 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
 
   Same: {
     description: [
-      'Structural identity comparison (Epsil `===`).',
-      'True iff every adjacent pair of operands is structurally identical.',
+      'Structural identity of evaluated values (Epsil `===`).',
+      'Evaluate each operand once and compare adjacent values without',
+      'numeric tolerance. Lists are compared as a whole. Use `IsSame`',
+      'to compare expressions as written.',
     ],
     complexity: 11000,
-
-    // Variadic (the Epsil parser emits a chained `a === b === c` as a single
-    // n-ary `Same`). Documentary only: like the other `lazy` relations
-    // (`Equal`, whose fixed `(any, any)` signature only works for the same
-    // reason), argument validation is skipped.
     signature: '(any, any*) -> boolean',
-
-    // `lazy`, so the operands are CANONICALIZED but never evaluated: `Same` is
-    // strictly SYNTACTIC equality of the canonical forms. Canonicalization
-    // still folds exact arithmetic (`Same(1+1, 2)` is `True`) and binds
-    // structure, but it does NOT dereference the value of a declared or
-    // assigned symbol (`let x = 5; x === 5` is `False`), unlike `Equal`. A
-    // name that a running call or binder binds (a function parameter, the
-    // index of a `Sum`, a comprehension or a `Loop`) denotes its argument, as
-    // in the body of a function literal applied to it: `(e => e === 2)(2)` is
-    // `True` (CE-1381). `IsSame` remains the fully raw counterpart (no
-    // canonicalization at all).
-    //
-    // A `lazy` operator with no `canonical` handler is inert on the box/parse
-    // routes (its held operands arrive UNBOUND), hence the handler below; the
-    // `evaluate` handler canonicalizes defensively too, since it consumes held
-    // operands.
-    lazy: true,
-
-    canonical: (args, { engine: ce }) =>
-      ce._fn(
-        'Same',
-        args.map((x) => x.canonical)
-      ),
-
-    //
-    // Deliberately NOT `broadcastable`: `Same` is a structural predicate, so a
-    // list operand is compared as a whole (`[1,2] === [1,2]` is the scalar
-    // `True`, not a list of booleans). This is the point of the operator —
-    // `Equal` is the broadcasting, tolerant, possibly-inert comparison.
-    //
-    // `handle` (rather than the default absence propagation) because `Same` is
-    // TOTAL: it always decides. A `Missing` operand is just another structure
-    // to compare — `Missing === Missing` is `True`, `Missing === 1` is `False`
-    // — never a Kleene `Missing` result.
+    // Missing participates in the comparison, including against itself.
     missingBehavior: 'handle',
-
-    // Total structural complement of `Equal`: where `Equal` may stay inert
-    // (`x = y` is a *condition*) and compares numerically within tolerance
-    // (`sqrt(2) = 1.4142135623730951` is `True`), `Same` always answers, uses
-    // no tolerance, and never evaluates a radical to a float
-    // (`sqrt(2) === 1.4142135623730951` is `False`). Same philosophy as the
-    // structural totality of `match`.
-    evaluate: (rawOps, { engine: ce }) => {
-      if (rawOps.length < 2) return ce.True;
-      const ops = rawOps.map((op) =>
-        inlineCallParameters(ce, op.canonical, {
-          binderVariables: true,
-          callHeads: true,
-        })
-      );
+    evaluate: (ops, { engine: ce }) => {
       for (let i = 1; i < ops.length; i++)
-        if (!ops[i - 1].isSame(ops[i])) return ce.False;
+        if (!sameValue(ops[i - 1], ops[i])) return ce.False;
       return ce.True;
     },
   },
@@ -3044,64 +2986,4 @@ function floatHoldsInteger(x: Expression, precision: number): boolean {
     return b.isZero() || b.exponent + b._digitCount() <= precision;
   }
   return Math.abs(x.re) <= Number.MAX_SAFE_INTEGER;
-}
-
-/** True when `expr` is an application of a scoped operator (`Sum`,
- * `Block`, `Loop`, ...), which binds names. */
-function isScopedApplication(expr: Expression): boolean {
-  if (!isFunction(expr)) return false;
-  // A raw node is not bound to its definition: look it up by name.
-  const found = expr.engine.lookupDefinition(expr.operator);
-  const def =
-    expr.operatorDefinition ??
-    (isOperatorDef(found) ? found.operator : undefined);
-  return def?.scoped === true;
-}
-
-/** True when `expr`, or an operand of it at any depth, is an application of
- * a scoped operator. */
-function holdsScopedOperator(expr: Expression): boolean {
-  if (!isFunction(expr)) return false;
-  if (isScopedApplication(expr)) return true;
-  return expr.ops.some(holdsScopedOperator);
-}
-
-/**
- * The raw operand `expr` of `IsSame` with each name bound by a running call
- * or binder replaced by its argument (`inlineCallParameters`), except in an
- * application of a scoped operator, which is kept as written: the walk of a
- * raw operand cannot see the names that it binds again. The parameters of a
- * function literal that holds such an application are added to `shadowed`
- * for the walk of its body.
- */
-function inlineOutsideScoped(
-  expr: Expression,
-  shadowed?: ReadonlySet<string>
-): Expression {
-  const ce = expr.engine;
-  if (!holdsScopedOperator(expr))
-    return inlineCallParameters(ce, expr, {
-      binderVariables: true,
-      callHeads: true,
-      shadowed,
-    });
-  if (!isFunction(expr) || isScopedApplication(expr)) return expr;
-  if (expr.operator === 'Function') {
-    const [body, ...params] = expr.ops;
-    // A parameter written with a type, or in another form, is not read
-    // here: the literal is kept as written.
-    const names = params.map((param) =>
-      isSymbol(param) ? param.symbol : undefined
-    );
-    if (body === undefined || names.some((name) => name === undefined))
-      return expr;
-    const inner = new Set(shadowed);
-    for (const name of names) inner.add(name!);
-    const newBody = inlineOutsideScoped(body, inner);
-    if (newBody === body) return expr;
-    return ce.function('Function', [newBody, ...params], { form: 'raw' });
-  }
-  const ops = expr.ops.map((op) => inlineOutsideScoped(op, shadowed));
-  if (ops.every((op, i) => op === expr.ops[i])) return expr;
-  return ce.function(expr.operator, ops, { form: 'raw' });
 }

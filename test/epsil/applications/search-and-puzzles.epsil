@@ -623,8 +623,6 @@ let (opt3, x3, _) = simplex([1, 1], [[3, 2], [1, 4]], [7, 6])
 check("simplex rational", (opt3, x3), (27 / 10, [8 / 5, 11 / 10]))
 // `==` compares numbers by value (27/10 == 2.7 is true), so a type test
 // checks that the optimum is an exact rational and not a decimal.
-// `opt3 === 27/10` is false: `===` compares the name `opt3`, not its value
-// (the warning `same-of-variable`).
 check(
   "simplex exact",
   (opt3 is rational, all(x3, v => v is rational), 2.7 is rational),

@@ -198,17 +198,19 @@ a sequence rule.
 
 ## Equality surfaces
 
-- `Same` / `===` is structural and never follows the value of a declared or
-  assigned symbol. A function parameter or a binder variable (`for`, a
-  comprehension, `Sum`) denotes its argument, so `filter(xs, e => e === 2)`
-  keeps the elements `2`. An operand that is a variable with a value gets the
-  static warning `same-of-variable` (`sameOfVariableDiagnostics()` in
-  `src/epsil/static-diagnostics.ts`), because `let a = 1; a === 1` is `false`.
+- `Same` / `===` evaluates operands once in order and compares adjacent
+  values structurally. Lists compare as whole values. After `let a = 1`,
+  `a === 1` is true. Parameters and loop variables follow the same rule.
+- `IsSame` / `isSame(a, b)` compares the supplied expressions before
+  canonicalization. A direct `evaluate` or `ReleaseHold` supplies a value.
+  Only this comparison warns about a variable with a value
+  (`same-of-variable`). For example, `isSame(a, 1)` compares the name `a`
+  to a number, even inside a function with parameter `a`.
 - `Equal` / `==` is cheap arithmetic equality and stays inert when undecided.
 - `IdenticallyEqual` is the free-variable prover and is three-valued.
 
-The surface operator, API method, and serialized MathJSON share the same tier;
-there is no hidden stronger method behind a weaker operator.
+The host method `lhs.isSame(rhs)` compares the nodes it receives. The
+operator determines whether those nodes represent expressions or values.
 
 ## Imports and exports
 

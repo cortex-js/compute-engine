@@ -1,4 +1,5 @@
 import type { Expression } from '../global-types.js';
+import { quotationOperator } from './operand-evaluation.js';
 
 import { maxDegree, revlex, totalDegree } from './polynomial-degree.js';
 import { asRadical } from './arithmetic-power.js';
@@ -653,6 +654,7 @@ export function canonicalOrder(
 ): Expression {
   // If the expression is already in canonical form, return it as is
   if (expr.isCanonical || expr.isStructural || !isFunction(expr)) return expr;
+  if (quotationOperator(expr) === 'Hold') return expr;
 
   let ops: ReadonlyArray<Expression> = expr.ops;
   if (recursive) ops = ops.map((x) => canonicalOrder(x, { recursive }));

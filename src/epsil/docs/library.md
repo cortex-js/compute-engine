@@ -436,7 +436,7 @@ The [Relations reference](/epsil/reference/relop/) has the full description and 
 | — | `NotTildeEqual` | `(any, any*) -> boolean` | Negated approximately/asymptotically-equal relation (not approximately equal). |
 | — | `NotTildeFullEqual` | `(any, any*) -> boolean` | Negated isomorphism/congruence relation (not isomorphic or congruent). |
 | — | `Precedes` | `(any, any*) -> boolean` | Precedes relation in an ordering (comes before). |
-| — | `Same` | `(any, any*) -> boolean` | Structural identity comparison (Epsil `===`). |
+| — | `Same` | `(any, any*) -> boolean` | Structural identity of evaluated values (Epsil `===`). |
 | — | `Succeeds` | `(any, any*) -> boolean` | Succeeds relation in an ordering (comes after). |
 | — | `Tilde` | `(any, any*) -> boolean` | Generic similarity relation (`\sim`): similar geometric figures, asymptotic equivalence, or "is distributed as". |
 | — | `TildeEqual` | `(any, any*) -> boolean` | Approximately or asymptotically equal |
