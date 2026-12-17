@@ -1,5 +1,63 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at 14a6c8bdd · One-dimensional Zeros
+
+**Closed declines fell from 528 to 526.** JavaScript now builds a list
+of integer zeros using the same loop as `Repeat(0, n)` when it can prove
+a single integer extent. The length is evaluated once. A negative or zero
+length gives an empty list. The check for an integer matters because the
+existing loop can also accept a real count.
+
+The [ledger](application-census-2026-12-17.tsv) records the sample at the
+tuple change. These are all the changes to its closed verdicts.
+
+| Program | Function | After Zeros |
+| --- | --- | --- |
+| interpolation-quadrature | thomas | matches |
+| interpolation-quadrature | splineMoments | pattern field of unsettled type |
+| interpolation-quadrature | cubicSpline | pattern field of unsettled type |
+| signal-processing | idwtStep | matches |
+| signal-processing | acorrFft | recursive fftRadix2 with a record on the cycle |
+
+The new totals are 206 closed compilations, 186 automatic matches, 14
+skips and the same six flags. Another 181 matches reach 50%. All 105
+typed successes are unchanged. Both new matches still have an input of
+type `list` with no element type in their wrappers. Both runs retained
+the chemistry failure and the orbital mechanics assertions described below.
+
+Replay used the [method below](#reproduction-and-exceptions) on unchanged
+sources in all 26 programs. The 734 counted calls used the ledger ordinals,
+the 56 helpers their first call. All 790 ordinals and hashes paired.
+Starting loads were 2.5/2.1/2.2 and 4.4/3.2/2.6. This pass measured
+function calls only. It did not change whole-file declaration support.
+
+With constant folding disabled, I also compared both functions with the
+interpreter and independent values for lengths 1, 2, 3 and 8. For
+`thomas`, choose alternating half-integer multiples with increasing
+magnitude, starting at 0.5, and form the right side as four times each
+entry minus its two neighbours, using zero outside the list. The solution
+must recover the original entries. For `idwtStep`, each coefficient pair
+(a, d) with filter [0.6, 0.8] gives [0.6a + 0.8d, 0.8a − 0.6d].
+All entries agreed within 1e-10.
+
+### Remaining joint opportunities
+
+Using the [earlier candidate set](#joint-opportunities-after-the-date-change)
+without Z and this replay's baseline weights, both objectives now choose
+the same groups. D still needs correct set ordering and deduplication.
+I would next test A and W together, since they share a list representation
+in two sparse conversions. The two spline calls above need a separate
+probe before counting any gain from pattern fields.
+
+| Changes | Candidates | Calls | Interpreter self time (ms) |
+| ---: | --- | ---: | ---: |
+| 1 | D | 1 | 333.10 |
+| 2 | A W | 2 | 498.72 |
+| 3 | A D W | 3 | 831.82 |
+| 4 | A D F W | 4 | 921.32 |
+
+## Baseline census and tuple aliases
+
 **Five more closed calls match the interpreter.** Following numeric tuple
 aliases in function parameters removed the shared decline in `dayNumber`
 and four callers. All 26 whole files still decline compilation. A host

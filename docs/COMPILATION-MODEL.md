@@ -2125,6 +2125,15 @@ A result of such a type is not a number of a batch: `broadcast()` refuses
 it as it refuses a string result, and `runAsync()` runs it in the calling
 thread.
 
+### One-dimensional lists of zeros and ones
+
+JavaScript lowers `Zeros(n)` and `Ones(n)` to the same list construction
+as `Repeat(0, n)` and `Repeat(1, n)` respectively when the scalar length
+has the integer lane. It evaluates the length once. A nonpositive length
+gives an empty list. The ordinary list size limit applies. A real lane
+alone, additional axes, bigint mode, interval arithmetic and shaders still
+decline this construction.
+
 ## Fail closed
 
 Compilation is an optional acceleration route. A target emits code only when

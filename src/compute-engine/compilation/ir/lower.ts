@@ -317,6 +317,8 @@ const CONSTRUCTS = new Set([
   'Comprehension',
   'ParallelComprehension',
   'Repeat',
+  'Zeros',
+  'Ones',
   'Iterate',
   // The list operators (`lists.collection()`, and `At` of `First`, ...).
   'First',
@@ -425,6 +427,8 @@ const LOOPS = new Set([
   'Comprehension',
   'ParallelComprehension',
   'Repeat',
+  'Zeros',
+  'Ones',
   'Iterate',
   'Scan',
   'Tabulate',
@@ -4247,13 +4251,33 @@ function lowerOnce(
       // element, in order (none for a count of 0), so such a `v` is the body
       // of the build, as the body of a `Map`. The count is that of
       // `Range(1, n)`: 0 for `n < 1`.
+      // One-dimensional `Zeros` and `Ones` require an integer extent.
+      case 'Zeros':
+      case 'Ones':
       case 'Repeat': {
-        if (e.nops !== 2)
-          decline(e, '`Repeat` with no count (an unbounded list)');
-        const v = cx.canReuseValue(e.ops[0]) ? value(e.ops[0])! : undefined;
-        const n = scalar(e.ops[1]);
-        if (type(n).lane !== 'integer' && type(n).lane !== 'real')
-          decline(e.ops[1], 'a count of `Repeat` that is not a real number');
+        let v: V | undefined;
+        let n: V;
+        if (e.operator !== 'Repeat') {
+          if (!javascript || e.nops !== 1)
+            decline(
+              e,
+              `\`${e.operator}\` compiles only on JavaScript with one axis`
+            );
+          v = b.constant(e.operator === 'Ones' ? 1 : 0, 'integer');
+          n = scalar(e.ops[0]);
+          if (type(n).lane !== 'integer')
+            decline(
+              e.ops[0],
+              `an extent of \`${e.operator}\` that is not an integer`
+            );
+        } else {
+          if (e.nops !== 2)
+            decline(e, '`Repeat` with no count (an unbounded list)');
+          if (cx.canReuseValue(e.ops[0])) v = value(e.ops[0])!;
+          n = scalar(e.ops[1]);
+          if (type(n).lane !== 'integer' && type(n).lane !== 'real')
+            decline(e.ops[1], 'a count of `Repeat` that is not a real number');
+        }
         const [one, c] = [b.constant(1, 'integer'), constant(n)];
         const length =
           c !== undefined && Number.isFinite(c)
