@@ -281,6 +281,16 @@ A rule can itself come from a variable or a list. Its left side is a
 pattern. Write `Rule(Evaluate(names[i]), 5)` to use the value of a list
 element as the pattern.
 
+Storing a rule keeps its left side as written, and copies the values that
+its right side reads.
+
+```epsil
+let x = 7
+let r = Rule(x, x + 1)
+(r, replaceAll(x^2, r))
+// ➔ (Rule(x, 7 + 1), 64)
+```
+
 The variable of `D`, `integrate`, `limit`, `series` and polynomial operations
 such as `polynomialDegree` is a name. With `let v = x`, `D(x^3, v)` gives
 `0`. Write `D(x^3, Evaluate(v))` for `3x^2`. The request runs before the

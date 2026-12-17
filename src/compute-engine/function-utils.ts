@@ -1,4 +1,7 @@
-import { isLiteralUnitOperand } from './boxed-expression/operand-evaluation.js';
+import {
+  isLiteralUnitOperand,
+  isRulePattern,
+} from './boxed-expression/operand-evaluation.js';
 import { cacheOff } from '../common/cache-switches.js';
 import { lookupRecord } from './scoped-registry.js';
 import { MathJsonSymbol } from '../math-json.js';
@@ -5677,6 +5680,8 @@ export function resolveEscapingLambda(
  *   `AddTo`, `Declare`): a name, not a read, so `Hold(Assign(b, 4))` keeps
  *   `b`. The index of an element target is a read: `AddTo(At(L, k), 7)`
  *   stores the value of `k`.
+ * - A name in the left side of a `Rule` (`isRulePattern()`): with `x = 7`,
+ *   `r := Rule(x, x + 1)` stores `Rule(x, 7 + 1)`, which still replaces `x`.
  * - A variable with no value, and any other symbol (a global, a constant).
  * - A read after a write in explicitly held code. In
  *   `Hold(Block(Assign(n, 7), n))`, releasing the hold must read the new
@@ -5914,7 +5919,7 @@ export function snapshotRunVariables(
       });
     };
     const next = ops.map((op, i) => {
-      if (isLiteralUnitOperand(e, i, op)) return op;
+      if (isLiteralUnitOperand(e, i, op) || isRulePattern(e, i, op)) return op;
       // `Hold(Assign(b, 4))` keeps `b`, and `AddTo(b, 4)` too.
       if (i === 0 && STORING_OPERATORS.has(e.operator))
         return target(op, shadowedIn(0));

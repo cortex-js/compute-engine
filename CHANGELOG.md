@@ -16,6 +16,12 @@
   parameter `v` that supplies a pattern, use `Rule(evaluate(v), 3)`.
   This changes the behavior introduced for #476.
 
+- **A rule stored in a variable keeps its pattern.** With `let x = 7` and
+  `let r = Rule(x, 3)`, `r` was `Rule(7, 3)`, so `replaceAll(x^2, r)` replaced
+  nothing and gave `49`. It now gives `9`, as with the rule in the call. The
+  right side of the rule is still the value at the assignment. Use
+  `Rule(Evaluate(x), 3)` for the value of `x` as the pattern.
+
 - **Variable lists follow the literal name rule** (CE-3106, CE-3186).
   With `let vs = [y, x]`, `jacobianMatrix(x*y, vs)` differentiates with
   respect to `vs` and gives `[0]`. Use `jacobianMatrix(x*y, Evaluate(vs))`
