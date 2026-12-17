@@ -492,19 +492,38 @@ the operation with human-readable labels (a ~250-entry registry in
 (`symbolic/explain-derivative.ts`) self-registers via `_setExplainDDriver`,
 keeping `boxed-expression/` free of an upward import into `symbolic/`.
 
+### When an operand is evaluated
+
+**The operator declares what each operand means and when it runs.** A caller
+can tell from the contract whether the operator expects a value, an
+expression, a name, a pattern, a unit specification or a computation to
+run later. Do not infer intent from a variable's current binding, the
+shape of a subexpression or the contents of a replacement rule.
+
+Canonicalizing an expression, binding its names and evaluating it are
+separate operations. A held expression can have a canonical form. A binder
+can evaluate a body with its variable shielded. A conditional can demand
+one branch and leave the other untouched.
+
+The [operand evaluation model](docs/OPERAND-EVALUATION-MODEL.md) records
+the design decision, the meaning of explicit evaluation and quotation,
+and the differences still to migrate. Apply it when adding or reviewing
+operators. A simpler, predictable contract can justify a breaking change.
+Record the old behavior and the migration when implementing one.
+
 ### Bound variables, free symbols, and assigned values
 
 _(Convention ratified 2026-07-24. It governs every operator, including future
 ones — check new binder operators against it.)_
 
-One rule governs how an assigned symbol value interacts with every operation:
+Once an operand is evaluated, one rule governs how it reads assigned values:
 
 > **A bound variable is a pure symbol: its declared type and in-scope
 > assumptions apply, its assigned value never does. A free symbol's value always
 > applies under evaluation — in every operator uniformly.**
 
-There is no taxonomy of "symbolic" vs "value-considering" operators. What varies
-is whether an operator **binds** a variable:
+The operand contract determines whether evaluation takes place. During
+evaluation, what matters is whether the operator **binds** a variable:
 
 - **Binder operators** — `D`/`Derivative`, `Integrate`, `Limit`, `Sum`,
   `Product`, `Solve`, `Function` (lambda parameters), comprehension/table
@@ -518,9 +537,9 @@ is whether an operator **binds** a variable:
   both left in terms of the still-symbolic `x`. Any _other_ symbol in the
   operand is free and resolves normally: with `a := 3` as well, `D(a·x², x)` is
   `6x`.
-- **Non-binder operators** — `Together`, `Expand`, `Factor`, `Simplify`,
-  arithmetic, everything else — bind nothing, so all their symbols are free and
-  all values apply: `Together(1/x + a/x²)` with those assignments is `8/25`.
+- **Non-binder operators** such as `Together`, `Expand`, `Factor` and
+  `Simplify` introduce no bindings. Free names in operands they evaluate
+  read their values. `Together(1/x + a/x²)` with those assignments is `8/25`.
 - **`HoldValues`** is not an exception but the rule made available à la carte:
   it is itself a binder, binding the assigned free symbols of its body (all of
   them, or a listed subset via a second operand) — the analogue of Mathematica's
@@ -534,7 +553,7 @@ Two footnotes:
   surface) is value-blind wholesale — as if the expression were wrapped in
   `HoldValues`. That is its documented contract (see
   [`docs/SIMPLIFY.md`](./docs/SIMPLIFY.md)); the `Simplify` _operator_ evaluates
-  its argument like any operator.
+  its argument.
 - Shielding is implemented by shadow-declaring the bound variable valueless
   (keeping its type; assumptions survive) in a temporary scope — use the shared
   `withValueShield` helper (`boxed-expression/utils.ts`), do not invent

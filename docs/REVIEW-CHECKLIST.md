@@ -107,6 +107,12 @@ there.
   arguments, including the case the old `any` existed for, then update the
   pin and mention it in the report. Ask only when a value contradicts the
   narrower type.
+- **Operand evaluation.** Check the [operand contract](OPERAND-EVALUATION-MODEL.md)
+  for each position. Does a handler change when it reads a value because it
+  recognizes a particular accessor, a binding or a name in a rule? Test the
+  direct and computed forms, including a skipped or repeated effect where
+  relevant. For a deliberate change, give the migration and measure affected
+  programs.
 - **A lazy operator** (`lazy: true`) gets its operands unbound: the handler must
   call `.canonical` on each operand it uses. Its tests must include the
   `ce.box(...)` and `ce.parse(...)` routes, not only `ce.function(...)`.
