@@ -899,9 +899,12 @@ conditions its result: `Length` of an operand of static type `string`
 interpreter adds it, `/`, the source), `StartsWith`, `EndsWith`,
 `StringCompare`, `String` of strings (of none, one, or several: their texts
 joined) and of numbers (CE-2080, `stringOf()` of `lower-strings.ts`: a number
-literal is the interpreter's text of it, a constant; an operand of a static type
-of integer and an input of the entry are `text.num`, `_SYS.tnum`, the text of
-the double, `+oo` and `-oo` for the infinities), `StringJoin(s, sep)` of a
+literal is the interpreter's text of it, a constant. An integer or an input
+of the entry uses `text.num`, `_SYS.tnum`, the text of the double, `+oo` and
+`-oo` for the infinities. Besides a static integer type, `binaryDigit()`
+accepts the scalar `mod.int(floor(div(m, pow(2, k))), 2)` for integer
+operands. It reuses their values in a right shift by `max(k, -1)` before
+taking the remainder), `StringJoin(s, sep)` of a
 string `s` (its characters joined by `sep`), and `Equal` and `NotEqual` of two
 strings (`text.eq`, `text.ne`: `===` of two conditioned texts, the interpreter's
 equality of strings and characters; `KroneckerDelta` is `Boole` of it). `Less`,
@@ -2145,9 +2148,19 @@ operation can combine several gathers in one build. Each list must have
 one use, the same length value and a pure body with a checked read or a
 reindexed element. For example, `RotateLeft(L, 1) + RotateRight(L, 1)`
 reads both elements at each position and allocates only the result.
-The combined build can feed another such operation. A shared sum stays
-materialized. A possible failure or effect ends the group, including a
-build whose length can reach 2^32. That build can start the next group.
+The combined build can feed another such operation. A possible failure
+or effect ends the group, including a build whose length can reach 2^32.
+That build can start the next group.
+
+On the same target, `forward` can compute a pure element-wise numeric
+list or boolean mask at its only indexed read in a build or reduction.
+The run-time length must fit an array. A build uses its own index and
+the same length. A reduction must visit each index at most once, as in
+`Sum(Sin(L) + 2)`. Conditions can guard
+the read. In `Which(S < 0, -1, S > 0, 1, True, 0)`, the first read of
+the element of `S` is visible in the second condition. After `cse` merges
+the reads, `forward` can compute even a sum of rotations there once per
+position. A mask or sum also returned to the caller keeps its array.
 
 Before GLSL scalarization, the passes forward a single element read of a bounded
 build or a pure flat element-wise operation. A pure element-wise operation of a
@@ -2676,7 +2689,11 @@ interpreter's value for every length, also 0:
   safe integer (the interpreter gives `incompatible-type` at 2.4, and leaves the
   rotation unevaluated at 1e20); the test is an effect `may-fail`, so
   `Length(RotateLeft(S, N))` reads the length and tests nothing. The count is
-  reduced modulo the length before the build, as in the interpreter. GLSL and
+  reduced modulo the length before the build, as in the interpreter.
+  On JavaScript outside bigint and interval modes, for a run-time length
+  `n`, the index and reduced count are both in `[0, n)`. The loop subtracts
+  `n` once if their sum reaches `n` or adds `n` once if their difference
+  is negative. An empty list runs no iteration. GLSL and
   the interval mode decline a real count. A list with an effect declines (the
   interpreter reads the elements it keeps only). A constant length and constant
   indices write a short list out, so GLSL compiles them for an input of a stated
@@ -2800,7 +2817,9 @@ interpreter's value for every length, also 0:
 - `Dot(u, v)` of two lists of real numbers or points of one length is the sum
   from 0 of the products of their elements (of two stated lengths that differ it
   declines); of a list of points and a point, or of two lists of points pair by
-  pair, the list of those sums, as the interpreter broadcasts. Two lengths that
+  pair, the list of those sums, as the interpreter broadcasts. On JavaScript
+  two rank-two real operands with no tuple marks go to `productOf()` in
+  `lower-matrices.ts` with both values already lowered. Two lengths that
   are not one value are compared by `agree()` ("Matrices") on JavaScript: the
   sum starts from the value 0 of the check, and a stated length beside a
   run-time one keeps the sum written out (`Dot(L, List(1, 2, 3))`). Out of a
@@ -3291,6 +3310,11 @@ rank above 2 and another number of operands decline. On JavaScript:
   `v: list<real>`). GLSL (which has no list of rank 2 and no list of a run-time
   length) and the bigint mode compare no run-time length: such lengths that
   differ give an unspecified value there.
+  On JavaScript outside interval and bigint modes, a matrix product with
+  all dimensions stated, inner length above 16 and at least eight output
+  columns uses `rows.product`. Its helper reads the original rows, updates
+  eight sums together in inner-index order and finishes remaining columns
+  one at a time. Each block charges at most 1024 products to the deadline.
 - `Determinant`, `Inverse`, `MatrixPower` and `RowReduce` are the rows `mdet`,
   `minverse`, `mpower` and `mrowreduce`, the kernels `_SYS.matrixDeterminant`,
   `matrixInverse`, `matrixPower` and `matrixRowReduce` of `matrix-runtime.ts`:
@@ -4117,6 +4141,15 @@ requires a separate check and declines. The argument index
 a user function has a distinct index from the same definition supplied
 at entry. Only the latter can be called through the parameter. The
 literal itself keys the callback body.
+
+For a local helper, `localHelper()` checks the block's declarations and
+links direct calls by definition identity to a literal and its scalar
+bindings. `Apply` binds the arguments in order and isolates the body
+from the caller's names. A call can read a binding absent from its
+operands, so `facts()` excludes the call and its parents from reuse
+across unrolled iterations. For a join of comprehensions of local calls,
+`localCallSource()` allows a tentative lowering as rows. The IR must
+still prove that every operand supplies numeric rows.
 
 For a raw nominal record argument, `callbackField()` checks each
 receiving parameter's uses. Only selection by a literal field name is
@@ -5744,8 +5777,13 @@ in `adapter.ts` (JavaScript), `adapter-glsl.ts` and `adapter-interval.ts`, and
   `makeRunAsync()`, `makeWillParallelize()`) over the raw call of the code, its
   entry plan and the result as stored code, which a worker loads. Each cell is
   the value of `run()` at that cell; a list input is shared by the cells, also
-  with `entryChecks: false`. There is no batch body (CE-410). In the `bigint`
-  mode a batch is refused with an error.
+  with `entryChecks: false`. In the `bigint` mode a batch is refused with
+  an error. A live synchronous strict JavaScript `broadcast()` on a grid
+  of two Float64 axes may generate a loop for that axis order on first use.
+  For straight-line arithmetic with unary Math calls such as
+  `Sin(x) * Cos(y)`, it computes row values once per row and saves at most
+  one array of column values. Paired cells, branches, host bindings,
+  stored code and asynchronous calls keep the generic path.
 
   `runAsync()` (`run-async.ts`; design note
   `docs/plans/2026-11-18-ir-parallel-for-and-list-locals.md`, section 6) sends a

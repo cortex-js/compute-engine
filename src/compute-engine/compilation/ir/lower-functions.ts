@@ -93,6 +93,7 @@ import {
   type Listed,
   type Lowering,
   readsNoProgramName,
+  localCallSource,
   userBinding,
 } from './lower-context.js';
 import { broadcastableParamSlots } from '../../boxed-expression/boxed-function.js';
@@ -2935,8 +2936,23 @@ export function functionLowering(
         )
           for (const x of resultsOf(literal.ops[0]))
             if (isFunction(x, 'Sum')) cx.pointResults.add(x);
+        // Joining comprehensions of local calls can infer list<unknown>.
+        // Admit the result whole, but require rowsJoin to prove numeric
+        // rows before relaxing the flat list check below.
+        const last = isFunction(literal.op1, 'Block')
+          ? literal.op1.ops.at(-1)
+          : undefined;
+        const possibleRows =
+          javascript &&
+          sig.inferredResult &&
+          typeof r === 'object' &&
+          r.kind === 'list' &&
+          r.elements === 'unknown' &&
+          r.dimensions === undefined &&
+          isFunction(last, 'ListJoin') &&
+          last.ops.some(localCallSource);
         const made =
-          grid !== undefined
+          grid !== undefined || possibleRows
             ? cx.wholeRows(literal.ops[0])
             : cell || list || open || points !== undefined || shaped || record
               ? // The value of the body can be a sum (`IRType.arms`) where
@@ -3140,6 +3156,7 @@ export function functionLowering(
             : undefined);
         if (
           listed &&
+          !(possibleRows && rows !== undefined) &&
           (axis === 0 ||
             (listed.numeric && (axis !== undefined || t.lane === 'boolean')) ||
             t.shape.length !== (axis === 1 || openMatrix ? 2 : 1) ||

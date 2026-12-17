@@ -393,9 +393,8 @@ when the expression is, but enumeration is deferred until the collection is
 materialized (displayed, indexed, aggregated, or iterated).
 
 An **assignment** is a snapshot for them too. When the right-hand side of a
-`let` or an `=` is a finite lazy collection that reads a variable, the
-statement stores the list of its elements, computed with the values the
-variables have at that statement:
+`let` or an `=` is a lazy collection that reads a variable, its elements are
+those that the values of the variables at that statement give:
 
 ```epsil
 let xs = [1, 2, 3]
@@ -405,33 +404,55 @@ xs = filter(xs, c => c > 2)
 // ➔ ([3], [2, 3])
 ```
 
-Two lazy collections stay lazy when they are assigned: one with no last
-element (`filter(1..oo, p)`), which cannot be listed, and one that reads no
-variable and has no effect (`map(f, 1..1000000)`), which nothing can
-change. A `filter` over a
-dictionary also stays lazy. Such a collection is made as a call is: a
-variable that is one of its operands (`xs` in `filter(xs, p)`, `f` in
-`map(f, xs)`) gives the value that it holds at that statement, and its inline
-function is a closure. The closure reads a local of the block or the
-function that made the collection, and a global, when an element is
-computed, so a later assignment of the variable is seen:
+A field of an object stores a snapshot in the same way, so a field can be
+computed from its own elements:
+
+```epsil
+type Counter = object{counts: list<integer>}
+let c = Counter(counts: [1, 2])
+c.counts = [n + 1 for n in c.counts]
+c.counts
+// ➔ [2, 3]
+```
+
+The statement stores such a collection in one of two forms. A short one is
+stored as the list of its elements. One with no last element
+(`filter(1..oo, p)`), or whose source has more elements than the
+[materialization cap](/epsil/reference/collections/#the-materialization-cap),
+stays lazy, and the statement saves with it the values of the variables that
+it reads, also those that its function reads:
 
 ```epsil
 let k = 3
 let big = filter(1..oo, c => c > k)
 k = 10
 first(big)
-// ➔ 11
+// ➔ 4
 ```
 
-To keep the elements that the collection has at a statement, list them
-there: a finite part of it is listed by `listFrom`.
+A function that a `let` gives a name is a variable too, and is saved with the
+values of the variables that it reads. Three things are not saved:
+
+- The content of an object or of an array. The collection holds the object
+  itself, so an infinite collection sees a later write to one of its fields
+  or elements. A finite collection that reads an object or an array is
+  stored as a list, whatever its length.
+- What a function defined with `function` or `f(x) = …` reads. See the end of
+  this section.
+- Any variable of an infinite collection whose function has an effect, or
+  calls a function whose effects are not known (an element of a list of
+  functions). The function reads the variables when an element is computed.
+
+A collection that reads no variable and has no effect (`map(f, 1..1000000)`)
+stays lazy whatever its length: nothing can change it. A `filter` over a
+dictionary also stays lazy, with the values of its variables.
+
+To store the elements of a part of an infinite collection, list them with
+`listFrom`:
 
 ```epsil
 let k = 3
-let big = filter(1..oo, c => c > k)
-let firsts = listFrom(take(big, 3))
-k = 10
+let firsts = listFrom(take(filter(1..oo, c => c > k), 3))
 firsts
 // ➔ [4, 5, 6]
 ```
@@ -501,8 +522,8 @@ flowchart TD
   lit -- yes --> snap["stored as its elements: a snapshot"]
   lit -- "no: a lazy collection" --> reads{"reads a variable, as written?<br/>(an inline function counts;<br/>a named function is not inspected)<br/>or has an effect?"}
   reads -- "no, as map(f, 1..1000000)" --> lazy["stays lazy: enumerated when materialized"]
-  reads -- yes --> fin{"has a last element?"}
-  fin -- "no, as filter(1..oo, c => c > k)" --> bound["stays lazy: its variable operands<br/>are read now, its function<br/>when an element is computed"]
+  reads -- yes --> fin{"short?<br/>(a last element, and a source<br/>within the materialization cap)"}
+  fin -- "no, as filter(1..oo, c => c > k)" --> bound["stays lazy, with the values<br/>of its variables at this statement"]
   fin -- yes --> snap2["stored as the list of its elements,<br/>computed with the values at this statement"]
 ```
 

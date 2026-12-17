@@ -156,40 +156,22 @@ export function fromFixedPoint(
   const absFp = negative ? -fp : fp;
   const B = BigInt(bits);
 
-  // Step 1: render value = absFp / 2^bits as an integer N ≈ value · 10^P,
-  // carrying a few more than targetPrecision significant digits. The decimal
-  // exponent is estimated from the bit length (±1 is absorbed by the
-  // significant-digit rounding in step 2, which has ≥4 guard digits).
-  const valueBits = bitLength(absFp) - bits; // ≈ log2(value)
-  const decExp = Math.floor(valueBits * LOG10_2); // ≈ floor(log10 value)
-  const P = targetPrecision + 4 - decExp; // decimal places to keep
+  // The upper binary exponent estimates the decimal decade to within
+  // one. Keep at least one extra digit, truncating the magnitude so a
+  // value just below a midpoint cannot round onto it (CE-3384).
+  const decade = Math.floor((bitLength(absFp) - bits) * LOG10_2);
+  const places = targetPrecision + 1 - decade;
+  const scaled =
+    places >= 0
+      ? (absFp * pow10(places)) >> B
+      : absFp / (pow10(-places) << B);
 
-  let N: bigint;
-  let valueExp: number; // value ≈ N · 10^valueExp
-  if (P >= 0) {
-    const num = absFp * pow10(P);
-    N = (num + (1n << (B - 1n))) >> B; // round(num / 2^bits)
-    valueExp = -P;
-  } else {
-    const denom = pow10(-P) << B; // 2^bits · 10^(-P)
-    N = (absFp + denom / 2n) / denom; // round(absFp / denom)
-    valueExp = -P;
-  }
-  if (N === 0n) return BigDecimal.ZERO;
-
-  // Step 2: round N to targetPrecision significant digits.
-  const nDigits = bigintDigits(N);
-  if (nDigits > targetPrecision) {
-    const drop = nDigits - targetPrecision;
-    const divisor = pow10(drop);
-    const half = divisor / 2n;
-    const remainder = N % divisor;
-    N = N / divisor;
-    if (remainder >= half) N += 1n;
-    valueExp += drop;
-  }
-
-  return fromRaw(negative ? -N : N, valueExp);
+  // The discarded fraction cannot change which side of the integer
+  // half-divisor we are on. Round once, with ties away from zero.
+  const drop = bigintDigits(scaled) - targetPrecision;
+  const divisor = pow10(drop);
+  const rounded = (scaled + divisor / 2n) / divisor;
+  return fromRaw(negative ? -rounded : rounded, drop - places);
 }
 
 // ---------- Range-reduction helpers ----------
@@ -230,9 +212,8 @@ function cancellationLoss(fp: bigint, bits: number): number {
  * How much of the trig base guard (`targetPrec + 15`) we are willing to spend
  * absorbing cancellation loss *before* recomputing at a wider precision.
  *
- * The base guard is 15 digits. Correct rounding of the fixed→decimal bridge in
- * `fromFixedPoint` needs only a handful of guard digits (it carries 4 internal
- * guard digits), so we keep a minimum of 10 retained guard digits and let the
+ * The base guard is 15 digits. The conversion in `fromFixedPoint` needs
+ * one extra decimal digit. Keep at least 10 guard digits and let the
  * first `TRIG_GUARD_SLACK = 5` digits of measured loss be soaked up by the base
  * guard instead of forcing a second `fpsincos` pass.
  *
@@ -303,84 +284,23 @@ BigDecimal.prototype.cbrt = function (
     return BigDecimal.NEGATIVE_INFINITY;
   }
 
-  // cbrt of negative: negate, compute cbrt, negate result
-  if (this.significand < 0n) {
-    return this.neg().cbrt(targetPrec).neg();
-  }
+  // Split off the multiple of three before adjusting for precision.
+  // Use % for the remainder since 3 * third can be outside the safe
+  // integer range even when the input exponent is safe.
+  const third = Math.floor(this.exponent / 3);
+  const remainder = ((this.exponent % 3) + 3) % 3;
+  const offset = Math.ceil((this._digitCount() + remainder) / 3) - targetPrec;
+  const scale = remainder - 3 * offset;
 
-  // Working precision with guard digits
-  const workingPrec = targetPrec + 10;
-
-  // Range reduction: write x = m·10^(3k) with m ∈ [1, 1000), so
-  // cbrt(x) = cbrt(m)·10^k. As for sqrt, the fixed-point kernel only sees
-  // the O(1) mantissa m, so tiny/huge decimal exponents neither underflow
-  // the absolute-precision grid nor inflate the working bigints.
-  const e = decimalExponent(this);
-  const k = Math.floor(e / 3);
-  const m = fromRaw(this.significand, this.exponent - 3 * k); // m ∈ [1, 1000)
-
-  const [fp, bits] = toFixedPoint(m, workingPrec);
-
-  // Newton iteration for cube root in fixed-point:
-  // We want cbrt(v) where v = fp / scale (scale = 2^bits).
-  //
-  // Work with the recurrence directly:
-  // x_{n+1} = (2 * x + C / x^2) / 3
-  //
-  // where x represents cbrt(fp/scale) * scale.
-  // Derivation:
-  //   We want y such that y/scale = cbrt(fp/scale)
-  //   i.e., y^3 = fp * scale^2  (since (y/scale)^3 = fp/scale → y^3 = fp * scale^2)
-  //
-  //   Newton on f(y) = y^3 - fp*scale^2:
-  //   y_{n+1} = y - f(y)/f'(y) = y - (y^3 - C) / (3*y^2)
-  //           = (2*y + C / y^2) / 3
-  //   where C = fp * scale^2 = fp << (2·bits)
-
-  const C = fp << BigInt(2 * bits);
-
-  // Seed from floating-point approximation (m ∈ [1, 1000) is always finite).
-  // Number(2^bits) overflows beyond ~1023 bits, so use the bit-based seed there.
-  let x: bigint;
-  const numVal = m.toNumber();
-  if (bits <= 1000 && Number.isFinite(numVal) && numVal > 0) {
-    const scaleNum = Number(1n << BigInt(bits));
-    const approx = Math.cbrt(numVal);
-    if (Number.isFinite(approx) && approx > 0) {
-      // Convert to fixed-point
-      x = BigInt(Math.floor(approx * scaleNum));
-      if (x === 0n) x = 1n;
-    } else {
-      x = cbrtSeed(C);
-    }
-  } else {
-    x = cbrtSeed(C);
-  }
-
-  // Newton iteration: x_{n+1} = (2*x + C / x^2) / 3
-  let prev: bigint;
-  do {
-    prev = x;
-    const x2 = x * x;
-    if (x2 === 0n) {
-      x = 1n;
-      break;
-    }
-    x = (2n * x + C / x2) / 3n;
-  } while (bigintAbs(x - prev) > 1n);
-
-  // One more iteration to refine
-  {
-    const next = (2n * x + C / (x * x)) / 3n;
-    // Pick the value whose cube is closest to C
-    const diffX = bigintAbs(x * x * x - C);
-    const diffNext = bigintAbs(next * next * next - C);
-    if (diffNext < diffX) x = next;
-  }
-
-  // Reattach the decimal exponent: cbrt(m)·10^k.
-  const root = fromFixedPoint(x, bits, targetPrec);
-  return fromRaw(root.significand, root.exponent + k);
+  // On the result grid, floor(2 cbrt(x)) = floor(cbrt(floor(8x))).
+  // Its low bit decides rounding, including exact ties, without ever
+  // approximating the input on a binary fixed-point grid.
+  const eight = bigintAbs(this.significand) << 3n;
+  const n = scale >= 0 ? eight * pow10(scale) : eight / pow10(-scale);
+  const a = approximateCubeRoot(n, bitLength(n));
+  const twice = a * a * a > n ? a - 1n : a;
+  const root = (twice + 1n) >> 1n;
+  return fromRaw(this.significand < 0n ? -root : root, third + offset);
 };
 
 // ---------- Static methods ----------
@@ -1332,27 +1252,17 @@ BigDecimal.prototype.nthRoot = function (
 
 // ---------- Internal helpers ----------
 
-/**
- * Bit-based seed for cbrt: approximate the integer cube root of `C`
- * (= fp · scale², the Newton target) when Number(C) overflows to Infinity.
- *
- * Extract the top ~51 bits of C, compute cbrt in float64, then scale the
- * result back by 2^(shift/3).
- */
-function cbrtSeed(C: bigint): bigint {
-  const bl = bitLength(C);
-  if (bl <= 1023) {
-    const s = Math.cbrt(Number(C));
-    if (Number.isFinite(s) && s >= 1) return BigInt(Math.floor(s));
-  }
-  // C ≈ lead · 2^shift with lead ~51-bit. cbrt(C) ≈ cbrt(lead) · 2^(shift/3).
-  const shift = bl - 51; // > 0 here
-  const lead = Number(C >> BigInt(shift));
-  let fs = Math.cbrt(lead);
-  const third = Math.floor(shift / 3);
-  const remainder = shift % 3;
-  if (remainder === 1) fs *= 1.2599210498948732; // 2^(1/3)
-  if (remainder === 2) fs *= 1.5874010519681994; // 2^(2/3)
-  const seed = BigInt(Math.round(fs)) << BigInt(third);
-  return seed > 0n ? seed : 1n;
+/** An integer strictly within one unit of the cube root of positive n. */
+function approximateCubeRoot(n: bigint, bits: number): bigint {
+  // The root fits in 42 bits, leaving ample precision for rounding.
+  if (bits <= 126) return BigInt(Math.round(Math.cbrt(Number(n))));
+
+  // Drop 3k low bits. Restoring them gives x = a·2^k within 2^k of
+  // y = cbrt(n), since the integer bounds (a ± 1)^3 still bracket n
+  // after scaling. The high root is at least 2^(k+1), so x >= 2^(2k+1).
+  // One Newton step overshoots by (x-y)^2 (2+y/x)/(3x) < 1.
+  // Floor that step, dividing by a² instead of the full x².
+  const k = Math.floor((bits - 4) / 6);
+  const a = approximateCubeRoot(n >> BigInt(3 * k), bits - 3 * k);
+  return ((a << BigInt(k + 1)) + (n >> BigInt(2 * k)) / (a * a)) / 3n;
 }

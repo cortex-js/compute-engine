@@ -382,6 +382,25 @@
 
 ### Performance
 
+- **High-precision decimal exponentials take about half the time.** At
+  5,000 digits, `BigDecimal.exp()` went from 1.73 to 0.87 ms on V8 and
+  from 2.62 to 1.29 ms on JavaScriptCore. At the same precision, logarithms,
+  arctangents, sines and cosines took 17% to 33% less time.
+
+- **JavaScript can call a helper declared in a block.** A pure local
+  function such as `let shift = x => x + offset` can read a numeric
+  `offset` initialized earlier in the block. Both bindings must stay
+  unchanged. This lets the polynomial example compile the rows of its
+  Sylvester matrix.
+
+- **JavaScript compiles `Dot` of two real matrices.** The product keeps
+  both dimensions, including a single output column. Two lists of points
+  still give one inner product per pair.
+
+- **JavaScript can format binary digits.** For integers `m` and `k`,
+  `String(floor(m / 2^k) % 2)` compiles. This lets the circuit example
+  build a bit string and check it against a pattern containing dashes.
+
 - **JavaScript can call a known function stored in a record.** Given a
   model whose `force` field holds `q => -stiffness*q` with `const stiffness = 2`,
   a function that calls `m.force(3)` can now compile and return `-6`. The
@@ -495,6 +514,13 @@
 
 ### Resolved Issues
 
+- **Decimal logarithms, trigonometric functions and cube roots round
+  once at the requested precision** (CE-3384). At three significant
+  digits, `new BigDecimal(6033).ln(3)` now gives `8.7` instead of `8.71`
+  because the value is just below 8.705. At two digits the cube root of
+  `2.460374999999999999999999999999` now gives `1.3`. The exact
+  midpoint at `2.460375` still gives `1.4`.
+
 - **`BigDecimal.ln()` works at 50,000 digits in JavaScriptCore.** For
   example, `new BigDecimal(7).ln(50000)` previously threw a `RangeError`
   because an intermediate integer was too large.
@@ -550,6 +576,24 @@
   `A = [reverse(r) for r in M]`, `A * A` gave `[[1,4],[9,16]]`, the product of
   each entry, and now gives `[[7,10],[15,22]]`, as `A^2` does. `A * [1, 10]`
   gave `[[1,2],[30,40]]` and now gives `[21,43]`.
+
+- **A long or infinite lazy collection keeps the values of its variables when it
+  is assigned** (CE-3184). With `let k = 3`, the assignment
+  `let r = filter(1..1000000000, c => c > k)` computed every element and ran out
+  of memory. It now stays lazy, and `r[1]` gives `4` at once. After `k = 10`, a
+  filter over `1..oo` read the new `k` and gave `11`; it now gives `4`, as a
+  filter over a short range does. This changes the value of a program that
+  relied on an assigned infinite collection reading later values. A `map` whose
+  function copies a variable to a local (`let m = k`) also keeps the value of
+  the assignment.
+
+- **A field of an object keeps the list that was assigned to it** (CE-3344). An
+  assignment to a field stored a comprehension, `map` or `filter` unevaluated,
+  so the field changed with the variables that it reads. With `u.b = [5, 6]`,
+  after `s.b = [u.b[i] + 1 for i in 1..2]` and `u.b = [100, 200]`, `s.b` gave
+  `[101,201]` and now gives `[6,7]`, as a variable does. A field computed from
+  itself, `t.b = [t.b[i] + 1 for i in 1..2]`, gave an internal error. The same
+  holds for a write to a property of a protocol.
 
 - **A list whose rows are ranges or calls is a matrix in a power** (CE-3377).
   `[1..2, 3..4]^2` gave `[[1,4],[9,16]]`, the square of each entry, and now

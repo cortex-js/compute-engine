@@ -65,6 +65,7 @@ import {
   type Fn,
   type Lowering,
   type Source,
+  localCallSource,
   userBinding,
 } from './lower-context.js';
 import { SCALARIZE_LIMIT } from './passes.js';
@@ -316,7 +317,11 @@ const SLICES = new Set(['Drop', 'Take', 'Rest', 'Most', 'Reverse']);
 const CHUNK_ROWS =
   'the rows of a `Chunk` or a `Partition` read as a list (the result of the program only)';
 
-export function listLowering(cx: Lowering, sums: boolean) {
+export function listLowering(
+  cx: Lowering,
+  sums: boolean,
+  matrixProduct?: (e: Fn, a: V, c: V) => V
+) {
   const { b, type } = cx;
   const op = (name: string) => rowOfOp(cx.rows, name)!.row;
   const integer = (n: number) => b.constant(n, 'integer');
@@ -1777,13 +1782,10 @@ export function listLowering(cx: Lowering, sums: boolean) {
     return out;
   };
 
-  /** `Join` or `ListJoin` of lists of lists, one of them of the lane
-   *  `rows` (CE-1736): the rows of the operands in order; a list of rank 2
-   *  is its rows, and an operand of another shape declines. `undefined`
-   *  when no operand is of the lane, or neither the engine type nor the IR
-   *  binding proves a table: the operands are lowered in an attempt
-   *  (`cx.attempt()`), which is then discarded, so that the other paths
-   *  lower each operand once. */
+  /** Join numeric rows in order when an operand uses the rows lane
+   *  (CE-1736) or a local helper produces a table. Try lowering the
+   *  operands whole. Discard the attempt if they need the ordinary
+   *  flat join so that each operand is evaluated only once. */
   const rowsJoin = (e: Fn): V | undefined => {
     if (!cx.runtimeLengths || cx.interval || cx.bigint || e.nops === 0)
       return undefined;
@@ -1796,13 +1798,21 @@ export function listLowering(cx: Lowering, sums: boolean) {
         x.type.matches('list<list<number>>')
       );
     };
-    if (!e.ops.some(table)) return undefined;
+    const local = e.ops.some(localCallSource);
+    if (!local && !e.ops.some(table)) return undefined;
     // The operand that is not a list of lists of numbers, and the reason.
     let refused: [Expression, string] | undefined;
     const v = cx.attempt(
       () => {
         const vs = e.ops.map((x) => cx.wholeRows(x));
-        if (!vs.some((v) => type(v).lane === 'rows' && cx.rowsElements.has(v)))
+        // Two helpers can produce rows of different fixed widths. Keep
+        // whole rows instead of joining their lengths inside a branch.
+        if (
+          !vs.some((v) => type(v).lane === 'rows' && cx.rowsElements.has(v)) &&
+          !(local && vs.every(
+            (v) => type(v).shape.length === 2 && !cx.tuples.has(v)
+          ))
+        )
           return undefined;
         const rows: V[] = [];
         for (const [i, v] of vs.entries()) {
@@ -2297,12 +2307,16 @@ export function listLowering(cx: Lowering, sums: boolean) {
       const t = type(w);
       if (!isSubLane(t.lane, 'real')) return undefined;
       if (t.shape.length === 1) return 'vector';
-      return t.shape.length === 2 && cx.tuples.get(w) === 1
-        ? 'points'
-        : undefined;
+      if (t.shape.length !== 2) return undefined;
+      // Lists of points broadcast pairwise. A tuple of lists is neither
+      // a list of points nor a matrix, even when all widths agree.
+      if (!cx.tuples.has(w)) return 'matrix';
+      return cx.tuples.get(w) === 1 ? 'points' : undefined;
     };
     const [ku, kv] = [kind(u), kind(v)];
-    if (ku === undefined || kv === undefined)
+    if (matrixProduct && ku === 'matrix' && kv === 'matrix')
+      return matrixProduct(e, u, v);
+    if (!ku || !kv || ku === 'matrix' || kv === 'matrix')
       decline(
         e,
         '`Dot` of other than vectors, points or lists of points of real numbers'
@@ -4888,9 +4902,21 @@ export function listLowering(cx: Lowering, sums: boolean) {
       // other way). The count is reduced modulo the length first, as the
       // interpreter does, so `k + m` stays exact for a count near 2^53.
       const m = int(e, 'Mod', e.nops === 2 ? count(e.ops[1], true) : one, n);
-      return reindexed(e, s, n, (k) =>
-        int(e, 'Mod', int(e, h === 'RotateLeft' ? 'Add' : 'Subtract', k, m), n)
-      );
+      const left = h === 'RotateLeft';
+      return reindexed(e, s, n, (k) => {
+        const j = int(e, left ? 'Add' : 'Subtract', k, m);
+        if (!checks || cx.constant(n) !== undefined) return int(e, 'Mod', j, n);
+        // Both k and the reduced shift are in [0, n). One wrap suffices.
+        return cx.branch(
+          e,
+          left
+            ? cx.apply(e, 'GreaterEqual', [j, n])
+            : cx.apply(e, 'Less', [j, zero]),
+          () => int(e, left ? 'Subtract' : 'Add', j, n),
+          () => j,
+          true
+        )!;
+      });
     }
     decline(e, `the operator ${h} is not supported by the compiler`);
   };

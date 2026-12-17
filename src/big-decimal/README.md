@@ -91,8 +91,10 @@ cost in the Taylor/Newton inner loops — 2–4× faster at identical accuracy (
 the kernel header in `utils.ts` and ROADMAP item 17.1). The fixed-point grid
 also avoids repeated normalization and `BigDecimal` object allocation in inner
 loops. The `toFixedPoint` / `fromFixedPoint` helpers in `transcendentals.ts`
-convert decimal↔binary once at the boundary; the user-facing
-`significand · 10^exponent` representation is unchanged.
+convert decimal↔binary at the boundary. On the way back, truncate the
+magnitude with at least one extra decimal digit, then round once to the
+requested precision with ties away from zero. This rounds the binary
+approximation, whose accuracy still depends on the kernel's guard bits.
 
 ### Square root
 
@@ -108,7 +110,12 @@ selects the requested rounding. Binary fixed-point callers share this kernel.
 
 ### Cube root
 
-Newton iteration on `f(y) = y^3 - fp*scale^2`. The iteration works on the binary grid.
+Scale the magnitude by 10^(-3d) for result exponent d. For this scaled
+radicand R, the integer cube root of floor(8R) is floor(2∛R). Its low bit
+decides whether to round up, even for an exact midpoint. Restore the sign
+after rounding, so ties go away from zero. The integer kernel starts
+with at most 126 bits of the radicand and roughly doubles the width per
+Newton step. One final cube comparison gives the exact integer root.
 
 ### Exponential
 
@@ -118,6 +125,15 @@ terms in order. At higher precision it groups the terms into blocks, reuses
 powers of the reduced argument across blocks, and combines each block using a
 common factorial denominator. This rectangular splitting reduces the number of
 full-width bigint multiplications.
+
+From 5,000 through 200,000 working bits, the reduced exponential uses
+bit-burst evaluation for magnitudes in [2^-36, 4). Smaller arguments
+already have a short Taylor series. Divide the argument by 2^12 and split it into
+successive binary fractions ending at bits 48, 96, 192, and so on.
+Each fraction has roughly twice as many bits as the preceding one but
+requires about half as many Taylor terms. Binary splitting evaluates
+each polynomial with one division. Multiply the exponentials and square
+twelve times. The upper cutoff limits the size of exact intermediates.
 
 ### Natural logarithm
 
@@ -152,7 +168,9 @@ Computed simultaneously via `fpsincos`:
    `cos(2t) = 2*cos^2(t) - 1`
 
 The block method reduces the number of full-width multiplications for a series
-of N terms to O(√N).
+of N terms to O(√N). From 1,600 working bits, a block starting at power
+`t^(2k)` uses `2kd` fewer fractional bits when `|t| < 2^-d`. The outer
+powers absorb this loss. The final block uses full precision.
 
 ### Arctangent
 
@@ -165,8 +183,11 @@ of N terms to O(√N).
    an estimated series length of at least 24 terms, evaluate `atan(t)/t` as a
    polynomial in `t²`. Rectangular splitting shares powers within blocks and
    applies Horner's rule between blocks. This uses O(√N) full-width
-   multiplications for N terms. Smaller series or lower working precisions
-   accumulate terms directly.
+   multiplications for N terms. At 1,600 bits and above, this series and
+   the logarithm correction use the same variable precision as sine and
+   cosine, keeping one extra bit per term because the coefficients lack
+   factorial decay. Smaller series or lower working precisions accumulate
+   terms directly when below the splitting cutoffs.
 
 ### Arcsine / Arccosine
 

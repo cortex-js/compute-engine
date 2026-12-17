@@ -950,12 +950,11 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION', () => {
       'let h = []; let r = [do { if i == 2 { h = Map(x => x + i, Range(1, Infinity)) }; i } for i in 1..3]; ListFrom(Take(h, 2))',
       ['List', 3, 4],
     ],
-    // The callback reads `m` when an element is computed: the later
-    // `m = 50` is read.
+    // The assignment saves `m = 1` with the view.
     [
-      'a variable of the scope of the stored variable is read when an element is computed',
+      'a variable of the scope of the stored variable is read at the assignment',
       'let h = []; let m = 1; for d in [3] { h = Map(x => x + m, Range(1, Infinity)) }; m = 50; ListFrom(Take(h, 2))',
-      ['List', 51, 52],
+      ['List', 2, 3],
     ],
   ];
 
@@ -1027,12 +1026,11 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION: MORE SHAPES', () => {
       'let r: any = 0; for d in [3, 6] { if d == 3 { r = {"a": Map(x => x + d, Range(1, Infinity))} } }; ListFrom(Take(r["a"], 2))',
       ['List', 4, 5],
     ],
-    // The callback reads the local `d` through the activation of the block,
-    // where the assignment has written `2`.
+    // The view holds the value that `d` has before the assignment writes it.
     [
       'a destructuring assignment writes a local that the view reads',
       'let h = []; for i in [1] { let d = 1; (d, h) := (2, Map(x => x + d, Range(1, Infinity))) }; ListFrom(Take(h, 2))',
-      ['List', 3, 4],
+      ['List', 2, 3],
     ],
     [
       'a call of the innermost of two locals that hold a function',
@@ -1056,12 +1054,11 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION: MORE SHAPES', () => {
       'type Box = object{v: any}; let o = Box(v: []); for d in [3, 6] { if d == 3 { o.v = Map(x => x + d, Range(1, Infinity)) } }; ListFrom(Take(o.v, 2))',
       ['List', 4, 5],
     ],
-    // A view stored in a field reads a local of the block through the
-    // activation of the block when an element is computed: `total = 20`.
+    // The last assignment of the field saves `total = 10` with the view.
     [
-      'a field reads a local of the scope of its object when an element is computed',
+      'a field reads a local of the scope of its object at the assignment',
       'type Box = object{v: any}; let r: any = 0; if true { let total = 0; let o = Box(v: []); for i in [1, 2] { o.v = Map(x => x + total, Range(1, Infinity)); total = total + 10 }; r = ListFrom(Take(o.v, 2)) }; r',
-      ['List', 21, 22],
+      ['List', 11, 12],
     ],
     // An alias in an inner scope names the object of `o`: the view reads
     // the `i` of the last iteration, not a discarded one.

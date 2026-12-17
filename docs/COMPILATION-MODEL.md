@@ -2937,6 +2937,12 @@ the interval and the bigint modes decline such an input. With
 `[[1, 4], [2, 5], [3, 6]]`, `MatrixMultiply(M, Transpose(M))` gives
 `[[14, 32], [32, 77]]`, `Map(r ↦ Sum(r), M)` gives `[6, 15]` and
 `Length(M)` gives 2.
+
+On JavaScript, `Dot` of two real matrices uses the same product and
+inner dimension check as `MatrixMultiply`. With the same `M`,
+`Dot(M, [[1], [0], [2]])` gives `[[7], [16]]`. Lists of points still
+pair their elements. For a matrix and a vector use `MatrixMultiply`.
+
 `Transpose`, `ConjugateTranspose`, `MatrixMultiply`, `Trace`, `Rank` and
 `Shape` then compile: `Shape(M)` gives `(2, 3)` (`run()` returns `[2, 3]`)
 and `Rank(M)` gives 2, also for a list of rank 2 whose number of rows is
@@ -3164,6 +3170,13 @@ interpreter writes every digit (`"10000000000000000000000001"`). `String` of a n
 integer compiles only for a literal and for an input of the compiled function,
 and declines for another one: the interpreter writes an exact value as a
 fraction or a radical (`"\(t / 1000)"` is `"2/125"` at `t = 16`).
+
+JavaScript recognizes the integer digit in `String(Floor(m / 2^k) % 2)`
+for integer `m` and `k` even when the remainder has type `real | nan`.
+A right shift preserves the sign for large positions where the power of
+two would overflow. Any negative position gives an even quotient and
+therefore the digit zero. Other computed operands of type `real | nan`
+still need a proof that they can be formatted.
 
 An operation that reads every digit of its operand is different. A double
 beyond `±(2^53 − 1)` (`Number.MAX_SAFE_INTEGER`) is the rounding of the value
@@ -4156,6 +4169,21 @@ a callback through another such parameter preserves its identity. Calls
 with different callbacks specialize separately. A callback chosen at run
 time, a variable holding a function, or a callback that captures a local
 declines.
+
+A direct call of a local helper in JavaScript can use the same lowering
+as `Apply`. The block must initialize the helper once with a pure literal
+with plain parameters and no result annotation. Every use must call it
+with the right number of arguments. In addition to parameters and system
+names, the body can read earlier real or integer locals of the same
+block, each written only at its declaration. For example, with
+`let offset = n + 1` and `let shift = x => x + offset`, the comprehension
+`[shift(k) for k in 1..3]` gives `[6, 7, 8]` at n = 4. Arguments see the
+caller's bindings. The body sees the bindings at the declaration.
+
+When a function joins comprehensions that call local helpers, the
+inferred result can be `list<unknown>`. JavaScript can return numeric
+rows if lowering proves their element types. This does not prove that
+the rows have equal lengths, as a matrix operation may require.
 
 JavaScript also accepts an already constructed nominal record passed
 directly to a user function at a typed parameter. A field declared

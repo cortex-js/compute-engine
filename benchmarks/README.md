@@ -407,7 +407,8 @@ capability:
   Above 5,000 digits the sweep covers only square root and logarithm.
   Use `--ln` for logarithm alone. At 10,000 digits and above this mode
   warms for four calls and rotates the input over nine single-call samples.
-  See [the measurements](big-decimal/DECIMAL-KERNELS.md) for the comparison.
+  See [the kernel measurements](big-decimal/DECIMAL-KERNELS.md) and the
+  [variable precision and bit-burst follow-up](big-decimal/VARIABLE-PRECISION.md).
 - `node --import tsx benchmarks/big-decimal/special-function-layers.ts` times
   `Zeta(1.2)`, `Zeta(3)`, and `Gamma(1/3)` at 50, 200, and 1,000 digits. It
   reports median milliseconds for the direct kernel, repeated `.N()` on
@@ -559,6 +560,13 @@ these timings do not measure GPU execution.
 node --import tsx benchmarks/codegen-samples.mjs /path/to/baseline /path/to/candidate
 ```
 
+## Frame preparation
+
+[Frame motion](frame/README.md) compares ordinary JS with an experimental
+split of optimized IR on six Tycho documents. Run the controls with
+`node --import tsx benchmarks/frame/check.mjs`. The document capture and
+timings require the shared lock.
+
 ## Numeric selection fusion
 
 `numeric-selection.mjs` compares the 200² Game of Life rule between two source
@@ -573,6 +581,27 @@ hold the shared-box lock and verify that competing tests are absent.
 node --import tsx benchmarks/numeric-selection.mjs BASELINE_ROOT CANDIDATE_ROOT --check
 node --import tsx benchmarks/numeric-selection.mjs BASELINE_ROOT CANDIDATE_ROOT
 ```
+
+## JavaScript compiler kernels
+
+`compiler-kernels.mjs` compares two source checkouts on Cartesian grids,
+paired samples, dense products and list consumers. Run it with the Life
+benchmark above under the shared box lock, without competing tests.
+Add `--check` to verify both checkouts against direct JavaScript calculations
+without timing. Both roots need dependencies installed.
+
+```bash
+node --import tsx benchmarks/compiler-kernels.mjs BASELINE_ROOT CANDIDATE_ROOT
+```
+
+The harness uses JavaScript numbers, three warmup rounds and nine measured
+rounds with alternating order. `before` and `after` are median microseconds
+per public call. The ratio is baseline time divided by candidate time.
+Grid and paired calls reuse output buffers. Products and list results
+include allocation. Compilation and the first call are outside timing.
+`chars` counts the emitted code and one-time preamble, excluding any loop
+generated later for a grid. The paired samples, small products and rotated
+neighbors serve as controls.
 
 ## Evaluation lifetimes (`evaluation-lifetimes.mjs`)
 

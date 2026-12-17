@@ -526,12 +526,8 @@ function addWord(t: Trie, w: string) {
   if not t.terminal[last(path)] {
     t.terminal = replaceAt(t.terminal, last(path), true)
     // Each node on the path has one more word below it.
-    // workaround (CE-3344): a comprehension stored in a field stays lazy and reads the
-    // field it replaces (each read runs it again), so list it.
-    t.below = listFrom([
-      t.below[i] + 1 if i in path else t.below[i]
-      for i in 1..length(t.below)
-    ])
+    t.below =
+      [t.below[i] + 1 if i in path else t.below[i] for i in 1..length(t.below)]
   }
 }
 

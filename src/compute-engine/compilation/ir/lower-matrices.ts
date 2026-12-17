@@ -544,16 +544,49 @@ export function matrixLowering(
         a = cx.asMatrix(e, kernel(e, a))!;
       }
     }
+    return productOf(e, a, c);
+  };
+
+  /** The operands have already been lowered, including for matrix Dot. */
+  const productOf = (e: Fn, a: V, c: V): V => {
     const [sa, sc] = [type(a).shape, type(c).shape];
     if (sa.length === 0 || sc.length === 0)
       decline(e, '`MatrixMultiply` of a scalar');
     const [ka, kc] = [length(sa[sa.length - 1]), length(sc[0])];
     const [ca, cc] = [cx.constant(ka), cx.constant(kc)];
     if (ca !== undefined && cc !== undefined && ca !== cc)
-      decline(e, '`MatrixMultiply` of operands of two inner lengths');
+      decline(
+        e,
+        e.operator === 'Dot'
+          ? '`Dot` of matrices of two inner lengths'
+          : '`MatrixMultiply` of operands of two inner lengths'
+      );
     // A constant inner length, when there is one, so that a short sum is
     // written out.
     const k = ca !== undefined ? ka : kc;
+    // The JavaScript kernel accumulates eight columns of a dense product
+    // at a time. Keep short, unrolled dots and dynamic shape checks here.
+    if (
+      checks &&
+      e.operator === 'MatrixMultiply' &&
+      sa.length === 2 &&
+      sc.length === 2 &&
+      typeof sa[0] === 'number' && typeof sa[1] === 'number' &&
+      typeof sc[0] === 'number' && typeof sc[1] === 'number' &&
+      sa[1] > 16 && sc[1] >= 8 &&
+      Math.max(sa[0], sa[1], sc[1]) < 2 ** 32
+    ) {
+      const m = integer(sa[0]);
+      const n = integer(sc[1]);
+      return kernelMatrix(
+        e,
+        'rows.product',
+        [a, c, m, k, n],
+        m,
+        n,
+        type(a).lane === 'integer' && type(c).lane === 'integer' ? 'integer' : 'real'
+      );
+    }
     // The check of inner lengths that are not proved equal (`agree()`): the
     // interpreter's value of other lengths is `incompatible-dimensions`.
     const zero = agree(ka, kc);
@@ -904,5 +937,5 @@ export function matrixLowering(
     return cx.apply(e, op('mpower'), [m, exponent(e)]);
   };
 
-  return { matrix, decomposition, elementwise, kernelMatrix };
+  return { matrix, productOf, decomposition, elementwise, kernelMatrix };
 }

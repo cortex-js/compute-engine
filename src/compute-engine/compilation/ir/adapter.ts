@@ -63,6 +63,7 @@ import { Decline, UntypedInputs } from './lower-context.js';
 import { compileSlice, type Extension, type Warning } from './index.js';
 import {
   arrayNote,
+  axisGrid,
   readAssigned,
   runtimeOf,
   writeAssigned,
@@ -873,9 +874,18 @@ function compileIr(
       setReconstructionDigits(previous);
     }
   };
+  const grid =
+    mode === 'strict' &&
+    assigns.length === 0 &&
+    Object.keys(vars).length === 0 &&
+    !testExtension
+      ? axisGrid(p)
+      : undefined;
   result.broadcast = (inputs, opts) =>
     inFrame(() =>
-      broadcastNumbers(f, batchPlan, inputs, opts, result.broadcastOutputs)
+      broadcastNumbers(
+        f, batchPlan, inputs, opts, result.broadcastOutputs, undefined, grid
+      )
     );
   const engine = expr.engine;
   const asyncSpec: BroadcastAsyncSpec = {

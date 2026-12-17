@@ -150,8 +150,12 @@ describe('merged: one loop, the interpreter’s value', () => {
   test('two reductions share a filter without building the filtered list', () => {
     const r = check(['Add', ['Sum', POSITIVE], ['Max', POSITIVE]]);
     expect(r.code).not.toContain('.push(');
-    expect(count(r.code, /0 < _\.P\[/g)).toBe(1);
-    expect(count(r.code, /\bif \(\w+\[\w+\]\)/g)).toBe(1);
+    expect(r.code).not.toContain('new Array(');
+    expect(count(r.code, /_\.P\[/g)).toBe(1);
+    expect(count(r.code, /0 < /g)).toBe(1);
+    expect(r.code).toMatch(
+      /const (v\d+) = _\.P\[\w+\];[\s\S]*if \(\(0 < \1\)\)/
+    );
   });
 
   test('a build with a loop in its body, written twice', () => {

@@ -386,3 +386,47 @@ describe('broadcastAsync() of the profile ir with a pool', () => {
     );
   }, 30_000);
 });
+
+test('a Cartesian grid evaluates each axis once per coordinate', () => {
+  const r = ir(['Multiply', ['Sin', 'x'], ['Cos', 'y']]);
+  const grid = { layout: 'grid' } as const;
+  const sin = Math.sin;
+  const cos = Math.cos;
+  let s = 0;
+  let c = 0;
+  try {
+    Math.sin = (x) => { s++; return sin(x); };
+    Math.cos = (x) => { c++; return cos(x); };
+    const out = new Float64Array(xs.length * ys.length);
+    out.set(ys);
+    const y = out.subarray(0, ys.length);
+    expect(r.broadcast!({ x: xs, y }, { ...grid, out })).toBe(out);
+    expect([s, c]).toEqual([xs.length, ys.length]);
+    expect(Array.from(out)).toEqual(
+      Array.from(ys).flatMap((b) => Array.from(xs, (a) => sin(a) * cos(b)))
+    );
+    expect(Array.from(r.broadcast!({ y: ys, x: xs }, grid))).toEqual(
+      Array.from(xs).flatMap((a) => Array.from(ys, (b) => sin(a) * cos(b)))
+    );
+    expect(r.broadcast!({ x: xs, y: new Float64Array() }, grid)).toHaveLength(0);
+    expect([s, c]).toEqual([2 * xs.length, 2 * ys.length]);
+    expect(Array.from(r.broadcast!({ x: xs, y: xs }))).toEqual(
+      Array.from(xs, (a) => sin(a) * cos(a))
+    );
+  } finally {
+    Math.sin = sin;
+    Math.cos = cos;
+  }
+});
+
+test('a conditional grid does not speculate an unused axis expression', () => {
+  const r = ir(['If', ['Less', 'x', 0], ['Exp', 'y'], 0]);
+  const exp = Math.exp;
+  try {
+    Math.exp = () => { throw new Error('unused branch'); };
+    expect(Array.from(r.broadcast!({ x: xs.slice(1), y: ys }, { layout: 'grid' })))
+      .toEqual([0, 0, 0, 0, 0, 0]);
+  } finally {
+    Math.exp = exp;
+  }
+});
