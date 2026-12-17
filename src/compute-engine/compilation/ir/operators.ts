@@ -721,6 +721,11 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // `expected-square-matrix`. The kernels below read it, so that the check
   // runs before them.
   row(undefined,      2,          [[[I, I], I, 'rows.order']], { ...list, effect: 'may-fail' }),
+  // The first index of a sum of points that is the value of a function of a
+  // declared point result (`pointResults` of `lower-context.ts`), read by its
+  // loop: a `RangeError` where the range from the first to the second operand
+  // has no term, the interpreter's `incompatible-type`.
+  row(undefined,      2,          [[[I, I], I, 'range.first']], { ...list, effect: 'may-fail' }),
   // The inverse and the power by an integer of a square matrix of the lane
   // `rows` of the order read last (`matrix-runtime.ts`): rows of reals of
   // that order.

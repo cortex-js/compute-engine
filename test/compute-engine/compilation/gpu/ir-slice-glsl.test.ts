@@ -95,6 +95,8 @@ describe('IR slice: GLSL text', () => {
       'rows.adjugate', 'rows.cholesky', 'rows.lu', 'rows.qr', 'rows.svd',
       'rows.singular', 'rows.slice', 'rows.rank', 'rows.norm',
       'rows.frobenius', 'rows.rowreduce', 'rows.symmetric', 'rows.diagonal',
+      // The checked first index of a sum of points.
+      'range.first',
       // The exact functions of integers.
       'integersqrt', 'sigma1', 'nextprime', 'nextprimek', 'lucas', 'catalan',
       'subfactorial', 'bell', 'npartition', 'stirling', 'eulerian', 'jacobi',

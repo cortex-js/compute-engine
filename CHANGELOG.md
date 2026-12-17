@@ -355,6 +355,13 @@
 
 ### Performance
 
+- **JavaScript now compiles a sum of points in a function over a range that can
+  be empty** (CE-3202), when the function declares a point result. With
+  `f: (integer) -> tuple<number, number>`, `f(n) = Sum((j, 2j), j, 1, n)` gives
+  `[3, 6]` at 2. At 0, where the interpreter gives an error, the compiled call
+  throws. A parameter declared `integer<1..>` also makes the sum compile, with
+  any result type.
+
 - **Build a set from repeated values without listing every copy.** In
   the interpreter and compiled JavaScript, `SetFrom(Repeat(0, 1000000))`
   needs just one zero. This also works for one-dimensional `Zeros` and

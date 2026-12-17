@@ -738,6 +738,14 @@ export type Lowering = {
    *  for that type, `x is T` of it is decided by that IR type (CE-1652,
    *  step 4b). */
   readonly heldParams: Set<V>;
+  /** The lower bound that the declared type of an integer parameter states
+   *  (`n: integer<1..>`). */
+  readonly leastValues: Map<V, number>;
+  /** The `Sum` nodes whose value is the value of a function whose declared
+   *  result is a point (`lower-functions.ts`). Over a range of no term the
+   *  interpreter's value of the call is an error, so the loop can throw.
+   *  JavaScript only. */
+  readonly pointResults: WeakSet<object>;
   /** A minimum or maximum of integers, possibly NaN on an empty list. */
   readonly integerExtrema: Set<V>;
   /** Proven numeric list parameters in a fresh copy of a function

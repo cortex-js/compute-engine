@@ -12,7 +12,7 @@ import {
   isString,
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
-import { isSubtype } from '../../../common/type/subtype.js';
+import { asNumericRange, isSubtype } from '../../../common/type/subtype.js';
 import type { Expression } from '../../global-types.js';
 import {
   collectionElementType,
@@ -940,21 +940,39 @@ export function listLowering(cx: Lowering, sums: boolean) {
     const written = writtenOut(e, r, init, lo, hi, term, false, listTerm);
     if (written !== undefined) return written;
     const run = () => {
-      const v = accumulate(e, r, init, lo, hi, term, listTerm);
+      // A sum that is the value of a function of a declared point result:
+      // over a range of no term the call is an error, so the first index
+      // throws there, before the loop.
+      const [a, z] = [cx.constant(lo), cx.constant(hi)];
+      // The least value of the upper bound that a type states
+      // (`integer<1..>`): the declared type of a parameter, or its static
+      // type.
+      const least =
+        cx.leastValues.get(hi) ??
+        asNumericRange(limits.ops[2].type.type)?.lower;
+      const held =
+        a !== undefined &&
+        (z !== undefined
+          ? a <= z
+          : (a <= 0 && cx.nonnegative(hi)) ||
+            (least !== undefined && a <= Math.floor(least)));
+      const checked = !held && cx.pointResults.has(e);
+      const first = checked
+        ? b.op('range.first', [lo, hi], scalarType('integer'))
+        : lo;
+      const v = accumulate(e, r, init, first, hi, term, listTerm);
       const n = type(v).shape[0];
       // Over a range with no term, the interpreter's value is a list of the
       // identity only when the static type of the sum states its length
       // (`emptyBigOpValue()`), and the identity (a number) otherwise. A
       // range from a constant at most 0 to a value proved `>= 0` (a
-      // `Length`) holds a term.
-      const [a, z] = [cx.constant(lo), cx.constant(hi)];
+      // `Length`) holds a term, and so does one to a value whose type has a
+      // lower bound at least the constant.
       const empty = emptyBigOpValue(e, e.operator as 'Sum' | 'Product');
-      const held =
-        a !== undefined &&
-        (z !== undefined ? a <= z : a <= 0 && cx.nonnegative(hi));
       if (
         n !== undefined &&
         !held &&
+        !checked &&
         !(isFunction(empty, 'List') && empty.nops === n)
       )
         decline(

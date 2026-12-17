@@ -486,6 +486,7 @@ export const JS: Syntax = deepFreeze({
     'rows.record': '$0',
     'rows.agree': { text: '_agree($0, $1)', helpers: ['_agree'] },
     'rows.square': { text: '_square($0, $1)', helpers: ['_square'] },
+    'range.first': { text: '_first($0, $1)', helpers: ['_first'] },
     'rows.order': { text: '_order($0, $1)', helpers: ['_order'] },
     'rows.get': '$0[$1][$2]',
     'rows.get.int': '$0[$1][$2]',
@@ -742,6 +743,8 @@ export const JS: Syntax = deepFreeze({
       'const _nonempty = (n) => { if (n === 0) throw new RangeError("Transform requires nonempty input"); return n; };',
     _order:
       'const _order = (a, b) => { if (a !== b) throw new RangeError(`expected-square-matrix: a matrix of ${a} rows and ${b} columns`); return a; };',
+    _first:
+      'const _first = (a, z) => { if (!(a <= z)) throw new RangeError("incompatible-type: a sum of points over a range of no term is a number"); return a; };',
     _extent:
       'const _extent = (n) => { if (!(n >= 1)) throw new RangeError(`expected-positive-integer: a matrix of ${n} rows or columns`); return n; };',
     // `At(At(g, i), j)` of a list of rows whose lengths can differ: NaN

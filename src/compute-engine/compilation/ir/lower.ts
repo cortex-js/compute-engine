@@ -9962,6 +9962,8 @@ function lowerOnce(
     rowsParams,
     root,
     heldParams: new Set<V>(),
+    leastValues: new Map<V, number>(),
+    pointResults: new WeakSet(),
     integerExtrema: new Set<V>(),
     handlerLists: new WeakSet(),
     handled,

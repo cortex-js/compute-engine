@@ -2191,6 +2191,14 @@ integer upper bound that `nonnegative()` proves `>= 0` (a `Length`) has a term:
 `Sum(i X, Limits(i, 0, Length(X)))` compiles, and
 `Sum(i X, Limits(i, 1, Length(X)))` declines (no term when `X` is empty). A real
 upper bound is lowered through `Floor`, which `nonnegative()` does not prove.
+Two declarations also settle the shape (CE-3202). A range from a constant to an
+integer parameter whose declared type has a lower bound at least that constant
+(`n: integer<1..>`, `leastValues`) has a term. And on JavaScript, a sum that is
+the value of a function whose declared result is a tuple (`pointResults`: the
+body, the last statement of a `Block`, a branch of `If` or `Which`) compiles over
+any range: where it has no term, the interpreter's value of the call is an
+`incompatible-type` error, and the operation `range.first`, which gives the loop
+its first index, throws a `RangeError`.
 Past the `iterationBudget` a list sum is a list of NaN (a tuple sum, a tuple of
 NaN). A list of a run-time length declines on GLSL, and a selection at each
 position (`Which` of a list condition) declines in the interval mode, as

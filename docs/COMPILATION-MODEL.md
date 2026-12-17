@@ -1622,7 +1622,12 @@ or a list declines where an operator reads it with no test:
   terms are added element by element and the sum compiles
   (`compilation/ir/README.md`, "Lists", CE-1470); so are terms that are
   tuples or lists of tuples (`Sum(P_k·k, k, 1, 4)` with
-  `P: list<tuple<real, real>>`, CE-1568);
+  `P: list<tuple<real, real>>`, CE-1568). In a function, a declaration settles
+  the shape (CE-3202). Declare `f(n) = Sum((j, 2j), j, 1, n)` as
+  `(integer) -> tuple<number, number>`: `f(2)` is `[3, 6]` on JavaScript, and
+  `f(0)` throws, where the interpreter gives an `incompatible-type` error. Or
+  declare the parameter `n: integer<1..>`: the range then has a term. With the
+  result `number | tuple<number, number>` and `n: integer`, `f(n)` declines;
 - a fold of a list of points of unknown length (`Sum(L)` with
   `L: list<tuple<real, real>>` gives 0 when empty and a point otherwise).
   On JavaScript a positive stated length such as `list<tuple<real, real>^3>`

@@ -28,7 +28,11 @@ import type {
   TypeString,
 } from '../../../common/type/types.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
-import { cannotHoldAList, isSubtype } from '../../../common/type/subtype.js';
+import {
+  asNumericRange,
+  cannotHoldAList,
+  isSubtype,
+} from '../../../common/type/subtype.js';
 import { resolveTypeAlias } from '../../../common/type/utils.js';
 import type {
   BoxedValueDefinition,
@@ -566,6 +570,19 @@ function declaredHolds(r: Type, t: FieldType): boolean {
     (kind === 'list' ? `list<(${scalar})${width}>` : scalar) as TypeString,
     r
   );
+}
+
+/** The expressions whose value is the value of `x`, through the last
+ *  statement of a `Block`, a `Typed` and the branches of an `If` or a
+ *  `Which`. */
+function resultsOf(x: Expression): Expression[] {
+  if (!isFunction(x)) return [x];
+  if (x.operator === 'Block' && x.nops > 0) return resultsOf(x.ops[x.nops - 1]);
+  if (x.operator === 'Typed') return resultsOf(x.ops[0]);
+  if (x.operator === 'If') return x.ops.slice(1).flatMap(resultsOf);
+  if (x.operator === 'Which')
+    return x.ops.filter((_, i) => i % 2 === 1).flatMap(resultsOf);
+  return [x];
 }
 
 /** The number of elements of the tuple type `t` when each is loose or a
@@ -2715,6 +2732,11 @@ export function functionLowering(
       if (paramType.lane === 'string' && paramType.shape.length === 0)
         cx.mayHoldKnown(v);
       if ('tuple' in t && t.tuple !== undefined) cx.tuples.set(v, t.tuple);
+      if (paramType.lane === 'integer' && paramType.shape.length === 0) {
+        const range = sig.declaredTypes[i];
+        const least = range && asNumericRange(range)?.lower;
+        if (least !== undefined) cx.leastValues.set(v, least);
+      }
       if (t.lane === 'rows') cx.rowsParams.add(v);
       // A list, a tuple or a record: the `Listed` of the argument of the
       // first call, which a later call must cover (`call()`).
@@ -2905,6 +2927,14 @@ export function functionLowering(
         // through Typed, Block and If. The result check below requires
         // a single present value of the declared alias.
         const cell = result?.lane === 'held' ? treeCell(result) : undefined;
+        if (
+          javascript &&
+          !sig.inferredResult &&
+          typeof r === 'object' &&
+          r.kind === 'tuple'
+        )
+          for (const x of resultsOf(literal.ops[0]))
+            if (isFunction(x, 'Sum')) cx.pointResults.add(x);
         const made =
           grid !== undefined
             ? cx.wholeRows(literal.ops[0])
