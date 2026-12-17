@@ -2,6 +2,12 @@
 
 ### Behavior Changes
 
+- **Jacobians take literal formulas.** With `let g = [x*y, x+y]`,
+  `jacobianMatrix(g, [x,y])` gives the gradient `[0,0]`. Use
+  `jacobianMatrix(evaluate(g), [x,y])` for the matrix `[[y,x],[1,1]]`.
+  A pipe supplies the topic value even when the stage is a bare
+  `jacobianMatrix`, `D` or `series`.
+
 - **`BigDecimal.sqrt()` rounds once at the requested precision.** At two
   significant digits the square root of `1.822499999999999999999999999999999999`
   used to round to `1.4` and now rounds to `1.3`. The exact halfway case

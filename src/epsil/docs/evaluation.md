@@ -308,7 +308,7 @@ let r = Rule(x, x + 1)
 // ➔ (Rule(x, 7 + 1), 64)
 ```
 
-`D`, `integrate`, `limit` and `series` take the **formula as written**.
+`D`, `integrate`, `limit`, `series` and `jacobianMatrix` take the **formula as written**.
 A name in the formula stands for that symbol, even if it has a value.
 Use `evaluate` on just the part whose value you want.
 Here the first derivative keeps both symbols,
@@ -338,6 +338,12 @@ such as `polynomialDegree` is a name. With `let v = x`, `D(x^3, v)` gives
 `0`. Write `D(x^3, Evaluate(v))` for `3x^2`. The request runs before the
 variable is bound and must yield a symbol. In an order specification,
 write `D(x^3, [Evaluate(v), 2])` for `6x`.
+
+With `let g = [x*y, x+y]`, the gradient `jacobianMatrix(g, [x,y])`
+is `[0,0]` because neither variable occurs in the name `g`.
+Use `jacobianMatrix(evaluate(g), [x,y])` for the matrix
+`[[y,x],[1,1]]`. The pipe `g |> jacobianMatrix` also supplies the value.
+A named function supplies its body and its declared parameter order.
 
 The same rule applies to variable lists in `solve`, `nSolve` and
 `jacobianMatrix`. With `let vs = [y, x]`, bare `vs` names a single

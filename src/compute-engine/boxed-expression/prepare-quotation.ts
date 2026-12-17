@@ -5,6 +5,7 @@ import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { CancellationError } from '../../common/interruptible.js';
 import { isFunction, isSymbol } from './type-guards.js';
+import { isVariableRequest, variableNames } from './operand-evaluation.js';
 import { awaitedOperandOptions } from './utils.js';
 import {
   formulaBinder,
@@ -109,6 +110,25 @@ function* formulaParts(
   if (!call || !bind) return bounds ? yield* bounds(ops) : ops;
   const args = [...ops];
   args[0] = yield* syntaxRequests(ops[0], 'construct', call);
+  if (call.operator === 'JacobianMatrix' && args.length === 2) {
+    const vars = args[1];
+    const names: Expression[] = [];
+    for (const item of isFunction(vars, 'List') ? vars.ops : [vars]) {
+      if (!isVariableRequest(item)) {
+        names.push(item);
+        continue;
+      }
+      const spread = isFunction(item, 'Spread');
+      const value = spread
+        ? yield requestOperand(call, item.op1)
+        : yield* syntaxRequests(item, 'construct', call);
+      const resolved = variableNames(value, spread);
+      if ('error' in resolved) return resolved.error;
+      names.push(...resolved.variables);
+    }
+    args[1] = call.engine.function('List', names, { form: 'raw' });
+    return bind(args);
+  }
   // A function supplied by an escape already binds its parameter.
   // In Limit(function, point, direction) the point is then a value.
   for (const i of formulaSpecs(call.operator, args)) {

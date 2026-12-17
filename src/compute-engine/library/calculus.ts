@@ -1,9 +1,5 @@
 import { formulaEvaluation } from '../boxed-expression/prepare-quotation.js';
-import { pendingFormula } from '../boxed-expression/quotation.js';
-import {
-  isVariableRequest,
-  requestedVariables,
-} from '../boxed-expression/operand-evaluation.js';
+import { hasQuotationRequests, pendingFormula } from '../boxed-expression/quotation.js';
 import { describeType } from '../boxed-expression/operand-descriptor.js';
 import { integrateBooleRegion } from './boole-integrate.js';
 import { appliedLiteralResultType } from '../boxed-expression/call-result-type.js';
@@ -8738,8 +8734,10 @@ volumes
         'gradient case: the result is the flat vector [∂f/∂x₁, …, ∂f/∂xₙ].',
         '`variables` is a list of symbols and may be omitted, in which case the',
         'free variables of `fs` are used, in lexicographic order.',
-        'A name in the variables position is literal. Use `Evaluate(vs)`',
-        'for a stored list, or `[x, Evaluate(v)]` for a computed column.',
+        'Formulas and variable names are literal. Use `Evaluate(fs)` for a',
+        'stored system or `ReleaseHold(h)` to splice a held formula.',
+        'Use `Evaluate(vs)` for a stored list of columns or `[x, Evaluate(v)]`',
+        'for a computed column.',
       ],
       examples: [
         'JacobianMatrix([x^2 * y, x + z], [x, y, z])',
@@ -8770,23 +8768,10 @@ volumes
       // gradient vector. Reported from the operand's *shape*, which is
       // available before evaluation; the element type is left to the value.
       //
-      // "System or gradient?" is a question about what the operand DENOTES,
-      // not about its syntax: a user function `F` that returns a list is a
-      // system, so `Determinant(JacobianMatrix(F(x, y, z)))` must type-check.
-      // The expressions-shape handler answered it by canonicalizing the
-      // operand and reducing it to a `List`, which a type derivation may not
-      // do — canonicalizing writes engine state. The two channels below
-      // answer the same question without it: a literal list, or a function
-      // literal whose body is one, is a system by STRUCTURE; otherwise the
-      // type of what the operand denotes decides — a list makes it a system,
-      // a scalar number the gradient case. What neither decides is
-      // `matrix | vector`, the union of the two results that the evaluate
-      // handler can give: a function that is not defined yet can still be
-      // defined as a system before the evaluation, so
-      // `Determinant(JacobianMatrix(G, [x, y]))` is valid and the
-      // determinant checks the value when it is evaluated. The type `value`
-      // would make it an error, since `Determinant` refuses a `value`
-      // operand at its `matrix` parameter.
+      // A list literal or a list-returning call supplies rows. A named
+      // function supplies its body. A data name is a scalar formula even
+      // when its stored value is a list. Keep both shapes possible until
+      // an unknown function or an explicit request is resolved.
       type: ([fs], context) => {
         if (!fs) return undefined;
         const structure = fs.structureOf?.();
@@ -8796,6 +8781,11 @@ volumes
             structure.body.kind === 'list-literal')
         )
           return BoxedType.forResult('matrix', context.engine._typeResolver);
+        // Pending requests run in the caller. Looking up their arguments
+        // here could read a global instead of a parameter of the same name.
+        if (structure?.kind === 'application' &&
+            (structure.head === 'Evaluate' || structure.head === 'ReleaseHold'))
+          return BoxedType.forResult('matrix | vector', context.engine._typeResolver);
         const denoted = heldDenotedType(context, fs);
         if (isSubtype(denoted, JACOBIAN_LIST_SHAPE_TYPE))
           return BoxedType.forResult('matrix', context.engine._typeResolver);
@@ -8823,7 +8813,7 @@ volumes
         return ce._fn('JacobianMatrix', [fs, ...ops.slice(1)]);
       },
 
-      evaluate: (ops, { engine: ce }) => {
+      ...formulaEvaluation((ops, { engine: ce }) => {
         let target = ops[0]?.canonical;
         if (target === undefined || !target.isValid) return undefined;
 
@@ -8848,18 +8838,9 @@ volumes
           }
         }
 
-        // "System or gradient?" must be decided on what the operand *denotes*,
-        // not on its syntax. `JacobianMatrix(F(x,y,z), …)` for a user-defined
-        // `F` returning a list is a system; a purely syntactic `List` check
-        // took the gradient path and produced the TRANSPOSE — invisible to a
-        // determinant test, since det A = det Aᵀ. A `let`-bound list went
-        // inert for the same reason.
-        if (!isFunction(target, 'List')) {
-          // Resolve to a `List` WITHOUT substituting scalar values — the
-          // differentiation variables must survive (see `resolveToList`). A
-          // syntactic `List` check alone typed `JacobianMatrix(F(x,y,z), …)`
-          // for a list-returning `F` as the TRANSPOSE — invisible to a
-          // determinant test, since det A = det Aᵀ.
+        // Inline a call that returns a system before choosing the row
+        // orientation. A literal data name never supplies a stored list.
+        if (isFunction(target) && target.operator !== 'List') {
           const reduced = resolveToList(target);
           if (isFunction(reduced, 'List')) target = reduced;
         }
@@ -8870,10 +8851,14 @@ volumes
         let fs = isFunction(target, 'List') ? [...target.ops] : [target];
         if (fs.length === 0) return undefined;
 
-        // Runtime gate (the static type cannot refute these): every entry must
-        // be a scalar expression, not a nested collection.
-        if (fs.some((f) => !f.isValid || f.isCollection === true))
-          return undefined;
+        // D constructs a fresh quotation for each cell. Decline a row
+        // with escape syntax inserted by a splice so it cannot run again.
+        for (const f of fs) {
+          if (!f.isValid || (!isSymbol(f) && f.isCollection === true) ||
+              hasQuotationRequests(f) ||
+              callsImpureHostOperator(f, new Set(formulaSymbols(f))))
+            return undefined;
+        }
 
         // Variables: the explicit list; else a bare function's parameters (in
         // declared order); else the free variables of `fs`, lexicographically.
@@ -8883,15 +8868,9 @@ volumes
           const items = isFunction(varsOp, 'List') ? varsOp.ops : [varsOp];
           names = [];
           for (const item of items) {
-            if (isVariableRequest(item)) {
-              const resolved = requestedVariables(item);
-              if ('error' in resolved) return resolved.error;
-              for (const v of resolved.variables) names.push(v.symbol);
-            } else {
-              const name = sym(item.canonical);
-              if (name === undefined) return undefined;
-              names.push(name);
-            }
+            const name = sym(item.canonical);
+            if (name === undefined) return undefined;
+            names.push(name);
           }
           // Rename a bare function's parameters to the given variables.
           if (paramDefault) {
@@ -8920,31 +8899,20 @@ volumes
         } else if (paramDefault) {
           names = paramDefault;
         } else {
-          const free = new Set<string>();
-          for (const f of fs) for (const n of f.unknowns) free.add(n);
-          // Lexicographic, so the column order is predictable and stable.
-          names = [...free].sort();
+          names = implicitVariableCandidatesAsWritten(...fs);
         }
         if (names.length === 0) return undefined;
 
-        // A differentiation variable that ALSO carries a global value (`x := 5`
-        // then differentiate w.r.t. `x`) is a bound variable: evaluating
-        // `D(x²y, x)` must differentiate, not substitute `5`. Shield the
-        // differentiation variables' values for the whole computation (the
-        // shared binder helper), leaving the result symbolic in them.
+        // D owns the symbolic value shield for each prepared row.
         const row = (f: Expression): Expression[] =>
           names.map((n) => ce.function('D', [f, ce.symbol(n)]).evaluate());
 
-        return withValueShield(ce, names, () => {
-          // Gradient: a flat vector, directly usable as one. A system: a
-          // matrix, which `Determinant` accepts when it is square.
-          if (!isSystem) return ce.function('List', row(fs[0]));
-          return ce.function(
-            'List',
-            fs.map((f) => ce.function('List', row(f)))
-          );
-        });
-      },
+        if (!isSystem) return ce.function('List', row(fs[0]));
+        return ce.function(
+          'List',
+          fs.map((f) => ce.function('List', row(f)))
+        );
+      }),
     },
 
     CircularIntegrate: {

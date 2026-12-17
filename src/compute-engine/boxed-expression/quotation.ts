@@ -2,7 +2,7 @@ import type { Expression, FunctionInterface } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { flatLimitsSpan } from './binding-sites.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
-import { isForcedOperand, pendingFormula, quotationOperator } from './operand-evaluation.js';
+import { isForcedOperand, isVariableRequest, pendingFormula, quotationOperator } from './operand-evaluation.js';
 
 // A host-supplied quotation is data, even when its contents resemble source.
 const constructed = new WeakSet<Expression>();
@@ -57,10 +57,10 @@ export function isQuotedOperand(head: string, index: number): boolean {
 }
 
 type Call = Expression & FunctionInterface;
-export type FormulaHead = 'D' | 'Integrate' | 'Limit' | 'Series';
+export type FormulaHead = 'D' | 'Integrate' | 'Limit' | 'Series' | 'JacobianMatrix';
 
 export function isFormulaHead(head: string): head is FormulaHead {
-  return head === 'D' || head === 'Integrate' || head === 'Limit' || head === 'Series';
+  return head === 'D' || head === 'Integrate' || head === 'Limit' || head === 'Series' || head === 'JacobianMatrix';
 }
 
 type Visit = (i: number) => boolean | 'bounds';
@@ -238,6 +238,19 @@ export function rewriteQuotedOperand(
     // literal escape syntax, which does not become a new request.
     if (!qualified && expr.isCanonical && !pendingFormula(expr)) return operand;
     if (index > (qualified ? 1 : 0)) {
+      if (head === 'JacobianMatrix') {
+        const map = (item: Expression) => {
+          if (!isVariableRequest(item) || !isFunction(item)) return item;
+          if (item.operator !== 'Spread') return rewrite(item);
+          const value = rewriteValue(item.op1);
+          return value === item.op1 ? item : item.engine.function('Spread', [value], { form: 'raw' });
+        };
+        if (!isFunction(operand, 'List')) return map(operand);
+        const args = operand.ops.map(map);
+        return args.every((arg, i) => arg === operand.ops[i])
+          ? operand
+          : expr.engine.function('List', args, { form: 'raw' });
+      }
       const request = formulaNameRequest(head, operand);
       if (request === operand) return rewrite(operand);
       if (!isFormulaClause(head, operand)) return operand;
@@ -300,6 +313,7 @@ function quotationHeadAt(expr: Expression, index: number): string | undefined {
     case 'Hold':
     case 'IsSame':
     case 'D':
+    case 'JacobianMatrix':
       break;
     case 'Rule':
     case 'ReplaceAll':
@@ -341,7 +355,7 @@ export { deferFormula, formulaBinder, pendingFormula } from './operand-evaluatio
 export function isFormulaClause(head: string, spec: Expression): spec is Call {
   if (!isFunction(spec) || !spec.nops) return false;
   if (head === 'Limit') return spec.operator === 'To';
-  if (head === 'Series') return false;
+  if (head === 'Series' || head === 'JacobianMatrix') return false;
   return head === 'D'
     ? formulaOrder(spec) !== undefined
     : ['Limits', 'List', 'Tuple', 'Pair', 'Triple'].includes(spec.operator);
@@ -392,6 +406,10 @@ export function* formulaSpecs(head: string, ops: readonly Expression[]) {
 export function hasFormulaRequests(head: string, ops: readonly Expression[]): boolean {
   if (!ops.length) return false;
   if (hasQuotationRequests(ops[0])) return true;
+  if (head === 'JacobianMatrix' && ops.length === 2)
+    return isFunction(ops[1], 'List')
+      ? ops[1].ops.some(isVariableRequest)
+      : isVariableRequest(ops[1]);
   for (const i of formulaSpecs(head, ops)) {
     const spec = ops[i];
     if (formulaNameRequest(head, spec)) return true;

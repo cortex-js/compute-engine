@@ -7,7 +7,7 @@ value equality, raw comparison and canonical comparison of quotations.
 Nested escapes work in `Hold`, `IsSame`, quotations supplied to
 `CanonicalForm`, `ReplaceAll` targets and `Rule` patterns. Assignment and
 scope exit preserve syntax and capture active reads in deferred quotations.
-Symbolic `D`, `Integrate`, `Limit` and `Series` use literal formulas and prepare requests
+Symbolic `D`, `Integrate`, `Limit`, `Series` and `JacobianMatrix` use literal formulas and prepare requests
 before binding. Continue item 5 with the remaining operator families.
 
 ## What a programmer needs to know
@@ -404,8 +404,8 @@ would also change literal variables and pattern names.
    rules, delayed branches and lazy collections. Remove only proven redundant
    paths. Migrate `ReplaceAll` and rule patterns, including held targets.
 5. Migrate symbolic binders one family at a time. Phase 4 covers `D` and
-   symbolic `Integrate`. Phase 5 covers `Limit` and `Series`. Next are
-   `JacobianMatrix` and the equation solvers. Reassess
+   symbolic `Integrate`. Phase 5 covers `Limit` and `Series`. Phase 6
+   covers `JacobianMatrix`. The equation solvers are next. Reassess
    `formulaValueOf()`, `literalWithFormulaValues()`, `heldCollection()` and
    `inlineCallParameters()` after their callers move. Keep name validation,
    capture avoidance, variable ordering and genuine numerical evaluation.

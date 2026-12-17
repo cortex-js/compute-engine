@@ -726,7 +726,6 @@ describe('every lazy operator with a synchronous handler is accounted for', () =
     'IsExpanded',
     'IsFactored',
     'IsLowestTerms',
-    'JacobianMatrix',
     'Match',
     'MatchesType',
     'ND',

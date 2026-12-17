@@ -1,7 +1,7 @@
 import type { Expression } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { flatLimitsSpan, parenthesizedTupleOperands } from './binding-sites.js';
-import { quotationOperator } from './operand-evaluation.js';
+import { isVariableRequest, quotationOperator } from './operand-evaluation.js';
 import {
   type FormulaHead,
   formulaNameRequest,
@@ -107,6 +107,14 @@ export function* formulaReads(
 ): Iterable<Expression> {
   const body = ops[start];
   if (pending && body) yield* activeReads([body], 0);
+  if (head === 'JacobianMatrix') {
+    const vars = ops[start + 1];
+    if (pending && vars)
+      for (const item of isFunction(vars, 'List') ? vars.ops : [vars])
+        if (isFunction(item) && isVariableRequest(item))
+          yield item.operator === 'Spread' ? item.op1 : quotationArgument(item);
+    return;
+  }
   if (head === 'Limit' || head === 'Series') {
     // A point, direction or series order reads the caller even if it
     // mentions the variable bound by the formula.

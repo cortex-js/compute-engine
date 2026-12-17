@@ -94,7 +94,7 @@ name. See the [scoping model](SCOPING-MODEL.md).
   an invalid variable, even when it came from a variable with a good name.
 - **`Hold(e)`** constructs a quotation on demand. Inside `Hold`, the operands
   of `IsSame`, a `ReplaceAll` target, a `Rule` pattern or a symbolic
-  `D`, `Integrate`, `Limit` or `Series` formula, `Evaluate(e)` inserts the computed value,
+  `D`, `Integrate`, `Limit`, `Series` or `JacobianMatrix` formula, `Evaluate(e)` inserts the computed value,
   including its wrapper if the value is a quotation.
 - **`ReleaseHold(h)`** reads `h` and removes one quotation layer if present.
   In a value position it runs the released code. Inside a quotation it
@@ -167,8 +167,8 @@ the behavior after the migration.
   release the result later. Use `replaceAll(Evaluate(D(g, t)), Rule(t, 3))` to replace
   in a derivative. Differentiating a replacement is a separate case
   (CE-3337).
-- **Mathematical variables (CE-3188).** Symbolic `D`, `Integrate`, `Limit` and
-  `Series` prepare escapes in the literal formula and requested names in the
+- **Mathematical variables (CE-3188).** Symbolic `D`, `Integrate`, `Limit`,
+  `Series` and `JacobianMatrix` prepare escapes in the literal formula and requested names in the
   caller, then bind once. A bare name has the same meaning inside a
   product, alone and as a function parameter. Orders, bounds, points and
   directions are values. Order zero returns the prepared formula. Keep the `D` node
@@ -201,7 +201,13 @@ supply a single symbol or an ordered sequence of names. A spread such
 as `[...vs, z]` already requests a collection. A computed result is
 validated once and never treated as a new request.
 
-`requestedVariables()` handles these explicit requests. The solver
+The Jacobian prepares the formula once for the whole matrix, then
+prepares the columns in order. A bare data name denotes a scalar even
+when assigned a list. Use `evaluate(fs)` for a stored system. A named
+function supplies its body and its declared parameter order.
+
+`requestedVariables()` handles solver requests. Both paths validate
+the supplied names with `variableNames()`. The solver
 retains the written order when flattening literal lists. A domain and
 its condition stay attached to the names supplied by a request. Only
 a constant collection can be a trailing domain. The solver resolves

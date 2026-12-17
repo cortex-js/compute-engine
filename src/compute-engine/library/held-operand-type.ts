@@ -206,8 +206,8 @@ export function heldOperandType(
  * symbol holds (the only result type that a head declared as a bare
  * `function` has) and, for a symbol that a lambda assignment made CALLABLE,
  * the operator half's signature, which is where that assignment records the
- * inferred result type. A symbol that names no function is read as its
- * declared type.
+ * inferred result type. A data name in a literal formula denotes a scalar
+ * even if the name holds a list.
  */
 export function heldDenotedType(
   context: TypeHandlerContext,
@@ -237,7 +237,8 @@ export function heldDenotedType(
     if (result !== undefined && result !== 'any' && result !== 'unknown')
       return result;
   }
-  return def?.type.type ?? d.type;
+  const type = def?.type.type ?? d.type;
+  return typeof type === 'object' && type.kind === 'list' ? 'number' : type;
 }
 
 /** The type a component of a HELD tuple or list literal contributes to the

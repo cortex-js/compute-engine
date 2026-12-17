@@ -2274,11 +2274,8 @@ export function absentTransformerOperandError(
  * application (`F(x,y,z)` → its body) and following a symbol bound to a list
  * (`let g = […]`) — WITHOUT substituting any scalar values.
  *
- * Used by `JacobianMatrix` to decide system-vs-gradient on what the operand
- * denotes, without resolving the differentiation variables: with `x := 5` and
- * `g := [x²y, x+y]`, `JacobianMatrix(g, [x,y])` must still differentiate a list
- * of `x`, not of `5`. Unlike `reduceTransformerOperand`, the list elements are
- * left exactly as stored.
+ * For `JacobianMatrix` only an applied function can supply a stored list
+ * this way. A bare data name is a literal formula.
  *
  * The symbol is read through the binding of its occurrence
  * (`valueDefinitionOfOccurrence()`), not by its name in the scope of the

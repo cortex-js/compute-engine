@@ -2533,6 +2533,16 @@ function pipeStep(
   numericApproximation: boolean | undefined,
   evaluated: boolean
 ): PipeStep {
+  // A bare formula stage has the same topic slot as an explicit _.
+  if (isSymbol(rawStage) && isFormulaHead(rawStage.symbol) &&
+      isLibraryDefinition(ce, rawStage.symbol, ce.lookupDefinition(rawStage.symbol))) {
+    const written = ce._fn(rawStage.symbol, [x], { canonical: false });
+    return {
+      kind: 'evaluate',
+      expr: pipeCompletedCall(ce, 0, { call: written, written }),
+      embeddedError: true,
+    };
+  }
   // Implicit topic argument: `xs |> Take(10)` fills the missing
   // argument slot with `_`, i.e. `xs |> Take(_, 10)` — and for a
   // callback-first operator, `xs |> Map(f)` is `xs |> Map(f, _)` (see
@@ -9277,13 +9287,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     Pipe: {
       description:
         'Give a value to a function: `Pipe(x, f)` is `f(x)`. When `x` is a list and `f` takes one of its elements, `f` is applied to each element: `Filter(x, f)` when `f` returns a boolean, `Map(f, x)` otherwise.',
-      // Hold the operands. When `x |> f` is the call `f(x)`, it is `f` that
-      // decides whether `x` is evaluated: a lazy `f` (`Solve`, `Simplify`,
-      // `JacobianMatrix`, …) needs `x` unevaluated. Evaluating `x` eagerly
-      // here broke `F |> JacobianMatrix` — a bare function `F` came through
-      // stripped of its definition. The piped value is evaluated here only
-      // for a stage that is not lazy, when the static types do not say
-      // whether it takes the value whole (`pipeFunctionStep`).
+      // A lazy stage owns its input. For a symbolic formula, pipeStep
+      // makes the topic a value request in the formula slot.
       lazy: true,
       // An application route, like `Apply`: it decides what an `Error` topic
       // means (rung 2 — `apply()` bubbles it) instead of freezing with it.

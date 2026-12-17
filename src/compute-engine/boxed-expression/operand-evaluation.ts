@@ -69,6 +69,14 @@ export function requestedVariables(
 ): { variables: readonly (Expression & SymbolInterface)[] } | { error: Expression } {
   const spread = isFunction(spec, 'Spread');
   const value = (spread ? spec.op1 : spec).canonical.evaluate();
+  return variableNames(value, spread);
+}
+
+/** Validate the supplied data without executing any inserted syntax. */
+export function variableNames(
+  value: Expression,
+  spread: boolean
+): { variables: readonly (Expression & SymbolInterface)[] } | { error: Expression } {
   if (isFunction(value, 'Error')) return { error: value };
   if (!spread && isSymbol(value)) return { variables: [value] };
   if (
@@ -79,7 +87,7 @@ export function requestedVariables(
     value.ops.every((x) => isSymbol(x))
   )
     return { variables: value.ops };
-  return { error: spec.engine.error('incompatible-type', value.toString()) };
+  return { error: value.engine.error('incompatible-type', value.toString()) };
 }
 
 /** A pending formula has no binder scope yet. Its continuation creates a

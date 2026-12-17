@@ -534,7 +534,7 @@ evaluation, what matters is whether the operator **binds** a variable:
   That variable is shielded from
   any same-named global assignment for the whole operation, **including in the
   result**: with `x := 5`, `D(x², x)` is `2x` and `Integrate(x², x)` is `x³/3`,
-  both left in terms of the still-symbolic `x`. Symbolic `D`, `Integrate`, `Limit` and `Series` also
+  both left in terms of the still-symbolic `x`. Symbolic `D`, `Integrate`, `Limit`, `Series` and `JacobianMatrix` also
   keep free names literal. With `a := 3`, `D(a·x², x)` gives `2a·x`.
   Write `D(Evaluate(a)·x², x)` for `6x`. The request runs in the caller
   before binding. `ReleaseHold` splices a held formula at the same stage.

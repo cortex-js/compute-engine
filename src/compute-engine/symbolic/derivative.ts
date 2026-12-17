@@ -1083,7 +1083,11 @@ function userFunctionBody(
     args.length === 1
       ? [ce.symbol('_')]
       : args.map((_, i) => ce.symbol(`_${i + 1}`));
-  const body = ce.function(name, wildcards).evaluate();
+  // An Epsil closure can have effects even when it has no host
+  // definition. Only a pure call can supply a body by evaluation.
+  const call = ce.function(name, wildcards);
+  if (!call.isPure) return undefined;
+  const body = call.evaluate();
   if (body.operator === name) return undefined;
   const map: Record<string, Expression> = {};
   wildcards.forEach((w, i) => {
