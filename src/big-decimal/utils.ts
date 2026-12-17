@@ -266,7 +266,8 @@ function fpexpTaylorSplit(
 /**
  * Fixed-point exponential: compute exp(x/2^bits) * 2^bits.
  *
- * Uses a Taylor series with √-depth argument reduction (halving) and repeated
+ * Uses bit-burst evaluation for long reduced arguments. Otherwise uses
+ * a Taylor series with √-depth argument reduction (halving) and repeated
  * squaring to reconstruct the full result. The argument is brought down to
  * ≈ 2^−targetHalvings so the series converges in
  * O(√bits) terms, then squared back up `targetHalvings` times.
@@ -286,6 +287,16 @@ function fpexpTaylorSplit(
 export function fpexp(x: bigint, bits: number): bigint {
   // exp(0) = 1
   if (x === 0n) return 1n << BigInt(bits);
+
+  // Binary splitting pays off for long, reduced inputs. Bound the
+  // exact intermediates on engines with a limit on BigInt size. Other
+  // callers retain the general reduction below.
+  if (bits >= 5000 && bits <= 200_000) {
+    // After 12 halvings the first 48 fractional bits include 36 bits
+    // of the input fraction. Skip the squarings for a tiny magnitude.
+    const head = bigintAbs(x) >> BigInt(bits - 36);
+    if (head > 0n && head < (4n << 36n)) return expBitBurst(x, bits);
+  }
 
   // Elevated internal scale. `targetHalvings` extra halvings shorten the Taylor
   // series to O(√bits) terms; `guard` guard bits absorb the ~2^targetHalvings
@@ -347,32 +358,62 @@ export function fpln(x: bigint, bits: number): bigint {
   return bits >= LN_AGM_MIN_BITS ? fplnAGM(x, bits) : fplnDirect(x, bits);
 }
 
-/**
- * Compute exp(a / 2^52) for the short logarithm seed. After 12 halvings
- * the argument is a / 2^64. Binary splitting keeps the numerator short
- * near the leaves and needs only one division for the whole polynomial.
- */
-function expLogSeed(a: bigint, bits: number): bigint {
-  if (a === 0n) return 1n << BigInt(bits);
-  const work = bits + 24; // 12 squarings plus 12 guard bits
-  const degree = expTaylorDegree(work, 64 - bitLength(a));
+// Evaluate exp(a / 2^h) on a grid of 2^work. Binary splitting keeps
+// the numerators short near the leaves and needs just one division.
+function expDyadic(a: bigint, h: number, work: number): bigint {
+  const scale = 1n << BigInt(work);
+  if (a === 0n) return scale;
+  const degree = expTaylorDegree(work, h - bitLength(a));
+  if (degree === 0) return scale;
   // Equal-length subtrees use the same power.
   const powers = [1n, a];
 
-  // On (i, j], return Q = j!/i! and T such that T / (Q·2^(64(j-i)))
-  // equals the sum of (a/2^64)^k · i!/(i+k)! for k = 1,…,j-i.
+  // On (i, j], return Q = j!/i! and T such that T / (Q·2^(h(j-i)))
+  // equals the sum of (a/2^h)^k · i!/(i+k)! for k = 1,…,j-i.
   function split(i: number, j: number): [bigint, bigint] {
     if (j === i + 1) return [BigInt(j), a];
     const mid = Math.floor((i + j) / 2);
     const [q, u] = split(i, mid);
     const [r, v] = split(mid, j);
     const power = (powers[mid - i] ??= a ** BigInt(mid - i));
-    return [q * r, ((u * r) << BigInt(64 * (j - mid))) + power * v];
+    return [q * r, ((u * r) << BigInt(h * (j - mid))) + power * v];
   }
 
   const [q, t] = split(0, degree);
-  const B = BigInt(work);
-  let sum = (1n << B) + (t << BigInt(work - 64 * degree)) / q;
+  return scale + (t << BigInt(work - h * degree)) / q;
+}
+
+// The logarithm seed a/2^52 needs only one chunk after 12 halvings.
+function expLogSeed(a: bigint, bits: number): bigint {
+  return expRestore(expDyadic(a, 64, bits + 24), bits);
+}
+
+// Split x/2^(bits+12) at 48, 96, 192, … fractional bits. Each new
+// chunk starts twice as far out, so its Taylor degree roughly halves
+// as the denominator doubles. The first prefix carries the sign, and
+// differences of successive prefixes telescope exactly even for x < 0.
+function expBitBurst(x: bigint, bits: number): bigint {
+  const end = bits + 12;
+  const work = end + 12;
+  let h = 48;
+  let prefix = x >> BigInt(end - h);
+  let sum = expDyadic(prefix, h, work);
+  while (h < end) {
+    const next = Math.min(2 * h, end);
+    const head = x >> BigInt(end - next);
+    const chunk = head - (prefix << BigInt(next - h));
+    if (chunk !== 0n)
+      sum = (sum * expDyadic(chunk, next, work)) >> BigInt(work);
+    prefix = head;
+    h = next;
+  }
+  return expRestore(sum, bits);
+}
+
+// Twelve extra bits absorb the squarings and twelve cover truncation
+// in the individual factors and products.
+function expRestore(sum: bigint, bits: number): bigint {
+  const B = BigInt(bits + 24);
   for (let i = 0; i < 12; i++) sum = (sum * sum) >> B;
   return (sum + (1n << 23n)) >> 24n;
 }
@@ -424,7 +465,7 @@ function fplnDirect(x: bigint, bits: number): bigint {
     const d = bits - bitLength(uAbs);
     const terms = d >= 1 ? Math.ceil(bits / (2 * d)) : 0;
     if (terms >= 20) {
-      const correction = oddSeriesRectangular(uAbs, B, scale, terms, true);
+      const correction = oddSeriesRectangular(uAbs, B, scale, terms, d, true);
       return y0Fp + (u < 0n ? -2n : 2n) * correction;
     }
   }
@@ -698,6 +739,14 @@ function sincosTaylor(r: bigint, B: bigint, scale: bigint): [bigint, bigint] {
   return [sin, cos];
 }
 
+// In a descending Horner evaluation, the block at k still has a factor
+// t^k outside it. If |t| <= 2^-d, it needs k*d fewer fractional bits.
+// Reuse the full table for short operands where shifting costs more than
+// it saves. The constant term at k = 0 always uses the full grid.
+function blockPowers(powers: bigint[], drop: bigint): bigint[] {
+  return drop === 0n ? powers : powers.map((v) => v >> drop);
+}
+
 /**
  * Evaluate cos(t) and sin(t)/t as polynomials in z = -t². Rectangular
  * splitting shares the powers within each block and uses Horner's rule
@@ -721,11 +770,12 @@ function sincosRectangular(
   }
   if (terms === 1) return [r, scale];
 
+  const step = bits >= 1600 ? 2 * argumentBits : 0;
   const blockSize = Math.ceil(Math.sqrt(terms));
   const z = -((r * r) >> B);
   const powers = [scale, z];
   for (let j = 2; j <= blockSize; j++) powers.push((powers[j - 1] * z) >> B);
-  const blockPower = powers[blockSize];
+  let prevBits = B;
 
   let cos = 0n;
   let sinc = 0n;
@@ -734,8 +784,11 @@ function sincosRectangular(
     start >= 0;
     start -= blockSize
   ) {
-    let cosNumerator = (cos * blockPower) >> B;
-    let sincNumerator = (sinc * blockPower) >> B;
+    const drop = step ? BigInt(start * step) : 0n;
+    const p = blockPowers(powers, drop);
+    const blockPower = p[blockSize];
+    let cosNumerator = (cos * blockPower) >> prevBits;
+    let sincNumerator = (sinc * blockPower) >> prevBits;
     let cosDenominator = 1n;
     let sincDenominator = 1n;
     // Use the factorial at the next block boundary as the common
@@ -743,16 +796,17 @@ function sincosRectangular(
     // the previous one. The final block needs only its last term's factorial.
     const end = Math.min(start + blockSize, terms - 1);
     if (end < start + blockSize) {
-      cosNumerator = powers[end - start];
+      cosNumerator = p[end - start];
       sincNumerator = cosNumerator;
     }
     for (let j = end; j > start; j--) {
       const degree = 2n * BigInt(j);
       cosDenominator *= degree * (degree - 1n);
       sincDenominator *= (degree + 1n) * degree;
-      cosNumerator += powers[j - start - 1] * cosDenominator;
-      sincNumerator += powers[j - start - 1] * sincDenominator;
+      cosNumerator += p[j - start - 1] * cosDenominator;
+      sincNumerator += p[j - start - 1] * sincDenominator;
     }
+    if (step) prevBits = B - drop;
     cos = cosNumerator / cosDenominator;
     sinc = sincNumerator / sincDenominator;
   }
@@ -887,10 +941,15 @@ function oddSeriesRectangular(
   B: bigint,
   scale: bigint,
   terms: number,
+  argumentBits: number,
   hyperbolic = false
 ): bigint {
+  // Unlike exp and sincos, these coefficients have no factorial decay.
+  // Keep one extra bit per term so rounding errors still shrink when r
+  // is just below a power of two.
+  const step = B >= 1600n ? 2 * argumentBits - 1 : 0;
   // A multiple of 4, so that each group of four starts at an even k (+).
-  const blockSize = 4 * Math.ceil(Math.sqrt(terms) / 4);
+  const blockSize = 4 * Math.ceil(((step ? 0.6 : 1) * Math.sqrt(terms)) / 4);
   const z = (r * r) >> B;
   const powers = [scale, z];
   for (let j = 2; j <= blockSize; j++) powers.push((powers[j - 1] * z) >> B);
@@ -899,7 +958,7 @@ function oddSeriesRectangular(
   if (hyperbolic) {
     for (let j = 1; j < blockSize; j += 2) powers[j] = -powers[j];
   }
-  const blockPower = powers[blockSize];
+  let prevBits = B;
 
   let sum = 0n;
   for (
@@ -907,7 +966,10 @@ function oddSeriesRectangular(
     start >= 0;
     start -= blockSize
   ) {
-    sum = (sum * blockPower) >> B;
+    const drop = step ? BigInt(start * step) : 0n;
+    const p = blockPowers(powers, drop);
+    sum = (sum * p[blockSize]) >> prevBits;
+    if (step) prevBits = B - drop;
     const count = Math.min(blockSize, terms - start);
     let j = 0;
     for (; j + 3 < count; j += 4) {
@@ -923,15 +985,15 @@ function oddSeriesRectangular(
       // remaining terms take one division each.
       if (!Number.isSafeInteger(abcd)) break;
       sum +=
-        (powers[j] * BigInt(b * cd) -
-          powers[j + 1] * BigInt(a * cd) +
-          powers[j + 2] * BigInt(ab * d) -
-          powers[j + 3] * BigInt(ab * c)) /
+        (p[j] * BigInt(b * cd) -
+          p[j + 1] * BigInt(a * cd) +
+          p[j + 2] * BigInt(ab * d) -
+          p[j + 3] * BigInt(ab * c)) /
         BigInt(abcd);
     }
     for (; j < count; j++) {
       const k = start + j;
-      const term = powers[j] / BigInt(2 * k + 1);
+      const term = p[j] / BigInt(2 * k + 1);
       if (k % 2 === 0) sum += term;
       else sum -= term;
     }
@@ -990,8 +1052,10 @@ export function fpatan(x: bigint, bits: number): bigint {
     // has magnitude below one unit on the working grid.
     const argumentBits = bits - bitLength(r);
     const terms = Math.ceil(bits / (2 * argumentBits));
-    if (terms >= 24)
-      return oddSeriesRectangular(r, B, scale, terms) << BigInt(halvings);
+    if (terms >= 24) {
+      const angle = oddSeriesRectangular(r, B, scale, terms, argumentBits);
+      return angle << BigInt(halvings);
+    }
   }
 
   // Taylor series: atan(t) = t - t³/3 + t⁵/5 - t⁷/7 + ...

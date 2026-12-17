@@ -376,6 +376,11 @@
 
 ### Performance
 
+- **High-precision decimal exponentials take about half the time.** At
+  5,000 digits, `BigDecimal.exp()` went from 1.73 to 0.87 ms on V8 and
+  from 2.62 to 1.29 ms on JavaScriptCore. At the same precision, logarithms,
+  arctangents, sines and cosines took 17% to 33% less time.
+
 - **JavaScript can call a helper declared in a block.** A pure local
   function such as `let shift = x => x + offset` can read a numeric
   `offset` initialized earlier in the block. Both bindings must stay

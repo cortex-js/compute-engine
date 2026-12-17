@@ -4,6 +4,8 @@ import {
   fpsqrt,
   fpln,
   fpexp,
+  fpatan,
+  fpsincos,
   bigintAbs,
   bigintSign,
   bigintDigits,
@@ -304,6 +306,35 @@ describe('fpexp', () => {
     const input = -3n << BigInt(bits - 3);
     const expected = reference >> BigInt(256 - bits);
     expect(bigintAbs(fpexp(input, bits) - expected)).toBeLessThanOrEqual(1n);
+  });
+});
+
+describe('long fixed-point series', () => {
+  const bits = 16384;
+  const scale = 1n << BigInt(bits);
+
+  // Low 64 bits of nint(f(input / scale) * scale) from mpmath at
+  // bits + 200. Check the last grid units without storing 5,000 digits.
+  function checkTail(value: bigint, expected: bigint): void {
+    const error = BigInt.asIntN(64, value - expected);
+    expect(bigintAbs(error)).toBeLessThanOrEqual(1n);
+  }
+
+  test('atan just below 1/16 keeps guard bits across blocks', () => {
+    checkTail(fpatan((scale >> 4n) - 1n, bits), 0xd763229765530bebn);
+  });
+
+  test('sin and cos share powers just below the halving cutoff', () => {
+    const [sin, cos] = fpsincos((scale >> 18n) - 1n, bits);
+    checkTail(sin, 0xf50b0c8a84129a7bn);
+    checkTail(cos, 0x9422c683195256b2n);
+  });
+
+  test('exp handles a negative prefix and a partial last chunk', () => {
+    checkTail(fpexp(-(scale / 3n) - 1n, bits), 0x8e28acad7417900bn);
+    checkTail(fpexp((scale >> 1n) + 1n, bits), 0x50b4c1c23fea8309n);
+    expect(fpexp(-1n, bits)).toBe(scale - 1n);
+    expect(fpexp(1n, bits)).toBe(scale + 1n);
   });
 });
 

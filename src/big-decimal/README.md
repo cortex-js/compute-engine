@@ -119,6 +119,15 @@ powers of the reduced argument across blocks, and combines each block using a
 common factorial denominator. This rectangular splitting reduces the number of
 full-width bigint multiplications.
 
+From 5,000 through 200,000 working bits, the reduced exponential uses
+bit-burst evaluation for magnitudes in [2^-36, 4). Smaller arguments
+already have a short Taylor series. Divide the argument by 2^12 and split it into
+successive binary fractions ending at bits 48, 96, 192, and so on.
+Each fraction has roughly twice as many bits as the preceding one but
+requires about half as many Taylor terms. Binary splitting evaluates
+each polynomial with one division. Multiply the exponentials and square
+twelve times. The upper cutoff limits the size of exact intermediates.
+
 ### Natural logarithm
 
 Split x into a decimal mantissa m and a power of ten. For m in [1, 10),
@@ -152,7 +161,9 @@ Computed simultaneously via `fpsincos`:
    `cos(2t) = 2*cos^2(t) - 1`
 
 The block method reduces the number of full-width multiplications for a series
-of N terms to O(√N).
+of N terms to O(√N). From 1,600 working bits, a block starting at power
+`t^(2k)` uses `2kd` fewer fractional bits when `|t| < 2^-d`. The outer
+powers absorb this loss. The final block uses full precision.
 
 ### Arctangent
 
@@ -165,8 +176,11 @@ of N terms to O(√N).
    an estimated series length of at least 24 terms, evaluate `atan(t)/t` as a
    polynomial in `t²`. Rectangular splitting shares powers within blocks and
    applies Horner's rule between blocks. This uses O(√N) full-width
-   multiplications for N terms. Smaller series or lower working precisions
-   accumulate terms directly.
+   multiplications for N terms. At 1,600 bits and above, this series and
+   the logarithm correction use the same variable precision as sine and
+   cosine, keeping one extra bit per term because the coefficients lack
+   factorial decay. Smaller series or lower working precisions accumulate
+   terms directly when below the splitting cutoffs.
 
 ### Arcsine / Arccosine
 
