@@ -417,6 +417,12 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('Sigma0',       1,          [[[R], I, 'sigma0']],          { effect: 'may-fail' }),
   row('IsOdd',        1,          [[[R], B, 'isodd']],           { effect: 'may-fail' }),
   row('IsEven',       1,          [[[R], B, 'iseven']],          { effect: 'may-fail' }),
+  row('IsComposite',  1,          [[[R], B, 'iscomposite']],     { effect: 'may-fail' }),
+  row('IsSquare',     1,          [[[R], B, 'issquare']],        { effect: 'may-fail' }),
+  row('IsTriangular', 1,          [[[R], B, 'istriangular']],    { effect: 'may-fail' }),
+  row('Divides',      2,          [[[R, R], B, 'divides']],      { effect: 'may-fail' }),
+  // `Congruent(a, b, m)`: the interpreter does not thread it over a list.
+  row('Congruent',    3,          [[[R, R, R], B, 'congruent']], { ...list, effect: 'may-fail' }),
   row('DigitSum',     1,          [[[R], I, 'digitsum10']],      { effect: 'may-fail' }),
   row('DigitSum',     2,          [[[R, R], I, 'digitsum']],     { effect: 'may-fail' }),
   // A polynomial coefficient may have a real lane. Check both operands

@@ -357,6 +357,16 @@
   `function total(p: pair) -> integer { p[1] + p[2] }`, the call
   `total((3,4))` used to decline compilation and now gives `7`.
 
+- **`Xor`, `Equivalent`, `Nand`, `Nor` and `Implies` now compile on every
+  target.** A function that used one of them ran on the interpreter. `Nand`,
+  `Nor` and `Implies` read an operand only when the ones before it do not decide
+  the result, as in the interpreter.
+
+- **JavaScript now compiles `Divides`, `Congruent`, `IsSquare`, `IsTriangular`
+  and `IsComposite`.** For example, `Divides(3, n)` and `Congruent(n, 2, 7)`. In
+  the `bigint` mode these, and also `IsPrime`, `IsOdd` and `IsEven`, are exact at
+  any size: `IsPrime(n)` at `n = 2n ** 127n - 1n` is `true`.
+
 - **JavaScript now compiles `IdentityMatrix`, `ZeroMatrix`, `OnesMatrix`,
   `Zeros`, `Ones` and `Fill` of integer sizes.** With `n = 2` and `m = 3`,
   `IdentityMatrix(n)` gives `[[1, 0], [0, 1]]` and `Zeros(n, m)` gives
@@ -413,6 +423,10 @@
   now takes less than 0.1 s. The diagnostics and the effects do not change.
 
 ### Resolved Issues
+
+- **`IsSquare`, `IsTriangular` and `IsOctahedral` are exact for a large
+  integer.** The root was computed at the working precision, so
+  `IsSquare((10^30 + 57)^2)` was `False`. It is `True`.
 
 - **Compiled JavaScript accepts `N` of a product with a function parameter**
   (CE-3375). Given

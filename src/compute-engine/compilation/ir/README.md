@@ -1293,8 +1293,11 @@ is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 `BitXor`, `BitNot` (the `bigint` operators), `BitShiftLeft`, `BitShiftRight`,
 `BitGet`, `BitLength`, `BitRotateLeft`, `BitRotateRight` (`bshiftLeft`,
 `bshiftRight`, `bbitGet`, `bbitLength`, `brotateLeft`, `brotateRight`), the
+tests of integers `IsPrime`, `IsComposite`, `IsSquare`, `IsTriangular`,
+`Divides`, `Congruent` (`bisPrime`, `bisComposite`, `bisSquare`,
+`bisTriangular`, `bdivides`, `bcongruent`), `IsOdd` and `IsEven`, the
 comparisons, `And`, `Or`,
-`Not`, `If`,
+`Not` (and the connectives made of them), `If`,
 `Which`, `Block`, `Sum` and `Product` with integer bounds, `List`, `Range`,
 `Length`, `At` (`bat`), `Sort` (`bsort`), `Map`, `Filter`, `Reduce`, `ReplaceAt`
 (`bwix`), `Loop`, user functions with integer parameters (declared, as
@@ -3377,7 +3380,9 @@ The memo is keyed by the structure of a node: the operator, the definition that
 a name or a head resolves to, the kind and value of a number and the operands,
 so a sub-expression that the source writes several times as separate nodes is
 lowered once per region; a node of another kind is equal only to itself. The
-operands of `And`, `Or` and a chain are lowered lazily, in arms; the `hoist`
+operands of `And`, `Or` and a chain are lowered lazily, in arms, and so are those
+of `Nand`, `Nor` and `Implies`, which are made of them (`connective()`, with
+`Xor` and `Equivalent`, which read every operand); the `hoist`
 pass makes a speculatable arm a plain `and` or `or` (not in the interval mode).
 With the checks on (above), after each pass a check compares the sequence of
 effectful instructions (operation, operands, results and region); the same check

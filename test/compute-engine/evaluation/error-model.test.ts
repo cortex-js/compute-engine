@@ -776,10 +776,10 @@ describe('ERROR-MODEL §6 — compiled lane must agree with the interpreter (fai
     expect(result.error).toContain('a sub-expression of the static type error');
   });
 
-  test('IsComposite declines on the JavaScript target — a missing lowering fails closed', () => {
-    const result = compiled(ce.box(['IsComposite', 'x']));
+  test('IsOctahedral declines on the JavaScript target — a missing lowering fails closed', () => {
+    const result = compiled(ce.box(['IsOctahedral', 'n']));
     expect(result.success).toBe(false);
-    expect(result.error).toContain('the operator `IsComposite` is not supported by the compiler');
+    expect(result.error).toContain('the operator `IsOctahedral` is not supported by the compiler');
   });
 
 });

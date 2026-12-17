@@ -1959,6 +1959,40 @@ export const REAL_FUNCTIONS = Object.freeze({
     Number.isInteger(integerOperand('IsOdd', n)) && Math.abs(n % 2) === 1,
   iseven: (n: number): boolean =>
     Number.isInteger(integerOperand('IsEven', n)) && n % 2 === 0,
+  // `IsComposite`, `IsSquare`, `IsTriangular` and `Divides`, with the same
+  // check; each is false for a number that is not an integer.
+  iscomposite: (n: number): boolean =>
+    Number.isInteger(integerOperand('IsComposite', n)) &&
+    n > 3 &&
+    !isPrimeNumber(n),
+  // The root is squared: near 2^53, the root of `k² − 1` rounds to `k`.
+  issquare: (n: number): boolean => {
+    const k = Math.round(Math.sqrt(integerOperand('IsSquare', n)));
+    return k * k === n;
+  },
+  // k(k + 1) = 2n with k < √(2n) < k + 1.
+  istriangular: (n: number): boolean => {
+    const k = Math.floor(Math.sqrt(2 * integerOperand('IsTriangular', n)));
+    return n >= 1 && k * (k + 1) === 2 * n;
+  },
+  // 0 divides only 0.
+  divides: (a: number, b: number): boolean => {
+    const x = integerOperand('Divides', a);
+    const y = integerOperand('Divides', b);
+    return x === 0 ? y === 0 : y % x === 0;
+  },
+  // `Congruent(a, b, m)`. The interpreter leaves the call unevaluated for a
+  // modulus of 0 and for an operand that is not an integer; a boolean has no
+  // such value, so it throws.
+  congruent: (a: number, b: number, m: number): boolean => {
+    const [x, y, n] = [a, b, m].map((v) => integerOperand('Congruent', v));
+    if (n === 0 || ![x, y, n].every(Number.isInteger))
+      throw new RangeError(
+        '`Congruent` requires integers and a modulus other than 0'
+      );
+    // The difference of the remainders, below 2|n| in magnitude.
+    return ((x % n) - (y % n)) % n === 0;
+  },
   // `DigitSum(n)` and `DigitSum(n, base)` (`digitSum()`).
   digitsum: (n: number, base: number): number => digitSum(n, base),
   digitsum10: (n: number): number => digitSum(n, 10),

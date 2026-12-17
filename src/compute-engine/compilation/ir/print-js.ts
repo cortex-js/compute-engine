@@ -921,6 +921,14 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'lcm': '_SYS.blcm($0, $1)',
     'remainder.int': '_SYS.bremainder($0, $1)',
     'fibonacci.int': '_SYS.bfibonacci($0)',
+    'isprime': '_SYS.bisPrime($0)',
+    'iscomposite': '_SYS.bisComposite($0)',
+    'isodd': '(($0 & 1n) === 1n)',
+    'iseven': '(($0 & 1n) === 0n)',
+    'issquare': '_SYS.bisSquare($0)',
+    'istriangular': '_SYS.bisTriangular($0)',
+    'divides': '_SYS.bdivides($0, $1)',
+    'congruent': '_SYS.bcongruent($0, $1, $2)',
     // The `bigint` operators read their operands in two's complement, as
     // the interpreter does.
     'bitand': '($0 & $1)',

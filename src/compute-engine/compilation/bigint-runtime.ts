@@ -33,6 +33,11 @@ import {
   rotateBits,
   shiftBits,
 } from '../numerics/bigint.js';
+import {
+  isSquareBigint,
+  isTriangularBigint,
+} from '../numerics/figurate-numbers.js';
+import { isPrimeBigint } from '../numerics/primes.js';
 import { bitLength } from '../../big-decimal/utils.js';
 
 /**
@@ -423,6 +428,23 @@ export function brangeCount(lo: bigint, hi: bigint, step: bigint): bigint {
 // Predicates
 // ---------------------------------------------------------------------------
 
+/** `IsComposite(n)`: an integer above 1 that is not prime. */
+export function bisComposite(n: bigint): boolean {
+  return n > 3n && !isPrimeBigint(n);
+}
+
+/** `Divides(a, b)`: `b` is a multiple of `a`; 0 divides only 0. */
+export function bdivides(a: bigint, b: bigint): boolean {
+  return a === 0n ? b === 0n : b % a === 0n;
+}
+
+/** `Congruent(a, b, m)`: `m` divides `a − b`. The interpreter leaves a
+ *  modulus of 0 unevaluated; a boolean has no such value, so it is a pole. */
+export function bcongruent(a: bigint, b: bigint, m: bigint): boolean {
+  if (m === 0n) throw new NonFiniteValue(NaN);
+  return (a - b) % m === 0n;
+}
+
 /** The helpers of the mode, as they are added to `_SYS`. */
 export const BIGINT_HELPERS = {
   NonFiniteValue,
@@ -445,6 +467,12 @@ export const BIGINT_HELPERS = {
   bfactorial,
   bbinomial,
   bfibonacci,
+  bisPrime: isPrimeBigint,
+  bisComposite,
+  bisSquare: isSquareBigint,
+  bisTriangular: isTriangularBigint,
+  bdivides,
+  bcongruent,
   bat,
   bsort,
   bwix,

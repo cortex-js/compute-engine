@@ -8,7 +8,7 @@ import type {
   SymbolDefinitions,
 } from '../global-types.js';
 import { rotateBits, shiftBits } from '../numerics/bigint.js';
-import { bitLength } from '../../big-decimal/utils.js';
+import { bigintSqrt, bitLength } from '../../big-decimal/utils.js';
 import { asRational, toBigint } from '../boxed-expression/numerics.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { dividesByForm } from '../boxed-expression/operand-facts.js';
@@ -30,6 +30,12 @@ import {
   chineseRemainder,
   modularInverse,
 } from '../numerics/numeric-bigint.js';
+import {
+  isCenteredSquareBigint,
+  isOctahedralBigint,
+  isSquareBigint,
+  isTriangularBigint,
+} from '../numerics/figurate-numbers.js';
 import { bigPrimeFactors, isPrimeBigint, modPow } from '../numerics/primes.js';
 import { jacobiSymbol } from '../numerics/factoring-arithmetic.js';
 import {
@@ -3392,12 +3398,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         // answers `False`.
         if (!isNumber(n)) return undefined;
         const k = toBigint(n);
-        if (k === null || k < 1n) return ce.False;
-        const D = 8n * k + 1n;
-        const sqrt = BigInt(ce.bignum(D).sqrt(ce.precision).toFixed(0));
-        return ce.symbol(
-          sqrt * sqrt === D && (sqrt - 1n) % 2n === 0n ? 'True' : 'False'
-        );
+        return k !== null && isTriangularBigint(k) ? ce.True : ce.False;
       },
     },
 
@@ -3419,9 +3420,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         // answers `False`.
         if (!isNumber(n)) return undefined;
         const k = toBigint(n);
-        if (k === null || k < 0n) return ce.False;
-        const sqrt = BigInt(ce.bignum(k).sqrt(ce.precision).toFixed(0));
-        return ce.symbol(sqrt * sqrt === k ? 'True' : 'False');
+        return k !== null && isSquareBigint(k) ? ce.True : ce.False;
       },
     },
 
@@ -3442,23 +3441,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         // answers `False`.
         if (!isNumber(n)) return undefined;
         const k = toBigint(n);
-        if (k === null || k < 1n) return ce.False;
-        // The m-th octahedral number is O(m) = m(2m² + 1)/3, i.e.
-        // 2m³ + m = 3n. The previous code tested a perfect square of 3n+1,
-        // which is unrelated. Estimate m via a cube root, then verify
-        // exactly over a small neighborhood (guards against rounding).
-        const target = 3n * k; // = 2m³ + m
-        const est = BigInt(
-          ce
-            .bignum(target / 2n)
-            .cbrt(ce.precision)
-            .toFixed(0)
-        );
-        for (let m = est - 2n; m <= est + 2n; m++) {
-          if (m < 1n) continue;
-          if (2n * m * m * m + m === target) return ce.True;
-        }
-        return ce.False;
+        return k !== null && isOctahedralBigint(k) ? ce.True : ce.False;
       },
     },
 
@@ -3481,13 +3464,7 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         // answers `False`.
         if (!isNumber(n)) return undefined;
         const k = toBigint(n);
-        if (k === null || k < 1n) return ce.False;
-        // k = t² + (t + 1)² = 2t(t + 1) + 1, so 2k − 1 = (2t + 1)²: k is a
-        // centered square number exactly when 2k − 1 is a perfect square
-        // (an odd square, since 2k − 1 is odd).
-        const m = 2n * k - 1n;
-        const r = bigintSqrt(m);
-        return r * r === m ? ce.True : ce.False;
+        return k !== null && isCenteredSquareBigint(k) ? ce.True : ce.False;
       },
     },
 
@@ -3557,20 +3534,6 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
     },
   },
 ];
-
-/** Integer (floor) square root of `n ≥ 0` via Newton's method on bigints. */
-function bigintSqrt(n: bigint): bigint {
-  if (n < 2n) return n;
-  // Start from a value guaranteed to be ≥ √n (half the bit length, rounded up).
-  let x = 1n << ((BigInt(n.toString(2).length) + 1n) / 2n);
-  for (;;) {
-    const y = (x + n / x) >> 1n;
-    if (y >= x) break;
-    x = y;
-  }
-  while (x * x > n) x -= 1n;
-  return x;
-}
 
 /** Floor of the integer `b`-th root of `n ≥ 0`. */
 function iroot(n: bigint, b: number): bigint {

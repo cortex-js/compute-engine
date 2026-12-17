@@ -164,10 +164,13 @@ describe('CE-233: operands out of the domain', () => {
         { to: 'glsl' },
         { to: 'interval-js' },
         { to: 'javascript', mode: 'bigint' },
-      ])
+      ]) {
+        // The bigint mode spells `IsOdd`.
+        if (json[0] === 'IsOdd' && 'mode' in opts) continue;
         expect(() =>
           compile(ce.box(json as any), { ...opts, fallback: false } as any)
         ).toThrow(/Could not compile/);
+      }
   });
 });
 
