@@ -275,6 +275,22 @@ such as `polynomialDegree` is a name. With `let v = x`, `D(x^3, v)` gives
 variable is bound and must yield a symbol. In an order specification,
 write `D(x^3, [Evaluate(v), 2])` for `6x`.
 
+The same rule applies to variable lists in `solve`, `nSolve` and
+`jacobianMatrix`. With `let vs = [y, x]`, bare `vs` names a single
+variable. Use `evaluate(vs)` to read the list. Its order determines the
+order of solution tuples and the columns of a Jacobian.
+
+```epsil
+let vs = [y, x]
+solve([x + y == 3, x - y == 1], evaluate(vs))
+// ➔ [(1, 2)]
+```
+
+To compute one name, use `[x, evaluate(v)]`. To unpack a collection
+alongside other names, use `[...vs, z]`. A domain applies to the names
+supplied by a request. For example, with `let v = x`,
+`solve(x^2 - 4, Element(evaluate(v), 1..5))` gives `[2]`.
+
 An `Evaluate` inside a larger target does not cause a search for code to
 run before matching. `Hold` quotes its contents, including any `Evaluate`.
 Use `ReleaseHold` to release one layer of quotation.

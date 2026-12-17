@@ -93,7 +93,7 @@ describe('CE-3164 A SYSTEM HELD BY A NAME', () => {
   test('the witness: a parameter', () => {
     expect(
       run(
-        'function sv(eqs, ws) { solve(eqs, ws) }\nsv([x + y - 3, x - y - 1], [x, y])'
+        'function sv(eqs, ws) { solve(eqs, evaluate(ws)) }\nsv([x + y - 3, x - y - 1], [x, y])'
       )
     ).toBe('[(2, 1)]');
   });

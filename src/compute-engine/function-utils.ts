@@ -10922,26 +10922,6 @@ export function inlineCallParameters(
 }
 
 /**
- * The list of variables that the held operand `op` holds, when `op` is a
- * parameter of a running call or a variable with a value (a `let` of Epsil)
- * and that value is a collection of symbols whose operator is one of
- * `heads`: with `vs = [u, v]`, `JacobianMatrix(f, vs)` differentiates with
- * respect to `u` and `v`, and `Solve(eqs, vs)` solves for `u` and `v`.
- * `undefined` otherwise, so a symbol with no value, or one that holds a
- * single symbol, stays the variable itself: a list is never a variable.
- */
-export function heldVariableList(
-  ce: ComputeEngine,
-  op: Expression,
-  heads: ReadonlyArray<string> = ['List']
-): (Expression & FunctionInterface) | undefined {
-  const value = heldCollection(ce, op, heads);
-  return value !== undefined && value.ops.every((x) => isSymbol(x))
-    ? value
-    : undefined;
-}
-
-/**
  * The value of the held operand `op`, when `op` is a parameter of a running
  * call or a variable with a value (a `let` of Epsil) and that value is a call
  * of one of `heads`: with `eqs = [a + b == 3, a - b == 1]`, `Solve(eqs, [a,

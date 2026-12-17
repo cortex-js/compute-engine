@@ -588,7 +588,9 @@ check("kelly exact", kelly(55 / 100, 2), 13 / 40)
 // The Kelly fraction maximizes the growth rate: its derivative there is zero, exactly.
 check(
   "kelly is stationary",
-  simplify(replaceAll(D(growthRate(f, p, b), f), Rule(f, kelly(p, b)))),
+  simplify(
+    replaceAll(evaluate(D(growthRate(f, p, b), f)), Rule(f, kelly(p, b)))
+  ),
   0,
 )
 // Continuous-time Kelly leverage mu / sigma^2 for mu = 8%, sigma = 20%.

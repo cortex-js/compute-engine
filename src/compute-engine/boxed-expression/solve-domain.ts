@@ -66,7 +66,8 @@ import {
 } from '../library-shadowing.js';
 import { halfTurnAngle } from './trigonometry.js';
 import { isFiniteCount, smallCount } from './collection-count.js';
-import { heldCollection, heldVariableList } from '../function-utils.js';
+import { heldCollection } from '../function-utils.js';
+import { isVariableRequest, requestedVariables } from './operand-evaluation.js';
 
 /**
  * Inequality relational operators. A univariate `Solve` of one of these is
@@ -324,8 +325,7 @@ function implicitSolveNames(
  * are the equation alone, as in the canonical form of an equation with no
  * unknown, and the evaluation chooses the unknown from the reduced equation
  * or leaves the `Solve` unevaluated. A written unknown is never changed:
- * `Solve(p, p)` is `[0]`, except that a written unknown that holds a list
- * of symbols is replaced by those symbols (`heldUnknownLists()`).
+ * `Solve(p, p)` is `[0]`. Only an explicit request reads a variable spec.
  *
  * A first operand that is a name holding a system, a parameter of a running
  * call or a variable with a value (`let eqs = [a + b == 3, a - b == 1]`,
@@ -338,7 +338,7 @@ export function unknownAtEvaluation(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   expression: Expression | undefined
-): ReadonlyArray<Expression> {
+): ReadonlyArray<Expression> | { error: Expression } {
   const system =
     ops[0] === undefined ? undefined : heldCollection(ce, ops[0], SYSTEM_HEADS);
   if (system !== undefined) {
@@ -350,12 +350,12 @@ export function unknownAtEvaluation(
       (ops.length === 2 &&
         expression !== undefined &&
         CHOSEN_UNKNOWN.has(expression));
-    if (!chosen) return heldUnknownLists(ce, [system, ...ops.slice(1)]);
+    if (!chosen) return resolveSolveSpecs(ce, [system, ...ops.slice(1)]);
     const unknown = implicitSolveUnknown(ce, system);
     return unknown === undefined ? [system] : [system, ce.symbol(unknown)];
   }
   if (expression === undefined || !CHOSEN_UNKNOWN.has(expression))
-    return heldUnknownLists(ce, ops);
+    return resolveSolveSpecs(ce, ops);
   if (ops.length !== 2) return ops;
   const chosen = sym(ops[1]);
   if (chosen === undefined || loneSymbolFormula(ce, chosen) === undefined)
@@ -364,70 +364,37 @@ export function unknownAtEvaluation(
   return unknown === undefined ? [ops[0]] : [ops[0], ce.symbol(unknown)];
 }
 
-/** The collections that `canonicalSolve()` splats into specs. */
-const UNKNOWN_LIST_HEADS = ['List', 'Tuple', 'Set'];
-
 /** The operators of a system of equations that a name holds
  * (`unknownAtEvaluation()`). */
 const SYSTEM_HEADS = ['List', 'Set', 'Tuple', 'And'];
 
-/**
- * `ops`, the operands of a `Solve` or an `NSolve`, with each spec that is a
- * name holding a list of symbols replaced by those symbols, as
- * `canonicalSolve()` splats a list written in the call: with
- * `vs = [x, y]`, `Solve(eqs, vs)` and `Solve(eqs, [...vs])` are
- * `Solve(eqs, x, y)`, and `Solve(eqs, vs, Integers)` is
- * `Solve(eqs, x ∈ ℤ, y ∈ ℤ)`. The name is a parameter of a running call or
- * a variable with a value, such as a `let` of Epsil (`heldVariableList()`):
- * it gets its value after the canonical form is made, so it is read here.
- * Without this, the name was the unknown, and the solver solved a system in
- * `x` and `y` for `vs`. A spread `...vs` whose name does not hold a list of
- * symbols stays, and `parseSolveSpecs()` then leaves the `Solve`
- * unevaluated.
- */
-function heldUnknownLists(
+/** Expand explicit requests before the solver shields the unknowns.
+ * A domain and its optional condition stay attached to every name. */
+function resolveSolveSpecs(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>
-): ReadonlyArray<Expression> {
-  if (ops.length < 2) return ops;
-  const heldNames = (spec: Expression | undefined) =>
-    spec === undefined
-      ? undefined
-      : heldVariableList(
-          ce,
-          isFunction(spec, 'Spread') ? spec.op1 : spec,
-          UNKNOWN_LIST_HEADS
-        );
-  let changed = false;
-  const result: Expression[] = [ops[0]];
-  for (const spec of ops.slice(1)) {
-    const list = heldNames(spec);
-    if (list !== undefined) {
-      result.push(...list.ops);
-      changed = true;
+): ReadonlyArray<Expression> | { error: Expression } {
+  let result: Expression[] | undefined;
+  for (let i = 1; i < ops.length; i++) {
+    const spec = ops[i];
+    const domain = isFunction(spec, 'Element') ? spec : undefined;
+    const name = domain?.op1 ?? spec;
+    if (!isVariableRequest(name)) {
+      result?.push(spec);
       continue;
     }
-    // The trailing domain of `Solve(eqs, vs, Integers)` made the spec
-    // `Element(vs, Integers)` (`canonicalSolve()`).
-    if (isFunction(spec, 'Element') && spec.nops === 2) {
-      const inner = heldNames(spec.op1);
-      if (inner !== undefined) {
-        for (const x of inner.ops)
-          result.push(ce.function('Element', [x, spec.op2]));
-        changed = true;
-        continue;
-      }
-    }
-    result.push(spec);
+    const resolved = requestedVariables(name);
+    if ('error' in resolved) return resolved;
+    result ??= ops.slice(0, i);
+    for (const variable of resolved.variables)
+      result.push(
+        domain
+          ? ce.function('Element', [variable, ...domain.ops.slice(1)])
+          : variable
+      );
   }
-  return changed ? result : ops;
-}
-
-/** Whether `spec` is a spread of a name, `...vs` (`heldUnknownLists()`). */
-function isSpreadOfName(spec: Expression): boolean {
-  return (
-    isFunction(spec, 'Spread') && spec.nops === 1 && sym(spec.op1) !== undefined
-  );
+  if (result?.length === 1) return { error: ce.error('missing') };
+  return result ?? ops;
 }
 
 /**
@@ -435,8 +402,8 @@ function isSpreadOfName(spec: Expression): boolean {
  *
  * The equation (`ops[0]`) is held lazily — it must NOT be canonicalized, or an
  * `Equal` collapses to a boolean before solving. Each remaining operand is a
- * *spec*: a bare symbol (today's behavior) or `Element(symbol, collection[,
- * condition])`. A spec that is neither becomes an `Error` operand.
+ * literal name or explicit request, optionally constrained by
+ * `Element(name, collection[, condition])`. Resolve requests at evaluation.
  */
 export function canonicalSolve(
   ce: ComputeEngine,
@@ -493,7 +460,7 @@ export function canonicalSolve(
 
   // Mathematica-style trailing bare domain-set spec (`Solve(eq, x, ℤ)`): the
   // LAST spec is not an unknown but a set naming the domain for ALL the
-  // unknowns. Detect a bare symbol whose canonical form is a collection
+  // unknowns. Only a constant collection names a trailing domain
   // (`Integers`, `Reals`, …), with at least one other spec preceding it, then
   // strip it and wrap every BARE-SYMBOL spec `s` as `Element(s, domain)`. A
   // spec that already carries an explicit `Element` domain keeps it (the
@@ -502,10 +469,9 @@ export function canonicalSolve(
     const last = specOps[specOps.length - 1];
     if (sym(last) !== undefined) {
       const domain = last.canonical;
-      if (domain.isCollection) {
+      if (domain.isConstant && domain.isCollection) {
         const specs = specOps.slice(0, -1).map((spec) => {
-          // `...vs` is read at evaluation (`heldUnknownLists()`).
-          if (isSpreadOfName(spec)) return ce._fn('Element', [spec, domain]);
+          if (isVariableRequest(spec)) return ce._fn('Element', [spec, domain]);
           const s = sym(spec);
           const wrapped =
             s !== undefined
@@ -524,15 +490,12 @@ export function canonicalSolve(
 
 /** Validate/canonicalize a single `Solve` spec operand. */
 function canonicalSolveSpec(ce: ComputeEngine, spec: Expression): Expression {
-  // A bare symbol: exactly today's behavior.
-  if (sym(spec) !== undefined) return spec;
+  if (sym(spec) !== undefined || isVariableRequest(spec)) return spec;
 
-  // A spread of a name, `[...vs, z]`: the name gets its list of unknowns
-  // at evaluation (`heldUnknownLists()`).
-  if (isSpreadOfName(spec)) return spec;
-
-  // `Element(symbol, collection[, condition])`.
+  // Keep the name raw until evaluation, including under a domain.
   if (isFunction(spec, 'Element')) {
+    if (spec.nops >= 2 && spec.nops <= 3 && isVariableRequest(spec.op1))
+      return spec;
     const c = spec.canonical;
     if (isFunction(c, 'Element') && sym(c.op1) !== undefined) return c;
   }

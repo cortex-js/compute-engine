@@ -1,4 +1,4 @@
-import type { Expression } from '../global-types.js';
+import type { Expression, SymbolInterface } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { isFunction, isSymbol } from './type-guards.js';
 
@@ -38,4 +38,33 @@ export function isLiteralUnitOperand(
       return false;
   }
   return isLibraryOperator(expr) && !isForcedOperand(operand);
+}
+
+/** A spread explicitly asks for a collection, including in a held list. */
+export function isVariableRequest(spec: Expression): boolean {
+  return (
+    isForcedOperand(spec) ||
+    (isFunction(spec, 'Spread') && spec.nops === 1 && isLibraryOperator(spec))
+  );
+}
+
+/** Read one explicit variable specification in the caller's scope.
+ * A literal list is split by the caller so its members stay held. Never
+ * reinterpret a computed result as another request. */
+export function requestedVariables(
+  spec: Expression
+): { variables: readonly (Expression & SymbolInterface)[] } | { error: Expression } {
+  const spread = isFunction(spec, 'Spread');
+  const value = (spread ? spec.op1 : spec).canonical.evaluate();
+  if (isFunction(value, 'Error')) return { error: value };
+  if (!spread && isSymbol(value)) return { variables: [value] };
+  if (
+    (isFunction(value, 'List') ||
+      isFunction(value, 'Tuple') ||
+      isFunction(value, 'Set')) &&
+    (spread || value.nops > 0) &&
+    value.ops.every((x) => isSymbol(x))
+  )
+    return { variables: value.ops };
+  return { error: spec.engine.error('incompatible-type', value.toString()) };
 }

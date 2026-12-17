@@ -557,7 +557,11 @@ check(
   ((0, 0), (4, 0)),
 )
 // The derivative at t = 0 is 3 (P1 - P0) = (3, 6): differentiate the x part.
-check("Bezier tangent", replaceAll(D(bezier3(ctrl, t)[1], t), Rule(t, 0)), 3)
+check(
+  "Bezier tangent",
+  replaceAll(evaluate(D(bezier3(ctrl, t)[1], t)), Rule(t, 0)),
+  3,
+)
 
 // de Boor's algorithm for a B-spline of degree k with knot vector u.
 function deBoor(k: integer, u: list, ctrl: list<P>, x) -> P {

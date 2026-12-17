@@ -138,16 +138,24 @@ the behavior after the migration.
   until then. Open broadcast shapes (CE-1977) concern type precision,
   not operand evaluation.
 
-### Other operators checked
+### Variable lists
 
-`Solve` and `JacobianMatrix` share `heldVariableList()`. With
-`let vs = [x,y]`, `jacobianMatrix([x^2,y^2], vs)` reads a list, while
-`jacobianMatrix([x^2,y^2], Evaluate(vs))` remains unevaluated.
-`solve([x+y==3,x-y==1], vs)` gives `[(2, 1)]` and the explicit form
-fails validation. These calls distinguish one unknown from a list by
-inspecting a binding. A migration needs to cover whole lists, individual
-names, spreads and domain specifications together. The current list
-contract remains in force.
+`Solve`, `NSolve` and `JacobianMatrix` take literal variables. With
+`let vs = [y,x]`, the gradient `jacobianMatrix(x*y, vs)` is `[0]`.
+Use `jacobianMatrix(x*y, Evaluate(vs))` for `[x,y]`. A request can
+supply a single symbol or an ordered sequence of names. A spread such
+as `[...vs, z]` already requests a collection. A computed result is
+validated once and never treated as a new request.
+
+`requestedVariables()` handles these explicit requests. The solver
+retains the written order when flattening literal lists. A domain and
+its condition stay attached to the names supplied by a request. Only
+a constant collection can be a trailing domain. The solver resolves
+names before shielding them during equation reduction. Its first
+operand can still be a stored system of equations. Reading that system
+is separate from selecting the unknowns.
+
+### Other operators checked
 
 In contrast, `isUnindexedCollectionValue()` and the restriction checks
 in `control-structures.ts` inspect a value to decide its shape. The

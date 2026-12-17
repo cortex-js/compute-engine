@@ -12153,6 +12153,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Solve([eq1, eq2, …], [x, y, …]): solve a system of equations; each',
         'solution is a tuple of values in the order of the variable list,',
         'e.g. Solve([x + y == 3, x - y == 1], [x, y]) → [(2, 1)].',
+        'Unknowns are literal names. Use `Evaluate(vs)` to supply a symbol',
+        'or list of symbols by value, or `[x, Evaluate(v)]` to compute one',
+        'name. A spread such as `[...vs, z]` reads the collection.',
         'An equation that is a polynomial in `u = x^a`, for a real symbol or an',
         'exact constant `a` other than zero, is solved for `u`, then',
         '`x = u^(1/a)`: `Solve(x^(2a) - 3x^a + 2 == 0, x)` → `[2^(1/a), 1]`.',
@@ -12199,6 +12202,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // equation in canonical form (`evaluateSolve()`).
       evaluate: (ops, { engine: ce, expression }) => {
         const solveOps = unknownAtEvaluation(ce, ops, expression);
+        if ('error' in solveOps) return solveOps.error;
         const eq = solveOps[0];
         const unknowns = new Set(
           solveOps
@@ -12307,7 +12311,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       description: [
         'NSolve(equation, unknown): the solutions of an equation as floats.',
         'It is Mathematica `NSolve`: it takes the same operands as `Solve`,',
-        'including domain specs and systems of equations, and gives the `N` of',
+        'including literal unknowns, `Evaluate(vs)` for computed names,',
+        'domain specs and systems of equations, and gives the `N` of',
         'each solution of `Solve`, so',
         '`NSolve(x^2 == 2, x)` → `[1.414…, -1.414…]`. When `Solve` finds no',
         'solution set, `NSolve` stays unevaluated: for a polynomial `Solve`',
@@ -12347,10 +12352,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // complete solution set. So `NSolve` stays unevaluated when `Solve`
       // does.
       evaluate: (ops, { engine: ce, expression }) => {
-        const solutions = evaluateSolve(
-          ce,
-          unknownAtEvaluation(ce, ops, expression)
-        );
+        const solveOps = unknownAtEvaluation(ce, ops, expression);
+        if ('error' in solveOps) return solveOps.error;
+        const solutions = evaluateSolve(ce, solveOps);
         // An inert or invalid `Solve` (an error operand, an unsupported
         // equation) keeps its operands under the `NSolve` head.
         if (isFunction(solutions, 'Solve'))

@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- **Variable lists follow the literal name rule** (CE-3106, CE-3186).
+  With `let vs = [y, x]`, `jacobianMatrix(x*y, vs)` differentiates with
+  respect to `vs` and gives `[0]`. Use `jacobianMatrix(x*y, Evaluate(vs))`
+  for `[x, y]`. Likewise, pass `Evaluate(vs)` to `Solve` and `NSolve` to
+  use a stored list of unknowns. A spread such as `[...vs, z]` still
+  reads the list. A computed name must be a symbol.
+
 - **Replacement matches the expression as written** (CE-3160, CE-3321,
   CE-3231). With `let k = [h^2, 3h]`, `replaceAll(k[2], Rule(h, 2))`
   gives `3h`. Write `replaceAll(Evaluate(k[2]), Rule(h, 2))` for `6`.
@@ -227,10 +234,6 @@
   `StringReplace` is the value of the call** (CE-3070). The call stayed
   unevaluated, or, for a comparator, the error was ignored. In `ChunkBy`, the
   error takes the place of the element.
-
-- **`JacobianMatrix` reads a list of variables that is the value of a variable**
-  (CE-3106). With `let vs = [u, v]`, `jacobianMatrix([u^2 * v], vs)` was
-  `[[0]]`; it is now `[[2u * v, u^2]]`.
 
 - **`MatrixMultiply` of a matrix of unknown rank or of `number` cells is typed
   a matrix** (CE-3080). With `m: list<list<real>>` or `m: matrix`,
@@ -665,14 +668,6 @@
   `Missing`, as `2[1,2,3]\{0<t\}` is. This is true for a function with a
   `broadcastable<T>` parameter too (`w(H)`). A function that does not map over
   the list (`u := x ↦ x`) still receives the name `H` with `evaluate()`.
-
-- **`Solve` and `NSolve` read a list of unknowns that is the value of a
-  variable** (CE-3186). With `let vs = [x, y]`,
-  `solve([x + y - 3, x - y - 1], vs)` was `[]`, which says that the system
-  has no solution; it is now `[(2, 1)]`, as with `[x, y]` in the call. A
-  parameter of a function, and a symbol assigned with `ce.assign()`, are read
-  the same way. A spread of such a name in the list, `[...vs, z]`, was an
-  error; it is now read as the unknowns of the name.
 
 - **The type of an element-wise operation holds its value when an operand
   can be a list of any shape** (CE-1977, CE-2381, CE-2405, CE-2856, CE-2858,

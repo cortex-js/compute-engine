@@ -1,4 +1,9 @@
-import { computedSymbol, isForcedOperand } from '../boxed-expression/operand-evaluation.js';
+import {
+  computedSymbol,
+  isForcedOperand,
+  isVariableRequest,
+  requestedVariables,
+} from '../boxed-expression/operand-evaluation.js';
 import { describeType } from '../boxed-expression/operand-descriptor.js';
 import { integrateBooleRegion } from './boole-integrate.js';
 import { appliedLiteralResultType } from '../boxed-expression/call-result-type.js';
@@ -137,7 +142,6 @@ import {
   canonicalFunctionLiteral,
   canonicalFunctionLiteralArguments,
   exactArgumentSources,
-  heldVariableList,
   inlineCallParameters,
   isApplicableDef,
   renameBinderCapturingValues,
@@ -8882,6 +8886,8 @@ volumes
         'gradient case: the result is the flat vector [∂f/∂x₁, …, ∂f/∂xₙ].',
         '`variables` is a list of symbols and may be omitted, in which case the',
         'free variables of `fs` are used, in lexicographic order.',
+        'A name in the variables position is literal. Use `Evaluate(vs)`',
+        'for a stored list, or `[x, Evaluate(v)]` for a computed column.',
       ],
       examples: [
         'JacobianMatrix([x^2 * y, x + z], [x, y, z])',
@@ -9020,13 +9026,21 @@ volumes
         // Variables: the explicit list; else a bare function's parameters (in
         // declared order); else the free variables of `fs`, lexicographically.
         let names: string[];
-        const varsOp = ops[1]?.canonical;
+        const varsOp = ops[1];
         if (varsOp !== undefined) {
-          const held = heldVariableList(ce, varsOp) ?? varsOp;
-          const items = isFunction(held, 'List') ? held.ops : [held];
-          const syms = items.map((v) => sym(v));
-          if (syms.some((n) => n === undefined)) return undefined;
-          names = syms as string[];
+          const items = isFunction(varsOp, 'List') ? varsOp.ops : [varsOp];
+          names = [];
+          for (const item of items) {
+            if (isVariableRequest(item)) {
+              const resolved = requestedVariables(item);
+              if ('error' in resolved) return resolved.error;
+              for (const v of resolved.variables) names.push(v.symbol);
+            } else {
+              const name = sym(item.canonical);
+              if (name === undefined) return undefined;
+              names.push(name);
+            }
+          }
           // Rename a bare function's parameters to the given variables.
           if (paramDefault) {
             if (paramDefault.length !== names.length) return undefined;
