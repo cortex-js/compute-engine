@@ -1,6 +1,13 @@
+import { ruleWildcardNames } from './boxed-expression/pattern-utils.js';
+import {
+  isConstructedQuotation,
+  preserveConstruction,
+  rewriteQuotedOperand,
+} from './boxed-expression/quotation.js';
+import { activeQuotationOperands } from './boxed-expression/quotation-operands.js';
 import {
   isLiteralUnitOperand,
-  isRulePattern,
+  quotationOperator,
 } from './boxed-expression/operand-evaluation.js';
 import { cacheOff } from '../common/cache-switches.js';
 import { lookupRecord } from './scoped-registry.js';
@@ -5651,7 +5658,7 @@ export function resolveEscapingLambda(
  * A plain value is copied at the assignment. An evaluated value can still
  * name such a variable: a held operand (`If(x > y, x, 0)` with `y` free
  * evaluates to `If(y < 3, x, 0)`, its condition read with `x = 3` and its
- * branches held), a `Hold(x)`. When the variable is assigned again before
+ * branches held). When the variable is assigned again before
  * the stored value is read, the stored value read the NEW value: with
  * `r := If(x > y, x, 0); x := 100; r` inside `x ↦ …` called with `3`, the
  * call gave `If(y < 3, 100, 0)`, the condition read with one value and the
@@ -5659,6 +5666,7 @@ export function resolveEscapingLambda(
  * block with it, unbound (`If(y < 3, b, 0)`). The value stored now names
  * the value instead: `If(y < 3, 3, 0)`.
  *
+ * Below, `Deferred` stands for a lazy call that can run its operand later.
  * Not replaced:
  * - A function literal, at the root or nested: a closure keeps the
  *   variable, and reads its last value, as a closure over a global or a
@@ -5676,14 +5684,14 @@ export function resolveEscapingLambda(
  *   stores the upper bound `3`). A name bound by a binder stays bound in
  *   the binders nested in it.
  * - The target of a storing operator (`STORING_OPERATORS`: `Assign`,
- *   `AddTo`, `Declare`): a name, not a read, so `Hold(Assign(b, 4))` keeps
+ *   `AddTo`, `Declare`): a name, not a read, so `Assign(b, 4)` keeps
  *   `b`. The index of an element target is a read: `AddTo(At(L, k), 7)`
  *   stores the value of `k`.
- * - A name in the left side of a `Rule` (`isRulePattern()`): with `x = 7`,
+ * - Written names in quotations and prepared rule patterns. For example, with `x = 7`,
  *   `r := Rule(x, x + 1)` stores `Rule(x, 7 + 1)`, which still replaces `x`.
  * - A variable with no value, and any other symbol (a global, a constant).
  * - A read after a write in explicitly held code. In
- *   `Hold(Block(Assign(n, 7), n))`, releasing the hold must read the new
+ *   `Deferred(Block(Assign(n, 7), n))`, running the body must read the new
  *   value of `n`. An undecided conditional cannot defer such a write.
  * - A symbol bound to a constant definition that is not the binding of its
  *   name in the current scope: the library `Pi` in a result that the engine
@@ -5706,11 +5714,12 @@ export function snapshotRunVariables(
   value: Expression,
   only?: { scope: Scope; locals: ReadonlyArray<string> }
 ): Expression {
-  if ((!isFunction(value) && !isDictionary(value)) || value.isLazyCollection)
+  if ((!isFunction(value) && !isDictionary(value)) ||
+      isConstructedQuotation(value) || value.isLazyCollection)
     return value;
   const writesOf = namesWrittenBy();
-  // Not `writesOf(value)`: the writes in a `Hold` count for the later
-  // operands of its own operand.
+  // Check nested computations too. A write local to one deferred body
+  // can affect later operands in that body alone.
   const anyWrite = holdsStore(value);
   // A variable of the run is a parameter of a function literal, whose value
   // a call holds, or a binding of the scope of a list of statements
@@ -5817,7 +5826,7 @@ export function snapshotRunVariables(
       // An error is not evaluated again: the expression it holds says
       // where it failed, with the names the program wrote (`i <= m`).
       if (only !== undefined && e.operator === 'Error') return e;
-      if (e.isLazyCollection) return e;
+      if (isConstructedQuotation(e) || e.isLazyCollection) return e;
       if (e._numericStore !== undefined) return e;
     }
     const key = keyOf(shadowed);
@@ -5846,14 +5855,27 @@ export function snapshotRunVariables(
     // for the unordered clauses of `Sum` and `Product`), and the bounds of a
     // `Limits` clause (the collection of an `Element` clause) read the
     // ENCLOSING binding of the index (`ownIndexClauseAt`).
-    const binds = boundVariableNames(e);
-    const binders = binds.length > 0 ? declaredBinders(e, 'post') : undefined;
+    // A deferred replacement can still be raw. Its iterator names are
+    // visible in the clauses themselves before the binder has a scope.
+    const held = !e.isCanonical && e.localScope === undefined;
+    const names = boundVariableNames(e);
+    const binders = held || names.length > 0
+      ? declaredBinders(e, held ? 'pre' : 'post')
+      : undefined;
+    const binds = held && e.operator === 'Block'
+      ? heldBoundNames(e)
+      : held && binders
+        ? [...binders.visibleFrom.keys()]
+        : names;
     const shadowedIn = (i: number): ReadonlySet<string> | undefined => {
       if (binds.length === 0) return shadowed;
-      const here =
-        binders === undefined
-          ? binds
-          : boundVariableNamesInOperand(e, i, binders);
+      let here = binds;
+      if (held && binders) {
+        const flat = flatBoundIndexAt(e, i, binders);
+        here = binds.filter(
+          (name) => name !== flat && binderBoundAt(binders, name, i)
+        );
+      } else if (binders) here = boundVariableNamesInOperand(e, i, binders);
       if (here.length === 0) return shadowed;
       return new Set(shadowed ? [...shadowed, ...here] : here);
     };
@@ -5918,8 +5940,14 @@ export function snapshotRunVariables(
       });
     };
     const next = ops.map((op, i) => {
-      if (isLiteralUnitOperand(e, i, op) || isRulePattern(e, i, op)) return op;
-      // `Hold(Assign(b, 4))` keeps `b`, and `AddTo(b, 4)` too.
+      if (isLiteralUnitOperand(e, i, op)) return op;
+      const quoted = rewriteQuotedOperand(e, i, op, (request) =>
+        walk(request, keep(shadowedIn(i), writtenBefore(i)))
+      );
+      if (quoted !== undefined) return quoted;
+      if (i === 1 && isLibraryOperator(e, 'Rule'))
+        return walk(op, keep(shadowed, ruleWildcardNames(e.op1)));
+      // `Assign(b, 4)` keeps `b`, and `AddTo(b, 4)` too.
       if (i === 0 && STORING_OPERATORS.has(e.operator))
         return target(op, shadowedIn(0));
       const written = writtenBefore(i);
@@ -5946,7 +5974,7 @@ export function snapshotRunVariables(
     // head bound by an enclosing binder is that binder's variable.
     // With `only`, the head must be bound to the local itself: a call of a
     // function of an enclosing scope that a local declared later shadows
-    // (`Hold(h(b))` before `Declare(h, …)`) keeps its head.
+    // (`Deferred(h(b))` before `Declare(h, …)`) keeps its head.
     const headLocal =
       only === undefined ? undefined : only.scope.bindings.get(e.operator);
     const head =
@@ -5987,6 +6015,7 @@ export function snapshotRunVariables(
               shadowed,
               stateOf
             );
+    if (result !== e) preserveConstruction(e, result);
     let entry = memo.get(e);
     if (entry === undefined) memo.set(e, (entry = new Map()));
     entry.set(key, result);
@@ -6438,7 +6467,8 @@ export function resultOverRunLocals(
   result: Expression,
   except: ReadonlyArray<string> = []
 ): Expression {
-  if ((!isFunction(result) && !isDictionary(result)) || result.isLazyCollection)
+  if ((!isFunction(result) && !isDictionary(result)) ||
+      isConstructedQuotation(result) || result.isLazyCollection)
     return result;
   const scope = ce.context.lexicalScope;
   const shielded = SHIELDED_RESULTS.get(result);
@@ -6510,7 +6540,7 @@ function mayWriteLocal(
       : (binding.operator as { _lambdaLiteral?: Expression })._lambdaLiteral;
   };
   const visit = (e: Expression | undefined): boolean => {
-    if (e === undefined || seen.has(e)) return false;
+    if (e === undefined || seen.has(e) || isConstructedQuotation(e)) return false;
     seen.add(e);
     if (isDictionary(e)) return e.keys.some((k) => visit(e.get(k)!));
     if (isSymbol(e)) return visit(held(e.symbol));
@@ -6915,21 +6945,14 @@ type ParameterSub = readonly [
  *   no frame after the call, and it resolves by name later. A lazy
  *   collection that keeps the activation it was made in counts as a
  *   function value here, with its callback: `n ↦ Map(x ↦ Block(n := n + x,
- *   n), [1, 2])` applied to `5` is a `Map` that lists as `[6, 8]`. With a global
- *   `y = 100`, `y ↦ Pair(Hold(y), () ↦ Block(y := y + 1, y))` applied to
- *   `5` gave a held `y` that released to `100`. A `Function` literal that
- *   the call did not evaluate (a branch of an `If` whose condition is
- *   undecided, a held literal) is not a function value and keeps no
- *   activation, so a write in it counts as a write outside every function
- *   value: with a global `n = 100`, `n ↦ Hold(() ↦ Assign(n, 2))`, with
- *   the `Assign` boxed before, applied to `5`, released and applied, set
- *   the global `n` to `2`.
+ *   n), [1, 2])` applied to `5` is a `Map` that lists as `[6, 8]`.
+ *   A literal in an undecided branch keeps no activation. A write in it counts as a write outside every function
+ *   value. A constructed quotation has no active reads or writes. A name
+ *   in its syntax resolves when the caller releases it.
  * - A write or a read of `p` that denotes the parameter only by its name
  *   (a symbol with no binding, in held content) declines too, also inside
  *   a function value: such an occurrence finds no frame and resolves by
- *   name when it runs. With a global `y = 100`, `y ↦
- *   Hold(() ↦ Block(y := y + 1, y))` applied to `5`, released and applied,
- *   gave `101` and set the global `y` to `101`.
+ *   name when it runs.
  *
  * `kept` holds the nodes of `expr` that do not read this call
  * (`recordNodesOfOtherCalls`): a closure that another call made, which
@@ -6947,6 +6970,7 @@ function bindingKeyedSubs(
   subs: ReadonlyArray<ParameterSub>,
   kept?: ReadonlySet<Expression>
 ): Expression {
+  if (isConstructedQuotation(expr)) return expr;
   const substituted = subs.filter((sub) => {
     const writes = parameterWrites(expr, sub, kept);
     if ((writes & (WRITE_OUTSIDE_LITERAL | WRITE_IN_LITERAL)) === 0)
@@ -7109,7 +7133,7 @@ function bindingKeyedSubs(
     visitCall,
     visitBinder,
     binds,
-    true
+    { setBuilders: true, capture: true }
   );
 }
 
@@ -7256,6 +7280,11 @@ function parameterWrites(
             ? undefined
             : declaredBinders(e, own === 'held' ? 'pre' : 'post');
         e.ops.forEach((op, i) => {
+          const quoted = rewriteQuotedOperand(e, i, op, (request) => {
+            result |= walk(request);
+            return request;
+          });
+          if (quoted !== undefined) return;
           if (own === 'none') {
             result |= write && i === 0 ? targetReads(op) : walk(op);
             return;
@@ -7403,14 +7432,14 @@ function parameterOwnBinding(
  * fresh local `y` in a nested block makes a local of that block, which the
  * substitution of the parameter `y` does not touch. A held `Block` (not
  * canonical) has no scope: it binds the targets of its `Declare`
- * statements (`heldBoundNames`), so `y ↦ Hold(Block(Declare(y), y))`
+ * statements (`heldBoundNames`), so `y ↦ Deferred(Block(Declare(y), y))`
  * applied to `5` keeps its block as it is. A held operator with binding
  * sites (`Sum`, `Product`, `Comprehension`, `Integrate`, …) has no scope
  * either: it binds the indexes of its clauses, read from its syntax
  * (`heldBoundNames`), each in the operands where the index is in scope
- * (`rewriteWithBinders`). So `k ↦ Hold(Sum(k·y, Limits(k, 1, 3)))` applied
- * to `5` keeps its sum as it is, and `k ↦ Hold(Sum(j·y, Limits(j, 1, k)))`
- * applied to `5` gives `Hold(Sum(j·y, Limits(j, 1, 5)))`: the bounds of a
+ * (`rewriteWithBinders`). So `k ↦ Deferred(Sum(k·y, Limits(k, 1, 3)))` applied
+ * to `5` keeps its sum as it is, and `k ↦ Deferred(Sum(j·y, Limits(j, 1, k)))`
+ * applied to `5` gives `Deferred(Sum(j·y, Limits(j, 1, 5)))`: the bounds of a
  * clause are outside the scope of its own index.
  *
  * A `Function` literal still binds each name of its parameter list. The
@@ -7668,7 +7697,7 @@ function captureAvoidingBinderVisitor(
     // or the value of another expression (`D(k^2, k)` with `k` replaced by
     // `3` is `D(9, 3)`), and a rename gives a function of another name. A
     // value that holds the name, put in the node, is captured by the
-    // variable (`k ↦ Hold(D(k·y, y))` applied to `y` would give
+    // variable (`k ↦ Deferred(D(k·y, y))` applied to `y` would give
     // `D(y·y, y)`, whose value is `2y`, not `y`). In both cases the
     // application declines.
     const point = held ? pointVariableNames(node) : undefined;
@@ -7681,7 +7710,7 @@ function captureAvoidingBinderVisitor(
     free ??= subs.map(([, , value]) => freeNamesOf(value));
     // A sub that replaces the name `name` by the symbol `name` changes no
     // occurrence of the node, as `pointEntries()` (`boxed-function.ts`)
-    // skips it: `(x ↦ Hold(D(x^2, x)))(x)` keeps the held node.
+    // skips it: `(x ↦ Deferred(D(x^2, x)))(x)` keeps the held node.
     const isIdentity = (sub: ParameterSub, name: string) =>
       sub[1] === name && isSymbol(sub[2], name);
     const capturesIn = (name: string) => {
@@ -7915,7 +7944,7 @@ function namesIn(exprs: ReadonlyArray<Expression>): Set<string> {
  * - the name is the target of an `Assign` of a `Block` that is not canonical
  *   (a held block), and not of a `Declare`: the `Assign` makes a local only
  *   when the name is not declared in the scope where the block is released
- *   (`heldBlockAssignTargets`). With `s` declared, `Hold(Block(s := 3, y +
+ *   (`heldBlockAssignTargets`). With `s` declared, `Deferred(Block(s := 3, y +
  *   s))` with `y` replaced by `s` must keep `s := 3` as a write of the
  *   declared `s`;
  * - the name is declared only by a `Declare` or an `Assign` in an operand
@@ -8247,7 +8276,7 @@ function renameBoundVariables(
   // binds by its syntax (`heldBoundNames`): it is renamed by name below.
   // A `MatchCase` binds each capture through the wildcard `_k` of its
   // pattern, which the rename by name does not reach, so its rename
-  // declines too: with a free `k`, `j ↦ Hold(Match(3, MatchCase(_k, k + j)))`
+  // declines too: with a free `k`, `j ↦ Deferred(Match(3, MatchCase(_k, k + j)))`
   // applied to `k` stays unevaluated.
   if (
     (!isLiteral &&
@@ -8541,7 +8570,7 @@ function renameBoundVariables(
 
 /**
  * The names that the node `node`, which is not canonical (a held operand,
- * the operand of `Hold`), binds by its syntax. Such a node has no scope, so
+ * a deferred operand), binds by its syntax. Such a node has no scope, so
  * `boundVariableNames` does not see them. The names are:
  *
  * - for a `Block`, the targets of its `Declare` statements (a tuple pattern
@@ -8606,7 +8635,7 @@ function heldBlockTargets(
  * outside the block (`canonicalBlock()`, `library/control-structures.ts`).
  * That scope is not known before the release, so the substitution cannot
  * tell whether the name is bound by the block: with `s` declared,
- * `y ↦ Hold(Block(Assign(s, 3), y + s))` applied to `s` must give a block
+ * `y ↦ Deferred(Block(Assign(s, 3), y + s))` applied to `s` must give a block
  * that, released, assigns the declared `s` and gives `6`. Renaming the
  * target to `s_1` gave `s + 3` and left `s` with no value; not renaming it
  * gives the wrong value when `s` is not declared. So the application
@@ -8617,7 +8646,7 @@ function heldBlockTargets(
  * released, such an operand has no scope of its own, so its `Assign` or
  * `Declare` makes a local of the block when it runs, and only when it runs
  * (`blockLocals`). Which reads denote that local is thus not known before
- * the run: with `s` not declared, `y ↦ Hold(Block(If(True, Assign(s, 3), 0),
+ * the run: with `s` not declared, `y ↦ Deferred(Block(If(True, Assign(s, 3), 0),
  * y + s))` applied to `s` gave a block that, released, gives `6`, not
  * `s + 3`. The walk does not enter a nested `Block`, a `Function` literal, or
  * an operator with binding sites (`declaredBinders()`, `binding-sites.ts`):
@@ -10094,7 +10123,7 @@ function callerLocalStore(
       const written = lostVariable(e.op1, inner);
       if (written !== undefined) return written;
     }
-    for (const op of e.ops) {
+    for (const op of activeQuotationOperands(e) ?? e.ops) {
       const name = visit(op, inner);
       if (name !== undefined) return name;
     }
@@ -10246,7 +10275,7 @@ function inlineFrameLocals(
     },
     undefined,
     undefined,
-    true
+    { setBuilders: true, capture: true }
   );
 }
 
@@ -10257,22 +10286,6 @@ function inlineFrameLocals(
  * it declare.
  */
 type HeldUnreadNode = { node: Expression; enclosing: ReadonlySet<string> };
-
-/** The operators whose operands are not reads of a caller local: a read in
- * the operand of `Hold` is not evaluated in the callee, and a parameter of
- * the caller in it gets its value when the caller returns
- * (`bindingKeyedSubs()`), as in a call that is not held; the operand of
- * `Module` names a definition of the library. Only the operators of the
- * library: a function of the program with one of these names reads its
- * operands. */
-const HELD_NAME_OPERATORS = new Set(['Hold', 'Module']);
-
-/** Whether `e` is a call of an operator of `HELD_NAME_OPERATORS`. */
-function isHeldNameNode(e: Expression): boolean {
-  return (
-    isFunction(e) && HELD_NAME_OPERATORS.has(e.operator) && isLibraryOperator(e)
-  );
-}
 
 /**
  * The name of a caller local that a node of `unread` reads, when `frameRead`
@@ -10294,7 +10307,7 @@ function isHeldNameNode(e: Expression): boolean {
  * bound `k` of `Sum(k, Limits(k, 1, k))` reads the enclosing `k`. Nor is a
  * name in an operand that `heldNotReadOperands()` skips (a target, a key, a
  * type), in a `bound` operand, in the key of an entry of a `Dictionary`, or
- * in the operand of `Hold` or `Module` (`isHeldNameNode()`). The order of an
+ * in quoted syntax or the operand of `Module`. The order of an
  * order pair in a `bound` operand (`p` in `D(p·x^3, [x, p])`) is a read: of
  * the pair, only its variable is bound.
  */
@@ -10330,12 +10343,21 @@ function heldUnreadCallerLocal(
       if (x.isCanonical || hidden.has(x.symbol)) return undefined;
       return frameRead(x.symbol, hidden) === undefined ? undefined : x.symbol;
     }
-    if (!isFunction(x) || x.isCanonical || isHeldNameNode(x)) return undefined;
+    if (!isFunction(x) || x.isCanonical || isLibraryOperator(x, 'Module'))
+      return undefined;
     const key = shadowedKey(hidden);
     const keys = visited.get(x) ?? new Set<string>();
     if (keys.has(key)) return undefined;
     keys.add(key);
     visited.set(x, keys);
+    const reads = activeQuotationOperands(x);
+    if (reads !== undefined) {
+      for (const arg of reads) {
+        const name = find(arg, hidden, false);
+        if (name !== undefined) return name;
+      }
+      return undefined;
+    }
     if (!hidden.has(x.operator) && frameRead(x.operator, hidden) !== undefined)
       return x.operator;
     // The names that `x` binds or declares in its operands.
@@ -10561,8 +10583,7 @@ type HeldFrameRead = (
  * library), with the names that the canonical nodes around it declare (the
  * bindings of their scopes, the variables of a set-builder). The `bind`
  * operands of a call of a hold function, which stay as written
- * (`bindHeldOperands()`), are names, not reads, and the operand of `Hold` or
- * `Module` (`isHeldNameNode()`) is not searched.
+ * (`bindHeldOperands()`), are names. A quotation reads only active escapes.
  */
 function heldUnreadNodes(expr: Expression): HeldUnreadNode[] {
   const unread: HeldUnreadNode[] = [];
@@ -10581,8 +10602,13 @@ function heldUnreadNodes(expr: Expression): HeldUnreadNode[] {
     }
     if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
       return;
-    if (seen.has(e) || isHeldNameNode(e)) return;
+    if (seen.has(e) || isLibraryOperator(e, 'Module')) return;
     seen.add(e);
+    const reads = activeQuotationOperands(e);
+    if (reads !== undefined) {
+      for (const arg of reads) visit(arg, enclosing);
+      return;
+    }
     // A set-builder has no scope: its variables are names of its syntax.
     const declared = [
       ...(e.localScope?.bindings.keys() ?? []),
@@ -10741,10 +10767,32 @@ function bindHeldOperands(
       binders !== undefined && isFunction(op)
         ? ownIndexClause(e.operator, op, i, binders.boundAt)
         : undefined;
+    // An escape computes its argument in the caller's scope. Bind that
+    // argument now, leaving both the escape and its surrounding syntax intact.
+    const bindRequest = (request: Expression) => {
+      if (!isFunction(request)) return request;
+      const offset = request.operator === 'Apply' ? 1 : 0;
+      if (request.nops !== offset + 1) return request;
+      const argument = request.ops[offset];
+      const bound = bind(argument, at);
+      if (argument === bound) return request;
+      return ce.function(
+        request.operator,
+        offset === 1 ? [request.op1, bound] : [bound],
+        { form: 'raw' }
+      );
+    };
+    let quoted = rewriteQuotedOperand(e, i, op, bindRequest);
+    if (i === 0 && isLibraryOperator(e, 'CanonicalForm')) {
+      const head = quotationOperator(op);
+      if (head === 'Hold') quoted = bind(op, at);
+      if (head === 'Evaluate') quoted = bindRequest(op);
+    }
     const next =
-      hold && roles?.[i] !== 'bound' && !op.isCanonical
+      quoted ??
+      (hold && roles?.[i] !== 'bound' && !op.isCanonical
         ? bind(op, at)
-        : bindHeldOperands(ce, op, inner, at, memos, clause);
+        : bindHeldOperands(ce, op, inner, at, memos, clause));
     if (next !== op && ops === undefined) ops = e.ops.slice(0, i);
     ops?.push(next);
   });

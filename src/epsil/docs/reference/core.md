@@ -167,7 +167,18 @@ Escapes run once each, from left to right, when the quotation is built.
 The surrounding syntax does not run. Even a term multiplied by zero can
 contain an active escape. A nested `Hold` protects its own escapes until
 that quotation is constructed. Inserted syntax is left alone for this pass.
-Assignment and function return can still substitute names in a quotation.
+
+Assignment and function return keep written names intact. Use `evaluate`
+to capture a value now. When you release the quotation, the remaining
+names resolve in the scope where you release it.
+
+```epsil
+function f(v) { Hold([v, evaluate(v)]) }
+let p = f(3)
+let v = 7
+ReleaseHold(p)
+// ➔ [7, 3]
+```
 
 A function declared with `hold` receives each argument as it is written, not
 its value. Its body can then inspect the expression:
@@ -1483,7 +1494,7 @@ randomExpression()
 
 `(any) -> unknown`
 
-Release an expression held by `Hold` In a value position, evaluate the released contents. Inside `Hold` or `isSame`, splice the contents without running them. A value without a wrapper is inserted unchanged.
+Release an expression held by `Hold` In a value position, evaluate the released contents. In a quotation, including a replacement target or pattern, splice the contents without running them. A value without a wrapper is inserted unchanged.
 
 ```epsil
 ReleaseHold(Hold(1 + 2))
@@ -1505,7 +1516,7 @@ A rule whose left side is a sum or a product, with no term or factor that is a w
 
 Match the target as written, then evaluate the result. With `let k = [h^2, 3h]`, `replaceAll(k[2], Rule(h, 2))` gives `3h`.
 
-Use `replaceAll(evaluate(k[2]), Rule(h, 2))` to match the value of the element and get `6`. A direct `evaluate` can also supply the left side of a rule. A variable or computation can supply a rule or a finite collection of rules.
+Use `replaceAll(evaluate(k[2]), Rule(h, 2))` to match the value of the element and get `6`. Inside the target and the pattern, `evaluate` inserts a value and `ReleaseHold` splices quoted syntax before matching. A variable or computation can supply a rule or a finite collection of rules.
 
 ```epsil
 replaceAll(x^2 + x, Rule(x, 3))
@@ -1522,6 +1533,8 @@ replaceAll(a*b*c, Rule(a*b, z))
 `(match: expression, replace: expression, predicate: function?) -> expression<Rule>`
 
 Rule(match, replace, predicate): a pattern replacement rule.
+
+Inside the pattern, `evaluate` inserts a value and `ReleaseHold` splices syntax once when the rule is built. The replacement waits for a match.
 
 With a predicate, `replaceAll` replaces a match only when the predicate gives `True`. The predicate receives one argument for each named wildcard of `match`, in the order of their first occurrence; the capture of a sequence wildcard (`__x`) is a list. A predicate that is not decided (`x > 0` for an unknown `x`) does not replace.
 

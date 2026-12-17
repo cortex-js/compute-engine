@@ -45,18 +45,21 @@ function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
 
 // The sample point for numeric spot checks: irrational-looking values, away
 // from every pole and branch cut used below.
-const samplePoint = [
-  Rule(x, 0.37),
-  Rule(y, 0.61),
-  Rule(z, 1.13),
-  Rule(t, 0.83),
-  Rule(r, 1.7),
-  Rule(p, 0.29),
-  Rule(C1, 0.53),
-  Rule(C2, -1.21),
-]
-
-function at(expr) { N(replaceAll(evaluate(expr), ...samplePoint)) }
+// Keep the rules visible here so the effect checker can inspect their bodies.
+function at(expr) {
+  N(
+    replaceAll(evaluate(expr), [
+      Rule(x, 0.37),
+      Rule(y, 0.61),
+      Rule(z, 1.13),
+      Rule(t, 0.83),
+      Rule(r, 1.7),
+      Rule(p, 0.29),
+      Rule(C1, 0.53),
+      Rule(C2, -1.21),
+    ])
+  )
+}
 
 // A symbolic identity: the difference simplifies to 0, or it is 0 at the
 // sample point.

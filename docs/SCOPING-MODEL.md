@@ -1124,8 +1124,24 @@ A function value keeps the activation it was made in. With
 a hold function with a `bind` parameter substitutes each held argument, as
 the caller boxed it, into the body: `mySum(k^2, k, 3)` is `14`.
 
-A held argument is made canonical in the scope of the caller, and each local
-of the caller in it that the callee cannot reach is replaced by its value
+### Quotation storage
+
+Assignment and scope exit leave constructed syntax alone. With a parameter
+`v` bound to 3, `Hold(v)` records the name and `Hold(Evaluate(v))` records
+3. Release resolves the name in the consuming scope. A function value
+inserted by an escape retains its lexical environment. A host can still
+inspect the bindings of boxed source before construction.
+
+A deferred quotation keeps only the reads its active escapes will need.
+The same [quotation boundaries](OPERAND-EVALUATION-MODEL.md) apply when
+closing over a parameter, an iterator or a block local. A stored `Rule`
+keeps its prepared pattern. Its replacement and predicate can still close
+over locals, with named wildcards reserved for the match.
+
+### Held arguments
+
+The caller canonicalizes a held argument in its own scope. Each read of a
+caller local that the callee cannot reach is replaced by its value
 (`heldArgumentValue()`, `inlineFrameLocals()`, `function-utils.ts`). The held
 operands of a call of another hold function in the argument (`id(id(p·x))`)
 are made canonical in the same scope first, at every depth, except a `bind`
@@ -1133,7 +1149,9 @@ operand (`bindHeldOperands()`): their locals have their bindings and are
 replaced too, so the nested call gives the value of the same call alone. An
 operand that a lazy operator of the library keeps as written
 (`Expand(p·x)`) has no binding: a local of the caller in it is the error
-`held-argument-reads-caller-local` (`heldUnreadCallerLocal()`).
+`held-argument-reads-caller-local` (`heldUnreadCallerLocal()`). For a
+quotation, bind only active escape arguments in the caller. Binding does
+not execute an escape if the callee never demands the quotation.
 
 `Block` is sequential: later statements observe earlier declarations and
 assignments. A consumer translating a simultaneous assignment must snapshot

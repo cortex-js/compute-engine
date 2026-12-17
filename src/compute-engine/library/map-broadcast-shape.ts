@@ -13,6 +13,7 @@ import {
   sym,
 } from '../boxed-expression/type-guards.js';
 import { functionLiteralDefiningScope } from '../function-utils.js';
+import { isQuotationPosition } from '../boxed-expression/quotation.js';
 import { isValueDef } from '../boxed-expression/definition-guards.js';
 import { functionLiteralParameterType } from '../boxed-expression/function-literal.js';
 import { isSubtype } from '../../common/type/subtype.js';
@@ -422,6 +423,9 @@ export function lowerLevel(expr: Expression): LoweredLevel | undefined {
     if (isSymbol(o)) {
       const index = names.indexOf(sym(o) ?? '');
       if (index >= 0) {
+        // A slot would pass the element as a value. A quoted parameter
+        // such as s in s => Rule(s, 2) must remain the written name.
+        if (isQuotationPosition(body, slots.length)) return undefined;
         slots.push(index);
         continue;
       }

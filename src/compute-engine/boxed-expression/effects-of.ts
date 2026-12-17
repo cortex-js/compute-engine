@@ -537,9 +537,13 @@ export function applicationEffects(expr: Expression): ComputedEffects {
   // releases under the recursion guard below, including inline quotations.
   const reads = activeQuotationOperands(expr);
   if (reads !== undefined && expr.operator !== 'ReleaseHold') {
+    if (reads.unknownRules) return 'any';
     let effects: ComputedEffects;
     for (const arg of reads)
       effects = unionComputedEffects(effects, effectsOf(arg));
+    if (reads.predicates)
+      for (const predicate of reads.predicates)
+        effects = unionComputedEffects(effects, latentEffectsOf(predicate));
     return effects;
   }
 

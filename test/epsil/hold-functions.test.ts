@@ -1837,6 +1837,17 @@ describe('hold: an argument that changes a local of the caller', () => {
     ['ErrorCode', "'held-argument-writes-caller-local'", `'${name}'`],
   ];
 
+  test('a quoted store affects the caller only in an active escape', () => {
+    const { value } = fresh();
+    const store = 'do { p = p + 1; p }';
+    expect(
+      value(`hold id(e) = e; function f(p) { id(Hold(${store})) }; f(3)`)
+    ).toEqual(['Hold', ['Block', ['Assign', 'p', ['Add', 'p', 1]], 'p']]);
+    expect(
+      value(`function g(p) { id(Hold(evaluate(${store}))) }; g(3)`)
+    ).toEqual(ERR('p'));
+  });
+
   test('a store, a compound store and an element store are errors', () => {
     const { value } = fresh();
     expect(
@@ -2038,6 +2049,43 @@ describe('hold: a caller local below a node that is not a read', () => {
   ];
   const H = 'hold id(e) = e; ';
 
+  test.each([
+    ['id(Hold(evaluate(p) + p))', ['Hold', ['Add', 2, 'p']]],
+    ['id(id(Hold(ReleaseHold(p))))', ['Hold', 2]],
+    ['id(Hold(Hold(evaluate(p))))', ['Hold', ['Hold', ['Evaluate', 'p']]]],
+    ['id(isSame(p, 2))', 'False'],
+    ['id(isSame(evaluate(p), 2))', 'True'],
+    ['id(std::Hold(std::evaluate(p)))', ['Hold', 2]],
+    ['id(canonicalForm(Hold(evaluate(p) + 0)))', ['Hold', 2]],
+    ['id(canonicalForm(evaluate(p)))', 2],
+    ['id(Hold(evaluate(Expand(p*x))))', ERR('p')],
+  ] as const)(
+    'only active escapes read caller locals in %s',
+    async (body, expected) => {
+      const source = `${H}function f(p) { ${body} }; f(2)`;
+      expect(fresh().value(source)).toEqual(expected);
+      expect(
+        (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
+      ).toEqual(expected);
+    }
+  );
+
+  test('binding the caller local does not execute the escape', () => {
+    expect(
+      fresh().value(`
+        let n = 0
+        function tick(k) scope { n = n + 1; k }
+        hold skip(e) = 0
+        hold id(e) = e
+        function f(p) scope {
+          skip(Hold(evaluate(tick(p))))
+          id(Hold(evaluate(tick(p))))
+        }
+        (f(2), n)
+      `)
+    ).toEqual(['Tuple', ['Hold', 2], 1]);
+  });
+
   test('a parameter or a local below a lazy operator is an error', () => {
     const { value } = fresh();
     for (const body of [
@@ -2210,7 +2258,12 @@ describe('hold: a caller local below a node that is not a read', () => {
       value(
         'function MatchCase(p, b) { b }; function f(k) { Hold(MatchCase(_k, k)) }; f(5)'
       )
-    ).toEqual(['Hold', ['MatchCase', '_k', 5]]);
+    ).toEqual(['Hold', ['MatchCase', '_k', 'k']]);
+    expect(
+      value(
+        'function MatchCase(p, b) { b }; function f(k) { x => MatchCase(_k, k) }; f(5)(0)'
+      )
+    ).toBe(5);
   });
 
   test('the same call on the asynchronous route', async () => {
@@ -2241,7 +2294,7 @@ describe('hold: a caller local below a node that is not a read', () => {
     // variable of a set-builder and of a `D`.
     expect(value(`${H}function f(p) { id(id(Hold(p + x))) }; f(2)`)).toEqual([
       'Hold',
-      ['Add', 2, 'x'],
+      ['Add', 'p', 'x'],
     ]);
     expect(
       value(`${H}function f() { let Pi = 3; id(Expand(std::pi)) }; f()`)

@@ -57,9 +57,13 @@ describe('ReplaceAll', () => {
       expect(json(['Apply', g, ['Add', 'a', 'c'], 'a'])).toEqual('c');
     });
 
-    test('a closure has captured its enclosing argument before the call', () => {
-      const outer = ['Function', ['Function', ['ReplaceAll', ['Add', 'x', 'k'], rules], 'x'], 'k'];
-      expect(json(['Apply', ['Apply', outer, 'a'], 'c'])).toEqual(['Add', 'b', 'c']);
+    test('a closure reads its enclosing argument before matching only on request', () => {
+      const apply = (term: string | string[]) => {
+        const outer = ['Function', ['Function', ['ReplaceAll', ['Add', 'x', term], rules], 'x'], 'k'];
+        return json(['Apply', ['Apply', outer, 'a'], 'c']);
+      };
+      expect(apply('k')).toEqual(['Add', 'a', 'c']);
+      expect(apply(['Evaluate', 'k'])).toEqual(['Add', 'b', 'c']);
     });
 
     test('a binder that re-binds the name keeps its own symbol', () => {
@@ -68,6 +72,11 @@ describe('ReplaceAll', () => {
       // A binder in a rule (the rules are held raw).
       const h = ['Function', ['ReplaceAll', 'a', ['Rule', 'a', ['Sum', 'x', ['Limits', 'x', 1, 3]]]], 'x'];
       expect(json(['Apply', h, 5])).toEqual(6);
+      // The bound of the same clause still reads the outer x.
+      const bounded = ['Function', ['ReplaceAll', 'a', ['Rule', 'a', ['Sum', 'x', ['Limits', 'x', 1, 'x']]]], 'x'];
+      expect(json(['Apply', bounded, 5])).toEqual(15);
+      const derivative = ['Function', ['ReplaceAll', 'a', ['Rule', 'a', ['D', ['Power', 'x', 2], 'x']]], 'x'];
+      expect(json(['Apply', derivative, 5])).toEqual(10);
     });
 
     test('a wildcard in a rule pattern stays a wildcard', () => {

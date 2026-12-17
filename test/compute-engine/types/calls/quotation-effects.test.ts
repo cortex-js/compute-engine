@@ -3,6 +3,70 @@ import { hasAsyncOnlyApplication } from '../../../../src/compute-engine/boxed-ex
 import { hasDeferredEffect } from '../../../../src/compute-engine/boxed-expression/effects-inference.js';
 
 describe('quotation construction', () => {
+  test('rule construction runs pattern requests and defers the body and guard', () => {
+    const ce = new ComputeEngine();
+    const draw = ['Random'];
+    const request = ['Evaluate', draw];
+    for (const body of [
+      ['Rule', ['Add', 'x', request], 1],
+      ['ReplaceAll', ['Function', request, 'x'], ['Rule', 'x', 1]],
+      ['ReplaceAll', 3, ['List', ['Rule', ['Sin', request], 1]]],
+      ['ReplaceAll', draw, ['Rule', 3, 1]],
+      ['ReplaceAll', 3, ['Rule', 3, draw]],
+      ['ReplaceAll', 3, ['Rule', 3, 1, ['Function', draw]]],
+    ]) {
+      expect(ce.box(body).effects).toEqual(['random']);
+      expect(ce.box(['Function', body, 'v']).type.effects).toEqual(['random']);
+    }
+    for (const body of [
+      ['Rule', draw, draw],
+      ['Rule', 'x', 1, ['Function', draw]],
+      ['Rule', ['Hold', request], 1],
+      ['ReplaceAll', ['Hold', draw], ['Rule', draw, 1]],
+    ]) {
+      expect(ce.box(body).isPure).toBe(true);
+      expect(ce.box(['Function', body, 'v']).type.effects).toBeUndefined();
+    }
+    expect(ce.box(['ReplaceAll', 'x', 'rules']).effects).toBe('any');
+  });
+
+  test('wildcards bind the replacement while the guard and RHS retain their closures', () => {
+    const ce = new ComputeEngine();
+    const pattern = ['Add', 'literal', '_u', ['Evaluate', 'read']];
+    const rhs = ['Add', '_u', 'offset'];
+    const predicate = ['Function', ['Greater', 'u', 'cutoff'], 'u'];
+    const rule = ['Rule', pattern, rhs, predicate];
+    expect(ce.box(rule).freeVariables).toEqual(['cutoff', 'offset', 'read']);
+    const call = ['ReplaceAll', 'target', rule];
+    expect(ce.box(call).freeVariables).toEqual([
+      'cutoff', 'offset', 'read', 'target',
+    ]);
+    expect(ce.box(['Function', call, 'offset', 'read']).freeVariables).toEqual([
+      'cutoff', 'target',
+    ]);
+  });
+
+  test('only active pattern escapes and applied replacements require async work', async () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('Tick', {
+      signature: '() -> number',
+      evaluateAsync: async () => ce.number(++calls),
+    });
+    const tick = ['Tick'];
+    expect(hasAsyncOnlyApplication(ce.box(['Rule', tick, tick]))).toBe(false);
+    const pattern = ['If', 'False', ['Evaluate', tick], 0];
+    const rule = ce.box(['Rule', pattern, tick]);
+    expect(hasAsyncOnlyApplication(rule)).toBe(true);
+    const stored = await rule.evaluateAsync();
+    expect(calls).toBe(1);
+    expect(hasAsyncOnlyApplication(stored)).toBe(false);
+    const applied = ce.box(['ReplaceAll', 0, ['Rule', 0, tick]]);
+    expect(hasAsyncOnlyApplication(applied)).toBe(true);
+    expect((await applied.evaluateAsync()).json).toBe(2);
+    expect(calls).toBe(2);
+  });
+
   test('inline release constructs the quote before the body takes control', () => {
     const ce = new ComputeEngine();
     const draw = ['Evaluate', ['Random']];

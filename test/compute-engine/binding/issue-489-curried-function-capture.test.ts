@@ -18,9 +18,18 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { compile } from '../../../src/compute-engine/compilation/compile-expression';
 import { rewriteWithBinders } from '../../../src/compute-engine/boxed-expression/binders';
+import { operand } from '../../../src/math-json/utils';
 
 const F = ['Function', ['Function', ['Power', 'y', 'x'], 'x'], 'y'];
 const G = ['Function', ['Function', ['Add', 'y', 'x'], 'x'], 'y'];
+
+// An ordinary lazy operator preserves raw syntax while a call is pending.
+// A quotation would protect every name from substitution.
+function deferredEngine() {
+  const ce = new ComputeEngine();
+  ce.declare('Deferred', { signature: '(any) -> any', lazy: true });
+  return ce;
+}
 
 const ce = new ComputeEngine();
 const evaluate = (expr: unknown) => ce.box(expr as any).evaluate();
@@ -236,13 +245,14 @@ describe('an inner literal with several parameters', () => {
   });
 
   test('a parameter of a held literal is renamed in a call', () => {
-    // y ↦ Hold(f ↦ f(y)) applied to f: the held literal is not canonical,
+    // y ↦ Deferred(f ↦ f(y)) applied to f: the held literal is not canonical,
     // and its parameter is renamed by name, also as the operator of the
     // call. f_1 ↦ f(f) would apply the free f.
-    const H = ['Function', ['Hold', ['Function', ['f', 'y'], 'f']], 'y'];
-    const held = evaluate([H, 'f']);
-    expect(held.json).toEqual(['Hold', ['Function', ['f_1', 'f'], 'f_1']]);
-    const released = evaluate(['ReleaseHold', held]);
+    const H = ['Function', ['Deferred', ['Function', ['f', 'y'], 'f']], 'y'];
+    const engine = deferredEngine();
+    const held = engine.box([H, 'f'] as any).evaluate();
+    expect(held.json).toEqual(['Deferred', ['Function', ['f_1', 'f'], 'f_1']]);
+    const released = evaluate(operand(held.json, 1)!);
     expect(
       json([released, ['Function', ['Multiply', 2, 't'], 't']])
     ).toEqual(['Multiply', 2, 'f']);
@@ -497,19 +507,19 @@ describe('a held binder', () => {
     engine.box(expr as any).evaluate();
 
   test('the index of a held sum is renamed', () => {
-    // y ↦ Hold(Σ_{k=1}^{3} y·k) applied to k: released, 6k, not 14.
-    const engine = new ComputeEngine();
+    // y ↦ Deferred(Σ_{k=1}^{3} y·k) applied to k: released, 6k, not 14.
+    const engine = deferredEngine();
     const H = [
       'Function',
-      ['Hold', ['Sum', ['Multiply', 'y', 'k'], ['Limits', 'k', 1, 3]]],
+      ['Deferred', ['Sum', ['Multiply', 'y', 'k'], ['Limits', 'k', 1, 3]]],
       'y',
     ];
     const held = run([H, 'k'], engine);
     expect(held.json).toEqual([
-      'Hold',
+      'Deferred',
       ['Sum', ['Multiply', 'k', 'k_1'], ['Limits', 'k_1', 1, 3]],
     ]);
-    expect(run(['ReleaseHold', held], engine).json).toEqual([
+    expect(run(operand(held.json, 1)!, engine).json).toEqual([
       'Multiply',
       6,
       'k',
@@ -517,27 +527,27 @@ describe('a held binder', () => {
   });
 
   test('the bound of the own clause of a held sum keeps its name', () => {
-    // y ↦ Hold(Σ_{k=1}^{k} y·k): the upper bound reads the k outside.
-    const engine = new ComputeEngine();
+    // y ↦ Deferred(Σ_{k=1}^{k} y·k): the upper bound reads the k outside.
+    const engine = deferredEngine();
     const H = [
       'Function',
-      ['Hold', ['Sum', ['Multiply', 'y', 'k'], ['Limits', 'k', 1, 'k']]],
+      ['Deferred', ['Sum', ['Multiply', 'y', 'k'], ['Limits', 'k', 1, 'k']]],
       'y',
     ];
     expect(run([H, 'k'], engine).json).toEqual([
-      'Hold',
+      'Deferred',
       ['Sum', ['Multiply', 'k', 'k_1'], ['Limits', 'k_1', 1, 'k']],
     ]);
   });
 
   test('a declared local of a held block is renamed', () => {
-    // y ↦ Hold({ t: integer; t ≔ 1; t + y }) applied to t: released,
+    // y ↦ Deferred({ t: integer; t ≔ 1; t + y }) applied to t: released,
     // t + 1, not 2.
-    const engine = new ComputeEngine();
+    const engine = deferredEngine();
     const H = [
       'Function',
       [
-        'Hold',
+        'Deferred',
         [
           'Block',
           ['Declare', 't', "'integer'", 1],
@@ -548,14 +558,14 @@ describe('a held binder', () => {
     ];
     const held = run([H, 't'], engine);
     expect(held.json).toEqual([
-      'Hold',
+      'Deferred',
       [
         'Block',
         ['Declare', 't_1', "'integer'", 1],
         ['Add', 't_1', 't'],
       ],
     ]);
-    expect(run(['ReleaseHold', held], engine).json).toEqual(['Add', 't', 1]);
+    expect(run(operand(held.json, 1)!, engine).json).toEqual(['Add', 't', 1]);
   });
 
   test('an assignment target of a held block that would capture declines', () => {
@@ -564,11 +574,11 @@ describe('a held binder', () => {
     // `s` declared, the block released assigns the declared `s` and gives
     // 6: a rename to s_1 gave s + 3 and left `s` with no value. The
     // application stays unevaluated and writes nothing.
-    const engine = new ComputeEngine();
+    const engine = deferredEngine();
     engine.declare('s', 'integer');
     const H = [
       'Function',
-      ['Hold', ['Block', ['Assign', 's', 3], ['Add', 'y', 's']]],
+      ['Deferred', ['Block', ['Assign', 's', 3], ['Add', 'y', 's']]],
       'y',
     ];
     expect(run([H, 's'], engine).operator).toBe('Apply');
@@ -579,27 +589,27 @@ describe('a held binder', () => {
   });
 
   test('an assignment target of a held block that is not free in the value', () => {
-    const engine = new ComputeEngine();
+    const engine = deferredEngine();
     const H = [
       'Function',
-      ['Hold', ['Block', ['Assign', 't', 1], ['Add', 't', 'y']]],
+      ['Deferred', ['Block', ['Assign', 't', 1], ['Add', 't', 'y']]],
       'y',
     ];
     expect(run([H, 'u'], engine).json).toEqual([
-      'Hold',
+      'Deferred',
       ['Block', ['Assign', 't', 1], ['Add', 't', 'u']],
     ]);
   });
 
   test('an assignment in a branch of a held block that would capture declines', () => {
-    // y ↦ Hold({ If(True, s ≔ 3, 0); y + s }) applied to s, with no `s`
+    // y ↦ Deferred({ If(True, s ≔ 3, 0); y + s }) applied to s, with no `s`
     // declared: released, the `Assign` in the branch makes `s` a local of
     // the block, and a substitution with no rename gave 6, not s + 3.
-    const engine = new ComputeEngine();
+    const engine = deferredEngine();
     const H = [
       'Function',
       [
-        'Hold',
+        'Deferred',
         [
           'Block',
           ['If', 'True', ['Assign', 's', 3], 0],
@@ -616,11 +626,11 @@ describe('a held binder', () => {
   test('a declaration in a branch of a held block that would capture declines', () => {
     // As above with `Declare(s, integer)` in the branch: released, a
     // substitution with no rename gave 2s, not s + s_1.
-    const engine = new ComputeEngine();
+    const engine = deferredEngine();
     const H = [
       'Function',
       [
-        'Hold',
+        'Deferred',
         [
           'Block',
           ['If', 'True', ['Declare', 's', "'integer'"], 0],
@@ -635,11 +645,11 @@ describe('a held binder', () => {
   });
 
   test('an assignment in a branch of a held block that is not free in the value', () => {
-    const engine = new ComputeEngine();
+    const engine = deferredEngine();
     const H = [
       'Function',
       [
-        'Hold',
+        'Deferred',
         [
           'Block',
           ['If', 'True', ['Assign', 's', 3], 0],
@@ -649,19 +659,19 @@ describe('a held binder', () => {
       'y',
     ];
     expect(run([H, 'u'], engine).json).toEqual([
-      'Hold',
+      'Deferred',
       ['Block', ['If', 'True', ['Assign', 's', 3], 0], ['Add', 'u', 's']],
     ]);
   });
 
   test('the index of a sum in a held literal is renamed', () => {
-    // y ↦ Hold(x ↦ Σ_{k=1}^{3} y·k·x) applied to k, released, then applied
+    // y ↦ Deferred(x ↦ Σ_{k=1}^{3} y·k·x) applied to k, released, then applied
     // to 2: 12k, not 28.
-    const engine = new ComputeEngine();
+    const engine = deferredEngine();
     const H = [
       'Function',
       [
-        'Hold',
+        'Deferred',
         [
           'Function',
           ['Sum', ['Multiply', 'y', 'k', 'x'], ['Limits', 'k', 1, 3]],
@@ -672,14 +682,14 @@ describe('a held binder', () => {
     ];
     const held = run([H, 'k'], engine);
     expect(held.json).toEqual([
-      'Hold',
+      'Deferred',
       [
         'Function',
         ['Sum', ['Multiply', 'k', 'k_1', 'x'], ['Limits', 'k_1', 1, 3]],
         'x',
       ],
     ]);
-    const released = run(['ReleaseHold', held], engine);
+    const released = run(operand(held.json, 1)!, engine);
     expect(run(['Apply', released, 2], engine).json).toEqual([
       'Multiply',
       12,

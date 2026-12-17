@@ -171,7 +171,7 @@ describe('constant receiver: the call becomes the direct call', () => {
       value: [
         'Dictionary',
         ['Tuple', "'D'", ['Function', ['Subtract', 'x', 'k'], 'x', 'k']],
-        ['Tuple', "'L'", ['Function', ['Hold', 'x'], 'x']],
+        ['Tuple', "'L'", ['Function', ['Hold', ['Evaluate', 'x']], 'x']],
       ],
     } as any);
     const e = ce.box([
@@ -192,7 +192,7 @@ describe('constant receiver: the call becomes the direct call', () => {
       ['Multiply', 'y', 'z'],
     ] as any);
     const direct = ce.box([
-      ['Function', ['Hold', 'x'], 'x'],
+      ['Function', ['Hold', ['Evaluate', 'x']], 'x'],
       ['Multiply', 'y', 'z'],
     ] as any);
     expect(held.evaluate().toString()).toBe(direct.evaluate().toString());

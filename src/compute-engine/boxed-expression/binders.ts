@@ -1,3 +1,5 @@
+import { ruleWildcardNames } from './pattern-utils.js';
+import { preserveConstruction, rewriteQuotedOperand } from './quotation.js';
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import {
   activationOnLinks,
@@ -1070,7 +1072,12 @@ export function rewriteWithBinders(
   // has no scope, so its canonical variable has the binding of the
   // enclosing `k`, and the walks that re-point the occurrences of a binding
   // (`rebindParameters`) must still reach it: those walks leave this false.
-  setBuilders = false
+  options?: {
+    setBuilders?: boolean;
+    // Closing a value over a frame substitutes only active reads in
+    // quotations. Structural rewrites still reach all syntax.
+    capture?: boolean;
+  }
 ): Expression {
   if (isSymbol(expr)) return visit(expr, shadowed);
 
@@ -1115,7 +1122,7 @@ export function rewriteWithBinders(
       visitApplication,
       visitBinder,
       bindsNames,
-      setBuilders
+      options
     );
   } else if (isDictionary(expr)) {
     // A dictionary is not a function node (`nops` 0): descend into its values
@@ -1136,7 +1143,7 @@ export function rewriteWithBinders(
         visitApplication,
         visitBinder,
         bindsNames,
-        setBuilders
+        options
       );
       if (next !== value) changed = true;
       return next;
@@ -1209,16 +1216,24 @@ export function rewriteWithBinders(
         visitApplication,
         visitBinder,
         bindsNames,
-        setBuilders
+        options
       );
     // A call of a user function named `Set` binds nothing.
     const builder =
-      setBuilders && !skipRootBinds && isLibraryOperator(expr, 'Set')
+      options?.setBuilders && !skipRootBinds && isLibraryOperator(expr, 'Set')
         ? setBuilderVariables(expr)
         : undefined;
     const ops = expr.ops;
     const next = ops.map((op, i) => {
       if (isLiteralUnitOperand(expr, i, op)) return op;
+      if (options?.capture) {
+        const quoted = rewriteQuotedOperand(expr, i, op, (request) =>
+          rewrite(request, shadowed)
+        );
+        if (quoted !== undefined) return quoted;
+        if (i === 1 && isLibraryOperator(expr, 'Rule'))
+          return rewrite(op, new Set([...(shadowed ?? []), ...ruleWildcardNames(expr.op1)]));
+      }
       if (builder !== undefined) {
         const outer = shadowedIn(i);
         return rewriteOutsidePaths(
@@ -1320,6 +1335,7 @@ export function rewriteWithBinders(
       }
     }
   }
+  if (expr !== result) preserveConstruction(expr, result);
   if (memoKey !== undefined) {
     let byShadowing = memo.get(expr);
     if (byShadowing === undefined) {

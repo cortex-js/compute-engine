@@ -1,13 +1,13 @@
 # Quotation and evaluation
 
-**Phases 1 and 2 implemented 2026-12-17.** The
+**Phases 1 through 3 implemented 2026-12-17.** The
 [operand evaluation model](../OPERAND-EVALUATION-MODEL.md) and
 [equality contract](../EPSIL-LANGUAGE-MODEL.md#equality-surfaces) cover
 value equality, raw comparison and canonical comparison of quotations.
-Nested escapes work in `Hold`, `IsSame` and quotations supplied to
-`CanonicalForm`. Storage, scope exit and the remaining operator migrations
-below are proposals. A stored quotation can still contain values
-substituted during assignment, and a closure can capture an outer name.
+Nested escapes work in `Hold`, `IsSame`, quotations supplied to
+`CanonicalForm`, `ReplaceAll` targets and `Rule` patterns. Assignment and
+scope exit preserve syntax and capture active reads in deferred quotations.
+The next step is the migration of symbolic binders in item 5 below.
 
 ## What a programmer needs to know
 

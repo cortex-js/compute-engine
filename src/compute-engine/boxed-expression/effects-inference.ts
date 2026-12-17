@@ -3348,6 +3348,8 @@ class Walker {
     if (!this.params.has(head) && !this.localLiterals.has(head)) {
       const reads = activeQuotationOperands(expr);
       if (reads !== undefined) {
+        if (reads.unknownRules) this.state.effects = 'any';
+        if (reads.predicates) this.projectOperands('Rule', reads.predicates, 0);
         for (const arg of reads) this.visit(arg, ctx);
         return;
       }

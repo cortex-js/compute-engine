@@ -255,7 +255,7 @@ it once into a `let` when that matters. See
 ### Asking for a value explicitly
 
 Some library functions take an expression or a name in a particular
-position. A direct `Evaluate` in that position requests its value once.
+position. Use `evaluate` to supply a value in that position.
 For example, `replaceAll` matches the target before evaluating the result.
 To match the expression stored in a list, read it first.
 
@@ -281,8 +281,25 @@ A rule can itself come from a variable or a list. Its left side is a
 pattern. Write `Rule(Evaluate(names[i]), 5)` to use the value of a list
 element as the pattern.
 
-Storing a rule keeps its left side as written, and copies the values that
-its right side reads.
+Escapes work anywhere inside the target or pattern, up to the next
+quotation. `evaluate` inserts a value. `ReleaseHold` splices one layer of
+syntax. For example, the first rule below sees `x^2` and the second sees
+`9`.
+
+```epsil
+let x = 3
+let p = Hold(x^2)
+(replaceAll(ReleaseHold(p), Rule(x, 5)), replaceAll(evaluate(ReleaseHold(p)), Rule(x, 5)))
+// ➔ (25, 9)
+```
+
+Building a rule prepares its pattern once. Storing it copies the values
+its right side reads. A wildcard such as `_x` takes its value from the match.
+
+If a function declares which effects it uses, write the rules directly
+in `replaceAll` or in a list there. The effect checker can inspect those
+replacements and predicates. When it cannot see the rules supplied by a
+variable or a computation, it assumes they can have any effect.
 
 ```epsil
 let x = 7
@@ -312,10 +329,6 @@ To compute one name, use `[x, evaluate(v)]`. To unpack a collection
 alongside other names, use `[...vs, z]`. A domain applies to the names
 supplied by a request. For example, with `let v = x`,
 `solve(x^2 - 4, Element(evaluate(v), 1..5))` gives `[2]`.
-
-An `Evaluate` inside a larger target does not cause a search for code to
-run before matching. `Hold` quotes its contents, including any `Evaluate`.
-Use `ReleaseHold` to release one layer of quotation.
 
 ## Collections: literals are values, pipelines are generators
 

@@ -145,18 +145,22 @@ describe('Hold inside a Function literal', () => {
     ).toEqual(['Function', ['Block', ['Hold', ['List', 'x', 'Nothing']]], 'x']);
   });
 
-  test('applying it substitutes the argument and keeps Nothing', () => {
-    const fn = ce.box(['Function', ['Hold', ['List', 'x', 'Nothing']], 'x']);
+  test('applying it reads only explicit escapes and keeps Nothing', () => {
+    const fn = ce.box([
+      'Function',
+      ['Hold', ['List', 'x', ['Evaluate', 'x'], 'Nothing']],
+      'x',
+    ]);
     expect(ce.box(['Apply', fn.json, 3]).evaluate().json).toEqual([
       'Hold',
-      ['List', 3, 'Nothing'],
+      ['List', 'x', 3, 'Nothing'],
     ]);
     expect(
       ce.function('Apply', [
         ce.box(['Function', ['Hold', ['f', 'x', 'Nothing']], 'x']),
         ce.box(3),
       ]).evaluate().json
-    ).toEqual(['Hold', ['f', 3, 'Nothing']]);
+    ).toEqual(['Hold', ['f', 'x', 'Nothing']]);
   });
 
   test('a held indefinite integral in a function body', () => {
@@ -167,7 +171,7 @@ describe('Hold inside a Function literal', () => {
     ];
     expect(ce.box(['Apply', fn, 2]).evaluate().json).toEqual([
       'Hold',
-      INDEFINITE,
+      ['Integrate', ['Power', 'k', 'n'], ['Limits', 'k', 'Nothing', 'Nothing']],
     ]);
   });
 });

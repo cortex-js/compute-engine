@@ -10,9 +10,10 @@ type Prepared = { value: Expression } | { error: Expression };
 
 export function prepareQuotation(
   body: Expression,
-  options: EvaluateHandlerOptions
+  options: EvaluateHandlerOptions,
+  mode: 'construct' | 'store' = 'construct'
 ): Prepared {
-  const walk = quotationRequests(body);
+  const walk = quotationRequests(body, mode);
   let step = walk.next();
   while (!step.done) {
     const value = quotationArgument(step.value).canonical.evaluate(options);
@@ -24,11 +25,12 @@ export function prepareQuotation(
 
 export async function prepareQuotationAsync(
   body: Expression,
-  options: EvaluateHandlerOptions
+  options: EvaluateHandlerOptions,
+  mode: 'construct' | 'store' = 'construct'
 ): Promise<Prepared> {
   const context = <T>(f: () => T) =>
     options.engine.withEvaluationContext(options, f);
-  const walk = quotationRequests(body);
+  const walk = quotationRequests(body, mode);
   let step = context(() => walk.next());
   const pacer = new EventLoopPacer();
   while (!step.done) {
