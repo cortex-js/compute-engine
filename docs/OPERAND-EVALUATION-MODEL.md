@@ -7,8 +7,8 @@ They are engineering examples, not instructions for users of a released
 version.
 
 The [quotation and evaluation plan](plans/2026-12-16-quotation-and-evaluation.md)
-tracks the migration. Equality and canonical comparison are implemented.
-Nested escapes and changes to quotation storage remain proposals.
+tracks the migration. Equality, canonical comparison and construction
+of quotations are implemented. Storage and scope exit remain separate work.
 
 ## The contract belongs to the operand position
 
@@ -92,15 +92,33 @@ variable of the same name. See the [scoping model](SCOPING-MODEL.md).
   failure. For a computed mathematical variable, resolve the request in
   the enclosing scope before binding the resulting symbol. A number is
   an invalid variable, even when it came from a variable with a good name.
-- **`Hold(e)`** creates a value containing unevaluated syntax. Producing
-  that value runs no part of `e`, including an `Evaluate` inside it.
-- **`ReleaseHold(h)`** releases one quotation layer and evaluates its
-  content when demanded. It is useful when the caller already holds
-  quoted code. A request to evaluate an ordinary argument need not
-  unwrap a quoted result.
+- **`Hold(e)`** constructs a quotation on demand. Inside `Hold` and
+  the operands of `IsSame`, `Evaluate(e)` inserts the computed value,
+  including its wrapper if the value is a quotation.
+- **`ReleaseHold(h)`** reads `h` and removes one quotation layer if present.
+  In a value position it runs the released code. Inside a quotation it
+  inserts one subtree without running it.
 
-An override applies at the position that accepts it. Do not search an
-arbitrary tree for requests to run code. For example, the direct target
+Construction walks the original syntax from left to right before
+canonicalization. Each active escape runs once in the caller's scope.
+A failed escape stops construction. Never scan inserted material again
+in this pass. Inner quoted positions own their escapes. An unresolved
+callee keeps its arguments untouched. Ordinary control flow inside the
+quotation is syntax. For example, `Hold(If(False, Evaluate(tick()), 0))`
+calls `tick` once, whereas `If(False, Hold(Evaluate(tick())), 0)` never
+constructs the quotation. `CanonicalForm(Hold(...))` constructs the
+quotation before applying even a partial form.
+
+The [quotation walk](../src/compute-engine/boxed-expression/quotation.ts)
+serves execution, effect projection and reference analysis. During
+construction, only active escape arguments contribute free reads.
+`.symbols` and explicit `.subs()` still inspect quoted syntax.
+Use `ce.hold(body)` to load a quotation as data, including a saved body
+containing literal escape nodes. `ce.box(['Hold', body]).evaluate()`
+executes source. The MathJSON tree itself does not record that choice.
+
+Outside these constructors an override applies at the position that
+accepts it. For example, the direct target
 `Evaluate(f(x))` asks for a value. The held target `g(Evaluate(f(x)))`
 does not ask the replacement operator to run `f` before matching.
 An unselected branch never runs just because it contains `Evaluate`.
@@ -153,8 +171,8 @@ the behavior after the migration.
   the handler validates it. The resulting quantity has a literal unit.
 - **[Equality](EPSIL-LANGUAGE-MODEL.md#equality-surfaces) (CE-3120).**
   `Same` / `===` takes values. `IsSame` takes raw expressions, including
-  parameters and loop variables. Direct `Evaluate` and `ReleaseHold`
-  operands run once. In a value position the evaluator runs the whole
+  parameters and loop variables, after preparing escapes as above.
+  In a value position the evaluator runs the whole
   `ReleaseHold` call so its handler can release one layer (CE-3373).
 - **Canonical comparison.** `CanonicalForm` applies the requested forms
   inside one outer `Hold` and returns the result held. Nested quotations

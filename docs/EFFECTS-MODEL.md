@@ -1242,15 +1242,14 @@ The **contribution** of operand `aᵢ` separates *producing* the operand from
     time but the operator may evaluate it *under* itself; contribution
     `(effectsOf(aᵢ) − discharge(op, i))` — held evaluation happens under
     the operator, so the operator may discharge it.
-  - **Quote/store** (`Hold`): the operator **never** evaluates the
-    content; contribution **∅** — `effectsOf(Hold(Random())) = ∅`, and
-    `isPure` holds, matching `RANDOMNESS-MODEL.md` §2's inert-content
-    ruling. The effects resurface at forcing: `Release(h)` (or any
-    evaluation of the held content) is itself an application, and
-    `effectsOf` recurses into the content *there* — for a symbol-bound
-    held value, resolving through the binding like any callback. A
-    pleasant consequence: the pending-draw walk's Hold exception becomes
-    a *derived* fact of this classification rather than a special case.
+  - **Quote/store** (`Hold`) charges construction for active escape
+    arguments only. `Hold(Random())` is pure and `Hold(Evaluate(Random()))`
+    draws once. Splicing `ReleaseHold(h)` charges the cost of obtaining
+    `h`. The spliced code contributes effects when executed. The same
+    [quotation boundaries](OPERAND-EVALUATION-MODEL.md) govern `IsSame`,
+    canonical comparison, free reads and pending draws. Ordinary release
+    of a stored quotation follows its binding at runtime. A function
+    whose future binding is unknown retains unknown effects.
 
 **Discharge** is declared on the operator definition per operand
 **position** (not only function parameters):

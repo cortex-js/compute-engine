@@ -474,22 +474,35 @@ describe('Match', () => {
 });
 
 describe('MatchesType of a name whose value holds a Match', () => {
-  test('gives the value of the interpreter (CE-1731)', () => {
+  const heldMatch = (ce: ComputeEngine) =>
+    ce.box([
+      'Hold',
+      [
+        'Match',
+        's',
+        ['MatchCase', { str: 'a' }, ['Multiply', 2, 'x']],
+        ['MatchCase', '_', 0],
+      ],
+    ]);
+  const expr = ['MatchesType', 'v', { str: 'integer' }] as const;
+
+  test('declines a quotation whose type stays unknown (CE-1731)', () => {
     const ce = engine('');
     ce.declare('v', 'unknown');
-    ce.assign(
+    // The wildcard belongs to the quoted Match. It introduces no parameter.
+    ce.assign('v', heldMatch(ce));
+    expect(ce.box(expr).evaluate().json).toEqual([
+      'MatchesType',
       'v',
-      ce.box([
-        'Hold',
-        [
-          'Match',
-          's',
-          ['MatchCase', { str: 'a' }, ['Multiply', 2, 'x']],
-          ['MatchCase', '_', 0],
-        ],
-      ])
-    );
-    const expr = ['MatchesType', 'v', { str: 'integer' }];
+      ['TypeFrom', "'integer'"],
+    ]);
+    expectDeclines(ce, expr, /the operator `Hold` is not supported/);
+  });
+
+  test('a function returning the quotation is not an integer (CE-1731)', () => {
+    const ce = engine('');
+    ce.declare('v', 'unknown');
+    ce.assign('v', ce.box(['Function', heldMatch(ce), 'p']));
     const js = compileTo(ce, expr, 'javascript');
     if (!js.ok) throw new Error(js.message);
     expect(interpreted(ce, expr, {})).toBe(false);

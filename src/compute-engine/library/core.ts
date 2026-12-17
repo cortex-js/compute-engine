@@ -1,3 +1,12 @@
+import { activeQuotationOperands } from '../boxed-expression/quotation-operands.js';
+import {
+  hasQuotationRequests,
+  isConstructedQuotation,
+} from '../boxed-expression/quotation.js';
+import {
+  prepareQuotation,
+  prepareQuotationAsync,
+} from '../boxed-expression/prepare-quotation.js';
 import {
   isForcedOperand,
   quotationOperator,
@@ -4093,8 +4102,12 @@ function hasPendingImpureApplication(
   }
   const h = expr.operator;
   const def = operatorDefinitionOf(expr);
-  // A quote position is never evaluated by its operator, so nothing beneath it
-  // is owed to this frame.
+  const reads = activeQuotationOperands(expr);
+  if (reads !== undefined) {
+    for (const arg of reads)
+      if (hasPendingImpureApplication(arg, underEagerSurvivor)) return true;
+    return false;
+  }
   if (def?.holdClass === 'quote') return false;
   if (h === 'Function' && !underEagerSurvivor) return false;
   // Modes 1–3. `drawsRandom` covers an explicit `random` label, the frame
@@ -7827,23 +7840,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 
     Hold: {
       description:
-        'Hold an expression, preventing it from being canonicalized or evaluated until `ReleaseHold` is applied to it',
+        'Quote an expression as written. During construction, `Evaluate` inserts a value and `ReleaseHold` splices one layer of quoted syntax. A nested quotation owns its own escapes.',
       lazy: true,
       // The held expression is kept as written: an assignment there is valid.
       operands: everyOperand(OPAQUE_ROLE),
-      // QUOTE, not may-evaluate: `Hold` never evaluates its content, so the
-      // content contributes NO effects — `effectsOf(Hold(Random()))` is the
-      // empty set and `Hold(Random())` is pure (`docs/EFFECTS-MODEL.md`, the
-      // held-operand clause; `RANDOMNESS-MODEL.md` §2's inert-content ruling).
-      // The effects resurface at `ReleaseHold`, which evaluates the content
-      // under whatever frame is active then. The pending-draw walk's `Hold`
-      // exception is DERIVED from this flag.
+      // Only active escape arguments contribute effects during construction.
+      // Errors in ordinary syntax are data. A failed escape aborts the walk.
       holdClass: 'quote',
-      // An observer: `Hold` never looks INSIDE its operand, so a failed one is
-      // held like any other (rung 3 would otherwise bubble it away on the
-      // routes that hand over an already-canonical operand — `("a" + 1) |>
-      // Hold`, `Apply(Hold, …)`). Audited: the handler is `engine.hold(x)`,
-      // total on any operand.
       inspectsErrors: true,
       signature: '(any) -> unknown',
       examples: ['Hold(1 + 2)'],
@@ -7887,14 +7890,29 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // A `Hold` with extra operands stays as it is: rebuilding it from its
       // first operand would turn the not-valid `Hold(x, 1)` into the valid
       // `Hold(x)`, and the error would be lost.
-      evaluate: (ops, { engine }) =>
-        ops.length === 1 ? engine.hold(ops[0]) : undefined,
+      evaluate: (ops, options) => {
+        if (ops.length !== 1) return undefined;
+        if (options.expression && isConstructedQuotation(options.expression))
+          return options.expression;
+        const result = prepareQuotation(ops[0], options);
+        return 'error' in result ? result.error : options.engine.hold(result.value);
+      },
+      evaluateAsync: async (ops, options) => {
+        if (ops.length !== 1) return undefined;
+        if (options.expression && isConstructedQuotation(options.expression))
+          return options.expression;
+        const result = await prepareQuotationAsync(ops[0], options);
+        if ('error' in result) return result.error;
+        return options.engine.withEvaluationContext(options, () =>
+          options.engine.hold(result.value)
+        );
+      },
     },
 
     ReleaseHold: {
       description: [
         'Release an expression held by `Hold`',
-        'As an operand of `IsSame`, which compares its operands as written, the operand is released and evaluated before the comparison, as with `Evaluate`.',
+        'In a value position, evaluate the released contents. Inside `Hold` or `IsSame`, splice the contents without running them. A value without a wrapper is inserted unchanged.',
       ],
       lazy: true,
       // FORCES a quote: the effects `Hold` deferred resurface here (the
@@ -7924,10 +7942,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // Note: the operator is lazy and doesn't have a canonical handler:
       // the argument is not canonicalized.
       evaluate: ([x], options) => {
-        if (isFunction(x, 'Hold')) return x.op1.canonical.evaluate(options);
-        // The operand is not a literal `Hold`: evaluate it, and if the RESULT
-        // is a held expression (e.g. a symbol whose value is a `Hold`),
-        // release that — one layer, like Mathematica's `ReleaseHold`.
+        // Construct the quotation before releasing it. A nested Hold owns
+        // its escapes when the outer quotation is released.
         const v = x.canonical.evaluate(options);
         if (isFunction(v, 'Hold')) return v.op1.canonical.evaluate(options);
         return v;
@@ -7938,6 +7954,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       evaluateAsync: async (
         [x],
         {
+          engine,
           numericApproximation,
           signal,
           effects,
@@ -7952,9 +7969,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           _contextStack,
           _precisionWindow,
         };
-        if (isFunction(x, 'Hold')) return x.op1.canonical.evaluateAsync(opts);
         const v = await x.canonical.evaluateAsync(opts);
-        if (isFunction(v, 'Hold')) return v.op1.canonical.evaluateAsync(opts);
+        if (isFunction(v, 'Hold'))
+          return engine.withEvaluationContext({ _contextStack }, () =>
+            v.op1.canonical.evaluateAsync(opts)
+          );
         return v;
       },
     },
@@ -11417,7 +11436,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     Evaluate: {
       description: [
         'Evaluate an expression.',
-        'As an operand of `IsSame`, which compares its operands as written, the expression is evaluated before the comparison: `IsSame(Evaluate(1 + 1), 2)` is True.',
+        'Inside `Hold` or `IsSame`, insert the value at that position. For example, `IsSame(Evaluate(1 + 1), 2)` is True.',
       ],
       lazy: true,
       signature: '(any) -> unknown',
@@ -12553,9 +12572,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     CanonicalForm: {
       description: [
         'Return the canonical form of an expression.',
-        'For a quotation, return the canonical contents inside Hold. Use',
-        '`CanonicalForm(Evaluate(h))` for a stored quotation. The contents',
-        'are never evaluated.',
+        'For a quotation, construct it before canonicalizing the contents. Use',
+        '`CanonicalForm(Evaluate(h))` for a stored quotation.',
         'Can be used to sort arguments of an expression.',
         'Sorting arguments of commutative functions is a weak form of canonicalization that can be useful in some cases, for example to accept "x+1" and "1+x" while rejecting "x+1" and "2x-x+1"',
       ],
@@ -12604,19 +12622,24 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           head === 'Hold' && isFunction(ops[0], 'Apply')
             ? ops[0].canonical
             : ops[0];
+        if (isFunction(input, 'Hold') && head === 'Hold' &&
+            !isConstructedQuotation(input) && hasQuotationRequests(input.op1))
+          return ce._fn('CanonicalForm', ops);
         return applyRequestedForms(input, ops.length === 1 || forms);
       },
       evaluate: (ops, options) => {
-        if (quotationOperator(ops[0]) !== 'Evaluate') return undefined;
+        if (!ops[0]) return undefined;
         const input = ops[0].canonical.evaluate(options);
         return applyRequestedForms(input, ops.length === 1 || requestedForms(ops));
       },
       evaluateAsync: async (ops, options) => {
-        if (quotationOperator(ops[0]) !== 'Evaluate') return undefined;
+        if (!ops[0]) return undefined;
         const input = await ops[0].canonical.evaluateAsync(
           awaitedOperandOptions(options)
         );
-        return applyRequestedForms(input, ops.length === 1 || requestedForms(ops));
+        return options.engine.withEvaluationContext(options, () =>
+          applyRequestedForms(input, ops.length === 1 || requestedForms(ops))
+        );
       },
     },
 

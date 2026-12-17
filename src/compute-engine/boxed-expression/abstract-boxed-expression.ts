@@ -1,3 +1,4 @@
+import { activeQuotationOperands } from './quotation-operands.js';
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
@@ -2231,6 +2232,14 @@ function collectReferences(
   }
 
   if (!isFunction(expr)) return;
+
+  // Quoted names are data. Only escape arguments read the enclosing
+  // scope. An ordinary release also reads the code beneath an inline Hold.
+  const reads = activeQuotationOperands(expr);
+  if (reads !== undefined) {
+    for (const arg of reads) getReferences(arg, freeVars, refFns, memo, mode);
+    return;
+  }
 
   // The operator head is an applied user function when it passes the same
   // predicate a free variable would. It is referenced at *this* level, so it

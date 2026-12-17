@@ -1,3 +1,4 @@
+import { isConstructedQuotation, markConstructedQuotation } from './quotation.js';
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
 import { typeWithFacts } from './constraint-subject.js';
@@ -2963,9 +2964,9 @@ export class BoxedFunction
    * (`docs/EFFECTS-MODEL.md`, "Runtime counterpart"). No longer independently
    * computed — the projection is strictly more precise than the old
    * `def.pure && every operand pure` rule: it resolves a symbol operand through
-   * its binding (so `Map(randomF, xs)` is impure), and it stops at the two
-   * boundaries where nothing is evaluated — a quote position (`Hold`) and a
-   * `Function` literal, whose effects live on its own arrow. */
+   * its binding (so `Map(randomF, xs)` is impure), reads only active escapes
+   * during quotation construction, and stops at a `Function` literal,
+   * whose effects live on its own arrow. */
   get isPure(): boolean {
     return isPureComputedEffects(this._effectsOf());
   }
@@ -3360,6 +3361,7 @@ export class BoxedFunction
         }
         return this.engine.function(this._operator, ops, options);
       });
+      if (isConstructedQuotation(this)) markConstructedQuotation(result);
       memo.set(this, { scope, result });
       return result;
     } finally {
@@ -3430,6 +3432,7 @@ export class BoxedFunction
         // canonical form is bound to the library definition again.
         if (structural !== this && isLibraryCall(this))
           markLibraryCall(structural);
+        if (isConstructedQuotation(this)) markConstructedQuotation(structural);
         // The structural form of a call bound to an operator of a file
         // module keeps that binding: its canonical form is bound to it again
         // where the current scope gives the name another definition
@@ -3992,6 +3995,7 @@ export class BoxedFunction
       const result = this._withParseScope(() =>
         this._subsInParseScope(sub, options)
       );
+      if (isConstructedQuotation(this)) markConstructedQuotation(result);
       const entries = _transientSubs!.get(this);
       const entry = {
         sub,
@@ -6250,6 +6254,7 @@ export class BoxedFunction
     // The node has the binding of this node, so it is a library call when
     // this node is one (`isLibraryCall()`).
     if (isLibraryCall(this)) markLibraryCall(result);
+    if (isConstructedQuotation(this)) markConstructedQuotation(result);
     if (sameOps) result._parseScope = this._parseScope;
     return result;
   }
@@ -6326,7 +6331,7 @@ export class BoxedFunction
    *
    * The walk uses a stack of nodes, not recursion: the hash is read at the
    * start of the evaluation of each canonical node, also of a node that does
-   * not evaluate its operands (`Hold`), and a held expression can be deeper
+   * not evaluate its operands as values (`Hold`). A quotation can be deeper
    * than the call stack.
    */
   private _sharedStructureHash(): number {

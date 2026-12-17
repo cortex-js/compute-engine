@@ -58,10 +58,9 @@ export type EvaluateHandlerOptions = Partial<EvaluateOptions> & {
    * **`expression.ops[i]` is NOT in general the provenance of `ops[i]`.** The
    * evaluated operands come from `holdMap`, which reindexes them: it FLATTENS
    * an associative operator (`f(a, f(b, c))` arrives as three operands, one
-   * more than the node has), it UNWRAPS `ReleaseHold` (so `expression.ops[i]`
-   * is the wrapper, not what was evaluated), and it DROPS an operand whose
+   * more than the node has), and it DROPS an operand whose
    * evaluation yields nothing. The correspondence holds only for a
-   * non-associative operator with no `ReleaseHold` and no dropped operand — so
+   * non-associative operator with no dropped operand — so
    * a handler that indexes into `expression.ops` must treat
    * `expression.ops.length !== ops.length` as "no provenance" and fall back to
    * what it can compute from the evaluated operands alone.

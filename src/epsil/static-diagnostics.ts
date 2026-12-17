@@ -3,6 +3,7 @@ import type { MathJsonExpression } from '../math-json/types.js';
 import { isValidSymbol } from '../math-json/symbols.js';
 import { CancellationError, checkDeadline } from '../common/interruptible.js';
 import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
+import { isQuotedOperand } from '../compute-engine/boxed-expression/quotation.js';
 import { storeAdmission } from '../compute-engine/boxed-expression/effects-inference.js';
 import { widenValueTypes } from '../common/type/widen-value.js';
 import {
@@ -1516,7 +1517,7 @@ function canonicalizationDiagnostics(
     });
     diagnostics.push(...absenceMarkerBindingDiagnostics(bindings));
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
-    diagnostics.push(...sameOfVariableDiagnostics(ast, source, bindings));
+    diagnostics.push(...sameOfVariableDiagnostics(ce, ast, source, bindings));
     diagnostics.push(...pipedExpressionDiagnostics(ce, ast, source, bindings));
     diagnostics.push(
       ...unusedBindingDiagnostics(ast, source, bindings, shadowed)
@@ -2941,6 +2942,7 @@ function equationBodyDiagnostics(
  * bindings introduced inside the compared syntax itself.
  */
 function sameOfVariableDiagnostics(
+  ce: ComputeEngine,
   ast: MathJsonExpression,
   source: string,
   bindings: readonly BindingGroup[]
@@ -2948,6 +2950,7 @@ function sameOfVariableDiagnostics(
   // The source offset of each name that a declaration with an initializer or
   // an assignment statement gives a value.
   const valued = new Set<number>();
+  const lambdas = new Set<number>();
   const comparisons: { node: MathJsonExpression; spelling: string }[] = [];
   // A call of std::name is Apply(Module(name), ...). A module with a
   // namespace operand can instead refer to an imported definition.
@@ -2960,9 +2963,14 @@ function sameOfVariableDiagnostics(
   const visit = (node: MathJsonExpression): void => {
     const op = operator(node);
     if (op === '') return;
-    if (op === 'Declare' && declaredValue(node) !== null)
-      for (const leaf of declarationLeaves(operand(node, 1)))
-        valued.add(leaf.start);
+    if (op === 'Declare') {
+      const value = declaredValue(node);
+      if (value !== null)
+        for (const leaf of declarationLeaves(operand(node, 1))) {
+          valued.add(leaf.start);
+          if (operator(value) === 'Function') lambdas.add(leaf.start);
+        }
+    }
     if (op === 'Assign') {
       const target = operand(node, 1);
       const start =
@@ -3040,19 +3048,9 @@ function sameOfVariableDiagnostics(
     const first = ops.length === 2 ? valuedRead(ops[0], node) : undefined;
     if (first !== undefined && valuedRead(ops[1], node)?.group === first.group)
       continue;
-    // Only a direct operand is evaluated, and only by the library wrapper.
-    const forced = (node: MathJsonExpression): boolean => {
-      const module = standardCallee(node);
-      const op = module === null ? operator(node) : symbol(operand(module, 1)) ?? '';
-      const name = canonicalLibraryName(op) ?? op;
-      if (name !== 'Evaluate' && name !== 'ReleaseHold') return false;
-      if (module !== null) return true;
-      const start = sourceRangeOf(node)?.[0];
-      const callee =
-        start === undefined ? undefined : occurrenceAt(bindings, start);
-      return callee === undefined || callee.group.kind === 'free';
-    };
-    const visit = (leaf: MathJsonExpression): void => {
+    // An escape in a nested quotation belongs to that quotation. The
+    // outer comparison still sees the names in it as written.
+    const visit = (leaf: MathJsonExpression, active: boolean): void => {
       const read = valuedRead(leaf, node);
       if (read !== undefined) {
         if (reported.has(read.range[0])) return;
@@ -3064,9 +3062,35 @@ function sameOfVariableDiagnostics(
         });
         return;
       }
-      for (const child of operands(leaf)) visit(child);
+      const head = operator(leaf);
+      if (head === '') return;
+      const module = standardCallee(leaf);
+      let library: string | undefined;
+      if (active) {
+        const op = module === null ? head : symbol(operand(module, 1)) ?? '';
+        const start = sourceRangeOf(leaf)?.[0];
+        const group =
+          module === null && start !== undefined
+            ? occurrenceAt(bindings, start)?.group
+            : undefined;
+        if (!group || group.kind === 'free' || group.name !== op) {
+          library = canonicalLibraryName(op) ?? op;
+          if (library === 'Evaluate' || library === 'ReleaseHold') return;
+          if (!module && ce.lookupDefinition(library) === undefined)
+            active = false;
+        } else
+          active =
+            group.kind === 'function' ||
+            group.occurrences.some((o) => lambdas.has(o.start));
+      }
+      let index = 0;
+      for (const child of operands(leaf)) {
+        if (child === module) continue;
+        visit(child, active && (!library || !isQuotedOperand(library, index)));
+        index++;
+      }
     };
-    for (const op of ops) if (!forced(op)) visit(op);
+    for (const op of ops) visit(op, true);
   }
   return found;
 }

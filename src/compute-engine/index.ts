@@ -11,6 +11,7 @@ import {
 } from '../common/type/types.js';
 import { BoxedType } from '../common/type/boxed-type.js';
 import { _BoxedValueDefinition } from './boxed-expression/boxed-value-definition.js';
+import { markConstructedQuotation } from './boxed-expression/quotation.js';
 import { isMacroDef } from './boxed-expression/macro.js';
 import { staticViewDiverges } from './static-typing-view.js';
 import { dropSpacingOperands } from './latex-syntax/drop-spacing-operands.js';
@@ -5476,10 +5477,14 @@ export class ComputeEngine implements IComputeEngine {
   }
 
   /**
-   * Add a `["Hold"]` wrapper to `expr`.
+   * Wrap existing syntax as quotation data. Escape nodes remain literal.
+   * Use `ce.box(["Hold", expr]).evaluate()` to execute a constructor.
    */
   hold(expr: ExpressionInput): Expression {
-    return this._fn('Hold', [this.expr(expr, { form: 'raw' })]);
+    const body = this.expr(expr, { form: 'raw' });
+    return markConstructedQuotation(
+      this._libraryCall('Hold', [body]) ?? this._fn('Hold', [body])
+    );
   }
 
   /** Shortcut for `this.expr(["Tuple", ...])`

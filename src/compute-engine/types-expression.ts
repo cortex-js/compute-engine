@@ -1762,7 +1762,9 @@ export interface Expression {
   /**
    * The free variables of the expression: symbols that are not constants,
    * not operators, not bound to a value, and not locally scoped (e.g.,
-   * summation/product index variables are excluded).
+   * summation/product index variables are excluded). In a quotation,
+   * only active escape arguments contribute reads. Use `symbols` to inspect
+   * the entire tree.
    *
    * This is an alias for {@link unknowns}.
    */
@@ -2133,7 +2135,10 @@ export interface Expression {
    * indicated.
    *
    * The occurrences replaced are exactly those that `freeVariables` reports
-   * as free, except the target of an `Assign` (see below). A name bound by
+   * as free, with two exceptions. An assignment target is protected (see
+   * below). Explicit substitution also edits names inside quoted syntax,
+   * where only active escape arguments contribute to free variables.
+   * A name bound by
    * a binder is not replaced where the binder binds it: the index of a
    * `Sum`, `Product` or `Comprehension`, the parameter of a `Function`
    * literal, the variable of a definite `Integrate`, a local of

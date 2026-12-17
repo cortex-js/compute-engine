@@ -132,8 +132,8 @@ head(x^2)
 // ➔ [1, x]
 ```
 
-`Hold` keeps an expression in its written form: the expression is not
-evaluated until `ReleaseHold` removes the `Hold`.
+`Hold` quotes the written expression. Ordinary calls inside it stay
+unevaluated until you release the quotation.
 
 ```epsil
 Hold(1 + 2)
@@ -144,6 +144,30 @@ Hold(1 + 2)
 ReleaseHold(Hold(1 + 2))
 // ➔ 3
 ```
+
+Inside `Hold` and the two operands of `isSame`, use `evaluate(e)` to insert
+the value of `e`. Use `ReleaseHold(p)` to splice the contents of a quotation
+without running them. If `p` has no wrapper, its value goes in unchanged.
+
+```epsil
+let p = Hold(1 + 2)
+(Hold(evaluate(p)), Hold(ReleaseHold(p)), Hold(evaluate(ReleaseHold(p))))
+// ➔ (Hold(Hold(1 + 2)), Hold(1 + 2), Hold(3))
+```
+
+```epsil
+let y = a
+let z = Hold(x + ReleaseHold(y))
+y = 4
+z
+// ➔ Hold(x + a)
+```
+
+Escapes run once each, from left to right, when the quotation is built.
+The surrounding syntax does not run. Even a term multiplied by zero can
+contain an active escape. A nested `Hold` protects its own escapes until
+that quotation is constructed. Inserted syntax is left alone for this pass.
+Assignment and function return can still substitute names in a quotation.
 
 A function declared with `hold` receives each argument as it is written, not
 its value. Its body can then inspect the expression:
@@ -538,7 +562,7 @@ MathJSON `CanonicalForm` · `(any, (string | symbol)*) -> any`
 
 Return the canonical form of an expression.
 
-For a quotation, return the canonical contents inside Hold. Use `canonicalForm(evaluate(h))` for a stored quotation. The contents are never evaluated.
+For a quotation, construct it before canonicalizing the contents. Use `canonicalForm(evaluate(h))` for a stored quotation.
 
 Can be used to sort arguments of an expression.
 
@@ -780,7 +804,7 @@ MathJSON `Evaluate` · `(any) -> unknown`
 
 Evaluate an expression.
 
-As an operand of `isSame`, which compares its operands as written, the expression is evaluated before the comparison: `isSame(evaluate(1 + 1), 2)` is True.
+Inside `Hold` or `isSame`, insert the value at that position. For example, `isSame(evaluate(1 + 1), 2)` is True.
 
 ```epsil
 evaluate(x + x)
@@ -878,7 +902,7 @@ head(x^2)
 
 `(any) -> unknown`
 
-Hold an expression, preventing it from being canonicalized or evaluated until `ReleaseHold` is applied to it
+Quote an expression as written. During construction, `evaluate` inserts a value and `ReleaseHold` splices one layer of quoted syntax. A nested quotation owns its own escapes.
 
 ```epsil
 Hold(1 + 2)
@@ -1459,7 +1483,7 @@ randomExpression()
 
 `(any) -> unknown`
 
-Release an expression held by `Hold` As an operand of `isSame`, which compares its operands as written, the operand is released and evaluated before the comparison, as with `evaluate`.
+Release an expression held by `Hold` In a value position, evaluate the released contents. Inside `Hold` or `isSame`, splice the contents without running them. A value without a wrapper is inserted unchanged.
 
 ```epsil
 ReleaseHold(Hold(1 + 2))

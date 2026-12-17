@@ -1,5 +1,6 @@
 /** Value facts for diagnostics only. Canonicalization owns bindings and types. */
 import type { ComputeEngine, Expression } from '../compute-engine.js';
+import { activeQuotationOperands } from '../compute-engine/boxed-expression/quotation-operands.js';
 import type {
   BoxedOperatorDefinition,
   BoxedValueDefinition,
@@ -131,12 +132,13 @@ export function diagnosticFlow(ce: ComputeEngine, program: Expression) {
     return isDictionary(last) ? last.get('value') : statement.ops[2];
   };
   const visit = (node: Expression, output: FlowError[]): void => {
-    if (
-      !isFunction(node) ||
-      node.operator === 'Error' ||
-      node.operator === 'Hold'
-    )
+    if (!isFunction(node) || node.operator === 'Error') return;
+    // Quoted syntax cannot change a binding, but an active escape can.
+    if (activeQuotationOperands(node) !== undefined) {
+      if (node.effects === 'any' || node.effects?.includes('scope'))
+        loseMutable();
       return;
+    }
     if (node.operator === 'Function') {
       // A mutable value can change before this body is called. Its present
       // value is not the function body's permanent callable contract.

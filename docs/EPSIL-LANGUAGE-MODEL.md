@@ -202,7 +202,9 @@ a sequence rule.
   values structurally. Lists compare as whole values. After `let a = 1`,
   `a === 1` is true. Parameters and loop variables follow the same rule.
 - `IsSame` / `isSame(a, b)` compares the supplied expressions before
-  canonicalization. A direct `evaluate` or `ReleaseHold` supplies a value.
+  canonicalization. As in `Hold`, `evaluate` inserts a value and
+  `ReleaseHold` splices one quotation layer without running the contents.
+  These escapes also work inside a larger expression.
   Only this comparison warns about a variable with a value
   (`same-of-variable`). For example, `isSame(a, 1)` compares the name `a`
   to a number, even inside a function with parameter `a`.

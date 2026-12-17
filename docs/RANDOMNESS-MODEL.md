@@ -117,8 +117,9 @@ frame: a lazy view whose lambda draws at materialization (the §6 ruling — the
 escape stays a live-draw escape, whether the view is the result itself or a
 cell of a returned list, tuple or dictionary; a view that BINDS its own
 variables, such as a `Comprehension`, counts here too — its body is the
-lambda, spelled without a `Function` node), and `Hold` content (inert until
-`Release`, under whatever frame is active then). A lazy view beneath a
+lambda, spelled without a `Function` node), and quoted code inside `Hold`
+(inert until release, under whatever frame is active then). Active escape
+arguments draw in the frame that constructs the quotation. A lazy view beneath a
 **surviving eager consumer** (`ListFrom(Map(x ↦ Random(), range))` whose
 length has not resolved) is the opposite case: the materialization was asked
 for *inside* the frame, so its draws are owed and the frame is kept.

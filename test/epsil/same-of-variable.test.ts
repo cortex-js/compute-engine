@@ -4,6 +4,29 @@ import { checkSource } from '../../src/cli/check';
 
 const CODE = 'same-of-variable';
 
+describe('mutable facts across quotations', () => {
+  test.each([
+    ['Hold([evaluate(change())])', true],
+    ['isSame([evaluate(change())], [1])', true],
+    ['canonicalForm(Hold(evaluate(change())))', true],
+    ['Hold(change())', false],
+    ['Hold(Hold(evaluate(change())))', false],
+  ] as const)('%s', (quote, changes) => {
+    const source = [
+      'let a: integer = 42',
+      'function change() scope { a = 2; 1 }',
+      'function f(x: integer<0..3>) { x + 1 }',
+      `let h = ${quote}`,
+      'f(a)',
+    ].join('\n');
+    const result = executeEpsil(new ComputeEngine(), source);
+    for (const { diagnostics } of [result, checkSource(source)])
+      expect(diagnostics.some((d) => d.message[0] === 'static-type-error'))
+        .toBe(!changes);
+    if (changes) expect(result.value?.json).toBe(3);
+  });
+});
+
 function run(source: string) {
   const ce = new ComputeEngine();
   // A `print(...)` of a case writes to a sink, not to the test output.
@@ -76,22 +99,28 @@ describe('raw comparison of a valued name', () => {
     expect(run(source).value).toBe('False');
   });
 
-  test('an `Evaluate` that is not a direct operand, or that the program defines, is reported', () => {
-    expect(warnings('let a = 1\nisSame([Evaluate(a)], [1])')).toEqual([
-      [CODE, 'a', 'isSame'],
-    ]);
-    expect(
-      warnings('let a = 1\nfunction Evaluate(x) { x }\nisSame(Evaluate(a), 1)')
-    ).toEqual([[CODE, 'a', 'isSame']]);
+  test.each([
+    'let a = 1\nfunction Evaluate(x) { x }\nisSame([Evaluate(a)], [1])',
+    'let a = 1\nisSame(Hold(evaluate(a)), Hold(1))',
+    'let a = 1\nisSame(std::Hold(evaluate(a)), Hold(1))',
+    'let a = 1\nisSame(f(evaluate(a)), f(1))',
+    'let a = 1\nisSame([a, evaluate(a)], [1, 1])',
+  ])('an inactive or ordinary name in %s', (source) => {
+    expect(warnings(source)).toEqual([[CODE, 'a', 'isSame']]);
   });
-
 });
 
 describe('no warning', () => {
   test.each([
     'let x = 1\nisSame(std::evaluate(x), 1)',
     'let h = Hold(1)\nstd::isSame(std::ReleaseHold(h), 1)',
-  ])('a direct qualified escape in %s', (source) => {
+    'let x = 1\nisSame([Evaluate(x)], [1])',
+    'let x = 1\nisSame([std::evaluate(x)], [1])',
+    'let x = 1\nfunction f(y) { y }\nisSame(f(evaluate(x)), f(1))',
+    'let x = 1\nlet f = y => y\nisSame(f(evaluate(x)), f(1))',
+    'let h = Hold(1)\nisSame([ReleaseHold(h)], [1])',
+    'let h = Hold(1)\nisSame([std::ReleaseHold(h)], [1])',
+  ])('an active escape in %s', (source) => {
     expect(warnings(source)).toEqual([]);
     expect(run(source).value).toBe('True');
   });

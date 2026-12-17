@@ -1,3 +1,4 @@
+import { activeQuotationOperands } from './quotation-operands.js';
 import type {
   EffectLabel,
   EffectSet,
@@ -2403,9 +2404,8 @@ function withBinderIndices(expr: Expression, ctx: WalkContext): WalkContext {
  *   parameters too: a parameter that a nested literal only reads stays
  *   confined, and a parameter that a nested literal writes is not confined.
  *
- * `Hold` is NOT skipped: `Hold(Random())` marks the literal as drawing even
- * though nothing draws until `Release`. That is the conservative direction and
- * keeps the walk a plain structural scan.
+ * A quotation contributes the effects of its active escapes. A release
+ * also demands the quoted code.
  *
  * The literal may arrive in `'raw'` form, so its nodes can be UNBOUND and
  * `operatorDefinition` `undefined` throughout — the lookup by name is the
@@ -3345,6 +3345,14 @@ class Walker {
     // its own arrow.
     if (head === 'Function') return;
 
+    if (!this.params.has(head) && !this.localLiterals.has(head)) {
+      const reads = activeQuotationOperands(expr);
+      if (reads !== undefined) {
+        for (const arg of reads) this.visit(arg, ctx);
+        return;
+      }
+    }
+
     // The index of a loop, of a comprehension or of a big operator is a
     // binding of the scope of the operator (`binderNames`). An assignment to
     // it in the body writes that binding, which does not outlive the
@@ -3675,21 +3683,14 @@ class Walker {
     // LATENT set rather than the body directly inherited that: `Map` reported
     // impure for a body `Comprehension` reported pure.
     const def = operatorDefinitionOf(this.ce, head);
-    if (this.state.deferredBranch) {
-      if (def?.holdClass === 'quote') return;
-      if (def?.holdClass === 'release') {
-        // A binding can lead back to this release. Only the runtime
-        // effects walk follows it, with its cycle guard. An inline quote
-        // can contain declarations whose writes the walk here confines.
-        for (const op of expr.ops) {
-          if (isSymbol(op)) {
-            if (!isPureComputedEffects(effectsOf(expr))) this.state.effects = 'any';
-          } else if (isFunction(op) && op.operatorDefinition?.holdClass === 'quote') {
-            for (const content of op.ops) this.visit(content, ctx);
-          } else this.visit(op, ctx);
-        }
-        return;
-      }
+    if (this.state.deferredBranch && def?.holdClass === 'quote') return;
+    // The contents of a stored quotation can change before a function
+    // runs. A deferred branch can use the current binding, through the
+    // runtime walk with its cycle guard.
+    if (def?.holdClass === 'release' && isSymbol(expr.op1)) {
+      if (!this.state.deferredBranch || !isPureComputedEffects(effectsOf(expr)))
+        this.state.effects = 'any';
+      return;
     }
     const discharges = def?.lazy ? def.discharges : undefined;
     if (discharges === undefined) {

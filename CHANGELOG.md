@@ -2,6 +2,17 @@
 
 ### Behavior Changes
 
+- **Construct quotations with explicit escapes.** Inside `Hold` and
+  `isSame`, `evaluate(e)` inserts a value and `ReleaseHold(h)` splices
+  one layer of quoted syntax. Escapes can occur inside an expression
+  and run once in written order. `canonicalForm(Hold(...))` prepares
+  them before simplifying. For a computed value where `isSame` used
+  to release and run a quotation, write `evaluate(ReleaseHold(h))`.
+  Hosts loading saved quotation data can use `ce.hold(body)`.
+  Free-variable analysis now counts active escapes and excludes
+  ordinary quoted names. A function named `Hold` follows the same
+  shadowing rules as other functions (CE-3379).
+
 - **A piped expression is the first argument of `replaceAll` and `findRoot`.**
   `x^2 + x |> replaceAll(Rule(x, 3))` was read as
   `replaceAll(Rule(x, 3), x^2 + x)` and stayed unevaluated. It now gives `12`,
