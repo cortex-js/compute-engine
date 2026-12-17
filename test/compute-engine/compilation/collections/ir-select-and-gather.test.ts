@@ -208,6 +208,58 @@ test('a pure map over a gather uses one build', () => {
   ]);
 });
 
+describe('JavaScript gathers with a common length', () => {
+  const left = ['RotateLeft', 'L', 1];
+  const right = ['RotateRight', 'L', 1];
+  const sum = ['Add', left, right];
+
+  test('a chain reads each rotation in one loop and owns its output', () => {
+    const r = js(['Add', left, right, ['RotateLeft', 'L', -6]]);
+    expect(r.code?.match(/new Array\(/g)).toHaveLength(1);
+    expect(r.code).toContain('_SYS.tick');
+    expect(r.run!({ L: [] })).toEqual([]);
+    expect(r.run!({ L: [0.25] })).toEqual([0.75]);
+    const L = [1, 2, 4, 8];
+    const result = r.run!({ L });
+    expect(L).toEqual([1, 2, 4, 8]);
+    L[0] = 10;
+    expect(r.run!({ L })).toEqual([14, 22, 20, 16]);
+    expect(result).toEqual([14, 13, 11, 7]);
+  });
+
+  test('a selection reuses the sum and compares exactly', () => {
+    const r = js(['Which', ['Equal', sum, 3], 1, ['Equal', sum, 2], 'L', 'True', 0]);
+    expect(r.code?.match(/new Array\(/g)).toHaveLength(4);
+    expect(r.run!({ L: [1, 2, 1, 1] })).toEqual([1, 2, 1, 1]);
+    expect(r.run!({ L: [1, 2 + 1e-12, 1, 1] })).toEqual([0, 2 + 1e-12, 0, 1]);
+  });
+
+  test('a returned operand keeps its own elements', () => {
+    const r = js(['Tuple', left, sum]);
+    expect(r.run!({ L: [1, 2, 3] })).toEqual([[2, 3, 1], [5, 4, 3]]);
+  });
+
+  test('two checked gathers preserve out-of-range reads', () => {
+    const r = js(['Add', ['At', 'L', 'K'], ['At', 'D', 'K']]);
+    expect(r.code?.match(/new Array\(/g)).toHaveLength(1);
+    expect(r.run!({ L: [1, 2], D: [3], K: [-1, 0, 2] })).toEqual([5, NaN, NaN]);
+  });
+
+  test('length and count errors still precede any element read', () => {
+    const r = js(['Add', left, ['RotateRight', 'K', 1]]);
+    expect(() => r.run!({ L: [], K: [1] })).toThrow(/incompatible-dimensions/);
+    const checked = js(['Add', left, ['RotateRight', 'L', 'x']]);
+    expect(() => checked.run!({ L: [], x: 0.5 })).toThrow(/incompatible-type/);
+  });
+
+  test('a random shift is drawn once outside the loop', () => {
+    const r = js(['Add', left, ['RotateRight', 'L', ['Floor', ['Random']]]]);
+    expect(r.code?.match(/drawNextRandomNumber/g)).toHaveLength(1);
+    expect(r.code!.indexOf('drawNextRandomNumber')).toBeLessThan(r.code!.indexOf('for ('));
+    expect(r.run!({ L: [1, 2, 3] })).toEqual([3, 5, 4]);
+  });
+});
+
 describe('If and Which of a list condition on JavaScript', () => {
   // prettier-ignore
   const PROGRAMS: [string, Json, Point[]][] = [

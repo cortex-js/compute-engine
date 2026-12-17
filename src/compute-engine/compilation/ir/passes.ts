@@ -1537,50 +1537,66 @@ const forwardable = (
 const isGather = (i: Instr): i is Instr & { k: 'region' } =>
   i.k === 'region' &&
   i.op === 'build' &&
-  i.regions[0].body.some((x) => x.k === 'op' && x.op === 'at');
+  i.regions[0].body.some(
+    (x) =>
+      x.k === 'op' &&
+      (x.op === 'at' || (x.op === 'elem' && x.args[1] !== i.regions[0].params[0]))
+  );
 
-/** A pure element-wise consumer can use a gather's checked read in the
- *  same build. Move the length check only across pure instructions. */
+/** Combine single-use gathers at the same index. Keep a fused build
+ *  available for the next operation in a chain of binary operations. */
 const fuseGatherMaps: Pass = (p, rows) => {
   const fx = effects(p, rows);
-  const { uses, def } = useIndex(p);
+  const { uses } = useIndex(p);
+  const bounded = boundedLengths(p);
   const replacements = new Map<Instr, Instr[]>();
   const walk = (r: Region) => {
-    const position = new Map(r.body.map((i, k) => [i, k]));
-    let barrier = -1;
-    for (const [k, i] of r.body.entries()) {
+    type Build = Instr & { k: 'region' };
+    const available = new Map<V, { site: Instr; build: Build }>();
+    for (const i of r.body) {
       regionsOf(i).forEach(walk);
-      if (i.k === 'op' && threads(rows, i.op) && fx.speculatable(i)) {
-        const t = p.types[i.out];
-        const lists = i.args.filter((v) => p.types[v].shape.length > 0);
-        const [source] = lists;
-        const build = def.get(source);
-        const start = build === undefined ? undefined : position.get(build);
-        if (
-          lists.length === 1 &&
-          t.shape.length === 1 &&
-          uses.get(source) === 1 &&
-          sameShape(t.shape, p.types[source].shape) &&
-          start !== undefined &&
-          start >= barrier &&
-          build !== undefined &&
-          isGather(build) &&
-          forwardable(fx, build)
-        ) {
-          const [body] = build.regions;
-          const cell = fresh(p, elementType(t));
-          body.body.push({
-            k: 'op',
-            out: cell,
-            op: i.op,
-            args: i.args.map((v) => (v === source ? body.yields[0] : v)),
-          });
-          body.yields = [cell];
-          replacements.set(build, []);
-          replacements.set(i, [{ ...build, outs: [i.out] }]);
-        }
+      if (isGather(i) && forwardable(fx, i)) {
+        // Only the length guard can fail. Keep an unproved guard after
+        // all earlier guards and before any later failure or effect.
+        if (!bounded.has(i.args[0])) available.clear();
+        if (uses.get(i.outs[0]) === 1)
+          available.set(i.outs[0], { site: i, build: i });
+        continue;
       }
-      if (fx.of(i) !== 'pure') barrier = k;
+      if (!fx.speculatable(i)) {
+        available.clear();
+        continue;
+      }
+      if (i.k !== 'op' || !threads(rows, i.op)) continue;
+      const t = p.types[i.out];
+      if (t.shape.length !== 1) continue;
+      const lists = i.args.filter((v) => p.types[v].shape.length > 0);
+      const first = available.get(lists[0]);
+      if (
+        !first ||
+        !lists.every(
+          (v) =>
+            available.get(v)?.build.args[0] === first.build.args[0] &&
+            sameShape(t.shape, p.types[v].shape)
+        )
+      )
+        continue;
+      const [body] = first.build.regions;
+      const args = i.args.map((v) => {
+        const source = available.get(v);
+        if (!source) return v;
+        replacements.set(source.site, []);
+        if (source === first) return body.yields[0];
+        const copy = copyBody(p, source.build.regions[0], body.params[0]);
+        body.body.push(...copy.body);
+        return copy.y;
+      });
+      const cell = fresh(p, elementType(t));
+      body.body.push({ k: 'op', out: cell, op: i.op, args });
+      body.yields = [cell];
+      const build = { ...first.build, outs: [i.out] };
+      replacements.set(i, [build]);
+      if (uses.get(i.out) === 1) available.set(i.out, { site: i, build });
     }
   };
   p.functions.forEach((f) => walk(f.body));

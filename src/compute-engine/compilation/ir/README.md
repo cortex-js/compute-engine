@@ -2139,6 +2139,15 @@ or booleans (its value out of range, NaN or `undefined`, is not a value of the
 lane). A full reverse traversal of a bounded build can forward its element
 computation while preserving the reduction's reverse order.
 
+On JavaScript outside bigint and interval modes, a pure element-wise
+operation can combine several gathers in one build. Each list must have
+one use, the same length value and a pure body with a checked read or a
+reindexed element. For example, `RotateLeft(L, 1) + RotateRight(L, 1)`
+reads both elements at each position and allocates only the result.
+The combined build can feed another such operation. A shared sum stays
+materialized. A possible failure or effect ends the group, including a
+build whose length can reach 2^32. That build can start the next group.
+
 Before GLSL scalarization, the passes forward a single element read of a bounded
 build or a pure flat element-wise operation. A pure element-wise operation of a
 numeric gather can write its result inside the gather's build when it owns the
