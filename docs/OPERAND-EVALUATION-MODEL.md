@@ -6,6 +6,10 @@ distinguish the intended behavior from what the engine implements today.
 They are engineering examples, not instructions for users of a released
 version.
 
+The [quotation and evaluation draft](plans/2026-12-16-quotation-and-evaluation.md)
+explores nested escapes, equality of values and literal formulas. This
+model remains in force until each change lands.
+
 ## The contract belongs to the operand position
 
 The programmer should be able to predict what runs from the operator and
