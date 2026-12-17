@@ -11,6 +11,7 @@ import { resolvesToSystemBinding } from '../boxed-expression/operand-descriptor.
 import type { EffectHandlers } from '../types-effects.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 import { advanceIterationScope } from '../engine-scope.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 
 import {
   isNumber,
@@ -5343,23 +5344,47 @@ export function substituteBinderValues(
       binderBindingOf(ce, name, scopeOf?.(name) ?? ce.context.lexicalScope)
     );
 
+  function replace(
+    sym: Expression & { symbol: string },
+    shadowed: ReadonlySet<string> | undefined
+  ): Expression {
+    const name = sym.symbol;
+    if (shadowed?.has(name)) return sym;
+    const value = subs[name];
+    if (value === undefined) return sym;
+    const own = sym.valueDefinition;
+    // A free name (`isFreeName()`, `binding-unit.ts`) has no binding, but
+    // it never denotes the variable of a binder: it was not inside the
+    // binder when it was boxed. It is kept.
+    if (own === undefined) return isFreeName(sym) ? sym : value;
+    const binding = bindings.get(name);
+    return binding !== undefined && sameBindingDef(binding, own) ? value : sym;
+  }
+
+  // A derivative with an indexed variable waits for the enclosing sum or
+  // product to supply its index. Only the subscript reads that index. A
+  // bare i in D(i x_i, x_i) still belongs to the quoted formula.
+  function indexedName(
+    op: Expression,
+    shadowed: ReadonlySet<string> | undefined
+  ): Expression | undefined {
+    if (
+      !isFunction(op, 'Subscript') ||
+      op.nops !== 2 ||
+      !isSymbol(op.op1) ||
+      !isLibraryOperator(op, 'Subscript')
+    )
+      return undefined;
+    const index = isFunction(op.op2, 'Delimiter') ? op.op2.op1 : op.op2;
+    if (!isSymbol(index)) return undefined;
+    const value = replace(index, shadowed);
+    if (!isNumber(value) || value.isInteger !== true) return undefined;
+    return ce.function('Subscript', [op.op1, value]);
+  }
+
   return rewriteWithBinders(
     expr,
-    (sym, shadowed) => {
-      const name = sym.symbol;
-      if (shadowed?.has(name)) return sym;
-      const value = subs[name];
-      if (value === undefined) return sym;
-      const own = sym.valueDefinition;
-      // A free name (`isFreeName()`, `binding-unit.ts`) has no binding, but
-      // it never denotes the variable of a binder: it was not inside the
-      // binder when it was boxed. It is kept.
-      if (own === undefined) return isFreeName(sym) ? sym : value;
-      const binding = bindings.get(name);
-      return binding !== undefined && sameBindingDef(binding, own)
-        ? value
-        : sym;
-    },
+    replace,
     undefined,
     false,
     undefined,
@@ -5373,6 +5398,30 @@ export function substituteBinderValues(
     // kept.
     (app, ops, shadowed) => {
       const name = app.operator;
+      if (
+        name === 'D' &&
+        scopeOf === undefined &&
+        app.isCanonical &&
+        ops.some((op, i) => i > 0 && isFunction(op, 'Subscript')) &&
+        isLibraryOperator(app, 'D')
+      ) {
+        const variables = ops.slice(1).map((v) => indexedName(v, shadowed) ?? v);
+        if (variables.every((v, i) => v === ops[i + 1])) return undefined;
+        const body = rewriteWithBinders(
+          ops[0],
+          (sym) => sym,
+          shadowed,
+          false,
+          undefined,
+          (op, _, hidden) => indexedName(op, hidden),
+          undefined,
+          undefined,
+          { capture: true }
+        );
+        return ce.function('D', [body, ...variables], {
+          scope: app.localScope,
+        });
+      }
       if (shadowed?.has(name)) return undefined;
       const value = subs[name];
       if (value === undefined || !value.type.matches('function'))

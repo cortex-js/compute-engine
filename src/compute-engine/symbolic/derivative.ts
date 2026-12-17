@@ -3383,7 +3383,8 @@ function differentiateNode(
 
   // A few easy ones...
   if (isString(expr)) return undefined;
-  if (isNumber(expr)) return expr.engine.Zero;
+  if (isAbsentSymbol(expr)) return expr;
+  if (isNumber(expr)) return expr.isNaN ? expr : expr.engine.Zero;
   if (isSymbol(expr)) {
     if (expr.symbol === v) return expr.engine.One;
 

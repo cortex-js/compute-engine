@@ -153,7 +153,7 @@ describe('Transformer-head reduction in hold operators', () => {
     test('an integral reads the local of the block', () => {
       const e = ce.box([
         'Integrate',
-        ['Multiply', 'x', block(['Expand', ['Multiply', 2, 'a']])],
+        ['Multiply', 'x', ['Evaluate', block(['Expand', ['Multiply', 2, 'a']])]],
         'x',
       ]);
       expect(e.evaluate().json).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
@@ -215,7 +215,7 @@ describe('Transformer-head reduction in hold operators', () => {
           'x',
           [
             'Block',
-            ['Declare', 'u', "'integer'", ['Expand', ['Multiply', 2, 't']]],
+            ['Declare', 'u', "'integer'", ['Evaluate', ['Expand', ['Multiply', 2, 't']]]],
             'u',
           ],
         ],

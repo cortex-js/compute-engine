@@ -105,6 +105,13 @@ describe('COMPILE: a mapped input reached through an assigned value (item 328)',
     expect(r.run!({ y_0: 0.5 })).toBeCloseTo(Math.sin(0.5) / 2, 8);
     expect(r.run!({ y_0: 1 })).toBeCloseTo(Math.sin(1) / 2, 8);
   });
+
+  it('the same assigned coefficient in the closed form reads the mapped input', () => {
+    const ce = engine();
+    const r = compile(ce.parse('a/2'), { vars, fallback: false });
+    expect(r.run!({ y_0: 0.5 })).toBeCloseTo(Math.sin(0.5) / 2, 12);
+    expect(r.run!({ y_0: 1 })).toBeCloseTo(Math.sin(1) / 2, 12);
+  });
 });
 
 /**

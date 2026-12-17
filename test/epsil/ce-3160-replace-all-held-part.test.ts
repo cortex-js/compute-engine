@@ -46,7 +46,9 @@ describe('CE-3160 REPLACEALL OF A PART OR A CALL', () => {
   });
 
   test('a derivative can supply a target value (CE-3231)', () => {
-    expect(run('let g = c*t^2; replaceAll(Evaluate(D(g,t)), Rule(t,3))')).toBe('6c');
+    expect(
+      run('let g = c*t^2; replaceAll(Evaluate(D(Evaluate(g),t)), Rule(t,3))')
+    ).toBe('6c');
   });
 
   test('an element of a matrix, in a comprehension', () => {

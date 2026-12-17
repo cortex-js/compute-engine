@@ -122,6 +122,8 @@ export function isImplicitVariableCandidate(
  * candidate either: with `L := [1, 2, 3]`, the variable of `Total(L)·t` is
  * `t`.
  *
+ * This lookup is for numerical callbacks. Symbolic calculus uses
+ * `implicitVariableCandidatesAsWritten()` on the prepared expression.
  * A symbol that holds a formula (`loneSymbolFormula()`) is not a candidate:
  * the candidates of its formula are, and a symbol of that formula that
  * holds a formula is read in the same way. With `G := sin(x)`, the
@@ -134,9 +136,7 @@ export function isImplicitVariableCandidate(
  * occurrence of the symbol is not a candidate: that operator reads the
  * formula in its own variable, and its value does not depend on that
  * variable. `D`, `Series` and an indefinite integral bind no name here:
- * their value is a function of their variable. With `G := sin(x)`, the candidate
- * of `Integrate(Function(G·y, x), Limits(Nothing, 0, 1))` is `y`, so
- * `\int_0^1\int_0^1 G y` integrates over `x`, then over `y`.
+ * their value is a function of their variable.
  *
  * Limitation: a formula is known only when the symbol holds it. An
  * expression that is boxed before `G := sin(x)` has the candidate `G` for
@@ -196,7 +196,7 @@ type FormulaRead = {
   cycles: number;
   known: Map<string, HeldFormula | undefined>;
   implicit: Map<Expression, readonly string[]>;
-  candidatesOf?: (operand: Expression) => readonly string[];
+  candidatesOf?: (operand: Expression, asWritten: boolean) => readonly string[];
 };
 
 /** The formula that a symbol holds and the candidates of that formula. */
@@ -204,7 +204,7 @@ type HeldFormula = { formula: Expression; candidates: ReadonlySet<string> };
 
 function newFormulaRead(
   implicit: Map<Expression, readonly string[]> = new Map(),
-  candidatesOf?: (operand: Expression) => readonly string[]
+  candidatesOf?: (operand: Expression, asWritten: boolean) => readonly string[]
 ): FormulaRead {
   return {
     reading: new Set(),
@@ -255,13 +255,14 @@ function candidatesOfExpressions(
 export function implicitVariableCandidatesFrom(
   expr: Expression,
   walks: CandidateWalks,
-  candidatesOf?: (operand: Expression) => readonly string[]
+  candidatesOf?: (operand: Expression, asWritten: boolean) => readonly string[],
+  asWritten = false
 ): string[] {
   return [
     ...candidatesFromWalks(
       expr.engine,
       walks,
-      newFormulaRead(new Map(), candidatesOf),
+      asWritten ? undefined : newFormulaRead(new Map(), candidatesOf),
       expr
     ),
   ];
@@ -322,14 +323,10 @@ function candidatesFromWalks(
 }
 
 /**
- * The operators whose variable reads the formula that a symbol of their
- * operand holds (`formulaValueOf()` and `literalWithFormulaValues()`,
- * `library/calculus.ts`) and is not free in their value: with
- * `G := sin(x)`, `Limit(G, 0)` is `0`. `D` and `Series` read the formula
- * too, but their value is a function of their variable
- * (`formulaBinderNames()`). An iteration binder (`Sum`), a `Function`
- * literal of a call and a local of a `Block` do not read it: the `x` of `G`
- * stays free in `Sum(G, Limits(x, 1, 3))`.
+ * Operators whose variables are absent from their results. When a
+ * numerical callback looks through stored formulas, exclude the names
+ * bound by these inner operators. A derivative, series or indefinite
+ * integral can still contain its variable.
  */
 const FORMULA_BINDERS: ReadonlySet<string> = new Set([
   'Integrate',
@@ -401,12 +398,6 @@ function namesBoundAroundFormulas(
  * first operand and removes from its value, read from its syntax, so that a
  * canonical and a non-canonical node give the same names.
  *
- * `D`, `Series` and an indefinite integral read the formula of a symbol in
- * their variable too, but their value is a function of that variable, which
- * stays free: they bind no name here. With `G := sin(x)`, the value of
- * `Integrate(Function(G·y, x), Limits(Nothing, Nothing, Nothing))` is
- * `−y·cos(x)`, and `x` stays a candidate.
- *
  * - `Integrate`: the variable of each definite limit. A limit that names
  *   its index (`Limits(x, 0, 1)`, or a `Tuple`, `Pair`, … as the LaTeX
  *   parser writes it before canonicalization) gives that index. The limits
@@ -476,11 +467,12 @@ function implicitNames(
   if (count === 0) return [];
   let chosen = read.implicit.get(node);
   if (chosen === undefined) {
+    const asWritten = node.operator === 'Integrate' || node.operator === 'Limit';
     chosen = [
-      ...(read.candidatesOf?.(f) ??
+      ...(read.candidatesOf?.(f, asWritten) ??
         candidatesOfExpressions(
           [f],
-          newFormulaRead(read.implicit, read.candidatesOf)
+          asWritten ? undefined : newFormulaRead(read.implicit, read.candidatesOf)
         )),
     ]
       .sort()
@@ -533,21 +525,18 @@ function limitParts(l: Expression): { index?: string; definite: boolean } {
 /**
  * The formula that the symbol `name` holds, when a lone `name` is the
  * operand of the implicit form of a calculus operator whose variable is not
- * written (`Limit(G, 0)`, `NLimit`, `ND`, `NIntegrate`,
- * `Integrate(G, Limits(Nothing, 0, 1))`); otherwise `undefined`.
+ * written (`NLimit`, `ND`, `NIntegrate`); otherwise `undefined`.
  *
  * Such an operand is read as its value, and the variable is chosen from the
  * symbols of the value with the rule of the implicit form: with
- * `G := sin(x)`, `Limit(G, 0)` is the limit of `sin(x)` as x → 0, and
- * `\int_0^1 G` is `1 − cos(1)`, not `∫₀¹ G dG`.
+ * `G := sin(x)`, `NLimit(G, 0)` is the limit of `sin(x)` as x → 0.
  *
  * A symbol holds a formula when it is a user symbol with a value
  * definition, is not a constant, and its value is not a function and has a
  * candidate for the variable (`implicitVariableCandidates()`). A symbol that
  * names a function (`Sin`, `g(t) := t^2`, a value of function type) keeps
  * its reading: its parameter is the variable. A symbol with no value, or
- * whose value has no candidate (`c := 5`), keeps its reading too: it is its
- * own variable for `Integrate` and a constant for the others.
+ * whose value has no candidate (`c := 5`), stays a constant.
  *
  * A value that is itself a lone symbol is read again: with `G := H` and
  * `H := sin(x)`, the formula of `G` is `sin(x)`; with `G := x` and `x` with

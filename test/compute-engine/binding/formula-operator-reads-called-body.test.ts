@@ -539,7 +539,7 @@ describe('a call under a binder of the name of a free symbol of the body', () =>
     ce.assign('gk', ce.parse('a \\mapsto a k x'));
     return ce;
   }
-  const INTEGRAL = ['Integrate', ['gk', 'k'], ['Limits', 'x', 0, 1]];
+  const INTEGRAL = ['Integrate', ['gk', ['Evaluate', 'k']], ['Limits', 'x', 0, 1]];
   test.each([
     // ∫₀¹ 3·2·x dx
     ['R(3)', ['R', 3], 3],
@@ -789,9 +789,9 @@ describe('a function reached by an alias, a value or an argument', () => {
     const ce = engine();
     ce.assign('G', ce.parse('\\operatorname{g}(2)'));
     expect(
-      ce.box(['Integrate', 'G', ['Limits', 'x', 0, 1]] as never).evaluate().json
+      ce.box(['Integrate', ['Evaluate', 'G'], ['Limits', 'x', 0, 1]]).evaluate().json
     ).toEqual(['Rational', 2, 3]);
-    expect(ce.box(['Limit', 'G', 'x', 3] as never).evaluate().json).toEqual(18);
+    expect(ce.box(['Limit', ['Evaluate', 'G'], 'x', 3] as never).evaluate().json).toEqual(18);
   });
 
   // The value of `G` is the call `g(2)`, not its value `2x²`. Taken for a
@@ -1265,17 +1265,19 @@ describe('CE-2794: a called function reads the variable through a formula', () =
   ce.assign('G', ce.parse('g(2)'));
 
   test.each(['g(2)', 'G'])('%s', (call) => {
-    expect(ce.box(['D', ce.parse(call), 'x']).evaluate().json).toEqual([
+    expect(ce.box(['D', call === 'G' ? ['Evaluate', 'G'] : ce.parse(call), 'x']).evaluate().json).toEqual([
       'Multiply',
       4,
       'x',
     ]);
-    expect(ce.parse(`\\int_0^1 ${call}\\,dx`).evaluate().json).toEqual([
+    const operand = call === 'G' ? '\\operatorname{Evaluate}(G)' : call;
+    expect(ce.parse(`\\int_0^1 ${operand}\\,dx`).evaluate().json).toEqual([
       'Rational',
       2,
       3,
     ]);
-    expect(ce.parse(`\\lim_{x\\to 3} ${call}`).evaluate().json).toBe(18);
+    const formula = call === 'G' ? '\\operatorname{Evaluate}(G)' : call;
+    expect(ce.parse(`\\lim_{x\\to 3} ${formula}`).evaluate().json).toBe(18);
     const roots = ce.parse(`${call} + x = 3`).solve('x');
     expect(Array.isArray(roots) && roots.map((root) => root.json)).toEqual([
       1,

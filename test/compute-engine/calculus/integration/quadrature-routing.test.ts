@@ -184,10 +184,10 @@ describe('The interior-pole check reads the values of assigned symbols', () => {
     expect(draws).toBe(0);
   });
 
-  test('Integrate((y − q)⁻², y, 0, 2).evaluate() with q := 1 is +∞', () => {
+  test('Integrate((y − Evaluate(q))⁻², y, 0, 2).evaluate() with q := 1 is +∞', () => {
     // Before, the antiderivative was differenced across the pole: `-2`.
     const r = engine
-      .box(['Integrate', body, ['Limits', 'y', 0, 2]] as any)
+      .box(['Integrate', ['Power', ['Subtract', 'y', ['Evaluate', 'q']], -2], ['Limits', 'y', 0, 2]])
       .evaluate();
     expect(r.re).toBe(Infinity);
   });

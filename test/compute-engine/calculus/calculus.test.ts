@@ -215,7 +215,7 @@ describe('binder value-shield: D / Integrate / Limit keep the bound variable sym
     expect(ce.box('x').evaluate().toString()).toBe('5');
   });
 
-  test('D shields only the bound variable; free symbols still resolve', () => {
+  test('D preserves written coefficients', () => {
     const ce = new ComputeEngine();
     ce.assign('a', 3);
     ce.assign('x', 5);
@@ -225,7 +225,7 @@ describe('binder value-shield: D / Integrate / Limit keep the bound variable sym
         .box(['D', ['Multiply', 'a', ['Power', 'x', 2]], 'x'])
         .evaluate()
         .toString()
-    ).toBe('6x');
+    ).toBe('2a * x');
   });
 
   test('Integrate: indefinite result stays symbolic in the integration variable', () => {
@@ -275,7 +275,7 @@ describe('binder value-shield: D / Integrate / Limit keep the bound variable sym
     ).toBe('1/3');
   });
 
-  test('Integrate: free coefficients still resolve', () => {
+  test('Integrate preserves written coefficients', () => {
     const ce = new ComputeEngine();
     ce.assign('a', 3);
     ce.assign('x', 5);
@@ -285,7 +285,7 @@ describe('binder value-shield: D / Integrate / Limit keep the bound variable sym
         .box(['Integrate', ['Multiply', 'a', 'x'], 'x'])
         .evaluate()
         .toString()
-    ).toBe('3/2 * x^2');
+    ).toBe('1/2 * a * x^2');
   });
 
   test('Limit stays symbolic through a nested transformer (box + parse)', () => {

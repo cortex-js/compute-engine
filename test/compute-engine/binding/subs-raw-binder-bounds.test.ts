@@ -635,11 +635,10 @@ describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', ()
     }
   });
 
-  test('a lone symbol is not bound', () => {
-    // A lone symbol names a function or holds a formula.
+  test('an implicit limit binds a lone scalar name', () => {
     for (const form of forms) {
       const e = new ComputeEngine().expr(['Limit', 'y', 0], { form });
-      expect(e.freeVariables).toEqual(['y']);
+      expect(e.freeVariables).toEqual([]);
     }
   });
 
@@ -664,11 +663,7 @@ describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', ()
       ])
     ).toEqual([['z'], ['z'], ['z']]);
     // A parenthesized lone symbol is a lone symbol.
-    expect(free(['Limit', ['Delimiter', 'y'], 0])).toEqual([
-      ['y'],
-      ['y'],
-      ['y'],
-    ]);
+    expect(free(['Limit', ['Delimiter', 'y'], 0])).toEqual([[], [], []]);
   });
 
   test('an operand that denotes a function binds nothing', () => {

@@ -1,4 +1,13 @@
-import { isConstructedQuotation, isConstructedRule, markConstructedRule, preserveConstruction } from './quotation.js';
+import { activationOnLinks } from './ambient-chain.js';
+import {
+  deferFormula,
+  hasFormulaRequests,
+  isFormulaHead,
+  isConstructedQuotation,
+  isConstructedRule,
+  markConstructedRule,
+  preserveConstruction,
+} from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
 import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
@@ -4973,8 +4982,29 @@ function makeCanonicalFunctionCore(
   // agree about which binding the variable denotes.
   // See `docs/SCOPING-MODEL.md`
   const sites = opDef.bindingSites;
+  // An escape can disappear during canonicalization (0 * Evaluate(f()))
+  // or read the very name the binder is about to shadow. Delay both
+  // phases. Limit binds in its function literal and has no sites itself.
+  const raw = opDef.lazy && isFormulaHead(name) ? boxRawOperands(ce, ops) : undefined;
+  if (raw && hasFormulaRequests(name, raw)) {
+    const caller = scope?.parent ?? ce.context.lexicalScope;
+    const call = ce._fn(name, raw, {
+      metadata,
+      scope: scope ?? { parent: caller, bindings: new Map() },
+    });
+    if (isLibraryOperator(call))
+      return deferFormula(call, (args) => {
+        const parent = activationOnLinks(ce.context.lexicalScope, caller);
+        if (!sites)
+          return ce._inScope(parent, () =>
+            applyOperatorDefinition(ce, name, args, metadata, undefined, opDef)
+          );
+        return canonicalizeBinder(ce, name, args, metadata,
+          { parent, bindings: new Map() }, opDef, sites);
+      });
+  }
   if (sites !== undefined && scope !== undefined)
-    return canonicalizeBinder(ce, name, ops, metadata, scope, opDef, sites);
+    return canonicalizeBinder(ce, name, ops, metadata, scope, opDef, sites, raw);
 
   if (opDef.scoped && scope !== undefined)
     return applyOperatorDefinition(ce, name, ops, metadata, scope, opDef);
@@ -4993,7 +5023,7 @@ function makeCanonicalFunctionCore(
     metadata,
     scope,
     opDef,
-    undefined,
+    raw,
     checked
   );
   // An assignment can replace a user function (`h := (u: real) ↦ 7`) after
@@ -6200,13 +6230,9 @@ function canonicalizeBinder(
   metadata: Metadata | undefined,
   scope: Scope,
   opDef: BoxedOperatorDefinition,
-  sites: BindingSiteSelector
+  sites: BindingSiteSelector,
+  xs = boxRawOperands(ce, ops)
 ): Expression {
-  // The selector reads the operands, so they must be boxed before the handler
-  // runs. Raw (unbound) boxing is what a lazy operator does anyway, and the
-  // result is handed on so it is done once.
-  const xs = boxRawOperands(ce, ops);
-
   const preSites = sites(xs, 'pre');
 
   let result: Expression;
@@ -6421,6 +6447,8 @@ function bindBindingSites(
   // it, so a rebuild is needed even when no operand moved.
   let changed = ops !== result.ops || result.localScope !== scope;
   const next = ops.map((op, m) => {
+    // The expansion point and order belong to the enclosing scope.
+    if (name === 'Series' && m >= 2) return op;
     // An operand before the first clause is the body: it is inside every
     // clause, so it sees every binding.
     const limit = m < firstClause ? Number.POSITIVE_INFINITY : m;

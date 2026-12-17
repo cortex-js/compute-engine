@@ -308,6 +308,31 @@ let r = Rule(x, x + 1)
 // ➔ (Rule(x, 7 + 1), 64)
 ```
 
+`D`, `integrate`, `limit` and `series` take the **formula as written**.
+A name in the formula stands for that symbol, even if it has a value.
+Use `evaluate` on just the part whose value you want.
+Here the first derivative keeps both symbols,
+the second uses the value of the coefficient, and the third differentiates
+the number `75`.
+
+```epsil
+let a = 3
+let x = 5
+(D(a*x^2, x), D(evaluate(a)*x^2, x), D(evaluate(a*x^2), x))
+// ➔ (2*a*x, 6*x, 0)
+```
+
+The result stays symbolic until another operation evaluates it. To keep
+the formula for later use, wrap the calculation in `Hold` and request its
+value inside the quotation.
+
+```epsil
+let a = 3
+let x = 5
+Hold(evaluate(D(a*x^2, x)))
+// ➔ Hold(2*a*x)
+```
+
 The variable of `D`, `integrate`, `limit`, `series` and polynomial operations
 such as `polynomialDegree` is a name. With `let v = x`, `D(x^3, v)` gives
 `0`. Write `D(x^3, Evaluate(v))` for `3x^2`. The request runs before the

@@ -174,12 +174,14 @@ describe('CE-626: a call in an integrand made before its function exists', () =>
 
   test('an unknown data symbol of the integrand keeps its behavior', () => {
     // `a` is a free coefficient: it is declared in the scope the integral is
-    // written in, and the integral reads its value when it has one.
+    // written in. A symbolic integral keeps it, while quadrature reads it.
     const ce = new ComputeEngine();
     const I = ce.parse('\\int_0^1 a x\\,dx');
     expect(I.evaluate().json).toEqual(['Multiply', ['Rational', 1, 2], 'a']);
     ce.assign('a', 3);
-    expect(I.evaluate().json).toEqual(['Rational', 3, 2]);
+    expect(I.evaluate().json).toEqual(['Multiply', ['Rational', 1, 2], 'a']);
+    expect(ce.parse('\\int_0^1 \\operatorname{Evaluate}(a) x\\,dx').evaluate().json)
+      .toEqual(['Rational', 3, 2]);
     expect(I.N().re).toBeCloseTo(1.5, 12);
   });
 });

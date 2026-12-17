@@ -211,7 +211,7 @@ describe('A list local copied from a constant (CE-1481)', () => {
     );
   });
 
-  test("a list of tuples written in place, and a list rebuilt whole, are the interpreter's (CE-1481)", () => {
+  test('replacing a tuple and rebuilding a list agree with the interpreter (CE-1481)', () => {
     agrees(
       'function f(n: integer) { let L = [(1.5, 2.0), (3.0, 4.5)]; L = replaceAt(L, 1, (n, 0.5)); L }',
       ['f', 7]

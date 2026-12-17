@@ -1004,11 +1004,8 @@ describe('CE-601: SHARED NODES ARE EVALUATED ONCE', () => {
     // compiled with a = 2 decided the second limit.
     const lim = ce.box([
       'Limit',
-      [
-        'Function',
-        ['Divide', ['Exp', ['Multiply', 'a', 'x']], ['Power', 'x', 3]],
-        'x',
-      ],
+      ['Divide', ['Exp', ['Multiply', ['Evaluate', 'a'], 'x']], ['Power', 'x', 3]],
+      'x',
       'PositiveInfinity',
     ]);
     ce.assign('a', 2);
@@ -1175,14 +1172,14 @@ describe('CE-601: SHARED NODES ARE EVALUATED ONCE', () => {
     const ce = new ComputeEngine();
     const series = () =>
       ce
-        .parse('\\operatorname{Series}((x + \\sin(a) - \\sin(1))/x, x, 0, 2)')
+        .parse('\\operatorname{Series}((x + \\sin(\\operatorname{Evaluate}(a)) - \\sin(1))/x, x, 0, 2)')
         .evaluate()
         .toString();
     ce.assign('a', 1);
     expect(series()).toBe('1');
     // With a = 2 the pole (sin(2) - sin(1))/x stays.
     ce.assign('a', 2);
-    expect(series()).toContain('sin(a) - sin(1)');
+    expect(series()).toContain('-sin(1) + sin(2)');
   });
 
   test('A host evaluateAsync handler that changes state and throws before it returns its promise', async () => {

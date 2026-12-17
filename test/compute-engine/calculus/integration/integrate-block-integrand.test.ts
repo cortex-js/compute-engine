@@ -155,7 +155,7 @@ describe('Integrate of a block of local assignments', () => {
     ce.assign('a', 3);
     ce.assign('c', 5);
     expect(
-      integral(ce, ['Declare', 'c', { str: 'unknown' }, 'a'], CX)
+      integral(ce, ['Declare', 'c', { str: 'unknown' }, ['Evaluate', 'a']], CX)
         .evaluate()
         .toString()
     ).toBe('3/2');
@@ -176,7 +176,7 @@ describe('Integrate of a block of local assignments', () => {
         'Function',
         [
           'Integrate',
-          block(['Declare', 'c', { str: 'unknown' }, 'f'], CX),
+          block(['Declare', 'c', { str: 'unknown' }, ['Evaluate', 'f']], CX),
           UNIT,
         ],
         'f',

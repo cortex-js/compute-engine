@@ -1,3 +1,4 @@
+import { pendingFormula } from './operand-evaluation.js';
 import type {
   Expression,
   FunctionInterface,
@@ -672,6 +673,8 @@ const FUNCTIONS: Record<
   Integrate: (expr: Expression, serialize) => bigOp(expr, 'int', serialize),
   Limit: (expr_: Expression, serialize) => {
     const expr = expr_ as FnExpr;
+    if (!expr.isCanonical || pendingFormula(expr))
+      return `Limit(${expr.ops.map((op) => serialize(op)).join(', ')})`;
     const [fn, val] = expr.ops;
 
     if (isFunction(fn, 'Function')) {

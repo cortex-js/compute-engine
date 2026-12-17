@@ -2181,6 +2181,12 @@ that layout. See [List updates](#list-updates) for indexed replacement.
 
 ## Fail closed
 
+Lowering declines `D`, `Integrate`, `Limit` and `Series` with pending formula requests,
+including those inside another closed form. Evaluating the request while
+lowering could run user code too early. A quoted body with known effects
+also declines because a numerical kernel could run a call that symbolic
+evaluation preserves.
+
 Compilation is an optional acceleration route. A target emits code only when
 it can give the interpreter's value within the caveats above, with the
 interpreter's effects and evaluation count. Unsupported heads,

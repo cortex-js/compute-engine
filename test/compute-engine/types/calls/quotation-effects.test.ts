@@ -3,6 +3,135 @@ import { hasAsyncOnlyApplication } from '../../../../src/compute-engine/boxed-ex
 import { hasDeferredEffect } from '../../../../src/compute-engine/boxed-expression/effects-inference.js';
 
 describe('quotation construction', () => {
+  test('formula preparation projects requests, bounds, points and orders', () => {
+    const ce = new ComputeEngine();
+    const draw = ['Random'];
+    const request = ['Evaluate', draw];
+    const formula = ['Multiply', request, 'x'];
+    for (const body of [
+      ['D', formula, 'x'],
+      ['D', 'x', ['Set', request, 2]],
+      ['D', 'x', ['Set', 'x', draw]],
+      ['D', 'x', ['List', 'x', draw]],
+      ['Integrate', formula, ['Limits', 'x', 0, 1]],
+      ['Integrate', 'x', ['Limits', request, 0, 1]],
+      ['Integrate', 'x', ['Limits', 'x', 0, draw]],
+      ['Integrate', 'x', 'x', 0, draw],
+      ['Limit', formula, 'x', 0],
+      ['Limit', 'x', request, 0],
+      ['Limit', 'x', ['To', request, 0]],
+      ['Limit', 'x', ['To', 'x', draw]],
+      ['Limit', 'x', 'x', draw],
+      ['Limit', 'x', 'x', 0, draw],
+      ['Limit', ['Function', 'x', 'x'], draw, 1],
+      ['Series', formula, 'x'],
+      ['Series', 'x', request],
+      ['Series', 'x', 'x', draw],
+      ['Series', 'x', 'x', 0, draw],
+    ]) {
+      expect(ce.box(body, { form: 'raw' }).effects).toEqual(['random']);
+      expect(ce.box(body).effects).toEqual(['random']);
+      expect(ce.box(['Function', body, 'v']).type.effects).toEqual(['random']);
+    }
+    const symbolic = ce.box(['D', 'x', ['Set', 'x', 'n']]);
+    expect(symbolic.isPure).toBe(true);
+    expect(symbolic.references).toEqual(['n', 'x']);
+  });
+
+  test('a limit binds its variable in the formula only', () => {
+    const ce = new ComputeEngine();
+    const literal = ['Multiply', 'a', 'x'];
+    const caller = ['Multiply', 'a', 'x', ['Evaluate', 'x']];
+    for (const form of ['canonical', 'raw'] as const) {
+      const limit = (...ops: unknown[]) =>
+        ce.box(['Limit', ...ops] as never, { form });
+      expect(limit(literal, 'x', 'z').freeVariables).toEqual(['a', 'z']);
+      expect(limit(caller, 'x', 'z').references).toEqual(['a', 'x', 'z']);
+      const pending = ['Multiply', 'x', ['Evaluate', 'y']];
+      expect(limit(pending, 'x', 0).freeVariables).toEqual(['y']);
+      expect(limit(literal, ['To', 'x', 'x']).freeVariables).toEqual(['a', 'x']);
+      expect(limit(literal, 'x', 0, 'x').references).toEqual(['a', 'x']);
+      const series = ce.box(['Series', literal, 'x', 'a', 'n'], { form });
+      expect(series.freeVariables).toEqual(['a', 'n', 'x']);
+    }
+  });
+
+  test('a qualified limit uses the library binder under a shadow', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Limit', {
+      signature: '(any, any) -> any',
+      evaluate: ([x]) => x,
+    });
+    const body = ['Multiply', 'x', ['Evaluate', ['Random']]];
+    const call = ['Apply', ['Module', 'Limit'], body, 'x', 'a'];
+    for (const form of ['canonical', 'raw'] as const) {
+      const limit = ce.box(call, { form });
+      expect(limit.references).toEqual(['a']);
+      expect(limit.effects).toEqual(['random']);
+    }
+  });
+
+  test('formula escapes read the caller even when a limit binds that name', () => {
+    const ce = new ComputeEngine();
+    const limit = ['Limits', 'x', 0, 'z'];
+    const formula = ['Multiply', 'a', 'x', ['Evaluate', 'x']];
+    const body = ['Integrate', formula, limit];
+    for (const form of ['canonical', 'raw'] as const) {
+      const e = ce.box(body, { form });
+      expect(e.freeVariables).toEqual(['a', 'x', 'z']);
+      expect(e.references).toEqual(['a', 'x', 'z']);
+      const literal = ce.box(['Integrate', ['Multiply', 'a', 'x'], limit], { form });
+      expect(literal.freeVariables).toEqual(['a', 'z']);
+    }
+    expect(ce.box(['Function', body, 'x']).freeVariables).toEqual(['a', 'z']);
+    const write = ['Evaluate', ['Assign', 'x', 2]];
+    const integral = ['Integrate', ['Multiply', write, 'x'], limit];
+    expect(ce.box(integral).effects).toEqual(['scope']);
+    expect(hasDeferredEffect(ce.box(integral))).toBe(true);
+    expect(ce.box(['Function', integral, 'v']).type.effects).toEqual(['scope']);
+  });
+
+  test('a raw qualified integral uses the library binder under a shadow', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Integrate', {
+      signature: '(any, any) -> any',
+      evaluate: ([x]) => x,
+    });
+    const integral = (body: string[]) =>
+      ce.box(['Apply', ['Module', 'Integrate'], body, ['Limits', 'x', 0, 1]], {
+        form: 'raw',
+      });
+    expect(integral(['Multiply', 'a', 'x']).freeVariables).toEqual(['a']);
+    expect(integral(['Evaluate', 'x']).references).toEqual(['x']);
+    const inner = ['Integrate', 'y', ['Limits', 'y', 0, 1]];
+    const nested = ['Apply', ['Module', 'Integrate'], inner, ['Limits', 'x', 0, 1]];
+    const implicit = ['Apply', ['Module', 'Integrate'], ['Multiply', 'a', 'x'], ['Limits', 0, 1]];
+    for (const form of ['canonical', 'raw'] as const) {
+      expect(ce.box(nested, { form }).references).toEqual(['Integrate', 'y']);
+      expect(ce.box(implicit, { form }).freeVariables).toEqual(['x']);
+    }
+  });
+
+  test('only explicit formula reads and value operands demand async work', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Slow', {
+      signature: '() -> number',
+      evaluateAsync: async () => ce.number(1),
+    });
+    const slow = ['Slow'];
+    for (const head of ['D', 'Integrate', 'Limit', 'Series']) {
+      const args = head === 'Integrate' ? [['Limits', 'x', 0, 1]]
+        : head === 'Limit' ? ['x', 0] : ['x'];
+      expect(hasAsyncOnlyApplication(ce.box([head, slow, ...args]))).toBe(false);
+      const read = ce.box([head, ['Evaluate', slow], ...args]);
+      expect(hasAsyncOnlyApplication(read)).toBe(true);
+    }
+    expect(hasAsyncOnlyApplication(ce.box(['Limit', 'x', 'x', slow]))).toBe(true);
+    expect(hasAsyncOnlyApplication(ce.box(['Series', 'x', 'x', 0, slow]))).toBe(true);
+    const bound = ce.box(['Integrate', 'x', ['Limits', 'x', 0, slow]]);
+    expect(hasAsyncOnlyApplication(bound)).toBe(true);
+  });
+
   test('rule construction runs pattern requests and defers the body and guard', () => {
     const ce = new ComputeEngine();
     const draw = ['Random'];

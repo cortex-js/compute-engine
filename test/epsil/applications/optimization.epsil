@@ -408,7 +408,7 @@ check("first value", fSteep[1], 55)
 /// is derived once, symbolically.
 type objective = record{expr: any, vars: list, grad: list}
 function objective(expr: any, vars: list) {
-  {expr, vars, grad: jacobianMatrix([expr], evaluate(vars))[1]}
+  {expr, vars, grad: jacobianMatrix([evaluate(expr)], evaluate(vars))[1]}
 }
 function evalAt(e, vars: list, p: list) {
   replaceAll(evaluate(e), [

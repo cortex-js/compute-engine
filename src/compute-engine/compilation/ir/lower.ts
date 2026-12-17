@@ -83,6 +83,12 @@ import {
   scopeActivationTemplate,
 } from '../../boxed-expression/ambient-chain.js';
 import { blockLocalWrittenOnce } from '../../boxed-expression/effects-inference.js';
+import { hasDefinedEffect } from '../../boxed-expression/effects-of.js';
+import {
+  hasFormulaRequests,
+  isFormulaHead,
+  pendingFormula,
+} from '../../boxed-expression/quotation.js';
 import { referenceTypeOf, referencesInForce } from '../references.js';
 import { readsActivationHalf } from '../../boxed-expression/binders.js';
 import { typeTextBindingsKey } from '../../boxed-expression/type-value-bindings.js';
@@ -1007,6 +1013,27 @@ function lowerOnce(
     [[root, []]]
   );
   const reach = (e: Expression): void => {
+    // Closed forms are computed during lowering. Preparing a formula there
+    // would run escapes at compile time, possibly in a different scope.
+    // Check nested formulas before an enclosing closed form can evaluate one.
+    if (
+      isFormulaHead(e.operator) &&
+      isFunction(e) && e.nops > 0 && isLibraryLowering(e as never, e.operator)
+    ) {
+      if (
+        pendingFormula(e) ||
+        (!e.isCanonical && hasFormulaRequests(e.operator, e.ops))
+      )
+        decline(e, 'a symbolic formula with a construction request');
+      // The symbolic operator itself can be pure while its quoted body
+      // contains a draw. A numeric kernel would execute the quoted call.
+      const body = isFunction(e.op1, 'Function') ? e.op1.op1 : e.op1;
+      if (body && hasDefinedEffect(body)) {
+        if (e.operator === 'D') decline(e, NO_CLOSED_FORM);
+        if (e.operator === 'Integrate') decline(e, 'an integrand with an effect');
+        decline(e, 'a symbolic formula with an effect');
+      }
+    }
     const parts = isFunction(e) ? e.ops : isDictionary(e) ? e.values : [];
     parts.forEach((op, i) => {
       if (!isFunction(op) && !isSymbol(op) && !isDictionary(op)) return;
@@ -3399,7 +3426,7 @@ function lowerOnce(
         ? wholeRows(answer, undefined, true)
         : value(answer, want);
     // A closed form is computed with the library's operators.
-    if ((e.operator === 'D' || e.operator === 'Integrate') && facts(e).answered)
+    if (isFormulaHead(e.operator) && facts(e).answered)
       decline(
         e,
         `\`${e.operator}\` of an operator that a compile handler lowers`
@@ -6130,14 +6157,16 @@ function lowerOnce(
       // The instructions of `v` are those that its lowering adds to the
       // region that is open here.
       const region = b.current();
-      const [effects, start] = [b.effects, region.body.length];
+      // Mapped inputs are stable across reads, including in a closed form
+      // such as a/2 with a = sin(y) and y supplied by vars.
+      const [effects, start] = [b.changes(), region.body.length];
       expanding.add(name);
       try {
         x = value(seededValue(v) ?? v, true, e.type.type)!;
       } finally {
         expanding.delete(name);
       }
-      if (b.effects !== effects && drawSites(region.body.slice(start)) > 0)
+      if (b.changes() !== effects && drawSites(region.body.slice(start)) > 0)
         decline(e, `the value of \`${name}\`, which has an effect`);
       entries.push({
         expression: v,

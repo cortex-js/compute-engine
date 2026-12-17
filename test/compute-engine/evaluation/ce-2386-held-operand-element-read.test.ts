@@ -2,12 +2,12 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 //
-// CE-2386. An operator that holds its operand (`PolynomialGCD`, `Expand`,
-// `D`, `Integrate`, `Solve`) reads the element that a read selects, not the
-// read itself: `d.value`, `d["value"]`, `First(l)`, `Last(l)` and an index of
-// a tuple are projected as `l[1]` is (`reduceStructuralIndex()`). Before the
+// CE-2386. `PolynomialGCD`, `Expand` and `Solve` project `d.value`,
+// `d["value"]`, `First(l)`, `Last(l)` and an index of a tuple in the same
+// way as `l[1]` (`reduceStructuralIndex()`). Before the
 // fix, `PolynomialGCD(d.value, q, x)` read the `Field` node as a constant and
-// gave `1`, and the other operators stayed unevaluated.
+// gave `1`, and the other operators stayed unevaluated. D and Integrate
+// quote the formula and require an explicit request to read the entry.
 //
 
 const PRELUDE = 'let d = {"value": 3*(x-1)*(x-2)*x}\nlet a = d.value\n';
@@ -23,8 +23,8 @@ describe('CE-2386: a held operand that reads an element', () => {
       (p: string) => `polynomialDegree(polynomialGCD(${p}, (x-1)*(x-2), x), x)`,
       (p: string) => `polynomialDegree(${p}, x)`,
       (p: string) => `expand(${p})`,
-      (p: string) => `D(${p}, x)`,
-      (p: string) => `integrate(${p}, x)`,
+      (p: string) => `D(evaluate(${p}), x)`,
+      (p: string) => `integrate(evaluate(${p}), x)`,
       (p: string) => `solve(${p}, x)`,
     ];
     for (const program of programs) {
@@ -80,16 +80,15 @@ describe('CE-2386: a held operand that reads an element', () => {
     expect(outOfRange.json).toEqual(['At', ['List', ['Power', 'x', 2]], 3]);
   });
 
-  test('D reads an entry under another function; an absent entry stays', () => {
-    expect(run('let e = {"k": x^2, "m": Missing}\nD(sin(e.k), x)')).toEqual(
-      run('D(sin(x^2), x)')
-    );
-    expect(run('let e = {"k": x^2, "m": Missing}\nD(e.m, x)')).toEqual([
-      'D',
-      ['Field', 'e', "'m'"],
-      'x',
-    ]);
-    expect(run('let e = {"k": x^2, "m": NaN}\nD(e.m, x)')).not.toBe(0);
+  test('D reads an entry under another function and preserves absence', () => {
+    expect(
+      run('let e = {"k": x^2, "m": Missing}\nD(sin(evaluate(e.k)), x)')
+    ).toEqual(run('D(sin(x^2), x)'));
+    for (const absent of ['Missing', 'NaN']) {
+      expect(
+        run(`let e = {"k": x^2, "m": ${absent}}\nD(evaluate(e.m), x)`)
+      ).toBe(absent);
+    }
   });
 
   test('an element is not moved under a binder that captures its symbols', () => {

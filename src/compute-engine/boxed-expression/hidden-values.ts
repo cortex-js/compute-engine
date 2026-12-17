@@ -6,13 +6,14 @@
  * derivation. The innermost call is on top. A definition belongs to one
  * engine, so one stack serves every engine.
  */
-const hidden: ReadonlyArray<object>[] = [];
+type Shield = { defs: readonly object[]; formula: boolean };
+const hidden: Shield[] = [];
 
 /** True when the value of the definition `def` is hidden. */
 export function valueIsHidden(def: object): boolean {
   if (hidden.length === 0) return false;
   for (let i = hidden.length - 1; i >= 0; i--)
-    if (hidden[i].includes(def)) return true;
+    if (hidden[i].defs.includes(def)) return true;
   return false;
 }
 
@@ -25,12 +26,28 @@ export function hiddenValuesKey(): object | undefined {
 /** Run `fn` with the values of the definitions `defs` hidden. */
 export function withHiddenValues<T>(
   defs: ReadonlyArray<object>,
-  fn: () => T
+  fn: () => T,
+  mode?: 'formula'
 ): T {
-  hidden.push(defs);
+  hidden.push({ defs, formula: mode === 'formula' });
   try {
     return fn();
   } finally {
     hidden.pop();
+  }
+}
+
+/** Nested binders own their requests and bounds. They can read the
+ * enclosing assignments hidden during symbolic folding, while ordinary
+ * shields (including HoldValues) and actual lexical bindings remain. */
+export function inFormulaCaller<T>(run: () => T): T {
+  if (!hidden.some((shield) => shield.formula)) return run();
+  const outer = hidden.splice(0);
+  hidden.push(...outer.filter((shield) => !shield.formula));
+  try {
+    return run();
+  } finally {
+    hidden.length = 0;
+    hidden.push(...outer);
   }
 }

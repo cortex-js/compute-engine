@@ -94,7 +94,7 @@ describe('INTEGRAL WITH A POLE AT A BOUND', () => {
     engine.assign('q', 1);
     const e = engine.box([
       'Integrate',
-      ['Power', ['Subtract', 'y', 'q'], -2],
+      ['Power', ['Subtract', 'y', ['Evaluate', 'q']], -2],
       ['Limits', 'y', 0, 1],
     ] as any);
     expect(e.evaluate().toString()).toBe('+oo');

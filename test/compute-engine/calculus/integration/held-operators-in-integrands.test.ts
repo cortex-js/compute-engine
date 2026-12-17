@@ -128,7 +128,7 @@ describe('CE-616: a definite integral evaluates a held Sum, Product or D', () =>
     ce.assign('E', ce.box(['List', 1, 2]));
     expect(
       ce
-        .parse('\\int_0^1 \\left(\\sum_{k=1}^3 kx\\right) f(x, E)\\,dx')
+        .parse('\\int_0^1 \\left(\\sum_{k=1}^3 kx\\right) f(x, \\operatorname{Evaluate}(E))\\,dx')
         .evaluate().json
     ).toEqual(['List', ['Rational', 9, 2], ['Rational', 15, 2]]);
   });

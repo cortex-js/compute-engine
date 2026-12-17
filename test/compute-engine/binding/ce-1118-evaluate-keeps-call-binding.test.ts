@@ -134,7 +134,7 @@ describe('CE-1118: evaluation keeps the binding of each call', () => {
     ce.declare('D', 'real');
     ce.assign('D', 3);
     const d = ce
-      .box(['D', ['Multiply', 'D', ['Power', 'x', 2]], 'x'])
+      .box(['D', ['Multiply', ['Evaluate', 'D'], ['Power', 'x', 2]], 'x'])
       .evaluate();
     expect(d.json).toEqual(['Multiply', 6, 'x']);
     ce.declare('N', 'real');

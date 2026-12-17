@@ -50,8 +50,8 @@ describe('CE-1951: limit of an operand that denotes a function', () => {
 
   test('the LaTeX form is a call of Limit that reads back as the same limit', () => {
     // Only a `Function` literal has a body and a variable for the
-    // `\lim_{x\to a}` notation. A symbol names a function or holds a
-    // formula: the serializer cannot tell, and the call keeps it as it is.
+    // `\lim_{x\to a}` notation. Named functions keep their call form.
+    // A bare scalar becomes the variable of a function literal.
     expect(ce.box(['Limit', arcsin, 0]).latex).toBe(
       '\\operatorname{Limit}(\\sin^{-1}, 0)'
     );
@@ -70,7 +70,8 @@ describe('CE-1951: limit of an operand that denotes a function', () => {
     const scoped = new ComputeEngine();
     scoped.assign('G', scoped.parse('\\sin(x)'));
     const latex = scoped.box(['Limit', 'G', 2]).latex;
-    expect(latex).toBe('\\operatorname{Limit}(G, 2)');
-    expect(scoped.parse(latex).N().re).toBeCloseTo(Math.sin(2), 10);
+    expect(latex).toBe('\\lim_{G\\to2}G');
+    expect(scoped.parse(latex).N().re).toBe(2);
+    expect(scoped.box(['Limit', ['Evaluate', 'G'], 2]).N().re).toBeCloseTo(Math.sin(2), 10);
   });
 });

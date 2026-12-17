@@ -1,3 +1,4 @@
+import { isForcedOperand, pendingFormula } from './operand-evaluation.js';
 import type { Type, TypeString } from '../../common/type/types.js';
 import type {
   BoxedOperatorDefinition,
@@ -13,8 +14,8 @@ import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 import {
   implicitVariableCandidates,
+  implicitVariableCandidatesAsWritten,
   isImplicitVariableCandidate,
-  loneSymbolFormula,
 } from './implicit-variable-rule.js';
 import {
   freeAnonymousSlots,
@@ -926,7 +927,8 @@ export function declaredBinders(
   }
   return visibleFrom.size === 0
     ? undefined
-    : { visibleFrom, boundAt, firstClause, clauseLocal };
+    : { visibleFrom, boundAt, firstClause, clauseLocal,
+        scopeEnd: expr.operator === 'Series' ? 2 : undefined };
 }
 
 /**
@@ -994,7 +996,8 @@ const matchCaseCaptures = new WeakMap<Expression, readonly string[]>();
  * written reads that type from definitions (`limitFormulaIsNumeric()`).
  */
 function heldLimitVariable(expr: Expression): string | undefined {
-  if (!isFunction(expr, 'Limit') || expr.isCanonical) return undefined;
+  if (!isFunction(expr, 'Limit') || (expr.isCanonical && !pendingFormula(expr)))
+    return undefined;
   const [f, second] = expr.ops;
   if (f === undefined || isFunction(f, 'Function')) return undefined;
   const count = expr.ops.length;
@@ -1285,12 +1288,12 @@ const FUNCTION_VALUED_OPERATORS: ReadonlySet<string> = new Set([
  */
 export function implicitFormulaVariables(
   expr: Expression,
-  candidatesOf: (formula: Expression) => string[] = (formula) =>
-    implicitVariableCandidates(formula)
+  candidatesOf?: (formula: Expression) => string[]
 ): ReadonlySet<string> | undefined {
   if (isFunction(expr, 'Integrate'))
     return implicitIntegralVariables(expr, candidatesOf);
-  const name = implicitLimitVariable(expr, candidatesOf);
+  const name = implicitLimitVariable(expr, candidatesOf ?? (expr.operator === 'Limit'
+    ? implicitVariableCandidatesAsWritten : implicitVariableCandidates));
   return name === undefined ? undefined : new Set([name]);
 }
 
@@ -1326,10 +1329,8 @@ function implicitFormulaChoice(expr: Expression):
       }[];
     }
   | undefined {
-  const candidatesOf = (formula: Expression) =>
-    implicitVariableCandidates(formula);
   if (isFunction(expr, 'Integrate')) {
-    const implicit = implicitIntegralNames(expr, candidatesOf);
+    const implicit = implicitIntegralNames(expr, implicitVariableCandidatesAsWritten);
     if (
       implicit?.fromFormula !== true ||
       implicit.names.length < implicit.limits.length
@@ -1340,7 +1341,8 @@ function implicitFormulaChoice(expr: Expression):
     const limits = implicit.limits.filter((l) => l !== undefined);
     return { names: implicit.names.slice(0, limits.length), limits };
   }
-  const name = implicitLimitVariable(expr, candidatesOf);
+  const name = implicitLimitVariable(expr, expr.operator === 'Limit'
+    ? implicitVariableCandidatesAsWritten : implicitVariableCandidates);
   return name === undefined ? undefined : { names: [name] };
 }
 
@@ -1455,7 +1457,7 @@ function implicitLimitVariable(
 ): string | undefined {
   if (
     !isFunction(expr) ||
-    expr.isCanonical ||
+    (expr.isCanonical && !pendingFormula(expr)) ||
     !IMPLICIT_LIMIT_OPERATORS.has(expr.operator)
   )
     return undefined;
@@ -1476,7 +1478,8 @@ function implicitLimitVariable(
     if (inner === undefined) return undefined;
     f = inner;
   }
-  if (isSymbol(f) || isFunction(f, 'Function')) return undefined;
+  if (isFunction(f, 'Function') || (isSymbol(f) && expr.operator !== 'Limit'))
+    return undefined;
   // An operand that denotes a function (`Derivative(Sin, n)`) is kept by the
   // canonical form as a function value, which binds no symbol of it
   // (`canonicalFunctionLiteral()`). It is recognized from its operator, as
@@ -1484,12 +1487,11 @@ function implicitLimitVariable(
   // nothing here either.
   if (FUNCTION_VALUED_OPERATORS.has(f.operator)) return undefined;
   if (expr.operator === 'Limit') {
-    if (expr.nops === 2 && isFunction(second, 'To') && isSymbol(second.op1))
-      return undefined;
+    if (expr.nops === 2 && isFunction(second, 'To') &&
+        (isSymbol(second.op1) || isForcedOperand(second.op1))) return undefined;
     if (
       (expr.nops === 3 || expr.nops === 4) &&
-      isSymbol(second) &&
-      !isConstantSymbol(second)
+      (isForcedOperand(second) || (isSymbol(second) && !isConstantSymbol(second)))
     )
       return undefined;
   }
@@ -1521,10 +1523,8 @@ function isConstantSymbol(x: Expression & { symbol: string }): boolean {
  * function literal of the integrand that no named limit uses. A bare-symbol
  * integrand is the variable of the first such limit, unless it is not a
  * candidate (`isImplicitVariableCandidate()`): a function name, a constant
- * such as `Pi`, a library symbol, a symbol that cannot hold a number, or,
- * when no limit names a variable, a symbol that holds a formula
- * (`loneSymbolFormula()`), which the integral reads as its value. These
- * variables are bound in the
+ * such as `Pi`, a library symbol, or a symbol that cannot hold a number.
+ * These variables are bound in the
  * integrand only: in `Integrate(Function(x·y, x), Limits(Nothing, 0, 1))`,
  * `x` is bound and `y` is free, as in the form with `Limits(x, 0, 1)`. The
  * variable of an indefinite limit (`Limits(Nothing, Nothing, Nothing)`) is
@@ -1533,13 +1533,13 @@ function isConstantSymbol(x: Expression & { symbol: string }): boolean {
  * A non-canonical `Integrate` whose integrand is neither a function literal
  * nor a symbol, and whose limits name no variable, binds the variables that
  * its canonical form would choose: the candidates of the integrand in sorted
- * order (`implicitVariableCandidates()`). So `subs()` replaces the same
+ * order (`implicitVariableCandidatesAsWritten()`). So `subs()` replaces the same
  * symbols in the two forms.
  */
 function implicitIntegralVariables(
   expr: Expression,
-  candidatesOf: (integrand: Expression) => string[] = (integrand) =>
-    implicitVariableCandidates(integrand)
+  candidatesOf: (integrand: Expression) => string[] =
+    implicitVariableCandidatesAsWritten
 ): ReadonlySet<string> | undefined {
   const implicit = implicitIntegralNames(expr, candidatesOf);
   if (implicit === undefined) return undefined;
@@ -1637,14 +1637,6 @@ function implicitIntegralNames(
     // constant (`Pi`), a library symbol and a symbol that cannot hold a
     // number are not variables.
     if (!isImplicitVariableCandidate(f.engine, f.symbol, false))
-      return undefined;
-    // A symbol that holds a formula, when no limit names a variable, is read
-    // as its value (`loneSymbolFormula()`): with `G := sin(x)`,
-    // `\int_0^1 G` integrates `sin(x)` and reads `G`, so `G` is free.
-    if (
-      limits.every((l) => l !== undefined && absent(l.index)) &&
-      loneSymbolFormula(f.engine, f.symbol) !== undefined
-    )
       return undefined;
     names = [f.symbol];
   } else if (

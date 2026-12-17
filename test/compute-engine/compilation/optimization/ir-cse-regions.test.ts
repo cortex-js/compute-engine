@@ -226,7 +226,17 @@ describe('more merges and their limits', () => {
       fn(['Exp', ['Negate', ['Multiply', 't', 't', 'y', 'y']]], 't'),
       ['Limits', 't', 0, 'x'],
     ];
-    const r = check(['Add', integral, ['Cos', integral]]);
+    // Numerical quadrature can return a Measurement. The compiled scalar
+    // is its central estimate, which the interpreter exposes through re.
+    const expr = box(['Add', integral, ['Cos', integral]]);
+    const r = compile(expr, IR);
+    for (const p of POINTS) {
+      const expected = ce.withValues(
+        { x: ce.number(p.x as number), y: ce.number(p.y as number) },
+        () => expr.evaluate().N().re
+      );
+      expect(agrees(r.run(p), expected)).toBe(true);
+    }
     expect(count(r.code, /_SYS\.irIntegrate\(/g)).toBe(1);
   });
 });

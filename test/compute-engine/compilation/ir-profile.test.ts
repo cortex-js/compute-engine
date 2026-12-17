@@ -1756,7 +1756,7 @@ describe('a name whose held value is an expression is that expression where it i
     );
   });
 
-  test('a name of vars in the value declines; a name of symbolic or inputs is an input', () => {
+  test('vars, symbolic and inputs supply the value inside a stored list', () => {
     const e = engine();
     e.declare('cc', { type: 'real', value: 5 });
     e.declare('Rc', {
@@ -1765,10 +1765,13 @@ describe('a name whose held value is an expression is that expression where it i
     });
     const json = ['At', 'Rc', 2];
     // The host's text of cc is read where it is used: not the stored 5.
-    for (const to of ['javascript', 'interval-js'])
-      expect(failure(e, json, { to, vars: { cc: '_.cc' } })).toMatch(
-        /the value of `Rc`, which has an effect/
-      );
+    const vars = { cc: '_.cc' };
+    const js = outcome(box(json, e), { vars });
+    expect('result' in js && js.result.run!({ cc: 1.5 } as never)).toBe(3);
+    const interval = outcome(box(json, e), { to: 'interval-js', vars });
+    expect('result' in interval && interval.result.run!({
+      cc: { lo: 1.5, hi: 1.5 },
+    } as never)).toEqual({ kind: 'interval', value: { lo: 3, hi: 3 } });
     for (const options of [{ symbolic: ['cc'] }, { inputs: { cc: 'real' } }]) {
       const r = outcome(box(json, e), options);
       expect('result' in r && r.result.run!({ cc: 1.5 } as never)).toBe(3);

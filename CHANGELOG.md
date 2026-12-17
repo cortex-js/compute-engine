@@ -7,6 +7,22 @@
   used to round to `1.4` and now rounds to `1.3`. The exact halfway case
   `1.8225` still gives `1.4`.
 
+- **Limits and series take literal formulas.** With `let p = sin(x)`,
+  `limit(p, x, 0)` and `series(p, x, 0, 3)` both give `p`.
+  Use `limit(evaluate(p), x, 0)` to get `0`, or `ReleaseHold(p)`
+  to splice a quoted formula. Points, directions and orders still
+  read values in the enclosing scope.
+
+- **Symbolic derivatives and integrals take literal formulas.**
+  With `let p = x^2`, `D(p, x)` gives `0` and `integrate(p, x)` gives
+  `p*x`. Use `D(evaluate(p), x)` to differentiate the stored value.
+  With `let q = Hold(x^2)`, `D(ReleaseHold(q), x)` uses the stored syntax
+  even when `x` has a value. This also applies inside a larger formula
+  and to function parameters. Omitted variables are inferred from the
+  prepared formula. Give an ambiguous inner derivative its own variable.
+  A zero-order derivative now retains its `D` node until evaluation,
+  when it returns the prepared formula without executing it.
+
 - **Keep quoted names literal across assignment and function return.**
   With `v` bound to 3, `Hold(v)` keeps the name and `Hold(evaluate(v))`
   captures 3. Released names resolve where the quotation is used.

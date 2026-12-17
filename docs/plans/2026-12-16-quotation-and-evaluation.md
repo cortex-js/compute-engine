@@ -1,13 +1,14 @@
 # Quotation and evaluation
 
-**Phases 1 through 3 implemented 2026-12-17.** The
+**Phases 1 through 5 implemented 2026-12-17.** The
 [operand evaluation model](../OPERAND-EVALUATION-MODEL.md) and
 [equality contract](../EPSIL-LANGUAGE-MODEL.md#equality-surfaces) cover
 value equality, raw comparison and canonical comparison of quotations.
 Nested escapes work in `Hold`, `IsSame`, quotations supplied to
 `CanonicalForm`, `ReplaceAll` targets and `Rule` patterns. Assignment and
 scope exit preserve syntax and capture active reads in deferred quotations.
-The next step is the migration of symbolic binders in item 5 below.
+Symbolic `D`, `Integrate`, `Limit` and `Series` use literal formulas and prepare requests
+before binding. Continue item 5 with the remaining operator families.
 
 ## What a programmer needs to know
 
@@ -402,7 +403,9 @@ would also change literal variables and pattern names.
    `resultOverRunLocals()` and `bindingKeyedSubs()` with closures, stored
    rules, delayed branches and lazy collections. Remove only proven redundant
    paths. Migrate `ReplaceAll` and rule patterns, including held targets.
-5. Migrate symbolic binders one family at a time. Reassess
+5. Migrate symbolic binders one family at a time. Phase 4 covers `D` and
+   symbolic `Integrate`. Phase 5 covers `Limit` and `Series`. Next are
+   `JacobianMatrix` and the equation solvers. Reassess
    `formulaValueOf()`, `literalWithFormulaValues()`, `heldCollection()` and
    `inlineCallParameters()` after their callers move. Keep name validation,
    capture avoidance, variable ordering and genuine numerical evaluation.

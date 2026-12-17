@@ -1875,7 +1875,7 @@ function valueHeadEffects(
  * optimism the inference applies to an unannotated parameter, and the shipped
  * `isPure` behavior for a bare symbol operand.
  */
-function latentEffectsOf(op: Expression): ComputedEffects {
+export function latentEffectsOf(op: Expression): ComputedEffects {
   // An inline literal: the effects of its own arrow, stamped by the
   // construction seam. A `BoxedFunction` computes them without the types of
   // the parameters and of the body when its type is not in its cache

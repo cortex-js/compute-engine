@@ -1,6 +1,7 @@
 import { activeQuotationOperands } from '../boxed-expression/quotation-operands.js';
 import {
   hasQuotationRequests,
+  isFormulaHead,
   isConstructedQuotation,
   isConstructedRule,
   markConstructedRule,
@@ -2504,9 +2505,7 @@ type PipeFinalStep =
  * Prepare a direct pipe slot, implicit or explicit, that takes the topic
  * by value.
  *
- * A pipe gives the VALUE of its topic. The target of `ReplaceAll` and the
- * operands of `IsSame` are read as written, so a topic in such a slot is
- * placed under `Evaluate` before matching or comparing.
+ * A pipe supplies the value of its topic even in a quoted formula.
  */
 function pipeCompletedCall(
   ce: ComputeEngine,
@@ -2518,12 +2517,10 @@ function pipeCompletedCall(
   // The first operand of a call by a qualified name is the callee:
   // `Apply(Module(ReplaceAll), e, r)`.
   const qualified = written.operator === 'Apply';
-  const asWritten = qualified
-    ? isLibraryOperator(call, 'IsSame') ||
-      (isLibraryOperator(call, 'ReplaceAll') && topicAt === 1)
-    : isLibraryOperator(written, 'IsSame') ||
-      (isLibraryOperator(written, 'ReplaceAll') && topicAt === 0);
-  if (!asWritten) return call;
+  const op = qualified ? call : written;
+  if (!isLibraryOperator(op, 'IsSame') &&
+      !((isLibraryOperator(op, 'ReplaceAll') || (isFormulaHead(op.operator) && isLibraryOperator(op))) && topicAt === (qualified ? 1 : 0)))
+    return call;
   const ops = [...written.ops];
   ops[topicAt] = ce._fn('Evaluate', [ops[topicAt]], { canonical: false });
   return ce._fn(written.operator, ops, { canonical: false }).canonical;
@@ -2577,7 +2574,15 @@ function pipeStep(
   if (literal !== undefined)
     return pipeFunctionStep(ce, x, literal, numericApproximation, evaluated);
 
+  // Canonicalization can lift a bare formula to a Function, hiding
+  // the placeholder. Place the request while the slot is still visible.
   let f = canonicalWithFreshPlaceholders(stageForMap);
+  if (isFormulaHead(f.operator) && isFunction(stageForMap)) {
+    const index = stageForMap.operator === 'Apply' ? 1 : 0;
+    const slot = stageForMap.ops[index];
+    if (isSymbol(slot, '_') || isSymbol(slot, '_1'))
+      f = pipeCompletedCall(ce, index, { call: f, written: stageForMap });
+  }
   // A direct pipe slot supplies the topic value just as an implicit slot
   // does. Make that request here before the slot becomes a parameter.
   if (isFunction(f, 'ReplaceAll') || isFunction(f, 'IsSame')) {

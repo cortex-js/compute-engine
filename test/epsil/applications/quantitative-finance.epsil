@@ -352,11 +352,31 @@ checkNear(
   1e-15,
 )
 checkNear("delta closed form", closed.delta, 0.45907764450186667, 1e-12)
-checkNear("delta = dC/dS", atMarket(D(callExpr, S)), closed.delta, 1e-15)
-checkNear("gamma = d2C/dS2", atMarket(D(callExpr, S, S)), closed.gamma, 1e-15)
-checkNear("vega = dC/dsigma", atMarket(D(callExpr, sigma)), closed.vega, 1e-12)
-checkNear("theta = -dC/dT", atMarket(-D(callExpr, T)), closed.theta, 1e-12)
-checkNear("rho = dC/dr", atMarket(D(callExpr, r)), closed.rho, 1e-12)
+checkNear(
+  "delta = dC/dS",
+  atMarket(D(evaluate(callExpr), S)),
+  closed.delta,
+  1e-15,
+)
+checkNear(
+  "gamma = d2C/dS2",
+  atMarket(D(evaluate(callExpr), S, S)),
+  closed.gamma,
+  1e-15,
+)
+checkNear(
+  "vega = dC/dsigma",
+  atMarket(D(evaluate(callExpr), sigma)),
+  closed.vega,
+  1e-12,
+)
+checkNear(
+  "theta = -dC/dT",
+  atMarket(-D(evaluate(callExpr), T)),
+  closed.theta,
+  1e-12,
+)
+checkNear("rho = dC/dr", atMarket(D(evaluate(callExpr), r)), closed.rho, 1e-12)
 checkNear("gamma closed form", closed.gamma, 0.022448750152866747, 1e-12)
 checkNear("theta closed form", closed.theta, -8.22518805695435, 1e-12)
 

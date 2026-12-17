@@ -437,18 +437,15 @@ sort([3, 1, 4, 1, 5], (a, b) => a > b)
   once). The prefix holds every parameter; a `hold` marker on a parameter
   (`f(hold e, n) = …`) holds only that one, and the other arguments are
   evaluated and type-checked as in an ordinary function.
-- **Binder variables stay symbolic**: `D(expr, x)` and `integrate(expr, x)`
-  treat `x` symbolically even if `x` has an assigned value; the *result*
-  then evaluates with the value. So `let x = 2` followed by
-  `N(D(x^3 + x, x))` is `13` — the derivative is taken first.
+- **`D`, `integrate`, `limit` and `series` take the formula as written.**
+  They return symbolic results even when coefficients or variables have
+  assigned values. To use a stored formula, write `D(evaluate(expr), x)`
+  or `integrate(evaluate(expr), x)`. For a quotation, use `ReleaseHold(expr)`
+  to insert the formula without evaluating its contents.
   A loop variable is a name too. To read the symbol it holds, write
   `[polynomialDegree(x^3 * y, Evaluate(v)) for v in [x, y]]` for `[3, 1]`.
   With bare `v` the result is `[0, 0]`.
-- **A variable that holds a formula is read by `D`, `integrate` and
-  `series`**: `let G = sin(x); D(G, x)` is `cos(x)`, and
-  `let G = sin(x); integrate(G, x)` is `-cos(x)`. The `x` in the value is
-  the variable of `D`. A sum or a product does not read it: its index does
-  not reach into the value of another variable.
+  A sum or a product binds its index only in the written expression.
 - **Interpolating a collection broadcasts**: `"{expr}"` with a list-valued
   `expr` maps the string over the elements, yielding a *list of strings*
   (`"n = {[1, 2]}"` → `["n = 1", "n = 2"]`), not one string containing the

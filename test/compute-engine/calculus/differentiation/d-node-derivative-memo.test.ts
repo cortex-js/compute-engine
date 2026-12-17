@@ -116,16 +116,16 @@ describe('the closed form of a D node is worked out once', () => {
 });
 
 describe('a change that the closed form depends on', () => {
-  test('a value write to a free symbol gives the new closed form', () => {
+  test('an assignment leaves a literal coefficient alone', () => {
     const ce = new ComputeEngine();
     ce.declare('a', 'real');
     ce.assign('a', 2);
     const d = ce.box(['D', ['Multiply', 'a', ['Power', 'u', 2]], 'u']);
-    expect(d.evaluate().json).toEqual(['Multiply', 4, 'u']);
+    expect(d.evaluate().json).toEqual(['Multiply', 2, 'a', 'u']);
     ce.assign('a', 3);
     let value = d;
     expect(attempts(() => (value = d.evaluate()))).toBe(1);
-    expect(value.json).toEqual(['Multiply', 6, 'u']);
+    expect(value.json).toEqual(['Multiply', 2, 'a', 'u']);
     expect(attempts(() => d.evaluate())).toBe(0);
   });
 
@@ -236,7 +236,7 @@ describe('a D node in the body of a function', () => {
       'S',
       ce.box([
         'Function',
-        ['D', ['Multiply', ['Sign', 't'], ['Power', 'u', 3]], 'u'],
+        ['D', ['Multiply', ['Sign', ['Evaluate', 't']], ['Power', 'u', 3]], 'u'],
         't',
       ])
     );

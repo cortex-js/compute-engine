@@ -563,7 +563,7 @@ function canReduceHostCall(expr: Expression): boolean {
 export function isImpureHostDefinition(
   def: BoxedOperatorDefinition | undefined
 ): boolean {
-  if (def?.evaluate === undefined) return false;
+  if (!def?.evaluate && !def?.evaluateAsync) return false;
   const marks = def as { _isLambda?: boolean; _standardLibrary?: boolean };
   if (marks._isLambda || marks._standardLibrary) return false;
   return !def.pure;
@@ -2856,13 +2856,11 @@ function isAssignedVariableName(
   name: string
 ): boolean {
   const def = ce.lookupDefinition(name);
-  if (!isValueDef(def)) return false;
+  if (!isValueDef(def) || def.value.isConstant) return false;
   // A value that a value shield hides (`withHiddenValues()`) is still an
   // assigned value.
   const value = def.value.value ?? def.value.storedValue;
-  if (value === undefined || value === null) return false;
-  if (def.value.isConstant === true) return false;
-  return true;
+  return value !== undefined && value !== null;
 }
 
 /**
@@ -2977,18 +2975,17 @@ export function withDrawRollback<T>(ce: ComputeEngine, fn: () => T): T {
 export function withValueShield<T>(
   ce: ComputeEngine,
   names: Iterable<string>,
-  fn: () => T
+  fn: () => T,
+  mode?: 'formula'
 ): T {
   const found = new Map<string, object>();
   for (const name of names) {
     if (found.has(name)) continue;
-    const def = assignedBindingOutsideBinders(ce, name);
+    const def = assignedBindingOutsideBinders(ce, name, mode);
     if (def !== undefined && 'value' in def) found.set(name, def.value);
   }
   if (found.size === 0) return fn();
-  return withHiddenValues([...found.values()], () =>
-    ce._withValueShieldKey(fn)
-  );
+  return withHiddenValues([...found.values()], () => ce._withValueShieldKey(fn), mode);
 }
 
 /** The first binding of `name` up the current scope chain that is not the
@@ -2996,15 +2993,26 @@ export function withValueShield<T>(
  * value; otherwise `undefined`. */
 function assignedBindingOutsideBinders(
   ce: ComputeEngine,
-  name: string
+  name: string,
+  mode?: 'formula'
 ): BoxedDefinition | undefined {
   for (let s: Scope | null = ce.context.lexicalScope; s; s = s.parent) {
     const found = s.bindings.get(name);
     if (found === undefined) continue;
     if (!('value' in found)) return undefined;
+    // A constant provider can run after a precision change. Deciding
+    // whether to hide it must not itself request a fresh value.
+    if (found.value.isConstant && found.value._hasValueProvider)
+      return mode === 'formula' && s !== ce.contextStack[0]?.lexicalScope
+        ? found
+        : undefined;
     const value = found.value.value;
+    if (mode === 'formula' && (isFunction(value, 'Function') ||
+        (isSymbol(value) && value.type.matches('function')))) return undefined;
     if (value !== undefined && value !== null)
-      return found.value.isConstant === true ? undefined : found;
+      return found.value.isConstant === true &&
+        (mode !== 'formula' || s === ce.contextStack[0]?.lexicalScope)
+        ? undefined : found;
     if (binderBindingOf(ce, name, s) === undefined) return undefined;
   }
   return undefined;

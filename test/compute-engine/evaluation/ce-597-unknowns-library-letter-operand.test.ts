@@ -101,7 +101,7 @@ describe('CE-597: a library letter at a value operand of a lazy operator', () =>
 // User decision 2026-10-28: the same holds at every operand whose parameter
 // takes any value (`any`, `value`, `expression`, `unknown`): the comparisons,
 // the collection literals, the argument of a function with no declared
-// signature, the body of a function literal (`Limit`).
+// signature.
 const VALUE_POSITIONS: [string, string, [string, ...unknown[]], string][] = [
   ['N = 2', 'N=2', ['Equal', 'N', 2], '"True"'],
   ['N > 2', 'N>2', ['Greater', 'N', 2], '"False"'],
@@ -109,17 +109,27 @@ const VALUE_POSITIONS: [string, string, [string, ...unknown[]], string][] = [
   ['(N, 1)', '(N,1)', ['Tuple', 'N', 1], '(2, 1)'],
   ['{N, 1}', '\\{N,1\\}', ['Set', 'N', 1], 'Set(1, 2)'],
   ['f(N)', 'f(N)', ['f', 'N'], 'f(2)'],
-  [
-    'lim N',
-    '\\lim_{x\\to 0} N',
-    ['Limit', ['Function', ['Block', 'N'], 'x'], 0],
-    '2',
-  ],
   ['max(N, 2)', '\\max(N,2)', ['Max', 'N', 2], '2'],
 ];
 
 describe('CE-597: a library letter at an operand that takes any value', () => {
   describe.each(ROUTES)('route %s', (route) => {
+    test('a limit returns the letter until its result is evaluated', () => {
+      const ce = new ComputeEngine();
+      const expr = build(ce, route, '\\lim_{x\\to 0} N', [
+        'Limit',
+        ['Function', ['Block', 'N'], 'x'],
+        0,
+      ]);
+      expect(expr.unknowns).toEqual(['N']);
+      expect(expr.subs({ N: 2 }).evaluate().json).toBe(2);
+      ce.assign('N', 2);
+      expect(expr.unknowns).toEqual([]);
+      expect(expr.evaluate().json).toBe('N');
+      expect(expr.N().json).toBe('N');
+      expect(expr.evaluate().evaluate().json).toBe(2);
+    });
+
     test.each(VALUE_POSITIONS)('%s', (_label, latex, json, withTwo) => {
       const ce = new ComputeEngine();
       const expr = build(ce, route, latex, json);
@@ -196,7 +206,7 @@ describe('CE-597: a call of the library operator after a value use', () => {
         .toString()
     ).toBe('2x');
     ce.assign('D', 3);
-    expect(expr.evaluate().toString()).toBe('3');
+    expect(expr.evaluate().toString()).toBe('D');
     expect(
       ce
         .box(['D', ['Power', 'x', 2], 'x'])
@@ -214,7 +224,7 @@ describe('CE-597: evaluate(), N() and subs() agree with unknowns', () => {
     expect(expr.evaluate().toString()).toBe('N');
     ce.assign('N', 3);
     expect(expr.unknowns).toEqual([]);
-    expect(expr.evaluate().toString()).toBe('3');
+    expect(expr.evaluate().toString()).toBe('N');
     expect(expr.N().re).toBeCloseTo(3, 10);
   });
 
@@ -346,7 +356,8 @@ describe('CE-597: names bound inside the expression are not repaired', () => {
     const expr = ce.parse('\\lim_{x\\to 0} N');
     expect(expr.unknowns).toEqual(['N']);
     ce.assign('N', 3);
-    expect(expr.evaluate().toString()).toBe('3');
+    expect(expr.evaluate().json).toBe('N');
+    expect(ce.box(['Limit', ['Evaluate', 'N'], 'x', 0]).evaluate().json).toBe(3);
   });
 });
 

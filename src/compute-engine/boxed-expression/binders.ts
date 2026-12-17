@@ -1,5 +1,10 @@
 import { ruleWildcardNames } from './pattern-utils.js';
-import { preserveConstruction, rewriteQuotedOperand } from './quotation.js';
+import {
+  captureFormulaRequest,
+  pendingFormula,
+  preserveConstruction,
+  rewriteQuotedOperand,
+} from './quotation.js';
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import {
   activationOnLinks,
@@ -138,6 +143,7 @@ export function boundVariableNamesInOperand(
 ): readonly string[] {
   const names = boundVariableNames(expr);
   if (names.length === 0) return names;
+  if (binders?.scopeEnd !== undefined && index >= binders.scopeEnd) return [];
   if (binders === undefined || index < binders.firstClause) return names;
   const visible = names.filter(
     (n) => (binders.visibleFrom.get(n) ?? 0) <= index
@@ -1227,8 +1233,17 @@ export function rewriteWithBinders(
     const next = ops.map((op, i) => {
       if (isLiteralUnitOperand(expr, i, op)) return op;
       if (options?.capture) {
-        const quoted = rewriteQuotedOperand(expr, i, op, (request) =>
-          rewrite(request, shadowed)
+        const quoted = rewriteQuotedOperand(
+          expr,
+          i,
+          op,
+          (request) => {
+            const next = rewrite(request, shadowed);
+            return pendingFormula(expr)
+              ? captureFormulaRequest(request, next)
+              : next;
+          },
+          (value) => rewrite(value, shadowed)
         );
         if (quoted !== undefined) return quoted;
         if (i === 1 && isLibraryOperator(expr, 'Rule'))

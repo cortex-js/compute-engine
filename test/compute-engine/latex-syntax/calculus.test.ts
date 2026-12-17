@@ -2177,11 +2177,9 @@ describe('PARTIAL DERIVATIVE NOTATION (∂)', () => {
         .parse('\\frac{\\partial^2}{\\partial x\\partial y^{0}} (x^2 y)')
         .evaluate().json
     ).toEqual(['Multiply', 2, 'x', 'y']);
-    expect(ce.box(['D', ['Power', 'x', 2], ['Set', 'x', 0]]).json).toEqual([
-      'Power',
-      'x',
-      2,
-    ]);
+    const zero = ce.box(['D', ['Power', 'x', 2], ['Set', 'x', 0]]);
+    expect(zero.operator).toBe('D');
+    expect(zero.evaluate().json).toEqual(['Power', 'x', 2]);
     // A negative order is an error
     expect(
       ce.parse('\\frac{\\partial^2 f}{\\partial x\\partial y^{-3}}').json

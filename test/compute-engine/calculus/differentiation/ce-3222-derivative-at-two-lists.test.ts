@@ -110,7 +110,7 @@ describe('CE-3222: a derivative called with two lists', () => {
 
   test('a list parameter whose value varies with a variable', () => {
     const ce = engine();
-    define(ce, 'm', ['D', ['Multiply', 'x', 'p'], 'x', 'y']);
+    define(ce, 'm', ['D', ['Multiply', 'x', ['Evaluate', 'p']], 'x', 'y']);
     expect(value(ce, ['m', X, ['List', 'y', ['Power', 'y', 2]]])).toBe(
       '[1,2y]'
     );
