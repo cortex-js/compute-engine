@@ -169,3 +169,40 @@ midpoint for ln, atan, sin and cos. The shared conversion rounds twice
 (CE-3384). Truncating its first step in a separate control resolved those
 28 discrepancies but broke an exact cube-root tie. This change leaves
 conversion alone.
+
+## CE-3384 follow-up — rounding once
+
+The correction after `ba9caf3fc` truncates the magnitude before the
+final decimal rounding. Cube roots now use the integer cube root of
+eight times the scaled radicand, retaining the half-unit bit exactly.
+All 140 public cases above matched mpmath on both engines, including
+the 28 previous misses. Separate checks compared 2,848 cube roots and
+2,560 conversions per engine with exact integer midpoint inequalities
+through 5,000 digits. All passed.
+
+The command was `BASELINE=ba9caf3fc node /tmp/ce3384/bench.mjs`.
+This was a temporary copy of `decimal-kernels.mjs` with three changes
+to the measured routes and fixtures. Add `cbrt` to the Python operation
+list after `sqrt`, re-export `fromFixedPoint` from `./transcendentals`
+in the bundle and add the route `i => m.fromFixedPoint(fp[i], bits, p)`
+before `fpln`. The same machine, runtimes and regular sampling procedure
+as above were used. Load went from 8.4 / 9.4 / 10.6 to 8.4 / 9.2 / 10.5.
+The conversion column measures the binary-to-decimal step alone on
+prebuilt inputs. Cube root now bypasses it entirely.
+
+| Digits | V8 cbrt (µs) | JSC cbrt (µs) | V8 conversion (µs) | JSC conversion (µs) |
+|---:|---:|---:|---:|---:|
+| 21 | 1.083 → 0.307 | 0.871 → 0.234 | 0.189 → 0.159 | 0.181 → 0.155 |
+| 50 | 1.794 → 0.672 | 1.221 → 0.500 | 0.229 → 0.203 | 0.245 → 0.193 |
+| 100 | 2.776 → 1.040 | 2.125 → 0.825 | 0.316 → 0.276 | 0.314 → 0.282 |
+| 200 | 6.733 → 1.832 | 5.800 → 1.542 | 0.519 → 0.448 | 0.542 → 0.460 |
+| 500 | 36.902 → 5.432 | 34.779 → 4.913 | 1.240 → 1.061 | 1.321 → 1.144 |
+| 1000 | 104.040 → 15.329 | 138.958 → 16.599 | 2.909 → 2.609 | 3.392 → 3.003 |
+| 5000 | 1146.693 → 161.481 | 3490.000 → 316.000 | 26.468 → 24.458 | 36.977 → 34.756 |
+
+The first 1,000-digit JSC run measured exp at 85.97 → 95.14 µs.
+Four additional processes per engine at that precision, two reversing
+module order, did not reproduce the slowdown. The median of their
+medians was 81.25 → 81.78 µs on JSC and 78.84 → 78.98 µs on V8.
+The conversion alone took 3.10 → 2.62 and 2.89 → 2.44 µs respectively.
+Load went from 6.6 / 8.2 / 10.0 to 5.6 / 7.9 / 9.8.

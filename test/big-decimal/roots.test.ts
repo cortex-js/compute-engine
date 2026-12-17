@@ -140,6 +140,38 @@ describe('BigDecimal sqrt', () => {
 // ================================================================
 
 describe('BigDecimal cbrt', () => {
+  test.each([
+    ['2.460374999999999999999999999999', '1.3'],
+    ['2.460375', '1.4'],
+    ['2.460375000000000000000000000001', '1.4'],
+    ['-1.953125', '-1.3'],
+    ['1.953125', '1.3'],
+    ['985.074875', '10'],
+  ])('CE-3384: cbrt(%s) rounds once to two digits', (input, expected) => {
+    expect(new BigDecimal(input).cbrt(2).toString()).toBe(expected);
+  });
+
+  test.each([12, 13, 25, 26, 50, 500])(
+    'cube roots distinguish neighbors of a %i-digit midpoint',
+    (p) => {
+      const lower = 10n ** BigInt(p - 1) + 2n;
+      const cube = (10n * lower + 5n) ** 3n;
+      for (const delta of [-1n, 0n, 1n]) {
+        const input = new BigDecimal((cube + delta).toString() + 'e-3');
+        const expected = new BigDecimal(delta < 0n ? lower : lower + 1n);
+        expect(input.cbrt(p).eq(expected)).toBe(true);
+        expect(input.neg().cbrt(p).eq(expected.neg())).toBe(true);
+      }
+    }
+  );
+
+  test('cube root preserves exponent remainders at safe integer limits', () => {
+    const tiny = new BigDecimal('1e-9007199254740991').cbrt(4);
+    const huge = new BigDecimal('1e9007199254740991').cbrt(4);
+    expect([tiny.significand, tiny.exponent]).toEqual([4642n, -3002399751580334]);
+    expect([huge.significand, huge.exponent]).toEqual([2154n, 3002399751580327]);
+  });
+
   test('cbrt(8) = 2', () => {
     const result = new BigDecimal('8').cbrt();
     const diff = result.sub(new BigDecimal('2')).abs();

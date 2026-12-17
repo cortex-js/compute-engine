@@ -504,6 +504,13 @@
 
 ### Resolved Issues
 
+- **Decimal logarithms, trigonometric functions and cube roots round
+  once at the requested precision** (CE-3384). At three significant
+  digits, `new BigDecimal(6033).ln(3)` now gives `8.7` instead of `8.71`
+  because the value is just below 8.705. At two digits the cube root of
+  `2.460374999999999999999999999999` now gives `1.3`. The exact
+  midpoint at `2.460375` still gives `1.4`.
+
 - **`BigDecimal.ln()` works at 50,000 digits in JavaScriptCore.** For
   example, `new BigDecimal(7).ln(50000)` previously threw a `RangeError`
   because an intermediate integer was too large.

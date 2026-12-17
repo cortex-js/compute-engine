@@ -91,8 +91,10 @@ cost in the Taylor/Newton inner loops — 2–4× faster at identical accuracy (
 the kernel header in `utils.ts` and ROADMAP item 17.1). The fixed-point grid
 also avoids repeated normalization and `BigDecimal` object allocation in inner
 loops. The `toFixedPoint` / `fromFixedPoint` helpers in `transcendentals.ts`
-convert decimal↔binary once at the boundary; the user-facing
-`significand · 10^exponent` representation is unchanged.
+convert decimal↔binary at the boundary. On the way back, truncate the
+magnitude with at least one extra decimal digit, then round once to the
+requested precision with ties away from zero. This rounds the binary
+approximation, whose accuracy still depends on the kernel's guard bits.
 
 ### Square root
 
@@ -108,7 +110,12 @@ selects the requested rounding. Binary fixed-point callers share this kernel.
 
 ### Cube root
 
-Newton iteration on `f(y) = y^3 - fp*scale^2`. The iteration works on the binary grid.
+Scale the magnitude by 10^(-3d) for result exponent d. For this scaled
+radicand R, the integer cube root of floor(8R) is floor(2∛R). Its low bit
+decides whether to round up, even for an exact midpoint. Restore the sign
+after rounding, so ties go away from zero. The integer kernel starts
+with at most 126 bits of the radicand and roughly doubles the width per
+Newton step. One final cube comparison gives the exact integer root.
 
 ### Exponential
 
