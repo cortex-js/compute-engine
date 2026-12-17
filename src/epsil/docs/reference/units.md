@@ -273,9 +273,17 @@ An unknown unit has no default.
 
 ## Unit arguments
 
-Use `quantity` for a computed magnitude. In a unit argument, a local
-binding takes precedence over an alias. A quoted unit such as `"inches"`
-or a literal such as `2 inches` works even with a variable named `inches`.
+Use `quantity` for a computed magnitude. In `quantity`, `unitConvert`,
+`isCompatibleUnit` and `unitDimension`, a unit name or alias keeps its
+meaning even if a variable has the same name. With `let t = "m"`,
+`quantity(2, t)` means two tonnes. Write `quantity(2, Evaluate(t))`
+for two metres. A function can read a unit from its caller the same way.
+
+```epsil
+function inUnit(q, target: string) { unitConvert(q, Evaluate(target)) }
+inUnit(2 km, "m")
+// ➔ 2000 m
+```
 
 A unit is a name such as `m`, `km` or `h`, or a product, quotient or power
 of names. Each unit operand of `quantity`, `unitConvert`, `isCompatibleUnit`

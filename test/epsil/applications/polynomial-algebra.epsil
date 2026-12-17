@@ -496,14 +496,8 @@ check("grevlex order", sort(monomials, grevlexGreater), [
 const mvars = [x, y, z]
 
 // From an expression: expand it, then read each term c x^a y^b z^c.
-// workaround: `[polynomialDegree(term, v) for v in mvars]` takes the degree
-// in the symbol `v` itself, 0 (CE-3188), so the variables are written out.
 function exponentsOf(term) -> list<integer> {
-  [
-    polynomialDegree(term, x),
-    polynomialDegree(term, y),
-    polynomialDegree(term, z),
-  ]
+  [polynomialDegree(term, evaluate(v)) for v in mvars]
 }
 
 // The coefficient stored under a key, 0 when the key is absent. An absent

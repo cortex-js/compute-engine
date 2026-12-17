@@ -61,8 +61,6 @@ type alias body = record{name: string, mu: real, radius: real}
 const muEarthQ = 398600.4418 km^3/s^2
 const rEarthQ = 6378.137 km
 
-// workaround (CE-3090): a unit held in a variable or parameter is read as the unit named by the variable, so each conversion names its unit in place.
-
 const earth: body = {
   name: "Earth",
   mu: quantityMagnitude(muEarthQ),

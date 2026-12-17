@@ -68,6 +68,10 @@ Only the value of the **last** statement is returned; an earlier statement
 that evaluates to an error value also raises a diagnostic, so nothing vanishes
 silently.
 
+To replace in the value of a variable, use
+`replaceAll(Evaluate(expr), Rule(x, 3))`. See
+[explicit evaluation](/epsil/evaluation/#asking-for-a-value-explicitly).
+
 ### `==` vs `===` (Wolfram's `SameQ`) {#equality-vs-sameq}
 
 `==` is the semantic comparison: it evaluates, compares the values, and may

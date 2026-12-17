@@ -1,3 +1,4 @@
+import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
 import { typeWithFacts } from './constraint-subject.js';
 import { sameTypeTextBindings } from './type-value-bindings.js';
@@ -4332,7 +4333,9 @@ export class BoxedFunction
     let ops =
       binderView === undefined ||
       !binderView.names.some((n) => Object.hasOwn(sub, n))
-        ? this._ops.map((x, i) => subsAt(x, i === 0 ? targetSub : sub))
+        ? this._ops.map((x, i) =>
+            isLiteralUnitOperand(this, i, x) ? x : subsAt(x, i === 0 ? targetSub : sub)
+          )
         : this._ops.map((x, i) => {
             const here = binderView.namesIn(i);
             const outer = binderView.outerPaths

@@ -1,3 +1,4 @@
+import { computedSymbol, isForcedOperand } from '../boxed-expression/operand-evaluation.js';
 import {
   collectLikeTerms,
   factorExpression,
@@ -105,7 +106,8 @@ function polynomialOperands(
   | { targets: Expression[]; variable: string }
   | { refused: Expression }
   | undefined {
-  const { resolved, reduced } = resolvePolynomialOperands(varExpr, ops);
+  const { resolved, reduced, refused } = resolvePolynomialOperands(varExpr, ops);
+  if (refused) return { refused };
   // When the resolution reduced nothing (a variable that is not a symbol),
   // the operands are not reduced for this test either: the call stays
   // unevaluated, and no producer in an operand runs.
@@ -144,7 +146,12 @@ function resolvePolynomialOperands(
 ): {
   resolved?: { targets: Expression[]; variable: string };
   reduced?: Expression[];
+  refused?: Expression;
 } {
+  if (varExpr && isForcedOperand(varExpr)) {
+    varExpr = computedSymbol(varExpr);
+    if (!isSymbol(varExpr)) return { refused: varExpr };
+  }
   const canonical = ops.map((op) => op.canonical);
   let variable: string | undefined;
   let targets: Expression[] | undefined;
@@ -319,7 +326,8 @@ function evaluatePartialFraction(
   varExpr: Expression | undefined
 ): Expression | undefined {
   if (!expr) return undefined;
-  const { resolved, reduced } = resolvePolynomialOperands(varExpr, [expr]);
+  const { resolved, reduced, refused: error } = resolvePolynomialOperands(varExpr, [expr]);
+  if (error) return error;
   const target = reduced?.[0] ?? reduceTransformerOperand(expr.canonical);
   const refused = absentTransformerOperandError(operator, 1, target);
   if (refused) return refused;
@@ -480,11 +488,14 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       evaluate: ([x, varExpr, generator], { expression }) => {
         if (!x) return x;
 
+        // Explicit-field factoring reads the original exact expression.
+        if (generator && expression && isFunction(expression))
+          [x, varExpr, generator] = expression.ops;
+        if (varExpr && isForcedOperand(varExpr)) {
+          varExpr = computedSymbol(varExpr);
+          if (!isSymbol(varExpr)) return varExpr;
+        }
         if (generator) {
-          // Explicit-field factoring reads the original exact expression,
-          // not numeric approximations supplied by an enclosing N().
-          if (expression && isFunction(expression))
-            [x, varExpr, generator] = expression.ops;
           // A request that cannot be answered stays unevaluated. Its operands
           // are held, so on the parse route they still carry parse sugar
           // (`InvisibleOperator`, `Delimiter`): return their canonical forms.
@@ -952,9 +963,8 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       signature: '(expr: value, variable: symbol?) -> value',
       evaluate: ([expr, varExpr]) => {
         if (!expr) return undefined;
-        const { resolved, reduced } = resolvePolynomialOperands(varExpr, [
-          expr,
-        ]);
+        const { resolved, reduced, refused: error } = resolvePolynomialOperands(varExpr, [expr]);
+        if (error) return error;
         // With no variable argument and no single unknown to cancel in
         // (`Cancel((a+b)(c+d) + (a+b)(c+d))`), there is no common factor to
         // look for, but the like terms of the operand are still collected,
@@ -1167,6 +1177,10 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       signature: '(coefficients: list<value>, variable: symbol) -> value',
       evaluate: ([coeffList, varExpr]) => {
         if (!coeffList || !varExpr) return undefined;
+        if (isForcedOperand(varExpr)) {
+          varExpr = computedSymbol(varExpr);
+          if (!isSymbol(varExpr)) return varExpr;
+        }
         const variable = sym(varExpr.canonical);
         if (!variable) return undefined;
 

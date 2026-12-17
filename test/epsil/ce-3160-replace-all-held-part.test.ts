@@ -1,66 +1,63 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 
-//
-// CE-3160: a held operand of `replaceAll` that reads a part of a collection
-// or of a record, or that calls a function of the program, reads as its
-// value (`heldPartValue()`, `src/compute-engine/library/core.ts`), as a
-// variable that holds the same value does.
-//
-
 function run(source: string): string | undefined {
   return executeEpsil(new ComputeEngine(), source).value?.toString();
 }
 
 describe('CE-3160 REPLACEALL OF A PART OR A CALL', () => {
-  test('the witness: an element of a list', () => {
-    expect(
-      run(
-        'let k = [h^2, 3h]\nlet e = k[2]\n' +
-          '(replaceAll(k[2], Rule(h, 2)), replaceAll(e, Rule(h, 2)))'
-      )
-    ).toBe('(6, 6)');
+  test('the target stays held at the root and inside a product or sum', () => {
+    const setup = 'let k = [h^2, 3h]\nlet e = k[2]\n';
+    const targets = ['k[2]', 'k[1] + k[2]', 'e', '2 * e'];
+    const replace = (x: string) => 'replaceAll(' + x + ', Rule(h, 2))';
+    expect(run(setup + '[' + targets.map(replace).join(',') + ']')).toBe(
+      '[3h,h^2 + 3h,3h,6h]'
+    );
+    expect(run(setup + '[' + targets.map(x => replace('Evaluate(' + x + ')')).join(',') + ']')).toBe('[6,10,6,12]');
+  });
+
+  test('only a direct request runs before matching', () => {
+    expect(run('let x = 3; replaceAll(Evaluate(x^2), Rule(x, 5))')).toBe('9');
+    expect(run('let x = 3; replaceAll(x^2, Rule(x, 5))')).toBe('25');
+    expect(run('let x = 3; replaceAll(1 + Evaluate(x^2), Rule(x, 5))')).toBe('26');
+    expect(run('replaceAll(ReleaseHold(Hold(h^2)), Rule(h, 2))')).toBe('4');
+  });
+
+  test('a derivative can supply a target value (CE-3231)', () => {
+    expect(run('let g = c*t^2; replaceAll(Evaluate(D(g,t)), Rule(t,3))')).toBe('6c');
   });
 
   test('an element of a matrix, in a comprehension', () => {
     expect(
       run(
         'let M = [[h, 1], [2, h^2]]\n' +
-          '[[replaceAll(M[r][c], Rule(h, 3)) for c in 1..2] for r in 1..2]'
+          '[[replaceAll(Evaluate(M[r][c]), Rule(h, 3)) for c in 1..2] for r in 1..2]'
       )
     ).toBe('[[3,1],[2,9]]');
   });
 
   test('a field of a record, first and last', () => {
-    expect(run('let r = {a: h^2}\nreplaceAll(r.a, Rule(h, 2))')).toBe('4');
-    expect(run('let k = [h, 2h]\nreplaceAll(first(k), Rule(h, 2))')).toBe('2');
-    expect(run('let k = [h, 2h]\nreplaceAll(last(k), Rule(h, 2))')).toBe('4');
+    expect(run('let r = {a: h^2}\nreplaceAll(Evaluate(r.a), Rule(h, 2))')).toBe('4');
+    expect(run('let k = [h, 2h]\nreplaceAll(Evaluate(first(k)), Rule(h, 2))')).toBe('2');
+    expect(run('let k = [h, 2h]\nreplaceAll(Evaluate(last(k)), Rule(h, 2))')).toBe('4');
   });
 
   test('a call of a function of the program', () => {
-    expect(run('function f(u) { u^2 + h }\nreplaceAll(f(3), Rule(h, 2))')).toBe(
+    expect(run('function f(u) { u^2 + h }\nreplaceAll(Evaluate(f(3)), Rule(h, 2))')).toBe(
       '11'
     );
-    expect(run('let g = (u) => u^2 + h\nreplaceAll(g(3), Rule(h, 2))')).toBe(
+    expect(run('let g = (u) => u^2 + h\nreplaceAll(Evaluate(g(3)), Rule(h, 2))')).toBe(
       '11'
     );
   });
 
-  // A name of a rule with no value in the arguments: the call is evaluated,
-  // and the rule replaces also the `h` that the body gives.
-  test('a call whose argument is a name of a rule with no value', () => {
-    expect(run('function f(u) { u^2 + h }\nreplaceAll(f(h), Rule(h, 2))')).toBe(
-      '6'
-    );
-    expect(run('let g = (u) => u^2 + h\nreplaceAll(g(h), Rule(h, 2))')).toBe(
-      '6'
-    );
+  test('matching a call and matching its result are distinct', () => {
+    for (const f of ['function f(u) { u^2 + h }', 'let f = (u) => u^2 + h']) {
+      expect(run(f + '\nreplaceAll(f(h), Rule(h, 2))')).toBe('h + 4');
+      expect(run(f + '\nreplaceAll(Evaluate(f(h)), Rule(h, 2))')).toBe('6');
+    }
   });
 
-  // A name of a rule with a value in the arguments of a call, and any name
-  // of a rule in the arguments of an access, keep the operand as written: the
-  // rule applies before the call or the access reads its value, as it does
-  // for the same expression written out (`x^2` with `x → 5` is `25`).
   test('a name of a rule in the arguments', () => {
     expect(
       run('function f(u) { u^2 }\nlet x = 3\nreplaceAll(f(x), Rule(x, 5))')
@@ -82,19 +79,19 @@ describe('CE-3160 REPLACEALL OF A PART OR A CALL', () => {
 
   test('the left side of a rule, and a rule, that are elements', () => {
     expect(
-      run('let names = [x, y]\nreplaceAll(x * y, [Rule(names[1], 5)])')
+      run('let names = [x, y]\nreplaceAll(x * y, [Rule(Evaluate(names[1]), 5)])')
     ).toBe('5y');
     expect(
       run(
         'function evalAt(e, vars: list, p: list) {\n' +
-          '  replaceAll(e, [Rule(vars[i], p[i]) for i in 1..length(vars)])\n' +
+          '  replaceAll(e, [Rule(Evaluate(vars[i]), p[i]) for i in 1..length(vars)])\n' +
           '}\nevalAt(x^2 + y, [x, y], [3, 4])'
       )
     ).toBe('13');
     expect(
       run('let rs = [Rule(x, 2), Rule(y, 3)]\nreplaceAll(x + y, rs[1])')
     ).toBe('y + 2');
-    // The access as written also matches the same access in the target.
+    // The access as written matches the same access in the target.
     expect(
       run('let names = [x, y]\nreplaceAll(names[1] * y, Rule(names[1], 5))')
     ).toBe('5y');
@@ -132,7 +129,7 @@ describe('CE-3160 REPLACEALL OF A PART OR A CALL', () => {
 
   test('a function of the program with the name of an accessor', () => {
     expect(
-      run('function First(u) { u + h }\nreplaceAll(First(3), Rule(h, 2))')
+      run('function First(u) { u + h }\nreplaceAll(Evaluate(First(3)), Rule(h, 2))')
     ).toBe('5');
   });
 
@@ -140,7 +137,7 @@ describe('CE-3160 REPLACEALL OF A PART OR A CALL', () => {
     expect(
       run(
         'let names = [x, y]\nlet k = [x^2, 3x]\n' +
-          'replaceAll(k[1], Rule(names[1], 5))'
+          'replaceAll(Evaluate(k[1]), Rule(Evaluate(names[1]), 5))'
       )
     ).toBe('25');
     expect(
@@ -149,10 +146,28 @@ describe('CE-3160 REPLACEALL OF A PART OR A CALL', () => {
   });
 
   test('a pattern for the element', () => {
-    expect(run('let k = [h^2, 3h]\nreplaceAll(k[1], Rule(h^2, y))')).toBe('y');
+    expect(run('let k = [h^2, 3h]\nreplaceAll(Evaluate(k[1]), Rule(h^2, y))')).toBe('y');
   });
 
-  test('the MathJSON route', () => {
+  test('an explicit call runs once, a replaced call never runs', () => {
+    const setup = 'let n = 0; function f() scope { n = n+1; h }; ';
+    expect(run(setup + 'let r = replaceAll(Evaluate(f()), Rule(h,2)); (n,r)')).toBe('(1, 2)');
+    expect(run(setup + 'let r = replaceAll(f(), Rule(f(),2)); (n,r)')).toBe('(0, 2)');
+  });
+
+  test('a target parsed from LaTeX', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 3);
+    expect(ce.parse('\\operatorname{ReplaceAll}(\\operatorname{Evaluate}(x^2),x\\to 5)').evaluate().json).toBe(9);
+  });
+
+  test('a request on a pattern survives canonicalization', () => {
+    const ce = new ComputeEngine();
+    const rule = ['Rule', ['Evaluate', ['N', 3]], 4];
+    expect(ce.box(['ReplaceAll', 3, rule]).evaluate().json).toBe(4);
+  });
+
+  test('the MathJSON route', async () => {
     const ce = new ComputeEngine();
     ce.assign('k', ce.box(['List', ['Power', 'h', 2], ['Multiply', 3, 'h']]));
     expect(
@@ -160,6 +175,9 @@ describe('CE-3160 REPLACEALL OF A PART OR A CALL', () => {
         .box(['ReplaceAll', ['At', 'k', 2], ['Rule', 'h', 2]])
         .evaluate()
         .toString()
-    ).toBe('6');
+    ).toBe('3h');
+    const expr = ce.box(['ReplaceAll', ['Evaluate', ['At', 'k', 2]], ['Rule', 'h', 2]]);
+    expect(expr.evaluate().toString()).toBe('6');
+    expect((await expr.evaluateAsync()).toString()).toBe('6');
   });
 });

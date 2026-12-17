@@ -1,3 +1,4 @@
+import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 
@@ -2392,6 +2393,7 @@ function collectReferences(
   const ops = expr.ops;
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i];
+    if (isLiteralUnitOperand(expr, i, op)) continue;
     // The bounds of a `Limits` clause and the collection of an `Element`
     // clause are outside the scope of the clause's own index
     // (`ownIndexClause()`, `binding-sites.ts`): with `k` free, `∫₀ᵏ k dk`

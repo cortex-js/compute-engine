@@ -2,6 +2,24 @@
 
 ### Behavior Changes
 
+- **Replacement matches the expression as written** (CE-3160, CE-3321,
+  CE-3231). With `let k = [h^2, 3h]`, `replaceAll(k[2], Rule(h, 2))`
+  gives `3h`. Write `replaceAll(Evaluate(k[2]), Rule(h, 2))` for `6`.
+  The same rule applies to stored expressions, fields and calls, including
+  derivatives. Use `Rule(Evaluate(names[i]), 5)` for a computed pattern.
+  A variable or computation can still supply the rules.
+
+- **Computed mathematical variables use `Evaluate`** (CE-3188, CE-3327).
+  With `let v = x`, `D(x^3, v)` gives `0` and `D(x^3, Evaluate(v))` gives
+  `3x^2`. A constant result is valid. Epsil no longer issues the
+  `variable-not-in-expression` warning or traces calls to infer intent.
+
+- **Unit names keep their meaning across assignments and function calls**
+  (CE-3090, CE-3287, CE-3289). With `let t = "m"`, `quantity(2, t)`
+  means two tonnes. Use `quantity(2, Evaluate(t))` for two metres.
+  The same convention applies to `unitConvert`, `isCompatibleUnit` and
+  `unitDimension`. A variable named `m` no longer changes stored metres.
+
 - **JavaScript can use named integer tables and update numeric tuples
   in loops.** Compiled functions read the current cells of a captured
   `array<integer>`. A local initialized with a numeric tuple can take
@@ -91,14 +109,6 @@
   for each library operator that gives `NaN` for a `NaN` operand. In Epsil,
   `let a: real = Mod(v, 3)` is not reported: a `NaN` there can only come
   from `v`, and the run time refuses it.
-
-- **A unit operand that names a variable reads the variable** (CE-3090). In
-  `UnitConvert`, `IsCompatibleUnit` and `UnitDimension`, a name that has a
-  value takes precedence over the unit of the same name. In Epsil, with
-  `let t = "km/h"`, `unitDimension(t)` gave the dimension of the tonne and now
-  gives that of `km/h`. With `let m = 3`, `unitConvert(2 km, m)` gave
-  `2000 m` and is now left unevaluated, since `3` is not a unit; write
-  `unitConvert(2 km, "m")`.
 
 - **The substitution of a parameter no longer enters the stage of a `Pipe`**
   (CE-3150). A slot (`_`, `_1`…`_9`) in the stage of `Pipe(value, stage)` is
@@ -268,19 +278,6 @@
   `same-of-variable` marks the variable and says to write `==`. It is given
   also for `Same(a, 1)` and `isSame(a, 1)`, and not for a parameter of a
   function or the variable of a `for` loop, which are replaced by their value.
-
-- **Epsil: `epsil check` warns when the variable of `D` or of a polynomial
-  operator is a parameter or a loop variable that the expression does not
-  contain** (CE-3188). The variable is a name, and its value is not read, so
-  `[polynomialDegree(x^3 * y, v) for v in [x, y]]` is `[0, 0]`, and with
-  `function g(f, v) { D(f, v) }`, `g(x^3, x)` is `0`. The new warning
-  `variable-not-in-expression` marks the variable. It is given for `D`,
-  `integrate`, `limit`, `series`, `polynomialDegree`, `coefficientList`,
-  `polynomialRoots`, `discriminant`, `polynomialQuotient`,
-  `polynomialRemainder`, `polynomialGCD` and `resultant`, also for a variable
-  with a value, and not when the expression, or the value of a variable that
-  it reads, contains the name, nor when the expression can be a function
-  (`D(f, a)` with a function `f` is the derivative at `a`).
 
 ### Performance
 
@@ -542,15 +539,6 @@
   `m["n"] = length(keys(d))` was refused as a type mismatch and now stores
   `2`.
 
-- **A function can convert a quantity to a unit that its caller gives**
-  (CE-3090). In Epsil, `function inUnit(q, target: string) { unitConvert(q,
-  target) }` then `inUnit(2 km, "m")` gave ``error: Expected `target`, got
-  `km` ``. It now gives `2000 m`. In `UnitConvert`, `IsCompatibleUnit` and
-  `UnitDimension`, a name that has a value (a `let`, a parameter, an
-  assignment of the host) now gives the unit of its value, a string being
-  read as a unit. A name with no value is still the unit of that name, and
-  a quoted unit (`"m"`) never reads a variable.
-
 - **A copy of a record with one field changed is a value of the record type**
   (CE-3086). In Epsil, with `type alias pt = record{x: real, y: real}`,
   `f(p: pt) = p.x + p.y` and `let a: pt = {x: 1, y: 2}`, the call
@@ -708,19 +696,6 @@
   and it gives the declaration to write: `let answer: integer = missing`. When
   the type of the value is known only at run time (a parameter with no type),
   the error is still at the call, with the same text.
-
-- **`ReplaceAll` reads an element of a list, a field of a record and a call
-  of a function of the program as their value** (CE-3160). With
-  `let k = [h^2, 3h]`, the Epsil `replaceAll(k[2], Rule(h, 2))` gave `3h`,
-  because the rule was applied to `k[2]` as written; it is now `6`, as after
-  `let e = k[2]`. The same holds for `r.a`, `first(k)` and `last(k)`, for a
-  call `f(h)` of a function that the program defines, for a rule that is an
-  element (`rules[1]`) and for the left side of a rule
-  (`Rule(names[1], 5)`). The operand stays as written when a rule names a
-  symbol of the index (`replaceAll(k[j], Rule(j, 2))`), a variable with a
-  value in the arguments of the call (`let x = 3`, then
-  `replaceAll(f(x), Rule(x, 5))` is `f(5)`), or is a pattern for the called
-  function.
 
 - **A number in a ranged type is accepted in the function literal of a
   `map`** (CE-3144). In `map(g => f(g), xs)`, a store of `-1` in a cell of an

@@ -23,7 +23,7 @@ describe('CE-3210: THE TYPE OF A LIST OF A VIEW OVER A CALL', () => {
       value(`function partial(f, v) {
   let renamed = replaceAll(f, Rule(v, dvar))
   let derivative = D(renamed, dvar)
-  replaceAll(derivative, Rule(dvar, v))
+  replaceAll(Evaluate(derivative), Rule(dvar, v))
 }
 gradient(f, vars) = listFrom(map(v => partial(f, v), vars))
 hessian(f, vars) = listFrom(map(g => gradient(g, vars), gradient(f, vars)))

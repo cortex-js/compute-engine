@@ -1,3 +1,4 @@
+import { isLiteralUnitOperand } from './boxed-expression/operand-evaluation.js';
 import { cacheOff } from '../common/cache-switches.js';
 import { lookupRecord } from './scoped-registry.js';
 import { MathJsonSymbol } from '../math-json.js';
@@ -5913,6 +5914,7 @@ export function snapshotRunVariables(
       });
     };
     const next = ops.map((op, i) => {
+      if (isLiteralUnitOperand(e, i, op)) return op;
       // `Hold(Assign(b, 4))` keeps `b`, and `AddTo(b, 4)` too.
       if (i === 0 && STORING_OPERATORS.has(e.operator))
         return target(op, shadowedIn(0));

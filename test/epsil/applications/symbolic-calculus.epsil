@@ -101,17 +101,8 @@ checkSym("D ln sin", D(ln(sin(x)), x), cos(x) / sin(x))
 check("D third order at 0", replaceAll(D(x^3 * exp(x), x, x, x), Rule(x, 0)), 6)
 checkSym("D mixed partial", D(x^2 * sin(y), x, y), 2x * cos(y))
 
-// `D(f, v)` inside a function differentiates with respect to the symbol `v`
-// itself (the variable of `D` stays symbolic). A partial derivative with
-// respect to a variable passed as an argument renames it to a fixed symbol,
-// differentiates, and renames back.
-// workaround: `map(v => D(f, v), vars)` gives zeros (CE-3188).
-function partial(f, v) {
-  let renamed = replaceAll(f, Rule(v, dvar))
-  let derivative = D(renamed, dvar)
-  replaceAll(derivative, Rule(dvar, v))
-}
-gradient(f, vars) = listFrom(map(v => partial(f, v), vars))
+// Each element of vars supplies the symbol for one partial derivative.
+gradient(f, vars) = listFrom(map(v => D(f, evaluate(v)), vars))
 hessian(f, vars) = [gradient(g, vars) for g in gradient(f, vars)]
 jacobian(fs, vars) = jacobianMatrix(fs, vars)
 
@@ -496,15 +487,11 @@ check(
 // Initial value problem y'' + 2y' + 5y = 0, y(0) = 1, y'(0) = 1:
 // y = e^(-t) (cos 2t + sin 2t).
 let yg = generalSolution(2, 5)
-// workaround: written inline in the list given to `solve`, `yg` is not
-// read and the call stays unevaluated, and `replaceAll(D(yg, t), Rule(t, 0))`
-// leaves t in place (CE-3231); the conditions are computed first.
-let atZero = replaceAll(yg, Rule(t, 0))
-let slope = D(yg, t)
-let slopeAtZero = replaceAll(slope, Rule(t, 0))
+let atZero = replaceAll(evaluate(yg), Rule(t, 0))
+let slopeAtZero = replaceAll(evaluate(D(yg, t)), Rule(t, 0))
 let consts = solve([atZero == 1, slopeAtZero == 1], [C1, C2])
 let (k1, k2) = consts[1]
-let yivp = replaceAll(yg, Rule(C1, k1), Rule(C2, k2))
+let yivp = replaceAll(evaluate(yg), Rule(C1, k1), Rule(C2, k2))
 checkSym("ivp", yivp, exp(-t) * (cos(2t) + sin(2t)))
 
 // The library solver gives the same family: substitute both into the ODE.

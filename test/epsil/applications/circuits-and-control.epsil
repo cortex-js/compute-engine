@@ -408,7 +408,7 @@ checkNear(
   "symbolic: H(j w0) = -5j (imaginary part)",
   im(
     N(
-      replaceAll(Hs, [
+      replaceAll(evaluate(Hs), [
         Rule(R, 20),
         Rule(L, 1 / 100),
         Rule(C, 1 / 10^6),

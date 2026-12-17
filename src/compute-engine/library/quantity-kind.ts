@@ -1,3 +1,4 @@
+import { isForcedOperand } from '../boxed-expression/operand-evaluation.js';
 /**
  * The VALUE KIND of the head `Quantity` (`QUANTITY_ARITHMETIC`, the
  * `arithmetic` field of its definition, `QUANTITY_LIBRARY` below), and the
@@ -58,7 +59,8 @@ import {
   canonicalUnit,
   decodedUnit,
   incompatibleUnits,
-  unitOperand,
+  computedUnit,
+  unitArgument,
 } from './units.js';
 import { isMeasurement } from './measurement-arithmetic.js';
 import { refusedEnclosureOperands } from './arithmetic.js';
@@ -690,9 +692,9 @@ export const QUANTITY_LIBRARY: SymbolDefinitions = {
       // A string second argument (e.g. "km/h", "km") is parsed into a
       // structured unit expression, so the string form canonicalizes
       // identically to the symbolic-unit form `Quantity(30, km/h)` (see
-      // `unitOperand()`).
-      const unitArg = unitOperand(ce, args[1]);
-      if (isFunction(unitArg, 'Error'))
+      // `unitArgument()`).
+      const unitArg = unitArgument(ce, args[1]);
+      if (isForcedOperand(unitArg) || isFunction(unitArg, 'Error'))
         return ce._fn('Quantity', [mag, unitArg]);
 
       // A compound unit whose factors cancel (`m/m`) gives a plain number,
@@ -706,13 +708,14 @@ export const QUANTITY_LIBRARY: SymbolDefinitions = {
     },
     evaluate: (ops, { numericApproximation, engine: ce }) => {
       const mag = numericApproximation ? ops[0].N() : ops[0].evaluate();
+      if (isForcedOperand(ops[1]))
+        return quantityWithComputedUnit(ce, mag, ops[1].evaluate());
       // A magnitude whose value is an enclosure is refused, as at boxing.
       return (
         refusedEnclosureOperands(ce, 'Quantity', [mag, ops[1]]) ??
         ce._fn('Quantity', [mag, ops[1]])
       );
     },
-    // Only the magnitude is evaluated, not the unit.
     evaluateAsync: async (ops, options) => {
       const { numericApproximation, engine: ce } = options;
       // A leaf keeps its own `N()`, which reads its value through the
@@ -727,6 +730,11 @@ export const QUANTITY_LIBRARY: SymbolDefinitions = {
               options._precisionWindow
             )
           : await ops[0].evaluateAsync(awaitedOperandOptions(options));
+      if (isForcedOperand(ops[1])) {
+        const unit = await ops[1].evaluateAsync(awaitedOperandOptions(options, { numericApproximation: false }));
+        return runWithEvaluationEffects(ce, options.effects,
+          () => quantityWithComputedUnit(ce, mag, unit), options._contextStack, options._precisionWindow);
+      }
       return (
         refusedEnclosureOperands(ce, 'Quantity', [mag, ops[1]]) ??
         ce._fn('Quantity', [mag, ops[1]])
@@ -734,3 +742,13 @@ export const QUANTITY_LIBRARY: SymbolDefinitions = {
     },
   },
 };
+
+function quantityWithComputedUnit(
+  ce: ComputeEngine,
+  magnitude: Expression,
+  value: Expression
+): Expression {
+  const unit = computedUnit(ce, value);
+  if (isFunction(unit, 'Error')) return unit;
+  return ce.function('Quantity', [magnitude, unit]);
+}

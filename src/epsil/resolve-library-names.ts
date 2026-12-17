@@ -915,7 +915,6 @@ export function resolveLibraryNames(
   // A spelling (`quantity`) whose MathJSON name has a program binding
   // anywhere is not a unit head: the call can reach that binding.
   const unitHeads = new Set<string>();
-  const freeAliases = new Set<string>();
   const boundInProgram = new Set(
     groups.filter((g) => g.kind !== 'free').map((g) => g.name)
   );
@@ -932,8 +931,7 @@ export function resolveLibraryNames(
           unitHeads.add(keyOf(occurrence.start, group.name));
     }
     const canonical = canonicalLibraryName(group.name);
-    const alias = UNIT_ALIASES[group.name];
-    if (canonical === undefined && alias === undefined) continue;
+    if (canonical === undefined) continue;
     // An engine binding of the written name — a previous cell's `let`, a
     // host declaration, a lowercase library value such as `e` or a unit —
     // shadows the spelling.
@@ -950,8 +948,6 @@ export function resolveLibraryNames(
       // occurrence shadows the spelling.
       if (memberFrom !== undefined && occurrence.start >= memberFrom) continue;
       const key = keyOf(occurrence.start, group.name);
-      if (alias !== undefined) freeAliases.add(key);
-      if (canonical === undefined) continue;
       targets.set(key, canonical);
       if (unitFunction(canonical) && !boundInProgram.has(canonical))
         unitHeads.add(keyOf(occurrence.start, group.name));
@@ -963,8 +959,8 @@ export function resolveLibraryNames(
   const offsetsOf = (node: object): [number, number] | undefined =>
     (node as { sourceOffsets?: [number, number] }).sourceOffsets;
 
-  // Expand only within the unit slots of library calls. An ordinary
-  // binding or verbatim name keeps its meaning. A compound alias must
+  // Expand only within the unit slots of library calls. A verbatim
+  // name keeps its meaning. A compound alias must
   // remain a single subtree even under a power or in a denominator.
   const unitArgument = (value: MathJsonExpression): MathJsonExpression => {
     if (typeof value !== 'object' || value === null) return value;
@@ -977,7 +973,7 @@ export function resolveLibraryNames(
       );
       return str === text ? value : { ...value, str };
     }
-    if ('sym' in value && freeAliases.has(keyOf(offsets[0], value.sym))) {
+    if ('sym' in value && source[offsets[0]] !== '`' && Object.hasOwn(UNIT_ALIASES, value.sym)) {
       const unit = parseUnitDSL(UNIT_ALIASES[value.sym]);
       if (typeof unit === 'string') return { ...value, sym: unit };
       if (unit) return { fn: unit, sourceOffsets: offsets };

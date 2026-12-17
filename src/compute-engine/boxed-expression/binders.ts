@@ -1,3 +1,4 @@
+import { isLiteralUnitOperand } from './operand-evaluation.js';
 import {
   activationOnLinks,
   callFrameBodyOf,
@@ -1217,6 +1218,7 @@ export function rewriteWithBinders(
         : undefined;
     const ops = expr.ops;
     const next = ops.map((op, i) => {
+      if (isLiteralUnitOperand(expr, i, op)) return op;
       if (builder !== undefined) {
         const outer = shadowedIn(i);
         return rewriteOutsidePaths(

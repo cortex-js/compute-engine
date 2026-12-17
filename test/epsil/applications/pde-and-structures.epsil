@@ -333,12 +333,10 @@ function at(w, x0) { replaceAll(w, Rule(x, x0)) }
 /// workaround (CE-3164): solve([e1 == 0, …], [c1, c2, c3, c4]) stays unevaluated for
 /// this system with symbolic coefficients
 function fitConstants(es: list) {
-  // workaround (CE-3188): D(e, c) with c a comprehension variable differentiates
-  // by the symbol c, so the four columns are written out
-  let A = [[D(e, c1), D(e, c2), D(e, c3), D(e, c4)] for e in es]
-  let b = [-replaceAll(e, [Rule(c1, 0), Rule(c2, 0), Rule(c3, 0), Rule(c4, 0)]) for e in es]
+  let A = [[D(e, evaluate(c)) for c in [c1, c2, c3, c4]] for e in es]
+  let b = [-replaceAll(evaluate(e), [Rule(c1, 0), Rule(c2, 0), Rule(c3, 0), Rule(c4, 0)]) for e in es]
   let k = linearSolve(A, b)
-  replaceAll(wGen, [Rule(c1, k[1]), Rule(c2, k[2]), Rule(c3, k[3]), Rule(c4, k[4])])
+  replaceAll(evaluate(wGen), [Rule(c1, k[1]), Rule(c2, k[2]), Rule(c3, k[3]), Rule(c4, k[4])])
 }
 
 // simply supported: w = w'' = 0 at both ends
@@ -371,7 +369,7 @@ check("beam FEM: rigid-body motion has no strain energy", expand(dot(kBeam, [1, 
 /// point load P at the tip; returns the vector (w, theta) of the free nodes
 function cantilever(ne: integer, len, EIv, P) {
   let he = len / ne
-  let ke = [[EIv / he^3 * replaceAll(kBeam[r][c], Rule(h, he)) for c in 1..4] for r in 1..4]
+  let ke = [[EIv / he^3 * replaceAll(evaluate(kBeam[r][c]), Rule(h, he)) for c in 1..4] for r in 1..4]
   let n = 2 * (ne + 1)
   // assembly: element e couples the dofs 2e-1 .. 2e+2
   let K = [[sum([ke[r - 2 * e + 2][c - 2 * e + 2] for e in 1..ne

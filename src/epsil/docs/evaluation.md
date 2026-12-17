@@ -252,6 +252,33 @@ evaluated as usual. A held parameter read twice is evaluated twice — read
 it once into a `let` when that matters. See
 [Hold functions](/epsil/control-flow/#hold-functions).
 
+### Asking for a value explicitly
+
+Some library functions take an expression or a name in a particular
+position. A direct `Evaluate` in that position requests its value once.
+For example, `replaceAll` matches the target before evaluating the result.
+To match the expression stored in a list, read it first.
+
+```epsil
+let k = [h^2, 3h]
+(replaceAll(k[2], Rule(h, 2)), replaceAll(Evaluate(k[2]), Rule(h, 2)))
+// ➔ (3h, 6)
+```
+
+A rule can itself come from a variable or a list. Its left side is a
+pattern. Write `Rule(Evaluate(names[i]), 5)` to use the value of a list
+element as the pattern.
+
+The variable of `D`, `integrate`, `limit`, `series` and polynomial operations
+such as `polynomialDegree` is a name. With `let v = x`, `D(x^3, v)` gives
+`0`. Write `D(x^3, Evaluate(v))` for `3x^2`. The request runs before the
+variable is bound and must yield a symbol. In an order specification,
+write `D(x^3, [Evaluate(v), 2])` for `6x`.
+
+An `Evaluate` inside a larger target does not cause a search for code to
+run before matching. `Hold` quotes its contents, including any `Evaluate`.
+Use `ReleaseHold` to release one layer of quotation.
+
 ## Collections: literals are values, pipelines are generators
 
 A collection **literal** — a list `[…]`, set `set(…)` or dictionary — and a

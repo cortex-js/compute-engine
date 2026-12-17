@@ -2,13 +2,6 @@ import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { epsilValueText } from '../../src/cli/format';
 
-//
-// CE-3090: in `unitConvert`, `isCompatibleUnit` and `unitDimension`, a name
-// bound to a value (a `let`, a parameter, an assignment of the host) gives
-// the unit of its value, also when the name is the name of a unit (`t`,
-// tonne). A name with no value is the unit of that name.
-//
-
 function run(source: string): string {
   const ce = new ComputeEngine();
   const { value, diagnostics } = executeEpsil(ce, source);
@@ -18,24 +11,24 @@ function run(source: string): string {
 
 describe('CE-3090: A UNIT OPERAND THAT IS A VARIABLE', () => {
   test.each([
-    ['let u = "m"\nunitConvert(2 km, u)', '2000 m'],
-    ['let t = "m"\nunitConvert(2 km, t)', '2000 m'],
-    ['let target = "km/h"\nunitConvert(10 m/s, target)', '36 km/h'],
-    ['let inches = "m"\nunitConvert(2 km, inches)', '2000 m'],
+    ['let u = "m"\nunitConvert(2 km, Evaluate(u))', '2000 m'],
+    ['let t = "m"\nunitConvert(2 km, Evaluate(t))', '2000 m'],
+    ['let target = "km/h"\nunitConvert(10 m/s, Evaluate(target))', '36 km/h'],
+    ['let inches = "m"\nunitConvert(2 km, Evaluate(inches))', '2000 m'],
     [
-      'function inUnit(q, target: string) { unitConvert(q, target) }\n' +
+      'function inUnit(q, target: string) { unitConvert(q, Evaluate(target)) }\n' +
         '[inUnit(2 km, "m"), inUnit(1 h, "min")]',
       '[2000 m,60 min]',
     ],
-    ['let t = "km/h"\nisCompatibleUnit(t, "m/s")', 'true'],
-    ['let a = "km"\nisCompatibleUnit("mi", a)', 'true'],
+    ['let t = "km/h"\nisCompatibleUnit(Evaluate(t), "m/s")', 'true'],
+    ['let a = "km"\nisCompatibleUnit("mi", Evaluate(a))', 'true'],
     [
-      'function same(a, b) { isCompatibleUnit(a, b) }\nsame("km", "s")',
+      'function same(a, b) { isCompatibleUnit(Evaluate(a), Evaluate(b)) }\nsame("km", "s")',
       'false',
     ],
-    ['let t = "km/h"\nunitDimension(t)', '[1,0,-1,0,0,0,0,0,0]'],
-    ['function dim(a) { unitDimension(a) }\ndim("N")', '[1,1,-2,0,0,0,0,0,0]'],
-    ['let deltaT = "m"\nunitDimension(deltaT)', '[1,0,0,0,0,0,0,0,0]'],
+    ['let t = "km/h"\nunitDimension(Evaluate(t))', '[1,0,-1,0,0,0,0,0,0]'],
+    ['function dim(a) { unitDimension(Evaluate(a)) }\ndim("N")', '[1,1,-2,0,0,0,0,0,0]'],
+    ['let deltaT = "m"\nunitDimension(Evaluate(deltaT))', '[1,0,0,0,0,0,0,0,0]'],
     ['unitDimension(deltaT)', '[0,0,0,0,1,0,0,0,0]'],
   ])('%s', (source, expected) => {
     expect(run(source)).toBe(expected);
@@ -53,22 +46,52 @@ describe('CE-3090: A UNIT OPERAND THAT IS A VARIABLE', () => {
     expect(run('let m = "s"\nisCompatibleUnit("m", "km")')).toBe('true');
   });
 
-  test('a variable whose value is not a unit leaves the call unevaluated', () => {
+  test.each([
+    ['let m = 70; let g = 9.8 m/s^2; m*g', '686 m/s^2'],
+    ['let s = 3; let q = 2 m/s; q', '2 m/s'],
+    ['function f(m) { 2 m }; f(3)', '2 m'],
+    ['let m = 3; let d = unitConvert(2 km, "m"); d', '2000 m'],
+    ['let m = 3; unitConvert(2 km, m)', '2000 m'],
+    ['let inches = "m"; quantity(2, inches)', '2 in'],
+    ['let unit = "m"; quantity(2, Evaluate(unit))', '2 m'],
+    ['let t = "m"; unitDimension(t)', '[0,1,0,0,0,0,0,0,0]'],
+  ])('%s', (source, expected) => expect(run(source)).toBe(expected));
+
+  test('a computed number does not fall back to its spelling', () => {
     const ce = new ComputeEngine();
-    const { value } = executeEpsil(ce, 'let m = 3\nunitConvert(2 km, m)');
-    expect(value.json).toEqual(['UnitConvert', ['Quantity', 2, 'km'], 'm']);
+    const unit = ['Evaluate', 3];
+    for (const call of [
+      ['Quantity', 2, unit],
+      ['Quantity', 2, ['Evaluate', ['N', 3]]],
+      ['UnitConvert', ['Quantity', 2, 'km'], unit],
+      ['UnitDimension', unit],
+      ['IsCompatibleUnit', 'km', unit],
+    ]) expect(ce.box(call).evaluate().operator).toBe('Error');
   });
 });
 
 describe('CE-3090: MATHJSON', () => {
   const ce = new ComputeEngine();
 
+  test('only the magnitude of a quantity reads a variable', () => {
+    const q = ce.box(['Quantity', 'a', 'm']);
+    expect(q.unknowns).toEqual(['a']);
+    expect(q.subs({ a: 2, m: 3 }).json).toEqual(['Quantity', 2, 'm']);
+  });
+
+  test('a parsed unit can come from a variable', () => {
+    const ce = new ComputeEngine();
+    const expr = ce.parse('\\operatorname{UnitConvert}(2\\,\\mathrm{km},\\operatorname{Evaluate}(u))');
+    ce.assign('u', ce.string('m'));
+    expect(expr.evaluate().json).toEqual(['Quantity', 2000, 'm']);
+  });
+
   test('a variable of a block', () => {
     const expr = ce.box([
       'Block',
       ['Declare', 'u', "'string'"],
       ['Assign', 'u', "'m'"],
-      ['UnitConvert', ['Quantity', 2, 'km'], 'u'],
+      ['UnitConvert', ['Quantity', 2, 'km'], ['Evaluate', 'u']],
     ]);
     expect(expr.evaluate().json).toEqual(['Quantity', 2000, 'm']);
   });
@@ -78,24 +101,24 @@ describe('CE-3090: MATHJSON', () => {
       'Block',
       ['Declare', 'u', "'string'"],
       ['Assign', 'u', "'min'"],
-      ['UnitConvert', ['Quantity', 2, 'h'], 'u'],
+      ['UnitConvert', ['Quantity', 2, 'h'], ['Evaluate', 'u']],
     ]);
     expect((await expr.evaluateAsync()).json).toEqual(['Quantity', 120, 'min']);
   });
 
   test('an assignment of the host, before or after the boxing', () => {
     const ce = new ComputeEngine();
-    const before = ce.box(['UnitConvert', ['Quantity', 2, 'km'], 'v']);
-    const dim = ce.box(['UnitDimension', 'v']);
+    const before = ce.box(['UnitConvert', ['Quantity', 2, 'km'], ['Evaluate', 'v']]);
+    const dim = ce.box(['UnitDimension', ['Evaluate', 'v']]);
     ce.declare('v', 'string');
     ce.assign('v', ce.string('m'));
-    const after = ce.box(['UnitConvert', ['Quantity', 2, 'km'], 'v']);
+    const after = ce.box(['UnitConvert', ['Quantity', 2, 'km'], ['Evaluate', 'v']]);
     expect(before.evaluate().json).toEqual(['Quantity', 2000, 'm']);
     expect(after.evaluate().json).toEqual(['Quantity', 2000, 'm']);
     expect(dim.evaluate().json).toEqual(['List', 1, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
-  test('an interval alias reads a later assignment of its name', () => {
+  test('an interval alias ignores a later assignment of its name', () => {
     const ce = new ComputeEngine();
     const late = ce.box(['UnitDimension', 'deltaT']);
     const temperature = [0, 0, 0, 0, 1, 0, 0, 0, 0];
@@ -103,7 +126,7 @@ describe('CE-3090: MATHJSON', () => {
     ce.declare('deltaT', 'string');
     expect(late.evaluate().json).toEqual(['List', ...temperature]);
     ce.assign('deltaT', ce.string('m'));
-    expect(late.evaluate().json).toEqual(['List', 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(late.evaluate().json).toEqual(['List', ...temperature]);
   });
 
   test('a quoted unit does not read a later assignment of its name', () => {
@@ -129,7 +152,7 @@ describe('CE-3090: MATHJSON', () => {
       'Block',
       ['Declare', 'a', "'string'"],
       ['Assign', 'a', "'km/h'"],
-      ['List', ['IsCompatibleUnit', 'a', "'m/s'"], ['UnitDimension', 'a']],
+      ['List', ['IsCompatibleUnit', ['Evaluate', 'a'], "'m/s'"], ['UnitDimension', ['Evaluate', 'a']]],
     ]);
     expect(expr.evaluate().json).toEqual([
       'List',

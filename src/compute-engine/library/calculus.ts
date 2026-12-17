@@ -1,3 +1,4 @@
+import { computedSymbol, isForcedOperand } from '../boxed-expression/operand-evaluation.js';
 import { describeType } from '../boxed-expression/operand-descriptor.js';
 import { integrateBooleRegion } from './boole-integrate.js';
 import { appliedLiteralResultType } from '../boxed-expression/call-result-type.js';
@@ -137,6 +138,7 @@ import {
   canonicalFunctionLiteralArguments,
   exactArgumentSources,
   heldVariableList,
+  inlineCallParameters,
   isApplicableDef,
   renameBinderCapturingValues,
   valueBinderNames,
@@ -7156,6 +7158,54 @@ function isOrderSpec(
   );
 }
 
+/** Keep a computed variable and its body raw until the enclosing scope
+ * can supply the name. Only the name in an order or a range is a binding
+ * site. The ordinary binder handles the resolved call, including validation
+ * of its orders, points and bounds. */
+function computedVariables(
+  name: 'D' | 'Integrate' | 'Limit' | 'Series',
+  ops: readonly Expression[]
+): (() => Expression) | undefined {
+  const end = name === 'Series' || name === 'Limit' ? 2 : ops.length;
+  let requests: { index: number; request: Expression }[] | undefined;
+  for (let i = 1; i < end && i < ops.length; i++) {
+    const spec = ops[i];
+    const nested = isFunction(spec) && (
+      (name === 'D' && (spec.operator === 'Set' || spec.operator === 'List') && spec.nops === 2) ||
+      (name === 'Integrate' && ['Limits', 'List', 'Tuple', 'Pair', 'Triple'].includes(spec.operator)) ||
+      (name === 'Limit' && spec.operator === 'To')
+    );
+    // A function already binds its variable. Its next argument is a point,
+    // also in the canonical form of an explicit four-argument limit.
+    if (name === 'Limit' && !nested && (
+      ops.length === 2 || isFunction(ops[0], 'Function') ||
+      (isForcedOperand(spec) && limitOperandNamesFunction(ops[0].engine, ops[0]))
+    )) continue;
+    const request = nested ? spec.op1 : spec;
+    if (request && isForcedOperand(request))
+      (requests ??= []).push({ index: i, request });
+  }
+  if (!requests) return undefined;
+  return () => {
+    const ce = ops[0].engine;
+    const args = [...ops];
+    for (const { index, request } of requests) {
+      const value = computedSymbol(request);
+      if (!isSymbol(value)) return value;
+      const symbol = ce.symbol(value.symbol, { canonical: false });
+      const spec = ops[index];
+      args[index] = spec !== request && isFunction(spec)
+        ? ce.function(spec.operator, [symbol, ...spec.ops.slice(1)], { form: 'raw' })
+        : symbol;
+    }
+    // Bind the resolved name first, then insert the caller's arguments
+    // at free parameter occurrences. In g(f, v) = D(f, Evaluate(v)),
+    // g(v^3, v) differentiates the caller's v^3. The ordinary literal
+    // D(f, v) treats the two parameters as independent variables.
+    return inlineCallParameters(ce, ce.function(name, args));
+  };
+}
+
 /**
  * Does `e` hold an application of the `D` operator anywhere below it? The
  * symbolic differentiator leaves a `D(body, v)` where it has no rule
@@ -8332,6 +8382,7 @@ volumes
         return BoxedType.forResult(engine.type('number'), engine._typeResolver);
       },
       canonical: (ops, { engine: ce, scope }) => {
+        if (computedVariables('D', ops)) return ce._fn('D', ops);
         // Guard against a malformed `D` with no operand. This can arise when
         // upstream parsing drops the argument (e.g. `D\left[1\right]` from a
         // Desmos list-index expression collapses to `["D"]`). Without an
@@ -8504,6 +8555,8 @@ volumes
         return ce._fn('D', [f, ...ops!.slice(1)], { scope });
       },
       evaluate: (ops, { engine: ce, expression, numericApproximation }) => {
+        const resolve = computedVariables('D', ops);
+        if (resolve) return resolve().evaluate({ numericApproximation });
         // Guard against a malformed `D` with no operand (see the canonical
         // handler above): there is nothing to differentiate, so leave it
         // unevaluated rather than crashing on `ops[0].canonical`.
@@ -9357,6 +9410,7 @@ volumes
         );
       },
       canonical: (ops, { engine: ce }) => {
+        if (computedVariables('Integrate', ops)) return ce._fn('Integrate', ops);
         if (!ops[0]) return null;
 
         // A `Return` in an operand has no function to end (ROADMAP CE-96).
@@ -9454,6 +9508,8 @@ volumes
       },
 
       evaluate: (ops, { engine: ce, numericApproximation, expression }) => {
+        const resolve = computedVariables('Integrate', ops);
+        if (resolve) return resolve().evaluate({ numericApproximation });
         // An integrand that calls a host function declared with an effect
         // stays unevaluated, under `evaluate()` and `N()` alike
         // (`callsImpureHostOperator()`). The values of the integration
@@ -11778,6 +11834,7 @@ volumes
         },
       ],
       canonical: (ops, { engine }) => {
+        if (computedVariables('Limit', ops)) return engine._fn('Limit', ops);
         // A `Return` in an operand has no function to end (ROADMAP CE-96).
         const returnError = canonicalWithEscapingReturn(engine, 'Limit', ops);
         if (returnError) return returnError;
@@ -11865,7 +11922,11 @@ volumes
         if (dir === undefined) return engine._fn('Limit', [fn, x.canonical]);
         return engine._fn('Limit', [fn, x.canonical, dir.canonical]);
       },
-      evaluate: ([f, x, dir], { engine, expression, numericApproximation }) => {
+      evaluate: (ops, { engine, expression, numericApproximation }) => {
+        const resolve = computedVariables('Limit', ops);
+        if (resolve) return resolve().evaluate({ numericApproximation });
+        let f = ops[0];
+        const [, x, dir] = ops;
         // A call whose head was declared as a data symbol after the call was
         // boxed: the limit is the `expected-function` error that the same
         // expression boxed after the declaration gives, not `NaN`
@@ -12123,6 +12184,7 @@ volumes
         },
       ],
       canonical: (ops, { engine: ce }) => {
+        if (computedVariables('Series', ops)) return ce._fn('Series', ops);
         const f = ops[0]?.canonical;
         if (!f) return null;
         const x = ops[1];
@@ -12150,6 +12212,8 @@ volumes
         return ce._fn('Series', [f, x, x0, n]);
       },
       evaluate: (ops, { engine: ce, expression, numericApproximation }) => {
+        const resolve = computedVariables('Series', ops);
+        if (resolve) return resolve().evaluate({ numericApproximation });
         const [f, xSym, x0, nExpr] = ops;
         const x = sym(xSym);
         if (!x || !x0) return undefined;

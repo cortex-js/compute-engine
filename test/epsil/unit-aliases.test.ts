@@ -83,7 +83,7 @@ describe('Unit aliases at the input boundary', () => {
     expect(evaluate('let quantity = (x, y) => y\nquantity(2, "feet")').json)
       .toEqual("'feet'");
     expect(evaluate('let mph = 3\nquantity(2, mph)').json)
-      .toEqual(['Quantity', 2, 'mph']);
+      .toEqual(['Quantity', 2, ['Divide', 'mi', 'h']]);
     expect(evaluate('quantity(2, `feet`)').json).toEqual(['Quantity', 2, 'feet']);
     expect(ce.box(['Quantity', 2, 'mph']).json).toEqual(['Quantity', 2, 'mph']);
     expect(ce.box(['Quantity', 2, "'mph'"]).json).toEqual(['Quantity', 2, 'mph']);

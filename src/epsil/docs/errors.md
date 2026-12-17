@@ -262,14 +262,6 @@ Write `a == 1` to compare the values: `==` reads the value of each variable and 
 
 A parameter of a function and a variable of a `for` loop, of a comprehension or of a `match` pattern get no warning: each one is replaced by its value before the comparison, so `filter(xs, e => e === 2)` keeps the elements `2`. A `let` or `const` of a block or of a function body is a variable and gets the warning. `Same(a, 1)` is the same comparison as `a === 1`. `isSame(a, 1)` also gets the warning: it compares its operands as written, without the canonical form, so `isSame(1 + 1, 2)` is `false`. It is a warning: the program still runs.
 
-## `variable-not-in-expression`
-
-The variable of `D`, `integrate`, `limit`, `series` and of the polynomial operators (`polynomialDegree`, `coefficientList`, `polynomialRoots`, `discriminant`, `polynomialQuotient`, `polynomialRemainder`, `polynomialGCD`, `resultant`) is a name: the operator does not read the value that the name holds. So in `[polynomialDegree(x^3 * y, v) for v in [x, y]]` the degree is in `v`, not in `x` and then in `y`, and the result is `[0, 0]`. A parameter is a name in the same way: with `function g(f, v) { D(f, v) }`, `g(x^3, x)` is `0`.
-
-Write the variable of the expression in the call, with one call for each variable: with `let p = x^3 * y`, `[polynomialDegree(p, x), polynomialDegree(p, y)]` is `[3, 1]`.
-
-The warning applies when the variable is a parameter of a function, a variable of a `for` loop, of a comprehension or of a `match` pattern, or a variable that has a value, and the name occurs neither in the expression nor in the value of a variable that the expression reads. An expression that contains the name gets no warning: with `function g(v) { D(v^2, v) }`, `g(x)` is `2x`. A free name (`D(x^3, x)`) gets no warning. An expression that can be a function gets no warning either: with a function `f`, `D(f, a)` is the derivative of `f` at `a`, and reads the value of `a`. A parameter counts as a function unless each call of its function gives it an expression, so `function g(f, v) { D(f, v) }` gets the warning only with a call such as `g(x^3, x)`. It is a warning: the program still runs.
-
 ## `unused-variable`
 
 A `let` or `const` of a block, of a loop body or of a function body gives a name a value, and nothing in its scope reads the name. So in `function f(n) { let unused = n * 2; n + 1 }` the product is computed and thrown away. An unused name is often a sign of a mistake: a later line reads another name where it meant this one.

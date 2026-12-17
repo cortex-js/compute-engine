@@ -102,9 +102,8 @@ Those would require separate decisions about scope, checking and effects.
 
 ## Migration examples
 
-The following observations use Epsil on `f2641743e`. The target column
-records the agreed direction. Implementations and user guides must move
-together when a contract changes.
+The observed column records Epsil on `f2641743e`. The target column shows
+the behavior after the migration.
 
 | Setup and expression | Observed | Target |
 | --- | --- | --- |
@@ -118,28 +117,42 @@ together when a contract changes.
 
 ### Scope of the decisions
 
-- **Replacement (CE-3160).** Hold the target uniformly, including a
-  variable, a collection access, a record field and a program call.
-  Apply rules before ordinary evaluation of the result. Keep the pattern
-  separate from the computation that supplies a rule or list of rules.
-  Check existing rule construction and parameter substitution before
-  changing them. See CE-3321, CE-3231 and CE-3337.
-- **Mathematical variables (CE-3188).** Keep literal names and support
-  explicit computed symbols. Distinguish a variable from an order, bound,
-  point or other member of a specification. A constant derivative is
-  legitimate. A warning should identify a demonstrable source of confusion
-  and give a working alternative. Avoid analyzing all paths through a
-  program to guess intent (CE-3327).
-- **Units (CE-3090).** Apply the same unit contract to `Quantity`,
-  `UnitConvert`, `IsCompatibleUnit` and `UnitDimension`. Preserve resolved
-  unit identity through substitution, storage and return from a scope.
-  Fixing lookup at the call alone leaves CE-3289 unresolved.
+- **Replacement (CE-3160).** A direct request is prepared by `holdMap`
+  and its asynchronous counterpart. The handler matches the canonical
+  target after substituting call parameters. It reads a provider of rules
+  separately. The pattern stays held unless its entire left side requests
+  evaluation. Use `replaceAll(Evaluate(D(g, t)), Rule(t, 3))` to replace
+  in a derivative. Differentiating a replacement is a separate case
+  (CE-3337).
+- **Mathematical variables (CE-3188).** The calculus operators retain
+  the body until the requested name is available. They then use the
+  existing binder with that name. Polynomial operations resolve a requested
+  variable before shielding it. A constant result warrants no warning.
+- **Units (CE-3090).** A literal unit is excluded from variable reads,
+  substitution, storage and scope exit. A computed unit is a read until
+  the handler validates it. The resulting quantity has a literal unit.
 - **Still open.** The meaning of `Same` / `===` for variables and parameters
   (CE-3120), and whether literal list and tuple syntax can be shadowed
   (CE-3128), need separate decisions. Preserve the
   [current equality contract](EPSIL-LANGUAGE-MODEL.md#equality-surfaces)
   until then. Open broadcast shapes (CE-1977) concern type precision,
   not operand evaluation.
+
+### Other operators checked
+
+`Solve` and `JacobianMatrix` share `heldVariableList()`. With
+`let vs = [x,y]`, `jacobianMatrix([x^2,y^2], vs)` reads a list, while
+`jacobianMatrix([x^2,y^2], Evaluate(vs))` remains unevaluated.
+`solve([x+y==3,x-y==1], vs)` gives `[(2, 1)]` and the explicit form
+fails validation. These calls distinguish one unknown from a list by
+inspecting a binding. A migration needs to cover whole lists, individual
+names, spreads and domain specifications together. The current list
+contract remains in force.
+
+In contrast, `isUnindexedCollectionValue()` and the restriction checks
+in `control-structures.ts` inspect a value to decide its shape. The
+operand already has a value role. They do not choose between a name and
+a value. Quotation, branches and loops still own when their contents run.
 
 ## How to audit an operator
 
@@ -151,7 +164,7 @@ before adding another test of a head name or a new flag.
 | `OperandRole`, `operands` and `lazy` in [types-definitions.ts](../src/compute-engine/types-definitions.ts) | What does the handler receive? A non-lazy `held` position still participates in validation and broadcast. A lazy handler receives raw operands and owns preparation. |
 | `operandRoleSites()` and `canonicalizeBinder()` in [binding-sites.ts](../src/compute-engine/boxed-expression/binding-sites.ts) and [box.ts](../src/compute-engine/boxed-expression/box.ts) | Does a computed name become available before the body is bound? Which scope evaluates bounds and computed names? |
 | `inlineCallParameters()`, `snapshotRunVariables()` and `resultOverRunLocals()` in [function-utils.ts](../src/compute-engine/function-utils.ts) | Does substitution or leaving a scope turn a name into a value, capture a free symbol, or enter a unit or quotation? |
-| `heldVariableValue()` and `heldPartValue()` in [core.ts](../src/compute-engine/library/core.ts), `unitOrVariable()` and `unitValue()` in [units.ts](../src/compute-engine/library/units.ts) | Which special cases become redundant once the caller requests evaluation explicitly? |
+| [Explicit requests and literal unit positions](../src/compute-engine/boxed-expression/operand-evaluation.ts), [operand preparation](../src/compute-engine/boxed-expression/hold.ts) and [unit conversion](../src/compute-engine/library/units.ts) | Which special cases become redundant once the caller requests evaluation explicitly? |
 | `holdClass`, [effect inference](EFFECTS-MODEL.md) and [conditional evaluation](../ARCHITECTURE.md#symbolic-conditionals-and-effects) | Do quoting, forcing, skipping and repeating expose the right effects? A symbolic conditional cannot defer a known impure effect. |
 | [Epsil diagnostics](../src/epsil/static-diagnostics.ts), type handlers and [compilation](COMPILATION-MODEL.md) | Do these consumers agree with evaluation about what is a read, a binding or a computation? Can the compiler preserve the contract or must it decline? |
 

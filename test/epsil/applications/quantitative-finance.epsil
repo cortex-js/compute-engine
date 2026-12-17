@@ -596,8 +596,12 @@ let dGrowth = D(growthRate(f, p, b), f)
 check(
   "kelly is stationary",
   map(
-    ((pp, bb)) =>
-      replaceAll(dGrowth, Rule(f, kelly(pp, bb)), Rule(p, pp), Rule(b, bb)),
+    ((pp, bb)) => replaceAll(
+      evaluate(dGrowth),
+      Rule(f, kelly(pp, bb)),
+      Rule(p, pp),
+      Rule(b, bb),
+    ),
     [(3 / 5, 1), (11 / 20, 2), (1 / 3, 5)],
   ),
   [0, 0, 0],

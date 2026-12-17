@@ -1,3 +1,4 @@
+import { isForcedOperand } from './operand-evaluation.js';
 import type { Expression } from '../global-types.js';
 
 import {
@@ -20,8 +21,8 @@ import { CancellationError } from '../../common/interruptible.js';
  * Account for `Hold`, `ReleaseHold`, `Sequence`, `Symbol` and `Nothing`.
  *
  * The operands of a lazy operator are returned as they are, except a forced
- * operand of `IsSame` (`ReleaseHold(x)` or `Evaluate(x)`, see
- * `hasForcedOperand()`), which is replaced by `f` of its canonical form.
+ * operand of `IsSame` or the target of `ReplaceAll` (`ReleaseHold(x)` or `Evaluate(x)`, see
+ * `forcedOperandCount()`), which is replaced by `f` of its canonical form.
  *
  * If `f` returns `null`, the element is not added to the result
  *
@@ -59,10 +60,11 @@ export function holdMap(
   // Apply the hold as necessary
   //
   if (def.lazy) {
-    if (!hasForcedOperand(expr, xs)) return xs;
+    const count = forcedOperandCount(expr, xs);
+    if (!count) return xs;
     const forced: Expression[] = [];
     for (const [k, x] of xs.entries()) {
-      if (!isForcedOperand(x)) forced.push(x);
+      if (k >= count || !isForcedOperand(x)) forced.push(x);
       else {
         const y = f(x.canonical, positions?.[k] ?? k);
         if (y !== null) forced.push(y);
@@ -138,10 +140,11 @@ export async function holdMapAsync(
   // context (`inContext`): after an `await`, the context of the evaluation is
   // no longer installed, and a raw operand would be bound in another scope.
   if (def.lazy) {
-    if (!inContext(() => hasForcedOperand(expr, xs))) return xs;
+    const count = inContext(() => forcedOperandCount(expr, xs));
+    if (!count) return xs;
     const forced: Expression[] = [];
     for (const [k, x] of xs.entries()) {
-      const op = inContext(() => (isForcedOperand(x) ? x.canonical : null));
+      const op = inContext(() => (k < count && isForcedOperand(x) ? x.canonical : null));
       if (op === null) forced.push(x);
       else {
         const y = await f(op, positions?.[k] ?? k);
@@ -178,35 +181,18 @@ export async function holdMapAsync(
     : result;
 }
 
-/** Whether `x`, an operand of an operator that forces its operands
- * (`hasForcedOperand()`), is forced: its operator is `ReleaseHold` or
- * `Evaluate`. A forced operand is evaluated in the current scope before the
- * handler runs, and the handler gets its value (`IsSame(Evaluate(a), 0)`
- * compares the value of `a`). Only an operand itself is forced, not an
- * expression nested in it. */
-function isForcedOperand(x: Expression): boolean {
-  const h = x.operator;
-  return (
-    (h === 'ReleaseHold' || h === 'Evaluate') &&
-    isFunction(x) &&
-    isLibraryOperator(x, h)
-  );
-}
-
-/** Whether an operand of the lazy application `expr`, whose operands after
- * flattening are `xs`, is forced (`isForcedOperand()`).
- *
- * Only `IsSame` forces its operands: it holds them to compare them as
- * written, and never evaluates them itself. Another lazy operator holds an
- * operand to evaluate it later, under a context that it sets up first (the
- * scope of a `Block` with the statements before the operand, the index of a
- * `Sum`, the seed of `WithRandomSeed`), so a `ReleaseHold` or an `Evaluate`
- * operand there is evaluated by the operator, in that context. */
-function hasForcedOperand(
+/** The leading operands that accept a direct evaluation request. Other
+ * lazy operands run in the context established by their handler (a branch,
+ * a loop iteration, a new scope), or remain quoted. */
+function forcedOperandCount(
   expr: Expression,
   xs: ReadonlyArray<Expression>
-): boolean {
-  return isLibraryOperator(expr, 'IsSame') && xs.some(isForcedOperand);
+): number {
+  if (isLibraryOperator(expr, 'ReplaceAll'))
+    return xs.length && isForcedOperand(xs[0]) ? 1 : 0;
+  return isLibraryOperator(expr, 'IsSame') && xs.some(isForcedOperand)
+    ? xs.length
+    : 0;
 }
 
 /** Whether the operand at `position` of `expr.ops` is evaluated before the
