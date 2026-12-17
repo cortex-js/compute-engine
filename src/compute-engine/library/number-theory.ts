@@ -1908,6 +1908,39 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
       }),
     },
 
+    BitGet: {
+      description:
+        'Return the bit `k` of the integer `n`, 0 or 1: the coefficient of `2^k` in the binary form of `n`. The index `k` starts at 0, the least significant bit, because it is the exponent of the power of two; an index of a list starts at 1. A negative `n` is read in two’s complement, with infinitely many leading 1 bits. A negative `k` is an error.',
+      keywords: ['bitwise', 'binary', 'bit', 'digit'],
+      signature:
+        '(n: broadcastable<integer>, k: broadcastable<integer>) -> integer<0..1>',
+      parameters: {
+        n: {
+          description:
+            'The integer whose bit is read; a negative one is read in two’s complement.',
+          sample: '10',
+        },
+        k: {
+          description:
+            'The index of the bit: 0 for the least significant bit. It must not be negative.',
+          sample: '1',
+        },
+      },
+      examples: [
+        'BitGet(10, 1)  // 1',
+        'BitGet(10, 0)  // 0',
+        'BitGet(-1, 100)  // 1',
+      ],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        const [n, k] = values;
+        if (k < 0n)
+          return ce.error('expected-non-negative-integer', ops[1].toString());
+        return ce.number((n >> k) & 1n);
+      }),
+    },
+
     IntegerDigits: {
       description:
         'Return the digits of `n` in the given `base` (default 10), most-significant first. The sign of `n` is ignored. With a third argument `length`, the result is zero-padded on the left (or truncated to its least-significant digits) to that length.',

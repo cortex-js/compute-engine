@@ -1772,6 +1772,13 @@ export const REAL_FUNCTIONS = Object.freeze({
   bitnot: (a: number): number => (Number.isInteger(a) ? -a - 1 : NaN),
   bitshiftleft: (a: number, k: number): number => bitShiftLeft(a, k),
   bitshiftright: (a: number, k: number): number => bitShiftLeft(a, -k),
+  // `BitGet(a, k)`: 0 or 1; NaN for a negative `k`, an error of the
+  // interpreter. `⌊a / 2^k⌋` is exact, so its parity is the bit.
+  bitget: (a: number, k: number): number => {
+    if (!(k >= 0)) return NaN;
+    const r = bitShiftLeft(a, -k);
+    return r - 2 * Math.floor(r / 2);
+  },
   // The library's special functions and steps, by the kernels of the
   // interpreter. Where the interpreter's value of real operands is not real
   // (`CosIntegral(-1)`, `EllipticK(2)`), NaN.

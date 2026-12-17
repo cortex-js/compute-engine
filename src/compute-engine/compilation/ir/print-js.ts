@@ -243,6 +243,7 @@ const OTHER_LANES = {
   'rbitnot': '_SYS.ir.bitnot($0)',
   'rbitshiftleft': '_SYS.ir.bitshiftleft($0, $1)',
   'rbitshiftright': '_SYS.ir.bitshiftright($0, $1)',
+  'rbitget': '_SYS.ir.bitget($0, $1)',
 };
 
 /** `Flatten` of a value of the lane `rows` (`rows.flat`,
@@ -909,6 +910,7 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'bitnot': '(~$0)',
     'bitshiftleft': '_SYS.bshiftLeft($0, $1)',
     'bitshiftright': '_SYS.bshiftRight($0, $1)',
+    'bitget': '_SYS.bbitGet($0, $1)',
     ...COMPARISONS,
     'eq': JS.ops.eq,
     'ne': JS.ops.ne,

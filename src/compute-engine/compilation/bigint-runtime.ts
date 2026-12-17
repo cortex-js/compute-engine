@@ -161,6 +161,18 @@ export function bshiftRight(a: bigint, k: bigint): bigint {
   return shift('BitShiftRight', a, k, -k);
 }
 
+/**
+ * `BitGet(a, k)`: the bit `k` of `a` in two's complement, `0n` or `1n`. A
+ * negative `k`, an error of the interpreter, throws a `RangeError`.
+ */
+export function bbitGet(a: bigint, k: bigint): bigint {
+  if (k < 0n)
+    throw new RangeError(
+      `BitGet(${String(a)}, ${String(k)}): the index of a bit must not be negative`
+    );
+  return (a >> k) & 1n;
+}
+
 /** `⌊a · 2^left⌋`; the error past the size limit names the operator
  *  `name` and its operands `a` and `k`. */
 function shift(name: string, a: bigint, k: bigint, left: bigint): bigint {
@@ -371,6 +383,7 @@ export const BIGINT_HELPERS = {
   bpow,
   bshiftLeft,
   bshiftRight,
+  bbitGet,
   babs,
   bsign,
   bmin,

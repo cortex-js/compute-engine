@@ -272,6 +272,15 @@
 
 ### New Features
 
+- **`BitGet(n, k)` reads the bit `k` of an integer `n`** (CE-3368), in Epsil
+  `bitGet`. The result is the integer 0 or 1, and bit 0 is the least
+  significant bit (an index of a list starts at 1, this one at 0):
+  `bitGet(10, 1)` is `1` and `bitGet(10, 0)` is `0`. A negative `n` is read in
+  two's complement, so `bitGet(-1, 100)` is `1`; a negative `k` is an error.
+  Each operand applies to each element of a list: `bitGet(10, [3, 2, 1, 0])`
+  is `[1, 0, 1, 0]`. It compiles to JavaScript, also in the `bigint` mode.
+  Before, a program wrote `floor(n / 2^k) % 2`.
+
 - **A type with type parameters can conform to a protocol** (CE-3138). In
   Epsil, `type Bag<inout T> = object{items: list<T>} is Sized { … }` gave
   ``the type `Bag` is unknown``; now every `Bag<…>` conforms, and
