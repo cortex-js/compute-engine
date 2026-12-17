@@ -253,6 +253,7 @@ import {
   rowsElementLane,
   rowsParameter,
   tupleAxis,
+  tupleListLayout,
   tupleOrInputType,
   tupleParts,
 } from './lower-functions.js';
@@ -8758,18 +8759,23 @@ function lowerOnce(
             'complex',
             'unknown',
           ].includes(typeName);
-          // A local that every write of its scope gives a whole value
-          // (`wholeLocal()`).
+          const stated = scalarLocal ? undefined : ce.type(typeName).type;
+          // A declared list of tuples can grow and replace elements. Keep
+          // the tuple mark and width when the element is a transparent alias.
+          const layout =
+            javascript && written && stated !== undefined
+              ? tupleListLayout(stated)
+              : stated;
+          const points =
+            javascript && layout !== undefined && tupleAxis(layout) === 1;
           const rebuilt =
-            written && rebuiltOnly(e.ops.slice(i + 1), name.symbol);
+            written && rebuiltOnly(e.ops.slice(i + 1), name.symbol, points);
           const listType =
-            written && !scalarLocal && !rebuilt
-              ? inputType(ce.type(typeName).type)
+            written && stated !== undefined && !rebuilt
+              ? inputType(stated)
               : undefined;
           const wholeType =
-            rebuilt && !scalarLocal
-              ? tupleOrInputType(ce.type(typeName).type)
-              : undefined;
+            rebuilt && layout !== undefined ? tupleOrInputType(layout) : undefined;
           // A local of an array type: an array of those cells, which a write
           // replaces with another (`assign()`).
           if (
@@ -8795,7 +8801,6 @@ function lowerOnce(
           // dictionary = x`; CE-2580): a record, as a local of no stated
           // type that holds one (`bindLocal()`; CE-1919). Its value proves
           // the stated type.
-          const stated = scalarLocal ? undefined : ce.type(typeName).type;
           if (
             stated !== undefined &&
             listType === undefined &&
@@ -8910,7 +8915,7 @@ function lowerOnce(
             decline(s, 'a write to a constant list local');
           // An empty list of a stated type has the type of the local.
           if (rebuilt && wholeType !== undefined && isEmptyList(value)) {
-            const owned = wholeLocal(s, undefined, wholeType, typeName);
+            const owned = wholeLocal(s, undefined, wholeType, typeName, points);
             frame.names.set(name.symbol, owned);
             return void (result = owned.v);
           }
@@ -8939,7 +8944,19 @@ function lowerOnce(
               return;
             }
           }
-          if (rebuilt && (!scalarLocal || type(v).shape.length > 0)) {
+          // For an inferred local, the initializer now proves the tuple
+          // axis. Only a list of tuples can use copying indexed writes.
+          const rebuildPoints =
+            !rebuilt &&
+            javascript &&
+            written &&
+            typeName === 'unknown' &&
+            tuples.get(v) === 1 &&
+            rebuiltOnly(e.ops.slice(i + 1), name.symbol, true);
+          if (
+            (rebuilt || rebuildPoints) &&
+            (!scalarLocal || type(v).shape.length > 0)
+          ) {
             if (isSymbol(constant, 'True'))
               decline(s, 'a write to a constant list local');
             // The formal's result can be unknown even when the closed
@@ -8959,7 +8976,7 @@ function lowerOnce(
                 s,
                 `a list local written whole whose value is of type \`${value.type.toString()}\``
               );
-            const owned = wholeLocal(s, v, wholeType, typeName);
+            const owned = wholeLocal(s, v, wholeType, typeName, points);
             frame.names.set(name.symbol, owned);
             return void (result = owned.v);
           }

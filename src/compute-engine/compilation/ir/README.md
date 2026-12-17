@@ -2270,9 +2270,18 @@ constant length is the list of its elements. A boolean value in a list of
 numbers, or the reverse, and a complex value decline; so do several indexes
 (`ReplaceAt(M, i, j, v)`).
 
+A numeric tuple list on JavaScript outside bigint and interval modes
+uses the same copying build for `ReplaceAt`. The source has tuple axis 1
+and the replacement must have axis 0 and the same width. The branch joins
+the numeric lanes. `tupleListLayout()` follows transparent aliases of
+the list and its elements for whole locals and results. For a local with
+no declared type, the lowered initializer can prove the tuple axis.
+This lets `rebuiltOnly()` accept indexed replacements alongside growth.
+`fitWhole()` checks the resulting lane, width and tuple axis at assignment.
+
 A list local written whole (JavaScript; CE-1481): a `Block` local whose value is
 a list, each write of which in its scope is `Assign(L, value)` (`rebuiltOnly()`:
-no `ReplaceAt(L, …)` value, no `AddTo`, no parallel assignment, no write in a
+no flat-list `ReplaceAt(L, …)` value, no `AddTo`, no write in a
 function literal, no declaration again), is a `local` binding with `whole`
 (`wholeLocal()`): a list of reals, integers or booleans of rank 1, or a list of
 points of reals or integers (marked a tuple on its inner axis), of the declared

@@ -1,5 +1,97 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at e16ada310 · Sparse tuple lists
+
+JavaScript can now replace an element of a growing list of numeric tuples.
+The list keeps its tuple width and can change length. The compiler uses
+the existing copying form of `ReplaceAt`. Each indexed write builds a
+new list, so an earlier read sees the old value. This costs a traversal
+per replacement. No speedup was measured.
+
+### Isolating the causes
+
+I ran the original `canonicalTriples` and `toCSR` bodies with an evaluated
+COO argument for the latter. Each control changed only a scratch copy.
+The baseline declined both calls in the first three cases.
+
+| Local type | Duplicate update | Baseline | Candidate |
+| --- | --- | --- | --- |
+| list of Triple | replace last tuple | local type | match |
+| list of Triple | rebuild prefix and append | local type | match |
+| expanded tuple type | replace last tuple | local type | match |
+| expanded tuple type | rebuild prefix and append | match | match |
+
+The 3×3 control used the entries (2,1,1.25), (1,2,3), (2,1,−1),
+(1,2,−3), (1,3,7), (2,1,2). Sorting, summing duplicates and dropping
+zeros leaves [(1,3,7), (2,1,2.25)]. The CSR row offsets are [0,1,2,2],
+including the empty last row. Both column indices and both values
+agreed with the interpreter. Constant folding was disabled.
+
+The compiler also needs the element layout at a function result, for
+example when a function returns its local list. Following the alias there
+also lets `partialFractions` return a list of residue and pole pairs.
+When the declaration is omitted, the initializer can establish that a
+list contains tuples. That is how `deBoor` updates its working list.
+The tests cover both paths and aliases of the entire list, mismatched
+widths, integer and real elements, bounds, earlier reads, and the order
+of random draws in the index and replacement.
+
+### Paired results
+
+The two runs of 26 unchanged files paired all 790 calls by program,
+function, entry ordinal and argument hash. The 734 application calls
+used the [ledger](application-census-2026-12-17.tsv) ordinals and the
+56 helpers their first calls. Typed successes stayed at 105, closed
+compilations rose from 206 to 210, and declines fell from 528 to 524.
+Automatic matches rose from 186 to 189, leaving 178 to reach 50%.
+The 15 skipped comparisons include one new structured result, checked
+separately below. The same six comparison flags, chemistry failure and
+orbital assertion messages remained. No earlier success was lost.
+
+| Closed call | Verification | Typed input still declined |
+| --- | --- | --- |
+| sparse-matrices/canonicalTriples | 85 input entries, 36 output triples | indexed_collection&lt;any&gt; |
+| sparse-matrices/toCSR | 16×16, 64 entries, all five fields | COO |
+| polynomial-algebra/partialFractions | [(0.5,0), (−1,1), (0,−1), (1.5,2)] | poly |
+| computational-geometry/deBoor | (71/48, 91/32) at 0.5 | list of knots |
+
+For each sparse input, accumulate values in a map keyed by row and
+column, remove zeros, then sort by row and column. Compare the complete
+result with JavaScript and the interpreter. For the nominal CSR result,
+read the wrapped dictionary in the interpreter. Check m, n, indices,
+data and the full indptr array. Offset i counts retained entries with
+row at most i, starting at zero. This check is outside the automatic
+tally. The residue pairs agree with the sample's partial fractions.
+At 1.5 and 2 the spline also gave (127/32, 81/32) and (59/12, 2).
+
+In sparse multiplication the next decline is the COO parameter at
+the call of `toCSR`. The two search-and-puzzles functions `play` and
+`alphabeta` retain their declines with updated diagnostic wording.
+
+The [reproduction method](#reproduction-and-exceptions) used a frozen
+source copy for the baseline, with starting loads 4.2/4.9/4.6 and
+5.7/5.5/4.9 respectively. HEAD advanced during the first investigation.
+The repeated baseline at e16ada310 agreed with 8f4327fcf on every
+selected call hash and comparison. This run measured individual calls
+only. Whole-file declaration support was unchanged.
+
+### Joint opportunities after sparse conversion
+
+Recompute the [earlier projections](#joint-opportunities-after-the-date-change)
+with these baseline self times, removing A and W. D is ordered deduplication
+in `bestSplit`, F the force callback in `symplecticEuler`, I exact integer
+square root in `sqrtContinuedFraction`, S the local function in `sylvester`,
+and B plus L boolean cells and lazy reads in `sieve`. The other candidates
+are bit formatting and the matrix product in `ctrb`. None earns credit
+until its value is verified. Probe D next with duplicate values and ties.
+
+| Changes | Most calls | Calls | ms | Most time | Calls | ms |
+| ---: | --- | ---: | ---: | --- | ---: | ---: |
+| 1 | D | 1 | 320.45 | D | 1 | 320.45 |
+| 2 | D F | 2 | 408.74 | D F | 2 | 408.74 |
+| 3 | D F I | 3 | 442.62 | B D L | 2 | 587.14 |
+| 4 | D F I S | 4 | 462.24 | B D F L | 3 | 675.43 |
+
 ## Follow-up at 14a6c8bdd · One-dimensional Zeros
 
 **Closed declines fell from 528 to 526.** JavaScript now builds a list

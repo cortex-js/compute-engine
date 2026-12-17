@@ -245,6 +245,16 @@ function rowsElement(t: Type): Type | undefined {
   return free(inner) ? present(inner.elements) : undefined;
 }
 
+/** A numeric tuple can keep its layout through a transparent alias in a
+ * list local or result. Leave nominal elements and other aliases alone. */
+export function tupleListLayout(t: Type): Type {
+  const list = resolveTypeAlias(t);
+  if (typeof list !== 'object' || list.kind !== 'list') return t;
+  const elements = resolveTypeAlias(list.elements);
+  if (typeof elements !== 'object' || elements.kind !== 'tuple') return t;
+  return elements === list.elements ? list : { ...list, elements };
+}
+
 /** The tuple types of `t`: a tuple, or a union of tuples. */
 const tupleMembers = (t: Type): TupleType[] | undefined =>
   typeof t !== 'object'
@@ -1086,7 +1096,12 @@ function signatureTypes(
   const resultType = answered ?? typed;
   // Narrowing an open result to the body, or the answer of a handler, can
   // introduce another alias.
-  const r = resultType === undefined ? undefined : layout(resultType);
+  const r =
+    resultType === undefined
+      ? undefined
+      : javascript
+        ? tupleListLayout(layout(resultType))
+        : resultType;
   // A flat list (including strings on JS) can have a length computed
   // by the body. A point or list of points keeps its tuple axis.
   const ir =
