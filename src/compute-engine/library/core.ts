@@ -2489,6 +2489,37 @@ type PipeFinalStep =
       options: ApplyOptions | undefined;
     };
 
+/**
+ * The call that a pipe evaluates when the stage takes the piped value as an
+ * implicit argument (`completed`, from `pipeStageAsCall`).
+ *
+ * A pipe gives the VALUE of its topic. The target of `ReplaceAll` and the
+ * operands of `IsSame` are read as written, so a topic in such a slot is
+ * placed under `Evaluate`. Without it, `e |> ReplaceAll(Rule(x, 3))` looks for
+ * `x` in the name `e`, where `e |> ReplaceAll(_, Rule(x, 3))` looks in its
+ * value.
+ */
+function pipeCompletedCall(
+  ce: ComputeEngine,
+  topicAt: number,
+  completed: { call: Expression; written?: Expression }
+): Expression {
+  const { call, written } = completed;
+  if (!isFunction(written)) return call;
+  // The first operand of a call by a qualified name is the callee:
+  // `Apply(Module(ReplaceAll), e, r)`.
+  const qualified = written.operator === 'Apply';
+  const asWritten = qualified
+    ? isLibraryOperator(call, 'IsSame') ||
+      (isLibraryOperator(call, 'ReplaceAll') && topicAt === 1)
+    : isLibraryOperator(written, 'IsSame') ||
+      (isLibraryOperator(written, 'ReplaceAll') && topicAt === 0);
+  if (!asWritten) return call;
+  const ops = [...written.ops];
+  ops[topicAt] = ce._fn('Evaluate', [ops[topicAt]], { canonical: false });
+  return ce._fn(written.operator, ops, { canonical: false }).canonical;
+}
+
 function pipeStep(
   ce: ComputeEngine,
   x: Expression,
@@ -2521,7 +2552,11 @@ function pipeStep(
   if (stageForMap !== rawStage) {
     const completed = pipeStageAsCall(ce, x, rawStage, true);
     if (completed?.topicAt !== undefined)
-      return { kind: 'evaluate', expr: completed.call, embeddedError: true };
+      return {
+        kind: 'evaluate',
+        expr: pipeCompletedCall(ce, completed.topicAt, completed),
+        embeddedError: true,
+      };
   }
 
   // A unary function-literal stage (`xs |> x ↦ x^2`, `xs |> _^2`) takes
@@ -11816,7 +11851,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       ],
       lazy: true,
       signature:
-        '(match: expression, replace: expression, predicate: function?) -> expression',
+        '(match: expression, replace: expression, predicate: function?) -> expression<Rule>',
       examples: [
         'ReplaceAll(x + y, Rule(x, 2))',
         'ReplaceAll(Sin(1) + Sin(2) + Sin(3), Rule(Sin(_x), 0, x => x > 1))',
@@ -12266,7 +12301,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // before solving.
       lazy: true,
       signature:
-        '(equations: any, params: any, options: dictionary?) -> dictionary',
+        '(equations: any, params: symbol | tuple | list<symbol | tuple>, options: dictionary?) -> dictionary',
       parameters: {
         equations: {
           description:
@@ -12390,7 +12425,12 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // and the rules carry raw `To`/`Rule` forms.
       lazy: true,
       keywords: ['substitute', 'substitution'],
-      signature: '(any, any+) -> any',
+      // The rule parameter names its type so that a piped target takes the
+      // first slot: with `any`, `e |> ReplaceAll(Rule(x, 3))` was
+      // `ReplaceAll(Rule(x, 3), e)`. `To` is the LaTeX arrow, and its type is
+      // `nothing`.
+      signature:
+        '(any, (expression<Rule> | collection<expression<Rule> | nothing> | nothing)+) -> any',
       parameters: [
         {
           description:

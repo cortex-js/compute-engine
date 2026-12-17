@@ -801,7 +801,7 @@ Export names of a program: `Export(item, …)`, where an item is a name or `Tupl
 
 ### findRoot
 
-MathJSON `FindRoot` · `(equations: any, params: any, options: dictionary?) -> dictionary`
+MathJSON `FindRoot` · `(equations: any, params: list<symbol | tuple> | symbol | tuple, options: dictionary?) -> dictionary`
 
 - `equations` — An equation, a residual expression read as `= 0`, or a list of either. Sample: `x^2 - 2`.
 - `params` — The list of parameter specs: a symbol, `(a, a0)` with a start value, or `(a, a0, lo, hi)` with bounds. Sample: `[(x, 1)]`.
@@ -1459,7 +1459,7 @@ ReleaseHold(Hold(1 + 2))
 
 ### replaceAll
 
-MathJSON `ReplaceAll` · `(any, any+) -> any`
+MathJSON `ReplaceAll` · `(any, (collection<expression<Rule> | nothing> | expression<Rule> | nothing)+) -> any`
 
 - argument 1 — The expression in which to replace; it is evaluated after the replacement. Sample: `x^2 + x`.
 - arguments 2, … — A rule, or a list of rules; all the rules are applied at once, in a single pass. Sample: `Rule(x, 3)`.
@@ -1486,7 +1486,7 @@ replaceAll(a*b*c, Rule(a*b, z))
 
 ### Rule
 
-`(match: expression, replace: expression, predicate: function?) -> expression`
+`(match: expression, replace: expression, predicate: function?) -> expression<Rule>`
 
 Rule(match, replace, predicate): a pattern replacement rule.
 

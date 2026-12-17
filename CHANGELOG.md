@@ -2,6 +2,14 @@
 
 ### Behavior Changes
 
+- **A piped expression is the first argument of `replaceAll` and
+  `findRoot`.** `x^2 + x |> replaceAll(Rule(x, 3))` was read as
+  `replaceAll(Rule(x, 3), x^2 + x)` and stayed unevaluated. It now gives
+  `12`, as with `replaceAll(_, Rule(x, 3))`. `Rule(…)` has the type
+  `expression<Rule>`. With no `_`, `replaceAll` and `isSame` now receive the
+  value of the piped expression, as they do with `_`: with `let a = 1`,
+  `a |> isSame(1)` gave `false` and gives `true`.
+
 - **Variable lists follow the literal name rule** (CE-3106, CE-3186).
   With `let vs = [y, x]`, `jacobianMatrix(x*y, vs)` differentiates with
   respect to `vs` and gives `[0]`. Use `jacobianMatrix(x*y, Evaluate(vs))`
