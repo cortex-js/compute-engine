@@ -10,6 +10,12 @@
   value of the piped expression, as they do with `_`: with `let a = 1`,
   `a |> isSame(1)` gave `false` and gives `true`.
 
+- **`ReplaceAll` treats parameters like other names** in its target and
+  rule patterns. In a function with parameter `e`, use
+  `replaceAll(evaluate(e), Rule(x, 3))` to rewrite the argument. For a
+  parameter `v` that supplies a pattern, use `Rule(evaluate(v), 3)`.
+  This changes the behavior introduced for #476.
+
 - **Variable lists follow the literal name rule** (CE-3106, CE-3186).
   With `let vs = [y, x]`, `jacobianMatrix(x*y, vs)` differentiates with
   respect to `vs` and gives `[0]`. Use `jacobianMatrix(x*y, Evaluate(vs))`

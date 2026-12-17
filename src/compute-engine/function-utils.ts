@@ -10257,7 +10257,7 @@ type HeldUnreadNode = { node: Expression; enclosing: ReadonlySet<string> };
 /** The operators whose operands are not reads of a caller local: a read in
  * the operand of `Hold` is not evaluated in the callee, and a parameter of
  * the caller in it gets its value when the caller returns
- * (`inlineCallParameters()`), as in a call that is not held; the operand of
+ * (`bindingKeyedSubs()`), as in a call that is not held; the operand of
  * `Module` names a definition of the library. Only the operators of the
  * library: a function of the program with one of these names reads its
  * operands. */
@@ -10808,23 +10808,8 @@ const HELD_STORE_ERRORS = new WeakSet<Expression>();
  * Replace, in a HELD operand, each symbol that denotes a parameter of a
  * running function call with the value that the call bound to it.
  *
- * A lazy operator that transforms its operand as written (`ReplaceAll`) sees
- * a parameter of the enclosing function as the bare symbol: in
- * `x ↦ ReplaceAll(x, a → b)` applied to `a`, the rules are matched against
- * the symbol `x`, find nothing to replace, and the call returns `a`. A
- * function literal means the same as its body with the arguments put in
- * place of the parameters (Wolfram's `Function[x, x /. a -> b][a]` is `b`),
- * and the value of a call already reads that way after the body has run: a
- * parameter left in the result, also inside a held operand, is replaced by
- * its argument (`bindingKeyedSubs`), so `x ↦ Hold(x)` applied to `3` is
- * `Hold(3)`. This gives the same reading to the operand BEFORE the operator
- * transforms it.
- *
- * Only parameters are replaced. A `let` local of the body and a top-level
- * symbol with an assigned value stay symbols, as a held operand keeps them
- * everywhere else (`x := 5; ReplaceAll(x^2, x → 3)` is `9`). This differs
- * from Wolfram, where `t = a; t /. a -> b` is `b`; the user decided on
- * 2026-10-24 to keep both cases as they are (GitHub issue #476).
+ * Only use this for operators that explicitly read call arguments. A held
+ * target or pattern in ReplaceAll treats parameters like other names.
  *
  * An occurrence is a parameter when the binding that its NAME resolves to on
  * the current scope chain is a parameter activation, and the occurrence
@@ -10832,10 +10817,6 @@ const HELD_STORE_ERRORS = new WeakSet<Expression>();
  * hands it over, is not bound yet). A symbol below a binder that binds its
  * name (`Sum(x^2, x, 1, n)`) is left alone; the binder is seen only in a
  * canonical `expr`, so canonicalize a raw operand first.
- *
- * With `keepWildcards`, a symbol whose name starts with `_` is left alone:
- * in the left side of a rule it is a pattern wildcard, also when an
- * anonymous function took it as its parameter.
  *
  * With `binderVariables`, the variable of a running binder (the index of a
  * `Sum`, a comprehension or a `Loop`) is replaced by its current value too,
@@ -10853,7 +10834,6 @@ export function inlineCallParameters(
   ce: ComputeEngine,
   expr: Expression,
   options?: {
-    keepWildcards?: boolean;
     binderVariables?: boolean;
     callHeads?: boolean;
     shadowed?: ReadonlySet<string>;
@@ -10886,7 +10866,6 @@ export function inlineCallParameters(
     (sym, shadowed) => {
       const name = sym.symbol;
       if (shadowed?.has(name)) return sym;
-      if (options?.keepWildcards && name.startsWith('_')) return sym;
       const live = liveDefinition(name);
       if (live === undefined) return sym;
       // A free name (`isFreeName()`, `binding-unit.ts`) carries no binding,

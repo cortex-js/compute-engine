@@ -265,6 +265,18 @@ let k = [h^2, 3h]
 // ➔ (3h, 6)
 ```
 
+A parameter follows the same rule as a variable. In a function with
+parameter `e`, write `replaceAll(evaluate(e), Rule(x, 3))` to match inside
+the argument. A bare `e` matches the name itself.
+
+For structural replacement, hold the target. The rule can match inside
+the wrapper, which keeps the result unevaluated.
+
+```epsil
+replaceAll(Hold(x^2), Rule(x, 3)) // Hold(3^2)
+ReleaseHold(replaceAll(Hold(x^2), Rule(x, 3))) // 9
+```
+
 A rule can itself come from a variable or a list. Its left side is a
 pattern. Write `Rule(Evaluate(names[i]), 5)` to use the value of a list
 element as the pattern.

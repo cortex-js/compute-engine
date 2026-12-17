@@ -16,6 +16,28 @@ describe('CE-3160 REPLACEALL OF A PART OR A CALL', () => {
     expect(run(setup + '[' + targets.map(x => replace('Evaluate(' + x + ')')).join(',') + ']')).toBe('[6,10,6,12]');
   });
 
+  test('a parameter stays literal in a target and a pattern', () => {
+    expect(
+      run('function f(v) { (replaceAll(v, Rule(x, 3)), replaceAll(evaluate(v), Rule(x, 3)), replaceAll(v, Rule(v, 7)), replaceAll(v+1, Rule(x, 3))) }\nf(x^2)')
+    ).toBe('(x^2, 9, 7, x^2 + 1)');
+    expect(
+      run('function f(v) { (replaceAll(x, Rule(v, 3)), replaceAll(x, Rule(evaluate(v), 3))) }\nf(x)')
+    ).toBe('(x, 3)');
+  });
+
+  test('the predicate is a function value in either scope', () => {
+    const body = 'replaceAll(sin(2), Rule(sin(_x), 7, p))';
+    expect(run('let p = x => x > 1\n' + body)).toBe('7');
+    expect(run('function f(p) { ' + body + ' }\nf(x => x > 1)')).toBe('7');
+  });
+
+  test('Hold protects the result while allowing structural replacement', () => {
+    const expr = 'replaceAll(Hold(x^2), Rule(x, 3))';
+    expect(run(expr)).toBe('Hold(3^2)');
+    expect(run('ReleaseHold(' + expr + ')')).toBe('9');
+    expect(run('let v = x^2\nreplaceAll(Hold(v), Rule(x, 3))')).toBe('Hold(v)');
+  });
+
   test('only a direct request runs before matching', () => {
     expect(run('let x = 3; replaceAll(Evaluate(x^2), Rule(x, 5))')).toBe('9');
     expect(run('let x = 3; replaceAll(x^2, Rule(x, 5))')).toBe('25');
@@ -84,7 +106,7 @@ describe('CE-3160 REPLACEALL OF A PART OR A CALL', () => {
     expect(
       run(
         'function evalAt(e, vars: list, p: list) {\n' +
-          '  replaceAll(e, [Rule(Evaluate(vars[i]), p[i]) for i in 1..length(vars)])\n' +
+          '  replaceAll(evaluate(e), [Rule(Evaluate(vars[i]), p[i]) for i in 1..length(vars)])\n' +
           '}\nevalAt(x^2 + y, [x, y], [3, 4])'
       )
     ).toBe('13');

@@ -119,9 +119,11 @@ the behavior after the migration.
 
 - **Replacement (CE-3160).** A direct request is prepared by `holdMap`
   and its asynchronous counterpart. The handler matches the canonical
-  target after substituting call parameters. It reads a provider of rules
-  separately. The pattern stays held unless its entire left side requests
-  evaluation. Use `replaceAll(Evaluate(D(g, t)), Rule(t, 3))` to replace
+  target and pattern with parameters treated like other names. A direct
+  request can supply either operand. Rule providers are evaluated separately.
+  The result is evaluated once replacement is complete. A target such as
+  `Hold(x^2)` keeps its wrapper through replacement, so the caller can
+  release the result later. Use `replaceAll(Evaluate(D(g, t)), Rule(t, 3))` to replace
   in a derivative. Differentiating a replacement is a separate case
   (CE-3337).
 - **Mathematical variables (CE-3188).** The calculus operators retain

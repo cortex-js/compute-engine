@@ -327,7 +327,7 @@ let wGen = q / EI * x^4 / 24 + c1 * x^3 / 6 + c2 * x^2 / 2 + c3 * x + c4
 let wGen1 = D(wGen, x)
 let wGen2 = D(wGen, x, x)
 let wGen3 = D(wGen, x, x, x)
-function at(w, x0) { replaceAll(w, Rule(x, x0)) }
+function at(w, x0) { replaceAll(evaluate(w), Rule(x, x0)) }
 
 /// Solve four conditions e_r = 0, linear in c1..c4.
 function fitConstants(es: list) {

@@ -25,6 +25,12 @@ describe('PIPE INTO REPLACEALL', () => {
     expect(run(source)).toBe(expected);
   });
 
+  test('a pipe slot supplies a value while a lambda names a parameter', () => {
+    const setup = 'let e = x^2\n';
+    expect(run(setup + 'e |> replaceAll(_1, Rule(x, 3))')).toBe('9');
+    expect(run(setup + 'e |> (v => replaceAll(v, Rule(x, 3)))')).toBe('x^2');
+  });
+
   test('a piped rule is the rule', () => {
     expect(run('Rule(x, 3) |> replaceAll(x^2)')).toBe('9');
     expect(run('[Rule(x, 3)] |> replaceAll(x^2)')).toBe('9');

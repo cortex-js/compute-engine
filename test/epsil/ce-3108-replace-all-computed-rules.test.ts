@@ -32,7 +32,7 @@ describe('CE-3108 REPLACEALL WITH A COMPUTED LIST OF RULES', () => {
   test('a comprehension that reads a parameter', () => {
     expect(
       run(
-        'function at(e, a) { replaceAll(e, [Rule(s, a) for s in [x, y]]) }\n' +
+        'function at(e, a) { replaceAll(evaluate(e), [Rule(s, a) for s in [x, y]]) }\n' +
           'at(x + y, 3)'
       )
     ).toBe('6');
@@ -41,7 +41,7 @@ describe('CE-3108 REPLACEALL WITH A COMPUTED LIST OF RULES', () => {
   test('a comprehension passed to a parameter', () => {
     expect(
       run(
-        'function at(e, rs) { replaceAll(e, rs) }\n' +
+        'function at(e, rs) { replaceAll(evaluate(e), rs) }\n' +
           'at(x * y, [Rule(s, 2) for s in [x, y]])'
       )
     ).toBe('4');

@@ -21,7 +21,7 @@ describe('CE-3210: THE TYPE OF A LIST OF A VIEW OVER A CALL', () => {
   test('the witness', () => {
     expect(
       value(`function partial(f, v) {
-  let renamed = replaceAll(f, Rule(v, dvar))
+  let renamed = replaceAll(evaluate(f), Rule(evaluate(v), dvar))
   let derivative = D(renamed, dvar)
   replaceAll(Evaluate(derivative), Rule(dvar, v))
 }

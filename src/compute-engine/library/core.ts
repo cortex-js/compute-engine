@@ -110,7 +110,6 @@ import {
   exactArgumentSources,
   exactSourceOfComputed,
   recordsWrittenArguments,
-  inlineCallParameters,
   isPayloadMarkerOfApplication,
   literalArgumentsWithDefaults,
   noteShieldedResult,
@@ -2490,14 +2489,12 @@ type PipeFinalStep =
     };
 
 /**
- * The call that a pipe evaluates when the stage takes the piped value as an
- * implicit argument (`completed`, from `pipeStageAsCall`).
+ * Prepare a direct pipe slot, implicit or explicit, that takes the topic
+ * by value.
  *
  * A pipe gives the VALUE of its topic. The target of `ReplaceAll` and the
  * operands of `IsSame` are read as written, so a topic in such a slot is
- * placed under `Evaluate`. Without it, `e |> ReplaceAll(Rule(x, 3))` looks for
- * `x` in the name `e`, where `e |> ReplaceAll(_, Rule(x, 3))` looks in its
- * value.
+ * placed under `Evaluate` before matching or comparing.
  */
 function pipeCompletedCall(
   ce: ComputeEngine,
@@ -2568,7 +2565,14 @@ function pipeStep(
   if (literal !== undefined)
     return pipeFunctionStep(ce, x, literal, numericApproximation, evaluated);
 
-  const f = canonicalWithFreshPlaceholders(stageForMap);
+  let f = canonicalWithFreshPlaceholders(stageForMap);
+  // A direct pipe slot supplies the topic value just as an implicit slot
+  // does. Make that request here before the slot becomes a parameter.
+  if (
+    isFunction(f, 'ReplaceAll') &&
+    (isSymbol(f.op1, '_') || isSymbol(f.op1, '_1'))
+  )
+    f = pipeCompletedCall(ce, 0, { call: f, written: f });
 
   // The right operand must be applicable. A statically-refutable rhs — a
   // literal number, string, or boolean — can never be a function, so
@@ -12451,21 +12455,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (ops.length < 2) return ce._fn('ReplaceAll', checkArity(ce, ops, 2));
         return ce._fn('ReplaceAll', ops);
       },
-      evaluate: (ops, { engine: ce }) => {
-        // Inside a function body, a parameter of the function in the target
-        // or in a rule means the argument of the call, not the symbol:
-        // `x ↦ ReplaceAll(x, a → b)` applied to `a` is `b`.
-        const held = ops[0]?.canonical;
-        if (held === undefined) return undefined;
+      evaluate: (ops) => {
+        const target = ops[0]?.canonical;
+        if (target === undefined) return undefined;
 
         // Gather the rule operands: the 2nd and any further arguments, plus the
         // members of a `List`/`Set` of rules. An operand or a member that is
         // a parameter or a variable holding the rules
-        // (`(e, r) ↦ ReplaceAll(e, r)`, `[r1, r2]`), or a part of a
+        // (`(e, r) ↦ ReplaceAll(Evaluate(e), r)`, `[r1, r2]`), or a part of a
         // collection (`rules[1]`), reads as its value.
         const read = (x: Expression): Expression => {
           if (isFunction(x, 'Rule') || isFunction(x, 'To')) return x;
-          return inlineCallParameters(ce, x.canonical).evaluate();
+          return x.canonical.evaluate();
         };
         // A finite lazy collection of rules (a comprehension, a `Map`),
         // written in the call or held by a variable, gives its elements.
@@ -12479,7 +12480,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           )
             ruleOps.push(...op.ops.map(read));
           else {
-            const lazy = inlineCallParameters(ce, op.canonical);
+            const lazy = op.canonical;
             if (lazy.isLazyCollection && isWalkableFiniteCollection(lazy))
               ruleOps.push(...[...lazy.each()].map(read));
             else ruleOps.push(op);
@@ -12496,27 +12497,15 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const order: ReplaceAllRule[] = [];
         for (const r of ruleOps) {
           if (!isFunction(r, 'To') && !isFunction(r, 'Rule')) return undefined;
-          // Each side is canonicalized BEFORE its parameters are inlined: the
-          // rule operands are held raw, and a binder in a raw operand
-          // (`Sum(x, Limits(x, 1, 3))`) has no scope yet, so its index would
-          // be taken for a parameter of the same name. The wildcards of the
-          // left side (`_`, `_x`) are never parameters: an anonymous function
-          // takes a `_` of its body as its parameter, also when the `_` is a
-          // pattern wildcard (`ReplaceAll(a^2, _^2 → 0)`).
-          const heldLhs = inlineCallParameters(ce, r.op1.canonical, {
-            keepWildcards: true,
-          });
+          const heldLhs = r.op1.canonical;
           // Recognize the request before canonicalization can erase it.
           const lhs = isForcedOperand(r.op1) ? heldLhs.evaluate() : heldLhs;
-          const rhs = inlineCallParameters(ce, r.op2.canonical);
+          const rhs = r.op2.canonical;
           // A third operand of `Rule` is a predicate: the rule replaces only
           // the matches for which it gives `True`.
           let condition: RuleConditionFunction | undefined = undefined;
           if (isFunction(r, 'Rule') && r.nops > 2) {
-            condition = rulePredicate(
-              lhs,
-              inlineCallParameters(ce, r.op3.canonical)
-            );
+            condition = rulePredicate(lhs, r.op3.canonical.evaluate());
             if (condition === undefined) return undefined;
           }
           const s = sym(lhs);
@@ -12533,7 +12522,6 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           }
         }
 
-        const target = inlineCallParameters(ce, held);
         const hasSymbolRules = Object.keys(substitution).length > 0;
         if (!hasSymbolRules)
           return replaceTopDown(target, patternRules).evaluate();

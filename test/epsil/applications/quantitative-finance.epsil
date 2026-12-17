@@ -324,7 +324,7 @@ let callExpr = bsCall(S, K, T, r, sigma)
 /// Evaluate a formula of the free symbols at the market values.
 atMarket(e) = N(
   replaceAll(
-    e,
+    evaluate(e),
     Rule(S, 100),
     Rule(K, 105),
     Rule(T, 0.5),

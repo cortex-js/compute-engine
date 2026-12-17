@@ -411,7 +411,10 @@ function objective(expr: any, vars: list) {
   {expr, vars, grad: jacobianMatrix([expr], evaluate(vars))[1]}
 }
 function evalAt(e, vars: list, p: list) {
-  replaceAll(e, [Rule(evaluate(vars[i]), p[i]) for i in 1..length(vars)])
+  replaceAll(evaluate(e), [
+    Rule(evaluate(vars[i]), p[i])
+    for i in 1..length(vars)
+  ])
 }
 valueAt(ob: objective, p: list) = evalAt(ob.expr, ob.vars, p)
 gradAt(ob: objective, p: list) = evalAt(ob.grad, ob.vars, p)
