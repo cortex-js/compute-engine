@@ -2,7 +2,7 @@
 //
 // The everyday tools of a scripting language, written in Epsil: a JSON parser
 // and printer over a sum type of values, a CSV reader that handles quoting,
-// a small table library in the style of pandas (select, where, group by,
+// a small table library in the style of pandas (select, filter, group by,
 // join, pivot, sort, formatted report), calendar arithmetic (civil date to
 // day number, weekday, ISO week, Easter), word frequencies and n-grams, a
 // Markdown subset to HTML, template rendering, Roman numerals, text wrapping,
@@ -377,7 +377,6 @@ function fromCsv(rows: list<list<string>>, numeric: list<string>) {
 let sales = fromCsv(raw, ["units", "price"])
 
 select(t, cols) = [{c: r[c] for c in cols} for r in t]
-where(t, pred) = filter(t, pred)
 withColumn(t, name, f) = [{...r, [name]: f(r)} for r in t]
 column(t, name) = [r[name] for r in t]
 distinct(xs) = reduce(xs, (seen, x) => seen if x in seen else [...seen, x], [])
@@ -428,7 +427,7 @@ function pivot(t, rowKey: string, colKey: string, col: string) {
       [rowKey]: rv,
       ...{
         c: sum(
-          column(where(t, r => r[rowKey] == rv and r[colKey] == c), col)
+          column(filter(t, r => r[rowKey] == rv and r[colKey] == c), col)
         ) for c in cols
       },
     }
@@ -489,8 +488,8 @@ check("group by region", byRegion, [
   {region: "South", revenue: 63},
 ])
 check(
-  "where + select",
-  select(where(sales, r => r.units >= 9), ["rep", "units"]),
+  "filter + select",
+  select(filter(sales, r => r.units >= 9), ["rep", "units"]),
   [
     {rep: "Smith, J", units: 10},
     {rep: "Smith, J", units: 12},

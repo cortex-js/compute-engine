@@ -58,8 +58,9 @@ roundHalfUp(x, step = 0.01) = sign(x) * floor(abs(x) / step + 1 / 2) * step
 function money(x, symbol: string = "$") -> string {
   let cents = roundHalfEven(abs(x)) * 100
   let whole = String(floor(cents / 100))
-  // workaround: reverse(map(…, partition(reverse(characters(s)), 3))) stays unevaluated (CE-3096)
-  let digits = stringReplace(whole, regExp(#"\B(?=(\d{3})+$)"#), ",")
+  let groups = partition(reverse(characters(whole)), 3)
+  let digits =
+    stringJoin(reverse(map(g => stringJoin(reverse(g)), groups)), ",")
   let neg = "-" if x < 0 else ""
   "{neg}{symbol}{digits}.{padStart(String(Mod(cents, 100)), 2, "0")}"
 }
@@ -243,7 +244,7 @@ function convexity(b: bond, y) {
 }
 yieldOf(b: bond, p) = bisect(y => N(price(b, y) - p), -0.5, 1)
 
-let b5 = {face: 100, coupon: 0.05, years: 5, frequency: 2}
+const b5 = {face: 100, coupon: 0.05, years: 5, frequency: 2}
 checkNear("bond price", price(b5, 0.06), 95.73489858161207, 1e-9)
 checkNear("macaulay duration", macaulay(b5, 0.06), 4.471678607581262, 1e-9)
 checkNear(
@@ -256,12 +257,7 @@ checkNear("convexity", convexity(b5, 0.06), 22.30472803936172, 1e-9)
 checkNear("yield from price", yieldOf(b5, 103), 0.04326325844373712, 1e-9)
 // At a yield equal to the coupon rate, the bond prices at par: exactly, with rational
 // rates (a decimal 0.05 gives 99.9999999999999999999, since 1/1.025^10 is not a decimal).
-// workaround: a spread copy {...b5, coupon: 5/100} is refused as a `bond` (CE-3086)
-check(
-  "par bond",
-  price({face: 100, coupon: 5 / 100, years: 5, frequency: 2}, 5 / 100),
-  100,
-)
+check("par bond", price({...b5, coupon: 5 / 100}, 5 / 100), 100)
 // Duration-convexity approximation of a 1% shift is within 0.01 of the full repricing
 // (second-order Taylor expansion).
 let p0 = price(b5, 0.06)
@@ -341,7 +337,7 @@ atMarket(e) = N(
 checkNear("bs call", bsCall(...market), 5.5759766440702805, 1e-12)
 checkNear("bs put", bsPut(...market), 9.012730302391866, 1e-12)
 // Put-call parity: C - P = S - K e^(-rT).
-// workaround: simplify does not use erf(-x) = -erf(x) here (CE-3116), so the identity
+// workaround: simplify does not use erf(-x) = -erf(x) here (CE-3354), so the identity
 // is checked at the market values and at a second, exact point.
 checkNear(
   "put-call parity",
@@ -486,7 +482,7 @@ let covInv = inverse(cov)
 
 /// Portfolio variance w' Σ w.
 function portfolioVariance(w: list<number>) -> number {
-  // workaround: dot(w, dot(cov, w)) is refused, since dot's result type is `value` (CE-3080)
+  // workaround: dot(w, dot(cov, w)) is refused, since dot's result type is `value` (CE-3346)
   let sw: list<number> = dot(cov, w)
   dot(w, sw)
 }
@@ -590,21 +586,10 @@ growthRate(f, p, b) = p * ln(1 + f * b) + (1 - p) * ln(1 - f)
 check("kelly even money", kelly(0.6, 1), 0.2)
 check("kelly exact", kelly(55 / 100, 2), 13 / 40)
 // The Kelly fraction maximizes the growth rate: its derivative there is zero, exactly.
-// workaround: simplify leaves the symbolic derivative unreduced (CE-3116), so the
-// derivative is taken symbolically and evaluated at exact p and b.
-let dGrowth = D(growthRate(f, p, b), f)
 check(
   "kelly is stationary",
-  map(
-    ((pp, bb)) => replaceAll(
-      evaluate(dGrowth),
-      Rule(f, kelly(pp, bb)),
-      Rule(p, pp),
-      Rule(b, bb),
-    ),
-    [(3 / 5, 1), (11 / 20, 2), (1 / 3, 5)],
-  ),
-  [0, 0, 0],
+  simplify(replaceAll(D(growthRate(f, p, b), f), Rule(f, kelly(p, b)))),
+  0,
 )
 // Continuous-time Kelly leverage mu / sigma^2 for mu = 8%, sigma = 20%.
 check("kelly continuous", 0.08 / 0.2^2, 2)

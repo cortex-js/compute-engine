@@ -609,10 +609,9 @@ checkNear("intercept standard error", lr.interceptSE, 0.0904343665629969, 1e-13)
 function ols(X: list<list<real>>, ys: list<real>) {
   let (n, k) = (length(X), length(X[1]))
   let Xt = transpose(X)
-  // workaround: dot() has the static result type `value`, which inverse() refuses (CE-3080)
-  let xtxInv = inverse(matrixMultiply(Xt, X))
-  let beta = matrixMultiply(xtxInv, matrixMultiply(Xt, ys))
-  let resid = ys - matrixMultiply(X, beta)
+  let xtxInv = inverse(dot(Xt, X))
+  let beta = dot(xtxInv, dot(Xt, ys))
+  let resid = ys - dot(X, beta)
   let s2 = sum(resid^2) / (n - k)
   let se = [sqrt(s2 * xtxInv[j, j]) for j in 1..k]
   {

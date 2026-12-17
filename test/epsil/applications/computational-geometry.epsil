@@ -48,8 +48,7 @@ function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
 type alias P = tuple<real, real>
 
 cross2(u: P, v: P) = u[1] * v[2] - u[2] * v[1]
-dot2(u: P, v: P) = u[1] * v[1] + u[2] * v[2]
-dist2(a: P, b: P) = dot2(b - a, b - a)
+dist2(a: P, b: P) = dot(b - a, b - a)
 
 // +1 when a, b, c turn left (counterclockwise), -1 right, 0 collinear.
 orient(a: P, b: P, c: P) = sign(cross2(b - a, c - a))
@@ -65,7 +64,7 @@ function inCircle(a: P, b: P, c: P, d: P) -> integer {
 function circumcenter(a: P, b: P, c: P) -> P {
   let d = 2 * cross2(b - a, c - a)
   let (ba, ca) = (b - a, c - a)
-  let (lb, lc) = (dot2(ba, ba), dot2(ca, ca))
+  let (lb, lc) = (dot(ba, ba), dot(ca, ca))
   a + ((ca[2] * lb - ba[2] * lc) / d, (ba[1] * lc - ca[1] * lb) / d)
 }
 
@@ -601,9 +600,7 @@ apply2(m, p: P) = do {
 }
 
 // Rotate a quarter turn about (1, 1): translate, rotate, translate back.
-// workaround (CE-3080): `dot` returns `value`, so `dot(a, dot(b, c))` is refused;
-// `*` of two matrices is the matrix product.
-let aboutC = translation(1, 1) * rotation(pi / 2) * translation(-1, -1)
+let aboutC = dot(translation(1, 1), dot(rotation(pi / 2), translation(-1, -1)))
 check("rotate about a point", apply2(aboutC, (2, 1)), (1, 2))
 check(
   "transform composition",
@@ -670,17 +667,11 @@ check("composed quaternion", map(simplify, [qzx.w, qzx.x, qzx.y, qzx.z]), [
 // ---------------------------------------------------------------------------
 
 type alias V3 = list<real>
-cross3(a: V3, b: V3) = [
-  a[2] * b[3] - a[3] * b[2],
-  a[3] * b[1] - a[1] * b[3],
-  a[1] * b[2] - a[2] * b[1],
-]
-dot3(a: V3, b: V3) = sum(a * b)
 
 // The nearest t >= 0 with |o + t d - c| = r, or missing.
 function raySphere(o: V3, d: V3, c: V3, r) {
   let oc = o - c
-  let (a, b, k) = (dot3(d, d), 2 * dot3(oc, d), dot3(oc, oc) - r^2)
+  let (a, b, k) = (dot(d, d), 2 * dot(oc, d), dot(oc, oc) - r^2)
   let disc = b^2 - 4 * a * k
   if disc < 0 {
     missing
@@ -697,16 +688,16 @@ function raySphere(o: V3, d: V3, c: V3, r) {
 // Moller-Trumbore: (t, u, v) with the barycentric u, v, or missing.
 function rayTriangle(o: V3, d: V3, a: V3, b: V3, c: V3) {
   let (e1, e2) = (b - a, c - a)
-  let h = cross3(d, e2)
-  let det0 = dot3(e1, h)
+  let h = cross(d, e2)
+  let det0 = dot(e1, h)
   if det0 == 0 {
     missing
   } else {
     let s = o - a
-    let u = dot3(s, h) / det0
-    let q = cross3(s, e1)
-    let v = dot3(d, q) / det0
-    let t = dot3(e2, q) / det0
+    let u = dot(s, h) / det0
+    let q = cross(s, e1)
+    let v = dot(d, q) / det0
+    let t = dot(e2, q) / det0
     (t, u, v) if u >= 0 and v >= 0 and u + v <= 1 and t >= 0 else missing
   }
 }

@@ -395,7 +395,7 @@ function addWord(t: Trie, w: string) {
   if not t.terminal[last(path)] {
     t.terminal = replaceAt(t.terminal, last(path), true)
     // Each node on the path has one more word below it.
-    // workaround: a comprehension stored in a field stays lazy and reads the
+    // workaround (CE-3344): a comprehension stored in a field stays lazy and reads the
     // field it replaces (each read runs it again), so list it.
     t.below = listFrom([t.below[i] + 1 if i in path else t.below[i] for i in 1..length(t.below)])
   }
@@ -757,10 +757,7 @@ checkNear("bloom rate estimate", (191 / 512)^4, falsePositives / 200, 0.01)
 // Hash map with separate chaining, generic over Hashable keys
 // ---------------------------------------------------------------------------
 
-// workaround (CE-3138): a generic object type (`HashMap<inout K, inout V>`) cannot
-// conform to a protocol ("the type `HashMap` is unknown"), so the buckets
-// hold plain pairs and the keys are generic only through `Hashable`.
-type HashMap = object{buckets: list<list>, n: integer} is Sized {
+type HashMap<inout K, inout V> = object{buckets: list<list<tuple<K, V>>>, n: integer} is Sized {
   function size(self: Self) -> integer { self.n }
 }
 

@@ -545,13 +545,7 @@ function exprOf(p: mpoly) {
   sum([p[k] * product(mvars^keyExp(k)) for k in keys(p)])
 }
 
-// workaround: `dictionaryFrom(filter(entries(p), ...))` has the type
-// `dictionary`, which an `mpoly` parameter refuses (CE-3124).
-function mclean(p: mpoly) -> mpoly {
-  let result: mpoly = {}
-  for k in keys(p) { if p[k] != 0 { result[k] = p[k] } }
-  result
-}
+mclean(p: mpoly) -> mpoly = {[k]: p[k] for k in keys(p) if p[k] != 0}
 mlength(p: mpoly) -> integer = length(keys(p))
 
 function maddScaled(p: mpoly, q: mpoly, c, shiftBy: list<integer>) -> mpoly {
@@ -606,11 +600,15 @@ let (quots, remainder) = mdivide(
 )
 check("division remainder", expand(exprOf(remainder)), x^2 + y + 1)
 check("division quotient", expand(exprOf(quots[1])), x^2 + y)
-// workaround: `expand(exprOf(...) * ...)` written inline is not expanded (CE-3122).
-let recombined = exprOf(quots[1]) * (x * y - 1)
-  + exprOf(quots[2]) * (y^2 - 1)
-  + exprOf(remainder)
-check("division identity", expand(recombined), expand(x^3 * y + x * y^2 + 1))
+check(
+  "division identity",
+  expand(
+    exprOf(quots[1]) * (x * y - 1)
+      + exprOf(quots[2]) * (y^2 - 1)
+      + exprOf(remainder)
+  ),
+  expand(x^3 * y + x * y^2 + 1),
+)
 
 // ---------------------------------------------------------------------------
 // 7. Buchberger's algorithm

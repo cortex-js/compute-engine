@@ -329,13 +329,9 @@ let wGen2 = D(wGen, x, x)
 let wGen3 = D(wGen, x, x, x)
 function at(w, x0) { replaceAll(w, Rule(x, x0)) }
 
-/// Solve four conditions e_r = 0, linear in c1..c4, as A c = b.
-/// workaround (CE-3164): solve([e1 == 0, …], [c1, c2, c3, c4]) stays unevaluated for
-/// this system with symbolic coefficients
+/// Solve four conditions e_r = 0, linear in c1..c4.
 function fitConstants(es: list) {
-  let A = [[D(e, evaluate(c)) for c in [c1, c2, c3, c4]] for e in es]
-  let b = [-replaceAll(evaluate(e), [Rule(c1, 0), Rule(c2, 0), Rule(c3, 0), Rule(c4, 0)]) for e in es]
-  let k = linearSolve(A, b)
+  let k = solve(es, [c1, c2, c3, c4])[1]
   replaceAll(evaluate(wGen), [Rule(c1, k[1]), Rule(c2, k[2]), Rule(c3, k[3]), Rule(c4, k[4])])
 }
 
@@ -467,7 +463,7 @@ checkNear("3D: von Mises from components", vonMises(p3), vmC, 1e-9)
 /// normal and shear parts
 function traction(S: list, n: list) {
   let t = dot(S, n)
-  // workaround (CE-3080): dot(t, n) with t from dot is refused (dot gives `value`)
+  // workaround (CE-3346): dot(t, n) with t from dot is refused (dot gives `value`)
   let sn = sum(t * n)
   (t, sn, sqrt(sum(t * t) - sn^2))
 }

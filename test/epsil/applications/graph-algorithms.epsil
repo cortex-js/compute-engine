@@ -776,9 +776,7 @@ function twoColouring(adj: list) {
 
 /// Kuhn's augmenting-path algorithm: the size of a maximum matching between
 /// the left vertices 1..nl and the right vertices 1..nr.
-// workaround: `count` is given a function literal that calls `tryAugment`, which
-// stores into the arrays of its host, so the host needs `scope`.
-function kuhnMatching(nl: integer, nr: integer, pairs: list) any -> integer {
+function kuhnMatching(nl: integer, nr: integer, pairs: list) -> integer {
   let right = [[v for (u, v) in pairs if u == l] for l in 1..nl]
   let matchOf = arrayFrom(repeat(0, nr), "integer<0..1000000>")
   let stamp = arrayFrom(repeat(0, nr), "integer<0..1000000>")
@@ -968,11 +966,9 @@ check("petersen chromatic number", chromaticNumber(petersenAdj), 3)
 // Mathematics: an odd cycle needs 3 colours, K5 needs 5, the lollipop
 // (which holds K4) needs 4, a bipartite grid 2.
 let C7 = simpleGraph(7, [(i, i % 7 + 1) for i in 1..7])
-// workaround (CE-3144): called from a `map` function literal, the store
-// `colour[u] = -1` is refused ("Expected `integer<-1..1000000>`, got `-1`").
 check(
   "chromatic numbers",
-  [chromaticNumber(adjacency(g)) for g in [C7, K5, lolli, grid]],
+  map(g => chromaticNumber(adjacency(g)), [C7, K5, lolli, grid]),
   [3, 5, 4, 2],
 )
 

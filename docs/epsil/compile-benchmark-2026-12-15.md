@@ -87,6 +87,38 @@ These are not defects. Only the first one is recorded elsewhere.
 4. `--compile` that compiles the functions that it can and interprets the rest.
    Today one decline stops the whole program.
 
+## Measured again, December 16, 2026
+
+Same machine and script, at `f5e006d25f48383c9bc093b1baa05ccbdcd71120`.
+
+| Measure | December 15 | December 16 | December 16, programs rewritten |
+| --- | --- | --- | --- |
+| Functions that compile, as called | 95 of 739 | 194 of 738 | 198 of 735 |
+| Part of the interpreter time that they cover | 9.5% | 33.5% | 33.6% |
+| Median gain of the functions that were timed | 12,000 | 16,500 | 16,200 |
+
+No function that compiled on December 15 declines on the unchanged programs,
+and none became 3 times slower. Four values differ: the two `lcg` and `mtInit`
+(CE-3234), and an absent result that is `null` in place of `undefined`.
+
+The last column is for the programs without the workarounds of closed issues
+and without functions that only rename a library function. With
+`bitShiftRight`, `bitXor` and `matrixMultiply` called directly, `gmul`,
+`mixColumn`, `xorshift32`, `mtFirst`, `onQubit` and `partialTrace` also
+compile. `mtFirst` then gives other values, because it calls `mtInit`
+(CE-3234).
+`bitXor` in place of sums of binary digits makes the compiled `crc32` of
+`hashes-and-ciphers` 30 times faster (0.22 ms, now 0.007 ms), and the
+interpreted program takes 2.8 s in place of 6.6 s. Three functions no longer
+compile in their shorter form: `ctrb` (`dot` of a matrix power and a field),
+`tanhSinh` (`N` of a term whose type may be a list) and `rsaKeyFromPrimes` (it
+calls a function that has a `RuntimeError` branch).
+
+Open: CE-3228 (array creation; `thomas`, `thetaMethod` and `lcg` still have the
+smallest gains) and CE-3234. CE-3230 and CE-3232 are fixed. What stops the
+other functions is in
+[`compile-declines-2026-12-16.md`](compile-declines-2026-12-16.md).
+
 ## Limits
 
 - One call of each function was measured, the slowest.

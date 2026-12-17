@@ -78,8 +78,6 @@ function kron(a: list, b: list) -> list {
 /// Kronecker product of two state vectors.
 kronVec(u: list, v: list) = [x * y for x in u, y in v]
 
-dagger(m) = conjugateTranspose(m)
-mmul(a, b) = matrixMultiply(a, b)
 /// A matrix applied to a state vector.
 applyMatrix(m: list, v: list) =
   [sum([m[r][c] * v[c] for c in 1..length(v)]) for r in 1..length(m)]
@@ -87,18 +85,18 @@ applyMatrix(m: list, v: list) =
 inner(u: list, v: list) = sum(conjugate(u) * v)
 
 // Pauli algebra and unitarity, exactly.
-check("X^2 = I", mmul(gX, gX), gI)
-check("H^2 = I", mmul(gH, gH), gI)
-check("XY = iZ", mmul(gX, gY), i * gZ)
-check("T^2 = S", mmul(gT, gT), gS)
-check("HXH = Z", mmul(mmul(gH, gX), gH), gZ)
-check("H is unitary", mmul(dagger(gH), gH), gI)
-check("T is unitary", simplify(mmul(dagger(gT), gT)), gI)
+check("X^2 = I", matrixMultiply(gX, gX), gI)
+check("H^2 = I", matrixMultiply(gH, gH), gI)
+check("XY = iZ", matrixMultiply(gX, gY), i * gZ)
+check("T^2 = S", matrixMultiply(gT, gT), gS)
+check("HXH = Z", matrixMultiply(matrixMultiply(gH, gX), gH), gZ)
+check("H is unitary", matrixMultiply(conjugateTranspose(gH), gH), gI)
+check("T is unitary", simplify(matrixMultiply(conjugateTranspose(gT), gT)), gI)
 // (A x B)(C x D) = AC x BD, the mixed-product property.
 check(
   "mixed product",
-  mmul(kron(gH, gX), kron(gZ, gH)),
-  kron(mmul(gH, gZ), mmul(gX, gH)),
+  matrixMultiply(kron(gH, gX), kron(gZ, gH)),
+  kron(matrixMultiply(gH, gZ), matrixMultiply(gX, gH)),
 )
 check("shape of a tensor product", shape(kron(gI, kron(gX, gH))), (8, 8))
 
@@ -183,7 +181,11 @@ check("Bell probabilities", probabilities(bell), [1 / 2, 0, 0, 1 / 2])
 check("Bell state is normalized", inner(bell, bell), 1)
 // The circuit unitary equals CNOT (H x I), the matrix form, exactly.
 let cnot = [[1, 0, 0, 0], [0, 0, 0, 1], [0, 0, 1, 0], [0, 1, 0, 0]]
-check("Bell circuit unitary", unitaryOf(bellQc), mmul(cnot, kron(gI, gH)))
+check(
+  "Bell circuit unitary",
+  unitaryOf(bellQc),
+  matrixMultiply(cnot, kron(gI, gH)),
+)
 
 let ghzQc = newCircuit(3)
 h(ghzQc, 0)
@@ -198,7 +200,7 @@ check("the object holds three gates", length(ghzQc.ops), 3)
 
 /// |psi><psi|
 densityOf(psi: list) = [[a * conjugate(b) for b in psi] for a in psi]
-purity(rho) = trace(mmul(rho, rho))
+purity(rho) = trace(matrixMultiply(rho, rho))
 
 /// Trace out one qubit of an n-qubit density matrix.
 function partialTrace(rho: list, n: integer, q: integer) -> list {
@@ -391,7 +393,12 @@ dft(dim: integer) = [
 
 let u3 = unitaryOf(qft(3))
 checkClose("QFT circuit equals the DFT matrix", u3, dft(8), 1e-12)
-checkClose("QFT is unitary", mmul(dagger(u3), u3), identityMatrix(8), 1e-12)
+checkClose(
+  "QFT is unitary",
+  matrixMultiply(conjugateTranspose(u3), u3),
+  identityMatrix(8),
+  1e-12,
+)
 
 /// Phase estimation of U = P(2 pi phase) on its eigenstate |1>, with t
 /// counting qubits: the counting register before the inverse QFT holds
@@ -399,7 +406,7 @@ checkClose("QFT is unitary", mmul(dagger(u3), u3), identityMatrix(8), 1e-12)
 function phaseEstimate(t: integer, phase) -> list {
   let dim = 2^t
   let reg = [exp(2 * pi * i * phase * k) / sqrt(dim) for k in 0..dim - 1]
-  probabilities(applyMatrix(dagger(dft(dim)), reg))
+  probabilities(applyMatrix(conjugateTranspose(dft(dim)), reg))
 }
 // An exact phase 5/8 is read with certainty as 101.
 let pe = phaseEstimate(3, 5 / 8)
@@ -431,10 +438,15 @@ function kraus(ch: channel) -> list {
   }
 }
 
-applyChannel(ch: channel, rho: list) =
-  sum(map(k => mmul(mmul(k, rho), dagger(k)), kraus(ch)))
+applyChannel(ch: channel, rho: list) = sum(
+  map(
+    k => matrixMultiply(matrixMultiply(k, rho), conjugateTranspose(k)),
+    kraus(ch),
+  )
+)
 /// sum K^dagger K, which is I for a trace-preserving channel.
-completeness(ch: channel) = sum(map(k => mmul(dagger(k), k), kraus(ch)))
+completeness(ch: channel) =
+  sum(map(k => matrixMultiply(conjugateTranspose(k), k), kraus(ch)))
 
 let plus = densityOf([r2, r2])
 check(
@@ -555,7 +567,11 @@ blochOf(psi: list) =
   simplify(re([expect(gX, psi), expect(gY, psi), expect(gZ, psi)]))
 /// The Bloch vector of a density matrix: r_k = tr(rho sigma_k).
 blochOfRho(rho: list) = simplify(
-  re([trace(mmul(rho, gX)), trace(mmul(rho, gY)), trace(mmul(rho, gZ))])
+  re([
+    trace(matrixMultiply(rho, gX)),
+    trace(matrixMultiply(rho, gY)),
+    trace(matrixMultiply(rho, gZ)),
+  ])
 )
 
 check("|0> is the north pole", blochOf([1, 0]), [0, 0, 1])

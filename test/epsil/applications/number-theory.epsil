@@ -488,9 +488,7 @@ let mu = multiplicative((p, e) => -1 if e == 1 else 0)
 let sigma = multiplicative((p, e) => (p^(e + 1) - 1) / (p - 1))
 
 /// (f * g)(n) = sum over d | n of f(d) g(n / d).
-// workaround (CE-3150): with `divisors(n) |> map(d => f(d) * g(n / d), _)`, the `_` of
-// the pipeline inside `multiplicative` reads this pipeline's value
-dirichlet(f, g) = n => sum(map(d => f(d) * g(n / d), divisors(n)))
+dirichlet(f, g) = n => divisors(n) |> map(d => f(d) * g(n / d), _) |> sum
 
 check("phi, sigma, mu", (phi(36), sigma(28), mu(30), mu(12)), (12, 56, -1, 0))
 // SymPy: sum totient(1..200) = 12232, Mertens M(200) = -8, sum sigma(1..200) = 33044
@@ -706,9 +704,7 @@ check("Lagrange", cardinality(E97) % pointOrder(E97, P), 0)
 type alias rsaKey = record{n: integer, e: integer, d: integer}
 
 function rsaKeyFromPrimes(p: integer, q: integer, e: integer) -> rsaKey {
-  // workaround (CE-3154): with inverseMod (which has a RuntimeError branch) the field
-  // d is typed `never` when the key reaches a function literal
-  {n: p * q, e, d: modularInverse(e, (p - 1) * (q - 1))}
+  {n: p * q, e, d: inverseMod(e, (p - 1) * (q - 1))}
 }
 
 encrypt(k: rsaKey, m: integer) = powerMod(m, k.e, k.n)

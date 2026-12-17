@@ -164,8 +164,7 @@ function readItems(
       let sym = stringJoin(cs[j..(k - 1)])
       let n = 1
       (n, j) := readCount(cs, k, 1)
-      // workaround (CE-3086): {[sym]: 1} is typed dictionary<any>
-      acc[sym] = (acc[sym] ?? 0) + n
+      acc = addInto(acc, {[sym]: 1}, n)
     } else if c == "(" or c == "[" {
       let inner: composition = {}
       (inner, j) := readItems(cs, j + 1)
@@ -690,11 +689,9 @@ capacity(s: subshell) = 2 * (2 * s.l + 1)
 label(s: subshell) = "{s.n}{letters[s.l + 1]}"
 
 // Madelung (n + l, then n) filling order up to 7p.
-// workaround (CE-3084): a comparator `(a.n + a.l, a.n) < (b.n + b.l, b.n)` is
-// undecided on tuples and `sort` then keeps the input order; sort by a key.
 let madelung = sort(
   [subshell(n, l) for n in 1..7, l in 0..min(n - 1, 3)],
-  s => 10 * (s.n + s.l) + s.n,
+  s => (s.n + s.l, s.n),
 )
 
 // Ground-state exceptions in the first five periods (NIST ASD), as moves of

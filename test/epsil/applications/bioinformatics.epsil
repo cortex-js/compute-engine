@@ -609,10 +609,7 @@ function upgma(names: list<string>, dist: list<list<number>>) -> string {
   let cl: list<cluster> = map(nm => ({newick: nm, size: 1, height: 0}), names)
   let D = dist
   while length(cl) > 1 {
-    // workaround (CE-3088): destructuring the call directly reads `D` as
-    // uninitialized inside the function literal
-    let pair = argMinPair(length(cl), (a, b) => D[a][b])
-    let (i, j) = pair
+    let (i, j) = argMinPair(length(cl), (a, b) => D[a][b])
     let h = D[i][j] / 2
     let (ci, cj) = (cl[i], cl[j])
     let merged = {
@@ -640,8 +637,7 @@ function neighborJoining(
   while length(cl) > 3 {
     let n = length(cl)
     let r = map(sum, D)
-    let pair = argMinPair(n, (a, b) => (n - 2) * D[a][b] - r[a] - r[b])
-    let (i, j) = pair // workaround (CE-3088)
+    let (i, j) = argMinPair(n, (a, b) => (n - 2) * D[a][b] - r[a] - r[b])
     let di = D[i][j] / 2 + (r[i] - r[j]) / (2 * (n - 2))
     let dj = D[i][j] - di
     let keep = [k for k in 1..n if k != i and k != j]
