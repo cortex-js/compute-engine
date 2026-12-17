@@ -2937,6 +2937,12 @@ the interval and the bigint modes decline such an input. With
 `[[1, 4], [2, 5], [3, 6]]`, `MatrixMultiply(M, Transpose(M))` gives
 `[[14, 32], [32, 77]]`, `Map(r ↦ Sum(r), M)` gives `[6, 15]` and
 `Length(M)` gives 2.
+
+On JavaScript, `Dot` of two real matrices uses the same product and
+inner dimension check as `MatrixMultiply`. With the same `M`,
+`Dot(M, [[1], [0], [2]])` gives `[[7], [16]]`. Lists of points still
+pair their elements. For a matrix and a vector use `MatrixMultiply`.
+
 `Transpose`, `ConjugateTranspose`, `MatrixMultiply`, `Trace`, `Rank` and
 `Shape` then compile: `Shape(M)` gives `(2, 3)` (`run()` returns `[2, 3]`)
 and `Rank(M)` gives 2, also for a list of rank 2 whose number of rows is

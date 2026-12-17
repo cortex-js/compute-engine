@@ -387,6 +387,10 @@
   unchanged. This lets the polynomial example compile the rows of its
   Sylvester matrix.
 
+- **JavaScript compiles `Dot` of two real matrices.** The product keeps
+  both dimensions, including a single output column. Two lists of points
+  still give one inner product per pair.
+
 - **JavaScript can format binary digits.** For integers `m` and `k`,
   `String(floor(m / 2^k) % 2)` compiles. This lets the circuit example
   build a bit string and check it against a pattern containing dashes.

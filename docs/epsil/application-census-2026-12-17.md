@@ -1,5 +1,79 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at 7e59f0067 · Controllability matrix
+
+The [paired audit](#reproduction-and-exceptions) used frozen copies of
+all 26 programs under the box lock. Starting loads were 4.5/5.7/8.1 and
+6.1/9.6/10.9 on 18 cores. The baseline includes the change to
+`data-structures` in CE-3344. All 734 application calls retained their
+ledger ordinals and hashes.
+
+| Application calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 215 | 216 |
+| Closed declines | 519 | 518 |
+| Typed compilations | 108 | 108 |
+| Automatic matches | 196 | 197 |
+| Skipped comparisons | 13 | 13 |
+| Comparison flags | 6 | 6 |
+
+The closed `ctrb` call compiled without free symbols. Its typed wrapper
+still declines on an input of type `ss`. The caller `acker` still stops at
+a nonnumeric term of its sum. Another 170 matches would cover half the
+application calls.
+
+All 790 calls paired, including 56 helpers. All 26 program results and
+logs matched byte for byte, including 1,594 passing checks, the chemistry
+failure (CE-3226) and the orbital assertions (CE-3378). The six comparison
+flags were unchanged. Chemistry called `channel` 1,885 and 1,919 times
+with the same selected call and result.
+
+### Checking the controllability matrix
+
+Entry 3 of `ctrb` has the same argument hash as the [ledger](application-census-2026-12-17.tsv).
+The captured `ss` holds A = [[0, 1, 0], [0, 0, 1], [0, −5, −6]],
+B = [[0], [0], [1]] and C = [[1, 0, 0]]. The state transition maps
+(x, y, z) to (y, z, −5y − 6z). Applying it twice from the column B
+gives AB = (0, 1, −6) and A²B = (1, −6, 31). Thus the columns form
+
+```text
+ 0   0   1
+ 0   1  -6
+ 1  -6  31
+```
+
+Expanding along the first row gives determinant −1 and hence rank 3.
+Both consumers and the matrix itself agreed with the interpreter with
+constant folding on and off.
+
+A scratch control changing only `Dot` to `MatrixMultiply` already gave
+these results. The compiler now passes the original two matrix values
+to the same product code. This preserves the column axis before
+`Flatten` and the order of effects in the operands. A list of points
+also has rank two but carries a tuple mark. Two such lists still give
+one inner product per pair.
+
+### Joint opportunities after ctrb
+
+Of the [previous controls](#joint-opportunities-after-bit-formatting),
+B (boolean cells) and L (stable lazy reads) remain. Neither by itself
+covers a call. Together they could cover `sieve`, one call with 318.37 ms
+of baseline interpreter self time. This exhausts the earlier controls,
+so ranking more changes needs a fresh look at the remaining declines.
+
+One other closed diagnostic moved. In `statistics/ols`, `Dot(Xt, X)`
+now compiles and `Dot(Xt, ys)` reaches a vector on the right. With the
+same argument hash, using `MatrixMultiply` in a scratch control reaches
+`xtxInv[j, j]`. Changing that read alone to `xtxInv[j][j]` still leaves
+the product. Together the two controls compile and give the three
+reference coefficients within 1e-12. This suggests another pair of
+changes for one call. Neither earns credit here.
+
+The candidate has 223 distinct decline message suffixes. The largest
+groups are unsupported boxed values (74, including 68 objects), function
+values (29) and a scalar where a list is required (15). These counts
+identify first blockers only.
+
 ## Follow-up at fb5d19048 · Binary digits
 
 The [paired audit](#reproduction-and-exceptions) used the same frozen

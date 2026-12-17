@@ -317,7 +317,11 @@ const SLICES = new Set(['Drop', 'Take', 'Rest', 'Most', 'Reverse']);
 const CHUNK_ROWS =
   'the rows of a `Chunk` or a `Partition` read as a list (the result of the program only)';
 
-export function listLowering(cx: Lowering, sums: boolean) {
+export function listLowering(
+  cx: Lowering,
+  sums: boolean,
+  matrixProduct?: (e: Fn, a: V, c: V) => V
+) {
   const { b, type } = cx;
   const op = (name: string) => rowOfOp(cx.rows, name)!.row;
   const integer = (n: number) => b.constant(n, 'integer');
@@ -2303,12 +2307,16 @@ export function listLowering(cx: Lowering, sums: boolean) {
       const t = type(w);
       if (!isSubLane(t.lane, 'real')) return undefined;
       if (t.shape.length === 1) return 'vector';
-      return t.shape.length === 2 && cx.tuples.get(w) === 1
-        ? 'points'
-        : undefined;
+      if (t.shape.length !== 2) return undefined;
+      // Lists of points broadcast pairwise. A tuple of lists is neither
+      // a list of points nor a matrix, even when all widths agree.
+      if (!cx.tuples.has(w)) return 'matrix';
+      return cx.tuples.get(w) === 1 ? 'points' : undefined;
     };
     const [ku, kv] = [kind(u), kind(v)];
-    if (ku === undefined || kv === undefined)
+    if (matrixProduct && ku === 'matrix' && kv === 'matrix')
+      return matrixProduct(e, u, v);
+    if (!ku || !kv || ku === 'matrix' || kv === 'matrix')
       decline(
         e,
         '`Dot` of other than vectors, points or lists of points of real numbers'

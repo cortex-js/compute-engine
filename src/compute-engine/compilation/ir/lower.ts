@@ -10216,7 +10216,11 @@ function lowerOnce(
     tuples,
     bodies,
   };
-  const lists = listLowering(cx, sums);
+  const lists = listLowering(
+    cx,
+    sums,
+    javascript ? (e, a, c): V => matrices.productOf(e, a, c) : undefined
+  );
   const matrices = matrixLowering(cx, lists);
   const data = dataLowering(cx, lists, matrices.kernelMatrix);
   const colors = colorLowering(cx);

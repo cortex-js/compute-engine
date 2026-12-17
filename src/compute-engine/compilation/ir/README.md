@@ -2817,7 +2817,9 @@ interpreter's value for every length, also 0:
 - `Dot(u, v)` of two lists of real numbers or points of one length is the sum
   from 0 of the products of their elements (of two stated lengths that differ it
   declines); of a list of points and a point, or of two lists of points pair by
-  pair, the list of those sums, as the interpreter broadcasts. Two lengths that
+  pair, the list of those sums, as the interpreter broadcasts. On JavaScript
+  two rank-two real operands with no tuple marks go to `productOf()` in
+  `lower-matrices.ts` with both values already lowered. Two lengths that
   are not one value are compared by `agree()` ("Matrices") on JavaScript: the
   sum starts from the value 0 of the check, and a stated length beside a
   run-time one keeps the sum written out (`Dot(L, List(1, 2, 3))`). Out of a

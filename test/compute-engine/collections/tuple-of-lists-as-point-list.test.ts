@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { compile } from '../../../src/compute-engine/compilation/compile-expression';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { compile } from '../../../src/compute-engine/compilation/compile-expression.js';
 
 /**
  * A parenthesized list `(…)` with a LIST coordinate is a LIST OF POINTS (the Desmos reading,
@@ -739,12 +739,6 @@ describe('A parameter with no declared type called with a list of points maps ov
   // `k := P ↦ |P − (4, 0)|` at `(x, y)` with `x = [1, 2]`, `y = 3` is
   // `[|(1, 3) − (4, 0)|, |(2, 3) − (4, 0)|]`. The compiled JavaScript maps
   // the call over the points and calls the definition of `k` for one point.
-  const expected = [4.242640687119285, 3.605551275463989];
-  const ROUTES: [string, (ce: ComputeEngine) => any][] = [
-    ['LaTeX (x, y)', (ce) => ce.parse('k\\left(\\left(x,y\\right)\\right)')],
-    ['PointList(x, y)', (ce) => ce.box(['k', ['PointList', 'x', 'y']])],
-  ];
-
   /** `k` assigned `P ↦ |P − (4, 0)|`, declared with `signature` when there
    * is one; `x`, `y` declared, and assigned when `valued`. */
   function untypedEngine(
@@ -934,8 +928,8 @@ describe('A list of points at a parameter that also admits a matrix', () => {
   // `list<tuple> | matrix | tuple | vector`. The interpreter binds a list of
   // points whole, and `Dot` of a list of points pairs the points. On
   // JavaScript a list of points and a matrix are both arrays of arrays: the
-  // definition is lowered for the type of the argument at the call, a list
-  // of points compiles, and a matrix declines.
+  // definition is lowered for the type of the argument at the call, so
+  // the same function can pair points or square a matrix.
   function dotEngine(valued: boolean): ComputeEngine {
     const ce = new ComputeEngine();
     ce.assign('k', ce.parse('P\\mapsto\\operatorname{Dot}(P, P)'));
@@ -965,14 +959,19 @@ describe('A list of points at a parameter that also admits a matrix', () => {
     expect(r.run!({ x: [1, 2], y: 3 } as any)).toEqual([10, 13]);
   });
 
-  test('the compiled call of a matrix declines', () => {
+  test('the same function squares a matrix', () => {
     const ce = dotEngine(false);
     ce.declare('M', 'matrix<real^(2x2)>');
-    expect(() =>
-      compile(ce.box(['k', 'M']), { to: 'javascript', fallback: false } as any)
-    ).toThrow(/`Dot` of other than vectors, points or lists of points/);
+    const call = ce.box(['k', 'M']);
+    const js = compile(call, { to: 'javascript', fallback: false });
+    const M = [[1, 2], [3, 4]];
+    ce.assign('M', ce.box(['List', ['List', 1, 2], ['List', 3, 4]]));
+    const rows = [...call.evaluate().each()].map((r) =>
+      [...r.each()].map((x) => x.re)
+    );
+    expect(rows).toEqual([[7, 10], [15, 22]]);
+    expect(js.run!({ M })).toEqual(rows);
   });
-
 });
 
 describe('Arithmetic over a MathJSON Tuple with a list coordinate is typed error', () => {

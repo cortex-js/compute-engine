@@ -544,13 +544,23 @@ export function matrixLowering(
         a = cx.asMatrix(e, kernel(e, a))!;
       }
     }
+    return productOf(e, a, c);
+  };
+
+  /** The operands have already been lowered, including for matrix Dot. */
+  const productOf = (e: Fn, a: V, c: V): V => {
     const [sa, sc] = [type(a).shape, type(c).shape];
     if (sa.length === 0 || sc.length === 0)
       decline(e, '`MatrixMultiply` of a scalar');
     const [ka, kc] = [length(sa[sa.length - 1]), length(sc[0])];
     const [ca, cc] = [cx.constant(ka), cx.constant(kc)];
     if (ca !== undefined && cc !== undefined && ca !== cc)
-      decline(e, '`MatrixMultiply` of operands of two inner lengths');
+      decline(
+        e,
+        e.operator === 'Dot'
+          ? '`Dot` of matrices of two inner lengths'
+          : '`MatrixMultiply` of operands of two inner lengths'
+      );
     // A constant inner length, when there is one, so that a short sum is
     // written out.
     const k = ca !== undefined ? ka : kc;
@@ -927,5 +937,5 @@ export function matrixLowering(
     return cx.apply(e, op('mpower'), [m, exponent(e)]);
   };
 
-  return { matrix, decomposition, elementwise, kernelMatrix };
+  return { matrix, productOf, decomposition, elementwise, kernelMatrix };
 }
