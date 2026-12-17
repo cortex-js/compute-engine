@@ -74,7 +74,9 @@ import {
   bigSkewness,
   bigVariance,
   correlation,
+  countInBins,
   covariance,
+  equalBinEdges,
   interquartileRange,
   kurtosis,
   mean,
@@ -88,6 +90,7 @@ import {
   standardDeviation,
   variance,
 } from '../numerics/statistics.js';
+import { MAX_FIT_DEGREE } from '../numerics/polynomial-fit.js';
 import type {
   Expression,
   OperandDescriptor,
@@ -250,16 +253,6 @@ function computeBinning(
     };
   if (data.length === 0) return undefined;
 
-  // A loop, not `Math.min(...data)`: a spread passes every element as a
-  // call argument, and a data list of a few hundred thousand values
-  // overflows the call stack that way.
-  let min = Infinity;
-  let max = -Infinity;
-  for (const v of data) {
-    if (v < min) min = v;
-    if (v > max) max = v;
-  }
-
   let binEdges: number[];
   if (binsArg.isCollection) {
     const edges = [...binsArg.each()];
@@ -292,31 +285,11 @@ function computeBinning(
     if (!isNumber(binsArg) || binsArg.isInteger !== true) return undefined;
     const binCount = toInteger(binsArg);
     if (binCount === null || binCount <= 0) return undefined;
-    const binWidth = (max - min) / binCount;
-    // The last edge is the maximum itself, not `min + binCount * binWidth`:
-    // that sum is rounded and can fall below the maximum, and the closed last
-    // bin then fails to hold it (`Histogram` of 20 values from 2.4 to 15.2
-    // with 5 bins counted 19 values).
-    binEdges = Array.from({ length: binCount + 1 }, (_, i) =>
-      i === binCount ? max : min + i * binWidth
-    );
+    binEdges = equalBinEdges(data, binCount);
   }
   if (binEdges.length < 2) return undefined;
 
-  const counts = Array(binEdges.length - 1).fill(0);
-  const lastBin = binEdges.length - 2;
-  for (const x of data) {
-    for (let i = 0; i <= lastBin; i++) {
-      const inBin =
-        x >= binEdges[i] &&
-        (x < binEdges[i + 1] || (i === lastBin && x <= binEdges[i + 1]));
-      if (inBin) {
-        counts[i]++;
-        break;
-      }
-    }
-  }
-  return { binEdges, counts };
+  return { binEdges, counts: countInBins(data, binEdges) };
 }
 
 /** Data whose every element is a proven finite real. */
@@ -3539,8 +3512,6 @@ function exactCorrelation(
 // Least-squares fitting.
 //
 
-const MAX_FIT_DEGREE = 12;
-
 /**
  * Parse the regression argument list: an optional trailing variable symbol,
  * an optional trailing integer degree (for `PolynomialFit`), and the data as
@@ -3749,6 +3720,11 @@ function fitCoefficients(
   const X = exact ? xs : xs.map((x) => ce.number(realProjection(x)));
   const Y = exact ? ys : ys.map((y) => ce.number(realProjection(y)));
 
+  // Fewer distinct abscissas than coefficients determine no polynomial. With
+  // floats the pivot that should be 0 can be a rounding error, which would
+  // give arbitrary coefficients.
+  if (!exact && new Set(xs.map(realProjection)).size <= degree) return null;
+
   // Powers x_i^j for j = 0 … 2·degree.
   const maxPow = 2 * degree;
   const powers: Expression[][] = X.map((x) => {
@@ -3780,7 +3756,10 @@ function fitCoefficients(
     );
   }
 
-  return gaussSolve(ce, A, b);
+  const coeffs = gaussSolve(ce, A, b);
+  // A float that is an integer is an exact number, so the arithmetic of
+  // integer data is exact under `.N()` too.
+  return numericApproximation ? (coeffs?.map((c) => c.N()) ?? null) : coeffs;
 }
 
 /**

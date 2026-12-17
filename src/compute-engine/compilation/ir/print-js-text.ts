@@ -120,13 +120,14 @@ export const SUMS = {
 };
 
 /** A region of an empty body whose list is the array that the runtime
- *  helper `f` returns for the operands, and whose count is its length. */
+ *  helper `f` returns for the operands, and whose count is its length,
+ *  spelled by `count`. */
 export const helperList =
-  (f: string): RegionSpelling =>
+  (f: string, count = (n: string) => n): RegionSpelling =>
   ({ outs: [c, out], args }) => ({
     open: [
       `const ${out} = _SYS.${f}(${args.join(', ')});`,
-      `const ${c} = ${out}.length;`,
+      `const ${c} = ${count(`${out}.length`)};`,
     ],
     close: () => [],
   });

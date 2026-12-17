@@ -28,6 +28,7 @@ list literal.
 | `lower-calculus.ts`            | Integrals, quadrature and numerical derivatives                                                   |                                          |
 | `lower-functions.ts`           | User functions by definition, signatures, the fixed point of their effects                        |                                          |
 | `lower-matrices.ts`            | The matrix operators ("Matrices"): builds of the elements, or a kernel of the runtime             |                                          |
+| `lower-data.ts`                | The operators of a data set ("Data"): the differences, quantiles, fits and bins                   |                                          |
 | `lower-arrays.ts`              | The mutable arrays ("Arrays"): the cells, the store, `Swap`, `ArrayFrom`, the names that hold one |                                          |
 | `lower-context.ts`             | The types the lowering files share; `Decline`                                                     |                                          |
 | `ir.ts`                        | Types, instructions, functions, the builder, the def-use index                                    | Know a target                            |
@@ -967,7 +968,8 @@ are the count of the clusters and the list of that length, so
 region `text.scalars` (`_SYS.tscalars`, a list of integers), of the same form; a
 `RegExp` separator declines. `IntegerDigits(n)`, `IntegerDigits(n, base)`,
 `Divisors(n)` and `PrimeFactors(n)` of reals are the regions `int.digits`,
-`int.divisors` and `int.primefactors` of that form, JavaScript only (CE-233);
+`int.divisors` and `int.primefactors` of that form, JavaScript only (CE-233), and
+`FactorInteger(n)` of an integer is `int.factors`, whose elements are pairs;
 the helper throws for an operand that is not a safe integer.
 `int.digits.width` calls the same helper with a third operand. It adjusts
 the length before reversing the least-significant-first digits (CE-3258).
@@ -1294,8 +1296,11 @@ is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 `BitXor`, `BitNot` (the `bigint` operators), `BitShiftLeft`, `BitShiftRight`,
 `BitGet`, `BitLength`, `BitRotateLeft`, `BitRotateRight` (`bshiftLeft`,
 `bshiftRight`, `bbitGet`, `bbitLength`, `brotateLeft`, `brotateRight`), the
-comparisons, `And`, `Or`,
-`Not`, `If`,
+tests of integers `IsPrime`, `IsComposite`, `IsSquare`, `IsTriangular`,
+`Divides`, `Congruent` (`bisPrime`, `bisComposite`, `bisSquare`,
+`bisTriangular`, `bdivides`, `bcongruent`), `IsOdd` and `IsEven`, the exact
+functions of integers (below), `FromDigits` (`bfromDigits`), the comparisons, `And`, `Or`,
+`Not` (and the connectives made of them), `If`,
 `Which`, `Block`, `Sum` and `Product` with integer bounds, `List`, `Range`,
 `Length`, `At` (`bat`), `Sort` (`bsort`), `Map`, `Filter`, `Reduce`, `ReplaceAt`
 (`bwix`), `Loop`, user functions with integer parameters (declared, as
@@ -1317,6 +1322,20 @@ and `invariants` an operation out of a loop of no pass; the folds of the rows
 compute with doubles, and the lowering has folded the closed nodes exactly
 already. `cse` reads a value that dominates its use, and `strength` rewrites the
 real `pow` and the exact identities `x * 1` and `x / 1`.
+
+The exact functions of integers are the functions of
+`numerics/integer-functions.ts`, which the interpreter calls too:
+`IntegerSqrt`, `Totient`, `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Sigma0`,
+`Sigma1`, `NextPrime`, `LucasL`, `CatalanNumber`, `Subfactorial`, `BellNumber`,
+`NPartition`, `Stirling`, `Eulerian`, `JacobiSymbol`, `PowerMod`,
+`ModularInverse` and `DigitSum` (`INTEGER_FUNCTIONS`, `_SYS.bint`), and the
+lists `FactorInteger`, `PrimeFactors`, `Divisors` and `IntegerDigits`
+(`INTEGER_LISTS`, `_SYS.blist`). Where the interpreter leaves the call
+unevaluated, a result too large to compute included, the value is the pole
+`NaN`. On doubles, the ones with no kernel of their own call the same function
+(`exactly()` of `javascript-runtime.ts`): the operands must be in the safe range,
+and the result is the nearest double. `FactorInteger` is the region
+`int.factors`, a list of pairs.
 
 Declined, each with its cause: a real or complex value anywhere (an input that
 is not of a subtype of `integer`, a real literal, `Pi`, a row with no integer
@@ -2899,6 +2918,36 @@ list out (`DeleteAt(L, 2)`, `Slice(L, 2, -1)` of `L: list<real^6>`); the
 interval mode declines all of them but `Identity` and `ApplyWhole`
 (`<head> on interval-js`).
 
+### Data
+
+`Differences(L)` of a list of real numbers is a build of `max(0, n - 1)`
+subtractions, on every target and in the `bigint` mode. The other operators of
+`lower-data.ts` are kernels, on JavaScript only:
+
+- `Quantile(L, p)` sorts the list once (`sort`) and reads each probability, a
+  number or a list of them, with `quantile`. It is NaN for no element, a NaN
+  element or a `p` out of range. A distribution declines.
+- `LinearRegression(L, M)` and `PolynomialFit(L, M, d)`, or of one list of
+  pairs, are the kernel `rows.fit` (`polynomialFit()` of
+  `numerics/polynomial-fit.ts`): Householder reflections on the powers of the
+  centered and scaled abscissas. The interpreter solves the normal equations at
+  the working precision, which doubles cannot carry. They lose digits at a high
+  degree, or for abscissas far from 0, so for decimal data the interpreter's
+  value can be the less exact of the two (CE-3380). At such abscissas the terms
+  of the polynomial cancel: its values are those of the fit, but a coefficient
+  can have few correct digits. The form with a variable declines: the
+  interpreter refuses a variable that has a value.
+- `BinCounts(L, b)` and `Histogram(L, b)`, of a number of bins or a list of
+  edges, are the kernels `rows.edges` and `rows.bins`, shared with the
+  interpreter (`numerics/statistics.ts`).
+
+A kernel with a list for a value gives it as the one row of a matrix
+(`kernelMatrix()`), so its length is stated when the degree or the number of
+bins is a constant, and is a value of the program otherwise. It throws a
+`RangeError` where the interpreter gives an error or leaves the call
+unevaluated: too few points or distinct abscissas, lists of two lengths, a
+degree out of 0 to 12, no data, a datum that is not finite, a count below 1.
+
 In the interval mode every list operator of the first list above compiles except
 `Median`, `Sort`, `Ordering`, `Unique`, `Any`, `All`, `Contains`, `IndexOf` and
 the statistics of `statistic()` (`Mode`, `Quartiles`, ..., `Correlation`), which
@@ -3378,7 +3427,9 @@ The memo is keyed by the structure of a node: the operator, the definition that
 a name or a head resolves to, the kind and value of a number and the operands,
 so a sub-expression that the source writes several times as separate nodes is
 lowered once per region; a node of another kind is equal only to itself. The
-operands of `And`, `Or` and a chain are lowered lazily, in arms; the `hoist`
+operands of `And`, `Or` and a chain are lowered lazily, in arms, and so are those
+of `Nand`, `Nor` and `Implies`, which are made of them (`connective()`, with
+`Xor` and `Equivalent`, which read every operand); the `hoist`
 pass makes a speculatable arm a plain `and` or `or` (not in the interval mode).
 With the checks on (above), after each pass a check compares the sequence of
 effectful instructions (operation, operands, results and region); the same check

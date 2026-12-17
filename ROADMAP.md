@@ -793,9 +793,8 @@ that #503 needs these shapes, else drop as declines.
 
 - **CE-715.2** (medium) A rational `Range`/`Sum`/`Product` bound
   (`Sum(i, i = 1..n/2)` is `3` at `n = 5`).
-- **CE-715.3** (high) Integer-typed heads not on the allow-list (`DigitSum`,
-  `IntegerDigits`, `IndexOf`), boolean heads other than the comparisons and
-  `IsPrime` (`IsEven`), and every string head, `String` included: the
+- **CE-715.3** (high) Integer-typed heads that the mode does not spell
+  (`NthPrime`, `IndexOf`), and every string head, `String` included: the
   interpreter prints `String(n^2)` at `n = 10^15` as `"1e+30"`, and the
   JavaScript `String` of a `bigint` prints all the digits, so `String` needs a
   helper that prints as the interpreter does.

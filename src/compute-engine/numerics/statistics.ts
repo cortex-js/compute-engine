@@ -818,3 +818,74 @@ export function bigInterquartileRange(
   const [q1, , q3] = bigQuartiles(values, prec);
   return q3.sub(q1, prec);
 }
+
+/**
+ * The quantile at `p`, from 0 to 1, of the numbers `sorted`, in ascending
+ * order with any `NaN` last: the linear interpolation between the order
+ * statistics around the rank `(n − 1)p`, method 7 of Hyndman and Fan.
+ * `NaN` for no number, for a `NaN`, and for a `p` out of range.
+ */
+export function quantileOfSorted(sorted: ArrayLike<number>, p: number): number {
+  const n = sorted.length;
+  if (n === 0 || !(p >= 0 && p <= 1) || Number.isNaN(sorted[n - 1])) return NaN;
+  const h = (n - 1) * p;
+  const k = Math.floor(h);
+  const [a, b] = [sorted[k], sorted[k + 1]];
+  // At an order statistic the datum is the answer, also next to an infinity.
+  if (h === k || a === b) return a;
+  // Between −∞ and +∞ the interpolation has no value.
+  if (!Number.isFinite(a)) return b === Infinity ? NaN : a;
+  return a + (h - k) * (b - a);
+}
+
+/**
+ * The `count + 1` edges of `count` bins of equal width from the least to the
+ * greatest number of `data`, which has one at least.
+ */
+export function equalBinEdges(
+  data: ArrayLike<number>,
+  count: number
+): number[] {
+  // A loop, not `Math.min(...data)`: a spread passes every element as a
+  // call argument, and a data list of a few hundred thousand values
+  // overflows the call stack that way.
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = 0; i < data.length; i++) {
+    if (data[i] < min) min = data[i];
+    if (data[i] > max) max = data[i];
+  }
+  const width = (max - min) / count;
+  // The last edge is the maximum itself, not `min + count * width`: that sum
+  // is rounded and can fall below the maximum, and the closed last bin then
+  // fails to hold it (`Histogram` of 20 values from 2.4 to 15.2 with 5 bins
+  // counted 19 values).
+  return Array.from({ length: count + 1 }, (_, i) =>
+    i === count ? max : min + i * width
+  );
+}
+
+/**
+ * The number of elements of `data` in each bin between two edges that follow
+ * each other. A bin holds its lower edge, and the last one its upper edge
+ * too; an element is counted in the first bin that holds it.
+ */
+export function countInBins(
+  data: ArrayLike<number>,
+  edges: ArrayLike<number>
+): number[] {
+  const bins = edges.length - 1;
+  const counts: number[] = new Array(bins).fill(0);
+  for (let j = 0; j < data.length; j++) {
+    const x = data[j];
+    for (let i = 0; i < bins; i++)
+      if (
+        x >= edges[i] &&
+        (x < edges[i + 1] || (i === bins - 1 && x <= edges[i + 1]))
+      ) {
+        counts[i] += 1;
+        break;
+      }
+  }
+  return counts;
+}

@@ -278,6 +278,7 @@ import {
   MATRIX_HEADS,
   matrixLowering,
 } from './lower-matrices.js';
+import { DATA_HEADS, dataLowering } from './lower-data.js';
 import { matchLowering } from './lower-match.js';
 import { protocolLowering } from './lower-protocols.js';
 import {
@@ -310,6 +311,12 @@ const UNTYPED_PARAMETER: DeclineReason = {
 const CONSTRUCTS = new Set([
   'If',
   'Which',
+  // The other connectives, made of `And`, `Or` and `Not` (`connective()`).
+  'Xor',
+  'Equivalent',
+  'Nand',
+  'Nor',
+  'Implies',
   'Block',
   'Declare',
   'Assign',
@@ -397,6 +404,7 @@ const CONSTRUCTS = new Set([
   'ContainsSequence',
   // The matrix operators (`matrices.matrix()`, `decomposition()`).
   ...MATRIX_HEADS,
+  ...DATA_HEADS,
   ...DECOMPOSITION_HEADS,
 ]);
 /** The heads of a body of draws over literals that a held value folds
@@ -2136,6 +2144,16 @@ function lowerOnce(
     );
   };
 
+  /** The booleans `x` and `y` both hold, or neither does. It threads over
+   *  a list of booleans, as `And`, `Or` and `Not` do. */
+  const sameTruth = (node: Expression, x: V, y: V): V => {
+    const not = (v: V) => apply(node, 'Not', [v]);
+    return apply(node, 'Or', [
+      apply(node, 'And', [x, y]),
+      apply(node, 'And', [not(x), not(y)]),
+    ]);
+  };
+
   /** `Equal(x, y)` of two booleans, and of two lists or two tuples of real
    *  numbers, which the row of `Equal` does not compare; `undefined` for
    *  any other pair, which `apply()` gives to the row or declines.
@@ -2192,11 +2210,7 @@ function lowerOnce(
         tuples.has(y)
       )
         return undefined;
-      const not = (v: V) => apply(node, 'Not', [v]);
-      return apply(node, 'Or', [
-        apply(node, 'And', [x, y]),
-        apply(node, 'And', [not(x), not(y)]),
-      ]);
+      return sameTruth(node, x, y);
     }
     if (
       !isFunction(node) ||
@@ -4007,6 +4021,7 @@ function lowerOnce(
       case 'IntegerDigits':
       case 'Divisors':
       case 'PrimeFactors':
+      case 'FactorInteger':
         return integerList(e, cx);
       case 'FromDigits':
         return fromDigits(e, cx);
@@ -4282,6 +4297,13 @@ function lowerOnce(
       case 'ZeroMatrix':
       case 'OnesMatrix':
         return matrices.matrix(e);
+      case 'Differences':
+      case 'Quantile':
+      case 'LinearRegression':
+      case 'PolynomialFit':
+      case 'BinCounts':
+      case 'Histogram':
+        return data(e);
       // A tuple of matrices. A pattern (`destructure()`) and a read at a
       // constant index (`part()`) take the factors without the tuple.
       case 'LUDecomposition':
@@ -4965,6 +4987,12 @@ function lowerOnce(
         );
         return apply(e, e.operator, [c, b.constant(0, 'integer')]);
       }
+      case 'Xor':
+      case 'Equivalent':
+      case 'Nand':
+      case 'Nor':
+      case 'Implies':
+        return connective(e);
       // `KroneckerDelta(a, b)` of two numbers or two strings is
       // `Boole(a = b)`, and
       // `KroneckerDelta(n)` is `Boole(n = 0)`: the interpreter's 1 when the
@@ -5513,6 +5541,35 @@ function lowerOnce(
       )!;
     };
     return go(first, 1);
+  };
+
+  /** `Xor`, `Equivalent`, `Nand`, `Nor` and `Implies`, made of `And`, `Or`
+   *  and `Not`. The last three read an operand only when those before it do
+   *  not decide, as the interpreter does; the first two read every operand.
+   *  With a list of booleans, every operand is lowered and the operation
+   *  threads, as `And` does. */
+  const connective = (e: Fn): V => {
+    const h = e.operator;
+    const not = (v: V) => apply(e, 'Not', [v]);
+    const threads = e.ops.some((o) => o.type.matches('list<boolean>'));
+    const operand = (i: number): V => {
+      const v = threads ? value(e.ops[i])! : scalar(e.ops[i]);
+      if (type(v).lane !== 'boolean') decline(e.ops[i], 'not a boolean');
+      return v;
+    };
+    if (!threads && h === 'Implies')
+      return lazily(e, true, not(operand(0)), e.nops, operand);
+    if (!threads && (h === 'Nand' || h === 'Nor'))
+      return not(lazily(e, h === 'Nor', operand(0), e.nops, operand));
+    const before = b.effects;
+    const vs = e.ops.map((_, i) => operand(i));
+    if (threads && b.effects > before)
+      decline(e, `\`${h}\` of a list with an effect`);
+    if (h === 'Implies') return apply(e, 'Or', [not(vs[0]), vs[1]]);
+    if (h === 'Nand') return not(apply(e, 'And', vs));
+    if (h === 'Nor') return not(apply(e, 'Or', vs));
+    if (h === 'Equivalent') return sameTruth(e, vs[0], vs[1]);
+    return vs.reduce((x, y) => not(sameTruth(e, x, y)));
   };
 
   /** The interpreter's value of a sub-expression of the slice's own heads
@@ -9980,6 +10037,7 @@ function lowerOnce(
   };
   const lists = listLowering(cx, sums);
   const matrices = matrixLowering(cx, lists);
+  const data = dataLowering(cx, lists, matrices.kernelMatrix);
   const colors = colorLowering(cx);
   // The target holds records (JavaScript, not the interval or the
   // `bigint` mode).

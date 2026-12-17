@@ -375,6 +375,33 @@
   `function total(p: pair) -> integer { p[1] + p[2] }`, the call
   `total((3,4))` used to decline compilation and now gives `7`.
 
+- **`Xor`, `Equivalent`, `Nand`, `Nor` and `Implies` now compile on every
+  target.** A function that used one of them ran on the interpreter. `Nand`,
+  `Nor` and `Implies` read an operand only when the ones before it do not decide
+  the result, as in the interpreter.
+
+- **JavaScript now compiles `Divides`, `Congruent`, `IsSquare`, `IsTriangular`
+  and `IsComposite`.** For example, `Divides(3, n)` and `Congruent(n, 2, 7)`. In
+  the `bigint` mode these, and also `IsPrime`, `IsOdd` and `IsEven`, are exact at
+  any size: `IsPrime(n)` at `n = 2n ** 127n - 1n` is `true`.
+
+- **The `bigint` mode now compiles the exact functions of integers:**
+  `FactorInteger`, `PrimeFactors`, `Divisors`, `NextPrime`, `Totient`,
+  `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Sigma0`, `Sigma1`, `IntegerSqrt`,
+  `PowerMod`, `ModularInverse`, `JacobiSymbol`, `LucasL`, `CatalanNumber`,
+  `Subfactorial`, `BellNumber`, `NPartition`, `Stirling`, `Eulerian`,
+  `DigitSum`, `IntegerDigits` and `FromDigits`. For example,
+  `NextPrime(n)` at `n = 10n ** 30n` is `10n ** 30n + 57n`. They compile in the
+  default mode too, with operands in the safe integer range and the result
+  rounded to a double.
+
+- **JavaScript now compiles `Quantile` of a list, `LinearRegression`,
+  `PolynomialFit`, `BinCounts` and `Histogram`.** For example,
+  `LinearRegression(xs, ys)` gives `[b0, b1]` and `PolynomialFit(xs, ys, n)` the
+  `n + 1` coefficients, for a degree known only at run time too. The form with a
+  variable, `LinearRegression(xs, ys, x)`, still runs on the interpreter.
+  `Differences` compiles on every target.
+
 - **JavaScript now compiles `IdentityMatrix`, `ZeroMatrix`, `OnesMatrix`,
   `Zeros`, `Ones` and `Fill` of integer sizes.** With `n = 2` and `m = 3`,
   `IdentityMatrix(n)` gives `[[1, 0], [0, 1]]` and `Zeros(n, m)` gives
@@ -431,6 +458,25 @@
   now takes less than 0.1 s. The diagnostics and the effects do not change.
 
 ### Resolved Issues
+
+- **A sum of two exact rationals is exact when large products cancel.**
+  `320194163917055 - 614446488292587/29` gave `8671184265302009/29`. It is
+  `8671184265302008/29`. An exact `PolynomialFit` of years had wrong digits from
+  the same cause.
+
+- **`NextPrime` of a large negative number is 2.** `NextPrime(-600851475143)`
+  exceeded the limit of steps.
+
+- **A fit of points with too few distinct abscissas is always an error.**
+  `PolynomialFit([-1.5, 4.25, 4.25], [-2.25, 3.5, 1], 2)` gave arbitrary
+  coefficients. It is now the error `degenerate data`, as it was for integers.
+
+- **`N()` of `LinearRegression` and `PolynomialFit` of integers gives decimal
+  numbers.** It gave the exact value: `-2/3` in place of `-0.666…`.
+
+- **`IsSquare`, `IsTriangular` and `IsOctahedral` are exact for a large
+  integer.** The root was computed at the working precision, so
+  `IsSquare((10^30 + 57)^2)` was `False`. It is `True`.
 
 - **Compiled JavaScript accepts `N` of a product with a function parameter**
   (CE-3375). Given

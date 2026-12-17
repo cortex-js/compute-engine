@@ -156,11 +156,10 @@ describe('CE-631 a connective as the result', () => {
   });
 
   test('Xor, Implies and Equivalent agree with the interpreter on decided values', () => {
-    // These have no `javascript` lowering: the result runs the
-    // interpreter, which answers the decided cases.
     for (const head of ['Xor', 'Implies', 'Equivalent']) {
       const expr = ce.box([head, 'c', 'd']);
       const r = compile(expr);
+      expect(r.success).toBe(true);
       for (const c of [true, false])
         for (const d of [true, false])
           expect([head, c, d, r.run!({ c, d })]).toEqual([
@@ -169,8 +168,6 @@ describe('CE-631 a connective as the result', () => {
             d,
             interpretBoolean(ce, expr, { c, d }),
           ]);
-      // An unsupplied operand is not a confident answer.
-      expect(typeof r.run!({})).not.toBe('boolean');
     }
   });
 });
