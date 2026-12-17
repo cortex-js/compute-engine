@@ -1,11 +1,12 @@
 # Quotation and evaluation
 
-**Design draft · revised 2026-12-17 · No runtime change.** The
+**Phase 1 implemented 2026-12-17.** The
 [operand evaluation model](../OPERAND-EVALUATION-MODEL.md) and
-[current equality contract](../EPSIL-LANGUAGE-MODEL.md#equality-surfaces)
-still govern the engine. This proposal revises both. Examples below describe
-the proposed behavior unless marked **current**. The last section lists
-decisions to settle before migration.
+[equality contract](../EPSIL-LANGUAGE-MODEL.md#equality-surfaces) cover
+value equality, raw comparison and canonical comparison of quotations.
+Direct escape operands work today. Nested escapes, storage and scope
+changes below are proposals. A stored quotation can still contain values
+substituted during assignment, and a closure can capture an outer name.
 
 ## What a programmer needs to know
 
@@ -94,7 +95,7 @@ contents and return the result in a quotation. An ordinary value release
 would run the contents. Keeping the result held lets `===` compare the
 two values without reading assignments in either tree.
 
-With `let x = 3`, the proposed results are
+With `let x = 3`, Phase 1 gives these results
 
 | Expression | Result |
 | --- | --- |
@@ -109,18 +110,17 @@ For a stored quotation `let h = Hold(x + 0)`, use
 the same one-layer rule to selected forms such as `"Order"`. Keep the
 existing behavior for unquoted expressions. Preparing the input may run
 explicit escapes once. Canonicalization must never run or replay them.
-In particular, `canonicalForm(Hold(tick() + 0))` makes zero calls and
+Today `canonicalForm(Hold(tick() + 0))` makes zero calls. In Phase 2,
 `canonicalForm(Hold(evaluate(tick()) + 0))` makes one during construction.
 Defer work that needs a computed quotation until evaluation. The current
 `CanonicalForm` boxing handler cannot run an escape to discover its input.
 
-**Current probes.** With `ce.assign('x', 3)`, the host can compare
-`ce.box(['Add', 'x', 0])` using `.isSame()`. It matches `ce.box('x')`
-and differs from `ce.box(3)`. Two plausible Epsil migrations fail in
-opposite directions. `canonicalForm(Hold(x+0))` keeps the addition intact.
-`isSame(evaluate(canonicalForm(x+0)), 3)` gives true. Wrapping each of
-two `tick()` calls in `evaluate(canonicalForm(...))` executed both calls.
-Likewise, `canonicalForm(ReleaseHold(Hold(x + 0)))` gives `3` today.
+**Before Phase 1.** With `ce.assign('x', 3)`, the host could compare
+`ce.box(['Add', 'x', 0])` using `.isSame()`. It matched `ce.box('x')`
+and differed from `ce.box(3)`. In Epsil, `canonicalForm(Hold(x+0))`
+kept the addition intact, while `isSame(evaluate(canonicalForm(x+0)), 3)`
+gave true. Wrapping two `tick()` calls in `evaluate(canonicalForm(...))`
+executed both calls. These probes motivated the one-layer rule.
 
 ## How a quotation is constructed
 
@@ -335,10 +335,10 @@ Check interpreter results separately so fallback cannot hide a divergence.
 
 ## Evidence and migration
 
-**Current baseline.** Epsil probes at `530ab2d07` gave these results in
+**Pre-migration baseline.** Epsil probes at `530ab2d07` gave these results in
 addition to the solver examples above. Each row uses a fresh engine.
 
-| Probe | Current result | Proposed result |
+| Probe | Baseline result | Proposed result |
 | --- | --- | --- |
 | `let a = 3`, then `a === 3` | false with a warning | true |
 | `function f(a) { a === 3 }`, then `f(3)` | true | true |

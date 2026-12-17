@@ -135,7 +135,7 @@ actually happens → write instead:**
 | `7 // 2` floor division | **Silent wrong value**: `//` starts a comment, so this is just `7` | `floor(7 / 2)` |
 | `7 / 2` integer division | Exact rational `7/2`, not `3` or `3.5` | `floor(7 / 2)` for `3`; `N(7 / 2)` for `3.5` |
 | `range(1, 5)` excludes end | Inert call + did-you-mean; `Range(1, 5)` **includes** 5: `[1,2,3,4,5]` | `1..n` for 1…n inclusive (empty when `n < 1`) |
-| `a === 1` to compare a value | **Silently** `false` after `let a = 1`: `===` compares the name `a` as written, and does not read its value (`1 + 1 === 2` is `true`, because the canonical form of `1 + 1` is `2`). `epsil check` warns | `a == 1` |
+| `isSame(a, 1)` to compare values | Compares the name `a` as written. With `let a = 1` the answer is `false` and `epsil check` warns | `a === 1` for structural identity of values, `a == 1` for mathematical equality |
 | `x = 5` at top level | Assigns — `=` assigns only as a whole statement with a name on the left | `x == 5` for the equation |
 | `# comment` | Diagnostic (`#` introduces pragmas) | `// comment` or `/* … */` |
 | `def f(x):` / `(x) => …` / `lambda x: …` | Parse diagnostics; `(x) -> …` is recovered with a did-you-mean-`=>` fixit | `f(x) = expr`, `x => expr`, or `function f(x) { … }` |

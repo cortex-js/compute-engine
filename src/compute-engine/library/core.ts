@@ -1,4 +1,7 @@
-import { isForcedOperand } from '../boxed-expression/operand-evaluation.js';
+import {
+  isForcedOperand,
+  quotationOperator,
+} from '../boxed-expression/operand-evaluation.js';
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
 import { lookupRecord } from '../scoped-registry.js';
 import {
@@ -2568,11 +2571,12 @@ function pipeStep(
   let f = canonicalWithFreshPlaceholders(stageForMap);
   // A direct pipe slot supplies the topic value just as an implicit slot
   // does. Make that request here before the slot becomes a parameter.
-  if (
-    isFunction(f, 'ReplaceAll') &&
-    (isSymbol(f.op1, '_') || isSymbol(f.op1, '_1'))
-  )
-    f = pipeCompletedCall(ce, 0, { call: f, written: f });
+  if (isFunction(f, 'ReplaceAll') || isFunction(f, 'IsSame')) {
+    const slots = f.operator === 'IsSame' ? f.ops : [f.op1];
+    for (const [index, slot] of slots.entries())
+      if (isSymbol(slot, '_') || isSymbol(slot, '_1'))
+        f = pipeCompletedCall(ce, index, { call: f, written: f });
+  }
 
   // The right operand must be applicable. A statically-refutable rhs — a
   // literal number, string, or boolean — can never be a function, so
@@ -6875,6 +6879,21 @@ const CANONICAL_FORM_NAMES: ReadonlySet<string> = new Set([
   'Flatten',
   'Order',
 ]);
+
+function requestedForms(ops: readonly Expression[]): CanonicalForm[] {
+  return ops
+    .slice(1)
+    .map((x) => sym(x) ?? (isString(x) ? x.string : undefined))
+    .filter((x) => x !== undefined) as CanonicalForm[];
+}
+
+/** Canonicalize the contents of one quotation without running them. */
+function applyRequestedForms(input: Expression, forms: CanonicalForm[] | true) {
+  if (isFunction(input, 'Hold') && input.nops === 1 && isLibraryOperator(input)) {
+    return input.engine.hold(canonicalForm(input.op1, forms));
+  }
+  return canonicalForm(input, forms);
+}
 
 /**
  * The type of `Apply(fn, …args)` when `fn` is a partial application of a
@@ -12534,6 +12553,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     CanonicalForm: {
       description: [
         'Return the canonical form of an expression.',
+        'For a quotation, return the canonical contents inside Hold. Use',
+        '`CanonicalForm(Evaluate(h))` for a stored quotation. The contents',
+        'are never evaluated.',
         'Can be used to sort arguments of an expression.',
         'Sorting arguments of commutative functions is a weak form of canonicalization that can be useful in some cases, for example to accept "x+1" and "1+x" while rejecting "x+1" and "2x-x+1"',
       ],
@@ -12561,12 +12583,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // A missing operand is an `Error("missing")` operand (`checkArity()`).
         if (ops.length === 0)
           return ce._fn('CanonicalForm', checkArity(ce, ops, 1));
-        if (ops.length === 1) return ops[0].canonical;
-
-        const forms = ops
-          .slice(1)
-          .map((x) => sym(x) ?? (isString(x) ? x.string : undefined))
-          .filter((x) => x !== undefined) as CanonicalForm[];
+        const forms = requestedForms(ops);
         // A name that is not a canonical form is an error operand: given to
         // `canonicalForm()`, it throws.
         if (forms.some((form) => !CANONICAL_FORM_NAMES.has(form)))
@@ -12579,7 +12596,27 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                 : ce.error('unexpected-argument', x.toString());
             }),
           ]);
-        return canonicalForm(ops[0], forms);
+        // Only evaluation can supply a computed quotation. In particular,
+        // boxing a call must never run the computation that produces it.
+        const head = quotationOperator(ops[0]);
+        if (head === 'Evaluate') return ce._fn('CanonicalForm', ops);
+        const input =
+          head === 'Hold' && isFunction(ops[0], 'Apply')
+            ? ops[0].canonical
+            : ops[0];
+        return applyRequestedForms(input, ops.length === 1 || forms);
+      },
+      evaluate: (ops, options) => {
+        if (quotationOperator(ops[0]) !== 'Evaluate') return undefined;
+        const input = ops[0].canonical.evaluate(options);
+        return applyRequestedForms(input, ops.length === 1 || requestedForms(ops));
+      },
+      evaluateAsync: async (ops, options) => {
+        if (quotationOperator(ops[0]) !== 'Evaluate') return undefined;
+        const input = await ops[0].canonical.evaluateAsync(
+          awaitedOperandOptions(options)
+        );
+        return applyRequestedForms(input, ops.length === 1 || requestedForms(ops));
       },
     },
 

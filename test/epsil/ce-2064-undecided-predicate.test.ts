@@ -123,7 +123,11 @@ describe('CE-2064: undecided predicate warning', () => {
       warnings: [],
       ranges: [],
     });
-    expect(run('filter([y, 0], t => isSame(t, 0))').warnings).toEqual([]);
+    expect(run('filter([y, 0], t => isSame(evaluate(t), 0))')).toEqual({
+      value: '[0]',
+      warnings: [],
+      ranges: [],
+    });
   });
 
   test('the asynchronous route gives the same warning', async () => {

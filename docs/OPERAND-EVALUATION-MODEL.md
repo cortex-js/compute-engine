@@ -6,9 +6,9 @@ distinguish the intended behavior from what the engine implements today.
 They are engineering examples, not instructions for users of a released
 version.
 
-The [quotation and evaluation draft](plans/2026-12-16-quotation-and-evaluation.md)
-explores nested escapes, equality of values and literal formulas. This
-model remains in force until each change lands.
+The [quotation and evaluation plan](plans/2026-12-16-quotation-and-evaluation.md)
+tracks the migration. Equality and canonical comparison are implemented.
+Nested escapes and changes to quotation storage remain proposals.
 
 ## The contract belongs to the operand position
 
@@ -151,12 +151,19 @@ the behavior after the migration.
 - **Units (CE-3090).** A literal unit is excluded from variable reads,
   substitution, storage and scope exit. A computed unit is a read until
   the handler validates it. The resulting quantity has a literal unit.
-- **Still open.** The meaning of `Same` / `===` for variables and parameters
-  (CE-3120), and whether literal list and tuple syntax can be shadowed
-  (CE-3128), need separate decisions. Preserve the
-  [current equality contract](EPSIL-LANGUAGE-MODEL.md#equality-surfaces)
-  until then. Open broadcast shapes (CE-1977) concern type precision,
-  not operand evaluation.
+- **[Equality](EPSIL-LANGUAGE-MODEL.md#equality-surfaces) (CE-3120).**
+  `Same` / `===` takes values. `IsSame` takes raw expressions, including
+  parameters and loop variables. Direct `Evaluate` and `ReleaseHold`
+  operands run once. In a value position the evaluator runs the whole
+  `ReleaseHold` call so its handler can release one layer (CE-3373).
+- **Canonical comparison.** `CanonicalForm` applies the requested forms
+  inside one outer `Hold` and returns the result held. Nested quotations
+  remain intact. Use `canonicalForm(evaluate(h))` for a stored quotation.
+  This acts on the contents as stored, including any substitutions made
+  during assignment.
+- **Still open.** Whether literal list and tuple syntax can be shadowed
+  (CE-3128) needs a separate decision. Open broadcast shapes (CE-1977)
+  concern type precision.
 
 ### Variable lists
 

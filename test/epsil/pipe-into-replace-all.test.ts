@@ -36,6 +36,13 @@ describe('PIPE INTO REPLACEALL', () => {
     expect(run('[Rule(x, 3)] |> replaceAll(x^2)')).toBe('9');
   });
 
+  test('either direct isSame slot takes the value, even for a qualified call', () => {
+    const setup = 'let a = 1\n';
+    expect(run(setup + 'a |> isSame(1, _)')).toBe('"True"');
+    expect(run(setup + 'a |> std::isSame(1, _1)')).toBe('"True"');
+    expect(run(setup + 'a |> (v => isSame(v, 1))')).toBe('"False"');
+  });
+
   // The implicit argument is the value of the piped expression, as `_` is.
   test.each([
     ['let e = x^2', 'e', 'replaceAll', 'Rule(x, 3)', '9'],

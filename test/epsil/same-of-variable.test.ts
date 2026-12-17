@@ -2,14 +2,6 @@ import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { checkSource } from '../../src/cli/check';
 
-//
-// The `same-of-variable` warning (`sameOfVariableDiagnostics()` in
-// `src/epsil/static-diagnostics.ts`): `===` (`Same`) and `isSame` (`IsSame`)
-// do not evaluate their operands, so a variable with a value stays a name and
-// `let a = 1; a === 1` is `false`. A parameter, a binder variable, a free name
-// and a declaration with no value get no warning.
-//
-
 const CODE = 'same-of-variable';
 
 function run(source: string) {
@@ -39,51 +31,49 @@ function warnings(source: string): unknown[] {
   return ran;
 }
 
-describe('a variable with a value as an operand of `===`', () => {
-  test('the witness gets one warning, and the values do not change', () => {
-    const source = 'let a = 1\n(a === 1, 1 + 1 === 2, a == 1)';
-    expect(warnings(source)).toEqual([[CODE, 'a', '===']]);
-    expect(run(source).value).toEqual(['Tuple', 'False', 'True', 'True']);
+describe('raw comparison of a valued name', () => {
+  test('a name and its value differ in raw syntax', () => {
+    const source = 'let a = 1\nisSame(a, 1)';
+    expect(warnings(source)).toEqual([[CODE, 'a', 'isSame']]);
+    const { value, diagnostics } = run(source);
+    expect(value).toBe('False');
+    expect(diagnostics[0].severity).toBe('warning');
+    expect(diagnostics[0].range.slice(0, 2)).toEqual([17, 18]);
   });
 
-  test('the range is the name of the variable, and it is a warning', () => {
-    const source = 'let a = 1\na === 1';
-    const [diagnostic] = run(source).diagnostics;
-    expect(diagnostic.severity).toBe('warning');
-    expect(diagnostic.range.slice(0, 2)).toEqual([10, 11]);
-  });
-
-  test('each operand that is a variable is reported', () => {
-    expect(warnings('let a = 1\nlet b = 1\na === b')).toEqual([
-      [CODE, 'a', '==='],
-      [CODE, 'b', '==='],
+  test('each name is reported once in nested comparisons', () => {
+    expect(warnings('let a = 1\nlet b = 1\nisSame(isSame(a, b), true)')).toEqual([
+      [CODE, 'a', 'isSame'],
+      [CODE, 'b', 'isSame'],
     ]);
   });
 
-  test('a `const`, a local `let` and an assigned variable are reported', () => {
-    expect(warnings('const c = 1\nc === 1')).toEqual([[CODE, 'c', '===']]);
-    expect(
-      warnings('function g(n) {\n  let m = n + 1\n  m === 2\n}\ng(1)')
-    ).toEqual([[CODE, 'm', '===']]);
-    expect(warnings('let u: real\nu = 2\nu === 2')).toEqual([
-      [CODE, 'u', '==='],
+  test.each([
+    ['const', 'const x = 1\nisSame(x, 1)'],
+    ['assigned', 'let x: real\nx = 2\nisSame(x, 2)'],
+    ['indexed', 'let x = [1, 2]\nisSame(x[1], 1)'],
+    ['local', 'function f(n) { let x = n + 1; isSame(x, 2) }\nf(1)'],
+    ['parameter', 'function f(x) { isSame(x, 1) }\nf(1)'],
+    ['callback', 'filter([1, 2, 3], x => isSame(x, 2))'],
+    ['loop', 'for x in 1..3 { print(isSame(x, 2)) }'],
+    ['comprehension', '[isSame(x, 2) for x in 1..3]'],
+  ])('a %s binding', (_, source) => {
+    expect(warnings(source)).toEqual([[CODE, 'x', 'isSame']]);
+  });
+
+  test('only the raw comparison is reported, with its spelling', () => {
+    expect(warnings('let a = 1\nIsSame(a, 1) === true')).toEqual([
+      [CODE, 'a', 'IsSame'],
+    ]);
+    expect(warnings('let a = 1\nstd::isSame(a, 1)')).toEqual([
+      [CODE, 'a', 'std::isSame'],
     ]);
   });
 
-  test('a variable inside an operand is reported, once', () => {
-    expect(warnings('let b = [1, 2]\nb[1] === 1')).toEqual([
-      [CODE, 'b', '==='],
-    ]);
-    expect(warnings('let a = 1\na + 1 === 2')).toEqual([[CODE, 'a', '===']]);
-    expect(warnings('let a = 1\n(a === 1) === false')).toEqual([
-      [CODE, 'a', '==='],
-    ]);
-  });
-
-  test('a captured variable in a function literal is reported', () => {
-    const source = 'let a = 2\nfilter([1, 2, 3], e => e === a)';
-    expect(warnings(source)).toEqual([[CODE, 'a', '===']]);
-    expect(run(source).value).toEqual(['List']);
+  test.each(['isSame(x)', 'isSame(_, x)'])('a pipe into %s', (stage) => {
+    const source = `function f(x) { x |> ${stage} }\nf(3)`;
+    expect(warnings(source)).toEqual([[CODE, 'x', 'isSame']]);
+    expect(run(source).value).toBe('False');
   });
 
   test('an `Evaluate` that is not a direct operand, or that the program defines, is reported', () => {
@@ -95,34 +85,40 @@ describe('a variable with a value as an operand of `===`', () => {
     ).toEqual([[CODE, 'a', 'isSame']]);
   });
 
-  test('a parameter named `Same` elsewhere does not hide the warning', () => {
-    expect(
-      warnings('function f(Same) { Same }\nlet a = 1\n(f(2), a === 1)')
-    ).toEqual([[CODE, 'a', '===']]);
-  });
-
-  test('a name that starts with `Same` is not read as a call', () => {
-    expect(warnings('let Sameness = 1\nSameness === 1')).toEqual([
-      [CODE, 'Sameness', '==='],
-    ]);
-  });
-
-  test('`Same(a, 1)` and `isSame(a, 1)` are reported with their spelling', () => {
-    expect(warnings('let a = 1\nSame(a, 1)')).toEqual([[CODE, 'a', 'Same']]);
-    expect(warnings('let a = 1\nisSame(a, 1)')).toEqual([
-      [CODE, 'a', 'isSame'],
-    ]);
-  });
 });
 
 describe('no warning', () => {
+  test.each([
+    'let x = 1\nisSame(std::evaluate(x), 1)',
+    'let h = Hold(1)\nstd::isSame(std::ReleaseHold(h), 1)',
+  ])('a direct qualified escape in %s', (source) => {
+    expect(warnings(source)).toEqual([]);
+    expect(run(source).value).toBe('True');
+  });
+
+  test('structural value comparisons read assigned values', () => {
+    const source = 'let a = 1\n(a === 1, Same(a, 1), a == 1)';
+    expect(warnings(source)).toEqual([]);
+    expect(run(source).value).toEqual(['Tuple', 'True', 'True', 'True']);
+  });
+
+  test('a callback reads both the parameter and the captured variable', () => {
+    const source = 'let a = 2\nfilter([1, 2, 3], e => e === a)';
+    expect(warnings(source)).toEqual([]);
+    expect(run(source).value).toEqual(['List', 2]);
+  });
+
   test.each([
     ['a parameter', 'function f(x) { x === 1 }\nf(1)'],
     ['a parameter of a function literal', 'filter([1, 2, 3, 2], e => e === 2)'],
     ['a `for` variable', 'for i in 1..3 { print(i === 2) }'],
     ['a comprehension variable', '[k === 2 for k in 1..3]'],
-    ['a free name', 'x + 1 === 1 + x'],
-    ['a declaration with no value', 'let u: real\nu === u'],
+    ['a free name', 'isSame(x + 1, 1 + x)'],
+    ['a declaration with no value', 'let u: real\nisSame(u, 1)'],
+    ['a variable compared to itself', 'let a = 1\nisSame(a, a)'],
+    ['a nested binder', 'isSame(x => x, x => x)'],
+    ['CE-3333', 'let a = 1\nisSame(Evaluate(a), 1) === True'],
+    ['a released operand', 'let h = Hold(1)\nisSame(ReleaseHold(h), 1)'],
     ['a `==`', 'let a = 1\na == 1'],
     ['a variable compared with itself', 'let a = 1\na === a'],
     ['an `Evaluate` operand of `isSame`', 'let a = 1\nisSame(Evaluate(a), 1)'],

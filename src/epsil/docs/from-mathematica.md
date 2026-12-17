@@ -74,14 +74,14 @@ To replace in the value of a variable, use
 
 ### `==` vs `===` (Wolfram's `SameQ`) {#equality-vs-sameq}
 
-`==` is the semantic comparison: it evaluates, compares the values, and may
-stay an unresolved *condition* (`x == y` is what you hand to `solve`). `===`
-is `SameQ`: structural identity, no evaluation, and **total** — it always
-answers `True` or `False`.
+`==` evaluates the operands and may leave an unresolved *condition*
+such as `x == y`, which you can hand to `solve`. Like Wolfram's `SameQ`,
+`===` compares the structure of the evaluated values and always answers
+`True` or `False`.
 
 ```epsil
 (sin(pi) == 0, sin(pi) === 0, x === y, 1 === 1.0)
-// ➔ (true, false, false, true)
+// ➔ (true, true, false, true)
 ```
 
 Unlike Wolfram's `Equal`, `==` has no tolerance: two floats are equal only
@@ -94,13 +94,10 @@ One caveat for Wolfram users: `SameQ[1, 1.]` is `False` there, because `1` and
 lexer folds `1.0` to the integer literal `1`, and `===` compares number leaves
 by exact value, so `0.5 === 1/2` is `True` too.
 
-A second caveat: Wolfram evaluates the arguments of `SameQ`, so after `a = 1`,
-`a === 1` is `True` there. Epsil's `===` does not evaluate its operands, and a
-variable stays its name: after `let a = 1`, `a === 1` is `false`, and
-`epsil check` warns ([`same-of-variable`](/epsil/errors/#same-of-variable)).
-Write `a == 1` to compare the value. A parameter of a function and the
-variable of a `for` loop are replaced by their value, so in
-`filter(xs, e => e === 2)` the comparison reads each element.
+With `let a = 1`, `a === 1` is `true`. Use `isSame` for the expressions as
+written. For example, `isSame(1 + 1, 2)` is `false`. The name in
+`isSame(a, 1)` stays a name and gets the
+[`same-of-variable` warning](/epsil/errors/#same-of-variable).
 
 ## Lists and Parts
 

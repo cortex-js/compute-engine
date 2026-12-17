@@ -440,11 +440,19 @@ export function sameNamesAndCallHeads(a: Expression, b: Expression): boolean {
  * names:
  *
  * - `false`: the binding of each symbol and of each call head (`isSame`);
+ * - `'value'`: as for `false`, except inside a library quotation;
  * - `'heads'`: the binding of each call head only; symbols are compared by
  *   name (`sameNamesAndCallHeads()`);
  * - `true`: no binding (`sameSyntactic()`).
  */
-type SameMode = boolean | 'heads';
+type SameMode = boolean | 'heads' | 'value';
+
+/** Compare evaluated values, including quotations nested in collections.
+ * Keep binding-sensitive host identity for internal keys and deduplication. */
+export function sameValue(a: Expression, b: Expression): boolean {
+  if (!isFunction(a)) return a.isSame(b);
+  return same(a, b, undefined, undefined, 'value');
+}
 
 /**
  * Do the heads of `a` and `b` allow them to be the same integer sequence,
@@ -630,11 +638,22 @@ export function same(
       if (known !== undefined) return known;
     }
     if (syntactic !== true && !sameCallHead(a, b, boundA, boundB)) return false;
+    // A quotation compares the syntax it contains. MathJSON can bind the
+    // leaves of Hold while a computed quotation carries raw leaves. Compare
+    // both by name, keeping the binding check on Hold itself above.
+    if (
+      syntactic === 'value' &&
+      a.operator === 'Hold' &&
+      a.nops === 1 &&
+      isLibraryOperator(a) &&
+      isLibraryOperator(b)
+    )
+      return sameSyntactic(a.op1, b.op1);
     // Two function values of one literal are the same only when they read
     // the same activation records (`sameActivationRecords()`). The modes
     // that compare symbols by name do not compare them.
     if (
-      syntactic === false &&
+      (syntactic === false || syntactic === 'value') &&
       a.operator === 'Function' &&
       !sameActivationRecords(a, b)
     )
@@ -721,7 +740,9 @@ export function same(
   if (isSymbol(a) || isSymbol(b)) {
     if (!isSymbol(a) || !isSymbol(b)) return false;
     if (a.symbol !== b.symbol) return false;
-    return sameBinding(a, b, boundA, boundB, syntactic !== false);
+    return sameBinding(
+      a, b, boundA, boundB, syntactic === true || syntactic === 'heads'
+    );
   }
 
   // (No tensor special case: tensor values are canonical `List` function

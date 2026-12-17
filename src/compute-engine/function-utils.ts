@@ -31,7 +31,6 @@ import {
   callableBindingInContext,
   unresolvedFreeHome,
   evaluateInOwnBindings,
-  isBinderVariable,
   isParameterActivation,
   rebindToBindings,
   rewriteWithBinders,
@@ -10822,30 +10821,12 @@ const HELD_STORE_ERRORS = new WeakSet<Expression>();
  * hands it over, is not bound yet). A symbol below a binder that binds its
  * name (`Sum(x^2, x, 1, n)`) is left alone; the binder is seen only in a
  * canonical `expr`, so canonicalize a raw operand first.
- *
- * With `binderVariables`, the variable of a running binder (the index of a
- * `Sum`, a comprehension or a `Loop`) is replaced by its current value too,
- * when it has one: `Same` reads it this way (CE-1381).
- *
- * With `callHeads`, a call whose head is such a parameter, and whose
- * argument is a function, is replaced by the call of that function:
- * `f(t)` with `f` bound to `Sin` is `Sin(t)`, and with `f` bound to a
- * literal it is `Apply(literal, t)`.
- *
- * `shadowed` holds the names that an enclosing node, which the caller
- * walked, binds: they are left alone.
  */
 export function inlineCallParameters(
   ce: ComputeEngine,
-  expr: Expression,
-  options?: {
-    binderVariables?: boolean;
-    callHeads?: boolean;
-    shadowed?: ReadonlySet<string>;
-  }
+  expr: Expression
 ): Expression {
   const liveDefinition = (name: string): BoxedValueDefinition | undefined => {
-    let live: BoxedValueDefinition | undefined;
     for (
       let s: Scope | null | undefined = ce.context.lexicalScope;
       s;
@@ -10853,56 +10834,25 @@ export function inlineCallParameters(
     ) {
       const found = s.bindings.get(name);
       if (found === undefined) continue;
-      if ('value' in found) live = found.value;
-      break;
+      return 'value' in found && isParameterActivation(found.value)
+        ? found.value
+        : undefined;
     }
-    if (
-      live === undefined ||
-      !(
-        isParameterActivation(live) ||
-        (options?.binderVariables === true && isBinderVariable(live))
-      )
-    )
-      return undefined;
-    return live;
+    return undefined;
   };
-  return rewriteWithBinders(
-    expr,
-    (sym, shadowed) => {
-      const name = sym.symbol;
-      if (shadowed?.has(name)) return sym;
-      const live = liveDefinition(name);
-      if (live === undefined) return sym;
-      // A free name (`isFreeName()`, `binding-unit.ts`) carries no binding,
-      // but it is not a raw operand: it was boxed outside the function
-      // literal, so it never denotes a parameter.
-      if (isFreeName(sym)) return sym;
-      const own = sym.valueDefinition;
-      if (own !== undefined && !sameBindingDef(own, live)) return sym;
-      return live.storedValue ?? sym;
-    },
-    options?.shadowed,
-    false,
-    new Map(),
-    options?.callHeads !== true
-      ? undefined
-      : (app, ops, shadowed) => {
-          const name = app.operator;
-          if (shadowed?.has(name)) return undefined;
-          const live = liveDefinition(name);
-          if (live === undefined || isFreeCallHead(app)) return undefined;
-          const own = app.valueDefinition;
-          if (own !== undefined && !sameBindingDef(own, live)) return undefined;
-          const value = live.storedValue;
-          if (value === undefined || !value.type.matches('function'))
-            return undefined;
-          const form = app.isCanonical ? 'canonical' : 'raw';
-          return isSymbol(value) &&
-            isOperatorDef(ce.lookupDefinition(value.symbol))
-            ? ce.function(value.symbol, [...ops], { form })
-            : applyFunctionValue(value, app, ops);
-        }
-  );
+  return rewriteWithBinders(expr, (sym, shadowed) => {
+    const name = sym.symbol;
+    if (shadowed?.has(name)) return sym;
+    const live = liveDefinition(name);
+    if (live === undefined) return sym;
+    // A free name (`isFreeName()`, `binding-unit.ts`) carries no binding,
+    // but it is not a raw operand: it was boxed outside the function
+    // literal, so it never denotes a parameter.
+    if (isFreeName(sym)) return sym;
+    const own = sym.valueDefinition;
+    if (own !== undefined && !sameBindingDef(own, live)) return sym;
+    return live.storedValue ?? sym;
+  });
 }
 
 /**

@@ -1370,6 +1370,13 @@ value.
 There are four ways to check if expressions are equal, each with different
 semantics:
 
+- **Structural comparison operands.** MathJSON `Same` (Epsil `===`) compares
+  evaluated values. `IsSame` compares the supplied expressions before
+  canonicalization. Only `Same` compares names inside library `Hold`
+  quotations by spelling, even in a list of quotations. This prevents a
+  binding attached during boxing from distinguishing otherwise identical
+  quoted syntax. The quotation heads still have to agree. The host method
+  `.isSame()` retains binding identity throughout the tree for internal keys.
 - **`.isSame(v)`** — Fast exact structural/symbolic check. No evaluation, no
   tolerance. Accepts primitives (`number`, `bigint`, `boolean`, `string`) and
   `Expression`. **Strictly syntactic, everywhere**: a symbol's assigned value is

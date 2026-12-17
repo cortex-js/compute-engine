@@ -1,11 +1,8 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
-// `Same` (`===`) and `IsSame` compare structure, and never read the value of
-// a declared or assigned symbol. A name that a running call or binder binds
-// (a function parameter, the index of `Sum`, a comprehension or a `Loop`)
-// denotes its argument, as in the body of the literal applied to it
-// (CE-1381, user decision 2026-11-17, option (a)).
+// `Same` compares values, including values bound by a call or loop.
+// `IsSame` compares the written names unless an operand requests evaluation.
 
 function run(source: string): string | undefined {
   const ce = new ComputeEngine();
@@ -25,7 +22,7 @@ function evaluate(json: unknown): string {
 describe('A predicate written with === reads the parameter', () => {
   test.each([
     ['any([1, 2, 3], e => e === 2)', '"True"'],
-    ['any([1, 2, 3], e => isSame(e, 2))', '"True"'],
+    ['any([1, 2, 3], e => isSame(evaluate(e), 2))', '"True"'],
     ['any([1, 2, 3], e => e === 5)', '"False"'],
     ['filter([1, 2, 3], e => e === 2)', '[2]'],
     ['find([1, 2, 3], e => e === 2)', '2'],
@@ -39,19 +36,15 @@ describe('A predicate written with === reads the parameter', () => {
     ['[k === 2 for k in 1..3]', '["False","True","False"]'],
     // A call of a parameter that holds a function is a call of the argument
     ['let g = (f) => f(t) === sin(t); g(sin)', '"True"'],
-    ['let g = (f) => isSame(f(t), sin(t)); g(sin)', '"True"'],
+    ['let g = (f) => isSame(evaluate(f(t)), evaluate(sin(t))); g(sin)', '"True"'],
     ['let g = (f) => f(t) === cos(t); g(sin)', '"False"'],
   ])('%s', (source, expected) => expect(run(source)).toBe(expected));
 });
 
-describe('=== still does not read a declared or assigned name', () => {
-  test('let x = 5; x === 5', () => {
-    // The static check warns (`same-of-variable`); the value does not change.
-    const r = executeEpsil(new ComputeEngine(), 'let x = 5\n(x == 5, x === 5)');
-    expect(r.diagnostics.map((d) => d.message)).toEqual([
-      ['same-of-variable', 'x', '==='],
-    ]);
-    expect(r.value?.toString()).toBe('("True", "False")');
+describe('=== reads assigned names and parameters alike', () => {
+  test('an assigned variable compares by value without a warning', () => {
+    expect(run('let x = 5\n(x == 5, x === 5)')).toBe('("True", "True")');
+    expect(run('function f(v) { let t = v; t === 5 }\nf(5)')).toBe('"True"');
   });
   test('a parameter that receives a free symbol', () =>
     expect(run('let h = (e) => e === x; h(x)')).toBe('"True"'));
@@ -61,17 +54,17 @@ describe('MathJSON', () => {
   test.each([
     [
       ['Any', ['List', 1, 2, 3], ['Function', ['IsSame', 'e', 2], 'e']],
-      '"True"',
+      '"False"',
     ],
     [
-      ['Filter', ['List', 1, 2, 3], ['Function', ['IsSame', 'e', 2], 'e']],
+      ['Filter', ['List', 1, 2, 3], ['Function', ['IsSame', ['Evaluate', 'e'], 2], 'e']],
       '[2]',
     ],
     [['Apply', ['Function', ['Same', 'e', 2], 'e'], 2], '"True"'],
     [['Apply', ['Function', ['Same', 'e', 'f'], 'e', 'f'], 2, 2], '"True"'],
     [['Sum', ['If', ['Same', 'k', 2], 1, 0], ['Limits', 'k', 1, 3]], '1'],
-    [['Sum', ['If', ['IsSame', 'k', 2], 1, 0], ['Limits', 'k', 1, 3]], '1'],
-    // Outside a call, a symbol is compared as written
+    [['Sum', ['If', ['IsSame', 'k', 2], 1, 0], ['Limits', 'k', 1, 3]], '0'],
+    // A free symbol evaluates to itself.
     [['Same', 'e', 2], '"False"'],
     // An inner binder that binds the name again shadows the outer index
     [
@@ -110,7 +103,7 @@ describe('MathJSON', () => {
       ],
       '0',
     ],
-    // ... and a parameter beside it is still replaced
+    // A parameter beside the scoped operator also stays literal.
     [
       [
         'Apply',
@@ -125,9 +118,9 @@ describe('MathJSON', () => {
         ],
         2,
       ],
-      '"True"',
+      '"False"',
     ],
-    // ... but not the parameter of a function literal that holds it
+    // A function literal keeps the parameter it declares.
     [
       [
         'Apply',
@@ -148,7 +141,7 @@ describe('MathJSON', () => {
       ],
       '"False"',
     ],
-    // ... and an outer parameter in the body of such a literal is replaced
+    // An outer parameter in the body of a literal stays a name too.
     [
       [
         'Apply',
@@ -167,17 +160,17 @@ describe('MathJSON', () => {
         ],
         2,
       ],
-      '"True"',
+      '"False"',
     ],
   ])('%j', (json, expected) => expect(evaluate(json)).toBe(expected));
 });
 
 describe('LaTeX', () => {
   test.each([
-    ['\\sum_{k=1}^{3} \\operatorname{If}(\\operatorname{Same}(k, 2), 1, 0)'],
-    ['\\sum_{k=1}^{3} \\operatorname{If}(\\operatorname{IsSame}(k, 2), 1, 0)'],
-  ])('%s', (latex) => {
+    ['\\sum_{k=1}^{3} \\operatorname{If}(\\operatorname{Same}(k, 2), 1, 0)', '1'],
+    ['\\sum_{k=1}^{3} \\operatorname{If}(\\operatorname{IsSame}(k, 2), 1, 0)', '0'],
+  ])('%s', (latex, expected) => {
     const ce = new ComputeEngine();
-    expect(ce.parse(latex).evaluate().toString()).toBe('1');
+    expect(ce.parse(latex).evaluate().toString()).toBe(expected);
   });
 });

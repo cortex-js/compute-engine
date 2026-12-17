@@ -2,14 +2,27 @@ import type { Expression, SymbolInterface } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { isFunction, isSymbol } from './type-guards.js';
 
+/** Recognize quotation operators in direct calls and raw std:: calls.
+ * Inspect only the head so the arguments remain as written. */
+export function quotationOperator(
+  x: Expression
+): 'Hold' | 'ReleaseHold' | 'Evaluate' | undefined {
+  let h = x.operator;
+  if (h === 'Apply' && isFunction(x) && isFunction(x.op1, 'Module')) {
+    const module = x.op1;
+    if (module.nops !== 1 || !isSymbol(module.op1)) return undefined;
+    h = module.op1.symbol;
+  }
+  if (h !== 'Hold' && h !== 'ReleaseHold' && h !== 'Evaluate') return undefined;
+  return h !== x.operator || (isFunction(x) && isLibraryOperator(x, h))
+    ? h
+    : undefined;
+}
+
 /** An explicit request at a boundary that accepts computed operands. */
 export function isForcedOperand(x: Expression): boolean {
-  const h = x.operator;
-  return (
-    (h === 'ReleaseHold' || h === 'Evaluate') &&
-    isFunction(x) &&
-    isLibraryOperator(x, h)
-  );
+  const h = quotationOperator(x);
+  return h === 'ReleaseHold' || h === 'Evaluate';
 }
 
 /** Resolve a direct request in the enclosing scope, before binding. */

@@ -222,9 +222,9 @@ Precedes relation in an ordering (comes before).
 
 `(any, any*) -> boolean`
 
-Structural identity comparison (Epsil `===`).
+Structural identity of evaluated values (Epsil `===`).
 
-True iff every adjacent pair of operands is structurally identical.
+Evaluate each operand once and compare adjacent values without numeric tolerance. Lists are compared as a whole. Use `isSame` to compare expressions as written.
 
 ### Succeeds
 

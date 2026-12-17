@@ -27,8 +27,7 @@ import { CancellationError } from '../../common/interruptible.js';
  * If `f` returns `null`, the element is not added to the result
  *
  * The second argument of `f` is the position of the operand in `expr.ops`,
- * the operands as written before any flattening. An operand unwrapped from
- * `ReleaseHold` has the position of the `ReleaseHold` wrapper. An operand
+ * the operands as written before any flattening. An operand
  * lifted out of a nested application of an associative operator, or out of
  * a `Sequence`, has the position `-1`: it does not occupy a position of
  * `expr.ops` by itself. The operand objects cannot give the position (with
@@ -79,15 +78,12 @@ export function holdMap(
   const roles = def.operandRoles(expr.ops);
   const result: Expression[] = [];
   for (const [k, x] of xs.entries()) {
-    const h = x.operator;
     const position = positions?.[k] ?? k;
-    if (h === 'Hold' || !isValueRole(roles, position)) result.push(x);
+    if (x.operator === 'Hold' || !isValueRole(roles, position)) result.push(x);
     else {
-      const op = h === 'ReleaseHold' && isFunction(x) ? x.op1 : x;
-      if (op) {
-        const y = f(op, position);
-        if (y !== null) result.push(y);
-      }
+      // ReleaseHold must itself run to remove one layer from a held value.
+      const y = f(x, position);
+      if (y !== null) result.push(y);
     }
   }
   return def?.associative && !hasContinuation
@@ -160,15 +156,12 @@ export async function holdMapAsync(
   const result: Expression[] = [];
   const pacer = new EventLoopPacer();
   for (const [k, x] of xs.entries()) {
-    const h = x.operator;
     const position = positions?.[k] ?? k;
-    if (h === 'Hold' || !isValueRole(roles, position)) result.push(x);
+    if (x.operator === 'Hold' || !isValueRole(roles, position)) result.push(x);
     else {
-      const op = h === 'ReleaseHold' && isFunction(x) ? x.op1 : x;
-      if (op) {
-        const y = await f(op, position);
-        if (y !== null) result.push(y);
-      }
+      // ReleaseHold must itself run to remove one layer from a held value.
+      const y = await f(x, position);
+      if (y !== null) result.push(y);
     }
     if (pacer.due) {
       await pacer.pace();
