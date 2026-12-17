@@ -1,0 +1,190 @@
+# JavaScript coverage of the 26 Epsil applications · December 17, 2026
+
+**Five more closed calls match the interpreter.** Following numeric tuple
+aliases in function parameters removed the shared decline in `dayNumber`
+and four callers. All 26 whole files still decline compilation. A host
+can compile individual calls after loading definitions in the interpreter.
+
+| Measure | d62810c32 | With tuple aliases |
+| --- | ---: | ---: |
+| Whole files compiled | 0/26 | 0/26 |
+| Typed wrappers compiled | 100/734 | 105/734 |
+| Closed calls compiled | 199/734 | 204/734 |
+| Closed calls matching automatically | 179/734 | 184/734 |
+| Closed calls skipped by the comparator | 14 | 14 |
+| Closed calls flagged by the comparator | 6 | 6 |
+| Closed calls declined | 533/734 | 528/734 |
+
+The first milestone of 50% automatic matches needs another 183 calls.
+The denominator counts one observed call per function, excluding test
+helpers. A typed wrapper uses the declared inputs. A closed probe uses
+the selected operands, which can still contain free names. Only 103
+functions compile both ways. `depthOf` and `pollardRho` compile only as
+wrappers. In 374 of the 629 typed declines the first diagnostic names
+a wrapper input. A successful closed probe cannot establish that input.
+
+## What changed
+
+The declaration of `date` gives the year, month and day integer types.
+The compiler used to lose that information in the parameter and could
+not prove the integer result of `dayNumber`. Resolving the tuple once
+for both its layout and element type also proves the day count in
+`days`. In this sample `yearFraction`, `accrued` and `dirtyPrice` all
+called `days`. The latter two still decline as wrappers on `bond`.
+
+I ran all five newly compiled wrappers with their actual positional inputs.
+None had free symbols. Each date has three integers, each point two real
+coordinates, and the convention has the nullary tag `{_tag: 'act365F'}`.
+
+| Wrapper | Arguments in order | Result |
+| --- | --- | --- |
+| dayNumber | (2024,3,15) | 19797 |
+| days | act365F(), (2024,3,15), (2024,6,3) | 80 |
+| yearFraction | same as days | 80/365 |
+| inCircle | (19,6), (11,3), (17,2), (18,18) | −1 |
+| circumcenter | (5,3), (11,3), (9,17) | (8,68/7) |
+
+The two geometry calls already compiled closed. A separate check with
+constant folding disabled compared the interpreter and compiled calls
+against UTC day numbers around 1900, 1970 and 2000, actual/360,
+actual/365 fixed, European 30/360 and bond examples. For example, the
+80 days of a 184-day coupon period accrue 2.5 × 80/184. On the coupon
+date the accrued amount is zero.
+
+## Per program
+
+The first whole-file decline is the declaration operator with the prefix
+`Declare` omitted. There were no source errors. Processing declarations
+alone would expose further statements, including effects. No whole-file
+gain is projected from skipping declarations or checks.
+
+| Program | First decline | Functions | Typed | Closed | Matched | Declined |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| bioinformatics | Type | 19 | 1 | 2 | 2 | 17 |
+| chemistry | Type | 23 | 1 | 3 | 2 | 20 |
+| circuits-and-control | SumType | 45 | 3 | 11 | 7 | 34 |
+| compression-codecs | Type | 27 | 9 | 10 | 10 | 17 |
+| computational-geometry | Type | 20 | 3 | 5 | 5 | 15 |
+| data-structures | Protocol | 70 | 2 | 17 | 15 | 53 |
+| graph-algorithms | Type | 38 | 3 | 3 | 2 | 35 |
+| hashes-and-ciphers | Type | 22 | 9 | 9 | 7 | 13 |
+| interpolation-quadrature | SumType | 20 | 2 | 12 | 8 | 8 |
+| linear-algebra | Type | 23 | 0 | 0 | 0 | 23 |
+| machine-learning | SumType | 25 | 7 | 9 | 9 | 16 |
+| monkey-interpreter | Type | 47 | 3 | 3 | 3 | 44 |
+| number-theory | Type | 25 | 9 | 9 | 9 | 16 |
+| ode-solvers | Type | 23 | 2 | 9 | 8 | 14 |
+| optimization | SumType | 19 | 1 | 2 | 2 | 17 |
+| orbital-mechanics | Type | 23 | 10 | 19 | 18 | 4 |
+| pde-and-structures | SumType | 27 | 3 | 16 | 16 | 11 |
+| polynomial-algebra | Type | 30 | 0 | 11 | 11 | 19 |
+| quantitative-finance | Type | 21 | 6 | 13 | 13 | 8 |
+| quantum-computing | SumType | 18 | 0 | 1 | 1 | 17 |
+| search-and-puzzles | Type | 37 | 3 | 3 | 3 | 34 |
+| signal-processing | SumType | 21 | 3 | 7 | 6 | 14 |
+| sparse-matrices | Type | 20 | 0 | 4 | 3 | 16 |
+| statistics | SumType | 24 | 18 | 18 | 18 | 6 |
+| symbolic-calculus | Type | 19 | 4 | 5 | 3 | 14 |
+| text-and-data | SumType | 48 | 3 | 3 | 3 | 45 |
+
+## Where to work next
+
+**Try one-dimensional `Zeros` first for count.** Check the length, numeric
+lane, writes and independent storage against the interpreter for
+`interpolation-quadrature/thomas` and `signal-processing/idwtStep`.
+For the larger group, trace object identity, mutation and aliases through
+a data structure operation and a Monkey interpreter operation before
+designing a common JavaScript representation.
+
+The largest groups of first closed declines are object values (68),
+parameter layouts (44), callback position (33), a read of a `Nothing`
+result (30), host calls (23), a scalar where a list is needed (15),
+dictionary indexing (12), pattern fields (11) and `N` operands (11).
+The [function ledger](application-census-2026-12-17.tsv) also records
+the smaller groups. Among the 74 generic boxed-value refusals a diagnostic
+probe found 68 objects and six characters.
+
+The object group includes 24 functions each in data structures and Monkey.
+Among distinct declined callers and callees on selected calls there are
+51 directed edges within the object group, 15 from host-call declines
+to object declines, and 11 in each direction between objects and
+`Nothing` results. These are observed calls. A compiler can visit other
+branches and may reject a caller before visiting a callee.
+
+In a scratch compiler I changed one condition at a time to inspect the
+next diagnostic. No substitute was used to compute a result or credited
+as a gain.
+
+| First obstacle | Diagnostic control | Reached code generation | Remaining obstacles |
+| --- | --- | --- | --- |
+| 30 reads of Nothing | discard result in Block(call, 1) | 0 | 27 objects, two IsTrue, one array of expression cells |
+| 9 SetFrom | use the operand | 1, bestSplit | eight still decline |
+| 5 Zeros | Repeat(0, n) | 2, thomas and idwtStep | two pattern fields, one cycle |
+| 3 IntegerSqrt | Floor(Sqrt(n)) | 1, sqrtContinuedFraction | numerator and comprehension |
+
+Thus 95 distinct calls encounter an object directly or after discarding
+a result. Supporting those objects alone could still leave all 95
+declining. In particular a procedure must preserve its effects.
+
+### Joint opportunities after the date change
+
+I enumerated subsets of the following changes, counting a call once when
+all its prerequisites are present. Ties use the other objective. Weights
+are baseline interpreter self time in ms. They give no speedup estimate.
+The projections assume correct implementations and are particularly
+uncertain for D (deduplication and order) and I (exact integer rounding).
+
+| Changes | Most calls | Calls | ms | Most time | Calls | ms |
+| ---: | --- | ---: | ---: | --- | ---: | ---: |
+| 1 | Z | 2 | 22.66 | D | 1 | 339.08 |
+| 2 | D Z | 3 | 361.74 | A W | 2 | 499.75 |
+| 3 | A W Z | 4 | 522.41 | A D W | 3 | 838.83 |
+| 4 | A D W Z | 5 | 861.49 | A D F W | 4 | 927.59 |
+
+Z, D and I are the Zeros, SetFrom and IntegerSqrt probes above. The
+[earlier controls](compile-declines-2026-12-17.md#joint-opportunities)
+supply seven further candidates whose first blockers remain. A and W
+together handle the Triple element alias and tuple writes for
+`canonicalTriples` and `toCSR`. F binds the `symplecticEuler` callback.
+Boolean cells and stable lazy reads together address `sieve`. Three
+individual changes address the local function in `sylvester`, bit
+formatting in `toBits` and the matrix product in `ctrb`. The last
+control used an older source. These estimates exclude the five date
+calls now verified.
+
+## Reproduction and exceptions
+
+Use a scratch copy of `benchmarks/epsil-applications.mts` on Node 26.13.0,
+default precision, under the box lock. Run three children at a time with
+`node --import tsx audit.mts --child PROGRAM no-timing FILE.json`. On
+18 cores the starting loads were 1.5/2.5/3.5 and 2.3/3.2/3.6. Each side
+ran once automatically and once with instrumentation and the JIT off,
+without extra warmup or a timing loop. The diagnostic run used only the
+instrumented phase. Separately pass each whole source to the CLI's
+`evaluateCompiled` with a fresh engine, Epsil input and no time limit.
+
+For a fresh baseline choose the slowest observed invocation. This sample
+differs from the [preceding sample](compile-declines-2026-12-17.md).
+For replay use the ledger on both sides. Increment the ordinal at entry
+starting at one, including recursion. At return retain the operands of
+the requested ordinal instead of updating the slowest call. Require
+SHA-256 of UTF-8 `JSON.stringify(ce.function(name, ops).json)` to match.
+All 790 names, ordinals and hashes paired across the three runs, including
+56 excluded `check…` helpers. A hash does not capture hidden state.
+
+In the ledger, `=` repeats the preceding verdict, `ok` means compiled
+with fallback disabled, and `-` means empty or untested. Diagnostics
+show the message suffix. The family groups the candidate closed verdict.
+Push a set per invocation and add the callee name to its parent's set
+at entry. Save that set for the selected call (`direct`) and its union
+over all invocations of the same caller (`all_direct`). Only instrumented
+functions appear. The final column gives the diagnostic control outcome.
+
+No prior success was lost and every existing comparison verdict was
+unchanged. The comparator uses 1e-9 × max(1, |a|, |b|). It skipped nine
+structured results and five calls with free symbols. Four flags are
+CE-3234 (`lcg` in two programs, `mtInit` and `mtFirst`). The other two
+are absence in `floorKey` and longitude precision in `subPoint`. Both
+runs reported 1,594 passing application checks and the same chemistry
+failure (CE-3226). Orbital mechanics also prints assertion messages on
+both sides (CE-3378).

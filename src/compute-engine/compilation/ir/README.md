@@ -4844,6 +4844,10 @@ tuple, the discharges of `absent()`.
   can use this specialization when `staticProves()` establishes the declared
   type and the argument is a positional record or dictionary respectively. Use
   the argument's field order even when the declaration lists keys differently.
+  For a transparent alias of a numeric tuple, `signatureTypes()` uses the
+  resolved tuple for both the lane and the tuple mark. Positional inputs in
+  `lowerOnce()` use the same layout. Keep the call's length specialization
+  for vector aliases and the nominal record layout for named tuples.
   On JavaScript, `heldArgument()` also specializes untyped parameters for
   integer lists and points. It requires the integer lane and static proof for
   the whole collection. For an implicit map, the outer call and the scalar call

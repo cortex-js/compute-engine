@@ -332,6 +332,11 @@
 
 ### Performance
 
+- **JavaScript now compiles functions with numeric tuple aliases as parameters.**
+  With `type alias pair = tuple<integer, integer>` and
+  `function total(p: pair) -> integer { p[1] + p[2] }`, the call
+  `total((3,4))` used to decline compilation and now gives `7`.
+
 - **Compiled code makes an array of repeated values with no list of its cells**
   (CE-3228). `ArrayFrom(Repeat(0, n), "integer<0..32767>")` in compiled
   JavaScript took about 0.3 ms for 1,000 cells and 3 ms for 10,000. It now fills

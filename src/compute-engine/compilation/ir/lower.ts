@@ -6531,6 +6531,11 @@ function lowerOnce(
     t: Parameters<typeof inputType>[0],
     positional = false
   ): V => {
+    // A root function receives the same positional tuple as a named call.
+    if (javascript && positional) {
+      const resolved = resolveTypeAlias(t);
+      if (typeof resolved === 'object' && resolved.kind === 'tuple') t = resolved;
+    }
     // The binding of the occurrence, or, for a read in a function that `e`
     // calls, of the name in the scope of the compilation (`free()`).
     const def = positional
