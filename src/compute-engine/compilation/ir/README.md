@@ -2929,13 +2929,12 @@ subtractions, on every target and in the `bigint` mode. The other operators of
 - `LinearRegression(L, M)` and `PolynomialFit(L, M, d)`, or of one list of
   pairs, are the kernel `rows.fit` (`polynomialFit()` of
   `numerics/polynomial-fit.ts`): Householder reflections on the powers of the
-  centered and scaled abscissas. The interpreter solves the normal equations at
-  the working precision, which doubles cannot carry. They lose digits at a high
-  degree, or for abscissas far from 0, so for decimal data the interpreter's
-  value can be the less exact of the two (CE-3380). At such abscissas the terms
-  of the polynomial cancel: its values are those of the fit, but a coefficient
-  can have few correct digits. The form with a variable declines: the
-  interpreter refuses a variable that has a value.
+  centered and scaled abscissas. The interpreter solves the normal equations on
+  the exact rational values of the data (`rationalPolynomialFit()`) and rounds
+  the coefficients. At a high degree, for abscissas far from 0, the terms of the
+  polynomial cancel: the values of the compiled polynomial are those of the fit,
+  but a coefficient can have few correct digits. The form with a variable
+  declines: the interpreter refuses a variable that has a value.
 - `BinCounts(L, b)` and `Histogram(L, b)`, of a number of bins or a list of
   edges, are the kernels `rows.edges` and `rows.bins`, shared with the
   interpreter (`numerics/statistics.ts`).

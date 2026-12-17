@@ -1,4 +1,5 @@
 import { isMeasurement } from './measurement-arithmetic.js';
+import { bigintDigits } from '../../big-decimal/utils.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
   operandLiteralValue,
@@ -34,7 +35,10 @@ import {
   applyOnImaginaryAxis,
   shouldNumericize,
 } from '../boxed-expression/apply.js';
-import { floatIfFloatOperand } from '../boxed-expression/float-result.js';
+import {
+  asFloat,
+  floatIfFloatOperand,
+} from '../boxed-expression/float-result.js';
 import { infinitePoint } from '../boxed-expression/infinite-point.js';
 import {
   isAbsentSymbol,
@@ -90,7 +94,11 @@ import {
   standardDeviation,
   variance,
 } from '../numerics/statistics.js';
-import { MAX_FIT_DEGREE } from '../numerics/polynomial-fit.js';
+import {
+  MAX_FIT_DEGREE,
+  rationalPolynomialFit,
+} from '../numerics/polynomial-fit.js';
+import { exactDecimalRational } from '../numerics/rationals.js';
 import type {
   Expression,
   OperandDescriptor,
@@ -117,7 +125,11 @@ import {
   boxBignumResult,
   withDrawRollback,
 } from '../boxed-expression/utils.js';
-import { numberLiteralOf, toInteger } from '../boxed-expression/numerics.js';
+import {
+  asRational,
+  numberLiteralOf,
+  toInteger,
+} from '../boxed-expression/numerics.js';
 import { randomCount } from './random-utils.js';
 import { checkDeadline } from '../../common/interruptible.js';
 import { findFit, findFitAsync, fitRecordType } from '../nonlinear-fit.js';
@@ -1958,8 +1970,8 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
     // `Tuple(b0, b1)` for the fit `b0 + b1·x`; `PolynomialFit` returns the
     // ascending coefficient `List(c0, …, c_deg)`. An optional trailing
     // variable symbol returns the fitted *expression* in that variable
-    // instead. Exact data → exact rational coefficients (normal equations
-    // solved by exact Gaussian elimination); inexact data / `.N()` → floats.
+    // instead. The normal equations are solved exactly; exact data → exact
+    // coefficients, inexact data / `.N()` → floats.
     //
     LinearRegression: {
       description:
@@ -3699,10 +3711,53 @@ function nanCoefficients(
 }
 
 /**
+ * The most digits of a float that a fit reads as an exact rational: the
+ * position of its first or last digit, counted from the decimal point. Every
+ * double is below it.
+ */
+const MAX_FIT_DATUM_DIGITS = 1000;
+
+/**
+ * The finite real `v` as a rational with a denominator above 0: the value of
+ * a rational literal, or the decimal value of a float (`0.1` is `1/10`). A
+ * radical is read as a float when `exact` is false. `undefined` for another
+ * datum, and for a float beyond `MAX_FIT_DATUM_DIGITS`.
+ */
+function rationalDatum(
+  ce: ComputeEngine,
+  v: Expression,
+  exact: boolean
+): [bigint, bigint] | undefined {
+  if (isNumber(v) && v.isExact) {
+    const r = asRational(v);
+    if (r !== undefined) return [BigInt(r[0]), BigInt(r[1])];
+  }
+  if (exact) return undefined;
+  const x = numberLiteralOf(v);
+  if (x === undefined) return undefined;
+  const decimal = x.bignumRe ?? ce.bignum(x.re);
+  if (
+    !decimal.isFinite() ||
+    Math.abs(decimal.exponent) + bigintDigits(decimal.significand) >
+      MAX_FIT_DATUM_DIGITS
+  )
+    return undefined;
+  const r = exactDecimalRational(decimal);
+  if (r === undefined) return undefined;
+  return Array.isArray(r) ? r : [r.toBigInt(), 1n];
+}
+
+/**
  * Ascending least-squares coefficients `[c0, …, c_deg]` for `y ≈ Σ c_j x^j`,
- * via the Vandermonde normal equations `(XᵀX)β = Xᵀy`. Exact data flows through
- * exact rational elimination; inexact data / `numericApproximation` yield
- * floats. Returns `null` for degenerate (singular) inputs.
+ * via the Vandermonde normal equations `(XᵀX)β = Xᵀy`. Returns `null` for
+ * degenerate (singular) inputs.
+ *
+ * The equations are solved on the exact rational values of the data, also of
+ * floats, and the coefficients are rounded at the end: the rounding of the
+ * powers of an abscissa such as a year is larger than the coefficients of a
+ * high degree. Only data with a radical (`√2`), which have exact
+ * coefficients, and floats of a very large exponent are solved on boxed
+ * numbers.
  */
 function fitCoefficients(
   ce: ComputeEngine,
@@ -3714,7 +3769,25 @@ function fitCoefficients(
   const n = xs.length;
   if (n !== ys.length || n < degree + 1) return null;
 
-  const exact = !numericApproximation && allExact(xs) && allExact(ys);
+  const exactData = allExact(xs) && allExact(ys);
+  const exact = !numericApproximation && exactData;
+
+  const rationals = (vals: Expression[]) => {
+    const rs = vals.map((v) => rationalDatum(ce, v, exact));
+    return rs.every((r) => r !== undefined) ? rs : undefined;
+  };
+  const rxs = rationals(xs);
+  const rys = rxs && rationals(ys);
+  if (rxs && rys) {
+    const cs = rationalPolynomialFit(rxs, rys, degree, ce._deadlineFrame);
+    if (cs === undefined) return null;
+    return cs.map((r) => {
+      const c = ce.number(r);
+      if (!exactData) return asFloat(c);
+      return numericApproximation ? c.N() : c;
+    });
+  }
+
   // Under `.N()` or with inexact data, work with floats so the result is a
   // float; otherwise keep the boxed (exact) values.
   const X = exact ? xs : xs.map((x) => ce.number(realProjection(x)));

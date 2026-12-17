@@ -785,9 +785,8 @@ the `javascript` target computes integer values as JavaScript `bigint` values
 (`docs/COMPILATION-MODEL.md`, "Compile modes"; spec
 `docs/plans/2026-10-31-ce715-bigint-compile-mode.md`). The sub-items below are
 the shapes that the mode declines (the expression then runs on the interpreter),
-with a priority by how often each occurs (AGENTS.md: a decline is a defect).
-Example: with `n: integer`, `DigitSum(n)` declines with the diagnostic code
-`bigint-lane`. The reply to GitHub issue #503 is deferred by the user.
+with a priority by how often each occurs. Example: with `n: integer`,
+`NthPrime(n)` declines. The reply to GitHub issue #503 is deferred by the user.
 **Witness:** corpus; Declines of the `bigint` mode, named for GitHub #503; check
 that #503 needs these shapes, else drop as declines.
 

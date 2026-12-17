@@ -449,6 +449,13 @@
 
 ### Resolved Issues
 
+- **`PolynomialFit` and `LinearRegression` of decimal data give coefficients
+  that are correct at the working precision** (CE-3380). For 30 years from 1990
+  and `y = (x - 1990)^2 + 0.5`, a fit of degree 8 gave
+  `-533661095543681616994.374` as its constant term. It is now `3960100.5`. A fit
+  of `x` values near `1e-300` is no longer the error `degenerate data`. A fit of
+  1,000 points at degree 8 took 628 ms and takes 17 ms.
+
 - **A sum of two exact rationals is exact when large products cancel.**
   `320194163917055 - 614446488292587/29` gave `8671184265302009/29`. It is
   `8671184265302008/29`. An exact `PolynomialFit` of years had wrong digits from
