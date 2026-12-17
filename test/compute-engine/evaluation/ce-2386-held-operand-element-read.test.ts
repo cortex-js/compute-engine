@@ -25,7 +25,7 @@ describe('CE-2386: a held operand that reads an element', () => {
       (p: string) => `expand(${p})`,
       (p: string) => `D(evaluate(${p}), x)`,
       (p: string) => `integrate(evaluate(${p}), x)`,
-      (p: string) => `solve(${p}, x)`,
+      (p: string) => `solve(evaluate(${p}), x)`,
     ];
     for (const program of programs) {
       const control = run(program('a'));

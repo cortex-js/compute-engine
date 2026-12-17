@@ -628,7 +628,7 @@ describe('CONDITIONAL VALUES — Solve emission (Phase 2)', () => {
     engine.declare('x', 'real');
     engine.assume(engine.parse('a = 1'));
     engine.assume(engine.parse('b = 5'));
-    const eq = ['Equal', ['Add', ['Multiply', 'a', ['Sin', 'x']], 'b'], 0];
+    const eq = ['Equal', ['Add', ['Multiply', ['Evaluate', 'a'], ['Sin', 'x']], ['Evaluate', 'b']], 0];
     expect(solveStrings(engine, eq, 'x')).toEqual([]);
   });
 
@@ -639,7 +639,7 @@ describe('CONDITIONAL VALUES — Solve emission (Phase 2)', () => {
     const engine = new ComputeEngine();
     engine.assume(engine.parse('a = 2'));
     engine.assume(engine.parse('b = 1'));
-    const eq = ['Equal', ['Add', ['Multiply', 'a', ['Sin', 'x']], 'b'], 0];
+    const eq = ['Equal', ['Add', ['Multiply', ['Evaluate', 'a'], ['Sin', 'x']], ['Evaluate', 'b']], 0];
     const roots = solveStrings(engine, eq, 'x');
     expect(roots?.every((r) => !r.includes('If('))).toBe(true);
     expect(roots).toEqual([

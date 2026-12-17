@@ -216,7 +216,7 @@ describe('POLYNOMIAL OPERATORS never substitute the variable they are asked abou
     const roots = ce
       .box([
         'Solve',
-        ['Equal', ['PolynomialQuotient', 'r', ['Subtract', 'x', 2], 'x'], 0],
+        ['Equal', ['PolynomialQuotient', ['Evaluate', 'r'], ['Subtract', 'x', 2], 'x'], 0],
         'x',
       ])
       .evaluate();

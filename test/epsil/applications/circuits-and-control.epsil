@@ -547,7 +547,7 @@ check(
   signChanges(routhColumn([1, 6, 5, 40])),
   2,
 )
-check("Routh: the limit gain", solve(routhK[3] == 0, K), [30])
+check("Routh: the limit gain", solve(evaluate(routhK[3]) == 0, K), [30])
 
 // --- Bode data and margins ------------------------------------------------------
 

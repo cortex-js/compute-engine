@@ -94,7 +94,7 @@ name. See the [scoping model](SCOPING-MODEL.md).
   an invalid variable, even when it came from a variable with a good name.
 - **`Hold(e)`** constructs a quotation on demand. Inside `Hold`, the operands
   of `IsSame`, a `ReplaceAll` target, a `Rule` pattern or a symbolic
-  `D`, `Integrate`, `Limit`, `Series` or `JacobianMatrix` formula, `Evaluate(e)` inserts the computed value,
+  `D`, `Integrate`, `Limit`, `Series`, `JacobianMatrix`, `Solve` or `NSolve` formula, `Evaluate(e)` inserts the computed value,
   including its wrapper if the value is a quotation.
 - **`ReleaseHold(h)`** reads `h` and removes one quotation layer if present.
   In a value position it runs the released code. Inside a quotation it
@@ -206,14 +206,22 @@ prepares the columns in order. A bare data name denotes a scalar even
 when assigned a list. Use `evaluate(fs)` for a stored system. A named
 function supplies its body and its declared parameter order.
 
-`requestedVariables()` handles solver requests. Both paths validate
-the supplied names with `variableNames()`. The solver
+The Jacobian and both equation solvers share the same preparation
+and validate supplied names with `variableNames()`. The solver
 retains the written order when flattening literal lists. A domain and
 its condition stay attached to the names supplied by a request. Only
 a constant collection can be a trailing domain. The solver resolves
-names before shielding them during equation reduction. Its first
-operand can still be a stored system of equations. Reading that system
-is separate from selecting the unknowns.
+names before shielding them during equation reduction.
+
+### Solver inputs
+
+`Solve` and `NSolve` read a bare first name once in the caller. The
+supplied value determines whether the input is an equation or a system.
+This also works for a parameter with unknown type. No second lookup is
+needed to discover the shape. A written list and other compound inputs
+are literal. Prepare explicit requests in the equation before requests
+for unknowns. Infer omitted unknowns from the prepared equation.
+`NSolve` approximates solutions while literal coefficients remain symbolic.
 
 ### Other operators checked
 
@@ -231,7 +239,7 @@ before adding another test of a head name or a new flag.
 | --- | --- |
 | `OperandRole`, `operands` and `lazy` in [types-definitions.ts](../src/compute-engine/types-definitions.ts) | What does the handler receive? A non-lazy `held` position still participates in validation and broadcast. A lazy handler receives raw operands and owns preparation. |
 | `operandRoleSites()` and `canonicalizeBinder()` in [binding-sites.ts](../src/compute-engine/boxed-expression/binding-sites.ts) and [box.ts](../src/compute-engine/boxed-expression/box.ts) | Does a computed name become available before the body is bound? Which scope evaluates bounds and computed names? |
-| `inlineCallParameters()`, `snapshotRunVariables()` and `resultOverRunLocals()` in [function-utils.ts](../src/compute-engine/function-utils.ts) | Does substitution or leaving a scope turn a name into a value, capture a free symbol, or enter a unit or quotation? |
+| `snapshotRunVariables()` and `resultOverRunLocals()` in [function-utils.ts](../src/compute-engine/function-utils.ts) | Does substitution or leaving a scope turn a name into a value, capture a free symbol, or enter a unit or quotation? |
 | [Explicit requests and literal unit positions](../src/compute-engine/boxed-expression/operand-evaluation.ts), [operand preparation](../src/compute-engine/boxed-expression/hold.ts) and [unit conversion](../src/compute-engine/library/units.ts) | Which special cases become redundant once the caller requests evaluation explicitly? |
 | `holdClass`, [effect inference](EFFECTS-MODEL.md) and [conditional evaluation](../ARCHITECTURE.md#symbolic-conditionals-and-effects) | Do quoting, forcing, skipping and repeating expose the right effects? A symbolic conditional cannot defer a known impure effect. |
 | [Epsil diagnostics](../src/epsil/static-diagnostics.ts), type handlers and [compilation](COMPILATION-MODEL.md) | Do these consumers agree with evaluation about what is a read, a binding or a computation? Can the compiler preserve the contract or must it decline? |

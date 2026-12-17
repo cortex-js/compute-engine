@@ -8,7 +8,8 @@ Nested escapes work in `Hold`, `IsSame`, quotations supplied to
 `CanonicalForm`, `ReplaceAll` targets and `Rule` patterns. Assignment and
 scope exit preserve syntax and capture active reads in deferred quotations.
 Symbolic `D`, `Integrate`, `Limit`, `Series` and `JacobianMatrix` use literal formulas and prepare requests
-before binding. Continue item 5 with the remaining operator families.
+before binding. Phase 7 applies this model to `Solve` and `NSolve` with
+the bare-name rule below. The remaining work is the machinery audit.
 
 ## What a programmer needs to know
 
@@ -268,42 +269,17 @@ protection from later evaluation.
 
 ### Solver inputs
 
-For `solve`, inspect the written first operand before canonicalization.
-A bare symbol supplies its value once in the caller. A list supplies a
-system of equations. Otherwise use the value as the solver input. The
-type identifies a known list without a speculative read. If the type is
-unknown, classify the value already obtained. A type refinement must not
-change whether the symbol is read. An unassigned symbol supplies itself.
+Phase 7 keeps one exception for `solve` and `nSolve`. A bare first name
+supplies its value once. The supplied value determines the shape even
+if the caller has no static type for the name. A compound equation or
+system takes literal syntax with explicit escapes. The distinction is
+made before simplification. See the [operand model](../OPERAND-EVALUATION-MODEL.md#solver-inputs).
 
-A compound first operand supplies a literal formula or system with the
-usual escapes. The rule applies only at the root. Do not read each symbol
-in a written list or repeat the root test on an inserted expression.
-Unknowns retain their literal-name contract. Apply the same preparation
-to `nSolve` before numerical approximation. Keep existing validation for
-other supported system forms.
-
-With free `x` and `y`, let `eqs = [x+y == 3, x-y == 1]`.
-
-| Call | Current | Proposed |
-| --- | --- | --- |
-| `solve(eqs, [x,y])` | `[(2, 1)]` | `[(2, 1)]` |
-| `solve(evaluate(eqs), [x,y])` | Stays unevaluated | `[(2, 1)]` |
-| `solve([x+y == 3, x-y == 1], [x,y])` | `[(2, 1)]` | `[(2, 1)]` |
-
-Today `heldCollection()` recognizes a name holding a system. The solver's
-[formula reduction](../../src/compute-engine/boxed-expression/utils.ts)
-excludes general `Evaluate` because a value read may replace an unknown
-or decide an equality prematurely. A direct escape would prepare the
-system before reduction. With assigned unknowns, evaluation can still
-destroy an equation. For example, when `x = 5`, `x^2 == 4` evaluates to
-false. Store `let eq = Hold(x^2 == 4)` and use `solve(ReleaseHold(eq), x)`
-to keep the equation intact.
-
-This exception has a visible cost. With `x = 5`, `solve(x, x)` supplies
-the constant 5, so there is no root. The written `solve(x + 0, x)` and
-`solve(ReleaseHold(Hold(x)), x)` solve for the literal `x` and give
-`[0]`. Both of the first two calls give `[0]` today. Test all three through
-the parser and MathJSON before accepting a change that folds `x + 0`.
+With `let eqs = [x+y == 3, x-y == 1]`, both `solve(eqs, [x,y])` and
+`solve(evaluate(eqs), [x,y])` give `[(2, 1)]`. With `x = 5`, `solve(x, x)`
+supplies the constant 5 and gives `[]`. Both `solve(x + 0, x)` and
+`solve(ReleaseHold(Hold(x)), x)` give `[0]`. Use `Hold` to store an
+equation whose assigned names must survive.
 
 ## Effects, types and compilation
 
@@ -405,9 +381,9 @@ would also change literal variables and pattern names.
    paths. Migrate `ReplaceAll` and rule patterns, including held targets.
 5. Migrate symbolic binders one family at a time. Phase 4 covers `D` and
    symbolic `Integrate`. Phase 5 covers `Limit` and `Series`. Phase 6
-   covers `JacobianMatrix`. The equation solvers are next. Reassess
-   `formulaValueOf()`, `literalWithFormulaValues()`, `heldCollection()` and
-   `inlineCallParameters()` after their callers move. Keep name validation,
+   covers `JacobianMatrix`. Phase 7 covers `Solve` and `NSolve`, removing
+   `heldCollection()` and `inlineCallParameters()`. Reassess
+   `formulaValueOf()` and `literalWithFormulaValues()` in the audit. Keep name validation,
    capture avoidance, variable ordering and genuine numerical evaluation.
    Reproduce deferred issues against the new behavior before adding fixes.
 6. At each step check type and effect diagnostics, compiled parity or

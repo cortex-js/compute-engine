@@ -8,6 +8,7 @@ import {
   preserveConstruction,
 } from '../boxed-expression/quotation.js';
 import {
+  formulaEvaluation,
   prepareQuotation,
   prepareQuotationAsync,
 } from '../boxed-expression/prepare-quotation.js';
@@ -257,8 +258,6 @@ import {
   canonicalSolve,
   evaluateSolve,
   solveUnknownNames,
-  unknownAtEvaluation,
-  withChosenUnknownMark,
 } from '../boxed-expression/solve-domain.js';
 import { findRoot, findRootAsync, fitRecordType } from '../nonlinear-fit.js';
 import {
@@ -365,7 +364,9 @@ import {
   boxBignumResult,
   awaitedOperandOptions,
   parseLatexString,
+  reduceParseHeads,
   callsImpureHostOperator,
+  formulaSymbols,
 } from '../boxed-expression/utils.js';
 import {
   checkTypeConstructorNamespace,
@@ -456,6 +457,7 @@ import {
   typeCompatibilityErrorValue,
 } from '../boxed-expression/type-compatibility-error.js';
 import {
+  hasDefinedEffect,
   operatorDefinitionOf,
   shallowApplicationEffects,
   valueContainerCells,
@@ -501,6 +503,7 @@ import {
   isNumber,
   isSymbol,
   isFunction,
+  isDictionary as isDictionaryNode,
   isString,
   isCharacter,
   isMissingValue,
@@ -5437,7 +5440,7 @@ function namesIn(expr: Expression): ReadonlySet<string> {
   const parts: ReadonlySet<string>[] = [];
   const addNames = (op: Expression): void => {
     if (isSymbol(op)) own.push(op.symbol);
-    else if (isDictionary(op)) op.values.forEach(addNames);
+    else if (isDictionaryNode(op)) op.values.forEach(addNames);
     else if (isFunction(op)) {
       const names = namesIn(op);
       if (names.size > largest.size) largest = names;
@@ -12277,6 +12280,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         "The unknown may be omitted: it defaults to the equation's single free",
         'variable, or to `x` when there are several and one of them is `x`.',
         'When no unknown can be chosen, Solve stays unevaluated.',
+        'A bare first name supplies its value once, including a stored system.',
+        'A compound equation is literal. Use `Evaluate(a)` to read a coefficient',
+        'or `ReleaseHold(h)` to splice a held equation.',
         'If a host function returns an error while reducing a coefficient,',
         'Solve stays unevaluated. An empty list means there are no solutions.',
         'The Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or',
@@ -12329,36 +12335,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Solve(x^(2a) - 3x^a + 2 == 0, x)',
       ],
       canonical: (ops, { engine: ce }) => canonicalSolve(ce, ops),
-      // An equation that calls a host function declared with an effect
-      // stays unsolved (`callsImpureHostOperator()`); the values of the
-      // unknowns, those of the specs and those of the `Element` items of a
-      // bundled equation (`solveUnknownNames()`), are not read. The domain
-      // of a spec `Element(x, domain)` is not an unknown: its symbols are
-      // read. The result has the shape of every other unsolved `Solve`: its
-      // equation in canonical form (`evaluateSolve()`).
-      evaluate: (ops, { engine: ce, expression }) => {
-        const solveOps = unknownAtEvaluation(ce, ops, expression);
-        if ('error' in solveOps) return solveOps.error;
-        const eq = solveOps[0];
-        const unknowns = new Set(
-          solveOps
-            .slice(1)
-            .flatMap((s) => (isFunction(s, 'Element') ? s.op1 : s).symbols)
-        );
-        if (eq !== undefined)
-          for (const name of solveUnknownNames(eq, [])) unknowns.add(name);
-        const impure = (x: Expression | undefined): boolean =>
-          x !== undefined && callsImpureHostOperator(x.canonical, unknowns);
-        if (
-          eq !== undefined &&
-          (impure(eq) ||
-            solveOps
-              .slice(1)
-              .some((s) => isFunction(s, 'Element') && impure(s.op2)))
-        )
-          return ce._fn('Solve', [eq.canonical, ...solveOps.slice(1)]);
-        return evaluateSolve(ce, solveOps);
-      },
+      ...formulaEvaluation((ops, { engine }) => solvePrepared(engine, ops),
+        undefined, { exactInputs: true }),
     },
 
     FindRoot: {
@@ -12449,7 +12427,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'It is Mathematica `NSolve`: it takes the same operands as `Solve`,',
         'including literal unknowns, `Evaluate(vs)` for computed names,',
         'domain specs and systems of equations, and gives the `N` of',
-        'each solution of `Solve`, so',
+        'each solution of `Solve`. A bare first name supplies its value.',
+        'Inside an equation use `Evaluate(a)` to read a coefficient or',
+        '`ReleaseHold(h)` to splice held syntax. For example,',
         '`NSolve(x^2 == 2, x)` → `[1.414…, -1.414…]`. When `Solve` finds no',
         'solution set, `NSolve` stays unevaluated: for a polynomial `Solve`',
         'already gives numeric roots when there is no closed form, and',
@@ -12479,7 +12459,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (ops, { engine: ce }) => {
         const solve = canonicalSolve(ce, ops);
         if (!isFunction(solve, 'Solve')) return solve;
-        return withChosenUnknownMark(solve, ce._fn('NSolve', solve.ops));
+        return ce._fn('NSolve', solve.ops);
       },
       // The numeric value of each solution is the `N` of the exact solution:
       // there is no numeric root finder that gives ALL the solutions of an
@@ -12487,16 +12467,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // root near its start value, and a list of one root would read as the
       // complete solution set. So `NSolve` stays unevaluated when `Solve`
       // does.
-      evaluate: (ops, { engine: ce, expression }) => {
-        const solveOps = unknownAtEvaluation(ce, ops, expression);
-        if ('error' in solveOps) return solveOps.error;
-        const solutions = evaluateSolve(ce, solveOps);
-        // An inert or invalid `Solve` (an error operand, an unsupported
-        // equation) keeps its operands under the `NSolve` head.
-        if (isFunction(solutions, 'Solve'))
-          return ce._fn('NSolve', solutions.ops);
-        return solutions.N();
-      },
+      ...formulaEvaluation((ops, { engine }) => solvePrepared(engine, ops, true),
+        undefined, { exactInputs: true }),
     },
 
     ReplaceAll: {
@@ -19081,4 +19053,44 @@ function* declareValueSteps(
   }
   didDeclare?.();
   return hasValue ? value : ce.Nothing;
+}
+
+/** Both solvers read explicit inputs exactly, then work on the same
+ * literal equation. Only NSolve approximates the resulting solutions. */
+function solvePrepared(
+  ce: ComputeEngine,
+  ops: readonly Expression[],
+  numeric = false
+): Expression {
+  const [written, ...specs] = ops;
+  if (!written) return evaluateSolve(ce, ops);
+  // Parse supplies syntax in a held equation. Check the parsed formula
+  // for effects without evaluating an equality or an assigned unknown.
+  let eq = written;
+  if (written.has('Parse')) {
+    const input = written.canonical;
+    if (input.getSubexpressions('Parse').some(p =>
+      !isLibraryOperator(p) || !isFunction(p) || p.nops !== 1 || !p.op1.isPure))
+      return ce._fn(numeric ? 'NSolve' : 'Solve', [input, ...specs]);
+    eq = reduceParseHeads(input);
+  }
+  const unknowns = solveUnknownNames(eq, []);
+  for (const spec of specs)
+    for (const name of (isFunction(spec, 'Element') ? spec.op1 : spec).symbols)
+      unknowns.add(name);
+
+  // The solver already protects its unknowns. It needs to distinguish
+  // a declared integer from a type inferred from an assigned integer.
+  const coefficients = formulaSymbols(eq).filter(name => !unknowns.has(name));
+  const impureDomain = specs.some(s =>
+    isFunction(s, 'Element') && callsImpureHostOperator(s.op2, unknowns));
+  return withValueShield(ce, coefficients, () => {
+    const formula = eq.canonical;
+    if (impureDomain || hasDefinedEffect(formula) ||
+        callsImpureHostOperator(formula, new Set([...unknowns, ...coefficients])))
+      return ce._fn(numeric ? 'NSolve' : 'Solve', [formula, ...specs]);
+    const result = evaluateSolve(ce, eq === written ? ops : [eq, ...specs]);
+    if (!numeric) return result;
+    return isFunction(result, 'Solve') ? ce._fn('NSolve', result.ops) : result.N();
+  }, 'formula');
 }

@@ -538,6 +538,10 @@ evaluation, what matters is whether the operator **binds** a variable:
   keep free names literal. With `a := 3`, `D(a·x², x)` gives `2a·x`.
   Write `D(Evaluate(a)·x², x)` for `6x`. The request runs in the caller
   before binding. `ReleaseHold` splices a held formula at the same stage.
+- **Equation solvers** read a bare first name once, so a variable can
+  supply an equation or a system. `Solve` and `NSolve` keep compound inputs
+  literal and prepare explicit requests before choosing unknowns. With
+  `x := 5`, `Solve(x, x)` gives `[]` and `Solve(x + 0, x)` gives `[0]`.
 - **Non-binder operators** such as `Together`, `Expand`, `Factor` and
   `Simplify` introduce no bindings. Free names in operands they evaluate
   read their values. `Together(1/x + a/x²)` with those assignments is `8/25`.

@@ -472,7 +472,7 @@ the evaluation in progress: two big operators that use the same index name
 can be evaluated at once (the asynchronous lane suspends one mid-loop), and
 each reads its own iteration.
 
-Symbolic `D`, `Integrate`, `Limit` and `Series` take the formula as written. With
+Symbolic `D`, `Integrate`, `Limit`, `Series` and `JacobianMatrix` take the formula as written. With
 `G := sin(x)`, `D(G, x)` gives `0` and `Integrate(G, x)` gives `G·x`.
 To work on the stored value, write `D(Evaluate(G), x)` or
 `Integrate(Evaluate(G), x)`. The same rule applies to a coefficient,
@@ -506,28 +506,20 @@ formula. `withFormulaValues()` avoids capture by intervening binders.
 Iteration alone keeps the lexical reading, so `Σ_{x=1}^{3} G` gives
 `3sin(x)`.
 
-`Solve` and `NSolve` with no unknown written choose the unknown from the
-unknowns of the equation and from the symbols with no value of the formulas
-that its symbols hold (`implicitSolveUnknown()`,
-`boxed-expression/solve-domain.ts`): the single such name; else `x` when it is
-one of them; else the single unknown written in the equation. With
-`p := 3x² − 2x − 4`, `Solve(p)` is `Solve(p, x)`, its value is the two roots
-of the formula, and `Solve(p + y)` is solved for `x`. With `G := sin(t)`,
-`Solve(G = y)` is solved for `y`. A symbol with a value that is not a formula
-(`a := 3`) is not an unknown: the unknown of `Solve(a·y = 1)` is `y`. When the
-symbol gets its formula after the canonical form is made (a local of an Epsil
-program, `let p = 3x^2 - 2x - 4` then `solve(p)`), the unknown chosen then is
-the symbol itself; at evaluation, an unknown chosen this way that holds a
-formula is chosen again from the formula (`unknownAtEvaluation()`), and is the
-error `missing` when no name can be chosen. A written unknown is never
-changed: `Solve(p, p)` is `[0]`. Limitations: the canonical form shows the
-chosen unknown, and only the expression that `canonicalSolve()` made chooses
-it again, so a copy boxed from its MathJSON (`Solve(p, p)` when `p` had no
-value at boxing) reads it as written. An equation whose names, at boxing, are
-several without `x` (`solve(p == y)` with an Epsil local `p`) has the
-unknown `missing`, also once `p` holds a formula (CE-2796). A parameter of a
-function literal is not read through the argument of a call, as for the
-implicit forms above: in `(t) ↦ Solve(t)`, the unknown is `t`.
+For `Solve` and `NSolve`, a bare first name supplies its value once in
+the caller. This applies equally to a parameter, a local and a global.
+A compound input is a literal equation or system. Only explicit requests
+read names inside it. With `x := 5`, `Solve(x, x)` solves the constant
+equation and gives `[]`. Both `Solve(x + 0, x)` and
+`Solve(ReleaseHold(Hold(x)), x)` give `[0]`. The written root determines
+the rule before simplification. A name inserted by a splice stays literal.
+
+When the unknown is omitted, choose the single candidate of the prepared
+equation, or `x` among several candidates. With `p := x^2 - 4`, `Solve(p)`
+chooses `x` and `Solve(p + 1)` chooses `p`. The bare call keeps its one
+operand until evaluation, so boxing it before assignment and copying it
+through MathJSON preserve the request. A bundled system can also supply
+its unknowns through `Element` constraints.
 
 The body of a called user function is read in the same way by `D`,
 `Integrate`, `Limit`, `Solve`, `NSolve` and the `solve()` method of an
@@ -564,9 +556,9 @@ an alias (`let f = g`) is read as a call of `g` by these operators and by
 of the alias is read through the binding of `g` where the alias was
 assigned: in a function with a parameter `g`, `f(2)` is still a call of the
 global `g`. With `G := g(2)`, use `Evaluate(G)` to insert the stored
-value into a symbolic derivative, integral, limit or series. `Solve`, `NSolve` and the `solve()`
-method read the value of such a symbol and inline its calls in the same way:
-`Solve(G + x = 3, x)` is `[1, −3/2]`. The `solve()` method reads the value of
+value into a symbolic derivative, integral, limit, series or compound
+equation. `Solve(Evaluate(G) + x = 3, x)` is `[1, -3/2]`.
+The `solve()` method reads the value of
 a symbol only when the value reads an unknown, as a symbol or through a
 called body. A symbol operand is
 read as a function through its own binding: the index of

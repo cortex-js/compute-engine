@@ -345,7 +345,16 @@ Use `jacobianMatrix(evaluate(g), [x,y])` for the matrix
 `[[y,x],[1,1]]`. The pipe `g |> jacobianMatrix` also supplies the value.
 A named function supplies its body and its declared parameter order.
 
-The same rule applies to variable lists in `solve`, `nSolve` and
+In `solve` and `nSolve`, a bare first name supplies its value. With
+`let eqs = [x+y == 3, x-y == 1]`, both `solve(eqs, [x,y])` and
+`solve(evaluate(eqs), [x,y])` give `[(2, 1)]`.
+
+Inside a written equation or list, names are literal. With `let a = 5`,
+`solve(x-a, x)` gives `[a]` and `solve(x-evaluate(a), x)` gives `[5]`.
+To keep an equation intact when `x` has a value, store
+`let h = Hold(x^2 == 4)` and use `solve(ReleaseHold(h), x)`.
+
+Names are also literal in variable lists in `solve`, `nSolve` and
 `jacobianMatrix`. With `let vs = [y, x]`, bare `vs` names a single
 variable. Use `evaluate(vs)` to read the list. Its order determines the
 order of solution tuples and the columns of a Jacobian.

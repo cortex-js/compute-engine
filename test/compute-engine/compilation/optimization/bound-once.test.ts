@@ -736,19 +736,19 @@ describe('a lazy collection keeps the activation it is made in', () => {
   });
 });
 
-describe('a stored lazy collection is a closure', () => {
+describe('an assigned lazy collection keeps its inputs (CE-3184)', () => {
   function run(source: string): string {
     const result = executeEpsil(new ComputeEngine(), source);
     expect(result.diagnostics).toEqual([]);
     return result.value.toString();
   }
 
-  test('the callback reads a global when an element is computed', () => {
+  test('the callback uses the global value at assignment', () => {
     expect(
       run(
         'let k = 3\nlet big = filter(1..oo, c => c > k)\nlet a = first(big)\nk = 10\n[a, first(big)]'
       )
-    ).toBe('[4,11]');
+    ).toBe('[4,4]');
   });
 
   test('a variable operand is the value it holds when the collection is made', () => {
@@ -756,7 +756,7 @@ describe('a stored lazy collection is a closure', () => {
       run(
         'let k = 3\nlet xs = 1..oo\nxs = filter(xs, c => c > k)\nk = 10\nfirst(xs)'
       )
-    ).toBe('11');
+    ).toBe('4');
     expect(
       run(
         'let f = (f) => f + 1\nlet big = map(f, 1..oo)\nf = (x) => 100\nfirst(big)'
@@ -764,12 +764,12 @@ describe('a stored lazy collection is a closure', () => {
     ).toBe('2');
   });
 
-  test('the callback reads a local through the activation it was made in', () => {
+  test('the callback uses a local value at assignment', () => {
     expect(
       run(
         'do { let k = 3; let big = filter(1..oo, c => c > k); k = 10; first(big) }'
       )
-    ).toBe('11');
+    ).toBe('4');
     expect(
       run(
         'function h(f, c) { c[2] }\nfunction g(f) { h((a) => 100 * a, [f(x) for x in [1, 2]]) }\ng((a) => a + 1)'

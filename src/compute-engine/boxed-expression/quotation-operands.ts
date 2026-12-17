@@ -11,6 +11,9 @@ import {
   isConstructedRule,
   isFormulaClause,
   isFormulaHead,
+  isSolverHead,
+  solverDomain,
+  variableItems,
   pendingFormula,
   quotationArgument,
   quotationRequests,
@@ -107,12 +110,17 @@ export function* formulaReads(
 ): Iterable<Expression> {
   const body = ops[start];
   if (pending && body) yield* activeReads([body], 0);
-  if (head === 'JacobianMatrix') {
-    const vars = ops[start + 1];
-    if (pending && vars)
-      for (const item of isFunction(vars, 'List') ? vars.ops : [vars])
-        if (isFunction(item) && isVariableRequest(item))
-          yield item.operator === 'Spread' ? item.op1 : quotationArgument(item);
+  if (head === 'JacobianMatrix' || isSolverHead(head)) {
+    if (pending && isSolverHead(head) && isSymbol(body)) yield body;
+    for (let i = start + 1; i < ops.length; i++) {
+      for (const item of variableItems(head, ops[i])) {
+        const domain = isSolverHead(head) ? solverDomain(item) : undefined;
+        const name = domain?.op1 ?? item;
+        if (pending && isFunction(name) && isVariableRequest(name))
+          yield name.operator === 'Spread' ? name.op1 : quotationArgument(name);
+        if (domain) yield* domain.ops.slice(1);
+      }
+    }
     return;
   }
   if (head === 'Limit' || head === 'Series') {

@@ -281,6 +281,11 @@ describe('what stays lazy', () => {
 describe('a lazy collection that stays lazy holds the values of its variables', () => {
   test.each([
     [
+      'a call that returns a dictionary in a map body',
+      'function f(n) { {a:n} }; let rows = map(n => f(n), 1..4); rows[1].a',
+      '1',
+    ],
+    [
       'a filter over an infinite range',
       'let k = 3\nlet big = filter(1..oo, c => c > k)\nlet a = first(big)\nk = 10\n[a, first(big)]',
       '[4,4]',

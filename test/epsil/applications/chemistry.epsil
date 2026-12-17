@@ -462,7 +462,7 @@ const Kw = 1e-14
 // A weak monoprotic acid HA at concentration C: [H+]² + Ka [H+] - Ka C = 0,
 // solved exactly (Ka and C are exact decimals), then evaluated.
 function weakAcidH(Ka: real, C: real) -> real {
-  let roots = solve(h^2 + Ka * h - Ka * C == 0, h)
+  let roots = solve(h^2 + evaluate(Ka) * h - evaluate(Ka * C) == 0, h)
   N(max(roots))
 }
 // Python: pH of 0.1 M acetic acid (Ka = 1.8e-5) is 2.8752770615501357.

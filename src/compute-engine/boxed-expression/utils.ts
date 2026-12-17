@@ -1835,11 +1835,9 @@ export function valueDefinitionOfOccurrence(
  * Replace symbols bound to a value by that value, except for the names in
  * `protect`.
  *
- * A symbol whose value *contains* the unknown hides it from the solver:
- * `Solve(s = 2, w)` with `s := (9 - w²)/4` saw an equation with no `w` in it
- * and returned `[]` — which by contract means "proven no solutions". A
- * coefficient symbol was already resolved further down the pipeline; only a
- * binding that conceals the unknown was mishandled.
+ * The `solve()` method can receive an equation in which a value hides
+ * the unknown. The `Solve` operator first prepares the written equation
+ * and shields literal coefficients, including names inside systems.
  *
  * Reads the *stored* value (`.value`), never `.evaluate()`: evaluating would
  * resolve the unknown inside that value too (with `w := 7`, `s.evaluate()`
@@ -2941,6 +2939,17 @@ export function withDrawRollback<T>(ce: ComputeEngine, fn: () => T): T {
   )
     frame.next = next;
   return result;
+}
+
+/** References omit constants. User constants still denote written names in
+ * a formula. Bound indices must not mask a same-named capture of a callee. */
+export function formulaSymbols(body: Expression): string[] {
+  const names = [...body.references];
+  for (const name of body.symbols) {
+    const def = body.engine.lookupDefinition(name);
+    if (isValueDef(def) && def.value.isConstant) names.push(name);
+  }
+  return names;
 }
 
 /**

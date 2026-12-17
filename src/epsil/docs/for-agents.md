@@ -382,7 +382,8 @@ search by concept with `epsil doc <keywords>`.
   (with the type; `let best = missing` can hold only `missing`), then
   `isMissing(best)` or `best ?? 0`, not `best == missing`.
 - **Symbolic**: `simplify`, `HoldValues(body)` (evaluate `body` with its
-  assigned symbols kept symbolic), `solve(eq == v, x)`, `D(expr, x)`,
+  assigned symbols kept symbolic), `solve(eq, x)` for a stored equation,
+  `solve(x-evaluate(a), x)` for a stored coefficient, `D(expr, x)`,
   `derivative(f)`, `integrate`, `N`, `type`, `isError(x)` (true for an error
   value, or an expression carrying one).
 

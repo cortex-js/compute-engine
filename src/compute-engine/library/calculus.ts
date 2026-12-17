@@ -55,6 +55,7 @@ import {
   reduceParseHeads,
   reduceHostCalls,
   callsImpureHostOperator,
+  formulaSymbols,
 } from '../boxed-expression/utils.js';
 import {
   isAbsentArithmeticOperand,
@@ -409,17 +410,6 @@ function rebindEscapingBinderResult(
   return inlined !== rebound && safeToFold
     ? inlined.evaluate({ numericApproximation })
     : inlined;
-}
-
-/** References omit constants. User constants still denote written names in
- * a formula. Bound indices must not mask a same-named capture of a callee. */
-function formulaSymbols(body: Expression): string[] {
-  const names = [...body.references];
-  for (const name of body.symbols) {
-    const def = body.engine.lookupDefinition(name);
-    if (isValueDef(def) && def.value.isConstant) names.push(name);
-  }
-  return names;
 }
 
 /** The point and order are values in the caller. Read them in order

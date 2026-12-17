@@ -145,7 +145,7 @@ describe('The Epsil programs of the notebook', () => {
   test.each([
     ['expand(det(m))', 'x^2 - 4x + 3'],
     ['D(det(evaluate(m)), x)', '2x - 4'],
-    ['solve(det(m) == 0, x)', '[3,1]'],
+    ['solve(det(evaluate(m)) == 0, x)', '[3,1]'],
     ['integrate(det(evaluate(m)), x)', '1/3 * x^3 - 2x^2 + 3x'],
     ['D(trace(evaluate(m)), x)', '-2'],
     ['D(sum([x^2, x]), x)', '2x + 1'],

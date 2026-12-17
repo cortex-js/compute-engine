@@ -61,17 +61,6 @@ export function isVariableRequest(spec: Expression): boolean {
   );
 }
 
-/** Read one explicit variable specification in the caller's scope.
- * A literal list is split by the caller so its members stay held. Never
- * reinterpret a computed result as another request. */
-export function requestedVariables(
-  spec: Expression
-): { variables: readonly (Expression & SymbolInterface)[] } | { error: Expression } {
-  const spread = isFunction(spec, 'Spread');
-  const value = (spread ? spec.op1 : spec).canonical.evaluate();
-  return variableNames(value, spread);
-}
-
 /** Validate the supplied data without executing any inserted syntax. */
 export function variableNames(
   value: Expression,
