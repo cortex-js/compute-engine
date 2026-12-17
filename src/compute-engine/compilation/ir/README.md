@@ -4109,8 +4109,9 @@ stencil (a body that is a list or a point). On JavaScript, a call through
 a parameter can use the function value recorded by `engineArgument()`.
 The parameter definition must match the call head. The argument identifies
 a literal or a named definition whose body reads only its own bare
-parameters and system bindings. A declared signature or a result
-annotation requires a separate check and declines. The argument index
+parameters, system bindings and finite real constants verified by
+`callbackConstant()`. A declared signature or a result annotation
+requires a separate check and declines. The argument index
 (`IRType.engine`) is part of the caller's lane key. A name captured inside
 a user function has a distinct index from the same definition supplied
 at entry. Only the latter can be called through the parameter. The
@@ -4119,7 +4120,8 @@ literal itself keys the callback body.
 For a raw nominal record argument, `callbackField()` checks each
 receiving parameter's uses. Only selection by a literal field name is
 allowed, with direct `Apply` at matching arity for the function field.
-The field carries the index of a closed pure literal in `IRType.engine`.
+The field carries the index of a pure literal in `IRType.engine`.
+The same `callbackConstant()` check applies to the constants it reads.
 The specialization key and `sameFields()` distinguish those indices even
 though the run-time slot is `nothing`. The check keeps the placeholder
 inside the call. `Apply` evaluates its operands in the caller and lowers

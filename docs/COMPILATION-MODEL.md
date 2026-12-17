@@ -4153,10 +4153,11 @@ declines.
 
 JavaScript also accepts an already constructed nominal record passed
 directly to a user function at a typed parameter. A field declared
-`function` can hold a pure function literal with unannotated parameters,
-no result annotation and no reads beyond those parameters and system
-definitions. Each use of the parameter must select a statically named
-field. Each function field must be called directly at its stated arity.
+`function` can hold a pure function literal with unannotated parameters
+and no result annotation. It may read its parameters, system definitions
+and the same stored numeric constants as a callback passed directly.
+Each use of the record parameter must select a statically named field.
+Each function field must be called directly at its stated arity.
 For example, `function sample(m: model, x) { m.force(x) }` can use a
 record with `force` equal to `q => -2*q`. The caller evaluates the
 arguments once in order. Its locals cannot shadow the callback's bindings.

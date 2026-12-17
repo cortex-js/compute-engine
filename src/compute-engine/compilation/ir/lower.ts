@@ -10318,7 +10318,8 @@ function lowerOnce(
       !readsOnlyAllowedNames(
         ce,
         literal.op1,
-        new Set(literal.ops.slice(1).map((x) => x.valueDefinition!))
+        new Set(literal.ops.slice(1).map((x) => x.valueDefinition!)),
+        callbackConstant
       )
     )
       return undefined;

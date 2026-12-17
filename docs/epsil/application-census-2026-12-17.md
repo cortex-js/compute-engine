@@ -1,5 +1,59 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at e4c15a5ad · Numeric constants in record callbacks
+
+The [paired audit](#reproduction-and-exceptions) replayed all 26 unchanged
+programs under the box lock. The 734 [application calls](application-census-2026-12-17.tsv)
+and the first calls of 56 helpers matched by name, ordinal and argument
+hash. Starting loads were 12.6/15.4/10.5 and 7.2/12.3/9.9 on 18 cores.
+
+| Application calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 213 | 214 |
+| Closed declines | 521 | 520 |
+| Typed compilations | 107 | 107 |
+| Automatic matches | 192 | 193 |
+| Skipped comparisons | 15 | 15 |
+| Comparison flags | 6 | 6 |
+
+Only `ode-solvers/locate` changed verdict. All 26 program logs and results
+matched byte for byte. The six comparison flags,
+chemistry failure and orbital assertions were unchanged. Both sides
+reported 1,594 passing checks and one failure. The total number of
+`channel` calls in chemistry varied from 1,831 to 1,853 as in the
+[previous replay](#follow-up-at-c19fb710c--calling-a-function-field).
+Another 174 automatic matches would cover half the application calls.
+
+### Checking the epidemic peak
+
+The second call looks for the zero of `u[1] - 1 / r0` on a Hermite
+interpolant. The existing callback check proves that `r0` reads the
+stored finite real constant 3 from its defining scope. It becomes a
+dependency of the compiled call. The typed parameter `ev: event` still
+leaves the function unknown.
+
+The interpreter and JavaScript both gave 38.35536570830002 days at
+double precision. Independently expand the first component of the
+cubic from the two endpoint states and derivatives, subtract 1/3 and
+bisect for 250 steps at 85-digit precision. This gives
+38.35536570830002089655 days. As a separate control, the linear
+interpolant u(t) = 1 − t on [0, 1] gave 2/3 with folding on and off.
+
+### Joint opportunities after locate
+
+The [prior controls](#joint-opportunities-after-the-force-callback)
+still apply. The new baseline gives 4.58 ms of self time for `locate`.
+For one change try S (`sylvester`). For two, S and T (`toBits`) cover
+two calls while B and L together (`sieve`) cover the most self time.
+C is the product in `ctrb`. These are projections of coverage.
+
+| Changes | Most calls | Calls | ms | Most time | Calls | ms |
+| ---: | --- | ---: | ---: | --- | ---: | ---: |
+| 1 | S | 1 | 19.52 | S | 1 | 19.52 |
+| 2 | S T | 2 | 36.28 | B L | 1 | 263.87 |
+| 3 | C S T | 3 | 40.25 | B L S | 2 | 283.39 |
+| 4 | B L S T | 3 | 300.14 | B L S T | 3 | 300.14 |
+
 ## Follow-up at c19fb710c · Calling a function field
 
 The [paired audit](#reproduction-and-exceptions) used the same 26 files
