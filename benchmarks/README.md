@@ -560,6 +560,13 @@ these timings do not measure GPU execution.
 node --import tsx benchmarks/codegen-samples.mjs /path/to/baseline /path/to/candidate
 ```
 
+## Frame preparation
+
+[Frame motion](frame/README.md) compares ordinary JS with an experimental
+split of optimized IR on six Tycho documents. Run the controls with
+`node --import tsx benchmarks/frame/check.mjs`. The document capture and
+timings require the shared lock.
+
 ## Numeric selection fusion
 
 `numeric-selection.mjs` compares the 200² Game of Life rule between two source
