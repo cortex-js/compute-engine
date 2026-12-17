@@ -1,6 +1,6 @@
 # Quotation and evaluation
 
-**Design draft · 2026-12-16 · No runtime change.** The
+**Design draft · revised 2026-12-17 · No runtime change.** The
 [operand evaluation model](../OPERAND-EVALUATION-MODEL.md) and
 [current equality contract](../EPSIL-LANGUAGE-MODEL.md#equality-surfaces)
 still govern the engine. This proposal revises both. Examples below describe
@@ -38,7 +38,7 @@ printer spacing.
 | `D(evaluate(a*x^2), x)` | `0` | The caller supplies `75`. |
 | `D(x, x)` and `D(x + 0, x)` | `1` for both | Neither occurrence reads the assignment to `x`. |
 
-This rules out deciding whether to read a formula by looking at its root.
+For `D`, treat a single name and a compound formula alike.
 A symbol-only rule would make adding zero significant, or make the answer
 depend on when canonicalization removed the zero.
 
@@ -53,11 +53,12 @@ is demanded and *where* a name is bound.
 | --- | --- | --- |
 | `a === b` / `Same` | Evaluate operands once in order. Compare whole values structurally, including lists. | A boolean. Keep n-ary adjacent comparison and the existing absence policy. |
 | `isSame(a, b)` | Quote both operands. Compare raw trees after escapes, before canonicalization. | A boolean. |
+| `canonicalForm(expr, ...forms)` | Apply the requested forms to the expression. For a quotation, splice one layer and work on its contents. | Preserve the outer quotation on a held input. |
 | `a == b` | Keep the existing mathematical comparison. | May remain undecided. |
 | `replaceAll(t, rules)` | Quote `t` and canonicalize it for matching. Read rule providers as values. Quote the pattern of each rule. | Apply one pass, then evaluate the result. A surviving `Hold` protects its contents. |
 | `Rule(pattern, rhs, predicate)` | Preserve wildcard bindings. Keep the existing replacement and predicate contracts. A predicate supplies a function value. | A rule retains its prepared pattern when stored. |
 | `D(body, v)`, symbolic `integrate`, `limit`, `series`, `jacobianMatrix` | Quote the formula and variable names. Bind the requested names in the formula. Points, bounds and orders supply values in their documented scopes. | The symbolic operation returns its mathematical result without a second pass reading assignments in that result. |
-| `solve(system, vars)`, `nSolve` | Proposed default below. Quote the system and unknown names. Bind unknowns for solving. | Solutions in the requested order, with numerical approximation for `nSolve`. |
+| `solve(system, vars)`, `nSolve` | Read a bare first symbol by value. Quote compound inputs and unknown names. See [solver inputs](#solver-inputs). | Solutions in the requested order, with numerical approximation for `nSolve`. |
 
 An unevaluated branch, a function body and a loop body are **deferred
 computations**. Their existing control flow determines demand. They do
@@ -79,13 +80,34 @@ returns it, `tick() === tick()` calls it twice, even for identical trees.
 `isSame(tick(), tick())` calls it zero times. Never fold two identical
 effectful calls into a single read. Preserve the ordinary error contract.
 
-There is a real expressibility question. The old `===` could compare
-canonical forms without reading assignments. Raw identity, value identity
-and mathematical equality each answer a different question. For example,
-with `x = 3`, comparing `x + 0` to `3` by value loses the name, while
-comparing `x + 0` to `x` as raw syntax retains the addition. Require a
-demonstrated way to compare canonical trees without executing them before
-claiming full coverage.
+### Canonical comparison without running the expression
+
+The old `===` could compare canonical forms without reading assignments.
+To preserve that operation, let `canonicalForm` use the **splice** meaning
+of `ReleaseHold` on a quoted input. Expose one layer, canonicalize the
+contents and return the result in a quotation. An ordinary value release
+would run the contents. Keeping the result held lets `===` compare the
+two values without reading assignments in either tree.
+
+With `let x = 3`, the proposed results are
+
+| Expression | Result |
+| --- | --- |
+| `canonicalForm(Hold(x + 0))` | `Hold(x)` |
+| `canonicalForm(Hold(x + 0)) === Hold(x)` | true |
+| `canonicalForm(Hold(x + 0)) === Hold(3)` | false |
+| `ReleaseHold(canonicalForm(Hold(x + 0)))` | `3` |
+| `canonicalForm(Hold(Hold(x + 0)))` | `Hold(Hold(x + 0))` |
+
+For a stored quotation `let h = Hold(x + 0)`, use
+`canonicalForm(evaluate(h))` to supply the quotation explicitly. Apply
+the same one-layer rule to selected forms such as `"Order"`. Keep the
+existing behavior for unquoted expressions. Preparing the input may run
+explicit escapes once. Canonicalization must never run or replay them.
+In particular, `canonicalForm(Hold(tick() + 0))` makes zero calls and
+`canonicalForm(Hold(evaluate(tick()) + 0))` makes one during construction.
+Defer work that needs a computed quotation until evaluation. The current
+`CanonicalForm` boxing handler cannot run an escape to discover its input.
 
 **Current probes.** With `ce.assign('x', 3)`, the host can compare
 `ce.box(['Add', 'x', 0])` using `.isSame()`. It matches `ce.box('x')`
@@ -93,10 +115,7 @@ and differs from `ce.box(3)`. Two plausible Epsil migrations fail in
 opposite directions. `canonicalForm(Hold(x+0))` keeps the addition intact.
 `isSame(evaluate(canonicalForm(x+0)), 3)` gives true. Wrapping each of
 two `tick()` calls in `evaluate(canonicalForm(...))` executed both calls.
-Test a canonicalization operation that takes a quotation and returns a
-quotation of its canonical contents. This would change the current
-`canonicalForm(Hold(...))` contract if implemented under that spelling.
-Keep the choice open until there is a working migration.
+Likewise, `canonicalForm(ReleaseHold(Hold(x + 0)))` gives `3` today.
 
 ## How a quotation is constructed
 
@@ -124,15 +143,34 @@ Keep the choice open until there is a working migration.
    its escapes. A fresh execution of the original constructor makes a new
    quotation. Preserve this distinction through asynchronous suspension.
 
-**Round-trip test.** Compare source code that constructs
-`Hold(evaluate(tick()))` with a quotation whose literal contents are
-the tree `Evaluate(tick())`. Evaluating the former calls `tick` once.
-Loading the latter as data must call it zero times. If both serialize as
-`["Hold", ["Evaluate", ["tick"]]]`, the receiver cannot tell which was
-sent. Test separate code and data entry points or a distinct verbatim
-representation. An in-memory marker alone cannot survive serialization.
-Do not reinterpret existing stored MathJSON as executable escapes without
-an explicit compatibility decision.
+### What a second Hold protects
+
+Suppose `tick()` increments a counter and returns its new value, starting at
+zero. Each row starts fresh.
+
+| Constructor | Stored value | Calls during construction |
+| --- | --- | ---: |
+| `Hold(tick())` | A quotation of the call | 0 |
+| `Hold(evaluate(tick()))` | `Hold(1)` | 1 |
+| `Hold(Hold(evaluate(tick())))` | A quotation of the inner constructor | 0 |
+
+Ordinary delay and composition need no new operator. Saving `Hold(1)` and
+loading it again cannot replay the call. The last row also suffices for
+inspecting the source of a *whole constructor*. Releasing the outer layer
+runs that constructor, so it calls `tick` once.
+
+The narrower question concerns syntax as data. Suppose an editor wants
+the exact subtree `Evaluate(tick())` inside a single quotation, for example
+to rename `tick` before running it. A second `Hold` adds a node. Releasing
+that layer in a value position executes the escape. Splicing requires the
+caller to have obtained the subtree as data in the first place.
+
+In particular, an old stored value `["Hold", ["Evaluate", ["tick"]]]`
+can be data today. The same tree as new source asks to run `tick` when
+constructing the quotation. Test loading old data separately from running
+new source. Prefer distinguishing code and data at the entry points if
+that suffices. Require a concrete Epsil use before adding a verbatim form.
+An in-memory marker alone cannot survive serialization.
 
 For the motivating example, `let y = a` with `a` free followed by
 `let z = Hold(x + ReleaseHold(y))` stores `Hold(x + a)`. Reassigning `y`
@@ -152,11 +190,10 @@ A difficult case is `Hold(If(False, Evaluate(tick()), 0))` in MathJSON
 notation. The proposed construction rule makes **one** call while building
 the quotation. The `If` is syntax at that moment. By contrast,
 `If(False, Hold(Evaluate(tick())), 0)` makes **zero** calls because the
-quotation is never constructed. This is a deliberate change from today's
-direct-only rule. Requiring the quotation walker to predict future branch
-selection would make it an evaluator. Settle this distinction before
-allowing nested escapes. Also test `Hold(0 * evaluate(tick()))` for one
-call even if multiplication would later erase the term.
+quotation is never constructed. This construction-time rule was agreed on
+2026-12-17. Requiring the quotation walker to predict future branch
+selection would make it an evaluator. Test `Hold(0 * evaluate(tick()))`
+for one call even if multiplication would later erase the term.
 
 ## Scope, storage and mathematical variables
 
@@ -203,13 +240,46 @@ to discover additional candidates. Audit forms that accept a function
 value, numerical callbacks and point evaluation separately. They have
 different contracts from the symbolic forms above.
 
-### A decision for stored systems
+### Preserving a symbolic result
+
+Use an explicit quotation to keep a result symbolic across assignment or
+function return. With `a = 3` and `x = 5`, the proposal distinguishes three
+requests.
+
+| Expression | What is stored |
+| --- | --- |
+| `Hold(D(a*x^2, x))` | The derivative call, still to be performed. |
+| `Hold(evaluate(D(a*x^2, x)))` | `Hold(2*a*x)`. Compute the derivative once and insert its result. |
+| `Hold(evaluate(D(evaluate(a)*x^2, x)))` | `Hold(6*x)`. Read the coefficient during preparation of the formula. |
+
+The middle row depends on `D` returning its symbolic result without another
+evaluation pass. The outer escape cannot recover names lost inside `D`.
+If `h` holds that result, `ReleaseHold(h)` in a value position gives
+`30` with those bindings. In `D(ReleaseHold(h), x)` the splice supplies
+`2*a*x` and the derivative gives `2*a`. A bare result gets no implicit
+protection from later evaluation.
+
+### Solver inputs
+
+For `solve`, inspect the written first operand before canonicalization.
+A bare symbol supplies its value once in the caller. A list supplies a
+system of equations. Otherwise use the value as the solver input. The
+type identifies a known list without a speculative read. If the type is
+unknown, classify the value already obtained. A type refinement must not
+change whether the symbol is read. An unassigned symbol supplies itself.
+
+A compound first operand supplies a literal formula or system with the
+usual escapes. The rule applies only at the root. Do not read each symbol
+in a written list or repeat the root test on an inserted expression.
+Unknowns retain their literal-name contract. Apply the same preparation
+to `nSolve` before numerical approximation. Keep existing validation for
+other supported system forms.
 
 With free `x` and `y`, let `eqs = [x+y == 3, x-y == 1]`.
 
-| Call | Current | Proposed uniform quotation |
+| Call | Current | Proposed |
 | --- | --- | --- |
-| `solve(eqs, [x,y])` | `[(2, 1)]` | The formula is the symbol `eqs`. It supplies no system. |
+| `solve(eqs, [x,y])` | `[(2, 1)]` | `[(2, 1)]` |
 | `solve(evaluate(eqs), [x,y])` | Stays unevaluated | `[(2, 1)]` |
 | `solve([x+y == 3, x-y == 1], [x,y])` | `[(2, 1)]` | `[(2, 1)]` |
 
@@ -222,13 +292,11 @@ destroy an equation. For example, when `x = 5`, `x^2 == 4` evaluates to
 false. Store `let eq = Hold(x^2 == 4)` and use `solve(ReleaseHold(eq), x)`
 to keep the equation intact.
 
-**Recommendation for review.** Prefer uniform quotation and migrate the
-bare-name calls. This conflicts with the earlier preference for both
-spellings to work. Keeping both would require a special rule for a name
-holding a system, or a distinct value-taking form. The first reintroduces
-a decision based on the binding. The second requires a way to select that
-form unambiguously before running code. Keep the current behavior pending
-a decision. Do not silently accept a changed solution set as a migration.
+This exception has a visible cost. With `x = 5`, `solve(x, x)` supplies
+the constant 5, so there is no root. The written `solve(x + 0, x)` and
+`solve(ReleaseHold(Hold(x)), x)` solve for the literal `x` and give
+`[0]`. Both of the first two calls give `[0]` today. Test all three through
+the parser and MathJSON before accepting a change that folds `x + 0`.
 
 ## Effects, types and compilation
 
@@ -309,7 +377,9 @@ would also change literal variables and pattern names.
    local alias, parameter, loop, closure, shadowed operator, error and
    assignment after construction. Run equivalent MathJSON and Epsil inputs
    and applicable LaTeX forms, synchronously and asynchronously.
-2. Migrate equality independently. In [relational-operator.ts](../../src/compute-engine/library/relational-operator.ts)
+2. Verify [canonical comparison](#canonical-comparison-without-running-the-expression)
+   on literal and stored quotations before changing `===`. In
+   [relational-operator.ts](../../src/compute-engine/library/relational-operator.ts)
    retire parameter substitution and the raw-tree walk around scoped nodes
    once raw comparison works. Retire the `===` portion of
    `sameOfVariableDiagnostics()` and revisit advice for `isSame`.
@@ -338,21 +408,11 @@ would also change literal variables and pattern names.
    website guides and changelog with each landed contract. Retire this
    plan once the decisions live in those models.
 
-## Decisions before implementation
+## Questions for review
 
-- **Stored systems.** Choose the uniform formula rule or a distinct way to
-  accept system values. This determines whether the four bare-name calls
-  must migrate.
-- **Construction time.** Confirm that active escapes in quoted control
-  flow run during construction. Define the boundary for unknown callees
-  and delayed bodies before extending the current direct-only policy.
-- **Expressibility.** Demonstrate how to construct a literal tree containing
-  an active escape itself, compare canonical forms without value reads,
-  and round-trip a constructed quotation through MathJSON without replay.
-  An extra `Hold` changes the tree. If existing operations cannot express
-  these cases, decide whether a verbatim quotation form is warranted.
-- **Symbolic results.** Verify that a result such as `2*a*x` survives
-  storage, function return and inspection without accidental value reads.
-  Specify when an enclosing value operation may evaluate it. Preserve
-  ordinary closure capture and separately check shorthand variable
-  inference and numerical overloads.
+- **Literal syntax and serialization.** Is inspecting a whole quoted
+  constructor sufficient in Epsil? Test a host loading old quotation data
+  without replaying effects before choosing a representation.
+- **Demand and scope.** Pin the boundaries of unknown callees, shorthand
+  variable inference and numerical overloads. Check that a single explicit
+  escape can capture a symbolic result before any ordinary value read.
