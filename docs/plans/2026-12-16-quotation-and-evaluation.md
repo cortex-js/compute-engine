@@ -67,6 +67,11 @@ operands. Assignment targets, unit names, declarations, pattern captures
 and binding sites keep their own grammars. This proposal grants no
 indirect assignment or computed declaration.
 
+[Holding a value operand for optimization](../OPERAND-EVALUATION-MODEL.md#holding-a-value-operand-for-optimization)
+is encouraged. For example, `arrayFrom` can inspect `repeat(0, 1e6)` and
+fill the array directly. Its input remains a value position, so this
+optimization introduces no quotation boundary for escapes.
+
 ### Equality changes observable behavior
 
 With `let a = 3`, both `a === 3` and `evaluate(a) === 3` become true.

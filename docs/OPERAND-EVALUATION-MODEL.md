@@ -56,6 +56,20 @@ operator flags. In particular, a name in a unit specification, a binding
 site, and an assignment target have different meanings even though all
 three can be written as a symbol.
 
+### Holding a value operand for optimization
+
+Operators are encouraged to hold and inspect a value operand when that
+can avoid intermediate work, allocation or copying. The operand still
+supplies a value. For example, `arrayFrom(repeat(0, 1e6))` can fill a
+fresh array with a million zeros directly, skipping the temporary list.
+The caller need not write `Evaluate` to get ordinary value semantics.
+
+Use the resolved operator, types and effects to establish that the
+optimization preserves the result, errors, evaluation order, observable
+effects and mutable identity. A user-defined `repeat` may do something
+different. If the optimization does not apply, take the ordinary path
+without repeating work that has observable effects.
+
 ### Binding and canonicalization
 
 Canonicalization can fold exact arithmetic. It need not preserve the text
