@@ -194,3 +194,23 @@ export function matchPatternReferences(pattern: Expression): {
   walk(pattern);
   return { captures, pinExprs };
 }
+
+/** Named Rule captures in predicate argument order. Unlike Match, the
+ * replacement uses the full spelling, including the sequence prefix. */
+export function ruleWildcardNames(pattern: Expression): Set<string> {
+  const names = new Set<string>();
+  const seen = new Set<Expression>();
+  const stack = [pattern];
+  while (stack.length) {
+    const part = stack.pop()!;
+    if (seen.has(part)) continue;
+    seen.add(part);
+    const name = wildcardName(part);
+    if (name !== null) {
+      if (!/^_+$/.test(name)) names.add(name);
+    } else if (isFunction(part)) {
+      for (let i = part.nops - 1; i >= 0; --i) stack.push(part.ops[i]);
+    }
+  }
+  return names;
+}

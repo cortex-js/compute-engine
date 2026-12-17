@@ -67,8 +67,10 @@ async function awaitAsyncOnlyIn(
   if (!isFunction(x)) return x;
   const reads = activeQuotationOperands(x);
   if (reads !== undefined) {
+    if (reads.unknownRules) return x.evaluateAsync(options);
     for (const arg of reads)
-      if (containsAsyncOnly(arg, true)) return x.evaluateAsync(options);
+      if (containsAsyncOnly(arg, true, reads.predicates?.includes(arg)))
+        return x.evaluateAsync(options);
     return x;
   }
   const def = x.operatorDefinition;
@@ -91,9 +93,9 @@ async function awaitAsyncOnlyIn(
 /**
  * Whether `x` contains an application of an ASYNCHRONOUS-ONLY operator (one
  * with an `evaluateAsync` handler and no `evaluate` handler), at any depth
- * except under an operator that QUOTES its operand, which holds it as data.
- * One quoted operand is looked into: the operand of a `Hold` that is the
- * operand of a `ReleaseHold`, because the `ReleaseHold` evaluates it.
+ * except in quoted syntax. Construction requests are active, and releasing
+ * or replacing code can execute it. A computed rule can supply an
+ * asynchronous replacement, so the caller takes its asynchronous route.
  * An engine that has never declared such an operator answers `false` at
  * once. The scoped operators that own the evaluation of their body (`Sum`,
  * `Product`, `Block`) ask this before taking their asynchronous per-term
@@ -316,7 +318,15 @@ function containsAsyncOnly(
     if (!isFunction(e) && !isSymbol(e)) return false;
     const reads = activeQuotationOperands(e);
     if (reads !== undefined) {
+      if (reads.unknownRules) return true;
       for (const arg of reads) if (visit(arg, true)) return true;
+      for (const predicate of reads.predicates ?? []) {
+        if (!isSymbol(predicate)) continue;
+        const binding = predicate.engine.lookupDefinition(predicate.symbol);
+        const def = predicate.operatorDefinition ??
+          (isOperatorDef(binding) ? binding.operator : undefined);
+        if (def?.evaluateAsync && !def.evaluate) return true;
+      }
       return false;
     }
     const name = isSymbol(e) ? e.symbol : e.operator;

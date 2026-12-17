@@ -1,4 +1,4 @@
-import { isConstructedQuotation, markConstructedQuotation } from './quotation.js';
+import { preserveConstruction } from './quotation.js';
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
 import { typeWithFacts } from './constraint-subject.js';
@@ -3361,7 +3361,7 @@ export class BoxedFunction
         }
         return this.engine.function(this._operator, ops, options);
       });
-      if (isConstructedQuotation(this)) markConstructedQuotation(result);
+      preserveConstruction(this, result);
       memo.set(this, { scope, result });
       return result;
     } finally {
@@ -3432,7 +3432,7 @@ export class BoxedFunction
         // canonical form is bound to the library definition again.
         if (structural !== this && isLibraryCall(this))
           markLibraryCall(structural);
-        if (isConstructedQuotation(this)) markConstructedQuotation(structural);
+        preserveConstruction(this, structural);
         // The structural form of a call bound to an operator of a file
         // module keeps that binding: its canonical form is bound to it again
         // where the current scope gives the name another definition
@@ -3995,7 +3995,7 @@ export class BoxedFunction
       const result = this._withParseScope(() =>
         this._subsInParseScope(sub, options)
       );
-      if (isConstructedQuotation(this)) markConstructedQuotation(result);
+      preserveConstruction(this, result);
       const entries = _transientSubs!.get(this);
       const entry = {
         sub,
@@ -6254,7 +6254,7 @@ export class BoxedFunction
     // The node has the binding of this node, so it is a library call when
     // this node is one (`isLibraryCall()`).
     if (isLibraryCall(this)) markLibraryCall(result);
-    if (isConstructedQuotation(this)) markConstructedQuotation(result);
+    preserveConstruction(this, result);
     if (sameOps) result._parseScope = this._parseScope;
     return result;
   }
@@ -12566,8 +12566,7 @@ export class BoxedFunction
             });
           return value;
         },
-        options?.signal,
-        (fn) => this.engine.withEvaluationContext(options, fn)
+        options?.signal
       );
       if (divisionSources !== undefined)
         tail = this.engine.withEvaluationContext(options, () =>

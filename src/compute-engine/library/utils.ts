@@ -5390,7 +5390,10 @@ export function substituteBinderValues(
       return ce.function('Apply', [value, ...ops], {
         form: app.isCanonical ? 'canonical' : 'raw',
       });
-    }
+    },
+    undefined,
+    undefined,
+    { capture: true }
   );
 }
 

@@ -204,7 +204,7 @@ describe('CE-3216: only pure branches can wait for a condition', () => {
     expect(r.operator).toBe('Error');
   });
 
-  test('the index of a sequence definition is not a read', () => {
+  test('a quotation keeps the names on both sides of a sequence definition', () => {
     const ce = new ComputeEngine();
     const r = ce
       .box([
@@ -220,7 +220,7 @@ describe('CE-3216: only pure branches can wait for a condition', () => {
       ])
       .evaluate();
     expect(JSON.stringify(r.json)).toBe(
-      '["Hold",["Assign",["Subscript","a","n"],["Add",3,1]]]'
+      '["Hold",["Assign",["Subscript","a","n"],["Add","n",1]]]'
     );
   });
 

@@ -1,4 +1,3 @@
-import { isForcedOperand } from './operand-evaluation.js';
 import type { Expression } from '../global-types.js';
 
 import {
@@ -12,7 +11,6 @@ import {
   containsContinuationOperand,
 } from './type-guards.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
-import { isLibraryOperator } from '../library-shadowing.js';
 import { CancellationError } from '../../common/interruptible.js';
 
 /** Apply the function `f` to each operand of the expression `expr`,
@@ -20,8 +18,7 @@ import { CancellationError } from '../../common/interruptible.js';
  *
  * Account for `Hold`, `ReleaseHold`, `Sequence`, `Symbol` and `Nothing`.
  *
- * A lazy operator receives its operands as written. Only ReplaceAll still
- * accepts a direct request on its target here. Quotation constructors
+ * A lazy operator receives its operands as written. Quotation constructors
  * prepare escapes in their own handlers.
  *
  * If `f` returns `null`, the element is not added to the result
@@ -58,11 +55,7 @@ export function holdMap(
   //
   // Apply the hold as necessary
   //
-  if (def.lazy) {
-    if (!forceTarget(expr, xs[0])) return xs;
-    const target = f(xs[0].canonical, positions?.[0] ?? 0);
-    return target === null ? xs.slice(1) : [target, ...xs.slice(1)];
-  }
+  if (def.lazy) return xs;
 
   // An operand whose role is not `value` (the `operands` handler of the
   // definition: a `statement`) is handed over as it is, as a `Hold` operand
@@ -94,16 +87,11 @@ export function holdMap(
  * `CancellationError` whose `cause` is the reason of the signal. A
  * `Tuple` or another operator that is not lazy with many slow operands
  * then lets a timer run, and an abort that a timer makes is seen within a
- * slice.
- *
- * `inContext` runs a function in the evaluation context of the caller
- * (`engine.withEvaluationContext()`). The walk recognizes and canonicalizes
- * a forced operand of `IsSame` in it. */
+ * slice. */
 export async function holdMapAsync(
   expr: Expression,
   f: (x: Expression, index: number) => Promise<Expression | null>,
-  signal?: AbortSignal,
-  inContext: <T>(fn: () => T) => T = (fn) => fn()
+  signal?: AbortSignal
 ): Promise<ReadonlyArray<Expression>> {
   if (!isFunction(expr)) return [];
 
@@ -124,17 +112,7 @@ export async function holdMapAsync(
   //
   // Apply the hold as necessary
   //
-  // A forced operand is recognized and canonicalized in the evaluation
-  // context (`inContext`): after an `await`, the context of the evaluation is
-  // no longer installed, and a raw operand would be bound in another scope.
-  if (def.lazy) {
-    const target = inContext(() =>
-      forceTarget(expr, xs[0]) ? xs[0].canonical : undefined
-    );
-    if (!target) return xs;
-    const value = await f(target, positions?.[0] ?? 0);
-    return value === null ? xs.slice(1) : [value, ...xs.slice(1)];
-  }
+  if (def.lazy) return xs;
 
   // An operand whose role is not `value` is handed over as it is (see
   // `holdMap`).
@@ -158,10 +136,6 @@ export async function holdMapAsync(
   return def?.associative && !hasContinuation
     ? flattenOperands(result, expr)
     : result;
-}
-
-function forceTarget(expr: Expression, target: Expression): boolean {
-  return isLibraryOperator(expr, 'ReplaceAll') && isForcedOperand(target);
 }
 
 /** Whether the operand at `position` of `expr.ops` is evaluated before the

@@ -411,8 +411,9 @@ g()   // ➔ 4
   and the body would get the name of the variable. Such a call is the error
   `held-argument-reads-caller-local`, also when the body does not read the
   parameter. Evaluate the expression into a local first, as `g` does below,
-  or give the variable as an argument of the hold function. A variable in the
-  operand of `Hold` is not this error.
+  or give the variable as an argument of the hold function. Written names inside `Hold` and `isSame` stay literal. An
+  active escape such as `Hold(evaluate(p))` can read a caller parameter
+  when the held argument is used.
 
 ```epsil
 hold id(e) = e

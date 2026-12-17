@@ -2,15 +2,15 @@ import { activeQuotationOperands } from '../boxed-expression/quotation-operands.
 import {
   hasQuotationRequests,
   isConstructedQuotation,
+  isConstructedRule,
+  markConstructedRule,
+  preserveConstruction,
 } from '../boxed-expression/quotation.js';
 import {
   prepareQuotation,
   prepareQuotationAsync,
 } from '../boxed-expression/prepare-quotation.js';
-import {
-  isForcedOperand,
-  quotationOperator,
-} from '../boxed-expression/operand-evaluation.js';
+import { quotationOperator } from '../boxed-expression/operand-evaluation.js';
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
 import { lookupRecord } from '../scoped-registry.js';
 import {
@@ -321,7 +321,7 @@ import type {
   RuleConditionFunction,
 } from '../types-evaluation.js';
 import type { BoxedSubstitution } from '../types-serialization.js';
-import { wildcardName } from '../boxed-expression/pattern-utils.js';
+import { ruleWildcardNames, wildcardName, wildcardType } from '../boxed-expression/pattern-utils.js';
 import { canonical } from '../boxed-expression/canonical-utils.js';
 import {
   callableBindingInContext,
@@ -5144,6 +5144,17 @@ function assignedValue(ce: ComputeEngine, value: Expression): Expression {
   return snapshotRunVariables(ce, listedAssignedValue(ce, value));
 }
 
+// Close over reads in the deferred replacement and predicate while their
+// frame is live. The prepared pattern is already syntax.
+function constructedRule(
+  ce: ComputeEngine,
+  pattern: Expression,
+  ops: readonly Expression[]
+): Expression {
+  const rule = markConstructedRule(ce._fn('Rule', [pattern, ...ops.slice(1)]));
+  return snapshotRunVariables(ce, rule);
+}
+
 /** `assignedValue` without the copy of the variables of the run: the lazy
  * collections that read a variable listed.
  *
@@ -7894,14 +7905,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (ops.length !== 1) return undefined;
         if (options.expression && isConstructedQuotation(options.expression))
           return options.expression;
-        const result = prepareQuotation(ops[0], options);
+        const result = prepareQuotation(ops[0], options, 'store');
         return 'error' in result ? result.error : options.engine.hold(result.value);
       },
       evaluateAsync: async (ops, options) => {
         if (ops.length !== 1) return undefined;
         if (options.expression && isConstructedQuotation(options.expression))
           return options.expression;
-        const result = await prepareQuotationAsync(ops[0], options);
+        const result = await prepareQuotationAsync(ops[0], options, 'store');
         if ('error' in result) return result.error;
         return options.engine.withEvaluationContext(options, () =>
           options.engine.hold(result.value)
@@ -7912,7 +7923,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     ReleaseHold: {
       description: [
         'Release an expression held by `Hold`',
-        'In a value position, evaluate the released contents. Inside `Hold` or `IsSame`, splice the contents without running them. A value without a wrapper is inserted unchanged.',
+        'In a value position, evaluate the released contents. In a quotation, including a replacement target or pattern, splice the contents without running them. A value without a wrapper is inserted unchanged.',
       ],
       lazy: true,
       // FORCES a quote: the effects `Hold` deferred resurface here (the
@@ -11885,6 +11896,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     Rule: {
       description: [
         'Rule(match, replace, predicate): a pattern replacement rule.',
+        'Inside the pattern, `Evaluate` inserts a value and `ReleaseHold`',
+        'splices syntax once when the rule is built. The replacement waits for a match.',
         'With a predicate, `ReplaceAll` replaces a match only when the',
         'predicate gives `True`. The predicate receives one argument for each',
         'named wildcard of `match`, in the order of their first occurrence; the',
@@ -11898,8 +11911,23 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'ReplaceAll(x + y, Rule(x, 2))',
         'ReplaceAll(Sin(1) + Sin(2) + Sin(3), Rule(Sin(_x), 0, x => x > 1))',
       ],
-      evaluate: ([_match, _replace, _predicate], { engine: _ce }) => {
-        return undefined;
+      evaluate: (ops, options) => {
+        if (ops.length < 2) return undefined;
+        if (options.expression && isConstructedRule(options.expression))
+          return options.expression;
+        const pattern = prepareQuotation(ops[0], options);
+        if ('error' in pattern) return pattern.error;
+        return constructedRule(options.engine, pattern.value, ops);
+      },
+      evaluateAsync: async (ops, options) => {
+        if (ops.length < 2) return undefined;
+        if (options.expression && isConstructedRule(options.expression))
+          return options.expression;
+        const pattern = await prepareQuotationAsync(ops[0], options);
+        if ('error' in pattern) return pattern.error;
+        return options.engine.withEvaluationContext(options, () =>
+          constructedRule(options.engine, pattern.value, ops)
+        );
       },
     },
 
@@ -12459,8 +12487,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Match the target as written, then evaluate the result. With',
         '`let k = [h^2, 3h]`, `ReplaceAll(k[2], Rule(h, 2))` gives `3h`.',
         'Use `ReplaceAll(Evaluate(k[2]), Rule(h, 2))` to match the value',
-        'of the element and get `6`. A direct `Evaluate` can also supply',
-        'the left side of a rule. A variable or computation can supply',
+        'of the element and get `6`. Inside the target and the pattern,',
+        '`Evaluate` inserts a value and `ReleaseHold` splices quoted syntax',
+        'before matching. A variable or computation can supply',
         'a rule or a finite collection of rules.',
       ],
       // Hold the arguments: the target must not evaluate before substitution,
@@ -12493,79 +12522,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (ops.length < 2) return ce._fn('ReplaceAll', checkArity(ce, ops, 2));
         return ce._fn('ReplaceAll', ops);
       },
-      evaluate: (ops) => {
-        const target = ops[0]?.canonical;
-        if (target === undefined) return undefined;
-
-        // Gather the rule operands: the 2nd and any further arguments, plus the
-        // members of a `List`/`Set` of rules. An operand or a member that is
-        // a parameter or a variable holding the rules
-        // (`(e, r) ↦ ReplaceAll(Evaluate(e), r)`, `[r1, r2]`), or a part of a
-        // collection (`rules[1]`), reads as its value.
-        const read = (x: Expression): Expression => {
-          if (isFunction(x, 'Rule') || isFunction(x, 'To')) return x;
-          return x.canonical.evaluate();
-        };
-        // A finite lazy collection of rules (a comprehension, a `Map`),
-        // written in the call or held by a variable, gives its elements.
-        const ruleOps: Expression[] = [];
-        for (const held of ops.slice(1)) {
-          const op = read(held);
-          if (
-            isFunction(op, 'List') ||
-            isFunction(op, 'Set') ||
-            isFunction(op, 'Sequence')
-          )
-            ruleOps.push(...op.ops.map(read));
-          else {
-            const lazy = op.canonical;
-            if (lazy.isLazyCollection && isWalkableFiniteCollection(lazy))
-              ruleOps.push(...[...lazy.each()].map(read));
-            else ruleOps.push(op);
-          }
-        }
-
-        // Split into simple symbol substitutions (applied with `.subs()`, which
-        // keeps a name that a binder binds) and pattern rules (applied with
-        // the rule machinery). `order` keeps the order of the rules: at each
-        // part, the first rule that matches replaces it.
-        // No prototype: a rule for `__proto__` or `constructor` is a key.
-        const substitution: Record<string, Expression> = Object.create(null);
-        const patternRules: PatternRule[] = [];
-        const order: ReplaceAllRule[] = [];
-        for (const r of ruleOps) {
-          if (!isFunction(r, 'To') && !isFunction(r, 'Rule')) return undefined;
-          const heldLhs = r.op1.canonical;
-          // Recognize the request before canonicalization can erase it.
-          const lhs = isForcedOperand(r.op1) ? heldLhs.evaluate() : heldLhs;
-          const rhs = r.op2.canonical;
-          // A third operand of `Rule` is a predicate: the rule replaces only
-          // the matches for which it gives `True`.
-          let condition: RuleConditionFunction | undefined = undefined;
-          if (isFunction(r, 'Rule') && r.nops > 2) {
-            condition = rulePredicate(lhs, r.op3.canonical.evaluate());
-            if (condition === undefined) return undefined;
-          }
-          const s = sym(lhs);
-          if (s !== undefined && condition === undefined) {
-            // The first rule for a name wins, as at any other part.
-            if (!Object.hasOwn(substitution, s)) {
-              substitution[s] = rhs;
-              order.push({ symbol: s });
-            }
-          } else {
-            const rule = patternRule(lhs, rhs, condition);
-            patternRules.push(rule);
-            order.push(rule);
-          }
-        }
-
-        const hasSymbolRules = Object.keys(substitution).length > 0;
-        if (!hasSymbolRules)
-          return replaceTopDown(target, patternRules).evaluate();
-        if (patternRules.length === 0)
-          return target.subs(substitution).evaluate();
-        return replaceAllMixed(target, substitution, order)?.evaluate();
+      evaluate: (ops, options) => {
+        if (ops.length < 2) return undefined;
+        const target = prepareQuotation(ops[0], options);
+        if ('error' in target) return target.error;
+        return runOperandSteps(replaceAllSteps(target.value, ops.slice(1)));
+      },
+      evaluateAsync: async (ops, options) => {
+        if (ops.length < 2) return undefined;
+        const target = await prepareQuotationAsync(ops[0], options);
+        if ('error' in target) return target.error;
+        return options.engine.withEvaluationContext(options, () =>
+          runOperandStepsAsync(replaceAllSteps(target.value, ops.slice(1)), options)
+        );
       },
     },
 
@@ -16603,6 +16572,111 @@ function isUnicodeScalarSource(expr: Expression): boolean {
   return true;
 }
 
+/** A LaTeX arrow in a rule position has the same quoted pattern as Rule.
+ * A rule obtained from a provider may already have been constructed. */
+function* readRule(x: Expression): OperandSteps<Expression> {
+  if (isConstructedRule(x)) return x;
+  // A collection evaluates its elements. Give inline arrows their pattern
+  // boundary before that happens, just as for a single provider.
+  const arrow = (e: Expression) =>
+    isFunction(e, 'To') && isLibraryOperator(e)
+      ? libraryFunction(e.engine, 'Rule', e.ops)
+      : e;
+  let source = arrow(x);
+  if (
+    (isFunction(x, 'List') || isFunction(x, 'Set') || isFunction(x, 'Sequence')) &&
+    isLibraryOperator(x) && x.ops.some((op) => isFunction(op, 'To'))
+  )
+    source = libraryFunction(x.engine, x.operator, x.ops.map(arrow));
+  const value = yield source.canonical;
+  if (isFunction(value, 'To') && isLibraryOperator(value))
+    return yield libraryFunction(x.engine, 'Rule', value.ops);
+  // A host provider can return the source of a rule as its value.
+  if (
+    isFunction(value, 'Rule') &&
+    !isConstructedRule(value) &&
+    isLibraryOperator(value)
+  )
+    return yield value.canonical;
+  return value;
+}
+
+/** Gather providers in order, then match once and evaluate the result.
+ * The target has already been prepared in the caller's scope. */
+function* replaceAllSteps(
+  prepared: Expression,
+  providers: readonly Expression[]
+): OperandSteps<Expression | undefined> {
+  const target = prepared.canonical;
+  const ruleOps: Expression[] = [];
+  for (const provider of providers) {
+    const op = yield* readRule(provider);
+    if (isFunction(op, 'Error')) return op;
+    const members =
+      isFunction(op, 'List') || isFunction(op, 'Set') || isFunction(op, 'Sequence')
+        ? op.ops
+        : op.isLazyCollection && isWalkableFiniteCollection(op)
+          ? op.each()
+          : undefined;
+    if (!members) {
+      ruleOps.push(op);
+      continue;
+    }
+    for (const member of members) {
+      const rule = yield* readRule(member);
+      if (isFunction(rule, 'Error')) return rule;
+      ruleOps.push(rule);
+    }
+  }
+
+  // Split into simple symbol substitutions (applied with `.subs()`, which
+  // keeps a name that a binder binds) and pattern rules (applied with
+  // the rule machinery). `order` keeps the order of the rules: at each
+  // part, the first rule that matches replaces it.
+  // No prototype: a rule for `__proto__` or `constructor` is a key.
+  const substitution: Record<string, Expression> = Object.create(null);
+  const patternRules: PatternRule[] = [];
+  const order: ReplaceAllRule[] = [];
+  for (const r of ruleOps) {
+    if (!isFunction(r, 'To') && !isFunction(r, 'Rule')) return undefined;
+    const lhs = r.op1.canonical;
+    const rhs = r.op2.canonical;
+    // A third operand of `Rule` is a predicate: the rule replaces only
+    // the matches for which it gives `True`.
+    let condition: RuleConditionFunction | undefined = undefined;
+    if (isFunction(r, 'Rule') && r.nops > 2) {
+      condition = rulePredicate(lhs, yield r.op3.canonical);
+      if (condition === undefined) return undefined;
+    }
+    const s = sym(lhs);
+    // A single wildcard can capture a whole expression. Sequence
+    // wildcards only capture within the operands of a pattern.
+    if (
+      s !== undefined &&
+      condition === undefined &&
+      wildcardType(s) !== 'Wildcard'
+    ) {
+      // The first rule for a name wins, as at any other part.
+      if (!Object.hasOwn(substitution, s)) {
+        substitution[s] = rhs;
+        order.push({ symbol: s });
+      }
+    } else {
+      const rule = patternRule(lhs, rhs, condition);
+      patternRules.push(rule);
+      order.push(rule);
+    }
+  }
+
+  const result =
+    Object.keys(substitution).length === 0
+      ? replaceTopDown(target, patternRules)
+      : patternRules.length === 0
+        ? target.subs(substitution)
+        : replaceAllMixed(target, substitution, order);
+  return result === undefined ? undefined : yield result;
+}
+
 /**
  * `expr /. rules` for pattern rules: top-down, at each part the first rule
  * that matches replaces it and the replacement is not searched again; a part
@@ -16652,11 +16726,14 @@ function rebuildPart(
   ops: ReadonlyArray<Expression>
 ): Expression {
   const ce = expr.engine;
-  return withCallableBinding(expr, () =>
+  const result = withCallableBinding(expr, () =>
     ce.function(expr.operator, ops, {
+      form: expr.isCanonical ? 'canonical' : 'raw',
       scope: scopeForRebuild(expr.localScope, ce, expr.operator, ops),
     })
   );
+  preserveConstruction(expr, result);
+  return result;
 }
 
 /**
@@ -16811,17 +16888,7 @@ function rulePredicate(
 ): RuleConditionFunction | undefined {
   const ce = lhs.engine;
   if (!predicate.type.matches('function')) return undefined;
-  const names: string[] = [];
-  const visit = (x: Expression): void => {
-    const name = wildcardName(x);
-    if (name !== null) {
-      if (/^_+$/.test(name) || names.includes(name)) return;
-      names.push(name);
-      return;
-    }
-    if (isFunction(x)) for (const op of x.ops) visit(op);
-  };
-  visit(lhs);
+  const names = [...ruleWildcardNames(lhs)];
   return (sub: BoxedSubstitution): boolean => {
     const args = names.map((name) => {
       const value = sub[name];
@@ -16863,8 +16930,6 @@ function replaceAllMixed(
   substitution: Record<string, Expression>,
   order: ReadonlyArray<ReplaceAllRule>
 ): Expression | undefined {
-  const ce = target.engine;
-
   // `hit` is `true` when a pattern rule replaced a part of `expr`: `expr` is
   // then the rebuilt part, with `subs()` applied to its other parts.
   // `null` when a rebuilt part is not a node that `subs()` distributes over.
@@ -16906,7 +16971,7 @@ function replaceAllMixed(
     // node gives. A node that binds a name of a rule (`Sum`, `Function`, a
     // set builder), or that `subs()` renames to avoid a capture, fails.
     const separate = expr.ops.map((op) => op.subs(substitution));
-    if (!expr.subs(substitution).isSame(ce.function(expr.operator, separate)))
+    if (!expr.subs(substitution).isSame(rebuildPart(expr, separate)))
       return null;
     const ops = parts.map((x, i) => (x.hit ? x.expr : separate[i]));
     return { expr: rebuildPart(expr, ops), hit: true };

@@ -718,14 +718,17 @@ describe('A POINT THAT NAMES A PARAMETER IS APPLIED AS BY APPLY', () => {
       )
     ).toEqual(['2(x + 2)', '2(x + 2)']));
 
-  test('A held operand', () =>
+  test('A held operand and an explicit capture of the parameter', () =>
     expect(
       evaluateAtAndApply(
         ce,
-        ['Function', ['List', ['Hold', 'x'], 'x'], 'x'],
+        ['Function', ['List', ['Hold', 'x'], ['Hold', ['Evaluate', 'x']], 'x'], 'x'],
         [xPlus1]
       )
-    ).toEqual(['[Hold(x + 1),x + 1]', '[Hold(x + 1),x + 1]']));
+    ).toEqual([
+      '[Hold(x),Hold(x + 1),x + 1]',
+      '[Hold(x),Hold(x + 1),x + 1]',
+    ]));
 
   test('A dictionary value', () =>
     expect(

@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../src/compute-engine';
+import { operand } from '../../src/math-json/utils';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 
 //
@@ -71,17 +72,21 @@ describe('the placeholder of a pipeline in a function that another pipeline call
 describe('the substitution of a parameter does not enter the stage of a pipe', () => {
   const ce = new ComputeEngine();
 
+  // A lazy operand can still need substitution after its caller returns.
+  // Hold would instead make every unescaped name literal.
+  ce.declare('Deferred', { signature: '(any) -> any', lazy: true });
+
   test('a parameter `_1` and a held pipe whose stage reads `_1`', () => {
     expect(
       ce
         .box([
           'Apply',
-          ['Function', ['Hold', ['Pipe', 100, ['Add', '_1', 1]]], '_1'],
+          ['Function', ['Deferred', ['Pipe', 100, ['Add', '_1', 1]]], '_1'],
           5,
         ])
         .evaluate()
         .toString()
-    ).toBe('Hold(Pipe(100, _1 + 1))');
+    ).toBe('Deferred(Pipe(100, _1 + 1))');
   });
 
   test('the piped value of the held pipe is the parameter', () => {
@@ -89,12 +94,12 @@ describe('the substitution of a parameter does not enter the stage of a pipe', (
       ce
         .box([
           'Apply',
-          ['Function', ['Hold', ['Pipe', '_1', ['Add', '_1', 1]]], '_1'],
+          ['Function', ['Deferred', ['Pipe', '_1', ['Add', '_1', 1]]], '_1'],
           5,
         ])
         .evaluate()
         .toString()
-    ).toBe('Hold(Pipe(5, _1 + 1))');
+    ).toBe('Deferred(Pipe(5, _1 + 1))');
   });
 
   test.each([
@@ -111,30 +116,26 @@ describe('the substitution of a parameter does not enter the stage of a pipe', (
         .box(['Apply', ['Function', body, '_1'], 10])
         .evaluate()
         .toString();
-      const held = ce
-        .box(['ReleaseHold', ['Apply', ['Function', ['Hold', body], '_1'], 10]])
-        .evaluate()
-        .toString();
+      const lazy = ce
+        .box(['Apply', ['Function', ['Deferred', body], '_1'], 10])
+        .evaluate();
+      const held = ce.box(operand(lazy.json, 1)!).evaluate().toString();
       expect([direct, held]).toEqual(['15', '15']);
     }
   );
 
-  // The same pipe without `Hold` gives `_1 + 5` (CE-3277).
+  // The same pipe without `Deferred` gives `_1 + 5` (CE-3277).
   test('a held stage that is a literal in explicit parentheses: its `_1` is the parameter', () => {
     const stage = ['Delimiter', ['Function', ['Add', 'x', '_1'], 'x'], "'()'"];
-    expect(
-      ce
-        .box([
-          'ReleaseHold',
-          ['Apply', ['Function', ['Hold', ['Pipe', 5, stage]], '_1'], 10],
-        ])
-        .evaluate()
-        .toString()
-    ).toBe('15');
+    const lazy = ce
+      .box(['Apply', ['Function', ['Deferred', ['Pipe', 5, stage]], '_1'], 10])
+      .evaluate();
+    expect(ce.box(operand(lazy.json, 1)!).evaluate().toString()).toBe('15');
   });
 
   test('a user function named `Pipe` binds no slot', () => {
     const engine = new ComputeEngine();
+    engine.declare('Deferred', { signature: '(any) -> any', lazy: true });
     engine.declare('Pipe', 'function');
     engine.assign(
       'Pipe',
@@ -142,9 +143,9 @@ describe('the substitution of a parameter does not enter the stage of a pipe', (
     );
     expect(
       engine
-        .box(['Apply', ['Function', ['Hold', ['Pipe', 100, '_1']], '_1'], 5])
+        .box(['Apply', ['Function', ['Deferred', ['Pipe', 100, '_1']], '_1'], 5])
         .evaluate()
         .toString()
-    ).toBe('Hold(Pipe(100, 5))');
+    ).toBe('Deferred(Pipe(100, 5))');
   });
 });

@@ -1,0 +1,197 @@
+import { ComputeEngine } from '../../../src/compute-engine';
+import type { Expression } from '../../../src/compute-engine/global-types';
+import {
+  executeEpsil,
+  executeEpsilAsync,
+} from '../../../src/epsil/execute-epsil';
+import type { MathJsonExpression } from '../../../src/math-json/types';
+
+describe.each(['sync', 'async'])('Quotation in replacement (%s)', (mode) => {
+  const evaluate = (expr: Expression) =>
+    mode === 'async' ? expr.evaluateAsync() : expr.evaluate();
+
+  async function epsil(source: string) {
+    const ce = new ComputeEngine();
+    const result =
+      mode === 'async'
+        ? await executeEpsilAsync(ce, source)
+        : executeEpsil(ce, source);
+    return result.value?.json;
+  }
+
+  function recorder() {
+    const ce = new ComputeEngine();
+    const calls: number[] = [];
+    const tick = ([arg]: readonly Expression[]) => {
+      calls.push(arg.re);
+      return arg.re < 0 ? ce.error('failed-escape') : arg;
+    };
+    ce.declare('Tick', {
+      signature: '(integer) -> integer',
+      pure: false,
+      ...(mode === 'async'
+        ? { evaluateAsync: async (args: readonly Expression[]) => tick(args) }
+        : { evaluate: tick }),
+    });
+    return { ce, calls };
+  }
+
+  const read = (n: number): MathJsonExpression => ['Evaluate', ['Tick', n]];
+
+  test.each(['List', 'Set', 'Sequence'])('arrows in a %s keep their patterns', async (head) => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 3);
+    const call = ce.box(['ReplaceAll', 'x', [head, ['To', 'x', 2]]]);
+    expect((await evaluate(call)).json).toBe(2);
+  });
+
+  test('a target is prepared before folding and before the patterns', async () => {
+    const { ce, calls } = recorder();
+    const expr = ce.box([
+      'ReplaceAll',
+      ['Multiply', 0, read(1)],
+      ['Rule', ['Multiply', 0, read(2)], ['Tick', 4]],
+      ['Rule', read(3), ['Tick', 5]],
+    ]);
+    expect(calls).toEqual([]);
+    expect((await evaluate(expr)).json).toBe(4);
+    expect(calls).toEqual([1, 2, 3, 4]);
+  });
+
+  test('a splice keeps the formula available for matching', async () => {
+    const run = (body: string) => epsil('let x=3\nlet p=Hold(x^2)\n' + body);
+    expect(await run('replaceAll(ReleaseHold(p), Rule(x,5))')).toBe(25);
+    expect(await run('replaceAll(evaluate(ReleaseHold(p)), Rule(x,5))')).toBe(
+      9
+    );
+    expect(await run('replaceAll(1+evaluate(x^2), Rule(x,5))')).toBe(10);
+    expect(await run('replaceAll(x^2, Rule(ReleaseHold(p),5))')).toBe(5);
+  });
+
+  test('a surviving Hold constructs its escapes after replacement', async () => {
+    const { ce, calls } = recorder();
+    const expr = ce.box([
+      'ReplaceAll',
+      ['Hold', ['Add', 'x', read(1)]],
+      ['Rule', 1, 3],
+      ['Rule', 'x', 2],
+    ]);
+    expect((await evaluate(expr)).json).toEqual(['Hold', ['Add', 2, 3]]);
+    expect(calls).toEqual([3]);
+  });
+
+  test('rebuilding an existing quotation preserves its raw data', async () => {
+    const { ce, calls } = recorder();
+    const held = ce.hold(['Add', 'x', read(1)]);
+    const expr = ce.box(['ReplaceAll', held, ['Rule', 1, 3], ['Rule', 'x', 2]]);
+    expect((await evaluate(expr)).json).toEqual(['Hold', ['Add', 2, read(3)]]);
+    expect(calls).toEqual([]);
+  });
+
+  test('a named wildcard can capture the entire target', async () => {
+    expect(await epsil('replaceAll(3, Rule(_u, _u+1))')).toBe(4);
+  });
+
+  test('mapping a quotation uses the same names as calling the function', async () => {
+    expect(await epsil('map(s=>Hold(s),[1,2])')).toEqual([
+      'List',
+      ['Hold', 's'],
+      ['Hold', 's'],
+    ]);
+    expect(await epsil('map(s=>isSame(s,1),[1,2])')).toEqual([
+      'List',
+      'False',
+      'False',
+    ]);
+    expect(await epsil('map(s=>replaceAll(s,Rule(s,3)),[1,2])')).toEqual([
+      'List',
+      3,
+      3,
+    ]);
+  });
+
+  test('a stored rule prepares its pattern once and delays the RHS until a hit', async () => {
+    const source = `let n=0
+function tick() scope { n=n+1; n }
+let r=Rule(evaluate(tick())+x,tick())
+(n,replaceAll(y,r),n,replaceAll(1+x,r),n,replaceAll(1+x,r),n)`;
+    expect(await epsil(source)).toEqual(['Tuple', 1, 'y', 1, 2, 2, 3, 3]);
+  });
+
+  test('an eager map stores the rules it constructed', async () => {
+    const source = `let n=0
+function tick(x) scope { n=n+1; x }
+let rs=map(s=>Rule(evaluate(tick(s)),2),[x,y])
+(n,replaceAll(x+y,rs),replaceAll(x+y,rs),n)`;
+    expect(await epsil(source)).toEqual(['Tuple', 2, 4, 4, 2]);
+  });
+
+  test('a computed pattern keeps wildcard captures and predicate order', async () => {
+    const rule = 'Rule([evaluate(a),_x,_y],_x^2,(x,y)=>x>y)';
+    expect(
+      await epsil('let a=3\nlet r=' + rule + '\nreplaceAll([3,4,2],r)')
+    ).toBe(16);
+    expect(
+      await epsil('let a=3\nlet r=' + rule + '\nreplaceAll([3,2,4],r)')
+    ).toEqual(['List', 3, 2, 4]);
+  });
+
+  test('a host can provide a rule constructor', async () => {
+    const { ce, calls } = recorder();
+    ce.declare('Provide', {
+      signature: '() -> any',
+      pure: false,
+      evaluate: () => ce.box(['Rule', read(1), 5]),
+    });
+    const expr = ce.box(['ReplaceAll', 1, ['Provide']]);
+    expect((await evaluate(expr)).json).toBe(5);
+    expect(calls).toEqual([1]);
+  });
+
+  test('a LaTeX arrow uses the library pattern even when Rule is shadowed', async () => {
+    const { ce, calls } = recorder();
+    ce.pushScope();
+    try {
+      ce.declare('Rule', {
+        signature: '(any, any) -> integer',
+        pure: false,
+        evaluate: () => ce.number(0),
+      });
+      const expr = ce.box(['ReplaceAll', 1, ['To', read(1), 5]]);
+      expect((await evaluate(expr)).json).toBe(5);
+      expect(calls).toEqual([1]);
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  test('a prepared pattern containing escape syntax stays data', async () => {
+    const { ce, calls } = recorder();
+    ce.declare('Syntax', {
+      signature: '() -> any',
+      pure: false,
+      evaluate: () => ce.hold(read(1)),
+    });
+    const rule = await evaluate(
+      ce.box(['Rule', ['ReleaseHold', ['Syntax']], 5])
+    );
+    expect(rule.json).toEqual(['Rule', read(1), 5]);
+    expect((await evaluate(rule)).json).toEqual(rule.json);
+    const expr = ce.box(['ReplaceAll', 1, rule]);
+    expect((await evaluate(expr)).json).toBe(1);
+    expect(calls).toEqual([]);
+  });
+
+  test('an escape failure stops later providers and the result', async () => {
+    for (const expr of [
+      ['ReplaceAll', read(-1), ['Rule', read(2), ['Tick', 3]]],
+      ['ReplaceAll', 1, ['Rule', read(-1), ['Tick', 3]], ['Rule', read(2), 4]],
+    ] as const) {
+      const { ce, calls } = recorder();
+      expect((await evaluate(ce.box(expr))).json).toEqual(
+        ce.error('failed-escape').json
+      );
+      expect(calls).toEqual([-1]);
+    }
+  });
+});

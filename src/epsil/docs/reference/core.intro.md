@@ -153,7 +153,18 @@ Escapes run once each, from left to right, when the quotation is built.
 The surrounding syntax does not run. Even a term multiplied by zero can
 contain an active escape. A nested `Hold` protects its own escapes until
 that quotation is constructed. Inserted syntax is left alone for this pass.
-Assignment and function return can still substitute names in a quotation.
+
+Assignment and function return keep written names intact. Use `evaluate`
+to capture a value now. When you release the quotation, the remaining
+names resolve in the scope where you release it.
+
+```epsil
+function f(v) { Hold([v, evaluate(v)]) }
+let p = f(3)
+let v = 7
+ReleaseHold(p)
+// ➔ [7, 3]
+```
 
 A function declared with `hold` receives each argument as it is written, not
 its value. Its body can then inspect the expression:

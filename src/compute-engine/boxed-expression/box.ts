@@ -1,4 +1,4 @@
-import { isConstructedQuotation, markConstructedQuotation } from './quotation.js';
+import { isConstructedQuotation, isConstructedRule, markConstructedRule, preserveConstruction } from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
 import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
@@ -1876,6 +1876,8 @@ export function rebind(
         out = isConstructedQuotation(node)
           ? ce.hold(toSharedJson(node.op1))
           : [node.operator, ...serializedOperands(node).map(toSharedJson)];
+        if (isConstructedRule(node))
+          out = markConstructedRule(box(ce, out, { canonical, structural, scope }));
         shared.set(node, out);
       }
       return out;
@@ -1938,7 +1940,7 @@ function unboundRebuilder(
             { canonical: false }
           )
         : boxHold(ce, node.json, nodeOptions);
-      if (isConstructedQuotation(node)) markConstructedQuotation(out);
+      preserveConstruction(node, out);
       held.set(node, out);
     }
     return out;
@@ -2096,7 +2098,7 @@ function unboundRebuilder(
                 ? { ...nodeOptions, unboundSymbols: underBinder, hidden }
                 : nodeOptions
             );
-        if (isConstructedQuotation(node)) markConstructedQuotation(out);
+        preserveConstruction(node, out);
         cache.set(node, out);
         return settle(f, defs, out, false);
       }
@@ -2171,6 +2173,7 @@ function unboundRebuilder(
                     }
                   : nodeOptions
               );
+        if (out !== node) preserveConstruction(node, out);
         f.cache!.set(node, out);
         if (expand && f.clean && out.engine === ce)
           macroFree.set(out, ce._macroCount);

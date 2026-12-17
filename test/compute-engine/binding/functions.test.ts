@@ -1531,20 +1531,8 @@ describe('makeLambda post-evaluation parameter substitution', () => {
     ).toBe('w + 2');
   });
 
-  // KNOWN LIMITATION, characterized rather than fixed. A pre-boxed RAW
-  // argument — no `ce.box` or `ce.parse` route produces one — still
-  // double-applies. It was recorded as owned by the makeLambda-frame work
-  // (activation records, stage 11 of the binder-mechanism design); measured
-  // there, activation records do NOT reach it, and the reason is structural:
-  // the doubling comes from the RAW-NAME fallback in `bindingKeyedSubs`, and a
-  // raw symbol carries no binding at all, so no amount of binding identity can
-  // tell "raw `w` from the held BODY" (which must be substituted — the held
-  // conditional above) from "raw `w` from the ARGUMENT" (which must not).
-  // Distinguishing them needs provenance, not identity.
-  test('a PRE-BOXED raw argument still double-applies (known limitation)', () => {
+  test('a quoted argument keeps its raw names on every boxing route', () => {
     const id = engine.expr(['Function', 'w', 'w']);
-    // The canonical routes are correct: `w` inside the `Hold` carries a
-    // binding, which is not the parameter's, so nothing is substituted.
     expect(
       engine.function('Apply', [id, engine.box(['Hold', 'w'])]).evaluate().json
     ).toEqual(['Hold', 'w']);
@@ -1553,16 +1541,11 @@ describe('makeLambda post-evaluation parameter substitution', () => {
         .function('Apply', [id, engine.function('Hold', [engine.symbol('w')])])
         .evaluate().json
     ).toEqual(['Hold', 'w']);
-    // Built raw, the occurrence has no binding and the name is all there is.
-    // The CORRECT output of both assertions below is `['Hold', 'w']`; the
-    // fix needs argument provenance and is owned by the future
-    // raw-name-fallback work. Current (wrong) behavior is pinned so the
-    // limitation stays visible rather than silently becoming a contract.
     expect(
       engine
         .function('Apply', [id, engine.box(['Hold', 'w'], { canonical: false })])
         .evaluate().json
-    ).toEqual(['Hold', ['Hold', 'w']]); // @fixme
+    ).toEqual(['Hold', 'w']);
     expect(
       engine
         .function('Apply', [
@@ -1570,7 +1553,7 @@ describe('makeLambda post-evaluation parameter substitution', () => {
           engine.function('Hold', [engine.symbol('w', { canonical: false })]),
         ])
         .evaluate().json
-    ).toEqual(['Hold', ['Hold', 'w']]); // @fixme
+    ).toEqual(['Hold', 'w']);
   });
 });
 

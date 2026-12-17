@@ -44,7 +44,7 @@ interpretation gives a useful answer.
 | The operator needs | Default behavior | Example |
 | --- | --- | --- |
 | A value | Evaluate the operand when demanded. A symbolic result is still a value. | An addend |
-| A canonical expression | Canonicalize without evaluating the target before the operation. | The target of `ReplaceAll` |
+| A canonical expression | Prepare escapes, then canonicalize without evaluating the target. | The target of `ReplaceAll` |
 | A mathematical variable | Use the identifier as written and bind it in the documented scope. | The variable in `D(x^2, x)` |
 | A pattern | Preserve pattern structure and the scope of captures. | The left side of a rewrite rule |
 | A unit specification | Interpret the entire specification in the unit vocabulary. | The target in `unitConvert(q, m/s)` |
@@ -92,8 +92,9 @@ variable of the same name. See the [scoping model](SCOPING-MODEL.md).
   failure. For a computed mathematical variable, resolve the request in
   the enclosing scope before binding the resulting symbol. A number is
   an invalid variable, even when it came from a variable with a good name.
-- **`Hold(e)`** constructs a quotation on demand. Inside `Hold` and
-  the operands of `IsSame`, `Evaluate(e)` inserts the computed value,
+- **`Hold(e)`** constructs a quotation on demand. Inside `Hold`, the operands
+  of `IsSame`, a `ReplaceAll` target or a `Rule` pattern, `Evaluate(e)`
+  inserts the computed value,
   including its wrapper if the value is a quotation.
 - **`ReleaseHold(h)`** reads `h` and removes one quotation layer if present.
   In a value position it runs the released code. Inside a quotation it
@@ -117,10 +118,13 @@ Use `ce.hold(body)` to load a quotation as data, including a saved body
 containing literal escape nodes. `ce.box(['Hold', body]).evaluate()`
 executes source. The MathJSON tree itself does not record that choice.
 
+Assignment, parameter substitution and scope exit preserve constructed
+syntax. In a deferred quotation they capture the reads needed by active
+escapes. See [scope and storage](SCOPING-MODEL.md#quotation-storage).
+A structural rewrite can still replace a name inside `Hold`.
+
 Outside these constructors an override applies at the position that
-accepts it. For example, the direct target
-`Evaluate(f(x))` asks for a value. The held target `g(Evaluate(f(x)))`
-does not ask the replacement operator to run `f` before matching.
+accepts it.
 An unselected branch never runs just because it contains `Evaluate`.
 In a repeated body, once means once per demand.
 
@@ -153,10 +157,11 @@ the behavior after the migration.
 
 ### Scope of the decisions
 
-- **Replacement (CE-3160).** A direct request is prepared by `holdMap`
-  and its asynchronous counterpart. The handler matches the canonical
-  target and pattern with parameters treated like other names. A direct
-  request can supply either operand. Rule providers are evaluated separately.
+- **Replacement (CE-3160).** Prepare the target first, then the rule
+  providers in order. In `g(Evaluate(f(x)))` the call to `f` runs before
+  matching. The same walk prepares a pattern when its rule is constructed.
+  Reusing the rule preserves that pattern. Named wildcards bind the
+  replacement, which waits for a match. Match canonical expressions.
   The result is evaluated once replacement is complete. A target such as
   `Hold(x^2)` keeps its wrapper through replacement, so the caller can
   release the result later. Use `replaceAll(Evaluate(D(g, t)), Rule(t, 3))` to replace

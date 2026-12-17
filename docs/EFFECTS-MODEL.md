@@ -1250,6 +1250,12 @@ The **contribution** of operand `aᵢ` separates *producing* the operand from
     canonical comparison, free reads and pending draws. Ordinary release
     of a stored quotation follows its binding at runtime. A function
     whose future binding is unknown retains unknown effects.
+  - **Replacement** charges `Rule` construction for the active escapes
+    in its pattern. A stored rule pays no further construction cost.
+    `ReplaceAll` also accounts for rule providers, possible predicate
+    calls, replacements and any target code that can survive matching.
+    A computed rule whose body is unknown requires conservative effects.
+    Free reads of the replacement exclude wildcards bound by the pattern.
 
 **Discharge** is declared on the operator definition per operand
 **position** (not only function parameters):

@@ -2,6 +2,14 @@
 
 ### Behavior Changes
 
+- **Keep quoted names literal across assignment and function return.**
+  With `v` bound to 3, `Hold(v)` keeps the name and `Hold(evaluate(v))`
+  captures 3. Released names resolve where the quotation is used.
+  In `replaceAll` targets and `Rule` patterns, `evaluate` inserts a value
+  and `ReleaseHold` splices syntax even inside a larger expression.
+  A stored rule prepares its pattern once. Use `Rule(evaluate(s), 1)`
+  to take a pattern from an iterator or function parameter.
+
 - **Construct quotations with explicit escapes.** Inside `Hold` and
   `isSame`, `evaluate(e)` inserts a value and `ReleaseHold(h)` splices
   one layer of quoted syntax. Escapes can occur inside an expression

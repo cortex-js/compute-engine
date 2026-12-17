@@ -510,20 +510,19 @@ describe('CE-103: A BLOCK LOCAL NAMED Pi AND A RESULT BUILT WITH π', () => {
     expect(value.N().re).toBeCloseTo((3 * Math.PI ** 2) / 6, 12);
   });
 
-  // Control: an occurrence of the local `Pi` is still replaced by the value
-  // that the local holds at the assignment.
-  test('the local Pi is read at the assignment', () => {
+  const quotePi: Expression = ['Hold', ['List', 'Pi', ['Evaluate', 'Pi']]];
+  test('only Evaluate reads the local Pi at the assignment', () => {
     const ce = new ComputeEngine();
     const value = ce
       .box([
         'Block',
         ...localPi,
-        ['Declare', 's', "'unknown'", ['Hold', 'Pi']],
+        ['Declare', 's', "'unknown'", quotePi],
         ['Assign', 'Pi', 4],
         's',
       ])
       .evaluate();
-    expect(value.toString()).toBe('Hold(3)');
+    expect(value.json).toEqual(['Hold', ['List', 'Pi', 3]]);
   });
 
   test('an assigned closed form keeps the library π, asynchronously', async () => {
@@ -535,25 +534,25 @@ describe('CE-103: A BLOCK LOCAL NAMED Pi AND A RESULT BUILT WITH π', () => {
     expect(value.N().re).toBeCloseTo(Math.PI ** 2 / 6, 12);
   });
 
-  test('the local Pi is read at the assignment, asynchronously', async () => {
+  test('only Evaluate reads the local Pi at the assignment, asynchronously', async () => {
     const ce = new ComputeEngine();
     const value = await ce
       .box([
         'Block',
         ...localPi,
-        ['Declare', 's', "'unknown'", ['Hold', 'Pi']],
+        ['Declare', 's', "'unknown'", quotePi],
         ['Assign', 'Pi', 4],
         's',
       ])
       .evaluateAsync();
-    expect(value.toString()).toBe('Hold(3)');
+    expect(value.json).toEqual(['Hold', ['List', 'Pi', 3]]);
   });
 
   // Control: a CONSTANT block local is a constant definition too. On the
   // asynchronous route the scope of the block is run with a copy of each
   // binding (an activation), so the occurrence and the binding found in the
-  // scope chain are two objects that denote the same binding. Its value is
-  // still copied into the stored value.
+  // scope chain are two objects that denote the same binding. Evaluate
+  // still reads its value.
   const constantLocal: Expression = [
     'Block',
     [
@@ -563,18 +562,21 @@ describe('CE-103: A BLOCK LOCAL NAMED Pi AND A RESULT BUILT WITH π', () => {
       5,
       ['Dictionary', ['KeyValuePair', 'constant', 'True']],
     ],
-    ['Declare', 's', "'unknown'", ['Hold', 'c']],
+    ['Declare', 's', "'unknown'", ['Hold', ['List', 'c', ['Evaluate', 'c']]]],
     's',
   ];
 
   test('a constant block local is read at the assignment', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(constantLocal).evaluate().toString()).toBe('Hold(5)');
+    expect(ce.box(constantLocal).evaluate().json).toEqual([
+      'Hold',
+      ['List', 'c', 5],
+    ]);
   });
 
   test('a constant block local is read at the assignment, asynchronously', async () => {
     const ce = new ComputeEngine();
     const value = await ce.box(constantLocal).evaluateAsync();
-    expect(value.toString()).toBe('Hold(5)');
+    expect(value.json).toEqual(['Hold', ['List', 'c', 5]]);
   });
 });

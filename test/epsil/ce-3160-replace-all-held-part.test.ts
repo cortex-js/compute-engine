@@ -38,10 +38,10 @@ describe('CE-3160 REPLACEALL OF A PART OR A CALL', () => {
     expect(run('let v = x^2\nreplaceAll(Hold(v), Rule(x, 3))')).toBe('Hold(v)');
   });
 
-  test('only a direct request runs before matching', () => {
+  test('direct and nested requests run before matching', () => {
     expect(run('let x = 3; replaceAll(Evaluate(x^2), Rule(x, 5))')).toBe('9');
     expect(run('let x = 3; replaceAll(x^2, Rule(x, 5))')).toBe('25');
-    expect(run('let x = 3; replaceAll(1 + Evaluate(x^2), Rule(x, 5))')).toBe('26');
+    expect(run('let x = 3; replaceAll(1 + Evaluate(x^2), Rule(x, 5))')).toBe('10');
     expect(run('replaceAll(ReleaseHold(Hold(h^2)), Rule(h, 2))')).toBe('4');
   });
 

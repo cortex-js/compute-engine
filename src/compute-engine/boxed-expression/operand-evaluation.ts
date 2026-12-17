@@ -53,22 +53,6 @@ export function isLiteralUnitOperand(
   return isLibraryOperator(expr) && !isForcedOperand(operand);
 }
 
-/** The left side of a rule is a pattern: a name in it is the name to
- * replace, not a read of the variable. `Rule(Evaluate(v), b)` asks for the
- * value. */
-export function isRulePattern(
-  expr: Expression,
-  index: number,
-  operand: Expression
-): boolean {
-  return (
-    index === 0 &&
-    expr.operator === 'Rule' &&
-    isLibraryOperator(expr) &&
-    !isForcedOperand(operand)
-  );
-}
-
 /** A spread explicitly asks for a collection, including in a held list. */
 export function isVariableRequest(spec: Expression): boolean {
   return (

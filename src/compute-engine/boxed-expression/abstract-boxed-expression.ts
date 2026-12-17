@@ -1,4 +1,5 @@
 import { activeQuotationOperands } from './quotation-operands.js';
+import { ruleWildcardNames } from './pattern-utils.js';
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
@@ -2235,7 +2236,19 @@ function collectReferences(
 
   // Quoted names are data. Only escape arguments read the enclosing
   // scope. An ordinary release also reads the code beneath an inline Hold.
-  const reads = activeQuotationOperands(expr);
+  const reads = activeQuotationOperands(expr, (pattern, rhs) => {
+    // Pattern captures bind only the replacement. Escapes in the pattern
+    // and the predicate function are read in the enclosing scope.
+    const inner = new Set<string>();
+    const calls = new Set<string>();
+    getReferences(rhs, inner, calls, memo, mode);
+    for (const name of ruleWildcardNames(pattern)) {
+      inner.delete(name);
+      calls.delete(name);
+    }
+    for (const name of inner) freeVars.add(name);
+    for (const name of calls) refFns.add(name);
+  });
   if (reads !== undefined) {
     for (const arg of reads) getReferences(arg, freeVars, refFns, memo, mode);
     return;
