@@ -1,3 +1,4 @@
+import { activeQuotationOperands } from './quotation-operands.js';
 import type { EffectLabel, EffectSet, Type } from '../../common/type/types.js';
 import type { ComputedEffects } from '../../common/type/effects.js';
 import {
@@ -87,7 +88,8 @@ import {
  *   the `WithRandomSeed` body): `effectsOf(aᵢ) − discharge(op, i)`, where a
  *   discharge the operand provably ESCAPES does not apply — see
  *   {@link effectiveDischarge};
- * - **held, quote/store** (`holdClass: 'quote'` — `Hold`): ∅. The effects
+ * - **held, quote/store** (`holdClass: 'quote'` — `Hold`): only active
+ *   escape arguments contribute during construction. The deferred effects
  *   resurface at forcing (`holdClass: 'release'` — `ReleaseHold`), which is
  *   itself an application: the projection strips one quote layer and recurses
  *   into the content there, resolving a symbol-bound held value through its
@@ -531,6 +533,16 @@ export function applicationEffects(expr: Expression): ComputedEffects {
   // rule as the static walk, which also stops at `Function`.
   if (expr.operator === 'Function') return undefined;
 
+  // A release accounts for both construction and execution. Keep direct
+  // releases under the recursion guard below, including inline quotations.
+  const reads = activeQuotationOperands(expr);
+  if (reads !== undefined && expr.operator !== 'ReleaseHold') {
+    let effects: ComputedEffects;
+    for (const arg of reads)
+      effects = unionComputedEffects(effects, effectsOf(arg));
+    return effects;
+  }
+
   const def = operatorDefinitionOf(expr);
   if (def === undefined) {
     // No OPERATOR definition — but the head may still be bound to a function
@@ -596,8 +608,7 @@ export function applicationEffects(expr: Expression): ComputedEffects {
     ownEffects(expr.engine, expr.ops, def)
   );
 
-  // A quote/store position is never evaluated by the operator, so nothing
-  // beneath it contributes: `effectsOf(Hold(Random()))` is ∅.
+  // Other quote/store positions have no construction requests.
   if (def.holdClass === 'quote') return effects;
 
   // A forcing position evaluates the content of a quote: strip one quote layer
@@ -610,8 +621,11 @@ export function applicationEffects(expr: Expression): ComputedEffects {
     if (releaseDepth >= MAX_RELEASE_DEPTH) return 'any';
     releaseDepth += 1;
     try {
-      for (const op of expr.ops)
-        effects = unionComputedEffects(effects, effectsOf(releasedContent(op)));
+      for (const op of reads ?? expr.ops)
+        effects = unionComputedEffects(
+          effects,
+          effectsOf(reads === undefined ? releasedContent(op) : op)
+        );
     } finally {
       releaseDepth -= 1;
     }

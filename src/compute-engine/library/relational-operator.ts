@@ -1,3 +1,7 @@
+import {
+  prepareQuotation,
+  prepareQuotationAsync,
+} from '../boxed-expression/prepare-quotation.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import type {
   Expression,
@@ -1492,7 +1496,7 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
   IsSame: {
     description: [
       'Compare two expressions for structural equality',
-      'The operands are compared as written: they are not evaluated, so `IsSame(1 + 1, 2)` is False. To compare the value of an operand, wrap it in `Evaluate` (or `ReleaseHold`): `IsSame(Evaluate(1 + 1), 2)` is True. To test mathematical equality, write `IsTrue(a == b)`.',
+      'Compare the written trees after explicit escapes. `Evaluate` inserts a value and `ReleaseHold` splices quoted syntax. For example, `IsSame(1 + 1, 2)` is False and `IsSame(Evaluate(1 + 1), 2)` is True.',
     ],
     examples: [
       'IsSame(x + 1, x + 1)',
@@ -1503,7 +1507,7 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
     parameters: [
       {
         description:
-          'One expression, compared as written, before it is put in canonical form. An operand wrapped in `Evaluate` or `ReleaseHold` is compared by its value.',
+          'One expression, compared as written, before it is put in canonical form.',
         sample: 'x + 1',
       },
       { description: 'The other expression.', sample: '1 + x' },
@@ -1511,11 +1515,23 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
     lazy: true,
     signature: '(any, any) -> boolean',
 
-    // Only direct requests have been evaluated by holdMap. Keep all
-    // other operands raw, including names bound by a call or loop.
-    evaluate: (ops, { engine: ce }) => {
+    evaluate: (ops, options) => {
       if (ops.length !== 2) return undefined;
-      return ops[0].isSame(ops[1]) ? ce.True : ce.False;
+      const lhs = prepareQuotation(ops[0], options);
+      if ('error' in lhs) return lhs.error;
+      const rhs = prepareQuotation(ops[1], options);
+      if ('error' in rhs) return rhs.error;
+      return lhs.value.isSame(rhs.value) ? options.engine.True : options.engine.False;
+    },
+    evaluateAsync: async (ops, options) => {
+      if (ops.length !== 2) return undefined;
+      const lhs = await prepareQuotationAsync(ops[0], options);
+      if ('error' in lhs) return lhs.error;
+      const rhs = await prepareQuotationAsync(ops[1], options);
+      if ('error' in rhs) return rhs.error;
+      return options.engine.withEvaluationContext(options, () =>
+        lhs.value.isSame(rhs.value) ? options.engine.True : options.engine.False
+      );
     },
   },
 

@@ -2696,6 +2696,7 @@ export interface IComputeEngine {
     where?: ExpressionInput
   ): Expression;
 
+  /** Load syntax as quotation data without activating escape nodes. */
   hold(expr: ExpressionInput): Expression;
 
   tuple(...elements: ReadonlyArray<number>): Expression;

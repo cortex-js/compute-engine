@@ -87,7 +87,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | — | `Function` | `(expression, (function \| symbol)*) -> function` | Function(body, param1, param2, …): a function literal. |
 | `graphemeClusters` | `GraphemeClusters` | `(broadcastable<character \| string>) -> list<character>` | A collection of grapheme clusters from a string. |
 | `head` | `Head` | `(any) -> symbol` | Return the head of an expression, the name of the operator |
-| — | `Hold` | `(any) -> unknown` | Hold an expression, preventing it from being canonicalized or evaluated until `ReleaseHold` is applied to it |
+| — | `Hold` | `(any) -> unknown` | Quote an expression as written. |
 | — | `HoldValues` | `(any, any?) -> expression` | HoldValues(body): evaluate `body` with its assigned free symbols shielded — each such symbol becomes a pure symbol (its declared type and in-scope assumptions apply, its assigned value does NOT) for the duration. |
 | — | `HorizontalSpacing` | `(number) -> nothing` | Horizontal spacing annotation. |
 | `identity` | `Identity` | `(T) -> T where T` | Return the argument unchanged |
@@ -129,7 +129,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | `random` | `Random` | `((collection<any> \| set<real>)?) random -> any` | Random(): non-deterministic real in [0, 1) |
 | `randomChoice` | `RandomChoice` | `((T, k: number) random -> T where T: string) & ((collection<any> \| set<real>, k: number) random -> list<any>)` | RandomChoice(domain, k): a list of k independent draws from `domain`, with replacement. |
 | `randomExpression` | `RandomExpression` | `() entropy -> expression` | Generate a random expression. |
-| — | `ReleaseHold` | `(any) -> unknown` | Release an expression held by `Hold` As an operand of `isSame`, which compares its operands as written, the operand is released and evaluated before the comparison, as with `evaluate`. |
+| — | `ReleaseHold` | `(any) -> unknown` | Release an expression held by `Hold` In a value position, evaluate the released contents. |
 | `replaceAll` | `ReplaceAll` | `(any, (collection<expression<Rule> \| nothing> \| expression<Rule> \| nothing)+) -> any` | ReplaceAll(expr, rules): apply one or more replacement rules to `expr`, then evaluate the result (Mathematica `expr /. rules`). |
 | — | `Rule` | `(match: expression, replace: expression, predicate: function?) -> expression<Rule>` | Rule(match, replace, predicate): a pattern replacement rule. |
 | — | `RuntimeError` | `(expression<ErrorCode> \| string) -> never` | Construct an error value when evaluated: the runtime counterpart of a written `Error(…)`, which is a static diagnostic node. |
@@ -419,7 +419,7 @@ The [Relations reference](/epsil/reference/relop/) has the full description and 
 | — | `Greater` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Greater-than comparison (strictly greater than). |
 | — | `GreaterEqual` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Greater-than-or-equal comparison (greater than or equal to). |
 | `identicallyEqual` | `IdenticallyEqual` | `(any, any) -> boolean` | Identity comparison (`\equiv`). |
-| `isSame` | `IsSame` | `(any, any) -> boolean` | Compare two expressions for structural equality The operands are compared as written: they are not evaluated, so `isSame(1 + 1, 2)` is False. |
+| `isSame` | `IsSame` | `(any, any) -> boolean` | Compare two expressions for structural equality Compare the written trees after explicit escapes. |
 | — | `Less` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Less-than comparison (strictly less than). |
 | — | `LessEqual` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Less-than-or-equal comparison (less than or equal to). |
 | — | `NotApprox` | `(any, any*) -> boolean` | Negated approximate-equality relation (not approximately equal). |

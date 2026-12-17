@@ -1,11 +1,12 @@
 # Quotation and evaluation
 
-**Phase 1 implemented 2026-12-17.** The
+**Phases 1 and 2 implemented 2026-12-17.** The
 [operand evaluation model](../OPERAND-EVALUATION-MODEL.md) and
 [equality contract](../EPSIL-LANGUAGE-MODEL.md#equality-surfaces) cover
 value equality, raw comparison and canonical comparison of quotations.
-Direct escape operands work today. Nested escapes, storage and scope
-changes below are proposals. A stored quotation can still contain values
+Nested escapes work in `Hold`, `IsSame` and quotations supplied to
+`CanonicalForm`. Storage, scope exit and the remaining operator migrations
+below are proposals. A stored quotation can still contain values
 substituted during assignment, and a closure can capture an outer name.
 
 ## What a programmer needs to know
@@ -110,7 +111,7 @@ For a stored quotation `let h = Hold(x + 0)`, use
 the same one-layer rule to selected forms such as `"Order"`. Keep the
 existing behavior for unquoted expressions. Preparing the input may run
 explicit escapes once. Canonicalization must never run or replay them.
-Today `canonicalForm(Hold(tick() + 0))` makes zero calls. In Phase 2,
+`canonicalForm(Hold(tick() + 0))` makes zero calls and
 `canonicalForm(Hold(evaluate(tick()) + 0))` makes one during construction.
 Defer work that needs a computed quotation until evaluation. The current
 `CanonicalForm` boxing handler cannot run an escape to discover its input.
@@ -415,9 +416,10 @@ would also change literal variables and pattern names.
 
 ## Questions for review
 
-- **Literal syntax and serialization.** Is inspecting a whole quoted
-  constructor sufficient in Epsil? Test a host loading old quotation data
-  without replaying effects before choosing a representation.
+- **Literal syntax and serialization.** A host loads a stored body as
+  data with `ce.hold(body)`. Executing the same MathJSON as source is
+  an explicit choice. Keep the question of a verbatim Epsil form open
+  until there is a concrete use.
 - **Demand and scope.** Pin the boundaries of unknown callees, shorthand
   variable inference and numerical overloads. Check that a single explicit
   escape can capture a symbolic result before any ordinary value read.

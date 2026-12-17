@@ -51,7 +51,7 @@ function does.
 | `a == b`, `SameQ[a, b]` | `a == b`, `a === b` — see below |
 | `expr // N` | `expr \|> N` (or `~>`) |
 | `N[expr]`, `N[expr, 25]` | `N(expr)`, `N(expr, 25)` |
-| `Hold[expr]` | `HoldValues(expr)` — evaluate with assigned symbols kept symbolic |
+| `Hold[expr]` | `Hold(expr)` quotes syntax. Inside it `evaluate(e)` inserts a value and `ReleaseHold(h)` splices syntax. Use `HoldValues(expr)` to evaluate with assigned symbols kept symbolic. |
 | `SetAttributes[f, HoldAll]; f[e_] := …` | `hold f(e) = …` — the whole definition holds its arguments. For `HoldFirst`, mark the parameter: `f(hold e, n) = …` holds `e` and evaluates `n` |
 | `print[x]` | *(no printing)* — the program's value is its **last statement** |
 | `%`, `Out[3]` | *(no history)* — bind with `let` |

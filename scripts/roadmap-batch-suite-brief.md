@@ -39,6 +39,12 @@ commit-msg hook refuses one). Do not stage and run no git command that writes
 the index (`git add`, `git rm --cached`, `git commit`), because the index is
 shared with the other sessions.
 
+Never edit a generated file by hand (its header says `GENERATED FILE`): change
+its source, run its generator (for `src/epsil/docs/reference/*.md`,
+`npx tsx scripts/build-library-reference.ts`) in your worktree, and deliver only
+the generated pages that your change needs, because a hand edit can differ from
+what the next run of the generator writes.
+
 Write a temporary file only in `/tmp`, never in another repo and never in the
 main tree, because a file in the main tree enters the test runs and commits of
 the other sessions.

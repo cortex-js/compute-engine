@@ -1,3 +1,4 @@
+import { isConstructedQuotation, markConstructedQuotation } from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
 import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
@@ -16,11 +17,7 @@ import type {
 } from '../global-types.js';
 import type { FormOption } from '../types-serialization.js';
 
-import type {
-  MathJsonExpression,
-  ExpressionObject,
-  MathJsonSymbol,
-} from '../../math-json/types.js';
+import type { ExpressionObject, MathJsonSymbol } from '../../math-json/types.js';
 import {
   hasMetaData,
   matchesNumber,
@@ -956,12 +953,13 @@ function boxFunctionInternal(
   // Hold
   //
 
-  if (name === 'Hold') {
+  if (name === 'Hold' && !shadowsLibraryName(ce, name)) {
     // `Hold` takes one operand. Each extra operand is reported as an
     // `unexpected-argument` error, as for any other operator (`Sin(1, 2)` is
     // `Sin(1, Error('unexpected-argument', '2'))`). They were dropped with no
     // error, so `Hold(x, 1)` was the valid `Hold(x)`. The node is built as
-    // canonical, so no signature check runs after this one. The operands
+    // canonical in a value context. A raw call must wait for name resolution
+    // so a local function named Hold can shadow it. The operands
     // are not flattened (`checkArity()` would flatten a `Sequence`): a held
     // operand is kept as written. An operand that is already this error
     // (the node is boxed again from its boxed operands) is kept as it is.
@@ -978,7 +976,7 @@ function boxFunctionInternal(
     }
     return new BoxedFunction(ce, 'Hold', held, {
       ...options,
-      canonical: true,
+      canonical: options.canonical !== false,
       structural,
     });
   }
@@ -1868,12 +1866,16 @@ export function rebind(
   const scope = options?.scope;
 
   if (canonical !== false) {
-    const shared = new Map<Expression, MathJsonExpression>();
-    const toSharedJson = (node: Expression): MathJsonExpression => {
+    const shared = new Map<Expression, ExpressionInput>();
+    const toSharedJson = (node: Expression): ExpressionInput => {
       if (!isFunction(node)) return node.json;
       let out = shared.get(node);
       if (out === undefined) {
-        out = [node.operator, ...serializedOperands(node).map(toSharedJson)];
+        // Keep quotations as data across an in-memory rebind. Serializing
+        // their wrapper as source would enable any literal escapes again.
+        out = isConstructedQuotation(node)
+          ? ce.hold(toSharedJson(node.op1))
+          : [node.operator, ...serializedOperands(node).map(toSharedJson)];
         shared.set(node, out);
       }
       return out;
@@ -1936,6 +1938,7 @@ function unboundRebuilder(
             { canonical: false }
           )
         : boxHold(ce, node.json, nodeOptions);
+      if (isConstructedQuotation(node)) markConstructedQuotation(out);
       held.set(node, out);
     }
     return out;
@@ -2093,6 +2096,7 @@ function unboundRebuilder(
                 ? { ...nodeOptions, unboundSymbols: underBinder, hidden }
                 : nodeOptions
             );
+        if (isConstructedQuotation(node)) markConstructedQuotation(out);
         cache.set(node, out);
         return settle(f, defs, out, false);
       }

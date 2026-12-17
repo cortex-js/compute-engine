@@ -20,9 +20,9 @@ import { CancellationError } from '../../common/interruptible.js';
  *
  * Account for `Hold`, `ReleaseHold`, `Sequence`, `Symbol` and `Nothing`.
  *
- * The operands of a lazy operator are returned as they are, except a forced
- * operand of `IsSame` or the target of `ReplaceAll` (`ReleaseHold(x)` or `Evaluate(x)`, see
- * `forcedOperandCount()`), which is replaced by `f` of its canonical form.
+ * A lazy operator receives its operands as written. Only ReplaceAll still
+ * accepts a direct request on its target here. Quotation constructors
+ * prepare escapes in their own handlers.
  *
  * If `f` returns `null`, the element is not added to the result
  *
@@ -59,17 +59,9 @@ export function holdMap(
   // Apply the hold as necessary
   //
   if (def.lazy) {
-    const count = forcedOperandCount(expr, xs);
-    if (!count) return xs;
-    const forced: Expression[] = [];
-    for (const [k, x] of xs.entries()) {
-      if (k >= count || !isForcedOperand(x)) forced.push(x);
-      else {
-        const y = f(x.canonical, positions?.[k] ?? k);
-        if (y !== null) forced.push(y);
-      }
-    }
-    return forced;
+    if (!forceTarget(expr, xs[0])) return xs;
+    const target = f(xs[0].canonical, positions?.[0] ?? 0);
+    return target === null ? xs.slice(1) : [target, ...xs.slice(1)];
   }
 
   // An operand whose role is not `value` (the `operands` handler of the
@@ -79,7 +71,7 @@ export function holdMap(
   const result: Expression[] = [];
   for (const [k, x] of xs.entries()) {
     const position = positions?.[k] ?? k;
-    if (x.operator === 'Hold' || !isValueRole(roles, position)) result.push(x);
+    if (!isValueRole(roles, position)) result.push(x);
     else {
       // ReleaseHold must itself run to remove one layer from a held value.
       const y = f(x, position);
@@ -136,18 +128,12 @@ export async function holdMapAsync(
   // context (`inContext`): after an `await`, the context of the evaluation is
   // no longer installed, and a raw operand would be bound in another scope.
   if (def.lazy) {
-    const count = inContext(() => forcedOperandCount(expr, xs));
-    if (!count) return xs;
-    const forced: Expression[] = [];
-    for (const [k, x] of xs.entries()) {
-      const op = inContext(() => (k < count && isForcedOperand(x) ? x.canonical : null));
-      if (op === null) forced.push(x);
-      else {
-        const y = await f(op, positions?.[k] ?? k);
-        if (y !== null) forced.push(y);
-      }
-    }
-    return forced;
+    const target = inContext(() =>
+      forceTarget(expr, xs[0]) ? xs[0].canonical : undefined
+    );
+    if (!target) return xs;
+    const value = await f(target, positions?.[0] ?? 0);
+    return value === null ? xs.slice(1) : [value, ...xs.slice(1)];
   }
 
   // An operand whose role is not `value` is handed over as it is (see
@@ -157,7 +143,7 @@ export async function holdMapAsync(
   const pacer = new EventLoopPacer();
   for (const [k, x] of xs.entries()) {
     const position = positions?.[k] ?? k;
-    if (x.operator === 'Hold' || !isValueRole(roles, position)) result.push(x);
+    if (!isValueRole(roles, position)) result.push(x);
     else {
       // ReleaseHold must itself run to remove one layer from a held value.
       const y = await f(x, position);
@@ -174,18 +160,8 @@ export async function holdMapAsync(
     : result;
 }
 
-/** The leading operands that accept a direct evaluation request. Other
- * lazy operands run in the context established by their handler (a branch,
- * a loop iteration, a new scope), or remain quoted. */
-function forcedOperandCount(
-  expr: Expression,
-  xs: ReadonlyArray<Expression>
-): number {
-  if (isLibraryOperator(expr, 'ReplaceAll'))
-    return xs.length && isForcedOperand(xs[0]) ? 1 : 0;
-  return isLibraryOperator(expr, 'IsSame') && xs.some(isForcedOperand)
-    ? xs.length
-    : 0;
+function forceTarget(expr: Expression, target: Expression): boolean {
+  return isLibraryOperator(expr, 'ReplaceAll') && isForcedOperand(target);
 }
 
 /** Whether the operand at `position` of `expr.ops` is evaluated before the
