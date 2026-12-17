@@ -381,6 +381,8 @@ type GroupNode = {
   comprehension: boolean;
   /** The arguments of a call: `f(x)`. */
   isCall: boolean;
+  /** The body of a `match`: its items are cases. */
+  matchCases: boolean;
 };
 
 type Elem = TokNode | GroupNode;
@@ -562,9 +564,15 @@ type Context = {
   /** Write no comma after the last item of a group that breaks: the syntax
    * of a protocol member refuses it. */
   noTrailingComma?: boolean;
+  /** Break a chain of operators after each operator, not before it: in a
+   * case of a `match`, outside brackets, the parser ends the case at a line
+   * that starts with an operator, because a pattern can start with one
+   * (`== lim => …`). */
+  breakAfterOperators?: boolean;
 };
 
 const DEFAULT_CONTEXT: Context = { chainIndent: 2, verbatim: false };
+const CASE_CONTEXT: Context = { ...DEFAULT_CONTEXT, breakAfterOperators: true };
 
 class Formatter {
   private pos = 0;
@@ -769,10 +777,15 @@ class Formatter {
       trailingComma = false;
       this.pos += 1;
       if (OPEN[type] !== undefined) {
-        const inner = this.parseItems(
-          node,
-          type === 'OPEN_BRACE' && cur.some((e) => isWord(e, 'match'))
-        );
+        // The cases follow the subject of the last `match`: in
+        // `if match x { … } {`, the second brace is a body.
+        let matchAt = cur.length - 1;
+        while (matchAt >= 0 && !isWord(cur[matchAt], 'match')) matchAt -= 1;
+        const matchCases =
+          type === 'OPEN_BRACE' &&
+          matchAt >= 0 &&
+          !cur.slice(matchAt + 1).some((e) => isBlock(e));
+        const inner = this.parseItems(node, matchCases);
         const g: GroupNode = {
           kind: 'group',
           open: node,
@@ -783,6 +796,7 @@ class Formatter {
           hasComments: false,
           comprehension: inner.comprehension,
           isCall: false,
+          matchCases: matchCases && inner.statements,
         };
         g.isBlock =
           type === 'OPEN_BRACE' &&
@@ -882,7 +896,7 @@ class Formatter {
   /** The statements of a program or of a body, one per line. The statements
    * between `// epsil-format: off` and `// epsil-format: on` (or the end of
    * the body) are copied from the source. */
-  private statements(items: Elem[][]): Doc[] {
+  private statements(items: Elem[][], matchCases = false): Doc[] {
     const docs: Doc[] = [];
     let on = true;
     let i = 0;
@@ -890,7 +904,7 @@ class Formatter {
       if (i > 0) docs.push(hardline);
       on = this.directiveState(items[i], on);
       if (on) {
-        docs.push(this.statement(items[i], i === 0));
+        docs.push(this.statement(items[i], i === 0, matchCases));
         i += 1;
         continue;
       }
@@ -1018,13 +1032,15 @@ class Formatter {
     return before;
   }
 
-  private statement(item: Elem[], first: boolean): Doc {
+  private statement(item: Elem[], first: boolean, matchCase = false): Doc {
     const before = this.leadingComments(item, first);
     // A comment at the end of the statement's last line stays there, out of
     // the groups of the statement.
     const last = lastTok(item);
     const trail = last ? last.trail.splice(0) : [];
-    const doc = this.moduleStatement(item) ?? this.expr(item, DEFAULT_CONTEXT);
+    const doc =
+      this.moduleStatement(item) ??
+      this.expr(item, matchCase ? CASE_CONTEXT : DEFAULT_CONTEXT);
     return [...before, doc, ...trail.map(trailingComment)];
   }
 
@@ -1177,22 +1193,30 @@ class Formatter {
     }
     if (bars.length === 0 || variants.some((v) => v.length === 0))
       return group(this.run(elems, typeCtx));
+    // A comment at the end of a variant's line follows the variant, out of
+    // its parentheses: it breaks the line after the variant, not the
+    // parentheses of `circle(r: real) // round`.
+    const variant = (elems: Elem[]): Doc => {
+      const last = lastTok(elems);
+      const trail = last ? last.trail.splice(0) : [];
+      return [this.run(elems, typeCtx), ...trail.map(trailingComment)];
+    };
     return group([
-      this.run(variants[0], typeCtx),
+      variant(variants[0]),
       indent(
         bars.map((bar, i) => {
-          const variant = variants[i + 1];
+          const next = variants[i + 1];
           // On one line, `a|b` stays tight; any other `|` has a space on
           // each side.
           const space =
-            precededByWhitespace(bar) || precededByWhitespace(variant[0])
+            precededByWhitespace(bar) || precededByWhitespace(next[0])
               ? ' '
               : '';
           return [
             ifBreak(line, space),
             this.tok(bar),
             ifBreak(' ', space),
-            this.run(variant, typeCtx),
+            variant(next),
           ];
         })
       ),
@@ -1225,7 +1249,14 @@ class Formatter {
       parts.push(join(' ', words));
       const cond = header.slice(k);
       if (cond.length > 0)
-        parts.push(' ', this.expr(cond, { chainIndent: 4, verbatim: false }));
+        parts.push(
+          ' ',
+          this.expr(cond, {
+            chainIndent: 4,
+            verbatim: false,
+            breakAfterOperators: ctx.breakAfterOperators,
+          })
+        );
       parts.push(' ', this.block(elems[blockAt] as GroupNode));
       i = blockAt + 1;
     }
@@ -1285,7 +1316,7 @@ class Formatter {
     if (g.items.length === 0 && closeLead.length === 0 && !g.hasComments)
       return [open, closeDoc];
 
-    const stmts: Doc[] = this.statements(g.items);
+    const stmts: Doc[] = this.statements(g.items, g.matchCases);
     this.useDirectives(closeLead);
     for (const c of closeLead) stmts.push(hardline, c.text);
 
@@ -1297,14 +1328,22 @@ class Formatter {
   /** Split an expression at its operators of lowest precedence. */
   private split(elems: Elem[], split: Split, ctx: Context): Doc {
     const at = split.positions;
-    const child: Context = { chainIndent: 2, verbatim: false };
+    const child: Context = {
+      chainIndent: 2,
+      verbatim: false,
+      breakAfterOperators: ctx.breakAfterOperators,
+    };
 
     if (split.kind === 'rhs') {
       const p = at[0];
       const op = elems[p] as TokNode;
       const lhs = elems.slice(0, p);
+      // The pattern and the guard of a case, before its `=>`, continue on a
+      // line that starts with an operator, as any expression.
       const head: Doc = [
-        isAssignment(op) ? this.target(lhs, ctx) : this.expr(lhs, child),
+        isAssignment(op)
+          ? this.target(lhs, ctx)
+          : this.expr(lhs, { ...child, breakAfterOperators: false }),
         ' ',
         this.tok(op),
       ];
@@ -1374,6 +1413,7 @@ class Formatter {
       const opDoc = this.tok(op);
       if (split.kind === 'tight') rest.push(opDoc, doc);
       else if (split.kind === 'unbreakable') rest.push(' ', opDoc, ' ', doc);
+      else if (ctx.breakAfterOperators) rest.push(' ', opDoc, line, doc);
       else rest.push(line, opDoc, ' ', doc);
     });
     if (split.kind !== 'breakable') return [...parts, ...rest];

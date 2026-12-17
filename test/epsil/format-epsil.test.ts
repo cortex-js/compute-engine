@@ -370,6 +370,102 @@ describe('formatEpsil: the style', () => {
     expect(format(source)).toBe(source);
   });
 
+  // A line that starts with an operator ends a case: a pattern can start
+  // with one (`== lim => …`). In a case, outside brackets, a chain breaks
+  // after each operator.
+  test('a chain too long for the line of its case breaks after each operator', () => {
+    const source = [
+      'type scheme = upwind | laxWendroff',
+      'function step(u: real, a: real, b: real, s: scheme) -> real {',
+      '  match s {',
+      '    upwind() => u - a * b',
+      '    laxWendroff() => u - alpha / 2 * (alphabet - betagamma) + gamma^2 / 2 * (deltaepsilon - 2 * u + b)',
+      '  }',
+      '}',
+    ].join('\n');
+    expect(format(source)).toBe(
+      [
+        'type scheme = upwind | laxWendroff',
+        'function step(u: real, a: real, b: real, s: scheme) -> real {',
+        '  match s {',
+        '    upwind() => u - a * b',
+        '    laxWendroff() => u -',
+        '      alpha / 2 * (alphabet - betagamma) +',
+        '      gamma^2 / 2 * (deltaepsilon - 2 * u + b)',
+        '  }',
+        '}',
+        '',
+      ].join('\n')
+    );
+    // `and`, a chain in a chain, and the condition of an `if`. Inside
+    // brackets, the chain breaks before its operators, as elsewhere.
+    expect(
+      format(
+        [
+          'match t {',
+          '  node(l, r) => isBalancedTree(l) and isBalancedTree(r) and abs(height(l) - height(r)) <= 1 and isOrdered(t)',
+          '  node(l) => alphaalpha * betabeta + gammagamma * deltadelta + epsilonepsilon * zetazeta - etaeta * thetatheta',
+          '  leaf(l) => f(alphaalpha * betabeta + gammagamma * deltadelta + epsilonepsilon * zetazeta - etaeta * thetatheta)',
+          '  _ => if alphaalpha + betabeta + gammagamma + deltadelta + epsilonepsilon > zetazeta { 1 } else { 2 }',
+          '}',
+        ].join('\n')
+      )
+    ).toBe(
+      [
+        'match t {',
+        '  node(l, r) => isBalancedTree(l) and',
+        '    isBalancedTree(r) and',
+        '    abs(height(l) - height(r)) <= 1 and',
+        '    isOrdered(t)',
+        '  node(l) => alphaalpha * betabeta +',
+        '    gammagamma * deltadelta +',
+        '    epsilonepsilon * zetazeta -',
+        '    etaeta * thetatheta',
+        '  leaf(l) => f(',
+        '    alphaalpha * betabeta',
+        '      + gammagamma * deltadelta',
+        '      + epsilonepsilon * zetazeta',
+        '      - etaeta * thetatheta',
+        '  )',
+        '  _ => if alphaalpha + betabeta + gammagamma + deltadelta + epsilonepsilon >',
+        '      zetazeta {',
+        '    1',
+        '  } else {',
+        '    2',
+        '  }',
+        '}',
+        '',
+      ].join('\n')
+    );
+  });
+
+  test('the guard of a case and the body after `if match` break before operators', () => {
+    const source = [
+      'match x {',
+      '  x if alphaalphaalphaalpha > 1',
+      '    and betabetabetabetabeta > 2',
+      '    and gammagammagammagamma > 3 =>',
+      '    1',
+      '  _ => 2',
+      '}',
+      'function f(a, b) {',
+      '  if match a {',
+      '    0 => true',
+      '    _ => false',
+      '  } {',
+      '    let y = alphaalphaalpha',
+      '      + betabetabetabeta',
+      '      + gammagammagamma',
+      '      + deltadeltadelta',
+      '      + epsilon',
+      '    y',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+    expect(format(source)).toBe(source);
+  });
+
   test('a `match` has a case per line', () => {
     expect(format('match n { 0 => "zero"; 1 => "one"; _ => "many" }')).toBe(
       'match n {\n  0 => "zero"\n  1 => "one"\n  _ => "many"\n}\n'
@@ -803,7 +899,11 @@ function programs(): { name: string; source: string }[] {
       else visit(p);
     }
   };
-  for (const dir of ['test/epsil/corpus', 'test/compute-engine/fixtures']) {
+  for (const dir of [
+    'test/epsil/corpus',
+    'test/epsil/applications',
+    'test/compute-engine/fixtures',
+  ]) {
     walk(dir, (p) => {
       if (p.endsWith('.epsil'))
         result.push({ name: p, source: readFileSync(p, 'utf8') });
@@ -1008,6 +1108,21 @@ describe('formatEpsil: a type written on several lines', () => {
       'a sum type with a variant on a line',
       'type shape = circle(r: real)\n  | square(s: real)\n',
       'type shape = circle(r: real) | square(s: real)\n',
+    ],
+    [
+      'a comment at the end of the line of a variant keeps its parentheses',
+      'type shape = circle(r: real) // round\n  | square(s: real)\n',
+      'type shape = circle(r: real) // round\n  | square(s: real)\n',
+    ],
+    [
+      'a comment at the end of the line of each variant',
+      'type shape = circle(r: real) // round\n  | square(s: real) // square\n  | rect(w: real, h: real) // flat\n',
+      'type shape = circle(r: real) // round\n  | square(s: real)          // square\n  | rect(w: real, h: real)   // flat\n',
+    ],
+    [
+      'a block comment after a variant',
+      'type shape = circle(r: real) /* round */ | square(s: real)\n',
+      'type shape = circle(r: real) /* round */ | square(s: real)\n',
     ],
     [
       'a variant on a line with no space after `|`',

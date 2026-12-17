@@ -120,7 +120,8 @@ describe('IR slice: GLSL text', () => {
         !['arr.get', 'arr.get.int', 'arr.get.r', 'arr.get.int.r', 'arr.len', 'arr.get4', 'arr.getcolor'].includes(op)),
       // The bitwise operators of a real operand (CE-3102); those of an
       // integer are functions of `REAL_FUNCTIONS`, below.
-      'rbitand', 'rbitor', 'rbitxor', 'rbitnot', 'rbitshiftleft', 'rbitshiftright',
+      'rbitand', 'rbitor', 'rbitxor', 'rbitnot', 'rbitshiftleft', 'rbitshiftright', 'rbitget', 'rbitlength',
+      'rbitrotateleft', 'rbitrotateright',
       // The string lane (CE-1530), and `ColorToString` (CE-1548).
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('text.') || op.startsWith('colortostring.')),
       ...Object.keys(REAL_FUNCTIONS).filter((f) => !['fract', 'atan2', 'root', 'coth', 'gcd', 'fresnelc', 'fresnels', 'sinc', 'chop',

@@ -62,6 +62,7 @@ import {
   type V,
 } from './ir.js';
 import { CompiledRecord } from './compiled-record.js';
+import { evaluateArrayFrom } from '../../library/collections.js';
 import {
   keyName,
   liveRecordScope,
@@ -242,6 +243,10 @@ const OTHER_LANES = {
   'rbitnot': '_SYS.ir.bitnot($0)',
   'rbitshiftleft': '_SYS.ir.bitshiftleft($0, $1)',
   'rbitshiftright': '_SYS.ir.bitshiftright($0, $1)',
+  'rbitget': '_SYS.ir.bitget($0, $1)',
+  'rbitlength': '_SYS.ir.bitlength($0)',
+  'rbitrotateleft': '_SYS.ir.bitrotateleft($0, $1, $2)',
+  'rbitrotateright': '_SYS.ir.bitrotateright($0, $1, $2)',
 };
 
 /** `Flatten` of a value of the lane `rows` (`rows.flat`,
@@ -908,6 +913,10 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'bitnot': '(~$0)',
     'bitshiftleft': '_SYS.bshiftLeft($0, $1)',
     'bitshiftright': '_SYS.bshiftRight($0, $1)',
+    'bitget': '_SYS.bbitGet($0, $1)',
+    'bitlength': '_SYS.bbitLength($0)',
+    'bitrotateleft': '_SYS.brotateLeft($0, $1, $2)',
+    'bitrotateright': '_SYS.brotateRight($0, $1, $2)',
     ...COMPARISONS,
     'eq': JS.ops.eq,
     'ne': JS.ops.ne,
@@ -1380,41 +1389,44 @@ export function arrayNote(ce: ComputeEngine): () => void {
 }
 
 /** The construction `m` (`ArrayFrom(xs, type)` of the program) of the
- *  engine: the call of the program over the engine's value of the source
- *  that the code gives (a `List` of its numbers, `Repeat(v, n)`, or the
- *  array), evaluated as the interpreter evaluates it, so that the
- *  allocation function and `ce.arrayCreated` of the host see it and the
- *  array has the cell type of the operand. An error of the engine
- *  (`array-allocation-refused`, `incompatible-type`) throws. */
+ *  engine: the construction of the interpreter (`evaluateArrayFrom()`)
+ *  over the engine's value of the source that the code gives (a `List` of
+ *  its numbers, `Repeat(v, n)`, or the array), so that the allocation
+ *  function and `ce.arrayCreated` of the host see it and the array has the
+ *  cell type of the operand. The source is a value, so it is not evaluated
+ *  again: `Repeat(v, n)` then fills the storage with `v`, as the interpreter
+ *  does for a count above `ce.maxCollectionSize`, and makes no list of `n`
+ *  elements (CE-3228). An error of the engine (`array-allocation-refused`,
+ *  `incompatible-type`) throws. */
 function arrayMaker(
   ce: ComputeEngine,
   m: ArrayMaker
 ): (...args: unknown[]) => Expression {
-  const call = m.call as unknown as {
-    _withSameBinding(ops: ReadonlyArray<Expression>): Expression;
-    ops: ReadonlyArray<Expression>;
-  };
-  const type = call.ops.slice(1, 2);
+  const call = m.call as Expression & { ops: ReadonlyArray<Expression> };
+  const type = call.ops[1];
+  const staticType = call.ops[0].type.type;
   if (m.value !== undefined) pinNominals(ce, m.value);
+  // The operands are canonical values: `_fn()` makes the source with no
+  // canonicalization, which took most of the time of a small construction.
   return (x, n) => {
     const source =
       m.source === 'copy'
         ? (x as Expression)
         : m.source === 'fill'
-          ? ce.function('Repeat', [
+          ? ce._fn('Repeat', [
               m.value!.lane === 'record'
                 ? boxValue(ce, m.value!, undefined, x)
                 : ce.number(x as number),
               ce.number(n as number),
             ])
-          : ce.function(
+          : ce._fn(
               'List',
               Array.from(x as ArrayLike<number>, (y) => ce.number(y))
             );
-    const r = call._withSameBinding([source, ...type]).evaluate();
-    if (!isMutableArray(r))
+    const r = evaluateArrayFrom(ce, source, type, staticType);
+    if (r === undefined || !isMutableArray(r))
       throw new Error(
-        `\`ArrayFrom\` of compiled code gives ${r.toString()}, not an array`
+        `\`ArrayFrom\` of compiled code gives ${r?.toString() ?? 'no value'}, not an array`
       );
     return r;
   };

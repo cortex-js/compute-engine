@@ -27,7 +27,12 @@ import {
   estimatedBinomialDigits,
   estimatedFactorialDigits,
 } from '../numerics/special-functions.js';
-import { integerDigitCount, shiftBits } from '../numerics/bigint.js';
+import {
+  integerDigitCount,
+  MAX_SHIFT_BITS,
+  rotateBits,
+  shiftBits,
+} from '../numerics/bigint.js';
 import { bitLength } from '../../big-decimal/utils.js';
 
 /**
@@ -159,6 +164,62 @@ export function bshiftLeft(a: bigint, k: bigint): bigint {
 /** `BitShiftRight(a, k)`: `BitShiftLeft(a, -k)`. */
 export function bshiftRight(a: bigint, k: bigint): bigint {
   return shift('BitShiftRight', a, k, -k);
+}
+
+/**
+ * `BitGet(a, k)`: the bit `k` of `a` in two's complement, `0n` or `1n`. A
+ * negative `k`, an error of the interpreter, throws a `RangeError`.
+ */
+export function bbitGet(a: bigint, k: bigint): bigint {
+  if (k < 0n)
+    throw new RangeError(
+      `BitGet(${String(a)}, ${String(k)}): the index of a bit must not be negative`
+    );
+  return (a >> k) & 1n;
+}
+
+/**
+ * `BitLength(a)`: the number of bits of `a`, 0 for `0n`; of a negative `a`,
+ * the number of bits of `~a`, its two's complement without the sign bit.
+ */
+export function bbitLength(a: bigint): bigint {
+  return BigInt(bitLength(a < 0n ? ~a : a));
+}
+
+/**
+ * `BitRotateLeft(a, k, width)`: the `width` bits of `a` modulo `2^width`
+ * rotated `k` places to the left, as the interpreter's (`rotateBits`). A
+ * `width` that is not positive, an error of the interpreter, and a `width`
+ * above `MAX_SHIFT_BITS`, which the interpreter leaves unevaluated, throw a
+ * `RangeError`.
+ */
+export function brotateLeft(a: bigint, k: bigint, width: bigint): bigint {
+  return rotate('BitRotateLeft', a, k, width, k);
+}
+
+/** `BitRotateRight(a, k, width)`: `BitRotateLeft(a, -k, width)`. */
+export function brotateRight(a: bigint, k: bigint, width: bigint): bigint {
+  return rotate('BitRotateRight', a, k, width, -k);
+}
+
+/** `rotateBits(a, left, width)`; the errors name the operator `name` and
+ *  its operands `a`, `k` and `width`. */
+function rotate(
+  name: string,
+  a: bigint,
+  k: bigint,
+  width: bigint,
+  left: bigint
+): bigint {
+  const call = `${name}(${String(a)}, ${String(k)}, ${String(width)})`;
+  if (width <= 0n)
+    throw new RangeError(`${call}: the width must be a positive integer`);
+  const result = rotateBits(a, left, width);
+  if (result === undefined)
+    throw new RangeError(
+      `${call}: the width is more than the limit of ${MAX_SHIFT_BITS} bits of the bigint mode`
+    );
+  return result;
 }
 
 /** `⌊a · 2^left⌋`; the error past the size limit names the operator
@@ -371,6 +432,10 @@ export const BIGINT_HELPERS = {
   bpow,
   bshiftLeft,
   bshiftRight,
+  bbitGet,
+  bbitLength,
+  brotateLeft,
+  brotateRight,
   babs,
   bsign,
   bmin,

@@ -1472,8 +1472,11 @@ function arrayAllocationRefused(ce: ComputeEngine, count: number): Expression {
  * still `Repeat(v, n)` after its evaluation (`Repeat` stays unevaluated for
  * a count above `ce.maxCollectionSize`), with `v` pure and `n` a safe
  * integer of at least 1, fills the storage with `v` and builds no list.
+ * Compiled code calls it with the values that it computed
+ * (`arrayMaker()` of `print-js.ts`), and so gives `Repeat(v, n)` for every
+ * count.
  */
-function evaluateArrayFrom(
+export function evaluateArrayFrom(
   ce: ComputeEngine,
   xs: Expression,
   typeOperand: Expression | undefined,

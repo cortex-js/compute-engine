@@ -1368,6 +1368,28 @@ describe('a lazy collection of vectors or matrices', () => {
     ).toBe('[[[7,10],[15,22]],[[10,14],[21,31]]]');
   });
 
+  // A list literal whose rows are lazy collections (`Reverse`, `Range`) is
+  // the matrix of its rows, also when a symbol holds it (CE-3342). It was
+  // the product of each entry.
+  it('a list of Reverse or Range rows is a matrix', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'A',
+      ce.box(['List', ['Reverse', ['List', 2, 1]], ['Reverse', ['List', 4, 3]]])
+    );
+    ce.assign('R', ce.box(['List', ['Range', 1, 2], ['Range', 3, 4]]));
+    for (const x of ['A', 'R']) {
+      const product = ce.box(['Multiply', x, x]);
+      expect(product.evaluate().toString()).toBe('[[7,10],[15,22]]');
+      expect(product.N().toString()).toBe('[[7,10],[15,22]]');
+      expect(
+        ce
+          .box(['Multiply', x, ['List', 1, 10]])
+          .evaluate()
+          .toString()
+      ).toBe('[21,43]');
+    }
+  });
 });
 
 // A list literal whose cells are numbers that may be absent has the
@@ -1396,9 +1418,9 @@ describe('a matrix with an absent cell', () => {
   // (`docs/ERROR-MODEL.md`, "`Missing` is a result only").
   it('can be assigned to a symbol declared as a matrix of numbers', () => {
     const ce = new ComputeEngine();
-    expect(() =>
-      ce.declare('W', 'matrix<(number | missing)^(2x2)>')
-    ).toThrow(/cannot be declared/);
+    expect(() => ce.declare('W', 'matrix<(number | missing)^(2x2)>')).toThrow(
+      /cannot be declared/
+    );
     ce.declare('M', 'matrix<number^(2x2)>');
     expect(() => ce.assign('M', ce.box(A))).not.toThrow();
     ce.declare('V', 'vector<number^2>');
@@ -1446,6 +1468,22 @@ describe('a matrix with an absent cell', () => {
         .evaluate()
         .toString()
     ).toBe('[[4,3],[NaN,NaN]]');
+  });
+
+  // A list whose rows are lazy collections, one with an absent cell, is the
+  // matrix of its rows, in either order of the rows (CE-3342).
+  it('a list of Reverse rows with an absent cell is a matrix', () => {
+    const ce = new ComputeEngine();
+    const r1: MathJsonExpression = ['Reverse', ['List', 1, 'Missing']];
+    const r2: MathJsonExpression = ['Reverse', ['List', 4, 3]];
+    ce.assign('A', ce.box(['List', r1, r2]));
+    ce.assign('B', ce.box(['List', r2, r1]));
+    expect(ce.box(['Multiply', 'A', 'A']).evaluate().toString()).toBe(
+      '[[NaN,NaN],[NaN,19]]'
+    );
+    expect(ce.box(['Multiply', 'B', 'B']).evaluate().toString()).toBe(
+      '[[NaN,16],[NaN,NaN]]'
+    );
   });
 
   it('a Range beside it is a vector', () => {

@@ -846,9 +846,16 @@ export function makeArray(
   const elements = source.elements;
   const count = elements.length;
   const cells = allocate(spec, count);
+  let value = ce.Nothing;
+  let cell: ReturnType<typeof convertCell> = {};
   for (let i = 0; i < count; i++) {
-    const value = elements[i].evaluate();
-    const cell = convertCell(ce, spec, value);
+    // A number that is the previous element (the list of a `Repeat`,
+    // `[0, 0, 0]`) has the same cell: it is checked against the cell type
+    // once. Not a symbol, whose value can be impure (`Random()`).
+    if (i === 0 || elements[i] !== elements[i - 1] || !isNumber(elements[i])) {
+      value = elements[i].evaluate();
+      cell = convertCell(ce, spec, value);
+    }
     if (cell.error !== undefined) return cell.error;
     if (spec.storage === 'expression') (cells as Expression[])[i] = value;
     else if (spec.tuple || spec.color)

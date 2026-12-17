@@ -83,3 +83,81 @@ describe('N() OF AN INTEGRAL FROM A LARGE BOUND', () => {
     expect(Math.abs(value - exact)).toBeLessThanOrEqual(error);
   });
 });
+
+/**
+ * CE-3311. A finite interval next to a large number: the panels are bisected
+ * until they are some doubles wide, and their error is a rounding of the
+ * positions that more panels cannot make smaller. The result is kept against
+ * Monte Carlo (`roundedPositions`), whose random samples are doubles too.
+ */
+describe('THE ROUNDING OF THE POSITIONS OF A FINITE INTERVAL', () => {
+  const ce = new ComputeEngine();
+  test.each([
+    [
+      'e^(−(x−c)²), c = 10²⁰',
+      (x: number) => Math.exp(-((x - 1e20) ** 2)),
+      1e20,
+      1e20 + 1e6,
+      SQRT_PI_2,
+    ],
+    [
+      'e^(−(x−c)), c = 10¹⁵',
+      (x: number) => Math.exp(-(x - 1e15)),
+      1e15,
+      1e15 + 50,
+      1,
+    ],
+    // The tolerance is relative: a small integral is marked too.
+    [
+      '10⁻²⁰·e^(−(x−c)²), c = 10²⁰',
+      (x: number) => 1e-20 * Math.exp(-((x - 1e20) ** 2)),
+      1e20,
+      1e20 + 1e6,
+      1e-20 * SQRT_PI_2,
+    ],
+  ])('%s', (_name, f, a, b, exact) => {
+    const r = adaptiveQuadrature(f, a, b, { singularEndpoints: true });
+    expect(r.roundedPositions).toBe(true);
+    expect(Math.abs(r.estimate - exact)).toBeLessThanOrEqual(r.error);
+  });
+
+  test('a smooth integrand next to a small bound is not marked', () => {
+    const r = adaptiveQuadrature(
+      (x) => Math.exp(-((x - 1e3) ** 2)),
+      1e3,
+      1e3 + 50,
+      {
+        singularEndpoints: true,
+      }
+    );
+    expect(r.converged).toBe(true);
+    expect(r.roundedPositions).toBeUndefined();
+  });
+
+  test('the narrow panels next to a singular point inside the interval are not a rounding', () => {
+    // Without the singular-endpoint analysis, the result is `18.034 ± 0.054`
+    // for an exact `18.516`: Monte Carlo must not be skipped.
+    const r = adaptiveQuadrature((x) => Math.abs(x - 1.3) ** -0.9, 1, 2);
+    expect(r.roundedPositions).toBeUndefined();
+    // The same with the singular-endpoint analysis and no split left.
+    const s = adaptiveQuadrature((x) => Math.abs(x - 1.3) ** -0.9, 1, 2, {
+      singularEndpoints: true,
+      interiorSplits: 0,
+    });
+    expect(s.roundedPositions).toBeUndefined();
+  });
+
+  test.each([
+    ['\\int_{10^{20}}^{10^{20}+10^6} e^{-(x-10^{20})^2} dx', SQRT_PI_2],
+    ['\\int_{10^{15}}^{10^{15}+50} e^{-(x-10^{15})} dx', 1],
+  ])('N() of %s', (latex, exact) => {
+    const json = ce.parse(latex).N().json;
+    expect(Array.isArray(json) && json[0]).toBe('Measurement');
+    const [value, error] = (json as unknown[])
+      .slice(1)
+      .map((v) =>
+        Number(typeof v === 'object' ? (v as { num: string }).num : v)
+      );
+    expect(Math.abs(value - exact)).toBeLessThanOrEqual(error);
+  });
+});

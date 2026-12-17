@@ -22,13 +22,12 @@ determinant([1..2, 3..4])
 // ➔ -2
 ```
 
-The operator `*` chooses from the type of its operands, and a list of ranges is
-not typed as a matrix, so `*` multiplies element by element. Use
-`matrixMultiply` for the matrix product:
+The operator `*` also reads such a list as a matrix, and gives the matrix
+product, as `matrixMultiply` does:
 
 ```epsil
 [1..2, 3..4] * [1..2, 3..4]
-// ➔ [[1,4],[9,16]]
+// ➔ [[7,10],[15,22]]
 ```
 
 Matrices are stored in **row-major** order: the first element of the outer

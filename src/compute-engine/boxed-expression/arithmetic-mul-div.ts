@@ -16,6 +16,7 @@ import {
   isNumericVectorSource,
   lazyCollectionAsList,
   lazyCollectionRank,
+  listOfLazyRowsRank,
   numericCollectionAsList,
   tensorShape,
   packTensor,
@@ -760,7 +761,8 @@ export class Product {
     }
     if (isLiteral(term, 0)) {
       // `0^0` is `1`: the factor is dropped.
-      if (!(exp && isZero(exp))) this.coefficient = this.engine._numericValue(0);
+      if (!(exp && isZero(exp)))
+        this.coefficient = this.engine._numericValue(0);
       return;
     }
 
@@ -5000,10 +5002,16 @@ function mulTensors(
     return read;
   });
   // The rank of each operand that is a lazy collection of vectors or
-  // matrices, read once from its type (`lazyCollectionRank()`).
-  const lazyRanks = evaluated.map((x) => lazyCollectionRank(x));
+  // matrices, read once from its type (`lazyCollectionRank()`), or a list
+  // whose rows are lazy collections (`[reverse(r) for r in M]`,
+  // `listOfLazyRowsRank()`).
+  const lazyRanks = evaluated.map(
+    (x) => lazyCollectionRank(x) ?? listOfLazyRowsRank(x)
+  );
   // A matrix whose shape is known: a matrix value, or a lazy collection of
-  // vectors or matrices.
+  // vectors or matrices. A list whose rows are lazy collections counts too,
+  // although its rows can have different lengths: its shape is checked once
+  // it is read (a ragged list is not a tensor value, and is broadcast).
   const knownMatrix = evaluated.some(
     (x, i) =>
       (isTensorValue(x) && (tensorShape(x)?.length ?? 0) >= 2) ||

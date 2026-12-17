@@ -1290,8 +1290,11 @@ is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 (`bfloorMod`), `Max`, `Min` (`bmax`, `bmin`), `Sign` (`bsign`), `Power`
 (`bpow`), `Factorial` (`bfactorial`), `Binomial`, `Choose`, `GCD`, `LCM`
 (`bbinomial`, `bgcd`, `blcm`, rows of the integer lane only), `BitAnd`, `BitOr`,
-`BitXor`, `BitNot` (the `bigint` operators), `BitShiftLeft`, `BitShiftRight`
-(`bshiftLeft`, `bshiftRight`), the comparisons, `And`, `Or`, `Not`, `If`,
+`BitXor`, `BitNot` (the `bigint` operators), `BitShiftLeft`, `BitShiftRight`,
+`BitGet`, `BitLength`, `BitRotateLeft`, `BitRotateRight` (`bshiftLeft`,
+`bshiftRight`, `bbitGet`, `bbitLength`, `brotateLeft`, `brotateRight`), the
+comparisons, `And`, `Or`,
+`Not`, `If`,
 `Which`, `Block`, `Sum` and `Product` with integer bounds, `List`, `Range`,
 `Length`, `At` (`bat`), `Sort` (`bsort`), `Map`, `Filter`, `Reduce`, `ReplaceAt`
 (`bwix`), `Loop`, user functions with integer parameters (declared, as

@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil, fixEpsil, formatEpsil } from '../../../src/epsil';
+import { executeEpsil, fixEpsil } from '../../../src/epsil';
 
 /**
  * NIGHTLY — the Epsil application programs.
@@ -22,14 +22,6 @@ const describeNightly = NIGHTLY ? describe : describe.skip;
 
 const DIR = join(__dirname, '../../epsil/applications');
 const TIMEOUT = 120_000;
-
-/** The programs that the formatter refuses: each has a `match` case that
- * is a long chain of operators (CE-3223). Remove a name when the formatter
- * accepts the program. */
-const NOT_FORMATTED = new Set([
-  'data-structures.epsil',
-  'pde-and-structures.epsil',
-]);
 
 const programs = readdirSync(DIR)
   .filter((name) => name.endsWith('.epsil'))
@@ -61,15 +53,7 @@ describeNightly('the Epsil application programs', () => {
     TIMEOUT
   );
 
-  test.each([...NOT_FORMATTED])('%s is refused by the formatter', (name) => {
-    const source = readFileSync(join(DIR, name), 'utf8');
-    const result = formatEpsil(source);
-    expect(!result.ok && result.diagnostics[0].message[0]).toBe(
-      'format-failed'
-    );
-  });
-
-  test.each(programs.filter((name) => !NOT_FORMATTED.has(name)))(
+  test.each(programs)(
     '%s is formatted',
     (name) => {
       const source = readFileSync(join(DIR, name), 'utf8');

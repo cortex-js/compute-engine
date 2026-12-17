@@ -7,7 +7,8 @@ import type {
   OperatorDefinition,
   SymbolDefinitions,
 } from '../global-types.js';
-import { shiftBits } from '../numerics/bigint.js';
+import { rotateBits, shiftBits } from '../numerics/bigint.js';
+import { bitLength } from '../../big-decimal/utils.js';
 import { asRational, toBigint } from '../boxed-expression/numerics.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { dividesByForm } from '../boxed-expression/operand-facts.js';
@@ -636,6 +637,47 @@ function bitwiseFold(
       const values = integerOperands(ops);
       if (values === undefined) return undefined;
       return ce.number(values.reduce(op));
+    }),
+  };
+}
+
+/** The definition of `BitRotateLeft` (`direction` 1n) or `BitRotateRight`
+ *  (`direction` -1n). */
+function bitRotation(
+  direction: 1n | -1n,
+  description: string,
+  examples: string[]
+): OperatorDefinition {
+  return {
+    description,
+    keywords: ['bitwise', 'binary', 'rotate', 'circular shift'],
+    signature:
+      '(n: broadcastable<integer>, k: broadcastable<integer>, width: integer) -> integer<0..>',
+    parameters: {
+      n: {
+        description:
+          'The integer whose bits are rotated, read modulo `2^width`: a negative one is read in two’s complement.',
+        sample: '1',
+      },
+      k: {
+        description:
+          'The number of places, read modulo `width`; a negative number rotates the other way.',
+        sample: '1',
+      },
+      width: {
+        description: 'The number of bits of the word: a positive integer.',
+        sample: '8',
+      },
+    },
+    examples,
+    evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+      const values = integerOperands(ops);
+      if (values === undefined) return undefined;
+      const [n, k, width] = values;
+      if (width <= 0n)
+        return ce.error('expected-positive-integer', ops[2].toString());
+      const result = rotateBits(n, direction * k, width);
+      return result === undefined ? undefined : ce.number(result);
     }),
   };
 }
@@ -1907,6 +1949,77 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         return result === undefined ? undefined : ce.number(result);
       }),
     },
+
+    BitGet: {
+      description:
+        'Return the bit `k` of the integer `n`, 0 or 1: the coefficient of `2^k` in the binary form of `n`. The index `k` starts at 0, the least significant bit, because it is the exponent of the power of two; an index of a list starts at 1. A negative `n` is read in two’s complement, with infinitely many leading 1 bits. A negative `k` is an error.',
+      keywords: ['bitwise', 'binary', 'bit', 'digit'],
+      signature:
+        '(n: broadcastable<integer>, k: broadcastable<integer>) -> integer<0..1>',
+      parameters: {
+        n: {
+          description:
+            'The integer whose bit is read; a negative one is read in two’s complement.',
+          sample: '10',
+        },
+        k: {
+          description:
+            'The index of the bit: 0 for the least significant bit. It must not be negative.',
+          sample: '1',
+        },
+      },
+      examples: [
+        'BitGet(10, 1)  // 1',
+        'BitGet(10, 0)  // 0',
+        'BitGet(-1, 100)  // 1',
+      ],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        const [n, k] = values;
+        if (k < 0n)
+          return ce.error('expected-non-negative-integer', ops[1].toString());
+        return ce.number((n >> k) & 1n);
+      }),
+    },
+
+    BitLength: {
+      description:
+        'Return the number of bits of the integer `n`: the smallest `b ≥ 0` with `n < 2^b`, so 0 for 0. A negative `n` gives `BitLength(BitNot(n))`, the number of bits of its two’s complement without the sign bit: `BitLength(-8)` is 3.',
+      keywords: ['bitwise', 'binary', 'bit', 'length', 'digit'],
+      signature: '(broadcastable<integer>) -> integer<0..>',
+      parameters: [
+        {
+          description:
+            'The integer whose bits are counted; a negative one is read in two’s complement.',
+          sample: '255',
+        },
+      ],
+      examples: [
+        'BitLength(255)  // 8',
+        'BitLength(256)  // 9',
+        'BitLength(0)  // 0',
+        'BitLength(-8)  // 3',
+      ],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        const n = values[0];
+        return ce.number(bitLength(n < 0n ? ~n : n));
+      }),
+    },
+
+    BitRotateLeft: bitRotation(
+      1n,
+      'Return the `width` bits of the integer `n` rotated `k` places to the left: a bit that leaves the word on the left enters it on the right. `n` is read modulo `2^width`, so a negative `n` is read in two’s complement, and the result is in `0..2^width - 1`. `k` is read modulo `width`; a negative `k` rotates to the right, as `BitRotateRight(n, -k, width)`. A `width` that is not positive is an error.',
+      ['BitRotateLeft(1, 1, 8)  // 2', 'BitRotateLeft(128, 1, 8)  // 1']
+    ),
+
+    BitRotateRight: bitRotation(
+      -1n,
+      'Return the `width` bits of the integer `n` rotated `k` places to the right: a bit that leaves the word on the right enters it on the left. `n` is read modulo `2^width`, so a negative `n` is read in two’s complement, and the result is in `0..2^width - 1`. `k` is read modulo `width`; a negative `k` rotates to the left, as `BitRotateLeft(n, -k, width)`. A `width` that is not positive is an error.',
+      ['BitRotateRight(1, 1, 8)  // 128', 'BitRotateRight(-1, 3, 8)  // 255']
+    ),
 
     IntegerDigits: {
       description:

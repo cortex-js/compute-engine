@@ -196,6 +196,42 @@ export function lazyCollectionRank(x: Expression): number | undefined {
 }
 
 /**
+ * The rank of a `List` literal that is not a tensor value because a row is
+ * a finite collection that is not a list literal: the `Reverse` rows of
+ * `[reverse(r) for r in M]`, the `Range` rows of `[1..2, 3..4]`, the last
+ * row of `[[1, 2], 3..4]`. The row read is the first one that is not a list
+ * literal: 2 when it is a collection of numbers (`isNumericVectorSource()`),
+ * one more than its `lazyCollectionRank()` when it is a collection of
+ * vectors or matrices. `undefined` otherwise. Its value, read with
+ * `lazyCollectionAsList()`, is the tensor of the same rows written as lists
+ * when its rows have one shape.
+ *
+ * When the first element is not a list literal, this reads the type of that
+ * element only, so a dispatch site may call it. When it is a list literal,
+ * and `x` is not a tensor value, the rows are walked to find one that is
+ * not.
+ */
+export function listOfLazyRowsRank(x: Expression): number | undefined {
+  if (!isFunction(x, 'List') || x.nops === 0) return undefined;
+  if (x._numericStore !== undefined) return undefined;
+  if (isFunction(x.ops[0], 'List') && isTensorValue(x)) return undefined;
+  const row = x.ops.find((op) => !isFunction(op, 'List'));
+  if (row === undefined) return undefined;
+  // A list with such a row is not a tensor value: its type has no
+  // dimensions, because the row can be a list (`cellListType()`). So the
+  // type of `x`, which reads every row, is not read here.
+  if (row.isIndexedCollection !== true || row.isFiniteCollection !== true)
+    return undefined;
+  if (isNumericVectorSource(row)) return 2;
+  // A row of numbers that may be absent (`Reverse([1, Missing])`), whose
+  // absent cells `mulTensors()` reads as `NaN`.
+  const rowRank = numericListRank(row.type.type);
+  if (rowRank !== undefined && rowRank >= 1) return rowRank + 1;
+  const rank = lazyCollectionRank(row);
+  return rank === undefined ? undefined : rank + 1;
+}
+
+/**
  * Whether `x` is a finite indexed collection that is not a list literal,
  * and whose elements have no known type (`unknown` or `any`): the value of
  * `Map(Reverse, L)` is typed `list<unknown>`. Its rank is known only from
@@ -237,8 +273,9 @@ function numericListRank(t: Type, depth = 0): number | undefined {
 
 /** The `List` literal with the elements of `x`, a collection with a
  * `lazyCollectionRank()` or of unknown elements
- * (`isLazyCollectionOfUnknownElements()`), when it has at most 100 000
- * elements at all its levels; `undefined` otherwise. An element that is itself a lazy
+ * (`isLazyCollectionOfUnknownElements()`), or a `List` literal with such
+ * rows (`listOfLazyRowsRank()`), when it has at most 100 000 elements at all
+ * its levels; `undefined` otherwise. An element that is itself a lazy
  * collection (the `Reverse` rows of `Map(L, Reverse)`) is converted too, at
  * any depth, so the result is a nested `List` that is a tensor value as the
  * same list literal is. This iterates over `x`: call it only once a tensor
@@ -246,7 +283,8 @@ function numericListRank(t: Type, depth = 0): number | undefined {
 export function lazyCollectionAsList(x: Expression): Expression | undefined {
   if (
     lazyCollectionRank(x) === undefined &&
-    !isLazyCollectionOfUnknownElements(x)
+    !isLazyCollectionOfUnknownElements(x) &&
+    listOfLazyRowsRank(x) === undefined
   )
     return undefined;
   // A collection whose length is known to be over the limit is not read:
@@ -349,8 +387,12 @@ export function isMatrixProductOfValues(
       continue;
     }
     tensors += 1;
-    if (shape.length >= 2) matrix = true;
-    if (shape.length < 3) belowRank3 = true;
+    // A list whose rows are lazy collections (`[reverse(r) for r in M]`) has
+    // the rank of the same rows written as lists.
+    const rank =
+      shape.length === 1 ? (listOfLazyRowsRank(v) ?? 1) : shape.length;
+    if (rank >= 2) matrix = true;
+    if (rank < 3) belowRank3 = true;
   }
   if (matrix && vectorSources > 0) {
     tensors += vectorSources;

@@ -327,7 +327,9 @@ style has no options:
   the next line, the line breaks after `=`, and each operand is on a line of
   its own, one level in. In the condition of `if`,
   `while` and `for`, the continuation lines are indented by four spaces, so
-  they stand apart from the body.
+  they stand apart from the body. In the result of a case of `match`, after `=>`
+  and outside brackets, the chain breaks after each operator: a line that starts with an operator
+  starts the next case (`== lim => …`).
 - A body with one statement is on one line when it fits; a body with several
   statements has one statement per line. `else` follows `}` on the same line.
   A dictionary is written tight against its braces (`{a: 1}`), a body with a
