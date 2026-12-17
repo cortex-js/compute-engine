@@ -421,7 +421,7 @@ import { sortSetElements } from '../boxed-expression/order.js';
 import { exactOrder } from '../boxed-expression/compare.js';
 import { isSameValue } from '../boxed-expression/same-value.js';
 import { typeMembership } from './sets.js';
-import { everyOperand, VALUE_ROLE } from './operand-roles.js';
+import { everyOperand, HELD_ROLE, VALUE_ROLE } from './operand-roles.js';
 import { isRingConstant } from './ring-constructions.js';
 import { RING_CONSTANTS } from '../latex-syntax/utils.js';
 import {
@@ -1464,10 +1464,25 @@ function arrayAllocationRefused(ce: ComputeEngine, count: number): Expression {
   ]);
 }
 
-/** Is `x` a call `Repeat(v, n)` of the library that `ArrayFrom` holds, to
- * fill its storage with `v`? A call that applies an operator with only an
+/** The single source of a set that can contribute at most one distinct
+ * element. Hold only a literal repeated value: a computed cell can be
+ * a restriction that the evaluator lifts out of the evaluated list. */
+function constantSetSource(
+  x: Expression
+): x is Expression & FunctionInterface {
+  if (isRepeatToFill(x)) return isNumber(x.op1) || isString(x.op1);
+  return (
+    (isFunction(x, 'Zeros') || isFunction(x, 'Ones')) &&
+    x.nops === 1 &&
+    isLibraryOperator(x) &&
+    !hasAsyncOnlyApplication(x, true)
+  );
+}
+
+/** Is `x` a call `Repeat(v, n)` of the library that `ArrayFrom` or
+ * `SetFrom` can hold? A call that applies an operator with only an
  * `evaluateAsync` handler, or that names one as a callback, is not held: the
- * handler of `ArrayFrom` evaluates a held operand synchronously. */
+ * handler evaluates a held operand synchronously. */
 function isRepeatToFill(
   x: Expression | undefined
 ): x is Expression & FunctionInterface {
@@ -25153,7 +25168,58 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
     // Provable declines only — see `ListFrom`.
     canEnumerate: canEnumerateCollectionOperands,
-    evaluate: (ops, { engine: ce }) => {
+    // With several sources the evaluator must still run their effects
+    // from left to right before walking any of them.
+    operands: (ops) =>
+      ops.length === 1 && constantSetSource(ops[0])
+        ? [HELD_ROLE]
+        : ops.map(() => VALUE_ROLE),
+    evaluate: (ops, { engine: ce, expression, numericApproximation }) => {
+      if (ops.length === 1) {
+        const xs = ops[0];
+        if (
+          isFunction(expression) &&
+          expression.op1 === xs &&
+          constantSetSource(xs)
+        ) {
+          const repeat = xs.operator === 'Repeat';
+          const n = (repeat ? xs.op2 : xs.op1).evaluate();
+          const count = exactInteger(n);
+          if (count === null) {
+            // Keep the evaluated count even if the source is unresolved.
+            // Let its definition report errors with the usual trace.
+            const source = withOperands(xs, repeat ? [xs.op1, n] : [n])
+              .evaluate({ numericApproximation });
+            // A negative integer beyond the safe range gives an empty list.
+            if (isFunction(source, 'List')) return ce.function('Set', source.ops);
+            const call = withOperands(expression, [source]);
+            return source.operator === 'Error' || isAbsentSymbol(source)
+              ? call.evaluate({ numericApproximation })
+              : call;
+          }
+          if (count <= 0) return ce.function('Set', []);
+          const element = repeat
+            ? xs.op1.evaluate({ numericApproximation })
+            : xs.operator === 'Zeros'
+              ? ce.Zero
+              : ce.One;
+          return ce.function('Set', [element]);
+        }
+        // A list has already evaluated its elements in order. Reuse them
+        // directly, without the two temporary arrays of the generic walk.
+        if (isFunction(xs, 'List') && isLibraryOperator(xs))
+          return ce.function('Set', xs.ops);
+        // A long pure Repeat remains lazy after evaluation, including a
+        // Repeat obtained from a variable. Its cell is already a value.
+        if (
+          isFunction(xs, 'Repeat') &&
+          xs.nops === 2 &&
+          isLibraryOperator(xs) &&
+          xs.op1.isPure &&
+          (exactInteger(xs.op2) ?? 0) > 0
+        )
+          return ce.function('Set', [xs.op1]);
+      }
       const elements: Expression[] = [];
       for (const [i, xs] of ops.entries()) {
         // A tuple contributes its components, as in `ListFrom`

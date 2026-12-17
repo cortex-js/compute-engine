@@ -1,5 +1,81 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at 0220d5d26 · SetFrom
+
+The [paired audit](#reproduction-and-exceptions) matched all 790 calls
+in the 26 unchanged files by program, function, entry ordinal and argument
+hash. The 734 application calls used the [ledger](application-census-2026-12-17.tsv)
+ordinals and the 56 helpers used their first calls. The frozen baseline at
+b4323884f and the repeat after the polynomial fit change agreed on every
+comparison and compilation outcome. `sqrtContinuedFraction` already worked
+on both. Starting loads for the second baseline and candidate were
+5.1/5.9/5.0 and 7.4/6.7/5.4 on 18 cores. Both ran under the box lock.
+
+| Application calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 211 | 212 |
+| Closed declines | 523 | 522 |
+| Typed compilations | 106 | 107 |
+| Automatic matches | 190 | 191 |
+| Skipped comparisons | 15 | 15 |
+| Comparison flags | 6 | 6 |
+
+Only `machine-learning/bestSplit` changed status. The same six flags,
+chemistry failure and orbital assertion messages remained. Both runs
+reported 1,594 passing checks and one failure. No application was edited.
+This leaves 176 more automatic matches to reach half of the 734 calls.
+
+### Checking the new call
+
+The source uses `sort(setFrom(column(X, j)) |> listFrom)`. For each
+column, sort a copy once and keep the first value in each equal run.
+Follow the reads through the column helper back to the input matrix.
+For a computed value such as `0.1 + 0.2`, equality to `0.3` can change on
+rounding. Decline when the read cannot be proved safe. For a numeric
+literal list the engine determines distinctness before conversion, so
+`1/3` and its rounded decimal can still occupy two positions.
+
+The typed wrapper has no free symbols. The captured matrix had 24 rows
+of four finite reals each and the label list had 24 integers in 1..3.
+Both compiled calls agreed with the interpreter. Independently consider
+each midpoint between consecutive distinct values in each column, 58 in
+total. For each side of size n subtract the sum of squared class counts
+divided by n from n. Sum both contributions and divide by 24. The first
+minimum gives (1/3, 3, 2.5). With folding disabled, four rows consisting
+of two copies each of [0,0,1,3] and [2,2,1,3], labelled [1,1,2,2], tied
+on features 1 and 2 and gave (0, 1, 1). Two identical rows labelled
+[1,2] had no threshold and kept (2, 0, 0). The other eight calls with
+a first decline at `SetFrom` still decline. In `grow` the next blocker
+is a local function value.
+
+### Constructor work
+
+Under the lock, count the operands passed to the first construction of
+`Set` during evaluation, after boxing the expression with JIT off.
+For `Repeat(7,n)`, `Zeros(n)` and `Ones(n)` at n = 1,000 and 10,001
+this fell from n to one. The 1,000-element eager `Repeat` also dropped
+from one intermediate list to zero. Repeating a tuple still builds the
+small list, but the lazy case now passes just one tuple. A literal list
+retains its element evaluations and passes the evaluated operands
+directly. Compiled `SetFrom(Repeat(0,1000000))` emits `[0]`. These are
+counts of work and allocations. No timing speedup was measured.
+
+### Joint opportunities after SetFrom
+
+Recompute the [earlier controls](#joint-opportunities-after-sparse-conversion)
+with the latest baseline self times. Remove D and I. F is the callback in
+`symplecticEuler`, S the local function in `sylvester`, T bit formatting
+in `toBits`, and C the product in `ctrb`. B and L together cover boolean
+cells and lazy reads in `sieve`. The table counts prospective closed calls,
+with ties broken by self time. Probe F first.
+
+| Changes | Most calls | Calls | ms | Most time | Calls | ms |
+| ---: | --- | ---: | ---: | --- | ---: | ---: |
+| 1 | F | 1 | 112.68 | F | 1 | 112.68 |
+| 2 | F S | 2 | 137.00 | B L | 1 | 290.39 |
+| 3 | F S T | 3 | 157.65 | B F L | 2 | 403.07 |
+| 4 | C F S T | 4 | 162.50 | B F L S | 3 | 427.39 |
+
 ## Follow-up at e16ada310 · Sparse tuple lists
 
 JavaScript can now replace an element of a growing list of numeric tuples.

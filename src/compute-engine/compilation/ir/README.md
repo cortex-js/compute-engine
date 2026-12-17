@@ -2695,6 +2695,15 @@ interpreter's value for every length, also 0:
   of the elements that no earlier element equals (NaN equals NaN, as in the
   interpreter): a loop over the elements before, quadratic in the length. GLSL
   has none of these four operations.
+- `SetFrom(L)` on JavaScript returns an array only to the host or to
+  `ListFrom`. For a literal list of numbers, use the engine's canonical
+  `Set` before conversion. A pure numeric `Repeat` or a one-dimensional
+  `Zeros` or `Ones` builds a list of length clamped to 0 or 1. For an
+  integer input, or when numeric `Sort` consumes the list, sort a copy
+  once and filter adjacent equal values. `checkSets()` follows element
+  reads and builds through every call after lowering, back to inputs,
+  draws or literals that survive conversion. A computed value can round
+  into or out of an equal run and change the length, so it declines.
 - `Variance(L1, …)`, `PopulationVariance`, `StandardDeviation` and
   `PopulationStandardDeviation` read the elements and the scalars of `Mean` in
   two passes: the mean, as `Mean`, then, of the deviations `d` from it, the

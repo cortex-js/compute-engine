@@ -355,6 +355,12 @@
 
 ### Performance
 
+- **Build a set from repeated values without listing every copy.** In
+  the interpreter and compiled JavaScript, `SetFrom(Repeat(0, 1000000))`
+  needs just one zero. This also works for one-dimensional `Zeros` and
+  `Ones`. JavaScript can also compile `Sort(ListFrom(SetFrom(xs)))`
+  for a real list input, sorting a copy once.
+
 - **JavaScript now compiles indexed replacements in growing lists of numeric
   tuples.** With `type alias Pair = tuple<integer, integer>`, a function
   that starts with `let p: list<Pair> = []`, appends `(2,3)` and writes

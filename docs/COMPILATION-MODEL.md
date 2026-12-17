@@ -2148,6 +2148,25 @@ to be real, three axes or more unless each extent is a constant, two axes of
 a run-time length whose elements are booleans, points or lists, the bigint and
 interval modes, and the shaders.
 
+### Distinct numbers
+
+On ordinary JavaScript, `SetFrom(L)` can be a program result (an array
+for the host) or the argument of `ListFrom`. It takes one source. For a
+literal list of finite real numbers, the engine determines equality and
+order before conversion to JavaScript. Even when two values round to the
+same number, both positions survive if the engine considers them distinct.
+A pure real `Repeat(v, n)`, `Zeros(n)` or `Ones(n)` with an integer count
+builds zero or one element. A repeated draw still runs once per copy.
+
+An integer list input compiles in canonical order. For a real list input
+use `Sort(ListFrom(SetFrom(xs)))`. A numeric sort puts the values in a
+single order, whereas a set groups them by kind. A column read from a
+list of real lists also works. The compiler follows reads through function
+calls and declines if rounding could change the number of distinct values.
+For example, `[0.1 + 0.2, 0.3]` can give two distinct machine numbers
+where the interpreter has one. A matrix as the source, multiple sources
+and other targets decline.
+
 ### Lists of numeric tuples
 
 JavaScript follows transparent aliases of a list and its tuple element for

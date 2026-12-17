@@ -4186,7 +4186,6 @@ function lowerOnce(
       case 'Covariance':
       case 'PopulationCovariance':
       case 'Correlation':
-      case 'Sort':
       case 'Ordering':
       case 'Unique':
       case 'Any':
@@ -4355,10 +4354,50 @@ function lowerOnce(
         if (e.nops > 2) return lists.mapLists(e);
         if (e.nops !== 2) decline(e, '`Map` with no list');
         return lists.build(e, e.ops[1], e.ops[0], false);
+      case 'Sort': {
+        // Only numeric Sort can discard the canonical order of a real set.
+        // Resolve a pipeline with the usual scope and stage rules.
+        if (javascript && e.nops === 1) {
+          const x = e.op1;
+          const l =
+            isFunction(x, 'Pipe') &&
+            isLibrary(x) &&
+            x.isValid &&
+            x.type.type !== 'error' &&
+            isSymbol(x.op2, 'ListFrom')
+              ? pipeCall(x)
+              : x;
+          if (
+            l &&
+            isFunction(l, 'ListFrom') &&
+            l.nops === 1 &&
+            isLibrary(l) &&
+            l.isValid &&
+            l.type.type !== 'error' &&
+            isFunction(l.op1, 'SetFrom') &&
+            isLibrary(l.op1)
+          )
+            return lists.setFrom(l.op1, true);
+        }
+        return lists.collection(e);
+      }
+      case 'SetFrom':
+        // Only the host and ListFrom may see a set represented as a list.
+        if (!javascript || !wholeProgram(e))
+          decline(e, 'a set outside a JavaScript result or ListFrom');
+        return lists.setFrom(e);
       // `ListFrom(L)` has the elements of `L`; for a function of the host
       // it is a `List` where `L` can be a lazy collection
       // (`listFromListed()`).
       case 'ListFrom': {
+        const xs = e.ops[0];
+        if (
+          javascript &&
+          e.nops === 1 &&
+          isFunction(xs, 'SetFrom') &&
+          isLibrary(xs)
+        )
+          return lists.setFrom(xs);
         const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
         if (array !== undefined) return arrays.listFrom(e, array);
         const v = e.nops === 1 ? value(e.ops[0])! : undefined;
@@ -8295,6 +8334,7 @@ function lowerOnce(
    *  value of the engine, such as the elements of a `Range` of constants)
    *  and each element is listed (`Listed`; CE-1652, step 5). */
   const literalListed = (e: Fn, elements: V[], v: V): V => {
+    if (javascript && type(v).shape.length === 1) lists.literals.set(v, e);
     if (!heldLiteral(e) || cx.listed.get(v) === false) return v;
     // A list of records: the `Listed` of each record, as of the fields of a
     // record.
@@ -10106,6 +10146,7 @@ function lowerOnce(
   const program = (f: () => V | V[]): Program => {
     const p = b.program(f);
     fns.checkAssumed(root, p.functions);
+    lists.checkSets(p);
     const parallelKind =
       parallel?.operator === 'ParallelLoop'
         ? 'parallel for'

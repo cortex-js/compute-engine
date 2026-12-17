@@ -39,6 +39,7 @@ import {
   type IRType,
   type Lane,
   type Length,
+  type Program,
   type Region,
   type V,
 } from './ir.js';
@@ -2126,6 +2127,145 @@ export function listLowering(cx: Lowering, sums: boolean) {
         `\`${e.operator}\` of other than ${PAIRED_STATISTICS.has(e.operator) ? 'two lists' : 'one list'} of real numbers`
       );
     return l;
+  };
+
+  // Rounding before comparing can change the number of elements. Follow
+  // reads back to host data or literals representable as host numbers.
+  // Check after lowering so that every call of a helper is accounted for.
+  const sets = new Map<V, Fn>();
+  const literals = new Map<V, Fn>();
+  const checkSets = (p: Program): void => {
+    if (sets.size === 0) return;
+    const inputs = new Map<V, V[]>();
+    const functions = new Map(p.functions.map((f) => [f.name, f]));
+    for (const i of new Set(b.producers.values())) {
+      if (i.k !== 'call') continue;
+      functions.get(i.fn)?.body.params.forEach((v, k) => {
+        if (!inputs.has(v)) inputs.set(v, []);
+        inputs.get(v)!.push(i.args[k]);
+      });
+    }
+    const memo = new Map<V, boolean>();
+    const machine = (v: V): boolean => {
+      if (memo.has(v)) return memo.get(v)!;
+      memo.set(v, false); // A recursive argument is not a proof.
+      const result = proven(v);
+      memo.set(v, result);
+      return result;
+    };
+    const proven = (v: V): boolean => {
+      if (functions.get(p.entry)!.body.params.includes(v)) return true;
+      const args = inputs.get(v);
+      if (args) return args.every(machine);
+      const d = b.defs.get(v);
+      if (d)
+        return (
+          d.op === 'draw' ||
+          (['at', 'elem', 'rows.get'].includes(d.op) && machine(d.args[0]))
+        );
+      const literal = literals.get(v);
+      if (
+        literal &&
+        literal.ops.every(
+          (x) => isNumber(x) && Number.isFinite(x.re) && x.isSame(x.re)
+        )
+      )
+        return true;
+      const i = b.producers.get(v);
+      if (i?.k === 'list') return i.args.every(machine);
+      if (i?.k === 'region' && (i.op === 'build' || i.op === 'rows.build'))
+        return machine(i.regions[0].yields[0]);
+      if (i?.k === 'call') {
+        const f = functions.get(i.fn);
+        return (
+          f?.results.length === 1 &&
+          i.outs.at(-1) === v &&
+          machine(f.body.yields[0])
+        );
+      }
+      return false;
+    };
+    for (const [v, e] of sets)
+      if (!machine(v)) decline(e, 'rounding could change the size of the set');
+  };
+
+  /** One numeric collection. Only Sort can discard the engine's order
+   * (integers before fractions before machine reals). */
+  const setFrom = (e: Fn, sorted = false): V => {
+    if (e.nops !== 1 || !e.isValid || e.type.type === 'error')
+      decline(e, 'SetFrom needs one valid collection');
+    const xs = e.ops[0];
+    if (!xs.isValid || xs.type.type === 'error')
+      decline(xs, 'an invalid set source');
+    if (isFunction(xs) && cx.isLibrary(xs)) {
+      const repeat = xs.operator === 'Repeat';
+      if (
+        (repeat && xs.nops === 2 && cx.canReuseValue(xs.op1)) ||
+        ((xs.operator === 'Zeros' || xs.operator === 'Ones') && xs.nops === 1)
+      ) {
+        const n = cx.scalar(repeat ? xs.op2 : xs.op1);
+        if (type(n).lane !== 'integer') decline(xs, 'a noninteger set count');
+        const size = int(e, 'Min', integer(1), int(e, 'Max', integer(0), n));
+        return built(e, size, () => {
+          if (!repeat) return integer(xs.operator === 'Zeros' ? 0 : 1);
+          const x = cx.scalar(xs.op1);
+          if (!isSubLane(type(x).lane, 'real'))
+            decline(xs, 'a nonnumeric cell');
+          return x;
+        });
+      }
+      // Compare literals before rounding to the target precision. Two
+      // distinct values may become the same double.
+      if (
+        xs.operator === 'List' &&
+        xs.nops > 0 &&
+        xs.ops.every((x) => isNumber(x) && x.im === 0 && Number.isFinite(x.re))
+      ) {
+        const set = e.engine.function('Set', xs.ops);
+        if (!isFunction(set, 'Set') || !cx.isLibrary(set))
+          decline(xs, 'a user set');
+        const l = cx.list(
+          e,
+          set.ops.map((x) => cx.value(x)!)
+        );
+        if (!sorted) return l;
+        return cx.apply(
+          e,
+          op(type(l).lane === 'integer' ? 'sort.int' : 'sort'),
+          [l]
+        );
+      }
+    }
+    const l = reals(e, cx.value(xs)!);
+    const integers = type(l).lane === 'integer';
+    if (!integers && !sorted) decline(e, 'a real set without a numeric Sort');
+    sets.set(l, e);
+    // Sort a copy once. Keep the first element in each equal run, including
+    // the run of NaNs at the end, as Unique does.
+    const s = listSource(cx.apply(e, op(integers ? 'sort.int' : 'sort'), [l]));
+    return over(
+      e,
+      s,
+      '',
+      (x, k) =>
+        cx.branch(
+          e,
+          cx.apply(e, 'Equal', [k, integer(0)]),
+          () => b.constant(true, 'boolean'),
+          () => {
+            const y = s.at(int(e, 'Subtract', k, integer(1)));
+            const different = cx.apply(e, 'NotEqual', [x, y]);
+            if (integers) return different;
+            return cx.apply(e, 'And', [
+              different,
+              cx.apply(e, 'Not', [cx.apply(e, op('isnan'), [y])]),
+            ]);
+          },
+          true
+        )!,
+      true,
+      e
+    );
   };
 
   /** The sum from `zero` (the integer 0, or the value 0 of a check of
@@ -4744,6 +4884,9 @@ export function listLowering(cx: Lowering, sums: boolean) {
 
   return {
     collection,
+    setFrom,
+    checkSets,
+    literals,
     reduceBy,
     source,
     chunks,
