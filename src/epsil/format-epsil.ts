@@ -1193,22 +1193,30 @@ class Formatter {
     }
     if (bars.length === 0 || variants.some((v) => v.length === 0))
       return group(this.run(elems, typeCtx));
+    // A comment at the end of a variant's line follows the variant, out of
+    // its parentheses: it breaks the line after the variant, not the
+    // parentheses of `circle(r: real) // round`.
+    const variant = (elems: Elem[]): Doc => {
+      const last = lastTok(elems);
+      const trail = last ? last.trail.splice(0) : [];
+      return [this.run(elems, typeCtx), ...trail.map(trailingComment)];
+    };
     return group([
-      this.run(variants[0], typeCtx),
+      variant(variants[0]),
       indent(
         bars.map((bar, i) => {
-          const variant = variants[i + 1];
+          const next = variants[i + 1];
           // On one line, `a|b` stays tight; any other `|` has a space on
           // each side.
           const space =
-            precededByWhitespace(bar) || precededByWhitespace(variant[0])
+            precededByWhitespace(bar) || precededByWhitespace(next[0])
               ? ' '
               : '';
           return [
             ifBreak(line, space),
             this.tok(bar),
             ifBreak(' ', space),
-            this.run(variant, typeCtx),
+            variant(next),
           ];
         })
       ),

@@ -378,6 +378,12 @@
 
 ### Resolved Issues
 
+- **`epsil format` keeps the parentheses of a variant on one line when a
+  comment ends its line** (CE-3331). In
+  `type shape = circle(r: real) // round`, then `  | square(s: real)`, the
+  command wrote `circle(`, `r: real` and `) // round` on three lines. Now the
+  comment ends the line of the variant, and the program stays as written.
+
 - **`epsil format` formats a `match` case that is a long chain of
   operators** (CE-3223). It broke the chain before each operator, and a line
   that starts with an operator starts the next case, so the command refused

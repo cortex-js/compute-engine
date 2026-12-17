@@ -1110,6 +1110,21 @@ describe('formatEpsil: a type written on several lines', () => {
       'type shape = circle(r: real) | square(s: real)\n',
     ],
     [
+      'a comment at the end of the line of a variant keeps its parentheses',
+      'type shape = circle(r: real) // round\n  | square(s: real)\n',
+      'type shape = circle(r: real) // round\n  | square(s: real)\n',
+    ],
+    [
+      'a comment at the end of the line of each variant',
+      'type shape = circle(r: real) // round\n  | square(s: real) // square\n  | rect(w: real, h: real) // flat\n',
+      'type shape = circle(r: real) // round\n  | square(s: real)          // square\n  | rect(w: real, h: real)   // flat\n',
+    ],
+    [
+      'a block comment after a variant',
+      'type shape = circle(r: real) /* round */ | square(s: real)\n',
+      'type shape = circle(r: real) /* round */ | square(s: real)\n',
+    ],
+    [
       'a variant on a line with no space after `|`',
       'type u = a\n|b\n',
       'type u = a | b\n',
