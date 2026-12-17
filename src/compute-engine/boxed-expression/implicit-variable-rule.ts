@@ -196,7 +196,7 @@ type FormulaRead = {
   cycles: number;
   known: Map<string, HeldFormula | undefined>;
   implicit: Map<Expression, readonly string[]>;
-  candidatesOf?: (operand: Expression) => readonly string[];
+  candidatesOf?: (operand: Expression, asWritten: boolean) => readonly string[];
 };
 
 /** The formula that a symbol holds and the candidates of that formula. */
@@ -204,7 +204,7 @@ type HeldFormula = { formula: Expression; candidates: ReadonlySet<string> };
 
 function newFormulaRead(
   implicit: Map<Expression, readonly string[]> = new Map(),
-  candidatesOf?: (operand: Expression) => readonly string[]
+  candidatesOf?: (operand: Expression, asWritten: boolean) => readonly string[]
 ): FormulaRead {
   return {
     reading: new Set(),
@@ -255,13 +255,14 @@ function candidatesOfExpressions(
 export function implicitVariableCandidatesFrom(
   expr: Expression,
   walks: CandidateWalks,
-  candidatesOf?: (operand: Expression) => readonly string[]
+  candidatesOf?: (operand: Expression, asWritten: boolean) => readonly string[],
+  asWritten = false
 ): string[] {
   return [
     ...candidatesFromWalks(
       expr.engine,
       walks,
-      newFormulaRead(new Map(), candidatesOf),
+      asWritten ? undefined : newFormulaRead(new Map(), candidatesOf),
       expr
     ),
   ];
@@ -476,11 +477,12 @@ function implicitNames(
   if (count === 0) return [];
   let chosen = read.implicit.get(node);
   if (chosen === undefined) {
+    const asWritten = node.operator === 'Integrate';
     chosen = [
-      ...(read.candidatesOf?.(f) ??
+      ...(read.candidatesOf?.(f, asWritten) ??
         candidatesOfExpressions(
           [f],
-          newFormulaRead(read.implicit, read.candidatesOf)
+          asWritten ? undefined : newFormulaRead(read.implicit, read.candidatesOf)
         )),
     ]
       .sort()
@@ -533,21 +535,18 @@ function limitParts(l: Expression): { index?: string; definite: boolean } {
 /**
  * The formula that the symbol `name` holds, when a lone `name` is the
  * operand of the implicit form of a calculus operator whose variable is not
- * written (`Limit(G, 0)`, `NLimit`, `ND`, `NIntegrate`,
- * `Integrate(G, Limits(Nothing, 0, 1))`); otherwise `undefined`.
+ * written (`Limit(G, 0)`, `NLimit`, `ND`, `NIntegrate`); otherwise `undefined`.
  *
  * Such an operand is read as its value, and the variable is chosen from the
  * symbols of the value with the rule of the implicit form: with
- * `G := sin(x)`, `Limit(G, 0)` is the limit of `sin(x)` as x → 0, and
- * `\int_0^1 G` is `1 − cos(1)`, not `∫₀¹ G dG`.
+ * `G := sin(x)`, `Limit(G, 0)` is the limit of `sin(x)` as x → 0.
  *
  * A symbol holds a formula when it is a user symbol with a value
  * definition, is not a constant, and its value is not a function and has a
  * candidate for the variable (`implicitVariableCandidates()`). A symbol that
  * names a function (`Sin`, `g(t) := t^2`, a value of function type) keeps
  * its reading: its parameter is the variable. A symbol with no value, or
- * whose value has no candidate (`c := 5`), keeps its reading too: it is its
- * own variable for `Integrate` and a constant for the others.
+ * whose value has no candidate (`c := 5`), stays a constant.
  *
  * A value that is itself a lone symbol is read again: with `G := H` and
  * `H := sin(x)`, the formula of `G` is `sin(x)`; with `G := x` and `x` with

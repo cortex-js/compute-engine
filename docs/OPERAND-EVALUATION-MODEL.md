@@ -78,11 +78,11 @@ that distinction. Binding determines which definition a name denotes.
 Only evaluation reads an assigned value under the
 [bound and free variable rule](../ARCHITECTURE.md#bound-variables-free-symbols-and-assigned-values).
 
-For example, with `a = 3` and `x = 5`, `D(a*x^2, x)` gives `6x`.
-The operator binds `x` before processing the body. The free coefficient
-`a` still contributes its value. Holding the variable position does not
-quote the entire body. A bound for an index can likewise read an outer
-variable of the same name. See the [scoping model](SCOPING-MODEL.md).
+With `a = 3` and `x = 5`, `D(a*x^2, x)` gives `2a*x`. Both names
+remain literal in the quoted formula. `D(Evaluate(a)*x^2, x)` gives
+`6x` because the caller supplies the value of `a` before `D` binds `x`.
+Bounds are value positions and can read outer assignments of the same
+name. See the [scoping model](SCOPING-MODEL.md).
 
 ### Explicit evaluation and quotation
 
@@ -93,8 +93,8 @@ variable of the same name. See the [scoping model](SCOPING-MODEL.md).
   the enclosing scope before binding the resulting symbol. A number is
   an invalid variable, even when it came from a variable with a good name.
 - **`Hold(e)`** constructs a quotation on demand. Inside `Hold`, the operands
-  of `IsSame`, a `ReplaceAll` target or a `Rule` pattern, `Evaluate(e)`
-  inserts the computed value,
+  of `IsSame`, a `ReplaceAll` target, a `Rule` pattern or a symbolic
+  `D` or `Integrate` formula, `Evaluate(e)` inserts the computed value,
   including its wrapper if the value is a quotation.
 - **`ReleaseHold(h)`** reads `h` and removes one quotation layer if present.
   In a value position it runs the released code. Inside a quotation it
@@ -167,9 +167,13 @@ the behavior after the migration.
   release the result later. Use `replaceAll(Evaluate(D(g, t)), Rule(t, 3))` to replace
   in a derivative. Differentiating a replacement is a separate case
   (CE-3337).
-- **Mathematical variables (CE-3188).** The calculus operators retain
-  the body until the requested name is available. They then use the
-  existing binder with that name. Polynomial operations resolve a requested
+- **Mathematical variables (CE-3188).** Symbolic `D` and `Integrate`
+  prepare escapes in the literal formula and requested names in the
+  caller, then bind once. A bare name has the same meaning inside a
+  product, alone and as a function parameter. Orders and bounds are
+  values. Order zero returns the prepared formula. Keep the `D` node
+  until evaluation so `D(random(), [x, 0])` returns a call without a draw.
+  A pipe supplies its topic as a value in the formula slot. Polynomial operations resolve a requested
   variable before shielding it. A constant result warrants no warning.
 - **Units (CE-3090).** A literal unit is excluded from variable reads,
   substitution, storage and scope exit. A computed unit is a read until

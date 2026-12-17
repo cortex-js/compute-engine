@@ -29,14 +29,20 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     ],
     [
       'no variable written',
-      'let y = 3; let g = (t) => if u > 0 { D(y * t^2) } else { 0 }; g(2)',
-      'If(0 < u, {((t) => D(y * t^2, t))|_(2)}, {0})',
+      'let y = 3; let g = (t) => if u > 0 { D(evaluate(y) * t^2) } else { 0 }; g(2)',
+      'If(0 < u, {((t) => D(Evaluate(y) * t^2))|_(2)}, {0})',
       '12',
     ],
     [
-      'another parameter replaced in the formula',
+      'a literal coefficient stays in the formula until the point is applied',
       'let g = (t, s) => if u > 0 { D(s * t^2, t) } else { 0 }; g(2, 5)',
-      'If(0 < u, {((t) => D(5t^2, t))|_(2)}, {0})',
+      'If(0 < u, {((t) => D(s * t^2, t))|_(2)}, {0})',
+      '20',
+    ],
+    [
+      'another parameter replaced in the formula',
+      'let g = (t, s) => if u > 0 { D(evaluate(s) * t^2, t) } else { 0 }; g(2, 5)',
+      'If(0 < u, {((t) => D(Evaluate(5) * t^2, t))|_(2)}, {0})',
       '20',
     ],
     [
@@ -48,13 +54,13 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     [
       'a mixed derivative differentiated again in one variable',
       'let g = (t, s) => if u > 0 { D(D(t^2 * s, t, s), t) } else { 0 }; g(2, 3)',
-      'If(0 < u, {((t, s) => D(D(s * t^2, t, s), t))|_((2, 3))}, {0})',
+      'If(0 < u, {((t) => D(D(s * t^2, t, s), t))|_(2)}, {0})',
       '2',
     ],
     [
       'a mixed derivative with a nonconstant result',
       'let g = (t, s) => if u > 0 { D(D(t^2 * s^2, t, s), s) } else { 0 }; g(2, 3)',
-      'If(0 < u, {((s, t) => D(D(s^2 * t^2, t, s), s))|_((3, 2))}, {0})',
+      'If(0 < u, {((s) => D(D(s^2 * t^2, t, s), s))|_(3)}, {0})',
       '8',
     ],
     [
@@ -75,18 +81,17 @@ describe('a derivative in a parameter, at the argument of the call', () => {
       'If(0 < u, {((t) => D(t^3, t))|_(x)}, {0})',
       '3x^2',
     ],
-    // The value of `s` holds the name `t`: the variable of the `D` is
-    // renamed so that it does not capture it.
+    // An explicitly inserted t belongs to the formula before binding.
     [
       'an argument that holds the name of the variable',
-      'let g = (t, s) => if u > 0 { D(s * t^2, t) } else { 0 }; g(2, t)',
-      'If(0 < u, {(("t_1") => D(t * "t_1"^2, "t_1"))|_(2)}, {0})',
-      '4t',
+      'let g = (t, s) => if u > 0 { D(evaluate(s) * t^2, t) } else { 0 }; g(2, t)',
+      'If(0 < u, {((t) => D(ReleaseHold(Hold(t)) * t^2, t))|_(2)}, {0})',
+      '12',
     ],
     [
       'nested derivatives in two parameters',
       'let g = (t, s) => if u > 0 { D(D(t^2 * s^2, t), s) } else { 0 }; g(2, 3)',
-      'If(0 < u, {((s) => D(((t) => D(s^2 * t^2, t))|_(2), s))|_(3)}, {0})',
+      'If(0 < u, {((s) => D(D(s^2 * t^2, t), s))|_(3)}, {0})',
       '24',
     ],
     [
@@ -103,8 +108,8 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     ],
     [
       'a local of the call in the formula',
-      'function f(t) { let k = 3; if u > 0 { D(k * t^2, t) } else { 0 } }\nf(2)',
-      'If(0 < u, {((t) => D(3t^2, t))|_(2)}, {0})',
+      'function f(t) { let k = 3; if u > 0 { D(evaluate(k) * t^2, t) } else { 0 } }\nf(2)',
+      'If(0 < u, {((t) => D(Evaluate(3) * t^2, t))|_(2)}, {0})',
       '12',
     ],
   ])('%s', (_, src, expected, taken) => {
@@ -159,36 +164,34 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     expect(String(value.N())).toBe(expected);
   });
 
-  // The argument `t` is the symbol of the variable before its rename, not
-  // of the renamed variable: the derivative is at `t`.
-  test('the argument is the symbol of the renamed variable', () => {
+  test('an explicitly inserted variable also used as the point', () => {
     const { ce, value } = run(
-      'let g = (t, s) => if u > 0 { D(s * t^2, t) } else { 0 }; g(t, t)'
+      'let g = (t, s) => if u > 0 { D(evaluate(s) * t^2, t) } else { 0 }; g(t, t)'
     );
     expect(String(value)).toBe(
-      'If(0 < u, {(("t_1") => D(t * "t_1"^2, "t_1"))|_(t)}, {0})'
+      'If(0 < u, {D(ReleaseHold(Hold(t)) * t^2, t)}, {0})'
     );
     ce.assign('u', 1);
-    expect(String(value.N())).toBe('2t^2');
+    expect(String(value.N())).toBe('3t^2');
   });
 
   // The value of `s` holds the name `x`: the parameter `x` of the literal
   // around the `D` is renamed, and the `D` in it is still at the argument.
   test('a derivative in a renamed function literal', () => {
     const { value } = run(
-      'let g = (t, s) => if u > 0 { (x) => D(s * x * t^2, t) } else { 0 }; g(2, x)'
+      'let g = (t, s) => if u > 0 { (x) => D(evaluate(s) * evaluate(x) * t^2, t) } else { 0 }; g(2, x)'
     );
     expect(String(value)).toBe(
-      'If(0 < u, {("x_1") => ((t) => D(x * "x_1" * t^2, t))|_(2)}, {0})'
+      'If(0 < u, {("x_1") => ((t) => D(ReleaseHold(Hold(x)) * Evaluate("x_1") * t^2, t))|_(2)}, {0})'
     );
   });
 
   test('a derivative in a dictionary of a renamed function literal', () => {
     const { value } = run(
-      'let g = (t, s) => if u > 0 { (x) => ({d: D(s * x * t^2, t)}) } else { 0 }; g(2, x)'
+      'let g = (t, s) => if u > 0 { (x) => ({d: D(evaluate(s) * evaluate(x) * t^2, t)}) } else { 0 }; g(2, x)'
     );
     expect(String(value)).toBe(
-      'If(0 < u, {("x_1") => {"d" -> ((t) => D(x * "x_1" * t^2, t))|_(2)}}, {0})'
+      'If(0 < u, {("x_1") => {"d" -> ((t) => D(ReleaseHold(Hold(x)) * Evaluate("x_1") * t^2, t))|_(2)}}, {0})'
     );
   });
 

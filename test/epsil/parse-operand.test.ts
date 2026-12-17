@@ -3,7 +3,7 @@ import { executeEpsil, executeEpsilAsync } from '../../src/epsil';
 
 // `parse(s)` evaluates to the evaluated parsed expression, as a symbol that
 // holds the parsed expression does. An operator that holds its operand
-// (`solve`, `D`, `integrate`, `expand`, `limit`) reads the parsed expression
+// (`solve`, `D`, `expand`, `limit`) reads the parsed expression
 // without evaluating it, so an `Equal` does not collapse to a boolean and an
 // unknown with a value stays an unknown.
 
@@ -44,7 +44,7 @@ const PROGRAMS: [name: string, source: string, value: unknown][] = [
   ],
   [
     'integrate of parse',
-    'integrate(parse("y^2"), y)',
+    'integrate(evaluate(parse("y^2")), y)',
     ['Multiply', ['Rational', 1, 3], ['Power', 'y', 3]],
   ],
   [
@@ -67,7 +67,7 @@ const PROGRAMS: [name: string, source: string, value: unknown][] = [
   // after a change of `a` reads the new value.
   [
     'D of parse after a change of a symbol it reads',
-    'let a = 1\nfunction f() { D(parse("a*y"), y) }\nlet r = f()\na = 3\n[r, f()]',
+    'let a = 1\nfunction f() { D(evaluate(parse("a*y")), y) }\nlet r = f()\na = 3\n[r, f()]',
     ['List', 1, 3],
   ],
   ['parse of an assignment', 'parse("x := 5")\nx', 5],

@@ -5,10 +5,10 @@ describe("Named points", () => {
    * The derivative of a symbol that holds a point is the zero point, not the
    * scalar `0`, because `Add` of a point and a number is a type error. With
    * `p := (1, 2)`, the derivative of a coordinate of a sum, a product or a
-   * call that holds `p` gives the same value as with the literal point
+   * call that reads `Evaluate(p)` gives the same value as with the literal point
    * `(1, 2)` in its place.
    *
-   * The zero is built from the value of the symbol when it is known (an
+   * The zero is built from the value when explicitly requested (an
    * absent element stays absent), otherwise from its type. A symbol whose
    * type cannot hold a point (a number, a list of numbers) keeps the scalar
    * `0`. The product rule leaves out the zero term of a constant point.
@@ -59,21 +59,21 @@ describe("Named points", () => {
     });
 
     test('a coordinate of a named point times a function', () => {
-      expect(d(['D', ['PointY', ['Multiply', u2, 'p']], 'u'])).toEqual(
-        d(['Multiply', 4, 'u'])
-      );
+      expect(
+        d(['D', ['PointY', ['Multiply', u2, ['Evaluate', 'p']]], 'u'])
+      ).toEqual(d(['Multiply', 4, 'u']));
     });
 
     test('a coordinate of a call with a named point as an argument', () => {
-      expect(d(['D', ['PointY', ['g', 'u', 'p']], 'u'])).toEqual(
+      expect(d(['D', ['PointY', ['g', 'u', ['Evaluate', 'p']]], 'u'])).toEqual(
         d(['Multiply', 4, 'u'])
       );
     });
 
     test('a coordinate of a named list of points times a function', () => {
-      expect(d(['D', ['PointY', ['Multiply', u2, 'S']], 'u'])).toEqual(
-        d(['List', ['Multiply', 4, 'u'], ['Multiply', 8, 'u']])
-      );
+      expect(
+        d(['D', ['PointY', ['Multiply', u2, ['Evaluate', 'S']]], 'u'])
+      ).toEqual(d(['List', ['Multiply', 4, 'u'], ['Multiply', 8, 'u']]));
     });
 
     test('a point bound by a Block, as a Desmos `with` binding', () => {
@@ -81,7 +81,7 @@ describe("Named points", () => {
         d([
           'Block',
           ['Declare', 'w', "'unknown'", ['Tuple', 1, 2]],
-          ['D', ['PointY', ['Multiply', u2, 'w']], 'u'],
+          ['D', ['PointY', ['Multiply', u2, ['Evaluate', 'w']]], 'u'],
         ])
       ).toEqual(d(['Multiply', 4, 'u']));
     });
@@ -105,7 +105,7 @@ describe("Named points", () => {
     });
 
     test('an absent element of a named list stays absent', () => {
-      expect(d(['D', ['Multiply', u2, 'M'], 'u'])).toEqual(
+      expect(d(['D', ['Multiply', u2, ['Evaluate', 'M']], 'u'])).toEqual(
         d([
           'List',
           ['Tuple', ['Multiply', 2, 'u'], ['Multiply', 4, 'u']],
@@ -116,7 +116,10 @@ describe("Named points", () => {
 
     test('a named list of numbers keeps the scalar zero', () => {
       expect(d(['D', 'V', 'u'])).toEqual(0);
-      expect(d(['D', ['Multiply', 'u', 'V'], 'u'])).toEqual(['List', 1, 2, 3]);
+      expect(d(['D', ['Multiply', 'u', 'V'], 'u'])).toBe('V');
+      expect(d(['D', ['Multiply', 'u', ['Evaluate', 'V']], 'u'])).toEqual([
+        'List', 1, 2, 3,
+      ]);
       // A declared length over the size limit of a differentiation: no zero
       // list is built.
       const engine = new ComputeEngine();
@@ -129,7 +132,9 @@ describe("Named points", () => {
         d(['Multiply', 2, 'u', 'q'])
       );
       // Every factor is constant: the result is the zero point.
-      expect(d(['D', ['Multiply', 2, 'p'], 'u'])).toEqual(['Tuple', 0, 0]);
+      expect(d(['D', ['Multiply', 2, ['Evaluate', 'p']], 'u'])).toEqual([
+        'Tuple', 0, 0,
+      ]);
     });
 
     test('a function of a point argument declines', () => {

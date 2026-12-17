@@ -471,55 +471,33 @@ the evaluation in progress: two big operators that use the same index name
 can be evaluated at once (the asynchronous lane suspends one mid-loop), and
 each reads its own iteration.
 
-The variable of a formula is the exception to this rule. `D`, `Integrate`,
-`Limit` and `Series` work on a formula, and their variable is a variable of
-that formula, not an iteration index. Before they work, they read the value of
-each free symbol of their operand that holds a formula in their variable, and
-an occurrence of the variable's name in that value denotes the variable
-(`formulaValueOf()`, `library/calculus.ts`). With `G := sin(x)`, `D(G, x)` is
-`cos(x)`, `D(2G, x)` is `2cos(x)`, `∫ G dx` is `-cos(x)` and
-`lim_{x→0} G` is `0`; with `H := y·sin(x)`, `D(H, y)` is `sin(x)`. `ND`,
-`NIntegrate` and `NLimit` read the body of their function literal in the same
-way: `ND(x ↦ G, 1)` is `cos(1)` and `NIntegrate(x ↦ G, 0, 1)` is `1 − cos(1)`
-(`literalWithFormulaValues()`). A bare symbol that holds a formula, as the
-operand of an implicit form (no variable written), is read as its value at
-evaluation, and the variable is chosen from the symbols of the value with the
-rule of the implicit form: `ND(G, 1)` is `cos(1)`, `∫_0^1 G` is `1 − cos(1)`
-and `Limit(G, 0)` is `0` (`loneSymbolFormula()`,
-`boxed-expression/implicit-variable-rule.ts`). A symbol that holds a formula
-is not a candidate for the variable of an implicit form; the candidates of
-its formula are (`implicitVariableCandidates()`): the variable of `ND(2G, 1)`
-and of `∫_0^1 G + x` is `x`, so they are `2cos(1)` and `3/2 − cos(1)`. A
-name of the formula that a definite integral, `Limit`, `NIntegrate`, `ND`
-or `NLimit` binds around every occurrence of the symbol is not a candidate
-of an enclosing implicit form: in `\int_0^1\int_0^1 G y` the inner integral
-binds the `x` of `G`, so the variable of the outer integral is `y`, and the
-value is `1/2 − cos(1)/2`. `D`, `Series` and an indefinite integral do not
-remove the name, because their value is a function of their variable, and
-`Sum` and the other iteration binders do not bind it. The
-formula is known only when the symbol holds it: an implicit form that is
-boxed before `G := sin(x)` and is not a bare symbol keeps the variable `G`.
-A bare symbol that names a
-function (`Sin`, `g(t) := t^2`), and one whose value has no candidate for the
-variable (`c := 5`), keep their reading. A symbol in
-such a value is read in the same way (`K := G + 1`, `D(K, x)` is `cos(x)`). A
-constant, a value that does not mention the variable (`a := 3`, which the
-evaluation of the result reads), a value that is a function literal and a
-value that reaches its own symbol again (`P := Q + x` with `Q := P`) are not
-read; a value that only holds such a symbol is (`K := sin(x) + P`, `D(K, x)`
-is `cos(x)`). A parameter of the running call whose value varies with the variable is
-read too: with `g(f) := D(f, x)`, `g(x^2)` is `2x`
-(`parameterValueVariesWith()`, `boxed-expression/binders.ts`). `Sum`,
-`Product`, the comprehensions and the other iteration binders keep the rule
-above: with `G := sin(x)`, `Σ_{x=1}^{3} G` is `3sin(x)`. They keep it in the
-operand of a calculus operator too, and so do the parameter of a function
-literal of a call and a local of a `Block`: `∫_0^1 Σ_{x=1}^{3} G dx` is
-`3(1 − cos(1))`, and `D(Σ_{x=1}^{n} G·x, x)` is `Σ_{x_1=1}^{n} x_1·cos(x)`.
-The calculus operator renames such a binder to a fresh name before it puts
-the formula below it (`withFormulaValues()`, `library/calculus.ts`). A
-calculus operator in the operand keeps its variable, which is the variable
-of the formula: `∫_0^1 x·(∫_0^1 G dx) dx` is `(1 − cos(1))/2`. A held binder
-(an operand of `Hold`) is not renamed.
+Symbolic `D` and `Integrate` take the formula as written. With
+`G := sin(x)`, `D(G, x)` gives `0` and `Integrate(G, x)` gives `G·x`.
+To work on the stored value, write `D(Evaluate(G), x)` or
+`Integrate(Evaluate(G), x)`. The same rule applies to a coefficient,
+a function parameter and a symbol inside a larger formula. The operator
+can use types, assumptions and the definitions of functions called in
+the formula. It does not chase assignments to find more variables.
+
+The caller supplies the values of explicit requests, in source order,
+before the operator binds the prepared formula. `ReleaseHold` splices
+syntax. With `h := Hold(x²)` and `x := 5`, `D(ReleaseHold(h), x)` is
+`2x`. An inserted name belongs to its nearest binder, so a sum over `x`
+inside the derivative binds an inserted `x`. Evaluate the whole sum
+first to use the sum's value instead. A nested quotation owns its own
+requests. Orders, bounds, point applications and numerical callbacks
+are value computations. Applying the result at a point or evaluating
+it later can therefore read assignments.
+
+`Limit`, `Series`, `ND`, `NIntegrate` and `NLimit` retain their earlier
+formula lookup. An occurrence of the variable in a stored formula denotes
+the variable. With `G := sin(x)`, `Limit(G, x, 0)` gives `0` and
+`ND(x ↦ G, 1)` gives `cos(1)`. These forms still use `formulaValueOf()`
+and `literalWithFormulaValues()` in `library/calculus.ts`. The implicit
+forms can use `loneSymbolFormula()` to infer a variable from a stored
+formula. `withFormulaValues()` avoids capture by intervening binders.
+Iteration alone keeps the lexical reading, so `Σ_{x=1}^{3} G` gives
+`3sin(x)`.
 
 `Solve` and `NSolve` with no unknown written choose the unknown from the
 unknowns of the equation and from the symbols with no value of the formulas
@@ -710,7 +688,7 @@ The governing value rule is:
 
 > A bound variable is a pure symbol. Its type and in-scope assumptions apply,
 > but an assigned value of the same name does not. Free symbols resolve their
-> values normally.
+> values in value positions. In a quoted formula they remain literal.
 
 Some forms do not write their variable: `Limit(expr, point)`,
 `NLimit(expr, point)`, `NIntegrate(expr, a, b)`, `ND(expr, point)`,
@@ -762,19 +740,13 @@ integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
   candidates and one of them is `x`. With several candidates and no `x`, there
   is no variable at boxing time.
 
-  When evaluating `D(D(expr), t)`, an inner derivative still missing its
-  variable takes `t` if the outer derivative has exactly one variable,
-  `t` is a candidate of `expr`, and every other candidate holds a number.
-  With `y = 3`, `D(D(y*t^3), t)` gives `18t`. With `y` free it stays
-  unevaluated. This rule applies only to a direct inner derivative.
-  An explicit variable and the usual choice of `x` take precedence.
-  The rule does not change the boxed expression, so a later assignment
-  can change the result.
+  An ambiguous inner derivative stays ambiguous. With `y = 3`,
+  `D(D(y*t^3), t)` stays unevaluated. Use `D(D(y*t^3, t), t)` for
+  `6t·y` or `D(D(Evaluate(y)*t^3), t)` for `18t`.
 
-The default rule uses `implicitVariableCandidates()` and
-`defaultImplicitVariable()` in `src/compute-engine/boxed-expression/utils.ts`.
-The nested derivative check is `canInheritVariable()` in
-`src/compute-engine/library/calculus.ts`.
+Symbolic `D` and `Integrate` use `implicitVariableCandidatesAsWritten()`
+on the prepared operand. Other forms use `implicitVariableCandidates()`
+and `defaultImplicitVariable()`.
 
 A form that writes its variable binds it also when the node is not canonical.
 A `Limit` that is a raw or structural node, or held content, writes its

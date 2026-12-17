@@ -70,7 +70,7 @@ import {
   functionLiteralParameterNames,
   optionalParameterDefault,
 } from './function-literal.js';
-import { bindingInContext, withCallableBinding } from './binders.js';
+import { bindingInContext, withBorrowedBinding, withCallableBinding } from './binders.js';
 import {
   binderBoundAt,
   bindsStatementTargets,
@@ -2113,7 +2113,8 @@ function collectReferences(
   freeVars: Set<string>,
   refFns: Set<string>,
   memo: ReferencesMemo,
-  mode: ReferenceMode
+  mode: ReferenceMode,
+  qualifiedFormula?: 'D' | 'Integrate'
 ): void {
   if (isSymbol(expr)) {
     const s = expr.symbol;
@@ -2236,7 +2237,7 @@ function collectReferences(
 
   // Quoted names are data. Only escape arguments read the enclosing
   // scope. An ordinary release also reads the code beneath an inline Hold.
-  const reads = activeQuotationOperands(expr, (pattern, rhs) => {
+  const reads = qualifiedFormula ? undefined : activeQuotationOperands(expr, (pattern, rhs) => {
     // Pattern captures bind only the replacement. Escapes in the pattern
     // and the predicate function are read in the enclosing scope.
     const inner = new Set<string>();
@@ -2251,7 +2252,17 @@ function collectReferences(
   });
   if (reads !== undefined) {
     for (const arg of reads) getReferences(arg, freeVars, refFns, memo, mode);
-    return;
+    // Formula requests above read the enclosing scope, including a name
+    // bound by the formula itself. Keep the usual binder walk for the
+    // mathematical free variables and the scope of each bound.
+    if (!reads.formula) return;
+    // Before canonicalization, a qualified call is Apply(Module(name), ...).
+    // Apply has no integration limits. Ask the library binder about the
+    // original operands without canonicalizing the formula or its requests.
+    if (expr.operator === 'Apply') {
+      const call = expr.engine.function(reads.formula, expr.ops.slice(1), { form: 'raw' });
+      return collectReferences(call, freeVars, refFns, memo, mode, reads.formula);
+    }
   }
 
   // The operator head is an applied user function when it passes the same
@@ -2259,7 +2270,7 @@ function collectReferences(
   // is added directly (an enclosing binder filters it via the inner-set
   // threading below, exactly like a free variable).
   if (
-    mode === 'references' &&
+    !qualifiedFormula && !reads?.formula && mode === 'references' &&
     ((expr.baseDefinition === undefined &&
       memo.documentNames?.callables.has(expr.operator)) ||
       isReferencedFunctionHead(expr))
@@ -2372,10 +2383,30 @@ function collectReferences(
   // its name has (`rawClauseOrdering()`, `binding-sites.ts`), so that the raw
   // form has the same free variables as the canonical form: the `x` of the
   // upper bound of `Sum(x + 1, Limits(x, 1, x + 1))` is free.
-  const sites = bindingSiteNames(expr) ?? rawClauseOrdering(expr);
+  // A selector looks up its head by name. Borrow the library definition
+  // for the selector only. Unqualified calls inside the operands still
+  // resolve in the caller's scope.
+  const formula = qualifiedFormula ?? reads?.formula;
+  const library = formula &&
+    expr.engine._evalContextStack[0].lexicalScope.bindings.get(formula);
+  const borrow = formula && library && expr.engine.lookupDefinition(formula) !== library;
+  // The selector can also ask for the implicit variable of a raw integral.
+  // Compute the candidates with the caller's definitions still in scope.
+  const candidates = borrow && qualifiedFormula === 'Integrate' && expr.nops
+    ? implicitCandidatesInWalk(expr.op1, memo, mode, true)
+    : undefined;
+  const selector = () => ({
+    sites: bindingSiteNames(expr) ?? rawClauseOrdering(expr),
+    indefinite: integralPointVariables(expr),
+    implicit: implicitFormulaVariables(expr, (body) =>
+      candidates ?? implicitCandidatesInWalk(body, memo, mode, expr.operator === 'Integrate')
+    ),
+  });
+  const { sites, indefinite, implicit } = borrow
+    ? withBorrowedBinding(expr.engine, formula, library, selector)
+    : selector();
   const siteVars = sites?.clauseLocal;
   const indexVars = new Set<string>(siteVars);
-  const indefinite = integralPointVariables(expr);
   // The variables of the definite limits of an `Integrate` that name no
   // variable are bound in the integrand (operand 0) only: in
   // `Integrate(Function(x·y, x), Limits(Nothing, 0, 1))`, `x` is bound and
@@ -2383,9 +2414,6 @@ function collectReferences(
   // form of a `Limit`, `NLimit`, `ND` or `NIntegrate` that is not canonical
   // (`Limit(sin(y)/y, 0)`) is bound in its formula only too
   // (`implicitFormulaVariables()`).
-  const implicit = implicitFormulaVariables(expr, (formula) =>
-    implicitCandidatesInWalk(formula, memo, mode)
-  );
   // Is the index `name` in scope in operand `i`? Always, for a structurally
   // recognized index; for a clause site, from its own clause onward and in
   // the body (every operand before the first clause) — the clause ordering
@@ -2709,6 +2737,7 @@ const siblingMemos = new WeakMap<
     unknowns: ReferencesMemo;
     references: ReferencesMemo;
     candidates: Map<Expression, string[]>;
+    writtenCandidates: Map<Expression, string[]>;
   }
 >();
 
@@ -2720,7 +2749,8 @@ const siblingMemos = new WeakMap<
 function implicitCandidatesInWalk(
   integrand: Expression,
   memo: ReferencesMemo,
-  mode: ReferenceMode
+  mode: ReferenceMode,
+  asWritten: boolean
 ): string[] {
   let memos = siblingMemos.get(memo);
   if (memos === undefined) {
@@ -2728,6 +2758,7 @@ function implicitCandidatesInWalk(
       unknowns: mode === 'unknowns' ? memo : new Map(),
       references: mode === 'references' ? memo : new Map(),
       candidates: new Map(),
+      writtenCandidates: new Map(),
     };
     siblingMemos.set(memo, memos);
     // The memo of the other mode gets the same siblings, so a walk in that
@@ -2737,7 +2768,10 @@ function implicitCandidatesInWalk(
       memos
     );
   }
-  const known = memos.candidates.get(integrand);
+  // A shared subtree can supply a written formula to Integrate and a
+  // value to a numerical operator in the same expression.
+  const candidates = asWritten ? memos.writtenCandidates : memos.candidates;
+  const known = candidates.get(integrand);
   if (known !== undefined) return known;
   const unknowns = new Set<string>();
   getReferences(integrand, unknowns, new Set(), memos.unknowns, 'unknowns');
@@ -2751,9 +2785,10 @@ function implicitCandidatesInWalk(
   const result = implicitVariableCandidatesFrom(
     integrand,
     { unknowns, references, referencedFunctions: functions },
-    (operand) => implicitCandidatesInWalk(operand, memo, mode)
+    (operand, written) => implicitCandidatesInWalk(operand, memo, mode, written),
+    asWritten
   );
-  memos.candidates.set(integrand, result);
+  candidates.set(integrand, result);
   return result;
 }
 

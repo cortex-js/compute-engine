@@ -22,7 +22,7 @@ describe('CE-3210: THE TYPE OF A LIST OF A VIEW OVER A CALL', () => {
     expect(
       value(`function partial(f, v) {
   let renamed = replaceAll(evaluate(f), Rule(evaluate(v), dvar))
-  let derivative = D(renamed, dvar)
+  let derivative = D(evaluate(renamed), dvar)
   replaceAll(Evaluate(derivative), Rule(dvar, v))
 }
 gradient(f, vars) = listFrom(map(v => partial(f, v), vars))

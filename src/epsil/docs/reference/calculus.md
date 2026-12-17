@@ -42,6 +42,35 @@ integrate(2*x, (x, 1, 3))
 // ➔ 8
 ```
 
+`D` and `integrate` use the formula as written. If `p` holds a formula,
+use `evaluate(p)` to supply it. The bare name `p` is constant with respect
+to `x`.
+
+```epsil
+let p = x^2
+(D(p, x), D(evaluate(p), x), integrate(p, x), integrate(evaluate(p), x))
+// ➔ (0, 2x, p * x, 1/3 * x^3)
+```
+
+When you omit the variable, `D` infers it from the formula after processing
+explicit requests. In the first call below the only variable is `p`.
+
+```epsil
+let p = x^2
+(D(p), D(evaluate(p)))
+// ➔ (1, 2x)
+```
+
+Use `ReleaseHold` to insert a quoted formula without evaluating it. Here
+the stored formula and both results keep `x` symbolic.
+
+```epsil
+let p = Hold(x^2)
+let x = 5
+(D(ReleaseHold(p), x), integrate(ReleaseHold(p), x))
+// ➔ (2x, 1/3 * x^3)
+```
+
 A limit asks what a function approaches. The quotient below is undefined
 at zero, but approaches 1 from either side.
 
@@ -133,7 +162,7 @@ contourIntegrate(1/(x^2 + 1), x, realLineContour())
 
 `(expression, variables: symbol*) -> expression`
 
-Symbolic partial derivative with respect to one or more variables.
+Differentiate the written formula with respect to one or more variables. Use Evaluate to insert a value or ReleaseHold to splice a formula.
 
 ### dSolve
 
@@ -179,7 +208,11 @@ MathJSON `Integrate` · `(function, limits+) -> list<tuple> | number | tensor | 
 - argument 1 — The integrand. Sample: `x => x^2`.
 - arguments 2, … — The variable of integration, alone for an antiderivative or with its bounds as `(x, a, b)`; several limits give a multiple integral.
 
-Symbolic integral with optional bounds.
+Integrate the written formula with respect to the named variable.
+
+Use Evaluate to insert a value or ReleaseHold to splice a formula.
+
+The optional bounds supply values in their enclosing scopes.
 
 ```epsil
 integrate(x^2, x)

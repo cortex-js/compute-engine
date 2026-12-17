@@ -1,42 +1,43 @@
+import { activationOnLinks } from './ambient-chain.js';
+import { inFormulaCaller } from './hidden-values.js';
 import type { Expression } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { CancellationError } from '../../common/interruptible.js';
-import { isFunction } from './type-guards.js';
+import { isFunction, isSymbol } from './type-guards.js';
 import { awaitedOperandOptions } from './utils.js';
-import { quotationArgument, quotationRequests } from './quotation.js';
+import {
+  formulaBinder,
+  formulaNameRequest,
+  formulaOrder,
+  formulaSpecs,
+  quotationArgument,
+  quotationRequests,
+} from './quotation.js';
 
-type Prepared = { value: Expression } | { error: Expression };
+type Requests<T> = Generator<Expression, T, Expression>;
+type Prepared<T = Expression> = { value: T } | { error: Expression };
 
-export function prepareQuotation(
-  body: Expression,
-  options: EvaluateHandlerOptions,
-  mode: 'construct' | 'store' = 'construct'
-): Prepared {
-  const walk = quotationRequests(body, mode);
+function prepare<T>(walk: Requests<T>, options: EvaluateHandlerOptions): Prepared<T> {
   let step = walk.next();
   while (!step.done) {
-    const value = quotationArgument(step.value).canonical.evaluate(options);
+    const value = step.value.evaluate(options);
     if (isFunction(value, 'Error')) return { error: value };
     step = walk.next(value);
   }
   return { value: step.value };
 }
 
-export async function prepareQuotationAsync(
-  body: Expression,
-  options: EvaluateHandlerOptions,
-  mode: 'construct' | 'store' = 'construct'
-): Promise<Prepared> {
-  const context = <T>(f: () => T) =>
+async function prepareAsync<T>(
+  walk: Requests<T>,
+  options: EvaluateHandlerOptions
+): Promise<Prepared<T>> {
+  const context = <R>(f: () => R) =>
     options.engine.withEvaluationContext(options, f);
-  const walk = quotationRequests(body, mode);
   let step = context(() => walk.next());
   const pacer = new EventLoopPacer();
   while (!step.done) {
-    const request = step.value;
-    const expr = context(() => quotationArgument(request).canonical);
-    const value = await expr.evaluateAsync(awaitedOperandOptions(options));
+    const value = await step.value.evaluateAsync(awaitedOperandOptions(options));
     if (isFunction(value, 'Error')) return { error: value };
     if (pacer.due) await pacer.pace();
     if (options.signal?.aborted)
@@ -44,4 +45,114 @@ export async function prepareQuotationAsync(
     step = context(() => walk.next(value));
   }
   return { value: step.value };
+}
+
+export function prepareQuotation(
+  body: Expression,
+  options: EvaluateHandlerOptions,
+  mode: 'construct' | 'store' = 'construct'
+): Prepared {
+  return prepare(syntaxRequests(body, mode), options);
+}
+
+export function prepareQuotationAsync(
+  body: Expression,
+  options: EvaluateHandlerOptions,
+  mode: 'construct' | 'store' = 'construct'
+): Promise<Prepared> {
+  return prepareAsync(syntaxRequests(body, mode), options);
+}
+
+type Parts = Requests<readonly Expression[] | Expression>;
+type PrepareBounds = (ops: readonly Expression[]) => Parts;
+
+// A pending formula stores raw operands. Resolve their names in the
+// activation of the scope where the call was written, before binding.
+function requestOperand(call: Expression, raw: Expression): Expression {
+  const ce = call.engine;
+  const parent = call.localScope?.parent;
+  const current = ce.context.lexicalScope;
+  if (!parent) return raw.canonical;
+  const caller = activationOnLinks(current, parent);
+  if (current === caller) return raw.canonical;
+  ce.pushScope(caller);
+  try {
+    return raw.canonical;
+  } finally {
+    ce.popScope();
+  }
+}
+
+function* syntaxRequests(
+  body: Expression,
+  mode: 'construct' | 'store',
+  call?: Expression
+): Requests<Expression> {
+  const walk = quotationRequests(body, mode);
+  let step = walk.next();
+  while (!step.done) {
+    const raw = quotationArgument(step.value);
+    step = walk.next(yield call ? requestOperand(call, raw) : raw.canonical);
+  }
+  return step.value;
+}
+
+/** Prepare the body before the names. Bind once, after all requests have
+ * succeeded. A spliced symbol supplies a name without reading its assignment.
+ * On the bound call, only the integral's bounds can still require work. */
+function* formulaParts(
+  ops: readonly Expression[],
+  call: Expression | undefined,
+  bounds?: PrepareBounds
+): Parts {
+  const bind = call && formulaBinder(call);
+  if (!call || !bind) return bounds ? yield* bounds(ops) : ops;
+  const args = [...ops];
+  args[0] = yield* syntaxRequests(ops[0], 'construct', call);
+  for (const i of formulaSpecs(call.operator, ops)) {
+    const spec = ops[i];
+    const request = formulaNameRequest(call.operator, spec);
+    const order = call.operator === 'D' && formulaOrder(spec);
+    if (!request && !order) continue;
+    let symbol: Expression | undefined;
+    if (request) {
+      const value = yield* syntaxRequests(request, 'construct', call);
+      if (!isSymbol(value))
+        return value.engine.error('incompatible-type', value.toString());
+      symbol = value.engine.symbol(value.symbol, { canonical: false });
+    }
+    if (spec === request) args[i] = symbol!;
+    else if (isFunction(spec)) {
+      const rest = order ? [yield requestOperand(call, order)] : spec.ops.slice(1);
+      args[i] = spec.engine.function(spec.operator, [symbol ?? spec.op1, ...rest], { form: 'raw' });
+    }
+  }
+  return bind(args);
+}
+
+export function formulaEvaluation(
+  evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
+  bounds?: PrepareBounds
+) {
+  return {
+    evaluate: (ops: readonly Expression[], options: EvaluateHandlerOptions) =>
+      inFormulaCaller(() => {
+        const parts = formulaParts(ops, options.expression, bounds);
+        const result = prepare(parts, options);
+        if ('error' in result) return result.error;
+        const args = result.value;
+        return 'engine' in args ? args.evaluate(options) : evaluate(args, options);
+      }),
+    evaluateAsync: (ops: readonly Expression[], options: EvaluateHandlerOptions) =>
+      inFormulaCaller(async () => {
+        const context = <T>(f: () => T) => options.engine.withEvaluationContext(options, f);
+        const parts = formulaParts(ops, options.expression, bounds);
+        const result = await prepareAsync(parts, options);
+        if ('error' in result) return result.error;
+        const args = result.value;
+        return 'engine' in args
+          ? args.evaluateAsync(awaitedOperandOptions(options))
+          : context(() => evaluate(args, options));
+      }),
+  };
 }

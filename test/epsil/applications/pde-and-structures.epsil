@@ -305,9 +305,10 @@ check("advection: upwind has no undershoot", min(uUp) >= 0, true)
 
 // Linear shape functions on the reference element [0, 1]
 let shape = [1 - xi, xi]
+let slopes = [D(evaluate(s), xi) for s in shape]
 // element stiffness: (1/h) integral of N_i' N_j' over the reference element
 let kRef = [
-  [integrate(D(shape[r], xi) * D(shape[c], xi), (xi, 0, 1)) for c in 1..2]
+  [integrate(evaluate(slopes[r] * slopes[c]), (xi, 0, 1)) for c in 1..2]
   for r in 1..2
 ]
 check("FEM: reference stiffness", kRef, [[1, -1], [-1, 1]])
@@ -449,9 +450,9 @@ checkNear("truss: force in bar 1-2", fT[1], 11666.666666666668, 1e-6)
 // The general solution of EI w'''' = q (constant q) has four constants; the
 // boundary conditions, linear in the constants, fix them.
 let wGen = q / EI * x^4 / 24 + c1 * x^3 / 6 + c2 * x^2 / 2 + c3 * x + c4
-let wGen1 = D(wGen, x)
-let wGen2 = D(wGen, x, x)
-let wGen3 = D(wGen, x, x, x)
+let wGen1 = D(evaluate(wGen), x)
+let wGen2 = D(evaluate(wGen), x, x)
+let wGen3 = D(evaluate(wGen), x, x, x)
 function at(w, x0) { replaceAll(evaluate(w), Rule(x, x0)) }
 
 /// Solve four conditions e_r = 0, linear in c1..c4.
@@ -499,11 +500,9 @@ let hermite = [
   3 * xi^2 - 2 * xi^3,
   h * (xi^3 - xi^2),
 ]
+let curvatures = [D(evaluate(s), xi, xi) for s in hermite]
 let kBeam = [
-  [
-    integrate(D(hermite[r], xi, xi) * D(hermite[c], xi, xi), (xi, 0, 1))
-    for c in 1..4
-  ]
+  [integrate(evaluate(curvatures[r] * curvatures[c]), (xi, 0, 1)) for c in 1..4]
   for r in 1..4
 ]
 // the textbook matrix (Logan, eq. 4.1.14), divided by EI / h^3

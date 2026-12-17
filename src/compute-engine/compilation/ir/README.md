@@ -165,11 +165,12 @@ library's is its expression, lowered where the name is read (`expression()` in
 `lower.ts`): a list computed from constants (`R = Map(t ↦ 2t, Range(0, 100))`),
 a list of inputs (`P = (x_1, x_2)`, whose names are inputs of the program),
 exact constants (`k = (1, e^(2/5))`, enclosed in the interval mode), a colour of
-channels that are not numbers. The structural memo of `value()` lowers it once
+channels that are not numbers. A mapped input (`vars`) gives the same value at each read, so a direct read
+counts as an input in a stored expression (`Builder.changes()`).
+The structural memo of `value()` lowers it once
 for the reads in one region with the same bindings. It declines when the value
 reads the name again (directly or through another name), when its lowering has
-an effect (a draw, a name of `vars`: the interpreter's value of the name is one
-value), when it writes a name, when its rank, a stated length or its lane does
+an effect such as a draw, when it writes a name, when its rank, a stated length or its lane does
 not fit the declared type of the name, and when a name that it reads (outside a
 function literal of the value that binds it) is a local, a parameter or an index
 where the name is read (`R = (n, 2n)` read in `Sum(…, n, …)`: the value reads

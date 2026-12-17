@@ -3,7 +3,10 @@ import type { MathJsonExpression } from '../math-json/types.js';
 import { isValidSymbol } from '../math-json/symbols.js';
 import { CancellationError, checkDeadline } from '../common/interruptible.js';
 import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
-import { isQuotedOperand } from '../compute-engine/boxed-expression/quotation.js';
+import {
+  formulaPositions,
+  isQuotedOperand,
+} from '../compute-engine/boxed-expression/quotation.js';
 import { storeAdmission } from '../compute-engine/boxed-expression/effects-inference.js';
 import { widenValueTypes } from '../common/type/widen-value.js';
 import {
@@ -3017,6 +3020,13 @@ function sameOfVariableDiagnostics(
     )
       return undefined;
     const span = sourceRangeOf(comparison);
+    // A mathematical binder has no declaration occurrence. Its synthetic
+    // parameter scope still tells us it belongs to the compared syntax.
+    if (
+      span && at.group.kind === 'parameter' &&
+      span[0] <= at.group.scope[0] && at.group.scope[1] <= span[1]
+    )
+      return undefined;
     if (
       span &&
       at.group.occurrences.some(
@@ -3082,6 +3092,20 @@ function sameOfVariableDiagnostics(
           active =
             group.kind === 'function' ||
             group.occurrences.some((o) => lambdas.has(o.start));
+      }
+      if (active && (library === 'D' || library === 'Integrate')) {
+        const args = [...operands(leaf)].filter((op) => op !== module);
+        const position = formulaPositions(
+          library,
+          args.map((op) => ce.expr(op, { form: 'raw' }))
+        );
+        args.forEach((op, i) => {
+          const role = position(i);
+          if (role === 'bounds')
+            [...operands(op)].forEach((child, j) => visit(child, j > 0));
+          else visit(op, role);
+        });
+        return;
       }
       let index = 0;
       for (const child of operands(leaf)) {

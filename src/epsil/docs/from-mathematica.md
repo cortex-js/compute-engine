@@ -175,6 +175,10 @@ let squares = table(k^2, k in 1..5)
 ```
 
 `D(expr, x, x)` takes a second derivative (Wolfram's `D[expr, {x, 2}]`).
+Both `D` and `integrate` take the formula as written. If `expr` is a
+variable containing a formula, write `D(evaluate(expr), x, x)` or
+`integrate(evaluate(expr), x)`. For a formula stored with `Hold`, use
+`ReleaseHold(expr)` in the same position.
 
 ```epsil
 sum(table(k^2, (k, 5)))

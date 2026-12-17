@@ -182,7 +182,7 @@ describe('a call of a host operator with a symbol in its operands stays as it is
       ['Twice', 'a'],
     ];
     expect(
-      ce.box(['Integrate', ['Multiply', 'x', block], 'x'] as never).evaluate()
+      ce.box(['Integrate', ['Multiply', 'x', ['Evaluate', block]], 'x'] as never).evaluate()
         .json
     ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
   });
@@ -328,14 +328,11 @@ describe('a call of a host operator that stays as it is for another reason', () 
   test('a symbol whose value calls an operator that is not pure', () => {
     const { ce, calls } = engine({ pure: false });
     ce.assign('G', ce.box(['Multiply', 'x', ['Out', 2]]));
-    for (const expr of [
-      ['D', 'G', 'x'],
-      ['Solve', ['Add', 'G', -4], 'x'],
-      ['Integrate', ['Multiply', 'G', 'x'], 'x'],
-    ]) {
-      const boxed = ce.box(expr as never);
-      expect(boxed.evaluate().json).toEqual(boxed.json);
-    }
+    expect(ce.box(['D', 'G', 'x']).evaluate().json).toBe(0);
+    expect(ce.box(['Integrate', ['Multiply', 'G', 'x'], 'x']).evaluate().json)
+      .toEqual(['Multiply', ['Rational', 1, 2], 'G', ['Power', 'x', 2]]);
+    const solve = ce.box(['Solve', ['Add', 'G', -4], 'x']);
+    expect(solve.evaluate().json).toEqual(solve.json);
     expect(calls.n).toBe(0);
   });
 

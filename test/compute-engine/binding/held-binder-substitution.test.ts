@@ -317,11 +317,11 @@ describe('HELD D, SERIES, INDEFINITE INTEGRATE: THE VARIABLE IS FREE', () => {
     expect(r.operator).toBe('Apply');
   });
 
-  test('D: a parameter in the function only is replaced', () => {
+  test('D: a parameter in the formula stays literal', () => {
     const ce = deferredEngine();
     const r = apply(ce, ['D', ['Multiply', 'k', 'y'], 'y'], 'k', 5);
-    expect(r.json).toEqual(['Deferred', ['D', ['Multiply', 5, 'y'], 'y']]);
-    expect(released(ce, r.json)).toEqual(5);
+    expect(r.json).toEqual(['Deferred', ['D', ['Multiply', 'k', 'y'], 'y']]);
+    expect(released(ce, r.json)).toEqual('k');
   });
 
   test('D: a value that holds the variable is not captured', () => {
@@ -368,7 +368,7 @@ describe('HELD D, SERIES, INDEFINITE INTEGRATE: THE VARIABLE IS FREE', () => {
     expect(r.operator).toBe('Apply');
   });
 
-  test('D: a parameter in the function only, with a Set, is replaced', () => {
+  test('D: a parameter in the formula stays literal with a Set', () => {
     const ce = deferredEngine();
     const r = apply(
       ce,
@@ -378,9 +378,9 @@ describe('HELD D, SERIES, INDEFINITE INTEGRATE: THE VARIABLE IS FREE', () => {
     );
     expect(r.json).toEqual([
       'Deferred',
-      ['D', ['Multiply', 5, ['Power', 'y', 3]], ['Set', 'y', 2]],
+      ['D', ['Multiply', 'k', ['Power', 'y', 3]], ['Set', 'y', 2]],
     ]);
-    expect(released(ce, r.json)).toEqual(['Multiply', 30, 'y']);
+    expect(released(ce, r.json)).toEqual(['Multiply', 6, 'k', 'y']);
   });
 
   // A replacement of the variable by the same symbol changes nothing.

@@ -534,9 +534,10 @@ evaluation, what matters is whether the operator **binds** a variable:
   That variable is shielded from
   any same-named global assignment for the whole operation, **including in the
   result**: with `x := 5`, `D(x², x)` is `2x` and `Integrate(x², x)` is `x³/3`,
-  both left in terms of the still-symbolic `x`. Any _other_ symbol in the
-  operand is free and resolves normally: with `a := 3` as well, `D(a·x², x)` is
-  `6x`.
+  both left in terms of the still-symbolic `x`. Symbolic `D` and `Integrate` also
+  keep free names literal. With `a := 3`, `D(a·x², x)` gives `2a·x`.
+  Write `D(Evaluate(a)·x², x)` for `6x`. The request runs in the caller
+  before binding. `ReleaseHold` splices a held formula at the same stage.
 - **Non-binder operators** such as `Together`, `Expand`, `Factor` and
   `Simplify` introduce no bindings. Free names in operands they evaluate
   read their values. `Together(1/x + a/x²)` with those assignments is `8/25`.

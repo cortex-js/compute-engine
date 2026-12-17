@@ -137,13 +137,13 @@ describe('D: the differentiation variables are bound by the derivative', () => {
     ce.assign('x', 5);
     ce.assign('a', 3);
     expect(ce.parse('\\frac{d}{dx} x^2').evaluate().toString()).toEqual('2x');
-    // Other free symbols still resolve normally.
+    // Other written names stay symbolic too.
     expect(
       ce
         .box(['D', ['Multiply', 'a', ['Square', 'x']], 'x'])
         .evaluate()
         .toString()
-    ).toEqual('6x');
+    ).toEqual('2a * x');
     expect(ce.box('x').evaluate().re).toEqual(5);
   });
 
@@ -411,7 +411,7 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
         ['NLimit', ['Delimiter', ['Sqrt', 'x']], 'a'],
         Math.sqrt(3),
       ],
-      // Several symbols: `x` is the variable, `y` keeps its value.
+      // Several symbols: `x` is the variable, `y` remains symbolic.
       ['Limit(x·y, a)', ['Limit', ['Multiply', 'x', 'y'], 'a'], 15],
       // A constant is not a candidate.
       ['Limit(π·x, a)', ['Limit', ['Multiply', 'Pi', 'x'], 'a'], 3 * Math.PI],
@@ -492,7 +492,7 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
         'Integrate(x·y, Limits(0, 1))',
         ['Integrate', ['Multiply', 'x', 'y'], ['Limits', 0, 1]],
         ['Integrate', ['Multiply', 'x', 'y'], ['Limits', 'x', 0, 1]],
-        '5/2',
+        '1/2 * y',
       ],
       // Two limits, two symbols: `x`, then `y`.
       [
@@ -522,7 +522,7 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
       ],
       ['D(x^3)', ['D', ['Power', 'x', 3]], ['D', ['Power', 'x', 3], 'x'], '3x^2'],
       // Several symbols and one of them is `x`: `x` is the variable.
-      ['D(x·y)', ['D', ['Multiply', 'x', 'y']], ['D', ['Multiply', 'x', 'y'], 'x'], '5'],
+      ['D(x·y)', ['D', ['Multiply', 'x', 'y']], ['D', ['Multiply', 'x', 'y'], 'x'], 'y'],
       [
         'Series(sin x)',
         ['Series', ['Sin', 'x']],
@@ -617,16 +617,17 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
     // A symbol that cannot hold a number is not a candidate: a list, a
     // string, a function. When its type is declared, both orders agree.
     describe('a symbol whose type is not numeric is not the variable', () => {
-      const cases: [string, any, string][] = [
+      const cases: [string, any, string, number?][] = [
         [
           'Integrate(Sum(L)·t, Limits(0, 1))',
           ['Integrate', ['Multiply', ['Sum', 'L'], 't'], ['Limits', 0, 1]],
-          '3',
+          '1/2 * sum(L)',
+          3,
         ],
         [
           'D(Length(L)·t^2)',
           ['D', ['Multiply', ['Length', 'L'], ['Power', 't', 2]]],
-          '6t',
+          '2t * Length(L)',
         ],
         ['Limit(Sum(L)·t, 1)', ['Limit', ['Multiply', ['Sum', 'L'], 't'], 1], '6'],
         [
@@ -642,7 +643,7 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
         ce.assign('s', ce.string('hi'));
         ce.assign('f', ce.box(['Function', ['Power', 't', 2], 't']));
       };
-      for (const [label, json, value] of cases) {
+      for (const [label, json, value, numeric] of cases) {
         for (const assignFirst of [true, false]) {
           test(`${label}, declared: ${assignFirst ? 'assign, then box' : 'box, then assign'}`, () => {
             const ce = new ComputeEngine();
@@ -653,7 +654,8 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
             const e = ce.box(json);
             if (!assignFirst) assign(ce);
             expect(e.evaluate().toString()).toBe(value);
-            if (Number.isFinite(e.evaluate().re))
+            if (numeric !== undefined) expect(e.N().re).toBeCloseTo(numeric, 10);
+            else if (Number.isFinite(e.evaluate().re))
               expect(e.N().re).toBeCloseTo(e.evaluate().re, 10);
             else expect(e.N().toString()).toBe(value);
           });
@@ -954,7 +956,7 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
           ['Function', ['Block', ['Length', 'L']]],
           ['Limits', 'Nothing', 0, 1],
         ]);
-        expect(e.evaluate().toString()).toBe('3');
+        expect(e.evaluate().toString()).toBe('Length(L)');
         expect(e.N().re).toBeCloseTo(3, 12);
       }
     });

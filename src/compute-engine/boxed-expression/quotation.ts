@@ -1,7 +1,8 @@
 import type { Expression, FunctionInterface } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
-import { isFunction, isSymbol } from './type-guards.js';
-import { quotationOperator } from './operand-evaluation.js';
+import { flatLimitsSpan } from './binding-sites.js';
+import { isFunction, isNumber, isSymbol } from './type-guards.js';
+import { isForcedOperand, quotationOperator } from './operand-evaluation.js';
 
 // A host-supplied quotation is data, even when its contents resemble source.
 const constructed = new WeakSet<Expression>();
@@ -56,9 +57,30 @@ export function isQuotedOperand(head: string, index: number): boolean {
 }
 
 type Call = Expression & FunctionInterface;
+type Visit = (i: number) => boolean | 'bounds';
+
+/** A formula's name request belongs to its binder. An enclosing quotation
+ * still visits the ordinary values of its bounds or derivative order. */
+export function formulaPositions(head: string, ops: readonly Expression[]): Visit {
+  const specs = new Set(formulaSpecs(head, ops));
+  return (i) => {
+    if (i <= 0) return false;
+    if (!specs.has(i)) return true;
+    const spec = ops[i];
+    if (!isFormulaClause(head, spec)) return false;
+    return isForcedOperand(spec.op1) ? 'bounds' : true;
+  };
+}
+
+function libraryPositions(call: Call, head: string, offset: number): Visit {
+  if (head !== 'D' && head !== 'Integrate')
+    return (i) => i >= offset && !isQuotedOperand(head, i - offset);
+  const visit = formulaPositions(head, offset ? call.ops.slice(offset) : call.ops);
+  return offset ? (i) => visit(i - offset) : visit;
+}
 
 /** An unresolved callee might own its arguments. Never execute it to find out. */
-function childPositions(call: Call): ((i: number) => boolean) | undefined {
+function childPositions(call: Call): Visit | undefined {
   if (call.operator === 'Apply') {
     const callee = call.op1;
     if (
@@ -66,17 +88,16 @@ function childPositions(call: Call): ((i: number) => boolean) | undefined {
       callee.nops === 1 &&
       isSymbol(callee.op1)
     ) {
-      const head = callee.op1.symbol;
-      return (i) => i !== 0 && !isQuotedOperand(head, i - 1);
+      return libraryPositions(call, callee.op1.symbol, 1);
     }
     if (isFunction(callee, 'Function')) return (i) => i !== 0;
     if (!isSymbol(callee)) return undefined;
     const name = callee.symbol;
     if (!call.engine.lookupDefinition(name)) return undefined;
-    return (i) => i !== 0 && !isQuotedOperand(name, i - 1);
+    return libraryPositions(call, name, 1);
   }
   const head = call.operator;
-  if (isLibraryOperator(call)) return (i) => !isQuotedOperand(head, i);
+  if (isLibraryOperator(call)) return libraryPositions(call, head, 0);
   const def = call.engine.lookupDefinition(head);
   if (def && ('operator' in def || def.value.type.matches('function')))
     return () => true;
@@ -85,7 +106,7 @@ function childPositions(call: Call): ((i: number) => boolean) | undefined {
 
 type Frame = {
   call: Call;
-  visit?: (i: number) => boolean;
+  visit?: Visit;
   active: boolean;
   next: number;
   requests: number;
@@ -147,13 +168,27 @@ export function* quotationRequests(
       if (!storing || call.isCanonical)
         while (frame.next < call.nops && !frame.visit?.(frame.next)) frame.next++;
       if (frame.next < call.nops) {
-        active = frame.visit?.(frame.next) ?? false;
+        const position = frame.visit?.(frame.next);
         node = call.ops[frame.next++];
+        if (position === 'bounds' && isFunction(node)) {
+          // This same tuple may also occur as ordinary syntax. A clause
+          // has a different first slot, so keep it out of the node cache.
+          stack.push({
+            call: node,
+            visit: bounds,
+            active: true,
+            next: 0,
+            requests,
+          });
+          continue;
+        }
+        active = position === true;
         break;
       }
       stack.pop();
       active = frame.active;
-      const reusable = frame.requests === requests || rewrite;
+      const reusable =
+        frame.visit !== bounds && (frame.requests === requests || rewrite);
       if (active && reusable) seen.add(call);
       node = frame.changed
         ? call.engine.function(call.operator, frame.changed, { form: 'raw' })
@@ -162,6 +197,8 @@ export function* quotationRequests(
     }
   }
 }
+
+const bounds: Visit = (i) => i > 0;
 
 export function hasQuotationRequests(body: Expression): boolean {
   return !quotationRequests(body, 'scan').next().done;
@@ -183,26 +220,167 @@ export function rewriteQuotedOperand(
   expr: Expression,
   index: number,
   operand: Expression,
-  rewrite: (request: Expression) => Expression
+  rewrite: (request: Expression) => Expression,
+  rewriteValue = rewrite
 ): Expression | undefined {
-  if (!isQuotationPosition(expr, index)) return undefined;
+  const head = quotationHeadAt(expr, index);
+  if (!head) return undefined;
   if (constructed.has(expr)) return operand;
+  if (head === 'D' || head === 'Integrate') {
+    const qualified = expr.operator === 'Apply';
+    // In an already prepared formula a splice can have inserted
+    // literal escape syntax, which does not become a new request.
+    if (!qualified && expr.isCanonical && !pendingFormula(expr)) return operand;
+    if (index > (qualified ? 1 : 0)) {
+      const request = formulaNameRequest(head, operand);
+      if (request === operand) return rewrite(operand);
+      if (!isFormulaClause(head, operand)) return operand;
+      const implicit =
+        head === 'Integrate' && operand.nops === 2 && !request &&
+        !isSymbol(operand.op1) && !isFunction(operand.op1, 'Hold');
+      const args = operand.ops.map((arg, i) => {
+        if (implicit || i > 0) return rewriteValue(arg);
+        return request ? rewrite(arg) : arg;
+      });
+      return args.every((arg, i) => arg === operand.ops[i])
+        ? operand
+        : expr.engine.function(operand.operator, args, { form: 'raw' });
+    }
+  }
   return quotationRequests(operand, 'construct', rewrite).next().value;
 }
 
+/** Once a parameter read has supplied a symbolic value, preparing the
+ * delayed formula must insert it as data. Evaluating it again could read
+ * the point of the derivative instead of the original argument. */
+export function captureFormulaRequest(
+  request: Expression,
+  replacement: Expression
+): Expression {
+  if (
+    request === replacement ||
+    !isFunction(request) ||
+    !isFunction(replacement) ||
+    quotationOperator(request) !== 'Evaluate' ||
+    !isSymbol(quotationArgument(request))
+  )
+    return replacement;
+  const value = quotationArgument(replacement);
+  if (isNumber(value)) return replacement;
+  const ce = request.engine;
+  const hold = markConstructedQuotation(ce._fn('Hold', [value]));
+  return ce.function('ReleaseHold', [hold], { form: 'raw' });
+}
+
 export function isQuotationPosition(expr: Expression, index: number): boolean {
+  return quotationHeadAt(expr, index) !== undefined;
+}
+
+function quotationHeadAt(expr: Expression, index: number): string | undefined {
   let head = expr.operator;
-  if (head === 'Apply' && isFunction(expr)) {
+  const offset = head === 'Apply' ? 1 : 0;
+  if (offset) {
+    if (index === 0 || !isFunction(expr)) return undefined;
     const module = expr.op1;
-    if (index === 0 || !isFunction(module, 'Module') || module.nops !== 1 ||
-        !isSymbol(module.op1)) return false;
+    if (
+      !isFunction(module, 'Module') ||
+      module.nops !== 1 ||
+      !isSymbol(module.op1)
+    )
+      return undefined;
     head = module.op1.symbol;
-    index--;
-  } else {
-    if (head !== 'Hold' && head !== 'IsSame' && head !== 'Rule' && head !== 'ReplaceAll')
-      return false;
-    if (!isLibraryOperator(expr)) return false;
   }
-  return head === 'Hold' || head === 'IsSame' ||
-    (index === 0 && (head === 'Rule' || head === 'ReplaceAll'));
+  switch (head) {
+    case 'Hold':
+    case 'IsSame':
+    case 'D':
+      break;
+    case 'Rule':
+    case 'ReplaceAll':
+      if (index !== offset) return undefined;
+      break;
+    case 'Integrate': {
+      if (index === offset) break;
+      if (!isFunction(expr)) return undefined;
+      // A flat variable is a name. Bounds such as b in (x, 0, b)
+      // are values. For an already bound clause, the binder walk owns
+      // the scopes of its bounds.
+      const spec = expr.ops[index];
+      if (isFormulaClause(head, spec)) {
+        if (!offset && expr.isCanonical && !pendingFormula(expr)) return undefined;
+        break;
+      }
+      if (!isSymbol(spec) && !isForcedOperand(spec)) return undefined;
+      const ops = offset ? expr.ops.slice(offset) : expr.ops;
+      if (![...formulaSpecs(head, ops)].includes(index - offset))
+        return undefined;
+      break;
+    }
+    default:
+      return undefined;
+  }
+  return offset === 1 || isLibraryOperator(expr) ? head : undefined;
+}
+
+/** A pending formula has no binder scope yet. Its continuation creates a
+ * fresh one after the caller has supplied the formula and variable names. */
+type BindFormula = (ops: readonly Expression[]) => Expression;
+const pending = new WeakMap<Expression, BindFormula>();
+
+export function deferFormula(call: Expression, bind: BindFormula): Expression {
+  pending.set(call, bind);
+  return call;
+}
+
+export function pendingFormula(expr: Expression): boolean {
+  return pending.has(expr);
+}
+
+export function formulaBinder(expr: Expression): BindFormula | undefined {
+  return pending.get(expr);
+}
+
+export function isFormulaClause(head: string, spec: Expression): spec is Call {
+  if (!isFunction(spec) || !spec.nops) return false;
+  return head === 'D'
+    ? formulaOrder(spec) !== undefined
+    : ['Limits', 'List', 'Tuple', 'Pair', 'Triple'].includes(spec.operator);
+}
+
+export function formulaNameRequest(head: string, spec: Expression): Expression | undefined {
+  if (isForcedOperand(spec)) return spec;
+  return isFormulaClause(head, spec) && isForcedOperand(spec.op1)
+    ? spec.op1
+    : undefined;
+}
+
+/** A higher derivative uses a value for the order, in the caller's scope. */
+export function formulaOrder(spec: Expression): Expression | undefined {
+  return isFunction(spec) && (spec.operator === 'List' || spec.operator === 'Set') &&
+    spec.nops === 2 ? spec.op2 : undefined;
+}
+
+/** Skip the bounds of flat limits. Even an explicit Evaluate in a bound
+ * supplies a value, never the name of another integration variable. */
+export function* formulaSpecs(head: string, ops: readonly Expression[]) {
+  for (let i = 1; i < ops.length; i++) {
+    yield i;
+    if (head === 'Integrate' && (isSymbol(ops[i]) || isForcedOperand(ops[i])))
+      i += flatLimitsSpan(ops, i) - 1;
+  }
+}
+
+export function hasFormulaRequests(head: string, ops: readonly Expression[]): boolean {
+  if (!ops.length) return false;
+  if (hasQuotationRequests(ops[0])) return true;
+  for (const i of formulaSpecs(head, ops)) {
+    const spec = ops[i];
+    if (formulaNameRequest(head, spec)) return true;
+    const order = head === 'D' && formulaOrder(spec);
+    // A signed numeric literal is already known. Keep the canonical
+    // diagnostic for a negative order, including parsed superscripts.
+    if (order && !isNumber(order) &&
+        !(isFunction(order, 'Negate') && isNumber(order.op1))) return true;
+  }
+  return false;
 }

@@ -109,7 +109,7 @@ check(
 checkSym("D mixed partial", D(x^2 * sin(y), x, y), 2x * cos(y))
 
 // Each element of vars supplies the symbol for one partial derivative.
-gradient(f, vars) = listFrom(map(v => D(f, evaluate(v)), vars))
+gradient(f, vars) = listFrom(map(v => D(evaluate(f), evaluate(v)), vars))
 hessian(f, vars) = [gradient(g, vars) for g in gradient(f, vars)]
 
 let f1 = x^2 * y + y^3 * z
@@ -139,7 +139,8 @@ checkSym("jacobian spherical", simplify(determinant(spherical)), r^2 * sin(t))
 
 // An antiderivative is checked by differentiating it back.
 function checkAntiderivative(name: string, integrand) scope console {
-  checkSym(name, D(integrate(integrand, x), x), integrand)
+  let primitive = integrate(evaluate(integrand), x)
+  checkSym(name, D(evaluate(primitive), x), integrand)
 }
 checkAntiderivative("antiderivative x e^x", x * exp(x))
 checkAntiderivative("antiderivative 1/(1 + x^2)", 1 / (1 + x^2))
@@ -200,7 +201,7 @@ check("series ln coefficients", lnCoefficients, [
 let cosSeries = normal(series(cos(x), x, 0, 6))
 check(
   "taylor coefficient",
-  replaceAll(evaluate(D(cosSeries, x, x, x, x)), Rule(x, 0)),
+  replaceAll(evaluate(D(evaluate(cosSeries), x, x, x, x)), Rule(x, 0)),
   1,
 )
 
@@ -337,8 +338,8 @@ type fourierTerm = record{a: number, b: number}
 
 function fourierCoefficients(f, n: integer) {
   {
-    a: integrate(f * cos(n * x), (x, -pi, pi)) / pi,
-    b: integrate(f * sin(n * x), (x, -pi, pi)) / pi,
+    a: integrate(evaluate(f) * cos(evaluate(n) * x), (x, -pi, pi)) / pi,
+    b: integrate(evaluate(f) * sin(evaluate(n) * x), (x, -pi, pi)) / pi,
   }
 }
 
@@ -364,8 +365,9 @@ check("parseval basel", sum(1 / n^2, (n, 1, Infinity)), pi^2 / 6)
 // L{f}(s) = integral from 0 to oo of f(t) e^(-s t) dt. With a symbolic s the
 // transform of a polynomial is a value under the condition 0 < s; it is
 // compared with the table at numeric values of s.
-laplace(f) = integrate(f * exp(-s * t), (t, 0, Infinity))
-laplaceAt(f, sv) = integrate(f * exp(-sv * t), (t, 0, Infinity))
+laplace(f) = integrate(evaluate(f) * exp(-s * t), (t, 0, Infinity))
+laplaceAt(f, sv) =
+  integrate(evaluate(f) * exp(-evaluate(sv) * t), (t, 0, Infinity))
 function atS(F, svals) {
   map(sv => replaceAll(evaluate(F), Rule(s, sv)), svals)
 }
@@ -422,7 +424,11 @@ function inverseLaplace(F) {
 }
 let ysol = inverseLaplace(parts)
 checkSym("laplace ode solution", ysol, 2exp(-t) - exp(-2t))
-check("laplace ode residual", simplify(D(ysol, t, t) + 3D(ysol, t) + 2ysol), 0)
+check(
+  "laplace ode residual",
+  simplify(D(evaluate(ysol), t, t) + 3D(evaluate(ysol), t) + 2ysol),
+  0,
+)
 
 // ---------------------------------------------------------------------------
 // 11. Linear ODEs
@@ -430,11 +436,11 @@ check("laplace ode residual", simplify(D(ysol, t, t) + 3D(ysol, t) + 2ysol), 0)
 
 // First order, y' + p(t) y = g(t): integrating factor mu = exp(integral p).
 function firstOrderLinear(p, g) {
-  let mu = exp(integrate(p, t))
-  (integrate(mu * g, t) + C1) / mu
+  let mu = exp(integrate(evaluate(p), t))
+  (integrate(evaluate(mu * g), t) + C1) / mu
 }
 let y1 = firstOrderLinear(2, t)
-checkSym("first order residual", D(y1, t) + 2 * y1 - t, 0)
+checkSym("first order residual", D(evaluate(y1), t) + 2 * y1 - t, 0)
 checkSym("first order form", expand(y1), t / 2 - 1 / 4 + C1 * exp(-2t))
 let y2 = firstOrderLinear(1 / t, t^2) // y = t^3/4 + C1/t
 checkSym("first order variable coefficient", y2, t^3 / 4 + C1 / t)
@@ -469,7 +475,7 @@ for (b, c) in [(-3, 2), (2, 1), (0, 4), (2, 5)] {
   let yg = generalSolution(b, c)
   check(
     "second order residual {b},{c}",
-    simplify(D(yg, t, t) + b * D(yg, t) + c * yg),
+    simplify(D(evaluate(yg), t, t) + b * D(evaluate(yg), t) + c * yg),
     0,
   )
 }
@@ -493,7 +499,7 @@ let yg = generalSolution(2, 5)
 // workaround: `solve` does not read a `replaceAll` in its equations (CE-3352),
 // so the conditions are computed first.
 let atZero = replaceAll(evaluate(yg), Rule(t, 0))
-let slopeAtZero = replaceAll(evaluate(D(yg, t)), Rule(t, 0))
+let slopeAtZero = replaceAll(evaluate(D(evaluate(yg), t)), Rule(t, 0))
 let consts = solve([atZero == 1, slopeAtZero == 1], [C1, C2])
 let (k1, k2) = consts[1]
 let yivp = replaceAll(evaluate(yg), Rule(C1, k1), Rule(C2, k2))
@@ -682,7 +688,7 @@ for g in testFunctions {
   let tree = toTree(g)
   let raw = deriv(tree, "x")
   let clean = simplifyTree(raw)
-  checkSym("myD agrees with D on {g}", fromTree(clean), D(g, x))
+  checkSym("myD agrees with D on {g}", fromTree(clean), D(evaluate(g), x))
   check("simplifier shrinks {g}", size(clean) <= size(raw), true)
 }
 // The simplifier removes most of the textbook rules' scaffolding.

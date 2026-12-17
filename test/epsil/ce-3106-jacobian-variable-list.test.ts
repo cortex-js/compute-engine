@@ -38,7 +38,14 @@ describe('CE-3106 A LIST OF VARIABLES IN A VARIABLE', () => {
   test('a parameter', () => {
     expect(
       run(
-        'function g(e, vs) { jacobianMatrix([e], Evaluate(vs)) }\n' + 'g(u^2 * v, [u, v])'
+        'function g(e, vs) { jacobianMatrix([e], Evaluate(vs)) }\n' +
+          'g(u^2 * v, [u, v])'
+      )
+    ).toBe('[[0,0]]');
+    expect(
+      run(
+        'function g(e, vs) { jacobianMatrix([Evaluate(e)], Evaluate(vs)) }\n' +
+          'g(u^2 * v, [u, v])'
       )
     ).toBe('[[2u * v,u^2]]');
   });
@@ -47,7 +54,7 @@ describe('CE-3106 A LIST OF VARIABLES IN A VARIABLE', () => {
     expect(
       run(
         'let ws = [u, v]\n' +
-          'function g(e, vs) { jacobianMatrix([e], Evaluate(vs)) }\n' +
+          'function g(e, vs) { jacobianMatrix([Evaluate(e)], Evaluate(vs)) }\n' +
           'g(u^2 * v, ws)'
       )
     ).toBe('[[2u * v,u^2]]');

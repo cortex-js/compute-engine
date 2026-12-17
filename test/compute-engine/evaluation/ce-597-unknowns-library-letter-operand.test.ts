@@ -196,7 +196,7 @@ describe('CE-597: a call of the library operator after a value use', () => {
         .toString()
     ).toBe('2x');
     ce.assign('D', 3);
-    expect(expr.evaluate().toString()).toBe('3');
+    expect(expr.evaluate().toString()).toBe('D');
     expect(
       ce
         .box(['D', ['Power', 'x', 2], 'x'])
@@ -214,7 +214,7 @@ describe('CE-597: evaluate(), N() and subs() agree with unknowns', () => {
     expect(expr.evaluate().toString()).toBe('N');
     ce.assign('N', 3);
     expect(expr.unknowns).toEqual([]);
-    expect(expr.evaluate().toString()).toBe('3');
+    expect(expr.evaluate().toString()).toBe('N');
     expect(expr.N().re).toBeCloseTo(3, 10);
   });
 

@@ -559,7 +559,7 @@ check(
 // The derivative at t = 0 is 3 (P1 - P0) = (3, 6): differentiate the x part.
 check(
   "Bezier tangent",
-  replaceAll(evaluate(D(bezier3(ctrl, t)[1], t)), Rule(t, 0)),
+  replaceAll(evaluate(D(evaluate(bezier3(ctrl, t)[1]), t)), Rule(t, 0)),
   3,
 )
 

@@ -154,7 +154,7 @@ describe('Symbolic output for exponential derivatives', () => {
     const ce = new ComputeEngine();
     ce.pushScope();
     ce.declare('ExponentialE', { value: 3 });
-    const expr = ce.expr(['D', ['Power', 'ExponentialE', 'x'], 'x']);
+    const expr = ce.expr(['D', ['Power', ['Evaluate', 'ExponentialE'], 'x'], 'x']);
     expect(expr.evaluate().toString()).toBe('ln(3) * 3^x');
   });
 

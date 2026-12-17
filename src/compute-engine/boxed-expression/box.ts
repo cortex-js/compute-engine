@@ -1,4 +1,12 @@
-import { isConstructedQuotation, isConstructedRule, markConstructedRule, preserveConstruction } from './quotation.js';
+import { activationOnLinks } from './ambient-chain.js';
+import {
+  deferFormula,
+  hasFormulaRequests,
+  isConstructedQuotation,
+  isConstructedRule,
+  markConstructedRule,
+  preserveConstruction,
+} from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
 import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
@@ -6200,12 +6208,29 @@ function canonicalizeBinder(
   metadata: Metadata | undefined,
   scope: Scope,
   opDef: BoxedOperatorDefinition,
-  sites: BindingSiteSelector
+  sites: BindingSiteSelector,
+  prepared = false
 ): Expression {
   // The selector reads the operands, so they must be boxed before the handler
   // runs. Raw (unbound) boxing is what a lazy operator does anyway, and the
   // result is handed on so it is done once.
   const xs = boxRawOperands(ce, ops);
+
+  // An escape can disappear during canonicalization (0 * Evaluate(f())),
+  // or read the very name the binder is about to shadow. Delay both phases.
+  if (!prepared && (name === 'D' || name === 'Integrate') &&
+      hasFormulaRequests(name, xs)) {
+    const call = ce._fn(name, xs, { metadata, scope });
+    if (isLibraryOperator(call))
+      return deferFormula(call, (args) =>
+        canonicalizeBinder(ce, name, args, metadata,
+          {
+            parent: scope.parent ? activationOnLinks(ce.context.lexicalScope, scope.parent) : ce.context.lexicalScope,
+            bindings: new Map(),
+          },
+          opDef, sites, true)
+      );
+  }
 
   const preSites = sites(xs, 'pre');
 

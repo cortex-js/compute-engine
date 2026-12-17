@@ -2,6 +2,16 @@
 
 ### Behavior Changes
 
+- **Symbolic derivatives and integrals take literal formulas.**
+  With `let p = x^2`, `D(p, x)` gives `0` and `integrate(p, x)` gives
+  `p*x`. Use `D(evaluate(p), x)` to differentiate the stored value.
+  With `let q = Hold(x^2)`, `D(ReleaseHold(q), x)` uses the stored syntax
+  even when `x` has a value. This also applies inside a larger formula
+  and to function parameters. Omitted variables are inferred from the
+  prepared formula. Give an ambiguous inner derivative its own variable.
+  A zero-order derivative now retains its `D` node until evaluation,
+  when it returns the prepared formula without executing it.
+
 - **Keep quoted names literal across assignment and function return.**
   With `v` bound to 3, `Hold(v)` keeps the name and `Hold(evaluate(v))`
   captures 3. Released names resolve where the quotation is used.

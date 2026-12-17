@@ -276,7 +276,7 @@ describe('EVALUATEAT OF A BINDER OF A PARAMETER', () => {
           'EvaluateAt',
           [
             'Function',
-            ['Block', ['Assign', 'a', 2], ['D', ['Multiply', 'a', 'x'], 'x']],
+            ['Block', ['Assign', 'a', 2], ['D', ['Multiply', ['Evaluate', 'a'], 'x'], 'x']],
             'x',
           ],
           3,
@@ -1119,11 +1119,11 @@ describe('A PARAMETER WHOSE ARGUMENT HAS THE NAME OF THE VARIABLE OF THE BINDER'
     ).toBe('1/2 * x'));
 
   // The variable of the binder is not a parameter: the value of the
-  // parameter is an expression in that variable (`g(f) = D(f, x)`).
+  // parameter is an expression in that variable (`g(f) = D(Evaluate(f), x)`).
   test('the variable of the binder is not a parameter', () => {
     const engine = new ComputeEngine();
-    engine.parse('g(f) := \\frac{d}{dx} f').evaluate();
-    engine.parse('h(f) := \\int f\\,dx').evaluate();
+    engine.parse('g(f) := \\frac{d}{dx} \\operatorname{Evaluate}(f)').evaluate();
+    engine.parse('h(f) := \\int \\operatorname{Evaluate}(f)\\,dx').evaluate();
     expect(
       engine
         .box(['g', ['Power', 'x', 2]])

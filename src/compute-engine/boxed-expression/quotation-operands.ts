@@ -1,15 +1,22 @@
 import type { Expression } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+import { flatLimitsSpan, parenthesizedTupleOperands } from './binding-sites.js';
 import { quotationOperator } from './operand-evaluation.js';
 import {
+  formulaNameRequest,
+  formulaOrder,
   isConstructedQuotation,
   isConstructedRule,
+  isFormulaClause,
+  pendingFormula,
   quotationArgument,
   quotationRequests,
 } from './quotation.js';
 import { isFunction, isSymbol } from './type-guards.js';
 
 interface QuotationReads extends Iterable<Expression> {
+  /** A symbolic formula also contributes mathematical free variables. */
+  readonly formula?: 'D' | 'Integrate';
   /** A replacement can call these predicates in addition to producing them. */
   readonly predicates?: readonly Expression[];
   /** A computed rule can supply code that the analysis cannot inspect. */
@@ -33,6 +40,8 @@ export function activeQuotationOperands(
     head !== 'CanonicalForm' &&
     head !== 'Rule' &&
     head !== 'ReplaceAll' &&
+    head !== 'D' &&
+    head !== 'Integrate' &&
     head !== 'Apply'
   )
     return undefined;
@@ -61,6 +70,13 @@ export function activeQuotationOperands(
     return [quote, quotationArgument(quote)];
   }
   if (head === 'IsSame') return activeReads(expr.ops, start);
+  if (head === 'D' || head === 'Integrate') {
+    const pending = start !== 0 || !expr.isCanonical || pendingFormula(expr);
+    return Object.assign(
+      formulaReads(head, expr.ops, start, pending, reference !== undefined),
+      { formula: head } as const
+    );
+  }
   if (head === 'Rule') {
     // The deferred replacement and guard still close over names in the
     // enclosing scope, even though constructing a rule runs neither.
@@ -75,6 +91,47 @@ export function activeQuotationOperands(
   if (isFunction(input) && quotationOperator(input) === 'Evaluate')
     return [quotationArgument(input)];
   return undefined;
+}
+
+/** Preparation runs in the caller before the mathematical names are bound.
+ * Canonical calls that have already been prepared can contain literal escape
+ * syntax from a splice. Only the original requests are active. */
+export function* formulaReads(
+  head: 'D' | 'Integrate',
+  ops: readonly Expression[],
+  start: number,
+  pending: boolean,
+  references: boolean
+): Iterable<Expression> {
+  const body = ops[start];
+  if (pending && body) yield* activeReads([body], 0);
+  for (let i = start + 1; i < ops.length; i++) {
+    const spec = ops[i];
+    const request = pending ? formulaNameRequest(head, spec) : undefined;
+    if (isFunction(request)) yield quotationArgument(request);
+    if (head === 'D') {
+      const order = formulaOrder(spec);
+      if (order) yield order;
+      continue;
+    }
+    // Bounds are values. The reference walk already visits them in their
+    // own scopes, including limits depending on an outer variable.
+    if (isSymbol(spec) || request === spec) {
+      const end = i + flatLimitsSpan(ops, i);
+      if (!references) for (let j = i + 1; j < end; j++) yield ops[j];
+      i = end - 1;
+      continue;
+    }
+    if (references) continue;
+    const clause = parenthesizedTupleOperands(spec) ??
+      (isFormulaClause(head, spec) ? spec.ops : undefined);
+    if (clause) {
+      // Limits(0, upper) supplies two bounds and no explicit index.
+      const implicit = clause.length === 2 && !request &&
+        !isSymbol(clause[0]) && !isFunction(clause[0], 'Hold');
+      for (let j = implicit ? 0 : 1; j < clause.length; j++) yield clause[j];
+    } else if (!isFunction(spec, 'Hold')) yield spec;
+  }
 }
 
 function* ruleReads(

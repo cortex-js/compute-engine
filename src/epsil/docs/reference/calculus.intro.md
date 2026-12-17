@@ -28,6 +28,35 @@ integrate(2*x, (x, 1, 3))
 // ➔ 8
 ```
 
+`D` and `integrate` use the formula as written. If `p` holds a formula,
+use `evaluate(p)` to supply it. The bare name `p` is constant with respect
+to `x`.
+
+```epsil
+let p = x^2
+(D(p, x), D(evaluate(p), x), integrate(p, x), integrate(evaluate(p), x))
+// ➔ (0, 2x, p * x, 1/3 * x^3)
+```
+
+When you omit the variable, `D` infers it from the formula after processing
+explicit requests. In the first call below the only variable is `p`.
+
+```epsil
+let p = x^2
+(D(p), D(evaluate(p)))
+// ➔ (1, 2x)
+```
+
+Use `ReleaseHold` to insert a quoted formula without evaluating it. Here
+the stored formula and both results keep `x` symbolic.
+
+```epsil
+let p = Hold(x^2)
+let x = 5
+(D(ReleaseHold(p), x), integrate(ReleaseHold(p), x))
+// ➔ (2x, 1/3 * x^3)
+```
+
 A limit asks what a function approaches. The quotient below is undefined
 at zero, but approaches 1 from either side.
 

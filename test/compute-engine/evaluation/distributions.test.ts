@@ -747,12 +747,17 @@ describe('distribution operators', () => {
       );
     });
 
-    test('a distribution held by a symbol is read from its value', () => {
+    test('a named distribution can be read explicitly', () => {
       const ce2 = new ComputeEngine();
       ce2.assign('d', ce2.box(normal));
       const ev2 = (e: any) => ce2.box(e).evaluate().toString();
-      expect(ev2(['Integrate', ['PDF', 'd', 'x'], realLine])).toBe('1');
-      expect(ev2(['D', ['CDF', 'd', 'x'], 'x'])).toBe(ev2(['PDF', 'd', 'x']));
+      const distribution = ['Evaluate', 'd'];
+      expect(ev2(['Integrate', ['PDF', distribution, 'x'], realLine])).toBe(
+        '1'
+      );
+      expect(ev2(['D', ['CDF', distribution, 'x'], 'x'])).toBe(
+        ev2(['PDF', 'd', 'x'])
+      );
     });
 
     test('an integral of a closed form that does not evaluate keeps its integrand', () => {

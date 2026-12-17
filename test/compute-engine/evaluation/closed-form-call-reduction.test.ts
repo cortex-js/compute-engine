@@ -144,10 +144,10 @@ describe('A call with no closed form stays as it is', () => {
 describe('The Epsil programs of the notebook', () => {
   test.each([
     ['expand(det(m))', 'x^2 - 4x + 3'],
-    ['D(det(m), x)', '2x - 4'],
+    ['D(det(evaluate(m)), x)', '2x - 4'],
     ['solve(det(m) == 0, x)', '[3,1]'],
-    ['integrate(det(m), x)', '1/3 * x^3 - 2x^2 + 3x'],
-    ['D(trace(m), x)', '-2'],
+    ['integrate(det(evaluate(m)), x)', '1/3 * x^3 - 2x^2 + 3x'],
+    ['D(trace(evaluate(m)), x)', '-2'],
     ['D(sum([x^2, x]), x)', '2x + 1'],
     ['solve(trace([[x, 1], [1, x]]) == 4, x)', '[2]'],
   ])('%s', (source, expected) => {
@@ -155,7 +155,10 @@ describe('The Epsil programs of the notebook', () => {
   });
 
   test('the control: the determinant bound to a name', () => {
-    expect(epsil('let p = det(m)\nD(p, x)')).toBe(epsil('D(det(m), x)'));
+    expect(epsil('let p = det(m)\nD(p, x)')).toBe('0');
+    expect(epsil('let p = det(m)\nD(evaluate(p), x)')).toBe(
+      epsil('D(det(evaluate(m)), x)')
+    );
   });
 });
 
