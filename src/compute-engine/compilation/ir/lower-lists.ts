@@ -4894,9 +4894,21 @@ export function listLowering(cx: Lowering, sums: boolean) {
       // other way). The count is reduced modulo the length first, as the
       // interpreter does, so `k + m` stays exact for a count near 2^53.
       const m = int(e, 'Mod', e.nops === 2 ? count(e.ops[1], true) : one, n);
-      return reindexed(e, s, n, (k) =>
-        int(e, 'Mod', int(e, h === 'RotateLeft' ? 'Add' : 'Subtract', k, m), n)
-      );
+      const left = h === 'RotateLeft';
+      return reindexed(e, s, n, (k) => {
+        const j = int(e, left ? 'Add' : 'Subtract', k, m);
+        if (!checks || cx.constant(n) !== undefined) return int(e, 'Mod', j, n);
+        // Both k and the reduced shift are in [0, n). One wrap suffices.
+        return cx.branch(
+          e,
+          left
+            ? cx.apply(e, 'GreaterEqual', [j, n])
+            : cx.apply(e, 'Less', [j, zero]),
+          () => int(e, left ? 'Subtract' : 'Add', j, n),
+          () => j,
+          true
+        )!;
+      });
     }
     decline(e, `the operator ${h} is not supported by the compiler`);
   };

@@ -2098,23 +2098,39 @@ const forward = (
   const scalar = new Map<Instr, Instr & { k: 'op' }>();
   for (const [i, site] of sites) {
     if (
-      mode === 'static' &&
       i.k === 'op' &&
+      p.types[i.out].shape.length === 1 &&
+      (mode === 'static' || (!staticOnly && p.types[i.out].lane === 'boolean')) &&
       threads(rows, i.op) &&
       fx.speculatable(i) &&
-      p.types[i.out].shape.length === 1 &&
       i.args.every((v) => p.types[v].shape.length <= 1)
     ) {
       const n = p.types[i.out].shape[0];
       const readers = only(i.out);
       const read = readers?.[0];
       if (
-        typeof n === 'number' &&
-        n > 0 &&
-        readers?.length === 1 &&
-        read?.i.k === 'op' &&
-        read.i.op === 'elem' &&
-        read.i.args[0] === i.out
+        readers?.length !== 1 ||
+        read?.i.k !== 'op' ||
+        read.i.op !== 'elem' ||
+        read.i.args[0] !== i.out
+      )
+        continue;
+      if (mode === 'static') {
+        if (typeof n === 'number' && n > 0) scalar.set(read.i, i);
+        continue;
+      }
+      // A mask read once per position can compute its comparison there.
+      // CSE shares a common input read across successive conditions, so
+      // the next round can forward its build without duplicating work.
+      if (typeof n === 'number' || !bounded.has(n.v)) continue;
+      const loops = between(read, site).filter((x) => x.k !== 'if');
+      const [build] = loops;
+      if (
+        loops.length === 1 &&
+        build.k === 'region' &&
+        build.op === 'build' &&
+        build.args[0] === n.v &&
+        build.regions[0].params[0] === read.i.args[1]
       )
         scalar.set(read.i, i);
     }

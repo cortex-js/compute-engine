@@ -229,9 +229,30 @@ describe('JavaScript gathers with a common length', () => {
 
   test('a selection reuses the sum and compares exactly', () => {
     const r = js(['Which', ['Equal', sum, 3], 1, ['Equal', sum, 2], 'L', 'True', 0]);
-    expect(r.code?.match(/new Array\(/g)).toHaveLength(4);
+    expect(r.code?.match(/new Array\(/g)).toHaveLength(1);
+    // Two reads for the shared sum and one for the selected list arm.
+    expect(r.code?.match(/_\.L\[/g)).toHaveLength(3);
+    expect(r.run!({ L: [] })).toEqual([]);
     expect(r.run!({ L: [1, 2, 1, 1] })).toEqual([1, 2, 1, 1]);
     expect(r.run!({ L: [1, 2 + 1e-12, 1, 1] })).toEqual([0, 2 + 1e-12, 0, 1]);
+  });
+
+  test('a mask returned with the selection keeps its array', () => {
+    const mask = ['Less', 'L', 0];
+    const pick = ['If', mask, 1, 0];
+    const L = [-2, 0, 1];
+    const single = js(pick);
+    expect(single.code?.match(/new Array\(/g)).toHaveLength(1);
+    expect(single.run!({ L })).toEqual([1, 0, 0]);
+    const both = js(['Tuple', mask, pick]);
+    expect(both.code?.match(/new Array\(/g)).toHaveLength(2);
+    expect(both.run!({ L })).toEqual([[true, false, false], [1, 0, 0]]);
+  });
+
+  test('a returned sum stays available after selection', () => {
+    const r = js(['Tuple', sum, ['If', ['Less', sum, 5], 1, 0]]);
+    expect(r.code?.match(/new Array\(/g)).toHaveLength(2);
+    expect(r.run!({ L: [1, 2, 3] })).toEqual([[5, 4, 3], [0, 1, 1]]);
   });
 
   test('a returned operand keeps its own elements', () => {

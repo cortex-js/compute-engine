@@ -2145,9 +2145,17 @@ operation can combine several gathers in one build. Each list must have
 one use, the same length value and a pure body with a checked read or a
 reindexed element. For example, `RotateLeft(L, 1) + RotateRight(L, 1)`
 reads both elements at each position and allocates only the result.
-The combined build can feed another such operation. A shared sum stays
-materialized. A possible failure or effect ends the group, including a
-build whose length can reach 2^32. That build can start the next group.
+The combined build can feed another such operation. A possible failure
+or effect ends the group, including a build whose length can reach 2^32.
+That build can start the next group.
+
+On the same target, `forward` can compute a pure element-wise boolean
+mask at its only read in a build. The build must use its own index and
+the same run-time length, known to fit an array. Conditions can guard
+the read. In `Which(S < 0, -1, S > 0, 1, True, 0)`, the first read of
+the element of `S` is visible in the second condition. After `cse` merges
+the reads, `forward` can compute even a sum of rotations there once per
+position. A mask or sum also returned to the caller keeps its array.
 
 Before GLSL scalarization, the passes forward a single element read of a bounded
 build or a pure flat element-wise operation. A pure element-wise operation of a
@@ -2676,7 +2684,11 @@ interpreter's value for every length, also 0:
   safe integer (the interpreter gives `incompatible-type` at 2.4, and leaves the
   rotation unevaluated at 1e20); the test is an effect `may-fail`, so
   `Length(RotateLeft(S, N))` reads the length and tests nothing. The count is
-  reduced modulo the length before the build, as in the interpreter. GLSL and
+  reduced modulo the length before the build, as in the interpreter.
+  On JavaScript outside bigint and interval modes, for a run-time length
+  `n`, the index and reduced count are both in `[0, n)`. The loop subtracts
+  `n` once if their sum reaches `n` or adds `n` once if their difference
+  is negative. An empty list runs no iteration. GLSL and
   the interval mode decline a real count. A list with an effect declines (the
   interpreter reads the elements it keeps only). A constant length and constant
   indices write a short list out, so GLSL compiles them for an input of a stated

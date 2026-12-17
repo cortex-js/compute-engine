@@ -118,6 +118,16 @@ describe('CE-1465: a rotation of a real count', () => {
     ]);
   });
 
+  test.each(['RotateLeft', 'RotateRight'])('%s reduces the shift once', (h) => {
+    const r = js([h, 'S', 'N']);
+    expect(r.code?.match(/_SYS\.ir\.mod\(/g)).toHaveLength(1);
+    expect(r.code).toMatch(/_SYS\.ir\.mod\([^;]+;[^]*for \(/);
+    const input = Array.from({ length: 1025 }, (_, i) => i);
+    const result = r.run!({ S: input, N: -2051 } as never);
+    const split = h === 'RotateLeft' ? 1024 : 1;
+    expect(result).toEqual(input.slice(split).concat(input.slice(0, split)));
+  });
+
   test('a count computed from a real', () => {
     check(['RotateRight', 'S', ['Divide', 'N', 2]], [4, -2, 6].map((N) => ({ S, N })));
   });
