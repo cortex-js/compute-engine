@@ -92,6 +92,14 @@ export interface GaussKronrodOutcome {
    * `adaptiveFinite`, `gauss-kronrod.ts`). `estimate` and `error` are then
    * `NaN`. */
   nanRegion?: true;
+  /** The error that the rounding of the positions to the doubles makes,
+   * which is in `error`, is larger than the tolerance and than the other
+   * errors of the result: more panels cannot make it smaller. It is the
+   * whole error of the panels at most `ROUNDED_PANEL_ULPS` doubles wide and
+   * the rounding of the nodes of the other panels (`positionShift`,
+   * `gauss-kronrod.ts`). Not set with `divergent`, `unresolved` or
+   * `slowTail`. See `roundedPositions` in `AdaptiveQuadratureResult`. */
+  roundedPositions?: true;
   /** The deepest panel whose distance to each endpoint is more than twice
    * its width, when the adaptive loop bisected it at least
    * `INTERIOR_SITE_DEPTH` times (see `gauss-kronrod.ts`): the refinement

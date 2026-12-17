@@ -1129,6 +1129,14 @@ const NAN_BORDER_TESTS = 32;
 const ROUNDOFF_ULPS = 4;
 
 /**
+ * A panel at most this number of spacings of the doubles wide samples the
+ * integrand on a staircase: its 15 nodes round to a few doubles, so its
+ * error is a rounding of the positions that a bisection cannot make much
+ * smaller (see `roundedPositions` in `adaptiveFinite`).
+ */
+const ROUNDED_PANEL_ULPS = 16;
+
+/**
  * The smallest number of bisections of a panel far from both endpoints
  * (`interiorSite` in `GaussKronrodOutcome`, `endpoint-quadrature.ts`) for
  * `adaptiveQuadrature` to read the panel as the site of a singularity
@@ -1204,7 +1212,8 @@ export function initialPanelsForDimensions(dimensions: number): number {
  * historical fallback. A result whose error holds the area that the rounding
  * of the samples' positions can move (`roundedPositions`) is kept whatever
  * its error: the random samples are doubles too, and Monte Carlo gave
- * `15.1 ± 0.76` for `∫ e^(−(x − 10²⁰)²) dx` from 10²⁰ to ∞ (exact `√π/2`).
+ * `15.1 ± 0.76` for `∫ e^(−(x − 10²⁰)²) dx` from 10²⁰ to ∞, and `8143 ± 28`
+ * from 10²⁰ to 10²⁰ + 10⁶ (exact `√π/2` for both).
  *
  * @param monteCarloSamples the sample count the caller would spend on the
  * fallback — the floor is `1/√n` relative, so a smaller budget accepts a looser
@@ -2505,6 +2514,38 @@ function adaptiveFinite(
     )
       site = p;
   }
+  // The error that the rounding of the positions to the doubles makes: the
+  // whole error of a panel at most `ROUNDED_PANEL_ULPS` doubles wide, and
+  // the rounding of the nodes (`positionShift`) of the other panels. When it
+  // is larger than its tolerance and than the other errors, the result is
+  // kept against Monte Carlo (`roundedPositions`), whose random samples are
+  // doubles too and whose standard error does not show this error. For
+  // `e^(−(x − 10²⁰)²)` on `[10²⁰, 10²⁰ + 10⁶]`, where the doubles are 16,384
+  // apart, the result is `16384 ± 16384`, from a panel one double wide, and
+  // Monte Carlo gave `8143 ± 28` (exact `√π/2`).
+  // The loop also bisects panels to a few doubles next to a tail that it
+  // could not resolve (`unresolved`, `slowTail`): their error is that of
+  // the tail, not a rounding, and the result is not marked. Next to a
+  // singular point inside the interval, `quadrature` reads the flag only
+  // with the singular-endpoint analysis, which splits the interval there.
+  // The tolerance is relative only: with the absolute tolerance `atol`, the
+  // witness above times 10⁻²⁰ (a rounding of about `1.6e-16`) was not marked.
+  let rounding = 0;
+  for (const p of panels) {
+    const narrow =
+      p.b - p.a <=
+      ROUNDED_PANEL_ULPS * ulpOf(Math.max(Math.abs(p.a), Math.abs(p.b)));
+    rounding += narrow ? p.error : (p.positionError ?? 0);
+  }
+  const roundedPositions =
+    badPanels === 0 &&
+    !divergent &&
+    !unresolved &&
+    !slowTail &&
+    Number.isFinite(totalValue) &&
+    Number.isFinite(totalError) &&
+    rounding > rtol * Math.max(Math.abs(totalValue), totalMagnitude) &&
+    rounding >= totalError - rounding;
   return {
     estimate: totalValue,
     error: valueMissing ? Number.POSITIVE_INFINITY : totalError,
@@ -2512,6 +2553,7 @@ function adaptiveFinite(
     divergent,
     unresolved,
     ...(slowTail ? { slowTail: true as const } : {}),
+    ...(roundedPositions ? { roundedPositions: true as const } : {}),
     magnitude: Math.max(totalMagnitude, 0),
     ...(site === undefined ? {} : { interiorSite: { a: site.a, b: site.b } }),
     ...corners,
@@ -3120,10 +3162,16 @@ type AdaptiveQuadratureResult = {
    * must not sample the integrand (Monte Carlo), whose mean is then also
    * `NaN`. See `GaussKronrodOutcome` in `endpoint-quadrature.ts`. */
   nanRegion?: true;
-  /** Set on a semi-infinite interval when the area that the rounding of the
-   * samples' positions to the doubles can move (`staircaseError`), which is
-   * in `error`, is larger than the tolerance and than the other errors of
-   * the result. A caller keeps this result
+  /** Set when the area that the rounding of the samples' positions to the
+   * doubles can move, which is in `error`, is larger than the tolerance and
+   * than the other errors of the result: on a semi-infinite interval, the
+   * area of the staircase of the samples (`staircaseError`); on a finite
+   * interval, the whole error of the panels at most `ROUNDED_PANEL_ULPS`
+   * doubles wide and the rounding of the nodes of the other panels
+   * (`positionShift`), also for the parts of a split interval whose errors
+   * are most of the error (`combineHalves`). Not set with `singularCorner`,
+   * nor on a finite interval with a singular point inside that no split
+   * examined (`interiorSite`). A caller keeps this result
    * against Monte Carlo (`quadratureBeatsMonteCarlo`): the random samples
    * are doubles too, and their standard error does not show that area. */
   roundedPositions?: true;
@@ -3184,8 +3232,19 @@ function combineHalves(
     !converged &&
     (left.converged || left.extrapolated === true) &&
     (right.converged || right.extrapolated === true);
+  // The halves whose error is mostly a rounding of the positions
+  // (`roundedPositions`) make the whole result one when their errors are at
+  // least the error of the other half, as in `adaptiveFinite`: otherwise
+  // Monte Carlo can still improve the other half.
+  const roundedError =
+    (left.roundedPositions === true ? left.error : 0) +
+    (right.roundedPositions === true ? right.error : 0);
+  const rounded =
+    !divergent && roundedError > 0 && roundedError >= error - roundedError
+      ? { roundedPositions: true as const }
+      : {};
   if (extrapolated)
-    return { estimate, error, converged, divergent, extrapolated };
+    return { estimate, error, converged, divergent, extrapolated, ...rounded };
   // A half with a singular corner that was not resolved makes the whole
   // result one (see `QuadratureResult`, `endpoint-quadrature.ts`).
   if (
@@ -3194,7 +3253,7 @@ function combineHalves(
     (left.singularCorner === true || right.singularCorner === true)
   )
     return { estimate, error, converged, divergent, singularCorner: true };
-  return { estimate, error, converged, divergent };
+  return { estimate, error, converged, divergent, ...rounded };
 }
 
 /**
@@ -3994,8 +4053,20 @@ function quadrature(
                 roundoff <= rtol * Math.max(Math.abs(q.estimate), r.magnitude),
             }
           : q;
+      // The rounding of the nodes is most of the error of the adaptive loop
+      // (`roundedPositions`): the result keeps the flag, unless it is
+      // divergent or has a singular corner that the endpoint analysis could
+      // not resolve, whose error is not a rounding.
+      const withRounding = <
+        T extends { divergent: boolean; singularCorner?: true },
+      >(
+        q: T
+      ): T & { roundedPositions?: true } =>
+        r.roundedPositions === true && !q.divergent && q.singularCorner !== true
+          ? { ...q, roundedPositions: true as const }
+          : q;
       if (options?.singularEndpoints === true) {
-        const whole = floored(
+        const unmarked = floored(
           resolveSingularEndpoints(g, lo, hi, r, {
             rtol,
             atol,
@@ -4003,6 +4074,7 @@ function quadrature(
             deadline,
           })
         );
+        const whole = withRounding(unmarked);
         // The refinement went deep at a point inside the interval (see
         // `INTERIOR_SITE_DEPTH`): the interval is split there, so that the
         // singularity is at an endpoint of each half, where the endpoint
@@ -4015,8 +4087,13 @@ function quadrature(
         // extrapolated is not kept against the split: its extrapolation
         // corrects the endpoints, not the site inside the interval.
         const splits = options.interiorSplits ?? MAX_INTERIOR_SPLITS;
-        if (whole.divergent || r.interiorSite === undefined || splits <= 0)
-          return whole;
+        if (whole.divergent || r.interiorSite === undefined) return whole;
+        // No split is left: nothing tells a singular point at the site from a
+        // staircase of the doubles, and the result is not marked
+        // `roundedPositions`. With the mark, `|x − 1.3|^(−0.9)` on `[1, 2]`
+        // with no split was `18.034 ± 0.054`, kept against Monte Carlo, for
+        // an exact `18.516`.
+        if (splits <= 0) return unmarked;
         const s = interiorSingularPoint(g, lo, hi, r.interiorSite);
         if (s === undefined) return whole;
         // The refinement also goes deep at a jump, and the search then finds
@@ -4085,7 +4162,13 @@ function quadrature(
       // Without the extrapolation of the shells, shells that decrease as a
       // power of the depth with an exponent near 1 (`slowTail`) give no
       // value and no sign (`undecided`).
-      return floored({
+      // A result with a deep panel inside the interval (`interiorSite`) is
+      // not marked `roundedPositions`: without the singular-endpoint
+      // analysis, nothing tells a singular point there from a staircase,
+      // and `|x − 1.3|^(−0.9)` on `[1, 2]` gave `18.034 ± 0.054`, with the
+      // narrow panels next to 1.3 counted as a rounding, for an exact
+      // `18.516`.
+      const plain = floored({
         estimate: r.estimate,
         error: r.error,
         converged: r.converged,
@@ -4094,6 +4177,7 @@ function quadrature(
           ? { undecided: true as const }
           : {}),
       });
+      return r.interiorSite !== undefined ? plain : withRounding(plain);
     });
   } finally {
     activeQuadratures--;

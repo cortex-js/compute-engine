@@ -494,6 +494,15 @@
   element keeps its type: `At(Abs(u), 1)` was `unknown` and is now
   `nan | real<0..> | signed_infinity`. The values do not change.
 
+- **The error of a numeric integral over a short interval next to a very
+  large number includes the rounding of `x`** (CE-3311). Next to 10²⁰ the
+  doubles are 16,384 apart. The value of
+  `\int_{10^{20}}^{10^{20}+10^6} e^{-(x-10^{20})^2} dx` with `.N()` was
+  `8143 ± 28` from random samples, for an exact `√π/2`. It is now
+  `16000 ± 16000`: the value is still wrong, but its error includes it.
+  From 10¹⁵ to 10¹⁵ + 50, `e^{-(x-10^{15})}` gives `1.01 ± 0.13` in place
+  of `1.0019 ± 0.0016`, for an exact `1`.
+
 - **The error of a numeric integral from a very large bound includes the
   rounding of `x`** (CE-3049). Next to 10²⁰ the doubles are 16,384 apart, so
   the integrand is sampled only at those doubles. The value of
