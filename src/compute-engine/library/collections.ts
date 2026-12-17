@@ -24945,7 +24945,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       'Make a new mutable array from the elements of a finite collection, or from the cells of an array, in order.',
       'The second operand is a string that names the type of the cells, such as `"integer<0..255>"`. Without it, the cell type is the element type that a variable initialized with the collection takes (`number` for a list of numbers, `any` for an empty list), or the cell type of an array.',
       'Machine cells hold integers with two finite bounds within `-2147483648..2147483647` (`"integer<0..255>"`, `"integer<-1..1>"`), `"real"`, a tuple of four integers within `0..255`, or `"color"`. Other cell types store one expression per cell.',
-      'JavaScript compiles machine cells. It also accepts `"integer"` without bounds when compiled code makes the array from a list of integers or a repeated integer. Arithmetic still uses JavaScript numbers. For an array input, give a range such as `"integer<-1..1>"` for steps of -1, 0 and 1.',
+      'JavaScript compiles machine cells. It also accepts `"integer"` without bounds for a named array captured from the engine or a local array made from a list of integers or a repeated integer. Reading a symbolic integer cell throws. Arithmetic uses JavaScript numbers. For an array parameter, give a range such as `"integer<-1..1>"` for steps of -1, 0 and 1.',
       'Each evaluation makes a new array. A source whose length is not finite or not known leaves the expression unevaluated.',
     ],
     complexity: 8200,

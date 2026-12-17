@@ -2,6 +2,12 @@
 
 ### Behavior Changes
 
+- **JavaScript can use named integer tables and update numeric tuples
+  in loops.** Compiled functions read the current cells of a captured
+  `array<integer>`. A local initialized with a numeric tuple can take
+  another tuple of the same length. `FromDigits` preserves an integer
+  result when the digits and base are integers.
+
 - **JavaScript compiles more searches, sorts and string comparisons.**
   A comparator can sort numeric tuples such as distance and row number.
   Integer searches can use a local list of counts and its maximum.

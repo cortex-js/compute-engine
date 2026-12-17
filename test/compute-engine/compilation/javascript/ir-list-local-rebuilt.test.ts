@@ -8,15 +8,15 @@
  * `out = [...take(out, i), c, ...drop(out, i)]` in `generations`.
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
-import type { Expression } from '../../../../src/compute-engine/global-types';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
 import {
   isFunction,
   isNumber,
   isSymbol,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 type Result = { success: boolean; run: (inputs: object) => unknown };
 
@@ -351,13 +351,34 @@ describe('A list local written whole (CE-1481)', () => {
       'function f(n: integer) { let L = []; for k in 1..n { L = [...L, k/2] }; L }',
       ['f', 4]
     );
-    // A point written whole.
-    expect(
-      declines('function f(n: integer) { let p = (1, 2); p = (n, 3); p }', [
-        'f',
-        4,
-      ])
-    ).toMatch(/a list local written whole/);
+  });
+});
+
+describe('A numeric tuple local written whole', () => {
+  test('a point keeps its length, including across a conditional loop update', () => {
+    agrees('function f(n: integer) { let p = (1, 2); p = (n, 3); p }', ['f', 4]);
+    const source = `function best(n: integer) {
+      let p = (0, 0)
+      for k in 1..n {
+        if k % 3 > p[1] { p = (k % 3, k) }
+      }
+      p
+    }`;
+    agrees(source, ['best', 0]);
+    agrees(source, ['best', 5]);
+  });
+
+  test('a real coordinate widens the point carried by the loop', () => {
+    agrees(
+      'function f(n: integer) { let p = (0, 0); for k in 1..n { p = (p[2], k/2) }; p }',
+      ['f', 3]
+    );
+  });
+
+  test('a list or a tuple of another length cannot replace the pair', () => {
+    const source = 'function f(x) { let p = (1, 2); p = x; p }';
+    for (const rhs of [['List', 1, 2], ['List'], ['Tuple', 1, 2, 3]])
+      expect(declines(source, ['f', rhs])).toMatch(/written to a tuple local/);
   });
 });
 

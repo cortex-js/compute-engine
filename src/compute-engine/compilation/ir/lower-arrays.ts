@@ -1,6 +1,6 @@
 /**
  * The lowering of the mutable arrays of the engine (`array<T>`, a
- * `BoxedArray`) on JavaScript, for machine cells and local integer tables
+ * `BoxedArray`) on JavaScript, for machine cells and local or captured integer tables
  * (`docs/plans/2026-11-25-mutable-arrays-spec.md`, section 10).
  *
  * An array is a value of the lane `array` and the shape `[]`, whose IR type
@@ -330,6 +330,18 @@ export function arrayLowering(
     return cells;
   };
 
+  // Boxed integer reads check the cell at each access. A name can hold
+  // another array on the next call, and a host can replace a cell.
+  const integerCells = (): ArrayCells => {
+    used = true;
+    return { cell: 'integer', type: 'integer', lane: 'integer' };
+  };
+
+  const namedCells = (e: Expression, t: Type): ArrayCells =>
+    javascript && arrayCellType(t) === 'integer'
+      ? integerCells()
+      : cellsOf(e, t)!;
+
   /** On GLSL, where an integer is exact within 2^24, integer cells whose
    *  declared range is wider decline. */
   const exact = (e: Expression, cells: ArrayCells): void => {
@@ -641,6 +653,7 @@ export function arrayLowering(
     heldValue,
 
     cellsOf,
+    namedCells,
 
     /** The input of the entry that holds the array of the name `name` at
      *  each call (`ArrayUse.names`), read from the definition `definition`
@@ -654,7 +667,7 @@ export function arrayLowering(
       heldValue(e, name);
       const known = inputs.get(name);
       if (known !== undefined) return known.v;
-      const cells = cellsOf(e, value.type.type)!;
+      const cells = namedCells(e, value.type.type);
       const v = b.param(name, arrayType(cells));
       const binding: Binding = { v, role: 'index' };
       cx.frames[0].names.set(name, binding);
@@ -859,9 +872,6 @@ export function arrayLowering(
      *  a list of numbers that the code holds, a `Repeat(v, n)` or an array. */
     from: (e: Fn, after?: () => void): V => {
       readOnly(e, 'ArrayFrom (a construction)');
-      // Only a construction in this program proves the source of every
-      // integer cell. Inputs and names of type array<integer> can hold
-      // symbolic expressions, so cellsOf() still declines them.
       const boxed =
         javascript &&
         e.nops === 2 &&
@@ -869,9 +879,8 @@ export function arrayLowering(
         e.ops[1].string === 'integer' &&
         arrayCellType(e.type.type) === 'integer';
       const cells: ArrayCells | undefined = boxed
-        ? { cell: 'integer', type: 'integer', lane: 'integer' }
+        ? integerCells()
         : cellsOf(e, e.type.type);
-      if (boxed) used = true;
       if (cells === undefined)
         decline(
           e,
