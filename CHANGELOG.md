@@ -551,6 +551,14 @@
   each entry, and now gives `[[7,10],[15,22]]`, as `A^2` does. `A * [1, 10]`
   gave `[[1,2],[30,40]]` and now gives `[21,43]`.
 
+- **A field of an object keeps the list that was assigned to it** (CE-3344). An
+  assignment to a field stored a comprehension, `map` or `filter` unevaluated,
+  so the field changed with the variables that it reads. With `u.b = [5, 6]`,
+  after `s.b = [u.b[i] + 1 for i in 1..2]` and `u.b = [100, 200]`, `s.b` gave
+  `[101,201]` and now gives `[6,7]`, as a variable does. A field computed from
+  itself, `t.b = [t.b[i] + 1 for i in 1..2]`, gave an internal error. The same
+  holds for a write to a property of a protocol.
+
 - **A list whose rows are ranges or calls is a matrix in a power** (CE-3377).
   `[1..2, 3..4]^2` gave `[[1,4],[9,16]]`, the square of each entry, and now
   gives `[[7,10],[15,22]]`, the matrix power. So does a matrix written with rows

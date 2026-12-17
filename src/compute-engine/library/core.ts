@@ -17895,7 +17895,7 @@ function* assignSteps(
         qualifiedProtocolRecord(ce, parts.protocol, parts.name)
       );
     if (refused !== undefined) return refused;
-    const rhs = yield op2;
+    const rhs = assignedValue(ce, yield op2);
     if (!rhs.isValid) return rhs;
     // The write itself is the four-operand operator, applied to operands
     // that are already evaluated — so nothing fires twice — and it owns
@@ -17939,7 +17939,9 @@ function* assignSteps(
     // (`undefined`) costs the RHS nothing and leaves the protocol route below
     // to evaluate it exactly once itself.
     const target = objectFieldStoreTarget(op1, receiver);
-    if (target !== undefined) return storeObjectField(ce, target, yield op2);
+    // The field stores a snapshot (`assignedValue`), as a variable does.
+    if (target !== undefined)
+      return storeObjectField(ce, target, assignedValue(ce, yield op2));
 
     // REFUSE BEFORE EVALUATING THE VALUE where the refusal is already
     // certain. The store route has declined, so the only remaining
@@ -17978,7 +17980,7 @@ function* assignSteps(
     // property), and the false refusal it produced was DISCARDED in
     // statement position — a silent no-op write, diverging from the
     // compiled tier, which performs it.
-    const rhs = yield op2;
+    const rhs = assignedValue(ce, yield op2);
     if (!rhs.isValid) return rhs;
     if (fieldName !== undefined && receiver !== undefined) {
       const set = protocolPropertyStore(ce, receiver, fieldName, rhs, {

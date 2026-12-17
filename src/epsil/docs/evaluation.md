@@ -399,6 +399,17 @@ xs = filter(xs, c => c > 2)
 // ➔ ([3], [2, 3])
 ```
 
+A field of an object stores a snapshot in the same way, so a field can be
+computed from its own elements:
+
+```epsil
+type Counter = object{counts: list<integer>}
+let c = Counter(counts: [1, 2])
+c.counts = [n + 1 for n in c.counts]
+c.counts
+// ➔ [2, 3]
+```
+
 Two lazy collections stay lazy when they are assigned: one with no last
 element (`filter(1..oo, p)`), which cannot be listed, and one that reads no
 variable and has no effect (`map(f, 1..1000000)`), which nothing can
