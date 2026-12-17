@@ -272,6 +272,15 @@
 
 ### New Features
 
+- **`BitLength(n)` gives the number of bits of an integer `n`** (CE-3370), in
+  Epsil `bitLength`: `bitLength(255)` is `8`, `bitLength(256)` is `9`,
+  `bitLength(2^100)` is `101` and `bitLength(0)` is `0`. The count is exact for
+  an integer of any size. A negative `n` gives the bit length of `bitNot(n)`,
+  the bits of its two's complement without the sign: `bitLength(-8)` is `3`.
+  It applies to each element of a list, and compiles to JavaScript, also in
+  the `bigint` mode. Before, a program wrote `length(integerDigits(n, 2))`,
+  which builds the list of the digits and gives `1` for `0`.
+
 - **`BitGet(n, k)` reads the bit `k` of an integer `n`** (CE-3368), in Epsil
   `bitGet`. The result is the integer 0 or 1, and bit 0 is the least
   significant bit (an index of a list starts at 1, this one at 0):

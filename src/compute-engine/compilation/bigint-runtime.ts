@@ -173,6 +173,14 @@ export function bbitGet(a: bigint, k: bigint): bigint {
   return (a >> k) & 1n;
 }
 
+/**
+ * `BitLength(a)`: the number of bits of `a`, 0 for `0n`; of a negative `a`,
+ * the number of bits of `~a`, its two's complement without the sign bit.
+ */
+export function bbitLength(a: bigint): bigint {
+  return BigInt(bitLength(a < 0n ? ~a : a));
+}
+
 /** `⌊a · 2^left⌋`; the error past the size limit names the operator
  *  `name` and its operands `a` and `k`. */
 function shift(name: string, a: bigint, k: bigint, left: bigint): bigint {
@@ -384,6 +392,7 @@ export const BIGINT_HELPERS = {
   bshiftLeft,
   bshiftRight,
   bbitGet,
+  bbitLength,
   babs,
   bsign,
   bmin,

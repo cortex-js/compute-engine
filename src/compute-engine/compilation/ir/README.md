@@ -1291,7 +1291,8 @@ is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 (`bpow`), `Factorial` (`bfactorial`), `Binomial`, `Choose`, `GCD`, `LCM`
 (`bbinomial`, `bgcd`, `blcm`, rows of the integer lane only), `BitAnd`, `BitOr`,
 `BitXor`, `BitNot` (the `bigint` operators), `BitShiftLeft`, `BitShiftRight`,
-`BitGet` (`bshiftLeft`, `bshiftRight`, `bbitGet`), the comparisons, `And`, `Or`,
+`BitGet`, `BitLength` (`bshiftLeft`, `bshiftRight`, `bbitGet`, `bbitLength`), the
+comparisons, `And`, `Or`,
 `Not`, `If`,
 `Which`, `Block`, `Sum` and `Product` with integer bounds, `List`, `Range`,
 `Length`, `At` (`bat`), `Sort` (`bsort`), `Map`, `Filter`, `Reduce`, `ReplaceAt`

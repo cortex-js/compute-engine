@@ -179,7 +179,7 @@ import {
   type DeadlineFrame,
 } from '../../common/interruptible.js';
 import { CapabilityDeniedError } from '../effects-registry.js';
-import { BIGINT_HELPERS } from './bigint-runtime.js';
+import { BIGINT_HELPERS, bbitLength } from './bigint-runtime.js';
 import { MATRIX_HELPERS } from './matrix-runtime.js';
 import { TEXT_HELPERS } from './text-runtime.js';
 import {
@@ -1778,6 +1778,13 @@ export const REAL_FUNCTIONS = Object.freeze({
     if (!(k >= 0)) return NaN;
     const r = bitShiftLeft(a, -k);
     return r - 2 * Math.floor(r / 2);
+  },
+  // `BitLength(a)`: the number of bits of `a`, or of `~a` when `a` is
+  // negative; exact for every integer that a double holds.
+  bitlength: (a: number): number => {
+    if ((a | 0) === a) return 32 - Math.clz32(a < 0 ? ~a : a);
+    if (!Number.isInteger(a)) return NaN;
+    return Number(bbitLength(BigInt(a)));
   },
   // The library's special functions and steps, by the kernels of the
   // interpreter. Where the interpreter's value of real operands is not real

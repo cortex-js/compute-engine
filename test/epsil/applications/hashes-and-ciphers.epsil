@@ -74,7 +74,7 @@ check("hex round trip", hexOfBytes(bytesOfHex("00ff10a5")), "00ff10a5")
 
 /// The integer k-th root of n, by Newton's method on integers.
 function iroot(n: integer, k: integer) -> integer {
-  let x = 2^(ceil(length(integerDigits(n, 2)) / k))
+  let x = 2^(ceil(bitLength(n) / k))
   let y = floor(((k - 1) * x + floor(n / x^(k - 1))) / k)
   while y < x {
     x = y

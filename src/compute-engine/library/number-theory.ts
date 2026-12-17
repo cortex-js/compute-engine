@@ -8,6 +8,7 @@ import type {
   SymbolDefinitions,
 } from '../global-types.js';
 import { shiftBits } from '../numerics/bigint.js';
+import { bitLength } from '../../big-decimal/utils.js';
 import { asRational, toBigint } from '../boxed-expression/numerics.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { dividesByForm } from '../boxed-expression/operand-facts.js';
@@ -1938,6 +1939,32 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         if (k < 0n)
           return ce.error('expected-non-negative-integer', ops[1].toString());
         return ce.number((n >> k) & 1n);
+      }),
+    },
+
+    BitLength: {
+      description:
+        'Return the number of bits of the integer `n`: the smallest `b ≥ 0` with `n < 2^b`, so 0 for 0. A negative `n` gives `BitLength(BitNot(n))`, the number of bits of its two’s complement without the sign bit: `BitLength(-8)` is 3.',
+      keywords: ['bitwise', 'binary', 'bit', 'length', 'digit'],
+      signature: '(broadcastable<integer>) -> integer<0..>',
+      parameters: [
+        {
+          description:
+            'The integer whose bits are counted; a negative one is read in two’s complement.',
+          sample: '255',
+        },
+      ],
+      examples: [
+        'BitLength(255)  // 8',
+        'BitLength(256)  // 9',
+        'BitLength(0)  // 0',
+        'BitLength(-8)  // 3',
+      ],
+      evaluate: floatResultIfFloatOperand((ops, { engine: ce }) => {
+        const values = integerOperands(ops);
+        if (values === undefined) return undefined;
+        const n = values[0];
+        return ce.number(bitLength(n < 0n ? ~n : n));
       }),
     },
 

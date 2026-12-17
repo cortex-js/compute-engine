@@ -3095,16 +3095,18 @@ at `n = 25` is `NaN` where the interpreter gives `7`. The interval target
 calls the integer `gcd` and `lcm`, with no such test: its value is the
 value of the double. A closed node keeps the interpreter's value
 (`Mod(2^60 + 1, 3)` is `2`). The remedy for the host is the `bigint` mode.
-`BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight` and
-`BitGet` on the JavaScript target compute on the integer that the double
-holds, in two's complement, with no guard either: an operand of 32 bits takes
-the native operator, a larger one the `bigint` operator, so
+`BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
+`BitGet` and `BitLength` on the JavaScript target compute on the integer that
+the double holds, in two's complement, with no guard either: an operand of 32
+bits takes the native operator, a larger one the `bigint` operator, so
 `BitAnd(2^40 + 7, 6)` is `6`, not cut to 32 bits; a result past 2^53 is
 rounded to a double, and a shift to the left past the doubles is `±∞`. A
 real operand (a local of no stated type that a loop writes) that is not an
 integer gives `NaN`. `BitGet(n, k)` is the parity of `⌊n / 2^k⌋`, which is
 exact for every integer that a double holds; a negative index, an error of
 the interpreter, gives `NaN`, and throws a `RangeError` in the `bigint` mode.
+`BitLength` is exact for every integer that a double holds: it counts the
+bits of the double's integer, not of a logarithm.
 
 `IsPrime`, `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Totient`, `Sigma0`,
 `Divisors` and `PrimeFactors` read the factors of their operand, and
@@ -3795,7 +3797,7 @@ arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Abs`,
 `Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` with an exponent proved
 nonnegative, `(-1)^j` of any integer `j`, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
 `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
-`BitGet`),
+`BitGet`, `BitLength`),
 the comparisons (also a chain, `0 < n < m`), `And`, `Or`, `Not`, `If` with
 an else, `Which` with a `True` clause, `Block`, `Sum` and `Product` with
 integer bounds, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,
