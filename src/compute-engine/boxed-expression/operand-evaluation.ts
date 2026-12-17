@@ -81,3 +81,21 @@ export function requestedVariables(
     return { variables: value.ops };
   return { error: spec.engine.error('incompatible-type', value.toString()) };
 }
+
+/** A pending formula has no binder scope yet. Its continuation creates a
+ * fresh one after the caller has supplied the formula and variable names. */
+type BindFormula = (ops: readonly Expression[]) => Expression;
+const pending = new WeakMap<Expression, BindFormula>();
+
+export function deferFormula(call: Expression, bind: BindFormula): Expression {
+  pending.set(call, bind);
+  return call;
+}
+
+export function pendingFormula(expr: Expression): boolean {
+  return pending.has(expr);
+}
+
+export function formulaBinder(expr: Expression): BindFormula | undefined {
+  return pending.get(expr);
+}

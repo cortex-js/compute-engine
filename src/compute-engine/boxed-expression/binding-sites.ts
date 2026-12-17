@@ -1,3 +1,4 @@
+import { isForcedOperand, pendingFormula } from './operand-evaluation.js';
 import type { Type, TypeString } from '../../common/type/types.js';
 import type {
   BoxedOperatorDefinition,
@@ -926,7 +927,8 @@ export function declaredBinders(
   }
   return visibleFrom.size === 0
     ? undefined
-    : { visibleFrom, boundAt, firstClause, clauseLocal };
+    : { visibleFrom, boundAt, firstClause, clauseLocal,
+        scopeEnd: expr.operator === 'Series' ? 2 : undefined };
 }
 
 /**
@@ -994,7 +996,8 @@ const matchCaseCaptures = new WeakMap<Expression, readonly string[]>();
  * written reads that type from definitions (`limitFormulaIsNumeric()`).
  */
 function heldLimitVariable(expr: Expression): string | undefined {
-  if (!isFunction(expr, 'Limit') || expr.isCanonical) return undefined;
+  if (!isFunction(expr, 'Limit') || (expr.isCanonical && !pendingFormula(expr)))
+    return undefined;
   const [f, second] = expr.ops;
   if (f === undefined || isFunction(f, 'Function')) return undefined;
   const count = expr.ops.length;
@@ -1289,7 +1292,8 @@ export function implicitFormulaVariables(
 ): ReadonlySet<string> | undefined {
   if (isFunction(expr, 'Integrate'))
     return implicitIntegralVariables(expr, candidatesOf);
-  const name = implicitLimitVariable(expr, candidatesOf ?? implicitVariableCandidates);
+  const name = implicitLimitVariable(expr, candidatesOf ?? (expr.operator === 'Limit'
+    ? implicitVariableCandidatesAsWritten : implicitVariableCandidates));
   return name === undefined ? undefined : new Set([name]);
 }
 
@@ -1337,7 +1341,8 @@ function implicitFormulaChoice(expr: Expression):
     const limits = implicit.limits.filter((l) => l !== undefined);
     return { names: implicit.names.slice(0, limits.length), limits };
   }
-  const name = implicitLimitVariable(expr, implicitVariableCandidates);
+  const name = implicitLimitVariable(expr, expr.operator === 'Limit'
+    ? implicitVariableCandidatesAsWritten : implicitVariableCandidates);
   return name === undefined ? undefined : { names: [name] };
 }
 
@@ -1452,7 +1457,7 @@ function implicitLimitVariable(
 ): string | undefined {
   if (
     !isFunction(expr) ||
-    expr.isCanonical ||
+    (expr.isCanonical && !pendingFormula(expr)) ||
     !IMPLICIT_LIMIT_OPERATORS.has(expr.operator)
   )
     return undefined;
@@ -1473,7 +1478,8 @@ function implicitLimitVariable(
     if (inner === undefined) return undefined;
     f = inner;
   }
-  if (isSymbol(f) || isFunction(f, 'Function')) return undefined;
+  if (isFunction(f, 'Function') || (isSymbol(f) && expr.operator !== 'Limit'))
+    return undefined;
   // An operand that denotes a function (`Derivative(Sin, n)`) is kept by the
   // canonical form as a function value, which binds no symbol of it
   // (`canonicalFunctionLiteral()`). It is recognized from its operator, as
@@ -1481,12 +1487,11 @@ function implicitLimitVariable(
   // nothing here either.
   if (FUNCTION_VALUED_OPERATORS.has(f.operator)) return undefined;
   if (expr.operator === 'Limit') {
-    if (expr.nops === 2 && isFunction(second, 'To') && isSymbol(second.op1))
-      return undefined;
+    if (expr.nops === 2 && isFunction(second, 'To') &&
+        (isSymbol(second.op1) || isForcedOperand(second.op1))) return undefined;
     if (
       (expr.nops === 3 || expr.nops === 4) &&
-      isSymbol(second) &&
-      !isConstantSymbol(second)
+      (isForcedOperand(second) || (isSymbol(second) && !isConstantSymbol(second)))
     )
       return undefined;
   }

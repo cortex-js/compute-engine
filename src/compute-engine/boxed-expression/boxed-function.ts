@@ -3,7 +3,7 @@ import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
 import { typeWithFacts } from './constraint-subject.js';
 import { sameTypeTextBindings } from './type-value-bindings.js';
-import { valueIsHidden } from './hidden-values.js';
+import { hiddenValuesKey, valueIsHidden } from './hidden-values.js';
 import { modHookAnswer } from './evaluate-mod.js';
 import { programSourceOrder } from '../statement-position.js';
 import { provedAbsentDomainOf } from './proved-absent-domain.js';
@@ -6092,7 +6092,9 @@ export class BoxedFunction
             ? delegateEvaluation(engine, () => canonical.evaluate(options))
             : // An application of a host operator that does not state its
               // purity is never kept (`_isUncachedHostOperator`).
-              !uncachedHost &&
+              // A value shield changes which assignments can be read
+              // without advancing the version used by the per-node memo.
+              !uncachedHost && hiddenValuesKey() === undefined &&
                 (this._isMemoizableLazyCollection(options, true) ||
                   this._isMemoizableInertEvaluation(options))
               ? this._memoizedLazyCollectionValue(options, takeProbeGuard())
@@ -7562,7 +7564,7 @@ export class BoxedFunction
       // An application of a host operator that does not state its purity is
       // never kept (`_isUncachedHostOperator`).
       memoizable =
-        !this._isUncachedHostOperator(true) &&
+        !this._isUncachedHostOperator(true) && hiddenValuesKey() === undefined &&
         this._isMemoizableLazyCollection(options, true);
       // Begun before the finiteness read of the eligibility test, when the
       // test reads it: see `_isMemoizableLazyCollection`.

@@ -37,14 +37,15 @@ describe('A formula that reads a symbol that holds a formula', () => {
 
   test('Limit with no variable written', () => {
     const ce = engineWithG();
-    // sin(x)/x → 1 as x → 0. With the variable `G`, the limit was 0.
+    // The written G comes before x. Reading G explicitly gives sin(x)/x.
     const limit = ce.expr(['Limit', ['Divide', 'G', 'x'], 0]);
     expect(limit.json).toEqual([
       'Limit',
-      ['Function', ['Block', ['Divide', 'G', 'x']], 'x'],
+      ['Function', ['Block', ['Divide', 'G', 'x']], 'G'],
       0,
     ]);
-    expect(limit.evaluate().re).toBe(1);
+    expect(limit.evaluate().re).toBe(0);
+    expect(ce.expr(['Limit', ['Divide', ['Evaluate', 'G'], 'x'], 0]).evaluate().re).toBe(1);
   });
 
   test('definite integral with no variable written', () => {
@@ -84,7 +85,7 @@ describe('A formula that reads a symbol that holds a formula', () => {
     expect(ce.expr(['Series', ['Power', 'G', 2]]).json).toEqual([
       'Series',
       ['Power', 'G', 2],
-      'x',
+      'G',
       0,
       5,
     ]);

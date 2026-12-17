@@ -86,6 +86,7 @@ import { blockLocalWrittenOnce } from '../../boxed-expression/effects-inference.
 import { hasDefinedEffect } from '../../boxed-expression/effects-of.js';
 import {
   hasFormulaRequests,
+  isFormulaHead,
   pendingFormula,
 } from '../../boxed-expression/quotation.js';
 import { referenceTypeOf, referencesInForce } from '../references.js';
@@ -1016,7 +1017,7 @@ function lowerOnce(
     // would run escapes at compile time, possibly in a different scope.
     // Check nested formulas before an enclosing closed form can evaluate one.
     if (
-      (e.operator === 'D' || e.operator === 'Integrate') &&
+      isFormulaHead(e.operator) &&
       isFunction(e) && e.nops > 0 && isLibraryLowering(e as never, e.operator)
     ) {
       if (
@@ -1027,8 +1028,11 @@ function lowerOnce(
       // The symbolic operator itself can be pure while its quoted body
       // contains a draw. A numeric kernel would execute the quoted call.
       const body = isFunction(e.op1, 'Function') ? e.op1.op1 : e.op1;
-      if (body && hasDefinedEffect(body))
-        decline(e, e.operator === 'D' ? NO_CLOSED_FORM : 'an integrand with an effect');
+      if (body && hasDefinedEffect(body)) {
+        if (e.operator === 'D') decline(e, NO_CLOSED_FORM);
+        if (e.operator === 'Integrate') decline(e, 'an integrand with an effect');
+        decline(e, 'a symbolic formula with an effect');
+      }
     }
     const parts = isFunction(e) ? e.ops : isDictionary(e) ? e.values : [];
     parts.forEach((op, i) => {
@@ -3416,7 +3420,7 @@ function lowerOnce(
         ? wholeRows(answer, undefined, true)
         : value(answer, want);
     // A closed form is computed with the library's operators.
-    if ((e.operator === 'D' || e.operator === 'Integrate') && facts(e).answered)
+    if (isFormulaHead(e.operator) && facts(e).answered)
       decline(
         e,
         `\`${e.operator}\` of an operator that a compile handler lowers`

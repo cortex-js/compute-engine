@@ -308,9 +308,10 @@ let r = Rule(x, x + 1)
 // ➔ (Rule(x, 7 + 1), 64)
 ```
 
-`D` and `integrate` take the **formula as written**. A name in the formula
-stands for that symbol, even if it has a value. Use `evaluate` on just the
-part whose value you want. Here the first derivative keeps both symbols,
+`D`, `integrate`, `limit` and `series` take the **formula as written**.
+A name in the formula stands for that symbol, even if it has a value.
+Use `evaluate` on just the part whose value you want.
+Here the first derivative keeps both symbols,
 the second uses the value of the coefficient, and the third differentiates
 the number `75`.
 

@@ -28,14 +28,26 @@ integrate(2*x, (x, 1, 3))
 // ➔ 8
 ```
 
-`D` and `integrate` use the formula as written. If `p` holds a formula,
-use `evaluate(p)` to supply it. The bare name `p` is constant with respect
-to `x`.
+`D`, `integrate`, `limit` and `series` use the formula as written.
+If `p` holds a formula, use `evaluate(p)` to supply it. The bare name
+`p` is constant with respect to `x`.
 
 ```epsil
 let p = x^2
 (D(p, x), D(evaluate(p), x), integrate(p, x), integrate(evaluate(p), x))
 // ➔ (0, 2x, p * x, 1/3 * x^3)
+```
+
+The point a limit approaches, the center of a series and its order are
+values. The first argument remains a formula in each case.
+
+```epsil
+let p = x^2
+let a = 3
+let n = 2
+(limit(p, x, a), limit(evaluate(p), x, a),
+ series(p, x, 0, n), series(evaluate(p), x, 0, n))
+// ➔ (p, 9, p, x^2)
 ```
 
 When you omit the variable, `D` infers it from the formula after processing

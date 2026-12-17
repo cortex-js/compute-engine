@@ -2,7 +2,7 @@ import type { Expression, FunctionInterface } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { flatLimitsSpan } from './binding-sites.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
-import { isForcedOperand, quotationOperator } from './operand-evaluation.js';
+import { isForcedOperand, pendingFormula, quotationOperator } from './operand-evaluation.js';
 
 // A host-supplied quotation is data, even when its contents resemble source.
 const constructed = new WeakSet<Expression>();
@@ -57,6 +57,12 @@ export function isQuotedOperand(head: string, index: number): boolean {
 }
 
 type Call = Expression & FunctionInterface;
+export type FormulaHead = 'D' | 'Integrate' | 'Limit' | 'Series';
+
+export function isFormulaHead(head: string): head is FormulaHead {
+  return head === 'D' || head === 'Integrate' || head === 'Limit' || head === 'Series';
+}
+
 type Visit = (i: number) => boolean | 'bounds';
 
 /** A formula's name request belongs to its binder. An enclosing quotation
@@ -73,7 +79,7 @@ export function formulaPositions(head: string, ops: readonly Expression[]): Visi
 }
 
 function libraryPositions(call: Call, head: string, offset: number): Visit {
-  if (head !== 'D' && head !== 'Integrate')
+  if (!isFormulaHead(head))
     return (i) => i >= offset && !isQuotedOperand(head, i - offset);
   const visit = formulaPositions(head, offset ? call.ops.slice(offset) : call.ops);
   return offset ? (i) => visit(i - offset) : visit;
@@ -226,7 +232,7 @@ export function rewriteQuotedOperand(
   const head = quotationHeadAt(expr, index);
   if (!head) return undefined;
   if (constructed.has(expr)) return operand;
-  if (head === 'D' || head === 'Integrate') {
+  if (isFormulaHead(head)) {
     const qualified = expr.operator === 'Apply';
     // In an already prepared formula a splice can have inserted
     // literal escape syntax, which does not become a new request.
@@ -299,6 +305,14 @@ function quotationHeadAt(expr: Expression, index: number): string | undefined {
     case 'ReplaceAll':
       if (index !== offset) return undefined;
       break;
+    case 'Limit':
+    case 'Series': {
+      if (index === offset) break;
+      if (index !== offset + 1 || !isFunction(expr)) return undefined;
+      const ops = offset ? expr.ops.slice(offset) : expr.ops;
+      if (formulaSpecs(head, ops).next().done) return undefined;
+      break;
+    }
     case 'Integrate': {
       if (index === offset) break;
       if (!isFunction(expr)) return undefined;
@@ -322,26 +336,12 @@ function quotationHeadAt(expr: Expression, index: number): string | undefined {
   return offset === 1 || isLibraryOperator(expr) ? head : undefined;
 }
 
-/** A pending formula has no binder scope yet. Its continuation creates a
- * fresh one after the caller has supplied the formula and variable names. */
-type BindFormula = (ops: readonly Expression[]) => Expression;
-const pending = new WeakMap<Expression, BindFormula>();
-
-export function deferFormula(call: Expression, bind: BindFormula): Expression {
-  pending.set(call, bind);
-  return call;
-}
-
-export function pendingFormula(expr: Expression): boolean {
-  return pending.has(expr);
-}
-
-export function formulaBinder(expr: Expression): BindFormula | undefined {
-  return pending.get(expr);
-}
+export { deferFormula, formulaBinder, pendingFormula } from './operand-evaluation.js';
 
 export function isFormulaClause(head: string, spec: Expression): spec is Call {
   if (!isFunction(spec) || !spec.nops) return false;
+  if (head === 'Limit') return spec.operator === 'To';
+  if (head === 'Series') return false;
   return head === 'D'
     ? formulaOrder(spec) !== undefined
     : ['Limits', 'List', 'Tuple', 'Pair', 'Triple'].includes(spec.operator);
@@ -363,6 +363,25 @@ export function formulaOrder(spec: Expression): Expression | undefined {
 /** Skip the bounds of flat limits. Even an explicit Evaluate in a bound
  * supplies a value, never the name of another integration variable. */
 export function* formulaSpecs(head: string, ops: readonly Expression[]) {
+  if (head === 'Series') {
+    if (ops.length > 1) yield 1;
+    return;
+  }
+  if (head === 'Limit') {
+    const [body, spec] = ops;
+    if (isFunction(spec, 'To')) yield 1;
+    else if (ops.length >= 3 && !isFunction(body, 'Function') &&
+             (isSymbol(spec) || isForcedOperand(spec))) {
+      // A named function already determines its variable. Its point
+      // and direction are values, including a computed point.
+      const def = isSymbol(body) && body.engine.lookupDefinition(body.symbol);
+      if (def && ('operator' in def || def.value.type.matches('function'))) return;
+      const point = isSymbol(spec) && spec.engine.lookupDefinition(spec.symbol);
+      if (point && 'value' in point && point.value.isConstant) return;
+      yield 1;
+    }
+    return;
+  }
   for (let i = 1; i < ops.length; i++) {
     yield i;
     if (head === 'Integrate' && (isSymbol(ops[i]) || isForcedOperand(ops[i])))

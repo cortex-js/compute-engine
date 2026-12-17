@@ -49,7 +49,7 @@ describe('A lone symbol that holds a formula', () => {
   test('the value is read at evaluation: boxed before the assignment', () => {
     const ce = new ComputeEngine();
     const integral = ce.parse('\\int_0^1 \\operatorname{Evaluate}(G)');
-    const limit = ce.box(['Limit', 'G', 0]);
+    const limit = ce.box(['Limit', ['Evaluate', 'G'], 0]);
     const nd = ce.box(['ND', 'G', 1]);
     ce.assign('G', ce.parse('\\sin(x)'));
     expect(integral.N().re).toBeCloseTo(ONE_MINUS_COS_1, 12);
@@ -116,9 +116,10 @@ describe('A lone symbol that holds a formula', () => {
     // No value: the symbol is its own variable, ∫₀¹ u du.
     expect(ce.parse('\\int_0^1 u').N().re).toBeCloseTo(0.5, 12);
     expect(ce.parse('\\int u').evaluate().toString()).toBe('1/2 * u^2');
-    // A value with no candidate for the variable: a constant.
+    // A numeric assignment does not remove the written candidate.
     ce.assign('c', 5);
-    expect(ce.box(['Limit', 'c', 0]).N().re).toBe(5);
+    expect(ce.box(['Limit', 'c', 0]).N().re).toBe(0);
+    expect(ce.box(['Limit', ['Evaluate', 'c'], 0]).N().re).toBe(5);
   });
 
   test('a value that is a symbol is its own variable', () => {
@@ -154,7 +155,7 @@ describe('A lone symbol that holds a formula', () => {
     ce.assign('H', 5);
     // `G` does not hold a formula: it is not read as `H ↦ H`, but as the
     // constant 5.
-    expect(ce.box(['Limit', 'G', 0]).N().re).toBe(5);
+    expect(ce.box(['Limit', ['Evaluate', 'G'], 0]).N().re).toBe(5);
     expect(ce.box(['ND', 'G', 1]).evaluate().re).toBeCloseTo(0, 8);
 
     const ce2 = new ComputeEngine();

@@ -3,11 +3,14 @@ import { isLibraryOperator } from '../library-shadowing.js';
 import { flatLimitsSpan, parenthesizedTupleOperands } from './binding-sites.js';
 import { quotationOperator } from './operand-evaluation.js';
 import {
+  type FormulaHead,
   formulaNameRequest,
   formulaOrder,
+  formulaSpecs,
   isConstructedQuotation,
   isConstructedRule,
   isFormulaClause,
+  isFormulaHead,
   pendingFormula,
   quotationArgument,
   quotationRequests,
@@ -16,7 +19,7 @@ import { isFunction, isSymbol } from './type-guards.js';
 
 interface QuotationReads extends Iterable<Expression> {
   /** A symbolic formula also contributes mathematical free variables. */
-  readonly formula?: 'D' | 'Integrate';
+  readonly formula?: FormulaHead;
   /** A replacement can call these predicates in addition to producing them. */
   readonly predicates?: readonly Expression[];
   /** A computed rule can supply code that the analysis cannot inspect. */
@@ -40,8 +43,7 @@ export function activeQuotationOperands(
     head !== 'CanonicalForm' &&
     head !== 'Rule' &&
     head !== 'ReplaceAll' &&
-    head !== 'D' &&
-    head !== 'Integrate' &&
+    !isFormulaHead(head) &&
     head !== 'Apply'
   )
     return undefined;
@@ -70,7 +72,7 @@ export function activeQuotationOperands(
     return [quote, quotationArgument(quote)];
   }
   if (head === 'IsSame') return activeReads(expr.ops, start);
-  if (head === 'D' || head === 'Integrate') {
+  if (isFormulaHead(head)) {
     const pending = start !== 0 || !expr.isCanonical || pendingFormula(expr);
     return Object.assign(
       formulaReads(head, expr.ops, start, pending, reference !== undefined),
@@ -97,7 +99,7 @@ export function activeQuotationOperands(
  * Canonical calls that have already been prepared can contain literal escape
  * syntax from a splice. Only the original requests are active. */
 export function* formulaReads(
-  head: 'D' | 'Integrate',
+  head: FormulaHead,
   ops: readonly Expression[],
   start: number,
   pending: boolean,
@@ -105,6 +107,24 @@ export function* formulaReads(
 ): Iterable<Expression> {
   const body = ops[start];
   if (pending && body) yield* activeReads([body], 0);
+  if (head === 'Limit' || head === 'Series') {
+    // A point, direction or series order reads the caller even if it
+    // mentions the variable bound by the formula.
+    const args = start ? ops.slice(start) : ops;
+    const variable = formulaSpecs(head, args).next().value;
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i];
+      if (i !== variable) {
+        yield arg;
+        continue;
+      }
+      const request = pending ? formulaNameRequest(head, arg) : undefined;
+      if (isFunction(request)) yield quotationArgument(request);
+      if (head === 'Limit' && isFunction(arg, 'To') && arg.nops === 2)
+        yield arg.op2;
+    }
+    return;
+  }
   for (let i = start + 1; i < ops.length; i++) {
     const spec = ops[i];
     const request = pending ? formulaNameRequest(head, spec) : undefined;

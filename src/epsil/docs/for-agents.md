@@ -437,7 +437,7 @@ sort([3, 1, 4, 1, 5], (a, b) => a > b)
   once). The prefix holds every parameter; a `hold` marker on a parameter
   (`f(hold e, n) = …`) holds only that one, and the other arguments are
   evaluated and type-checked as in an ordinary function.
-- **`D` and `integrate` take the formula as written.**
+- **`D`, `integrate`, `limit` and `series` take the formula as written.**
   They return symbolic results even when coefficients or variables have
   assigned values. To use a stored formula, write `D(evaluate(expr), x)`
   or `integrate(evaluate(expr), x)`. For a quotation, use `ReleaseHold(expr)`
@@ -445,8 +445,7 @@ sort([3, 1, 4, 1, 5], (a, b) => a > b)
   A loop variable is a name too. To read the symbol it holds, write
   `[polynomialDegree(x^3 * y, Evaluate(v)) for v in [x, y]]` for `[3, 1]`.
   With bare `v` the result is `[0, 0]`.
-- **`series` reads a stored formula.** A sum or a
-  product binds its index only in the written expression.
+  A sum or a product binds its index only in the written expression.
 - **Interpolating a collection broadcasts**: `"{expr}"` with a list-valued
   `expr` maps the string over the elements, yielding a *list of strings*
   (`"n = {[1, 2]}"` → `["n = 1", "n = 2"]`), not one string containing the

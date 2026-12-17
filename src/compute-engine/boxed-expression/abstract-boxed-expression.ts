@@ -1,4 +1,5 @@
 import { activeQuotationOperands } from './quotation-operands.js';
+import type { FormulaHead } from './quotation.js';
 import { ruleWildcardNames } from './pattern-utils.js';
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { BigDecimal } from '../../big-decimal/index.js';
@@ -2114,7 +2115,7 @@ function collectReferences(
   refFns: Set<string>,
   memo: ReferencesMemo,
   mode: ReferenceMode,
-  qualifiedFormula?: 'D' | 'Integrate'
+  qualifiedFormula?: FormulaHead
 ): void {
   if (isSymbol(expr)) {
     const s = expr.symbol;
@@ -2390,16 +2391,17 @@ function collectReferences(
   const library = formula &&
     expr.engine._evalContextStack[0].lexicalScope.bindings.get(formula);
   const borrow = formula && library && expr.engine.lookupDefinition(formula) !== library;
-  // The selector can also ask for the implicit variable of a raw integral.
+  // The selector can also ask for the implicit variable of a raw formula.
   // Compute the candidates with the caller's definitions still in scope.
-  const candidates = borrow && qualifiedFormula === 'Integrate' && expr.nops
+  const asWritten = formula === 'Integrate' || formula === 'Limit';
+  const candidates = borrow && qualifiedFormula && asWritten && expr.nops
     ? implicitCandidatesInWalk(expr.op1, memo, mode, true)
     : undefined;
   const selector = () => ({
     sites: bindingSiteNames(expr) ?? rawClauseOrdering(expr),
     indefinite: integralPointVariables(expr),
     implicit: implicitFormulaVariables(expr, (body) =>
-      candidates ?? implicitCandidatesInWalk(body, memo, mode, expr.operator === 'Integrate')
+      candidates ?? implicitCandidatesInWalk(body, memo, mode, asWritten)
     ),
   });
   const { sites, indefinite, implicit } = borrow
@@ -2768,7 +2770,7 @@ function implicitCandidatesInWalk(
       memos
     );
   }
-  // A shared subtree can supply a written formula to Integrate and a
+  // A shared subtree can supply a written formula to Limit or Integrate and a
   // value to a numerical operator in the same expression.
   const candidates = asWritten ? memos.writtenCandidates : memos.candidates;
   const known = candidates.get(integrand);

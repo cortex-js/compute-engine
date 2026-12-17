@@ -2051,6 +2051,8 @@ describe('hold: a caller local below a node that is not a read', () => {
     'integrate(x, (evaluate(variable()), 0, evaluate(bound())))',
     'std::integrate(x, evaluate(variable()), 0, evaluate(bound()))',
     'D(x^3, [evaluate(variable()), evaluate(bound())])',
+    'limit(x, evaluate(variable()), evaluate(bound()))',
+    'series(x, evaluate(variable()), 0, evaluate(bound()))',
   ])('Hold leaves the computed name in %s for the inner binder', async (body) => {
     const source = `
       let n = 0
@@ -2073,6 +2075,8 @@ describe('hold: a caller local below a node that is not a read', () => {
     ['id(id(Integrate(x, evaluate(v), 0, p)))', 2],
     ['id(id(Integrate(evaluate(p)*x, (x, 0, p))))', 4],
     ['id(id(Integrate(evaluate(p)*x, x, 0, p)))', 4],
+    ['id(id(Limit(evaluate(p)*x, evaluate(v), p)))', 4],
+    ['id(id(Series(evaluate(p)*x, evaluate(v), 0, p)))', ['Multiply', 2, 'x']],
   ] as const)('formula names, orders and bounds in %s', async (body, expected) => {
     const source = `${H}function f(p, v) { ${body} }; f(2, x)`;
     expect(fresh().value(source)).toEqual(expected);

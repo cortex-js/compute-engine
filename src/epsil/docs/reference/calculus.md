@@ -42,14 +42,26 @@ integrate(2*x, (x, 1, 3))
 // ➔ 8
 ```
 
-`D` and `integrate` use the formula as written. If `p` holds a formula,
-use `evaluate(p)` to supply it. The bare name `p` is constant with respect
-to `x`.
+`D`, `integrate`, `limit` and `series` use the formula as written.
+If `p` holds a formula, use `evaluate(p)` to supply it. The bare name
+`p` is constant with respect to `x`.
 
 ```epsil
 let p = x^2
 (D(p, x), D(evaluate(p), x), integrate(p, x), integrate(evaluate(p), x))
 // ➔ (0, 2x, p * x, 1/3 * x^3)
+```
+
+The point a limit approaches, the center of a series and its order are
+values. The first argument remains a formula in each case.
+
+```epsil
+let p = x^2
+let a = 3
+let n = 2
+(limit(p, x, a), limit(evaluate(p), x, a),
+ series(p, x, 0, n), series(evaluate(p), x, 0, n))
+// ➔ (p, 9, p, x^2)
 ```
 
 When you omit the variable, `D` infers it from the formula after processing
@@ -275,9 +287,11 @@ Limit of a function.
 
 Limit(f, x, a) is the limit of f as x approaches a.
 
-Limit(f, a) does not write the variable: it is the first, in sorted order (an uppercase letter before a lowercase one), of the symbols that the expression f reads from outside: not a constant, a library name, a function, or a symbol bound inside f such as the index of a Sum. A symbol with an assigned value is a candidate too, so an assignment does not change the variable. A bare symbol f names a function: Limit(Sin, a) is the limit of sin(t) as t approaches a.
+Limit(f, a) does not write the variable: it is the first, in sorted order (an uppercase letter before a lowercase one), of the symbols that the expression f reads from outside: not a constant, a library name, a function, or a symbol bound inside f such as the index of a Sum. A symbol with an assigned value is a candidate too, so an assignment does not change the variable. A function name such as Sin still denotes its function. Other names in the formula are literal.
 
-A bare symbol f that holds a formula is read as that formula, and the variable is chosen from it: with G := sin(x), Limit(G, 0) is 0.
+Use Evaluate to insert a value or ReleaseHold to splice a held formula.
+
+The point and direction are values in the enclosing scope.
 
 The variable is bound: it never takes the value assigned to a symbol of the same name.
 
@@ -493,7 +507,7 @@ residue(exp(z)/z^2, z, 0)
 
 MathJSON `Series` · `(expression, variable: symbol?, point: value?, order: number?) -> number`
 
-- argument 1 — The expression to expand. Sample: `sin(x)`.
+- argument 1 — The expression as written. Use Evaluate to insert a value or ReleaseHold to splice held syntax. Sample: `sin(x)`.
 - `variable` — The variable of the expansion; by default, the single symbol of the expression, or `x` among several; with several symbols and no `x`, the call stays unevaluated.
 - `point` — The point of the expansion, possibly `Infinity`; by default, 0. Sample: `0`.
 - `order` — The order of the last term kept, in powers of the distance to the point (of `1/x` at infinity), after which a `BigO` term stands; by default, 5. Sample: `3`.

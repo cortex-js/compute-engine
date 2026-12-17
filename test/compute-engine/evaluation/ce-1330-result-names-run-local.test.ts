@@ -234,7 +234,7 @@ describe('a local named by the result of a call or a block', () => {
     ],
     [
       'a series',
-      'do { let y = 3; Series(y * Sin(t)) }',
+      'do { let y = 3; Series(evaluate(y) * Sin(t)) }',
       '3t - 1/2 * t^3 + 1/40 * t^5 + BigO(t^7)',
     ],
     // With two unknowns, no variable is chosen: the local is read, and the
@@ -294,12 +294,12 @@ describe('a local named by the result of a call or a block', () => {
     ['a candidate x', 'let g = (t) => D(x * evaluate(t)^2); g(2)', '4'],
     [
       'a series',
-      'let y = 3; let g = (t) => Series(y * Sin(t)); g(2)',
+      'let y = 3; let g = (t) => Series(evaluate(y) * Sin(t)); g(2)',
       '14/5 + BigO(128)',
     ],
     [
       'a series with the variable written',
-      'let y = 3; let g = (t) => Series(y * Sin(t), t); g(2)',
+      'let y = 3; let g = (t) => Series(evaluate(y) * Sin(t), t); g(2)',
       '14/5 + BigO(128)',
     ],
     // A branch that was not evaluated keeps the derivative in the
@@ -363,7 +363,7 @@ describe('a local named by the result of a call or a block', () => {
     [
       'a series with a local',
       'let y = 3; let g = (t) => { let u = t^2; Series(y * Sin(u)) }; g(2)',
-      ['Series', ['Multiply', 'y', ['Sin', 4]]],
+      ['Series', ['Multiply', 'y', ['Sin', 'u']]],
     ],
     // The variable written is kept.
     [
@@ -413,8 +413,29 @@ describe('a local named by the result of a call or a block', () => {
     expect(value.evaluate().json).toEqual(1);
   });
 
-  // The node with no variable stays inert: evaluating it again does not
-  // choose `y`.
+  test.each([
+    ['limit(evaluate(p)*x, x, p)', '9'],
+    ['series(evaluate(p)*t^4, t, 0, p)', 'BigO(t^4)'],
+    ['D(evaluate(p)*t^4, [t, p])', '72t'],
+    ['integrate(evaluate(p)*x, x, 0, p)', '27/2'],
+    ['integrate(evaluate(p)*x, (x, 0, p))', '27/2'],
+  ])(
+    'a delayed formula keeps both the request and the ordinary value in %s',
+    (formula, expected) => {
+      const ce = new ComputeEngine();
+      const result = executeEpsil(
+        ce,
+        `do { let p = 3; if u > 0 { ${formula} } else { 0 } }`
+      );
+      expect(result.diagnostics).toEqual([]);
+      expect(result.value.operator).toBe('If');
+      ce.assign('u', 1);
+      expect(result.value.evaluate().toString()).toBe(expected);
+    }
+  );
+
+  // Neither a stored coefficient nor a local of the call resolves the
+  // ambiguity between the two written variables.
   test('a series with no variable stays without one when evaluated', () => {
     const ce = new ComputeEngine();
     const result: any = executeEpsil(
@@ -425,7 +446,7 @@ describe('a local named by the result of a call or a block', () => {
     ce.assign('y', 3);
     expect(value.evaluate().json).toEqual([
       'Series',
-      ['Multiply', 'y', ['Sin', 4]],
+      ['Multiply', 'y', ['Sin', 'u']],
     ]);
   });
 

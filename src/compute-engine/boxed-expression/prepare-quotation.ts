@@ -109,7 +109,9 @@ function* formulaParts(
   if (!call || !bind) return bounds ? yield* bounds(ops) : ops;
   const args = [...ops];
   args[0] = yield* syntaxRequests(ops[0], 'construct', call);
-  for (const i of formulaSpecs(call.operator, ops)) {
+  // A function supplied by an escape already binds its parameter.
+  // In Limit(function, point, direction) the point is then a value.
+  for (const i of formulaSpecs(call.operator, args)) {
     const spec = ops[i];
     const request = formulaNameRequest(call.operator, spec);
     const order = call.operator === 'D' && formulaOrder(spec);
@@ -132,13 +134,19 @@ function* formulaParts(
 
 export function formulaEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
-  bounds?: PrepareBounds
+  bounds?: PrepareBounds,
+  policy?: { exactInputs: boolean }
 ) {
+  // A limit at an algebraic pole needs the exact point even under N().
+  const inputs = (options: EvaluateHandlerOptions) =>
+    policy?.exactInputs && options.numericApproximation
+      ? { ...options, numericApproximation: false }
+      : options;
   return {
     evaluate: (ops: readonly Expression[], options: EvaluateHandlerOptions) =>
       inFormulaCaller(() => {
         const parts = formulaParts(ops, options.expression, bounds);
-        const result = prepare(parts, options);
+        const result = prepare(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
         return 'engine' in args ? args.evaluate(options) : evaluate(args, options);
@@ -147,7 +155,7 @@ export function formulaEvaluation(
       inFormulaCaller(async () => {
         const context = <T>(f: () => T) => options.engine.withEvaluationContext(options, f);
         const parts = formulaParts(ops, options.expression, bounds);
-        const result = await prepareAsync(parts, options);
+        const result = await prepareAsync(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
         return 'engine' in args

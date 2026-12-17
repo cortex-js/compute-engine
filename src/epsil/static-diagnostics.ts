@@ -5,6 +5,7 @@ import { CancellationError, checkDeadline } from '../common/interruptible.js';
 import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
 import {
   formulaPositions,
+  isFormulaHead,
   isQuotedOperand,
 } from '../compute-engine/boxed-expression/quotation.js';
 import { storeAdmission } from '../compute-engine/boxed-expression/effects-inference.js';
@@ -3093,7 +3094,7 @@ function sameOfVariableDiagnostics(
             group.kind === 'function' ||
             group.occurrences.some((o) => lambdas.has(o.start));
       }
-      if (active && (library === 'D' || library === 'Integrate')) {
+      if (active && library && isFormulaHead(library)) {
         const args = [...operands(leaf)].filter((op) => op !== module);
         const position = formulaPositions(
           library,

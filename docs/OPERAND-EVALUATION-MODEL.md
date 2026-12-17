@@ -94,7 +94,7 @@ name. See the [scoping model](SCOPING-MODEL.md).
   an invalid variable, even when it came from a variable with a good name.
 - **`Hold(e)`** constructs a quotation on demand. Inside `Hold`, the operands
   of `IsSame`, a `ReplaceAll` target, a `Rule` pattern or a symbolic
-  `D` or `Integrate` formula, `Evaluate(e)` inserts the computed value,
+  `D`, `Integrate`, `Limit` or `Series` formula, `Evaluate(e)` inserts the computed value,
   including its wrapper if the value is a quotation.
 - **`ReleaseHold(h)`** reads `h` and removes one quotation layer if present.
   In a value position it runs the released code. Inside a quotation it
@@ -167,11 +167,11 @@ the behavior after the migration.
   release the result later. Use `replaceAll(Evaluate(D(g, t)), Rule(t, 3))` to replace
   in a derivative. Differentiating a replacement is a separate case
   (CE-3337).
-- **Mathematical variables (CE-3188).** Symbolic `D` and `Integrate`
-  prepare escapes in the literal formula and requested names in the
+- **Mathematical variables (CE-3188).** Symbolic `D`, `Integrate`, `Limit` and
+  `Series` prepare escapes in the literal formula and requested names in the
   caller, then bind once. A bare name has the same meaning inside a
-  product, alone and as a function parameter. Orders and bounds are
-  values. Order zero returns the prepared formula. Keep the `D` node
+  product, alone and as a function parameter. Orders, bounds, points and
+  directions are values. Order zero returns the prepared formula. Keep the `D` node
   until evaluation so `D(random(), [x, 0])` returns a call without a draw.
   A pipe supplies its topic as a value in the formula slot. Polynomial operations resolve a requested
   variable before shielding it. A constant result warrants no warning.

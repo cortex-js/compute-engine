@@ -19,8 +19,27 @@ test('the order of a derivative is read only by the interpreter', () => {
   expect(calls).toBe(0);
 });
 
-describe.each(['D', 'Integrate'])('%s formula compilation', (head) => {
-  const variable = head === 'D' ? 'x' : ['Limits', 'x', 0, 1];
+test('folding a limit cannot invoke an effectful named function', () => {
+  const ce = new ComputeEngine();
+  let calls = 0;
+  ce.declare('Tick', {
+    signature: '(number) -> number',
+    effects: ['random'],
+    evaluate: ([x]) => {
+      calls++;
+      return x;
+    },
+  });
+  const limit = ce.box(['Limit', 'Tick', 0]);
+  expect(() => compile(limit, { fallback: false })).toThrow(/limit/);
+  expect(calls).toBe(0);
+});
+
+const heads = ['D', 'Integrate', 'Limit', 'Series'];
+describe.each(heads)('%s formula compilation', (head) => {
+  const args =
+    head === 'Integrate' ? [['Limits', 'x', 0, 1]] :
+    head === 'Limit' ? ['x', 2] : ['x'];
 
   test('lowering never runs an escape, even within a larger expression', () => {
     const ce = new ComputeEngine();
@@ -31,7 +50,7 @@ describe.each(['D', 'Integrate'])('%s formula compilation', (head) => {
       evaluate: () => ce.number(++calls),
     });
     const body = ['Multiply', ['Evaluate', ['Tick']], ['Power', 'x', 2]];
-    const formula = ce.box([head, body, variable]);
+    const formula = ce.box([head, body, ...args]);
     const sum = ce.box(['Add', 1, formula]);
     for (const to of ['javascript', 'glsl', 'interval-js'] as const) {
       expect(() => compile(sum, { to, fallback: false })).toThrow(
@@ -46,20 +65,31 @@ describe.each(['D', 'Integrate'])('%s formula compilation', (head) => {
   test('a numeric kernel cannot turn a literal call into a draw', () => {
     const ce = new ComputeEngine();
     ce.declare('x', 'real');
-    const formula = ce.box([head, ['Multiply', ['Random'], 'x'], variable]);
+    const formula = ce.box([head, ['Multiply', ['Random'], 'x'], ...args]);
     expect(formula.isPure).toBe(true);
     expect(() => compile(formula, { fallback: false })).toThrow(
-      /a derivative with no closed form|an integrand with an effect/
+      /a derivative with no closed form|an integrand with an effect|a symbolic formula with an effect/
     );
   });
 
+  if (head === 'Series') {
+    test('a series has no numeric kernel', () => {
+      const ce = new ComputeEngine();
+      const series = ce.box(['Series', ['Power', 'x', 2], 'x']);
+      expect(() => compile(series, { fallback: false })).toThrow(/Series/);
+    });
+    return;
+  }
   test('a literal polynomial still compiles without fallback', () => {
     const ce = new ComputeEngine();
     ce.declare('x', 'real');
     ce.declare('a', 'real');
-    const formula = ce.box([head, ['Multiply', 'a', ['Power', 'x', 2]], variable]);
+    const coefficient = head === 'Limit' ? 2 : 'a';
+    const body = ['Multiply', coefficient, ['Power', 'x', 2]];
+    const formula = ce.box([head, body, ...args]);
     const compiled = compile(formula, { fallback: false });
     expect(compiled.success).toBe(true);
-    expect(compiled.run!({ a: 2, x: 3 })).toBeCloseTo(head === 'D' ? 12 : 2 / 3);
+    const expected = head === 'D' ? 12 : head === 'Limit' ? 8 : 2 / 3;
+    expect(compiled.run!({ a: 2, x: 3 })).toBeCloseTo(expected);
   });
 });

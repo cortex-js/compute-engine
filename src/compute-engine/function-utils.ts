@@ -195,7 +195,6 @@ import {
   uncanonicalParameterDefault,
 } from './boxed-expression/parameter-defaults.js';
 import {
-  implicitVariableCandidates,
   implicitVariableCandidatesAsWritten,
   isLibraryDefinition,
 } from './boxed-expression/implicit-variable-rule.js';
@@ -5950,30 +5949,30 @@ export function snapshotRunVariables(
     };
     const next = ops.map((op, i) => {
       if (isLiteralUnitOperand(e, i, op)) return op;
-      const snapshotRequest = (request: Expression) => {
-        const hidden = keep(shadowedIn(i), writtenBefore(i));
-        if (pendingFormula(e) && isFunction(request)) {
-          // A pending formula stores raw syntax. Resolve the active read
-          // while the local still exists, without running the request.
-          const arg = quotationArgument(request);
-          if (!arg.isCanonical) {
-            const bound = arg.canonical;
-            const value = walk(bound, hidden);
-            if (value !== bound)
-              return captureFormulaRequest(
-                request,
-                ce.function(request.operator, [...request.ops.slice(0, -1), value], {
-                  form: 'raw',
-                })
-              );
-          }
-        }
-        return walk(request, hidden);
+      // Pending formulas store raw syntax. Resolve an active operand in
+      // the caller before its locals disappear, without running it.
+      const snapshotValue = (value: Expression) => {
+        const bound = pendingFormula(e) ? value.canonical : value;
+        const result = walk(bound, keep(shadowedIn(i), writtenBefore(i)));
+        return result === bound ? value : result;
       };
-      const quoted = rewriteQuotedOperand(e, i, op, snapshotRequest, (value) =>
-        walk(value, keep(shadowedIn(i), writtenBefore(i)))
-      );
+      const snapshotRequest = (request: Expression) => {
+        if (pendingFormula(e) && isFunction(request)) {
+          const arg = quotationArgument(request);
+          const value = snapshotValue(arg);
+          if (value === arg) return request;
+          return captureFormulaRequest(
+            request,
+            ce.function(request.operator, [...request.ops.slice(0, -1), value], {
+              form: 'raw',
+            })
+          );
+        }
+        return snapshotValue(request);
+      };
+      const quoted = rewriteQuotedOperand(e, i, op, snapshotRequest, snapshotValue);
       if (quoted !== undefined) return quoted;
+      if (i > 0 && pendingFormula(e)) return snapshotValue(op);
       if (i === 1 && isLibraryOperator(e, 'Rule'))
         return walk(op, keep(shadowed, ruleWildcardNames(e.op1)));
       // `Assign(b, 4)` keeps `b`, and `AddTo(b, 4)` too.
@@ -6035,14 +6034,8 @@ export function snapshotRunVariables(
           : // The rebuilt application keeps the callable its head was bound
             // to: rebuilt in the current scope, `h(b)` would resolve `h` to a
             // different, inner `h` (`withCallableBinding`).
-            withSeriesVariableEvaluated(
-              e,
-              withCallableBinding(e, () =>
-                ce.function(e.operator, next, { form, scope: e.localScope })
-              ),
-              next,
-              shadowed,
-              stateOf
+            withCallableBinding(e, () =>
+              ce.function(e.operator, next, { form, scope: e.localScope })
             );
     if (result !== e) preserveConstruction(e, result);
     let entry = memo.get(e);
@@ -6050,21 +6043,13 @@ export function snapshotRunVariables(
     entry.set(key, result);
     return result;
   };
-  const stateOf = calculusStateOf(value);
   return walk(value, undefined);
-}
-
-/** A series whose canonical form chose no variable. */
-function isSeriesWithoutVariable(e: Expression): boolean {
-  if (!isFunction(e) || !e.isCanonical) return false;
-  return e.operator === 'Series' && e.ops[1] === undefined;
 }
 
 type CalculusState = 'evaluated' | 'held' | 'unknown';
 
 /**
- * Classify a call result on the first calculus query. Only a definitely
- * evaluated node may be evaluated again after choosing its variable.
+ * Classify a call result on the first calculus query.
  * A held node or a derivative that stayed symbolic after evaluation
  * keeps the argument of the call as its point.
  *
@@ -6094,8 +6079,7 @@ function calculusStateOf(
     }
     // An attempted calculus operation can still contain its original formula.
     // Its raw operand role does not prove the formula was held.
-    if (isCalculusNodeWithVariable(e) || isSeriesWithoutVariable(e))
-      return;
+    if (isCalculusNodeWithVariable(e) || e.operator === 'Series') return;
     const def = e.operatorDefinition;
     const roles = def?.operands?.(e.ops);
     const allEvaluated =
@@ -6121,111 +6105,6 @@ function calculusStateOf(
     if (state === held) return 'held';
     return 'unknown';
   };
-}
-
-/**
- * A replacement can leave one candidate in a Series with no variable.
- * Preserve the inert form if that candidate already holds a value.
- * Otherwise work out the series only in an already evaluated branch.
- * Quoted calculus operators choose from the prepared formula itself.
- */
-function withSeriesVariableEvaluated(
-  e: Expression,
-  rebuilt: Expression,
-  ops: ReadonlyArray<Expression>,
-  shadowed: ReadonlySet<string> | undefined,
-  stateOf: (node: Expression) => CalculusState
-): Expression {
-  if (
-    rebuilt === e ||
-    !isFunction(e) ||
-    !isFunction(rebuilt, e.operator) ||
-    !isSeriesWithoutVariable(e) ||
-    isSeriesWithoutVariable(rebuilt)
-  )
-    return rebuilt;
-  const variable = rebuilt.ops[1];
-  if (!isSymbol(variable)) return rebuilt;
-  // The variable is looked up where the walk runs: the variable of the
-  // rebuilt node is bound by the node itself. A parameter whose value is the
-  // symbol of its own name (`f(t)` for `f(t) = …`) holds no other value.
-  const def = rebuilt.engine.lookupDefinition(variable.symbol);
-  const value =
-    def !== undefined && 'value' in def ? def.value.storedValue : undefined;
-  if (
-    value !== undefined &&
-    !(isSymbol(value) && value.symbol === variable.symbol)
-  ) {
-    if (
-      shadowed?.has(variable.symbol) === true ||
-      ops.length !== e.nops ||
-      !ops.every((op) => op.isCanonical)
-    )
-      return rebuilt;
-    const node = e.engine._fn(e.operator, [...ops], { scope: e.localScope });
-    type Inert = { _declinedByHandler?: boolean };
-    if ((e as unknown as Inert)._declinedByHandler === true)
-      (node as unknown as Inert)._declinedByHandler = true;
-    return node;
-  }
-  if (stateOf(e) !== 'evaluated') return rebuilt;
-  return rebuilt.evaluate();
-}
-
-/**
- * For Series, choose the only parameter among the candidates when all
- * other candidates have values. Work out an active series in the call
- * frame so it reads the value of the parameter as its point.
- */
-function withSeriesParameterAsVariable(
-  app: Expression,
-  subs: ReadonlyArray<ParameterSub>,
-  symbolValue: (
-    sym: Expression & { symbol: string },
-    shadowed: ReadonlySet<string> | undefined
-  ) => Expression | undefined,
-  shadowed: ReadonlySet<string> | undefined,
-  stateOf: (node: Expression) => CalculusState
-): Expression | undefined {
-  if (
-    !isFunction(app) ||
-    !isSeriesWithoutVariable(app) ||
-    !isLibraryOperator(app, app.operator)
-  )
-    return undefined;
-  const formula = app.op1;
-  const ce = app.engine;
-  const names = new Set(subs.map(([, name]) => name));
-  const candidates = implicitVariableCandidates(formula);
-  const parameters = candidates.filter(
-    (name) =>
-      names.has(name) &&
-      shadowed?.has(name) !== true &&
-      symbolOccurrences(formula, name).some(
-        (s) => symbolValue(s, shadowed) !== undefined
-      )
-  );
-  if (parameters.length !== 1) return undefined;
-  // A candidate that holds no value is the variable that the replacement
-  // chooses: in `(y) ↦ D(y·t^2)` with `t` free, the call with `3` gives
-  // `D(3t^2)`, whose variable is `t`. A name that a binder of the result
-  // binds around the node (`shadowed`, the variable of a set-builder) holds
-  // no value of the call frame.
-  const holdsValue = (name: string): boolean => {
-    if (shadowed?.has(name) === true) return false;
-    const def = ce.lookupDefinition(name);
-    const value =
-      def !== undefined && 'value' in def ? def.value.storedValue : undefined;
-    return value !== undefined && !(isSymbol(value) && value.symbol === name);
-  };
-  if (!candidates.every((name) => name === parameters[0] || holdsValue(name)))
-    return undefined;
-  const rebuilt = ce.function(
-    app.operator,
-    [formula, ce.symbol(parameters[0])],
-    { scope: app.localScope }
-  );
-  return stateOf(app) === 'evaluated' ? rebuilt.evaluate() : rebuilt;
 }
 
 type DerivativePoint = {
@@ -6370,37 +6249,17 @@ function isParameterAround(
   return false;
 }
 
-/** The occurrences of the symbol `name` in `expr`, at any depth. */
-function symbolOccurrences(
-  expr: Expression,
-  name: string
-): Array<Expression & { symbol: string }> {
-  const found: Array<Expression & { symbol: string }> = [];
-  const seen = new Set<Expression>();
-  const visit = (e: Expression): void => {
-    if (seen.has(e)) return;
-    seen.add(e);
-    if (isSymbol(e)) {
-      if (e.symbol === name) found.push(e);
-      return;
-    }
-    if (isDictionary(e)) {
-      for (const key of e.keys) visit(e.get(key)!);
-      return;
-    }
-    if (isFunction(e)) for (const op of e.ops) visit(op);
-  };
-  visit(expr);
-  return found;
-}
-
-/** A pending derivative chooses its variable after its requests run.
+/** A pending derivative or series chooses its variable after its requests run.
  * Retain possible points without choosing a variable for it. */
 function argumentVariables(
   e: Expression,
   formula: Expression
 ): ReadonlySet<string> | undefined {
-  if (isFunction(e, 'D') && e.nops === 1 && pendingFormula(e))
+  if (
+    (isFunction(e, 'D') || isFunction(e, 'Series')) &&
+    e.nops === 1 &&
+    pendingFormula(e)
+  )
     return new Set(implicitVariableCandidatesAsWritten(formula));
   return pointVariableNames(e);
 }
@@ -6409,8 +6268,10 @@ function argumentVariables(
 function isCalculusNodeWithVariable(e: Expression): boolean {
   if (!isFunction(e) || !e.isCanonical) return false;
   if (e.operator === 'Integrate') return pointVariableNames(e) !== undefined;
-  if (e.operator === 'D') return e.nops >= 2 || pendingFormula(e);
-  return e.operator === 'Series' && e.ops[1] !== undefined;
+  return (
+    (e.operator === 'D' || e.operator === 'Series') &&
+    (e.nops >= 2 || pendingFormula(e))
+  );
 }
 
 /**
@@ -6962,8 +6823,7 @@ function bindingKeyedSubs(
     return false;
   });
   if (substituted.length === 0) return expr;
-  const { visitSymbol, visitApplication, symbolValue } =
-    parameterSubVisitors(substituted);
+  const { visitSymbol, visitApplication } = parameterSubVisitors(substituted);
   const binds = parameterSubBinds(substituted, kept);
   const stateOf = calculusStateOf(expr);
   // Only combine points created by this substitution. A point already in
@@ -7046,57 +6906,7 @@ function bindingKeyedSubs(
         written
       );
     }
-    if (!isFunction(app) || !isSeriesWithoutVariable(app))
-      return undefined;
-    const inParameter = withSeriesParameterAsVariable(
-      app,
-      substituted,
-      symbolValue,
-      shadowed,
-      stateOf
-    );
-    // The replacement in the rebuilt node keeps the names that a binder
-    // around it shadows. A rebuilt node that was not evaluated is a series in
-    // the parameter, which the replacement of its root does not see as a
-    // part that was not evaluated: it is the series at the argument
-    // (`calculusAtArgument()`).
-    if (inParameter !== undefined) {
-      const remaining = substituted.filter(
-        ([, name]) => shadowed?.has(name) !== true
-      );
-      const result = bindingKeyedSubs(inParameter, remaining, kept);
-      if (
-        stateOf(writtenNode(app)) !== 'held' ||
-        !isFunction(result) ||
-        !isCalculusNodeWithVariable(result)
-      )
-        return result;
-      return (
-        calculusAtArgument(
-          (points ??= new Map()),
-          result,
-          result.ops,
-          remaining,
-          shadowed
-        ) ?? result
-      );
-    }
-    if (
-      !ops.every((op) => op.isValid) ||
-      ops.every((op, i) => op === app.ops[i])
-    )
-      return replaced;
-    const rebuilt = app.engine.function(app.operator, ops, {
-      scope: app.localScope,
-    });
-    const value = withSeriesVariableEvaluated(
-      app,
-      rebuilt,
-      ops,
-      shadowed,
-      stateOf
-    );
-    return value === rebuilt ? undefined : value;
+    return undefined;
   };
   return rewriteWithBinders(
     expr,
@@ -10764,9 +10574,9 @@ function bindHeldOperands(
     let quoted = rewriteQuotedOperand(e, i, op, bindRequest, (value) =>
       bind(value, at)
     );
-    // A flat limit can have value bounds after its variable.
-    if (i > 0 && e.operator === 'Integrate' && pendingFormula(e))
-      quoted ??= bind(op, at);
+    // A pending formula keeps its operands raw, including ordinary
+    // values such as a flat bound, limit point or series order.
+    if (i > 0 && pendingFormula(e)) quoted ??= bind(op, at);
     if (i === 0 && isLibraryOperator(e, 'CanonicalForm')) {
       const head = quotationOperator(op);
       if (head === 'Hold') quoted = bind(op, at);

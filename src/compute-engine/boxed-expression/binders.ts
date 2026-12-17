@@ -143,6 +143,7 @@ export function boundVariableNamesInOperand(
 ): readonly string[] {
   const names = boundVariableNames(expr);
   if (names.length === 0) return names;
+  if (binders?.scopeEnd !== undefined && index >= binders.scopeEnd) return [];
   if (binders === undefined || index < binders.firstClause) return names;
   const visible = names.filter(
     (n) => (binders.visibleFrom.get(n) ?? 0) <= index

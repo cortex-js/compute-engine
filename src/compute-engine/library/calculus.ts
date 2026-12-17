@@ -1,8 +1,6 @@
 import { formulaEvaluation } from '../boxed-expression/prepare-quotation.js';
 import { pendingFormula } from '../boxed-expression/quotation.js';
 import {
-  computedSymbol,
-  isForcedOperand,
   isVariableRequest,
   requestedVariables,
 } from '../boxed-expression/operand-evaluation.js';
@@ -45,7 +43,6 @@ import {
   rebindEscaping,
   rebindEscapingCurrentScope,
   liftIntegrand,
-  defaultImplicitVariable,
   implicitVariableCandidates,
   hasSymbolicTranscendental,
   resolveToList,
@@ -85,7 +82,8 @@ import {
   type BroadcastSlotPlan,
 } from '../boxed-expression/boxed-function.js';
 import { errorValueWhere } from '../boxed-expression/error-value.js';
-import { hasDefinedEffect } from '../boxed-expression/effects-of.js';
+import { isPureComputedEffects } from '../../common/type/effects.js';
+import { hasDefinedEffect, latentEffectsOf } from '../boxed-expression/effects-of.js';
 import { indefiniteIntegralVariables, recordScalarBinderParameters } from '../boxed-expression/binding-sites.js';
 import {
   BOUND_ROLE,
@@ -141,7 +139,6 @@ import {
   canonicalFunctionLiteral,
   canonicalFunctionLiteralArguments,
   exactArgumentSources,
-  inlineCallParameters,
   isApplicableDef,
   renameBinderCapturingValues,
   valueBinderNames,
@@ -394,7 +391,7 @@ function rebindEscapingBinderResult(
   if (variables.length === 0) return rebound;
   // At a point, fold all coordinates together so lists broadcast once.
   // Only the running function's parameters can supply coordinates.
-  const point = expression?.operator !== 'Series' && variables.some((name) =>
+  const point = variables.some((name) =>
     isFunctionLiteralParameter(binderBindingOf(ce, name, expression?.localScope?.parent ?? undefined))
   );
   let safeToFold = true;
@@ -427,6 +424,18 @@ function formulaSymbols(body: Expression): string[] {
     if (isValueDef(def) && def.value.isConstant) names.push(name);
   }
   return names;
+}
+
+/** The point and order are values in the caller. Read them in order
+ * before the symbolic pass hides the assignments of the coefficients. */
+function* prepareSeriesInputs(
+  ops: readonly Expression[]
+): Generator<Expression, readonly Expression[], Expression> {
+  const [body, variable, point, order] = ops;
+  if (!point || !order) return ops;
+  const at = isNumber(point) ? point : yield point;
+  const n = isNumber(order) ? order : yield order;
+  return [body, variable, at, n];
 }
 
 /** Prepare inputs that the symbolic reductions and quadrature can revisit. */
@@ -513,7 +522,7 @@ function withSymbolicIntegrand(
       return (
         isValueDef(def) &&
         def !== system?.bindings.get(name) &&
-        def.value.value != null
+        (def.value.isConstant || def.value.value != null)
       );
     })
   );
@@ -548,10 +557,9 @@ function rebindIntegralResult(
 }
 
 /**
- * Read a stored formula for Limit, Series and numerical callbacks.
- * With `G := sin(x)`, `Limit(G, x, 0)` uses `sin(x)`. A running
- * parameter can supply a formula too. Symbolic D and Integrate use
- * explicit requests instead and pass no reader to withFormulaValues.
+ * Read a stored formula for a numerical callback. With `G := sin(x)`,
+ * `NLimit(G, 0)` uses `sin(x)`. A running parameter can supply a formula
+ * too. Symbolic calculus uses explicit requests.
  *
  * The iteration binders (`Sum`, `Product`, the comprehensions) do not read
  * a value in this way: their index does not capture the free names of a
@@ -7114,47 +7122,6 @@ function isOrderSpec(
   );
 }
 
-/** Keep a computed variable and its body raw until the enclosing scope
- * can supply the name. Only the name in an order or a range is a binding
- * site. The ordinary binder handles the resolved call, including validation
- * of its orders, points and bounds. */
-function computedVariables(
-  name: 'Limit' | 'Series',
-  ops: readonly Expression[]
-): (() => Expression) | undefined {
-  const end = 2;
-  let requests: { index: number; request: Expression }[] | undefined;
-  for (let i = 1; i < end && i < ops.length; i++) {
-    const spec = ops[i];
-    const nested = name === 'Limit' && isFunction(spec, 'To');
-    // A function already binds its variable. Its next argument is a point,
-    // also in the canonical form of an explicit four-argument limit.
-    if (name === 'Limit' && !nested && (
-      ops.length === 2 || isFunction(ops[0], 'Function') ||
-      (isForcedOperand(spec) && limitOperandNamesFunction(ops[0].engine, ops[0]))
-    )) continue;
-    const request = nested ? spec.op1 : spec;
-    if (request && isForcedOperand(request))
-      (requests ??= []).push({ index: i, request });
-  }
-  if (!requests) return undefined;
-  return () => {
-    const ce = ops[0].engine;
-    const args = [...ops];
-    for (const { index, request } of requests) {
-      const value = computedSymbol(request);
-      if (!isSymbol(value)) return value;
-      const symbol = ce.symbol(value.symbol, { canonical: false });
-      const spec = ops[index];
-      args[index] = spec !== request && isFunction(spec)
-        ? ce.function(spec.operator, [symbol, ...spec.ops.slice(1)], { form: 'raw' })
-        : symbol;
-    }
-    // Limit and Series still use the original parameter convention.
-    return inlineCallParameters(ce, ce.function(name, args));
-  };
-}
-
 /**
  * Does `e` hold an application of the `D` operator anywhere below it? The
  * symbolic differentiator leaves a `D(body, v)` where it has no rule
@@ -7322,16 +7289,17 @@ function limitOperandNamesFunction(ce: ComputeEngine, f: Expression): boolean {
  * `canonicalFunctionLiteral()`. When the body has no candidate, the result
  * is that of `canonicalFunctionLiteral()`. A `Function` literal and a body
  * with anonymous slots (`_`) keep that result too, because they name their
- * own parameters. A bare symbol keeps it: it names a function
- * (`Limit(Sin, 0)`), or it holds a formula, which the evaluate handler reads
- * (`loneFormulaLiteral()`), so that a value assigned after boxing is read
- * too. A parenthesized sequence of several expressions
+ * own parameters. A bare function name keeps its callable meaning.
+ * For Limit a lone scalar can be the variable itself. Numerical callbacks
+ * may instead read a stored formula at evaluation (`loneFormulaLiteral()`). A parenthesized sequence of several expressions
  * (`(a; b)`, which becomes a `Block`) also keeps it.
  */
 function canonicalImplicitLimitFunction(
   ce: ComputeEngine,
-  f: Expression | undefined
+  f: Expression | undefined,
+  asWritten = false
 ): Expression | undefined {
+  const candidatesOf = asWritten ? implicitVariableCandidatesAsWritten : implicitVariableCandidates;
   // A parenthesized operand is the expression it holds. A sequence of one
   // expression is that expression.
   while (isFunction(f, 'Delimiter')) {
@@ -7346,6 +7314,11 @@ function canonicalImplicitLimitFunction(
   // The variable of the limit is a bound variable, also when the operand is
   // the literal `Function(body, x)` that the parser makes from
   // `\lim_{x \to a}`: `x(1+a)` in the body is a product.
+  if (asWritten && isSymbol(f) &&
+      !limitOperandNamesFunction(ce, f)) {
+    const [name] = candidatesOf(f.canonical);
+    if (name) return canonicalFunctionLiteralArguments(ce, [f, f], { liftedBody: true }) ?? undefined;
+  }
   const fn = canonicalFunctionLiteral(f, { liftedBody: true });
   if (
     f === undefined ||
@@ -7364,7 +7337,7 @@ function canonicalImplicitLimitFunction(
   // keeps that result.
   if (!isFunction(fn, 'Function')) {
     if (fn === undefined || !fn.canonical.type.isUnknown) return fn;
-    const candidates = implicitVariableCandidates(fn);
+    const candidates = candidatesOf(fn);
     return (
       canonicalFunctionLiteralArguments(
         ce,
@@ -7380,7 +7353,7 @@ function canonicalImplicitLimitFunction(
 
   // The candidates: the unknowns of the body, and the user symbols that the
   // body reads and that have a value (`implicitVariableCandidates`).
-  const candidates = implicitVariableCandidates(fn.op1);
+  const candidates = candidatesOf(fn.op1);
   if (candidates.length === 0)
     return (
       canonicalFunctionLiteralArguments(ce, [f], { liftedBody: true }) ?? fn
@@ -7402,8 +7375,8 @@ function canonicalImplicitLimitFunction(
 
 /**
  * The function literal of the formula that the lone symbol `f` holds, when
- * `f` is the first operand of the implicit form of `Limit`, `NLimit`, `ND`
- * or `NIntegrate` (`loneSymbolFormula()`): with `G := sin(x)`, `Limit(G, 0)`
+ * `f` is the first operand of the implicit form of `NLimit`, `ND`
+ * or `NIntegrate` (`loneSymbolFormula()`): with `G := sin(x)`, `NLimit(G, 0)`
  * is the limit of `x ↦ sin(x)`. The variable is chosen from the symbols of
  * the value, as for a formula written in place
  * (`canonicalImplicitLimitFunction()`). `undefined` when `f` is not a symbol
@@ -8532,7 +8505,8 @@ volumes
         // A formula is syntax. Never sample a random coefficient or run an
         // effectful call while deriving or folding a symbolic answer.
         const body = isFunction(operand, 'Function') ? operand.op1 : operand;
-        if (callsImpureHostOperator(operand, new Set(body.references)))
+        const names = formulaSymbols(body);
+        if (callsImpureHostOperator(operand, new Set(names)))
           return undefined;
 
         const diffVars: string[] = [];
@@ -8553,8 +8527,7 @@ volumes
         // is then `undefined`, and so is `expression`.
         if (recorded !== undefined && recorded === expression) return recorded;
 
-        const result =
-          recorded ??
+        const calculate = () =>
           withDerivativeMemo(expression, numericApproximation === true, () => {
             // The derivative of the operand `f0`; `undefined`, or a `D`
             // node, when it has none.
@@ -8620,10 +8593,11 @@ volumes
                 return f === undefined ? undefined : foldDerivativeResult(f);
               });
             };
-            return withValueShield(ce, [...diffVars, ...formulaSymbols(body)], () =>
-              derive(operand), 'formula'
-            );
+            return derive(operand);
           });
+        // The memo's purity check must see the same values as the formula.
+        const result = recorded ??
+          withValueShield(ce, [...diffVars, ...names], calculate, 'formula');
         // The memo recorded the decline: the node is its value.
         if (result === expression) return result;
 
@@ -11562,10 +11536,10 @@ volumes
         'that the expression f reads from outside: not a constant, a library',
         'name, a function, or a symbol bound inside f such as the index of a',
         'Sum. A symbol with an assigned value is a candidate too, so an',
-        'assignment does not change the variable. A bare symbol f names a',
-        'function: Limit(Sin, a) is the limit of sin(t) as t approaches a.',
-        'A bare symbol f that holds a formula is read as that formula, and',
-        'the variable is chosen from it: with G := sin(x), Limit(G, 0) is 0.',
+        'assignment does not change the variable. A function name such as',
+        'Sin still denotes its function. Other names in the formula are literal.',
+        'Use Evaluate to insert a value or ReleaseHold to splice a held formula.',
+        'The point and direction are values in the enclosing scope.',
         'The variable is bound: it never takes the value assigned to a',
         'symbol of the same name.',
         'The limit does not use the value 1 of 0^0: in a limit, 0^0 is an',
@@ -11602,7 +11576,6 @@ volumes
         },
       ],
       canonical: (ops, { engine }) => {
-        if (computedVariables('Limit', ops)) return engine._fn('Limit', ops);
         // A `Return` in an operand has no function to end (ROADMAP CE-96).
         const returnError = canonicalWithEscapingReturn(engine, 'Limit', ops);
         if (returnError) return returnError;
@@ -11684,17 +11657,15 @@ volumes
             ]);
           }
         }
-        const fn = canonicalImplicitLimitFunction(engine, f);
+        const fn = canonicalImplicitLimitFunction(engine, f, true);
         if (!fn || !x) return null;
         recordScalarBinderParameters(fn, f);
         if (dir === undefined) return engine._fn('Limit', [fn, x.canonical]);
         return engine._fn('Limit', [fn, x.canonical, dir.canonical]);
       },
-      evaluate: (ops, { engine, expression, numericApproximation }) => {
-        const resolve = computedVariables('Limit', ops);
-        if (resolve) return resolve().evaluate({ numericApproximation });
-        let f = ops[0];
-        const [, x, dir] = ops;
+      ...formulaEvaluation((ops, { engine, expression, numericApproximation }) => {
+        const [operand, x, dir] = ops;
+        if (!operand || !x) return undefined;
         // A call whose head was declared as a data symbol after the call was
         // boxed: the limit is the `expected-function` error that the same
         // expression boxed after the declaration gives, not `NaN`
@@ -11702,104 +11673,109 @@ volumes
         const refused = dataSymbolCallError(engine, expression);
         if (refused !== undefined) return refused;
 
-        // A symbol that holds a formula in the limit variable is read: with
-        // `G := sin(x)`, `lim_{x→0} G` is `0` (`literalWithFormulaValues`).
-        // A lone symbol that holds a formula is read as its value, with the
-        // variable chosen from the symbols of the value: `Limit(G, 0)` is `0`
-        // too (`loneFormulaLiteral`).
-        f = literalWithFormulaValues(
-          engine,
-          loneFormulaLiteral(engine, f) ?? f
-        );
+        const formula = isFunction(operand, 'Function') ? operand.op1 : operand;
+        // The arrow accounts for local assignments discharged by a block.
+        // Inspecting the body alone would reject a pure local computation.
+        if (!isPureComputedEffects(latentEffectsOf(operand)) &&
+            (isSymbol(operand) || hasDefinedEffect(formula))) return undefined;
+        const namesToKeep = isSymbol(operand) ? [] : formulaSymbols(formula);
+        return withValueShield(engine, namesToKeep, () => {
+          let f = operand;
+          // A function that calls a host function declared with an effect
+          // stays as it is, and so does the limit, on the symbolic and the
+          // numeric route alike (`callsImpureHostOperator()`).
+          if (callsImpureHostOperator(f, new Set(namesToKeep))) return undefined;
 
-        // A function that calls a host function declared with an effect
-        // stays as it is, and so does the limit, on the symbolic and the
-        // numeric route alike (`callsImpureHostOperator()`).
-        if (callsImpureHostOperator(f)) return undefined;
-
-        // The body of a user function called in the body of the limit is
-        // read by name: a free symbol of the body with the name of the limit
-        // variable is that variable (`docs/SCOPING-MODEL.md`, "The variable
-        // of a formula"). The limit of the body with the calls inlined is
-        // computed instead, and the function literal built on it binds these
-        // symbols to the variable, as for the value of a symbol. With
-        // `g := a ↦ a·x²`, `lim_{x→3} g(2)` is `18`. A call that is not
-        // inlined is opaque, and the limit would take it for a constant: when
-        // its body can read the variable, the limit stays unevaluated, on
-        // the symbolic and the numeric route alike
-        // (`inlineCallsReadingNames()`).
-        if (isFunction(f, 'Function') && f.nops <= 2) {
-          const body = liftIntegrand(f);
-          const names = formulaVariableNames(f, body, []);
-          // A body of several statements is not lifted out of its literal,
-          // and is not inlined: the limit stays unevaluated when a function
-          // that it calls reads the variable.
-          if (body === f) {
-            const read = namesReadByCalledFunctions(f.op1);
-            if (names.some((name) => read.has(name))) return undefined;
+          // The body of a user function called in the body of the limit is
+          // read by name: a free symbol of the body with the name of the limit
+          // variable is that variable (`docs/SCOPING-MODEL.md`, "The variable
+          // of a formula"). The limit of the body with the calls inlined is
+          // computed instead, and the function literal built on it binds these
+          // symbols to the variable, as for the value of a symbol. With
+          // `g := a ↦ a·x²`, `lim_{x→3} g(2)` is `18`. A call that is not
+          // inlined is opaque, and the limit would take it for a constant: when
+          // its body can read the variable, the limit stays unevaluated, on
+          // the symbolic and the numeric route alike
+          // (`inlineCallsReadingNames()`).
+          if (isFunction(f, 'Function') && f.nops <= 2) {
+            const body = liftIntegrand(f);
+            const names = formulaVariableNames(f, body, []);
+            // A body of several statements is not lifted out of its literal,
+            // and is not inlined: the limit stays unevaluated when a function
+            // that it calls reads the variable.
+            if (body === f) {
+              const read = namesReadByCalledFunctions(f.op1);
+              if (names.some((name) => read.has(name))) return undefined;
+            }
+            const inlined =
+              body === f ? undefined : expandFormulaCalls(body, names);
+            if (inlined === null || holdsLiteralReadingTwice(body, names))
+              return undefined;
+            if (
+              inlined !== undefined &&
+              numericApproximation &&
+              readsNamesOfTwoBindings(inlined, names)
+            )
+              return undefined;
+            if (inlined !== undefined) {
+              // With no variable (`Limit(g(2), 1)`), the canonical form of the
+              // limit chooses it from the symbols of the inlined body.
+              const fn =
+                f.nops === 2
+                  ? engine.function('Function', [inlined, f.op2])
+                  : inlined;
+              const limit = engine.function(
+                'Limit',
+                dir !== undefined ? [fn, x, dir] : [fn, x]
+              );
+              // Keep the original shield. Free names brought in by a call
+              // still read their closure when the limit is taken.
+              if (!isFunction(limit, 'Limit')) return undefined;
+              f = limit.op1;
+            }
           }
-          const inlined =
-            body === f ? undefined : expandFormulaCalls(body, names);
-          if (inlined === null || holdsLiteralReadingTwice(body, names))
-            return undefined;
-          if (
-            inlined !== undefined &&
-            numericApproximation &&
-            readsNamesOfTwoBindings(inlined, names)
-          )
-            return undefined;
-          if (inlined !== undefined) {
-            // With no variable (`Limit(g(2), 1)`), the canonical form of the
-            // limit chooses it from the symbols of the inlined body.
-            const fn =
-              f.nops === 2
-                ? engine.function('Function', [inlined, f.op2])
-                : inlined;
-            const limit = engine.function(
-              'Limit',
-              dir !== undefined ? [fn, x, dir] : [fn, x]
-            );
-            const value = numericApproximation ? limit.N() : limit.evaluate();
-            return isFunction(value, 'Limit') ? undefined : value;
-          }
-        }
 
-        // Symbolic path first: it produces an exact closed form (`sin x/x → 1`,
-        // `(3ˣ+5ˣ)^{1/x} → 5`) and is the only path under a non-numeric
-        // `evaluate()`. It returns `undefined` when it can't determine the
-        // limit, so the numeric machinery below still covers everything it did.
-        // Only a `Function` literal has a body and a variable: an operand that
-        // denotes a function (`InverseFunction(Sin)`, `Composition(Sin, Cos)`)
-        // has neither, and takes the numeric route.
-        if (isFunction(f, 'Function')) {
-          const varName = sym(f.op2);
-          if (varName) {
-            // The sign of the direction is read, as on the numeric path: a
-            // direction of -2 is the limit from below.
-            const direction =
-              dir && !Number.isNaN(dir.re) ? Math.sign(dir.re) : undefined;
-            const symbolic = symbolicLimit(
-              f.op1,
-              varName,
-              x,
-              direction,
-              engine
-            );
-            if (symbolic !== undefined)
-              return numericApproximation ? symbolic.N() : symbolic;
+          // Symbolic path first: it produces an exact closed form (`sin x/x → 1`,
+          // `(3ˣ+5ˣ)^{1/x} → 5`) and is the only path under a non-numeric
+          // `evaluate()`. It returns `undefined` when it can't determine the
+          // limit, so the numeric machinery below still covers everything it did.
+          // Only a `Function` literal has a body and a variable: an operand that
+          // denotes a function (`InverseFunction(Sin)`, `Composition(Sin, Cos)`)
+          // has neither, and takes the numeric route.
+          if (isFunction(f, 'Function')) {
+            const varName = sym(f.op2);
+            if (varName) {
+              // The sign of the direction is read, as on the numeric path: a
+              // direction of -2 is the limit from below.
+              const direction =
+                dir && !Number.isNaN(dir.re) ? Math.sign(dir.re) : undefined;
+              const symbolic = symbolicLimit(
+                f.op1,
+                varName,
+                x,
+                direction,
+                engine
+              );
+              if (symbolic !== undefined)
+                return numericApproximation ? symbolic.N() : symbolic;
+            }
           }
-        }
 
-        // Numeric fallback: compiled JS functions (machine arithmetic).
-        // The iteration budget keeps a single sample on the extrapolation
-        // ladder interruptible: an unbudgeted compiled Sum/Product with a
-        // variable-dependent bound runs an arbitrarily long loop that no
-        // deadline check can reach (see LIMIT_PROBE_ITERATION_BUDGET).
-        if (numericApproximation) {
-          return numericLimitValue(engine, f, x, dir, true);
-        }
-        return undefined;
-      },
+          // Numeric fallback: compiled JS functions (machine arithmetic).
+          // The iteration budget keeps a single sample on the extrapolation
+          // ladder interruptible: an unbudgeted compiled Sum/Product with a
+          // variable-dependent bound runs an arbitrarily long loop that no
+          // deadline check can reach (see LIMIT_PROBE_ITERATION_BUDGET).
+          if (numericApproximation) {
+            return numericLimitValue(engine, f, x, dir, true);
+          }
+          return undefined;
+        }, 'formula');
+      }, function* (ops) {
+        const [f, point, direction] = ops;
+        if (!point) return ops;
+        return [f, yield point, ...(direction ? [yield direction] : [])];
+      }, { exactInputs: true }),
     },
     Residue: {
       description:
@@ -11935,7 +11911,11 @@ volumes
       signature:
         '(expression, variable:symbol?, point:value?, order:number?) -> number',
       parameters: [
-        { description: 'The expression to expand.', sample: 'sin(x)' },
+        {
+          description:
+            'The expression as written. Use Evaluate to insert a value or ReleaseHold to splice held syntax.',
+          sample: 'sin(x)',
+        },
         {
           description:
             'The variable of the expansion; by default, the single symbol of the expression, or `x` among several; with several symbols and no `x`, the call stays unevaluated.',
@@ -11951,8 +11931,7 @@ volumes
           sample: '3',
         },
       ],
-      canonical: (ops, { engine: ce }) => {
-        if (computedVariables('Series', ops)) return ce._fn('Series', ops);
+      canonical: (ops, { engine: ce, scope }) => {
         const f = ops[0]?.canonical;
         if (!f) return null;
         const x = ops[1];
@@ -11961,13 +11940,11 @@ volumes
         // to `x` when there are several and one of them is `x`. A symbol
         // with an assigned value is a candidate too, so the variable does
         // not depend on whether the value was assigned before or after
-        // boxing (`defaultImplicitVariable`). The expression is then boxed
-        // again with the variable written, so that the framework binds the
-        // variable in the scope of this node and the body reads the bound
-        // variable, not the assigned value. The result is the same as the
-        // form with the variable written.
+        // boxing. Box again with the variable written so the framework
+        // binds that name in the formula.
         if (x === undefined) {
-          const v = defaultImplicitVariable(f);
+          const names = implicitVariableCandidatesAsWritten(f);
+          const v = names.length === 1 ? names[0] : names.includes('x') ? 'x' : undefined;
           if (v === undefined) return null;
           return ce.function('Series', [
             ops[0],
@@ -11975,67 +11952,64 @@ volumes
           ]);
         }
         if (!x || !isSymbol(x)) return null;
-        const x0 = ops[2] ? ops[2].canonical : ce.Zero;
-        const n = ops[3] ? ops[3].canonical : ce.number(5);
+        // Only the formula is in the scope of the expansion variable.
+        const [x0, n] = ce._inScope(scope?.parent ?? undefined, () => [
+          ops[2]?.canonical ?? ce.Zero,
+          ops[3]?.canonical ?? ce.number(5),
+        ]);
         return ce._fn('Series', [f, x, x0, n]);
       },
-      evaluate: (ops, { engine: ce, expression, numericApproximation }) => {
-        const resolve = computedVariables('Series', ops);
-        if (resolve) return resolve().evaluate({ numericApproximation });
+      ...formulaEvaluation((ops, { engine: ce, expression, numericApproximation }) => {
         const [f, xSym, x0, nExpr] = ops;
         const x = sym(xSym);
         if (!x || !x0) return undefined;
+        // An effectful request can decline. Keep its unevaluated result
+        // out of the coefficient calculations, which revisit the point.
+        if (!f || hasDefinedEffect(f) || hasDefinedEffect(x0) ||
+            (nExpr && hasDefinedEffect(nExpr))) return undefined;
         let n = Math.floor(nExpr?.N().re ?? 5);
         if (!Number.isFinite(n)) n = 5;
-        // A call of a parameter that holds a function is a call of its
-        // value (`callOfFunctionParameter`). A symbol that holds a formula
-        // in the expansion variable is read: with `G := sin(x)`,
-        // `Series(G, x)` expands `sin(x)` (`withFormulaValues`). A call of a
-        // host operator stands for its value (`reduceHostCalls()`), computed
-        // while the variable keeps no value: with `x := 5`, the handler of
-        // `Out(2)` would evaluate `3x² − 2x − 4` to `61`.
-        const replaced = new Set<string>();
-        const operand = withFormulaValues(
-          ce,
-          withValueShield(ce, [x], () => reduceHostCalls(f)),
-          [x],
-          undefined,
-          (app, appOps, shadowed) =>
-            callOfFunctionParameter(ce, app, appOps, shadowed, replaced),
-          (app) => functionParameterValue(ce, app)
-        );
-        // Inject the limit resolver: series.ts cannot import symbolicLimit
-        // (limit.ts imports its laurentData — the 7c pole wiring), so the
-        // ±∞ coefficient limits are resolved through this parameter.
-        // A call of `operand` bound to a definition that the current scope
-        // hides is computed with that definition (`hiddenCallNames`). When
-        // the name has occurrences of more than one definition, no single
-        // binding serves them all: the series stays unevaluated.
-        const hidden = hiddenCallNames(ce, operand, [x]);
-        const result = withOperandBindings(
-          ce,
-          operand,
-          new Set([...replaced, ...hidden.keys()]),
-          () => {
-            for (const [name, def] of hidden)
-              if (definitionOf(ce.lookupDefinition(name)) !== definitionOf(def))
-                return undefined;
-            return computeSeries(operand, x, x0, n, ce, symbolicLimit);
-          }
-        );
-        // No result: leave `Series(...)` unevaluated (deferred singular case).
-        if (!result) return undefined;
-        // The expansion is an OPEN expression in the expansion variable, which
-        // this node binds in its own scope: re-bind it so the result denotes
-        // the ambient variable rather than a binding of the frame being popped.
-        return rebindEscapingBinderResult(
-          ce,
-          numericApproximation ? result.N() : result,
-          [x],
-          numericApproximation,
-          expression
-        );
-      },
+        return withValueShield(ce, [x, ...formulaSymbols(f)], () => {
+          // A call of a function parameter applies its value. A symbol in
+          // the formula keeps its name, including inside a coefficient.
+          const replaced = new Set<string>();
+          const operand = withFormulaValues(
+            ce,
+            reduceHostCalls(f),
+            [x],
+            null,
+            (app, appOps, shadowed) =>
+              callOfFunctionParameter(ce, app, appOps, shadowed, replaced),
+            (app) => functionParameterValue(ce, app)
+          );
+          // Inject the limit resolver: series.ts cannot import symbolicLimit
+          // (limit.ts imports its laurentData — the 7c pole wiring), so the
+          // ±∞ coefficient limits are resolved through this parameter.
+          // A call of `operand` bound to a definition that the current scope
+          // hides is computed with that definition (`hiddenCallNames`). When
+          // the name has occurrences of more than one definition, no single
+          // binding serves them all: the series stays unevaluated.
+          const hidden = hiddenCallNames(ce, operand, [x]);
+          const result = withOperandBindings(
+            ce,
+            operand,
+            new Set([...replaced, ...hidden.keys()]),
+            () => {
+              for (const [name, def] of hidden)
+                if (definitionOf(ce.lookupDefinition(name)) !== definitionOf(def))
+                  return undefined;
+              const series = computeSeries(operand, x, x0, n, ce, symbolicLimit);
+              return numericApproximation ? series?.N() : series;
+            }
+          );
+          if (!result) return undefined;
+          // Rebind the expansion variable before the caller's values
+          // become visible to type checks while rebuilding the result.
+          return rebindEscapingBinderResult(
+            ce, result, [x], numericApproximation, expression
+          );
+        }, 'formula');
+      }, prepareSeriesInputs),
     },
 
     //

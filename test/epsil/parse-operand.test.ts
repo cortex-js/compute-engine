@@ -3,7 +3,7 @@ import { executeEpsil, executeEpsilAsync } from '../../src/epsil';
 
 // `parse(s)` evaluates to the evaluated parsed expression, as a symbol that
 // holds the parsed expression does. An operator that holds its operand
-// (`solve`, `D`, `expand`, `limit`) reads the parsed expression
+// (`solve`, `D`, `expand`) reads the parsed expression
 // without evaluating it, so an `Equal` does not collapse to a boolean and an
 // unknown with a value stays an unknown.
 
@@ -52,7 +52,16 @@ const PROGRAMS: [name: string, source: string, value: unknown][] = [
     'expand(parse("(y+1)^2"))',
     ['Add', ['Power', 'y', 2], ['Multiply', 2, 'y'], 1],
   ],
-  ['limit of parse', String.raw`limit(parse(#"\sin(y)/y"#), y, 0)`, 1],
+  [
+    'limit keeps a literal parse call',
+    String.raw`limit(parse(#"\sin(y)/y"#), y, 0)`,
+    ['Limit', ['Function', ['Block', ['Parse', "'\\sin(y)/y'"]], 'y'], 0],
+  ],
+  [
+    'limit of a parsed formula',
+    String.raw`limit(evaluate(parse(#"\sin(y)/y"#)), y, 0)`,
+    1,
+  ],
   [
     'D of parse with a differentiation variable that has a value',
     'let y = 5\nD(parse("y^2"), y)',

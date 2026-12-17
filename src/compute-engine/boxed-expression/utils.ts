@@ -2856,13 +2856,11 @@ function isAssignedVariableName(
   name: string
 ): boolean {
   const def = ce.lookupDefinition(name);
-  if (!isValueDef(def)) return false;
+  if (!isValueDef(def) || def.value.isConstant) return false;
   // A value that a value shield hides (`withHiddenValues()`) is still an
   // assigned value.
   const value = def.value.value ?? def.value.storedValue;
-  if (value === undefined || value === null) return false;
-  if (def.value.isConstant === true) return false;
-  return true;
+  return value !== undefined && value !== null;
 }
 
 /**
@@ -3002,6 +3000,12 @@ function assignedBindingOutsideBinders(
     const found = s.bindings.get(name);
     if (found === undefined) continue;
     if (!('value' in found)) return undefined;
+    // A constant provider can run after a precision change. Deciding
+    // whether to hide it must not itself request a fresh value.
+    if (found.value.isConstant && found.value._hasValueProvider)
+      return mode === 'formula' && s !== ce.contextStack[0]?.lexicalScope
+        ? found
+        : undefined;
     const value = found.value.value;
     if (mode === 'formula' && (isFunction(value, 'Function') ||
         (isSymbol(value) && value.type.matches('function')))) return undefined;

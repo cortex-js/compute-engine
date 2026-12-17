@@ -1,6 +1,7 @@
 import { activeQuotationOperands } from '../boxed-expression/quotation-operands.js';
 import {
   hasQuotationRequests,
+  isFormulaHead,
   isConstructedQuotation,
   isConstructedRule,
   markConstructedRule,
@@ -2518,8 +2519,7 @@ function pipeCompletedCall(
   const qualified = written.operator === 'Apply';
   const op = qualified ? call : written;
   if (!isLibraryOperator(op, 'IsSame') &&
-      !((isLibraryOperator(op, 'ReplaceAll') || isLibraryOperator(op, 'D') ||
-        isLibraryOperator(op, 'Integrate')) && topicAt === (qualified ? 1 : 0)))
+      !((isLibraryOperator(op, 'ReplaceAll') || (isFormulaHead(op.operator) && isLibraryOperator(op))) && topicAt === (qualified ? 1 : 0)))
     return call;
   const ops = [...written.ops];
   ops[topicAt] = ce._fn('Evaluate', [ops[topicAt]], { canonical: false });
@@ -2577,7 +2577,7 @@ function pipeStep(
   // Canonicalization can lift a bare formula to a Function, hiding
   // the placeholder. Place the request while the slot is still visible.
   let f = canonicalWithFreshPlaceholders(stageForMap);
-  if ((isFunction(f, 'D') || isFunction(f, 'Integrate')) && isFunction(stageForMap)) {
+  if (isFormulaHead(f.operator) && isFunction(stageForMap)) {
     const index = stageForMap.operator === 'Apply' ? 1 : 0;
     const slot = stageForMap.ops[index];
     if (isSymbol(slot, '_') || isSymbol(slot, '_1'))

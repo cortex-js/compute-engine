@@ -96,14 +96,14 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     ],
     [
       'a series',
-      'let y = 3; let g = (t) => if u > 0 { Series(y * Sin(t), t) } else { 0 }; g(2)',
-      'If(0 < u, {((t) => Series(y * sin(t), t, 0, 5))|_(2)}, {0})',
+      'let y = 3; let g = (t) => if u > 0 { Series(evaluate(y) * Sin(t), t) } else { 0 }; g(2)',
+      'If(0 < u, {((t) => Series(Evaluate(y) * sin(t), t))|_(2)}, {0})',
       '14/5 + BigO(128)',
     ],
     [
       'a series with no variable written',
-      'let y = 3; let g = (t) => if u > 0 { Series(y * Sin(t)) } else { 0 }; g(2)',
-      'If(0 < u, {((t) => Series(y * sin(t), t, 0, 5))|_(2)}, {0})',
+      'let y = 3; let g = (t) => if u > 0 { Series(evaluate(y) * Sin(t)) } else { 0 }; g(2)',
+      'If(0 < u, {((t) => Series(Evaluate(y) * sin(t)))|_(2)}, {0})',
       '14/5 + BigO(128)',
     ],
     [
@@ -122,7 +122,7 @@ describe('a derivative in a parameter, at the argument of the call', () => {
 
   test('the numeric value of a series at the argument', () => {
     const { ce, value } = run(
-      'let y = 3; let g = (t) => if u > 0 { Series(y * Sin(t), t) } else { 0 }; g(2)'
+      'let y = 3; let g = (t) => if u > 0 { Series(evaluate(y) * Sin(t), t) } else { 0 }; g(2)'
     );
     ce.assign('u', 1);
     expect(String(value.N())).toBe('2.8 + BigO(128)');

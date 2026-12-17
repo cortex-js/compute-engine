@@ -791,7 +791,7 @@ describe('a function reached by an alias, a value or an argument', () => {
     expect(
       ce.box(['Integrate', ['Evaluate', 'G'], ['Limits', 'x', 0, 1]]).evaluate().json
     ).toEqual(['Rational', 2, 3]);
-    expect(ce.box(['Limit', 'G', 'x', 3] as never).evaluate().json).toEqual(18);
+    expect(ce.box(['Limit', ['Evaluate', 'G'], 'x', 3] as never).evaluate().json).toEqual(18);
   });
 
   // The value of `G` is the call `g(2)`, not its value `2x²`. Taken for a
@@ -1276,7 +1276,8 @@ describe('CE-2794: a called function reads the variable through a formula', () =
       2,
       3,
     ]);
-    expect(ce.parse(`\\lim_{x\\to 3} ${call}`).evaluate().json).toBe(18);
+    const formula = call === 'G' ? '\\operatorname{Evaluate}(G)' : call;
+    expect(ce.parse(`\\lim_{x\\to 3} ${formula}`).evaluate().json).toBe(18);
     const roots = ce.parse(`${call} + x = 3`).solve('x');
     expect(Array.isArray(roots) && roots.map((root) => root.json)).toEqual([
       1,

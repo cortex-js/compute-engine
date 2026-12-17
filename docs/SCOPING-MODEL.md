@@ -471,7 +471,7 @@ the evaluation in progress: two big operators that use the same index name
 can be evaluated at once (the asynchronous lane suspends one mid-loop), and
 each reads its own iteration.
 
-Symbolic `D` and `Integrate` take the formula as written. With
+Symbolic `D`, `Integrate`, `Limit` and `Series` take the formula as written. With
 `G := sin(x)`, `D(G, x)` gives `0` and `Integrate(G, x)` gives `G·x`.
 To work on the stored value, write `D(Evaluate(G), x)` or
 `Integrate(Evaluate(G), x)`. The same rule applies to a coefficient,
@@ -489,10 +489,16 @@ requests. Orders, bounds, point applications and numerical callbacks
 are value computations. Applying the result at a point or evaluating
 it later can therefore read assignments.
 
-`Limit`, `Series`, `ND`, `NIntegrate` and `NLimit` retain their earlier
-formula lookup. An occurrence of the variable in a stored formula denotes
-the variable. With `G := sin(x)`, `Limit(G, x, 0)` gives `0` and
-`ND(x ↦ G, 1)` gives `cos(1)`. These forms still use `formulaValueOf()`
+With `G := sin(x)`, `Limit(G, x, 0)` and `Series(G, x, 0, 3)` both
+give `G`. `Limit(Evaluate(G), x, 0)` gives `0`. The limit point,
+direction, series point and order read the enclosing scope even when
+they have the same name as the variable. A symbolic result can be
+evaluated again outside the operation. While assignments are hidden,
+the per-node evaluation cache must neither read nor store a result.
+
+`ND`, `NIntegrate` and `NLimit` retain their numerical callback lookup.
+A variable in a stored formula denotes the callback variable. With the
+same `G`, `ND(x ↦ G, 1)` gives `cos(1)`. These forms still use `formulaValueOf()`
 and `literalWithFormulaValues()` in `library/calculus.ts`. The implicit
 forms can use `loneSymbolFormula()` to infer a variable from a stored
 formula. `withFormulaValues()` avoids capture by intervening binders.
@@ -556,8 +562,8 @@ an alias (`let f = g`) is read as a call of `g` by these operators and by
 `D`, `Expand` and the polynomial operators: `D(f(2), x)` is `4x`. The value
 of the alias is read through the binding of `g` where the alias was
 assigned: in a function with a parameter `g`, `f(2)` is still a call of the
-global `g`. `D`, `Integrate` and `Limit` also read a symbol whose value calls
-a function (`G := g(2)`) as a formula. `Solve`, `NSolve` and the `solve()`
+global `g`. With `G := g(2)`, use `Evaluate(G)` to insert the stored
+value into a symbolic derivative, integral, limit or series. `Solve`, `NSolve` and the `solve()`
 method read the value of such a symbol and inline its calls in the same way:
 `Solve(G + x = 3, x)` is `[1, −3/2]`. The `solve()` method reads the value of
 a symbol only when the value reads an unknown, as a symbol or through a
@@ -744,7 +750,7 @@ integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
   `D(D(y*t^3), t)` stays unevaluated. Use `D(D(y*t^3, t), t)` for
   `6t·y` or `D(D(Evaluate(y)*t^3), t)` for `18t`.
 
-Symbolic `D` and `Integrate` use `implicitVariableCandidatesAsWritten()`
+Symbolic `D`, `Integrate`, `Limit` and `Series` use `implicitVariableCandidatesAsWritten()`
 on the prepared operand. Other forms use `implicitVariableCandidates()`
 and `defaultImplicitVariable()`.
 
@@ -777,8 +783,9 @@ as written, the first candidate of `f` in sorted order is bound in `f` only,
 and the point and the bounds read the enclosing symbol of that name
 (`implicitFormulaVariables()` in `binding-sites.ts`): `Limit(sin(y)/y, 0)`
 with `y` replaced by 3 stays the limit `1`. A formula that is a function
-literal, a lone symbol or a formula with an anonymous slot (`_`) binds no
-symbol here. As for `Integrate`, the candidates are read from the formula as
+literal or a formula with an anonymous slot (`_`) binds no
+symbol here. A bare nonconstant scalar name in `Limit` can itself be
+the variable. Numerical callbacks can read its stored formula instead. As for `Integrate`, the candidates are read from the formula as
 written, and the canonical form reads them from the canonical formula: the two
 differ when canonicalization removes a candidate (`0·x + y`).
 

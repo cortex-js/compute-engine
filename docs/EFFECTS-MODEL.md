@@ -1251,7 +1251,7 @@ The **contribution** of operand `aᵢ` separates *producing* the operand from
     of a stored quotation follows its binding at runtime. A function
     whose future binding is unknown retains unknown effects.
   - **Symbolic calculus** counts active requests in the formula and
-    computed names of `D` and `Integrate`. Counting a quoted call as a
+    computed names of `D`, `Integrate`, `Limit` and `Series`. Counting a quoted call as a
     draw would conflate inspecting syntax with running it. Orders,
     integral bounds and numerical callbacks retain their value effects.
   - **Replacement** charges `Rule` construction for the active escapes

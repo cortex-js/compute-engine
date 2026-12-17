@@ -2,8 +2,8 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
-// D and Integrate request stored formulas explicitly. Limit, Series and
-// numerical callbacks retain their own value rules.
+// Symbolic calculus requests stored formulas explicitly. Numerical
+// callbacks retain their own value rules.
 
 function engineWithG(): ComputeEngine {
   const ce = new ComputeEngine();
@@ -53,39 +53,39 @@ describe('A symbol that holds a formula in the variable', () => {
     ).toBeCloseTo(1 - Math.cos(1), 12);
   });
 
-  test('Limit reads the value', () => {
+  test('LaTeX Limit keeps a bare symbol literal', () => {
     const ce = engineWithG();
-    expect(ce.parse('\\lim_{x\\to 0} G').evaluate().toString()).toBe('0');
+    expect(ce.parse('\\lim_{x\\to 0} G').evaluate().toString()).toBe('G');
   });
 
   // CE-1433: `Limit(f, x, a)` names its variable also when `f` does not
   // contain `x` by syntax. Before, `x` was read as the point and `0` as the
   // direction.
-  test('Limit with its variable and its point reads the value', () => {
+  test('Limit with an explicit variable reads the formula on request', () => {
     const ce = engineWithG();
-    expect(ce.box(['Limit', 'G', 'x', 0]).evaluate().toString()).toBe('0');
+    expect(ce.box(['Limit', ['Evaluate', 'G'], 'x', 0]).evaluate().toString()).toBe('0');
     expect(
       ce
-        .box(['Limit', ['Add', 'G', 0], 'x', 0])
+        .box(['Limit', ['Add', ['Evaluate', 'G'], 0], 'x', 0])
         .evaluate()
         .toString()
     ).toBe('0');
     expect(
       ce
-        .box(['Limit', ['Divide', 'G', 'x'], 'x', 0])
+        .box(['Limit', ['Divide', ['Evaluate', 'G'], 'x'], 'x', 0])
         .evaluate()
         .toString()
     ).toBe('1');
     expect(
       executeEpsil(
         new ComputeEngine(),
-        'let G = sin(x); limit(G + 0, x, 0)'
+        'let G = sin(x); limit(evaluate(G) + 0, x, 0)'
       ).value.toString()
     ).toBe('0');
     expect(
       executeEpsil(
         new ComputeEngine(),
-        'let G = sin(x); limit(G, x, 0)'
+        'let G = sin(x); limit(evaluate(G), x, 0)'
       ).value.toString()
     ).toBe('0');
   });
@@ -124,9 +124,10 @@ describe('A symbol that holds a formula in the variable', () => {
     ]);
   });
 
-  test('Series reads the value', () => {
+  test('Series reads a stored formula on request', () => {
     const ce = engineWithG();
-    expect(ce.box(['Series', 'G', 'x', 0, 3]).evaluate().toString()).toBe(
+    expect(ce.box(['Series', 'G', 'x', 0, 3]).evaluate().json).toBe('G');
+    expect(ce.box(['Series', ['Evaluate', 'G'], 'x', 0, 3]).evaluate().toString()).toBe(
       'x - 1/6 * x^3 + BigO(x^5)'
     );
   });
@@ -216,7 +217,7 @@ describe('A symbol that holds a formula in the variable', () => {
       ce
         .box([
           'Apply',
-          ['Function', ['Limit', ['Function', 'f', 'x'], 0], 'f'],
+          ['Function', ['Limit', ['Evaluate', 'f'], 'x', 0], 'f'],
           ['Add', ['Cos', 'x'], 1],
         ])
         .evaluate()
@@ -226,7 +227,7 @@ describe('A symbol that holds a formula in the variable', () => {
       ce
         .box([
           'Apply',
-          ['Function', ['Series', 'f', 'x', 0, 3], 'f'],
+          ['Function', ['Series', ['Evaluate', 'f'], 'x', 0, 3], 'f'],
           ['Sin', 'x'],
         ])
         .evaluate()
@@ -311,7 +312,7 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
     ]);
     expect(
       ce
-        .box(['Series', SUM, 'x', 0, 3])
+        .box(['Series', ['Evaluate', SUM], 'x', 0, 3])
         .evaluate()
         .isSame(
           ce
@@ -319,7 +320,7 @@ describe('CE-2138: a formula value below a binder of the operand', () => {
             .evaluate()
         )
     ).toBe(true);
-    expect(ce.box(['Limit', ['Function', SUM, 'x'], 0]).evaluate().json).toBe(
+    expect(ce.box(['Limit', ['Evaluate', SUM], 'x', 0]).evaluate().json).toBe(
       0
     );
   });

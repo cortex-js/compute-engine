@@ -411,8 +411,8 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
         ['NLimit', ['Delimiter', ['Sqrt', 'x']], 'a'],
         Math.sqrt(3),
       ],
-      // Several symbols: `x` is the variable, `y` remains symbolic.
-      ['Limit(x·y, a)', ['Limit', ['Multiply', 'x', 'y'], 'a'], 15],
+      // The coefficient is supplied explicitly before choosing x.
+      ['Limit(x·Evaluate(y), a)', ['Limit', ['Multiply', 'x', ['Evaluate', 'y']], 'a'], 15],
       // A constant is not a candidate.
       ['Limit(π·x, a)', ['Limit', ['Multiply', 'Pi', 'x'], 'a'], 3 * Math.PI],
       // The index of a `Sum` is bound in the body: not a candidate.
@@ -629,7 +629,7 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
           ['D', ['Multiply', ['Length', 'L'], ['Power', 't', 2]]],
           '2t * Length(L)',
         ],
-        ['Limit(Sum(L)·t, 1)', ['Limit', ['Multiply', ['Sum', 'L'], 't'], 1], '6'],
+        ['Limit(Sum(L)·t, 1)', ['Limit', ['Multiply', ['Sum', 'L'], 't'], 1], 'sum(L)'],
         [
           'NIntegrate(Length(s)·t, 0, 1)',
           ['NIntegrate', ['Multiply', ['Length', 's'], 't'], 0, 1],

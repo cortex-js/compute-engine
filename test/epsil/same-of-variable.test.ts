@@ -106,6 +106,8 @@ describe('raw comparison of a valued name', () => {
     'let a = 1\nisSame(f(evaluate(a)), f(1))',
     'let a = 1\nisSame([a, evaluate(a)], [1, 1])',
     'let a = x\nisSame(integrate(x, evaluate(a)), integrate(x, x))',
+    'let a = x\nisSame(limit(x, evaluate(a), 1), limit(x, x, 1))',
+    'let a = x\nisSame(series(x, evaluate(a), 0), series(x, x, 0))',
     'let a = x\nisSame(integrate(x, (evaluate(a), 0, 1)), integrate(x, (x, 0, 1)))',
   ])('an inactive or ordinary name in %s', (source) => {
     expect(warnings(source)).toEqual([[CODE, 'a', 'isSame']]);
@@ -119,6 +121,9 @@ describe('no warning', () => {
     'let x = 1\nisSame([Evaluate(x)], [1])',
     'let x = 1\nisSame([std::evaluate(x)], [1])',
     'let n = 2\nisSame(D(x^3, [x, evaluate(n)]), D(x^3, [x, 2]))',
+    'let n = 2\nisSame(limit(x, evaluate(n)), limit(x, 2))',
+    'let n = 2\nisSame(limit(x, x, evaluate(n)), limit(x, x, 2))',
+    'let n = 2\nisSame(series(x, x, 0, evaluate(n)), series(x, x, 0, 2))',
     'let n = 2\nisSame(integrate(x, (x, 0, evaluate(n))), integrate(x, (x, 0, 2)))',
     'let x = 1\nfunction f(y) { y }\nisSame(f(evaluate(x)), f(1))',
     'let x = 1\nlet f = y => y\nisSame(f(evaluate(x)), f(1))',

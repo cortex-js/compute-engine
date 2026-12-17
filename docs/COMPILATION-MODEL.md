@@ -2157,7 +2157,7 @@ that layout. See [List updates](#list-updates) for indexed replacement.
 
 ## Fail closed
 
-Lowering declines `D` and `Integrate` with pending formula requests,
+Lowering declines `D`, `Integrate`, `Limit` and `Series` with pending formula requests,
 including those inside another closed form. Evaluating the request while
 lowering could run user code too early. A quoted body with known effects
 also declines because a numerical kernel could run a call that symbolic

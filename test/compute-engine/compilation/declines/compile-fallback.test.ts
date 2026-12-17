@@ -64,10 +64,9 @@ describe('Compilation fallback — lambda calling convention', () => {
     expect(r.run!(1, 2, 3)).toBe(6);
   });
 
-  test('realistic fallback: lambda body uses an uncompilable built-in', () => {
-    // `PartitionsP` has no JavaScript compiler handler (compilation throws)
-    // but the interpreter evaluates it — so this genuinely exercises the
-    // fallback without relying on an unregistered target. PartitionsP(9) = 30.
+  test('realistic fallback: the partition count needs an integer input', () => {
+    // PartitionsP lowers to NPartition. The compiler declines its real
+    // parameter x, while the interpreter can compute PartitionsP(9) = 30.
     const r = compile(
       ce.expr(['Function', ['Add', ['PartitionsP', 'x'], 'y'], 'x', 'y'])
     );

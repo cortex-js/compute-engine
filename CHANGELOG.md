@@ -2,6 +2,12 @@
 
 ### Behavior Changes
 
+- **Limits and series take literal formulas.** With `let p = sin(x)`,
+  `limit(p, x, 0)` and `series(p, x, 0, 3)` both give `p`.
+  Use `limit(evaluate(p), x, 0)` to get `0`, or `ReleaseHold(p)`
+  to splice a quoted formula. Points, directions and orders still
+  read values in the enclosing scope.
+
 - **Symbolic derivatives and integrals take literal formulas.**
   With `let p = x^2`, `D(p, x)` gives `0` and `integrate(p, x)` gives
   `p*x`. Use `D(evaluate(p), x)` to differentiate the stored value.

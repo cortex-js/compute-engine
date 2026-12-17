@@ -866,7 +866,7 @@ export class _BoxedValueDefinition
    * Read it only inside `_withTransientPrecision` (the exact ordering in
    * `compare.ts`). */
   _valueAtCurrentPrecision(): Expression | undefined {
-    if (!this._isConstant) return undefined;
+    if (!this._isConstant || valueIsHidden(this)) return undefined;
     return this._regeneratedValue();
   }
 
