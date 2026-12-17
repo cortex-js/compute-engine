@@ -1,5 +1,75 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at fb5d19048 · Binary digits
+
+The [paired audit](#reproduction-and-exceptions) used the same frozen
+copy of all 26 applications on both sides. This keeps a concurrent change
+to `data-structures` out of the comparison. All 734 [sampled calls](application-census-2026-12-17.tsv)
+and 56 helpers matched by program, name, entry ordinal and argument hash.
+Starting loads were 7.1/6.6/8.0 and 8.7/16.1/12.7 on 18 cores.
+
+| Application calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 213 | 215 |
+| Closed declines | 521 | 519 |
+| Typed compilations | 106 | 108 |
+| Automatic matches | 194 | 196 |
+| Skipped comparisons | 13 | 13 |
+| Comparison flags | 6 | 6 |
+
+Only `toBits` and `covers` changed status. Both typed wrappers had no
+free symbols. The captured integers 3, 4 and 0 are exact safe integers,
+and `"0-01"` is a string. These satisfy the declared pairs
+(integer, integer) and (string, integer) respectively. Running each
+wrapper on those inputs agreed with its closed call, the interpreter and
+the independent check below. Another 171 matches would cover half the
+application calls. No remaining decline message changed. Both forms of
+`primeImplicants` still decline at `SetFrom` because the set is used
+inside the algorithm.
+
+All 26 logs and results matched byte for byte. Each run reported 1,594
+passing checks and the known chemistry failure (CE-3226), with the
+same orbital assertions (CE-3378) and six comparison flags. Chemistry
+called `channel` 1,915 and 1,950 times with the same selected call and
+result.
+
+### Checking binary digits
+
+Both calls first declined at `String(Floor(m / 2^k) % 2)`. The inferred
+type of the remainder is `real | nan`. Its integer lane alone cannot
+prove it is safe to print. For example, at −1 the logarithm in
+`String(Floor(Ln(t)) % 2)` can leave symbolic text in the interpreter.
+Accepting any floored dividend would have printed `"NaN"` instead.
+
+The compiler checks the scalar remainder, floor, division and power
+operations and the integer types of the dividend and exponent. It uses
+the two existing values in a right shift by `max(k, -1)`, then takes the
+remainder modulo two. This preserves the sign bit at (−1, 1024), where
+the power would overflow. At (0, −1100) it gives zero without dividing
+by a power that rounds to zero. The shared integer proof stays unchanged.
+
+The selected `toBits` call (entry 551) takes 3 and 4. The four low bits
+of 3, padded on the left, give `"0011"`. The selected `covers` call
+(entry 420) takes `"0-01"` and 0. The last bit of zero fails the final
+1 in the pattern, so the answer is false. The regression test also checks
+negative numbers, truncation, padding, matching patterns, positions above
+the safe integer width and a dividend that increments a counter.
+
+### Joint opportunities after bit formatting
+
+[The previous projection](#joint-opportunities-after-sylvester) credited T
+with only the direct call. The caller `covers` also clears its remaining
+checks once that call compiles. Of the remaining controls, C is the
+product in `ctrb`. B and L together are boolean cells and stable lazy
+reads in `sieve`. Both objectives now pick the same subsets at each
+budget. Weights are baseline interpreter self times.
+
+| Changes | Subset | Additional calls | ms |
+| ---: | --- | ---: | ---: |
+| 1 | C | 1 | 3.93 |
+| 2 | B L | 1 | 386.16 |
+| 3 | B C L | 2 | 390.09 |
+
 ## Follow-up at 1d4ba0923 · Block-local helpers
 
 The [paired audit](#reproduction-and-exceptions) used the same 26 unchanged

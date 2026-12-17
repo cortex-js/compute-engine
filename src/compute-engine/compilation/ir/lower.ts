@@ -4070,6 +4070,7 @@ function lowerOnce(
         // The text of each operand (`lower-strings.ts`), joined by the
         // rows of `String`.
         const texts = stringOf(e, {
+          b,
           numbers: javascript && !bigint && !interval,
           value: (x) => value(x)!,
           lane: (v) => (type(v).shape.length === 0 ? type(v).lane : undefined),

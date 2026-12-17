@@ -3165,6 +3165,13 @@ integer compiles only for a literal and for an input of the compiled function,
 and declines for another one: the interpreter writes an exact value as a
 fraction or a radical (`"\(t / 1000)"` is `"2/125"` at `t = 16`).
 
+JavaScript recognizes the integer digit in `String(Floor(m / 2^k) % 2)`
+for integer `m` and `k` even when the remainder has type `real | nan`.
+A right shift preserves the sign for large positions where the power of
+two would overflow. Any negative position gives an even quotient and
+therefore the digit zero. Other computed operands of type `real | nan`
+still need a proof that they can be formatted.
+
 An operation that reads every digit of its operand is different. A double
 beyond `±(2^53 − 1)` (`Number.MAX_SAFE_INTEGER`) is the rounding of the value
 that produced it: `2^60 + 1` is held as `2^60`. The remainder or the common

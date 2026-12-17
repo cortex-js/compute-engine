@@ -382,6 +382,10 @@
   unchanged. This lets the polynomial example compile the rows of its
   Sylvester matrix.
 
+- **JavaScript can format binary digits.** For integers `m` and `k`,
+  `String(floor(m / 2^k) % 2)` compiles. This lets the circuit example
+  build a bit string and check it against a pattern containing dashes.
+
 - **JavaScript can call a known function stored in a record.** Given a
   model whose `force` field holds `q => -stiffness*q` with `const stiffness = 2`,
   a function that calls `m.force(3)` can now compile and return `-6`. The

@@ -899,9 +899,12 @@ conditions its result: `Length` of an operand of static type `string`
 interpreter adds it, `/`, the source), `StartsWith`, `EndsWith`,
 `StringCompare`, `String` of strings (of none, one, or several: their texts
 joined) and of numbers (CE-2080, `stringOf()` of `lower-strings.ts`: a number
-literal is the interpreter's text of it, a constant; an operand of a static type
-of integer and an input of the entry are `text.num`, `_SYS.tnum`, the text of
-the double, `+oo` and `-oo` for the infinities), `StringJoin(s, sep)` of a
+literal is the interpreter's text of it, a constant. An integer or an input
+of the entry uses `text.num`, `_SYS.tnum`, the text of the double, `+oo` and
+`-oo` for the infinities. Besides a static integer type, `binaryDigit()`
+accepts the scalar `mod.int(floor(div(m, pow(2, k))), 2)` for integer
+operands. It reuses their values in a right shift by `max(k, -1)` before
+taking the remainder), `StringJoin(s, sep)` of a
 string `s` (its characters joined by `sep`), and `Equal` and `NotEqual` of two
 strings (`text.eq`, `text.ne`: `===` of two conditioned texts, the interpreter's
 equality of strings and characters; `KroneckerDelta` is `Boole` of it). `Less`,

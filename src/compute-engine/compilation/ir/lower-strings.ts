@@ -125,11 +125,47 @@ export function checkTextDomains(e: Fn): void {
   }
 }
 
+/** The bit in `String(Floor(m / 2^k) % 2)` (toBits). The quotient's
+ *  type admits infinity, so the remainder has type real | nan. Read the
+ *  actual operations and reuse both integer operands. A right shift keeps
+ *  the sign bit even where 2^k would overflow. For k < 0 the quotient is
+ *  an even integer, so shifting left once suffices. */
+function binaryDigit(
+  x: Expression,
+  v: V,
+  { b, apply }: { b: Lowering['b']; apply: (op: string, args: V[]) => V }
+): V | undefined {
+  const mod = b.defs.get(v);
+  if (mod?.op !== 'mod.int' || b.constants.get(mod.args[1]) !== 2) return;
+  const floor = b.defs.get(mod.args[0]);
+  if (floor?.op !== 'floor') return;
+  const div = b.defs.get(floor.args[0]);
+  if (div?.op !== 'div') return;
+  const pow = b.defs.get(div.args[1]);
+  if (pow?.op !== 'pow' || b.constants.get(pow.args[0]) !== 2) return;
+
+  if (!isFunction(x, 'Mod') || x.nops !== 2 || !isFunction(x.op1, 'Floor'))
+    return;
+  const q = x.op1.op1;
+  if (
+    !isFunction(q, 'Divide') ||
+    !isFunction(q.op2, 'Power') ||
+    !isNumber(q.op2.op1) ||
+    !q.op2.op1.isSame(2) ||
+    !isSubtype(q.op1.type.type, 'integer') ||
+    !isSubtype(q.op2.op2.type.type, 'integer')
+  )
+    return;
+  const shift = apply('max', [pow.args[1], b.constant(-1, 'integer')]);
+  const n = apply('rbitshiftright', [div.args[0], shift]);
+  return apply('mod', [n, mod.args[1]]);
+}
+
 /** `String(a, b, …)` (CE-2080): the texts of its operands, joined by the
  *  rows of `String`. A text operand is its text. A number literal is the
  *  interpreter's text of it, a constant (`toString()`: `"1/3"`). An
- *  operand of a static type of integer, and an input that the host gives
- *  as a number (`isInput`, a parameter of the entry), is the text of its
+ *  integer (by static type or `binaryDigit`) or an input that the host gives
+ *  as a number (`isInput`, a parameter of the entry) is the text of its
  *  double (`text.num`), which is the interpreter's text of the integer or
  *  of the machine number that the host gives. Another number declines: the
  *  interpreter keeps an exact value that is not an integer, and writes it
@@ -138,6 +174,7 @@ export function checkTextDomains(e: Fn): void {
 export function stringOf(
   e: Fn,
   cx: {
+    b: Lowering['b'];
     numbers: boolean;
     value: (x: Expression) => V;
     /** The lane of `v`, `undefined` for a list. */
@@ -165,6 +202,10 @@ export function stringOf(
       (isSubtype(x.type.type, 'integer') || cx.isInput(v))
     )
       return cx.apply('text.num', [v]);
+    if (lane === 'integer') {
+      const bit = binaryDigit(x, v, cx);
+      if (bit !== undefined) return cx.apply('text.num', [bit]);
+    }
     return refuse();
   });
 }
