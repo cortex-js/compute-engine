@@ -321,14 +321,17 @@ describe('N of a product with a function parameter (CE-3375)', () => {
     expect(value).toBeCloseTo(expected, 12);
   });
 
-  test.each(['t=>[t,1]', 't=>(t,1)', 't=>[sqrt(t-5),1]'])(
-    'a callback that gives a list or a tuple declines: %s',
-    (callback) => {
-      const ce = program(scaled + `function sample(n:integer) { scaled(${callback},n,40) }`);
-      expect(() => compile(ce.expr(['sample', 'inputN']), { fallback: false }))
-        .toThrow(/`N` of a value of type/);
-    }
-  );
+  test.each([
+    ['t=>[t,1]', [81, 9]],
+    ['t=>(t,1)', [81, 9]],
+    ['t=>[sqrt(t-5),1]', [18, 9]],
+  ] as const)('a callback that gives a list or a tuple: %s', (callback, expected) => {
+    const ce = program(scaled + `function sample(n:integer) { scaled(${callback},n,40) }`);
+    const js = compile(ce.expr(['sample', 'inputN']), { fallback: false });
+    const reference = ce.expr(['sample', 9]).evaluate();
+    expect([...reference.each()].map((x) => x.re)).toEqual(expected);
+    expect(js.run!({ inputN: 9 } as never)).toEqual(expected);
+  });
 
   test('an insufficient precision declines', () => {
     const ce = program(scaled + 'function sample(n:integer) { scaled(t=>1/(1+t),n,4) }');
@@ -339,6 +342,69 @@ describe('N of a product with a function parameter (CE-3375)', () => {
 
 describe('literal precision at N', () => {
   const digits = 'function digits(x,d:integer) { N(x,d) }\n';
+
+  const scaled = 'function scaled(f,h,d:integer) { N(h*f(h),d) }\n';
+
+  test('a known callback settles a product to a scalar', () => {
+    const ce = program(scaled + 'function sample() { scaled(t=>t+1,2,40) }');
+    const expression = ce.expr(['sample']);
+    expect(expression.evaluate().re).toBe(6);
+    const js = compile(expression, { fallback: false, constantFold: false });
+    expect(js.run!()).toBe(6);
+  });
+
+  test.each(['[t,t+1]', '(t,t+1)'])('keeps the shape of %s', (result) => {
+    const ce = program(scaled +
+      `function sample(n:integer) { scaled(t=>${result},n,40) }`);
+    const js = compile(ce.expr(['sample', 'inputN']), { fallback: false });
+    const reference = ce.expr(['sample', 2]).evaluate();
+    expect([...reference.each()].map((x) => x.re)).toEqual([4, 6]);
+    expect(js.run!({ inputN: 2 } as never)).toEqual([4, 6]);
+  });
+
+  test.each([
+    ['scaled(t=>t+1,2,n)', /precision/],
+    ['scaled(t=>t+1,2,14)', /precision/],
+    ['scaled(t=>"bad",2,40)', /Multiply.*string/],
+    ['scaled(t=>true,2,40)', /Multiply.*boolean/],
+    ['scaled(t=>[t,"bad"],2,40)', /Multiply.*record/],
+    ['scaled(t=>[1,2,3],[1,2],40)', /different lengths or ranks/],
+    ['scaled(t=>[[1],[1,2]],2,40)', /Multiply.*record/],
+    ['scaled(t=>sqrt(-1),2,40)', /union without a proven real/],
+  ] as const)('declines %s', (body, reason) => {
+    const ce = program(scaled + `function sample(n:integer) { ${body} }`);
+    expect(() => compile(ce.expr(['sample', 'inputN']), { fallback: false }))
+      .toThrow(reason);
+  });
+
+  test('a field of a union needs a settled representation at the call', () => {
+    const ce = program(`type result = tuple<value: real | list<real>>
+function read(r:result) { N(r.value,40) }
+function known(n:integer) { read(result(n)) }
+function mixed(n:integer) { read(if n>0 { result(n) } else { result([1,2]) }) }`);
+    const js = compile(ce.expr(['known', 'inputN']), { fallback: false });
+    expect(js.run!({ inputN: 2 } as never)).toBe(ce.expr(['known', 2]).evaluate().re);
+    expect(() => compile(ce.expr(['mixed', 'inputN']), { fallback: false }))
+      .toThrow(/field .* of a union type/);
+  });
+
+  test('the product inside N increments a local exactly once', () => {
+    const ce = program(`function once(n) {
+  let k=n
+  let a=N(do { k=k+1; k } * (n+1),40)
+  [a,k]
+}`);
+    const expression = ce.expr(['once', 'inputN']);
+    const js = compile(expression, { fallback: false });
+    const reference = ce.expr(['once', 2]).evaluate();
+    expect([...reference.each()].map((x) => x.re)).toEqual([9, 3]);
+    expect(js.run!({ inputN: 2 } as never)).toEqual([9, 3]);
+    for (const to of ['interval-js', 'glsl'] as const)
+      expect(() => compile(expression, { to, fallback: false }))
+        .toThrow(/`N` of a value of type/);
+    expect(() => compile(expression, { mode: 'bigint', fallback: false }))
+      .toThrow(/bigint mode/);
+  });
 
   test('keeps the actual argument for other reads of the parameter', () => {
     const ce = program(`function rounded(x,d:integer) { N(x,d)+d }

@@ -1,5 +1,8 @@
 # Epsil compilation after protocol dispatch, common fields and captures · December 16, 2026
 
+See the [December 17 paired sample](compile-declines-2026-12-17.md) for
+the updated applications, the two gains from `N` and the revised ranking.
+
 ## Captured integer tables, digit conversion and tuple assignment
 
 **Next by interpreter time, address the two sparse matrix declines together.**

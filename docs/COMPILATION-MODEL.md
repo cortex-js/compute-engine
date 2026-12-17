@@ -4990,14 +4990,17 @@ dictionaries of them, the dictionary (`N(options, 15)` of
 lowers only the arm taken (the second exception to the comparison of the
 arms of a conditional, under "Fail closed").
 
+**Numeric approximation.** The static type of `h * f(h)` can include
+numbers, lists and tuples. For `N(h * f(h), d)`, JavaScript can use the
+argument and callback at the call site to prove a real scalar or a list
+or tuple of reals. The proof uses the same value the code returns, so
+the product runs once. A union that still has an unknown layout declines.
+
 **Precision arguments.** On JavaScript, `N(x, d)` can use an integer
 parameter when every call to that specialization supplies a literal integer
 of at least 15 for `d`. The code keeps the actual argument for other uses
 of `d`. A smaller or unknown precision declines, including on a recursive
 call. A precision of 40 still gives a machine approximation.
-`N(a * f(b), d)` of a function parameter `f` compiles when the function given
-for `f` makes the product one number (`t => ln(t) / (1 + t)`), and declines
-when it makes a list or a tuple (`t => [t, 1]`).
 
 **String constants.** On JavaScript, a program that declines where a string
 of a known value was (a literal, a protocol default, a parameter given such a

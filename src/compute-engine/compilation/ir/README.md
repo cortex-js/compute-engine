@@ -4273,15 +4273,20 @@ program whose last statement is a definition is `Nothing` and declines.
   parameter can carry this proof from a literal argument. A call with
   insufficient precision revokes the proof before use or declines after
   use. This also checks a recursive call encountered before the `N`.
+  When a union includes a numeric arm, JavaScript can also use the
+  lowered operand if it proves a present, non-opaque integer or real
+  scalar or array. For example, `h * f(h)` can broadcast, but a known
+  callback and scalar argument can settle the product to one number
+  (CE-3375).
+  The same value passes through the usual shape check and becomes the
+  result of `N`.
   On JavaScript, `N` of a list or a
   tuple of real numbers, or of lists and tuples of them (a list of points, a
   pair of points, `N(((-2, -2), (t, 2)), 15)`; CE-2088), is `x` too, and so is
-  `N` of a dictionary literal of such values (below, "Records"). A union that
-  can hold a number, as the broadcast `list | number | tuple` of `a * f(b)` with
-  a function parameter `f`, is `x` when its IR type is one number (CE-3375), and
-  declines when it is a list or a tuple. Another precision, another operand
-  (`N([t, "a"])`), a number in the interval mode (the enclosure of `x` need not
-  hold the rounded number) and the `bigint` mode decline.
+  `N` of a dictionary literal of such values (below, "Records"). Another
+  precision, another operand (`N([t, "a"])`), a number in the interval mode (the
+  enclosure of `x` need not hold the rounded number) and the `bigint` mode
+  decline.
 - `MatchesType(x, T)` (`x is T`) is the constant `True` when the static type of
   `x` is a subtype of `T`, `False` when the two types do not overlap
   (`x is string` of `x: real`); otherwise it declines (`x is integer` of
