@@ -2314,7 +2314,15 @@ export function listLowering(
       return cx.tuples.get(w) === 1 ? 'points' : undefined;
     };
     const [ku, kv] = [kind(u), kind(v)];
-    if (matrixProduct && ku === 'matrix' && kv === 'matrix')
+    // A matrix can multiply a flat vector on either side. Even a flat
+    // tuple is a point, so keep both tuple axes out of the product.
+    if (
+      matrixProduct &&
+      ku && kv &&
+      (ku === 'matrix' || kv === 'matrix') &&
+      !cx.tuples.has(u) &&
+      !cx.tuples.has(v)
+    )
       return matrixProduct(e, u, v);
     if (!ku || !kv || ku === 'matrix' || kv === 'matrix')
       decline(

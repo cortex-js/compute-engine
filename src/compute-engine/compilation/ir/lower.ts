@@ -2449,6 +2449,15 @@ function lowerOnce(
       );
   };
 
+  /** A numeric cell of a list of rows. The read checks both indices,
+   *  including a missing row, before returning a number or NaN. */
+  const cellAt = (g: V, lane: 'integer' | 'real', i: V, j: V): V =>
+    b.op(
+      lane === 'integer' ? 'rows.at.int' : 'rows.at',
+      [g, i, j],
+      scalarType(lane)
+    );
+
   /** `At(l, i)` of a list or a tuple `l` and a scalar index `i`. */
   const at = (e: Expression, l: V, i: V): V => {
     const t = type(l);
@@ -3733,6 +3742,25 @@ function lowerOnce(
       case 'ReplaceAt':
         return replaceAt(e);
       case 'At': {
+        // Two scalar indices read a cell even when the rows differ in
+        // length. A collection index selects several elements instead.
+        if (javascript && e.nops === 3) {
+          const m = wholeRows(e.ops[0]);
+          const t = type(m);
+          const g =
+            t.shape.length === 2 && !tuples.has(m) && isSubLane(t.lane, 'real')
+              ? rowsOfMatrix(m)
+              : m;
+          const lane = rowsElements.get(g);
+          if (type(g).lane === 'rows' && lane !== undefined) {
+            const i = value(e.ops[1])!;
+            const j = value(e.ops[2])!;
+            const index = (v: V) =>
+              type(v).shape.length === 0 && isSubLane(type(v).lane, 'real');
+            if (index(i) && index(j))
+              return cellAt(g, lane, i, j);
+          }
+        }
         if (e.nops !== 2) decline(e, '`At` with an index for each level');
         // A string is indexed by grapheme cluster, as in Characters(s).
         if (options.javascript && !bigint && stringOperand(e.ops[0])) {
@@ -3770,11 +3798,7 @@ function lowerOnce(
               decline(outer.ops[1], 'an index that is not a number');
             if (!isSubLane(type(j).lane, 'real'))
               decline(e.ops[1], 'an index that is not a number');
-            return b.op(
-              lane === 'integer' ? 'rows.at.int' : 'rows.at',
-              [g, i, j],
-              scalarType(lane)
-            );
+            return cellAt(g, lane, i, j);
           }
         }
         const p = part(

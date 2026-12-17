@@ -1,5 +1,99 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at 3bb1c3d80 · Ordinary least squares
+
+The [paired audit](#reproduction-and-exceptions) used frozen copies of
+the 26 unchanged applications under the box lock. Starting loads on
+18 cores were 8.3/9.7/11.2 and 22.8/19.3/15.1. All 734 [ledger calls](application-census-2026-12-17.tsv)
+and 56 helpers matched by program, name, entry ordinal and argument hash.
+
+| Application calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 216 | 219 |
+| Closed declines | 518 | 515 |
+| Typed compilations | 108 | 109 |
+| Automatic matches | 197 | 200 |
+| Skipped comparisons | 13 | 13 |
+| Comparison flags | 6 | 6 |
+
+The three new closed matches had no free symbols. All 26 results and
+logs matched byte for byte, including 1,594 passing checks, the chemistry
+failure (CE-3226) and the orbital assertions (CE-3378). Chemistry called
+`channel` 1,926 and 1,880 times with the same selected call and result.
+The same six flags remain. Another 167 matches would cover half the
+application calls.
+
+Both `ols` and `machine-learning/report` still decline as typed wrappers
+at `Transpose`. The declared lists of lists permit unequal row lengths.
+The latter wrapper previously stopped at the diagonal read. Two other
+closed calls passed their first matrix reads. `luSolve` reaches an indexed
+write in `forwardSub`, and `jacobiRotation` reaches `N(IdentityMatrix(n))`.
+
+### Checking all ten regression values
+
+The first `ols` call has argument hash
+`7a683d239fb4c20e289dead5bb93bddca124f8e14d3843ef8a2f3dc50c5cb27e`.
+The design matrix has ten rows with columns 1, the integers 1 through
+10, and [3, 1, 4, 1, 5, 9, 2, 6, 5, 3]. The response has ten entries.
+The first decline was `Dot(Xt, ys)`. Substituting `MatrixMultiply` in a
+scratch control exposed the diagonal read `xtxInv[j, j]`. Both operations
+now compile in the original function. Matrix–vector products preserve
+the vector axis in either order. Two scalar indices use the numeric cell
+reader, which can also read unequal rows because it checks the column
+against the selected row.
+
+For an independent check, solve the normal equations by Cramer's rule
+on exact rationals. The coefficients are 5298/3725, 9737/11175 and
+4013/2682, with R² = 327490217/330509565. Compute each diagonal entry d of
+the inverse Gram matrix by cofactors. The corresponding standard error
+is √(d × RSS / 7), where RSS is the residual sum of squares.
+For each coefficient divided by its standard error, t,
+evaluate the two-sided Student probability by Simpson's rule with 4,096
+intervals, integrating (32/(5π)) sin⁶(u) from 0 to atan2(√7, |t|).
+
+| Term | Coefficient | Standard error | Two-sided p |
+| --- | ---: | ---: | ---: |
+| Intercept | 1.422281879195 | 0.433702780794 | 0.0134983470584 |
+| x1 | 0.871319910515 | 0.0662528145413 | 3.43032450846e−6 |
+| x2 | 1.496271439224 | 0.0812166617448 | 3.44057209558e−7 |
+
+With constant folding enabled and disabled, all fields matched the
+interpreter and this check within 1e−12 absolute error for coefficients,
+standard errors and R², and 1e−8 relative error for probabilities.
+
+### Checking the two additional matches
+
+The first `machine-learning/report` call reads the diagonal of
+[[10, 0, 0], [0, 10, 0], [0, 2, 8]]. Dividing by column sums gives
+precision [1, 5/6, 1], and by row sums gives recall [1, 1, 4/5].
+The harmonic means are [1, 10/11, 8/9]. Their average is 277/297
+and 28 of 30 classifications are correct. All five fields agreed with
+these values and the interpreter.
+
+Only `portfolioVariance` gained a typed compilation. Entry 4 takes a
+single argument of type `vector<real^3>`, which satisfies `list<number>`.
+The captured decimals are 0.670921944281770274566,
+0.0207872500627457234442 and 0.30829080565548400199. Passing their
+finite doubles as one positional vector required no extra arguments or
+free symbols. Multiply the weights by 0.15, 0.25 and 0.20 respectively
+to get a, b and c. Expanding the covariance form gives
+a² + b² + c² + 0.6ab + 0.4ac + bc. The exact decimal calculation rounds
+to 0.017073095143478625, as do the interpreter, closed and typed results.
+Both additional calls were checked with and without constant folding.
+
+### Joint opportunities after OLS
+
+The [previous projection](#joint-opportunities-after-ctrb) counted only
+`ols` for this pair. Matrix–vector products alone cover `portfolioVariance`
+(3.57 ms of baseline interpreter self time), and two-index reads alone
+cover `report` (2.72 ms). Together they add `ols` (11.55 ms), for three
+calls and 17.85 ms. The remaining pair, boolean cells and stable lazy
+reads, would cover `sieve` together (261.78 ms) and zero calls separately.
+Across the remaining 515 declines there are 221 message suffixes.
+The largest groups are unsupported boxed values (74), function values
+(29) and a scalar where a list is required (15). A first diagnostic
+alone gives no lower bound on gains.
+
 ## Follow-up at 7e59f0067 · Controllability matrix
 
 The [paired audit](#reproduction-and-exceptions) used frozen copies of

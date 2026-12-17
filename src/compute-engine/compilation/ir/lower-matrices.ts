@@ -558,7 +558,7 @@ export function matrixLowering(
       decline(
         e,
         e.operator === 'Dot'
-          ? '`Dot` of matrices of two inner lengths'
+          ? '`Dot` of operands of two inner lengths'
           : '`MatrixMultiply` of operands of two inner lengths'
       );
     // A constant inner length, when there is one, so that a short sum is

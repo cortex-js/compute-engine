@@ -2779,7 +2779,8 @@ input (`G: tuple<integer, list<list<integer>>>`, `At(G, 2)`) and a typed
 parameter of `Apply` (`Apply((m: list<list<integer>>) ↦ Length(m), L)`), whose
 argument can also be a list of rank 2 (`[[1, 2], [3, 4]]`, read as its rows;
 #638). It
-is read in five ways: the element `g[i][j]` (`At(At(g, i), j)`), which is
+is read in five ways: the element `g[i][j]` or `g[i, j]` with scalar numeric
+indices (`At(At(g, i), j)` or `At(g, i, j)`), which is
 `NaN` where an index is out of range of the list or of its row; row by row,
 by a reader of a list that reads each row where it reads it (`Map` whose value
 for a row is not a list, `Length`, `Count`, `IsEmpty`, `IndexWhere`, `Fold`,
@@ -2938,10 +2939,17 @@ the interval and the bigint modes decline such an input. With
 `[[14, 32], [32, 77]]`, `Map(r ↦ Sum(r), M)` gives `[6, 15]` and
 `Length(M)` gives 2.
 
-On JavaScript, `Dot` of two real matrices uses the same product and
-inner dimension check as `MatrixMultiply`. With the same `M`,
-`Dot(M, [[1], [0], [2]])` gives `[[7], [16]]`. Lists of points still
-pair their elements. For a matrix and a vector use `MatrixMultiply`.
+On JavaScript, `Dot` of two real matrices or of a real matrix and a
+real vector in either order uses the same product and inner dimension
+check as `MatrixMultiply`. With the same `M`, `Dot(M, [[1], [0], [2]])`
+gives `[[7], [16]]`, `Dot(M, [1, 0, 2])` gives `[7, 16]` and
+`Dot([1, -2], M)` gives `[-7, -8, -9]`. Lists of points still pair
+their elements. A matrix paired with a tuple declines.
+
+`At(M, i, j)` reads one cell of a real matrix with two scalar numeric
+indices. The row and column count from 1 or from the end when negative.
+`At(M, -1, 2)` gives 5. Zero, a noninteger or an index outside either
+axis gives `NaN`. A collection index in a two-index read still declines.
 
 `Transpose`, `ConjugateTranspose`, `MatrixMultiply`, `Trace`, `Rank` and
 `Shape` then compile: `Shape(M)` gives `(2, 3)` (`run()` returns `[2, 3]`)

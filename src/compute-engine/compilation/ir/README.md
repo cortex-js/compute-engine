@@ -1088,7 +1088,10 @@ function literal assigns is a positional parameter of the lane
 rows can have different lengths, and it is read in five ways: the element
 `At(At(g, i), j)` (`rows.at`, `rows.at.int` on the lane of the elements; `_atr`
 of the JavaScript printer, NaN where `i` is out of range of `g` or `j` of its
-row, from the end when negative, as `At` of a number); row by row, as the rows
+row, from the end when negative, as `At` of a number). The same cell read
+serves `At(g, i, j)` with scalar numeric indices, including a numeric
+matrix presented as rows by `rowsOfMatrix()`. The next way is row by
+row, as the rows
 of a `Chunk` (`chunks()` of `lower-lists.ts`, #638): the count of the rows is
 `rows.count` (`g.length`) and the row `i` the build of `rows.len`
 (`g[i].length`) elements `rows.get` or `rows.get.int` (`g[i][j]`), each index
@@ -2818,8 +2821,9 @@ interpreter's value for every length, also 0:
   from 0 of the products of their elements (of two stated lengths that differ it
   declines); of a list of points and a point, or of two lists of points pair by
   pair, the list of those sums, as the interpreter broadcasts. On JavaScript
-  two rank-two real operands with no tuple marks go to `productOf()` in
-  `lower-matrices.ts` with both values already lowered. Two lengths that
+  a real matrix with another real matrix or a real vector on either side
+  goes to `productOf()` in `lower-matrices.ts` with both values already
+  lowered. Neither operand may have a tuple mark. Two lengths that
   are not one value are compared by `agree()` ("Matrices") on JavaScript: the
   sum starts from the value 0 of the check, and a stated length beside a
   run-time one keeps the sum written out (`Dot(L, List(1, 2, 3))`). Out of a
