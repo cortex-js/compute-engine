@@ -718,20 +718,17 @@ as a multi-statement program (see [Blocks](#blocks) below).
 
 A condition can be neither `true` nor `false`: a comparison with a name that
 has no value (`m > 0` with `m` free), or a comparison that is not defined
-(`(1, 1) < (2, 1)`). What the `if` does then depends on whether it is used
-as a statement or as a value.
+(`(1, 1) < (2, 1)`). An `if` whose value is discarded needs a decision.
+So does a branch that would transfer control with `break` or `continue`.
+An undecided condition then gives an `incompatible-type` error at the
+condition, as the condition of a [`while`](#loops) does. Neither branch runs.
 
-An `if` is a **statement** when its value is discarded (it is not the last
-statement of its block, function body or program), and when it is the last
-statement and one of its branches is run for its effect: the branch assigns
-or stores into a variable that outlives the block that the `if` ends, prints,
-calls a function that changes a variable outside it, or runs `break` or
-`continue`. A variable outlives the block unless the block declares it, the
-branch itself declares it, or it is a parameter of the function whose body
-the `if` ends. A loop body, a `do` block and a branch are blocks of their
-own, and the variables of a program outlive each of its statements. Such an
-`if` gives an `incompatible-type` error at the condition, as the condition of
-a [`while`](#loops) does, and neither branch runs:
+The same rule applies **even when you use the value** if a branch has
+a known impure effect. Examples include printing, drawing a random number,
+calling a function that changes an enclosing variable, and assigning to a
+variable declared outside the branch. That includes a parameter or local
+of the enclosing function. Once the condition is decided, the selected
+branch can do all of these things.
 
 <!-- epsil-test: expect-diagnostics -->
 ```epsil
@@ -776,11 +773,15 @@ check(m, 2)
 //   incompatible type: boolean at `m == 2`
 ```
 
-An `if` used as a **value** stays symbolic: an initializer, an operand, an
-argument, and the last statement when its branches give values (a branch can
-assign a variable that the block declares and then give a value: in
-`function f(a) { let k = a; if t > 0 { k = k + 1; k } else { 0 } }`, `k`
-dies with the body). It can become decidable when its names get values:
+A pure conditional used as a **value** can stay symbolic in an initializer,
+an operand, an argument or a function result. A branch can declare and
+update its own temporaries. For example, `if t > 0 { let k = a; k = k + 1; k } else { 0 }`
+can wait for `t`. Moving `let k = a` outside the branch makes the assignment
+an effect on the enclosing scope.
+
+To delay a computation with effects, put it in a function and call the
+function once the condition has a value. To keep a symbolic result, keep
+the branches pure.
 
 ```epsil-live
 function size(x) { if x > 0 { "big" } else { "small" } }
@@ -1421,8 +1422,7 @@ Two differences are worth remembering when the subject may be symbolic.
 `match` is **structural**: a symbolic `x` is not `0`, even though it might turn
 out to be zero, so it takes the wildcard case. And `match` is **total**: it
 always selects a case (or returns a `match-no-case` error), where an `if` on an
-undecidable condition stays symbolic when it is used as a value, and is an
-error when it is a statement ([see above](#undecided-condition)). When you
+undecidable condition can stay symbolic when used as a pure value ([see above](#undecided-condition)). When you
 want the semantic question —
 "is this actually zero?" — use `if`.
 

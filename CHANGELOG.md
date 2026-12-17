@@ -82,18 +82,9 @@
   error** (CE-3078). With `let n = 0`, `if m > 0 { n = 1 } else { n = 2 }`
   ran neither branch and gave no diagnostic; it now gives an
   `incompatible-type` error at the condition, as the condition of a `while`
-  does. An `if` is a statement when its value is discarded, or when it is the
-  last statement of a block, function body or program and one of its
-  branches assigns or stores into a variable that outlives the block that the
-  `if` ends, prints, calls a function that changes a variable outside it, or
-  runs `break` or `continue`. A loop body is a block of its own: in
-  `function total(xs, m) { let s = 0; for x in xs { if x > m { s = s + x } }; s }`,
-  `total([1, 2, 3], q)` was `0` and is now the error. An `else if` chain names
-  the condition that is undecided. An `if` used as a value (an initializer, an
-  operand, an argument, the last statement when its branches give values,
-  also after an assignment to a variable that the block declares,
-  `{ k = k + 1; k }`) and the conditional expression `a if c else b` stay
-  symbolic, as does the `If` of MathJSON and LaTeX.
+  does. This includes a discarded statement with pure branches. An
+  `else if` chain names the condition that is undecided. See CE-3216 for
+  conditionals used as values.
 
 - **Epsil: a lazy collection with an effect is computed once when it is
   assigned or passed to a function** (CE-3190). A finite comprehension or `map`
@@ -388,17 +379,13 @@
   two numbers: `C(u, 4)` and `C(u, 4)[1]` now compile. `context.typeOf` of
   the call `C(u, 4)` also gives that list type to a handler.
 
-- **A stored `if` that waits for a value reads a variable after it changes
-  it** (CE-3216). With `m` free, `let n = 0` then
-  `let y = if m > 0 { n = 7; n } else { 0 }` stored
-  `If(0 < m, {Assign(n, 7); 0}, {0})`: the read of `n` after the assignment
-  was replaced with `0`, the value of `n` at the store, and `AddTo` lost its
-  target the same way. After `ce.assign('m', 5)`, the value gave `0`; it now
-  gives `7` at the top level of a program. When `n` is a local of a function
-  that has returned, the value is now a `read-before-initialization` error, not
-  the wrong `0` (CE-3305). A read that an assignment in the stored value can
-  precede keeps the name of the variable; the other reads still copy the value
-  at the store.
+- **Symbolic conditionals reject deferred effects** (CE-3216, CE-3305,
+  CE-3307, CE-3309, CE-3323, CE-3325). With `m` free and `let n = 0`,
+  `let y = if m > 0 { n = 7; n } else { 0 }` now gives an
+  `incompatible-type` error at the condition before either branch runs.
+  Previously the result could read a stale value or a local of a call
+  that had ended. A branch may still update its own temporaries.
+  The same rule applies to `Which` and to calls with impure effects.
 
 - **Epsil: `epsil check` reports a plain value where a nominal type is
   declared** (CE-3196). With `type sp = record{n: integer}`, the function

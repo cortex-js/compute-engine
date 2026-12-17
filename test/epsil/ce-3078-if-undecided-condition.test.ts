@@ -2,19 +2,8 @@ import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 
 //
-// CE-3078: an Epsil `if` used as a statement whose condition is neither
-// `True` nor `False` is the `incompatible-type` error (expected `boolean`, at
-// the condition), as the condition of a `while` is (CE-1303). The `if` is a
-// statement when its value is discarded (it is not the last statement of its
-// block, function body or program), or when it is the last statement and one
-// of its branches is run for its effect: it writes a variable that outlives
-// the block that the `if` ends (a loop body, a `do` block and a branch are
-// blocks of their own; a parameter dies with the function body), prints,
-// calls a function that changes a variable outside it, or runs `break` or
-// `continue`. An `if` used as a value stays symbolic. It used to run neither
-// branch and say nothing.
-//
-
+// A discarded if needs a decision. A value can wait only when its
+// branches have no observable effect outside the branch (CE-3216).
 type Run = {
   value: string;
   diagnostics: string[];
@@ -344,14 +333,12 @@ describe('CE-3078: an if that ends a loop body, a do block or a branch', () => {
   });
 
   test('a loop body that writes only its own variable', () => {
-    // `t` is declared by the loop body that the `if` ends, so it dies with
-    // the body. The only diagnostic is the warning that `t` is not read.
     const r = run(
       'let r = 0\nfor x in [1, 2] { let t = 0; if x > q { t = x } }\nr'
     );
     expect(r).toMatchObject({
       value: '0',
-      diagnostics: ['unused-variable | t'],
+      diagnostics: ['unused-variable | t', undecided('q < x')],
     });
   });
 
@@ -359,15 +346,11 @@ describe('CE-3078: an if that ends a loop body, a do block or a branch', () => {
     const r = run(
       'function f(a, b) { if b > 0 { a = a + 1; a } else { 0 } }\nf(2, t)'
     );
-    expect(r.diagnostics).toEqual([]);
-    expect(r.value).not.toMatch(/^Error/);
+    expect(r.value).toBe(ERROR_VALUE('0 < t'));
   });
 });
 
 describe('CE-3078: a branch that computes a value with a loop or a callback', () => {
-  // The effects of a loop or of a call hold the writes of its body: a write
-  // to a variable that dies with the branch or the function body is not an
-  // effect, and a write to a variable that outlives it is.
   const SYMBOLIC: [string, string][] = [
     [
       'a for loop on a local of the branch',
@@ -384,20 +367,6 @@ describe('CE-3078: a branch that computes a value with a loop or a callback', ()
         '    while i < 3 { i = i + 1; s = s + i }\n' +
         '    s\n' +
         '  } else { 0 }\n' +
-        '}',
-    ],
-    [
-      'a for loop on a local of the function body',
-      'function f(n) {\n' +
-        '  let s = 0\n' +
-        '  if n > 0 { for k in 1..3 { s = s + k }; s } else { 0 }\n' +
-        '}',
-    ],
-    [
-      'a parallel loop',
-      'function f(n) {\n' +
-        '  if n > 0 { let s = 0; parallel for k in 1..3 { let u = k; u }; s }\n' +
-        '  else { 0 }\n' +
         '}',
     ],
     [
@@ -440,6 +409,20 @@ describe('CE-3078: a branch that computes a value with a loop or a callback', ()
   });
 
   const ERRORS: [string, string][] = [
+    [
+      'a for loop on a local of the function body',
+      'function f(n) {\n' +
+        '  let s = 0\n' +
+        '  if n > 0 { for k in 1..3 { s = s + k }; s } else { 0 }\n' +
+        '}',
+    ],
+    [
+      'a parallel loop',
+      'function f(n) {\n' +
+        '  if n > 0 { let s = 0; parallel for k in 1..3 { let u = k; u }; s }\n' +
+        '  else { 0 }\n' +
+        '}',
+    ],
     [
       'a map whose function writes an outer variable',
       'function f(n) scope {\n' +
@@ -487,7 +470,7 @@ describe('CE-3078: a branch that computes a value with a loop or a callback', ()
   });
 });
 
-describe('CE-3078: an if used as a value stays symbolic', () => {
+describe('CE-3078: an if used as a value', () => {
   test('the last statement of the program, with values', () => {
     expect(run('if m > 0 { 1 } else { 2 }')).toMatchObject({
       value: 'If(0 < m, {1}, {2})',
@@ -506,8 +489,8 @@ describe('CE-3078: an if used as a value stays symbolic', () => {
     expect(
       run('let n = 0\nlet y = if m > 0 { n = 1 } else { n = 2 }\n[n, y]')
     ).toMatchObject({
-      value: '[0,If(0 < m, {Assign(n, 1)}, {Assign(n, 2)})]',
-      diagnostics: [],
+      value: '[0,' + ERROR_VALUE('0 < m') + ']',
+      diagnostics: [undecided('0 < m')],
     });
   });
 
@@ -516,10 +499,7 @@ describe('CE-3078: an if used as a value stays symbolic', () => {
       'function f(a) { let k = a; if t > 0 { k = k + 1; k } else { 0 } }\n' +
         'f(2)'
     );
-    expect(r.diagnostics).toEqual([]);
-    expect(r.value).toMatch(
-      /^If\(0 < t, \{\s*Assign\(k, k \+ 1\);\s*k\s*\}, \{0\}\)$/
-    );
+    expect(r.value).toBe(ERROR_VALUE('0 < t'));
   });
 
   test('a branch that writes a local, asynchronously', async () => {
@@ -527,8 +507,7 @@ describe('CE-3078: an if used as a value stays symbolic', () => {
       'function f(a) { let k = a; if t > 0 { k = k + 1; k } else { 0 } }\n' +
         'f(2)'
     );
-    expect(r.diagnostics).toEqual([]);
-    expect(r.value).toMatch(/^If\(0 < t, /);
+    expect(r.value).toBe(ERROR_VALUE('0 < t'));
   });
 
   test('a branch that stores into an element of a local', () => {
@@ -536,14 +515,12 @@ describe('CE-3078: an if used as a value stays symbolic', () => {
       'function g(a) { let ys = [a]; ' +
         'if t > 0 { ys[1] = 5; ys } else { ys } }\ng(2)'
     );
-    expect(r.diagnostics).toEqual([]);
-    expect(r.value).toMatch(/^If\(0 < t, /);
+    expect(r.value).toBe(ERROR_VALUE('0 < t'));
   });
 
   test('a branch that writes a local of the do block', () => {
     const r = run('do { let k = 1; if t > 0 { k = 2; k } else { 0 } }');
-    expect(r.diagnostics).toEqual([]);
-    expect(r.value).toMatch(/^If\(0 < t, /);
+    expect(r.value).toBe(ERROR_VALUE('0 < t'));
   });
 
   test('a branch that writes a local of the branch', () => {
@@ -557,7 +534,7 @@ describe('CE-3078: an if used as a value stays symbolic', () => {
 
   test('an initializer whose branch writes an outer variable', () => {
     const r = run('let n = 0\nlet y = if m > 0 { n = 1; n } else { 0 }\nn');
-    expect(r).toMatchObject({ value: '0', diagnostics: [] });
+    expect(r).toMatchObject({ value: '0', diagnostics: [undecided('0 < m')] });
   });
 
   test('an operand', () => {
@@ -601,7 +578,7 @@ describe('CE-3078: an if used as a value stays symbolic', () => {
       ['If', ['Less', 0, 'm'], ['Assign', 'n', 1], ['Assign', 'n', 2]],
       'n',
     ]);
-    expect(block.evaluate().toString()).toBe('0');
+    expect(block.evaluate().toString()).toBe(ERROR_VALUE('0 < m'));
     expect(
       ce.box(['If', ['Less', 0, 'm'], 1, 2]).evaluate().toString()
     ).toBe('If(0 < m, 1, 2)');
