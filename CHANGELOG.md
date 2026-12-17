@@ -337,10 +337,21 @@
   `function total(p: pair) -> integer { p[1] + p[2] }`, the call
   `total((3,4))` used to decline compilation and now gives `7`.
 
-- **JavaScript now compiles `Zeros(n)` and `Ones(n)` for one integer length.**
-  With `n = 3` these calls used to decline compilation and now give
-  `[0, 0, 0]` and `[1, 1, 1]` respectively. A nonpositive length gives
-  an empty list.
+- **JavaScript now compiles `IdentityMatrix`, `ZeroMatrix`, `OnesMatrix`,
+  `Zeros`, `Ones` and `Fill` of integer sizes.** With `n = 2` and `m = 3`,
+  `IdentityMatrix(n)` gives `[[1, 0], [0, 1]]` and `Zeros(n, m)` gives
+  `[[0, 0, 0], [0, 0, 0]]`. These calls used to decline compilation. A size
+  below 1 throws a `RangeError` for the first three and gives an empty axis for
+  the others, as the interpreter gives an error and an empty list.
+
+- **JavaScript now compiles the decompositions, the norms and the tests of a
+  matrix**: `LUDecomposition`, `QRDecomposition`, `CholeskyDecomposition`, `SVD`,
+  `SingularValues`, `MatrixRank`, `AdjugateMatrix`, `HadamardProduct`,
+  `IsSquareMatrix`, `IsSymmetric`, `IsDiagonal`, `Norm` of a matrix, and
+  `RowReduce` of a matrix whose size is known at run time. They used to decline
+  compilation. In Epsil, a function whose body is
+  `let (q, r) = qrDecomposition(a); matrixMultiply(q, r)` now compiles for a
+  parameter `a: matrix<real>`.
 
 - **Compiled code makes an array of repeated values with no list of its cells**
   (CE-3228). `ArrayFrom(Repeat(0, n), "integer<0..32767>")` in compiled

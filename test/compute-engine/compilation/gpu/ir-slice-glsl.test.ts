@@ -92,6 +92,11 @@ describe('IR slice: GLSL text', () => {
       'rows.record',
       // The order of a matrix of run-time size, and the kernels of one.
       'rows.order', 'rows.inverse', 'rows.power',
+      'rows.adjugate', 'rows.cholesky', 'rows.lu', 'rows.qr', 'rows.svd',
+      'rows.singular', 'rows.slice', 'rows.rank', 'rows.norm',
+      'rows.frobenius', 'rows.rowreduce', 'rows.symmetric', 'rows.diagonal',
+      // An extent of a constant matrix, checked at run time.
+      'rows.extent',
       // The rows of two values of the lane, in order (CE-1736).
       'rows.join',
       // A row of it at an index known at run time.

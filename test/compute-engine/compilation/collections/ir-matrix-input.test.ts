@@ -561,7 +561,6 @@ describe('a matrix input: operations on its elements', () => {
     ['a power of a matrix', ['Power', 'M', 'n'], /`Power` of a matrix/],
     ['a matrix and a list of lists', ['Add', 'M', 'g'], /`g` of type `list<list<real>>` other than in an element read/],
     ['Equal of two matrices', ['Equal', 'M', 'A'], /`Equal` of a list/],
-    ['RowReduce', ['RowReduce', ['Multiply', 2, 'M']], /`RowReduce` of a matrix whose number of rows is known at run time only/],
     ['a row of the result as the value', ['At', ['Add', 'M', 'A'], 1], /a row at an index known at run time as the result/],
     ['a matrix operator of arms of two sizes', ['Transpose', ['If', ['Greater', 'n', 2], ['Multiply', 2, 'M'], ['Multiply', 2, 'A']]], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['a join', ['Add', ['Join', 'M', 'A'], 1], /a list of lists of run-time length read whole/],
@@ -769,7 +768,6 @@ describe('a parameter of no declared type that the body reads as a matrix', () =
     ['a product', F(['MatrixMultiply', 'm', 'm'], 'm'), /the parameter `m` of no declared type, read as `matrix \| vector`/],
     ['Sum', F(['Sum', 'm'], 'm'), /the parameter `m` of no declared type, read as `collection`/],
     ['Transpose', F(['Transpose', 'm'], 'm'), /the parameter `m` of no declared type \(its uses give it the type `value`\)/],
-    ['RowReduce, of a run-time size', F(['RowReduce', 'm'], 'm'), /`RowReduce` of a matrix whose number of rows is known at run time only/],
     ['GLSL', F(['Determinant', 'm'], 'm'), /the parameter `m` of no declared type, read as `matrix`/, { to: 'glsl' }],
   ])('declines: %s', (_, json, message, options = {}) => {
     expect(declines(json, options as object)).toMatch(message as RegExp);
@@ -1115,7 +1113,6 @@ describe('a matrix type of stated dimensions keeps its code', () => {
 
 describe('what declines', () => {
   test.each([
-    ['RowReduce', ['RowReduce', 'M'], {}, /`RowReduce` of a matrix whose number of rows is known at run time only/],
     ['Determinant of a list<list<real>> input', ['Determinant', 'g'], {}, /`Determinant` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['Transpose of a list<list<real>> input', ['Transpose', 'g'], {}, /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['a complex matrix', ['Transpose', 'C'], {}, /the input `C` of type `matrix<complex>`/],

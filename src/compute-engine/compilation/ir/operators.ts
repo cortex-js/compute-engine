@@ -705,6 +705,31 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // that order.
   row(undefined,      2,          [[['rows', I], 'rows', 'rows.inverse']], list),
   row(undefined,      3,          [[['rows', I, I], 'rows', 'rows.power']], list),
+  // The other kernels of a matrix of the lane `rows`. The adjugate, the
+  // factor of Cholesky and the LU decomposition of a square matrix of the
+  // order read last; the row echelon form at a tolerance; the
+  // decompositions with several factors give the rows of all of them, in
+  // order, and `rows.slice` those of one, from the index read second to the
+  // one read last. `rows.singular` is one row.
+  row(undefined,      2,          [[['rows', I], 'rows', 'rows.adjugate']], list),
+  row(undefined,      2,          [[['rows', I], 'rows', 'rows.cholesky']], { ...list, effect: 'may-fail' }),
+  row(undefined,      2,          [[['rows', I], 'rows', 'rows.lu']], list),
+  row(undefined,      2,          [[['rows', R], 'rows', 'rows.rowreduce']], list),
+  row(undefined,      1,          [[['rows'], 'rows', 'rows.qr']], list),
+  row(undefined,      1,          [[['rows'], 'rows', 'rows.svd']], list),
+  row(undefined,      1,          [[['rows'], 'rows', 'rows.singular']], list),
+  row(undefined,      3,          [[['rows', I, I], 'rows', 'rows.slice']], list),
+  // The rank; the norm of the order 1, 2 or ∞, and the norm of Frobenius;
+  // the tests of a matrix and of the length of its rows.
+  row(undefined,      1,          [[['rows'], I, 'rows.rank']], list),
+  row(undefined,      2,          [[['rows', R], R, 'rows.norm']], list),
+  row(undefined,      1,          [[['rows'], R, 'rows.frobenius']], list),
+  row(undefined,      2,          [[['rows', I], B, 'rows.symmetric']], list),
+  row(undefined,      2,          [[['rows', I], B, 'rows.diagonal']], list),
+  // The number of rows or of columns that `IdentityMatrix`, `ZeroMatrix`
+  // and `OnesMatrix` read: the interpreter's value of one below 1 is the
+  // error `expected-positive-integer`, and the operation throws.
+  row(undefined,      1,          [[[I], I, 'rows.extent']], { ...list, effect: 'may-fail' }),
   row(undefined,      3,          [[['rows', I, I], R, 'rows.get'], [['rows', I, I], I, 'rows.get.int']], list),
   // The row `At(g, i)` at an index known at run time: the index of the
   // row from 0 (from the end when `i` is negative), -1 where `i` is out of
