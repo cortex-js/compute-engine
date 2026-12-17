@@ -4118,6 +4118,15 @@ a user function has a distinct index from the same definition supplied
 at entry. Only the latter can be called through the parameter. The
 literal itself keys the callback body.
 
+For a local helper, `localHelper()` checks the block's declarations and
+links direct calls by definition identity to a literal and its scalar
+bindings. `Apply` binds the arguments in order and isolates the body
+from the caller's names. A call can read a binding absent from its
+operands, so `facts()` excludes the call and its parents from reuse
+across unrolled iterations. For a join of comprehensions of local calls,
+`localCallSource()` allows a tentative lowering as rows. The IR must
+still prove that every operand supplies numeric rows.
+
 For a raw nominal record argument, `callbackField()` checks each
 receiving parameter's uses. Only selection by a literal field name is
 allowed, with direct `Apply` at matching arity for the function field.

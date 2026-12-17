@@ -1,6 +1,6 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compile';
-import type { MathJsonExpression } from '../../../../src/math-json/types';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compile.js';
+import type { MathJsonExpression } from '../../../../src/math-json/types.js';
 
 /**
  * A complex argument at a parameter of a `Function` literal that the
@@ -36,7 +36,24 @@ function engine(): ComputeEngine {
 }
 
 describe('CE-741: a complex argument at a real-lane parameter of a literal', () => {
-  // The compiler declines a `Block` local that holds a function literal.
+  it('a directly called local helper receives the complex value', () => {
+    const call = engine().box([
+      'Block',
+      [
+        'Declare',
+        'f',
+        [
+          'Dictionary',
+          ['KeyValuePair', { str: 'value' }, ['Function', ['Add', 'x', 1], 'x']],
+        ],
+      ],
+      ['f', ['Sqrt', 'y']],
+    ] as MathJsonExpression);
+    const js = compile(call, CX);
+    expect(js.run!({ y: 16 })).toBe(5);
+    expect(js.run!({ y: -16 })).toEqual({ re: 1, im: 4 });
+  });
+
   for (const [form, build] of [
     ['an Apply of the literal', applied],
   ] as const) {

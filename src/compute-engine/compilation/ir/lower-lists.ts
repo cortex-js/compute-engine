@@ -65,6 +65,7 @@ import {
   type Fn,
   type Lowering,
   type Source,
+  localCallSource,
   userBinding,
 } from './lower-context.js';
 import { SCALARIZE_LIMIT } from './passes.js';
@@ -1777,13 +1778,10 @@ export function listLowering(cx: Lowering, sums: boolean) {
     return out;
   };
 
-  /** `Join` or `ListJoin` of lists of lists, one of them of the lane
-   *  `rows` (CE-1736): the rows of the operands in order; a list of rank 2
-   *  is its rows, and an operand of another shape declines. `undefined`
-   *  when no operand is of the lane, or neither the engine type nor the IR
-   *  binding proves a table: the operands are lowered in an attempt
-   *  (`cx.attempt()`), which is then discarded, so that the other paths
-   *  lower each operand once. */
+  /** Join numeric rows in order when an operand uses the rows lane
+   *  (CE-1736) or a local helper produces a table. Try lowering the
+   *  operands whole. Discard the attempt if they need the ordinary
+   *  flat join so that each operand is evaluated only once. */
   const rowsJoin = (e: Fn): V | undefined => {
     if (!cx.runtimeLengths || cx.interval || cx.bigint || e.nops === 0)
       return undefined;
@@ -1796,13 +1794,21 @@ export function listLowering(cx: Lowering, sums: boolean) {
         x.type.matches('list<list<number>>')
       );
     };
-    if (!e.ops.some(table)) return undefined;
+    const local = e.ops.some(localCallSource);
+    if (!local && !e.ops.some(table)) return undefined;
     // The operand that is not a list of lists of numbers, and the reason.
     let refused: [Expression, string] | undefined;
     const v = cx.attempt(
       () => {
         const vs = e.ops.map((x) => cx.wholeRows(x));
-        if (!vs.some((v) => type(v).lane === 'rows' && cx.rowsElements.has(v)))
+        // Two helpers can produce rows of different fixed widths. Keep
+        // whole rows instead of joining their lengths inside a branch.
+        if (
+          !vs.some((v) => type(v).lane === 'rows' && cx.rowsElements.has(v)) &&
+          !(local && vs.every(
+            (v) => type(v).shape.length === 2 && !cx.tuples.has(v)
+          ))
+        )
           return undefined;
         const rows: V[] = [];
         for (const [i, v] of vs.entries()) {

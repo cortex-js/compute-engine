@@ -376,6 +376,12 @@
 
 ### Performance
 
+- **JavaScript can call a helper declared in a block.** A pure local
+  function such as `let shift = x => x + offset` can read a numeric
+  `offset` initialized earlier in the block. Both bindings must stay
+  unchanged. This lets the polynomial example compile the rows of its
+  Sylvester matrix.
+
 - **JavaScript can call a known function stored in a record.** Given a
   model whose `force` field holds `q => -stiffness*q` with `const stiffness = 2`,
   a function that calls `m.force(3)` can now compile and return `-6`. The

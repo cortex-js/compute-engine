@@ -1150,6 +1150,17 @@ export function rawPayloadCall(e: Fn, d: DeclaredRecord): boolean {
   );
 }
 
+/** A comprehension whose element calls a local function. Its result
+ *  type may still be unknown. Only the lowered body can prove a row. */
+export function localCallSource(x: Expression): boolean {
+  return (
+    isFunction(x, 'Comprehension') &&
+    isFunction(x.op1) &&
+    x.op1.valueDefinition?._blockLocal === true &&
+    x.op1.valueDefinition.type.type === 'function'
+  );
+}
+
 /** The definition that the head of the call `e` resolves to, when it is a
  *  user function with a function literal, and the literal. The constructor
  *  function of a declared record type is one (`declared`), but at a call of

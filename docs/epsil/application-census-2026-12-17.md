@@ -1,5 +1,76 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at 1d4ba0923 · Block-local helpers
+
+The [paired audit](#reproduction-and-exceptions) used the same 26 unchanged
+applications under the box lock. On this baseline two former skips in
+`symbolic-calculus` already decline. `fourierCoefficients` encounters a
+symbolic formula with a construction request in both forms.
+`lagrangeEquations` encounters an input `x` of type `complex | infinity`
+in its closed form. Neither call previously counted as an automatic
+match.
+
+The 734 [application calls](application-census-2026-12-17.tsv) and 56
+helpers matched by program, function, entry ordinal and argument hash.
+Starting loads were 3.9/7.2/9.2 and 7.1/7.2/8.8 on 18 cores.
+
+| Application calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 212 | 213 |
+| Closed declines | 522 | 521 |
+| Typed compilations | 106 | 106 |
+| Automatic matches | 193 | 194 |
+| Skipped comparisons | 13 | 13 |
+| Comparison flags | 6 | 6 |
+
+Only `sylvester` changed status. `needlemanWunsch` now reaches the scoring
+helper that reads the scoring record. `fftConvolve` passes its padding
+helper and reaches a recursive call with a record in `fftRadix2`. Both
+still decline. All 26 logs and results matched byte for byte, including
+the known chemistry failure and orbital assertions. Both runs reported
+1,594 passing checks and one failure. The same six flags remain.
+Chemistry called `channel` 1,870 and 1,861 times with the same selected
+call and result. Another 173 matches would cover half the application
+calls.
+
+### Checking the Sylvester matrix
+
+The fourth `sylvester` call takes polynomials with ascending coefficients
+[−2, 1, 1] and [−5, 5, −1, 1]. The helper `rowOf(c, k)` reads `size`,
+initialized once from the two degrees. Putting the literal at the call
+site in a control expression removed the first decline. Calling it by
+its local name also requires the compiler to see the result as numeric
+rows despite the inferred type `list<unknown>`.
+
+The first three rows contain [1, 1, −2] shifted right by zero, one and
+two positions. The last two contain [1, −1, 5, −5] shifted by zero and
+one. Every row sums to zero, so the determinant vanishes. With constant
+folding both on and off, all five application matrices agreed with the
+interpreter. Independent cofactor expansion gave 5, 643, 643, 0 and −2.
+Only the fourth call counts in the sample. The typed input `poly`
+still declines. A separate call of `presultant` reaches `Determinant`,
+which needs a proof of equal row widths.
+
+Two scope controls matter. A comprehension index named like a captured
+local changes the argument and leaves the capture alone. A helper made
+inside an unrolled `Map` can capture a fresh value on each pass. Reusing
+the first call or its enclosing expression would lose that change.
+
+### Joint opportunities after Sylvester
+
+Remove S (23.64 ms of baseline self time) from the
+[previous controls](#joint-opportunities-after-locate). T is bit formatting
+in `toBits`, C the product in `ctrb`, and B and L the boolean cells and
+lazy reads needed together in `sieve`. These are projections of coverage,
+with ties broken by self time. Probe T next for one change.
+
+| Changes | Most calls | Calls | ms | Most time | Calls | ms |
+| ---: | --- | ---: | ---: | --- | ---: | ---: |
+| 1 | T | 1 | 19.81 | T | 1 | 19.81 |
+| 2 | C T | 2 | 23.64 | B L | 1 | 268.29 |
+| 3 | B L T | 2 | 288.10 | B L T | 2 | 288.10 |
+| 4 | B C L T | 3 | 291.93 | B C L T | 3 | 291.93 |
+
 ## Follow-up at e4c15a5ad · Numeric constants in record callbacks
 
 The [paired audit](#reproduction-and-exceptions) replayed all 26 unchanged

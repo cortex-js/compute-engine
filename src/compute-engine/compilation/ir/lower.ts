@@ -464,6 +464,8 @@ type Facts = {
   loop: boolean;
   slice: boolean;
   size: number;
+  /** A call can read a local absent from the text of the call. */
+  localCall?: boolean;
   /** A host's `compile` handler answers for a node of it (`handled()`). */
   answered: boolean;
 };
@@ -775,6 +777,7 @@ function lowerOnce(
   const ce = root.engine;
   const bigint = options.mode === 'bigint';
   const interval = options.mode === 'interval';
+  const javascript = options.javascript === true && !bigint && !interval;
   const callee = (name: string) => fns.effect(name);
   const effect = (i: Instr) => ownEffect(rows, i, callee);
   const inputBounds = new Map<V, readonly [number, number]>();
@@ -1722,6 +1725,7 @@ function lowerOnce(
         ...leaf(new Set(parts.flatMap((t) => [...t.names])), false),
         writes: new Set(parts.flatMap((t) => [...t.writes])),
         loop: parts.some((t) => t.loop),
+        localCall: parts.some((t) => t.localCall),
       };
     }
     if (!isFunction(e)) return leaf(none, isNumber(e));
@@ -1748,6 +1752,7 @@ function lowerOnce(
           (rowOfHead(rows, h)?.effect ?? 'effectful') !== 'effectful'),
       size: 1,
       answered: answer !== undefined,
+      localCall: javascript && e.valueDefinition?._blockLocal === true,
     };
     if (h === 'Assign' && isSymbol(e.ops[0])) info.writes.add(e.ops[0].symbol);
     // `(a, b) := …` writes each name; `AddTo(s, e)` writes `s`, and
@@ -1782,6 +1787,7 @@ function lowerOnce(
     for (const op of typeof answer === 'object' ? [...e.ops, answer] : e.ops) {
       const t = facts(op);
       info.loop ||= t.loop;
+      info.localCall ||= t.localCall;
       info.slice &&= t.slice;
       info.answered ||= t.answered;
       info.size = Math.min(CLOSED_SIZE + 1, info.size + t.size);
@@ -2855,6 +2861,9 @@ function lowerOnce(
       isFunction(e) &&
       e !== rootTuple &&
       facts(e).writes.size === 0 &&
+      // The lexical captures of a helper can change on each pass of an
+      // unrolled loop. savedReads only sees the arguments at a call site.
+      !facts(e).localCall &&
       !lists.isRowsArgument(e);
     const id = shared ? idOf(e) : 0;
     if (shared) {
@@ -3319,11 +3328,18 @@ function lowerOnce(
     });
   };
 
+  // A local function is called only at the sites proved by localHelper.
+  // Each lowering of its block supplies its own scalar bindings.
+  const localCalls = new WeakMap<
+    Fn,
+    { owner: Frame; literal: Fn; captures: Map<string, Binding> }
+  >();
   const node = (
     e: Expression,
     want: boolean,
     entryResult: boolean,
-    expected?: Expected
+    expected?: Expected,
+    captures?: Map<string, Binding>
   ): V | undefined => {
     if (++lowered > NODE_LIMIT)
       decline(root, `more than ${NODE_LIMIT} nodes to lower`);
@@ -3362,6 +3378,18 @@ function lowerOnce(
     if (interval && typeof claim === 'object' && claim.kind === 'value')
       if (typeof claim.value === 'boolean' && e.isPure === true)
         return b.constant(claim.value, 'boolean');
+    const helper = localCalls.get(e);
+    if (helper && frames.includes(helper.owner)) {
+      const call = ce.function('Apply', [helper.literal, ...e.ops]);
+      if (
+        !isFunction(call, 'Apply') ||
+        call.op1 !== helper.literal ||
+        call.nops !== e.nops + 1 ||
+        e.ops.some((x, i) => x !== call.ops[i + 1])
+      )
+        decline(e, 'a local call that changes when boxed as Apply');
+      return node(call, want, entryResult, expected, helper.captures);
+    }
     const user = callbackBinding(e) ?? userBinding(e);
     // The value kind `enclosure`: a call that the kind cannot lower
     // declines (`enclosureRefusal()`).
@@ -4990,7 +5018,16 @@ function lowerOnce(
         // A record callback was defined outside this function. Lower its
         // arguments in the caller, but hide its locals from the body (a
         // parameter called Pi must not replace the library constant).
-        const isolated = isFunction(g, 'Field');
+        const isolated = captures !== undefined || isFunction(g, 'Field');
+        const bind = (frame: Frame, k?: V) => {
+          captures?.forEach((binding, n) => frame.names.set(n, binding));
+          names.forEach((n, i) =>
+            frame.names.set(n, {
+              v: k === undefined ? values[i] : sources[i]?.at(k) ?? values[i],
+              role: 'index',
+            })
+          );
+        };
         const mapped = sources.filter((s) => s !== undefined);
         if (new Set(mapped.flatMap((s) => constant(s.length) ?? [])).size > 1)
           decline(e, '`Apply` of lists of different lengths');
@@ -5003,12 +5040,7 @@ function lowerOnce(
               : lists.broadcastLength(e, mapped);
           const cell = (k: V) =>
             withFrame(true, (frame) => {
-              names.forEach((n, i) =>
-                frame.names.set(n, {
-                  v: sources[i]?.at(k) ?? values[i],
-                  role: 'index',
-                })
-              );
+              bind(frame, k);
               return value(applied.ops[0])!;
             }, isolated);
           return lists.over(
@@ -5023,9 +5055,7 @@ function lowerOnce(
         // The value of `e` is the body (`appliedWhole()`).
         markApply(e, true);
         return withFrame(false, (frame) => {
-          names.forEach((n, i) =>
-            frame.names.set(n, { v: values[i], role: 'index' })
-          );
+          bind(frame);
           return wholeValue
             ? wholeRows(passed(applied.ops[0]))
             : value(passed(applied.ops[0]), want);
@@ -5656,6 +5686,7 @@ function lowerOnce(
       e.operator === 'List' ||
       e.operator === 'Tuple' ||
       !f.slice ||
+      f.localCall ||
       f.loop ||
       f.size > CLOSED_SIZE ||
       e.unknowns.length > 0
@@ -8640,6 +8671,75 @@ function lowerOnce(
     return xs.some(power) ? 'real' : t;
   };
 
+  // A direct call of a local literal can use Apply. Only capture scalars
+  // already bound in this block and never reassigned. A same-named index
+  // at the call site must not replace one of these bindings.
+  const localHelper = (
+    block: Fn,
+    frame: Frame,
+    at: number,
+    name: string,
+    literal: Fn
+  ): boolean => {
+    const scope = block.localScope;
+    const definition = scope?.bindings.get(name);
+    const captures = new Map<string, Binding>();
+    if (
+      !scope ||
+      !definition ||
+      !('value' in definition) ||
+      !definition.value._blockLocal ||
+      !blockLocalWrittenOnce(name, scope) ||
+      !isLibrary(literal) ||
+      !literal.isValid ||
+      literal.type.type === 'error' ||
+      functionLiteralReturnMarker(literal) !== undefined ||
+      !literal.op1.isPure ||
+      !literal.ops.slice(1).every((p) => isSymbol(p) && p.valueDefinition) ||
+      !readsOnlyAllowedNames(
+        ce,
+        literal.op1,
+        new Set(literal.ops.slice(1).map((p) => p.valueDefinition!)),
+        (x) => {
+          const d = scope.bindings.get(x.symbol);
+          const binding = frame.names.get(x.symbol);
+          if (
+            !d ||
+            !('value' in d) ||
+            d.value !== x.valueDefinition ||
+            !binding ||
+            !blockLocalWrittenOnce(x.symbol, scope) ||
+            type(binding.v).shape.length !== 0 ||
+            !isSubLane(type(binding.v).lane, 'real')
+          )
+            return false;
+          captures.set(x.symbol, binding);
+          return true;
+        }
+      )
+    )
+      return false;
+    const calls = new Set<Fn>();
+    const seen = new Set<Expression>();
+    const direct = (x: Expression): boolean => {
+      if (seen.has(x)) return true;
+      seen.add(x);
+      if (isDictionary(x)) return x.values.every(direct);
+      if (!isFunction(x)) return !isSymbol(x, name);
+      if (x.operator === name) {
+        if (x.valueDefinition !== definition.value || x.nops !== literal.nops - 1)
+          return false;
+        calls.add(x);
+      }
+      return x.ops.every(direct);
+    };
+    if (!block.ops.slice(at + 1).every(direct) || calls.size === 0)
+      return false;
+    for (const call of calls)
+      localCalls.set(call, { owner: frame, literal, captures });
+    return true;
+  };
+
   const block = (
     e: Fn,
     want: boolean,
@@ -8859,6 +8959,13 @@ function lowerOnce(
           }
           // The pattern branch returned: `name` is a symbol (narrows the type).
           if (!isSymbol(name)) return;
+          if (
+            javascript &&
+            !declared &&
+            isFunction(value, 'Function') &&
+            localHelper(e, frame, i, name.symbol, value)
+          )
+            return void (result = undefined);
           // A list local that the block writes is written in place
           // (`listLocal()`); its declared type can be a list type.
           const written = e.ops
@@ -10112,9 +10219,6 @@ function lowerOnce(
   const matrices = matrixLowering(cx, lists);
   const data = dataLowering(cx, lists, matrices.kernelMatrix);
   const colors = colorLowering(cx);
-  // The target holds records (JavaScript, not the interval or the
-  // `bigint` mode).
-  const javascript = options.javascript === true && !bigint && !interval;
   // On GLSL, the records of a nominal tuple type of two to four numbers
   // (vectors), in the default mode as for the arrays below.
   const records = recordLowering(

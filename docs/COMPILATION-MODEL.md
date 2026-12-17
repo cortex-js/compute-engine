@@ -4157,6 +4157,21 @@ with different callbacks specialize separately. A callback chosen at run
 time, a variable holding a function, or a callback that captures a local
 declines.
 
+A direct call of a local helper in JavaScript can use the same lowering
+as `Apply`. The block must initialize the helper once with a pure literal
+with plain parameters and no result annotation. Every use must call it
+with the right number of arguments. In addition to parameters and system
+names, the body can read earlier real or integer locals of the same
+block, each written only at its declaration. For example, with
+`let offset = n + 1` and `let shift = x => x + offset`, the comprehension
+`[shift(k) for k in 1..3]` gives `[6, 7, 8]` at n = 4. Arguments see the
+caller's bindings. The body sees the bindings at the declaration.
+
+When a function joins comprehensions that call local helpers, the
+inferred result can be `list<unknown>`. JavaScript can return numeric
+rows if lowering proves their element types. This does not prove that
+the rows have equal lengths, as a matrix operation may require.
+
 JavaScript also accepts an already constructed nominal record passed
 directly to a user function at a typed parameter. A field declared
 `function` can hold a pure function literal with unannotated parameters
