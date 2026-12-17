@@ -22,7 +22,9 @@ def rounded(y):
 
 
 ops = ["sqrt", "ln"]
-if p <= 5000:
+if "--ln" in sys.argv:
+    ops = ["ln"]
+elif p <= 5000:
     ops.extend(["exp", "sin", "cos", "atan"])
 expected = {
     op: [rounded(getattr(mp, op)(mp.mpf(x))) for x in inputs] for op in ops

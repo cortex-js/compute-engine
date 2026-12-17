@@ -7,7 +7,8 @@ import { buildSync } from 'esbuild';
 
 const args = process.argv.slice(2);
 const check = args.includes('--check');
-const digits = args.filter(x => x !== '--check').map(Number);
+const logOnly = args.includes('--ln');
+const digits = args.filter(x => x !== '--check' && x !== '--ln').map(Number);
 if (digits.some(p => !Number.isSafeInteger(p) || p < 2))
   throw Error('Precision must be an integer of at least two digits');
 const baseline = process.env.BASELINE ?? 'c19fb710c';
@@ -29,12 +30,12 @@ function bundle(name, dir) {
   }).outputFiles[0].text;
 }
 
-function cell(modules, p, { inputs, expected }, check) {
+function cell(modules, p, { inputs, expected }, check, logOnly) {
   const bits = Math.ceil((p + 21) * Math.log2(10)) + 16;
   const scale = 10n ** BigInt(p - 1);
   const coefficients = inputs.map(x => BigInt(x.replace('.', '')));
   const fp = coefficients.map(x => (x << BigInt(bits)) / scale);
-  const squares = coefficients.map(x => x * scale);
+  const squares = logOnly ? [] : coefficients.map(x => x * scale);
   const routes = {};
   const verify = [];
   for (const [tag, m] of Object.entries(modules)) {
@@ -49,12 +50,14 @@ function cell(modules, p, { inputs, expected }, check) {
       }));
       routes[op + '.' + tag] = f;
     }
-    const root = i => m.bigintSqrt(squares[i]);
-    verify.push(() => squares.forEach((n, i) => {
-      const q = root(i);
-      if (q * q > n || (q + 1n) ** 2n <= n) throw Error('Invalid integer root');
-    }));
-    routes['isqrt.' + tag] = root;
+    if (!logOnly) {
+      const root = i => m.bigintSqrt(squares[i]);
+      verify.push(() => squares.forEach((n, i) => {
+        const q = root(i);
+        if (q * q > n || (q + 1n) ** 2n <= n) throw Error('Invalid integer root');
+      }));
+      routes['isqrt.' + tag] = root;
+    }
     routes['fpln.' + tag] = i => m.fpln(fp[i], bits);
     if (expected.exp) routes['fpexp.' + tag] = i => m.fpexp(fp[i], bits);
   }
@@ -62,22 +65,29 @@ function cell(modules, p, { inputs, expected }, check) {
   if (check) return {};
   let sink;
   const counts = {}, samples = {}, keys = Object.keys(routes);
-  function time(key, n) {
+  function time(key, n, offset = 0) {
     const f = routes[key];
     const start = performance.now();
-    for (let i = 0; i < n; i++) sink = f(i & 7);
+    for (let i = 0; i < n; i++) sink = f((i + offset) & 7);
     return (performance.now() - start) * 1000 / n;
   }
   for (const key of keys) {
+    // At tens of thousands of digits a single log can take hundreds
+    // of milliseconds. Rotate the input between rounds in this case.
+    samples[key] = [];
+    if (logOnly && p >= 10000) {
+      time(key, 4);
+      counts[key] = 1;
+      continue;
+    }
     time(key, 16);
     const estimate = Math.max(0.01, time(key, 8));
     counts[key] = 8 * Math.min(8192, Math.max(1, Math.ceil(1500 / estimate)));
-    samples[key] = [];
   }
   for (let round = 0; round < 9; round++) {
     for (let j = 0; j < keys.length; j++) {
       const key = keys[(round * 5 + j) % keys.length];
-      samples[key].push(time(key, counts[key]));
+      samples[key].push(time(key, counts[key], counts[key] === 1 ? round : 0));
     }
   }
   if (sink === undefined) throw Error('No result');
@@ -94,11 +104,13 @@ try {
   const report = { baseline, node: process.version, v8: process.versions.v8,
     cpu: cpus()[0].model, rows: [] };
   for (const p of digits.length ? digits : [21, 50, 100, 200, 500, 1000, 5000]) {
-    const fixture = execFileSync('python3', ['benchmarks/big-decimal/decimal-kernels.py', String(p)]);
+    const fixture = execFileSync('python3', [
+      'benchmarks/big-decimal/decimal-kernels.py', String(p), ...(logOnly ? ['--ln'] : []),
+    ]);
     report.mpmath = JSON.parse(fixture).version;
     for (const [engine, bin, print] of engines) {
       writeFileSync(file, code + '\n' + print +
-        `(JSON.stringify((${cell})({before,after},${p},${fixture},${check})))`);
+        `(JSON.stringify((${cell})({before,after},${p},${fixture},${check},${logOnly})))`);
       const row = JSON.parse(execFileSync(bin, [file], { encoding: 'utf8' }));
       report.rows.push({ engine, p, load: loadavg(), ...row });
       console.error(engine, p, check ? 'checked' : Object.values(row.us).map(x => x.toFixed(2)).join(' '));

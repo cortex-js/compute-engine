@@ -405,6 +405,8 @@ capability:
   runs in a fresh process per engine. Standard output is JSON with public
   and kernel medians in µs, sample counts, individual samples and load.
   Above 5,000 digits the sweep covers only square root and logarithm.
+  Use `--ln` for logarithm alone. At 10,000 digits and above this mode
+  warms for four calls and rotates the input over nine single-call samples.
   See [the measurements](big-decimal/DECIMAL-KERNELS.md) for the comparison.
 - `node --import tsx benchmarks/big-decimal/special-function-layers.ts` times
   `Zeta(1.2)`, `Zeta(3)`, and `Gamma(1/3)` at 50, 200, and 1,000 digits. It

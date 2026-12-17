@@ -210,15 +210,7 @@ function fpexpTaylor(r: bigint, scale: bigint, shift: bigint): bigint {
   }
 }
 
-function fpexpTaylorSplit(
-  r: bigint,
-  bits: number,
-  rBits: number,
-  scale: bigint
-): bigint {
-  const B = BigInt(bits);
-  const argumentShift = bits - rBits;
-
+function expTaylorDegree(bits: number, argumentShift: number): number {
   // |r/scale| < 2^-argumentShift. Bound each term by also taking at least
   // floor(log2(n)) bits from division by n. Once a term is below half an
   // internal ULP, the remaining tail is below one ULP.
@@ -229,6 +221,17 @@ function fpexpTaylorSplit(
     if (termBits <= -1) break;
     degree = n;
   }
+  return degree;
+}
+
+function fpexpTaylorSplit(
+  r: bigint,
+  bits: number,
+  rBits: number,
+  scale: bigint
+): bigint {
+  const B = BigInt(bits);
+  const degree = expTaylorDegree(bits, bits - rBits);
   if (degree < 2) return scale + r;
 
   const blockSize = Math.ceil(Math.sqrt(degree));
@@ -327,9 +330,9 @@ export function fpexp(x: bigint, bits: number): bigint {
   return (sum + (1n << (g - 1n))) >> g;
 }
 
-// AGM needs roughly log₂(bits) roots of operands up to 3·bits wide.
-// Direct correction still wins at 8000 decimal digits on V8 and JSC.
-const LN_AGM_MIN_BITS = 40000; // ≈ 12040 decimal digits
+// Near 80,000 decimal digits the two kernels are close on V8. Switching
+// here also keeps the exact seed polynomial below the JSC BigInt limit.
+const LN_AGM_MIN_BITS = 270000;
 
 export function fpln(x: bigint, bits: number): bigint {
   const scale = 1n << BigInt(bits);
@@ -345,13 +348,42 @@ export function fpln(x: bigint, bits: number): bigint {
 }
 
 /**
+ * Compute exp(a / 2^52) for the short logarithm seed. After 12 halvings
+ * the argument is a / 2^64. Binary splitting keeps the numerator short
+ * near the leaves and needs only one division for the whole polynomial.
+ */
+function expLogSeed(a: bigint, bits: number): bigint {
+  if (a === 0n) return 1n << BigInt(bits);
+  const work = bits + 24; // 12 squarings plus 12 guard bits
+  const degree = expTaylorDegree(work, 64 - bitLength(a));
+  // Equal-length subtrees use the same power.
+  const powers = [1n, a];
+
+  // On (i, j], return Q = j!/i! and T such that T / (Q·2^(64(j-i)))
+  // equals the sum of (a/2^64)^k · i!/(i+k)! for k = 1,…,j-i.
+  function split(i: number, j: number): [bigint, bigint] {
+    if (j === i + 1) return [BigInt(j), a];
+    const mid = Math.floor((i + j) / 2);
+    const [q, u] = split(i, mid);
+    const [r, v] = split(mid, j);
+    const power = (powers[mid - i] ??= a ** BigInt(mid - i));
+    return [q * r, ((u * r) << BigInt(64 * (j - mid))) + power * v];
+  }
+
+  const [q, t] = split(0, degree);
+  const B = BigInt(work);
+  let sum = (1n << B) + (t << BigInt(work - 64 * degree)) / q;
+  for (let i = 0; i < 12; i++) sum = (sum * sum) >> B;
+  return (sum + (1n << 23n)) >> 24n;
+}
+
+/**
  * Direct-log fixed-point natural logarithm (machine-seed + log1p correction).
  *
  * ln(v) = y₀ + log1p(v·e^{−y₀} − 1), where y₀ = Math.log(v) is a ~48-bit-accurate
  * float64 seed. Because v·e^{−y₀} = 1 + ε with ε ≈ 2^{−48}, the correction
  * log1p(ε) = 2·atanh(ε/(2+ε)) needs only ≈ bits/96 series terms (each step
- * squares the tiny ratio u ≈ ε/2), so the whole kernel costs ONE fpexp(−y₀)
- * plus that short series.
+ * multiplies by u² with u ≈ ε/2).
  *
  * For longer corrections, rectangular splitting reduces the number of
  * wide products from linear to roughly twice the square root of the term
@@ -369,19 +401,15 @@ function fplnDirect(x: bigint, bits: number): bigint {
   // Overflow-safe ~48-bit float seed y₀ ≈ ln(x/scale)·scale. Extract the top
   // ~52 bits of x so Number() stays finite even when 2^bits overflows a double
   // (bits ≥ 1024); the log1p correction restores full precision regardless.
-  const topBits = 52;
-  const sh = bits - topBits;
-  let y0Fp: bigint;
-  if (sh > 0) {
-    const v = Number(x >> BigInt(sh)) / 2 ** topBits;
-    y0Fp = BigInt(Math.round(Math.log(v) * 2 ** topBits)) << BigInt(sh);
-  } else {
-    const v = Number(x) / Number(scale);
-    y0Fp = BigInt(Math.round(Math.log(v) * Number(scale)));
-  }
+  const shift = BigInt(Math.max(0, bits - 52));
+  const unit = bits >= 52 ? 2 ** 52 : Number(scale);
+  const seed = BigInt(Math.round(Math.log(Number(x >> shift) / unit) * unit));
+  const y0Fp = seed << shift;
 
-  // p = x·e^{−y₀} = (1 + ε)·scale, ε ≈ 2^{−48}. The single fpexp call.
-  const p = (x * fpexp(-y0Fp, bits)) >> B;
+  // p = v·exp(−y₀) ≈ 1. At low precision the general kernel costs less
+  // than building the binary splitting tree.
+  const exp = bits >= 1400 ? expLogSeed(-seed, bits) : fpexp(-y0Fp, bits);
+  const p = (x * exp) >> B;
   const eps = p - scale; // ε·scale (may be negative if y₀ overshot ln v)
 
   // log1p(ε) = 2·atanh(u), u = ε/(2+ε). The atanh terms all share u's sign, so
@@ -439,38 +467,39 @@ export function lnTwoFixed(bits: number): bigint {
 
 /**
  * AGM logarithm (Sasaki–Kanada): for s large, ln(s) = π / (2·AGM(1, 4/s)).
- * We pick m so s = (x/2^bits)·2^m is large enough (≥ 2^(bits/2+4)), compute
+ * We pick m so s = (x/2^bits)·2^m is large enough (≥ 2^(bits/2+3)), compute
  * ln(s) via the arithmetic-geometric mean, then ln(x/2^bits) = ln(s) − m·ln2.
  *
- * The AGM converges quadratically (≈ log₂(bits) iterations, each one sqrt), so
- * this is O(M(p)·log p) — far cheaper than Newton's repeated exp at high
- * precision. Both π and ln 2 are cached.
+ * The AGM converges quadratically once the operands have similar sizes.
+ * Both π and ln 2 are cached.
  */
 function fplnAGM(x: bigint, bits: number): bigint {
-  const B = BigInt(bits);
-  // Choose m so that s = value·2^m is large: L = s/4 ≥ 2^(bits/2 + 2), making
-  // the asymptotic error O(1/L²) < 2^(−bits).
-  const log2v = bitLength(x) - bits; // ≈ log2(value)
-  const m = Math.max(2, Math.ceil(bits / 2 + 4 - log2v));
+  // Scale the input by 2^m so L = s/4 is large. By homogeneity,
+  // ln(s) ≈ π·L / (2·AGM(L, 1)). Keep guard bits for the shifts below.
+  const m = Math.max(2, Math.ceil(bits / 2 + 4 - (bitLength(x) - bits)));
+  const work = bits + 24;
+  const L = x << BigInt(m - 2 + 24);
+  let a = L;
+  let b = 1n << BigInt(work);
+  let shifted = 0n;
+  let excess = bitLength(a) - 1 - work;
 
-  // Work with L = s/4 (LARGE) rather than 4/s (tiny) — a tiny argument at scale
-  // 2^bits would carry only ~bits/2 significant bits and halve the accuracy.
-  // By AGM homogeneity AGM(1, 4/s) = AGM(1, L)/L, so
-  //   ln(s) = π/(2·AGM(1,4/s)) = π·L/(2·AGM(1,L)).
-  // In fixed point (scale 2^bits): L_fp = L·2^bits = x << (m−2).
-  const Lfp = x << BigInt(m - 2);
-
-  // AGM(1, L): a = 1 = 2^bits, b = L_fp; a' = (a+b)/2, b' = sqrt(a·b).
-  let a = 1n << B;
-  let b = Lfp;
-  while (bigintAbs(a - b) > 1n) {
-    const an = (a + b) >> 1n;
-    b = bigintSqrt(a * b);
-    a = an;
+  // In units of 2^work, a ≥ 2^excess and b ≥ 1. The next geometric
+  // mean is at least 2^(excess/2), so both means can drop floor(excess/2)
+  // low bits when excess is positive. The arithmetic mean is at least a/2.
+  const limit = 1n << BigInt(Math.floor(work / 2));
+  while (a - b > limit) {
+    const drop = Math.max(0, Math.floor(excess / 2));
+    const next = (a + b) >> BigInt(1 + drop);
+    b = bigintSqrt((a * b) >> BigInt(2 * drop));
+    a = next;
+    shifted += BigInt(drop);
+    excess -= 1 + drop;
   }
 
-  // ln(s) = π·L/(2·AGM(1,L)); in fp: (π_fp · L_fp) / (2·agm_fp).
-  const lnS = (fppi(bits) * Lfp) / (2n * a);
+  // The next means differ by (a-b)² / (2(√a+√b)²), now below one
+  // grid unit. Use their arithmetic bound and scale L by the same shifts.
+  const lnS = (fppi(bits) * (L >> shifted)) / (a + b);
   // ln(value) = ln(s) − m·ln2.
   return lnS - BigInt(m) * lnTwoFixed(bits);
 }
@@ -571,8 +600,7 @@ export function piChudnovskyDecimal(digits: number): bigint {
 
 // ln 2 = 2·atanh(1/3) = (2/3)·Σ_{k≥0} (1/9)^k / (2k+1).  Each term shrinks by
 // 9× (≈ log2(9) = 3.17 bits/term). Binary splitting sums the rational terms as
-// a single fraction T/Q (the per-term ratio is (2k−1)/(9(2k+1))), so only one
-// big division is needed — quasi-linear with fast bigint multiplication.
+// a fraction T/Q per block (the per-term ratio is (2k−1)/(9(2k+1))).
 function ln2BS(a: number, b: number): [bigint, bigint, bigint] {
   if (b - a === 1) {
     const P = a === 0 ? 1n : BigInt(2 * a - 1);
@@ -588,9 +616,18 @@ function ln2BS(a: number, b: number): [bigint, bigint, bigint] {
 /** ln(2) · 2^bits via binary splitting (accurate at any precision). */
 export function ln2ChudnovskyBits(bits: number): bigint {
   const n = Math.max(2, Math.ceil(bits / 3.169925) + 5); // log2(9) ≈ 3.17 bits/term
-  const [, Q, T] = ln2BS(0, n);
-  // ln2 = (2/3)·(T/Q) → ln2·2^bits = (T << (bits+1)) / (3·Q)
-  return (T << BigInt(bits + 1)) / (3n * Q);
+  // One fraction for the entire series outgrows JavaScriptCore's BigInt
+  // limit at 50,000 decimal digits. Sum blocks with 16 guard bits. For
+  // i > 0, ln2BS(i, end) gives terms relative to term i−1, whose
+  // denominator is (2i−1)·9^(i−1). The initial block starts with 1.
+  const block = 4096;
+  let sum = 0n;
+  for (let i = 0; i < n; i += block) {
+    const [, q, t] = ln2BS(i, Math.min(n, i + block));
+    const factor = i === 0 ? 1n : BigInt(2 * i - 1) * 9n ** BigInt(i - 1);
+    sum += (t << BigInt(bits + 17)) / (3n * q * factor);
+  }
+  return sum >> 16n;
 }
 
 /**

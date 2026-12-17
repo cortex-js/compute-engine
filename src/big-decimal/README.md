@@ -124,10 +124,18 @@ full-width bigint multiplications.
 Split x into a decimal mantissa m and a power of ten. For m in [1, 10),
 a floating-point estimate y leaves a small correction
 `ln(m) − y = 2 atanh((m exp(−y) − 1)/(m exp(−y) + 1))`.
-Short series accumulate directly. Longer series share the rectangular
-splitting code with arctangent. At very high precision the kernel switches
-to the arithmetic-geometric mean. The working precision includes extra
-digits for cancellation near one.
+At 1,400 working bits and above, the exponential uses the short binary
+fraction y directly. Twelve halvings put its denominator at 2^64. Binary
+splitting sums the Taylor polynomial with one division, then twelve
+squarings restore the original scale. Short atanh series accumulate
+directly. Longer series share rectangular splitting with arctangent.
+
+At 270,000 working bits the kernel switches to the arithmetic-geometric
+mean. Both means are rescaled together as the smaller one grows, keeping
+the operands near the requested precision. The cached ln(2) comes from
+a table or binary splitting in blocks of 4,096 terms. The working
+precision includes extra digits for cancellation near one.
+[Measurements and trade-offs](../../benchmarks/big-decimal/DECIMAL-KERNELS.md)
 
 ### Sine / Cosine
 
@@ -196,8 +204,8 @@ Built on `exp`:
 > - **Base-2 internal kernel** — the per-term `/scale` is now a bit-shift;
 >   **2–4× faster** transcendentals at identical accuracy. A/B record:
 >   `benchmarks/big-decimal/kernel-base2-experiment.ts`.
-> - **AGM logarithm** above ~1250 digits + **`giant_steps`** Newton below it —
->   faster `ln` (no longer the slow outlier).
+> - **AGM logarithm** for very high precision. See the current algorithm
+>   selection under [Natural logarithm](#natural-logarithm).
 > - **On-demand Chudnovsky π** + **binary-split `ln 2`** — no precision ceiling
 >   for π / trig / inverse-trig / `BigDecimal.PI` (was ~2350 digits).
 > - **Elementary functions** `expm1`, `log1p`, `log2`, `asinh`, `acosh`,

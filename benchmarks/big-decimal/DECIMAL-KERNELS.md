@@ -179,3 +179,132 @@ kernel medians moved by about 1% or less. The high-precision branches
 are inactive there. Treat small differences as unresolved. At 21–200
 digits the repeat showed faster roots throughout and no consistent
 slowdown in exp or log across the range.
+
+## Follow-up experiment on logarithms
+
+This comparison starts at `e4c15a5ad`, which already includes the faster
+integer root, blocked atanh correction and tuned exponential above. Same
+machine, runtimes, fixture seed and reference precision. Run from the
+repository root under the box lock.
+
+```sh
+BASELINE=e4c15a5ad node benchmarks/big-decimal/decimal-kernels.mjs --ln 21 50 100 200 395 396 500 1000 5000 10000 12500 20000 40000
+BASELINE=e4c15a5ad node benchmarks/big-decimal/decimal-kernels.mjs --ln 500 200 100 50 21
+```
+
+One-minute load was 4.3 on acquisition and 3.8 on release. At 10,000
+digits and above, the log-only harness warms for four calls and uses
+nine single-call samples per route, rotating the input. Below 10,000
+digits the original sampling protocol applies. Median µs per call,
+baseline → candidate. The kernel gets the scaled mantissa. Public calls
+also handle decimal conversion, range reduction and final rounding.
+
+| Digits | V8 ln | V8 kernel | JSC ln | JSC kernel |
+|---:|---:|---:|---:|---:|
+| 21 | 1.75 → 1.88 | 1.19 → 1.19 | 1.76 → 1.58 | 1.29 → 1.09 |
+| 50 | 2.28 → 2.19 | 1.63 → 1.60 | 2.01 → 2.03 | 1.48 → 1.41 |
+| 100 | 3.52 → 3.52 | 2.59 → 2.56 | 3.08 → 3.04 | 2.27 → 2.39 |
+| 200 | 7.05 → 7.01 | 5.64 → 5.69 | 6.47 → 6.60 | 5.17 → 5.12 |
+| 395 | 18.98 → 18.90 | 16.64 → 16.52 | 19.57 → 18.44 | 16.93 → 16.98 |
+| 396 | 19.50 → 18.70 | 16.52 → 15.98 | 20.32 → 18.69 | 17.30 → 15.60 |
+| 500 | 28.40 → 26.11 | 24.92 → 22.03 | 29.41 → 25.06 | 25.70 → 21.55 |
+| 1000 | 93.41 → 72.40 | 84.74 → 63.27 | 108.75 → 74.71 | 96.35 → 64.87 |
+| 5000 | 2050.32 → 1173.84 | 1984.32 → 1097.15 | 3480.00 → 1727.50 | 3342.50 → 1547.50 |
+| 10000 | 7805.33 → 4275.67 | 7627.71 → 4051.87 | 17480.00 → 7780.00 | 16840.00 → 7180.00 |
+| 12500 | 15630.54 → 6456.67 | 15409.29 → 6118.96 | 48280.00 → 12480.00 | 47680.00 → 11280.00 |
+| 20000 | 32377.42 → 15165.79 | 31729.38 → 14589.71 | 130320.00 → 35380.00 | 128440.00 → 32940.00 |
+| 40000 | 87521.29 → 40834.21 | 86434.13 → 39335.92 | 552700.00 → 170400.00 | 544160.00 → 163380.00 |
+
+### Seed exponential
+
+The estimate y has a denominator of 2^52. Divide by 2^12, evaluate
+the series for exp(a / 2^64) by binary splitting and square twelve
+times. A subtree needs only a small factorial product and the integer
+numerator of its partial sum. Equal-length subtrees reuse powers of a.
+The only general division comes after combining the tree. This exploits
+the short seed specifically. A general exponential has a much wider
+numerator.
+
+A locked exploratory sweep (load 3.4 to 3.0) varied the number of
+halvings and compared binary splitting with fixed-size blocks. On eight
+inputs 1 + k/7 for k from 3 through 10, seven rotating rounds at 5,000
+digits gave 1,342 → 425 µs for the seed alone on V8 and 2,475 → 639 µs
+on JSC with eight halvings. Blocks of 32 took 491 and 551 µs respectively.
+Sixteen halvings with binary splitting took 428 and 680 µs. Twelve keeps
+the denominator shift a multiple of 64 between those choices. At 100
+digits even the best specialized variants were slower. The production
+cutoff of 1,400 working bits falls between 395 and 396 requested digits
+for ln(7). The end-to-end table uses the selected schedule.
+
+### AGM and constant initialization
+
+The first AGM operand grows to about 1.5 times the working width. As
+the smaller operand grows, divide both by the same power of two before
+the next step. The lower bound on the smaller operand determines how
+many bits can be removed without losing the requested precision. Once
+the next two means differ by less than one grid unit, the arithmetic
+mean alone suffices.
+
+The following warm kernel comparison uses temporary exports of both
+algorithms, five rotating single calls after two warmups per route and
+a separate process per engine and precision (load 7.7 to 5.3). Times
+are in milliseconds. A separate preliminary run followed a full suite
+at high load and was excluded from the crossover decision.
+
+| Digits | V8 direct | V8 AGM | JSC direct | JSC AGM |
+|---:|---:|---:|---:|---:|
+| 10,000 | 4.27 | 5.87 | 7.58 | 14.20 |
+| 20,000 | 14.94 | 17.87 | 33.56 | 56.96 |
+| 40,000 | 40.38 | 46.67 | 165.88 | 239.82 |
+| 50,000 | 58.54 | 66.44 | 281.56 | 384.20 |
+| 65,000 | 92.84 | 102.45 | 515.00 | 666.90 |
+| 80,000 | 127.08 | 129.35 | 840.46 | 1,007.20 |
+| 100,000 | 185.41 | 184.14 | — | — |
+| 150,000 | 376.84 | 321.79 | — | — |
+
+V8 crosses near 100,000 digits. JSC still favors direct correction at
+80,000. At higher precision the exact polynomial approaches the JSC
+BigInt size limit, so the common switch is at 270,000 working bits
+(81,252 digits for ln(7)). JSC comparisons above 80,000 were omitted.
+The crossover is machine-dependent.
+
+For ln(2), the old single rational sum overflows the JSC BigInt limit
+on the final numerator shift at 50,000 digits. Blocks of 4,096 terms
+avoid that intermediate. At 40,000 digits the uncached constant went
+from 23.98 to 17.71 ms on V8 and 134.76 to 51.16 ms on JSC. At 50,000
+the blocked calculation took 25.28 and 81.32 ms. No speed ratio is
+reported for the failing baseline. This extends the observed working
+range. The host's maximum integer size still applies.
+
+### Correctness checks
+
+The public harness required exact agreement with mpmath before and
+after timing. A separate sweep checked 131 public results on each
+engine against mpmath with at least 300 extra digits. Cases included
+near-one cancellation, exponents near ±10¹² and both sides of the new
+AGM switch through 82,000 digits. In a direct JSC reproduction,
+`new BigDecimal(7).ln(50000)` threw a RangeError on the baseline and
+returned the expected exponent and final 40 digits on the candidate.
+
+For 247 seed exponentials at 1,400–167,000 bits the rounded reference
+matched exactly on both engines. Across 75 arguments forced through
+each log algorithm the largest errors were 18 units for direct and
+55,759 units for AGM on the internal binary grid. The ln(2) calculation
+was within one unit. These checks used 180 extra reference bits. The
+public guard absorbs those errors in the tested cases.
+
+### Low-precision controls
+
+In five fresh 21-digit V8 processes the median of the public log medians
+was 1.869 → 1.974 µs. Two copies of the baseline measured 1.809 → 1.920 µs.
+Reversing the route order made the candidate faster (baseline 1.937,
+candidate 1.785 µs). The order effect is large enough to explain the
+apparent regression. Treat these small differences as inconclusive.
+The extra controls ran under the lock at load 3.0 to 3.4.
+
+The full six-operation sweep with `BASELINE=e4c15a5ad` (load 2.4 to 3.9)
+measured 21-digit log at 1.68 → 1.67 µs on V8 and 1.50 → 1.49 µs on JSC.
+At 5,000 digits public exp was 1,664 → 1,652 µs on V8 and 2,568 → 2,648 µs
+on JSC. The corresponding kernel medians were 1,615 → 1,609 and
+2,498 → 2,488 µs. The general exponential shares a degree calculation
+with the new code and keeps its existing reduction schedule.

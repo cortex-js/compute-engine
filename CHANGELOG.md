@@ -473,6 +473,10 @@
 
 ### Resolved Issues
 
+- **`BigDecimal.ln()` works at 50,000 digits in JavaScriptCore.** For
+  example, `new BigDecimal(7).ln(50000)` previously threw a `RangeError`
+  because an intermediate integer was too large.
+
 - **`PolynomialFit` and `LinearRegression` of decimal data give coefficients
   that are correct at the working precision** (CE-3380). For 30 years from 1990
   and `y = (x - 1990)^2 + 0.5`, a fit of degree 8 gave
