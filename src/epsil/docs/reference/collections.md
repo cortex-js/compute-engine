@@ -1921,7 +1921,7 @@ slice([10, 20, 30, 40, 50], 2, 4)
 MathJSON `Sort` · `((T, order: (((character) any -> unknown) | ((character, character) any -> boolean | number))?) -> T where T: string) & ((indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> boolean | number))?) -> list<T> where T: any)`
 
 - argument 1 — The collection to sort; a string gives the string of its characters in order. Sample: `[3, 1, 2]`.
-- `order` — A key function of one element, whose values are sorted in ascending order, or a comparison of two elements that returns `True` or a negative number when the first goes first; by default, ascending order. Sample: `x => -x`.
+- `order` — A key function of one element, whose values are sorted in ascending order, or a comparison of two elements that returns `True` or a negative number when the first goes first; by default, ascending order, with tuples ordered by their first components that differ. Sample: `x => -x`.
 
 Return the elements of the collection sorted according to the given comparison function.
 

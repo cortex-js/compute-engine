@@ -12,7 +12,7 @@ date: Last Modified
 ---
 # Number theory
 
-The 70 definitions of the number theory library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
+The 80 definitions of the number theory library, each with its Epsil spelling, its MathJSON name, its signature and its full description.
 
 Each definition is listed under its Epsil spelling (the MathJSON name when
 it has none), with its signature in the engine's type syntax. The
@@ -68,6 +68,186 @@ Return the nth Bernoulli number Bₙ as an exact rational, using the convention 
 ```epsil
 bernoulliB(2)
 // ➔ 1/6
+```
+
+### bitAnd
+
+MathJSON `BitAnd` · `(broadcastable<integer>, broadcastable<integer>+) -> integer`
+
+- argument 1 — An integer; a negative one is read in two’s complement, with infinitely many leading 1 bits. Sample: `12`.
+- arguments 2, … — A further integer, combined with the result of the integers before it by `BitAnd`. Sample: `10`.
+
+Return the bitwise AND of two or more integers: a bit of the result is 1 when that bit is 1 in every integer. A negative integer is read in two’s complement.
+
+```epsil
+bitAnd(12, 10)
+// ➔ 8
+```
+
+### bitGet
+
+MathJSON `BitGet` · `(n: broadcastable<integer>, k: broadcastable<integer>) -> integer<0..1>`
+
+- `n` — The integer whose bit is read; a negative one is read in two’s complement. Sample: `10`.
+- `k` — The index of the bit: 0 for the least significant bit. It must not be negative. Sample: `1`.
+
+Return the bit `k` of the integer `n`, 0 or 1: the coefficient of `2^k` in the binary form of `n`. The index `k` starts at 0, the least significant bit, because it is the exponent of the power of two; an index of a list starts at 1. A negative `n` is read in two’s complement, with infinitely many leading 1 bits. A negative `k` is an error.
+
+```epsil
+bitGet(10, 1)
+// ➔ 1
+```
+
+```epsil
+bitGet(10, 0)
+// ➔ 0
+```
+
+```epsil
+bitGet(-1, 100)
+// ➔ 1
+```
+
+### bitLength
+
+MathJSON `BitLength` · `(broadcastable<integer>) -> integer<0..>`
+
+- argument 1 — The integer whose bits are counted; a negative one is read in two’s complement. Sample: `255`.
+
+Return the number of bits of the integer `n`: the smallest `b ≥ 0` with `n < 2^b`, so 0 for 0. A negative `n` gives `bitLength(bitNot(n))`, the number of bits of its two’s complement without the sign bit: `bitLength(-8)` is 3.
+
+```epsil
+bitLength(255)
+// ➔ 8
+```
+
+```epsil
+bitLength(256)
+// ➔ 9
+```
+
+```epsil
+bitLength(0)
+// ➔ 0
+```
+
+```epsil
+bitLength(-8)
+// ➔ 3
+```
+
+### bitNot
+
+MathJSON `BitNot` · `(broadcastable<integer>) -> integer`
+
+- argument 1 — The integer whose bits are inverted. Sample: `12`.
+
+Return the bitwise NOT of an integer `n`: each bit of its two’s complement is inverted, which gives `-n - 1`.
+
+```epsil
+bitNot(12)
+// ➔ -13
+```
+
+### bitOr
+
+MathJSON `BitOr` · `(broadcastable<integer>, broadcastable<integer>+) -> integer`
+
+- argument 1 — An integer; a negative one is read in two’s complement, with infinitely many leading 1 bits. Sample: `12`.
+- arguments 2, … — A further integer, combined with the result of the integers before it by `BitOr`. Sample: `10`.
+
+Return the bitwise OR of two or more integers: a bit of the result is 1 when that bit is 1 in at least one integer. A negative integer is read in two’s complement.
+
+```epsil
+bitOr(12, 10)
+// ➔ 14
+```
+
+### bitRotateLeft
+
+MathJSON `BitRotateLeft` · `(n: broadcastable<integer>, k: broadcastable<integer>, width: integer) -> integer<0..>`
+
+- `n` — The integer whose bits are rotated, read modulo `2^width`: a negative one is read in two’s complement. Sample: `1`.
+- `k` — The number of places, read modulo `width`; a negative number rotates the other way. Sample: `1`.
+- `width` — The number of bits of the word: a positive integer. Sample: `8`.
+
+Return the `width` bits of the integer `n` rotated `k` places to the left: a bit that leaves the word on the left enters it on the right. `n` is read modulo `2^width`, so a negative `n` is read in two’s complement, and the result is in `0..2^width - 1`. `k` is read modulo `width`; a negative `k` rotates to the right, as `bitRotateRight(n, -k, width)`. A `width` that is not positive is an error.
+
+```epsil
+bitRotateLeft(1, 1, 8)
+// ➔ 2
+```
+
+```epsil
+bitRotateLeft(128, 1, 8)
+// ➔ 1
+```
+
+### bitRotateRight
+
+MathJSON `BitRotateRight` · `(n: broadcastable<integer>, k: broadcastable<integer>, width: integer) -> integer<0..>`
+
+- `n` — The integer whose bits are rotated, read modulo `2^width`: a negative one is read in two’s complement. Sample: `1`.
+- `k` — The number of places, read modulo `width`; a negative number rotates the other way. Sample: `1`.
+- `width` — The number of bits of the word: a positive integer. Sample: `8`.
+
+Return the `width` bits of the integer `n` rotated `k` places to the right: a bit that leaves the word on the right enters it on the left. `n` is read modulo `2^width`, so a negative `n` is read in two’s complement, and the result is in `0..2^width - 1`. `k` is read modulo `width`; a negative `k` rotates to the left, as `bitRotateLeft(n, -k, width)`. A `width` that is not positive is an error.
+
+```epsil
+bitRotateRight(1, 1, 8)
+// ➔ 128
+```
+
+```epsil
+bitRotateRight(-1, 3, 8)
+// ➔ 255
+```
+
+### bitShiftLeft
+
+MathJSON `BitShiftLeft` · `(n: broadcastable<integer>, k: broadcastable<integer>) -> integer`
+
+- `n` — The integer to shift. Sample: `3`.
+- `k` — The number of bits; a negative number shifts to the right. Sample: `4`.
+
+Return the integer `n` shifted `k` bits to the left: `n · 2^k`. A negative `k` shifts to the right, as `bitShiftRight(n, -k)`.
+
+```epsil
+bitShiftLeft(3, 4)
+// ➔ 48
+```
+
+### bitShiftRight
+
+MathJSON `BitShiftRight` · `(n: broadcastable<integer>, k: broadcastable<integer>) -> integer`
+
+- `n` — The integer to shift. Sample: `48`.
+- `k` — The number of bits; a negative number shifts to the left. Sample: `4`.
+
+Return the integer `n` shifted `k` bits to the right: `n / 2^k` rounded toward negative infinity, so that a negative `n` stays negative (`bitShiftRight(-5, 1)` is -3). A negative `k` shifts to the left, as `bitShiftLeft(n, -k)`.
+
+```epsil
+bitShiftRight(48, 4)
+// ➔ 3
+```
+
+```epsil
+bitShiftRight(-5, 1)
+// ➔ -3
+```
+
+### bitXor
+
+MathJSON `BitXor` · `(broadcastable<integer>, broadcastable<integer>+) -> integer`
+
+- argument 1 — An integer; a negative one is read in two’s complement, with infinitely many leading 1 bits. Sample: `12`.
+- arguments 2, … — A further integer, combined with the result of the integers before it by `BitXor`. Sample: `10`.
+
+Return the bitwise exclusive OR of two or more integers: a bit of the result is 1 when that bit is 1 in an odd number of the integers. A negative integer is read in two’s complement.
+
+```epsil
+bitXor(12, 10)
+// ➔ 6
 ```
 
 ### carmichaelLambda
@@ -353,7 +533,7 @@ MathJSON `FactorInteger` · `(broadcastable<rational>) -> list<tuple<integer, in
 
 - argument 1 — The integer or rational to factor; 0 and ±1 give `[(0, 1)]`, `[(1, 1)]` and `[(-1, 1)]`. Sample: `360`.
 
-Return the prime factorization of an integer `n` as a list of `[prime, exponent]` tuples, ordered by ascending prime. For a negative `n`, a leading `[-1, 1]` tuple carries the sign. A rational `p/q` is factored as `p` and `q`, the exponents of the primes of `q` being negative.
+Return the prime factorization of an integer `n` as a list of `[prime, exponent]` tuples, ordered by ascending prime. For a negative `n`, a leading `[-1, 1]` tuple carries the sign. A rational `p/q` is factored as `p` and `q`, the exponents of the primes of `q` being negative. The integers 0, 1 and -1 have no prime factor, and give the one tuple `[0, 1]`, `[1, 1]` and `[-1, 1]` (the convention of Mathematica), so a tuple can hold a value that is not a prime: a product over the tuples, such as a multiplicative function, must skip the tuples whose first element is less than 2.
 
 ```epsil
 factorInteger(360)
@@ -363,6 +543,11 @@ factorInteger(360)
 ```epsil
 factorInteger(12/35)
 // ➔ [(2, 2),(3, 1),(5, -1),(7, -1)]
+```
+
+```epsil
+factorInteger(1)
+// ➔ [(1, 1)]
 ```
 
 ### fromContinuedFraction

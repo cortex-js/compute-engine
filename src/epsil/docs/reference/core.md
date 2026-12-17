@@ -1374,7 +1374,7 @@ MathJSON `Print` · `(any*) console -> nothing`
 
 - arguments 1, … — A value to print; a string prints its content, without the quotes. Sample: `"Hello"`.
 
-Print the operands to the host console, separated by spaces and followed by a newline. String operands print their content (without quotes); other expressions print their text form, with the booleans and the absence markers written `true`, `false`, `nothing` and `missing`, also inside a collection. Evaluates to `nothing`. On a host without a console, prints nothing. When the host denies console access, evaluates to a `capability-denied` error.
+Print the operands to the host console, separated by spaces and followed by a newline. String operands print their content (without quotes); other expressions print their text form, with a symbol written as its name, without quotes, and the booleans and the absence markers written `true`, `false`, `nothing` and `missing`, also inside a collection. Evaluates to `nothing`. On a host without a console, prints nothing. When the host denies console access, evaluates to a `capability-denied` error.
 
 ```epsil
 print("Hello", 42)
@@ -1664,7 +1664,7 @@ max(...(4, 9, 2))
 
 `(broadcastable<any>*) -> string`
 
-A string created by joining its arguments. The arguments are converted to their default string representation.
+A string created by joining its arguments. A string argument contributes its content; another argument its text form as `print` writes it, with a symbol written as its name and a boolean or an absence marker as `true`, `false`, `nothing` or `missing`.
 
 ```epsil
 String("x", 2)

@@ -248,6 +248,8 @@ A bare symbol f that holds a formula is read as that formula, and the variable i
 
 The variable is bound: it never takes the value assigned to a symbol of the same name.
 
+The limit does not use the value 1 of 0^0: in a limit, 0^0 is an indeterminate form. The limit of x^x as x approaches 0 from above is 1, and the limit of 0^x is 0. A limit that does not exist is NaN under N().
+
 ```epsil
 limit(sqrt(x), 3)
 // ➔ sqrt(3)
