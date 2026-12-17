@@ -347,6 +347,14 @@
 
 ### Resolved Issues
 
+- **A list whose rows come from `reverse`, `take`, `map` or a range is a
+  matrix in a product** (CE-3342). With `M = [[2, 1], [4, 3]]` and
+  `A = [reverse(r) for r in M]`, `A * A` gave `[[1,4],[9,16]]`, the product
+  of each entry, and now gives `[[7,10],[15,22]]`, as `A^2` does. `A * [1, 10]`
+  gave `[[1,2],[30,40]]` and now gives `[21,43]`. A matrix whose rows are
+  ranges, `[1..2, 3..4]`, still gives the square of each entry for `A^2`
+  (CE-3377).
+
 - **An Epsil function can call its local function from a lambda that
   `count`, `any` or `indexWhere` applies** (CE-3208). With
   `function go(l) { m[l] = 1; true }` local to `f` and `m` a local array

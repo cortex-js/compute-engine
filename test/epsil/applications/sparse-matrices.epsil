@@ -493,10 +493,8 @@ function gmres(A: T, b: list<number>, tol) where T is LinearOperator {
     H[k + 1, k] = norm(w)
     let Hk = [take(H[i], k) for i in 1..k + 1]
     let e1 = [beta if i == 1 else 0 for i in 1..k + 1]
-    // workaround (CE-3342): `Hk * y` below is "incompatible dimensions 2 vs 1",
-    // since the rows of Hk come from `take`; matrixMultiply works
     let y: list<number> = linearSolve(transpose(Hk) * Hk, transpose(Hk) * e1)
-    let res = norm(matrixMultiply(Hk, y) - e1)
+    let res = norm(Hk * y - e1)
     history = [...history, res]
     x = transpose(take(V, k)) * y
     done = res <= tol * beta or H[k + 1, k] == 0
