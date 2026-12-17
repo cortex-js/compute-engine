@@ -355,6 +355,12 @@
 
 ### Performance
 
+- **JavaScript can call a known function stored in a record.** Given a
+  model whose `force` field holds `q => -2*q`, a function that calls
+  `m.force(3)` can now compile and return `-6`. The compiler must see the
+  function when it compiles the call. A record supplied at run time
+  still declines.
+
 - **JavaScript now compiles a sum of points in a function over a range that can
   be empty** (CE-3202), when the function declares a point result. With
   `f: (integer) -> tuple<number, number>`, `f(n) = Sum((j, 2j), j, 1, n)` gives

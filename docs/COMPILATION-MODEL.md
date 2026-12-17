@@ -4151,6 +4151,19 @@ with different callbacks specialize separately. A callback chosen at run
 time, a variable holding a function, or a callback that captures a local
 declines.
 
+JavaScript also accepts an already constructed nominal record passed
+directly to a user function at a typed parameter. A field declared
+`function` can hold a pure function literal with unannotated parameters,
+no result annotation and no reads beyond those parameters and system
+definitions. Each use of the parameter must select a statically named
+field. Each function field must be called directly at its stated arity.
+For example, `function sample(m: model, x) { m.force(x) }` can use a
+record with `force` equal to `q => -2*q`. The caller evaluates the
+arguments once in order. Its locals cannot shadow the callback's bindings.
+A record input supplied at run time, a copy of the record and a read of
+the function as a value still decline. This case gives no JavaScript
+representation to a function that leaves the compiled call.
+
 A callback may read a finite real number stored in a constant such as
 `const gain = 2` in `invoke(x => gain * x, 3)`. The lexical occurrence
 and the scope of compilation must name the same definition. A constant

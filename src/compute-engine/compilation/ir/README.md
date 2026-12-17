@@ -4106,6 +4106,16 @@ annotation requires a separate check and declines. The argument index
 a user function has a distinct index from the same definition supplied
 at entry. Only the latter can be called through the parameter. The
 literal itself keys the callback body.
+
+For a raw nominal record argument, `callbackField()` checks each
+receiving parameter's uses. Only selection by a literal field name is
+allowed, with direct `Apply` at matching arity for the function field.
+The field carries the index of a closed pure literal in `IRType.engine`.
+The specialization key and `sameFields()` distinguish those indices even
+though the run-time slot is `nothing`. The check keeps the placeholder
+inside the call. `Apply` evaluates its operands in the caller and lowers
+the selected body in an isolated frame, including when it maps over a list.
+
 The usual user call lowering evaluates operands in order and gives the
 callback a fresh frame. A recursive call that bypasses lane selection
 must still pass the same function value. A name of a

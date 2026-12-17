@@ -1,5 +1,78 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at c19fb710c · Calling a function field
+
+The [paired audit](#reproduction-and-exceptions) used the same 26 files
+and 790 calls under the box lock. The 734 application calls matched the
+[ledger](application-census-2026-12-17.tsv) by program, function, entry
+ordinal and argument hash. The other 56 were the first calls of helpers.
+Starting loads on 18 cores were 6.3/7.2/7.5 and 5.6/6.0/6.7.
+
+| Application calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 212 | 213 |
+| Closed declines | 522 | 521 |
+| Typed compilations | 107 | 107 |
+| Automatic matches | 191 | 192 |
+| Skipped comparisons | 15 | 15 |
+| Comparison flags | 6 | 6 |
+
+Only `ode-solvers/symplecticEuler` moved from decline to match. All program
+outputs and logs agreed, including the existing chemistry failure and
+orbital assertions (1,594 checks passed, one failed). The same six flags
+remain. Chemistry called `channel` 1,897 times on the baseline and
+1,850 times on the final run. Intermediate runs gave 1,894 and 1,903.
+The selected call, its arguments and its result stayed the same.
+A separate baseline probe counted 25 calls of `gillespie` outside the
+seed frame and two direct replays inside it. The comprehensions on lines
+644 and 660 of `chemistry.epsil` draw when the caller materializes them
+([randomness model](../RANDOMNESS-MODEL.md), §6).
+
+Another 175 automatic matches would cover half the application calls.
+
+### Checking the oscillator
+
+The first call supplies a `separable` record holding `q => -q`. Compiling
+the closed call lets JavaScript specialize the solver for that function.
+The typed input tells us only that the field holds a function, so the
+typed call still declines. Two models with different force laws in one
+expression gave different first steps, as expected.
+
+With initial state (1, 0), step h = 0.1 and θ = acos(1 − h²/2), write
+s = sin(kθ)/sin θ. The symplectic Euler recurrence gives
+qₖ = cos(kθ) − h²s/2 and pₖ = −hs. Across all 201 states with constant
+folding on and off, the largest absolute errors were below 8.9e−16
+against the interpreter and 9.2e−15 against the formula. The deviation
+of q² + p² − hqp from 1 stayed below 1.9e−15. Zero and one step also
+agreed.
+
+Scalar `verlet` gave qₖ = cos(kθ) and pₖ = −h(1 − h²/4)s to within
+9.3e−15, and agreed with the interpreter to within 5.6e−16. Its sampled
+call is the second one, with a vector Kepler acceleration. This now
+reaches the declaration of `a`, where a list assigned as a whole has
+unknown type. It still counts as a decline.
+
+The second `locate` call in the same program uses the event function
+`(t, u) => u[1] - 1 / r0`. Its reference to `const r0` falls outside the
+present rule for function fields. Ordinary callback parameters already
+check the binding and stored value of a numeric constant.
+
+### Joint opportunities after the force callback
+
+Remove F (97.17 ms of baseline self time) from the
+[previous controls](#joint-opportunities-after-setfrom). S is the local
+function in `sylvester`, T the bit formatting in `toBits` and C the product
+in `ctrb`. B and L together cover boolean cells and lazy reads in `sieve`.
+These are projections using the new baseline, with ties broken by self
+time. Probe S next for a single change.
+
+| Changes | Most calls | Calls | ms | Most time | Calls | ms |
+| ---: | --- | ---: | ---: | --- | ---: | ---: |
+| 1 | S | 1 | 22.90 | S | 1 | 22.90 |
+| 2 | S T | 2 | 39.80 | B L | 1 | 255.18 |
+| 3 | C S T | 3 | 45.06 | B L S | 2 | 278.07 |
+| 4 | B L S T | 3 | 294.98 | B L S T | 3 | 294.98 |
+
 ## Follow-up at 0220d5d26 · SetFrom
 
 The [paired audit](#reproduction-and-exceptions) matched all 790 calls

@@ -233,11 +233,10 @@ export type IRType = {
   /** A value of the lane `array` (shape `[]`): its cells. */
   readonly array?: ArrayCells;
   /** A value of the engine that the code does not hold (lane `nothing`,
-   *  shape `[]`; CE-1911): a function value given to a function of the
-   *  host, the index of its expression in the lowering. Two such values are
-   *  two types, so that a user function that passes one on is lowered once
-   *  per value. Only the argument of a call reads it (`engineArgument()`
-   *  of `lower.ts`). */
+   *  shape `[]`; CE-1911): the index of a function expression in the
+   *  lowering. Each value specializes the receiving function separately,
+   *  also when held in a record field. Only a call can use the value
+   *  (`engineArgument()` and `callbackField()` of `lower.ts`). */
   readonly engine?: number;
   /** A value of the lane `sum` (scalar or flat list; CE-2563, `README.md`, "Sum
    *  values"): the types of which its value is one, known only when the
@@ -1082,6 +1081,7 @@ export function sameFields(
     f.every(
       (x, k) =>
         m[k] === n[k] &&
+        x.engine === g[k].engine &&
         (x.opaque || g[k].opaque
           ? sameOpaque(x, g[k], constants)
           : x.lane === g[k].lane &&

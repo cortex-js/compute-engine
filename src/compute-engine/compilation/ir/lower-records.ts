@@ -591,7 +591,8 @@ export function recordLowering(
    *  a declared record type does at a field of a union type (`payload()`). */
   const dictionary = (
     e: Expression & DictionaryInterface,
-    copies?: (key: string) => boolean
+    copies?: (key: string) => boolean,
+    callback?: (key: string, literal: Fn) => V | undefined
   ): V => {
     if (!javascript)
       decline(e, 'a dictionary, a record: records compile on javascript only');
@@ -602,6 +603,10 @@ export function recordLowering(
         'a tagged result with fields re and im, reserved for complex results'
       );
     const values = e.values.map((x, k) => {
+      if (callback && isFunction(x, 'Function')) {
+        const v = callback(e.keys[k], x);
+        if (v !== undefined) return v;
+      }
       // A key of the value `Nothing`: the interpreter keeps it, and the
       // field is of the lane `nothing`, as a field of a named tuple.
       if (isSymbol(x, 'Nothing'))
@@ -837,7 +842,11 @@ export function recordLowering(
    *  (`T({a -> s.a})`): a copy of that field, as an argument of the
    *  constructor function is (`construct()`); its static type proves the
    *  key's type in `declared()`. */
-  const payload = (e: Fn, d: DeclaredRecord): V => {
+  const payload = (
+    e: Fn,
+    d: DeclaredRecord,
+    callback: (key: string, literal: Fn) => V | undefined
+  ): V => {
     const x = e.ops[0];
     if (!isDictionary(x))
       decline(
@@ -850,7 +859,7 @@ export function recordLowering(
       const want = def.elements[key];
       return typeof want === 'object' && want.kind === 'union';
     };
-    return declared(e, x, dictionary(x, copies), d);
+    return declared(e, x, dictionary(x, copies, callback), d);
   };
 
   /** The field `k` (from 0) of the record `r`: the value it was made of,

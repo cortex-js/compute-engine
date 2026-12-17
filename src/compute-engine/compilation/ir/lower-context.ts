@@ -564,7 +564,12 @@ export type Binding = {
   known?: true;
 };
 /** The names of one scope. A loop frame stops writes to outer locals. */
-export type Frame = { names: Map<string, Binding>; loop: boolean };
+export type Frame = {
+  names: Map<string, Binding>;
+  loop: boolean;
+  /** A closed callback cannot read the caller's bindings. */
+  isolated?: boolean;
+};
 
 /** A list operand: its length, and its element at a value from 0 (a
  *  `Range` is a list only when its value is read). */

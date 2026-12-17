@@ -2056,16 +2056,12 @@ export function listLowering(cx: Lowering, sums: boolean) {
     // interpreter's `Join` keeps a tuple as one element
     // (`Join(Tuple(1, 2), List(3))` is `[(1, 2), 3]`).
     const carried = (name: string): boolean => {
-      for (let i = cx.frames.length - 1; i >= 0; i--) {
-        const binding = cx.frames[i].names.get(name);
-        if (binding !== undefined)
-          return (
-            binding.accumulator === true &&
-            type(binding.v).shape.length === 1 &&
-            !cx.tuples.has(binding.v)
-          );
-      }
-      return false;
+      const binding = bindingOf(name);
+      return (
+        binding?.accumulator === true &&
+        type(binding.v).shape.length === 1 &&
+        !cx.tuples.has(binding.v)
+      );
     };
     const listy = (x: Expression): boolean =>
       x.type.matches('list') ||
@@ -2448,6 +2444,7 @@ export function listLowering(cx: Lowering, sums: boolean) {
     for (let i = cx.frames.length - 1; i >= 0; i--) {
       const binding = cx.frames[i].names.get(name);
       if (binding !== undefined) return binding;
+      if (cx.frames[i].isolated) break;
     }
     return undefined;
   };
@@ -3400,10 +3397,8 @@ export function listLowering(cx: Lowering, sums: boolean) {
   const whole = (x: Expression): boolean => {
     if (literalList(cx, x)) return true;
     if (!isSymbol(x)) return false;
-    for (let i = cx.frames.length - 1; i >= 0; i--) {
-      const binding = cx.frames[i].names.get(x.symbol);
-      if (binding !== undefined) return binding.role === 'input';
-    }
+    const binding = bindingOf(x.symbol);
+    if (binding !== undefined) return binding.role === 'input';
     return isFunction(x.value, 'List');
   };
 
