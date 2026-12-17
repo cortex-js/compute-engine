@@ -11,13 +11,15 @@
  * order is not settled decline.
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import type { Expression } from '../../../../src/compute-engine/global-types';
+import { readFileSync } from 'node:fs';
+import { executeEpsil } from '../../../../src/epsil.js';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
 import {
   isFunction,
   isNumber,
-} from '../../../../src/compute-engine/boxed-expression/type-guards';
+} from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 
 type Json = unknown;
 type Point = Record<string, number | number[] | number[][]>;
@@ -242,6 +244,59 @@ describe('IR: Any, All, Contains and IndexOf', () => {
     check(json);
   });
 
+  test('IndexOf in a mutable integer alphabet returns zero for a miss', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const { diagnostics } = executeEpsil(engine, `
+function positions(xs: list<integer>) -> list<integer> {
+  let alphabet = listFrom(0..2)
+  let out: list<integer> = []
+  for x in xs {
+    let i = indexOf(alphabet, x)
+    out = [...out, i]
+    alphabet = [x, ...alphabet]
+  }
+  out
+}`);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const call = engine.expr(['positions', ['List', 2, 2, 0, 7]]);
+    expect(read(call.evaluate())).toEqual([3, 1, 3, 0]);
+    expect(compile(call, IR).run!()).toEqual([3, 1, 3, 0]);
+  });
+
+  test('knnPredict breaks distance ties by row and vote ties by class', () => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const source = readFileSync(
+      'test/epsil/applications/machine-learning.epsil',
+      'utf8'
+    );
+    const { diagnostics } = executeEpsil(
+      engine,
+      source.slice(source.indexOf('sqDist(p:'), source.indexOf('check("k-NN'))
+    );
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    engine.declare('K', 'integer');
+    const call = engine.box([
+      'knnPredict',
+      ['List', ['List', -2], ['List', 1], ['List', 2], ['List', -1]],
+      ['List', 2, 3, 1, 1],
+      ['List', 0],
+      'K',
+    ]);
+    const result = compile(call, { fallback: false });
+    // Rows 2 and 4 are equally close. With both, classes 3 and 1 tie.
+    for (const [K, expected] of [[1, 3], [2, 1]]) {
+      expect(call.subs({ K }).evaluate().re).toBe(expected);
+      expect(result.run!({ K })).toBe(expected);
+    }
+  });
+
+  test('IndexOf of an integer extremum handles empty lists and ties', () => {
+    for (const op of ['Min', 'Max'])
+      check(['IndexOf', 'I', [op, 'I']], [{ I: [] }, { I: [2, 1, 1, 2] }]);
+  });
+
   test('-0 and 0 are the same element, as for the interpreter', () => {
     check(
       ['IndexOf', 'L', 'x'],
@@ -416,6 +471,7 @@ describe('the forms the interpreter reads another way decline', () => {
     for (const json of [
       ['Contains', ['List', ['Rational', 1, 3], 2], 'x'],
       ['IndexOf', 'L', ['Rational', 1, 3]],
+      ['IndexOf', 'I', ['Max', ['List', ['Rational', 1, 3]]]],
       ['Contains', 'L', 'Pi'],
       ['Contains', ['Range', 0, 1, 0.1], 'x'],
       ['Contains', ['Map', ['Function', ['Divide', 't', 3], 't'], 'I'], 'x'],

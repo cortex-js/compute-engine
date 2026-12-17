@@ -1,5 +1,8 @@
 # Which compiler changes would help Epsil applications? 2026-12-15
 
+See the [December 16 ranking](compile-declines-2026-12-16.md) for the
+remaining declines after protocol dispatch, common fields and captures.
+
 ## Ranking for unchanged source
 
 **Start with result aliases (CE-3240).** Five functions accounting for 4,071.59 ms of interpreter self time passed the equivalent expansion. For a second change, numeric row binding (CE-3268) brings the projected total to **seven functions and 5,622.72 ms**. For the largest function count, pair result aliases with integer loop inference (CE-3230) instead. That yields **nine functions and 4,356.07 ms**.
@@ -190,6 +193,132 @@ type alone allows ragged rows, so both typed attempts still decline.
 Recursive calls keep the general row representation because a later call
 can supply rows of different lengths.
 
+### Known callbacks and literal precision, December 16
+
+Both runs used Node 26.13.0 under the box lock, with the compiler loaded
+from source in a detached worktree at `1030125a8`. The second run applied
+only the compiler patch. The command was
+`npx tsx benchmarks/epsil-applications.mts --no-timing --json <file>`.
+The harness records the slowest interpreted call, so the selected inputs
+can change. These are coverage counts, with no timing comparison.
+
+All 26 unchanged programs ran, with the same 737 non-check functions.
+
+| Compiler | Typed | Closed | Matched by harness | Uncompared | Different |
+|---|---:|---:|---:|---:|---:|
+| Clean `1030125a8` | 55 | 124 | 103 | 19 | 2 |
+| With callback and precision changes | 55 | 127 | 105 | 20 | 2 |
+
+The three new closed calls all used identical recorded inputs and
+matched. No success was lost. The harness recorded a symbolic call of
+`branchStamp` that reads `L` and `s` on the second run. Replaying the
+baseline `branchStamp(1, 0, 3, 0)` matched. The same two `lcg` calls
+differed (CE-3234), and chemistry still had one failing check.
+
+**C004.** Calling the closed literal is sufficient for `richardson`.
+In `romberg` the engine does not infer a numeric table from a callback
+result. The lowered loop variable already holds rows, so the join can
+use the same checked row conversion as a statically typed table. Both
+original integrands agree with the interpreter in the regression tests.
+
+**C034.** With callback lowering alone, `tanhSinh` reached
+`N(sum(terms), digits)` and declined. Each original call supplies 40.
+The precision proof checks every call to the specialization, including
+recursive calls. The log and semicircle integrals agree with the
+interpreter and with −π²/12 and π/4 to machine precision.
+
+**Limits.** Free function names read inside a user body are captures.
+Allowing the captured `decay` through `solveFixed` exposed the documented
+amplification in [CE-3252](../../issues/CE-3252.md). For Dormand–Prince
+the interpreter gave 4.790000626817823 and the provisional compiled
+version gave 4.790050552986543. Both RK4 and Dormand–Prince
+`observedOrder` calls remain interpreted. The provisional run also
+selected `nodeV([], 2)`. The interpreter returned `Missing` and JavaScript
+returned `NaN`, a permitted difference.
+
+**Next declines.** Optimization's `bisect`, `secant`, `brent` and `golden`
+now reach variant constructors (`gaveUp` or `converged`). The next
+blocker for `fem1d` is `LinearSolve`. In `solveIVP` the compiler lacks a
+list proof for the whole replacement of `fy`. The recorded `stages`
+argument changed to a callback reading `u1`. A separate explicit
+midpoint step with `decay`, t = 0, y = 1 and h = 1/16 matched the
+interpreter. The typed entry points still lack a known callback.
+
+### Callback results and LinearSolve, December 16
+
+The comparison used Node 26.13.0 and
+`npx tsx benchmarks/epsil-applications.mts --no-timing --json <file>`
+under the box lock. Two detached trees at `9d4db7c5c` ran the original
+harness on the same 26 programs. Only the second had the solver patch.
+Both yielded 737 functions after excluding the 56 check helpers.
+
+| Compiler | Typed | Closed | Matched | Uncompared | Different |
+|---|---:|---:|---:|---:|---:|
+| Clean HEAD | 55 | 128 | 107 | 19 | 2 |
+| With solver changes | 55 | 131 | 111 | 18 | 2 |
+
+**Two additional closed calls matched on identical inputs.** Both used
+`LinearSolve`. The sinusoidal load of `fem1d` gave the three interior
+values of sin(πx) to machine precision. The regression tests also check
+the constant and linear loads. The quadratic `polyfit` gave coefficients
+17/14, 9/140 and 1/4 to within 1e-12. The typed entries still lack a
+known integrand and concrete list types respectively.
+
+The harness picks the slowest interpreted call. In `onQubit` a callback
+that reads `c` changed to `k => true`, which also compiled and matched
+on clean HEAD. In `branchStamp` numeric arguments replaced symbolic ones.
+Neither counts as a gain. No closed or typed success disappeared.
+Both runs still had two `lcg` differences (CE-3234) and one failing
+chemistry check (CE-3226).
+
+**ODE boundaries.** With `lotka`, the callback body proves the list type
+of `fy`. The next decline is `ev.g(t, y)` in the initial comprehension,
+even for an empty event list. Event records need a way to identify
+their function fields, or the compiler needs proof that the iteration
+is empty. The typed entry stops at the collection type of `events`.
+
+A separate probe passed the original models through a two-argument
+callback. Lorenz, SIR and the pendulum read model constants. Supporting
+these would require distinguishing immutable bindings from live captures
+and tracking their dependencies. Robertson reads symbolic variables and
+also needs `ReplaceAll`. An explicit `decay` matched, while a function
+passing the free name `decay` still declined. Keep that distinction for
+CE-3252. Both RK4 and Dormand–Prince order probes remain interpreted.
+
+### Immutable callback captures, December 16
+
+The merged source at `167f7c18d` has 738 non-check functions, including
+`symbolic-calculus/atS`. Both detached trees ran all 26 unchanged
+applications on Node 26.13.0 under the box lock. A temporary copy of
+`benchmarks/epsil-applications.mts` recorded the ordinal of each slowest
+call in the baseline and selected that ordinal in the second run
+(`npx tsx benchmarks/cap-pair.mts --no-timing --json <file>`). The
+ordinals and full MathJSON of all 738 selected calls matched. The total
+number of calls to chemistry's `channel` varied, but both runs selected
+its first call. These are coverage counts only.
+
+| Compiler | Typed | Closed | Matched | Uncompared | Different |
+|---|---:|---:|---:|---:|---:|
+| Clean `167f7c18d` | 79 | 162 | 149 | 11 | 2 |
+| With immutable captures | 79 | 163 | 150 | 11 | 2 |
+
+The only gain was chemistry's `rk4`. Its callback reads `k1` and `k2`.
+At three seconds the compiled concentrations matched the interpreter
+within 1e-13 and the analytic solution within 1e-8. No successes were
+lost. Both `lcg` differences (CE-3234) and the failing chemistry check
+(CE-3226) remained. All program summaries were unchanged.
+
+Separate probes called the original Lorenz, SIR and pendulum derivatives
+through a function parameter at their initial states. All three had
+declined and now match the interpreter. These probes do not add three
+functions to the table. The recorded `solveIVP` call still uses Lotka
+and stops at `ev.g(t, y)`. With empty events each of the three models
+also reaches this call. With the original pendulum and SIR events the
+compiler stops earlier at the function literal stored in the event.
+In a separate midpoint probe, `stages` cannot yet append a vector to
+its initially empty list of derivatives. Passing a free function name
+such as `decay` inside the solver remains a decline (CE-3252).
+
 ### High-time programs
 
 A constructor or object boundary often prevents a value-preserving control. No estimate assumes that fixing that boundary would clear the rest of the program. In particular CE-3236 cannot be evaluated as if every first encounter with a variant were a success.
@@ -282,7 +411,10 @@ function ff(f,x){f(x)}
 ff(t=>exp(t), 1)
 ```
 
-Specialize the integrand as a named definition. The diagnostic should identify the formal parameter instead of suggesting a shadowed library operator.
+The December 16 follow-up below the original ranking admits closed
+literals and explicit named arguments on JavaScript. The example now
+compiles. The diagnostic for a callback that is not closed names the
+parameter.
 
 ### C005 · Array cell representation
 
@@ -685,7 +817,10 @@ function ff(x,d:integer){N(x,d)}
 ff(1, 40)
 ```
 
-Specialize digits to the literal 40 in tanhSinh. The diagnostic already says a literal of at least 15 is required. The compiled answer remains a machine approximation.
+The December 16 follow-up propagates the precision proof from the
+integer argument. The example now compiles on JavaScript. A precision
+chosen at run time still declines. The compiled answer remains a machine
+approximation.
 
 ### C035 · Whole composite-list write
 
@@ -805,7 +940,48 @@ function ff(keys:list,x){compare(keys[1],x)}
 ff([1,2], 1)
 ```
 
-For numeric keys only, compare keys[mid] < x directly. Do not substitute this for arbitrary Ordered implementations. State which receiver needs specialization.
+**C043 follow-up, December 16.** On the unchanged `data-structures`
+program at `167f7c18d`, JavaScript compiled 9 of 70 closed calls before
+the change, 15 with primitive dispatch, and 17 after specializing
+protocol-bound keys in declared sums. Typed wrappers stayed at 2.
+All three runs reported 56 checks passed. No previous success was lost.
+
+| New closed calls | Baseline interpreter self time (ms) |
+| --- | ---: |
+| `lowerBound` | 283.21 |
+| `put` | 235.72 |
+| `lookup`, `floorKey`, `ceilingKey`, `countBetween` | 4.63 |
+| `insert` | 1,598.04 |
+| `contains` | 37.74 |
+
+Together the eight functions accounted for 2,159.35 of 7,220.96 ms
+(29.90%). Seven benchmark matches accounted for 2,157.94 ms (29.88%).
+The other call, `floorKey(sm, 5)`, returned `Missing` in the interpreter
+and `NaN` in JavaScript, permitted by the compilation caveats. The
+benchmark prints that NaN as JSON `null`. The existing `lcg` difference
+(CE-3234) persisted. These figures measure coverage of sampled calls.
+They do not measure speedup or compilation of the whole program.
+
+The benchmark's typed entry still lacks a list element type for
+`lowerBound`, a supported `SortedMap` input and a binding for AVL's `T`.
+Closed `remove` reaches a tuple of constructor patterns. A local probe
+past that decline reached the partial match in `minKey`, where an
+exhaustiveness proof needs to exclude `leaf`. A hash method for
+`integer` alone cannot cover the real input of `bucketOf`.
+
+Run `npx tsx benchmarks/epsil-applications.mts --no-timing --json <file> data-structures`
+on Node 26.13.0 with default precision, one run per mode. Exclude the
+two names starting with `check`. Local instrumentation saved the baseline
+operands as MathJSON and replayed them when the slowest call changed.
+The verification runs retained each live operand whose MathJSON matched
+and reboxed only changed operands. All 72 calls then matched the saved
+MathJSON in both runs. Reboxing whole argument lists in the first
+replays had changed some mutable trie objects. No verdict changed.
+A separate present-key check of `floorKey(sm, 250)` gave 242 in both modes.
+
+Box load on 18 cores was 3.2 / 5.8 / 8.3 to 3.6 / 5.8 / 8.2 at baseline,
+3.5 / 5.7 / 8.2 to 3.6 / 5.5 / 8.0 for the first replays and
+3.8 / 4.9 / 7.5 to 4.2 / 4.9 / 7.4 for verification.
 
 ### C044 · Whole tuple reassignment
 

@@ -477,7 +477,11 @@ A `Declare` in a `Block` has a value, positional or in its attributes
 (`Declare(t, {value: 0})`; a declaration with no value is an error of the
 canonical form), and a type `real`, `integer` or `boolean`, as a string or a
 symbol. With no type or `unknown`, a boolean stays boolean. On JavaScript
-an integer initializer starts an integer trial (CE-3230). The same binding
+an integer initializer starts an integer trial (CE-3230). In the rest
+of a loop body after the negated parity test would break, `evenOnPass`
+identifies the tested SSA value. For that value `isHalving` recognizes
+division by two or multiplication by the exact half. The identity
+`floor` on this quotient gives it the integer lane. The same binding
 supplies each loop parameter and both arms of a branch. A real write in
 `writtenScalar()` throws `WidenList` to lower the program again with that
 binding real from the start. The key is the declaration, or the individual
@@ -978,7 +982,10 @@ list is passed as the host gave it, with no walk and no copy at the entry; a
 string for it throws (`plan.lists`). No string helper takes `undefined`: a value
 of `text.at` is used only by `text.isundef`, as the operand 1 of `text.present`,
 as the yield of the `else` arm of an `if` whose condition is `text.isundef` of
-it (`Coalesce`), or as a result of the entry, and any other use refuses ("a
+it (`Coalesce`), or as a result of the entry. For `At(s, i)` on a
+string, the source of `text.at` is the list from `text.chars`, as for
+`At(Characters(s), i)`. These character reads can also feed `text.eq`
+and `text.ne` directly. Any other use refuses ("a
 string read of a list that can be out of range"; the remedy is
 `Coalesce(At(L, i), "")`). This is a check of the program after the passes, not
 of the passes: no pass makes `text.elem` or `text.at`, and a pass that
@@ -2631,8 +2638,10 @@ interpreter's value for every length, also 0:
   key, a library operator by its signature), a comparator otherwise, so
   `Sort(L, Floor)` (whose second parameter is optional) is a comparator, and
   declines, since `Floor` does not take two arguments in the compiled code.
-  Elements that are not real numbers, a comparator with an effect and a variadic
-  library operator (`Max`) decline; JavaScript only. `Unique(L)` is a `filter`
+  A comparator can also order numeric tuples. The same permutation
+  orders the tuples, with no scalar NaN test on the whole tuple.
+  Other element types, a comparator with an effect and a variadic
+  library operator (`Max`) decline. This support is JavaScript only. `Unique(L)` is a `filter`
   of the elements that no earlier element equals (NaN equals NaN, as in the
   interpreter): a loop over the elements before, quadratic in the length. GLSL
   has none of these four operations.
@@ -2689,7 +2698,10 @@ interpreter's value for every length, also 0:
   compiles only where the doubles are its values: a list of integers and an
   integer (statically, or a needle of the integer lane: `Mod(i, n) + 1` of the
   parameter of a `Map` over a `Range` is typed `real`; #638), or inputs, float
-  literals and lists of them; another operand declines. The interpreter stops at
+  literals and lists of them. JavaScript also recognizes a local
+  `list<number>` whose compiled elements have the integer lane, and a
+  needle in `integerExtrema` (`Min` or `Max` of an integer list, where
+  the real lane preserves NaN for the empty case). Other operands decline. The interpreter stops at
   the first element that decides, so a list or a predicate with an effect
   declines; the compiled code tests every element (a predicate that fails after
   the deciding element is a known limitation). GLSL can count matches on a
@@ -3231,8 +3243,9 @@ that can give one, an `at` out of range, refuses only after the passes: the
 constant `false` of `IsMissing` would let `dce` remove it first, so `IsMissing`
 of a colour declines, while `Coalesce` and `AssertPresent` keep the colour as
 their value and the producer still refuses. A string read out of range
-(`text.at`) is `undefined`, which only a discharge or the result reads
-(`stringListRefusal()`); its test keeps the read. A point of complex numbers
+(`text.at`) is `undefined`. A discharge, the result and, for character
+reads, equality and inequality can read it (`stringListRefusal()`).
+Its test keeps the read. A point of complex numbers
 declines. The written symbol `Missing` (of the library) is the constant NaN, as
 a selection that takes no arm; a `Tuple` with it as a coordinate declines (the
 point of NaN coordinates is absent; the interpreter's tuple of `Missing` is
@@ -3967,8 +3980,19 @@ engine's differentiation is bounded by its own limit (`MAX_DERIVATIVE_NODES`):
 `D(r(x), x, x, x)` of a radical `r` of four levels takes about 4 s, of five
 about 10 s, and declines; a function whose body applies its own derivative
 declines after about 9 s. There is no forward-mode lowering and no vector
-stencil (a body that is a list or a point). A function value other than the
-literal of a `Map`, a `Filter`, an `Apply` or the root declines. A name of a
+stencil (a body that is a list or a point). On JavaScript, a call through
+a parameter can use the function value recorded by `engineArgument()`.
+The parameter definition must match the call head. The argument identifies
+a literal or a named definition whose body reads only its own bare
+parameters and system bindings. A declared signature or a result
+annotation requires a separate check and declines. The argument index
+(`IRType.engine`) is part of the caller's lane key. A name captured inside
+a user function has a distinct index from the same definition supplied
+at entry. Only the latter can be called through the parameter. The
+literal itself keys the callback body.
+The usual user call lowering evaluates operands in order and gives the
+callback a fresh frame. A recursive call that bypasses lane selection
+must still pass the same function value. A name of a
 library operator of a row in the place of a literal of a `Map`, a `Filter` or
 the root is the literal `(p1, …, pn) ↦ Op(p1, …, pn)`, as the interpreter
 applies it (`operatorLiteral()`): at the arity of its row, or for a variadic row
@@ -4234,7 +4258,11 @@ program whose last statement is a definition is `Nothing` and declines.
 - `N(x)` and `N(x, p)` of a number (an integer, a rational, a real or a
   complex), a string or a boolean is `x`. `p`, when given, is a literal integer
   of at least 15: the interpreter rounds to `p` digits, and `N(1/3, 15)` is
-  `0.333333333333333`, 1e-15 from the double. On JavaScript, `N` of a list or a
+  `0.333333333333333`, 1e-15 from the double. On JavaScript an integer
+  parameter can carry this proof from a literal argument. A call with
+  insufficient precision revokes the proof before use or declines after
+  use. This also checks a recursive call encountered before the `N`.
+  On JavaScript, `N` of a list or a
   tuple of real numbers, or of lists and tuples of them (a list of points, a
   pair of points, `N(((-2, -2), (t, 2)), 15)`; CE-2088), is `x` too, and so is
   `N` of a dictionary literal of such values (below, "Records"). Another
@@ -4393,6 +4421,39 @@ When discarded cells outnumber live ones, the next push copies the live suffix
 once. This bounds storage and spreads the cost of copying over the discarded
 cells. The printer also compacts before a push would exceed the array limit. A
 final reversal and truncation expose only the live cells.
+
+## Declared sums
+
+`lower-variants.ts` reads the scoped declaration and its current members.
+The `variant` lane records the owner's registry key, concrete scalar type
+arguments and possible constructor names. A zero-parameter member such
+as `leaf` of `avl<T>` can join a concrete instance. A recursive field
+refers to a family by key and expands only when a pattern needs it.
+Constructor instructions are scalar `list` instructions carrying the
+layout and operand types. A list of variants has a length of its own.
+The CSE key distinguishes constructors even for identical operands.
+
+`variantMatch()` builds an ordered chain of conditions. Each conjunction
+short-circuits and has one continuation on failure. The verifier follows
+successful constructor tests and exclusions through branches, identifying
+a nested field by its path from the subject. Projections stay in their
+branches. A field of variable length reads its own length on that path.
+An indexed read can miss, so the match requires evidence of presence.
+The absence marker is `undefined`. A nullary variant can use `null`.
+
+`readVariantField()` resolves the source name in each reachable raw
+declaration before comparing storage keys. A positional key cannot prove
+a source name. `variant.common` carries the receiver type at the proof,
+the shared key and the joined scalar or list element type. The verifier
+requires the receiver to remain a subtype of that proof after a pass
+and checks the key and result. `variant.commonLength` names the same
+receiver path and key as its list. Both operations use the lowered
+receiver and need no discriminator.
+
+The stored entry plan marks inputs and results containing variants.
+The result flag bypasses complex normalization, including inside tuples.
+See [Sums and objects](../../../../docs/COMPILATION-MODEL.md#sums-and-objects)
+for the public layout.
 
 ## Sum values
 
@@ -4675,7 +4736,8 @@ tuple, the discharges of `absent()`.
   `options: dictionary`; CE-2580); a complex number, a colour or a record of a
   nominal type declines. `N` of `Nothing` is `Nothing`. A `Tuple` pattern of a
   `Match` does not take a value of a named tuple type (the interpreter's), and
-  declines on a record with no names. Every other reader declines: arithmetic,
+  declines on a record with no names unless a literal `Tuple` proves its head
+  on JavaScript (CE-3260). Every other reader declines: arithmetic,
   `Equal`, `Length` (but of the arguments of a rest parameter, below), `Map`. A
   field of a carried length is read with its length first (above).
 - **Lists of records** (stage 3 of
@@ -4937,11 +4999,13 @@ tuple, the discharges of `absent()`.
   declines (`recordLocal()`).
 - **Protocol methods.** A call whose head is the dispatcher of a protocol member
   (`rotateAbout(c, a, p)`, and the member call `c.rotateAbout(a, p)`, which has
-  the same canonical form) and whose first operand is a record of a named type
-  `T` is dispatched at compile time (`lower-protocols.ts`; CE-1652, step 4). The
+  the same canonical form) can dispatch at compile time (`lower-protocols.ts`).
+  Use the nominal type of a named record for `T`. On JavaScript a primitive
+  receiver can also supply `T`, from its string or boolean lane, or from
+  `number` narrowed only by `staticType()` or `provenInteger()`. The
   interpreter (`dispatchMember()` of `engine-protocols.ts`) selects the most
   specific of the edges whose target holds the type of the value at run time;
-  the type of a record is its nominal type, so the compiler requires exactly one
+  the compiler requires exactly one
   edge of `protocolDispatchCandidates()` that overlaps `T` (`typesOverlap()`), a
   target that holds `T`, no condition and an Epsil implementation: that edge is
   then the one selected for every value of `T`. The arguments are those that the
@@ -4961,7 +5025,7 @@ tuple, the discharges of `absent()`.
   at `Self` = the target) is its declared result, which the body must prove, as
   for a user function (`signatureTypes()`). Two edges that overlap `T` (two
   protocols that declare the member), a conditional edge, a host callback, a
-  first operand that is not a record, a record of no named type and a record of
+  record of no named type and a record of
   a parameterized type decline. The qualified call (`ProtocolMember`) still
   declines.
 - **Values settled per lowered function** (CE-1652, step 4b). A user function is
@@ -5212,7 +5276,13 @@ How an array reaches the code (`lower-arrays.ts`, `adapter.ts`):
 - `ArrayFrom`: a call of `_SYS.arrays.make[k]`, which evaluates the engine's
   `ArrayFrom` with the binding of the node.
 
-A read is `+a._cells[i > 0 ? i - 1 : a._cells.length + i]`: outside the cells a
+A local `ArrayFrom` with the literal type `"integer"` and an integer
+list or repeated integer uses expression cells. The effectful operations
+`arr.get.boxed` and `arr.set.boxed` call the engine's `_read` and
+`_store`. The latter owns version and state changes, so these stores
+need no bulk notification. An input of this type still declines.
+
+For machine cells a read is `+a._cells[i > 0 ? i - 1 : a._cells.length + i]`: outside the cells a
 typed array gives `undefined`, and the unary plus makes it `NaN`, the
 interpreter's value. A store is `(a._version++, a._cells[…] = v)`, with no range
 test. A tuple cell is four bytes at `4k` to `4k + 3`: the read of one field is

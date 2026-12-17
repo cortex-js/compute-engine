@@ -72,6 +72,7 @@ async function runProgram(program: string, timing: boolean): Promise<Report> {
   const { compile } = await import(
     '../src/compute-engine/compilation/compile-expression'
   );
+  const { sumVariantInfo } = await import('../src/compute-engine/sum-representation');
   const { typeToString } = await import('../src/common/type/serialize');
 
   const source = readFileSync(join(DIR, `${program}.epsil`), 'utf8');
@@ -186,8 +187,34 @@ async function runProgram(program: string, timing: boolean): Promise<Report> {
       const n = e.N();
       return n.im === 0 ? n.re : { re: n.re, im: n.im };
     }
+    // Compare constructor identity as well as its children. In particular
+    // the fields of an enumeration are empty for every constructor.
+    if (e.operatorDefinition?._mintedTypeConstructor === 'nominal') {
+      const ref = e.type.type;
+      const info = ref.kind === 'reference' && sumVariantInfo(ce, ref);
+      if (info) {
+        const args = e.ops.map(toJs);
+        if (info.policy === 'erased')
+          return info.shape === 'nothing' ? null : info.shape === 'value' ? args[0] : args;
+        const names = ref.def.kind === 'tuple'
+          ? ref.def.elements.map((x: { name?: string }) => x.name)
+          : [];
+        const fields = new Map<string, unknown>([['_tag', info.name]]);
+        args.forEach((value: unknown, k: number) => {
+          let key = names[k];
+          if (!key || key === '_tag') {
+            key = '_' + k;
+            while (names.includes(key) || fields.has(key)) key = '_' + key;
+          }
+          fields.set(key, value);
+        });
+        return Object.fromEntries(fields);
+      }
+    }
     if (e.operator === 'Tuple') return e.ops.map(toJs);
-    if (e.isCollection && e.operator !== 'Dictionary')
+    if (e.operator === 'Dictionary')
+      return Object.fromEntries(e.keys.map((k: string) => [k, toJs(e.get(k))]));
+    if (e.isCollection)
       return [...e.each()].map(toJs);
     const n = e.N();
     if (n.numericValue !== undefined) return n.re;
@@ -202,11 +229,14 @@ async function runProgram(program: string, timing: boolean): Promise<Report> {
       );
     if (typeof a === 'bigint' || typeof b === 'bigint')
       return Number(a) === Number(b);
-    if (Array.isArray(a) && b && typeof b === 'object' && 'length' in b)
-      return a.length === b.length && a.every((x, i) => same(x, b[i]));
-    if (a && b && typeof a === 'object' && typeof b === 'object')
-      return Object.keys(a).every((k) => same(a[k], b[k]));
-    return a === b || (a == null && b == null);
+    if (Array.isArray(a))
+      return (Array.isArray(b) || ArrayBuffer.isView(b)) &&
+        'length' in b && a.length === b.length && a.every((x, i) => same(x, b[i]));
+    if (a && typeof a === 'object')
+      return !!b && typeof b === 'object' && !Array.isArray(b) &&
+        Object.keys(a).length === Object.keys(b).length &&
+        Object.keys(a).every((k) => Object.hasOwn(b, k) && same(a[k], b[k]));
+    return a === b;
   };
   const silently = <T,>(fn: () => T): T => {
     const log = console.log;

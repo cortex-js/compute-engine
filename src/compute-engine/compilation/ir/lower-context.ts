@@ -511,6 +511,10 @@ export type Binding = {
   v: V;
   lane?: Lane;
   exact?: Expression;
+  /** Lexical definition of a parameter holding a function argument. */
+  callback?: object;
+  /** Proof shared by all calls to this specialization, including back edges. */
+  precision?: { definition: object; valid: boolean; used: boolean };
   /** An inferred integer local to lower again as real on a real write. */
   integerDeclaration?: Expression;
   role: 'input' | 'local' | 'constant' | 'index' | 'list';
@@ -642,6 +646,13 @@ export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
     );
   const def = cx.b.defs.get(v);
   if (def === undefined || depth >= 32) return false;
+  // The constructor proved the declared integer field before storing it.
+  if (
+    def.op === 'variant.field' ||
+    def.op === 'variant.value' ||
+    def.op === 'variant.common'
+  )
+    return true;
   // A remainder by an integer constant that is not 0 (CE-2076: a wrapped
   // coordinate `(x + 1) % 64`): the interpreter's value is `NaN` for a
   // divisor 0. Only a constant divisor is checked, so a divisor that is
@@ -725,6 +736,8 @@ export type Lowering = {
    *  for that type, `x is T` of it is decided by that IR type (CE-1652,
    *  step 4b). */
   readonly heldParams: Set<V>;
+  /** A minimum or maximum of integers, possibly NaN on an empty list. */
+  readonly integerExtrema: Set<V>;
   /** Proven numeric list parameters in a fresh copy of a function
    *  (`asAny()`), by definition, for a host's `compile` handler. */
   readonly handlerLists: WeakSet<object>;
@@ -1156,20 +1169,29 @@ export function userBinding(
   return { key, literal: value as Fn };
 }
 
-/** Whether every name of `x`, operator names included, holds the
- *  definition of the system scope (a literal, `True`, `Pi`, `[]`, `{->}`):
- *  such a value reads no name of the program, so it can be inlined (a
- *  default of a protocol member, or of a function literal: `call()` of
- *  `lower-functions.ts`). */
+// Defaults of protocol members and function literals must read only
+// system definitions, even when a callback could capture a constant.
 export function readsNoProgramName(ce: IComputeEngine, x: Expression): boolean {
+  return readsOnlyAllowedNames(ce, x);
+}
+
+/** Check operator and symbol bindings against the system scope, with
+ *  optional exceptions for callback parameters and immutable constants. */
+export function readsOnlyAllowedNames(
+  ce: IComputeEngine,
+  x: Expression,
+  parameters?: ReadonlySet<object>,
+  constant?: (x: Expression & { symbol: string }) => boolean
+): boolean {
   const system = ce.contextStack[0]?.lexicalScope.bindings;
   const walk = (x: Expression): boolean => {
     if (isSymbol(x)) {
+      if (x.valueDefinition && parameters?.has(x.valueDefinition)) return true;
       const d = system?.get(x.symbol);
+      if (d === undefined) return constant?.(x) ?? false;
       return (
-        d !== undefined &&
-        (('value' in d && d.value === x.valueDefinition) ||
-          ('operator' in d && d.operator === x.operatorDefinition))
+        ('value' in d && d.value === x.valueDefinition) ||
+        ('operator' in d && d.operator === x.operatorDefinition)
       );
     }
     if (isFunction(x)) {

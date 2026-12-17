@@ -365,6 +365,8 @@ export const JS: Syntax = deepFreeze({
     // of the storage; at an index on the real lane (`.r`), one that is not
     // an integer names no cell or byte (`c.length + i` of a fraction can
     // round to an integer).
+    'arr.get.boxed': '_SYS.arrays.readInteger($0, $1)',
+    'arr.set.boxed': '_SYS.arrays.storeInteger($0, $1, $2)',
     'arr.get': '(+$0._cells[$1 > 0 ? $1 - 1 : $0._cells.length + $1])',
     'arr.set':
       '($0._version++, $0._cells[$1 > 0 ? $1 - 1 : $0._cells.length + $1] = $2)',
@@ -769,6 +771,17 @@ export const JS: Syntax = deepFreeze({
   // with none the array of its fields, and a list of records the array of
   // the records (README, "Records").
   list: (elements, t, tagTuple) => {
+    const layout = t.variant?.layout;
+    if (layout?.kind === 'nothing') return 'null';
+    if (layout?.kind === 'value') return elements[0];
+    if (layout?.kind === 'tagged') {
+      const fields = ['_tag: ' + JSON.stringify(t.variant!.tags[0])];
+      layout.keys.forEach((name, k) => {
+        const property = name === '__proto__' ? '["__proto__"]' : key(name);
+        fields.push(property + ': ' + elements[k]);
+      });
+      return '({ ' + fields.join(', ') + ' })';
+    }
     if (isRecord(t) && t.names !== undefined) {
       const record = `{ ${t.names.map((name, k) => `${key(name)}: ${elements[k]}`).join(', ')} }`;
       return tagTuple
@@ -1024,6 +1037,19 @@ export function runtimeOf(
     Object.defineProperty(sys, 'arrays', {
       value: Object.freeze({
         refs: Object.freeze([...arrays.refs]),
+        // A host that kept the array at creation can replace a cell with
+        // an unevaluated integer expression. It has no numeric value here.
+        readInteger(a: ArrayInterface, i: number) {
+          const x = a._read(i);
+          if (!isNumber(x))
+            throw new TypeError('Expected a numeric integer cell.');
+          return x.re;
+        },
+        storeInteger(a: ArrayInterface, i: number, x: number) {
+          const error = a._store(i, ce.number(x));
+          if (error !== undefined) throw new Error(error.toString());
+          return x;
+        },
         make: Object.freeze(
           arrays.makers.map((m) => {
             const make = arrayMaker(ce, m);
@@ -1798,6 +1824,12 @@ function onceLists(
   const once = new Set<V>();
   /** The colours of constant parts. */
   const colors = new Set<V>();
+  // A list instruction can build a scalar record or variant, including
+  // a shared nullary leaf. Move it with its parent even at rank zero.
+  const composites = new Set<V>();
+  const moveChild = (a: V) => {
+    if (composites.has(a) || p.types[a].shape.length > 0) once.add(a);
+  };
   const known = (a: V) => size.has(a) || once.has(a);
   const walk = (r: Region): void =>
     r.body.forEach((i) => {
@@ -1836,20 +1868,21 @@ function onceLists(
         i.args.every(known)
       ) {
         once.add(i.out);
-        i.args.forEach((a) => p.types[a].shape.length > 0 && once.add(a));
+        i.args.forEach(moveChild);
       }
       if (i.k !== 'list' || !i.args.every((a) => size.has(a))) return;
       size.set(
         i.out,
         i.args.reduce((n, a) => n + size.get(a)!, 0)
       );
+      composites.add(i.out);
       lists.push(i);
     });
   p.functions.forEach((f) => walk(f.body));
   for (const i of lists.reverse())
     if (once.has(i.out) || size.get(i.out)! >= 16) {
       once.add(i.out);
-      i.args.forEach((a) => p.types[a].shape.length > 0 && once.add(a));
+      i.args.forEach(moveChild);
     }
   colors.forEach((c) => once.add(c));
   return once;

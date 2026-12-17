@@ -1135,6 +1135,43 @@ describe('what declines', () => {
 // of the rows at run time where the compiler does not prove them equal
 // (`rows.order`, a `RangeError` where the interpreter gives
 // `expected-square-matrix`).
+describe('LinearSolve on JavaScript', () => {
+  test('a vector or matrix right side determines the shape of the solution', () => {
+    const M = [[0, 2], [4, 1]];
+    const v = [6, 7];
+    const A = [[6, -2], [7, 3]];
+    for (const rhs of ['v', 'A']) {
+      const expr = box(['LinearSolve', 'M', rhs]);
+      const js = compile(expr, { fallback: false });
+      const reference = ce.withValues(
+        { M: list(M), v: box(['List', ...v]), A: list(A) } as never,
+        () => read(expr.evaluate())
+      );
+      const actual = js.run!({ M, v, A } as never);
+      expect(actual).toEqual(reference);
+      expect(actual).toEqual(rhs === 'v' ? [1, 3] : [[1, 1], [3, -1]]);
+    }
+  });
+
+  test('checks both dimensions and gives NaN for a singular matrix', () => {
+    const js = compile(box(['LinearSolve', 'M', 'v']), { fallback: false });
+    const solve = (M: Grid, v: number[]) => js.run!({ M, v } as never);
+    expect(solve([[2]], [3])).toEqual([1.5]);
+    expect(() => solve([[1, 2]], [1])).toThrow(/expected-square-matrix/);
+    expect(() => solve([[1]], [1, 2])).toThrow(/incompatible-dimensions/);
+    expect(solve([[1, 2], [2, 4]], [1, 2])).toEqual([NaN, NaN]);
+  });
+
+  test('fixed coefficient matrix and unproved row widths', () => {
+    const js = compile(box(['LinearSolve', ['List', ['List', 2]], 'v']), {
+      fallback: false,
+    });
+    expect(js.run!({ v: [3] } as never)).toEqual([1.5]);
+    expect(() => compile(box(['LinearSolve', 'g', 'v']), { fallback: false }))
+      .toThrow();
+  });
+});
+
 describe('the kernels of a matrix of run-time size', () => {
   ce.declare('X', 'matrix<real>');
   ce.declare('Y', 'matrix<integer>');

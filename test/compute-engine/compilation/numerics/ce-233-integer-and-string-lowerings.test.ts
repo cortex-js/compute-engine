@@ -1,7 +1,9 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
-import { parseSource } from '../../../../src/cli/check';
-import { resolveLibraryNames } from '../../../../src/epsil/resolve-library-names';
+import { readFileSync } from 'node:fs';
+import { executeEpsil } from '../../../../src/epsil.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
+import { parseSource } from '../../../../src/cli/check.js';
+import { resolveLibraryNames } from '../../../../src/epsil/resolve-library-names.js';
 
 // CE-233: the integer and string operators that the Epsil corpus uses and
 // that the JavaScript target did not lower. Each expected value is the
@@ -46,6 +48,13 @@ const VALUES: [json: unknown, point: Point, expected: unknown][] = [
   [['IsOdd', 'x'], { x: 2.5 }, false],
   [['IsEven', 'x'], { x: -4 }, true],
   [['IsEven', 'x'], { x: 2.5 }, false],
+  [['ModularInverse', 'x', 'm'], { x: 3, m: -7 }, -2],
+  [['ModularInverse', 'n', 'm'], { n: -3, m: 7 }, 2],
+  [['ModularInverse', 'n', 'm'], { n: -3, m: -7 }, -5],
+  [['ModularInverse', 'n', 'm'], { n: 0, m: -1 }, 0],
+  [['ModularInverse', 'n', 'm'], { n: 0, m: 1 }, 0],
+  [['ModularInverse', 'n', 'm'], { n: 2, m: 9007199254740991 }, 4503599627370496],
+  [['ModularInverse', ['List', 'n', 5], 7], { n: 3 }, [5, 3]],
   [['PowerMod', 'n', 'b', 'm'], { n: 3, b: -1, m: 7 }, 5],
   [['PowerMod', 'n', 'b', 'm'], { n: -2, b: 3, m: 5 }, 2],
   // The intermediate products pass 2^53: computed on `bigint` values.
@@ -73,6 +82,7 @@ describe('CE-233: operands out of the domain', () => {
   test('NaN where the interpreter leaves the call unevaluated', () => {
     expect(run(['PowerMod', 'n', 'b', 'm'], { n: 2, b: -1, m: 4 })).toBeNaN();
     expect(run(['PowerMod', 'n', 'b', 'm'], { n: 2, b: 3, m: 0 })).toBeNaN();
+    expect(run(['PowerMod', 'n', 'b', 'm'], { n: 3, b: -1, m: -7 })).toBeNaN();
     expect(run(['DigitSum', 'n', 'b'], { n: 5, b: 1 })).toBeNaN();
     expect(run(['Sigma0', 'n'], { n: 0 })).toBeNaN();
   });
@@ -89,6 +99,14 @@ describe('CE-233: operands out of the domain', () => {
     expect(() => run(['NumberFrom', 's', 'b'], { s: '0x1f', b: 16 })).toThrow(
       RangeError
     );
+  });
+
+  test('an invalid modular inverse throws only when evaluated', () => {
+    for (const [x, m] of [[2, 4], [3, 0], [1.5, 7], [2 ** 60, 7], [3, 2 ** 60]])
+      expect(() => run(['ModularInverse', 'x', 'm'], { x, m })).toThrow(RangeError);
+    const branch = ['If', ['Equal', 'n', 2], 42, ['ModularInverse', 'n', 6]];
+    expect(run(branch, { n: 2 })).toBe(42);
+    expect(run(branch, { n: 5 })).toBe(5);
   });
 
   test('a computed digit width is bounded even for zero', () => {
@@ -114,6 +132,8 @@ describe('CE-233: operands out of the domain', () => {
       ['IntegerDigits', 'n', 1],
       ['IntegerDigits', 'n', 2, -1],
       ['IntegerDigits', 'n', 2, 1_000_001],
+      ['ModularInverse', 2, 4],
+      ['ModularInverse', 'n', 0],
       ['PowerMod', 2, -1, 4],
       ['NumberFrom', { str: 'abc' }],
       ['NumberFrom', 's', 40],
@@ -135,6 +155,7 @@ describe('CE-233: operands out of the domain', () => {
   test('GLSL, the interval target and the bigint mode decline', () => {
     for (const json of [
       ['IsOdd', 'n'],
+      ['ModularInverse', 'n', 7],
       ['PowerMod', 'n', 3, 7],
       ['Length', ['IntegerDigits', 'n']],
       ['FromDigits', ['List', 1, 'n']],
@@ -188,4 +209,36 @@ describe('CE-233: Epsil programs of the corpus', () => {
       '[["Hello","How","Are","You","Today"],"Hello.How.Are.You.Today",5]'
     );
   });
+});
+
+test('polynomial division and powering in the field of order 11', () => {
+  const source = readFileSync(
+    'test/epsil/applications/polynomial-algebra.epsil',
+    'utf8'
+  );
+  const part = (from: string, to: string) =>
+    source.slice(source.indexOf(from), source.indexOf(to));
+  const engine = new ComputeEngine();
+  engine.jit = 'off';
+  const { diagnostics } = executeEpsil(
+    engine,
+    part('type alias poly =', '// Horner') +
+      part('type alias field =', '// Distinct-degree')
+  );
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+
+  // This divisor has leading coefficient 3, whose inverse modulo 11 is 4.
+  const field = executeEpsil(engine, '{p: 11}').value;
+  const a = ['List', 9, 4, 3, 8, 0, 3, 3, 9, 8, 1, 6, 2, 3] as const;
+  const b = ['List', 5, 8, 5, 2, 8, 6] as const;
+  const d = ['List', 2, 5, 3] as const;
+  const div = engine.expr(['fdivmod', field, a, d]);
+  const pow = engine.expr(['fpowmod', field, b, 11, d]);
+  const js = { to: 'javascript', fallback: false } as const;
+  expect(compile(div, js).run({})).toEqual(
+    div.evaluate().ops!.map((p) => [...p.each()].map((x) => x.re))
+  );
+  expect(compile(pow, js).run({})).toEqual(
+    [...pow.evaluate().each()].map((x) => x.re)
+  );
 });

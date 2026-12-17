@@ -101,62 +101,12 @@ namespacing mechanism exists (needs both a type and a value namespace).
 - `serialize-epsil.ts` gets a `DeclareSumType` handler printing the sugar
   form back (round-trip).
 
-## Part B — compiling sums (§3, the D11 amendment)
+## Part B — compiling sums
 
-**Reframed rule (amends D11): the tag is erased iff it is statically
-discharged.** Products discharge their tag at type-check time (erase, as
-today); a sum's tag is runtime data when `match` branches on it (reify —
-unless the variants are representation-disjoint, where the JS value IS the
-tag).
-
-Scope: **sugar-declared sums only** (they carry the `sumOf`/variant records;
-a hand-assembled union of nominals has no sum identity to key the policy on
-and keeps today's behavior: erased constructors, constructor-pattern `match`
-fails closed).
-
-### B1. Representation policy, per sum
-
-At compile time, resolve each variant's **erased JS representation** via
-`resolveTypeForCompilation`: `null`(nothing) / boolean / number / string /
-array (tuple/list payloads) / object. Two variants collide when their
-representations overlap (two `nothing` variants, two tuple variants, a
-`number` and an `integer` variant, …).
-
-- **All pairwise disjoint** (`type json = jnull | jbool(boolean) | jnum(number)
-  | jstr(string) | jarr(list<json>)`): constructors keep the **D11 erasure**;
-  `match` constructor patterns lower to representation tests
-  (`typeof s === 'boolean'`, `Array.isArray(s)`, `s === null`).
-- **Otherwise** (`plus`/`times` — same tuple shape): every constructor of
-  that sum's variants compiles to a tagged object literal
-  `{ _tag: 'plus', _ops: [a, b] }` (`{_tag: 'red'}` for nullary), and `match`
-  constructor patterns lower to `s._tag === 'plus'` tests with payload
-  captures reading `_ops[i]`.
-
-The policy is per-sum and consistent within a compilation unit, so a value
-constructed and matched in the same unit (including recursive compiled
-functions — the `ev` example) always agrees with itself.
-
-### B2. Targets and boundaries
-
-- JS target only. Python / GPU / interval targets **fail closed** on sum
-  constructor patterns and on tagged constructor emissions (the existing D6
-  posture).
-- The engine⇄compiled boundary does not marshal tagged values in v1: a
-  compiled unit whose **result** type is a tagged (non-disjoint) sum declines
-  compilation (fail closed) rather than leaking `{_tag}` objects into boxed
-  land. Disjoint-sum results are ordinary erased values and flow as today.
-- Field access (`v.op1`) on a *tagged* variant value inside compiled code:
-  supported if the existing accessor path can be routed through the `_ops`
-  indexing cheaply; otherwise fail closed with a clear diagnostic (v1).
-
-### B3. Match plumbing
-
-`Match` is a control-flow head with a bespoke lowering (`compileMatchJS` →
-`emitMatchCaseJS`): add a constructor-pattern tier that recognizes a pattern
-head naming a sugar-sum variant, classified via the scrutinee's static type
-when available, else via the pattern head's own `sumOf` record. Everything
-else about the ladder (tier 0–2, switch optimization, fail-closed tier 3)
-stays.
+CE-3236 supersedes the proposed operand arrays and the restriction on
+tagged results. See [Sums and objects](../COMPILATION-MODEL.md#sums-and-objects)
+for the representation and [Declared sums](../../src/compute-engine/compilation/ir/README.md#declared-sums)
+for the implementation.
 
 ## Acceptance
 

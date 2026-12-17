@@ -2,6 +2,48 @@
 
 ### Behavior Changes
 
+- **JavaScript compiles more searches, sorts and string comparisons.**
+  A comparator can sort numeric tuples such as distance and row number.
+  Integer searches can use a local list of counts and its maximum.
+  Indexing a string reads a grapheme cluster, including when counting
+  from the end.
+
+- **JavaScript compiles more integer algorithms.** It computes
+  `ModularInverse` with exact intermediate arithmetic, recognizes exact
+  halving after an evenness test in a loop and supports local
+  `arrayFrom` tables of type `"integer"` with counts beyond 32 bits.
+
+- **JavaScript can compile Epsil protocol methods on numbers, strings and
+  booleans.** For example, `compare(keys[mid], x)` can call the numeric
+  implementation directly when it covers every possible key. A separate
+  integer implementation makes a real input ambiguous at compile time.
+
+- **JavaScript can compile declared sums and constructor patterns.**
+  With `type shape = circle(r: real) | square(s: real)`, a compiled
+  `circle(2)` returns `{ _tag: "circle", r: 2 }`. A compiled function
+  can match that input, including nested patterns and pure guards.
+  A field shared by all possible constructors with a compatible type
+  and storage key can be read directly, as in `e.a` for circuit elements.
+  Distinguishable variants such as a leaf and a pair of children use
+  their values directly.
+
+- **JavaScript compilation can call a known function argument.** A user
+  function such as `invoke(f, x) = f(x)` can take a function literal or
+  an explicit named argument with an unannotated body. Each callback
+  gets its own specialization. With `const gain = 2`, a callback such as
+  `x => gain * x` can read that constant. The `symbolDeps` option records
+  the actual named callback and its captured constants.
+  A precision parameter in `N(x, digits)` can receive literal integers of
+  at least 15 digits. Compiled arithmetic still uses machine precision.
+
+- **JavaScript compilation accepts `LinearSolve` with a real square matrix.**
+  For example, `LinearSolve([[2]], [3])` gives `[1.5]`. The right side
+  can also be a matrix.
+
+- **A compiled JavaScript function can replace a list returned by a known
+  callback.** For example, `let fy = f(t, y)` followed by `fy = f(t, fy)`
+  compiles when the callback body proves a compatible numeric list.
+
 - **JavaScript compilation preserves rectangular arguments across calls.**
   A helper that takes `list<list<real>>` can use matrix multiplication
   when the argument proves that it has at least one row and all rows

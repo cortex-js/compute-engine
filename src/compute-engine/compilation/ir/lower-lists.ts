@@ -1271,7 +1271,21 @@ export function listLowering(cx: Lowering, sums: boolean) {
     // is `0` (`Sum(L)` of `L = [-0, -0]`). The interval mode starts from
     // the first element.
     const identity = cx.interval || e.operator !== 'Sum';
-    return reduce(e, r, items, init, red.empty, identity);
+    const result = reduce(e, r, items, init, red.empty, identity);
+    // Min/Max return NaN for an empty list. Even with integer elements
+    // the result needs the real lane to preserve that marker at a call.
+    const item = items[0];
+    if (
+      (e.operator === 'Max' || e.operator === 'Min') &&
+      items.length === 1 &&
+      typeof item !== 'number' &&
+      item.list !== undefined &&
+      type(item.list).shape.length === 1 &&
+      type(item.list).lane === 'integer' &&
+      !b.constants.has(result)
+    )
+      cx.integerExtrema.add(result);
+    return result;
   };
 
   /** A `Map` (or, with `filter`, a `Filter`) of the function literal `f`
@@ -1747,15 +1761,23 @@ export function listLowering(cx: Lowering, sums: boolean) {
   /** `Join` or `ListJoin` of lists of lists, one of them of the lane
    *  `rows` (CE-1736): the rows of the operands in order; a list of rank 2
    *  is its rows, and an operand of another shape declines. `undefined`
-   *  when no operand is of the lane, or no operand is a list of lists of
-   *  numbers by its engine type: the operands are lowered in an attempt
+   *  when no operand is of the lane, or neither the engine type nor the IR
+   *  binding proves a table: the operands are lowered in an attempt
    *  (`cx.attempt()`), which is then discarded, so that the other paths
    *  lower each operand once. */
   const rowsJoin = (e: Fn): V | undefined => {
     if (!cx.runtimeLengths || cx.interval || cx.bigint || e.nops === 0)
       return undefined;
-    if (!e.ops.some((x) => x.type.matches('list<list<number>>')))
-      return undefined;
+    // A callback result can leave the engine's element type unknown.
+    // A loop-carried table already proves the rows representation.
+    const table = (x: Expression) => {
+      const v = isSymbol(x) ? cx.bound(x.symbol) : undefined;
+      return (
+        (v !== undefined && cx.rowsElements.has(v)) ||
+        x.type.matches('list<list<number>>')
+      );
+    };
+    if (!e.ops.some(table)) return undefined;
     // The operand that is not a list of lists of numbers, and the reason.
     let refused: [Expression, string] | undefined;
     const v = cx.attempt(
@@ -2543,18 +2565,18 @@ export function listLowering(cx: Lowering, sums: boolean) {
           b.constant(false, 'boolean')
         );
     }
-    // A needle of the integer lane is an integer in the code as in the
-    // interpreter, whatever its static type (`Mod(i, n) + 1` of the
-    // parameter `i` of a `Map` over a `Range` is typed `real`; #638): in a
-    // list of integers, it is lowered first to read its lane.
-    const integers =
-      l.type.matches('list<integer>') && needle.type.matches('integer');
-    const lane =
-      !integers &&
-      !(doubles(l) && doubles(needle)) &&
-      l.type.matches('list<integer>') &&
-      needle.type.matches('number');
-    if (!integers && !lane && !(doubles(l) && doubles(needle)))
+    // A local list can be typed `list<number>` even when every element
+    // is an integer. Check the compiled list and needle in that case.
+    // Min and Max of integers use a real result for NaN on an empty list.
+    const integerList = l.type.matches('list<integer>');
+    const needsProof =
+      !(integerList && needle.type.matches('integer')) &&
+      !(doubles(l) && doubles(needle));
+    if (
+      needsProof &&
+      ((!integerList && !(checks && l.type.matches('list<number>'))) ||
+        !needle.type.matches('number'))
+    )
       decline(
         e,
         `\`${e.operator}\` of a value that the interpreter may hold exactly`
@@ -2562,7 +2584,11 @@ export function listLowering(cx: Lowering, sums: boolean) {
     const effects = b.changes();
     const s = source(l);
     const v = cx.scalar(needle);
-    if (lane && (type(v).lane !== 'integer' || type(v).shape.length !== 0))
+    const integerElements =
+      integerList || (s.list !== undefined && type(s.list).lane === 'integer');
+    const integerNeedle =
+      type(v).lane === 'integer' || (checks && cx.integerExtrema.has(v));
+    if (needsProof && !(integerElements && integerNeedle))
       decline(
         e,
         `\`${e.operator}\` of a value that the interpreter may hold exactly`
@@ -2597,8 +2623,8 @@ export function listLowering(cx: Lowering, sums: boolean) {
    *  sorts the indices with `Array.prototype.sort` as the interpreter does
    *  (`sortedIndicesWalk()`), by -1 where the comparator gives `True` or a
    *  negative number, 0 for 0 or NaN, 1 otherwise, NaN elements last
-   *  whatever the comparator; elements that are not real numbers, and a
-   *  comparator with an effect, decline. */
+   *  whatever the comparator. Elements can also be tuples of real numbers.
+   *  A comparator with an effect declines. */
   const sortBy = (e: Fn): V => {
     const g = e.ops[1];
     // The interpreter sorts by a key when the value of `g` requires one
@@ -2651,11 +2677,16 @@ export function listLowering(cx: Lowering, sums: boolean) {
       () =>
         cx.withFrame(true, (frame) => {
           const [x, y] = [s.at(i), s.at(j)];
+          const tuple = cx.tuples.get(x) === 0;
           for (const v of [x, y])
-            if (type(v).shape.length > 0 || !isSubLane(type(v).lane, 'real'))
+            if (
+              !isSubLane(type(v).lane, 'real') ||
+              type(v).shape.length !== (tuple ? 1 : 0) ||
+              (tuple && cx.tuples.get(v) !== 0)
+            )
               decline(
                 e,
-                '`Sort` by a comparator of elements that are not real numbers'
+                '`Sort` by a comparator of elements that are not real numbers or tuples of real numbers'
               );
           frame.names.set(params[0], { v: x, role: 'index' });
           frame.names.set(params[1], { v: y, role: 'index' });
@@ -2684,6 +2715,8 @@ export function listLowering(cx: Lowering, sums: boolean) {
               above
             );
           };
+          // A tuple is never itself NaN, even with a NaN coordinate.
+          if (tuple) return [compare()];
           return [
             sign(
               nan(x),
@@ -4786,6 +4819,7 @@ const INTEGER_DOMAINS: Readonly<Record<string, [index: number, min?: number, max
   Sigma0: [[0]],
   // A rational base or exponent has a value (`PowerMod(1/2, 2, 7)` is 2).
   PowerMod: [[2, 1]],
+  ModularInverse: [[0, -Infinity], [1]],
 };
 
 /** Decline `e`, a call of an operator of `INTEGER_DOMAINS`, when a literal

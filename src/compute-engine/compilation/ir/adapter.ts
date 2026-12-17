@@ -273,6 +273,12 @@ export function inputReport(
   return { freeSymbols, freeSymbolTypes };
 }
 
+function containsLane(t: FieldType, lane: Lane): boolean {
+  return t.lane === lane ||
+    !!t.fields?.some((field) => containsLane(field, lane)) ||
+    !!t.arms?.some((arm) => containsLane(arm, lane));
+}
+
 /** `t` is, or holds, a record whose fields include `re` and `im`. */
 function complexLike(t: FieldType): boolean {
   return (
@@ -446,7 +452,8 @@ function assigningRun(
   stagedAssignments: boolean,
   fetch: boolean,
   call: (args: unknown[]) => unknown,
-  inDigits: <T>(g: () => T) => T
+  inDigits: <T>(g: () => T) => T,
+  finish: typeof normalizeRunResult
 ): (...args: unknown[]) => unknown {
   const ce = expr.engine;
   return (...args: unknown[]) =>
@@ -464,7 +471,7 @@ function assigningRun(
         assigns.forEach((x, k) => {
           if (!x.read) writeAssigned(ce, x, r[k + 1]);
         });
-      return normalizeRunResult(r[0]);
+      return finish(r[0]);
     });
 }
 
@@ -612,6 +619,13 @@ function compileIr(
     (t) => t.lane === 'rows' || t.lane === 'held'
   );
   // A list of records is of the lane `record` too.
+  const variantResult = entry.results.some((t) => containsLane(t, 'variant'));
+  // A variant must keep its fields, including re and im. A complex
+  // sibling would require normalization of just that part of the result.
+  if (variantResult && entry.results.some((t) => containsLane(t, 'complex')))
+    throw decline('a result containing both a declared sum and a complex value');
+  const finish = variantResult ? (x: unknown) => x : normalizeRunResult;
+  let variants = variantResult;
   let records = entry.results.some((t) => t.lane === 'record');
   entry.paramNames.forEach((name, k) => {
     const t = p.types[entry.body.params[k]];
@@ -625,6 +639,10 @@ function compileIr(
     if (entry.lengthOf[k]) return;
     // A colour input is checked by its read (`color.in`), and is not a
     // number of a batch either.
+    if (containsLane(t, 'variant')) {
+      variants = true;
+      return;
+    }
     if (t.lane === 'record' || t.lane === 'color') {
       records = true;
       return;
@@ -729,15 +747,15 @@ function compileIr(
   const run = literal
     ? (...args: unknown[]) =>
         inDigits(() =>
-          normalizeRunResult(
+          finish(
             f(...(unchecked ? args : checkEntry(entryPlan, args)))
           )
         )
     : unchecked
-      ? (vars: unknown) => inDigits(() => normalizeRunResult(f(vars)))
+      ? (vars: unknown) => inDigits(() => finish(f(vars)))
       : (vars: unknown) =>
           inDigits(() =>
-            normalizeRunResult(f(checkEntry(entryPlan, [vars])[0]))
+            finish(f(checkEntry(entryPlan, [vars])[0]))
           );
   const assigns = p.assigns ?? [];
 
@@ -753,6 +771,7 @@ function compileIr(
   // A worker has no engine to write the assigned variables to, nor to call
   // the functions of the host in.
   const hostCalls = [...new Set((p.hosts ?? []).map((h) => h.name))];
+  records ||= variants;
   const shippable =
     assigns.length === 0 &&
     hostCalls.length === 0 &&
@@ -792,6 +811,7 @@ function compileIr(
     // loaders refuse it (`restoreEntryPlan()`).
     entryPlan: {
       ...storeEntryPlan(entryPlan),
+      ...(variants ? { variants: variantResult ? 'result' as const : 'input' as const } : {}),
       ...(arrays !== undefined ? { arrays: true as const } : {}),
     },
     run: (assigns.length > 0
@@ -802,7 +822,8 @@ function compileIr(
           p.stagedAssignments === true,
           p.arrays?.cellAccess === true,
           (args) => f(...(unchecked ? args : checkEntry(entryPlan, args))),
-          inDigits
+          inDigits,
+          finish
         )
       : run) as CompilationResult<'javascript'>['run'],
     freeSymbols: report.freeSymbols,
@@ -938,7 +959,7 @@ function compileIr(
     check: unchecked
       ? (vars) => vars
       : (vars) => checkEntry(entryPlan, [vars])[0],
-    finish: normalizeRunResult,
+    finish,
     digits: reconstructionDigits,
     engine,
   };

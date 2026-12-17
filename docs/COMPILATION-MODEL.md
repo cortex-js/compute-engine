@@ -99,9 +99,11 @@ when it compiles. A difference that this list does not name is a defect.
   (`IsMissing(P[i])`, `Length(P[i])`, `P[i] + P[j]`, `(P[i], 1)`). A colour read out
   of range refuses after the passes, so `IsMissing` of a colour declines,
   while `Coalesce` and `AssertPresent` keep the colour as their value. A
-  string read out of range (`At` of a list of strings) is `undefined` on
-  `javascript`, its test; it is read only by a discharge or as the result,
-  and any other read of it refuses after the passes (CE-1556). A point (a
+  string read out of range is `undefined` on `javascript`. A discharge
+  or the result can read it. Equality and inequality can also use a
+  character read from a string or its grapheme clusters. The result of
+  a comparison involving an absent character is unspecified. Other
+  uses of a possibly absent string decline after the passes (CE-1556). A point (a
   tuple of numbers, `tuple<real,
   real>` included) is tested at a discharge with the point
   test, which also reads the point of `NaN` coordinates as absent: no point
@@ -165,7 +167,7 @@ when it compiles. A difference that this list does not name is a defect.
   input left out, or for an error that the static type does not show.
   "Shapes are settled at compile time" (R5) and "Fail closed" below list
   these cases.
-- A store to a cell of a mutable array that the interpreter refuses
+- A store to a machine cell of a mutable array that the interpreter refuses
   ("Arrays" below). A store at an index that is 0, not an integer or out of
   range writes nothing, where the interpreter gives `out-of-range`. A store
   of a value outside the cell type writes what JavaScript writes in the
@@ -202,6 +204,8 @@ once, or an issue file.
 One line each: the target, the program, the compiled value, the
 interpreter's value. A line is removed when the case declines or is fixed.
 
+- `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
+- `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
 - `javascript` and `glsl` (crafted): `Root(x, n)` at `x = 0` with an
   infinite `n` gives `1` (it computes `x^(1/n)`, which is `0^0`); the
   interpreter gives `NaN`.
@@ -1534,7 +1538,7 @@ P3; `compilation/ir/README.md`, "User functions"):
   even when the formal types of `P` leave the element type unsettled.
 
 No test of a shape runs in these calls. An input that the host declares
-with a union of shapes declines (R4): an input declared
+with an ordinary union of shapes declines (R4): an input declared
 `real | tuple<real, real>` or `real | list<real>` declines with
 `outside-profile`. A parameter of a user function declared with a union
 (`real | dictionary`), or `broadcastable<A | B>`, takes the type of the
@@ -1628,6 +1632,13 @@ or a list declines where an operator reads it with no test:
 `Max` or `Min` of one operand typed as a list compiles:
 `Min(P·(1 − v) + Q·v)` with `P, Q: list<real>` gives `1` at `P = [1, 2]`,
 `Q = [3, 0]`, `v = 0.5`.
+
+On JavaScript, a nonrecursive function with a stated integer result can
+return `Max` or `Min` of one flat list with integer elements. The result
+uses the real lane because the empty list gives `NaN`. For instance,
+`nodeCount` in `circuits-and-control.epsil` takes the maximum of the
+flattened pairs of integer endpoints. The result alone gives a caller
+no proof of a present integer.
 
 **R4. A declared union of shapes declines at an input; at a parameter of a
 user function, the argument of each call settles it.**
@@ -2906,6 +2917,13 @@ result is read (`Length(Inverse(M))`, `Shape(MatrixPower(M, 2))`). At `M = [[1, 
 stated order. `RowReduce` and `Reshape` of such a list of
 rank 2 decline; its transpose compiles (with `P: list<list<real^2>>` at
 `P = [[1, 2], [3, 4], [5, 6]]`, `Transpose(P)` gives `[[1, 3, 5], [2, 4, 6]]`).
+On JavaScript, `LinearSolve(A, b)` uses the same inverse and product as
+the interpreter, in machine arithmetic. Both operands are evaluated once
+before inversion. The coefficient matrix must have a uniform row width.
+The real vector or matrix on the right determines the rank of the result.
+The inverse checks squareness and the product checks the inner lengths
+when the dimensions are unknown. A singular pivot gives NaN entries.
+
 A `list<list<…>>` input, a value after
 an `If` or a `Coalesce`, a value that a loop carries, a call with no proof of uniform width, a
 join and a literal decline, since their rows can have different lengths:
@@ -3096,8 +3114,13 @@ beyond that range instead of answering for the double: compiled
 width from 0 through 1,000,000 (CE-3258). The result contains the
 least significant digits of the absolute value, padded on the left
 with zeros. An invalid literal width declines and an invalid computed
-width throws. `PowerMod` computes on `bigint` values, so only its operands, not
-its intermediate products, must be safe integers. `PrimePi` and
+width throws. `PowerMod` and `ModularInverse` compute on `bigint` values.
+Only the operands must be safe integers. `ModularInverse` accepts a
+coefficient on the real lane and checks its value. The residue follows
+the sign of the modulus. A fractional literal or a literal zero modulus
+declines. A computed operand outside the domain or a pair with no
+inverse throws a `RangeError`. A `NaN` coefficient could keep polynomial
+division from reducing the degree of the remainder. `PrimePi` and
 `NthPrime` throw past 20,000,768, where the interpreter gives an error (it
 scans at most 10⁷ odd numbers, checked every 1,024). Where the interpreter
 leaves the call unevaluated (`MoebiusMu(0)`, `NthPrime(0)`,
@@ -3927,8 +3950,10 @@ preserves it. This includes both branches, simultaneous assignments and
 including earlier uses. Each name in a destructuring declaration can
 widen separately. If the widening budget runs out, the compiler retries
 without these scalar trials. For example, `let x = 0` followed by
-`while x < n { x = x + 1 }` can return an integer. A write of `x / 2`
-does not prove an integer, even when the call runs zero passes.
+`while x < n { x = x + 1 }` can return an integer. In the default JavaScript
+mode, the test in `while x % 2 == 0 { x = x / 2 }` proves that the
+quotient is an integer. The proof applies to the tested value only.
+An unguarded division can widen the local even on a call with no passes.
 
 The `bigint` mode computes no real value. There a
 declared `-> real` (or `-> complex`) over a body of a numeric type states no
@@ -3958,7 +3983,11 @@ reads as a collection has a collection type: in `s ↦ Length(s)`, `s` is a
 type `string`, a literal, the text operators: "The string lane" of
 `src/compute-engine/compilation/ir/README.md`) and a list of strings (a
 literal, `Characters(s)`, a list operation or an input, read by `StringJoin`,
-an element read, `Sort` or as the result), but no collection read of a string, so `g(t)` with
+an element read, `Sort` or as the result). On a string, `At(s, i)`
+reads one grapheme cluster, counting from 1 or from the end for
+negative indices. The result can participate in equality and
+inequality comparisons. To test absence use `IsMissing`.
+A general collection parameter still cannot take a string, so `g(t)` with
 `g := s ↦ Length(s)` and `t: string`,
 and `g("abc")`, decline (`outside-profile`) and run on the interpreter;
 `Length(t)` compiles. Every other target declines a string.
@@ -3975,6 +4004,40 @@ by its name to `Map` compiles (`Map(Sin, L)`). A derivative callee,
 `Apply(Derivative(f, n), x)` (the parse of `f'(x)`), compiles when `f` is a
 defined function: the code is the closed form of the derivative
 (`f := t ↦ t^3` gives `3 * (_.x * _.x)` for `f'(x)`).
+
+On JavaScript, a user function can call a parameter directly when the
+argument identifies a function literal or a named user function
+with an inferred signature. A named callback must be
+supplied at the entry. A free function name passed as an argument inside
+a user function is a capture and declines. For example,
+`function invoke(f, x) { f(x) }` accepts
+`invoke(t => t*t, 3)`. The callback takes one unannotated name per argument
+and can read those parameters, system definitions and the numeric
+constants described below. An explicit
+result annotation or a signature on the receiving parameter declines.
+Arguments are evaluated once, in order, even unused ones. Passing
+a callback through another such parameter preserves its identity. Calls
+with different callbacks specialize separately. A callback chosen at run
+time, a variable holding a function, or a callback that captures a local
+declines.
+
+A callback may read a finite real number stored in a constant such as
+`const gain = 2` in `invoke(x => gain * x, 3)`. The lexical occurrence
+and the scope of compilation must name the same definition. A constant
+local to a call, a host input or reference, a symbolic expression and a
+mutable binding decline. The callback identity is part of the receiving
+function's specialization. The callback body is keyed by its literal,
+so calling through the same parameter with another callback preserves
+the second callback's bindings. `symbolDeps` records the actual named
+callback and the values embedded in the code. The formal parameter
+alone contributes no dependency.
+
+When a local initialized by such a call is replaced whole, the static
+list type of the callback body can supply the missing proof at
+the formal parameter. For example, a derivative `fy = f(t, y)` can be
+replaced by another vector. The local still checks the rank, element
+lane and tuple positions of every write. A range or tuple does not
+establish a list merely by having the same storage.
 
 On JavaScript, a function value given to a function of the host compiles
 (CE-1911): a name bound to a function (`inc = (i: integer) => i + 1`), a user
@@ -3997,8 +4060,8 @@ conformance) declines. A function that reads a parameter or a local of the
 compiled code (`box.apply((i) => i + t)` in `(t: integer) => …`) declines,
 unless the host declares the position
 `keeps: false` (below). A function that reads an input of the compilation (a
-name with no value) declines, and so does any other use of the parameter
-that holds a function value (`f(3)`, `f + 1`).
+name with no value) declines, and so does arithmetic on a parameter
+that holds a function value (`f + 1`).
 
 A function literal that reads a parameter or a local of the compiled code
 compiles on plain JavaScript when each position of the host that it reaches
@@ -4067,8 +4130,8 @@ points, and the type otherwise.
 Every other function value declines, with a reason that names the form:
 
 - a partial application or a curried call: `Apply(Apply(f, 1), u)`;
-- a function value passed as an argument to a user function that calls it or
-  computes with it (`h(x ↦ x + u)`), or held in a block local
+- a function value outside the cases above, such as a callback that reads
+  a free input (`h(x ↦ x + u)`), or one held in a block local
   (`Declare(h, "function", t ↦ 2t)`);
 - a parameter of the root declared with a function type
   (`(h: (real) -> real) ↦ Map(h, [1, 2])`);
@@ -4841,15 +4904,27 @@ the integer type when all elements are proven integers. The first
 coordinate of `(n,n+0.5)` alone does not establish that proof. A caller
 that needs an integer result from this read can still decline.
 
-**Protocol methods.** A method of a protocol called on a record
-(`circle((2, 0), 0.2).rotateAbout(t, (0, 0))`) is dispatched when the code
-is compiled, from the nominal type `T` of the record: it compiles when exactly
-one conformance overlaps `T`, holds `T`, has no condition and is implemented
-in Epsil, so the interpreter selects it for every value of `T`; a parameter
-that the call leaves out takes the default of the requirement (a constant
-default is in `symbolDeps`; a symbol default with no value declines), and a
-body that does not prove the result that the implementation declares
-declines. An argument at a parameter declared `integer` must be proven an
+**Protocol methods.** JavaScript can dispatch a method at compile time
+on a named record (`circle((2, 0), 0.2).rotateAbout(t, (0, 0))`), a
+string, a boolean or a number. The receiver type `T` must overlap exactly
+one implementation, which must cover all of `T`, have no condition and
+be written in Epsil. A record keeps its nominal identity. A numeric lane
+proves only `number` for dispatch. An integer proof or the static type
+can narrow it to `integer` or `real`. For example, a `number` and a
+`string` implementation of `compare` let a numeric list element select
+the former. Adding an `integer` implementation makes a `real` receiver
+decline because some inputs select that implementation.
+
+For a function with one protocol-bound type parameter shared by a
+declared sum and a key (`avl<T>`, `T`), a call can settle the type
+parameter to `integer`, `real`, `boolean` or `string`. The same substitution
+applies to the recursive result. Each call in the compilation must fit
+the same instantiated signature. An open key type still declines.
+
+A parameter that the call leaves out takes the default of the requirement
+when present. A constant default is in `symbolDeps`. A symbol default
+with no value declines, as does a body that fails to prove its declared
+result. An argument at a parameter declared `integer` must be proven an
 integer: by its static type, or as a parameter of no stated type given a
 proven integer, an integer constant, or a sum, difference, product, negation
 or absolute value of such values (`x + 1`; CE-2050). `x / 2` and
@@ -4865,7 +4940,7 @@ parameter `real` compile as they do for `t: real`, and so does
 `(u: real) => turn(u)` with `let turn = (t) => s.rot(t / 100)`; `sqrt(t)`
 declines, of type `complex`. Two protocols that implement
 the member for `T`, a conditional conformance, an implementation of the host,
-a first operand that is not a record, and a record of no named type decline.
+and records with no nominal type or with type parameters decline.
 
 **Tests decided from types.** A function is compiled once for each type of
 its arguments, so inside one copy a parameter of no stated type, of type
@@ -4896,6 +4971,12 @@ dictionaries of them, the dictionary (`N(options, 15)` of
 `{bounds -> ((0, 0), (t, 1)), grid -> true}`; CE-1970). A condition made only of such tests
 lowers only the arm taken (the second exception to the comparison of the
 arms of a conditional, under "Fail closed").
+
+**Precision arguments.** On JavaScript, `N(x, d)` can use an integer
+parameter when every call to that specialization supplies a literal integer
+of at least 15 for `d`. The code keeps the actual argument for other uses
+of `d`. A smaller or unknown precision declines, including on a recursive
+call. A precision of 40 still gives a machine approximation.
 
 **String constants.** On JavaScript, a program that declines where a string
 of a known value was (a literal, a protocol default, a parameter given such a
@@ -4938,6 +5019,19 @@ their masks element by element. Each operand is lowered once. With
 so a chain of equality comparisons with a list still declines. A scalar
 condition can select between flat boolean masks of different lengths,
 including an empty mask. The selected length travels with the mask.
+
+On JavaScript, a pure two-argument comparator can sort a list of
+numeric tuples. It receives the two tuples, so it can order distances
+by the first coordinate and break ties with the second. A scalar
+`NaN` sorts last. A tuple with a `NaN` coordinate still goes to the
+comparator.
+
+For `IndexOf`, `Contains` and `Element`, JavaScript can establish that
+a local numeric list has integer elements from the compiled list.
+A search value can also be the minimum or maximum of an integer list.
+For example, `indexOf(votes, max(votes))` finds the first class tied
+for the most votes. A search that would equate an exact fraction with
+its rounded approximation still declines.
 
 A tuple is a value, not a collection (`docs/TYPE-SYSTEM.md`), and compiled
 code reads it as the interpreter does. `At`, `First`, `Second`, `Third`,
@@ -5505,8 +5599,58 @@ lattice.
 
 ## Sums and objects
 
+**Declared sums on JavaScript (CE-3236).** A sum declared with `type` and
+`|` has a closed set of constructors. Each declaration has one layout,
+including for a call that only constructs one variant. The same layout
+applies to host inputs, locals, function arguments, list elements, record
+fields and results of `run()` and `load()`.
+
+- When all payloads have distinct, known JavaScript representations, a
+  fieldless variant is `null`, a unary positional constructor is its operand
+  and a tuple payload is an array in declaration order. A single named
+  field is a tuple. A list also occupies the array representation.
+- Otherwise every constructor yields an object with the constructor name
+  in `_tag` and one own property per field. For `type shape = circle(r: real)
+  | square(s: real)`, `circle(2)` gives `{ _tag: "circle", r: 2 }`. A fieldless
+  variant has only `_tag`. Positional fields and a field named `_tag` get
+  `_0`, `_1`, … by position, prepending underscores until the name is free.
+  Reserve every ordinary named field before assigning positional names.
+  A variant used as the payload of another sum requires a tag on the outer
+  sum because its raw definition alone cannot prove its representation.
+
+The host supplies immutable, finite values of the declared type. Shared
+children are allowed. No entry check walks a tree. A change to a declaration
+can change the representation, so rebuild saved inputs and compiled code
+together. A declared sum at the boundary disables numeric batches and
+implicit compilation. GLSL, interval JavaScript and bigint mode decline it.
+
+A named field can be read outside a pattern if the compiler proves
+that every possible constructor declares the field, uses the same
+JavaScript key and gives a compatible result type. The proof uses the
+constructor set at the read. For example, `link(a: integer, b: integer)`
+and `ground(a: integer)` share `a`. A read of `b` needs a narrower set.
+A tagged field can have different positions when the keys agree. An
+erased tuple uses its zero-based index. Generated positional keys and
+the constructor tag do not give a value additional Epsil fields.
+Scalar integer and real fields can join as real. Flat lists must agree
+on the representation of their elements. The receiver must be present
+and is evaluated once. No run-time tag test is added.
+
+A constructor pattern tests the tag or the erased representation. A nested
+pattern tests children only after matching their parent. A pure boolean
+guard runs with the captured fields in scope. If any test fails, matching
+continues at the next case. A wildcard, binding or exhaustive unconditional
+coverage must close the match. Repeated captures and unsupported tests
+decline. A field needs a settled type to be constructed or extracted.
+Supported fields include real, integer, boolean, string, declared sums and
+flat lists of these. For example, a real value can initialize a `number`
+field, but projecting an arbitrary `number` field as a real declines because
+the host could supply a complex number. Generic applications require
+supported concrete scalar arguments. A result combining a declared sum
+with complex values that require normalization declines.
+
 The private tuple identity used within a compiled program does not extend
-to host inputs. An input whose type is a union of shapes declines (`real | string`: `outside-profile`; R4). A
+to host inputs. An input whose type is an ordinary union of shapes declines (`real | string`: `outside-profile`; R4). A
 parameter of a user function of a union type is not a sum: the argument of
 each call settles its type (R4). Mutable
 boxed objects do not cross into compiled code: a field read and a field
@@ -5518,7 +5662,15 @@ array input is read on GLSL ("Arrays" below).
 A mutable array (`array<T>`, `docs/plans/2026-11-25-mutable-arrays-spec.md`)
 whose cells are machine cells compiles on `javascript`, in the default mode.
 Machine cells are a bounded integer type (`integer<0..255>`), `real`, a
-tuple of four bytes, and `color`; an array of any other cell type declines.
+tuple of four bytes, and `color`.
+
+JavaScript also compiles `ArrayFrom(xs, "integer")` when `xs` is an
+integer list or a repeated integer. The engine keeps one expression per
+cell. Counts can exceed 32 bits and arithmetic has JavaScript number
+precision. An input or captured `array<integer>` can already contain
+symbolic values and declines. A read of a symbolic cell supplied by a
+host after allocation throws. A rejected store throws. The engine
+reports each effective change as it does in the interpreter.
 
 ```js
 executeEpsil(ce, `let screen = arrayFrom(repeat(0, 64000), "integer<0..255>")
@@ -5532,7 +5684,7 @@ result.run(1);             // writes the cells of the engine's array
 ```
 
 **One storage.** The cells exist once: the interpreter, the code and the
-host read and write the same typed array. `run()` copies no cell. The code
+host share the same array. For machine cells this is a typed array. `run()` copies no cell. The code
 reads the storage and the count from the array at each use, so an exchange
 of two storages (`Swap`, the host's `swapCells()`) between two uses is seen.
 
@@ -5663,7 +5815,7 @@ executeEpsil(ce, 'let dim = (i: integer) => do { let c = px[i]; px[i] = rgb(0.5 
 compile(ce.box('dim').evaluate()).run(1);   // the bytes are 128, 64, 0, 255
 ```
 
-**The values.**
+**The values for machine cells.**
 
 - A read gives the interpreter's value for every index: from 1, from the
   end when negative, `NaN` for an index that is 0, not an integer or out of
@@ -5690,7 +5842,7 @@ last statement of an arm of an `if` that is
 (`do { if t > 1 { for … } }`, `do { if t > 1 { screen[1] = t } }`): `run()`
 gives `NaN` there too, also when no arm is taken.
 
-**These decline:** an array of expression cells, and a value typed bare
+**These decline:** other arrays of expression cells, and a value typed bare
 `array`; an array as the result of the code, alone or in a record or a
 list; a host call whose result is an array; a read or a store in the body
 of a function literal that is an operand or a value

@@ -39,6 +39,7 @@
  * call.
  */
 
+import { constructVariant, variantType } from './lower-variants.js';
 import { keyName } from '../../scoped-registry.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
 import type { Type } from '../../../common/type/types.js';
@@ -93,7 +94,10 @@ import {
 import { pipeFunctionCall, pipeStageAsCall } from '../../library/core.js';
 import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
 import { COLOR_MEMBERS } from '../../library/colors.js';
-import { literalMappedParameters } from '../../boxed-expression/function-literal.js';
+import {
+  functionLiteralReturnMarker,
+  literalMappedParameters,
+} from '../../boxed-expression/function-literal.js';
 import {
   Builder,
   elementIndex,
@@ -179,6 +183,7 @@ import {
   TUPLE_RULES,
   UNSETTLED_SHAPE,
   UntypedInputs,
+  readsOnlyAllowedNames,
   userBinding,
   type Binding,
   type Fn,
@@ -1998,6 +2003,10 @@ function lowerOnce(
         return out;
       }
       const out = b.op(signature[2], operands, t);
+      // An even integer divided by two is still an integer. Floor is
+      // the identity here and gives the result its integer IR type.
+      if (even !== undefined && isHalving(node, signature[2], operands, even))
+        return b.op('floor', [out], scalarType('integer'));
       return tuple === undefined
         ? out
         : keep(tuple, out, t.shape.length - type(tuple).shape.length);
@@ -2291,7 +2300,13 @@ function lowerOnce(
     // A second index after a gather of numbers reads the gathered list.
     // Leave the array to that lowering: constructing it here as well would
     // repeat its allocation and any effects in its source.
-    if (component && typeof cells === 'object' && !cells.tuple && !cells.color)
+    // Expression cells have no tuple or color component either. Their
+    // construction can still compile for a local integer array.
+    if (
+      component &&
+      cells !== undefined &&
+      (typeof cells === 'string' || (!cells.tuple && !cells.color))
+    )
       return undefined;
     let array = cells !== undefined;
     if (!array && isSymbol(x)) {
@@ -2387,7 +2402,7 @@ function lowerOnce(
         decline(e, 'no common field at this position in every alternative');
       return b.op('sum.field', [l, b.constant(index, 'integer')], field);
     }
-    if (t.lane === 'sum' || t.lane === 'held') {
+    if (t.variant || t.lane === 'sum' || t.lane === 'held') {
       if (t.shape.length !== 1 || !isSubLane(type(i).lane, 'real'))
         decline(e, 'a list of alternatives needs a single numeric index');
       const n = t.shape[0];
@@ -3264,7 +3279,7 @@ function lowerOnce(
     if (interval && typeof claim === 'object' && claim.kind === 'value')
       if (typeof claim.value === 'boolean' && e.isPure === true)
         return b.constant(claim.value, 'boolean');
-    const user = userBinding(e);
+    const user = callbackBinding(e) ?? userBinding(e);
     // The value kind `enclosure`: a call that the kind cannot lower
     // declines (`enclosureRefusal()`).
     if (interval) {
@@ -3276,7 +3291,7 @@ function lowerOnce(
       );
       if (refused !== undefined) decline(e, refused);
     }
-    // A protocol method on a record: the implementation that the
+    // A protocol method: the implementation that the
     // interpreter selects for every value of its type (`lower-protocols.ts`).
     const dispatched = user === undefined ? protocols.dispatch(e) : undefined;
     if (dispatched !== undefined) {
@@ -3347,6 +3362,10 @@ function lowerOnce(
             `a value of the type \`${keyName(d.nominal)}\`, a record: records compile on javascript only`
           );
         return records.payload(e, d);
+      }
+      if (javascript) {
+        const variant = constructVariant(cx, e);
+        if (variant !== undefined) return variant;
       }
       // A named tuple constructor supplies each field's expected type.
       if (d !== undefined && recordConstructor(e) !== undefined)
@@ -3466,7 +3485,7 @@ function lowerOnce(
           e,
           e.ops.map((op) => value(moved(op), true, itemType)!)
         );
-        if (elements.some((v) => type(v).lane === 'sum'))
+        if (elements.some((v) => type(v).variant || type(v).lane === 'sum'))
           return literalListed(e, elements, list(e, elements));
         // (JavaScript only, outside the interval and the bigint modes:
         // `rowLane()` declines elsewhere).
@@ -3601,6 +3620,10 @@ function lowerOnce(
         return replaceAt(e);
       case 'At': {
         if (e.nops !== 2) decline(e, '`At` with an index for each level');
+        // A string is indexed by grapheme cluster, as in Characters(s).
+        if (options.javascript && !bigint && stringOperand(e.ops[0])) {
+          return apply(e, ofOp('text.at'), [characters(e, cx), scalar(e.ops[1])]);
+        }
         // A mutable array: a cell, or the cells at a range or a list of
         // indexes; an element of a tuple cell (`lower-arrays.ts`).
         const element = tupleElement(
@@ -4177,6 +4200,7 @@ function lowerOnce(
       case 'Fourier':
       case 'InverseFourier':
       case 'MatrixPower':
+      case 'LinearSolve':
       case 'MatrixMultiply':
       case 'RowReduce':
       case 'Rank':
@@ -5162,6 +5186,53 @@ function lowerOnce(
       nv.radical === 1
       ? [BigInt(nv.rational[0]), BigInt(nv.rational[1])]
       : undefined;
+  };
+
+  // The SSA value proved even on the current path through a loop body.
+  // A write, a shadowing declaration or a nested loop that carries the
+  // local supplies a different value. No fact attaches to the name.
+  let even: V | undefined;
+
+  /** Epsil lowers while to a break on the negated test. When SKIP is
+   *  false, a branch that sets it to true was not taken. Read the actual
+   *  IR operations so a user definition cannot establish the proof. */
+  const evenOnPass = (skip: V): V | undefined => {
+    if (!javascript || options.mode === 'complex') return;
+    const jump = b.producers.get(skip);
+    if (jump?.k !== 'if') return;
+    const slot = jump.outs.indexOf(skip);
+    if (b.constants.get(jump.then.yields[slot]) !== true) return;
+    const not = b.defs.get(jump.cond);
+    if (not?.op !== 'not') return;
+    const eq = b.defs.get(not.args[0]);
+    if (
+      eq?.op !== 'eq' ||
+      type(eq.args[1]).lane !== 'integer' ||
+      b.constants.get(eq.args[1]) !== 0
+    )
+      return;
+    const mod = b.defs.get(eq.args[0]);
+    if (mod?.op !== 'mod.int' || b.constants.get(mod.args[1]) !== 2) return;
+    const x = mod.args[0];
+    if (type(x).shape.length === 0) return x;
+  };
+
+  /** The canonical product by the exact rational 1/2, or a division
+   *  that kept its literal divisor. */
+  const isHalving = (node: Expression, op: string, args: V[], x: V) => {
+    if (!isFunction(node) || node.nops !== 2) return false;
+    if (op === 'div' && node.operator === 'Divide')
+      return (
+        args[0] === x &&
+        b.constants.get(args[1]) === 2 &&
+        isNumber(node.ops[1]) &&
+        node.ops[1].isSame(2)
+      );
+    if (op !== 'mul' || node.operator !== 'Multiply') return false;
+    const i = args.indexOf(x);
+    if (i < 0 || b.constants.get(args[1 - i]) !== 0.5) return false;
+    const half = rational(node.ops[1 - i]);
+    return half?.[0] === 1n && half[1] === 2n;
   };
 
   /** The bigint mode: `(a − Mod(a, c)) / c` is `⌊a/c⌋`, the floor division
@@ -6422,6 +6493,12 @@ function lowerOnce(
 
   /** `ir`, the type of an input, is the IR type of the engine type `t`. */
   const sameInput = (ir: IRType, t: Type): boolean => {
+    if (ir.variant) {
+      const list = typeof t === 'object' && t.kind === 'list' && !t.dimensions;
+      const other = variantType(ce, list ? t.elements : t);
+      return !!other && ir.shape.length === (list ? 1 : 0) &&
+        isSubType(list ? elementType(ir) : ir, other);
+    }
     if (ir.lane === 'array')
       return sameArrayCells(arrayIRType(t)?.array, ir.array);
     if (ir.lane === 'record') {
@@ -6488,8 +6565,20 @@ function lowerOnce(
       frames[0].names.set(name, { v, role: positional ? 'index' : 'input' });
       return v;
     }
+    if (javascript && typeof t === 'object' && t.kind === 'list') {
+      const item = variantType(ce, t.elements);
+      if (item && !t.dimensions) {
+        const length = b.param(name, scalarType('integer'), true);
+        inputLengths.add(length);
+        const v = b.param(name, withShape(item, [{ v: length }]));
+        if (positional) b.positional += 2;
+        frames[0].names.set(name, { v, role: positional ? 'index' : 'input' });
+        return v;
+      }
+    }
     if (javascript || (options.glsl && cx.wide !== 'complex')) {
-      const record = numericRecordInput(ce, t) ?? fieldRecord(e, t);
+      const record = (javascript ? variantType(ce, t) : undefined) ??
+        numericRecordInput(ce, t) ?? fieldRecord(e, t);
       if (record !== undefined) {
         const v = b.param(name, record);
         if (positional) b.positional += 1;
@@ -7951,6 +8040,8 @@ function lowerOnce(
       };
       return check(0);
     }
+    if (t.variant && !t.shape.length)
+      return b.op('variant.absent', [v], scalarType('boolean'));
     if (scalarSum || (t.lane === 'held' && t.shape.length === 0))
       return b.op('sum.absent', [v], scalarType('boolean'));
     if (t.shape.length === 0 && isSubLane(t.lane, 'real')) return nan(v);
@@ -8040,7 +8131,7 @@ function lowerOnce(
       absent(e, e.ops[i], v),
       () => coalesce(e, i + 1, whole),
       () =>
-        t.lane === 'sum' && t.shape.length === 0 && t.mayMiss
+        (t.variant || t.lane === 'sum') && t.shape.length === 0 && t.mayMiss
           ? b.op('sum.rest', [v], presentSum(t))
           : v,
       true
@@ -8058,7 +8149,7 @@ function lowerOnce(
     if (!options.javascript && !interval)
       decline(e, '`AssertPresent` of a value that can be absent');
     const t = type(v);
-    if ((t.lane === 'sum' || t.lane === 'held') && t.shape.length === 0)
+    if ((t.variant || t.lane === 'sum' || t.lane === 'held') && t.shape.length === 0)
       return b.op('sum.present', [m, v], presentSum(t));
     if (t.shape.length === 0) return apply(e, ofOp('present'), [m, v]);
     // A point: each coordinate.
@@ -8405,7 +8496,7 @@ function lowerOnce(
         }
         // A sum or a folded tree is a local that holds the value, which no
         // statement writes.
-        if (type(v).lane === 'sum' || type(v).lane === 'held') {
+        if (type(v).variant || type(v).lane === 'sum' || type(v).lane === 'held') {
           if (e.ops.some((y) => facts(y).writes.has(n)))
             decline(
               s,
@@ -8775,7 +8866,13 @@ function lowerOnce(
           if (rebuilt && (!scalarLocal || type(v).shape.length > 0)) {
             if (isSymbol(constant, 'True'))
               decline(s, 'a write to a constant list local');
-            const proof = cx.heldParams.has(v) ? type(v).proven : undefined;
+            // The formal's result can be unknown even when the closed
+            // callback body proves a list. A range has the same IR shape.
+            const proof = cx.heldParams.has(v)
+              ? type(v).proven
+              : isFunction(value)
+                ? callbackBinding(value)?.literal.ops[0].type.type
+                : undefined;
             if (
               typeName === 'unknown' &&
               !(typeof proof === 'object' && proof.kind === 'list') &&
@@ -8877,7 +8974,16 @@ function lowerOnce(
             continue;
           if (b.constants.get(skip.v) !== true) {
             if (want) decline(e, 'a value after a `Break` or a `Continue`');
-            const rest = () => (statements(i + 1), undefined);
+            const rest = () => {
+              const outer = even;
+              even = evenOnPass(skip.v) ?? outer;
+              try {
+                statements(i + 1);
+              } finally {
+                even = outer;
+              }
+              return undefined;
+            };
             branch(e, skip.v, () => undefined, rest, false);
           }
           return;
@@ -9659,6 +9765,7 @@ function lowerOnce(
     rowsParams,
     root,
     heldParams: new Set<V>(),
+    integerExtrema: new Set<V>(),
     handlerLists: new WeakSet(),
     handled,
     appliedParams: new WeakMap(),
@@ -9777,7 +9884,7 @@ function lowerOnce(
     }
   );
   const matches = matchLowering(cx, records, javascript);
-  const protocols = protocolLowering(cx);
+  const protocols = protocolLowering(cx, javascript);
   // The program reads or makes an enclosure (`Program.valueKinds`).
   let enclosure = false;
   const enclosures = enclosureLowering(cx, () => (enclosure = true));
@@ -9941,6 +10048,76 @@ function lowerOnce(
   // The function values that the code gives to a function of the host
   // (`engineArgument()`), by the index of `IRType.engine`.
   const engineValues: Expression[] = [];
+  // A named callback supplied by the entry can be forwarded unchanged.
+  // A free function name read inside a user body is a capture, even if
+  // the named function itself has no free names. Keep the two distinct.
+  const capturedFunctions = new Set<number>();
+  // The symbol must read the very definition that nameValue will
+  // capture. A constant local can have a different value per activation,
+  // and a constant expression can still read a live variable.
+  const callbackConstant = (x: Expression & { symbol: string }): boolean => {
+    const d = x.valueDefinition;
+    if (
+      !d?.isConstant ||
+      isActivatedDefinition(d) ||
+      d !== resolvedValueDefinition(x) ||
+      held(x.symbol)?.definition !== d ||
+      isSymbolicCompileInput(x.symbol) ||
+      options.vars?.includes(x.symbol) ||
+      referencesInForce()?.has(x.symbol)
+    ) return false;
+    const v = d.value;
+    return isNumber(v) && v === d.storedValue && v.im === 0 && Number.isFinite(v.re);
+  };
+  // A function parameter already carries the identity of its argument
+  // in the specialization key. Lower the literal as a separate
+  // function, so its parameters never see names in the calling frame.
+  const callbackBinding = (e: Fn) => {
+    if (!javascript || !e.valueDefinition) return undefined;
+    const binding = lookup(e.operator)?.binding;
+    if (binding?.callback !== e.valueDefinition) return undefined;
+    const k = type(binding.v).engine;
+    const argument = k === undefined ? undefined : engineValues[k];
+    // A declared function has a fixed operator binding. A variable
+    // holding a function could be rebound before the call.
+    let literal = argument;
+    if (isSymbol(argument)) {
+      if (k !== undefined && capturedFunctions.has(k))
+        decline(e, `a call through the captured function \`${argument.symbol}\``);
+      const named = namedUser(argument);
+      const current = ce.lookupDefinition(argument.symbol);
+      literal =
+        named &&
+        named.key === argument.operatorDefinition &&
+        current && 'operator' in current && current.operator === named.key &&
+        argument.operatorDefinition?.inferredSignature
+          ? named.literal
+          : undefined;
+    }
+    // signatureTypes reads the call head, which here is the formal.
+    // Never discard a result annotation or reuse a literal under a
+    // signature imposed by another caller.
+    const formal = e.valueDefinition.type.type;
+    if (
+      typeof formal === 'object' ||
+      !isFunction(literal, 'Function') ||
+      functionLiteralReturnMarker(literal) !== undefined ||
+      literal.nops !== e.nops + 1 ||
+      !literal.ops.slice(1).every((p) => isSymbol(p) && p.valueDefinition) ||
+      !readsOnlyAllowedNames(
+        ce,
+        literal.ops[0],
+        new Set(literal.ops.slice(1).map((p) => p.valueDefinition!)),
+        callbackConstant
+      )
+    )
+      decline(
+        e,
+        `a call of parameter \`${e.operator}\` without a closed, unannotated function of matching arity`
+      );
+    if (isSymbol(argument)) b.captures.add(argument.symbol);
+    return { key: literal, literal };
+  };
   // The definitions of the system scope (`engineArgument()`), made once.
   let libraryDefinitions: Set<object> | undefined;
   // The record of compiled code (CE-1988, `recordLiteral()`): its slots,
@@ -10140,10 +10317,12 @@ function lowerOnce(
       lookup(n) !== undefined || (options.vars?.includes(n) ?? false);
     if (isSymbol(op)) {
       const known = lookup(op.symbol);
-      if (known !== undefined)
-        return type(known.binding.v).engine !== undefined
-          ? known.binding.v
-          : undefined;
+      if (known !== undefined) {
+        if (type(known.binding.v).engine === undefined) return undefined;
+        if (known.binding.callback && known.binding.callback !== op.valueDefinition)
+          decline(op, `a different binding of function parameter \`${op.symbol}\``);
+        return known.binding.v;
+      }
       if (given(op.symbol) || !isSubtype(op.type.type, 'function'))
         return undefined;
     } else if (!isFunction(op, 'Function')) return undefined;
@@ -10320,16 +10499,19 @@ function lowerOnce(
         op,
         `a function value given to a function that reads ${n}, a name of the compiled code or an input, which the engine does not hold`
       );
+    const capturedName = isSymbol(op) && cx.inFunction !== undefined;
     let k = engineValues.findIndex(
-      (x) =>
-        x === op ||
-        (isSymbol(x) &&
-          isSymbol(op) &&
-          x.symbol === op.symbol &&
-          x.valueDefinition === op.valueDefinition &&
-          x.operatorDefinition === op.operatorDefinition)
+      (x, i) =>
+        capturedFunctions.has(i) === capturedName &&
+        (x === op ||
+          (isSymbol(x) &&
+            isSymbol(op) &&
+            x.symbol === op.symbol &&
+            x.valueDefinition === op.valueDefinition &&
+            x.operatorDefinition === op.operatorDefinition))
     );
     if (k < 0) k = engineValues.push(op) - 1;
+    if (capturedName) capturedFunctions.add(k);
     if (captures.size > 0) recordLiteral(op, k, captures, host);
     return b.op('nothing', [], { lane: 'nothing', shape: [], engine: k });
   };

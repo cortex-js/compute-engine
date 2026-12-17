@@ -1,6 +1,6 @@
 /**
  * The lowering of the mutable arrays of the engine (`array<T>`, a
- * `BoxedArray`) on JavaScript, for arrays of machine cells
+ * `BoxedArray`) on JavaScript, for machine cells and local integer tables
  * (`docs/plans/2026-11-25-mutable-arrays-spec.md`, section 10).
  *
  * An array is a value of the lane `array` and the shape `[]`, whose IR type
@@ -97,7 +97,7 @@ export function arrayCells(t: Type): ArrayCells | string | undefined {
   const { storage, tuple } = arrayStorageKind(cell);
   const c = throughTransparentAliases(cell) ?? cell;
   if (storage === 'expression')
-    return `an array of expression cells (\`array<${engineTypeToString(c)}>\`), which compiled code does not hold: only an array of machine cells compiles (an integer type with a range such as \`integer<0..255>\`, \`real\`, a tuple of four bytes, or \`color\`)`;
+    return `an array of expression cells (\`array<${engineTypeToString(c)}>\`), where this use requires machine cells (an integer type with a range such as \`integer<0..255>\`, \`real\`, a tuple of four bytes, or \`color\`)`;
   const lane = storage === 'float64' ? 'real' : 'integer';
   // The `color` cell: four bytes R, G, B, A, whose read is an sRGB colour
   // (docs/plans/2026-11-28-ce1952-color-fields-and-cell.md, section 6).
@@ -436,6 +436,8 @@ export function arrayLowering(
         [0, 1, 2, 3].map((j) => colorByte(a, i, j))
       );
     }
+    if (cells.type === 'integer')
+      return b.op('arr.get.boxed', [a, i], scalarType('integer'));
     if (cells.tuple === undefined)
       return b.op(
         (cells.lane === 'integer' ? 'arr.get.int' : 'arr.get') +
@@ -524,7 +526,6 @@ export function arrayLowering(
     site(e);
     const cells = cellsOfValue(e, a);
     const t = type(v);
-    stores = true;
     cellAccess = true;
     const mismatch = (): never => {
       const actual = typeToString(t, cx.tuples.get(v) ?? -1);
@@ -534,6 +535,13 @@ export function arrayLowering(
         typeMismatch(cells.cell, actual)
       );
     };
+    // BoxedArray._store reports the write itself. The other stores write
+    // the storage directly and report one state event for the unit.
+    if (cells.type === 'integer') {
+      if (t.shape.length > 0 || t.lane !== 'integer') mismatch();
+      return b.op('arr.set.boxed', [a, i, v], scalarType('integer'));
+    }
+    stores = true;
     // A `color` cell: the byte of each field `r`, `g`, `b` and of the
     // alpha (`colors.stored()`), stored through the clamped view of the
     // cells, as the interpreter stores the colour.
@@ -851,7 +859,19 @@ export function arrayLowering(
      *  a list of numbers that the code holds, a `Repeat(v, n)` or an array. */
     from: (e: Fn, after?: () => void): V => {
       readOnly(e, 'ArrayFrom (a construction)');
-      const cells = cellsOf(e, e.type.type);
+      // Only a construction in this program proves the source of every
+      // integer cell. Inputs and names of type array<integer> can hold
+      // symbolic expressions, so cellsOf() still declines them.
+      const boxed =
+        javascript &&
+        e.nops === 2 &&
+        isString(e.ops[1]) &&
+        e.ops[1].string === 'integer' &&
+        arrayCellType(e.type.type) === 'integer';
+      const cells: ArrayCells | undefined = boxed
+        ? { cell: 'integer', type: 'integer', lane: 'integer' }
+        : cellsOf(e, e.type.type);
+      if (boxed) used = true;
       if (cells === undefined)
         decline(
           e,
@@ -878,7 +898,10 @@ export function arrayLowering(
           cells.tuple !== undefined &&
           isRecord(vt) &&
           vt.nominal === cells.tuple.tag;
-        if (!record && (vt.shape.length > 0 || !isSubLane(vt.lane, 'real')))
+        if (
+          !record &&
+          (vt.shape.length > 0 || !isSubLane(vt.lane, boxed ? 'integer' : 'real'))
+        )
           decline(
             e,
             `\`ArrayFrom\` of a \`Repeat\` of a value of type \`${typeToString(vt)}\` for an \`array<${cells.cell}>\``
@@ -894,7 +917,7 @@ export function arrayLowering(
       }
       const x = cx.value(xs)!;
       const xt = type(x);
-      if (xt.lane === 'array') {
+      if (!boxed && xt.lane === 'array') {
         const out = b.op('arr.from.copy', [x, k()], t);
         makers.push({ call: e, source: 'copy' });
         after?.();
@@ -903,11 +926,13 @@ export function arrayLowering(
       if (
         xt.shape.length !== 1 ||
         cx.tuples.has(x) ||
-        !isSubLane(xt.lane, 'real')
+        !isSubLane(xt.lane, boxed ? 'integer' : 'real')
       )
         decline(
           e,
-          `\`ArrayFrom\` of a source of type \`${typeToString(xt, cx.tuples.get(x) ?? -1)}\`, not a list of numbers, a \`Repeat\` or an array`
+          boxed
+            ? '`ArrayFrom` of integer cells needs a list of integers or a repeated integer'
+            : `\`ArrayFrom\` of a source of type \`${typeToString(xt, cx.tuples.get(x) ?? -1)}\`, not a list of numbers, a \`Repeat\` or an array`
         );
       const out = b.op('arr.from.list', [x, k()], t);
       makers.push({ call: e, source: 'list' });

@@ -106,6 +106,9 @@ describe('IR slice: GLSL text', () => {
       // A value of a type known only when the code runs (CE-2563): its
       // test and the value of an arm.
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('sum.')),
+      // A value of a declared sum type, which only JavaScript compiles
+      // (CE-3236): the tests of its constructor and the reads of its fields.
+      ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('variant.')),
       // A folded recursive value and the length of its children.
       'tree.fold', 'tree.length',
       // The level of a channel of a colour stored in an array<color>, which
