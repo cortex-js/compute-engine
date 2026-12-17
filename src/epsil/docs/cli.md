@@ -159,7 +159,8 @@ The compiled route differs from the interpreter in three ways:
 - **Arithmetic is machine arithmetic.** Every number is a float: `1/3` is
   `0.3333333333333333`, `sqrt(2)` is `1.4142135623730951`, and `2 + 1` is the
   float `3.0` (written `3`, and `{num: "3.0"}` with `--json`). A pole is
-  `+oo` or `NaN`, where the interpreter answers an exact value.
+  `+oo` or `NaN`, where the interpreter answers an exact value. Rounding can
+  change the answer of a test for equality, as the example below shows.
 - **Every symbol must have a value.** The interpreter keeps a symbol with no
   value symbolic (`x + 1` evaluates to `x + 1`); compiled code has no
   symbolic values, so such a program is a runtime error naming the symbol.
@@ -179,6 +180,24 @@ error: Unbound symbol: `x` has no value; a compiled program cannot keep a symbol
 1 | x + 1
   | ^^^^^
 ```
+
+The weights `1/6`, `1/3`, `1/3` and `1/6` add to exactly 1, and the sum of the
+four floats does not. A program that tests the sum with `==` takes the other
+branch when it is compiled:
+
+```bash
+$ npx epsil -e 'isUnit(w: list<real>) = sum(w) == 1
+isUnit([1/6, 1/3, 1/3, 1/6])'
+true
+$ npx epsil --compile -e 'isUnit(w: list<real>) = sum(w) == 1
+isUnit([1/6, 1/3, 1/3, 1/6])'
+false
+```
+
+Where an approximate answer is enough, compare with a tolerance:
+`abs(sum(w) - 1) < 1e-9` gives `true` on both routes. Where the algorithm needs
+exact cancellation, such as a polynomial division that tests a remainder for
+zero, do not compile it.
 
 A value the compiled code answers that cannot be printed (the program
 evaluates to a function) is a runtime error too. A color is answered in the
