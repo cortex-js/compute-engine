@@ -271,6 +271,56 @@ function sample(n: integer) { step([[n,1],[2,n]],n) }`,
   });
 });
 
+describe('transparent tuple parameters on JavaScript', () => {
+  const pair = `
+type alias pair = tuple<left: integer, right: integer>
+type alias point = pair
+function total(p: point) -> integer { let (a,b) = p; a+b }`;
+
+  test('a call keeps the integer lane through two aliases', () => {
+    agrees(pair + '\nfunction sample(n:integer) { total((n,n+1)) }');
+  });
+
+  test('a positional input takes the tuple whole', () => {
+    const ce = program(pair);
+    ce.jit = 'off';
+    const fn = ce.expr(['Function', ['total', 'p'], ['Typed', 'p', "'point'"]]);
+    const js = compile(fn, { fallback: false });
+    for (const [x, y] of [[3, 4], [0, -2]]) {
+      const reference = ce.expr(['total', ['Tuple', x, y]]).evaluate();
+      expect(reference.re).toBe(x + y);
+      expect(js.run!([x, y] as never)).toBe(reference.re);
+    }
+  });
+
+  test('a free input supplied by a plot host still declines', () => {
+    const ce = program(pair);
+    ce.declare('q', 'point');
+    expect(() => compile(ce.expr(['total', 'q']), {
+      vars: { q: 'q' },
+      fallback: false,
+    })).toThrow(/the vars name `q` of type `point`/);
+  });
+
+  test('a real coordinate cannot prove an integer pair', () => {
+    declines(pair + '\nfunction sample(n:integer) { total((n,n/2)) }',
+      /argument of .*total.* is not .*tuple<integer, integer>/);
+  });
+
+  test('a date can be destructured or indexed in a nested call', () => {
+    agrees(`
+type alias date = tuple<year: integer, month: integer, day: integer>
+function serial(d: date) -> integer {
+  let (y,m,dd) = d
+  360*y + 30*m + min(dd,30)
+}
+function days(a:date,b:date) -> integer {
+  serial(b) - (360*a[1] + 30*a[2] + min(a[3],30))
+}
+function sample(n:integer) { days((2023,8,31),(2024,2,26+n)) }`);
+  });
+});
+
 describe('result aliases (CE-3240)', () => {
   test.each(['-> poly', '', '-> list', '-> collection'])('keeps a polynomial result %s', (result) => {
     agrees(`

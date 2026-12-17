@@ -1,5 +1,8 @@
 # Epsil compilation of numeric products · December 17, 2026
 
+For the subsequent paired sample and the remaining blockers, see the
+[application census](application-census-2026-12-17.md).
+
 **Two more calls compiled and matched.** At the baseline weights,
 `interpolation-quadrature/tanhSinh` accounts for 465.41 ms and
 `sparse-matrices/jacobi` for 300.07 ms of 108,941.07 ms of interpreter

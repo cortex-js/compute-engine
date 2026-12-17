@@ -2125,6 +2125,15 @@ A result of such a type is not a number of a batch: `broadcast()` refuses
 it as it refuses a string result, and `runAsync()` runs it in the calling
 thread.
 
+### One-dimensional lists of zeros and ones
+
+JavaScript lowers `Zeros(n)` and `Ones(n)` to the same list construction
+as `Repeat(0, n)` and `Repeat(1, n)` respectively when the scalar length
+has the integer lane. It evaluates the length once. A nonpositive length
+gives an empty list. The ordinary list size limit applies. A real lane
+alone, additional axes, bigint mode, interval arithmetic and shaders still
+decline this construction.
+
 ## Fail closed
 
 Compilation is an optional acceleration route. A target emits code only when
@@ -3927,6 +3936,13 @@ no declared result: `function f(t: real) -> tuple { (t, 2 * t) }` returns a
 point of two reals. A declared result that states a numeric type (`-> real`,
 `-> list<real>`, `-> tuple<real, real>`) or names a type (`-> Point`) keeps
 its type with two exceptions.
+
+JavaScript also follows transparent aliases of numeric tuples for named
+function parameters and positional function inputs. The tuple mark, width
+and numeric lane come from the declaration. A call must prove them, so a
+real coordinate cannot stand in for a declared integer. The host passes a
+positional tuple as one array of the declared length and element types.
+A free name of such an alias supplied through `vars` still declines.
 
 On JavaScript, a transparent alias of a list, tuple or record gives
 the same outer layout as its definition (CE-3240). This applies both

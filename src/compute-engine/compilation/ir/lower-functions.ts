@@ -947,8 +947,8 @@ function signatureTypes(
     // A union that the program states (CE-2544); `broadcastable<A | B>` has
     // its own rule (`define()`; CE-2239).
     const union = isUnionParam(t, statedAt[i] && t === d);
-    // Keep the call's length specialization for vector aliases. Only the
-    // structural record check needs the layout of a named parameter.
+    // Resolve tuple aliases for both their element lane and tuple mark.
+    // Vector aliases still specialize on the length of the argument.
     const structural = layout(t);
     const rows = rowsParameter(t, wide);
     if (rows) {
@@ -961,18 +961,20 @@ function signatureTypes(
     // (`held()`; `lower-arrays.ts`).
     if (arrayCells(t) !== undefined)
       return { lane: 'real' as const, shape: [], array: t };
-    const list = tupleOrInputType(t);
+    const shapeType = tupleAxis(structural) === 0 ? structural : t;
+    const axis = tupleAxis(shapeType);
+    const list = tupleOrInputType(shapeType);
     const s = inputType(t, 'real', true);
     const scalar = s?.shape.length === 0;
     return list !== undefined &&
-      (list.shape.length === 1 || tupleAxis(t) === 1) &&
+      (list.shape.length === 1 || axis === 1) &&
       (list.lane === 'real' || list.lane === 'integer')
       ? {
           ...list,
-          tuple: tupleAxis(t),
+          tuple: axis,
           // A list of integers (not of tuples): the lane of a list of
           // reals that it binds whole (`laneKey()`, CE-1483).
-          whole: list.lane === 'integer' && tupleAxis(t) === undefined,
+          whole: list.lane === 'integer' && axis === undefined,
         }
       : {
           lane: scalar ? s!.lane : 'real',

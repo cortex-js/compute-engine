@@ -2366,6 +2366,11 @@ whose scalar the canonical form puts in a `List`); an operand of another type
 declines, since the interpreter's `Join` appends a tuple as one element, and of
 sets is a set, of strings a string.
 
+On JavaScript, `Zeros(n)` and `Ones(n)` share the build of `Repeat(v, n)`
+with an integer constant for `v`. Both require one scalar integer extent.
+Classify the construction as a loop so a closed extent does not cause
+the interpreter to materialize the list during lowering.
+
 `Repeat(v, n)` is a build of `n` copies of `v`. A pure value is lowered once
 before the build. The interpreter evaluates a value that is not pure once per
 element, in order, and not at all for a count of 0, in every position (CE-1396),
@@ -4844,6 +4849,10 @@ tuple, the discharges of `absent()`.
   can use this specialization when `staticProves()` establishes the declared
   type and the argument is a positional record or dictionary respectively. Use
   the argument's field order even when the declaration lists keys differently.
+  For a transparent alias of a numeric tuple, `signatureTypes()` uses the
+  resolved tuple for both the lane and the tuple mark. Positional inputs in
+  `lowerOnce()` use the same layout. Keep the call's length specialization
+  for vector aliases and the nominal record layout for named tuples.
   On JavaScript, `heldArgument()` also specializes untyped parameters for
   integer lists and points. It requires the integer lane and static proof for
   the whole collection. For an implicit map, the outer call and the scalar call
