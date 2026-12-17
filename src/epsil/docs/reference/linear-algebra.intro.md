@@ -221,6 +221,13 @@ power of `0` gives the identity matrix and a negative power uses the inverse.
 // ➔ [[-2,1],[3/2,-1/2]]
 ```
 
+The rows can be ranges or calls:
+
+```epsil
+[1..2, 3..4] ^ 2
+// ➔ [[7,10],[15,22]]
+```
+
 ## Exact and numeric results
 
 When all the elements are exact (integers and rationals), `determinant`,

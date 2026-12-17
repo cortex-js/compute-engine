@@ -370,7 +370,14 @@ import {
   resolveOverload,
   triStateSelect,
 } from './overload.js';
-import { candidateShape, isMatrixProductOfValues } from './tensor-view.js';
+import { typeMayHoldMatrix } from './matrix-operand.js';
+import {
+  candidateShape,
+  isCollectionOfNumericRows,
+  isMatrixProductOfValues,
+  lazyMatrixAsList,
+  listOfLazyRowsRank,
+} from './tensor-view.js';
 import {
   actualOfOperand,
   instantiatedResultType,
@@ -14286,16 +14293,37 @@ function matrixPowerExponentKind(
 }
 
 /** True when `squareMatrixPower()` reads the base `base` through its value:
- * a symbol, or a function expression other than a `List` whose type is a
- * matrix. */
+ * a symbol, a function expression other than a `List` whose type is a matrix
+ * (`mayBeMatrixByType()`), or a `List` literal with a row to evaluate
+ * (`hasRowToEvaluate()`). */
 function readsMatrixPowerBase(base: Expression): boolean {
+  if (isFunction(base, 'List')) return hasRowToEvaluate(base);
   return (
-    isSymbol(base) ||
-    (isFunction(base) &&
-      base.operator !== 'List' &&
-      base.type.type !== 'never' &&
-      base.type.matches('matrix'))
+    isSymbol(base) || (isFunction(base) && mayBeMatrixByType(base.type))
   );
+}
+
+/** Whether the `List` literal `base` can be a matrix that only the value of a
+ * row tells: a row is a call (`[M[2], M[1]]`, `[f(1), 2 * r]`), so the type
+ * of the list has no extents, and the row is not yet a finite collection. */
+function hasRowToEvaluate(base: Expression & FunctionInterface): boolean {
+  if (!base.ops.some((row) => isFunction(row) && row.operator !== 'List'))
+    return false;
+  const shape = matrixShapeOf(base.type);
+  return (
+    shape !== 'square' &&
+    shape !== 'non-square' &&
+    listOfLazyRowsRank(base) === undefined &&
+    typeMayHoldMatrix(base)
+  );
+}
+
+/** Whether the type `t` is a matrix, or a collection of rows of numbers that
+ * are not typed as lists (`list<range>`). `never` matches every type, and is
+ * neither. */
+function mayBeMatrixByType(t: BoxedType): boolean {
+  if (t.type === 'never') return false;
+  return t.matches('matrix') || isCollectionOfNumericRows(t.type);
 }
 
 /** True when `squareMatrixPower(ce, ops, …, written)` evaluates the base
@@ -14309,8 +14337,7 @@ function matrixPowerReadsBaseValue(
     ops.length === 2 &&
     matrixPowerExponentKind(ops[1], written) !== undefined &&
     readsMatrixPowerBase(ops[0]) &&
-    ops[0].type.type !== 'never' &&
-    ops[0].type.matches('matrix')
+    (isFunction(ops[0], 'List') || mayBeMatrixByType(ops[0].type))
   );
 }
 
@@ -14395,12 +14422,28 @@ function squareMatrixPower(
   const value = readsMatrixPowerBase(base)
     ? (baseValue ?? base.evaluate(operandOptions(options)))
     : base;
-  if (!isFunction(value, 'List')) return undefined;
+  // The broadcast applies. The rows of a `List` literal that were evaluated
+  // here are not evaluated again: the broadcast reads their values.
+  const elementWise = (): MatrixPowerResult | undefined =>
+    isFunction(base, 'List') && value !== base && !value.isSame(base)
+      ? { result: ce._fn('Power', [value, exponent]), evaluate: true }
+      : undefined;
   // The shape is read before the exponent: a base that is not a matrix (a
   // vector) has no matrix power, whatever the exponent. The type of a
-  // `List` value has both extents, so the shape is known.
-  const shape = matrixShapeOf(value.type);
-  if (shape !== 'square' && shape !== 'non-square') return undefined;
+  // `List` value whose rows are lists has both extents, so the shape is
+  // known. A value with a lazy row (`[1..2, 3..4]`, `[reverse(r), s]`) is
+  // the matrix of the same rows written as lists, as in a product
+  // (`mulTensors()`), and the type of that matrix has both extents.
+  let matrix = value;
+  let shape = isFunction(value, 'List') ? matrixShapeOf(value.type) : 'none';
+  if (shape !== 'square' && shape !== 'non-square') {
+    const rows = lazyMatrixAsList(value);
+    if (rows !== undefined) {
+      matrix = rows;
+      shape = matrixShapeOf(rows.type);
+    }
+    if (shape !== 'square' && shape !== 'non-square') return elementWise();
+  }
   if (!literal) {
     // Neither an integer nor a non-integer: the power stays as it is.
     // The broadcast does not evaluate a `List` base that supplies the
@@ -14414,19 +14457,20 @@ function squareMatrixPower(
       };
     if (shape === 'square')
       return {
-        result: ce.function('MatrixPower', [value, exponent]),
+        result: ce.function('MatrixPower', [matrix, exponent]),
         evaluate: true,
       };
     return {
-      result: ce.error('expected-square-matrix', value.toString()),
+      result: ce.error('expected-square-matrix', matrix.toString()),
       evaluate: false,
     };
   }
   // The written exponent decides, not its value: see `isSquareMatrixPower`.
-  if (!isMatrixPowerExponent(written ?? exponent, exponent)) return undefined;
+  if (!isMatrixPowerExponent(written ?? exponent, exponent))
+    return elementWise();
   if (shape === 'square')
     return {
-      result: ce.function('MatrixPower', [value, exponent]),
+      result: ce.function('MatrixPower', [matrix, exponent]),
       evaluate: true,
     };
   // `B^2` parsed after `B` holds a matrix that is not square is
@@ -14435,10 +14479,10 @@ function squareMatrixPower(
   // exponent 1 keeps the broadcast, which gives the matrix itself.
   if (exponent.re !== 1)
     return {
-      result: ce.error('expected-square-matrix', value.toString()),
+      result: ce.error('expected-square-matrix', matrix.toString()),
       evaluate: false,
     };
-  return undefined;
+  return elementWise();
 }
 
 /**

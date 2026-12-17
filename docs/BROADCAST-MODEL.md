@@ -531,7 +531,11 @@ Two behaviors that differ on purpose, and that a reader may not expect:
   5]]`. An integer power is the matrix power. An exponent that is not known
   to be an integer or a non-integer (`A^n` with `n` an unknown or a `real`)
   keeps the power unevaluated until `n` has a value; an exponent declared
-  `integer` gives `MatrixPower(A, n)`. Because `Multiply` of two
+  `integer` gives `MatrixPower(A, n)`. A list whose rows are ranges, lazy
+  collections or calls (`[1..2, 3..4]`, `[M[2], M[1]]`) is the matrix of the
+  values of those rows, in a power as in a product; rows of different lengths
+  are not a matrix, and their power applies to each entry. Because `Multiply`
+  of two
   matrices is the matrix product but these functions apply to each entry, a
   rewrite rule that combines powers of the same base (`e^a·e^b = e^{a+b}`,
   `x^{1/2}·x^{1/2} = x`) is wrong when the factors are matrices.
