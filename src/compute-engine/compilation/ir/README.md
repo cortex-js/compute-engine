@@ -4270,6 +4270,12 @@ program whose last statement is a definition is `Nothing` and declines.
   parameter can carry this proof from a literal argument. A call with
   insufficient precision revokes the proof before use or declines after
   use. This also checks a recursive call encountered before the `N`.
+  When a union includes a numeric arm, JavaScript can also use the
+  lowered operand if it proves a present, non-opaque integer or real
+  scalar or array. For example, `h * f(h)` can broadcast, but a known
+  callback and scalar argument can settle the product to one number.
+  The same value passes through the usual shape check and becomes the
+  result of `N`.
   On JavaScript, `N` of a list or a
   tuple of real numbers, or of lists and tuples of them (a list of points, a
   pair of points, `N(((-2, -2), (t, 2)), 15)`; CE-2088), is `x` too, and so is

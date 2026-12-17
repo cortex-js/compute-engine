@@ -243,7 +243,14 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
     // `dictionary` states no key, as `any` (CE-2580).
     const dictionary =
       isDictionaryType(t) || (typeof t === 'object' && t.kind === 'record');
-    if (!list && !dictionary && !isUntyped(t))
+    // A product such as h * f(h) may broadcast. With a known callback
+    // and argument the IR can settle the shape at this call.
+    const numericUnion =
+      javascript &&
+      typeof t === 'object' &&
+      t.kind === 'union' &&
+      t.types.some((arm) => isSubtype(arm, 'number'));
+    if (!list && !dictionary && !isUntyped(t) && !numericUnion)
       decline(
         e,
         `\`N\` of a value of type \`${typeToString(t)}\` (only a number, a string, a boolean, or a list or a tuple of real numbers or of such lists and tuples)`
@@ -256,6 +263,13 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
     if (cx.bigint) decline(e, '`N` in the bigint mode');
     const v = cx.value(x, true)!;
     const vt = cx.type(v);
+    // For a numeric union the IR must settle both shape and numeric lane.
+    // A mixed record or an opaque field cannot supply that proof.
+    if (
+      numericUnion &&
+      (vt.opaque !== undefined || vt.mayMiss || !isSubLane(vt.lane, 'real'))
+    )
+      decline(e, '`N` of a union without a proven real number or array of reals');
     // A value whose `N` is the value itself: a scalar string, boolean,
     // `Nothing` or number, a list or a tuple of numbers of any depth (a
     // list of points, a pair of points; CE-2088), or a record of no

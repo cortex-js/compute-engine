@@ -309,6 +309,11 @@
 
 ### Performance
 
+- **JavaScript compiles more calls to `N` with a known callback.** Given
+  `function scaled(f, h, digits: integer) { N(h * f(h), digits) }`, the
+  call `scaled(t => t + 1, 2, 40)` used to require the interpreter.
+  It now compiles and gives `6` at machine precision.
+
 - **An integral that is `NaN` outside the domain of its integrand returns
   sooner** (CE-3220). When the quadrature does not converge, the Monte Carlo
   estimate now stops within 64 samples after the first `NaN` sample, and does
