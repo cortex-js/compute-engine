@@ -2217,7 +2217,11 @@ export function listLowering(cx: Lowering, sums: boolean) {
           ? Infinity
           : isNumber(o) && o.im === 0
             ? o.re
-            : NaN;
+            : isString(o) && o.string === 'Infinity'
+              ? Infinity
+              : isString(o) && o.string === 'Frobenius'
+                ? 2
+                : NaN;
     // Of a complex scalar, its modulus, as the interpreter's for every order.
     if (t.lane === 'complex' && t.shape.length === 0 && p > 0)
       return cx.apply(e, 'Abs', [x]);
@@ -2229,6 +2233,19 @@ export function listLowering(cx: Lowering, sums: boolean) {
       decline(e, '`Norm` of an order that is not a positive number');
     if (t.shape.length === 0 || (cx.tuples.has(x) && p === 2))
       return cx.apply(e, 'Abs', [x]);
+    // Of a matrix, the kernel of the interpreter. The order 2 is the
+    // spectral norm only where it is written as a number.
+    if (
+      checks &&
+      t.shape.length === 2 &&
+      !cx.tuples.has(x) &&
+      [1, 2, Infinity].includes(p)
+    ) {
+      const rows = cx.rowsOfMatrix(x);
+      return o === undefined || (p === 2 && !isNumber(o))
+        ? b.op('rows.frobenius', [rows], scalarType('real'))
+        : b.op('rows.norm', [rows, b.constant(p, 'real')], scalarType('real'));
+    }
     if (
       t.shape.length !== 1 ||
       cx.tuples.has(x) ||

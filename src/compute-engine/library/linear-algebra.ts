@@ -111,6 +111,15 @@ import {
   singularValues,
   spectralNorm,
 } from '../numerics/linear-algebra.js';
+import {
+  choleskyDecomposition,
+  luDecomposition,
+  MAX_SINGULAR_VALUE_RANGE_EXPONENT,
+  nullSpaceBasis,
+  qrDecomposition,
+  rref,
+  squareSingularValueDecomposition,
+} from '../numerics/matrix-decompositions.js';
 import { matrixExponential } from '../numerics/matrix-exponential.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { BigDecimal } from '../../big-decimal/index.js';
@@ -818,21 +827,6 @@ function scaledMachineMatrix(
   }
   return { re, im, exponent, wideRange };
 }
-
-/**
- * The largest decimal exponent of the ratio of the largest to the smallest
- * nonzero entry magnitude of a matrix whose singular values are computed in
- * machine precision. The kernel (`singularValueDecomposition()`) scales the
- * matrix so that its largest entry is about 1, and does not form the Gram
- * matrix, so an entry of `10^-290` stays a normal float64 number (the
- * smallest one is about `2.2e-308`), with a margin for the products of the
- * rotations. A smaller entry becomes subnormal or 0 in the scaled matrix,
- * and the singular values that depend on it lose their precision or come
- * back as 0: the singular values of `[[1e200, 0], [0, 1e-200]]` were
- * `[1e200, 0]`. `SingularValues` and `SVD` decline a matrix with a wider
- * range, and the application stays unevaluated.
- */
-const MAX_SINGULAR_VALUE_RANGE_EXPONENT = 290;
 
 /**
  * The machine number `x` times `10^exponent`, as a number literal: a big
@@ -4372,7 +4366,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         const matrix = tensorToNumericMatrix(op, rowCount, columnCount);
         if (!matrix) return undefined;
 
-        const basis = computeNullSpaceBasis(matrix);
+        const basis = nullSpaceBasis(matrix);
         return ce.expr([
           'List',
           ...basis.map((vector) =>
@@ -5197,7 +5191,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         const matrix = tensorToNumericMatrix(op, rowCount, columnCount);
         if (matrix) {
           // Rank–nullity theorem: rank = (number of columns) − dim(kernel).
-          const nullity = computeNullSpaceBasis(matrix).length;
+          const nullity = nullSpaceBasis(matrix).length;
           return ce.number(columnCount - nullity);
         }
 
@@ -7725,54 +7719,7 @@ function computeLU(
   const A = tensorToNumericMatrix(M, n, n);
   if (!A) return undefined;
 
-  // Initialize L as identity, U as copy of A, P as identity permutation
-  const L: number[][] = Array(n)
-    .fill(null)
-    .map((_, i) =>
-      Array(n)
-        .fill(0)
-        .map((_, j) => (i === j ? 1 : 0))
-    );
-  const U: number[][] = A.map((row) => [...row]);
-  const perm: number[] = Array(n)
-    .fill(0)
-    .map((_, i) => i);
-
-  const eps = 1e-10;
-
-  // Gaussian elimination with partial pivoting
-  for (let k = 0; k < n - 1; k++) {
-    // Find pivot
-    let maxVal = Math.abs(U[k][k]);
-    let maxRow = k;
-    for (let i = k + 1; i < n; i++) {
-      if (Math.abs(U[i][k]) > maxVal) {
-        maxVal = Math.abs(U[i][k]);
-        maxRow = i;
-      }
-    }
-
-    if (maxVal < eps) continue; // Skip if column is zero
-
-    // Swap rows in U and L (for L, only the part that's been filled)
-    if (maxRow !== k) {
-      [U[k], U[maxRow]] = [U[maxRow], U[k]];
-      [perm[k], perm[maxRow]] = [perm[maxRow], perm[k]];
-      // Swap the L entries for columns 0 to k-1
-      for (let j = 0; j < k; j++) {
-        [L[k][j], L[maxRow][j]] = [L[maxRow][j], L[k][j]];
-      }
-    }
-
-    // Elimination
-    for (let i = k + 1; i < n; i++) {
-      const factor = U[i][k] / U[k][k];
-      L[i][k] = factor;
-      for (let j = k; j < n; j++) {
-        U[i][j] -= factor * U[k][j];
-      }
-    }
-  }
+  const { perm, L, U } = luDecomposition(A);
 
   // Build result matrices. This route is used under `.N()` or for a matrix
   // with a float entry, so the cells of L and U are floats
@@ -7819,85 +7766,7 @@ function computeQR(
   const A = tensorToNumericMatrix(M, m, n);
   if (!A) return undefined;
 
-  // Use Householder reflections for better numerical stability
-  const Q: number[][] = Array(m)
-    .fill(null)
-    .map((_, i) =>
-      Array(m)
-        .fill(0)
-        .map((_, j) => (i === j ? 1 : 0))
-    );
-  const R: number[][] = A.map((row) => [...row]);
-
-  const minMN = Math.min(m, n);
-
-  for (let k = 0; k < minMN; k++) {
-    // Compute the Householder vector for column k
-    let norm = 0;
-    for (let i = k; i < m; i++) {
-      norm += R[i][k] * R[i][k];
-    }
-    norm = Math.sqrt(norm);
-
-    if (norm < 1e-10) continue;
-
-    const sign = R[k][k] >= 0 ? 1 : -1;
-    const u0 = R[k][k] + sign * norm;
-
-    // Compute v = [u0, R[k+1][k], ..., R[m-1][k]] / u0
-    const v: number[] = Array(m).fill(0);
-    v[k] = 1;
-    for (let i = k + 1; i < m; i++) {
-      v[i] = R[i][k] / u0;
-    }
-
-    // beta = 2 / (v'v)
-    let vTv = 1;
-    for (let i = k + 1; i < m; i++) {
-      vTv += v[i] * v[i];
-    }
-    const beta = 2 / vTv;
-
-    // Apply H = I - beta * v * v' to R
-    for (let j = k; j < n; j++) {
-      let vTr = 0;
-      for (let i = k; i < m; i++) {
-        vTr += v[i] * R[i][j];
-      }
-      for (let i = k; i < m; i++) {
-        R[i][j] -= beta * v[i] * vTr;
-      }
-    }
-
-    // Apply H to Q (Q = Q * H)
-    for (let i = 0; i < m; i++) {
-      let qTv = 0;
-      for (let j = k; j < m; j++) {
-        qTv += Q[i][j] * v[j];
-      }
-      for (let j = k; j < m; j++) {
-        Q[i][j] -= beta * qTv * v[j];
-      }
-    }
-  }
-
-  // Clean up small values in R below diagonal
-  for (let i = 0; i < m; i++) {
-    for (let j = 0; j < Math.min(i, n); j++) {
-      if (Math.abs(R[i][j]) < 1e-10) R[i][j] = 0;
-    }
-  }
-
-  // The Householder reflections can give a negative diagonal entry in R.
-  // The convention is a non-negative diagonal, the same as the exact route
-  // (`exactQR()`): when `R[j][j] < 0`, negate row j of R and column j of Q.
-  // The product QR does not change. A zero diagonal entry (a column that
-  // depends on the columns before it) is kept.
-  for (let j = 0; j < minMN; j++) {
-    if (R[j][j] >= 0) continue;
-    for (let c = 0; c < n; c++) R[j][c] = -R[j][c];
-    for (let i = 0; i < m; i++) Q[i][j] = -Q[i][j];
-  }
+  const { Q, R } = qrDecomposition(A);
 
   // Build result matrices. This route is used under `.N()` or for a matrix
   // with a float entry, so the cells are floats (`matrixRoutineNumber()`).
@@ -7931,48 +7800,8 @@ function computeCholesky(
   const A = tensorToNumericMatrix(M, n, n);
   if (!A) return undefined;
 
-  // The algorithm reads only the lower triangle, so a matrix that is not
-  // symmetric would give an L with L·Lᵀ ≠ A. A difference within the
-  // rounding error of the two entries is accepted.
-  for (let i = 0; i < n; i++)
-    for (let j = 0; j < i; j++) {
-      const scale = Math.max(1, Math.abs(A[i][j]), Math.abs(A[j][i]));
-      if (Math.abs(A[i][j] - A[j][i]) > 1e-10 * scale)
-        return ce.error('expected-symmetric-matrix', M.toString());
-    }
-
-  // Initialize L as zero matrix
-  const L: number[][] = Array(n)
-    .fill(null)
-    .map(() => Array(n).fill(0));
-
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j <= i; j++) {
-      let sum = 0;
-
-      if (j === i) {
-        // Diagonal element
-        for (let k = 0; k < j; k++) {
-          sum += L[j][k] * L[j][k];
-        }
-        const val = A[j][j] - sum;
-        if (val < 0) {
-          // Matrix is not positive definite
-          return ce.error('expected-positive-definite-matrix', M.toString());
-        }
-        L[j][j] = Math.sqrt(val);
-      } else {
-        // Off-diagonal element
-        for (let k = 0; k < j; k++) {
-          sum += L[i][k] * L[j][k];
-        }
-        if (Math.abs(L[j][j]) < 1e-10) {
-          return ce.error('expected-positive-definite-matrix', M.toString());
-        }
-        L[i][j] = (A[i][j] - sum) / L[j][j];
-      }
-    }
-  }
+  const L = choleskyDecomposition(A);
+  if (typeof L === 'string') return ce.error(L, M.toString());
 
   // Build result matrix. This route is used under `.N()` or for a matrix
   // with a float entry, so the cells are floats (`matrixRoutineNumber()`).
@@ -8239,54 +8068,9 @@ function computeSVD(
   const A = tensorToNumericMatrix(M, m, n);
   if (!A) return undefined;
 
-  let largest = 0;
-  let smallest = Infinity;
-  for (const row of A)
-    for (const x of row) {
-      largest = Math.max(largest, Math.abs(x));
-      if (x !== 0) smallest = Math.min(smallest, Math.abs(x));
-    }
-  // A matrix whose entry magnitudes span more than
-  // `10^MAX_SINGULAR_VALUE_RANGE_EXPONENT` is declined (see that constant).
-  if (
-    largest > 0 &&
-    Math.log10(largest) - Math.log10(smallest) >
-      MAX_SINGULAR_VALUE_RANGE_EXPONENT
-  )
-    return undefined;
-
-  const svd = singularValueDecomposition(
-    A,
-    A.map((row) => row.map(() => 0))
-  );
+  const svd = squareSingularValueDecomposition(A);
   if (!svd) return undefined;
-  const singularValues = svd.sigma;
-
-  // The kernel gives `min(m, n)` orthonormal columns for U and for V.
-  // Complete the one with fewer columns than rows to a square orthogonal
-  // matrix. The input is real, so the imaginary parts are 0.
-  const square = (re: number[][], im: number[][], size: number) => {
-    const qRe = re.map((row) => [
-      ...row,
-      ...new Array(size - row.length).fill(0),
-    ]);
-    const qIm = im.map((row) => [
-      ...row,
-      ...new Array(size - row.length).fill(0),
-    ]);
-    completeOrthonormalColumns(qRe, qIm);
-    return qRe;
-  };
-  const U = square(svd.uRe, svd.uIm, m);
-  const V = square(svd.vRe, svd.vIm, n);
-
-  // Build Σ matrix (m x n diagonal matrix)
-  const S: number[][] = Array(m)
-    .fill(null)
-    .map(() => Array(n).fill(0));
-  for (let i = 0; i < Math.min(m, n); i++) {
-    S[i][i] = singularValues[i];
-  }
+  const { U, S, V, sigma: singularValues } = svd;
 
   // Build result matrices: floats when the input has a float entry
   // (`matrixRoutineNumber()`)
@@ -9930,7 +9714,7 @@ function computeEigenvector2x2Symbolic(
 
 /**
  * Find a non-trivial solution to Ax = 0 (null space vector).
- * Delegates to computeNullSpaceBasis and returns the basis vector `index`
+ * Delegates to nullSpaceBasis and returns the basis vector `index`
  * (the first one when the basis has fewer vectors),
  * normalized to unit length.
  */
@@ -9939,7 +9723,7 @@ function solveNullSpace(
   n: number,
   index: number = 0
 ): number[] | undefined {
-  const basis = computeNullSpaceBasis(A);
+  const basis = nullSpaceBasis(A);
   if (basis.length === 0) {
     // Matrix has full rank, no null space (shouldn't happen for eigenvalue).
     // Return unit vector as fallback.
@@ -10417,101 +10201,13 @@ function rankDeficientPseudoInverse(a: BigRat[][]): BigRat[][] | undefined {
 }
 
 /**
- * Compute RREF and return the pivot columns.
- */
-function rref(
-  matrix: number[][],
-  tolerance = 1e-10
-): {
-  matrix: number[][];
-  pivotCols: number[];
-} {
-  const rowCount = matrix.length;
-  const colCount = matrix[0]?.length ?? 0;
-  const out = matrix.map((row) => [...row]);
-  const pivotCols: number[] = [];
-
-  let pivotRow = 0;
-  for (let col = 0; col < colCount && pivotRow < rowCount; col++) {
-    let maxRow = pivotRow;
-    let maxVal = Math.abs(out[pivotRow][col] ?? 0);
-    for (let row = pivotRow + 1; row < rowCount; row++) {
-      const v = Math.abs(out[row][col] ?? 0);
-      if (v > maxVal) {
-        maxVal = v;
-        maxRow = row;
-      }
-    }
-    if (maxVal <= tolerance) continue;
-
-    if (maxRow !== pivotRow)
-      [out[pivotRow], out[maxRow]] = [out[maxRow], out[pivotRow]];
-
-    const pivot = out[pivotRow][col];
-    for (let j = col; j < colCount; j++) out[pivotRow][j] /= pivot;
-
-    for (let row = 0; row < rowCount; row++) {
-      if (row === pivotRow) continue;
-      const factor = out[row][col];
-      if (Math.abs(factor) <= tolerance) {
-        out[row][col] = 0;
-        continue;
-      }
-      for (let j = col; j < colCount; j++) {
-        out[row][j] -= factor * out[pivotRow][j];
-      }
-    }
-
-    pivotCols.push(col);
-    pivotRow++;
-  }
-
-  // Chop tiny values introduced by floating point noise.
-  for (let i = 0; i < rowCount; i++) {
-    for (let j = 0; j < colCount; j++) {
-      if (Math.abs(out[i][j]) <= tolerance) out[i][j] = 0;
-    }
-  }
-
-  return { matrix: out, pivotCols };
-}
-
-/**
- * Return a basis of the null space of A as row vectors.
- */
-function computeNullSpaceBasis(A: number[][]): number[][] {
-  const colCount = A[0]?.length ?? 0;
-  if (colCount === 0) return [];
-
-  const { matrix, pivotCols } = rref(A);
-  const pivotSet = new Set(pivotCols);
-  const freeCols: number[] = [];
-  for (let col = 0; col < colCount; col++) {
-    if (!pivotSet.has(col)) freeCols.push(col);
-  }
-  if (freeCols.length === 0) return [];
-
-  const basis: number[][] = [];
-  for (const freeCol of freeCols) {
-    const vector = Array(colCount).fill(0);
-    vector[freeCol] = 1;
-    for (let row = 0; row < pivotCols.length; row++) {
-      const pivotCol = pivotCols[row];
-      vector[pivotCol] = -matrix[row][freeCol];
-    }
-    basis.push(vector);
-  }
-  return basis;
-}
-
-/**
  * Return a basis of the null space of an exact rational matrix A as row
  * vectors, computed with exact rational (fraction) arithmetic.
  *
  * Each basis vector corresponds to a free column of the exact RREF: that free
  * variable is set to 1 and the pivot variables are back-substituted. This is
  * the same "free variable = 1" convention as the numeric
- * `computeNullSpaceBasis`, so the exact and float paths agree on the basis
+ * `nullSpaceBasis`, so the exact and float paths agree on the basis
  * (the exact path just returns exact rationals instead of floats).
  */
 function exactRationalNullSpaceBasis(matrix: BigRat[][]): BigRat[][] {

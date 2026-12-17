@@ -768,7 +768,15 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `A = [[1e11, 1], [1, 0]]` gives `[[1, 0], [0, 0]]`: the second pivot,
   `-1e-11`, is under the tolerance `1e-10` of the numeric row reduction.
   The interpreter reduces an exact matrix in rationals and gives
-  `[[1, 0], [0, 1]]`.
+  `[[1, 0], [0, 1]]`. For the same reason `MatrixRank(A)` gives 1, where the
+  interpreter gives 2.
+- `javascript` (crafted), `A: matrix<real>`: `LUDecomposition(A)` at
+  `A = [[3, 1, 3], [-1, 1, 2], [-2, -2, -4]]` exchanges the last two rows, as
+  the interpreter's `.N()` does: the two candidates for the second pivot are
+  equal in rationals and differ by rounding in doubles. `evaluate()` exchanges
+  no row. Both triples satisfy `P·A = L·U`. `QRDecomposition` of a matrix
+  whose rank is below its number of rows differs from `evaluate()` in the same
+  way.
 - `javascript` (crafted), `H: matrix<real^11x11>`: `Inverse(H)` of the
   Hilbert matrix of order 11 (`H[i][j] = 1/(i + j - 1)`) gives a matrix of
   NaN: its elimination in doubles is not told apart from that of a
@@ -2125,14 +2133,20 @@ A result of such a type is not a number of a batch: `broadcast()` refuses
 it as it refuses a string result, and `runAsync()` runs it in the calling
 thread.
 
-### One-dimensional lists of zeros and ones
+### Constant lists and matrices
 
-JavaScript lowers `Zeros(n)` and `Ones(n)` to the same list construction
-as `Repeat(0, n)` and `Repeat(1, n)` respectively when the scalar length
-has the integer lane. It evaluates the length once. A nonpositive length
-gives an empty list. The ordinary list size limit applies. A real lane
-alone, additional axes, bigint mode, interval arithmetic and shaders still
-decline this construction.
+JavaScript compiles `Zeros(d1, …)`, `Ones(d1, …)`, `Fill(v, d1, …)`,
+`IdentityMatrix(n)`, `ZeroMatrix(m, n)` and `OnesMatrix(m, n)` (`n` is `m` when
+it is left out) to a loop for each axis. Each extent has the integer lane and
+is evaluated once, and so is the value of `Fill`: `Fill(Random(), 3, 4)` is one
+draw. An extent of 0 or less is an empty axis for the first three
+(`Zeros(2, 0)` is `[[], []]`). For the other three it is an error of the
+interpreter: a constant one declines, and one known at run time throws
+`RangeError: expected-positive-integer: a matrix of 0 rows or columns`. The
+ordinary list size limit applies. These decline: an extent that is known only
+to be real, three axes or more unless each extent is a constant, two axes of
+a run-time length whose elements are booleans, points or lists, the bigint and
+interval modes, and the shaders.
 
 ## Fail closed
 
@@ -2923,9 +2937,38 @@ result is read (`Length(Inverse(M))`, `Shape(MatrixPower(M, 2))`). At `M = [[1, 
 `[1, 5]`, and `Determinant(M)` and `Length(Inverse(M))` throw
 `RangeError: expected-square-matrix: a matrix of 2 rows and 3 columns`.
 `Inverse` of a singular matrix is a matrix of NaN, as for a matrix of
-stated order. `RowReduce` and `Reshape` of such a list of
-rank 2 decline; its transpose compiles (with `P: list<list<real^2>>` at
+stated order. `Reshape` of such a list of
+rank 2 declines; its transpose compiles (with `P: list<list<real^2>>` at
 `P = [[1, 2], [3, 4], [5, 6]]`, `Transpose(P)` gives `[[1, 3, 5], [2, 4, 6]]`).
+On JavaScript, these compile for a matrix of reals of a stated or of a run-time
+size, with the kernels of the interpreter's numeric evaluation
+(`numerics/matrix-decompositions.ts`), so the value is that of `.N()` up to
+rounding:
+`RowReduce`, `MatrixRank`, `SingularValues`, `AdjugateMatrix`,
+`CholeskyDecomposition`, `LUDecomposition`, `QRDecomposition`, `SVD`, and `Norm`
+of the orders 1, 2, `Infinity` and `"Frobenius"` (the default). At
+`M = [[4, 2], [2, 5]]`, `CholeskyDecomposition(M)` gives `[[2, 0], [1, 2]]` and
+`Norm(M)` gives 7. `AdjugateMatrix`, `CholeskyDecomposition` and
+`LUDecomposition` check the order as `Determinant` does.
+`CholeskyDecomposition` throws `RangeError: expected-symmetric-matrix` or
+`RangeError: expected-positive-definite-matrix` where the interpreter gives
+that error, where an element of the result is read: `Length` and `Shape` of it
+read the order only and do not throw. `IsSquareMatrix`, `IsSymmetric` and `IsDiagonal` compare the
+entries exactly, and are `False` for a number, a list and a matrix of no row.
+`HadamardProduct` multiplies two lists or two matrices element by element, and
+compares their lengths as `L + M` does.
+
+The value of `LUDecomposition`, `QRDecomposition` and `SVD` is a tuple of
+matrices. It compiles as the value of the program, at a constant index
+(`At(SVD(M), 2)`), and as the value of a pattern
+(`let (q, r) = qrDecomposition(a)`). A variable or the result of a function
+that holds the whole tuple declines where the size of the matrix is known only
+at run time (`let d = svd(a); d[2]`): write the pattern. `Eigenvalues`,
+`Eigenvectors` and `Eigen` decline: whether the eigenvalues are real is known
+only at run time, and their order in the interpreter's list differs between a
+matrix of exact numbers and a matrix of doubles. `PseudoInverse`, `Kernel`
+and `CharacteristicPolynomial` decline too.
+
 On JavaScript, `LinearSolve(A, b)` uses the same inverse and product as
 the interpreter, in machine arithmetic. Both operands are evaluated once
 before inversion. The coefficient matrix must have a uniform row width.
@@ -2981,7 +3024,7 @@ program makes whose rows have one length (a `Transpose`, a product, an
 `A + B` gives `[[1, 3], [4, 4]]`, `2A + 1` gives `[[3, 5], [7, 9]]` and
 `Transpose(A) + B` gives `[[1, 4], [3, 4]]`. The result is a matrix of
 run-time size, which the readers of the rows and the matrix operators read
-(`Determinant(A + B)` gives -8; `RowReduce` declines). Two matrices whose
+(`Determinant(A + B)` gives -8). Two matrices whose
 sizes the compiler does not prove equal are compared as two flat lists are,
 the number of rows and the length of the rows, once, before the loops. At
 `B = [[1, 2, 3]]`, `A + B` throws

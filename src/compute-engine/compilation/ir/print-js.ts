@@ -508,6 +508,20 @@ export const JS: Syntax = deepFreeze({
     // Of a matrix of the lane `rows`, of the order `rows.order`.
     'rows.inverse': '_SYS.matrixInverse($0, $1)',
     'rows.power': '_SYS.matrixPower($0, $1, $2)',
+    'rows.adjugate': '_SYS.matrixAdjugate($0, $1)',
+    'rows.cholesky': '_SYS.matrixCholesky($0, $1)',
+    'rows.lu': '_SYS.matrixLU($0, $1)',
+    'rows.rowreduce': '_SYS.matrixRowReduce($0, $1)',
+    'rows.qr': '_SYS.matrixQR($0)',
+    'rows.svd': '_SYS.matrixSVD($0)',
+    'rows.singular': '_SYS.matrixSingularValues($0)',
+    'rows.slice': '$0.slice($1, $2)',
+    'rows.rank': '_SYS.matrixRank($0)',
+    'rows.norm': '_SYS.matrixNorm($0, $1)',
+    'rows.frobenius': '_SYS.matrixNorm($0, "Frobenius")',
+    'rows.symmetric': '_SYS.matrixIsSymmetric($0, $1)',
+    'rows.diagonal': '_SYS.matrixIsDiagonal($0, $1)',
+    'rows.extent': { text: '_extent($0)', helpers: ['_extent'] },
     'mrowreduce': '_SYS.matrixRowReduce($0, $1)',
     'binomial': '_SYS.binomial($0, $1)',
     // A count that is NaN (a bound with no value) is an empty list.
@@ -723,6 +737,8 @@ export const JS: Syntax = deepFreeze({
       'const _nonempty = (n) => { if (n === 0) throw new RangeError("Transform requires nonempty input"); return n; };',
     _order:
       'const _order = (a, b) => { if (a !== b) throw new RangeError(`expected-square-matrix: a matrix of ${a} rows and ${b} columns`); return a; };',
+    _extent:
+      'const _extent = (n) => { if (!(n >= 1)) throw new RangeError(`expected-positive-integer: a matrix of ${n} rows or columns`); return n; };',
     // `At(At(g, i), j)` of a list of rows whose lengths can differ: NaN
     // where `i` is out of range of `g` or `j` of its row.
     _atr: 'const _atr = (g, i, j) => { const k = i > 0 ? i - 1 : g.length + i; if (!(Number.isInteger(i) && i !== 0 && k >= 0 && k < g.length)) return NaN; const r = g[k]; const m = j > 0 ? j - 1 : r.length + j; return Number.isInteger(j) && j !== 0 && m >= 0 && m < r.length ? r[m] : NaN; };',

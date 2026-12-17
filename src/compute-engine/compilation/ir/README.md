@@ -2366,10 +2366,16 @@ whose scalar the canonical form puts in a `List`); an operand of another type
 declines, since the interpreter's `Join` appends a tuple as one element, and of
 sets is a set, of strings a string.
 
-On JavaScript, `Zeros(n)` and `Ones(n)` share the build of `Repeat(v, n)`
-with an integer constant for `v`. Both require one scalar integer extent.
-Classify the construction as a loop so a closed extent does not cause
-the interpreter to materialize the list during lowering.
+On JavaScript, `Zeros`, `Ones`, `Fill`, `IdentityMatrix`, `ZeroMatrix` and
+`OnesMatrix` (`CONSTANT_MATRIX_HEADS`, `constantMatrix()` of
+`lower-matrices.ts`) are a build for each axis, whose body is the value, lowered
+once before the builds. The cell of `IdentityMatrix` at `(i, j)` is a branch on
+`i = j`. Each extent is a scalar of the integer lane. For the first three its
+count is that of `Range(1, n)`; for the last three it is `rows.extent`, which
+throws below 1 (a constant below 1 declines). A square matrix reads one value
+for its two lengths, so a kernel needs no check of its order. The heads are
+`LOOPS`, so a closed extent does not cause the interpreter to materialize the
+list during lowering.
 
 `Repeat(v, n)` is a build of `n` copies of `v`. A pure value is lowered once
 before the build. The interpreter evaluates a value that is not pure once per
@@ -3101,8 +3107,7 @@ same matrices reads the same check; a reader of one length only
 adds `v[i]` to the row `i`), a tuple operand, a target that compares no length
 (`checks`) and a row that does not thread decline as before ("lists of different
 lengths or ranks"). The result is a list of rank 2 of run-time lengths, which
-the matrix operators read as any matrix; `RowReduce` and `Reshape` of it
-decline. Where a value of the lane `rows` is read whole (`wholeRows()`), it is
+the matrix operators read as any matrix; `Reshape` of it declines. Where a value of the lane `rows` is read whole (`wholeRows()`), it is
 its rows (`rows.of`): a parameter of a matrix type takes it, the body of a user
 function whose value it is gives its rows (a call gives one length, `call()` of
 `lower-functions.ts`: the result of the call has no row length, so `inc(A) + 1`
@@ -3165,8 +3170,7 @@ one length only is known at run time (a build of a constant row length,
 way (`kernel()`), and its transpose has rows of a run-time length. In the bigint
 mode, which compares no length and has no value of the lane `rows`, `Trace`, the
 transpose and the kernels of a matrix of a size known at run time decline.
-`RowReduce` of a matrix whose rows have a run-time length declines. The matrix
-operators (`lower-matrices.ts`) settle the shape of their value from the shapes
+The matrix operators (`lower-matrices.ts`) settle the shape of their value from the shapes
 of their operands; a tuple, a list of tuples, complex and boolean elements, a
 rank above 2 and another number of operands decline. On JavaScript:
 
@@ -3234,7 +3238,27 @@ rank above 2 and another number of operands decline. On JavaScript:
   half-integer): `A^2`, whose canonical form is `MatrixPower(A, 2)`, compiles.
   `RowReduce` reads any matrix, with the pivot tolerance `1e-10` of the
   interpreter's `rref()` and its `ce.chop()` at the engine's tolerance at the
-  compilation.
+  compilation; of a run-time size it is `rows.rowreduce`, the same kernel.
+- `MatrixRank`, `SingularValues`, `AdjugateMatrix`, `CholeskyDecomposition`,
+  `Norm` of a matrix, and `IsSymmetric` and `IsDiagonal` are the ops
+  `rows.rank`, `rows.singular`, `rows.adjugate`, `rows.cholesky`, `rows.norm`
+  and `rows.frobenius`, `rows.symmetric` and `rows.diagonal`, of the operand as
+  a value of the lane `rows` (`rowsOfMatrix()`), for a stated and for a run-time
+  size. Their kernels are those of the interpreter:
+  `numerics/matrix-decompositions.ts` holds them, for arrays of doubles and with
+  no engine, so `matrix-runtime.ts` can import them. A new numeric kernel of a
+  matrix goes there. `kernelMatrix()` gives the two lengths of a result that is
+  a matrix. `IsSquareMatrix` compares the two lengths.
+- `LUDecomposition`, `QRDecomposition` and `SVD` (`DECOMPOSITION_HEADS`,
+  `decomposition()`) have a tuple of matrices for value. `rows.lu`, `rows.qr`
+  and `rows.svd` give the rows of all the factors, one factor after the other,
+  and `rows.slice` takes each. A factor that the program does not read is not
+  sliced. The factors are the parts of the root tuple, and a pattern
+  (`destructure()`) and `At` at a constant index (`part()`) take them with no
+  tuple (`factorsOf()`); elsewhere they are the fields of a record, which
+  declines a field of run-time lengths.
+- `HadamardProduct(a, b)` is `Multiply` of the elements through
+  `elementwise()`, since `Multiply` of two matrices is the matrix product.
 - `Cross(u, v)` of two lists of three numbers, or of two 3-tuples (a tuple, as
   the interpreter's), is the list of the three differences of products; a list
   and a tuple decline. It compiles on GLSL (a `vec3`) and in the interval mode

@@ -266,7 +266,12 @@ import {
 } from './lower-enclosure.js';
 import { assignmentLowering } from './lower-assignments.js';
 import { calculusLowering } from './lower-calculus.js';
-import { MATRIX_HEADS, matrixLowering } from './lower-matrices.js';
+import {
+  CONSTANT_MATRIX_HEADS,
+  DECOMPOSITION_HEADS,
+  MATRIX_HEADS,
+  matrixLowering,
+} from './lower-matrices.js';
 import { matchLowering } from './lower-match.js';
 import { protocolLowering } from './lower-protocols.js';
 import {
@@ -317,8 +322,6 @@ const CONSTRUCTS = new Set([
   'Comprehension',
   'ParallelComprehension',
   'Repeat',
-  'Zeros',
-  'Ones',
   'Iterate',
   // The list operators (`lists.collection()`, and `At` of `First`, ...).
   'First',
@@ -386,8 +389,9 @@ const CONSTRUCTS = new Set([
   'StartsWith',
   'EndsWith',
   'ContainsSequence',
-  // The matrix operators (`matrices.matrix()`).
+  // The matrix operators (`matrices.matrix()`, `decomposition()`).
   ...MATRIX_HEADS,
+  ...DECOMPOSITION_HEADS,
 ]);
 /** The heads of a body of draws over literals that a held value folds
  *  under a number as the seed (`seededConstant()`; CE-1524, option (a)). */
@@ -427,12 +431,12 @@ const LOOPS = new Set([
   'Comprehension',
   'ParallelComprehension',
   'Repeat',
-  'Zeros',
-  'Ones',
   'Iterate',
   'Scan',
   'Tabulate',
   'FlatMap',
+  // A closed one is not evaluated, which would make its elements.
+  ...CONSTANT_MATRIX_HEADS,
 ]);
 
 /** What the memo and `closedValue()` read of a node: the names it reads
@@ -1204,7 +1208,11 @@ function lowerOnce(
   // The root `Tuple`, or the last operand of a root `Block` that is one.
   let rootTuple: Expression | undefined = root;
   while (isFunction(rootTuple, 'Block')) rootTuple = rootTuple.ops.at(-1);
-  if (!isFunction(rootTuple, 'Tuple')) rootTuple = undefined;
+  if (
+    !isFunction(rootTuple) ||
+    !['Tuple', ...DECOMPOSITION_HEADS].includes(rootTuple.operator)
+  )
+    rootTuple = undefined;
   let rootParts: V[] | undefined;
   const tuples = new Map<V, number>();
   /** The elements of each list or tuple whose elements are known when the
@@ -1425,6 +1433,7 @@ function lowerOnce(
     // square matrix that has a row (`Inverse`, `MatrixPower`).
     if (i.op === 'rows.count') return matrixValues.has(i.args[0]);
     if (i.op === 'rows.order') return positive(i.args[0], depth + 1);
+    if (i.op === 'rows.extent') return true;
     if (i.op.split('.')[0] !== 'add') return false;
     const zero = (a: V): boolean => {
       const d = b.defs.get(a);
@@ -2886,6 +2895,17 @@ function lowerOnce(
     return lookup(c.symbol);
   };
 
+  /** The factors of `x` where it is a decomposition of a matrix
+   *  (`DECOMPOSITION_HEADS`), each a matrix; `undefined`, with `x` not
+   *  lowered, for another `x`. */
+  const factorsOf = (x: Expression): V[] | undefined =>
+    isFunction(x) &&
+    DECOMPOSITION_HEADS.includes(x.operator) &&
+    isLibrary(x) &&
+    handled(x) === undefined
+      ? matrices.decomposition(x)
+      : undefined;
+
   /** `At(c, k)` (`e`) where `c` is read part by part, `k` the index from 1
    *  (from the end when negative), `undefined` when it is not a constant
    *  integer. A tuple input whose parts have different lanes
@@ -2903,6 +2923,16 @@ function lowerOnce(
       const j = elementIndex(c.nops, k);
       if (j === undefined) return undefined;
       return c.ops.map((op) => value(op)!)[j];
+    }
+    const factors = factorsOf(c);
+    if (factors !== undefined) {
+      const j = elementIndex(factors.length, k);
+      if (j === undefined)
+        decline(
+          e,
+          '`At` of a decomposition at an index that is not a constant in range'
+        );
+      return factors[j];
     }
     if (!isSymbol(c)) return undefined;
     const owned = partsOwner(c);
@@ -4213,7 +4243,33 @@ function lowerOnce(
       case 'Flatten':
       case 'Reshape':
       case 'Cross':
+      case 'HadamardProduct':
+      case 'AdjugateMatrix':
+      case 'CholeskyDecomposition':
+      case 'SingularValues':
+      case 'MatrixRank':
+      case 'IsSquareMatrix':
+      case 'IsSymmetric':
+      case 'IsDiagonal':
+      case 'Zeros':
+      case 'Ones':
+      case 'Fill':
+      case 'IdentityMatrix':
+      case 'ZeroMatrix':
+      case 'OnesMatrix':
         return matrices.matrix(e);
+      // A tuple of matrices. A pattern (`destructure()`) and a read at a
+      // constant index (`part()`) take the factors without the tuple.
+      case 'LUDecomposition':
+      case 'QRDecomposition':
+      case 'SVD': {
+        const factors = matrices.decomposition(e);
+        if (e === rootTuple) {
+          rootParts = factors;
+          return factors[0];
+        }
+        return records.literal(e, factors, true) ?? tuple(e, factors);
+      }
       case 'Range': {
         const effects = b.effects;
         const s = lists.source(e);
@@ -4251,33 +4307,13 @@ function lowerOnce(
       // element, in order (none for a count of 0), so such a `v` is the body
       // of the build, as the body of a `Map`. The count is that of
       // `Range(1, n)`: 0 for `n < 1`.
-      // One-dimensional `Zeros` and `Ones` require an integer extent.
-      case 'Zeros':
-      case 'Ones':
       case 'Repeat': {
-        let v: V | undefined;
-        let n: V;
-        if (e.operator !== 'Repeat') {
-          if (!javascript || e.nops !== 1)
-            decline(
-              e,
-              `\`${e.operator}\` compiles only on JavaScript with one axis`
-            );
-          v = b.constant(e.operator === 'Ones' ? 1 : 0, 'integer');
-          n = scalar(e.ops[0]);
-          if (type(n).lane !== 'integer')
-            decline(
-              e.ops[0],
-              `an extent of \`${e.operator}\` that is not an integer`
-            );
-        } else {
-          if (e.nops !== 2)
-            decline(e, '`Repeat` with no count (an unbounded list)');
-          if (cx.canReuseValue(e.ops[0])) v = value(e.ops[0])!;
-          n = scalar(e.ops[1]);
-          if (type(n).lane !== 'integer' && type(n).lane !== 'real')
-            decline(e.ops[1], 'a count of `Repeat` that is not a real number');
-        }
+        if (e.nops !== 2)
+          decline(e, '`Repeat` with no count (an unbounded list)');
+        const v = cx.canReuseValue(e.ops[0]) ? value(e.ops[0])! : undefined;
+        const n = scalar(e.ops[1]);
+        if (type(n).lane !== 'integer' && type(n).lane !== 'real')
+          decline(e.ops[1], 'a count of `Repeat` that is not a real number');
         const [one, c] = [b.constant(1, 'integer'), constant(n)];
         const length =
           c !== undefined && Number.isFinite(c)
@@ -8406,6 +8442,16 @@ function lowerOnce(
             `a pattern of ${q.nops} names for a tuple of ${y.nops} elements`
           );
         q.ops.forEach((z, k) => bind(z, y.ops[k]));
+        return;
+      }
+      const factors = typeof y === 'number' ? undefined : factorsOf(y);
+      if (factors !== undefined) {
+        if (factors.length !== q.nops)
+          decline(
+            s,
+            `a pattern of ${q.nops} names for a tuple of ${factors.length} elements`
+          );
+        q.ops.forEach((z, k) => bind(z, factors[k]));
         return;
       }
       const v = typeof y === 'number' ? y : value(y)!;

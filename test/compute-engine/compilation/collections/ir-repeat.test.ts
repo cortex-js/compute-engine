@@ -121,9 +121,8 @@ function buffers(size: integer) {
     expect(js(json).run({})).toBeCloseTo(Number(interpret(ce, box(json), {})), 12);
   });
 
-  test('a real count, invalid operands and multiple axes decline', () => {
+  test('a real count and invalid operands decline', () => {
     expect(() => js([head, 'x'])).toThrow(/not an integer/);
-    expect(() => js([head, 'n', 2])).toThrow(/one axis/);
     for (const args of [[1.5], [['List', 2]], ["'a'"], []])
       expect(() => js([head, ...args])).toThrow(/static type error/);
   });
