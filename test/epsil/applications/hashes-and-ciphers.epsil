@@ -40,8 +40,6 @@ const W32 = 2^32
 bits(x: integer, n: integer = 32) = integerDigits(x, 2, n)
 bnot(a: integer) = W32 - 1 - a
 shl(x: integer, r: integer) = bitShiftLeft(x, r) % W32
-rotr(x: integer, r: integer) = bitShiftRight(x, r) + shl(x, 32 - r)
-rotl(x: integer, r: integer) = rotr(x, 32 - r)
 add32(...ws) = sum(ws) % W32
 
 /// Big-endian and little-endian packing of bytes into words.
@@ -63,7 +61,11 @@ check(
 )
 check(
   "rotations",
-  (rotr(1, 1), rotl(0x80000000, 1), rotr(0x12345678, 8)),
+  (
+    bitRotateRight(1, 1, 32),
+    bitRotateLeft(0x80000000, 1, 32),
+    bitRotateRight(0x12345678, 8, 32),
+  ),
   (0x80000000, 1, 0x78123456),
 )
 check("hex round trip", hexOfBytes(bytesOfHex("00ff10a5")), "00ff10a5")
@@ -109,13 +111,13 @@ function sha256Block(H: list<integer>, block: list<integer>) -> list<integer> {
   let w = arrayFrom([...beWords(block), ...repeat(0, 48)], "integer")
   for t in 17..64 {
     let s0 = bitXor(
-      rotr(w[t - 15], 7),
-      rotr(w[t - 15], 18),
+      bitRotateRight(w[t - 15], 7, 32),
+      bitRotateRight(w[t - 15], 18, 32),
       bitShiftRight(w[t - 15], 3),
     )
     let s1 = bitXor(
-      rotr(w[t - 2], 17),
-      rotr(w[t - 2], 19),
+      bitRotateRight(w[t - 2], 17, 32),
+      bitRotateRight(w[t - 2], 19, 32),
       bitShiftRight(w[t - 2], 10),
     )
     w[t] = add32(w[t - 16], s0, w[t - 7], s1)
@@ -123,10 +125,18 @@ function sha256Block(H: list<integer>, block: list<integer>) -> list<integer> {
   let (a, b, c, d, e, f, g, h) =
     (H[1], H[2], H[3], H[4], H[5], H[6], H[7], H[8])
   for t in 1..64 {
-    let S1 = bitXor(rotr(e, 6), rotr(e, 11), rotr(e, 25))
+    let S1 = bitXor(
+      bitRotateRight(e, 6, 32),
+      bitRotateRight(e, 11, 32),
+      bitRotateRight(e, 25, 32),
+    )
     let ch = bitXor(bitAnd(e, f), bitAnd(bnot(e), g))
     let t1 = add32(h, S1, ch, K256[t], w[t])
-    let S0 = bitXor(rotr(a, 2), rotr(a, 13), rotr(a, 22))
+    let S0 = bitXor(
+      bitRotateRight(a, 2, 32),
+      bitRotateRight(a, 13, 32),
+      bitRotateRight(a, 22, 32),
+    )
     let maj = bitXor(bitAnd(a, b), bitAnd(a, c), bitAnd(b, c))
     (a, b, c, d, e, f, g, h) :=
       (add32(t1, S0, maj), a, b, c, add32(d, t1), e, f, g)
@@ -184,12 +194,19 @@ function sha1Round(
 function sha1Block(H: list<integer>, block: list<integer>) -> list<integer> {
   let w = arrayFrom([...beWords(block), ...repeat(0, 64)], "integer")
   for t in 17..80 {
-    w[t] = rotl(bitXor(w[t - 3], w[t - 8], w[t - 14], w[t - 16]), 1)
+    w[t] =
+      bitRotateLeft(bitXor(w[t - 3], w[t - 8], w[t - 14], w[t - 16]), 1, 32)
   }
   let (a, b, c, d, e) = (H[1], H[2], H[3], H[4], H[5])
   for t in 1..80 {
     let (f, k) = sha1Round(t, b, c, d)
-    (a, b, c, d, e) := (add32(rotl(a, 5), f, e, k, w[t]), a, rotl(b, 30), c, d)
+    (a, b, c, d, e) := (
+      add32(bitRotateLeft(a, 5, 32), f, e, k, w[t]),
+      a,
+      bitRotateLeft(b, 30, 32),
+      c,
+      d,
+    )
   }
   (H + [a, b, c, d, e]) % W32
 }
@@ -262,13 +279,13 @@ check("Adler-32 Wikipedia", adler32(utf8("Wikipedia")), 0x11e60398)
 
 function murmur3(bytes: list<integer>, seed: integer) -> integer {
   const (c1, c2) = (0xcc9e2d51, 0x1b873593)
-  mix(k) = (rotl((k * c1) % W32, 15) * c2) % W32
+  mix(k) = (bitRotateLeft(k * c1, 15, 32) * c2) % W32
   let n = length(bytes)
   let full = 4 * floor(n / 4)
   let h = seed
   for block in partition(take(bytes, full), 4) {
     h = bitXor(h, mix(leWord(block)))
-    h = (rotl(h, 13) * 5 + 0xe6546b64) % W32
+    h = (bitRotateLeft(h, 13, 32) * 5 + 0xe6546b64) % W32
   }
   if n > full { h = bitXor(h, mix(leWord(drop(bytes, full)))) }
   // finalization mix: avalanche the last bits
@@ -427,13 +444,13 @@ function quarterRound(
   d: integer,
 ) {
   s[a] = add32(s[a], s[b])
-  s[d] = rotl(bitXor(s[d], s[a]), 16)
+  s[d] = bitRotateLeft(bitXor(s[d], s[a]), 16, 32)
   s[c] = add32(s[c], s[d])
-  s[b] = rotl(bitXor(s[b], s[c]), 12)
+  s[b] = bitRotateLeft(bitXor(s[b], s[c]), 12, 32)
   s[a] = add32(s[a], s[b])
-  s[d] = rotl(bitXor(s[d], s[a]), 8)
+  s[d] = bitRotateLeft(bitXor(s[d], s[a]), 8, 32)
   s[c] = add32(s[c], s[d])
-  s[b] = rotl(bitXor(s[b], s[c]), 7)
+  s[b] = bitRotateLeft(bitXor(s[b], s[c]), 7, 32)
 }
 
 const columnsAndDiagonals = [

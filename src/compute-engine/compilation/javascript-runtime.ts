@@ -180,6 +180,7 @@ import {
 } from '../../common/interruptible.js';
 import { CapabilityDeniedError } from '../effects-registry.js';
 import { BIGINT_HELPERS, bbitLength } from './bigint-runtime.js';
+import { rotateBits } from '../numerics/bigint.js';
 import { MATRIX_HELPERS } from './matrix-runtime.js';
 import { TEXT_HELPERS } from './text-runtime.js';
 import {
@@ -1697,6 +1698,35 @@ function bitShiftLeft(a: number, k: number): number {
 }
 
 /**
+ * `BitRotateLeft(a, k, width)`: the `width` bits of `a` modulo `2^width`
+ * rotated `k` places to the left, as the interpreter's (`rotateBits`). A
+ * word of 32 bits or less takes the native operators: `a & mask` reads the
+ * low bits of every integer that a double holds. A wider word takes the
+ * `bigint` operators, and a result past 2^53 is rounded to a double. NaN
+ * when an operand is not an integer, for a `width` that is not positive (an
+ * error of the interpreter), and above `MAX_SHIFT_BITS` (an unevaluated
+ * form of the interpreter).
+ */
+function bitRotate(a: number, k: number, width: number): number {
+  if (
+    !Number.isInteger(a) ||
+    !Number.isInteger(k) ||
+    !Number.isInteger(width) ||
+    width <= 0
+  )
+    return NaN;
+  if (width <= 32) {
+    const mask = 2 ** width - 1;
+    const x = (a & mask) >>> 0;
+    const r = ((k % width) + width) % width;
+    if (r === 0) return x;
+    return (((x << r) | (x >>> (width - r))) & mask) >>> 0;
+  }
+  const result = rotateBits(BigInt(a), BigInt(k), BigInt(width));
+  return result === undefined ? NaN : Number(result);
+}
+
+/**
  * The real functions of the profile `ir`, by the name of their IR
  * operation (`_SYS.ir.<name>`); the fold of their row computes them. Each
  * one gives the interpreter's real value within the precision of a double
@@ -1786,6 +1816,10 @@ export const REAL_FUNCTIONS = Object.freeze({
     if (!Number.isInteger(a)) return NaN;
     return Number(bbitLength(BigInt(a)));
   },
+  bitrotateleft: (a: number, k: number, width: number): number =>
+    bitRotate(a, k, width),
+  bitrotateright: (a: number, k: number, width: number): number =>
+    bitRotate(a, -k, width),
   // The library's special functions and steps, by the kernels of the
   // interpreter. Where the interpreter's value of real operands is not real
   // (`CosIntegral(-1)`, `EllipticK(2)`), NaN.

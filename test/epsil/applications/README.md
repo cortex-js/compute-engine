@@ -23,7 +23,7 @@ results of the first run are in
 - Call a library function by its own name. Do not define a function that only
   renames one (`xor(a, b) = bitXor(a, b)`): it hides the library from the
   reader, and an untyped one can stop the compilation of its callers. A helper
-  is for what the library does not have, such as `rotr` on 32 bits.
+  is for what the library does not have, such as `add32`, the sum modulo 2^32.
 - A program is in the style of `epsil fix`:
   `npx tsx src/cli/epsil.ts fix --write <file>`. The formatter refuses two
   programs, `data-structures` and `pde-and-structures` (CE-3223).

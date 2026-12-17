@@ -307,6 +307,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('BitShiftRight', 2,         [[[I, I], I, 'bitshiftright'], [[R, R], R, 'rbitshiftright']], { fold: F.bitshiftright }),
   row('BitGet',       2,          [[[I, I], I, 'bitget'], [[R, R], R, 'rbitget']], { fold: F.bitget }),
   row('BitLength',    1,          [[[I], I, 'bitlength'], [[R], R, 'rbitlength']], { fold: F.bitlength }),
+  row('BitRotateLeft', 3,         [[[I, I, I], I, 'bitrotateleft'], [[R, R, R], R, 'rbitrotateleft']], { fold: F.bitrotateleft }),
+  row('BitRotateRight', 3,        [[[I, I, I], I, 'bitrotateright'], [[R, R, R], R, 'rbitrotateright']], { fold: F.bitrotateright }),
   row('Factorial2',   1,          [[[R], R, 'factorial2']],      { fold: F.factorial2 }),
   // Of a complex `s`, the interpreter's Hurwitz kernel at `a = 1`
   // (`czeta`), as the interpreter evaluates it (CE-1600).

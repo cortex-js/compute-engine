@@ -3096,7 +3096,8 @@ calls the integer `gcd` and `lcm`, with no such test: its value is the
 value of the double. A closed node keeps the interpreter's value
 (`Mod(2^60 + 1, 3)` is `2`). The remedy for the host is the `bigint` mode.
 `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
-`BitGet` and `BitLength` on the JavaScript target compute on the integer that
+`BitGet`, `BitLength`, `BitRotateLeft` and `BitRotateRight` on the
+JavaScript target compute on the integer that
 the double holds, in two's complement, with no guard either: an operand of 32
 bits takes the native operator, a larger one the `bigint` operator, so
 `BitAnd(2^40 + 7, 6)` is `6`, not cut to 32 bits; a result past 2^53 is
@@ -3106,7 +3107,11 @@ integer gives `NaN`. `BitGet(n, k)` is the parity of `⌊n / 2^k⌋`, which is
 exact for every integer that a double holds; a negative index, an error of
 the interpreter, gives `NaN`, and throws a `RangeError` in the `bigint` mode.
 `BitLength` is exact for every integer that a double holds: it counts the
-bits of the double's integer, not of a logarithm.
+bits of the double's integer, not of a logarithm. `BitRotateLeft` and
+`BitRotateRight` read the low `width` bits of the double's integer, with the
+native operators for a `width` of 32 or less and the `bigint` operators
+above it; a `width` that is not positive, an error of the interpreter, gives
+`NaN`, and throws a `RangeError` in the `bigint` mode.
 
 `IsPrime`, `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Totient`, `Sigma0`,
 `Divisors` and `PrimeFactors` read the factors of their operand, and
@@ -3145,7 +3150,8 @@ at `n = 2^60 + 1` gives `7n`, and `Mod`, `Remainder`, `GCD` and `LCM` do not
 throw. It has a size limit: `Power`, `Factorial`, `Factorial2`, `Binomial`,
 `Fibonacci`, `BitShiftLeft` and `BitShiftRight` throw a `RangeError` when
 their result would have more than
-1,000,000 decimal digits, where the interpreter leaves the expression
+1,000,000 decimal digits, and `BitRotateLeft` and `BitRotateRight` when
+their word would, where the interpreter leaves the expression
 unevaluated. Both mean that there is no value, but the host receives a
 different answer from each.
 
@@ -3797,7 +3803,7 @@ arithmetic of integers (`Add`, `Subtract`, `Negate`, `Multiply`, `Abs`,
 `Mod`, `Remainder`, `Max`, `Min`, `Sign`, `Power` with an exponent proved
 nonnegative, `(-1)^j` of any integer `j`, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
 `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
-`BitGet`, `BitLength`),
+`BitGet`, `BitLength`, `BitRotateLeft`, `BitRotateRight`),
 the comparisons (also a chain, `0 < n < m`), `And`, `Or`, `Not`, `If` with
 an else, `Which` with a `True` clause, `Block`, `Sum` and `Product` with
 integer bounds, `List`, `Range`, `Length`, `At`, `Sort`, `Map`, `Filter`,

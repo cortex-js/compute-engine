@@ -272,6 +272,19 @@
 
 ### New Features
 
+- **`BitRotateLeft(n, k, width)` and `BitRotateRight(n, k, width)` rotate
+  the bits of an integer** (CE-3366), in Epsil `bitRotateLeft` and
+  `bitRotateRight`: the `width` bits of `n` move `k` places, and a bit that
+  leaves the word at one end enters it at the other.
+  `bitRotateRight(0x12345678, 8, 32)` is `0x78123456`,
+  `bitRotateRight(1, 1, 8)` is `128` and `bitRotateLeft(1, 1, 8)` is `2`.
+  `n` is read modulo `2^width`, so a negative `n` is read in two's complement
+  and the result is in `0..2^width - 1`; `k` is read modulo `width`, and a
+  negative `k` rotates the other way. A `width` that is not positive is an
+  error. `n` and `k` apply to each element of a list. Both compile to
+  JavaScript, also in the `bigint` mode. Before, a program wrote
+  `bitShiftRight(x, r) + bitShiftLeft(x, 32 - r) % 2^32`.
+
 - **`BitLength(n)` gives the number of bits of an integer `n`** (CE-3370), in
   Epsil `bitLength`: `bitLength(255)` is `8`, `bitLength(256)` is `9`,
   `bitLength(2^100)` is `101` and `bitLength(0)` is `0`. The count is exact for
