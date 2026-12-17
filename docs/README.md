@@ -21,6 +21,7 @@ For agent workflow use [AGENTS.md](../AGENTS.md); for writing code use
 | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | Learn package usage quickly                                                      | [`../README.md`](../README.md)                         |
 | Understand the overall architecture                                              | [`../ARCHITECTURE.md`](../ARCHITECTURE.md)             |
+| Decide when an operator evaluates, binds or quotes an operand                     | [`OPERAND-EVALUATION-MODEL.md`](./OPERAND-EVALUATION-MODEL.md) |
 | Review internal architecture history                                             | [`STATUS_REPORT.md`](./STATUS_REPORT.md)               |
 | Understand simplification invariants                                             | [`SIMPLIFY.md`](./SIMPLIFY.md)                         |
 | Review a change (the checklist the code reviewers use)                           | [`REVIEW-CHECKLIST.md`](./REVIEW-CHECKLIST.md)         |

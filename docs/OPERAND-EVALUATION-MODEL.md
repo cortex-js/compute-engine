@@ -1,0 +1,169 @@
+# When operators evaluate their operands
+
+Design decision of 2026-12-16. This is the policy for new operators and
+for revising existing ones. The [migration examples](#migration-examples)
+distinguish the intended behavior from what the engine implements today.
+They are engineering examples, not instructions for users of a released
+version.
+
+## The contract belongs to the operand position
+
+The programmer should be able to predict what runs from the operator and
+the position of the operand. An existing assignment, the spelling of an
+accessor, or a symbol mentioned in a rule must never silently switch a
+position between accepting syntax and accepting a value.
+
+For example, a replacement rule can decide whether a term matches. It
+cannot decide whether to call a function in the target before matching.
+Changing the rule must not cause that function to print, draw a random
+number or write a variable during preparation of the target.
+
+For each form of an operator, specify four things.
+
+1. **Input.** What does the position accept? Distinguish canonical
+   expressions from raw syntax, and an identifier from a read of its value.
+2. **Scope.** Which names does it introduce, where are they visible, and
+   which names are read in the enclosing scope?
+3. **Demand.** Who evaluates the operand, in what order, and how often?
+   Include skipped branches, repeated bodies and any explicit overrides.
+4. **Result.** What is returned, what evaluation follows, and what happens
+   when the input is invalid or a decision cannot yet be made?
+
+Different documented forms can have different contracts. For example, a
+derivative of a function at a point and a derivative of an expression with
+respect to a variable take different arguments. State how the form is
+selected. Do not execute an argument speculatively to see which
+interpretation gives a useful answer.
+
+## Common contracts
+
+| The operator needs | Default behavior | Example |
+| --- | --- | --- |
+| A value | Evaluate the operand when demanded. A symbolic result is still a value. | An addend |
+| A canonical expression | Canonicalize without evaluating the target before the operation. | The target of `ReplaceAll` |
+| A mathematical variable | Use the identifier as written and bind it in the documented scope. | The variable in `D(x^2, x)` |
+| A pattern | Preserve pattern structure and the scope of captures. | The left side of a rewrite rule |
+| A unit specification | Interpret the entire specification in the unit vocabulary. | The target in `unitConvert(q, m/s)` |
+| A computation | The operator decides when to run it. | An `If` arm or a loop body |
+| Quoted syntax | Preserve the operand without canonicalizing or evaluating its contents. | `Hold(expr)` |
+
+These are descriptions of behavior. They do not add a second set of
+operator flags. In particular, a name in a unit specification, a binding
+site, and an assignment target have different meanings even though all
+three can be written as a symbol.
+
+### Binding and canonicalization
+
+Canonicalization can fold exact arithmetic. It need not preserve the text
+or tree the programmer wrote. Use raw syntax when the operation observes
+that distinction. Binding determines which definition a name denotes.
+Only evaluation reads an assigned value under the
+[bound and free variable rule](../ARCHITECTURE.md#bound-variables-free-symbols-and-assigned-values).
+
+For example, with `a = 3` and `x = 5`, `D(a*x^2, x)` gives `6x`.
+The operator binds `x` before processing the body. The free coefficient
+`a` still contributes its value. Holding the variable position does not
+quote the entire body. A bound for an index can likewise read an outer
+variable of the same name. See the [scoping model](SCOPING-MODEL.md).
+
+### Explicit evaluation and quotation
+
+- **`Evaluate(e)`** requests the value of `e` where the operator accepts a
+  computed operand. At that boundary, evaluate once and validate the
+  result for that position. Do not fall back to the original spelling on
+  failure. For a computed mathematical variable, resolve the request in
+  the enclosing scope before binding the resulting symbol. A number is
+  an invalid variable, even when it came from a variable with a good name.
+- **`Hold(e)`** creates a value containing unevaluated syntax. Producing
+  that value runs no part of `e`, including an `Evaluate` inside it.
+- **`ReleaseHold(h)`** releases one quotation layer and evaluates its
+  content when demanded. It is useful when the caller already holds
+  quoted code. A request to evaluate an ordinary argument need not
+  unwrap a quoted result.
+
+An override applies at the position that accepts it. Do not search an
+arbitrary tree for requests to run code. For example, the direct target
+`Evaluate(f(x))` asks for a value. The held target `g(Evaluate(f(x)))`
+does not ask the replacement operator to run `f` before matching.
+An unselected branch never runs just because it contains `Evaluate`.
+In a repeated body, once means once per demand.
+
+Parsing, boxing, type inference and diagnostics must not run a computed
+operand to discover its value. If a binder needs a name that will only be
+known at evaluation time, keep the body available for binding then.
+Do not bind a placeholder and later substitute it through already captured
+names. Use the existing type and effect information to check what is known
+before execution.
+
+Constructing a symbol from a string is a different operation from
+evaluating an expression that should yield a symbol. This policy grants
+no indirect assignment, computed declaration or computed pattern binding.
+Those would require separate decisions about scope, checking and effects.
+
+## Migration examples
+
+The following observations use Epsil on `f2641743e`. The target column
+records the agreed direction. Implementations and user guides must move
+together when a contract changes.
+
+| Setup and expression | Observed | Target |
+| --- | --- | --- |
+| `let k = [h^2, 3h]`, then `replaceAll(k[2], Rule(h, 2))` | `6` | Match against the access itself. With no match, ordinary evaluation of the result gives `3h`. |
+| Same setup, `replaceAll(Evaluate(k[2]), Rule(h, 2))` | `3h` | Read the element first, then replace `h` to give `6`. |
+| `let x = 3`, then `replaceAll(Evaluate(x^2), Rule(x, 5))` | `25` | Match against `9`, giving `9`. Without `Evaluate`, the replacement still gives `25`. |
+| `let v = x` with `x` free, then `D(x^3, Evaluate(v))` | Unevaluated | Differentiate with respect to `x`, giving `3x^2`. Bare `v` still gives `0`. |
+| `[polynomialDegree(x^3*y, Evaluate(v)) for v in [x,y]]` | Two unevaluated calls | `[3, 1]` |
+| `let target = "m"`, then `unitConvert(2 km, Evaluate(target))` | Unevaluated | `2000 m`. Bare `target` is a literal unit name and does not consult the variable. |
+| `let m = 70`, then `let g = 9.8 m/s^2`, then `m*g` | `686 70/s^2` | `686 m/s^2`. Storing a quantity must preserve its resolved units. |
+
+### Scope of the decisions
+
+- **Replacement (CE-3160).** Hold the target uniformly, including a
+  variable, a collection access, a record field and a program call.
+  Apply rules before ordinary evaluation of the result. Keep the pattern
+  separate from the computation that supplies a rule or list of rules.
+  Check existing rule construction and parameter substitution before
+  changing them. See CE-3321, CE-3231 and CE-3337.
+- **Mathematical variables (CE-3188).** Keep literal names and support
+  explicit computed symbols. Distinguish a variable from an order, bound,
+  point or other member of a specification. A constant derivative is
+  legitimate. A warning should identify a demonstrable source of confusion
+  and give a working alternative. Avoid analyzing all paths through a
+  program to guess intent (CE-3327).
+- **Units (CE-3090).** Apply the same unit contract to `Quantity`,
+  `UnitConvert`, `IsCompatibleUnit` and `UnitDimension`. Preserve resolved
+  unit identity through substitution, storage and return from a scope.
+  Fixing lookup at the call alone leaves CE-3289 unresolved.
+- **Still open.** The meaning of `Same` / `===` for variables and parameters
+  (CE-3120), and whether literal list and tuple syntax can be shadowed
+  (CE-3128), need separate decisions. Preserve the
+  [current equality contract](EPSIL-LANGUAGE-MODEL.md#equality-surfaces)
+  until then. Open broadcast shapes (CE-1977) concern type precision,
+  not operand evaluation.
+
+## How to audit an operator
+
+Start with the existing mechanisms. Identify which one owns each step
+before adding another test of a head name or a new flag.
+
+| Inspect | Question |
+| --- | --- |
+| `OperandRole`, `operands` and `lazy` in [types-definitions.ts](../src/compute-engine/types-definitions.ts) | What does the handler receive? A non-lazy `held` position still participates in validation and broadcast. A lazy handler receives raw operands and owns preparation. |
+| `operandRoleSites()` and `canonicalizeBinder()` in [binding-sites.ts](../src/compute-engine/boxed-expression/binding-sites.ts) and [box.ts](../src/compute-engine/boxed-expression/box.ts) | Does a computed name become available before the body is bound? Which scope evaluates bounds and computed names? |
+| `inlineCallParameters()`, `snapshotRunVariables()` and `resultOverRunLocals()` in [function-utils.ts](../src/compute-engine/function-utils.ts) | Does substitution or leaving a scope turn a name into a value, capture a free symbol, or enter a unit or quotation? |
+| `heldVariableValue()` and `heldPartValue()` in [core.ts](../src/compute-engine/library/core.ts), `unitOrVariable()` and `unitValue()` in [units.ts](../src/compute-engine/library/units.ts) | Which special cases become redundant once the caller requests evaluation explicitly? |
+| `holdClass`, [effect inference](EFFECTS-MODEL.md) and [conditional evaluation](../ARCHITECTURE.md#symbolic-conditionals-and-effects) | Do quoting, forcing, skipping and repeating expose the right effects? A symbolic conditional cannot defer a known impure effect. |
+| [Epsil diagnostics](../src/epsil/static-diagnostics.ts), type handlers and [compilation](COMPILATION-MODEL.md) | Do these consumers agree with evaluation about what is a read, a binding or a computation? Can the compiler preserve the contract or must it decline? |
+
+Compare a free name, an assigned name, a parameter, a loop variable, a
+literal, an access and a call. Try a matching and a nonmatching rule.
+Use a counter to detect premature, duplicated or skipped work. Check the
+stored result as well as the immediate result. Exercise the applicable
+MathJSON, Epsil, LaTeX, synchronous, asynchronous and compiled routes.
+
+For a discrepancy, record the program, current result, intended result,
+contract responsible and simplest migration. Measure affected examples,
+tests, snapshots and corpus programs. A change in existing results is
+acceptable when the new rule is clearer and the migration is explicit.
+Do not preserve a guess by adding another exception. Update the relevant
+guides, diagnostics, examples and changelog in the implementation change.
