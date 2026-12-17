@@ -293,7 +293,7 @@ checkNear("AC: real part at 20 krad/s", re(h20k), -0.3275109170305677, 1e-9)
 function transient(es: list<element>, h: real, steps: integer) {
   let (mat, _, size) = allStamps(es, tran(h, []))
   let Ainv = inverse(N(matrixOf(mat, size)))
-  // workaround: without `: any` the later assignment of a solution is refused (the
+  // workaround (CE-3346): without `: any` the later assignment of a solution is refused (the
   // result type of `N(linearSolve(…))` is `value`)
   let x: any = repeat(0, size)
   for k in 1..steps {
@@ -396,12 +396,10 @@ const rlcSym = [
   capacitor("C1", 3, 0, C),
 ]
 let Hs = simplify(solveCircuit(rlcSym, laplace(s))[3])
-// workaround (CE-3116): simplify(Hs - 1 / (L C s^2 + R C s + 1)) does not reach
-// 0 (the solver gives the denominator with the opposite sign); compare 1/Hs
 check(
   "symbolic: H(s) of the series RLC",
-  expand(1 / Hs),
-  C * L * s^2 + C * R * s + 1,
+  simplify(Hs - 1 / (C * L * s^2 + C * R * s + 1)),
+  0,
 )
 // at R = 20, L = 10m, C = 1u and s = j w0 it gives the AC value -5j
 checkNear(
@@ -462,15 +460,14 @@ function parallel(g: tf, h: tf) -> tf {
     polyMul(g.den, h.den),
   )
 }
-/// Negative feedback: G / (1 + G H), and unity feedback as a second clause
-function feedback(g: tf, h: tf) -> tf {
+const unity = tf([1], [1])
+/// Negative feedback: G / (1 + G H); H is 1 when it is not given
+function feedback(g: tf, h: tf = unity) -> tf {
   tf(
     polyMul(g.num, h.den),
     polyAdd(polyMul(g.den, h.den), polyMul(g.num, h.num)),
   )
 }
-// workaround (CE-3152): a default `h: tf = unity` (a const tf) is refused, "got unknown"
-function feedback(g: tf) -> tf { feedback(g, tf([1], [1])) }
 function evalTf(g: tf, z) { polyVal(g.num, z) / polyVal(g.den, z) }
 
 /// Roots of a polynomial: the eigenvalues of its companion matrix
@@ -621,9 +618,7 @@ function toSS(g: tf) -> ss {
 
 function ctrb(sys: ss) {
   let n = length(sys.A)
-  // workaround (CE-3080): dot(dot(A, B), C) is refused (dot gives `value`); matrixMultiply nests
-  let cols =
-    [flatten(matrixMultiply(matrixPower(sys.A, k), sys.B)) for k in 0..(n - 1)]
+  let cols = [flatten(dot(matrixPower(sys.A, k), sys.B)) for k in 0..(n - 1)]
   transpose(cols)
 }
 

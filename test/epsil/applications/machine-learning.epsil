@@ -77,9 +77,7 @@ const raw = [
   [6.5, 3.0, 5.8, 2.2], [7.6, 3.0, 6.6, 2.1], [4.9, 2.5, 4.5, 1.7],
   [7.3, 2.9, 6.3, 1.8], [6.7, 2.5, 5.8, 1.8], [7.2, 3.6, 6.1, 2.5],
 ]
-// workaround (CE-3178): a `const` holding a comprehension or a map is
-// re-evaluated at each read
-let iris: list<flower> =
+const iris: list<flower> =
   [{x: raw[i], kind: classes[ceil(i / 10)]} for i in 1..30]
 
 /// Column j of a list of rows
@@ -258,9 +256,7 @@ function fitGnb(X: list<list<real>>, labels: list<integer>) -> gnbModel {
 }
 
 /// Joint log-likelihood log P(c) + sum_j log N(x_j | theta_cj, sigma2_cj)
-// workaround (CE-3194): a `gnbModel` parameter refuses the value of a function
-// declared `-> gnbModel`, since the inferred `prior` has `nan` in its type
-function jointLogLikelihood(m, x: list<real>) -> list<real> {
+function jointLogLikelihood(m: gnbModel, x: list<real>) -> list<real> {
   [
     N(
       ln(m.prior[c])
@@ -271,7 +267,7 @@ function jointLogLikelihood(m, x: list<real>) -> list<real> {
   ]
 }
 
-function gnbPredict(m, x: list<real>) -> integer {
+function gnbPredict(m: gnbModel, x: list<real>) -> integer {
   let j = jointLogLikelihood(m, x)
   indexOf(j, max(j))
 }

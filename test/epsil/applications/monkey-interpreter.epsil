@@ -206,11 +206,11 @@ function parseStatement(p: Parser) -> node {
 
 function parseLet(p: Parser) -> node {
   if not expectPeek(p, "IDENT") {
-    return_bad(p)
+    badNode("bad statement")
   } else {
     let name = p.toks[p.pos].text
     if not expectPeek(p, "=") {
-      return_bad(p)
+      badNode("bad statement")
     } else {
       advance(p)
       let v = parseExpression(p, LOWEST)
@@ -224,7 +224,6 @@ function parseLet(p: Parser) -> node {
     }
   }
 }
-return_bad(p: Parser) = badNode("bad statement")
 
 /// The heart of the Pratt parser: a prefix parse, then infix parses while the
 /// next operator binds tighter than `precedence`.

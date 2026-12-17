@@ -43,9 +43,6 @@ const abra = "abracadabra"
 const tobe = "TOBEORNOTTOBEORTOBEORNOT"
 const rain = "the rain in spain stays mainly in the plain"
 
-bytes(s: string) = utf8(s)
-text(bs: list<integer>) = stringFrom(bs)
-
 // ---------------------------------------------------------------------------
 // Entropy
 // ---------------------------------------------------------------------------
@@ -63,9 +60,9 @@ function entropy(xs: list) {
 }
 
 // Python: -sum(v/n * log2(v/n)) over collections.Counter(s).
-checkNear("entropy abracadabra", entropy(bytes(abra)), 2.0403733936884962)
-checkNear("entropy TOBEOR...", entropy(bytes(tobe)), 2.4235332098491886)
-checkNear("entropy rain", entropy(bytes(rain)), 3.4230329991807578)
+checkNear("entropy abracadabra", entropy(utf8(abra)), 2.0403733936884962)
+checkNear("entropy TOBEOR...", entropy(utf8(tobe)), 2.4235332098491886)
+checkNear("entropy rain", entropy(utf8(rain)), 3.4230329991807578)
 // A uniform source of 2^k symbols has exactly k bits of entropy.
 check(
   "entropy of 8 equiprobable symbols",
@@ -107,7 +104,7 @@ check(
   stringJoin(rleDecode(rleEncode(characters(scanLine)))),
   scanLine,
 )
-check("RLE run count of abracadabra", length(rleEncode(bytes(abra))), 11)
+check("RLE run count of abracadabra", length(rleEncode(utf8(abra))), 11)
 
 // ---------------------------------------------------------------------------
 // Huffman coding with canonical codes
@@ -201,17 +198,21 @@ check("RFC 1951 canonical codes", values(deflateExample), [
   "010", "011", "100", "101", "110", "00", "1110", "1111",
 ])
 
-let (abraCodes, abraBits) = huffmanEncode(bytes(abra))
+let (abraCodes, abraBits) = huffmanEncode(utf8(abra))
 // Python heapq Huffman: optimal total lengths 23, 59 and 149 bits.
 check("Huffman bits abracadabra", length(abraBits), 23)
-check("Huffman bits TOBEOR...", length(huffmanEncode(bytes(tobe))[2]), 59)
-let (rainCodes, rainBits) = huffmanEncode(bytes(rain))
+check("Huffman bits TOBEOR...", length(huffmanEncode(utf8(tobe))[2]), 59)
+let (rainCodes, rainBits) = huffmanEncode(utf8(rain))
 check("Huffman bits rain", length(rainBits), 149)
-check("Huffman round trip", text(huffmanDecode(rainCodes, rainBits)), rain)
+check(
+  "Huffman round trip",
+  stringFrom(huffmanDecode(rainCodes, rainBits)),
+  rain,
+)
 // Kraft equality: a complete prefix code has Σ 2^-l = 1, exactly.
 check("Kraft sum", sum([2^(-length(c)) for c in values(rainCodes)]), 1)
 // Shannon: n·H <= Huffman bits < n·(H + 1).
-let nH = N(length(rain) * entropy(bytes(rain)))
+let nH = N(length(rain) * entropy(utf8(rain)))
 check(
   "Huffman within entropy bounds",
   nH <= length(rainBits) and length(rainBits) < nH + length(rain),
@@ -278,7 +279,7 @@ function lzssDecode(tokens: list<lzToken>) -> list<integer> {
 }
 
 // Python, the same greedy algorithm: "abracadabra" is 7 literals then (7, 4).
-let abraTokens = lzssEncode(bytes(abra))
+let abraTokens = lzssEncode(utf8(abra))
 check("LZSS tokens abracadabra", abraTokens, [
   lit(97),
   lit(98),
@@ -289,17 +290,17 @@ check("LZSS tokens abracadabra", abraTokens, [
   lit(100),
   backref(7, 4),
 ])
-let rainTokens = lzssEncode(bytes(rain))
+let rainTokens = lzssEncode(utf8(rain))
 check(
   "LZSS token counts rain",
   (length(rainTokens), count(rainTokens, t => t is backref)),
   (28, 6),
 )
-check("LZSS round trip rain", text(lzssDecode(rainTokens)), rain)
+check("LZSS round trip rain", stringFrom(lzssDecode(rainTokens)), rain)
 check(
   "LZSS overlapping copy",
   lzssDecode([lit(120), lit(121), backref(2, 7)]),
-  bytes("xyxyxyxyx"),
+  utf8("xyxyxyxyx"),
 )
 
 // ---------------------------------------------------------------------------
@@ -410,13 +411,13 @@ function mtfDecode(ks: list<integer>) -> list<integer> {
 check("BWT banana", bwt("banana"), ("nnbaaa", 4))
 check("BWT abracadabra", bwt(abra), ("rdarcaaaabb", 3))
 check("inverse BWT", ibwt(...bwt(rain)), rain)
-check("MTF of BWT(banana)", mtfEncode(bytes("nnbaaa")), [110, 0, 99, 99, 0, 0])
-check("MTF round trip", text(mtfDecode(mtfEncode(bytes(rain)))), rain)
+check("MTF of BWT(banana)", mtfEncode(utf8("nnbaaa")), [110, 0, 99, 99, 0, 0])
+check("MTF round trip", stringFrom(mtfDecode(mtfEncode(utf8(rain)))), rain)
 // The point of BWT + MTF: more zeros (repeats) after the transform than before.
 let (rainLast, _) = bwt(rain)
 check(
   "BWT makes MTF zeros",
-  count(mtfEncode(bytes(rainLast)), 0) > count(mtfEncode(bytes(rain)), 0),
+  count(mtfEncode(utf8(rainLast)), 0) > count(mtfEncode(utf8(rain)), 0),
   true,
 )
 
@@ -459,15 +460,18 @@ check(
   listFrom(1..40),
 )
 // Python: 259 bits after BWT + MTF, 333 bits with MTF alone (raw text: 344).
-let rainGamma = gammaBits(mtfEncode(bytes(rainLast)))
+let rainGamma = gammaBits(mtfEncode(utf8(rainLast)))
 check(
   "BWT + MTF + gamma size",
-  (length(rainGamma), length(gammaBits(mtfEncode(bytes(rain))))),
+  (length(rainGamma), length(gammaBits(mtfEncode(utf8(rain))))),
   (259, 333),
 )
 check(
   "BWT + MTF + gamma round trip",
-  ibwt(text(mtfDecode([k - 1 for k in gammaDecode(rainGamma)])), bwt(rain)[2]),
+  ibwt(
+    stringFrom(mtfDecode([k - 1 for k in gammaDecode(rainGamma)])),
+    bwt(rain)[2],
+  ),
   rain,
 )
 
@@ -524,8 +528,8 @@ function arithDecode(v: rational, n: integer, m: model) -> list<integer> {
   out
 }
 
-let abraModel = makeModel(bytes(abra))
-let (abraLo, abraHi) = arithInterval(bytes(abra), abraModel)
+let abraModel = makeModel(utf8(abra))
+let (abraLo, abraHi) = arithInterval(utf8(abra), abraModel)
 // Python fractions: the interval of "abracadabra" and its shortest code.
 check("arithmetic low end", abraLo, 7231059615 / 25937424601)
 check("arithmetic high end", abraHi, 79541705765 / 285311670611)
@@ -533,9 +537,9 @@ check(
   "arithmetic width = product of probabilities",
   abraHi - abraLo,
   product(
-    [k / 11 for (_, k) in frequencies(bytes(abra))]^[
+    [k / 11 for (_, k) in frequencies(utf8(abra))]^[
       k
-      for (_, k) in frequencies(bytes(abra))
+      for (_, k) in frequencies(utf8(abra))
     ]
   ),
 )
@@ -543,14 +547,14 @@ let (abraK, abraM) = shortestDyadic(abraLo, abraHi)
 check("arithmetic code length and value", (abraK, abraM), (22, 1169325))
 check(
   "arithmetic round trip",
-  text(arithDecode(abraM / 2^abraK, 11, abraModel)),
+  stringFrom(arithDecode(abraM / 2^abraK, 11, abraModel)),
   abra,
 )
 // The code length is within 2 bits of the information content -log2(width).
 check("arithmetic length bound", abraK <= N(-log2(abraHi - abraLo)) + 2, true)
 check(
   "arithmetic banana",
-  shortestDyadic(...arithInterval(bytes("banana"), makeModel(bytes("banana")))),
+  shortestDyadic(...arithInterval(utf8("banana"), makeModel(utf8("banana")))),
   (8, 145),
 )
 
@@ -609,34 +613,30 @@ check(
 const Poly = 3988292384    // 0xEDB88320, the reflected IEEE 802.3 polynomial
 const AllOnes = 4294967295 // 0xFFFFFFFF
 
-// workaround (CE-3102): Epsil has no bitwise operators, so xor goes through the binary digits.
-bxor(a: integer, b: integer) =
-  fromDigits((integerDigits(a, 2, 32) + integerDigits(b, 2, 32)) % 2, 2)
-
 /// Reflected CRC-32, one bit at a time.
 function crc32(data: list<integer>) -> integer {
   let crc = AllOnes
   for byte in data {
-    crc = bxor(crc, byte)
+    crc = bitXor(crc, byte)
     for _ in 1..8 {
-      crc = bxor(floor(crc / 2), Poly) if crc % 2 == 1 else floor(crc / 2)
+      crc = bitXor(floor(crc / 2), Poly) if crc % 2 == 1 else floor(crc / 2)
     }
   }
-  bxor(crc, AllOnes)
+  bitXor(crc, AllOnes)
 }
 
 // The check value of CRC-32 (the catalogue of parametrised CRC algorithms):
 // CRC-32("123456789") = 0xCBF43926; zlib.crc32 gives the other two.
 check(
   "CRC-32 check value",
-  integerString(crc32(bytes("123456789")), 16),
+  integerString(crc32(utf8("123456789")), 16),
   "cbf43926",
 )
-check("CRC-32 abracadabra", crc32(bytes(abra)), 401275319)
+check("CRC-32 abracadabra", crc32(utf8(abra)), 401275319)
 // A single flipped bit always changes the CRC.
 check(
   "CRC-32 detects a bit flip",
-  crc32(bytes("123456788")) != crc32(bytes("123456789")),
+  crc32(utf8("123456788")) != crc32(utf8("123456789")),
   true,
 )
 
@@ -655,14 +655,14 @@ let codecs = [
   codec("rle", rleEncode, rs => rleDecode(rs)),
   codec("huffman", huffmanEncode, p => huffmanDecode(...p)),
   codec("lzss", lzssEncode, lzssDecode),
-  codec("lzw", bs => lzwEncode(text(bs)), cs => bytes(lzwDecode(cs))),
+  codec("lzw", bs => lzwEncode(stringFrom(bs)), cs => utf8(lzwDecode(cs))),
   codec(
     "bwt+mtf",
     bs => {
-      let (last, row) = bwt(text(bs))
-      (row, mtfEncode(bytes(last)))
+      let (last, row) = bwt(stringFrom(bs))
+      (row, mtfEncode(utf8(last)))
     },
-    p => bytes(ibwt(text(mtfDecode(p[2])), p[1])),
+    p => utf8(ibwt(stringFrom(mtfDecode(p[2])), p[1])),
   ),
   codec(
     "hamming",
@@ -684,7 +684,7 @@ let samples = [abra, tobe, rain, "a", "aaaaaaaaaa"]
 let broken = [
   (c.name, s)
   for c in codecs, s in samples
-  if not isTrue(c.dec(c.enc(bytes(s))) == bytes(s))
+  if not isTrue(c.dec(c.enc(utf8(s))) == utf8(s))
 ]
 check("every codec round-trips every sample", broken, [])
 

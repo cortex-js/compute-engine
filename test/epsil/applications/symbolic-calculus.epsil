@@ -105,7 +105,7 @@ checkSym("D mixed partial", D(x^2 * sin(y), x, y), 2x * cos(y))
 // itself (the variable of `D` stays symbolic). A partial derivative with
 // respect to a variable passed as an argument renames it to a fixed symbol,
 // differentiates, and renames back.
-// workaround: `map(v => D(f, v), vars)` gives zeros (CE-3188).
+// `D(f, v)` takes the name `v` as written, with a warning, so `partial` renames.
 function partial(f, v) {
   let renamed = replaceAll(f, Rule(v, dvar))
   let derivative = D(renamed, dvar)
@@ -113,7 +113,6 @@ function partial(f, v) {
 }
 gradient(f, vars) = listFrom(map(v => partial(f, v), vars))
 hessian(f, vars) = [gradient(g, vars) for g in gradient(f, vars)]
-jacobian(fs, vars) = jacobianMatrix(fs, vars)
 
 let f1 = x^2 * y + y^3 * z
 let g1 = gradient(f1, [x, y, z])
@@ -128,10 +127,12 @@ check("hessian symmetric", h1, transpose(h1))
 
 // The Jacobian determinant of polar coordinates is r; of spherical
 // coordinates (r, theta = polar angle, phi) it is r^2 sin(theta).
-let polar = jacobian([r * cos(t), r * sin(t)], [r, t])
+let polar = jacobianMatrix([r * cos(t), r * sin(t)], [r, t])
 check("jacobian polar", simplify(determinant(polar)), r)
-let spherical =
-  jacobian([r * sin(t) * cos(p), r * sin(t) * sin(p), r * cos(t)], [r, t, p])
+let spherical = jacobianMatrix(
+  [r * sin(t) * cos(p), r * sin(t) * sin(p), r * cos(t)],
+  [r, t, p],
+)
 checkSym("jacobian spherical", simplify(determinant(spherical)), r^2 * sin(t))
 
 // ---------------------------------------------------------------------------
@@ -186,9 +187,8 @@ check(
   1 + x + x^2 + x^3,
 )
 // ln(1 + x): the coefficient of x^k is (-1)^(k+1)/k.
-// workaround: written as one nested call, the chain stays unevaluated.
-let lnSeries = normal(series(ln(1 + x), x, 0))
-let lnCoefficients = reverse(coefficientList(lnSeries, x))
+let lnCoefficients =
+  reverse(coefficientList(normal(series(ln(1 + x), x, 0)), x))
 check("series ln coefficients", lnCoefficients, [
   0,
   1,
@@ -224,10 +224,10 @@ check(
 
 const xyz = [x, y, z]
 
-divergence(F) = trace(jacobian(F, xyz))
+divergence(F) = trace(jacobianMatrix(F, xyz))
 
 function curl(F) {
-  let J = jacobian(F, xyz) // J[i, j] = dF_i/dx_j
+  let J = jacobianMatrix(F, xyz) // J[i, j] = dF_i/dx_j
   [J[3, 2] - J[2, 3], J[1, 3] - J[3, 1], J[2, 1] - J[1, 2]]
 }
 
@@ -257,29 +257,18 @@ check("laplacian polynomial", laplacian(x^2 + y^2 + z^2), 6)
 function lagrangeEquations(f, g, vars) {
   [...(gradient(f, vars) - lam * gradient(g, vars)), g]
 }
-// workaround: `solve(eqs, ...)` with the list of equations in a variable is
-// a type error (CE-3164), so each system is solved at the top level with the
-// equations written out as a list literal.
-
 // Maximize x y on x + y = 10: x = y = 5, lam = 5.
 let eqsXY = lagrangeEquations(x * y, x + y - 10, [x, y])
-check("lagrange xy", solve([eqsXY[1], eqsXY[2], eqsXY[3]], [x, y, lam]), [
-  (5, 5, 5)
-])
+check("lagrange xy", solve(eqsXY, [x, y, lam]), [(5, 5, 5)])
 // Extremes of x + 2y on the unit circle: (±1/sqrt 5, ±2/sqrt 5), with the
 // values ±sqrt(5) (Cauchy-Schwarz).
 let eqsCircle = lagrangeEquations(x + 2y, x^2 + y^2 - 1, [x, y])
-let circlePoints =
-  solve([eqsCircle[1], eqsCircle[2], eqsCircle[3]], [x, y, lam])
+let circlePoints = solve(eqsCircle, [x, y, lam])
 let circleValues = sort(map(((px, py, _)) => px + 2py, circlePoints))
 check("lagrange circle values", circleValues, [-sqrt(5), sqrt(5)])
 // Nearest point of the plane x + y + z = 3 to the origin: (1, 1, 1).
 let eqsPlane = lagrangeEquations(x^2 + y^2 + z^2, x + y + z - 3, [x, y, z])
-check(
-  "lagrange plane",
-  solve([eqsPlane[1], eqsPlane[2], eqsPlane[3], eqsPlane[4]], [x, y, z, lam]),
-  [(1, 1, 1, 2)],
-)
+check("lagrange plane", solve(eqsPlane, [x, y, z, lam]), [(1, 1, 1, 2)])
 
 // ---------------------------------------------------------------------------
 // 8. Euler-Lagrange equations, derived symbolically
@@ -496,9 +485,8 @@ check(
 // Initial value problem y'' + 2y' + 5y = 0, y(0) = 1, y'(0) = 1:
 // y = e^(-t) (cos 2t + sin 2t).
 let yg = generalSolution(2, 5)
-// workaround: written inline in the list given to `solve`, `yg` is not
-// read and the call stays unevaluated, and `replaceAll(D(yg, t), Rule(t, 0))`
-// leaves t in place (CE-3231); the conditions are computed first.
+// workaround: `solve` does not read a `replaceAll` in its equations (CE-3352),
+// and `replaceAll(D(yg, t), Rule(t, 0))` leaves t in place (CE-3231); the conditions are computed first.
 let atZero = replaceAll(yg, Rule(t, 0))
 let slope = D(yg, t)
 let slopeAtZero = replaceAll(slope, Rule(t, 0))
@@ -555,8 +543,7 @@ function toTree(expr) -> ex {
     sin(u) => fn("sin", toTree(u))
     cos(u) => fn("cos", toTree(u))
     ln(u) => fn("ln", toTree(u))
-    // workaround: the pin `= e` does not match e (CE-3174).
-    = exp(1) => fn("exp", lit(1))
+    = e => fn("exp", lit(1))
     // workaround: `head(x) == "Symbol"` is false and `s: symbol` does not
     // match `x`; `about` names the kind.
     s if about(s).kind == "symbol" => sym(String(s))
@@ -569,7 +556,7 @@ const variables = {x, y, t}
 function fromTree(t: ex) {
   match t {
     lit(c) => c
-    // workaround: `symbol(nm) + 1` is a type error, so a name is looked up.
+    // workaround (CE-3360): `symbol(nm) + 1` is a type error, so a name is looked up.
     sym(nm) => variables[nm]
     add(a, b) => fromTree(a) + fromTree(b)
     mul(a, b) => fromTree(a) * fromTree(b)

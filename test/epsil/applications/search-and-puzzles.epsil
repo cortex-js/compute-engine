@@ -255,7 +255,6 @@ check(
 // each square, numbered by rows from 1. The board record holds the units
 // (rows, columns, boxes) and the peers of every square, computed once.
 
-// workaround (CE-3204): a type on two lines stops the formatter
 type alias board = record{
   side: integer,
   digits: string,
@@ -539,10 +538,7 @@ function exactCover(
     let k = argMin(candidates, rs => length(rs))
     let found = []
     for r in candidates[k] {
-      // workaround: a dictionary comprehension has the static type
-      // `dictionary`, refused at a `dictionary<list<integer>>` parameter;
-      // the annotation gives it the element type (CE-3124).
-      let rest: dictionary<list<integer>> = {
+      let rest = {
         q: rows[q] for q in keys(rows) if length(intersection(rows[q], rows[r]))
           == 0
       }
@@ -961,13 +957,7 @@ function occurs(n: string, t: term, s: dictionary<term>) -> boolean {
   }
 }
 
-// workaround: the spread `{...s, [x]: t}` has the static type
-// `dictionary<any>`, refused where a `dictionary<term>` is expected (CE-3086).
-function extend(s: dictionary<term>, x: string, t: term) -> dictionary<term> {
-  let r = s
-  r[x] = t
-  r
-}
+extend(s: dictionary<term>, x: string, t: term) = {...s, [x]: t}
 
 function unify(a: term, b: term, s: dictionary<term>) -> unifier {
   match (walk(a, s), walk(b, s)) {
@@ -978,9 +968,7 @@ function unify(a: term, b: term, s: dictionary<term>) -> unifier {
       if f != g or length(xs) != length(ys) {
         clash()
       } else {
-        // workaround: without the annotation `result` gets the variant type
-        // `bindings`, and storing a `clash` in it is an error.
-        let result: unifier = bindings(s)
+        let result = bindings(s)
         for k in 1..length(xs) {
           if let bindings(cur) = result { result = unify(xs[k], ys[k], cur) }
         }

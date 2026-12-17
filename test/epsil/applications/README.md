@@ -14,14 +14,19 @@ results of the first run are in
 - A check compares with `isTrue(actual == expected)`. A comparison that stays
   unevaluated is then a failed check. With `if actual == expected`, it is an
   `incompatible-type` error, which ends the call of the check.
-- A list of failures uses `if not isTrue(a == b)` for the same reason (CE-3198).
+- A list of failures uses `if not isTrue(a == b)` for the same reason.
 - An expected value comes from another source: numpy, scipy, sympy, a published
   table or an exact identity. A comment names the source.
-- A comment `workaround: … (CE-<n>)` marks code that an open issue makes
-  necessary. Write the natural code when the issue is closed.
+- A comment `workaround (CE-<n>): …` marks code that an open issue makes
+  necessary. Write the natural code when the issue is closed. A `workaround`
+  comment with no number marks a rule of the language.
+- Call a library function by its own name. Do not define a function that only
+  renames one (`xor(a, b) = bitXor(a, b)`): it hides the library from the
+  reader, and an untyped one can stop the compilation of its callers. A helper
+  is for what the library does not have, such as `rotr` on 32 bits.
 - A program is in the style of `epsil fix`:
-  `npx tsx src/cli/epsil.ts fix --write <file>`. Five programs have a type on
-  several lines, which the formatter refuses (CE-3204).
+  `npx tsx src/cli/epsil.ts fix --write <file>`. The formatter refuses two
+  programs, `data-structures` and `pde-and-structures` (CE-3223).
 
 ## Running
 

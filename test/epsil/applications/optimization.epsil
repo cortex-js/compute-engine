@@ -158,7 +158,7 @@ checkNear("Newton root", newtonTrace[-1], wallisRoot, 1e-14)
 check("symbolic derivative", D(wallis(x), x), 3x^2 - 2)
 // Quadratic convergence: e_{k+1} / e_k^2 tends to |f''(r) / (2 f'(r))| =
 // 3r / (3r^2 - 2) = 0.5629789457779005 (computed from the brentq root).
-let errs = [abs(e - wallisRoot) for e in newtonTrace] // workaround: abs(newtonTrace - r) is typed number, so errs[3] is a static error
+let errs = [abs(e - wallisRoot) for e in newtonTrace] // workaround (CE-3348): abs(newtonTrace - r) is typed number, so errs[3] is a static error
 checkNear(
   "Newton quadratic constant",
   errs[4] / errs[3]^2,
@@ -305,8 +305,7 @@ check(
 // 3. Several variables, no derivatives: Nelder-Mead
 // ---------------------------------------------------------------------------
 
-// workaround (CE-3114): without the annotation p is inferred tuple<number, number> and map(rosenbrock, simplex) is a static error
-rosenbrock(p: list<number>) = 100 * (p[2] - p[1]^2)^2 + (1 - p[1])^2
+rosenbrock(p) = 100 * (p[2] - p[1]^2)^2 + (1 - p[1])^2
 
 /// The Nelder-Mead simplex method with the standard coefficients
 /// (reflection 1, expansion 2, contraction 1/2, shrink 1/2), as scipy.
@@ -314,7 +313,7 @@ function nelderMead(f, x0: list, step, tol, maxIter = 400) -> outcome {
   let n = length(x0)
   let simplex =
     [x0, ...[x0 + step * [1 if j == i else 0 for j in 1..n] for i in 1..n]]
-  let values: list<number> = map(f, simplex) // workaround: the comparator of sort below is typed from an untyped list
+  let values: list<number> = map(f, simplex) // workaround (CE-3350): the comparator of sort below is typed from an untyped list
   let k = 0
   while k < maxIter and max(values) - min(values) > tol {
     let order = sort(1..n + 1, (i, j) => values[i] < values[j])
@@ -378,14 +377,14 @@ checkTrue("Nelder-Mead iterations", 50 < iterations(rNM) < 300)
 const kappa = 10
 const Aq = [[1, 0], [0, kappa]]
 function quadF(p) {
-  let Ap: list<number> = dot(Aq, p) // workaround (CE-3080): dot(p, dot(Aq, p)) is a static error
+  let Ap: list<number> = dot(Aq, p) // workaround (CE-3346): dot(p, dot(Aq, p)) is a static error
   dot(p, Ap) / 2
 }
 function steepest(p0, steps: integer) {
   let p = p0
   let fs = [quadF(p)]
   for k in 1..steps {
-    let g: list<number> = dot(Aq, p) // workaround (CE-3080): the static check rejects the `value` result of dot as an argument
+    let g: list<number> = dot(Aq, p) // workaround (CE-3346): the static check rejects the `value` result of dot as an argument
     let Ag: list<number> = dot(Aq, g)
     let alpha = dot(g, g) / dot(g, Ag)
     p = p - alpha * g
@@ -430,7 +429,7 @@ function bfgs(ob: objective, x0: list, gtol, maxIter = 200) -> outcome {
   let H = eye(n)
   let k = 0
   while norm(g) > gtol and k < maxIter {
-    let p: list<number> = -dot(H, g) // workaround (CE-3080): the static check rejects the `value` result of dot as an argument
+    let p: list<number> = -dot(H, g) // workaround (CE-3346): the static check rejects the `value` result of dot as an argument
     let alpha = 1.0
     let fNew = valueAt(ob, x + alpha * p)
     while fNew > fx + 1e-4 * alpha * dot(g, p) and alpha > 1e-10 {
@@ -445,7 +444,7 @@ function bfgs(ob: objective, x0: list, gtol, maxIter = 200) -> outcome {
     if sy > 1e-12 {
       let rho = 1 / sy
       let V = eye(n) - rho * outer(s, y)
-      let VH: list<list<number>> = dot(V, H) // workaround (CE-3080): dot(dot(V, H), ...) is a static error
+      let VH: list<list<number>> = dot(V, H) // workaround (CE-3346): dot(dot(V, H), ...) is a static error
       H = dot(VH, transpose(V)) + rho * outer(s, s)
     }
     x = xNew
@@ -501,7 +500,7 @@ function levenbergMarquardt(
     let J = [jac(t, q) for t in xs]
     let JT = transpose(J)
     let A = dot(JT, J)
-    let g: list<number> = dot(JT, r) // workaround (CE-3080): the static check rejects the `value` result of dot as an argument
+    let g: list<number> = dot(JT, r) // workaround (CE-3346): the static check rejects the `value` result of dot as an argument
     let damped = [
       [A[i][j] + (lambda * A[i][j] if i == j else 0) for j in 1..length(q)]
       for i in 1..length(q)
@@ -552,7 +551,7 @@ function newtonSystem(
 ) -> outcome {
   let p = p0
   let k = 0
-  let step: any = [1] // workaround (CE-3080): a list initializer types step as list<number>, and linearSolve gives `value`
+  let step: any = [1] // workaround (CE-3346): a list initializer types step as list<number>, and linearSolve gives `value`
   while norm(step) > tol and k < maxIter {
     step = linearSolve(evalAt(J, vars, p), evalAt(F, vars, p))
     p = p - step

@@ -36,8 +36,6 @@ function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   }
 }
 
-vnorm(v) = sqrt(dot(v, v))
-
 // ---------------------------------------------------------------------------
 // 1. Coordinate form (COO)
 //
@@ -280,7 +278,7 @@ check(
 type Outcome = converged(x: list<number>, iterations: integer)
   | stopped(x: list<number>, iterations: integer)
 
-residualNorm(A: CSR, x, b) = vnorm(b - apply(A, x))
+residualNorm(A: CSR, x, b) = norm(b - apply(A, x))
 
 function diagonalOf(A: CSR) {
   [
@@ -298,12 +296,12 @@ function jacobi(A: CSR, b, tol, maxit: integer) -> Outcome {
   let x = N(repeat(0, A.m))
   let r = N(b)
   let k = 0
-  while vnorm(r) > tol * vnorm(b) and k < maxit {
+  while norm(r) > tol * norm(b) and k < maxit {
     x = x + r / d
     r = b - apply(A, x)
     k = k + 1
   }
-  converged(x, k) if vnorm(r) <= tol * vnorm(b) else stopped(x, k)
+  converged(x, k) if norm(r) <= tol * norm(b) else stopped(x, k)
 }
 
 /// One sweep of SOR in place; omega = 1 is Gauss-Seidel.
@@ -328,7 +326,7 @@ function sor(A: CSR, b, omega, tol, maxit: integer) -> Outcome {
   while not done and k < maxit {
     x = sorSweep(A, b, x, omega)
     k = k + 1
-    done = residualNorm(A, x, b) <= tol * vnorm(b)
+    done = residualNorm(A, x, b) <= tol * norm(b)
   }
   converged(x, k) if done else stopped(x, k)
 }
@@ -397,7 +395,7 @@ function cg(A: T, b: list<number>, tol) -> Outcome where T is LinearOperator {
   let p = r
   let rs = dot(r, r)
   let k = 0
-  let stop = tol * vnorm(b)
+  let stop = tol * norm(b)
   while sqrt(rs) > stop and k < 10 * length(b) {
     let Ap = apply(A, p)
     let alpha = rs / dot(p, Ap)
@@ -424,7 +422,7 @@ function bicgstab(
   let v = N(repeat(0, length(b)))
   let p = v
   let k = 0
-  while vnorm(r) > tol * vnorm(b) and k < 10 * length(b) {
+  while norm(r) > tol * norm(b) and k < 10 * length(b) {
     let rhoNew = dot(rhat, r)
     let beta = (rhoNew / rho) * (alpha / omega)
     rho = rhoNew
@@ -438,7 +436,7 @@ function bicgstab(
     r = s - omega * t
     k = k + 1
   }
-  converged(x, k) if vnorm(r) <= tol * vnorm(b) else stopped(x, k)
+  converged(x, k) if norm(r) <= tol * norm(b) else stopped(x, k)
 }
 
 // CG on the 1D Poisson matrix: in exact arithmetic it ends in at most n
@@ -478,7 +476,7 @@ check("the convection matrix is not symmetric", transposeCSR(Cd) == Cd, false)
 /// the outcome and the residual after each step.
 function gmres(A: T, b: list<number>, tol) where T is LinearOperator {
   let n = length(b)
-  let beta = vnorm(b)
+  let beta = norm(b)
   let V = [N(b) / beta]
   let H = N(repeat(repeat(0, n), n + 1))
   let history: list<number> = []
@@ -492,13 +490,13 @@ function gmres(A: T, b: list<number>, tol) where T is LinearOperator {
       H[j, k] = dot(w, V[j])
       w = w - H[j, k] * V[j]
     }
-    H[k + 1, k] = vnorm(w)
+    H[k + 1, k] = norm(w)
     let Hk = [take(H[i], k) for i in 1..k + 1]
     let e1 = [beta if i == 1 else 0 for i in 1..k + 1]
-    // workaround: `Hk * y` below is "incompatible dimensions 2 vs 1" in this
-    // function (it works at the top level); matrixMultiply works
+    // workaround (CE-3342): `Hk * y` below is "incompatible dimensions 2 vs 1",
+    // since the rows of Hk come from `take`; matrixMultiply works
     let y: list<number> = linearSolve(transpose(Hk) * Hk, transpose(Hk) * e1)
-    let res = vnorm(matrixMultiply(Hk, y) - e1)
+    let res = norm(matrixMultiply(Hk, y) - e1)
     history = [...history, res]
     x = transpose(take(V, k)) * y
     done = res <= tol * beta or H[k + 1, k] == 0
@@ -682,7 +680,7 @@ function fiedler(L: CSR, steps: integer) {
   for k in 1..steps {
     let w = c * v - apply(L, v)
     w = w - mean(w)
-    v = w / vnorm(w)
+    v = w / norm(w)
   }
   (dot(v, apply(L, v)), v)
 }

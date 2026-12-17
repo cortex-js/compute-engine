@@ -53,13 +53,8 @@ function checkMat(name: string, actual, expected, tol = 1e-9) scope console {
 
 rows(A) = length(A)
 cols(A) = length(A[1])
-eye(n) = [[1 if i == j else 0 for j in 1..n] for i in 1..n]
 column(A, j) = [r[j] for r in A]
 outer(u, v) = [[a * b for b in v] for a in u]
-vnorm(v) = sqrt(dot(v, v))
-// workaround (CE-3122): the library diagonal() stays unevaluated on a matrix built by
-// a comprehension (diagonal([[i, 2] for i in 1..2]))
-diag(A) = [A[i, i] for i in 1..min(rows(A), cols(A))]
 
 /// The matrix product, written as the definition: entry (i, j) is the dot
 /// product of row i of A and column j of B.
@@ -85,7 +80,7 @@ hilbert(n) = [[1 / (i + j - 1) for j in 1..n] for i in 1..n]
 
 check("matmul agrees with the * operator", matmul(B, B), B * B)
 check("matvec agrees with *", matvec(B, b), B * b)
-check("diag agrees with the library diagonal", diag(B), diagonal(B))
+check("diagonal", diagonal(B), [2, 3, 9, 8])
 check("norm1 of B", norm1(B), 22)     // column sums 20, 18, 22, 14
 check("normInf of B", normInf(B), 30) // row sums 4, 11, 29, 30
 check("library 1-norm", norm(B, 1), 22)
@@ -109,7 +104,7 @@ type alias LU = record{
 function luFactor(A) -> LU {
   let n = rows(A)
   let U = A
-  let L = N(eye(n)) * 0
+  let L = N(identityMatrix(n)) * 0
   let perm = listFrom(1..n)
   let sign = 1
   for k in 1..n {
@@ -117,7 +112,7 @@ function luFactor(A) -> LU {
     let p = k
     for i in k + 1..n { if abs(U[i, k]) > abs(U[p, k]) { p = i } }
     if p != k {
-      // workaround: a destructuring assignment takes names only, not U[k]
+      // workaround (CE-3140): a destructuring assignment takes names only, not U[k]
       let t = U[k]
       U[k] = U[p]
       U[p] = t
@@ -135,7 +130,7 @@ function luFactor(A) -> LU {
       U[i] = U[i] - m * U[k]
     }
   }
-  {L: L + eye(n), U, perm, sign}
+  {L: L + identityMatrix(n), U, perm, sign}
 }
 
 /// Solve L y = c by forward substitution (L unit lower triangular), then
@@ -168,11 +163,11 @@ function luSolve(f: LU, c) -> Solution {
   }
 }
 
-luDet(f: LU) = f.sign * product(diag(f.U))
+luDet(f: LU) = f.sign * product(diagonal(f.U))
 
 const fB = luFactor(N(B))
 // numpy: P, L, U = scipy.linalg.lu(B); np.diag(U)
-checkMat("LU diagonal of U", diag(fB.U), [
+checkMat("LU diagonal of U", diagonal(fB.U), [
   8.0, 1.75, -0.8571428571428572, 0.6666666666666665,
 ])
 checkMat("LU reproduces P A", matmul(fB.L, fB.U), B[fB.perm])
@@ -225,7 +220,7 @@ let Gx = choleskyDecomposition(A1)
 check("library Cholesky exact entry", Gx[2, 2], sqrt(3))
 check("library Cholesky reproduces A", expand(Gx * transpose(Gx)), A1)
 // The determinant is the square of the product of the diagonal: 2 * sqrt(3) * sqrt(3) = 6, squared 36
-checkNear("det from Cholesky", product(diag(G1))^2, 36)
+checkNear("det from Cholesky", product(diagonal(G1))^2, 36)
 
 // ---------------------------------------------------------------------------
 // 3. Householder QR (JAMA QRDecomposition) and least squares
@@ -241,12 +236,13 @@ reflector(v, k, m, scale) = [
   for i in 1..m
 ]
 
-function householder(x, k, m) {
-  let alpha = -vnorm(x) if x[1] >= 0 else vnorm(x)
+// workaround (CE-3364): with `x` alone, `norm(x)` in the conditional makes `v[1] = …` an error
+function householder(x: list, k, m) {
+  let alpha = -norm(x) if x[1] >= 0 else norm(x)
   let v = x
   v[1] = x[1] - alpha
   let vv = dot(v, v)
-  reflector(v, k, m, 2 / vv) if vv > 0 else eye(m)
+  reflector(v, k, m, 2 / vv) if vv > 0 else identityMatrix(m)
 }
 
 /// A = Q R with Q orthogonal (m x m) and R upper triangular (m x n).
@@ -254,7 +250,7 @@ function householderQR(A) {
   let m = rows(A)
   let n = cols(A)
   let R = N(A)
-  let Q = N(eye(m))
+  let Q = N(identityMatrix(m))
   for k in 1..min(m - 1, n) {
     let H = householder([R[i, k] for i in k..m], k, m)
     R = matmul(H, R)
@@ -265,14 +261,14 @@ function householderQR(A) {
 
 let (Q4, R4) = householderQR(B)
 checkMat("QR: Q R = B", matmul(Q4, R4), B)
-checkMat("QR: Q is orthogonal", matmul(transpose(Q4), Q4), eye(4))
+checkMat("QR: Q is orthogonal", matmul(transpose(Q4), Q4), identityMatrix(4))
 checkMat(
   "QR: R is upper triangular",
   [R4[i, j] for i in 2..4, j in 1..i - 1],
   [0, 0, 0, 0, 0, 0],
 )
 // |det R| = |det B| = 8
-checkNear("QR: |product of diag R|", abs(product(diag(R4))), 8)
+checkNear("QR: |product of diag R|", abs(product(diagonal(R4))), 8)
 
 // Least squares: fit c0 + c1 t + c2 t^2 to six points.
 const ts = [0, 1, 2, 3, 4, 5]
@@ -283,9 +279,7 @@ function leastSquares(A, y) {
   let (Q, R) = householderQR(A)
   let n = cols(A)
   let qty = matvec(transpose(Q), y)
-  // workaround (CE-3118): column slices of a matrix (R[1..n, 1..n]) read rows, so take rows then columns
-  let Rn = [take(R[i], n) for i in 1..n]
-  backSub(Rn, take(qty, n))
+  backSub(R[1..n, 1..n], take(qty, n))
 }
 
 const coef = leastSquares(X, ys)
@@ -334,7 +328,7 @@ function jacobiRotation(A, p, q) {
   let t = sign(theta) / (abs(theta) + sqrt(theta^2 + 1)) if theta != 0 else 1
   let c = 1 / sqrt(t^2 + 1)
   let s = t * c
-  let J = N(eye(n))
+  let J = N(identityMatrix(n))
   J[p, p] = c
   J[q, q] = c
   J[p, q] = s
@@ -351,7 +345,7 @@ type alias Eigen = record{
 function jacobiEigen(A, tol = 1e-12) -> Eigen {
   let n = rows(A)
   let D = N(A)
-  let V = N(eye(n))
+  let V = N(identityMatrix(n))
   let sweeps = 0
   while offNorm(D) > tol and sweeps < 20 {
     for p in 1..n - 1 {
@@ -365,7 +359,7 @@ function jacobiEigen(A, tol = 1e-12) -> Eigen {
     }
     sweeps = sweeps + 1
   }
-  {values: diag(D), vectors: V, sweeps}
+  {values: diagonal(D), vectors: V, sweeps}
 }
 
 const eA1 = jacobiEigen(A1)
@@ -397,10 +391,9 @@ checkMat(
   sort(N(eigenvalues(A1))),
   sort(eA1.values),
 )
-// workaround (CE-3122): expand(characteristicPolynomial(A1)) stays unevaluated
 check(
   "library characteristic polynomial",
-  characteristicPolynomial(A1),
+  expand(characteristicPolynomial(A1)),
   expand((x - 3) * (x^2 - 9x + 12)),
 )
 
@@ -422,7 +415,7 @@ const T1 = qrAlgorithm(A1, 30)
 // order on the diagonal.
 checkMat(
   "QR algorithm diagonal",
-  diag(T1),
+  diagonal(T1),
   [(9 + sqrt(33)) / 2, 3, (9 - sqrt(33)) / 2],
   1e-9,
 )
@@ -438,7 +431,7 @@ function powerIteration(A, steps: integer) {
   let v = N(repeat(1, rows(A)))
   for k in 1..steps {
     let w = matvec(A, v)
-    v = w / vnorm(w)
+    v = w / norm(w)
   }
   (dot(v, matvec(A, v)), v)
 }
@@ -447,7 +440,7 @@ let (lambdaMax, vMax) = powerIteration(A1, 50)
 checkNear("power iteration eigenvalue", lambdaMax, (9 + sqrt(33)) / 2, 1e-10)
 checkNear(
   "power iteration residual",
-  vnorm(matvec(A1, vMax) - lambdaMax * vMax),
+  norm(matvec(A1, vMax) - lambdaMax * vMax),
   0,
   1e-8,
 )
@@ -455,16 +448,16 @@ checkNear(
 /// Inverse iteration with our LU: the eigenvalue nearest to the shift mu.
 function inverseIteration(A, mu, steps: integer) {
   let n = rows(A)
-  let f = luFactor(N(A) - mu * eye(n))
+  let f = luFactor(N(A) - mu * identityMatrix(n))
   // Not all ones: (1, 1, 1) is orthogonal to the eigenvector (1, 0, -1) of 3.
   let v = N(1..n)
   for k in 1..steps {
-    // workaround (CE-3128): the static type of `w / vnorm(w)` for a match result is `number`
+    // workaround (CE-3346): the static type of `w / norm(w)` for a match result is `number`
     let w: list<number> = match luSolve(f, v) {
       solved(x) => x
       singular(_) => v
     }
-    v = w / vnorm(w)
+    v = w / norm(w)
   }
   dot(v, matvec(A, v))
 }
@@ -510,7 +503,7 @@ function singularValuesJacobi(A, tol = 1e-14) {
     }
     sweeps = sweeps + 1
   }
-  sort([vnorm(w) for w in W], (u, v) => u > v)
+  sort([norm(w) for w in W], (u, v) => u > v)
 }
 
 const M32 = [[1, 2], [3, 4], [5, 6]]
@@ -546,7 +539,7 @@ checkNear("Frobenius identity", sum(singularValuesJacobi(M32)^2), 91)
 function luInverse(A) {
   let n = rows(A)
   let f = luFactor(N(A))
-  let I = eye(n)
+  let I = identityMatrix(n)
   let cs = [
     match luSolve(f, I[j]) {
       solved(x) => x
@@ -588,8 +581,8 @@ function expm(A, terms: integer = 16) {
   let n = rows(A)
   let s = max(0, ceil(log(normInf(N(A)), 2)) + 1)
   let As = N(A) / 2^s
-  let E = N(eye(n))
-  let P = N(eye(n))
+  let E = N(identityMatrix(n))
+  let P = N(identityMatrix(n))
   for k in 1..terms {
     P = matmul(P, As) / k
     E = E + P
@@ -625,7 +618,7 @@ const Nil = [[0, 1, 2], [0, 0, 3], [0, 0, 0]]
 check(
   "library matrixExp of a nilpotent",
   matrixExp(Nil),
-  eye(3) + Nil + Nil * Nil / 2,
+  identityMatrix(3) + Nil + Nil * Nil / 2,
 )
 // det e^A = e^(trace A): trace E3 = -3.
 checkNear("det(expm) = exp(trace)", determinant(expm(E3)), exp(-3), 1e-12)
@@ -750,7 +743,7 @@ check("Bareiss determinant of H4", bareiss(H4), 1 / 6048000)
 /// Gauss-Jordan inverse on [A | I], exact.
 function gaussJordanInverse(A) {
   let n = rows(A)
-  let I = eye(n)
+  let I = identityMatrix(n)
   let aug = [[...A[i], ...I[i]] for i in 1..n]
   let e = rref(aug)
   [drop(r, n) for r in e.R]
@@ -762,7 +755,7 @@ check(
   gaussJordanInverse(D4),
   inverse(D4),
 )
-check("D4 times its inverse", D4 * gaussJordanInverse(D4), eye(4))
+check("D4 times its inverse", D4 * gaussJordanInverse(D4), identityMatrix(4))
 
 // ---------------------------------------------------------------------------
 // 10. Units: the natural frequencies of a chain of masses and springs

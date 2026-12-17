@@ -92,7 +92,7 @@ function newtonEval(xs: list, coeffs: list, t) {
 let rx = -2..2
 let ry = 1 / (1 + rx^2)
 check("lagrange at 1/2", lagrange(rx, ry, 1 / 2), 137 / 160)
-// workaround (CE-3122): expand(f(…)) does not evaluate the call f(…); bind it first
+// workaround (CE-3362): expand(lagrange(rx, …)) does not read the elements of the range rx; bind it first
 let rungePoly = lagrange(rx, ry, x)
 check("lagrange polynomial", expand(rungePoly), x^4 / 10 - 3x^2 / 5 + 1)
 
@@ -371,8 +371,7 @@ checkNear(
 )
 // The residual is orthogonal to every column of V.
 let fitCoeffs = polyfit(lx, ly, 2)
-// workaround (CE-3122): polynomial(c, x) does not read the variable c and stays unevaluated
-let fittedNested = horner(fitCoeffs, x)
+let fittedNested = polynomial(reverse(fitCoeffs), x)
 check("fitted polynomial", expand(fittedNested), x^2 / 4 + 9x / 140 + 17 / 14)
 let residual = ly - horner(fitCoeffs, lx)
 check(
@@ -568,17 +567,15 @@ checkNear(
 /// Double-exponential quadrature on [0, 1]. The terms are built exactly and
 /// approximated once at the requested number of digits. The node is written
 /// 1/(1 + e^(-2u)), not (1 + tanh u)/2, which loses every digit near 0.
-// workaround: arithmetic on N(x, 40) values falls back to 21 digits, so the
-// sum is approximated as a whole
 function tanhSinh(f, h, K: integer, digits: integer) {
   let terms = [
     do {
       let u = pi / 2 * sinh(k * h)
-      h * pi / 4 * cosh(k * h) / cosh(u)^2 * f(1 / (1 + exp(-2 * u)))
+      N(h * pi / 4 * cosh(k * h) / cosh(u)^2 * f(1 / (1 + exp(-2 * u))), digits)
     }
     for k in -K..K
   ]
-  N(sum(terms), digits)
+  sum(terms)
 }
 
 // ∫₀¹ ln(x)/(1+x) dx = -π²/12 (sympy, mpmath.quad at 40 digits:
@@ -685,7 +682,7 @@ function pade(c: list, m: integer, n: integer) {
   let coef = j => c[j + 1] if j >= 0 else 0
   let A = [[coef(m + k - j) for j in 1..n] for k in 1..n]
   let rhs = [-coef(m + k) for k in 1..n]
-  // workaround (CE-3080): linearSolve has the static type `value`, which a spread refuses
+  // workaround (CE-3346): linearSolve has the static type `value`, which a spread refuses
   let solution: list = linearSolve(A, rhs)
   let q = [1, ...solution]
   let p = [sum([q[j + 1] * coef(k - j) for j in 0..min(k, n)]) for k in 0..m]
