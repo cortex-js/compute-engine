@@ -309,6 +309,14 @@
 
 ### Performance
 
+- **Compiled code makes an array of repeated values with no list of its
+  cells** (CE-3228). `ArrayFrom(Repeat(0, n), "integer<0..32767>")` in
+  compiled JavaScript took about 0.3 ms for 1,000 cells and 3 ms for 10,000.
+  It now fills the storage with the value: about 10 µs for any count up to
+  10,000. The interpreter checks a number that a list repeats against the
+  cell type once, so the same construction takes about half the time it
+  took. The values do not change.
+
 - **An integral that is `NaN` outside the domain of its integrand returns
   sooner** (CE-3220). When the quadrature does not converge, the Monte Carlo
   estimate now stops within 64 samples after the first `NaN` sample, and does

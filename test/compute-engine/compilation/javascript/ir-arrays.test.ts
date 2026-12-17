@@ -456,7 +456,11 @@ let g = (x: array<Byte>, i: integer) => x[i]`);
       3,
       [
         'At',
-        ['At', ['ArrayFrom', ['List', ['Random'], 5], "'real'"], ['Range', 1, 2]],
+        [
+          'At',
+          ['ArrayFrom', ['List', ['Random'], 5], "'real'"],
+          ['Range', 1, 2],
+        ],
         'i',
       ],
     ]);
@@ -486,6 +490,40 @@ let g = (n: integer) => do { let z = arrayFrom([1, 2, n], "Byte"); let y = array
     expect(asked[0]).toEqual([3, 1]);
     ce.arrayAllocation = () => false;
     expect(() => compiled(ce, 'f').run(3)).toThrow(/array-allocation-refused/);
+  });
+
+  // CE-3228: the source is a value, so the construction fills the storage
+  // and makes no list of the cells, which took about 0.3 ms for 1,000 cells.
+  test('ArrayFrom of a Repeat fills the storage with no list of the cells', () => {
+    const ce = new ComputeEngine();
+    const program = executeEpsil(
+      ce,
+      'function mk(n: integer) -> integer { let a = arrayFrom(repeat(0, n), "integer<0..32767>"); a[1] = 5; a[1] }'
+    );
+    expect(program.diagnostics.filter((d) => d.severity === 'error')).toEqual(
+      []
+    );
+    const run = compile(ce.box(['mk', 'n']), {
+      to: 'javascript',
+      fallback: false,
+    }).run as (vars: { n: number }) => unknown;
+    const fn = jest.spyOn(ce, '_fn');
+    expect(run({ n: 1000 })).toBe(5);
+    const listed = fn.mock.calls.filter(
+      ([name, ops]) => name === 'List' && ops.length > 1
+    );
+    fn.mockRestore();
+    expect(listed).toEqual([]);
+    expect(interpreted(ce, 'mk', 1000)).toBe(5);
+  });
+
+  test('ArrayFrom of a Repeat of no cells, compiled', () => {
+    const { ce } = engine(
+      `let f = (n: integer) => length(arrayFrom(repeat(7, n), "Byte"))`
+    );
+    const run = compiled(ce, 'f').run;
+    expect([run(0), run(-2), run(3)]).toEqual([0, 0, 3]);
+    expect([0, -2, 3].map((n) => interpreted(ce, 'f', n))).toEqual([0, 0, 3]);
   });
 });
 
@@ -636,7 +674,10 @@ let paint = (i: integer, x: real, y: real) => do { b[i] = if x > y { "red" } els
 
   test('an assignment of a name that holds an array compiles (section 10.7)', () => {
     const { ce } = engine(source);
-    const result = compile(fn(ce, 'd11'), { to: 'javascript', fallback: false });
+    const result = compile(fn(ce, 'd11'), {
+      to: 'javascript',
+      fallback: false,
+    });
     expect(result.assigns).toEqual(['a']);
     expect((result.run as Run)(1, 2)).toBe(0);
     expect(array(ce, 'a')).toBe(array(ce, 'b'));
@@ -1129,11 +1170,14 @@ let b = arrayFrom([4], "integer")`);
         return ce.symbol('Nothing');
       },
     });
-    executeEpsil(ce, `let f = (i: integer) => do {
+    executeEpsil(
+      ce,
+      `let f = (i: integer) => do {
   let before = a[i]
   replaceTable(i)
   (before, a[i])
-}`);
+}`
+    );
     expect(compiled(ce, 'f').run(1)).toEqual([2, 4]);
   });
 
@@ -1147,7 +1191,10 @@ let g = (i: integer) => do { s[i] = -1; s[i] }`);
 
 describe('Local integer arrays', () => {
   function application(program: string, name: string) {
-    const text = readFileSync(`test/epsil/applications/${program}.epsil`, 'utf8');
+    const text = readFileSync(
+      `test/epsil/applications/${program}.epsil`,
+      'utf8'
+    );
     const start = text.indexOf(`function ${name}(`);
     expect(start).toBeGreaterThanOrEqual(0);
     const { ce } = engine(text.slice(start, text.indexOf('\n}', start) + 2));
@@ -1197,7 +1244,10 @@ describe('Local integer arrays', () => {
     const created: Arr[] = [];
     ce.arrayCreated = (a) => void created.push(a);
     const epoch = ce._objectStoreEpoch;
-    expect(run(-4294967297)).toEqual([[0, 1], [0, -4294967296]]);
+    expect(run(-4294967297)).toEqual([
+      [0, 1],
+      [0, -4294967296],
+    ]);
     expect(created).toHaveLength(1);
     expect(created[0]._read(2).re).toBe(-4294967296);
     expect(created[0].version).toBe(1);
@@ -1283,20 +1333,26 @@ let f = (i: integer) => invert(px[i]).r
   });
 });
 
-test.each([true, false])('array identity is checked across engines with entryChecks=%s', (entryChecks) => {
-  const ce = new ComputeEngine();
-  executeEpsil(ce, `let put = (a: array<integer<0..255>>, x: integer) => do {
+test.each([true, false])(
+  'array identity is checked across engines with entryChecks=%s',
+  (entryChecks) => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `let put = (a: array<integer<0..255>>, x: integer) => do {
     a[1] = x
     a[1]
-  }`);
-  const run = compile(ce.box('put').evaluate(), {
-    fallback: false,
-    entryChecks,
-  }).run as Run;
-  const other = new ComputeEngine();
-  const cells = new Uint8Array([9]);
-  expect(() => run(other.array(cells), 5)).toThrow(/object-foreign-engine/);
-  expect(cells[0]).toBe(9);
-  const local = ce.array(new Uint8Array([9]));
-  expect(run(local, 5)).toBe(5);
-});
+  }`
+    );
+    const run = compile(ce.box('put').evaluate(), {
+      fallback: false,
+      entryChecks,
+    }).run as Run;
+    const other = new ComputeEngine();
+    const cells = new Uint8Array([9]);
+    expect(() => run(other.array(cells), 5)).toThrow(/object-foreign-engine/);
+    expect(cells[0]).toBe(9);
+    const local = ce.array(new Uint8Array([9]));
+    expect(run(local, 5)).toBe(5);
+  }
+);
