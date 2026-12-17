@@ -73,14 +73,12 @@ describe('a local named by the result of a call or a block', () => {
     expect(run(`${src}\nlet t = 1\nf(5)(1)`)).toBe('26');
   });
 
-  // Replacing the reads and not the write would give the old value of the
-  // local once the branch is taken.
   test.each([
-    ['an assignment', 'k = k + 1', /Assign\(k, k \+ 1\)/],
-    ['a compound assignment', 'k += 1', /AddTo\(k, 1\)/],
-  ])('a result that writes a local with %s keeps it', (_, write, form) => {
+    ['an assignment', 'k = k + 1'],
+    ['a compound assignment', 'k += 1'],
+  ])('a deferred write to a local with %s is rejected', (_, write) => {
     const src = `function f(a) { let k = a; if t > 0 { do { ${write}; k } } else { 0 } }`;
-    expect(run(`${src}\nf(2)`)).toMatch(form);
+    expect(run(`${src}\nf(2)`)).toBe('Error(ErrorCode("incompatible-type", "boolean"), 0 < t)');
   });
 
   test.each([
@@ -90,7 +88,7 @@ describe('a local named by the result of a call or a block', () => {
     ],
     ['a call of a closure that writes it', ['Block', ['c'], 'k']],
     ['a closure that writes it, applied', ['Block', ['Apply', 'c'], 'k']],
-  ])('a result that writes a local with %s keeps it', (_, branch) => {
+  ])('a deferred write to a local with %s is rejected', (_, branch) => {
     const ce = new ComputeEngine();
     ce.declare('C', 'boolean');
     const r = ce
@@ -107,7 +105,7 @@ describe('a local named by the result of a call or a block', () => {
         ['If', 'C', branch as any, 0],
       ])
       .evaluate();
-    expect(r.toString()).toMatch(/\n\s*k\n/);
+    expect(r.operator).toBe('Error');
   });
 
   test.each([

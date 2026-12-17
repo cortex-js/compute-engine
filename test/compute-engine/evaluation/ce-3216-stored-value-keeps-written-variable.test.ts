@@ -1,12 +1,3 @@
-/**
- * CE-3216: a value that the engine cannot decide yet (an `If` whose condition
- * reads a free name), stored in a variable, keeps the name of a variable at
- * each read that a write of it by the value can precede. Replacing the read
- * with the value the variable holds at the store, and not the write, gave the
- * old value once the branch was taken. The other reads are still replaced
- * (`snapshotRunVariables`). A write by a function that the value calls is
- * not followed (CE-3307).
- */
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil';
 
@@ -17,44 +8,67 @@ function run(src: string): { ce: ComputeEngine; value: any } {
   return { ce, value: result.value };
 }
 
-describe('a stored value that writes a variable keeps its name', () => {
+describe('CE-3216: only pure branches can wait for a condition', () => {
   test.each([
-    [
-      'an assignment, then a read',
-      'let n = 0\nlet y = if m > 0 { n = 7; n } else { 0 }\ny',
-      '["If",["Less",0,"m"],["Block",["Assign","n",7],"n"],["Block",0]]',
-      '7',
-    ],
-    [
-      'a compound assignment keeps its target',
-      'let n = 0\nlet y = if m > 0 { n += 7; n } else { 0 }\ny',
-      '["If",["Less",0,"m"],["Block",["AddTo","n",7],"n"],["Block",0]]',
-      '7',
-    ],
-    [
-      'a variable that is not written is still replaced',
-      'let n = 0\nlet k = 4\nlet y = if m > 0 { n = 7; n + k } else { k }\ny',
-      '["If",["Less",0,"m"],["Block",["Assign","n",7],["Add","n",4]],["Block",4]]',
-      '11',
-    ],
-    [
-      'the other branch reads the value at the store',
-      'let n = 0\nlet y = if m > 0 { n = 7; n + 1 } else { n }\ny',
-      '["If",["Less",0,"m"],["Block",["Assign","n",7],["Add","n",1]],["Block",0]]',
-      '8',
-    ],
-    [
-      'the value of an assignment reads the value at the store',
-      'let n = 1\nlet y = if m > 0 { n = n + 1; n } else { 0 }\ny',
-      '["If",["Less",0,"m"],["Block",["Assign","n",2],"n"],["Block",0]]',
-      '2',
-    ],
-    [
-      'a loop reads the name before and after its write',
-      'let n = 0\nlet y = if m > 0 { while n < 3 { n = n + 1 }; n } else { 0 }\ny',
-      '["If",["Less",0,"m"],["Block",["Loop",["Block",["If",["Not",["Less","n",3]],["Break"]],["Block",["Assign","n",["Add","n",1]]]]],"n"],["Block",0]]',
-      '3',
-    ],
+    'let n = 0\nlet y = if m > 0 { n = 7; n } else { 0 }\ny',
+    'let n = 0\nlet y = if m > 0 { n += 7; n } else { 0 }\ny',
+    'let n = 0\nlet k = 4\nlet y = if m > 0 { n = 7; n + k } else { k }\ny',
+    'let n = 0\nlet y = if m > 0 { n = 7; n + 1 } else { n }\ny',
+    'let n = 1\nlet y = if m > 0 { n = n + 1; n } else { 0 }\ny',
+    'let n = 0\nlet y = if m > 0 { while n < 3 { n = n + 1 }; n } else { 0 }\ny',
+    'let n = 0\nlet k = 2\nlet y = if m > 0 { match k {\n 1 => { n = 7; n }\n _ => n\n} } else { 0 }\nn = 100\ny',
+    'let L = [0, 0]\nlet k = 1\nlet y = if m > 0 { L[k] += 7; L } else { 0 }\nk = 2\ny',
+    'let g = () => 1\nlet f = () => 2\nfunction reset() scope { f = g; 0 }\nf = () => { reset(); 5 }\nlet y = if m > 0 { f() } else { 0 }\nf = () => 9\ny',
+    'let n = 0\nfunction w(a) scope { n = 7; a }\nlet y = if m > 0 { w(n) } else { 0 }\nn = 100\ny',
+    'let n = 0\nlet c = () => { n = 7; 0 }\nlet y = if m > 0 { [n, c()] } else { 0 }\nn = 100\ny',
+    'function f() { let n = 0; let y = if m > 0 { n = 7; n } else { 0 }; y }\nf()',
+    'let n = 0\nlet c = () => { n = 7; 0 }\nlet y = if m > 0 { c(); n } else { 0 }\ny',
+    'let n = 1\nlet y = if m > 0 { if n < 0 { n = 7 }; n } else { 0 }\nn = 100\ny',
+    'function f() {\n  let n = 0\n  if m > 0 { n = 7; n } else { 0 }\n}\nf()',
+    'let n = 2\nlet s = 0\nlet y = if m > 0 { for i in 1..n { s = s + i; n = 0 }; s } else { 0 }\nn = 100\ny',
+    'let n = 0\nlet y = if m > 0 { do { n = 7; true } && n == 7 } else { false }\ny',
+    'let L = [1, 2, 3]\nlet k = 2\nlet y = if m > 0 { L[k] = 9; L[2] } else { 0 }\nk = 3\ny',
+    'let y = if m > 0 { random() } else { 0 }\ny',
+    'let y = if m > 0 { 1 } else { print(3) }\ny',
+  ])('rejects an effect before storage in %s', (src) => {
+    const ce = new ComputeEngine();
+    const result = executeEpsil(ce, src);
+    expect(result.value.toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "boolean"), 0 < m)'
+    );
+    ce.assign('m', 5);
+    expect(result.value.evaluate().operator).toBe('Error');
+  });
+
+  test.each([
+    ['If', 'C', ['Assign', 'n', 7]],
+    ['If', 'C', 1, ['Random']],
+    ['If', 'C', ['mystery', ['Random']], 0],
+    ['If', 'C', ['Block', ['mystery', 1], ['Assign', 'n', 7]], 0],
+    ['Which', 'C', 1, 'True', ['Assign', 'n', 7]],
+    ['Which', 'C', 1, ['Less', ['Random'], 0.5], 2],
+  ])('checks the deferred operands of %s', async (...ops) => {
+    const ce = new ComputeEngine();
+    ce.declare('C', 'boolean');
+    ce.assign('n', 0);
+    const expr = ce.box(ops as any);
+    expect(expr.evaluate().operator).toBe('Error');
+    expect((await expr.evaluateAsync()).operator).toBe('Error');
+    expect(ce.symbol('n').evaluate().toString()).toBe('0');
+  });
+
+  test.each([
+    ['let m = 1\nlet n = 0\nlet y = if m > 0 { n = 7; n } else { 0 }\ny', '7'],
+    ['let m = 0\nlet n = 0\nlet y = if m > 0 { n += 7; n } else { 0 }\nn', '0'],
+    ['let y = if m > 0 { let n = 1; n += 2; n } else { 0 }\ny', '3'],
+    ['let y = if m > 0 { mystery(2) } else { 0 }\ny', 'mystery(2)'],
+  ])('evaluates %s', (src, expected) => {
+    const { ce, value } = run(src);
+    ce.assign('m', 5);
+    expect(value.evaluate().toString()).toBe(expected);
+  });
+
+  test.each([
     [
       'a function literal that is not called writes nothing',
       'let n = 0\nlet y = if m > 0 { [() => { n = 7; 0 }, n] } else { 0 }\nn = 100\ny',
@@ -68,58 +82,15 @@ describe('a stored value that writes a variable keeps its name', () => {
       '[() => {\n    Assign(n, 7);\n     0\n},0]',
     ],
     [
-      'a case of a match does not see the write of another case',
-      'let n = 0\nlet k = 2\nlet y = if m > 0 { match k {\n 1 => { n = 7; n }\n _ => n\n} } else { 0 }\nn = 100\ny',
-      '["If",["Less",0,"m"],["Block",["Match",2,["MatchCase",1,["Block",["Assign","n",7],"n"]],["MatchCase","_",0]]],["Block",0]]',
-      '0',
-    ],
-    [
       'a local of a called function is not a write of the caller',
       'function sq(x) { let r = x * x; r }\nlet r = 2\nlet y = if m > 0 { sq(3) + r } else { 0 }\nr = 100\ny',
       '["If",["Less",0,"m"],["Block",["Add",2,["sq",3]]],["Block",0]]',
       '11',
-    ],
-    [
-      'the index of an element target reads the value at the store',
-      'let L = [0, 0]\nlet k = 1\nlet y = if m > 0 { L[k] += 7; L } else { 0 }\nk = 2\ny',
-      '["If",["Less",0,"m"],["Block",["AddTo",["At","L",1],7],"L"],["Block",0]]',
-      '[7,0]',
-    ],
-    [
-      'a function that writes the head of its own call keeps the function',
-      'let g = () => 1\nlet f = () => 2\nfunction reset() scope { f = g; 0 }\nf = () => { reset(); 5 }\nlet y = if m > 0 { f() } else { 0 }\nf = () => 9\ny',
-      '["If",["Less",0,"m"],["Block",["Apply",["Function",["Block",["reset"],5]]]],["Block",0]]',
-      '5',
-    ],
-    [
-      'an argument is read before the called function writes it',
-      'let n = 0\nfunction w(a) scope { n = 7; a }\nlet y = if m > 0 { w(n) } else { 0 }\nn = 100\ny',
-      '["If",["Less",0,"m"],["Block",["w",0]],["Block",0]]',
-      '0',
-    ],
-    [
-      'an element is read before a later element writes it',
-      'let n = 0\nlet c = () => { n = 7; 0 }\nlet y = if m > 0 { [n, c()] } else { 0 }\nn = 100\ny',
-      '["If",["Less",0,"m"],["Block",["List",0,["Apply",["Function",["Block",["Assign","n",7],0]]]]],["Block",0]]',
-      '[0,0]',
-    ],
-  ])('%s', (_, src, form, after) => {
+    ],  ])('%s', (_, src, form, after) => {
     const { ce, value } = run(src);
     expect(JSON.stringify(value.json)).toBe(form);
     ce.assign('m', 5);
     expect(value.evaluate().toString()).toBe(after);
-  });
-
-  // After the call, the local `n` has no binding, and the read is an error,
-  // as for the same `If` as the last statement (CE-1330, CE-3305): never the
-  // old value `0`.
-  test('a local of a call keeps its name', () => {
-    const { value } = run(
-      'function f() {\n  let n = 0\n  let y = if m > 0 { n = 7; n } else { 0 }\n  y\n}\nf()'
-    );
-    expect(JSON.stringify(value.json)).toBe(
-      '["If",["Less",0,"m"],["Block",["Assign","n",7],"n"],["Block",0]]'
-    );
   });
 
   test('a local of a called function is not a write of a local of the caller', () => {
@@ -147,9 +118,9 @@ describe('a stored value that writes a variable keeps its name', () => {
       '["If","C",["Block",["Hold",["Assign","n",7]],0],0]',
     ],
     [
-      'a released write runs, and the read after it keeps its name',
+      'a released write cannot be deferred',
       ['Block', ['ReleaseHold', ['Hold', ['Assign', 'n', 7]]], 'n'],
-      '["If","C",["Block",["ReleaseHold",["Hold",["Assign","n",7]]],"n"],0]',
+      'Error',
     ],
   ])('%s', (_, branch, form) => {
     const ce = new ComputeEngine();
@@ -163,7 +134,26 @@ describe('a stored value that writes a variable keeps its name', () => {
         'y',
       ])
       .evaluate();
-    expect(JSON.stringify(r.json)).toBe(form);
+    if (form === 'Error') expect(r.operator).toBe('Error');
+    else expect(JSON.stringify(r.json)).toBe(form);
+  });
+
+  test('a local update and a quotation can wait together', () => {
+    const { ce, value } = run(
+      'let y = if m > 0 { let k = 0; k += 1; Hold(print(k)) } else { 0 }\ny'
+    );
+    expect(value.operator).toBe('If');
+    ce.assign('m', 1);
+    expect(value.evaluate().operator).toBe('Hold');
+  });
+
+  test('Which ignores clauses after a default and arms of false guards', () => {
+    const ce = new ComputeEngine();
+    ce.declare('C', 'boolean');
+    const expr = ce.box([
+      'Which', 'C', 1, 'False', ['Random'], 'True', 2, 'True', ['Random'],
+    ]);
+    expect(expr.evaluate().operator).toBe('Which');
   });
 
   test('an index read after a write in an earlier index keeps its name', () => {
@@ -189,7 +179,7 @@ describe('a stored value that writes a variable keeps its name', () => {
     );
   });
 
-  test('a function definition writes no variable of its argument', () => {
+  test('a function definition cannot be deferred', () => {
     const ce = new ComputeEngine();
     ce.declare('C', 'boolean');
     const r = ce
@@ -211,9 +201,7 @@ describe('a stored value that writes a variable keeps its name', () => {
         'y',
       ])
       .evaluate();
-    expect(JSON.stringify(r.json)).toBe(
-      '["If","C",["Block",["Assign",["f","x"],9],3],0]'
-    );
+    expect(r.operator).toBe('Error');
   });
 
   test('the index of a sequence definition is not a read', () => {

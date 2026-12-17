@@ -545,6 +545,28 @@ Implementation status: the convention is enforced across the binder operators
 `JacobianMatrix`), and `HoldValues` is implemented. The complete binding and
 scope contract is in [`docs/SCOPING-MODEL.md`](./docs/SCOPING-MODEL.md).
 
+### Symbolic conditionals and effects
+
+A symbolic conditional represents a value. Algebra can duplicate it, combine
+two occurrences or discard it. Those operations must never schedule a write,
+repeat an output or change the number of random draws.
+
+Evaluate the guard first. A decided `If` or `Which` runs just the selected arm,
+which may have effects. When a scalar guard remains undecided, check the
+work that would be deferred, including later reachable guards of `Which`.
+A known impure effect gives an `incompatible-type` error at the guard
+(expected `boolean`) before any branch runs. This applies equally to a
+stored value, an operand and a function result. Epsil also requires a
+decision for a discarded `if` statement.
+
+Use the [type system's effects](docs/EFFECTS-MODEL.md) and its confinement
+inference (`hasDeferredEffect()`). The branch is the boundary. It may update
+a temporary it declares, even in a loop. A parameter or local of the
+enclosing function is outside that boundary. An unresolved mathematical
+head alone may stay symbolic, but cannot hide a known effect in its arguments.
+Producing a function or quoting code with `Hold` does not run its body.
+Use an explicit function to delay a computation that has effects.
+
 ## Type system
 
 `src/common/type/` is a self-contained type system used to describe and check

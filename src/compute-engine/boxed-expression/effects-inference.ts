@@ -51,6 +51,9 @@ import { scopeActivationTemplate } from './ambient-chain.js';
 import { reduceType, typesOverlap } from '../../common/type/reduce.js';
 import { parseType } from '../../common/type/parse.js';
 import {
+  computedEffectsInclude,
+  isPureComputedEffects,
+  isPureEffectSet,
   effectSetToString,
   hasDeclaredEffectLabel,
   isCoFiniteEffects,
@@ -82,6 +85,7 @@ import {
   waitingMemberDispatcher,
 } from './definition-guards.js';
 import {
+  effectsOf,
   cellStoreLabels,
   homeValueType,
   effectiveDischarge,
@@ -2304,6 +2308,9 @@ function isGenericSignature(t: FunctionSignature): boolean {
 
 /** Mutable accumulator of the walk. */
 interface WalkState {
+  /** A conditional asks about known effects of running a branch now.
+   * Signature inference also counts unknown heads and quoted code. */
+  deferredBranch?: boolean;
   effects: EffectSet | undefined;
   readsRandomFrame: boolean;
   draws: boolean;
@@ -2425,6 +2432,33 @@ export function inferFunctionLiteralEffects(
   // `normalizeStatedEffectSet`, `common/type/effects.ts`).
   state.effects = normalizeEffectSet(state.effects);
   return state;
+}
+
+/**
+ * Can evaluating this operand of an undecided conditional have an
+ * observable effect? The runtime set includes writes to temporaries. For
+ * a possible scope effect, use the same confinement frontier as a body
+ * without parameters. Only declarations inside the operand can confine
+ * a write. An unknown mathematical head leaves its arguments visible.
+ */
+export function hasDeferredEffect(arm: Expression): boolean {
+  const effects = effectsOf(arm);
+  if (isPureComputedEffects(effects)) return false;
+  if (effects !== 'any' && !computedEffectsInclude(effects, 'scope'))
+    return true;
+  const state: WalkState = {
+    deferredBranch: true,
+    effects: undefined,
+    readsRandomFrame: false,
+    draws: false,
+    unresolvedHead: false,
+    escapingWrite: false,
+    consultsRegistry: false,
+  };
+  const ce = arm.engine;
+  const body = isFunction(arm, 'Block') ? arm : ce._fn('Block', [arm]);
+  walkLiteral(ce, ce._fn('Function', [body]), state, undefined, 0, new Set());
+  return !isPureEffectSet(state.effects);
 }
 
 /**
@@ -3641,6 +3675,22 @@ class Walker {
     // LATENT set rather than the body directly inherited that: `Map` reported
     // impure for a body `Comprehension` reported pure.
     const def = operatorDefinitionOf(this.ce, head);
+    if (this.state.deferredBranch) {
+      if (def?.holdClass === 'quote') return;
+      if (def?.holdClass === 'release') {
+        // A binding can lead back to this release. Only the runtime
+        // effects walk follows it, with its cycle guard. An inline quote
+        // can contain declarations whose writes the walk here confines.
+        for (const op of expr.ops) {
+          if (isSymbol(op)) {
+            if (!isPureComputedEffects(effectsOf(expr))) this.state.effects = 'any';
+          } else if (isFunction(op) && op.operatorDefinition?.holdClass === 'quote') {
+            for (const content of op.ops) this.visit(content, ctx);
+          } else this.visit(op, ctx);
+        }
+        return;
+      }
+    }
     const discharges = def?.lazy ? def.discharges : undefined;
     if (discharges === undefined) {
       for (const op of expr.ops) this.visit(op, ctx);
@@ -3696,6 +3746,7 @@ class Walker {
     } else {
       const entryGen = this.localLiteralsGen;
       inner = {
+        deferredBranch: outer.deferredBranch,
         effects: undefined,
         readsRandomFrame: false,
         draws: false,
@@ -4133,7 +4184,7 @@ class Walker {
         // Dependency order, ruled (v5): an unresolved named head infers
         // `{any}` — sound; the cost is caching for forward references. An
         // explicit annotation over such a walk installs as a TRUSTED contract.
-        this.state.effects = 'any';
+        if (!this.state.deferredBranch) this.state.effects = 'any';
         this.state.unresolvedHead = true;
         return;
       }
@@ -4539,6 +4590,7 @@ class Walker {
     depth: number
   ): void {
     const inner: WalkState = {
+      deferredBranch: this.state.deferredBranch,
       effects: undefined,
       readsRandomFrame: false,
       draws: false,

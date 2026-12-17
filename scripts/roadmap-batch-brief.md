@@ -95,7 +95,10 @@ is still going without the lock competes with the next holder.
    probes gave one, with the message
    `{{ID}}: no longer reproduces at <full HEAD hash>`, and report
    `not reproduced`, with the probe output.
-3. The fix commit removes the issue: delete `issues/{{ID}}.md` in the main
+   Keep every witness program of the issue exactly as written, with the value
+   that the issue expects: steps 6 and 8 run them again.
+3. The fix commit removes the issue, but only when every witness gives the
+   expected value (step 8): delete `issues/{{ID}}.md` in the main
    tree, or, for `source: tycho`, run `issues.mjs set {{ID}} state fixed` and
    `set {{ID}} fixed-in <full HEAD hash>` (Tycho deletes the file when the
    fix verifies), because the web app tells whether a fix is released only
@@ -134,11 +137,20 @@ is still going without the lock competes with the next holder.
    worktree: the test files of the change, the test files that contain a
    fragment of emitted code that the change alters, and `npx oxlint` on the
    changed source files.
+   Run each witness of the issue exactly as written, to its last step (the
+   value after a later `assign`, not only the stored form). One test holds the
+   witness as written and checks the value that the issue expects, because a
+   test of a simpler form, or of an intermediate form, passes while the witness
+   still fails.
 7. Review the change as the protocol §5.2 chooses for its risk. A change to
    the logic of `src/` of more than about five lines gets a dual review: a
    new test file does not replace it, because the reviewers look for the
    cases that the tests do not hold. Use the `review-files` skill on the
    changed files in the worktree.
+   Give each reviewer the witness as written, the expected value and the value
+   that you measured, and ask first whether the change makes the witness give
+   the expected value, because a reviewer who gets only your description of the
+   fix checks the fix against that description.
    After round three, fix and test its findings and list the unreviewed
    fixes in the report, because `~/.claude/review-common/PIPELINE.md`
    step 8a caps the review at three rounds even for a high finding.
@@ -154,7 +166,20 @@ is still going without the lock competes with the next holder.
    formatter pass rewrites the other sessions' entries too: wrap your own
    lines of it by hand. Then run
    in the main tree the targeted tests again and `npm run test:core`, and
-   `npm run check:deps` when imports changed. Do not run the full suite
+   `npm run check:deps` when imports changed. Run each witness of the issue
+   once more there, exactly as written. When one does not give the expected
+   value (an error in place of a wrong value is not the expected value), the
+   issue stays, also when the change is an improvement that you commit: do not
+   delete it and do not move the rest to a new issue, because a new issue gets
+   a new priority and the closed one reads as fixed. Write in its body what the
+   commit fixed and what remains, run `issues.mjs set {{ID}} state open`, say
+   in the `CHANGELOG.md` item which case is not fixed, and report
+   `{{ID}} reopened`. One exception: a witness program that has another cause
+   than the others can become an issue of its own, with the priority of
+   {{ID}} or a higher one, and the `Witness:` line of the report names it. When
+   you think that the expected value of the issue is wrong, that is a question
+   for the board (`needs-decision`, below).
+   Do not run the full suite
    (`npm test`): the runner of the batch runs it once for each group of
    committed items, in a session of its own that also fixes its failures,
    because a full run for each item took about 10 minutes under the box lock
@@ -224,6 +249,7 @@ Technical English:
 Result: committed <full hash> | investigated | not reproduced | taken | waits for user | stopped
 Item: {{ID}}
 Summary: <two to four sentences: the cause and the fix, or why you stopped>
+Witness: <for each witness as written: the value before, the value that the issue expects, the value now in the main tree>
 Checks run: <each command and its result>
 Checks not run: <each one and why>
 Review: <dual | one reviewer | own reading>, <rounds>, <findings fixed>

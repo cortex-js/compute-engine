@@ -232,12 +232,7 @@ import {
   presentedValueType,
 } from './boxed-expression/effects-inference.js';
 import { isTestedAtRead } from './boxed-expression/store-admission.js';
-import {
-  effectsOf,
-  operatorDefinitionOf,
-  publicEffects,
-  shallowApplicationEffects,
-} from './boxed-expression/effects-of.js';
+import { effectsOf } from './boxed-expression/effects-of.js';
 import { readsOtherBindings } from './boxed-expression/names-read.js';
 import { isOperatorDef } from './boxed-expression/definition-guards.js';
 import { releaseKeptEagerSourceValues } from './boxed-expression/eager-source-values.js';
@@ -4659,7 +4654,7 @@ export function evaluateStatements(
           : program
             ? evaluate()
             : op.evaluate(i === last ? lastStatementOptions : undefined);
-      result = undecidedStatementIf(ce, ops, i, result, program) ?? result;
+      result = undecidedStatementIf(ce, ops, i, result) ?? result;
       // A statement can make a collection over the allocation limit of the
       // run with no check after it (the last act of a handler): the
       // statement, not the next one, gets the error (`AllocationBudget`).
@@ -4757,128 +4752,6 @@ function statementCheckValue(
   return check(op, i, result);
 }
 
-/** The effect labels of a call that changes a state or makes an output
- * (`callHasEffect()`). A read (`time`, `random`, `fs_read`) is not one of
- * them, nor `any`, the unknown effects of a call of a name with no
- * definition. */
-const OUTPUT_EFFECTS: ReadonlySet<string> = new Set([
-  'console',
-  'fs_write',
-  'network',
-  'scope',
-  'state',
-]);
-
-/**
- * True when the branch `arm` of an `If` is run for its effect
- * (`undecidedStatementIf()`): it writes a variable that outlives the
- * statement list that the `If` ends (`writesOuterVariable()`), it holds a
- * jump (`Return`, or a `Break` or a `Continue` outside a loop of the
- * branch), or it holds a call with an effect of `OUTPUT_EFFECTS` (a `print`,
- * a function that changes a variable outside it). `locals` are the
- * variables that die with that statement list (`listLocals()`): a write to
- * one of them (`{ k = k + 1; k }`, with `let k` in the function body that
- * the `If` ends) is not an effect.
- */
-function branchRunsForEffect(
-  arm: Expression,
-  locals: ReadonlySet<string>
-): boolean {
-  return (
-    writesOuterVariable(arm, locals) ||
-    hasJump(arm, false) ||
-    callHasEffect(arm)
-  );
-}
-
-/** The parameter names of a function, keyed by the statements of its body
- * (`makeLambda()`). A list of statements that is found here is the body of
- * a function activation, and a parameter dies with the activation. */
-const FUNCTION_BODY_PARAMETERS = new WeakMap<
-  ReadonlyArray<Expression>,
-  ReadonlyArray<string>
->();
-
-/** Record that `ops` are the statements of the body of a function with the
- * parameters `names` (`listLocals()`). */
-function noteFunctionBodyParameters(
-  ops: ReadonlyArray<Expression>,
-  names: ReadonlyArray<string>
-): void {
-  if (!FUNCTION_BODY_PARAMETERS.has(ops))
-    FUNCTION_BODY_PARAMETERS.set(ops, names);
-}
-
-/** The names that the `Declare` statements of the list `ops` declare. A
- * `Block` hoists its declarations to its own statements, so the names
- * declared by a block are the names of its direct `Declare` statements. */
-function declaredNames(ops: ReadonlyArray<Expression>): string[] {
-  const names: string[] = [];
-  for (const op of ops)
-    if (isFunction(op, 'Declare') && op.nops > 0)
-      names.push(...tuplePatternNames(op.ops[0]));
-  return names;
-}
-
-/**
- * The variables that die with the list of statements `ops`: the names that
- * the list declares, and, when the list is the body of a function
- * (`FUNCTION_BODY_PARAMETERS`), the parameters of the activation. The
- * variables of a `Program` outlive each of its statements, so a program has
- * none. A loop body, a `do` block and a branch are lists of their own: a
- * variable of the function that holds them is not one of their locals.
- */
-function listLocals(
-  ops: ReadonlyArray<Expression>,
-  program: boolean
-): ReadonlySet<string> {
-  if (program) return new Set();
-  return new Set([
-    ...declaredNames(ops),
-    ...(FUNCTION_BODY_PARAMETERS.get(ops) ?? []),
-  ]);
-}
-
-/**
- * True when `x` assigns or stores into a variable that is not in `locals`
- * and that no block of the branch around the write declares: the target of
- * an `Assign` or an `AddTo` (a symbol, the leaves of a destructuring
- * pattern, or the root of an element or a field, `a[1]`, `a.f`). A target
- * of another shape is a write to an outer variable. The body of a function
- * literal is not read: it runs when the function is called.
- */
-function writesOuterVariable(
-  x: Expression,
-  locals: ReadonlySet<string>
-): boolean {
-  if (!isFunction(x)) return false;
-  const h = x.operator;
-  if (h === 'Function') return false;
-  let inner = locals;
-  if (h === 'Block') {
-    const declared = declaredNames(x.ops);
-    if (declared.length > 0) inner = new Set([...locals, ...declared]);
-  }
-  if (h === 'Assign' || h === 'AddTo') {
-    const names = writtenRootNames(x.op1);
-    if (names === undefined || names.some((name) => !inner.has(name)))
-      return true;
-  }
-  return x.ops.some((op) => writesOuterVariable(op, inner));
-}
-
-/** The names of the variables that a write to the target `target` changes:
- * a symbol, the leaves of a destructuring pattern, or the root of an
- * element or a field (`At(a, 1)`, `Field(a, "f")`). `undefined` for a
- * target of another shape. */
-function writtenRootNames(target: Expression): string[] | undefined {
-  if (isSymbol(target)) return [target.symbol];
-  if (isFunction(target, 'Tuple')) return tuplePatternNames(target);
-  if (isFunction(target) && target.nops > 0)
-    return writtenRootNames(target.ops[0]);
-  return undefined;
-}
-
 function hasJump(x: Expression, inLoop: boolean): boolean {
   if (!isFunction(x)) return false;
   const h = x.operator;
@@ -4890,45 +4763,6 @@ function hasJump(x: Expression, inLoop: boolean): boolean {
 }
 
 /**
- * True when `x` holds a call with an effect of `OUTPUT_EFFECTS`. Each node is
- * judged by what it does itself (`shallowApplicationEffects()`: the effects
- * of its operator or of the function it calls, and the latent effects of a
- * function that it invokes, such as the callback of a `Map`), and its
- * operands are walked. The effects of a node also hold those of its
- * operands, and so the `scope` effect of each assignment in them, also of
- * a local: an assignment is judged by `writesOuterVariable()`, so its own
- * effect is not read here. A function literal is not walked: its effects
- * are the latent effects of the call that invokes it. The operand of a
- * `Hold` is not evaluated, so it is not walked. A `ReleaseHold` of a `Hold`
- * evaluates the content, which is walked; for another operand (a constant
- * that holds one), the effects of the node say what the content does.
- */
-function callHasEffect(x: Expression): boolean {
-  if (!isFunction(x)) return false;
-  const h = x.operator;
-  if (h === 'Function') return false;
-  const isOutput = (effects: typeof x.effects): boolean =>
-    Array.isArray(effects) && effects.some((e) => OUTPUT_EFFECTS.has(e));
-  const isQuote = (e: Expression): boolean =>
-    isFunction(e) && operatorDefinitionOf(e)?.holdClass === 'quote';
-  if (isQuote(x)) return false;
-  if (operatorDefinitionOf(x)?.holdClass === 'release')
-    return x.ops.some((op) =>
-      isFunction(op) && isQuote(op)
-        ? op.ops.some(callHasEffect)
-        : isOutput(x.effects)
-    );
-  if (
-    h !== 'Assign' &&
-    h !== 'AddTo' &&
-    h !== 'Declare' &&
-    isOutput(publicEffects(shallowApplicationEffects(x)))
-  )
-    return true;
-  return x.ops.some(callHasEffect);
-}
-
-/**
  * The `incompatible-type` error (a `boolean` expected, at the condition)
  * when the statement `ops[i]` of a list of statements is an `If` from source
  * (it has `sourceOffsets`: Epsil) used as a statement, and its value
@@ -4936,14 +4770,8 @@ function callHasEffect(x: Expression): boolean {
  * `else if` chain, is neither `True` nor `False`. Otherwise `undefined`.
  *
  * The `If` is a statement when its value is discarded (it is not the last
- * statement), or when it is the last statement and a branch is run for its
- * effect (`branchRunsForEffect()`) on the variables that outlive the list
- * (`listLocals()`, with `program` for the statements of a `Program`): a
- * held `If` would run neither branch and say nothing, as the guard of a
- * `while` would (`whileGuardResult()`, `library/control-structures.ts`).
- * An `If` used as a value (an operand, an initializer, a returned value,
- * the last statement with branches that are values) stays symbolic. User
- * decision 2026-12-15, CE-3078.
+ * statement), or when a branch would transfer control out of the list.
+ * The evaluator checks effects for all uses, including initializers.
  *
  * The `If` of the chain whose condition is undecided is the one whose
  * branches the held value keeps: `evaluateIf()` rebuilds the held `If`
@@ -4953,8 +4781,7 @@ function undecidedStatementIf(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   i: number,
-  result: Expression,
-  program: boolean
+  result: Expression
 ): Expression | undefined {
   const op = ops[i];
   if (!isFunction(result, 'If') || op.sourceOffsets === undefined)
@@ -4987,9 +4814,7 @@ function undecidedStatementIf(
   }
   if (cond === undefined) return undefined;
   if (i === ops.length - 1) {
-    const locals = listLocals(ops, program);
-    if (!stmt.ops.slice(1).some((arm) => branchRunsForEffect(arm, locals)))
-      return undefined;
+    if (!heldOps.slice(1).some((arm) => hasJump(arm, false))) return undefined;
   }
   return withErrorFrames(ce.typeError('boolean', undefined, cond), frames);
 }
@@ -5391,7 +5216,7 @@ export async function evaluateStatementsAsync(
             : evaluate()
         )
       );
-      result = undecidedStatementIf(ce, ops, i, result, program) ?? result;
+      result = undecidedStatementIf(ce, ops, i, result) ?? result;
       // As on the synchronous route: the statement gets the error of a
       // collection that it made over the allocation limit as its last act.
       // After the `await`, the frame on the engine is the frame outside the
@@ -5852,17 +5677,9 @@ export function resolveEscapingLambda(
  *   `b`. The index of an element target is a read: `AddTo(At(L, k), 7)`
  *   stores the value of `k`.
  * - A variable with no value, and any other symbol (a global, a constant).
- * - A variable read where an assignment of it in the value can come first
- *   (`namesWrittenBy()`): with `m` free,
- *   `let y = if m > 0 { n = 7; n } else { n }` stores
- *   `If(0 < m, Block(Assign(n, 7), n), <value of n>)`. Replacing the read
- *   after the write would give the old value of `n` once the branch is
- *   taken. An operator evaluates its operands in order, so a write comes
- *   before the later operands only (the branches of an `If` after its
- *   condition only, the value of a storing operator before its write); a
- *   loop (`REPEATING_OPERATORS`, an operator with an index) keeps a name
- *   that it writes in all its operands, because it evaluates a read again
- *   after the write.
+ * - A read after a write in explicitly held code. In
+ *   `Hold(Block(Assign(n, 7), n))`, releasing the hold must read the new
+ *   value of `n`. An undecided conditional cannot defer such a write.
  * - A symbol bound to a constant definition that is not the binding of its
  *   name in the current scope: the library `Pi` in a result that the engine
  *   built (`Sum(1/n², n, 1, ∞)` is `π²/6`) inside a block whose local is
@@ -6036,18 +5853,9 @@ export function snapshotRunVariables(
       return new Set(shadowed ? [...shadowed, ...here] : here);
     };
     const ops = e.ops;
-    // A variable that a write can precede in operand `i` keeps its name
-    // there: with `If(c, Block(Assign(n, 7), n), 0)`, replacing the read of
-    // `n` and not the write gives the old value of `n` once the branch is
-    // taken. An operator of `IN_ORDER_OPERATORS` evaluates each operand at
-    // most once, in order, so a write precedes only the later operands; so
-    // does a storing operator (its value before its write), an operator that
-    // is not lazy and the call of a variable (all their operands before the
-    // function runs). A loop (`REPEATING_OPERATORS`) can evaluate an operand
-    // again after a write, so every name it writes keeps its name in each
-    // operand. Any other lazy operator can run one operand and not another
-    // (`Which`, `Match`): a write in one operand precedes no read of
-    // another, and the reads copy the value at the store.
+    // Explicitly held code can still run later. An ordered operand sees
+    // writes in earlier operands, a loop can see a previous iteration,
+    // and independent alternatives do not see each other's writes.
     const def = e.operatorDefinition;
     const order =
       IN_ORDER_OPERATORS.has(e.operator) ||
@@ -6763,8 +6571,7 @@ function holdsStore(expr: Expression): boolean {
  * Not followed: a function that the expression calls (`c()`, `helper(x)`,
  * `Map(c, L)`). Which variable such a function writes depends on its scope,
  * not on its name, so the reads after the call copy the value at the store,
- * as they did before CE-3216 (CE-3307). The results are memoized for the
- * life of the function.
+ * even in held code. Memoize each expression for this snapshot.
  */
 function namesWrittenBy(): (expr: Expression) => ReadonlySet<string> {
   const memo = new Map<Expression, ReadonlySet<string>>();
@@ -13144,8 +12951,6 @@ function makeLambda(
     if (bound.error !== undefined) return bound.error;
     const leaves = bound.leaves;
     const paramNames = leaves.map((l) => l.name);
-    // A parameter dies with the activation (`undecidedStatementIf()`).
-    noteFunctionBodyParameters(bodyFn.ops, paramNames);
     const parameterValues = new Map<BoxedValueDefinition, Expression>();
     for (const leaf of leaves)
       // Arguments were validated in step 4b, so a strict-mode typed binding

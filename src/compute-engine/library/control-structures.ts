@@ -38,6 +38,7 @@ import {
   resolveEscapingLambda,
   resultOverRunLocals,
 } from '../function-utils.js';
+import { hasDeferredEffect } from '../boxed-expression/effects-inference.js';
 import type { CallbackSupply } from '../boxed-expression/callback-arity.js';
 import {
   canonicalCallbackOperand,
@@ -796,7 +797,7 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
 
     If: {
       description:
-        '`If(c, e1, e2)` evaluates to `e1` when `c` is `True` and to `e2` otherwise; without `e2` it is the absent value of the domain of `e1` when `c` is `False`: `NaN` for a number, `Missing` otherwise, as for a restriction `e1\\{c\\}`, which parses to `If(c, e1)`. Only the selected expression is evaluated.\n' +
+        '`If(c, e1, e2)` evaluates to `e1` when `c` is `True` and to `e2` otherwise; without `e2` it is the absent value of the domain of `e1` when `c` is `False`: `NaN` for a number, `Missing` otherwise, as for a restriction `e1\\{c\\}`, which parses to `If(c, e1)`. Only the selected expression is evaluated. An undecided scalar condition leaves a pure selection symbolic. If a deferred expression has a known impure effect, evaluation gives an `incompatible-type` error at the condition. A branch can update its own local variables.\n' +
         'When `c` is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position and the value is a list: `If([True, False, True], 1, 0)` is `[1, 0, 1]`, and with `L = [1, 3, 5]`, `If(L < 3, L, 0)` is `[1, 0, 0]`. `If(c, e1, e2)` is `Which(c, e1, True, e2)`: see `Which` for the rules of element-wise selection. A condition that is a scalar selects an arm whole, also when the arm is a list. A branch with an action (an assignment, a `Return`, a `Break` or a `Continue`) needs a boolean condition: a list condition is then an `incompatible-type` error.',
       lazy: true,
       // The condition is a value, the branches are statements.
@@ -1438,7 +1439,7 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
 
     Which: {
       description:
-        '`Which(c1, e1, c2, e2, …)` evaluates to the value of the first `e` whose condition `c` is `True`, and to `Missing` when no condition is `True`. A last clause with the condition `True` is the default. Only the selected expression is evaluated.\n' +
+        '`Which(c1, e1, c2, e2, …)` evaluates to the value of the first `e` whose condition `c` is `True`, and to `Missing` when no condition is `True`. A last clause with the condition `True` is the default. Only the selected expression is evaluated. An undecided scalar condition leaves a pure selection symbolic. If a deferred expression has a known impure effect, evaluation gives an `incompatible-type` error at the condition. A branch can update its own local variables.\n' +
         'Element-wise selection: when a condition is a flat list of booleans (`L < 3` with `L` a list), the selection is made at each position, as `numpy.select` does, and the value is a list. At each position, the first clause whose condition is `True` there gives the value: an expression that is a list gives its element at that position, any other expression gives its own value. With `L = [1, 3, 5]`, `Which(L < 2, 10, L < 4, L, True, 0)` is `[10, 3, 0]`. A selected expression whose type is a list and whose elements cannot be read yet (`foo(L)` with `foo` undeclared) keeps the `Which` symbolic.\n' +
         '  - A condition that is not a list applies to every position.\n' +
         '  - Every expression is a number, a point, or a flat list of numbers or of points with the length of the condition, and all have one kind. A nested list, a list of another length, a string and a list of strings are static errors, as is a condition that is a nested list or holds a `Missing` cell. A relation (a boolean) is accepted.\n' +
@@ -3927,7 +3928,10 @@ function elementwiseResultType(
 /** Evaluate an `If` expression. */
 function evaluateIf(
   ops: ReadonlyArray<Expression>,
-  options: Partial<EvaluateOptions> & { engine: ComputeEngine }
+  options: Partial<EvaluateOptions> & {
+    engine: ComputeEngine;
+    expression?: Expression;
+  }
 ): Expression | undefined {
   const [cond, ifTrue, ifFalse] = ops;
   const engine = options.engine;
@@ -3989,6 +3993,14 @@ function evaluateIf(
     true
   );
   if (actionError !== undefined) return actionError;
+  // Check before a restriction or list distribution can hide the branch.
+  if (
+    !isBroadcastableCollection(evaluated) &&
+    ops.slice(1).some(hasDeferredEffect)
+  ) {
+    const source = isFunction(options.expression) ? options.expression.op1 : cond;
+    return engine.typeError('boolean', undefined, source);
+  }
   // A single-branch `If(c, e)` whose arm is a value is the restriction
   // `e\{c\}`, which the parser reads as this `If` (`evaluateRestriction()`):
   // a list of conditions masks element by element (truncated to the shorter
@@ -4025,7 +4037,7 @@ function evaluateIf(
         ...ops.slice(1).map((x, k) => evaluatedArms[k] ?? x),
       ]);
   }
-  // Every other condition leaves the `If` UNEVALUATED. That covers an
+  // With pure arms, every other condition leaves the `If` UNEVALUATED. That covers an
   // undecided boolean — a relation with free variables (`x = 4` stays
   // symbolic under evaluate()), a symbol with no value — and equally a
   // condition that is not a boolean at all (the number 10, a misspelled
@@ -4360,7 +4372,10 @@ function selectedArmOptions(
 
 function evaluateWhich(
   args: ReadonlyArray<Expression>,
-  options: Partial<EvaluateOptions> & { engine: ComputeEngine }
+  options: Partial<EvaluateOptions> & {
+    engine: ComputeEngine;
+    expression?: Expression;
+  }
 ): Expression | undefined {
   let i = 0;
   while (i < args.length - 1) {
@@ -4436,7 +4451,20 @@ function evaluateWhich(
               .map((x, k) => (k % 2 === 0 ? (evaluatedArms[k / 2] ?? x) : x)),
           ]);
       }
-      // Every other condition leaves the WHOLE `Which` unevaluated: an
+      // Later guards are deferred too. A literal default ends the search.
+      for (let k = i; k < args.length - 1; k += 2) {
+        if (
+          (k > i && hasDeferredEffect(args[k])) ||
+          (sym(args[k]) !== 'False' && hasDeferredEffect(args[k + 1]))
+        ) {
+          const source = isFunction(options.expression)
+            ? options.expression.ops[i]
+            : args[i];
+          return options.engine.typeError('boolean', undefined, source);
+        }
+        if (sym(args[k]) === 'True') break;
+      }
+      // With pure arms, every other condition leaves the WHOLE `Which` unevaluated: an
       // undecided boolean (`x = 4` with a free `x`, which stays symbolic under
       // evaluate()), and equally a condition that is not a boolean at all (a
       // number, a misspelled symbol, a list of numbers). Picking a later

@@ -606,6 +606,21 @@ per-expression, precise channels (generation guards;
 free-symbol/`symbolDeps` tracking); an arrow bit is per-function and
 lossy.
 
+### Effects of a deferred conditional
+
+[Symbolic conditionals](../ARCHITECTURE.md#symbolic-conditionals-and-effects)
+use `hasDeferredEffect()` at evaluation time. The runtime effect set settles
+pure arms and known impurities without `scope`. When confinement matters,
+the inference walk starts at the branch with no parameters. A write to a
+variable declared by the surrounding block therefore escapes, even if the
+block is about to return.
+
+In this walk an unresolved mathematical head contributes no known effect.
+Its arguments still contribute their effects. Quoted syntax contributes
+nothing until released. Ordinary signature inference keeps its conservative
+rules for unresolved calls and quotes. Neither the signature of a function
+nor the runtime effect set of a branch changes as a result of this check.
+
 ## Host capabilities — the `ce.effects` registry
 
 *(v4 decision (e).)* Six labels represent access to host capabilities:
