@@ -243,11 +243,16 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
     // `dictionary` states no key, as `any` (CE-2580).
     const dictionary =
       isDictionaryType(t) || (typeof t === 'object' && t.kind === 'record');
-    if (!list && !dictionary && !isUntyped(t))
+    // A broadcast whose operand has no stated type, as the call of a
+    // function parameter (`a * f(b)`: `list | number | tuple`; CE-3375).
+    const broadcast =
+      typeof t === 'object' && t.kind === 'union' && typesOverlap(t, 'number');
+    const refuse = (): never =>
       decline(
         e,
         `\`N\` of a value of type \`${typeToString(t)}\` (only a number, a string, a boolean, or a list or a tuple of real numbers or of such lists and tuples)`
       );
+    if (!list && !dictionary && !broadcast && !isUntyped(t)) refuse();
     if (cx.interval)
       decline(
         e,
@@ -256,6 +261,17 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
     if (cx.bigint) decline(e, '`N` in the bigint mode');
     const v = cx.value(x, true)!;
     const vt = cx.type(v);
+    // The lowered value settles a broadcast only as one number, whose `N`
+    // is itself as above. A list does not: its static type does not prove
+    // that its elements are real.
+    if (broadcast) {
+      const one =
+        vt.shape.length === 0 &&
+        cx.tuples.get(v) === undefined &&
+        !vt.mayMiss &&
+        ['integer', 'real', 'complex'].includes(vt.lane);
+      return one ? v : refuse();
+    }
     // A value whose `N` is the value itself: a scalar string, boolean,
     // `Nothing` or number, a list or a tuple of numbers of any depth (a
     // list of points, a pair of points; CE-2088), or a record of no

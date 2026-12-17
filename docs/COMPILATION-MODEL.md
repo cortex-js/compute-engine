@@ -4995,6 +4995,9 @@ parameter when every call to that specialization supplies a literal integer
 of at least 15 for `d`. The code keeps the actual argument for other uses
 of `d`. A smaller or unknown precision declines, including on a recursive
 call. A precision of 40 still gives a machine approximation.
+`N(a * f(b), d)` of a function parameter `f` compiles when the function given
+for `f` makes the product one number (`t => ln(t) / (1 + t)`), and declines
+when it makes a list or a tuple (`t => [t, 1]`).
 
 **String constants.** On JavaScript, a program that declines where a string
 of a known value was (a literal, a protocol default, a parameter given such a

@@ -4276,10 +4276,12 @@ program whose last statement is a definition is `Nothing` and declines.
   On JavaScript, `N` of a list or a
   tuple of real numbers, or of lists and tuples of them (a list of points, a
   pair of points, `N(((-2, -2), (t, 2)), 15)`; CE-2088), is `x` too, and so is
-  `N` of a dictionary literal of such values (below, "Records"). Another
-  precision, another operand (`N([t, "a"])`), a number in the interval mode (the
-  enclosure of `x` need not hold the rounded number) and the `bigint` mode
-  decline.
+  `N` of a dictionary literal of such values (below, "Records"). A union that
+  can hold a number, as the broadcast `list | number | tuple` of `a * f(b)` with
+  a function parameter `f`, is `x` when its IR type is one number (CE-3375), and
+  declines when it is a list or a tuple. Another precision, another operand
+  (`N([t, "a"])`), a number in the interval mode (the enclosure of `x` need not
+  hold the rounded number) and the `bigint` mode decline.
 - `MatchesType(x, T)` (`x is T`) is the constant `True` when the static type of
   `x` is a subtype of `T`, `False` when the two types do not overlap
   (`x is string` of `x: real`); otherwise it declines (`x is integer` of

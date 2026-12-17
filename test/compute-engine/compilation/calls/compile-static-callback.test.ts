@@ -306,6 +306,37 @@ function sample(n:integer) { invoke(half,n) }`);
   });
 });
 
+describe('N of a product with a function parameter (CE-3375)', () => {
+  const scaled = 'function scaled(f,a,d:integer) { N(a * f(a), d) }\n';
+
+  test.each([
+    ['t=>1/(1+t)', 0.75],
+    ['t=>t^2', 27],
+    ['t=>sqrt(1+t)', 6],
+  ] as const)('a callback that gives a number: %s', (callback, expected) => {
+    const ce = program(scaled + `function sample(n:integer) { scaled(${callback},n,40) }`);
+    const js = compile(ce.expr(['sample', 'inputN']), { fallback: false });
+    const value = js.run!({ inputN: 3 } as never);
+    expect(value).toBeCloseTo(ce.expr(['sample', 3]).evaluate().re, 12);
+    expect(value).toBeCloseTo(expected, 12);
+  });
+
+  test.each(['t=>[t,1]', 't=>(t,1)', 't=>[sqrt(t-5),1]'])(
+    'a callback that gives a list or a tuple declines: %s',
+    (callback) => {
+      const ce = program(scaled + `function sample(n:integer) { scaled(${callback},n,40) }`);
+      expect(() => compile(ce.expr(['sample', 'inputN']), { fallback: false }))
+        .toThrow(/`N` of a value of type/);
+    }
+  );
+
+  test('an insufficient precision declines', () => {
+    const ce = program(scaled + 'function sample(n:integer) { scaled(t=>1/(1+t),n,4) }');
+    expect(() => compile(ce.expr(['sample', 'inputN']), { fallback: false }))
+      .toThrow(/precision/);
+  });
+});
+
 describe('literal precision at N', () => {
   const digits = 'function digits(x,d:integer) { N(x,d) }\n';
 

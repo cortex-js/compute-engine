@@ -378,6 +378,13 @@
 
 ### Resolved Issues
 
+- **Compiled JavaScript accepts `N` of a product with a function parameter**
+  (CE-3375). With `function scaled(f, a, d: integer) { N(a * f(a), d) }`, the
+  compilation of `scaled(t => 1 / (1 + t), x, 40)` declined, because the type
+  of `a * f(a)` can be a list. It now compiles when the function given for `f`
+  makes the product one number. A function that gives a list or a tuple still
+  declines.
+
 - **`epsil format` keeps the parentheses of a variant on one line when a
   comment ends its line** (CE-3331). In
   `type shape = circle(r: real) // round`, then `  | square(s: real)`, the
