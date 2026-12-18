@@ -3792,26 +3792,8 @@ function lowerOnce(
       }
       case 'Join':
         return lists.joinLists(e, expected);
-      case 'RandomChoice': {
-        // Of the unit interval only: the interpreter's draws are its own
-        // (`_SYS.randomChoice`), `lo + u·(hi − lo)` of each draw `u`.
-        const [d, n] = e.ops;
-        const end = (x: Expression) => (isFunction(x, 'Open') ? x.ops[0] : x);
-        if (
-          e.nops !== 2 ||
-          !isFunction(d, 'Interval') ||
-          d.nops !== 2 ||
-          !isNumber(end(d.ops[0])) ||
-          !end(d.ops[0]).isSame(0) ||
-          !isNumber(end(d.ops[1])) ||
-          !end(d.ops[1]).isSame(1)
-        )
-          decline(e, '`RandomChoice` of another domain than `Interval(0, 1)`');
-        const count = scalar(n);
-        if (!isSubLane(type(count).lane, 'real'))
-          decline(n, 'a count that is not a real number');
-        return region('choice', [count], [], () => [], e)[1];
-      }
+      case 'RandomChoice':
+        return randomChoiceCall(e);
       case 'RandomShuffle': {
         const l = value(e.ops[0])!;
         const t = type(l);
@@ -3829,156 +3811,8 @@ function lowerOnce(
       }
       case 'ReplaceAt':
         return replaceAt(e);
-      case 'At': {
-        // Two scalar indices read a cell even when the rows differ in
-        // length. A collection index selects several elements instead.
-        if (javascript && e.nops === 3) {
-          const m = wholeRows(e.ops[0]);
-          const t = type(m);
-          const g =
-            t.shape.length === 2 && !tuples.has(m) && isSubLane(t.lane, 'real')
-              ? rowsOfMatrix(m)
-              : m;
-          const lane = rowsElements.get(g);
-          if (type(g).lane === 'rows' && lane !== undefined) {
-            const i = value(e.ops[1])!;
-            const j = value(e.ops[2])!;
-            const index = (v: V) =>
-              type(v).shape.length === 0 && isSubLane(type(v).lane, 'real');
-            if (index(i) && index(j)) return cellAt(g, lane, i, j);
-          }
-        }
-        if (e.nops !== 2) decline(e, '`At` with an index for each level');
-        const cell = arrays.rowCell(e);
-        if (cell !== undefined) return cell;
-        // A string is indexed by grapheme cluster, as in Characters(s).
-        if (options.javascript && !bigint && stringOperand(e.ops[0])) {
-          return apply(e, ofOp('text.at'), [
-            characters(e, cx),
-            scalar(e.ops[1]),
-          ]);
-        }
-        // A mutable array: a cell, or the cells at a range or a list of
-        // indexes; an element of a tuple cell (`lower-arrays.ts`).
-        const element = tupleElement(
-          e,
-          e.ops[0],
-          isNumber(e.ops[1]) && e.ops[1].im === 0 ? e.ops[1].re : undefined
-        );
-        if (element !== undefined) return element;
-        const array = arrayBase(e.ops[0]);
-        if (array !== undefined) return arrays.at(e, array);
-        // An element of a list of rows whose lengths can differ (an input
-        // or a parameter of the lane `rows`): `At(At(g, i), j)`, NaN where
-        // an index is out of range of the list or of its row, as `At` of a
-        // number.
-        const outer = e.ops[0];
-        const lane =
-          isFunction(outer, 'At') && outer.ops[0] !== undefined
-            ? rowsLaneOf(outer.ops[0])
-            : undefined;
-        if (
-          lane !== undefined &&
-          isFunction(outer, 'At') &&
-          outer.nops === 2 &&
-          isSymbol(outer.ops[0])
-        ) {
-          const g = wholeRows(outer.ops[0]);
-          if (type(g).lane === 'rows') {
-            const [i, j] = [scalar(outer.ops[1]), scalar(e.ops[1])];
-            if (!isSubLane(type(i).lane, 'real'))
-              decline(outer.ops[1], 'an index that is not a number');
-            if (!isSubLane(type(j).lane, 'real'))
-              decline(e.ops[1], 'an index that is not a number');
-            return cellAt(g, lane, i, j);
-          }
-        }
-        const p = part(
-          e,
-          e.ops[0],
-          isNumber(e.ops[1]) && e.ops[1].im === 0 ? e.ops[1].re : undefined
-        );
-        if (p !== undefined) return p;
-        // A read of a list local written in place: in order with its writes.
-        const owned = isSymbol(e.ops[0]) ? lookup(e.ops[0].symbol) : undefined;
-        if (owned?.binding.role === 'list') {
-          const l = owned.binding.v;
-          const i = scalar(e.ops[1]);
-          if (!isSubLane(type(i).lane, 'real'))
-            decline(e.ops[1], 'an index that is not a number');
-          return b.op(
-            type(l).lane === 'boolean' ? 'getatu' : 'getat',
-            [l, i],
-            elementType(type(l))
-          );
-        }
-        if (
-          isNumber(e.ops[1]) &&
-          e.ops[1].isInteger &&
-          Number.isSafeInteger(e.ops[1].re)
-        ) {
-          const selected = readMap(e, e.ops[1].re);
-          if (selected !== undefined) return selected;
-        }
-        // An element of an `Iterate`: the elements up to the index.
-        if (lists.isIterate(e.ops[0])) {
-          const i = scalar(e.ops[1]);
-          return at(e, lists.iterateTo(e, e.ops[0], i), i);
-        }
-        const effects = b.effects;
-        // A row of a `Chunk` or a `Partition` whose rows can have different
-        // lengths (`lists.chunks()`): at a constant index in range of a
-        // constant count only. Of an input or a parameter of the lane
-        // `rows`, also at another index (`row()`), where `Length` of the
-        // row is NaN out of range (`rowLengths`).
-        const rows = lists.chunks(listOperand(e.ops[0]));
-        if (rows !== undefined && typeof rows !== 'number')
-          return readRow(e, rows);
-        const l = rows ?? value(listOperand(e.ops[0]))!;
-        const i = value(e.ops[1])!;
-        const t = type(l);
-        // A list of indexes into a list of numbers: the list of the `At` of
-        // each index, as the interpreter's.
-        const flat = (v: V) => type(v).shape.length === 1 && !tuples.has(v);
-        // A boolean mask over a list of numbers or of points: a filter up to
-        // the shorter of the two lengths. The interpreter reads a lazy base
-        // at the kept positions only, so an effect declines.
-        const points = tuples.get(l) === 1 && t.shape.length === 2;
-        if (
-          flat(i) &&
-          type(i).lane === 'boolean' &&
-          (flat(l) || points) &&
-          isSubLane(t.lane, 'real')
-        ) {
-          if (b.effects > effects)
-            decline(e, 'a mask or a base of a mask with an effect');
-          return lists.mask(e, l, i);
-        }
-        // Of a list of points, each `At` is the point or a point of NaN
-        // (`at()`), as `Map(k ↦ At(P, k), I)` is. A list of booleans
-        // declines: an index out of range would put `undefined` in it.
-        if (
-          flat(i) &&
-          (flat(l) || points) &&
-          isSubLane(t.lane, 'real') &&
-          isSubLane(type(i).lane, 'real')
-        )
-          return lists.over(
-            e,
-            lists.listSource(i),
-            '',
-            (x) => at(e, l, x),
-            false,
-            e
-          );
-        if (type(i).shape.length > 0)
-          decline(e.ops[1], 'a list where a scalar is required');
-        if (constant(i) === undefined && isSubLane(type(i).lane, 'real')) {
-          const pairs = lists.pairRows(e, l);
-          if (pairs) return readRow(e, pairs, i);
-        }
-        return at(e, l, i);
-      }
+      case 'At':
+        return atCall(e);
       // `First(L)` is `At(L, 1)`, `Second` and `Third` the indices 2 and 3,
       // `Last` the index -1: the interpreter's value of those reads, also
       // of a tuple, and the absent value of `At` out of range (`Missing` of
@@ -4258,67 +4092,8 @@ function lowerOnce(
           tol === undefined ? stated! : b.constant(tol, 'real'),
         ]);
       }
-      case 'Length': {
-        // The count of the cells of an array.
-        const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
-        if (array !== undefined) return arrays.length(e, array);
-        // Of a tuple input read part by part (`tupleParts()`): the number
-        // of its parts, which its type states (CE-2573).
-        const whole = e.nops === 1 ? e.ops[0] : undefined;
-        const tuple = isSymbol(whole) ? partsOwner(whole) : undefined;
-        if (
-          tuple?.binding.role === 'input' &&
-          tuple.binding.parts !== undefined
-        )
-          return b.constant(tuple.binding.parts.length, 'integer');
-        // The length of a list local written in place: no write changes it.
-        const owned = isSymbol(e.ops[0]) ? lookup(e.ops[0].symbol) : undefined;
-        if (e.nops === 1 && owned?.binding.role === 'list') {
-          const n = type(owned.binding.v).shape[0];
-          return typeof n === 'number' ? b.constant(n, 'integer') : n.v;
-        }
-        // Of the arguments of a rest parameter, or of `ListFrom` of them
-        // (CE-1971): their number (CE-1652, step 5).
-        const rest =
-          e.nops === 1 &&
-          isFunction(e.ops[0], 'ListFrom') &&
-          e.ops[0].nops === 1 &&
-          isSymbol(e.ops[0].ops[0]) &&
-          isLibrary(e.ops[0])
-            ? lookup(e.ops[0].ops[0].symbol)
-            : owned;
-        if (e.nops === 1 && rest !== undefined) {
-          const t = type(rest.binding.v);
-          if (isRecord(t) && (t.head === 'Tuple' || t.head === 'List'))
-            return b.constant(t.fields!.length, 'integer');
-        }
-        // Of `DeleteAt`, `Rest` or `Most` of them (CE-2082).
-        const kept =
-          e.nops === 1 &&
-          (isFunction(e.ops[0], 'DeleteAt') ||
-            isFunction(e.ops[0], 'Rest') ||
-            isFunction(e.ops[0], 'Most'))
-            ? argumentList(e.ops[0])
-            : undefined;
-        if (kept !== undefined)
-          return b.constant(type(kept).fields!.length, 'integer');
-        // Of a string: the number of its characters.
-        if (e.nops === 1 && stringOperand(e.ops[0])) {
-          const s = scalar(e.ops[0]);
-          if (type(s).lane !== 'string') decline(e, '`Length` of a non-string');
-          return apply(e, ofOp('text.length'), [s]);
-        }
-        // Of a row at an index known at run time: NaN where it is absent.
-        const s = lists.source(listOperand(e.ops[0]), true, true);
-        if (typeof s !== 'number') return rowLengths.get(s.length) ?? s.length;
-        // Read the dictionary once, including effects in its fields.
-        const t = type(s);
-        if (indexedSum(t))
-          return b.op('sum.length', [s], scalarType('integer'));
-        if (isRecord(t) && t.head === 'Dictionary')
-          return b.constant(t.fields!.length, 'integer');
-        decline(e.ops[0], 'a scalar where a list is required');
-      }
+      case 'Length':
+        return lengthCall(e);
       case 'DeleteAt': {
         // Of the `List` of the arguments of a rest parameter (CE-2082);
         // otherwise of a list.
@@ -4477,65 +4252,15 @@ function lowerOnce(
         }
         return records.literal(e, factors, true) ?? tuple(e, factors);
       }
-      case 'Range': {
-        const effects = b.effects;
-        const s = lists.source(e);
-        // A list value of constant operands: the engine's elements, as a
-        // literal list (README, "closedValue()"); a consumer that iterates
-        // a `Range` reads it by `lists.source()` and never comes here. An
-        // operand with no effect and no write is lowered again from the memo
-        // or as a pure copy; at most 4,096 elements in all.
-        const closed =
-          options.fold !== false &&
-          b.effects === effects &&
-          facts(e).writes.size === 0 &&
-          !facts(e).answered &&
-          e.ops.every((x) => constant(value(x)!) !== undefined);
-        const r = closed ? e.evaluate() : undefined;
-        if (
-          r?.isFiniteCollection &&
-          rangeElements + Number(r.count) <= SCALARIZE_LIMIT ** 2
-        ) {
-          rangeElements += Number(r.count);
-          const l = ce.function('ListFrom', [r]).N();
-          if (
-            isFunction(l, 'List') &&
-            l.nops > 0 &&
-            l.ops.every(
-              (x) => isNumber(x) && x.im === 0 && Number.isFinite(x.re)
-            )
-          )
-            return value(l)!;
-        }
-        return lists.built(e, s.length, s.at);
-      }
+      case 'Range':
+        return rangeCall(e);
       // `Repeat(v, n)`: a build of `n` copies of `v`. A pure `v` is lowered
       // once; the interpreter evaluates a `v` that is not pure once per
       // element, in order (none for a count of 0), so such a `v` is the body
       // of the build, as the body of a `Map`. The count is that of
       // `Range(1, n)`: 0 for `n < 1`.
-      case 'Repeat': {
-        if (e.nops !== 2)
-          decline(e, '`Repeat` with no count (an unbounded list)');
-        // The count can change a local read by the repeated value.
-        const n = scalar(e.ops[1]);
-        const v = cx.canReuseValue(e.ops[0]) ? value(e.ops[0])! : undefined;
-        if (type(n).lane !== 'integer' && type(n).lane !== 'real')
-          decline(e.ops[1], 'a count of `Repeat` that is not a real number');
-        const [one, c] = [b.constant(1, 'integer'), constant(n)];
-        const length =
-          c !== undefined && Number.isFinite(c)
-            ? b.constant(Math.max(0, Math.floor(c)), 'integer')
-            : apply(e, ofOp('rangecount'), [one, n, one]);
-        return lists.over(
-          e,
-          { length, at: (k) => k },
-          '',
-          v === undefined ? e.ops[0] : () => v!,
-          false,
-          e
-        );
-      }
+      case 'Repeat':
+        return repeatCall(e);
       case 'Map':
         return mapCall(e);
       case 'Sort': {
@@ -4573,57 +4298,8 @@ function lowerOnce(
       // `ListFrom(L)` has the elements of `L`; for a function of the host
       // it is a `List` where `L` can be a lazy collection
       // (`listFromListed()`).
-      case 'ListFrom': {
-        const xs = e.ops[0];
-        if (
-          javascript &&
-          e.nops === 1 &&
-          isFunction(xs, 'SetFrom') &&
-          isLibrary(xs)
-        )
-          return lists.setFrom(xs);
-        const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
-        if (array !== undefined) return arrays.listFrom(e, array);
-        const v = e.nops === 1 ? value(e.ops[0])! : undefined;
-        // The arguments of a rest parameter (a record, `IRType.head`), a
-        // `List` (decision D7 of `docs/plans/2026-11-29-tuple-as-value.md`):
-        // the record itself, which only a function of the host and `At`
-        // read (CE-1652, step 5); of a record of the head `Tuple`, the
-        // `List` of its fields.
-        const t = v === undefined ? undefined : type(v);
-        if (t?.head === 'List' || t?.head === 'Tuple') {
-          // No value has a stated length of 0 (`field()` of
-          // `lower-records.ts`).
-          if (t.fields!.some((f) => f.shape.includes(0)))
-            decline(e, '`ListFrom` of arguments with an empty list');
-          // A field of a carried length (`FieldLength`): no rest record
-          // holds one (`restRecord()` declines a run-time length).
-          if (t.fields!.some((f) => f.shape[0] === 'carried'))
-            decline(
-              e,
-              '`ListFrom` of arguments with a list of a carried length'
-            );
-          if (t.head === 'List') return v;
-          const l = b.list(
-            t.fields!.map((f, k) =>
-              b.op('field', [v!, b.constant(k, 'integer')], {
-                ...fieldValueType(f),
-                constant: undefined,
-              })
-            ),
-            { ...t, head: 'List' }
-          );
-          cx.listed.set(l, listedOf(cx, v!));
-          return l;
-        }
-        if (
-          v === undefined ||
-          tuples.get(v) === 0 ||
-          type(v).shape.length === 0
-        )
-          decline(e, '`ListFrom` of other than one list');
-        return listFromListed(e, v);
-      }
+      case 'ListFrom':
+        return listFromCall(e);
       // `min(max(x, lo), hi)`, the interpreter's: `hi` when `lo > hi`.
       case 'Clamp': {
         if (e.nops !== 3) decline(e, '`Clamp` with other than three operands');
@@ -4767,32 +4443,8 @@ function lowerOnce(
       case 'PDF':
       case 'CDF':
         return distributionApplication(e, want);
-      case 'ND': {
-        // `ND(f, x)` of a function literal of one parameter whose body is a
-        // pure real number: the stencil of `D` with no closed form
-        // (`_SYS.nd`), which the interpreter's `ND` runs too
-        // (`stencilDerivativeAt()`). JavaScript only.
-        const [f, x] = e.ops;
-        if (!options.javascript)
-          decline(e, 'ND on another target than javascript');
-        if (!isFunction(f, 'Function') || e.nops !== 2)
-          decline(
-            e,
-            'ND of a value that is not a function literal of one parameter'
-          );
-        const name = f.nops === 2 ? parameterName(f.ops[1]) : undefined;
-        if (name === undefined)
-          decline(
-            e,
-            'ND of a value that is not a function literal of one parameter'
-          );
-        if (f.ops[0].isPure !== true)
-          decline(e, 'ND of a function with an effect');
-        const point = scalar(x);
-        if (!isSubLane(type(point).lane, 'real'))
-          decline(e, 'the point of a derivative is not real');
-        return numericDerivative(e, point, name, f.ops[0]);
-      }
+      case 'ND':
+        return numericDerivativeCall(e);
       case 'Limit': {
         // A closed limit only: its value at compile time, the interpreter's
         // (`N()`). Another limit declines: the interpreter computes a
@@ -4859,345 +4511,8 @@ function lowerOnce(
           b.constant(0, 'integer'),
           value(e.ops[0])!,
         ]);
-      case 'Apply': {
-        // `Apply(Function(body, p1, …), a1, …)`: the body with each
-        // parameter bound to its argument, each argument evaluated once, in
-        // order, before it. (`Apply(g, x)` of a name is the call `g(x)` in
-        // the canonical form.) `Apply(Derivative(g, n…), a1, …)` is the
-        // application of the function literal of the derivative; with none,
-        // a numerical derivative on JavaScript when the interpreter
-        // uses the same stencil. An `Apply` admitted whole passes the
-        // admission to the body (`passesWhole()`): a list of rows.
-        const wholeValue = passesWhole(e);
-        const [g, ...args] = e.ops;
-        if (isFunction(g, 'Field') && g.nops === 2) {
-          const member = colorMemberCall(g.ops[0], g.ops[1], args);
-          if (member !== undefined) return member;
-        }
-        let f: Expression | undefined = g;
-        // A direct call proved by callbackField(). Read the field once,
-        // then let Apply bind the arguments as for a literal at this site.
-        if (
-          javascript &&
-          isFunction(g, 'Field') &&
-          isSymbol(g.op1) &&
-          isLibrary(g)
-        ) {
-          const r = bound(g.op1.symbol);
-          if (
-            r !== undefined &&
-            type(r).fields?.some((t) => t.engine !== undefined)
-          ) {
-            const k = type(value(g)!).engine;
-            if (k !== undefined) f = engineValues[k];
-          }
-        }
-        if (isFunction(g, 'Derivative')) {
-          const h = g.ops[0];
-          const lit = isSymbol(h) ? userBinding(h as never)?.literal : h;
-          const k = g.ops
-            .slice(1)
-            .reduce((n, o) => n + Math.floor(o.N().re), 0);
-          const large =
-            k >= 3 && lit !== undefined && prefersJetDerivative(lit, k);
-          if (!large)
-            f = closedForm(
-              g,
-              () => derivativeClosedForm('Derivative', g.ops),
-              true
-            );
-          if (f === g || f === undefined) {
-            // Only when the derivative stays whole does N() take the
-            // same stencil (numericDerivativeOfApply). A partial closed
-            // form containing another derivative is not such a case.
-            const name =
-              isFunction(lit, 'Function') && lit.nops === 2
-                ? parameterName(lit.ops[1])
-                : undefined;
-            const order = g.ops[1];
-            if (
-              !options.javascript ||
-              g.nops !== 2 ||
-              !isNumber(order) ||
-              ![1, 2, 3].includes(order.re) ||
-              args.length !== 1 ||
-              name === undefined ||
-              !isFunction(lit, 'Function') ||
-              lit.ops[0].isPure !== true
-            )
-              decline(g, NO_CLOSED_FORM);
-            if (large) {
-              // Never expand a large third derivative. If even the first
-              // differentiation failed, the engine reuses that failure
-              // for higher orders (the nested radical in 7kn7eakzkd).
-              closedForm(g, () => {
-                const first = ce.function('Derivative', [h, ce.One]);
-                if (!first.evaluate().isSame(first) || !g.evaluate().isSame(g))
-                  decline(g, NO_CLOSED_FORM);
-                return undefined;
-              });
-            } else if (!g.evaluate().isSame(g)) decline(g, NO_CLOSED_FORM);
-            const point = scalar(args[0]);
-            if (!isSubLane(type(point).lane, 'real'))
-              decline(e, 'the point of a derivative is not real');
-            // The stencil of the call `f(t)`, not of the body written here:
-            // a call reads the free names of the body where `f` is defined
-            // (a name that this walk binds, a `Sum` index `a`, is not read).
-            // The call holds `h` itself, so its binding is the one the
-            // derivative was admitted for, not the one of a name in scope.
-            const call = ce.function('Apply', [h, ce.symbol(name)]);
-            return numericDerivative(e, point, name, call, order.re);
-          }
-        }
-        // A parameter is a name, or a name with a declared type
-        // (`Typed(H, 'list<real>')`).
-        const names = isFunction(f, 'Function')
-          ? f.ops
-              .slice(1)
-              .map((p) =>
-                isFunction(p, 'Optional') ? '' : (parameterName(p) ?? '')
-              )
-          : [];
-        if (
-          !isFunction(f, 'Function') ||
-          names.length !== args.length ||
-          names.includes('')
-        )
-          decline(
-            e,
-            '`Apply` of a value that is not a function literal of one parameter per argument'
-          );
-        let applied: Fn = f;
-        // The IR type of each typed parameter, from the literal's signature:
-        // a scalar, or a list or a tuple of numbers, or on JavaScript a list
-        // of lists of two lengths not stated (`rowsParameter()`). A union
-        // (`real | list<real>`) is settled by its argument (below); another
-        // type declines. A type that
-        // settles no shape (`settlesNoShape()`: `collection<any> | tuple`,
-        // the type that the document preparation writes for a parameter
-        // read as a point) is no declaration of a shape: the parameter is
-        // one of no stated type,
-        // as the parameter of a user function (`define()`), and its
-        // argument gives the shape (CE-1909).
-        //
-        // A union of shapes that the program states (`real | list<real>`)
-        // is settled on JavaScript by the argument, as at a parameter of a
-        // named function (CE-2544, CE-2876): the static type of the
-        // argument must prove the union, as the interpreter checks the
-        // argument. The literal is boxed again with the parameter declared
-        // `any` (`retypeApplied()`), so that no node of the body has the
-        // static type of the union: the parameter is one of no stated type,
-        // a list argument binds whole, and `v is real` in the body is
-        // decided by the static type of the argument, so the arm not taken
-        // is not lowered. Where the copy is not the same program, the
-        // literal is lowered as written, with the parameter read as one of
-        // no stated type.
-        const statedType = (lit: Fn, i: number): Type | undefined => {
-          const s = lit.type.type;
-          return isFunction(lit.ops[i + 1], 'Typed') &&
-            typeof s === 'object' &&
-            s.kind === 'signature'
-            ? s.args?.[i]?.type
-            : undefined;
-        };
-        const parameterIR = (t: Type) =>
-          tupleOrInputType(t, cx.wide) ??
-          (javascript ? rowsParameter(t, cx.wide) : undefined);
-        const settledUnion = (t: Type | undefined): t is Type =>
-          t !== undefined &&
-          javascript &&
-          !settlesNoShape(t) &&
-          parameterIR(t) === undefined &&
-          isUnionParam(t, true);
-        const unions = names.map((_, i) => {
-          const t = statedType(applied, i);
-          if (!settledUnion(t)) return undefined;
-          // A parameter of such a literal, declared `any`, holds a value of
-          // the static type of its own argument.
-          const own = args[i].valueDefinition;
-          const s = (own && cx.appliedParams.get(own)) ?? args[i].type.type;
-          checkUnionArgument(args[i], 'Apply', names[i], s, t);
-          return s;
-        });
-        if (unions.some((t) => t !== undefined))
-          applied = fns.retypeApplied(e, applied, unions) ?? applied;
-        const sig = applied.type.type;
-        const declared = applied.ops.slice(1).map((p, i) => {
-          if (!isFunction(p, 'Typed')) return undefined;
-          const t = statedType(applied, i);
-          if (t !== undefined && settlesNoShape(t)) return undefined;
-          const ir = t === undefined ? undefined : parameterIR(t);
-          // A proven union (above), of a literal that could not be boxed
-          // again.
-          if (unions[i] !== undefined && settledUnion(t)) return undefined;
-          if (t === undefined || ir === undefined)
-            decline(
-              p,
-              `a parameter of \`Apply\` whose type is not a scalar, a list or a tuple of numbers${t === undefined ? '' : ` (\`${engineTypeToString(t)}\`)`}`,
-              t !== undefined && hasUnsettledShape(t)
-                ? UNSETTLED_SHAPE
-                : undefined
-            );
-          return { ...ir, tuple: tupleAxis(t), t };
-        });
-        // Explicit broadcast maps even when the body reduces or ignores
-        // the parameter, or reads it as a scalar bound or condition. Other
-        // arguments bind whole. With no declared map, a pointwise use of
-        // an untyped parameter permits the same loop as an optimization.
-        const broadcast = literalMappedParameters(sig);
-        const mapsAt = listMapsAt(sig, applied, broadcast);
-        const whole = declared.map((d) => (d?.shape.length ?? 0) > 0);
-        const values = args.map((a, i) => {
-          const d = declared[i];
-          // A parameter of the lane `rows` binds a list of lists of
-          // run-time length whole, as a parameter of a user function does:
-          // of lists of integers, one of lists of integers only.
-          if (d?.lane === 'rows')
-            return fns.checkRows(
-              e,
-              a,
-              fns.rowsArgument(a, d.t),
-              d,
-              `\`${names[i]}\``
-            );
-          // The checks read the argument before it is widened to the lane
-          // of its parameter, so a widening cannot hide a mismatch. `List()`
-          // at a parameter declared a flat list of integers or reals is the
-          // empty list of that lane.
-          const empty = d === undefined ? undefined : emptyListLane(a, d.t);
-          const raw =
-            empty === undefined
-              ? value(d === undefined ? moved(a) : a)!
-              : emptyList(a as Fn, empty);
-          const v = d === undefined ? raw : widen(raw, d.lane);
-          const t = type(raw);
-          // An argument at a list or a tuple parameter must have its
-          // declared shape (the positions of a tuple, a stated length); a
-          // scalar argument, its lane (below).
-          const notDeclared = (at: string) =>
-            decline(
-              a,
-              `an argument of \`Apply\` that is not \`${engineTypeToString(d!.t)}\`${at}, the type of its parameter \`${names[i]}\``
-            );
-          if (d !== undefined && whole[i]) {
-            const n = t.shape[0];
-            const want = parameterType(d, t);
-            // A list parameter (not of tuples) binds a list argument whole,
-            // and the interpreter does not check its elements (a `list<real>`
-            // argument at a `list<integer>` parameter: CE-1483): a list of
-            // reals keeps its own lane, every read gives the interpreter's
-            // number. A tuple argument is an `incompatible-type` error.
-            if (
-              d.tuple === undefined &&
-              !tuples.has(raw) &&
-              n !== undefined &&
-              t.shape.length === d.shape.length &&
-              isSubLane(t.lane, 'real') &&
-              isSubLane(d.lane, 'real') &&
-              isSubType(t, { ...want, lane: t.lane } as IRType, constant)
-            )
-              return isSubLane(t.lane, d.lane) ? v : raw;
-            if (
-              n === undefined ||
-              !fns.matchesParameter(raw, d, want) ||
-              !isSubtype(a.type.type, d.t)
-            )
-              notDeclared('');
-            return v;
-          }
-          // A tuple is one argument even at a broadcastable parameter.
-          const maps =
-            mapsAt(i, false) &&
-            (broadcast === undefined || tuples.get(raw) !== 0);
-          if (d === undefined && t.shape.length > 0 && !maps) {
-            whole[i] = true;
-            return raw;
-          }
-          if (t.shape.length > 0 && !(maps && fns.flatNumericList(raw)))
-            decline(
-              a,
-              'a list or a tuple argument of `Apply` (the interpreter may map the function over it)'
-            );
-          // A typed scalar parameter takes a scalar, or each element of a
-          // list mapped over it, of its lane. The engine type of the
-          // argument need not prove the declared type: an argument value
-          // outside the type of its parameter is unspecified in compiled
-          // code (user decision 2026-11-19, CE-1503; `docs/COMPILATION-MODEL.md`,
-          // "Caveats of compiled code"), so `a: real | signed_infinity | nan`
-          // binds at `p: real` (CE-1498). A value of the real lane binds at
-          // an `integer` parameter with its own lane (an untyped local, of
-          // the engine type `number`, CE-1485): every integer value gives
-          // the interpreter's number (`mode: 'bigint'` has no real value).
-          if (d !== undefined && !isSubLane(t.lane, d.lane)) {
-            if (t.lane === 'real' && d.lane === 'integer') return raw;
-            notDeclared(t.shape.length > 0 ? ' at each element' : '');
-          }
-          return v;
-        });
-        // The arguments are lowered once: their effects run once. Lists of
-        // different lengths are `incompatible-dimensions` for the
-        // interpreter (`applyLiteralMapped()`): of stated lengths, a decline.
-        const sources = values.map((v, i) =>
-          type(v).shape.length > 0 && !whole[i]
-            ? lists.listSource(v)
-            : undefined
-        );
-        // A record callback was defined outside this function. Lower its
-        // arguments in the caller, but hide its locals from the body (a
-        // parameter called Pi must not replace the library constant).
-        const isolated = captures !== undefined || isFunction(g, 'Field');
-        const bind = (frame: Frame, k?: V) => {
-          captures?.forEach((binding, n) => frame.names.set(n, binding));
-          names.forEach((n, i) =>
-            frame.names.set(n, {
-              v: k === undefined ? values[i] : (sources[i]?.at(k) ?? values[i]),
-              role: 'index',
-            })
-          );
-        };
-        const mapped = sources.filter((s) => s !== undefined);
-        if (new Set(mapped.flatMap((s) => constant(s.length) ?? [])).size > 1)
-          decline(e, '`Apply` of lists of different lengths');
-        if (mapped.length > 0) {
-          // The body is an element of the value of `e` (`appliedWhole()`).
-          markApply(e, false);
-          const length =
-            broadcast === undefined
-              ? lists.shortest(e, mapped)
-              : lists.broadcastLength(e, mapped);
-          const cell = (k: V) =>
-            withFrame(
-              true,
-              (frame) => {
-                bind(frame, k);
-                return value(applied.ops[0])!;
-              },
-              isolated
-            );
-          const result = lists.over(
-            e,
-            { length, at: (k) => k },
-            '',
-            cell,
-            false,
-            applied
-          );
-          mappedLists.add(result);
-          return result;
-        }
-        // The value of `e` is the body (`appliedWhole()`).
-        markApply(e, true);
-        return withFrame(
-          false,
-          (frame) => {
-            bind(frame);
-            return wholeValue
-              ? wholeRows(passed(applied.ops[0]))
-              : value(passed(applied.ops[0]), want);
-          },
-          isolated
-        );
-      }
+      case 'Apply':
+        return applyCall(e, want, captures);
       // An order of two strings or two characters (CE-1574): the order of
       // `textOrder()` compared with 0. A character against a string and a
       // chain of three or more decline; an operand that is not text takes
@@ -5452,7 +4767,696 @@ function lowerOnce(
     return v !== undefined && isNumber(v) ? v : undefined;
   };
 
-  // Keep the callback locals off the recursive path of every operand.
+  // The functions from here to `mapCall()` are the cases of `node()` with the
+  // most locals. V8 gives each local of a function a slot in its frame, also
+  // a local of a `case` that does not run, and `node()` has a frame for each
+  // level of a nested expression. So a case with many locals is a function of
+  // its own (`compile-deep-nesting.test.ts`).
+  const lengthCall = (e: Fn): V => {
+    // The count of the cells of an array.
+    const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
+    if (array !== undefined) return arrays.length(e, array);
+    // Of a tuple input read part by part (`tupleParts()`): the number
+    // of its parts, which its type states (CE-2573).
+    const whole = e.nops === 1 ? e.ops[0] : undefined;
+    const tuple = isSymbol(whole) ? partsOwner(whole) : undefined;
+    if (tuple?.binding.role === 'input' && tuple.binding.parts !== undefined)
+      return b.constant(tuple.binding.parts.length, 'integer');
+    // The length of a list local written in place: no write changes it.
+    const owned = isSymbol(e.ops[0]) ? lookup(e.ops[0].symbol) : undefined;
+    if (e.nops === 1 && owned?.binding.role === 'list') {
+      const n = type(owned.binding.v).shape[0];
+      return typeof n === 'number' ? b.constant(n, 'integer') : n.v;
+    }
+    // Of the arguments of a rest parameter, or of `ListFrom` of them
+    // (CE-1971): their number (CE-1652, step 5).
+    const rest =
+      e.nops === 1 &&
+      isFunction(e.ops[0], 'ListFrom') &&
+      e.ops[0].nops === 1 &&
+      isSymbol(e.ops[0].ops[0]) &&
+      isLibrary(e.ops[0])
+        ? lookup(e.ops[0].ops[0].symbol)
+        : owned;
+    if (e.nops === 1 && rest !== undefined) {
+      const t = type(rest.binding.v);
+      if (isRecord(t) && (t.head === 'Tuple' || t.head === 'List'))
+        return b.constant(t.fields!.length, 'integer');
+    }
+    // Of `DeleteAt`, `Rest` or `Most` of them (CE-2082).
+    const kept =
+      e.nops === 1 &&
+      (isFunction(e.ops[0], 'DeleteAt') ||
+        isFunction(e.ops[0], 'Rest') ||
+        isFunction(e.ops[0], 'Most'))
+        ? argumentList(e.ops[0])
+        : undefined;
+    if (kept !== undefined)
+      return b.constant(type(kept).fields!.length, 'integer');
+    // Of a string: the number of its characters.
+    if (e.nops === 1 && stringOperand(e.ops[0])) {
+      const s = scalar(e.ops[0]);
+      if (type(s).lane !== 'string') decline(e, '`Length` of a non-string');
+      return apply(e, ofOp('text.length'), [s]);
+    }
+    // Of a row at an index known at run time: NaN where it is absent.
+    const s = lists.source(listOperand(e.ops[0]), true, true);
+    if (typeof s !== 'number') return rowLengths.get(s.length) ?? s.length;
+    // Read the dictionary once, including effects in its fields.
+    const t = type(s);
+    if (indexedSum(t)) return b.op('sum.length', [s], scalarType('integer'));
+    if (isRecord(t) && t.head === 'Dictionary')
+      return b.constant(t.fields!.length, 'integer');
+    decline(e.ops[0], 'a scalar where a list is required');
+  };
+
+  const listFromCall = (e: Fn): V | undefined => {
+    const xs = e.ops[0];
+    if (
+      javascript &&
+      e.nops === 1 &&
+      isFunction(xs, 'SetFrom') &&
+      isLibrary(xs)
+    )
+      return lists.setFrom(xs);
+    const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
+    if (array !== undefined) return arrays.listFrom(e, array);
+    const v = e.nops === 1 ? value(e.ops[0])! : undefined;
+    // The arguments of a rest parameter (a record, `IRType.head`), a
+    // `List` (decision D7 of `docs/plans/2026-11-29-tuple-as-value.md`):
+    // the record itself, which only a function of the host and `At`
+    // read (CE-1652, step 5); of a record of the head `Tuple`, the
+    // `List` of its fields.
+    const t = v === undefined ? undefined : type(v);
+    if (t?.head === 'List' || t?.head === 'Tuple') {
+      // No value has a stated length of 0 (`field()` of
+      // `lower-records.ts`).
+      if (t.fields!.some((f) => f.shape.includes(0)))
+        decline(e, '`ListFrom` of arguments with an empty list');
+      // A field of a carried length (`FieldLength`): no rest record
+      // holds one (`restRecord()` declines a run-time length).
+      if (t.fields!.some((f) => f.shape[0] === 'carried'))
+        decline(e, '`ListFrom` of arguments with a list of a carried length');
+      if (t.head === 'List') return v;
+      const l = b.list(
+        t.fields!.map((f, k) =>
+          b.op('field', [v!, b.constant(k, 'integer')], {
+            ...fieldValueType(f),
+            constant: undefined,
+          })
+        ),
+        { ...t, head: 'List' }
+      );
+      cx.listed.set(l, listedOf(cx, v!));
+      return l;
+    }
+    if (v === undefined || tuples.get(v) === 0 || type(v).shape.length === 0)
+      decline(e, '`ListFrom` of other than one list');
+    return listFromListed(e, v);
+  };
+
+  const rangeCall = (e: Fn): V => {
+    const effects = b.effects;
+    const s = lists.source(e);
+    // A list value of constant operands: the engine's elements, as a
+    // literal list (README, "closedValue()"); a consumer that iterates
+    // a `Range` reads it by `lists.source()` and never comes here. An
+    // operand with no effect and no write is lowered again from the memo
+    // or as a pure copy; at most 4,096 elements in all.
+    const closed =
+      options.fold !== false &&
+      b.effects === effects &&
+      facts(e).writes.size === 0 &&
+      !facts(e).answered &&
+      e.ops.every((x) => constant(value(x)!) !== undefined);
+    const r = closed ? e.evaluate() : undefined;
+    if (
+      r?.isFiniteCollection &&
+      rangeElements + Number(r.count) <= SCALARIZE_LIMIT ** 2
+    ) {
+      rangeElements += Number(r.count);
+      const l = ce.function('ListFrom', [r]).N();
+      if (
+        isFunction(l, 'List') &&
+        l.nops > 0 &&
+        l.ops.every((x) => isNumber(x) && x.im === 0 && Number.isFinite(x.re))
+      )
+        return value(l)!;
+    }
+    return lists.built(e, s.length, s.at);
+  };
+
+  const repeatCall = (e: Fn): V => {
+    if (e.nops !== 2) decline(e, '`Repeat` with no count (an unbounded list)');
+    // The count can change a local read by the repeated value.
+    const n = scalar(e.ops[1]);
+    const v = cx.canReuseValue(e.ops[0]) ? value(e.ops[0])! : undefined;
+    if (type(n).lane !== 'integer' && type(n).lane !== 'real')
+      decline(e.ops[1], 'a count of `Repeat` that is not a real number');
+    const [one, c] = [b.constant(1, 'integer'), constant(n)];
+    const length =
+      c !== undefined && Number.isFinite(c)
+        ? b.constant(Math.max(0, Math.floor(c)), 'integer')
+        : apply(e, ofOp('rangecount'), [one, n, one]);
+    return lists.over(
+      e,
+      { length, at: (k) => k },
+      '',
+      v === undefined ? e.ops[0] : () => v!,
+      false,
+      e
+    );
+  };
+
+  const numericDerivativeCall = (e: Fn): V => {
+    // `ND(f, x)` of a function literal of one parameter whose body is a
+    // pure real number: the stencil of `D` with no closed form
+    // (`_SYS.nd`), which the interpreter's `ND` runs too
+    // (`stencilDerivativeAt()`). JavaScript only.
+    const [f, x] = e.ops;
+    if (!options.javascript) decline(e, 'ND on another target than javascript');
+    if (!isFunction(f, 'Function') || e.nops !== 2)
+      decline(
+        e,
+        'ND of a value that is not a function literal of one parameter'
+      );
+    const name = f.nops === 2 ? parameterName(f.ops[1]) : undefined;
+    if (name === undefined)
+      decline(
+        e,
+        'ND of a value that is not a function literal of one parameter'
+      );
+    if (f.ops[0].isPure !== true) decline(e, 'ND of a function with an effect');
+    const point = scalar(x);
+    if (!isSubLane(type(point).lane, 'real'))
+      decline(e, 'the point of a derivative is not real');
+    return numericDerivative(e, point, name, f.ops[0]);
+  };
+
+  const randomChoiceCall = (e: Fn): V => {
+    // Of the unit interval only: the interpreter's draws are its own
+    // (`_SYS.randomChoice`), `lo + u·(hi − lo)` of each draw `u`.
+    const [d, n] = e.ops;
+    const end = (x: Expression) => (isFunction(x, 'Open') ? x.ops[0] : x);
+    if (
+      e.nops !== 2 ||
+      !isFunction(d, 'Interval') ||
+      d.nops !== 2 ||
+      !isNumber(end(d.ops[0])) ||
+      !end(d.ops[0]).isSame(0) ||
+      !isNumber(end(d.ops[1])) ||
+      !end(d.ops[1]).isSame(1)
+    )
+      decline(e, '`RandomChoice` of another domain than `Interval(0, 1)`');
+    const count = scalar(n);
+    if (!isSubLane(type(count).lane, 'real'))
+      decline(n, 'a count that is not a real number');
+    return region('choice', [count], [], () => [], e)[1];
+  };
+
+  const atCall = (e: Fn): V => {
+    // Two scalar indices read a cell even when the rows differ in
+    // length. A collection index selects several elements instead.
+    if (javascript && e.nops === 3) {
+      const m = wholeRows(e.ops[0]);
+      const t = type(m);
+      const g =
+        t.shape.length === 2 && !tuples.has(m) && isSubLane(t.lane, 'real')
+          ? rowsOfMatrix(m)
+          : m;
+      const lane = rowsElements.get(g);
+      if (type(g).lane === 'rows' && lane !== undefined) {
+        const i = value(e.ops[1])!;
+        const j = value(e.ops[2])!;
+        const index = (v: V) =>
+          type(v).shape.length === 0 && isSubLane(type(v).lane, 'real');
+        if (index(i) && index(j)) return cellAt(g, lane, i, j);
+      }
+    }
+    if (e.nops !== 2) decline(e, '`At` with an index for each level');
+    const cell = arrays.rowCell(e);
+    if (cell !== undefined) return cell;
+    // A string is indexed by grapheme cluster, as in Characters(s).
+    if (options.javascript && !bigint && stringOperand(e.ops[0])) {
+      return apply(e, ofOp('text.at'), [characters(e, cx), scalar(e.ops[1])]);
+    }
+    // A mutable array: a cell, or the cells at a range or a list of
+    // indexes; an element of a tuple cell (`lower-arrays.ts`).
+    const element = tupleElement(
+      e,
+      e.ops[0],
+      isNumber(e.ops[1]) && e.ops[1].im === 0 ? e.ops[1].re : undefined
+    );
+    if (element !== undefined) return element;
+    const array = arrayBase(e.ops[0]);
+    if (array !== undefined) return arrays.at(e, array);
+    // An element of a list of rows whose lengths can differ (an input
+    // or a parameter of the lane `rows`): `At(At(g, i), j)`, NaN where
+    // an index is out of range of the list or of its row, as `At` of a
+    // number.
+    const outer = e.ops[0];
+    const lane =
+      isFunction(outer, 'At') && outer.ops[0] !== undefined
+        ? rowsLaneOf(outer.ops[0])
+        : undefined;
+    if (
+      lane !== undefined &&
+      isFunction(outer, 'At') &&
+      outer.nops === 2 &&
+      isSymbol(outer.ops[0])
+    ) {
+      const g = wholeRows(outer.ops[0]);
+      if (type(g).lane === 'rows') {
+        const [i, j] = [scalar(outer.ops[1]), scalar(e.ops[1])];
+        if (!isSubLane(type(i).lane, 'real'))
+          decline(outer.ops[1], 'an index that is not a number');
+        if (!isSubLane(type(j).lane, 'real'))
+          decline(e.ops[1], 'an index that is not a number');
+        return cellAt(g, lane, i, j);
+      }
+    }
+    const p = part(
+      e,
+      e.ops[0],
+      isNumber(e.ops[1]) && e.ops[1].im === 0 ? e.ops[1].re : undefined
+    );
+    if (p !== undefined) return p;
+    // A read of a list local written in place: in order with its writes.
+    const owned = isSymbol(e.ops[0]) ? lookup(e.ops[0].symbol) : undefined;
+    if (owned?.binding.role === 'list') {
+      const l = owned.binding.v;
+      const i = scalar(e.ops[1]);
+      if (!isSubLane(type(i).lane, 'real'))
+        decline(e.ops[1], 'an index that is not a number');
+      return b.op(
+        type(l).lane === 'boolean' ? 'getatu' : 'getat',
+        [l, i],
+        elementType(type(l))
+      );
+    }
+    if (
+      isNumber(e.ops[1]) &&
+      e.ops[1].isInteger &&
+      Number.isSafeInteger(e.ops[1].re)
+    ) {
+      const selected = readMap(e, e.ops[1].re);
+      if (selected !== undefined) return selected;
+    }
+    // An element of an `Iterate`: the elements up to the index.
+    if (lists.isIterate(e.ops[0])) {
+      const i = scalar(e.ops[1]);
+      return at(e, lists.iterateTo(e, e.ops[0], i), i);
+    }
+    const effects = b.effects;
+    // A row of a `Chunk` or a `Partition` whose rows can have different
+    // lengths (`lists.chunks()`): at a constant index in range of a
+    // constant count only. Of an input or a parameter of the lane
+    // `rows`, also at another index (`row()`), where `Length` of the
+    // row is NaN out of range (`rowLengths`).
+    const rows = lists.chunks(listOperand(e.ops[0]));
+    if (rows !== undefined && typeof rows !== 'number') return readRow(e, rows);
+    const l = rows ?? value(listOperand(e.ops[0]))!;
+    const i = value(e.ops[1])!;
+    const t = type(l);
+    // A list of indexes into a list of numbers: the list of the `At` of
+    // each index, as the interpreter's.
+    const flat = (v: V) => type(v).shape.length === 1 && !tuples.has(v);
+    // A boolean mask over a list of numbers or of points: a filter up to
+    // the shorter of the two lengths. The interpreter reads a lazy base
+    // at the kept positions only, so an effect declines.
+    const points = tuples.get(l) === 1 && t.shape.length === 2;
+    if (
+      flat(i) &&
+      type(i).lane === 'boolean' &&
+      (flat(l) || points) &&
+      isSubLane(t.lane, 'real')
+    ) {
+      if (b.effects > effects)
+        decline(e, 'a mask or a base of a mask with an effect');
+      return lists.mask(e, l, i);
+    }
+    // Of a list of points, each `At` is the point or a point of NaN
+    // (`at()`), as `Map(k ↦ At(P, k), I)` is. A list of booleans
+    // declines: an index out of range would put `undefined` in it.
+    if (
+      flat(i) &&
+      (flat(l) || points) &&
+      isSubLane(t.lane, 'real') &&
+      isSubLane(type(i).lane, 'real')
+    )
+      return lists.over(
+        e,
+        lists.listSource(i),
+        '',
+        (x) => at(e, l, x),
+        false,
+        e
+      );
+    if (type(i).shape.length > 0)
+      decline(e.ops[1], 'a list where a scalar is required');
+    if (constant(i) === undefined && isSubLane(type(i).lane, 'real')) {
+      const pairs = lists.pairRows(e, l);
+      if (pairs) return readRow(e, pairs, i);
+    }
+    return at(e, l, i);
+  };
+
+  const applyCall = (
+    e: Fn,
+    want: boolean,
+    captures: Map<string, Binding> | undefined
+  ): V | undefined => {
+    // `Apply(Function(body, p1, …), a1, …)`: the body with each
+    // parameter bound to its argument, each argument evaluated once, in
+    // order, before it. (`Apply(g, x)` of a name is the call `g(x)` in
+    // the canonical form.) `Apply(Derivative(g, n…), a1, …)` is the
+    // application of the function literal of the derivative; with none,
+    // a numerical derivative on JavaScript when the interpreter
+    // uses the same stencil. An `Apply` admitted whole passes the
+    // admission to the body (`passesWhole()`): a list of rows.
+    const wholeValue = passesWhole(e);
+    const [g, ...args] = e.ops;
+    if (isFunction(g, 'Field') && g.nops === 2) {
+      const member = colorMemberCall(g.ops[0], g.ops[1], args);
+      if (member !== undefined) return member;
+    }
+    let f: Expression | undefined = g;
+    // A direct call proved by callbackField(). Read the field once,
+    // then let Apply bind the arguments as for a literal at this site.
+    if (
+      javascript &&
+      isFunction(g, 'Field') &&
+      isSymbol(g.op1) &&
+      isLibrary(g)
+    ) {
+      const r = bound(g.op1.symbol);
+      if (
+        r !== undefined &&
+        type(r).fields?.some((t) => t.engine !== undefined)
+      ) {
+        const k = type(value(g)!).engine;
+        if (k !== undefined) f = engineValues[k];
+      }
+    }
+    if (isFunction(g, 'Derivative')) {
+      const h = g.ops[0];
+      const lit = isSymbol(h) ? userBinding(h as never)?.literal : h;
+      const k = g.ops.slice(1).reduce((n, o) => n + Math.floor(o.N().re), 0);
+      const large = k >= 3 && lit !== undefined && prefersJetDerivative(lit, k);
+      if (!large)
+        f = closedForm(
+          g,
+          () => derivativeClosedForm('Derivative', g.ops),
+          true
+        );
+      if (f === g || f === undefined) {
+        // Only when the derivative stays whole does N() take the
+        // same stencil (numericDerivativeOfApply). A partial closed
+        // form containing another derivative is not such a case.
+        const name =
+          isFunction(lit, 'Function') && lit.nops === 2
+            ? parameterName(lit.ops[1])
+            : undefined;
+        const order = g.ops[1];
+        if (
+          !options.javascript ||
+          g.nops !== 2 ||
+          !isNumber(order) ||
+          ![1, 2, 3].includes(order.re) ||
+          args.length !== 1 ||
+          name === undefined ||
+          !isFunction(lit, 'Function') ||
+          lit.ops[0].isPure !== true
+        )
+          decline(g, NO_CLOSED_FORM);
+        if (large) {
+          // Never expand a large third derivative. If even the first
+          // differentiation failed, the engine reuses that failure
+          // for higher orders (the nested radical in 7kn7eakzkd).
+          closedForm(g, () => {
+            const first = ce.function('Derivative', [h, ce.One]);
+            if (!first.evaluate().isSame(first) || !g.evaluate().isSame(g))
+              decline(g, NO_CLOSED_FORM);
+            return undefined;
+          });
+        } else if (!g.evaluate().isSame(g)) decline(g, NO_CLOSED_FORM);
+        const point = scalar(args[0]);
+        if (!isSubLane(type(point).lane, 'real'))
+          decline(e, 'the point of a derivative is not real');
+        // The stencil of the call `f(t)`, not of the body written here:
+        // a call reads the free names of the body where `f` is defined
+        // (a name that this walk binds, a `Sum` index `a`, is not read).
+        // The call holds `h` itself, so its binding is the one the
+        // derivative was admitted for, not the one of a name in scope.
+        const call = ce.function('Apply', [h, ce.symbol(name)]);
+        return numericDerivative(e, point, name, call, order.re);
+      }
+    }
+    // A parameter is a name, or a name with a declared type
+    // (`Typed(H, 'list<real>')`).
+    const names = isFunction(f, 'Function')
+      ? f.ops
+          .slice(1)
+          .map((p) =>
+            isFunction(p, 'Optional') ? '' : (parameterName(p) ?? '')
+          )
+      : [];
+    if (
+      !isFunction(f, 'Function') ||
+      names.length !== args.length ||
+      names.includes('')
+    )
+      decline(
+        e,
+        '`Apply` of a value that is not a function literal of one parameter per argument'
+      );
+    let applied: Fn = f;
+    // The IR type of each typed parameter, from the literal's signature:
+    // a scalar, or a list or a tuple of numbers, or on JavaScript a list
+    // of lists of two lengths not stated (`rowsParameter()`). A union
+    // (`real | list<real>`) is settled by its argument (below); another
+    // type declines. A type that
+    // settles no shape (`settlesNoShape()`: `collection<any> | tuple`,
+    // the type that the document preparation writes for a parameter
+    // read as a point) is no declaration of a shape: the parameter is
+    // one of no stated type,
+    // as the parameter of a user function (`define()`), and its
+    // argument gives the shape (CE-1909).
+    //
+    // A union of shapes that the program states (`real | list<real>`)
+    // is settled on JavaScript by the argument, as at a parameter of a
+    // named function (CE-2544, CE-2876): the static type of the
+    // argument must prove the union, as the interpreter checks the
+    // argument. The literal is boxed again with the parameter declared
+    // `any` (`retypeApplied()`), so that no node of the body has the
+    // static type of the union: the parameter is one of no stated type,
+    // a list argument binds whole, and `v is real` in the body is
+    // decided by the static type of the argument, so the arm not taken
+    // is not lowered. Where the copy is not the same program, the
+    // literal is lowered as written, with the parameter read as one of
+    // no stated type.
+    const statedType = (lit: Fn, i: number): Type | undefined => {
+      const s = lit.type.type;
+      return isFunction(lit.ops[i + 1], 'Typed') &&
+        typeof s === 'object' &&
+        s.kind === 'signature'
+        ? s.args?.[i]?.type
+        : undefined;
+    };
+    const parameterIR = (t: Type) =>
+      tupleOrInputType(t, cx.wide) ??
+      (javascript ? rowsParameter(t, cx.wide) : undefined);
+    const settledUnion = (t: Type | undefined): t is Type =>
+      t !== undefined &&
+      javascript &&
+      !settlesNoShape(t) &&
+      parameterIR(t) === undefined &&
+      isUnionParam(t, true);
+    const unions = names.map((_, i) => {
+      const t = statedType(applied, i);
+      if (!settledUnion(t)) return undefined;
+      // A parameter of such a literal, declared `any`, holds a value of
+      // the static type of its own argument.
+      const own = args[i].valueDefinition;
+      const s = (own && cx.appliedParams.get(own)) ?? args[i].type.type;
+      checkUnionArgument(args[i], 'Apply', names[i], s, t);
+      return s;
+    });
+    if (unions.some((t) => t !== undefined))
+      applied = fns.retypeApplied(e, applied, unions) ?? applied;
+    const sig = applied.type.type;
+    const declared = applied.ops.slice(1).map((p, i) => {
+      if (!isFunction(p, 'Typed')) return undefined;
+      const t = statedType(applied, i);
+      if (t !== undefined && settlesNoShape(t)) return undefined;
+      const ir = t === undefined ? undefined : parameterIR(t);
+      // A proven union (above), of a literal that could not be boxed
+      // again.
+      if (unions[i] !== undefined && settledUnion(t)) return undefined;
+      if (t === undefined || ir === undefined)
+        decline(
+          p,
+          `a parameter of \`Apply\` whose type is not a scalar, a list or a tuple of numbers${t === undefined ? '' : ` (\`${engineTypeToString(t)}\`)`}`,
+          t !== undefined && hasUnsettledShape(t) ? UNSETTLED_SHAPE : undefined
+        );
+      return { ...ir, tuple: tupleAxis(t), t };
+    });
+    // Explicit broadcast maps even when the body reduces or ignores
+    // the parameter, or reads it as a scalar bound or condition. Other
+    // arguments bind whole. With no declared map, a pointwise use of
+    // an untyped parameter permits the same loop as an optimization.
+    const broadcast = literalMappedParameters(sig);
+    const mapsAt = listMapsAt(sig, applied, broadcast);
+    const whole = declared.map((d) => (d?.shape.length ?? 0) > 0);
+    const values = args.map((a, i) => {
+      const d = declared[i];
+      // A parameter of the lane `rows` binds a list of lists of
+      // run-time length whole, as a parameter of a user function does:
+      // of lists of integers, one of lists of integers only.
+      if (d?.lane === 'rows')
+        return fns.checkRows(
+          e,
+          a,
+          fns.rowsArgument(a, d.t),
+          d,
+          `\`${names[i]}\``
+        );
+      // The checks read the argument before it is widened to the lane
+      // of its parameter, so a widening cannot hide a mismatch. `List()`
+      // at a parameter declared a flat list of integers or reals is the
+      // empty list of that lane.
+      const empty = d === undefined ? undefined : emptyListLane(a, d.t);
+      const raw =
+        empty === undefined
+          ? value(d === undefined ? moved(a) : a)!
+          : emptyList(a as Fn, empty);
+      const v = d === undefined ? raw : widen(raw, d.lane);
+      const t = type(raw);
+      // An argument at a list or a tuple parameter must have its
+      // declared shape (the positions of a tuple, a stated length); a
+      // scalar argument, its lane (below).
+      const notDeclared = (at: string) =>
+        decline(
+          a,
+          `an argument of \`Apply\` that is not \`${engineTypeToString(d!.t)}\`${at}, the type of its parameter \`${names[i]}\``
+        );
+      if (d !== undefined && whole[i]) {
+        const n = t.shape[0];
+        const want = parameterType(d, t);
+        // A list parameter (not of tuples) binds a list argument whole,
+        // and the interpreter does not check its elements (a `list<real>`
+        // argument at a `list<integer>` parameter: CE-1483): a list of
+        // reals keeps its own lane, every read gives the interpreter's
+        // number. A tuple argument is an `incompatible-type` error.
+        if (
+          d.tuple === undefined &&
+          !tuples.has(raw) &&
+          n !== undefined &&
+          t.shape.length === d.shape.length &&
+          isSubLane(t.lane, 'real') &&
+          isSubLane(d.lane, 'real') &&
+          isSubType(t, { ...want, lane: t.lane } as IRType, constant)
+        )
+          return isSubLane(t.lane, d.lane) ? v : raw;
+        if (
+          n === undefined ||
+          !fns.matchesParameter(raw, d, want) ||
+          !isSubtype(a.type.type, d.t)
+        )
+          notDeclared('');
+        return v;
+      }
+      // A tuple is one argument even at a broadcastable parameter.
+      const maps =
+        mapsAt(i, false) && (broadcast === undefined || tuples.get(raw) !== 0);
+      if (d === undefined && t.shape.length > 0 && !maps) {
+        whole[i] = true;
+        return raw;
+      }
+      if (t.shape.length > 0 && !(maps && fns.flatNumericList(raw)))
+        decline(
+          a,
+          'a list or a tuple argument of `Apply` (the interpreter may map the function over it)'
+        );
+      // A typed scalar parameter takes a scalar, or each element of a
+      // list mapped over it, of its lane. The engine type of the
+      // argument need not prove the declared type: an argument value
+      // outside the type of its parameter is unspecified in compiled
+      // code (user decision 2026-11-19, CE-1503; `docs/COMPILATION-MODEL.md`,
+      // "Caveats of compiled code"), so `a: real | signed_infinity | nan`
+      // binds at `p: real` (CE-1498). A value of the real lane binds at
+      // an `integer` parameter with its own lane (an untyped local, of
+      // the engine type `number`, CE-1485): every integer value gives
+      // the interpreter's number (`mode: 'bigint'` has no real value).
+      if (d !== undefined && !isSubLane(t.lane, d.lane)) {
+        if (t.lane === 'real' && d.lane === 'integer') return raw;
+        notDeclared(t.shape.length > 0 ? ' at each element' : '');
+      }
+      return v;
+    });
+    // The arguments are lowered once: their effects run once. Lists of
+    // different lengths are `incompatible-dimensions` for the
+    // interpreter (`applyLiteralMapped()`): of stated lengths, a decline.
+    const sources = values.map((v, i) =>
+      type(v).shape.length > 0 && !whole[i] ? lists.listSource(v) : undefined
+    );
+    // A record callback was defined outside this function. Lower its
+    // arguments in the caller, but hide its locals from the body (a
+    // parameter called Pi must not replace the library constant).
+    const isolated = captures !== undefined || isFunction(g, 'Field');
+    const bind = (frame: Frame, k?: V) => {
+      captures?.forEach((binding, n) => frame.names.set(n, binding));
+      names.forEach((n, i) =>
+        frame.names.set(n, {
+          v: k === undefined ? values[i] : (sources[i]?.at(k) ?? values[i]),
+          role: 'index',
+        })
+      );
+    };
+    const mapped = sources.filter((s) => s !== undefined);
+    if (new Set(mapped.flatMap((s) => constant(s.length) ?? [])).size > 1)
+      decline(e, '`Apply` of lists of different lengths');
+    if (mapped.length > 0) {
+      // The body is an element of the value of `e` (`appliedWhole()`).
+      markApply(e, false);
+      const length =
+        broadcast === undefined
+          ? lists.shortest(e, mapped)
+          : lists.broadcastLength(e, mapped);
+      const cell = (k: V) =>
+        withFrame(
+          true,
+          (frame) => {
+            bind(frame, k);
+            return value(applied.ops[0])!;
+          },
+          isolated
+        );
+      const result = lists.over(
+        e,
+        { length, at: (k) => k },
+        '',
+        cell,
+        false,
+        applied
+      );
+      mappedLists.add(result);
+      return result;
+    }
+    // The value of `e` is the body (`appliedWhole()`).
+    markApply(e, true);
+    return withFrame(
+      false,
+      (frame) => {
+        bind(frame);
+        return wholeValue
+          ? wholeRows(passed(applied.ops[0]))
+          : value(passed(applied.ops[0]), want);
+      },
+      isolated
+    );
+  };
+
   const mapCall = (e: Fn): V => {
     if (e.nops > 2) return lists.mapLists(e);
     if (e.nops !== 2) decline(e, '`Map` with no list');
