@@ -9,6 +9,14 @@
   `1/2 * a * x^2`. With `n = -1`, `∫ x^n dx` called at 1 uses the general form
   `x^(n + 1) / (n + 1)`, so it gives `~oo`.
 
+- **Epsil: the diagnostic for an unclosed extended string holds its closing
+  delimiter** (CE-1578). The argument of the
+  `string-literal-closing-delimiter-expected` diagnostic that `parseEpsil()`
+  gives for `let t = ##"abc` was `##"`, the opening delimiter, and is now
+  `"##`. For `##"""` it is `"""##`. The text of `epsilDiagnosticMessage()` and
+  the fixit are unchanged. A host that reversed the argument must now use it as
+  it is.
+
 ### Resolved Issues
 
 - **`map` over the reversed sorted characters of a string gives its

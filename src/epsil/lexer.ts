@@ -779,7 +779,7 @@ export class Lexer {
     if (!found)
       diagnostics.push([
         'string-literal-closing-delimiter-expected',
-        '#'.repeat(prefixLen) + '"',
+        '"' + '#'.repeat(prefixLen),
       ]);
     return this.makeToken('STRING', start, {
       parts: [value],
@@ -958,8 +958,7 @@ export class Lexer {
    * break rules. Raw strings keep backslashes and braces as written. */
   private scanMultilineString(hashCount = 0): Token {
     const start = this.pos - hashCount;
-    const hashes = '#'.repeat(hashCount);
-    const closing = '"""' + hashes;
+    const closing = '"""' + '#'.repeat(hashCount);
     this.pos += 3; // `"""`
 
     // Anything after the opening `"""` up to the linebreak must be inline
@@ -1043,10 +1042,7 @@ export class Lexer {
       // Unterminated: flush the pending line and report.
       if (text) segments.push(text);
       if (segments.length > 0) lines.push({ segments, continues: false });
-      diagnostics.push([
-        'string-literal-closing-delimiter-expected',
-        hashes + '"""',
-      ]);
+      diagnostics.push(['string-literal-closing-delimiter-expected', closing]);
     }
 
     // Validate the closing indentation and strip it from each nonblank line.

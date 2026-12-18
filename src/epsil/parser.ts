@@ -1168,19 +1168,17 @@ export class Parser {
     // for a multiline string, whose delimiter goes on a line of its own.
     let caret: [number, number] | undefined;
     if (delimiter === '$') caret = [start + 1, end];
-    const multiline = delimiter.endsWith('"""');
+    const multiline = delimiter.startsWith('"""');
     if (multiline || delimiter === '$') {
       while (at > start && /\s/.test(source[at - 1])) at -= 1;
       if (multiline) {
         // After the trailing spaces of the last line of text, which are part
         // of the value.
         while (at < end && (source[at] === ' ' || source[at] === '\t')) at += 1;
-        text = '\n' + [...delimiter].reverse().join('');
+        text = '\n' + delimiter;
       }
     } else {
-      // The lexer names an extended string by its OPENING delimiter (`##"`),
-      // whose reverse is the closing one (`"##`).
-      text = [...delimiter].reverse().join('');
+      // The opening delimiter (`##"`) has the length of the closing one (`"##`).
       const contentStart = start + delimiter.length;
       // The delimiter that closes the last hole is not a bracket that the string
       // ran over.
