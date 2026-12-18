@@ -2917,11 +2917,15 @@ export function functionLowering(
         binding.parameter = definition;
         const arg = e.ops[i];
         if (
-          definition && arg &&
+          definition &&
+          arg &&
           (type(v).lane === 'real' || type(v).lane === 'integer') &&
-          (type(v).shape.length === 0 ? isNumber(arg) :
-            type(v).shape.length === 1 && !cx.tuples.has(v) &&
-            isFunction(arg, 'List') && cx.isLibrary(arg))
+          (type(v).shape.length === 0
+            ? isNumber(arg)
+            : type(v).shape.length === 1 &&
+              !cx.tuples.has(v) &&
+              isFunction(arg, 'List') &&
+              cx.isLibrary(arg))
         )
           binding.search = { argument: arg, used: false };
         if (
@@ -3312,11 +3316,17 @@ export function functionLowering(
         // and leaves its components to the body. Each component can
         // be a vector if all have the same fixed width.
         const vectors =
-          javascript && axis === 1 && t.shape.length === 3 &&
+          javascript &&
+          axis === 1 &&
+          t.shape.length === 3 &&
           typeof t.shape[2] === 'number' &&
-          typeof r === 'object' && r.kind === 'list' &&
-          typeof r.elements === 'object' && r.elements.kind === 'tuple' &&
-          r.elements.elements.every((x) => x.type === 'unknown' || x.type === 'any');
+          typeof r === 'object' &&
+          r.kind === 'list' &&
+          typeof r.elements === 'object' &&
+          r.elements.kind === 'tuple' &&
+          r.elements.elements.every(
+            (x) => x.type === 'unknown' || x.type === 'any'
+          );
         const listed: typeof shaped =
           shaped ??
           (unconstrained && t.shape.length > 0 && axis !== 0 && !recordList
@@ -3327,7 +3337,8 @@ export function functionLowering(
           !(possibleRows && rows !== undefined) &&
           (axis === 0 ||
             (listed.numeric && (axis !== undefined || t.lane === 'boolean')) ||
-            t.shape.length !== (vectors ? 3 : axis === 1 || openMatrix ? 2 : 1) ||
+            t.shape.length !==
+              (vectors ? 3 : axis === 1 || openMatrix ? 2 : 1) ||
             t.shape[1] !== (listed.point ?? t.shape[1]) ||
             (!(
               t.variant &&
@@ -4228,7 +4239,10 @@ export function functionLowering(
       const search = fn.search[i];
       if (search && search.argument !== op) {
         if (search.used && !lists.searchLiteral(op, p.shape.length === 1))
-          decline(op, 'a call without literal double arguments for a numeric search');
+          decline(
+            op,
+            'a call without literal double arguments for a numeric search'
+          );
         if (!search.used) search.argument = undefined;
       }
       values.push(

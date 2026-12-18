@@ -5489,18 +5489,25 @@ function lowerOnce(
       const f = callback.literal;
       const p = f.ops[1];
       if (
-        !isSymbol(p) || !f.op1.isPure || !f.isValid ||
-        f.type.type === 'error' || !isLibrary(f)
+        !isSymbol(p) ||
+        !f.op1.isPure ||
+        !f.isValid ||
+        f.type.type === 'error' ||
+        !isLibrary(f)
       )
         decline(e, 'an impure or invalid function parameter in Map');
       const s = lists.source(moved(xs));
       const element = (x: V) => {
         if (type(x).shape.length !== 0 || !isSubLane(type(x).lane, 'real'))
           decline(e, 'a mapped function parameter requires numeric elements');
-        return withFrame(true, (frame) => {
-          frame.names.set(p.symbol, { v: x, role: 'index' });
-          return value(moved(f.op1))!;
-        }, true);
+        return withFrame(
+          true,
+          (frame) => {
+            frame.names.set(p.symbol, { v: x, role: 'index' });
+            return value(moved(f.op1))!;
+          },
+          true
+        );
       };
       const result = lists.over(e, s, '', element, false, f);
       mappedLists.add(result);
@@ -7646,7 +7653,10 @@ function lowerOnce(
     if (
       (op === 'build' || op === 'filter') &&
       body.yields.some((y) => type(y).lane === 'array') &&
-      !(isFunction(site, 'Comprehension') && isFunction(site.ops[0], 'ArrayFrom'))
+      !(
+        isFunction(site, 'Comprehension') &&
+        isFunction(site.ops[0], 'ArrayFrom')
+      )
     )
       decline(site, 'a build or filter of array references');
     // A build or a filter of records is a list of records (README,
@@ -9038,9 +9048,13 @@ function lowerOnce(
           const binding = frame.names.get(x.symbol);
           if (!binding && x.valueDefinition) {
             const arg = lookup(x.symbol)?.binding;
-            if (arg?.parameter !== x.valueDefinition ||
-                arg.role !== 'index' || type(arg.v).shape.length !== 0 ||
-                !isSubLane(type(arg.v).lane, 'real')) return false;
+            if (
+              arg?.parameter !== x.valueDefinition ||
+              arg.role !== 'index' ||
+              type(arg.v).shape.length !== 0 ||
+              !isSubLane(type(arg.v).lane, 'real')
+            )
+              return false;
             captures.set(x.symbol, arg);
             return true;
           }
@@ -9091,10 +9105,20 @@ function lowerOnce(
     if (isSymbol(x)) return x.symbol !== name;
     if (isDictionary(x)) return x.values.every((v) => onlySetReads(v, name));
     if (!isFunction(x)) return true;
-    if (isFunction(x, 'ListFrom') && x.nops === 1 && isLibrary(x) &&
-        isSymbol(x.op1, name)) return true;
-    if (isFunction(x, 'Element') && x.nops === 2 && isLibrary(x) &&
-        isSymbol(x.op2, name)) return onlySetReads(x.op1, name);
+    if (
+      isFunction(x, 'ListFrom') &&
+      x.nops === 1 &&
+      isLibrary(x) &&
+      isSymbol(x.op1, name)
+    )
+      return true;
+    if (
+      isFunction(x, 'Element') &&
+      x.nops === 2 &&
+      isLibrary(x) &&
+      isSymbol(x.op2, name)
+    )
+      return onlySetReads(x.op1, name);
     return x.operator !== name && x.ops.every((v) => onlySetReads(v, name));
   };
 
@@ -9163,7 +9187,10 @@ function lowerOnce(
           !d ||
           !('value' in d) ||
           x.valueDefinition !== d.value ||
-          !(t.lane === 'array' || (!t.shape.length && isSubLane(t.lane, 'real')))
+          !(
+            t.lane === 'array' ||
+            (!t.shape.length && isSubLane(t.lane, 'real'))
+          )
         )
           return false;
         captures.set(x.symbol, { v: binding.v, role: 'constant' });
@@ -9444,8 +9471,12 @@ function lowerOnce(
             .slice(i + 1)
             .some((x) => facts(x).writes.has(name.symbol));
           if (
-            javascript && !declared && !written && i + 1 < e.nops &&
-            isFunction(value, 'SetFrom') && isLibrary(value) &&
+            javascript &&
+            !declared &&
+            !written &&
+            i + 1 < e.nops &&
+            isFunction(value, 'SetFrom') &&
+            isLibrary(value) &&
             e.ops.slice(i + 1).every((x) => onlySetReads(x, name.symbol))
           ) {
             frame.names.set(name.symbol, {
@@ -9720,9 +9751,12 @@ function lowerOnce(
             // operation proves a list even with an open signature.
             const op = b.defs.get(v)?.op;
             const computedList =
-              ((isFunction(value, 'Apply') || isFunction(value, 'Map')) && mappedLists.has(v)) ||
-              (isFunction(value, 'Apply') && isFunction(value.op1, 'Field') &&
-                op !== undefined && rowOfOp(rows, op)?.row.threads === true);
+              ((isFunction(value, 'Apply') || isFunction(value, 'Map')) &&
+                mappedLists.has(v)) ||
+              (isFunction(value, 'Apply') &&
+                isFunction(value.op1, 'Field') &&
+                op !== undefined &&
+                rowOfOp(rows, op)?.row.threads === true);
             const proof = cx.heldParams.has(v)
               ? type(v).proven
               : isFunction(value)
@@ -9740,7 +9774,12 @@ function lowerOnce(
                 `a list local written whole whose value is of type \`${value.type.toString()}\``
               );
             const owned = wholeLocal(
-              s, v, wholeType, typeName, points, lists.stringSet(v)
+              s,
+              v,
+              wholeType,
+              typeName,
+              points,
+              lists.stringSet(v)
             );
             frame.names.set(name.symbol, owned);
             return void (result = owned.v);
@@ -9960,8 +9999,11 @@ function lowerOnce(
       for (const x of carried) {
         const n = type(x.v).shape[0];
         if (
-          x.whole?.inner.length === 0 && x.whole.tupleLength === undefined &&
-          typeof n === 'number' && n > 0 && vectorWidths.includes(n) &&
+          x.whole?.inner.length === 0 &&
+          x.whole.tupleLength === undefined &&
+          typeof n === 'number' &&
+          n > 0 &&
+          vectorWidths.includes(n) &&
           rowLength(x.v) === undefined &&
           (x.lane === 'real' || x.lane === 'integer')
         )
@@ -9979,7 +10021,10 @@ function lowerOnce(
       const width = widths.get(x);
       if (width !== undefined) {
         if (type(x.v).shape[0] !== width || rowLength(x.v) !== undefined)
-          decline(e, 'a vector whose length changes in a loop of tuples of vectors');
+          decline(
+            e,
+            'a vector whose length changes in a loop of tuples of vectors'
+          );
         return [x.v];
       }
       // The carried length is a new value, which `rowLengths` does not
@@ -10812,7 +10857,12 @@ function lowerOnce(
     records,
     javascript && cx.wide !== 'complex',
     () =>
-      (callbackSites ??= callbackScan(root, userBinding, namedUser, directTests)),
+      (callbackSites ??= callbackScan(
+        root,
+        userBinding,
+        namedUser,
+        directTests
+      )),
     colors,
     options.glsl === true && cx.wide !== 'complex'
   );

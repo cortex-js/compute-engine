@@ -262,11 +262,19 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       if (x === undefined && !isEmptyList(r)) decline(e, 'a write of no value');
       // Characters share the string lane but sort by a different order.
       // A string list built from a set can grow by joining strings to it.
-      if (binding.lane === 'string' && !(
-        isFunction(r, 'ListJoin') && isSymbol(name) &&
-        r.ops.every((part) => isSymbol(part, name.symbol) ||
-          isSubtype(part.type.type, 'list<string>'))
-      )) decline(e, 'a replacement of a string list other than a string join');
+      if (
+        binding.lane === 'string' &&
+        !(
+          isFunction(r, 'ListJoin') &&
+          isSymbol(name) &&
+          r.ops.every(
+            (part) =>
+              isSymbol(part, name.symbol) ||
+              isSubtype(part.type.type, 'list<string>')
+          )
+        )
+      )
+        decline(e, 'a replacement of a string list other than a string join');
       binding.v = fitWhole(e, x, binding.whole, binding.lane!);
       return binding.v;
     }
@@ -994,7 +1002,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         t.lane === 'real' ||
         t.lane === 'integer' ||
         ((t.lane === 'boolean' || (strings && t.lane === 'string')) &&
-          !points && !point)
+          !points &&
+          !point)
       )
     )
       decline(

@@ -429,7 +429,11 @@ function stringListRefusal(p: Program): Refusal | undefined {
   const raw = new Set(p.functions.flatMap((f) => f.body.params.filter(listOf)));
   const index = (r: Region): void =>
     r.body.forEach((i) => {
-      if (i.k === 'op' && (i.op === 'field' || i.op === 'sum.take.list') && listOf(i.out))
+      if (
+        i.k === 'op' &&
+        (i.op === 'field' || i.op === 'sum.take.list') &&
+        listOf(i.out)
+      )
         raw.add(i.out);
       if (i.k === 'region' && i.op === 'text.chars') clusters.add(i.outs[1]);
       if (i.k === 'op' && i.op === 'text.at') {
@@ -490,7 +494,10 @@ function stringListRefusal(p: Program): Refusal | undefined {
       if (
         made.some((v) => p.types[v].shape.length !== 1) ||
         (made.length > 0 &&
-          i.k !== 'list' && i.k !== 'loop' && i.k !== 'call' && i.k !== 'if' &&
+          i.k !== 'list' &&
+          i.k !== 'loop' &&
+          i.k !== 'call' &&
+          i.k !== 'if' &&
           !(i.k === 'op' && (i.op === 'field' || i.op === 'sum.take.list')) &&
           !(i.k === 'region' && TEXT_LIST_MAKERS.includes(i.op)))
       )
