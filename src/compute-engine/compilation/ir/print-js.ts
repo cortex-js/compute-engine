@@ -22,6 +22,7 @@
 
 import type {
   ArrayInterface,
+  ObjectInterface,
   IComputeEngine as ComputeEngine,
   Expression,
 } from '../../global-types.js';
@@ -374,6 +375,10 @@ export const JS: Syntax = deepFreeze({
     // round to an integer).
     'arr.get.bool': '_SYS.arrays.readBoolean($0, $1)',
     'arr.set.bool': '_SYS.arrays.storeBoolean($0, $1, $2)',
+    'obj.new': '_SYS.arrays.objects[$1]($0)',
+    'obj.array': '$0._field($1)',
+    'obj.integer': '$0._field($1).re',
+    'obj.store': '_SYS.arrays.storeField($0, $1, $2)',
     'arr.get.number': '_SYS.arrays.readNumber($0, $1)',
     'arr.set.number': '_SYS.arrays.storeNumber($0, $1, $2)',
     'arr.get.boxed': '_SYS.arrays.readInteger($0, $1)',
@@ -450,6 +455,7 @@ export const JS: Syntax = deepFreeze({
         'text.present',
       ].map((op) => [op, { text: '_present($0, $1)', helpers: ['_present'] }])
     ),
+    'tuple.int': '$0',
     'count.int': { text: '_count($0)', helpers: ['_count'] },
     'listlen': { text: '_listlen($0)', helpers: ['_listlen'] },
     'count.round': 'Math.round($0)',
@@ -1150,6 +1156,22 @@ export function runtimeOf(
     Object.defineProperty(sys, 'arrays', {
       value: Object.freeze({
         refs: Object.freeze([...arrays.refs]),
+        objects: Object.freeze(
+          arrays.objects?.map(({ name, pinned, layout }) =>
+            (values: (Expression | number)[]) => {
+              const slots = new Map<string, Expression>();
+              layout.names.forEach((field, k) => {
+                const x = values[k];
+                slots.set(field, typeof x === 'number' ? ce.number(x) : x);
+              });
+              return ce._object(name, slots, undefined, pinned);
+            }
+          ) ?? []
+        ),
+        storeField(o: ObjectInterface, name: string, x: number) {
+          o._store(name, ce.number(x));
+          return x;
+        },
         // A host that kept the array at creation can replace a cell with
         // an unevaluated expression. Only concrete values can be read.
         readBoolean(a: ArrayInterface, i: number) {

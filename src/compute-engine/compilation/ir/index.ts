@@ -143,6 +143,7 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
       'record',
       'nothing',
       'array',
+      'object',
       'sum',
       'held',
       'variant',
@@ -154,7 +155,7 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
     recursion: true,
     elementwise: true,
     // A list of records is of the lane `record` (README, "Records").
-    scalarLanes: ['rows', 'nothing', 'array'],
+    scalarLanes: ['rows', 'nothing', 'array', 'object'],
     resultOnly: Object.fromEntries(
       ['rows.chunk', 'rows.partition', 'rows.pair'].map((op) => [
         op,
@@ -213,7 +214,7 @@ export function admits(
       return { cause: `${what}: the lane ${t.lane}` };
     if (profile.scalarLanes.includes(t.lane) && t.shape.length > 0)
       return {
-        cause: `${what}: a list of ${t.lane === 'color' ? 'colours' : t.lane === 'string' ? 'strings' : t.lane === 'rows' ? 'lists of rows' : t.lane === 'record' ? 'records' : t.lane === 'nothing' ? 'Nothing' : t.lane === 'array' ? 'arrays' : 'complex numbers'}`,
+        cause: `${what}: a list of ${t.lane === 'color' ? 'colours' : t.lane === 'string' ? 'strings' : t.lane === 'rows' ? 'lists of rows' : t.lane === 'record' ? 'records' : t.lane === 'nothing' ? 'Nothing' : t.lane === 'array' ? 'arrays' : t.lane === 'object' ? 'objects' : 'complex numbers'}`,
       };
     if (
       t.shape.length > profile.rank &&

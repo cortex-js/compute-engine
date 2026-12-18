@@ -1,5 +1,76 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at e0a3bcae2 · Local heaps and shortest paths
+
+The default JavaScript compiler now creates a fresh `MinHeap` for each
+run. The heap helpers see one object through every alias. The keys
+and items keep their array identity. The size is a mutable integer.
+An object supplied by the caller or returned from the entry still
+declines.
+
+The compiler records which components of a numeric tuple were integers
+before widening. This lets `heapPop` return a real key and an integer
+vertex without rounding or changing point indexing, `dot` or `norm`.
+The caller can unpack the distance and predecessor lists because their
+record came from a tuple of the right length. A declaration alone proves
+neither fact.
+
+With fallback disabled and folding both on and off, two runs per
+compilation matched the interpreter and an independent linear scan of
+the frontier for all 40 distances and predecessors on W. The route
+to 40 cost 17 and visited `[1, 13, 24, 40]`. Vertex 36 was unreachable.
+A four-vertex graph exercised a zero-weight edge, a stale queue entry
+and empty rows. The typed wrappers still decline with `adj: list`,
+which leaves the shape of each edge unknown.
+
+### Joint opportunities after local heaps
+
+The [paired audit](#reproduction-and-exceptions) froze all 26 programs
+at e0a3bcae2. Only the compiler changed between runs. The baseline and
+candidate held the box lock separately, with starting loads of
+4.08/8.01/11.11 and 5.40/5.85/6.71.
+
+The sample change before this comparison removed `toBits` and left
+`covers` declining on the three-argument `IntegerString` in both modes.
+These account for the two fewer closed and typed successes since the
+number-array audit. Of the remaining 733 [ledger calls](application-census-2026-12-17.tsv),
+714 retained their argument hashes. At the same ordinals, 14 hashes
+changed in the Monkey interpreter, four in polynomial algebra
+(`orthogonal`, `padd`, `pintegral`, `trim`) and one in sparse matrices
+(the known `CSR` case). Use the refreshed baseline arguments for both
+runs. Neither selected graph input changed.
+
+| Application calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 223 | 225 |
+| Closed declines | 510 | 508 |
+| Typed compilations | 108 | 108 |
+| Automatic matches | 204 | 206 |
+| Skipped comparisons | 13 | 13 |
+| Comparison flags | 6 | 6 |
+
+All 789 calls including 56 excluded check helpers paired by ordinal,
+argument hash, signature and both callee sets. All program logs and
+results agreed, including 1,594 passes and the known chemistry failure
+(CE-3226). The `channel` invocation count varied from 1,886 to 1,913.
+The same six comparisons flagged. No earlier success was lost.
+The two new matches accounted for 74.89 ms of baseline interpreter
+self time. This measures coverage only.
+
+Of the remaining declines, 22 closed and 18 typed diagnostics changed.
+Six closed calls now stop at an object result, 12 at unsupported fields
+and four at other operations. For example, `kruskal` reaches the sort
+comparator and `windowMax` reaches protocol dispatch for `size`.
+
+Links between declines fell from 294 to 290 for the selected calls and
+from 345 to 341 across all invocations. Both lost the link from
+`shortestRoute` to `dijkstra` and the three from `dijkstra` to `minHeap`,
+`heapPush` and `heapPop`. The remaining 215 diagnostic suffixes include
+35 shared by several programs. The largest groups are unsupported
+boxed values (74 calls across 14 programs), function values (29 across
+13), pattern fields (13 across six) and dynamic dictionary keys (12
+across four).
+
 ## Investigation at cc0923068 · Heap identity and tuple fields
 
 A scratch JavaScript compiler ran the original `dijkstra` and

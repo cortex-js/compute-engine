@@ -19,6 +19,7 @@ import {
   solveArm,
 } from '../../boxed-expression/generic-instantiation.js';
 import { variantType } from './lower-variants.js';
+import { objectReference } from './lower-objects.js';
 import { keyName, recordKey } from '../../scoped-registry.js';
 import type {
   ListType,
@@ -971,6 +972,8 @@ function signatureTypes(
   let recursiveRows: boolean | undefined;
   const params = names.map((p, i) => {
     const d = declaredTypes[i];
+    if (javascript && objectReference(d))
+      return { lane: 'object' as const, shape: [], objectKey: recordKey(d) };
     if (
       javascript &&
       typeof d === 'object' &&
@@ -1842,6 +1845,11 @@ export function functionLowering(
   ): IRType | undefined => {
     if (v === undefined) return undefined;
     const t = type(v);
+    if ('objectKey' in p && p.objectKey !== undefined) {
+      if (t.object?.key !== p.objectKey)
+        decline(op ?? cx.root, 'a local object of a different type');
+      return t;
+    }
     if (javascript && 'structural' in p && p.structural && isRecord(t)) {
       // Keep the actual field order in the specialization key. A matching
       // declaration alone cannot establish the type of the argument.
@@ -2484,6 +2492,8 @@ export function functionLowering(
           shape: [h.shape[0], h.shape[1]],
           taken: names[i],
         };
+      if (h === undefined && 'objectKey' in declared && declared.objectKey)
+        decline(e, 'an object parameter without a local object argument');
       if (h === undefined && 'array' in declared && declared.array)
         decline(
           e,
@@ -3089,6 +3099,9 @@ export function functionLowering(
               literal,
               'a body outside its declared list of alternatives'
             );
+        } else if (javascript && record && r && objectReference(r)) {
+          if (t.object?.key !== recordKey(r))
+            decline(literal, 'an object result of a different type');
         } else if (
           record &&
           !(sig.inferredResult && t.variant && !t.shape.length)
@@ -3827,6 +3840,7 @@ export function functionLowering(
               // A parameter of an array type, which takes the IR type of
               // its argument, an array of its cells (`held()`).
               ('array' in p && p.array !== undefined) ||
+              ('objectKey' in p && p.objectKey !== undefined) ||
               // A parameter that takes the shape of its argument, one
               // function per shape (`laneKey()`; CE-1652, step 4b).
               ('point' in p && p.point !== undefined) ||
@@ -4387,6 +4401,10 @@ export function functionLowering(
       fn.recursive.length === 0 &&
       !fn.guess &&
       !fn.assumed;
+    if (completed && fn.value !== undefined) {
+      const proof = cx.tupleProofs.get(fn.value);
+      if (proof !== undefined) cx.tupleProofs.set(out, proof);
+    }
     if (completed && typeof n === 'object') {
       const source = lengthSource(n.v);
       const k = fn.ir.body.params.indexOf(source);

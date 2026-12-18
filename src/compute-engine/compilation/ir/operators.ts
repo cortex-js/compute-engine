@@ -535,6 +535,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // array result, not these signatures. On GLSL a tuple cell is read whole,
   // one texel of four channels (`arr.get4`, a list of four integers, or
   // four NaN where the index names no cell).
+  // Object identity, reads and mutations are observable through aliases.
+  row(undefined,      2,          [[['record', I], 'object', 'obj.new']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['object', S], 'array', 'obj.array'], [['object', S], I, 'obj.integer']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['object', S, I], I, 'obj.store']], { ...list, effect: 'effectful' }),
   // The engine reads and stores boxed cells at either index lane.
   row(undefined,      2,          [[['array', R], B, 'arr.get.bool']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, B], B, 'arr.set.bool']], { ...list, effect: 'effectful' }),
@@ -636,6 +640,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[[SUM], R, 'sum.take.real'], [[SUM], I, 'sum.take.integer'], [[SUM], B, 'sum.take.boolean'], [[SUM], S, 'sum.take.string']], list),
   row(undefined,      1,          [[[SUM], SUM, 'sum.rest']],     list),
   row(undefined,      2,          [[[B, I], I, 'present.int'], [[B, R], R, 'present'], [[B, C], C, 'cpresent'], [[B, B], B, 'present.bool'], [[B, S], S, 'text.present']], { ...list, effect: 'may-fail' }),
+  // The integer component widened to the real lane of a JavaScript
+  // point. A constant position in a pattern reads it without conversion.
+  row(undefined,      1,          [[[R], I, 'tuple.int']],       list),
   // A real count of a rotation as an integer, which fails where it is not
   // one (the interpreter gives `incompatible-type`); JavaScript only.
   row(undefined,      1,          [[[R], I, 'count.int']],       { ...list, effect: 'may-fail' }),

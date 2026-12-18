@@ -1052,6 +1052,10 @@ export type Lowering = {
    *  An operator whose value on a tuple differs from its value on a list
    *  declines such an operand (`README.md`, "Tuples"). */
   readonly tuples: Map<V, number>;
+  /** A positional record built by Tuple, or the integer positions of a
+   *  real point before widening. Unlike the components themselves, these
+   *  facts can cross a completed call. */
+  readonly tupleProofs: Map<V, 'record' | readonly boolean[]>;
 };
 
 /** The field names of the named tuple type `t` (a reference to a nominal

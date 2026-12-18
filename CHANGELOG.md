@@ -1,3 +1,14 @@
+## [Unreleased]
+
+### New Features
+
+- **Compiled JavaScript can use a local mutable object as a priority
+  queue.** Helpers share its integer fields and arrays of integers or
+  numbers. A caller unpacking a heap entry can recover a proven integer
+  vertex alongside a real key. It can also unpack a pair of lists with
+  run-time lengths. Together these changes let the Epsil graph example
+  compile closed calls to `dijkstra` and `shortestRoute`.
+
 ## 0.225.0 _2026-12-17_
 
 ### Behavior Changes

@@ -1,6 +1,6 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil/execute-epsil';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
 
 //
 // Compiling protocol dispatch to JavaScript —
@@ -245,12 +245,9 @@ type string is Describable`
 
 describe('properties', () => {
 
-  // A SETTABLE property, and therefore — by the same gate — an OBJECT
-  // receiver. Objects have no compiled representation yet (Phase 4 of
-  // `docs/TYPE-SYSTEM.md`), so every
-  // compiled SET below declines. The SET lowering in `base-compiler.ts` is
-  // reachable again once objects compile; the interpreted behaviour it
-  // mirrors is pinned in `protocol-properties.test.ts`.
+  // A computed property on an object with a string field is outside the
+  // local JavaScript object profile. The interpreter behaviour is pinned
+  // in `protocol-properties.test.ts`.
   const CELL = `protocol Renameable {
   readwrite name: string
 }
@@ -263,7 +260,7 @@ type Cell is Renameable {
   }
 }`;
 
-  test('a property SET declines: its receiver is an object, which has no compiled form yet', () => {
+  test('a computed property SET on Cell declines', () => {
     // The interpreter performs the write (`protocol-properties.test.ts`); the
     // compiled tier fails closed, which is the D6 posture for a receiver whose
     // representation it cannot emit.
@@ -295,8 +292,7 @@ function relabel(v: string) -> Cell {
   });
 
   test('a property SET fails closed, not silently', () => {
-    // A property store writes a mutable object, and objects have no compiled
-    // representation yet, so there is nothing to lower to. Before this tier the
+    // Only a direct store to a supported field compiles. Previously the
     // compiler emitted the silent no-op `_ = v`, leaving the target at its old
     // value behind `success: true`.
     //

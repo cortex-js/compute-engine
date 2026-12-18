@@ -141,6 +141,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'record',
           'nothing',
           'array',
+          'object',
           'held',
           'variant',
           'sum',
@@ -178,6 +179,11 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         (t.mixed === true && t.space !== 'oklch' && t.space !== 'rgb')
       )
         fail(`v${v}: a space of ${typeToString(t)}`);
+      if (
+        (t.lane === 'object') !== !!t.object ||
+        (t.object && t.shape.length > 0)
+      )
+        fail(`v${v}: an object without a layout or a list of objects`);
       if (
         (t.lane === 'array') !== (t.array !== undefined) ||
         (t.lane === 'array' && t.shape.length > 0)
@@ -277,6 +283,29 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           equal(type(i.out), scalarType('boolean'))
         )
           conjunction(i.out, i.args[0], i.args[1]);
+        if (i.op === 'obj.new') {
+          const payload = type(i.args[0]);
+          const layout = type(i.out).object;
+          const call = p.arrays?.objects?.[constant(i.args[1]) ?? -1];
+          if (
+            !layout || call?.layout !== layout || !isRecord(payload) ||
+            payload.names || payload.fields?.length !== layout.fields.length ||
+            layout.fields.some((f, k) => !isSubType(payload.fields![k], f))
+          )
+            fail('invalid object constructor');
+          return;
+        }
+        if (i.op === 'obj.array' || i.op === 'obj.integer' || i.op === 'obj.store') {
+          const layout = type(i.args[0]).object;
+          const key = strings.get(i.args[1]);
+          const field = layout && key !== undefined
+            ? layout.fields[layout.names.indexOf(key)] : undefined;
+          if (!field || !equal(field, type(i.out)) ||
+              field.lane !== (i.op === 'obj.array' ? 'array' : 'integer') ||
+              (i.op === 'obj.store' && !equal(field, type(i.args[2]))))
+            fail('invalid object field access');
+          return;
+        }
         // The field at a constant index of a record: the type of that
         // field. A field whose first-axis length is carried is read with
         // the length that a `field.len` of the same record and index gave

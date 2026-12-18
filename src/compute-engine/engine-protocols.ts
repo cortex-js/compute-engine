@@ -2731,8 +2731,8 @@ function implCoversRequirements(
 // accessor is a host callback, and the compile planner refuses host
 // candidates (`compilation/protocol-dispatch.ts`), so a compiled qualified
 // read or write on a field-backed type declines and the expression stays
-// interpreted. Until objects themselves compile, there is no field load or
-// store representation for the planner to emit.
+// interpreted. The JavaScript operations for direct local field accesses
+// do not invoke protocol callbacks.
 //
 
 /** An accessor the engine synthesized for a field-backed property, as opposed
@@ -2848,8 +2848,7 @@ function fieldSatisfiesRequirement(
  * that cannot be answered has always stayed symbolic, while a write that
  * cannot be performed must not report success.
  *
- * As a host callback, it is refused by the compile planner, so the compiled
- * tier declines until object field loads have a compiled representation.
+ * The compile planner refuses this host callback.
  */
 function fieldGetter(name: string): FieldBackedImplementation {
   return {
@@ -2891,8 +2890,7 @@ function fieldGetter(name: string): FieldBackedImplementation {
  * by construction — this is the only check an invoker that reaches this
  * callback directly passes through.
  *
- * Like the getter, this is a host callback, so the compile planner refuses it
- * until object field stores have a compiled representation.
+ * Like the getter, this is a host callback, so the compile planner refuses it.
  */
 function fieldSetter(
   ce: IComputeEngine,

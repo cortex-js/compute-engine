@@ -5952,10 +5952,32 @@ with complex values that require normalization declines.
 The private tuple identity used within a compiled program does not extend
 to host inputs. An input whose type is an ordinary union of shapes declines (`real | string`: `outside-profile`; R4). A
 parameter of a user function of a union type is not a sum: the argument of
-each call settles its type (R4). Mutable
-boxed objects do not cross into compiled code: a field read and a field
-store of an object decline. A mutable array does on JavaScript, and an
-array input is read on GLSL ("Arrays" below).
+each call settles its type (R4).
+
+## Local mutable objects
+
+Default JavaScript can construct a named, non-generic object within
+a run and pass it to compiled helpers. For example, a priority queue
+can keep its size in an `integer` field and its keys and vertices in
+`array<number>` and `array<integer>` fields. Each constructor call
+creates a fresh engine object. A local alias and a helper argument
+refer to the same object. A field assignment evaluates the receiver
+once before evaluating the new value.
+
+Every stored field needs a value of one of those three types. The
+compiler must prove an integer at construction and on each integer
+write. Array cells can change through the shared array reference.
+Replacing the array field, using a computed property, passing a host
+object or returning the object from the entry function declines.
+Objects in containers, callbacks and parallel loops also decline.
+Other targets still decline object construction and mutation.
+
+A helper can return a numeric point such as a heap entry. When binding
+`let (key, vertex) = heapPop(h)`, JavaScript can recover an integer
+vertex if that component was an integer before the point widened to
+real. An annotation alone cannot prove this. A tuple of two lists
+such as `(dist, prev)` can also be unpacked when its origin and arity
+are known. Each list keeps its own length.
 
 ## Arrays
 

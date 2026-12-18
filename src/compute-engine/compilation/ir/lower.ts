@@ -272,6 +272,7 @@ import {
   isEnclosureCollection,
   isEnclosureNode,
 } from './lower-enclosure.js';
+import { objectLowering } from './lower-objects.js';
 import { assignmentLowering } from './lower-assignments.js';
 import { calculusLowering } from './lower-calculus.js';
 import {
@@ -3499,6 +3500,8 @@ function lowerOnce(
       // A named tuple constructor supplies each field's expected type.
       if (d !== undefined && recordConstructor(e) !== undefined)
         return records.construct(e);
+      const object = objects.construct(e);
+      if (object !== undefined) return object;
       if (isHostDefinition(e)) return hostCall(e, want);
       if (recordConstructor(e) !== undefined) return records.construct(e);
       decline(
@@ -3671,6 +3674,7 @@ function lowerOnce(
             records.literal(e, parts, true, readers.has(e)) ??
             literalListed(e, parts, tuple(e, parts));
           knownElements.set(v, parts);
+          if (javascript && isRecord(type(v))) cx.tupleProofs.set(v, 'record');
           if (sums) tupleLiterals.add(v);
           return v;
         }
@@ -4625,6 +4629,7 @@ function lowerOnce(
         );
       }
       case 'Assign':
+        if (isFunction(e.ops[0], 'Field')) return objects.store(e);
         return assign(e, want);
       case 'AddTo':
         return addTo(e, want);
@@ -5244,6 +5249,7 @@ function lowerOnce(
           !tuples.has(v)
         )
           return colors.field(e, v, name);
+        if (type(v).object) return objects.read(e, v, name);
         return records.named(e, v, name);
       }
       // The mutable arrays (`lower-arrays.ts`): the exchange of the cells of
@@ -8645,6 +8651,10 @@ function lowerOnce(
   const tuple = (e: Fn, elements: V[]): V => {
     if (elements.some((v) => tuples.has(v))) decline(e, 'a tuple of tuples');
     const v = list(e, elements);
+    if (javascript && type(v).lane === 'real' && type(v).shape.length === 1) {
+      const integers = elements.map((x) => type(x).lane === 'integer');
+      if (integers.some(Boolean)) cx.tupleProofs.set(v, integers);
+    }
     tuples.set(v, 0);
     return v;
   };
@@ -8685,7 +8695,8 @@ function lowerOnce(
    *  of the statement `s`, each with its value and the expression of that
    *  value when there is one, as the interpreter binds them: a `Tuple`
    *  value of the length of a `Tuple` pattern binds its elements; another
-   *  value, `x` or the value of the expression `x`, must be a point of
+   *  value, `x` or the value of the expression `x`, must be a positional
+   *  record known to be a tuple of that length or a point of
    *  that length (a list or a scalar is an error in the interpreter) and
    *  binds a name to each of its elements. Every element is evaluated, in
    *  order, before a name is bound. A pattern that names a name twice, or
@@ -8730,14 +8741,26 @@ function lowerOnce(
       }
       const v = typeof y === 'number' ? y : value(y)!;
       const t = type(v);
+      const proof = cx.tupleProofs.get(v);
+      if (proof === 'record' && isRecord(t) && t.fields?.length === q.nops) {
+        q.ops.forEach((z, k) => bind(z, records.field(s, v, k)));
+        return;
+      }
       if (tuples.get(v) !== 0 || t.shape.length !== 1 || t.shape[0] !== q.nops)
         decline(
           s,
           `a pattern of ${q.nops} names for a value that is not a point of ${q.nops} elements`
         );
-      q.ops.forEach((z, k) =>
-        bind(z, b.op('elem', [v, b.constant(k, 'integer')], scalarType(t.lane)))
-      );
+      q.ops.forEach((z, k) => {
+        const index = b.constant(k, 'integer');
+        const x = b.op('elem', [v, index], scalarType(t.lane));
+        bind(
+          z,
+          proof !== 'record' && proof?.[k]
+            ? b.op('tuple.int', [x], scalarType('integer'))
+            : x
+        );
+      });
     };
     bind(p, x);
     return out;
@@ -10333,6 +10356,7 @@ function lowerOnce(
       return r.yields[0];
     },
     tuples,
+    tupleProofs: new Map(),
     bodies,
   };
   const lists = listLowering(
@@ -10387,6 +10411,7 @@ function lowerOnce(
     options.glsl === true && cx.wide !== 'complex'
   );
 
+  const objects = objectLowering(cx, arrays, javascript && cx.wide !== 'complex');
   const {
     local,
     asRecordType,
@@ -10482,6 +10507,7 @@ function lowerOnce(
         parallel,
         `a ${parallelKind} in a program that gives the host a function literal that reads \`${recordSlots[0].name}\`, a local of the compiled code (the record of compiled code)`
       );
+    objects.check(p);
     const used = arrays.use();
     if (used !== undefined) {
       // An array is a reference of the engine, which a pool loop and the
