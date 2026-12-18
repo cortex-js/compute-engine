@@ -1,14 +1,8 @@
 # When operators evaluate their operands
 
-Design decision of 2026-12-16. This is the policy for new operators and
-for revising existing ones. The [migration examples](#migration-examples)
-distinguish the intended behavior from what the engine implements today.
-They are engineering examples, not instructions for users of a released
-version.
-
-The [quotation and evaluation plan](plans/2026-12-16-quotation-and-evaluation.md)
-tracks the migration. Equality, canonical comparison and construction
-of quotations are implemented. Storage and scope exit remain separate work.
+This policy applies to new and existing operators. The
+[migration examples](#migration-examples) show how to make value
+requests explicit in programs written before the change.
 
 ## The contract belongs to the operand position
 
@@ -140,12 +134,29 @@ evaluating an expression that should yield a symbol. This policy grants
 no indirect assignment, computed declaration or computed pattern binding.
 Those would require separate decisions about scope, checking and effects.
 
+### Preserving a symbolic result
+
+With `a = 3` and `x = 5`, the position of each request determines what
+survives assignment and function return.
+
+| Expression | Stored quotation |
+| --- | --- |
+| `Hold(D(a*x^2, x))` | The derivative call itself |
+| `Hold(evaluate(D(a*x^2, x)))` | `Hold(2*a*x)` |
+| `Hold(evaluate(D(evaluate(a)*x^2, x)))` | `Hold(6*x)` |
+
+If `h` holds the middle result, `ReleaseHold(h)` in a value position
+gives `30`. In `D(ReleaseHold(h), x)` the splice supplies `2*a*x` and
+the derivative gives `2*a`. A closure inserted as a value retains its
+lexical bindings.
+
+An inner quotation owns its own requests. Constructing
+`Hold(Hold(evaluate(tick())))` makes no call. Releasing the outer
+quotation constructs the inner one and calls `tick` once.
+
 ## Migration examples
 
-The observed column records Epsil on `f2641743e`. The target column shows
-the behavior after the migration.
-
-| Setup and expression | Observed | Target |
+| Setup and expression | Before (`f2641743e`) | Current behavior |
 | --- | --- | --- |
 | `let k = [h^2, 3h]`, then `replaceAll(k[2], Rule(h, 2))` | `6` | Match against the access itself. With no match, ordinary evaluation of the result gives `3h`. |
 | Same setup, `replaceAll(Evaluate(k[2]), Rule(h, 2))` | `3h` | Read the element first, then replace `h` to give `6`. |
@@ -186,11 +197,10 @@ the behavior after the migration.
 - **Canonical comparison.** `CanonicalForm` applies the requested forms
   inside one outer `Hold` and returns the result held. Nested quotations
   remain intact. Use `canonicalForm(evaluate(h))` for a stored quotation.
-  This acts on the contents as stored, including any substitutions made
-  during assignment.
-- **Still open.** Whether literal list and tuple syntax can be shadowed
-  (CE-3128) needs a separate decision. Open broadcast shapes (CE-1977)
-  concern type precision.
+  With `x = 3`, `canonicalForm(Hold(x + 0)) === Hold(x)` is true.
+  The same comparison with `Hold(3)` is false.
+- **Separate issues.** CE-3335 tracks shadowing of list and tuple syntax.
+  CE-3329 tracks type precision for open broadcast shapes.
 
 ### Variable lists
 

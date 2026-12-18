@@ -155,6 +155,21 @@ describe('A symbol that holds a formula in the variable', () => {
     ).toBeCloseTo(2 - Math.cos(1), 12);
   });
 
+  test('only numerical callbacks follow a reassigned formula implicitly', () => {
+    const ce = engineWithG();
+    const symbolic = ce.box(['D', 'G', 'x']);
+    const implicit = ce.box(['ND', 'G', 1]);
+    const explicit = ce.box(['ND', ['Function', 'G', 'x'], 1]);
+    const check = (expected: number) => {
+      expect(symbolic.evaluate().json).toBe(0);
+      expect(implicit.N().re).toBeCloseTo(expected, 8);
+      expect(explicit.N().re).toBeCloseTo(expected, 8);
+    };
+    check(Math.cos(1));
+    ce.assign('G', ce.box(['Power', 'x', 2]));
+    check(2);
+  });
+
   test('ND and NIntegrate do not read an assigned value of the variable', () => {
     const ce = engineWithG();
     ce.assign('x', 5);

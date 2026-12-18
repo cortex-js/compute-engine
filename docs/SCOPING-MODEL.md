@@ -499,11 +499,15 @@ the per-node evaluation cache must neither read nor store a result.
 
 `ND`, `NIntegrate` and `NLimit` retain their numerical callback lookup.
 A variable in a stored formula denotes the callback variable. With the
-same `G`, `ND(x ↦ G, 1)` gives `cos(1)`. These forms still use `formulaValueOf()`
-and `literalWithFormulaValues()` in `library/calculus.ts`. The implicit
-forms can use `loneSymbolFormula()` to infer a variable from a stored
-formula. `withFormulaValues()` avoids capture by intervening binders.
-Iteration alone keeps the lexical reading, so `Σ_{x=1}^{3} G` gives
+same `G`, `ND(x ↦ G, 1)` gives `cos(1)`. In [calculus.ts](../src/compute-engine/library/calculus.ts),
+`numericalCallback()` resolves a lone symbol at evaluation and infers
+the parameter from its stored formula. For a unary callback,
+`withFormulaValues()` follows formulas that depend on that parameter.
+It stops at a cycle. In symbolic calculus a function parameter used as a
+callee can supply a closure, while a symbol in the formula stays literal.
+Both paths use `rewriteFormula()` to avoid capturing free names under
+intervening binders.
+Iteration keeps the lexical reading, so `Σ_{x=1}^{3} G` gives
 `3sin(x)`.
 
 For `Solve` and `NSolve`, a bare first name supplies its value once in
