@@ -7407,7 +7407,7 @@ function lowerOnce(
           ((whole !== undefined ||
             (javascript && cause === ARMS_OF_TWO_TYPES)) &&
             n.length === 1 &&
-            lane?.lane === 'boolean'))
+            (lane?.lane === 'boolean' || (whole && lane?.lane === 'string'))))
       ) {
         const k = stated(n[0]);
         const [p, q] = [rowLength(x), rowLength(y)];
@@ -8978,6 +8978,20 @@ function lowerOnce(
     return true;
   };
 
+  // A materialized set can use its canonical list inside this block only
+  // if every read lists its elements or tests membership. Check the later statements
+  // including initializers, captures and assignment targets.
+  const onlySetReads = (x: Expression, name: string): boolean => {
+    if (isSymbol(x)) return x.symbol !== name;
+    if (isDictionary(x)) return x.values.every((v) => onlySetReads(v, name));
+    if (!isFunction(x)) return true;
+    if (isFunction(x, 'ListFrom') && x.nops === 1 && isLibrary(x) &&
+        isSymbol(x.op1, name)) return true;
+    if (isFunction(x, 'Element') && x.nops === 2 && isLibrary(x) &&
+        isSymbol(x.op2, name)) return onlySetReads(x.op1, name);
+    return x.operator !== name && x.ops.every((v) => onlySetReads(v, name));
+  };
+
   const block = (
     e: Fn,
     want: boolean,
@@ -9221,6 +9235,17 @@ function lowerOnce(
           const written = e.ops
             .slice(i + 1)
             .some((x) => facts(x).writes.has(name.symbol));
+          if (
+            javascript && !declared && !written && i + 1 < e.nops &&
+            isFunction(value, 'SetFrom') && isLibrary(value) &&
+            e.ops.slice(i + 1).every((x) => onlySetReads(x, name.symbol))
+          ) {
+            frame.names.set(name.symbol, {
+              v: lists.setFrom(value),
+              role: 'constant',
+            });
+            return void (result = undefined);
+          }
           // A stated type that no branch below lowers as such (`number`,
           // `any`, `tuple`, `collection`), and that the value satisfies,
           // makes a local of no stated type: a correct type never makes a
@@ -9497,7 +9522,9 @@ function lowerOnce(
                 s,
                 `a list local written whole whose value is of type \`${value.type.toString()}\``
               );
-            const owned = wholeLocal(s, v, wholeType, typeName, points);
+            const owned = wholeLocal(
+              s, v, wholeType, typeName, points, lists.stringSet(v)
+            );
             frame.names.set(name.symbol, owned);
             return void (result = owned.v);
           }

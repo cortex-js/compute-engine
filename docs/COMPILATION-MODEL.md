@@ -850,11 +850,10 @@ interpreter's value. A line is removed when the case declines or is fixed.
   element-wise operation on a list of strings), while `Equal(["a", s], "a")`
   compiles through the passes and declines with `constantFold: false`.
 - `javascript` (crafted), `L: list<string>`, `b: boolean`: a list of strings
-  in an `If`, a `Loop` or a user function that is not inlined declines
-  outside the conditional choices described under "A value of a type known
-  only when the code runs"
-  (`If(b, L, ["x"])`), and so do a list of lists of strings (`Chunk(L, 2)`)
-  and an input list of strings returned as the result (`L`).
+  built inside a function can pass through a branch, loop or helper
+  result. Forwarding an input list or a record field directly can expose
+  unnormalized host text and declines (`If(b, L, ["x"])`, `L`). A list of
+  lists of strings (`Chunk(L, 2)`) also declines.
 - `javascript` (crafted), `f: string`: `ColorToString(c, f)` of a format that
   is not a string literal declines, as the other colour operators read a
   space, a gamut or a palette as a literal.
@@ -2190,10 +2189,32 @@ to be real, three axes or more unless each extent is a constant, two axes of
 a run-time length whose elements are booleans, points or lists, the bigint and
 interval modes, and the shaders.
 
-### Distinct numbers
+### Distinct numbers and strings
 
-On ordinary JavaScript, `SetFrom(L)` can be a program result (an array
-for the host) or the argument of `ListFrom`. It takes one source. For a
+Default JavaScript can bind a local set once if every use lists its
+elements with `ListFrom` or performs a supported membership test.
+Reassigning the set, indexing it or passing it to another function
+declines. An integer membership test can use a set of bounded integer
+array cells collected by a comprehension. `SetFrom` enumerates the cells
+before a later store. A lazy comprehension on its own has no such
+guarantee.
+
+The interpreter can evaluate the bounds of a range repeatedly when
+enumerating a comprehension. A clause source with writes or without a
+purity proof declines, including a call to a helper that builds a local
+array. To compute such a bound once, bind the result before the
+comprehension and use the name in the range.
+
+For a `list<string>`, the compiler normalizes each element, orders the
+strings by descending UTF-16 code units and removes adjacent duplicates.
+An outer `Sort` gives ascending order. A local list made from such a set
+can grow by joining lists of strings. A pure two-argument comparator
+can sort strings. In a comprehension, a count of one can prove the
+first filtered string is present. Both calls must use the same list
+name, parameter and pure predicate.
+
+`SetFrom(L)` can also be a program result (an array for the host) or
+the argument of `ListFrom`. It takes one source. For a
 literal list of finite real numbers, the engine determines equality and
 order before conversion to JavaScript. Even when two values round to the
 same number, both positions survive if the engine considers them distinct.

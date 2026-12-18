@@ -260,6 +260,13 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       const r = e.ops[1];
       const x = isEmptyList(r) ? undefined : value(r);
       if (x === undefined && !isEmptyList(r)) decline(e, 'a write of no value');
+      // Characters share the string lane but sort by a different order.
+      // A string list built from a set can grow by joining strings to it.
+      if (binding.lane === 'string' && !(
+        isFunction(r, 'ListJoin') && isSymbol(name) &&
+        r.ops.every((part) => isSymbol(part, name.symbol) ||
+          isSubtype(part.type.type, 'list<string>'))
+      )) decline(e, 'a replacement of a string list other than a string join');
       binding.v = fitWhole(e, x, binding.whole, binding.lane!);
       return binding.v;
     }
@@ -433,6 +440,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     if (bindings.some((x) => x.sum !== undefined)) sumWrite(e);
     const vs = values.ops.map((x, k) => {
       const target = bindings[k];
+      if (target.whole && target.lane === 'string')
+        decline(e, 'a parallel write to a string list');
       if (!target.whole) return writtenScalar(e, scalar(x), target);
       // Snapshot a list name before any target changes. A computed
       // replacement (notably a polynomial remainder) still declines.
@@ -962,7 +971,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     v: V | undefined,
     declared: ReturnType<typeof inputType>,
     typeName: string,
-    declaredPoints = false
+    declaredPoints = false,
+    strings = false
   ): Binding => {
     if (!options.javascript || bigint || !options.runtimeLengths)
       decline(s, 'a list local that its block writes whole (JavaScript only)');
@@ -980,7 +990,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       !(
         t.lane === 'real' ||
         t.lane === 'integer' ||
-        (t.lane === 'boolean' && !points && !point)
+        ((t.lane === 'boolean' || (strings && t.lane === 'string')) &&
+          !points && !point)
       )
     )
       decline(

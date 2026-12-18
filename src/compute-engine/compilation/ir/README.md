@@ -1052,9 +1052,10 @@ declines. `Unique(L)` is the `filter` that `Unique` of numbers is ("Lists"),
 with `text.eq` as its test (CE-1574). The elements of a list result are
 JavaScript strings. Declined (the remedy is the interpreter): `Max`, `Contains`,
 `IndexOf`, `Find`, `Reduce` and `Fold` of a list of strings; an element-wise
-operation on one; a list of strings in an `If`, a `Loop` or a user function that
-is not inlined, except as an arm of a sum ("Sum values"); a list of lists of
-strings; an input list returned as the result. A field of a record (a `list`
+operation on one; a list of lists of strings; an input list returned as the
+result. A constructed list can be carried in a loop, joined in a branch or
+returned from a helper. Raw parameters and field reads must first pass
+through a conditioning read. A field of a record (a `list`
 instruction of the lane `record`) and an argument of a function of the host
 (`call.host<k>`) hold a list of strings as it is: the host receives its `List`
 (`boxValue()` of `print-js.ts`; CE-1906).
@@ -2778,14 +2779,23 @@ interpreter's value for every length, also 0:
   key, a library operator by its signature), a comparator otherwise, so
   `Sort(L, Floor)` (whose second parameter is optional) is a comparator, and
   declines, since `Floor` does not take two arguments in the compiled code. A
-  comparator can also order numeric tuples. The same permutation orders the
-  tuples, with no scalar NaN test on the whole tuple. Other element types, a
+  comparator can also order numeric tuples or strings. The same permutation
+  orders them, with no scalar NaN test on a tuple or string. Other element types, a
   comparator with an effect and a variadic library operator (`Max`) decline.
   This support is JavaScript only. `Unique(L)` is a `filter` of the elements
   that no earlier element equals (NaN equals NaN, as in the interpreter): a loop
   over the elements before, quadratic in the length. GLSL has none of these four
   operations.
-- `SetFrom(L)` on JavaScript returns an array only to the host or to `ListFrom`.
+- `SetFrom(L)` on JavaScript returns an array to the host or to `ListFrom`.
+  For an unwritten local, `onlySetReads` checks every use in its block.
+  Listing the elements and testing integer membership need only the
+  canonical list. An eager set comprehension can read a bounded integer
+  cell per element, including through a pair pattern that ignores its
+  second coordinate. The same array read in a lazy build still declines.
+  For strings, `orderedText` walks the permutation of conditioned elements
+  backwards for the canonical set order or forwards under `Sort`.
+  `soleMatch` admits an in-range read of the first filtered string when
+  a count of one guards the same predicate and list in a comprehension.
   For a literal list of numbers, use the engine's canonical `Set` before
   conversion. A pure numeric `Repeat` or a one-dimensional `Zeros` or `Ones`
   builds a list of length clamped to 0 or 1. For an integer input, or when

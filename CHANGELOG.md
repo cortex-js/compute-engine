@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### New Features
+
+- **Compiled JavaScript can list the distinct strings in a local set
+  and test membership in a set of integers.** An eager set comprehension
+  can take a snapshot of bounded integer array cells. This lets the
+  Epsil applications compile closed calls to `minimalCover` and
+  `greedyColouring`.
+
 ### Resolved Issues
 
 - **`Print` (`print` in Epsil) writes the elements of a finite lazy collection
