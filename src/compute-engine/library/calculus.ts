@@ -1,4 +1,5 @@
 import { formulaEvaluation } from '../boxed-expression/prepare-quotation.js';
+import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import {
   hasQuotationRequests,
   pendingFormula,
@@ -89,6 +90,7 @@ import {
 } from '../boxed-expression/effects-of.js';
 import {
   indefiniteIntegralVariables,
+  pointVariableNames,
   recordScalarBinderParameters,
 } from '../boxed-expression/binding-sites.js';
 import {
@@ -147,6 +149,7 @@ import {
   exactArgumentSources,
   isApplicableDef,
   renameBinderCapturingValues,
+  withWrittenScope,
   valueBinderNames,
 } from '../function-utils.js';
 import { monteCarloEstimate } from '../numerics/monte-carlo.js';
@@ -434,6 +437,84 @@ function rebindEscapingBinderResult(
   return inlined !== rebound && safeToFold
     ? inlined.evaluate({ numericApproximation })
     : inlined;
+}
+
+/**
+ * The evaluation `evaluate` of a calculus operator, with the variable of the
+ * formula renamed when a function that the formula calls through a parameter
+ * holds a free symbol of that name. That symbol is the one of the caller:
+ * with `f(g) = integrate(max(g(x), sin(x*w)), (x, 0, 1))`, the integrand of
+ * `f(t => t + x)` is `max(x_1 + x, sin(x_1*w))`, in the variable `x_1`.
+ *
+ * The value of a `D`, a `Series` or an indefinite integral is a function of
+ * its variable, so it gets the written name back.
+ *
+ * The body of a function called by its own name is read by name instead
+ * (`docs/SCOPING-MODEL.md`): with `g := a ↦ a·x²`, `D(g(2), x)` is `4x`.
+ */
+function apartFromCallees(
+  evaluate: NonNullable<EvaluateHandlerOptions['inherited']>
+): NonNullable<EvaluateHandlerOptions['inherited']> {
+  return (ops, options) => {
+    const { engine: ce, expression, numericApproximation } = options;
+    const renamed =
+      expression && renamedApartFromCallees(ce, expression, ops);
+    if (!expression || !renamed) return evaluate(ops, options);
+    const value = renamed.evaluate({ numericApproximation });
+    const written = [...(pointVariableNames(expression) ?? [])];
+    const fresh = [...(pointVariableNames(renamed) ?? [])];
+    const back: Record<string, Expression> = {};
+    written.forEach((name, i) => {
+      if (fresh[i] !== undefined && fresh[i] !== name)
+        back[fresh[i]] = ce.symbol(name);
+    });
+    if (Object.keys(back).length === 0) return value;
+    return rebindEscapingBinderResult(
+      ce,
+      value.subs(back),
+      written,
+      numericApproximation,
+      expression
+    );
+  };
+}
+
+/** `formulaEvaluation()` for an operator that binds the variable of its
+ * formula (`apartFromCallees()`). */
+function calculusEvaluation(
+  evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
+  ...rest: [
+    bounds?: Parameters<typeof formulaEvaluation>[1],
+    policy?: Parameters<typeof formulaEvaluation>[2],
+  ]
+) {
+  return formulaEvaluation(apartFromCallees(evaluate), ...rest);
+}
+
+/** The calculus node `expression` on the operands `ops` with its variable
+ * renamed, or `undefined` when no function that a parameter holds has a free
+ * symbol of that name (`apartFromCallees()`). */
+function renamedApartFromCallees(
+  ce: ComputeEngine,
+  expression: Expression,
+  ops: readonly Expression[]
+): Expression | undefined {
+  const apart = (node: Expression) =>
+    renameBinderCapturingValues(
+      node,
+      undefined,
+      () => undefined,
+      (app) => functionParameterValue(ce, app),
+      node.operator === 'Integrate'
+    );
+  // The function literal of a limit binds its variable.
+  if (expression.operator === 'Limit') {
+    const formula = ops[0] && apart(ops[0]);
+    return formula && ce._fn('Limit', [formula, ...ops.slice(1)]);
+  }
+  return apart(
+    ce._fn(expression.operator, [...ops], { scope: expression.localScope })
+  );
 }
 
 /** The point and order are values in the caller. Read them in order
@@ -8547,7 +8628,7 @@ volumes
 
         return ce._fn('D', [f, ...ops!.slice(1)], { scope });
       },
-      ...formulaEvaluation(
+      ...calculusEvaluation(
         (ops, { engine: ce, expression, numericApproximation }) => {
           // Guard against a malformed `D` with no operand (see the canonical
           // handler above): there is nothing to differentiate, so leave it
@@ -8874,14 +8955,18 @@ volumes
       // with the name of a global was typed as the global. The variables
       // stay held. A lazy operator whose handler returns `null` is inert, so
       // the handler checks the number of operands and returns the call.
-      canonical: (ops, { engine: ce }) => {
+      canonical: (ops, { engine: ce, scope }) => {
         if (ops.length === 0)
           return ce._fn('JacobianMatrix', checkArity(ce, ops, 1));
         if (ops.length > 2)
           return ce._fn('JacobianMatrix', checkArity(ce, ops, 2));
         const fs = bindHeldNames(ce, ops[0]);
-        if (fs === undefined) return ce._fn('JacobianMatrix', ops);
-        return ce._fn('JacobianMatrix', [fs, ...ops.slice(1)]);
+        if (fs === undefined)
+          return withWrittenScope(ce._fn('JacobianMatrix', ops), scope);
+        return withWrittenScope(
+          ce._fn('JacobianMatrix', [fs, ...ops.slice(1)]),
+          scope
+        );
       },
 
       ...formulaEvaluation((ops, { engine: ce }) => {
@@ -9412,7 +9497,7 @@ volumes
         return ce._fn('Integrate', [f, ...limits]);
       },
 
-      ...formulaEvaluation(
+      ...calculusEvaluation(
         (args, { engine: ce, numericApproximation, expression }) =>
           withSymbolicIntegrand(
             args,
@@ -11826,7 +11911,7 @@ volumes
         if (dir === undefined) return engine._fn('Limit', [fn, x.canonical]);
         return engine._fn('Limit', [fn, x.canonical, dir.canonical]);
       },
-      ...formulaEvaluation(
+      ...calculusEvaluation(
         (ops, { engine, expression, numericApproximation }) => {
           const [operand, x, dir] = ops;
           if (!operand || !x) return undefined;
@@ -12136,7 +12221,7 @@ volumes
         ]);
         return ce._fn('Series', [f, x, x0, n]);
       },
-      ...formulaEvaluation(
+      ...calculusEvaluation(
         (ops, { engine: ce, expression, numericApproximation }) => {
           const [f, xSym, x0, nExpr] = ops;
           const x = sym(xSym);

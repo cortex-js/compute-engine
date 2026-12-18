@@ -497,7 +497,24 @@ The replacement renames the variable of the formula when a value holds
 its name. With `f(a) = integrate(max(a, sin(x*w)), (x, 0, 1))`, `f(x)` is
 the integral of `max(x, sin(x_1*w))` over `x_1`. An assignment stores the
 values in the same way: after `k = 3; r = integrate(max(k, sin(x*w)), (x, 0,
-1)); k = 5`, `r` holds 3.
+1)); k = 5`, `r` holds 3. An assignment in a loop stores the value of the loop
+variable.
+
+The unknowns of `Solve` and `NSolve`, the variables of `JacobianMatrix` and the
+variable of a formula that still has a request to run have no scope that binds
+them. `closeFormula()` (`function-utils.ts`) applies the same rule to these
+formulas: the variables shadow the replacement, and one that is a name of a
+value is renamed. With `f(a) = solve(cos(x) == a*x, x)`, `f(x)` is
+`Solve(cos(x_1) = x*x_1, x_1)`. Such a formula is held as written, so the node
+keeps an empty scope whose parent is the scope where it was written
+(`withWrittenScope()`), and its names are resolved there: an `a` that denotes a
+global is not replaced by the parameter `a` of a caller. The names stay when the
+variable is not known, as in `D(a*x, evaluate(v))` with `v` not replaced by a
+symbol. A call is kept unevaluated when the variable must be renamed and
+cannot be (a `JacobianMatrix`, a variable that a request supplies, or a request
+that can supply a part of the formula in that variable). In a domain
+`Element(x, S, x > a)`, the condition is a part of the formula and the
+collection `S` is a value in the caller.
 
 With `G := sin(x)`, `Limit(G, x, 0)` and `Series(G, x, 0, 3)` both
 give `G`. `Limit(Evaluate(G), x, 0)` gives `0`. The limit point,
@@ -514,6 +531,9 @@ the parameter from its stored formula. For a unary callback,
 `withFormulaValues()` follows formulas that depend on that parameter.
 It stops at a cycle. In symbolic calculus a function parameter used as a
 callee can supply a closure, while a symbol in the formula stays literal.
+A free name of that closure is the one of the caller: with
+`f(g) = D(g(x)*x, x)`, the `x` of `t => t + x` in `f(t => t + x)` is not the
+variable, and the derivative is `x + 2x` (`apartFromCallees()`).
 Both paths use `rewriteFormula()` to avoid capturing free names under
 intervening binders.
 Iteration keeps the lexical reading, so `Σ_{x=1}^{3} G` gives
