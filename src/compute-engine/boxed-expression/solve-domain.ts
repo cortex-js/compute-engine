@@ -263,7 +263,7 @@ export function canonicalSolve(
   // `Solve(eq, \{a, b, c\})`) is a variable list: splat its elements into
   // individual specs. The splat is on the raw (non-canonical) operand, so the
   // written order — which defines the result-tuple order — is preserved.
-  const specOps = ops.slice(1).flatMap(spec => variableItems('Solve', spec));
+  const specOps = ops.slice(1).flatMap((spec) => variableItems('Solve', spec));
 
   // Mathematica-style trailing bare domain-set spec (`Solve(eq, x, ℤ)`): the
   // LAST spec is not an unknown but a set naming the domain for ALL the

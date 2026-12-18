@@ -1405,9 +1405,8 @@ export function resultType(
   if (signature[2] === 'rows.get.pair') return { lane: I, shape: [2] };
   if (result === 'element') return elementType(types[args.indexOf('list')]);
   if (result === 'real-element' || result === 'numeric-element') {
-    const lane = result === 'numeric-element' && types.every((t) => t.lane === I)
-      ? I
-      : R;
+    const lane =
+      result === 'numeric-element' && types.every((t) => t.lane === I) ? I : R;
     return { ...elementType(types[args.indexOf('list')]), lane };
   }
   const lists = types.filter((t) => t.shape.length > 0);

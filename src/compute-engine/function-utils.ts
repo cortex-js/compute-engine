@@ -5726,8 +5726,11 @@ export function snapshotRunVariables(
   value: Expression,
   only?: { scope: Scope; locals: ReadonlyArray<string> }
 ): Expression {
-  if ((!isFunction(value) && !isDictionary(value)) ||
-      isConstructedQuotation(value) || value.isLazyCollection)
+  if (
+    (!isFunction(value) && !isDictionary(value)) ||
+    isConstructedQuotation(value) ||
+    value.isLazyCollection
+  )
     return value;
   const writesOf = namesWrittenBy();
   // Check nested computations too. A write local to one deferred body
@@ -5871,14 +5874,16 @@ export function snapshotRunVariables(
     // visible in the clauses themselves before the binder has a scope.
     const held = !e.isCanonical && e.localScope === undefined;
     const names = boundVariableNames(e);
-    const binders = held || names.length > 0
-      ? declaredBinders(e, held ? 'pre' : 'post')
-      : undefined;
-    const binds = held && e.operator === 'Block'
-      ? heldBoundNames(e)
-      : held && binders
-        ? [...binders.visibleFrom.keys()]
-        : names;
+    const binders =
+      held || names.length > 0
+        ? declaredBinders(e, held ? 'pre' : 'post')
+        : undefined;
+    const binds =
+      held && e.operator === 'Block'
+        ? heldBoundNames(e)
+        : held && binders
+          ? [...binders.visibleFrom.keys()]
+          : names;
     const shadowedIn = (i: number): ReadonlySet<string> | undefined => {
       if (binds.length === 0) return shadowed;
       let here = binds;
@@ -5967,14 +5972,24 @@ export function snapshotRunVariables(
           if (value === arg) return request;
           return captureFormulaRequest(
             request,
-            ce.function(request.operator, [...request.ops.slice(0, -1), value], {
-              form: 'raw',
-            })
+            ce.function(
+              request.operator,
+              [...request.ops.slice(0, -1), value],
+              {
+                form: 'raw',
+              }
+            )
           );
         }
         return snapshotValue(request);
       };
-      const quoted = rewriteQuotedOperand(e, i, op, snapshotRequest, snapshotValue);
+      const quoted = rewriteQuotedOperand(
+        e,
+        i,
+        op,
+        snapshotRequest,
+        snapshotValue
+      );
       if (quoted !== undefined) return quoted;
       if (i > 0 && pendingFormula(e)) return snapshotValue(op);
       if (i === 1 && isLibraryOperator(e, 'Rule'))
@@ -6310,8 +6325,11 @@ export function resultOverRunLocals(
   result: Expression,
   except: ReadonlyArray<string> = []
 ): Expression {
-  if ((!isFunction(result) && !isDictionary(result)) ||
-      isConstructedQuotation(result) || result.isLazyCollection)
+  if (
+    (!isFunction(result) && !isDictionary(result)) ||
+    isConstructedQuotation(result) ||
+    result.isLazyCollection
+  )
     return result;
   const scope = ce.context.lexicalScope;
   const shielded = SHIELDED_RESULTS.get(result);
@@ -6383,7 +6401,8 @@ function mayWriteLocal(
       : (binding.operator as { _lambdaLiteral?: Expression })._lambdaLiteral;
   };
   const visit = (e: Expression | undefined): boolean => {
-    if (e === undefined || seen.has(e) || isConstructedQuotation(e)) return false;
+    if (e === undefined || seen.has(e) || isConstructedQuotation(e))
+      return false;
     seen.add(e);
     if (isDictionary(e)) return e.keys.some((k) => visit(e.get(k)!));
     if (isSymbol(e)) return visit(held(e.symbol));

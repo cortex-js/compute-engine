@@ -1,4 +1,7 @@
-import { computedSymbol, isForcedOperand } from '../boxed-expression/operand-evaluation.js';
+import {
+  computedSymbol,
+  isForcedOperand,
+} from '../boxed-expression/operand-evaluation.js';
 import {
   collectLikeTerms,
   factorExpression,
@@ -106,7 +109,10 @@ function polynomialOperands(
   | { targets: Expression[]; variable: string }
   | { refused: Expression }
   | undefined {
-  const { resolved, reduced, refused } = resolvePolynomialOperands(varExpr, ops);
+  const { resolved, reduced, refused } = resolvePolynomialOperands(
+    varExpr,
+    ops
+  );
   if (refused) return { refused };
   // When the resolution reduced nothing (a variable that is not a symbol),
   // the operands are not reduced for this test either: the call stays
@@ -326,7 +332,11 @@ function evaluatePartialFraction(
   varExpr: Expression | undefined
 ): Expression | undefined {
   if (!expr) return undefined;
-  const { resolved, reduced, refused: error } = resolvePolynomialOperands(varExpr, [expr]);
+  const {
+    resolved,
+    reduced,
+    refused: error,
+  } = resolvePolynomialOperands(varExpr, [expr]);
   if (error) return error;
   const target = reduced?.[0] ?? reduceTransformerOperand(expr.canonical);
   const refused = absentTransformerOperandError(operator, 1, target);
@@ -963,7 +973,11 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
       signature: '(expr: value, variable: symbol?) -> value',
       evaluate: ([expr, varExpr]) => {
         if (!expr) return undefined;
-        const { resolved, reduced, refused: error } = resolvePolynomialOperands(varExpr, [expr]);
+        const {
+          resolved,
+          reduced,
+          refused: error,
+        } = resolvePolynomialOperands(varExpr, [expr]);
         if (error) return error;
         // With no variable argument and no single unknown to cancel in
         // (`Cancel((a+b)(c+d) + (a+b)(c+d))`), there is no common factor to

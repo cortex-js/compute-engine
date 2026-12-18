@@ -1,7 +1,10 @@
 /** Declared sums on JavaScript. Resolve one level at a time so a recursive
  *  field (including a list of children) never expands the type graph. */
 import { isFunction } from '../../boxed-expression/type-guards.js';
-import { applyTypeReference, declarationOf } from '../../../common/type/reference.js';
+import {
+  applyTypeReference,
+  declarationOf,
+} from '../../../common/type/reference.js';
 import { substituteTypeVariables } from '../../../common/type/instantiate.js';
 import type { Type, TypeReference } from '../../../common/type/types.js';
 import type { Expression, IComputeEngine } from '../../global-types.js';
@@ -45,21 +48,39 @@ export function variantType(ce: IComputeEngine, t: Type): IRType | undefined {
     } else tags.push(m.name);
     if (m.args?.length) {
       const params = declarationOf(m).typeParams;
-      if (params?.length !== owner.typeParams?.length ||
-          params?.some((p, i) => p.name !== owner.typeParams![i].name) ||
-          !m.args.every((a) => typeof a === 'string' &&
-            ['real', 'integer', 'boolean', 'string'].includes(a))) return undefined;
+      if (
+        params?.length !== owner.typeParams?.length ||
+        params?.some((p, i) => p.name !== owner.typeParams![i].name) ||
+        !m.args.every(
+          (a) =>
+            typeof a === 'string' &&
+            ['real', 'integer', 'boolean', 'string'].includes(a)
+        )
+      )
+        return undefined;
       if (args.length && args.join() !== m.args.join()) return undefined;
       args = m.args as string[];
     } else if (declarationOf(m).typeParams?.length) return undefined;
   }
-  if (!sum || (t.kind === 'union' &&
+  if (
+    !sum ||
+    (t.kind === 'union' &&
       (tags.length !== sum._sumVariants!.length ||
-       sum._sumVariants!.some((v) => !tags.includes(v.name))))) return undefined;
-  return { lane: 'variant', shape: [], variant: { owner: recordKey(sum), args, tags: tags.sort() } };
+        sum._sumVariants!.some((v) => !tags.includes(v.name))))
+  )
+    return undefined;
+  return {
+    lane: 'variant',
+    shape: [],
+    variant: { owner: recordKey(sum), args, tags: tags.sort() },
+  };
 }
 
-function fieldType(ce: IComputeEngine, t: Type, constructing: boolean): FieldType | undefined {
+function fieldType(
+  ce: IComputeEngine,
+  t: Type,
+  constructing: boolean
+): FieldType | undefined {
   // A real operand proves a number field. A host-supplied number could
   // also be complex, so the reverse projection needs a narrower type.
   if (constructing && t === 'number') return scalarType('real');
@@ -73,7 +94,12 @@ function fieldType(ce: IComputeEngine, t: Type, constructing: boolean): FieldTyp
   return variantType(ce, t);
 }
 
-export function variantLayout(ce: IComputeEngine, v: Variant, tag: string, constructing = false) {
+export function variantLayout(
+  ce: IComputeEngine,
+  v: Variant,
+  tag: string,
+  constructing = false
+) {
   const owner = recordOfKey(ce._typeRegistry, v.owner);
   const ref = owner && variantOfSum(owner, tag);
   const info = ref && sumVariantInfo(ce, ref);
@@ -83,10 +109,14 @@ export function variantLayout(ce: IComputeEngine, v: Variant, tag: string, const
     if (v.args[i]) bindings[p.name] = v.args[i] as Type;
   });
   const raw = ref.def;
-  const fields = info.shape === 'nothing' ? [] :
-    typeof raw === 'object' && raw.kind === 'tuple' ? raw.elements : [{name: undefined, type: raw}];
+  const fields =
+    info.shape === 'nothing'
+      ? []
+      : typeof raw === 'object' && raw.kind === 'tuple'
+        ? raw.elements
+        : [{ name: undefined, type: raw }];
   const used = new Set(fields.map((f) => f.name));
-  const keys = fields.map(({name}, i) => {
+  const keys = fields.map(({ name }, i) => {
     if (name !== undefined && name !== '_tag') return name;
     let key = '_' + i;
     while (used.has(key)) key = '_' + key;
@@ -94,7 +124,12 @@ export function variantLayout(ce: IComputeEngine, v: Variant, tag: string, const
     return key;
   });
   const operands = fields.map((f) =>
-    fieldType(ce, v.args.length ? substituteTypeVariables(f.type, bindings) : f.type, constructing));
+    fieldType(
+      ce,
+      v.args.length ? substituteTypeVariables(f.type, bindings) : f.type,
+      constructing
+    )
+  );
   const kind = info.policy === 'tagged' ? 'tagged' : info.shape;
   return { kind, keys, operands, fields, bucket: info.bucket } as const;
 }
@@ -112,19 +147,24 @@ export function readVariantField(
 ): V {
   const receiver = cx.type(r);
   if (name === undefined || receiver.shape.length || receiver.mayMiss)
-    decline(e, 'a declared field needs a constant name and one present variant');
+    decline(
+      e,
+      'a declared field needs a constant name and one present variant'
+    );
   let key: string | undefined;
   let cell: IRType | undefined;
   let list = false;
   for (const tag of receiver.variant!.tags) {
     const layout = variantLayout(e.engine, receiver.variant!, tag);
     const k = layout?.fields.findIndex((f) => f.name === name) ?? -1;
-    if (!layout || k < 0) decline(e, 'no declared field ' + name + ' on ' + tag);
+    if (!layout || k < 0)
+      decline(e, 'no declared field ' + name + ' on ' + tag);
     const field = layout.operands[k];
     const property = layout.kind === 'tagged' ? layout.keys[k] : String(k);
     if (
       !field ||
-      (key !== undefined && (key !== property || list !== (field.shape.length === 1)))
+      (key !== undefined &&
+        (key !== property || list !== (field.shape.length === 1)))
     )
       decline(e, 'no common representation for field ' + name);
     key = property;
@@ -133,7 +173,8 @@ export function readVariantField(
     cell = cell ? joinType(cell, item) : item;
     if (!cell) decline(e, 'incompatible types for field ' + name);
   }
-  if (key === undefined || !cell) decline(e, 'no constructor for field ' + name);
+  if (key === undefined || !cell)
+    decline(e, 'no constructor for field ' + name);
   const common = { receiver, key, cell, list };
   const args = [r, cx.b.constant(key, 'string')];
   const read = (op: string, type: IRType) => {
@@ -148,10 +189,15 @@ export function readVariantField(
 }
 
 export function constructVariant(cx: Lowering, e: Fn): number | undefined {
-  const od = e.operatorDefinition as { _mintedTypeConstructor?: string } | undefined;
+  const od = e.operatorDefinition as
+    { _mintedTypeConstructor?: string } | undefined;
   if (od?._mintedTypeConstructor !== 'nominal') return undefined;
   const ref = e.type.type;
-  if (typeof ref !== 'object' || ref.kind !== 'reference' || !family(e.engine, ref))
+  if (
+    typeof ref !== 'object' ||
+    ref.kind !== 'reference' ||
+    !family(e.engine, ref)
+  )
     return undefined;
   // A constructor in a pattern body may have a type argument inferred
   // as unknown, or as never when the children are empty (node(x,
@@ -165,14 +211,22 @@ export function constructVariant(cx: Lowering, e: Fn): number | undefined {
       (a !== 'unknown' && a !== 'never') ||
       typeof def !== 'object' ||
       def.kind !== 'tuple'
-    ) return a;
-    const index = def.elements.findIndex(({ type }) =>
-      typeof type === 'object' && type.kind === 'variable' && type.name === params?.[k].name);
+    )
+      return a;
+    const index = def.elements.findIndex(
+      ({ type }) =>
+        typeof type === 'object' &&
+        type.kind === 'variable' &&
+        type.name === params?.[k].name
+    );
     if (index < 0 || values[index] === undefined) return a;
     const t = cx.type(values[index]);
-    return t.shape.length ? a : t.lane as Type;
+    return t.shape.length ? a : (t.lane as Type);
   });
-  const t = variantType(e.engine, args ? applyTypeReference(declarationOf(ref), args) : ref);
+  const t = variantType(
+    e.engine,
+    args ? applyTypeReference(declarationOf(ref), args) : ref
+  );
   const v = t?.variant;
   if (!v || v.tags.length !== 1 || v.tags[0] !== e.operator) return undefined;
   const layout = variantLayout(e.engine, v, e.operator, true);
@@ -184,15 +238,27 @@ export function constructVariant(cx: Lowering, e: Fn): number | undefined {
     if (!expected) decline(x, 'an unsupported field of ' + e.operator);
     // No element can witness the type of an empty list. Use the field
     // declaration to supply its cell type, including for recursive lists.
-    if (expected.shape.length && isFunction(x, 'List') && x.nops === 0 && cx.isLibrary(x))
-      values[i] = cx.b.list([], { ...expected, shape: [{ v: cx.b.constant(0, 'integer') }] });
+    if (
+      expected.shape.length &&
+      isFunction(x, 'List') &&
+      x.nops === 0 &&
+      cx.isLibrary(x)
+    )
+      values[i] = cx.b.list([], {
+        ...expected,
+        shape: [{ v: cx.b.constant(0, 'integer') }],
+      });
     const a = values[i];
     if (cx.tuples.has(a) || !isSubType(cx.type(a), expected, cx.constant))
       decline(x, 'a field outside the declared type of ' + e.operator);
     operands.push(expected);
   });
   return cx.b.list(values, {
-    lane: 'variant', shape: [],
-    variant: { ...v, layout: { kind: layout.kind, keys: layout.keys, operands } },
+    lane: 'variant',
+    shape: [],
+    variant: {
+      ...v,
+      layout: { kind: layout.kind, keys: layout.keys, operands },
+    },
   });
 }

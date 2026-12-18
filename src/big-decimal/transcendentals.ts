@@ -162,9 +162,7 @@ export function fromFixedPoint(
   const decade = Math.floor((bitLength(absFp) - bits) * LOG10_2);
   const places = targetPrecision + 1 - decade;
   const scaled =
-    places >= 0
-      ? (absFp * pow10(places)) >> B
-      : absFp / (pow10(-places) << B);
+    places >= 0 ? (absFp * pow10(places)) >> B : absFp / (pow10(-places) << B);
 
   // The discarded fraction cannot change which side of the integer
   // half-divisor we are on. Round once, with ties away from zero.

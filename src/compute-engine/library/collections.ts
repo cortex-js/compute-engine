@@ -1467,9 +1467,7 @@ function arrayAllocationRefused(ce: ComputeEngine, count: number): Expression {
 /** The single source of a set that can contribute at most one distinct
  * element. Hold only a literal repeated value: a computed cell can be
  * a restriction that the evaluator lifts out of the evaluated list. */
-function constantSetSource(
-  x: Expression
-): x is Expression & FunctionInterface {
+function constantSetSource(x: Expression): x is Expression & FunctionInterface {
   if (isRepeatToFill(x)) return isNumber(x.op1) || isString(x.op1);
   return (
     (isFunction(x, 'Zeros') || isFunction(x, 'Ones')) &&
@@ -25188,10 +25186,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (count === null) {
             // Keep the evaluated count even if the source is unresolved.
             // Let its definition report errors with the usual trace.
-            const source = withOperands(xs, repeat ? [xs.op1, n] : [n])
-              .evaluate({ numericApproximation });
+            const source = withOperands(
+              xs,
+              repeat ? [xs.op1, n] : [n]
+            ).evaluate({ numericApproximation });
             // A negative integer beyond the safe range gives an empty list.
-            if (isFunction(source, 'List')) return ce.function('Set', source.ops);
+            if (isFunction(source, 'List'))
+              return ce.function('Set', source.ops);
             const call = withOperands(expression, [source]);
             return source.operator === 'Error' || isAbsentSymbol(source)
               ? call.evaluate({ numericApproximation })

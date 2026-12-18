@@ -172,7 +172,10 @@ export function protocolLowering(cx: Lowering, javascript: boolean) {
           // real parameter can receive an integer on a later call.
           if (t.lane === 'integer' || t.lane === 'real') {
             const s = cx.staticType(receiver);
-            if (provenInteger(cx, self) || (s !== 'never' && isSubtype(s, 'integer')))
+            if (
+              provenInteger(cx, self) ||
+              (s !== 'never' && isSubtype(s, 'integer'))
+            )
               return 'integer';
             return s !== 'never' && isSubtype(s, 'real') ? 'real' : 'number';
           }

@@ -1521,7 +1521,9 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       if ('error' in lhs) return lhs.error;
       const rhs = prepareQuotation(ops[1], options);
       if ('error' in rhs) return rhs.error;
-      return lhs.value.isSame(rhs.value) ? options.engine.True : options.engine.False;
+      return lhs.value.isSame(rhs.value)
+        ? options.engine.True
+        : options.engine.False;
     },
     evaluateAsync: async (ops, options) => {
       if (ops.length !== 2) return undefined;

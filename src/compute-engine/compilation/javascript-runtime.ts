@@ -2117,8 +2117,7 @@ export const REAL_FUNCTIONS = Object.freeze({
     if (!Number.isInteger(x) || !Number.isInteger(n))
       throw new RangeError('`ModularInverse` requires integer operands');
     const inv = modularInverse(BigInt(x), BigInt(n));
-    if (inv === null)
-      throw new RangeError(`No inverse of ${x} modulo ${n}`);
+    if (inv === null) throw new RangeError(`No inverse of ${x} modulo ${n}`);
     return Number(inv);
   },
   // `PowerMod(a, b, m)` of integers, in [0, m), computed on `bigint`
@@ -3637,9 +3636,10 @@ export function createSysRuntime(
             setReconstructionDigits(previous);
           }
         };
-        const finish = stored.entryPlan?.variants === 'result'
-          ? (x: unknown) => x
-          : normalizeRunResult;
+        const finish =
+          stored.entryPlan?.variants === 'result'
+            ? (x: unknown) => x
+            : normalizeRunResult;
         if (stored.calling === 'lambda') {
           const fn = withDigits(
             () =>

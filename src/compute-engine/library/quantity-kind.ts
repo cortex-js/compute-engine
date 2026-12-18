@@ -731,9 +731,16 @@ export const QUANTITY_LIBRARY: SymbolDefinitions = {
             )
           : await ops[0].evaluateAsync(awaitedOperandOptions(options));
       if (isForcedOperand(ops[1])) {
-        const unit = await ops[1].evaluateAsync(awaitedOperandOptions(options, { numericApproximation: false }));
-        return runWithEvaluationEffects(ce, options.effects,
-          () => quantityWithComputedUnit(ce, mag, unit), options._contextStack, options._precisionWindow);
+        const unit = await ops[1].evaluateAsync(
+          awaitedOperandOptions(options, { numericApproximation: false })
+        );
+        return runWithEvaluationEffects(
+          ce,
+          options.effects,
+          () => quantityWithComputedUnit(ce, mag, unit),
+          options._contextStack,
+          options._precisionWindow
+        );
       }
       return (
         refusedEnclosureOperands(ce, 'Quantity', [mag, ops[1]]) ??

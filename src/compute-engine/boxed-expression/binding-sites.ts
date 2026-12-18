@@ -927,8 +927,13 @@ export function declaredBinders(
   }
   return visibleFrom.size === 0
     ? undefined
-    : { visibleFrom, boundAt, firstClause, clauseLocal,
-        scopeEnd: expr.operator === 'Series' ? 2 : undefined };
+    : {
+        visibleFrom,
+        boundAt,
+        firstClause,
+        clauseLocal,
+        scopeEnd: expr.operator === 'Series' ? 2 : undefined,
+      };
 }
 
 /**
@@ -1292,8 +1297,13 @@ export function implicitFormulaVariables(
 ): ReadonlySet<string> | undefined {
   if (isFunction(expr, 'Integrate'))
     return implicitIntegralVariables(expr, candidatesOf);
-  const name = implicitLimitVariable(expr, candidatesOf ?? (expr.operator === 'Limit'
-    ? implicitVariableCandidatesAsWritten : implicitVariableCandidates));
+  const name = implicitLimitVariable(
+    expr,
+    candidatesOf ??
+      (expr.operator === 'Limit'
+        ? implicitVariableCandidatesAsWritten
+        : implicitVariableCandidates)
+  );
   return name === undefined ? undefined : new Set([name]);
 }
 
@@ -1330,7 +1340,10 @@ function implicitFormulaChoice(expr: Expression):
     }
   | undefined {
   if (isFunction(expr, 'Integrate')) {
-    const implicit = implicitIntegralNames(expr, implicitVariableCandidatesAsWritten);
+    const implicit = implicitIntegralNames(
+      expr,
+      implicitVariableCandidatesAsWritten
+    );
     if (
       implicit?.fromFormula !== true ||
       implicit.names.length < implicit.limits.length
@@ -1341,8 +1354,12 @@ function implicitFormulaChoice(expr: Expression):
     const limits = implicit.limits.filter((l) => l !== undefined);
     return { names: implicit.names.slice(0, limits.length), limits };
   }
-  const name = implicitLimitVariable(expr, expr.operator === 'Limit'
-    ? implicitVariableCandidatesAsWritten : implicitVariableCandidates);
+  const name = implicitLimitVariable(
+    expr,
+    expr.operator === 'Limit'
+      ? implicitVariableCandidatesAsWritten
+      : implicitVariableCandidates
+  );
   return name === undefined ? undefined : { names: [name] };
 }
 
@@ -1487,11 +1504,16 @@ function implicitLimitVariable(
   // nothing here either.
   if (FUNCTION_VALUED_OPERATORS.has(f.operator)) return undefined;
   if (expr.operator === 'Limit') {
-    if (expr.nops === 2 && isFunction(second, 'To') &&
-        (isSymbol(second.op1) || isForcedOperand(second.op1))) return undefined;
+    if (
+      expr.nops === 2 &&
+      isFunction(second, 'To') &&
+      (isSymbol(second.op1) || isForcedOperand(second.op1))
+    )
+      return undefined;
     if (
       (expr.nops === 3 || expr.nops === 4) &&
-      (isForcedOperand(second) || (isSymbol(second) && !isConstantSymbol(second)))
+      (isForcedOperand(second) ||
+        (isSymbol(second) && !isConstantSymbol(second)))
     )
       return undefined;
   }
@@ -1538,8 +1560,9 @@ function isConstantSymbol(x: Expression & { symbol: string }): boolean {
  */
 function implicitIntegralVariables(
   expr: Expression,
-  candidatesOf: (integrand: Expression) => string[] =
-    implicitVariableCandidatesAsWritten
+  candidatesOf: (
+    integrand: Expression
+  ) => string[] = implicitVariableCandidatesAsWritten
 ): ReadonlySet<string> | undefined {
   const implicit = implicitIntegralNames(expr, candidatesOf);
   if (implicit === undefined) return undefined;

@@ -2991,7 +2991,11 @@ export function withValueShield<T>(
     if (def !== undefined && 'value' in def) found.set(name, def.value);
   }
   if (found.size === 0) return fn();
-  return withHiddenValues([...found.values()], () => ce._withValueShieldKey(fn), mode);
+  return withHiddenValues(
+    [...found.values()],
+    () => ce._withValueShieldKey(fn),
+    mode
+  );
 }
 
 /** The first binding of `name` up the current scope chain that is not the
@@ -3013,12 +3017,17 @@ function assignedBindingOutsideBinders(
         ? found
         : undefined;
     const value = found.value.value;
-    if (mode === 'formula' && (isFunction(value, 'Function') ||
-        (isSymbol(value) && value.type.matches('function')))) return undefined;
+    if (
+      mode === 'formula' &&
+      (isFunction(value, 'Function') ||
+        (isSymbol(value) && value.type.matches('function')))
+    )
+      return undefined;
     if (value !== undefined && value !== null)
       return found.value.isConstant === true &&
         (mode !== 'formula' || s === ce.contextStack[0]?.lexicalScope)
-        ? undefined : found;
+        ? undefined
+        : found;
     if (binderBindingOf(ce, name, s) === undefined) return undefined;
   }
   return undefined;

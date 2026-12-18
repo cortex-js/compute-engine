@@ -65,7 +65,9 @@ export function isVariableRequest(spec: Expression): boolean {
 export function variableNames(
   value: Expression,
   spread: boolean
-): { variables: readonly (Expression & SymbolInterface)[] } | { error: Expression } {
+):
+  | { variables: readonly (Expression & SymbolInterface)[] }
+  | { error: Expression } {
   if (isFunction(value, 'Error')) return { error: value };
   if (!spread && isSymbol(value)) return { variables: [value] };
   if (

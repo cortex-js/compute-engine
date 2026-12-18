@@ -26,7 +26,10 @@ import type {
 } from '../global-types.js';
 import type { FormOption } from '../types-serialization.js';
 
-import type { ExpressionObject, MathJsonSymbol } from '../../math-json/types.js';
+import type {
+  ExpressionObject,
+  MathJsonSymbol,
+} from '../../math-json/types.js';
 import {
   hasMetaData,
   matchesNumber,
@@ -1886,7 +1889,9 @@ export function rebind(
           ? ce.hold(toSharedJson(node.op1))
           : [node.operator, ...serializedOperands(node).map(toSharedJson)];
         if (isConstructedRule(node))
-          out = markConstructedRule(box(ce, out, { canonical, structural, scope }));
+          out = markConstructedRule(
+            box(ce, out, { canonical, structural, scope })
+          );
         shared.set(node, out);
       }
       return out;
@@ -4985,7 +4990,8 @@ function makeCanonicalFunctionCore(
   // An escape can disappear during canonicalization (0 * Evaluate(f()))
   // or read the very name the binder is about to shadow. Delay both
   // phases. Limit binds in its function literal and has no sites itself.
-  const raw = opDef.lazy && isFormulaHead(name) ? boxRawOperands(ce, ops) : undefined;
+  const raw =
+    opDef.lazy && isFormulaHead(name) ? boxRawOperands(ce, ops) : undefined;
   if (raw && hasFormulaRequests(name, raw)) {
     const caller = scope?.parent ?? ce.context.lexicalScope;
     const call = ce._fn(name, raw, {
@@ -4999,12 +5005,28 @@ function makeCanonicalFunctionCore(
           return ce._inScope(parent, () =>
             applyOperatorDefinition(ce, name, args, metadata, undefined, opDef)
           );
-        return canonicalizeBinder(ce, name, args, metadata,
-          { parent, bindings: new Map() }, opDef, sites);
+        return canonicalizeBinder(
+          ce,
+          name,
+          args,
+          metadata,
+          { parent, bindings: new Map() },
+          opDef,
+          sites
+        );
       });
   }
   if (sites !== undefined && scope !== undefined)
-    return canonicalizeBinder(ce, name, ops, metadata, scope, opDef, sites, raw);
+    return canonicalizeBinder(
+      ce,
+      name,
+      ops,
+      metadata,
+      scope,
+      opDef,
+      sites,
+      raw
+    );
 
   if (opDef.scoped && scope !== undefined)
     return applyOperatorDefinition(ce, name, ops, metadata, scope, opDef);

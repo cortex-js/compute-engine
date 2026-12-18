@@ -898,7 +898,11 @@ export function arrayLowering(
       const cells: ArrayCells | undefined =
         boxed === undefined
           ? cellsOf(e, e.type.type)
-          : { cell: boxed, type: boxed, lane: boxed === 'number' ? 'real' : boxed };
+          : {
+              cell: boxed,
+              type: boxed,
+              lane: boxed === 'number' ? 'real' : boxed,
+            };
       if (cells === undefined)
         decline(
           e,
@@ -923,7 +927,9 @@ export function arrayLowering(
         const n = cx.scalar(xs.ops[1]);
         const fill = xs.ops[0];
         const v =
-          boxed === 'boolean' && !isSymbol(fill, 'True') && !isSymbol(fill, 'False')
+          boxed === 'boolean' &&
+          !isSymbol(fill, 'True') &&
+          !isSymbol(fill, 'False')
             ? cx.branch(
                 xs,
                 cx.apply(xs, 'GreaterEqual', [n, b.constant(1, 'integer')]),
@@ -939,7 +945,8 @@ export function arrayLowering(
           vt.nominal === cells.tuple.tag;
         if (
           !record &&
-          (vt.shape.length > 0 || !isSubLane(vt.lane, boxed ? cells.lane : 'real'))
+          (vt.shape.length > 0 ||
+            !isSubLane(vt.lane, boxed ? cells.lane : 'real'))
         )
           decline(
             e,

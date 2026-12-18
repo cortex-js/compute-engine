@@ -1247,7 +1247,10 @@ export function rewriteWithBinders(
         );
         if (quoted !== undefined) return quoted;
         if (i === 1 && isLibraryOperator(expr, 'Rule'))
-          return rewrite(op, new Set([...(shadowed ?? []), ...ruleWildcardNames(expr.op1)]));
+          return rewrite(
+            op,
+            new Set([...(shadowed ?? []), ...ruleWildcardNames(expr.op1)])
+          );
       }
       if (builder !== undefined) {
         const outer = shadowedIn(i);

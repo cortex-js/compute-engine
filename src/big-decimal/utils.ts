@@ -295,7 +295,7 @@ export function fpexp(x: bigint, bits: number): bigint {
     // After 12 halvings the first 48 fractional bits include 36 bits
     // of the input fraction. Skip the squarings for a tiny magnitude.
     const head = bigintAbs(x) >> BigInt(bits - 36);
-    if (head > 0n && head < (4n << 36n)) return expBitBurst(x, bits);
+    if (head > 0n && head < 4n << 36n) return expBitBurst(x, bits);
   }
 
   // Elevated internal scale. `targetHalvings` extra halvings shorten the Taylor

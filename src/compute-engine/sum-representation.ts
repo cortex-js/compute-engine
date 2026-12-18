@@ -1,6 +1,9 @@
 import type { Type, TypeReference } from '../common/type/types.js';
 import { declarationOf } from '../common/type/reference.js';
-import { resolveTypeAlias, resolveTypeForCompilation } from '../common/type/utils.js';
+import {
+  resolveTypeAlias,
+  resolveTypeForCompilation,
+} from '../common/type/utils.js';
 import { isSubtype } from '../common/type/subtype.js';
 
 import type { IComputeEngine } from './global-types.js';
@@ -73,8 +76,12 @@ export function bucketOf(t: Type): {
   // sum. Its owner may tag it, so its raw tuple body cannot prove an
   // array representation. Keep the outer tag without unfolding cycles.
   const payload = resolveTypeAlias(t);
-  if (typeof payload === 'object' && payload.kind === 'reference' &&
-      declarationOf(payload)._sumOf !== undefined) return none;
+  if (
+    typeof payload === 'object' &&
+    payload.kind === 'reference' &&
+    declarationOf(payload)._sumOf !== undefined
+  )
+    return none;
   const r = resolveTypeForCompilation(t);
   // A boolean VALUE type (`true`, a proven predicate's claim) is the
   // `boolean` bucket — the resolver unfolds references only.

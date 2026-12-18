@@ -589,10 +589,16 @@ function numberOf(r: unknown): number {
  * during evaluation or preparation must use the ordinary scalar body. */
 export interface BroadcastFrame {
   busy: boolean;
-  prepare(shape: BroadcastShape): ((vars: Record<string, unknown>) => unknown) | undefined;
+  prepare(
+    shape: BroadcastShape
+  ): ((vars: Record<string, unknown>) => unknown) | undefined;
 }
 
-export type GridLoop = (x: Float64Array, y: Float64Array, out: Float64Array) => void;
+export type GridLoop = (
+  x: Float64Array,
+  y: Float64Array,
+  out: Float64Array
+) => void;
 
 /**
  * Evaluate a compiled `javascript` body over a batch.
@@ -628,7 +634,7 @@ export function broadcastNumbers(
   // Only an explicit Cartesian layout permits reuse across rows. Keep
   // the ordinary validation, key order and output alias handling.
   if (gridLoop && shape.grid && stride === 1 && shape.count > 0) {
-    const axes = shape.grid.flatMap((axis, k) => axis.stride ? [k] : []);
+    const axes = shape.grid.flatMap((axis, k) => (axis.stride ? [k] : []));
     if (axes.length === 2) {
       const [x, y] = axes.map((k) => shape.arrays[k]);
       if (x instanceof Float64Array && y instanceof Float64Array) {

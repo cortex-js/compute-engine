@@ -536,7 +536,11 @@ export type Binding = {
    *  the value that a loop carries (`rowsElements` of its parameter), and
    *  the declaration that `WidenList` puts on the real lane where a write
    *  gives reals. */
-  rows?: { lane: 'integer' | 'real'; declaration: Expression; declared?: boolean };
+  rows?: {
+    lane: 'integer' | 'real';
+    declaration: Expression;
+    declared?: boolean;
+  };
   /** A local of the lane `record` that statements write whole (CE-1919):
    *  the type that a loop carries, of which each value written is a
    *  subtype (`looseRecord()` of `lower.ts`), and the declaration that

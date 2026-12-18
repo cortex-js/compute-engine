@@ -118,7 +118,8 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
   // Before hoisting, a conjunction is an if with a false alternative.
   // After hoisting it can be a boolean and. Only success proves both.
   const conjunction = (out: V, a: V, b: V) => {
-    const x = tests.get(a), y = tests.get(b);
+    const x = tests.get(a),
+      y = tests.get(b);
     if (x && y) tests.set(out, [...new Set([...x, ...y])]);
     else if (x || y) tests.set(out, (x ?? y)!);
   };
@@ -146,8 +147,10 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         ].includes(t.lane)
       )
         fail(`v${v}: lane ${t.lane}`);
-      if ((t.lane === 'variant') !== !!t.variant ||
-          (t.variant && (!t.variant.tags.length || t.shape.length > 1)))
+      if (
+        (t.lane === 'variant') !== !!t.variant ||
+        (t.variant && (!t.variant.tags.length || t.shape.length > 1))
+      )
         fail('invalid declared sum');
       if (t.lane === 'held' && !heldCell(t)) fail(`v${v}: invalid folded type`);
       // A sum: two or more arms of different kinds, scalar or in a flat list.
@@ -268,8 +271,11 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         return;
       }
       case 'op': {
-        if (i.op === 'and' && i.args.length === 2 &&
-            equal(type(i.out), scalarType('boolean')))
+        if (
+          i.op === 'and' &&
+          i.args.length === 2 &&
+          equal(type(i.out), scalarType('boolean'))
+        )
           conjunction(i.out, i.args[0], i.args[1]);
         // The field at a constant index of a record: the type of that
         // field. A field whose first-axis length is carried is read with
@@ -393,25 +399,39 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           const tag = strings.get(tagValue);
           const subject = path(v);
           if (!t.variant || t.shape.length || t.mayMiss || tag === undefined)
-            return fail('a variant operation needs one present subject and a tag');
+            return fail(
+              'a variant operation needs one present subject and a tag'
+            );
           if (i.args.length === 2) {
             tests.set(i.out, [{ subject, tag }]);
             directTests.add(i.out);
           } else {
             const proves = (f: Fact) => f.subject === subject && f.tag === tag;
-            if (!active.some(proves) && t.variant.tags.some((other) =>
-              other !== tag && !excluded.some((f) => f.subject === subject && f.tag === other)))
+            if (
+              !active.some(proves) &&
+              t.variant.tags.some(
+                (other) =>
+                  other !== tag &&
+                  !excluded.some(
+                    (f) => f.subject === subject && f.tag === other
+                  )
+              )
+            )
               fail('a variant field read outside its constructor branch');
             if (i.args.length !== 3 || !strings.has(key))
               fail('a variant field needs a constant key');
             const field = subject + JSON.stringify([tag, strings.get(key)]);
             const out = type(i.out);
             if (i.op === 'variant.size' || i.op === 'variant.length') {
-              if (!equal(out, scalarType('integer'))) fail('invalid variant field length');
+              if (!equal(out, scalarType('integer')))
+                fail('invalid variant field length');
               lengths.set(i.out, field);
             } else {
               const n = out.shape[0];
-              if (n !== undefined && (typeof n === 'number' || lengths.get(n.v) !== field))
+              if (
+                n !== undefined &&
+                (typeof n === 'number' || lengths.get(n.v) !== field)
+              )
                 fail('a variant field needs its own length');
               if (out.variant) paths.set(i.out, field);
             }
@@ -463,7 +483,10 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         // arms of its operand.
         if (i.op === 'sum.rest' && type(i.args[0]).variant) {
           const out = type(i.out);
-          if (out.mayMiss || !isSubType(type(i.args[0]), { ...out, mayMiss: true }))
+          if (
+            out.mayMiss ||
+            !isSubType(type(i.args[0]), { ...out, mayMiss: true })
+          )
             fail('wrong type after discharging an absent variant');
           return;
         }
@@ -610,10 +633,16 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         const t = type(i.out);
         if (t.variant && !t.shape.length) {
           const layout = t.variant.layout;
-          if (!layout || t.variant.tags.length !== 1 ||
-              layout.keys.length !== i.args.length || layout.operands.length !== i.args.length)
+          if (
+            !layout ||
+            t.variant.tags.length !== 1 ||
+            layout.keys.length !== i.args.length ||
+            layout.operands.length !== i.args.length
+          )
             fail('invalid variant construction');
-          return i.args.forEach((v, k) => sub(v, layout!.operands[k], 'variant field'));
+          return i.args.forEach((v, k) =>
+            sub(v, layout!.operands[k], 'variant field')
+          );
         }
         // A record: one value per field, of the field's type.
         if (isRecord(t)) {

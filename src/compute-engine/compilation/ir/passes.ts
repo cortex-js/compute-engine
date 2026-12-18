@@ -1540,7 +1540,8 @@ const isGather = (i: Instr): i is Instr & { k: 'region' } =>
   i.regions[0].body.some(
     (x) =>
       x.k === 'op' &&
-      (x.op === 'at' || (x.op === 'elem' && x.args[1] !== i.regions[0].params[0]))
+      (x.op === 'at' ||
+        (x.op === 'elem' && x.args[1] !== i.regions[0].params[0]))
   );
 
 /** Combine single-use gathers at the same index. Keep a fused build

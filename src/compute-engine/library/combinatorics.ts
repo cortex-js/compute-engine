@@ -799,12 +799,8 @@ function evaluatePochhammer(
   if (aPole) return ce.Zero;
   if (sPole) return ce.ComplexInfinity;
   if (!shouldNumericize(numericApproximation, aExpr, kExpr)) return undefined;
-  return apply2(
-    aExpr,
-    kExpr,
-    machinePochhammer,
-    (a, k, prec) =>
-      bigGamma(ce, a.add(k, prec), prec).div(bigGamma(ce, a, prec), prec)
+  return apply2(aExpr, kExpr, machinePochhammer, (a, k, prec) =>
+    bigGamma(ce, a.add(k, prec), prec).div(bigGamma(ce, a, prec), prec)
   );
 }
 

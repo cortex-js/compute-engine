@@ -973,7 +973,11 @@ export function resolveLibraryNames(
       );
       return str === text ? value : { ...value, str };
     }
-    if ('sym' in value && source[offsets[0]] !== '`' && Object.hasOwn(UNIT_ALIASES, value.sym)) {
+    if (
+      'sym' in value &&
+      source[offsets[0]] !== '`' &&
+      Object.hasOwn(UNIT_ALIASES, value.sym)
+    ) {
       const unit = parseUnitDSL(UNIT_ALIASES[value.sym]);
       if (typeof unit === 'string') return { ...value, sym: unit };
       if (unit) return { fn: unit, sourceOffsets: offsets };

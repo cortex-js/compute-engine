@@ -5405,7 +5405,9 @@ export function substituteBinderValues(
         ops.some((op, i) => i > 0 && isFunction(op, 'Subscript')) &&
         isLibraryOperator(app, 'D')
       ) {
-        const variables = ops.slice(1).map((v) => indexedName(v, shadowed) ?? v);
+        const variables = ops
+          .slice(1)
+          .map((v) => indexedName(v, shadowed) ?? v);
         if (variables.every((v, i) => v === ops[i + 1])) return undefined;
         const body = rewriteWithBinders(
           ops[0],

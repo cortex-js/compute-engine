@@ -1905,7 +1905,10 @@ export function decimalSqrt(
   const scale = parity - 2 * offset;
   const resultExponent = half + offset;
   if (scale >= 0)
-    return fromRaw(bigintSqrt(significand * pow10(scale), rounding), resultExponent);
+    return fromRaw(
+      bigintSqrt(significand * pow10(scale), rounding),
+      resultExponent
+    );
 
   // For R = significand / 10^(-scale), floor(sqrt(R)) ignores the
   // fractional part of R. For nearest, retain one more binary digit of

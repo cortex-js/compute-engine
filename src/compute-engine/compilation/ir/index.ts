@@ -1252,7 +1252,10 @@ export function sliceProgram(
       ...p.functions.filter((f) => reached.has(f.name))
     );
     Object.assign(p, {
-      captures: [...(p.captures ?? []), ...dropped.flatMap((f) => f.source ?? [])],
+      captures: [
+        ...(p.captures ?? []),
+        ...dropped.flatMap((f) => f.source ?? []),
+      ],
     });
   }
   if (interval) {

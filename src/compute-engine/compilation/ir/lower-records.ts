@@ -288,13 +288,23 @@ export function recordLowering(
   // row lengths are both arrays of arrays in JavaScript (CE-3248).
   // Neither a tuple mark nor an opaque field proves a numeric row.
   const tableLane = (t: FieldType): 'real' | 'integer' | undefined => {
-    if (!javascript || !isRecord(t) || t.names || t.nominal || t.opaque ||
-        (t.head !== undefined && t.head !== 'List') ||
-        !t.fields?.every((f, k) => f.shape.length === 1 &&
-          t.marks?.[k] === undefined && !f.opaque &&
-          (f.lane === 'integer' || f.lane === 'real')))
+    if (
+      !javascript ||
+      !isRecord(t) ||
+      t.names ||
+      t.nominal ||
+      t.opaque ||
+      (t.head !== undefined && t.head !== 'List') ||
+      !t.fields?.every(
+        (f, k) =>
+          f.shape.length === 1 &&
+          t.marks?.[k] === undefined &&
+          !f.opaque &&
+          (f.lane === 'integer' || f.lane === 'real')
+      )
+    )
       return undefined;
-    return t.fields.some(f => f.lane === 'real') ? 'real' : 'integer';
+    return t.fields.some((f) => f.lane === 'real') ? 'real' : 'integer';
   };
 
   /** The operand of a constructor at an `opaque` field (`FieldType`)
@@ -388,7 +398,10 @@ export function recordLowering(
       tuple &&
       elements.some(
         (v) =>
-          tuples.has(v) || type(v).variant || type(v).lane === 'sum' || type(v).lane === 'held'
+          tuples.has(v) ||
+          type(v).variant ||
+          type(v).lane === 'sum' ||
+          type(v).lane === 'held'
       )
     )
       return false;
@@ -713,18 +726,30 @@ export function recordLowering(
           : undefined;
       const field = t.fields![k];
       const marked = t.marks?.[k] !== undefined;
-      if ((have !== undefined && isSubtype(have, want)) ||
-          laneProves(field, marked, want)) return true;
-      if (!javascript || marked || have === undefined || !isSubtype(have, 'list'))
+      if (
+        (have !== undefined && isSubtype(have, want)) ||
+        laneProves(field, marked, want)
+      )
+        return true;
+      if (
+        !javascript ||
+        marked ||
+        have === undefined ||
+        !isSubtype(have, 'list')
+      )
         return false;
       if (listProves(field, false, want)) return true;
       const lane = tableLane(field);
-      return lane !== undefined &&
-        typeof want === 'object' && want.kind === 'list' &&
+      return (
+        lane !== undefined &&
+        typeof want === 'object' &&
+        want.kind === 'list' &&
         want.dimensions === undefined &&
-        typeof want.elements === 'object' && want.elements.kind === 'list' &&
+        typeof want.elements === 'object' &&
+        want.elements.kind === 'list' &&
         want.elements.dimensions === undefined &&
-        isSubtype(lane, want.elements.elements);
+        isSubtype(lane, want.elements.elements)
+      );
     };
     if (
       names.some((n) => !keys.includes(n)) ||

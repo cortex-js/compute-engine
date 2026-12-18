@@ -571,9 +571,12 @@ export function matrixLowering(
       e.operator === 'MatrixMultiply' &&
       sa.length === 2 &&
       sc.length === 2 &&
-      typeof sa[0] === 'number' && typeof sa[1] === 'number' &&
-      typeof sc[0] === 'number' && typeof sc[1] === 'number' &&
-      sa[1] > 16 && sc[1] >= 8 &&
+      typeof sa[0] === 'number' &&
+      typeof sa[1] === 'number' &&
+      typeof sc[0] === 'number' &&
+      typeof sc[1] === 'number' &&
+      sa[1] > 16 &&
+      sc[1] >= 8 &&
       Math.max(sa[0], sa[1], sc[1]) < 2 ** 32
     ) {
       const m = integer(sa[0]);
@@ -584,7 +587,9 @@ export function matrixLowering(
         [a, c, m, k, n],
         m,
         n,
-        type(a).lane === 'integer' && type(c).lane === 'integer' ? 'integer' : 'real'
+        type(a).lane === 'integer' && type(c).lane === 'integer'
+          ? 'integer'
+          : 'real'
       );
     }
     // The check of inner lengths that are not proved equal (`agree()`): the

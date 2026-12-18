@@ -93,8 +93,7 @@ export function zeroFactorValue(
       : undefined;
   }
   if (!isFunction(x) || !isLibraryOperator(x)) return undefined;
-  const finite = (e: Expression) =>
-    staticFact(e, (y) => y.isFinite) === true;
+  const finite = (e: Expression) => staticFact(e, (y) => y.isFinite) === true;
   const notFinite = (e: Expression) =>
     staticFact(e, (y) => y.isFinite) === false;
   switch (x.operator) {

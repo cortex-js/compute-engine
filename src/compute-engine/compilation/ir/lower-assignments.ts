@@ -558,7 +558,11 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       !points &&
       (t.shape.length !== 1 ||
         tuples.has(l) ||
-        !(isSubLane(t.lane, 'real') || t.lane === 'boolean' || t.lane === 'sum'))
+        !(
+          isSubLane(t.lane, 'real') ||
+          t.lane === 'boolean' ||
+          t.lane === 'sum'
+        ))
     )
       decline(
         e,
@@ -583,7 +587,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
           u.shape[0] !== t.shape[1] ||
           !isSubLane(u.lane, 'real')
         )
-          decline(e, 'a replacement that is not a numeric tuple of the same length');
+          decline(
+            e,
+            'a replacement that is not a numeric tuple of the same length'
+          );
         return x;
       }
       if (
@@ -934,8 +941,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         );
       if (x.operator === 'Assign' && isFunction(t, 'Tuple') && t.ops.some(own))
         return isFunction(r, 'Tuple') && ok(r);
-      if (x.operator === 'AddTo' &&
-          (own(t) || (isFunction(t, 'At') && own(t.ops[0]))))
+      if (
+        x.operator === 'AddTo' &&
+        (own(t) || (isFunction(t, 'At') && own(t.ops[0])))
+      )
         return false;
       return x.ops.every(ok);
     };
@@ -958,7 +967,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     if (!options.javascript || bigint || !options.runtimeLengths)
       decline(s, 'a list local that its block writes whole (JavaScript only)');
     const t = declared ?? type(v!);
-    const points = declared !== undefined ? declaredPoints : tuples.get(v!) === 1;
+    const points =
+      declared !== undefined ? declaredPoints : tuples.get(v!) === 1;
     const [n, ...inner] = t.shape;
     const point = declared === undefined && tuples.get(v!) === 0;
     if (

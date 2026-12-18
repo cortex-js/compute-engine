@@ -2960,7 +2960,9 @@ function sameOfVariableDiagnostics(
   // namespace operand can instead refer to an imported definition.
   const standardCallee = (node: MathJsonExpression) => {
     const module = operator(node) === 'Apply' ? operand(node, 1) : null;
-    return module !== null && operator(module) === 'Module' && nops(module) === 1
+    return module !== null &&
+      operator(module) === 'Module' &&
+      nops(module) === 1
       ? module
       : null;
   };
@@ -3024,14 +3026,17 @@ function sameOfVariableDiagnostics(
     // A mathematical binder has no declaration occurrence. Its synthetic
     // parameter scope still tells us it belongs to the compared syntax.
     if (
-      span && at.group.kind === 'parameter' &&
-      span[0] <= at.group.scope[0] && at.group.scope[1] <= span[1]
+      span &&
+      at.group.kind === 'parameter' &&
+      span[0] <= at.group.scope[0] &&
+      at.group.scope[1] <= span[1]
     )
       return undefined;
     if (
       span &&
       at.group.occurrences.some(
-        (o) => o.role === 'definition' && span[0] <= o.start && o.start < span[1]
+        (o) =>
+          o.role === 'definition' && span[0] <= o.start && o.start < span[1]
       )
     )
       return undefined;
@@ -3078,7 +3083,7 @@ function sameOfVariableDiagnostics(
       const module = standardCallee(leaf);
       let library: string | undefined;
       if (active) {
-        const op = module === null ? head : symbol(operand(module, 1)) ?? '';
+        const op = module === null ? head : (symbol(operand(module, 1)) ?? '');
         const start = sourceRangeOf(leaf)?.[0];
         const group =
           module === null && start !== undefined

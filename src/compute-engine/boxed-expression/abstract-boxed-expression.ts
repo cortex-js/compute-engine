@@ -71,7 +71,11 @@ import {
   functionLiteralParameterNames,
   optionalParameterDefault,
 } from './function-literal.js';
-import { bindingInContext, withBorrowedBinding, withCallableBinding } from './binders.js';
+import {
+  bindingInContext,
+  withBorrowedBinding,
+  withCallableBinding,
+} from './binders.js';
 import {
   binderBoundAt,
   bindsStatementTargets,
@@ -2238,19 +2242,21 @@ function collectReferences(
 
   // Quoted names are data. Only escape arguments read the enclosing
   // scope. An ordinary release also reads the code beneath an inline Hold.
-  const reads = qualifiedFormula ? undefined : activeQuotationOperands(expr, (pattern, rhs) => {
-    // Pattern captures bind only the replacement. Escapes in the pattern
-    // and the predicate function are read in the enclosing scope.
-    const inner = new Set<string>();
-    const calls = new Set<string>();
-    getReferences(rhs, inner, calls, memo, mode);
-    for (const name of ruleWildcardNames(pattern)) {
-      inner.delete(name);
-      calls.delete(name);
-    }
-    for (const name of inner) freeVars.add(name);
-    for (const name of calls) refFns.add(name);
-  });
+  const reads = qualifiedFormula
+    ? undefined
+    : activeQuotationOperands(expr, (pattern, rhs) => {
+        // Pattern captures bind only the replacement. Escapes in the pattern
+        // and the predicate function are read in the enclosing scope.
+        const inner = new Set<string>();
+        const calls = new Set<string>();
+        getReferences(rhs, inner, calls, memo, mode);
+        for (const name of ruleWildcardNames(pattern)) {
+          inner.delete(name);
+          calls.delete(name);
+        }
+        for (const name of inner) freeVars.add(name);
+        for (const name of calls) refFns.add(name);
+      });
   if (reads !== undefined) {
     for (const arg of reads) getReferences(arg, freeVars, refFns, memo, mode);
     // Formula requests above read the enclosing scope, including a name
@@ -2261,8 +2267,17 @@ function collectReferences(
     // Apply has no integration limits. Ask the library binder about the
     // original operands without canonicalizing the formula or its requests.
     if (expr.operator === 'Apply') {
-      const call = expr.engine.function(reads.formula, expr.ops.slice(1), { form: 'raw' });
-      return collectReferences(call, freeVars, refFns, memo, mode, reads.formula);
+      const call = expr.engine.function(reads.formula, expr.ops.slice(1), {
+        form: 'raw',
+      });
+      return collectReferences(
+        call,
+        freeVars,
+        refFns,
+        memo,
+        mode,
+        reads.formula
+      );
     }
   }
 
@@ -2271,7 +2286,9 @@ function collectReferences(
   // is added directly (an enclosing binder filters it via the inner-set
   // threading below, exactly like a free variable).
   if (
-    !qualifiedFormula && !reads?.formula && mode === 'references' &&
+    !qualifiedFormula &&
+    !reads?.formula &&
+    mode === 'references' &&
     ((expr.baseDefinition === undefined &&
       memo.documentNames?.callables.has(expr.operator)) ||
       isReferencedFunctionHead(expr))
@@ -2388,20 +2405,25 @@ function collectReferences(
   // for the selector only. Unqualified calls inside the operands still
   // resolve in the caller's scope.
   const formula = qualifiedFormula ?? reads?.formula;
-  const library = formula &&
+  const library =
+    formula &&
     expr.engine._evalContextStack[0].lexicalScope.bindings.get(formula);
-  const borrow = formula && library && expr.engine.lookupDefinition(formula) !== library;
+  const borrow =
+    formula && library && expr.engine.lookupDefinition(formula) !== library;
   // The selector can also ask for the implicit variable of a raw formula.
   // Compute the candidates with the caller's definitions still in scope.
   const asWritten = formula === 'Integrate' || formula === 'Limit';
-  const candidates = borrow && qualifiedFormula && asWritten && expr.nops
-    ? implicitCandidatesInWalk(expr.op1, memo, mode, true)
-    : undefined;
+  const candidates =
+    borrow && qualifiedFormula && asWritten && expr.nops
+      ? implicitCandidatesInWalk(expr.op1, memo, mode, true)
+      : undefined;
   const selector = () => ({
     sites: bindingSiteNames(expr) ?? rawClauseOrdering(expr),
     indefinite: integralPointVariables(expr),
-    implicit: implicitFormulaVariables(expr, (body) =>
-      candidates ?? implicitCandidatesInWalk(body, memo, mode, asWritten)
+    implicit: implicitFormulaVariables(
+      expr,
+      (body) =>
+        candidates ?? implicitCandidatesInWalk(body, memo, mode, asWritten)
     ),
   });
   const { sites, indefinite, implicit } = borrow
@@ -2787,7 +2809,8 @@ function implicitCandidatesInWalk(
   const result = implicitVariableCandidatesFrom(
     integrand,
     { unknowns, references, referencedFunctions: functions },
-    (operand, written) => implicitCandidatesInWalk(operand, memo, mode, written),
+    (operand, written) =>
+      implicitCandidatesInWalk(operand, memo, mode, written),
     asWritten
   );
   candidates.set(integrand, result);

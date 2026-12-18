@@ -989,11 +989,17 @@ export function isSubType(
   constant?: (v: V) => number | undefined
 ): boolean {
   if (a.variant || b.variant) {
-    const x = a.variant, y = b.variant;
-    return !!x && !!y && x.owner === y.owner &&
+    const x = a.variant,
+      y = b.variant;
+    return (
+      !!x &&
+      !!y &&
+      x.owner === y.owner &&
       (!x.args.length || x.args.join() === y.args.join()) &&
       x.tags.every((tag) => y.tags.includes(tag)) &&
-      (!a.mayMiss || !!b.mayMiss) && subShape(a.shape, b.shape, constant);
+      (!a.mayMiss || !!b.mayMiss) &&
+      subShape(a.shape, b.shape, constant)
+    );
   }
   if (a.lane === 'held' || b.lane === 'held')
     return (
@@ -1059,8 +1065,7 @@ export function sameFields(
   // invariant in its cell type).
   if (a.lane === 'array' || b.lane === 'array')
     return a.lane === b.lane && sameArrayCells(a.array, b.array);
-  if (a.variant || b.variant)
-    return isSubType(a, b) && isSubType(b, a);
+  if (a.variant || b.variant) return isSubType(a, b) && isSubType(b, a);
   // A folded field keeps the same alias and presence across every arm
   // or assignment, including two aliases with identical definitions.
   if (a.lane === 'held' || b.lane === 'held')
@@ -1295,13 +1300,19 @@ function commonConstants<T extends FieldType>(a: T, b: FieldType): T {
 export function joinType(a: IRType, b: IRType): IRType | undefined {
   if (!sameShape(a.shape, b.shape)) return undefined;
   if (a.variant || b.variant) {
-    const x = a.variant, y = b.variant;
-    if (!x || !y || x.owner !== y.owner ||
-        (x.args.length && y.args.length && x.args.join() !== y.args.join()))
+    const x = a.variant,
+      y = b.variant;
+    if (
+      !x ||
+      !y ||
+      x.owner !== y.owner ||
+      (x.args.length && y.args.length && x.args.join() !== y.args.join())
+    )
       return undefined;
     const tags = [...new Set([...x.tags, ...y.tags])].sort();
     return {
-      lane: 'variant', shape: a.shape,
+      lane: 'variant',
+      shape: a.shape,
       variant: { owner: x.owner, args: x.args.length ? x.args : y.args, tags },
       ...(a.mayMiss || b.mayMiss ? { mayMiss: true } : {}),
     };

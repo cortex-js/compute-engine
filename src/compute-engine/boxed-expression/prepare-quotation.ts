@@ -22,7 +22,10 @@ import {
 type Requests<T> = Generator<Expression, T, Expression>;
 type Prepared<T = Expression> = { value: T } | { error: Expression };
 
-function prepare<T>(walk: Requests<T>, options: EvaluateHandlerOptions): Prepared<T> {
+function prepare<T>(
+  walk: Requests<T>,
+  options: EvaluateHandlerOptions
+): Prepared<T> {
   let step = walk.next();
   while (!step.done) {
     const value = step.value.evaluate(options);
@@ -41,7 +44,9 @@ async function prepareAsync<T>(
   let step = context(() => walk.next());
   const pacer = new EventLoopPacer();
   while (!step.done) {
-    const value = await step.value.evaluateAsync(awaitedOperandOptions(options));
+    const value = await step.value.evaluateAsync(
+      awaitedOperandOptions(options)
+    );
     if (isFunction(value, 'Error')) return { error: value };
     if (pacer.due) await pacer.pace();
     if (options.signal?.aborted)
@@ -115,9 +120,10 @@ function* formulaParts(
   // A solver reads a name only at the written root. An inserted name
   // and a compound that simplifies to a name are already formulas.
   const solver = isSolverHead(call.operator);
-  args[0] = solver && isSymbol(ops[0])
-    ? yield requestOperand(call, ops[0])
-    : yield* syntaxRequests(ops[0], 'construct', call);
+  args[0] =
+    solver && isSymbol(ops[0])
+      ? yield requestOperand(call, ops[0])
+      : yield* syntaxRequests(ops[0], 'construct', call);
   if (solver || call.operator === 'JacobianMatrix') {
     let expanded = false;
     for (let i = 1; i < ops.length; i++) {
@@ -138,9 +144,15 @@ function* formulaParts(
         const resolved = variableNames(value, spread);
         if ('error' in resolved) return resolved.error;
         for (const variable of resolved.variables)
-          names.push(domain
-            ? call.engine.function('Element', [variable, ...domain.ops.slice(1)], { form: 'raw' })
-            : variable);
+          names.push(
+            domain
+              ? call.engine.function(
+                  'Element',
+                  [variable, ...domain.ops.slice(1)],
+                  { form: 'raw' }
+                )
+              : variable
+          );
       }
       if (changed) {
         expanded = true;
@@ -149,8 +161,11 @@ function* formulaParts(
     }
     // A literal empty spec leaves inference to the solver. An explicit
     // spread that supplied no names cannot silently choose an unknown.
-    if (solver && expanded &&
-        args.slice(1).every(spec => !variableItems(call.operator, spec).length))
+    if (
+      solver &&
+      expanded &&
+      args.slice(1).every((spec) => !variableItems(call.operator, spec).length)
+    )
       return call.engine.error('missing');
     return bind(args);
   }
@@ -170,8 +185,14 @@ function* formulaParts(
     }
     if (spec === request) args[i] = symbol!;
     else if (isFunction(spec)) {
-      const rest = order ? [yield requestOperand(call, order)] : spec.ops.slice(1);
-      args[i] = spec.engine.function(spec.operator, [symbol ?? spec.op1, ...rest], { form: 'raw' });
+      const rest = order
+        ? [yield requestOperand(call, order)]
+        : spec.ops.slice(1);
+      args[i] = spec.engine.function(
+        spec.operator,
+        [symbol ?? spec.op1, ...rest],
+        { form: 'raw' }
+      );
     }
   }
   return bind(args);
@@ -194,11 +215,17 @@ export function formulaEvaluation(
         const result = prepare(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
-        return 'engine' in args ? args.evaluate(options) : evaluate(args, options);
+        return 'engine' in args
+          ? args.evaluate(options)
+          : evaluate(args, options);
       }),
-    evaluateAsync: (ops: readonly Expression[], options: EvaluateHandlerOptions) =>
+    evaluateAsync: (
+      ops: readonly Expression[],
+      options: EvaluateHandlerOptions
+    ) =>
       inFormulaCaller(async () => {
-        const context = <T>(f: () => T) => options.engine.withEvaluationContext(options, f);
+        const context = <T>(f: () => T) =>
+          options.engine.withEvaluationContext(options, f);
         const parts = formulaParts(ops, options.expression, bounds);
         const result = await prepareAsync(parts, inputs(options));
         if ('error' in result) return result.error;

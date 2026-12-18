@@ -1160,7 +1160,8 @@ export function runtimeOf(
           throw new TypeError('Expected a boolean cell.');
         },
         storeBoolean(a: ArrayInterface, i: number, x: boolean) {
-          if (typeof x !== 'boolean') throw new TypeError('Expected a boolean.');
+          if (typeof x !== 'boolean')
+            throw new TypeError('Expected a boolean.');
           const error = a._store(i, x ? ce.True : ce.False);
           if (error !== undefined) throw new Error(error.toString());
           return x;
@@ -2039,7 +2040,11 @@ export function axisGrid(p: Program) {
   };
 }
 
-function printGrid(p: Program, r: Region, column: number): GridLoop | undefined {
+function printGrid(
+  p: Program,
+  r: Region,
+  column: number
+): GridLoop | undefined {
   const [result] = r.yields;
   const real = (v: V) => {
     const t = p.types[v];
@@ -2047,7 +2052,10 @@ function printGrid(p: Program, r: Region, column: number): GridLoop | undefined 
   };
   if (r.yields.length !== 1 || !r.params.every(real)) return undefined;
   // Bits 1 and 2 mark dependence on the column and row respectively.
-  const deps = new Map<V, number>([[r.params[column], 1], [r.params[1 - column], 2]]);
+  const deps = new Map<V, number>([
+    [r.params[column], 1],
+    [r.params[1 - column], 2],
+  ]);
   const lines: string[][] = [[], [], [], []];
   let costly = false;
   const columns = new Set<V>();
@@ -2080,7 +2088,10 @@ function printGrid(p: Program, r: Region, column: number): GridLoop | undefined 
   // Source contains only numeric literals, SSA indices and the printer's
   // own spellings. Input names never enter the generated text.
   const [saved] = columns;
-  const prepare = saved === undefined ? '' : `
+  const prepare =
+    saved === undefined
+      ? ''
+      : `
     const values = new Float64Array(x.length);
     for (let j = 0; j < x.length; j++) {
       const v${r.params[column]} = x[j];
@@ -2088,7 +2099,11 @@ function printGrid(p: Program, r: Region, column: number): GridLoop | undefined 
       values[j] = v${saved};
     }`;
   try {
-    return new Function('x', 'y', 'out', `"use strict";
+    return new Function(
+      'x',
+      'y',
+      'out',
+      `"use strict";
       ${lines[0].join(' ')}
       ${prepare}
       let k = 0;
@@ -2099,7 +2114,8 @@ function printGrid(p: Program, r: Region, column: number): GridLoop | undefined 
           ${lines[3].join(' ')}
           out[k++] = v${result};
         }
-      }`) as GridLoop;
+      }`
+    ) as GridLoop;
   } catch {
     return undefined; // The host can disable dynamic code after compilation.
   }

@@ -1700,7 +1700,10 @@ export function listLowering(
       return typeof n === 'number' ? n : cx.constant(n.v);
     });
     if (lengths.every((n) => n !== undefined)) {
-      if (!rowsArguments.has(e) || (lengths[0] !== 0 && lengths.every((n) => n === lengths[0])))
+      if (
+        !rowsArguments.has(e) ||
+        (lengths[0] !== 0 && lengths.every((n) => n === lengths[0]))
+      )
         return undefined;
     }
     return rowsList(e, elements);
@@ -1811,9 +1814,10 @@ export function listLowering(
         // whole rows instead of joining their lengths inside a branch.
         if (
           !vs.some((v) => type(v).lane === 'rows' && cx.rowsElements.has(v)) &&
-          !(local && vs.every(
-            (v) => type(v).shape.length === 2 && !cx.tuples.has(v)
-          ))
+          !(
+            local &&
+            vs.every((v) => type(v).shape.length === 2 && !cx.tuples.has(v))
+          )
         )
           return undefined;
         const rows: V[] = [];
@@ -1884,7 +1888,10 @@ export function listLowering(
     };
     for (const [i, e] of guards)
       if (owner.has(i) && !safe(i, new Set()))
-        decline(e, 'a lazy comprehension whose array may change after the read');
+        decline(
+          e,
+          'a lazy comprehension whose array may change after the read'
+        );
   };
 
   /** `Comprehension(body, Element(i, L))`, and with a condition
@@ -1911,26 +1918,44 @@ export function listLowering(
     if (isSymbol(binder)) name = binder.symbol;
     else {
       const [a, b] = binder.ops;
-      if (!sums || binder.nops !== 2 ||
-          !isSymbol(a) || !isSymbol(b) || a.symbol === '_' || b.symbol === '_' ||
-          a.symbol === b.symbol)
+      if (
+        !sums ||
+        binder.nops !== 2 ||
+        !isSymbol(a) ||
+        !isSymbol(b) ||
+        a.symbol === '_' ||
+        b.symbol === '_' ||
+        a.symbol === b.symbol
+      )
         decline(e, 'a comprehension pair requires two distinct names');
       name = a.symbol;
       second = b.symbol;
     }
-    const bind = (body: Expression) => second !== undefined ? (x: V) => {
-      const t = type(x);
-      if (cx.tuples.get(x) !== 0 || t.shape.length !== 1 || t.shape[0] !== 2 ||
-          (t.lane !== 'integer' && t.lane !== 'real'))
-        decline(e, 'a comprehension pair requires a numeric point of length two');
-      // A filter can select by exact cancellation of a computed residual
-      // (CE-3252). Keep guarded pairs on the integer lane for now.
-      if (c.nops === 3 && t.lane !== 'integer')
-        decline(e, 'a guarded comprehension over pairs of reals');
-      const cell = (i: number) => b.op('elem', [x, integer(i)], scalarType(t.lane));
-      return indexed(name, cell(0), () =>
-        indexed(second!, cell(1), () => cx.value(body)!));
-    } : body;
+    const bind = (body: Expression) =>
+      second !== undefined
+        ? (x: V) => {
+            const t = type(x);
+            if (
+              cx.tuples.get(x) !== 0 ||
+              t.shape.length !== 1 ||
+              t.shape[0] !== 2 ||
+              (t.lane !== 'integer' && t.lane !== 'real')
+            )
+              decline(
+                e,
+                'a comprehension pair requires a numeric point of length two'
+              );
+            // A filter can select by exact cancellation of a computed residual
+            // (CE-3252). Keep guarded pairs on the integer lane for now.
+            if (c.nops === 3 && t.lane !== 'integer')
+              decline(e, 'a guarded comprehension over pairs of reals');
+            const cell = (i: number) =>
+              b.op('elem', [x, integer(i)], scalarType(t.lane));
+            return indexed(name, cell(0), () =>
+              indexed(second!, cell(1), () => cx.value(body)!)
+            );
+          }
+        : body;
     let s = source(c.ops[1]);
     let before = b.changes();
     if (c.nops === 3) {
@@ -2386,7 +2411,8 @@ export function listLowering(
     // tuple is a point, so keep both tuple axes out of the product.
     if (
       matrixProduct &&
-      ku && kv &&
+      ku &&
+      kv &&
       (ku === 'matrix' || kv === 'matrix') &&
       !cx.tuples.has(u) &&
       !cx.tuples.has(v)
@@ -3495,13 +3521,24 @@ export function listLowering(
   // One marked row supplies the element type. A literal [] is compatible
   // with it, but a list of two-element lists has no tuple mark.
   const pairLayout = (t: IRType): boolean =>
-    checks && cx.wide === 'real' && isRecord(t) &&
-    !t.names && !t.nominal && !t.opaque && !t.mayMiss &&
-    t.fields !== undefined && t.marks?.includes(1) === true &&
-    t.fields.every((f, k) =>
-      f.lane === 'integer' && !f.opaque && !f.mayMiss &&
-      ((t.marks?.[k] === 1 && f.shape.length === 2 && f.shape[1] === 2) ||
-        (t.marks?.[k] === undefined && f.shape.length === 1 && f.shape[0] === 0))
+    checks &&
+    cx.wide === 'real' &&
+    isRecord(t) &&
+    !t.names &&
+    !t.nominal &&
+    !t.opaque &&
+    !t.mayMiss &&
+    t.fields !== undefined &&
+    t.marks?.includes(1) === true &&
+    t.fields.every(
+      (f, k) =>
+        f.lane === 'integer' &&
+        !f.opaque &&
+        !f.mayMiss &&
+        ((t.marks?.[k] === 1 && f.shape.length === 2 && f.shape[1] === 2) ||
+          (t.marks?.[k] === undefined &&
+            f.shape.length === 1 &&
+            f.shape[0] === 0))
     );
 
   // Check the record again at the read. Keep this view local to iteration
@@ -3519,11 +3556,14 @@ export function listLowering(
     element: 'integer' | 'real' | 'pair'
   ): Rows => {
     const lane = element === 'pair' ? undefined : element;
-    const get = element === 'pair' ? 'rows.get.pair' :
-      element === 'integer' ? 'rows.get.int' : 'rows.get';
-    const cell: IRType = lane === undefined
-      ? { lane: 'integer', shape: [2] }
-      : scalarType(lane);
+    const get =
+      element === 'pair'
+        ? 'rows.get.pair'
+        : element === 'integer'
+          ? 'rows.get.int'
+          : 'rows.get';
+    const cell: IRType =
+      lane === undefined ? { lane: 'integer', shape: [2] } : scalarType(lane);
     const built = (i: V, n: V): V => {
       const k = b.newValue(scalarType('integer'));
       const row = cx.region(
@@ -5096,7 +5136,9 @@ export function integerList(e: Fn, cx: Lowering): V {
     args.push(cx.b.constant(10, 'integer'));
   const op =
     e.operator === 'IntegerDigits'
-      ? args.length === 3 ? 'int.digits.width' : 'int.digits'
+      ? args.length === 3
+        ? 'int.digits.width'
+        : 'int.digits'
       : e.operator === 'Divisors'
         ? 'int.divisors'
         : 'int.primefactors';

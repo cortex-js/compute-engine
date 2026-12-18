@@ -170,7 +170,12 @@ type Arm =
     }
   | { kind: 'default'; body: Expression }
   | { kind: 'binding'; name: string; guard: Expression; body: Expression }
-  | { kind: 'tuple'; guard?: Expression; names: (string | undefined)[]; body: Expression };
+  | {
+      kind: 'tuple';
+      guard?: Expression;
+      names: (string | undefined)[];
+      body: Expression;
+    };
 
 /** The reads of a record that `MatchesType` of a field needs: the `named`
  *  and `at` of `recordLowering()` (`lower-records.ts`). Declared here, not
@@ -180,7 +185,11 @@ type RecordReads = {
   at(e: Expression, r: V, i: V): V;
 };
 
-export function matchLowering(cx: Lowering, records: RecordReads, javascript: boolean) {
+export function matchLowering(
+  cx: Lowering,
+  records: RecordReads,
+  javascript: boolean
+) {
   const { b } = cx;
 
   /** `f` run in the innermost local scope of the walk (`Lowering.scopes`),
@@ -196,9 +205,10 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
       decline(e, '`N` of other than one or two operands');
     const [x, p] = e.ops;
     if (p !== undefined && !machinePrecision(p)) {
-      const parameter = javascript && isSymbol(p)
-        ? cx.frames[0].names.get(p.symbol)
-        : undefined;
+      const parameter =
+        javascript && isSymbol(p)
+          ? cx.frames[0].names.get(p.symbol)
+          : undefined;
       const proof = parameter?.precision;
       if (
         !proof?.valid ||
@@ -269,7 +279,10 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
       numericUnion &&
       (vt.opaque !== undefined || vt.mayMiss || !isSubLane(vt.lane, 'real'))
     )
-      decline(e, '`N` of a union without a proven real number or array of reals');
+      decline(
+        e,
+        '`N` of a union without a proven real number or array of reals'
+      );
     // A value whose `N` is the value itself: a scalar string, boolean,
     // `Nothing` or number, a list or a tuple of numbers of any depth (a
     // list of points, a pair of points; CE-2088), or a record of no
@@ -683,7 +696,12 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
       );
       const named = names.filter((n) => typeof n === 'string');
       if (!names.includes(null) && new Set(named).size === named.length)
-        return { kind: 'tuple', guard, names: names as (string | undefined)[], body };
+        return {
+          kind: 'tuple',
+          guard,
+          names: names as (string | undefined)[],
+          body,
+        };
     }
     decline(
       c,
@@ -746,9 +764,14 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
           bindings.set(name, read);
           return;
         }
-        if (!type.shape.length && ((isNumber(p) && p.im === 0 &&
-            Number.isFinite(p.re) && isSubLane(type.lane, 'real')) ||
-            (isString(p) && type.lane === 'string'))) {
+        if (
+          !type.shape.length &&
+          ((isNumber(p) &&
+            p.im === 0 &&
+            Number.isFinite(p.re) &&
+            isSubLane(type.lane, 'real')) ||
+            (isString(p) && type.lane === 'string'))
+        ) {
           tests.push(() => cx.apply(e, 'Equal', [read(), cx.value(p)!]));
           return;
         }
@@ -759,8 +782,11 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
         if (!layout || layout.keys.length !== p.nops)
           decline(p, 'a pattern outside the declared sum');
         const tagValue = () => b.constant(tag, 'string');
-        if (layout.kind !== 'tagged' && (!layout.bucket ||
-            (layout.bucket === 'number' && !layout.operands[0])))
+        if (
+          layout.kind !== 'tagged' &&
+          (!layout.bucket ||
+            (layout.bucket === 'number' && !layout.operands[0]))
+        )
           decline(p, 'a variant without a unique machine representation');
         const choices = p === pattern ? left.size : type.variant.tags.length;
         if (!type.variant.tags.includes(tag))
@@ -777,10 +803,23 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
             const key = layout.kind === 'tagged' ? layout.keys[k] : String(k);
             const args = [read(), tagValue(), b.constant(key, 'string')];
             const shape = field.shape.length
-              ? [{ v: b.op(layout.kind === 'value' ? 'variant.size' : 'variant.length', args, scalarType('integer')) }]
+              ? [
+                  {
+                    v: b.op(
+                      layout.kind === 'value'
+                        ? 'variant.size'
+                        : 'variant.length',
+                      args,
+                      scalarType('integer')
+                    ),
+                  },
+                ]
               : [];
-            return b.op(layout.kind === 'value' ? 'variant.value' : 'variant.field',
-              args, { ...field, shape });
+            return b.op(
+              layout.kind === 'value' ? 'variant.value' : 'variant.field',
+              args,
+              { ...field, shape }
+            );
           });
         });
       };
@@ -791,22 +830,44 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
       }
       visit(pattern, t, () => subject);
       const evaluate = (body: Expression, needed: boolean) =>
-        caseBody(e, body, [...bindings.keys()], [...bindings.values()].map((read) => read()), needed);
-      if (guard) tests.push(() => {
-        const before = b.changes();
-        const v = evaluate(guard, true)!;
-        if (cx.type(v).lane !== 'boolean' || cx.type(v).shape.length || b.changes() !== before)
-          decline(e, 'a Match guard that is not a pure boolean');
-        return v;
-      });
-      else if (isFunction(pattern) && pattern.ops.every((p) =>
-        isSymbol(p) && p.symbol.startsWith('_'))) left.delete(pattern.operator);
+        caseBody(
+          e,
+          body,
+          [...bindings.keys()],
+          [...bindings.values()].map((read) => read()),
+          needed
+        );
+      if (guard)
+        tests.push(() => {
+          const before = b.changes();
+          const v = evaluate(guard, true)!;
+          if (
+            cx.type(v).lane !== 'boolean' ||
+            cx.type(v).shape.length ||
+            b.changes() !== before
+          )
+            decline(e, 'a Match guard that is not a pure boolean');
+          return v;
+        });
+      else if (
+        isFunction(pattern) &&
+        pattern.ops.every((p) => isSymbol(p) && p.symbol.startsWith('_'))
+      )
+        left.delete(pattern.operator);
       const body = () => evaluate(c.ops[c.nops - 1], want);
-      const test = (i: number): V => i === tests.length - 1
-        ? tests[i]()
-        : cx.branch(e, tests[i](), () => test(i + 1),
-            () => b.constant(false, 'boolean'), true)!;
-      return tests.length ? cx.branch(e, test(0), body, () => chain(index + 1), want) : body();
+      const test = (i: number): V =>
+        i === tests.length - 1
+          ? tests[i]()
+          : cx.branch(
+              e,
+              tests[i](),
+              () => test(i + 1),
+              () => b.constant(false, 'boolean'),
+              true
+            )!;
+      return tests.length
+        ? cx.branch(e, test(0), body, () => chain(index + 1), want)
+        : body();
     };
     return chain(1);
   };
@@ -844,11 +905,18 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
       const condition = () => {
         const before = b.changes();
         const v = caseBody(e, guard!, names, values, true)!;
-        if (cx.type(v).lane !== 'boolean' || cx.type(v).shape.length || b.changes() !== before)
+        if (
+          cx.type(v).lane !== 'boolean' ||
+          cx.type(v).shape.length ||
+          b.changes() !== before
+        )
           decline(e, 'a Match guard that is not a pure boolean');
         return v;
       };
-      live.push([guard ? condition : undefined, () => caseBody(e, a.body, names, values, want)]);
+      live.push([
+        guard ? condition : undefined,
+        () => caseBody(e, a.body, names, values, want),
+      ]);
     };
     for (const a of arms) {
       let test: V | undefined;
@@ -861,11 +929,21 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
       if (a.kind === 'tuple') {
         // A written pair of points is a positional record in the IR.
         // The literal itself proves the tuple head even when unmarked.
-        if (javascript && isRecord(t) && isFunction(e.ops[0], 'Tuple') &&
-            cx.isLibrary(e.ops[0]) && t.names === undefined) {
+        if (
+          javascript &&
+          isRecord(t) &&
+          isFunction(e.ops[0], 'Tuple') &&
+          cx.isLibrary(e.ops[0]) &&
+          t.names === undefined
+        ) {
           if (t.fields!.length !== a.names.length) continue;
-          capture(a, a.names, a.names.map((_, k) =>
-            records.at(e, s, b.constant(k + 1, 'integer'))));
+          capture(
+            a,
+            a.names,
+            a.names.map((_, k) =>
+              records.at(e, s, b.constant(k + 1, 'integer'))
+            )
+          );
           if (a.guard) continue;
           break;
         }
@@ -916,7 +994,13 @@ export function matchLowering(cx: Lowering, records: RecordReads, javascript: bo
     const chain = (i: number): V | undefined => {
       const [test, body] = live[i];
       if (test === undefined) return body();
-      return cx.branch(e, typeof test === 'function' ? test() : test, body, () => chain(i + 1), want);
+      return cx.branch(
+        e,
+        typeof test === 'function' ? test() : test,
+        body,
+        () => chain(i + 1),
+        want
+      );
     };
     return chain(0);
   };

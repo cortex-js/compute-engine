@@ -467,12 +467,15 @@ function implicitNames(
   if (count === 0) return [];
   let chosen = read.implicit.get(node);
   if (chosen === undefined) {
-    const asWritten = node.operator === 'Integrate' || node.operator === 'Limit';
+    const asWritten =
+      node.operator === 'Integrate' || node.operator === 'Limit';
     chosen = [
       ...(read.candidatesOf?.(f, asWritten) ??
         candidatesOfExpressions(
           [f],
-          asWritten ? undefined : newFormulaRead(read.implicit, read.candidatesOf)
+          asWritten
+            ? undefined
+            : newFormulaRead(read.implicit, read.candidatesOf)
         )),
     ]
       .sort()

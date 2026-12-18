@@ -4345,7 +4345,9 @@ export class BoxedFunction
       binderView === undefined ||
       !binderView.names.some((n) => Object.hasOwn(sub, n))
         ? this._ops.map((x, i) =>
-            isLiteralUnitOperand(this, i, x) ? x : subsAt(x, i === 0 ? targetSub : sub)
+            isLiteralUnitOperand(this, i, x)
+              ? x
+              : subsAt(x, i === 0 ? targetSub : sub)
           )
         : this._ops.map((x, i) => {
             const here = binderView.namesIn(i);
@@ -6101,7 +6103,8 @@ export class BoxedFunction
               // purity is never kept (`_isUncachedHostOperator`).
               // A value shield changes which assignments can be read
               // without advancing the version used by the per-node memo.
-              !uncachedHost && hiddenValuesKey() === undefined &&
+              !uncachedHost &&
+                hiddenValuesKey() === undefined &&
                 (this._isMemoizableLazyCollection(options, true) ||
                   this._isMemoizableInertEvaluation(options))
               ? this._memoizedLazyCollectionValue(options, takeProbeGuard())
@@ -7571,7 +7574,8 @@ export class BoxedFunction
       // An application of a host operator that does not state its purity is
       // never kept (`_isUncachedHostOperator`).
       memoizable =
-        !this._isUncachedHostOperator(true) && hiddenValuesKey() === undefined &&
+        !this._isUncachedHostOperator(true) &&
+        hiddenValuesKey() === undefined &&
         this._isMemoizableLazyCollection(options, true);
       // Begun before the finiteness read of the eligibility test, when the
       // test reads it: see `_isMemoizableLazyCollection`.
@@ -14300,9 +14304,7 @@ function matrixPowerExponentKind(
  * (`hasRowToEvaluate()`). */
 function readsMatrixPowerBase(base: Expression): boolean {
   if (isFunction(base, 'List')) return hasRowToEvaluate(base);
-  return (
-    isSymbol(base) || (isFunction(base) && mayBeMatrixByType(base.type))
-  );
+  return isSymbol(base) || (isFunction(base) && mayBeMatrixByType(base.type));
 }
 
 /** Whether the `List` literal `base` can be a matrix that only the value of a

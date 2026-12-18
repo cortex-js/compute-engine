@@ -768,9 +768,11 @@ function callsBack(body: Expression, name: string): boolean {
     if (!isFunction(x) && !isSymbol(x)) return false;
     if ((isSymbol(x) ? x.symbol : x.operator) === name) return true;
     const d = readBinding(x);
-    const f = d && ('operator' in d
-      ? (d.operator as { _lambdaLiteral?: Expression })._lambdaLiteral
-      : d.value.value);
+    const f =
+      d &&
+      ('operator' in d
+        ? (d.operator as { _lambdaLiteral?: Expression })._lambdaLiteral
+        : d.value.value);
     return (
       (isFunction(f, 'Function') && visit(f.ops[0])) ||
       (isFunction(x) && x.ops.some(visit))
@@ -843,11 +845,13 @@ function signatureTypes(
     !implementation &&
     declared?.typeParams?.length === 1 &&
     declared.typeParams[0].protocols?.length &&
-    declared.args?.some(({ type }) =>
-      typeof type === 'object' && type.kind === 'variable'
+    declared.args?.some(
+      ({ type }) => typeof type === 'object' && type.kind === 'variable'
     )
   ) {
-    const solved = solveArm(declared, e.ops, { resolver: e.engine._typeResolver });
+    const solved = solveArm(declared, e.ops, {
+      resolver: e.engine._typeResolver,
+    });
     const key = solved.bindings[declared.typeParams[0].name];
     if (
       solved.matched &&
@@ -855,12 +859,17 @@ function signatureTypes(
       !solved.absorbed.size &&
       !solved.unbound.size &&
       !solved.resultBindings &&
-      (key === 'integer' || key === 'real' || key === 'string' || key === 'boolean')
+      (key === 'integer' ||
+        key === 'real' ||
+        key === 'string' ||
+        key === 'boolean')
     ) {
       const ground = instantiateSolvedArm(declared, solved);
-      if (ground.args?.some(({ type }) =>
-        variantType(e.engine, type)?.variant?.args.includes(key)
-      ))
+      if (
+        ground.args?.some(({ type }) =>
+          variantType(e.engine, type)?.variant?.args.includes(key)
+        )
+      )
         signature = ground;
     }
   }
@@ -962,11 +971,18 @@ function signatureTypes(
   let recursiveRows: boolean | undefined;
   const params = names.map((p, i) => {
     const d = declaredTypes[i];
-    if (javascript && typeof d === 'object' && d.kind === 'list' && !d.dimensions) {
+    if (
+      javascript &&
+      typeof d === 'object' &&
+      d.kind === 'list' &&
+      !d.dimensions
+    ) {
       const item = variantType(e.engine, d.elements);
-      if (item) return { lane: item.lane, shape: ['run-time' as const], type: item };
+      if (item)
+        return { lane: item.lane, shape: ['run-time' as const], type: item };
     }
-    const tree = (javascript ? variantType(e.engine, d) : undefined) ?? treeType(d);
+    const tree =
+      (javascript ? variantType(e.engine, d) : undefined) ?? treeType(d);
     if (tree) return { lane: tree.lane, shape: [], type: tree };
     // A parameter `broadcastable<T>` takes a `T`: a list there is mapped
     // (`listMapsAt()`).
@@ -981,7 +997,8 @@ function signatureTypes(
     const rows = rowsParameter(t, wide);
     if (rows) {
       const specializeRows =
-        javascript && !rows.width &&
+        javascript &&
+        !rows.width &&
         !(recursiveRows ??= callsBack(literal.ops[0], e.operator));
       return { ...rows, specializeRows };
     }
@@ -1067,7 +1084,10 @@ function signatureTypes(
     : signature?.result && present(signature.result);
   // Keep the declared tree even when the body is a more specific list.
   // A recursive call must see the same alias as the outer call.
-  const tree = (javascript && declaredResult ? variantType(e.engine, declaredResult) : undefined) ?? treeType(declaredResult);
+  const tree =
+    (javascript && declaredResult
+      ? variantType(e.engine, declaredResult)
+      : undefined) ?? treeType(declaredResult);
   const typed = tree
     ? declaredResult
     : bodyResult(
@@ -1546,7 +1566,10 @@ export function functionLowering(
     p: ReturnType<typeof signatureTypes>['params'][number],
     v: V | undefined
   ) =>
-    'specializeRows' in p && p.specializeRows && v !== undefined && provesMatrix(v);
+    'specializeRows' in p &&
+    p.specializeRows &&
+    v !== undefined &&
+    provesMatrix(v);
   /** A scalar number `v` (of the expression `op`) whose static type proves
    *  `real` (`cx.staticType()`; CE-2104), the argument of the parameter
    *  `param`, which holds a real by this proof. */
@@ -1679,7 +1702,8 @@ export function functionLowering(
         // A possibly absent selection cannot reuse a narrowing of a present one.
         if (h !== undefined) {
           const key =
-            (h.variant || h.lane === 'record' || h.lane === 'sum') && h.shape.length > 0
+            (h.variant || h.lane === 'record' || h.lane === 'sum') &&
+            h.shape.length > 0
               ? `${typeToString(withShape(h, []))}[${typeof h.shape[0] === 'number' ? h.shape[0] : ''}]`
               : typeToString(h);
           return `{${key}${provenKey(h)}${h.mayMiss ? '?' : ''}}`;
@@ -1880,8 +1904,7 @@ export function functionLowering(
     // the body moves or tests (`x is T`). One function per sum.
     // A type test in the body reads the evidence in `IRType.proven`,
     // so the function key includes it (`provenKey()`).
-    if (t.variant && 'record' in p && p.record === true && !p.union)
-      return t;
+    if (t.variant && 'record' in p && p.record === true && !p.union) return t;
     if (t.lane === 'sum') {
       if (!javascript || !('record' in p) || p.record !== true)
         return undefined;
@@ -2511,7 +2534,10 @@ export function functionLowering(
         // stated type or of type `any`, which binds it whole: of its stated
         // length, or of a run-time length; `type` is the type of its
         // records.
-        if ((h.variant || h.lane === 'record' || h.lane === 'sum') && h.shape.length > 0) {
+        if (
+          (h.variant || h.lane === 'record' || h.lane === 'sum') &&
+          h.shape.length > 0
+        ) {
           if (typeof nominal === 'object')
             decline(
               e.ops[i] ?? e,
@@ -2780,7 +2806,8 @@ export function functionLowering(
       const binding: Binding = { v, role: 'index' };
       if (javascript) {
         const p = literal.ops[i + 1];
-        const definition = (isFunction(p, 'Typed') ? p.ops[0] : p).valueDefinition;
+        const definition = (isFunction(p, 'Typed') ? p.ops[0] : p)
+          .valueDefinition;
         if (type(v).engine !== undefined) binding.callback = definition;
         if (
           definition &&
@@ -3037,10 +3064,18 @@ export function functionLowering(
         }
         // A result that is not a scalar: a record, of the nominal type of
         // the result type when it is one.
-        if (t.variant && t.shape.length === 1 && typeof r === 'object' &&
-            r.kind === 'list' && !r.dimensions) {
+        if (
+          t.variant &&
+          t.shape.length === 1 &&
+          typeof r === 'object' &&
+          r.kind === 'list' &&
+          !r.dimensions
+        ) {
           const item = variantType(e.engine, r.elements);
-          if (!isUntyped(r.elements) && (!item || !isSubType(withShape(t, []), item)))
+          if (
+            !isUntyped(r.elements) &&
+            (!item || !isSubType(withShape(t, []), item))
+          )
             decline(literal, 'a list outside its declared sum type');
         } else if (sumList && t.lane === 'sum') {
           const s = unascribed(literal.ops[0]).type.type;
@@ -3054,7 +3089,10 @@ export function functionLowering(
               literal,
               'a body outside its declared list of alternatives'
             );
-        } else if (record && !(sig.inferredResult && t.variant && !t.shape.length)) {
+        } else if (
+          record &&
+          !(sig.inferredResult && t.variant && !t.shape.length)
+        ) {
           // An inferred generic constructor such as node<unknown> takes
           // its concrete type from the operands in this specialization.
           // A list of records where a list type is declared only. A list
@@ -3118,7 +3156,8 @@ export function functionLowering(
         // just as it settles a point. For example, p / norm(p)^2 with
         // p: any has the shape of the list bound to p. A number result
         // still excludes lists. Records keep the body's own type.
-        const recordList = (t.lane === 'record' || !!t.variant) && t.shape.length === 1;
+        const recordList =
+          (t.lane === 'record' || !!t.variant) && t.shape.length === 1;
         // A union of shapes that admits a list of the elements of the body
         // (`list<number> | number | tuple`, of a function of a point or a
         // list of points; CE-3032) leaves that list to the body as well.
@@ -3162,7 +3201,12 @@ export function functionLowering(
             (listed.numeric && (axis !== undefined || t.lane === 'boolean')) ||
             t.shape.length !== (axis === 1 || openMatrix ? 2 : 1) ||
             t.shape[1] !== (listed.point ?? t.shape[1]) ||
-            (!(t.variant && !listed.numeric && listed.point === undefined && axis === undefined) &&
+            (!(
+              t.variant &&
+              !listed.numeric &&
+              listed.point === undefined &&
+              axis === undefined
+            ) &&
               !(unconstrained && t.lane === 'sum') &&
               !(
                 javascript &&
@@ -3451,7 +3495,9 @@ export function functionLowering(
     // At a bare list parameter keep the rows of integer pairs together,
     // even when equal widths let the literal form a rank-three list.
     if (
-      javascript && declared === 'list' && isFunction(op, 'List') &&
+      javascript &&
+      declared === 'list' &&
+      isFunction(op, 'List') &&
       cx.isLibrary(op)
     ) {
       const list = b.producers.get(v);
@@ -3459,8 +3505,11 @@ export function functionLowering(
       if (
         list?.k === 'list' &&
         (lists.pairLayout(t) ||
-          (cx.wide === 'real' && cx.tuples.get(v) === 2 &&
-            t.lane === 'integer' && t.shape.length === 3 && t.shape[2] === 2))
+          (cx.wide === 'real' &&
+            cx.tuples.get(v) === 2 &&
+            t.lane === 'integer' &&
+            t.shape.length === 3 &&
+            t.shape[2] === 2))
       )
         v = records.listRecord(op, list.args);
     }
@@ -4139,7 +4188,10 @@ export function functionLowering(
         // A recursive call can precede the N that needs this proof.
         proof.valid = false;
         if (proof.used)
-          decline(op, `a call of \`${e.operator}\` without the required literal precision`);
+          decline(
+            op,
+            `a call of \`${e.operator}\` without the required literal precision`
+          );
       }
       if (!matchesParameter(v, p, declared))
         decline(

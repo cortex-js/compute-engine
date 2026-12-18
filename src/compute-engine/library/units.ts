@@ -781,7 +781,8 @@ function convertQuantity(
   if (!quantity || !isFunction(quantity) || quantity.operator !== 'Quantity')
     return undefined;
 
-  if (targetUnitExpr && isFunction(targetUnitExpr, 'Error')) return targetUnitExpr;
+  if (targetUnitExpr && isFunction(targetUnitExpr, 'Error'))
+    return targetUnitExpr;
   if (targetUnitExpr === undefined) {
     const target = preferredMetricUnit(ce, quantity.op2);
     if (target === null) return ce.error('missing', 'unit');
@@ -999,13 +1000,22 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
       const quantity = await ops[0]?.evaluateAsync(
         awaitedOperandOptions(options, { numericApproximation: false })
       );
-      const unit = ops[1] && isForcedOperand(ops[1])
-        ? await ops[1].evaluateAsync(awaitedOperandOptions(options, { numericApproximation: false }))
-        : undefined;
+      const unit =
+        ops[1] && isForcedOperand(ops[1])
+          ? await ops[1].evaluateAsync(
+              awaitedOperandOptions(options, { numericApproximation: false })
+            )
+          : undefined;
       return runWithEvaluationEffects(
         ce,
         options.effects,
-        () => convertQuantity(ce, quantity, unit ? canonicalUnit(ce, computedUnit(ce, unit)) : ops[1], numericApproximation),
+        () =>
+          convertQuantity(
+            ce,
+            quantity,
+            unit ? canonicalUnit(ce, computedUnit(ce, unit)) : ops[1],
+            numericApproximation
+          ),
         options._contextStack,
         options._precisionWindow
       );

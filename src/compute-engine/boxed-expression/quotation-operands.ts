@@ -87,7 +87,8 @@ export function activeQuotationOperands(
     // enclosing scope, even though constructing a rule runs neither.
     return ruleReads(expr, start, false, reference);
   }
-  if (head === 'ReplaceAll') return replacementReads(expr.ops, start, reference);
+  if (head === 'ReplaceAll')
+    return replacementReads(expr.ops, start, reference);
   if (head !== 'CanonicalForm') return undefined;
   const input = expr.ops[start];
   if (!input) return undefined;
@@ -159,12 +160,16 @@ export function* formulaReads(
       continue;
     }
     if (references) continue;
-    const clause = parenthesizedTupleOperands(spec) ??
+    const clause =
+      parenthesizedTupleOperands(spec) ??
       (isFormulaClause(head, spec) ? spec.ops : undefined);
     if (clause) {
       // Limits(0, upper) supplies two bounds and no explicit index.
-      const implicit = clause.length === 2 && !request &&
-        !isSymbol(clause[0]) && !isFunction(clause[0], 'Hold');
+      const implicit =
+        clause.length === 2 &&
+        !request &&
+        !isSymbol(clause[0]) &&
+        !isFunction(clause[0], 'Hold');
       for (let j = implicit ? 0 : 1; j < clause.length; j++) yield clause[j];
     } else if (!isFunction(spec, 'Hold')) yield spec;
   }
@@ -206,17 +211,27 @@ function replacementReads(
     seen.add(op);
     if (isFunction(op)) {
       if (
-        (op.operator === 'List' || op.operator === 'Sequence' ||
-          op.operator === 'Set') && isLibraryOperator(op)
+        (op.operator === 'List' ||
+          op.operator === 'Sequence' ||
+          op.operator === 'Set') &&
+        isLibraryOperator(op)
       ) {
         for (const member of op.ops) provider(member);
         return;
       }
-      const qualified = isFunction(op, 'Apply') && isFunction(op.op1, 'Module') &&
-        op.op1.nops === 1 && isSymbol(op.op1.op1, 'Rule');
-      if (qualified || isLibraryOperator(op, 'Rule') || isLibraryOperator(op, 'To')) {
+      const qualified =
+        isFunction(op, 'Apply') &&
+        isFunction(op.op1, 'Module') &&
+        op.op1.nops === 1 &&
+        isSymbol(op.op1.op1, 'Rule');
+      if (
+        qualified ||
+        isLibraryOperator(op, 'Rule') ||
+        isLibraryOperator(op, 'To')
+      ) {
         const offset = qualified ? 1 : 0;
-        for (const arg of ruleReads(op, offset, true, reference)) reads.push(arg);
+        for (const arg of ruleReads(op, offset, true, reference))
+          reads.push(arg);
         const predicate = op.ops[offset + 2];
         if (predicate) predicates.push(predicate);
         return;

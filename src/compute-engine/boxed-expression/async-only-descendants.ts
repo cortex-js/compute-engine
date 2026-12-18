@@ -323,7 +323,8 @@ function containsAsyncOnly(
       for (const predicate of reads.predicates ?? []) {
         if (!isSymbol(predicate)) continue;
         const binding = predicate.engine.lookupDefinition(predicate.symbol);
-        const def = predicate.operatorDefinition ??
+        const def =
+          predicate.operatorDefinition ??
           (isOperatorDef(binding) ? binding.operator : undefined);
         if (def?.evaluateAsync && !def.evaluate) return true;
       }

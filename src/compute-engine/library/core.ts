@@ -324,7 +324,11 @@ import type {
   RuleConditionFunction,
 } from '../types-evaluation.js';
 import type { BoxedSubstitution } from '../types-serialization.js';
-import { ruleWildcardNames, wildcardName, wildcardType } from '../boxed-expression/pattern-utils.js';
+import {
+  ruleWildcardNames,
+  wildcardName,
+  wildcardType,
+} from '../boxed-expression/pattern-utils.js';
 import { canonical } from '../boxed-expression/canonical-utils.js';
 import {
   callableBindingInContext,
@@ -2524,8 +2528,14 @@ function pipeCompletedCall(
   // `Apply(Module(ReplaceAll), e, r)`.
   const qualified = written.operator === 'Apply';
   const op = qualified ? call : written;
-  if (!isLibraryOperator(op, 'IsSame') &&
-      !((isLibraryOperator(op, 'ReplaceAll') || (isFormulaHead(op.operator) && isLibraryOperator(op))) && topicAt === (qualified ? 1 : 0)))
+  if (
+    !isLibraryOperator(op, 'IsSame') &&
+    !(
+      (isLibraryOperator(op, 'ReplaceAll') ||
+        (isFormulaHead(op.operator) && isLibraryOperator(op))) &&
+      topicAt === (qualified ? 1 : 0)
+    )
+  )
     return call;
   const ops = [...written.ops];
   ops[topicAt] = ce._fn('Evaluate', [ops[topicAt]], { canonical: false });
@@ -2540,8 +2550,15 @@ function pipeStep(
   evaluated: boolean
 ): PipeStep {
   // A bare formula stage has the same topic slot as an explicit _.
-  if (isSymbol(rawStage) && isFormulaHead(rawStage.symbol) &&
-      isLibraryDefinition(ce, rawStage.symbol, ce.lookupDefinition(rawStage.symbol))) {
+  if (
+    isSymbol(rawStage) &&
+    isFormulaHead(rawStage.symbol) &&
+    isLibraryDefinition(
+      ce,
+      rawStage.symbol,
+      ce.lookupDefinition(rawStage.symbol)
+    )
+  ) {
     const written = ce._fn(rawStage.symbol, [x], { canonical: false });
     return {
       kind: 'evaluate',
@@ -6952,7 +6969,11 @@ function requestedForms(ops: readonly Expression[]): CanonicalForm[] {
 
 /** Canonicalize the contents of one quotation without running them. */
 function applyRequestedForms(input: Expression, forms: CanonicalForm[] | true) {
-  if (isFunction(input, 'Hold') && input.nops === 1 && isLibraryOperator(input)) {
+  if (
+    isFunction(input, 'Hold') &&
+    input.nops === 1 &&
+    isLibraryOperator(input)
+  ) {
     return input.engine.hold(canonicalForm(input.op1, forms));
   }
   return canonicalForm(input, forms);
@@ -7945,7 +7966,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         if (options.expression && isConstructedQuotation(options.expression))
           return options.expression;
         const result = prepareQuotation(ops[0], options, 'store');
-        return 'error' in result ? result.error : options.engine.hold(result.value);
+        return 'error' in result
+          ? result.error
+          : options.engine.hold(result.value);
       },
       evaluateAsync: async (ops, options) => {
         if (ops.length !== 1) return undefined;
@@ -12335,8 +12358,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'Solve(x^(2a) - 3x^a + 2 == 0, x)',
       ],
       canonical: (ops, { engine: ce }) => canonicalSolve(ce, ops),
-      ...formulaEvaluation((ops, { engine }) => solvePrepared(engine, ops),
-        undefined, { exactInputs: true }),
+      ...formulaEvaluation(
+        (ops, { engine }) => solvePrepared(engine, ops),
+        undefined,
+        { exactInputs: true }
+      ),
     },
 
     FindRoot: {
@@ -12467,8 +12493,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // root near its start value, and a list of one root would read as the
       // complete solution set. So `NSolve` stays unevaluated when `Solve`
       // does.
-      ...formulaEvaluation((ops, { engine }) => solvePrepared(engine, ops, true),
-        undefined, { exactInputs: true }),
+      ...formulaEvaluation(
+        (ops, { engine }) => solvePrepared(engine, ops, true),
+        undefined,
+        { exactInputs: true }
+      ),
     },
 
     ReplaceAll: {
@@ -12536,7 +12565,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const target = await prepareQuotationAsync(ops[0], options);
         if ('error' in target) return target.error;
         return options.engine.withEvaluationContext(options, () =>
-          runOperandStepsAsync(replaceAllSteps(target.value, ops.slice(1)), options)
+          runOperandStepsAsync(
+            replaceAllSteps(target.value, ops.slice(1)),
+            options
+          )
         );
       },
     },
@@ -12594,15 +12626,22 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           head === 'Hold' && isFunction(ops[0], 'Apply')
             ? ops[0].canonical
             : ops[0];
-        if (isFunction(input, 'Hold') && head === 'Hold' &&
-            !isConstructedQuotation(input) && hasQuotationRequests(input.op1))
+        if (
+          isFunction(input, 'Hold') &&
+          head === 'Hold' &&
+          !isConstructedQuotation(input) &&
+          hasQuotationRequests(input.op1)
+        )
           return ce._fn('CanonicalForm', ops);
         return applyRequestedForms(input, ops.length === 1 || forms);
       },
       evaluate: (ops, options) => {
         if (!ops[0]) return undefined;
         const input = ops[0].canonical.evaluate(options);
-        return applyRequestedForms(input, ops.length === 1 || requestedForms(ops));
+        return applyRequestedForms(
+          input,
+          ops.length === 1 || requestedForms(ops)
+        );
       },
       evaluateAsync: async (ops, options) => {
         if (!ops[0]) return undefined;
@@ -16587,8 +16626,11 @@ function* readRule(x: Expression): OperandSteps<Expression> {
       : e;
   let source = arrow(x);
   if (
-    (isFunction(x, 'List') || isFunction(x, 'Set') || isFunction(x, 'Sequence')) &&
-    isLibraryOperator(x) && x.ops.some((op) => isFunction(op, 'To'))
+    (isFunction(x, 'List') ||
+      isFunction(x, 'Set') ||
+      isFunction(x, 'Sequence')) &&
+    isLibraryOperator(x) &&
+    x.ops.some((op) => isFunction(op, 'To'))
   )
     source = libraryFunction(x.engine, x.operator, x.ops.map(arrow));
   const value = yield source.canonical;
@@ -16616,7 +16658,9 @@ function* replaceAllSteps(
     const op = yield* readRule(provider);
     if (isFunction(op, 'Error')) return op;
     const members =
-      isFunction(op, 'List') || isFunction(op, 'Set') || isFunction(op, 'Sequence')
+      isFunction(op, 'List') ||
+      isFunction(op, 'Set') ||
+      isFunction(op, 'Sequence')
         ? op.ops
         : op.isLazyCollection && isWalkableFiniteCollection(op)
           ? op.each()
@@ -19069,8 +19113,17 @@ function solvePrepared(
   let eq = written;
   if (written.has('Parse')) {
     const input = written.canonical;
-    if (input.getSubexpressions('Parse').some(p =>
-      !isLibraryOperator(p) || !isFunction(p) || p.nops !== 1 || !p.op1.isPure))
+    if (
+      input
+        .getSubexpressions('Parse')
+        .some(
+          (p) =>
+            !isLibraryOperator(p) ||
+            !isFunction(p) ||
+            p.nops !== 1 ||
+            !p.op1.isPure
+        )
+    )
       return ce._fn(numeric ? 'NSolve' : 'Solve', [input, ...specs]);
     eq = reduceParseHeads(input);
   }
@@ -19081,16 +19134,30 @@ function solvePrepared(
 
   // The solver already protects its unknowns. It needs to distinguish
   // a declared integer from a type inferred from an assigned integer.
-  const coefficients = formulaSymbols(eq).filter(name => !unknowns.has(name));
-  const impureDomain = specs.some(s =>
-    isFunction(s, 'Element') && callsImpureHostOperator(s.op2, unknowns));
-  return withValueShield(ce, coefficients, () => {
-    const formula = eq.canonical;
-    if (impureDomain || hasDefinedEffect(formula) ||
-        callsImpureHostOperator(formula, new Set([...unknowns, ...coefficients])))
-      return ce._fn(numeric ? 'NSolve' : 'Solve', [formula, ...specs]);
-    const result = evaluateSolve(ce, eq === written ? ops : [eq, ...specs]);
-    if (!numeric) return result;
-    return isFunction(result, 'Solve') ? ce._fn('NSolve', result.ops) : result.N();
-  }, 'formula');
+  const coefficients = formulaSymbols(eq).filter((name) => !unknowns.has(name));
+  const impureDomain = specs.some(
+    (s) => isFunction(s, 'Element') && callsImpureHostOperator(s.op2, unknowns)
+  );
+  return withValueShield(
+    ce,
+    coefficients,
+    () => {
+      const formula = eq.canonical;
+      if (
+        impureDomain ||
+        hasDefinedEffect(formula) ||
+        callsImpureHostOperator(
+          formula,
+          new Set([...unknowns, ...coefficients])
+        )
+      )
+        return ce._fn(numeric ? 'NSolve' : 'Solve', [formula, ...specs]);
+      const result = evaluateSolve(ce, eq === written ? ops : [eq, ...specs]);
+      if (!numeric) return result;
+      return isFunction(result, 'Solve')
+        ? ce._fn('NSolve', result.ops)
+        : result.N();
+    },
+    'formula'
+  );
 }

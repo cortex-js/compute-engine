@@ -741,7 +741,11 @@ export function same(
     if (!isSymbol(a) || !isSymbol(b)) return false;
     if (a.symbol !== b.symbol) return false;
     return sameBinding(
-      a, b, boundA, boundB, syntactic === true || syntactic === 'heads'
+      a,
+      b,
+      boundA,
+      boundB,
+      syntactic === true || syntactic === 'heads'
     );
   }
 

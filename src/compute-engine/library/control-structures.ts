@@ -3998,7 +3998,9 @@ function evaluateIf(
     !isBroadcastableCollection(evaluated) &&
     ops.slice(1).some(hasDeferredEffect)
   ) {
-    const source = isFunction(options.expression) ? options.expression.op1 : cond;
+    const source = isFunction(options.expression)
+      ? options.expression.op1
+      : cond;
     return engine.typeError('boolean', undefined, source);
   }
   // A single-branch `If(c, e)` whose arm is a value is the restriction

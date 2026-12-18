@@ -278,9 +278,11 @@ export function inputReport(
 }
 
 function containsLane(t: FieldType, lane: Lane): boolean {
-  return t.lane === lane ||
+  return (
+    t.lane === lane ||
     !!t.fields?.some((field) => containsLane(field, lane)) ||
-    !!t.arms?.some((arm) => containsLane(arm, lane));
+    !!t.arms?.some((arm) => containsLane(arm, lane))
+  );
 }
 
 /** `t` is, or holds, a record whose fields include `re` and `im`. */
@@ -627,7 +629,9 @@ function compileIr(
   // A variant must keep its fields, including re and im. A complex
   // sibling would require normalization of just that part of the result.
   if (variantResult && entry.results.some((t) => containsLane(t, 'complex')))
-    throw decline('a result containing both a declared sum and a complex value');
+    throw decline(
+      'a result containing both a declared sum and a complex value'
+    );
   const finish = variantResult ? (x: unknown) => x : normalizeRunResult;
   let variants = variantResult;
   let records = entry.results.some((t) => t.lane === 'record');
@@ -751,16 +755,12 @@ function compileIr(
   const run = literal
     ? (...args: unknown[]) =>
         inDigits(() =>
-          finish(
-            f(...(unchecked ? args : checkEntry(entryPlan, args)))
-          )
+          finish(f(...(unchecked ? args : checkEntry(entryPlan, args))))
         )
     : unchecked
       ? (vars: unknown) => inDigits(() => finish(f(vars)))
       : (vars: unknown) =>
-          inDigits(() =>
-            finish(f(checkEntry(entryPlan, [vars])[0]))
-          );
+          inDigits(() => finish(f(checkEntry(entryPlan, [vars])[0])));
   const assigns = p.assigns ?? [];
 
   const warnings: CompileDiagnostic[] = slice.warnings.map((w) => ({
@@ -815,7 +815,9 @@ function compileIr(
     // loaders refuse it (`restoreEntryPlan()`).
     entryPlan: {
       ...storeEntryPlan(entryPlan),
-      ...(variants ? { variants: variantResult ? 'result' as const : 'input' as const } : {}),
+      ...(variants
+        ? { variants: variantResult ? ('result' as const) : ('input' as const) }
+        : {}),
       ...(arrays !== undefined ? { arrays: true as const } : {}),
     },
     run: (assigns.length > 0
@@ -885,16 +887,29 @@ function compileIr(
       ? axisGrid(p)
       : undefined;
   const frame =
-    options?.frameInputs !== undefined && mode === 'strict' &&
+    options?.frameInputs !== undefined &&
+    mode === 'strict' &&
     !testExtension &&
-    Object.values(vars).every(text => /^_\.[a-zA-Z_$][\w$]*$/.test(text))
-      ? frameKernel(p, options.frameInputs, expr.engine,
-          tables({ target: 'javascript', vars }), options.iterationBudget)
+    Object.values(vars).every((text) => /^_\.[a-zA-Z_$][\w$]*$/.test(text))
+      ? frameKernel(
+          p,
+          options.frameInputs,
+          expr.engine,
+          tables({ target: 'javascript', vars }),
+          options.iterationBudget
+        )
       : undefined;
   result.broadcast = (inputs, opts) =>
     inFrame(() =>
       broadcastNumbers(
-        f, batchPlan, inputs, opts, result.broadcastOutputs, undefined, grid, frame
+        f,
+        batchPlan,
+        inputs,
+        opts,
+        result.broadcastOutputs,
+        undefined,
+        grid,
+        frame
       )
     );
   const engine = expr.engine;
