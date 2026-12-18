@@ -337,7 +337,7 @@ atMarket(e) = N(
 checkNear("bs call", bsCall(...market), 5.5759766440702805, 1e-12)
 checkNear("bs put", bsPut(...market), 9.012730302391866, 1e-12)
 // Put-call parity: C - P = S - K e^(-rT).
-// workaround: simplify does not use erf(-x) = -erf(x) here (CE-3354), so the identity
+// workaround: simplify does not use erf(a - b) = -erf(b - a) (CE-3463), so the identity
 // is checked at the market values and at a second, exact point.
 checkNear(
   "put-call parity",

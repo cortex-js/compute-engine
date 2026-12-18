@@ -84,6 +84,14 @@
 
 ### Resolved Issues
 
+- **`simplify()` moves the sign out of an odd or even function when the argument
+  is a product with a factor written negative, or a quotient with a denominator
+  written negative** (CE-3354). `erf(2(a + b)) + erf(2(-a - b))` and, in Epsil,
+  `sin(c * (a + b)) + sin(c * (-a - b))` were unchanged and are now `0`.
+  `sinh(c * (-2a - 3b))` is now `-sinh(c * (2a + 3b))`, and `sin(x / (-k - 1))`
+  is `-sin(x / (k + 1))`. One case is not fixed:
+  a difference, as in `erf(a - b) + erf(b - a)`, is still unchanged (CE-3463).
+
 - **The elements of `map(f, xs)` and `scan(xs, f)` no longer have the type of the
   elements of `xs` when `f` is a function parameter with no declared type**
   (CE-3350). With `function order(f, xs: list<list<number>>) { let v = map(f,
