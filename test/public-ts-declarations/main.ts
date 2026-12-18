@@ -36,6 +36,13 @@ ce.declare('Ln', {
   },
 });
 
+// The `evaluate` of a boxed definition receives the `options` of
+// `EvaluateHandlerOptions`, with `inherited`, as the declared one does.
+const gammaDef = ce.expr('Gamma').operatorDefinition!;
+const wrappedGamma: typeof gammaDef.evaluate = (ops, options) =>
+  (options.inherited ?? gammaDef.evaluate)?.(ops, options);
+ce.declare('Gamma', { evaluate: wrappedGamma }, { extend: true });
+
 // An inline `type` handler in the two-argument form: its parameters must be
 // contextually typed. They were implicitly `any` while the type and the
 // definition shared one parameter union.
