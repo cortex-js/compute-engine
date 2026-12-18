@@ -340,6 +340,15 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('Beta',         2,          [[[R, R], R, 'beta']],         { fold: F.beta }),
   row('BetaRegularized', 3,       [[[R, R, R], R, 'betareg']],   { fold: F.betareg }),
   row('GammaRegularized', 2,      [[[R, R], R, 'gammareg']],     { fold: F.gammareg }),
+  // The `PDF` of a distribution whose closed form leaves the doubles
+  // (`DENSITY_KERNELS` of `lower.ts`): the point, then the parameters.
+  row(undefined,      2,          [[[R, R], R, 'poissonmass']],  { fold: F.poissonmass }),
+  row(undefined,      3,          [[[R, R, R], R, 'binomialmass']], { fold: F.binomialmass }),
+  row(undefined,      3,          [[[R, R, R], R, 'nbinomialmass']], { fold: F.nbinomialmass }),
+  row(undefined,      2,          [[[R, R], R, 'chisquaredensity']], { fold: F.chisquaredensity }),
+  row(undefined,      3,          [[[R, R, R], R, 'gammadensity']], { fold: F.gammadensity }),
+  row(undefined,      3,          [[[R, R, R], R, 'betadensity']], { fold: F.betadensity }),
+  row(undefined,      3,          [[[R, R, R], R, 'fratiodensity']], { fold: F.fratiodensity }),
   // `Gamma(s, z)`, the upper incomplete gamma.
   row('Gamma',        2,          rc('gammaupper', 2),           { fold: F.gammaupper, ...domain }),
   row('HarmonicNumber', 1,        [[[R], R, 'harmonic']],        { fold: F.harmonic }),

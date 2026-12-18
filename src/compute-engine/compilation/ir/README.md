@@ -4176,15 +4176,31 @@ form that the application evaluates to at compile time
 `closedForm()` with no bound variable): `PDF(NormalDistribution(m, s), x)` is
 the Gaussian in `m`, `s` and `x`, and the support test of a closed form is its
 `Which`. That function gives a form only where the closed form is computed in
-doubles with no factor outside them, and the node declines otherwise: the `PDF`
-of the Poisson, binomial, negative binomial, chi-square, gamma, beta and F
-distributions (`λ^k e^(−λ) / k!` at `λ = k = 150`), and a hypergeometric
-distribution. The `CDF` of a normal distribution is written with `Erfc`, not as
-the interpreter's `(1 + Erf(z)) / 2`, which loses the digits of the lower tail
-in doubles. The closed form does not test the parameters: one outside the domain
-of its distribution is an error that the static type does not show. An
-application with a draw declines (the engine would read the draw once), and so
-does one under an angular unit other than radians, as a derivative.
+doubles with no factor outside them, and a hypergeometric distribution declines.
+The `CDF` of a normal distribution is written with `Erfc`, not as the
+interpreter's `(1 + Erf(z)) / 2`, which loses the digits of the lower tail in
+doubles. The closed form does not test the parameters: one outside the domain of
+its distribution is an error that the static type does not show. An application
+with a draw declines: the engine would read the draw once, and the closed form
+reads the point more than once. The angular unit does not matter (`closedForm()`
+with `anyUnit`): a closed form of a distribution adds no angle to those of its
+operands, which the walk converts.
+
+The `PDF` of the Poisson, binomial, negative binomial, chi-square, gamma, beta
+and F distributions has no such closed form (`λ^k e^(−λ) / k!` at
+`λ = k = 150`). On JavaScript it is a call of a kernel of the runtime, of the
+point and the parameters of the constructor (`DENSITY_KERNELS` of `lower.ts`,
+the rows with no head of `operators.ts`, `numerics/densities.ts`):
+`PDF(PoissonDistribution(a), k)` is `_SYS.ir.poissonmass(_.k, _.a)`. The kernel
+is 0 off the support and `NaN` for a parameter outside the domain. The
+parameters are lowered before the point, the order in which the interpreter
+evaluates them, so a seeded draw in each has the interpreter's value. A symbol
+that holds such a distribution is replaced by its value through `closedForm()`
+(`densityOfHeldKernel()`), and the application of the constructor is then
+lowered as that call. GLSL, the interval mode and the `bigint` mode decline. A
+`PDF` or a `CDF` declines when a name that it reads, itself or through the
+values it reaches (`calledNames()`), holds a value that is not pure: the closed
+form and the value of the symbol are read at compile time.
 
 For `Apply(Derivative(g, k), a)`, JavaScript can use the same region over `g(t)`
 with `k` in place of 1 (CE-1945). The order must be a literal 1, 2 or 3, and `g`

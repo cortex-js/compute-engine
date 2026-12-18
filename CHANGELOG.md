@@ -9,6 +9,40 @@
   run-time lengths. Together these changes let the Epsil graph example
   compile closed calls to `dijkstra` and `shortestRoute`.
 
+- **The `PDF` of the Poisson, binomial, negative binomial, chi-square, gamma,
+  beta and F distributions compiles to JavaScript.** 0.225.0 declined them
+  because the closed form of each overflows at parameters of a few hundred.
+  The code now calls a function of the runtime that has a value there: with
+  `a` declared `real` and `k` declared `integer`,
+  `compile(ce.expr(['PDF', ['PoissonDistribution', 'a'], 'k'])).run({ a: 1000, k: 1000 })`
+  gives `0.012614611348721503`. The value is 0 off the support, and `NaN`
+  for a parameter outside the domain of the distribution. GLSL and the
+  interval target still decline these, and a hypergeometric distribution
+  declines on every target.
+
+### Resolved Issues
+
+- **`PDF` at `precision: 'machine'` has a value where a factor of its closed
+  form is outside the doubles** (CE-3392). With `ce.precision = 'machine'`,
+  `ce.box(['PDF', ['PoissonDistribution', 1000], 1000]).N()` was `0` and is
+  now `0.012614611348721503`;
+  `ce.box(['PDF', ['ChiSquareDistribution', 400], 400]).N()` was `NaN` and
+  is now `0.01409886384296041`. This applies to the Poisson, binomial,
+  negative binomial, chi-square, gamma, beta and F distributions. The values
+  at the default precision do not change.
+
+- **A compiled `PDF` or `CDF` no longer keeps one draw for every run.** With
+  `a` holding the value `1 + Random()`,
+  `compile(ce.expr(['PDF', ['NormalDistribution', 'a', 1], 'x']))` gave code
+  with one draw of `a` as a constant. The compilation now declines, as it
+  does for other operators that read such a name, and `run` calls the
+  interpreter, which draws at each evaluation.
+
+- **A `PDF` or a `CDF` compiles when the angular unit is not radians.** With
+  `ce.angularUnit = 'deg'`, 0.225.0 declined
+  `PDF(NormalDistribution(0, 1), x)`. The angles of the operands are
+  converted as in any other expression.
+
 ## 0.225.0 _2026-12-17_
 
 ### Behavior Changes

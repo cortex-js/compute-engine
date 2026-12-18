@@ -60,6 +60,15 @@ import {
   poissonQuantile,
   poissonQuantileExact,
 } from '../numerics/distributions.js';
+import {
+  betaDensity,
+  binomialMass,
+  chiSquareDensity,
+  fRatioDensity,
+  gammaDensity,
+  negativeBinomialMass,
+  poissonMass,
+} from '../numerics/densities.js';
 import type { BigNum } from '../numerics/types.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { exactDecimalRational } from '../numerics/rationals.js';
@@ -1403,6 +1412,12 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
         const numeric = !!numericApproximation || hasFloat(dist, x);
         const r = distributionPDF(ce, dist, x, numeric);
         if (!r) return undefined;
+        // On the support (the closed form, not the `0` off it), in doubles:
+        // the kernel, which has a value where a factor of the closed form
+        // has none.
+        const v =
+          numeric && isFunction(r) ? machineDensity(ce, dist, x) : undefined;
+        if (v !== undefined) return floatIfFloat(dist, x, ce.number(v));
         return floatIfFloat(dist, x, numeric ? r.N() : r.evaluate());
       },
     },
@@ -2311,12 +2326,47 @@ export function continuousDistributionClosedForms(
   );
 }
 
+/** The double kernel (`numerics/densities.ts`) of the density or mass of
+ * each distribution whose closed form (`distributionPDF()`) multiplies and
+ * divides factors that leave the doubles at parameters of a few hundred,
+ * where the value itself is ordinary: `λ^k e^(−λ) / k!`, the Poisson mass, is
+ * 0.0326 at `λ = k = 150`, and `λ^k` is then above the largest double. The
+ * operands are the point, then the parameters of the constructor. */
+const DENSITY_KERNELS: Readonly<
+  Record<string, (x: number, ...parameters: number[]) => number>
+> = {
+  PoissonDistribution: poissonMass,
+  BinomialDistribution: binomialMass,
+  NegativeBinomialDistribution: negativeBinomialMass,
+  ChiSquareDistribution: chiSquareDensity,
+  GammaDistribution: gammaDensity,
+  BetaDistribution: betaDensity,
+  FRatioDistribution: fRatioDensity,
+};
+
+/** The density or mass of `dist` at `x` from its double kernel, when the
+ * engine computes in doubles and the point and the parameters are finite
+ * real literals; `undefined` otherwise, and for a distribution with no
+ * kernel. */
+function machineDensity(
+  ce: ComputeEngine,
+  dist: Expression,
+  x: Expression
+): number | undefined {
+  const kernel = DENSITY_KERNELS[dist.operator];
+  if (kernel === undefined || bignumPreferred(ce)) return undefined;
+  const operands: number[] = [];
+  for (const op of [x, ...distOps(dist)]) {
+    const v = litVal(op);
+    if (v === undefined) return undefined;
+    operands.push(v);
+  }
+  const v = kernel(operands[0], ...operands.slice(1));
+  return Number.isNaN(v) ? undefined : v;
+}
+
 /** The distributions whose density or mass, as the closed form of
- * `distributionPDF()`, is computed in doubles with no factor outside them. The
- * closed form of each other one multiplies and divides factors that leave the
- * doubles at parameters of a few hundred, where the value itself is ordinary:
- * `λ^k e^(−λ) / k!`, the Poisson mass, is 0.0326 at `λ = k = 150`, and `λ^k`
- * is then above the largest double. */
+ * `distributionPDF()`, is computed in doubles with no factor outside them. */
 const DENSITIES_IN_DOUBLES: readonly string[] = [
   'NormalDistribution',
   'UniformDistribution',
@@ -2348,6 +2398,9 @@ const CDFS_IN_DOUBLES: readonly string[] = [
  * not in `DENSITIES_IN_DOUBLES` or `CDFS_IN_DOUBLES`, or when the
  * application does not evaluate to a closed form. A distribution held by a
  * symbol is read from its value, as `PDF` reads it.
+ *
+ * The `PDF` of a distribution of `DENSITY_KERNELS` has no such closed form:
+ * compiled code calls the kernel (`densityKernel()`).
  *
  * The CDF of a normal distribution is written with `Erfc`: the closed form
  * `(1 + Erf(z)) / 2` of `distributionCDF()` loses in doubles the digits of a
@@ -2388,6 +2441,30 @@ export function distributionFormInDoubles(
   return !closed.isValid || closed.has('PDF') || closed.has('CDF')
     ? undefined
     : closed;
+}
+
+/** The head of the distribution of `app` when `app` is the `PDF` of a
+ * constructor of `DENSITY_KERNELS`, which compiled code computes with the
+ * kernel of that head; `undefined` otherwise. */
+export function densityKernel(app: Expression): string | undefined {
+  if (!isFunction(app, 'PDF') || app.nops !== 2) return undefined;
+  const dist = app.ops[0];
+  return isFunction(dist) &&
+    dist.operator in DENSITY_KERNELS &&
+    isDistributionExpression(dist) &&
+    dist.isValid
+    ? dist.operator
+    : undefined;
+}
+
+/** `PDF(dist, x)` for `app`, a `PDF(d, x)` of a symbol `d` that holds the
+ * constructor `dist` of a distribution of `DENSITY_KERNELS`; `undefined`
+ * otherwise. The point is not evaluated. */
+export function densityOfHeldKernel(app: Expression): Expression | undefined {
+  if (!isFunction(app, 'PDF') || app.nops !== 2 || !isSymbol(app.ops[0]))
+    return undefined;
+  const held = app.engine.function('PDF', [app.ops[0].evaluate(), app.ops[1]]);
+  return densityKernel(held) === undefined ? undefined : held;
 }
 
 /** Digits of the bignum CDF that confirms a float discrete quantile: enough

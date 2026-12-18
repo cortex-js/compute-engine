@@ -1248,6 +1248,62 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
       }
   });
 
+  test('at machine precision, a density where a factor of its closed form is not a double', () => {
+    // `λ^k`, `k!`, `C(n, k)`, `Γ(α)` and `B(a, b)` are outside the doubles
+    // at these parameters; the closed form gave 0, an infinity or NaN. The
+    // value is that of the double kernel (`numerics/densities.ts`), within
+    // a few ulps of the value at the default precision.
+    const machine = new ComputeEngine();
+    machine.precision = 'machine';
+    const cases: [unknown, number][] = [
+      [['PDF', ['PoissonDistribution', 1000], 1000], 0.012614611348721499],
+      [['PDF', ['PoissonDistribution', 200], 200], 0.02819772768592082],
+      [
+        ['PDF', ['BinomialDistribution', 2000, ['Rational', 1, 2]], 1000],
+        0.01783901114585432,
+      ],
+      [
+        [
+          'PDF',
+          ['NegativeBinomialDistribution', 600, ['Rational', 1, 2]],
+          600,
+        ],
+        0.011514072634301341,
+      ],
+      [['PDF', ['ChiSquareDistribution', 400], 400], 0.014098863842960411],
+      [['PDF', ['GammaDistribution', 200, 1], 200], 0.02819772768592082],
+      [
+        ['PDF', ['BetaDistribution', 600, 600], ['Rational', 1, 2]],
+        27.63377432232322,
+      ],
+      [['PDF', ['FRatioDistribution', 2000, 2000], 1], 8.91950557292716],
+    ];
+    for (const [json, value] of cases) {
+      const got = machine.box(json as never).N().re;
+      expect([json, Math.abs(got - value) < 1e-14 * value]).toEqual([
+        json,
+        true,
+      ]);
+      // The value at the default precision, of the closed form.
+      expect(Math.abs(ce.box(json as never).N().re - value)).toBeLessThan(
+        1e-14 * value
+      );
+    }
+    // Off the support, and an exact result, are not the kernel's.
+    expect(
+      machine.box(['PDF', ['PoissonDistribution', 1000], 2.5]).N().json
+    ).toBe(0);
+    expect(
+      machine.box(['PDF', ['GammaDistribution', 200, 1], 0]).N().json
+    ).toBe(0);
+    expect(
+      machine
+        .box(['PDF', ['PoissonDistribution', 2], 3])
+        .evaluate()
+        .toString()
+    ).toBe('4 / (3e^2)');
+  });
+
   test('a density is 0 off its support, also at its end points', () => {
     expect(ev(['PDF', ['GammaDistribution', 1, 2], 0])).toBe('0');
     expect(ev(['PDF', ['ChiSquareDistribution', 3], -1])).toBe('0');

@@ -239,7 +239,11 @@ import {
   OVERRIDABLE_CONTROL_FLOW_HEADS,
 } from '../compiler-tables.js';
 import { derivativeClosedForm } from '../derivative-closed-form.js';
-import { distributionFormInDoubles } from '../../library/distributions.js';
+import {
+  densityKernel,
+  densityOfHeldKernel,
+  distributionFormInDoubles,
+} from '../../library/distributions.js';
 import {
   hasTypedCompileInput,
   compileInputType,
@@ -492,6 +496,20 @@ const CLOSED_SIZE = 10_000;
  *  name that starts with a space. */
 const SKIP = ' skip';
 const DONE = ' done';
+
+/** The function of the runtime that computes the `PDF` of each distribution
+ *  whose closed form leaves the doubles where the value does not
+ *  (`densityKernel()`): of the point, then the parameters of the
+ *  constructor. JavaScript only. */
+const DENSITY_KERNELS: Readonly<Record<string, string>> = {
+  PoissonDistribution: 'poissonmass',
+  BinomialDistribution: 'binomialmass',
+  NegativeBinomialDistribution: 'nbinomialmass',
+  ChiSquareDistribution: 'chisquaredensity',
+  GammaDistribution: 'gammadensity',
+  BetaDistribution: 'betadensity',
+  FRatioDistribution: 'fratiodensity',
+};
 
 const NO_CLOSED_FORM = `a derivative with no closed form of at most ${CLOSED_SIZE} nodes in radians at compile time`;
 
@@ -4687,27 +4705,8 @@ function lowerOnce(
         return numericDerivative(e, point, name, body);
       }
       case 'PDF':
-      case 'CDF': {
-        // The closed form that the interpreter gives for the application at
-        // compile time (`distributionFormInDoubles()`), lowered in its place:
-        // `PDF(NormalDistribution(m, s), x)` is the Gaussian in `m`, `s` and
-        // `x`. An application binds no variable. Not with a draw, which the
-        // engine would read once. A distribution whose closed form leaves
-        // the doubles where its value does not (a Poisson mass) declines.
-        if (e.isPure !== true) decline(e, `a \`${e.operator}\` of a draw`);
-        if (ce.angularUnit !== 'rad')
-          decline(
-            e,
-            `a \`${e.operator}\` under an angular unit other than radians`
-          );
-        const c = closedForm(e, () => distributionFormInDoubles(e), true, []);
-        if (c === undefined)
-          decline(
-            e,
-            `a \`${e.operator}\` of a distribution with no closed form that is computed in doubles`
-          );
-        return value(c, want);
-      }
+      case 'CDF':
+        return distributionApplication(e, want);
       case 'ND': {
         // `ND(f, x)` of a function literal of one parameter whose body is a
         // pure real number: the stencil of `D` with no closed form
@@ -5823,7 +5822,7 @@ function lowerOnce(
   /** The expression that `ask()` gives at compile time for `e` (the closed
    *  form of a derivative, or of a `PDF` or `CDF`), with the values of the
    *  `vars` names hidden from the engine; `undefined` when there is none; a
-   *  decline under
+   *  decline (unless `anyUnit`) under
    *  an angular unit other than radians (the walk converts the units
    *  itself), when `e` or it has more than `CLOSED_SIZE` nodes, and when it
    *  reads a name that the walk would read in another binding (`foreign()`).
@@ -5839,7 +5838,8 @@ function lowerOnce(
     inPlace = false,
     own: readonly Expression[] = e.ops
       .slice(1)
-      .map((x) => (isFunction(x, 'Limits') ? x.ops[0] : x))
+      .map((x) => (isFunction(x, 'Limits') ? x.ops[0] : x)),
+    anyUnit = false
   ) => {
     // `withVarsValuesHidden()` hides no value of a constant or of a name
     // whose type is inferred from its value.
@@ -5851,7 +5851,7 @@ function lowerOnce(
       );
     };
     if (
-      ce.angularUnit !== 'rad' ||
+      (!anyUnit && ce.angularUnit !== 'rad') ||
       facts(e).size > CLOSED_SIZE ||
       options.vars?.some(fixed)
     )
@@ -5894,6 +5894,61 @@ function lowerOnce(
         )
           b.captures.add(n);
     return c;
+  };
+  /** `PDF(dist, x)` or `CDF(dist, x)`, in a function of its own: its locals
+   *  are not in the frame of every level of a nested expression.
+   *
+   *  The closed form that the interpreter gives for the application at
+   *  compile time (`distributionFormInDoubles()`), lowered in its place:
+   *  `PDF(NormalDistribution(m, s), x)` is the Gaussian in `m`, `s` and `x`.
+   *  An application binds no variable. Not with a draw, which the engine
+   *  would read once, and the closed form more than once. The angular unit
+   *  does not matter: the walk converts the angles of the operands, and a
+   *  closed form adds none.
+   *
+   *  A density whose closed form leaves the doubles where its value does not
+   *  (a Poisson mass) is a call of its kernel instead, which reads its
+   *  operands once as any function does: the parameters, then the point, as
+   *  the interpreter evaluates them. A symbol that holds such a distribution
+   *  is first replaced by its value.
+   *
+   *  Not when a name that the application reads, itself or through the values
+   *  it reaches, holds a value with an effect: the closed form, or the
+   *  distribution that a symbol holds, is read at compile time, and the draw
+   *  would be a constant of the code. */
+  const distributionApplication = (e: Fn, want: boolean): V | undefined => {
+    const drawn = (n: string) => {
+      const v = held(n)?.value;
+      return v !== undefined && v.isPure !== true;
+    };
+    if ([...facts(e).names, ...calledNames(e)].some(drawn))
+      decline(e, `a \`${e.operator}\` of a draw`);
+    const ofValue = isSymbol(e.ops[0])
+      ? closedForm(e, () => densityOfHeldKernel(e), true, [], true)
+      : undefined;
+    if (ofValue !== undefined) return value(ofValue, want);
+    const kernel = densityKernel(e);
+    const op = kernel && DENSITY_KERNELS[kernel];
+    if (op !== undefined && isFunction(e.ops[0])) {
+      // The kernel is that of the library's constructor.
+      if (!isLibrary(e.ops[0]))
+        decline(e, `the \`PDF\` of a \`${kernel}\` that is not the library's`);
+      if (!javascript)
+        decline(
+          e,
+          `the \`PDF\` of a \`${kernel}\`, which only JavaScript computes, and not in the \`bigint\` mode`
+        );
+      const parameters = e.ops[0].ops.map(scalar);
+      return apply(e, ofOp(op), [scalar(e.ops[1]), ...parameters]);
+    }
+    if (e.isPure !== true) decline(e, `a \`${e.operator}\` of a draw`);
+    const c = closedForm(e, () => distributionFormInDoubles(e), true, [], true);
+    if (c === undefined)
+      decline(
+        e,
+        `a \`${e.operator}\` of a distribution with no closed form that is computed in doubles`
+      );
+    return value(c, want);
   };
   /** The factors of `x`: through a `Multiply`, a `Negate`, a `Sqrt`, a
    *  `Root` and a `Power` of a number exponent. */

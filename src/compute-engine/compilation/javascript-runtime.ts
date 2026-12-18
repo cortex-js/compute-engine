@@ -12,6 +12,15 @@ import {
 import { modularInverse } from '../numerics/numeric-bigint.js';
 import { isPrime as isPrimeNumber } from '../numerics/primes.js';
 import { negativePolygamma } from '../numerics/negative-polygamma.js';
+import {
+  betaDensity,
+  binomialMass,
+  chiSquareDensity,
+  fRatioDensity,
+  gammaDensity,
+  negativeBinomialMass,
+  poissonMass,
+} from '../numerics/densities.js';
 import { MAX_CHUNK_COUNT } from '../numerics/value-scaled-caps.js';
 import { apca } from '@arnog/colors';
 import {
@@ -1925,6 +1934,16 @@ export const REAL_FUNCTIONS = Object.freeze({
   betareg: (x: number, a: number, b: number): number =>
     betaRegularized(x, a, b),
   gammareg: (a: number, z: number): number => gammaQ(a, z),
+  // The `PDF` of a distribution whose closed form leaves the doubles: the
+  // point, then the parameters of the constructor. 0 off the support, NaN
+  // for a parameter outside the domain.
+  poissonmass: poissonMass,
+  binomialmass: binomialMass,
+  nbinomialmass: negativeBinomialMass,
+  chisquaredensity: chiSquareDensity,
+  gammadensity: gammaDensity,
+  betadensity: betaDensity,
+  fratiodensity: fRatioDensity,
   // A pole is +∞ (the interpreter's `~oo`).
   digamma: (x: number): number => SYS_HELPERS.digamma(x),
   trigamma: (x: number): number => SYS_HELPERS.trigamma(x),
