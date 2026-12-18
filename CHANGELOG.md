@@ -47,6 +47,12 @@
 
 ### Resolved Issues
 
+- **A numeric limit has its value when the function has none at a distance of 1
+  from the point** (CE-3224). The `.N()` of the limit of `x^(1/ln x)` at `0⁺`
+  was `NaN`, because `1/ln x` has a pole at 1, and is now `2.718281828…`. So is
+  that of `(1 + x)^(1/x)` at 0. `NLimit((x + 1)/(x - 1), Infinity)` was `NaN`
+  and is now `1`.
+
 - **A recursive function that returns a list of a constant length compiles when
   its signature does not state the length** (CE-3054). With
   `p: (number) -> list<tuple<number, number>>` and

@@ -1,5 +1,6 @@
 import { engine } from '../../../utils';
 import { ComputeEngine } from '../../../../src/compute-engine';
+import { limit } from '../../../../src/compute-engine/numerics/numeric';
 
 describe('LIMIT', () => {
   expect(
@@ -373,12 +374,8 @@ describe('LIMIT', () => {
     test('a function literal keeps a symbolic point with a direction', () => {
       // The form that `\lim_{x \to a^+}` makes.
       expect(
-        engine.box([
-          'Limit',
-          ['Function', ['Divide', 1, 'x'], 'x'],
-          'a',
-          1,
-        ]).json
+        engine.box(['Limit', ['Function', ['Divide', 1, 'x'], 'x'], 'a', 1])
+          .json
       ).toEqual([
         'Limit',
         ['Function', ['Block', ['Divide', 1, 'x']], 'x'],
@@ -478,5 +475,81 @@ describe('CE-161 Limit toString() prints the variable', () => {
     expect(ce.parse('\\lim_{x\\to\\infty} f(x)').toString()).toBe(
       'lim_(x -> +oo) {f(x)}'
     );
+  });
+});
+
+// The samples of a numeric limit start at the distance 1 from the point. A
+// function can have no value there, or at the next sample, and have a limit.
+describe('CE-3224 a numeric limit of a function with no value at the first samples', () => {
+  const ce = new ComputeEngine();
+
+  test('x^(1/ln x) at 0⁺ is e', () => {
+    expect(ce.parse('\\lim_{x\\to0^+}x^{1/\\ln x}').N().re).toBeCloseTo(
+      Math.E,
+      12
+    );
+  });
+
+  // From below, the first sample is 0^(-1).
+  test('the two-sided limit of (1+x)^(1/x) at 0 is e', () => {
+    expect(ce.parse('\\lim_{x\\to0}(1+x)^{1/x}').N().re).toBeCloseTo(Math.E, 9);
+  });
+
+  test('a pole or the end of the domain at a first sample', () => {
+    expect(limit((x) => (x + 1) / (x - 1), Infinity)).toBeCloseTo(1, 9);
+    expect(limit((x) => (x + 1) / (8 * x - 1), 0)).toBeCloseTo(-1, 9);
+    expect(limit((x) => Math.sqrt(1 / 20 - x), 0)).toBeCloseTo(
+      Math.sqrt(1 / 20),
+      9
+    );
+  });
+
+  test('an exponential convergence is not read as a cancellation', () => {
+    expect(limit((x) => 1 / (1 - Math.exp(3 * (1 - x))), Infinity)).toBeCloseTo(
+      1,
+      9
+    );
+  });
+
+  test('a function with no value near the point, or no limit, gives NaN', () => {
+    expect(limit((x) => Math.sqrt(-x), 0)).toBeNaN();
+    expect(limit((x) => Math.sin(1 / x) / (x - 1), 0)).toBeNaN();
+  });
+
+  // At each power of 8, cos(πx) is 1.
+  test('an oscillation with the same phase at each sample gives NaN', () => {
+    expect(
+      limit((x) => (x * Math.cos(Math.PI * x)) / (x - 1), Infinity)
+    ).toBeNaN();
+  });
+
+  // The samples converge too slowly: the estimate was 4.9987 for a limit of 5.
+  test('a logarithmic convergence gives NaN', () => {
+    expect(limit((x) => 5 + 1 / Math.log(x), 0)).toBeNaN();
+  });
+
+  // The limit is 2, but 1 + e^(-x) is rounded to 1 from x ≈ 37.
+  test('samples lost to cancellation are not read as the limit 1', () => {
+    const f = (x: number) => Math.log(1 + Math.exp(-x)) / Math.exp(-x);
+    for (const c of [1, 1e-3])
+      expect(limit((x) => 1 + (c * f(x) * x) / (x - 1), Infinity)).toBeNaN();
+    expect(limit((x) => 1 + f(x) * Math.sqrt(1 - 10 / x), Infinity)).toBeNaN();
+  });
+
+  // The limit is -e². The two terms cancel to 0 from x ≈ 40.
+  test('samples lost to cancellation are not read as the limit 0', () => {
+    const f = (x: number) =>
+      (Math.exp(
+        (x * Math.exp(-x)) / (Math.exp(-x) + Math.exp((-2 * x * x) / (x + 1)))
+      ) -
+        Math.exp(x)) /
+      x;
+    for (const start of [1, 2, 10])
+      expect(
+        limit(
+          (x) => f(x) * Math.sqrt(1 - start / x) * (x / (x - start)),
+          Infinity
+        )
+      ).toBeNaN();
   });
 });

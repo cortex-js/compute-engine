@@ -934,10 +934,10 @@ export function centeredDiff8thOrder(
  * Probe the geometric sample ladder that `extrapolate()` uses for a numeric
  * limit and report how many leading samples are *trustworthy*.
  *
- * Returns `Infinity` when the ladder is well-behaved (the common case — no cap
- * needed), or a finite count when the function crosses a floating-point
+ * `clean` is `Infinity` when the ladder is well-behaved (the common case — no
+ * cap needed), or a finite count when the function crosses a floating-point
  * "horizon" before the samples settle:
- *  - a non-finite sample (overflow / `Inf − Inf`), or
+ *  - a non-finite sample (overflow / `Inf − Inf`): `noValue` is then true, or
  *  - catastrophic cancellation: the magnitude grows to an interior peak and
  *    then collapses to ~0.
  *
@@ -957,7 +957,7 @@ function reliableLimitSamples(
   x0: number,
   step: number,
   deadline?: number | DeadlineFrame
-): number {
+): { clean: number; noValue: boolean } {
   const CONTRACT = 0.125; // must match extrapolate()'s default contract
   const MAX = 60;
   const inf = !Number.isFinite(x0);
@@ -999,7 +999,7 @@ function reliableLimitSamples(
     // check the evaluation deadline between rungs, like extrapolate() does.
     checkDeadline(deadline);
     const y = f(arg(h));
-    if (!Number.isFinite(y)) return k - 1; // overflow / NaN horizon
+    if (!Number.isFinite(y)) return { clean: k - 1, noValue: true };
     const a = Math.abs(y);
     if (k === 1) {
       peak = a;
@@ -1010,8 +1010,10 @@ function reliableLimitSamples(
     }
     // Settled onto a stable value: trust extrapolate only if a denser probe
     // agrees; otherwise the ladder skipped a narrow window -> not-evaluable.
-    if (Math.abs(a - prev) <= 1e-10 * Math.max(1, a))
-      return settleIsReal(prevH, h, y) ? Infinity : 0;
+    if (Math.abs(a - prev) <= 1e-10 * Math.max(1, a)) {
+      const clean = settleIsReal(prevH, h, y) ? Infinity : 0;
+      return { clean, noValue: false };
+    }
     // Grew to an interior peak, then collapsed to ~0: catastrophic cancellation.
     // A regular decay is not a cancellation: `7t/(t²+9)` rises to 0.77, then
     // falls by a near-constant factor at each rung (the `7/t` tail). A
@@ -1021,7 +1023,7 @@ function reliableLimitSamples(
       const r1 = a / prev;
       const r0 = prev / prev2;
       const regular = a > 0 && r1 < 1 && r1 / r0 > 0.5 && r1 / r0 < 2;
-      if (!regular) return k - 1;
+      if (!regular) return { clean: k - 1, noValue: false };
     }
     if (a > peak) {
       grew = true;
@@ -1032,7 +1034,7 @@ function reliableLimitSamples(
     prevH = h;
     h *= CONTRACT;
   }
-  return Infinity;
+  return { clean: Infinity, noValue: false };
 }
 
 /**
@@ -1088,12 +1090,76 @@ export function limit(
   // rejected, retry with a start closer to the target (8 and 64 times closer).
   // No retry when the first ladder hit a floating-point horizon (overflow or
   // cancellation): a later start would only sample the garbage region.
+  // One exception: the function has no finite value at the first or the second
+  // sample. That sample can be a pole away from the target (`x^(1/ln x)` at
+  // x = 1, for the limit at 0) or outside the domain (`√(1/2 − x)` at x = 1),
+  // so the samples closer to the target can still be good. The estimate from
+  // these samples has less support, so it must pass `approachesGradually()`.
+  let afterNoValue = false;
   for (const scale of [1, 8, 64]) {
     const result = limitFromStart(f, x, dir, scale, deadline);
-    if (!Number.isNaN(result.value)) return result.value;
-    if (result.horizon) return NaN;
+    if (
+      !Number.isNaN(result.value) &&
+      (!afterNoValue || approachesGradually(f, x, dir, result.value, deadline))
+    )
+      return result.value;
+    if (result.noValueNearStart) afterNoValue = true;
+    else if (result.horizon) return NaN;
   }
   return NaN;
+}
+
+/**
+ * True when samples of `f` toward `x` come near `value` gradually and stay
+ * near it for several samples in a row.
+ *
+ * The samples are not at the powers of 8 that `extrapolate()` uses, so this
+ * test rejects an estimate that comes from:
+ *  - an oscillation that has the same phase at each power of 8
+ *    (`cos(πx)·x/(x−1)` at ∞);
+ *  - a convergence too slow for the extrapolation (`5 + 1/ln x` at 0), where
+ *    no sample comes near the estimate;
+ *  - a cancellation, where the samples jump to the estimate:
+ *    `ln(1 + e^(−x))/e^(−x)` goes to 1, but its samples are 0 from x ≈ 37.
+ *
+ * The test is conservative: a function that converges very fast can be
+ * rejected too.
+ */
+function approachesGradually(
+  f: (x: number) => number,
+  x: number,
+  dir: number,
+  value: number,
+  deadline?: number | DeadlineFrame
+): boolean {
+  const FACTOR = 1.9; // no power of it is a power of 8
+  const SAMPLES = 120;
+  const CONSECUTIVE = 5;
+  const size = Math.max(1, Math.abs(value));
+  const near = 1e-5 * size;
+  // After a cancellation, the samples equal the estimate to the last digits.
+  // A gradual approach does not go from `near` to this level in one sample.
+  const rounding = 1e-12 * size;
+  const side = dir > 0 ? 1 : -1;
+
+  let previous: number | undefined;
+  let count = 0;
+  for (let k = 0; k < SAMPLES; k++) {
+    checkDeadline(deadline);
+    const distance = Math.pow(FACTOR, k);
+    const y = f(Number.isFinite(x) ? x + side / distance : side * distance);
+    // The samples before the first value are outside the domain.
+    if (!Number.isFinite(y) && previous === undefined) continue;
+    const error = Number.isFinite(y) ? Math.abs(y - value) : Infinity;
+    if (error <= near) {
+      const entering = previous !== undefined && previous > near;
+      if (entering && error <= rounding) return false;
+      count += 1;
+      if (count === CONSECUTIVE) return true;
+    } else count = 0;
+    previous = error;
+  }
+  return false;
 }
 
 function limitFromStart(
@@ -1102,7 +1168,7 @@ function limitFromStart(
   dir: number,
   scale: number,
   deadline?: number | DeadlineFrame
-): { value: number; horizon: boolean } {
+): { value: number; horizon: boolean; noValueNearStart?: boolean } {
   // `extrapolate()` inverts the step for an infinite target, so a larger step
   // moves the start closer to ∞ and a smaller step closer to a finite target.
   const unit = dir > 0 ? 1 : -1;
@@ -1110,9 +1176,10 @@ function limitFromStart(
   // Don't let floating-point overflow/cancellation past the numeric horizon
   // feed `extrapolate` garbage that masquerades as convergence (see
   // `reliableLimitSamples`).
-  const clean = reliableLimitSamples(f, x, step, deadline);
+  const { clean, noValue } = reliableLimitSamples(f, x, step, deadline);
   const horizon = Number.isFinite(clean);
-  if (clean === 0) return { value: NaN, horizon }; // no trustworthy samples
+  // An extrapolation needs at least two trustworthy samples.
+  if (clean < 2) return { value: NaN, horizon, noValueNearStart: noValue };
   const [val, err] = extrapolate(f, x, {
     step,
     deadline,
