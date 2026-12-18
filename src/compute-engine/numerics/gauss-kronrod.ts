@@ -3405,6 +3405,8 @@ const SINGULAR_POINT_STEPS = 64;
  * semi-infinite integrals (so a divergent half is detected instead of masked by
  * symmetric cancellation of an odd integrand), each half receiving half the
  * panel budget and the combined result re-checked against the tolerance;
+ * `[c, ∞)` with c ≤ −2⁷, and `(−∞, c]` with c ≥ 2⁷, are integrated in
+ * parts split at 0 and at |c| (see `quadratureAcrossZero`);
  * `a === b` is 0; `a > b` negates the swapped result; a `NaN` bound yields a
  * non-converged `NaN` estimate. An integrand that is non-finite at every node
  * of every panel also yields a non-converged `NaN` estimate (and `NaN` error):
@@ -3683,6 +3685,256 @@ function smoothTail(
   return true;
 }
 
+/**
+ * The result of `smoothTail`, computed as a part of the running quadrature.
+ * Its samples are samples of the integrand, as those of the panels: the
+ * integrand sees that it runs inside a quadrature (`insideQuadrature`), and
+ * the deadline is the ambient one.
+ */
+function tailIsTrusted(
+  h: (s: number) => number,
+  c: number,
+  deepest: number,
+  deadline: number | DeadlineFrame | undefined
+): boolean {
+  activeQuadratures++;
+  try {
+    return withAmbientDeadline(deadline, () => smoothTail(h, c, deepest));
+  } finally {
+    activeQuadratures--;
+  }
+}
+
+/**
+ * The result `r` of a quadrature over a change of variable, with the area
+ * that the rounding of the positions of its `samples` can move
+ * (`staircaseError`) added to its error. A result that is divergent or not
+ * finite does not change.
+ */
+function withStaircaseError(
+  r: AdaptiveQuadratureResult,
+  samples: Map<number, number>,
+  rtol: number,
+  atol: number
+): AdaptiveQuadratureResult {
+  if (r.divergent || !Number.isFinite(r.estimate + r.error)) return r;
+  const area = staircaseError(samples);
+  if (area === 0) return r;
+  const tolerance = Math.max(atol, rtol * Math.abs(r.estimate));
+  const error = r.error + area;
+  return {
+    ...r,
+    error,
+    converged: r.converged && error <= tolerance,
+    ...(area > tolerance && area >= r.error
+      ? { roundedPositions: true as const }
+      : {}),
+  };
+}
+
+/** `quadrature` splits `[c, ∞)` at 0 and at |c| when `c` is at most minus this
+ * value, and `(−∞, c]` when `c` is at least this value. Nearer to 0, the one
+ * interval sees the area around 0: it finds a normal density of standard
+ * deviation 1 at 0 from −149, and misses it from −186. */
+const SPLIT_AT_ZERO_BOUND = 2 ** 7;
+
+/** `quadratureAcrossZero` integrates its long finite parts over a logarithm
+ * when |c| is at least this value. Nearer to 0, the starting panels are narrow
+ * enough in `x`, and a logarithm makes the panels far from its origin wider:
+ * from −1000, it missed 63 of 200 normal densities of standard deviation 0.1,
+ * against 5. */
+const LOG_PARTS_BOUND = 2 ** 10;
+
+/** The number of parts of `quadratureAcrossZero` on finite intervals. */
+const FINITE_PARTS = 6;
+
+/** The panels of the tail of `quadratureAcrossZero`, in shares of the panel
+ * budget. Each of the other parts has one share. */
+const TAIL_SHARES = 3;
+
+/**
+ * The integral of `f` over `[c, ∞)`, for `c ≤ −SPLIT_AT_ZERO_BOUND`, in parts.
+ * The integral over `(−∞, c]` is the one of `f(−x)`.
+ *
+ * With the change of variable x = c + t/(1 − t), the area around x = 0 is at
+ * 1 − t ≈ 1/|c|, next to the corner t = 1. No node saw the area of `e^(−x²)`
+ * from −1000, and the result was `0 ± 0`; `∫ dx/(1 + x²)` from −10⁷ was
+ * `divergent`.
+ *
+ * The integrand can have its area next to `c`, next to 0, or both. With
+ * L = |c|, the parts are:
+ *
+ * - `[c, c + 1]`, `[c + 1, c/2]`, `[c/2, −1]`, `[−1, 0]`, `[0, 1]`, and
+ *   `[1, L]`. When L is at least `LOG_PARTS_BOUND`, the long parts are over
+ *   ln(x − c), ln(−x) and ln x. As one interval, `[c, 0]` had
+ *   no node in `e^(−2500·(x + 999)²)` from −1000, and for L = 10¹⁴ the shells
+ *   of `1/(1 + x²)` at 0 grow for 46 bisections, which the divergence test
+ *   reads as a divergence.
+ * - `[L, ∞)`, with x = L/(1 − t), and over s = 1/x when the result is not
+ *   resolved. An integrand whose area is next to `c` varies at the scale L
+ *   there. With x = t/(1 − t) from 0, the shells of `(1 + (x − c)²)^(−3/4)`
+ *   grow for log₂ L bisections, and the integral was `divergent` for L = 10⁷.
+ *
+ * A part gets its share of the panels that the parts before it did not use.
+ *
+ * A narrow peak far from 0 and from `c` can be missed.
+ */
+function quadratureAcrossZero(
+  f: (x: number) => number,
+  c: number,
+  options: NonNullable<Parameters<typeof adaptiveQuadrature>[3]>
+): AdaptiveQuadratureResult {
+  const rtol = options.rtol ?? 1e-10;
+  const atol = options.atol ?? 1e-12;
+  const maxIntervals = options.maxIntervals ?? 1500;
+  const L = -c;
+
+  // The evaluations of all the parts, and whether the integrand is infinite at
+  // two different points: it then overflows on an interval, and is not only
+  // infinite at a singular point.
+  let evaluations = 0;
+  let infiniteAt: number | undefined;
+  let overflows = false;
+  const fx = (x: number) => {
+    evaluations += 1;
+    const v = f(x);
+    if (v === Infinity || v === -Infinity) {
+      if (infiniteAt === undefined) infiniteAt = x;
+      else if (infiniteAt !== x) overflows = true;
+    }
+    return v;
+  };
+
+  const allShares = FINITE_PARTS + TAIL_SHARES;
+  let shares = allShares;
+  // The integral of `g` over `[lo, hi]`, with a number of shares of the panels
+  // that are left, and at least the same shares of the whole budget.
+  const part = (
+    g: (t: number) => number,
+    lo: number,
+    hi: number,
+    partShares = 1,
+    maxPanels = Number.POSITIVE_INFINITY
+  ) => {
+    const unused = maxIntervals - Math.ceil(evaluations / 15);
+    const perShare = Math.max(maxIntervals / allShares, unused / shares);
+    shares -= partShares;
+    return quadrature(g, lo, hi, {
+      ...options,
+      // The errors of the parts are added.
+      atol: atol / (FINITE_PARTS + 1),
+      maxIntervals: Math.ceil(Math.min(partShares * perShare, maxPanels)),
+    });
+  };
+  const combine = (
+    left: AdaptiveQuadratureResult,
+    right: AdaptiveQuadratureResult
+  ) => combineHalves(left, right, rtol, atol);
+
+  // Next to a large `c`, the positions `c + d` are rounded to doubles that are
+  // far apart.
+  const samples = new Map<number, number>();
+  const nearC = (d: number) => {
+    const v = fx(c + d);
+    samples.set(c + d, v);
+    return v;
+  };
+  // The integral of `g` over `[1, length]`, over u = ln x for a large |c|.
+  const longPart = (g: (x: number) => number, length: number) =>
+    L < LOG_PARTS_BOUND
+      ? part(g, 1, length)
+      : part(
+          (u) => {
+            const x = Math.exp(u);
+            return g(x) * x;
+          },
+          0,
+          Math.log(length)
+        );
+  const mirrored = (x: number) => fx(-x);
+
+  const nearPart = () => {
+    const first = part(nearC, 0, 1);
+    if (first.nanRegion === true) return first;
+    const second = longPart(nearC, L / 2);
+    if (second.nanRegion === true) return second;
+    return withStaircaseError(combine(first, second), samples, rtol, atol);
+  };
+
+  const tailPart = () => {
+    const tail = part(
+      (t) => {
+        const om = 1 - t;
+        return ((fx(L / om) / om) * L) / om;
+      },
+      0,
+      1,
+      TAIL_SHARES
+    );
+    if (
+      options.singularEndpoints !== true ||
+      (tail.singularCorner !== true && !tail.divergent)
+    )
+      return tail;
+    // The integrand decreases slowly at infinity. As for the one interval
+    // (`quadrature`), the tail is computed again with the infinite bound at 0,
+    // where the refinement can go deeper, and that result is kept when its
+    // samples can be trusted.
+    let deepest = 1 / L;
+    const far = (s: number) => {
+      if (s > 0 && s < deepest) deepest = s;
+      return fx(1 / s) / s / s;
+    };
+    // Each bisection toward s = 0 halves `s`, and x = 1/s is infinite for s
+    // below 2⁻¹⁰²⁴. With 1000 panels or more, `1/(v ln² v)` from L = 10⁵, with
+    // v = x + L + 2, was sampled there, and its shells were not extrapolated.
+    const maxPanels = Math.max(100, 900 - Math.log2(L));
+    shares = TAIL_SHARES;
+    const deep = part(far, 0, 1 / L, TAIL_SHARES, maxPanels);
+    return deep.nanRegion !== true &&
+      deep.oscillates !== true &&
+      (deep.divergent || deep.converged || deep.extrapolated === true) &&
+      tailIsTrusted(far, L, deepest, options.deadline)
+      ? deep
+      : tail;
+  };
+
+  let sum = nearPart();
+  if (sum.nanRegion === true) return sum;
+  for (const next of [
+    () => longPart(mirrored, L / 2),
+    () => part(fx, -1, 0),
+    () => part(fx, 0, 1),
+    () => longPart(fx, L),
+    tailPart,
+  ]) {
+    const r = next();
+    // A part where the integrand is `NaN` on a set that is not some isolated
+    // points makes the whole integral have no value.
+    if (r.nanRegion === true) return r;
+    sum = combine(sum, r);
+  }
+  if (sum.divergent || sum.oscillates === true) return sum;
+  // The estimate of an integrand that overflows (`e^(−x)` from −1000) is only
+  // the sum of the panels that are finite. As `NaN`, a caller reads it as the
+  // overflow that the one interval gives.
+  if (overflows && !Number.isFinite(sum.error))
+    return { ...sum, estimate: NaN, error: NaN };
+  // A part with a small value can miss the tolerance for that value, when the
+  // sum of the errors meets the tolerance for the whole integral. The error of
+  // a singular corner that was not resolved is not reliable enough for this.
+  // The tolerance is the relative one: the error of a part that is not resolved
+  // is below `atol` when the values of the integrand are small enough.
+  if (sum.singularCorner !== true && sum.error <= rtol * Math.abs(sum.estimate))
+    return {
+      estimate: sum.estimate,
+      error: sum.error,
+      converged: true,
+      divergent: false,
+    };
+  return sum;
+}
+
 /** The quadrature of `adaptiveQuadrature`, without the errors of the inner
  * integrals (`nestedErrors`). */
 function quadrature(
@@ -3720,6 +3972,13 @@ function quadrature(
   let g: (t: number) => number;
   let lo: number;
   let hi: number;
+
+  // A semi-infinite interval whose finite bound is far past 0 is integrated in
+  // parts.
+  if (bInf && !aInf && a <= -SPLIT_AT_ZERO_BOUND)
+    return quadratureAcrossZero(f, a, { ...options, deadline });
+  if (aInf && !bInf && b >= SPLIT_AT_ZERO_BOUND)
+    return quadratureAcrossZero((x) => f(0 - x), -b, { ...options, deadline });
 
   if (aInf && bInf) {
     // (-∞, ∞): split at 0 into two semi-infinite integrals. A single symmetric
@@ -3765,23 +4024,8 @@ function quadrature(
       samples.set(x, v);
       return v;
     };
-    const withStaircase = (
-      r: AdaptiveQuadratureResult
-    ): AdaptiveQuadratureResult => {
-      if (r.divergent || !Number.isFinite(r.estimate + r.error)) return r;
-      const area = staircaseError(samples);
-      if (area === 0) return r;
-      const tolerance = Math.max(atol, rtol * Math.abs(r.estimate));
-      const error = r.error + area;
-      return {
-        ...r,
-        error,
-        converged: r.converged && error <= tolerance,
-        ...(area > tolerance && area >= r.error
-          ? { roundedPositions: true as const }
-          : {}),
-      };
-    };
+    const withStaircase = (r: AdaptiveQuadratureResult) =>
+      withStaircaseError(r, samples, rtol, atol);
     const near = (t: number) => {
       const om = 1 - t;
       return fx(c + side * (t / om)) / (om * om);
@@ -3860,19 +4104,9 @@ function quadrature(
         split.oscillates === true
       )
         return undefined;
-      // The samples of `smoothTail` are samples of the integrand of this
-      // quadrature, as those of its parts: the integrand sees that it runs
-      // inside a quadrature (`insideQuadrature`), and the deadline is the
-      // ambient one.
-      activeQuadratures++;
-      try {
-        const trusted = withAmbientDeadline(deadline, () =>
-          smoothTail(far, Math.abs(c), deepest)
-        );
-        return trusted ? split : undefined;
-      } finally {
-        activeQuadratures--;
-      }
+      return tailIsTrusted(far, Math.abs(c), deepest, deadline)
+        ? split
+        : undefined;
     };
     const largeBound =
       options?.singularEndpoints === true && scale >= LARGE_FINITE_BOUND;

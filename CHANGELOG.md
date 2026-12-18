@@ -47,6 +47,13 @@
 
 ### Resolved Issues
 
+- **A numeric integral from a large negative number to infinity has its value**
+  (CE-3035), and so has one from negative infinity to a large positive number.
+  `\int_{-10^{7}}^{\infty} \frac{dx}{1+x^2}` gave `NaN`, and
+  `\int_{-1000}^{\infty} e^{-x^2} dx` gave `0`. They now give
+  `3.14159255358979` and `1.772453850906`. The last digits and the uncertainty
+  of such an integral can change when the finite bound is 128 or more from 0.
+
 - **`IntegerString` with a width compiles to JavaScript** (CE-3398).
   `IntegerString(m, 2, 4)` did not compile, and now gives `"0101"` for `m = 5`,
   as the interpreter does. A negative number loses its sign and a number with
