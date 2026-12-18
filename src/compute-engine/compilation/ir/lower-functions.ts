@@ -92,6 +92,10 @@ import {
   type Fn,
   type Listed,
   type Lowering,
+  type ResultLengths,
+  Decline,
+  SettleLength,
+  text,
   readsNoProgramName,
   localCallSource,
   userBinding,
@@ -1534,7 +1538,10 @@ export function functionLowering(
     optimistic: false,
     assumed: false,
     refuted: false,
-  }
+  },
+  /** The lengths of list results that an earlier lowering found
+   *  (`SettleLength`). */
+  resultLengths: ResultLengths = new Map()
 ) {
   const { b, type } = cx;
   /** The IR functions of each binding, one per lane key (`laneKey()`). */
@@ -2794,22 +2801,44 @@ export function functionLowering(
       literal !== written && sig.inferredResult && !inferFromBody
         ? signatureOfCopy(e, key, literal)
         : undefined;
-    const { result, record, list, tuple, r, open, points, shaped, grid } =
-      inferFromBody
-        ? {
-            result: undefined,
-            record: false,
-            list: undefined,
-            tuple: undefined,
-            r: undefined,
-            open: true,
-            points: undefined,
-            shaped: undefined,
-            grid: undefined,
-          }
-        : copied !== undefined && (copied.answered || sig.answered)
-          ? copied
-          : sig;
+    const {
+      result,
+      record,
+      list: stated,
+      tuple,
+      r,
+      open,
+      points,
+      shaped,
+      grid,
+    } = inferFromBody
+      ? {
+          result: undefined,
+          record: false,
+          list: undefined,
+          tuple: undefined,
+          r: undefined,
+          open: true,
+          points: undefined,
+          shaped: undefined,
+          grid: undefined,
+        }
+      : copied !== undefined && (copied.answered || sig.answered)
+        ? copied
+        : sig;
+    const lane = laneKey(sig, args, e.ops, e.operator, listedAt);
+    // The constant length that an earlier lowering found for the body of a
+    // recursive function of a result of no stated length: the result has
+    // it, as a stated one, and the body is checked against it below. So the
+    // length is proved by induction on the calls (CE-3054).
+    const settledLength =
+      stated?.shape[0] === 'run-time'
+        ? resultLengths.get(key)?.get(lane)
+        : undefined;
+    const list =
+      stated !== undefined && settledLength !== undefined
+        ? { ...stated, shape: [settledLength, ...stated.shape.slice(1)] }
+        : stated;
     // The variables of the engine that the body reads or writes (CE-1776).
     const state = cx.stateOf(key);
     const ir: IRFunction = {
@@ -2936,7 +2965,6 @@ export function functionLowering(
     if (variants === undefined) functions.set(key, (variants = new Map()));
     // While the body is lowered, the function is the one of the lane
     // (`call()`); after, the one of its kind of call, or of both kinds.
-    const lane = laneKey(sig, args, e.ops, e.operator, listedAt);
     variants.set(lane + '?', fn);
     // The function of this name being lowered, if any (another lane of
     // the same binding, `laneKey()`): restored after this one.
@@ -3371,18 +3399,25 @@ export function functionLowering(
           );
         // A recursive call took the declared result (`call()`): of a
         // run-time length, it has a length result, so the body's length is
-        // a run-time value too.
+        // a run-time value too. A body of a constant length of at least 1
+        // is lowered again with that length as the one of the result.
         const m = t.shape[0];
+        const length =
+          m === undefined || typeof m === 'number' ? m : cx.constant(m.v);
         if (
           fn.assumed &&
           list?.shape[0] === 'run-time' &&
-          (typeof m === 'number' ||
-            (m !== undefined && cx.constant(m.v) !== undefined))
-        )
-          decline(
-            literal,
-            `a body of \`${e.operator}\` of a constant length, where its recursive call takes a list of a run-time length (declare the length in the result type)`
+          length !== undefined
+        ) {
+          const d = new Decline(
+            text(literal),
+            `a body of \`${e.operator}\` of a constant length, where its recursive call takes a list of a run-time length (declare the length in the result type)`,
+            literal.operator,
+            undefined,
+            literal
           );
+          throw length > 0 ? new SettleLength(d, key, lane, length) : d;
+        }
         if (
           realBody &&
           t.shape.length === 0 &&

@@ -391,9 +391,35 @@ describe('CE-1471: a recursive call of a declared list or point result', () => {
       at,
     };
     check(sum);
-    expect(failure(() => compileTo(sum, 'interval-js'))).toMatch(
-      /of a constant length, where its recursive call/
+    // In the interval mode the sum has the constant length (CE-3054).
+    const interval = (x: number) => ({
+      kind: 'interval',
+      value: { lo: x, hi: x },
+    });
+    expect(compileTo(sum, 'interval-js').run!({ k: 3 } as never)).toEqual(
+      (interpreted(sum) as number[]).map(interval)
     );
+    // A body that is always the empty list: a stated length is at least 1.
+    expect(
+      failure(() =>
+        compileTo(
+          {
+            decl: { k: 'real', F: '(real) -> list<real>' },
+            fns: F(
+              which(
+                ['LessEqual', 'j', 0],
+                ['List'],
+                ['Block', ['Declare', 's', "'unknown'", prev], ['List']]
+              )
+            ),
+            json: ['F', 'k'],
+            options,
+            at,
+          },
+          'javascript'
+        )
+      )
+    ).toMatch(/of a constant length, where its recursive call/);
     // A tuple of elements of no stated type.
     expect(
       failure(() =>
@@ -436,5 +462,191 @@ describe('CE-1471: a recursive call of a declared list or point result', () => {
         )
       )
     ).toMatch(/arms of two types/);
+  });
+});
+
+describe('CE-3054: a recursive list of a constant length that the signature does not state', () => {
+  const prev = ['p', ['Add', 'n', -1]];
+  const base = ['Equal', 'n', 0];
+  const REALS = '(number) -> list<real>';
+  /** `p(n) = Which(n = 0, [1, 2], True, [p(n - 1)[2] + 1, p(n - 1)[1]])`. */
+  const swap = fn(
+    which(
+      base,
+      ['List', 1, 2],
+      ['List', ['Add', ['At', prev, 2], 1], ['At', prev, 1]]
+    ),
+    'n'
+  );
+
+  test.each([
+    ['not stated', '(number) -> list<tuple<number,number>>'],
+    ['stated', '(number) -> list<tuple<number,number>^2>'],
+  ])('the witness: two points, bound once in a Block (%s)', (_, signature) => {
+    const ce = new ComputeEngine();
+    ce.declare('p', { signature });
+    ce.assign(
+      'p',
+      ce.expr([
+        'Function',
+        [
+          'Which',
+          ['Equal', 'n', 0],
+          ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
+          'True',
+          [
+            'Block',
+            ['Declare', 's', "'unknown'", ['p', ['Add', 'n', -1]]],
+            ['List', ['At', 's', 2], ['At', 's', 1]],
+          ],
+        ],
+        'n',
+      ])
+    );
+    const e = ce.expr(['p', 3]);
+    expect(e.isValid).toBe(true);
+    expect(e.unknowns).toEqual([]);
+    const r = compile(e);
+    expect(r.success).toBe(true);
+    expect(r.run!({})).toEqual([
+      [3, 4],
+      [1, 2],
+    ]);
+    expect(read(e.evaluate())).toEqual([
+      [3, 4],
+      [1, 2],
+    ]);
+  });
+
+  test('four points, whose count and elements a caller reads', () => {
+    const points: Case = {
+      decl: { p: '(number) -> list<tuple<number,number>>' },
+      fns: {
+        p: fn(
+          which(
+            base,
+            [
+              'List',
+              ['Tuple', 1, 2],
+              ['Tuple', 3, 4],
+              ['Tuple', 5, 6],
+              ['Tuple', 7, 8],
+            ],
+            [
+              'Block',
+              ['Declare', 's', "'unknown'", prev],
+              [
+                'List',
+                ['At', 's', 4],
+                ['At', 's', 3],
+                ['Add', ['At', 's', 1], ['Tuple', 1, 'n']],
+                ['At', 's', 2],
+              ],
+            ]
+          ),
+          'n'
+        ),
+      },
+      json: ['p', 3],
+      at: {},
+    };
+    check(points);
+    check({ ...points, json: ['Length', ['p', 3]] });
+    check({ ...points, json: ['At', ['p', 3], 3] });
+  });
+
+  // GLSL writes the recursion of a constant argument as a loop.
+  test.each(['javascript', 'interval-js', 'glsl'])(
+    'the code is that of the stated length on %s',
+    (to) => {
+      const c: Case = {
+        decl: { p: REALS },
+        fns: { p: swap },
+        json: ['p', 3],
+        at: {},
+      };
+      const stated = { ...c, decl: { p: '(number) -> list<real^2>' } };
+      const [a, b] = [compileTo(c, to), compileTo(stated, to)];
+      expect(a.success).toBe(true);
+      expect([a.preamble, a.code]).toEqual([b.preamble, b.code]);
+      if (to === 'javascript') expect(a.run!({})).toEqual(interpreted(c));
+    }
+  );
+
+  test.each<[string, Json]>([
+    ['a call of an input', ['p', 'k']],
+    ['a sum of calls', ['Sum', ['At', ['p', 'i'], 1], ['Limits', 'i', 0, 5]]],
+    // The step of a `Reduce` is tried in more than one form.
+    [
+      'a step of a Reduce',
+      [
+        'Reduce',
+        ['List', 1, 2, 3],
+        fn(['Add', 'a', ['p', 'b']], 'a', 'b'),
+        ['List', 0, 0],
+      ],
+    ],
+  ])('a list of reals: %s', (_, json) => {
+    const decl = { k: 'real', p: REALS };
+    const options = { inputs: { k: 'real' } };
+    check({ decl, fns: { p: swap }, json, options, at: { k: 3 } });
+  });
+
+  test('the length and the sum of the recursive list', () => {
+    check({
+      decl: { p: REALS },
+      fns: {
+        p: fn(
+          which(
+            base,
+            ['List', 1, 2],
+            ['List', ['Length', prev], ['Sum', prev]]
+          ),
+          'n'
+        ),
+      },
+      json: ['p', 3],
+      at: {},
+    });
+  });
+
+  test('two recursive functions, one for each length, on a cycle', () => {
+    const q = ['q', ['Add', 'n', -1]];
+    check({
+      decl: { p: REALS, q: REALS },
+      fns: {
+        p: fn(
+          which(
+            base,
+            ['List', 1, 2],
+            ['List', ['At', q, 2], ['Add', 'n', ['At', q, 1]]]
+          ),
+          'n'
+        ),
+        q: fn(
+          which(
+            base,
+            ['List', 5, 6, 7],
+            ['List', ['At', prev, 2], ['At', prev, 1], ['At', q, 3]]
+          ),
+          'n'
+        ),
+      },
+      json: ['Add', ['Sum', ['p', 5]], ['Sum', ['q', 4]]],
+      at: {},
+    });
+  });
+
+  test('arms of two lengths keep a run-time length', () => {
+    const c: Case = {
+      decl: { p: REALS },
+      fns: {
+        p: fn(which(base, ['List', 1], ['List', ['At', prev, 1], 2]), 'n'),
+      },
+      json: ['p', 3],
+      at: {},
+    };
+    check(c);
+    check({ ...c, json: ['p', 0] });
   });
 });

@@ -34,6 +34,24 @@ import {
 import { laneProves } from './lower-records.js';
 import { isRecord, typeToString, type V } from './ir.js';
 
+/** The key of the implementation of each member on each edge. It is the same
+ *  object in each lowering of a program, as the binding of a named function
+ *  is, because `lowerWide()` finds the length of a result by it in the next
+ *  lowering (`ResultLengths`). */
+const implementationKeys = new WeakMap<
+  ConformanceRecord,
+  Map<string, object>
+>();
+
+function implementationKey(edge: ConformanceRecord, member: string): object {
+  let byMember = implementationKeys.get(edge);
+  if (byMember === undefined)
+    implementationKeys.set(edge, (byMember = new Map()));
+  let key = byMember.get(member);
+  if (key === undefined) byMember.set(member, (key = {}));
+  return key;
+}
+
 export function protocolLowering(cx: Lowering, javascript: boolean) {
   const { type } = cx;
   /** The implementation of each member on each edge, as a function
@@ -61,7 +79,11 @@ export function protocolLowering(cx: Lowering, javascript: boolean) {
       if (!isFunction(literal, 'Function')) return undefined;
       // Its result is the one its body declares, at `Self` = the target
       // (`signatureTypes()`): the interpreter checks the value against it.
-      binding = { key: {}, literal: literal as Fn, implementation: true };
+      binding = {
+        key: implementationKey(edge, member),
+        literal: literal as Fn,
+        implementation: true,
+      };
       byMember.set(member, binding);
     }
     return binding;

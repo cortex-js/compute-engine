@@ -4149,6 +4149,14 @@ the JavaScript target, with no depth guard: a runaway recursion throws a
 without a guard. The shader targets cannot recurse, so a recursive function
 declines there ("a recursive function (…) on glsl").
 
+A recursive function whose signature gives a list of no stated length
+(`(number) -> list<tuple<number, number>>`) takes the constant length of its
+body, when all its arms have that length: with
+`p(n) := Which(n = 0, [(1, 2), (3, 4)], True, [p(n - 1)[2], p(n - 1)[1]])`,
+`p(3)` is `[(3, 4), (1, 2)]` (CE-3054). A body that is always the empty list
+declines, and so does a program with more than 16 such functions: state the
+length in the result type (`list<real^2>`) there.
+
 A declared result type that states no element types (`-> tuple`,
 `-> collection`) gives the compiled function no shape. When the static type of
 the body is narrower, the compiled function has the type of the body, as with

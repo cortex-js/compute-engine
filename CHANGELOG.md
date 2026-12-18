@@ -47,6 +47,14 @@
 
 ### Resolved Issues
 
+- **A recursive function that returns a list of a constant length compiles when
+  its signature does not state the length** (CE-3054). With
+  `p: (number) -> list<tuple<number, number>>` and
+  `p(n) := Which(n = 0, [(1, 2), (3, 4)], True, [p(n - 1)[2], p(n - 1)[1]])`,
+  `p(3)` did not compile, and now gives `[(3, 4), (1, 2)]` in JavaScript, as the
+  interpreter does. Before, the result type had to be
+  `list<tuple<number, number>^2>`.
+
 - **A recursive function that passes a formula on gives its value** (CE-3162).
   With `function dv(w, n) { if n == 0 { w } else { dv(w, n - 1) } }`,
   `dv(x^3, 1)` stayed `dv(x^3, 1)` and now gives `x^3`. The value of each inner

@@ -163,6 +163,8 @@ import {
 } from './operators.js';
 import {
   Decline,
+  LowerAgain,
+  SettleLength,
   WidenList,
   BIGINT_LANE,
   declaredSum,
@@ -196,6 +198,7 @@ import {
   type Frame,
   type Lowering,
   type LowerOptions,
+  type ResultLengths,
   type Source,
 } from './lower-context.js';
 import { toBigint } from '../../boxed-expression/numerics.js';
@@ -640,7 +643,9 @@ export function lower(
  *  `effectful` after another decline of a lowering that took such a call
  *  as `may-fail` (`EffectAssumption`, CE-2255): the first assumption lets a
  *  recursive call be an element of a list (`Comprehension`), and the
- *  second is that of a function whose final effect is `effectful`. */
+ *  second is that of a function whose final effect is `effectful`. Also
+ *  again with the length of the list result of one more recursive function
+ *  at each `SettleLength` (CE-3054). */
 function lowerWide(
   root: Expression,
   rows: readonly OperatorRow[],
@@ -655,6 +660,11 @@ function lowerWide(
   // The colour locals held in their space, marked `mixed` (CE-2292); a
   // declaration in `wide` too is held in OKLCh.
   const marked = new Set<Expression>();
+  // The lengths found by `SettleLength`. `define()` checks each one again
+  // against the body, so a length is never wrong: it can only decline.
+  const MAX_SETTLED = 16;
+  const lengths = new Map<object, Map<string, number>>();
+  let settled = 0;
   let track = false;
   const assumption: EffectAssumption = {
     optimistic: true,
@@ -676,11 +686,18 @@ function lowerWide(
         strings,
         tryIntegers,
         track,
-        assumption
+        assumption,
+        lengths
       );
     } catch (error) {
       if (error instanceof NeedsListed && !track) {
         track = true;
+        continue;
+      }
+      if (error instanceof SettleLength && settled < MAX_SETTLED) {
+        settled += 1;
+        const lanes = lengths.get(error.key) ?? new Map<string, number>();
+        lengths.set(error.key, lanes.set(error.lane, error.length));
         continue;
       }
       if (
@@ -761,8 +778,9 @@ function literalNumber(
 }
 
 /** `lower()` with the list locals of the declarations `wide` on the real
- *  lane, the colour locals of `marked` marked `mixed` in their space, and
- *  the string constants of `strings`. */
+ *  lane, the colour locals of `marked` marked `mixed` in their space, the
+ *  string constants of `strings`, and the lengths `lengths` of the results
+ *  of recursive functions. */
 function lowerOnce(
   root: Expression,
   rows: readonly OperatorRow[],
@@ -772,7 +790,8 @@ function lowerOnce(
   strings: StringConstants,
   tryIntegers: boolean,
   trackListed = false,
-  assumption?: EffectAssumption
+  assumption?: EffectAssumption,
+  lengths?: ResultLengths
 ): Program {
   const ce = root.engine;
   const bigint = options.mode === 'bigint';
@@ -9844,7 +9863,7 @@ function lowerOnce(
         // A user function whose lowering began stays registered.
         if (
           !(error instanceof Decline) ||
-          error instanceof WidenList ||
+          error instanceof LowerAgain ||
           (!any && fns.begun() !== begun)
         )
           throw error;
@@ -10350,7 +10369,14 @@ function lowerOnce(
     javascript,
     options.glsl === true && cx.wide !== 'complex'
   );
-  const fns = functionLowering(cx, lists, records, javascript, assumption);
+  const fns = functionLowering(
+    cx,
+    lists,
+    records,
+    javascript,
+    assumption,
+    lengths
+  );
   const { integral, numericDerivative, elementLeaves } = calculusLowering(
     cx,
     lists,

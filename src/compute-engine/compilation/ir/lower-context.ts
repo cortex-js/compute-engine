@@ -172,6 +172,15 @@ export class Decline extends Error {
   }
 }
 
+/** A decline that `lowerWide()` answers with another lowering of the whole
+ *  program, which knows what this one found. An attempt at one form of a
+ *  node (`trial()` of `lower.ts`) rethrows it. */
+export abstract class LowerAgain extends Decline {
+  constructor(d: Decline) {
+    super(d.node, d.cause, d.head, d.reason, d.expr);
+  }
+}
+
 /** The decline of a real written to an inferred integer scalar or a list local written in place whose
  *  integer lane comes from its value (`listWrite()` of `lower-assignments.ts`), or of
  *  reals written to a local that holds a list of lists of run-time length
@@ -181,13 +190,33 @@ export class Decline extends Error {
  *  widening that keeps the local in its space, marked `mixed` (a loop
  *  writes it with a `mixed` colour of the same space, CE-2292); without
  *  it, the local is held in OKLCh. */
-export class WidenList extends Decline {
+export class WidenList extends LowerAgain {
   constructor(
     d: Decline,
     readonly declaration: Expression,
     readonly marked = false
   ) {
-    super(d.node, d.cause, d.head, d.reason, d.expr);
+    super(d);
+  }
+}
+
+/** The constant length of the list result of each recursive user function
+ *  whose signature states none: by its binding, then by its `laneKey()`. */
+export type ResultLengths = ReadonlyMap<object, ReadonlyMap<string, number>>;
+
+/** The decline of a user function whose body is a list of the constant
+ *  length `length`, where its recursive call took the declared list of a
+ *  run-time length (`define()` of `lower-functions.ts`): `lower()` lowers
+ *  the program again with that length as the one of the result
+ *  (`ResultLengths`). `key` and `lane` name the function. */
+export class SettleLength extends LowerAgain {
+  constructor(
+    d: Decline,
+    readonly key: object,
+    readonly lane: string,
+    readonly length: number
+  ) {
+    super(d);
   }
 }
 

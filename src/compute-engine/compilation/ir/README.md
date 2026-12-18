@@ -4361,11 +4361,20 @@ lowered, also through another function on a cycle of calls) of a function with
 such a result has the type of the signature, which settles its shape (R1): the
 stated lane and length, a tuple mark for a point or a list of points, and for a
 run-time length a length result, as any call; the body is then checked against
-the signature as above, its length must be a run-time value where the signature
-states none ("a body of F of a constant length, where its recursive call takes a
-list of a run-time length"), and the result of the function is on the stated
-lane (an integer body of `list<real>`). The signature is the binding's, declared
-or inferred by the engine: with no declaration,
+the signature as above, and the result of the function is on the stated lane (an
+integer body of `list<real>`). Where the signature states no length and the body
+has a constant one, at least 1, `define()` throws `SettleLength` and
+`lowerWide()` lowers the program again with that length as the stated one
+(`ResultLengths`, by binding and `laneKey()`; CE-3054): the check of the body
+against it proves the length by induction on the calls. With
+`p: (number) -> list<real>`,
+`p(n) := Which(n = 0, [1, 2], True, [p(n − 1)[2], p(n − 1)[1]])` is a function
+of a result of length 2. The constant length 0, and a program past 16 such
+lowerings, decline ("a body of F of a constant length, where its recursive call
+takes a list of a run-time length"). An attempt at one form of a node
+(`trial()`, the steps of a `Reduce`) rethrows `SettleLength`, as it does
+`WidenList` (`LowerAgain`). The signature is the binding's, declared or inferred
+by the engine: with no declaration,
 `rf(u) := Which(u = N − 1, [u], True, Join([u], rf(u + 1)))` is typed
 `(u: unknown) -> list<number>`, a list of reals, and `rf(0)` is `[0, 1, 2, 3]`
 at N = 4; so is `F(k, p) := Which(k = 0, p, True, F(k − 1, p) + (1, 0))` of

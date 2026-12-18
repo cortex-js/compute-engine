@@ -59,7 +59,7 @@ import {
   fullyListed,
   listedOf,
   typeMismatch,
-  WidenList,
+  LowerAgain,
   type Expected,
   type Binding,
   type Fn,
@@ -4084,11 +4084,11 @@ export function listLowering(
           return { ...settle(lane, f), fixed: f };
         } catch (m) {
           b.restore(before);
-          // A widening lowers the program again (`lowerWide()`), as in
-          // `trial()` of `lower.ts`.
+          // `lowerWide()` lowers the program again, as in `trial()` of
+          // `lower.ts`.
           if (
             !(m instanceof Mismatch || m instanceof Decline) ||
-            m instanceof WidenList
+            m instanceof LowerAgain
           )
             throw m;
           last = m;
