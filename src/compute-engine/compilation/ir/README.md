@@ -1052,12 +1052,13 @@ declines. `Unique(L)` is the `filter` that `Unique` of numbers is ("Lists"),
 with `text.eq` as its test (CE-1574). The elements of a list result are
 JavaScript strings. Declined (the remedy is the interpreter): `Max`, `Contains`,
 `IndexOf`, `Find`, `Reduce` and `Fold` of a list of strings; an element-wise
-operation on one; a list of strings in an `If`, a `Loop` or a user function that
-is not inlined, except as an arm of a sum ("Sum values"); a list of lists of
-strings; an input list returned as the result. A field of a record (a `list`
-instruction of the lane `record`) and an argument of a function of the host
-(`call.host<k>`) hold a list of strings as it is: the host receives its `List`
-(`boxValue()` of `print-js.ts`; CE-1906).
+operation on one; a list of lists of strings; an input list returned as the
+result. A constructed list can be carried in a loop, joined in a branch or
+returned from a helper. Raw parameters and field reads must first pass through a
+conditioning read. A field of a record (a `list` instruction of the lane
+`record`) and an argument of a function of the host (`call.host<k>`) hold a list
+of strings as it is: the host receives its `List` (`boxValue()` of
+`print-js.ts`; CE-1906).
 
 Code that reads or gives a string, or a list of strings, has `strings: true` and
 `shippable: false`: `broadcast()`, `broadcastAsync()` and the batch loaders of
@@ -2383,6 +2384,14 @@ lowered initializer can prove the tuple axis. This lets `rebuiltOnly()` accept
 indexed replacements alongside growth. `fitWhole()` checks the resulting lane,
 width and tuple axis at assignment.
 
+An inferred list of tuples of vectors has rank three and tuple axis one.
+`fitWhole()` checks both inner widths. A loop that carries this list can carry a
+numeric vector of the matching width in one slot. `carry()` checks the width on
+entry and on the back edge. A change of width declines, including an unrelated
+growing vector of that width. For a callback field, `mappedLists` identifies the
+specific mapped result. A threading operation can also prove a list result. The
+shape alone cannot distinguish a range.
+
 A list local written whole (JavaScript; CE-1481): a `Block` local whose value is
 a list, each write of which in its scope is `Assign(L, value)` (`rebuiltOnly()`:
 no flat-list `ReplaceAt(L, …)` value, no `AddTo`, no write in a function
@@ -2778,22 +2787,30 @@ interpreter's value for every length, also 0:
   key, a library operator by its signature), a comparator otherwise, so
   `Sort(L, Floor)` (whose second parameter is optional) is a comparator, and
   declines, since `Floor` does not take two arguments in the compiled code. A
-  comparator can also order numeric tuples. The same permutation orders the
-  tuples, with no scalar NaN test on the whole tuple. Other element types, a
-  comparator with an effect and a variadic library operator (`Max`) decline.
-  This support is JavaScript only. `Unique(L)` is a `filter` of the elements
-  that no earlier element equals (NaN equals NaN, as in the interpreter): a loop
-  over the elements before, quadratic in the length. GLSL has none of these four
-  operations.
-- `SetFrom(L)` on JavaScript returns an array only to the host or to `ListFrom`.
-  For a literal list of numbers, use the engine's canonical `Set` before
-  conversion. A pure numeric `Repeat` or a one-dimensional `Zeros` or `Ones`
-  builds a list of length clamped to 0 or 1. For an integer input, or when
-  numeric `Sort` consumes the list, sort a copy once and filter adjacent equal
-  values. `checkSets()` follows element reads and builds through every call
-  after lowering, back to inputs, draws or literals that survive conversion. A
-  computed value can round into or out of an equal run and change the length, so
-  it declines.
+  comparator can also order numeric tuples or strings. The same permutation
+  orders them, with no scalar NaN test on a tuple or string. Other element
+  types, a comparator with an effect and a variadic library operator (`Max`)
+  decline. This support is JavaScript only. `Unique(L)` is a `filter` of the
+  elements that no earlier element equals (NaN equals NaN, as in the
+  interpreter): a loop over the elements before, quadratic in the length. GLSL
+  has none of these four operations.
+- `SetFrom(L)` on JavaScript returns an array to the host or to `ListFrom`. For
+  an unwritten local, `onlySetReads` checks every use in its block. Listing the
+  elements and testing integer membership need only the canonical list. An eager
+  set comprehension can read a bounded integer cell per element, including
+  through a pair pattern that ignores its second coordinate. The same array read
+  in a lazy build still declines. For strings, `orderedText` walks the
+  permutation of conditioned elements backwards for the canonical set order or
+  forwards under `Sort`. `soleMatch` admits an in-range read of the first
+  filtered string when a count of one guards the same predicate and list in a
+  comprehension. For a literal list of numbers, use the engine's canonical `Set`
+  before conversion. A pure numeric `Repeat` or a one-dimensional `Zeros` or
+  `Ones` builds a list of length clamped to 0 or 1. For an integer input, or
+  when numeric `Sort` consumes the list, sort a copy once and filter adjacent
+  equal values. `checkSets()` follows element reads and builds through every
+  call after lowering, back to inputs, draws or literals that survive
+  conversion. A computed value can round into or out of an equal run and change
+  the length, so it declines.
 - `Variance(L1, …)`, `PopulationVariance`, `StandardDeviation` and
   `PopulationStandardDeviation` read the elements and the scalars of `Mean` in
   two passes: the mean, as `Mean`, then, of the deviations `d` from it, the
@@ -2856,7 +2873,14 @@ interpreter's value for every length, also 0:
   after the deciding element is a known limitation). GLSL can count matches on a
   fixed-length list for `Any`, `All`, `Contains` and `Element`. `IndexOf` needs
   the first matching index and still declines. The interval mode declines these
-  searches.
+  searches. On default JavaScript, `IndexOf` can use the literal arguments of
+  two parameters. `searchProof()` checks the binding and each number's round
+  trip through a double. A later call to the same specialization rechecks that
+  proof before mapping arguments. An earlier recursive call with different
+  arguments invalidates the pending proof. The checks on direct literals and
+  mapped elements also cover integer searches, where two distinct large values
+  can round to the same number.
+
 - `Contains(L, v)`, `IndexOf(L, v)` and `Element(v, L)` of a list of lists of
   real numbers and a list `v`, and `Unique(L)` of a list of lists (CE-646), are
   the searches above with a row for an element: a row is the same as `v` when it
@@ -3983,7 +4007,8 @@ point body of that length. With an unconstrained result (no result declaration,
 same conditions as `list<unknown>` below. So can a union of shapes whose list
 arm admits the list (`list<list<any> | number | tuple> | number | tuple`, the
 result of a function of a point or a list of points, at a call that binds a list
-of points; CE-3032): a flat list of numbers or booleans, or a list of points. A
+of points; CE-3032), and a `broadcastable<T>` where a list of `T` or `T` itself
+admits it (CE-3414): a flat list of numbers or booleans, or a list of points. A
 result declared `number` still excludes a list. A result declared `tensor` has
 no stated rank. A flat numeric list in the lowered body settles the rank and the
 lane, as in `G(t) = H(X(t), Y(t)) / g(t)` in `neyret/37c316659d`. The
@@ -4197,18 +4222,25 @@ operands, which the walk converts.
 The `PDF` of the Poisson, binomial, negative binomial, chi-square, gamma, beta
 and F distributions has no such closed form (`λ^k e^(−λ) / k!` at
 `λ = k = 150`). On JavaScript it is a call of a kernel of the runtime, of the
-point and the parameters of the constructor (`DENSITY_KERNELS` of `lower.ts`,
-the rows with no head of `operators.ts`, `numerics/densities.ts`):
+point and the parameters of the constructor (`DISTRIBUTION_KERNELS` of
+`lower.ts`, the rows with no head of `operators.ts`, `numerics/densities.ts`):
 `PDF(PoissonDistribution(a), k)` is `_SYS.ir.poissonmass(_.k, _.a)`. The kernel
 is 0 off the support and `NaN` for a parameter outside the domain. The
 parameters are lowered before the point, the order in which the interpreter
 evaluates them, so a seeded draw in each has the interpreter's value. A symbol
 that holds such a distribution is replaced by its value through `closedForm()`
-(`densityOfHeldKernel()`), and the application of the constructor is then
-lowered as that call. GLSL, the interval mode and the `bigint` mode decline. A
-`PDF` or a `CDF` declines when a name that it reads, itself or through the
-values it reaches (`calledNames()`), holds a value that is not pure: the closed
-form and the value of the symbol are read at compile time.
+(`heldDistributionKernel()`), and the application of the constructor is then
+lowered as that call. The `bigint` mode declines. On GLSL the row is spelled as
+a float port of the kernel (`_gpu_ir_poissonmass` and the helpers
+`_gpu_ir_stirlerr`, `_gpu_ir_bd0`, `_gpu_ir_dpois`, `_gpu_ir_dbinom` of
+`print-glsl.ts`), and in the interval mode as a kernel of the interval library
+(`_IA.poissonMass`, `interval/densities.ts`), which bounds the density over the
+box from its shape in each operand. The `CDF` of a gamma or a chi-square
+distribution is a call of a kernel in the same way (`gammacdf`, `chisquarecdf`),
+on JavaScript only: its closed form `1 - GammaRegularized(α, x/θ)` cancels in
+the lower tail. A `PDF` or a `CDF` declines when a name that it reads, itself or
+through the values it reaches (`calledNames()`), holds a value that is not pure:
+the closed form and the value of the symbol are read at compile time.
 
 For `Apply(Derivative(g, k), a)`, JavaScript can use the same region over `g(t)`
 with `k` in place of 1 (CE-1945). The order must be a literal 1, 2 or 3, and `g`
@@ -4254,15 +4286,19 @@ signature or a result annotation requires a separate check and declines. The
 argument index (`IRType.engine`) is part of the caller's lane key. A name
 captured inside a user function has a distinct index from the same definition
 supplied at entry. Only the latter can be called through the parameter. The
-literal itself keys the callback body.
+literal itself keys the callback body. For a unary `Map` over numbers,
+`resolveCallback()` uses the same identity check on the function parameter.
+Lower the list in the caller and the pure callback in an isolated frame.
 
 For a local helper, `localHelper()` checks the block's declarations and links
-direct calls by definition identity to a literal and its scalar bindings.
-`Apply` binds the arguments in order and isolates the body from the caller's
-names. A call can read a binding absent from its operands, so `facts()` excludes
-the call and its parents from reuse across unrolled iterations. For a join of
-comprehensions of local calls, `localCallSource()` allows a tentative lowering
-as rows. The IR must still prove that every operand supplies numeric rows.
+direct calls by definition identity to a literal and its scalar bindings. A
+numeric parameter of the enclosing function must match the captured definition
+stored in the binding, even if the call shadows its name. `Apply` binds the
+arguments in order and isolates the body from the caller's names. A call can
+read a binding absent from its operands, so `facts()` excludes the call and its
+parents from reuse across unrolled iterations. For a join of comprehensions of
+local calls, `localCallSource()` allows a tentative lowering as rows. The IR
+must still prove that every operand supplies numeric rows.
 
 For a raw nominal record argument, `callbackField()` checks each receiving
 parameter's uses. Only selection by a literal field name is allowed, with direct
@@ -5595,6 +5631,18 @@ Infinities are valid. Symbolic values and nonzero imaginary parts throw.
 `arr.set.number` shares the boxed integer store helper. Both operations are
 effectful. Keeping the cell type `number` distinct from `real` preserves the
 storage layout and prevents swaps with machine arrays.
+
+For a list of fresh number arrays, `rowList()` re-enters `value()` to bind the
+comprehension index in its own scope. Only that build can allocate a row. Check
+its yield and effect count before recording the table. The verifier accepts one
+outer axis. Neither a table nor a row alias is a general list operand. A row can
+be absent, so only a cell access can consume the alias. To copy the table, map
+`ListFrom` over it.
+
+`loopTest()` inlines a local nullary function at its single use as the test of
+the next while loop. The test reads the bindings of the defining block in an
+isolated frame. Its array stores run on every test. The capture check rejects
+rebinding and other uses of the function.
 
 A local `ArrayFrom(Repeat(v, n), "boolean")` uses `arr.from.fillbool`. Lower the
 count first because it can assign a local read by the fill. For a nonliteral

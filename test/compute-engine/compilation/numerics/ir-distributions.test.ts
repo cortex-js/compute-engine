@@ -6,8 +6,10 @@
  * within the error of the double kernels. The density or mass of a
  * distribution whose closed form leaves the doubles where its value does
  * not (Poisson, binomial, negative binomial, chi-square, gamma, beta and F)
- * is a call of its kernel (`numerics/densities.ts`), on JavaScript only. A
- * hypergeometric distribution declines. A parameter outside the domain of
+ * is a call of its kernel: `numerics/densities.ts` on JavaScript, a float
+ * port on GLSL, an interval kernel in the interval mode. The distribution
+ * function of a gamma or chi-square distribution is a call of a kernel on
+ * JavaScript only. A hypergeometric distribution declines. A parameter outside the domain of
  * its distribution is an error of the interpreter that the static type does
  * not show: its compiled value is not specified, and no case here reads
  * one.
@@ -118,10 +120,10 @@ const CASES: [name: string, json: Json, points: Point[], tolerance?: number][] =
   ['CDF, negative binomial', ['CDF', ['NegativeBinomialDistribution', 'n', 'a'], 'k'], grid({ n: [1, 5, 12], a: PROBABILITY, k: K })],
   ['CDF, F', ['CDF', ['FRatioDistribution', 'a', 'b'], 'x'], grid({ a: POSITIVE, b: POSITIVE, x: X })],
   ['CDF, beta', ['CDF', ['BetaDistribution', 'a', 'b'], 'x'], grid({ a: POSITIVE, b: POSITIVE, x: [-0.5, 0, 0.2, 0.5, 0.9, 1, 2.5] })],
-  // `1 - GammaRegularized(α, x/θ)`: the digits of a lower tail are a known
-  // limitation (`docs/COMPILATION-MODEL.md`), so the points are not in one.
-  ['CDF, chi-square', ['CDF', ['ChiSquareDistribution', 'a'], 'x'], grid({ a: POSITIVE, x: [-3, 0, 1, 2.5, 8, 40] })],
-  ['CDF, gamma', ['CDF', ['GammaDistribution', 'a', 'b'], 'x'], grid({ a: [0.5, 1, 2.5], b: POSITIVE, x: [-3, 0, 1, 2.5, 8, 40] })],
+  // The kernel `gammaCumulative()` of `numerics/densities.ts`, the lower
+  // regularized incomplete gamma function, also in the lower tail.
+  ['CDF, chi-square', ['CDF', ['ChiSquareDistribution', 'a'], 'x'], grid({ a: POSITIVE, x: [-3, 0, 1e-10, 1, 2.5, 8, 40] })],
+  ['CDF, gamma', ['CDF', ['GammaDistribution', 'a', 'b'], 'x'], grid({ a: [0.5, 1, 2.5], b: POSITIVE, x: [-3, 0, 1e-10, 1, 2.5, 8, 40] })],
   // The kernels of `numerics/densities.ts`: a few ulps next to the mode, and
   // about 1e-16 times the logarithm of the value in a tail.
   ['PDF, Poisson', ['PDF', ['PoissonDistribution', 'a'], 'k'], grid({ a: [...POSITIVE, 200, 1000], k: [...K, 200, 1000] }), 1e-12],
@@ -516,6 +518,45 @@ describe('PDF and CDF on the other targets', () => {
       expect(declined(json, { to: 'glsl' })).toBeUndefined();
   });
 
+  test('the CDF of a gamma or chi-square distribution is a call of a kernel', () => {
+    // `1 - GammaRegularized(α, x/θ)` has no digit left in the lower tail.
+    // The reference is mpmath at 50 digits, `gammainc(2, 0, 1e-10)/Γ(2)`.
+    const gamma = compiled(['CDF', ['GammaDistribution', 'a', 'b'], 'x']);
+    expect(gamma.code).toBe('_SYS.ir.gammacdf(_.x, _.a, _.b)');
+    const tail = (gamma.run as unknown as Run)({ a: 2, b: 1, x: 1e-10 });
+    expect(
+      Math.abs((tail as number) / 4.999999999666667031e-21 - 1)
+    ).toBeLessThan(1e-13);
+    const chi = compiled(['CDF', ['ChiSquareDistribution', 'a'], 'x']);
+    expect(chi.code).toBe('_SYS.ir.chisquarecdf(_.x, _.a)');
+    // `P(2, 5·10^-11)`
+    expect(
+      Math.abs(
+        ((chi.run as unknown as Run)({ a: 4, x: 1e-10 }) as number) /
+          1.2499999999583333e-21 -
+          1
+      )
+    ).toBeLessThan(1e-13);
+    // 0 off the support, and NaN for a parameter outside the domain.
+    expect((gamma.run as unknown as Run)({ a: 2, b: 1, x: -1 })).toBe(0);
+    expect((gamma.run as unknown as Run)({ a: -2, b: 1, x: 1 })).toBeNaN();
+    // Also through a symbol that holds the distribution.
+    const engine = new ComputeEngine();
+    engine.declare('x', 'real');
+    engine.declare('g', 'expression');
+    engine.assign('g', engine.box(['GammaDistribution', 2, 1]));
+    const held = compile(engine.box(['CDF', 'g', 'x']), { fallback: false });
+    expect(held.code).toBe('_SYS.ir.gammacdf(_.x, 2, 1)');
+    expect((held.run as unknown as Run)({ x: 1e-10 })).toBe(tail);
+    // The kernel is a function of the JavaScript runtime.
+    for (const to of ['glsl', 'interval-js'])
+      expect(
+        declined(['CDF', ['GammaDistribution', 'a', 'b'], 'x'], { to })
+      ).toContain(
+        'the `CDF` of a `GammaDistribution`, which only JavaScript computes'
+      );
+  });
+
   test('GLSL declines a CDF that is a regularized incomplete function', () => {
     expect(
       declined(['CDF', ['StudentTDistribution', 'a'], 'x'], { to: 'glsl' })
@@ -524,6 +565,60 @@ describe('PDF and CDF on the other targets', () => {
       declined(['CDF', ['PoissonDistribution', 'a'], 'k'], { to: 'glsl' })
     ).toContain('`GammaRegularized`');
   });
+
+  // The saddle-point kernels in floats (`print-glsl.ts`), whose values in
+  // WebGL 2 are in `gpu/ir-glsl-special.test.ts`, and the kernels of the
+  // interval library (`interval/densities.ts`), whose enclosures are in
+  // `interval-js/ir-interval-densities.test.ts`.
+  test.each([
+    [['PoissonDistribution', 'a'], 'k', 'poissonmass(k, a)', 'poissonMass'],
+    [
+      ['BinomialDistribution', 'n', 'a'],
+      'k',
+      'binomialmass(k, n, a)',
+      'binomialMass',
+    ],
+    [
+      ['NegativeBinomialDistribution', 'n', 'a'],
+      'k',
+      'nbinomialmass(k, n, a)',
+      'negativeBinomialMass',
+    ],
+    [
+      ['ChiSquareDistribution', 'a'],
+      'x',
+      'gammadensity(x, 0.5 * (a), 2.0)',
+      'chiSquareDensity',
+    ],
+    [
+      ['GammaDistribution', 'a', 'b'],
+      'x',
+      'gammadensity(x, a, b)',
+      'gammaDensity',
+    ],
+    [
+      ['BetaDistribution', 'a', 'b'],
+      'x',
+      'betadensity(x, a, b)',
+      'betaDensity',
+    ],
+    [
+      ['FRatioDistribution', 'a', 'b'],
+      'x',
+      'fratiodensity(x, a, b)',
+      'fRatioDensity',
+    ],
+  ])(
+    'GLSL and the interval mode compute the PDF of a %j with a kernel',
+    (dist, point, glsl, interval) => {
+      expect(compiled(['PDF', dist, point], { to: 'glsl' }).code).toContain(
+        `_gpu_ir_${glsl}`
+      );
+      expect(
+        compiled(['PDF', dist, point], { to: 'interval-js' }).code
+      ).toContain(`_IA.${interval}(`);
+    }
+  );
 
   test('the interval mode encloses the closed form', () => {
     const r = compiled(['PDF', ['NormalDistribution', 0, 1], 'x'], {
@@ -541,23 +636,6 @@ describe('PDF and CDF on the other targets', () => {
 describe('PDF and CDF that decline', () => {
   const NO_FORM =
     'of a distribution with no closed form that is computed in doubles';
-
-  // The kernels of these densities are functions of the JavaScript runtime.
-  test.each([
-    ['Poisson', ['PoissonDistribution', 'a'], 'k'],
-    ['binomial', ['BinomialDistribution', 'n', 'a'], 'k'],
-    ['negative binomial', ['NegativeBinomialDistribution', 'n', 'a'], 'k'],
-    ['chi-square', ['ChiSquareDistribution', 'a'], 'x'],
-    ['gamma', ['GammaDistribution', 'a', 'b'], 'x'],
-    ['beta', ['BetaDistribution', 'a', 'b'], 'x'],
-    ['F', ['FRatioDistribution', 'a', 'b'], 'x'],
-  ])('the PDF of a %s distribution on GLSL and intervals', (_, dist, point) => {
-    const reason = `the \`PDF\` of a \`${dist[0]}\`, which only JavaScript computes`;
-    expect(declined(['PDF', dist, point], { to: 'glsl' })).toContain(reason);
-    expect(declined(['PDF', dist, point], { to: 'interval-js' })).toContain(
-      reason
-    );
-  });
 
   test('a hypergeometric distribution', () => {
     const dist = ['HypergeometricDistribution', 5, 10, 20];
@@ -583,7 +661,12 @@ describe('PDF and CDF that decline', () => {
   test('a kernel in the `bigint` mode', () => {
     expect(
       declined(['PDF', ['PoissonDistribution', 'a'], 'k'], { mode: 'bigint' })
-    ).toContain('and not in the `bigint` mode');
+    ).toContain('the `PDF` of a `PoissonDistribution` in the `bigint` mode');
+    expect(
+      declined(['CDF', ['GammaDistribution', 'a', 'b'], 'x'], {
+        mode: 'bigint',
+      })
+    ).toContain('the `CDF` of a `GammaDistribution` in the `bigint` mode');
   });
 
   test('a literal parameter outside the domain is an error of the canonical form', () => {

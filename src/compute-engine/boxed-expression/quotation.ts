@@ -286,9 +286,30 @@ export function quotationArgument(request: Call): Expression {
   return request.ops[offset];
 }
 
+/** True for a prepared formula whose variable is written and bound by the
+ * scope of the node, as in `D(f, x)`. The other names of the formula are
+ * ordinary free names, and a parameter or a local of a call has no meaning
+ * once the call has ended. With no variable written, `D(y*t)` keeps both
+ * names, since replacing one would choose the other. The unknowns of a
+ * solver and the variables of a Jacobian have no scope, so a rewrite of the
+ * formula could replace or capture them. */
+function bindsWrittenVariable(expr: Expression, head: FormulaHead): boolean {
+  return (
+    isFunction(expr) &&
+    expr.nops > 1 &&
+    head !== 'JacobianMatrix' &&
+    !isSolverHead(head)
+  );
+}
+
 /** A binding rewrite sees the computations that a future constructor will
  * run, never the names it will quote. Already constructed values retain
- * their syntax, even if a splice inserted another escape. */
+ * their syntax, even if a splice inserted another escape.
+ *
+ * `undefined` means that the caller walks the operand as any other. That is
+ * the answer for the formula of a prepared node (`bindsWrittenVariable()`),
+ * so the caller must rename the variable of the formula when a value that it
+ * inserts holds that name (`atCapturingPoint()`, `function-utils.ts`). */
 export function rewriteQuotedOperand(
   expr: Expression,
   index: number,
@@ -303,7 +324,10 @@ export function rewriteQuotedOperand(
     const qualified = expr.operator === 'Apply';
     // In an already prepared formula a splice can have inserted
     // literal escape syntax, which does not become a new request.
-    if (!qualified && expr.isCanonical && !pendingFormula(expr)) return operand;
+    if (!qualified && expr.isCanonical && !pendingFormula(expr))
+      return index === 0 && bindsWrittenVariable(expr, head)
+        ? undefined
+        : operand;
     if (
       isSolverHead(head) &&
       index === (qualified ? 1 : 0) &&

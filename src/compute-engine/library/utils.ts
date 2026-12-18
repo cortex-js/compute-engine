@@ -15,6 +15,7 @@ import { isLibraryOperator } from '../library-shadowing.js';
 
 import {
   isNumber,
+  isDictionary,
   isSymbol,
   isFunction,
   isFreeName,
@@ -50,6 +51,7 @@ import {
   boundIsNotInteger,
   limitsHaveInfinitelyManyTerms,
 } from '../symbolic/simplify-sum.js';
+import { atCapturingPoint } from '../function-utils.js';
 import { implicitCompileNumeric } from '../implicit-compile.js';
 import {
   bignumPreferred,
@@ -5362,8 +5364,9 @@ export function substituteBinderValues(
   }
 
   // A derivative with an indexed variable waits for the enclosing sum or
-  // product to supply its index. Only the subscript reads that index. A
-  // bare i in D(i x_i, x_i) still belongs to the quoted formula.
+  // product to supply its index. The walk has replaced the index in the
+  // formula. The variable is shadowed there, and its subscript reads the
+  // index here.
   function indexedName(
     op: Expression,
     shadowed: ReadonlySet<string> | undefined
@@ -5376,10 +5379,38 @@ export function substituteBinderValues(
     )
       return undefined;
     const index = isFunction(op.op2, 'Delimiter') ? op.op2.op1 : op.op2;
-    if (!isSymbol(index)) return undefined;
-    const value = replace(index, shadowed);
+    const value = isSymbol(index)
+      ? replace(index, shadowed)
+      : rewriteWithBinders(index, replace, shadowed).evaluate();
     if (!isNumber(value) || value.isInteger !== true) return undefined;
     return ce.function('Subscript', [op.op1, value]);
+  }
+
+  // A number has no name that a binder could capture.
+  const capturable = Object.values(subs).some(
+    (value) =>
+      isSymbol(value) ||
+      isDictionary(value) ||
+      (isFunction(value) && !value._isLiteralData())
+  );
+
+  // The function value of a call of the variable, or `undefined` when the
+  // call is not an occurrence of it.
+  function calledValue(app: Expression): Expression | undefined {
+    const name = app.operator;
+    const value = subs[name];
+    if (value === undefined || !value.type.matches('function'))
+      return undefined;
+    if (app.operatorDefinition !== undefined) return undefined;
+    // A free call head (`isFreeCallHead()`) never denotes the variable of
+    // a binder, as a free name does not.
+    if (isFreeCallHead(app)) return undefined;
+    const own = app.valueDefinition;
+    if (own === undefined) return value;
+    const binding = bindings.get(name);
+    return binding !== undefined && sameBindingDef(binding, own)
+      ? value
+      : undefined;
   }
 
   return rewriteWithBinders(
@@ -5409,40 +5440,29 @@ export function substituteBinderValues(
           .slice(1)
           .map((v) => indexedName(v, shadowed) ?? v);
         if (variables.every((v, i) => v === ops[i + 1])) return undefined;
-        const body = rewriteWithBinders(
-          ops[0],
-          (sym) => sym,
-          shadowed,
-          false,
-          undefined,
-          (op, _, hidden) => indexedName(op, hidden),
-          undefined,
-          undefined,
-          { capture: true }
-        );
-        return ce.function('D', [body, ...variables], {
+        return ce.function('D', [ops[0], ...variables], {
           scope: app.localScope,
         });
       }
       if (shadowed?.has(name)) return undefined;
-      const value = subs[name];
-      if (value === undefined || !value.type.matches('function'))
-        return undefined;
-      if (app.operatorDefinition !== undefined) return undefined;
-      // A free call head (`isFreeCallHead()`) never denotes the variable of
-      // a binder, as a free name does not.
-      if (isFreeCallHead(app)) return undefined;
-      const own = app.valueDefinition;
-      if (own !== undefined) {
-        const binding = bindings.get(name);
-        if (binding === undefined || !sameBindingDef(binding, own))
-          return undefined;
-      }
+      const value = calledValue(app);
+      if (value === undefined) return undefined;
       return ce.function('Apply', [value, ...ops], {
         form: app.isCanonical ? 'canonical' : 'raw',
       });
     },
-    undefined,
+    capturable
+      ? (node, shadowed) =>
+          atCapturingPoint(
+            node,
+            shadowed,
+            (sym) => {
+              const value = replace(sym, undefined);
+              return value === sym ? undefined : value;
+            },
+            calledValue
+          )
+      : undefined,
     undefined,
     { capture: true }
   );

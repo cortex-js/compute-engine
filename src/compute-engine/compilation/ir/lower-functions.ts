@@ -1432,6 +1432,7 @@ type UserFunction = {
    *  (CE-1652, step 5). */
   paramsListed: Listed[];
   precision: Binding['precision'][];
+  search: Binding['search'][];
   /** At each parameter that holds a proven real (`realAt()`), its value
    *  in `Lowering.realParams` (CE-2104). */
   real: (V | undefined)[];
@@ -2913,7 +2914,20 @@ export function functionLowering(
         const p = literal.ops[i + 1];
         const definition = (isFunction(p, 'Typed') ? p.ops[0] : p)
           .valueDefinition;
-        if (type(v).engine !== undefined) binding.callback = definition;
+        binding.parameter = definition;
+        const arg = e.ops[i];
+        if (
+          definition &&
+          arg &&
+          (type(v).lane === 'real' || type(v).lane === 'integer') &&
+          (type(v).shape.length === 0
+            ? isNumber(arg)
+            : type(v).shape.length === 1 &&
+              !cx.tuples.has(v) &&
+              isFunction(arg, 'List') &&
+              cx.isLibrary(arg))
+        )
+          binding.search = { argument: arg, used: false };
         if (
           definition &&
           type(v).lane === 'integer' &&
@@ -2931,6 +2945,7 @@ export function functionLowering(
       own: (ir.lifted = ir.body.params.length),
       paramsListed,
       precision: own.map(([, binding]) => binding.precision),
+      search: own.map(([, binding]) => binding.search),
       real,
       result,
       record: record || params.some((p) => p.lane === 'record'),
@@ -3267,7 +3282,8 @@ export function functionLowering(
           (t.lane === 'record' || !!t.variant) && t.shape.length === 1;
         // A union of shapes that admits a list of the elements of the body
         // (`list<number> | number | tuple`, of a function of a point or a
-        // list of points; CE-3032) leaves that list to the body as well.
+        // list of points; CE-3032) leaves that list to the body as well. So
+        // does `broadcastable<T>`, which is `T` or a list of `T` (CE-3414).
         const element =
           axis === 1
             ? 'tuple'
@@ -3282,7 +3298,7 @@ export function functionLowering(
           r === 'any' ||
           r === 'value' ||
           (typeof r === 'object' &&
-            r.kind === 'union' &&
+            (r.kind === 'union' || r.kind === 'broadcastable') &&
             loose(r) &&
             element !== undefined &&
             t.shape.length === (axis === 1 ? 2 : 1) &&
@@ -3296,6 +3312,21 @@ export function functionLowering(
           t.shape.length === 2 &&
           typeof t.shape[1] === 'number' &&
           (t.lane === 'integer' || t.lane === 'real');
+        // An inferred list<tuple<unknown, ...>> fixes the tuple arity
+        // and leaves its components to the body. Each component can
+        // be a vector if all have the same fixed width.
+        const vectors =
+          javascript &&
+          axis === 1 &&
+          t.shape.length === 3 &&
+          typeof t.shape[2] === 'number' &&
+          typeof r === 'object' &&
+          r.kind === 'list' &&
+          typeof r.elements === 'object' &&
+          r.elements.kind === 'tuple' &&
+          r.elements.elements.every(
+            (x) => x.type === 'unknown' || x.type === 'any'
+          );
         const listed: typeof shaped =
           shaped ??
           (unconstrained && t.shape.length > 0 && axis !== 0 && !recordList
@@ -3306,7 +3337,8 @@ export function functionLowering(
           !(possibleRows && rows !== undefined) &&
           (axis === 0 ||
             (listed.numeric && (axis !== undefined || t.lane === 'boolean')) ||
-            t.shape.length !== (axis === 1 || openMatrix ? 2 : 1) ||
+            t.shape.length !==
+              (vectors ? 3 : axis === 1 || openMatrix ? 2 : 1) ||
             t.shape[1] !== (listed.point ?? t.shape[1]) ||
             (!(
               t.variant &&
@@ -4202,6 +4234,17 @@ export function functionLowering(
     const listArgs = listPositions(e.ops);
     const args = ops.flatMap((op, i) => {
       const p = fn.params[i];
+      // Check all calls, even those mapped over an earlier argument.
+      // A recursive call can precede the search that needs the proof.
+      const search = fn.search[i];
+      if (search && search.argument !== op) {
+        if (search.used && !lists.searchLiteral(op, p.shape.length === 1))
+          decline(
+            op,
+            'a call without literal double arguments for a numeric search'
+          );
+        if (!search.used) search.argument = undefined;
+      }
       values.push(
         early?.[i] ??
           argument(

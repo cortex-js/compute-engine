@@ -16,18 +16,18 @@ import {
   Decline,
   OPERATORS,
   sliceProgram,
-} from '../../../src/compute-engine/compilation/ir';
-import { compile } from '../../../src/compile';
-import type { Expression } from '../../../src/compute-engine/global-types';
-import { ComputeEngine } from '../../../src/compute-engine';
+} from '../../../src/compute-engine/compilation/ir/index.js';
+import { compile } from '../../../src/compile.js';
+import type { Expression } from '../../../src/compute-engine/global-types.js';
+import { ComputeEngine } from '../../../src/compute-engine.js';
 import {
   JS,
   runtimeOf,
-} from '../../../src/compute-engine/compilation/ir/print-js';
+} from '../../../src/compute-engine/compilation/ir/print-js.js';
 import {
   printProgram,
   type Syntax,
-} from '../../../src/compute-engine/compilation/ir/print';
+} from '../../../src/compute-engine/compilation/ir/print.js';
 import {
   agrees,
   DECLINES,
@@ -43,7 +43,7 @@ import {
   runSlice,
   sameBits,
   type Point,
-} from '../ir-slice-oracle';
+} from '../ir-slice-oracle.js';
 
 // The full breadth (5,000 programs) runs nightly (CE_NIGHTLY); every run
 // compares 1,000.
@@ -173,7 +173,10 @@ function classify(
   if (flags.pole && reaches()) return 'pole';
   if (flags.modRounded && reaches()) return 'precision';
   if (flags.overflow && reaches()) return 'range';
-  const perturbed = instrumented(expr, point, undefined, true).value;
+  // Perturb towards zero for a large dividend. Increasing a safe
+  // integer near 2^53 would test the NaN guard instead of conditioning.
+  const factor = flags.modLarge ? 1 - 1e-14 : 1 + 1e-14;
+  const perturbed = instrumented(expr, point, undefined, factor).value;
   const expected = interpret(ce, expr, point);
   if (typeof value === 'boolean' && perturbed !== value) return 'conditioning';
   const isComplex = (v: unknown): v is { re: number; im: number } =>
@@ -246,7 +249,7 @@ function instrumented(
   expr: Expression,
   point: Point,
   replace: number | undefined,
-  perturb = false
+  perturb = 1
 ): Flags {
   const flags: Flags = {};
   const flag = (name: string, test: string) =>
@@ -257,6 +260,7 @@ function instrumented(
     ln: { text: '_cx(Math.log($0), $0)', helpers: ['_cx'] },
     pow: { text: '_pw($0, $1)', helpers: ['_pw', '_cx'] },
     mod: { text: '_md($0, $1)', helpers: ['_md'] },
+    safemod: { text: '_md($0, $1, true)', helpers: ['_md'] },
     exp: { text: '_ex($0)', helpers: ['_ex'] },
     ...Object.fromEntries(
       ['lt', 'le', 'gt', 'ge'].map((op) => [
@@ -295,8 +299,8 @@ function instrumented(
       // Each flag is replaced, so that `reaches()` tells whether the value
       // that it explains reaches the result.
       _md: [
-        'const _md = (a, b) => {',
-        '  const r = _SYS.ir.mod(a, b);',
+        'const _md = (a, b, safe) => {',
+        '  const r = safe ? _SYS.ir.safemod(a, b) : _SYS.ir.mod(a, b);',
         '  const q = Math.abs(a / b);',
         '  let k;',
         '  if (Number.isFinite(q) && q >= 2 ** 53) k = "modRange";',
@@ -314,7 +318,7 @@ function instrumented(
         '  if (typeof r !== "number") return r;',
         '  if (Number.isFinite(r) && Math.abs(r) >= 2 ** 53) _flags.range = true;',
         '  if (!Number.isFinite(r)) _flags.caveat = true;',
-        '  return _perturb ? r * (1 + 1e-14) : r;',
+        '  return r * _perturb;',
         '};',
       ].join('\n'),
     },
@@ -336,19 +340,19 @@ function instrumented(
     flags,
     replace,
     perturb,
-    perturb ? perturbed(point, expr) : point
+    perturb !== 1 ? perturbed(point, expr, perturb) : point
   );
   return flags;
 }
 
-/** `point` with each number multiplied by 1 + 1e-14, except the seed of
+/** `point` with each number multiplied by the factor, except the seed of
  *  a random frame of `expr` (another seed gives other draws). */
-function perturbed(point: Point, expr: Expression): Point {
+function perturbed(point: Point, expr: Expression, factor: number): Point {
   const seeds = [
     ...JSON.stringify(expr.json).matchAll(/"WithRandomSeed","(\w+)"/g),
   ].map((m) => m[1]);
   const q = (v: unknown): unknown =>
-    Array.isArray(v) ? v.map(q) : typeof v === 'number' ? v * (1 + 1e-14) : v;
+    Array.isArray(v) ? v.map(q) : typeof v === 'number' ? v * factor : v;
   return Object.fromEntries(
     Object.entries(point).map(([k, v]) => [k, seeds.includes(k) ? v : q(v)])
   ) as Point;
@@ -703,7 +707,7 @@ describe('IR slice: a random constant is a literal', () => {
       expect(r.run!(point as never)).toBeCloseTo(want, 13);
     }
     // Compiling it draws nothing from a frame around the compilation.
-    const draws = (compileInside: boolean) =>
+    const draws = () =>
       ce
         .box([
           'WithRandomSeed',
@@ -711,9 +715,9 @@ describe('IR slice: a random constant is a literal', () => {
           ['List', ['Random'], ['Random'], ['Random']],
         ])
         .evaluate().json;
-    const before = draws(false);
+    const before = draws();
     ir(['WithRandomSeed', ['Random'], ['Random']]);
-    expect(draws(true)).toEqual(before);
+    expect(draws()).toEqual(before);
   });
 
   test('constantFold: false keeps the frame, with the same value', () => {
@@ -828,6 +832,7 @@ describe('IR slice: the classification of disagreements', () => {
   test.each([
     ['an At at the index 0 in a Filter, no element kept', FILTER, { D: [1.5, -2, 3, 0.25], J: [4, -5, 6], n: 3, p: true }, 'computed-from-a-caveat-value'],
     ['an At at the index 0 in a Filter, one element kept', FILTER, { D: [-0.5], J: [7], n: 5, p: true }, 'computed-from-a-caveat-value'],
+    ['a large safe dividend and an irrational divisor', ['Mod', 'n', 'ExponentialE'], { n: Number.MAX_SAFE_INTEGER }, 'conditioning'],
     ['the cosine of π^4 in a Mod', COSINE, { D: [1.5, -2, 3, 0.25], n: 3, p: true }, 'precision'],
   ])('%s', (_, json, point, kind) => {
     const ce = makeEngine();

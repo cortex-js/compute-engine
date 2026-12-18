@@ -108,6 +108,90 @@ describe.each(['sync', 'async'])('Symbolic integration (%s)', (mode) => {
     ).toEqual(['Hold', ['Multiply', 2, ['Power', 'x', 2]]]);
   });
 
+  // CE-3410: the integral kept the names `a` and `k`, which have no value
+  // once the call, the block or the iteration has ended.
+  describe('a formula that stays symbolic takes the values of its scope', () => {
+    const integral = (c: unknown, v = 'x') => [
+      'Integrate',
+      ['Function', ['Block', ['Max', c, ['Sin', ['Multiply', 'w', v]]]], v],
+      ['Limits', v, 0, 1],
+    ];
+    const formula = (c: string) => `integrate(max(${c}, sin(x*w)), (x,0,1))`;
+
+    test.each([
+      ['a parameter', `function f(a) { ${formula('a')} }\nf(2)`, integral(2)],
+      [
+        'a local of a call',
+        `function f(a) { let k = a + 1; ${formula('k')} }\nf(2)`,
+        integral(3),
+      ],
+      ['a local of a block', `do { let k = 3; ${formula('k')} }`, integral(3)],
+      [
+        'an index',
+        `[${formula('m')} for m in [1,2]]`,
+        ['List', integral(1), integral(2)],
+      ],
+      [
+        'the index of a sum',
+        `sum(${formula('m')}, (m,1,2))`,
+        ['Add', integral(1), integral(2)],
+      ],
+      [
+        'an undecided branch',
+        `function f(a) { if u > 0 { ${formula('a')} } else { 0 } }\nf(2)`,
+        ['If', ['Less', 0, 'u'], ['Block', integral(2)], ['Block', 0]],
+      ],
+      // The variable is renamed, so that it does not capture the argument.
+      [
+        'an argument with the name of the variable',
+        `function f(a) { ${formula('a')} }\nf(x)`,
+        integral('x', 'x_1'),
+      ],
+      [
+        'a limit',
+        'function f(a) { limit(max(a, sin(w/x)), x, 0) }\nf(2)',
+        [
+          'Limit',
+          ['Function', ['Block', ['Max', 2, ['Sin', ['Divide', 'w', 'x']]]], 'x'],
+          0,
+        ],
+      ],
+      [
+        'a series',
+        'function f(a) { series(max(a, sin(w/x)), x, 0, 3) }\nf(2)',
+        ['Series', ['Max', 2, ['Sin', ['Divide', 'w', 'x']]], 'x', 0, 3],
+      ],
+      // A global variable outlives the integral: its name stays.
+      ['a global', `let k = 3\n${formula('k')}`, integral('k')],
+    ])('%s', async (_, source, expected) => {
+      expect(await epsil(source)).toEqual(expected);
+    });
+
+    test('a call in the integrand, and the numeric value', async () => {
+      const ce = new ComputeEngine();
+      ce.declare('n', 'function');
+      ce.assign('n', ce.parse('(x, r, e) \\mapsto \\frac{1}{\\max(e, x^2+r^2)}'));
+      ce.declare('c', 'function');
+      ce.assign(
+        'c',
+        ce.box([
+          'Function',
+          ['Integrate', ['n', 'x', 'y', 'e'], ['Limits', 'x', ['Negate', 'L'], 'L']],
+          'y',
+          'L',
+          'e',
+        ])
+      );
+      const value = await evaluate(ce.box(['c', 'y', 10, 0.5]));
+      expect(value.json).toEqual([
+        'Integrate',
+        ['Function', ['Block', ['n', 'x', 'y', 0.5]], 'x'],
+        ['Limits', 'x', -10, 10],
+      ]);
+      expect(value.subs({ y: 2 }).N().re).toBeCloseTo(1.373400766945016, 10);
+    });
+  });
+
   function recorder() {
     const ce = new ComputeEngine();
     const calls: number[] = [];

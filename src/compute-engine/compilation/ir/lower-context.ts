@@ -591,8 +591,12 @@ export type Binding = {
   v: V;
   lane?: Lane;
   exact?: Expression;
-  /** Lexical definition of a parameter holding a function argument. */
-  callback?: object;
+  /** Lexical identity for a call through a parameter or a capture by
+   *  a block-local helper. */
+  parameter?: object;
+  /** A literal argument usable in a flat numeric search. The same
+   *  function body can serve several calls, including recursive ones. */
+  search?: { argument?: Expression; used: boolean };
   /** Proof shared by all calls to this specialization, including back edges. */
   precision?: { definition: object; valid: boolean; used: boolean };
   /** An inferred integer local to lower again as real on a real write. */

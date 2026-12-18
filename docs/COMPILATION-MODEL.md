@@ -240,11 +240,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   each a float, so its relative error is about 1e-7 times the larger
   logarithm: `Pochhammer(x, 1/2)` at `x = 1000` gives `31.6144`; the
   interpreter and the `javascript` target give `31.6188`.
-- `plausible?` — `javascript`, `x: real`: the CDF of a gamma or chi-square
-  distribution compiles as `1 - GammaRegularized(α, x/θ)`,
-  which cancels in the lower tail: `CDF(GammaDistribution(2, 1), x)` at
-  `x = 10^-10` gives `0`; the interpreter gives `4.99999999966667e-21` from
-  the lower-tail kernel. CE-1590.
 - `javascript` and `glsl` (crafted), `x: real`: the CDF of an exponential
   distribution compiles as `1 - e^(-λx)` and that of a geometric one as
   `1 - (1 - p)^(k + 1)`, which cancel next to 0:
@@ -254,7 +249,13 @@ interpreter's value. A line is removed when the case declines or is fixed.
   gamma or an F distribution is `NaN` where the quotient of the point and a
   parameter is outside the doubles: `PDF(GammaDistribution(a, b), x)` at
   `a = 0.5`, `b = 10^200`, `x = 10^-200` gives `NaN`; the interpreter gives
-  `0.5641895835477563`.
+  `0.5641895835477563`. So is the `CDF` of a gamma distribution there, where
+  the interpreter gives `1.1283791670955126e-200`.
+- `glsl` (crafted), `a: real`, `b: real`, `x: real`: the same `PDF` is `NaN`
+  where the quotient of the point and the scale is below the smallest normal
+  float: `PDF(GammaDistribution(a, b), x)` at `a = 0.5`, `b = 10^30`,
+  `x = 10^-10` gives `NaN`; the `javascript` target gives
+  `5.641895835477569e-11`.
 - `plausible?` — `interval-js`, `r: real`: `Real(r)`, `Imaginary(r)` and
   `Conjugate(r)` decline (`cplx (the operation cplx) on interval-js`). Their
   compiled form takes a complex operand, also for an operand of type `real`,
@@ -850,11 +851,10 @@ interpreter's value. A line is removed when the case declines or is fixed.
   element-wise operation on a list of strings), while `Equal(["a", s], "a")`
   compiles through the passes and declines with `constantFold: false`.
 - `javascript` (crafted), `L: list<string>`, `b: boolean`: a list of strings
-  in an `If`, a `Loop` or a user function that is not inlined declines
-  outside the conditional choices described under "A value of a type known
-  only when the code runs"
-  (`If(b, L, ["x"])`), and so do a list of lists of strings (`Chunk(L, 2)`)
-  and an input list of strings returned as the result (`L`).
+  built inside a function can pass through a branch, loop or helper
+  result. Forwarding an input list or a record field directly can expose
+  unnormalized host text and declines (`If(b, L, ["x"])`, `L`). A list of
+  lists of strings (`Chunk(L, 2)`) also declines.
 - `javascript` (crafted), `f: string`: `ColorToString(c, f)` of a format that
   is not a string literal declines, as the other colour operators read a
   space, a gamut or a palette as a literal.
@@ -2190,10 +2190,32 @@ to be real, three axes or more unless each extent is a constant, two axes of
 a run-time length whose elements are booleans, points or lists, the bigint and
 interval modes, and the shaders.
 
-### Distinct numbers
+### Distinct numbers and strings
 
-On ordinary JavaScript, `SetFrom(L)` can be a program result (an array
-for the host) or the argument of `ListFrom`. It takes one source. For a
+Default JavaScript can bind a local set once if every use lists its
+elements with `ListFrom` or performs a supported membership test.
+Reassigning the set, indexing it or passing it to another function
+declines. An integer membership test can use a set of bounded integer
+array cells collected by a comprehension. `SetFrom` enumerates the cells
+before a later store. A lazy comprehension on its own has no such
+guarantee.
+
+The interpreter can evaluate the bounds of a range repeatedly when
+enumerating a comprehension. A clause source with writes or without a
+purity proof declines, including a call to a helper that builds a local
+array. To compute such a bound once, bind the result before the
+comprehension and use the name in the range.
+
+For a `list<string>`, the compiler normalizes each element, orders the
+strings by descending UTF-16 code units and removes adjacent duplicates.
+An outer `Sort` gives ascending order. A local list made from such a set
+can grow by joining lists of strings. A pure two-argument comparator
+can sort strings. In a comprehension, a count of one can prove the
+first filtered string is present. Both calls must use the same list
+name, parameter and pure predicate.
+
+`SetFrom(L)` can also be a program result (an array for the host) or
+the argument of `ListFrom`. It takes one source. For a
 literal list of finite real numbers, the engine determines equality and
 order before conversion to JavaScript. Even when two values round to the
 same number, both positions survive if the engine considers them distinct.
@@ -2215,6 +2237,17 @@ JavaScript follows transparent aliases of a list and its tuple element for
 a local written whole and for a function result. The list has a variable
 outer length and a fixed tuple width. An initializer can also establish
 that layout. See [List updates](#list-updates) for indexed replacement.
+
+In default JavaScript, an inferred local can also hold a list of
+tuples whose components are all numeric vectors of one fixed width.
+An inferred result with unknown tuple components can return this list.
+For example, the Kepler trajectory contains pairs of position and
+momentum vectors. Each write must preserve the tuple arity and vector
+width. Replacing the list with an empty list declines.
+
+In a loop carrying such a list, other numeric lists that start at the
+vector width must retain that width on the next iteration. An unrelated
+list growing from the same width can therefore cause a decline.
 
 ## Fail closed
 
@@ -3702,29 +3735,77 @@ a distribution as the result).
 | Distribution                                                          | `PDF`               | `CDF`    |
 | --------------------------------------------------------------------- | ------------------- | -------- |
 | `Normal`, `Uniform`, `Exponential`, `Geometric`, `StudentT`           | closed form         | closed form |
-| `Poisson`, `Binomial`, `NegativeBinomial`, `ChiSquare`, `Gamma`, `Beta`, `FRatio` | kernel, `javascript` | closed form |
+| `Poisson`, `Binomial`, `NegativeBinomial`, `Beta`, `FRatio`           | kernel              | closed form |
+| `ChiSquare`, `Gamma`                                                  | kernel              | kernel, `javascript` |
 | `Hypergeometric`                                                      | declines            | declines |
 
-The closed form of the `PDF` of the seven distributions of the second row
-multiplies and divides factors that leave the doubles where the value does
+The closed form of the `PDF` of the seven distributions of the second and
+third rows multiplies and divides factors that leave the doubles where the value does
 not: the Poisson mass `λ^k e^(-λ) / k!` is `0.0326` at `λ = k = 150`, and
 `λ^k` is then above the largest double. Their `PDF` is a call of a kernel
 of the runtime (`numerics/densities.ts`, the saddle-point form of Loader),
 which the interpreter's `PDF` calls too at `precision: 'machine'`:
 `PDF(PoissonDistribution(a), k)` is `_SYS.ir.poissonmass(_.k, _.a)`. The
-kernel is within a few ulps of the value next to the mode, and within about
-`1e-16` times the logarithm of the value in a tail (at most `3.5e-13` on
-the points of `test/compute-engine/numerics/densities.test.ts`). It gives 0
-off the support, as the interpreter does. The
+kernel is within a few ulps of the value next to the mode. In a tail its
+error is about `1e-16` times the larger term of the deviance
+`x ln(x/m) + m - x`, which grows with the parameters: at most `3.5e-13` on
+the points of `test/compute-engine/numerics/densities.test.ts`, and
+`1.6e-12` for `PDF(ChiSquareDistribution(34347), 28084)`, whose value is
+`6.1e-145`. With parameters above about `10^7` the rounding of the centre
+`m` (`n p`, `x/θ`) adds an error of about `1e-16 |x - m|`, also next to the
+mode: `PDF(BinomialDistribution(33333333333333, 0.3), 10000021166010)` is
+`1.9096047077e-21`, and the value is `1.9096046999e-21`. It gives 0 off
+the support, as the interpreter does. The
 `CDF` of a normal distribution is written with `Erfc`, which keeps the
 digits of the lower tail.
+
+The closed form of the `CDF` of a gamma or a chi-square distribution,
+`1 - GammaRegularized(α, x/θ)`, has no digit left where the value is below
+`2^-53`. That `CDF` is a call of a kernel too, the lower regularized
+incomplete gamma function that the interpreter computes at a literal point:
+`CDF(GammaDistribution(a, b), x)` is `_SYS.ir.gammacdf(_.x, _.a, _.b)`, and
+at `a = 2`, `b = 1`, `x = 10^-10` it gives `4.9999999996666536e-21`.
 
 Each closed form compiles on the targets that have its operators: all of
 them on `javascript`; on `glsl` and `interval-js` those of elementary
 functions and `Erfc` (the `PDF` and `CDF` of the normal, uniform,
 exponential and geometric distributions), and on `glsl` the `PDF` of the
 Student t distribution. A `CDF` that is a regularized incomplete gamma or
-beta function declines there, and so does a `PDF` that is a kernel.
+beta function declines there, and so does a `CDF` that is a kernel.
+
+A `PDF` that is a kernel compiles on `glsl` and on `interval-js` too, and
+declines in the `bigint` mode.
+
+On `glsl` the kernels are ports of the saddle-point form to single floats
+(`print-glsl.ts`): `PDF(PoissonDistribution(a), k)` is
+`_gpu_ir_poissonmass(k, a)`. The error is a few times `6e-8` times the size
+of the logarithm of the value plus the condition of the value in its
+operands: within `4e-6` at small parameters and within `1e-4` at parameters
+of a few thousand on the points of
+`test/compute-engine/compilation/gpu/ir-glsl-special.test.ts` (measured in
+SwiftShader). A value below the smallest normal float, about `1.2e-38`, is
+0.
+
+On `interval-js` each kernel is a function of the interval library
+(`interval/densities.ts`): `PDF(PoissonDistribution(a), k)` is
+`_IA.poissonMass(_.k, _.a)`. The result holds the value of the double
+kernel at every point of the box, widened by a bound of the error of that
+kernel that is measured, not proven. At a box that is a point the relative
+width is about `3e-12` at parameters of `1000`, and `4e-7` at parameters
+of `10^13`. With a box in the point alone, or in one parameter
+alone, the bounds are the extreme values over the box: the densities are
+unimodal or monotone in the point, and the largest value in a parameter is
+at a known point or is bounded by tangents of the logarithm of the density.
+With boxes in the point and in a parameter, the upper bound is the
+logarithm of the density computed in intervals, which is wide at large
+parameters: for `PDF(GammaDistribution(a, 1), x)` with `a` in
+`[199.9, 200.1]` and `x` in `[198.9, 199.1]` the result is
+`[0.0283, 0.0995]`. A mass over a box that holds an integer and other
+points is `singular` with a value whose lower bound is 0, as a jump is. A
+box that reaches a pole of the density (a gamma distribution of shape below
+1 at 0) is `singular` with no value. A box of a parameter that is outside
+the domain is `empty`; one that is partly outside it gives a `partial`
+result, or a `singular` one where the result is a jump or a pole.
 
 Compiled code does not give the interpreter's error for a parameter outside
 the domain of its distribution (`s <= 0`, a probability outside `[0, 1]`),
@@ -4327,12 +4408,19 @@ with different callbacks specialize separately. A callback chosen at run
 time, a variable holding a function, or a callback that captures a local
 declines.
 
+For a single list of real or integer elements, `Map` can use such a
+parameter as a pure unary callback. The list expression sees the
+caller's bindings. Each callback sees its own argument and its defining
+scope. A typed callback parameter, an impure body or an unknown callback
+still declines.
+
 A direct call of a local helper in JavaScript can use the same lowering
 as `Apply`. The block must initialize the helper once with a pure literal
 with plain parameters and no result annotation. Every use must call it
 with the right number of arguments. In addition to parameters and system
-names, the body can read earlier real or integer locals of the same
-block, each written only at its declaration. For example, with
+names, the body can read numeric scalar parameters of the enclosing
+function and earlier real or integer locals of the same block. Each
+local must be written only at its declaration. For example, with
 `let offset = n + 1` and `let shift = x => x + offset`, the comprehension
 `[shift(k) for k in 1..3]` gives `[6, 7, 8]` at n = 4. Arguments see the
 caller's bindings. The body sees the bindings at the declaration.
@@ -4369,7 +4457,9 @@ alone contributes no dependency.
 
 When a local initialized by such a call is replaced whole, the static
 list type of the callback body can supply the missing proof at
-the formal parameter. For example, a derivative `fy = f(t, y)` can be
+the formal parameter. For a call through a record field, mapping over
+a vector or ending in an element-wise operation can also prove that
+the result is a list. For example, a derivative `fy = f(t, y)` can be
 replaced by another vector. The local still checks the rank, element
 lane and tuple positions of every write. A range or tuple does not
 establish a list merely by having the same storage.
@@ -5374,6 +5464,19 @@ For example, `indexOf(votes, max(votes))` finds the first class tied
 for the most votes. A search that would equate an exact fraction with
 its rounded approximation still declines.
 
+In default JavaScript, `IndexOf(xs, t)` can also search through two
+function parameters supplied as a literal numeric list and a literal
+number. Each number must compare equal to its conversion to a JavaScript
+number. Each call that shares the function body must supply such literals.
+A recursive call before the search can prevent the proof. A declaration
+such as `list<real>` alone leaves the precision unknown. This extension
+does not apply to `Contains` or `Element`.
+
+The compiler also checks literals in direct searches and in mapped
+rows. For example, a search with folding disabled for 0.54 in a list containing
+0.54000000000000000001 must decline if the interpreter distinguishes
+them. The same issue arises for integers beyond the safe integer range.
+
 A tuple is a value, not a collection (`docs/TYPE-SYSTEM.md`), and compiled
 code reads it as the interpreter does. `At`, `First`, `Second`, `Third`,
 `Last` and the member reads read a component, an element-wise function maps
@@ -6061,6 +6164,19 @@ read requires a numeric literal with zero imaginary part
 and throws a `TypeError` on a symbolic or complex cell. Stores use the
 engine's checks and version tracking. A complex value or a list as a
 single cell declines, as do captures and parameters of type `array<number>`.
+
+A local comprehension over a single finite range can allocate a fresh
+`array<number>` per row. The outer list stays fixed. A local row alias
+refers to the same cells as the table, so a write through either name
+is visible through the other. Reading or returning a row as an independent
+value declines. To return the contents, map `ListFrom` over the table.
+
+A block-local function with no parameters can supply the test of the
+immediately following while loop. It must have that single use and
+capture a local array. It can read numeric locals and change array cells,
+but it cannot rebind a capture. The test runs again after each iteration,
+including the final test that exits the loop. The breadth-first search in
+`maxFlow` uses this form.
 
 In default JavaScript mode, `arrayFrom(repeat(false, n), "boolean")`
 builds a local table of expression cells. The count runs before the

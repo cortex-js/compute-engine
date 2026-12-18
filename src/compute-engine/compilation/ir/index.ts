@@ -156,7 +156,7 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
     recursion: true,
     elementwise: true,
     // A list of records is of the lane `record` (README, "Records").
-    scalarLanes: ['rows', 'nothing', 'array', 'object'],
+    scalarLanes: ['rows', 'nothing', 'object'],
     resultOnly: Object.fromEntries(
       ['rows.chunk', 'rows.partition', 'rows.pair'].map((op) => [
         op,
@@ -392,9 +392,9 @@ function nothingRefusal(p: Program): Refusal | undefined {
  * function of the host (`call.host<k>`) hold it as it is (`boxValue()` of
  * `print-js.ts`; CE-1906), and so does an argument of a user function,
  * whose parameter is read under these rules (CE-1949). An element-wise
- * operation, another order (`Max`, `Ordering`, a `Sort` by a key or a
- * comparator) or a carried value refuses. A branch can yield its list
- * into a sum. After narrowing, the same read rules apply. The
+ * operation refuses. Helpers, loops and branches can forward constructed
+ * lists. A branch can also yield a list into a sum. After narrowing, the
+ * same read rules apply. The
  * passes run before, so a list of constant length whose reads they fold is
  * a `list` of its elements.
  *
@@ -423,8 +423,18 @@ function stringListRefusal(p: Program): Refusal | undefined {
   const clusters = new Set<V>();
   const characters = new Set<V>();
   const tested = new Map<V, V>();
+  // A parameter, record field or sum payload can contain raw host text.
+  // Never forward it through a loop, branch or call result without a read
+  // that conditions each string first.
+  const raw = new Set(p.functions.flatMap((f) => f.body.params.filter(listOf)));
   const index = (r: Region): void =>
     r.body.forEach((i) => {
+      if (
+        i.k === 'op' &&
+        (i.op === 'field' || i.op === 'sum.take.list') &&
+        listOf(i.out)
+      )
+        raw.add(i.out);
       if (i.k === 'region' && i.op === 'text.chars') clusters.add(i.outs[1]);
       if (i.k === 'op' && i.op === 'text.at') {
         reads.add(i.out);
@@ -478,13 +488,16 @@ function stringListRefusal(p: Program): Refusal | undefined {
     guard?: V,
     outputs?: readonly V[]
   ): Refusal | undefined => {
-    if (!bodies.has(r) && r.params.some(listOf)) return refusal;
+    if (!bodies.has(r) && !outputs && r.params.some(listOf)) return refusal;
     for (const i of r.body) {
       const made = outsOf(i).filter(listOf);
       if (
         made.some((v) => p.types[v].shape.length !== 1) ||
         (made.length > 0 &&
           i.k !== 'list' &&
+          i.k !== 'loop' &&
+          i.k !== 'call' &&
+          i.k !== 'if' &&
           !(i.k === 'op' && (i.op === 'field' || i.op === 'sum.take.list')) &&
           !(i.k === 'region' && TEXT_LIST_MAKERS.includes(i.op)))
       )
@@ -500,7 +513,8 @@ function stringListRefusal(p: Program): Refusal | undefined {
       const held =
         (i.k === 'list' && isRecord(p.types[i.out])) ||
         (i.k === 'op' && isHostCallOp(i.op)) ||
-        i.k === 'call';
+        i.k === 'call' ||
+        (i.k === 'loop' && !i.init.some((v) => raw.has(v)));
       if (!held && argsOf(i).some((v, k) => listOf(v) && !(read && k === 0)))
         return refusal;
       if (
@@ -523,7 +537,7 @@ function stringListRefusal(p: Program): Refusal | undefined {
         const m = walk(
           x,
           i.k === 'if' && x === i.else ? tested.get(i.cond) : undefined,
-          i.k === 'if' ? i.outs : undefined
+          i.k === 'if' || i.k === 'loop' ? i.outs : undefined
         );
         if (m !== undefined) return m;
       }
@@ -532,8 +546,8 @@ function stringListRefusal(p: Program): Refusal | undefined {
       r.yields.some(
         (v, k) =>
           listOf(v) &&
-          (r !== entry.body || r.params.includes(v)) &&
-          !(outputs && p.types[outputs[k]].lane === 'sum')
+          !(outputs && p.types[outputs[k]].lane === 'sum') &&
+          (raw.has(v) || (!bodies.has(r) && !(outputs && listOf(outputs[k]))))
       )
     )
       return refusal;

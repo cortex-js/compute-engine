@@ -1861,6 +1861,13 @@ export function listLowering(
           if (!callers.has(i.fn)) callers.set(i.fn, []);
           callers.get(i.fn)!.push(i);
         }
+        // A snapshot reads the length and the cells of each row. Keep
+        // these together and require the whole build to be terminal.
+        if (i.k === 'region' && guards.has(i)) {
+          group.push(i);
+          owner.set(i, f.name);
+          return;
+        }
         if (i.k === 'call' || effectful(i)) {
           group.push(i);
           owner.set(i, f.name);
@@ -1875,7 +1882,7 @@ export function listLowering(
       }
       if (
         last.length === 1 &&
-        (last[0].k !== 'call' || f.body.body.includes(last[0]))
+        (last[0].k === 'op' || f.body.body.includes(last[0]))
       )
         final.add(last[0]);
     }
@@ -1890,15 +1897,84 @@ export function listLowering(
       if (owner.has(i) && !safe(i, new Set()))
         decline(
           e,
-          'a lazy comprehension whose array may change after the read'
+          i.k === 'region'
+            ? 'a map whose array rows may change after the snapshot'
+            : 'a lazy comprehension whose array may change after the read'
         );
   };
+
+  let setSource: Expression | undefined;
+
+  // A count of one proves the first filtered string is present. Require
+  // the same source and predicate on both sides. Filter can annotate the
+  // parameter with the element type while Count leaves it bare.
+  const soleMatch = (body: Expression, guard: Expression): Fn | undefined => {
+    if (
+      !isFunction(body, 'First') ||
+      !body.isValid ||
+      body.type.type === 'error' ||
+      body.nops !== 1 ||
+      !cx.isLibrary(body) ||
+      !isFunction(guard, 'Equal') ||
+      guard.nops !== 2 ||
+      !cx.isLibrary(guard) ||
+      !isNumber(guard.op2) ||
+      !guard.op2.isSame(1)
+    )
+      return undefined;
+    const f = body.op1;
+    const c = guard.op1;
+    if (
+      !isFunction(f, 'Filter') ||
+      f.nops !== 2 ||
+      !cx.isLibrary(f) ||
+      !isFunction(c, 'Count') ||
+      c.nops !== 2 ||
+      !cx.isLibrary(c) ||
+      !isSymbol(f.op1) ||
+      !isSymbol(c.op1, f.op1.symbol) ||
+      !isSubtype(f.op1.type.type, 'list<string>')
+    )
+      return undefined;
+    const [a, b] = [f.op2, c.op2];
+    if (
+      !isFunction(a, 'Function') ||
+      !isFunction(b, 'Function') ||
+      a.nops !== 2 ||
+      b.nops !== 2 ||
+      !a.op1.isPure ||
+      !b.op1.isPure ||
+      !a.op1.isSame(b.op1)
+    )
+      return undefined;
+    const param = (x: Expression) =>
+      isFunction(x, 'Typed') && isString(x.op2) && x.op2.string === 'string'
+        ? x.op1
+        : x;
+    const p = param(a.op2);
+    return isSymbol(p) && isSymbol(param(b.op2), p.symbol) ? f : undefined;
+  };
+
+  const productEffect =
+    'a `Comprehension` of several clauses with an effect (the interpreter evaluates a list once for each element of the clauses before it, and its elements lazily)';
 
   /** `Comprehension(body, Element(i, L))`, and with a condition
    *  `Element(i, L, cond)`: a filter of `L` by `cond`, then a build of
    *  `body` over the elements kept. The interpreter's list is lazy, so an
    *  effect declines (`README.md`, "Lists"). */
-  const comprehension = (e: Fn): V => {
+  const comprehension = (e: Fn, assignedRows = false): V => {
+    // The interpreter can read the bounds again when it enumerates a
+    // comprehension. We compute each clause's range only once.
+    for (const clause of e.ops.slice(1)) {
+      if (!isFunction(clause, 'Element') || clause.nops < 2) continue;
+      if (cx.canReuseValue(clause.ops[1])) continue;
+      if (e.nops > 2) decline(e, productEffect);
+      decline(
+        clause.ops[1],
+        'a comprehension source or range bound with an effect'
+      );
+    }
+    const eager = e === setSource;
     const c = e.ops[1];
     if (e.nops > 2) return product(e);
     if (
@@ -1924,7 +2000,7 @@ export function listLowering(
         !isSymbol(a) ||
         !isSymbol(b) ||
         a.symbol === '_' ||
-        b.symbol === '_' ||
+        (b.symbol === '_' && (!eager || e.op1.has('_') || c.nops !== 2)) ||
         a.symbol === b.symbol
       )
         decline(e, 'a comprehension pair requires two distinct names');
@@ -1952,7 +2028,9 @@ export function listLowering(
             const cell = (i: number) =>
               b.op('elem', [x, integer(i)], scalarType(t.lane));
             return indexed(name, cell(0), () =>
-              indexed(second!, cell(1), () => cx.value(body)!)
+              second === '_'
+                ? cx.value(body)!
+                : indexed(second!, cell(1), () => cx.value(body)!)
             );
           }
         : body;
@@ -1984,8 +2062,33 @@ export function listLowering(
       s =
         lane === undefined ? listSource(kept) : rowsOf(e, kept, lane).source();
     }
-    const v = over(e, s, name, bind(e.ops[0]), false, e);
-    if (b.changes() > before)
+    const match =
+      sums && c.nops === 3 && second === undefined
+        ? soleMatch(e.op1, c.ops[2])
+        : undefined;
+    const body = match
+      ? () => listSource(cx.value(match)!).at(integer(0))
+      : bind(e.ops[0]);
+    const start = b.impure.length;
+    const v = over(e, s, name, body, false, e);
+    // SetFrom enumerates its source now. A single bounded integer cell
+    // read per iteration therefore sees the array before the next store.
+    const read = b.impure[start];
+    const build = b.producers.get(v);
+    if (
+      eager &&
+      c.nops === 2 &&
+      b.changes() === before + 1 &&
+      read?.k === 'op' &&
+      read.op === 'arr.get.int' &&
+      build?.k === 'region' &&
+      build.op === 'build' &&
+      build.regions[0].yields[0] === read.out &&
+      build.regions[0].body.includes(read)
+    )
+      before++;
+    // rowList() checks for one fresh allocation and no other effect.
+    if (!assignedRows && b.changes() > before)
       decline(
         e,
         'a `Comprehension` with an effect (the interpreter evaluates its elements lazily)'
@@ -2083,11 +2186,7 @@ export function listLowering(
       e
     );
     prefix?.(column!, v);
-    if (b.changes() > before)
-      decline(
-        e,
-        'a `Comprehension` of several clauses with an effect (the interpreter evaluates a list once for each element of the clauses before it, and its elements lazily)'
-      );
+    if (b.changes() > before) decline(e, productEffect);
     return v;
   };
 
@@ -2250,6 +2349,10 @@ export function listLowering(
   // reads back to host data or literals representable as host numbers.
   // Check after lowering so that every call of a helper is accounted for.
   const sets = new Map<V, Fn>();
+  // Only these materialized lists have both the order and the distinct
+  // elements of a set. A string set never contains character values.
+  const distinct = new Set<V>();
+  const stringSet = (v: V) => distinct.has(v) && type(v).lane === 'string';
   const literals = new Map<V, Fn>();
   const checkSets = (p: Program): void => {
     if (sets.size === 0) return;
@@ -2278,6 +2381,7 @@ export function listLowering(
       if (d)
         return (
           d.op === 'draw' ||
+          d.op === 'arr.get.int' ||
           (['at', 'elem', 'rows.get'].includes(d.op) && machine(d.args[0]))
         );
       const literal = literals.get(v);
@@ -2306,7 +2410,30 @@ export function listLowering(
       if (!machine(v)) decline(e, 'rounding could change the size of the set');
   };
 
-  /** One numeric collection. Only Sort can discard the engine's order
+  const orderedText = (
+    e: Fn,
+    l: V,
+    points: boolean,
+    reverse = false
+  ): Source => {
+    const order = cx.apply(
+      e,
+      op(points ? 'text.ordering.cp' : 'text.ordering'),
+      [l]
+    );
+    const s = listSource(l);
+    return {
+      length: s.length,
+      at: (k) => {
+        const i = reverse
+          ? int(e, 'Subtract', int(e, 'Subtract', s.length, integer(1)), k)
+          : k;
+        return s.at(b.op('elem', [order, i], elementType(type(order))));
+      },
+    };
+  };
+
+  /** One collection. Only Sort can discard the engine's order
    * (integers before fractions before machine reals). */
   const setFrom = (e: Fn, sorted = false): V => {
     if (e.nops !== 1 || !e.isValid || e.type.type === 'error')
@@ -2353,14 +2480,37 @@ export function listLowering(
         );
       }
     }
-    const l = reals(e, cx.value(xs)!);
+    // Lower through value() so the source retains its lexical scope.
+    // Only the direct source is enumerated by this SetFrom.
+    const outer = setSource;
+    let source: V;
+    setSource = xs;
+    try {
+      source = cx.value(xs)!;
+    } finally {
+      setSource = outer;
+    }
+    const strings = type(source).lane === 'string';
+    if (
+      strings &&
+      (type(source).shape.length !== 1 ||
+        cx.tuples.has(source) ||
+        !isSubtype(xs.type.type, 'list<string>'))
+    )
+      decline(xs, 'a set source other than a list of strings');
+    const l = strings ? source : reals(e, source);
     const integers = type(l).lane === 'integer';
-    if (!integers && !sorted) decline(e, 'a real set without a numeric Sort');
-    sets.set(l, e);
+    if (!strings && !integers && !sorted)
+      decline(e, 'a real set without a numeric Sort');
+    if (!strings) sets.set(l, e);
     // Sort a copy once. Keep the first element in each equal run, including
     // the run of NaNs at the end, as Unique does.
-    const s = listSource(cx.apply(e, op(integers ? 'sort.int' : 'sort'), [l]));
-    return over(
+    // Set stores strings in descending UTF-16 order. Sort requests the
+    // opposite order. Both ordering and element reads condition host text.
+    const s = strings
+      ? orderedText(e, l, false, !sorted)
+      : listSource(cx.apply(e, op(integers ? 'sort.int' : 'sort'), [l]));
+    const result = over(
       e,
       s,
       '',
@@ -2372,7 +2522,7 @@ export function listLowering(
           () => {
             const y = s.at(int(e, 'Subtract', k, integer(1)));
             const different = cx.apply(e, 'NotEqual', [x, y]);
-            if (integers) return different;
+            if (strings) return different;
             return cx.apply(e, 'And', [
               different,
               cx.apply(e, 'Not', [cx.apply(e, op('isnan'), [y])]),
@@ -2383,6 +2533,8 @@ export function listLowering(
       true,
       e
     );
+    if (!sorted) distinct.add(result);
+    return result;
   };
 
   /** The sum from `zero` (the integer 0, or the value 0 of a check of
@@ -2607,16 +2759,72 @@ export function listLowering(
         ? x.isConstant !== true && x.value === undefined
         : allowHeld && heldElements.get(binding.v) === true;
     }
-    if (isNumber(x)) return x.isExact !== true || x.type.matches('integer');
+    if (isNumber(x))
+      return (
+        (x.isExact !== true || x.type.matches('integer')) &&
+        (!checks || roundTrips(x))
+      );
     return (
       isFunction(x, 'List') &&
       x.ops.every((y) => compareAsDoubles(y, allowHeld))
     );
   };
   const exactDoubles = (x: Expression) => compareAsDoubles(x, true);
-  // Flat searches admit inputs and literals only. A parameter can hold
-  // an exact value even when declared real.
+  // A real parameter may hold an exact rational or a decimal with
+  // more digits than its double. Check that each literal round-trips.
+  const roundTrips = (x: Expression) =>
+    isNumber(x) && x.im === 0 && x.isSame(x.engine.number(x.re));
+  const searchLiteral = (x: Expression, list: boolean): boolean => {
+    if (list)
+      return literalList(cx, x) && x.ops.every((v) => searchLiteral(v, false));
+    return (
+      isNumber(x) &&
+      Number.isFinite(x.re) &&
+      x.im === 0 &&
+      (x.isExact !== true || Number.isSafeInteger(x.re)) &&
+      roundTrips(x)
+    );
+  };
+  // The integer shortcut and ordinary literal checks must not turn
+  // two distinct literals into one number either.
+  const checkSearchLiterals = (e: Fn, xs: Expression[]) => {
+    const check = (x: Expression): void => {
+      if (literalList(cx, x)) x.ops.forEach(check);
+      else if (isSymbol(x)) {
+        const v = bindingOf(x.symbol)?.v;
+        if (v !== undefined && heldElements.get(v) === false)
+          decline(
+            e,
+            'a mapped search of a value the interpreter may hold exactly'
+          );
+      } else if (isNumber(x) && !roundTrips(x))
+        decline(
+          e,
+          'a numeric search of a value the interpreter may hold exactly'
+        );
+    };
+    if (checks) xs.forEach(check);
+  };
   const doubles = (x: Expression) => compareAsDoubles(x, false);
+  const searchProof = (x: Expression, list: boolean) => {
+    if (!isSymbol(x) || !x.valueDefinition) return undefined;
+    const binding = bindingOf(x.symbol);
+    const proof = binding?.search;
+    if (
+      !proof?.argument ||
+      binding?.parameter !== x.valueDefinition ||
+      !searchLiteral(proof.argument, list)
+    )
+      return undefined;
+    return proof;
+  };
+  const literalSearch = (l: Expression, needle: Expression) => {
+    const list = searchProof(l, true);
+    const value = searchProof(needle, false);
+    if (!list || !value) return false;
+    list.used = value.used = true;
+    return true;
+  };
 
   /** The value of `x` is a list whose elements are lists of numbers. */
   const listOfLists = (x: Expression): boolean =>
@@ -2696,6 +2904,7 @@ export function listLowering(
    *  holds (`exactDoubles()`); a decline otherwise. */
   const heldRows = (e: Fn, l: Expression, needle?: Expression): void => {
     const xs = needle === undefined ? [l] : [l, needle];
+    checkSearchLiterals(e, xs);
     if (!xs.every(heldList))
       decline(
         e,
@@ -2853,13 +3062,20 @@ export function listLowering(
           b.constant(false, 'boolean')
         );
     }
+    checkSearchLiterals(e, [l, needle]);
     // A local list can be typed `list<number>` even when every element
     // is an integer. Check the compiled list and needle in that case.
     // Min and Max of integers use a real result for NaN on an empty list.
-    const integerList = l.type.matches('list<integer>');
+    const local = isSymbol(l) ? cx.bound(l.symbol) : undefined;
+    const integerList =
+      l.type.matches('list<integer>') ||
+      (local !== undefined &&
+        distinct.has(local) &&
+        type(local).lane === 'integer');
     const needsProof =
       !(integerList && needle.type.matches('integer')) &&
-      !(doubles(l) && doubles(needle));
+      !(doubles(l) && doubles(needle)) &&
+      !(e.operator === 'IndexOf' && literalSearch(l, needle));
     if (
       needsProof &&
       ((!integerList && !(checks && l.type.matches('list<number>'))) ||
@@ -2911,7 +3127,7 @@ export function listLowering(
    *  sorts the indices with `Array.prototype.sort` as the interpreter does
    *  (`sortedIndicesWalk()`), by -1 where the comparator gives `True` or a
    *  negative number, 0 for 0 or NaN, 1 otherwise, NaN elements last
-   *  whatever the comparator. Elements can also be tuples of real numbers.
+   *  whatever the comparator. The elements can also be strings or numeric tuples.
    *  A comparator with an effect declines. */
   const sortBy = (e: Fn): V => {
     const g = e.ops[1];
@@ -2968,13 +3184,18 @@ export function listLowering(
           const tuple = cx.tuples.get(x) === 0;
           for (const v of [x, y])
             if (
-              !isSubLane(type(v).lane, 'real') ||
+              !(
+                isSubLane(type(v).lane, 'real') ||
+                (!tuple &&
+                  type(v).lane === 'string' &&
+                  isSubtype(e.op1.type.type, 'list<string>'))
+              ) ||
               type(v).shape.length !== (tuple ? 1 : 0) ||
               (tuple && cx.tuples.get(v) !== 0)
             )
               decline(
                 e,
-                '`Sort` by a comparator of elements that are not real numbers or tuples of real numbers'
+                '`Sort` by a comparator of elements other than real numbers, strings or numeric tuples'
               );
           frame.names.set(params[0], { v: x, role: 'index' });
           frame.names.set(params[1], { v: y, role: 'index' });
@@ -3003,8 +3224,8 @@ export function listLowering(
               above
             );
           };
-          // A tuple is never itself NaN, even with a NaN coordinate.
-          if (tuple) return [compare()];
+          // A string or tuple is never itself NaN, even with a NaN coordinate.
+          if (tuple || type(x).lane === 'string') return [compare()];
           return [
             sign(
               nan(x),
@@ -4338,6 +4559,7 @@ export function listLowering(
    *  exact values, so the operands are those of `search()`. */
   const sequence = (e: Fn): V => {
     const [l, p] = e.ops;
+    checkSearchLiterals(e, [l, p]);
     const integers =
       l.type.matches('list<integer>') && p.type.matches('list<integer>');
     if (!integers && !(doubles(l) && doubles(p)))
@@ -4880,20 +5102,15 @@ export function listLowering(
       if (texts(l)) {
         // The elements in the order of `text.ordering`: of strings by
         // UTF-16 code units, of characters by code points (`textOrder()`).
-        const order = textOrder([
-          collectionElementType(e.ops[0].type.type) ?? 'any',
-        ]);
+        const local = isSymbol(e.op1) ? bindingOf(e.op1.symbol) : undefined;
+        const order =
+          stringSet(l) || (local?.whole && local.lane === 'string')
+            ? 'units'
+            : textOrder([collectionElementType(e.op1.type.type) ?? 'any']);
         if (order === undefined)
           decline(e, '`Sort` of a list of characters and strings');
-        const at = cx.apply(
-          e,
-          op(order === 'points' ? 'text.ordering.cp' : 'text.ordering'),
-          [l]
-        );
-        const s = listSource(l);
-        return reindexed(e, s, s.length, (k) =>
-          b.op('elem', [at, k], elementType(type(at)))
-        );
+        const s = orderedText(e, l, order === 'points');
+        return over(e, s, '', (x) => x, false, e);
       }
       const r = reals(e, l);
       const lane = type(r).lane === 'integer' ? 'sort.int' : 'sort';
@@ -5069,8 +5286,17 @@ export function listLowering(
   return {
     collection,
     setFrom,
+    stringSet,
     checkSets,
     checkGuards,
+    snapshot: (e: Fn, table: V, read: (row: V) => V): V => {
+      const v = over(e, listSource(table), '', read, false, e);
+      const build = b.producers.get(v);
+      if (build?.k !== 'region' || build.op !== 'rows.build')
+        decline(e, 'an array snapshot without a build of rows');
+      guards.set(build, e);
+      return v;
+    },
     literals,
     reduceBy,
     source,
@@ -5092,6 +5318,7 @@ export function listLowering(
     mask,
     over,
     comprehension,
+    searchLiteral,
     parallelComprehension,
     join,
     rowsLiteral,

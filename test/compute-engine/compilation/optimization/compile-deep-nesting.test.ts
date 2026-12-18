@@ -45,6 +45,13 @@
 // of 350 and 150 lost their margin (the full suite failed at the release
 // commit b889aeb06).
 //
+// By 2026-12-18 the locals added to the cases of `node()` (`ir/lower.ts`)
+// had used the margin: at commit e3833d915 the first compile of a Node
+// process (an esbuild bundle, one process per depth) reached a chain depth of
+// 337 and a degree of 158. Eight cases moved to helper functions, and the same
+// measure gives 433 and 199. When this test fails, look first at the register
+// count of `node()` (`node --print-bytecode`): it fell from 216 to 140.
+//
 // ROADMAP CE-320.2.
 
 import { ComputeEngine } from '../../../../src/compute-engine';

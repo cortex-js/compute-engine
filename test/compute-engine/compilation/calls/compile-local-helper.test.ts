@@ -146,3 +146,99 @@ describe('JavaScript direct calls to a block-local helper', () => {
     }
   );
 });
+
+describe('A helper that captures a parameter and a callback supplied to Map', () => {
+  test('the American and European puts agree with the independent NumPy trees', () => {
+    const app = readFileSync(
+      'test/epsil/applications/quantitative-finance.epsil',
+      'utf8'
+    );
+    const start = app.indexOf('function crr(');
+    const ce = program(app.slice(start, app.indexOf('\n}', start) + 2));
+    const payoff = executeEpsil(ce, 's => max(105 - s, 0)').value;
+    for (const [american, expected] of [
+      [true, 9.23411337270681],
+      [false, 9.027276354814017],
+    ] as const) {
+      const call = ce.function('crr', [
+        ...[100, 105, 0.5, 0.03, 0.25, 100].map((n) => ce.number(n)),
+        payoff,
+        american ? ce.True : ce.False,
+      ]);
+      const reference = call.evaluate().re;
+      expect(reference).toBeCloseTo(expected, 11);
+      for (const constantFold of [false, true]) {
+        const js = compile(call, { ...options, constantFold });
+        expect(js.freeSymbols).toEqual([]);
+        expect(js.run!()).toBeCloseTo(reference, 11);
+        expect(js.run!()).toBeCloseTo(expected, 12);
+      }
+    }
+  });
+
+  test('the helper captures the parameter before the loop shadows it', () => {
+    const call = example('let f=x=>t*x; [f(t) for t in 1..3]');
+    expect([...call.evaluate().each()].map((x) => x.re)).toEqual([5, 10, 15]);
+    expect(compile(call, options).run!()).toEqual([5, 10, 15]);
+  });
+
+  test('the mapped callback keeps its own scope and identity', () => {
+    const ce = program(`function transform(f, Pi: integer) { map(f, [Pi, Pi + 1]) }
+function both(n: integer) {
+  [...transform(x => x + pi, n), ...transform(x => 2*x, n)]
+}`);
+    const call = ce.expr(['both', 3]);
+    const expected = [3 + Math.PI, 4 + Math.PI, 6, 8];
+    expect([...call.evaluate().each()].map((x) => x.N().re)).toEqual(expected);
+    expect(compile(call, options).run!()).toEqual(expected);
+  });
+
+  test.each(['x => random()', '(x, y) => x + y', '(x: integer) => x'])(
+    'declines an unsupported callback %s',
+    (callback) => {
+      const ce = program('function transform(f) { map(f, [1, 2]) }');
+      const call = ce.function('transform', [executeEpsil(ce, callback).value]);
+      expect(() => compile(call, options)).toThrow(/function|parameter/);
+    }
+  );
+});
+
+test('Gauss–Legendre uses the current integer parameter in the local derivative', () => {
+  const app = readFileSync(
+    'test/epsil/applications/interpolation-quadrature.epsil',
+    'utf8'
+  );
+  const ce = program(app.slice(app.indexOf('type rule ='), app.indexOf('/// Clenshaw')));
+  const wrapper = ce.expr([
+    'Function', ['gaussLegendre', 'm'], ['Typed', 'm', "'integer'"],
+  ]);
+  type Rule = { nodes: number[]; weights: number[] };
+  for (const constantFold of [false, true]) {
+    const js = compile(wrapper, { ...options, constantFold });
+    expect(js.freeSymbols).toEqual([]);
+    for (const n of [1, 5, 10, 2]) {
+      const call = ce.expr(['gaussLegendre', n]);
+      const expected = call.evaluate();
+      const closed = compile(call, { ...options, constantFold });
+      expect(closed.freeSymbols).toEqual([]);
+      for (const result of [js.run!(n), closed.run!()] as Rule[]) {
+        expect(Object.keys(result).sort()).toEqual(['nodes', 'weights']);
+        for (const key of ['nodes', 'weights'] as const) {
+          const field = ce.function('Field', [expected, ce.string(key)]).evaluate();
+          expect(result[key]).toHaveLength(n);
+          const values = [...field.each()];
+          expect(values).toHaveLength(n);
+          values.forEach((x, j) => expect(result[key][j]).toBeCloseTo(x.re, 12));
+        }
+        // An n-node rule integrates every polynomial through degree 2n-1.
+        for (let k = 0; k < 2 * n; k++) {
+          const moment = result.nodes.reduce(
+            (sum, x, j) => sum + result.weights[j] * x ** k,
+            0
+          );
+          expect(moment).toBeCloseTo(k % 2 ? 0 : 2 / (k + 1), 13);
+        }
+      }
+    }
+  }
+});

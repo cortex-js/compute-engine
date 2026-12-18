@@ -1,4 +1,4 @@
-import { gammaln } from './special-functions.js';
+import { gammaln, gammaP } from './special-functions.js';
 
 //
 // Densities and masses in doubles, by the saddle-point method of C. Loader
@@ -258,4 +258,37 @@ export function fRatioDensity(x: number, d1: number, d2: number): number {
  *  at `x`: that of the gamma distribution of shape `k/2` and scale 2. */
 export function chiSquareDensity(x: number, k: number): number {
   return gammaDensity(x, k / 2, 2);
+}
+
+/**
+ * The distribution function `P(X ≤ x)` of a gamma distribution of shape
+ * `α > 0` and scale `θ > 0`: the lower regularized incomplete gamma function
+ * `P(α, x/θ)`, computed as such. The closed form `1 − Q(α, x/θ)` has no
+ * digit left where the value is below `2^−53` (`5·10^−21` at `α = 2`,
+ * `θ = 1`, `x = 10^−10`). 0 for `x ≤ 0` and 1 at `+∞`; `NaN` for a `NaN`
+ * operand, a parameter that is not positive and finite, or an `x/θ` that is
+ * below the doubles, where the value `(x/θ)^α / Γ(α + 1)` need not be.
+ */
+export function gammaCumulative(
+  x: number,
+  alpha: number,
+  theta: number
+): number {
+  if (
+    !(alpha > 0 && finite(alpha)) ||
+    !(theta > 0 && finite(theta)) ||
+    Number.isNaN(x)
+  )
+    return NaN;
+  if (x <= 0) return 0;
+  if (x === Infinity) return 1;
+  const rate = x / theta;
+  return rate === 0 ? NaN : gammaP(alpha, rate);
+}
+
+/** The distribution function of a chi-square distribution of `k > 0`
+ *  degrees of freedom: that of the gamma distribution of shape `k/2` and
+ *  scale 2. */
+export function chiSquareCumulative(x: number, k: number): number {
+  return gammaCumulative(x, k / 2, 2);
 }

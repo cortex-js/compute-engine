@@ -184,6 +184,13 @@ quotation constructs the inner one and calls `tick` once.
   product, alone and as a function parameter. Orders, bounds, points and
   directions are values. Order zero returns the prepared formula. Keep the `D` node
   until evaluation so `D(random(), [x, 0])` returns a call without a draw.
+  An integral, limit, series or derivative that stays symbolic does not
+  outlive the names of its call. When a function, a block or an iteration
+  ends, the values of its parameters, locals and index replace these names
+  in the formula, as they do in a closed form. With
+  `f(a) = integrate(max(a, sin(x*w)), (x, 0, 1))`, `f(2)` is the integral
+  of `max(2, sin(x*w))`. A `D` or a `Series` with no variable written keeps
+  its names, since replacing one would choose the variable.
   A pipe supplies its topic as a value in the formula slot. Polynomial operations resolve a requested
   variable before shielding it. A constant result warrants no warning.
 - **Units (CE-3090).** A literal unit is excluded from variable reads,

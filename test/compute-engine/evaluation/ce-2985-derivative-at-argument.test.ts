@@ -34,9 +34,9 @@ describe('a derivative in a parameter, at the argument of the call', () => {
       '12',
     ],
     [
-      'a literal coefficient stays in the formula until the point is applied',
+      'a coefficient that is another parameter takes its value (CE-3410)',
       'let g = (t, s) => if u > 0 { D(s * t^2, t) } else { 0 }; g(2, 5)',
-      'If(0 < u, {((t) => D(s * t^2, t))|_(2)}, {0})',
+      'If(0 < u, {((t) => D(5t^2, t))|_(2)}, {0})',
       '20',
     ],
     [
@@ -54,13 +54,13 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     [
       'a mixed derivative differentiated again in one variable',
       'let g = (t, s) => if u > 0 { D(D(t^2 * s, t, s), t) } else { 0 }; g(2, 3)',
-      'If(0 < u, {((t) => D(D(s * t^2, t, s), t))|_(2)}, {0})',
+      'If(0 < u, {((t, s) => D(D(s * t^2, t, s), t))|_((2, 3))}, {0})',
       '2',
     ],
     [
       'a mixed derivative with a nonconstant result',
       'let g = (t, s) => if u > 0 { D(D(t^2 * s^2, t, s), s) } else { 0 }; g(2, 3)',
-      'If(0 < u, {((s) => D(D(s^2 * t^2, t, s), s))|_(3)}, {0})',
+      'If(0 < u, {((s, t) => D(D(s^2 * t^2, t, s), s))|_((3, 2))}, {0})',
       '8',
     ],
     [
@@ -91,7 +91,7 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     [
       'nested derivatives in two parameters',
       'let g = (t, s) => if u > 0 { D(D(t^2 * s^2, t), s) } else { 0 }; g(2, 3)',
-      'If(0 < u, {((s) => D(D(s^2 * t^2, t), s))|_(3)}, {0})',
+      'If(0 < u, {((s) => D(((t) => D(s^2 * t^2, t))|_(2), s))|_(3)}, {0})',
       '24',
     ],
     [

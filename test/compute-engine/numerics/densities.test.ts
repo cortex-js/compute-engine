@@ -1,9 +1,11 @@
 import {
   betaDensity,
   binomialMass,
+  chiSquareCumulative,
   chiSquareDensity,
   devianceTerm,
   fRatioDensity,
+  gammaCumulative,
   gammaDensity,
   negativeBinomialMass,
   poissonMass,
@@ -253,9 +255,69 @@ describe('densities and masses in doubles', () => {
 
   test('NaN where a quotient of the operands is outside the doubles', () => {
     // The values are 0.5642 and 3.989e14: no wrong number in their place.
+    // `P(0.5, 10^-400)` is `1.128e-200`.
+    expect(gammaCumulative(1e-200, 0.5, 1e200)).toBeNaN();
     expect(gammaDensity(1e-200, 0.5, 1e200)).toBeNaN();
     expect(fRatioDensity(1e-30, 1, 1e300)).toBeNaN();
     // The density of the shape 1 is `1/θ` at every such point.
     expect(gammaDensity(1e-200, 1, 1e200)).toBe(1e-200);
+  });
+});
+
+// `x`, `α`, `θ` and `P(α, x/θ)` at the double `x/θ`: mpmath at 50 digits,
+// `gammainc(α, 0, x/θ, regularized=True)`.
+// prettier-ignore
+const GAMMA_CUMULATIVE: [number, number, number, number][] = [
+  [1e-10, 2, 1, 4.999999999666667031e-21],
+  [1e-05, 2, 1, 4.9999666667916671514e-11],
+  [0.5, 2, 1, 0.090204010431049864594],
+  [3, 2, 1, 0.80085172652854422808],
+  [40, 2, 1, 0.99999999999999982582],
+  [0.001, 0.5, 2, 0.02522712063003961172],
+  [2.5, 0.5, 2, 0.88615370199334194972],
+  [1e-08, 7, 0.25, 3.2507935370158755147e-56],
+  [150, 200, 1, 0.000057096885742082442735],
+  [200, 200, 1, 0.50940341800723632503],
+  [260, 200, 1, 0.99995249987555699124],
+  [1e-20, 1, 3, 3.3333333333333332759e-21],
+  [5, 1, 3, 0.81112439716243817552],
+  [900, 1000, 1, 0.00054990226571178292301],
+  [1e-300, 0.01, 1, 0.0010057065285003849153],
+  [0.004, 12.5, 0.001, 0.0005050552114072541107],
+  [100000, 2.5, 10000, 0.99875026943696862459],
+];
+
+describe('the distribution function of a gamma distribution', () => {
+  test('within 5e-14, also in the lower tail', () => {
+    const bad: string[] = [];
+    for (const [x, alpha, theta, want] of GAMMA_CUMULATIVE) {
+      const got = gammaCumulative(x, alpha, theta);
+      if (!(Math.abs(got - want) <= 5e-14 * want))
+        bad.push(`gammaCumulative(${x}, ${alpha}, ${theta}): ${got}, ${want}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  test('a chi-square distribution is the gamma one of shape k/2 and scale 2', () => {
+    for (const [x, k] of [
+      [1e-10, 4],
+      [3, 1],
+      [40, 7],
+      [-1, 3],
+    ])
+      expect(chiSquareCumulative(x, k)).toBe(gammaCumulative(x, k / 2, 2));
+  });
+
+  test('0 off the support, 1 at +∞, NaN outside the domain', () => {
+    expect(gammaCumulative(0, 2, 1)).toBe(0);
+    expect(gammaCumulative(-3, 2, 1)).toBe(0);
+    expect(gammaCumulative(-Infinity, 2, 1)).toBe(0);
+    expect(gammaCumulative(Infinity, 2, 1)).toBe(1);
+    expect(gammaCumulative(NaN, 2, 1)).toBeNaN();
+    expect(gammaCumulative(1, 0, 1)).toBeNaN();
+    expect(gammaCumulative(1, 2, -1)).toBeNaN();
+    expect(gammaCumulative(1, Infinity, 1)).toBeNaN();
+    expect(gammaCumulative(1, 2, NaN)).toBeNaN();
+    expect(chiSquareCumulative(1, 0)).toBeNaN();
   });
 });
