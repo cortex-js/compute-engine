@@ -225,7 +225,9 @@ async function runProgram(program: string, timing: boolean): Promise<Report> {
       return (
         a === b ||
         (Number.isNaN(a) && Number.isNaN(b)) ||
-        Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b))
+        (Number.isFinite(a) &&
+          Number.isFinite(b) &&
+          Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b)))
       );
     if (typeof a === 'bigint' || typeof b === 'bigint')
       return Number(a) === Number(b);
@@ -312,7 +314,7 @@ async function runProgram(program: string, timing: boolean): Promise<Report> {
         reference = toJs(value);
         row.interpretedMs = performance.now() - t;
         if (!same(reference, toJs(call.evaluate()))) row.value = 'stateful';
-      } catch (e) {
+      } catch {
         row.value = 'not compared';
       }
       try {

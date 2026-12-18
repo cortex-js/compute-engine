@@ -1,5 +1,67 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Investigation at f3d2085a2 · Graph distance arrays
+
+Of the five closed calls that first decline on `array<number>`, only
+`bellmanFord` compiled in a scratch implementation. The compiler and
+applications in the checkout are unchanged. No gain enters the ledger.
+
+The interpreter keeps `oo`, `1/3`, `pi` and `2 + 3i` in expression cells
+of type `number`. A `real` array rejects positive infinity, which marks
+unreachable vertices. A compile-only control treated `number` cells
+as machine reals to expose later declines. I did not run that code.
+
+| Closed call | Ledger entry | First remaining obstacle in the control |
+| --- | ---: | --- |
+| `bellmanFord` | 1 | Compiled |
+| `dijkstra` | 1 | Construction of the mutable `MinHeap` object |
+| `shortestRoute` | 1 | The same construction in `dijkstra` |
+| `floydWarshall` | 1 | A lazy comprehension allocates a mutable array per row |
+| `maxFlow` | 4 | A lazy comprehension allocates a mutable array per row |
+
+The second scratch build kept boxed storage for a local JavaScript
+`arrayFrom(repeat(v, n), "number")` with a reusable scalar fill on the
+real lane. Reads and writes stayed effectful. Reads checked the current
+cell before extracting its real part. Stores used the engine's `_store`.
+A write through an alias changed the array and preserved an earlier
+`listFrom` snapshot. Complex and list stores declined. Injecting a
+complex value or symbolic π through `arrayCreated` caused a read to
+throw. The narrower build still declined the inner list construction
+in `floydWarshall`. The typed entries still lacked a representation
+for `Graph` or enough information about the rows of `list`.
+
+Both controls used the [ordinal replay](#reproduction-and-exceptions)
+on the unchanged graph program under the box lock, with Node 26.13.0,
+source imports and no timing loop. All 38 graph entries matched the
+ledger hashes. The boxed build ran all three closed `bellmanFord` calls
+without fallback or free symbols. The constructors and fields matched
+the interpreter exactly. Independently rebuilding the random edges
+with integer arithmetic and running Floyd–Warshall gave both distance
+vectors, including infinity at vertex 36 of W and vertices 3 and 6 of
+NB. The 39 finite distances of W totalled 1,909. In NB the distance to
+vertex 10 was 3, so the added edge of weight −10 back to vertex 1
+creates a reachable negative cycle. Both runs returned
+`negativeCycle(12)`.
+
+### Comparing infinite distances
+
+The application benchmark previously accepted a finite distance and
+infinity, or infinities of opposite signs, because the absolute error
+and its tolerance both became infinity. Only finite pairs now use
+the tolerance. Equal infinities and paired NaNs still match. Controls
+checked both operand orders inside a tagged distance vector, including
+finite pairs inside and outside the tolerance.
+
+The [paired audit](#reproduction-and-exceptions) changed only that
+comparison across the 26 programs. Starting loads were 2.30/2.25/2.12
+and 7.01/4.33/2.98. All 790 selected calls paired, including 56 helpers.
+The historical ledger matched 733 of 734 hashes, with the same CSR
+exception described below. Both sides gave 224 closed compilations,
+510 declines, 110 typed compilations, 205 matches, 13 skips and the
+same six flags. Results and logs agreed, with 1,594 checks passing
+and the known chemistry failure (CE-3226). The invocation count for
+`channel` varied from 1,838 to 1,826 with the same selected result.
+
 ## Follow-up at 550aa18ff · Graph adjacency lists
 
 The [paired audit](#reproduction-and-exceptions) ran on frozen copies of
