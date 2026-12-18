@@ -112,6 +112,72 @@ describe('the derivative of a Sum', () => {
     ).toBe('9x^2 + 4x + 1');
   });
 
+  // CE-3406: `D` hides the values of the names of its formula, and a list
+  // held by a name was then not known to be finite.
+  describe('CE-3406: an Element indexing set over a name', () => {
+    const over = (domain: unknown, term: unknown = ['Multiply', 'k', 'x']) => [
+      'D',
+      ['Sum', term, ['Element', 'k', domain]],
+      'x',
+    ];
+    const SINE = ['Divide', ['Sin', ['Multiply', 'k', 'x']], 'k'];
+
+    function engine(value?: unknown): ComputeEngine {
+      const ce = new ComputeEngine();
+      ce.declare('x', 'real');
+      if (value !== undefined) ce.assign('L', ce.box(value as never));
+      return ce;
+    }
+
+    test.each([
+      ['a list', ['List', 1, 2, 3]],
+      ['a finite range', ['Range', 1, 3]],
+      ['a set', ['Set', 1, 2, 3]],
+      ['no value', undefined],
+    ])('%s', (_, value) => {
+      const result = engine(value).box(over('L') as never).evaluate();
+      expect(result.json).toEqual(['Sum', 'k', ['Element', 'k', 'L']]);
+    });
+
+    test('a collection computed from the name', () => {
+      const ce = engine(['List', 3, 1, 2]);
+      expect(ce.box(over(['Reverse', 'L']) as never).evaluate().json).toEqual([
+        'Sum',
+        'k',
+        ['Element', 'k', ['Reverse', 'L']],
+      ]);
+    });
+
+    test('a user function in the term', () => {
+      const ce = engine(['List', 1, 2, 3]);
+      ce.assign('g', ce.box(['Function', ['Multiply', 'a', 'x'], 'a']));
+      expect(ce.box(over('L', ['g', 'k']) as never).evaluate().json).toEqual([
+        'Sum',
+        'k',
+        ['Element', 'k', 'L'],
+      ]);
+    });
+
+    // The series of derivatives Σ cos(kx) diverges.
+    test.each([
+      ['an infinite set', 'PositiveIntegers'],
+      ['an infinite range', ['Range', 1, 'PositiveInfinity']],
+    ])('%s stays unevaluated', (_, value) => {
+      const result = engine(value).box(over('L', SINE) as never).evaluate();
+      expect(result.operator).toBe('D');
+    });
+
+    test('the same derivative after the name takes another value', () => {
+      const ce = engine();
+      ce.declare('L', 'collection');
+      ce.assign('L', ce.box(['List', 1, 2, 3]));
+      const derivative = ce.box(over('L', SINE) as never);
+      expect(derivative.evaluate().operator).toBe('Sum');
+      ce.assign('L', ce.box('PositiveIntegers'));
+      expect(derivative.evaluate().operator).toBe('D');
+    });
+  });
+
   test('a symbolic upper bound: the derivative is a sum with the same bounds', () => {
     const ce = new ComputeEngine();
     const result = ce

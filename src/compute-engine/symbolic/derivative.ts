@@ -9,6 +9,7 @@ import {
   typeMayHoldNumber,
 } from '../boxed-expression/matrix-operand.js';
 import { restrictionParts } from '../boxed-expression/conditional-value.js';
+import { inFormulaCaller } from '../boxed-expression/hidden-values.js';
 import { asSmallInteger } from '../boxed-expression/numerics.js';
 import { expandOrthogonalPolynomial } from './orthogonal-expansion.js';
 import type {
@@ -4864,6 +4865,12 @@ const MAX_EXPANDED_PRODUCT_FACTORS = 24;
  * clause with an infinite bound or with no bounds (`\sum_k f` runs over
  * `1..+∞`), or an `Element` clause whose collection is not known to be
  * finite (`k ∈ ℕ`).
+ *
+ * `D` hides the values of the names of its formula. Whether a collection is
+ * finite is a condition of the term-by-term rule, not a part of the formula,
+ * so it is read with these values: with `L := [1, 2, 3]`, `k ∈ L` is finite.
+ * A name with no value (`k ∈ L`, `L` free) is taken to be finite, as the
+ * bound `n` of `Σ_{k=1}^{n}` is.
  */
 function isInfiniteIndexingSet(set: Expression): boolean {
   if (isFunction(set, 'Limits')) {
@@ -4871,8 +4878,14 @@ function isInfiniteIndexingSet(set: Expression): boolean {
       return true;
     return set.op2.isInfinity === true || set.op3.isInfinity === true;
   }
-  if (isFunction(set, 'Element'))
-    return set.op2 === undefined || set.op2.isFiniteCollection !== true;
+  if (isFunction(set, 'Element')) {
+    const domain = set.op2;
+    return inFormulaCaller(() => {
+      const finite = domain.isFiniteCollection;
+      if (finite !== undefined) return !finite;
+      return !isSymbol(domain) || domain.value !== undefined;
+    });
+  }
   return false;
 }
 

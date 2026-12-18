@@ -39,6 +39,13 @@
 
 ### Resolved Issues
 
+- **The derivative of a sum over a collection held by a variable is computed
+  again** (CE-3406). With `L` assigned `[1, 2, 3]`, the derivative in `x` of the
+  sum of `k * x` for `k` in `L` stayed unevaluated in 0.225.0 and 0.226.0, and is
+  now the sum of `k` for `k` in `L`. A variable with no value gives the same
+  result. When the collection is infinite, the derivative is given only if it
+  has a closed form, as before.
+
 - **A function with a `broadcastable` result compiles when it is called with a
   list of points** (CE-3414). With `F` declared
   `(P: collection<any> | tuple) -> broadcastable<tuple>` and the body `M - P`,
