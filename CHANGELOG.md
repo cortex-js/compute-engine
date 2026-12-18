@@ -28,7 +28,15 @@
   `reverse(map(c => c, join(sort("cab"), "z")))` gave `[]` and now gives
   `["z", "c", "b", "a"]`. Over a list, a program that ends with
   `map(c => c, most(sort(unique([3, 1, 2]))))` gave `[]`; it still has no
-  value, but now stays unevaluated.
+  value, but now stays unevaluated. So does `dropWhile([3, y, 4], t => t > 0)`
+  for a `y` with no value, which gave `[]`, and the `takeWhile` of the same
+  list, which gave `[3]`: the test does not say where the prefix ends. So does
+  a view over another operator that reads a `filter` with an undecided test:
+  `take(sort(filter([y, 5, 3], t => t > 0)), 2)` gave `[]`, and
+  `zip([1, 2], filter([y, 5, 3], t => t > 0))` gave `[(1, 5), (2, 3)]`. A
+  `filter` itself still leaves out the element, with the warning
+  `undecided-predicate`, also under `map`, `take`, `drop`, `rest`, `join` and
+  `append`.
 
 - **A view of a join counts the characters of the joined string** (CE-3293).
   `rest(join("a", "\u{301}b"))` gave a string that starts with the combining

@@ -57,6 +57,55 @@ export function noteIncompleteWalk(): void {
 }
 
 /**
+ * While a collection is listed (`withUndecidedElements()`), the value of the
+ * count just after each element that `noteUndecidedElement()` recorded, in
+ * increasing order. `undefined` when no collection is listed.
+ */
+let undecidedMarks: number[] | undefined;
+
+/**
+ * Record that the walk in progress left out an element for which the
+ * predicate of a `Filter` is neither true nor false (`0 < y` for a `y` with
+ * no value). This is an incomplete walk (`noteIncompleteWalk()`) for every
+ * consumer but one: the listing of a collection (`listedElement()`) keeps
+ * only the elements for which the predicate is true, so for it the element
+ * is not missed (`missedElementsSince()`).
+ */
+export function noteUndecidedElement(): void {
+  failClosedCounts.incompleteWalk += 1;
+  undecidedMarks?.push(failClosedCounts.incompleteWalk);
+}
+
+/**
+ * The value of `list()`, a synchronous listing that reads
+ * `missedElementsSince()`. A listing can run inside another one.
+ */
+export function withUndecidedElements<T>(list: () => T): T {
+  if (undecidedMarks !== undefined) return list();
+  undecidedMarks = [];
+  try {
+    return list();
+  } finally {
+    undecidedMarks = undefined;
+  }
+}
+
+/**
+ * True when a walk missed elements after `mark`, a value of
+ * `incompleteWalkCount()`, other than the elements that
+ * `noteUndecidedElement()` recorded. Read it in `withUndecidedElements()`.
+ */
+export function missedElementsSince(mark: number): boolean {
+  let missed = failClosedCounts.incompleteWalk - mark;
+  if (undecidedMarks !== undefined)
+    for (let i = undecidedMarks.length - 1; i >= 0; i--) {
+      if (undecidedMarks[i] <= mark) break;
+      missed -= 1;
+    }
+  return missed > 0;
+}
+
+/**
  * Set the count back to `mark`, a value of `incompleteWalkCount()` read
  * before a nested evaluation, when the count is larger: the incomplete walks
  * that the evaluation recorded are taken back.
@@ -75,6 +124,9 @@ export function noteIncompleteWalk(): void {
 export function takeBackIncompleteWalks(mark: number): void {
   if (failClosedCounts.incompleteWalk > mark)
     failClosedCounts.incompleteWalk = mark;
+  if (undecidedMarks !== undefined)
+    while (undecidedMarks.length > 0 && undecidedMarks.at(-1)! > mark)
+      undecidedMarks.pop();
   if (failedWalk !== undefined && failedWalk.mark > mark)
     failedWalk = undefined;
 }

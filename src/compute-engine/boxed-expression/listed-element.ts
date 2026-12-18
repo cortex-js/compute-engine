@@ -6,9 +6,10 @@ import type {
 import { CancellationError } from '../../common/interruptible.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { isDebugHookFailure } from '../../common/debug-hook.js';
-import { isFunction, isNumber, isSymbol } from './type-guards.js';
+import { isDictionary, isFunction, isNumber, isSymbol } from './type-guards.js';
 import {
   collectionSourceOperands,
+  countBeforeListing,
   isRecordShapedType,
   isTupleOrTupleUnionShapedType,
   isWalkableFiniteCollection,
@@ -22,7 +23,12 @@ import {
   isTransitivelyPure,
   repeatsWithoutEffect,
 } from './transitive-purity.js';
-import { incompleteWalkCount } from './incomplete-walks.js';
+import {
+  incompleteWalkCount,
+  missedElementsSince,
+  withUndecidedElements,
+} from './incomplete-walks.js';
+import { inLazyViewContext } from './lazy-view-context.js';
 import { beginStoreGuard } from './store-guard.js';
 import {
   beginObjectDeps,
@@ -305,6 +311,116 @@ export function listingCountUpperBound(
 }
 
 /**
+ * Whether the only effect, on a walk of the collection `x`, of an element
+ * that the predicate of a `Filter` does not decide is that the element is
+ * not given. It is so for a `Filter`, and for a view that pulls the elements
+ * of such a source in order (`Take(Filter(…), 2)`).
+ *
+ * Any other operator can end its walk with no element and no record of it:
+ * `Sort(Filter(…))` stays unevaluated, and a read by position
+ * (`BoxedFunction.at()`) gives `undefined`. A listing of
+ * `Take(Sort(Filter(…)), 2)` would then be `[]`. So for an operator that is
+ * not in the table, the answer is `true` only when no `Filter` is below it.
+ *
+ * No callback runs for this answer: the walk of `x` already applied them,
+ * and a callback can change a variable. Each view is examined in the
+ * activation it was made in, as a walk reads it: a view that a function
+ * returned can name a local variable of that function.
+ */
+function leavesOutUndecidedElements(x: Expression): boolean {
+  return inLazyViewContext(x, () => sourceLeavesOutUndecided(symbolValue(x)));
+}
+
+/** See `leavesOutUndecidedElements()`. */
+function sourceLeavesOutUndecided(x: Expression): boolean {
+  if (!canHoldFilter(x)) return true;
+  if (!isFunction(x)) return false;
+  switch (x.operator) {
+    case 'Filter':
+    case 'TakeWhile':
+    case 'DropWhile':
+      return leavesOutUndecidedElements(x.op1);
+    // The elements of several mapped collections are paired.
+    case 'Map':
+      return x.nops === 2 && leavesOutUndecidedElements(x.op2);
+    // A source with a count is read by position (`takeCells()`,
+    // `library/collections.ts`).
+    case 'Take':
+    case 'Drop':
+    case 'Rest': {
+      const source = symbolValue(x.op1);
+      return (
+        source.isLazyCollection &&
+        leavesOutUndecidedElements(source) &&
+        // Last: the count of a source that is not in the table (`Zip`) can
+        // apply a callback.
+        countBeforeListing(source) === undefined
+      );
+    }
+    // The other operands of `Append` are elements.
+    case 'Append':
+      return leavesOutUndecidedElements(x.op1);
+    case 'Join':
+    case 'ListJoin':
+      return x.ops.every(leavesOutUndecidedElements);
+  }
+  return false;
+}
+
+/** The value of `x` when `x` is a symbol that has one, also when that value
+ * is a symbol; otherwise `x`. */
+function symbolValue(x: Expression): Expression {
+  const seen = new Set<Expression>();
+  while (isSymbol(x) && x.value !== undefined && !seen.has(x)) {
+    seen.add(x);
+    x = x.value;
+  }
+  return x;
+}
+
+/**
+ * Whether the evaluation of `x` can walk a `Filter`: there is one in `x`, in
+ * the value of a symbol in `x`, or in the body of a user function that `x`
+ * names. It is also `true` for a symbol that stands for a collection or a
+ * function that cannot be read here.
+ */
+function canHoldFilter(
+  x: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (seen.has(x)) return false;
+  seen.add(x);
+  const visit = (e: Expression | undefined): boolean =>
+    e !== undefined &&
+    inLazyViewContext(e, () => canHoldFilter(e, seen));
+  if (isDictionary(x)) return x.values.some(visit);
+  if (!isFunction(x) && !isSymbol(x)) return false;
+  if ((isSymbol(x) ? x.symbol : x.operator) === 'Filter') return true;
+  const def = x.operatorDefinition;
+  const value = isSymbol(x) ? x.value : x.valueDefinition?.value;
+  if (isSymbol(x) && value === undefined && def === undefined)
+    return x.type.matches('collection<any>') || x.type.matches('function');
+  // A function with several clauses has no single body (see
+  // `containsAsyncOnly()`, `async-only-descendants.ts`).
+  const clauses = (
+    def as
+      | {
+          _multiClauseFunction?: {
+            clauses?: ReadonlyArray<{ literal: Expression }>;
+          };
+        }
+      | undefined
+  )?._multiClauseFunction?.clauses;
+  return (
+    visit(def?._lambdaLiteral) ||
+    visit(def?.lambda?.body) ||
+    visit(value) ||
+    (clauses?.some((c) => visit(c.literal)) ?? false) ||
+    (isFunction(x) && x._numericStore === undefined && x.ops.some(visit))
+  );
+}
+
+/**
  * An element of a `ListJoin` operand, as the snapshot of the literal holds
  * it: a finite lazy collection is replaced by the list (or the set) of its
  * elements, at every depth, and any other element is returned unchanged.
@@ -386,21 +502,32 @@ export function listedElement(
     }
     // A walk that missed elements (`incomplete-walks.ts`) does not list `x`:
     // `Map(f, Most(xs))` over a source `xs` that cannot be read by position
-    // yields nothing, and its value is not `[]`. Only the steps of the walk
-    // of `x` are measured: a child that stays a view keeps its place.
-    let walks = incompleteWalkCount();
-    for (const y of x.each()) {
-      if (incompleteWalkCount() !== walks) return x;
-      if (reserved === undefined) {
-        if (budget.used >= budget.max) return x;
-        budget.used += 1;
+    // yields nothing, and its value is not `[]`. An element for which the
+    // predicate of a `Filter` is neither true nor false is not missed: it is
+    // not in the list, when `leavesOutUndecidedElements(x)`. Only the steps
+    // of the walk of `x` are measured: a child that stays a view keeps its
+    // place.
+    const complete = withUndecidedElements(() => {
+      let walks = incompleteWalkCount();
+      let leavesOut: boolean | undefined;
+      const missed = (): boolean =>
+        incompleteWalkCount() !== walks &&
+        (missedElementsSince(walks) ||
+          !(leavesOut ??= leavesOutUndecidedElements(x)));
+      for (const y of x.each()) {
+        if (missed()) return false;
+        if (reserved === undefined) {
+          if (budget.used >= budget.max) return false;
+          budget.used += 1;
+        }
+        elements.push(
+          listedElement(ce, y, budget, allowImpure && reserved !== undefined)
+        );
+        walks = incompleteWalkCount();
       }
-      elements.push(
-        listedElement(ce, y, budget, allowImpure && reserved !== undefined)
-      );
-      walks = incompleteWalkCount();
-    }
-    if (incompleteWalkCount() !== walks) return x;
+      return !missed();
+    });
+    if (!complete) return x;
   } catch (e) {
     if (
       e instanceof CancellationError &&

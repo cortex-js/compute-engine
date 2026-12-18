@@ -151,6 +151,7 @@ import {
   MeasuredWalk,
   incompleteWalkCount,
   noteIncompleteWalk,
+  noteUndecidedElement,
   unlessWalkMissedElements,
 } from '../boxed-expression/incomplete-walks.js';
 import { staticViewDiverges } from '../static-typing-view.js';
@@ -30469,14 +30470,15 @@ function filterCells(expr: Expression, route: CallbackRoute): ElementSteps {
           // An undecided verdict (`0 < z` for a `z` with no value, see
           // `isUndecidedVerdict`) neither selects nor rejects the
           // element. The walk misses it, and records that it missed an
-          // element (`noteIncompleteWalk()`), so that every reader of
+          // element (`noteUndecidedElement()`), so that every reader of
           // the walk (the evaluation of the `Filter`, its count, its
-          // first element) stays unevaluated. The pull counts toward
-          // the cap, as a rejection does.
+          // first element) stays unevaluated, other than a listing
+          // (`listedElement()`), which leaves the element out. The pull
+          // counts toward the cap, as a rejection does.
           if (!isUndecidedVerdict(pred))
             throw predicateResultError('Filter', expr.op2);
           reportUndecidedVerdict('Filter', value, pred);
-          noteIncompleteWalk();
+          noteUndecidedElement();
         }
         // REJECTED — the only pull that counts toward the cap.
         reject();
