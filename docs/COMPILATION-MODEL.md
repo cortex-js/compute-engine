@@ -251,6 +251,11 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `a = 0.5`, `b = 10^200`, `x = 10^-200` gives `NaN`; the interpreter gives
   `0.5641895835477563`. So is the `CDF` of a gamma distribution there, where
   the interpreter gives `1.1283791670955126e-200`.
+- `glsl` (crafted), `a: real`, `b: real`, `x: real`: the same `PDF` is `NaN`
+  where the quotient of the point and the scale is below the smallest normal
+  float: `PDF(GammaDistribution(a, b), x)` at `a = 0.5`, `b = 10^30`,
+  `x = 10^-10` gives `NaN`; the `javascript` target gives
+  `5.641895835477569e-11`.
 - `plausible?` — `interval-js`, `r: real`: `Real(r)`, `Imaginary(r)` and
   `Conjugate(r)` decline (`cplx (the operation cplx) on interval-js`). Their
   compiled form takes a complex operand, also for an operand of type `real`,
@@ -3730,8 +3735,8 @@ a distribution as the result).
 | Distribution                                                          | `PDF`               | `CDF`    |
 | --------------------------------------------------------------------- | ------------------- | -------- |
 | `Normal`, `Uniform`, `Exponential`, `Geometric`, `StudentT`           | closed form         | closed form |
-| `Poisson`, `Binomial`, `NegativeBinomial`, `Beta`, `FRatio`           | kernel, `javascript` | closed form |
-| `ChiSquare`, `Gamma`                                                  | kernel, `javascript` | kernel, `javascript` |
+| `Poisson`, `Binomial`, `NegativeBinomial`, `Beta`, `FRatio`           | kernel              | closed form |
+| `ChiSquare`, `Gamma`                                                  | kernel              | kernel, `javascript` |
 | `Hypergeometric`                                                      | declines            | declines |
 
 The closed form of the `PDF` of the seven distributions of the second and
@@ -3741,10 +3746,16 @@ not: the Poisson mass `λ^k e^(-λ) / k!` is `0.0326` at `λ = k = 150`, and
 of the runtime (`numerics/densities.ts`, the saddle-point form of Loader),
 which the interpreter's `PDF` calls too at `precision: 'machine'`:
 `PDF(PoissonDistribution(a), k)` is `_SYS.ir.poissonmass(_.k, _.a)`. The
-kernel is within a few ulps of the value next to the mode, and within about
-`1e-16` times the logarithm of the value in a tail (at most `3.5e-13` on
-the points of `test/compute-engine/numerics/densities.test.ts`). It gives 0
-off the support, as the interpreter does. The
+kernel is within a few ulps of the value next to the mode. In a tail its
+error is about `1e-16` times the larger term of the deviance
+`x ln(x/m) + m - x`, which grows with the parameters: at most `3.5e-13` on
+the points of `test/compute-engine/numerics/densities.test.ts`, and
+`1.6e-12` for `PDF(ChiSquareDistribution(34347), 28084)`, whose value is
+`6.1e-145`. With parameters above about `10^7` the rounding of the centre
+`m` (`n p`, `x/θ`) adds an error of about `1e-16 |x - m|`, also next to the
+mode: `PDF(BinomialDistribution(33333333333333, 0.3), 10000021166010)` is
+`1.9096047077e-21`, and the value is `1.9096046999e-21`. It gives 0 off
+the support, as the interpreter does. The
 `CDF` of a normal distribution is written with `Erfc`, which keeps the
 digits of the lower tail.
 
@@ -3760,7 +3771,41 @@ them on `javascript`; on `glsl` and `interval-js` those of elementary
 functions and `Erfc` (the `PDF` and `CDF` of the normal, uniform,
 exponential and geometric distributions), and on `glsl` the `PDF` of the
 Student t distribution. A `CDF` that is a regularized incomplete gamma or
-beta function declines there, and so does a `PDF` that is a kernel.
+beta function declines there, and so does a `CDF` that is a kernel.
+
+A `PDF` that is a kernel compiles on `glsl` and on `interval-js` too, and
+declines in the `bigint` mode.
+
+On `glsl` the kernels are ports of the saddle-point form to single floats
+(`print-glsl.ts`): `PDF(PoissonDistribution(a), k)` is
+`_gpu_ir_poissonmass(k, a)`. The error is a few times `6e-8` times the size
+of the logarithm of the value plus the condition of the value in its
+operands: within `4e-6` at small parameters and within `1e-4` at parameters
+of a few thousand on the points of
+`test/compute-engine/compilation/gpu/ir-glsl-special.test.ts` (measured in
+SwiftShader). A value below the smallest normal float, about `1.2e-38`, is
+0.
+
+On `interval-js` each kernel is a function of the interval library
+(`interval/densities.ts`): `PDF(PoissonDistribution(a), k)` is
+`_IA.poissonMass(_.k, _.a)`. The result holds the value of the double
+kernel at every point of the box, widened by a bound of the error of that
+kernel that is measured, not proven. At a box that is a point the relative
+width is about `3e-12` at parameters of `1000`, and `4e-7` at parameters
+of `10^13`. With a box in the point alone, or in one parameter
+alone, the bounds are the extreme values over the box: the densities are
+unimodal or monotone in the point, and the largest value in a parameter is
+at a known point or is bounded by tangents of the logarithm of the density.
+With boxes in the point and in a parameter, the upper bound is the
+logarithm of the density computed in intervals, which is wide at large
+parameters: for `PDF(GammaDistribution(a, 1), x)` with `a` in
+`[199.9, 200.1]` and `x` in `[198.9, 199.1]` the result is
+`[0.0283, 0.0995]`. A mass over a box that holds an integer and other
+points is `singular` with a value whose lower bound is 0, as a jump is. A
+box that reaches a pole of the density (a gamma distribution of shape below
+1 at 0) is `singular` with no value. A box of a parameter that is outside
+the domain is `empty`; one that is partly outside it gives a `partial`
+result, or a `singular` one where the result is a jump or a pole.
 
 Compiled code does not give the interpreter's error for a parameter outside
 the domain of its distribution (`s <= 0`, a probability outside `[0, 1]`),

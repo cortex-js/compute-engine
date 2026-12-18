@@ -511,7 +511,8 @@ const DONE = ' done';
  *  kernel (`distributionKernel()`), by the head of the distribution: of the
  *  point, then the parameters of the constructor. A `PDF` whose closed form
  *  leaves the doubles where the value does not, and a `CDF` whose closed
- *  form cancels in the lower tail. JavaScript only. */
+ *  form cancels in the lower tail. Not in the `bigint` mode; a `CDF`, on
+ *  JavaScript only. */
 const DISTRIBUTION_KERNELS: Readonly<
   Record<string, Readonly<Record<string, string>>>
 > = {
@@ -6065,10 +6066,19 @@ function lowerOnce(
           e,
           `the \`${e.operator}\` of a \`${kernel}\` that is not the library's`
         );
-      if (!javascript)
+      // The kernel of a `PDF` is a function of the JavaScript runtime, of
+      // GLSL (`print-glsl.ts`) and of the interval library
+      // (`interval/densities.ts`); that of a `CDF`, of the JavaScript
+      // runtime only.
+      if (bigint)
         decline(
           e,
-          `the \`${e.operator}\` of a \`${kernel}\`, which only JavaScript computes, and not in the \`bigint\` mode`
+          `the \`${e.operator}\` of a \`${kernel}\` in the \`bigint\` mode`
+        );
+      if (e.operator === 'CDF' && !javascript)
+        decline(
+          e,
+          `the \`CDF\` of a \`${kernel}\`, which only JavaScript computes`
         );
       const parameters = e.ops[0].ops.map(scalar);
       return apply(e, ofOp(op), [scalar(e.ops[1]), ...parameters]);

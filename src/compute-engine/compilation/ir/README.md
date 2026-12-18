@@ -4232,13 +4232,17 @@ parameters are lowered before the point, the order in which the interpreter
 evaluates them, so a seeded draw in each has the interpreter's value. A symbol
 that holds such a distribution is replaced by its value through `closedForm()`
 (`heldDistributionKernel()`), and the application of the constructor is then
-lowered as that call. GLSL, the interval mode and the `bigint` mode decline. The
-`CDF` of a gamma or a chi-square distribution is a call of a kernel in the same
-way (`gammacdf`, `chisquarecdf`): its closed form `1 - GammaRegularized(α, x/θ)`
-cancels in the lower tail. A `PDF` or a `CDF` declines when a name that it
-reads, itself or through the values it reaches (`calledNames()`), holds a value
-that is not pure: the closed form and the value of the symbol are read at
-compile time.
+lowered as that call. The `bigint` mode declines. On GLSL the row is spelled as
+a float port of the kernel (`_gpu_ir_poissonmass` and the helpers
+`_gpu_ir_stirlerr`, `_gpu_ir_bd0`, `_gpu_ir_dpois`, `_gpu_ir_dbinom` of
+`print-glsl.ts`), and in the interval mode as a kernel of the interval library
+(`_IA.poissonMass`, `interval/densities.ts`), which bounds the density over the
+box from its shape in each operand. The `CDF` of a gamma or a chi-square
+distribution is a call of a kernel in the same way (`gammacdf`, `chisquarecdf`),
+on JavaScript only: its closed form `1 - GammaRegularized(α, x/θ)` cancels in
+the lower tail. A `PDF` or a `CDF` declines when a name that it reads, itself or
+through the values it reaches (`calledNames()`), holds a value that is not pure:
+the closed form and the value of the symbol are read at compile time.
 
 For `Apply(Derivative(g, k), a)`, JavaScript can use the same region over `g(t)`
 with `k` in place of 1 (CE-1945). The order must be a literal 1, 2 or 3, and `g`

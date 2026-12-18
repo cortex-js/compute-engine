@@ -7,8 +7,9 @@
  * and `LCM` of reals, `Heaviside`, `Remainder` (integers and reals),
  * `Smoothstep`,
  * `InverseHaversine`, `ErfInv`, `Beta`, `Digamma`, `Trigamma`, `BesselJ`
- * of an integer order, `LambertW` of one operand, and `ChebyshevT`,
- * `ChebyshevU`, `LegendreP`, `HermiteH` and `LaguerreL`. `PolyGamma` declines:
+ * of an integer order, `LambertW` of one operand, `ChebyshevT`,
+ * `ChebyshevU`, `LegendreP`, `HermiteH` and `LaguerreL`, and the `PDF` and
+ * `CDF` of distributions. `PolyGamma` declines:
  * the deleted GPU helper is NaN where its terms cancel (`PolyGamma(2, -0.5)`), where the
  * interpreter has a value.
  *
@@ -213,6 +214,46 @@ const CASES: Case[] = [
     points: [[2, 0.25], [2.5, 0.25], [-1, 0.5], [12, 0.25], [0, 1]] },
   { op: 'CDF, geometric', inputs: ['x', 'y'], json: ['CDF', ['GeometricDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
     points: [[2, 0.25], [2.5, 0.25], [-1, 0.5], [12, 0.25]] },
+  // The `PDF` of the saddle-point kernels (`numerics/densities.ts`). The
+  // error is a few times 6e-8 (1 + |ln f| + Σ|∂ ln f/∂ ln a|) over the
+  // operands a: the size of the exponent, and the condition of the value
+  // in the parameters, which is large in the tails of large parameters
+  // (about 300 at k = 684, λ = 1000). 0 off the support, NaN for an invalid
+  // parameter.
+  { op: 'PDF, Poisson', inputs: ['x', 'y'], json: ['PDF', ['PoissonDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[0, 3.7], [3, 3.7], [4, 3.7], [12, 3.7], [1, 0.5], [0, 1e-20], [2.5, 3.7], [-1, 3.7], [3, 0], [3, -2]] },
+  { op: 'PDF, Poisson, large mean', inputs: ['x', 'y'], json: ['PDF', ['PoissonDistribution', 'y'], 'x'], rel: 6e-5, abs: 1e-30,
+    points: [[1000, 1000], [1030, 1000], [900, 1000], [1316, 1000], [684, 1000], [1e6, 1e6], [16777216, 16777216]] },
+  { op: 'PDF, binomial', inputs: ['x', 'y', 'z'], json: ['PDF', ['BinomialDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[3, 10, 0.3], [0, 10, 0.3], [10, 10, 0.3], [5, 10, 0.5], [0, 10, 0], [10, 10, 1], [3, 10, 0], [11, 10, 0.5],
+      [2.5, 10, 0.5], [-1, 10, 0.5], [3, 10.5, 0.5], [3, 10, 1.5], [3, -1, 0.5]] },
+  { op: 'PDF, binomial, large n', inputs: ['x', 'y', 'z'], json: ['PDF', ['BinomialDistribution', 'y', 'z'], 'x'], rel: 2e-5, abs: 1e-30,
+    points: [[600, 2000, 0.3], [640, 2000, 0.3], [700, 2000, 0.3], [500, 2000, 0.3], [0, 2000, 0.001], [2000, 2000, 0.999],
+      [1, 2000, 1e-10]] },
+  { op: 'PDF, negative binomial', inputs: ['x', 'y', 'z'], json: ['PDF', ['NegativeBinomialDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[0, 3, 0.4], [5, 3, 0.4], [4, 0.5, 0.3], [0, 2, 1], [3, 2, 1], [2.5, 3, 0.4], [-1, 3, 0.4], [3, 0, 0.4], [3, 2, 0]] },
+  { op: 'PDF, negative binomial, large n', inputs: ['x', 'y', 'z'], json: ['PDF', ['NegativeBinomialDistribution', 'y', 'z'], 'x'], rel: 4e-5, abs: 1e-30,
+    points: [[4667, 2000, 0.3], [4293, 2000, 0.3], [5415, 2000, 0.3]] },
+  { op: 'PDF, gamma', inputs: ['x', 'y', 'z'], json: ['PDF', ['GammaDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[1, 2, 1], [2.5, 3.3, 0.5], [0.1, 0.3, 2], [7, 0.3, 2], [1e-30, 1, 1], [0, 2, 1], [-1, 2, 1], [1, 0, 1], [1, 2, -1]] },
+  // The value 1e-30 at the point 1e-30: an exponent of -69.
+  { op: 'PDF, gamma, small point', inputs: ['x', 'y', 'z'], json: ['PDF', ['GammaDistribution', 'y', 'z'], 'x'], rel: 6e-6, abs: 1e-38,
+    points: [[1e-30, 0.5, 1], [1e-30, 2, 1]] },
+  { op: 'PDF, gamma, large shape', inputs: ['x', 'y', 'z'], json: ['PDF', ['GammaDistribution', 'y', 'z'], 'x'], rel: 1e-4, abs: 1e-30,
+    points: [[3000, 1000, 3], [3284.6, 1000, 3], [3948.68, 1000, 3], [658.11, 1000, 0.5], [1e6, 1e6, 1]] },
+  { op: 'PDF, chi-square', inputs: ['x', 'y'], json: ['PDF', ['ChiSquareDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[1, 3], [0.5, 1], [3, 2], [0, 2], [-1, 3], [1, 0]] },
+  { op: 'PDF, chi-square, large k', inputs: ['x', 'y'], json: ['PDF', ['ChiSquareDistribution', 'y'], 'x'], rel: 4e-5, abs: 1e-30,
+    points: [[200, 200], [140, 200], [400, 200]] },
+  { op: 'PDF, beta', inputs: ['x', 'y', 'z'], json: ['PDF', ['BetaDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[0.3, 2, 5], [0.5, 0.5, 0.5], [0.1, 0.5, 3], [0.9, 2, 0.7], [0.5, 1, 1], [1e-6, 1, 3], [0.3, 1e-3, 1e-3],
+      [0, 2, 3], [1, 2, 3], [-0.5, 2, 3], [0.5, 0, 1]] },
+  { op: 'PDF, beta, large shapes', inputs: ['x', 'y', 'z'], json: ['PDF', ['BetaDistribution', 'y', 'z'], 'x'], rel: 4e-5, abs: 1e-30,
+    points: [[0.3333, 1000, 2000], [0.359, 1000, 2000], [0.385, 1000, 2000], [0.501, 1e5, 1e5]] },
+  { op: 'PDF, F', inputs: ['x', 'y', 'z'], json: ['PDF', ['FRatioDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[1, 5, 2], [0.5, 1.5, 4], [2, 10, 30], [20, 10, 30], [1e-6, 1, 1], [0, 2, 3], [-1, 2, 3], [1, 0, 1]] },
+  { op: 'PDF, F, large degrees', inputs: ['x', 'y', 'z'], json: ['PDF', ['FRatioDistribution', 'y', 'z'], 'x'], rel: 1e-4, abs: 1e-30,
+    points: [[1.5, 2000, 3000], [1.001, 1e6, 1e6]] },
 ];
 
 const programOf = (c: Case) =>

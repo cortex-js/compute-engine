@@ -2,6 +2,16 @@
 
 ### New Features
 
+- **The `PDF` of the Poisson, binomial, negative binomial, chi-square, gamma,
+  beta and F distributions compiles to GLSL and to `interval-js`.** Both
+  declined in 0.226.0. With `a` declared `real` and `k` declared `integer`,
+  `compile(ce.expr(['PDF', ['PoissonDistribution', 'a'], 'k']), { to: 'glsl' })`
+  gives the code `_gpu_ir_poissonmass(k, a)`, a single-float port of the
+  JavaScript function. On `interval-js` the result encloses the density over
+  the input boxes: at `a = 1000`, `k = 1000` it is
+  `[0.012614611348700495, 0.01261461134874251]`. The result is wide when
+  both the point and a parameter are boxes and the parameters are large.
+
 - **JavaScript can compile `IndexOf` in a numeric helper called with
   literals.** The list and search value must survive conversion to
   JavaScript numbers. This covers the Epsil barycentric interpolator.
