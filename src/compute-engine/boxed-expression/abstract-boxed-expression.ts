@@ -2240,6 +2240,23 @@ function collectReferences(
 
   if (!isFunction(expr)) return;
 
+  // A head that a row of the document defines as a function is a call of that
+  // function, whatever the library operator of the same name does with its
+  // operands: it quotes nothing and binds nothing. The row is not declared
+  // yet, so a lookup of the name still finds the library operator.
+  // `Function` is left out: it is also the head of each row that is walked.
+  // A qualified call (`Apply(Module("D"), …)`) names the library operator.
+  if (
+    !qualifiedFormula &&
+    memo.documentNames?.callables.has(expr.operator) &&
+    expr.baseDefinition === undefined &&
+    expr.operator !== 'Function'
+  ) {
+    refFns.add(expr.operator);
+    for (const op of expr.ops) getReferences(op, freeVars, refFns, memo, mode);
+    return;
+  }
+
   // Quoted names are data. Only escape arguments read the enclosing
   // scope. An ordinary release also reads the code beneath an inline Hold.
   const reads = qualifiedFormula
@@ -2289,9 +2306,7 @@ function collectReferences(
     !qualifiedFormula &&
     !reads?.formula &&
     mode === 'references' &&
-    ((expr.baseDefinition === undefined &&
-      memo.documentNames?.callables.has(expr.operator)) ||
-      isReferencedFunctionHead(expr))
+    isReferencedFunctionHead(expr)
   )
     refFns.add(expr.operator);
 

@@ -1,3 +1,15 @@
+## [Unreleased]
+
+### Resolved Issues
+
+- **A document can define a function named `D` below a row that calls it**
+  (CE-3404). With `createDocumentEnvironment()` and the rows
+  `V(i) = D(i) + 1`, then `D(i) = 2i`, `V(3)` was `2`, because the call was
+  read as the library derivative. It is now `7`, as with the rows in the other
+  order. The same applies to a function with the name of another operator that
+  reads its operand as written, such as `Series`, `Limit` or `Hold`. In such a
+  document, `\frac{d}{dt}` also calls the document's `D`, in either order.
+
 ## 0.225.0 _2026-12-17_
 
 ### Behavior Changes
