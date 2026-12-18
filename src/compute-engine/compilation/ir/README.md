@@ -5300,7 +5300,14 @@ tuple, the discharges of `absent()`.
   nodes as a tree, which is not written out. The nodes of the copy are nodes of
   the program, as those of the body as written are (`reachBody()`; CE-2734): a
   `List` literal of the copy is held as written (`Listed`), so the host receives
-  the interpreter's `List` for a list that the body makes. A union of scalar
+  the interpreter's `List` for a list that the body makes. When a node of the
+  body has a host `compile` handler, `Lowering.handlerTypes` maps the definition
+  of each such parameter of the copy to the type that its argument proves
+  (`list<number>`, or the type of the scalar lane that `held()` gave), so there
+  is one copy per such type, and `context.typeOf` reads it there for the
+  parameter and for a node over it (`typeGivenParameters()`; CE-3238). The
+  answer for the node of the value of the copy gives an inferred result, as the
+  answer for the body as written does (`answeredResult()`). A union of scalar
   types (`fill: string | nothing`; CE-1949) is not boxed again: its static type
   proves the payload of a declared record type that its body copies it to. A
   function literal that `Apply` applies, with a parameter of a stated union type

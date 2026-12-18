@@ -976,7 +976,7 @@ function lowerOnce(
       ? `the compile handler of \`${e.operator}\` is not asked about a node of a value of more than ${MAX_FOLD_EXPANDED_NODES} nodes as a tree`
       : handlerAnswer(
           e,
-          cx.handlerLists,
+          cx.handlerTypes,
           interval
             ? 'interval-javascript'
             : options.javascript
@@ -10248,7 +10248,7 @@ function lowerOnce(
     leastValues: new Map<V, number>(),
     pointResults: new WeakSet(),
     integerExtrema: new Set<V>(),
-    handlerLists: new WeakSet(),
+    handlerTypes: new Map(),
     handled,
     appliedParams: new WeakMap(),
     realParams,

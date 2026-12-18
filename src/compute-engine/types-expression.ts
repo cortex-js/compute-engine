@@ -765,7 +765,11 @@ export type OperatorCompileContext = {
    * `"interval-javascript"`. */
   readonly language: string;
   /** The operand type including facts established by this compilation's local
-   * bindings. For a call of a function with no stated result type, whose
+   * bindings. For a parameter declared with a union type, such as
+   * `real | list<real>`, it is the type that the argument of the call proves:
+   * `real`, `integer` or `list<number>`. An operand that reads the parameter
+   * gets its type from that one. For a call of a function with no stated
+   * result type, whose
    * body a `compile` handler rewrites, it is the type of the expression
    * that the handler gives for the value of the body. The expression's type
    * remains the target-independent contract. */

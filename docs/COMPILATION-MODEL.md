@@ -1759,6 +1759,14 @@ gives `4` at `t = 1`. These rules apply:
   collection arm of `indexed_collection<number> | tuple` but proves no
   narrower numeric subtype. A host compile handler sees `list<number>` for
   the parameter through `context.typeOf` in that copy (CE-2756).
+- A host compile handler sees, through `context.typeOf`, the type that the
+  argument proves in that copy, also for a node that reads the parameter
+  (CE-3238). With `f := (n: real | list<real>) ↦ Which(n < 3, …)` and
+  `x: real`, `n` is `real` for `f(x)`, `integer` for `f(2)` and `list<number>`
+  for `f([x, 1])`, and `n < 3` is `boolean`, `boolean` and `list<boolean>`. When
+  `f` has no stated result type and the handler gives an expression for the
+  value of the body of the copy, the type of that expression is the result of
+  that copy.
 - A union of scalar types with `nothing`, a string, a colour or a boolean
   (`fill: string | nothing`; CE-1949, "Declared record types") keeps its
   static type in its body: that type proves the type of a field that the

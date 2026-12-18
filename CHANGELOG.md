@@ -102,6 +102,15 @@
   operand the value is complex: `GammaRegularized(0.5, -1)` also stayed
   unevaluated and now gives `1 - 1.6504i`.
 
+- **A `compile` handler sees the type of a number given to a parameter that
+  takes a number or a list** (CE-3238). With
+  `f := (n: real | list<real>) ↦ Which(n < 3, [1, 2], True, -1)` and `x: real`,
+  `context.typeOf(n)` in the handler of `Which` was `any` for `f(x)` and is now
+  `real`; for `f(2)` it is `integer`. The type of an operand that reads `n`
+  follows: `n < 3` is `boolean`, and `list<boolean>` for a call with a list. When
+  the handler then rewrites the arm `-1` to `[-1, -1]`, `f(x)` and `f(x)[1]` now
+  compile.
+
 ## 0.225.0 _2026-12-17_
 
 ### Behavior Changes
