@@ -44,6 +44,7 @@ import type {
 } from './ir.js';
 import { scalarType, sumArm, sumOf } from './ir.js';
 import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
+import type { RealLaneFacts } from './dividends.js';
 import type { OperatorRow } from './operators.js';
 import { STANDARD_LIBRARIES } from '../../library/library.js';
 import { isActivatedDefinition } from '../../boxed-expression/ambient-chain.js';
@@ -826,6 +827,8 @@ export type Lowering = {
    *  for that type, `x is T` of it is decided by that IR type (CE-1652,
    *  step 4b). */
   readonly heldParams: Set<V>;
+  /** What tells an integer on the lane `real` from a real (`dividends.ts`). */
+  readonly realLane: RealLaneFacts;
   /** The lower bound that the declared type of an integer parameter states
    *  (`n: integer<1..>`). */
   readonly leastValues: Map<V, number>;

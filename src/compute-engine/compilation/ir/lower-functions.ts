@@ -2869,6 +2869,7 @@ export function functionLowering(
             : t.type
           : { lane: t.lane, shape };
       const v = param(ir, names[i], paramType);
+      if (sig.untypedAt[i]) cx.realLane.untypedParams.add(v);
       if (constant !== undefined)
         cx.holdKnown(v, constant, `${e.operator}#${i}`);
       if (paramType.lane === 'string' && paramType.shape.length === 0)

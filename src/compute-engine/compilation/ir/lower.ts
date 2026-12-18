@@ -146,6 +146,12 @@ import {
   type Region,
   type V,
 } from './ir.js';
+import {
+  checkDividends,
+  isBoundedType,
+  isIntegerType,
+  type RealLaneFacts,
+} from './dividends.js';
 import { ownEffect } from './effects.js';
 import { CompiledRecord } from './compiled-record.js';
 import { callerScopeOf } from '../interpreter-fallback.js';
@@ -2088,6 +2094,17 @@ function lowerOnce(
         return out;
       }
       const out = b.op(signature[2], operands, t);
+      if (
+        javascript &&
+        (r.head === 'Mod' || r.head === 'Remainder') &&
+        isFunction(node, r.head) &&
+        constant(operands[1]) !== 1 &&
+        !isBoundedType(node.ops[0].type.type)
+      )
+        remainders.set(
+          out,
+          remainders.get(out) === true || isIntegerType(node.ops[0].type.type)
+        );
       // An even integer divided by two is still an integer. Floor is
       // the identity here and gives the result its integer IR type.
       if (even !== undefined && isHalving(node, signature[2], operands, even))
@@ -2099,6 +2116,17 @@ function lowerOnce(
     if (typeof r.arity === 'number' || r.arity === 'chain')
       return operation(args);
     return args.slice(1).reduce((x, y) => operation([x, y]), args[0]);
+  };
+
+  /** The values of `Mod` and `Remainder` whose dividend can be beyond the
+   *  safe integers, and whether its static type is an integer. `program()`
+   *  gives those of an integer dividend the operation with the check
+   *  (`checkDividends()` of `dividends.ts`); until then, the lowering
+   *  recognizes a remainder by its operation (`provenInteger()`). */
+  const remainders = new Map<V, boolean>();
+  const realLane: RealLaneFacts = {
+    exactIntegers: new Set(),
+    untypedParams: new Set(),
   };
 
   /** The element at each index of a build of `apply()` of lists whose
@@ -5830,7 +5858,17 @@ function lowerOnce(
     // A value that is not an integer (a pole, `Mod(5, 0)`) is lowered as
     // written: its helper throws the pole where the node is evaluated.
     if (!isNumber(n) || (bigint && n.isInteger !== true)) return undefined;
-    return number(n, interval && !exact ? 1 : undefined);
+    const v = number(n, interval && !exact ? 1 : undefined);
+    // `N()` gives a float for an exact integer too (`2^61 - 1`).
+    if (
+      javascript &&
+      v !== undefined &&
+      type(v).lane === 'real' &&
+      Number.isInteger(constant(v)) &&
+      isExactInteger(e.evaluate())
+    )
+      realLane.exactIntegers.add(v);
+    return v;
   };
 
   /** The expression that `ask()` gives at compile time for `e` (the closed
@@ -5995,6 +6033,13 @@ function lowerOnce(
     return out;
   };
 
+  /** `e` is an integer literal, not a float of a whole value (`1.5e20`). */
+  const isExactInteger = (e: Expression): boolean => {
+    if (!isNumber(e) || e.isInteger !== true) return false;
+    const x = e.numericValue;
+    return typeof x === 'number' || x.isExact;
+  };
+
   /** The literal of the number `e`: an integer, a real, or a complex of
    *  finite parts (not `ComplexInfinity`, which a real pole gives).
    *  `inexact`: the mark of a finite real (the interval mode). */
@@ -6025,8 +6070,12 @@ function lowerOnce(
       (typeof nv === 'object' && nv.isExact
         ? exactDoubleValue(nv)
         : undefined) ?? e.re;
-    if (e.im === 0)
-      return b.constant(re, Number.isSafeInteger(re) ? 'integer' : 'real');
+    if (e.im === 0) {
+      if (Number.isSafeInteger(re)) return b.constant(re, 'integer');
+      const v = b.constant(re, 'real');
+      if (isExactInteger(e)) realLane.exactIntegers.add(v);
+      return v;
+    }
     if (Number.isFinite(e.re) && Number.isFinite(e.im))
       return b.constant({ re: e.re, im: e.im }, 'complex');
     return undefined;
@@ -8578,10 +8627,9 @@ function lowerOnce(
   const numbersLiteral = (e: Fn): V | undefined => {
     if (bigint || interval || !isNumbersList(e)) return undefined;
     const values = numbersOf(e);
-    const v = b.numbers(
-      values,
-      values.every(Number.isSafeInteger) ? 'integer' : 'real'
-    );
+    const safe = values.every(Number.isSafeInteger);
+    const v = b.numbers(values, safe ? 'integer' : 'real');
+    if (!safe && e.ops.every(isExactInteger)) realLane.exactIntegers.add(v);
     packedLists.set(v, values);
     return v;
   };
@@ -10264,6 +10312,7 @@ function lowerOnce(
     rowsParams,
     root,
     heldParams: new Set<V>(),
+    realLane,
     leastValues: new Map<V, number>(),
     pointResults: new WeakSet(),
     integerExtrema: new Set<V>(),
@@ -10457,6 +10506,7 @@ function lowerOnce(
    *  is thrown as it is. */
   const program = (f: () => V | V[]): Program => {
     const p = b.program(f);
+    checkDividends(p, remainders, realLane);
     fns.checkAssumed(root, p.functions);
     lists.checkSets(p);
     lists.checkGuards(p, (i) => effect(i) === 'effectful');

@@ -269,14 +269,25 @@ below), or a value that an enclosing `If` condition bounds below by a constant
 always the exact product (`10^3` is 999.99994). A real literal at or above 2^53
 is a real. An integer value of 2^53 or more is a double and its low digits are
 unspecified (`Mod(2^60 + n, 3)`; rule 3 of
-`docs/plans/2026-11-12-js-route-course-correction.md`): the compiler makes no
-analysis of integer ranges. A closed node keeps the interpreter's value
-(`Mod(2^60 + 1, 3)` is 2). At run time `Mod` and `Remainder` have no guard for
-an integer of 2^53 or more (one or two machine operations: a check would be most
-of their cost; `IsPrime`, `Totient` and the factor readers, which loop, throw a
-`RangeError` there): `Mod(n!, 7)` at n = 25 is 0, and the compiled code gives 6,
-the remainder of the double. The remedy for the host is the `bigint` mode. On
-GLSL `mod()` of a value beyond 2^24 is the remainder of the float, unspecified.
+`docs/plans/2026-11-12-js-route-course-correction.md`). A closed node keeps the
+interpreter's value (`Mod(2^60 + 1, 3)` is 2). `IsPrime`, `Totient` and the
+factor readers throw a `RangeError` for such an operand. On JavaScript (not the
+bigint and interval modes) `Mod` and `Remainder` of a dividend whose static type
+is an integer give NaN there (`dividends.ts`): at the end of the lowering,
+`checkDividends()` gives each one the operation `safemod` or `saferemainder`,
+which compares the magnitude of the dividend with 2^53 − 1 (`Mod(n!, 7)` at n =
+25 is NaN; the interpreter gives 0, and the double has the remainder 6). A
+dividend on the integer lane has the check too, but the lane is not necessary:
+`n!`, `2^p` and a literal of 2^53 or more are integers on the real lane. A local
+has the static type `number`, so `integerValues()` also finds the values that
+the program computes from integers only (`let a = 2^60` in `(a + n) % 7`). After
+the passes, `dropDividendChecks()` gives back `mod` or `remainder` where an
+interval analysis bounds the dividend: a constant, the index of a loop or a
+build, a length, an input of a declared range, and sums, products, quotients by
+a constant, remainders, roundings and extrema of such values. A remainder that
+the lowering makes itself (the index of `RotateLeft`) has no check. On GLSL
+`mod()` of a value beyond 2^24 is the remainder of the float, unspecified. The
+remedy for the host is the `bigint` mode.
 
 A product with a rational constant `p/q` whose denominator is not a power of two
 (the canonical form of `x/49`, `29k/50`) is `(p · factors) / q`: a

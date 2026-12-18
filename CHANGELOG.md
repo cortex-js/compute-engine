@@ -2,6 +2,17 @@
 
 ### Behavior Changes
 
+- **Compiled `Mod` and `Remainder` of an integer beyond the safe integers give
+  `NaN`** (CE-3234) in JavaScript, as `GCD` and `LCM` do. They gave the
+  remainder of a rounded number: `Mod(n * n, 7)` at `n = 1000000001` was `6` and
+  is now `NaN`; the exact value is `0`. A random-number generator such as
+  `x = (1103515245 * x + 12345) % 2147483648` gave wrong numbers with no
+  message. A comparison with `NaN` is false, so a test such as `n * n % 2 == 0`
+  is now false at `n = 1000000002`. One case is not fixed: an array of integers
+  holds no `NaN`, so a program that stores such a remainder in one, such as the
+  seed table of the Mersenne Twister, throws an `incompatible-type` error. For
+  exact values use `mode: 'bigint'` or the interpreter.
+
 - **The closed form of the `CDF` of a normal distribution is written with
   `Erfc`** (CE-3394). `CDF(NormalDistribution(0, 1), x)` evaluated to
   `1/2 * (Erf(√2/2 * x) + 1)` and now evaluates to the equal

@@ -54,6 +54,8 @@ import {
   floorMod,
   realPow,
   REAL_FUNCTIONS,
+  safeMod,
+  safeRemainder,
 } from '../javascript-runtime.js';
 
 export {
@@ -835,6 +837,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // `select` of the kernels).
   row(undefined,      3,          [[[B, R, R], R, 'select']],    { fold: (c: boolean, a: number, b: number) => (c ? a : b) }),
   row(undefined,      1,          [[[R], R, 'cbrt']],            { fold: Math.cbrt }),
+  // `Mod` and `Remainder` on JavaScript with a check of the dividend, an
+  // integer that can be beyond the safe integers (`dividends.ts`).
+  row(undefined,      2,          arith('safemod', 2),           { fold: safeMod }),
+  row(undefined,      2,          arith('saferemainder', 2),     { fold: safeRemainder }),
   // The remainder `x % y` of JavaScript, of the sign of `x`: the hue of a
   // colour reduced into [0, 360) as the interpreter reduces it.
   row(undefined,      2,          [[[R, R], R, 'rem']],          { fold: (x: number, y: number) => x % y }),

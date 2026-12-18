@@ -206,6 +206,10 @@ interpreter's value. A line is removed when the case declines or is fixed.
 
 - `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
+- `javascript` (crafted): a float literal and an integer literal of the same
+  value of 2^53 or more in one function are one constant, an integer. With
+  `function f(n: integer) { let a = 1.0e17; let b = 100000000000000000; a = a * n; b = b + n; (a % 7, b) }`,
+  the first element of `f(1)` is `NaN`; the interpreter gives `5`.
 - `javascript` and `glsl` (crafted): `Root(x, n)` at `x = 0` with an
   infinite `n` gives `1` (it computes `x^(1/n)`, which is `0^0`); the
   interpreter gives `NaN`.
@@ -3232,10 +3236,33 @@ beyond `±(2^53 − 1)` (`Number.MAX_SAFE_INTEGER`) is the rounding of the value
 that produced it: `2^60 + 1` is held as `2^60`. The remainder or the common
 divisor of that double is a different number, not a less precise one:
 `Mod(2^60 + 1, 10)` on the double is `6`, and the interpreter answers `7`.
-The compiled code has no guard for such an operand in `Mod` and
-`Remainder`: their value for an integer of 2^53 or more is the value of the
-double, an unspecified value. `Mod(n!, 7)` at `n = 25` gives `6`, where the
-interpreter gives `0`. On the JavaScript target, `GCD` and `LCM` of two
+On the JavaScript target, `Mod` and `Remainder` give `NaN` for a dividend of
+magnitude 2^53 or more whose static type is an integer (or an integer or an
+infinity, the type of `n!`), or that the program computes from integers only
+(a local, whose static type is `number`, or the result of a recursive
+function): `Mod(n!, 7)` at `n = 25` is `NaN`, where the interpreter gives
+`0`. In a local, a float literal of 2^53 or more (`1.5e20`) is not an
+integer; one below it with a whole value (`1.0`) is, so `1.0` doubled 70
+times has the remainder `NaN`. The static type of a whole float literal is an
+integer, so `(1.0e17 * n) % 7` is `NaN` too, also where the double is exact.
+A comparison with `NaN` is false, so a test of the remainder takes its other
+arm with no sign of the loss: `If(Mod(n·n, 2) = 0, 1, 2)` at
+`n = 1000000002` is `2`, where the interpreter gives `1`. The generator
+`x = (1103515245 * x + 12345) % 2147483648` is `NaN` from the first product
+past 2^53 on. The code does not test whether the double is exact, so
+`Mod(2^p, 7)` of `p: integer<0..>` is `NaN` at `p = 80` too. The remainder by
+1 is `0`. The comparison costs about 0.6 ns, and it is left out where the
+static type or the program bounds the dividend: an input
+`n: integer<0..1000>`, the index of a loop, a length, `Min(Max(n, 0), 63)`, a
+product of the index and a constant. Only the dividend is tested: the double
+of `n·n − n·n + k` can be small and have lost digits, an unspecified value.
+Any other dividend is the double that the code computed
+(`Mod(x, 7)` of a real `x`, `Mod(2^n, 7)` of an integer `n`, whose power is a
+rational at `n < 0`). An `array<integer>` holds no `NaN`: the store
+`a[i] = (1812433253 * a[i - 1]) % 4294967296` of a lost dividend throws
+`incompatible-type`. On GLSL and on the interval target there is no test:
+the value is the remainder of the float or of the double, an unspecified
+value. On the JavaScript target, `GCD` and `LCM` of two
 integers, one of them of magnitude 2^53 or more, give `NaN`; an operand
 that is not an integer keeps the tolerant float GCD (`GCD(1e30, 0.5)` is
 `0.5`). The runtime calls `realGcd` and `realLcm` (`numerics/numeric.ts`),
@@ -3486,9 +3513,8 @@ written, and the call declines.
 An input of type `unknown` or `any` is refused, on `javascript`, `glsl` and
 `interval-js`, with the `untyped-input` diagnostic (all such names in
 `value`); an input of type `number` is a `real`, or a `complex` in
-`mode: 'complex'`. There is no guard for an integer of 2^53 or more: `Mod`
-of such an operand is the remainder of the double, an unspecified value
-("Integer operations beyond the safe integer range"). The code reads the
+`mode: 'complex'`. On JavaScript, `Mod` of an integer of 2^53 or more is
+`NaN` ("Integer operations beyond the safe integer range"). The code reads the
 runtime `_SYS`, and the result has the fields of stored code
 (`runtimeVersion`, `preambleOnce`, `entryPlan`):
 `createJavaScriptRuntime().load()` and a worker of the kernel pool load it,
@@ -3999,9 +4025,8 @@ The remaining quiet-machine performance measurement is tracked in
 ### The `bigint` mode
 
 **What it is for.** In the other modes every number is a double, so an
-integer past `2^53 − 1` is rounded: `Mod` and `Remainder` of such an
-operand give the value of the double, and `GCD` and `LCM` give `NaN`
-("Integer operations beyond the safe integer range"). The `bigint` mode
+integer past `2^53 − 1` is rounded: `Mod`, `Remainder`, `GCD` and `LCM` of
+such an operand give `NaN` ("Integer operations beyond the safe integer range"). The `bigint` mode
 computes every integer value as a JavaScript `bigint`, so a counting
 function (a binomial sum, a ballot number, the unranking of a Dyck path) is
 exact at any size. With
