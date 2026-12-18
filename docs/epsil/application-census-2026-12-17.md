@@ -1,5 +1,90 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at e296a0b1e · Prime sieve
+
+I ran two [paired audits](#reproduction-and-exceptions) under the box
+lock. Each used frozen sources and the 26 unchanged applications. The
+current checkout no longer reaches every historical call. To separate
+that change from compiler coverage, the second pair uses the OLS
+handoff tree (3bb1c3d80 plus the compilation changes from 59669dfef).
+The candidate in each pair adds only the compiler patch for this change.
+
+| Application calls | Current baseline | Current candidate | OLS baseline | OLS candidate |
+| --- | ---: | ---: | ---: | ---: |
+| Selected calls | 714 | 714 | 734 | 734 |
+| Closed compilations | 211 | 212 | 219 | 220 |
+| Closed declines | 503 | 502 | 515 | 514 |
+| Typed compilations | 103 | 104 | 109 | 110 |
+| Automatic matches | 192 | 193 | 200 | 201 |
+| Skipped comparisons | 14 | 14 | 13 | 13 |
+| Comparison flags | 5 | 5 | 6 | 6 |
+
+At e296a0b1e, 692 calls matched the historical ordinal and argument
+hash, 22 changed and 20 were absent. For an unreachable ordinal the
+current replay retained the first invocation. The 692 unchanged calls
+gained one match (188 to 189). Both runs recorded 1,508 passing and 15
+failing checks. The affected historical samples were in bioinformatics,
+chemistry, machine learning, orbital mechanics, polynomial algebra,
+sparse matrices, symbolic calculus and text and data. These changes
+were present before the sieve patch. For example, the current run
+never called `subPoint`, which accounts for the lower flag count.
+
+The handoff replay paired all 734 ledger calls and 56 helpers with
+1,594 checks passing and the known chemistry failure (CE-3226).
+Another 166 matches would cover half the ledger. The 514 remaining
+declines have 220 distinct suffixes and 298 caller–callee pairs
+among selected invocations (346 over all invocations).
+
+Within each pair, results and logs matched byte for byte, including
+the failures. Only `sieve` changed a compilation or comparison verdict.
+The chemistry `channel` call count varied from 1,868 to 1,900 on
+current sources and 1,793 to 1,850 on handoff sources. The selected
+inputs and results stayed the same. Starting loads on 18 cores were
+12.7/18.2/14.1 and 5.8/11.7/12.3 respectively. Baseline interpreter
+self time for the selected sieve was 266.51 ms and 277.98 ms.
+
+### Checking the prime list
+
+The first decline was the boolean expression cells of
+`arrayFrom(repeat(false, n), "boolean")`. An integer control with
+zero and one in place of the flags reached the next decline, an
+effect in the guard of the lazy comprehension. The boolean fill alone
+reached the same decline. Together the two changes cover one call.
+The read stays effectful. The compiler checks for later effects in
+the same loop and in callers, including alias stores and host hooks.
+
+The ledger call is `sieve(10000)`. The typed wrapper takes one
+positional integer. Its captured argument has literal type `10000`
+and converts exactly to that JavaScript number. Neither form has free
+symbols. Trial division through the integer square root of each
+candidate gave the same 1,229 entries as the interpreter and both
+compiled forms. Entry 1,000 is 7,919. The sum below 1,000 is 76,127
+and the full sum is 5,736,396.
+
+A separate control let the count assign a variable read by the fill.
+Compiled code read the old value. Plain `Repeat` and `ArrayFrom` now
+evaluate the count first. An empty boolean array skips the fill.
+
+### Joint opportunities after the sieve
+
+At e296a0b1e, 502 closed declines have 216 distinct diagnostic
+suffixes, 33 shared across programs. Of 194 declined callers with
+another declined callee, the selected invocations show 282 distinct
+caller–callee pairs, rising to 331 over all invocations. Of these,
+51 and 71 respectively link two functions blocked by boxed objects.
+The largest shared diagnostics concern unsupported boxed values
+(74 calls across 14 programs), function values (25 across 13) and
+a scalar where a list is required (15 across three).
+
+Twelve of those 15 list diagnostics are reads of `adj` in graph
+algorithms. Each selected input is a list of unequal rows of integer
+pairs. The 34-vertex rows have 1 to 17 entries and the 40-vertex
+rows have 1 to 6. Eight calls have no other observed declined callee
+on the selected invocation. Start with `degrees` for row lengths and
+`bfs` for pair iteration. Test empty rows as well. The other three
+diagnostics involve strings in `bwt` and `fmCount` and the transpose
+in `matmul`. A shared message alone does not predict a gain.
+
 ## Follow-up at 3bb1c3d80 · Ordinary least squares
 
 The [paired audit](#reproduction-and-exceptions) used frozen copies of

@@ -1189,7 +1189,7 @@ let g = (i: integer) => do { s[i] = -1; s[i] }`);
   });
 });
 
-describe('Local integer arrays', () => {
+describe('Local expression arrays', () => {
   function application(program: string, name: string) {
     const text = readFileSync(
       `test/epsil/applications/${program}.epsil`,
@@ -1201,6 +1201,122 @@ describe('Local integer arrays', () => {
     ce.jit = 'off';
     return ce;
   }
+
+  test('the application sieve agrees with trial division and the interpreter', () => {
+    const ce = application('number-theory', 'sieve');
+    const options = { fallback: false, constantFold: false };
+    const typed = compile(
+      ce.expr(['Function', ['sieve', 'arg_1'], ['Typed', 'arg_1', "'integer'"]]),
+      options
+    );
+    for (const n of [0, 1, 2, 49, 10000, 9]) {
+      const primes: number[] = [];
+      for (let k = 2; k <= n; k++) {
+        let d = 2;
+        while (d * d <= k && k % d !== 0) d++;
+        if (d * d > k) primes.push(k);
+      }
+      const call = ce.expr(['sieve', n]);
+      expect([...call.evaluate().each()].map((x) => x.re)).toEqual(primes);
+      expect(compile(call, options).run!({})).toEqual(primes);
+      expect(typed.run!(n)).toEqual(primes);
+    }
+  }, 30000);
+
+  test.each([
+    ['repeat(x, do { x = 1; n })', 1],
+    ['arrayFrom(repeat(x, do { x = 1; n }), "real")', 1],
+    ['arrayFrom(repeat(x, do { x = 1; n }), "integer")', 1],
+    ['arrayFrom(repeat(x == 1, do { x = 1; n }), "boolean")', true],
+  ] as const)('the count runs first in %s', (source, expected) => {
+    const { ce } = engine(`let f = (n: integer) => do {
+  let x = 0
+  let a = ${source}
+  a[1]
+}`);
+    ce.jit = 'off';
+    expect(ce.expr(['f', 2]).evaluate().isSame(expected === true ? ce.True : ce.One)).toBe(true);
+    expect(compiled(ce, 'f').run(2)).toBe(expected);
+  });
+
+  test('an empty table does not evaluate the boolean fill', () => {
+    const { ce } = engine(`let f = (n: integer) => do {
+  let a = arrayFrom(repeat([true][n], n), "boolean")
+  length(a)
+}`);
+    expect(interpreted(ce, 'f', 0)).toBe(0);
+    expect(compiled(ce, 'f').run(0)).toBe(0);
+  });
+
+  test('boolean aliases share writes and snapshots keep their cells', () => {
+    const { ce } = engine(`let f = (i: integer) => do {
+  let a = arrayFrom(repeat(false, 3), "boolean")
+  let b = a
+  let before = listFrom(a)
+  b[i] = true
+  b[i] = true
+  (before, listFrom(a))
+}
+let missing = (i: real) => do {
+  let a = arrayFrom(repeat(true, 3), "boolean")
+  isMissing(a[i])
+}`);
+    const { run } = compiled(ce, 'f');
+    const created: Arr[] = [];
+    ce.arrayCreated = (a) => void created.push(a);
+    expect(run(-1)).toEqual([[false, false, false], [false, false, true]]);
+    expect(created).toHaveLength(1);
+    expect(created[0].version).toBe(1);
+    expect(created[0]._read(3)).toBe(ce.True);
+    const missing = compiled(ce, 'missing').run;
+    expect(missing(-3)).toBe(false);
+    for (const i of [0, -4, 4, 1.5]) expect(missing(i)).toBe(true);
+    expect(() => run(4)).toThrow(/out-of-range/);
+    ce.declare('unresolved', 'boolean');
+    ce.arrayCreated = (a) => void a._store(1, ce.box('unresolved'));
+    expect(() => run(1)).toThrow(/boolean cell/);
+  });
+
+  test.each([
+    'let b = a; let xs = [k for k in 1..3 if not a[k]]; b[1] = true; xs',
+    'let xs = [k for k in 1..3 if not a[k]]; draw(1); xs',
+    '[a[k] for k in 1..3 if not a[k]]',
+    'a[1] = 1; a[1]',
+    'a[1] = [true]; a[1]',
+    'a',
+  ])('declines %s', (body) => {
+    const { ce } = engine(`let f = (n: integer) => do {
+  let a = arrayFrom(repeat(false, n), "boolean")
+  ${body}
+}`);
+    expect(declined(ce, 'f')).not.toBe('');
+  });
+
+  test('a caller can run a host hook after the lazy guard', () => {
+    const { ce } = engine(`function flags(n: integer) -> list<integer> {
+  let a = arrayFrom(repeat(false, n), "boolean")
+  [k for k in 1..n if not a[k]]
+}
+let f = (n: integer) => do {
+  let xs = flags(n)
+  let b = arrayFrom(repeat(true, n), "boolean")
+  xs
+}`);
+    expect(compile(ce.expr(['flags', 2]), { fallback: false }).run!({})).toEqual([1, 2]);
+    expect(declined(ce, 'f')).toMatch(/array may change/);
+  });
+
+  test('a boolean array parameter, invalid fill and other modes decline', () => {
+    const { ce } = engine(`let f = (a: array<boolean>) => a[1]
+let g = (v: integer) => do { let a = arrayFrom(repeat(true, v), "boolean"); a[1] }
+let h = (v: integer) => do { let a = arrayFrom(repeat(v, 2), "boolean"); a[1] }`);
+    expect(declined(ce, 'f')).toMatch(/expression cells/);
+    expect(declined(ce, 'h')).not.toBe('');
+    for (const mode of ['complex', 'bigint'] as const)
+      expect(compile(fn(ce, 'g'), { mode }).success).toBe(false);
+    for (const to of ['glsl', 'interval-js'] as const)
+      expect(compile(fn(ce, 'g'), { to }).success).toBe(false);
+  });
 
   test.each([
     ['coinWays', [1, 5, 10, 25, 50], 100, 292],

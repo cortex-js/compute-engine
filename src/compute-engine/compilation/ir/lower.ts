@@ -4421,8 +4421,9 @@ function lowerOnce(
       case 'Repeat': {
         if (e.nops !== 2)
           decline(e, '`Repeat` with no count (an unbounded list)');
-        const v = cx.canReuseValue(e.ops[0]) ? value(e.ops[0])! : undefined;
+        // The count can change a local read by the repeated value.
         const n = scalar(e.ops[1]);
+        const v = cx.canReuseValue(e.ops[0]) ? value(e.ops[0])! : undefined;
         if (type(n).lane !== 'integer' && type(n).lane !== 'real')
           decline(e.ops[1], 'a count of `Repeat` that is not a real number');
         const [one, c] = [b.constant(1, 'integer'), constant(n)];
@@ -10338,6 +10339,7 @@ function lowerOnce(
     const p = b.program(f);
     fns.checkAssumed(root, p.functions);
     lists.checkSets(p);
+    lists.checkGuards(p, (i) => effect(i) === 'effectful');
     const parallelKind =
       parallel?.operator === 'ParallelLoop'
         ? 'parallel for'

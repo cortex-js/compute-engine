@@ -1837,6 +1837,54 @@ export function listLowering(
     return v;
   };
 
+  // A lazy guard may read a freshly filled table if nothing can change
+  // it before the result is consumed. Check the callers too once all
+  // functions exist. Keep the read effectful for every optimization.
+  const guards = new Map<Instr, Expression>();
+  const checkGuards = (p: Program, effectful: (i: Instr) => boolean): void => {
+    if (guards.size === 0) return;
+    // Group effects by outer instruction. A later pass of the same loop
+    // can write even when the store precedes the read in the loop body.
+    const callers = new Map<string, Instr[]>();
+    const owner = new Map<Instr, string>();
+    const final = new Set<Instr>();
+    for (const f of p.functions) {
+      let last: Instr[] = [];
+      const collect = (i: Instr, group: Instr[]) => {
+        if (i.k === 'call') {
+          if (!callers.has(i.fn)) callers.set(i.fn, []);
+          callers.get(i.fn)!.push(i);
+        }
+        if (i.k === 'call' || effectful(i)) {
+          group.push(i);
+          owner.set(i, f.name);
+        }
+        for (const r of regionsOf(i))
+          for (const child of r.body) collect(child, group);
+      };
+      for (const i of f.body.body) {
+        const group: Instr[] = [];
+        collect(i, group);
+        if (group.length) last = group;
+      }
+      if (
+        last.length === 1 &&
+        (last[0].k !== 'call' || f.body.body.includes(last[0]))
+      )
+        final.add(last[0]);
+    }
+    const safe = (i: Instr, seen: Set<string>): boolean => {
+      const name = owner.get(i);
+      if (!name || !final.has(i) || seen.has(name)) return false;
+      if (name === p.entry) return true;
+      const calls = callers.get(name);
+      return !!calls && calls.every((c) => safe(c, new Set(seen).add(name)));
+    };
+    for (const [i, e] of guards)
+      if (owner.has(i) && !safe(i, new Set()))
+        decline(e, 'a lazy comprehension whose array may change after the read');
+  };
+
   /** `Comprehension(body, Element(i, L))`, and with a condition
    *  `Element(i, L, cond)`: a filter of `L` by `cond`, then a build of
    *  `body` over the elements kept. The interpreter's list is lazy, so an
@@ -1882,11 +1930,29 @@ export function listLowering(
         indexed(second!, cell(1), () => cx.value(body)!));
     } : body;
     let s = source(c.ops[1]);
-    const before = b.changes();
+    let before = b.changes();
     if (c.nops === 3) {
+      const start = b.impure.length;
       // The rows kept of a list of lists of run-time length are of the lane
       // `rows` (CE-1736).
       const kept = over(e, s, name, bind(c.ops[2]), true, c);
+      // Only the read and the filter itself (which can fail). Check
+      // membership in the emitted region, since a trial can be discarded.
+      const read = b.impure[start];
+      const filter = b.producers.get(kept);
+      if (
+        b.changes() === before + 1 &&
+        b.impure.length === start + 2 &&
+        read?.k === 'op' &&
+        read.op === 'arr.get.bool' &&
+        b.defs.get(read.args[0])?.op === 'arr.from.fillbool' &&
+        filter?.k === 'region' &&
+        filter.op === 'filter' &&
+        filter.regions[0].body.includes(read)
+      ) {
+        guards.set(read, e);
+        before++;
+      }
       const lane = cx.rowsElements.get(kept);
       s =
         lane === undefined ? listSource(kept) : rowsOf(e, kept, lane).source();
@@ -4933,6 +4999,7 @@ export function listLowering(
     collection,
     setFrom,
     checkSets,
+    checkGuards,
     literals,
     reduceBy,
     source,

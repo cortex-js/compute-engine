@@ -372,6 +372,8 @@ export const JS: Syntax = deepFreeze({
     // of the storage; at an index on the real lane (`.r`), one that is not
     // an integer names no cell or byte (`c.length + i` of a fraction can
     // round to an integer).
+    'arr.get.bool': '_SYS.arrays.readBoolean($0, $1)',
+    'arr.set.bool': '_SYS.arrays.storeBoolean($0, $1, $2)',
     'arr.get.boxed': '_SYS.arrays.readInteger($0, $1)',
     'arr.set.boxed': '_SYS.arrays.storeInteger($0, $1, $2)',
     'arr.get': '(+$0._cells[$1 > 0 ? $1 - 1 : $0._cells.length + $1])',
@@ -415,6 +417,7 @@ export const JS: Syntax = deepFreeze({
     'arr.from.list': '_SYS.arrays.make[$1]($0)',
     'arr.from.copy': '_SYS.arrays.make[$1]($0)',
     'arr.from.fill': '_SYS.arrays.make[$2]($0, $1)',
+    'arr.from.fillbool': '_SYS.arrays.make[$2]($0, $1)',
     'arr.from.fillrec': '_SYS.arrays.make[$2]($0, $1)',
     // A variable of the engine around a call of the host (`operators.ts`).
     'state.stage': '_SYS.state.stage($0, $1)',
@@ -1145,7 +1148,20 @@ export function runtimeOf(
       value: Object.freeze({
         refs: Object.freeze([...arrays.refs]),
         // A host that kept the array at creation can replace a cell with
-        // an unevaluated integer expression. It has no numeric value here.
+        // an unevaluated expression. Only concrete values can be read.
+        readBoolean(a: ArrayInterface, i: number) {
+          const x = a._read(i);
+          if (isSymbol(x, 'True')) return true;
+          if (isSymbol(x, 'False')) return false;
+          if (isSymbol(x, 'Missing')) return undefined;
+          throw new TypeError('Expected a boolean cell.');
+        },
+        storeBoolean(a: ArrayInterface, i: number, x: boolean) {
+          if (typeof x !== 'boolean') throw new TypeError('Expected a boolean.');
+          const error = a._store(i, x ? ce.True : ce.False);
+          if (error !== undefined) throw new Error(error.toString());
+          return x;
+        },
         readInteger(a: ArrayInterface, i: number) {
           const x = a._read(i);
           if (!isNumber(x))
@@ -1507,14 +1523,14 @@ function arrayMaker(
   // The operands are canonical values: `_fn()` makes the source with no
   // canonicalization, which took most of the time of a small construction.
   return (x, n) => {
+    if (m.value?.lane === 'boolean' && typeof x !== 'boolean')
+      throw new TypeError('Expected a boolean fill value.');
     const source =
       m.source === 'copy'
         ? (x as Expression)
         : m.source === 'fill'
           ? ce._fn('Repeat', [
-              m.value!.lane === 'record'
-                ? boxValue(ce, m.value!, undefined, x)
-                : ce.number(x as number),
+              boxValue(ce, m.value!, undefined, x),
               ce.number(n as number),
             ])
           : ce._fn(
