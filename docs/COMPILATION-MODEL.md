@@ -5419,6 +5419,19 @@ For example, `indexOf(votes, max(votes))` finds the first class tied
 for the most votes. A search that would equate an exact fraction with
 its rounded approximation still declines.
 
+In default JavaScript, `IndexOf(xs, t)` can also search through two
+function parameters supplied as a literal numeric list and a literal
+number. Each number must compare equal to its conversion to a JavaScript
+number. Each call that shares the function body must supply such literals.
+A recursive call before the search can prevent the proof. A declaration
+such as `list<real>` alone leaves the precision unknown. This extension
+does not apply to `Contains` or `Element`.
+
+The compiler also checks literals in direct searches and in mapped
+rows. For example, a search with folding disabled for 0.54 in a list containing
+0.54000000000000000001 must decline if the interpreter distinguishes
+them. The same issue arises for integers beyond the safe integer range.
+
 A tuple is a value, not a collection (`docs/TYPE-SYSTEM.md`), and compiled
 code reads it as the interpreter does. `At`, `First`, `Second`, `Third`,
 `Last` and the member reads read a component, an element-wise function maps

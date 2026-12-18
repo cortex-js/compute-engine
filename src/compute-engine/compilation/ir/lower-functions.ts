@@ -1432,6 +1432,7 @@ type UserFunction = {
    *  (CE-1652, step 5). */
   paramsListed: Listed[];
   precision: Binding['precision'][];
+  search: Binding['search'][];
   /** At each parameter that holds a proven real (`realAt()`), its value
    *  in `Lowering.realParams` (CE-2104). */
   real: (V | undefined)[];
@@ -2914,6 +2915,15 @@ export function functionLowering(
         const definition = (isFunction(p, 'Typed') ? p.ops[0] : p)
           .valueDefinition;
         binding.parameter = definition;
+        const arg = e.ops[i];
+        if (
+          definition && arg &&
+          (type(v).lane === 'real' || type(v).lane === 'integer') &&
+          (type(v).shape.length === 0 ? isNumber(arg) :
+            type(v).shape.length === 1 && !cx.tuples.has(v) &&
+            isFunction(arg, 'List') && cx.isLibrary(arg))
+        )
+          binding.search = { argument: arg, used: false };
         if (
           definition &&
           type(v).lane === 'integer' &&
@@ -2931,6 +2941,7 @@ export function functionLowering(
       own: (ir.lifted = ir.body.params.length),
       paramsListed,
       precision: own.map(([, binding]) => binding.precision),
+      search: own.map(([, binding]) => binding.search),
       real,
       result,
       record: record || params.some((p) => p.lane === 'record'),
@@ -4211,6 +4222,14 @@ export function functionLowering(
     const listArgs = listPositions(e.ops);
     const args = ops.flatMap((op, i) => {
       const p = fn.params[i];
+      // Check all calls, even those mapped over an earlier argument.
+      // A recursive call can precede the search that needs the proof.
+      const search = fn.search[i];
+      if (search && search.argument !== op) {
+        if (search.used && !lists.searchLiteral(op, p.shape.length === 1))
+          decline(op, 'a call without literal double arguments for a numeric search');
+        if (!search.used) search.argument = undefined;
+      }
       values.push(
         early?.[i] ??
           argument(

@@ -2876,6 +2876,14 @@ interpreter's value for every length, also 0:
   fixed-length list for `Any`, `All`, `Contains` and `Element`. `IndexOf` needs
   the first matching index and still declines. The interval mode declines these
   searches.
+  On default JavaScript, `IndexOf` can use the literal arguments of two
+  parameters. `searchProof()` checks the binding and each number's round
+  trip through a double. A later call to the same specialization rechecks
+  that proof before mapping arguments. An earlier recursive call with
+  different arguments invalidates the pending proof. The checks on
+  direct literals and mapped elements also cover integer searches, where
+  two distinct large values can round to the same number.
+
 - `Contains(L, v)`, `IndexOf(L, v)` and `Element(v, L)` of a list of lists of
   real numbers and a list `v`, and `Unique(L)` of a list of lists (CE-646), are
   the searches above with a row for an element: a row is the same as `v` when it

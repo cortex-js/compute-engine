@@ -1933,6 +1933,9 @@ export function listLowering(
     return isSymbol(p) && isSymbol(param(b.op2), p.symbol) ? f : undefined;
   };
 
+  const productEffect =
+    'a `Comprehension` of several clauses with an effect (the interpreter evaluates a list once for each element of the clauses before it, and its elements lazily)';
+
   /** `Comprehension(body, Element(i, L))`, and with a condition
    *  `Element(i, L, cond)`: a filter of `L` by `cond`, then a build of
    *  `body` over the elements kept. The interpreter's list is lazy, so an
@@ -1942,8 +1945,9 @@ export function listLowering(
     // comprehension. We compute each clause's range only once.
     for (const clause of e.ops.slice(1)) {
       if (!isFunction(clause, 'Element') || clause.nops < 2) continue;
-      if (!cx.canReuseValue(clause.ops[1]))
-        decline(clause.ops[1], 'a comprehension source or range bound with an effect');
+      if (cx.canReuseValue(clause.ops[1])) continue;
+      if (e.nops > 2) decline(e, productEffect);
+      decline(clause.ops[1], 'a comprehension source or range bound with an effect');
     }
     const eager = e === setSource;
     const c = e.ops[1];
@@ -2148,10 +2152,7 @@ export function listLowering(
     );
     prefix?.(column!, v);
     if (b.changes() > before)
-      decline(
-        e,
-        'a `Comprehension` of several clauses with an effect (the interpreter evaluates a list once for each element of the clauses before it, and its elements lazily)'
-      );
+      decline(e, productEffect);
     return v;
   };
 
@@ -2711,16 +2712,56 @@ export function listLowering(
         ? x.isConstant !== true && x.value === undefined
         : allowHeld && heldElements.get(binding.v) === true;
     }
-    if (isNumber(x)) return x.isExact !== true || x.type.matches('integer');
+    if (isNumber(x))
+      return (x.isExact !== true || x.type.matches('integer')) &&
+        (!checks || roundTrips(x));
     return (
       isFunction(x, 'List') &&
       x.ops.every((y) => compareAsDoubles(y, allowHeld))
     );
   };
   const exactDoubles = (x: Expression) => compareAsDoubles(x, true);
-  // Flat searches admit inputs and literals only. A parameter can hold
-  // an exact value even when declared real.
+  // A real parameter may hold an exact rational or a decimal with
+  // more digits than its double. Check that each literal round-trips.
+  const roundTrips = (x: Expression) =>
+    isNumber(x) && x.im === 0 && x.isSame(x.engine.number(x.re));
+  const searchLiteral = (x: Expression, list: boolean): boolean => {
+    if (list)
+      return literalList(cx, x) && x.ops.every((v) => searchLiteral(v, false));
+    return isNumber(x) && Number.isFinite(x.re) && x.im === 0 &&
+      (x.isExact !== true || Number.isSafeInteger(x.re)) &&
+      roundTrips(x);
+  };
+  // The integer shortcut and ordinary literal checks must not turn
+  // two distinct literals into one number either.
+  const checkSearchLiterals = (e: Fn, xs: Expression[]) => {
+    const check = (x: Expression): void => {
+      if (literalList(cx, x)) x.ops.forEach(check);
+      else if (isSymbol(x)) {
+        const v = bindingOf(x.symbol)?.v;
+        if (v !== undefined && heldElements.get(v) === false)
+          decline(e, 'a mapped search of a value the interpreter may hold exactly');
+      } else if (isNumber(x) && !roundTrips(x))
+        decline(e, 'a numeric search of a value the interpreter may hold exactly');
+    };
+    if (checks) xs.forEach(check);
+  };
   const doubles = (x: Expression) => compareAsDoubles(x, false);
+  const searchProof = (x: Expression, list: boolean) => {
+    if (!isSymbol(x) || !x.valueDefinition) return undefined;
+    const binding = bindingOf(x.symbol);
+    const proof = binding?.search;
+    if (!proof?.argument || binding?.parameter !== x.valueDefinition ||
+      !searchLiteral(proof.argument, list)) return undefined;
+    return proof;
+  };
+  const literalSearch = (l: Expression, needle: Expression) => {
+    const list = searchProof(l, true);
+    const value = searchProof(needle, false);
+    if (!list || !value) return false;
+    list.used = value.used = true;
+    return true;
+  };
 
   /** The value of `x` is a list whose elements are lists of numbers. */
   const listOfLists = (x: Expression): boolean =>
@@ -2800,6 +2841,7 @@ export function listLowering(
    *  holds (`exactDoubles()`); a decline otherwise. */
   const heldRows = (e: Fn, l: Expression, needle?: Expression): void => {
     const xs = needle === undefined ? [l] : [l, needle];
+    checkSearchLiterals(e, xs);
     if (!xs.every(heldList))
       decline(
         e,
@@ -2957,6 +2999,7 @@ export function listLowering(
           b.constant(false, 'boolean')
         );
     }
+    checkSearchLiterals(e, [l, needle]);
     // A local list can be typed `list<number>` even when every element
     // is an integer. Check the compiled list and needle in that case.
     // Min and Max of integers use a real result for NaN on an empty list.
@@ -2965,7 +3008,8 @@ export function listLowering(
       (local !== undefined && distinct.has(local) && type(local).lane === 'integer');
     const needsProof =
       !(integerList && needle.type.matches('integer')) &&
-      !(doubles(l) && doubles(needle));
+      !(doubles(l) && doubles(needle)) &&
+      !(e.operator === 'IndexOf' && literalSearch(l, needle));
     if (
       needsProof &&
       ((!integerList && !(checks && l.type.matches('list<number>'))) ||
@@ -4446,6 +4490,7 @@ export function listLowering(
    *  exact values, so the operands are those of `search()`. */
   const sequence = (e: Fn): V => {
     const [l, p] = e.ops;
+    checkSearchLiterals(e, [l, p]);
     const integers =
       l.type.matches('list<integer>') && p.type.matches('list<integer>');
     if (!integers && !(doubles(l) && doubles(p)))
@@ -5202,6 +5247,7 @@ export function listLowering(
     mask,
     over,
     comprehension,
+    searchLiteral,
     parallelComprehension,
     join,
     rowsLiteral,

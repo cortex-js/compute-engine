@@ -161,7 +161,7 @@ sequence. In both folding modes the nodes and weights matched the
 interpreter. The n-node rules integrated all monomials through degree
 2n − 1 on [−1, 1]. At n = 10 the maximum moment error was 4.44 × 10⁻¹⁶.
 
-### Cumulative results
+### Cumulative results through 7a34fb8e5
 
 The final run started at load 6.23/5.93/5.96. All 26 programs had the
 same results and logs as the baseline, including the known chemistry
@@ -188,3 +188,53 @@ leaf counts are 310 and 299. There are 213 suffixes, 33 shared. The
 function value group fell to 27 calls in 12 programs. The leading
 boxed value group still covers 74 calls in 14 programs. Pattern fields,
 dynamic keys and different arm types remain at 13, 12 and 11 calls.
+
+## Numeric search in barycentric interpolation
+
+At 7a34fb8e5 the closed call in `interpolation-quadrature` declined
+at `indexOf(xs, t)`. Selection 356 had argument hash
+`c33dae5e705dad3b5a22f503ff0c525dc8f8d5c123721d663bca2771d032b432`.
+All 17 nodes and the search value survive conversion to double. The
+compiler checks both arguments on each call that shares the body.
+The declarations alone do not prove that equality survives rounding.
+There is no typed gain.
+
+At t = 0.54 the interpreter returned 0.1690787968703381. With folding
+on and off, JavaScript returned 0.16907879687033814. Evaluating the
+Lagrange basis for the Runge function at 27/50 with exact arithmetic
+gave 342547801694830590089513/2025965455370025634765625. The tests
+also cover exact hits at 0.5, 0 and −1. Separately, direct and mapped
+searches could confuse 0.54000000000000000001 with 0.54 or 2⁵³ + 1
+with 2⁵³. Searches that lose those distinctions now decline.
+
+### Paired results against 785605e73
+
+The locked replay started at load 24.77/16.20/9.17. It compared the
+same selections on both sides, including the 18 first calls listed
+above and the first invocation of each excluded check helper. All 789
+ordinals, argument hashes, signatures and callee sets matched.
+Only the invocation count of `channel` varied, from 1,837 to 1,910.
+The 26 results and logs agreed. Both automatic runs passed 1,595
+checks. Both instrumented runs passed 1,594 with the same chemistry
+failure (CE-3226).
+
+The only change among 733 application calls was `barycentric`, which
+compiled and matched. This brings closed successes from 235 to 236
+and declines from 498 to 497. Across all eight gains there are now
+216 automatic matches, 14 skips and the same six flags. Typed
+successes stayed at 111.
+
+Excluding self calls, the 281 selected links and 332 links across all
+invocations were unchanged. The counts of declines with no declining
+callee fell to 309 and 298. Of 213 diagnostic suffixes, 33 were
+shared across applications. Boxed values still lead with 74 calls
+in 14 programs, followed by function values with 27 in 12.
+
+### Graph constructor probe
+
+On three vertices and the edges (1, 2) and (2, 3), `simpleGraph`
+lost the integer type of each endpoint on entry to the function. In
+a separate probe preserving the integer type let `Edge` compile.
+The next decline was the `list<Edge>` argument of `Graph`. The
+matching programs have further obstacles in recursive augmentation
+and `SetFrom` of pairs. None is included in the counts above.

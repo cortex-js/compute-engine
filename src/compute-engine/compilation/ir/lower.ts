@@ -4535,61 +4535,8 @@ function lowerOnce(
           e
         );
       }
-      case 'Map': {
-        if (e.nops > 2) return lists.mapLists(e);
-        if (e.nops !== 2) decline(e, '`Map` with no list');
-        // The only callback on array rows is a terminal snapshot. Its
-        // ListFrom reads this row alone and checkGuards rules out later
-        // effects, including in a caller.
-        const [fn, xs] = e.ops;
-        const table = arrays.table(xs);
-        if (table !== undefined && isFunction(fn, 'Function') && fn.nops === 2) {
-          const [body, param] = fn.ops;
-          const read =
-            isFunction(body, 'Block') && body.nops === 1 ? body.ops[0] : body;
-          if (
-            isSymbol(param) &&
-            isFunction(read, 'ListFrom') &&
-            read.nops === 1 &&
-            isSymbol(read.ops[0], param.symbol) &&
-            param.valueDefinition !== undefined &&
-            read.ops[0].valueDefinition === param.valueDefinition &&
-            isLibrary(e) &&
-            isLibrary(fn) &&
-            isLibrary(read) &&
-            fn.isValid &&
-            read.type.type !== 'error'
-          )
-            return lists.snapshot(e, table, (row) => arrays.listFrom(e, row));
-        }
-        const callback = isSymbol(fn)
-          ? resolveCallback(fn, fn.symbol, 1)
-          : undefined;
-        if (callback) {
-          // Evaluate the list in the caller. The callback sees only its
-          // own parameter and the same constants as in a direct call.
-          const f = callback.literal;
-          const p = f.ops[1];
-          if (
-            !isSymbol(p) || !f.op1.isPure || !f.isValid ||
-            f.type.type === 'error' || !isLibrary(f)
-          )
-            decline(e, 'an impure or invalid function parameter in Map');
-          const s = lists.source(moved(xs));
-          const element = (x: V) => {
-            if (type(x).shape.length !== 0 || !isSubLane(type(x).lane, 'real'))
-              decline(e, 'a mapped function parameter requires numeric elements');
-            return withFrame(true, (frame) => {
-              frame.names.set(p.symbol, { v: x, role: 'index' });
-              return value(moved(f.op1))!;
-            }, true);
-          };
-          const result = lists.over(e, s, '', element, false, f);
-          mappedLists.add(result);
-          return result;
-        }
-        return lists.build(e, xs, fn, false);
-      }
+      case 'Map':
+        return mapCall(e);
       case 'Sort': {
         // Only numeric Sort can discard the canonical order of a real set.
         // Resolve a pipeline with the usual scope and stage rules.
@@ -5502,6 +5449,63 @@ function lowerOnce(
     if (options.vars?.includes(x.symbol) || CONSTANTS.has(x.symbol)) return;
     const v = own(x);
     return v !== undefined && isNumber(v) ? v : undefined;
+  };
+
+  // Keep the callback locals off the recursive path of every operand.
+  const mapCall = (e: Fn): V => {
+    if (e.nops > 2) return lists.mapLists(e);
+    if (e.nops !== 2) decline(e, '`Map` with no list');
+    // The only callback on array rows is a terminal snapshot. Its
+    // ListFrom reads this row alone and checkGuards rules out later
+    // effects, including in a caller.
+    const [fn, xs] = e.ops;
+    const table = arrays.table(xs);
+    if (table !== undefined && isFunction(fn, 'Function') && fn.nops === 2) {
+      const [body, param] = fn.ops;
+      const read =
+        isFunction(body, 'Block') && body.nops === 1 ? body.ops[0] : body;
+      if (
+        isSymbol(param) &&
+        isFunction(read, 'ListFrom') &&
+        read.nops === 1 &&
+        isSymbol(read.ops[0], param.symbol) &&
+        param.valueDefinition !== undefined &&
+        read.ops[0].valueDefinition === param.valueDefinition &&
+        isLibrary(e) &&
+        isLibrary(fn) &&
+        isLibrary(read) &&
+        fn.isValid &&
+        read.type.type !== 'error'
+      )
+        return lists.snapshot(e, table, (row) => arrays.listFrom(e, row));
+    }
+    const callback = isSymbol(fn)
+      ? resolveCallback(fn, fn.symbol, 1)
+      : undefined;
+    if (callback) {
+      // Evaluate the list in the caller. The callback sees only its
+      // own parameter and the same constants as in a direct call.
+      const f = callback.literal;
+      const p = f.ops[1];
+      if (
+        !isSymbol(p) || !f.op1.isPure || !f.isValid ||
+        f.type.type === 'error' || !isLibrary(f)
+      )
+        decline(e, 'an impure or invalid function parameter in Map');
+      const s = lists.source(moved(xs));
+      const element = (x: V) => {
+        if (type(x).shape.length !== 0 || !isSubLane(type(x).lane, 'real'))
+          decline(e, 'a mapped function parameter requires numeric elements');
+        return withFrame(true, (frame) => {
+          frame.names.set(p.symbol, { v: x, role: 'index' });
+          return value(moved(f.op1))!;
+        }, true);
+      };
+      const result = lists.over(e, s, '', element, false, f);
+      mappedLists.add(result);
+      return result;
+    }
+    return lists.build(e, xs, fn, false);
   };
 
   /** A product. With a rational constant `p/q` whose denominator is not a

@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript can compile `IndexOf` in a numeric helper called with
+  literals.** The list and search value must survive conversion to
+  JavaScript numbers. This covers the Epsil barycentric interpolator.
+
 - **A local JavaScript helper can read numeric parameters of its
   enclosing function.** The compiler also accepts a known callback
   parameter in `Map` over numbers. These changes cover the American and
