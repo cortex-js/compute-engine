@@ -659,6 +659,35 @@ export function joinCharacters(
 }
 
 /**
+ * Whether a join of the strings `ops` forms one character from the end of an
+ * operand and the start of the next: `"a"` and U+0301 "b" give two
+ * characters where the operands have three. The count of the join is then not
+ * the sum of the counts of its operands. An operand whose text is not known
+ * without an evaluation of a view (`Take(s, 2)`) is not examined.
+ */
+function joinGroupsCharacters(ops: ReadonlyArray<Expression>): boolean {
+  let before: string | undefined;
+  for (const op of ops) {
+    const value = isSymbol(op) ? op.value : eagerViewSource(op);
+    const text =
+      isString(value) || isCharacter(value) ? value.string : undefined;
+    if (text === '') continue;
+    if (before !== undefined && text !== undefined) {
+      // Below U+0300 only a carriage return and a line feed form one
+      // character together.
+      const last = before.charCodeAt(before.length - 1);
+      const first = text.charCodeAt(0);
+      if (last >= 0x300 || first >= 0x300 || (last === 13 && first === 10)) {
+        const count = (s: string) => smallCount(op.engine.string(s)) ?? 0;
+        if (count(before + text) !== count(before) + count(text)) return true;
+      }
+    }
+    before = text;
+  }
+  return false;
+}
+
+/**
  * The count of a view that reorders the elements of its source `src`
  * (`Reverse`, `RotateLeft`, `RotateRight`), with `reorder` the order that the
  * view gives to the characters of a string.
@@ -672,18 +701,19 @@ export function joinCharacters(
  * It does not return the count of the reordered string: the walk of the view
  * gives one element for each character of the source, and the evaluation of
  * the view (`evaluateStringPreservingCollection`) compares the two counts.
- * A source that can be a string but is not a string literal or a symbol that
- * holds one gives `undefined`. The count of a source that cannot be a string
- * is read with {@link viewSourceCount}.
+ * A source that can be a string but is not a string literal, a symbol that
+ * holds one or an eager application whose value is one
+ * ({@link eagerViewSource}) gives `undefined`. The count of a source that
+ * cannot be a string is read with {@link viewSourceCount}.
  */
 function countOfReorderedSource(
   src: Expression,
   reorder: (chars: string[]) => string[]
 ): number | bigint | undefined {
   if (src.type.isDisjointFrom('string')) return viewSourceCount(src);
-  // The value of a symbol is read, but an application is not evaluated: a
-  // count is read without an evaluation (`RandomShuffle` would draw).
-  const value = isSymbol(src) ? src.value : undefined;
+  // The value of a symbol is read. An eager application (`Sort("cab")`) is
+  // evaluated when it is pure: `RandomShuffle` would draw.
+  const value = isSymbol(src) ? src.value : eagerViewSource(src);
   const text = isString(src) ? src : isString(value) ? value : undefined;
   if (text === undefined) return isTextAtom(src) ? undefined : src.count;
   // Printable ASCII, tab and line feed: each character is a character of its
@@ -4804,7 +4834,9 @@ function mapSource(xs: Expression): Expression {
  * The operand is evaluated only when all of these are true:
  * - its operator is a library operator, not a user function;
  * - it is pure, so the evaluation consumes no random draw;
- * - none of its own operands is an unevaluated function application.
+ * - none of its own operands is an unevaluated function application, other
+ *   than a string operator that meets these requirements too
+ *   (`Sort(Unique("cab"))`).
  *
  * The last two requirements bound the cost. A recursive list builder
  * (`F(n) = Join([n], F(n + 1))`, or `Join([n], Sort(F(n + 1)))`) would
@@ -4812,12 +4844,22 @@ function mapSource(xs: Expression): Expression {
  * facet is read, which is exponential in the depth of the recursion.
  */
 function eagerViewSource(xs: Expression): Expression {
-  if (xs.isCollection || !isFunction(xs)) return xs;
-  const def = xs.operatorDefinition;
-  if (def === undefined || def.isUserFunctionDefinition) return xs;
-  if (!xs.isPure) return xs;
-  if (xs.ops.some((op) => isFunction(op) && !op.isCollection)) return xs;
+  if (xs.isCollection || !isEagerViewSource(xs)) return xs;
   return mapSource(xs);
+}
+
+/** Whether `eagerViewSource()` evaluates `xs`, which is not a collection. */
+function isEagerViewSource(xs: Expression): boolean {
+  if (!isFunction(xs)) return false;
+  const def = xs.operatorDefinition;
+  if (def === undefined || def.isUserFunctionDefinition) return false;
+  if (!xs.isPure) return false;
+  return xs.ops.every(
+    (op) =>
+      !isFunction(op) ||
+      op.isCollection ||
+      (op.type.matches('string') && isEagerViewSource(op))
+  );
 }
 
 /**
@@ -5299,16 +5341,11 @@ function countOfSource(xs: Expression): number | undefined {
 /**
  * The count of the source `xs` of a view whose count follows the count of
  * its source (`Reverse`, `RotateLeft`, `RotateRight`, `Rest`, `Most`,
- * `Take`, `Drop`): the count of `xs`, or, when `xs` has none and cannot be a
- * string, the count of the value of an eager source
- * ({@link eagerViewSource}). A `count` that is not a safe integer (a
- * `bigint`) is returned as it is.
- *
- * A source that can be a string is not evaluated: an unevaluated string
- * source (`Sort("cab")`) gives no element by position, so with a count the
- * walk of a view over the view (`Reverse(Take(Sort("cab"), 2))`) read no
- * element and gave an empty result. The evaluation of the view reads the
- * string instead.
+ * `Take`, `Drop`): the count of `xs`, or, when `xs` has none, the count of
+ * the value of an eager source ({@link eagerViewSource}), which can be a
+ * string (`Sort("cab")`). A `count` that is not a safe integer (a `bigint`)
+ * is returned as it is. A `Take` or a `Drop` with a negative count reads only
+ * the count of `xs` itself (`negativeCountWindow()`).
  *
  * The source of a view is not evaluated when the view is an operand of a
  * lazy view: in `Map(f, Reverse(Characters("abc")))`, `Characters("abc")`
@@ -5319,7 +5356,7 @@ function countOfSource(xs: Expression): number | undefined {
  */
 function viewSourceCount(xs: Expression): number | bigint | undefined {
   const count = xs.count;
-  if (count !== undefined || !xs.type.isDisjointFrom('string')) return count;
+  if (count !== undefined) return count;
   return smallCount(eagerViewSource(xs));
 }
 
@@ -13678,8 +13715,10 @@ function* joinAtSteps(
   });
   const single = (op: Expression): boolean =>
     isAtomicJoinOperand(op) || settled.has(op);
+  // The count of the `count` handler: an eager operand (`Sort("cab")`) has a
+  // count once it is evaluated (`countOfSource()`).
   const countOf = (op: Expression): number | undefined =>
-    single(op) ? 1 : smallCount(op);
+    single(op) ? 1 : countOfSource(op);
 
   // A set-kind result has to be indexed through the DEDUPLICATED
   // enumeration, and a keyed one through the MERGED entries, so that
@@ -13718,7 +13757,7 @@ function* joinAtSteps(
     // hold, so the element is in this part. `smallCount()` reads such a
     // count as not known, and `First(Join(Permutations(Range(1, 25)),
     // [1]))` was `Missing`.
-    const exact = single(op) ? 1 : op.count;
+    const exact = single(op) ? 1 : viewSourceCount(op);
     const count =
       typeof exact === 'bigint' ||
       (typeof exact === 'number' &&
@@ -13734,11 +13773,11 @@ function* joinAtSteps(
           ? op.at(index)
           : yield* atSteps(op, index, route);
       // An application with no collection handlers whose type is a list
-      // (a broadcast `L + P`, `PointList(A, B)`) is not an indexed
-      // collection before it is evaluated, but it reads its elements by
-      // position, without evaluation when it can (`at()` in
+      // (a broadcast `L + P`, `PointList(A, B)`) or a string (`Sort("cab")`)
+      // is not an indexed collection before it is evaluated, but it reads
+      // its elements by position, without evaluation when it can (`at()` in
       // `boxed-function.ts`).
-      if (op.type.matches('list<any>')) {
+      if (op.type.matches('list<any>') || op.type.matches('string')) {
         const element =
           route === undefined ? op.at(index) : yield* atSteps(op, index, route);
         if (element !== undefined) return element;
@@ -13878,6 +13917,8 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
       }
       total += count;
     }
+    if (expr.type.matches('string') && joinGroupsCharacters(expr.ops))
+      return undefined;
     // A set-kind result counts DISTINCT elements and a keyed one counts
     // distinct KEYS: the operands may repeat each other
     // (`Join(Set(1, 2), Set(2, 3))` concatenates 4 elements but IS a
@@ -18953,7 +18994,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         index: number | string
       ): undefined | Expression => {
         if (typeof index !== 'number' || !isFunction(expr)) return undefined;
-        const count = smallCount(expr.op1);
+        // The count of the `count` handler.
+        const count = countOfSource(expr.op1);
         if (count === undefined) return undefined;
         // A set-kind result is indexed through the DEDUPLICATED enumeration
         // and a keyed one through the MERGED entries, so that `at`, `each` and
@@ -20686,12 +20728,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // Iterate) — required for the generic materializer, which keeps the
         // lazy form when emptiness is indeterminate.
         if (xs.isEmptyCollection === false && n >= 1) return false;
+        // Before the count, which can evaluate an eager source.
+        if (n === 0) return true;
         // The count can be a `bigint` (a finite count that is not a safe
         // integer): it is only compared here, never used in arithmetic.
-        const count = xs.count;
+        const count = viewSourceCount(xs);
         if (count === undefined) return undefined;
         if (!Number.isFinite(n)) return false;
-        return n === 0 || count === 0;
+        return count === 0;
       },
       isFinite: (expr) => {
         if (!isFunction(expr)) return undefined;
@@ -33705,10 +33749,10 @@ function restCells(expr: Expression, route: CallbackRoute): ElementSteps {
       if (value === undefined) {
         // A first read that finds nothing, in an eager source with no count
         // that is not evaluated yet and gives no first element either, is a
-        // read the source cannot answer (`Rest(Sort("cab"))`): the walk
-        // misses its elements (see `enumerableFromSmallSource()`). A lazy
-        // source (an operator with an `iterator` handler) answers its reads
-        // by position.
+        // read the source cannot answer (`Rest(Sort(s))` with no value for
+        // `s`): the walk misses its elements (see
+        // `enumerableFromSmallSource()`). A lazy source (an operator with an
+        // `iterator` handler) answers its reads by position.
         if (
           index === 2 &&
           count === undefined &&

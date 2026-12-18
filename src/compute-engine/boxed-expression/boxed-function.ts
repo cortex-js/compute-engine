@@ -9587,8 +9587,12 @@ export class BoxedFunction
     // paying an evaluation for a `dictionary`/`record`-typed application
     // would buy a guaranteed `undefined`, violating the "a non-indexable
     // application must not pay an evaluation" gate above. A point is read
-    // by position too (its components), though no function maps over it.
-    if (!typeCouldBePositional(this.type.type)) return undefined;
+    // by position too (its components), though no function maps over it. So
+    // is a string (its characters): `each()` walks `Sort("cab")` through its
+    // evaluation, and a view that reads its source by position
+    // (`Reverse(Sort("cab"))`) must find the same characters.
+    if (!typeCouldBePositional(this.type.type) && !this.type.matches('string'))
+      return undefined;
     // Draw-free rather than pure (item-169 ruling, 2026-08-12): a BROADCAST
     // whose impurity is confined to scalar (lifted) operands evaluates to a
     // structural distribute with the impure calls left unevaluated —
@@ -24787,12 +24791,12 @@ function evaluateStringPreservingCollection(
       ? expr.isEnumerableCollection === true
       : count !== undefined && Number.isFinite(count));
   // An enumerable or finite operand is walkable only when it states its
-  // count too. A finite view with no count over an eager source that is not
-  // evaluated yet (`Take(Sort("cab"), 2)`) reads no element of that source
-  // by position, and its walk can end at once without noting a missed
-  // element. A view with no count over a string whose characters are
-  // grouped again (`Take(Reverse(U+0301 "ab"), 2)`) walks the characters of
-  // its source, where its value is read from the value of the source.
+  // count too. A finite view with no count over an eager source that draws
+  // (`Take(RandomShuffle("cab"), 2)`) reads no element of that source by
+  // position, and its walk can end at once without noting a missed element.
+  // A view with no count over a string whose characters are grouped again
+  // (`Take(Reverse(U+0301 "ab"), 2)`) walks the characters of its source,
+  // where its value is read from the value of the source.
   const isWalkableNow = (op: Expression) =>
     isString(op) ||
     ((op.isEnumerableCollection === true || op.isFiniteCollection === true) &&
@@ -24837,13 +24841,13 @@ function evaluateStringPreservingCollection(
     return undefined;
 
   // A walk that misses elements declines: the view reads a source that is
-  // not a string value yet (`Reverse(Sort("cab"))`, `Take(Unique("cab"), 2)`),
-  // whose eager operator answers no element read before it is evaluated, so
-  // the joined characters would be `""`. The walk says so
-  // (`noteIncompleteWalk()`), or it gives fewer elements than the count of
-  // the node. The walk gives the characters before they are joined, one per
-  // element of the count. The evaluation then evaluates the operands and
-  // joins the view over their values (step 3).
+  // not a string value yet and whose eager operator answers no element read
+  // before it is evaluated (an operator that draws, such as `RandomShuffle`,
+  // see `_materializedAt()`), so the joined characters would be `""`. The
+  // walk says so (`noteIncompleteWalk()`), or it gives fewer elements than
+  // the count of the node. The walk gives the characters before they are
+  // joined, one per element of the count. The evaluation then evaluates the
+  // operands and joins the view over their values (step 3).
   const parts = unlessWalkMissedElements(() => {
     const parts: string[] = [];
     for (const c of expr.each()) {

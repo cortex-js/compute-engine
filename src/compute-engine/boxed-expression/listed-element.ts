@@ -22,6 +22,7 @@ import {
   isTransitivelyPure,
   repeatsWithoutEffect,
 } from './transitive-purity.js';
+import { incompleteWalkCount } from './incomplete-walks.js';
 import { beginStoreGuard } from './store-guard.js';
 import {
   beginObjectDeps,
@@ -318,9 +319,10 @@ export function listingCountUpperBound(
  * elements cannot be computed, when it is neither indexed nor a set (a
  * keyed view), when it is a held conditional (`Which`, `If`: a
  * restricted collection, not a view), when its elements would use more
- * than the rest of the budget, or when the walk throws. Two exceptions of
- * the walk are thrown again: a cancellation other than an iteration limit,
- * and the exception of a debugger hook (`isDebugHookFailure()`).
+ * than the rest of the budget, when the walk misses elements
+ * (`incomplete-walks.ts`), or when the walk throws. Two exceptions of the
+ * walk are thrown again: a cancellation other than an iteration limit, and
+ * the exception of a debugger hook (`isDebugHookFailure()`).
  *
  * With `admitKeyed`, a keyed view (a view typed as a dictionary or a record,
  * such as a `Filter` of a dictionary, or a `Join` or an `Append` that adopts
@@ -382,7 +384,13 @@ export function listedElement(
       reserved = bound;
       budget.used += bound;
     }
+    // A walk that missed elements (`incomplete-walks.ts`) does not list `x`:
+    // `Map(f, Most(xs))` over a source `xs` that cannot be read by position
+    // yields nothing, and its value is not `[]`. Only the steps of the walk
+    // of `x` are measured: a child that stays a view keeps its place.
+    let walks = incompleteWalkCount();
     for (const y of x.each()) {
+      if (incompleteWalkCount() !== walks) return x;
       if (reserved === undefined) {
         if (budget.used >= budget.max) return x;
         budget.used += 1;
@@ -390,7 +398,9 @@ export function listedElement(
       elements.push(
         listedElement(ce, y, budget, allowImpure && reserved !== undefined)
       );
+      walks = incompleteWalkCount();
     }
+    if (incompleteWalkCount() !== walks) return x;
   } catch (e) {
     if (
       e instanceof CancellationError &&

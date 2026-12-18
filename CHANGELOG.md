@@ -11,6 +11,21 @@
 
 ### Resolved Issues
 
+- **`map` over the reversed sorted characters of a string gives its
+  characters** (CE-3293). In Epsil, `map(c => c, reverse(sort("cab")))` gave
+  `[]` and now gives `["c", "b", "a"]`. The same holds for `take`, `drop`,
+  `rest`, `most`, `rotateLeft` and `rotateRight` of `sort(s)`, `unique(s)` or
+  `toUpperCase(s)` under `map`, `filter` or `flatMap`. `most(sort("cab"))` gave
+  `""` and now gives `"ab"`, and
+  `reverse(map(c => c, join(sort("cab"), "z")))` gave `[]` and now gives
+  `["z", "c", "b", "a"]`. Over a list, a program that ends with
+  `map(c => c, most(sort(unique([3, 1, 2]))))` gave `[]`; it still has no
+  value, but now stays unevaluated.
+
+- **A view of a join counts the characters of the joined string** (CE-3293).
+  `rest(join("a", "\u{301}b"))` gave a string that starts with the combining
+  accent and now gives `"b"`: the accent joins the `"a"` before it.
+
 - **A document can define a function named `D` below a row that calls it**
   (CE-3404). With `createDocumentEnvironment()` and the rows
   `V(i) = D(i) + 1`, then `D(i) = 2i`, `V(3)` was `2`, because the call was

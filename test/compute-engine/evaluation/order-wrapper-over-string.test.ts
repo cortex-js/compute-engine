@@ -144,7 +144,10 @@ describe('the count of a reordering of a string that is not evaluated yet', () =
 
   test('a rotation whose characters are grouped again evaluates to a string', () => {
     const text = (json: unknown) =>
-      ce.box(json as never).evaluate().string?.normalize('NFD');
+      ce
+        .box(json as never)
+        .evaluate()
+        .string?.normalize('NFD');
     expect(text(['RotateLeft', str(`${mark}a`), 1])).toBe(`a${mark}`);
     expect(text(['RotateRight', str(`${mark}a`), 1])).toBe(`a${mark}`);
     expect(text(['RotateLeft', str(`${mark}ab`), 1])).toBe(`ab${mark}`);
@@ -153,11 +156,15 @@ describe('the count of a reordering of a string that is not evaluated yet', () =
     expect(text(['RotateLeft', 's1770', 1])).toBe(`a${mark}`);
   });
 
-  test('a count is read without an evaluation of the source', () => {
-    // The source is an application: it is not evaluated (a shuffle would
-    // draw), so the count is not known.
-    expect(count(['Reverse', ['Unique', str('cab')]])).toBeUndefined();
+  test('the count over an application reads its value when it draws nothing', () => {
+    expect(count(['Reverse', ['Unique', str('cab')]])).toBe(3);
     expect(value(['Reverse', ['Unique', str('cab')]])).toBe("'bac'");
+    expect(count(['Reverse', ['Sort', str(`${mark}ba`)]])).toBe(2);
+    // The value of the source is `mark + "a"`, two characters, and its
+    // reverse is grouped again to one.
+    expect(count(['Reverse', ['Unique', str(`${mark}a`)]])).toBeUndefined();
+    // A shuffle would draw, so it is not evaluated for a count.
+    expect(count(['Reverse', ['RandomShuffle', str('cab')]])).toBeUndefined();
   });
 
   test('Rest of a string that is not evaluated yet', () => {
@@ -183,7 +190,10 @@ describe('the count of a reordering of a string that is not evaluated yet', () =
 
   test('Join of a view gives the join of the value of the view', () => {
     const text = (json: unknown) =>
-      ce.box(json as never).evaluate().string?.normalize('NFD');
+      ce
+        .box(json as never)
+        .evaluate()
+        .string?.normalize('NFD');
     const view = ['Take', ['Reverse', str(`${mark}ab`)], 2];
     // `Reverse(mark + "ab")` is `"b" + "a" + mark`, two characters.
     expect(text(view)).toBe(`ba${mark}`);
@@ -198,5 +208,111 @@ describe('the count of a reordering of a string that is not evaluated yet', () =
         ['Rest', ['FlatMap', ['List', 1], ['Function', ['List'], 'x']]],
       ])
     ).toBe(0);
+  });
+});
+
+// CE-3293: a lazy consumer (`Map`, `Filter`, `Join`) keeps the view
+// unevaluated, so the view reads its source, an unevaluated eager operator
+// whose value is a string, by position.
+describe('CE-3293: a view over an unevaluated string, under a lazy consumer', () => {
+  test.each([
+    ['map(c => c, reverse(sort("cab")))', '["c","b","a"]'],
+    ['map(c => c, take(unique("cab"), 2))', '["c","a"]'],
+    ['map(c => c, sort("cab"))', '["a","b","c"]'],
+    ['map(c => c, reverse("cab"))', '["b","a","c"]'],
+    ['reverse(map(c => c, reverse(sort("cab"))))', '["a","b","c"]'],
+    ['listFrom(reverse(map(c => c, reverse(sort("cab")))))', '["a","b","c"]'],
+    ['map(c => c, characters(reverse(sort("cab"))))', '["c","b","a"]'],
+    ['map(c => c, drop(sort("cab"), 1))', '["b","c"]'],
+    ['map(c => c, rest(sort("cab")))', '["b","c"]'],
+    ['map(c => c, most(sort("cab")))', '["a","b"]'],
+    ['map(c => c, rotateLeft(sort("cab"), 1))', '["b","c","a"]'],
+    ['map(c => c, rotateRight(sort("cab"), 1))', '["c","a","b"]'],
+    ['map(c => c, reverse(sort("")))', '[]'],
+    ['reverse(map(c => c, join(sort("cab"), "z")))', '["z","c","b","a"]'],
+    ['reverse(map(c => c, append(sort("cab"), "z")))', '["z","c","b","a"]'],
+    ['filter(reverse(sort("cab")), c => c != "b")', '"ca"'],
+    ['flatMap(reverse(sort("cab")), c => [c, c])', '["c","c","b","b","a","a"]'],
+    ['length(map(c => c, reverse(sort("cab"))))', '3'],
+    ['most(sort("cab"))', '"ab"'],
+    // A chain of string operators.
+    ['map(c => c, most(sort(unique("cab"))))', '["a","b"]'],
+    ['map(c => c, rotateLeft(sort(unique("cab")), 1))', '["b","c","a"]'],
+    ['reverse(map(c => c, reverse(sort(unique("cab")))))', '["a","b","c"]'],
+    ['filter(most(sort(unique("cab"))), c => c != "b")', '"a"'],
+  ])('%s', (source, expected) => {
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.toString()).toBe(expected);
+  });
+
+  const g = ['Function', 'g', 'g'];
+  const sorted = ['Sort', str('cab')];
+  test.each([
+    [['Map', g, ['Reverse', sorted]], '["c","b","a"]'],
+    [['Map', g, ['Take', ['Unique', str('cab')], 2]], '["c","a"]'],
+    [['Reverse', ['Map', g, ['Reverse', sorted]]], '["a","b","c"]'],
+    [['Reverse', ['Join', sorted, str('z')]], '"zcba"'],
+    [
+      ['Reverse', ['Map', g, ['Join', ['Characters', str('cab')], str('z')]]],
+      '["z","b","a","c"]',
+    ],
+  ])('boxed, on both routes: %j', async (json, expected) => {
+    expect(
+      ce
+        .box(json as never)
+        .evaluate()
+        .toString()
+    ).toBe(expected);
+    const async = await ce.box(json as never).evaluateAsync();
+    expect(async.toString()).toBe(expected);
+  });
+
+  test('a view whose walk misses elements is not listed as an empty list', () => {
+    // The count of `Sort(Unique(…))` of a list is not known before its
+    // evaluation, so `Most` reads no element of it.
+    const source = 'map(c => c, most(sort(unique([3, 1, 2]))))';
+    expect(
+      executeEpsil(new ComputeEngine(), source).value.toString()
+    ).not.toBe('[]');
+  });
+
+  test('an empty Take does not evaluate its source', () => {
+    const local = new ComputeEngine();
+    let calls = 0;
+    local.declare('probe', {
+      signature: '(string) -> string',
+      evaluate: ([s]) => {
+        calls += 1;
+        return s;
+      },
+    });
+    const take = local.box(['Take', ['probe', str('cab')], 0] as never);
+    expect(take.isEmptyCollection).toBe(true);
+    expect(calls).toBe(0);
+  });
+
+  test('a join that forms one character from two operands', () => {
+    // `"a"` and `mark + "b"` join to two characters, of three.
+    for (const first of [str('a'), ['Sort', str('a')]]) {
+      const join = ['Join', first, str(`${mark}b`)];
+      expect(ce.box(join as never).count).toBeUndefined();
+      expect(value(['Length', join])).toBe(2);
+      expect(value(['Rest', join])).toBe("'b'");
+      expect(value(['Drop', join, 1])).toBe("'b'");
+    }
+    expect(ce.box(['Join', str('ab'), str('cd')]).count).toBe(4);
+  });
+
+  test('a string with no value keeps the view', () => {
+    const local = new ComputeEngine();
+    local.declare('u', 'string');
+    const view = ['Map', g, ['Reverse', ['Sort', 'u']]];
+    expect(
+      local
+        .box(view as never)
+        .evaluate()
+        .toString()
+    ).toBe('Map((g) => g, Reverse(Sort(u)))');
   });
 });
