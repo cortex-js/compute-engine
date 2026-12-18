@@ -1,5 +1,86 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at c659abf0f · Local number arrays
+
+The default JavaScript target now keeps expression cells for local
+`arrayFrom(xs, "number")` tables built from numeric lists or repeats.
+Only real scalar values, including infinities, enter the table from
+compiled code. A read checks the cell's current numeric representation.
+A host can replace a cell, even with an imaginary part too small for
+a JavaScript double. The read then throws. Stores use the engine's
+version tracking. The applications are unchanged.
+
+### Checking the distance tables
+
+The regression test extracts the original graph generators, types,
+Bellman–Ford function and three inputs. With constant folding on and
+off, all three closed calls matched the interpreter and the independent
+distance checks described below.
+Only W is a selected entry. It accounted for 345.48 ms of interpreter
+self time in the baseline run. That is a coverage weight, not a speedup.
+The `Graph` parameter still declines. There is no typed gain.
+
+### What the heap needs
+
+The four other calls from the investigation reached the subsequent
+declines in its table. The two matrix builders allocate mutable rows
+in lazy comprehensions. The heap calls reach `MinHeap`, an object with
+two array fields and a mutable integer size. An isolated counter
+confirmed that constructing a local object and reading an existing
+object argument are separate declines. An alias must observe size
+changes made by a helper through the other reference.
+
+In a diagnostic fragment I represented the heap by a tuple of the two
+arrays and a one-cell integer array for the size. A push and pop of
+`(0.5, 1)` worked across helper calls. On the pinned W calls, the next
+decline was the store `prev[v] = u`. The pair returned by `heapPop`
+combines a real key and an integer vertex. The compiler widens both
+to real and loses the proof that the vertex fits the integer lane.
+
+In the fragment only, `floor(u)` at that store let `dijkstra` compile
+and reproduce all 40 distances and predecessors. `shortestRoute`
+then declined when binding the two lists returned by `dijkstra`.
+Both argument hashes matched the ledger. These controls measure no
+coverage gain. The integer proof must come from the vertex field.
+
+A second control required no rounding. Representing the two fields
+of the heap result as a record preserved the integer vertex and gave
+the same distances and predecessors. Representing the two lists in
+the result of `dijkstra` as record fields as well let `shortestRoute`
+return the interpreter's distance 17 and path `[1, 13, 24, 40]`.
+These changes to extracted fragments show what field information the
+compiler needs to preserve in the original tuples.
+
+### Joint opportunities after number arrays
+
+The [paired audit](#reproduction-and-exceptions) used frozen sources
+and the same 26 applications. Only the compiler patch for number arrays
+differed. The baseline and final candidate ran under the box lock with
+starting loads of 6.84/5.44/4.03 and 6.66/6.76/5.17. Both runs used the corrected infinity check.
+
+| Application calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 224 | 225 |
+| Closed declines | 510 | 509 |
+| Typed compilations | 110 | 110 |
+| Automatic matches | 205 | 206 |
+| Skipped comparisons | 13 | 13 |
+| Comparison flags | 6 | 6 |
+
+All 790 calls paired by ordinal, argument hash, signature and callee
+sets. The same 733 of 734 application hashes matched the historical
+ledger, with the known CSR exception. Results and logs agreed, with
+1,594 passing checks and one failure (CE-3226). The `channel` count
+varied from 1,880 to 1,883 with the same selected result.
+
+The only link removed between two declines was `bellmanFord` to
+`Graph`. That leaves 293 selected links and 341 over all invocations.
+Of 217 diagnostic suffixes, 34 occur in several programs. Unsupported
+boxed values still account for 74 calls across 14 programs. Three
+calls now reach the heap constructor, including `minHeap` itself
+(68.87 ms of baseline self time). The two lazy comprehensions in
+`floydWarshall` and `maxFlow` account for 671.67 ms.
+
 ## Investigation at f3d2085a2 · Graph distance arrays
 
 Of the five closed calls that first decline on `array<number>`, only

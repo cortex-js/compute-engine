@@ -526,10 +526,12 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // array result, not these signatures. On GLSL a tuple cell is read whole,
   // one texel of four channels (`arr.get4`, a list of four integers, or
   // four NaN where the index names no cell).
-  // The engine reads and stores a boxed integer at either index lane.
+  // The engine reads and stores boxed cells at either index lane.
   row(undefined,      2,          [[['array', R], B, 'arr.get.bool']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, B], B, 'arr.set.bool']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['array', R], R, 'arr.get.number']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['array', R], I, 'arr.get.boxed']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['array', R, R], R, 'arr.set.number']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, I], I, 'arr.set.boxed']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['array', R], R, 'arr.get'], [['array', R], I, 'arr.get.int'], [['array', R], R, 'arr.get.r'], [['array', R], I, 'arr.get.int.r'], [['array', R], I, 'arr.get4']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, R], R, 'arr.set'], [['array', R, I], I, 'arr.set.int'], [['array', R, R], R, 'arr.set.r'], [['array', R, I], I, 'arr.set.int.r']], { ...list, effect: 'effectful' }),

@@ -5906,6 +5906,16 @@ throws a `TypeError`, whether the cell was symbolic before compilation
 or changed later. An `array<integer>` parameter still declines. A rejected store throws. The engine
 reports each effective change as it does in the interpreter.
 
+For a local `arrayFrom(xs, "number")`, default JavaScript accepts a
+list or repeat of real scalars, including integers and infinities.
+The graph algorithms use `arrayFrom(repeat(oo, n), "number")` for
+distances to vertices not yet reached. The array keeps expression
+cells. Arithmetic and copies have JavaScript number precision. Each
+read requires a numeric literal with zero imaginary part
+and throws a `TypeError` on a symbolic or complex cell. Stores use the
+engine's checks and version tracking. A complex value or a list as a
+single cell declines, as do captures and parameters of type `array<number>`.
+
 In default JavaScript mode, `arrayFrom(repeat(false, n), "boolean")`
 builds a local table of expression cells. The count runs before the
 repeated value, as in a plain `Repeat`. The fill must be a pure scalar

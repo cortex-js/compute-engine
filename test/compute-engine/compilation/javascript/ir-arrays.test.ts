@@ -11,7 +11,7 @@ import { compile } from '../../../../src/compile.js';
 import { ComputeEngine } from '../../../../src/compute-engine.js';
 import type { Expression } from '../../../../src/compute-engine.js';
 import type { ArrayInterface } from '../../../../src/compute-engine/types-expression.js';
-import { isMutableArray } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
+import { isFunction, isMutableArray } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 import { implicitCompile } from '../../../../src/compute-engine/implicit-compile.js';
 import { executeEpsil } from '../../../../src/epsil.js';
 import { createJavaScriptRuntime } from '../../../../src/runtime.js';
@@ -1202,6 +1202,96 @@ describe('Local expression arrays', () => {
     return ce;
   }
 
+  test('Bellman–Ford preserves unreachable vertices and detects a negative cycle', () => {
+    const text = readFileSync('test/epsil/applications/graph-algorithms.epsil', 'utf8');
+    const part = (start: string, end: string) =>
+      text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start)));
+    const { ce } = engine([
+      part('type Edge =', '/// An undirected'),
+      part('function lcg(', '/// Out-neighbours'),
+      part('type Relaxation =', '/// Floyd-Warshall'),
+      part('let W =', 'let wAdj'),
+      part('let NB =', '// NetworkX'),
+      part('let NBc =', 'let cyc'),
+    ].join('\n'));
+    ce.jit = 'off';
+    for (const name of ['W', 'NB', 'NBc']) {
+      const call = ce.function('bellmanFord', [ce.box(name).evaluate(), ce.One]);
+      const result = call.evaluate();
+      const expected =
+        name === 'NBc'
+          ? { _tag: 'negativeCycle', at: 12 }
+          : {
+              _tag: 'distances',
+              d: name === 'NB'
+                ? [0, 1, Infinity, 2, 9, Infinity, 0, 6, 8, 3, 2, 3]
+                : [0, 73, 23, 75, 66, 16, 43, 26, 112, 45, 39, 32, 5, 37,
+                   64, 58, 95, 54, 52, 101, 38, 33, 101, 15, 48, 38, 41,
+                   45, 47, 19, 53, 78, 45, 57, 54, Infinity, 27, 70, 67, 17],
+            };
+      if (!isFunction(result)) throw new Error(result.toString());
+      expect(result.operator).toBe(expected._tag);
+      if (expected.d)
+        expect([...result.op1.each()].map((x) => x.re)).toEqual(expected.d);
+      else expect(result.op1.re).toBe(expected.at);
+      for (const constantFold of [true, false]) {
+        const code = compile(call, { fallback: false, constantFold });
+        expect(code.freeSymbols ?? []).toEqual([]);
+        expect(code.run!({})).toEqual(expected);
+      }
+    }
+  }, 30000);
+
+  test('number arrays keep boxed cells, snapshots and alias writes', () => {
+    const { ce } = engine(`let f = (i: integer) => do {
+  let a = arrayFrom([oo, 1 / 2], "number")
+  let b = a
+  let before = listFrom(a)
+  b[i] = -1.5
+  b[i] += 2
+  (before, listFrom(a))
+}`);
+    const { run } = compiled(ce, 'f');
+    const created: Arr[] = [];
+    ce.arrayCreated = (a) => void created.push(a);
+    expect(run(1)).toEqual([[Infinity, 0.5], [0.5, 0.5]]);
+    expect(created).toHaveLength(1);
+    expect(created[0].version).toBe(2);
+    expect(created[0]._read(1).re).toBe(0.5);
+    expect(() => run(3)).toThrow(/out-of-range/);
+  });
+
+  test('number reads check cells changed by the allocation hook', () => {
+    const { ce } = engine(`let f = (k: integer) => do {
+  let a = arrayFrom(repeat(oo, 2), "number")
+  a[k]
+}`);
+    const { run } = compiled(ce, 'f');
+    const tiny = ce.number({ re: 1, im: ce.bignum('1e-800') });
+    expect(tiny.im).toBe(0);
+    for (const x of [ce.box('Pi'), ce.box(['Complex', 2, 3]), tiny]) {
+      ce.arrayCreated = (a) => void a._store(1, x);
+      expect(run(2)).toBe(Infinity);
+      expect(() => run(1)).toThrow(/real numeric cell/);
+    }
+  });
+
+  test('a number fill with a write cannot be shared across cells', () => {
+    const { ce } = engine(`let f = (n: integer) => do {
+  let x = 0
+  let a = arrayFrom(repeat(do { x = x + 1; x / 2 }, n), "number")
+  (x, listFrom(a))
+}
+let cap = arrayFrom(repeat(oo, 2), "number")
+let captured = (k: integer) => cap[k]`);
+    ce.jit = 'off';
+    expect(ce.expr(['f', 3]).evaluate().isSame(
+      ce.expr(['Tuple', 3, ['List', 0.5, 1, 1.5]])
+    )).toBe(true);
+    expect(declined(ce, 'f')).toMatch(/write in a loop/);
+    expect(declined(ce, 'captured')).toMatch(/expression cells/);
+  });
+
   test('the application sieve agrees with trial division and the interpreter', () => {
     const ce = application('number-theory', 'sieve');
     const options = { fallback: false, constantFold: false };
@@ -1227,6 +1317,7 @@ describe('Local expression arrays', () => {
     ['repeat(x, do { x = 1; n })', 1],
     ['arrayFrom(repeat(x, do { x = 1; n }), "real")', 1],
     ['arrayFrom(repeat(x, do { x = 1; n }), "integer")', 1],
+    ['arrayFrom(repeat(x, do { x = 1; n }), "number")', 1],
     ['arrayFrom(repeat(x == 1, do { x = 1; n }), "boolean")', true],
   ] as const)('the count runs first in %s', (source, expected) => {
     const { ce } = engine(`let f = (n: integer) => do {
@@ -1418,14 +1509,19 @@ let g = (i: real) => do {
     'let a = arrayFrom([v], "integer"); a[1] = v / 2; a[1]',
     'let a = arrayFrom([v], "integer"); a',
     'let a = arrayFrom([v], "rational"); a[1]',
+    'let a = arrayFrom([v], "number"); a[1] = sqrt(-1); a[1]',
+    'let a = arrayFrom([v], "number"); a[1] = [1, 2]; a[1]',
+    'let a = arrayFrom(repeat([v], 2), "number"); a[1]',
+    'let a = arrayFrom(repeat(true, v), "number"); a[1]',
+    'let a = arrayFrom([v], "number"); a',
   ])('declines %s', (body) => {
     const { ce } = engine(`let f = (v: integer) => do { ${body} }`);
     expect(declined(ce, 'f')).not.toBe('');
   });
 
-  test('an integer array input and other compile modes still decline', () => {
-    const { ce } = engine(`let f = (a: array<integer>) => a[1]
-let g = (v: integer) => do { let a = arrayFrom([v], "integer"); a[1] }`);
+  test.each(['integer', 'number'])('a boxed %s input and other modes decline', (cell) => {
+    const { ce } = engine(`let f = (a: array<${cell}>) => a[1]
+let g = (v: integer) => do { let a = arrayFrom([v], "${cell}"); a[1] }`);
     expect(declined(ce, 'f')).toMatch(/expression cells/);
     for (const mode of ['complex', 'bigint'] as const)
       expect(compile(fn(ce, 'g'), { mode }).success).toBe(false);

@@ -5523,6 +5523,15 @@ same operations for an engine binding of type `array<integer>`.
 Each read checks the current cell and throws on symbolic values.
 An array parameter of this type still declines.
 
+A local `ArrayFrom(xs, "number")` accepts the same sources as the
+integer case with scalar elements on the real or integer lane.
+`arr.get.number` checks the current expression on every read because
+an allocation hook can change a cell. Infinities are valid. Symbolic
+values and nonzero imaginary parts throw. `arr.set.number` shares the
+boxed integer store helper. Both operations are effectful. Keeping
+the cell type `number` distinct from `real` preserves the storage
+layout and prevents swaps with machine arrays.
+
 A local `ArrayFrom(Repeat(v, n), "boolean")` uses `arr.from.fillbool`.
 Lower the count first because it can assign a local read by the fill.
 For a nonliteral boolean the positive-count arm evaluates the value.

@@ -1,7 +1,7 @@
 /**
  * The lowering of the mutable arrays of the engine (`array<T>`, a
- * `BoxedArray`) on JavaScript, for machine cells, integer tables and local
- * boolean tables
+ * `BoxedArray`) on JavaScript, for machine cells and boxed
+ * integer, number and boolean tables
  * (`docs/plans/2026-11-25-mutable-arrays-spec.md`, section 10).
  *
  * An array is a value of the lane `array` and the shape `[]`, whose IR type
@@ -451,6 +451,8 @@ export function arrayLowering(
     }
     if (cells.type === 'boolean')
       return b.op('arr.get.bool', [a, i], scalarType('boolean'));
+    if (cells.type === 'number')
+      return b.op('arr.get.number', [a, i], scalarType('real'));
     if (cells.type === 'integer')
       return b.op('arr.get.boxed', [a, i], scalarType('integer'));
     if (cells.tuple === undefined)
@@ -555,6 +557,10 @@ export function arrayLowering(
     if (cells.type === 'boolean') {
       if (t.shape.length > 0 || t.lane !== 'boolean') mismatch();
       return b.op('arr.set.bool', [a, i, v], scalarType('boolean'));
+    }
+    if (cells.type === 'number') {
+      if (t.shape.length > 0 || !isSubLane(t.lane, 'real')) mismatch();
+      return b.op('arr.set.number', [a, i, v], scalarType('real'));
     }
     if (cells.type === 'integer') {
       if (t.shape.length > 0 || t.lane !== 'integer') mismatch();
@@ -883,16 +889,16 @@ export function arrayLowering(
         javascript &&
         e.nops === 2 &&
         isString(e.ops[1]) &&
-        (e.ops[1].string === 'integer' || e.ops[1].string === 'boolean') &&
+        (e.ops[1].string === 'integer' ||
+          e.ops[1].string === 'number' ||
+          e.ops[1].string === 'boolean') &&
         arrayCellType(e.type.type) === e.ops[1].string
           ? e.ops[1].string
           : undefined;
       const cells: ArrayCells | undefined =
-        boxed === 'boolean'
-          ? { cell: boxed, type: boxed, lane: boxed }
-          : boxed === 'integer'
-            ? integerCells()
-            : cellsOf(e, e.type.type);
+        boxed === undefined
+          ? cellsOf(e, e.type.type)
+          : { cell: boxed, type: boxed, lane: boxed === 'number' ? 'real' : boxed };
       if (cells === undefined)
         decline(
           e,
@@ -933,7 +939,7 @@ export function arrayLowering(
           vt.nominal === cells.tuple.tag;
         if (
           !record &&
-          (vt.shape.length > 0 || !isSubLane(vt.lane, boxed ?? 'real'))
+          (vt.shape.length > 0 || !isSubLane(vt.lane, boxed ? cells.lane : 'real'))
         )
           decline(
             e,
@@ -965,11 +971,11 @@ export function arrayLowering(
       if (
         xt.shape.length !== 1 ||
         cx.tuples.has(x) ||
-        !isSubLane(xt.lane, boxed ? 'integer' : 'real')
+        !isSubLane(xt.lane, boxed ? cells.lane : 'real')
       )
         decline(
           e,
-          boxed
+          boxed === 'integer'
             ? '`ArrayFrom` of integer cells needs a list of integers or a repeated integer'
             : `\`ArrayFrom\` of a source of type \`${typeToString(xt, cx.tuples.get(x) ?? -1)}\`, not a list of numbers, a \`Repeat\` or an array`
         );

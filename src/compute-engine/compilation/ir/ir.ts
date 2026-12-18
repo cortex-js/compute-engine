@@ -78,7 +78,7 @@ export function colorSpaceOfOp(op: string): ColorSpace | undefined {
 }
 
 /** The cells of a value of the lane `array`, a mutable array of the engine
- *  of machine cells, boxed integers or booleans (`lower-arrays.ts`):
+ *  of machine cells, boxed numbers or booleans (`lower-arrays.ts`):
  *  `cell`, its cell type spelled (`typeToString()` of the engine); `type`, that cell
  *  type; `layout`, the ordered fields and ranges of a tuple cell; `lane`, the lane of a
  *  scalar cell or of each byte of a tuple cell; `tuple`, for the

@@ -374,8 +374,10 @@ export const JS: Syntax = deepFreeze({
     // round to an integer).
     'arr.get.bool': '_SYS.arrays.readBoolean($0, $1)',
     'arr.set.bool': '_SYS.arrays.storeBoolean($0, $1, $2)',
+    'arr.get.number': '_SYS.arrays.readNumber($0, $1)',
+    'arr.set.number': '_SYS.arrays.storeNumber($0, $1, $2)',
     'arr.get.boxed': '_SYS.arrays.readInteger($0, $1)',
-    'arr.set.boxed': '_SYS.arrays.storeInteger($0, $1, $2)',
+    'arr.set.boxed': '_SYS.arrays.storeNumber($0, $1, $2)',
     'arr.get': '(+$0._cells[$1 > 0 ? $1 - 1 : $0._cells.length + $1])',
     'arr.set':
       '($0._version++, $0._cells[$1 > 0 ? $1 - 1 : $0._cells.length + $1] = $2)',
@@ -1163,13 +1165,20 @@ export function runtimeOf(
           if (error !== undefined) throw new Error(error.toString());
           return x;
         },
+        readNumber(a: ArrayInterface, i: number) {
+          // A host hook can replace a cell even in a freshly made array.
+          const x = a._read(i);
+          if (!isNumber(x) || x.isComplex)
+            throw new TypeError('Expected a real numeric cell.');
+          return x.re;
+        },
         readInteger(a: ArrayInterface, i: number) {
           const x = a._read(i);
           if (!isNumber(x))
             throw new TypeError('Expected a numeric integer cell.');
           return x.re;
         },
-        storeInteger(a: ArrayInterface, i: number, x: number) {
+        storeNumber(a: ArrayInterface, i: number, x: number) {
           const error = a._store(i, ce.number(x));
           if (error !== undefined) throw new Error(error.toString());
           return x;

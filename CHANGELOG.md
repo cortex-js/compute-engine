@@ -403,6 +403,11 @@
   from 2.62 to 1.29 ms on JavaScriptCore. At the same precision, logarithms,
   arctangents, sines and cosines took 17% to 33% less time.
 
+- **JavaScript compiles local distance tables.** A `"number"` array
+  built from a list or a repeated real value can hold infinity for
+  unreachable vertices. This lets the graph example compile closed
+  calls to Bellman–Ford.
+
 - **JavaScript compiles graph traversals over adjacency lists.** A function
   with a `list` parameter can iterate over a literal table of integer
   pairs and read a row by vertex number. Rows can have different lengths
