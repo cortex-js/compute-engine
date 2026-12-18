@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **A function defined as an antiderivative reads the variables of its closed
+  form when it is called** (CE-3279). With `a = 5` and `F := x ↦ ∫ a·x dx`,
+  `F(2)` was `2a` and is now `10`, as for a function defined as a derivative.
+  The integral itself still takes `a` as a literal name: `∫ a·x dx` gives
+  `1/2 * a * x^2`. With `n = -1`, `∫ x^n dx` called at 1 uses the general form
+  `x^(n + 1) / (n + 1)`, so it gives `~oo`.
+
 ### Resolved Issues
 
 - **A document can define a function named `D` below a row that calls it**
@@ -9,6 +18,15 @@
   order. The same applies to a function with the name of another operator that
   reads its operand as written, such as `Series`, `Limit` or `Hold`. In such a
   document, `\frac{d}{dt}` also calls the document's `D`, in either order.
+
+- **A function defined as an antiderivative, called with two lists, gives one
+  value for each pair** (CE-3279). With `F := (x, p) ↦ ∫ x^2·p dx`,
+  `F([1, 2], [10, 100])` was `[1/3 * [10,100], 8/3 * [10,100]]` and is now
+  `[10/3, 800/3]`, the values of `F(1, 10)` and `F(2, 100)`. Lists of different
+  lengths are an `incompatible-dimensions` error. The integral of a derivative
+  in such a function, `∫ D(x^3·p, x) dx`, stayed unevaluated for a list `p`
+  and now also pairs the elements. A definite integral with the list as its
+  bound, `∫_0^x t^2·p dt`, does not pair the elements yet.
 
 ## 0.225.0 _2026-12-17_
 

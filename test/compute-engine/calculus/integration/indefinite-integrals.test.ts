@@ -1579,3 +1579,109 @@ describe('INTEGRATE: ∫ xᵐ over √(c + d·x²) with a symbolic d is not hand
     }
   });
 });
+
+describe('INTEGRATE: an antiderivative called with two lists pairs the elements (CE-3279)', () => {
+  const X = ['List', 1, 2];
+  const P = ['List', 10, 100];
+  const x2p = ['Multiply', ['Power', 'x', 2], 'p'];
+
+  function call(body: unknown, args: unknown[], numeric = false): string {
+    const ce = new ComputeEngine();
+    ce.assign('F', ce.box(['Function', body, 'x', 'p'] as never));
+    const expr = ce.box(['F', ...args] as never);
+    return (numeric ? expr.N() : expr.evaluate()).toString();
+  }
+
+  test('the issue as written', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'F',
+      ce.box([
+        'Function',
+        ['Integrate', ['Multiply', ['Power', 'x', 2], 'p'], 'x'],
+        'x',
+        'p',
+      ])
+    );
+    expect(
+      ce
+        .box(['F', ['List', 1, 2], ['List', 10, 100]])
+        .evaluate()
+        .toString()
+    ).toBe('[10/3,800/3]');
+  });
+
+  // Each element is the value of the same function at the two scalars.
+  test.each([
+    ['x^2 p', ['Integrate', x2p, 'x']],
+    ['x^p', ['Integrate', ['Power', 'x', 'p'], 'x']],
+    ['sin(px)', ['Integrate', ['Sin', ['Multiply', 'p', 'x']], 'x']],
+    ['x + p', ['Integrate', ['Add', 'x', 'p'], 'x']],
+    ['p', ['Integrate', 'p', 'x']],
+    ['|xp|', ['Integrate', ['Abs', ['Multiply', 'x', 'p']], 'x']],
+    ['a sum that holds an integral', ['Add', ['Integrate', x2p, 'x'], 'p']],
+    [
+      'an integral of an integral',
+      ['Integrate', ['Integrate', ['Multiply', 'x', 'p'], 'x'], 'x'],
+    ],
+    [
+      'an integral of a derivative',
+      ['Integrate', ['D', ['Multiply', ['Power', 'x', 3], 'p'], 'x'], 'x'],
+    ],
+  ])('%s', (_name, body) => {
+    expect(call(body, [X, P])).toBe(
+      `[${call(body, [1, 10])},${call(body, [2, 100])}]`
+    );
+    expect(call(body, [1, P])).toBe(
+      `[${call(body, [1, 10])},${call(body, [1, 100])}]`
+    );
+    expect(call(body, [X, 10])).toBe(
+      `[${call(body, [1, 10])},${call(body, [2, 10])}]`
+    );
+  });
+
+  test('a numeric approximation', () => {
+    expect(call(['Integrate', x2p, 'x'], [X, P], true)).toBe(
+      '[3.33333333333333333333,266.666666666666666667]'
+    );
+  });
+
+  test('lists of different lengths are an error, as for the integrand', () => {
+    const args = [['List', 1, 2, 3], P];
+    const error = 'Error("incompatible-dimensions", "2 vs 3")';
+    expect(call(x2p, args)).toBe(error);
+    expect(call(['Integrate', x2p, 'x'], args)).toBe(error);
+  });
+
+  test('the closed form is the general one, then the exponent is put in', () => {
+    const body = ['Integrate', ['Power', 'x', 'p'], 'x'];
+    expect(call(body, [1, -1])).toBe('~oo');
+    expect(call(body, [X, ['List', -1, 1]])).toBe('[~oo,2]');
+  });
+
+  test('a global coefficient is literal in the integral, and read at a point', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 5);
+    const ax = ['Multiply', 'a', 'x'];
+    const value = (expr: unknown) =>
+      ce
+        .box(expr as never)
+        .evaluate()
+        .toString();
+    expect(value(['Integrate', ax, 'x'])).toBe('1/2 * a * x^2');
+    ce.assign('F', ce.box(['Function', ['Integrate', ax, 'x'], 'x'] as never));
+    expect(value(['F', 2])).toBe('10');
+    // The logarithmic case is not selected from the value of the exponent.
+    ce.assign('n', -1);
+    ce.assign(
+      'G',
+      ce.box(['Function', ['Integrate', ['Power', 'x', 'n'], 'x'], 'x'])
+    );
+    expect(value(['G', 1])).toBe('~oo');
+  });
+
+  test('a list read by an operator that does not map', () => {
+    const body = ['Integrate', ['Multiply', ['At', 'p', 1], 'x'], 'x'];
+    expect(call(body, [X, P])).toBe('[5,20]');
+  });
+});
