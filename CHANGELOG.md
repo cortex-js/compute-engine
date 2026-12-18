@@ -51,6 +51,15 @@
   and now also pairs the elements. A definite integral with the list as its
   bound, `∫_0^x t^2·p dt`, does not pair the elements yet.
 
+- **An integral is equal to its exact value in `isEqual()`** (CE-3225). With
+  `I = ce.parse("\\int_0^\\infty e^{-3t}\\,dt")`, `I.isEqual(1/3)` (the exact
+  fraction) was `false` and is now `true`, as the `Equal` operator says. The
+  integral was computed numerically, and the last digit was different. The
+  order methods, such as `isLessEqual()`, were `undefined` for such an
+  integral and now give an answer. An integral with no closed form is compared
+  by its numeric estimate, without the uncertainty: for `I` the integral of
+  `sin(sin t)` from 0 to 1, `I.isLess(1)` is now `true`.
+
 ## 0.225.0 _2026-12-17_
 
 ### Behavior Changes

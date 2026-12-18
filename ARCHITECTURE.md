@@ -1429,7 +1429,12 @@ semantics:
   (user decisions 2026-09-30 and 2026-11-20, CE-1603): two exact numbers are
   compared exactly (`1/3` vs `3333333333333/10^13` is not equal), and a float
   is compared with the other value at the working precision (see "Comparison
-  tolerance" above). `.is()` keeps the tolerance.
+  tolerance" above). An operand whose `.N()` value is the estimate of a
+  quadrature (`∫₀^∞ e^{-3t} dt`) is compared by its exact evaluation, or by the
+  estimate when the integral has no closed form. The uncertainty of the
+  estimate takes no part, as in the operators: two such integrals with one
+  value can have estimates that differ in the last digit, and they are then
+  not equal. `.is()` keeps the tolerance.
 
 - **`.isIdenticallyEqual(v)`** — Full identity in all free variables (the
   `IdenticallyEqual` / `\equiv` tier). Everything `.isEqual()` does, plus the

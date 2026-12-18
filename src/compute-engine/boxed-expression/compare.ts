@@ -62,6 +62,7 @@ import {
   orderAnswer,
 } from './kind-compare.js';
 import { engineHasKindValues } from './value-kinds.js';
+import { isTransitivelyPure } from './transitive-purity.js';
 import { isMergeable } from './effects-of.js';
 import { sameBoundTypeTexts } from './same-value.js';
 import {
@@ -1184,8 +1185,7 @@ function eqImpl(
   // sum of classes, a symbol whose value is a kind value) is evaluated
   // first, and the pair is tested again after that. An engine that has made
   // no kind value skips the dispatch (`engineHasKindValues()`).
-  const hasKindValues = engineHasKindValues(a.engine);
-  if (hasKindValues) {
+  if (engineHasKindValues(a.engine)) {
     const boxedB =
       typeof inputB === 'number' ? a.engine.number(inputB) : inputB;
     if (isKindValuePair(a, boxedB)) {
@@ -1218,16 +1218,21 @@ function eqImpl(
   // With no tolerance, an expression over symbols with exact values is
   // compared by its exact value (`exactValueOfExpression()`).
   if (!withinTolerance) a = exactValueOfExpression(a) ?? a;
-  // The operands before `.N()`, for the assumptions database below.
-  const aExact = a;
-  a = valueForEquality(a);
+  // `aWritten` and `bWritten` are the operands for the assumptions database
+  // below. `aExact` and `bExact` are the operands before `.N()`, with an
+  // integral replaced by its exact value (`operandForComparison()`).
+  const aWritten = a;
+  const { exact: aExact, value: aValue } = operandForComparison(a);
+  a = aValue;
   let b: Expression;
+  let bWritten: Expression;
   let bExact: Expression;
-  if (typeof inputB === 'number') b = bExact = a.engine.expr(inputB);
+  if (typeof inputB === 'number') b = bExact = bWritten = a.engine.expr(inputB);
   else {
     bExact = inputB.isCanonical ? inputB : inputB.canonical;
     if (!withinTolerance) bExact = exactValueOfExpression(bExact) ?? bExact;
-    b = valueForEquality(bExact);
+    bWritten = bExact;
+    ({ exact: bExact, value: b } = operandForComparison(bExact));
   }
 
   //
@@ -1255,8 +1260,9 @@ function eqImpl(
   // `.N()` are the written operands: a hook reads the exact value of an
   // operand through them (`exact()`), so that `Quantity(1/2, rad)` is not
   // equal to `n` when the value of `n` is `1/2 − 10⁻³⁰`, although the two
-  // floats are equal.
-  if (hasKindValues) {
+  // floats are equal. The gate is read again: the evaluation of the operands
+  // can make the first kind value of the engine.
+  if (engineHasKindValues(a.engine)) {
     const evaluatedKindAnswer = kindEqual(a, b, {
       prover,
       written: [aExact, bExact],
@@ -1532,8 +1538,8 @@ function eqImpl(
   // before `.N()` are looked up first. The operands after `.N()` are looked
   // up too, for a fact that was stated with a float.
   //
-  const pairs: [Expression, Expression][] = [[aExact, bExact]];
-  if (a !== aExact || b !== bExact) pairs.push([a, b]);
+  const pairs: [Expression, Expression][] = [[aWritten, bWritten]];
+  if (a !== aWritten || b !== bWritten) pairs.push([a, b]);
   for (const [x, y] of pairs)
     if (ce.ask(ce.expr(['Equal', x, y])).length > 0) return true;
   for (const [x, y] of pairs)
@@ -1764,6 +1770,13 @@ export function cmp(
     tolerance ??
     (isExactOperand(a) && isExactOperand(b) ? a.engine.tolerance : 0);
   const c = cmpWithTolerance(a, b, within, strict);
+  if (c === undefined && !strict) {
+    // The `.N()` value of an integral is a measurement, which the rules
+    // above do not order: its exact value or its estimate is compared.
+    const x = withoutQuadrature(a);
+    const y = typeof b === 'number' ? b : withoutQuadrature(b);
+    return x === a && y === b ? undefined : cmp(x, y, tolerance);
+  }
   // Two exact numbers are compared exactly, with no tolerance: `1/3` is
   // greater than `3333333333333/10¹³`, as the operator `Greater` says.
   // Outside of the tolerance the values decide the order correctly, so only
@@ -4165,8 +4178,8 @@ function equalValues(
  * `[1/3, 2/3, 1]`, but under `.N()` its last element is `0.999…`; and the
  * elements of `Map(k ↦ ∫₀^∞ e^{-kt} dt, [2, 3])` are `1/2` and `1/3`, but
  * under `.N()` they are the values of a numeric quadrature, and the
- * elements are compared with no tolerance. An operand that is not a
- * collection is still given to `.N()` (CE-3225).
+ * elements are compared with no tolerance. An integral that is not in an
+ * indexed collection: see `operandForComparison()`.
  */
 function valueForEquality(x: Expression): Expression {
   if (x.unknowns.length > 0) return x;
@@ -4179,6 +4192,109 @@ function valueForEquality(x: Expression): Expression {
   )
     return x.evaluate();
   return x.N();
+}
+
+/**
+ * The canonical operand `x` of a comparison, as the expression to compare
+ * (`exact`) and its value (`value`, see `valueForEquality()`).
+ *
+ * Under `.N()`, a definite integral is computed by a quadrature, and its
+ * value is an estimate with an uncertainty, a `Measurement`:
+ * `∫₀^∞ e^{-3t} dt` is `0.33333333333333337 ± 3·10⁻¹⁶`. A comparison has no
+ * tolerance, so this estimate is not equal to `1/3`. When `.N()` gives such
+ * an estimate, `x` is evaluated, and the comparison uses its exact value,
+ * `1/3`.
+ *
+ * The evaluated form is used only when it is made of numbers and constants
+ * (`isGroundValue()`). An integral with no closed form stays an integral, and
+ * in the evaluation of a call `f(3)` that integral can name the parameter of
+ * `f` without its argument. The estimate without its uncertainty, a float, is
+ * then both `exact` and `value`, since a comparison of measurements reads only
+ * their nominals: with `f(3)` as `exact`, which holds no float, the
+ * comparison would use the engine tolerance.
+ *
+ * The value of a tuple is the tuple of the operands that its components give,
+ * which `eqImpl()` compares one by one.
+ *
+ * The result of `.N()` is tested, not the operator of `x`: the integral can
+ * be in the value of a symbol or in the body of a function that `x` calls.
+ * A measurement that remains after the evaluation was written by the user,
+ * and `x` is then compared by the rules of the value kinds. An operand that
+ * is not pure is not evaluated a second time.
+ */
+function operandForComparison(x: Expression): {
+  exact: Expression;
+  value: Expression;
+} {
+  const value = valueForEquality(x);
+  if (value === x || !holdsMeasurement(value) || !isTransitivelyPure(x))
+    return { exact: x, value };
+  if (isFunction(x, 'Tuple') && isLibraryOperator(x, 'Tuple'))
+    return {
+      exact: x,
+      value: x.engine._fn('Tuple', x.ops.map(comparedComponent)),
+    };
+  const exact = x.evaluate();
+  if (holdsMeasurement(exact)) return { exact: x, value };
+  if (isGroundValue(exact)) {
+    const exactValue = valueForEquality(exact);
+    if (!holdsMeasurement(exactValue)) return { exact, value: exactValue };
+  }
+  if (!isFunction(value) || !isMeasurementValue(value))
+    return { exact: x, value };
+  return { exact: value.op1, value: value.op1 };
+}
+
+/** The component `x` of a tuple, as `operandForComparison()` gives it, or its
+ *  exact value when it has one: with `y := 1/3`, `3y` is `1`, not `0.999…`. */
+function comparedComponent(x: Expression): Expression {
+  const exactComponent = exactValueOfExpression(x);
+  if (exactComponent !== undefined) return exactComponent;
+  const { exact, value } = operandForComparison(x);
+  return exact === x ? value : exact;
+}
+
+/** True when `x` is made only of number and string literals, constants, and
+ *  operators applied to them: it has no bound name, and no name whose value
+ *  can change. */
+function isGroundValue(x: Expression): boolean {
+  if (isNumber(x) || isString(x)) return true;
+  if (isSymbol(x)) return x.isConstant === true;
+  return isFunction(x) && x.ops.every(isGroundValue);
+}
+
+/** True when `x` is a value of the library operator `Measurement`. */
+function isMeasurementValue(x: Expression): boolean {
+  return isFunction(x, 'Measurement') && isLibraryOperator(x, 'Measurement');
+}
+
+/** True when `x` is a measurement or has one among its operands, at any
+ *  depth. The value of a symbol is not read. */
+function holdsMeasurement(x: Expression): boolean {
+  if (!isFunction(x) || !engineHasKindValues(x.engine, 'measurement'))
+    return false;
+  return isMeasurementValue(x) || x.ops.some(holdsMeasurement);
+}
+
+/**
+ * The operand `x` of `cmp()` as a number or an exact constant expression,
+ * when its `.N()` value is the estimate of a quadrature
+ * (`operandForComparison()`), and `x` itself otherwise. An operand that is
+ * not pure is not evaluated again.
+ */
+function withoutQuadrature(x: Expression): Expression {
+  if (!isFunction(x) && !isSymbol(x)) return x;
+  const canonical = x.isCanonical ? x : x.canonical;
+  if (canonical.unknowns.length > 0) return x;
+  if (!isTransitivelyPure(canonical)) return x;
+  const { exact, value } = operandForComparison(canonical);
+  // A call `f(3)` is itself an exact constant expression
+  if (
+    exact !== canonical &&
+    (isNumber(exact) || isExactConstantExpression(exact))
+  )
+    return exact;
+  return isNumber(value) ? value : x;
 }
 
 /**
