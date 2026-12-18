@@ -15193,10 +15193,20 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       examples: ['Print("Hello", 42)'],
-      evaluate: (ops, { engine: ce, effects }) => {
+      evaluate: (ops, { engine: ce, effects, numericApproximation }) => {
         const console_ = effects.console;
         if (console_ === null) return capabilityDenied(ce, 'console');
-        console_.log(ops.map(valueText).join(' '));
+        // The text form does not compute the elements of a collection that
+        // has an effect: it writes the call (`Map(f, [1, 2])`). So such an
+        // operand is listed first, as an argument of a function of the
+        // program is.
+        const values = listedHostArguments(
+          ce,
+          ops,
+          numericApproximation === true,
+          true
+        );
+        console_.log(values.map(valueText).join(' '));
         return ce.Nothing;
       },
     },

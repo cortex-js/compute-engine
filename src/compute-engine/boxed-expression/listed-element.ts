@@ -115,10 +115,13 @@ export function hasConstantTimeCount(x: Expression): boolean {
 
 /** An upper bound on emitted cells that does not enumerate a view or call
  * its callback. Filters and set maps can shrink their sources. An unknown
- * bound stays unknown; it must not be obtained by reading a filter's count. */
+ * bound stays unknown; it must not be obtained by reading a filter's count.
+ * `root` is the collection that is to be listed: `x`, or a collection that
+ * has `x` as a source. */
 export function listingCountUpperBound(
   x: Expression,
-  memo = new Map<Expression, number | undefined>()
+  memo = new Map<Expression, number | undefined>(),
+  root: Expression = x
 ): number | undefined {
   if (memo.has(x)) return memo.get(x);
   // Mark an active node too, so symbols whose values form a cycle stop.
@@ -126,11 +129,33 @@ export function listingCountUpperBound(
   let count: number | undefined;
   if (isSymbol(x)) {
     const value = x.value;
-    if (value !== undefined) count = listingCountUpperBound(value, memo);
+    if (value !== undefined) count = listingCountUpperBound(value, memo, root);
   } else if (isFunction(x, 'Map') && x.nops >= 2) {
-    const bounds = x.ops.slice(1).map((op) => listingCountUpperBound(op, memo));
+    const bounds = x.ops
+      .slice(1)
+      .map((op) => listingCountUpperBound(op, memo, root));
     const known = bounds.filter((n): n is number => n !== undefined);
     if (known.length > 0) count = Math.min(...known);
+  } else if (
+    isFunction(x) &&
+    ['Zip', 'Slice', 'RotateLeft', 'RotateRight', 'Differences'].includes(
+      x.operator
+    )
+  ) {
+    // A view with no effect needs no bound: its walk counts the elements it
+    // gives. A listing reserves the bound, and a bound larger than the count
+    // (a rotation of a `Filter`) would leave less budget for the elements of
+    // nested collections.
+    if (!isTransitivelyPure(root)) {
+      const bounds = (x.operator === 'Zip' ? x.ops : [x.op1]).map((op) =>
+        listingCountUpperBound(op, memo, root)
+      );
+      // The shortest operand ends the walk of a `Zip`.
+      const known = bounds.filter((n): n is number => n !== undefined);
+      const source = known.length > 0 ? Math.min(...known) : undefined;
+      count =
+        x.operator === 'Slice' ? sliceCountUpperBound(x.ops, source) : source;
+    }
   } else if (
     isFunction(x) &&
     [
@@ -146,11 +171,11 @@ export function listingCountUpperBound(
       'Scan',
     ].includes(x.operator)
   ) {
-    count = listingCountUpperBound(x.op1, memo);
+    count = listingCountUpperBound(x.op1, memo, root);
   } else if (isFunction(x, 'Take') && isNumber(x.op2)) {
     const n = x.op2.re;
     if (Number.isSafeInteger(n)) {
-      const source = listingCountUpperBound(x.op1, memo);
+      const source = listingCountUpperBound(x.op1, memo, root);
       count = Math.min(Math.abs(n), source ?? Infinity);
     }
   } else if (isFunction(x, 'Join') || isFunction(x, 'ListJoin')) {
@@ -164,7 +189,7 @@ export function listingCountUpperBound(
     for (const op of x.ops) {
       const bound = isTupleOrTupleUnionShapedType(op.type.type)
         ? 1
-        : listingCountUpperBound(op, memo);
+        : listingCountUpperBound(op, memo, root);
       if (bound === undefined) {
         total = -1;
         break;
@@ -174,7 +199,7 @@ export function listingCountUpperBound(
     if (total >= 0) count = total;
   } else if (isFunction(x, 'Append') && x.nops >= 1) {
     // Each appended operand is one element.
-    const source = listingCountUpperBound(x.op1, memo);
+    const source = listingCountUpperBound(x.op1, memo, root);
     if (source !== undefined) count = source + x.nops - 1;
   } else if (isFunction(x, 'Comprehension') && x.nops >= 2) {
     // A comprehension emits at most one element for each combination of the
@@ -239,7 +264,7 @@ export function listingCountUpperBound(
         indices.push(...clause.ops[0].symbols);
         continue;
       }
-      const bound = listingCountUpperBound(domain, memo);
+      const bound = listingCountUpperBound(domain, memo, root);
       if (bound === undefined) {
         product = -1;
         break;
@@ -308,6 +333,46 @@ export function listingCountUpperBound(
   }
   memo.set(x, count);
   return count;
+}
+
+/**
+ * An upper bound on the number of elements of a `Slice` with the operands
+ * `ops` (`Slice(xs, start, end)` or `Slice(xs, start..end)`), where `source`
+ * is an upper bound on the count of `xs`, if one is known. The answer is
+ * `undefined` when an index is not an integer literal, or when the length
+ * depends on a source with no finite bound.
+ *
+ * The bound follows the indices, not the source alone: with the count of the
+ * source, a short slice of a long or infinite source would be over the budget
+ * of a listing.
+ */
+function sliceCountUpperBound(
+  ops: ReadonlyArray<Expression>,
+  source: number | undefined
+): number | undefined {
+  const span = ops[1];
+  // The third operand of a `Range` is its step, which is 1 in a span.
+  const indices = isFunction(span, 'Range')
+    ? span.ops.slice(0, 2)
+    : ops.slice(1);
+  if (indices.length !== 2) return undefined;
+  const [start, end] = indices.map((i) =>
+    isNumber(i) && i.isInteger ? i.re : NaN
+  );
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end))
+    return undefined;
+  const n = source ?? Infinity;
+  let count: number;
+  if (start < 0) {
+    // From `start` to the end of the source there are at most `-start`
+    // elements, whatever its count.
+    count = end < 0 ? end - start + 1 : Math.min(-start, end);
+  } else {
+    const last = end < 0 ? n + end + 1 : Math.min(end, n);
+    count = last - Math.max(start, 1) + 1;
+  }
+  count = Math.max(0, Math.min(count, n));
+  return Number.isFinite(count) ? count : undefined;
 }
 
 /**
@@ -638,7 +703,8 @@ export function listedLiteralElements(
  * that has an effect (`hasListingEffect()`) is listed, an indexed one or a
  * set: the function reads its parameter as one value, so the effects of
  * its elements happen once, at the call, and not again at each read in the
- * body (CE-3190). An argument with no effect stays lazy.
+ * body (CE-3190). An argument with no effect stays lazy. `Print` lists its
+ * operands in the same way.
  */
 export function listedHostArguments(
   ce: ComputeEngine,
@@ -672,8 +738,8 @@ export function listedHostArguments(
  * outside itself, prints, draws a random number, or calls a function that
  * does. Such a collection is listed when it is assigned
  * (`listedAssignedValue()` of `library/core.ts`) or passed to a function of
- * the program (`listedHostArguments()`), so that its effects happen once
- * (CE-3190).
+ * the program or to `Print` (`listedHostArguments()`), so that its effects
+ * happen once (CE-3190).
  *
  * The effects of the node (`isPure`) are cached on it, so a collection with
  * no effect costs that read only. A node that is not pure is checked again

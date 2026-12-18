@@ -1,6 +1,6 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import type { MathJsonExpression } from '../../src/math-json/types';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 
 //
 // The Epsil `print` and `input` commands — lowercase library aliases that
@@ -101,6 +101,76 @@ describe('EPSIL print', () => {
     );
     expect(diagnostics).toEqual([]);
     expect(logged).toEqual(['4 true', '4 true']);
+  });
+
+  test('CE-3356: prints the elements of a map whose function writes a variable', () => {
+    const { diagnostics } = run(`let c = 0
+function bump(x: integer) scope -> integer { c = c + x; c }
+print(map(bump, [1, 6, 12]))`);
+    expect(diagnostics).toEqual([]);
+    expect(logged).toEqual(['[1,7,19]']);
+  });
+
+  test('CE-3356: the effects of a printed collection happen once, in order', () => {
+    const { diagnostics } = run(`let c = 0
+function bump(x: integer) scope -> integer { c = c + x; c }
+print(map(bump, [1, 6]), [bump(k) for k in [1, 6]])
+print(c)
+print(filter([1, 6], k => bump(k) > 15), c)
+print(c)`);
+    expect(diagnostics).toEqual([]);
+    // The operand `c` is evaluated before the elements are computed.
+    expect(logged).toEqual(['[1,7] [8,14]', '14', '[6] 14', '21']);
+  });
+
+  test.each([
+    ['zip([1, 2], map(bump, [1, 6, 12]))', '[(1, 1),(2, 7)]', '7'],
+    ['zip([1, 2], map(bump, 1..oo))', '[(1, 1),(2, 3)]', '3'],
+    ['slice(map(bump, [1, 6, 12]), 1, 2)', '[1,7]', '7'],
+    ['slice(map(bump, 1..oo), 1, 3)', '[1,3,6]', '6'],
+    ['slice(map(bump, 1..oo), 1..3)', '[1,3,6]', '6'],
+    ['slice(map(bump, 1..5), -2, -1)', '[4,9]', '9'],
+    ['slice(map(bump, 1..5), 2, -1)', '[2,5,9,14]', '14'],
+    ['rotateLeft(map(bump, [1, 6, 12]))', '[6,18,19]', '19'],
+    ['rotateRight(map(bump, [1, 6, 12]))', '[12,13,19]', '19'],
+    ['differences(map(bump, [1, 6, 12]))', '[6,12]', '19'],
+    ['map(bump, rotateLeft([1, 6, 12]))', '[6,18,19]', '19'],
+    ['map(p => bump(p[1]), zip([1, 6], [2, 3]))', '[1,7]', '7'],
+  ])('CE-3356: print(%s)', (source, text, count) => {
+    const { diagnostics } = run(`let c = 0
+function bump(x: integer) scope -> integer { c = c + x; c }
+print(${source})
+print(c)`);
+    expect(diagnostics).toEqual([]);
+    expect(logged).toEqual([text, count]);
+  });
+
+  test('CE-3356: a function that prints writes its lines first', () => {
+    const { diagnostics } = run(`function shout(x) { print(x); x }
+print(map(shout, 1..3))`);
+    expect(diagnostics).toEqual([]);
+    expect(logged).toEqual(['1', '2', '3', '[1,2,3]']);
+  });
+
+  test('CE-3356: a collection with an effect and no last element is not computed', () => {
+    const { diagnostics } = run(`let c = 0
+function bump(x: integer) scope -> integer { c = c + x; c }
+print(map(bump, 1..oo))
+print(c)`);
+    expect(diagnostics).toEqual([]);
+    expect(logged).toEqual(['Map(bump, 1..oo)', '0']);
+  });
+
+  test('CE-3356: the asynchronous route', async () => {
+    const { diagnostics } = await executeEpsilAsync(
+      new ComputeEngine(),
+      `let c = 0
+function bump(x: integer) scope -> integer { c = c + x; c }
+print(map(bump, [1, 6, 12]))
+print(c)`
+    );
+    expect(diagnostics).toEqual([]);
+    expect(logged).toEqual(['[1,7,19]', '19']);
   });
 
   test('the capitalized operator spelling works too', () => {

@@ -484,7 +484,8 @@ A lazy collection that is not assigned (an argument, an operand) still reads
 program state **at materialization time**, like a generator in Python.
 
 A finite lazy collection **with an effect** is listed when it is assigned
-and when it is passed to a function of the program. It has an effect when
+and when it is passed to a function of the program or to `print`, which
+writes its elements. It has an effect when
 its function assigns a variable outside itself, prints, draws a random
 number, or calls a function that does; here a named function counts. Its
 effects happen once, in the order of the elements, at the statement or at
@@ -519,8 +520,12 @@ let t = [[bump(i) for i in 1..2] for j in 1..2]
 ```
 
 A collection with an effect and no last element (`map(bump, 1..oo)`) stays
-lazy: its function runs when an element is read, at each read. A
-collection with no effect stays lazy too, whatever its length.
+lazy: its function runs when an element is read, at each read. An argument
+that can have more elements than the
+[materialization cap](/epsil/reference/collections/#the-materialization-cap)
+stays lazy too, so `print(map(bump, 1..1000000))` writes the call and does
+not run `bump`. For a `filter` or a `takeWhile`, the length of its source
+counts. A collection with no effect stays lazy, whatever its length.
 
 The **value of a program**, that is the value of its last statement, is a
 snapshot too. When the last statement gives a finite lazy collection, the

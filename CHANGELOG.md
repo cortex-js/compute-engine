@@ -84,6 +84,22 @@
 
 ### Resolved Issues
 
+- **`Print` (`print` in Epsil) writes the elements of a finite lazy collection
+  whose function has an effect** (CE-3356). With `let c = 0` and
+  `function bump(x: integer) scope -> integer { c = c + x; c }`,
+  `print(map(bump, [1, 6, 12]))` wrote `Map(bump, [1,6,12])` and did not call
+  `bump`; it now writes `[1,7,19]`, and `c` is then `19`. This includes a
+  function that prints or draws a random number, as in
+  `print(map(x => random(), 1..2))`. A `zip`, a `slice`, a `differences`, a
+  `rotateLeft` or a `rotateRight` of such a collection is now computed once
+  when it is passed to a function, too: with
+  `function two(xs) { (xs[1], xs[1]) }`, `two(zip(map(bump, [1, 6]), [1, 2]))`
+  gave `((1, 1), (2, 1))` and now gives `((1, 1), (1, 1))`. `print` still writes
+  the call for a collection with no last element (`map(bump, 1..oo)`), for one
+  that can have more than `maxCollectionSize` elements (for a `filter` or a
+  `takeWhile`, the length of its source counts), and for a `filter` of a
+  dictionary whose function has an effect.
+
 - **`simplify()` moves the sign out of an odd or even function when the argument
   is a product with a factor written negative, or a quotient with a denominator
   written negative** (CE-3354). `erf(2(a + b)) + erf(2(-a - b))` and, in Epsil,

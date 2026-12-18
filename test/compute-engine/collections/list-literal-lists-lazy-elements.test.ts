@@ -156,6 +156,19 @@ describe('a list literal lists each finite lazy element', () => {
     ).toBe('[Range(1, 3),[1,2,3]]');
   });
 
+  test('a slice of a long source uses the budget of its own elements (CE-3356)', () => {
+    // The source has 9999 of the 10000 cells of the budget: the rows of the
+    // slice are listed only if the source is not counted.
+    expect(run('[slice(map(k => map(j => j * k, 1..3), 1..9999), 1, 2)]')).toBe(
+      '[[[1,2,3],[2,4,6]]]'
+    );
+    expect(
+      run(
+        '[rotateLeft(filter(map(k => map(j => j * k, 1..3), 1..9999), r => r[1] < 3))]'
+      )
+    ).toBe('[[[2,4,6],[1,2,3]]]');
+  });
+
   test('an element whose count is not cheap is bounded during the walk', () => {
     const ce = new ComputeEngine();
     ce.maxCollectionSize = 3;
