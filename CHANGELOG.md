@@ -12,6 +12,14 @@
   can initialize a local value on each call or use a nested predicate
   such as `v => v <= t` to count observations below a threshold.
 
+### Behavior Changes
+
+- **`Equal` of two sets stays unevaluated when a free variable decides it.**
+  `{x, 1} = {y, 1}` and `{x, 1} = {2, 1}` evaluated to `False`, although the
+  sets are equal for some values of `x` and `y`. They now stay as they are, and
+  `isEqual()` gives `undefined`, as for two lists. The answer is still `False`
+  when no value can make the sets equal, as for `{x, 1} = {x, 2}`.
+
 ### Resolved Issues
 
 - **An equation that `Solve` or `NSolve` cannot solve takes the values of the
@@ -47,6 +55,21 @@
   no longer gives a result in `x_1`** (CE-3488). With
   `f(a) = if u > 0 { D(a*h(x), x) } else { 0 }`, `f(x)` gave `x*h'(x_1)` once `u`
   was 1, and now gives `x*h'(x)`.
+
+- **`isEqual()` of two sets compares the values of their elements.** An element
+  that was not evaluated made two equal sets different:
+  `ce.parse('\\{\\cos 0, 2\\}').isEqual(ce.parse('\\{1, 2\\}'))` was `false`,
+  and is now `true`. The same applies to a set comprehension over a finite
+  domain, to a symbol with a value, and to two exact constants that are written
+  differently, as in `{ln 6}` and `{ln 2 + ln 3}`.
+
+- **`isEqual()` of two points compares their exact coordinates.** A coordinate
+  computed from a fraction made two equal points different: with `y` assigned
+  `1/3`, `ce.box(['Tuple', ['Multiply', 3, 'y'], 2]).isEqual(ce.box(['Tuple', 1, 2]))`
+  was `false`, and is now `true`. The same applies to a symbol that holds a
+  point and to a scaled point such as `y·(3, 6)`. Two exact coordinates are
+  compared with no rounding: `(1 + 10⁻⁴⁰, 2)` was equal to `(1, 2)`, and is now
+  different.
 
 ## 0.227.0 _2026-12-18_
 
@@ -154,6 +177,18 @@
   `sinh(c * (-2a - 3b))` is now `-sinh(c * (2a + 3b))`, and `sin(x / (-k - 1))`
   is `-sin(x / (k + 1))`. One case is not fixed: a difference, as in
   `erf(a - b) + erf(b - a)`, is still unchanged (CE-3463).
+
+- **A copy with one field changed of a variable with no declared type is
+  accepted where a record is expected** (CE-3358). After
+  `type alias bond = record{face: number, coupon: number}`,
+  `price(b: bond) = b.face * b.coupon` and
+  `let b5 = {face: 100, coupon: 0.05}`, `price(b5)` gave `5`, but
+  `price({...b5, coupon: 2})` gave
+  ``error: Expected `bond`, got `dictionary<number>` ``. It now gives `200`. The
+  fields of the copy are checked when the call runs, as they are for `b5`. A
+  written field that the record does not have (`{...b5, z: 2}`) is still refused
+  before the program runs. The same holds for a copy of a parameter with no
+  declared type, `bump(b) = price({...b, coupon: 2})`.
 
 ## 0.226.0 _2026-12-18_
 

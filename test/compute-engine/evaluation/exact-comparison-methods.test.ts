@@ -255,3 +255,134 @@ describe('CE-3225: an integral is compared by its exact value', () => {
     expect(calls).toBeLessThanOrEqual(2 * callsOfN);
   });
 });
+
+describe('CE-3421: two points are compared by their exact coordinates', () => {
+  const threeY: MathJsonExpression = ['Multiply', 3, 'y'];
+  const engineWithThird = () => {
+    const ce = new ComputeEngine();
+    ce.assign('y', ce.box(['Rational', 1, 3]));
+    return ce;
+  };
+
+  test('a coordinate computed from a fraction', () => {
+    const ce = new ComputeEngine();
+    ce.assign('y', ce.box(['Rational', 1, 3]));
+    const p = ce.box(['Tuple', ['Multiply', 3, 'y'], 2]);
+    expect(p.isEqual(ce.box(['Tuple', 1, 2]))).toBe(true);
+    expect(ce.box(['Multiply', 3, 'y']).isEqual(1)).toBe(true);
+
+    expect(ce.box(['Tuple', 1, 2]).isEqual(p)).toBe(true);
+    expect(p.isIdenticallyEqual(ce.box(['Tuple', 1, 2]))).toBe(true);
+    expect(p.isEqual(ce.box(['Tuple', 1, 3]))).toBe(false);
+    // A later value of `y`
+    ce.assign('y', 2);
+    expect(p.isEqual(ce.box(['Tuple', 1, 2]))).toBe(false);
+    expect(p.isEqual(ce.box(['Tuple', 6, 2]))).toBe(true);
+  });
+
+  const EQUAL: [string, MathJsonExpression, MathJsonExpression][] = [
+    [
+      'a nested point',
+      ['Tuple', ['Tuple', threeY, 2], 5],
+      ['Tuple', ['Tuple', 1, 2], 5],
+    ],
+    ['a scaled point', ['Multiply', 'y', ['Tuple', 3, 6]], ['Tuple', 1, 2]],
+    [
+      'an element of a list of points',
+      ['At', ['List', ['Tuple', threeY, 2]], 1],
+      ['Tuple', 1, 2],
+    ],
+    [
+      'a list in a tuple',
+      ['Tuple', ['List', threeY, 2], 5],
+      ['Tuple', ['List', 1, 2], 5],
+    ],
+    [
+      'a quantity in a tuple',
+      ['Tuple', ['Multiply', 'y', ['Quantity', 3, 'm']], 2],
+      ['Tuple', ['Quantity', 1, 'm'], 2],
+    ],
+    [
+      'an element of a list of points with a quantity',
+      [
+        'At',
+        ['List', ['Tuple', ['Multiply', 'y', ['Quantity', 3, 'm']], 2]],
+        1,
+      ],
+      ['Tuple', ['Quantity', 1, 'm'], 2],
+    ],
+    [
+      'two forms of an exact constant',
+      ['Tuple', ['Ln', 6], 2],
+      ['Tuple', ['Add', ['Ln', 2], ['Ln', 3]], 2],
+    ],
+    [
+      'a scaled point with an exact constant',
+      ['Multiply', 'y', ['Tuple', ['Ln', 6], 6]],
+      ['Tuple', ['Multiply', 'y', ['Ln', 6]], 2],
+    ],
+    [
+      'an exact constant times a symbol',
+      ['Tuple', ['Multiply', 'y', ['Ln', 6]], 2],
+      ['Tuple', ['Divide', ['Ln', 6], 3], 2],
+    ],
+    [
+      'a complex coordinate',
+      ['Tuple', ['Multiply', 'y', ['Complex', 3, 3]], 2],
+      ['Tuple', ['Complex', 1, 1], 2],
+    ],
+    [
+      'a dictionary in a tuple',
+      ['Tuple', ['Dictionary', ['KeyValuePair', "'a'", threeY]], 2],
+      ['Tuple', ['Dictionary', ['KeyValuePair', "'a'", 1]], 2],
+    ],
+  ];
+  test.each(EQUAL)('%s', (_name, a, b) => {
+    const ce = engineWithThird();
+    expect(ce.box(a).isEqual(ce.box(b))).toBe(true);
+    expect(ce.box(b).isEqual(ce.box(a))).toBe(true);
+  });
+
+  test('a symbol that holds a point', () => {
+    const ce = engineWithThird();
+    ce.assign('p', ce.box(['Tuple', threeY, 2]));
+    expect(ce.box('p').isEqual(ce.box(['Tuple', 1, 2]))).toBe(true);
+    expect(ce.box('p').isEqual(ce.box(['Tuple', 1, 3]))).toBe(false);
+  });
+
+  test('exact coordinates are compared with no tolerance', () => {
+    const ce = new ComputeEngine();
+    const near = ce.box(['Tuple', ['Add', 1, ['Power', 10, -40]], 2]);
+    expect(near.isEqual(ce.box(['Tuple', 1, 2]))).toBe(false);
+  });
+
+  test('a float in the body of a function is compared with no tolerance', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('t \\mapsto 0.5t'));
+    ce.assign('h', ce.parse('t \\mapsto 0.5t + 0.0000000000001'));
+    const p = ce.box(['Tuple', ['h', 3], 2]);
+    expect(p.isEqual(ce.box(['Tuple', ['f', 3], 2]))).toBe(false);
+    expect(p.isEqual(ce.box(['Tuple', ['Rational', 3, 2], 2]))).toBe(false);
+    expect(p.isEqual(ce.box(['Tuple', ['h', 3], 2]))).toBe(true);
+  });
+
+  test('a function whose value is a point with an integral', () => {
+    const ce = engineWithThird();
+    ce.assign(
+      'g',
+      ce.parse('k \\mapsto (\\int_0^1 \\sin(\\sin(k t))\\,dt, 3y)')
+    );
+    const g3 = ce.box(['g', 3]);
+    expect(g3.isEqual(ce.box(['g', 3]))).toBe(true);
+    expect(g3.isEqual(ce.box(['g', 7]))).toBe(false);
+  });
+
+  test('a NaN or random coordinate is not equal to itself', () => {
+    const ce = engineWithThird();
+    ce.assign('n', ce.NaN);
+    for (const x of ['n', ['Random']] as MathJsonExpression[]) {
+      const p = ce.box(['Tuple', x, threeY]);
+      expect(p.isEqual(p)).toBe(false);
+    }
+  });
+});

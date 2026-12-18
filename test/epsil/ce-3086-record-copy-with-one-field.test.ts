@@ -73,6 +73,180 @@ describe('A COPY OF A RECORD WITH ONE FIELD CHANGED', () => {
   });
 });
 
+// The type of a `let` variable with no declared type is a dictionary of its
+// widened values, which does not state its keys. A copy of such a variable is
+// admitted when its entries can fit, and the call checks the value when it
+// runs (CE-3358).
+const BOND =
+  'type alias bond = record{face: number, coupon: number}\n' +
+  'price(b: bond) = b.face * b.coupon\n';
+
+describe('A COPY OF A VARIABLE WITH NO DECLARED TYPE', () => {
+  test('the witness: the variable and its copy are accepted', () => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      'type alias bond = record{face: number, coupon: number}\n' +
+        'price(b: bond) = b.face * b.coupon\n' +
+        'let b5 = {face: 100, coupon: 0.05}\n' +
+        '(price(b5), price({...b5, coupon: 2}))'
+    );
+    expect(value.toString()).toBe('(5, 200)');
+    expect(diagnostics ?? []).toEqual([]);
+  });
+
+  test.each([
+    ['a field that the variable does not have', '{...a, coupon: 2}', '200'],
+    ['a spread after a written field', '{coupon: 3, face: 1, ...a}', '300'],
+    ['a copy of a copy', '{...{...a, face: 5}, coupon: 2}', '10'],
+    ['a computed key', '{...a, [k]: 2}', '200'],
+    ['a spread of a record after the variable', '{...a, ...r}', '700'],
+    ['a value typed wider than its literal', '{...a, coupon: n}', '400'],
+    ['a field given NaN', '{...a, coupon: NaN}', 'NaN'],
+  ])('%s', (_, copy, expected) => {
+    const source =
+      'let a = {face: 100}\nlet k = "coupon"\nlet n = 4\n' +
+      'let r: record{coupon: number} = {coupon: 7}\n';
+    expect(run(BOND + source + `price(${copy})`)).toBe(expected);
+  });
+
+  test('a local of a function', () => {
+    expect(
+      run(
+        BOND +
+          'function f(x: real) { let a = {face: x, coupon: 1}; price({...a, coupon: 2}) }\n' +
+          'f(3)'
+      )
+    ).toBe('6');
+  });
+
+  test('a parameter next to one with no declared type', () => {
+    expect(
+      run(
+        BOND +
+          'g(k, b: bond) = k * b.coupon\nlet a = {face: 3, coupon: 1}\n' +
+          'g(5, {...a, coupon: 2})'
+      )
+    ).toBe('10');
+  });
+
+  test('a parameter with no declared type', () => {
+    expect(
+      run(
+        BOND + 'bump(b) = price({...b, coupon: 2})\nbump({face: 3, coupon: 1})'
+      )
+    ).toBe('6');
+  });
+
+  test('a dictionary parameter', () => {
+    expect(
+      run('f(d: dictionary<integer>) = d.x\nlet d = {x: 1}\nf({...d, x: 2})')
+    ).toBe('2');
+  });
+
+  // Refused before the program runs: the written entry cannot fit.
+  test.each([
+    ['a written key that the record does not have', '{...a, z: 5}'],
+    ['a written value of another type', '{...a, coupon: "s"}'],
+  ])('%s is refused by the static check', (_, copy) => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      BOND + `let a = {face: 100, coupon: 1}\nprice(${copy})`
+    );
+    expect(value.toString()).toMatch(/incompatible-type/);
+    expect((diagnostics ?? []).map((d) => d.code)).toContain(
+      'incompatible-type'
+    );
+  });
+
+  // Refused when the call runs: only the value tells.
+  test.each([
+    ['a missing field', 'let a = {face: 100}\nprice({...a, face: 2})'],
+    [
+      'a key added by an assignment',
+      'let a = {face: 1, coupon: 1}\na = {...a, z: 2}\nprice({...a, face: 2})',
+    ],
+  ])('%s is refused when the call runs', (_, source) => {
+    expect(run(BOND + source)).toMatch(/incompatible-type/);
+  });
+
+  test('a value that is not in the type of its field is refused', () => {
+    const source =
+      'g(b: record{x: integer, y: integer}) = b.x\nlet a = {x: 1.5, y: 1}\n';
+    expect(run(source + 'g({...a, y: 2})')).toMatch(/incompatible-type/);
+    expect(run(source + 'g({...a, x: 2})')).toBe('2');
+  });
+
+  test('a function of several clauses', () => {
+    expect(
+      run(
+        BOND +
+          'price(b: string) = b\nlet a = {face: 100, coupon: 5}\n' +
+          '(price(a), price({...a, coupon: 2}), price("s"))'
+      )
+    ).toBe('(500, 200, "s")');
+  });
+
+  test('a constructor, which checks its payload when it runs', () => {
+    const circle =
+      'type circle = record{x: number, r: number}\n' +
+      'function circle(x, r) { {x: x, r: r} }\n';
+    expect(run(circle + 'let a = {x: 1, r: 3}\ncircle({...a, r: 2}).r')).toBe(
+      '2'
+    );
+    expect(run(circle + 'let a = {x: 1, q: 3}\ncircle({...a, r: 2})')).toMatch(
+      /incompatible-type/
+    );
+  });
+
+  // The types are in the signature only, and the application of the literal
+  // does not check them.
+  test('a host operator whose handler is a function literal', () => {
+    const ce = new ComputeEngine();
+    ce.declare('H', {
+      signature: '(integer, record{face: integer, c: integer}) -> integer',
+      evaluate: ce.box([
+        'Function',
+        ['Field', 'x', "'face'"],
+        ['Typed', 'k', "'integer'"],
+        'x',
+      ]),
+    });
+    const { value } = executeEpsil(
+      ce,
+      'let a = {face: 1, z: 3}\nH(1, {...a, face: 2})'
+    );
+    expect(value.toString()).toMatch(/incompatible-type/);
+  });
+
+  // Nothing checks the entries before the handler of a host operator runs.
+  test('a parameter of a host operator', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('HostPrice', {
+      signature: '(record{face: integer, coupon: integer}) -> string',
+      evaluate: () => {
+        calls += 1;
+        return ce.string('called');
+      },
+    });
+    const { value } = executeEpsil(
+      ce,
+      'let a = {face: 1, z: 3}\nHostPrice({...a, face: 2})'
+    );
+    expect(value.toString()).toMatch(/incompatible-type/);
+    expect(calls).toBe(0);
+  });
+
+  test('a copy of a variable declared as a dictionary is refused', () => {
+    expect(
+      run(
+        BOND +
+          'let a: dictionary<number> = {face: 1, coupon: 1}\nprice({...a, coupon: 2})'
+      )
+    ).toMatch(/incompatible-type/);
+  });
+});
+
 describe('THE TYPE OF A MERGE', () => {
   const ce = new ComputeEngine();
   ce.declare('r', 'record{x: real, y: real}');
