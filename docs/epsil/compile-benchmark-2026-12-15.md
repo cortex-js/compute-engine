@@ -163,9 +163,9 @@ programs (run of the same day at `cc0923068c72feb6d113bd582515c78ab8c9141c`):
 
 In the programs, 30 calls of `listFrom` around a comprehension, a `map`, a
 `filter` or a range were removed: the results, the run times and the verdicts
-of the compiler are the same without them. Three others stay in the checks of
-`polynomial-algebra`, where the argument is computed twice without them
-(CE-3178). `circuits-and-control` calls
+of the compiler are the same without them. Three others, in the checks of
+`polynomial-algebra`, were removed after the fix of CE-3178: before it, the
+argument of a check was computed twice without them. `circuits-and-control` calls
 `integerString(m, 2, width)` in place of its own `toBits`, and loses two
 compiled functions, because `IntegerString` with a width does not compile
 (CE-3398).

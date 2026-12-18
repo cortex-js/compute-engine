@@ -15,10 +15,11 @@
  * the wrong thing yields a silent NaN behind `success: true`, which is the bug
  * this whole area exists to prevent).
  *
- * The path is gated: JavaScript only, a FLAT pattern, and a statically-known
- * tuple arity matching the pattern. Everything else keeps the existing
- * fail-closed refusal so the interpreter evaluates the statement — the
- * literal-tuple lowering (see `declare-destructure.test.ts`) is untouched.
+ * The path is gated: JavaScript only, and a statically-known tuple arity
+ * matching the pattern, at each level of a nested pattern. Everything else
+ * keeps the existing fail-closed refusal so the interpreter evaluates the
+ * statement — the literal-tuple lowering (see `declare-destructure.test.ts`)
+ * is untouched.
  */
 
 import { ComputeEngine } from '../../../../src/compute-engine';
@@ -41,21 +42,38 @@ function withDefs(defs: string, expr: any): any {
 
 const STEP = 'step(i) = (i + 1, i * 2)\n';
 
+/** `use(3)`, where `use` binds the nested pattern `((a, b), c)` to the value
+ * of a call of `stepn`, whose body is `value`. */
+const nested = (value: string) =>
+  withDefs(
+    `stepn(i) = ${value}\n` +
+      'function use(k) {\n  let ((a, b), c) = stepn(k)\n  100*a + 10*b + c\n}',
+    ['use', 3]
+  );
+
+describe('destructuring from a non-literal value: a nested pattern', () => {
+  test('a nested pattern over a call value binds each field of the tuple', () => {
+    const expr = nested('((i, i+1), i*2)');
+    // `constantFold: false`: the call has no free variables, so constant
+    // folding would otherwise emit `346` as a literal, and the destructuring
+    // would not be compiled.
+    const r = compile(expr, { constantFold: false });
+    expect(r?.success).toBe(true);
+    // ((3, 4), 6) → 300 + 40 + 6
+    expect(r?.run?.()).toBe(346);
+    expect(expr.evaluate().isSame(346)).toBe(true);
+  });
+});
+
 describe('destructuring from a non-literal value: what still fails closed', () => {
-  test('a NESTED pattern over a call value fails closed', () => {
-    const expr = withDefs(
-      'stepn(i) = ((i, i+1), i*2)\n' +
-        'function use(k) {\n  let ((a, b), c) = stepn(k)\n  100*a + 10*b + c\n}',
-      ['use', 1]
-    );
-    // `constantFold: false`: the call has no free variables, so compile-time
-    // constant folding would otherwise evaluate the whole expression and emit
-    // `122` as a literal, bypassing the fail-closed path under test.
+  test('a nested pattern over a list in the tuple fails closed', () => {
+    // A tuple pattern does not bind the elements of a list: the interpreter
+    // gives an `incompatible-type` error.
+    const expr = nested('([i, i+1], i*2)');
     const r = compile(expr, { constantFold: false });
     expect(r?.success).toBe(false);
     expect(r?.error).toMatch(/Could not compile/);
-    // The interpreter handles it: ((1, 2), 2) → 100 + 20 + 2
-    expect(expr.evaluate().isSame(122)).toBe(true);
+    expect(expr.evaluate().toString()).toMatch(/incompatible-type/);
   });
 
   test('a value with no statically-known tuple arity fails closed', () => {

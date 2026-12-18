@@ -745,8 +745,7 @@ check("cyclotomic small", map(cyclotomic, [1, 6, 12, 15]), [
 // The degree of Phi_n is Euler's totient.
 check(
   "cyclotomic degree",
-  // workaround (CE-3178): listFrom, else the check computes the list twice
-  listFrom(map(n => degree(cyclotomic(n)), 1..12)),
+  map(n => degree(cyclotomic(n)), 1..12),
   totient(1..12),
 )
 // Phi_105, the first with a coefficient other than 0 and ±1 (-2, sympy),
@@ -821,18 +820,12 @@ function pintegral(p: poly, a, b) {
 let P = map(n => orthogonal(legendre, n), 0..5)
 check(
   "legendre orthogonal",
-  // workaround (CE-3178): listFrom, else the check computes the list twice
-  listFrom([
-    pintegral(pmul(P[i], P[j]), -1, 1)
-    for i in 1..6, j in 1..6
-    if i < j
-  ]),
+  [pintegral(pmul(P[i], P[j]), -1, 1) for i in 1..6, j in 1..6 if i < j],
   repeat(0, 15),
 )
 check(
   "legendre norms",
-  // workaround (CE-3178): listFrom, as above
-  listFrom([pintegral(pmul(P[i], P[i]), -1, 1) for i in 1..6]),
+  [pintegral(pmul(P[i], P[i]), -1, 1) for i in 1..6],
   2 / (2 * (0..5) + 1),
 )
 // T_n(cos t) = cos(n t)
