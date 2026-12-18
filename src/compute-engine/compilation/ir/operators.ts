@@ -285,6 +285,11 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('Sinc',         1,          [[[R], R, 'sinc']],            { fold: F.sinc }),
   row('Gamma',        1,          rc('gamma', 1),                { fold: F.gamma }),
   row('GammaLn',      1,          [[[R], R, 'gammaln']],         { fold: F.gammaln }),
+  // The continuous branch of ln Γ: complex for a negative real that is not a
+  // pole of Γ.
+  row('LogGamma',     1,          rc('loggamma', 1),             { fold: F.loggamma, ...domain }),
+  // The rising factorial of reals: a real, or a pole.
+  row('Pochhammer',   2,          [[[R, R], R, 'pochhammer']],   { fold: F.pochhammer }),
   // An integer operand first: GLSL spells `factorial.int` only.
   row('Factorial',    1,          [[[I], I, 'factorial.int'], [[R], R, 'factorial']], { fold: F.factorial }),
   // An integer signature first: the bigint mode spells it. Of reals, the
@@ -356,6 +361,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('CosIntegral',  1,          [[[R], R, 'cosint']],          { fold: F.cosint, ...domain }),
   row('ExpIntegralEi', 1,         [[[R], R, 'expint']],          { fold: F.expint }),
   row('LogIntegral',  1,          [[[R], R, 'logint']],          { fold: F.logint }),
+  row('SinhIntegral', 1,          [[[R], R, 'sinhint']],         { fold: F.sinhint }),
+  row('CoshIntegral', 1,          [[[R], R, 'coshint']],         { fold: F.coshint, ...domain }),
+  // Of a real order and a real `x >= 0`; complex or without a value below.
+  row('ExpIntegralE', 2,          [[[R, R], R, 'expinte']],      { fold: F.expinte, ...domain }),
   row('AGM',          1,          [[[R], R, 'agm1']],            { fold: F.agm1, ...domain }),
   row('AGM',          2,          [[[R, R], R, 'agm']],          { fold: F.agm, ...domain }),
   row('EllipticK',    1,          rc('elliptick', 1),            { fold: F.elliptick, ...domain }),

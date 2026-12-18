@@ -473,18 +473,20 @@ describe('FindFit.evaluateAsync without the pool', () => {
   }, 60_000);
 
   test('a model that does not compile runs inline and creates no worker', async () => {
-    // `LogGamma` has no compiled form: the model and its column for `d` are
-    // interpreted, which a worker cannot run.
+    // `LogBarnesG` has no compiled form: the model and its column for `d`
+    // are interpreted, which a worker cannot run.
     const counting = countingPool(2);
     const ce = new ComputeEngine({ workers: counting.pool });
     const xs = Array.from({ length: 12 }, (_, i) => (10 * i) / 11);
     const ys = xs.map(
-      (x) => 2 * Math.cos(2.2 * x + 0.5) + 0.3 * logGamma(x + 1)
+      (x) =>
+        2 * Math.cos(2.2 * x + 0.5) +
+        0.3 * ce.box(['LogBarnesG', ['Add', { num: String(x) }, 1]]).N().re
     );
     const model = [
       'Add',
       ['Multiply', 'a', ['Cos', ['Add', ['Multiply', 'b', 'x'], 'c']]],
-      ['Multiply', 'd', ['LogGamma', ['Add', 'x', 1]]],
+      ['Multiply', 'd', ['LogBarnesG', ['Add', 'x', 1]]],
     ];
     // A caller-given step keeps the interpreted scan short (24 points).
     const rec = await expectParity(
@@ -685,20 +687,3 @@ describe('FindFit.evaluateAsync falls back inline when a worker fails', () => {
     pool.dispose();
   }, 60_000);
 });
-
-/** `ln Γ(x)` for `x > 0` (Lanczos, g = 7), to generate the data of the
- * `LogGamma` model independently of the engine. */
-function logGamma(x: number): number {
-  const c = [
-    0.99999999999980993, 676.5203681218851, -1259.1392167224028,
-    771.32342877765313, -176.61502916214059, 12.507343278686905,
-    -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7,
-  ];
-  x -= 1;
-  let a = c[0];
-  const t = x + 7.5;
-  for (let i = 1; i < 9; i++) a += c[i] / (x + i);
-  return (
-    0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a)
-  );
-}

@@ -137,7 +137,8 @@ describe('IR slice: GLSL text', () => {
       // The string lane (CE-1530), and `ColorToString` (CE-1548).
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('text.') || op.startsWith('colortostring.')),
       ...Object.keys(REAL_FUNCTIONS).filter((f) => !['fract', 'atan2', 'root', 'coth', 'gcd', 'fresnelc', 'fresnels', 'sinc', 'chop',
-        'acot', 'asec', 'acsc', 'hav', 'acoth', 'asech', 'acsch', 'erf', 'erfc', 'gamma', 'gammaln', 'factorial',
+        'acot', 'asec', 'acsc', 'hav', 'acoth', 'asech', 'acsch', 'erf', 'erfc', 'gamma', 'gammaln', 'loggamma',
+        'pochhammer', 'factorial',
         'factorial2', 'zeta', 'lcm', 'heaviside', 'remainder', 'smoothstep', 'invhav', 'erfinv', 'beta', 'digamma',
         'trigamma', 'besselj', 'polygamma', 'hurwitzzeta', 'zetagen', 'lerchphi', 'polylog', 'harmonic',
         'harmonic2', 'lambertw', 'chebyshevt', 'chebyshevu', 'legendrep', 'hermiteh', 'laguerrel', 'alegendrep'].includes(f)),

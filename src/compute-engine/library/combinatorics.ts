@@ -42,12 +42,12 @@ import {
   isRealLiteral,
 } from '../boxed-expression/infinite-point.js';
 import {
-  gamma,
   bigGamma,
   SPECIAL_FN_GUARD,
   withGuardDigits,
   bigBinomialLogForm,
   binomial as machineBinomial,
+  pochhammer as machinePochhammer,
   estimatedFactorialDigits,
   estimatedBinomialDigits,
 } from '../numerics/special-functions.js';
@@ -763,7 +763,10 @@ function pochhammerValueAtInfinity(
  * - Otherwise the Γ ratio: a real `a` and a real `k` numericize under `.N()`
  *   (and under plain `evaluate()` when either is inexact). A `Γ` factor on a
  *   pole is answered exactly first — `1/Γ(a) = 0` where `a` is a non-positive
- *   integer, and `Γ(a+k)` on a pole makes the value the unsigned `~oo`.
+ *   integer, and `Γ(a+k)` on a pole makes the value the unsigned `~oo`. At
+ *   machine precision the ratio is `pochhammer()` of
+ *   `numerics/special-functions.ts`, which compiled code calls too: it has a
+ *   value where `Γ(a)` or `Γ(a+k)` is outside the doubles.
  * - A complex `a` with a non-integer or large `k`, and a symbolic operand,
  *   stay symbolic: there is no complex kernel here.
  */
@@ -799,7 +802,7 @@ function evaluatePochhammer(
   return apply2(
     aExpr,
     kExpr,
-    (a, k) => gamma(a + k) / gamma(a),
+    machinePochhammer,
     (a, k, prec) =>
       bigGamma(ce, a.add(k, prec), prec).div(bigGamma(ce, a, prec), prec)
   );

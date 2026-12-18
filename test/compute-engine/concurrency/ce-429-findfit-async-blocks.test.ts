@@ -15,12 +15,12 @@ import {
 // (`findFitSetupSteps`, src/compute-engine/nonlinear-fit.ts). The records
 // do not change.
 
-/** `a cos(b x + c) + d LogGamma(x + c)`: `LogGamma` does not compile, so
+/** `a cos(b x + c) + d LogBarnesG(x + c)`: `LogBarnesG` does not compile, so
  * every function of the fit is interpreted. Linear in `a` and `d`. */
 const SLOW_MODEL = [
   'Add',
   ['Multiply', 'a', ['Cos', ['Add', ['Multiply', 'b', 'x'], 'c']]],
-  ['Multiply', 'd', ['LogGamma', ['Add', 'x', 'c']]],
+  ['Multiply', 'd', ['LogBarnesG', ['Add', 'x', 'c']]],
 ];
 
 function rows(n: number): { xs: number[]; ys: number[] } {

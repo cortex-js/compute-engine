@@ -221,6 +221,21 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `function f(t: real) -> real<0..5> { t + 1 }`, `f(x + 7)` at `x = 3` gives
   `11`; the interpreter gives the error `incompatible-type`.
 
+- `javascript` (crafted), `n: integer`, `x: real`: `ExpIntegralE(n, x)` gives
+  `NaN` for every `x < 0`, also at an order `n <= 0`, where the value is
+  real: `ExpIntegralE(0, x)` at `x = -1` gives `NaN`; the interpreter gives
+  `-2.71828...` (`e^(-x)/x`).
+- `javascript` and `glsl` (crafted), `x: real`: `Pochhammer(x, k)` of a `k`
+  that is not an integer, or is past 20 in size, where `x + k` is next to a
+  non-positive integer. The sum `x + k` is rounded to a double, and its
+  distance to the pole of Γ loses digits: `Pochhammer(x, -25)` at
+  `x = 10^-8` gives `-6.446949996974386e-26` on `javascript`; the interpreter
+  gives `-6.446950530397405e-26`.
+- `glsl` (crafted), `x: real`: `Pochhammer(x, k)` where `x` or `x + k` is 33
+  or more in size is the exponential of a difference of two logarithms of Γ,
+  each a float, so its relative error is about 1e-7 times the larger
+  logarithm: `Pochhammer(x, 1/2)` at `x = 1000` gives `31.6144`; the
+  interpreter and the `javascript` target give `31.6188`.
 - `plausible?` — `javascript`, `x: real`: the CDF of a gamma or chi-square
   distribution at a symbolic point compiles as `1 - GammaRegularized(α, x/θ)`,
   which cancels in the lower tail: `CDF(GammaDistribution(2, 1), x)` at

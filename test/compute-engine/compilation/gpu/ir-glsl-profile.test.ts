@@ -1565,7 +1565,7 @@ describe('IR profile on GLSL: declines', () => {
     const broken = {
       rows: [
         {
-          head: 'LogGamma',
+          head: 'LogBarnesG',
           arity: 1 as const,
           signatures: [[['real'], 'real', 'broken']] as never,
           threads: false,
@@ -1575,10 +1575,10 @@ describe('IR profile on GLSL: declines', () => {
       spellings: { broken: { text: 'x', helpers: 1 as never } },
     };
     _withIrProfileTestExtension(broken, () => {
-      expect(declined(['LogGamma', 'x'])?.code).toBe('compile-error');
+      expect(declined(['LogBarnesG', 'x'])?.code).toBe('compile-error');
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
       try {
-        const r = compile(ce.box(['LogGamma', 'x']), {
+        const r = compile(ce.box(['LogBarnesG', 'x']), {
           to: 'glsl',
           profile: 'ir',
         });

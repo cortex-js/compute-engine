@@ -71,7 +71,11 @@ import {
   sinIntegral,
   cosIntegral,
   expIntegralEi,
+  expIntegralE,
   logIntegral,
+  sinhIntegral,
+  coshIntegral,
+  pochhammer,
   erfi,
   agm,
   ellipticK,
@@ -1830,6 +1834,12 @@ export const REAL_FUNCTIONS = Object.freeze({
   gamma: (x: number): number =>
     Number.isInteger(x) && x <= 0 ? Infinity : gamma(x),
   gammaln: (x: number): number => lnAbsGamma(x),
+  // `LogGamma(x)`, the continuous branch of ln Γ: `ln Γ(x)` for `x > 0`, +∞
+  // at a pole of Γ, and NaN for another negative `x`, where its imaginary
+  // part is `π⌊x⌋`.
+  loggamma: (x: number): number =>
+    x > 0 ? lnAbsGamma(x) : Number.isInteger(x) ? Infinity : NaN,
+  pochhammer: (a: number, k: number): number => pochhammer(a, k),
   factorial: (x: number): number =>
     Number.isInteger(x) ? (x < 0 ? Infinity : factorial(x)) : gamma(x + 1),
   factorial2: (x: number): number =>
@@ -1937,6 +1947,11 @@ export const REAL_FUNCTIONS = Object.freeze({
   cosint: (x: number): number => (x < 0 ? NaN : cosIntegral(x)),
   expint: (x: number): number => expIntegralEi(x),
   logint: (x: number): number => logIntegral(x),
+  sinhint: (x: number): number => sinhIntegral(x),
+  // `Chi(x)` of a negative `x` is `Chi(-x) + iπ`, as `Ci`.
+  coshint: (x: number): number => (x < 0 ? NaN : coshIntegral(x)),
+  // `ExpIntegralE(n, x)` of a real order; NaN for `x < 0`.
+  expinte: (n: number, x: number): number => expIntegralE(n, x),
   agm: realAgm,
   // `AGM(x)` is `AGM(1, x)`.
   agm1: (x: number): number => realAgm(1, x),
@@ -2610,6 +2625,10 @@ export const COMPLEX_FUNCTIONS = Object.freeze({
   // formula) elsewhere.
   cgamma: (z: Cx): Cx =>
     continuedKernel([z], REAL_FUNCTIONS.gamma, (z) => complexGamma(z)),
+  // `LogGamma(z)` of a complex: the real kernel for `z > 0` and at a pole
+  // (+∞), the interpreter's continuous branch elsewhere.
+  cloggamma: (z: Cx): Cx =>
+    continuedKernel([z], REAL_FUNCTIONS.loggamma, logGammaComplex),
   // `Gamma(s, z)`: complex for `z < 0` unless `s` is a positive integer
   // (`Γ(0, −1)` is `−1.895 − πi`).
   cgammaupper: (s: Cx, z: Cx): Cx =>

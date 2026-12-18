@@ -210,22 +210,22 @@ describe('the option selects the IR compiler', () => {
 
 describe('a decline', () => {
   test('falls back to the interpreter with the diagnostic', () => {
-    const r = quiet(() => compile(box(['LogGamma', 'x']), IR));
+    const r = quiet(() => compile(box(['LogBarnesG', 'x']), IR));
     expect(r.success).toBe(false);
     expect(r.diagnostic).toMatchObject({
       code: 'outside-profile',
       kind: 'capability',
-      operator: 'LogGamma',
-      value: 'LogGamma(x)',
+      operator: 'LogBarnesG',
+      value: 'LogBarnesG(x)',
     });
-    // The interpreter's `LogGamma(3)`, ln 2.
-    expect(r.run!({ x: 3 })).toBeCloseTo(Math.LN2, 12);
+    // The interpreter's `LogBarnesG(4)`, ln 2.
+    expect(r.run!({ x: 4 })).toBeCloseTo(Math.LN2, 12);
   });
   test('with fallback: false is thrown', () => {
-    const o = outcome(box(['LogGamma', 'x']));
+    const o = outcome(box(['LogBarnesG', 'x']));
     expect('diagnostic' in o && o.diagnostic.code).toBe('outside-profile');
     expect('message' in o && o.message).toMatch(
-      /^Could not compile: LogGamma\(x\)/
+      /^Could not compile: LogBarnesG\(x\)/
     );
   });
 
@@ -484,7 +484,7 @@ describe('an internal error', () => {
       {
         rows: [
           {
-            head: 'LogGamma',
+            head: 'LogBarnesG',
             arity: 1,
             signatures: [[['real'], 'real', 'broken']],
             threads: false,
@@ -497,14 +497,14 @@ describe('an internal error', () => {
     );
 
   test('is a compile-error and falls back', () => {
-    const r = broken(() => quiet(() => compile(box(['LogGamma', 'x']), IR)));
+    const r = broken(() => quiet(() => compile(box(['LogBarnesG', 'x']), IR)));
     expect(r.success).toBe(false);
     expect(r.diagnostic?.code).toBe('compile-error');
     expect(r.diagnostic?.message).toMatch(/internal error/);
-    expect(r.run!({ x: 3 })).toBeCloseTo(Math.LN2, 12);
+    expect(r.run!({ x: 4 })).toBeCloseTo(Math.LN2, 12);
   });
   test('with fallback: false is thrown as a compile-error', () => {
-    const o = broken(() => outcome(box(['LogGamma', 'x'])));
+    const o = broken(() => outcome(box(['LogBarnesG', 'x'])));
     expect('diagnostic' in o && o.diagnostic.code).toBe('compile-error');
   });
 });
@@ -550,12 +550,12 @@ describe('a row whose head is the name of an IR operation', () => {
 
 describe('a cancellation', () => {
   // A row whose fold is cancelled: `Length(L)` is the constant 3, so the
-  // `fold` pass folds `LogGamma(3)` with the row.
+  // `fold` pass folds `LogBarnesG(3)` with the row.
   test('propagates, with fallback', () => {
     const cancelled = {
       rows: [
         {
-          head: 'LogGamma',
+          head: 'LogBarnesG',
           arity: 1,
           signatures: [[['real'], 'real', 'si']],
           threads: false,
@@ -570,7 +570,7 @@ describe('a cancellation', () => {
     let error: unknown;
     try {
       _withIrProfileTestExtension(cancelled, () =>
-        quiet(() => compile(box(['LogGamma', ['Length', 'L']]), IR))
+        quiet(() => compile(box(['LogBarnesG', ['Length', 'L']]), IR))
       );
     } catch (e) {
       error = e;
@@ -867,7 +867,7 @@ describe('the compilations of the engine', () => {
     // A decline: no compiled function, the caller interprets.
     const declined = implicitCompile(
       engine,
-      engine.box(['Function', ['LogGamma', 'u'], 'u']),
+      engine.box(['Function', ['LogBarnesG', 'u'], 'u']),
       'nd'
     );
     expect(declined).toBeUndefined();

@@ -322,6 +322,17 @@
 
 ### New Features
 
+- **`LogGamma`, `Pochhammer`, `SinhIntegral`, `CoshIntegral` and
+  `ExpIntegralE` compile to JavaScript.** Each one declined before
+  ("the operator ... is not supported by the compiler"). With `x` declared
+  `real`, `compile(ce.box(['ExpIntegralE', 2, 'x'])).run({ x: 1.5 })` gives
+  `0.07310078653848084`, and `Pochhammer(x, 0.5)` at `x = 2.5` gives
+  `1.5045055561273502`. A value that is not real is `NaN`: `LogGamma(x)` and
+  `CoshIntegral(x)` at a negative `x`, and `ExpIntegralE(n, x)` at `x < 0`.
+  With `mode: 'complex'`, or an operand declared `complex`, `LogGamma` gives
+  its complex value: `-0.0562 - 9.4248i` at `x = -2.5`. `LogGamma` and
+  `Pochhammer` of real operands also compile to GLSL.
+
 - **`BitRotateLeft(n, k, width)` and `BitRotateRight(n, k, width)` rotate the
   bits of an integer** (CE-3366), in Epsil `bitRotateLeft` and `bitRotateRight`:
   the `width` bits of `n` move `k` places, and a bit that leaves the word at one
@@ -545,6 +556,12 @@
   now takes less than 0.1 s. The diagnostics and the effects do not change.
 
 ### Resolved Issues
+
+- **`Pochhammer` at machine precision has a value where a Gamma factor
+  overflows.** With `ce.precision = 'machine'`, `N(Pochhammer(200.5, 2.5))` was
+  `NaN`, `N(Pochhammer(171, 1.5))` was `+oo` and `N(Pochhammer(200.5, -30.5))`
+  was `0`. They are now `574557.9767613952`, `2241.0147412253855` and
+  `7.660036957944415e-70`.
 
 - **Decimal logarithms, trigonometric functions and cube roots round
   once at the requested precision** (CE-3384). At three significant

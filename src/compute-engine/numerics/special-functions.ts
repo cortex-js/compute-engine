@@ -607,6 +607,81 @@ function lnGammaRatio(a: number, d: number): number {
   return gammaln(a) - lnGammaSigned(b)[0];
 }
 
+/** `pochhammer()` multiplies the factors for an integer `k` with `|k|` up to
+ *  this bound, the cap of the interpreter's explicit product
+ *  (`SYMBOLIC_EXPANSION_CAP` of `library/combinatorics.ts`). Past it both take
+ *  the Γ ratio, which has no value where `a` and `a + k` are both poles. */
+const POCHHAMMER_PRODUCT_LIMIT = 20;
+
+/**
+ * `Γ(a + k)/Γ(a)` for finite reals, neither argument a pole of Γ.
+ *
+ * The quotient of the two values, when each is a finite double that has not
+ * underflowed. Otherwise the exponential of the difference of the two log-Γ
+ * values: two negative arguments are reflected first
+ * (`Γ(x) = π/(sin(πx)·Γ(1 − x))`), and two arguments from 100 take the
+ * Stirling series of the difference (`lnGammaRatio()`), so neither case
+ * subtracts two large logarithms. In the remaining case (one argument below
+ * 100, and the other past the range of `gamma()`) the relative error is about
+ * `|ln Γ|·2⁻⁵³`: 1e-13 where the larger argument is 200.
+ */
+function gammaShiftQuotient(a: number, k: number): number {
+  const s = a + k;
+  const gs = gamma(s);
+  const ga = gamma(a);
+  const usable = (g: number) => Number.isFinite(g) && Math.abs(g) > 1e-280;
+  if (usable(gs) && usable(ga)) return gs / ga;
+  if (s < 0 && a < 0)
+    return (sinPi(a) / sinPi(s)) * gammaShiftQuotient(1 - s, k);
+  if (s >= 100 && a >= 100)
+    return Math.exp(k > 0 ? lnGammaRatio(s, k) : -lnGammaRatio(a, -k));
+  const [lnS, signS] = lnGammaSigned(s);
+  const [lnA, signA] = lnGammaSigned(a);
+  return signS * signA * Math.exp(lnS - lnA);
+}
+
+/**
+ * The rising factorial `(a)_k = Γ(a + k)/Γ(a)` of reals, the interpreter's
+ * `Pochhammer` on doubles (`evaluatePochhammer()` of
+ * `library/combinatorics.ts`):
+ * - an integer `k` with `|k| ≤ 20`: the product `a(a + 1)⋯(a + k − 1)`, or
+ *   `1/((a − 1)(a − 2)⋯(a + k))` for `k < 0`; +∞ where a factor of the
+ *   denominator is 0;
+ * - otherwise the Γ ratio: 0 where `a` is a pole of Γ (a non-positive
+ *   integer), +∞ where `a + k` is one (the interpreter's unsigned `~oo`), and
+ *   NaN where both are (the interpreter leaves the call unevaluated);
+ * - an infinite operand: the limits of `pochhammerValueAtInfinity()`, NaN
+ *   where there is none.
+ */
+export function pochhammer(a: number, k: number): number {
+  if (Number.isNaN(a) || Number.isNaN(k)) return NaN;
+  if (!Number.isFinite(a) || !Number.isFinite(k)) {
+    if (!Number.isFinite(a) && !Number.isFinite(k)) return NaN;
+    if (!Number.isFinite(a)) {
+      if (k === 0) return 1;
+      if (a > 0) return k > 0 ? Infinity : 0;
+      if (!Number.isInteger(k)) return NaN;
+      if (k < 0) return 0;
+      return k % 2 === 0 ? Infinity : -Infinity;
+    }
+    if (a <= 0 && Number.isInteger(a)) return 0;
+    if (k < 0) return NaN;
+    return gammaSign(a) * Infinity;
+  }
+  if (Number.isInteger(k) && Math.abs(k) <= POCHHAMMER_PRODUCT_LIMIT) {
+    let product = 1;
+    for (let i = 0; i < k; i++) product *= a + i;
+    if (k >= 0) return product;
+    for (let i = 1; i <= -k; i++) product *= a - i;
+    return product === 0 ? Infinity : 1 / product;
+  }
+  const aPole = a <= 0 && Number.isInteger(a);
+  const sPole = a + k <= 0 && Number.isInteger(a + k);
+  if (aPole) return sPole ? NaN : 0;
+  if (sPole) return Infinity;
+  return gammaShiftQuotient(a, k);
+}
+
 /**
  * Exponential integral E₁(z) = Γ(0, z) = ∫_z^∞ e^{−t}/t dt, for real z > 0.
  *
@@ -828,6 +903,57 @@ export function incompleteGammaUpper(s: number, z: number): number {
   }
   if (z < s + 1) return gamma(s) - lowerGammaSeriesReal(s, z);
   return upperGammaCFReal(s, z);
+}
+
+/** The interpreter leaves `ExpIntegralE(n, x)` unevaluated past this order. */
+const EXP_INTEGRAL_E_MAX_ORDER = 10_000;
+
+/**
+ * The generalized exponential integral `Eₙ(x) = x^(n−1)·Γ(1 − n, x)` of a
+ * real order `n` and a real `x ≥ 0`, the interpreter's `ExpIntegralE` on
+ * doubles. `Eₙ(+∞)` is 0. At `x = 0`: +∞ for `n = 1`, `1/(n − 1)` for
+ * `n > 1`, +∞ at another integer order (the interpreter's unsigned `~oo`),
+ * and NaN at a fractional order below 1, where the interpreter has no value.
+ * NaN for `x < 0`, where the value is complex or the order is not an
+ * integer, and for an order past 10,000 in size.
+ *
+ * With `s = 1 − n`: where `incompleteGammaUpper()` takes its continued
+ * fraction (`x ≥ 1` and `x ≥ s + 1`), the factor `x^s·e^(−x)` of Γ cancels
+ * `x^(−s)`, and the value is `e^(−x)` times the fraction. Elsewhere it is the
+ * product `x^(−s)·Γ(s, x)`. A factor of that product can leave the range of
+ * a double when the value does not (`E₁₀₀₀(0.3)`, `E₅₀(10⁻⁶)`, `E₋₂₀₀(10)`):
+ * - for `s < 0`, `x < 1` and `x^(n−1)` is below the doubles, so the value is
+ *   its power series without the term in `x^(n−1)` (DLMF 8.19.10, 8.19.8),
+ *   `Σ (−x)^k/(k!·(n − 1 − k))` over `k ≠ n − 1`;
+ * - for `s > 0`, `Q(s, x)·exp(ln Γ(s) − s·ln x)`, with a relative error of
+ *   about `|ln Γ(s)|·2⁻⁵³`.
+ */
+export function expIntegralE(n: number, x: number): number {
+  if (Number.isNaN(n) || Number.isNaN(x) || !Number.isFinite(n)) return NaN;
+  if (x === Infinity) return 0;
+  if (x < 0) return NaN;
+  if (x === 0) {
+    if (n === 1) return Infinity;
+    if (n > 1) return 1 / (n - 1);
+    return Number.isInteger(n) ? Infinity : NaN;
+  }
+  if (Math.abs(n) > EXP_INTEGRAL_E_MAX_ORDER) return NaN;
+  const s = 1 - n;
+  if (x >= 1 && x >= s + 1) return Math.exp(-x) * upperGammaCFValue(s, x);
+  const g = incompleteGammaUpper(s, x);
+  const scale = Math.pow(x, -s);
+  const usable = (v: number) => Number.isFinite(v) && Math.abs(v) > 1e-280;
+  if (usable(g) && usable(scale)) return g * scale;
+  if (s > 0) return gammaQ(s, x) * Math.exp(gammaln(s) - s * Math.log(x));
+  let sum = 0;
+  let power = 1;
+  for (let k = 0; k < 200; k++, power *= -x / k) {
+    if (k === -s) continue;
+    const term = power / (-s - k);
+    sum += term;
+    if (Math.abs(term) < Math.abs(sum) * 1e-17) break;
+  }
+  return sum;
 }
 
 // ---------------------------------------------------------------------------

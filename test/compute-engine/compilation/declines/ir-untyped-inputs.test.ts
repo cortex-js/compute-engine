@@ -175,15 +175,15 @@ describe('IR profile: an input with no type', () => {
 
   test('a decline of the lowering is reported, before or after the input with no type', () => {
     for (const json of [
-      ['List', 'w', ['LogGamma', 'x']],
-      ['List', ['LogGamma', 'x'], 'w'],
+      ['List', 'w', ['LogBarnesG', 'x']],
+      ['List', ['LogBarnesG', 'x'], 'w'],
     ])
       for (const to of ['javascript', 'glsl'])
         expect(
           compiled(json, { to, profile: 'ir', fallback: false }).diagnostic
         ).toMatchObject({
           code: 'outside-profile',
-          operator: 'LogGamma',
+          operator: 'LogBarnesG',
         });
   });
 

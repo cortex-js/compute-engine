@@ -38,13 +38,13 @@ const MODEL = [
 ];
 const PARAMS = ['List', 'a', 'b', 'c', 'd'];
 
-/** `a cos(b x + c) + d LogGamma(x + c)`: `LogGamma` does not compile, so
- * every function of the fit is interpreted (Tycho's case, 2.4 to 3.1 s on
- * its 5 rows). */
+/** `a cos(b x + c) + d LogBarnesG(x + c)`: `LogBarnesG` does not compile, so
+ * every function of the fit is interpreted (the shape of Tycho's case, which
+ * took 2.4 to 3.1 s on its 5 rows with an interpreted `LogGamma`). */
 const SLOW_MODEL = [
   'Add',
   ['Multiply', 'a', ['Cos', ['Add', ['Multiply', 'b', 'x'], 'c']]],
-  ['Multiply', 'd', ['LogGamma', ['Add', 'x', 'c']]],
+  ['Multiply', 'd', ['LogBarnesG', ['Add', 'x', 'c']]],
 ];
 const FIVE_X = [1, 3.22, 5.27, 10.49, 7.12];
 const FIVE_Y = [4.3, 1.18, 0.01, 1.48, 3.44];
@@ -82,7 +82,7 @@ const slowLatex = String.raw`\operatorname{FindFit}(\lbrack ${FIVE_X.map(
   (x, i) => `(${x}, ${FIVE_Y[i]})`
 ).join(
   ', '
-)} \rbrack, a\cos(b x + c) + d\operatorname{LogGamma}(x + c), \lbrack a, b, c, d \rbrack, x, \operatorname{Dictionary}(\operatorname{KeyValuePair}(\text{global}, \operatorname{Dictionary}(\operatorname{KeyValuePair}(\text{b}, \lbrack 0.1, 6 \rbrack), \operatorname{KeyValuePair}(\text{c}, \lbrack 0, 6.28 \rbrack)))))`;
+)} \rbrack, a\cos(b x + c) + d\operatorname{LogBarnesG}(x + c), \lbrack a, b, c, d \rbrack, x, \operatorname{Dictionary}(\operatorname{KeyValuePair}(\text{global}, \operatorname{Dictionary}(\operatorname{KeyValuePair}(\text{b}, \lbrack 0.1, 6 \rbrack), \operatorname{KeyValuePair}(\text{c}, \lbrack 0, 6.28 \rbrack)))))`;
 
 /** Start `expr.evaluateAsync()` inside a `withTimeLimit` span of `ms`
  * milliseconds; the span closes when the call returns its promise. */
@@ -340,7 +340,7 @@ describe('CE-428: the route of the search, with a kernel pool', () => {
     const model = [
       'Add',
       ['Multiply', 'a', ['Cos', ['Add', ['Multiply', 'b', 'x'], 'c']]],
-      ['Multiply', 'd', ['LogGamma', ['Add', 'x', 1]]],
+      ['Multiply', 'd', ['LogBarnesG', ['Add', 'x', 1]]],
     ];
     expect(
       (

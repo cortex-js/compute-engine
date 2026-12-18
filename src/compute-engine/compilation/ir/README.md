@@ -313,8 +313,14 @@ below about -171 is a known limitation, `docs/COMPILATION-MODEL.md`); a pole is
 library's special functions and steps (`Heaviside`, `Remainder`, `Beta`, the
 Bessel, Airy, elliptic, hypergeometric and zeta families, `LambertW`,
 `Fibonacci`, `IsPrime`, `HarmonicNumber(n)` and `HarmonicNumber(n, r)`, the
-generalized `Zeta(s, a)`, the upper incomplete `Gamma(s, z)`, ...): a pole where
-the interpreter gives `~oo` is +∞ (`Digamma(0)`, `HarmonicNumber(-1)`). An order
+generalized `Zeta(s, a)`, the upper incomplete `Gamma(s, z)`, `LogGamma`,
+`Pochhammer`, the exponential integrals, ...): a pole where
+the interpreter gives `~oo` is +∞ (`Digamma(0)`, `HarmonicNumber(-1)`).
+`Pochhammer(a, k)` and `ExpIntegralE(n, x)` of a real order call kernels of
+`numerics/special-functions.ts` (`pochhammer()`, `expIntegralE()`): the
+interpreter computes `ExpIntegralE` in big decimals only, and its `Pochhammer`
+at machine precision is the same `pochhammer()`. `ExpIntegralE(n, x)` is NaN
+for `x < 0`. An order
 or a branch that the library types `integer` is on the integer lane:
 `BesselJ(ν, x)` of a real `ν` declines (the kernels are real for an integer
 order only). A head of two forms has a row per arity (`AGM(x)` and `AGM(a, b)`,
@@ -323,7 +329,8 @@ operands). A row whose value of real operands can be complex (`CosIntegral(-1)`,
 `EllipticK(2)`) has `leaves`: in `mode: 'complex'` it takes its complex
 signature, the interpreter's continued kernel (`InverseHaversine`, `EllipticK`,
 `EllipticE(m)`, `Hypergeometric2F1`, `HurwitzZeta`, `LerchPhi`, `PolyLog`,
-`LambertW(x)`, `Gamma(s, z)`), and the others decline. `Log(x, 10)` is the row
+`LambertW(x)`, `Gamma(s, z)`, `LogGamma`), and the others decline
+(`CosIntegral`, `CoshIntegral`, `ExpIntegralE`). `Log(x, 10)` is the row
 `Log`, a real `Log(x, 2)` the operation `log2` (both exact at a power of the
 base, as the interpreter: `Floor(Log(1000, 10))` is 3), and `Log(x, b)` of
 another base `Ln(x) / Ln(b)`. On GLSL the inverse trigonometric and hyperbolic
@@ -345,7 +352,17 @@ JavaScript gives the real root of an odd denominator (`Root(-8, 2.5)` is
 form (`Erf`, `Gamma`, `GammaLn`, `Zeta`, `Beta`, `Digamma`, `Trigamma`,
 `ErfInv`, `BesselJ` of an integer order, the inverse reciprocal trigonometric
 and hyperbolic functions, `Haversine`, ...) are helpers `_gpu_ir_*` ported from
-the earlier GPU target, within single-float precision of the interpreter; their
+the earlier GPU target, within single-float precision of the interpreter.
+`LogGamma` of a real (`_gpu_ir_loggamma`) and `Pochhammer`
+(`_gpu_ir_pochhammer`) are helpers over `_gpu_ir_gammaln` and `_gpu_ir_gamma`;
+where an argument of Γ is 33 or more in size, `Pochhammer` is the exponential
+of a difference of two `_gpu_ir_gammaln`, with a relative error of about 1e-7
+times the larger logarithm. The exponential integrals (`SinIntegral`,
+`CosIntegral`, `ExpIntegralEi`, `LogIntegral`, `SinhIntegral`, `CoshIntegral`,
+`ExpIntegralE`) have no GLSL form and decline. The helpers'
+reflections and phases use `_gpu_ir_sincospi` and `_gpu_ir_log1p`, since a
+renderer's `sin`, `cos` and `log` near 1 can be wrong by 1e-4 (SwiftShader). For
+orders −2 through −5 and x > 0, `_gpu_ir_negative_polygamma` integrates ln Γ
 reflections and phases use `_gpu_ir_sincospi` and `_gpu_ir_log1p`, since a
 renderer's `sin`, `cos` and `log` near 1 can be wrong by 1e-4 (SwiftShader). For
 orders −2 through −5 and x > 0, `_gpu_ir_negative_polygamma` integrates ln Γ

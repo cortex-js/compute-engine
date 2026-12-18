@@ -439,6 +439,25 @@ describe('Pochhammer', () => {
         .isSame(ce.box(['Complex', -1, 1]))
     ).toBe(true);
   });
+
+  test('at machine precision a Γ value outside the doubles does not decide the ratio', () => {
+    // Γ(203) and Γ(200.5) overflow: the quotient of the two was NaN, +∞ for
+    // Γ(172.5)/Γ(171) and 0 for Γ(170)/Γ(200.5).
+    const machine = new ComputeEngine();
+    machine.precision = 'machine';
+    const ratio = (a: number, k: number, expected: number) =>
+      expect(
+        machine.box(['Pochhammer', a, k]).N().re / expected
+      ).toBeCloseTo(1, 12);
+    ratio(200.5, 2.5, 574557.9767613956);
+    ratio(171, 1.5, 2241.014741225386);
+    ratio(200.5, -30.5, 7.660036957944488e-70);
+    ratio(150, 25, 1.6869404486892264e55);
+    // Where both values are doubles, their quotient as before.
+    expect(machine.box(['Pochhammer', 2.5, 0.5]).N().re).toBe(
+      1.5045055561273502
+    );
+  });
 });
 
 describe('GammaRegularized', () => {

@@ -766,6 +766,19 @@ export const GLSL: Syntax = deepFreeze({
       text: '_gpu_ir_gammaln($0)',
       helpers: ['_gpu_ir_sincospi', '_gpu_ir_gammaln'],
     },
+    'loggamma': {
+      text: '_gpu_ir_loggamma($0)',
+      helpers: ['_gpu_ir_sincospi', '_gpu_ir_gammaln', '_gpu_ir_loggamma'],
+    },
+    'pochhammer': {
+      text: '_gpu_ir_pochhammer($0, $1)',
+      helpers: [
+        '_gpu_ir_sincospi',
+        '_gpu_ir_gamma',
+        '_gpu_ir_gammaln',
+        '_gpu_ir_pochhammer',
+      ],
+    },
     'erf': {
       text: '_gpu_ir_erf($0)',
       helpers: ['_gpu_ir_erfc_pos', '_gpu_ir_erf'],
@@ -1253,6 +1266,41 @@ export const GLSL: Syntax = deepFreeze({
   float r = (x - 0.5) * log(x) - x + 0.91893853320467274 + (1.0 / 12.0 - x2 * (1.0 / 360.0 - x2 * (1.0 / 1260.0 - x2 / 1680.0))) / x - log(p);
   if (z > 0.0) return r;
   return 1.1447298858494002 - log(abs(_gpu_ir_sincospi(z).x)) - r;
+}`,
+    // `LogGamma(x)`, the continuous branch of ln Γ: ln Γ(x) for x > 0, +∞ at
+    // a pole of Γ, and NaN for another negative x (the value is complex)
+    // and at -∞.
+    _gpu_ir_loggamma: `float _gpu_ir_loggamma(float x) {
+  if (x > 0.0) return _gpu_ir_gammaln(x);
+  return x == floor(x) && x >= -3.4028234663852886e38 ? uintBitsToFloat(0x7f800000u) : uintBitsToFloat(0x7fc00000u);
+}`,
+    // The rising factorial (a)_k, as `pochhammer()` of
+    // `numerics/special-functions.ts`: the product of the |k| factors for
+    // an integer k up to 20 in size (+∞ where a factor of the denominator is
+    // 0); otherwise Γ(a + k)/Γ(a), which is 0 at a pole a, +∞ at a pole
+    // a + k and NaN at both. The quotient of the two Γ values where neither
+    // leaves the floats, and the exponential of the difference of their
+    // logarithms elsewhere, with the sign of each Γ (negative where the
+    // floor of a negative argument is odd).
+    _gpu_ir_pochhammer: `float _gpu_ir_pochhammer(float a, float k) {
+  if (k == floor(k) && abs(k) <= 20.0) {
+    float p = 1.0;
+    for (int i = 0; i < 20; i++) {
+      if (float(i) >= abs(k)) break;
+      p *= k > 0.0 ? a + float(i) : a - float(i + 1);
+    }
+    if (k >= 0.0) return p;
+    return p == 0.0 ? uintBitsToFloat(0x7f800000u) : 1.0 / p;
+  }
+  float s = a + k;
+  bool ap = a <= 0.0 && a == floor(a);
+  bool sp = s <= 0.0 && s == floor(s);
+  if (ap) return sp ? uintBitsToFloat(0x7fc00000u) : 0.0;
+  if (sp) return uintBitsToFloat(0x7f800000u);
+  if (abs(s) < 33.0 && abs(a) < 33.0) return _gpu_ir_gamma(s) / _gpu_ir_gamma(a);
+  bool ns = s < 0.0 && mod(floor(s), 2.0) != 0.0;
+  bool na = a < 0.0 && mod(floor(a), 2.0) != 0.0;
+  return (ns != na ? -1.0 : 1.0) * exp(_gpu_ir_gammaln(s) - _gpu_ir_gammaln(a));
 }`,
     // erfc(y) for y >= 0, to a relative error of about 1.2e-7 (the
     // Chebyshev fit `erfcc` of Numerical Recipes); e^{-y²} is the product

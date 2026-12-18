@@ -1,7 +1,8 @@
 /**
  * The special functions of the profile `ir` on GLSL (`print-glsl.ts`): the
  * reciprocal inverse trigonometric and hyperbolic functions, `Haversine`,
- * `Erf`, `Erfc`, `Gamma`, `GammaLn`, `Factorial` of a real,
+ * `Erf`, `Erfc`, `Gamma`, `GammaLn`, `LogGamma`, `Pochhammer`, `Factorial`
+ * of a real,
  * `Factorial2`, `Zeta`, `Binomial`, `Choose` and `LCM` of integers, `GCD`
  * and `LCM` of reals, `Heaviside`, `Remainder` (integers and reals),
  * `Smoothstep`,
@@ -80,6 +81,19 @@ const CASES: Case[] = [
   { op: 'GammaLn', inputs: ['x'], rel: 2e-6, abs: 1e-6,
     points: [[0], [-3], [1e-4], [0.1], [0.5], [1], [1.5], [2], [3.3], [7.9], [8], [10.5], [100], [1e6],
       [-0.5], [-2.5], [-10.25]] },
+  // NaN at a negative real that is not a pole of Γ: the value is complex.
+  { op: 'LogGamma', inputs: ['x'], rel: 2e-6, abs: 1e-6,
+    points: [[0], [-3], [1e-4], [0.1], [0.5], [1], [1.5], [2], [3.3], [7.9], [8], [10.5], [100], [1e6],
+      [-0.5], [-2.5], [-10.25]] },
+  // The product for an integer `y` up to 20 in size; otherwise the Γ ratio:
+  // 0 at a pole `x`, +∞ where `x + y` is one, NaN at both.
+  { op: 'Pochhammer', inputs: ['x', 'y'], rel: 1e-5, abs: 1e-30,
+    points: [[2.5, 3], [3, 4], [3, -2], [1, -1], [-2.5, 3], [0.5, 20], [7.25, -20], [3, 0], [2.5, 0.5], [-2.5, 0.5],
+      [-2, 0.5], [-2.5, 2.5], [-0.5, 0.25], [10.5, 12.25], [-3, 25], [-30, 25], [5, 21], [-7.75, 3.5]] },
+  // A Γ value outside the floats: the exponential of a difference of
+  // logarithms, each with the error of a float.
+  { op: 'Pochhammer', inputs: ['x', 'y'], rel: 1e-3, abs: 1e-30,
+    points: [[40.5, 2.5], [60, -30.5], [100.5, 0.5], [-40.25, 2.5], [20, 30.5], [1000, 0.5]] },
   { op: 'Factorial', inputs: ['x'], rel: 4e-6, abs: 1e-30,
     points: [[0], [1], [5], [10], [20], [34], [35], [-1], [-3], [0.5], [2.5], [-0.5], [-1.5], [30.25]] },
   { op: 'Factorial2', inputs: ['x'], rel: 1e-6, abs: 1e-30,
