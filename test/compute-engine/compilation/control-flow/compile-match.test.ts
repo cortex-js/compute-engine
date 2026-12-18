@@ -216,15 +216,15 @@ describe('MatchesType(x, T): a constant from the static type of x', () => {
     ));
 
   test('declines a subject whose static type comes from a Match (CE-1731)', () => {
-    // The engine types `byMatch(s, x)` as `unknown`: its case `x * 2` has
-    // no type. Its value at `"a"`, 1.25 is 2.5.
+    // The engine types `byMatch(s, x)` as `real`, the join of its cases
+    // `x * 2` and a literal. Its value at `"a"`, 1.25 is 2.5.
     expect(
       interpreted(ce, ['matchIsInteger', 's', 'x'], { s: 'a', x: 1.25 })
     ).toBe(0);
     expectDeclines(
       ce,
       ['matchIsInteger', 's', 'x'],
-      /MatchesType` of a value of type `unknown`, which neither proves nor excludes `integer/
+      /MatchesType` of a value of type `real`, which neither proves nor excludes `integer/
     );
   });
 
@@ -282,7 +282,7 @@ describe('MatchesType of a local', () => {
     expectDeclines(
       ce,
       ['mapped', 'x'],
-      /MatchesType` of a value of type `list<unknown\^1>`, which neither proves nor excludes `list<real>/
+      /MatchesType` of a value of type `list<real \| string>`, which neither proves nor excludes `list<real>/
     ));
 
   test('keeps a declared result after a let: a body that contradicts it declines', () =>
@@ -406,12 +406,18 @@ describe('Match', () => {
     const result = compileTo(local, ['choose', 'n'], 'javascript');
     if (!result.ok) throw new Error(result.message);
     for (const n of [-1, 0, 3])
-      expect(result.run({ n })).toBe(interpreted(local, ['choose', 'n'], { n }));
+      expect(result.run({ n })).toBe(
+        interpreted(local, ['choose', 'n'], { n })
+      );
   });
 
   test('a guarded case alone is not exhaustive', () => {
-    const local = engine('function pos(n: integer) { match n { k if k > 0 => k } }');
-    expect(compileTo(local, ['pos', 'n'], 'javascript')).toMatchObject({ ok: false });
+    const local = engine(
+      'function pos(n: integer) { match n { k if k > 0 => k } }'
+    );
+    expect(compileTo(local, ['pos', 'n'], 'javascript')).toMatchObject({
+      ok: false,
+    });
   });
 
   test('a pattern of another kind declines', () =>
@@ -469,7 +475,11 @@ describe('Match', () => {
 
   test('a Tuple pattern on a list declines', () => {
     ce.declare('L', 'list<real>');
-    expectDeclines(ce, ['onList', 'L'], /a `Tuple` pattern of a `Match` on a list/);
+    expectDeclines(
+      ce,
+      ['onList', 'L'],
+      /a `Tuple` pattern of a `Match` on a list/
+    );
   });
 });
 

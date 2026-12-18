@@ -3963,6 +3963,11 @@ export class ComputeEngine implements IComputeEngine {
     return this._shadowedParameterStack.length > 0;
   }
 
+  /** See `IComputeEngine._isInFunctionLiteral`. @internal */
+  _isInFunctionLiteral(): boolean {
+    return this._shadowedParameterStack.some((frame) => frame.functionLiteral);
+  }
+
   /** The declared type of an active shadowed parameter, if any. @internal */
   _shadowedParameterType(name: string): Type | undefined {
     return this._shadowFrame(name)?.types?.get(name);

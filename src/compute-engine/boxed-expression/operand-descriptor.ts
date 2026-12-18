@@ -48,6 +48,7 @@ import {
 import { literalParameterDefault } from './parameter-defaults.js';
 import { declaredBinderNamesOf } from './binding-sites.js';
 import { isAssignedParameter } from './declared-local.js';
+import { recordedCaseBody } from './match-case-types.js';
 import {
   isCapturedValuelessSymbol,
   isFreeSymbol,
@@ -406,7 +407,12 @@ class ApplicationStructure {
 
   constructor(op: Expression & FunctionInterface, memo: DescriptorMemo) {
     this.head = op.operator;
-    this.#ops = op.ops;
+    // The body of a case of a `Match` is raw; its canonical form, when one
+    // is recorded, carries the types of its names.
+    const caseBody =
+      op.operator === 'MatchCase' ? recordedCaseBody(op) : undefined;
+    this.#ops =
+      caseBody === undefined ? op.ops : [...op.ops.slice(0, -1), caseBody];
     this.#memo = memo;
     const callee = describeCallee(op, memo);
     if (callee !== undefined) this.callee = callee;

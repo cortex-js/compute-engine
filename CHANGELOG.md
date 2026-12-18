@@ -47,6 +47,21 @@
 
 ### Resolved Issues
 
+- **A `match` whose cases read variables has a type** (CE-3297). In Epsil, with
+  `let n = 3` and `let w = match c { 1 => [n, 2]; _ => [5, 6] }`, the assignment
+  `v = w / 5` to a list `v` gave the error "`v` has the type `list<number>`, and
+  the value has the type `number`", and now gives `[3/5, 2/5]`. The type of a
+  `match` is now the join of the types of its cases, as for an `if`, when each
+  case is made of literals, variables of a known type and calls of most library
+  functions: `function f(n: integer) { match n { 1 => [n, 2]; _ => [5, 6] } }`
+  returns a `vector<integer^2>`, where the result was `unknown`. The type is
+  still `unknown` when a case reads a name that its pattern binds, a parameter
+  with no type, the result of a function of the program, or, in a function, a
+  variable of the program. An assignment of such a `match` that cannot be valid,
+  such as `v = match c { 1 => n; _ => n + 5 }` to the list `v`, is now the error
+  `assignment-type-mismatch` before the program runs; it was an error when the
+  assignment ran.
+
 - **A numeric limit has its value when the function has none at a distance of 1
   from the point** (CE-3224). The `.N()` of the limit of `x^(1/ln x)` at `0⁺`
   was `NaN`, because `1/ln x` has a pole at 1, and is now `2.718281828…`. So is
