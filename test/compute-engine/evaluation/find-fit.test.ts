@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
 import { CancellationError } from '../../../src/common/interruptible';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 //
 // Tests for the nonlinear least-squares operators `FindFit` and `FindRoot`.
@@ -45,7 +46,9 @@ function findFit(
 
 /** Run `FindRoot` and return the result record. */
 function findRoot(equations: any, params: any): Expression {
-  return ce.function('FindRoot', [ce.box(equations), ce.box(params)]).evaluate();
+  return ce
+    .function('FindRoot', [ce.box(equations), ce.box(params)])
+    .evaluate();
 }
 
 const param = (rec: Expression, name: string): number =>
@@ -198,7 +201,11 @@ describe('FindFit box constraints (§ 7.3)', () => {
     B = 0.5,
     C = 1;
   const xs = [0, 0.5, 1, 1.5, 2, 2.5, 3];
-  const model = ['Add', ['Multiply', 'a', ['Exp', ['Multiply', 'b', 'x']]], 'c'];
+  const model = [
+    'Add',
+    ['Multiply', 'a', ['Exp', ['Multiply', 'b', 'x']]],
+    'c',
+  ];
   const data = () => dataset(xs.map((x) => [x, A * Math.exp(B * x) + C]));
 
   test('unconstrained minimizer outside the box → converged at the bound', () => {
@@ -300,10 +307,10 @@ describe('FindFit joint form (§ 7.4)', () => {
 
 describe('FindRoot (§ 7.5)', () => {
   test('scalar root: cos(x) − x = 0', () => {
-    const rec = findRoot(['Subtract', ['Cos', 'x'], 'x'], [
-      'List',
-      ['Tuple', 'x', 0.5],
-    ]);
+    const rec = findRoot(
+      ['Subtract', ['Cos', 'x'], 'x'],
+      ['List', ['Tuple', 'x', 0.5]]
+    );
     expect(converged(rec)).toBe(true);
     // Dottie number.
     expect(param(rec, 'x')).toBeCloseTo(0.7390851332151607, 8);
@@ -311,7 +318,11 @@ describe('FindRoot (§ 7.5)', () => {
 
   test('2×2 nonlinear system: x²+y²=1, x=y', () => {
     const rec = findRoot(
-      ['List', ['Equal', ['Add', ['Power', 'x', 2], ['Power', 'y', 2]], 1], ['Equal', 'x', 'y']],
+      [
+        'List',
+        ['Equal', ['Add', ['Power', 'x', 2], ['Power', 'y', 2]], 1],
+        ['Equal', 'x', 'y'],
+      ],
       ['List', ['Tuple', 'x', 0.5], ['Tuple', 'y', 0.9]]
     );
     expect(converged(rec)).toBe(true);
@@ -428,10 +439,10 @@ describe('FindFit inert and error cases (§ 7.7)', () => {
 
   test('NaN / non-finite value at the starting point is an error', () => {
     // 1/b at b = 0 is non-finite.
-    const rec = findRoot(['Subtract', ['Divide', 1, 'b'], 2], [
-      'List',
-      ['Tuple', 'b', 0],
-    ]);
+    const rec = findRoot(
+      ['Subtract', ['Divide', 1, 'b'], 2],
+      ['List', ['Tuple', 'b', 0]]
+    );
     expect(rec.operator).toBe('Error');
   });
 });
@@ -699,6 +710,154 @@ describe('FindFit lazy parameter handling', () => {
   });
 });
 
+// --- Operands held by a name -----------------------------------------------
+
+describe('CE-3112 FindRoot / FindFit operands in a variable', () => {
+  const run = (source: string): Expression =>
+    executeEpsil(new ComputeEngine(), source).value!;
+  const ROOT = Math.SQRT2;
+
+  test('the witness: an equation in a variable', () => {
+    const written = run('findRoot(x^2 - 2, [(x, 1)])');
+    const stored = run('let G = x^2 - 2\nfindRoot(G, [(x, 1)])');
+    expect(converged(stored)).toBe(true);
+    expect(param(stored, 'x')).toBeCloseTo(ROOT, 8);
+    expect(stored.toString()).toBe(written.toString());
+  });
+
+  test.each([
+    ['an equality', 'let G = x^2 == 2', 'G', '[(x, 1)]'],
+    ['a system', 'let G = [x^2 - 2, y - x]', 'G', '[(x, 1), y]'],
+    ['an explicit request', 'let G = x^2 - 2', 'evaluate(G)', '[(x, 1)]'],
+    ['a part', 'let G = x^2 - 1', 'evaluate(G) - 1', '[(x, 1)]'],
+    ['held', 'let G = Hold(x^2 == 2)', 'ReleaseHold(G)', '[(x, 1)]'],
+    ['computed specs', 'let ps = [(x, 1)]', 'x^2 - 2', 'evaluate(ps)'],
+    ['spread specs', 'let ps = [(x, 1)]', 'x^2 - 2', '[...ps]'],
+    ['a computed name', 'let v = x', 'x^2 - 2', '[(evaluate(v), 1)]'],
+  ])('%s', (_name, setup, equation, specs) => {
+    const rec = run(`${setup}\nfindRoot(${equation}, ${specs})`);
+    expect(converged(rec)).toBe(true);
+    expect(param(rec, 'x')).toBeCloseTo(ROOT, 8);
+  });
+
+  test('a function parameter, a lambda parameter and a local', () => {
+    for (const call of [
+      'function f(q) { findRoot(q, [(x, 1)]) }\nf(x^2 - 2)',
+      '(q => findRoot(q, [(x, 1)]))(x^2 - 2)',
+      'function f(q) { let k = q + 1; findRoot(k, [(x, 1)]) }\nf(x^2 - 3)',
+    ])
+      expect(param(run(call), 'x')).toBeCloseTo(ROOT, 8);
+  });
+
+  test('a bare equation that is a parameter keeps its name', () => {
+    const rec = run('let x = 5\nfindRoot(x, [(x, 1)])');
+    expect(converged(rec)).toBe(true);
+    expect(param(rec, 'x')).toBeCloseTo(0, 8);
+  });
+
+  test('a request runs once', () => {
+    let calls = 0;
+    ce.declare('Tick', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => ce.number(++calls),
+    });
+    const rec = findRoot(
+      ['Subtract', 'x', ['Evaluate', ['Tick']]],
+      ['List', 'x']
+    );
+    expect(param(rec, 'x')).toBeCloseTo(1, 8);
+    expect(calls).toBe(1);
+  });
+
+  test.each(['sync', 'async'])(
+    'a call that stays unevaluated keeps its prepared operands (%s)',
+    async (route) => {
+      let calls = 0;
+      ce.declare('Tick', {
+        signature: '() -> number',
+        pure: false,
+        evaluate: () => ce.number(++calls),
+      });
+      const call = ce.box([
+        'FindRoot',
+        ['Subtract', ['Subtract', 'x', 'k'], ['Evaluate', ['Tick']]],
+        ['List', 'x'],
+      ]);
+      const pending =
+        route === 'sync' ? call.evaluate() : await call.evaluateAsync();
+      expect(pending.operator).toBe('FindRoot');
+      expect(pending.has('Tick')).toBe(false);
+      ce.assign('k', 4);
+      expect(param(pending.evaluate(), 'x')).toBeCloseTo(5, 8);
+      expect(calls).toBe(1);
+    }
+  );
+
+  test('a spread takes a tuple, and refuses another value', () => {
+    const fit = (vs: string) =>
+      run(
+        `let vs = ${vs}\nfindFit([(1, 1, 3), (2, 1, 5), (1, 2, 4)], a * x + b * t, [a, b], [...vs])`
+      );
+    expect(param(fit('(x, t)'), 'a')).toBeCloseTo(2, 8);
+    expect(fit('3').toString()).toContain('incompatible-type');
+  });
+
+  test('options in a variable', () => {
+    const rec = run(
+      'let o = {global: {x: [0, 2]}}\nfindRoot(x^2 - 2, [(x, 1)], o)'
+    );
+    expect(param(rec, 'x')).toBeCloseTo(ROOT, 8);
+  });
+
+  test.each([
+    ['let M = a * x + b', 'M, [(a, 1), b], [x]'],
+    ['let M = a * x + b', 'evaluate(M), [(a, 1), b], [x]'],
+    ['let ps = [(a, 1), b]', 'a * x + b, evaluate(ps), [x]'],
+    ['let vs = [x]', 'a * x + b, [(a, 1), b], evaluate(vs)'],
+  ])('FindFit: %s; %s', (setup, operands) => {
+    const rec = run(`${setup}\nfindFit([1, 3, 5], ${operands})`);
+    expect(param(rec, 'a')).toBeCloseTo(2, 8);
+    expect(param(rec, 'b')).toBeCloseTo(-1, 8);
+  });
+
+  test('the asynchronous route gives the same point', async () => {
+    ce.assign('G', ce.box(['Subtract', ['Square', 'x'], 2]));
+    ce.assign('M', ce.box(['Multiply', 'a', 't']));
+    const root = await ce
+      .box(['FindRoot', 'G', ['List', ['Tuple', 'x', 1]]])
+      .evaluateAsync();
+    expect(param(root, 'x')).toBeCloseTo(ROOT, 8);
+    const fit = await ce
+      .box(['FindFit', ['List', 2, 4, 6], 'M', ['List', 'a'], ['List', 't']])
+      .evaluateAsync();
+    expect(param(fit, 'a')).toBeCloseTo(2, 8);
+  });
+
+  test('an error says which request to write', () => {
+    expect(
+      run('let ps = [(x, 1)]\nfindRoot(x^2 - 2, ps)').toString()
+    ).toMatchInlineSnapshot(
+      `"Error("unexpected-argument", "FindRoot: \`ps\` is read as a name; write \`Evaluate(ps)\` to use its value")"`
+    );
+    expect(
+      run('let G = x^2 - 2\nfindRoot(G + 1, [(x, 1)])').toString()
+    ).toMatchInlineSnapshot(
+      `"Error("unexpected-argument", "FindRoot: the value of \`G\` is an expression; write \`Evaluate(G)\` to use it in the equation")"`
+    );
+    expect(
+      run('findRoot(sqrt(x), [(x, -1)])').toString()
+    ).toMatchInlineSnapshot(
+      `"Error("unexpected-argument", "FindRoot: the equations have no finite value at the starting point")"`
+    );
+  });
+
+  test('a free name that no spec binds keeps the call unevaluated', () => {
+    expect(run('findRoot(x^2 - k, [(x, 1)])').operator).toBe('FindRoot');
+    expect(run('findRoot(G, [(x, 1)])').operator).toBe('FindRoot');
+  });
+});
+
 // --- Route parity: raw MathJSON box + LaTeX parse --------------------------
 
 describe('FindFit / FindRoot route parity', () => {
@@ -775,10 +934,9 @@ describe('FindFit / FindRoot route parity', () => {
 
 describe('FindFit / FindRoot LaTeX round-trip', () => {
   test('FindFit serializes with \\operatorname and re-parses to the same head', () => {
-    const expr = ce.box(
-      ['FindFit', ['List'], 'x', ['List', 'a'], 'x'],
-      { canonical: false }
-    );
+    const expr = ce.box(['FindFit', ['List'], 'x', ['List', 'a'], 'x'], {
+      canonical: false,
+    });
     const latex = expr.latex;
     expect(latex).toContain('\\operatorname{FindFit}');
     const reparsed = ce.parse(latex, { canonical: false });
@@ -834,7 +992,10 @@ describe('FindFit joint plain-y datasets', () => {
     // Each sub-list is a plain-y dataset (x = 1, 2, 3). Joint least-squares
     // compromise a = 322/112 = 2.875 (matches the § 7.4 tuple-form joint fit).
     const joint = findFit(
-      ce.function('List', [ce.box(['List', 2, 4, 6]), ce.box(['List', 3, 12, 27])]),
+      ce.function('List', [
+        ce.box(['List', 2, 4, 6]),
+        ce.box(['List', 3, 12, 27]),
+      ]),
       ['List', ['Multiply', 'a', 'x'], ['Multiply', 'a', ['Power', 'x', 2]]],
       ['List', ['Tuple', 'a', 1]],
       'x'
@@ -865,10 +1026,10 @@ describe('FindFit joint plain-y datasets', () => {
 
 describe('FindFit / FindRoot input validation', () => {
   test('an infinite start is an error (infinities allowed only as bounds)', () => {
-    const rec = findRoot(['Subtract', 'a', 3], [
-      'List',
-      ['Tuple', 'a', 'PositiveInfinity'],
-    ]);
+    const rec = findRoot(
+      ['Subtract', 'a', 3],
+      ['List', ['Tuple', 'a', 'PositiveInfinity']]
+    );
     expect(rec.operator).toBe('Error');
     expect(rec.isValid).toBe(false);
   });
@@ -1090,7 +1251,10 @@ describe('FindFit global option (Tycho row 404)', () => {
         'a name that is not a parameter',
         { dict: { global: { dict: { z: [0.1, 6] } } } },
       ],
-      ['a range with lo >= hi', { dict: { global: { dict: { b: [6, 0.1] } } } }],
+      [
+        'a range with lo >= hi',
+        { dict: { global: { dict: { b: [6, 0.1] } } } },
+      ],
       [
         // A third element is the grid step (`[lo, hi, step]`); a fourth is
         // not accepted.

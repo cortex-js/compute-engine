@@ -233,6 +233,15 @@ are literal. Prepare explicit requests in the equation before requests
 for unknowns. Infer omitted unknowns from the prepared equation.
 `NSolve` approximates solutions while literal coefficients remain symbolic.
 
+`FindRoot` and `FindFit` read the equation and the model in the same way,
+with one difference: a bare name that a spec binds is the unknown, and its
+assigned value is not read. With `x = 5`, `findRoot(x, [(x, 1)])` searches
+for `x = 0`. The parameter specs and the variables are literal, so use
+`Evaluate(ps)` or `[...ps]` for stored specs. Starts, bounds and options
+are values. A bare `ps` that holds a collection, and a name inside an
+equation whose value mentions an unknown, give an error that names the
+request to write.
+
 ### Other operators checked
 
 In contrast, `isUnindexedCollectionValue()` and the restriction checks

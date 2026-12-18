@@ -47,6 +47,16 @@
 
 ### Resolved Issues
 
+- **`FindRoot` and `FindFit` read an equation or a model that is in a variable**
+  (CE-3112), as `Solve` does. With `let G = x^2 - 2`, `findRoot(G, [(x, 1)])`
+  gave the error "starting point is not finite" and now gives the record with
+  `x = 1.41421356`. The options dictionary can be in a variable too. `Evaluate`
+  inserts a value before the search starts: `findRoot(Evaluate(G) + 1, [(x, 1)])`
+  for a part of an equation, and `findRoot(x^2 - 2, Evaluate(ps))` for start
+  points in `ps = [(x, 1)]`. Without `Evaluate`, `ps` is still the name of a
+  parameter; the call was returned unevaluated with no message and is now an
+  error that says to write `Evaluate(ps)`.
+
 - **A numeric integral from a large negative number to infinity has its value**
   (CE-3035), and so has one from negative infinity to a large positive number.
   `\int_{-10^{7}}^{\infty} \frac{dx}{1+x^2}` gave `NaN`, and

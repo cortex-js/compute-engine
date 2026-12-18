@@ -12541,7 +12541,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'no root (`2 - sin(10^18 a) = 0`) is not `converged` either.',
         "`stationary` is the solver's own stop test, true at such a minimum",
         'too; a stacked system of data rows next to an equation reads it as',
-        '`FindFit` reads `converged`. An optional third argument is the options',
+        '`FindFit` reads `converged`. An equation given as a bare name supplies',
+        'its value; use `Evaluate(G)` for a stored equation inside a larger',
+        'expression or a list, and `Evaluate(ps)` for stored specs, because a',
+        'bare `ps` is a parameter. An optional third argument is the options',
         'dictionary of `FindFit`: `{global: {b: [lo, hi]}}` searches the',
         'named parameters (at most two) over the range for the lowest sum',
         'of squared residuals of the whole system; the constant phase',
@@ -12560,7 +12563,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       parameters: {
         equations: {
           description:
-            'An equation, a residual expression read as `= 0`, or a list of either.',
+            'An equation, a residual expression read as `= 0`, or a list of either; a bare name that is not a parameter supplies its value.',
           sample: 'x^2 - 2',
         },
         params: {
@@ -12589,7 +12592,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           fitRecordType('FindRoot', ops[1]),
           context.engine._typeResolver
         ),
-      evaluate: (ops, { engine: ce }) => findRoot(ce, ops),
+      evaluate: (ops, options) => findRoot(options.engine, ops, options),
       // The global scan on the engine's kernel pool, when it has one and the
       // equations compiled to code a worker can run; otherwise on this
       // thread (see `FindFit`).
