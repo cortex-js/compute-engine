@@ -57,6 +57,7 @@ import {
 } from './stochastic-equal.js';
 import {
   isComparableKindValue,
+  isKindValue,
   isKindValuePair,
   kindCompare,
   kindEqual,
@@ -4330,8 +4331,12 @@ function eqSetLiterals(
  * their nominals: with `f(3)` as `exact`, which holds no float, the
  * comparison would use the engine tolerance.
  *
- * The value of a tuple is the tuple of the operands that its components give,
- * which `eqImpl()` compares one by one.
+ * The value of a tuple is the tuple of the operands that its components give
+ * (`comparedComponent()`), which `eqImpl()` compares one by one: under `.N()`,
+ * the tuple `(3y, 2)` with `y := 1/3` is `(0.999…, 2)`. Another
+ * expression whose value is a tuple (`y·(3, 6)`) is evaluated first, and a
+ * component whose evaluated form is not made of numbers and constants keeps
+ * its `.N()` value, for the reason given above.
  *
  * The result of `.N()` is tested, not the operator of `x`: the integral can
  * be in the value of a symbol or in the body of a function that `x` calls.
@@ -4343,15 +4348,31 @@ function operandForComparison(x: Expression): {
   exact: Expression;
   value: Expression;
 } {
-  const value = valueForEquality(x);
-  if (value === x || !holdsMeasurement(value) || !isTransitivelyPure(x))
-    return { exact: x, value };
-  if (isFunction(x, 'Tuple') && isLibraryOperator(x, 'Tuple'))
+  const ce = x.engine;
+  // A symbol that holds a tuple is read, not evaluated: the exact evaluation
+  // of a component such as `∑ 1/n` can be much slower than its `.N()`.
+  const tuple = isSymbol(x) ? (x.value ?? x) : x;
+  if (isLibraryTuple(tuple) && x.unknowns.length === 0 && isTransitivelyPure(x))
     return {
       exact: x,
-      value: x.engine._fn('Tuple', x.ops.map(comparedComponent)),
+      value: ce._fn('Tuple', tuple.ops.map(comparedComponent)),
     };
+
+  const value = valueForEquality(x);
+  if (value === x) return { exact: x, value };
+  const isTupleValue = isLibraryTuple(value);
+  if (!isTupleValue && !holdsMeasurement(value)) return { exact: x, value };
+  if (!isTransitivelyPure(x)) return { exact: x, value };
+
   const exact = x.evaluate();
+  if (isTupleValue) {
+    if (!isLibraryTuple(exact) || exact.nops !== value.nops)
+      return { exact: x, value };
+    const components = exact.ops.map((component, i) =>
+      isGroundComponent(component) ? comparedComponent(component) : value.ops[i]
+    );
+    return { exact: x, value: ce._fn('Tuple', components) };
+  }
   if (holdsMeasurement(exact)) return { exact: x, value };
   if (isGroundValue(exact)) {
     const exactValue = valueForEquality(exact);
@@ -4362,13 +4383,68 @@ function operandForComparison(x: Expression): {
   return { exact: value.op1, value: value.op1 };
 }
 
-/** The component `x` of a tuple, as `operandForComparison()` gives it, or its
- *  exact value when it has one: with `y := 1/3`, `3y` is `1`, not `0.999…`. */
+/** True when `x` is a call of the library operator `Tuple`. */
+function isLibraryTuple(x: Expression): x is Expression & {
+  readonly ops: ReadonlyArray<Expression>;
+  readonly nops: number;
+} {
+  return isFunction(x, 'Tuple') && isLibraryOperator(x, 'Tuple');
+}
+
+/**
+ * The component `x` of a tuple, as the expression that `eqImpl()` compares:
+ *
+ * - its exact value when it has one: with `y := 1/3`, `3y` is `1`, not
+ *   `0.999…`;
+ * - its evaluated form when that is an exact constant: `y·ln 6` is `ln(6)/3`,
+ *   which `eqImpl()` compares by enclosures. The evaluated form is tested,
+ *   not only `x`: a call `f(3)` does not show a float in the body of `f`;
+ * - its evaluated form when its value is of another kind (a quantity), and
+ *   `x` itself for a dictionary, which compares its own entries;
+ * - otherwise its value, as `operandForComparison()` gives it: a float, a
+ *   tuple or a collection.
+ *
+ * A value that holds a `NaN` is always given as that value, since
+ * `eqImpl()` looks for a `NaN` literal in two identical tuples.
+ */
 function comparedComponent(x: Expression): Expression {
+  if (isNumber(x) || isString(x)) return x;
   const exactComponent = exactValueOfExpression(x);
   if (exactComponent !== undefined) return exactComponent;
   const { exact, value } = operandForComparison(x);
-  return exact === x ? value : exact;
+  if (exact !== x) return exact;
+  if (value === x || containsNaNLeaf(value) || !isTransitivelyPure(x))
+    return value;
+  if (isNumber(value)) {
+    if (!hasOnlyExactValues(x)) return value;
+    const evaluated = x.evaluate();
+    const isExact = isNumber(evaluated)
+      ? evaluated.isExact
+      : isExactConstantExpression(evaluated);
+    return isExact ? evaluated : value;
+  }
+  if (isDictionary(value)) return x;
+  if (
+    isLibraryTuple(value) ||
+    value.type.matches('indexed_collection<any>') ||
+    value.type.matches('set<any>')
+  )
+    return value;
+  const evaluated = x.evaluate();
+  return isGroundComponent(evaluated) ? evaluated : value;
+}
+
+/** True when `x` is a ground value (`isGroundValue()`), or a value of a kind
+ *  with a ground first operand: the unit of a quantity is a symbol that is not
+ *  a constant, so only the magnitude is tested. */
+function isGroundComponent(x: Expression): boolean {
+  if (isGroundValue(x)) return true;
+  return (
+    isFunction(x) &&
+    isKindValue(x) &&
+    x.unknowns.length === 0 &&
+    isGroundValue(x.op1)
+  );
 }
 
 /** True when `x` is made only of number and string literals, constants, and

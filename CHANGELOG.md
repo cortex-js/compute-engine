@@ -17,6 +17,14 @@
   domain, to a symbol with a value, and to two exact constants that are written
   differently, as in `{ln 6}` and `{ln 2 + ln 3}`.
 
+- **`isEqual()` of two points compares their exact coordinates.** A coordinate
+  computed from a fraction made two equal points different: with `y` assigned
+  `1/3`, `ce.box(['Tuple', ['Multiply', 3, 'y'], 2]).isEqual(ce.box(['Tuple', 1, 2]))`
+  was `false`, and is now `true`. The same applies to a symbol that holds a
+  point and to a scaled point such as `y·(3, 6)`. Two exact coordinates are
+  compared with no rounding: `(1 + 10⁻⁴⁰, 2)` was equal to `(1, 2)`, and is now
+  different.
+
 ## 0.227.0 _2026-12-18_
 
 ### New Features
