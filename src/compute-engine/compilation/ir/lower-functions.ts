@@ -3278,7 +3278,8 @@ export function functionLowering(
           (t.lane === 'record' || !!t.variant) && t.shape.length === 1;
         // A union of shapes that admits a list of the elements of the body
         // (`list<number> | number | tuple`, of a function of a point or a
-        // list of points; CE-3032) leaves that list to the body as well.
+        // list of points; CE-3032) leaves that list to the body as well. So
+        // does `broadcastable<T>`, which is `T` or a list of `T` (CE-3414).
         const element =
           axis === 1
             ? 'tuple'
@@ -3293,7 +3294,7 @@ export function functionLowering(
           r === 'any' ||
           r === 'value' ||
           (typeof r === 'object' &&
-            r.kind === 'union' &&
+            (r.kind === 'union' || r.kind === 'broadcastable') &&
             loose(r) &&
             element !== undefined &&
             t.shape.length === (axis === 1 ? 2 : 1) &&

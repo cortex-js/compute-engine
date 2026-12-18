@@ -39,6 +39,13 @@
 
 ### Resolved Issues
 
+- **A function with a `broadcastable` result compiles when it is called with a
+  list of points** (CE-3414). With `F` declared
+  `(P: collection<any> | tuple) -> broadcastable<tuple>` and the body `M - P`,
+  where `M` is a point, the call `F(Q)` of a list of points `Q` declined and now
+  compiles. Since 0.225.0 the engine can infer such a result where it inferred
+  `any` before, so a function that compiled in 0.224.0 could decline.
+
 - **The compiled `CDF` of a gamma or a chi-square distribution keeps its digits
   in the lower tail.** With `a`, `b` and `x` declared `real`,
   `compile(ce.expr(['CDF', ['GammaDistribution', 'a', 'b'], 'x'])).run({ a: 2, b: 1, x: 1e-10 })`

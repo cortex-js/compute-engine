@@ -4010,7 +4010,8 @@ point body of that length. With an unconstrained result (no result declaration,
 same conditions as `list<unknown>` below. So can a union of shapes whose list
 arm admits the list (`list<list<any> | number | tuple> | number | tuple`, the
 result of a function of a point or a list of points, at a call that binds a list
-of points; CE-3032): a flat list of numbers or booleans, or a list of points. A
+of points; CE-3032), and a `broadcastable<T>` where a list of `T` or `T` itself
+admits it (CE-3414): a flat list of numbers or booleans, or a list of points. A
 result declared `number` still excludes a list. A result declared `tensor` has
 no stated rank. A flat numeric list in the lowered body settles the rank and the
 lane, as in `G(t) = H(X(t), Y(t)) / g(t)` in `neyret/37c316659d`. The
