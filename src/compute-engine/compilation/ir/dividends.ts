@@ -160,7 +160,9 @@ function integerValues(p: Program, facts: RealLaneFacts): (v: V) => boolean {
           break;
         case 'call': {
           const { params, yields } = functions.get(i.fn)!;
-          i.outs.forEach((o, k) => sources.set(o, [yields[k]]));
+          // The body has one yield. A call that gives a list of a run-time
+          // length has the length, of the lane `integer`, before the list.
+          sources.set(i.outs[i.outs.length - 1], [yields[0]]);
           i.args.forEach((a, k) => {
             if (facts.untypedParams.has(params[k]))
               sources.get(params[k])!.push(a);

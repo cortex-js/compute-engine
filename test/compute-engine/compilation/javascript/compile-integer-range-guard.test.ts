@@ -227,6 +227,17 @@ describe('CE-3234: the remainder of an integer beyond the safe integers', () => 
     expect(call(source, json).value).toBe(NaN);
   });
 
+  // The call has two results, the length of the list and the list.
+  it('an element of a list that a function returns', () => {
+    const source = (first: string) =>
+      `function g(n: integer) { let a = ${first}; [a + k for k in 1..n] }; function f(n: integer) { let v = g(n); let x = v[1]; x % 7 }`;
+    expect(call(source('2^60'), ['f', 3]).value).toBe(NaN);
+    expect(call(source('1.5e20'), ['f', 3]).value).not.toBe(NaN);
+    const small = call(source('10'), ['f', 3]);
+    expect(small.value).toBe(4);
+    expect(small.interpreted).toBe(4);
+  });
+
   // The double of a float literal is its exact value.
   it.each([
     [
