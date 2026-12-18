@@ -47,6 +47,13 @@
 
 ### Resolved Issues
 
+- **A recursive function that passes a formula on gives its value** (CE-3162).
+  With `function dv(w, n) { if n == 0 { w } else { dv(w, n - 1) } }`,
+  `dv(x^3, 1)` stayed `dv(x^3, 1)` and now gives `x^3`. The value of each inner
+  call must be one of its arguments or a part of one, such as an element of a
+  list. A recursion that builds a larger formula at each level still stays as
+  written: with `s + f(n - 1, s)` in the body of `f`, so does `f(2, p)`.
+
 - **`FindRoot` and `FindFit` read an equation or a model that is in a variable**
   (CE-3112), as `Solve` does. With `let G = x^2 - 2`, `findRoot(G, [(x, 1)])`
   gave the error "starting point is not finite" and now gives the record with

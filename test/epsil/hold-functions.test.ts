@@ -2007,22 +2007,26 @@ describe('hold: a held argument that calls a hold function', () => {
   test('a recursion of the body with a free symbol still declines', async () => {
     const sources = [
       'hold r(e) = r(e + 1); r(x)',
-      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, e) } }; r(2, x)',
+      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, e) } }; r(2, x)',
       // The held argument of the recursive call applies the function again:
       // that application is code of the body, not of the caller.
-      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, r(0, e)) } }; r(2, x)',
-      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, r(0, e)) } }; r(2, 5)',
+      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, r(0, e)) } }; r(2, x)',
+      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, r(0, e)) } }; r(2, 5)',
       // A read of the held argument next to the recursive call, in the
       // operands of a broadcast, which the asynchronous route evaluates
       // together: the read does not hide this application from the call.
-      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, e) + [0] } }; r(1, x)',
+      'hold function r(n, e) { if (n == 0) { e } else { e + r(n - 1, e) + [0] } }; r(2, x)',
+      // A held argument is compared as written: the value `2x` is not a part
+      // of `x + x`.
+      'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, e) } }; r(2, x + x)',
     ];
     const expected = [
       ['r', 'x'],
       ['r', 2, 'x'],
       ['r', 2, 'x'],
-      5,
-      ['r', 1, 'x'],
+      15,
+      ['r', 2, 'x'],
+      ['r', 2, ['Add', 'x', 'x']],
     ];
     sources.forEach((source, i) =>
       expect(executeEpsil(new ComputeEngine(), source).value?.json).toEqual(
@@ -2033,6 +2037,17 @@ describe('hold: a held argument that calls a hold function', () => {
       expect(
         (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
       ).toEqual(expected[i]);
+  });
+
+  // CE-3162: the value of each inner application is its argument.
+  test.each([
+    'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, e) } }; r(2, x)',
+    'hold function r(n, e) { if (n == 0) { e } else { r(n - 1, r(0, e)) } }; r(2, x)',
+  ])('a recursion that gives its held argument back: %s', async (source) => {
+    expect(executeEpsil(new ComputeEngine(), source).value?.json).toBe('x');
+    expect(
+      (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
+    ).toBe('x');
   });
 });
 

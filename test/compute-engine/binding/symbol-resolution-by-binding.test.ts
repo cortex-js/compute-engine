@@ -237,9 +237,9 @@ describe('A call argument declared without a value in an inner scope', () => {
  * per level (depth 4: 12 000 characters; depth 5 never finished), so a
  * recursive definition is now NOT UNROLLED symbolically (ruled 2026-08-22):
  * a re-entrant application with an argument containing a free symbol, whose
- * value contains a free symbol too (CE-2062), declines the outermost
- * application, which stays as written (`SymbolicRecursion`,
- * `function-utils.ts`).
+ * value contains a free symbol too (CE-2062) and is not a part of an
+ * argument (CE-3162), declines the outermost application, which stays as
+ * written (`SymbolicRecursion`, `function-utils.ts`).
  */
 function recursiveSetup(): ComputeEngine {
   const ce = new ComputeEngine();
@@ -398,7 +398,31 @@ describe('Symbolic evaluation of a recursive user function is not unrolled', () 
         .evaluate()
         .toString()
     ).toBe('{"a" -> 1}');
-    expect(ce.box(['dd', 3, dict('x')]).evaluate().operator).toBe('dd');
+    // The value is the argument itself, which does not grow (CE-3162).
+    expect(
+      ce
+        .box(['dd', 3, dict('x')])
+        .evaluate()
+        .toString()
+    ).toBe('{"a" -> x}');
+    // A value that holds the dictionary and is larger than it declines.
+    ce.box([
+      'Assign',
+      'de',
+      [
+        'Function',
+        [
+          'If',
+          ['LessEqual', 'n', 0],
+          'd',
+          ['List', 'd', ['de', ['Subtract', 'n', 1], 'd']],
+        ],
+        'n',
+        'd',
+      ],
+    ]).evaluate();
+    expect(ce.box(['de', 3, dict(1)]).evaluate().operator).toBe('List');
+    expect(ce.box(['de', 3, dict('x')]).evaluate().operator).toBe('de');
   });
 
   test('a constant without a stored value is a ground argument', () => {
