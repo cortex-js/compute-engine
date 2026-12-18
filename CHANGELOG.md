@@ -2,6 +2,12 @@
 
 ### New Features
 
+- **A local JavaScript helper can read numeric parameters of its
+  enclosing function.** The compiler also accepts a known callback
+  parameter in `Map` over numbers. These changes cover the American and
+  European option trees in the Epsil `crr` example. They also let
+  `gaussLegendre` compile with the node count as an integer input.
+
 - **Compiled JavaScript can build trajectories of vector pairs.**
   The Epsil `verlet` example now compiles for the Kepler orbit with a
   known force function and two fixed-width starting vectors.

@@ -4273,10 +4273,15 @@ signature or a result annotation requires a separate check and declines. The
 argument index (`IRType.engine`) is part of the caller's lane key. A name
 captured inside a user function has a distinct index from the same definition
 supplied at entry. Only the latter can be called through the parameter. The
-literal itself keys the callback body.
+literal itself keys the callback body. For a unary `Map` over numbers,
+`resolveCallback()` uses the same identity check on the function
+parameter. Lower the list in the caller and the pure callback in an
+isolated frame.
 
 For a local helper, `localHelper()` checks the block's declarations and links
 direct calls by definition identity to a literal and its scalar bindings.
+A numeric parameter of the enclosing function must match the captured
+definition stored in the binding, even if the call shadows its name.
 `Apply` binds the arguments in order and isolates the body from the caller's
 names. A call can read a binding absent from its operands, so `facts()` excludes
 the call and its parents from reuse across unrolled iterations. For a join of

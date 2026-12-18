@@ -4553,6 +4553,32 @@ function lowerOnce(
           )
             return lists.snapshot(e, table, (row) => arrays.listFrom(e, row));
         }
+        const callback = isSymbol(fn)
+          ? resolveCallback(fn, fn.symbol, 1)
+          : undefined;
+        if (callback) {
+          // Evaluate the list in the caller. The callback sees only its
+          // own parameter and the same constants as in a direct call.
+          const f = callback.literal;
+          const p = f.ops[1];
+          if (
+            !isSymbol(p) || !f.op1.isPure || !f.isValid ||
+            f.type.type === 'error' || !isLibrary(f)
+          )
+            decline(e, 'an impure or invalid function parameter in Map');
+          const s = lists.source(moved(xs));
+          const element = (x: V) => {
+            if (type(x).shape.length !== 0 || !isSubLane(type(x).lane, 'real'))
+              decline(e, 'a mapped function parameter requires numeric elements');
+            return withFrame(true, (frame) => {
+              frame.names.set(p.symbol, { v: x, role: 'index' });
+              return value(moved(f.op1))!;
+            }, true);
+          };
+          const result = lists.over(e, s, '', element, false, f);
+          mappedLists.add(result);
+          return result;
+        }
         return lists.build(e, xs, fn, false);
       }
       case 'Sort': {
@@ -8952,7 +8978,7 @@ function lowerOnce(
   };
 
   // A direct call of a local literal can use Apply. Only capture scalars
-  // already bound in this block and never reassigned. A same-named index
+  // bound once in this block or numeric parameters. A same-named index
   // at the call site must not replace one of these bindings.
   const localHelper = (
     block: Fn,
@@ -8983,6 +9009,14 @@ function lowerOnce(
         (x) => {
           const d = scope.bindings.get(x.symbol);
           const binding = frame.names.get(x.symbol);
+          if (!binding && x.valueDefinition) {
+            const arg = lookup(x.symbol)?.binding;
+            if (arg?.parameter !== x.valueDefinition ||
+                arg.role !== 'index' || type(arg.v).shape.length !== 0 ||
+                !isSubLane(type(arg.v).lane, 'real')) return false;
+            captures.set(x.symbol, arg);
+            return true;
+          }
           if (
             !d ||
             !('value' in d) ||
@@ -9659,10 +9693,9 @@ function lowerOnce(
             // operation proves a list even with an open signature.
             const op = b.defs.get(v)?.op;
             const computedList =
-              isFunction(value, 'Apply') &&
-              isFunction(value.op1, 'Field') &&
-              (mappedLists.has(v) ||
-                (op !== undefined && rowOfOp(rows, op)?.row.threads === true));
+              ((isFunction(value, 'Apply') || isFunction(value, 'Map')) && mappedLists.has(v)) ||
+              (isFunction(value, 'Apply') && isFunction(value.op1, 'Field') &&
+                op !== undefined && rowOfOp(rows, op)?.row.threads === true);
             const proof = cx.heldParams.has(v)
               ? type(v).proven
               : isFunction(value)
@@ -10999,17 +11032,19 @@ function lowerOnce(
   // A function parameter already carries the identity of its argument
   // in the specialization key. Lower the literal as a separate
   // function, so its parameters never see names in the calling frame.
-  const callbackBinding = (e: Fn) => {
+  const callbackBinding = (e: Fn) => resolveCallback(e, e.operator, e.nops);
+  const resolveCallback = (e: Expression, name: string, arity: number) => {
     if (!javascript || !e.valueDefinition) return undefined;
-    const binding = lookup(e.operator)?.binding;
-    if (binding?.callback !== e.valueDefinition) return undefined;
+    const binding = lookup(name)?.binding;
+    if (binding?.parameter !== e.valueDefinition) return undefined;
     const k = type(binding.v).engine;
-    const argument = k === undefined ? undefined : engineValues[k];
+    if (k === undefined) return undefined;
+    const argument = engineValues[k];
     // A declared function has a fixed operator binding. A variable
     // holding a function could be rebound before the call.
-    let literal = argument;
+    let literal: Expression | undefined = argument;
     if (isSymbol(argument)) {
-      if (k !== undefined && capturedFunctions.has(k))
+      if (capturedFunctions.has(k))
         decline(
           e,
           `a call through the captured function \`${argument.symbol}\``
@@ -11034,7 +11069,7 @@ function lowerOnce(
       typeof formal === 'object' ||
       !isFunction(literal, 'Function') ||
       functionLiteralReturnMarker(literal) !== undefined ||
-      literal.nops !== e.nops + 1 ||
+      literal.nops !== arity + 1 ||
       !literal.ops.slice(1).every((p) => isSymbol(p) && p.valueDefinition) ||
       !readsOnlyAllowedNames(
         ce,
@@ -11045,7 +11080,7 @@ function lowerOnce(
     )
       decline(
         e,
-        `a call of parameter \`${e.operator}\` without a closed, unannotated function of matching arity`
+        `a call of parameter \`${name}\` without a closed, unannotated function of matching arity`
       );
     if (isSymbol(argument)) b.captures.add(argument.symbol);
     return { key: literal, literal };
@@ -11252,8 +11287,8 @@ function lowerOnce(
       if (known !== undefined) {
         if (type(known.binding.v).engine === undefined) return undefined;
         if (
-          known.binding.callback &&
-          known.binding.callback !== op.valueDefinition
+          known.binding.parameter &&
+          known.binding.parameter !== op.valueDefinition
         )
           decline(
             op,

@@ -4359,12 +4359,19 @@ with different callbacks specialize separately. A callback chosen at run
 time, a variable holding a function, or a callback that captures a local
 declines.
 
+For a single list of real or integer elements, `Map` can use such a
+parameter as a pure unary callback. The list expression sees the
+caller's bindings. Each callback sees its own argument and its defining
+scope. A typed callback parameter, an impure body or an unknown callback
+still declines.
+
 A direct call of a local helper in JavaScript can use the same lowering
 as `Apply`. The block must initialize the helper once with a pure literal
 with plain parameters and no result annotation. Every use must call it
 with the right number of arguments. In addition to parameters and system
-names, the body can read earlier real or integer locals of the same
-block, each written only at its declaration. For example, with
+names, the body can read numeric scalar parameters of the enclosing
+function and earlier real or integer locals of the same block. Each
+local must be written only at its declaration. For example, with
 `let offset = n + 1` and `let shift = x => x + offset`, the comprehension
 `[shift(k) for k in 1..3]` gives `[6, 7, 8]` at n = 4. Arguments see the
 caller's bindings. The body sees the bindings at the declaration.

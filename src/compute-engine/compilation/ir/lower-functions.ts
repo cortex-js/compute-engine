@@ -2913,7 +2913,7 @@ export function functionLowering(
         const p = literal.ops[i + 1];
         const definition = (isFunction(p, 'Typed') ? p.ops[0] : p)
           .valueDefinition;
-        if (type(v).engine !== undefined) binding.callback = definition;
+        binding.parameter = definition;
         if (
           definition &&
           type(v).lane === 'integer' &&

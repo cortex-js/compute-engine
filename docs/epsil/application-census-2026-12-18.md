@@ -138,3 +138,53 @@ and 214 matches. The five gains covered 2,324.880 ms of baseline self
 time. Channel count was 1,869. Links stayed at 281 and 332. Leaf counts
 fell to 312 and 301. Of 213 suffixes, 33 were shared. Only `qrAlgorithm`
 still reported an unknown type for a list local replaced whole.
+
+## Captured scalar parameters and mapped callbacks after 31d59b3d9
+
+In `crr`, the price function closes over the starting price S as well
+as the local factors u and d. Its caller supplies the payoff to
+`map`. The American put at 100 steps returned 9.23411337270681.
+The interpreter returned 9.234113372707057. An independent 48-digit
+recursion of discounted exercise values and conditional expectations
+gave 9.23411337270705757. The European put returned 9.027276354814017.
+Both matched the application's NumPy references with and without
+folding. The typed wrapper still lacks the payoff function.
+
+In `gaussLegendre`, the helper that computes the derivative captures
+the integer node count. Both the closed and typed call compiled. The
+second invocation still has argument hash
+`0a62d720255649e6b67032e629d4301b32b7959a1bcaf8163d18b32bfde9a595`.
+There is exactly one formal of type `integer`. The recorded literal
+10 is an integer, the JavaScript argument was 10 and the wrapper had
+no free symbols. The same typed code ran at 1, 5, 10 and 2 nodes in
+sequence. In both folding modes the nodes and weights matched the
+interpreter. The n-node rules integrated all monomials through degree
+2n − 1 on [−1, 1]. At n = 10 the maximum moment error was 4.44 × 10⁻¹⁶.
+
+### Cumulative results
+
+The final run started at load 6.23/5.93/5.96. All 26 programs had the
+same results and logs as the baseline, including the known chemistry
+failure. The 789 ordinals, argument hashes, signatures, invocation
+counts and caller links agreed. There were no losses.
+
+| Default JavaScript | d00ff3797 | Cumulative |
+| --- | ---: | ---: |
+| Closed successes | 228 | 235 |
+| Closed declines | 505 | 498 |
+| Automatic matches | 209 | 215 |
+| Automatic skips | 13 | 14 |
+| Flagged | 6 | 6 |
+| Typed successes | 110 | 111 |
+
+The additional skip is the manually checked quadrature record. The
+seven closed gains account for 3,295.616 ms of baseline self time.
+This measures how much work the interpreter did on these functions.
+It does not measure speedup or a change in full program coverage.
+
+The 281 selected links connect 188 callers to 166 callees. Across all
+invocations 332 links connect 199 callers to 192 callees. The remaining
+leaf counts are 310 and 299. There are 213 suffixes, 33 shared. The
+function value group fell to 27 calls in 12 programs. The leading
+boxed value group still covers 74 calls in 14 programs. Pattern fields,
+dynamic keys and different arm types remain at 13, 12 and 11 calls.
