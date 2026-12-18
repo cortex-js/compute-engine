@@ -56,7 +56,25 @@
   `meters(3)` of one declared `-> string`. The elements of a set are checked
   too: `set(1)` is not a `set<string>`.
 
+- **Two record types with no value in common are disjoint** (CE-3303), as two
+  such tuple types are: `record{n: string}` and `record{n: integer}`, or
+  `record{n: integer}` and `record{n: integer, m: integer}`. `isDisjointFrom()`
+  gave `false` for them and now gives `true`. `epsil check` reports a parameter
+  `r: record{n: string}` returned by a function declared
+  `-> record{n: integer}`. A function with one definition for each of the two
+  types selects the definition: with `function h(r: record{n: integer}) { 1 }`
+  and `function h(r: record{n: string}) { 2 }`, `h({n: "a"})` was left
+  unevaluated and now gives `2`.
+
 ### Resolved Issues
+
+- **Epsil: `epsil check` reports a plain value held in a variable where a
+  nominal type is declared** (CE-3303). With `type sp = record{n: integer}`, the
+  function `function make(k: integer) -> sp { let a = {n: k}; a }` gave an
+  `incompatible-type` error when it ran, and `epsil check` reported nothing. It
+  now reports `a`, and also `let x: sp = a` in a function or a block. The
+  variable must be declared in that function or block, not assigned again, and
+  not declared with a type that admits an `sp`, such as `value`.
 
 - **An identity check gives `true` for two expressions that differ only at a
   pole of one of them** (CE-3273). `isIdenticallyEqual()` of

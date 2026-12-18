@@ -161,6 +161,46 @@ describe('BoxedType.isDisjointFrom', () => {
     ).toBe(true);
   });
 
+  // Records are closed, so a key that one side requires must be a field of the
+  // other, with a type that shares a value with its own.
+  it('separates record types by key and by field type', () => {
+    const disjoint = (a: string, b: string) => {
+      const answer = new BoxedType(a).isDisjointFrom(b);
+      expect(new BoxedType(b).isDisjointFrom(a)).toBe(answer);
+      return answer;
+    };
+    expect(disjoint('record{n: integer}', 'record{n: string}')).toBe(true);
+    expect(disjoint('record{n: integer}', 'record{m: integer}')).toBe(true);
+    expect(disjoint('record{n: integer}', 'record{n: integer, m: string}')).toBe(
+      true
+    );
+    // One side requires the key that the other makes optional.
+    expect(disjoint('record{n: integer?}', 'record{n: string}')).toBe(true);
+    // `n` can be left out on both sides.
+    expect(disjoint('record{n: integer?}', 'record{n: string?}')).toBe(false);
+    expect(disjoint('record{n: integer}', 'record{n: integer, m: string?}')).toBe(
+      false
+    );
+    expect(disjoint('record{n: integer | string}', 'record{n: string | boolean}')).toBe(
+      false
+    );
+    // The empty list is a value of both field types.
+    expect(disjoint('record{n: list<integer>}', 'record{n: list<string>}')).toBe(
+      false
+    );
+    expect(disjoint('record{n: unknown}', 'record{n: string}')).toBe(false);
+    // A store accepts `Missing` at every field.
+    expect(disjoint('record{n: missing}', 'record{n: integer}')).toBe(false);
+    expect(disjoint('record{n: missing | string}', 'record{n: integer}')).toBe(
+      false
+    );
+    expect(
+      disjoint('record{n: tuple<integer, missing>}', 'record{n: tuple<integer, integer>}')
+    ).toBe(false);
+    // A name of `Object.prototype` is an ordinary key.
+    expect(disjoint('record{toString: string}', 'record{n: string}')).toBe(true);
+  });
+
   // Two same-category composites whose parameters cannot coincide are NOT
   // disjoint: the empty list is a value of both (`list<never>` is a subtype
   // of both), and `couldMatch()` says so too. A fixed-length list is never

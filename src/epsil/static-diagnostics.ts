@@ -58,6 +58,7 @@ import {
 // imports the engine — the engine is injected at call time.
 import type { ComputeEngine } from '../compute-engine.js';
 import type { Scope as EngineScope } from '../compute-engine/global-types.js';
+import type { BoxedValueDefinition } from '../compute-engine/types-definitions.js';
 
 // RUNTIME imports, but not of the engine: `type-compatibility-error.ts` and
 // `type-guards.ts` are engine-free leaves (their only runtime dependency is
@@ -101,6 +102,7 @@ import {
   isNumber,
   isString,
   isSymbol,
+  resolvedValueDefinition,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
 
@@ -868,7 +870,8 @@ function listForTupleAssignmentFixits(
 function nestedDeclaredTypeMismatches(
   ce: ComputeEngine,
   boxed: ReturnType<ComputeEngine['box']>,
-  statement: MathJsonExpression
+  statement: MathJsonExpression,
+  initializers: LocalInitializers
 ): {
   mismatch: DeclaredTypeMismatch;
   written: MathJsonExpression;
@@ -897,7 +900,7 @@ function nestedDeclaredTypeMismatches(
       const key = range === undefined ? '' : `${range[0]}:${range[1]}`;
       const node = written.get(key);
       if (range !== undefined && node !== undefined && !reported.has(key)) {
-        const mismatch = declaredTypeMismatch(ce, expr);
+        const mismatch = declaredTypeMismatch(ce, expr, initializers);
         if (mismatch !== undefined) {
           reported.add(key);
           result.push({ mismatch, written: node, range });
@@ -947,11 +950,14 @@ function listForTupleValue(
  * either. `NaN` is accepted at a numeric type (`resultFitsWithNaN`):
  * `function g(x) -> real { NaN }` has no mismatch, but the declaration
  * `let y: real = NaN` has one, because the run time refuses that value.
+ * A name that holds a plain literal is judged as that literal at a nominal
+ * type (`plainLiteralAtNominal`).
  */
 function declaredResultMismatches(
   ce: ComputeEngine,
   boxed: ReturnType<ComputeEngine['box']>,
-  statement: MathJsonExpression
+  statement: MathJsonExpression,
+  initializers: LocalInitializers
 ): {
   mismatch: DeclaredTypeMismatch;
   writtenValue: MathJsonExpression | undefined;
@@ -1004,9 +1010,11 @@ function declaredResultMismatches(
       if (broadcast && mayBeCollection(value.type.type)) continue;
       // A statement gives `Nothing` (`statementAscriptionValue`).
       if (isFunction(value, 'Assign') || isFunction(value, 'Declare')) continue;
-      const compared = compareWithDeclaredType(ce, value, declared);
+      const judged =
+        plainLiteralAtNominal(value, declared.type, initializers) ?? value;
+      const compared = compareWithDeclaredType(ce, judged, declared);
       if (compared === undefined || !compared.mismatch) continue;
-      if (resultFitsWithNaN(ce, value, t)) continue;
+      if (resultFitsWithNaN(ce, judged, t)) continue;
       reported.add(key);
       const snippet = epsilSnippet(value.json);
       const shown = snippet.includes('`')
@@ -1014,7 +1022,7 @@ function declaredResultMismatches(
         : `\`${snippet}\``;
       const [declaredText, valueText] = distinctRecordTexts(ce, () => [
         declared.toString(),
-        value.type.toString(),
+        judged.type.toString(),
       ]);
       result.push({
         mismatch: {
@@ -2063,12 +2071,19 @@ function canonicalizationDiagnostics(
       // The declarations of the blocks, the function bodies and the function
       // literals of the statement, checked as the statement is (CE-3020),
       // and the declared results of its functions (CE-3018).
+      const initializers = localInitializers(ce, boxed, statement);
       const nestedDeclMismatches = nestedDeclaredTypeMismatches(
         ce,
         boxed,
-        statement
+        statement,
+        initializers
       );
-      const resultMismatches = declaredResultMismatches(ce, boxed, statement);
+      const resultMismatches = declaredResultMismatches(
+        ce,
+        boxed,
+        statement,
+        initializers
+      );
       if (
         errors.length === 0 &&
         declMismatch === undefined &&
@@ -4391,13 +4406,7 @@ function plainStructureAtNominal(
   valueType: Type,
   declared: Type
 ): boolean {
-  if (
-    !isDictionary(value) &&
-    !isFunction(value, 'List') &&
-    !isFunction(value, 'Tuple') &&
-    !isFunction(value, 'Set')
-  )
-    return false;
+  if (!isPlainStructure(value)) return false;
   const members = resolvedUnionMembers(declared);
   return (
     members.some(isNominalType) &&
@@ -4405,6 +4414,174 @@ function plainStructureAtNominal(
       (t) => isNominalType(t) || disjointForAssignment(valueType, t)
     )
   );
+}
+
+/** The list, tuple, set or dictionary literal that each local of one statement
+ * holds for its whole life, by the definition of the local. Made by
+ * `localInitializers()`. */
+type LocalInitializers = ReadonlyMap<
+  BoxedValueDefinition,
+  ReturnType<ComputeEngine['box']>
+>;
+
+/**
+ * The literals that the `let` and `const` declarations inside the boxed
+ * statement `boxed` give to their locals, each for a local that always holds
+ * the value of its initializer. With `let a = {n: k}` and `let b = a`, both
+ * locals hold `{n: k}`.
+ *
+ * A local is left out when:
+ * - an assignment anywhere in the statement names it (`a = …`, `a[1] = …`,
+ *   `a += …`), also in a nested function. The assignments are read from the
+ *   written `statement`, because an assignment that is refused is an `Error`
+ *   in `boxed`, and they are compared by name, so a write to another local of
+ *   the same name leaves it out too;
+ * - it is declared twice;
+ * - its declaration is itself a mismatch (`let a: sp = {n: k}`), which is
+ *   reported at the declaration and gives the local no value;
+ * - its value is computed later (`holdUntil`), or is a part of a
+ *   destructuring pattern.
+ *
+ * The statement itself is not one of these declarations: a later statement,
+ * or a later cell of a host, can assign a top-level name.
+ */
+function localInitializers(
+  ce: ComputeEngine,
+  boxed: ReturnType<ComputeEngine['box']>,
+  statement: MathJsonExpression
+): LocalInitializers {
+  const assigned = new Set<string>();
+  const addNames = (target: MathJsonExpression): void => {
+    const name = symbol(target);
+    if (name !== null) assigned.add(name);
+    for (const op of operands(target)) addNames(op);
+  };
+  const readAssignments = (expr: MathJsonExpression): void => {
+    const target = operand(expr, 1);
+    if (
+      target !== null &&
+      (operator(expr) === 'Assign' || operator(expr) === 'AddTo')
+    )
+      addNames(target);
+    for (const op of operands(expr)) readAssignments(op);
+  };
+  readAssignments(statement);
+
+  // Each declaration, with the scope that holds its names.
+  const declarations: {
+    declaration: ReturnType<ComputeEngine['box']>;
+    scope: EngineScope | undefined;
+  }[] = [];
+  const visit = (
+    expr: ReturnType<ComputeEngine['box']>,
+    scope: EngineScope | undefined
+  ): void => {
+    const values = (expr as { values?: readonly (typeof expr)[] }).values;
+    if (Array.isArray(values)) for (const value of values) visit(value, scope);
+    if (!isFunction(expr)) return;
+    if (expr !== boxed && expr.operator === 'Declare')
+      declarations.push({ declaration: expr, scope });
+    const inner = expr.localScope ?? scope;
+    for (const op of expr.ops) visit(op, inner);
+  };
+  visit(boxed, undefined);
+
+  const result = new Map<
+    BoxedValueDefinition,
+    ReturnType<ComputeEngine['box']>
+  >();
+  const declared = new Set<BoxedValueDefinition>();
+  for (const { declaration, scope } of declarations) {
+    if (!isFunction(declaration)) continue;
+    const [target] = declaration.ops;
+    if (!isSymbol(target) || assigned.has(target.symbol)) continue;
+    // The target of a `Declare` is not bound: its scope has the definition.
+    const binding = scope?.bindings.get(target.symbol);
+    if (!isValueDef(binding)) continue;
+    const definition = binding.value;
+    if (declared.has(definition)) {
+      result.delete(definition);
+      continue;
+    }
+    declared.add(definition);
+    const attributes = declaration.ops[declaration.nops - 1];
+    if (!isDictionary(attributes) || attributes.get('holdUntil') !== undefined)
+      continue;
+    const value = attributes.get('value');
+    if (value === undefined || !value.isValid) continue;
+    const literal = plainLiteralOf(value, result);
+    if (literal === undefined) continue;
+    if (declaredTypeMismatch(ce, declaration, result) !== undefined) continue;
+    result.set(definition, literal);
+  }
+  return result;
+}
+
+/** The list, tuple, set or dictionary literal that `value` is, or that the
+ * name `value` holds, else `undefined`. */
+function plainLiteralOf(
+  value: ReturnType<ComputeEngine['box']>,
+  initializers: LocalInitializers
+): ReturnType<ComputeEngine['box']> | undefined {
+  if (isSymbol(value)) {
+    const definition = resolvedValueDefinition(value);
+    return definition === undefined ? undefined : initializers.get(definition);
+  }
+  return isPlainStructure(value) ? value : undefined;
+}
+
+/** Whether `value` is a list, tuple, set or dictionary literal. */
+function isPlainStructure(value: ReturnType<ComputeEngine['box']>): boolean {
+  return (
+    isDictionary(value) ||
+    isFunction(value, 'List') ||
+    isFunction(value, 'Tuple') ||
+    isFunction(value, 'Set')
+  );
+}
+
+/**
+ * The list, tuple, set or dictionary literal that the name `value` holds,
+ * when `declared` is a nominal type that this literal is not a value of
+ * (`plainStructureAtNominal`): with `let a = {n: k}`, the result `a` of a
+ * function declared `-> sp` is judged as `{n: k}`. `undefined` in any other
+ * case. The static type of the name does not settle it: a variable typed
+ * `real` can hold a value of `type meters = real`.
+ *
+ * Only a nominal type is judged through a name. At another type the run time
+ * has allowances that depend on the value, and the static type of the name
+ * decides.
+ *
+ * A name whose own type admits a value of the nominal type (`let a: value =
+ * {n: k}`, `let a: sp | record{n: integer} = {n: k}`) is not judged: the
+ * program expects more than one type of value, and can test the type before it
+ * reads the name (`if a is sp { a }`).
+ */
+function plainLiteralAtNominal(
+  value: ReturnType<ComputeEngine['box']>,
+  declared: Type,
+  initializers: LocalInitializers
+): ReturnType<ComputeEngine['box']> | undefined {
+  const literal = plainLiteralOf(value, initializers);
+  if (literal === undefined || literal === value) return undefined;
+  // A nominal type is not a subtype of `value`, whose values it has.
+  const nameType = value.type.type;
+  if (
+    value.type.isUnknown ||
+    isSubtype('value', nameType) ||
+    resolvedUnionMembers(declared).some(
+      (t) => isNominalType(t) && isSubtype(t, nameType)
+    )
+  )
+    return undefined;
+  const type = literal.type.type;
+  return plainStructureAtNominal(
+    literal,
+    typeContainsMissing(type) ? stripMissingFromType(type) : type,
+    declared
+  )
+    ? literal
+    : undefined;
 }
 
 /** The members of `t` with their aliases resolved: of a union, each member,
@@ -4457,7 +4634,8 @@ type DeclaredTypeMismatch = {
  */
 function declaredTypeMismatch(
   ce: ComputeEngine,
-  boxed: ReturnType<ComputeEngine['box']>
+  boxed: ReturnType<ComputeEngine['box']>,
+  initializers: LocalInitializers = new Map()
 ): DeclaredTypeMismatch | undefined {
   if (!isFunction(boxed, 'Declare')) return undefined;
   // `["Declare", sym, "'type'", {dict}]` — the annotation is positional and
@@ -4484,7 +4662,9 @@ function declaredTypeMismatch(
     // A malformed annotation is already a `type-annotation-error`.
     return undefined;
   }
-  const compared = compareWithDeclaredType(ce, value, declared);
+  const judged =
+    plainLiteralAtNominal(value, declared.type, initializers) ?? value;
+  const compared = compareWithDeclaredType(ce, judged, declared);
   if (compared === undefined) return undefined;
   const { mismatch, valueType } = compared;
   if (!mismatch) {
@@ -4538,7 +4718,7 @@ function declaredTypeMismatch(
   // Two types of one name from two modules are written with their modules.
   const [declaredText, valueText] = distinctRecordTexts(ce, () => [
     declared.toString(),
-    value.type.toString(),
+    judged.type.toString(),
   ]);
   const lead = `The value ${shown} of type \`${valueText}\` is not compatible with the declared type \`${declaredText}\``;
   const hint = unboundSignatureHint(value, declared);

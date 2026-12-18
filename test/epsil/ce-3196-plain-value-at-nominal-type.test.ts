@@ -89,6 +89,138 @@ describe('CE-3196 PLAIN VALUE AT A NOMINAL TYPE', () => {
   });
 });
 
+// A name that always holds a plain literal is judged as that literal.
+describe('CE-3303 A PLAIN VALUE IN A VARIABLE AT A NOMINAL TYPE', () => {
+  const SP =
+    'type sp = record{n: integer}\nfunction sp(k: integer) { {n: k} }\n';
+
+  // The witnesses: the check reports what the run refuses.
+  test.each([
+    [
+      `type sp = record{n: integer}
+function make(k: integer) -> sp {
+  let a = {n: k}
+  a
+}
+make(2)`,
+      'a',
+      'The value `a` of type `record{n: integer}` is not compatible with the declared result type `sp`',
+      'Error(ErrorCode("incompatible-type", "sp", "record{n: integer}"), {"n" -> 2})',
+    ],
+    [
+      `type pt = tuple<real, real>
+function make(k: real) -> pt {
+  let a = (k, k)
+  a
+}
+make(2)`,
+      'a',
+      'The value `a` of type `tuple<real, real>` is not compatible with the declared result type `pt`',
+      'Error(ErrorCode("incompatible-type", "pt", "tuple<integer, integer>"), (2, 2))',
+    ],
+    // A parameter: no value has both record types.
+    [
+      `type sp = record{n: integer}
+function make(r: record{n: string}) -> sp | integer { r }
+make({n: "a"})`,
+      'r',
+      'The value `r` of type `record{n: string}` is not compatible with the declared result type `integer | sp`',
+      'Error(ErrorCode("incompatible-type", "integer | sp", "record{n: string}"), {"n" -> "a"})',
+    ],
+  ])('a witness: %s', (source, site, message, value) => {
+    const found = checkEpsil(new ComputeEngine(), source).diagnostics.filter(
+      (d) => d.code === 'incompatible-type'
+    );
+    expect(found.map((d) => source.slice(d.range[0], d.range[1]))).toEqual([
+      site,
+    ]);
+    expect(found[0].message[1]).toBe(message);
+    expect(executeEpsil(new ComputeEngine(), source).value.toString()).toBe(
+      value
+    );
+  });
+
+  test.each([
+    // A constant, a list, a set, and a name that holds another name.
+    [`${SP}function make(k: integer) -> sp { const a = {n: k}; a }`, 'a'],
+    [
+      'type v = list<real>\nfunction make(k: real) -> v { let a = [k, 1]; a }',
+      'a',
+    ],
+    [
+      'type s = set<integer>\nfunction make(k: integer) -> s { let a = set(k); a }',
+      'a',
+    ],
+    [
+      `${SP}function make(k: integer) -> sp { let a = {n: k}; let b = a; b }`,
+      'b',
+    ],
+    // An annotation that is not the nominal type.
+    [
+      `${SP}function make(k: integer) -> sp { let a: record{n: integer} = {n: k}; a }`,
+      'a',
+    ],
+    // A union, and a branch.
+    [
+      `${SP}function make(k: integer) -> sp | nothing { let a = {n: k}; if k > 3 { a } else { nothing } }`,
+      'a',
+    ],
+    // A declaration, in a function and in a block.
+    [
+      `${SP}function make(k: integer) { let a = {n: k}; let x: sp = a; x }`,
+      'let x: sp = a',
+    ],
+    [`${SP}do { let a = {n: 1}; let x: sp = a; x }`, 'let x: sp = a'],
+    // The local of an outer function.
+    [
+      `${SP}function make(k: integer) -> sp { let a = {n: k}; function g() -> sp { a }; g() }`,
+      'a',
+    ],
+    // The outer `a` is plain, and the inner one is not.
+    [
+      `${SP}function make(k: integer) -> sp { let a = {n: k}; if k > 0 { let a = sp(1); a } else { a } }`,
+      'a',
+    ],
+    // The declaration that fails is reported, and not the read of its name.
+    [
+      `${SP}function make(k: integer) -> sp { let a: sp = {n: k}; a }`,
+      'let a: sp = {n: k}',
+    ],
+  ])('a diagnostic: %s', (source, site) => {
+    expect(sites(source)).toEqual([site]);
+  });
+
+  test.each([
+    // The local can have another value at the read.
+    `${SP}function make(k: integer) -> sp { let a: value = {n: k}; a = sp(3); a }`,
+    `${SP}function make(k: integer) -> sp { let a: value = {n: k}; let g = () => { a = sp(1) }; g(); a }`,
+    `${SP}function make(k: integer) -> sp { let a: value = {n: k}; match k { 1 => 0; _ => { a = sp(7); 0 } }; a }`,
+    // The assignment is refused, with an error of its own.
+    `${SP}function make(k: integer) -> sp { let a = {n: k}; for i in 1..2 { a = sp(i) }; a }`,
+    // The value is made by the constructor.
+    `${SP}function make(k: integer) -> sp { let a = sp(k); a }`,
+    // The body of the constructor function gives the payload.
+    'type sp = record{n: integer}\nfunction sp(k: integer) -> sp { let a = {n: k}; a }',
+    // Another member of the union holds the plain value.
+    `${SP}function make(k: integer) -> sp | record{n: real} { let a = {n: k}; a }`,
+    `${SP}function make(k: integer) -> sp | record{n: real} { let a = {n: 0 / 0}; a }`,
+    // An alias is not a nominal type.
+    'type alias pair = tuple<real, real>\nfunction make(k: real) -> pair { let a = (k, k); a }',
+    // The type of the local admits an `sp`, so the program can test it.
+    `${SP}function make(k: integer) -> sp { let a: value = {n: k}; let g = (x) => x is sp; if g(a) { a } else { sp(1) } }`,
+    `${SP}function make(k: integer) -> sp { let a: value = {n: k}; let b = [a]; if b[1] is sp { a } else { sp(1) } }`,
+    `${SP}function make(k: integer) -> sp { let a: sp | record{n: integer} = {n: k}; if a is sp { a } else { sp(1) } }`,
+    `${SP}function make(k: integer) -> sp { let a: value = {n: k}; if a is sp { a } else { sp(1) } }`,
+    `${SP}function make(k: integer) -> sp { let a: sp | record{n: integer} = {n: k}; if k > 0 && a is sp { a } else { sp(1) } }`,
+    `${SP}function make(k: integer) -> sp { let a: sp | record{n: integer} = {n: k}; let b = a; if b is sp { a } else { sp(1) } }`,
+    `${SP}function make(k: integer) -> sp { let a: value = {n: k}; if a is sp { let x: sp = a; x } else { sp(1) } }`,
+    // The run gives the list, whose type it does not refuse.
+    'function make(k: integer) -> list<integer> { let a = [1.5]; a }',
+  ])('no diagnostic: %s', (source) => {
+    expect(sites(source)).toEqual([]);
+  });
+});
+
 // The function that returns a value outside its declared result type gives
 // the error, not a later function that receives the value.
 describe('CE-3301 A RESULT THAT IS NOT OF THE DECLARED NOMINAL TYPE', () => {

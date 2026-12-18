@@ -1097,6 +1097,30 @@ function provablyDisjointRules(a: Type, b: Type): boolean {
       return true;
   }
 
+  // Two record types. Records are closed: a value of both has only keys that
+  // both list, and a key that one side requires holds a value of both types.
+  // So two record types share no value when one requires a key that the
+  // other does not list, or a key whose two types are disjoint. A key that
+  // is optional on both sides can be left out, and separates nothing. Neither
+  // does a key that can hold `Missing` on one side: a store accepts `Missing`
+  // at every field, so `{n: Missing}` is accepted at `record{n: integer}`.
+  if (
+    typeof a === 'object' &&
+    a.kind === 'record' &&
+    typeof b === 'object' &&
+    b.kind === 'record'
+  ) {
+    const excludes = (x: RecordType, y: RecordType): boolean =>
+      requiredFieldKeys(x).some(
+        (key) =>
+          !hasRecordField(y, key) ||
+          (!admitsMissing(x.elements[key]) &&
+            !admitsMissing(y.elements[key]) &&
+            provablyDisjoint(x.elements[key], y.elements[key]))
+      );
+    if (excludes(a, b) || excludes(b, a)) return true;
+  }
+
   // Two array types. The cell type is invariant and an array has one cell
   // type, so two array types share a value only when each is a subtype of
   // the other, which the subtype test above has refuted. The "an empty
@@ -1136,6 +1160,15 @@ function provablyDisjointRules(a: Type, b: Type): boolean {
   // every list type, so it is a witness against any such claim. Use
   // `couldMatch` for the element-shape question.
   return false;
+}
+
+/** Whether a value of type `t` can be `Missing`, or a tuple with a `Missing`
+ * component at any depth (`tuple<integer, missing>`). */
+function admitsMissing(t: Type): boolean {
+  if (isSubtype('missing', t)) return true;
+  if (typeof t === 'string') return false;
+  if (t.kind === 'union') return t.types.some(admitsMissing);
+  return t.kind === 'tuple' && t.elements.some((e) => admitsMissing(e.type));
 }
 
 /**
