@@ -1236,6 +1236,19 @@ export function listLowering(
     )!;
   };
 
+  // Only the immediate operand is consumed before the next statement.
+  // Lower through value() so the source retains its lexical scope.
+  let consumer: Fn | undefined;
+  const consume = <T>(e: Fn, lower: () => T): T => {
+    const outer = consumer;
+    consumer = e;
+    try {
+      return lower();
+    } finally {
+      consumer = outer;
+    }
+  };
+
   /** A reduction head (`Sum`, `Max`, …) of lists and scalars. */
   const reduction = (e: Fn, r: OperatorRow): V => {
     const red = REDUCTIONS.get(e.operator)!;
@@ -1278,12 +1291,13 @@ export function listLowering(
         ? gridOf(l)
         : undefined;
     if (sole?.matrix !== undefined) return columns(e, r, sole.matrix);
+    const operand = (x: Expression) => boundedComprehension(x) ?? source(x, true);
     const items =
       sole !== undefined
         ? [sole.source]
-        : (literal ?? e.ops).map(
-            (x) => boundedComprehension(x) ?? source(x, true)
-          );
+        : e.operator === 'Sum' && e.nops === 1 && isFunction(l, 'Comprehension')
+          ? [consume(e, () => operand(l))]
+          : (literal ?? e.ops).map(operand);
     if (!red.indexed && items.every((x) => typeof x === 'number')) {
       // `Max(x)` of one real is `x`; of a boolean or a complex number the
       // interpreter leaves it unevaluated (a decline of `apply()`).
@@ -1903,8 +1917,6 @@ export function listLowering(
         );
   };
 
-  let setSource: Expression | undefined;
-
   // A count of one proves the first filtered string is present. Require
   // the same source and predicate on both sides. Filter can annotate the
   // parameter with the element type while Count leaves it bare.
@@ -1974,7 +1986,8 @@ export function listLowering(
         'a comprehension source or range bound with an effect'
       );
     }
-    const eager = e === setSource;
+    const direct = consumer?.op1 === e ? consumer?.operator : undefined;
+    const eager = direct === 'SetFrom';
     const c = e.ops[1];
     if (e.nops > 2) return product(e);
     if (
@@ -2071,20 +2084,23 @@ export function listLowering(
       : bind(e.ops[0]);
     const start = b.impure.length;
     const v = over(e, s, name, body, false, e);
-    // SetFrom enumerates its source now. A single bounded integer cell
-    // read per iteration therefore sees the array before the next store.
+    // SetFrom reads one bounded integer cell per iteration. Sum can
+    // use one ordered list read in a term (forward substitution). Both
+    // finish the build before the next store. No other effect is safe.
     const read = b.impure[start];
     const build = b.producers.get(v);
     if (
-      eager &&
+      direct &&
       c.nops === 2 &&
       b.changes() === before + 1 &&
       read?.k === 'op' &&
-      read.op === 'arr.get.int' &&
       build?.k === 'region' &&
       build.op === 'build' &&
-      build.regions[0].yields[0] === read.out &&
-      build.regions[0].body.includes(read)
+      build.regions[0].body.includes(read) &&
+      ((eager &&
+        read.op === 'arr.get.int' &&
+        build.regions[0].yields[0] === read.out) ||
+        (direct === 'Sum' && read.op === 'getat'))
     )
       before++;
     // rowList() checks for one fresh allocation and no other effect.
@@ -2480,16 +2496,7 @@ export function listLowering(
         );
       }
     }
-    // Lower through value() so the source retains its lexical scope.
-    // Only the direct source is enumerated by this SetFrom.
-    const outer = setSource;
-    let source: V;
-    setSource = xs;
-    try {
-      source = cx.value(xs)!;
-    } finally {
-      setSource = outer;
-    }
+    const source = consume(e, () => cx.value(xs)!);
     const strings = type(source).lane === 'string';
     if (
       strings &&

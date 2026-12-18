@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **JavaScript can compile more solvers that update a local copy of a list.**
+  After `let y = c`, a function can use
+  `y[i] = c[i] - sum([2 * y[j] for j in 1..i - 1])`
+  to read earlier entries while leaving the numeric list `c` unchanged.
+
 - **JavaScript can compile calls that pass a list of named tuples or records
   to a parameter declared with the same element type.** For example, a call
   that builds a list of edges with `[Edge(u, v, 1) for (u, v) in pairs]`

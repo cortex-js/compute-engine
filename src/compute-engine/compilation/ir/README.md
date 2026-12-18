@@ -2312,8 +2312,15 @@ interval modes, whose numbers are lowered another way.
 
 A list local written in place (JavaScript; CE-1462): a `Block` local whose value
 is a list of reals, integers or booleans of rank 1 and that the block writes
-with `Assign(L, ReplaceAt(L, i, v))` or `AddTo(At(L, i), e)` (`L[i] += e`) has
-the binding role `list`. Its declaration copies the value (`copy`,
+with `Assign(L, ReplaceAt(L, i, v))`, `Assign(At(L, i), v)` or
+`AddTo(At(L, i), e)` (`L[i] += e`) has the binding role `list`. An open
+parameter can leave the indexed target intact at boxing. The held
+argument's list type then proves the local can use `listWrite()`. An
+array binding still goes to the array store. A direct comprehension
+operand of `Sum` can have a single `getat` in the unfiltered build body.
+The sum consumes it before the next write and the read stays ordered.
+
+The declaration copies the value (`copy`,
 `$0.slice()`), so the local owns its array, also when the value is an input
 (`let L = H`) or a list computed once. Its writes change that array: `wix` is
 the index from 0 of the index `i` of a list of `n` elements (from the end when
@@ -2394,8 +2401,8 @@ shape alone cannot distinguish a range.
 
 A list local written whole (JavaScript; CE-1481): a `Block` local whose value is
 a list, each write of which in its scope is `Assign(L, value)` (`rebuiltOnly()`:
-no flat-list `ReplaceAt(L, …)` value, no `AddTo`, no write in a function
-literal, no declaration again), is a `local` binding with `whole`
+no flat-list `ReplaceAt(L, …)` value, no indexed target, no `AddTo`, no write
+in a function literal, no declaration again), is a `local` binding with `whole`
 (`wholeLocal()`): a list of reals, integers or booleans of rank 1, or a list of
 points of reals or integers (marked a tuple on its inner axis), of the declared
 type or of the type of its value; a declared `List()` is an empty build of that

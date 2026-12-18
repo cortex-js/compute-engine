@@ -58,7 +58,7 @@ type AssignmentContext = {
   lookup(name: string): { binding: Binding; outer: boolean } | undefined;
   writable(e: Fn, name: Expression): Binding;
   stageWrite(name: Expression, binding: Binding): void;
-  facts(x: Expression): { writes: ReadonlySet<string> };
+  writesList(x: Expression, name: string): boolean;
   knownElements: { has(v: V): boolean };
   isEmptyList(x: Expression): boolean;
   emptyKnown(x: Expression): V;
@@ -94,7 +94,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     lookup,
     writable,
     stageWrite,
-    facts,
+    writesList,
     knownElements,
     isEmptyList,
     emptyKnown,
@@ -203,8 +203,14 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   const assign = (e: Fn, want: boolean): V | undefined => {
     const name = e.ops[0];
     if (isFunction(name, 'Tuple')) return parallelAssign(e, name, want);
-    // `Assign(At(x, i), v)`: the store of a cell of an array.
+    // An open type at boxing time leaves the cell target intact. A
+    // list local owns a copy, while an array store updates the array.
     if (isFunction(name, 'At')) {
+      if (name.nops === 2 && isSymbol(name.op1)) {
+        const list = lookup(name.op1.symbol);
+        if (list?.binding.role === 'list')
+          return listWrite(e, list, name.op2, () => scalar(e.op2), false, want);
+      }
       const stored = arrays.store(e);
       if (stored !== undefined) return stored;
     }
@@ -488,7 +494,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       // of `L` in `v` would be lost: it declines.
       if (owned?.binding.whole !== undefined && target.nops === 2) {
         const name = (target.ops[0] as Expression & { symbol: string }).symbol;
-        if (facts(increment).writes.has(name))
+        if (writesList(increment, name))
           decline(
             e,
             `\`AddTo\` of an element of \`${name}\` whose value writes it`
@@ -832,8 +838,9 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
 
   /** The worst use of the list local `name` in `x` (a `write` is worse than
    *  a `read`), or `undefined` when each write is the target of
-   *  `Assign(name, ReplaceAt(name, i, v))` or of `AddTo(At(name, i), e)`
-   *  and no function literal reads `name`. A `read` is a read in a function
+   *  `Assign(name, ReplaceAt(name, i, v))`, `Assign(At(name, i), v)` or
+   *  `AddTo(At(name, i), e)` and no function literal reads `name`.
+   *  A `read` is a read in a function
    *  literal (a capture), which can run after a later write; a `write` any
    *  other write. Any other read is a copy of the array (`symbol()`), or
    *  `At(name, i)` and `Length(name)`, in order with the writes. */
@@ -849,13 +856,21 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         // The interpreter reads the list before the index, so a write to
         // it in the index is not seen by the read.
         if (x.nops === 2 && own(x.ops[0]))
-          return facts(x.ops[1]).writes.has(name)
+          return writesList(x.ops[1], name)
             ? 'write'
             : inPlace(x.ops[1], name);
         break;
+      case 'AddTo':
       case 'Assign': {
-        const t = x.ops[0];
-        const r = x.ops[1];
+        const [t, r] = x.ops;
+        if (isFunction(t, 'At') && own(t.ops[0])) {
+          // Both read the list before the value. Reject a write to it
+          // there or in the index, as for ReplaceAt below.
+          if (t.nops !== 2) return 'write';
+          const ys = [t.ops[1], ...x.ops.slice(1)];
+          return ys.some((y) => writesList(y, name)) ? 'write' : all(ys);
+        }
+        if (x.operator === 'AddTo') return own(t) ? 'write' : all(x.ops);
         if (
           own(t) &&
           isFunction(r, 'ReplaceAt') &&
@@ -864,23 +879,11 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         )
           // The interpreter reads the list before the index and the value:
           // a write to it there would be lost, not made in place.
-          return r.ops.slice(1).some((y) => facts(y).writes.has(name))
+          return r.ops.slice(1).some((y) => writesList(y, name))
             ? 'write'
             : all(r.ops.slice(1));
         if (own(t) || (isFunction(t, 'Tuple') && t.ops.some(own)))
           return 'write';
-        break;
-      }
-      case 'AddTo': {
-        const t = x.ops[0];
-        if (isFunction(t, 'At') && t.nops === 2 && own(t.ops[0])) {
-          // The interpreter reads the list before the added value
-          // (`addToSteps()`), so a write to it there is lost. It sees a write
-          // in the index; that one declines too, a crafted case.
-          const ys = [t.ops[1], ...x.ops.slice(1)];
-          return ys.some((y) => facts(y).writes.has(name)) ? 'write' : all(ys);
-        }
-        if (own(t)) return 'write';
         break;
       }
       case 'Declare':
@@ -949,7 +952,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   ): boolean => {
     const own = (y: Expression) => isSymbol(y, name);
     const ok = (x: Expression): boolean => {
-      if (!isFunction(x) || !facts(x).writes.has(name)) return true;
+      if (!isFunction(x) || !writesList(x, name)) return true;
       if (x.operator === 'Function') return false;
       const [t, r] = x.ops;
       if (x.operator === 'Assign' && own(t))
@@ -959,7 +962,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       if (x.operator === 'Assign' && isFunction(t, 'Tuple') && t.ops.some(own))
         return isFunction(r, 'Tuple') && ok(r);
       if (
-        x.operator === 'AddTo' &&
+        (x.operator === 'AddTo' || x.operator === 'Assign') &&
         (own(t) || (isFunction(t, 'At') && own(t.ops[0])))
       )
         return false;

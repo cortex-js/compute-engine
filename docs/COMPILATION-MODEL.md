@@ -5718,9 +5718,10 @@ appropriate expression-instance boundary.
 ### List updates
 
 On `javascript` a block local whose value is a list of reals, integers or
-booleans of rank 1 can be written with `L = ReplaceAt(L, i, v)` and
-`L[i] += e` (`AddTo(At(L, i), e)`). The code writes the element of the
-array in place, with these rules:
+booleans of rank 1 can be written with `L[i] = v`, `L = ReplaceAt(L, i, v)`
+or `L[i] += e` (`AddTo(At(L, i), e)`). When the type of the parameter in
+`let L = c` is open, the call can supply the proof that `c` is a list.
+The code writes the element of the array in place, with these rules:
 
 - The local owns its array: the declaration copies its value, so an input
   (`let L = H`) or a constant (`let L = C`) is not changed.
@@ -5733,6 +5734,10 @@ array in place, with these rules:
   declines, since the function could run after a later write. A copy has an
   effect, so an operation that declines an operand with an effect
   (`reverse(L)`) declines on such a read.
+- In `sum([2 * L[j] for j in 1..i - 1])` the sum consumes the comprehension
+  before the next write. Each term can read one numeric element of the
+  local as its only effect. The same comprehension stored for later still
+  declines because the interpreter can read the elements after a write.
 - The element type is the declared type of the local (`let L: list<real> =
   …`) or the type of its value. A real written to a list of integers of no
   declared type (`let L = [0 for k in 1..n]`, then `L[k] = 0.5`) puts the

@@ -356,3 +356,79 @@ An observed dependency need not be the next compiler refusal.
   reaches a possibly out-of-range index. `reaction` still declines
   on its list of species with different atom dictionaries, and the
   structural records in `groupMeans` carry no nominal identity.
+
+## Indexed writes through a copy of a parameter after 4ea51aebd
+
+| 733 selected calls | Baseline | With indexed writes |
+| --- | ---: | ---: |
+| Closed compilations | 244 | 248 |
+| Declines | 489 | 485 |
+| Interpreter matches | 222 | 226 |
+| Uncompared / flagged | 16 / 6 | 16 / 6 |
+| Typed compilations | 113 | 113 |
+
+We repeated the paired replay above in separate worktrees at the same
+commit, using the same pins, substitutions, precision and three children
+per side. Each side held the box lock. Starting loads were 4.7/5.6/6.8
+and 6.4/6.1/6.9 on 18 cores (the second lock also covered area tests).
+The final load was 9.2/7.7/7.4. All 789 selections, including the 56
+check helpers, matched by ordinal, argument hash, signature and both
+callee sets. There were 690 historical matches. Only the invocation
+count of `channel` varied (1,925 and 1,887).
+
+The 26 results, logs and whole-program declines matched. Automatic
+execution passed 1,595 checks and the interpreter passed 1,594 with the
+one known chemistry failure (CE-3226). No compilation was lost. The same
+six flags remain, including the four generator cases (CE-3234).
+`simpleGraph` still compiles and remains outside the harness comparison.
+
+### Four newly checked calls
+
+An open parameter can leave `y[i] = v` as an indexed assignment at
+boxing. The call supplies a list type for the initial value of `y`.
+The local owns a copy. Tracking cell writes separately preserves the
+identity of mutable arrays across loops, including the fresh boolean
+table used in a sieve. The triangular solvers also need one ordered
+read per term in a comprehension consumed immediately by a sum. A saved
+comprehension or an additional effect still declines.
+
+| Function | Invocation | Independent check | Maximum absolute error |
+| --- | ---: | --- | ---: |
+| `forwardSub` | 1 | residual of the unit lower system | 0 |
+| `backSub` | 1 | residual of the upper system | 1.12e-16 or less |
+| `lowerSolve` | 1 | residual of the lower system | 0 |
+| `sorSweep` | 22 | one sequential update in compressed row order | 5.56e-17 or less |
+
+With folding on and off, all four had no free symbols. The largest
+absolute difference from the interpreter was below 9.3e-15. For the
+sparse check we updated each component by adding the relaxation factor
+times the difference between the unrelaxed solution and the old entry.
+A second check used the four application function bodies with known
+integer solutions at sizes 1, 2, 3, 5 and 8. We formed each right-hand
+side by matrix multiplication and used a lower triangular system with
+unit relaxation for the sweep. All 40 runs recovered the solution.
+
+None supplies a typed gain. The first three wrappers lack a concrete
+matrix type for argument one and the last needs a `CSR` input. In
+`luSolve`, the permuted right-hand side still proves only
+`indexed_collection<number>`. In `sor`, the argument of the protocol
+method `apply` lacks proof of `list<number>`. The refusals in
+`singularValuesJacobi` and `cond2` now point to the matrix local
+`W` whose rows are replaced, outside the rank-one update rule.
+
+### Joint opportunities after the sweep
+
+| Decline graph, excluding self calls | Before | After |
+| --- | ---: | ---: |
+| Selected edges / callers / callees | 273 / 183 / 163 | 269 / 181 / 160 |
+| All edges / callers / callees | 320 / 190 / 189 | 316 / 188 / 186 |
+| No declining callee, selected / all | 306 / 299 | 304 / 297 |
+| Distinct suffixes / shared by programs | 206 / 32 | 206 / 31 |
+
+The five largest groups above still cover 135 calls in 21 programs,
+with 81 selected leaves and 78 over all invocations. Boxed values
+and function values still account for 74 and 25. Their combined 99
+calls have 55 selected leaves and 52 over all invocations, with 25
+distinct declining callees outside the two groups across invocations.
+A local list copy gives no proof that copying an external object
+would preserve its aliases or that a returned closure can be represented.
