@@ -18,6 +18,7 @@ import {
   instantiateSolvedArm,
   solveArm,
 } from '../../boxed-expression/generic-instantiation.js';
+import { declaredHolds, listProves } from './declared-type.js';
 import { variantType } from './lower-variants.js';
 import { keyName, recordKey } from '../../scoped-registry.js';
 import type {
@@ -581,24 +582,6 @@ const loose = (t: Type) =>
   t === 'unknown' ||
   (typeof t === 'object' &&
     (t.kind === 'broadcastable' || (t.kind === 'union' && !inputType(t))));
-
-/** Whether the declared type `r` holds every value of the IR type `t`: a
- *  real, integer, boolean or string scalar, a flat list of them, or a sum of
- *  such arms (`IRType.arms`). A number of the real lane can be NaN or
- *  infinite. The type of a list arm has the width when the arm fixes it. */
-function declaredHolds(r: Type, t: FieldType): boolean {
-  if (t.lane === 'sum')
-    return t.shape.length === 0 && t.arms!.every((a) => declaredHolds(r, a));
-  const kind = sumArm(t);
-  if (kind === undefined || t.fields !== undefined) return false;
-  const scalar = t.lane === 'real' ? 'real | nan | signed_infinity' : t.lane;
-  const n = t.shape[0];
-  const width = typeof n === 'number' ? `^${n}` : '';
-  return isSubtype(
-    (kind === 'list' ? `list<(${scalar})${width}>` : scalar) as TypeString,
-    r
-  );
-}
 
 /** The expressions whose value is the value of `x`, through the last
  *  statement of a `Block`, a `Typed` and the branches of an `If` or a
@@ -1522,12 +1505,9 @@ export type EffectAssumption = {
 export function functionLowering(
   cx: Lowering,
   lists: ReturnType<typeof listLowering>,
-  /** `declared()` and `listProves()` of `recordLowering()`
-   *  (`lower-records.ts`). */
   records: {
     declared(e: Expression, payload: Expression, v: V, d: DeclaredRecord): V;
     listRecord(e: Expression, values: V[]): V;
-    listProves(t: FieldType, marked: boolean, d: Type): boolean;
     copying<T>(op: Expression, f: () => T): T;
   },
   /** The target holds records and text (JavaScript, not the interval or
@@ -1958,7 +1938,7 @@ export function functionLowering(
     if ('listType' in p && p.listType !== undefined) {
       const s = op?.type.type;
       return t.lane === 'record' &&
-        records.listProves(t, cx.tuples.has(v), p.listType) &&
+        listProves(t, cx.tuples.has(v), p.listType) &&
         (s === undefined || isUntyped(s) || isSubtype(s, p.listType))
         ? t
         : undefined;
@@ -3217,7 +3197,7 @@ export function functionLowering(
             t.lane !== 'record' ||
             (t.shape.length === 0 && isSubtype(r!, 'list'))
               ? !isSubtype(r!, 'list') ||
-                !records.listProves(t, cx.tuples.has(body), r!)
+                !listProves(t, cx.tuples.has(body), r!)
               : t.shape.length > 0 && !isSubtype(r!, 'list')
           )
             scalarOf(literal, r!, `the result of \`${e.operator}\``);

@@ -5121,7 +5121,7 @@ tuple, the discharges of `absent()`.
   CE-1921) holds the type of a record of no names (a `List` literal of mixed
   lanes, not a dictionary or the arguments of a rest parameter) or of a list of
   records, as a parameter of type `any` does, when the type admits its lanes
-  (`listProves()` of `lower-records.ts`: each field a scalar whose lane proves
+  (`listProves()` of `declared-type.ts`: each field a scalar whose lane proves
   the element type, any field for `list`) and the static type of the argument,
   when it has one, is within the declared type: Tycho's `label` passes
   `[x, y, text]` to `figureOf(kind: string, geom: list)`. A `Tuple` of mixed

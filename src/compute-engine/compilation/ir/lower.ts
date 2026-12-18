@@ -42,7 +42,8 @@
 import { constructVariant, variantType } from './lower-variants.js';
 import { keyName } from '../../scoped-registry.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
-import { makeRecordType, type Type } from '../../../common/type/types.js';
+import { localProof, loweredTypeOf } from './declared-type.js';
+import type { Type } from '../../../common/type/types.js';
 import { cannotHoldAList, isSubtype } from '../../../common/type/subtype.js';
 import { resolveTypeAlias } from '../../../common/type/utils.js';
 import { typesOverlap } from '../../../common/type/reduce.js';
@@ -769,120 +770,6 @@ function exactRational(e: Expression): [bigint, bigint] | undefined {
     isNumber(op) && op.isExact && op.isInteger === true ? toBigint(op) : null
   );
   return p !== null && q !== null && q !== 0n ? [p, q] : undefined;
-}
-
-/** Whether the type `t` states the shape of its values: it has no part that
- *  can be a list or not (`number | list<…>`, `broadcastable<…>`, `value`,
- *  `any`, a type that is not known). */
-function statesShape(t: Type): boolean {
-  if (typeof t === 'object') {
-    if (t.kind === 'list')
-      return t.dimensions !== null && statesShape(t.elements);
-    if (t.kind === 'tuple') return t.elements.every((x) => statesShape(x.type));
-    if (t.kind === 'dictionary') return statesShape(t.values);
-    if (t.kind === 'record')
-      return Object.values(t.elements).every(statesShape);
-    if (t.kind === 'union' && !t.types.every(statesShape)) return false;
-  }
-  return cannotHoldAList(t);
-}
-
-/**
- * The type of a lowered value of the IR type `v`, whose expression has the
- * static type `t`: each part of `t` that states its shape (`statesShape()`)
- * is kept, and the type of every other part is read from the lanes and the
- * axes of `v`. The type of `[2a, 1]`, where the type of `a` is not known, is
- * `list<number^2>` when `a` holds a number. `mark` is the axis of `v` that is
- * a tuple (`Lowering.tuples`). The answer is `undefined` when `v` does not
- * settle the type.
- */
-function loweredTypeOf(
-  t: Type | undefined,
-  v: FieldType,
-  mark: number | undefined
-): Type | undefined {
-  if (t !== undefined && statesShape(t)) return t;
-  if (v.opaque === 'mixed' || v.mayMiss) return undefined;
-  const r = t === undefined ? undefined : resolveTypeAlias(t);
-  const s = typeof r === 'object' ? r : undefined;
-  // The static type of the elements of a list, also of one of a stated
-  // length. The rows of a tensor of a higher rank take theirs from `v`.
-  const item =
-    s?.kind === 'list' &&
-    s.dimensions !== null &&
-    (s.dimensions?.length ?? 1) === 1
-      ? s.elements
-      : undefined;
-  if (v.shape.length > 0) {
-    const [n, ...shape] = v.shape;
-    const length = typeof n === 'number' ? n : undefined;
-    const element = (x: Type | undefined): Type | undefined =>
-      loweredTypeOf(x, { ...v, shape }, mark ? mark - 1 : undefined);
-    if (mark === 0) {
-      if (length === undefined) return undefined;
-      const types = Array.from({ length }, (_, i) =>
-        element(s?.kind === 'tuple' ? s.elements[i]?.type : undefined)
-      );
-      return types.every((x) => x !== undefined)
-        ? { kind: 'tuple', elements: types.map((type) => ({ type })) }
-        : undefined;
-    }
-    const cell = element(item);
-    if (cell === undefined) return undefined;
-    // A list of numbers or of tensors is a tensor with one more axis.
-    const scalar = typeof cell === 'string' || cell.kind === 'numeric';
-    const rows =
-      typeof cell === 'object' && cell.kind === 'list' && cell.dimensions;
-    if (rows) return { ...cell, dimensions: [length ?? -1, ...rows] };
-    return scalar
-      ? { kind: 'list', elements: cell, dimensions: [length ?? -1] }
-      : { kind: 'list', elements: cell };
-  }
-  if (v.lane === 'record') {
-    if (v.nominal !== undefined || !v.fields?.length) return undefined;
-    const types = v.fields.map((f, i) => {
-      const key = v.names?.[i];
-      let x = item;
-      if (s?.kind === 'tuple') x = s.elements[i]?.type;
-      else if (s?.kind === 'dictionary') x = s.values;
-      else if (s?.kind === 'record' && key !== undefined) x = s.elements[key];
-      return loweredTypeOf(x, f, v.marks?.[i]);
-    });
-    if (!types.every((x) => x !== undefined)) return undefined;
-    if (v.head === 'Dictionary')
-      return v.names === undefined
-        ? undefined
-        : makeRecordType(
-            Object.fromEntries(v.names.map((k, i) => [k, types[i]]))
-          );
-    // A record of no names does not say whether a `Tuple` or a `List`
-    // literal made it: the static type does, also a union that holds no list
-    // (`string | tuple<…>`).
-    if (
-      v.head === 'Tuple' ||
-      s?.kind === 'tuple' ||
-      (r !== undefined && cannotHoldAList(r))
-    )
-      return { kind: 'tuple', elements: types.map((type) => ({ type })) };
-    return v.head === 'List' || s?.kind === 'list'
-      ? { kind: 'list', elements: { kind: 'union', types } }
-      : undefined;
-  }
-  if (v.lane === 'sum') {
-    const types = v.arms?.map((arm) =>
-      loweredTypeOf(undefined, arm, undefined)
-    );
-    return types?.every((x) => x !== undefined)
-      ? { kind: 'union', types }
-      : undefined;
-  }
-  // A list of rows of numbers of run-time length.
-  if (v.lane === 'rows')
-    return { kind: 'list', elements: { kind: 'list', elements: 'number' } };
-  if (['real', 'integer', 'complex'].includes(v.lane)) return 'number';
-  return v.lane === 'boolean' || v.lane === 'string' || v.lane === 'color'
-    ? v.lane
-    : undefined;
 }
 
 /** `x` when it is a number literal; the exact number `p/q` when it is a
@@ -9270,6 +9157,7 @@ function lowerOnce(
           // it open and does not already prove the declaration (CE-3348).
           // For example, `2a` in `let b: number = 2a` may be a list.
           const statedName = typeName;
+          const widen = written ? (t: Type) => widenLocalType(ce, t) : undefined;
           let toProve: Type | undefined;
           const proveStated = (v: V): void => {
             if (toProve === undefined) return;
@@ -9280,8 +9168,7 @@ function lowerOnce(
             );
             if (
               proven !== undefined &&
-              isSubtype(proven, toProve) &&
-              (!written || isSubtype(widenLocalType(ce, proven), toProve))
+              localProof(proven, toProve, widen) === 'proven'
             )
               return;
             decline(
@@ -9333,15 +9220,13 @@ function lowerOnce(
             sum === undefined &&
             (tupleOrInputType(stated)?.shape.length ?? 0) === 0
           ) {
-            const actual = value.type.type;
-            if (isSubtype(actual, stated)) {
-              if (!written || isSubtype(widenLocalType(ce, actual), stated)) {
-                // A tuple constructor still needs each position's type, e.g. ([], []).
-                if (typeof stated === 'object' && stated.kind === 'tuple')
-                  tupleContext = stated;
-                stated = undefined;
-              }
-            } else if (!statesShape(actual)) {
+            const proof = localProof(value.type.type, stated, widen);
+            if (proof === 'proven') {
+              // A tuple constructor still needs each position's type, e.g. ([], []).
+              if (typeof stated === 'object' && stated.kind === 'tuple')
+                tupleContext = stated;
+              stated = undefined;
+            } else if (proof === 'open') {
               toProve = stated;
               stated = undefined;
             }
@@ -9375,8 +9260,9 @@ function lowerOnce(
             stated !== undefined &&
             (recordLocal || (!written && list) || sum !== undefined)
           ) {
-            if (!isSubtype(value.type.type, stated)) {
-              if (statesShape(value.type.type))
+            const proof = localProof(value.type.type, stated);
+            if (proof !== 'proven') {
+              if (proof === 'incompatible')
                 decline(
                   s,
                   `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,

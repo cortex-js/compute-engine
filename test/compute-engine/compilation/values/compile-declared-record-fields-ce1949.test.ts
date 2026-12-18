@@ -8,10 +8,10 @@
  * compared with the interpreter's value.
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil';
-import { laneProves } from '../../../../src/compute-engine/compilation/ir/lower-records';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil.js';
+import { laneProves } from '../../../../src/compute-engine/compilation/ir/declared-type.js';
 
 const PRELUDE = `
 type R = record{__tag: string, kind: string, bad: list<string>, fill: string | nothing, w: real | nothing}

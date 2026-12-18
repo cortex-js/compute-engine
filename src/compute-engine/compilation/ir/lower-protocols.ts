@@ -31,7 +31,7 @@ import {
   type Fn,
   type Lowering,
 } from './lower-context.js';
-import { laneProves } from './lower-records.js';
+import { laneProves } from './declared-type.js';
 import { isRecord, typeToString, type V } from './ir.js';
 
 /** The key of the implementation of each member on each edge. It is the same
