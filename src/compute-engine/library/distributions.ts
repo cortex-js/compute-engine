@@ -1993,9 +1993,12 @@ function distributionCDF(
 
   switch (dist.operator) {
     case 'NormalDistribution': {
+      // `Erfc(−z) / 2` with `z = (x − μ) / (σ√2)`, not the equal
+      // `(1 + Erf(z)) / 2`: in the lower tail `Erf(z)` is next to −1, and
+      // the sum loses the digits of the value.
       const [mu, sigma] = distOps(dist);
-      const arg = div(sub(x, mu), mul([sigma, fn('Sqrt', [ce.number(2)])]));
-      return mul([ce.Half, add([ce.One, fn('Erf', [arg])])]);
+      const arg = div(sub(mu, x), mul([sigma, fn('Sqrt', [ce.number(2)])]));
+      return mul([ce.Half, fn('Erfc', [arg])]);
     }
 
     case 'BinomialDistribution': {
@@ -2372,10 +2375,6 @@ const CDFS_IN_DOUBLES: readonly string[] = [
  * application does not evaluate to a closed form. A distribution held by a
  * symbol is read from its value, as `PDF` reads it.
  *
- * The CDF of a normal distribution is written with `Erfc`: the closed form
- * `(1 + Erf(z)) / 2` of `distributionCDF()` loses in doubles the digits of a
- * lower tail (10 of them at `z = −6`) and is 0 below `z = −8.3`.
- *
  * The closed form does not test the parameters: one outside the domain of
  * its distribution (`σ ≤ 0`) is an error of the interpreter that the type of
  * the application does not show.
@@ -2392,22 +2391,7 @@ export function distributionFormInDoubles(
   if (!isDistributionExpression(dist) || !dist.isValid) return undefined;
   const heads = name === 'PDF' ? DENSITIES_IN_DOUBLES : CDFS_IN_DOUBLES;
   if (!heads.includes(dist.operator)) return undefined;
-  const fn = (h: string, a: Expression[]) => ce.function(h, a);
-  const form =
-    name === 'CDF' &&
-    dist.operator === 'NormalDistribution' &&
-    signedInfinitySign(x) === undefined
-      ? fn('Multiply', [
-          ce.Half,
-          fn('Erfc', [
-            fn('Divide', [
-              fn('Subtract', [distOps(dist)[0], x]),
-              fn('Multiply', [distOps(dist)[1], fn('Sqrt', [ce.number(2)])]),
-            ]),
-          ]),
-        ])
-      : fn(name, [dist, x]);
-  const closed = form.evaluate();
+  const closed = ce.function(name, [dist, x]).evaluate();
   return !closed.isValid || closed.has('PDF') || closed.has('CDF')
     ? undefined
     : closed;

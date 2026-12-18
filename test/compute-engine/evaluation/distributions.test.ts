@@ -842,6 +842,57 @@ describe('distribution operators', () => {
       );
     });
 
+    test('CE-3394: the CDF of a normal distribution keeps the digits of the lower tail', () => {
+      // References: `(1 + Erf(z/√2)) / 2` at a precision of 200 digits.
+      const ce = new ComputeEngine();
+      const a = ce.box(['CDF', ['NormalDistribution', ['Rational', 5, 2], ['Rational', 1, 2]], -3]).N();
+      expect(a.re).toBe(1.9106595744986757e-28);
+      const b = ce.box(['CDF', ['NormalDistribution', 0, ['Rational', 1, 2]], -3]).N();
+      expect(b.re).toBe(9.86587645037698e-10);
+      const c = ce.box(['CDF', ['NormalDistribution', 0, 1], -11.5]).N();
+      expect(c.re).toBe(6.595771446113675e-31);
+      // The upper tail is next to 1.
+      expect(ce.box(['CDF', ['NormalDistribution', 0, 1], 11.5]).N().re).toBe(1);
+    });
+
+    test('CE-3394: the CDF of a normal distribution at machine precision', () => {
+      const ce = new ComputeEngine();
+      ce.precision = 'machine';
+      const cdf = (x: number) =>
+        ce.box(['CDF', ['NormalDistribution', 0, 1], x]).N().re;
+      expect(relErr(cdf(-11.5), 6.595771446113675e-31)).toBeLessThan(1e-13);
+      expect(relErr(cdf(-6), 9.86587645037698e-10)).toBeLessThan(1e-13);
+    });
+
+    test('CE-3394: the symmetry of a normal distribution simplifies', () => {
+      const cdf = (x: any) => ['CDF', ['NormalDistribution', 'mu', 'sigma'], x];
+      const simplified = (e: any) =>
+        ce.box(e).evaluate().simplify().toString();
+      const above = cdf(['Add', 'mu', 't']);
+      const below = cdf(['Subtract', 'mu', 't']);
+      expect(simplified(['Add', above, below])).toBe('1');
+      // P(μ − σ < X ≤ μ + σ)
+      expect(
+        simplified([
+          'Subtract',
+          cdf(['Add', 'mu', 'sigma']),
+          cdf(['Subtract', 'mu', 'sigma']),
+        ])
+      ).toBe('Erf(sqrt(2)/2)');
+      const standard = ['NormalDistribution', 0, 1];
+      expect(
+        simplified([
+          'Subtract',
+          [
+            'Integrate',
+            ['PDF', standard, 'x'],
+            ['Limits', 'x', 'NegativeInfinity', 'a'],
+          ],
+          ['CDF', standard, 'a'],
+        ])
+      ).toBe('0');
+    });
+
     test('Binomial PMF at exact rationals is an exact rational', () => {
       expect(ev(['PDF', ['BinomialDistribution', 4, ['Rational', 1, 2]], 2])).toBe(
         '3/8'

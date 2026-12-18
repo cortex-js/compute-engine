@@ -2,6 +2,13 @@
 
 ### Behavior Changes
 
+- **The closed form of the `CDF` of a normal distribution is written with
+  `Erfc`** (CE-3394). `CDF(NormalDistribution(0, 1), x)` evaluated to
+  `1/2 * (Erf(√2/2 * x) + 1)` and now evaluates to the equal
+  `1/2 * Erfc(-√2/2 * x)`. `simplify()` combines the terms of a sum with `Erfc`:
+  `Erfc(x) + Erfc(-x)` gives `2`, `Erfc(x) + Erf(x)` gives `1` and
+  `Erfc(x) - 1` gives `-Erf(x)`.
+
 - **A function defined as an antiderivative reads the variables of its closed
   form when it is called** (CE-3279). With `a = 5` and `F := x ↦ ∫ a·x dx`,
   `F(2)` was `2a` and is now `10`, as for a function defined as a derivative.
@@ -39,6 +46,10 @@
   too: `set(1)` is not a `set<string>`.
 
 ### Resolved Issues
+
+- **The `CDF` of a normal distribution keeps its digits in the lower tail**
+  (CE-3394). `CDF(NormalDistribution(0, 1), -11.5)` gave `0` and now gives
+  `6.595771446113675079e-31`.
 
 - **`GammaRegularized` and `BetaRegularized` of large parameters are accurate at
   machine precision and in compiled code** (CE-3396), and so is a `CDF` that

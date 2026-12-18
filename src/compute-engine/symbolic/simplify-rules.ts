@@ -48,6 +48,7 @@ import { simplifyPower, canCombineSameBase } from './simplify-power.js';
 import { negatedArgument, oddEvenStep, simplifyTrig } from './simplify-trig.js';
 import { simplifyHyperbolic } from './simplify-hyperbolic.js';
 import { simplifyOperandFacts } from './simplify-operand-facts.js';
+import { simplifyErfcSum } from './simplify-error-function.js';
 import { simplifyHypergeometricSum } from './simplify-hypergeometric.js';
 import { simplifyDivide } from './simplify-divide.js';
 import {
@@ -1248,6 +1249,9 @@ export const SIMPLIFY_RULES: Rule[] = [
 
   // The inversion identity of ₂F₁(1, a; a + 1; w) between the terms of a sum
   simplifyHypergeometricSum,
+
+  // Erfc(u) + Erfc(-u) -> 2 and the like, between two terms of a sum
+  simplifyErfcSum,
 
   // Odd special functions: f(-x) = -f(x), for `Negate(x)`, a finite negative
   // constant, or an argument written with a minus sign in front, such as

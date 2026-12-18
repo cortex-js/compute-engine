@@ -3677,8 +3677,7 @@ value does not: the Poisson mass `λ^k e^(-λ) / k!` is `0.0326` at
 `λ = k = 150`, and `λ^k` is then above the largest double (CE-3392). A host
 that knows its parameters are small can compile `expr.evaluate()`, which is
 that closed form. The `CDF` of a normal distribution is written with `Erfc`,
-which keeps the digits of the lower tail; the interpreter loses them there
-(CE-3394).
+which keeps the digits of the lower tail.
 
 Each closed form compiles on the targets that have its operators: all of
 them on `javascript`; on `glsl` and `interval-js` those of elementary
