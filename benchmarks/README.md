@@ -606,6 +606,37 @@ include allocation. Compilation and the first call are outside timing.
 generated later for a grid. The paired samples, small products and rotated
 neighbors serve as controls.
 
+## Tycho CPU heatmap sampling
+
+Run from the CE root with a trusted Tycho checkout (`TYCHO`, default
+`~/dev/tycho`) and the shared box lock. Use a quiet machine for timings.
+The harness bundles Tycho's Showcase resolver and adaptive sampler against
+local CE sources. It never runs the audit CLI or edits Tycho.
+
+```sh
+node benchmarks/tycho-heatmaps.mjs --check
+node benchmarks/tycho-heatmaps.mjs
+```
+
+Compare the resolved scalar CPU evaluator with a prototype that calls the
+same row's synchronous batch. Both construct the adaptive axes. The batch
+also copies the centers into typed arrays, allocates an output, checks
+four scalar probes and creates row views. `bufferBytes` counts these typed
+payloads only. Check every cell and boundary on two grids and compare the
+sine/cosine and two-hill controls with their formulas. Rows without a batch
+have no grid timings.
+
+Times are in milliseconds. `auditMs` covers one instrumented document
+setup and resolution, including the first series' JavaScript calls in
+`compileMs`. Each grid lists the first observed scalar and batch calls
+in that order. Three calls per route set the repetition count. After three
+warmup rounds the harness reports medians of ten alternating pairs.
+The larger grid reuses the compiled reader. The ratio divides scalar time
+by batch time. `--frame` additionally requests `frameInputs` on supported
+checkouts. The result describes CPU sampling at initial document values.
+A shader-capable row can bypass this path. No drawing, scheduling, workers,
+GPU execution or WASM is timed.
+
 ## Evaluation lifetimes (`evaluation-lifetimes.mjs`)
 
 Use this paired interpreter harness for ordinary calls with distinct arguments,

@@ -7,6 +7,10 @@
   used to round to `1.4` and now rounds to `1.3`. The exact halfway case
   `1.8225` still gives `1.4`.
 
+- **Compiled `Repeat` evaluates the count first.** If computing the count
+  changes a variable used in the repeated value, both a list and an
+  `ArrayFrom` fill now use the updated value, as the interpreter does.
+
 - **Limits and series take literal formulas.** With `let p = sin(x)`,
   `limit(p, x, 0)` and `series(p, x, 0, 3)` both give `p`.
   Use `limit(evaluate(p), x, 0)` to get `0`, or `ReleaseHold(p)`
@@ -387,6 +391,10 @@
   from 2.62 to 1.29 ms on JavaScriptCore. At the same precision, logarithms,
   arctangents, sines and cosines took 17% to 33% less time.
 
+- **JavaScript compiles the prime sieve.** A local array filled with a
+  repeated boolean supports indexed reads and writes. A comprehension
+  can filter on the table when the compiler proves its cells stay stable.
+
 - **JavaScript can call a helper declared in a block.** A pure local
   function such as `let shift = x => x + offset` can read a numeric
   `offset` initialized earlier in the block. Both bindings must stay
@@ -578,6 +586,15 @@
   `A = [reverse(r) for r in M]`, `A * A` gave `[[1,4],[9,16]]`, the product of
   each entry, and now gives `[[7,10],[15,22]]`, as `A^2` does. `A * [1, 10]`
   gave `[[1,2],[30,40]]` and now gives `[21,43]`.
+
+- **A `map` in a function reads the locals of the function when its result has
+  the name of an outer variable** (CE-3388, CE-3285). With
+  `function h() { let n = 1; let r = map(x => x + n, 1..4); r }`, `let r = h()`
+  gave four `read-before-initialization` errors for `n`, where `let q = h()`
+  gave `[2,3,4,5]`. A `map` in an element of a comprehension that a function
+  returns, `[take(map(x => x + k, L), 1) for c in [1, 2]]` with `k` a local of
+  the function, gave the same error. Such a `map` read in another call of the
+  same function could give the value of that call's local.
 
 - **A long or infinite lazy collection keeps the values of its variables when it
   is assigned** (CE-3184). With `let k = 3`, the assignment

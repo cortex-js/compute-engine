@@ -2380,7 +2380,9 @@ of `L` by `cond`, then a build of `body` over the elements kept. The
 interpreter's list is lazy: it evaluates the condition and the body of an
 element only when the element is read (`Length` reads none), so a condition or a
 body with an effect declines (`Length(Comprehension(Random(), Element(z, D)))`
-draws nothing in the interpreter). A call of a user function that has no effect,
+draws nothing in the interpreter). The exception is one stable read of a
+local boolean table in the condition (see `checkGuards()` below).
+A call of a user function that has no effect,
 also of a recursive one (`may-fail`), is not one: the instructions of the
 function's body, among them its recursive call, whose effect is not known while
 the body is lowered, are not counted as the caller's (`Builder.define()`), so
@@ -5501,6 +5503,20 @@ need no bulk notification. On JavaScript, `namedCells()` selects the
 same operations for an engine binding of type `array<integer>`.
 Each read checks the current cell and throws on symbolic values.
 An array parameter of this type still declines.
+
+A local `ArrayFrom(Repeat(v, n), "boolean")` uses `arr.from.fillbool`.
+Lower the count first because it can assign a local read by the fill.
+For a nonliteral boolean the positive-count arm evaluates the value.
+`arr.get.bool` and `arr.set.bool` use the engine's expression cells and
+stay effectful. A missing cell reads as `undefined`.
+
+For one guard read directly from that allocation, `comprehension()`
+records the instruction and checks the body separately. After lowering,
+`checkGuards()` groups effects by outer instruction. The read must be
+alone in the final group, so a write before the read in a repeated loop
+cannot intervene on the next pass. Each call up to the entry must also
+be a final, top-level call. Cycles decline. This accounts for aliases
+and host hooks without treating reads as pure or moving them past writes.
 
 For machine cells a read is `+a._cells[i > 0 ? i - 1 : a._cells.length + i]`: outside the cells a
 typed array gives `undefined`, and the unary plus makes it `NaN`, the

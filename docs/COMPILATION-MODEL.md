@@ -5893,6 +5893,21 @@ throws a `TypeError`, whether the cell was symbolic before compilation
 or changed later. An `array<integer>` parameter still declines. A rejected store throws. The engine
 reports each effective change as it does in the interpreter.
 
+In default JavaScript mode, `arrayFrom(repeat(false, n), "boolean")`
+builds a local table of expression cells. The count runs before the
+repeated value, as in a plain `Repeat`. The fill must be a pure scalar
+boolean. An empty table skips it. Reading an absent cell gives
+`undefined` for `Missing`, reading a symbolic boolean throws, and the
+engine checks each store. A named capture or parameter of type
+`array<boolean>` still declines.
+
+A single-clause comprehension can filter on one read of that fresh
+table, as in `[k for k in 2..n if not isComposite[k]]`. The compiler
+checks the enclosing loop and all callers for effects that could change
+the table before the interpreter consumes the list. A later store, even
+through an alias, or a later allocation that could run a host hook
+prevents this optimization. The body still has to be free of effects.
+
 The precision caveat applies even to a copy between cells. With
 `a = arrayFrom([9007199254740993, 0], "integer")`, compiled
 `a[2] = a[1]` leaves the source exact and writes `9007199254740992`
