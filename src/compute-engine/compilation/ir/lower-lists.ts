@@ -1861,6 +1861,13 @@ export function listLowering(
           if (!callers.has(i.fn)) callers.set(i.fn, []);
           callers.get(i.fn)!.push(i);
         }
+        // A snapshot reads the length and the cells of each row. Keep
+        // these together and require the whole build to be terminal.
+        if (i.k === 'region' && guards.has(i)) {
+          group.push(i);
+          owner.set(i, f.name);
+          return;
+        }
         if (i.k === 'call' || effectful(i)) {
           group.push(i);
           owner.set(i, f.name);
@@ -1875,7 +1882,7 @@ export function listLowering(
       }
       if (
         last.length === 1 &&
-        (last[0].k !== 'call' || f.body.body.includes(last[0]))
+        (last[0].k === 'op' || f.body.body.includes(last[0]))
       )
         final.add(last[0]);
     }
@@ -1890,7 +1897,9 @@ export function listLowering(
       if (owner.has(i) && !safe(i, new Set()))
         decline(
           e,
-          'a lazy comprehension whose array may change after the read'
+          i.k === 'region'
+            ? 'a map whose array rows may change after the snapshot'
+            : 'a lazy comprehension whose array may change after the read'
         );
   };
 
@@ -1928,7 +1937,7 @@ export function listLowering(
    *  `Element(i, L, cond)`: a filter of `L` by `cond`, then a build of
    *  `body` over the elements kept. The interpreter's list is lazy, so an
    *  effect declines (`README.md`, "Lists"). */
-  const comprehension = (e: Fn): V => {
+  const comprehension = (e: Fn, assignedRows = false): V => {
     // The interpreter can read the bounds again when it enumerates a
     // comprehension. We compute each clause's range only once.
     for (const clause of e.ops.slice(1)) {
@@ -2039,7 +2048,8 @@ export function listLowering(
         build?.k === 'region' && build.op === 'build' &&
         build.regions[0].yields[0] === read.out &&
         build.regions[0].body.includes(read)) before++;
-    if (b.changes() > before)
+    // rowList() checks for one fresh allocation and no other effect.
+    if (!assignedRows && b.changes() > before)
       decline(
         e,
         'a `Comprehension` with an effect (the interpreter evaluates its elements lazily)'
@@ -5163,6 +5173,14 @@ export function listLowering(
     stringSet,
     checkSets,
     checkGuards,
+    snapshot: (e: Fn, table: V, read: (row: V) => V): V => {
+      const v = over(e, listSource(table), '', read, false, e);
+      const build = b.producers.get(v);
+      if (build?.k !== 'region' || build.op !== 'rows.build')
+        decline(e, 'an array snapshot without a build of rows');
+      guards.set(build, e);
+      return v;
+    },
     literals,
     reduceBy,
     source,

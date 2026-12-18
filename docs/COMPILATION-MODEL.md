@@ -6083,6 +6083,19 @@ and throws a `TypeError` on a symbolic or complex cell. Stores use the
 engine's checks and version tracking. A complex value or a list as a
 single cell declines, as do captures and parameters of type `array<number>`.
 
+A local comprehension over a single finite range can allocate a fresh
+`array<number>` per row. The outer list stays fixed. A local row alias
+refers to the same cells as the table, so a write through either name
+is visible through the other. Reading or returning a row as an independent
+value declines. To return the contents, map `ListFrom` over the table.
+
+A block-local function with no parameters can supply the test of the
+immediately following while loop. It must have that single use and
+capture a local array. It can read numeric locals and change array cells,
+but it cannot rebind a capture. The test runs again after each iteration,
+including the final test that exits the loop. The breadth-first search in
+`maxFlow` uses this form.
+
 In default JavaScript mode, `arrayFrom(repeat(false, n), "boolean")`
 builds a local table of expression cells. The count runs before the
 repeated value, as in a plain `Repeat`. The fill must be a pure scalar

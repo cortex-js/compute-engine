@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **JavaScript can compile local tables of mutable number arrays.**
+  Each row is allocated separately. A local alias of a row sees updates
+  through the original table. The graph examples now compile closed
+  calls to `floydWarshall` and `maxFlow`.
+
 - **Compiled JavaScript can list the distinct strings in a local set
   and test membership in a set of integers.** An eager set comprehension
   can take a snapshot of bounded integer array cells. This lets the

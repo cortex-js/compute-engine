@@ -5606,6 +5606,18 @@ Infinities are valid. Symbolic values and nonzero imaginary parts throw.
 effectful. Keeping the cell type `number` distinct from `real` preserves the
 storage layout and prevents swaps with machine arrays.
 
+For a list of fresh number arrays, `rowList()` re-enters `value()` to
+bind the comprehension index in its own scope. Only that build can
+allocate a row. Check its yield and effect count before recording the
+table. The verifier accepts one outer axis. Neither a table nor a row
+alias is a general list operand. A row can be absent, so only a cell
+access can consume the alias. To copy the table, map `ListFrom` over it.
+
+`loopTest()` inlines a local nullary function at its single use as the
+test of the next while loop. The test reads the bindings of the defining
+block in an isolated frame. Its array stores run on every test. The
+capture check rejects rebinding and other uses of the function.
+
 A local `ArrayFrom(Repeat(v, n), "boolean")` uses `arr.from.fillbool`. Lower the
 count first because it can assign a local read by the fill. For a nonliteral
 boolean the positive-count arm evaluates the value. `arr.get.bool` and

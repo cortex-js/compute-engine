@@ -26,6 +26,7 @@
  * of four channels (`arr.get4`). Every other use declines.
  */
 
+import { hasListingEffect } from '../../boxed-expression/listed-element.js';
 import type { Type } from '../../../common/type/types.js';
 import { recordKey, recordOfKey } from '../../scoped-registry.js';
 import {
@@ -50,6 +51,7 @@ import {
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
 import {
+  elementType,
   isRecord,
   isSubLane,
   sameArrayCells,
@@ -210,7 +212,8 @@ export function callbackScan(
   user: (x: Fn) => { key: object; literal: Fn } | undefined,
   named: (
     x: Expression & { symbol: string }
-  ) => { key: object; literal: Fn } | undefined
+  ) => { key: object; literal: Fn } | undefined,
+  direct: WeakSet<Expression>
 ): { nodes: Set<Expression>; functions: Set<string> } {
   const nodes = new Set<Expression>();
   const functions = new Set<string>();
@@ -254,7 +257,12 @@ export function callbackScan(
         isSymbol(x.ops[0])
           ? x.ops[0].symbol
           : undefined;
-      walk(op, within, value !== undefined && !valueUse(root, value));
+      walk(
+        op,
+        within,
+        (k === 1 && direct.has(x)) ||
+          (value !== undefined && !valueUse(root, value))
+      );
     });
   };
   walk(root, false);
@@ -387,7 +395,7 @@ export function arrayLowering(
 
   const cellsOfValue = (e: Expression, a: V): ArrayCells => {
     const t = type(a);
-    if (t.lane !== 'array' || t.array === undefined)
+    if (t.lane !== 'array' || t.shape.length !== 0 || !t.array)
       decline(
         e,
         `a value of type \`${typeToString(t)}\` where an array is read`
@@ -634,16 +642,96 @@ export function arrayLowering(
     return v;
   };
 
+  const tables = new Set<V>();
+  let rowSource: Expression | undefined;
+
+  /** A finite comprehension of fresh arrays in a declaration. The
+   *  interpreter lists it at this statement (`listedAssignedValue`), even
+   *  if the local is never read. Each pass must allocate one row and have
+   *  no other effect. The outer list is immutable. */
+  const rowList = (e: Expression): V | undefined => {
+    if (!javascript || !isFunction(e, 'Comprehension') || e.nops !== 2)
+      return undefined;
+    const [body, clause] = e.ops;
+    if (
+      !isFunction(body, 'ArrayFrom') ||
+      !isString(body.ops[1]) ||
+      body.ops[1].string !== 'number' ||
+      !isFunction(clause, 'Element') ||
+      clause.nops !== 2 ||
+      !isSymbol(clause.ops[0]) ||
+      !isFunction(clause.ops[1], 'Range') ||
+      !cx.isLibrary(e) ||
+      !cx.isLibrary(body) ||
+      !cx.isLibrary(clause.ops[1]) ||
+      !e.isValid ||
+      e.type.type === 'error' ||
+      !hasListingEffect(e)
+    )
+      return undefined;
+    const before = b.effects;
+    // Enter the comprehension's lexical scope before lowering its body.
+    // A held Match case can refer to an index shadowing an outer name.
+    const outer = rowSource;
+    let v: V;
+    rowSource = e;
+    try {
+      v = cx.value(e)!;
+    } finally {
+      rowSource = outer;
+    }
+    const build = b.producers.get(v);
+    const row =
+      build?.k === 'region' && build.op === 'build'
+        ? b.defs.get(build.regions[0].yields[0])
+        : undefined;
+    if (
+      b.effects !== before + 1 ||
+      (row?.op !== 'arr.from.list' && row?.op !== 'arr.from.fill') ||
+      type(v).array?.type !== 'number'
+    )
+      decline(e, 'a comprehension of arrays with another effect');
+    tables.add(v);
+    return v;
+  };
+
+  const table = (x: Expression): V | undefined => {
+    if (!tables.size || !isSymbol(x)) return undefined;
+    const v = cx.bound(x.symbol);
+    return v !== undefined && tables.has(v) ? v : undefined;
+  };
+
+  const rowAt = (e: Fn): V | undefined => {
+    const v = table(e.ops[0]);
+    if (
+      v === undefined ||
+      !cx.isLibrary(e) ||
+      !e.isValid ||
+      e.type.type === 'error'
+    )
+      return undefined;
+    return b.op('at', [v, index(e, e.ops[1])], elementType(type(v)));
+  };
+
+  // A row read out of range can be Missing. Keep such a reference
+  // local to a cell access. In particular a discharge must not treat
+  // a row as an array that is always present.
+  const aliases = new Set<V>();
+  const row = (x: Expression): V | undefined => {
+    if (!tables.size) return undefined;
+    if (isFunction(x, 'At') && x.nops === 2) return rowAt(x);
+    const v = isSymbol(x) ? cx.bound(x.symbol) : undefined;
+    return v !== undefined && aliases.has(v) ? v : undefined;
+  };
+
   /** The base of the target `At(x, i)` of a store: the array that `x` is,
    *  or `undefined` when it is not one. */
   const base = (target: Expression): V | undefined => {
     if (!isFunction(target, 'At') || target.nops < 2) return undefined;
-    if (target.nops > 2) {
-      // `a[i][j] = v`: the base `a[i]` is a cell, never an array (a list
-      // of arrays declines).
-      return undefined;
-    }
-    const a = cx.value(target.ops[0])!;
+    // A cell store has a flat target At(m, i, j). Select the row
+    // before computing j and the value to store.
+    if (target.nops > 2) return target.nops === 3 ? rowAt(target) : undefined;
+    const a = row(target.ops[0]) ?? cx.value(target.ops[0])!;
     return type(a).lane === 'array' ? a : undefined;
   };
 
@@ -669,6 +757,19 @@ export function arrayLowering(
     note: (x: Binding) => bindings.add(x),
 
     heldValue,
+    table,
+    buildingRows: (e: Fn) => e === rowSource,
+    localRows: (x: Expression): V | undefined => {
+      const v = row(x);
+      if (v === undefined) return rowList(x);
+      aliases.add(v);
+      return v;
+    },
+    rowAlias: (v: V) => aliases.has(v),
+    rowCell: (e: Fn): V | undefined => {
+      const v = row(e.ops[0]);
+      return v === undefined ? undefined : cell(e, v, index(e, e.ops[1]));
+    },
 
     cellsOf,
     namedCells,
@@ -846,7 +947,7 @@ export function arrayLowering(
       const a = base(target);
       if (a === undefined) return undefined;
       readOnly(e, 'a store to a cell of an array');
-      const i = index(e, (target as Fn).ops[1]);
+      const i = index(e, (target as Fn).ops.at(-1)!);
       return put(e, a, i, cx.value(e.ops[1])!);
     },
 
@@ -863,7 +964,7 @@ export function arrayLowering(
         decline(e, '`AddTo` of a tuple cell (a tuple is not a number)');
       if (cells.color === true)
         decline(e, '`AddTo` of a color cell (a colour is not a number)');
-      const i = index(e, (target as Fn).ops[1]);
+      const i = index(e, (target as Fn).ops.at(-1)!);
       const old = cell(e, a, i);
       const sum = cx.apply(e, 'Add', [old, cx.scalar(e.ops[1])]);
       return put(e, a, i, sum);

@@ -80,3 +80,40 @@ These were `iroot`, `hermite`, `addConst`, `callValue`, `compileNode`,
 `removeLastPop`, `returnFromCall`, `step`, `millerRabin`,
 `strongProbablePrime`, `propagateKepler`, `resolve`, `show`, `walk`, `CSR`,
 `dayNumber`, `render` and `toRoman`.
+
+## Local array rows after 437990771
+
+The original graph functions use a separate mutable number array for
+each row. The last call to the local search function in `maxFlow`
+matters even when it returns false. Its visited vertices give the source
+side of the cut. The compiler now preserves that call and the shared
+identity of a row and its local alias. An alias cannot escape as an
+independent array or be treated as present after a failed lookup.
+
+The closed calls compiled with and without folding. A typed `Graph`
+parameter still leaves the input unsupported.
+
+- For `floydWarshall`, repeated Bellman–Ford on the 15 vertices and 40
+  edges of F reproduced all 225 distances. The 198 finite values summed
+  to 2,046, with maximum 33. The other 27 distances were infinite.
+- The four `maxFlow` values and cut capacities were 23, 5, 23 and 13.
+  For the pinned 32-vertex network, enumeration of the 32,768 subsets
+  of the left side, minimizing each right vertex independently, gave
+  135 minimum cuts of capacity 13. Their intersection was the returned
+  source side `[1,2,3,5,9,10,11,19,20,29,31]`.
+- Ten small directed graphs exercised zero and half-unit capacities
+  and disconnected vertices. Every distance agreed with Bellman–Ford
+  and the flows agreed with exhaustive cuts.
+
+The final paired run started at load 6.35/5.78/5.94 and included the
+scope and comprehension corrections to local sets. It gave 232 closed
+successes, 501 declines, 213 matches and 110 typed successes. The four
+gains covered 727.118 ms of baseline self time. All 789 selections,
+callee sets and 26 results and logs agreed. Channel counts varied from
+1,880 to 1,893. No previous success was lost.
+
+Three links between declines disappeared on both measures.
+`floydWarshall` and `maxFlow` each called `Graph`, and `flowMatching`
+called `maxFlow`. That leaves 281 selected links and 332 across all
+calls. The leaf counts stayed at 313 and 302. The 213 suffixes still
+included 34 shared across applications.

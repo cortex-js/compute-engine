@@ -168,8 +168,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         )
           fail(`v${v}: the sum ${typeToString(t)}`);
       }
-      // A list of records has rank 1 (README, "Records"); an array is not
-      // an element of a list.
+      // Lists of records and local lists of arrays have rank 1.
       if (t.lane === 'record' && t.shape.length > 1)
         fail(`v${v}: a list of lists of records`);
       // A space is of a colour; a colour whose head is not known
@@ -186,9 +185,11 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         fail(`v${v}: an object without a layout or a list of objects`);
       if (
         (t.lane === 'array') !== (t.array !== undefined) ||
-        (t.lane === 'array' && t.shape.length > 0)
+        (t.lane === 'array' &&
+          t.shape.length > 0 &&
+          (t.shape.length !== 1 || t.array?.type !== 'number'))
       )
-        fail(`v${v}: an array of no cells, or a list of arrays`);
+        fail(`v${v}: an array of no cells, or an unsupported list of arrays`);
       for (const n of t.shape as readonly FieldLength[])
         if (
           typeof n === 'number'

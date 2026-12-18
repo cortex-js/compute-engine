@@ -3753,7 +3753,7 @@ function lowerOnce(
       case 'PointList':
         return pointList(e);
       case 'Comprehension':
-        return lists.comprehension(e);
+        return lists.comprehension(e, arrays.buildingRows(e));
       case 'ParallelComprehension':
         if (!options.javascript)
           decline(e, 'a parallel comprehension (JavaScript only)');
@@ -3837,6 +3837,8 @@ function lowerOnce(
           }
         }
         if (e.nops !== 2) decline(e, '`At` with an index for each level');
+        const cell = arrays.rowCell(e);
+        if (cell !== undefined) return cell;
         // A string is indexed by grapheme cluster, as in Characters(s).
         if (options.javascript && !bigint && stringOperand(e.ops[0])) {
           return apply(e, ofOp('text.at'), [
@@ -4522,10 +4524,35 @@ function lowerOnce(
           e
         );
       }
-      case 'Map':
+      case 'Map': {
         if (e.nops > 2) return lists.mapLists(e);
         if (e.nops !== 2) decline(e, '`Map` with no list');
-        return lists.build(e, e.ops[1], e.ops[0], false);
+        // The only callback on array rows is a terminal snapshot. Its
+        // ListFrom reads this row alone and checkGuards rules out later
+        // effects, including in a caller.
+        const [fn, xs] = e.ops;
+        const table = arrays.table(xs);
+        if (table !== undefined && isFunction(fn, 'Function') && fn.nops === 2) {
+          const [body, param] = fn.ops;
+          const read =
+            isFunction(body, 'Block') && body.nops === 1 ? body.ops[0] : body;
+          if (
+            isSymbol(param) &&
+            isFunction(read, 'ListFrom') &&
+            read.nops === 1 &&
+            isSymbol(read.ops[0], param.symbol) &&
+            param.valueDefinition !== undefined &&
+            read.ops[0].valueDefinition === param.valueDefinition &&
+            isLibrary(e) &&
+            isLibrary(fn) &&
+            isLibrary(read) &&
+            fn.isValid &&
+            read.type.type !== 'error'
+          )
+            return lists.snapshot(e, table, (row) => arrays.listFrom(e, row));
+        }
+        return lists.build(e, xs, fn, false);
+      }
       case 'Sort': {
         // Only numeric Sort can discard the canonical order of a real set.
         // Resolve a pipeline with the usual scope and stage rules.
@@ -6519,6 +6546,12 @@ function lowerOnce(
     const part = partsRead === e;
     partsRead = undefined;
     const v = nameValue(e, want);
+    if (v !== undefined && type(v).lane === 'array') {
+      if (type(v).shape.length)
+        decline(e, 'a list of arrays outside a row read or a final snapshot');
+      if (arrays.rowAlias(v))
+        decline(e, 'an array row outside a cell read or store');
+    }
     if (v !== undefined && partsInputs.has(v) && !part)
       partsDecline(e, e.symbol);
     // A list of rows whose lengths can differ is read by `rows.at` and
@@ -7551,6 +7584,14 @@ function lowerOnce(
     const body = b.region(params, f);
     const op = typeof which === 'string' ? which : which();
     const r = regionRow(op)!;
+    // A list of arrays only comes from a fresh allocation per pass.
+    // rowList() checks the effect and the binding of the comprehension.
+    if (
+      (op === 'build' || op === 'filter') &&
+      body.yields.some((y) => type(y).lane === 'array') &&
+      !(isFunction(site, 'Comprehension') && isFunction(site.ops[0], 'ArrayFrom'))
+    )
+      decline(site, 'a build or filter of array references');
     // A build or a filter of records is a list of records (README,
     // "Records"), whose yields join (`joinType()`); a list of records from
     // a region, a record from a random frame, and Nothing decline.
@@ -8992,6 +9033,101 @@ function lowerOnce(
     return x.operator !== name && x.ops.every((v) => onlySetReads(v, name));
   };
 
+  // A local function statement used once as the test of the following
+  // while loop. Each test runs its body in order. It can write cells of
+  // captured arrays. Neither it nor the loop can rebind a capture.
+  const directTests = new WeakSet<Expression>();
+  const loopTest = (
+    block: Fn,
+    frame: Frame,
+    i: number,
+    name: string,
+    literal: Fn
+  ): boolean => {
+    const scope = block.localScope;
+    const def = scope?.bindings.get(name);
+    const loop = block.ops[i + 1];
+    if (
+      !isFunction(loop, 'Loop') ||
+      loop.nops !== 1 ||
+      !isFunction(loop.ops[0], 'Block') ||
+      !isLibrary(loop) ||
+      !scope ||
+      !def ||
+      !('value' in def) ||
+      !def.value._blockLocal ||
+      !blockLocalWrittenOnce(name, scope) ||
+      literal.nops !== 1 ||
+      !isLibrary(literal) ||
+      !literal.isValid ||
+      literal.type.type === 'error' ||
+      functionLiteralReturnMarker(literal) !== undefined ||
+      jumps(literal.ops[0]) !== 0
+    )
+      return false;
+    const test = loop.ops[0].ops[0];
+    if (
+      !isFunction(test, 'If') ||
+      !isLibrary(test) ||
+      !isFunction(test.ops[0], 'Not') ||
+      !isLibrary(test.ops[0]) ||
+      !isFunction(test.ops[1], 'Break')
+    )
+      return false;
+    const call = test.ops[0].ops[0];
+    if (
+      !isFunction(call, name) ||
+      call.nops !== 0 ||
+      call.valueDefinition !== def.value
+    )
+      return false;
+
+    const captures = new Map<string, Binding>();
+    const writes = new Set<string>();
+    let uses = 0;
+    const safe = (x: Expression, inside: boolean): boolean => {
+      if (isDictionary(x)) return x.values.every((v) => safe(v, inside));
+      if (isSymbol(x)) {
+        if (x.symbol === name) return false;
+        if (!inside) return true;
+        const binding = lookup(x.symbol)?.binding;
+        if (!binding) return true;
+        const d = scope.bindings.get(x.symbol);
+        const t = type(binding.v);
+        if (
+          !d ||
+          !('value' in d) ||
+          x.valueDefinition !== d.value ||
+          !(t.lane === 'array' || (!t.shape.length && isSubLane(t.lane, 'real')))
+        )
+          return false;
+        captures.set(x.symbol, { v: binding.v, role: 'constant' });
+        return true;
+      }
+      if (!isFunction(x)) return true;
+      if (x.operator === name) return x === call && ++uses === 1;
+      if (inside && (x.operator === 'Function' || !isLibrary(x))) return false;
+      if (x.operator === 'Assign' || x.operator === 'AddTo') {
+        if (isSymbol(x.ops[0])) writes.add(x.ops[0].symbol);
+        else if (!isFunction(x.ops[0], 'At')) return false;
+      }
+      return x.ops.every((y) => safe(y, inside));
+    };
+    if (
+      !safe(literal.ops[0], true) ||
+      !block.ops.every((x, k) => k === i || safe(x, false)) ||
+      uses !== 1 ||
+      ![...captures.values()].some((x) => type(x.v).lane === 'array') ||
+      [...captures.keys()].some((n) => writes.has(n))
+    )
+      return false;
+    directTests.add(block.ops[i]);
+    // Earlier array sites may already have scanned the enclosing body.
+    callbackSites = undefined;
+    localCalls.set(call, { owner: frame, literal, captures });
+    return true;
+  };
+
   const block = (
     e: Fn,
     want: boolean,
@@ -9230,6 +9366,13 @@ function lowerOnce(
             localHelper(e, frame, i, name.symbol, value)
           )
             return void (result = undefined);
+          if (!declared) {
+            const rows = arrays.localRows(value);
+            if (rows !== undefined) {
+              frame.names.set(name.symbol, { v: rows, role: 'constant' });
+              return void (result = undefined);
+            }
+          }
           // A list local that the block writes is written in place
           // (`listLocal()`); its declared type can be a list type.
           const written = e.ops
@@ -9563,6 +9706,15 @@ function lowerOnce(
           // clause; a recursive literal is canonicalized again); a
           // recursive call in the literal is the function being lowered.
           const [name, literal] = s.ops;
+          if (
+            javascript &&
+            cx.wide !== 'complex' &&
+            s.nops === 2 &&
+            isSymbol(name) &&
+            isFunction(literal, 'Function') &&
+            loopTest(e, frame, i, name.symbol, literal)
+          )
+            return void (result = undefined);
           const calls = (x: Expression): Fn[] =>
             isFunction(x) && x !== literal
               ? [
@@ -10559,7 +10711,8 @@ function lowerOnce(
     lists,
     records,
     javascript && cx.wide !== 'complex',
-    () => (callbackSites ??= callbackScan(root, userBinding, namedUser)),
+    () =>
+      (callbackSites ??= callbackScan(root, userBinding, namedUser, directTests)),
     colors,
     options.glsl === true && cx.wide !== 'complex'
   );

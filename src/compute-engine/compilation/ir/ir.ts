@@ -231,7 +231,8 @@ export type IRType = {
    *  of the head `Dictionary` is a dictionary literal (CE-1771): its
    *  `names` are the keys, and it is read by its keys only. */
   readonly head?: 'Tuple' | 'List' | 'Dictionary';
-  /** A value of the lane `array` (shape `[]`): its cells. */
+  /** The cells of one array (shape `[]`) or each row in a local list
+   *  of arrays (shape `[n]`). */
   readonly array?: ArrayCells;
   /** A local engine object. The layout is fixed, the values are not. */
   readonly object?: {
@@ -904,6 +905,7 @@ export function fitsHeldCell(
  *  `head`), so that a list of records and its element are of one record
  *  type (README, "Records"). */
 export function withShape(t: IRType, shape: readonly Length[]): IRType {
+  if (t.lane === 'array') return { lane: 'array', shape, array: t.array };
   if (t.variant) {
     const { layout: _, ...variant } = t.variant;
     return { lane: 'variant', variant, shape };
