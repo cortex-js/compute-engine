@@ -343,10 +343,11 @@ export function boxCompiledRule(
 // symbol to match an identical expression symbol, and a literal pattern
 // operator to match the same expression operator, EXCEPT for the always-on
 // cross-head special cases in match.ts: a `Divide` pattern can match a
-// `Multiply` expression or a rational literal, and a `Power` pattern can
+// `Multiply` expression or a rational literal, a `Power` pattern can
 // match a `Divide` or `Root` expression (via synthetic nodes rebuilt from
-// the expression's own operands plus the literals 1/-1). `Divide` and
-// `Power` are therefore never required; every other named head and every
+// the expression's own operands plus the literals 1/-1), and a `Subtract`
+// pattern can match an `Add` expression. `Divide`, `Power` and `Subtract`
+// are therefore never required; every other named head and every
 // named symbol of the pattern must literally occur in a matching expression.
 // Number/string literals are never required (rational decomposition can
 // split them). Wildcards (`_…`) impose no requirement.
@@ -396,6 +397,7 @@ const HOT_DISPATCH_HEADS: ReadonlySet<string> = new Set([
 const CROSS_HEAD_PATTERN_OPS: ReadonlySet<string> = new Set([
   'Divide',
   'Power',
+  'Subtract',
 ]);
 
 const FEATURE_OP_PREFIX = 'f:';

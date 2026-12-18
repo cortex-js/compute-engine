@@ -1246,6 +1246,21 @@ match x + y + z {
 // ➔ y + z
 ```
 
+A difference is a sum with subtracted terms, so `a - b` matches `x - y`, and a
+chain such as `a + b - c` is one pattern with three terms. A subtracted term
+matches only a term with a minus sign or a negative coefficient: `a - b` does
+not match `x + y`. The engine writes `x - (y - 1) / z` and `x + (1 - y) / z` in
+the same way, so `a - b` matches both, with `(y - 1) / z` for `b`.
+
+```epsil
+match x + y - 2 * z {
+  a - b => [a, b]
+  a + b - c => [a, b, c]
+  _ => []
+}
+// ➔ [x, y, 2z]
+```
+
 A call pattern names its operator as an expression does: a library spelling
 is the library operator, so `sin(a)` matches `sin(1)` and `set(a, b)` matches
 a set of two elements, and a function of the program with the same name

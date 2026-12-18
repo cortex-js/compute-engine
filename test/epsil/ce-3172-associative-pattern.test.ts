@@ -95,6 +95,25 @@ describe('CE-3172 A PATTERN WITH A CHAIN OF AN ASSOCIATIVE OPERATOR', () => {
     expect(run('match x + y + z { a + ...w => w; _ => 0 }')).toBe('y + z');
   });
 
+  // The witnesses of CE-3227
+  test('a difference is one sum of signed terms', () => {
+    expect(run('match x - y { a - b => [a, b]; _ => "no" }')).toBe('[x,y]');
+    expect(run('match x - y { a + b => [a, b]; _ => "no" }')).toBe('[x,-y]');
+    expect(run('match x + y - z { a + b - c => [a, b, c]; _ => [] }')).toBe(
+      '[x,y,z]'
+    );
+    expect(run('match x - y + z { a - b + c => [a, b, c]; _ => [] }')).toBe(
+      '[x,y,z]'
+    );
+    expect(run('match x + y - z { a - b => [a, b]; _ => [] }')).toBe('[]');
+    expect(run('match x + y { a - b => [a, b]; _ => [] }')).toBe('[]');
+    expect(run('match x - 2y { a - b => [a, b]; _ => [] }')).toBe('[x,2y]');
+    expect(run('let k = 3; match x - 3 { a - ==k => a; _ => 0 }')).toBe('x');
+    expect(run('match sin(x - y) { sin(a - b) => [a, b]; _ => [] }')).toBe(
+      '[x,y]'
+    );
+  });
+
   test('if let', () => {
     expect(run('if let a + b + c = x + y + z { [a, b, c] } else { [] }')).toBe(
       '[x,y,z]'

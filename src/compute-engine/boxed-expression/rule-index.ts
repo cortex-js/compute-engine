@@ -87,6 +87,8 @@ export const VARIANT_CAPABLE: ReadonlySet<string> = new Set([
  *   (`Divide(1, x)` matches `Power` patterns, i.e. x^-1)
  * - expr `Root`     → pattern `Power`  — match.ts:220-236
  *   (`Root(x, n)` matches `Power` patterns, i.e. x^(1/n))
+ * - expr `Add`      → pattern `Subtract` — `matchSignedSum()`
+ *   (`Add(x, Negate(y))` matches `Subtract` patterns, i.e. x - y)
  *
  * Plus, handled directly in `candidateRules()`: a number literal must
  * consult the `Divide` bucket — match.ts:142-156 (rational literals like
@@ -100,6 +102,7 @@ export const HEAD_COMPAT: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
   ['Multiply', ['Divide']],
   ['Divide', ['Power']],
   ['Root', ['Power']],
+  ['Add', ['Subtract']],
 ]);
 
 /** Below this rule count, `getRuleIndex()` returns `undefined` and callers

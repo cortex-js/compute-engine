@@ -209,15 +209,28 @@ describe('cross-head compatibility through the indexed path', () => {
     expect(steps[0].value.isSame(ce.expr(['Pair', 'x', -1]))).toBe(true);
   });
 
+  test('Subtract pattern fires on Add(x, Negate(y)) (CE-3227)', () => {
+    const subSet = ce.rules([
+      ...pads(DEFAULT_MIN_INDEX_SIZE),
+      { match: ['Subtract', '_a', '_b'], replace: ['Pair', '_a', '_b'] },
+    ]);
+    expect(getRuleIndex(subSet.rules, false)).toBeDefined();
+    const expr = ce.parse('x-y');
+    expect(expr.operator).toBe('Add');
+    const steps = replaceRules(expr, subSet);
+    expect(steps.length).toBe(1);
+    expect(steps[0].value.isSame(ce.expr(['Pair', 'x', 'y']))).toBe(true);
+  });
+
   test('Power pattern fires on Root(x, 3) (match.ts:220-236)', () => {
     const expr = ce.parse('\\sqrt[3]{x}');
     expect(expr.operator).toBe('Root');
     const steps = replaceRules(expr, powSet);
     expect(steps.length).toBe(1);
     expect(steps[0].because).toBe('pow-rule');
-    expect(steps[0].value.isSame(ce.expr(['Pair', 'x', ['Divide', 1, 3]]))).toBe(
-      true
-    );
+    expect(
+      steps[0].value.isSame(ce.expr(['Pair', 'x', ['Divide', 1, 3]]))
+    ).toBe(true);
   });
 
   test('hinted functional rule is invoked on hinted heads only', () => {

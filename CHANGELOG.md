@@ -36,6 +36,15 @@
   not call it. A program whose tables are `const` takes about the time that it
   takes with `let`.
 
+- **A pattern `a - b` matches a difference** (CE-3227). In Epsil,
+  `match x - y { a - b => [a, b]; _ => "no" }` gave `"no"` and now gives
+  `[x, y]`. A chain is one pattern, as a chain of `+` is: `a + b - c` matches
+  `x + y - z`. A term with a negative coefficient is a subtracted term, so
+  `a - b` matches `x - 3` and `x - 2y`, with `b` bound to `3` and `2y`. A rule
+  whose `match` is `["Subtract", "_a", "_b"]` did not apply to a canonical
+  difference and now applies, and so does a pattern made with
+  `ce.expr(["Subtract", "_a", "_b"], { form: "raw" })`.
+
 - **`map` over the reversed sorted characters of a string gives its
   characters** (CE-3293). In Epsil, `map(c => c, reverse(sort("cab")))` gave
   `[]` and now gives `["c", "b", "a"]`. The same holds for `take`, `drop`,
