@@ -269,14 +269,25 @@ below), or a value that an enclosing `If` condition bounds below by a constant
 always the exact product (`10^3` is 999.99994). A real literal at or above 2^53
 is a real. An integer value of 2^53 or more is a double and its low digits are
 unspecified (`Mod(2^60 + n, 3)`; rule 3 of
-`docs/plans/2026-11-12-js-route-course-correction.md`): the compiler makes no
-analysis of integer ranges. A closed node keeps the interpreter's value
-(`Mod(2^60 + 1, 3)` is 2). At run time `Mod` and `Remainder` have no guard for
-an integer of 2^53 or more (one or two machine operations: a check would be most
-of their cost; `IsPrime`, `Totient` and the factor readers, which loop, throw a
-`RangeError` there): `Mod(n!, 7)` at n = 25 is 0, and the compiled code gives 6,
-the remainder of the double. The remedy for the host is the `bigint` mode. On
-GLSL `mod()` of a value beyond 2^24 is the remainder of the float, unspecified.
+`docs/plans/2026-11-12-js-route-course-correction.md`). A closed node keeps the
+interpreter's value (`Mod(2^60 + 1, 3)` is 2). `IsPrime`, `Totient` and the
+factor readers throw a `RangeError` for such an operand. On JavaScript (not the
+bigint and interval modes) `Mod` and `Remainder` of a dividend whose static type
+is an integer give NaN there (`dividends.ts`): at the end of the lowering,
+`checkDividends()` gives each one the operation `safemod` or `saferemainder`,
+which compares the magnitude of the dividend with 2^53 − 1 (`Mod(n!, 7)` at n =
+25 is NaN; the interpreter gives 0, and the double has the remainder 6). A
+dividend on the integer lane has the check too, but the lane is not necessary:
+`n!`, `2^p` and a literal of 2^53 or more are integers on the real lane. A local
+has the static type `number`, so `integerValues()` also finds the values that
+the program computes from integers only (`let a = 2^60` in `(a + n) % 7`). After
+the passes, `dropDividendChecks()` gives back `mod` or `remainder` where an
+interval analysis bounds the dividend: a constant, the index of a loop or a
+build, a length, an input of a declared range, and sums, products, quotients by
+a constant, remainders, roundings and extrema of such values. A remainder that
+the lowering makes itself (the index of `RotateLeft`) has no check. On GLSL
+`mod()` of a value beyond 2^24 is the remainder of the float, unspecified. The
+remedy for the host is the `bigint` mode.
 
 A product with a rational constant `p/q` whose denominator is not a power of two
 (the canonical form of `x/49`, `29k/50`) is `(p · factors) / q`: a
@@ -4177,13 +4188,11 @@ form that the application evaluates to at compile time
 the Gaussian in `m`, `s` and `x`, and the support test of a closed form is its
 `Which`. That function gives a form only where the closed form is computed in
 doubles with no factor outside them, and a hypergeometric distribution declines.
-The `CDF` of a normal distribution is written with `Erfc`, not as the
-interpreter's `(1 + Erf(z)) / 2`, which loses the digits of the lower tail in
-doubles. The closed form does not test the parameters: one outside the domain of
-its distribution is an error that the static type does not show. An application
-with a draw declines: the engine would read the draw once, and the closed form
-reads the point more than once. The angular unit does not matter (`closedForm()`
-with `anyUnit`): a closed form of a distribution adds no angle to those of its
+The closed form does not test the parameters: one outside the domain of its
+distribution is an error that the static type does not show. An application with
+a draw declines: the engine would read the draw once, and the closed form reads
+the point more than once. The angular unit does not matter (`closedForm()` with
+`anyUnit`): a closed form of a distribution adds no angle to those of its
 operands, which the walk converts.
 
 The `PDF` of the Poisson, binomial, negative binomial, chi-square, gamma, beta
@@ -4396,11 +4405,20 @@ lowered, also through another function on a cycle of calls) of a function with
 such a result has the type of the signature, which settles its shape (R1): the
 stated lane and length, a tuple mark for a point or a list of points, and for a
 run-time length a length result, as any call; the body is then checked against
-the signature as above, its length must be a run-time value where the signature
-states none ("a body of F of a constant length, where its recursive call takes a
-list of a run-time length"), and the result of the function is on the stated
-lane (an integer body of `list<real>`). The signature is the binding's, declared
-or inferred by the engine: with no declaration,
+the signature as above, and the result of the function is on the stated lane (an
+integer body of `list<real>`). Where the signature states no length and the body
+has a constant one, at least 1, `define()` throws `SettleLength` and
+`lowerWide()` lowers the program again with that length as the stated one
+(`ResultLengths`, by binding and `laneKey()`; CE-3054): the check of the body
+against it proves the length by induction on the calls. With
+`p: (number) -> list<real>`,
+`p(n) := Which(n = 0, [1, 2], True, [p(n − 1)[2], p(n − 1)[1]])` is a function
+of a result of length 2. The constant length 0, and a program past 16 such
+lowerings, decline ("a body of F of a constant length, where its recursive call
+takes a list of a run-time length"). An attempt at one form of a node
+(`trial()`, the steps of a `Reduce`) rethrows `SettleLength`, as it does
+`WidenList` (`LowerAgain`). The signature is the binding's, declared or inferred
+by the engine: with no declaration,
 `rf(u) := Which(u = N − 1, [u], True, Join([u], rf(u + 1)))` is typed
 `(u: unknown) -> list<number>`, a list of reals, and `rf(0)` is `[0, 1, 2, 3]`
 at N = 4; so is `F(k, p) := Which(k = 0, p, True, F(k − 1, p) + (1, 0))` of
@@ -4928,8 +4946,8 @@ tuple, the discharges of `absent()`.
   `type P = tuple<…>` declares (`recordConstructor()`; not a parameterized or an
   alias type, not a variant of a sum declared with `|`, whose tag is a value at
   run time): each operand is lowered for the declared type of its field, and an
-  operand whose static type does not prove that type declines (R5), as does one
-  whose static type comes from a `Match` (CE-1731). Where the declared type
+  operand whose static type does not prove that type declines (R5), as does a
+  `Match` with a case that has no static type (CE-1731). Where the declared type
   settles an IR type (`real`, `string`, `color`,
   `tuple<real, real, real, real, real, real>`), the field has it (an integer
   operand of a real field is read as is); where it gives no single shape (`any`,
@@ -5136,7 +5154,7 @@ tuple, the discharges of `absent()`.
   CE-1921) holds the type of a record of no names (a `List` literal of mixed
   lanes, not a dictionary or the arguments of a rest parameter) or of a list of
   records, as a parameter of type `any` does, when the type admits its lanes
-  (`listProves()` of `lower-records.ts`: each field a scalar whose lane proves
+  (`listProves()` of `declared-type.ts`: each field a scalar whose lane proves
   the element type, any field for `list`) and the static type of the argument,
   when it has one, is within the declared type: Tycho's `label` passes
   `[x, y, text]` to `figureOf(kind: string, geom: list)`. A `Tuple` of mixed
@@ -5333,7 +5351,14 @@ tuple, the discharges of `absent()`.
   nodes as a tree, which is not written out. The nodes of the copy are nodes of
   the program, as those of the body as written are (`reachBody()`; CE-2734): a
   `List` literal of the copy is held as written (`Listed`), so the host receives
-  the interpreter's `List` for a list that the body makes. A union of scalar
+  the interpreter's `List` for a list that the body makes. When a node of the
+  body has a host `compile` handler, `Lowering.handlerTypes` maps the definition
+  of each such parameter of the copy to the type that its argument proves
+  (`list<number>`, or the type of the scalar lane that `held()` gave), so there
+  is one copy per such type, and `context.typeOf` reads it there for the
+  parameter and for a node over it (`typeGivenParameters()`; CE-3238). The
+  answer for the node of the value of the copy gives an inferred result, as the
+  answer for the body as written does (`answeredResult()`). A union of scalar
   types (`fill: string | nothing`; CE-1949) is not boxed again: its static type
   proves the payload of a declared record type that its body copies it to. A
   function literal that `Apply` applies, with a parameter of a stated union type

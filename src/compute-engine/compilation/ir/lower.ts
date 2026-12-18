@@ -42,6 +42,7 @@
 import { constructVariant, variantType } from './lower-variants.js';
 import { keyName } from '../../scoped-registry.js';
 import { typeToString as engineTypeToString } from '../../../common/type/serialize.js';
+import { localProof, loweredTypeOf } from './declared-type.js';
 import type { Type } from '../../../common/type/types.js';
 import { cannotHoldAList, isSubtype } from '../../../common/type/subtype.js';
 import { resolveTypeAlias } from '../../../common/type/utils.js';
@@ -146,6 +147,12 @@ import {
   type Region,
   type V,
 } from './ir.js';
+import {
+  checkDividends,
+  isBoundedType,
+  isIntegerType,
+  type RealLaneFacts,
+} from './dividends.js';
 import { ownEffect } from './effects.js';
 import { CompiledRecord } from './compiled-record.js';
 import { callerScopeOf } from '../interpreter-fallback.js';
@@ -163,6 +170,8 @@ import {
 } from './operators.js';
 import {
   Decline,
+  LowerAgain,
+  SettleLength,
   WidenList,
   BIGINT_LANE,
   declaredSum,
@@ -196,6 +205,7 @@ import {
   type Frame,
   type Lowering,
   type LowerOptions,
+  type ResultLengths,
   type Source,
 } from './lower-context.js';
 import { toBigint } from '../../boxed-expression/numerics.js';
@@ -659,7 +669,9 @@ export function lower(
  *  `effectful` after another decline of a lowering that took such a call
  *  as `may-fail` (`EffectAssumption`, CE-2255): the first assumption lets a
  *  recursive call be an element of a list (`Comprehension`), and the
- *  second is that of a function whose final effect is `effectful`. */
+ *  second is that of a function whose final effect is `effectful`. Also
+ *  again with the length of the list result of one more recursive function
+ *  at each `SettleLength` (CE-3054). */
 function lowerWide(
   root: Expression,
   rows: readonly OperatorRow[],
@@ -674,6 +686,11 @@ function lowerWide(
   // The colour locals held in their space, marked `mixed` (CE-2292); a
   // declaration in `wide` too is held in OKLCh.
   const marked = new Set<Expression>();
+  // The lengths found by `SettleLength`. `define()` checks each one again
+  // against the body, so a length is never wrong: it can only decline.
+  const MAX_SETTLED = 16;
+  const lengths = new Map<object, Map<string, number>>();
+  let settled = 0;
   let track = false;
   const assumption: EffectAssumption = {
     optimistic: true,
@@ -695,11 +712,18 @@ function lowerWide(
         strings,
         tryIntegers,
         track,
-        assumption
+        assumption,
+        lengths
       );
     } catch (error) {
       if (error instanceof NeedsListed && !track) {
         track = true;
+        continue;
+      }
+      if (error instanceof SettleLength && settled < MAX_SETTLED) {
+        settled += 1;
+        const lanes = lengths.get(error.key) ?? new Map<string, number>();
+        lengths.set(error.key, lanes.set(error.lane, error.length));
         continue;
       }
       if (
@@ -780,8 +804,9 @@ function literalNumber(
 }
 
 /** `lower()` with the list locals of the declarations `wide` on the real
- *  lane, the colour locals of `marked` marked `mixed` in their space, and
- *  the string constants of `strings`. */
+ *  lane, the colour locals of `marked` marked `mixed` in their space, the
+ *  string constants of `strings`, and the lengths `lengths` of the results
+ *  of recursive functions. */
 function lowerOnce(
   root: Expression,
   rows: readonly OperatorRow[],
@@ -791,7 +816,8 @@ function lowerOnce(
   strings: StringConstants,
   tryIntegers: boolean,
   trackListed = false,
-  assumption?: EffectAssumption
+  assumption?: EffectAssumption,
+  lengths?: ResultLengths
 ): Program {
   const ce = root.engine;
   const bigint = options.mode === 'bigint';
@@ -995,7 +1021,7 @@ function lowerOnce(
       ? `the compile handler of \`${e.operator}\` is not asked about a node of a value of more than ${MAX_FOLD_EXPANDED_NODES} nodes as a tree`
       : handlerAnswer(
           e,
-          cx.handlerLists,
+          cx.handlerTypes,
           interval
             ? 'interval-javascript'
             : options.javascript
@@ -2088,6 +2114,17 @@ function lowerOnce(
         return out;
       }
       const out = b.op(signature[2], operands, t);
+      if (
+        javascript &&
+        (r.head === 'Mod' || r.head === 'Remainder') &&
+        isFunction(node, r.head) &&
+        constant(operands[1]) !== 1 &&
+        !isBoundedType(node.ops[0].type.type)
+      )
+        remainders.set(
+          out,
+          remainders.get(out) === true || isIntegerType(node.ops[0].type.type)
+        );
       // An even integer divided by two is still an integer. Floor is
       // the identity here and gives the result its integer IR type.
       if (even !== undefined && isHalving(node, signature[2], operands, even))
@@ -2099,6 +2136,17 @@ function lowerOnce(
     if (typeof r.arity === 'number' || r.arity === 'chain')
       return operation(args);
     return args.slice(1).reduce((x, y) => operation([x, y]), args[0]);
+  };
+
+  /** The values of `Mod` and `Remainder` whose dividend can be beyond the
+   *  safe integers, and whether its static type is an integer. `program()`
+   *  gives those of an integer dividend the operation with the check
+   *  (`checkDividends()` of `dividends.ts`); until then, the lowering
+   *  recognizes a remainder by its operation (`provenInteger()`). */
+  const remainders = new Map<V, boolean>();
+  const realLane: RealLaneFacts = {
+    exactIntegers: new Set(),
+    untypedParams: new Set(),
   };
 
   /** The element at each index of a build of `apply()` of lists whose
@@ -5816,7 +5864,17 @@ function lowerOnce(
     // A value that is not an integer (a pole, `Mod(5, 0)`) is lowered as
     // written: its helper throws the pole where the node is evaluated.
     if (!isNumber(n) || (bigint && n.isInteger !== true)) return undefined;
-    return number(n, interval && !exact ? 1 : undefined);
+    const v = number(n, interval && !exact ? 1 : undefined);
+    // `N()` gives a float for an exact integer too (`2^61 - 1`).
+    if (
+      javascript &&
+      v !== undefined &&
+      type(v).lane === 'real' &&
+      Number.isInteger(constant(v)) &&
+      isExactInteger(e.evaluate())
+    )
+      realLane.exactIntegers.add(v);
+    return v;
   };
 
   /** The expression that `ask()` gives at compile time for `e` (the closed
@@ -6037,6 +6095,13 @@ function lowerOnce(
     return out;
   };
 
+  /** `e` is an integer literal, not a float of a whole value (`1.5e20`). */
+  const isExactInteger = (e: Expression): boolean => {
+    if (!isNumber(e) || e.isInteger !== true) return false;
+    const x = e.numericValue;
+    return typeof x === 'number' || x.isExact;
+  };
+
   /** The literal of the number `e`: an integer, a real, or a complex of
    *  finite parts (not `ComplexInfinity`, which a real pole gives).
    *  `inexact`: the mark of a finite real (the interval mode). */
@@ -6067,8 +6132,12 @@ function lowerOnce(
       (typeof nv === 'object' && nv.isExact
         ? exactDoubleValue(nv)
         : undefined) ?? e.re;
-    if (e.im === 0)
-      return b.constant(re, Number.isSafeInteger(re) ? 'integer' : 'real');
+    if (e.im === 0) {
+      if (Number.isSafeInteger(re)) return b.constant(re, 'integer');
+      const v = b.constant(re, 'real');
+      if (isExactInteger(e)) realLane.exactIntegers.add(v);
+      return v;
+    }
     if (Number.isFinite(e.re) && Number.isFinite(e.im))
       return b.constant({ re: e.re, im: e.im }, 'complex');
     return undefined;
@@ -8620,10 +8689,9 @@ function lowerOnce(
   const numbersLiteral = (e: Fn): V | undefined => {
     if (bigint || interval || !isNumbersList(e)) return undefined;
     const values = numbersOf(e);
-    const v = b.numbers(
-      values,
-      values.every(Number.isSafeInteger) ? 'integer' : 'real'
-    );
+    const safe = values.every(Number.isSafeInteger);
+    const v = b.numbers(values, safe ? 'integer' : 'real');
+    if (!safe && e.ops.every(isExactInteger)) realLane.exactIntegers.add(v);
     packedLists.set(v, values);
     return v;
   };
@@ -9163,45 +9231,86 @@ function lowerOnce(
           // `x + 1`): otherwise a write that the interpreter refuses
           // (`let u: integer<0..5> = 3`, then `u = u + 4`) would compile.
           let tupleContext: Type | undefined;
-          if (
-            typeName !== 'unknown' &&
-            !['real', 'integer', 'boolean', 'complex'].includes(typeName)
-          ) {
-            const stated = ce.type(typeName).type;
-            // The types that a branch below lowers as such: an array, a
-            // tuple with element types, a record or a dictionary, a list,
-            // a union of scalars (`sums`), a list or a point of numbers
-            // (`wholeLocal()`, `listLocal()`). A change to those branches
-            // changes this list too.
-            const lowered =
-              arrayCells(stated) !== undefined ||
-              tupleBody(stated) !== undefined ||
-              isDeclaredRecordType(stated) ||
-              isDictionaryType(stated) ||
-              isSubtype(stated, 'list') ||
-              (sums && declaredSum(stated, 'scalar') !== undefined) ||
-              (tupleOrInputType(stated)?.shape.length ?? 0) > 0;
+          // Only recover a shape from the IR when the static type leaves
+          // it open and does not already prove the declaration (CE-3348).
+          // For example, `2a` in `let b: number = 2a` may be a list.
+          const statedName = typeName;
+          const widen = written ? (t: Type) => widenLocalType(ce, t) : undefined;
+          let toProve: Type | undefined;
+          const proveStated = (v: V): void => {
+            if (toProve === undefined) return;
+            const proven = loweredTypeOf(
+              value.type.type,
+              type(v),
+              tuples.get(v)
+            );
             if (
-              !lowered &&
-              isSubtype(value.type.type, stated) &&
-              (!written ||
-                isSubtype(widenLocalType(ce, value.type.type), stated))
-            ) {
-              // The binding needs no declaration, but the constructor can
-              // still use each position's type, e.g. ([], []).
-              if (typeof stated === 'object' && stated.kind === 'tuple')
-                tupleContext = stated;
-              typeName = 'unknown';
-            }
-          }
-          const scalarLocal = [
+              proven !== undefined &&
+              localProof(proven, toProve, widen) === 'proven'
+            )
+              return;
+            decline(
+              s,
+              `a value of \`${typeToString(type(v), tuples.get(v) ?? -1)}\` for a local declared \`${statedName}\``,
+              UNSETTLED_SHAPE
+            );
+          };
+          let stated = [
             'real',
             'integer',
             'boolean',
             'complex',
             'unknown',
-          ].includes(typeName);
-          const stated = scalarLocal ? undefined : ce.type(typeName).type;
+          ].includes(typeName)
+            ? undefined
+            : ce.type(typeName).type;
+          // A local of an array type: an array of those cells, which a write
+          // replaces with another (`assign()`).
+          if (stated !== undefined && arrayCells(stated) !== undefined) {
+            const cells = arrays.cellsOf(s, stated)!;
+            const v = cx.value(value)!;
+            if (!sameArrayCells(type(v).array, cells))
+              decline(
+                s,
+                `a value of type \`${typeToString(type(v))}\` for a local declared \`${typeName}\``,
+                typeMismatch(
+                  typeName,
+                  typeToString(type(v), tuples.get(v) ?? -1)
+                )
+              );
+            bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
+            return;
+          }
+          const record =
+            stated !== undefined &&
+            (tupleBody(stated) !== undefined ||
+              isDeclaredRecordType(stated) ||
+              isDictionaryType(stated));
+          const list = stated !== undefined && isSubtype(stated, 'list');
+          const sum =
+            sums && stated !== undefined && !record && !list
+              ? declaredSum(stated, 'scalar')
+              : undefined;
+          if (
+            stated !== undefined &&
+            !record &&
+            !list &&
+            sum === undefined &&
+            (tupleOrInputType(stated)?.shape.length ?? 0) === 0
+          ) {
+            const proof = localProof(value.type.type, stated, widen);
+            if (proof === 'proven') {
+              // A tuple constructor still needs each position's type, e.g. ([], []).
+              if (typeof stated === 'object' && stated.kind === 'tuple')
+                tupleContext = stated;
+              stated = undefined;
+            } else if (proof === 'open') {
+              toProve = stated;
+              stated = undefined;
+            }
+            if (stated === undefined) typeName = 'unknown';
+          }
+          const scalarLocal = stated === undefined;
           // A declared list of tuples can grow and replace elements. Keep
           // the tuple mark and width when the element is a transparent alias.
           const layout =
@@ -9220,68 +9329,49 @@ function lowerOnce(
             rebuilt && layout !== undefined
               ? tupleOrInputType(layout)
               : undefined;
-          // A local of an array type: an array of those cells, which a write
-          // replaces with another (`assign()`).
-          if (
-            !scalarLocal &&
-            arrayCells(ce.type(typeName).type) !== undefined
-          ) {
-            const cells = arrays.cellsOf(s, ce.type(typeName).type)!;
-            const v = cx.value(value)!;
-            if (!sameArrayCells(type(v).array, cells))
-              decline(
-                s,
-                `a value of type \`${typeToString(type(v))}\` for a local declared \`${typeName}\``,
-                typeMismatch(
-                  typeName,
-                  typeToString(type(v), tuples.get(v) ?? -1)
-                )
-              );
-            bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
-            return;
-          }
-          // A local of a named tuple type, a declared record type
-          // (`let out: Figure = fig`) or a dictionary type (`let o:
-          // dictionary = x`; CE-2580): a record, as a local of no stated
-          // type that holds one (`bindLocal()`; CE-1919). Its value proves
-          // the stated type.
+          // Records, lists that are never written and scalar unions can
+          // bind the initializer directly once it proves the stated type.
+          // A writable union also keeps its sum type for later assignments.
+          const recordLocal =
+            record && listType === undefined && wholeType === undefined;
           if (
             stated !== undefined &&
-            listType === undefined &&
-            wholeType === undefined &&
-            (tupleBody(stated) !== undefined ||
-              isDeclaredRecordType(stated) ||
-              isDictionaryType(stated))
+            (recordLocal || (!written && list) || sum !== undefined)
           ) {
-            if (!isSubtype(value.type.type, stated))
-              decline(
-                s,
-                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
-                typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
-              );
-            const v = cx.value(value, true, stated)!;
-            if (type(v).lane !== 'record')
+            const proof = localProof(value.type.type, stated);
+            if (proof !== 'proven') {
+              if (proof === 'incompatible')
+                decline(
+                  s,
+                  `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
+                  typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
+                );
+              toProve = stated;
+            }
+            // Empty lists take the lane of their position in the declared type.
+            const v = recordLocal
+              ? cx.value(value, true, stated)!
+              : list
+                ? wholeRows(value, stated)
+                : cx.value(moved(value))!;
+            if (recordLocal && type(v).lane !== 'record')
               decline(
                 s,
                 `a value of \`${typeToString(type(v))}\` for a local declared \`${typeName}\`, not a record`
               );
-            bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
-            return;
-          }
-          // A local of a list type that no later statement writes
-          // (`let b: list<real> = [1]`): a local of no stated type, whose
-          // value proves the stated type (CE-1922). A `List()` in the value
-          // has the lane of its place in the stated type (CE-1918).
-          if (stated !== undefined && !written && isSubtype(stated, 'list')) {
-            if (!isSubtype(value.type.type, stated))
+            proveStated(v);
+            if (sum !== undefined && !isSubType(type(v), sum))
               decline(
                 s,
-                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
-                typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
+                `a value of \`${typeToString(type(v), tuples.get(v) ?? -1)}\` for a local declared \`${typeName}\``
               );
-            const v = wholeRows(value, stated);
-            bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
-            return;
+            if (sum === undefined || !written) {
+              bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
+              return;
+            }
+            if (isSymbol(constant, 'True')) decline(s, 'a write to a constant');
+            frame.names.set(name.symbol, { v, role: 'local', sum });
+            return void (result = undefined);
           }
           // A list local of pairs or of records (`let pairs = []`, then
           // `pairs = [...pairs, (k, v)]`; CE-1925): a list whose elements
@@ -9301,36 +9391,6 @@ function lowerOnce(
               known: true,
             });
             return void (result = v);
-          }
-          // A local declared with a union of scalar types (`let v: real |
-          // string = 0`; CE-2563): its value is a value of an arm or of
-          // the sum. One that no statement writes is a local of no stated
-          // type, whose value proves the stated type; one that a statement
-          // writes holds a value of the sum of its type (`Binding.sum`).
-          const sum =
-            sums && stated !== undefined
-              ? declaredSum(stated, 'scalar')
-              : undefined;
-          if (sum !== undefined) {
-            if (!isSubtype(value.type.type, stated!))
-              decline(
-                s,
-                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
-                typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
-              );
-            const v = cx.value(moved(value))!;
-            if (!isSubType(type(v), sum))
-              decline(
-                s,
-                `a value of \`${typeToString(type(v), tuples.get(v) ?? -1)}\` for a local declared \`${typeName}\``
-              );
-            if (!written) {
-              bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
-              return;
-            }
-            if (isSymbol(constant, 'True')) decline(s, 'a write to a constant');
-            frame.names.set(name.symbol, { v, role: 'local', sum });
-            return void (result = undefined);
           }
           // An explicit empty table has no row from which to infer the
           // cell type. Keep an unannotated [] on its usual flat lane.
@@ -9384,6 +9444,7 @@ function lowerOnce(
               ? (tupleContext ?? value.type.type)
               : ce.type(typeName).type
           );
+          proveStated(v);
           // A whole replacement can change both dimensions. Do not
           // carry the initial width into the next iteration (CE-3244).
           if (
@@ -9922,7 +9983,7 @@ function lowerOnce(
         // A user function whose lowering began stays registered.
         if (
           !(error instanceof Decline) ||
-          error instanceof WidenList ||
+          error instanceof LowerAgain ||
           (!any && fns.begun() !== begun)
         )
           throw error;
@@ -10323,10 +10384,11 @@ function lowerOnce(
     rowsParams,
     root,
     heldParams: new Set<V>(),
+    realLane,
     leastValues: new Map<V, number>(),
     pointResults: new WeakSet(),
     integerExtrema: new Set<V>(),
-    handlerLists: new WeakSet(),
+    handlerTypes: new Map(),
     handled,
     appliedParams: new WeakMap(),
     realParams,
@@ -10429,7 +10491,14 @@ function lowerOnce(
     javascript,
     options.glsl === true && cx.wide !== 'complex'
   );
-  const fns = functionLowering(cx, lists, records, javascript, assumption);
+  const fns = functionLowering(
+    cx,
+    lists,
+    records,
+    javascript,
+    assumption,
+    lengths
+  );
   const { integral, numericDerivative, elementLeaves } = calculusLowering(
     cx,
     lists,
@@ -10511,6 +10580,7 @@ function lowerOnce(
    *  is thrown as it is. */
   const program = (f: () => V | V[]): Program => {
     const p = b.program(f);
+    checkDividends(p, remainders, realLane);
     fns.checkAssumed(root, p.functions);
     lists.checkSets(p);
     lists.checkGuards(p, (i) => effect(i) === 'effectful');

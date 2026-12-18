@@ -313,7 +313,7 @@ function nelderMead(f, x0: list, step, tol, maxIter = 400) -> outcome {
   let n = length(x0)
   let simplex =
     [x0, ...[x0 + step * [1 if j == i else 0 for j in 1..n] for i in 1..n]]
-  let values: list<number> = map(f, simplex) // workaround (CE-3350): the comparator of sort below is typed from an untyped list
+  let values = map(f, simplex)
   let k = 0
   while k < maxIter and max(values) - min(values) > tol {
     let order = sort(1..n + 1, (i, j) => values[i] < values[j])

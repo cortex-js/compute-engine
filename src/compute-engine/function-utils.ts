@@ -9069,10 +9069,11 @@ function applyFunctionValue(
  * Thrown by an application of a user-function literal that is re-entered —
  * an application of the same literal is already on the evaluation stack —
  * with an argument that contains a free symbol, when its value contains a
- * free symbol too, or when its body reaches the recursion limit. Caught by
- * the outermost application of that literal (`guardSymbolicRecursion`), or,
- * in a mutual recursion, of the literal that `symbolicRecursionTarget()`
- * gives, which then declines, so the whole application stays inert.
+ * free symbol too and is not one of its arguments or a part of one, or when
+ * its body reaches the recursion limit. Caught by the outermost application
+ * of that literal (`guardSymbolicRecursion`), or, in a mutual recursion, of
+ * the literal that `symbolicRecursionTarget()` gives, which then declines, so
+ * the whole application stays inert.
  *
  * A recursive definition is not unrolled symbolically: `R(i,x,y) :=
  * R(i-1,x,y) + 0.5·S(x,y,R(i-1,x,y))` with `x`, `y` free answers `R(3, x, y)`,
@@ -9083,18 +9084,20 @@ function applyFunctionValue(
  * of the re-entered application, not on its arguments alone: a recursion
  * that passes a free symbol on but whose values hold none (`h(n, s) = if n =
  * 0 then 1 else h(n - 1, s)` with `h(1, p)`, or a count of the elements of
- * a list of names) is unrolled, and gives a value. So `R(8, x, y)` descends
- * to its base case before it declines, and a recursion that branches and
- * carries a free symbol (`fib(n, s)`) runs every application: the
- * application memo keys on number arguments only. Ground arguments —
- * numbers, strings, booleans, constants with a value, collections and
- * dictionaries of those, closed function literals — never throw here: a
+ * a list of names) is unrolled, and gives a value. A value that is one of the
+ * arguments of the re-entered application, or a part of one
+ * (`isPartOfArgument()`), does not grow from level to level, so it is
+ * accepted too: `j(F, n) = if n = 0 then F else j(F, n - 1)` with `j(a, 1)`
+ * gives `a`. So `R(8, x, y)` descends to its base case, and declines one
+ * level above it, where the value is larger than the arguments. A recursion
+ * that branches and carries a free symbol (`fib(n, s)`) runs every
+ * application: the application memo keys on number arguments only. Ground
+ * arguments — numbers, strings, booleans, constants with a value, collections
+ * and dictionaries of those, closed function literals — never throw here: a
  * recursive scanner over a literal list, or a string-building recursion,
  * recurses as before, and the pure-application memo makes the number-literal
  * route linear. The check is dynamic rather than a scan of the body for its
  * own name, so mutual recursion (`f` → `g` → `f`) is caught the same way.
- * The ruling and its measurements: `ROADMAP.md`, "Symbolic evaluation of a
- * recursive user function: not unrolled".
  *
  * Two boundaries. A `hold`/`bind` operator whose bound-variable reduction
  * substitutes into the body and applies the result
@@ -9571,6 +9574,41 @@ function containsFreeSymbol(
   }
   byShadowing.set(key, result);
   return result;
+}
+
+/**
+ * Is `value` one of the arguments `args` of an application, or a part of one:
+ * an operand or a dictionary value, at any depth? The comparison is
+ * structural (`isSame()`), so a symbol that a binder of the argument binds is
+ * not the free symbol of the same name.
+ *
+ * An argument of a `hold` parameter is compared as written, because a second
+ * evaluation would repeat its effects: the value `2x` is not a part of the
+ * held argument `x + x`.
+ *
+ * Two expressions that are `isSame()` have the same hash, and a node keeps
+ * its hash, so only a node with the hash of `value` is compared. A node that
+ * the arguments share is visited once.
+ */
+function isPartOfArgument(
+  value: Expression,
+  args: ReadonlyArray<Expression>
+): boolean {
+  const hash = value.hash;
+  const visited = new Set<Expression>();
+  const pending = [...args];
+  while (pending.length > 0) {
+    const part = pending.pop()!;
+    if (part.hash === hash && part.isSame(value)) return true;
+    const isDict = isDictionary(part);
+    // Written-out data holds no symbol (see `containsFreeSymbol()`), and
+    // `value` holds one.
+    if (!isDict && (!isFunction(part) || part._isLiteralData())) continue;
+    if (visited.has(part)) continue;
+    visited.add(part);
+    for (const x of isDict ? part.values : part.ops) pending.push(x);
+  }
+  return false;
 }
 
 /**
@@ -12912,15 +12950,16 @@ function makeLambda(
 
     // A recursive definition is not unrolled symbolically: a re-entrant
     // application with an argument that contains a free symbol, whose value
-    // contains a free symbol too, abandons the outermost application of
-    // this literal, which stays inert (see `SymbolicRecursion`; the value
-    // is tested in `conclude`). Ground arguments never abandon anything. An
-    // application is re-entrant when an application of this literal is
-    // still in its synchronous part (`activeApplications`), or when it is
-    // inside an awaited application of this literal, whose body runs in
-    // later time slices (`insideAwaitedApplication`). Such an application
-    // that reaches the recursion limit, a recursion with no base case
-    // (`u(x) := u(x)` with `u(y)`), declines the same way: it gives no value.
+    // contains a free symbol too and is not a part of an argument, abandons
+    // the outermost application of this literal, which stays inert (see
+    // `SymbolicRecursion`; the value is tested in `conclude`). Ground
+    // arguments never abandon anything. An application is re-entrant when an
+    // application of this literal is still in its synchronous part
+    // (`activeApplications`), or when it is inside an awaited application of
+    // this literal, whose body runs in later time slices
+    // (`insideAwaitedApplication`). Such an application that reaches the
+    // recursion limit, a recursion with no base case (`u(x) := u(x)` with
+    // `u(y)`), declines the same way: it gives no value.
     const symbolicReentry =
       ((activeApplications.get(fnExpr.hash) ?? 0) > 1 ||
         insideAwaitedApplication(
@@ -13270,7 +13309,11 @@ function makeLambda(
         }
       }
       const value = bodyResultValue(result);
-      if (symbolicReentry && containsFreeSymbol(value))
+      if (
+        symbolicReentry &&
+        containsFreeSymbol(value) &&
+        !isPartOfArgument(value, evaluatedArgs)
+      )
         throw symbolicRecursion(ce._evalContextStack);
       return value;
     };

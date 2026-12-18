@@ -71,11 +71,7 @@ describe('CE-671: A PRODUCT WITH A FAILED CELL', () => {
   });
 
   test('a number times a matrix', async () => {
-    const expected = [
-      'List',
-      ['List', errorWithFrame(2), 2],
-      ['List', 4, 6],
-    ];
+    const expected = ['List', ['List', errorWithFrame(2), 2], ['List', 4, 6]];
     const r = await routes([
       'Multiply',
       2,
@@ -92,5 +88,77 @@ describe('CE-671: A PRODUCT WITH A FAILED CELL', () => {
     expect(r.evaluate).toEqual(expected);
     expect(r.N).toEqual(expected);
     expect(r.async).toEqual(expected);
+  });
+});
+
+// A cell that embeds an error (`If(0 < x, Error("bad"), 0)`) is not canonical,
+// because `.canonical` returns an invalid tree as it is.
+describe('CE-3382: A PRODUCT WITH A CELL THAT EMBEDS AN ERROR', () => {
+  const conditional = (value: any) => ['If', ['Less', 0, 'x'], value, 0];
+  const BAD = conditional(['Error', 'bad']);
+  let assertions: jest.SpyInstance;
+
+  beforeEach(() => {
+    assertions = jest.spyOn(console, 'assert').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    const failed = assertions.mock.calls.filter(([condition]) => !condition);
+    assertions.mockRestore();
+    expect(failed).toEqual([]);
+  });
+
+  test('the witness: a number times a list with a conditional', () => {
+    const ce = new ComputeEngine();
+    const values = [1, ['Error', 'bad']].map((v) =>
+      ce
+        .expr(['Multiply', 2, ['List', conditional(v), 1]] as any)
+        .evaluate()
+        .toString()
+    );
+    expect(values).toEqual(['[2If(0 < x, 1, 0),2]', '[Error("bad"),2]']);
+  });
+
+  test.each([
+    ['a matrix', ['Multiply', 2, ['List', ['List', BAD, 1], ['List', 1, 2]]]],
+    ['a sum as the scalar', ['Multiply', ['Add', 'x', 1], ['List', BAD, 1]]],
+    ['two vectors', ['Multiply', ['List', 3, 4], ['List', BAD, 1]]],
+    [
+      'two vectors with the same cell',
+      ['Multiply', ['List', BAD, 4], ['List', BAD, 1]],
+    ],
+    [
+      'two vectors with a quotient',
+      [
+        'Multiply',
+        ['List', ['Divide', BAD, 3], 4],
+        ['List', ['Divide', BAD, 3], 1],
+      ],
+    ],
+  ])('%s: the cell is the error on each route', async (_name, json: any) => {
+    const expr = new ComputeEngine().expr(json);
+    for (const value of [expr.evaluate(), expr.N(), await expr.evaluateAsync()])
+      expect(value.toString()).toMatch(/^\[+Error\("bad"\),/);
+  });
+
+  test('the error has the frames of the operators as written', () => {
+    const product = new ComputeEngine().expr([
+      'Multiply',
+      2,
+      ['List', ['Divide', BAD, 3], 1],
+    ] as any);
+    expect(product.evaluate().json).toEqual([
+      'List',
+      [
+        'Error',
+        'bad',
+        [
+          'ErrorTrace',
+          ['ErrorFrame', "'If'", 2],
+          ['ErrorFrame', "'Divide'", 1],
+          ['ErrorFrame', "'Multiply'", 2],
+        ],
+      ],
+      2,
+    ]);
   });
 });

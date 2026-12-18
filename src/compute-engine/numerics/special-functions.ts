@@ -591,20 +591,32 @@ export function lnAbsGamma(x: number): number {
  *
  *   `lnΓ(a) − lnΓ(b) = (b − ½)·ln(1 + d/b) + d·(ln a − 1) + S(a) − S(b)`
  *
- * where `S(x) = 1/(12x) − 1/(360x³) + 1/(1260x⁵)` is the Stirling correction.
- * The truncation error of `S` is below 1/(1680·x⁷), under 1e-17 for x ≥ 100.
- * `d` enters directly, never as the rounded difference `a − b`.
+ * where `S` is `stirlingCorrection`. `d` enters directly, never as the rounded
+ * difference `a − b`.
  */
 function lnGammaRatio(a: number, d: number): number {
   const b = a - d;
-  if (a >= 100 && b >= 100) {
-    const s = (x: number) => {
-      const x2 = x * x;
-      return (1 / 12 - (1 / 360 - 1 / (1260 * x2)) / x2) / x;
-    };
-    return (b - 0.5) * Math.log1p(d / b) + d * (Math.log(a) - 1) + s(a) - s(b);
-  }
+  if (a >= STIRLING_MIN && b >= STIRLING_MIN)
+    return (
+      (b - 0.5) * Math.log1p(d / b) +
+      d * (Math.log(a) - 1) +
+      stirlingCorrection(a) -
+      stirlingCorrection(b)
+    );
   return gammaln(a) - lnGammaSigned(b)[0];
+}
+
+/** The smallest argument of `stirlingCorrection`. */
+const STIRLING_MIN = 100;
+
+/**
+ * `S(x) = lnΓ(x) − [(x − ½)·ln x − x + ½·ln 2π]`, the Stirling correction, for
+ * `x ≥ STIRLING_MIN`: `1/(12x) − 1/(360x³) + 1/(1260x⁵)`. The truncation error
+ * is below 1/(1680·x⁷), under 1e-17.
+ */
+function stirlingCorrection(x: number): number {
+  const x2 = x * x;
+  return (1 / 12 - (1 / 360 - 1 / (1260 * x2)) / x2) / x;
 }
 
 /** `pochhammer()` multiplies the factors for an integer `k` with `|k|` up to
@@ -961,8 +973,10 @@ export function expIntegralE(n: number, x: number): number {
 //
 // Machine kernels follow Numerical Recipes (gammp/gammq/betacf): a power
 // series for the lower function when x < a+1, a Lentz continued fraction for
-// the upper function otherwise, sharing the exp(a·ln x − x − gammaln(a))
-// prefactor. The regularized beta uses the betacf continued fraction plus the
+// the upper function otherwise, sharing the prefactor x^a·e^{−x}/Γ(a)
+// (`gammaPrefactor`). Both need about √a terms near x = a, so past
+// `GAMMA_UNIFORM_MIN_ORDER` a uniform expansion of fixed length answers
+// instead. The regularized beta uses the betacf continued fraction plus the
 // symmetry I_x(a,b) = 1 − I_{1−x}(b,a) so the CF is evaluated in its
 // fast-converging half, except when that symmetric value is below
 // `BETA_SYMMETRIC_MIN`: there it has cancelled digits, and the direct fraction,
@@ -974,26 +988,125 @@ export function expIntegralE(n: number, x: number): number {
 /** Underflow floor for the machine Lentz continued fractions below. */
 const GAMMA_FPMIN = 1e-300;
 
+/**
+ * ln(1 + m) − m, which is ≤ 0, to a few ulps relative for m > −1. The caller
+ * gives 1 + m as `ratio`, which keeps its digits when m is next to −1.
+ *
+ * For |m| ≤ ½ the two terms nearly cancel. With r = m/(2 + m),
+ * ln(1 + m) = 2·artanh(r) and 2r − m = −r·m, so the value is
+ * r·(2·(r²/3 + r⁴/5 + …) − m), where |r| ≤ 1/3.
+ */
+function log1pMinus(m: number, ratio: number): number {
+  if (Math.abs(m) > 0.5) return Math.log(ratio) - m;
+  const r = m / (2 + m);
+  const r2 = r * r;
+  let sum = 0;
+  let power = r2;
+  for (let k = 3; k < 60; k += 2, power *= r2) {
+    const next = sum + power / k;
+    if (next === sum) break;
+    sum = next;
+  }
+  return r * (2 * sum - m);
+}
+
+/**
+ * The prefactor x^a·e^{−x}/Γ(a) of the regularized incomplete gamma, for
+ * a > 0 and x > 0.
+ *
+ * Near x = a, the three terms of a·ln x − x − ln Γ(a) are of the size of
+ * a·ln a and nearly cancel, so the form loses that many units of rounding
+ * (five digits at a = 10⁴). With ln Γ(a) from its Stirling formula and
+ * m = (x − a)/a, the large terms cancel exactly:
+ *   x^a·e^{−x}/Γ(a) = √(a/2π)·exp(a·(ln(1 + m) − m) − S(a)).
+ */
+function gammaPrefactor(a: number, x: number): number {
+  if (a < STIRLING_MIN) return Math.exp(a * Math.log(x) - x - gammaln(a));
+  return (
+    Math.sqrt(a / (2 * Math.PI)) *
+    Math.exp(a * log1pMinus((x - a) / a, x / a) - stirlingCorrection(a))
+  );
+}
+
 /** Lower regularized gamma P(a,x) via its power series (NR gser); valid for
- *  x < a+1, where the series converges fastest. Requires a > 0, x ≥ 0. */
+ *  0 < x < a+1, where the series converges fastest, and 0 < a <
+ *  `GAMMA_UNIFORM_MIN_ORDER`. It needs at most about 8.6·√a terms (2,700 at
+ *  that order), and is NaN if it does not converge in its cap. */
 function gammaPSeries(a: number, x: number): number {
-  if (x === 0) return 0;
   let ap = a;
   let del = 1 / a;
   let sum = del;
-  for (let n = 0; n < 1000; n++) {
+  for (let n = 0; n < GAMMA_CF_MAX_ITERATIONS; n++) {
     ap += 1;
     del *= x / ap;
     sum += del;
-    if (Math.abs(del) < Math.abs(sum) * 1e-16) break;
+    if (Math.abs(del) < Math.abs(sum) * 1e-16)
+      return sum * gammaPrefactor(a, x);
   }
-  return sum * Math.exp(a * Math.log(x) - x - gammaln(a));
+  return NaN;
 }
 
 /** Upper regularized gamma Q(a,x) via the Legendre continued fraction
  *  (`upperGammaCFValue`); valid for x ≥ a+1. a > 0, x > 0. */
 function gammaQContinuedFraction(a: number, x: number): number {
-  return Math.exp(a * Math.log(x) - x - gammaln(a)) * upperGammaCFValue(a, x);
+  return gammaPrefactor(a, x) * upperGammaCFValue(a, x);
+}
+
+/** From this order, `gammaUniform` gives P(a,x) and Q(a,x). */
+const GAMMA_UNIFORM_MIN_ORDER = 1e5;
+
+/** Past this value of a·η²/2 the smaller of P(a,x) and Q(a,x) is below the
+ *  smallest double (e^{−750} = 2e-326). */
+const GAMMA_UNIFORM_MAX_EXPONENT = 750;
+
+/** The Taylor coefficients in η of c₀, c₁ and c₂ in `gammaUniform`, from the
+ *  recurrence of DLMF 8.12.11 in rational arithmetic. */
+const GAMMA_UNIFORM_C0 = [
+  -1 / 3,
+  1 / 12,
+  -2 / 135,
+  1 / 864,
+  1 / 2835,
+  -139 / 777600,
+  1 / 25515,
+  -571 / 261273600,
+  -281 / 151559100,
+  163879 / 197522841600,
+];
+const GAMMA_UNIFORM_C1 = [-1 / 540, -1 / 288, 1 / 378, -77 / 77760, 1 / 4860];
+const GAMMA_UNIFORM_C2 = [25 / 6048, -139 / 51840, 1 / 1296];
+
+/**
+ * P(a,x) (`upper` false) or Q(a,x) (`upper` true) for
+ * a ≥ `GAMMA_UNIFORM_MIN_ORDER` and finite x > 0, from the uniform asymptotic
+ * expansion of N. M. Temme (DLMF 8.12.3, 8.12.4, 8.12.7):
+ *   Q = ½·erfc(η·√(a/2)) + R,   P = ½·erfc(−η·√(a/2)) − R,
+ *   R = e^{−a·η²/2}/√(2πa)·(c₀(η) + c₁(η)/a + c₂(η)/a² + …),
+ * where η²/2 = m − ln(1 + m), m = (x − a)/a, and η has the sign of m.
+ *
+ * Where a·η²/2 ≤ `GAMMA_UNIFORM_MAX_EXPONENT`, |η| ≤ 0.123, and the terms left
+ * out are below 1e-14 relative to R/e^{−a·η²/2}·√(2πa).
+ */
+function gammaUniform(a: number, x: number, upper: boolean): number {
+  const m = (x - a) / a;
+  const halfEta2 = -log1pMinus(m, x / a);
+  const exponent = a * halfEta2;
+  const above = m > 0;
+  if (exponent > GAMMA_UNIFORM_MAX_EXPONENT) return above === upper ? 0 : 1;
+  const eta = (above ? 1 : -1) * Math.sqrt(2 * halfEta2);
+  const t = (above ? 1 : -1) * Math.sqrt(exponent);
+  const series =
+    horner(GAMMA_UNIFORM_C0, eta) +
+    (horner(GAMMA_UNIFORM_C1, eta) + horner(GAMMA_UNIFORM_C2, eta) / a) / a;
+  const r = (Math.exp(-exponent) / Math.sqrt(2 * Math.PI * a)) * series;
+  return upper ? erfc(t) / 2 + r : erfc(-t) / 2 - r;
+}
+
+/** c[0] + c[1]·x + c[2]·x² + … */
+function horner(c: readonly number[], x: number): number {
+  let sum = 0;
+  for (let i = c.length - 1; i >= 0; i--) sum = sum * x + c[i];
+  return sum;
 }
 
 /** The smallest positive normal double. Below it a double has fewer than 53
@@ -1118,6 +1231,7 @@ export function gammaP(a: number, x: number): number {
   if (x === 0) return 0;
   // P(a, +∞) = 1. The continued fraction would form 0·∞ there.
   if (x === Infinity) return Number.isFinite(a) ? 1 : NaN;
+  if (a >= GAMMA_UNIFORM_MIN_ORDER) return gammaUniform(a, x, false);
   if (x < a + 1) return gammaPSeries(a, x);
   return 1 - gammaQContinuedFraction(a, x);
 }
@@ -1128,7 +1242,8 @@ export function gammaP(a: number, x: number): number {
  *
  * For a > 0 it is 1 − P(a,x), with the continued fraction used directly for
  * x ≥ a+1 so the tail keeps full relative precision, and `gammaQSmallOrder`
- * for a ≤ ½ and x < a+1, where 1 − P cancels.
+ * for a ≤ ½ and x < a+1, where 1 − P cancels. From
+ * a = `GAMMA_UNIFORM_MIN_ORDER`, `gammaUniform` answers.
  *
  * For a ≤ 0: Q(a,x) = 0 at a non-positive integer (1/Γ(a) = 0) for x > 0,
  * and NaN at x = 0 (∞/∞). At a negative non-integer a and x = 0 it is
@@ -1155,6 +1270,7 @@ export function gammaQ(a: number, x: number): number {
     return gammaQNegativeOrder(a, x);
   }
   if (x === 0) return 1;
+  if (a >= GAMMA_UNIFORM_MIN_ORDER) return gammaUniform(a, x, true);
   if (x < a + 1)
     return a <= GAMMA_Q_SMALL_ORDER
       ? gammaQSmallOrder(a, x)
@@ -1201,9 +1317,11 @@ function betaContinuedFraction(a: number, b: number, x: number): number {
 }
 
 /** Past x = (a+1)/(a+b+2) I_x(a, b) is 1 − I_{1−x}(b, a); below this value
- *  that difference has lost at least one digit, so I_x comes from its own
- *  fraction instead. */
-const BETA_SYMMETRIC_MIN = 0.5;
+ *  that difference has lost more than two digits, so I_x comes from its own
+ *  fraction instead. The bound is not higher because the fraction loses more
+ *  past the boundary at a large order: 4 to 5 digits at a = 10⁵, b = ½, and
+ *  6 at a = 10⁶, b = 0.1. */
+const BETA_SYMMETRIC_MIN = 0.01;
 
 /** The smallest value of 1 − I_{1−x}(b, a) kept when the direct fraction
  *  declines. The symmetric fraction and its prefactor carry about 4e-16
@@ -1213,6 +1331,51 @@ const BETA_SYMMETRIC_MIN = 0.5;
  *  fraction is too slow that close to 1, and the symmetric value is within
  *  1.6e-11 of mpmath there.) */
 const BETA_SYMMETRIC_FALLBACK_MIN = 1e-6;
+
+/**
+ * The prefactor x^a·(1 − x)^b/B(a, b) of the regularized incomplete beta, for
+ * a > 0, b > 0 and 0 < x < 1.
+ *
+ * The logarithms of the three Γ values and of the two powers are of the size
+ * of n·ln n, with n = a + b, and nearly cancel where x is near a/n. When a
+ * and b are both large, with each ln Γ from its Stirling formula and
+ * d = x·n − a, the large terms cancel exactly:
+ *   √(ab/(2πn))·exp(a·f(d/a) + b·f(−d/b) + S(n) − S(a) − S(b)),
+ * where f(m) = ln(1 + m) − m ≤ 0. `d` is formed from the exact sum a + b and
+ * the exact product x·n, because it is much smaller than them where x is
+ * near a/n, and their rounding would be a large relative error of it. When
+ * only one is large, ln Γ(n) − ln Γ of the large one
+ * comes from `lnGammaRatio`.
+ */
+function betaPrefactor(x: number, a: number, b: number): number {
+  const n = a + b;
+  if (a >= STIRLING_MIN && b >= STIRLING_MIN) {
+    const [nHi, nLo] = twoSum(a, b);
+    const [p, e] = twoProd(x, nHi);
+    // Past about 1e300 the split of `twoProd` overflows, and its error term
+    // is NaN.
+    const d = p - a + (Number.isNaN(e) ? 0 : e + x * nLo);
+    return (
+      Math.sqrt((a / n) * (b / (2 * Math.PI))) *
+      Math.exp(
+        a * log1pMinus(d / a, x * (n / a)) +
+          b * log1pMinus(-d / b, (1 - x) * (n / b)) +
+          stirlingCorrection(n) -
+          stirlingCorrection(a) -
+          stirlingCorrection(b)
+      )
+    );
+  }
+  const small = Math.min(a, b);
+  const large = Math.max(a, b);
+  const lnGammaQuotient =
+    large >= STIRLING_MIN
+      ? lnGammaRatio(n, small)
+      : gammaln(n) - gammaln(large);
+  return Math.exp(
+    lnGammaQuotient - gammaln(small) + a * Math.log(x) + b * Math.log1p(-x)
+  );
+}
 
 /**
  * Regularized incomplete beta I_x(a,b) (Mathematica's BetaRegularized[x,a,b]),
@@ -1226,13 +1389,7 @@ export function betaRegularized(x: number, a: number, b: number): number {
   if (x < 0 || x > 1) return betaRegularizedOutside(x, a, b);
   if (x === 0) return 0;
   if (x === 1) return 1;
-  const bt = Math.exp(
-    gammaln(a + b) -
-      gammaln(a) -
-      gammaln(b) +
-      a * Math.log(x) +
-      b * Math.log(1 - x)
-  );
+  const bt = betaPrefactor(x, a, b);
   if (x < (a + 1) / (a + b + 2))
     return (bt * betaContinuedFraction(a, b, x)) / a;
   const r = 1 - (bt * betaContinuedFraction(b, a, 1 - x)) / b;

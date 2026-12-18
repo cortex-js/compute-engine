@@ -27,6 +27,24 @@ const programs = readdirSync(DIR)
   .filter((name) => name.endsWith('.epsil'))
   .sort();
 
+/** The result of `run()`, and the number of `console.assert` calls that failed
+ * in it. A failed assertion prints a message and does not throw. */
+function withAssertionCount<T>(run: () => T): {
+  result: T;
+  failedAssertions: number;
+} {
+  let failedAssertions = 0;
+  const spy = jest.spyOn(console, 'assert').mockImplementation((condition) => {
+    if (!condition) failedAssertions += 1;
+  });
+  try {
+    const result = run();
+    return { result, failedAssertions };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 describeNightly('the Epsil application programs', () => {
   test('the directory is not empty', () => {
     expect(programs.length).toBeGreaterThan(0);
@@ -40,15 +58,37 @@ describeNightly('the Epsil application programs', () => {
       expect(expected).toMatch(/^"\d+ passed, 0 failed"$/);
 
       const ce = new ComputeEngine();
-      const result = executeEpsil(ce, source, {
-        url: name,
-        parseLatex: (latex) => ce.parse(latex).json,
-      });
+      const { result, failedAssertions } = withAssertionCount(() =>
+        executeEpsil(ce, source, {
+          url: name,
+          parseLatex: (latex) => ce.parse(latex).json,
+        })
+      );
+      expect(failedAssertions).toBe(0);
       const errors = result.diagnostics
         .filter((diagnostic) => diagnostic.severity === 'error')
         .map((diagnostic) => diagnostic.message);
       expect(errors).toEqual([]);
       expect(result.value.toString()).toBe(expected);
+    },
+    TIMEOUT
+  );
+
+  // A sum in this program holds `√12941·√26841`, which has no exact value
+  // (CE-3378).
+  test.each(['off', 'auto'] as const)(
+    'orbital-mechanics.epsil has no failed assertion with jit %s',
+    (jit) => {
+      const source = readFileSync(join(DIR, 'orbital-mechanics.epsil'), 'utf8');
+      const ce = new ComputeEngine();
+      if (jit === 'off') ce.jit = 'off';
+      const { result, failedAssertions } = withAssertionCount(() =>
+        executeEpsil(ce, source, {
+          parseLatex: (latex) => ce.parse(latex).json,
+        })
+      );
+      expect(failedAssertions).toBe(0);
+      expect(result.value.toString()).toBe('"56 passed, 0 failed"');
     },
     TIMEOUT
   );

@@ -388,6 +388,12 @@ export function mergeObjectDeps(deps: ObjectDeps | undefined): void {
  * one collector is opened per piece and the pieces are accumulated here. The
  * pieces belong to one cache entry, so the union is exactly the entry's
  * dependency set.
+ *
+ * A piece can be stamped at its end (`stampObjectDepsAtEnd()`). When a later
+ * piece reads the object at the version that the pieces before it read or
+ * left, the union has the version that the later piece left. When it reads
+ * another version, something else wrote the object between the two pieces:
+ * they were computed from two states, so the union is valid for none.
  */
 export function accumulateObjectDeps(
   into: ObjectDeps | undefined,
@@ -395,10 +401,20 @@ export function accumulateObjectDeps(
 ): ObjectDeps | undefined {
   if (more === undefined) return into;
   if (into === undefined) return more;
-  for (const [ref, version] of more) {
+  for (const [ref, version, end] of more) {
     const obj = ref.deref();
-    if (obj === undefined) into.push([ref, version]);
-    else addDep(into, obj, version);
+    if (obj === undefined) {
+      into.push([ref, version]);
+      continue;
+    }
+    const size = into.length;
+    const dep = addDep(into, obj, version);
+    if (end === undefined) continue;
+    if (into.length > size) dep[2] = end;
+    else if (dep[2] !== undefined) {
+      if (version === dep[1] || version === dep[2]) dep[2] = end;
+      else dep[1] = dep[2] = NaN;
+    }
   }
   return into;
 }
@@ -442,8 +458,12 @@ export function objectDepCollectorDepth(): number {
  * (`depIndexes`): each distinct name
  * that a computation reads is an object of its own (`binding-unit.ts`), and
  * a scan per read made the type of a product of 2 000 distinct symbols
- * quadratic. */
-function addDep(deps: ObjectDeps, obj: VersionedObject, version: number): void {
+ * quadratic. Returns the entry of `obj`. */
+function addDep(
+  deps: ObjectDeps,
+  obj: VersionedObject,
+  version: number
+): ObjectDep {
   // A set below the threshold has no index: the lookup is made only for a
   // large set, so a small set costs what it cost before the index.
   let index =
@@ -452,10 +472,11 @@ function addDep(deps: ObjectDeps, obj: VersionedObject, version: number): void {
     for (const dep of deps) {
       if (dep[0].deref() === obj) {
         if (version < dep[1] && obj._readAgainAtEnd !== true) dep[1] = version;
-        return;
+        return dep;
       }
     }
-    deps.push([obj._ref ?? new WeakRef(obj), version]);
+    const added: ObjectDep = [obj._ref ?? new WeakRef(obj), version];
+    deps.push(added);
     if (deps.length >= DEP_INDEX_THRESHOLD) {
       index = new WeakMap();
       for (const dep of deps) {
@@ -464,16 +485,17 @@ function addDep(deps: ObjectDeps, obj: VersionedObject, version: number): void {
       }
       depIndexes.set(deps, index);
     }
-    return;
+    return added;
   }
   const dep = index.get(obj);
   if (dep !== undefined) {
     if (version < dep[1] && obj._readAgainAtEnd !== true) dep[1] = version;
-    return;
+    return dep;
   }
   const added: ObjectDep = [obj._ref ?? new WeakRef(obj), version];
   deps.push(added);
   index.set(obj, added);
+  return added;
 }
 
 /** The size of a dependency set from which {@link addDep} keeps an index. */

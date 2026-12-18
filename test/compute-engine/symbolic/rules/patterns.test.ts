@@ -1046,6 +1046,133 @@ describe('RATIONAL PATTERN MATCHING', () => {
   });
 });
 
+// CE-3227: the canonical form of `x - y` is `Add(x, Negate(y))`
+describe('SUBTRACT PATTERN MATCHING', () => {
+  const matchDifference = (
+    latex: string,
+    pattern: ExpressionInput,
+    options?: PatternMatchOptions
+  ) => {
+    const ce = new ComputeEngine();
+    const result = ce
+      .parse(latex)
+      .match(ce.expr(pattern, { form: 'raw' }), options);
+    if (result === null) return null;
+    return Object.fromEntries(
+      Object.entries(result).map(([k, v]) => [k, v.canonical.toString()])
+    );
+  };
+  const AB: ExpressionInput = ['Subtract', '_a', '_b'];
+
+  test.each([
+    ['x-y', 'x', 'y'],
+    ['y-x', 'y', 'x'],
+    ['-y-z', '-y', 'z'],
+    ['x-3', 'x', '3'],
+    ['3-x', '3', 'x'],
+    ['x-2y', 'x', '2y'],
+    ['x-\\frac13', 'x', '1/3'],
+    ['x-i', 'x', 'i'],
+    ['x-(1+i)', 'x', '(1 + i)'],
+    ['x-\\frac1y', 'x', '1 / y'],
+    ['x-\\frac{y+1}{z}', 'x', '(y + 1) / z'],
+    ['x-\\frac{y-1}{z}', 'x', '(y - 1) / z'],
+    ['x-\\frac{1-y}{z}', 'x', '(1 - y) / z'],
+    ['x-\\frac{i}{2}', 'x', '1/2i'],
+    ['x-\\sqrt3 i', 'x', 'sqrt(3)i'],
+    ['x-\\sqrt3 iy', 'x', 'sqrt(3)i * y'],
+  ])('%s', (latex, a, b) => {
+    expect(matchDifference(latex, AB)).toEqual({ _a: a, _b: b });
+    expect(matchDifference(latex, AB, { useVariations: true })).toEqual({
+      _a: a,
+      _b: b,
+    });
+  });
+
+  test('a sum with no subtracted term, or with another number of terms', () => {
+    expect(matchDifference('x+y', AB)).toBeNull();
+    expect(matchDifference('x+y-z', AB)).toBeNull();
+    expect(matchDifference('x-y', ['Subtract', AB, '_c'])).toBeNull();
+  });
+
+  test('a chain is one sum', () => {
+    const xyz = { _a: 'x', _b: 'y', _c: 'z' };
+    expect(
+      matchDifference('x+y-z', ['Subtract', ['Add', '_a', '_b'], '_c'])
+    ).toEqual(xyz);
+    expect(matchDifference('x-y-z', ['Subtract', AB, '_c'])).toEqual(xyz);
+    expect(matchDifference('x-y+z', ['Add', AB, '_c'])).toEqual(xyz);
+    expect(
+      matchDifference('x-(y-z)', ['Subtract', '_a', ['Subtract', '_b', '_c']])
+    ).toEqual(xyz);
+  });
+
+  test('a literal term, a product and a sequence wildcard', () => {
+    expect(matchDifference('x-3', ['Subtract', '_a', 3])).toEqual({ _a: 'x' });
+    expect(matchDifference('x-4', ['Subtract', '_a', 3])).toBeNull();
+    expect(matchDifference('x+3', ['Subtract', '_a', -3])).toEqual({ _a: 'x' });
+    // The subtracted term is the first one of the canonical sum
+    expect(
+      matchDifference('z-\\frac{x}{y}', [
+        'Subtract',
+        '_a',
+        ['Divide', 'x', 'y'],
+      ])
+    ).toEqual({ _a: 'z' });
+    expect(
+      matchDifference('x-2y', ['Subtract', '_a', ['Multiply', 2, 'y']])
+    ).toEqual({ _a: 'x' });
+    expect(
+      matchDifference('x-2y', ['Subtract', '_a', ['Multiply', 2, '_b']])
+    ).toEqual({ _a: 'x', _b: 'y' });
+    expect(matchDifference('x+y-z', ['Subtract', '__a', '_b'])).toEqual({
+      __a: 'x + y',
+      _b: 'z',
+    });
+  });
+
+  test('a repeated wildcard', () => {
+    const pattern: ExpressionInput = [
+      'Subtract',
+      '_a',
+      ['Multiply', '_a', '_b'],
+    ];
+    expect(matchDifference('x-xy', pattern)).toEqual({ _a: 'x', _b: 'y' });
+    expect(matchDifference('z-xy', pattern)).toBeNull();
+    expect(
+      matchDifference('\\sin(\\frac{y-wz}{u})-\\frac{y-wz}{u}', [
+        'Subtract',
+        ['Sin', '_b'],
+        '_b',
+      ])
+    ).toEqual({ _b: '(-w * z + y) / u' });
+  });
+
+  test('a user function named Add in a numerator is not a sum', () => {
+    const ce = new ComputeEngine();
+    const pattern = ce.expr(AB, { form: 'raw' });
+    const x = ce.symbol('x');
+    ce.pushScope();
+    ce.declare('Add', {
+      signature: '(number, number) -> number',
+      evaluate: () => ce.One,
+    });
+    const call = ce.expr(['Add', ['Negate', 'y'], 1]);
+    ce.popScope();
+    const subject = x.add(call.div(ce.symbol('z')));
+    expect(subject.operator).toBe('Add');
+    expect(subject.match(pattern)).toBeNull();
+    // The user function is recognized by its binding, not by its absence
+    expect(ce.parse('x+\\frac{1-y}{z}').match(pattern)).not.toBeNull();
+  });
+
+  test('matchPermutations: false keeps the order of the canonical sum', () => {
+    const options = { matchPermutations: false };
+    expect(matchDifference('x-y', AB, options)).toEqual({ _a: 'x', _b: 'y' });
+    expect(matchDifference('y-x', AB, options)).toBeNull();
+  });
+});
+
 // Power pattern matching with canonicalized forms
 describe('POWER PATTERN MATCHING', () => {
   it('should match Power(x, -1) which becomes Divide(1, x)', () => {
@@ -1660,7 +1787,9 @@ describe('A product of matrices', () => {
 
   test('the matrices match in the written order only', () => {
     expect(captures(['Multiply', 'C', 'A'], ['Multiply', 'A', 'C'])).toBeNull();
-    expect(captures(['Multiply', 'C', 'A'], ['Multiply', 'C', 'A'])).toEqual({});
+    expect(captures(['Multiply', 'C', 'A'], ['Multiply', 'C', 'A'])).toEqual(
+      {}
+    );
     expect(
       captures(['Multiply', 'B', 'A', 'C'], ['Multiply', 'C', 'B', 'A'])
     ).toBeNull();
@@ -1690,7 +1819,9 @@ describe('A product of matrices', () => {
       _y: 'B',
       _z: 'C',
     });
-    expect(captures(['Multiply', 'A', 'B'], ['Multiply', '_x', 'A'])).toBeNull();
+    expect(
+      captures(['Multiply', 'A', 'B'], ['Multiply', '_x', 'A'])
+    ).toBeNull();
     expect(captures(['Multiply', 'A', 'B'], ['Multiply', 'A', '_x'])).toEqual({
       _x: 'B',
     });
@@ -1780,7 +1911,9 @@ describe('A product of matrices', () => {
     expect(captures(['Multiply', 's', 'A'], ['Multiply', 'A', '_k'])).toEqual({
       _k: 's',
     });
-    expect(captures(['Multiply', 's', 't'], ['Multiply', 't', 's'])).toEqual({});
+    expect(captures(['Multiply', 's', 't'], ['Multiply', 't', 's'])).toEqual(
+      {}
+    );
   });
 
   test('a rule of replace() for a product in another order does not apply', () => {

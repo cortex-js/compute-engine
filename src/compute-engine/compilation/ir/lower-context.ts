@@ -44,6 +44,7 @@ import type {
 } from './ir.js';
 import { scalarType, sumArm, sumOf } from './ir.js';
 import type { TrigPlan } from '../../numerics/oscillatory-quadrature.js';
+import type { RealLaneFacts } from './dividends.js';
 import type { OperatorRow } from './operators.js';
 import { STANDARD_LIBRARIES } from '../../library/library.js';
 import { isActivatedDefinition } from '../../boxed-expression/ambient-chain.js';
@@ -172,6 +173,15 @@ export class Decline extends Error {
   }
 }
 
+/** A decline that `lowerWide()` answers with another lowering of the whole
+ *  program, which knows what this one found. An attempt at one form of a
+ *  node (`trial()` of `lower.ts`) rethrows it. */
+export abstract class LowerAgain extends Decline {
+  constructor(d: Decline) {
+    super(d.node, d.cause, d.head, d.reason, d.expr);
+  }
+}
+
 /** The decline of a real written to an inferred integer scalar or a list local written in place whose
  *  integer lane comes from its value (`listWrite()` of `lower-assignments.ts`), or of
  *  reals written to a local that holds a list of lists of run-time length
@@ -181,13 +191,33 @@ export class Decline extends Error {
  *  widening that keeps the local in its space, marked `mixed` (a loop
  *  writes it with a `mixed` colour of the same space, CE-2292); without
  *  it, the local is held in OKLCh. */
-export class WidenList extends Decline {
+export class WidenList extends LowerAgain {
   constructor(
     d: Decline,
     readonly declaration: Expression,
     readonly marked = false
   ) {
-    super(d.node, d.cause, d.head, d.reason, d.expr);
+    super(d);
+  }
+}
+
+/** The constant length of the list result of each recursive user function
+ *  whose signature states none: by its binding, then by its `laneKey()`. */
+export type ResultLengths = ReadonlyMap<object, ReadonlyMap<string, number>>;
+
+/** The decline of a user function whose body is a list of the constant
+ *  length `length`, where its recursive call took the declared list of a
+ *  run-time length (`define()` of `lower-functions.ts`): `lower()` lowers
+ *  the program again with that length as the one of the result
+ *  (`ResultLengths`). `key` and `lane` name the function. */
+export class SettleLength extends LowerAgain {
+  constructor(
+    d: Decline,
+    readonly key: object,
+    readonly lane: string,
+    readonly length: number
+  ) {
+    super(d);
   }
 }
 
@@ -433,17 +463,68 @@ export function hasOwnLowering(
   return def.compile !== standard?.compile;
 }
 
+/** The type of `x` where each parameter whose definition is in `parameters`
+ *  has the type given there: of `n < 3` with `n` a `real`, `boolean`. A
+ *  node is built again with a symbol of that type in place of the
+ *  parameter; its other names keep their definitions. The static type of
+ *  `x` when `x` reads no such parameter, when the name of one has another
+ *  definition too (a callback in `x` binds the name again), or when the
+ *  type found is not a subtype of the static type. */
+export function typeGivenParameters(
+  x: Expression,
+  parameters: ReadonlyMap<object, Type>
+): Type {
+  const own = x.type.type;
+  if (parameters.size === 0) return own;
+  if (isSymbol(x))
+    return (x.valueDefinition && parameters.get(x.valueDefinition)) ?? own;
+
+  const given = new Map<string, Type>();
+  const others = new Set<string>();
+  const seen = new Set<Expression>();
+  const visit = (y: Expression): void => {
+    if (seen.has(y)) return;
+    seen.add(y);
+    if (isSymbol(y)) {
+      const t = y.valueDefinition && parameters.get(y.valueDefinition);
+      if (t === undefined || (given.get(y.symbol) ?? t) !== t)
+        others.add(y.symbol);
+      else given.set(y.symbol, t);
+    } else if (isFunction(y)) y.ops.forEach(visit);
+    else if (isDictionary(y)) y.values.forEach(visit);
+  };
+  visit(x);
+  const names = [...given.keys()];
+  if (names.length === 0 || names.some((name) => others.has(name))) return own;
+
+  try {
+    const ce = x.engine as unknown as IComputeEngine;
+    const symbols = ce._inScope(ce.createScope(Object.fromEntries(given)), () =>
+      Object.fromEntries(names.map((name) => [name, ce.symbol(name)]))
+    );
+    // A question about a type infers no type for the other names of `x`.
+    const t = ce._resolveOnly(() => x.subs(symbols).type.type);
+    return isUntyped(own) || isSubtype(t, own) ? t : own;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'CancellationError')
+      throw error;
+    return own;
+  }
+}
+
 /** The answer of the host's `compile` handler of `e` (`hasOwnLowering()`)
  *  on the target `language`: `undefined` when it defers, the expression it
  *  returns, or the cause of a decline (text, a call of the `compile`
  *  callback, a throw). The callback gives `'0'`, so that a handler that
  *  builds code text from its operands' code declines and does not see
- *  their code. `callType`: the type of a node that the lowering knows
- *  better than its static type (`answeredCallType` of
- *  `lower-functions.ts`). README, "Selecting the pipeline". */
+ *  their code. `parameters`: the types of `Lowering.handlerTypes`, which
+ *  `typeOf` reads for a parameter and for a node over it. `callType`: the
+ *  type of a node that the lowering knows better than its static type
+ *  (`answeredCallType` of `lower-functions.ts`). README, "Selecting the
+ *  pipeline". */
 export function handlerAnswer(
   e: Fn,
-  lists: WeakSet<object>,
+  parameters: ReadonlyMap<object, Type>,
   language: string,
   callType?: (x: Fn) => Type | undefined
 ): Expression | string | undefined {
@@ -455,9 +536,8 @@ export function handlerAnswer(
     const r: unknown = handler(e.ops, () => ((asked = true), '0'), {
       language,
       typeOf: (x) =>
-        isSymbol(x) && x.valueDefinition && lists.has(x.valueDefinition)
-          ? { kind: 'list', elements: 'number' }
-          : ((isFunction(x) ? callType?.(x) : undefined) ?? x.type.type),
+        (isFunction(x) ? callType?.(x) : undefined) ??
+        typeGivenParameters(x, parameters),
     });
     if (!asked && (r == null || r === '')) return undefined;
     return !asked && isExpression(r) ? r : own;
@@ -747,6 +827,8 @@ export type Lowering = {
    *  for that type, `x is T` of it is decided by that IR type (CE-1652,
    *  step 4b). */
   readonly heldParams: Set<V>;
+  /** What tells an integer on the lane `real` from a real (`dividends.ts`). */
+  readonly realLane: RealLaneFacts;
   /** The lower bound that the declared type of an integer parameter states
    *  (`n: integer<1..>`). */
   readonly leastValues: Map<V, number>;
@@ -757,9 +839,11 @@ export type Lowering = {
   readonly pointResults: WeakSet<object>;
   /** A minimum or maximum of integers, possibly NaN on an empty list. */
   readonly integerExtrema: Set<V>;
-  /** Proven numeric list parameters in a fresh copy of a function
-   *  (`asAny()`), by definition, for a host's `compile` handler. */
-  readonly handlerLists: WeakSet<object>;
+  /** The type that the argument proves for a parameter in a fresh copy of a
+   *  function (`asAny()`, `retypeApplied()`), by the definition of the
+   *  parameter, for a host's `compile` handler: `list<number>`, or the type
+   *  of a scalar. */
+  readonly handlerTypes: Map<object, Type>;
   /** The answer of the host's `compile` handler for the node `e`
    *  (`handlerAnswer()`), asked once per node: `undefined` when there is no
    *  such handler or it defers, the expression that it returns, or the

@@ -8,6 +8,10 @@
  * the outermost application only when its VALUE holds a free symbol too.
  * Before, the free symbol in the argument was enough, so `h(1, p)` below
  * stayed `h(1, p)`, although its value `1` holds no symbol.
+ *
+ * A value that is one of the arguments of that inner application, or a part
+ * of one, is accepted also when it holds a free symbol (CE-3162, user
+ * decision of 2026-12-16): it does not grow from level to level.
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil';
@@ -41,10 +45,52 @@ describe('a recursion that passes a free symbol on', () => {
     ],
     [
       'an independent recursion that declines inside it',
-      // `r(1, p)` declines alone: the recursion of `r` is not part of the
-      // one of `h`, which counts the list `[r(1, p)]`.
-      'function r(n, s) { if n == 0 { s } else { r(n - 1, s) } }\nfunction h(n, s) { if n == 0 { length([r(1, s)]) } else { h(n - 1, s) } }\nh(1, p)',
+      // `r(2, p)` declines alone: the recursion of `r` is not part of the
+      // one of `h`, which counts the list `[r(2, p)]`.
+      'function r(n, s) { if n == 0 { s } else { s + r(n - 1, s) } }\nfunction h(n, s) { if n == 0 { length([r(2, s)]) } else { h(n - 1, s) } }\nh(1, p)',
       '1',
+    ],
+    // CE-3162: the value is an argument of the inner application, or a part
+    // of one. The first two programs are the witnesses of the issue.
+    [
+      'a formula passed on unchanged',
+      'function dv(w, n) { if n == 0 { w } else { dv(w, n - 1) } }\n(dv(x^3, 1), dv(5, 1), dv(x^3, 0))',
+      '(x^3, 5, x^3)',
+    ],
+    [
+      'a name that is the value of the base case',
+      'function j(F, n) { if n == 0 { F } else { j(F, n - 1) } }\nj(a, 1)',
+      'a',
+    ],
+    [
+      'a formula passed on through several levels',
+      'function j(F, n) { if n == 0 { F } else { j(F, n - 1) } }\nj(x^3 / 3 + sin(x), 5)',
+      '1/3 * x^3 + sin(x)',
+    ],
+    [
+      'a name of the argument list, the second argument',
+      'function f(n, s) { if n == 0 { s } else { f(n - 1, s) } }\nf(1, p)',
+      'p',
+    ],
+    [
+      'an element of a list',
+      'function lastOf(ps) { if length(ps) == 1 { first(ps) } else { lastOf(rest(ps)) } }\nlastOf([p, q + 1, r^2])',
+      'r^2',
+    ],
+    [
+      'a value of a dictionary',
+      'function m(F, n) { if n == 0 { F.b } else { m(F, n - 1) } }\nm({a: p, b: q + 1}, 2)',
+      'q + 1',
+    ],
+    [
+      'a formula in a mutual recursion',
+      'function ev(n, s) { if n == 0 { s } else { od(n - 1, s) } }\nfunction od(n, s) { if n == 0 { 0 } else { ev(n - 1, s) } }\nev(4, p / 3)',
+      '1/3 * p',
+    ],
+    [
+      'a formula that grows once, at the outermost application',
+      'function acc(n, s) { if n == 0 { s } else { acc(n - 1, s^2 + x) } }\nacc(1, p)',
+      'p^2 + x',
     ],
   ])('%s gives a value', (_, src, expected) => {
     expect(run(src)).toBe(expected);
@@ -52,9 +98,14 @@ describe('a recursion that passes a free symbol on', () => {
 
   test.each([
     [
-      'a value that holds the name',
-      'function f(n, s) { if n == 0 { s } else { f(n - 1, s) } }\nf(1, p)',
-      'f(1, p)',
+      'a value that holds the name and is not a part of an argument',
+      'function f(n, s) { if n == 0 { s } else { s + f(n - 1, s) } }\nf(2, p)',
+      'f(2, p)',
+    ],
+    [
+      'an argument that grows at each level',
+      'function acc(n, s) { if n == 0 { s } else { acc(n - 1, s^2 + x) } }\nacc(20, p)',
+      'acc(20, p)',
     ],
     [
       'a value that grows at each level',
@@ -83,6 +134,51 @@ describe('a recursion that passes a free symbol on', () => {
     ).toBe('x');
   });
 
+  test('a numeric request', () => {
+    expect(
+      run(
+        'function j(F, n) { if n == 0 { F } else { j(F, n - 1) } }\nN(j(x / 3, 3))'
+      )
+    ).toMatch(/^0\.3{10,} \* x$/);
+    expect(
+      run(
+        'function ev(n, s) { if n == 0 { s } else { od(n - 1, s) } }\nfunction od(n, s) { if n == 0 { 0 } else { ev(n - 1, s) } }\nN(ev(4, x / 3))'
+      )
+    ).toMatch(/^0\.3{10,} \* x$/);
+  });
+
+  test('an argument that shares its parts is searched once for each part', () => {
+    // Each level of the tower holds the previous one twice: 60 levels are
+    // 2^60 paths and about 120 distinct nodes.
+    const ce = new ComputeEngine();
+    ce.assign(
+      'k',
+      ce.box([
+        'Function',
+        ['If', ['Equal', 'n', 0], ['First', 's'], ['k', 0, 's']],
+        'n',
+        's',
+      ])
+    );
+    let tower = ce.box(['List', 'p']);
+    for (let i = 0; i < 60; i++) tower = ce.function('List', [tower, tower]);
+    const arg = ce.function('List', [ce.symbol('q'), tower]);
+    expect(ce.function('k', [1, arg]).evaluate().toString()).toBe('q');
+  });
+
+  test('the hash of a dictionary that shares its parts is computed once for each part', () => {
+    // As above, with 2^40 paths. The search reads the hash of each part.
+    const ce = new ComputeEngine();
+    let tower = ce.box(['Dictionary', ['KeyValuePair', "'a'", 'p']]);
+    for (let i = 0; i < 40; i++)
+      tower = ce.function('Dictionary', [
+        ce.function('KeyValuePair', [ce.string('a'), tower]),
+        ce.function('KeyValuePair', [ce.string('b'), tower]),
+      ]);
+    expect(tower.operator).toBe('Dictionary');
+    expect(Number.isInteger(tower.hash)).toBe(true);
+  });
+
   test('the asynchronous route', async () => {
     const ce = new ComputeEngine();
     ce.assign(
@@ -104,8 +200,24 @@ describe('a recursion that passes a free symbol on', () => {
       ])
     );
     expect((await ce.box(['h', 2, 'p']).evaluateAsync()).toString()).toBe('1');
-    expect((await ce.box(['k', 2, 'p']).evaluateAsync()).toString()).toBe(
-      'k(2, p)'
+    expect((await ce.box(['k', 2, 'p']).evaluateAsync()).toString()).toBe('p');
+    // The value of the inner application is not a part of its arguments.
+    ce.assign(
+      'v',
+      ce.box([
+        'Function',
+        [
+          'If',
+          ['Equal', 'n', 0],
+          's',
+          ['Add', 's', ['v', ['Subtract', 'n', 1], 's']],
+        ],
+        'n',
+        's',
+      ])
+    );
+    expect((await ce.box(['v', 2, 'p']).evaluateAsync()).toString()).toBe(
+      'v(2, p)'
     );
     // A recursion with no base case declines at the recursion limit.
     ce.assign('u', ce.box(['Function', ['u', ['Add', 'n', 1], 's'], 'n', 's']));

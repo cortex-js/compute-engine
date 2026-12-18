@@ -137,3 +137,45 @@ describe('BetaRegularized keeps the symmetric value where the direct fraction de
     expect(betaRegularized(x, a, b)).toBeNaN();
   });
 });
+
+// CE-3396: the prefactor x^a·(1 − x)^b/B(a, b) came from five large logarithms
+// that nearly cancel at large parameters, which lost about five digits. The
+// table has both parameters from 100 (Stirling forms), and one below it.
+// [x, a, b, I], mpmath at 60 digits at the double operands.
+const largeParameters: [x: number, a: number, b: number, value: number][] = [
+  [0.5, 50000, 50001, 0.5012615631070984],
+  [0.5, 500, 501, 0.5126125090891804],
+  [0.5, 100.5, 120.5, 0.911301972286727],
+  [0.25, 1000, 3100, 0.8186653284690983],
+  [0.3, 20000, 47000, 0.8008274758220726],
+  [0.001, 120, 100000, 0.02896911000919047],
+  [1e-5, 0.5, 100000, 0.8427013118385188],
+  [0.99999, 50000, 0.5, 0.317310507857966],
+  [0.9995, 10000, 2, 0.0403771621328763],
+  [0.999999450001155, 1e6, 0.1, 0.0530391187109704],
+  [0.95, 50000, 2000, 1.569417592689107e-36],
+  [0.5, 500000, 500001, 0.5003989421806658],
+];
+
+describe('BetaRegularized of large parameters', () => {
+  test.each(largeParameters)('I_%p(%p, %p) (machine kernel)', (x, a, b, v) => {
+    expect(relErr(betaRegularized(x, a, b), v)).toBeLessThan(2e-12);
+  });
+
+  test('the witness of CE-3396 at machine precision', () => {
+    const v = machine
+      .box(['BetaRegularized', ['Rational', 1, 2], 50000, 50001])
+      .N().re;
+    expect(relErr(v, 0.501261563107098369943)).toBeLessThan(1e-13);
+  });
+
+  test('the compiled CDF of a binomial distribution of 100,000 trials', () => {
+    const cdf = compile(
+      machine.box(['CDF', ['BinomialDistribution', 100000, 0.5], 'k'])
+    );
+    expect(cdf.success).toBe(true);
+    expect(
+      relErr(cdf.run!({ k: 50000 }) as number, 0.5012615631070984)
+    ).toBeLessThan(1e-13);
+  });
+});

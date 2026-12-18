@@ -33,7 +33,9 @@
  * library, latex, epsil, types) of every source file that the issue body
  * names: a path such as `latex-syntax/dictionary/foo.ts`, or a bare file name
  * such as `arithmetic-mul-div.ts`, looked up in `src/` (it gives the area of
- * every file with that name). An issue that names no source file of an area
+ * every file with that name). A directory of `src/` that §9 does not list
+ * (`document-preparation`, `polynomial`) is an area of its own, named by the
+ * directory. An issue that names no source file of an area
  * is `unassigned`: its session can change any file, so it starts only when no
  * batch session runs, and no other session starts while it runs. The queue
  * order still decides, but an `unassigned` item can wait until the items
@@ -263,6 +265,15 @@ const oneAtATime = values['one-at-a-time'];
 const concurrency = Number(values.concurrency);
 const timeoutMs = Number(values['timeout-min']) * 60_000;
 const queueFile = JSON.parse(readFileSync(values.queue, 'utf8'));
+// The six work areas of docs/COMPUTE-ENGINE-BOX-SPECIFICS.md §9.
+const TABLE_AREAS = [
+  'compilation',
+  'evaluation',
+  'library',
+  'latex',
+  'epsil',
+  'types',
+];
 /**
  * The work area of a source path (relative to the repo), from the table of
  * docs/COMPUTE-ENGINE-BOX-SPECIFICS.md §9, or undefined for a path outside
@@ -291,8 +302,24 @@ function areaOfPath(path) {
   return undefined;
 }
 
-// The areas of each bare file name of `src/`: the area of every file with that
-// name, so that a name shared by files in two areas counts for both.
+/**
+ * The work area of a tracked file of `src/`: its area in the table of §9, or,
+ * for a file in a directory that the table does not list, the name of that
+ * directory below `src/compute-engine/` or below `src/`
+ * (`document-preparation`, `polynomial`, `cli`). Such a directory is an area
+ * of its own: no session of one of the six areas changes it most. A file
+ * directly in `src/` that the table does not list is in no area.
+ */
+function areaOfFile(file) {
+  return (
+    areaOfPath(file) ?? /^src\/(?:compute-engine\/)?([^/]+)\//.exec(file)?.[1]
+  );
+}
+
+// The area of each tracked file of `src/` that has one, and the areas of each
+// bare file name: the area of every file with that name, so that a name shared
+// by files in two areas counts for both.
+const areaOfTracked = new Map();
 const areasOfBasename = new Map();
 for (const file of execFileSync('git', ['ls-files', 'src'], {
   cwd: repo,
@@ -300,8 +327,9 @@ for (const file of execFileSync('git', ['ls-files', 'src'], {
 })
   .trim()
   .split('\n')) {
-  const area = areaOfPath(file);
+  const area = areaOfFile(file);
   if (!area) continue;
+  areaOfTracked.set(file, area);
   const name = basename(file);
   if (!areasOfBasename.has(name)) areasOfBasename.set(name, new Set());
   areasOfBasename.get(name).add(area);
@@ -309,24 +337,45 @@ for (const file of execFileSync('git', ['ls-files', 'src'], {
 
 /**
  * The work areas of one `.ts` reference in an issue body (empty when it is in
- * no area). A reference with directories is decided by its directories alone:
- * from its first `src/` when it has one, else as a path below
- * `src/compute-engine/` or below `src/`. A test path (`test/...`) is in no
- * area. A bare file name gives the area of every file of `src/` with that
- * name.
+ * no area). A reference with directories is decided by its directories: from
+ * its first `src/` when it has one, else as a path below `src/compute-engine/`
+ * or below `src/`, else as the end of the path of a tracked file
+ * (`ir/lower.ts` is `src/compute-engine/compilation/ir/lower.ts`), which gives
+ * the area of every file that ends so. A test path (`test/...`, `tests/...`)
+ * is in no area. A bare file name gives the area of every file of `src/` with
+ * that name. When files of the six areas of §9 and files of other directories
+ * match one reference, the six areas alone count: `collections.ts` is the
+ * file of `library/`, not the one of `interval/`.
  */
 function areasOfReference(reference, name) {
-  if (!reference.includes('/')) return [...(areasOfBasename.get(name) ?? [])];
+  if (!reference.includes('/'))
+    return tableAreasFirst(areasOfBasename.get(name) ?? []);
   const path = reference.replace(/^(\.{1,2}\/)+/, '');
   const src = path.indexOf('src/');
+  if (src >= 0) {
+    const file = path.slice(src);
+    const area = areaOfTracked.get(file) ?? areaOfPath(file);
+    return area ? [area] : [];
+  }
+  if (/^tests?\//.test(path)) return [];
   const area =
-    src >= 0
-      ? areaOfPath(path.slice(src))
-      : /^test\//.test(path)
-        ? undefined
-        : (areaOfPath(`src/compute-engine/${path}`) ??
-          areaOfPath(`src/${path}`));
-  return area ? [area] : [];
+    areaOfTracked.get(`src/compute-engine/${path}`) ??
+    areaOfTracked.get(`src/${path}`) ??
+    areaOfPath(`src/compute-engine/${path}`) ??
+    areaOfPath(`src/${path}`);
+  if (area) return [area];
+  const areas = new Set();
+  for (const [file, a] of areaOfTracked)
+    if (file.endsWith(`/${path}`)) areas.add(a);
+  return tableAreasFirst(areas);
+}
+
+/** The areas of `areas` that are in the table of §9, or all of them when none
+ *  is. */
+function tableAreasFirst(areas) {
+  const all = [...areas];
+  const listed = all.filter((a) => TABLE_AREAS.includes(a));
+  return listed.length > 0 ? listed : all;
 }
 
 /**

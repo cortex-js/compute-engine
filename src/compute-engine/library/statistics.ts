@@ -2061,7 +2061,10 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'FindFit(data, model, params, vars): fit `model` (an expression in ' +
         '`vars` and the parameters) to `data`, a list of (x…, y) tuples or a ' +
         'plain list of y values. Each parameter spec is a bare symbol, ' +
-        '(a, a0), or (a, a0, lo, hi) with box constraints. Returns a record ' +
+        '(a, a0), or (a, a0, lo, hi) with box constraints. A model given as ' +
+        'a bare name supplies its value; use `Evaluate(M)` for a stored ' +
+        'model inside a larger expression or a list, and `Evaluate(ps)` ' +
+        'for stored parameters or variables. Returns a record ' +
         '{parameters, converged, residualNorm, iterations, standardErrors, ' +
         'covariance, rSquared}. `covariance` is the covariance matrix of the ' +
         'parameters, in the order of `params`: `s² (JᵀJ)⁻¹`, with `J` the ' +
@@ -2130,7 +2133,7 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         },
         model: {
           description:
-            'The model, an expression in the variables and the parameters, or a list of models that share parameters.',
+            'The model, an expression in the variables and the parameters, or a list of models that share parameters; a bare name that is not a parameter or a variable supplies its value.',
           sample: 'a * x + b',
         },
         params: {
@@ -2162,7 +2165,7 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
           fitRecordType('FindFit', ops[2]),
           context.engine._typeResolver
         ),
-      evaluate: (ops, { engine: ce }) => findFit(ce, ops),
+      evaluate: (ops, options) => findFit(options.engine, ops, options),
       // The global scan on the engine's kernel pool, when it has one and the
       // model compiled to code a worker can run; otherwise on this thread.
       // The data operand is evaluated with `evaluateAsync()` and the

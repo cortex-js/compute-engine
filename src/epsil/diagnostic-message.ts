@@ -254,12 +254,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
       return `\`${args[0]}\` is turned off here: it reads information about this computer`;
     case 'closing-bracket-expected':
       return `Expected closing bracket \`${args[0]}\``;
-    case 'string-literal-closing-delimiter-expected': {
-      // The lexer names an extended string by its opening delimiter (`##"`);
-      // the closing one is its reverse (`"##`) (CE-1659).
-      const closing = [...String(args[0])].reverse().join('');
-      return `Expected closing string delimiter \`${closing}\``;
-    }
+    case 'string-literal-closing-delimiter-expected':
+      return `Expected closing string delimiter \`${args[0]}\``;
     case 'match-case-separator':
       return `The cases of a \`match\` are separated by a newline or \`;\`, not by a comma`;
     case 'if-let-equal-expected':

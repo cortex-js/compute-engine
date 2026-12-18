@@ -18,7 +18,7 @@ import { isOperatorDef } from './utils.js';
 import { orderedProductOperands } from './matrix-operand.js';
 import { sameNamesAndCallHeads, sameSyntactic } from './compare.js';
 import { isLibraryOperator } from '../library-shadowing.js';
-import { readsActivationHalf } from './binders.js';
+import { readsActivationHalf, withCallableBinding } from './binders.js';
 import {
   isNumber,
   isFunction,
@@ -43,9 +43,17 @@ export type InternalMatchOptions = PatternMatchOptions & {
   calculus?: boolean;
 };
 
-/** Internal options extending the public PatternMatchOptions */
+/**
+ * Internal options extending the public PatternMatchOptions
+ *
+ * `signedTerm`: the pattern is a term of a difference (`matchSignedSum()`),
+ * so a `Negate` pattern also matches a term with a negative coefficient
+ * (`hasNegativeCoefficient()`). It applies to the term only, not to its
+ * operands.
+ */
 type MatchOptions = InternalMatchOptions & {
   acceptVariants?: boolean;
+  signedTerm?: boolean;
 };
 
 function hasWildcards(expr: string | Expression): boolean {
@@ -339,7 +347,8 @@ function matchOnce(
   // Reset accept variant (we don't want to call it recursively for the same
   // expression, but we do want to call it for the arguments)
   const acceptVariants = options.acceptVariants ?? true;
-  options = { ...options, acceptVariants: true };
+  const signedTerm = options.signedTerm ?? false;
+  options = { ...options, acceptVariants: true, signedTerm: false };
 
   //
   // Match a number
@@ -394,6 +403,15 @@ function matchOnce(
     let result: BoxedSubstitution | null = null;
 
     const operator = pattern.operator;
+
+    // Special case: in a difference, match a term with a negative coefficient
+    // (`-3`, `-2y`) against a Negate pattern
+    if (
+      signedTerm &&
+      operator === 'Negate' &&
+      hasNegativeCoefficient(expr, options)
+    )
+      return matchOnce(oppositeTerm(expr), pattern.op1, substitution, options);
 
     // Special case: Match a BoxedNumber rational against a Divide pattern
     // This allows patterns like ['Divide', '_num', '_den'] to match rationals like 3/2
@@ -564,6 +582,18 @@ function matchOnce(
       }
     }
 
+    // Special case: Match a sum against a pattern that is a difference
+    // The canonical form of `x - y` is `Add(x, Negate(y))`
+    if (
+      result === null &&
+      isFunction(expr, 'Add') &&
+      (operator === 'Subtract' ||
+        (operator === 'Add' &&
+          pattern.ops.some((op) => isFunction(op, 'Subtract')))) &&
+      headAdmits(operator, expr, options)
+    )
+      result = matchSignedSum(expr, pattern, substitution, options);
+
     if (result === null && useVariations) {
       //
       // 3. The operators may or may not match, try some variations
@@ -586,6 +616,140 @@ function matchOnce(
   }
 
   return null; // no match
+}
+
+/**
+ * Match the sum `expr` with a pattern that has a `Subtract`: `_a - _b`, or a
+ * chain such as `_a - _b + _c`. The canonical form of a difference is one sum
+ * of signed terms, so the pattern is read as one too: `_a - (_b - _c)` is
+ * `Add(_a, Negate(_b), _c)`.
+ *
+ * The written order is tried first, so that `_a - _b` matches `-y - z` with
+ * `-y` for `_a`.
+ */
+function matchSignedSum(
+  expr: Expression,
+  pattern: Expression,
+  substitution: BoxedSubstitution,
+  options: MatchOptions
+): BoxedSubstitution | null {
+  const terms = signedTerms(pattern, false, options);
+  const termOptions: MatchOptions = { ...options, signedTerm: true };
+  const result = matchArguments(expr, terms, substitution, termOptions);
+  if (result !== null || options.matchPermutations === false) return result;
+  const sum = expr.engine.function('Add', terms, { form: 'raw' });
+  return matchCommutative(expr, sum, substitution, termOptions);
+}
+
+/** The terms of the sum `pattern`, or of its opposite when `negative`. */
+function signedTerms(
+  pattern: Expression,
+  negative: boolean,
+  options: MatchOptions
+): Expression[] {
+  if (isFunction(pattern, 'Add'))
+    return pattern.ops.flatMap((op) => signedTerms(op, negative, options));
+  if (isFunction(pattern, 'Subtract') && pattern.nops === 2)
+    return [
+      ...signedTerms(pattern.op1, negative, options),
+      ...signedTerms(pattern.op2, !negative, options),
+    ];
+  if (isFunction(pattern, 'Negate'))
+    return signedTerms(pattern.op1, !negative, options);
+  if (!negative) return [pattern];
+
+  // To subtract `-3` is to add `3`
+  if (hasNegativeCoefficient(pattern, options)) return [oppositeTerm(pattern)];
+  return [pattern.engine.function('Negate', [pattern], { form: 'raw' })];
+}
+
+/**
+ * True when `expr` is a term that a difference subtracts and that its
+ * canonical form does not write with `Negate`: a negative number, or a
+ * product or a quotient with a negative coefficient.
+ *
+ * The canonical form of `x - (y - 1) / z` and of `x + (1 - y) / z` is the
+ * same, so a quotient whose numerator is a sum is a subtracted term when a
+ * term of the numerator is negative.
+ */
+function hasNegativeCoefficient(
+  expr: Expression,
+  options: MatchOptions
+): boolean {
+  if (isNumber(expr)) return expr.re < 0 || (expr.re === 0 && expr.im < 0);
+  if (!isFunction(expr) || !headAdmits('Negate', expr, options)) return false;
+  // The structural form of a complex number is a call
+  if (expr.operator === 'Complex')
+    return isNegativeTerm(expr.op1.isSame(0) ? expr.op2 : expr.op1, options);
+  // The numerator of `-(y + 1) / z` is `-y - 1`
+  if (expr.operator === 'Divide' || expr.operator === 'Rational')
+    return isFunction(expr.op1, 'Add') && headAdmits('Add', expr.op1, options)
+      ? expr.op1.ops.some((op) => isNegativeTerm(op, options))
+      : isNegativeTerm(expr.op1, options);
+  if (expr.operator === 'Multiply') return isNegativeTerm(expr.op1, options);
+  return false;
+}
+
+function isNegativeTerm(expr: Expression, options: MatchOptions): boolean {
+  if (isFunction(expr, 'Negate')) return headAdmits('Negate', expr, options);
+  return hasNegativeCoefficient(expr, options);
+}
+
+/**
+ * The opposite of a term. The coefficient of a product or of a quotient
+ * carries the sign: the opposite of `-2y` is `2y`. A call of a user function
+ * with the name of a library operator (`headAdmits()`) has no such parts.
+ */
+function oppositeTerm(expr: Expression): Expression {
+  if (isNumber(expr)) return expr.neg();
+  const form = isBoundNode(expr) ? 'structural' : 'raw';
+  if (!headAdmits(expr.operator, expr, {}))
+    return expr.engine.function('Negate', [expr], { form });
+  if (isFunction(expr, 'Negate')) return expr.op1;
+  if (isFunction(expr, 'Complex'))
+    return withOperands(expr, expr.ops.map(oppositeTerm));
+  if (
+    (isFunction(expr, 'Multiply') && isCoefficient(expr.op1)) ||
+    isFunction(expr, 'Divide') ||
+    isFunction(expr, 'Rational')
+  ) {
+    const [first, ...rest] = expr.ops;
+    const opposite =
+      isFunction(first, 'Add') && headAdmits('Add', first, {})
+        ? withOperands(first, first.ops.map(oppositeTerm))
+        : oppositeTerm(first);
+    return withOperands(expr, [opposite, ...rest]);
+  }
+  return expr.engine.function('Negate', [expr], { form });
+}
+
+/**
+ * True when the first factor `expr` of a product carries its sign: a number,
+ * in any of its structural forms, or an opposite. The opposite of `w·z`, which
+ * has no such factor, is `Negate(Multiply(w, z))`.
+ */
+function isCoefficient(expr: Expression): boolean {
+  if (isNumber(expr)) return true;
+  if (!isFunction(expr)) return false;
+  if (expr.operator === 'Negate' || expr.operator === 'Complex') return true;
+  return (
+    ['Rational', 'Divide', 'Multiply', 'Sqrt'].includes(expr.operator) &&
+    expr.ops.every(isCoefficient)
+  );
+}
+
+/**
+ * The call `expr` with other operands. A bound call keeps its binding: the
+ * current scope can have a user function with the name of its operator.
+ */
+function withOperands(
+  expr: Expression,
+  ops: ReadonlyArray<Expression>
+): Expression {
+  const form = isBoundNode(expr) ? 'structural' : 'raw';
+  return withCallableBinding(expr, () =>
+    expr.engine.function(expr.operator, ops, { form })
+  );
 }
 
 /** Assuming expr is a function, attempts to match the patterns
@@ -800,6 +964,11 @@ function matchPermutation(
 
   // === Phase 1.2: Anchor Fingerprint ===
   // Verify all anchors exist in expression (handles multiplicity)
+  // A subtracted term of a difference is left out: the subject can write it
+  // in another syntax (`-3` for `Negate(3)`), which `matchOnce()` reads.
+  const isLiteralAnchor = (op: Expression) =>
+    !hasWildcards(op) &&
+    !(options.signedTerm === true && isFunction(op, 'Negate'));
   if (anchorCount > 0) {
     // Phase 3: Use hash bucketing for patterns with many anchors (4+)
     // against large expressions (6+) to reduce O(n*m) to O(n+m) average case
@@ -817,7 +986,7 @@ function matchPermutation(
       const usedIndices = new Set<number>();
 
       for (const op of patternOps) {
-        if (!hasWildcards(op)) {
+        if (isLiteralAnchor(op)) {
           const h = op.hash;
           const candidates = hashIndex.get(h);
           if (!candidates) return null; // No candidates with this hash
@@ -846,7 +1015,7 @@ function matchPermutation(
       // Original linear approach for small cases
       const availableOps = [...exprOps];
       for (const op of patternOps) {
-        if (!hasWildcards(op)) {
+        if (isLiteralAnchor(op)) {
           const idx = availableOps.findIndex((e) =>
             sameLiteral(e, op, options)
           );
@@ -1865,6 +2034,13 @@ function combinations(n: number, k: number): number[][] {
  *
  * - **Power/Root**: Expressions like `['Root', 'x', 3]` (cube root) will
  *   match a `Power` pattern, returning `{_base: x, _exp: ['Divide', 1, 3]}`.
+ *
+ * - **Subtract/Add**: Expressions like `['Subtract', 'x', 'y']` which are
+ *   canonicalized to `['Add', 'x', ['Negate', 'y']]` will match a raw
+ *   `['Subtract', '_a', '_b']` pattern (the pattern of a rule, or an
+ *   expression made with `form: 'raw'`), returning `{_a: x, _b: y}`. A term
+ *   with a negative coefficient is a subtracted term: for `x - 2y`, `_b` is
+ *   `2y`. A chain is one sum: `_a - _b` does not match `x + y - z`.
  *
  * ## Library Names in a Pattern
  *

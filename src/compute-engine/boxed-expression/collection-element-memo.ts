@@ -21,6 +21,8 @@ import {
   isValueDef,
   isOperatorDef,
 } from './definition-guards.js';
+import { isLibraryOperator } from '../library-shadowing.js';
+import { matchPatternReferences } from './pattern-utils.js';
 import { bindingInContext } from './binders.js';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
 import { CACHE_STATS, recordCache } from '../../common/cache-stats.js';
@@ -32,6 +34,7 @@ import {
   mergeObjectDeps,
   objectDepsValid,
   objectReadCount,
+  stampObjectDepsAtEnd,
   type ObjectDeps,
 } from './object-deps.js';
 import { containsObject } from './object-walk.js';
@@ -363,6 +366,30 @@ function boundDefsOf(expr: Expression): BoxedValueDefinition[] {
 }
 
 /**
+ * The definitions of the locals that the `Declare` statements of the block
+ * `e`, whose scope is `scope`, introduce. A read of such a local inside the
+ * block gives what the same run of the block wrote, so it is not a
+ * dependency, and each run writes it: recorded, a run of the body for one
+ * instance (or for one read) made the entries of all the others outdated. A
+ * name that the scope holds and no statement declares (an auto-declared
+ * unknown) is not in the result: see `boundDefsOf`.
+ */
+function declaredLocalsOf(e: Expression, scope: Scope): BoxedValueDefinition[] {
+  const out: BoxedValueDefinition[] = [];
+  const add = (target: Expression): void => {
+    if (isFunction(target, 'Tuple')) target.ops.forEach(add);
+    else if (isSymbol(target)) {
+      const def = scope.bindings.get(target.symbol);
+      if (isValueDef(def)) out.push(def.value);
+    }
+  };
+  if (isFunction(e))
+    for (const op of e.ops)
+      if (isFunction(op, 'Declare') && op.nops > 0) add(op.op1);
+  return out;
+}
+
+/**
  * The scope chain an instance's WALK resolves free names through. A scoped
  * instance (`Comprehension`) pushes its own captured `localScope` around
  * every element (`ComprehensionIndexFrame`), so its resolution environment
@@ -418,13 +445,15 @@ function snapshotDeps(
   expr: Expression,
   rawOperands = false,
   bindingSites = false,
-  dictionaryValues = false
+  dictionaryValues = rawOperands,
+  rawStatements = rawOperands
 ): ElementMemoDep[] | undefined {
   const deps = snapshotDepsUnderChain(
     expr,
     rawOperands,
     bindingSites,
-    dictionaryValues
+    dictionaryValues,
+    rawStatements
   );
   // A definition whose value an activation holds has a value for each
   // evaluation of its node: the record read now is a dependency too.
@@ -456,13 +485,24 @@ function snapshotDeps(
  *
  * `dictionaryValues`: whether the values of a dictionary in `expr` are
  * walked for their dependencies, instead of making the instance ineligible.
- * Only the stored-value memo of a symbol asks for it (`snapshotMemoDeps()`).
+ * The stored-value memo of a symbol asks for it (`snapshotMemoDeps()`), and
+ * so does the element memo: `let y = v` in the body of a callback is
+ * `Declare(y, {value: v})`, so without it the elements of a `Map` whose
+ * function has a local are computed again at each read.
+ *
+ * `rawStatements`: whether two forms that keep their names raw are read,
+ * instead of making the instance ineligible: the targets of a destructuring
+ * (`isBlockLocalName`) and the cases of a `Match` (`visitMatchCase`). The
+ * element memo asks for it, and the stored-value memo does for a lazy
+ * collection: without it, each read of a variable that holds a `Map` made a
+ * new instance of the `Map`, whose element memo is empty.
  */
 function snapshotDepsUnderChain(
   expr: Expression,
   rawOperands: boolean,
   bindingSites: boolean,
-  dictionaryValues: boolean
+  dictionaryValues: boolean,
+  rawStatements: boolean
 ): ElementMemoDep[] | undefined {
   const ce = expr.engine;
   const depScope = depResolutionScope(expr);
@@ -494,13 +534,19 @@ function snapshotDepsUnderChain(
   ): void => {
     const saved = excluded;
     const savedDictionaryWalk = dictionaryWalk;
+    const savedBlockScopes = blockScopes;
+    const savedHomeScope = homeScope;
     excluded = new Set();
     dictionaryWalk = dictionaries;
+    blockScopes = [];
+    homeScope = undefined;
     try {
       visit(e, skipNames);
     } finally {
       excluded = saved;
       dictionaryWalk = savedDictionaryWalk;
+      blockScopes = savedBlockScopes;
+      homeScope = savedHomeScope;
     }
   };
 
@@ -872,9 +918,13 @@ function snapshotDepsUnderChain(
   const visited = new Map<Expression, Map<object, Set<BoxedValueDefinition>>>();
   const NO_SKIP = {};
   const NO_EXCLUSION: Set<BoxedValueDefinition> = new Set();
-  /** The local scopes of the `Block` nodes the walk is inside, innermost
-   * last (see `isBlockLocalName`). */
-  const blockScopes: Scope[] = [];
+  /** The local scopes of the `Block` nodes of the current definition that the
+   * walk is inside, innermost last (see `isBlockLocalName`). */
+  let blockScopes: Scope[] = [];
+  /** The scope that the walk is in outside every block: the scope of the
+   * instance when it has one (a comprehension), and no known scope in the
+   * definition of another name. */
+  let homeScope: Scope | undefined = depScope;
   /** True when `ops[i]` is an operand of `e` that names something and reads
    * no binding: the target of a `Declare` or an `Assign` that names a local
    * of an enclosing `Block` (operand 0), and the type of such a `Declare`
@@ -888,7 +938,10 @@ function snapshotDepsUnderChain(
    * `Declare(c, "unknown", v)`, the form that a block local with a value
    * must have since language 3.4.4, had no memo entry. A target that no
    * enclosing block binds can be a write of an outer variable, and stays
-   * ineligible. */
+   * ineligible.
+   *
+   * With `rawStatements`, the target can be a destructuring,
+   * `let (a, b) = v`: each name in the `Tuple` must be a local. */
   const isBlockLocalName = (
     e: Expression,
     ops: ReadonlyArray<Expression>,
@@ -897,6 +950,8 @@ function snapshotDepsUnderChain(
     if (i > 1 || (i === 1 && e.operator !== 'Declare')) return false;
     if (e.operator !== 'Declare' && e.operator !== 'Assign') return false;
     const target = ops[0];
+    if (rawStatements && i === 0 && isFunction(target, 'Tuple'))
+      return isLocalTuplePattern(target);
     if (
       !isSymbol(target) ||
       target.isCanonical !== false ||
@@ -905,6 +960,100 @@ function snapshotDepsUnderChain(
       return false;
     const op = ops[i];
     return isSymbol(op) && op.isCanonical === false;
+  };
+  /** Whether each leaf of the target `(a, (b, _))` of a destructuring is a
+   * local of an enclosing block, or `_`, which binds nothing. */
+  const isLocalTuplePattern = (
+    target: Expression & { readonly ops: ReadonlyArray<Expression> }
+  ): boolean =>
+    target.ops.every((op) =>
+      isFunction(op, 'Tuple')
+        ? isLocalTuplePattern(op)
+        : isSymbol(op) &&
+          (op.symbol === '_' ||
+            blockScopes.some((scope) => scope.bindings.has(op.symbol)))
+    );
+  /** Walk the `MatchCase` node `e`, whose pattern, guard and body are held as
+   * raw trees: `Match` makes the guard and the body canonical each time it
+   * runs the case, in the scope of the call, so each symbol and each head of
+   * the trees is a name that is resolved then (`visitRawName`). A name that
+   * the trees bind themselves (a local, an index) is recorded too, with the
+   * binding that it has outside: the snapshot is then outdated more often
+   * than it must be, never less. */
+  const visitMatchCase = (
+    e: Expression & { readonly ops: ReadonlyArray<Expression> },
+    skipNames: ReadonlySet<string> | undefined
+  ): void => {
+    // A raw tree can write a variable (`n = n + 1`), and no test below finds
+    // the write.
+    if (!expr.isPure) {
+      if (DEBUG_DEPS) console.log('[deps] ineligible: impure `Match`');
+      eligible = false;
+      return;
+    }
+    const captures = new Set(matchPatternReferences(e.ops[0]).captures);
+    const walk = (x: Expression, bound?: ReadonlySet<string>): void => {
+      if (!eligible) return;
+      if (isSymbol(x) && !x.isCanonical) {
+        if (!bound?.has(x.symbol)) visitRawName(x, x.symbol, skipNames);
+      } else if (isFunction(x) && !x.isCanonical) {
+        if (!bound?.has(x.operator)) visitRawName(x, x.operator, skipNames);
+        for (const op of x.ops) walk(op, bound);
+      } else visit(x, skipNames);
+    };
+    // The captures are bound in the guard and the body. A `Pin` in the
+    // pattern reads the enclosing scope.
+    walk(e.ops[0]);
+    for (const op of e.ops.slice(1)) walk(op, captures);
+  };
+  /** Record what the name `name` of a raw tree is bound to when `Match` makes
+   * the tree canonical: `occurrence` is a raw symbol, or a raw application
+   * with this head. A parameter or a local of the enclosing definition is
+   * not a dependency: its initial value is walked where it is declared. */
+  const visitRawName = (
+    occurrence: Expression,
+    name: string,
+    skipNames: ReadonlySet<string> | undefined
+  ): void => {
+    if (skipNames?.has(name)) return;
+    for (const def of excluded)
+      if ((def as { name?: string }).name === name) return;
+    if (blockScopes.some((scope) => scope.bindings.has(name))) return;
+    // A dependency is validated with the scope chain of the reader, and the
+    // call resolves the name from the scope of the definition. The instance
+    // is ineligible when the two chains do not give the same binding, or when
+    // the scope of the definition is not known.
+    const resolved = resolveDepBinding(ce, depScope, name);
+    const home = blockScopes.at(-1) ?? homeScope;
+    if (
+      home === undefined ||
+      resolveDepBinding(ce, home, name) !== resolved ||
+      // The expressions that such a handler reads are recorded only for a
+      // canonical symbol (`visit`).
+      (isValueDef(resolved) && resolved.value.subscriptEvaluate !== undefined)
+    ) {
+      if (DEBUG_DEPS)
+        console.log(`[deps] ineligible: '${name}' in a \`Match\` case`);
+      eligible = false;
+      return;
+    }
+    if (resolved === undefined) {
+      if (seenFreeNames.has(name)) return;
+      seenFreeNames.add(name);
+      deps.push({ occurrence, name, resolved: undefined });
+    } else if (isOperatorDef(resolved)) {
+      if (!seenOperatorNames.has(name)) {
+        seenOperatorNames.add(name);
+        deps.push({
+          occurrence,
+          name,
+          resolved,
+          resolvedOperator: resolved.operator,
+        });
+      }
+      visitLambdaBody(occurrence, name, resolved.operator, false);
+    } else if (isValueDef(resolved) && !seen.has(resolved.value))
+      visitValueDef(occurrence, resolved.value, true);
   };
   /** What the purity checks of the dictionary values have read
    * (`isTransitivelyPure()`): a value that several dictionaries hold is
@@ -1071,6 +1220,10 @@ function snapshotDepsUnderChain(
       return;
     }
     if (!isFunction(e)) return;
+    if (rawStatements && isLibraryOperator(e, 'MatchCase')) {
+      visitMatchCase(e, skipNames);
+      return;
+    }
     // The bindings this node declares — a literal's parameters, a binder's
     // indices — are excluded for the walk of ITS subtree only, and released
     // when the walk leaves it: the same binding outside this node is a
@@ -1080,7 +1233,10 @@ function snapshotDepsUnderChain(
     const blockScope =
       e.operator === 'Block' ? (e.localScope ?? undefined) : undefined;
     if (blockScope !== undefined) blockScopes.push(blockScope);
-    for (const def of boundDefsOf(e))
+    const bound = boundDefsOf(e);
+    if (rawStatements && blockScope !== undefined)
+      bound.push(...declaredLocalsOf(e, blockScope));
+    for (const def of bound)
       if (!excluded.has(def)) {
         excluded.add(def);
         entered.push(def);
@@ -1152,7 +1308,8 @@ function snapshotDepsUnderChain(
  * except one: a direct raw-symbol operand of the instance (a callback named
  * bare) is a dependency for the element memo only (`rawOperands` of
  * `snapshotDepsUnderChain`), so the facet memo of such an instance stays
- * ineligible. The returned value
+ * ineligible. The element memo also sets `dictionaryValues` and
+ * `rawStatements`, which are options here. The returned value
  * is opaque: hold it and hand it back to `memoDepsStillValid`.
  *
  * `bindingSites`: also record, for each variable bound inside the instance,
@@ -1180,13 +1337,18 @@ function snapshotDepsUnderChain(
  */
 export function snapshotMemoDeps(
   expr: Expression,
-  options?: { bindingSites?: boolean; dictionaryValues?: boolean }
+  options?: {
+    bindingSites?: boolean;
+    dictionaryValues?: boolean;
+    rawStatements?: boolean;
+  }
 ): MemoDeps | undefined {
   return snapshotDeps(
     expr,
     false,
     options?.bindingSites === true,
-    options?.dictionaryValues === true
+    options?.dictionaryValues === true,
+    options?.rawStatements === true
   );
 }
 
@@ -1624,6 +1786,7 @@ function* recordingStream(
   }
 ): Generator<Expression> {
   const ce = expr.engine;
+  const startDeps = boundary.deps;
   const buffer: Expression[] = [];
   let overflow = false;
   let suspendedWrite = false;
@@ -1633,8 +1796,20 @@ function* recordingStream(
    * instance reads a shadowing declaration of that scope, so the elements
    * pulled before and after the
    * change may come from two environments; such a buffer is never
-   * committed. Neither engine version moves for an ordinary scope change. */
+   * committed. Neither engine version moves for an ordinary scope change.
+   *
+   * A change that leaves each dependency with its binding and its version is
+   * not one: an entry is served in any scope where its dependencies are
+   * valid, and the elements of a walk are the same in it. A `for` loop over
+   * a view makes the view in one scope and reads it in the scope of the
+   * loop. The snapshots are then also compared at the commit, as after a
+   * write of the consumer. */
   let suspendedScopeChange = false;
+  const noteScopeChange = (): void => {
+    if (startDeps !== undefined && memoDepsStillValid(expr, startDeps))
+      suspendedWrite = true;
+    else suspendedScopeChange = true;
+  };
   /** An element was pulled while a transient precision or angular-unit
    * window was open (`_atTransientConfiguration`), or inside a type
    * computation (`memoSuspended()`). The element then has the digits, or the
@@ -1645,7 +1820,6 @@ function* recordingStream(
    * between two pulls is open when the next pull begins. */
   let transientPull = false;
   let drained = false;
-  const startDeps = boundary.deps;
   /** The mutable-object field reads made by the walk itself. A collector is
    * opened around each PULL rather than around the whole generator: the
    * generator suspends at every `yield`, and a collector left open across
@@ -1658,7 +1832,14 @@ function* recordingStream(
     try {
       return iter.next();
     } finally {
-      objectDeps = accumulateObjectDeps(objectDeps, endObjectDeps());
+      const read = endObjectDeps();
+      // An element that runs a `Match` case writes the types that the case
+      // requires of its names, after it read them. The next walk starts from
+      // that state, as the later elements of this one do, so the entry is
+      // valid there. The state is recorded at the end of each pull: what the
+      // consumer writes between two pulls is not a write of the elements.
+      stampObjectDepsAtEnd(read);
+      objectDeps = accumulateObjectDeps(objectDeps, read);
     }
   };
   // The boundary samples live OUTSIDE the try: an abrupt closure (a `break`
@@ -1675,7 +1856,7 @@ function* recordingStream(
   try {
     if (ce._semanticVersion !== gen) suspendedWrite = true;
     if (ce._worldVersion !== epoch) suspendedEpochChange = true;
-    if (ce.context?.lexicalScope !== ambient) suspendedScopeChange = true;
+    if (ce.context?.lexicalScope !== ambient) noteScopeChange();
     if (memoSuspended(ce)) transientPull = true;
     let result = pull();
     // Bumps INSIDE `next()` are the walk's own and are absorbed; only a bump
@@ -1694,7 +1875,7 @@ function* recordingStream(
       // consumer, not the element body.
       if (ce._semanticVersion !== gen) suspendedWrite = true;
       if (ce._worldVersion !== epoch) suspendedEpochChange = true;
-      if (ce.context?.lexicalScope !== ambient) suspendedScopeChange = true;
+      if (ce.context?.lexicalScope !== ambient) noteScopeChange();
       if (memoSuspended(ce)) transientPull = true;
       result = pull();
       gen = ce._semanticVersion;
@@ -1709,7 +1890,7 @@ function* recordingStream(
     // declining that prefix loses nothing of value.
     if (ce._semanticVersion !== gen) suspendedWrite = true;
     if (ce._worldVersion !== epoch) suspendedEpochChange = true;
-    if (ce.context?.lexicalScope !== ambient) suspendedScopeChange = true;
+    if (ce.context?.lexicalScope !== ambient) noteScopeChange();
     // Forward early abandonment (`break`, `Take`, `.return()`) to the
     // wrapped iterator so a future handler with cleanup semantics is closed
     // deterministically rather than left suspended until GC.
@@ -1822,6 +2003,8 @@ export function elementMemoFillTo(
     !memoSuspended(expr.engine)
   ) {
     const ce = expr.engine;
+    // The types that the fill itself wrote: see `recordingStream`.
+    stampObjectDepsAtEnd(objectDeps);
     elementMemoCaches.set(expr, {
       worldVersion: ce._worldVersion,
       factsHidden: ce._factsHidden(),
@@ -2278,10 +2461,13 @@ export function elementMemoComputeCell(
     entry.cells ??= new Map();
     entry.cells.set(index, value);
     entry.objectDeps = accumulateObjectDeps(entry.objectDeps, objectDeps);
+    // The types that the computation itself wrote: see `recordingStream`.
+    stampObjectDepsAtEnd(entry.objectDeps);
     return value;
   }
   const deps = snapshotDeps(expr, true);
   if (deps === undefined) return value;
+  stampObjectDepsAtEnd(objectDeps);
   elementMemoCaches.set(expr, {
     worldVersion: ce._worldVersion,
     factsHidden: ce._factsHidden(),

@@ -395,9 +395,13 @@ type OperandFactsMirror = {
 type OperandStructureMirror =
   /** `local`: the symbol is a block-local binding a `Block` hoisted for a
    * `let` or a block-introducing assignment, still waiting for the statement
-   * that gives it a value. Present only when true. `assignedParameter`: the
+   * that gives it a value. Present only when true. `settledLocal`: that
+   * statement has fixed the type of the local, so no use infers it. Present
+   * only when true, beside `local`. `assignedParameter`: the
    * symbol is a parameter of a function literal, with no type annotation,
    * that the body of the literal assigns. Present only when true.
+   * `parameter`: the symbol is a parameter of a function literal. Present
+   * only when true.
    * `restParameter`: the symbol is a rest parameter (`...rest`) of a
    * function literal, a finite `List`. Present only when true. `free`: the symbol is free (no
    * value, not a constant, not a wildcard, not a function-literal
@@ -412,7 +416,9 @@ type OperandStructureMirror =
       system?: boolean;
       inferred?: boolean;
       local?: boolean;
+      settledLocal?: true;
       assignedParameter?: true;
+      parameter?: true;
       restParameter?: true;
       free?: true;
       captured?: true;
@@ -765,7 +771,11 @@ export type OperatorCompileContext = {
    * `"interval-javascript"`. */
   readonly language: string;
   /** The operand type including facts established by this compilation's local
-   * bindings. For a call of a function with no stated result type, whose
+   * bindings. For a parameter declared with a union type, such as
+   * `real | list<real>`, it is the type that the argument of the call proves:
+   * `real`, `integer` or `list<number>`. An operand that reads the parameter
+   * gets its type from that one. For a call of a function with no stated
+   * result type, whose
    * body a `compile` handler rewrites, it is the type of the expression
    * that the handler gives for the value of the body. The expression's type
    * remains the target-independent contract. */
@@ -3137,6 +3147,10 @@ export interface Expression {
    * therefore a very strong indication, but not a formal proof
    * ([Richardson's theorem](https://en.wikipedia.org/wiki/Richardson%27s_theorem)
    * makes a complete decision procedure impossible).
+   *
+   * Two expressions that differ only at isolated points where one of them is
+   * not defined or has a pole are identical: `(x²−1)/(x−1)` and `x+1`, or
+   * `x/(x+1) + 1/(x+1)` and `1`.
    *
    * When each free variable is known to be non-negative, by an assumption
    * (`ce.assume(ce.parse('x > 0'))`) or by its type (`real<0..>`), the

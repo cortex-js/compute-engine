@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import type { Expression } from '../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
 // Two EXACT numbers (integers, rationals, rationals times the square root of
@@ -130,5 +131,127 @@ describe('EXACT COMPARISON METHODS', () => {
 
   test('a constant that is not an exact number keeps the tolerance', () => {
     expect(ce.box('Pi').isEqual(ce.parse('3.14159265358979323846'))).toBe(true);
+  });
+});
+
+describe('CE-3225: an integral is compared by its exact value', () => {
+  // Each case has its own engine: the first integral computed numerically
+  // makes the first measurement of the engine, and the answer must not
+  // depend on it.
+  const integral = '\\int_0^\\infty e^{-3t}\\,dt';
+
+  test('the integral of e^{-3t} is equal to 1/3', () => {
+    const ce = new ComputeEngine();
+    const I = ce.parse('\\int_0^\\infty e^{-3t}\\,dt');
+    expect(I.evaluate().json).toEqual(['Rational', 1, 3]);
+    expect(I.isEqual(ce.parse('\\frac13'))).toBe(true);
+    expect(ce.parse('\\frac13').isEqual(I)).toBe(true);
+    expect(I.N().operator).toBe('Measurement');
+    expect(I.isEqual(ce.parse('\\frac13'))).toBe(true);
+  });
+
+  test.each([
+    [integral, '\\frac13'],
+    [`1+${integral}`, '\\frac43'],
+    ['\\int_1^2 \\frac1t\\,dt', '\\ln 2'],
+    ['\\int_0^\\infty e^{-t^2}\\,dt', '\\frac{\\sqrt\\pi}{2}'],
+    ['\\int_0^1 e^t\\,dt', 'e-1'],
+  ])('%s is equal to %s in each comparison method', (a, b) => {
+    const compare = (f: (x: Expression, y: Expression) => unknown) => {
+      const ce = new ComputeEngine();
+      return f(ce.parse(a), ce.parse(b));
+    };
+    expect(compare((x, y) => x.isEqual(y))).toBe(true);
+    expect(compare((x, y) => x.isIdenticallyEqual(y))).toBe(true);
+    expect(compare((x, y) => x.isLessEqual(y))).toBe(true);
+    expect(compare((x, y) => x.isGreaterEqual(y))).toBe(true);
+    expect(compare((x, y) => x.isLess(y))).toBe(false);
+    expect(compare((x, y) => x.isGreater(y))).toBe(false);
+  });
+
+  test('an integral is not equal to a near value', () => {
+    const ce = new ComputeEngine();
+    const I = ce.parse(integral);
+    const near = ce.box(['Rational', 3333333333333333, 10000000000000000]);
+    expect(I.isEqual(near)).toBe(false);
+    expect(I.isGreater(near)).toBe(true);
+  });
+
+  test('an integral in a symbol, in a function body and in a tuple', () => {
+    const ce = new ComputeEngine();
+    const third = ce.box(['Rational', 1, 3]);
+    ce.assign('c', ce.parse(integral));
+    expect(ce.box('c').isEqual(third)).toBe(true);
+
+    const ce2 = new ComputeEngine();
+    ce2.assign('f', ce2.parse('k \\mapsto \\int_0^\\infty e^{-kt}\\,dt'));
+    expect(ce2.box(['f', 3]).isEqual(ce2.box(['Rational', 1, 3]))).toBe(true);
+
+    const ce3 = new ComputeEngine();
+    const pair = ce3.box(['Tuple', ce3.parse(integral), 1]);
+    const value = ce3.box(['Tuple', ['Rational', 1, 3], 1]);
+    expect(pair.isEqual(value)).toBe(true);
+    // The exact value of `3y` is 1; its numeric value is 0.999…
+    ce3.assign('y', ce3.box(['Rational', 1, 3]));
+    const withSymbol = ce3.box([
+      'Tuple',
+      ce3.parse(integral),
+      ['Multiply', 3, 'y'],
+    ]);
+    expect(withSymbol.isEqual(value)).toBe(true);
+  });
+
+  test('an integral with no closed form is compared by its estimate', () => {
+    const ce = new ComputeEngine();
+    const I = ce.parse('\\int_0^1 \\sin(\\sin t)\\,dt');
+    expect(I.isEqual(ce.parse('\\int_0^1 \\sin(\\sin u)\\,du'))).toBe(true);
+    expect(I.isEqual(1)).toBe(false);
+    expect(I.isLess(1)).toBe(true);
+    expect(I.isGreater(0)).toBe(true);
+    expect(I.isLess(ce.PositiveInfinity)).toBe(true);
+    const pair = ce.box(['Tuple', I, ce.parse(integral)]);
+    expect(pair.isEqual(ce.box(['Tuple', I, ['Rational', 1, 3]]))).toBe(true);
+    expect(pair.isEqual(ce.box(['Tuple', 1, ['Rational', 1, 3]]))).toBe(false);
+  });
+
+  test('calls of a function whose integral has no closed form', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('k \\mapsto \\int_0^1 \\sin(\\sin(k t))\\,dt'));
+    const f3 = ce.box(['f', 3]);
+    expect(f3.isEqual(ce.box(['f', 3]))).toBe(true);
+    expect(f3.isEqual(ce.box(['f', 7]))).toBe(false);
+    expect(f3.isEqual(1)).toBe(false);
+    expect(f3.isEqual(ce.parse('\\int_0^1 \\sin(\\sin(3t))\\,dt'))).toBe(true);
+    expect(f3.isGreater(ce.box(['f', 7]))).toBe(true);
+    expect(f3.isLess(1)).toBe(true);
+    // The estimate is a float: no tolerance (`f(3)` is 0.59216553450279…)
+    const near = ce.box(['Rational', 592165534503, 10 ** 12]);
+    expect(f3.isEqual(near)).toBe(false);
+    expect(f3.isLess(near)).toBe(true);
+    expect(ce.box(['f', ['Rational', 1, 10 ** 12]]).isEqual(0)).toBe(false);
+    // A tuple with a `NaN` component is not equal to itself
+    ce.assign('n', ce.NaN);
+    const withNaN = ce.box(['Tuple', ['Tuple', ce.parse(integral), 'n'], 1]);
+    expect(withNaN.isEqual(withNaN)).toBe(false);
+  });
+
+  test('an impure operand with no order is not evaluated again', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        return ce.number({ re: 1, im: 1 });
+      },
+    });
+    const tick = ce.box(['tick']);
+    tick.N();
+    const callsOfN = calls;
+    calls = 0;
+    expect(tick.isLess(3)).toBeUndefined();
+    // One `.N()` of the operand, and one of its difference with 3
+    expect(calls).toBeLessThanOrEqual(2 * callsOfN);
   });
 });

@@ -4,7 +4,11 @@ import type {
   RuleSteps,
 } from '../global-types.js';
 import { polynomialDegree } from './polynomials.js';
-import { findUnivariateRoots, rootsAsEquations } from './solve.js';
+import {
+  findUnivariateRoots,
+  mayDivideByZero,
+  rootsAsEquations,
+} from './solve.js';
 import { expand } from './expand.js';
 import { add } from './arithmetic-add.js';
 import { isFunction, isSymbol, numericValue } from './type-guards.js';
@@ -188,9 +192,16 @@ export function solveLinearSystem(
 
   const { A, b } = matrix;
 
+  // The elimination divides by a pivot that `isEffectivelyZero()` does not
+  // show to be zero. A pivot that can be zero for each value of its
+  // parameters (`|a|² - a²`) gives no solution.
+
   // For under-determined systems, use parametric solver
   if (m < n) {
-    return solveParametric(A, b, variables, ce, trace);
+    const solution = solveParametric(A, b, variables, ce, trace);
+    return solution === null || mayDivideByZero(Object.values(solution))
+      ? null
+      : solution;
   }
 
   // Solve using Gaussian elimination with partial pivoting
@@ -203,7 +214,7 @@ export function solveLinearSystem(
     result[variables[i]] = solutions[i].simplify();
   }
 
-  return result;
+  return mayDivideByZero(Object.values(result)) ? null : result;
 }
 
 /**

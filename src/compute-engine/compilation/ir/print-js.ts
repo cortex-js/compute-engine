@@ -338,6 +338,8 @@ export const JS: Syntax = deepFreeze({
     ...calls('Math.', ['floor', 'ceil']),
     'round': { text: '_round($0)', helpers: ['_round'] },
     'mod': '_SYS.ir.mod($0, $1)',
+    'safemod': '_SYS.ir.safemod($0, $1)',
+    'saferemainder': '_SYS.ir.saferemainder($0, $1)',
     'max': 'Math.max($0, $1)',
     'min': 'Math.min($0, $1)',
     'emax': 'Math.max($0, $1)',

@@ -4,7 +4,7 @@ import {
   sourceOfBoxedRule,
 } from './rules.js';
 import { expand } from './expand.js';
-import { eqWithinTolerance } from './compare.js';
+import { eqWithinTolerance, exactConstantValue } from './compare.js';
 import type {
   Expression,
   BoxedSubstitution,
@@ -5977,29 +5977,19 @@ function univariateRoots(
     // original equation it is not substituted back (`formulaRoots`): with
     // a `c₁` that has a parameter, the check samples the residual at a pole
     // of `c₁` (`s = -1` for `(s² + 3s + 2)·u - s - 3 = 0`), where the
-    // residual is `~∞` and not `0`, and the root was removed. A `c₁` that is
-    // zero for each value of its parameters (`(a + 1)² - a² - 2a - 1`) gives
-    // no root; the substitution would not remove it, because it cancels
-    // `c₁/c₁`. The samples do not decide that `c₁` is zero, since a small
-    // `c₁` (`10^{-30}·(s² + 1)`) is within the tolerance of `0` at each
-    // sample: they only select the `c₁` whose expansion is simplified.
+    // residual is `~∞` and not `0`, and the root would be removed. A `c₁`
+    // that can be zero for each value of its parameters is found below
+    // (`mayDivideByZero()`).
     if (result.length === 0 && polyExpr !== null) {
       const coeffs =
         polynomialDegree(polyExpr, x) === 1
           ? getPolynomialCoefficients(polyExpr, x)
           : null;
       if (coeffs !== null && isFunction(coeffs[1], 'Add')) {
-        const c1 = coeffs[1];
-        const isZero = (): boolean => {
-          const expanded = expand(c1);
-          return expanded.isSame(0) || expanded.simplify().isSame(0);
-        };
-        if (eqWithinTolerance(c1, 0, true) !== true || !isZero()) {
-          const root = coeffs[0].neg().div(c1);
-          traceStep(trace, 'solve.linear', rootsAsEquations(ce, x, [root]));
-          result = [root];
-          formulaRoots = polyExpr === originalExpr;
-        }
+        const root = coeffs[0].neg().div(coeffs[1]);
+        traceStep(trace, 'solve.linear', rootsAsEquations(ce, x, [root]));
+        result = [root];
+        formulaRoots = polyExpr === originalExpr;
       }
     }
 
@@ -6177,6 +6167,19 @@ function univariateRoots(
   }
 
   if (stats && (result.length > 0 || noRoot)) stats.candidates = true;
+
+  // Each strategy divides by a coefficient of the equation. When a
+  // coefficient can be zero for each value of its parameters
+  // (`|a|² - a²`), its roots are not roots, and the substitution into the
+  // equation does not show it, because it cancels `c₁/c₁`. The equation is
+  // then not decided: `(|a|² - a²)·u + 1 = 0` has no root, but
+  // `(|a|² - a²)·u² + u + 1 = 0` has the root `-1`. The test is done before
+  // the simplification of the roots, which can change the zero denominator
+  // to the number 0 and the root to `~∞`.
+  if (mayDivideByZero(result)) {
+    if (stats) stats.undecided = true;
+    return [];
+  }
 
   // Evaluate/simplify each candidate root, resolving any validity guard a
   // trig rule attached (`If(guard, root)`) through the single chokepoint:
@@ -6740,6 +6743,9 @@ function scaledIntegerPower(
   // the usual solution, which checks each root and removes the duplicates.
   const value = r.N();
   if (!isNumber(value) || value.isFinite !== true || value.is(0)) return null;
+  // The rounding error of a constant `k` that is zero
+  // (`√(5 + 2√6) - √2 - √3`) can give `r` a finite value.
+  if (mayBeZero(k)) return null;
   return { n, r };
 }
 
@@ -7441,6 +7447,157 @@ function validateRoots(
   }
 
   return uniqueRoots;
+}
+
+/** Whether one of `roots` has a denominator that `mayBeZero()`.
+ * @internal exported for the linear systems (solve-linear-system.ts) */
+export function mayDivideByZero(roots: ReadonlyArray<Expression>): boolean {
+  // The roots of one equation often have the same denominator.
+  const nonzero: Expression[] = [];
+  const isZeroDenominator = (d: Expression): boolean => {
+    if (!d.has('Add') || nonzero.some((e) => e.isSame(d))) return false;
+    if (mayBeZero(d)) return true;
+    nonzero.push(d);
+    return false;
+  };
+  const visit = (e: Expression): boolean => {
+    if (!isFunction(e) || !e.has('Add')) return false;
+    if (isFunction(e, 'Divide') && isZeroDenominator(e.op2)) return true;
+    if (
+      isFunction(e, 'Power') &&
+      e.op2.isNegative === true &&
+      isZeroDenominator(e.op1)
+    )
+      return true;
+    return e.ops.some(visit);
+  };
+  return roots.some(visit);
+}
+
+/**
+ * Whether `c` can be zero for each value of its free variables: a factor of
+ * `c` that holds a sum is zero at each sample point (`isZeroAtSamples()`).
+ * The answer is `true` also for some sums that are not zero, such as a sum
+ * with a float that is very small relative to its terms. The caller then
+ * gives no answer, which is correct in both cases.
+ */
+function mayBeZero(c: Expression): boolean {
+  if (!isFunction(c) || !c.has('Add')) return false;
+  switch (c.operator) {
+    case 'Multiply':
+      return c.ops.some(mayBeZero);
+    case 'Negate':
+    case 'Divide':
+    case 'Sqrt':
+    case 'Root':
+      return mayBeZero(c.op1);
+    case 'Power':
+      if (c.op2.isPositive === true) return mayBeZero(c.op1);
+  }
+  return isZeroAtSamples(c);
+}
+
+/**
+ * The values, in ten-thousandths, that `isZeroAtSamples()` gives to the free
+ * variables. The variable `k` has the value `k + i` at the point `i`, thus
+ * two variables have different values. No value is a usual pole (an integer,
+ * a simple fraction).
+ */
+const COEFFICIENT_SAMPLES = [
+  13719, -27183, 4271, 36127, -8391, 52347, -41713, 22093,
+];
+
+/**
+ * More values, for a coefficient that is zero only up to a threshold
+ * (`max(a, 100) - 100`). They are used only when the coefficient has no other
+ * operator than `THRESHOLD_OPERATORS`: a sum with a bound of `10^{12}`, or a
+ * user function that loops, does not end in a reasonable time.
+ */
+const LARGE_COEFFICIENT_SAMPLES = [
+  373219, -412973, 12346177, -12347891, 10000037001, 12345678901234567,
+];
+
+const THRESHOLD_OPERATORS = new Set([
+  ...['Add', 'Multiply', 'Negate', 'Divide', 'Sqrt'],
+  ...['Abs', 'Max', 'Min', 'Floor', 'Ceil', 'Round', 'If', 'Which'],
+  ...['Less', 'LessEqual', 'Greater', 'GreaterEqual'],
+]);
+
+/** Whether each operator of `e` is in `THRESHOLD_OPERATORS`, or is a power
+ * with a number as exponent. */
+function hasOnlyThresholdOperators(e: Expression): boolean {
+  if (!isFunction(e)) return true;
+  return (
+    (e.operator === 'Power'
+      ? isNumber(e.op2)
+      : THRESHOLD_OPERATORS.has(e.operator)) &&
+    e.ops.every(hasOnlyThresholdOperators)
+  );
+}
+
+/**
+ * Whether the sum `c` is zero at each sample point where its terms are finite
+ * numbers, with at least one such point.
+ *
+ * The sum of the values of the terms is first compared with the largest of
+ * them, not with the tolerance of the engine: `10^{-30}·s² + 10^{-30}` is not
+ * zero, and the value of `10^{20}·(cos(2a) - cos²(a) + sin²(a))` is a
+ * rounding error. A sum that is small relative to its terms can still be
+ * different from zero (`1/√(1 - v²/299792458²) - 1`): the sample values are
+ * exact, so its sign is found from enclosures at a raised precision
+ * (`exactConstantValue()`). Without an enclosure (`c` holds a float, or its
+ * value is not real), it is read as zero.
+ */
+function isZeroAtSamples(c: Expression): boolean {
+  const ce = c.engine;
+  const terms = isFunction(c, 'Add') ? c.ops : [c];
+  const unknowns = c.unknowns;
+  const samples = hasOnlyThresholdOperators(c)
+    ? [...COEFFICIENT_SAMPLES, ...LARGE_COEFFICIENT_SAMPLES]
+    : COEFFICIENT_SAMPLES;
+  // The values of each variable that are in its type: a coefficient can be
+  // zero only for these (`Σ_{k=1}^{n} k - n(n+1)/2` for a positive `n`).
+  const variables = unknowns.map((name) => {
+    const type = unknownType(ce, name);
+    const integer = type.matches('integer');
+    const all = samples.map((s) =>
+      integer ? ce.number(Math.ceil(s / 10000)) : ce.number([s, 10000])
+    );
+    const inType = all.filter((v) => type.isUnknown || v.type.matches(type));
+    return {
+      name,
+      values: inType.length > 0 ? inType : all,
+      // A parameter declared `complex`: `|a|² - a²` is zero for a real `a`
+      // only
+      complex: !type.matches('real') && !isGenericRealParameter(ce, name),
+    };
+  });
+  let informative = false;
+  const n = unknowns.length === 0 ? 1 : samples.length;
+  for (let i = 0; i < n; i++) {
+    const point: Record<string, Expression> = {};
+    variables.forEach(({ name, values, complex }, k) => {
+      const value = values[(i + k) % values.length];
+      point[name] =
+        complex && i % 2 === 0
+          ? value.add(ce.I.mul(values[(i + k + 1) % values.length]))
+          : value;
+    });
+    const at = (e: Expression): Expression =>
+      unknowns.length === 0 ? e : e.subs(point).canonical;
+    const values = terms.map((term) => at(term).N());
+    if (!values.every((v) => isNumber(v) && v.isFinite === true)) continue;
+    const sum = ce.function('Add', values).N();
+    if (!isNumber(sum)) continue;
+    // Infinite for a term above the range of the machine floats
+    const size = Math.max(...values.map((v) => Math.hypot(v.re, v.im)));
+    if (size < Infinity && Math.hypot(sum.re, sum.im) > 1e-10 * size)
+      return false;
+    const exact = exactConstantValue(at(c));
+    if (exact !== undefined && !exact.isZero()) return false;
+    if (exact !== undefined || size < Infinity) informative = true;
+  }
+  return informative;
 }
 
 /** Whether every number literal in `e` is exact: `e` holds no float. */

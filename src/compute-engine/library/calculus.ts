@@ -396,12 +396,18 @@ function rebindEscapingBinderResult(
       : rebindEscapingCurrentScope(ce, result);
   if (variables.length === 0) return rebound;
   // At a point, fold all coordinates together so lists broadcast once.
-  // Only the running function's parameters can supply coordinates.
-  const point = variables.some((name) =>
-    isFunctionLiteralParameter(
-      binderBindingOf(ce, name, expression?.localScope?.parent ?? undefined)
-    )
-  );
+  // Only the running function's parameters can supply coordinates. The
+  // parameter of a literal that is not called, such as the integrand of an
+  // enclosing `Integrate`, has no value: the formula stays in terms of the
+  // coefficients, and the enclosing binder puts their values in.
+  const point = variables.some((name) => {
+    const def = binderBindingOf(
+      ce,
+      name,
+      expression?.localScope?.parent ?? undefined
+    );
+    return isFunctionLiteralParameter(def) && def?.value !== undefined;
+  });
   let safeToFold = true;
   const inlined = rewriteWithBinders(rebound, (s, shadowed) => {
     if (shadowed?.has(s.symbol) || (!point && !variables.includes(s.symbol)))
@@ -484,15 +490,47 @@ function* prepareIntegralInputs(
 /** A coefficient in the formula is syntax even if it has a value. A bound
  * can read that same name in the caller, as in Integrate(a*x, (x,0,a)).
  * Read such bounds before hiding assignments for the symbolic pass.
- * Definite quadrature samples a numerical callback in its own context. */
+ * Definite quadrature samples a numerical callback in its own context.
+ *
+ * The values of the parameters of the running function call are put in the
+ * result of `integrate` after the assignments are visible again, so that the
+ * variable and the coefficients go into the closed form together: with `x`
+ * at `[1, 2]` and `p` at `[10, 100]`, `1/3·p·x^3` is `[10/3, 800/3]`. While
+ * `p` is hidden, only the list of `x` is put in, and the call then puts the
+ * whole list of `p` in each element. */
 function withSymbolicIntegrand(
   ops: readonly Expression[],
   numeric: boolean | undefined,
-  run: (prepared: readonly Expression[]) => Expression | undefined
+  expression: Expression | undefined,
+  integrate: (prepared: readonly Expression[]) => Expression | undefined
 ): Expression | undefined {
   const body = ops[0];
   if (!body) return undefined;
+  const ce = body.engine;
   const limits = ops.slice(1);
+  const run = (
+    prepared: readonly Expression[],
+    hidden?: Iterable<string>
+  ): Expression | undefined => {
+    // The re-binding builds the nodes of the result again, which reads the
+    // value of a constant. It is done while the values are hidden, so that a
+    // constant with a value function is not computed for an integral outside
+    // a call. Applying the closed form at a point reads such a constant.
+    const value = hidden
+      ? withValueShield(
+          ce,
+          hidden,
+          () => {
+            const result = integrate(prepared);
+            return result && expression?.localScope
+              ? rebindEscapingCurrentScope(ce, result)
+              : result;
+          },
+          'formula'
+        )
+      : integrate(prepared);
+    return value && rebindIntegralResult(ce, value, expression, numeric);
+  };
   if (
     numeric &&
     limits.some(
@@ -517,7 +555,6 @@ function withSymbolicIntegrand(
     }
     if (hasDefinedEffect(formula, reduced)) return undefined;
   }
-  const ce = body.engine;
   const system = ce.contextStack[0]?.lexicalScope;
   const names = new Set(
     formulaSymbols(body).filter((name) => {
@@ -541,11 +578,16 @@ function withSymbolicIntegrand(
       ? l
       : ce.function('Limits', [l.op1, ...bounds]);
   });
-  return withValueShield(ce, names, () => run([body, ...prepared]), 'formula');
+  return run([body, ...prepared], names);
 }
 
 /** Move an antiderivative out of its binder, applying it to the
- * coordinates of a surrounding point application, if any. */
+ * coordinates of a surrounding point application, if any.
+ *
+ * An antiderivative is an open expression in the integration variable, which
+ * the `Integrate` node binds in its own scope. Without the re-binding, the
+ * result refers to a binding that ends with the evaluation, and it is not
+ * equal to the same expression written in the enclosing scope. */
 function rebindIntegralResult(
   ce: ComputeEngine,
   value: Expression,
@@ -9375,6 +9417,7 @@ volumes
           withSymbolicIntegrand(
             args,
             numericApproximation,
+            expression,
             function integrate(
               ops: readonly Expression[]
             ): Expression | undefined {
@@ -9453,14 +9496,9 @@ volumes
                   ops.slice(1)
                 );
                 if (value !== undefined)
-                  return rebindIntegralResult(
-                    ce,
-                    ce
-                      .function('Integrate', [value, ...ops.slice(1)])
-                      .evaluate({ numericApproximation }),
-                    expression,
-                    numericApproximation
-                  );
+                  return ce
+                    .function('Integrate', [value, ...ops.slice(1)])
+                    .evaluate({ numericApproximation });
               }
 
               // A bare-symbol integrand that is the variable of a limit that names
@@ -9481,14 +9519,9 @@ volumes
                     : l
                 );
                 if (named.some((l, i) => l !== limits[i]))
-                  return rebindIntegralResult(
-                    ce,
-                    ce
-                      .function('Integrate', [ops[0], ...named])
-                      .evaluate({ numericApproximation }),
-                    expression,
-                    numericApproximation
-                  );
+                  return ce
+                    .function('Integrate', [ops[0], ...named])
+                    .evaluate({ numericApproximation });
               }
 
               // An explicit application supplies a function to call, even if the
@@ -9498,15 +9531,10 @@ volumes
                 const replaced = new Set<string>();
                 const applied = withParameterCalls(ce, lifted, replaced, true);
                 if (applied !== lifted)
-                  return rebindIntegralResult(
-                    ce,
-                    withOperandBindings(ce, applied, replaced, () =>
-                      ce
-                        .function('Integrate', [applied, ...ops.slice(1)])
-                        .evaluate({ numericApproximation })
-                    ),
-                    expression,
-                    numericApproximation
+                  return withOperandBindings(ce, applied, replaced, () =>
+                    ce
+                      .function('Integrate', [applied, ...ops.slice(1)])
+                      .evaluate({ numericApproximation })
                   );
               }
 
@@ -9534,12 +9562,7 @@ volumes
                     value.operator !== 'Integrate' ||
                     ops.slice(1).some((l) => l.isPure !== true)
                   )
-                    return rebindIntegralResult(
-                      ce,
-                      value,
-                      expression,
-                      numericApproximation
-                    );
+                    return value;
                 }
               }
 
@@ -9665,13 +9688,7 @@ volumes
                 ops.slice(1),
                 numericApproximation ?? false
               );
-              if (perElement !== undefined)
-                return rebindIntegralResult(
-                  ce,
-                  perElement,
-                  expression,
-                  numericApproximation
-                );
+              if (perElement !== undefined) return perElement;
 
               // The integration variable(s) are bound by `Integrate`: a same-named
               // global assignment (`x := 5`) must not substitute into the
@@ -9744,14 +9761,9 @@ volumes
                       )
                     : undefined;
                 if (inlined === undefined) return undefined;
-                return rebindIntegralResult(
-                  ce,
-                  ce
-                    .function('Integrate', [inlined, ...ops.slice(1)])
-                    .evaluate(),
-                  expression,
-                  numericApproximation
-                );
+                return ce
+                  .function('Integrate', [inlined, ...ops.slice(1)])
+                  .evaluate();
               }
 
               // `Boole(condition)` times a polynomial over a box: the region is
@@ -9765,13 +9777,7 @@ volumes
                   ops.slice(1),
                   numericApproximation
                 );
-                if (region !== undefined)
-                  return rebindIntegralResult(
-                    ce,
-                    region,
-                    expression,
-                    numericApproximation
-                  );
+                if (region !== undefined) return region;
               }
 
               // Use the exact residue result for both `evaluate()` and `.N()`, after
@@ -10341,7 +10347,7 @@ volumes
                 return undefined;
               }
 
-              const result = withValueShield(ce, intVarNames, () => {
+              return withValueShield(ce, intVarNames, () => {
                 let expr = ops[0];
                 const argNames = isFunction(expr)
                   ? expr.ops.slice(1).map((x) => sym(x))
@@ -11241,19 +11247,6 @@ volumes
                 }
                 return expr;
               });
-
-              // An INDEFINITE integral's result is an OPEN expression in the
-              // integration variable, which this node now binds in its own scope
-              // (the `clause` role of operands 1..n). Without this the antiderivative
-              // leaves the frame still referencing the dying binding and compares
-              // unequal to the same expression written in the ambient scope — the
-              // repair `Series` needed for exactly the same reason (stage 1).
-              return rebindIntegralResult(
-                ce,
-                result,
-                expression,
-                numericApproximation
-              );
             }
           ),
         prepareIntegralInputs

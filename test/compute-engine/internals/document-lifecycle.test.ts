@@ -2220,6 +2220,112 @@ describe('rows given as the JSON of their bodies, over the axes x and y', () => 
     recursive,
   ];
 
+  describe('a function row named as a library operator (CE-3404)', () => {
+    const inBothOrders = (defs: Record<string, [string[], Json]>, expr: Json) =>
+      [Object.entries(defs), Object.entries(defs).reverse()].map((entries) => {
+        const revision = prepare(Object.fromEntries(entries));
+        try {
+          expect(errors(revision)).toBe('[]');
+          return value(revision, expr);
+        } finally {
+          revision.dispose();
+        }
+      });
+
+    // `D` is the witness of CE-3404; `Q` names no library operator.
+    test.each([
+      'D',
+      'Q',
+      'Hold',
+      'ReleaseHold',
+      'CanonicalForm',
+      'IsSame',
+      'Rule',
+      'ReplaceAll',
+      'JacobianMatrix',
+      'Integrate',
+      'Limit',
+      'Series',
+      'Solve',
+      'NSolve',
+    ])('a row that calls `%s` can be above the row that defines it', (name) => {
+      expect(
+        inBothOrders(
+          {
+            V: [['i'], ['Add', [name, 'i'], 1]],
+            [name]: [['i'], ['Multiply', 2, 'i']],
+          },
+          ['V', 3]
+        )
+      ).toEqual(['7', '7']);
+    });
+
+    test('its operands are read as the operands of any call', () => {
+      // The library `Sum` and `D` bind their second operand: `c` is a row.
+      for (const name of ['Sum', 'D'])
+        expect(
+          inBothOrders(
+            {
+              V: [['i'], [name, ['Q', 'i'], 'c']],
+              [name]: [
+                ['a', 'b'],
+                ['Multiply', 'a', 'b'],
+              ],
+              Q: [['i'], ['Add', 'i', 1]],
+              c: [[], 5],
+            },
+            ['V', 3]
+          )
+        ).toEqual(['20', '20']);
+    });
+
+    test('a recursion through it is a recursion', () => {
+      expect(
+        inBothOrders(
+          {
+            V: [['n'], cases(0, ['Add', 1, n1('D')])],
+            D: [['n'], cases(0, ['Add', 10, n1('V')])],
+          },
+          ['V', 3]
+        )
+      ).toEqual(['12', '12']);
+    });
+
+    test('the library operator is read when no row defines the name', () => {
+      expect(
+        inBothOrders(
+          {
+            V: [['t'], ['D', ['Q', 't'], 't']],
+            Q: [['i'], ['Power', 'i', 2]],
+          },
+          ['V', 3]
+        )
+      ).toEqual(['6', '6']);
+    });
+
+    test('a qualified call of the library operator does not read the row', () => {
+      // The row `Integrate` reads `c`. If `c` read the row `Integrate`, the
+      // two rows would be an initialization cycle.
+      expect(
+        inBothOrders(
+          {
+            c: [
+              [],
+              [
+                'Apply',
+                ['Module', 'Integrate'],
+                't',
+                ['Limits', 't', 0, 2],
+              ] as Json,
+            ],
+            Integrate: [['i'], ['Multiply', 'c', 'i']],
+          },
+          ['Integrate', 3]
+        )
+      ).toEqual(['6', '6']);
+    });
+  });
+
   test('a cached field call cannot resolve to a different generated helper in a later revision', () => {
     const first = prepare({
       A: [[], ['Add', 'x', 1]],

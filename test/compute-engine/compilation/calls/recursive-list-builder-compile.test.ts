@@ -54,8 +54,12 @@ describe('a local copied from an untyped parameter (Tycho row 339)', () => {
       'function f(acc) { let out = acc; out = g(acc); out + 1 }\nf(2)'
     );
     // `g` is unknown, so `out = g(acc)` records no evidence and `out` stays
-    // `unknown`; the narrowing by `out + 1` must not reach `acc`.
-    expect(signatureOf(expr, 'f')).toBe('(acc: unknown) any -> number');
+    // `unknown`; the narrowing by `out + 1` must not reach `acc`. The type of
+    // `out` is settled, so it can hold a list, and `out + 1` can be one
+    // (CE-3348).
+    expect(signatureOf(expr, 'f')).toBe(
+      '(acc: unknown) any -> list<list<any> | number | tuple> | number | tuple'
+    );
     expect(ce._recursionKnots.size).toBe(0);
   });
 
@@ -70,7 +74,11 @@ describe('a local copied from an untyped parameter (Tycho row 339)', () => {
     const { expr } = box(
       'function g(acc) { let out = acc; out = 5; out + 1 }\ng(2)'
     );
-    expect(signatureOf(expr, 'g')).toBe('(acc: unknown) -> number');
+    // The type of `out` is settled by `let out = acc`, whose type is not
+    // known, so `out + 1` can be a list (CE-3348).
+    expect(signatureOf(expr, 'g')).toBe(
+      '(acc: unknown) -> list<list<any> | number | tuple> | number | tuple'
+    );
     expect(expr.evaluate().toString()).toBe('6');
   });
 

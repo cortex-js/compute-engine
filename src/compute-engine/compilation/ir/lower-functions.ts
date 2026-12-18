@@ -18,6 +18,7 @@ import {
   instantiateSolvedArm,
   solveArm,
 } from '../../boxed-expression/generic-instantiation.js';
+import { declaredHolds, listProves } from './declared-type.js';
 import { variantType } from './lower-variants.js';
 import { objectReference } from './lower-objects.js';
 import { keyName, recordKey } from '../../scoped-registry.js';
@@ -93,9 +94,14 @@ import {
   type Fn,
   type Listed,
   type Lowering,
+  type ResultLengths,
+  Decline,
+  SettleLength,
+  text,
   readsNoProgramName,
   localCallSource,
   userBinding,
+  typeGivenParameters,
 } from './lower-context.js';
 import { broadcastableParamSlots } from '../../boxed-expression/boxed-function.js';
 import { isPointParameterType } from '../../collection-utils.js';
@@ -396,7 +402,7 @@ function present(t: Type): Type {
 }
 
 /** The engine type of a scalar of a lane that names one. */
-const SCALAR_LANE_TYPES: Partial<Record<Lane, Type>> = {
+const SCALAR_LANE_TYPES: Partial<Record<Lane, ScalarHandlerType>> = {
   string: 'string',
   color: 'color',
   boolean: 'boolean',
@@ -404,6 +410,28 @@ const SCALAR_LANE_TYPES: Partial<Record<Lane, Type>> = {
   real: 'real',
   nothing: 'nothing',
 };
+
+/** The types that `Lowering.handlerTypes` gives a parameter, each one before
+ *  the types that hold it. */
+const HANDLER_TYPES = [
+  'integer',
+  'real',
+  'number',
+  'boolean',
+  'string',
+  'color',
+  'nothing',
+  'list<number>',
+] as const;
+type HandlerType = (typeof HANDLER_TYPES)[number];
+type ScalarHandlerType = Exclude<HandlerType, 'list<number>'>;
+const NUMBER_LIST: Type = { kind: 'list', elements: 'number' };
+
+/** The first type of `HANDLER_TYPES` that the static type `t` of an argument
+ *  proves. */
+function handlerType(t: Type): HandlerType | undefined {
+  return isUntyped(t) ? undefined : HANDLER_TYPES.find((u) => isSubtype(t, u));
+}
 
 /** A stated union needs a proof from the argument of each call. An
  *  untyped argument proves no arm, even where subtyping accepts it. */
@@ -556,24 +584,6 @@ const loose = (t: Type) =>
   (typeof t === 'object' &&
     (t.kind === 'broadcastable' || (t.kind === 'union' && !inputType(t))));
 
-/** Whether the declared type `r` holds every value of the IR type `t`: a
- *  real, integer, boolean or string scalar, a flat list of them, or a sum of
- *  such arms (`IRType.arms`). A number of the real lane can be NaN or
- *  infinite. The type of a list arm has the width when the arm fixes it. */
-function declaredHolds(r: Type, t: FieldType): boolean {
-  if (t.lane === 'sum')
-    return t.shape.length === 0 && t.arms!.every((a) => declaredHolds(r, a));
-  const kind = sumArm(t);
-  if (kind === undefined || t.fields !== undefined) return false;
-  const scalar = t.lane === 'real' ? 'real | nan | signed_infinity' : t.lane;
-  const n = t.shape[0];
-  const width = typeof n === 'number' ? `^${n}` : '';
-  return isSubtype(
-    (kind === 'list' ? `list<(${scalar})${width}>` : scalar) as TypeString,
-    r
-  );
-}
-
 /** The expressions whose value is the value of `x`, through the last
  *  statement of a `Block`, a `Typed` and the branches of an `If` or a
  *  `Which`. */
@@ -698,11 +708,13 @@ function bodyResult(
  *  gives (`answer`, `Lowering.handled`) for the node of the value of the
  *  body of `literal`, the last statement of a `Block`: the code computes
  *  that expression, not the node, so its type is the result that the body
- *  gives (CE-3046). `undefined` when no handler answers for that node with
- *  an expression of a stated type. */
+ *  gives (CE-3046). `parameters`: the types of `Lowering.handlerTypes`.
+ *  `undefined` when no handler answers for that node with an expression of
+ *  a stated type. */
 function answeredResult(
   literal: Fn,
-  answer: ((x: Fn) => Expression | string | undefined) | undefined
+  answer: ((x: Fn) => Expression | string | undefined) | undefined,
+  parameters: ReadonlyMap<object, Type>
 ): Type | undefined {
   if (answer === undefined) return undefined;
   let x = literal.ops[0];
@@ -710,7 +722,7 @@ function answeredResult(
   if (!isFunction(x)) return undefined;
   const a = answer(x);
   if (typeof a !== 'object') return undefined;
-  const t = a.type.type;
+  const t = typeGivenParameters(a, parameters);
   return isUntyped(t) ? undefined : t;
 }
 
@@ -790,7 +802,8 @@ function callsBack(body: Expression, name: string): boolean {
  *  the one that its body declares (`Typed(body, "boolean")`), in its own
  *  signature. `bigint`: the `bigint` mode (`bodyResult()`). `answer`: the
  *  answer of the host's `compile` handler for a node (`Lowering.handled`),
- *  which can give an inferred result (`answeredResult()`). */
+ *  which can give an inferred result (`answeredResult()`), and
+ *  `parameters`, the types of `Lowering.handlerTypes`. */
 function signatureTypes(
   e: Fn,
   literal: Fn,
@@ -798,7 +811,8 @@ function signatureTypes(
   implementation = false,
   bigint = false,
   javascript = false,
-  answer?: (x: Fn) => Expression | string | undefined
+  answer?: (x: Fn) => Expression | string | undefined,
+  parameters: ReadonlyMap<object, Type> = new Map()
 ) {
   // Read the outer layout of a transparent alias at a call boundary.
   // Leave nominal types and recursive tree identities intact.
@@ -1133,7 +1147,9 @@ function signatureTypes(
   // handler rewrites it: the type of the expression that the handler gives
   // for the node of the value of the body replaces it (CE-3046).
   const answered =
-    inferredResult && !tree ? answeredResult(literal, answer) : undefined;
+    inferredResult && !tree
+      ? answeredResult(literal, answer, parameters)
+      : undefined;
   const resultType = answered ?? typed;
   // Narrowing an open result to the body, or the answer of a handler, can
   // introduce another alias.
@@ -1492,12 +1508,9 @@ export type EffectAssumption = {
 export function functionLowering(
   cx: Lowering,
   lists: ReturnType<typeof listLowering>,
-  /** `declared()` and `listProves()` of `recordLowering()`
-   *  (`lower-records.ts`). */
   records: {
     declared(e: Expression, payload: Expression, v: V, d: DeclaredRecord): V;
     listRecord(e: Expression, values: V[]): V;
-    listProves(t: FieldType, marked: boolean, d: Type): boolean;
     copying<T>(op: Expression, f: () => T): T;
   },
   /** The target holds records and text (JavaScript, not the interval or
@@ -1508,7 +1521,10 @@ export function functionLowering(
     optimistic: false,
     assumed: false,
     refuted: false,
-  }
+  },
+  /** The lengths of list results that an earlier lowering found
+   *  (`SettleLength`). */
+  resultLengths: ResultLengths = new Map()
 ) {
   const { b, type } = cx;
   /** The IR functions of each binding, one per lane key (`laneKey()`). */
@@ -1930,7 +1946,7 @@ export function functionLowering(
     if ('listType' in p && p.listType !== undefined) {
       const s = op?.type.type;
       return t.lane === 'record' &&
-        records.listProves(t, cx.tuples.has(v), p.listType) &&
+        listProves(t, cx.tuples.has(v), p.listType) &&
         (s === undefined || isUntyped(s) || isSubtype(s, p.listType))
         ? t
         : undefined;
@@ -2222,8 +2238,10 @@ export function functionLowering(
    *  A parameter of no stated type that binds a flat list of numbers, whose
    *  own static type proves no such list, gets a copy too when a node of the
    *  body has a host `compile` handler (CE-3034): the copy keeps the
-   *  parameter undeclared, and only registers it in `cx.handlerLists`, so
-   *  that the handler sees `list<number>`.
+   *  parameter undeclared, and only registers it in `cx.handlerTypes`, so
+   *  that the handler sees `list<number>`. A parameter of a stated union
+   *  type is registered there with the type that its argument proves: that
+   *  list, or the type of a scalar (CE-3238).
    *
    *  `undefined`, and the literal is lowered as it is, when there is no
    *  such parameter, or when the literal
@@ -2246,39 +2264,47 @@ export function functionLowering(
     // `any` for tests that read the held IR type. A parameter of no stated
     // type keeps it: a copy is made for it only when a node of the body has
     // a host handler.
-    const lists = params.map((p, i) => {
-      if (!(at[i] || sig.untypedAt[i])) return false;
-      if (p.shape.length !== 1 || p.tuple !== undefined) return false;
+    const handled = hasHostHandler(literal.ops[0]);
+    if (!handled && !at.some((x) => x)) return undefined;
+    const types = params.map((p, i): HandlerType | undefined => {
+      if (!handled || !(at[i] || sig.untypedAt[i])) return undefined;
+      // A scalar at a union: `held()` gave the lane that the argument
+      // proves, and the function is lowered once per lane (`laneKey()`).
+      if (p.shape.length === 0)
+        return at[i] && p.type !== undefined && p.type.mayMiss !== true
+          ? SCALAR_LANE_TYPES[p.type.lane]
+          : undefined;
+      if (p.shape.length !== 1 || p.tuple !== undefined) return undefined;
       if (p.type?.proven !== undefined)
-        return isSubtype(p.type.proven, 'list<number>');
+        return isSubtype(p.type.proven, 'list<number>')
+          ? 'list<number>'
+          : undefined;
       // A parameter whose own static type proves the list (an inferred
       // `list<real>`) needs no copy: the handler sees that type.
       const own = literal.ops[i + 1];
       if (isSymbol(own) && isSubtype(own.type.type, 'list<number>'))
-        return false;
-      return (
-        !at[i] &&
+        return undefined;
+      return !at[i] &&
         p.type === undefined &&
         (p.lane === 'real' || p.lane === 'integer' || p.lane === 'complex')
-      );
+        ? 'list<number>'
+        : undefined;
     });
-    if (!at.some((x) => x)) {
-      if (!lists.some((x) => x) || !hasHostHandler(literal.ops[0]))
-        return undefined;
-    }
+    if (!at.some((x) => x) && types.every((t) => t === undefined))
+      return undefined;
     return retype(
       e,
       key,
       literal,
       at.map((x) => (x ? 'any' : undefined)),
-      lists
+      types
     );
   };
 
   /** The function literal `literal`, boxed again with each parameter `i`
    *  where `at[i]` is a type declared of that type (`any` for `asAny()`).
-   *  `lists[i]`: the parameter holds a flat list of numbers, which a host
-   *  handler reads (`cx.handlerLists`). `key`: the binding of the function
+   *  `types[i]`: the type that the argument proves for the parameter, which a
+   *  host handler reads (`cx.handlerTypes`). `key`: the binding of the function
    *  that `e` calls, whose scope holds it; with none, the literal is written
    *  at `e` (`Apply`), and it is boxed in the scope that holds the literal.
    *  `undefined` when the copy is not the same program. */
@@ -2287,11 +2313,11 @@ export function functionLowering(
     key: object | undefined,
     literal: Fn,
     at: readonly (string | undefined)[],
-    lists: readonly boolean[]
+    types: readonly (HandlerType | undefined)[]
   ): Fn | undefined => {
     // A copy for a call of a named function and one for `Apply` are boxed
     // in different scopes.
-    const mask = JSON.stringify([key === undefined, at, lists]);
+    const mask = JSON.stringify([key === undefined, at, types]);
     let copies = retyped.get(literal);
     if (!copies) retyped.set(literal, (copies = new Map()));
     const known = copies.get(mask);
@@ -2304,6 +2330,7 @@ export function functionLowering(
       cx.scopes.at(-1) ??
       ce.context?.lexicalScope;
     let scope = from;
+    let found = key === undefined;
     for (
       let s: Scope | undefined = key === undefined ? undefined : from;
       s;
@@ -2314,8 +2341,10 @@ export function functionLowering(
       if (
         ('value' in binding ? binding.value : binding.operator) ===
         (key as unknown)
-      )
+      ) {
         scope = s;
+        found = true;
+      }
       break;
     }
     const outer = (name: string): object | undefined => {
@@ -2442,15 +2471,15 @@ export function functionLowering(
         same(literal.ops[0], again.ops[0])
       ) {
         out = again as Fn;
-        lists.forEach((list, i) => {
-          if (!list) return;
+        types.forEach((t, i) => {
+          if (t === undefined) return;
           const p = again.ops[i + 1];
           const a = isFunction(p, 'Optional') ? p.ops[0] : p;
           // A parameter of no stated type is a name.
           const name = isFunction(a, 'Typed') ? a.ops[0] : a;
           if (!isSymbol(name)) return;
           const d = name.valueDefinition;
-          if (d) cx.handlerLists.add(d);
+          if (d) cx.handlerTypes.set(d, t === 'list<number>' ? NUMBER_LIST : t);
         });
       }
     } catch (error) {
@@ -2458,8 +2487,42 @@ export function functionLowering(
         throw error;
       out = undefined;
     }
-    copies.set(mask, out ?? null);
+    // A handler can ask about a call before the walk enters the scope that
+    // holds its function (`answeredCallType`): a later call tries again.
+    if (out !== undefined || found) copies.set(mask, out ?? null);
     return out;
+  };
+
+  /** The signature of the copy `copy` (`asAny()`) of the function of `key`
+   *  that `e` calls, whose result is the type of the answer of a host's
+   *  handler for the copy, when it gives one (`answeredResult()`). */
+  const signatureOfCopy = (
+    e: Fn,
+    key: object,
+    copy: Fn
+  ): ReturnType<typeof signatureTypes> => {
+    let sig = signatures.get(copy);
+    if (sig !== undefined) return sig;
+    // A handler of the body that asks about a call of this function gets the
+    // engine's type (`answeredCallType`).
+    const outermost = !answering.has(key);
+    answering.add(key);
+    try {
+      sig = signatureTypes(
+        e,
+        copy,
+        cx.wide,
+        false,
+        cx.bigint,
+        javascript,
+        cx.handled,
+        cx.handlerTypes
+      );
+    } finally {
+      if (outermost) answering.delete(key);
+    }
+    signatures.set(copy, sig);
+    return sig;
   };
 
   /** The IR function of the user function of `key`, lowered once. `args`:
@@ -2721,20 +2784,51 @@ export function functionLowering(
           !('tuple' in p && p.tuple !== undefined)
         );
       });
-    const { result, record, list, tuple, r, open, points, shaped, grid } =
-      inferFromBody
-        ? {
-            result: undefined,
-            record: false,
-            list: undefined,
-            tuple: undefined,
-            r: undefined,
-            open: true,
-            points: undefined,
-            shaped: undefined,
-            grid: undefined,
-          }
+    // A handler that knows the type of the argument can answer otherwise for
+    // the value of the body of the copy than for the body as written: the
+    // copy gives the result of this function (CE-3238).
+    const copied =
+      literal !== written && sig.inferredResult && !inferFromBody
+        ? signatureOfCopy(e, key, literal)
+        : undefined;
+    const {
+      result,
+      record,
+      list: stated,
+      tuple,
+      r,
+      open,
+      points,
+      shaped,
+      grid,
+    } = inferFromBody
+      ? {
+          result: undefined,
+          record: false,
+          list: undefined,
+          tuple: undefined,
+          r: undefined,
+          open: true,
+          points: undefined,
+          shaped: undefined,
+          grid: undefined,
+        }
+      : copied !== undefined && (copied.answered || sig.answered)
+        ? copied
         : sig;
+    const lane = laneKey(sig, args, e.ops, e.operator, listedAt);
+    // The constant length that an earlier lowering found for the body of a
+    // recursive function of a result of no stated length: the result has
+    // it, as a stated one, and the body is checked against it below. So the
+    // length is proved by induction on the calls (CE-3054).
+    const settledLength =
+      stated?.shape[0] === 'run-time'
+        ? resultLengths.get(key)?.get(lane)
+        : undefined;
+    const list =
+      stated !== undefined && settledLength !== undefined
+        ? { ...stated, shape: [settledLength, ...stated.shape.slice(1)] }
+        : stated;
     // The variables of the engine that the body reads or writes (CE-1776).
     const state = cx.stateOf(key);
     const ir: IRFunction = {
@@ -2765,6 +2859,7 @@ export function functionLowering(
             : t.type
           : { lane: t.lane, shape };
       const v = param(ir, names[i], paramType);
+      if (sig.untypedAt[i]) cx.realLane.untypedParams.add(v);
       if (constant !== undefined)
         cx.holdKnown(v, constant, `${e.operator}#${i}`);
       if (paramType.lane === 'string' && paramType.shape.length === 0)
@@ -2861,7 +2956,6 @@ export function functionLowering(
     if (variants === undefined) functions.set(key, (variants = new Map()));
     // While the body is lowered, the function is the one of the lane
     // (`call()`); after, the one of its kind of call, or of both kinds.
-    const lane = laneKey(sig, args, e.ops, e.operator, listedAt);
     variants.set(lane + '?', fn);
     // The function of this name being lowered, if any (another lane of
     // the same binding, `laneKey()`): restored after this one.
@@ -3116,7 +3210,7 @@ export function functionLowering(
             t.lane !== 'record' ||
             (t.shape.length === 0 && isSubtype(r!, 'list'))
               ? !isSubtype(r!, 'list') ||
-                !records.listProves(t, cx.tuples.has(body), r!)
+                !listProves(t, cx.tuples.has(body), r!)
               : t.shape.length > 0 && !isSubtype(r!, 'list')
           )
             scalarOf(literal, r!, `the result of \`${e.operator}\``);
@@ -3299,18 +3393,25 @@ export function functionLowering(
           );
         // A recursive call took the declared result (`call()`): of a
         // run-time length, it has a length result, so the body's length is
-        // a run-time value too.
+        // a run-time value too. A body of a constant length of at least 1
+        // is lowered again with that length as the one of the result.
         const m = t.shape[0];
+        const length =
+          m === undefined || typeof m === 'number' ? m : cx.constant(m.v);
         if (
           fn.assumed &&
           list?.shape[0] === 'run-time' &&
-          (typeof m === 'number' ||
-            (m !== undefined && cx.constant(m.v) !== undefined))
-        )
-          decline(
-            literal,
-            `a body of \`${e.operator}\` of a constant length, where its recursive call takes a list of a run-time length (declare the length in the result type)`
+          length !== undefined
+        ) {
+          const d = new Decline(
+            text(literal),
+            `a body of \`${e.operator}\` of a constant length, where its recursive call takes a list of a run-time length (declare the length in the result type)`,
+            literal.operator,
+            undefined,
+            literal
           );
+          throw length > 0 ? new SettleLength(d, key, lane, length) : d;
+        }
         if (
           realBody &&
           t.shape.length === 0 &&
@@ -4640,7 +4741,7 @@ export function functionLowering(
         undefined,
         literal,
         args.map((t) => (t === undefined ? undefined : 'any')),
-        args.map((t) => t !== undefined && isSubtype(t, 'list<number>'))
+        args.map((t) => (t === undefined ? undefined : handlerType(t)))
       );
       args.forEach((t, i) => {
         const p = copy?.ops[i + 1];
@@ -4724,7 +4825,43 @@ export function functionLowering(
         if (binding === undefined || binding.declared !== undefined) return;
         if (answering.has(binding.key)) return;
         const sig = signatureOf(e, binding);
-        if (!sig.answered || sig.rest) return undefined;
+        if (sig.rest || !sig.inferredResult) return undefined;
+        // With a parameter of a stated union type, the answer is the one for
+        // the copy of the call (`asAny()`), selected here by the static types
+        // of the arguments. An argument of the static type `integer` selects
+        // the copy for an integer, also where the code holds its value as a
+        // real and calls the copy for a real: both answers have the same
+        // value. An argument whose type selects no copy gives no answer.
+        const unions = sig.params.map((p) => 'asAny' in p && p.asAny === true);
+        let called = sig;
+        if (unions.some((x) => x)) {
+          if (!hasHostHandler(binding.literal.ops[0])) return undefined;
+          const given = unions.map((union, i) =>
+            union && e.ops[i] !== undefined
+              ? typeGivenParameters(e.ops[i], cx.handlerTypes)
+              : undefined
+          );
+          const settled = (t: Type | undefined) =>
+            t !== undefined &&
+            !isUntyped(t) &&
+            !(typeof t === 'object' && t.kind === 'union');
+          if (unions.some((union, i) => union && !settled(given[i])))
+            return undefined;
+          // `undefined` for a tuple, as in `asAny()`.
+          const types = given.map((t) =>
+            t === undefined ? undefined : handlerType(t)
+          );
+          const copy = retype(
+            e,
+            binding.key,
+            binding.literal,
+            unions.map((union) => (union ? 'any' : undefined)),
+            types
+          );
+          if (copy !== undefined)
+            called = signatureOfCopy(e, binding.key, copy);
+        }
+        if (!called.answered) return undefined;
         // `r` is the result of one call of scalars: a list at a parameter
         // that maps it, or at one of no stated type (which maps it or binds
         // it whole), gives another value.
@@ -4733,7 +4870,7 @@ export function functionLowering(
           (op, i) =>
             !(sig.untypedAt[i] || maps(i)) || cannotHoldAList(op.type.type)
         );
-        return scalars ? sig.r : undefined;
+        return scalars ? called.r : undefined;
       } catch (error) {
         if (error instanceof Error && error.name === 'CancellationError')
           throw error;

@@ -1320,6 +1320,16 @@ function* executeEpsilSteps(
   for (const d of diagnostics)
     if (d.message[0] === 'undecided-condition')
       reportedUnknowns.add(String(d.message[1]));
+  // A function that a top-level statement defines is not unknown. When the
+  // definition is refused (a missing `scope` effect), the name has no
+  // definition and its calls stay inert, but the error of the definition is
+  // the one to fix. A local function of a body is not added: a call of it
+  // outside the body is an unknown call.
+  for (const stmt of sourceStatements) {
+    if (operator(stmt) !== 'DefineFunction') continue;
+    const name = symbol(operand(stmt, 1));
+    if (name) reportedUnknowns.add(name);
+  }
 
   // The names that the program can bind, for the scan of the canonical form
   // of each statement below (`scanUnknownFunctions` with `bound`). `undefined`

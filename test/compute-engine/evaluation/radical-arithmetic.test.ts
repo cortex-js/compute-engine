@@ -1,3 +1,4 @@
+import { ComputeEngine } from '../../../src/compute-engine';
 import { engine as ce } from '../../utils';
 
 /**
@@ -13,11 +14,7 @@ describe('rational-radicand perfect-power extraction', () => {
   test('(1029/1000)^(1/3) -> (7/10)·3^(1/3)  (1029 = 3·7³, 1000 = 10³)', () => {
     const e = ce.box(['Power', ['Rational', 1029, 1000], ['Rational', 1, 3]]);
     // 3^(1/3) canonicalizes to Root(3,3)
-    expect(e.json).toEqual([
-      'Multiply',
-      ['Rational', 7, 10],
-      ['Root', 3, 3],
-    ]);
+    expect(e.json).toEqual(['Multiply', ['Rational', 7, 10], ['Root', 3, 3]]);
   });
 
   test('10/7·(1029/1000)^(1/3) simplifies to 3^(1/3) (Root(3,3))', () => {
@@ -55,7 +52,11 @@ describe('rational-radicand perfect-power extraction', () => {
   test('integer perfect power still reduces under evaluate: 8^(1/3) -> 2', () => {
     // Integer radicands (unlike rationals) stay symbolic at canonicalization
     // and reduce under evaluate(), a pre-existing convention this preserves.
-    expect(ce.box(['Power', 8, ['Rational', 1, 3]]).json).toEqual(['Root', 8, 3]);
+    expect(ce.box(['Power', 8, ['Rational', 1, 3]]).json).toEqual([
+      'Root',
+      8,
+      3,
+    ]);
     expect(ce.box(['Power', 8, ['Rational', 1, 3]]).evaluate().json).toBe(2);
     expect(ce.box(['Power', 64, ['Rational', 1, 6]]).evaluate().json).toBe(2);
   });
@@ -65,13 +66,15 @@ describe('rational-radicand perfect-power extraction', () => {
       'Sqrt',
       997,
     ]);
-    expect(ce.parse('\\sqrt{997} - (997^3)^{\\frac16}').simplify().json).toBe(0);
+    expect(ce.parse('\\sqrt{997} - (997^3)^{\\frac16}').simplify().json).toBe(
+      0
+    );
   });
 
   test('square-root regressions unchanged: (4/9)^(1/2) -> 2/3, 50^(1/2) -> 5√2', () => {
-    expect(ce.box(['Power', ['Rational', 4, 9], ['Rational', 1, 2]]).json).toEqual(
-      ['Rational', 2, 3]
-    );
+    expect(
+      ce.box(['Power', ['Rational', 4, 9], ['Rational', 1, 2]]).json
+    ).toEqual(['Rational', 2, 3]);
     expect(ce.box(['Power', 50, ['Rational', 1, 2]]).json).toEqual([
       'Multiply',
       5,
@@ -319,5 +322,109 @@ describe('a term whose radical coefficients cancel', () => {
       ['Sqrt', ['Add', 5, ['Sqrt', 5]]],
     ]);
     expect(t.sub(t).json).toBe(0);
+  });
+});
+
+// An exact value holds one radical with a radicand of at most 10⁶, so
+// `√1009·√1013` has no exact value and stays a product of two numbers
+// (CE-3378).
+describe('a sum with a product of two radicals that has no exact value', () => {
+  const product = (a: number, b: number) =>
+    ['Multiply', ['Sqrt', a], ['Sqrt', b]] as const;
+
+  // A failed `console.assert` prints a message and does not throw.
+  let assertSpy: jest.SpyInstance;
+  const failedAssertions = () =>
+    assertSpy.mock.calls.filter(([condition]) => !condition);
+  beforeEach(() => {
+    assertSpy = jest.spyOn(console, 'assert').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    const failed = failedAssertions();
+    assertSpy.mockRestore();
+    expect(failed).toEqual([]);
+  });
+
+  test('√1009·√1013 + 1 stays exact', () => {
+    const e = ce.box(['Add', product(1009, 1013), 1]);
+    expect(e.evaluate().json).toEqual(['Add', 1, product(1009, 1013)]);
+    expect(e.simplify().json).toEqual(['Add', 1, product(1009, 1013)]);
+    expect(e.N().re).toBeCloseTo(Math.sqrt(1009 * 1013) + 1, 10);
+  });
+
+  test('like products are collected, in canonical form', () => {
+    const p = product(1009, 1013);
+    const twice = ce.box(['Add', p, p]).evaluate();
+    expect(twice.json).toEqual(['Multiply', 2, ['Sqrt', 1009], ['Sqrt', 1013]]);
+    expect(twice.isSame(ce.box(['Multiply', 2, p]))).toBe(true);
+    expect(ce.box(['Subtract', p, p]).evaluate().json).toBe(0);
+  });
+
+  test('a float term makes the sum a float', () => {
+    const v = ce.box(['Add', product(1009, 1013), 1.5]).evaluate();
+    expect(v.isNumberLiteral).toBe(true);
+    expect(v.re).toBeCloseTo(Math.sqrt(1009 * 1013) + 1.5, 10);
+  });
+
+  test('a factor distributed over a sum keeps the coefficients exact', () => {
+    // √1013·(√1009·y + z) + 1
+    const e = ce.box([
+      'Add',
+      [
+        'Multiply',
+        ['Sqrt', 1013],
+        ['Add', ['Multiply', ['Sqrt', 1009], 'y'], 'z'],
+      ],
+      1,
+    ]);
+    expect(e.evaluate().toString()).toBe(
+      'sqrt(1009) * sqrt(1013) * y + sqrt(1013) * z + 1'
+    );
+    // √1009·(√1009·√1013 + z) + 5√1013: the radicals √1009 fold
+    const folded = ce.box([
+      'Add',
+      ['Multiply', ['Sqrt', 1009], ['Add', product(1009, 1013), 'z']],
+      ['Multiply', 5, ['Sqrt', 1013]],
+    ]);
+    expect(folded.evaluate().toString()).toBe(
+      'sqrt(1009) * z + 1014sqrt(1013)'
+    );
+  });
+
+  test('like imaginary products are collected', () => {
+    const times = (...xs: any[]) =>
+      ce.box(['Multiply', ...xs, 'ImaginaryUnit', product(1009, 1013)]);
+    const sum = (a: any, b: any) => ce.box(['Add', a, b]).evaluate();
+    expect(sum(times(), times(-1)).json).toBe(0);
+    expect(sum(times(), times(-2)).isSame(times(-1).evaluate())).toBe(true);
+    expect(sum(times(), times(['Rational', 1, 2])).N().im).toBeCloseTo(
+      1.5 * Math.sqrt(1009 * 1013),
+      9
+    );
+  });
+
+  test('the product of √1009·i and √1009 is exact', () => {
+    const e = ce.box(['Multiply', ['Sqrt', 1009], 'ImaginaryUnit']);
+    const v = e.mul(ce.box(['Sqrt', 1009]));
+    expect(v.json).toEqual(['Complex', 0, 1009]);
+  });
+
+  test('two products with one common radical stay exact', () => {
+    const e = ce.box(['Add', product(1009, 1019), product(1013, 1019)]);
+    const v = e.evaluate();
+    expect(v.isSame(ce.box(v.json))).toBe(true);
+    expect(v.toString()).not.toContain('.');
+    expect(v.N().re).toBeCloseTo(
+      Math.sqrt(1009 * 1019) + Math.sqrt(1013 * 1019),
+      9
+    );
+  });
+
+  test('a user function named Multiply is not called', () => {
+    const engine = new ComputeEngine();
+    const p = engine.parse('\\sqrt{1009}\\sqrt{1013}');
+    engine.assign('Multiply', engine.parse('(a, b) \\mapsto a + b'));
+    const v = p.add(engine.number(1));
+    expect(v.N().re).toBeCloseTo(Math.sqrt(1009 * 1013) + 1, 9);
   });
 });

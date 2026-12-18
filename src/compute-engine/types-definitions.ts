@@ -593,12 +593,21 @@ export type OperandStructure =
        * generic value, its type is simply not known yet: the handlers that
        * ask whether an operand may hold a list read it. */
       local?: boolean;
+      /** Present (`true`) beside `local` when the statement that gives the
+       * local its value has fixed its type. No use infers the type of such a
+       * local, so one typed `unknown` can hold a list. */
+      settledLocal?: true;
       /** Present (`true`) when the symbol is a parameter of a function
        * literal, with no type annotation, that the body of the literal
        * assigns. Its type is `unknown`, and the assignment can give it a
        * list: the handlers that ask whether an operand may hold a list read
        * it as they read `local`. */
       assignedParameter?: true;
+      /** Present (`true`) when the symbol is a parameter of a function
+       * literal. A parameter of type `unknown` or `any` is declared, but the
+       * type of its value is not known: the type handler of `Map` reads this
+       * to tell such a callback from an undeclared symbol. */
+      parameter?: true;
       /** Present (`true`) when the symbol is a rest parameter (`...rest`)
        * of a function literal. Its value is a finite `List` of the trailing
        * arguments: `Count` and `Length` of it are `integer`. */

@@ -21,6 +21,83 @@ describe('STOCHASTIC EQUALITY', () => {
     expect(a.isIdenticallyEqual(b)).toBe(true);
   });
 
+  it('a pole of one side at a fixed sample point is skipped (CE-3273)', () => {
+    const a = ce.parse('\\frac{x}{x+1}+\\frac{1}{x+1}');
+    expect(a.isIdenticallyEqual(ce.One)).toBe(true);
+    // Each fixed sample point with `x = y` is a pole.
+    const b = ce.parse('\\frac{x}{x-y}-\\frac{y}{x-y}');
+    expect(stochasticEqual(b, ce.One)).toBe(true);
+    expect(b.isIdenticallyEqual(ce.One)).toBe(true);
+  });
+
+  it('a pole does not hide a disagreement at the other points (CE-3273)', () => {
+    const a = ce.parse('\\frac{x}{x+1}+\\frac{1}{x+1}');
+    expect(stochasticEqual(a, ce.box(2))).toBe(false);
+    expect(stochasticEqual(ce.parse('\\frac1x'), ce.Zero)).toBe(false);
+  });
+
+  it('a function that is small far from its pole is not 0 (CE-3273)', () => {
+    // At most random points, the first side is below the tolerance: only
+    // points near the pole tell it from the second side.
+    for (const [a, b] of [
+      ['\\frac{1}{(x-y)^{12}}', '0'],
+      ['\\frac{e^{-(x-y)^2}}{x-y}', '0'],
+      ['1+\\frac{1}{(x-y)^{12}}-\\frac{1}{(x-y)^6}', '1'],
+    ])
+      for (let seed = 1; seed <= 10; seed++)
+        expect(
+          withRandomSeedFrame(ce, seed, () =>
+            stochasticEqual(ce.parse(a), ce.parse(b))
+          )
+        ).toBe(false);
+  });
+
+  it('a pole at the only small integer of a domain (CE-3273)', () => {
+    ce.pushScope();
+    try {
+      ce.declare('n', 'integer<1..>');
+      const a = ce.parse('\\frac{1}{(n-1)^{12}}');
+      expect(a.isIdenticallyEqual(ce.Zero)).toBe(undefined);
+      const b = ce.parse('\\frac{n}{n-1}-\\frac{1}{n-1}');
+      expect(b.isIdenticallyEqual(ce.One)).toBe(true);
+    } finally {
+      ce.popScope();
+    }
+  });
+
+  it('an infinite value in a region is a disagreement', () => {
+    const a = ce.box([
+      'Which',
+      ['Less', 'x', 0],
+      'PositiveInfinity',
+      'True',
+      'x',
+    ]);
+    expect(stochasticEqual(a, ce.symbol('x'))).toBe(false);
+  });
+
+  it('an infinite value in a small region is a disagreement', () => {
+    // Almost all random points are outside the region.
+    const inRegion = (test: any) =>
+      ce.box(['Which', test, 'PositiveInfinity', 'True', 0]);
+    for (const width of [1, 0.01])
+      for (let seed = 1; seed <= 10; seed++)
+        expect(
+          withRandomSeedFrame(ce, seed, () =>
+            stochasticEqual(inRegion(['Less', ['Abs', 'x'], width]), ce.Zero)
+          )
+        ).toBe(false);
+    ce.pushScope();
+    try {
+      ce.declare('n', 'integer<1..>');
+      expect(inRegion(['Less', 'n', 5]).isIdenticallyEqual(ce.Zero)).toBe(
+        undefined
+      );
+    } finally {
+      ce.popScope();
+    }
+  });
+
   it('multi-variable: (x+y)² = x²+2xy+y²', () => {
     const a = ce.parse('(x+y)^2');
     const b = ce.parse('x^2 + 2xy + y^2');

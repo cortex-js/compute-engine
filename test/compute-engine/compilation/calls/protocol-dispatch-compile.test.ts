@@ -392,3 +392,25 @@ function retag(p: Person, v: string) -> Person {
     expect(result.code ?? '').not.toContain('__get__');
   });
 });
+
+describe('CE-3054: a recursive implementation of a list of a constant length', () => {
+  const program = (result: string) => `
+    protocol Sw { function sw(self: Self) -> ${result} }
+    type number is Sw {
+      function sw(self: Self) -> ${result} {
+        if self <= 0 { [1, 2] } else { [sw(self - 1)[2], sw(self - 1)[1]] }
+      }
+    }
+  `;
+
+  test.each(['list<number>', 'list<number^2>'])('the result %s', (result) => {
+    const ce = engineFor(program(result));
+    const f = compile(executeEpsil(ce, '(x: real) => sw(x)').value!, {
+      to: 'javascript',
+      fallback: false,
+    }).run!;
+    expect(f(3)).toEqual([2, 1]);
+    expect(f(4)).toEqual([1, 2]);
+    expect(ce.box(['sw', 3]).evaluate().toString()).toBe('[2,1]');
+  });
+});

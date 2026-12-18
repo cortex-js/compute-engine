@@ -663,4 +663,28 @@ g(x)`);
     expect(diagnostics).toEqual([]);
     expect(text).toBe('g(x)');
   });
+
+  // CE-3303: no value has both record types, so a record argument refutes
+  // the clause of the other type.
+  test('clauses on two disjoint record types are selected by the argument', () => {
+    const { text, diagnostics } = run(`
+function h(r: record{n: integer}) { 1 }
+function h(r: record{n: string}) { 2 }
+function h(r: record{m: integer}) { 3 }
+(h({n: 1}), h({n: "a"}), h({m: 1}))`);
+    expect(diagnostics).toEqual([]);
+    expect(text).toBe('(1, 2, 3)');
+  });
+
+  // A store accepts `Missing` at every field, so it refutes no clause.
+  test('a `Missing` field does not refute a clause on a record type', () => {
+    const { text, diagnostics } = run(`
+function h(r: record{n: integer, m: integer}) { 1 }
+function h(r: record{n: string, m: integer}) { 2 }
+(h({n: 1, m: Missing}), h({n: Missing, m: 1}))`);
+    expect(diagnostics).toEqual([]);
+    expect(text).toBe(
+      '(h({"n" -> 1, "m" -> "Missing"}), h({"n" -> "Missing", "m" -> 1}))'
+    );
+  });
 });

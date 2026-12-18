@@ -206,6 +206,10 @@ interpreter's value. A line is removed when the case declines or is fixed.
 
 - `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
+- `javascript` (crafted): a float literal and an integer literal of the same
+  value of 2^53 or more in one function are one constant, an integer. With
+  `function f(n: integer) { let a = 1.0e17; let b = 100000000000000000; a = a * n; b = b + n; (a % 7, b) }`,
+  the first element of `f(1)` is `NaN`; the interpreter gives `5`.
 - `javascript` and `glsl` (crafted): `Root(x, n)` at `x = 0` with an
   infinite `n` gives `1` (it computes `x^(1/n)`, which is `0^0`); the
   interpreter gives `NaN`.
@@ -251,11 +255,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   parameter is outside the doubles: `PDF(GammaDistribution(a, b), x)` at
   `a = 0.5`, `b = 10^200`, `x = 10^-200` gives `NaN`; the interpreter gives
   `0.5641895835477563`.
-- `javascript` (crafted), `a: real`, `z: real`: `GammaRegularized(a, z)` of an
-  order near 100,000 is wrong in its third digit, and so is the CDF of a
-  Poisson distribution of that mean: `GammaRegularized(a, z)` at
-  `a = 100001`, `z = 100000` gives `0.5016237300729863`; the interpreter
-  gives `0.5008410430993401`. CE-3396.
 - `plausible?` — `interval-js`, `r: real`: `Real(r)`, `Imaginary(r)` and
   `Conjugate(r)` decline (`cplx (the operation cplx) on interval-js`). Their
   compiled form takes a complex operand, also for an operand of type `real`,
@@ -1764,6 +1763,14 @@ gives `4` at `t = 1`. These rules apply:
   collection arm of `indexed_collection<number> | tuple` but proves no
   narrower numeric subtype. A host compile handler sees `list<number>` for
   the parameter through `context.typeOf` in that copy (CE-2756).
+- A host compile handler sees, through `context.typeOf`, the type that the
+  argument proves in that copy, also for a node that reads the parameter
+  (CE-3238). With `f := (n: real | list<real>) ↦ Which(n < 3, …)` and
+  `x: real`, `n` is `real` for `f(x)`, `integer` for `f(2)` and `list<number>`
+  for `f([x, 1])`, and `n < 3` is `boolean`, `boolean` and `list<boolean>`. When
+  `f` has no stated result type and the handler gives an expression for the
+  value of the body of the copy, the type of that expression is the result of
+  that copy.
 - A union of scalar types with `nothing`, a string, a colour or a boolean
   (`fill: string | nothing`; CE-1949, "Declared record types") keeps its
   static type in its body: that type proves the type of a field that the
@@ -3234,10 +3241,33 @@ beyond `±(2^53 − 1)` (`Number.MAX_SAFE_INTEGER`) is the rounding of the value
 that produced it: `2^60 + 1` is held as `2^60`. The remainder or the common
 divisor of that double is a different number, not a less precise one:
 `Mod(2^60 + 1, 10)` on the double is `6`, and the interpreter answers `7`.
-The compiled code has no guard for such an operand in `Mod` and
-`Remainder`: their value for an integer of 2^53 or more is the value of the
-double, an unspecified value. `Mod(n!, 7)` at `n = 25` gives `6`, where the
-interpreter gives `0`. On the JavaScript target, `GCD` and `LCM` of two
+On the JavaScript target, `Mod` and `Remainder` give `NaN` for a dividend of
+magnitude 2^53 or more whose static type is an integer (or an integer or an
+infinity, the type of `n!`), or that the program computes from integers only
+(a local, whose static type is `number`, or the result of a recursive
+function): `Mod(n!, 7)` at `n = 25` is `NaN`, where the interpreter gives
+`0`. In a local, a float literal of 2^53 or more (`1.5e20`) is not an
+integer; one below it with a whole value (`1.0`) is, so `1.0` doubled 70
+times has the remainder `NaN`. The static type of a whole float literal is an
+integer, so `(1.0e17 * n) % 7` is `NaN` too, also where the double is exact.
+A comparison with `NaN` is false, so a test of the remainder takes its other
+arm with no sign of the loss: `If(Mod(n·n, 2) = 0, 1, 2)` at
+`n = 1000000002` is `2`, where the interpreter gives `1`. The generator
+`x = (1103515245 * x + 12345) % 2147483648` is `NaN` from the first product
+past 2^53 on. The code does not test whether the double is exact, so
+`Mod(2^p, 7)` of `p: integer<0..>` is `NaN` at `p = 80` too. The remainder by
+1 is `0`. The comparison costs about 0.6 ns, and it is left out where the
+static type or the program bounds the dividend: an input
+`n: integer<0..1000>`, the index of a loop, a length, `Min(Max(n, 0), 63)`, a
+product of the index and a constant. Only the dividend is tested: the double
+of `n·n − n·n + k` can be small and have lost digits, an unspecified value.
+Any other dividend is the double that the code computed
+(`Mod(x, 7)` of a real `x`, `Mod(2^n, 7)` of an integer `n`, whose power is a
+rational at `n < 0`). An `array<integer>` holds no `NaN`: the store
+`a[i] = (1812433253 * a[i - 1]) % 4294967296` of a lost dividend throws
+`incompatible-type`. On GLSL and on the interval target there is no test:
+the value is the remainder of the float or of the double, an unspecified
+value. On the JavaScript target, `GCD` and `LCM` of two
 integers, one of them of magnitude 2^53 or more, give `NaN`; an operand
 that is not an integer keeps the tolerant float GCD (`GCD(1e30, 0.5)` is
 `0.5`). The runtime calls `realGcd` and `realLcm` (`numerics/numeric.ts`),
@@ -3277,7 +3307,9 @@ beyond that range instead of answering for the double: compiled
 width from 0 through 1,000,000 (CE-3258). The result contains the
 least significant digits of the absolute value, padded on the left
 with zeros. An invalid literal width declines and an invalid computed
-width throws. `PowerMod` and `ModularInverse` compute on `bigint` values.
+width throws. The third operand of `IntegerString` follows the same rules
+(CE-3398): `IntegerString(-5, 2, 4)` is `"0101"`. `PowerMod` and
+`ModularInverse` compute on `bigint` values.
 Only the operands must be safe integers. `ModularInverse` accepts a
 coefficient on the real lane and checks its value. The residue follows
 the sign of the modulus. A fractional literal or a literal zero modulus
@@ -3486,9 +3518,8 @@ written, and the call declines.
 An input of type `unknown` or `any` is refused, on `javascript`, `glsl` and
 `interval-js`, with the `untyped-input` diagnostic (all such names in
 `value`); an input of type `number` is a `real`, or a `complex` in
-`mode: 'complex'`. There is no guard for an integer of 2^53 or more: `Mod`
-of such an operand is the remainder of the double, an unspecified value
-("Integer operations beyond the safe integer range"). The code reads the
+`mode: 'complex'`. On JavaScript, `Mod` of an integer of 2^53 or more is
+`NaN` ("Integer operations beyond the safe integer range"). The code reads the
 runtime `_SYS`, and the result has the fields of stored code
 (`runtimeVersion`, `preambleOnce`, `entryPlan`):
 `createJavaScriptRuntime().load()` and a worker of the kernel pool load it,
@@ -3686,7 +3717,7 @@ kernel is within a few ulps of the value next to the mode, and within about
 the points of `test/compute-engine/numerics/densities.test.ts`). It gives 0
 off the support, as the interpreter does. The
 `CDF` of a normal distribution is written with `Erfc`, which keeps the
-digits of the lower tail; the interpreter loses them there (CE-3394).
+digits of the lower tail.
 
 Each closed form compiles on the targets that have its operators: all of
 them on `javascript`; on `glsl` and `interval-js` those of elementary
@@ -4013,9 +4044,8 @@ The remaining quiet-machine performance measurement is tracked in
 ### The `bigint` mode
 
 **What it is for.** In the other modes every number is a double, so an
-integer past `2^53 − 1` is rounded: `Mod` and `Remainder` of such an
-operand give the value of the double, and `GCD` and `LCM` give `NaN`
-("Integer operations beyond the safe integer range"). The `bigint` mode
+integer past `2^53 − 1` is rounded: `Mod`, `Remainder`, `GCD` and `LCM` of
+such an operand give `NaN` ("Integer operations beyond the safe integer range"). The `bigint` mode
 computes every integer value as a JavaScript `bigint`, so a counting
 function (a binomial sum, a ballot number, the unranking of a Dyck path) is
 exact at any size. With
@@ -4162,6 +4192,14 @@ the JavaScript target, with no depth guard: a runaway recursion throws a
 `RangeError` from the JavaScript stack, as an unbounded `Loop` already runs
 without a guard. The shader targets cannot recurse, so a recursive function
 declines there ("a recursive function (…) on glsl").
+
+A recursive function whose signature gives a list of no stated length
+(`(number) -> list<tuple<number, number>>`) takes the constant length of its
+body, when all its arms have that length: with
+`p(n) := Which(n = 0, [(1, 2), (3, 4)], True, [p(n - 1)[2], p(n - 1)[1]])`,
+`p(3)` is `[(3, 4), (1, 2)]` (CE-3054). A body that is always the empty list
+declines, and so does a program with more than 16 such functions: state the
+length in the result type (`list<real^2>`) there.
 
 A declared result type that states no element types (`-> tuple`,
 `-> collection`) gives the compiled function no shape. When the static type of

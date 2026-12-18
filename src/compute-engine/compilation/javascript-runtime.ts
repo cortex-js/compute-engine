@@ -1691,9 +1691,9 @@ export function makeRandomHelpers(source: RuntimeSource): RandomSysHelpers {
 }
 
 /** The modulo of the interpreter: the sign of the divisor (`Mod(-7, 3)` is
- *  2). Exact for integers below 2^53: `%` is exact in IEEE 754. There is no
- *  guard: for an operand of 2^53 or more the value is the remainder of the
- *  double, unspecified (`Mod(25!, 7)` is 0, the remainder of the double 6). */
+ *  2). Exact for integers below 2^53: `%` is exact in IEEE 754. For an
+ *  operand of 2^53 or more the value is the remainder of the double:
+ *  `safeMod()` is the modulo of a dividend that can be such an integer. */
 export function floorMod(a: number, b: number): number {
   // The fractional part, `Mod(x, 1)`: the same double as the remainder
   // below (`x - floor(x)` is the rounding of `r + 1` for a negative `x`),
@@ -1701,6 +1701,23 @@ export function floorMod(a: number, b: number): number {
   if (b === 1) return a - Math.floor(a);
   const r = a % b;
   return r !== 0 && r < 0 !== b < 0 ? r + b : r;
+}
+
+/** The integer dividend `a` is beyond the safe integers: the double is the
+ *  rounding of an integer whose remainder by `b` can be another number. By
+ *  1, the remainder of both is 0. */
+const lostDividend = (a: number, b: number): boolean =>
+  Math.abs(a) > Number.MAX_SAFE_INTEGER && b !== 1;
+
+/** `floorMod()` of an integer dividend: NaN beyond the safe integers
+ *  (`Mod(25!, 7)` is 0, and the remainder of the double is 6). */
+export function safeMod(a: number, b: number): number {
+  return lostDividend(a, b) ? NaN : floorMod(a, b);
+}
+
+/** `ieeeRemainder()` of an integer dividend: NaN beyond the safe integers. */
+export function safeRemainder(a: number, b: number): number {
+  return lostDividend(a, b) ? NaN : ieeeRemainder(a, b);
 }
 
 /** The largest exponent that `pow` computes by multiplications. */
@@ -2724,6 +2741,8 @@ export const IR_FUNCTIONS = Object.freeze({
   ...COMPLEX_FUNCTIONS,
   pow: realPow,
   mod: floorMod,
+  safemod: safeMod,
+  saferemainder: safeRemainder,
   // The result convention in a field of a record that the entry returns as
   // an object (`normalizeRunResult` does not walk an object).
   normalize: normalizeRunResult,

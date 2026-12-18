@@ -360,6 +360,186 @@ describe('A WRITE TO A `vars` INPUT DECLINES', () => {
   });
 });
 
+describe('A LOCAL OF A SCALAR TYPE OVER A LOCAL OF NO KNOWN TYPE (CE-3348)', () => {
+  // `a` has no static type, so the type of `2a` has a list arm. The lowered
+  // value decides whether it is a number.
+  const program = (
+    element: MathJsonExpression,
+    type = 'number',
+    value: MathJsonExpression = ['Multiply', 2, 'a']
+  ): MathJsonExpression => [
+    'Apply',
+    [
+      'Function',
+      [
+        'Block',
+        [
+          'Declare',
+          'a',
+          ['Dictionary', ['KeyValuePair', 'value', ['At', 'p', 1]]],
+        ],
+        [
+          'Declare',
+          'b',
+          `'${type}'`,
+          ['Dictionary', ['KeyValuePair', 'value', value]],
+        ],
+        'b',
+      ],
+      'p',
+    ],
+    ['List', element],
+  ];
+
+  test('a number compiles', () => {
+    const ce = new ComputeEngine();
+    const r = compile(ce.box(program(3)), { fallback: false }) as any;
+    expect(r.run({})).toBe(6);
+  });
+
+  test.each<[string, MathJsonExpression, unknown]>([
+    ['number | string', ['Multiply', 2, 'a'], 6],
+    ['boolean | string', ['Less', 'a', 5], true],
+  ])('a scalar compiles for a local declared %s', (type, value, expected) => {
+    const ce = new ComputeEngine();
+    const r = compile(ce.box(program(3, type, value)), {
+      fallback: false,
+    }) as any;
+    expect(r.run({})).toBe(expected);
+  });
+
+  const twice: MathJsonExpression = ['Multiply', 2, 'a'];
+  const row: MathJsonExpression = ['List', twice, 1];
+  const keyed: MathJsonExpression = [
+    'Dictionary',
+    ['KeyValuePair', "'x'", twice],
+  ];
+
+  test.each<[string, MathJsonExpression, unknown]>([
+    ['list<number>', row, [6, 1]],
+    ['vector', row, [6, 1]],
+    ['list<number^2>', row, [6, 1]],
+    ['collection<number>', row, [6, 1]],
+    ['number | list<number>', row, [6, 1]],
+    [
+      'matrix',
+      ['List', row, ['List', 0, 1]],
+      [
+        [6, 1],
+        [0, 1],
+      ],
+    ],
+    [
+      'list<list<number>>',
+      ['List', row, ['List', 0, 1]],
+      [
+        [6, 1],
+        [0, 1],
+      ],
+    ],
+    [
+      'list<boolean>',
+      ['List', ['Less', 'a', 5], ['Less', 5, 'a']],
+      [true, false],
+    ],
+    ['list<tuple<number, number>>', ['List', ['Tuple', twice, 1]], [[6, 1]]],
+    [
+      'list<number>',
+      ['If', ['Less', 1, 'a'], ['List', twice], ['List', 1]],
+      [6],
+    ],
+    // Rows whose length is known only at run time.
+    [
+      'list<list<number>>',
+      ['Comprehension', ['Take', row, 'k'], ['Element', 'k', ['Range', 1, 2]]],
+      [[6], [6, 1]],
+    ],
+    ['dictionary<number>', keyed, { x: 6 }],
+    ['record{x: number}', keyed, { x: 6 }],
+    // The static part of a type keeps its own type (`integer`).
+    [
+      'list<record{n: integer, x: number}>',
+      [
+        'List',
+        [
+          'Dictionary',
+          ['KeyValuePair', "'n'", 1],
+          ['KeyValuePair', "'x'", twice],
+        ],
+      ],
+      [{ n: 1, x: 6 }],
+    ],
+    [
+      'matrix',
+      ['Multiply', 'a', ['List', ['List', 2, 1], ['List', 0, 1]]],
+      [
+        [6, 3],
+        [0, 3],
+      ],
+    ],
+    [
+      'list<tuple<string, number | string>>',
+      ['List', ['Tuple', "'x'", twice], ['Tuple', "'y'", "'z'"]],
+      [
+        ['x', 6],
+        ['y', 'z'],
+      ],
+    ],
+    [
+      'list<string | tuple<string, number>>',
+      ['List', "'a'", ['Tuple', "'b'", twice]],
+      ['a', ['b', 6]],
+    ],
+    ['number', ['If', ['Less', 1, 'a'], twice, ['Negate', 'a']], 6],
+    ['number | string', ['If', ['Less', 1, 'a'], twice, "'none'"], 6],
+    ['number | string', ['If', ['Less', 9, 'a'], twice, "'none'"], 'none'],
+    ['number | list<number>', ['If', ['Less', 1, 'a'], twice, row], 6],
+  ])(
+    'numbers in a collection compile for a local declared %s',
+    (type, value, expected) => {
+      const ce = new ComputeEngine();
+      const r = compile(ce.box(program(3, type, value)), {
+        fallback: false,
+      }) as any;
+      expect(r.run({})).toEqual(expected);
+    }
+  );
+
+  test('a number outside the bounds of a declared union declines', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box(program(3, 'real<0..5> | string'));
+    expect(e.evaluate().toString()).toContain('incompatible-type');
+    expect((compile(e) as any).success).toBe(false);
+  });
+
+  test('a list compiles for a local whose declared type holds it', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box(program(['List', 3, 4], 'number | list<number>'));
+    const r = compile(e, { fallback: false }) as any;
+    expect(r.run({})).toEqual([6, 8]);
+  });
+
+  test.each<[string, MathJsonExpression]>([
+    ['number', ['Multiply', 2, 'a']],
+    ['number | string', ['Multiply', 2, 'a']],
+    ['boolean | string', ['Less', 'a', 5]],
+    ['list<number>', row],
+    ['list<number>', ['List', twice, twice]],
+    ['matrix', ['List', row, ['List', 0, 1]]],
+    ['list<tuple<number, number>>', ['List', ['Tuple', twice, 1]]],
+    ['dictionary<number>', keyed],
+    ['record{x: number}', keyed],
+  ])(
+    'a list declines for a local declared %s, as the interpreter refuses it',
+    (type, value) => {
+      const ce = new ComputeEngine();
+      const e = ce.box(program(['List', 3, 4], type, value));
+      expect(e.evaluate().toString()).toContain('incompatible-type');
+      expect((compile(e) as any).success).toBe(false);
+    }
+  );
+});
+
 describe('A STATED TYPE THAT THE VALUE SATISFIES (CE-2726)', () => {
   // A local with a stated type that the value satisfies compiles when the
   // same program without the type compiles, and gives the same value.

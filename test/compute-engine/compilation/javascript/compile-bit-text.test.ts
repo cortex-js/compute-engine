@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { compile } from '../../../../src/compile.js';
 import { ComputeEngine } from '../../../../src/compute-engine.js';
 import { executeEpsil } from '../../../../src/epsil.js';
@@ -14,19 +13,20 @@ function program(source: string) {
 }
 
 describe('JavaScript text of a binary digit', () => {
-  const source = readFileSync(
-    'test/epsil/applications/circuits-and-control.epsil',
-    'utf8'
-  );
-  const start = source.indexOf('function toBits');
-  const end = source.indexOf('/// All prime implicants');
-  const defs = source.slice(start, end);
+  // The digits are written with arithmetic, not with `integerString`, because
+  // `String(floor(m / 2^k) % 2)` is the expression under test.
+  const defs = `function toBits(m: integer, width: integer) -> string {
+  stringJoin([String(floor(m / 2^(width - k)) % 2) for k in 1..width])
+}
+
+function covers(imp: string, m: integer) -> boolean {
+  let bits = toBits(m, length(imp))
+  all(1..length(imp), k => imp[k] == "-" or imp[k] == bits[k])
+}`;
 
   test.each([false, true])(
     'application calls with folding %s',
     (constantFold) => {
-      expect(start).toBeGreaterThanOrEqual(0);
-      expect(end).toBeGreaterThan(start);
       const ce = program(defs);
       const opts = { ...options, constantFold };
       for (const [name, first] of [

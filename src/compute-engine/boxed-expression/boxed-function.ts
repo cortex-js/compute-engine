@@ -169,6 +169,7 @@ import {
   holdsIntegerValuedFloat,
   isAbstractCollectionTypeOf,
   isKindOpenOperandType,
+  sourceValueDecidesKind,
   skipBroadcastForVectorOpsOnViews,
   type BroadcastOperandView,
   broadcastableOf,
@@ -193,6 +194,7 @@ import {
   evaluatedSetLiteralAsync,
   listedBroadcastCells,
   listedHostArguments,
+  listedLiteralElements,
   mayBeSetComprehension,
   producesKeyed,
   producesSet,
@@ -201,6 +203,7 @@ import {
   isHostFunctionDefinition,
   isInertTagConstructor,
   isProgramFunctionDefinition,
+  isTagConstructor,
 } from './definition-guards.js';
 import { tagConstructorEpoch } from './tag-constructor-epoch.js';
 import {
@@ -595,6 +598,7 @@ import {
   objectDepsValid,
   objectReadCount,
   engineHasObjects,
+  stampObjectDepsAtEnd,
   type ObjectDeps,
 } from './object-deps.js';
 import {
@@ -639,7 +643,9 @@ import {
 } from './subs-capture-mode.js';
 import {
   eachInLazyViewContext,
+  hasLazyViewRecord,
   inLazyViewContext,
+  isLazyCallbackView,
   lazyViewContextStack,
   noteLazyViewCanonicalized,
   noteNodeScope,
@@ -8179,8 +8185,14 @@ export class BoxedFunction
     // decide the kind either: a static type does not read the value of a
     // variable, so `Map(f, fs)` with `fs` an untyped variable that holds a
     // list is typed `unknown`, and it materializes as the list.
+    //
+    // Neither does a type with a scalar arm, which a kind-preserving operator
+    // repeats from its source: `Filter(u, p)` with `u: number | list<number>`
+    // has the type of `u`, and it is a list when `u` holds one.
     return (
-      isKindOpenOperandType(this.type.type) &&
+      (isKindOpenOperandType(this.type.type) ||
+        (isCollectionSourceOperator(this._operator) &&
+          !this.type.matches(COLLECTION_SHAPE_TYPE))) &&
       abstractSourcesHoldIndexedValues(this)
     );
   }
@@ -8361,7 +8373,13 @@ export class BoxedFunction
       target.staticView !== staticView ||
       !memoDepsStillValid(this, target.deps)
     ) {
-      const deps = snapshotMemoDeps(this);
+      // The count of a `Filter` runs its predicate on each element, so the
+      // forms that its element memo accepts in a callback are accepted here.
+      const view = isLazyCallbackView(this);
+      const deps = snapshotMemoDeps(this, {
+        dictionaryValues: view,
+        rawStatements: view,
+      });
       if (deps === undefined) {
         // Ineligible (a dependency no version tracks): never stored.
         if (CACHE_STATS) recordCache('collectionFacet', 'declineStore');
@@ -8370,6 +8388,9 @@ export class BoxedFunction
       target = { worldVersion: world, factsHidden, staticView, deps };
       this._facetMemo = target;
     }
+    // The types that a `Match` case of the computation wrote: see
+    // `recordingStream()`, `collection-element-memo.ts`.
+    stampObjectDepsAtEnd(objectDeps);
     // The (facet → T) pairing is maintained by the three call sites (`count`
     // is the only `number`-valued facet), which the keyed slot type cannot
     // express generically — hence the `unknown` hop.
@@ -9587,8 +9608,12 @@ export class BoxedFunction
     // paying an evaluation for a `dictionary`/`record`-typed application
     // would buy a guaranteed `undefined`, violating the "a non-indexable
     // application must not pay an evaluation" gate above. A point is read
-    // by position too (its components), though no function maps over it.
-    if (!typeCouldBePositional(this.type.type)) return undefined;
+    // by position too (its components), though no function maps over it. So
+    // is a string (its characters): `each()` walks `Sort("cab")` through its
+    // evaluation, and a view that reads its source by position
+    // (`Reverse(Sort("cab"))`) must find the same characters.
+    if (!typeCouldBePositional(this.type.type) && !this.type.matches('string'))
+      return undefined;
     // Draw-free rather than pure (item-169 ruling, 2026-08-12): a BROADCAST
     // whose impurity is confined to scalar (lifted) operands evaluates to a
     // structural distribute with the impure calls left unevaluated —
@@ -11650,6 +11675,14 @@ export class BoxedFunction
         );
         if (unindexed !== undefined) return unindexed;
       }
+      // A tagged value of a nominal type is a value, as a tuple literal is:
+      // each finite lazy operand is listed (CE-3178). Otherwise the elements
+      // are computed again at each read, with the values that their variables
+      // have then.
+      if (isTagConstructor(def))
+        tail =
+          listedLiteralElements(this.engine, tail, numericApproximation) ??
+          tail;
       // A function of the host receives the `List` of each argument that is
       // a finite lazy indexed collection, as compiled code passes it
       // (`listedHostArguments()`, CE-1807). A function of the program
@@ -11826,12 +11859,13 @@ export class BoxedFunction
       // instance with an empty memo, so each evaluation of a symbol that
       // holds a `Map` with a random body gave a view that drew again:
       // `(v[2], v[2], v)` gave three different second elements (CE-1125).
-      // A PURE view keeps the re-box: its elements do not depend on the
-      // instance, and the re-canonicalization folds an application that was
-      // built without its canonical handler. The conditional-value lift
-      // builds `Join([1, 2], [3])` with `_fn()` inside `If(c, …)`, and only
-      // the re-box makes it the list `[1, 2, 3]` that the canonical form of
-      // `Join([1, 2], [3])` is.
+      // A PURE view is also THIS instance when an evaluation made it
+      // (`_keepsInstance()`). Otherwise it keeps the re-box: its elements do
+      // not depend on the instance, and the re-canonicalization folds an
+      // application that was built without its canonical handler. The
+      // conditional-value lift builds `Join([1, 2], [3])` with `_fn()` inside
+      // `If(c, …)`, and only the re-box makes it the list `[1, 2, 3]` that
+      // the canonical form of `Join([1, 2], [3])` is.
       //
       // All other operators must keep re-boxing: the re-canonicalization of
       // the tail is essential both for non-scoped operators (e.g. the
@@ -11850,7 +11884,7 @@ export class BoxedFunction
       // the first `GF8` when it is evaluated in that scope.
       const result =
         evalResult ??
-        ((isScoped || (def.collection?.elementMemo === true && !this.isPure)) &&
+        ((isScoped || this._keepsInstance(def)) &&
         def.evaluate === undefined &&
         this.isCanonical &&
         tail.every((x, i) => x === this._ops[i])
@@ -11890,6 +11924,31 @@ export class BoxedFunction
         return applyPoleOverride(this.engine, this._operator, tail, result);
       return result;
     };
+  }
+
+  /**
+   * Whether an evaluation of this lazy view whose operands did not change
+   * gives this node, and not a new one: the element memo is kept per
+   * instance (`collection-element-memo.ts`), so a new node computes its
+   * elements again.
+   *
+   * - An impure view: one instance has one set of random draws.
+   * - A finite view with a callback (`Map`, `Filter`) that has an activation
+   *   record: an evaluation made it, so it is a value, such as the argument
+   *   of a call, and not a node of the text of a function that each call
+   *   evaluates for itself. An evaluation of it is the same collection
+   *   (`recordLazyViewContext()`). An infinite one gets a new node: its
+   *   element memo grows with the deepest read, so it must not live as long as
+   *   the value (`_isMemoizableLazyCollection()`).
+   */
+  private _keepsInstance(def: BoxedOperatorDefinition): boolean {
+    if (def.collection?.elementMemo !== true) return false;
+    if (!this.isPure) return true;
+    return (
+      def.collection.callsCallbackOnRead === true &&
+      hasLazyViewRecord(this) &&
+      this.isFiniteCollection === true
+    );
   }
 
   /** `sourceValues` holds the values of eager operands that the finiteness
@@ -13087,6 +13146,16 @@ export class BoxedFunction
         }
         if (listed !== undefined) tail = listed;
       }
+      // Each finite lazy operand of a tagged value is listed, as on the
+      // synchronous route. This step runs after an `await`, so the context of
+      // this evaluation is put in place.
+      if (isTagConstructor(def)) {
+        const operands = tail;
+        tail =
+          this.engine.withEvaluationContext(options, () =>
+            listedLiteralElements(this.engine, operands, numericApproximation)
+          ) ?? operands;
+      }
       // A function of the host receives the `List` of each argument that is
       // a finite lazy indexed collection, as on the synchronous route; so
       // does one that has only an `evaluateAsync` handler. A function of the
@@ -13502,8 +13571,7 @@ export class BoxedFunction
       const result = inContext(
         () =>
           value ??
-          ((isScoped ||
-            (def.collection?.elementMemo === true && !this.isPure)) &&
+          ((isScoped || this._keepsInstance(def)) &&
           def.evaluate === undefined &&
           def.evaluateAsync === undefined &&
           this.isCanonical &&
@@ -15624,7 +15692,7 @@ function collectionKindDecided(x: Expression, depth: number): boolean {
   if (!isFunction(x)) return false;
   let found = false;
   for (const op of collectionSourceOperands(x)) {
-    if (!isKindOpenOperandType(op.type.type)) continue;
+    if (!sourceValueDecidesKind(op)) continue;
     if (!collectionKindDecided(op, depth + 1)) return false;
     found = true;
   }
@@ -24787,12 +24855,12 @@ function evaluateStringPreservingCollection(
       ? expr.isEnumerableCollection === true
       : count !== undefined && Number.isFinite(count));
   // An enumerable or finite operand is walkable only when it states its
-  // count too. A finite view with no count over an eager source that is not
-  // evaluated yet (`Take(Sort("cab"), 2)`) reads no element of that source
-  // by position, and its walk can end at once without noting a missed
-  // element. A view with no count over a string whose characters are
-  // grouped again (`Take(Reverse(U+0301 "ab"), 2)`) walks the characters of
-  // its source, where its value is read from the value of the source.
+  // count too. A finite view with no count over an eager source that draws
+  // (`Take(RandomShuffle("cab"), 2)`) reads no element of that source by
+  // position, and its walk can end at once without noting a missed element.
+  // A view with no count over a string whose characters are grouped again
+  // (`Take(Reverse(U+0301 "ab"), 2)`) walks the characters of its source,
+  // where its value is read from the value of the source.
   const isWalkableNow = (op: Expression) =>
     isString(op) ||
     ((op.isEnumerableCollection === true || op.isFiniteCollection === true) &&
@@ -24837,13 +24905,13 @@ function evaluateStringPreservingCollection(
     return undefined;
 
   // A walk that misses elements declines: the view reads a source that is
-  // not a string value yet (`Reverse(Sort("cab"))`, `Take(Unique("cab"), 2)`),
-  // whose eager operator answers no element read before it is evaluated, so
-  // the joined characters would be `""`. The walk says so
-  // (`noteIncompleteWalk()`), or it gives fewer elements than the count of
-  // the node. The walk gives the characters before they are joined, one per
-  // element of the count. The evaluation then evaluates the operands and
-  // joins the view over their values (step 3).
+  // not a string value yet and whose eager operator answers no element read
+  // before it is evaluated (an operator that draws, such as `RandomShuffle`,
+  // see `_materializedAt()`), so the joined characters would be `""`. The
+  // walk says so (`noteIncompleteWalk()`), or it gives fewer elements than
+  // the count of the node. The walk gives the characters before they are
+  // joined, one per element of the count. The evaluation then evaluates the
+  // operands and joins the view over their values (step 3).
   const parts = unlessWalkMissedElements(() => {
     const parts: string[] = [];
     for (const c of expr.each()) {
@@ -28838,9 +28906,10 @@ function isAbstractCollectionType(type: BoxedType): boolean {
 /**
  * Whether the SOURCES of `expr` hold indexed collection values now. A source
  * is an operand whose own static type is an abstract collection
- * (`isAbstractCollectionType`), or a type that says nothing (`unknown`,
- * `any`, `value`, see `isKindOpenOperandType`): those operands are what left
- * the kind of the node undecided. An operand with a concrete type does not
+ * (`isAbstractCollectionType`), a type that says nothing (`unknown`, `any`,
+ * `value`), or a type with a scalar arm (`number | list<number>`), see
+ * `sourceValueDecidesKind`: those operands are what left the kind of the
+ * node undecided. An operand with a concrete type does not
  * decide anything here, because the node's static type already accounts for
  * it.
  *
@@ -28858,7 +28927,7 @@ function isAbstractCollectionType(type: BoxedType): boolean {
 function abstractSourcesHoldIndexedValues(expr: BoxedFunction): boolean {
   let found = false;
   for (const op of collectionSourceOperands(expr)) {
-    if (!isKindOpenOperandType(op.type.type)) continue;
+    if (!sourceValueDecidesKind(op)) continue;
     if (op.isIndexedCollection !== true) return false;
     found = true;
   }

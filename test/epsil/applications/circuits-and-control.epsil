@@ -92,8 +92,8 @@ function parseLine(line: string) -> element {
 function parseNetlist(text: string) -> list<element> {
   // workaround: a stage `l => length(l) > 0` on strings takes the whole list,
   // since a string is a collection; the call stages say what is meant.
-  // workaround (CE-3178): listFrom, else a `const` that holds the result runs
-  // the map again at each read
+  // listFrom: the netlist is read many times, and a list is cheaper to read
+  // than a view over three stages
   stringSplit(text, "\n")
     |> map(trim)
     |> filter(l => length(l) > 0 and not startsWith(l, "*"))
@@ -427,15 +427,13 @@ checkNear(
 /// Product of two polynomials: the convolution of their coefficients
 function polyMul(p: list, q: list) -> list {
   let n = length(p) + length(q) - 1
-  // workaround (CE-3178): listFrom, else the lazy comprehension is evaluated
-  // again at each read, and the program is several times slower
-  listFrom([
+  [
     sum([
       p[j] * q[k - j + 1]
       for j in max(1, k - length(q) + 1)..min(k, length(p))
     ])
     for k in 1..n
-  ])
+  ]
 }
 
 /// Sum of two polynomials: pad the shorter one on the left

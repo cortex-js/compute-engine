@@ -1206,7 +1206,7 @@ describe('EPSIL PARSING EXTENDED STRINGS', () => {
           String,
           [
             string-literal-closing-delimiter-expected,
-            #",
+            "#,
           ],
         ],
       ]
@@ -1218,11 +1218,16 @@ describe('EPSIL PARSING EXTENDED STRINGS', () => {
           String,
           [
             string-literal-closing-delimiter-expected,
-            ##",
+            "##,
           ],
         ],
       ]
     `);
+    // The argument is the delimiter that is missing, not the opening one
+    // (CE-1578).
+    expect(parseEpsil('let t = ##"abc')[1].map((d) => d.message)).toEqual([
+      ['string-literal-closing-delimiter-expected', '"##'],
+    ]);
   });
 });
 

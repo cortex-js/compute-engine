@@ -38,6 +38,7 @@ import {
 } from '../boxed-expression/infinite-point.js';
 import { parseType } from '../../common/type/parse.js';
 import { rewriteWithBinders } from '../boxed-expression/binders.js';
+import { shadowsLibraryName } from '../library-shadowing.js';
 import {
   evaluateGammaBetween,
   evaluateRegularizedBetaBetween,
@@ -787,6 +788,28 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
             numericApproximation
           );
 
+        // Q(1/2, z) = erfc(√z) (DLMF 8.4.6 over Γ(1/2) = √π) at a real z, as
+        // `Gamma(1/2, z)` gives `√π·erfc(√z)`. For z < 0 both sides take the
+        // principal branch, and the closed form also gives the numeric value,
+        // which the real kernels below do not have; for z > 0 they give it.
+        if (
+          isRealLiteral(a) &&
+          a.isSame(ce.Half) &&
+          isRealLiteral(z) &&
+          !shadowsLibraryName(ce, 'Erfc') &&
+          !shadowsLibraryName(ce, 'Sqrt')
+        ) {
+          const closed = () => ce.function('Erfc', [ce.function('Sqrt', [z])]);
+          if (!shouldNumericize(numericApproximation, a, z))
+            return closed().evaluate();
+          if (z.isNegative === true) {
+            const value = closed().N();
+            return isNumber(value) && value.isFinite === true
+              ? value
+              : undefined;
+          }
+        }
+
         if (!isNumber(a) || !isNumber(z)) return undefined;
         if (a.isComplex || z.isComplex) return undefined; // complex → symbolic
 
@@ -829,7 +852,7 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
 
         // The regularized kernels are the series/continued-fraction pair for
         // a > 0, z > 0. A negative z is outside them: the value is complex
-        // (`Q(0.5, −1) = 1 − 1.65i`) and there is no complex kernel, so it
+        // (`Q(1.5, −1) = 1 + 1.42i`) and there is no complex kernel, so it
         // stays SYMBOLIC; answering the kernel's `NaN` would report a defined
         // value as indeterminate.
         if (a.isPositive !== true || z.isPositive !== true) return undefined;
@@ -1985,9 +2008,12 @@ function distributionCDF(
 
   switch (dist.operator) {
     case 'NormalDistribution': {
+      // `Erfc(−z) / 2` with `z = (x − μ) / (σ√2)`, not the equal
+      // `(1 + Erf(z)) / 2`: in the lower tail `Erf(z)` is next to −1, and
+      // the sum loses the digits of the value.
       const [mu, sigma] = distOps(dist);
-      const arg = div(sub(x, mu), mul([sigma, fn('Sqrt', [ce.number(2)])]));
-      return mul([ce.Half, add([ce.One, fn('Erf', [arg])])]);
+      const arg = div(sub(mu, x), mul([sigma, fn('Sqrt', [ce.number(2)])]));
+      return mul([ce.Half, fn('Erfc', [arg])]);
     }
 
     case 'BinomialDistribution': {
@@ -2402,10 +2428,6 @@ const CDFS_IN_DOUBLES: readonly string[] = [
  * The `PDF` of a distribution of `DENSITY_KERNELS` has no such closed form:
  * compiled code calls the kernel (`densityKernel()`).
  *
- * The CDF of a normal distribution is written with `Erfc`: the closed form
- * `(1 + Erf(z)) / 2` of `distributionCDF()` loses in doubles the digits of a
- * lower tail (10 of them at `z = −6`) and is 0 below `z = −8.3`.
- *
  * The closed form does not test the parameters: one outside the domain of
  * its distribution (`σ ≤ 0`) is an error of the interpreter that the type of
  * the application does not show.
@@ -2422,22 +2444,7 @@ export function distributionFormInDoubles(
   if (!isDistributionExpression(dist) || !dist.isValid) return undefined;
   const heads = name === 'PDF' ? DENSITIES_IN_DOUBLES : CDFS_IN_DOUBLES;
   if (!heads.includes(dist.operator)) return undefined;
-  const fn = (h: string, a: Expression[]) => ce.function(h, a);
-  const form =
-    name === 'CDF' &&
-    dist.operator === 'NormalDistribution' &&
-    signedInfinitySign(x) === undefined
-      ? fn('Multiply', [
-          ce.Half,
-          fn('Erfc', [
-            fn('Divide', [
-              fn('Subtract', [distOps(dist)[0], x]),
-              fn('Multiply', [distOps(dist)[1], fn('Sqrt', [ce.number(2)])]),
-            ]),
-          ]),
-        ])
-      : fn(name, [dist, x]);
-  const closed = form.evaluate();
+  const closed = ce.function(name, [dist, x]).evaluate();
   return !closed.isValid || closed.has('PDF') || closed.has('CDF')
     ? undefined
     : closed;

@@ -54,6 +54,8 @@ import {
   floorMod,
   realPow,
   REAL_FUNCTIONS,
+  safeMod,
+  safeRemainder,
 } from '../javascript-runtime.js';
 
 export {
@@ -851,6 +853,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // `select` of the kernels).
   row(undefined,      3,          [[[B, R, R], R, 'select']],    { fold: (c: boolean, a: number, b: number) => (c ? a : b) }),
   row(undefined,      1,          [[[R], R, 'cbrt']],            { fold: Math.cbrt }),
+  // `Mod` and `Remainder` on JavaScript with a check of the dividend, an
+  // integer that can be beyond the safe integers (`dividends.ts`).
+  row(undefined,      2,          arith('safemod', 2),           { fold: safeMod }),
+  row(undefined,      2,          arith('saferemainder', 2),     { fold: safeRemainder }),
   // The remainder `x % y` of JavaScript, of the sign of `x`: the hue of a
   // colour reduced into [0, 360) as the interpreter reduces it.
   row(undefined,      2,          [[[R, R], R, 'rem']],          { fold: (x: number, y: number) => x % y }),
@@ -928,13 +934,14 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('StartsWith',   2,          [[[S, S], B, 'text.startswith']], list),
   row('EndsWith',     2,          [[[S, S], B, 'text.endswith']], list),
   row('StringCompare', 2,         [[[S, S], I, 'text.compare']], list),
-  // `IntegerString(n, base)` and `NumberFrom(s, base)` (CE-233): an
-  // operand that the interpreter answers with an error value throws
-  // (`text-runtime.ts`). `NumberFrom` gives a double, where the
-  // interpreter keeps an exact integer or decimal (the precision of the
-  // target).
+  // `IntegerString(n, base, length)` and `NumberFrom(s, base)` (CE-233,
+  // CE-3398): an operand for which the interpreter gives an error value or
+  // leaves the call unevaluated throws (`text-runtime.ts`). `NumberFrom`
+  // gives a double, where the interpreter keeps an exact integer or decimal
+  // (the precision of the target).
   row('IntegerString', 1,         [[[R], S, 'text.intstr10']],   { ...list, effect: 'may-fail' }),
   row('IntegerString', 2,         [[[R, R], S, 'text.intstr']],  { ...list, effect: 'may-fail' }),
+  row('IntegerString', 3,         [[[R, R, R], S, 'text.intstr.width']], { ...list, effect: 'may-fail' }),
   row('NumberFrom',   1,          [[[S], R, 'text.numfrom']],    { ...list, effect: 'may-fail' }),
   row('NumberFrom',   2,          [[[S, R], R, 'text.numfromb']], { ...list, effect: 'may-fail' }),
   // `String` of strings: their texts joined (of two or more: a left fold;

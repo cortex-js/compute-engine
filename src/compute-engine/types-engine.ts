@@ -3080,6 +3080,9 @@ export interface IComputeEngine {
    * is being canonicalized. False at the top level of a canonicalization.
    * @internal */
   _hasShadowedParameterFrame(): boolean;
+  /** True while the body of a function literal, of any number of parameters,
+   * is being canonicalized. @internal */
+  _isInFunctionLiteral(): boolean;
   /** Run `f` with no shadowed-parameter frame, and restore the frames after.
    * For a computation whose result must not depend on the canonicalization
    * in progress, such as the derivation of a stored function's signature:

@@ -1429,7 +1429,12 @@ semantics:
   (user decisions 2026-09-30 and 2026-11-20, CE-1603): two exact numbers are
   compared exactly (`1/3` vs `3333333333333/10^13` is not equal), and a float
   is compared with the other value at the working precision (see "Comparison
-  tolerance" above). `.is()` keeps the tolerance.
+  tolerance" above). An operand whose `.N()` value is the estimate of a
+  quadrature (`∫₀^∞ e^{-3t} dt`) is compared by its exact evaluation, or by the
+  estimate when the integral has no closed form. The uncertainty of the
+  estimate takes no part, as in the operators: two such integrals with one
+  value can have estimates that differ in the last digit, and they are then
+  not equal. `.is()` keeps the tolerance.
 
 - **`.isIdenticallyEqual(v)`** — Full identity in all free variables (the
   `IdenticallyEqual` / `\equiv` tier). Everything `.isEqual()` does, plus the
@@ -1513,17 +1518,24 @@ collection contracts. In particular:
   because of this.
 - A recursive user function that is called again, inside its own evaluation,
   with an argument that contains a free symbol, and whose value there contains
-  a free symbol too, is not unrolled: `R(3, y)` stays `R(3, y)`. The evaluated
-  arguments are kept (`R(3, Sin(0), y)` becomes `R(3, 0, y)`). A recursion
-  that passes a free symbol on but whose values hold none gives its value
-  (`h(n, s) = if n = 0 then 1 else h(n - 1, s)`: `h(1, p)` is `1`); a
-  recursive call with a free symbol that reaches the recursion limit declines
-  too, also when the limit is reached by other work in its body. In a mutual
-  recursion, the outermost application of the cycle declines. A recursion that
-  declines has run its bodies down to the level that declines, with their
-  effects (`print`, an assignment to an outer variable). Numeric arguments are
-  not affected and use the application memo. (`SymbolicRecursion` and
-  `guardSymbolicRecursion` in `function-utils.ts`.)
+  a free symbol too and is not one of the arguments of that inner call or a
+  part of one, is not unrolled: with
+  `R(n, y) = if n = 0 then y else y + R(n - 1, y)`, `R(3, y)` stays `R(3, y)`.
+  The evaluated arguments are kept (`R(3, Sin(0) + y)` becomes `R(3, y)`). A
+  recursion that passes a free symbol on but whose values hold none gives its
+  value (`h(n, s) = if n = 0 then 1 else h(n - 1, s)`: `h(1, p)` is `1`), and so
+  does one whose value at each inner call is an argument of that call or a part
+  of one (`j(n, F) = if n = 0 then F else j(n - 1, F)`: `j(2, x^3)` is `x^3`),
+  because such a value does not grow from level to level. An argument of a `hold`
+  parameter is compared as written, so with `hold j`, `j(2, x + x)` stays as
+  written: its value `2x` is not a part of `x + x`. A recursive call with a free
+  symbol that reaches the recursion limit declines too, also when the limit is
+  reached by other work in its body. In a mutual recursion, the
+  outermost application of the cycle declines. A recursion that declines has run
+  its bodies down to the level that declines, with their effects (`print`, an
+  assignment to an outer variable). Numeric arguments are not affected and use
+  the application memo. (`SymbolicRecursion` and `guardSymbolicRecursion` in
+  `function-utils.ts`.)
 - A host `evaluate` or `evaluateAsync` handler must not evaluate an expression
   that contains the call it evaluates. The engine does not detect this, and the
   result is not specified. Under `evaluateAsync()` the outer promise never

@@ -38,6 +38,7 @@ import {
   type Fn,
   type Lowering,
 } from './lower-context.js';
+import { laneProves, listProves } from './declared-type.js';
 import { readVariantField } from './lower-variants.js';
 import { arrayCells } from './lower-arrays.js';
 import { inputType, tupleAxis, tupleOrInputType } from './lower-functions.js';
@@ -205,66 +206,6 @@ function settledList(
   )
     return undefined;
   return { lane: t.lane, inner: t.shape.slice(1) as number[] };
-}
-
-/** The scalar of the IR type `t` (no tuple mark when `!marked`) is of the
- *  engine type `d`: its lane names an engine type that is a subtype of
- *  `d`. A list, a tuple and a record do not prove a type here, nor does a
- *  `mixed` opaque value, whose lane is one of those it can hold. */
-export function laneProves(t: FieldType, marked: boolean, d: Type): boolean {
-  if (t.shape.length > 0 || marked || t.opaque === 'mixed') return false;
-  // An array: its type, of its cells (`lower-arrays.ts`).
-  if (t.array !== undefined)
-    return isSubtype({ kind: 'array', elements: t.array.type }, d);
-  const lanes: Partial<Record<IRType['lane'], Type>> = {
-    string: 'string',
-    color: 'color',
-    boolean: 'boolean',
-    integer: 'integer',
-    real: 'real',
-    complex: 'complex',
-    nothing: 'nothing',
-  };
-  const e = lanes[t.lane];
-  return e !== undefined && isSubtype(e, d);
-}
-
-/** A value of the IR type `t` (no tuple mark when `!marked`) is a list of
- *  the declared list type `d` (`list`, `list<real | string>`; CE-1921) by
- *  its lanes: a flat list of a lane that proves the element type, a record
- *  of no names (a `List` literal of mixed lanes, not a dictionary nor the
- *  arguments of a rest parameter) each of whose fields does, or a list of
- *  records. An element type `any` or `unknown` (`list`) admits every
- *  element; another one a scalar field only (`laneProves()`).
- *
- *  A `Tuple` of mixed lanes has the same IR type as such a `List`: a
- *  caller refuses it by its static type where it has one (`held()`). Held
- *  at `any`, it is admitted, where the interpreter gives `incompatible-type`:
- *  an error that the static type does not show, so the value is
- *  unspecified (AGENTS.md). */
-export function listProves(t: FieldType, marked: boolean, d: Type): boolean {
-  const x =
-    d === 'list'
-      ? 'any'
-      : typeof d === 'object' && d.kind === 'list' && d.dimensions === undefined
-        ? d.elements
-        : undefined;
-  if (x === undefined || marked) return false;
-  const admits = (f: FieldType, mark: number | undefined) =>
-    isUntyped(x) || laneProves(f, mark !== undefined, x);
-  if (isRecord(t))
-    return (
-      t.names === undefined &&
-      t.nominal === undefined &&
-      (t.head === undefined || t.head === 'List') &&
-      (t.fields ?? []).every((f, k) => admits(f, t.marks?.[k]))
-    );
-  if (t.shape.length !== 1) return false;
-  if (t.lane === 'record') return isUntyped(x);
-  return (
-    ['real', 'integer', 'boolean', 'string'].includes(t.lane) &&
-    admits({ ...t, shape: [] }, undefined)
-  );
 }
 
 /** `javascript`: the target holds records (JavaScript, not the interval
@@ -1029,7 +970,6 @@ export function recordLowering(
     field,
     listRecord: (e: Expression, values: V[]) =>
       make(e, values, undefined, [], 'List'),
-    listProves,
     tableLane,
   };
 }

@@ -104,7 +104,7 @@ function atWorkingPrecision(
  * The exact value of `term`, a call of a special function at exact operands:
  * a finite number, or a finite closed form with no free variable
  * (`Q(2, 1) = 2/e`). `undefined` where the call does not fold, that is where
- * its value still holds its own operator (`Q(1/2, 1)` stays a call).
+ * its value still holds its own operator (`Q(1/3, 1)` stays a call).
  */
 function folded(term: Expression): Expression | undefined {
   const value = term.evaluate();

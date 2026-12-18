@@ -22,6 +22,7 @@ import {
   isLazyCallbackView,
 } from '../boxed-expression/lazy-view-context.js';
 import {
+  isBinderVariable,
   markCallableHome,
   sameBindingDef,
 } from '../boxed-expression/binders.js';
@@ -210,7 +211,10 @@ import {
   type OperandSteps,
 } from './operand-steps.js';
 import { beginParallelLoop, parallelPassFrame } from '../numerics/random.js';
-import { unknownCallMayBeRecursive } from '../boxed-expression/declared-parameter-result.js';
+import {
+  mentionsUnknown,
+  unknownCallMayBeRecursive,
+} from '../boxed-expression/declared-parameter-result.js';
 import {
   resolvesToSystemBinding,
   deriveApplicationOf,
@@ -253,6 +257,7 @@ import {
   evaluateMatch,
   getMatchPlan,
 } from '../boxed-expression/match-dispatch.js';
+import { recordCaseBody } from '../boxed-expression/match-case-types.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { hasListingEffect } from '../boxed-expression/listed-element.js';
 import { readsApproximatedParameter } from '../boxed-expression/constraint-subject.js';
@@ -684,14 +689,150 @@ function isWildcardPattern(pattern: OperandDescriptor): boolean {
   );
 }
 
-/** The type of a case body of a `Match`. The body is raw: a number or a
- * string has its type, and a raw symbol or application has the type
- * `unknown`. A list or a tuple whose elements have a type by this rule, at
- * any depth, has the type of the list or the tuple of those elements:
- * `[3, 4]` is `vector<integer^2>`, `[[1, 2], [3, 4]]` is
- * `matrix<integer^(2x2)>`, `[(1, "a")]` is `list<tuple<integer, string>^1>`.
- * Such a body reads no name, so its type does not depend on the captures of
- * the case or on the scope. Every other body is `unknown`. */
+/** The lazy library operators whose operands are all values of the enclosing
+ * scope (`isTypableCaseBody()`): they are lazy only to canonicalize their
+ * operands themselves. */
+const LAZY_VALUE_OPERATORS = new Set([
+  'Add',
+  'Multiply',
+  'And',
+  'Or',
+  'Equal',
+  'NotEqual',
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+]);
+
+/** Whether the canonical form of `body`, the raw body of a case of a `Match`,
+ * can give the type of the case (`recordTypedCaseBodies()`): a tree of
+ * literals, names, lists, tuples and calls of library operators that evaluate
+ * their operands and bind no name (an operator that is neither lazy nor
+ * scoped, or one of `LAZY_VALUE_OPERATORS`), in which each name is a variable
+ * with a known type and not a capture of the case (`captures`).
+ *
+ * - A name whose type is `any` or mentions `unknown` is refused: the type of a
+ *   collection leaves such a cell out of its join.
+ * - A parameter or a free name whose type is inferred is refused. The type is
+ *   the one that a use needs (`n + 1` gives `n` the type `number`), not the
+ *   type of every value: a call can give `n` a list. Its type could also be
+ *   narrowed by one case for the whole function.
+ * - In a function literal, a variable of the program is refused: a later
+ *   program can declare it again with another type, and the function then
+ *   reads the new variable. A local of a block, or the index of a loop, is
+ *   refused there too, because its type can rest on such a variable or on such
+ *   a parameter (`let a = n + 1`), unless it comes from an annotation or a
+ *   literal (`HOISTED_WITH_TYPE`).
+ * - The name of a function is refused: a case that gives a function keeps the
+ *   type `unknown`.
+ * - A product of two operands that can be lists is refused, and a sum or a
+ *   difference of two collections of which one is not a list of numbers: the
+ *   static type of these operators for a matrix and a vector is not the type
+ *   of their value (CE-3447).
+ *
+ * `seen` holds the nodes already accepted: a node shared by several parents is
+ * read once. */
+function isTypableCaseBody(
+  ce: ComputeEngine,
+  body: Expression,
+  captures: ReadonlySet<string>,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (isSymbol(body)) {
+    const name = body.symbol;
+    if (captures.has(name)) return false;
+    // A parameter or a local being canonicalized is declared at its first
+    // bound reference (`bindHeldName()`).
+    if (!ce._isShadowedParameter(name)) {
+      const known = ce.lookupDefinition(name);
+      if (known === undefined || !('value' in known)) return false;
+    }
+    const bound = body.canonical;
+    if (!isSymbol(bound)) return isNumber(bound);
+    const def = bound.valueDefinition;
+    if (def === undefined) return false;
+    if (mentionsUnknown(bound.type.type) || bound.type.type === 'any')
+      return false;
+    if (def._blockLocal === true || isBinderVariable(def))
+      return (
+        !ce._isInFunctionLiteral() ||
+        (def._programVariable !== true && HOISTED_WITH_TYPE.has(def))
+      );
+    return !hasInferredType(bound);
+  }
+  if (!isFunction(body)) return true;
+  const head = body.operator;
+  if (seen.has(body)) return true;
+  if (
+    captures.has(head) ||
+    ce._isShadowedParameter(head) ||
+    !resolvesToSystemBinding(ce, head)
+  )
+    return false;
+  if (head !== 'List' && head !== 'Tuple') {
+    const def = ce.lookupDefinition(head);
+    if (def === undefined || !('operator' in def)) return false;
+    if (def.operator.scoped) return false;
+    if (def.operator.lazy && !LAZY_VALUE_OPERATORS.has(head)) return false;
+  }
+  if (!body.ops.every((x) => isTypableCaseBody(ce, x, captures, seen)))
+    return false;
+  if (head === 'Multiply' || head === 'Add' || head === 'Subtract') {
+    const lists = body.ops
+      .map((x) => x.canonical.type.type)
+      .filter((t) => !isSubtype(t, 'number'));
+    const isNested = (t: Type) => {
+      const cell = collectionElementType(t);
+      return cell === undefined || !isSubtype(cell, 'number');
+    };
+    if (lists.length > 1 && (head === 'Multiply' || lists.some(isNested)))
+      return false;
+  }
+  seen.add(body);
+  return true;
+}
+
+/** The locals of a `Block` whose type was known before any statement of the
+ * block was canonicalized: from an annotation or a literal initializer. */
+const HOISTED_WITH_TYPE = new WeakSet<object>();
+
+/** Record the canonical form of the body of each case of the canonical `Match`
+ * operands `ops`, for the type of the case (`recordCaseBody()`), when the body
+ * can give it (`isTypableCaseBody()`) and is valid. The body is canonicalized
+ * in the current scope, with the narrowing of the case, as an arm of an `If`
+ * is. Each `MatchCase` is replaced in `ops` by a copy of this `Match` alone: a
+ * canonical case can be shared with another `Match`, and have another type, or
+ * none, in its scope. The array stays the same one, which is the key of the
+ * plan and of the narrowings. */
+function recordTypedCaseBodies(ce: ComputeEngine, ops: Expression[]): void {
+  for (const cc of getMatchPlan(ce, ops).segments.flatMap((s) => s.cases)) {
+    const i = cc.operandIndex;
+    const c = ops[i];
+    if (!isFunction(c)) continue;
+    const offsets = c.sourceOffsets;
+    ops[i] = ce._fn('MatchCase', c.ops, {
+      canonical: true,
+      ...(offsets ? { metadata: { sourceOffsets: offsets } } : {}),
+    });
+    withNarrowing(matchCaseNarrowing(ce, ops, i), () => {
+      if (!isTypableCaseBody(ce, cc.body, new Set(cc.captureNames))) return;
+      const body = cc.body.canonical;
+      if (body.isValid) recordCaseBody(ops[i], body);
+    });
+  }
+}
+
+/** The type of a case body of a `Match`. A body whose canonical form is
+ * recorded (`recordTypedCaseBodies()`) has the type of that form, or `unknown`
+ * when that type does not say what the value is (`any`, an error, an absent
+ * value): `widen()` would leave it out of the join of the cases. Every other
+ * body is raw: a number or a string has its type, and a raw symbol or
+ * application has the type `unknown`. A list or a tuple whose elements have a
+ * type by this rule, at any depth, has the type of the list or the tuple of
+ * those elements: `[3, 4]` is `vector<integer^2>`, `[[1, 2], [3, 4]]` is
+ * `matrix<integer^(2x2)>`, `[(1, "a")]` is
+ * `list<tuple<integer, string>^1>`. */
 function matchCaseBodyType(
   body: OperandDescriptor,
   context: TypeHandlerContext,
@@ -699,7 +840,10 @@ function matchCaseBodyType(
   // parents (`List(t, t)`) has one descriptor, and is typed once.
   memo: Map<OperandDescriptor, Type> = new Map()
 ): Type {
-  if (body.type !== 'unknown') return body.type;
+  if (body.type !== 'unknown')
+    return ['any', 'error', 'nothing', 'missing'].includes(body.type as string)
+      ? 'unknown'
+      : body.type;
   const known = memo.get(body);
   if (known !== undefined) return known;
   const s = body.structureOf?.();
@@ -1670,11 +1814,11 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
       // of its last child), never an operand expression.
       type: (ops, context) => {
         // Result is the widened type of the case bodies (the last operand of
-        // each `MatchCase`), mirroring `If`/`Which`. The bodies are raw, so
-        // only a literal body (a number, a string, a list or a tuple of
-        // literals: `matchCaseBodyType()`) has a type; any other
-        // body is `unknown`, and it makes the `Match` `unknown`, because
-        // `widen()` would leave it out: `match s { == "a" => t / 2; _ => 0 }`
+        // each `MatchCase`), mirroring `If`/`Which`. The bodies are raw: a body
+        // has a type when it is a literal, or when its canonical form is
+        // recorded for its type (`matchCaseBodyType()`,
+        // `recordTypedCaseBodies()`). Any other body is `unknown`, and it makes
+        // the `Match` `unknown`, because `widen()` would leave it out: `match s { == "a" => t / 2; _ => 0 }`
         // is not an `integer` (its value at `t = 3` is `3/2`). A case whose
         // structure the descriptor does not show (a descriptor made from a
         // type alone) is `unknown` too.
@@ -1767,6 +1911,7 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
             }
           }
         }
+        recordTypedCaseBodies(ce, ops2);
         return ce._fn('Match', ops2);
       },
       evaluate: (ops, options) => evaluateMatch(ops, options),
@@ -6025,6 +6170,8 @@ function canonicalSequence(
       hoisted.value._initializedByDeclaration =
         declares && isFunction(declared) && declareHasValue(declared.ops);
       markDeclaredLocal(hoisted.value);
+      if (knownType !== undefined && knownType !== 'unknown')
+        HOISTED_WITH_TYPE.add(hoisted.value);
       if (singleFunctionLocals.has(name) && !declaredConstants.has(name))
         markSingleFunctionLocal(hoisted.value);
       if (explicitlyDeclared.has(name)) {

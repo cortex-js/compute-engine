@@ -93,6 +93,7 @@ export class BoxedDictionary
    * prototype-derived methods too — see `hasKey` and `match`. */
   private readonly _keyValues: Record<string, Expression> = Object.create(null);
   private _digest: string | undefined;
+  private _hash: number | undefined;
   private _isValid: boolean | undefined;
   /** A field can contain a call whose result type is still being derived. */
   private _type: CachedValue<BoxedType> = { value: null, generation: -1 };
@@ -355,6 +356,12 @@ export class BoxedDictionary
     // of an entry out of the 32-bit word after 32 levels of nested
     // dictionaries, so deeply nested dictionaries that differ got the same
     // hash. This is the fold of `mixOperandHash` (`boxed-function.ts`).
+    //
+    // Memoized, as the hash of a function node is: the entries are fixed at
+    // construction, and a mutable object or array has the hash of its
+    // identity. A dictionary that shares its values is hashed once per node,
+    // not once per path.
+    if (this._hash !== undefined) return this._hash;
     let h = hashCode('Dictionary');
     for (const key of this.keys.sort())
       h =
@@ -362,6 +369,7 @@ export class BoxedDictionary
           ((h << 5) | (h >>> 27)) ^ hashCode(key) ^ this._keyValues[key].hash,
           0x9e3779b1
         ) | 0;
+    this._hash = h;
     return h;
   }
 

@@ -8,6 +8,11 @@
  * and numeric values are threaded in through compiled functions (or `subs`),
  * never by reading engine symbol values.
  *
+ * The operands that name things or hold a formula are prepared first
+ * (`prepareSolver`): a model or an equation written as a bare name that is
+ * not an unknown supplies its value, and `Evaluate` and `ReleaseHold` insert
+ * theirs (`docs/OPERAND-EVALUATION-MODEL.md`, "Solver inputs").
+ *
  * The residual and each Jacobian column are prepared once per call: the model
  * is renamed to fresh, guaranteed-unbound symbols (so the JIT treats them as
  * inputs rather than inlining a seeded value), compiled through the implicit
@@ -25,6 +30,7 @@ import {
 } from '../common/interruptible.js';
 
 import type {
+  EvaluateHandlerOptions,
   EvaluateOptions,
   Expression,
   IComputeEngine,
@@ -40,6 +46,11 @@ import {
   isSymbol,
 } from './boxed-expression/type-guards.js';
 import { numberLiteralOf } from './boxed-expression/numerics.js';
+import {
+  prepareSolver,
+  prepareSolverAsync,
+  type SolverOperands,
+} from './boxed-expression/prepare-quotation.js';
 import { differentiate } from './symbolic/derivative.js';
 import { angularChainFactor } from './symbolic/angular-unit.js';
 import { implicitCompileNumericResult } from './implicit-compile.js';
@@ -202,6 +213,31 @@ interface FitUnit {
   /** The amplitude–phase pairs of the model. Computed only for a global fit
    * (empty otherwise). */
   phaseShapes: PhaseShape[];
+  /** A name of the model whose assigned value mentions a parameter or a
+   * variable of the fit, for the message of `nonFiniteError`. Such a name is
+   * literal: the solver does not substitute its value, so the model has no
+   * finite value. */
+  symbolicName: () => string | undefined;
+}
+
+/** The error of a solver whose equations or model have no finite value:
+ * `where` says at which points. When a name with a symbolic value is the
+ * cause, the message says how to use that value. */
+function nonFiniteError(
+  ce: IComputeEngine,
+  units: FitUnit[],
+  operator: FitOperator,
+  where: string
+): Expression {
+  for (const unit of units) {
+    const name = unit.symbolicName();
+    if (name !== undefined)
+      return ce.error(
+        'unexpected-argument',
+        `${operator}: the value of \`${name}\` is an expression; write \`Evaluate(${name})\` to use it in the ${operator === 'FindFit' ? 'model' : 'equation'}`
+      );
+  }
+  return ce.error('unexpected-argument', `${operator}: ${where}`);
 }
 
 //
@@ -299,6 +335,31 @@ function malformedFitSpecError(ce: IComputeEngine): Expression {
   return ce.error('unexpected-argument', 'FindFit: malformed parameter spec');
 }
 
+/**
+ * The error of a call that stays unevaluated because its formulas have a
+ * free name that no spec binds, when a spec operand is a bare name whose
+ * value is a collection: `FindRoot(x^2 - 2, ps)` with `ps = [(x, 1)]`. The
+ * operand is literal, so `ps` is the parameter, and nothing binds `x`.
+ * `undefined` when no spec operand is such a name.
+ */
+function collectionSpecError(
+  operator: FitOperator,
+  formulas: ReadonlyArray<Expression>,
+  specs: ReadonlyArray<Expression>
+): Expression | undefined {
+  for (const spec of specs) {
+    if (!isSymbol(spec) || formulas.some((f) => f.has(spec.symbol))) continue;
+    const value = spec.value;
+    if (value === undefined || containerElements(value) === null) continue;
+    if (isSymbol(value)) continue;
+    return spec.engine.error(
+      'unexpected-argument',
+      `${operator}: \`${spec.symbol}\` is read as a name; write \`Evaluate(${spec.symbol})\` to use its value`
+    );
+  }
+  return undefined;
+}
+
 /** Variable symbol names from a symbol or list of symbols. */
 function parseVars(varsExpr: Expression): string[] | null {
   if (isSymbol(varsExpr)) return [varsExpr.symbol];
@@ -345,8 +406,9 @@ function parseVars(varsExpr: Expression): string[] | null {
  * which `evaluateAsync` adds (`withRoute`).
  *
  * One value is outside this type, by decision: a deadline that fires while
- * the parameter starts are evaluated (`parseParamSpecs` evaluates each start
- * and bound) leaves `timeoutRecord` with no parameter names, and the record
+ * the operands are prepared (an `Evaluate` in the equation) or the parameter
+ * starts are evaluated (`parseParamSpecs` evaluates each start and bound)
+ * leaves `timeoutRecord` with no parameter names, and the record
  * has `parameters: {}` (and, for `FindFit`, `standardErrors: {}` and
  * `covariance: []`). Typing each parameter `nan | real` to admit a
  * report of `NaN` in that case would weaken every read of a parameter, for
@@ -518,7 +580,10 @@ function parseFitOptions(
   const fail = (msg: string) =>
     ce.error('unexpected-argument', `${operator}: ${msg}`);
 
-  const options = optionsExpr.canonical;
+  // The options are a value. The keys name the parameters, so no parameter
+  // is read.
+  const options = optionsExpr.canonical.evaluate();
+  if (isFunction(options, 'Error')) return options;
   if (!isDictionary(options))
     return fail('the options argument must be a dictionary');
 
@@ -848,6 +913,14 @@ function* prepareUnitSteps(
     rows,
     varFresh,
     ...shape,
+    symbolicName: () => {
+      const unknowns = [...varNames, ...paramNames];
+      return modelExpr.canonical.symbols.find(
+        (name) =>
+          !unknowns.includes(name) &&
+          ce.symbol(name).value?.symbols.some((s) => unknowns.includes(s))
+      );
+    },
   };
 }
 
@@ -1766,7 +1839,12 @@ function* solveSteps(
     const start = theta0.map((v, j) => clamp(v, lo[j], hi[j]));
     const r0 = rowSteps ? yield* residualSteps(start) : residual(start);
     if (r0.some((v) => !Number.isFinite(v)))
-      return ce.error('unexpected-argument', 'starting point is not finite');
+      return nonFiniteError(
+        ce,
+        units,
+        operator,
+        `the ${operator === 'FindFit' ? 'model has' : 'equations have'} no finite value at the starting point`
+      );
 
     result = yield* levenbergMarquardtSteps(residual, jacobian, theta0, {
       lo,
@@ -2792,6 +2870,7 @@ function prepareGlobalSearch(
     finish: (outcome, rowSteps) =>
       globalRecordSteps(
         ce,
+        units,
         names,
         thetaAt,
         scans,
@@ -2816,6 +2895,7 @@ function prepareGlobalSearch(
  * the returned point (`fitStatistics`). */
 function* globalRecordSteps(
   ce: IComputeEngine,
+  units: FitUnit[],
   names: string[],
   thetaAt: (point: number[]) => number[],
   scans: GlobalScan[],
@@ -2824,9 +2904,11 @@ function* globalRecordSteps(
   statisticsAt?: (result: LMResult) => Steps<FitStatistics>
 ): Steps<Expression> {
   if (outcome === 'no-finite-value')
-    return ce.error(
-      'unexpected-argument',
-      `${operator}: the ${operator === 'FindFit' ? 'model' : 'system'} has no finite value in the global range`
+    return nonFiniteError(
+      ce,
+      units,
+      operator,
+      `the ${operator === 'FindFit' ? 'model' : 'system'} has no finite value in the global range`
     );
   const { best, bestScanned, bestUnscored, iterations, timedOut } = outcome;
   const record = function* (result: LMResult): Steps<Expression> {
@@ -2950,9 +3032,10 @@ function solveSetup(
 }
 
 /**
- * The operation environment of a fit
- * or a root search on `ops`, or `undefined` when the call runs in the
- * operation in progress (`ce._opensOperation()`).
+ * The function that gives the operation environment of a fit
+ * or a root search on its prepared operands, or `undefined` when the call
+ * runs in the operation in progress (`ce._opensOperation()`). The engine's
+ * state is read now, before the operands are prepared.
  *
  * A fit makes new names for its parameters, rebuilds the model over them
  * with `subs()` and compiles the result. The compilation reads the types
@@ -2967,11 +3050,11 @@ function solveSetup(
  * runs interpreted.
  */
 function fitOperation(
-  ce: IComputeEngine,
-  ops: ReadonlyArray<Expression>
-): UnitEnvironment | undefined {
-  if (!ce._opensOperation(false)) return undefined;
-  return UnitEnvironment.forOperation([...ops], ce.context?.lexicalScope);
+  ce: IComputeEngine
+): (ops: ReadonlyArray<Expression>) => UnitEnvironment | undefined {
+  if (!ce._opensOperation(false)) return () => undefined;
+  const scope = ce.context?.lexicalScope;
+  return (ops) => UnitEnvironment.forOperation([...ops], scope);
 }
 
 /** Run `fn` in the operation environment `operation` (`fitOperation()`),
@@ -2986,15 +3069,81 @@ function inFitOperation<T>(
     : ce._boxingState.withOperation(operation, fn);
 }
 
+/** The names that a parameter or variable spec list binds. */
+function specNames(specs: Expression): string[] {
+  const names: string[] = [];
+  for (const spec of containerElements(specs.canonical) ?? []) {
+    const name = specParts(spec)?.[0];
+    if (isSymbol(name)) names.push(name.symbol);
+  }
+  return names;
+}
+
+/** The model of `FindFit`, and its parameters and variables. The data is a
+ * value, and the setup evaluates it. */
+const FIT_OPERANDS: SolverOperands = {
+  formula: 1,
+  specs: [2, 3],
+  names: specNames,
+};
+
+/** The equations of `FindRoot`, and its parameters. */
+const ROOT_OPERANDS: SolverOperands = {
+  formula: 0,
+  specs: [1],
+  names: specNames,
+};
+
+/** The answer of a call that cannot be solved: the call with its prepared
+ * operands, as for `Solve`. `undefined` would give the call as written, and a
+ * later evaluation would run its requests a second time. It is the answer
+ * only when the preparation changed nothing. */
+function unevaluated(
+  ce: IComputeEngine,
+  operator: FitOperator,
+  ops: ReadonlyArray<Expression>,
+  args: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (args.every((arg, i) => arg.isSame(ops[i]))) return undefined;
+  return ce.function(operator, args);
+}
+
+/** The synchronous route: prepare the operands, then run the setup and the
+ * solve in one operation. */
+function solvePreparedSync(
+  ce: IComputeEngine,
+  operator: FitOperator,
+  operands: SolverOperands,
+  ops: ReadonlyArray<Expression>,
+  options: EvaluateHandlerOptions,
+  setup: (ops: ReadonlyArray<Expression>, ctx: SetupContext) => Steps<FitSetup>
+): Expression | undefined {
+  const openOperation = fitOperation(ce);
+  return withSetupDeadline(ce, operator, (ctx) => {
+    const prepared = prepareSolver(ops, operands, options);
+    if ('error' in prepared) return prepared.error;
+    const args = prepared.value;
+    return (
+      inFitOperation(ce, openOperation(args), () =>
+        solveSetup(ce, runStepsSync(setup(args, ctx)), operator)
+      ) ?? unevaluated(ce, operator, ops, args)
+    );
+  });
+}
+
 /** `FindFit(data, model, params, vars)`. */
 export function findFit(
   ce: IComputeEngine,
-  ops: ReadonlyArray<Expression>
+  ops: ReadonlyArray<Expression>,
+  options: EvaluateHandlerOptions
 ): Expression | undefined {
-  return inFitOperation(ce, fitOperation(ce, ops), () =>
-    withSetupDeadline(ce, 'FindFit', (ctx) =>
-      solveSetup(ce, runStepsSync(findFitSetupSteps(ce, ops, ctx)), 'FindFit')
-    )
+  return solvePreparedSync(
+    ce,
+    'FindFit',
+    FIT_OPERANDS,
+    ops,
+    options,
+    (args, ctx) => findFitSetupSteps(ce, args, ctx)
   );
 }
 
@@ -3038,24 +3187,31 @@ export async function findFitAsync(
   ops: ReadonlyArray<Expression>,
   options: Partial<EvaluateOptions> = {}
 ): Promise<Expression | undefined> {
-  const route = asyncRoute(ce, 'FindFit', options, ops);
+  const route = asyncRoute(ce, 'FindFit', options);
+  let args = ops;
   let data: Expression | undefined;
   let specs: ParamSpec[] | undefined;
   try {
     checkAborted(options.signal);
     if (ops.length >= 4) {
+      // Bound here, before the first `await`, in the scope of the call.
+      const dataOp = ops[0].canonical;
+      const prepared = await route.prepare(ops, FIT_OPERANDS);
+      if ('error' in prepared) return prepared.error;
+      args = prepared.value;
       // The specs are parsed before the data is evaluated, as on the
       // synchronous route (`findFitSetupSteps`): a malformed spec is an error
       // before any data is read, and a deadline that fires while the data
       // is evaluated reports the parameters at their starts
       // (`timeoutRecord`), not an empty `parameters` record. The setup
       // reuses these specs.
-      const parsed = parseParamSpecs(ops[2].canonical);
+      const parsed = route.inContext(() => parseParamSpecs(args[2].canonical));
       if (parsed === 'error') return malformedFitSpecError(ce);
-      if (parsed === null) return undefined;
+      if (parsed === null)
+        return route.inContext(() => unevaluated(ce, 'FindFit', ops, args));
       specs = parsed;
       route.ctx.specs = specs;
-      data = await ops[0].canonical.evaluateAsync(options);
+      data = await dataOp.evaluateAsync(options);
     }
   } catch (e) {
     return withRoute(ce, route.timeoutOrThrow(e), {
@@ -3063,13 +3219,14 @@ export async function findFitAsync(
       reason: 'setup-timeout',
     });
   }
-  return solveSetupAsync(ce, route, (ctx) =>
-    findFitSetupSteps(ce, ops, ctx, {
+  const answer = await solveSetupAsync(ce, route, (ctx) =>
+    findFitSetupSteps(ce, args, ctx, {
       data,
       deadlineFrame: route.deadlineFrame,
       specs,
     })
   );
+  return answer ?? route.inContext(() => unevaluated(ce, 'FindFit', ops, args));
 }
 
 /**
@@ -3084,14 +3241,24 @@ export async function findRootAsync(
   ops: ReadonlyArray<Expression>,
   options: Partial<EvaluateOptions> = {}
 ): Promise<Expression | undefined> {
-  const route = asyncRoute(ce, 'FindRoot', options, ops);
+  const route = asyncRoute(ce, 'FindRoot', options);
+  let args: ReadonlyArray<Expression>;
   try {
     checkAborted(options.signal);
+    const prepared = await route.prepare(ops, ROOT_OPERANDS);
+    if ('error' in prepared) return prepared.error;
+    args = prepared.value;
   } catch (e) {
-    return route.timeoutOrThrow(e);
+    return withRoute(ce, route.timeoutOrThrow(e), {
+      route: 'calling-thread',
+      reason: 'setup-timeout',
+    });
   }
-  return solveSetupAsync(ce, route, (ctx) =>
-    findRootSetupSteps(ce, ops, ctx, route.deadlineFrame)
+  const answer = await solveSetupAsync(ce, route, (ctx) =>
+    findRootSetupSteps(ce, args, ctx, route.deadlineFrame)
+  );
+  return (
+    answer ?? route.inContext(() => unevaluated(ce, 'FindRoot', ops, args))
   );
 }
 
@@ -3104,6 +3271,13 @@ interface AsyncRoute {
   frame: DeadlineFrame | undefined;
   deadlineFrame: () => DeadlineFrame | undefined;
   ctx: SetupContext;
+  /** Prepare the operands (`prepareSolverAsync()`), and open the operation
+   * environment of the call (`fitOperation()`) on the result. `inContext`
+   * puts that environment in place from then on. */
+  prepare: (
+    ops: ReadonlyArray<Expression>,
+    operands: SolverOperands
+  ) => ReturnType<typeof prepareSolverAsync>;
   /** Run `f` with the evaluation's registry, context stack and precision
    * window (`runWithEvaluationEffects`), as the synchronous handler would. */
   inContext: <T>(f: () => T) => T;
@@ -3123,18 +3297,28 @@ interface AsyncRoute {
 function asyncRoute(
   ce: IComputeEngine,
   operator: FitOperator,
-  options: Partial<EvaluateOptions>,
-  ops: ReadonlyArray<Expression>
+  options: Partial<EvaluateOptions>
 ): AsyncRoute {
   const signal = options.signal;
   const frame = ce._deadlineFrame;
   const ctx: SetupContext = { operator, phase: 'setup' };
   const effects = options._effects;
-  // The operation environment of the call (`fitOperation()`), captured
-  // now. Each synchronous part puts it in place and restores the previous
-  // one, so it is never in place across an `await`.
-  const operation = fitOperation(ce, ops);
+  // Whether the call opens an operation environment, and its scope, are
+  // read now: both can differ after an `await`. Each synchronous part puts
+  // the environment in place and restores the previous one, so it is never
+  // in place across an `await`.
+  const openOperation = fitOperation(ce);
+  let operation: UnitEnvironment | undefined;
   return {
+    prepare: async (ops, operands) => {
+      const prepared = await prepareSolverAsync(ops, operands, {
+        ...options,
+        engine: ce,
+        effects: effects ?? ce.effects,
+      });
+      if ('value' in prepared) operation = openOperation(prepared.value);
+      return prepared;
+    },
     options,
     signal,
     frame,
@@ -3472,7 +3656,9 @@ function* findFitSetupSteps(
       paramFresh,
       scans.length > 0
     );
-    if (!unit) return done(undefined); // unresolved symbol → inert
+    // unresolved symbol → inert
+    if (!unit)
+      return done(collectionSpecError('FindFit', models, [paramsOp, varsOp]));
     units.push({ ...unit, paramFresh });
   }
 
@@ -3488,12 +3674,16 @@ function* findFitSetupSteps(
 /** `FindRoot(equations, params, options?)`. */
 export function findRoot(
   ce: IComputeEngine,
-  ops: ReadonlyArray<Expression>
+  ops: ReadonlyArray<Expression>,
+  options: EvaluateHandlerOptions
 ): Expression | undefined {
-  return inFitOperation(ce, fitOperation(ce, ops), () =>
-    withSetupDeadline(ce, 'FindRoot', (ctx) =>
-      solveSetup(ce, runStepsSync(findRootSetupSteps(ce, ops, ctx)), 'FindRoot')
-    )
+  return solvePreparedSync(
+    ce,
+    'FindRoot',
+    ROOT_OPERANDS,
+    ops,
+    options,
+    (args, ctx) => findRootSetupSteps(ce, args, ctx)
   );
 }
 
@@ -3567,7 +3757,8 @@ function* findRootSetupSteps(
       paramFresh,
       scans.length > 0
     );
-    if (!unit) return done(undefined);
+    if (!unit)
+      return done(collectionSpecError('FindRoot', residuals, [paramsOp]));
     units.push({ ...unit, paramFresh });
   }
 

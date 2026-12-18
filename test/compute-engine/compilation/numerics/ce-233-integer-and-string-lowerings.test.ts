@@ -61,6 +61,12 @@ const VALUES: [json: unknown, point: Point, expected: unknown][] = [
   [['PowerMod', 'n', 'b', 'm'], { n: 2, b: 7830457, m: 1e10 }, 9700303872],
   [['IntegerString', 'n'], { n: -42 }, '-42'],
   [['IntegerString', 'n', 'b'], { n: -5, b: 2 }, '-101'],
+  // With a width, the sign is dropped and the last digits are kept (CE-3398).
+  [['IntegerString', 'n', 'b', 'm'], { n: 5, b: 2, m: 4 }, '0101'],
+  [['IntegerString', 'n', 2, 4], { n: -21 }, '0101'],
+  [['IntegerString', 'n', 16, 8], { n: 0xdeadbeef }, 'deadbeef'],
+  [['IntegerString', 'n', 2, 3], { n: 0 }, '000'],
+  [['IntegerString', 'n', 2, 'm'], { n: 5, m: 0 }, ''],
   [['NumberFrom', 's'], { s: ' -.5e3 ' }, -500],
   [['NumberFrom', 's', 'b'], { s: '-ff', b: 16 }, -255],
   [['UnicodeScalars', 's'], { s: 'A😀b' }, [65, 128512, 98]],
@@ -113,6 +119,9 @@ describe('CE-233: operands out of the domain', () => {
     for (const m of [-1, 1_000_001])
       expect(() => run(['IntegerDigits', 'n', 256, 'm'], { n: 0, m })).toThrow(RangeError);
     expect(() => run(['IntegerDigits', 'n', 2, 1], { n: 2 ** 60 })).toThrow(RangeError);
+    for (const m of [-1, 1_000_001])
+      expect(() => run(['IntegerString', 'n', 2, 'm'], { n: 0, m })).toThrow(RangeError);
+    expect(() => run(['IntegerString', 'n', 2, 1], { n: 2 ** 60 })).toThrow(RangeError);
   });
 
   test('an operand beyond the safe integer range throws', () => {
@@ -128,6 +137,8 @@ describe('CE-233: operands out of the domain', () => {
   test('a literal operand out of the domain declines', () => {
     for (const json of [
       ['IntegerString', 5, 37],
+      ['IntegerString', 'n', 2, -1],
+      ['IntegerString', 'n', 2, 1_000_001],
       ['Divisors', 0],
       ['IntegerDigits', 'n', 1],
       ['IntegerDigits', 'n', 2, -1],
@@ -165,6 +176,49 @@ describe('CE-233: operands out of the domain', () => {
           compile(ce.box(json as any), { to, fallback: false } as any)
         ).toThrow(/Could not compile/);
   });
+});
+
+test('CE-3398: IntegerString with a width compiles in a function literal', () => {
+  const engine = new ComputeEngine();
+  const f = (...operands: (string | number)[]) =>
+    compile<'javascript'>(
+      engine.expr([
+        'Function',
+        ['IntegerString', 'm', ...operands],
+        ['Typed', 'm', "'integer'"],
+      ]),
+      { fallback: false }
+    );
+  expect(f(2).run(5)).toBe('101');
+  expect(f(2, 4).run(5)).toBe('0101');
+  expect(engine.expr(['IntegerString', 5, 2, 4]).evaluate().string).toBe(
+    '0101'
+  );
+});
+
+test('CE-3398: a function that reads the padded binary digits compiles', () => {
+  const engine = new ComputeEngine();
+  engine.jit = 'off';
+  const { diagnostics } = executeEpsil(
+    engine,
+    `function covers(imp: string, m: integer) -> boolean {
+  let bits = integerString(m, 2, length(imp))
+  all(1..length(imp), k => imp[k] == "-" or imp[k] == bits[k])
+}`
+  );
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const covers = compile<'javascript'>(
+    engine.expr([
+      'Function',
+      ['covers', 'p', 'k'],
+      ['Typed', 'p', "'string'"],
+      ['Typed', 'k', "'integer'"],
+    ]),
+    { fallback: false }
+  );
+  expect(covers.run('01-1', 5)).toBe(true);
+  expect(covers.run('01-1', 7)).toBe(true);
+  expect(covers.run('01-1', 13)).toBe(false);
 });
 
 describe('CE-233: Epsil programs of the corpus', () => {
