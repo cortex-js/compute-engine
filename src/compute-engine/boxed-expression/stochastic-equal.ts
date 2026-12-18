@@ -45,6 +45,12 @@ const MIN_DOMAIN_POINTS = 20;
 type ComplexValue = { re: number; im: number };
 
 /**
+ * The value of each free variable, and whether the values come from
+ * `WELL_KNOWN_POINTS` (they are random otherwise).
+ */
+type SamplePoint = { vars: Record<string, number>; wellKnown: boolean };
+
+/**
  * A domain of the free variables in which `stochasticEqual()` samples: each
  * variable is non-negative, a variable in `integers` gets integer values, and
  * a point is used only when `accept` is `true` for it.
@@ -61,6 +67,11 @@ type SampleDomain = {
  * if no informative points were found or a disagreement could not be
  * confirmed at engine precision.
  *
+ * A point where a value is `NaN` is not informative, and neither is a
+ * well-known point where a value has an isolated pole: two expressions that
+ * differ only at a pole of one of them (`x/(x+1) + 1/(x+1)` and `1`, at
+ * `x = -1`) are equal.
+ *
  * With a `domain`, the sample points are the absolute values of the usual
  * points, a point that `domain` does not accept is skipped, and `true` needs
  * at least `MIN_DOMAIN_POINTS` informative points.
@@ -76,14 +87,53 @@ export function stochasticEqual(
   let informativeCount = 0;
   let preciseRechecks = 0;
 
+  // Whether exactly one of the two expressions is infinite at a point next to
+  // `vars`. The infinite value at `vars` is then not an isolated pole but the
+  // value in a region (`Which(|x| < 1, +∞, True, 0)`), and the two
+  // expressions differ in that region. The values are not compared otherwise:
+  // near a pole, the rounding error of a true identity can be large.
+  const oneIsInfiniteNear = (vars: Record<string, number>): boolean => {
+    // The steps are small, to stay in a small region (`|x| < 0.01`), and are
+    // not multiples of one another, so that the point is not on a line of
+    // poles such as `y = x` or `y = 2x`.
+    const near = Object.fromEntries(
+      Object.entries(vars).map(([u, v], i) => [
+        u,
+        v + (domain?.integers.has(u) ? i + 1 : 1e-6 * Math.sqrt(i + 2)),
+      ])
+    );
+    if (domain !== undefined && !domain.accept(near)) return false;
+    const oneIsInfinite = (p: ComplexValue, q: ComplexValue) =>
+      !hasNaN(p) && !hasNaN(q) && hasInfinity(p) !== hasInfinity(q);
+    try {
+      if (!oneIsInfinite(doEvalA(near), doEvalB(near))) return false;
+      // A compiled value can be infinite because a term is too large for a
+      // machine float.
+      if (!evalA && !evalB) return true;
+      return oneIsInfinite(subsEval(a, near), subsEval(b, near));
+    } catch (e) {
+      // A deadline expiry must unwind. Any other error skips the point.
+      if (e instanceof CancellationError) throw e;
+      return false;
+    }
+  };
+
   // `'unconfirmed'`: the compiled values disagree at this point, and no
   // check at engine precision is left (see below). The caller then returns
   // `undefined` for the whole call.
-  const testPoint = (
-    vars: Record<string, number>
-  ): false | 'unconfirmed' | undefined => {
+  const testPoint = ({
+    vars,
+    wellKnown,
+  }: SamplePoint): false | 'unconfirmed' | undefined => {
     let va: ComplexValue;
     let vb: ComplexValue;
+
+    // A pole is often at a well-known point (`1/(x+1)`), or at each one where
+    // the variables have the same value (`1/(x-y)`). A random point is almost
+    // never on an isolated pole: an infinite value there is the value in a
+    // region, so a finite value of the other side is a disagreement.
+    const atPole = () => wellKnown && (hasInfinity(va) || hasInfinity(vb));
+
     try {
       va = doEvalA(vars);
       vb = doEvalB(vars);
@@ -93,6 +143,10 @@ export function stochasticEqual(
       if (e instanceof CancellationError) throw e;
       return undefined;
     }
+
+    // Before the check at engine precision, so that the poles do not use the
+    // limited number of checks.
+    if (atPole()) return oneIsInfiniteNear(vars) ? false : undefined;
 
     // Machine floats can disagree where the exact values agree. Example:
     // `(x+y)^2` and `x^2+2xy+y^2` at x = 765.99, y = -767.09. The second form
@@ -126,6 +180,10 @@ export function stochasticEqual(
     // If either value has a NaN component, skip — likely a singularity/pole
     if (hasNaN(va) || hasNaN(vb)) return undefined;
 
+    // The value at engine precision can be infinite where the compiled value
+    // is a large finite number.
+    if (atPole()) return oneIsInfiniteNear(vars) ? false : undefined;
+
     // Check real parts
     const reResult = compareComponent(va.re, vb.re, tolerance);
     if (reResult === false) return false;
@@ -140,14 +198,14 @@ export function stochasticEqual(
     return undefined;
   };
 
-  for (const vars of samplePoints(
+  for (const point of samplePoints(
     a,
     b,
     domain?.integers,
     domain !== undefined
   )) {
-    if (domain !== undefined && !domain.accept(vars)) continue;
-    const result = testPoint(vars);
+    if (domain !== undefined && !domain.accept(point.vars)) continue;
+    const result = testPoint(point);
     if (result === false) return false;
     if (result === 'unconfirmed') return undefined;
   }
@@ -303,7 +361,7 @@ export function sampledDifference(
     !componentsAgree(va, vb, margin);
 
   let preciseRechecks = 0;
-  for (const vars of samplePoints(a, b, integers)) {
+  for (const { vars } of samplePoints(a, b, integers)) {
     if (!inDomain(vars)) continue;
     try {
       let va = doEvalA(vars);
@@ -329,27 +387,43 @@ export function sampledDifference(
 
 /**
  * The sample points of the free variables of `a` and `b`: the well-known
- * points (one value for all the variables), then random points (one value
- * for each variable). A variable in `integers` gets the nearest integer of
- * each random value. With `nonNegative`, each value is the absolute value of
- * the usual one, and a well-known point is not repeated.
+ * points (one value for all the variables, then a different value for each
+ * variable), then random points (one value for each variable). A variable in
+ * `integers` gets the nearest integer of each value. With `nonNegative`, each
+ * value is the absolute value of the usual one. A well-known point is not
+ * repeated.
  */
 function* samplePoints(
   a: Expression,
   b: Expression,
   integers?: ReadonlySet<string>,
   nonNegative = false
-): Generator<Record<string, number>> {
+): Generator<SamplePoint> {
   const unknowns = [...new Set([...a.unknowns, ...b.unknowns])];
 
-  // Test well-known points (same value for all unknowns)
-  const wellKnown = nonNegative
+  // Test well-known points: first the same value for all the unknowns, then
+  // values that differ from one unknown to the next. The second series is
+  // necessary for a function of `x - y` with a pole at `x = y`: each point of
+  // the first series is then a pole, and at the random points, where `x - y`
+  // is large, `1/(x-y)^12` is below the tolerance and agrees with `0`.
+  const values = nonNegative
     ? [...new Set(WELL_KNOWN_POINTS.map(Math.abs))]
     : WELL_KNOWN_POINTS;
-  for (const v of wellKnown) {
-    const vars: Record<string, number> = {};
-    for (const u of unknowns) vars[u] = v;
-    yield vars;
+  const seen = new Set<string>();
+  for (const shift of unknowns.length > 1 ? [0, 1] : [0]) {
+    for (let k = 0; k < values.length; k++) {
+      const vars: Record<string, number> = {};
+      unknowns.forEach((u, i) => {
+        const v = values[(k + shift * i) % values.length];
+        // `+ 0` changes the `-0` of `Math.round(-0.5)` to `0`
+        vars[u] = integers?.has(u) ? Math.round(v) + 0 : v;
+      });
+      // Two values can have the same nearest integer
+      const key = unknowns.map((u) => vars[u]).join();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      yield { vars, wellKnown: true };
+    }
   }
 
   // Test random points (independent value per unknown).
@@ -370,7 +444,7 @@ function* samplePoints(
       if (nonNegative) v = Math.abs(v);
       vars[u] = integers?.has(u) ? Math.round(v) : v;
     }
-    yield vars;
+    yield { vars, wellKnown: false };
   }
 }
 
@@ -525,6 +599,10 @@ function propagatesNaN(expr: Expression): boolean {
 
 function hasNaN(v: ComplexValue): boolean {
   return Number.isNaN(v.re) || Number.isNaN(v.im);
+}
+
+function hasInfinity(v: ComplexValue): boolean {
+  return Math.abs(v.re) === Infinity || Math.abs(v.im) === Infinity;
 }
 
 /** Return `false` if the two values disagree in either component. */

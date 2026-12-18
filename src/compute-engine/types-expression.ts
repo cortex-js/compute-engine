@@ -3142,6 +3142,10 @@ export interface Expression {
    * ([Richardson's theorem](https://en.wikipedia.org/wiki/Richardson%27s_theorem)
    * makes a complete decision procedure impossible).
    *
+   * Two expressions that differ only at isolated points where one of them is
+   * not defined or has a pole are identical: `(x²−1)/(x−1)` and `x+1`, or
+   * `x/(x+1) + 1/(x+1)` and `1`.
+   *
    * When each free variable is known to be non-negative, by an assumption
    * (`ce.assume(ce.parse('x > 0'))`) or by its type (`real<0..>`), the
    * identity is on that domain: two expressions that differ at a sample

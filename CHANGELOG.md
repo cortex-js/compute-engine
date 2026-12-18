@@ -47,6 +47,14 @@
 
 ### Resolved Issues
 
+- **An identity check gives `true` for two expressions that differ only at a
+  pole of one of them** (CE-3273). `isIdenticallyEqual()` of
+  `x/(x + 1) + 1/(x + 1)` and `1` was `undefined`, because of the pole at
+  `x = -1`, and is now `true`. So is that of `x/(x - y) - y/(x - y)` and `1`.
+  `checkIdentity()` gives `identical` for both pairs. The check also uses points
+  near 0 where the variables have different values: `(x - y) * e^(-(x - y)^2)`
+  and `0` gave `true` in most runs, and now give `undefined`.
+
 - **A `match` whose cases read variables has a type** (CE-3297). In Epsil, with
   `let n = 3` and `let w = match c { 1 => [n, 2]; _ => [5, 6] }`, the assignment
   `v = w / 5` to a list `v` gave the error "`v` has the type `list<number>`, and
