@@ -195,6 +195,24 @@ const CASES: Case[] = [
   { op: 'LambertW', inputs: ['x'], rel: 1e-6, abs: 1e-7,
     points: [[-0.5], [-0.36787944], [-0.3678794205188751], [-0.3678], [-0.36], [-0.3], [-0.25], [-0.1], [-1e-6], [0], [1e-20], [1e-3],
       [0.5], [1], [2.5], [2.7182817], [2.7182819], [10], [99], [101], [1e6], [1e20], [3e38]] },
+  // `PDF` and `CDF` of a distribution: the closed form that the interpreter
+  // gives at compile time (`distributionFormInDoubles()`), of elementary
+  // functions, `Erfc` and `Beta`. The point is `x`.
+  { op: 'PDF, normal', inputs: ['x', 'y', 'z'], json: ['PDF', ['NormalDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[0, 0, 1], [0.5, 0, 1], [-3, 1, 0.5], [2.5, -1, 2.5], [8, 0, 7], [6, 0, 1]] },
+  { op: 'CDF, normal', inputs: ['x', 'y', 'z'], json: ['CDF', ['NormalDistribution', 'y', 'z'], 'x'], rel: 1e-5, abs: 1e-30,
+    points: [[0, 0, 1], [0.5, 0, 1], [-3, 0, 1], [3, 0, 1], [2.5, -1, 2.5], [-6, 0, 1], [9, 0, 1]] },
+  { op: 'PDF, uniform', inputs: ['x', 'y', 'z'], json: ['PDF', ['UniformDistribution', 'y', 'z'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[0.5, 0, 4], [0, 0, 4], [4, 0, 4], [-1, 0, 4], [5, 0, 4]] },
+  { op: 'CDF, exponential', inputs: ['x', 'y'], json: ['CDF', ['ExponentialDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[-1, 2], [0, 2], [0.25, 2], [3, 0.5], [40, 1]] },
+  { op: 'PDF, Student t', inputs: ['x', 'y'], json: ['PDF', ['StudentTDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[0, 1], [1, 2.5], [-3, 7], [0.5, 30], [40, 2.5]] },
+  // 0 off the integers and below 0.
+  { op: 'PDF, geometric', inputs: ['x', 'y'], json: ['PDF', ['GeometricDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[2, 0.25], [2.5, 0.25], [-1, 0.5], [12, 0.25], [0, 1]] },
+  { op: 'CDF, geometric', inputs: ['x', 'y'], json: ['CDF', ['GeometricDistribution', 'y'], 'x'], rel: 4e-6, abs: 1e-30,
+    points: [[2, 0.25], [2.5, 0.25], [-1, 0.5], [12, 0.25]] },
 ];
 
 const programOf = (c: Case) =>
@@ -259,7 +277,11 @@ function chromiumAvailable(): boolean {
           ...c.inputs.map((n) => `uniform float u_${n};`),
           'out vec4 fragColor;',
           r.preamble ?? '',
-          `void main() { ${c.inputs.map((n) => `float ${n} = u_${n};`).join(' ')} fragColor = vec4(${r.code}, 0.0, 0.0, 0.0); }`,
+          // A program of statements (a `Which` of a closed form) is the body
+          // of a function of the inputs.
+          /\breturn\b/.test(r.code)
+            ? `float program(${c.inputs.map((n) => `float ${n}`).join(', ')}) { ${r.code} }\nvoid main() { fragColor = vec4(program(${c.inputs.map((n) => `u_${n}`).join(', ')}), 0.0, 0.0, 0.0); }`
+            : `void main() { ${c.inputs.map((n) => `float ${n} = u_${n};`).join(' ')} fragColor = vec4(${r.code}, 0.0, 0.0, 0.0); }`,
         ].join('\n');
         return c.points.map((p) => {
           const point = p.map(Math.fround);

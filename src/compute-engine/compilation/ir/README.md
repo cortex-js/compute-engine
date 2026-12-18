@@ -4168,6 +4168,22 @@ only as a whole. `ND(f, x)` of a function literal of one parameter is the same
 region, the parameter bound at the point: the interpreter's `ND` runs the same
 stencil (`stencilDerivativeAt()`).
 
+`PDF(dist, x)` and `CDF(dist, x)` are lowered in the same way, from the closed
+form that the application evaluates to at compile time
+(`distributionFormInDoubles()` of `library/distributions.ts`, through
+`closedForm()` with no bound variable): `PDF(NormalDistribution(m, s), x)` is
+the Gaussian in `m`, `s` and `x`, and the support test of a closed form is its
+`Which`. That function gives a form only where the closed form is computed in
+doubles with no factor outside them, and the node declines otherwise: the `PDF`
+of the Poisson, binomial, negative binomial, chi-square, gamma, beta and F
+distributions (`λ^k e^(−λ) / k!` at `λ = k = 150`), and a hypergeometric
+distribution. The `CDF` of a normal distribution is written with `Erfc`, not as
+the interpreter's `(1 + Erf(z)) / 2`, which loses the digits of the lower tail
+in doubles. The closed form does not test the parameters: one outside the
+domain of its distribution is an error that the static type does not show. An
+application with a draw declines (the engine would read the draw once), and so
+does one under an angular unit other than radians, as a derivative.
+
 For `Apply(Derivative(g, k), a)`, JavaScript can use the same region over `g(t)`
 with `k` in place of 1 (CE-1945). The order must be a literal 1, 2 or 3, and `g`
 must be a pure user function or function literal of one parameter. The engine

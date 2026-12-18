@@ -322,6 +322,22 @@
 
 ### New Features
 
+- **`PDF` and `CDF` of a distribution compile.** `compile()` declined both
+  before ("the operator `PDF` is not supported by the compiler"), and a host
+  compiled `expr.evaluate()` in their place. The code is the closed form of
+  the distribution: with `m`, `s` and `x` declared `real`,
+  `compile(ce.expr(['PDF', ['NormalDistribution', 'm', 's'], 'x'])).run({ m: 0, s: 1, x: 0.5 })`
+  gives `0.3520653267642995`, and the compiled
+  `CDF(NormalDistribution(0, 1), x)` gives `9.865876450376937e-10` at
+  `x = -6`. `PDF` and `CDF` compile for the normal, uniform, exponential,
+  geometric and Student t distributions, and `CDF` for the Poisson, binomial,
+  negative binomial, chi-square, gamma, beta and F distributions. The `PDF`
+  of these seven still declines, because its closed form overflows at
+  parameters of a few hundred, and so does a hypergeometric distribution. On
+  GLSL, the forms made of elementary functions and `Erfc` compile. A
+  parameter outside the domain of its distribution (a negative standard
+  deviation) gives an unspecified value.
+
 - **`LogGamma`, `Pochhammer`, `SinhIntegral`, `CoshIntegral` and
   `ExpIntegralE` compile to JavaScript.** Each one declined before
   ("the operator ... is not supported by the compiler"). With `x` declared

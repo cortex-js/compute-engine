@@ -2311,6 +2311,85 @@ export function continuousDistributionClosedForms(
   );
 }
 
+/** The distributions whose density or mass, as the closed form of
+ * `distributionPDF()`, is computed in doubles with no factor outside them. The
+ * closed form of each other one multiplies and divides factors that leave the
+ * doubles at parameters of a few hundred, where the value itself is ordinary:
+ * `λ^k e^(−λ) / k!`, the Poisson mass, is 0.0326 at `λ = k = 150`, and `λ^k`
+ * is then above the largest double. */
+const DENSITIES_IN_DOUBLES: readonly string[] = [
+  'NormalDistribution',
+  'UniformDistribution',
+  'ExponentialDistribution',
+  'GeometricDistribution',
+  'StudentTDistribution',
+];
+
+/** As `DENSITIES_IN_DOUBLES`, for the closed form of `distributionCDF()`:
+ * that of each distribution added here is one regularized incomplete gamma or
+ * beta function. A hypergeometric CDF has no closed form at a symbolic
+ * point. */
+const CDFS_IN_DOUBLES: readonly string[] = [
+  ...DENSITIES_IN_DOUBLES,
+  'PoissonDistribution',
+  'BinomialDistribution',
+  'NegativeBinomialDistribution',
+  'ChiSquareDistribution',
+  'GammaDistribution',
+  'BetaDistribution',
+  'FRatioDistribution',
+];
+
+/**
+ * The expression that compiled code computes for `app`, a `PDF(dist, x)` or
+ * a `CDF(dist, x)` of the library: the closed form that the application
+ * evaluates to with its operands as they are (a parameter or a point that
+ * holds no value stays a symbol), or `undefined` when the distribution is
+ * not in `DENSITIES_IN_DOUBLES` or `CDFS_IN_DOUBLES`, or when the
+ * application does not evaluate to a closed form. A distribution held by a
+ * symbol is read from its value, as `PDF` reads it.
+ *
+ * The CDF of a normal distribution is written with `Erfc`: the closed form
+ * `(1 + Erf(z)) / 2` of `distributionCDF()` loses in doubles the digits of a
+ * lower tail (10 of them at `z = −6`) and is 0 below `z = −8.3`.
+ *
+ * The closed form does not test the parameters: one outside the domain of
+ * its distribution (`σ ≤ 0`) is an error of the interpreter that the type of
+ * the application does not show.
+ */
+export function distributionFormInDoubles(
+  app: Expression
+): Expression | undefined {
+  if (!isFunction(app) || app.nops !== 2) return undefined;
+  const name = app.operator;
+  if (name !== 'PDF' && name !== 'CDF') return undefined;
+  const ce = app.engine;
+  const x = app.ops[1];
+  const dist = isSymbol(app.ops[0]) ? app.ops[0].evaluate() : app.ops[0];
+  if (!isDistributionExpression(dist) || !dist.isValid) return undefined;
+  const heads = name === 'PDF' ? DENSITIES_IN_DOUBLES : CDFS_IN_DOUBLES;
+  if (!heads.includes(dist.operator)) return undefined;
+  const fn = (h: string, a: Expression[]) => ce.function(h, a);
+  const form =
+    name === 'CDF' &&
+    dist.operator === 'NormalDistribution' &&
+    signedInfinitySign(x) === undefined
+      ? fn('Multiply', [
+          ce.Half,
+          fn('Erfc', [
+            fn('Divide', [
+              fn('Subtract', [distOps(dist)[0], x]),
+              fn('Multiply', [distOps(dist)[1], fn('Sqrt', [ce.number(2)])]),
+            ]),
+          ]),
+        ])
+      : fn(name, [dist, x]);
+  const closed = form.evaluate();
+  return !closed.isValid || closed.has('PDF') || closed.has('CDF')
+    ? undefined
+    : closed;
+}
+
 /** Digits of the bignum CDF that confirms a float discrete quantile: enough
  * to resolve a few ulps of a double `p` relative to the tail that holds it,
  * since that tail is at least `2^−53` for a double `p` below 1. */

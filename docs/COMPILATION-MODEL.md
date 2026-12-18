@@ -237,10 +237,20 @@ interpreter's value. A line is removed when the case declines or is fixed.
   logarithm: `Pochhammer(x, 1/2)` at `x = 1000` gives `31.6144`; the
   interpreter and the `javascript` target give `31.6188`.
 - `plausible?` — `javascript`, `x: real`: the CDF of a gamma or chi-square
-  distribution at a symbolic point compiles as `1 - GammaRegularized(α, x/θ)`,
+  distribution compiles as `1 - GammaRegularized(α, x/θ)`,
   which cancels in the lower tail: `CDF(GammaDistribution(2, 1), x)` at
   `x = 10^-10` gives `0`; the interpreter gives `4.99999999966667e-21` from
   the lower-tail kernel. CE-1590.
+- `javascript` and `glsl` (crafted), `x: real`: the CDF of an exponential
+  distribution compiles as `1 - e^(-λx)` and that of a geometric one as
+  `1 - (1 - p)^(k + 1)`, which cancel next to 0:
+  `CDF(ExponentialDistribution(1), x)` at `x = 10^-10` gives
+  `1.000000082740371e-10`; the interpreter gives `9.9999999995e-11`.
+- `javascript` (crafted), `a: real`, `z: real`: `GammaRegularized(a, z)` of an
+  order near 100,000 is wrong in its third digit, and so is the CDF of a
+  Poisson distribution of that mean: `GammaRegularized(a, z)` at
+  `a = 100001`, `z = 100000` gives `0.5016237300729863`; the interpreter
+  gives `0.5008410430993401`. CE-3396.
 - `plausible?` — `interval-js`, `r: real`: `Real(r)`, `Imaginary(r)` and
   `Conjugate(r)` decline (`cplx (the operation cplx) on interval-js`). Their
   compiled form takes a complex operand, also for an operand of type `real`,
@@ -3639,6 +3649,49 @@ with the message of the error. Its answer depends only on the expression,
 the options and the declarations that the expression reaches (the types of
 its free symbols, the definitions of the functions it calls), so a host can
 keep it until one of those declarations changes.
+
+### `PDF` and `CDF` of a distribution
+
+`PDF(dist, x)` and `CDF(dist, x)` compile to the closed form that the
+interpreter gives for the application at compile time: with `m`, `s` and `x`
+declared `real`, `PDF(NormalDistribution(m, s), x)` is the code of
+`e^(-(x - m)^2 / (2 s^2)) / (s sqrt(2 pi))`. The distribution is a
+constructor written as the first operand, or a symbol that holds one, whose
+value is read at compile time as the value of any other symbol is. The
+parameters and the point are numbers or expressions of the inputs. A
+distribution in any other place declines (`Mean(NormalDistribution(m, s))`,
+a distribution as the result).
+
+| Distribution                                                          | `PDF`    | `CDF`    |
+| --------------------------------------------------------------------- | -------- | -------- |
+| `Normal`, `Uniform`, `Exponential`, `Geometric`, `StudentT`           | compiles | compiles |
+| `Poisson`, `Binomial`, `NegativeBinomial`, `ChiSquare`, `Gamma`, `Beta`, `FRatio` | declines | compiles |
+| `Hypergeometric`                                                      | declines | declines |
+
+The `PDF` of the seven distributions of the second row declines because its
+closed form multiplies and divides factors that leave the doubles where the
+value does not: the Poisson mass `λ^k e^(-λ) / k!` is `0.0326` at
+`λ = k = 150`, and `λ^k` is then above the largest double (CE-3392). A host
+that knows its parameters are small can compile `expr.evaluate()`, which is
+that closed form. The `CDF` of a normal distribution is written with `Erfc`,
+which keeps the digits of the lower tail; the interpreter loses them there
+(CE-3394).
+
+Each closed form compiles on the targets that have its operators: all of
+them on `javascript`; on `glsl` and `interval-js` those of elementary
+functions and `Erfc` (the `PDF` and `CDF` of the normal, uniform,
+exponential and geometric distributions), and on `glsl` the `PDF` of the
+Student t distribution. A `CDF` that is a regularized incomplete gamma or
+beta function declines there.
+
+The closed form does not test the parameters. A parameter outside the
+domain of its distribution (`s <= 0`, a probability outside `[0, 1]`) is an
+error of the interpreter that the static type does not show, so the
+compiled value is not specified: `PDF(NormalDistribution(m, s), x)` at
+`s = -1` gives the negative of the density at `s = 1`. A literal parameter
+outside the domain is an error of the canonical form, and the compilation
+declines. An application with a draw as an operand, or under an angular
+unit other than radians, declines.
 
 ### Interval results
 

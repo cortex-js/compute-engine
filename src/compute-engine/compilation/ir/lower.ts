@@ -239,6 +239,7 @@ import {
   OVERRIDABLE_CONTROL_FLOW_HEADS,
 } from '../compiler-tables.js';
 import { derivativeClosedForm } from '../derivative-closed-form.js';
+import { distributionFormInDoubles } from '../../library/distributions.js';
 import {
   hasTypedCompileInput,
   compileInputType,
@@ -4669,6 +4670,28 @@ function lowerOnce(
           decline(e, 'the point of a derivative is not real');
         return numericDerivative(e, point, name, body);
       }
+      case 'PDF':
+      case 'CDF': {
+        // The closed form that the interpreter gives for the application at
+        // compile time (`distributionFormInDoubles()`), lowered in its place:
+        // `PDF(NormalDistribution(m, s), x)` is the Gaussian in `m`, `s` and
+        // `x`. An application binds no variable. Not with a draw, which the
+        // engine would read once. A distribution whose closed form leaves
+        // the doubles where its value does not (a Poisson mass) declines.
+        if (e.isPure !== true) decline(e, `a \`${e.operator}\` of a draw`);
+        if (ce.angularUnit !== 'rad')
+          decline(
+            e,
+            `a \`${e.operator}\` under an angular unit other than radians`
+          );
+        const c = closedForm(e, () => distributionFormInDoubles(e), true, []);
+        if (c === undefined)
+          decline(
+            e,
+            `a \`${e.operator}\` of a distribution with no closed form that is computed in doubles`
+          );
+        return value(c, want);
+      }
       case 'ND': {
         // `ND(f, x)` of a function literal of one parameter whose body is a
         // pure real number: the stencil of `D` with no closed form
@@ -5770,19 +5793,25 @@ function lowerOnce(
   };
 
   /** The expression that `ask()` gives at compile time for `e` (the closed
-   *  form of a derivative), with the values of the `vars` names hidden from
-   *  the engine; `undefined` when there is none; a decline under
+   *  form of a derivative, or of a `PDF` or `CDF`), with the values of the
+   *  `vars` names hidden from the engine; `undefined` when there is none; a
+   *  decline under
    *  an angular unit other than radians (the walk converts the units
    *  itself), when `e` or it has more than `CLOSED_SIZE` nodes, and when it
    *  reads a name that the walk would read in another binding (`foreign()`).
    *  An accepted closed form keeps the names that it absorbed as
    *  dependencies of the code (`symbolDeps`): each name of `e` or of a value
    *  that `e` reaches that holds a value, and each user function it reaches.
-   *  `inPlace`: the caller lowers the closed form in place of `e`. */
+   *  `inPlace`: the caller lowers the closed form in place of `e`. `own`: the
+   *  operands of `e` that name the variables that it binds (those of a
+   *  derivative), which are not names that the closed form absorbs. */
   const closedForm = (
     e: Fn,
     ask: () => Expression | undefined,
-    inPlace = false
+    inPlace = false,
+    own: readonly Expression[] = e.ops
+      .slice(1)
+      .map((x) => (isFunction(x, 'Limits') ? x.ops[0] : x))
   ) => {
     // `withVarsValuesHidden()` hides no value of a constant or of a name
     // whose type is inferred from its value.
@@ -5825,9 +5854,6 @@ function lowerOnce(
     // The names of the node not bound in the walk or by `e`, the names of the
     // values that it reaches (which their definitions bind), its functions.
     const fns = new Set<string>();
-    const own = e.ops
-      .slice(1)
-      .map((x) => (isFunction(x, 'Limits') ? x.ops[0] : x));
     const names = [...facts(e).names].filter(
       (n) => !lookup(n) && !own.some((x) => isSymbol(x, n))
     );
