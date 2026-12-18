@@ -47,6 +47,23 @@
   The same applies to a collection made from a `dedup`, as in
   `map(x => x + 1, dedup(map(bump, [1, 6, 12])))`.
 
+- **`Sum`, `Product`, `ForAll`, `Exists` and `ExistsUnique` read a list that a
+  variable holds.** With `L` assigned `[1, 2, 3]`,
+  `ce.box(['Sum', 'k', ['Element', 'k', 'L']]).evaluate()` stayed unevaluated,
+  and is now `6`. Only a set held by a variable was read. The same applies to
+  any finite collection of at most 1000 elements that a variable holds, such as
+  a `Range` or a `Take`. The index takes the elements of the collection: with
+  `L` assigned `[1, 5]`, the sum is `6`. A list of two integers that is written
+  in the clause is still a range: the sum of `k` for `k` in `[1, 5]` is `15`. A
+  collection computed by a function with an effect, or that draws random
+  numbers, is not read, and the expression stays unevaluated.
+
+- **An index over a row of two integers takes the elements of the row.** The
+  row was read as a range in a nested `Sum`, `Product`, quantifier or set
+  comprehension. The sum, for `r` in `[[1, 5], [2, 9]]`, of the sum of `x` for
+  `x` in `r` was `59`, and is now `17`. With the same list, "there is an `r`
+  that has an element equal to 3" was `True`, and is now `False`.
+
 ## 0.227.0 _2026-12-18_
 
 ### New Features

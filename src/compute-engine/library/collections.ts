@@ -175,6 +175,7 @@ import {
 import {
   extractFiniteDomainWithReason,
   filterValuesWithCondition,
+  substituteElement,
 } from './logic-analysis.js';
 import {
   applicable,
@@ -27877,7 +27878,7 @@ function enumerateSetComprehension(
     // elements (`{k : k ∈ {x, 2}}` with `x := 5` produced `Set(x, 2)`).
     const x = isIdentity
       ? value.evaluate(options)
-      : body.subs({ [variable]: value }).evaluate(options);
+      : substituteElement(body, variable, value).evaluate(options);
     pushDistinct(elements, kept, x, isMergeable);
   }
   return elements;
@@ -28087,9 +28088,11 @@ async function enumerateSetComprehensionAsync(
     // See the synchronous twin: an extracted value is a domain OPERAND.
     const value = await extracted.evaluateAsync(options);
     if (condition !== undefined) {
-      const verdict = await condition
-        .subs({ [variable]: value })
-        .evaluateAsync(options);
+      const verdict = await substituteElement(
+        condition,
+        variable,
+        value
+      ).evaluateAsync(options);
       // An absent verdict (`Missing`) reads as `False`, as on the
       // synchronous route (`filterValuesWithCondition()`).
       if (isSymbol(verdict, 'False') || isAbsentSymbol(verdict)) continue;
@@ -28097,7 +28100,7 @@ async function enumerateSetComprehensionAsync(
     }
     const x = isIdentity
       ? value
-      : await body.subs({ [variable]: value }).evaluateAsync(options);
+      : await substituteElement(body, variable, value).evaluateAsync(options);
     pushDistinct(elements, kept, x, isMergeable);
   }
   return elements;
