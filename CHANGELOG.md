@@ -2,6 +2,18 @@
 
 ### Behavior Changes
 
+- **`solve` and `nSolve` read a bare first name once.** A stored equation
+  or system works with either `solve(eqs, [x,y])` or
+  `solve(evaluate(eqs), [x,y])`. Compound equations keep their names
+  literal. Use `solve(x-evaluate(a), x)` to read a stored coefficient.
+  With `x = 5`, `solve(x, x)` gives `[]` and `solve(x + 0, x)` gives `[0]`.
+
+- **Jacobians take literal formulas.** With `let g = [x*y, x+y]`,
+  `jacobianMatrix(g, [x,y])` gives the gradient `[0,0]`. Use
+  `jacobianMatrix(evaluate(g), [x,y])` for the matrix `[[y,x],[1,1]]`.
+  A pipe supplies the topic value even when the stage is a bare
+  `jacobianMatrix`, `D` or `series`.
+
 - **`BigDecimal.sqrt()` rounds once at the requested precision.** At two
   significant digits the square root of `1.822499999999999999999999999999999999`
   used to round to `1.4` and now rounds to `1.3`. The exact halfway case

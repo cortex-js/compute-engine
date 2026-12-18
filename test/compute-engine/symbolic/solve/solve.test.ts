@@ -2457,29 +2457,25 @@ describe('SOLVE OPERATOR (B9)', () => {
       test('Solve(p) is solved for the variable of the formula', () => {
         const ce = engineWithP();
         const r = ce.expr(['Solve', 'p']);
-        expect(r.json).toEqual(['Solve', 'p', 'x']);
+        expect(r.json).toEqual(['Solve', 'p']);
         expect(r.evaluate().toString()).toBe(roots);
       });
 
       test('the formula in an equation and in a sum', () => {
         const ce = engineWithP();
-        expect(ce.expr(['Solve', ['Equal', 'p', 1]]).evaluate().json).toEqual([
+        expect(ce.expr(['Solve', ['Equal', 'p', 1]]).evaluate().json).toEqual(['List', 1]);
+        expect(ce.expr(['Solve', ['Equal', ['Evaluate', 'p'], 1]]).evaluate().json).toEqual([
           'List',
           ['Rational', 5, 3],
           -1,
         ]);
         expect(
           ce
-            .expr(['Solve', ['Add', 'p', 1]])
+            .expr(['Solve', ['Add', ['Evaluate', 'p'], 1]])
             .evaluate()
             .toString()
         ).toBe('[1/3 + sqrt(10)/3,1/3 - sqrt(10)/3]');
-        // `x` is chosen among `x` and `y`.
-        expect(ce.expr(['Solve', ['Add', 'p', 'y']]).json).toEqual([
-          'Solve',
-          ['Add', 'p', 'y'],
-          'x',
-        ]);
+        expect(ce.expr(['Solve', ['Add', 'p', 'y']]).nops).toBe(1);
       });
 
       test('NSolve(p)', () => {
@@ -2488,28 +2484,32 @@ describe('SOLVE OPERATOR (B9)', () => {
         expect(r.op1.re).toBeCloseTo((1 + Math.sqrt(13)) / 3, 12);
       });
 
-      test('the single written unknown wins over a formula with no x', () => {
+      test('two written names without x require an explicit unknown', () => {
         const ce = new ComputeEngine();
         ce.assign('G', ce.expr(['Sin', 't']));
         const r = ce.expr(['Solve', ['Subtract', 'G', 'y']]);
-        expect(r.json).toEqual(['Solve', ['Subtract', 'G', 'y'], 'y']);
-        expect(r.evaluate().json).toEqual(['List', ['Sin', 't']]);
+        expect(r.nops).toBe(1);
+        expect(r.evaluate().operator).toBe('Solve');
+        expect(ce.box(['Solve', ['Subtract', 'G', 'y'], 'y']).evaluate().json)
+          .toEqual(['List', 'G']);
       });
 
-      test('a written unknown is kept: Solve(p, p) solves p = 0 for p', () => {
+      test('a splice supplies a literal name even at the root', () => {
         const ce = engineWithP();
-        expect(ce.expr(['Solve', 'p', 'p']).evaluate().json).toEqual([
+        expect(ce.expr(['Solve', 'p', 'p']).evaluate().operator).toBe('Solve');
+        expect(ce.expr(['Solve', ['ReleaseHold', ['Hold', 'p']], 'p']).evaluate().json).toEqual([
           'List',
           0,
         ]);
       });
 
-      test('a symbol with a number value is not an unknown', () => {
+      test('a computed numeric coefficient contributes no unknown', () => {
         const ce = new ComputeEngine();
         ce.assign('a', 3);
         const r = ce.expr(['Solve', ['Subtract', ['Multiply', 'a', 'y'], 1]]);
-        expect(r.op2.symbol).toBe('y');
-        expect(r.evaluate().json).toEqual(['List', ['Rational', 1, 3]]);
+        expect(r.nops).toBe(1);
+        const read = ce.box(['Solve', ['Subtract', ['Multiply', ['Evaluate', 'a'], 'y'], 1]]);
+        expect(read.evaluate().json).toEqual(['List', ['Rational', 1, 3]]);
       });
 
       test('the formula is assigned after boxing', () => {
@@ -2518,7 +2518,7 @@ describe('SOLVE OPERATOR (B9)', () => {
         const sum = ce.expr(['Solve', ['Add', 'q', 1]]);
         ce.assign('q', ce.expr(['Subtract', ['Power', 'x', 2], 4]));
         expect(bare.evaluate().json).toEqual(['List', 2, -2]);
-        expect(sum.evaluate().toString()).toBe('[sqrt(3),-sqrt(3)]');
+        expect(sum.evaluate().toString()).toBe('[-1]');
       });
 
       // As for `Solve(q)` boxed after the assignment: no unknown is chosen,
@@ -2530,7 +2530,7 @@ describe('SOLVE OPERATOR (B9)', () => {
         const after = ce.expr(['Solve', 'q']);
         expect(after.json).toEqual(['Solve', 'q']);
         expect(r.evaluate().json).toEqual(after.evaluate().json);
-        expect(r.evaluate().json).toEqual(['Solve', 'q']);
+        expect(r.evaluate().op1.isSame(ce.parse('a b - 1'))).toBe(true);
       });
 
       test('an Epsil local that holds a formula', () => {
@@ -2539,8 +2539,8 @@ describe('SOLVE OPERATOR (B9)', () => {
         const p = 'let p = 3x^2 - 2x - 4\n';
         expect(run(p + 'solve(p)')).toBe(roots);
         expect(run(p + 'p |> solve')).toBe(roots);
-        expect(run(p + 'solve(p == 1)')).toBe('[5/3,-1]');
-        expect(run(p + 'solve(p, p)')).toBe('[0]');
+        expect(run(p + 'solve(evaluate(p) == 1)')).toBe('[5/3,-1]');
+        expect(run(p + 'solve(ReleaseHold(Hold(p)), p)')).toBe('[0]');
         expect(run('let p = x^2 - 4\nnSolve(p)')).toBe('[2,-2]');
       });
 
@@ -2550,12 +2550,10 @@ describe('SOLVE OPERATOR (B9)', () => {
         const run = (src: string) =>
           executeEpsil(new ComputeEngine(), src).value?.toString();
         const roots = '[sqrt(1/3 * (y + 1)),-sqrt(1/3 * (y + 1))]';
-        expect(run('let p = 3x^2 - 1\nsolve(p == y)')).toBe(roots);
-        expect(run('let p = 3x^2 - 1\nsolve(p == y, x)')).toBe(roots);
+        expect(run('let p = 3x^2 - 1\nsolve(evaluate(p) == y)')).toBe(roots);
+        expect(run('let p = 3x^2 - 1\nsolve(evaluate(p) == y, x)')).toBe(roots);
         expect(run('let p = 3x^2 - 1\np == y |> solve')).toBe(roots);
-        // The single unknown written, as for a symbol assigned before
-        // boxing (`G := sin(t)`, `Solve(G = y)`).
-        expect(run('let p = sin(t)\nsolve(p == y)')).toBe('[sin(t)]');
+        expect(run('let p = sin(t)\nsolve(evaluate(p) == y, y)')).toBe('[sin(t)]');
         // No unknown can be chosen: the `Solve` stays unevaluated.
         expect(run('let p = a*b\nsolve(p == c*d)')).toBe('Solve(p == c * d)');
         // A call that is not inlined and reads the chosen unknown is not
@@ -2842,7 +2840,7 @@ describe('Solve sees through user functions and bound symbols', () => {
     // `s` hides `w`: the equation `s = 2` has no `w` in it syntactically.
     const ce = new ComputeEngine();
     ce.assign('s', ce.parse('\\frac{9-w^2}{4}'));
-    const r = ce.box(['Solve', ['Equal', 's', 2], 'w']).evaluate();
+    const r = ce.box(['Solve', ['Equal', ['Evaluate', 's'], 2], 'w']).evaluate();
     expect(r.toString()).toBe('[1,-1]');
   });
 
@@ -3014,14 +3012,12 @@ describe('Solve shields a value-bound unknown from a nested transformer', () => 
     ).toBe('[2]');
   });
 
-  // The complementary case must keep working: a bound symbol that is NOT the
-  // unknown is still resolved (it brings the unknown into the equation).
-  test('a nested transformer still resolves a non-unknown bound symbol', () => {
+  test('a nested transformer accepts an explicit value', () => {
     const ce = new ComputeEngine();
     ce.assign('s', ce.parse('\\frac{9-w^2}{4}'));
     expect(
       ce
-        .box(['Solve', ['Equal', ['Simplify', 's'], 2], 'w'])
+        .box(['Solve', ['Equal', ['Simplify', ['Evaluate', 's']], 2], 'w'])
         .evaluate()
         .toString()
     ).toBe('[1,-1]');
@@ -3035,10 +3031,10 @@ describe('Solve shields a value-bound unknown from a nested transformer', () => 
   test('the unknown both has a value and is reintroduced by another binding', () => {
     const ce = new ComputeEngine();
     ce.assign('w', 9);
-    ce.assign('s', ce.parse('\\frac{9-w^2}{4}'));
+    ce.assign('s', ce.box(['Hold', ce.parse('\\frac{9-w^2}{4}')]));
     expect(
       ce
-        .box(['Solve', ['Equal', ['Simplify', 's'], 2], 'w'])
+        .box(['Solve', ['Equal', ['Simplify', ['ReleaseHold', 's']], 2], 'w'])
         .evaluate()
         .toString()
     ).toBe('[1,-1]');
@@ -3874,5 +3870,66 @@ describe('issue 486: the Solve handler has one no-answer shape', () => {
       .box(['NSolve', ['Equal', ['Cos', 'x'], 'x'], 'x'])
       .evaluate();
     expect(result.operator).toBe('NSolve');
+  });
+});
+
+describe.each(['Solve', 'NSolve'])('%s prepares equations in the caller', (head) => {
+  test('only a name at the written root reads its assignment', async () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    for (const [body, latex, expected] of [
+      ['x', 'x', '[]'],
+      [['Add', 'x', 0], 'x+0', '[0]'],
+      [['ReleaseHold', ['Hold', 'x']], '\\operatorname{ReleaseHold}(\\operatorname{Hold}(x))', '[0]'],
+      [['Evaluate', 'x'], '\\operatorname{Evaluate}(x)', '[]'],
+    ] as const) {
+      const parsed = ce.parse(`\\operatorname{${head}}(${latex},x)`);
+      const boxed = ce.box([head, body, 'x']);
+      expect(parsed.evaluate().toString()).toBe(expected);
+      expect((await boxed.evaluateAsync()).toString()).toBe(expected);
+    }
+  });
+
+  test('a literal empty list leaves inference to the prepared equation', () => {
+    const ce = new ComputeEngine();
+    const p = ce.box(['Subtract', ['Square', 'x'], 4]);
+    ce.assign('p', p);
+    for (const body of ['p', p])
+      expect(ce.box([head, body, ['List']]).evaluate().toString()).toBe('[2,-2]');
+    expect(ce.box([head, 'p', ['List', ['Spread', ['List']]]]).evaluate().operator)
+      .toBe('Error');
+  });
+
+  test('a stored system, a requested system and a literal agree', async () => {
+    const ce = new ComputeEngine();
+    const system = ce.box(['List', ['Equal', ['Add', 'x', 'y'], 3],
+      ['Equal', ['Subtract', 'x', 'y'], 1]]);
+    ce.assign('eqs', system);
+    ce.assign('vars', ce.box(['List', 'y', 'x']));
+    for (const body of ['eqs', ['Evaluate', 'eqs'], system]) {
+      const call = ce.box([head, body, ['Evaluate', 'vars']]);
+      expect(call.evaluate().toString()).toBe('[(1, 2)]');
+      expect((await call.evaluateAsync()).toString()).toBe('[(1, 2)]');
+    }
+  });
+
+  test('literal coefficients stay symbolic through approximation', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 5);
+    const solve = (a: unknown) =>
+      ce.box([head, ['Subtract', 'x', a], 'x']).evaluate().toString();
+    expect(solve('a')).toBe('[a]');
+    expect(solve(['Evaluate', 'a'])).toBe('[5]');
+  });
+
+  test('only requested calls run, once and before the unknowns', () => {
+    const setup = 'let n = 0; function term() scope { n=n+1; 2 }; ' +
+      'function names() scope { n=n*2; [x] }; ';
+    for (const [term, count] of [['term()', 0], ['evaluate(term())', 2]]) {
+      const result = executeEpsil(new ComputeEngine(),
+        setup + `let r = ${head}(x-${term}, evaluate(names())); n`);
+      expect(result.diagnostics).toEqual([]);
+      expect(result.value?.json).toBe(count);
+    }
   });
 });

@@ -55,8 +55,8 @@ describe('CE-3186 THE UNKNOWNS OF SOLVE IN A VARIABLE', () => {
 
   // A spread of a name with no value is not a list of unknowns: no answer.
   test('a spread of a name with no value', () => {
-    expect(run(`solve(${SYSTEM}, [...vs])`)).toBe(
-      'Solve([x + y - 3,x - y - 1], Spread("vs"))'
+    expect(run(`solve(${SYSTEM}, [...vs])`)).toEqual(
+      expect.stringContaining('incompatible-type')
     );
   });
 

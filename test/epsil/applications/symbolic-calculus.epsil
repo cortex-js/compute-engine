@@ -228,10 +228,10 @@ check(
 
 const xyz = [x, y, z]
 
-divergence(F) = trace(jacobianMatrix(F, evaluate(xyz)))
+divergence(F) = trace(jacobianMatrix(evaluate(F), evaluate(xyz)))
 
 function curl(F) {
-  let J = jacobianMatrix(F, evaluate(xyz)) // J[i, j] = dF_i/dx_j
+  let J = jacobianMatrix(evaluate(F), evaluate(xyz)) // J[i, j] = dF_i/dx_j
   [J[3, 2] - J[2, 3], J[1, 3] - J[3, 1], J[2, 1] - J[1, 2]]
 }
 
@@ -301,7 +301,7 @@ let oscillator = eulerLagrange(mass * v^2 / 2 - spring * q^2 / 2, oneD)
 checkSym("EL oscillator", oscillator[1], mass * acc + spring * q)
 check(
   "EL oscillator solved",
-  solve(oscillator[1] == 0, acc)[1],
+  solve(evaluate(oscillator[1]) == 0, acc)[1],
   -spring * q / mass,
 )
 
@@ -496,11 +496,11 @@ check(
 // Initial value problem y'' + 2y' + 5y = 0, y(0) = 1, y'(0) = 1:
 // y = e^(-t) (cos 2t + sin 2t).
 let yg = generalSolution(2, 5)
-// workaround: `solve` does not read a `replaceAll` in its equations (CE-3352),
-// so the conditions are computed first.
+// Build the system from the values of both initial conditions.
 let atZero = replaceAll(evaluate(yg), Rule(t, 0))
 let slopeAtZero = replaceAll(evaluate(D(evaluate(yg), t)), Rule(t, 0))
-let consts = solve([atZero == 1, slopeAtZero == 1], [C1, C2])
+let conditions = [atZero == 1, slopeAtZero == 1]
+let consts = solve(conditions, [C1, C2])
 let (k1, k2) = consts[1]
 let yivp = replaceAll(evaluate(yg), Rule(C1, k1), Rule(C2, k2))
 checkSym("ivp", yivp, exp(-t) * (cos(2t) + sin(2t)))

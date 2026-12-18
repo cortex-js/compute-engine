@@ -150,7 +150,7 @@ describe('CE-3164 A SYSTEM HELD BY A NAME', () => {
   // Unchanged: a name that holds another collection is not a system.
   test('a variable that holds a range', () => {
     expect(run('let r = 1..3\nsolve(r, x)')).toBe(
-      'Error(ErrorCode("incompatible-type", "boolean | number", "range"), r)'
+      'Error(ErrorCode("incompatible-type", "boolean | number", "range"), 1..3)'
     );
   });
 });

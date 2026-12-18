@@ -14,7 +14,7 @@ function run(source: string): string | undefined {
 describe('CE-3110 SOLVE OF A DERIVATIVE', () => {
   test('the witness', () => {
     expect(run('solve(D(x^4 - 3x^3 + 2, x) == 0, x)')).toBe('[0,9/4]');
-    expect(run('let d = D(x^4 - 3x^3 + 2, x)\nsolve(d == 0, x)')).toBe(
+    expect(run('let d = D(x^4 - 3x^3 + 2, x)\nsolve(evaluate(d) == 0, x)')).toBe(
       '[0,9/4]'
     );
   });

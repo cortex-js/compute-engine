@@ -107,7 +107,7 @@ describe('SOLVE: A COMPUTED COLLECTION IS AN INCOMPATIBLE-TYPE ERROR', () => {
     engine.assign('R', engine.box(['Range', 1, 3]));
     const r = engine.box(['Solve', 'R', 'x']).evaluate();
     expect(r.toString()).toBe(
-      `Error(ErrorCode("incompatible-type", "boolean | number", "range"), R)`
+      `Error(ErrorCode("incompatible-type", "boolean | number", "range"), Range(1, 3))`
     );
   });
 

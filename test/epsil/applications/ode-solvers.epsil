@@ -600,7 +600,7 @@ const robertsonRHS = [
   0.04 * u1 - 10^4 * u2 * u3 - 3 * 10^7 * u2^2,
   3 * 10^7 * u2^2,
 ]
-const robertsonJ = jacobianMatrix(robertsonRHS, [u1, u2, u3])
+const robertsonJ = jacobianMatrix(evaluate(robertsonRHS), [u1, u2, u3])
 // The Jacobian, row 3: (0, 6e7 u2, 0), exactly.
 check("symbolic Jacobian row 3", robertsonJ[3], [0, 60000000 * u2, 0])
 // Each column of J sums to 0: the total mass y1 + y2 + y3 is conserved.

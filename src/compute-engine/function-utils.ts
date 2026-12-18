@@ -46,7 +46,6 @@ import {
   callableBindingInContext,
   unresolvedFreeHome,
   evaluateInOwnBindings,
-  isParameterActivation,
   rebindToBindings,
   rewriteWithBinders,
   sameBindingDef,
@@ -107,7 +106,6 @@ import {
   isObjectOrArray,
   freeBinding,
   readBinding,
-  resolvedValueDefinition,
 } from './boxed-expression/type-guards.js';
 import {
   adoptLazyView,
@@ -11006,91 +11004,6 @@ function heldArgumentValue(
  * value of the call: `held-argument-writes-caller-local`, and
  * `held-argument-reads-caller-local` from `inlineFrameLocals()`. */
 const HELD_STORE_ERRORS = new WeakSet<Expression>();
-
-/**
- * Replace, in a HELD operand, each symbol that denotes a parameter of a
- * running function call with the value that the call bound to it.
- *
- * Only use this for operators that explicitly read call arguments. A held
- * target or pattern in ReplaceAll treats parameters like other names.
- *
- * An occurrence is a parameter when the binding that its NAME resolves to on
- * the current scope chain is a parameter activation, and the occurrence
- * carries that binding or no binding at all (a raw operand, as the box route
- * hands it over, is not bound yet). A symbol below a binder that binds its
- * name (`Sum(x^2, x, 1, n)`) is left alone; the binder is seen only in a
- * canonical `expr`, so canonicalize a raw operand first.
- */
-export function inlineCallParameters(
-  ce: ComputeEngine,
-  expr: Expression
-): Expression {
-  const liveDefinition = (name: string): BoxedValueDefinition | undefined => {
-    for (
-      let s: Scope | null | undefined = ce.context.lexicalScope;
-      s;
-      s = s.parent
-    ) {
-      const found = s.bindings.get(name);
-      if (found === undefined) continue;
-      return 'value' in found && isParameterActivation(found.value)
-        ? found.value
-        : undefined;
-    }
-    return undefined;
-  };
-  return rewriteWithBinders(expr, (sym, shadowed) => {
-    const name = sym.symbol;
-    if (shadowed?.has(name)) return sym;
-    const live = liveDefinition(name);
-    if (live === undefined) return sym;
-    // A free name (`isFreeName()`, `binding-unit.ts`) carries no binding,
-    // but it is not a raw operand: it was boxed outside the function
-    // literal, so it never denotes a parameter.
-    if (isFreeName(sym)) return sym;
-    const own = sym.valueDefinition;
-    if (own !== undefined && !sameBindingDef(own, live)) return sym;
-    return live.storedValue ?? sym;
-  });
-}
-
-/**
- * The value of the held operand `op`, when `op` is a parameter of a running
- * call or a variable with a value (a `let` of Epsil) and that value is a call
- * of one of `heads`: with `eqs = [a + b == 3, a - b == 1]`, `Solve(eqs, [a,
- * b])` solves the list. `undefined` otherwise.
- */
-export function heldCollection(
-  ce: ComputeEngine,
-  op: Expression,
-  heads: ReadonlyArray<string>
-): (Expression & FunctionInterface) | undefined {
-  if (!isSymbol(op)) return undefined;
-  let value = inlineCallParameters(ce, op);
-  if (isSymbol(value)) {
-    if (value.isCanonical) {
-      // A free name (a symbol boxed before its name had a definition)
-      // reads the definition that its name resolves to
-      // (`resolvedValueDefinition()`), as its `value` does.
-      if (resolvedValueDefinition(value)?.holdUntil === 'evaluate')
-        value = value.value ?? value;
-    } else {
-      // A raw symbol (the held operand of a lazy operator) has no binding:
-      // its name is looked up in the current scope, and it is not boxed,
-      // which would declare an undeclared name in that scope.
-      const def = ce.lookupDefinition(value.symbol);
-      if (
-        def !== undefined &&
-        'value' in def &&
-        def.value.holdUntil === 'evaluate'
-      )
-        value = def.value.value ?? value;
-    }
-  }
-  return isFunction(value) && heads.includes(value.operator)
-    ? value
-    : undefined;
-}
 
 /**
  * The value of a call of a function literal when a captured symbol of its

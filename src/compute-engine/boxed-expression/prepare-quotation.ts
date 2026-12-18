@@ -5,12 +5,16 @@ import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { CancellationError } from '../../common/interruptible.js';
 import { isFunction, isSymbol } from './type-guards.js';
+import { isVariableRequest, variableNames } from './operand-evaluation.js';
 import { awaitedOperandOptions } from './utils.js';
 import {
   formulaBinder,
   formulaNameRequest,
   formulaOrder,
   formulaSpecs,
+  isSolverHead,
+  solverDomain,
+  variableItems,
   quotationArgument,
   quotationRequests,
 } from './quotation.js';
@@ -108,7 +112,48 @@ function* formulaParts(
   const bind = call && formulaBinder(call);
   if (!call || !bind) return bounds ? yield* bounds(ops) : ops;
   const args = [...ops];
-  args[0] = yield* syntaxRequests(ops[0], 'construct', call);
+  // A solver reads a name only at the written root. An inserted name
+  // and a compound that simplifies to a name are already formulas.
+  const solver = isSolverHead(call.operator);
+  args[0] = solver && isSymbol(ops[0])
+    ? yield requestOperand(call, ops[0])
+    : yield* syntaxRequests(ops[0], 'construct', call);
+  if (solver || call.operator === 'JacobianMatrix') {
+    let expanded = false;
+    for (let i = 1; i < ops.length; i++) {
+      const names: Expression[] = [];
+      let changed = false;
+      for (const item of variableItems(call.operator, ops[i])) {
+        const domain = solver ? solverDomain(item) : undefined;
+        const name = domain?.op1 ?? item;
+        if (!isVariableRequest(name)) {
+          names.push(item);
+          continue;
+        }
+        changed = true;
+        const spread = isFunction(name, 'Spread');
+        const value = spread
+          ? yield requestOperand(call, name.op1)
+          : yield* syntaxRequests(name, 'construct', call);
+        const resolved = variableNames(value, spread);
+        if ('error' in resolved) return resolved.error;
+        for (const variable of resolved.variables)
+          names.push(domain
+            ? call.engine.function('Element', [variable, ...domain.ops.slice(1)], { form: 'raw' })
+            : variable);
+      }
+      if (changed) {
+        expanded = true;
+        args[i] = call.engine.function('List', names, { form: 'raw' });
+      }
+    }
+    // A literal empty spec leaves inference to the solver. An explicit
+    // spread that supplied no names cannot silently choose an unknown.
+    if (solver && expanded &&
+        args.slice(1).every(spec => !variableItems(call.operator, spec).length))
+      return call.engine.error('missing');
+    return bind(args);
+  }
   // A function supplied by an escape already binds its parameter.
   // In Limit(function, point, direction) the point is then a value.
   for (const i of formulaSpecs(call.operator, args)) {

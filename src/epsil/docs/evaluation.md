@@ -308,7 +308,7 @@ let r = Rule(x, x + 1)
 // ➔ (Rule(x, 7 + 1), 64)
 ```
 
-`D`, `integrate`, `limit` and `series` take the **formula as written**.
+`D`, `integrate`, `limit`, `series` and `jacobianMatrix` take the **formula as written**.
 A name in the formula stands for that symbol, even if it has a value.
 Use `evaluate` on just the part whose value you want.
 Here the first derivative keeps both symbols,
@@ -339,7 +339,22 @@ such as `polynomialDegree` is a name. With `let v = x`, `D(x^3, v)` gives
 variable is bound and must yield a symbol. In an order specification,
 write `D(x^3, [Evaluate(v), 2])` for `6x`.
 
-The same rule applies to variable lists in `solve`, `nSolve` and
+With `let g = [x*y, x+y]`, the gradient `jacobianMatrix(g, [x,y])`
+is `[0,0]` because neither variable occurs in the name `g`.
+Use `jacobianMatrix(evaluate(g), [x,y])` for the matrix
+`[[y,x],[1,1]]`. The pipe `g |> jacobianMatrix` also supplies the value.
+A named function supplies its body and its declared parameter order.
+
+In `solve` and `nSolve`, a bare first name supplies its value. With
+`let eqs = [x+y == 3, x-y == 1]`, both `solve(eqs, [x,y])` and
+`solve(evaluate(eqs), [x,y])` give `[(2, 1)]`.
+
+Inside a written equation or list, names are literal. With `let a = 5`,
+`solve(x-a, x)` gives `[a]` and `solve(x-evaluate(a), x)` gives `[5]`.
+To keep an equation intact when `x` has a value, store
+`let h = Hold(x^2 == 4)` and use `solve(ReleaseHold(h), x)`.
+
+Names are also literal in variable lists in `solve`, `nSolve` and
 `jacobianMatrix`. With `let vs = [y, x]`, bare `vs` names a single
 variable. Use `evaluate(vs)` to read the list. Its order determines the
 order of solution tuples and the columns of a Jacobian.

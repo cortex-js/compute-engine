@@ -679,11 +679,14 @@ describe('Pipe', () => {
   test('N() numericizes the applied result', () =>
     expect(engine.box(['Pipe', 5, 'Sin']).N().re).toBeCloseTo(Math.sin(5), 10));
 
-  // `x |> f` must behave exactly like `f(x)`, so a LAZY `f` receives `x`
-  // unevaluated — Pipe holds its operands. Evaluating `x` eagerly stripped a
-  // bare function reference of its definition, so `Pipe(F, JacobianMatrix)`
-  // could not see F's body.
-  test('a lazy right-hand side receives its argument unevaluated', () => {
+  test('a bare formula stage takes the topic value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('g', ce.parse('x y'));
+    expect(ce.box(['Pipe', 'g', 'D']).evaluate().toString()).toBe('y');
+    expect(ce.box(['Pipe', 'g', 'Series']).evaluate().toString()).toBe('x * y');
+  });
+
+  test('a named function retains its body through a formula pipe', () => {
     const ce = new ComputeEngine();
     ce.assign(
       'F',

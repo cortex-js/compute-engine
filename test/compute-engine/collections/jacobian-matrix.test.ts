@@ -133,6 +133,51 @@ describe('JacobianMatrix', () => {
 describe('JacobianMatrix: system detection is semantic', () => {
   const expected = '[[2x * y,x^2],[1,1]]';
 
+  test.each(['D', 'jacobianMatrix'])('%s runs only an explicitly requested coefficient', (op) => {
+    const setup = 'let n = 0; function count() scope { n = n+1; 2 }; ';
+    for (const [coefficient, calls] of [['count()', 0], ['evaluate(count())', 1]]) {
+      const program = setup + `let r = ${op}(${coefficient}*x, x); n`;
+      const result = executeEpsil(new ComputeEngine(), program);
+      expect(result.diagnostics).toEqual([]);
+      expect(result.value?.json).toBe(calls);
+    }
+  });
+
+  test('a request supplies all rows once, before the columns', () => {
+    const result = executeEpsil(new ComputeEngine(), [
+      'let n = 0',
+      'function rows() scope { n = n+1; [x*y,x+y] }',
+      'function cols() scope { n = n*2; [y,x] }',
+      'let r = jacobianMatrix(evaluate(rows()), evaluate(cols()))',
+      '(n,r)',
+    ].join('\n'));
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value?.toString()).toBe('(2, [[x,y],[1,1]])');
+  });
+
+  test('a parameter is literal even when given a system', () => {
+    const result = executeEpsil(new ComputeEngine(),
+      'function f(g) { jacobianMatrix(g, [x,y]) }; f([x*y,x+y])');
+    expect(result.value?.toString()).toBe('[0,0]');
+  });
+
+  test('a pipe supplies the system value with or without a slot', () => {
+    for (const stage of ['jacobianMatrix', 'jacobianMatrix(_, [x,y])']) {
+      const result = executeEpsil(new ComputeEngine(),
+        'let g = [x*y,x+y]; g |> ' + stage);
+      expect(result.value?.toString()).toBe('[[y,x],[1,1]]');
+    }
+  });
+
+  test('an assigned coefficient stays literal and is an implicit column', async () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', 5);
+    const literal = ce.box(['JacobianMatrix', ['Multiply', 'a', 'x']]);
+    expect(literal.evaluate().toString()).toBe('[x,a]');
+    const parsed = ce.parse('\\operatorname{JacobianMatrix}(\\operatorname{Evaluate}(a)x,x)');
+    expect((await parsed.evaluateAsync()).toString()).toBe('[5]');
+  });
+
   test('a syntactic list literal', () => {
     const ce = new ComputeEngine();
     expect(J(ce, L(ce, 'x^2 y', 'x + y'), S(ce, 'x', 'y')).toString()).toBe(expected);
@@ -146,10 +191,11 @@ describe('JacobianMatrix: system detection is semantic', () => {
     ).toBe(expected);
   });
 
-  test('a symbol bound to a list', () => {
+  test('only an explicit request reads a stored system', () => {
     const ce = new ComputeEngine();
     ce.assign('g', L(ce, 'x^2 y', 'x + y'));
-    expect(J(ce, ce.symbol('g'), S(ce, 'x', 'y')).toString()).toBe(expected);
+    expect(J(ce, ce.symbol('g'), S(ce, 'x', 'y')).toString()).toBe('[0,0]');
+    expect(J(ce, ce.box(['Evaluate', 'g']), S(ce, 'x', 'y')).toString()).toBe(expected);
   });
 
   // The `g` of the body of `F` is the global list, not the parameter `g` of
@@ -167,15 +213,14 @@ describe('JacobianMatrix: system detection is semantic', () => {
     expect(run(['h', 7]).toString()).toBe(expected);
   });
 
-  // A parameter that holds a list is read with the value of the call.
-  test('a parameter that holds a list', () => {
+  test('a parameter supplies a system through Evaluate', () => {
     const ce = new ComputeEngine();
     const run = (json: any) => ce.box(json).evaluate();
     run(['Assign', 'g', ['List', 'x', 'y']]);
     run([
       'Assign',
       'h',
-      ['Function', ['JacobianMatrix', 'g', ['List', 'x', 'y']], 'g'],
+      ['Function', ['JacobianMatrix', ['Evaluate', 'g'], ['List', 'x', 'y']], 'g'],
     ]);
     expect(
       run(['h', ['List', ['Multiply', 'x', 'x', 'y'], ['Add', 'x', 'y']]]).toString()
@@ -460,9 +505,9 @@ describe('JacobianMatrix protects the differentiation variables', () => {
   test('a value-bound diff variable stays symbolic in the derivative', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
-    ce.assign('g', L(ce, 'x^2 y', 'x + y'));
+    ce.assign('g', ce.box(['Hold', ['List', ['Multiply', ['Square', 'x'], 'y'], ['Add', 'x', 'y']]]));
     expect(
-      ce.function('JacobianMatrix', [ce.symbol('g'), S(ce, 'x', 'y')]).evaluate().toString()
+      ce.function('JacobianMatrix', [ce.box(['ReleaseHold', 'g']), S(ce, 'x', 'y')]).evaluate().toString()
     ).toBe('[[2x * y,x^2],[1,1]]');
   });
 });
@@ -502,7 +547,7 @@ describe('JacobianMatrix of a function that is not defined yet', () => {
     const result = executeEpsil(
       new ComputeEngine(),
       [
-        'let f = (G) => determinant(jacobianMatrix(G, [a, b]))',
+        'let f = (G) => determinant(jacobianMatrix(evaluate(G), [a, b]))',
         'f([a*b, a+b])',
       ].join('\n')
     );

@@ -2,7 +2,7 @@ import type { Expression, FunctionInterface } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { flatLimitsSpan } from './binding-sites.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
-import { isForcedOperand, pendingFormula, quotationOperator } from './operand-evaluation.js';
+import { isForcedOperand, isVariableRequest, pendingFormula, quotationOperator } from './operand-evaluation.js';
 
 // A host-supplied quotation is data, even when its contents resemble source.
 const constructed = new WeakSet<Expression>();
@@ -57,10 +57,28 @@ export function isQuotedOperand(head: string, index: number): boolean {
 }
 
 type Call = Expression & FunctionInterface;
-export type FormulaHead = 'D' | 'Integrate' | 'Limit' | 'Series';
+export type FormulaHead = 'D' | 'Integrate' | 'Limit' | 'Series' | 'JacobianMatrix' | 'Solve' | 'NSolve';
 
 export function isFormulaHead(head: string): head is FormulaHead {
-  return head === 'D' || head === 'Integrate' || head === 'Limit' || head === 'Series';
+  return head === 'D' || head === 'Integrate' || head === 'Limit' || head === 'Series' ||
+    head === 'JacobianMatrix' || isSolverHead(head);
+}
+
+export function isSolverHead(head: string): head is 'Solve' | 'NSolve' {
+  return head === 'Solve' || head === 'NSolve';
+}
+
+/** Literal lists keep their written order. Sets and tuples are also
+ * accepted by the equation solvers. */
+export function variableItems(head: string, spec: Expression): readonly Expression[] {
+  return isFunction(spec, 'List') ||
+    (isSolverHead(head) && (isFunction(spec, 'Set') || isFunction(spec, 'Tuple')))
+    ? spec.ops : [spec];
+}
+
+export function solverDomain(item: Expression): Call | undefined {
+  return isFunction(item, 'Element') && (item.nops === 2 || item.nops === 3)
+    ? item : undefined;
 }
 
 type Visit = (i: number) => boolean | 'bounds';
@@ -237,7 +255,30 @@ export function rewriteQuotedOperand(
     // In an already prepared formula a splice can have inserted
     // literal escape syntax, which does not become a new request.
     if (!qualified && expr.isCanonical && !pendingFormula(expr)) return operand;
+    if (isSolverHead(head) && index === (qualified ? 1 : 0) && isSymbol(operand))
+      return rewriteValue(operand);
     if (index > (qualified ? 1 : 0)) {
+      if (head === 'JacobianMatrix' || isSolverHead(head)) {
+        const mapName = (item: Expression) => {
+          if (!isVariableRequest(item) || !isFunction(item)) return item;
+          if (item.operator !== 'Spread') return rewrite(item);
+          const value = rewriteValue(item.op1);
+          return value === item.op1 ? item : item.engine.function('Spread', [value], { form: 'raw' });
+        };
+        const map = (item: Expression) => {
+          const domain = isSolverHead(head) && solverDomain(item);
+          if (!domain) return mapName(item);
+          const args = [mapName(domain.op1), ...domain.ops.slice(1).map(x => rewriteValue(x))];
+          return args.every((arg, i) => arg === domain.ops[i])
+            ? item : item.engine.function('Element', args, { form: 'raw' });
+        };
+        const items = variableItems(head, operand);
+        if (items[0] === operand) return map(operand);
+        const args = items.map(map);
+        return args.every((arg, i) => arg === items[i])
+          ? operand
+          : expr.engine.function(operand.operator, args, { form: 'raw' });
+      }
       const request = formulaNameRequest(head, operand);
       if (request === operand) return rewrite(operand);
       if (!isFormulaClause(head, operand)) return operand;
@@ -300,6 +341,9 @@ function quotationHeadAt(expr: Expression, index: number): string | undefined {
     case 'Hold':
     case 'IsSame':
     case 'D':
+    case 'JacobianMatrix':
+    case 'Solve':
+    case 'NSolve':
       break;
     case 'Rule':
     case 'ReplaceAll':
@@ -341,7 +385,7 @@ export { deferFormula, formulaBinder, pendingFormula } from './operand-evaluatio
 export function isFormulaClause(head: string, spec: Expression): spec is Call {
   if (!isFunction(spec) || !spec.nops) return false;
   if (head === 'Limit') return spec.operator === 'To';
-  if (head === 'Series') return false;
+  if (head === 'Series' || head === 'JacobianMatrix' || isSolverHead(head)) return false;
   return head === 'D'
     ? formulaOrder(spec) !== undefined
     : ['Limits', 'List', 'Tuple', 'Pair', 'Triple'].includes(spec.operator);
@@ -391,7 +435,12 @@ export function* formulaSpecs(head: string, ops: readonly Expression[]) {
 
 export function hasFormulaRequests(head: string, ops: readonly Expression[]): boolean {
   if (!ops.length) return false;
+  if (isSolverHead(head) && isSymbol(ops[0])) return true;
   if (hasQuotationRequests(ops[0])) return true;
+  if (head === 'JacobianMatrix' || isSolverHead(head))
+    return ops.slice(1).some(spec => variableItems(head, spec).some(item =>
+      isVariableRequest(isSolverHead(head) ? solverDomain(item)?.op1 ?? item : item)
+    ));
   for (const i of formulaSpecs(head, ops)) {
     const spec = ops[i];
     if (formulaNameRequest(head, spec)) return true;

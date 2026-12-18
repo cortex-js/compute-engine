@@ -442,7 +442,8 @@ describe('a binder of the equation with the name of the unknown', () => {
       10,
     ];
     const eq = ['Equal', ['Add', 'k', 'S'], 10];
-    expect(ce.box(['Solve', eq, 'k'] as never).evaluate().json).toEqual([
+    const supplied = ['Equal', ['Add', 'k', ['Evaluate', 'S']], 10];
+    expect(ce.box(['Solve', supplied, 'k'] as never).evaluate().json).toEqual([
       'List',
       root,
     ]);
@@ -798,24 +799,24 @@ describe('a function reached by an alias, a value or an argument', () => {
   // constant, `G` gave `Solve(G + x = 3, x)` = `[3 − 2x²]`.
   test.each([
     [
-      ['Solve', ['Equal', 'G', 8], 'x'],
+      ['Solve', ['Equal', ['Evaluate', 'G'], 8], 'x'],
       ['List', 2, -2],
     ],
     [
-      ['Solve', ['Equal', ['Add', 'G', 'x'], 3], 'x'],
+      ['Solve', ['Equal', ['Add', ['Evaluate', 'G'], 'x'], 3], 'x'],
       ['List', 1, ['Rational', -3, 2]],
     ],
     [
-      ['NSolve', ['Equal', ['Add', 'G', 'x'], 3], 'x'],
+      ['NSolve', ['Equal', ['Add', ['Evaluate', 'G'], 'x'], 3], 'x'],
       ['List', 1, -1.5],
     ],
     // `K := G + 1`
     [
-      ['Solve', ['Equal', 'K', 9], 'x'],
+      ['Solve', ['Equal', ['Evaluate', 'K'], 9], 'x'],
       ['List', 2, -2],
     ],
     [
-      ['Solve', ['Equal', 'G', 8], ['Element', 'x', ['Range', -3, 3]]],
+      ['Solve', ['Equal', ['Evaluate', 'G'], 8], ['Element', 'x', ['Range', -3, 3]]],
       ['List', 2, -2],
     ],
   ])('a symbol whose value calls the function: %j', (input, expected) => {
@@ -853,14 +854,14 @@ describe('a function reached by an alias, a value or an argument', () => {
       ['Add', ['Rational', -3, 2], ['Divide', ['Sqrt', 21], 2]],
       ['Add', ['Rational', -3, 2], ['Negate', ['Divide', ['Sqrt', 21], 2]]],
     ];
-    const equation = ['Equal', ['Add', 'G', 'x'], 3];
+    const equation = ['Equal', ['Add', ['Evaluate', 'G'], 'x'], 3];
     expect(ce.box(['Solve', equation, 'x'] as never).evaluate().json).toEqual([
       'List',
       ...roots,
     ]);
     expect(
       ce
-        .box(equation as never)
+        .box(['Equal', ['Add', 'G', 'x'], 3])
         .solve('x')
         ?.map((root: any) => root.json)
     ).toEqual(roots);
@@ -875,7 +876,7 @@ describe('a function reached by an alias, a value or an argument', () => {
     ce.assign('G', ce.parse('\\operatorname{g}(2)'));
     expect(
       ce
-        .box(['Solve', ['Equal', ['Add', 'G', 'x'], 3], 'x'] as never)
+        .box(['Solve', ['Equal', ['Add', ['Evaluate', 'G'], 'x'], 3], 'x'] as never)
         .evaluate().json
     ).toEqual(['List', 1, ['Rational', -3, 2]]);
   });
@@ -883,11 +884,11 @@ describe('a function reached by an alias, a value or an argument', () => {
   // The value of `x` is not read: `x` is the unknown.
   test('a symbol whose value calls the function, with a value for x', () => {
     const ce = engine();
-    ce.assign('G', ce.parse('\\operatorname{g}(2)'));
+    ce.assign('G', ce.box(['Hold', ['g', 2]]));
     ce.assign('x', 5);
     expect(
       ce
-        .box(['Solve', ['Equal', ['Add', 'G', 'x'], 3], 'x'] as never)
+        .box(['Solve', ['Equal', ['Add', ['ReleaseHold', 'G'], 'x'], 3], 'x'] as never)
         .evaluate().json
     ).toEqual(['List', 1, ['Rational', -3, 2]]);
   });
@@ -901,7 +902,7 @@ describe('a function reached by an alias, a value or an argument', () => {
     for (const operator of ['Solve', 'NSolve'])
       expect(
         ce
-          .box([operator, ['Equal', ['Add', 'H2', 'x'], 4], 'x'] as never)
+          .box([operator, ['Equal', ['Add', ['ReleaseHold', ['Hold', ['hb', 1]]], 'x'], 4], 'x'] as never)
           .evaluate().operator
       ).toBe(operator);
     expect(

@@ -542,7 +542,7 @@ checkNear("LM residual", dot(res, res), 0.002068004869177863, 1e-9)
 
 // x^2 + y^2 = 4 and e^x + y = 1 (the circle and an exponential curve).
 const system2 = [u^2 + v^2 - 4, exp(u) + v - 1]
-const jac2 = jacobianMatrix(system2, [u, v])
+const jac2 = jacobianMatrix(evaluate(system2), [u, v])
 check("symbolic Jacobian", jac2, [[2u, 2v], [exp(u), 1]])
 function newtonSystem(
   F: list,

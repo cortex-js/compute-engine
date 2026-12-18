@@ -9,6 +9,12 @@ describe('quotation construction', () => {
     const request = ['Evaluate', draw];
     const formula = ['Multiply', request, 'x'];
     for (const body of [
+      ['Solve', formula, 'x'],
+      ['NSolve', 'x', ['List', 'x', request]],
+      ['Solve', 'x', ['Element', request, 'Integers']],
+      ['JacobianMatrix', ['List', formula], 'x'],
+      ['JacobianMatrix', 'x', ['List', 'x', request]],
+      ['JacobianMatrix', 'x', ['List', ['Spread', draw]]],
       ['D', formula, 'x'],
       ['D', 'x', ['Set', request, 2]],
       ['D', 'x', ['Set', 'x', draw]],

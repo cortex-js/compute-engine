@@ -263,7 +263,9 @@ JacobianMatrix(fs, variables): the matrix of partial derivatives ∂fᵢ/∂xⱼ
 
 `variables` is a list of symbols and may be omitted, in which case the free variables of `fs` are used, in lexicographic order.
 
-A name in the variables position is literal. Use `evaluate(vs)` for a stored list, or `[x, evaluate(v)]` for a computed column.
+Formulas and variable names are literal. Use `evaluate(fs)` for a stored system or `ReleaseHold(h)` to splice a held formula.
+
+Use `evaluate(vs)` for a stored list of columns or `[x, evaluate(v)]` for a computed column.
 
 ```epsil
 jacobianMatrix([x^2 * y, x + z], [x, y, z])
