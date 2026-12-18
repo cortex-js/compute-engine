@@ -5173,7 +5173,7 @@ export function fromDigits(e: Fn, cx: Lowering): V {
 const INTEGER_DOMAINS: Readonly<Record<string, [index: number, min?: number, max?: number][]>> = {
   IntegerDigits: [[0, -Infinity], [1, 2], [2, 0, 1_000_000]],
   DigitSum: [[0, -Infinity], [1, 2]],
-  IntegerString: [[0, -Infinity], [1, 2, 36]],
+  IntegerString: [[0, -Infinity], [1, 2, 36], [2, 0, 1_000_000]],
   NumberFrom: [[1, 2, 36]],
   Divisors: [[0]],
   PrimeFactors: [[0]],

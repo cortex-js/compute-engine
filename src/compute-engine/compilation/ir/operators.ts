@@ -912,13 +912,14 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('StartsWith',   2,          [[[S, S], B, 'text.startswith']], list),
   row('EndsWith',     2,          [[[S, S], B, 'text.endswith']], list),
   row('StringCompare', 2,         [[[S, S], I, 'text.compare']], list),
-  // `IntegerString(n, base)` and `NumberFrom(s, base)` (CE-233): an
-  // operand that the interpreter answers with an error value throws
-  // (`text-runtime.ts`). `NumberFrom` gives a double, where the
-  // interpreter keeps an exact integer or decimal (the precision of the
-  // target).
+  // `IntegerString(n, base, length)` and `NumberFrom(s, base)` (CE-233,
+  // CE-3398): an operand for which the interpreter gives an error value or
+  // leaves the call unevaluated throws (`text-runtime.ts`). `NumberFrom`
+  // gives a double, where the interpreter keeps an exact integer or decimal
+  // (the precision of the target).
   row('IntegerString', 1,         [[[R], S, 'text.intstr10']],   { ...list, effect: 'may-fail' }),
   row('IntegerString', 2,         [[[R, R], S, 'text.intstr']],  { ...list, effect: 'may-fail' }),
+  row('IntegerString', 3,         [[[R, R, R], S, 'text.intstr.width']], { ...list, effect: 'may-fail' }),
   row('NumberFrom',   1,          [[[S], R, 'text.numfrom']],    { ...list, effect: 'may-fail' }),
   row('NumberFrom',   2,          [[[S, R], R, 'text.numfromb']], { ...list, effect: 'may-fail' }),
   // `String` of strings: their texts joined (of two or more: a left fold;

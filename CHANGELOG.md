@@ -47,6 +47,11 @@
 
 ### Resolved Issues
 
+- **`IntegerString` with a width compiles to JavaScript** (CE-3398).
+  `IntegerString(m, 2, 4)` did not compile, and now gives `"0101"` for `m = 5`,
+  as the interpreter does. A negative number loses its sign and a number with
+  more digits keeps the last ones: `IntegerString(-21, 2, 4)` gives `"0101"`.
+
 - **The `CDF` of a normal distribution keeps its digits in the lower tail**
   (CE-3394). `CDF(NormalDistribution(0, 1), -11.5)` gave `0` and now gives
   `6.595771446113675079e-31`.

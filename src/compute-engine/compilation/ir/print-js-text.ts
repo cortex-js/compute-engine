@@ -39,6 +39,7 @@ export const TEXT = {
   // `IntegerString` and `NumberFrom` (CE-233).
   'text.intstr10': '_SYS.tintstr($0, 10)',
   'text.intstr': '_SYS.tintstr($0, $1)',
+  'text.intstr.width': '_SYS.tintstrw($0, $1, $2)',
   'text.numfrom': '_SYS.tnumfrom($0)',
   'text.numfromb': '_SYS.tnumfromb($0, $1)',
   'text.concat': '_SYS.tconcat($0, $1)',
