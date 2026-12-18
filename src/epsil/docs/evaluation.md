@@ -351,6 +351,8 @@ In `solve` and `nSolve`, a bare first name supplies its value. With
 
 Inside a written equation or list, names are literal. With `let a = 5`,
 `solve(x-a, x)` gives `[a]` and `solve(x-evaluate(a), x)` gives `[5]`.
+After `let a: real`, with no value, `solve(x-a, x)` is the error
+`read-before-initialization`.
 To keep an equation intact when `x` has a value, store
 `let h = Hold(x^2 == 4)` and use `solve(ReleaseHold(h), x)`.
 

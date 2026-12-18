@@ -31,6 +31,14 @@
   compared with no rounding: `(1 + 10⁻⁴⁰, 2)` was equal to `(1, 2)`, and is now
   different.
 
+- **`Solve` and `NSolve` give the error `read-before-initialization` when the
+  equation reads a variable that a `let` declares without a value**, as `D` and
+  `Integrate` do. In Epsil, after `let a: real`, `solve(u == a, u)` gave `[]`,
+  which states that there is no root. A linear system gave an answer with the
+  symbol `a`, and an equation with no solution in closed form stayed
+  unevaluated: both now give the error. With `ce.declare('a', 'real')`, the
+  answer is still `[a]`.
+
 ## 0.227.0 _2026-12-18_
 
 ### New Features
