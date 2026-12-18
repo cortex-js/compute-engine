@@ -1085,6 +1085,10 @@ norm1({...a, y: -5})
 // ➔ 6
 ```
 
+With `let a = {x: 1, y: 2}`, whose type does not keep the keys, `norm1(a)` and
+`norm1({...a, y: -5})` are accepted too: the fields are checked when the call
+runs.
+
 A **dictionary** has any keys, with values of one type: declare it
 `dictionary<V>` when a program reads keys that are not known in advance. A
 key that it does not have reads as the absent value of `V`:

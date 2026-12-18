@@ -26,6 +26,18 @@
   is `-sin(x / (k + 1))`. One case is not fixed:
   a difference, as in `erf(a - b) + erf(b - a)`, is still unchanged (CE-3463).
 
+- **A copy with one field changed of a variable with no declared type is
+  accepted where a record is expected** (CE-3358). After
+  `type alias bond = record{face: number, coupon: number}`,
+  `price(b: bond) = b.face * b.coupon` and
+  `let b5 = {face: 100, coupon: 0.05}`, `price(b5)` gave `5`, but
+  `price({...b5, coupon: 2})` gave
+  ``error: Expected `bond`, got `dictionary<number>` ``. It now gives `200`. The
+  fields of the copy are checked when the call runs, as they are for `b5`. A
+  written field that the record does not have (`{...b5, z: 2}`) is still refused
+  before the program runs. The same holds for a copy of a parameter with no
+  declared type, `bump(b) = price({...b, coupon: 2})`.
+
 ## 0.226.0 _2026-12-18_
 
 ### New Features
