@@ -60,6 +60,14 @@
   by its numeric estimate, without the uncertainty: for `I` the integral of
   `sin(sin t)` from 0 to 1, `I.isLess(1)` is now `true`.
 
+- **`GammaRegularized` of order 1/2 has an exact value** (CE-3029).
+  `GammaRegularized(1/2, 2)` stayed unevaluated and now gives `Erfc(sqrt(2))`,
+  and `GammaRegularized(1/2, 1, 4)` gives `-Erfc(2) + Erfc(1)`. The CDF of a
+  distribution that uses this function follows:
+  `CDF(ChiSquareDistribution(1), 2)` gives `1 - Erfc(1)`. At a negative second
+  operand the value is complex: `GammaRegularized(0.5, -1)` also stayed
+  unevaluated and now gives `1 - 1.6504i`.
+
 ## 0.225.0 _2026-12-17_
 
 ### Behavior Changes

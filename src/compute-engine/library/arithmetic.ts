@@ -6039,7 +6039,8 @@ function incompleteGammaClosedForm(
 ): Expression | undefined {
   if (!isNumber(s) || !s.isExact || s.isComplex) return undefined;
   if (s.isSame(engine.number([1, 2]))) {
-    if (shadowsLibraryName(engine, 'Pi')) return undefined;
+    if (['Pi', 'Sqrt', 'Erfc'].some((name) => shadowsLibraryName(engine, name)))
+      return undefined;
     return engine
       .function('Multiply', [
         engine.function('Sqrt', [engine.Pi]),

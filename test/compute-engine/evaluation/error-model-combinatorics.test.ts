@@ -706,10 +706,11 @@ describe('GammaRegularized', () => {
   });
 
   test('a region the kernel does not cover stays SYMBOLIC, never NaN', () => {
-    // Q(0.5, −1) = 1 − 1.65i is complex; there is no complex kernel.
+    // Q(1.5, −1) = 1 + 1.42i is complex; there is no complex kernel. (Order
+    // 1/2 has the closed form erfc(√z).)
     bothRoutes(
       ce,
-      ['GammaRegularized', 0.5, -1],
+      ['GammaRegularized', 1.5, -1],
       isSymbolic('GammaRegularized')
     );
     bothRoutes(

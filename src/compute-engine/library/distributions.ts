@@ -38,6 +38,7 @@ import {
 } from '../boxed-expression/infinite-point.js';
 import { parseType } from '../../common/type/parse.js';
 import { rewriteWithBinders } from '../boxed-expression/binders.js';
+import { shadowsLibraryName } from '../library-shadowing.js';
 import {
   evaluateGammaBetween,
   evaluateRegularizedBetaBetween,
@@ -778,6 +779,28 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
             numericApproximation
           );
 
+        // Q(1/2, z) = erfc(√z) (DLMF 8.4.6 over Γ(1/2) = √π) at a real z, as
+        // `Gamma(1/2, z)` gives `√π·erfc(√z)`. For z < 0 both sides take the
+        // principal branch, and the closed form also gives the numeric value,
+        // which the real kernels below do not have; for z > 0 they give it.
+        if (
+          isRealLiteral(a) &&
+          a.isSame(ce.Half) &&
+          isRealLiteral(z) &&
+          !shadowsLibraryName(ce, 'Erfc') &&
+          !shadowsLibraryName(ce, 'Sqrt')
+        ) {
+          const closed = () => ce.function('Erfc', [ce.function('Sqrt', [z])]);
+          if (!shouldNumericize(numericApproximation, a, z))
+            return closed().evaluate();
+          if (z.isNegative === true) {
+            const value = closed().N();
+            return isNumber(value) && value.isFinite === true
+              ? value
+              : undefined;
+          }
+        }
+
         if (!isNumber(a) || !isNumber(z)) return undefined;
         if (a.isComplex || z.isComplex) return undefined; // complex → symbolic
 
@@ -820,7 +843,7 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
 
         // The regularized kernels are the series/continued-fraction pair for
         // a > 0, z > 0. A negative z is outside them: the value is complex
-        // (`Q(0.5, −1) = 1 − 1.65i`) and there is no complex kernel, so it
+        // (`Q(1.5, −1) = 1 + 1.42i`) and there is no complex kernel, so it
         // stays SYMBOLIC; answering the kernel's `NaN` would report a defined
         // value as indeterminate.
         if (a.isPositive !== true || z.isPositive !== true) return undefined;

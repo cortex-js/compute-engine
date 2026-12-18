@@ -520,8 +520,8 @@ describe('distribution operators', () => {
     test('exact args stay symbolic', () => {
       // `Q(n, z)` for a positive integer n and a real z is the exact finite
       // sum `e^{−z}·Σ_{k<n} z^k/k!`, so the exactness contract asks for it on
-      // the evaluate path — `Q(3, 10) = 61·e^{−10}`. (The generic case, a
-      // non-integer first operand, still has no closed form.)
+      // the evaluate path — `Q(3, 10) = 61·e^{−10}`. (A non-integer first
+      // operand other than 1/2 stays a call.)
       expect(ev(['GammaRegularized', 3, 10])).toBe('61 / e^(10)');
       expect(ev(['GammaRegularized', ['Rational', 5, 2], 10])).toBe(
         'GammaRegularized(5/2, 10)'
@@ -534,6 +534,51 @@ describe('distribution operators', () => {
       expect(
         ev(['BetaRegularized', ['Rational', 3, 10], ['Rational', 5, 2], 3])
       ).toBe('BetaRegularized(3/10, 5/2, 3)');
+    });
+
+    test('Q(1/2, z) is erfc(√z) at an exact z (CE-3029)', () => {
+      const half = ['Rational', 1, 2];
+      expect(ev(['GammaRegularized', half, 2])).toBe('Erfc(sqrt(2))');
+      expect(ev(['GammaRegularized', half, 4])).toBe('Erfc(2)');
+      expect(ev(['GammaRegularized', half, 0])).toBe('1');
+      // mpmath: gammainc(0.5, 2, regularized=True)
+      const value = 0.0455002638963584144;
+      const q = ce.box(['GammaRegularized', half, 2]);
+      expect(q.evaluate().N().re).toBeCloseTo(value, 15);
+      expect(q.N().re).toBeCloseTo(value, 15);
+      // A float operand gives a float, and a symbol keeps the call.
+      expect(ce.box(['GammaRegularized', 0.5, 2]).evaluate().re).toBeCloseTo(
+        value,
+        15
+      );
+      expect(ev(['GammaRegularized', half, 'z'])).toBe(
+        'GammaRegularized(1/2, z)'
+      );
+    });
+
+    test('Q(1/2, z) at z < 0 is complex, on every route (CE-3029)', () => {
+      // mpmath: gammainc(0.5, z, regularized=True)
+      const half = ['Rational', 1, 2];
+      const exact = ce.box(['GammaRegularized', half, -2]);
+      for (const v of [
+        exact.evaluate().N(),
+        exact.N(),
+        ce.box(['GammaRegularized', 0.5, -2]).evaluate(),
+      ]) {
+        expect(v.re).toBeCloseTo(1, 14);
+        expect(v.im).toBeCloseTo(-3.77312251159902, 13);
+      }
+      const between = ce.box(['GammaRegularized', half, -1, 1]).N();
+      expect(between.re).toBeCloseTo(0.842700792949715, 14);
+      expect(between.im).toBeCloseTo(-1.6504257587975429, 14);
+    });
+
+    test('a user definition of Erfc keeps the call unevaluated (CE-3029)', () => {
+      const e = new ComputeEngine();
+      e.assign('Erfc', e.box(['Function', 42, 'x']));
+      const half = ['Rational', 1, 2] as const;
+      for (const head of ['GammaRegularized', 'Gamma'])
+        expect(e.box([head, half, 2]).evaluate().operator).toBe(head);
     });
 
     test('inexact args numericize on the evaluate path', () => {
