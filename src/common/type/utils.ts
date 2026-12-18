@@ -1490,6 +1490,18 @@ export function resolveTypeAlias(t: Readonly<Type>): Type {
   return result;
 }
 
+/** Whether `t` is a nominal type: a reference to a type definition that is
+ * not an alias. An alias is not resolved here (see {@link resolveTypeAlias}),
+ * and a reference with no definition yet is not a nominal type. */
+export function isNominalType(t: Readonly<Type>): t is TypeReference {
+  return (
+    typeof t === 'object' &&
+    t.kind === 'reference' &&
+    !t.alias &&
+    t.def !== undefined
+  );
+}
+
 /**
  * The top type (`unknown`, `any` or `value`) of a union whose other branches
  * are only the absence markers `missing` and `nothing` or collections, or

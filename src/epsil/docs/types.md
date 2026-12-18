@@ -439,6 +439,20 @@ The editor also checks declarations. In `let t: celsius = fahrenheit(32)`,
 it reports `incompatible-type` before the program runs. When two modules
 declare types with the same name, the diagnostic names both modules.
 
+A declared result is checked in the same way. A function declared `-> celsius`
+returns a value that `celsius(…)` made: a plain number, or a `fahrenheit`, is an
+`incompatible-type` error at that function. With `type temps = list<celsius>`,
+the list `[celsius(1)]` is a plain list, so a function declared `-> temps`
+returns `temps([celsius(1)])`:
+
+```epsil-live
+type celsius = number
+type temps = list<celsius>
+function readings(k: number) -> temps { temps([celsius(k)]) }
+readings(1)
+// ➔ temps([celsius(1)])
+```
+
 Written with aliases instead, the same program computes just as well and
 protects nothing:
 

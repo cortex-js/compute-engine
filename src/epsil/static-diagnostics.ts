@@ -32,6 +32,7 @@ import {
   ascribedValueType,
   collectionElementType,
   isGroupedTypeText,
+  isNominalType,
   isWildcardFunctionType,
   signatureArms,
   signatureEffects,
@@ -976,7 +977,6 @@ function declaredResultMismatches(
       return;
     const declared = ce.type(t);
     const broadcast = parametersMayHoldCollection(fn.type.type);
-    const nominal = hasNominalMember(t);
 
     // Each value that the body can end with is judged on its own: a branch
     // of an `if` and a case of a `match` that cannot give a value of the
@@ -995,11 +995,6 @@ function declaredResultMismatches(
       if (broadcast && mayBeCollection(value.type.type)) continue;
       // A statement gives `Nothing` (`statementAscriptionValue`).
       if (isFunction(value, 'Assign') || isFunction(value, 'Declare')) continue;
-      // At a nominal type, the run judges only a dictionary and a value whose
-      // type holds numbers, strings and booleans (`ascriptionViolation`):
-      // `[sp(k)]` at `list<sp>` passes there (CE-3301).
-      if (nominal && !isDictionary(value) && !holdsOnlyScalars(value.type.type))
-        continue;
       const compared = compareWithDeclaredType(ce, value, declared);
       if (compared === undefined || !compared.mismatch) continue;
       reported.add(key);
@@ -4329,17 +4324,6 @@ function plainStructureAtNominal(
   );
 }
 
-/** Whether `t` is a nominal type: a reference to a type definition that is
- * not an alias. */
-function isNominalType(t: Type): boolean {
-  return (
-    typeof t === 'object' &&
-    t.kind === 'reference' &&
-    !t.alias &&
-    t.def !== undefined
-  );
-}
-
 /** The members of `t` with their aliases resolved: of a union, each member;
  * else `t` itself. */
 function resolvedUnionMembers(t: Type): Type[] {
@@ -4347,25 +4331,6 @@ function resolvedUnionMembers(t: Type): Type[] {
   return typeof resolved === 'object' && resolved.kind === 'union'
     ? resolved.types.map((member) => resolveTypeAlias(member))
     : [resolved];
-}
-
-/** Whether `t` is a nominal type, or a union with a nominal member. */
-function hasNominalMember(t: Type): boolean {
-  return resolvedUnionMembers(t).some(isNominalType);
-}
-
-/** Whether every value of type `t` is a number, a string, a boolean, or a
- * list or tuple of such values: the values that the check of a declared
- * result judges when the program runs (`concreteValueOf`). A value of a
- * nominal type (`meters(5)`) is tagged, and is not judged there. */
-function holdsOnlyScalars(t: Type): boolean {
-  if (hasNominalMember(t)) return false;
-  if (isSubtype(t, 'number | string | boolean')) return true;
-  if (typeof t !== 'object') return false;
-  if (t.kind === 'list') return holdsOnlyScalars(t.elements);
-  if (t.kind === 'tuple')
-    return t.elements.every((element) => holdsOnlyScalars(element.type));
-  return false;
 }
 
 type DeclaredTypeMismatch = {

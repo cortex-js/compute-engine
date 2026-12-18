@@ -228,7 +228,9 @@ import {
   containsSignatureArm,
   ascribedValueType,
   isGroupedTypeText,
+  isNominalType,
   resolveTypeAlias,
+  stripMissingFromType,
   stripNumericRanges,
   nestedBroadcastResultType,
   descendIntoConstructor,
@@ -309,6 +311,7 @@ import type {
   NamedElement,
 } from '../../common/type/types.js';
 import { hasRecordField, requiredFieldKeys } from '../../common/type/types.js';
+import { referenceKey } from '../../common/type/reference.js';
 import {
   cannotHoldAList,
   couldMatch,
@@ -515,6 +518,7 @@ import {
   isAbsentSymbol,
   hasInferredType,
   isMutableArray,
+  isObject,
   sym,
 } from '../boxed-expression/type-guards.js';
 import {
@@ -4675,13 +4679,20 @@ const ASCRIBED_TYPES = new WeakMap<Expression, Type>();
  * evaluated to `"s"`. The check makes the value agree with the type: a
  * returned value that provably does not conform is an error value.
  *
- * Only a CONCRETE value is judged: a number, a string, a character, a
- * boolean, or a `List`/`Tuple` of such values (`concreteValueOf`). A symbolic
- * value (an unknown, an operator that did not evaluate) passes unchanged,
- * because its value can still conform. These values also pass, because a
- * declared result type constrains only successful values
- * (`docs/ERROR-MODEL.md`, section 4): an error value, `NaN`, and the absence
- * markers `Missing` and `Nothing`.
+ * Only a KNOWN value is judged (`isKnownValue()`): a number, a string, a
+ * character, a boolean, a tagged value of a nominal type, or a list, tuple,
+ * set or dictionary of such values. A symbolic value (an unknown, an operator
+ * that did not evaluate) passes unchanged, because its value can still
+ * conform. These values also pass, because a declared result type constrains
+ * only successful values (`docs/ERROR-MODEL.md`, section 4): an error value,
+ * `NaN`, and the absence markers `Missing` and `Nothing`.
+ *
+ * Two values are judged although a part of them is symbolic. A dictionary is
+ * judged by its entries, and a symbolic entry passes. At a nominal type, or a
+ * union with a nominal member, a plain collection (`isPlainCollection()`) is
+ * judged whatever its elements are, because only the constructor of the type
+ * makes a value of it: with `type sps = list<sp>`, the list `[x]` is not an
+ * `sps`.
  *
  * The value is judged against `ascribedValueType()`. An ungrouped signature
  * text, `(x: number) scope -> integer`, is the marker form of a function
@@ -4723,14 +4734,8 @@ function ascriptionViolation(
   typeOperand: Expression
 ): Expression | undefined {
   if (!value.isValid || value.isNaN === true) return undefined;
-  // A dictionary is judged by its entries (`conformsUnderBroadcast()`): a
-  // symbolic entry passes, as a symbolic value does.
-  if (
-    concreteValueOf(value) === undefined &&
-    !isCharacter(value) &&
-    !isDictionary(value)
-  )
-    return undefined;
+  const plain = isPlainCollection(value);
+  if (!plain && !isDictionary(value) && !isKnownValue(value)) return undefined;
   // The canonical handler normalizes the type operand to a string literal.
   if (!isString(typeOperand)) return undefined;
   let ascribed = ASCRIBED_TYPES.get(typeOperand);
@@ -4745,11 +4750,53 @@ function ascriptionViolation(
   }
   const expected = ascribedValueType(typeOperand.string, ascribed);
   if (expected === undefined) return undefined;
+  if (plain && !hasNominalMember(expected) && !isKnownValue(value))
+    return undefined;
   if (
     conformsUnderBroadcast(ce, value, expected, callFrameBroadcastLengths(ce))
   )
     return undefined;
   return ce.typeError(expected, value.type, value);
+}
+
+/** Whether `type` is a nominal type, or a union with a nominal member. */
+function hasNominalMember(type: Type): boolean {
+  return unionMembers(type).some((t) => isNominalType(resolveTypeAlias(t)));
+}
+
+/** Whether `value` is a value of a nominal type: an application of the
+ * constructor of the type, or a mutable object. */
+function isTaggedValue(value: Expression): boolean {
+  return isObject(value) || isTagConstructor(value.operatorDefinition);
+}
+
+/** Whether `value` is a list, a tuple, a set or a lazy collection that no
+ * constructor of a nominal type made. Such a collection is never a value of a
+ * nominal type. */
+function isPlainCollection(value: Expression): boolean {
+  if (!isFunction(value)) return false;
+  const { operator } = value;
+  return (
+    operator === 'List' ||
+    operator === 'Tuple' ||
+    operator === 'Set' ||
+    (value.isLazyCollection && !isTaggedValue(value))
+  );
+}
+
+/** Whether every part of `value` is a value that its type or its content
+ * decides: a concrete value (`concreteValueOf()`), a character, a tagged
+ * value, or a list, tuple, set or dictionary of such values. */
+function isKnownValue(value: Expression): boolean {
+  if (concreteValueOf(value) !== undefined || isCharacter(value)) return true;
+  if (isTaggedValue(value)) return value.isValid;
+  if (isDictionary(value)) return value.values.every(isKnownValue);
+  return (
+    (isFunction(value, 'List') ||
+      isFunction(value, 'Tuple') ||
+      isFunction(value, 'Set')) &&
+    value.ops.every(isKnownValue)
+  );
 }
 
 /**
@@ -4803,7 +4850,9 @@ function statementAscriptionValue(
  * length of a list that is a broadcast (`callFrameBroadcastLengths()`): a
  * list of another length, and every list when `broadcast` is `undefined`,
  * conforms only through the element type of a list type in `type`, and a
- * tuple only through its components, with no broadcast.
+ * tuple only through its components, with no broadcast. A tagged value
+ * conforms by its type (`taggedValueConforms()`), and a plain collection never
+ * conforms to a nominal type.
  */
 function conformsUnderBroadcast(
   ce: ComputeEngine,
@@ -4830,6 +4879,45 @@ function conformsUnderBroadcast(
       );
     });
   }
+  if (isTaggedValue(value)) return taggedValueConforms(value, type);
+  // The type of a collection can leave open what its elements decide:
+  // `list<meters^1>` and `list<feet>` overlap when the two types are defined
+  // as `real`, and a plain list overlaps a nominal type defined as a list.
+  if (isPlainCollection(value)) {
+    if (isKnownValue(value))
+      return collectionConforms(ce, value, type, broadcast);
+    if (hasNominalMember(type)) {
+      // An absent element (`[Missing, 1]`) does not refute a type.
+      const valueType = stripMissingFromType(value.type.type);
+      if (
+        unionMembers(type).some(
+          (member) =>
+            !isNominalType(resolveTypeAlias(member)) &&
+            !provablyDisjoint(valueType, member)
+        )
+      )
+        return true;
+      if (isFunction(value, 'List'))
+        return collectionConforms(ce, value, type, broadcast);
+      // The broadcast of the body over a list argument can be a lazy list, at
+      // any depth. Its elements are judged by their type, not enumerated. A
+      // collection that is not known to be finite or infinite reads a symbolic
+      // source (`map(f, z)`), and `z` can be a list argument.
+      if (!value.isLazyCollection) return false;
+      if (broadcast === undefined && value.isFiniteCollection !== undefined)
+        return false;
+      // A recursive alias (`type alias tree = list<tree>`) has an element type
+      // at every depth, so the walk stops at a fixed depth, with no decision.
+      let element = collectionElementType(valueType);
+      if (element === undefined) return true;
+      for (let depth = 0; depth < 16; depth++) {
+        if (typeMayFit(element, type)) return true;
+        element = collectionElementType(element);
+        if (element === undefined) return false;
+      }
+      return true;
+    }
+  }
   if (admission !== 'refute') return true;
   // A real float stands for the exact real number the ascription promised
   // (see the comment on `ascriptionViolation`). A float with an imaginary
@@ -4839,18 +4927,102 @@ function conformsUnderBroadcast(
     return !provablyDisjoint(type, 'real');
   if (isCharacter(value))
     return admissionOf(ce.string(value.string), type) !== 'refute';
+  if (isPlainCollection(value))
+    return collectionConforms(ce, value, type, broadcast);
+  return false;
+}
+
+/**
+ * Does the tagged value `value`, whose type is not a subtype of `type`,
+ * conform to `type`? It does in three cases:
+ *
+ * - its type is not known;
+ * - a member of `type` is the same nominal type with type arguments that are
+ *   not disjoint from its own: a numeric approximation gives a `some<real>`
+ *   where `some<rational>` is declared;
+ * - a member of `type` is not a nominal type, and is not disjoint from the type
+ *   of `value`. `provablyDisjoint()` reads the definition of a nominal type, so
+ *   with `type XS = tuple<x: real, s: string>` a function declared
+ *   `-> tuple<x: real, s: string>` can return `XS(1, "a")`. Compiled code
+ *   returns that value too.
+ *
+ * Two nominal types are never one type, also when their definitions are the
+ * same: with `type meters = real` and `type feet = real`, `feet(3)` is not a
+ * `meters`.
+ */
+function taggedValueConforms(value: Expression, type: Type): boolean {
+  if (value.type.isUnknown) return true;
+  return typeMayFit(value.type.type, type);
+}
+
+/** Whether a value of type `actual` can be a value of type `expected`, as
+ * `provablyDisjoint()` decides, with one difference: a nominal type is not
+ * read through its definition when `expected` names it. Two nominal types have
+ * a common value only when they are one type with type arguments that can fit,
+ * and a number, a string, a boolean or a plain collection is not a value of a
+ * nominal type. */
+function typeMayFit(actual: Type, expected: Type): boolean {
+  return unionMembers(actual).some((a) => {
+    const source = resolveTypeAlias(a);
+    return unionMembers(expected).some((member) => {
+      const t = resolveTypeAlias(member);
+      if (isNominalType(t)) {
+        if (isNominalType(source))
+          return (
+            referenceKey(t) === referenceKey(source) &&
+            (source.args ?? []).every(
+              (arg, i) =>
+                t.args?.[i] === undefined ||
+                // An absent part or `NaN` (`some(Missing)`) is not judged.
+                isSubtype(arg, 'missing') ||
+                isSubtype(arg, 'nothing') ||
+                isSubtype(arg, 'nan') ||
+                typeMayFit(arg, t.args[i])
+            )
+          );
+        if (
+          source !== 'never' &&
+          (isSubtype(source, 'number | string | boolean') ||
+            isSubtype(source, COLLECTION_SHAPE_TYPE))
+        )
+          return false;
+      }
+      return !provablyDisjoint(source, t);
+    });
+  });
+}
+
+/** `conformsUnderBroadcast()` for a list, a tuple, a set or a lazy
+ * collection, when its type does not admit it. A member of `type` that is a
+ * collection type of the kind of `value` judges each element; a nominal member
+ * admits no plain collection; another member is judged by its type. */
+function collectionConforms(
+  ce: ComputeEngine,
+  value: Expression,
+  type: Type,
+  broadcast: ((length: number) => boolean) | undefined
+): boolean {
+  const members = unionMembers(type)
+    .map((member) => resolveTypeAlias(member))
+    .filter((t) => !isNominalType(t));
+  const admitsByType = (t: Type): boolean => admissionOf(value, t) !== 'refute';
   if (isFunction(value, 'List')) {
     // A list type in `type` judges each element by its element type: a list
     // of floats conforms to `list<rational>` under a numeric approximation.
     // Otherwise the list is the broadcast of `type` over its elements.
-    const elementTypes = unionMembers(type).flatMap((member) => {
-      const t = resolveTypeAlias(member);
-      if (typeof t === 'string') return [];
-      if (t.kind === 'collection' || t.kind === 'indexed_collection')
+    const others: Type[] = [];
+    const elementTypes = members.flatMap((t) => {
+      if (
+        typeof t === 'object' &&
+        (t.kind === 'collection' || t.kind === 'indexed_collection')
+      )
         return [t.elements];
-      if (t.kind !== 'list') return [];
-      return listElementType(t, value.ops);
+      if (typeof t === 'object' && t.kind === 'list')
+        return listElementType(t, value.ops);
+      others.push(t);
+      return [];
     });
+    if (others.some(admitsByType)) return true;
     // The elements are judged against one member of `type`: `[1, "a"]` does
     // not conform to `list<integer> | list<string>`.
     const isBroadcast = broadcast?.(value.nops) === true;
@@ -4866,16 +5038,27 @@ function conformsUnderBroadcast(
   }
   if (isFunction(value, 'Tuple')) {
     const arity = value.nops;
-    return unionMembers(type).some((member) => {
-      const t = resolveTypeAlias(member);
-      if (typeof t === 'string' || t.kind !== 'tuple') return false;
+    return members.some((t) => {
+      if (typeof t === 'string' || t.kind !== 'tuple') return admitsByType(t);
       if (t.elements.length !== arity) return false;
       return value.ops.every((op, i) =>
         conformsUnderBroadcast(ce, op, t.elements[i].type, broadcast)
       );
     });
   }
-  return false;
+  if (isFunction(value, 'Set')) {
+    return members.some((t) => {
+      if (
+        typeof t === 'string' ||
+        (t.kind !== 'set' && t.kind !== 'collection')
+      )
+        return admitsByType(t);
+      return value.ops.every((op) =>
+        conformsUnderBroadcast(ce, op, t.elements, broadcast)
+      );
+    });
+  }
+  return members.some(admitsByType);
 }
 
 /**

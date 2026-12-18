@@ -26,6 +26,18 @@
   not again at each read. One with no last element stays lazy, with the values
   that its variables have at the assignment.
 
+- **Epsil: a function that returns a value outside its declared nominal type
+  gives the error itself** (CE-3301). With `type sps = list<sp>`, the function
+  `function make(k: integer) -> sps { [sp(k)] }` returned the plain list
+  `[sp(2)]`, and the error came only where another function received it. Now
+  `make(2)` is an `incompatible-type` error, and `epsil check` reports
+  `[sp(k)]`. Write `sps([sp(k)])`. The same holds for a plain tuple, set or
+  range, and for a value of another nominal type: with `type meters = real` and
+  `type feet = real`, `feet(3)` is not a result of a function declared
+  `-> meters`, nor `[feet(3)]` of one declared `-> list<meters>`, nor
+  `meters(3)` of one declared `-> string`. The elements of a set are checked
+  too: `set(1)` is not a `set<string>`.
+
 ### Resolved Issues
 
 - **A `const` or a parameter that holds a finite `map`, `filter` or
