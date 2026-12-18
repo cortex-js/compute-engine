@@ -8685,8 +8685,7 @@ function callbackHasUnknownResult(
   if (s?.kind !== 'symbol') return false;
   // These facts come from the binding of the symbol itself, so they hold
   // also where the name finds another binding (`lookupByName`).
-  if ((s.parameter === true || s.local === true) && isTop(op.type))
-    return true;
+  if ((s.parameter === true || s.local === true) && isTop(op.type)) return true;
   if (s.lookupByName === false) return false;
   const declared = engine.lookupDefinition(s.name)?.value?.type?.type;
   return (

@@ -3,13 +3,14 @@
  * the closed form that the interpreter gives for the application at compile
  * time (`distributionFormInDoubles()`, `library/distributions.ts`), so the
  * compiled value is the interpreter's (`N()`, at the default precision)
- * within the error of the double kernels. A distribution whose closed form
- * leaves the doubles where its value does not (the density or mass of the
- * Poisson, binomial, negative binomial, chi-square, gamma, beta and F
- * distributions), and a hypergeometric distribution, decline. A parameter
- * outside the domain of its distribution is an error of the interpreter that
- * the static type does not show: its compiled value is not specified, and
- * no case here reads one.
+ * within the error of the double kernels. The density or mass of a
+ * distribution whose closed form leaves the doubles where its value does
+ * not (Poisson, binomial, negative binomial, chi-square, gamma, beta and F)
+ * is a call of its kernel (`numerics/densities.ts`), on JavaScript only. A
+ * hypergeometric distribution declines. A parameter outside the domain of
+ * its distribution is an error of the interpreter that the static type does
+ * not show: its compiled value is not specified, and no case here reads
+ * one.
  */
 
 import { ComputeEngine } from '../../../../src/compute-engine';
@@ -87,6 +88,8 @@ function grid(values: Record<string, number[]>): Point[] {
   );
 }
 
+const NIGHTLY = process.env.CE_NIGHTLY === '1';
+
 const X = [-3, -0.5, 0, 0.2, 0.5, 1, 2.5, 8, 40];
 const K = [-2, 0, 1, 3, 5, 12, 30];
 const POSITIVE = [0.5, 1, 2.5, 7];
@@ -119,11 +122,26 @@ const CASES: [name: string, json: Json, points: Point[], tolerance?: number][] =
   // limitation (`docs/COMPILATION-MODEL.md`), so the points are not in one.
   ['CDF, chi-square', ['CDF', ['ChiSquareDistribution', 'a'], 'x'], grid({ a: POSITIVE, x: [-3, 0, 1, 2.5, 8, 40] })],
   ['CDF, gamma', ['CDF', ['GammaDistribution', 'a', 'b'], 'x'], grid({ a: [0.5, 1, 2.5], b: POSITIVE, x: [-3, 0, 1, 2.5, 8, 40] })],
+  // The kernels of `numerics/densities.ts`: a few ulps next to the mode, and
+  // about 1e-16 times the logarithm of the value in a tail.
+  ['PDF, Poisson', ['PDF', ['PoissonDistribution', 'a'], 'k'], grid({ a: [...POSITIVE, 200, 1000], k: [...K, 200, 1000] }), 1e-12],
+  ['PDF, Poisson at a real point', ['PDF', ['PoissonDistribution', 'a'], 'x'], grid({ a: POSITIVE, x: X }), 1e-12],
+  ['PDF, binomial', ['PDF', ['BinomialDistribution', 'n', 'a'], 'k'], grid({ n: [0, 1, 5, 12, 2000], a: [0, ...PROBABILITY], k: [...K, 1000] }), 1e-12],
+  ['PDF, negative binomial', ['PDF', ['NegativeBinomialDistribution', 'n', 'a'], 'k'], grid({ n: [1, 5, 12, 600], a: PROBABILITY, k: [...K, 600] }), 1e-12],
+  ['PDF, chi-square', ['PDF', ['ChiSquareDistribution', 'a'], 'x'], grid({ a: [...POSITIVE, 400], x: [...X, 400] }), 1e-12],
+  ['PDF, gamma', ['PDF', ['GammaDistribution', 'a', 'b'], 'x'], grid({ a: [...POSITIVE, 200], b: POSITIVE, x: [...X, 200] }), 1e-12],
+  ['PDF, beta', ['PDF', ['BetaDistribution', 'a', 'b'], 'x'], grid({ a: [...POSITIVE, 600], b: [...POSITIVE, 600], x: [-0.5, 0, 0.2, 0.5, 0.9, 1, 2.5] }), 1e-12],
+  ['PDF, F', ['PDF', ['FRatioDistribution', 'a', 'b'], 'x'], grid({ a: [...POSITIVE, 2000], b: [...POSITIVE, 2000], x: X }), 1e-12],
 ];
 
 describe('PDF and CDF on JavaScript give the interpreter value', () => {
+  // The whole grid in the nightly tier, and one point in 11 otherwise: no
+  // list of values has a length that 11 divides, so the sample takes each
+  // value of each name. The kernels are tested against stored references in
+  // `test/compute-engine/numerics/`.
   test.each(CASES)('%s', (_, json, points, tolerance = 1e-13) => {
-    expect(differences(json, points, tolerance)).toEqual([]);
+    const sample = NIGHTLY ? points : points.filter((_, i) => i % 11 === 0);
+    expect(differences(json, sample, tolerance)).toEqual([]);
   });
 
   test('the lower tail of a normal CDF keeps its digits', () => {
@@ -157,6 +175,36 @@ describe('PDF and CDF on JavaScript give the interpreter value', () => {
     expect(top({ n: 5, a: 0.3, x: 7.5 })).toBe(1);
   });
 
+  test('a density where a factor of its closed form is not a double', () => {
+    // `λ^k`, `C(n, k)`, `Γ(α)` and `B(a, b)` are outside the doubles at
+    // these parameters. The references are mpmath at 50 digits.
+    const at = (json: Json, p: Point) => run(json)(p) as number;
+    expect(
+      at(['PDF', ['PoissonDistribution', 'a'], 'k'], { a: 1000, k: 1000 })
+    ).toBeCloseTo(0.012614611348721499, 16);
+    expect(
+      at(['PDF', ['BinomialDistribution', 'n', 'a'], 'k'], {
+        n: 2000,
+        a: 0.5,
+        k: 1000,
+      })
+    ).toBeCloseTo(0.01783901114585432, 16);
+    expect(
+      at(['PDF', ['GammaDistribution', 'a', 'b'], 'x'], {
+        a: 200,
+        b: 1,
+        x: 200,
+      })
+    ).toBeCloseTo(0.028197727685920822, 16);
+    expect(
+      at(['PDF', ['BetaDistribution', 'a', 'b'], 'x'], {
+        a: 600,
+        b: 600,
+        x: 0.5,
+      })
+    ).toBeCloseTo(27.63377432232322, 12);
+  });
+
   test('the code is the closed form, with no call of the interpreter', () => {
     expect(
       compiled(['PDF', ['ExponentialDistribution', 'a'], 'x']).code
@@ -166,6 +214,33 @@ describe('PDF and CDF on JavaScript give the interpreter value', () => {
     ).toContain('_SYS.ir.erfc(');
     expect(compiled(['CDF', ['PoissonDistribution', 'a'], 'k']).code).toContain(
       '_SYS.ir.gammareg((_.k + 1), _.a)'
+    );
+  });
+
+  test('the code of a density with a kernel is one call', () => {
+    // The point, then the parameters of the constructor.
+    const code = (dist: Json, point: string) =>
+      compiled(['PDF', dist, point]).code;
+    expect(code(['PoissonDistribution', 'a'], 'k')).toBe(
+      '_SYS.ir.poissonmass(_.k, _.a)'
+    );
+    expect(code(['BinomialDistribution', 'n', 'a'], 'k')).toBe(
+      '_SYS.ir.binomialmass(_.k, _.n, _.a)'
+    );
+    expect(code(['NegativeBinomialDistribution', 'n', 'a'], 'k')).toBe(
+      '_SYS.ir.nbinomialmass(_.k, _.n, _.a)'
+    );
+    expect(code(['ChiSquareDistribution', 'a'], 'x')).toBe(
+      '_SYS.ir.chisquaredensity(_.x, _.a)'
+    );
+    expect(code(['GammaDistribution', 'a', 'b'], 'x')).toBe(
+      '_SYS.ir.gammadensity(_.x, _.a, _.b)'
+    );
+    expect(code(['BetaDistribution', 'a', 'b'], 'x')).toBe(
+      '_SYS.ir.betadensity(_.x, _.a, _.b)'
+    );
+    expect(code(['FRatioDistribution', 'a', 'b'], 'x')).toBe(
+      '_SYS.ir.fratiodensity(_.x, _.a, _.b)'
     );
   });
 
@@ -270,6 +345,134 @@ describe('PDF and CDF on JavaScript give the interpreter value', () => {
     );
   });
 
+  test('a symbol that holds a distribution with a kernel', () => {
+    const engine = new ComputeEngine();
+    engine.declare('k', 'integer');
+    engine.declare('d', 'expression');
+    engine.assign('d', engine.box(['PoissonDistribution', 3]));
+    const r = compile(engine.box(['PDF', 'd', 'k']), { fallback: false });
+    expect(r.code).toBe('_SYS.ir.poissonmass(_.k, 3)');
+    // 9/2 e^-3
+    expect((r.run as unknown as Run)({ k: 2 })).toBeCloseTo(
+      4.5 * Math.exp(-3),
+      15
+    );
+  });
+
+  test('a kernel is that of the constructor of the library', () => {
+    // A program can give the name of a constructor to its own function:
+    // the interpreter evaluates that function, here to a normal density.
+    const engine = new ComputeEngine();
+    engine.declare('x', 'real');
+    engine.assign(
+      'GammaDistribution',
+      engine.box(['Function', ['NormalDistribution', 'a', 'b'], 'a', 'b'])
+    );
+    expect(() =>
+      compile(engine.box(['PDF', ['GammaDistribution', 2, 1], 'x']), {
+        fallback: false,
+      })
+    ).toThrow(/the `PDF` of a `GammaDistribution` that is not the library's/);
+  });
+
+  test('a name that holds a draw declines', () => {
+    // The closed form, and the distribution that a symbol holds, are read
+    // at compile time: the draw would be a constant of the code, and the
+    // interpreter draws at each evaluation.
+    const draw = (engine: ComputeEngine) => engine.box(['Add', 1, ['Random']]);
+    const reason = (engine: ComputeEngine, json: Json) => {
+      try {
+        compile(engine.box(json), { fallback: false });
+        return undefined;
+      } catch (e) {
+        return (e as { diagnostic?: { message?: string } }).diagnostic?.message;
+      }
+    };
+    for (const head of ['NormalDistribution', 'GammaDistribution']) {
+      // A parameter.
+      let engine = new ComputeEngine();
+      engine.declare('x', 'real');
+      engine.declare('a', { type: 'real', value: draw(engine) });
+      expect(reason(engine, ['PDF', [head, 'a', 1], 'x'])).toMatch(
+        /a `PDF` of a draw/
+      );
+      // The distribution that a symbol holds.
+      engine = new ComputeEngine();
+      engine.declare('x', 'real');
+      engine.declare('d', { value: engine.box([head, draw(engine), 1]) });
+      expect(reason(engine, ['PDF', 'd', 'x'])).toMatch(/a `PDF` of a draw/);
+      // A parameter of the distribution that a symbol holds.
+      engine = new ComputeEngine();
+      engine.declare('x', 'real');
+      engine.declare('a', { type: 'real', value: draw(engine) });
+      engine.declare('d', { value: engine.box([head, 'a', 1]) });
+      expect(reason(engine, ['CDF', 'd', 'x'])).toMatch(/a `CDF` of a draw/);
+    }
+  });
+
+  test('an angle in degrees is converted in the operands', () => {
+    // A closed form of a distribution, and a call of a kernel, add no
+    // angle to those of the operands. The distribution is written, or held
+    // by a symbol.
+    const engine = new ComputeEngine();
+    engine.declare('x', 'real');
+    engine.declare('a', 'real');
+    engine.declare('g', 'expression');
+    engine.assign('g', engine.box(['GammaDistribution', 2, 1]));
+    engine.declare('h', 'expression');
+    engine.assign('h', engine.box(['NormalDistribution', 0, 1]));
+    engine.angularUnit = 'deg';
+    const at = (json: unknown, p: Point) =>
+      (
+        compile(engine.box(json as never), { fallback: false })
+          .run as unknown as Run
+      )(p);
+    // x e^-x at x = sin(30°)
+    const gamma = 0.5 * Math.exp(-0.5);
+    expect(
+      at(['PDF', ['GammaDistribution', 2, 1], ['Sin', 'x']], { x: 30 })
+    ).toBeCloseTo(gamma, 15);
+    expect(at(['PDF', 'g', ['Sin', 'x']], { x: 30 })).toBeCloseTo(gamma, 15);
+    // The Gaussian at sin(30°), and at a mean of cos(60°).
+    const normal = Math.exp(-0.125) / Math.sqrt(2 * Math.PI);
+    expect(
+      at(['PDF', ['NormalDistribution', 0, 1], ['Sin', 'x']], { x: 30 })
+    ).toBeCloseTo(normal, 15);
+    expect(at(['PDF', 'h', ['Sin', 'x']], { x: 30 })).toBeCloseTo(normal, 15);
+    expect(
+      at(['PDF', ['NormalDistribution', ['Cos', 'a'], 1], 'x'], { x: 1, a: 60 })
+    ).toBeCloseTo(normal, 15);
+    // An inverse function gives degrees: Φ(30/10).
+    expect(
+      at(['CDF', ['NormalDistribution', 0, 10], ['Arcsin', 'x']], { x: 0.5 })
+    ).toBeCloseTo(0.9986501019683699, 14);
+  });
+
+  test('a kernel reads the parameters, then the point, once each', () => {
+    // The order in which the interpreter evaluates them, which a seeded
+    // draw in each shows. `T` keeps the program from being a constant.
+    const engine = new ComputeEngine();
+    engine.declare('T', 'real');
+    const json = [
+      'WithRandomSeed',
+      7,
+      ['PDF', ['GammaDistribution', ['Add', 1, ['Random']], 'T'], ['Random']],
+    ];
+    const r = compile(engine.box(json), { fallback: false });
+    const want = engine
+      .box(json)
+      .subs({ T: engine.number(2) })
+      .N().re;
+    expect(want).toBeGreaterThan(0);
+    expect((r.run as unknown as Run)({ T: 2 })).toBeCloseTo(want, 14);
+    // Also through a symbol that holds the distribution.
+    engine.declare('g', 'expression');
+    engine.assign('g', engine.box(['GammaDistribution', 2, 1]));
+    expect(() =>
+      compile(engine.box(['PDF', 'g', ['Random']]), { fallback: false })
+    ).not.toThrow();
+  });
+
   test('a parameter that is a `vars` name is read where the code runs', () => {
     const engine = new ComputeEngine();
     engine.declare('x', 'real');
@@ -339,8 +542,7 @@ describe('PDF and CDF that decline', () => {
   const NO_FORM =
     'of a distribution with no closed form that is computed in doubles';
 
-  // The closed form of each multiplies and divides factors that leave the
-  // doubles at parameters of a few hundred.
+  // The kernels of these densities are functions of the JavaScript runtime.
   test.each([
     ['Poisson', ['PoissonDistribution', 'a'], 'k'],
     ['binomial', ['BinomialDistribution', 'n', 'a'], 'k'],
@@ -349,8 +551,12 @@ describe('PDF and CDF that decline', () => {
     ['gamma', ['GammaDistribution', 'a', 'b'], 'x'],
     ['beta', ['BetaDistribution', 'a', 'b'], 'x'],
     ['F', ['FRatioDistribution', 'a', 'b'], 'x'],
-  ])('the PDF of a %s distribution', (_, dist, point) => {
-    expect(declined(['PDF', dist, point])).toContain(`a \`PDF\` ${NO_FORM}`);
+  ])('the PDF of a %s distribution on GLSL and intervals', (_, dist, point) => {
+    const reason = `the \`PDF\` of a \`${dist[0]}\`, which only JavaScript computes`;
+    expect(declined(['PDF', dist, point], { to: 'glsl' })).toContain(reason);
+    expect(declined(['PDF', dist, point], { to: 'interval-js' })).toContain(
+      reason
+    );
   });
 
   test('a hypergeometric distribution', () => {
@@ -374,15 +580,10 @@ describe('PDF and CDF that decline', () => {
     ).not.toContain('angular unit');
   });
 
-  test('an angular unit other than radians', () => {
-    const engine = new ComputeEngine();
-    engine.declare('x', 'real');
-    engine.angularUnit = 'deg';
-    expect(() =>
-      compile(engine.box(['PDF', ['NormalDistribution', 0, 1], 'x']), {
-        fallback: false,
-      })
-    ).toThrow('a `PDF` under an angular unit other than radians');
+  test('a kernel in the `bigint` mode', () => {
+    expect(
+      declined(['PDF', ['PoissonDistribution', 'a'], 'k'], { mode: 'bigint' })
+    ).toContain('and not in the `bigint` mode');
   });
 
   test('a literal parameter outside the domain is an error of the canonical form', () => {

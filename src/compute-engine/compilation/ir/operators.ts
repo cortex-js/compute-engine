@@ -342,6 +342,15 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('Beta',         2,          [[[R, R], R, 'beta']],         { fold: F.beta }),
   row('BetaRegularized', 3,       [[[R, R, R], R, 'betareg']],   { fold: F.betareg }),
   row('GammaRegularized', 2,      [[[R, R], R, 'gammareg']],     { fold: F.gammareg }),
+  // The `PDF` of a distribution whose closed form leaves the doubles
+  // (`DENSITY_KERNELS` of `lower.ts`): the point, then the parameters.
+  row(undefined,      2,          [[[R, R], R, 'poissonmass']],  { fold: F.poissonmass }),
+  row(undefined,      3,          [[[R, R, R], R, 'binomialmass']], { fold: F.binomialmass }),
+  row(undefined,      3,          [[[R, R, R], R, 'nbinomialmass']], { fold: F.nbinomialmass }),
+  row(undefined,      2,          [[[R, R], R, 'chisquaredensity']], { fold: F.chisquaredensity }),
+  row(undefined,      3,          [[[R, R, R], R, 'gammadensity']], { fold: F.gammadensity }),
+  row(undefined,      3,          [[[R, R, R], R, 'betadensity']], { fold: F.betadensity }),
+  row(undefined,      3,          [[[R, R, R], R, 'fratiodensity']], { fold: F.fratiodensity }),
   // `Gamma(s, z)`, the upper incomplete gamma.
   row('Gamma',        2,          rc('gammaupper', 2),           { fold: F.gammaupper, ...domain }),
   row('HarmonicNumber', 1,        [[[R], R, 'harmonic']],        { fold: F.harmonic }),
@@ -537,6 +546,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // array result, not these signatures. On GLSL a tuple cell is read whole,
   // one texel of four channels (`arr.get4`, a list of four integers, or
   // four NaN where the index names no cell).
+  // Object identity, reads and mutations are observable through aliases.
+  row(undefined,      2,          [[['record', I], 'object', 'obj.new']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['object', S], 'array', 'obj.array'], [['object', S], I, 'obj.integer']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['object', S, I], I, 'obj.store']], { ...list, effect: 'effectful' }),
   // The engine reads and stores boxed cells at either index lane.
   row(undefined,      2,          [[['array', R], B, 'arr.get.bool']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, B], B, 'arr.set.bool']], { ...list, effect: 'effectful' }),
@@ -638,6 +651,9 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      1,          [[[SUM], R, 'sum.take.real'], [[SUM], I, 'sum.take.integer'], [[SUM], B, 'sum.take.boolean'], [[SUM], S, 'sum.take.string']], list),
   row(undefined,      1,          [[[SUM], SUM, 'sum.rest']],     list),
   row(undefined,      2,          [[[B, I], I, 'present.int'], [[B, R], R, 'present'], [[B, C], C, 'cpresent'], [[B, B], B, 'present.bool'], [[B, S], S, 'text.present']], { ...list, effect: 'may-fail' }),
+  // The integer component widened to the real lane of a JavaScript
+  // point. A constant position in a pattern reads it without conversion.
+  row(undefined,      1,          [[[R], I, 'tuple.int']],       list),
   // A real count of a rotation as an integer, which fails where it is not
   // one (the interpreter gives `incompatible-type`); JavaScript only.
   row(undefined,      1,          [[[R], I, 'count.int']],       { ...list, effect: 'may-fail' }),

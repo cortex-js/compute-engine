@@ -57,6 +57,7 @@ import {
   typeToString,
   type ArrayCells,
   type ArrayMaker,
+  type ObjectMaker,
   type ArrayUse,
   type FieldType,
   type IRType,
@@ -302,6 +303,7 @@ export function arrayLowering(
   const inputs = new Map<string, Binding>();
   const refs: Expression[] = [];
   const makers: ArrayMaker[] = [];
+  const objects: ObjectMaker[] = [];
   /** The bindings of the names whose value is an array (`named()`): a read
    *  of one is its input, not an input of the program. */
   const bindings = new WeakSet<Binding>();
@@ -655,7 +657,10 @@ export function arrayLowering(
   return {
     /** The program's arrays, or `undefined` when it touches none. */
     use: (): ArrayUse | undefined =>
-      used ? { names, refs, makers, stores, cellAccess } : undefined,
+      used ? { names, refs, makers, stores, cellAccess, objects } : undefined,
+
+    site,
+    objects,
 
     /** The binding of a name whose value is an array (`named()`). */
     isNamed: (x: Binding | undefined): boolean =>

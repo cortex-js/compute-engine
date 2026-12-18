@@ -250,6 +250,11 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `1 - (1 - p)^(k + 1)`, which cancel next to 0:
   `CDF(ExponentialDistribution(1), x)` at `x = 10^-10` gives
   `1.000000082740371e-10`; the interpreter gives `9.9999999995e-11`.
+- `javascript` (crafted), `a: real`, `b: real`, `x: real`: the `PDF` of a
+  gamma or an F distribution is `NaN` where the quotient of the point and a
+  parameter is outside the doubles: `PDF(GammaDistribution(a, b), x)` at
+  `a = 0.5`, `b = 10^200`, `x = 10^-200` gives `NaN`; the interpreter gives
+  `0.5641895835477563`.
 - `plausible?` — `interval-js`, `r: real`: `Real(r)`, `Imaginary(r)` and
   `Conjugate(r)` decline (`cplx (the operation cplx) on interval-js`). Their
   compiled form takes a complex operand, also for an operand of type `real`,
@@ -3684,8 +3689,9 @@ keep it until one of those declarations changes.
 ### `PDF` and `CDF` of a distribution
 
 `PDF(dist, x)` and `CDF(dist, x)` compile to the closed form that the
-interpreter gives for the application at compile time: with `m`, `s` and `x`
-declared `real`, `PDF(NormalDistribution(m, s), x)` is the code of
+interpreter gives for the application at compile time, or to a call of a
+kernel of the runtime: with `m`, `s` and `x` declared `real`,
+`PDF(NormalDistribution(m, s), x)` is the code of
 `e^(-(x - m)^2 / (2 s^2)) / (s sqrt(2 pi))`. The distribution is a
 constructor written as the first operand, or a symbol that holds one, whose
 value is read at compile time as the value of any other symbol is. The
@@ -3693,35 +3699,48 @@ parameters and the point are numbers or expressions of the inputs. A
 distribution in any other place declines (`Mean(NormalDistribution(m, s))`,
 a distribution as the result).
 
-| Distribution                                                          | `PDF`    | `CDF`    |
-| --------------------------------------------------------------------- | -------- | -------- |
-| `Normal`, `Uniform`, `Exponential`, `Geometric`, `StudentT`           | compiles | compiles |
-| `Poisson`, `Binomial`, `NegativeBinomial`, `ChiSquare`, `Gamma`, `Beta`, `FRatio` | declines | compiles |
-| `Hypergeometric`                                                      | declines | declines |
+| Distribution                                                          | `PDF`               | `CDF`    |
+| --------------------------------------------------------------------- | ------------------- | -------- |
+| `Normal`, `Uniform`, `Exponential`, `Geometric`, `StudentT`           | closed form         | closed form |
+| `Poisson`, `Binomial`, `NegativeBinomial`, `ChiSquare`, `Gamma`, `Beta`, `FRatio` | kernel, `javascript` | closed form |
+| `Hypergeometric`                                                      | declines            | declines |
 
-The `PDF` of the seven distributions of the second row declines because its
-closed form multiplies and divides factors that leave the doubles where the
-value does not: the Poisson mass `λ^k e^(-λ) / k!` is `0.0326` at
-`λ = k = 150`, and `λ^k` is then above the largest double (CE-3392). A host
-that knows its parameters are small can compile `expr.evaluate()`, which is
-that closed form. The `CDF` of a normal distribution is written with `Erfc`,
-which keeps the digits of the lower tail.
+The closed form of the `PDF` of the seven distributions of the second row
+multiplies and divides factors that leave the doubles where the value does
+not: the Poisson mass `λ^k e^(-λ) / k!` is `0.0326` at `λ = k = 150`, and
+`λ^k` is then above the largest double. Their `PDF` is a call of a kernel
+of the runtime (`numerics/densities.ts`, the saddle-point form of Loader),
+which the interpreter's `PDF` calls too at `precision: 'machine'`:
+`PDF(PoissonDistribution(a), k)` is `_SYS.ir.poissonmass(_.k, _.a)`. The
+kernel is within a few ulps of the value next to the mode, and within about
+`1e-16` times the logarithm of the value in a tail (at most `3.5e-13` on
+the points of `test/compute-engine/numerics/densities.test.ts`). It gives 0
+off the support, as the interpreter does. The
+`CDF` of a normal distribution is written with `Erfc`, which keeps the
+digits of the lower tail.
 
 Each closed form compiles on the targets that have its operators: all of
 them on `javascript`; on `glsl` and `interval-js` those of elementary
 functions and `Erfc` (the `PDF` and `CDF` of the normal, uniform,
 exponential and geometric distributions), and on `glsl` the `PDF` of the
 Student t distribution. A `CDF` that is a regularized incomplete gamma or
-beta function declines there.
+beta function declines there, and so does a `PDF` that is a kernel.
 
-The closed form does not test the parameters. A parameter outside the
-domain of its distribution (`s <= 0`, a probability outside `[0, 1]`) is an
-error of the interpreter that the static type does not show, so the
-compiled value is not specified: `PDF(NormalDistribution(m, s), x)` at
-`s = -1` gives the negative of the density at `s = 1`. A literal parameter
-outside the domain is an error of the canonical form, and the compilation
-declines. An application with a draw as an operand, or under an angular
-unit other than radians, declines.
+Compiled code does not give the interpreter's error for a parameter outside
+the domain of its distribution (`s <= 0`, a probability outside `[0, 1]`),
+which the static type does not show: the value is not specified. A closed
+form does not test its parameters: `PDF(NormalDistribution(m, s), x)` at
+`s = -1` gives the negative of the density at `s = 1`. A kernel gives
+`NaN`. A literal parameter outside the domain is an error of the canonical
+form, and the compilation declines. An application that compiles to a
+closed form declines with a draw as an operand: the closed form reads the
+point more than once. A call of a kernel reads its operands once, the
+parameters and then the point, as the interpreter does. An application
+declines when a name that it reads holds a draw (`a` with the value
+`1 + Random()`, or a symbol that holds `GammaDistribution(1 + Random(), 1)`):
+the value of the name is read when the code is compiled. The angular unit
+does not matter: the angles are in the operands, which are compiled as
+anywhere else.
 
 ### Interval results
 
@@ -5989,10 +6008,32 @@ with complex values that require normalization declines.
 The private tuple identity used within a compiled program does not extend
 to host inputs. An input whose type is an ordinary union of shapes declines (`real | string`: `outside-profile`; R4). A
 parameter of a user function of a union type is not a sum: the argument of
-each call settles its type (R4). Mutable
-boxed objects do not cross into compiled code: a field read and a field
-store of an object decline. A mutable array does on JavaScript, and an
-array input is read on GLSL ("Arrays" below).
+each call settles its type (R4).
+
+## Local mutable objects
+
+Default JavaScript can construct a named, non-generic object within
+a run and pass it to compiled helpers. For example, a priority queue
+can keep its size in an `integer` field and its keys and vertices in
+`array<number>` and `array<integer>` fields. Each constructor call
+creates a fresh engine object. A local alias and a helper argument
+refer to the same object. A field assignment evaluates the receiver
+once before evaluating the new value.
+
+Every stored field needs a value of one of those three types. The
+compiler must prove an integer at construction and on each integer
+write. Array cells can change through the shared array reference.
+Replacing the array field, using a computed property, passing a host
+object or returning the object from the entry function declines.
+Objects in containers, callbacks and parallel loops also decline.
+Other targets still decline object construction and mutation.
+
+A helper can return a numeric point such as a heap entry. When binding
+`let (key, vertex) = heapPop(h)`, JavaScript can recover an integer
+vertex if that component was an integer before the point widened to
+real. An annotation alone cannot prove this. A tuple of two lists
+such as `(dist, prev)` can also be unpacked when its origin and arity
+are known. Each list keeps its own length.
 
 ## Arrays
 

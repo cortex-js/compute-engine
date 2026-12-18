@@ -47,6 +47,7 @@ export type Lane =
   | 'record'
   | 'nothing'
   | 'array'
+  | 'object'
   // Immutable values that the program moves without inspecting their
   // representation. The CE alias identifies the elements of the stack.
   | 'held'
@@ -232,6 +233,12 @@ export type IRType = {
   readonly head?: 'Tuple' | 'List' | 'Dictionary';
   /** A value of the lane `array` (shape `[]`): its cells. */
   readonly array?: ArrayCells;
+  /** A local engine object. The layout is fixed, the values are not. */
+  readonly object?: {
+    readonly key: string;
+    readonly names: readonly string[];
+    readonly fields: readonly IRType[];
+  };
   /** A value of the engine that the code does not hold (lane `nothing`,
    *  shape `[]`; CE-1911): the index of a function expression in the
    *  lowering. Each value specializes the receiving function separately,
@@ -620,8 +627,16 @@ export type ArrayUse = {
   }[];
   readonly refs: readonly Expression[];
   readonly makers: readonly ArrayMaker[];
+  /** Local objects share the same engine and callback restrictions. */
+  readonly objects?: readonly ObjectMaker[];
   readonly stores: boolean;
   readonly cellAccess: boolean;
+};
+
+export type ObjectMaker = {
+  readonly name: string;
+  readonly pinned: Expression['type'];
+  readonly layout: NonNullable<IRType['object']>;
 };
 
 /** A construction `ArrayFrom(xs, type)` of the program (`call`): the source
@@ -1061,6 +1076,8 @@ export function sameFields(
   b: FieldType,
   constants: 'same' | 'sub' | 'loose' | 'join' = 'same'
 ): boolean {
+  if (a.lane === 'object' || b.lane === 'object')
+    return !!a.object && a.object.key === b.object?.key;
   // Two arrays are one type when their cell types are (an array type is
   // invariant in its cell type).
   if (a.lane === 'array' || b.lane === 'array')
@@ -1335,7 +1352,12 @@ export function joinType(a: IRType, b: IRType): IRType | undefined {
     const { proven: _, ...rest } = t;
     return rest;
   }
-  if (a.lane === 'array' || b.lane === 'array')
+  if (
+    a.lane === 'object' ||
+    b.lane === 'object' ||
+    a.lane === 'array' ||
+    b.lane === 'array'
+  )
     return sameFields(a, b) ? a : undefined;
   if (a.lane === 'record' || b.lane === 'record')
     return sameFields(a, b, 'join') ? commonConstants(a, b) : undefined;
@@ -1413,6 +1435,7 @@ export function typeToString(
     const name = heldCell(t)?.name ?? 'held';
     return t.shape.length === 0 ? name : `list<${name}>`;
   }
+  if (t.object) return `object<${t.object.key}>`;
   // An opaque field that can hold values of several types (`FieldType`).
   if (t.opaque === 'mixed') return 'mixed';
   // A string field of a known value (CE-1652, step 4c).

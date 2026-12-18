@@ -1,5 +1,53 @@
 ## [Unreleased]
 
+### Resolved Issues
+
+- **`Print` (`print` in Epsil) writes the elements of a finite lazy collection
+  whose function has an effect** (CE-3356). With `let c = 0` and
+  `function bump(x: integer) scope -> integer { c = c + x; c }`,
+  `print(map(bump, [1, 6, 12]))` wrote `Map(bump, [1,6,12])` and did not call
+  `bump`; it now writes `[1,7,19]`, and `c` is then `19`. This includes a
+  function that prints or draws a random number, as in
+  `print(map(x => random(), 1..2))`. A `zip`, a `slice`, a `differences`, a
+  `rotateLeft` or a `rotateRight` of such a collection is now computed once
+  when it is passed to a function, too: with
+  `function two(xs) { (xs[1], xs[1]) }`, `two(zip(map(bump, [1, 6]), [1, 2]))`
+  gave `((1, 1), (2, 1))` and now gives `((1, 1), (1, 1))`. `print` still writes
+  the call for a collection with no last element (`map(bump, 1..oo)`), for one
+  that can have more than `maxCollectionSize` elements (for a `filter` or a
+  `takeWhile`, the length of its source counts), and for a `filter` of a
+  dictionary whose function has an effect.
+
+- **`simplify()` moves the sign out of an odd or even function when the argument
+  is a product with a factor written negative, or a quotient with a denominator
+  written negative** (CE-3354). `erf(2(a + b)) + erf(2(-a - b))` and, in Epsil,
+  `sin(c * (a + b)) + sin(c * (-a - b))` were unchanged and are now `0`.
+  `sinh(c * (-2a - 3b))` is now `-sinh(c * (2a + 3b))`, and `sin(x / (-k - 1))`
+  is `-sin(x / (k + 1))`. One case is not fixed:
+  a difference, as in `erf(a - b) + erf(b - a)`, is still unchanged (CE-3463).
+
+## 0.226.0 _2026-12-18_
+
+### New Features
+
+- **Compiled JavaScript can use a local mutable object as a priority
+  queue.** Helpers share its integer fields and arrays of integers or
+  numbers. A caller unpacking a heap entry can recover a proven integer
+  vertex alongside a real key. It can also unpack a pair of lists with
+  run-time lengths. Together these changes let the Epsil graph example
+  compile closed calls to `dijkstra` and `shortestRoute`.
+
+- **The `PDF` of the Poisson, binomial, negative binomial, chi-square, gamma,
+  beta and F distributions compiles to JavaScript.** 0.225.0 declined them
+  because the closed form of each overflows at parameters of a few hundred.
+  The code now calls a function of the runtime that has a value there: with
+  `a` declared `real` and `k` declared `integer`,
+  `compile(ce.expr(['PDF', ['PoissonDistribution', 'a'], 'k'])).run({ a: 1000, k: 1000 })`
+  gives `0.012614611348721503`. The value is 0 off the support, and `NaN`
+  for a parameter outside the domain of the distribution. GLSL and the
+  interval target still decline these, and a hypergeometric distribution
+  declines on every target.
+
 ### Behavior Changes
 
 - **Compiled `Mod` and `Remainder` of an integer beyond the safe integers give
@@ -84,29 +132,26 @@
 
 ### Resolved Issues
 
-- **`Print` (`print` in Epsil) writes the elements of a finite lazy collection
-  whose function has an effect** (CE-3356). With `let c = 0` and
-  `function bump(x: integer) scope -> integer { c = c + x; c }`,
-  `print(map(bump, [1, 6, 12]))` wrote `Map(bump, [1,6,12])` and did not call
-  `bump`; it now writes `[1,7,19]`, and `c` is then `19`. This includes a
-  function that prints or draws a random number, as in
-  `print(map(x => random(), 1..2))`. A `zip`, a `slice`, a `differences`, a
-  `rotateLeft` or a `rotateRight` of such a collection is now computed once
-  when it is passed to a function, too: with
-  `function two(xs) { (xs[1], xs[1]) }`, `two(zip(map(bump, [1, 6]), [1, 2]))`
-  gave `((1, 1), (2, 1))` and now gives `((1, 1), (1, 1))`. `print` still writes
-  the call for a collection with no last element (`map(bump, 1..oo)`), for one
-  that can have more than `maxCollectionSize` elements (for a `filter` or a
-  `takeWhile`, the length of its source counts), and for a `filter` of a
-  dictionary whose function has an effect.
+- **`PDF` at `precision: 'machine'` has a value where a factor of its closed
+  form is outside the doubles** (CE-3392). With `ce.precision = 'machine'`,
+  `ce.box(['PDF', ['PoissonDistribution', 1000], 1000]).N()` was `0` and is
+  now `0.012614611348721503`;
+  `ce.box(['PDF', ['ChiSquareDistribution', 400], 400]).N()` was `NaN` and
+  is now `0.01409886384296041`. This applies to the Poisson, binomial,
+  negative binomial, chi-square, gamma, beta and F distributions. The values
+  at the default precision do not change.
 
-- **`simplify()` moves the sign out of an odd or even function when the argument
-  is a product with a factor written negative, or a quotient with a denominator
-  written negative** (CE-3354). `erf(2(a + b)) + erf(2(-a - b))` and, in Epsil,
-  `sin(c * (a + b)) + sin(c * (-a - b))` were unchanged and are now `0`.
-  `sinh(c * (-2a - 3b))` is now `-sinh(c * (2a + 3b))`, and `sin(x / (-k - 1))`
-  is `-sin(x / (k + 1))`. One case is not fixed:
-  a difference, as in `erf(a - b) + erf(b - a)`, is still unchanged (CE-3463).
+- **A compiled `PDF` or `CDF` no longer keeps one draw for every run.** With
+  `a` holding the value `1 + Random()`,
+  `compile(ce.expr(['PDF', ['NormalDistribution', 'a', 1], 'x']))` gave code
+  with one draw of `a` as a constant. The compilation now declines, as it
+  does for other operators that read such a name, and `run` calls the
+  interpreter, which draws at each evaluation.
+
+- **A `PDF` or a `CDF` compiles when the angular unit is not radians.** With
+  `ce.angularUnit = 'deg'`, 0.225.0 declined
+  `PDF(NormalDistribution(0, 1), x)`. The angles of the operands are
+  converted as in any other expression.
 
 - **The elements of `map(f, xs)` and `scan(xs, f)` no longer have the type of the
   elements of `xs` when `f` is a function parameter with no declared type**
