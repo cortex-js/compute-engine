@@ -2974,17 +2974,22 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     const hold = def.holdUntil;
 
     if (def.isConstant) {
+      // The value of a constant is remembered as that of a variable is: a
+      // `const` that holds a lazy collection gives one instance at each read,
+      // and the elements that a read computed are kept by that instance.
+      const value = def.value;
+      if (value === undefined) return this;
       if (options?.numericApproximation) {
         if (hold === 'never' || hold === 'evaluate' || hold === 'N')
           return this._testedRead(
-            def.value,
-            this._dereference(def.value, { numericApproximation: true }),
-            () => this._dereference(def.value)
+            value,
+            this._dereferenceMemoized(value, { numericApproximation: true }),
+            () => this._dereferenceMemoized(value)
           );
       } else if (hold === 'never' || hold === 'evaluate')
         return this._testedRead(
-          def.value,
-          this._dereference(def.value, options)
+          value,
+          this._dereferenceMemoized(value, options)
         );
     } else {
       if (
@@ -3433,7 +3438,13 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // (`dictionaryValues`), so that a value that holds a dictionary is
     // remembered: a variable that holds a record is read at each use of one
     // of its fields, and each read evaluated the record again.
-    const deps = snapshotMemoDeps(value, { dictionaryValues: true });
+    // A lazy collection is remembered also when its function destructures a
+    // tuple or has a `match`: the elements are kept by the instance that
+    // this evaluation gives, and a new instance computes them again.
+    const deps = snapshotMemoDeps(value, {
+      dictionaryValues: true,
+      rawStatements: value.isLazyCollection,
+    });
     if (deps === undefined) {
       if (CACHE_STATS) recordCache('storedValue', 'declineStore');
       return result;

@@ -17,7 +17,24 @@
   the fixit are unchanged. A host that reversed the argument must now use it as
   it is.
 
+- **A value of a type with a constructor holds the elements of a collection that
+  it is made with** (CE-3178), as a list or a tuple literal does. With
+  `type tf = tuple<num: list, gain: number>`, `let k = 1`,
+  `let t = tf(filter([1, 2, 3], x => x > k), 4)` and then `k = 0`, `t.num` gave
+  `[1, 2, 3]` and now gives `[2, 3]`. A collection that prints, assigns a
+  variable or draws a random number does so once, when the value is made, and
+  not again at each read. One with no last element stays lazy, with the values
+  that its variables have at the assignment.
+
 ### Resolved Issues
+
+- **A `const` or a parameter that holds a finite `map`, `filter` or
+  comprehension computes each element once** (CE-3178). In Epsil, with
+  `const ys = map(slow, 1..5)`, each `sum(ys)`, `ys[2]` or `for e in ys` called
+  `slow` again when the body of `slow` had a `let`, a destructuring, a `match`
+  or a dictionary. Now the first read calls it five times and a later read does
+  not call it. A program whose tables are `const` takes about the time that it
+  takes with `let`.
 
 - **`map` over the reversed sorted characters of a string gives its
   characters** (CE-3293). In Epsil, `map(c => c, reverse(sort("cab")))` gave

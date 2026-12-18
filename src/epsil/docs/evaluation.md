@@ -384,6 +384,18 @@ xs
 // ➔ [1, 2]
 ```
 
+A value of a type with a constructor is a snapshot in the same way: each
+finite collection that it is made with is stored as the list of its elements.
+
+```epsil
+type tf = tuple<num: list, gain: number>
+let k = 1
+let t = tf(filter([1, 2, 3], x => x > k), 4)
+k = 0
+t.num
+// ➔ [2, 3]
+```
+
 A spread inside a list literal, `[...xs, k]`, is a snapshot too: the literal
 holds the elements of each finite spread operand, also of a lazy one such as
 `take(xs, 2)`. Only an infinite spread (`[...1..oo]`) stays a lazy list. See
@@ -453,7 +465,9 @@ values of the variables that it reads. Three things are not saved:
   functions). The function reads the variables when an element is computed.
 
 A collection that reads no variable and has no effect (`map(f, 1..1000000)`)
-stays lazy whatever its length: nothing can change it. A `filter` over a
+stays lazy whatever its length: nothing can change it. The elements that a
+read computes are kept (up to 100 000 of them), so a second read of the same
+`let` or `const` does not call the function again. A `filter` over a
 dictionary also stays lazy, with the values of its variables.
 
 To store the elements of a part of an infinite collection, list them with

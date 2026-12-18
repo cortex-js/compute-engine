@@ -163,6 +163,7 @@ import {
 } from '../boxed-expression/function-literal.js';
 
 import { flatten, flattenSequence } from '../boxed-expression/flatten.js';
+import { isTagConstructor } from '../boxed-expression/definition-guards.js';
 import {
   hasListingEffect,
   listingCountUpperBound,
@@ -5145,8 +5146,10 @@ function randomListType(
  *   a set. The failure is reported when the collection is read, as before.
  *
  * A lazy collection that is an element of a list or tuple literal
- * (`let r = [Map(h, xs)]`) is replaced in the same way, at every depth of
- * nested list and tuple literals. Without this, `h = g` after the statement
+ * (`let r = [Map(h, xs)]`), or an operand of a tagged value of a nominal
+ * type (`let r = row(Map(h, xs))` with `type row = tuple<list>`), is
+ * replaced in the same way, at every depth of nested list and tuple literals
+ * and tagged values. Without this, `h = g` after the statement
  * changed `r[1]`, while the compiled code and the same list written with
  * calls (`[[h(1), h(2)]]`) keep the values computed with the first `h`.
  * The list that a lazy collection is replaced with is walked in the same
@@ -5209,10 +5212,10 @@ function listedAssignedValue(
   memo: Map<Expression, Expression> = new Map()
 ): Expression {
   // Only a node that the walk can change has a memo entry: a list or tuple
-  // literal that the walk enters, or a valid lazy collection. Every other
-  // node (a number, a symbol, a string) is returned as it is, so a large
-  // plain list does not fill the memo with its elements.
-  if (!isWalkedListOrTuple(value) && !(value.isValid && value.isLazyCollection))
+  // literal or a tagged value that the walk enters, or a valid lazy
+  // collection. Every other node (a number, a symbol, a string) is returned
+  // as it is, so a large plain list does not fill the memo with its elements.
+  if (!isWalkedLiteral(value) && !(value.isValid && value.isLazyCollection))
     return value;
   const hit = memo.get(value);
   if (hit !== undefined) return hit;
@@ -5222,16 +5225,20 @@ function listedAssignedValue(
 }
 
 /** Whether `listedAssignedValue` walks the operands of `value`: a valid
- * `List` or `Tuple` literal that is not lazy and has no numeric store. */
-function isWalkedListOrTuple(
+ * `List` or `Tuple` literal that is not lazy and has no numeric store, or a
+ * tagged value of a nominal type (`tf([1], [2])` with
+ * `type tf = tuple<…>`). A tagged value that holds only data
+ * (`_isValueData()`, an answer that the node keeps) has no lazy part and is
+ * not walked: a program that grows a tree of such values assigns it at each
+ * step. */
+function isWalkedLiteral(
   value: Expression
-): value is Expression & { readonly ops: ReadonlyArray<Expression> } {
-  return (
-    value.isValid &&
-    (isFunction(value, 'List') || isFunction(value, 'Tuple')) &&
-    !value.isLazyCollection &&
-    value._numericStore === undefined
-  );
+): value is Expression & FunctionInterface {
+  if (!isFunction(value) || !value.isValid || value.isLazyCollection)
+    return false;
+  if (value.operator === 'List' || value.operator === 'Tuple')
+    return value._numericStore === undefined;
+  return isTagConstructor(value.operatorDefinition) && !value._isValueData();
 }
 
 function listedAssignedValueUncached(
@@ -5239,11 +5246,13 @@ function listedAssignedValueUncached(
   value: Expression,
   memo: Map<Expression, Expression>
 ): Expression {
-  if (isWalkedListOrTuple(value)) {
+  if (isWalkedLiteral(value)) {
     const ops = value.ops;
     const next = ops.map((op) => listedAssignedValue(ce, op, memo));
     if (next.every((op, i) => op === ops[i])) return value;
-    return ce.function(value.operator, next);
+    // The scope of the statement can declare another operator under the name
+    // of the constructor of a tagged value.
+    return withCallableBinding(value, () => ce.function(value.operator, next));
   }
   if (!value.isValid || !value.isLazyCollection) return value;
   // A collection that has an effect is listed too, so that the effect
