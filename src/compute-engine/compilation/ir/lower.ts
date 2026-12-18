@@ -9266,15 +9266,13 @@ function lowerOnce(
           // `x + 1`): otherwise a write that the interpreter refuses
           // (`let u: integer<0..5> = 3`, then `u = u + 4`) would compile.
           let tupleContext: Type | undefined;
-          // `let b: number = 2a` or `let b: list<number> = [2a, 1]`, where
-          // `a` is a local whose type does not say whether it holds a list:
-          // the static type does not decide whether the stated type holds
-          // the value, and the type of the lowered value does
-          // (`loweredTypeOf()`).
+          // Only recover a shape from the IR when the static type leaves
+          // it open and does not already prove the declaration (CE-3348).
+          // For example, `2a` in `let b: number = 2a` may be a list.
           const statedName = typeName;
-          const undecided = !statesShape(value.type.type);
-          const proveStated = (v: V, t: Type): void => {
-            if (isSubtype(value.type.type, t)) return;
+          let toProve: Type | undefined;
+          const proveStated = (v: V): void => {
+            if (toProve === undefined) return;
             const proven = loweredTypeOf(
               value.type.type,
               type(v),
@@ -9282,8 +9280,8 @@ function lowerOnce(
             );
             if (
               proven !== undefined &&
-              isSubtype(proven, t) &&
-              (!written || isSubtype(widenLocalType(ce, proven), t))
+              isSubtype(proven, toProve) &&
+              (!written || isSubtype(widenLocalType(ce, proven), toProve))
             )
               return;
             decline(
@@ -9292,51 +9290,64 @@ function lowerOnce(
               UNSETTLED_SHAPE
             );
           };
-          // The stated type that the lowered value of a local of no stated
-          // type must prove.
-          let toProve: Type | undefined;
-          if (
-            typeName !== 'unknown' &&
-            !['real', 'integer', 'boolean', 'complex'].includes(typeName)
-          ) {
-            const stated = ce.type(typeName).type;
-            // The types that a branch below lowers as such: an array, a
-            // tuple with element types, a record or a dictionary, a list,
-            // a union of scalars (`sums`), a list or a point of numbers
-            // (`wholeLocal()`, `listLocal()`). A change to those branches
-            // changes this list too.
-            const lowered =
-              arrayCells(stated) !== undefined ||
-              tupleBody(stated) !== undefined ||
-              isDeclaredRecordType(stated) ||
-              isDictionaryType(stated) ||
-              isSubtype(stated, 'list') ||
-              (sums && declaredSum(stated, 'scalar') !== undefined) ||
-              (tupleOrInputType(stated)?.shape.length ?? 0) > 0;
-            if (
-              !lowered &&
-              isSubtype(value.type.type, stated) &&
-              (!written ||
-                isSubtype(widenLocalType(ce, value.type.type), stated))
-            ) {
-              // The binding needs no declaration, but the constructor can
-              // still use each position's type, e.g. ([], []).
-              if (typeof stated === 'object' && stated.kind === 'tuple')
-                tupleContext = stated;
-              typeName = 'unknown';
-            } else if (!lowered && undecided) {
-              toProve = stated;
-              typeName = 'unknown';
-            }
-          }
-          const scalarLocal = [
+          let stated = [
             'real',
             'integer',
             'boolean',
             'complex',
             'unknown',
-          ].includes(typeName);
-          const stated = scalarLocal ? undefined : ce.type(typeName).type;
+          ].includes(typeName)
+            ? undefined
+            : ce.type(typeName).type;
+          // A local of an array type: an array of those cells, which a write
+          // replaces with another (`assign()`).
+          if (stated !== undefined && arrayCells(stated) !== undefined) {
+            const cells = arrays.cellsOf(s, stated)!;
+            const v = cx.value(value)!;
+            if (!sameArrayCells(type(v).array, cells))
+              decline(
+                s,
+                `a value of type \`${typeToString(type(v))}\` for a local declared \`${typeName}\``,
+                typeMismatch(
+                  typeName,
+                  typeToString(type(v), tuples.get(v) ?? -1)
+                )
+              );
+            bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
+            return;
+          }
+          const record =
+            stated !== undefined &&
+            (tupleBody(stated) !== undefined ||
+              isDeclaredRecordType(stated) ||
+              isDictionaryType(stated));
+          const list = stated !== undefined && isSubtype(stated, 'list');
+          const sum =
+            sums && stated !== undefined && !record && !list
+              ? declaredSum(stated, 'scalar')
+              : undefined;
+          if (
+            stated !== undefined &&
+            !record &&
+            !list &&
+            sum === undefined &&
+            (tupleOrInputType(stated)?.shape.length ?? 0) === 0
+          ) {
+            const actual = value.type.type;
+            if (isSubtype(actual, stated)) {
+              if (!written || isSubtype(widenLocalType(ce, actual), stated)) {
+                // A tuple constructor still needs each position's type, e.g. ([], []).
+                if (typeof stated === 'object' && stated.kind === 'tuple')
+                  tupleContext = stated;
+                stated = undefined;
+              }
+            } else if (!statesShape(actual)) {
+              toProve = stated;
+              stated = undefined;
+            }
+            if (stated === undefined) typeName = 'unknown';
+          }
+          const scalarLocal = stated === undefined;
           // A declared list of tuples can grow and replace elements. Keep
           // the tuple mark and width when the element is a transparent alias.
           const layout =
@@ -9355,70 +9366,48 @@ function lowerOnce(
             rebuilt && layout !== undefined
               ? tupleOrInputType(layout)
               : undefined;
-          // A local of an array type: an array of those cells, which a write
-          // replaces with another (`assign()`).
-          if (
-            !scalarLocal &&
-            arrayCells(ce.type(typeName).type) !== undefined
-          ) {
-            const cells = arrays.cellsOf(s, ce.type(typeName).type)!;
-            const v = cx.value(value)!;
-            if (!sameArrayCells(type(v).array, cells))
-              decline(
-                s,
-                `a value of type \`${typeToString(type(v))}\` for a local declared \`${typeName}\``,
-                typeMismatch(
-                  typeName,
-                  typeToString(type(v), tuples.get(v) ?? -1)
-                )
-              );
-            bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
-            return;
-          }
-          // A local of a named tuple type, a declared record type
-          // (`let out: Figure = fig`) or a dictionary type (`let o:
-          // dictionary = x`; CE-2580): a record, as a local of no stated
-          // type that holds one (`bindLocal()`; CE-1919). Its value proves
-          // the stated type.
+          // Records, lists that are never written and scalar unions can
+          // bind the initializer directly once it proves the stated type.
+          // A writable union also keeps its sum type for later assignments.
+          const recordLocal =
+            record && listType === undefined && wholeType === undefined;
           if (
             stated !== undefined &&
-            listType === undefined &&
-            wholeType === undefined &&
-            (tupleBody(stated) !== undefined ||
-              isDeclaredRecordType(stated) ||
-              isDictionaryType(stated))
+            (recordLocal || (!written && list) || sum !== undefined)
           ) {
-            if (!isSubtype(value.type.type, stated) && !undecided)
-              decline(
-                s,
-                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
-                typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
-              );
-            const v = cx.value(value, true, stated)!;
-            if (type(v).lane !== 'record')
+            if (!isSubtype(value.type.type, stated)) {
+              if (statesShape(value.type.type))
+                decline(
+                  s,
+                  `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
+                  typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
+                );
+              toProve = stated;
+            }
+            // Empty lists take the lane of their position in the declared type.
+            const v = recordLocal
+              ? cx.value(value, true, stated)!
+              : list
+                ? wholeRows(value, stated)
+                : cx.value(moved(value))!;
+            if (recordLocal && type(v).lane !== 'record')
               decline(
                 s,
                 `a value of \`${typeToString(type(v))}\` for a local declared \`${typeName}\`, not a record`
               );
-            proveStated(v, stated);
-            bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
-            return;
-          }
-          // A local of a list type that no later statement writes
-          // (`let b: list<real> = [1]`): a local of no stated type, whose
-          // value proves the stated type (CE-1922). A `List()` in the value
-          // has the lane of its place in the stated type (CE-1918).
-          if (stated !== undefined && !written && isSubtype(stated, 'list')) {
-            if (!isSubtype(value.type.type, stated) && !undecided)
+            proveStated(v);
+            if (sum !== undefined && !isSubType(type(v), sum))
               decline(
                 s,
-                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
-                typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
+                `a value of \`${typeToString(type(v), tuples.get(v) ?? -1)}\` for a local declared \`${typeName}\``
               );
-            const v = wholeRows(value, stated);
-            proveStated(v, stated);
-            bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
-            return;
+            if (sum === undefined || !written) {
+              bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
+              return;
+            }
+            if (isSymbol(constant, 'True')) decline(s, 'a write to a constant');
+            frame.names.set(name.symbol, { v, role: 'local', sum });
+            return void (result = undefined);
           }
           // A list local of pairs or of records (`let pairs = []`, then
           // `pairs = [...pairs, (k, v)]`; CE-1925): a list whose elements
@@ -9438,37 +9427,6 @@ function lowerOnce(
               known: true,
             });
             return void (result = v);
-          }
-          // A local declared with a union of scalar types (`let v: real |
-          // string = 0`; CE-2563): its value is a value of an arm or of
-          // the sum. One that no statement writes is a local of no stated
-          // type, whose value proves the stated type; one that a statement
-          // writes holds a value of the sum of its type (`Binding.sum`).
-          const sum =
-            sums && stated !== undefined
-              ? declaredSum(stated, 'scalar')
-              : undefined;
-          if (sum !== undefined) {
-            if (!isSubtype(value.type.type, stated!) && !undecided)
-              decline(
-                s,
-                `a value of type \`${value.type.toString()}\` for a local declared \`${typeName}\``,
-                typeMismatch(typeName, value.type.toString(), OUTSIDE_PROFILE)
-              );
-            const v = cx.value(moved(value))!;
-            proveStated(v, stated!);
-            if (!isSubType(type(v), sum))
-              decline(
-                s,
-                `a value of \`${typeToString(type(v), tuples.get(v) ?? -1)}\` for a local declared \`${typeName}\``
-              );
-            if (!written) {
-              bindLocal(s, i, name.symbol, v, value, 'unknown', constant);
-              return;
-            }
-            if (isSymbol(constant, 'True')) decline(s, 'a write to a constant');
-            frame.names.set(name.symbol, { v, role: 'local', sum });
-            return void (result = undefined);
           }
           // An explicit empty table has no row from which to infer the
           // cell type. Keep an unannotated [] on its usual flat lane.
@@ -9522,7 +9480,7 @@ function lowerOnce(
               ? (tupleContext ?? value.type.type)
               : ce.type(typeName).type
           );
-          if (toProve !== undefined) proveStated(v, toProve);
+          proveStated(v);
           // A whole replacement can change both dimensions. Do not
           // carry the initial width into the next iteration (CE-3244).
           if (
