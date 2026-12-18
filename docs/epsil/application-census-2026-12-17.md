@@ -1,5 +1,45 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Investigation at cc0923068 · Heap identity and tuple fields
+
+A scratch JavaScript compiler ran the original `dijkstra` and
+`shortestRoute` definitions with fallback disabled. Both entry-1
+argument hashes matched the ledger. The table shows cumulative
+controls. The checkout's compiler and coverage counts are unchanged.
+
+| Scratch change | `dijkstra` | `shortestRoute` |
+| --- | --- | --- |
+| Baseline | Declines at `MinHeap` | Same |
+| Engine objects passed through helpers | Declines at `prev[v] = u` | Same |
+| Keep the integer proof for the vertex returned by `heapPop` | Matches | Declines binding `(dist, prev)` |
+| Unpack a positional record known to be a tuple | Matches | Matches |
+
+The object control used `ce._object`, `_field` and `_store` as effectful
+operations. After two pushes through aliases and one pop, both aliases
+saw size 1 and the remaining item was correct. A second probe joined
+two sets through `union` and read the root through `findRoot`. These
+probes cover local construction and calls to helpers. They do not
+establish safety for arbitrary host objects, changing type bindings,
+escaping references or object-valued results.
+
+Making every mixed real and integer pair a record broke dynamic
+indexing, `norm` and `dot` on numeric points. A narrower control kept
+the numeric point. Before widening its components, it recorded which
+scalar operands the IR proved integer. Only that information crossed
+a completed nonrecursive call. A constant position in a destructuring
+pattern recovered the integer without rounding. A fractional operand
+and a branch with a possible fraction still declined at an integer
+store. The two-list result needed a separate proof of tuple origin
+and matching arity before reading the fields with `records.field`.
+
+With folding enabled and disabled, two runs per compilation matched
+the interpreter on all 40 distances and predecessors, the route of
+length 17 through `[1, 13, 24, 40]` and the unreachable vertex 36.
+Twelve additional directed graphs of 5 to 13 vertices used integer
+weights from 0 to 7. Repeated calls matched the interpreter, and
+independent edge relaxation confirmed the distances. No typed wrapper
+or whole-program gain was measured.
+
 ## Follow-up at c659abf0f · Local number arrays
 
 The default JavaScript target now keeps expression cells for local
