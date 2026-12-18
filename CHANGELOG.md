@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **The `evaluate` of `expr.operatorDefinition` is typed with `inherited`**
+  (#716, contributed by [enumeratio](https://github.com/enumeratio)). The
+  `options` of `ce.box(["Gamma", "x"]).operatorDefinition.evaluate` had no
+  `inherited` or `inheritedAsync`, so a handler typed from it could not read
+  `options.inherited` (#712) without a cast. They now have the type of
+  `EvaluateHandlerOptions`, as for a declared `evaluate`.
+
 - **`Print` (`print` in Epsil) writes the elements of a finite lazy collection
   whose function has an effect** (CE-3356). With `let c = 0` and
   `function bump(x: integer) scope -> integer { c = c + x; c }`,

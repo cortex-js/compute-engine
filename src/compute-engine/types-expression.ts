@@ -513,6 +513,23 @@ type ParameterDocumentation =
       >;
     };
 
+/** Mirror of `EvaluateHandlerOptions` (types-definitions.ts), which
+ * documents the fields. */
+type EvaluateHandlerOptionsMirror = Partial<EvaluateOptions> & {
+  engine: ComputeEngine;
+  expression?: Expression;
+  precision?: number;
+  effects: EffectHandlers;
+  readonly inherited?: (
+    ops: ReadonlyArray<Expression>,
+    options: EvaluateHandlerOptionsMirror
+  ) => Expression | undefined;
+  readonly inheritedAsync?: (
+    ops: ReadonlyArray<Expression>,
+    options: EvaluateHandlerOptionsMirror
+  ) => Promise<Expression | undefined>;
+};
+
 /** Mirror of the exported `BoxedOperatorDefinition` (types-definitions.ts).
  * A field is declared in four places that must change together: the input
  * `OperatorDefinition` and the runtime `BoxedOperatorDefinition` in
@@ -665,27 +682,16 @@ interface BoxedOperatorDefinition
     ops: ReadonlyArray<Expression>,
     options: { engine: ComputeEngine; scope: Scope | undefined }
   ) => Expression | null;
-  /** The options are `EvaluateHandlerOptions` — spelled out here because that
-   * alias lives in `types-definitions.ts`, which imports this file, and
-   * because the engine member is narrowed to `ComputeEngine`. Keep
-   * the two in sync; `EvaluateHandlerOptions` documents the fields. */
+  /** The options are `EvaluateHandlerOptions`, mirrored by
+   * `EvaluateHandlerOptionsMirror` because that alias lives in
+   * `types-definitions.ts`, which imports this file. Keep the two in sync. */
   evaluate?: (
     ops: ReadonlyArray<Expression>,
-    options: Partial<EvaluateOptions> & {
-      engine: ComputeEngine;
-      expression?: Expression;
-      precision?: number;
-      effects: EffectHandlers;
-    }
+    options: EvaluateHandlerOptionsMirror
   ) => Expression | undefined;
   evaluateAsync?: (
     ops: ReadonlyArray<Expression>,
-    options: Partial<EvaluateOptions> & {
-      engine: ComputeEngine;
-      expression?: Expression;
-      precision?: number;
-      effects: EffectHandlers;
-    }
+    options: EvaluateHandlerOptionsMirror
   ) => Promise<Expression | undefined>;
   /** See `OperatorDefinition.evaluateMod` (types-definitions.ts). */
   evaluateMod?: EvaluateModHandler;
