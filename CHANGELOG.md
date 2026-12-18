@@ -39,6 +39,14 @@
   unevaluated: both now give the error. With `ce.declare('a', 'real')`, the
   answer is still `[a]`.
 
+- **`Dedup` (`dedup` in Epsil) calls the function of its source once for each
+  element.** A function that writes a variable or prints was called two or more
+  times for each element, and the result could be wrong. With `let c = 0` and
+  `function bump(x: integer) scope -> integer { c = c + x; c }`,
+  `dedup(map(bump, [1, 6, 12]))` gave `[20,26,38]`, and now gives `[1,7,19]`.
+  The same applies to a collection made from a `dedup`, as in
+  `map(x => x + 1, dedup(map(bump, [1, 6, 12])))`.
+
 ## 0.227.0 _2026-12-18_
 
 ### New Features

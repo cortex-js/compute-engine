@@ -369,12 +369,14 @@ import {
   evaluatedSetLiteral,
   evaluatedSetLiteralAsync,
   hasConstantTimeCount,
+  hasListingEffect,
   holdsAsyncOnlyOperator,
   listedElement,
   listedLiteralElements,
   listingCountUpperBound,
   producesKeyed,
   producesSet,
+  symbolValue,
   type SnapshotBudget,
 } from '../boxed-expression/listed-element.js';
 import {
@@ -23871,8 +23873,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const xs = dedupSource(source, () =>
         source.evaluate({ numericApproximation })
       );
-      const failed = runWalk(dedupFailedCellWalk(xs), engine);
+      const listed = listedDedupSource(xs, numericApproximation === true);
+      const failed = runWalk(dedupFailedCellWalk(listed), engine);
       if (failed !== undefined) return failed;
+      if (listed !== xs) return engine._fn('Dedup', [listed]);
       // A symbol keeps its name, except under `.N()`, where the view reads
       // the numeric value of the symbol.
       return xs === source || (isSymbol(source) && !numericApproximation)
@@ -23886,8 +23890,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         : await source.evaluateAsync(awaitedOperandOptions(options));
       const xs = dedupSource(source, () => value);
       if (!holdsAsyncOnlyOperator(xs)) {
-        const failed = await runWalkAsync(dedupFailedCellWalk(xs), options);
+        const listed = listedDedupSource(
+          xs,
+          options.numericApproximation === true
+        );
+        const failed = await runWalkAsync(dedupFailedCellWalk(listed), options);
         if (failed !== undefined) return failed;
+        if (listed !== xs) return options.engine._fn('Dedup', [listed]);
       }
       return xs === source ||
         (isSymbol(source) && !options.numericApproximation)
@@ -28297,6 +28306,74 @@ function dedupSource(
 }
 
 /**
+ * The source `xs` of a `Dedup`, listed when it is a lazy collection with an
+ * effect (`hasListingEffect()`: its function assigns a variable outside
+ * itself, prints or draws a random number).
+ *
+ * The handler of `Dedup` walks its source to find a failed cell, and the
+ * view that it gives walks the source again at each read. Listed, the
+ * source runs its effects once for each element. `listedElement()` does not
+ * list a source with an effect whose length has no bound before the walk. A
+ * `FlatMap` is one: it is listed here when its own source is known to have at
+ * most `ce.maxCollectionSize` elements. That walk has no limit on its length,
+ * because a walk that stopped early would have run effects that the next walk
+ * runs again. Any other source that is not listed (no known end, no bound, as
+ * a `Map` over `Permutations`, too many elements) is returned as it is, and
+ * `dedupFailedCellWalk()` does not walk it.
+ *
+ * A symbol is read through its value: the host can assign a lazy collection
+ * with an effect to it (`ce.assign()` does not list it).
+ */
+function listedDedupSource(
+  xs: Expression,
+  numericApproximation: boolean
+): Expression {
+  if (!hasLazyEffect(xs)) return xs;
+  const ce = xs.engine;
+  const budget = { used: 0, max: ce.maxCollectionSize };
+  const view = symbolValue(xs);
+  let listed = listedElement(ce, view, budget, true, true);
+  if (
+    listed === view &&
+    isFunction(view, 'FlatMap') &&
+    view.isIndexedCollection &&
+    !holdsAsyncOnlyOperator(view) &&
+    (listingCountUpperBound(view.op1) ?? Infinity) <= ce.maxCollectionSize &&
+    isWalkableFiniteCollection(view)
+  ) {
+    const walk = new MeasuredWalk(() => view.each());
+    let elements: Expression[];
+    try {
+      elements = [...walk];
+    } catch (e) {
+      // A long run of elements that a `Filter` rejects decides nothing.
+      if (
+        e instanceof CancellationError &&
+        e.cause === 'iteration-limit-exceeded'
+      )
+        return xs;
+      throw e;
+    }
+    if (walk.complete)
+      listed = ce._fn(
+        'List',
+        listedLiteralElements(ce, elements, numericApproximation) ?? elements
+      );
+  }
+  if (listed === view) return xs;
+  return numericApproximation
+    ? listed.evaluate({ numericApproximation })
+    : listed;
+}
+
+/** Whether `xs`, or the value of the symbol `xs`, is a lazy collection that
+ * has an effect at each walk. */
+function hasLazyEffect(xs: Expression): boolean {
+  const view = symbolValue(xs);
+  return view.isLazyCollection === true && hasListingEffect(view);
+}
+
+/**
  * A walk that gives the error of a failed cell of the finite source `xs`
  * of a `Dedup` when deciding a duplicate needs its value, or `undefined`.
  *
@@ -28316,14 +28393,19 @@ function dedupSource(
  * a failed cell (`mayHoldFailedElement()`): a valid list literal or a
  * `Range` is not walked. An infinite source, or a walk past
  * `maxCollectionSize` elements or the iteration limit, decides nothing:
- * its view stays as it is. Driven by `runWalk()` or `runWalkAsync()`.
+ * its view stays as it is. A lazy source with an effect, which
+ * `listedDedupSource()` could not list, is not walked, because the walk
+ * would run the effects one more time: a failed cell stays an element of the
+ * view. Driven by `runWalk()` or `runWalkAsync()`.
  */
 function dedupFailedCellWalk(
   xs: Expression
 ): Generator<undefined, Expression | undefined> | undefined {
-  if (!mayHoldFailedElement(xs) || xs.isFiniteCollection !== true)
+  // The effect is tested first: the finiteness of a view can be found by a
+  // walk that calls its functions (a dependent comprehension).
+  if (!mayHoldFailedElement(xs) || hasLazyEffect(xs)) return undefined;
+  if (xs.isFiniteCollection !== true || !isEnumerableSource(xs))
     return undefined;
-  if (!isEnumerableSource(xs)) return undefined;
   const cap = xs.engine.maxCollectionSize;
   return (function* (): Generator<undefined, Expression | undefined> {
     let n = 0;

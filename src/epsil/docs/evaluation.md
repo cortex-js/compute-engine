@@ -490,8 +490,8 @@ A lazy collection that is not assigned (an argument, an operand) still reads
 program state **at materialization time**, like a generator in Python.
 
 A finite lazy collection **with an effect** is listed when it is assigned
-and when it is passed to a function of the program or to `print`, which
-writes its elements. It has an effect when
+and when it is passed to a function of the program, to `print`, which
+writes its elements, or to `dedup`, which compares them. It has an effect when
 its function assigns a variable outside itself, prints, draws a random
 number, or calls a function that does; here a named function counts. Its
 effects happen once, in the order of the elements, at the statement or at
