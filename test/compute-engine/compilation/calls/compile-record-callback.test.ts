@@ -68,6 +68,98 @@ describe('JavaScript calls through a known record field', () => {
     }
   );
 
+  test('Verlet on the Kepler orbit preserves both vectors and angular momentum', () => {
+    const { ce, run } = program(source);
+    const system = run('separable("Kepler", q => -q / norm(q)^3)');
+    const call = ce.function('verlet', [
+      system,
+      ce.expr(['List', 0.5, 0]),
+      ce.expr(['List', 0, Math.sqrt(3)]),
+      ce.number(Math.PI / 200),
+      ce.number(400),
+    ]);
+    const expected = [...call.evaluate().each()].map((pair) =>
+      pair.ops!.map((v) => [...v.each()].map((x) => x.re))
+    );
+    expect(expected).toHaveLength(401);
+    for (const constantFold of [true, false]) {
+      const code = compile(call, { ...options, constantFold });
+      expect(code.freeSymbols).toEqual([]);
+      const path = code.run!() as number[][][];
+      expect(path).toHaveLength(401);
+      expect(code.run!()).toEqual(path);
+      path.forEach((state, i) => {
+        expect(state).toHaveLength(2);
+        const [[x, y], [u, v]] = state;
+        expect(x * v - y * u).toBeCloseTo(Math.sqrt(3) / 2, 12);
+        state.forEach((vector, j) => {
+          expect(vector).toHaveLength(2);
+          vector.forEach((a, k) => expect(a).toBeCloseTo(expected[i][j][k], 12));
+        });
+      });
+    }
+  });
+
+  test('a mapped force and a growing time list retain earlier states', () => {
+    const { ce, run } = program(source + `
+function track(sys: separable, q0, p0, n: integer) {
+  let q = q0
+  let p = p0
+  let a = sys.accel(q)
+  let times = [0]
+  let path = [(q, p)]
+  for i in 1..n {
+    p = p + a
+    q = q + p
+    a = sys.accel(q)
+    times = [...times, i]
+    path = [...path, (q, p)]
+  }
+  path
+}
+`);
+    const args = [
+      ce.expr(['List', 1, 2]),
+      ce.expr(['List', 0, 0]),
+      ce.number(2),
+    ];
+    const make = (body: string) => ce.function('track', [
+      run(`separable("test", q => ${body})`), ...args,
+    ]);
+    const expected = [
+      [[1, 2], [0, 0]],
+      [[0, 0], [-1, -2]],
+      [[-1, -2], [-1, -2]],
+    ];
+    const call = make('-q');
+    expect([...call.evaluate().each()].map((pair) =>
+      pair.ops!.map((v) => [...v.each()].map((x) => x.re))
+    )).toEqual(expected);
+    expect(compile(call, options).run!()).toEqual(expected);
+    expect(() => compile(make('1..2'), options)).toThrow(/written whole/);
+    expect(() => compile(make('("a", "b")'), options)).toThrow();
+  });
+
+  test.each([
+    'q = [1, 2, 3]',
+    'path = [([1], [2])]',
+    'path = []',
+  ])('a trajectory with an incompatible write declines: %s', (write) => {
+    const { ce } = program(`
+function change(q0, p0, n: integer) {
+  let q = q0
+  let p = p0
+  let path = [(q, p)]
+  for i in 1..n {
+    path = [...path, (q, p)]
+    ${write}
+  }
+  path
+}`);
+    const call = ce.expr(['change', ['List', 1, 2], ['List', 0, 0], 2]);
+    expect(() => compile(call, options)).toThrow(/Could not compile/);
+  });
+
   const model = `type model = record{name: string, force: function}
 function model(name: string, force: function) { {name, force} }
 function sample(m: model, x) { m.force(x) }

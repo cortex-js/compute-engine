@@ -1148,6 +1148,8 @@ function lowerOnce(
   // argument (one node of a user function body is lowered once for each
   // lane of its parameters).
   const applies = new Map<Expression, boolean>();
+  // Unlike the per-expression mark, this proof holds for one lowering.
+  const mappedLists = new Set<V>();
   const appliedWhole = (f: Expression): boolean => {
     const at = readers.get(f) ?? [];
     const stand = replaced.get(f) ?? [];
@@ -5189,7 +5191,7 @@ function lowerOnce(
               },
               isolated
             );
-          return lists.over(
+          const result = lists.over(
             e,
             { length, at: (k) => k },
             '',
@@ -5197,6 +5199,8 @@ function lowerOnce(
             false,
             applied
           );
+          mappedLists.add(result);
+          return result;
         }
         // The value of `e` is the body (`appliedWhole()`).
         markApply(e, true);
@@ -9650,6 +9654,15 @@ function lowerOnce(
               decline(s, 'a write to a constant list local');
             // The formal's result can be unknown even when the closed
             // callback body proves a list. A range has the same IR shape.
+            // The callback can map over its parameter, or operate on
+            // a whole vector. In the latter case an element-wise IR
+            // operation proves a list even with an open signature.
+            const op = b.defs.get(v)?.op;
+            const computedList =
+              isFunction(value, 'Apply') &&
+              isFunction(value.op1, 'Field') &&
+              (mappedLists.has(v) ||
+                (op !== undefined && rowOfOp(rows, op)?.row.threads === true));
             const proof = cx.heldParams.has(v)
               ? type(v).proven
               : isFunction(value)
@@ -9658,6 +9671,7 @@ function lowerOnce(
             if (
               typeName === 'unknown' &&
               tuples.get(v) !== 0 &&
+              !computedList &&
               !(typeof proof === 'object' && proof.kind === 'list') &&
               (!value.type.matches('list') || value.type.matches('range'))
             )
@@ -9876,13 +9890,38 @@ function lowerOnce(
     // A list local written whole is carried as two values: its length, then
     // the list of that length (`wholeLocal()`). `slot` is the position of
     // the value of each binding.
+    // A growing list of tuples of vectors needs fixed-width elements.
+    // Try the width of each initial vector and check the back edge.
+    const widths = new Map<Binding, number>();
+    const vectorWidths = carried.flatMap((x) =>
+      x.whole?.inner.length === 2 ? [x.whole.inner[1]] : []
+    );
+    if (vectorWidths.length > 0) {
+      for (const x of carried) {
+        const n = type(x.v).shape[0];
+        if (
+          x.whole?.inner.length === 0 && x.whole.tupleLength === undefined &&
+          typeof n === 'number' && n > 0 && vectorWidths.includes(n) &&
+          rowLength(x.v) === undefined &&
+          (x.lane === 'real' || x.lane === 'integer')
+        )
+          widths.set(x, n);
+      }
+    }
+    const fixed = (x: Binding) => x.whole?.tupleLength ?? widths.get(x);
     let slots = 0;
     const slot = carried.map(
-      (x) => (slots += x.whole && x.whole.tupleLength === undefined ? 2 : 1) - 1
+      (x) => (slots += x.whole && fixed(x) === undefined ? 2 : 1) - 1
     );
     const exit = done ? { exit: slots - 1 } : {};
     const carry = (x: Binding): V[] => {
       if (!x.whole || x.whole.tupleLength !== undefined) return [x.v];
+      const width = widths.get(x);
+      if (width !== undefined) {
+        if (type(x.v).shape[0] !== width || rowLength(x.v) !== undefined)
+          decline(e, 'a vector whose length changes in a loop of tuples of vectors');
+        return [x.v];
+      }
       // The carried length is a new value, which `rowLengths` does not
       // name: a row that can be absent would read as present after the
       // loop.
@@ -9927,8 +9966,9 @@ function lowerOnce(
           }
           return [p];
         }
-        if (x.whole.tupleLength !== undefined) {
-          const shape = [x.whole.tupleLength];
+        const width = fixed(x);
+        if (width !== undefined) {
+          const shape = [width];
           return [keep(x.v, b.newValue({ lane: x.lane!, shape }))];
         }
         const n = b.newValue(scalarType('integer'));

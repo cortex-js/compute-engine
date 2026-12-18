@@ -3296,6 +3296,15 @@ export function functionLowering(
           t.shape.length === 2 &&
           typeof t.shape[1] === 'number' &&
           (t.lane === 'integer' || t.lane === 'real');
+        // An inferred list<tuple<unknown, ...>> fixes the tuple arity
+        // and leaves its components to the body. Each component can
+        // be a vector if all have the same fixed width.
+        const vectors =
+          javascript && axis === 1 && t.shape.length === 3 &&
+          typeof t.shape[2] === 'number' &&
+          typeof r === 'object' && r.kind === 'list' &&
+          typeof r.elements === 'object' && r.elements.kind === 'tuple' &&
+          r.elements.elements.every((x) => x.type === 'unknown' || x.type === 'any');
         const listed: typeof shaped =
           shaped ??
           (unconstrained && t.shape.length > 0 && axis !== 0 && !recordList
@@ -3306,7 +3315,7 @@ export function functionLowering(
           !(possibleRows && rows !== undefined) &&
           (axis === 0 ||
             (listed.numeric && (axis !== undefined || t.lane === 'boolean')) ||
-            t.shape.length !== (axis === 1 || openMatrix ? 2 : 1) ||
+            t.shape.length !== (vectors ? 3 : axis === 1 || openMatrix ? 2 : 1) ||
             t.shape[1] !== (listed.point ?? t.shape[1]) ||
             (!(
               t.variant &&

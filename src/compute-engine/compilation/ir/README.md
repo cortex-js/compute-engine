@@ -2384,6 +2384,15 @@ lowered initializer can prove the tuple axis. This lets `rebuiltOnly()` accept
 indexed replacements alongside growth. `fitWhole()` checks the resulting lane,
 width and tuple axis at assignment.
 
+An inferred list of tuples of vectors has rank three and tuple axis
+one. `fitWhole()` checks both inner widths. A loop that carries this
+list can carry a numeric vector of the matching width in one slot.
+`carry()` checks the width on entry and on the back edge. A change of
+width declines, including an unrelated growing vector of that width.
+For a callback field, `mappedLists` identifies the specific mapped
+result. A threading operation can also prove a list result. The shape
+alone cannot distinguish a range.
+
 A list local written whole (JavaScript; CE-1481): a `Block` local whose value is
 a list, each write of which in its scope is `Assign(L, value)` (`rebuiltOnly()`:
 no flat-list `ReplaceAt(L, …)` value, no `AddTo`, no write in a function

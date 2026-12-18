@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **Compiled JavaScript can build trajectories of vector pairs.**
+  The Epsil `verlet` example now compiles for the Kepler orbit with a
+  known force function and two fixed-width starting vectors.
+
 - **JavaScript can compile local tables of mutable number arrays.**
   Each row is allocated separately. A local alias of a row sees updates
   through the original table. The graph examples now compile closed

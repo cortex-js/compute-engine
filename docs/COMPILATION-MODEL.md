@@ -2237,6 +2237,17 @@ a local written whole and for a function result. The list has a variable
 outer length and a fixed tuple width. An initializer can also establish
 that layout. See [List updates](#list-updates) for indexed replacement.
 
+In default JavaScript, an inferred local can also hold a list of
+tuples whose components are all numeric vectors of one fixed width.
+An inferred result with unknown tuple components can return this list.
+For example, the Kepler trajectory contains pairs of position and
+momentum vectors. Each write must preserve the tuple arity and vector
+width. Replacing the list with an empty list declines.
+
+In a loop carrying such a list, other numeric lists that start at the
+vector width must retain that width on the next iteration. An unrelated
+list growing from the same width can therefore cause a decline.
+
 ## Fail closed
 
 Lowering declines `D`, `Integrate`, `Limit` and `Series` with pending formula requests,
@@ -4390,7 +4401,9 @@ alone contributes no dependency.
 
 When a local initialized by such a call is replaced whole, the static
 list type of the callback body can supply the missing proof at
-the formal parameter. For example, a derivative `fy = f(t, y)` can be
+the formal parameter. For a call through a record field, mapping over
+a vector or ending in an element-wise operation can also prove that
+the result is a list. For example, a derivative `fy = f(t, y)` can be
 replaced by another vector. The local still checks the rank, element
 lane and tuple positions of every write. A range or tuple does not
 establish a list merely by having the same storage.

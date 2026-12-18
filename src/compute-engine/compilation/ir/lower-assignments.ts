@@ -985,7 +985,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       (declared === undefined && typeName !== 'unknown') ||
       (declared !== undefined && n !== 'run-time') ||
       (point && typeof n !== 'number') ||
-      t.shape.length !== (points ? 2 : 1) ||
+      // Tuples of vectors carry two fixed inner widths. Each write
+      // must preserve both widths and the tuple axis (fitWhole).
+      (t.shape.length !== (points ? 2 : 1) &&
+        !(points && declared === undefined && t.shape.length === 3)) ||
       !inner.every((x): x is number => typeof x === 'number') ||
       !(
         t.lane === 'real' ||
@@ -1027,6 +1030,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   ): V => {
     const t = x === undefined ? { lane, shape: [0] } : type(x);
     const size = whole.tupleLength;
+    if (whole.inner.length === 2 && (x === undefined || t.shape[0] === 0))
+      decline(e, 'an empty replacement of a list of tuples of vectors');
     if (
       size === undefined &&
       (x === undefined || (t.shape.length === 1 && t.shape[0] === 0))

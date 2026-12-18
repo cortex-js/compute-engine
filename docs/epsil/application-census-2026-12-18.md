@@ -117,3 +117,24 @@ Three links between declines disappeared on both measures.
 called `maxFlow`. That leaves 281 selected links and 332 across all
 calls. The leaf counts stayed at 313 and 302. The 213 suffixes still
 included 34 shared across applications.
+
+## Vector trajectories
+
+The pinned second call to `verlet` is the Kepler orbit. The oscillator
+had already compiled. An initial position and momentum of length two
+establish the width of the vectors stored at each step. The loop must
+preserve that width. A callback operating on a vector can establish
+a list result even when the record type gives only `function`.
+
+The position and momentum pairs at all 401 steps matched the interpreter
+with folding both on and off. The maximum absolute difference across
+1,604 components from an independent 56-digit kick–drift–kick calculation
+was below 2 × 10⁻¹⁴. Angular momentum stayed within 1.6 × 10⁻¹⁵ of
+√3 / 2. The typed wrapper still has no known force callback.
+
+With the same selections at load 6.12/5.88/5.96, the only new success
+was this closed call. The count reached 233 successes, 500 declines
+and 214 matches. The five gains covered 2,324.880 ms of baseline self
+time. Channel count was 1,869. Links stayed at 281 and 332. Leaf counts
+fell to 312 and 301. Of 213 suffixes, 33 were shared. Only `qrAlgorithm`
+still reported an unknown type for a list local replaced whole.
