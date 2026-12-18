@@ -1889,9 +1889,16 @@ function mulComponents(
 ): ExactComponent | null {
   if (isZero(x.rat) || isZero(y.rat)) return { rat: [0, 1], rad: 1 };
   const bigRad = BigInt(x.rad) * BigInt(y.rad);
-  if (bigRad > BigInt(SMALL_INTEGER)) return null;
   let rat = mul(x.rat, y.rat);
-  let rad = Number(bigRad);
+  let rad: number;
+  if (bigRad > BigInt(SMALL_INTEGER)) {
+    // Take the square factors out first, as the product of two real values
+    // does: `√1009·i · √1009` is `1009i`.
+    const parts = exactSqrtParts(bigRad, 1n);
+    if (parts === null) return null;
+    rat = mul(rat, parts.rational);
+    rad = parts.radical;
+  } else rad = Number(bigRad);
   if (rad >= 4) {
     const [factor, root] = canonicalInteger(rad, 2);
     if (factor !== 1) rat = mul(rat, [factor, 1]);

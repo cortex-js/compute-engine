@@ -40,6 +40,16 @@
 
 ### Resolved Issues
 
+- **A sum with a product of two square roots stays exact when the product has no
+  single root with a radicand up to 10⁶** (CE-3378). `√1009·√1013 + 1`
+  evaluated to `1 + 1010.998…` and now evaluates to `1 + √1009·√1013`, as the
+  product without a sum already did. A product that a sum distributes, such as
+  `√1013(√1009·y + z) + 1`, stays exact too. `simplify()` also keeps such a sum,
+  and a comparison with it: `√1009·√1013 + 1 < 1012` stays as it is, as
+  `√2 + √3 < 4` does, and `evaluate()` decides it. `.N()` gives the same number
+  as before. The evaluation of such a sum no longer prints `Assertion failed` in
+  the console.
+
 - **A `const` or a parameter that holds a finite `map`, `filter` or
   comprehension computes each element once** (CE-3178). In Epsil, with
   `const ys = map(slow, 1..5)`, each `sum(ys)`, `ys[2]` or `for e in ys` called

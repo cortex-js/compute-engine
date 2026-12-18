@@ -25,6 +25,7 @@ import { declarationOf } from '../../common/type/reference.js';
 import { COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import type {
   Expression,
+  NumberLiteralInterface,
   Tensor,
   TensorDataType,
   IComputeEngine as ComputeEngine,
@@ -71,6 +72,7 @@ import {
   isAbsentScalarTerm,
   MAX_SIZE_EAGER_COLLECTION,
 } from '../collection-utils.js';
+import { libraryFunction } from '../library-shadowing.js';
 import { machinePairBroadcast } from './machine-broadcast.js';
 
 import type { NumericValue } from '../numeric-value/types.js';
@@ -1353,10 +1355,12 @@ export class Terms {
       // large, and its common factor is a float when one coefficient is a
       // float with an integer value: `(6x + 4.0y) + z` became
       // `6.0x + 4.0y + z`.
-      const [split, rest] = isFunction(term, 'Add')
+      const [split, factor] = isFunction(term, 'Add')
         ? [ce._numericValue(1), term]
         : exactSplit(ce, term);
-      const coef = scale ? scale.mul(split, ce.precision) : split;
+      const [coef, rest] = scale
+        ? scaleSplit(ce, scale, split, factor)
+        : [split, factor];
       // A sum, or a multiple of a sum `k·(a + b)`: each of its terms, scaled
       // by `k`, goes through the tests below, as in the expanded sum. An
       // `∞`, a `±∞·c` of unknown sign or a `NaN` inside it then decides the
@@ -1494,6 +1498,12 @@ export class Terms {
       return;
     }
 
+    // A number is a factor that the coefficient cannot hold: `√1009·√1013` has
+    // no exact value, and its split is the coefficient `√1009` and the term
+    // `√1013`.
+    if (isNumber(term))
+      [coef, term] = normalizeRadicalSplit(this.engine, coef, term);
+
     // Try to find a like term, i.e. if "2x", look for "x". A term that draws
     // (`Random()`, a call of a function with the `random` effect) is not
     // merged with a like term: two draws are two independent values, and
@@ -1507,7 +1517,7 @@ export class Terms {
     }
 
     // This is a new term: just add it
-    console.assert(!isNumber(term) || term.isSame(1));
+    console.assert(!isNumber(term) || term.isExact);
     this.push({ coef: [coef], term, original });
   }
 
@@ -1613,6 +1623,10 @@ export class Terms {
             coefs.map((x) => ce.expr(x))
           );
           if (term.isSame(1)) return coefSum;
+          // Two numbers are ordered by the canonical product, by their
+          // radicals: `2√1009·√1013`
+          if (isNumber(term))
+            return libraryFunction(ce, 'Multiply', [coefSum, term]);
           return ce._fn('Multiply', [coefSum, term].sort(order));
         }
         const sum = coefs[0];
@@ -1627,6 +1641,11 @@ export class Terms {
         if (sum.eq(1, ce.precision) && sum.isExact) return term;
         if (sum.eq(-1, ce.precision) && sum.isExact) return term.neg();
         if (term.isSame(1)) return ce.expr(sum);
+
+        // The product of two exact numbers that has no exact value stays a
+        // product: `term.mul()` would compute it as a float.
+        if (isNumber(term) && sum instanceof ExactNumericValue)
+          return libraryFunction(ce, 'Multiply', [ce.number(sum), term]);
 
         // The original canonical product has this same exact coefficient
         // and remainder, so keep it and its cached type. A collection still
@@ -1721,6 +1740,75 @@ function exactSplit(
   )
     return [coef, rest];
   return [ce._numericValue(1), term];
+}
+
+/**
+ * The coefficient and the rest of `scale·split·rest`, where `split` and `rest`
+ * are the split of a term.
+ *
+ * The product of two exact coefficients can have no exact value
+ * (`√1013·√1009`): the coefficient would be a float. The split is then made
+ * on the canonical product, which keeps one of the radicals as a factor of the
+ * rest. A `rest` that is a number is such a factor, and the canonical product
+ * can fold it with `scale`: `√1009·(√1009·√1013)` is `1009√1013`.
+ */
+function scaleSplit(
+  ce: ComputeEngine,
+  scale: NumericValue,
+  split: NumericValue,
+  rest: Expression
+): [NumericValue, Expression] {
+  const coef = scale.mul(split, ce.precision);
+  const losesExactness =
+    scale instanceof ExactNumericValue &&
+    split instanceof ExactNumericValue &&
+    !(coef instanceof ExactNumericValue) &&
+    !coef.isNaN;
+  if (!losesExactness && (!isNumber(rest) || rest.isSame(1)))
+    return [coef, rest];
+  return libraryFunction(ce, 'Multiply', [
+    ce.number(scale),
+    ce.number(split),
+    rest,
+  ]).toNumericValue();
+}
+
+/**
+ * The coefficient and the term of the product of two exact numbers, written so
+ * that like products have the same term: the term is the larger of the two
+ * square roots, and the coefficient holds the rational factor, the sign and the
+ * imaginary unit. `√1013·(−√1009·i)` is the coefficient `−√1009·i` and the term
+ * `√1013`, as `√1013·(√1009·i)` is `√1009·i` and `√1013`. When one of the
+ * numbers is a float, they are returned as given.
+ */
+function normalizeRadicalSplit(
+  ce: ComputeEngine,
+  coef: NumericValue,
+  term: Expression & NumberLiteralInterface
+): [NumericValue, Expression] {
+  const value = term.numericValue;
+  if (
+    !(coef instanceof ExactNumericValue) ||
+    !(value instanceof ExactNumericValue)
+  )
+    return [coef, term];
+
+  // An exact value is one radical times a Gaussian rational
+  const radicand = (x: ExactNumericValue) =>
+    x.radical === 1 ? x.imRadical : x.radical;
+  const root = (radical: number) => ce._numericValue({ radical });
+  const prec = ce.precision;
+  const [a, b] = [radicand(coef), radicand(value)];
+  // `1/√r` is `√r/r`
+  const inverse = (radical: number) =>
+    ce._numericValue({ radical, rational: [1, radical] });
+  const factor = coef
+    .mul(inverse(a), prec)
+    .mul(value.mul(inverse(b), prec), prec);
+  return [
+    factor.mul(root(Math.min(a, b)), prec),
+    ce.number(root(Math.max(a, b))),
+  ];
 }
 
 /** True when a number literal of `x`, at any depth, is not exact (a
