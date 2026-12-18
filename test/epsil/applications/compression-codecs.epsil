@@ -127,7 +127,7 @@ function huffmanTree(freqs: list<tuple<any, integer>>) -> htree {
     let a = queue[1]
     let b = queue[2]
     let merged = branch(a, b, weight(a) + weight(b))
-    let rest = listFrom(drop(queue, 2))
+    let rest = drop(queue, 2)
     let lighter = [t for t in rest if weight(t) <= weight(merged)]
     let heavier = [t for t in rest if weight(t) > weight(merged)]
     queue = [...lighter, merged, ...heavier]
@@ -386,7 +386,7 @@ function ibwt(last: string, row: integer) -> string {
 
 /// Move-to-front: each byte becomes its position in a list of recent bytes.
 function mtfEncode(xs: list<integer>) -> list<integer> {
-  let alphabet = listFrom(0..255)
+  let alphabet = 0..255
   let out: list<integer> = []
   for x in xs {
     let i = indexOf(alphabet, x)
@@ -397,7 +397,7 @@ function mtfEncode(xs: list<integer>) -> list<integer> {
 }
 
 function mtfDecode(ks: list<integer>) -> list<integer> {
-  let alphabet = listFrom(0..255)
+  let alphabet = 0..255
   let out: list<integer> = []
   for k in ks {
     let x = alphabet[k + 1]
@@ -457,7 +457,7 @@ check(
 check(
   "gamma round trip",
   gammaDecode(stringJoin([gammaEncode(n) for n in 1..40])),
-  listFrom(1..40),
+  1..40,
 )
 // Python: 259 bits after BWT + MTF, 333 bits with MTF alone (raw text: 344).
 let rainGamma = gammaBits(mtfEncode(utf8(rainLast)))

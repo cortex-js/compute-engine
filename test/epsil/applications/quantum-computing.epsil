@@ -122,15 +122,14 @@ cp(qc, theta, c, t) = add(qc, controlled(c, t, gP(theta)))
 swap(qc, a, b) = add(qc, swapGate(a, b))
 
 /// Bit q (0-based) of the basis index k.
-bit(k, q) = floor(k / 2^q) % 2
 /// k with bit q set to b.
-withBit(k, q, b) = k + (b - bit(k, q)) * 2^q
+withBit(k, q, b) = k + (b - bitGet(k, q)) * 2^q
 
 /// A 2x2 matrix applied to qubit q of an n-qubit state (no full 2^n matrix).
 function onQubit(state: list, q: integer, m: list, active) -> list {
   [
     do {
-      let b = bit(k, q)
+      let b = bitGet(k, q)
       if active(k) {
         m[b + 1][1] * state[withBit(k, q, 0) + 1]
           + m[b + 1][2] * state[withBit(k, q, 1) + 1]
@@ -145,9 +144,9 @@ function onQubit(state: list, q: integer, m: list, active) -> list {
 function applyGate(state: list, g: gate) -> list {
   match g {
     single(q, m) => onQubit(state, q, m, k => true)
-    controlled(c, t, m) => onQubit(state, t, m, k => bit(k, c) == 1)
+    controlled(c, t, m) => onQubit(state, t, m, k => bitGet(k, c) == 1)
     swapGate(a, b) => [
-      state[withBit(withBit(k, a, bit(k, b)), b, bit(k, a)) + 1]
+      state[withBit(withBit(k, a, bitGet(k, b)), b, bitGet(k, a)) + 1]
       for k in 0..length(state) - 1
     ]
   }
@@ -204,7 +203,7 @@ purity(rho) = trace(matrixMultiply(rho, rho))
 
 /// Trace out one qubit of an n-qubit density matrix.
 function partialTrace(rho: list, n: integer, q: integer) -> list {
-  let keep = [k for k in 0..2^n - 1 if bit(k, q) == 0]
+  let keep = [k for k in 0..2^n - 1 if bitGet(k, q) == 0]
   [
     [
       rho[withBit(r, q, 0) + 1][withBit(c, q, 0) + 1]
@@ -323,14 +322,15 @@ check("DJ constant 0", deutschJozsa(3, k => 0), "constant")
 check("DJ constant 1", deutschJozsa(3, k => 1), "constant")
 check(
   "DJ balanced (parity)",
-  deutschJozsa(3, k => (bit(k, 0) + bit(k, 1) + bit(k, 2)) % 2),
+  deutschJozsa(3, k => (bitGet(k, 0) + bitGet(k, 1) + bitGet(k, 2)) % 2),
   "balanced",
 )
-check("DJ balanced (top bit)", deutschJozsa(3, k => bit(k, 2)), "balanced")
+check("DJ balanced (top bit)", deutschJozsa(3, k => bitGet(k, 2)), "balanced")
 
 /// Bernstein-Vazirani: the hidden string s of f(x) = s.x mod 2, in one query.
 function bernsteinVazirani(n: integer, secret: integer) -> integer {
-  let dotBits = k => sum([bit(k, q) * bit(secret, q) for q in 0..n - 1]) % 2
+  let dotBits =
+    k => sum([bitGet(k, q) * bitGet(secret, q) for q in 0..n - 1]) % 2
   let s = hadamardAll(phaseOracle(hadamardAll(zeroState(n), n), dotBits), n)
   argMax(abs(s)) - 1
 }
@@ -503,7 +503,7 @@ function sample(
   for s in 1..shots {
     let u = random()
     let k = indexWhere(cdf, c => c > u) - 2
-    let label = stringJoin([String(bit(k, q)) for q in Range(n - 1, 0, -1)])
+    let label = stringJoin([String(bitGet(k, q)) for q in Range(n - 1, 0, -1)])
     counts[label] = (counts[label] ?? 0) + 1
   }
   counts
@@ -644,12 +644,13 @@ function swapTest(a: list, b: list) {
   // here it is written on the state directly.
   let s = runFrom(qc, kronVec(b, kronVec(a, [1, 0])))
   let fredkin = [
-    s[withBit(withBit(k, 1, bit(k, 2)), 2, bit(k, 1)) + 1] if bit(k, 0) == 1
+    s[withBit(withBit(k, 1, bitGet(k, 2)), 2, bitGet(k, 1)) + 1] if bitGet(k, 0)
+      == 1
       else s[k + 1]
     for k in 0..7
   ]
   let out = applyGate(fredkin, single(0, gH))
-  sum([abs(out[k + 1])^2 for k in 0..7 if bit(k, 0) == 0])
+  sum([abs(out[k + 1])^2 for k in 0..7 if bitGet(k, 0) == 0])
 }
 check("swap test on equal states", simplify(swapTest([r2, r2], [r2, r2])), 1)
 check(

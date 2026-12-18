@@ -986,7 +986,7 @@ type HashMap<inout K, inout V> = object{
   n: integer
 } is Sized { function size(self: Self) -> integer { self.n } }
 
-function hashMap() { HashMap(buckets: listFrom([[] for _ in 1..8]), n: 0) }
+function hashMap() { HashMap(buckets: [[] for _ in 1..8], n: 0) }
 
 function bucketOf(m, k) -> integer { hash(k) % length(m.buckets) + 1 }
 
@@ -1020,8 +1020,7 @@ function hmPut(m, k, v) {
 function hmRemove(m, k) {
   let b = bucketOf(m, k)
   let before = length(m.buckets[b])
-  m.buckets =
-    replaceAt(m.buckets, b, listFrom(filter(m.buckets[b], p => p[1] != k)))
+  m.buckets = replaceAt(m.buckets, b, filter(m.buckets[b], p => p[1] != k))
   m.n = m.n - (before - length(m.buckets[b]))
 }
 

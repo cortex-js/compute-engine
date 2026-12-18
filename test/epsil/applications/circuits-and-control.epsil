@@ -753,10 +753,6 @@ checkNear("Kalman: velocity variance", Pkf[2][2], 0.04780541655077578, 1e-10)
 // An implicant is a string over 0, 1 and - (a variable that does not matter),
 // most significant variable first: "01-1" is A'BD.
 
-function toBits(m: integer, width: integer) -> string {
-  stringJoin([String(floor(m / 2^(width - k)) % 2) for k in 1..width])
-}
-
 /// Two implicants combine when they differ in exactly one position and have
 /// their dashes at the same places
 function combine(a: string, b: string) {
@@ -769,13 +765,13 @@ function combine(a: string, b: string) {
 }
 
 function covers(imp: string, m: integer) -> boolean {
-  let bits = toBits(m, length(imp))
+  let bits = integerString(m, 2, length(imp))
   all(1..length(imp), k => imp[k] == "-" or imp[k] == bits[k])
 }
 
 /// All prime implicants of the minterms and don't-cares
 function primeImplicants(terms: list<integer>, width: integer) -> list<string> {
-  let current = setFrom(map(m => toBits(m, width), terms))
+  let current = setFrom(map(m => integerString(m, 2, width), terms))
   let primes = set()
   while length(current) > 0 {
     let cs = listFrom(current)
@@ -819,7 +815,7 @@ function literal(imp: string) -> string {
   ])
 }
 
-check("QM: bits of 5", toBits(5, 4), "0101")
+check("QM: bits of 5", integerString(5, 2, 4), "0101")
 check("QM: combine 0101 and 0111", combine("0101", "0111"), "01-1")
 check("QM: no combine across a dash", isMissing(combine("01-1", "0-11")), true)
 

@@ -119,6 +119,55 @@ smallest gains) and CE-3234. CE-3230 and CE-3232 are fixed. What stops the
 other functions is in
 [`compile-declines-2026-12-16.md`](compile-declines-2026-12-16.md).
 
+## Measured again, December 17, 2026
+
+Same machine and script, at `fec6334efc7e95e5cdf06760c3625d996f1d1eef`. The
+tree also held the uncommitted work of another session on the compilation of
+the distribution functions.
+
+| Measure | December 16 | December 17 |
+| --- | --- | --- |
+| Functions that compile, as called | 198 of 735 | 222 of 733 |
+| Part of the interpreter time that they cover | 33.6% | 34.7% |
+| Median gain of the functions that were timed | 16,200 | 15,300 |
+| Time of the 26 programs, interpreted | 123.3 s | 131.7 s |
+
+28 functions compile that declined on December 16, among them
+`canonicalTriples`, `toCSR` and `jacobi` of `sparse-matrices`, `dayNumber` and
+the five functions of `quantitative-finance` that call it, `bfs`,
+`dfsPreorder` and `bellmanFord` of `graph-algorithms`, and `ctrb` and
+`tanhSinh` again. They are small functions: the part of the interpreter time
+moves by one point.
+
+Four functions that compiled now decline. For `Graph`, `stages` and `onQubit`
+the slowest call is another one than on December 16, and its operands decline:
+the script compiles each function with the operands of its slowest call, so
+the count moves by a few functions from one run to the next. `fourierCoefficients`
+of `symbolic-calculus` declines because the program now asks for the value of
+its parameters with `evaluate`, which makes the integrand a symbolic formula.
+
+The values that differ are those of December 16: the two `lcg`, `mtInit` and
+`mtFirst` (CE-3234), and an absent result that is `null` in place of
+`undefined`.
+
+What stops the other functions, by part of the interpreter time of the 26
+programs (run of the same day at `cc0923068c72feb6d113bd582515c78ab8c9141c`):
+
+| Cause | Part | Functions |
+| --- | --- | --- |
+| A value that is a variant, a record or an object | 18.5% | 73 |
+| A function passed or stored as a value | 9% | 34 |
+| A list parameter with no element type | 5.1% | 43 |
+| An operator with no compiled form (`ReplaceAll`, `RuntimeError`) | 4.0% | 24 |
+| A call of a procedure, whose value Nothing is read | 3.2% | 30 |
+
+In the programs, 33 calls of `listFrom` around a comprehension, a `map`, a
+`filter` or a range were removed: the results and the verdicts of the compiler
+are the same without them. `circuits-and-control` calls
+`integerString(m, 2, width)` in place of its own `toBits`, and loses two
+compiled functions, because `IntegerString` with a width does not compile
+(CE-3398).
+
 ## Limits
 
 - One call of each function was measured, the slowest.

@@ -195,8 +195,8 @@ checkNear(
 /// MinMaxScaler: each column mapped onto [0, 1] by the training range. The
 /// arithmetic stays exact, so the scaled flower is a vector of rationals.
 function minMaxScaler(rows: list<list<real>>) {
-  let lo = listFrom([min(column(rows, j)) for j in 1..4])
-  let hi = listFrom([max(column(rows, j)) for j in 1..4])
+  let lo = [min(column(rows, j)) for j in 1..4]
+  let hi = [max(column(rows, j)) for j in 1..4]
   (row: list<real>) => (row - lo) / (hi - lo)
 }
 
@@ -213,7 +213,7 @@ function kneighbors(
 }
 
 let mm = minMaxScaler(Xtr)
-let Mtr = listFrom(map(mm, Xtr))
+let Mtr = map(mm, Xtr)
 // numpy: lo = Xtr.min(0), hi = Xtr.max(0); (q - lo) / (hi - lo)
 check("min-max scaled flower is exact", mm([6.0, 2.9, 4.9, 1.6]), [
   1 / 2,
@@ -479,10 +479,10 @@ function kmeans(Z: list<list<real>>, init: list<list<real>>) {
       },
       Z,
     )
-    let next = listFrom([
+    let next = [
       colMeans([Z[i] for i in 1..length(Z) if labels[i] == k])
       for k in 1..length(centres)
-    ])
+    ]
     moved = next != centres
     centres = next
     rounds = rounds + 1

@@ -45,7 +45,7 @@ function Graph(n: integer, directed: boolean, edges: list<Edge>) {
 
 /// An undirected, unweighted graph from a list of vertex pairs.
 function simpleGraph(n: integer, pairs: list) -> Graph {
-  Graph(n, false, listFrom([Edge(u, v, 1) for (u, v) in pairs]))
+  Graph(n, false, [Edge(u, v, 1) for (u, v) in pairs])
 }
 
 /// The generator of glibc's rand(): x -> (1103515245 x + 12345) mod 2^31,
@@ -68,11 +68,11 @@ function randomEdges(
   wmax: integer,
 ) -> list<Edge> {
   let r = lcg(seed, 3 * m)
-  listFrom([
+  [
     Edge(r[3k - 2] % n + 1, r[3k - 1] % n + 1, r[3k] % wmax + 1)
     for k in 1..m
     if r[3k - 2] % n != r[3k - 1] % n
-  ])
+  ]
 }
 
 /// Out-neighbours of each vertex as (vertex, weight) pairs. An undirected
@@ -86,12 +86,10 @@ function adjacency(g: Graph) -> list {
     if not g.directed { rows[e.v] = [...rows[e.v], (e.u, e.w)] }
   }
   // listFrom refuses an array of lists; the comprehension lists its cells.
-  listFrom([rows[k] for k in 1..g.n])
+  [rows[k] for k in 1..g.n]
 }
 
-function degrees(adj: list) -> list<integer> {
-  listFrom(map(nbrs => length(nbrs), adj))
-}
+function degrees(adj: list) -> list<integer> { map(nbrs => length(nbrs), adj) }
 
 // Zachary's karate club (NetworkX karate_club_graph, vertices shifted to 1..34).
 const karatePairs = [
@@ -611,7 +609,7 @@ function kruskal(g: Graph) -> list<Edge> {
   let ds = disjointSets(g.n)
   let byWeight = sort(g.edges, (a, b) => a.w < b.w)
   // The filter has an effect, so list it here: a returned value stays lazy
-  listFrom(filter(byWeight, e => union(ds, e.u, e.v)))
+  filter(byWeight, e => union(ds, e.u, e.v))
 }
 
 function prim(g: Graph) -> number {
@@ -703,7 +701,7 @@ function maxFlow(g: Graph, s: integer, t: integer) -> FlowResult {
     flow += b
   }
   // After the last search, the labelled vertices are the source side.
-  let side = listFrom(filter(1..n, v => parent[v] != 0))
+  let side = filter(1..n, v => parent[v] != 0)
   let cut = sum([e.w for e in g.edges if e.u in side and not (e.v in side)])
   {value: flow, sourceSide: side, cut}
 }
@@ -872,7 +870,7 @@ function cutStructure(adj: list) -> CutStructure {
       bridges,
       (a, b) => a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]),
     ),
-    articulation: listFrom(filter(1..n, v => cutVertex[v] == 1)),
+    articulation: filter(1..n, v => cutVertex[v] == 1),
   }
 }
 

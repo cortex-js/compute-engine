@@ -105,7 +105,7 @@ function luFactor(A) -> LU {
   let n = rows(A)
   let U = A
   let L = N(identityMatrix(n)) * 0
-  let perm = listFrom(1..n)
+  let perm = 1..n
   let sign = 1
   for k in 1..n {
     // The pivot is the largest entry, in absolute value, in column k.

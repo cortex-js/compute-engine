@@ -453,8 +453,7 @@ function callBuiltin(name: string, args: list<obj>) -> obj {
       a => errV("argument to `last` must be ARRAY, got {typeName(a)}")
     }
     "rest" => match args[1] {
-      arrV(xs) =>
-        if length(xs) > 0 { arrV(listFrom(drop(xs, 1))) } else { nullV() }
+      arrV(xs) => if length(xs) > 0 { arrV(drop(xs, 1)) } else { nullV() }
       a => errV("argument to `rest` must be ARRAY, got {typeName(a)}")
     }
     "push" => match args[1] {
@@ -600,7 +599,7 @@ function evalNode(n: node, env: Env) -> obj {
       }
     }
     arrayLit(es) => {
-      let vs = listFrom(map(e => evalNode(e, env), es))
+      let vs = map(e => evalNode(e, env), es)
       let bad = filter(vs, isErr)
       if length(bad) > 0 { first(bad) } else { arrV(vs) }
     }
@@ -828,7 +827,7 @@ lastIs(c: Compiler, op: integer) =
 
 function removeLastPop(c: Compiler) {
   let s = c.scopes[-1]
-  s.ins = listFrom(take(s.ins, s.lastPos))
+  s.ins = take(s.ins, s.lastPos)
   s.lastOp = s.prevOp
   s.lastPos = s.prevPos
 }
@@ -847,7 +846,7 @@ function enterScope(c: Compiler) {
 
 function leaveScope(c: Compiler) -> list<integer> {
   let ins = c.scopes[-1].ins
-  c.scopes = listFrom(take(c.scopes, length(c.scopes) - 1))
+  c.scopes = take(c.scopes, length(c.scopes) - 1)
   c.syms = c.syms.outer[1]
   ins
 }
@@ -1069,7 +1068,7 @@ function returnFrom(m: Machine, v: obj) {
   }
 }
 function returnFromCall(m: Machine, f: Frame, v: obj) {
-  m.frames = listFrom(take(m.frames, length(m.frames) - 1))
+  m.frames = take(m.frames, length(m.frames) - 1)
   m.ins = frameIns(m.frames[-1])
   m.sp = f.bp - 1
   push(m, v)
@@ -1196,10 +1195,10 @@ let lexSrc =
   "let five = 5;\nlet add = fn(x, y) \{ x + y; \};\nif (5 < 10) \{ return true; \} else \{ return false; \}\n10 == 10; 10 != 9; \"foo bar\" [1, 2];"
 let kinds = map(t => t.kind, tokenize(lexSrc))
 check("lexer token count", length(kinds), 54)
-check("lexer kinds 1-10", listFrom(take(kinds, 10)), [
+check("lexer kinds 1-10", take(kinds, 10), [
   "LET", "IDENT", "=", "INT", ";", "LET", "IDENT", "=", "FN", "(",
 ])
-check("lexer kinds 35-54", listFrom(drop(kinds, 34)), [
+check("lexer kinds 35-54", drop(kinds, 34), [
   "RETURN", "FALSE", ";", "\}", "INT", "==", "INT", ";", "INT", "!=", "INT",
   ";", "STRING", "[", "INT", ",", "INT", "]", ";", "EOF",
 ])

@@ -460,7 +460,7 @@ check("F5 x^5 - x", factorModP({p: 5}, [0, 4, 0, 0, 0, 1]), [
 type alias mpoly = dictionary<number>
 
 expKey(e: list<integer>) = stringJoin(map(String, e), ",")
-keyExp(k: string) = listFrom(map(s => numberFrom(s), stringSplit(k, ",")))
+keyExp(k: string) = map(s => numberFrom(s), stringSplit(k, ","))
 
 // Monomial orders: a comparator that is true when a > b.
 function lexGreater(a, b) -> boolean {
@@ -569,7 +569,7 @@ divides(a: list<integer>, b: list<integer>) = all(b - a, d => d >= 0)
 // divisible by a leading monomial of a g_i.
 function mdivide(p: mpoly, gs: list<mpoly>, greater) {
   let empty: mpoly = {}
-  let qs = listFrom(map(_ => empty, gs))
+  let qs = map(_ => empty, gs)
   let r: mpoly = {}
   let rest: mpoly = p
   while mlength(rest) > 0 {
@@ -619,7 +619,7 @@ function spoly(f: mpoly, g: mpoly, greater) -> mpoly {
   let b = leadExp(g, greater)
   // `max(a, b)` of two lists is the largest element of both, not the
   // componentwise maximum, so the lcm of the monomials is written out.
-  let l = listFrom([max(a[k], b[k]) for k in 1..length(a)])
+  let l = [max(a[k], b[k]) for k in 1..length(a)]
   let sf = maddScaled({}, f, 1 / leadCoeff(f, greater), l - a)
   maddScaled(sf, g, -1 / leadCoeff(g, greater), l - b)
 }
@@ -745,7 +745,7 @@ check("cyclotomic small", map(cyclotomic, [1, 6, 12, 15]), [
 // The degree of Phi_n is Euler's totient.
 check(
   "cyclotomic degree",
-  listFrom(map(n => degree(cyclotomic(n)), 1..12)),
+  map(n => degree(cyclotomic(n)), 1..12),
   totient(1..12),
 )
 // Phi_105, the first with a coefficient other than 0 and ±1 (-2, sympy),
@@ -820,16 +820,12 @@ function pintegral(p: poly, a, b) {
 let P = map(n => orthogonal(legendre, n), 0..5)
 check(
   "legendre orthogonal",
-  listFrom([
-    pintegral(pmul(P[i], P[j]), -1, 1)
-    for i in 1..6, j in 1..6
-    if i < j
-  ]),
+  [pintegral(pmul(P[i], P[j]), -1, 1) for i in 1..6, j in 1..6 if i < j],
   repeat(0, 15),
 )
 check(
   "legendre norms",
-  listFrom([pintegral(pmul(P[i], P[i]), -1, 1) for i in 1..6]),
+  [pintegral(pmul(P[i], P[i]), -1, 1) for i in 1..6],
   2 / (2 * (0..5) + 1),
 )
 // T_n(cos t) = cos(n t)
