@@ -1,5 +1,7 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { isNumber } from '../../../../src/compute-engine/boxed-expression/type-guards';
+import type { Expression } from '../../../../src/compute-engine/global-types';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 
 const ce = new ComputeEngine();
 
@@ -461,5 +463,142 @@ describe('Solve of a polynomial in x² with closed-form roots', () => {
   test('a repeated root is listed once', () => {
     expect(roots('x^2-2x+1=0')).toEqual(['1']);
     expect(roots('x^4-2x^2+1=0')).toEqual(['-1', '1']);
+  });
+});
+
+// CE-3275: each strategy divides by a coefficient of the equation. A
+// coefficient that is zero for each value of its parameters, but that
+// `simplify()` does not reduce to 0, gives no answer.
+describe('Solve of an equation with a coefficient that is zero for each parameter', () => {
+  function solveEpsil(source: string): string | undefined {
+    return executeEpsil(new ComputeEngine(), source).value?.toString();
+  }
+
+  const TRIG = '(cos(2a) - cos(a)^2 + sin(a)^2)';
+  const ABS = '(abs(a)^2 - a^2)';
+
+  test('the witnesses stay unevaluated', () => {
+    expect(
+      solveEpsil('solve((cos(2a) - cos(a)^2 + sin(a)^2) * u + 1 == 0, u)')
+    ).toMatch(/^Solve\(/);
+    expect(solveEpsil('solve((abs(a)^2 - a^2) * u + 1 == 0, u)')).toMatch(
+      /^Solve\(/
+    );
+  });
+
+  test.each([
+    ['a scaled coefficient', `2 * ${ABS} * u + 1 == 0`],
+    ['a large scale', `10^20 * ${TRIG} * u + 1 == 0`],
+    ['a second parameter', `b * ${ABS} * u + 1 == 0`],
+    // Without its first term, this equation has the root -1.
+    ['a quadratic', `${ABS} * u^2 + u + 1 == 0`],
+    [
+      'a quadratic whose roots simplify to ~∞',
+      '(sin(a)^2 + cos(a)^2 - 1) * u^2 + u + 1 == 0',
+    ],
+    ['a cubic', `${ABS} * u^3 + 1 == 0`],
+    ['a square root', `${ABS} * sqrt(u) - 1 == 0`],
+    ['a factor of a product', `(u - 2) * (${ABS} * u + 1) == 0`],
+    [
+      'a difference of large terms',
+      '((a + 1)^4 - a^4 - 4a^3 - 6a^2 - 4a - 1) * u + 1 == 0',
+    ],
+    ['a constant', '(sqrt(5 + 2sqrt(6)) - sqrt(2) - sqrt(3)) * u^3 + 1 == 0'],
+  ])('%s', (_name, equation) => {
+    expect(solveEpsil(`solve(${equation}, u)`)).toMatch(/^Solve\(/);
+  });
+
+  test('a real unknown', () => {
+    const engine = new ComputeEngine();
+    engine.declare('u', 'real');
+    expect(engine.parse('(|a|^2 - a^2) u^2 + u + 1 = 0').solve('u')).toBeNull();
+  });
+
+  test('a linear system', () => {
+    for (const system of [
+      `[${ABS} * u + 1 == 0, v == 1]`,
+      `[${ABS} * u + v == 0]`,
+    ])
+      expect(solveEpsil(`solve(${system}, [u, v])`)).toMatch(/^Solve\(/);
+    expect(solveEpsil('solve([(a^2 + 1) * u == 1, v == 1], [u, v])')).toBe(
+      '[(1 / (a^2 + 1), 1)]'
+    );
+  });
+
+  test('a coefficient that is not zero gives its roots', () => {
+    for (const [equation, roots] of [
+      ['(sin(a) + cos(a)) * u - 1 == 0', '[1 / (sin(a) + cos(a))]'],
+      // Zero for a ≥ 0 only
+      ['(sqrt(a^2) - a) * u + 1 == 0', '[-1 / (-a + |a|)]'],
+      // Small, but not relative to its terms
+      [
+        '(10^(-30) * sin(a) + 10^(-30) * cos(a)) * u - 1 == 0',
+        '[1e+30 / (sin(a) + cos(a))]',
+      ],
+      // Small relative to its terms, and not zero
+      [
+        '(sqrt(10^30 + 1) - 10^15) * u - 1 == 0',
+        '[1 / (-1000000000000000 + sqrt(1000000000000000000000000000001))]',
+      ],
+      [
+        '(sqrt(1 + v^2 / 299792458^2) - 1) * u == 1',
+        '[1 / (sqrt(1/89875517873681764 * v^2 + 1) - 1)]',
+      ],
+      [
+        '((10^(-15) * s + 1)^2 - 1) * u - 1 == 0',
+        '[1 / ((1/1000000000000000 * s + 1)^2 - 1)]',
+      ],
+      // Zero up to a threshold
+      ['(max(x, 50000) - 50000) * u == 1', '[1 / (max(50000, x) - 50000)]'],
+      [
+        '(floor(max(x, 100)) - 100) * u == 1',
+        '[1 / (floor(max(100, x)) - 100)]',
+      ],
+      // Above the range of the machine floats
+      ['(10^400 + a) * u + 1 == 0', '[-1 / (a + 1e+400)]'],
+    ])
+      expect(solveEpsil(`solve(${equation}, u)`)).toBe(roots);
+  });
+
+  // The test of the coefficient gives no large value to the bound `n`: a sum
+  // of 10^12 terms does not end.
+  test('a coefficient with a sum whose bound is a parameter', () => {
+    const engine = new ComputeEngine();
+    expect(
+      engine
+        .parse('(\\sum_{k=1}^{n}\\sin(k) - \\sum_{j=1}^{n}\\sin(j)) u + 1 = 0')
+        .solve('u')
+    ).toBeNull();
+  });
+
+  test('a parameter declared complex', () => {
+    const engine = new ComputeEngine();
+    engine.declare('a', 'complex');
+    const solve = (s: string) =>
+      engine
+        .parse(s)
+        .solve('u')
+        ?.map((r: Expression) => r.toString()) ?? null;
+    // Zero for a real `a` only
+    expect(solve('(|a|^2 - a^2) u + 1 = 0')).toEqual(['-1 / (-a^2 + |a|^2)']);
+    // Zero for each complex `a`
+    expect(solve('(\\cos(2a) - \\cos(a)^2 + \\sin(a)^2) u + 1 = 0')).toBeNull();
+    // `-Im(a)·Im(b)`: zero when one of the two parameters is real
+    engine.declare('b', 'complex');
+    expect(solve('(\\Re(a b) - \\Re(a)\\Re(b)) u = 1')).toHaveLength(1);
+  });
+
+  test('a coefficient that is zero in the declared type of a parameter', () => {
+    const solve = (type: string, s: string) => {
+      const engine = new ComputeEngine();
+      engine.declare('n', type);
+      return engine.parse(s).solve('u');
+    };
+    const threshold = '(\\max(n, 100) - 100) u = 1';
+    expect(solve('real<0..50>', threshold)).toBeNull();
+    expect(solve('real', threshold)).toHaveLength(1);
+    expect(
+      solve('integer<1..>', '(\\sum_{k=1}^{n} k - \\frac{n(n+1)}{2}) u + 1 = 0')
+    ).toBeNull();
   });
 });

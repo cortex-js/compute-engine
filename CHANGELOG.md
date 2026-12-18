@@ -68,6 +68,15 @@
 
 ### Resolved Issues
 
+- **`Solve` gives no root for an equation whose coefficient of the unknown is
+  zero for each value of its parameters** (CE-3275).
+  `(|a|^2 - a^2) u + 1 = 0` gave the root `-1 / (|a|^2 - a^2)`, a division by
+  zero, and now stays unevaluated. So do a quadratic equation and a linear
+  system with such a coefficient. `(sin(a)^2 + cos(a)^2 - 1) u^2 + u + 1 = 0`
+  gave an empty list, although `-1` is a root, and now stays unevaluated. A
+  coefficient that has a float or a complex number, and that is very small
+  relative to its terms but not zero, can also give no answer.
+
 - **Epsil: `epsil check` reports a plain value held in a variable where a
   nominal type is declared** (CE-3303). With `type sp = record{n: integer}`, the
   function `function make(k: integer) -> sp { let a = {n: k}; a }` gave an
