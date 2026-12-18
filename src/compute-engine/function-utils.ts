@@ -4,6 +4,7 @@ import {
   deferFormula,
   formulaBinder,
   captureFormulaRequest,
+  isQuotationPosition,
   pendingFormula,
   preserveConstruction,
   quotationArgument,
@@ -5813,6 +5814,35 @@ export function snapshotRunVariables(
       return s;
     return runValue(s.symbol, binding) ?? s;
   };
+  // The function value that the head of the call `e` reads now, or
+  // `undefined` when the head is not a variable of the run.
+  const headValue = (
+    e: Expression & FunctionInterface
+  ): Expression | undefined => {
+    const headLocal =
+      only === undefined ? undefined : only.scope.bindings.get(e.operator);
+    if (
+      only !== undefined &&
+      (e.valueDefinition === undefined ||
+        headLocal === undefined ||
+        !('value' in headLocal) ||
+        !sameBindingDef(headLocal.value, e.valueDefinition))
+    )
+      return undefined;
+    return runValue(
+      e.operator,
+      callableBindingInContext(
+        ce,
+        e.operator,
+        e.valueDefinition !== undefined
+          ? { value: e.valueDefinition }
+          : e.operatorDefinition !== undefined
+            ? { operator: e.operatorDefinition }
+            : undefined,
+        e
+      )
+    );
+  };
   // One memo entry per node and set of shadowed names: a subexpression
   // shared by several operands is rewritten once per set.
   const memo = new Map<Expression, Map<string, Expression>>();
@@ -5820,7 +5850,10 @@ export function snapshotRunVariables(
     shadowed === undefined ? '' : [...shadowed].sort().join('\u001f');
   const walk = (
     e: Expression,
-    shadowed: ReadonlySet<string> | undefined
+    shadowed: ReadonlySet<string> | undefined,
+    // True for the function literal that a prepared calculus node holds as
+    // its formula: it is not a function value.
+    isFormula = false
   ): Expression => {
     if (isSymbol(e)) return shadowed?.has(e.symbol) ? e : current(e);
     if (!isFunction(e) && !isDictionary(e)) return e;
@@ -5835,6 +5868,7 @@ export function snapshotRunVariables(
       // (`resultOverRunLocals()`).
       if (
         e.operator === 'Function' &&
+        !isFormula &&
         (only === undefined || keepsActivation(e))
       )
         return e;
@@ -5847,6 +5881,25 @@ export function snapshotRunVariables(
     const key = keyOf(shadowed);
     const hit = memo.get(e)?.get(key);
     if (hit !== undefined) return hit;
+    const renamed = atCapturingPoint(
+      e,
+      shadowed,
+      (sym) => {
+        const value = current(sym);
+        return value === sym ? undefined : value;
+      },
+      (app) => {
+        const value = isFunction(app) ? headValue(app) : undefined;
+        return value?.type.matches('function') ? value : undefined;
+      }
+    );
+    if (renamed !== undefined) {
+      const result = walk(renamed, shadowed, isFormula);
+      let entry = memo.get(e);
+      if (entry === undefined) memo.set(e, (entry = new Map()));
+      entry.set(key, result);
+      return result;
+    }
     if (isDictionary(e)) {
       // The values of a dictionary are read like the operands of a list;
       // its keys are strings. Memoized like an application: a dictionary
@@ -5873,7 +5926,11 @@ export function snapshotRunVariables(
     // A deferred replacement can still be raw. Its iterator names are
     // visible in the clauses themselves before the binder has a scope.
     const held = !e.isCanonical && e.localScope === undefined;
-    const names = boundVariableNames(e);
+    // The scope of a nested `Block` can hold the binding of a parameter of
+    // the running call, which the `Block` does not bind (`valueBinderNames()`).
+    const scoped = boundVariableNames(e);
+    const own = valueBinderNames(e, scoped);
+    const names = scoped.filter((name) => own.includes(name));
     const binders =
       held || names.length > 0
         ? declaredBinders(e, held ? 'pre' : 'post')
@@ -5892,7 +5949,10 @@ export function snapshotRunVariables(
         here = binds.filter(
           (name) => name !== flat && binderBoundAt(binders, name, i)
         );
-      } else if (binders) here = boundVariableNamesInOperand(e, i, binders);
+      } else if (binders)
+        here = boundVariableNamesInOperand(e, i, binders).filter((name) =>
+          names.includes(name)
+        );
       if (here.length === 0) return shadowed;
       return new Set(shadowed ? [...shadowed, ...here] : here);
     };
@@ -6007,7 +6067,13 @@ export function snapshotRunVariables(
           keep(shadowedIn(i), written),
           (o, s) => walk(o, s)
         );
-      return walk(op, keep(shadowedIn(i), written));
+      return walk(
+        op,
+        keep(shadowedIn(i), written),
+        i === 0 &&
+          e.isCanonical &&
+          (isQuotationPosition(e, 0) || isLibraryOperator(e, 'EvaluateAt'))
+      );
     });
     const form = e.isCanonical
       ? 'canonical'
@@ -6022,29 +6088,7 @@ export function snapshotRunVariables(
     // With `only`, the head must be bound to the local itself: a call of a
     // function of an enclosing scope that a local declared later shadows
     // (`Deferred(h(b))` before `Declare(h, …)`) keeps its head.
-    const headLocal =
-      only === undefined ? undefined : only.scope.bindings.get(e.operator);
-    const head =
-      shadowed?.has(e.operator) ||
-      (only !== undefined &&
-        (e.valueDefinition === undefined ||
-          headLocal === undefined ||
-          !('value' in headLocal) ||
-          !sameBindingDef(headLocal.value, e.valueDefinition)))
-        ? undefined
-        : runValue(
-            e.operator,
-            callableBindingInContext(
-              ce,
-              e.operator,
-              e.valueDefinition !== undefined
-                ? { value: e.valueDefinition }
-                : e.operatorDefinition !== undefined
-                  ? { operator: e.operatorDefinition }
-                  : undefined,
-              e
-            )
-          );
+    const head = shadowed?.has(e.operator) ? undefined : headValue(e);
     const result =
       head !== undefined && head.type.matches('function')
         ? ce.function('Apply', [head, ...next], { form })
@@ -6863,30 +6907,7 @@ function bindingKeyedSubs(
     kept
   );
   const renamedFrom = new Map<Expression, Expression>();
-  const recordRename = (before: Expression, after: Expression): void => {
-    if (before !== after && isDictionary(before) && isDictionary(after)) {
-      for (const key of after.keys) {
-        const value = before.get(key);
-        if (value !== undefined) recordRename(value, after.get(key)!);
-      }
-      return;
-    }
-    if (
-      before === after ||
-      renamedFrom.has(after) ||
-      !isFunction(before) ||
-      !isFunction(after) ||
-      before.operator !== after.operator ||
-      before.nops !== after.nops
-    )
-      return;
-    renamedFrom.set(after, before);
-    // Re-rooting a literal can copy a pending call without canonicalizing
-    // it. Its active requests still need the enclosing frame.
-    const bind = formulaBinder(before);
-    if (bind && !pendingFormula(after)) deferFormula(after, bind);
-    after.ops.forEach((op, i) => recordRename(before.ops[i], op));
-  };
+  const renamedNodes = new Set<Expression>();
   const visitBinder =
     avoidCapture === undefined
       ? undefined
@@ -6895,7 +6916,13 @@ function bindingKeyedSubs(
           shadowed: ReadonlySet<string> | undefined
         ): Expression | undefined => {
           const renamed = avoidCapture(node, shadowed);
-          if (renamed !== undefined) recordRename(node, renamed);
+          if (renamed !== undefined)
+            keepPendingFormulas(
+              node,
+              renamed,
+              (before, after) => renamedFrom.set(after, before),
+              renamedNodes
+            );
           return renamed;
         };
   // The node as written, before every rename.
@@ -8223,7 +8250,8 @@ export function renameBinderCapturingValues(
   node: Expression,
   shadowed: ReadonlySet<string> | undefined,
   valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,
-  callValueAt?: (app: Expression) => Expression | undefined
+  callValueAt?: (app: Expression) => Expression | undefined,
+  readsFunctionBody = false
 ): Expression | undefined {
   if (!isFunction(node)) return undefined;
   const bound =
@@ -8268,7 +8296,92 @@ export function renameBinderCapturingValues(
     valueBinderNames
   );
   if (captured.size === 0) return undefined;
-  return renameCapturingBinder(node, [...captured], [...values.keys()], false);
+  return renameCapturingBinder(
+    node,
+    [...captured],
+    [...values.keys()],
+    readsFunctionBody
+  );
+}
+
+/**
+ * Marks each formula of `after`, a copy of `before` with renamed variables,
+ * that is pending in `before` (`pendingFormula()`): a rename can copy a
+ * pending call without its mark, and its requests would then not run.
+ * `visit` is called with each pair of nodes that the rename changed.
+ */
+function keepPendingFormulas(
+  before: Expression,
+  after: Expression,
+  visit?: (before: Expression, after: Expression) => void,
+  seen: Set<Expression> = new Set()
+): void {
+  if (before === after || seen.has(after)) return;
+  if (isDictionary(before) && isDictionary(after)) {
+    for (const key of after.keys) {
+      const value = before.get(key);
+      if (value !== undefined)
+        keepPendingFormulas(value, after.get(key)!, visit, seen);
+    }
+    return;
+  }
+  if (
+    !isFunction(before) ||
+    !isFunction(after) ||
+    before.operator !== after.operator ||
+    before.nops !== after.nops
+  )
+    return;
+  seen.add(after);
+  visit?.(before, after);
+  const bind = formulaBinder(before);
+  if (bind && !pendingFormula(after)) deferFormula(after, bind);
+  after.ops.forEach((op, i) =>
+    keepPendingFormulas(before.ops[i], op, visit, seen)
+  );
+}
+
+/**
+ * A prepared binder `node` with its variables renamed, when a value that a
+ * rewrite puts below it holds one of their names
+ * (`renameBinderCapturingValues`). `undefined` when nothing is captured.
+ *
+ * The value of a `D`, a `Series` or an indefinite `Integrate` is a function
+ * of its variable, so the renamed node is taken at the old name: with `m`
+ * replaced by `x`, `D(m·x^2, x)` becomes
+ * `EvaluateAt(x_1 ↦ D(m·x_1^2, x_1), x)`, which is `2x·x`.
+ */
+export function atCapturingPoint(
+  node: Expression,
+  shadowed: ReadonlySet<string> | undefined,
+  valueAt: (sym: Expression & { symbol: string }) => Expression | undefined,
+  callValueAt: (app: Expression) => Expression | undefined
+): Expression | undefined {
+  if (!node.isCanonical) return undefined;
+  const renamed = renameBinderCapturingValues(
+    node,
+    shadowed,
+    valueAt,
+    callValueAt,
+    isLibraryOperator(node, 'Integrate')
+  );
+  if (renamed === undefined) return undefined;
+  keepPendingFormulas(node, renamed);
+  const before = [...(pointVariableNames(node) ?? [])];
+  const after = [...(pointVariableNames(renamed) ?? [])];
+  const moved = before.flatMap((name, i) =>
+    after[i] === undefined || after[i] === name ? [] : [i]
+  );
+  if (moved.length === 0) return renamed;
+  const ce = node.engine;
+  const points = moved.map((i) => ce.symbol(before[i]));
+  return ce.function('EvaluateAt', [
+    ce.function('Function', [
+      renamed,
+      ...moved.map((i) => ce.symbol(after[i])),
+    ]),
+    points.length === 1 ? points[0] : ce.function('Tuple', points),
+  ]);
 }
 
 /**
@@ -10469,7 +10582,13 @@ function inlineFrameLocals(
         ? undefined
         : ce.function('Apply', [value, ...ops]);
     },
-    undefined,
+    (node, shadowed) =>
+      atCapturingPoint(
+        node,
+        shadowed,
+        (sym) => frameValue(sym.symbol, sym.valueDefinition, undefined),
+        (app) => frameValue(app.operator, app.valueDefinition, undefined)
+      ),
     undefined,
     { setBuilders: true, capture: true }
   );

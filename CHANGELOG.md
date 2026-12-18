@@ -39,12 +39,26 @@
 
 ### Resolved Issues
 
-- **The derivative of a sum over a collection held by a variable is computed
-  again** (CE-3406). With `L` assigned `[1, 2, 3]`, the derivative in `x` of the
-  sum of `k * x` for `k` in `L` stayed unevaluated in 0.225.0 and 0.226.0, and is
-  now the sum of `k` for `k` in `L`. A variable with no value gives the same
-  result. When the collection is infinite, the derivative is given only if it
-  has a closed form, as before.
+- **An integral, limit, series or derivative that stays symbolic takes the
+  values of the function, block or iteration it leaves** (CE-3410). With
+  `f(a) = integrate(max(a, sin(x*w)), (x, 0, 1))`, `f(2)` gave the integral of
+  `max(a, sin(x*w))`, where `a` has no value, and now gives the integral of
+  `max(2, sin(x*w))`. `sum(integrate(max(m, sin(x*w)), (x, 0, 1)), (m, 1, 2))`
+  gave twice one integral in `m` and now gives the sum of two integrals. The
+  same applies to a formula in a branch that is not decided yet. A global
+  variable keeps its name in the formula, as before.
+  A variable of the formula that has the name of something in the value is
+  renamed, so `f(x)` is the integral of `max(x, sin(x_1*w))` over `x_1`. An
+  assignment stores the values too: after `let r = integrate(max(k, sin(x*w)),
+  (x, 0, 1)); k = 7`, `r` keeps the earlier value of `k`. The same is true for a
+  parameter in a stored branch, as in `let r = if u > 0 { k } else { 0 }`.
+
+- **The derivative of a function defined as a sum is right when its parameter
+  has the type `broadcastable<number>`** (CE-3412). With `b(x)` defined as the
+  sum of `(m + 1) * (x/2)^(2m + 3)` for `m` from 0 to 4, `D(b(x), x)` gave
+  `15 * D((x/2)^(2m + 3), x)`, with a free `m`, and now gives the polynomial.
+  The sum over `i` from 1 to 2 of the derivative of `i * x_i * y_i` in `x_i`
+  gave `i * y_1 + i * y_2` and now gives `y_1 + 2 * y_2`.
 
 - **A function with a `broadcastable` result compiles when it is called with a
   list of points** (CE-3414). With `F` declared
@@ -52,6 +66,13 @@
   where `M` is a point, the call `F(Q)` of a list of points `Q` declined and now
   compiles. Since 0.225.0 the engine can infer such a result where it inferred
   `any` before, so a function that compiled in 0.224.0 could decline.
+
+- **The derivative of a sum over a collection held by a variable is computed
+  again** (CE-3406). With `L` assigned `[1, 2, 3]`, the derivative in `x` of the
+  sum of `k * x` for `k` in `L` stayed unevaluated in 0.225.0 and 0.226.0, and is
+  now the sum of `k` for `k` in `L`. A variable with no value gives the same
+  result. When the collection is infinite, the derivative is given only if it
+  has a closed form, as before.
 
 - **The compiled `CDF` of a gamma or a chi-square distribution keeps its digits
   in the lower tail.** With `a`, `b` and `x` declared `real`,

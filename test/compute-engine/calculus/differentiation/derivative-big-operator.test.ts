@@ -721,3 +721,69 @@ describe("Derivative expressions in a sum or product", () => {
     });
   });
 });
+
+// CE-3412: with a parameter that may hold a list, the power rule gives no
+// closed form in the index, and the derivative of each term is worked out at
+// the value of the index. The index stayed in the formula of the inner
+// derivative, and only the coefficients were added.
+describe('CE-3412: a sum in a function with a broadcastable parameter', () => {
+  const power = [
+    'Power',
+    ['Divide', 'x', 2],
+    ['Add', ['Multiply', 2, 'm'], 3],
+  ];
+  const limits = ['Limits', 'm', 0, 4];
+
+  function engine(coefficient: unknown) {
+    const ce = new ComputeEngine();
+    ce.declare('b', '(x: broadcastable<number>) -> number');
+    ce.assign(
+      'b',
+      ce.box([
+        'Function',
+        ['Sum', ['Multiply', coefficient, power], limits],
+        ['Typed', 'x', "'broadcastable<number>'"],
+      ])
+    );
+    return ce;
+  }
+
+  // The derivatives of Σ c(m)·(x/2)^(2m+3) at x = 1.
+  function expected(c: (m: number) => number): [number, number] {
+    let first = 0;
+    let second = 0;
+    for (let m = 0; m <= 4; m++) {
+      const n = 2 * m + 3;
+      first += c(m) * n * 0.5 ** n;
+      second += c(m) * n * (n - 1) * 0.5 ** n;
+    }
+    return [first, second];
+  }
+
+  const factorial = (n: number): number => (n < 2 ? 1 : n * factorial(n - 1));
+
+  test.each([
+    ['m + 1', ['Add', 'm', 1], (m: number) => m + 1],
+    [
+      '1/(m!·(m + 2)!)',
+      [
+        'Divide',
+        1,
+        ['Multiply', ['Factorial', 'm'], ['Factorial', ['Add', 'm', 2]]],
+      ],
+      (m: number) => 1 / (factorial(m) * factorial(m + 2)),
+    ],
+  ])('the coefficient %s', (_, coefficient, c) => {
+    const ce = engine(coefficient);
+    const d = ['D', ['b', 'x'], 'x'];
+    const [first, second] = expected(c);
+    for (const [body, value] of [
+      [d, first],
+      [['D', d, 'x'], second],
+    ] as const) {
+      const result = ce.box(body as never).evaluate();
+      expect(result.has(['D', 'm'])).toBe(false);
+      expect(result.subs({ x: 1 }).N().re).toBeCloseTo(value, 12);
+    }
+  });
+});

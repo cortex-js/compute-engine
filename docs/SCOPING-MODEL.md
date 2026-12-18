@@ -490,6 +490,15 @@ requests. Orders, bounds, point applications and numerical callbacks
 are value computations. Applying the result at a point or evaluating
 it later can therefore read assignments.
 
+A formula that stays symbolic takes the values of the parameters, the
+locals and the index of the scope it leaves (`bindsWrittenVariable()`,
+`boxed-expression/quotation.ts`): these names have no meaning outside it.
+The replacement renames the variable of the formula when a value holds
+its name. With `f(a) = integrate(max(a, sin(x*w)), (x, 0, 1))`, `f(x)` is
+the integral of `max(x, sin(x_1*w))` over `x_1`. An assignment stores the
+values in the same way: after `k = 3; r = integrate(max(k, sin(x*w)), (x, 0,
+1)); k = 5`, `r` holds 3.
+
 With `G := sin(x)`, `Limit(G, x, 0)` and `Series(G, x, 0, 3)` both
 give `G`. `Limit(Evaluate(G), x, 0)` gives `0`. The limit point,
 direction, series point and order read the enclosing scope even when
