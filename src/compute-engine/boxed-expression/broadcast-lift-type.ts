@@ -72,6 +72,7 @@ import { kindGeneration, kindTypeNames } from './value-kinds.js';
 import type {
   BoxedOperatorDefinition,
   BroadcastExemption,
+  Expression,
   OperandDescriptor,
 } from '../global-types.js';
 import {
@@ -536,6 +537,19 @@ export function isKindOpenOperandType(t: Type): boolean {
     t === 'value' ||
     isAbstractCollectionTypeOf(t)
   );
+}
+
+/**
+ * Whether the value that the source `op` of a collection node holds now, and
+ * not its type, decides the kind of the node: the type of `op` leaves the
+ * kind open (`isKindOpenOperandType`), or it has a scalar arm and `op` holds
+ * a collection. `Map(f, u)` with `u: number | list<number>` is typed
+ * `collection<number>`, and it is a list when `u` holds a list.
+ */
+export function sourceValueDecidesKind(op: Expression): boolean {
+  const t = op.type.type;
+  if (isKindOpenOperandType(t)) return true;
+  return !matchesCollectionShape(t) && op.isCollection;
 }
 
 /**

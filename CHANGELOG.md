@@ -66,7 +66,32 @@
   and `function h(r: record{n: string}) { 2 }`, `h({n: "a"})` was left
   unevaluated and now gives `2`.
 
+- **`Map`, `Filter`, `Dedup` and `TakeWhile` over a variable of a type such as
+  `number | list<number>` give a collection of the kind that the variable
+  holds** (CE-3348). With `u: number | list<number>` and `u := [0, 1, 1]`,
+  `Map(x ↦ 2x, u)` was the set `{0, 2}` and is now the list `[0, 2, 2]`. With
+  `u: number | collection<number>` and `u := {-1, 1, 2}`, the length of
+  `Map(x ↦ x^2, u)` was `3` and is now `2`, the number of elements of the set
+  `{1, 4}`.
+
+- **An operator over a variable whose type is not known does not compile when its
+  value is a list and the declared type of the result holds no list** (CE-3348).
+  In `function f(c) { let t = c[1]; let b: number = 2 * t; b }`, the compiled
+  call `f([[1, 2]])` gave `[2, 4]`, where the interpreter gives an
+  `incompatible-type` error. The program now does not compile. The same holds
+  for `let b: list<number> = [2 * t, 1]`, whose first element is a list. With a
+  number in `t`, both compile as before.
+
 ### Resolved Issues
+
+- **An element of the result of an operator can be read when the operand is a
+  variable whose type is not known** (CE-3348). With
+  `function f(c) { let t = c[1]; let e = abs(t - 1); e[2] }`, the call
+  `f([[1, 2, 3]])` gave an `incompatible-type` error, because `e` had the type
+  `number` although it holds the list `[0, 1, 2]`; it is now `1`. The type of
+  `e` now says that it is a number or a list. `first(e)`, `map(f, e)`, a loop
+  over `e` and the assignment of a list to `e` work too, and `[...e, 9]` is
+  `[0, 1, 2, 9]`, not `[[0, 1, 2], 9]`.
 
 - **`Solve` gives no root for an equation whose coefficient of the unknown is
   zero for each value of its parameters** (CE-3275).

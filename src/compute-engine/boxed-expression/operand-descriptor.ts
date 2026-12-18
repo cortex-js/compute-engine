@@ -468,8 +468,10 @@ function structureOfExpression(
       // `hasInferredType()`: a definition declared `unknown` counts too, as
       // for a free name.
       if (hasInferredType(op)) node.inferred = true;
-      if (def._blockLocal === true) node.local = true;
-      else if (isAssignedParameter(def)) node.assignedParameter = true;
+      if (def._blockLocal === true) {
+        node.local = true;
+        if (def._fixedInitializationType === true) node.settledLocal = true;
+      } else if (isAssignedParameter(def)) node.assignedParameter = true;
       if (isRestParameterDef(def)) node.restParameter = true;
       if (isFreeSymbol(op)) node.free = true;
       else if (isScalarBinderVariable(op)) node.scalarBinder = true;

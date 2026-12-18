@@ -593,6 +593,10 @@ export type OperandStructure =
        * generic value, its type is simply not known yet: the handlers that
        * ask whether an operand may hold a list read it. */
       local?: boolean;
+      /** Present (`true`) beside `local` when the statement that gives the
+       * local its value has fixed its type. No use infers the type of such a
+       * local, so one typed `unknown` can hold a list. */
+      settledLocal?: true;
       /** Present (`true`) when the symbol is a parameter of a function
        * literal, with no type annotation, that the body of the literal
        * assigns. Its type is `unknown`, and the assignment can give it a

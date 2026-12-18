@@ -1567,12 +1567,24 @@ export function topTypeBesideAbsence(
  * `any` when `g` is declared `(unknown) -> list`), and holds `[1, 2]` at
  * `x = [1, 2]`.
  *
- * A local typed `unknown` alone is not one: it has no value yet, and the
+ * `settled` is true when the statement that gives the local its value has
+ * fixed its type (`_fixedInitializationType`). No use infers the type of such
+ * a local, so a local typed `unknown` can hold any value: with
+ * `let t = f(x)`, where `f(x)` is typed `unknown`, `t` can hold `[1, 2, 3]`.
+ * A local typed `unknown` that is not settled has no value yet, and the
  * arithmetic around it infers its type, as for a free variable.
  */
-export function blockLocalTypeMayHoldList(t: Readonly<Type>): boolean {
+export function blockLocalTypeMayHoldList(
+  t: Readonly<Type>,
+  settled: boolean
+): boolean {
   const r = resolveTypeAlias(t);
-  return r === 'any' || r === 'value' || topTypeBesideAbsence(r) !== undefined;
+  return (
+    r === 'any' ||
+    r === 'value' ||
+    (settled && r === 'unknown') ||
+    topTypeBesideAbsence(r) !== undefined
+  );
 }
 
 /**
@@ -1584,11 +1596,19 @@ export function blockLocalTypeMayHoldList(t: Readonly<Type>): boolean {
  * type `unknown`.
  */
 export function localStructureMayHoldList(
-  node: { kind: string; local?: boolean; assignedParameter?: true } | undefined,
+  node:
+    | {
+        kind: string;
+        local?: boolean;
+        settledLocal?: true;
+        assignedParameter?: true;
+      }
+    | undefined,
   t: Readonly<Type>
 ): boolean {
   if (node?.kind !== 'symbol') return false;
-  if (node.local === true) return blockLocalTypeMayHoldList(t);
+  if (node.local === true)
+    return blockLocalTypeMayHoldList(t, node.settledLocal === true);
   return node.assignedParameter === true && resolveTypeAlias(t) === 'unknown';
 }
 

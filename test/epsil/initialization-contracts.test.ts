@@ -21,8 +21,68 @@ describe('initialization contract semantic controls', () => {
     ['let x=1; do {let x=2; x}; x', 1],
     ['let a="x"+1; 5', 5],
   ])('%s', async (source, expected) => {
-    expect(executeEpsil(new ComputeEngine(), source).value.json).toEqual(expected);
-    expect((await executeEpsilAsync(new ComputeEngine(), source)).value.json).toEqual(expected);
+    expect(executeEpsil(new ComputeEngine(), source).value.json).toEqual(
+      expected
+    );
+    expect(
+      (await executeEpsilAsync(new ComputeEngine(), source)).value.json
+    ).toEqual(expected);
+  });
+});
+
+describe('CE-3348: an operator over a local whose initializer has no known type', () => {
+  const OUTCOME = `type outcome = converged(x: any, n: integer) | gaveUp(why: string, x: any)
+sol(o: outcome) = match o { converged(x, _) => x; gaveUp(_, x) => x }
+let tr = sol(converged([1, 2, 3], 3))
+`;
+
+  test('the absolute value of a list that a function returns can be indexed', async () => {
+    const source = `${OUTCOME}let e = abs(tr - 1)
+e[2]`;
+    for (const execute of [executeEpsil, executeEpsilAsync]) {
+      const r = await execute(new ComputeEngine(), source);
+      expect(r.diagnostics).toEqual([]);
+      expect(r.value.json).toBe(1);
+    }
+  });
+
+  const CASES: [string, unknown][] = [
+    ['const e = abs(tr - 1)\ne[2]', 1],
+    ['let a = tr - 1\nlet e = abs(a)\ne[2]', 1],
+    ['let (e, n) = (abs(tr - 1), 2)\ne[n]', 1],
+    ['let e = tr^2\nfirst(e)', 1],
+    ['let e = tr < 2\ne[2]', 'False'],
+    ['let e = abs(tr - 1)\ne = [5, 6]\ne[2]', 6],
+    ['let e = abs(tr - 1)\ne[2] = 7\ne', ['List', 0, 7, 2]],
+    ['let e = abs(tr - 1)\nlet z: list<number> = e\nz[2]', 1],
+    ['let e = abs(tr - 1)\n[v + 1 for v in e]', ['List', 1, 2, 3]],
+    ['let e = abs(tr - 1)\n[...e, 9]', ['List', 0, 1, 2, 9]],
+    ['let e = abs(tr - 1)\nmap(x => x + 1, e)', ['List', 1, 2, 3]],
+    ['let e = abs(tr - 1)\nfilter(e, x => x > 0)', ['List', 1, 2]],
+  ];
+
+  test.each(CASES)('in a program: %s', (tail, expected) => {
+    const r = executeEpsil(new ComputeEngine(), OUTCOME + tail);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.json).toEqual(expected);
+  });
+
+  test.each(CASES)('in a function: %s', (tail, expected) => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `function f(c) { let tr = c[1]\n${tail}\n}\nf([[1, 2, 3]])`
+    );
+    expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(r.value.json).toEqual(expected);
+  });
+
+  test('the same locals hold numbers when the initializer gives a number', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `function f(c) { let a = c[1]\nlet b = 2 * a\nlet s = 0\nwhile s < b { s = s + a }\ns }\nf([3, 4])`
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.json).toBe(6);
   });
 });
 
@@ -41,42 +101,77 @@ describe('fixed initialization type contracts', () => {
     ['let x:unknown; x=1; x', 'x', 'unknown'],
     ['let xs:list<unknown>=[]; xs=[1,2]; xs', 'xs', 'list<unknown>'],
     ['let f=(x)=>x+1; f=(x)=>"a"; f=(x)=>x+2; f', 'f', 'function'],
-  ])('%s retains its prepared type across execution', (source, name, expected) => {
-    const ce = new ComputeEngine();
-    const ast = ce.box(resolveLibraryNames(parseEpsil(source)[0]!, source, ce));
-    const before = ce.symbol(name).type.toString();
-    ast.evaluate();
-    const evaluated = ce.symbol(name).type.toString();
-    ast.N();
-    expect({ before, evaluated, numeric: ce.symbol(name).type.toString() }).toEqual({before: expected, evaluated: expected, numeric: expected});
-  });
+  ])(
+    '%s retains its prepared type across execution',
+    (source, name, expected) => {
+      const ce = new ComputeEngine();
+      const ast = ce.box(
+        resolveLibraryNames(parseEpsil(source)[0]!, source, ce)
+      );
+      const before = ce.symbol(name).type.toString();
+      ast.evaluate();
+      const evaluated = ce.symbol(name).type.toString();
+      ast.N();
+      expect({
+        before,
+        evaluated,
+        numeric: ce.symbol(name).type.toString(),
+      }).toEqual({ before: expected, evaluated: expected, numeric: expected });
+    }
+  );
 
   test.each([
-    ['let x; x', ['Error', ['ErrorCode', "'read-before-initialization'", "'x'"]]],
-    ['let x=1; let f=()=>do {x=x+1; x}; [f(),x]', ['List',2,2]],
-    ['let p=(1,2); p=(3.5,4); p', ['Tuple',3.5,4]],
+    [
+      'let x; x',
+      ['Error', ['ErrorCode', "'read-before-initialization'", "'x'"]],
+    ],
+    ['let x=1; let f=()=>do {x=x+1; x}; [f(),x]', ['List', 2, 2]],
+    ['let p=(1,2); p=(3.5,4); p', ['Tuple', 3.5, 4]],
     ['let f=(x)=>x+1; f=7; f(1)', 2],
   ])('%s preserves value behavior', (source, expected) => {
-    expect(executeEpsil(new ComputeEngine(), source).value.json).toEqual(expected);
+    expect(executeEpsil(new ComputeEngine(), source).value.json).toEqual(
+      expected
+    );
   });
 });
 
 describe('initialization boundaries', () => {
   test.each([
     ['let x:real; x=1; x', 1],
-    ['let x; if false {x=1}; x', ['Error', ['ErrorCode', "'read-before-initialization'", "'x'"]]],
-    ['let x; let f=()=>x; let before=f(); x=1; before', ['Error', ['ErrorCode', "'read-before-initialization'", "'x'"]]],
+    [
+      'let x; if false {x=1}; x',
+      ['Error', ['ErrorCode', "'read-before-initialization'", "'x'"]],
+    ],
+    [
+      'let x; let f=()=>x; let before=f(); x=1; before',
+      ['Error', ['ErrorCode', "'read-before-initialization'", "'x'"]],
+    ],
     ['let x; x=1; let f=()=>x; f()', 1],
     ['let f=(x,k=2)=>x+k; f(3)', 5],
     ['let f=(x,k=2)=>x+k; f(k:4,x:3)', 7],
-    ['let f; if false {f=(x)=>x+1}; f(2)', ['Error', ['ErrorCode', "'read-before-initialization'", "'f'"]]],
+    [
+      'let f; if false {f=(x)=>x+1}; f(2)',
+      ['Error', ['ErrorCode', "'read-before-initialization'", "'f'"]],
+    ],
     ['let f; if true {f=(x)=>x+1}; f(2)', 3],
-    ['let r; r=[[1,2],[3,4]][7]; r=[5,6]; r', ['List',5,6]],
+    ['let r; r=[[1,2],[3,4]][7]; r=[5,6]; r', ['List', 5, 6]],
     ['let f=(x,y)=>x+y; let g=f(2); g(3)', 5],
-    ['let f=(x:integer)=>x+1; f(1.5)', ['Error', ['ErrorCode', "'incompatible-type'", "'integer'", "'1.5'"], 1.5, ['ErrorTrace', ['ErrorFrame', "'f'", 1]]]],
+    [
+      'let f=(x:integer)=>x+1; f(1.5)',
+      [
+        'Error',
+        ['ErrorCode', "'incompatible-type'", "'integer'", "'1.5'"],
+        1.5,
+        ['ErrorTrace', ['ErrorFrame', "'f'", 1]],
+      ],
+    ],
   ])('%s', async (source, expected) => {
-    expect(executeEpsil(new ComputeEngine(), source).value.json).toEqual(expected);
-    expect((await executeEpsilAsync(new ComputeEngine(), source)).value.json).toEqual(expected);
+    expect(executeEpsil(new ComputeEngine(), source).value.json).toEqual(
+      expected
+    );
+    expect(
+      (await executeEpsilAsync(new ComputeEngine(), source)).value.json
+    ).toEqual(expected);
   });
 
   test('a typed empty slot keeps its annotation', () => {
@@ -90,14 +185,18 @@ describe('initialization boundaries', () => {
 
   test('fixed types also apply to Block activations', () => {
     const ce = new ComputeEngine();
-    const e = ce.box(['Block', ['Declare', 'x', "'unknown'", 1], ['Assign', 'x', 2.5], 'x']);
+    const e = ce.box([
+      'Block',
+      ['Declare', 'x', "'unknown'", 1],
+      ['Assign', 'x', 2.5],
+      'x',
+    ]);
     expect(e.type.toString()).toBe('number');
     expect(e.evaluate().json).toBe(2.5);
     expect(e.N().json).toBe(2.5);
     expect(e.type.toString()).toBe('number');
   });
 });
-
 
 describe('compilation reads initialization contracts', () => {
   test.each([
@@ -110,28 +209,42 @@ describe('compilation reads initialization contracts', () => {
     const ce = new ComputeEngine();
     const e = ce.box(resolveLibraryNames(parseEpsil(source)[0]!, source, ce));
     let result: ReturnType<typeof compile> | undefined;
-    try { result = compile(e, {to: 'javascript', fallback: false}); } catch { /* A refusal may throw with fallback disabled. */ }
+    try {
+      result = compile(e, { to: 'javascript', fallback: false });
+    } catch {
+      /* A refusal may throw with fallback disabled. */
+    }
     if (expected === undefined) {
       expect(result?.success ?? false).toBe(false);
-      expect(compile(e, {to: 'javascript'}).success).toBe(false);
-    }
-    else if (result?.success) expect(result.run!({})).toEqual(expected);
+      expect(compile(e, { to: 'javascript' }).success).toBe(false);
+    } else if (result?.success) expect(result.run!({})).toEqual(expected);
   });
 });
 
-
 test('a constant callable reports its refused write once', () => {
-  const result = executeEpsil(new ComputeEngine(), 'const k=(n)=>n+1; k=(s)=>s; k(1)');
+  const result = executeEpsil(
+    new ComputeEngine(),
+    'const k=(n)=>n+1; k=(s)=>s; k(1)'
+  );
   expect(result.value.json).toBe(2);
-  expect(result.diagnostics.map((d) => d.message[0])).toEqual(['static-type-error']);
+  expect(result.diagnostics.map((d) => d.message[0])).toEqual([
+    'static-type-error',
+  ]);
 });
-
 
 describe('deferred initialization does not follow runtime calls', () => {
   test.each([
-    ['function init() scope {x="a";x}; let x; let y=init(); x=1; y', 'y', "'a'"],
+    [
+      'function init() scope {x="a";x}; let x; let y=init(); x=1; y',
+      'y',
+      "'a'",
+    ],
     ['function init() scope {x="a";x}; let x; x=init(); x', 'x', "'a'"],
-    ['function init() scope {x="a";x}; let x; x=[init()]; x', 'x', ['List', "'a'"]],
+    [
+      'function init() scope {x="a";x}; let x; x=[init()]; x',
+      'x',
+      ['List', "'a'"],
+    ],
   ])('%s', async (source, resultName, expected) => {
     const ce = new ComputeEngine();
     const e = ce.box(resolveLibraryNames(parseEpsil(source)[0]!, source, ce));
@@ -139,7 +252,9 @@ describe('deferred initialization does not follow runtime calls', () => {
     expect(e.evaluate().json).toEqual(expected);
     expect(ce.symbol('x').type.toString()).toBe('unknown');
     expect(ce.symbol(resultName).evaluate().json).toEqual(expected);
-    expect((await executeEpsilAsync(new ComputeEngine(), source)).value.json).toEqual(expected);
+    expect(
+      (await executeEpsilAsync(new ComputeEngine(), source)).value.json
+    ).toEqual(expected);
   });
 
   test.each([
@@ -154,50 +269,77 @@ describe('deferred initialization does not follow runtime calls', () => {
   });
 });
 
-
 test('a deferred slot keeps its initialized state under a value shield', () => {
   const ce = new ComputeEngine();
-  const value = ce.box(['Block', ['Declare', 'x'], ['Assign', 'x', 1],
-    ['HoldValues', ['Add', 'x', 1], 'x']]);
+  const value = ce.box([
+    'Block',
+    ['Declare', 'x'],
+    ['Assign', 'x', 1],
+    ['HoldValues', ['Add', 'x', 1], 'x'],
+  ]);
   expect(value.evaluate().toString()).toBe('x + 1');
-  const callable = ce.box(['Block', ['Declare', 'f'], ['Assign', 'f', ['Function', 1]],
-    ['HoldValues', ['f'], 'f']]);
+  const callable = ce.box([
+    'Block',
+    ['Declare', 'f'],
+    ['Assign', 'f', ['Function', 1]],
+    ['HoldValues', ['f'], 'f'],
+  ]);
   expect(callable.evaluate().toString()).toBe('f()');
 });
-
 
 test('a partial application of a list does not acquire a scalar callable contract', () => {
   // `x` binds the list whole: the value is one function of `y`.
   const ce = new ComputeEngine();
-  const value = ce.box(['Block',
-    ['Declare', 'fs', "'unknown'", ['Apply', ['Function', ['Add','x','y'],'x','y'], ['List',1,2]]],
-    'fs']);
+  const value = ce.box([
+    'Block',
+    [
+      'Declare',
+      'fs',
+      "'unknown'",
+      ['Apply', ['Function', ['Add', 'x', 'y'], 'x', 'y'], ['List', 1, 2]],
+    ],
+    'fs',
+  ]);
   const fn = value.evaluate();
   expect(fn.operator).toBe('Function');
-  expect(ce.function('Apply', [fn, ce.number(3)]).evaluate().json).toEqual(['List', 4, 5]);
+  expect(ce.function('Apply', [fn, ce.number(3)]).evaluate().json).toEqual([
+    'List',
+    4,
+    5,
+  ]);
 });
-
 
 describe('written bare parameters keep an unknown contract', () => {
   test.each([
-    [['Add','x',1], ['Assign','x',['List',1,2]], 'x'],
-    [['Assign','x',['List',1,2]], ['Add','x',1], 'x'],
-  ])('list writes do not inherit a numeric use requirement: %j', (...statements) => {
-    const ce = new ComputeEngine();
-    const fn = ce.box(['Function', ['Block', ...statements], 'x']);
-    const type = fn.type.type;
-    expect(typeof type).toBe('object');
-    if (typeof type === 'object' && type.kind === 'signature') {
-      expect(type.args?.[0].type).toBe('unknown');
-      expect(type.result).toBe('unknown');
+    [['Add', 'x', 1], ['Assign', 'x', ['List', 1, 2]], 'x'],
+    [['Assign', 'x', ['List', 1, 2]], ['Add', 'x', 1], 'x'],
+  ])(
+    'list writes do not inherit a numeric use requirement: %j',
+    (...statements) => {
+      const ce = new ComputeEngine();
+      const fn = ce.box(['Function', ['Block', ...statements], 'x']);
+      const type = fn.type.type;
+      expect(typeof type).toBe('object');
+      if (typeof type === 'object' && type.kind === 'signature') {
+        expect(type.args?.[0].type).toBe('unknown');
+        expect(type.result).toBe('unknown');
+      }
+      expect(ce.function('Apply', [fn, ce.number(3)]).evaluate().json).toEqual([
+        'List',
+        1,
+        2,
+      ]);
+      expect(compile(fn, { to: 'javascript' }).success).toBe(false);
     }
-    expect(ce.function('Apply', [fn, ce.number(3)]).evaluate().json).toEqual(['List',1,2]);
-    expect(compile(fn, {to:'javascript'}).success).toBe(false);
-  });
+  );
 
   test('a numeric write still executes without a numeric parameter claim', () => {
     const ce = new ComputeEngine();
-    const fn = ce.box(['Function', ['Block', ['Add','x',1], ['Assign','x',2], 'x'], 'x']);
+    const fn = ce.box([
+      'Function',
+      ['Block', ['Add', 'x', 1], ['Assign', 'x', 2], 'x'],
+      'x',
+    ]);
     expect(ce.function('Apply', [fn, ce.number(3)]).evaluate().json).toBe(2);
     expect(fn.type.toString()).toContain('unknown');
   });
@@ -240,11 +382,9 @@ describe.each([
     const ce = new ComputeEngine();
     const result = await execute(
       ce,
-      [
-        'let h: (number) random -> number = x => 2x',
-        replacement,
-        'h(3)',
-      ].join('\n')
+      ['let h: (number) random -> number = x => 2x', replacement, 'h(3)'].join(
+        '\n'
+      )
     );
     expect(result.diagnostics).toEqual([]);
     expect(result.value.re).toBeGreaterThanOrEqual(3);
@@ -305,7 +445,10 @@ describe('matrix initialization and forward calls', () => {
   test('a typed but uninitialized matrix still produces a runtime error', async () => {
     for (const execute of [executeEpsil, executeEpsilAsync]) {
       const ce = new ComputeEngine();
-      const { value } = await execute(ce, 'do { let A: matrix; determinant(A) }');
+      const { value } = await execute(
+        ce,
+        'do { let A: matrix; determinant(A) }'
+      );
       if (!isFunction(value, 'Error')) throw new Error('Expected an Error');
       expect(value.op1.json).toEqual([
         'ErrorCode',

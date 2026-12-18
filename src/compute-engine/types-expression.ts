@@ -395,7 +395,9 @@ type OperandFactsMirror = {
 type OperandStructureMirror =
   /** `local`: the symbol is a block-local binding a `Block` hoisted for a
    * `let` or a block-introducing assignment, still waiting for the statement
-   * that gives it a value. Present only when true. `assignedParameter`: the
+   * that gives it a value. Present only when true. `settledLocal`: that
+   * statement has fixed the type of the local, so no use infers it. Present
+   * only when true, beside `local`. `assignedParameter`: the
    * symbol is a parameter of a function literal, with no type annotation,
    * that the body of the literal assigns. Present only when true.
    * `restParameter`: the symbol is a rest parameter (`...rest`) of a
@@ -412,6 +414,7 @@ type OperandStructureMirror =
       system?: boolean;
       inferred?: boolean;
       local?: boolean;
+      settledLocal?: true;
       assignedParameter?: true;
       restParameter?: true;
       free?: true;

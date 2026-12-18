@@ -4428,7 +4428,10 @@ export function isTopTypedBlockLocal(expr: Expression): boolean {
   const def = expr.valueDefinition;
   if (def === undefined) return false;
   if (def._blockLocal === true)
-    return blockLocalTypeMayHoldList(expr.type.type);
+    return blockLocalTypeMayHoldList(
+      expr.type.type,
+      def._fixedInitializationType === true
+    );
   return (
     isAssignedParameter(def) && resolveTypeAlias(expr.type.type) === 'unknown'
   );

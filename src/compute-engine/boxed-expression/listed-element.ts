@@ -16,7 +16,7 @@ import {
 } from '../collection-utils.js';
 import {
   isAbstractCollectionTypeOf,
-  isKindOpenOperandType,
+  sourceValueDecidesKind,
 } from './broadcast-lift-type.js';
 import { hasAsyncOnlyApplication } from './async-only-descendants.js';
 import {
@@ -391,8 +391,7 @@ function canHoldFilter(
   if (seen.has(x)) return false;
   seen.add(x);
   const visit = (e: Expression | undefined): boolean =>
-    e !== undefined &&
-    inLazyViewContext(e, () => canHoldFilter(e, seen));
+    e !== undefined && inLazyViewContext(e, () => canHoldFilter(e, seen));
   if (isDictionary(x)) return x.values.some(visit);
   if (!isFunction(x) && !isSymbol(x)) return false;
   if ((isSymbol(x) ? x.symbol : x.operator) === 'Filter') return true;
@@ -1133,7 +1132,7 @@ export function producesSet(expr: Expression): boolean {
   if (producesKeyed(expr)) return false;
   return collectionSourceOperands(expr).some(
     (op) =>
-      isKindOpenOperandType(op.type.type) &&
+      sourceValueDecidesKind(op) &&
       op.isCollection &&
       op.isEnumerableCollection !== false &&
       op.isIndexedCollection === false
@@ -1172,8 +1171,7 @@ function producesKeyedAt(expr: Expression, depth: number): boolean {
   if (!isFunction(expr, 'Join') && !isFunction(expr, 'Append')) return false;
   if (!isAbstractCollectionTypeOf(expr.type.type)) return false;
   return collectionSourceOperands(expr).some(
-    (op) =>
-      isKindOpenOperandType(op.type.type) && holdsKeyedValue(op, depth + 1)
+    (op) => sourceValueDecidesKind(op) && holdsKeyedValue(op, depth + 1)
   );
 }
 

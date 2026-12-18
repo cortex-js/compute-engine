@@ -169,6 +169,7 @@ import {
   holdsIntegerValuedFloat,
   isAbstractCollectionTypeOf,
   isKindOpenOperandType,
+  sourceValueDecidesKind,
   skipBroadcastForVectorOpsOnViews,
   type BroadcastOperandView,
   broadcastableOf,
@@ -8184,8 +8185,14 @@ export class BoxedFunction
     // decide the kind either: a static type does not read the value of a
     // variable, so `Map(f, fs)` with `fs` an untyped variable that holds a
     // list is typed `unknown`, and it materializes as the list.
+    //
+    // Neither does a type with a scalar arm, which a kind-preserving operator
+    // repeats from its source: `Filter(u, p)` with `u: number | list<number>`
+    // has the type of `u`, and it is a list when `u` holds one.
     return (
-      isKindOpenOperandType(this.type.type) &&
+      (isKindOpenOperandType(this.type.type) ||
+        (isCollectionSourceOperator(this._operator) &&
+          !this.type.matches(COLLECTION_SHAPE_TYPE))) &&
       abstractSourcesHoldIndexedValues(this)
     );
   }
@@ -15685,7 +15692,7 @@ function collectionKindDecided(x: Expression, depth: number): boolean {
   if (!isFunction(x)) return false;
   let found = false;
   for (const op of collectionSourceOperands(x)) {
-    if (!isKindOpenOperandType(op.type.type)) continue;
+    if (!sourceValueDecidesKind(op)) continue;
     if (!collectionKindDecided(op, depth + 1)) return false;
     found = true;
   }
@@ -28899,9 +28906,10 @@ function isAbstractCollectionType(type: BoxedType): boolean {
 /**
  * Whether the SOURCES of `expr` hold indexed collection values now. A source
  * is an operand whose own static type is an abstract collection
- * (`isAbstractCollectionType`), or a type that says nothing (`unknown`,
- * `any`, `value`, see `isKindOpenOperandType`): those operands are what left
- * the kind of the node undecided. An operand with a concrete type does not
+ * (`isAbstractCollectionType`), a type that says nothing (`unknown`, `any`,
+ * `value`), or a type with a scalar arm (`number | list<number>`), see
+ * `sourceValueDecidesKind`: those operands are what left the kind of the
+ * node undecided. An operand with a concrete type does not
  * decide anything here, because the node's static type already accounts for
  * it.
  *
@@ -28919,7 +28927,7 @@ function isAbstractCollectionType(type: BoxedType): boolean {
 function abstractSourcesHoldIndexedValues(expr: BoxedFunction): boolean {
   let found = false;
   for (const op of collectionSourceOperands(expr)) {
-    if (!isKindOpenOperandType(op.type.type)) continue;
+    if (!sourceValueDecidesKind(op)) continue;
     if (op.isIndexedCollection !== true) return false;
     found = true;
   }
