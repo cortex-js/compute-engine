@@ -11,7 +11,7 @@ date: Last Modified
 ---
 # Epsil Standard Library
 
-The 766 functions and constants of the standard library, by category.
+The 776 functions and constants of the standard library, by category.
 Each row gives a name, its signature (for a function) or its kind and type
 (for a constant or variable), and the first sentence of its description —
 the same description `epsil doc <name>` prints in full and the editor
@@ -35,7 +35,7 @@ To search the library by concept rather than by name, use
 - [Calculus](#calculus) — 24 definitions · [full reference](/epsil/reference/calculus/)
 - [Polynomials](#polynomials) — 24 definitions · [full reference](/epsil/reference/polynomials/)
 - [Combinatorics](#combinatorics) — 12 definitions · [full reference](/epsil/reference/combinatorics/)
-- [Number theory](#number-theory) — 70 definitions · [full reference](/epsil/reference/number-theory/)
+- [Number theory](#number-theory) — 80 definitions · [full reference](/epsil/reference/number-theory/)
 - [Special functions](#special-functions) — 27 definitions · [full reference](/epsil/reference/special-functions/)
 - [Linear algebra](#linear-algebra) — 49 definitions · [full reference](/epsil/reference/linear-algebra/)
 - [Statistics](#statistics) — 43 definitions · [full reference](/epsil/reference/statistics/)
@@ -701,6 +701,16 @@ The [Number theory reference](/epsil/reference/number-theory/) has the full desc
 | `algebraicNumberNorm` | `AlgebraicNumberNorm` | `(broadcastable<number>) -> number` | The norm of a over ℚ in the field ℚ(a): (−1)ᵈ times its minimal polynomial’s constant term over its leading one. |
 | `algebraicNumberTrace` | `AlgebraicNumberTrace` | `(broadcastable<number>) -> number` | The trace of a over ℚ in the field ℚ(a): minus its minimal polynomial’s second coefficient over its leading one. |
 | `bernoulliB` | `BernoulliB` | `(broadcastable<integer>) -> rational` | Return the nth Bernoulli number Bₙ as an exact rational, using the convention B₁ = -1/2. |
+| `bitAnd` | `BitAnd` | `(broadcastable<integer>, broadcastable<integer>+) -> integer` | Return the bitwise AND of two or more integers: a bit of the result is 1 when that bit is 1 in every integer. |
+| `bitGet` | `BitGet` | `(n: broadcastable<integer>, k: broadcastable<integer>) -> integer<0..1>` | Return the bit `k` of the integer `n`, 0 or 1: the coefficient of `2^k` in the binary form of `n`. |
+| `bitLength` | `BitLength` | `(broadcastable<integer>) -> integer<0..>` | Return the number of bits of the integer `n`: the smallest `b ≥ 0` with `n < 2^b`, so 0 for 0. |
+| `bitNot` | `BitNot` | `(broadcastable<integer>) -> integer` | Return the bitwise NOT of an integer `n`: each bit of its two’s complement is inverted, which gives `-n - 1`. |
+| `bitOr` | `BitOr` | `(broadcastable<integer>, broadcastable<integer>+) -> integer` | Return the bitwise OR of two or more integers: a bit of the result is 1 when that bit is 1 in at least one integer. |
+| `bitRotateLeft` | `BitRotateLeft` | `(n: broadcastable<integer>, k: broadcastable<integer>, width: integer) -> integer<0..>` | Return the `width` bits of the integer `n` rotated `k` places to the left: a bit that leaves the word on the left enters it on the right. |
+| `bitRotateRight` | `BitRotateRight` | `(n: broadcastable<integer>, k: broadcastable<integer>, width: integer) -> integer<0..>` | Return the `width` bits of the integer `n` rotated `k` places to the right: a bit that leaves the word on the right enters it on the left. |
+| `bitShiftLeft` | `BitShiftLeft` | `(n: broadcastable<integer>, k: broadcastable<integer>) -> integer` | Return the integer `n` shifted `k` bits to the left: `n · 2^k`. |
+| `bitShiftRight` | `BitShiftRight` | `(n: broadcastable<integer>, k: broadcastable<integer>) -> integer` | Return the integer `n` shifted `k` bits to the right: `n / 2^k` rounded toward negative infinity, so that a negative `n` stays negative (`bitShiftRight(-5, 1)` is -3). |
+| `bitXor` | `BitXor` | `(broadcastable<integer>, broadcastable<integer>+) -> integer` | Return the bitwise exclusive OR of two or more integers: a bit of the result is 1 when that bit is 1 in an odd number of the integers. |
 | `carmichaelLambda` | `CarmichaelLambda` | `(broadcastable<integer>) -> integer` | Return the Carmichael function λ(n) (the reduced totient): the smallest positive integer `m` such that `a^m ≡ 1 (mod n)` for every `a` coprime to `n`. |
 | `catalanNumber` | `CatalanNumber` | `(broadcastable<real>) -> number` | Return the nth Catalan number `C(n) = (2n)! / ((n+1)! · n!)`: 1, 1, 2, 5, 14, 42, … Defined for `n ≥ 0`. |
 | `chineseRemainder` | `ChineseRemainder` | `(residues: collection<integer>, moduli: collection<integer>, lower: integer?) -> integer` | Solve a system of simultaneous congruences: return the smallest non-negative integer `x` such that `x ≡ residues[i] (mod moduli[i])` for every `i`. |

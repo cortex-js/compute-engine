@@ -1,4 +1,4 @@
-## [Unreleased]
+## 0.225.0 _2026-12-17_
 
 ### Behavior Changes
 
