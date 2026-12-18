@@ -233,3 +233,10 @@ after the other. The areas, by the files they change most:
 Two sessions in one area wait for each other at the box lock and the staging
 queue, and their changes to `compilation/ir/` and `boxed-expression/`
 conflict.
+
+`scripts/roadmap-batch.mjs` finds the areas of an issue from the source files
+that its body names, and runs alone an issue that names none. A directory of
+`src/` that the table does not list (`document-preparation/`, `polynomial/`)
+counts there as an area of its own. An issue whose cause is not known gets a
+`## Likely source files` section that names the files where the fix is
+expected.
