@@ -8660,7 +8660,10 @@ function callbackResultTypeD(
  *   not be typed, `u ↦ Q` with `Q` undeclared), other than the identity
  *   `x ↦ x`, whose elements are the source's;
  * - it is a symbol declared with a signature whose result is `unknown`
- *   (`(unknown) -> unknown`).
+ *   (`(unknown) -> unknown`);
+ * - it is a parameter of a function literal, or a `let` local of a block,
+ *   whose type is `unknown` or `any`;
+ * - it is an application whose type is `unknown` or `any` (`fs[1]`).
  * The elements of the mapped collection are then not known, and they are
  * not the elements of the source: `Map(u ↦ Q, M)` over a `list<real>` was
  * typed `list<real>`. A symbol with no definition is not such a callback:
@@ -8677,7 +8680,14 @@ function callbackHasUnknownResult(
   const s = op.structureOf?.();
   if (s?.kind === 'function-literal')
     return functionResult(op.type) === 'unknown' && !isIdentityLiteral(s);
-  if (s?.kind !== 'symbol' || s.lookupByName === false) return false;
+  const isTop = (t: Type | undefined) => t === 'unknown' || t === 'any';
+  if (s?.kind === 'application') return isTop(op.type);
+  if (s?.kind !== 'symbol') return false;
+  // These facts come from the binding of the symbol itself, so they hold
+  // also where the name finds another binding (`lookupByName`).
+  if ((s.parameter === true || s.local === true) && isTop(op.type))
+    return true;
+  if (s.lookupByName === false) return false;
   const declared = engine.lookupDefinition(s.name)?.value?.type?.type;
   return (
     known(declared) ||
@@ -17855,7 +17865,22 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         resultType && resultType !== 'unknown' && resultType !== 'any'
           ? resultType
           : undefined;
-      const result = orderedScanType(ops[0].type, known);
+      // As for `Map`, the elements are not typed as those of the source when
+      // the reducer is a declared symbol, or an application, with no known
+      // result. A function literal keeps the source type: `(a, b) ↦ b`
+      // returns the elements of the source.
+      const opaque =
+        known === undefined &&
+        ops[1]?.structureOf?.()?.kind !== 'function-literal' &&
+        callbackHasUnknownResult(ops[1], engine);
+      const result = opaque
+        ? resultTypeByArm(ops[0].type, (arm) =>
+            orderedScanType(
+              arm,
+              armMayHoldAbsentElement(arm) ? MISSING_OR_UNKNOWN : 'unknown'
+            )
+          )
+        : orderedScanType(ops[0].type, known);
       return BoxedType.forResult(
         ops[1] !== undefined &&
           resultMayBeNothing(ops[1], engine, true, resultType)

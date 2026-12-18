@@ -41,6 +41,7 @@ import {
   functionLiteralBody,
   functionLiteralParameterName,
   functionLiteralParameterType,
+  isFunctionLiteralParameter,
   isRestParameter,
   isRestParameterDef,
   optionalParameterDefault,
@@ -472,6 +473,7 @@ function structureOfExpression(
         node.local = true;
         if (def._fixedInitializationType === true) node.settledLocal = true;
       } else if (isAssignedParameter(def)) node.assignedParameter = true;
+      if (isFunctionLiteralParameter(def)) node.parameter = true;
       if (isRestParameterDef(def)) node.restParameter = true;
       if (isFreeSymbol(op)) node.free = true;
       else if (isScalarBinderVariable(op)) node.scalarBinder = true;

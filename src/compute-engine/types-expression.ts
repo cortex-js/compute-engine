@@ -400,6 +400,8 @@ type OperandStructureMirror =
    * only when true, beside `local`. `assignedParameter`: the
    * symbol is a parameter of a function literal, with no type annotation,
    * that the body of the literal assigns. Present only when true.
+   * `parameter`: the symbol is a parameter of a function literal. Present
+   * only when true.
    * `restParameter`: the symbol is a rest parameter (`...rest`) of a
    * function literal, a finite `List`. Present only when true. `free`: the symbol is free (no
    * value, not a constant, not a wildcard, not a function-literal
@@ -416,6 +418,7 @@ type OperandStructureMirror =
       local?: boolean;
       settledLocal?: true;
       assignedParameter?: true;
+      parameter?: true;
       restParameter?: true;
       free?: true;
       captured?: true;

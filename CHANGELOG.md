@@ -84,6 +84,20 @@
 
 ### Resolved Issues
 
+- **The elements of `map(f, xs)` and `scan(xs, f)` no longer have the type of the
+  elements of `xs` when `f` is a function parameter with no declared type**
+  (CE-3350). With `function order(f, xs: list<list<number>>) { let v = map(f,
+  xs); sort(1..2, (i, j) => v[i] < v[j]) }`, the call
+  `order(p => p[1], [[3, 1], [4, 2]])` gave an `incompatible-type` error for
+  the comparator, because the numbers in `v` were typed as lists; it is now
+  `[1, 2]`. The type of these elements is now `unknown`. The same holds for a
+  local variable that holds a function, for a function read from a parameter
+  (`map(fs[1], xs)`), and for `scan` with a function declared with no known
+  result. A `scan` of a string with such a function gives a list of its
+  results, not a string: with `(a, b) => b`, `"abc"` gives `["a", "b", "c"]`,
+  as it does when the function is written in the call. One case is not fixed:
+  the pipe form `xs |> map(f)`.
+
 - **An element of the result of an operator can be read when the operand is a
   variable whose type is not known** (CE-3348). With
   `function f(c) { let t = c[1]; let e = abs(t - 1); e[2] }`, the call
