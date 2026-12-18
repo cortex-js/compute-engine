@@ -40,6 +40,12 @@
 
 ### Resolved Issues
 
+- **Epsil: a call of a function whose definition was refused no longer gives the
+  warning "Unknown function"** (CE-3271). With `let n = 0` and
+  `function swap1() { n := n + 1 }`, which needs the `scope` effect, the call
+  `swap1()` gave the warning "Unknown function `swap1`. Did you mean `swap`?".
+  Now the program gives only the error of the definition.
+
 - **A sum with a product of two square roots stays exact when the product has no
   single root with a radicand up to 10⁶** (CE-3378). `√1009·√1013 + 1`
   evaluated to `1 + 1010.998…` and now evaluates to `1 + √1009·√1013`, as the

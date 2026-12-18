@@ -208,6 +208,60 @@ f(2)`).diagnostics
     expect(run('for i in rnage(1, 3) { i }', host).diagnostics).toEqual([]);
   });
 
+  // CE-3271: a function that is refused has no definition, so its calls stay
+  // inert. The error of the definition is the only diagnostic.
+  describe('a call of a function whose definition was refused', () => {
+    const codes = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).diagnostics.map((d) => [
+        d.severity,
+        d.message[0],
+        d.message[3],
+      ]);
+    const refused = [['error', 'runtime-error', 'scope-not-declared']];
+
+    test('the program of the issue', () => {
+      const source = `let n = 0
+function swap1() {
+  n := n + 1
+}
+swap1()
+n
+`;
+      expect(run(source).value).toBe(0);
+      expect(codes(source)).toEqual(refused);
+    });
+
+    test.each([
+      ['an equation', 'let n = 0\nswap1(x) = do { n := n + x }\nswap1(1)'],
+      [
+        'an exported function',
+        'let n = 0\nexport function swap1() { n := n + 1 }\nswap1()',
+      ],
+      [
+        'a call in a function before the definition',
+        'let n = 0\nfunction g() { swap1() }\nfunction swap1() { n := n + 1 }\ng()',
+      ],
+      ['a print-like name', 'let n = 0\nfunction puts(x) { n := x }\nputs(1)'],
+    ])('%s', (_name, source) => {
+      expect(codes(source)).toEqual(refused);
+    });
+
+    test('another unknown call is still reported', () => {
+      expect(
+        run(
+          'let n = 0\nfunction swap1() { n := n + 1 }\nswap1() + rnage(1)'
+        ).diagnostics.slice(1)
+      ).toEqual([['unknown-function', 'rnage', 'Range']]);
+    });
+
+    test('a local function called outside its body is still reported', () => {
+      expect(
+        run('function f() { function rnage(x) { x }; rnage(1) }\nrnage(2)')
+          .diagnostics
+      ).toEqual([['unknown-function', 'rnage', 'Range']]);
+    });
+  });
+
   test('a second run of the program on the same engine reports again', () => {
     // Boxing `rnage(1, 3)` declares `rnage` as a function with no value. That
     // declaration does not stop the warning in a later program.
