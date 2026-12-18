@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+### New Features
+
+- **JavaScript can compile calls that pass a list of named tuples or records
+  to a parameter declared with the same element type.** For example, a call
+  that builds a list of edges with `[Edge(u, v, 1) for (u, v) in pairs]`
+  and passes it to `edges: list<Edge>` previously declined. It now compiles
+  even when `pairs: list` receives integer pairs, preserving both integers.
+
+- **JavaScript can compile more direct calls to local helpers.** A helper
+  can initialize a local value on each call or use a nested predicate
+  such as `v => v <= t` to count observations below a threshold.
+
 ## 0.227.0 _2026-12-18_
 
 ### New Features

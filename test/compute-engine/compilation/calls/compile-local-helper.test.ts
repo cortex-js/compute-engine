@@ -242,3 +242,61 @@ test('Gauss–Legendre uses the current integer parameter in the local derivativ
     }
   }
 });
+
+describe('Bindings inside a local helper', () => {
+  function application(file: string, name: string) {
+    const source = readFileSync(`test/epsil/applications/${file}.epsil`, 'utf8');
+    const start = source.indexOf(`function ${name}(`);
+    return program(source.slice(start, source.indexOf('\n}', start) + 2));
+  }
+
+  test('the empirical CDF predicate binds its own observation', () => {
+    const ce = application('statistics', 'ks2');
+    const wrapper = ce.box([
+      'Function',
+      ['ks2', 'arg_1', 'arg_2'],
+      ['Typed', 'arg_1', "'list<real>'"],
+      ['Typed', 'arg_2', "'list<real>'"],
+    ]);
+    for (const constantFold of [true, false]) {
+      const js = compile(wrapper, { ...options, constantFold });
+      expect(js.freeSymbols).toEqual([]);
+      for (const [xs, ys] of [
+        [[5.1, 4.9, 6.2, 5.8, 6, 5.5, 5.3, 6.1, 4.7, 5.9],
+         [6.3, 5.9, 6.8, 7.1, 6.5, 6, 6.9, 7.3, 6.6, 6.2, 7, 6.4]],
+        [[1], [1]],
+        [[-1, -1, 3], [0, 3]],
+        [[2, 1], [3, 4, 5]],
+      ]) {
+        const call = ce.box(['ks2', ['List', ...xs], ['List', ...ys]]);
+        // Compare integer counts on a common denominator, including ties.
+        const below = (a: number[], t: number) => a.filter((v) => v <= t).length;
+        const gap = Math.max(...[...xs, ...ys].map((t) =>
+          Math.abs(below(xs, t) * ys.length - below(ys, t) * xs.length)
+        )) / (xs.length * ys.length);
+        expect(call.evaluate().re).toBeCloseTo(gap, 14);
+        expect(js.run!(xs, ys)).toBeCloseTo(gap, 14);
+        expect(compile(call, { ...options, constantFold }).run!()).toBeCloseTo(gap, 14);
+      }
+    }
+  });
+
+  test('each endpoint gets its own slope estimate', () => {
+    const ce = application('interpolation-quadrature', 'pchipSlopes');
+    const call = ce.box([
+      'pchipSlopes', ['Range', 0, 5], ['List', 0, 0, 1, 4, 4, 5],
+    ]);
+    const expected = [0, 0, 1.5, 0, 0, 1.5];
+    expect([...call.evaluate().each()].map((x) => x.re)).toEqual(expected);
+    for (const constantFold of [true, false])
+      expect(compile(call, { ...options, constantFold }).run!()).toEqual(expected);
+  });
+
+  test.each([
+    'let f=x=>{let y=random(); x+y}; f(1)',
+    'let f=x=>{let y=x; y=3; y}; f(1)',
+    'let a=2; let f=x=>count([1,2], v=>v<a); a=3; f(1)',
+  ])('rejects effects or mutable captures in %s', (body) => {
+    expect(() => compile(example(body), options)).toThrow(/function|argument/);
+  });
+});

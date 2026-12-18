@@ -4425,6 +4425,12 @@ local must be written only at its declaration. For example, with
 `[shift(k) for k in 1..3]` gives `[6, 7, 8]` at n = 4. Arguments see the
 caller's bindings. The body sees the bindings at the declaration.
 
+Inside the helper, a sequence of simple local declarations with pure
+initializers can precede a pure result. Each initializer sees the earlier
+bindings. A nested literal such as the predicate in `count(s, v => v <= t)`
+introduces its own plain parameters only within its body. The capture
+rules still apply to `t` if it comes from outside the helper.
+
 When a function joins comprehensions that call local helpers, the
 inferred result can be `list<unknown>`. JavaScript can return numeric
 rows if lowering proves their element types. This does not prove that
@@ -5143,7 +5149,18 @@ with `At` (also at a run-time index), a loop over it (a `Comprehension`, a
 `Map`, a `Filter`), `Length`, the list operations that move elements
 (`First`, `Last`, `Take`, `Drop`, `Rest`, `Reverse`, `Join`), a parameter
 of no stated type or of type `any` (bound whole), the result of a user
-function or of the entry, and a field of a record (`{a -> figs(n)}`). A call `area(figs)` of
+function or of the entry, and a field of a record (`{a -> figs(n)}`).
+
+A parameter declared `list<P>` also binds the list whole when the lowered
+elements carry the identity of that same named tuple or record declaration.
+This rule covers a single list axis without a declared length and a
+non-generic declaration. The static argument type must also agree when
+known. A host input declared `list<P>` still declines. For a parameter
+declared simply `list` that receives numeric tuples, JavaScript specializes
+the body by tuple width and numeric lane. Destructuring integer pairs
+therefore preserves both integer endpoints.
+
+A call `area(figs)` of
 `function area(f: broadcastable<Fig>)` maps over the list, as the
 interpreter does. At `function area(f: Fig)` the parameter is strict (P2 of
 the parameter-binding model): the interpreter's value is

@@ -5192,8 +5192,18 @@ tuple, the discharges of `absent()`.
   (`listProves()` of `declared-type.ts`: each field a scalar whose lane proves
   the element type, any field for `list`) and the static type of the argument,
   when it has one, is within the declared type: Tycho's `label` passes
-  `[x, y, text]` to `figureOf(kind: string, geom: list)`. A `Tuple` of mixed
-  lanes has the same IR type, so one held at `any` is admitted where the
+  `[x, y, text]` to `figureOf(kind: string, geom: list)`.
+
+  On JavaScript, `heldOf()` also accepts a one-dimensional list of records
+  at a parameter declared `list<P>` without a fixed length. The elements
+  must carry the exact `recordKey(P)` of the non-generic named tuple or
+  record declaration, and the static argument type must agree when known.
+  For a parameter declared `list` that takes a list of numeric points,
+  `laneKey()` includes both the point width and the numeric lane. The body
+  keeps the argument's lane, so unpacking integer pairs yields integers.
+
+  A `Tuple` of mixed lanes has the same IR type as a mixed `List` literal,
+  so one held at `any` is admitted where the
   interpreter gives `incompatible-type`; that error is one the static type does
   not show, and the value is unspecified. A result of such a type takes the
   record of its body, and a flat list of numbers, booleans or strings whose lane

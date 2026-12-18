@@ -9041,12 +9041,19 @@ function lowerOnce(
       !literal.isValid ||
       literal.type.type === 'error' ||
       functionLiteralReturnMarker(literal) !== undefined ||
-      !literal.op1.isPure ||
-      !literal.ops.slice(1).every((p) => isSymbol(p) && p.valueDefinition) ||
-      !readsOnlyAllowedNames(
+      !literal.ops.slice(1).every((p) => isSymbol(p) && p.valueDefinition)
+    )
+      return false;
+    const body = literal.op1;
+    const bindings = new Set(literal.ops.slice(1).map((p) => p.valueDefinition!));
+    // A declaration writes its own local. Check the initializer before
+    // admitting that binding, and never treat the target as a read.
+    const allowed = (expr: Expression) =>
+      expr.isPure &&
+      readsOnlyAllowedNames(
         ce,
-        literal.op1,
-        new Set(literal.ops.slice(1).map((p) => p.valueDefinition!)),
+        expr,
+        bindings,
         (x) => {
           const d = scope.bindings.get(x.symbol);
           const binding = frame.names.get(x.symbol);
@@ -9074,10 +9081,36 @@ function lowerOnce(
             return false;
           captures.set(x.symbol, binding);
           return true;
-        }
-      )
-    )
-      return false;
+        },
+        true
+      );
+    if (isFunction(body, 'Block') && body.localScope && !body.isPure) {
+      for (const stmt of body.ops.slice(0, -1)) {
+        if (
+          !isFunction(stmt, 'Declare') ||
+          !isLibrary(stmt) ||
+          !isSymbol(stmt.op1) ||
+          stmt.nops !== 2 ||
+          !isDictionary(stmt.op2) ||
+          stmt.op2.keys.length !== 1
+        )
+          return false;
+        const key = stmt.op1.symbol;
+        const local = body.localScope.bindings.get(key);
+        const init = stmt.op2.get('value');
+        if (
+          !local ||
+          !('value' in local) ||
+          !local.value._blockLocal ||
+          !blockLocalWrittenOnce(key, body.localScope) ||
+          !init ||
+          !allowed(init)
+        )
+          return false;
+        bindings.add(local.value);
+      }
+      if (!body.nops || !allowed(body.ops[body.nops - 1])) return false;
+    } else if (!allowed(body)) return false;
     const calls = new Set<Fn>();
     const seen = new Set<Expression>();
     const direct = (x: Expression): boolean => {

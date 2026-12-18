@@ -1765,6 +1765,18 @@ export function functionLowering(
           (cx.tuples.get(v!) === 0 || whole)
             ? `${cx.tuples.get(v!) === 0 ? 'p' : 'w'}${String(s.shape[0])}${s.lane === 'string' ? 's' : ''}`
             : '';
+        // A declared list binds points whole. Their width and numeric lane
+        // determine the types of the components in the function body.
+        const points =
+          javascript &&
+          'listType' in p &&
+          p.listType !== undefined &&
+          'point' in p &&
+          p.point !== undefined &&
+          s?.shape.length === 2 &&
+          cx.tuples.get(v!) === 1
+            ? `[${s.lane}:${s.shape[1]}]`
+            : '';
         // A list or a tuple, in a lowering that tracks the `Listed` of its
         // values: one function per `Listed` of the argument, so that a call
         // with a `List` literal and a call with a lazy collection each call
@@ -1782,6 +1794,7 @@ export function functionLowering(
               ? 'l'
               : 'r') +
           point +
+          points +
           listed +
           cells
         );
@@ -1946,9 +1959,26 @@ export function functionLowering(
     // and, where the argument has a static type, that type too (CE-1921).
     if ('listType' in p && p.listType !== undefined) {
       const s = op?.type.type;
+      const list = p.listType;
+      const item =
+        typeof list === 'object' &&
+        list.kind === 'list' &&
+        list.dimensions === undefined
+          ? list.elements
+          : undefined;
+      // The element must come from the same declaration. Equal field
+      // names alone cannot prove a nominal type.
+      const nominal =
+        javascript &&
+        t.shape.length === 1 &&
+        !cx.tuples.has(v) &&
+        typeof item === 'object' &&
+        item.kind === 'reference' &&
+        (tupleBody(item) !== undefined || isDeclaredRecordType(item)) &&
+        t.nominal === recordKey(item);
       return t.lane === 'record' &&
-        listProves(t, cx.tuples.has(v), p.listType) &&
-        (s === undefined || isUntyped(s) || isSubtype(s, p.listType))
+        (nominal || listProves(t, cx.tuples.has(v), list)) &&
+        (s === undefined || isUntyped(s) || isSubtype(s, list))
         ? t
         : undefined;
     }
@@ -2694,7 +2724,10 @@ export function functionLowering(
         (t.lane === 'real' || t.lane === 'integer')
       )
         return {
-          lane: p.lane,
+          lane:
+            javascript && 'listType' in p && p.listType !== undefined
+              ? t.lane
+              : p.lane,
           shape: [
             cx.runtimeLengths || typeof t.shape[0] !== 'number'
               ? 'run-time'
