@@ -16,8 +16,6 @@ remove the plan. Git history is the detailed execution archive.
 
 The current working set is intentionally small:
 
-- [quotation and evaluation](2026-12-16-quotation-and-evaluation.md)
-  for structural comparison, symbolic formulas and stored expressions
 - solver/product work: Diophantine porting assessment, `Series`, statistics,
   and the remaining conditional-value adopters;
 - semantic decisions: nested-block capture, tuple/point semantics, central

@@ -96,7 +96,7 @@ describe('EPSIL PARSING DIRECTIVES', () => {
       allowHostPragmas: true,
     });
     expect(diags).toHaveLength(0);
-    expect(stringValue(operand(value, 1))).toBe(process.env['HOME']);
+    expect(stringValue(operand(value, 1))).toBe(process.env['HOME'] ?? '');
   });
   test('Warning directive', () => {
     // `#warning` no longer writes to the console; it evaluates to its

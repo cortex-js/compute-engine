@@ -1,6 +1,6 @@
 # Internal Architecture Status
 
-Last updated: 2026-08-19.
+Last updated: 2026-12-17.
 
 This report records the internal and architectural history that remains useful
 after an implementation initiative is complete. It is not a user-facing
@@ -25,6 +25,16 @@ current system.
   narrative documentation.
 
 ## Architecture initiatives
+
+### Quotation and operand evaluation
+
+In December 2026 the engine adopted a shared quotation walk for execution,
+reference analysis and effects. Comparison, replacement and symbolic
+binders now distinguish literal syntax from explicit value requests.
+Storage preserves constructed syntax and captures active reads in deferred
+quotations. Numerical callbacks retain their stored-formula lookup.
+See the [operand model](OPERAND-EVALUATION-MODEL.md) and
+[scoping model](SCOPING-MODEL.md#quotation-storage).
 
 ### Engine modularization and dependency direction — complete
 

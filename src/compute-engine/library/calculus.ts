@@ -559,11 +559,10 @@ function rebindIntegralResult(
 function formulaValueOf(
   ce: ComputeEngine,
   s: Expression & { symbol: string },
-  variables: readonly string[],
-  read: FormulaRead = { visiting: new Map(), cycleAt: Infinity }
+  read: FormulaRead
 ): Expression | undefined {
   const name = s.symbol;
-  if (variables.length === 0 || variables.includes(name)) return undefined;
+  if (name === read.variable) return undefined;
   const reached = read.visiting.get(name);
   if (reached !== undefined) {
     read.cycleAt = Math.min(read.cycleAt, reached);
@@ -571,7 +570,7 @@ function formulaValueOf(
   }
   const param = parameterActivationValue(ce, s);
   if (param !== undefined)
-    return variables.some((n) => parameterValueVariesWith(ce, param, n))
+    return parameterValueVariesWith(ce, param, read.variable)
       ? param
       : undefined;
   // A bare-symbol integrand is held unbound. It is bound only when its name
@@ -585,17 +584,16 @@ function formulaValueOf(
   const depth = read.visiting.size;
   read.visiting.set(name, depth);
   try {
-    const result = withFormulaValues(ce, value, variables, read);
+    const result = withFormulaValues(ce, value, read);
     // The value reached this symbol, or a symbol whose value is being read
     // inside this one: this symbol is part of the cycle.
     if (read.cycleAt <= depth) {
       if (read.cycleAt === depth) read.cycleAt = Infinity;
       return undefined;
     }
-    // A value that calls a function whose body reads a variable is a formula
-    // too: with `g := a ↦ a·x²` and `G := g(2)`, `∫_0^1 G dx` is `2/3`.
-    const called = namesReadByCalledFunctions(result);
-    return variables.some((n) => result.has(n) || called.has(n))
+    // A called function can read the callback variable indirectly.
+    return result.has(read.variable) ||
+      namesReadByCalledFunctions(result).has(read.variable)
       ? result
       : undefined;
   } finally {
@@ -606,13 +604,48 @@ function formulaValueOf(
 /** The symbols whose values `formulaValueOf` is reading, each with its depth
  * in the read, and the smallest depth that a value reached again
  * (`Infinity` when none did). */
-type FormulaRead = { visiting: Map<string, number>; cycleAt: number };
+type FormulaRead = {
+  variable: string;
+  visiting: Map<string, number>;
+  cycleAt: number;
+};
+
+/** Only numerical callbacks read stored formulas. The capture check and
+ * the subsequent rewrite must see the same value for each occurrence. */
+function withFormulaValues(
+  ce: ComputeEngine,
+  expr: Expression,
+  read: FormulaRead
+): Expression {
+  const values = new Map<Expression, Expression | undefined>();
+  return rewriteFormula(expr, (s) => {
+    if (!values.has(s)) values.set(s, formulaValueOf(ce, s, read));
+    return values.get(s);
+  });
+}
+
+/** Symbolic calculus resolves a callable parameter only in call position.
+ * Integration also reduces literal applications before retrying the integral. */
+function withParameterCalls(
+  ce: ComputeEngine,
+  expr: Expression,
+  replaced: Set<string>,
+  evaluate = false
+): Expression {
+  return rewriteFormula(
+    expr,
+    () => undefined,
+    (app, args, shadowed) => {
+      const call = callOfFunctionParameter(ce, app, args, shadowed, replaced);
+      if (!evaluate) return call;
+      return call?.evaluate() ?? appliedFunctionLiteral(ce, app, args);
+    },
+    (app) => functionParameterValue(ce, app)
+  );
+}
 
 /**
- * The operators whose variable is a variable of the formula that a symbol
- * of their operand holds (`docs/SCOPING-MODEL.md`, "The variable of a
- * formula"). A name of the formula that one of them binds denotes its
- * variable, so `withFormulaValues` does not rename it.
+ * Calculus binders that keep their variable names during capture avoidance.
  */
 const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
   'D',
@@ -625,24 +658,9 @@ const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * `expr` with each free symbol whose value is a formula in one of
- * `variables` replaced by that value (`formulaValueOf`). `visitApplication`
- * is the hook of `rewriteWithBinders` for the calls of `expr`, and
- * `callValueAt` gives the function value that it applies in place of the
- * operator of a call (`functionParameterValue`), which the rename below
- * reads as it reads the value of a symbol.
- *
- * A binder of `expr` other than a calculus operator (`FORMULA_OPERATORS`)
- * does not capture a free name of a value: the index of a `Sum`, the
- * parameter of a `Function` literal of a call and the local of a `Block`
- * that has the name are renamed first (`renameBinderCapturingValues`). With
- * `G := sin(x)`, the integrand `Sum(G, Limits(x, 1, 3))` of an integral
- * over `x` becomes `Sum(sin(x), Limits(x_1, 1, 3))`, which is `3sin(x)`;
- * without the rename it was `sin(1) + sin(2) + sin(3)`. A calculus operator
- * and its `Function` literal keep their names, and so does `expr` when it
- * is the literal of the operator that reads it: in
- * `Integrate(x · NIntegrate(x ↦ G, 0, 1), Limits(x, 0, 1))` the `x` of `G`
- * is the parameter of the inner literal.
+ * Avoid capture when inserting stored formulas or applying closures.
+ * With `G := sin(x)`, a sum over x in a numerical callback becomes
+ * `Sum(sin(x), Limits(x_1, 1, 3))`. The callback keeps its parameter x.
  *
  * A literal that is the first operand of a calculus operator keeps its
  * names (`addFormulaLiterals`). The walk rewrites a node once for each set
@@ -654,11 +672,9 @@ const FORMULA_OPERATORS: ReadonlySet<string> = new Set([
  * the call is renamed. The literals are read before the walk, because the
  * hook `visitApplication` of the walk can evaluate a call.
  */
-function withFormulaValues(
-  ce: ComputeEngine,
+function rewriteFormula(
   expr: Expression,
-  variables: readonly string[],
-  read: FormulaRead | null = { visiting: new Map(), cycleAt: Infinity },
+  valueAt: (s: Expression & { symbol: string }) => Expression | undefined,
   visitApplication?: (
     app: Expression,
     ops: ReadonlyArray<Expression>,
@@ -666,16 +682,6 @@ function withFormulaValues(
   ) => Expression | undefined,
   callValueAt?: (app: Expression) => Expression | undefined
 ): Expression {
-  // The value of each occurrence is read once: the rename reads it before
-  // the rewrite does.
-  const values = new Map<Expression, Expression | undefined>();
-  const valueAt = (s: Expression & { symbol: string }) => {
-    // A symbolic formula still needs capture avoidance for applied
-    // closures, but never substitutes a symbol's assigned formula.
-    if (read === null) return undefined;
-    if (!values.has(s)) values.set(s, formulaValueOf(ce, s, variables, read));
-    return values.get(s);
-  };
   // The literals of the calculus operators of `root` and of the renamed
   // binders.
   let literals = new Set<Expression>();
@@ -802,26 +808,41 @@ function isFormulaOperator(
 }
 
 /**
- * `f`, the function literal of `Limit`, `NLimit`, `ND` or `NIntegrate`,
- * with each free symbol of its body whose value is a formula in its
- * parameter replaced by that value (`withFormulaValues`): with
- * `G := sin(x)`, `x ↦ G` becomes `x ↦ sin(x)`, whose `x` is the parameter.
- * `f` itself when it is not a literal of one parameter, or when its body
- * reads no such symbol.
- *
- * The body is read lifted out of the `Block` of the literal
- * (`liftIntegrand`): the scope of that `Block` binds the names of the body,
- * which would hide them from the read.
+ * Read a stored formula once at evaluation. With G := sin(x), both G
+ * and `x => G` supply `x => sin(x)`. Lift the body out of its Block so its
+ * local bindings do not hide names during the read.
  */
-function literalWithFormulaValues(
+function numericalCallback(
   ce: ComputeEngine,
-  f: Expression
-): Expression {
+  f: Expression,
+  operator: 'ND' | 'NIntegrate' | 'NLimit'
+): Expression | undefined {
+  if (isSymbol(f)) {
+    const value = loneSymbolFormula(ce, f.symbol);
+    // ND promises a scalar for a stored formula, even though an explicit
+    // function can return a point or a list.
+    if (
+      value !== undefined &&
+      operator === 'ND' &&
+      !isSymbol(value) &&
+      derivativeValueShape(value.type.type) !== 'scalar'
+    )
+      return undefined;
+    const literal =
+      value === undefined ? undefined : loneFormulaLiteral(ce, value);
+    if (literal) f = literal;
+    else if (operator === 'NIntegrate')
+      f = constantLiteralOfNumberSymbol(ce, f) ?? f;
+  }
   if (!isFunction(f, 'Function') || f.nops !== 2) return f;
   const varName = sym(f.op2);
   if (varName === undefined) return f;
   const lifted = liftIntegrand(f);
-  const body = withFormulaValues(ce, lifted, [varName]);
+  const body = withFormulaValues(ce, lifted, {
+    variable: varName,
+    visiting: new Map(),
+    cycleAt: Infinity,
+  });
   return body === lifted ? f : ce.function('Function', [body, f.op2]);
 }
 
@@ -7277,7 +7298,8 @@ function limitOperandNamesFunction(ce: ComputeEngine, f: Expression): boolean {
  * with anonymous slots (`_`) keep that result too, because they name their
  * own parameters. A bare function name keeps its callable meaning.
  * For Limit a lone scalar can be the variable itself. Numerical callbacks
- * may instead read a stored formula at evaluation (`loneFormulaLiteral()`). A parenthesized sequence of several expressions
+ * may read a stored formula at evaluation (`numericalCallback()`).
+ * A parenthesized sequence of several expressions
  * (`(a; b)`, which becomes a `Block`) also keeps it.
  */
 function canonicalImplicitLimitFunction(
@@ -7360,24 +7382,12 @@ function canonicalImplicitLimitFunction(
 }
 
 /**
- * The function literal of the formula that the lone symbol `f` holds, when
- * `f` is the first operand of the implicit form of `NLimit`, `ND`
- * or `NIntegrate` (`loneSymbolFormula()`): with `G := sin(x)`, `NLimit(G, 0)`
- * is the limit of `x ↦ sin(x)`. The variable is chosen from the symbols of
- * the value, as for a formula written in place
- * (`canonicalImplicitLimitFunction()`). `undefined` when `f` is not a symbol
- * that holds a formula.
- *
- * The value is read at evaluation, not at boxing, so the order of boxing and
- * assignment does not change the result.
+ * Infer the parameter of a stored formula as for a formula written in place.
  */
 function loneFormulaLiteral(
   ce: ComputeEngine,
-  f: Expression
+  value: Expression
 ): Expression | undefined {
-  if (!isSymbol(f)) return undefined;
-  const value = loneSymbolFormula(ce, f.symbol);
-  if (value === undefined) return undefined;
   // A formula that is a symbol (`G := x`) is its own variable:
   // `canonicalImplicitLimitFunction()` keeps a bare symbol as the name of a
   // function, so the literal `x ↦ x` is made here.
@@ -8531,12 +8541,7 @@ volumes
               // A function in call position still denotes its callable.
               // A free symbol in the formula denotes the written variable.
               const replaced = new Set<string>();
-              f = withFormulaValues(
-                ce, f, diffVars, null,
-                (app, args, shadowed) =>
-                  callOfFunctionParameter(ce, app, args, shadowed, replaced),
-                (app) => functionParameterValue(ce, app)
-              );
+              f = withParameterCalls(ce, f, replaced);
               // The derivative rules follow ordinary calls. A stored
               // formula, protocol member or point variable in a called
               // body needs the same expansion and capture test as a limit.
@@ -8658,7 +8663,7 @@ volumes
         const x = checkOperandType(engine, ops[1]?.canonical, 'number');
         return engine._fn('ND', [fn, x]);
       },
-      evaluate: ([body, x], { engine }) => {
+      evaluate: ([input, x], { engine }) => {
         // The same stencil as `Apply(Derivative(f), x).N()` and as the
         // compiled `_SYS.nd`, component by component for a point- or
         // list-valued function (`stencilDerivativeAt`).
@@ -8674,27 +8679,8 @@ volumes
         // unevaluated: the stencil would run its effect at every sample. So
         // does an operator that takes no number (`Length`): its compiled
         // call throws for a number argument.
-        // A symbol that holds a formula in the variable is read: with
-        // `G := sin(x)`, `ND(x ↦ G, 1)` is `cos(1)`
-        // (`literalWithFormulaValues`). A lone symbol that holds a formula is
-        // read as its value: with `G := sin(x)`, `ND(G, 1)` is `cos(1)`
-        // (`loneFormulaLiteral`). Only a formula whose type is a number, or a
-        // bare variable (`G := x`), is read: the type of `ND(G, 1)` is
-        // `number`, so a point or a list (`G := (cos(t), sin(t))`) stays
-        // unevaluated.
-        if (isSymbol(body)) {
-          const value = loneSymbolFormula(engine, body.symbol);
-          if (
-            value !== undefined &&
-            !isSymbol(value) &&
-            derivativeValueShape(value.type.type) !== 'scalar'
-          )
-            return undefined;
-        }
-        body = literalWithFormulaValues(
-          engine,
-          loneFormulaLiteral(engine, body) ?? body
-        );
+        const body = numericalCallback(engine, input, 'ND');
+        if (!body) return undefined;
         const lit = resolveDerivativeFunctionLiteral(body);
         if (lit !== undefined)
           return stencilDerivativeAt(engine, lit, xValue, 1);
@@ -9437,13 +9423,7 @@ volumes
         {
           const lifted = liftedHere();
           const replaced = new Set<string>();
-          const applied = withFormulaValues(
-            ce, lifted, [], null,
-            (app, args, shadowed) =>
-              callOfFunctionParameter(ce, app, args, shadowed, replaced)
-                ?.evaluate() ?? appliedFunctionLiteral(ce, app, args),
-            (app) => functionParameterValue(ce, app)
-          );
+          const applied = withParameterCalls(ce, lifted, replaced, true);
           if (applied !== lifted)
             return rebindIntegralResult(
               ce,
@@ -11086,7 +11066,7 @@ volumes
           checkOperandType(engine, upper, 'number'),
         ]);
       },
-      evaluate: ([f, a, b], { engine, expression }) => {
+      evaluate: ([input, a, b], { engine, expression }) => {
         // A call whose head was declared as a data symbol after the call was
         // boxed: the integral is the `expected-function` error that the same
         // expression boxed after the declaration gives, not `NaN`
@@ -11094,19 +11074,8 @@ volumes
         const refused = dataSymbolCallError(engine, expression);
         if (refused !== undefined) return refused;
 
-        // A symbol that holds a formula in the variable is read: with
-        // `G := sin(x)`, `NIntegrate(x ↦ G, 0, 1)` is `1 − cos(1)`
-        // (`literalWithFormulaValues`). A lone symbol that holds a formula is
-        // read as its value: `NIntegrate(G, 0, 1)` is `1 − cos(1)` too
-        // (`loneFormulaLiteral`). A lone symbol that holds a number is the
-        // body of a constant function: with `c := 5`, `NIntegrate(c, 0, 2)`
-        // is 10 (`constantLiteralOfNumberSymbol`).
-        f = literalWithFormulaValues(
-          engine,
-          loneFormulaLiteral(engine, f) ??
-            constantLiteralOfNumberSymbol(engine, f) ??
-            f
-        );
+        const f = numericalCallback(engine, input, 'NIntegrate');
+        if (!f) return undefined;
 
         // Uses compiled JS functions (machine arithmetic). The bounds are
         // evaluated once: their values are passed on to the exact route below
@@ -11580,9 +11549,7 @@ volumes
           isSymbol(x) &&
           !isFunction(f, 'Function')
         ) {
-          // The expression need not contain the variable by syntax: with
-          // `G := sin(x)`, `Limit(G + 0, x, 0)` is the limit as x → 0, and
-          // the evaluate handler reads the value of `G` (`formulaValueOf`).
+          // The explicit variable can be absent from a literal formula.
           // A bare symbol that names a function (`Limit(Sin, a, 1)`) keeps
           // the implicit form: its variable is the parameter of the function,
           // so the symbol in second position is the point. A symbol that
@@ -11815,17 +11782,9 @@ volumes
         const refused = dataSymbolCallError(engine, expression);
         if (refused !== undefined) return refused;
 
-        // Uses compiled JS functions (machine arithmetic). Budgeted for the
-        // same reason as Limit's numeric fallback above. A symbol that holds
-        // a formula in the variable is read, as for `Limit`
-        // (`literalWithFormulaValues`), and so is a lone symbol that holds a
-        // formula (`loneFormulaLiteral`).
-        return numericLimitValue(
-          engine,
-          literalWithFormulaValues(engine, loneFormulaLiteral(engine, f) ?? f),
-          x,
-          dir
-        );
+        const callback = numericalCallback(engine, f, 'NLimit');
+        if (!callback) return undefined;
+        return numericLimitValue(engine, callback, x, dir);
       },
     },
   },
@@ -11931,15 +11890,7 @@ volumes
           // A call of a function parameter applies its value. A symbol in
           // the formula keeps its name, including inside a coefficient.
           const replaced = new Set<string>();
-          const operand = withFormulaValues(
-            ce,
-            reduceHostCalls(f),
-            [x],
-            null,
-            (app, appOps, shadowed) =>
-              callOfFunctionParameter(ce, app, appOps, shadowed, replaced),
-            (app) => functionParameterValue(ce, app)
-          );
+          const operand = withParameterCalls(ce, reduceHostCalls(f), replaced);
           // Inject the limit resolver: series.ts cannot import symbolicLimit
           // (limit.ts imports its laurentData — the 7c pole wiring), so the
           // ±∞ coefficient limits are resolved through this parameter.
