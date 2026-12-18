@@ -32,6 +32,7 @@ import {
   isCharacter,
   isDictionary,
   isObjectOrArray,
+  isContinuationOperand,
   isUnorderedSet,
   integerRangeElements,
   isFreeName,
@@ -64,7 +65,7 @@ import {
 import { engineHasKindValues } from './value-kinds.js';
 import { isTransitivelyPure } from './transitive-purity.js';
 import { isMergeable } from './effects-of.js';
-import { sameBoundTypeTexts } from './same-value.js';
+import { isSameValue, sameBoundTypeTexts } from './same-value.js';
 import {
   activationRecordOf,
   functionValueTemplateOf,
@@ -1365,6 +1366,11 @@ function eqImpl(
       // ones are caught by `isSame` above, and differing ones have differing
       // characters.
       if (isString(a) !== isString(b)) return false;
+      // Two set literals: the number of their elements does not decide, since
+      // two elements with different trees can have one value (`{x, 1}` is
+      // `{1}` when `x` is 1).
+      if (isSetLiteral(a) && isSetLiteral(b))
+        return eqSetLiterals(a, b, prover, withinTolerance);
       const ca = a.count;
       const cb = b.count;
       if (ca === undefined || cb === undefined) return undefined;
@@ -4168,9 +4174,11 @@ function equalValues(
 }
 
 /**
- * The value of the canonical operand `x` that `eq()` compares: `x` itself
- * when it has unknowns, its exact evaluation when it is a pure indexed
- * collection, and `x.N()` otherwise.
+ * The value of the canonical operand `x` that `eq()` compares: its exact
+ * evaluation when it is a pure set that evaluates to a set literal (a set
+ * literal with unknowns is not evaluated), `x` itself when it has unknowns,
+ * its exact evaluation when it is a pure indexed collection, and `x.N()`
+ * otherwise.
  *
  * The evaluated collection gives evaluated elements, and the element walk
  * of `eqImpl()` compares them one by one, each by `eq()`. So a collection
@@ -4182,7 +4190,21 @@ function equalValues(
  * indexed collection: see `operandForComparison()`.
  */
 function valueForEquality(x: Expression): Expression {
-  if (x.unknowns.length > 0) return x;
+  // The elements of two set literals are compared one by one too
+  // (`eqSetLiterals()`), also when they have unknowns: `Union({x}, {1})` is
+  // `{x, 1}`, whose number of elements depends on `x`. Another set (an
+  // interval) keeps its `.N()` value.
+  const hasUnknowns = x.unknowns.length > 0;
+  if (
+    (isFunction(x) || isSymbol(x)) &&
+    !(hasUnknowns && isSetLiteral(x)) &&
+    x.type.matches('set<any>') &&
+    x.isPure === true
+  ) {
+    const value = x.evaluate();
+    if (isSetLiteral(value)) return value;
+  }
+  if (hasUnknowns) return x;
   // `isCollection` is false for `Multiply(1/3, [1, 2, 3])`: its type is
   // read instead.
   if (
@@ -4192,6 +4214,101 @@ function valueForEquality(x: Expression): Expression {
   )
     return x.evaluate();
   return x.N();
+}
+
+/** True when `x` is a set written as its elements: not a comprehension, and
+ *  not a progression with an ellipsis (see `isUnorderedSet()`, which is
+ *  false for a set of fewer than two elements). */
+function isSetLiteral(
+  x: Expression
+): x is Expression & { readonly ops: ReadonlyArray<Expression> } {
+  if (!isFunction(x, 'Set')) return false;
+  if (x.nops === 0) return true;
+  if (x.nops === 1) return !isContinuationOperand(x.op1);
+  return isUnorderedSet('Set', x.ops);
+}
+
+/**
+ * Whether two set literals have the same elements: `true` when the value of
+ * each element of one is the value of an element of the other, `false` when
+ * an element is known to differ from every element of the other set, and
+ * `undefined` otherwise (`{x, 1}` and `{2, 1}`).
+ *
+ * An element is compared first with the elements of the other set that have
+ * its hash (`isSameValue()`, as the `eq` handler of `Set` does), and then,
+ * when none is the same, with the others. Two literals (numbers or strings)
+ * that are not the same are two values, so they are not compared again, also
+ * with `withinTolerance`. `NaN` is the same element as `NaN`, in a set, as
+ * it is for the `eq` handler.
+ *
+ * An element that is not pure is not evaluated here, since each pair would
+ * evaluate it again: its pairs are undecided.
+ */
+function eqSetLiterals(
+  a: { readonly ops: ReadonlyArray<Expression> },
+  b: { readonly ops: ReadonlyArray<Expression> },
+  prover: boolean,
+  withinTolerance: boolean
+): boolean | undefined {
+  const isLiteral = (x: Expression): boolean => isNumber(x) || isString(x);
+  // Two draws with one tree are two values (`isMergeable()`)
+  let hasDraw = false;
+  /** The elements of `xs` that are not the same as an element of `ys`. */
+  const notIn = (
+    xs: ReadonlyArray<Expression>,
+    ys: ReadonlyArray<Expression>
+  ): Expression[] => {
+    const byHash = new Map<number, Expression[]>();
+    for (const y of ys) {
+      const bucket = byHash.get(y.hash);
+      if (bucket === undefined) byHash.set(y.hash, [y]);
+      else bucket.push(y);
+    }
+    return xs.filter((x) => {
+      const same = byHash.get(x.hash)?.find((y) => isSameValue(x, y));
+      if (same === undefined) return true;
+      if (!isMergeable(x) || !isMergeable(same)) hasDraw = true;
+      return false;
+    });
+  };
+  const onlyInA = notIn(a.ops, b.ops);
+  const onlyInB = notIn(b.ops, a.ops);
+
+  // A literal of one set that is not in the other must be the value of an
+  // element that is not a literal, and an element has one value: `{x, 1}` and
+  // `{x, 2}` are not equal, since `x` is not both 1 and 2. A draw can have a
+  // different value in each set, so the count does not apply to it.
+  if (!hasDraw) {
+    const literals = [...onlyInA, ...onlyInB].filter(isLiteral).length;
+    const others = [...a.ops, ...onlyInB].filter((x) => !isLiteral(x)).length;
+    if (literals > others) return false;
+  }
+
+  // Once a pair is undecided, only an element that differs from every
+  // element of the other set changes the answer, so the comparison of each
+  // later element stops at its first undecided pair.
+  let undecided = hasDraw;
+  for (const [xs, ys] of [
+    [onlyInA, b.ops],
+    [onlyInB, a.ops],
+  ]) {
+    const nonLiterals = ys.filter((y) => !isLiteral(y));
+    for (const x of xs) {
+      let found: boolean | undefined = false;
+      for (const y of isLiteral(x) ? nonLiterals : ys) {
+        const cmp =
+          x.isPure === true && y.isPure === true
+            ? eqImpl(x, y, prover, withinTolerance)
+            : undefined;
+        if (cmp === false) continue;
+        found = cmp;
+        if (cmp === true || undecided) break;
+      }
+      if (found === false) return false;
+      if (found === undefined) undecided = true;
+    }
+  }
+  return undecided ? undefined : true;
 }
 
 /**

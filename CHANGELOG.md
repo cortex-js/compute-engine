@@ -1,5 +1,22 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **`Equal` of two sets stays unevaluated when a free variable decides it.**
+  `{x, 1} = {y, 1}` and `{x, 1} = {2, 1}` evaluated to `False`, although the
+  sets are equal for some values of `x` and `y`. They now stay as they are, and
+  `isEqual()` gives `undefined`, as for two lists. The answer is still `False`
+  when no value can make the sets equal, as for `{x, 1} = {x, 2}`.
+
+### Resolved Issues
+
+- **`isEqual()` of two sets compares the values of their elements.** An element
+  that was not evaluated made two equal sets different:
+  `ce.parse('\\{\\cos 0, 2\\}').isEqual(ce.parse('\\{1, 2\\}'))` was `false`,
+  and is now `true`. The same applies to a set comprehension over a finite
+  domain, to a symbol with a value, and to two exact constants that are written
+  differently, as in `{ln 6}` and `{ln 2 + ln 3}`.
+
 ## 0.227.0 _2026-12-18_
 
 ### New Features

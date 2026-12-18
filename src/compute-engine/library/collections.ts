@@ -388,6 +388,7 @@ import {
 import {
   isAbsentSymbol,
   isAbsentValue,
+  isContinuationOperand,
   isDictionary,
   isFunction,
   isNaNPointValue,
@@ -14281,7 +14282,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (a.operator !== b.operator)
         return b.type.matches('set<any>') ? undefined : false;
       if (!isFunction(a) || !isFunction(b)) return false;
-      if (a.nops !== b.nops) return false;
+      // Two sets with different trees are two values only when each element
+      // is a number or a string literal. A progression with an ellipsis is
+      // compared by its notation: `{1, 2, …, 5}` is not equal to `{1, 2, 3}`,
+      // nor to another notation of the same numbers. Another element
+      // (`cos(0)`, a symbol, a list) can have the value of an element with
+      // another tree, and two elements of one set can have one value: decline,
+      // and `eq()` in compare.ts compares the values of the elements.
+      const unmatched = (): false | undefined => {
+        const isLiteral = (x: Expression): boolean =>
+          isNumber(x) || isString(x) || isContinuationOperand(x);
+        return a.ops.every(isLiteral) && b.ops.every(isLiteral)
+          ? false
+          : undefined;
+      };
+      if (a.nops !== b.nops) return unmatched();
       // The elements are not indexed: each element of `a` must be the same
       // value as an element of `b` (`isSameValue()`: `isSame`, and two type
       // values of one text name the same types). Two `isSame` elements
@@ -14303,7 +14318,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       let undecided = false;
       for (const x of a.ops) {
         const y = byHash.get(x.hash)?.find((y) => isSameValue(x, y));
-        if (y === undefined) return false;
+        if (y === undefined) return unmatched();
         if (!isMergeable(x) || !isMergeable(y)) undecided = true;
       }
       return undecided ? undefined : true;
