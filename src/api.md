@@ -5250,7 +5250,9 @@ type OperandStructure =
   system: boolean;
   inferred: boolean;
   local: boolean;
+  settledLocal: true;
   assignedParameter: true;
+  parameter: true;
   restParameter: true;
   free: true;
   captured: true;
@@ -5311,7 +5313,9 @@ holding an expression.
   `system`: `boolean`;
   `inferred`: `boolean`;
   `local`: `boolean`;
+  `settledLocal`: `true`;
   `assignedParameter`: `true`;
+  `parameter`: `true`;
   `restParameter`: `true`;
   `free`: `true`;
   `captured`: `true`;
@@ -5365,6 +5369,16 @@ for the statement that gives it a value. Such a local is not a
 generic value, its type is simply not known yet: the handlers that
 ask whether an operand may hold a list read it.
 
+#### OperandStructure.settledLocal?
+
+```ts
+settledLocal?: true;
+```
+
+Present (`true`) beside `local` when the statement that gives the
+local its value has fixed its type. No use infers the type of such a
+local, so one typed `unknown` can hold a list.
+
 #### OperandStructure.assignedParameter?
 
 ```ts
@@ -5376,6 +5390,17 @@ literal, with no type annotation, that the body of the literal
 assigns. Its type is `unknown`, and the assignment can give it a
 list: the handlers that ask whether an operand may hold a list read
 it as they read `local`.
+
+#### OperandStructure.parameter?
+
+```ts
+parameter?: true;
+```
+
+Present (`true`) when the symbol is a parameter of a function
+literal. A parameter of type `unknown` or `any` is declared, but the
+type of its value is not known: the type handler of `Map` reads this
+to tell such a callback from an undeclared symbol.
 
 #### OperandStructure.restParameter?
 
@@ -20558,6 +20583,10 @@ expand-and-simplify proof. A `true` obtained from sampling alone is
 therefore a very strong indication, but not a formal proof
 ([Richardson's theorem](https://en.wikipedia.org/wiki/Richardson%27s_theorem)
 makes a complete decision procedure impossible).
+
+Two expressions that differ only at isolated points where one of them is
+not defined or has a pole are identical: `(x²−1)/(x−1)` and `x+1`, or
+`x/(x+1) + 1/(x+1)` and `1`.
 
 When each free variable is known to be non-negative, by an assumption
 (`ce.assume(ce.parse('x > 0'))`) or by its type (`real<0..>`), the
