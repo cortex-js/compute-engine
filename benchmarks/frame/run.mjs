@@ -1,3 +1,4 @@
+import { fields, snapshots } from './fields.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdtempSync, unlinkSync, rmdirSync } from 'node:fs';
 import { cpus, loadavg, tmpdir } from 'node:os';
@@ -8,16 +9,6 @@ import { compile } from './javascript.mjs';
 const cases = deserialize(readFileSync(process.argv[2]));
 const check = process.argv.includes('--check');
 const smoke = process.argv.includes('--smoke');
-const fields = [
-  ['voronoi-diagram',0,-1,1,-1,1,['T']],
-  ['kelvin-wake',1,-40,0,0,0,[]],
-  ['kelvin-wake',0,-40,4,-14.7,14.7,[]],
-  ['underwater-caustics',0,-3,3,-4,0.6,['T']],
-  ['joukowsky-airfoil',0,-3,3,-1.7,1.7,['a','c_x','c_y']],
-  ['lagrange-points',0,-1.35,1.65,-1.35,1.25,['m_e']],
-  ['exoplanet-transit',5,-5,15,0,0,[]],
-];
-
 // Standalone for the JSC replay of Voronoi, which needs no CE helpers.
 function measure(variants, field, check) {
   const [doc, series, left, right, bottom, top] = field;
@@ -26,13 +17,7 @@ function measure(variants, field, check) {
   const xs = Float64Array.from({length:n}, (_,i) => left+(right-left)*((i%width+0.5)/width));
   const ys = Float64Array.from(xs, (_,i) => bottom+(top-bottom)*((Math.floor(i/width)+0.5)*width/n));
   const out = new Float64Array(n), imag = new Float64Array(n);
-  const frames = [0,2.75,5.54,0.5].map((T,i) => {
-    const a = [0.14,0.01,0.22,-0.04][i], c_x = -0.1, c_y = 0.1;
-    const R = Math.sqrt((1-c_x)**2+c_y**2), m_e = [0.9,1.2,2,0.4][i];
-    return {x:0,y:0,T,k_0:1/[0.8,1,1.1,0.7][i]**2,a,c_x,c_y,R,
-      Gamma:4*Math.PI*R*Math.sin(a+Math.asin(c_y/R)),
-      m_e,b:m_e/(100+m_e),omega:Math.sqrt(100+m_e),c:5,x_1:-5,y_p:0.3*3};
-  });
+  const frames = snapshots();
   const keys = Object.keys(variants);
   const row = {...frames[0]};
   function fill(v) {
@@ -128,8 +113,8 @@ function replay(base, prepared, field, check) {
   const variants = {};
   for (const [k,v] of Object.entries({base,prepared})) {
     const frame = new Float64Array(v.size);
-    const prepare = Function('frame','_',v.setup).bind(null,frame);
-    const evaluate = Function('frame',v.pre+'\nreturn function(_){return ('+v.code+')}')(frame);
+    const prepare = Function('_frame','_',v.setup).bind(null,frame);
+    const evaluate = Function('_frame',v.pre+'\nreturn function(_){return ('+v.code+')}')(frame);
     variants[k]={frame,prepare,evaluate};
   }
   return measure(variants,field,check);
@@ -138,7 +123,7 @@ function jsc(a,b,field) {
   const dir=mkdtempSync(tmpdir()+'/motion-'), file=dir+'/replay.js';
   const pack=v=>({size:v.frame.length,pre:v.pre,code:v.code,setup:v.setup});
   try {
-    writeFileSync(file,measure.toString()+'\n'+replay.toString()+
+    writeFileSync(file,snapshots.toString()+'\n'+measure.toString()+'\n'+replay.toString()+
       '\nprint(JSON.stringify(replay(...'+JSON.stringify([pack(a),pack(b),field,check])+')))');
     return JSON.parse(execFileSync('/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc',[file],{encoding:'utf8'}));
   } finally {unlinkSync(file);rmdirSync(dir)}

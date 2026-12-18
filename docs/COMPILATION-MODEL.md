@@ -2779,7 +2779,8 @@ input (`G: tuple<integer, list<list<integer>>>`, `At(G, 2)`) and a typed
 parameter of `Apply` (`Apply((m: list<list<integer>>) ↦ Length(m), L)`), whose
 argument can also be a list of rank 2 (`[[1, 2], [3, 4]]`, read as its rows;
 #638). It
-is read in five ways: the element `g[i][j]` (`At(At(g, i), j)`), which is
+is read in five ways: the element `g[i][j]` or `g[i, j]` with scalar numeric
+indices (`At(At(g, i), j)` or `At(g, i, j)`), which is
 `NaN` where an index is out of range of the list or of its row; row by row,
 by a reader of a list that reads each row where it reads it (`Map` whose value
 for a row is not a list, `Length`, `Count`, `IsEmpty`, `IndexWhere`, `Fold`,
@@ -2850,6 +2851,19 @@ rows across calls. It does not infer a common width from ragged rows
 or a numeric cell type from a list of pairs. A flat numeric list passed
 whole to an untyped parameter can also initialize a local that is
 reassigned as a list, as in the state vector of an ODE step.
+
+In default JavaScript mode, a `List` literal supplied to a parameter
+declared `list` can also provide rows of integer pairs. At least one
+row must establish the pair layout. Other rows can be empty. The
+compiler uses the tuple mark and the width of every nonempty row.
+Two-element lists in place of pairs, mixed widths and real weights
+do not qualify. The parameter declaration alone proves no such layout.
+
+A function can iterate over the rows or read a row at a variable index.
+For example, the graph application uses `for (v, _) in adj[u]` to read
+each neighbour of vertex `u`. An empty row has length zero. The length
+of an absent row is `NaN`. Returning a dynamically selected row still
+declines. Numeric matrix operations do not acquire a pair cell type.
 
 A list of lists of real or integer numbers that the program makes, whose
 rows have a run-time length, is such a value too, on `javascript` outside the
@@ -2938,10 +2952,17 @@ the interval and the bigint modes decline such an input. With
 `[[14, 32], [32, 77]]`, `Map(r ↦ Sum(r), M)` gives `[6, 15]` and
 `Length(M)` gives 2.
 
-On JavaScript, `Dot` of two real matrices uses the same product and
-inner dimension check as `MatrixMultiply`. With the same `M`,
-`Dot(M, [[1], [0], [2]])` gives `[[7], [16]]`. Lists of points still
-pair their elements. For a matrix and a vector use `MatrixMultiply`.
+On JavaScript, `Dot` of two real matrices or of a real matrix and a
+real vector in either order uses the same product and inner dimension
+check as `MatrixMultiply`. With the same `M`, `Dot(M, [[1], [0], [2]])`
+gives `[[7], [16]]`, `Dot(M, [1, 0, 2])` gives `[7, 16]` and
+`Dot([1, -2], M)` gives `[-7, -8, -9]`. Lists of points still pair
+their elements. A matrix paired with a tuple declines.
+
+`At(M, i, j)` reads one cell of a real matrix with two scalar numeric
+indices. The row and column count from 1 or from the end when negative.
+`At(M, -1, 2)` gives 5. Zero, a noninteger or an index outside either
+axis gives `NaN`. A collection index in a two-index read still declines.
 
 `Transpose`, `ConjugateTranspose`, `MatrixMultiply`, `Trace`, `Rank` and
 `Shape` then compile: `Shape(M)` gives `(2, 3)` (`run()` returns `[2, 3]`)
@@ -3512,6 +3533,18 @@ interpreter's value, and a colour input is such an object of any space
 in a format that is absent or a string literal, is the interpreter's string;
 a list of colours as an input, `ColorToString` of a colour that can be of
 several spaces or of a colour input, and `ColorFromColorspace` decline.
+
+**Frame inputs.** `frameInputs` is an optional array of names. In strict
+JavaScript, a synchronous `broadcast()` of an expression may share pure
+numeric work across a batch when each named input is a scalar number in
+the validated layout. A grid index is varying even though the host gives
+its length as a number. Absent names, varying inputs, unsupported shapes
+and modes, and nested batches all retain ordinary evaluation. A prepared
+call keeps the same iteration budget per cell. A new batch always reads the current numbers.
+An empty hint permits tables indexed only by a bounded loop variable.
+The compiler may decline the optimization without declining compilation.
+It leaves `run()`, stored code, asynchronous and worker evaluation, GLSL
+and interval results unchanged. See the IR README, “Batch preparation”.
 
 With `to: 'glsl'` the compiler takes a scalar
 or a list result of stated length (a point `vec2(cos(t), sin(t))`; a list of
@@ -5872,6 +5905,21 @@ The read checks only the cell it accesses. Reading a symbolic integer
 throws a `TypeError`, whether the cell was symbolic before compilation
 or changed later. An `array<integer>` parameter still declines. A rejected store throws. The engine
 reports each effective change as it does in the interpreter.
+
+In default JavaScript mode, `arrayFrom(repeat(false, n), "boolean")`
+builds a local table of expression cells. The count runs before the
+repeated value, as in a plain `Repeat`. The fill must be a pure scalar
+boolean. An empty table skips it. Reading an absent cell gives
+`undefined` for `Missing`, reading a symbolic boolean throws, and the
+engine checks each store. A named capture or parameter of type
+`array<boolean>` still declines.
+
+A single-clause comprehension can filter on one read of that fresh
+table, as in `[k for k in 2..n if not isComposite[k]]`. The compiler
+checks the enclosing loop and all callers for effects that could change
+the table before the interpreter consumes the list. A later store, even
+through an alias, or a later allocation that could run a host hook
+prevents this optimization. The body still has to be free of effects.
 
 The precision caveat applies even to a copy between cells. With
 `a = arrayFrom([9007199254740993, 0], "integer")`, compiled

@@ -133,6 +133,23 @@ Both reviewers use [REVIEW-CHECKLIST.md](REVIEW-CHECKLIST.md).
   appropriate generator described in BUILD.md.
 - Never update a snapshot marked `@fixme`.
 
+### Waiting for a staging turn
+
+When `stage-helper.mjs prepare` returns `WAIT` because another session is
+ahead, start the queue's waiter as a background command with the same owner
+you used for `prepare`. Keep the turn active and wait for the command's
+completion notification while you finish any independent work.
+
+```sh
+node ~/.claude/scripts/staging-queue.mjs wait "$owner"
+```
+
+The waiter refreshes your entry and exits successfully when it is your turn.
+Run `prepare` again against the current HEAD, review the selected hunks and
+continue staging. If the waiter times out, check queue status and restart it
+if you are still queued. Do not end the turn to ask the user to tell you
+when another session has committed.
+
 ### Checks before staging source changes
 
 The orchestrator validates the combined tree with typecheck, tests for the

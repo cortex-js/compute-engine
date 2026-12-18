@@ -1,5 +1,272 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at 550aa18ff · Graph adjacency lists
+
+The [paired audit](#reproduction-and-exceptions) ran on frozen copies of
+the 26 applications under the box lock. Both sides used the same source
+files. Since the previous audit, upstream edits changed chemistry,
+circuits and control, ODE solvers, optimization and symbolic calculus.
+The baseline once again reached all 734 calls and 56 helpers.
+Of the 734 historical pins, 733 matched. The exception was
+`sparse-matrices/CSR` entry 6,937, now with argument hash
+`99ec9f4ee06ca271d10411341b000bca5d56ddcad40d96329fbb85e694a75b59`.
+The historical ledger is unchanged.
+
+| Application calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 220 | 224 |
+| Closed declines | 514 | 510 |
+| Typed compilations | 110 | 110 |
+| Automatic matches | 201 | 205 |
+| Skipped comparisons | 13 | 13 |
+| Comparison flags | 6 | 6 |
+
+All 790 selected ordinals, hashes, signatures and observed callee sets
+matched across the two runs. Results and logs matched byte for byte,
+with 1,594 passing checks and the known chemistry failure (CE-3226).
+The invocation count of chemistry's `channel` varied from 1,846 to
+1,861 with the same selected result. Starting loads on 18 cores were
+3.1/2.9/3.3 and 3.3/7.5/7.9. All four gains had no free symbols.
+Another 162 matches would cover half the ledger.
+
+### Checking the four graph calls
+
+The 34 rows of the karate club graph contain 156 integer pairs, with
+1 to 17 neighbours per vertex. All four calls previously stopped at
+`adj` with “a scalar where a list is required”. The IR held the
+unequal rows as fields of a positional record. Its fields establish
+the pair layout even though the function declares only `adj: list`.
+The corresponding typed wrappers still decline because a host input
+declared only as `list` establishes neither the row nor the pair type.
+
+The tests extract the original functions and rebuild the undirected
+adjacency lists from the application's edge pairs. With constant
+folding enabled and disabled, the compiled and interpreted values
+matched independent checks.
+
+- `degrees` entry 1 returns the row lengths, totalling 156.
+- `bfs` entry 12 starts at vertex 11. A queue gives the same visit
+  order and all distances. The five layers contain 1, 3, 14, 8 and
+  8 vertices, with distances summing to 87.
+- `dfsPreorder` entry 2 starts at vertex 1. Recursively visiting unseen
+  neighbours in row order gives the application's iterative preorder.
+- `largestFirst` entry 1 sorts vertex numbers by decreasing row length,
+  retaining vertex order for ties. Vertices 34, 1 and 33 come first.
+
+### Joint opportunities after adjacency lists
+
+Of the twelve calls blocked on `adj`, four now compile. Two scratch
+controls kept the record layout and disabled one reader at a time on
+those four calls. Iteration alone covered `degrees` and `largestFirst`
+(29.82 ms of baseline interpreter self time). Variable indexing alone
+covered `bfs` and `dfsPreorder` (434.41 ms). Together they covered
+four distinct calls and 464.23 ms. These weights describe where the
+interpreter spent time, not a measured speedup.
+
+Eight calls reached further declines. `components` joins a list of
+rows. `tarjanSCC` and `cutStructure` write list locals. `dijkstra` and
+its caller `shortestRoute` construct an array of `number` cells filled
+with positive infinity. `twoColouring` returns either a list or
+`Missing`. `greedyColouring` uses a local set, and `isProperColouring`
+iterates over a row selected by the preceding comprehension index.
+One additional diagnostic changed in `chromaticNumber`. It gets past
+`largestFirst` and reaches the binding of the nested function `extend`.
+None of these nine calls counts as a gain.
+
+Across all programs, distinct caller–callee pairs linking two declines
+fell from 298 to 294 on the selected calls and from 346 to 342 over
+all invocations. The 510 declines have 218 diagnostic suffixes, 34
+shared across programs. Unsupported boxed values account for 74 calls
+across 14 programs, function values for 29 across 13 and pattern fields
+of unsettled type for 13 across six. There are 52 selected links between
+calls blocked by boxed values, rising to 72 over all invocations.
+
+The `array<number>` diagnostic now groups five graph calls with
+1,059.36 ms of baseline self time. Alongside `dijkstra` and
+`shortestRoute` are `bellmanFord`, `floydWarshall` and `maxFlow`.
+The local set restriction affects six calls across three programs
+(629.06 ms). Only `bwt`, `fmCount` and `matmul` still report a scalar
+where a list is required. These are first blockers only.
+
+## Follow-up at e296a0b1e · Prime sieve
+
+I ran two [paired audits](#reproduction-and-exceptions) under the box
+lock. Each used frozen sources and the 26 unchanged applications. The
+current checkout no longer reaches every historical call. To separate
+that change from compiler coverage, the second pair uses the OLS
+handoff tree (3bb1c3d80 plus the compilation changes from 59669dfef).
+The candidate in each pair adds only the compiler patch for this change.
+
+| Application calls | Current baseline | Current candidate | OLS baseline | OLS candidate |
+| --- | ---: | ---: | ---: | ---: |
+| Selected calls | 714 | 714 | 734 | 734 |
+| Closed compilations | 211 | 212 | 219 | 220 |
+| Closed declines | 503 | 502 | 515 | 514 |
+| Typed compilations | 103 | 104 | 109 | 110 |
+| Automatic matches | 192 | 193 | 200 | 201 |
+| Skipped comparisons | 14 | 14 | 13 | 13 |
+| Comparison flags | 5 | 5 | 6 | 6 |
+
+At e296a0b1e, 692 calls matched the historical ordinal and argument
+hash, 22 changed and 20 were absent. For an unreachable ordinal the
+current replay retained the first invocation. The 692 unchanged calls
+gained one match (188 to 189). Both runs recorded 1,508 passing and 15
+failing checks. The affected historical samples were in bioinformatics,
+chemistry, machine learning, orbital mechanics, polynomial algebra,
+sparse matrices, symbolic calculus and text and data. These changes
+were present before the sieve patch. For example, the current run
+never called `subPoint`, which accounts for the lower flag count.
+
+The handoff replay paired all 734 ledger calls and 56 helpers with
+1,594 checks passing and the known chemistry failure (CE-3226).
+Another 166 matches would cover half the ledger. The 514 remaining
+declines have 220 distinct suffixes and 298 caller–callee pairs
+among selected invocations (346 over all invocations).
+
+Within each pair, results and logs matched byte for byte, including
+the failures. Only `sieve` changed a compilation or comparison verdict.
+The chemistry `channel` call count varied from 1,868 to 1,900 on
+current sources and 1,793 to 1,850 on handoff sources. The selected
+inputs and results stayed the same. Starting loads on 18 cores were
+12.7/18.2/14.1 and 5.8/11.7/12.3 respectively. Baseline interpreter
+self time for the selected sieve was 266.51 ms and 277.98 ms.
+
+### Checking the prime list
+
+The first decline was the boolean expression cells of
+`arrayFrom(repeat(false, n), "boolean")`. An integer control with
+zero and one in place of the flags reached the next decline, an
+effect in the guard of the lazy comprehension. The boolean fill alone
+reached the same decline. Together the two changes cover one call.
+The read stays effectful. The compiler checks for later effects in
+the same loop and in callers, including alias stores and host hooks.
+
+The ledger call is `sieve(10000)`. The typed wrapper takes one
+positional integer. Its captured argument has literal type `10000`
+and converts exactly to that JavaScript number. Neither form has free
+symbols. Trial division through the integer square root of each
+candidate gave the same 1,229 entries as the interpreter and both
+compiled forms. Entry 1,000 is 7,919. The sum below 1,000 is 76,127
+and the full sum is 5,736,396.
+
+A separate control let the count assign a variable read by the fill.
+Compiled code read the old value. Plain `Repeat` and `ArrayFrom` now
+evaluate the count first. An empty boolean array skips the fill.
+
+### Joint opportunities after the sieve
+
+At e296a0b1e, 502 closed declines have 216 distinct diagnostic
+suffixes, 33 shared across programs. Of 194 declined callers with
+another declined callee, the selected invocations show 282 distinct
+caller–callee pairs, rising to 331 over all invocations. Of these,
+51 and 71 respectively link two functions blocked by boxed objects.
+The largest shared diagnostics concern unsupported boxed values
+(74 calls across 14 programs), function values (25 across 13) and
+a scalar where a list is required (15 across three).
+
+Twelve of those 15 list diagnostics are reads of `adj` in graph
+algorithms. Each selected input is a list of unequal rows of integer
+pairs. The 34-vertex rows have 1 to 17 entries and the 40-vertex
+rows have 1 to 6. Eight calls have no other observed declined callee
+on the selected invocation. Start with `degrees` for row lengths and
+`bfs` for pair iteration. Test empty rows as well. The other three
+diagnostics involve strings in `bwt` and `fmCount` and the transpose
+in `matmul`. A shared message alone does not predict a gain.
+
+## Follow-up at 3bb1c3d80 · Ordinary least squares
+
+The [paired audit](#reproduction-and-exceptions) used frozen copies of
+the 26 unchanged applications under the box lock. Starting loads on
+18 cores were 8.3/9.7/11.2 and 22.8/19.3/15.1. All 734 [ledger calls](application-census-2026-12-17.tsv)
+and 56 helpers matched by program, name, entry ordinal and argument hash.
+
+| Application calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 216 | 219 |
+| Closed declines | 518 | 515 |
+| Typed compilations | 108 | 109 |
+| Automatic matches | 197 | 200 |
+| Skipped comparisons | 13 | 13 |
+| Comparison flags | 6 | 6 |
+
+The three new closed matches had no free symbols. All 26 results and
+logs matched byte for byte, including 1,594 passing checks, the chemistry
+failure (CE-3226) and the orbital assertions (CE-3378). Chemistry called
+`channel` 1,926 and 1,880 times with the same selected call and result.
+The same six flags remain. Another 167 matches would cover half the
+application calls.
+
+Both `ols` and `machine-learning/report` still decline as typed wrappers
+at `Transpose`. The declared lists of lists permit unequal row lengths.
+The latter wrapper previously stopped at the diagonal read. Two other
+closed calls passed their first matrix reads. `luSolve` reaches an indexed
+write in `forwardSub`, and `jacobiRotation` reaches `N(IdentityMatrix(n))`.
+
+### Checking all ten regression values
+
+The first `ols` call has argument hash
+`7a683d239fb4c20e289dead5bb93bddca124f8e14d3843ef8a2f3dc50c5cb27e`.
+The design matrix has ten rows with columns 1, the integers 1 through
+10, and [3, 1, 4, 1, 5, 9, 2, 6, 5, 3]. The response has ten entries.
+The first decline was `Dot(Xt, ys)`. Substituting `MatrixMultiply` in a
+scratch control exposed the diagonal read `xtxInv[j, j]`. Both operations
+now compile in the original function. Matrix–vector products preserve
+the vector axis in either order. Two scalar indices use the numeric cell
+reader, which can also read unequal rows because it checks the column
+against the selected row.
+
+For an independent check, solve the normal equations by Cramer's rule
+on exact rationals. The coefficients are 5298/3725, 9737/11175 and
+4013/2682, with R² = 327490217/330509565. Compute each diagonal entry d of
+the inverse Gram matrix by cofactors. The corresponding standard error
+is √(d × RSS / 7), where RSS is the residual sum of squares.
+For each coefficient divided by its standard error, t,
+evaluate the two-sided Student probability by Simpson's rule with 4,096
+intervals, integrating (32/(5π)) sin⁶(u) from 0 to atan2(√7, |t|).
+
+| Term | Coefficient | Standard error | Two-sided p |
+| --- | ---: | ---: | ---: |
+| Intercept | 1.422281879195 | 0.433702780794 | 0.0134983470584 |
+| x1 | 0.871319910515 | 0.0662528145413 | 3.43032450846e−6 |
+| x2 | 1.496271439224 | 0.0812166617448 | 3.44057209558e−7 |
+
+With constant folding enabled and disabled, all fields matched the
+interpreter and this check within 1e−12 absolute error for coefficients,
+standard errors and R², and 1e−8 relative error for probabilities.
+
+### Checking the two additional matches
+
+The first `machine-learning/report` call reads the diagonal of
+[[10, 0, 0], [0, 10, 0], [0, 2, 8]]. Dividing by column sums gives
+precision [1, 5/6, 1], and by row sums gives recall [1, 1, 4/5].
+The harmonic means are [1, 10/11, 8/9]. Their average is 277/297
+and 28 of 30 classifications are correct. All five fields agreed with
+these values and the interpreter.
+
+Only `portfolioVariance` gained a typed compilation. Entry 4 takes a
+single argument of type `vector<real^3>`, which satisfies `list<number>`.
+The captured decimals are 0.670921944281770274566,
+0.0207872500627457234442 and 0.30829080565548400199. Passing their
+finite doubles as one positional vector required no extra arguments or
+free symbols. Multiply the weights by 0.15, 0.25 and 0.20 respectively
+to get a, b and c. Expanding the covariance form gives
+a² + b² + c² + 0.6ab + 0.4ac + bc. The exact decimal calculation rounds
+to 0.017073095143478625, as do the interpreter, closed and typed results.
+Both additional calls were checked with and without constant folding.
+
+### Joint opportunities after OLS
+
+The [previous projection](#joint-opportunities-after-ctrb) counted only
+`ols` for this pair. Matrix–vector products alone cover `portfolioVariance`
+(3.57 ms of baseline interpreter self time), and two-index reads alone
+cover `report` (2.72 ms). Together they add `ols` (11.55 ms), for three
+calls and 17.85 ms. The remaining pair, boolean cells and stable lazy
+reads, would cover `sieve` together (261.78 ms) and zero calls separately.
+Across the remaining 515 declines there are 221 message suffixes.
+The largest groups are unsupported boxed values (74), function values
+(29) and a scalar where a list is required (15). A first diagnostic
+alone gives no lower bound on gains.
+
 ## Follow-up at 7e59f0067 · Controllability matrix
 
 The [paired audit](#reproduction-and-exceptions) used frozen copies of

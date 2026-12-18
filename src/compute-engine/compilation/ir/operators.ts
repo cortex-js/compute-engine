@@ -527,6 +527,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // one texel of four channels (`arr.get4`, a list of four integers, or
   // four NaN where the index names no cell).
   // The engine reads and stores a boxed integer at either index lane.
+  row(undefined,      2,          [[['array', R], B, 'arr.get.bool']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['array', R, B], B, 'arr.set.bool']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['array', R], I, 'arr.get.boxed']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, I], I, 'arr.set.boxed']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['array', R], R, 'arr.get'], [['array', R], I, 'arr.get.int'], [['array', R], R, 'arr.get.r'], [['array', R], I, 'arr.get.int.r'], [['array', R], I, 'arr.get4']], { ...list, effect: 'effectful' }),
@@ -551,7 +553,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[['array', 'array'], R, 'arr.swap']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[[I], 'array', 'arr.ref']], list),
   row(undefined,      2,          [[['list', I], 'array', 'arr.from.list'], [['array', I], 'array', 'arr.from.copy']], { ...list, effect: 'effectful' }),
-  row(undefined,      3,          [[[R, R, I], 'array', 'arr.from.fill'], [['record', R, I], 'array', 'arr.from.fillrec']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[[R, R, I], 'array', 'arr.from.fill'], [[B, R, I], 'array', 'arr.from.fillbool'], [['record', R, I], 'array', 'arr.from.fillrec']], { ...list, effect: 'effectful' }),
   // A variable of the engine of `Program.assigns` around a call of a
   // function of the host (`hostCall()` of `lower.ts`): the write of the
   // value of the variable of the index `j` to the engine before the call
@@ -767,6 +769,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // and `OnesMatrix` read: the interpreter's value of one below 1 is the
   // error `expected-positive-integer`, and the operation throws.
   row(undefined,      1,          [[[I], I, 'rows.extent']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['rows', I, I], I, 'rows.get.pair']], list),
   row(undefined,      3,          [[['rows', I, I], R, 'rows.get'], [['rows', I, I], I, 'rows.get.int']], list),
   // The row `At(g, i)` at an index known at run time: the index of the
   // row from 0 (from the end when `i` is negative), -1 where `i` is out of
@@ -1387,6 +1390,8 @@ export function resultType(
   // A list of rows of different lengths has no shape: its operands are
   // not compared (the two groups of `Partition(L, p)`).
   if (result === 'rows') return { lane: result, shape: [] };
+  // One cell of a row of integer pairs is a point of two coordinates.
+  if (signature[2] === 'rows.get.pair') return { lane: I, shape: [2] };
   if (result === 'element') return elementType(types[args.indexOf('list')]);
   if (result === 'real-element' || result === 'numeric-element') {
     const lane = result === 'numeric-element' && types.every((t) => t.lane === I)

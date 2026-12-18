@@ -60,7 +60,8 @@ import { withIntegralClosedFormBudgets } from '../interval-quadrature.js';
 import { realPowerReconstructionDigits } from '../../numerics/real-power.js';
 import { ALL_PASSES } from './passes.js';
 import { Decline, UntypedInputs } from './lower-context.js';
-import { compileSlice, type Extension, type Warning } from './index.js';
+import { frameKernel } from './frame-js.js';
+import { compileSlice, tables, type Extension, type Warning } from './index.js';
 import {
   arrayNote,
   axisGrid,
@@ -103,6 +104,7 @@ export const IR_OPTIONS = {
   varsObjectRefs: 'mapped',
   cse: 'mapped',
   constantFold: 'mapped',
+  frameInputs: 'mapped',
   mode: 'mapped',
   storage: 'no-op',
   quadrature: 'mapped',
@@ -121,6 +123,7 @@ type IrOptionName = keyof typeof IR_OPTIONS;
 export type IrOptions = { readonly [K in IrOptionName]?: unknown } & {
   readonly cse?: boolean;
   readonly constantFold?: boolean;
+  readonly frameInputs?: readonly string[];
   readonly entryChecks?: boolean;
   readonly iterationBudget?: number;
   readonly mode?: string;
@@ -881,10 +884,17 @@ function compileIr(
     !testExtension
       ? axisGrid(p)
       : undefined;
+  const frame =
+    options?.frameInputs !== undefined && mode === 'strict' &&
+    !testExtension &&
+    Object.values(vars).every(text => /^_\.[a-zA-Z_$][\w$]*$/.test(text))
+      ? frameKernel(p, options.frameInputs, expr.engine,
+          tables({ target: 'javascript', vars }), options.iterationBudget)
+      : undefined;
   result.broadcast = (inputs, opts) =>
     inFrame(() =>
       broadcastNumbers(
-        f, batchPlan, inputs, opts, result.broadcastOutputs, undefined, grid
+        f, batchPlan, inputs, opts, result.broadcastOutputs, undefined, grid, frame
       )
     );
   const engine = expr.engine;

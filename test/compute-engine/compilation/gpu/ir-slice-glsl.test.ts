@@ -19,25 +19,25 @@ import {
   compileSlice,
   Decline,
   OPERATORS,
-} from '../../../../src/compute-engine/compilation/ir';
+} from '../../../../src/compute-engine/compilation/ir/index.js';
 import {
   JS,
   JS_BIGINT,
-} from '../../../../src/compute-engine/compilation/ir/print-js';
-import { GLSL } from '../../../../src/compute-engine/compilation/ir/print-glsl';
-import { spellingOf } from '../../../../src/compute-engine/compilation/ir/print';
+} from '../../../../src/compute-engine/compilation/ir/print-js.js';
+import { GLSL } from '../../../../src/compute-engine/compilation/ir/print-glsl.js';
+import { spellingOf } from '../../../../src/compute-engine/compilation/ir/print.js';
 import {
   COLOR_SPACES,
   COMPLEX_FUNCTIONS,
   REAL_FUNCTIONS,
-} from '../../../../src/compute-engine/compilation/ir/operators';
+} from '../../../../src/compute-engine/compilation/ir/operators.js';
 import {
   interpret,
   makeEngine,
   pointsFor,
   PROGRAMS,
   type Point,
-} from '../../ir-slice-oracle';
+} from '../../ir-slice-oracle.js';
 
 const ce = makeEngine();
 
@@ -82,7 +82,7 @@ describe('IR slice: GLSL text', () => {
       // The element of an input or a parameter of the rows lane (CE-1607).
       'rows.at', 'rows.at.int',
       // The same input read row by row (#638).
-      'rows.count', 'rows.len', 'rows.get', 'rows.get.int',
+      'rows.count', 'rows.len', 'rows.get', 'rows.get.int', 'rows.get.pair',
       // The length of the rows of a matrix input, and the run-time checks
       // of two lengths of the matrix operators.
       'rows.width', 'rows.agree', 'rows.square',

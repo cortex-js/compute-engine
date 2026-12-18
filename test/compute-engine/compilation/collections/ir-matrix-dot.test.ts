@@ -120,3 +120,104 @@ describe('JavaScript Dot of two real matrices', () => {
       ).toThrow();
   });
 });
+
+describe('JavaScript Dot of a real matrix and vector', () => {
+  test('both orders retain the vector axis and check inner dimensions', () => {
+    const ce = new ComputeEngine();
+    ce.declare('M', 'matrix<real>');
+    ce.declare('v', 'list<real>');
+    const left = compile(ce.box(['Dot', 'M', 'v']), options);
+    const right = compile(ce.box(['Dot', 'v', 'M']), options);
+    const M = [
+      [1, 2, 3],
+      [4, 5, 6],
+    ];
+    expect(left.run!({ M, v: [1, 0, 2] })).toEqual([7, 16]);
+    expect(right.run!({ M, v: [1, -2] })).toEqual([-7, -8, -9]);
+    expect(left.run!({ M: [[1, 2]], v: [3, 4] })).toEqual([11]);
+    expect(right.run!({ M: [[1], [2]], v: [3, 4] })).toEqual([11]);
+    expect(() => left.run!({ M, v: [1, 2] })).toThrow(RangeError);
+    expect(() => right.run!({ M, v: [1, 2, 3] })).toThrow(RangeError);
+  });
+
+  test('points, unequal fixed sizes and other targets decline', () => {
+    const ce = new ComputeEngine();
+    ce.declare('M', 'matrix<real^2x2>');
+    ce.declare('v', 'vector<real^2>');
+    for (const operand of [
+      ce.box(['Tuple', 1, 2]),
+      ce.box(['List', 1, 2, 3]),
+    ]) {
+      const m = ce.box('M');
+      for (const args of [
+        [operand, m],
+        [m, operand],
+      ])
+        expect(() => compile(ce.function('Dot', args), options)).toThrow();
+    }
+    for (const target of [
+      { mode: 'bigint' },
+      { to: 'interval-js' },
+      { to: 'glsl' },
+    ] as const)
+      expect(() =>
+        compile(ce.box(['Dot', 'M', 'v']), { ...options, ...target })
+      ).toThrow();
+  });
+
+  test('OLS coefficients, standard errors, R² and two-sided probabilities', () => {
+    const source = readFileSync(
+      'test/epsil/applications/statistics.epsil',
+      'utf8'
+    );
+    const section = (start: string, stop: string) => {
+      const a = source.indexOf(start);
+      const b = source.indexOf(stop, a);
+      expect(a).toBeGreaterThanOrEqual(0);
+      expect(b).toBeGreaterThan(a);
+      return source.slice(a, b);
+    };
+    const ce = program(
+      [
+        section('const x1 =', '/// Central moment'),
+        section('const eps =', '// scipy.special.gammainc'),
+        section('type dist =', '/// Probability mass'),
+        section('twoSided(t: real', '// scipy.stats.<family>'),
+        section('function ols(', 'let fit = ols('),
+      ].join('\n')
+    );
+    // The sampled call holds the rows of the comprehension as lists.
+    const X = ce.function(
+      'List',
+      [...ce.expr('design').evaluate().each()].map((row) =>
+        ce.function('List', [...row.each()])
+      )
+    );
+    const call = ce.function('ols', [X, ce.expr('y2').evaluate()]);
+    const result = call.evaluate();
+    // Exact normal equations, diagonal cofactors of X'X and Student's
+    // two-sided tail integral with seven degrees of freedom.
+    const reference = {
+      beta: [5298 / 3725, 9737 / 11175, 4013 / 2682],
+      se: [0.4337027807939762, 0.06625281454134319, 0.08121666174477542],
+      r2: 327490217 / 330509565,
+      p: [0.013498347058416987, 3.4303245084622593e-6, 3.4405720955759783e-7],
+    };
+    for (const constantFold of [false, true]) {
+      const js = compile(call, { ...options, constantFold });
+      expect(js.freeSymbols).toEqual([]);
+      const fit = js.run!() as typeof reference;
+      expect(fit.r2).toBeCloseTo(reference.r2, 12);
+      expect(fit.r2).toBeCloseTo(result.get('r2')!.re, 12);
+      for (const key of ['beta', 'se', 'p'] as const) {
+        const values = [...result.get(key)!.each()];
+        expect(fit[key]).toHaveLength(3);
+        for (const [i, expected] of reference[key].entries()) {
+          const tolerance = key === 'p' ? expected * 1e-8 : 1e-12;
+          expect(Math.abs(fit[key][i] - expected)).toBeLessThan(tolerance);
+          expect(Math.abs(fit[key][i] - values[i].re)).toBeLessThan(tolerance);
+        }
+      }
+    }
+  });
+});

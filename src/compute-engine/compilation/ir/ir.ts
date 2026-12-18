@@ -78,10 +78,10 @@ export function colorSpaceOfOp(op: string): ColorSpace | undefined {
 }
 
 /** The cells of a value of the lane `array`, a mutable array of the engine
- *  of machine cells or an array of boxed integers (`lower-arrays.ts`):
+ *  of machine cells, boxed integers or booleans (`lower-arrays.ts`):
  *  `cell`, its cell type spelled (`typeToString()` of the engine); `type`, that cell
  *  type; `layout`, the ordered fields and ranges of a tuple cell; `lane`, the lane of a
- *  cell of one number or of each byte of a tuple cell; `tuple`, for the
+ *  scalar cell or of each byte of a tuple cell; `tuple`, for the
  *  tuple cell of four bytes, the head of the value of a cell (the name of
  *  its nominal type, or `Tuple`) and its field names; `color`, for the
  *  cell of the type `color`, four bytes R, G, B, A of sRGB whose read is a
@@ -89,7 +89,7 @@ export function colorSpaceOfOp(op: string): ColorSpace | undefined {
 export type ArrayCells = {
   readonly cell: string;
   readonly type: Type;
-  readonly lane: 'integer' | 'real';
+  readonly lane: 'integer' | 'real' | 'boolean';
   readonly layout?: string;
   readonly tuple?: { readonly tag: string; readonly names?: readonly string[] };
   readonly color?: true;

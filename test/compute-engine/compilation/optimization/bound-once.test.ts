@@ -736,14 +736,16 @@ describe('a lazy collection keeps the activation it is made in', () => {
   });
 });
 
-describe('an assigned lazy collection keeps its inputs (CE-3184)', () => {
+// An assignment saves with a lazy collection the values of the variables that
+// it reads (CE-3184).
+describe('a stored lazy collection holds the values of its variables', () => {
   function run(source: string): string {
     const result = executeEpsil(new ComputeEngine(), source);
     expect(result.diagnostics).toEqual([]);
     return result.value.toString();
   }
 
-  test('the callback uses the global value at assignment', () => {
+  test('the callback holds the value of a global at the assignment', () => {
     expect(
       run(
         'let k = 3\nlet big = filter(1..oo, c => c > k)\nlet a = first(big)\nk = 10\n[a, first(big)]'
@@ -764,7 +766,7 @@ describe('an assigned lazy collection keeps its inputs (CE-3184)', () => {
     ).toBe('2');
   });
 
-  test('the callback uses a local value at assignment', () => {
+  test('the callback holds the value of a local at the assignment', () => {
     expect(
       run(
         'do { let k = 3; let big = filter(1..oo, c => c > k); k = 10; first(big) }'

@@ -1473,6 +1473,7 @@ export function functionLowering(
    *  (`lower-records.ts`). */
   records: {
     declared(e: Expression, payload: Expression, v: V, d: DeclaredRecord): V;
+    listRecord(e: Expression, values: V[]): V;
     listProves(t: FieldType, marked: boolean, d: Type): boolean;
     copying<T>(op: Expression, f: () => T): T;
   },
@@ -3446,7 +3447,23 @@ export function functionLowering(
     const empty = declared === undefined ? undefined : emptyAt(op, declared);
     if (empty !== undefined) return empty;
     const effects = b.changes();
-    const v = cx.value(holds ? cx.moved(op) : op)!;
+    let v = cx.value(holds ? cx.moved(op) : op)!;
+    // At a bare list parameter keep the rows of integer pairs together,
+    // even when equal widths let the literal form a rank-three list.
+    if (
+      javascript && declared === 'list' && isFunction(op, 'List') &&
+      cx.isLibrary(op)
+    ) {
+      const list = b.producers.get(v);
+      const t = type(v);
+      if (
+        list?.k === 'list' &&
+        (lists.pairLayout(t) ||
+          (cx.wide === 'real' && cx.tuples.get(v) === 2 &&
+            t.lane === 'integer' && t.shape.length === 3 && t.shape[2] === 2))
+      )
+        v = records.listRecord(op, list.args);
+    }
     // An argument that the interpreter lists (`listedArguments()`).
     if (
       listed !== undefined &&

@@ -2449,6 +2449,15 @@ function lowerOnce(
       );
   };
 
+  /** A numeric cell of a list of rows. The read checks both indices,
+   *  including a missing row, before returning a number or NaN. */
+  const cellAt = (g: V, lane: 'integer' | 'real', i: V, j: V): V =>
+    b.op(
+      lane === 'integer' ? 'rows.at.int' : 'rows.at',
+      [g, i, j],
+      scalarType(lane)
+    );
+
   /** `At(l, i)` of a list or a tuple `l` and a scalar index `i`. */
   const at = (e: Expression, l: V, i: V): V => {
     const t = type(l);
@@ -3071,14 +3080,10 @@ function lowerOnce(
     const fields = kept.map((k) => t.fields![k]);
     const marks =
       t.marks === undefined ? undefined : kept.map((k) => t.marks![k]);
-    // The fields are read as `ListFrom` reads those of the arguments.
+    // Read the fields through the same path as At. It recovers carried
+    // lengths and represents a zero-length field by an empty build.
     const r = b.list(
-      kept.map((k) =>
-        b.op('field', [l, b.constant(k, 'integer')], {
-          ...fieldValueType(t.fields![k]),
-          constant: undefined,
-        })
-      ),
+      kept.map((k) => records.field(e, l, k)),
       { ...t, fields, marks }
     );
     const listed = listedOf(cx, l);
@@ -3733,6 +3738,25 @@ function lowerOnce(
       case 'ReplaceAt':
         return replaceAt(e);
       case 'At': {
+        // Two scalar indices read a cell even when the rows differ in
+        // length. A collection index selects several elements instead.
+        if (javascript && e.nops === 3) {
+          const m = wholeRows(e.ops[0]);
+          const t = type(m);
+          const g =
+            t.shape.length === 2 && !tuples.has(m) && isSubLane(t.lane, 'real')
+              ? rowsOfMatrix(m)
+              : m;
+          const lane = rowsElements.get(g);
+          if (type(g).lane === 'rows' && lane !== undefined) {
+            const i = value(e.ops[1])!;
+            const j = value(e.ops[2])!;
+            const index = (v: V) =>
+              type(v).shape.length === 0 && isSubLane(type(v).lane, 'real');
+            if (index(i) && index(j))
+              return cellAt(g, lane, i, j);
+          }
+        }
         if (e.nops !== 2) decline(e, '`At` with an index for each level');
         // A string is indexed by grapheme cluster, as in Characters(s).
         if (options.javascript && !bigint && stringOperand(e.ops[0])) {
@@ -3770,11 +3794,7 @@ function lowerOnce(
               decline(outer.ops[1], 'an index that is not a number');
             if (!isSubLane(type(j).lane, 'real'))
               decline(e.ops[1], 'an index that is not a number');
-            return b.op(
-              lane === 'integer' ? 'rows.at.int' : 'rows.at',
-              [g, i, j],
-              scalarType(lane)
-            );
+            return cellAt(g, lane, i, j);
           }
         }
         const p = part(
@@ -3857,6 +3877,10 @@ function lowerOnce(
           );
         if (type(i).shape.length > 0)
           decline(e.ops[1], 'a list where a scalar is required');
+        if (constant(i) === undefined && isSubLane(type(i).lane, 'real')) {
+          const pairs = lists.pairRows(e, l);
+          if (pairs) return readRow(e, pairs, i);
+        }
         return at(e, l, i);
       }
       // `First(L)` is `At(L, 1)`, `Second` and `Third` the indices 2 and 3,
@@ -4397,8 +4421,9 @@ function lowerOnce(
       case 'Repeat': {
         if (e.nops !== 2)
           decline(e, '`Repeat` with no count (an unbounded list)');
-        const v = cx.canReuseValue(e.ops[0]) ? value(e.ops[0])! : undefined;
+        // The count can change a local read by the repeated value.
         const n = scalar(e.ops[1]);
+        const v = cx.canReuseValue(e.ops[0]) ? value(e.ops[0])! : undefined;
         if (type(n).lane !== 'integer' && type(n).lane !== 'real')
           decline(e.ops[1], 'a count of `Repeat` that is not a real number');
         const [one, c] = [b.constant(1, 'integer'), constant(n)];
@@ -10314,6 +10339,7 @@ function lowerOnce(
     const p = b.program(f);
     fns.checkAssumed(root, p.functions);
     lists.checkSets(p);
+    lists.checkGuards(p, (i) => effect(i) === 'effectful');
     const parallelKind =
       parallel?.operator === 'ParallelLoop'
         ? 'parallel for'

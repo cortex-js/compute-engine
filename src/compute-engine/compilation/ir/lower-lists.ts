@@ -550,6 +550,8 @@ export function listLowering(
       const l = r ?? cx.value(e, true, expected)!;
       if (cx.tuples.get(l) === 0 && !tuple)
         decline(e, 'a tuple where a list is read');
+      const pairs = pairRows(e, l);
+      if (pairs) return pairs.source();
       if (type(l).shape.length > 0) return listSource(l);
       // Splicing a folded child could append one leaf or spread a list.
       // Only the outer stack has a known list shape.
@@ -1837,6 +1839,54 @@ export function listLowering(
     return v;
   };
 
+  // A lazy guard may read a freshly filled table if nothing can change
+  // it before the result is consumed. Check the callers too once all
+  // functions exist. Keep the read effectful for every optimization.
+  const guards = new Map<Instr, Expression>();
+  const checkGuards = (p: Program, effectful: (i: Instr) => boolean): void => {
+    if (guards.size === 0) return;
+    // Group effects by outer instruction. A later pass of the same loop
+    // can write even when the store precedes the read in the loop body.
+    const callers = new Map<string, Instr[]>();
+    const owner = new Map<Instr, string>();
+    const final = new Set<Instr>();
+    for (const f of p.functions) {
+      let last: Instr[] = [];
+      const collect = (i: Instr, group: Instr[]) => {
+        if (i.k === 'call') {
+          if (!callers.has(i.fn)) callers.set(i.fn, []);
+          callers.get(i.fn)!.push(i);
+        }
+        if (i.k === 'call' || effectful(i)) {
+          group.push(i);
+          owner.set(i, f.name);
+        }
+        for (const r of regionsOf(i))
+          for (const child of r.body) collect(child, group);
+      };
+      for (const i of f.body.body) {
+        const group: Instr[] = [];
+        collect(i, group);
+        if (group.length) last = group;
+      }
+      if (
+        last.length === 1 &&
+        (last[0].k !== 'call' || f.body.body.includes(last[0]))
+      )
+        final.add(last[0]);
+    }
+    const safe = (i: Instr, seen: Set<string>): boolean => {
+      const name = owner.get(i);
+      if (!name || !final.has(i) || seen.has(name)) return false;
+      if (name === p.entry) return true;
+      const calls = callers.get(name);
+      return !!calls && calls.every((c) => safe(c, new Set(seen).add(name)));
+    };
+    for (const [i, e] of guards)
+      if (owner.has(i) && !safe(i, new Set()))
+        decline(e, 'a lazy comprehension whose array may change after the read');
+  };
+
   /** `Comprehension(body, Element(i, L))`, and with a condition
    *  `Element(i, L, cond)`: a filter of `L` by `cond`, then a build of
    *  `body` over the elements kept. The interpreter's list is lazy, so an
@@ -1882,11 +1932,29 @@ export function listLowering(
         indexed(second!, cell(1), () => cx.value(body)!));
     } : body;
     let s = source(c.ops[1]);
-    const before = b.changes();
+    let before = b.changes();
     if (c.nops === 3) {
+      const start = b.impure.length;
       // The rows kept of a list of lists of run-time length are of the lane
       // `rows` (CE-1736).
       const kept = over(e, s, name, bind(c.ops[2]), true, c);
+      // Only the read and the filter itself (which can fail). Check
+      // membership in the emitted region, since a trial can be discarded.
+      const read = b.impure[start];
+      const filter = b.producers.get(kept);
+      if (
+        b.changes() === before + 1 &&
+        b.impure.length === start + 2 &&
+        read?.k === 'op' &&
+        read.op === 'arr.get.bool' &&
+        b.defs.get(read.args[0])?.op === 'arr.from.fillbool' &&
+        filter?.k === 'region' &&
+        filter.op === 'filter' &&
+        filter.regions[0].body.includes(read)
+      ) {
+        guards.set(read, e);
+        before++;
+      }
       const lane = cx.rowsElements.get(kept);
       s =
         lane === undefined ? listSource(kept) : rowsOf(e, kept, lane).source();
@@ -2314,7 +2382,15 @@ export function listLowering(
       return cx.tuples.get(w) === 1 ? 'points' : undefined;
     };
     const [ku, kv] = [kind(u), kind(v)];
-    if (matrixProduct && ku === 'matrix' && kv === 'matrix')
+    // A matrix can multiply a flat vector on either side. Even a flat
+    // tuple is a point, so keep both tuple axes out of the product.
+    if (
+      matrixProduct &&
+      ku && kv &&
+      (ku === 'matrix' || kv === 'matrix') &&
+      !cx.tuples.has(u) &&
+      !cx.tuples.has(v)
+    )
       return matrixProduct(e, u, v);
     if (!ku || !kv || ku === 'matrix' || kv === 'matrix')
       decline(
@@ -3416,20 +3492,49 @@ export function listLowering(
     return isFunction(x.value, 'List');
   };
 
-  /** The rows of `g`, a value of the lane `rows` of elements of `lane`
-   *  (an input, a parameter, or a value that `rows.build` or `rows.filter`
-   *  made): each row a build over the elements of the row of `g`. */
-  const rowsOf = (e: Expression, g: V, lane: 'integer' | 'real'): Rows => {
-    const get = lane === 'integer' ? 'rows.get.int' : 'rows.get';
+  // One marked row supplies the element type. A literal [] is compatible
+  // with it, but a list of two-element lists has no tuple mark.
+  const pairLayout = (t: IRType): boolean =>
+    checks && cx.wide === 'real' && isRecord(t) &&
+    !t.names && !t.nominal && !t.opaque && !t.mayMiss &&
+    t.fields !== undefined && t.marks?.includes(1) === true &&
+    t.fields.every((f, k) =>
+      f.lane === 'integer' && !f.opaque && !f.mayMiss &&
+      ((t.marks?.[k] === 1 && f.shape.length === 2 && f.shape[1] === 2) ||
+        (t.marks?.[k] === undefined && f.shape.length === 1 && f.shape[0] === 0))
+    );
+
+  // Check the record again at the read. Keep this view local to iteration
+  // and At, so a matrix operation cannot take the pairs for numbers.
+  const pairRows = (e: Expression, v: V): Rows | undefined => {
+    const t = type(v);
+    if (t.head !== 'List' || !pairLayout(t)) return undefined;
+    return rowsOf(e, b.op('rows.record', [v], scalarType('rows')), 'pair');
+  };
+
+  /** Read each row of `g` as a build over its elements. */
+  const rowsOf = (
+    e: Expression,
+    g: V,
+    element: 'integer' | 'real' | 'pair'
+  ): Rows => {
+    const lane = element === 'pair' ? undefined : element;
+    const get = element === 'pair' ? 'rows.get.pair' :
+      element === 'integer' ? 'rows.get.int' : 'rows.get';
+    const cell: IRType = lane === undefined
+      ? { lane: 'integer', shape: [2] }
+      : scalarType(lane);
     const built = (i: V, n: V): V => {
       const k = b.newValue(scalarType('integer'));
-      return cx.region(
+      const row = cx.region(
         'build',
         [n],
         [k],
-        () => [b.op(get, [g, i, k], scalarType(lane))],
+        () => [b.op(get, [g, i, k], cell)],
         e
       )[0];
+      if (element === 'pair') cx.tuples.set(row, 1);
+      return row;
     };
     return {
       // A value whose rows have one length reads it (`rowWidths`).
@@ -4925,6 +5030,7 @@ export function listLowering(
     collection,
     setFrom,
     checkSets,
+    checkGuards,
     literals,
     reduceBy,
     source,
@@ -4949,6 +5055,8 @@ export function listLowering(
     parallelComprehension,
     join,
     rowsLiteral,
+    pairLayout,
+    pairRows,
     rowsList,
     rowsArgument,
     isRowsArgument,

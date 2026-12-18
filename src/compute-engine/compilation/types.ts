@@ -421,6 +421,15 @@ export interface CompilationOptions {
   constantFold?: boolean;
 
   /**
+   * Hint for synchronous JavaScript `broadcast()`. These numeric inputs
+   * are normally fixed across a batch. Each call checks the layout and
+   * refreshes reusable calculations. A column or index in their place
+   * takes the ordinary path. Use `[]` for index-only reduction tables.
+   * No effect on scalar calls, stored code, other targets or workers.
+   */
+  frameInputs?: readonly string[];
+
+  /**
    * Where the values of a free symbol live on a SHADER target, per symbol
    * name. Today one kind exists, `'sampler2D'` (see {@link StorageKind}): the
    * symbol is a fixed-length numeric list (`list<number^1600>`) whose values

@@ -1088,7 +1088,10 @@ function literal assigns is a positional parameter of the lane
 rows can have different lengths, and it is read in five ways: the element
 `At(At(g, i), j)` (`rows.at`, `rows.at.int` on the lane of the elements; `_atr`
 of the JavaScript printer, NaN where `i` is out of range of `g` or `j` of its
-row, from the end when negative, as `At` of a number); row by row, as the rows
+row, from the end when negative, as `At` of a number). The same cell read
+serves `At(g, i, j)` with scalar numeric indices, including a numeric
+matrix presented as rows by `rowsOfMatrix()`. The next way is row by
+row, as the rows
 of a `Chunk` (`chunks()` of `lower-lists.ts`, #638): the count of the rows is
 `rows.count` (`g.length`) and the row `i` the build of `rows.len`
 (`g[i].length`) elements `rows.get` or `rows.get.int` (`g[i][j]`), each index
@@ -1282,6 +1285,25 @@ return the arrays. Declined: the lane on GLSL, in the interval mode and in the
 bigint mode; a list of points, of complex numbers or of colours (`Chunk(P, 2)`).
 A literal list of rows of two lengths, `List(List(x, y), List(z))`, is a record
 of two lists ("Records"), an array of arrays on JavaScript.
+
+### Rows of integer pairs
+
+At a bare `list` parameter, `argument()` can bind a literal list of
+rows of integer pairs as a positional `List` record. It reuses the
+lowered operands, including for a rectangular literal whose tuple mark
+is on axis two. The record fields and marks enter the specialization
+key. `pairLayout()` checks the fields again at a read. An unmarked
+empty list fits alongside a marked row. A two-element list in place of
+a pair does not.
+
+Only iteration and indexed reads use the `rows.record` view from
+`pairRows()`. The row build reads each cell with `rows.get.pair`
+(`g[i][j]`, an integer point of width two) and marks the row as a list
+of tuples. This view never registers the table as numeric rows.
+`readRow()` preserves the length of an absent row separately from the
+empty build. When `Rest`, `Most` or `DeleteAt` keeps a field of a
+positional list, `records.field()` recovers its carried length or makes
+an empty build for a field of length zero.
 
 ## The `bigint` mode
 
@@ -2377,7 +2399,9 @@ of `L` by `cond`, then a build of `body` over the elements kept. The
 interpreter's list is lazy: it evaluates the condition and the body of an
 element only when the element is read (`Length` reads none), so a condition or a
 body with an effect declines (`Length(Comprehension(Random(), Element(z, D)))`
-draws nothing in the interpreter). A call of a user function that has no effect,
+draws nothing in the interpreter). The exception is one stable read of a
+local boolean table in the condition (see `checkGuards()` below).
+A call of a user function that has no effect,
 also of a recursive one (`may-fail`), is not one: the instructions of the
 function's body, among them its recursive call, whose effect is not known while
 the body is lowered, are not counted as the caller's (`Builder.define()`), so
@@ -2818,8 +2842,9 @@ interpreter's value for every length, also 0:
   from 0 of the products of their elements (of two stated lengths that differ it
   declines); of a list of points and a point, or of two lists of points pair by
   pair, the list of those sums, as the interpreter broadcasts. On JavaScript
-  two rank-two real operands with no tuple marks go to `productOf()` in
-  `lower-matrices.ts` with both values already lowered. Two lengths that
+  a real matrix with another real matrix or a real vector on either side
+  goes to `productOf()` in `lower-matrices.ts` with both values already
+  lowered. Neither operand may have a tuple mark. Two lengths that
   are not one value are compared by `agree()` ("Matrices") on JavaScript: the
   sum starts from the value 0 of the check, and a stated length beside a
   run-time one keeps the sum written out (`Dot(L, List(1, 2, 3))`). Out of a
@@ -3442,6 +3467,37 @@ over `[2, 4]` is `partial` over `[0, 3]` (the hull with `empty` keeps the mark
 `_present(m, x)` of the mode's own helper: an `Error` whose message starts with
 `expected-present` where the verdict is `'true'`, which `run()` answers with
 `entire`, and `x` otherwise, already `partial` where it is `'maybe'`.
+
+## Batch preparation
+
+When `frameInputs` is given, the strict JS adapter can request a second
+emission for synchronous broadcasts. The existing two-axis grid path has
+priority. The first eligible batch of at least two cells builds the plan
+after shape validation. The plan and scratch buffer belong to this
+compilation. A nested broadcast uses the original function, and a finally
+block releases the buffer on success or failure. No prepared values are
+stored in the serialized artifact.
+
+`frame.ts` analyzes the optimized Program after folding, bounded inlining,
+CSE and local loop motion. Each scalar recipe has a mask for sample,
+frame and individual loop indices. Unknown means immovable. Caller-first
+intersection requires identical ordered operands across all calls. A
+loop carry, branch result, effect, possible failure or missing value gives
+no recipe. Only pure scalar operations with total JS spellings can move
+from an arm. Calls, reductions and their guards stay in place. One fixed
+integer loop index can address a table. No two-index products are built.
+The backwards walk materializes only roots used in the remaining program.
+The verifier checks that program and its effect trace is compared with
+the original. This analysis does not replace the existing loop pass and
+its distinct guarantees for instructions that might fail.
+
+`frame-js.ts` uses the same arithmetic spellings for setup and evaluation.
+The JS path requires an expensive math operation in preparation. It skips
+arbitrary host text, host calls, mutable arrays, assignments and recursion.
+A simple `_.name` read from `vars` stays in the residual code. The table is
+a Float64Array, with at most 16,384 elements and 256 roots. A table spans
+at most 1,024 consecutive indices. Each refresh overwrites all used slots,
+including when the host reuses the same inputs object.
 
 ## Effects
 
@@ -5466,6 +5522,20 @@ need no bulk notification. On JavaScript, `namedCells()` selects the
 same operations for an engine binding of type `array<integer>`.
 Each read checks the current cell and throws on symbolic values.
 An array parameter of this type still declines.
+
+A local `ArrayFrom(Repeat(v, n), "boolean")` uses `arr.from.fillbool`.
+Lower the count first because it can assign a local read by the fill.
+For a nonliteral boolean the positive-count arm evaluates the value.
+`arr.get.bool` and `arr.set.bool` use the engine's expression cells and
+stay effectful. A missing cell reads as `undefined`.
+
+For one guard read directly from that allocation, `comprehension()`
+records the instruction and checks the body separately. After lowering,
+`checkGuards()` groups effects by outer instruction. The read must be
+alone in the final group, so a write before the read in a repeated loop
+cannot intervene on the next pass. Each call up to the entry must also
+be a final, top-level call. Cycles decline. This accounts for aliases
+and host hooks without treating reads as pure or moving them past writes.
 
 For machine cells a read is `+a._cells[i > 0 ? i - 1 : a._cells.length + i]`: outside the cells a
 typed array gives `undefined`, and the unary plus makes it `NaN`, the

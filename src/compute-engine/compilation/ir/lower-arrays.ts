@@ -1,6 +1,7 @@
 /**
  * The lowering of the mutable arrays of the engine (`array<T>`, a
- * `BoxedArray`) on JavaScript, for machine cells and local or captured integer tables
+ * `BoxedArray`) on JavaScript, for machine cells, integer tables and local
+ * boolean tables
  * (`docs/plans/2026-11-25-mutable-arrays-spec.md`, section 10).
  *
  * An array is a value of the lane `array` and the shape `[]`, whose IR type
@@ -448,6 +449,8 @@ export function arrayLowering(
         [0, 1, 2, 3].map((j) => colorByte(a, i, j))
       );
     }
+    if (cells.type === 'boolean')
+      return b.op('arr.get.bool', [a, i], scalarType('boolean'));
     if (cells.type === 'integer')
       return b.op('arr.get.boxed', [a, i], scalarType('integer'));
     if (cells.tuple === undefined)
@@ -549,6 +552,10 @@ export function arrayLowering(
     };
     // BoxedArray._store reports the write itself. The other stores write
     // the storage directly and report one state event for the unit.
+    if (cells.type === 'boolean') {
+      if (t.shape.length > 0 || t.lane !== 'boolean') mismatch();
+      return b.op('arr.set.bool', [a, i, v], scalarType('boolean'));
+    }
     if (cells.type === 'integer') {
       if (t.shape.length > 0 || t.lane !== 'integer') mismatch();
       return b.op('arr.set.boxed', [a, i, v], scalarType('integer'));
@@ -876,11 +883,16 @@ export function arrayLowering(
         javascript &&
         e.nops === 2 &&
         isString(e.ops[1]) &&
-        e.ops[1].string === 'integer' &&
-        arrayCellType(e.type.type) === 'integer';
-      const cells: ArrayCells | undefined = boxed
-        ? integerCells()
-        : cellsOf(e, e.type.type);
+        (e.ops[1].string === 'integer' || e.ops[1].string === 'boolean') &&
+        arrayCellType(e.type.type) === e.ops[1].string
+          ? e.ops[1].string
+          : undefined;
+      const cells: ArrayCells | undefined =
+        boxed === 'boolean'
+          ? { cell: boxed, type: boxed, lane: boxed }
+          : boxed === 'integer'
+            ? integerCells()
+            : cellsOf(e, e.type.type);
       if (cells === undefined)
         decline(
           e,
@@ -900,8 +912,20 @@ export function arrayLowering(
         cx.isLibrary(xs) &&
         cx.canReuseValue(xs.ops[0])
       ) {
-        const v = cx.value(xs.ops[0])!;
+        // As in repeatSource() in library/collections.ts, the count can
+        // change a local read by the fill. Empty tables skip the fill.
         const n = cx.scalar(xs.ops[1]);
+        const fill = xs.ops[0];
+        const v =
+          boxed === 'boolean' && !isSymbol(fill, 'True') && !isSymbol(fill, 'False')
+            ? cx.branch(
+                xs,
+                cx.apply(xs, 'GreaterEqual', [n, b.constant(1, 'integer')]),
+                () => cx.value(fill)!,
+                () => b.constant(false, 'boolean'),
+                true
+              )!
+            : cx.value(fill)!;
         const vt = type(v);
         const record =
           cells.tuple !== undefined &&
@@ -909,14 +933,18 @@ export function arrayLowering(
           vt.nominal === cells.tuple.tag;
         if (
           !record &&
-          (vt.shape.length > 0 || !isSubLane(vt.lane, boxed ? 'integer' : 'real'))
+          (vt.shape.length > 0 || !isSubLane(vt.lane, boxed ?? 'real'))
         )
           decline(
             e,
             `\`ArrayFrom\` of a \`Repeat\` of a value of type \`${typeToString(vt)}\` for an \`array<${cells.cell}>\``
           );
         const out = b.op(
-          record ? 'arr.from.fillrec' : 'arr.from.fill',
+          record
+            ? 'arr.from.fillrec'
+            : boxed === 'boolean'
+              ? 'arr.from.fillbool'
+              : 'arr.from.fill',
           [v, n, k()],
           t
         );
@@ -924,6 +952,8 @@ export function arrayLowering(
         after?.();
         return out;
       }
+      if (boxed === 'boolean')
+        decline(e, 'a boolean array needs a repeated boolean');
       const x = cx.value(xs)!;
       const xt = type(x);
       if (!boxed && xt.lane === 'array') {

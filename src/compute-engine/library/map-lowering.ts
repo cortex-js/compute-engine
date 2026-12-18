@@ -19,7 +19,7 @@ import {
 } from '../boxed-expression/error-value.js';
 import { isNumber } from '../boxed-expression/type-guards.js';
 import {
-  activationOnLinks,
+  definingActivation,
   registerCallFrame,
 } from '../boxed-expression/ambient-chain.js';
 import {
@@ -393,7 +393,7 @@ export function makeSpineRunner(
             // node's local scope in place of the scope itself, and the
             // activation holds the values of the current iteration: the
             // chain starts at that activation when the closure's parent is
-            // such a scope (`activationOnLinks`).
+            // such a scope (`definingActivation`).
             //
             // The frame is registered as a call frame of the body scope, with
             // no binding and no value, as the general route registers the
@@ -406,10 +406,14 @@ export function makeSpineRunner(
             // scope of the enclosing literal: in
             // `q0 ↦ Sum(Map(q1 ↦ Sum(Map(q2 ↦ Distance(q0, q2), P)), P))`
             // `q0` had no value at the innermost level (CE-1331).
-            const templateParent = level.closureScope?.parent;
-            const closureParent = templateParent
-              ? activationOnLinks(ce.context.lexicalScope, templateParent)
-              : templateParent;
+            //
+            // The parent is found as the general route finds it
+            // (`definingActivation()`): a scope that holds no values, the
+            // frame of the outer names of a `let`, is copied onto the
+            // activation of the block that holds the declaration (CE-3388).
+            const closureParent = level.closureScope
+              ? definingActivation(ce.context.lexicalScope, level.closureScope)
+              : undefined;
             if (closureParent) {
               const frame: Scope = {
                 parent: closureParent,

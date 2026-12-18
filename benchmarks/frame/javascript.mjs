@@ -1,49 +1,10 @@
 import { broadcastNumbers } from '../../src/compute-engine/compilation/broadcast.ts';
 import { JS, printJavaScript, runtimeOf } from '../../src/compute-engine/compilation/ir/print-js.ts';
-import { spellingOf } from '../../src/compute-engine/compilation/ir/print.ts';
+import { emitFrame } from '../../src/compute-engine/compilation/ir/frame-js.ts';
 import { OPERATORS } from '../../src/compute-engine/compilation/ir/operators.ts';
 import { split } from './motion.mjs';
 
 const runtime = runtimeOf();
-const ref = n => 'v' + n.id;
-
-// Reuse the target's exact arithmetic spellings. The plan itself has no
-// JavaScript strings, so a backend could instead emit loads from linear memory.
-function emit(plan, ops) {
-  const blocks = new Map([[undefined, []]]);
-  for (const {op, axis, offset} of plan.slots.values()) {
-    if (axis) blocks.set(axis.index, []);
-    ops[op] = axis ? 'frame[' + (offset - axis.lo) + ' + $0]' : 'frame[' + offset + ']';
-  }
-  const indices = new Map();
-  for (const n of plan.nodes) {
-    let text;
-    if (n.name !== undefined) text = '_[' + JSON.stringify(n.name) + ']';
-    else if (n.literal) text = JS.constant(n.literal);
-    else if (n.index !== undefined) {
-      indices.set(n, n.index);
-      text = 'j';
-    } else {
-      const spelling = spellingOf(JS, n.op);
-      if (spelling.helpers.length) throw Error(n.op);
-      text = spelling.text.replace(/\$(\d+)/g, (_, k) => ref(n.args[k]));
-      indices.set(n, n.args.map(a => indices.get(a)).find(v => v !== undefined));
-    }
-    const block = blocks.get(indices.get(n));
-    block.push('const ' + ref(n) + ' = ' + text + ';');
-    const slot = plan.slots.get(n);
-    if (slot) {
-      const at = slot.axis ? (slot.offset - slot.axis.lo) + ' + j' : slot.offset;
-      block.push('frame[' + at + '] = ' + ref(n) + ';');
-    }
-  }
-  const lines = blocks.get(undefined);
-  for (const axis of new Set([...plan.slots.values()].map(s => s.axis))) {
-    if (axis) lines.push('for (let j=' + axis.lo + '; j<=' + axis.hi + '; j++) {',
-      ...blocks.get(axis.index), '}');
-  }
-  return lines.join('\n');
-}
 
 export function compile({p, vars}, fixed, tables = true) {
   const rows = [...OPERATORS], ops = {...JS.ops};
@@ -56,12 +17,12 @@ export function compile({p, vars}, fixed, tables = true) {
     rows.push({arity:0, signatures, threads:false, effect:'effectful'});
   }
   const plan = fixed && split(p, fixed, rows, tables);
-  const setup = plan ? emit(plan, ops) : '';
+  const setup = plan ? emitFrame(plan, ops) : '';
   const {code, preambleOnce: pre} = printJavaScript(plan?.p ?? p,
     plan?.rows ?? rows, undefined, {...JS, ops}, undefined, undefined, true);
   const frame = new Float64Array(plan?.size ?? 0);
-  const prepare = Function('_SYS', 'frame', '_', setup).bind(null, runtime, frame);
-  const evaluate = Function('_SYS', 'frame', pre + '\nreturn function(_){return (' + code + ')}')(runtime, frame);
+  const prepare = Function('_SYS', '_frame', '_', setup).bind(null, runtime, frame);
+  const evaluate = Function('_SYS', '_frame', pre + '\nreturn function(_){return (' + code + ')}')(runtime, frame);
   return {code, pre, setup, frame, prepare, evaluate};
 }
 

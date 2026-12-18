@@ -1,6 +1,6 @@
 # Moving invariant work across samples and loop iterations
 
-This experiment runs outside the shipped compiler. It takes an optimized CE
+The harness now exercises the shared IR pass used by synchronous JS batches. It takes an optimized CE
 Program, produces a preparation graph and a residual Program, and checks
 the latter with CE's verifier and effect trace. It uses no WASM code or
 fixtures. [Measurements and recommendation](RESULTS.md).
@@ -30,6 +30,14 @@ audit source layout. Replay requires the original code and preamble to
 match byte for byte. Use --check alone to check every reader without timing.
 No change to Tycho or CE source is required.
 
+Run `node benchmarks/frame/capture.mjs --broadcast` under the same lock
+to compile the readers twice at document setup with and without the public
+hint. The driver checks the stored text and all projected cells over four
+snapshots, then times 12 alternating calls after six warmups. This includes
+the real grid and output buffer handling. Add `--check` to omit timings.
+The original [kernel measurements](RESULTS.md) describe the prototype at
+the commit named there.
+
 ## What the existing compiler can do
 
 * [The standard passes](../../src/compute-engine/compilation/ir/passes.ts)
@@ -51,11 +59,11 @@ No change to Tycho or CE source is required.
   shape, excluding indexes, lists, optional values and aliases. Preserve the
   entry plan, deadlines, output alias handling, per-cell exceptions, precision
   frame and worker slice semantics. The current JS adapter hands the batch
-  loop the compiled scalar call. It has no preparation hook.
+  loop the compiled scalar call. The optional preparation hook selects a specialized call after shape validation.
 
 ## One analysis, two placement decisions
 
-[motion.mjs](motion.mjs) assigns an axis to the host sample and to each
+[frame.ts](../../src/compute-engine/compilation/ir/frame.ts) assigns an axis to the host sample and to each
 explicit loop, with a separate bit for fixed parameters. A constant has no
 bits. An admitted operation unions its operands' bits. Unknown values block
 motion. A second fact, an ordered value number, distinguishes two different

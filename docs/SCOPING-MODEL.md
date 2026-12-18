@@ -1207,7 +1207,12 @@ where the name has a value. In
 the `Filter` reads `c`. A stack of `Map` views is fused into one loop
 (`lowerMapSpine`, `library/map-lowering.ts`) only down to a level that keeps
 another activation than the drained map: that level is read through its own
-handlers, in its activation.
+handlers, in its activation. The frame of each call of a fused callback has
+the parent that a general call has (`definingActivation()`,
+`boxed-expression/ambient-chain.ts`): when the scope that the callback is
+written in has no activation on the links (the frame of the outer names of a
+`let`, the scope of a comprehension), it is a copy of that scope on the
+activation of the nearest enclosing scope that has one.
 
 An assignment that stores a lazy collection replaces each operand that is a
 variable with the value it holds then (`withOperandValues`,

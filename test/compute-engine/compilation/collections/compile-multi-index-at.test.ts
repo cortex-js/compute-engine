@@ -3,11 +3,12 @@
  * and the value of the nested access `At(At(R, i), j)`: the `evaluate`
  * handler of `At` reads the indices one at a time, and each index applies to
  * the value that the index before it selected. After a collection index, the
- * next indices read each selected element (CE-3118). The compiler declines
- * the chained form.
+ * next indices read each selected element (CE-3118). JavaScript reads a
+ * numeric matrix cell with two scalar indices.
  */
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
+import { executeEpsil } from '../../../../src/epsil.js';
 
 /** An engine with `R` and `n` declared, and the functions of the calls. */
 function engine(type: string): ComputeEngine {
@@ -146,5 +147,96 @@ describe('Shader targets decline a chained At', () => {
     expect(() =>
       compile(ce.box(['At', 'R', 1, 2] as never), { to, fallback: false })
     ).toThrow(message);
+  });
+});
+
+describe('JavaScript At with two scalar matrix indices', () => {
+  const options = { fallback: false, constantFold: false } as const;
+  test.each(['matrix<real>', 'matrix<integer^2x2>'])(
+    '%s reads and absence',
+    (type) => {
+      const ce = engine(type);
+      ce.declare('j', 'real');
+      const R = [
+        [1, 2],
+        [3, 4],
+      ];
+      const read = ce.box(['At', 'R', 'n', 'j']);
+      const cell = compile(read, options);
+      const present = compile(
+        ce.function('Coalesce', [read, ce.number(42)]),
+        options
+      );
+      ce.assign('R', ce.box(['List', ['List', 1, 2], ['List', 3, 4]]));
+      for (const [n, j] of [
+        [1, 2],
+        [-1, -2],
+        [0, 1],
+        [1, 0],
+        [3, 1],
+        [1, -3],
+        [1, 1.5],
+      ]) {
+        const expected = read.subs({ n, j }).evaluate().re;
+        expect(cell.run!({ R, n, j })).toBe(expected);
+        expect(present.run!({ R, n, j })).toBe(
+          Number.isNaN(expected) ? 42 : expected
+        );
+      }
+    }
+  );
+
+  test('negative columns count from the selected row, including empty rows', () => {
+    const ce = engine('list<list<real>>');
+    const R = [[1, 2], [], [3]];
+    for (const j of [-1, 2]) {
+      const cell = compile(ce.box(['At', 'R', 'n', j]), options);
+      const nested = compile(ce.box(['At', ['At', 'R', 'n'], j]), options);
+      for (const n of [1, 2, 3, -1, 4]) {
+        const expected = nested.run!({ R, n });
+        expect(cell.run!({ R, n })).toBe(expected);
+      }
+      expect(cell.run!({ R, n: 2 })).toBeNaN();
+      expect(cell.run!({ R, n: 3 })).toBe(j === -1 ? 3 : NaN);
+    }
+  });
+
+  test('the matrix and both indices run once in order', () => {
+    const ce = new ComputeEngine();
+    ce.jit = 'off';
+    const code = `function access(n: integer) {
+      let x = 0
+      let a = (if n > 0 { x = x + 1; [[1,2],[3,4]] } else { [[0,0],[0,0]] })[
+        (if n > 0 { x = x + 1; x - 1 } else { 1 }),
+        (if n > 0 { x = x + 1; x - 1 } else { 1 })
+      ]
+      a + 10*x
+    }`;
+    expect(
+      executeEpsil(ce, code).diagnostics.filter((d) => d.severity === 'error')
+    ).toEqual([]);
+    const call = ce.box(['access', 1]);
+    expect(call.evaluate().re).toBe(32);
+    expect(compile(call, options).run!()).toBe(32);
+  });
+
+  test('a collection index, point list, higher rank or extra index declines', () => {
+    const ce = engine('matrix<real^2x2>');
+    for (const x of [
+      ['At', 'R', 1, ['List', 1, 2]],
+      ['At', 'R', ['List', 1, 2], 1],
+      ['At', ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]], 1, 2],
+      ['At', ['List', ['List', ['List', 1]]], 1, 1],
+      ['At', 'R', 1, 1, 1],
+    ])
+      expect(() => compile(ce.box(x), options)).toThrow();
+    for (const target of [
+      { mode: 'bigint' },
+      { to: 'interval-js' },
+      { to: 'glsl' },
+    ] as const)
+      expect(() =>
+        compile(ce.box(['At', 'R', 1, 1]), { ...options, ...target })
+      ).toThrow();
   });
 });

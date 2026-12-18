@@ -1021,7 +1021,7 @@ function splitRecords(p: Program): string | undefined {
  *  per name of `vars`, of one operation per lane, and a row per function
  *  of the host that the program `p` calls (`Program.hosts`), of one
  *  effectful operation spelled as a call of `_SYS.hosts[k]`. */
-function tables(
+export function tables(
   options: SliceOptions,
   p?: Program
 ): {

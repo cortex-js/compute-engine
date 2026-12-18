@@ -1002,6 +1002,8 @@ export function recordLowering(
     named,
     make,
     field,
+    listRecord: (e: Expression, values: V[]) =>
+      make(e, values, undefined, [], 'List'),
     listProves,
     tableLane,
   };

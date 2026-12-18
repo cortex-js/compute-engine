@@ -170,6 +170,7 @@ import {
   chainContains,
   activationOnLinks,
   activationRecordOf,
+  definingActivation,
   functionValueTemplateOf,
   isValueFreeScope,
   registerCallFrame,
@@ -9784,14 +9785,7 @@ function exitAppliedBodyScope(bodyScope: Scope): void {
  * `Apply(s ↦ Sum(Map(v ↦ Apply(t ↦ Take(s, 2), v), …)), …)`.
  */
 function definingScopeOf(ce: ComputeEngine, bodyScope: Scope): Scope | null {
-  const scope = bodyScope.parent;
-  if (!scope) return scope;
-  const active = activationOnLinks(ce.context.lexicalScope, scope);
-  if (active !== scope) return active;
-  const outer = definingScopeOf(ce, scope);
-  return outer === scope.parent || !outer
-    ? scope
-    : scopeActivation(outer, scope);
+  return definingActivation(ce.context.lexicalScope, bodyScope);
 }
 
 /**
