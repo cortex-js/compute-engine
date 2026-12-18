@@ -550,6 +550,8 @@ export function listLowering(
       const l = r ?? cx.value(e, true, expected)!;
       if (cx.tuples.get(l) === 0 && !tuple)
         decline(e, 'a tuple where a list is read');
+      const pairs = pairRows(e, l);
+      if (pairs) return pairs.source();
       if (type(l).shape.length > 0) return listSource(l);
       // Splicing a folded child could append one leaf or spread a list.
       // Only the outer stack has a known list shape.
@@ -3490,20 +3492,49 @@ export function listLowering(
     return isFunction(x.value, 'List');
   };
 
-  /** The rows of `g`, a value of the lane `rows` of elements of `lane`
-   *  (an input, a parameter, or a value that `rows.build` or `rows.filter`
-   *  made): each row a build over the elements of the row of `g`. */
-  const rowsOf = (e: Expression, g: V, lane: 'integer' | 'real'): Rows => {
-    const get = lane === 'integer' ? 'rows.get.int' : 'rows.get';
+  // One marked row supplies the element type. A literal [] is compatible
+  // with it, but a list of two-element lists has no tuple mark.
+  const pairLayout = (t: IRType): boolean =>
+    checks && cx.wide === 'real' && isRecord(t) &&
+    !t.names && !t.nominal && !t.opaque && !t.mayMiss &&
+    t.fields !== undefined && t.marks?.includes(1) === true &&
+    t.fields.every((f, k) =>
+      f.lane === 'integer' && !f.opaque && !f.mayMiss &&
+      ((t.marks?.[k] === 1 && f.shape.length === 2 && f.shape[1] === 2) ||
+        (t.marks?.[k] === undefined && f.shape.length === 1 && f.shape[0] === 0))
+    );
+
+  // Check the record again at the read. Keep this view local to iteration
+  // and At, so a matrix operation cannot take the pairs for numbers.
+  const pairRows = (e: Expression, v: V): Rows | undefined => {
+    const t = type(v);
+    if (t.head !== 'List' || !pairLayout(t)) return undefined;
+    return rowsOf(e, b.op('rows.record', [v], scalarType('rows')), 'pair');
+  };
+
+  /** Read each row of `g` as a build over its elements. */
+  const rowsOf = (
+    e: Expression,
+    g: V,
+    element: 'integer' | 'real' | 'pair'
+  ): Rows => {
+    const lane = element === 'pair' ? undefined : element;
+    const get = element === 'pair' ? 'rows.get.pair' :
+      element === 'integer' ? 'rows.get.int' : 'rows.get';
+    const cell: IRType = lane === undefined
+      ? { lane: 'integer', shape: [2] }
+      : scalarType(lane);
     const built = (i: V, n: V): V => {
       const k = b.newValue(scalarType('integer'));
-      return cx.region(
+      const row = cx.region(
         'build',
         [n],
         [k],
-        () => [b.op(get, [g, i, k], scalarType(lane))],
+        () => [b.op(get, [g, i, k], cell)],
         e
       )[0];
+      if (element === 'pair') cx.tuples.set(row, 1);
+      return row;
     };
     return {
       // A value whose rows have one length reads it (`rowWidths`).
@@ -5024,6 +5055,8 @@ export function listLowering(
     parallelComprehension,
     join,
     rowsLiteral,
+    pairLayout,
+    pairRows,
     rowsList,
     rowsArgument,
     isRowsArgument,

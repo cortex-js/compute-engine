@@ -494,6 +494,7 @@ export const JS: Syntax = deepFreeze({
     'range.first': { text: '_first($0, $1)', helpers: ['_first'] },
     'rows.order': { text: '_order($0, $1)', helpers: ['_order'] },
     'rows.get': '$0[$1][$2]',
+    'rows.get.pair': '$0[$1][$2]',
     'rows.get.int': '$0[$1][$2]',
     // The row at an index known at run time.
     'rows.row': { text: '_rowr($0, $1)', helpers: ['_rowr'] },

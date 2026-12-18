@@ -403,6 +403,11 @@
   from 2.62 to 1.29 ms on JavaScriptCore. At the same precision, logarithms,
   arctangents, sines and cosines took 17% to 33% less time.
 
+- **JavaScript compiles graph traversals over adjacency lists.** A function
+  with a `list` parameter can iterate over a literal table of integer
+  pairs and read a row by vertex number. Rows can have different lengths
+  and isolated vertices can have empty rows.
+
 - **JavaScript compiles the prime sieve.** A local array filled with a
   repeated boolean supports indexed reads and writes. A comprehension
   can filter on the table when the compiler proves its cells stay stable.

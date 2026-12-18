@@ -3080,14 +3080,10 @@ function lowerOnce(
     const fields = kept.map((k) => t.fields![k]);
     const marks =
       t.marks === undefined ? undefined : kept.map((k) => t.marks![k]);
-    // The fields are read as `ListFrom` reads those of the arguments.
+    // Read the fields through the same path as At. It recovers carried
+    // lengths and represents a zero-length field by an empty build.
     const r = b.list(
-      kept.map((k) =>
-        b.op('field', [l, b.constant(k, 'integer')], {
-          ...fieldValueType(t.fields![k]),
-          constant: undefined,
-        })
-      ),
+      kept.map((k) => records.field(e, l, k)),
       { ...t, fields, marks }
     );
     const listed = listedOf(cx, l);
@@ -3881,6 +3877,10 @@ function lowerOnce(
           );
         if (type(i).shape.length > 0)
           decline(e.ops[1], 'a list where a scalar is required');
+        if (constant(i) === undefined && isSubLane(type(i).lane, 'real')) {
+          const pairs = lists.pairRows(e, l);
+          if (pairs) return readRow(e, pairs, i);
+        }
         return at(e, l, i);
       }
       // `First(L)` is `At(L, 1)`, `Second` and `Third` the indices 2 and 3,

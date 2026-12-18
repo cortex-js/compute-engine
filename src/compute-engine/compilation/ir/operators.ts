@@ -769,6 +769,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // and `OnesMatrix` read: the interpreter's value of one below 1 is the
   // error `expected-positive-integer`, and the operation throws.
   row(undefined,      1,          [[[I], I, 'rows.extent']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['rows', I, I], I, 'rows.get.pair']], list),
   row(undefined,      3,          [[['rows', I, I], R, 'rows.get'], [['rows', I, I], I, 'rows.get.int']], list),
   // The row `At(g, i)` at an index known at run time: the index of the
   // row from 0 (from the end when `i` is negative), -1 where `i` is out of
@@ -1389,6 +1390,8 @@ export function resultType(
   // A list of rows of different lengths has no shape: its operands are
   // not compared (the two groups of `Partition(L, p)`).
   if (result === 'rows') return { lane: result, shape: [] };
+  // One cell of a row of integer pairs is a point of two coordinates.
+  if (signature[2] === 'rows.get.pair') return { lane: I, shape: [2] };
   if (result === 'element') return elementType(types[args.indexOf('list')]);
   if (result === 'real-element' || result === 'numeric-element') {
     const lane = result === 'numeric-element' && types.every((t) => t.lane === I)

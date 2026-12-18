@@ -2852,6 +2852,19 @@ or a numeric cell type from a list of pairs. A flat numeric list passed
 whole to an untyped parameter can also initialize a local that is
 reassigned as a list, as in the state vector of an ODE step.
 
+In default JavaScript mode, a `List` literal supplied to a parameter
+declared `list` can also provide rows of integer pairs. At least one
+row must establish the pair layout. Other rows can be empty. The
+compiler uses the tuple mark and the width of every nonempty row.
+Two-element lists in place of pairs, mixed widths and real weights
+do not qualify. The parameter declaration alone proves no such layout.
+
+A function can iterate over the rows or read a row at a variable index.
+For example, the graph application uses `for (v, _) in adj[u]` to read
+each neighbour of vertex `u`. An empty row has length zero. The length
+of an absent row is `NaN`. Returning a dynamically selected row still
+declines. Numeric matrix operations do not acquire a pair cell type.
+
 A list of lists of real or integer numbers that the program makes, whose
 rows have a run-time length, is such a value too, on `javascript` outside the
 bigint and interval modes (CE-1736, #638): a `Map` or a `Comprehension` whose

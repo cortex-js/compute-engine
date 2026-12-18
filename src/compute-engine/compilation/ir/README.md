@@ -1286,6 +1286,25 @@ bigint mode; a list of points, of complex numbers or of colours (`Chunk(P, 2)`).
 A literal list of rows of two lengths, `List(List(x, y), List(z))`, is a record
 of two lists ("Records"), an array of arrays on JavaScript.
 
+### Rows of integer pairs
+
+At a bare `list` parameter, `argument()` can bind a literal list of
+rows of integer pairs as a positional `List` record. It reuses the
+lowered operands, including for a rectangular literal whose tuple mark
+is on axis two. The record fields and marks enter the specialization
+key. `pairLayout()` checks the fields again at a read. An unmarked
+empty list fits alongside a marked row. A two-element list in place of
+a pair does not.
+
+Only iteration and indexed reads use the `rows.record` view from
+`pairRows()`. The row build reads each cell with `rows.get.pair`
+(`g[i][j]`, an integer point of width two) and marks the row as a list
+of tuples. This view never registers the table as numeric rows.
+`readRow()` preserves the length of an absent row separately from the
+empty build. When `Rest`, `Most` or `DeleteAt` keeps a field of a
+positional list, `records.field()` recovers its carried length or makes
+an empty build for a field of length zero.
+
 ## The `bigint` mode
 
 `mode: 'bigint'` (JavaScript only) computes every integer as a JavaScript

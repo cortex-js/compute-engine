@@ -1,5 +1,93 @@
 # JavaScript coverage of the 26 Epsil applications · December 17, 2026
 
+## Follow-up at 550aa18ff · Graph adjacency lists
+
+The [paired audit](#reproduction-and-exceptions) ran on frozen copies of
+the 26 applications under the box lock. Both sides used the same source
+files. Since the previous audit, upstream edits changed chemistry,
+circuits and control, ODE solvers, optimization and symbolic calculus.
+The baseline once again reached all 734 calls and 56 helpers.
+Of the 734 historical pins, 733 matched. The exception was
+`sparse-matrices/CSR` entry 6,937, now with argument hash
+`99ec9f4ee06ca271d10411341b000bca5d56ddcad40d96329fbb85e694a75b59`.
+The historical ledger is unchanged.
+
+| Application calls | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 220 | 224 |
+| Closed declines | 514 | 510 |
+| Typed compilations | 110 | 110 |
+| Automatic matches | 201 | 205 |
+| Skipped comparisons | 13 | 13 |
+| Comparison flags | 6 | 6 |
+
+All 790 selected ordinals, hashes, signatures and observed callee sets
+matched across the two runs. Results and logs matched byte for byte,
+with 1,594 passing checks and the known chemistry failure (CE-3226).
+The invocation count of chemistry's `channel` varied from 1,846 to
+1,861 with the same selected result. Starting loads on 18 cores were
+3.1/2.9/3.3 and 3.3/7.5/7.9. All four gains had no free symbols.
+Another 162 matches would cover half the ledger.
+
+### Checking the four graph calls
+
+The 34 rows of the karate club graph contain 156 integer pairs, with
+1 to 17 neighbours per vertex. All four calls previously stopped at
+`adj` with “a scalar where a list is required”. The IR held the
+unequal rows as fields of a positional record. Its fields establish
+the pair layout even though the function declares only `adj: list`.
+The corresponding typed wrappers still decline because a host input
+declared only as `list` establishes neither the row nor the pair type.
+
+The tests extract the original functions and rebuild the undirected
+adjacency lists from the application's edge pairs. With constant
+folding enabled and disabled, the compiled and interpreted values
+matched independent checks.
+
+- `degrees` entry 1 returns the row lengths, totalling 156.
+- `bfs` entry 12 starts at vertex 11. A queue gives the same visit
+  order and all distances. The five layers contain 1, 3, 14, 8 and
+  8 vertices, with distances summing to 87.
+- `dfsPreorder` entry 2 starts at vertex 1. Recursively visiting unseen
+  neighbours in row order gives the application's iterative preorder.
+- `largestFirst` entry 1 sorts vertex numbers by decreasing row length,
+  retaining vertex order for ties. Vertices 34, 1 and 33 come first.
+
+### Joint opportunities after adjacency lists
+
+Of the twelve calls blocked on `adj`, four now compile. Two scratch
+controls kept the record layout and disabled one reader at a time on
+those four calls. Iteration alone covered `degrees` and `largestFirst`
+(29.82 ms of baseline interpreter self time). Variable indexing alone
+covered `bfs` and `dfsPreorder` (434.41 ms). Together they covered
+four distinct calls and 464.23 ms. These weights describe where the
+interpreter spent time, not a measured speedup.
+
+Eight calls reached further declines. `components` joins a list of
+rows. `tarjanSCC` and `cutStructure` write list locals. `dijkstra` and
+its caller `shortestRoute` construct an array of `number` cells filled
+with positive infinity. `twoColouring` returns either a list or
+`Missing`. `greedyColouring` uses a local set, and `isProperColouring`
+iterates over a row selected by the preceding comprehension index.
+One additional diagnostic changed in `chromaticNumber`. It gets past
+`largestFirst` and reaches the binding of the nested function `extend`.
+None of these nine calls counts as a gain.
+
+Across all programs, distinct caller–callee pairs linking two declines
+fell from 298 to 294 on the selected calls and from 346 to 342 over
+all invocations. The 510 declines have 218 diagnostic suffixes, 34
+shared across programs. Unsupported boxed values account for 74 calls
+across 14 programs, function values for 29 across 13 and pattern fields
+of unsettled type for 13 across six. There are 52 selected links between
+calls blocked by boxed values, rising to 72 over all invocations.
+
+The `array<number>` diagnostic now groups five graph calls with
+1,059.36 ms of baseline self time. Alongside `dijkstra` and
+`shortestRoute` are `bellmanFord`, `floydWarshall` and `maxFlow`.
+The local set restriction affects six calls across three programs
+(629.06 ms). Only `bwt`, `fmCount` and `matmul` still report a scalar
+where a list is required. These are first blockers only.
+
 ## Follow-up at e296a0b1e · Prime sieve
 
 I ran two [paired audits](#reproduction-and-exceptions) under the box
