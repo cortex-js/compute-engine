@@ -40,6 +40,15 @@
 
 ### Resolved Issues
 
+- **The product of a list with a conditional that holds an error prints no
+  failed assertion** (CE-3382). The evaluation of
+  `2·[If(0 < x, Error("bad"), 0), 1]` gave `[Error("bad"), 2]` and printed
+  `Assertion failed` four times in the console. It gives the same value and
+  prints nothing. The product of two such lists gives the error too: with
+  `c = If(0 < x, Error("bad"), 0)`, `[c, 4]·[c, 1]` gave `[c², 4]`, and
+  `[c/3, 4]·[c/3, 1]` threw `Not canonical`. Both now give
+  `[Error("bad"), 4]`.
+
 - **Epsil: a call of a function whose definition was refused no longer gives the
   warning "Unknown function"** (CE-3271). With `let n = 0` and
   `function swap1() { n := n + 1 }`, which needs the `scope` effect, the call

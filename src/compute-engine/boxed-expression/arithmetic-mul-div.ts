@@ -128,6 +128,7 @@ import {
   asSmallInteger,
   exactRationalExponent,
 } from './numerics.js';
+import { isInvalidNonCanonical } from './error-value.js';
 import { heldNonNumericScalar } from './value-membership.js';
 import { negateProduct } from './negate.js';
 import { addArray } from './arithmetic-add.js';
@@ -3688,6 +3689,14 @@ function mulImpl(
   );
   if (residue !== undefined) return residue;
 
+  // An invalid cell of a list is not canonical, and the fold below takes
+  // canonical factors only. On the evaluate route the product stays as
+  // written, as `addArray()` keeps a sum with an invalid term, and the
+  // evaluation of the cell product gives the error. `mul()` is not changed:
+  // `Expand` and `Factor` multiply such a factor by a coefficient that can be
+  // `1`, and the fold removes the `1`.
+  if (!expand && xs.some(isInvalidNonCanonical)) return ce._fn('Multiply', xs);
+
   // A zero factor beside a factor that reads a variable with an assigned
   // value is not folded to `0`: the product must keep the value the variable
   // holds when it is evaluated, not the value it holds now. With `w := NaN`,
@@ -4309,6 +4318,8 @@ export function mulNEvaluated(
       tupleInert = true;
     }
   }
+  // An invalid factor that is not canonical (see `mulImpl`)
+  if (xs.some(isInvalidNonCanonical)) return ce._fn('Multiply', xs);
   // An exact integer or rational literal is remembered here and, when every
   // factor is a number literal, folded into the product's coefficient as is
   // in the scalar assembly at the end: its product with a float factor is
