@@ -5286,11 +5286,12 @@ function randomListType(
  *   (a predicate that does not answer a boolean) or did not answer a list or
  *   a set. The failure is reported when the collection is read, as before.
  *
- * A lazy collection that is an element of a list or tuple literal
- * (`let r = [Map(h, xs)]`), or an operand of a tagged value of a nominal
+ * A lazy collection that is an element of a list, tuple or set literal
+ * (`let r = [Map(h, xs)]`), a value of a dictionary
+ * (`let r = {a: Map(h, xs)}`), or an operand of a tagged value of a nominal
  * type (`let r = row(Map(h, xs))` with `type row = tuple<list>`), is
- * replaced in the same way, at every depth of nested list and tuple literals
- * and tagged values. Without this, `h = g` after the statement
+ * replaced in the same way, at every depth of nested literals and tagged
+ * values. Without this, `h = g` after the statement
  * changed `r[1]`, while the compiled code and the same list written with
  * calls (`[[h(1), h(2)]]`) keep the values computed with the first `h`.
  * The list that a lazy collection is replaced with is walked in the same
@@ -5352,11 +5353,16 @@ function listedAssignedValue(
   value: Expression,
   memo: Map<Expression, Expression> = new Map()
 ): Expression {
-  // Only a node that the walk can change has a memo entry: a list or tuple
-  // literal or a tagged value that the walk enters, or a valid lazy
-  // collection. Every other node (a number, a symbol, a string) is returned
-  // as it is, so a large plain list does not fill the memo with its elements.
-  if (!isWalkedLiteral(value) && !(value.isValid && value.isLazyCollection))
+  // Only a node that the walk can change has a memo entry: a literal (a list,
+  // a tuple, a set, a dictionary) or a tagged value that the walk enters, or
+  // a valid lazy collection. Every other node (a number, a symbol, a string)
+  // is returned as it is, so a large plain list does not fill the memo with
+  // its elements.
+  if (
+    !isWalkedLiteral(value) &&
+    !isWalkedDictionary(value) &&
+    !(value.isValid && value.isLazyCollection)
+  )
     return value;
   const hit = memo.get(value);
   if (hit !== undefined) return hit;
@@ -5366,9 +5372,9 @@ function listedAssignedValue(
 }
 
 /** Whether `listedAssignedValue` walks the operands of `value`: a valid
- * `List` or `Tuple` literal that is not lazy and has no numeric store, or a
- * tagged value of a nominal type (`tf([1], [2])` with
- * `type tf = tuple<…>`). A tagged value that holds only data
+ * `List`, `Tuple` or `Set` literal that is not lazy (a set-builder is) and
+ * has no numeric store, or a tagged value of a nominal type (`tf([1], [2])`
+ * with `type tf = tuple<…>`). A tagged value that holds only data
  * (`_isValueData()`, an answer that the node keeps) has no lazy part and is
  * not walked: a program that grows a tree of such values assigns it at each
  * step. */
@@ -5377,9 +5383,22 @@ function isWalkedLiteral(
 ): value is Expression & FunctionInterface {
   if (!isFunction(value) || !value.isValid || value.isLazyCollection)
     return false;
-  if (value.operator === 'List' || value.operator === 'Tuple')
+  if (
+    value.operator === 'List' ||
+    value.operator === 'Tuple' ||
+    value.operator === 'Set'
+  )
     return value._numericStore === undefined;
   return isTagConstructor(value.operatorDefinition) && !value._isValueData();
+}
+
+/** Whether `listedAssignedValue` walks the values of `value`: a valid
+ * dictionary. A dictionary is not a function node, so `isWalkedLiteral()` is
+ * false for it. */
+function isWalkedDictionary(
+  value: Expression
+): value is Expression & DictionaryInterface {
+  return isDictionaryNode(value) && value.isValid;
 }
 
 function listedAssignedValueUncached(
@@ -5394,6 +5413,17 @@ function listedAssignedValueUncached(
     // The scope of the statement can declare another operator under the name
     // of the constructor of a tagged value.
     return withCallableBinding(value, () => ce.function(value.operator, next));
+  }
+  if (isWalkedDictionary(value)) {
+    const values = value.values;
+    const next = values.map((v) => listedAssignedValue(ce, v, memo));
+    if (next.every((v, i) => v === values[i])) return value;
+    return ce.function(
+      'Dictionary',
+      value.keys.map((key, i) =>
+        ce._fn('KeyValuePair', [ce.string(key), next[i]])
+      )
+    );
   }
   if (!value.isValid || !value.isLazyCollection) return value;
   // A collection that has an effect is listed too, so that the effect
@@ -5426,8 +5456,7 @@ function listedAssignedValueUncached(
       .evaluate();
     if (!isFunction(listed, isSet ? 'Set' : 'List')) return kept();
     // An element of the list can itself be a lazy collection that reads a
-    // variable (the rows of a grid built with nested `Map`s). The walk does
-    // not enter a set.
+    // variable (the rows of a grid built with nested `Map`s).
     return listedAssignedValue(ce, listed, memo);
   } catch (e) {
     // A cancellation (an abort, an iteration limit, the deadline of a

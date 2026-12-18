@@ -411,6 +411,78 @@ describe('a lazy collection that stays lazy holds the values of its variables', 
   });
 });
 
+// A lazy collection that a dictionary or a set holds is stored as one that a
+// list holds is (CE-3425).
+describe('a lazy collection in a dictionary or a set', () => {
+  test.each([
+    [
+      'the value of a key, and the same collection in a list',
+      'let k = 3\nlet d = {a: filter(1..oo, c => c > k)}\nlet l = [filter(1..oo, c => c > k)]\nk = 5\n(first(d.a), first(l[1]))',
+      '(4, 4)',
+    ],
+    [
+      'a map',
+      'let k = 3\nlet d = {a: map(c => c + k, 1..oo)}\nk = 5\nfirst(d.a)',
+      '4',
+    ],
+    [
+      'a source longer than the materialization cap',
+      'let k = 3\nlet d = {a: map(c => c + k, 1..20_000)}\nk = 5\n(d.a[2], length(d.a))',
+      '(5, 20000)',
+    ],
+    [
+      'a list in a dictionary in a dictionary',
+      'let k = 3\nlet d = {a: {b: [filter(1..oo, c => c > k)]}}\nk = 5\nfirst(d.a.b[1])',
+      '4',
+    ],
+    [
+      'a dictionary in a list',
+      'let k = 3\nlet l = [{b: filter(1..oo, c => c > k)}]\nk = 5\nfirst(l[1].b)',
+      '4',
+    ],
+    [
+      'the write of an entry',
+      'let k = 3\nlet d: dictionary<any> = {a: 1}\nd["b"] = filter(1..oo, c => c > k)\nk = 5\n(d["a"], first(d["b"]))',
+      '(1, 4)',
+    ],
+    [
+      'a field of an object',
+      'type T = object{f: any}\nlet k = 3\nlet o = T(f: 1)\no.f = {a: filter(1..oo, c => c > k)}\nk = 5\nfirst(o.f.a)',
+      '4',
+    ],
+    [
+      'a local that the function assigns later',
+      'function f() { let m = 3; let d = {a: filter(1..oo, c => c > m)}; m = 9; d }\nfirst(f().a)',
+      '4',
+    ],
+    [
+      'an element of a set',
+      'let k = 3\nlet s = set(filter(1..oo, c => c > k))\nk = 5\n[first(x) for x in s]',
+      '[4]',
+    ],
+  ])('%s', (_label, src, expected) => {
+    expect(run(src)).toBe(expected);
+  });
+
+  // The other entries and the order of the keys do not change.
+  test('the other entries are kept', () => {
+    expect(
+      run(
+        'let k = 3\nlet d = {z: 1, a: filter(1..oo, c => c > k), "first name": "x"}\nk = 5\n(keys(d), d.z, d["first name"])'
+      )
+    ).toBe('(["z","a","first name"], 1, "x")');
+  });
+
+  // Two names of one value stay one object when nothing in it is replaced.
+  test('a dictionary of plain values is stored as it is', () => {
+    const ce = new ComputeEngine();
+    const d = ce.box({ dict: { a: 1, b: { dict: { c: [1, 2] } } } } as any);
+    const value = d.evaluate();
+    ce.box(['Assign', 'd', value]).evaluate();
+    expect(ce.box('d').evaluate()).toBe(value);
+  });
+});
+
 // The same program over a short source (listed), over a source longer than
 // `ce.maxCollectionSize` and over an infinite source (both lazy) gives the same
 // elements (CE-3184).
@@ -636,7 +708,9 @@ describe('an assigned value that shares a tuple in several operands', () => {
     ];
     ce.assign('p', ce.box(view));
     ce.assign('q', ce.box(view));
-    const value = ce.box(['Block', ['Declare', 'r', "'unknown'", rhs], 'r']).evaluate();
+    const value = ce
+      .box(['Block', ['Declare', 'r', "'unknown'", rhs], 'r'])
+      .evaluate();
     expect(value.json).toEqual([
       'Tuple',
       ['List', 11, 12, 13],
@@ -647,11 +721,7 @@ describe('an assigned value that shares a tuple in several operands', () => {
 
   test('in the body of a function', async () => {
     const ce = new ComputeEngine();
-    const expr = ce.box([
-      'Apply',
-      ['Function', sharedTuples(lazyA0), 'n'],
-      10,
-    ]);
+    const expr = ce.box(['Apply', ['Function', sharedTuples(lazyA0), 'n'], 10]);
     expect(leaf(expr.evaluate())).toEqual(['List', 11, 12]);
     expect(leaf(await expr.evaluateAsync())).toEqual(['List', 11, 12]);
   });

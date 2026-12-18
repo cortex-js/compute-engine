@@ -425,7 +425,11 @@ xs = filter(xs, c => c > 2)
 // ➔ ([3], [2, 3])
 ```
 
-A field of an object stores a snapshot in the same way, so a field can be
+A collection inside a list, a tuple, a set or a dictionary is stored in the
+same way: after `let k = 3`, `let d = {a: filter(1..oo, c => c > k)}` and
+`k = 10`, `first(d.a)` is `4`.
+
+An assignment to a field of an object stores a snapshot too, so a field can be
 computed from its own elements:
 
 ```epsil

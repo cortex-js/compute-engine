@@ -17,6 +17,12 @@
   domain, to a symbol with a value, and to two exact constants that are written
   differently, as in `{ln 6}` and `{ln 2 + ln 3}`.
 
+- **A lazy collection stored in a dictionary or a set keeps the values that its
+  variables have at the assignment**, as one stored in a list or a tuple does.
+  In Epsil, with `let k = 3`, `let d = {a: filter(1..oo, c => c > k)}` and then
+  `k = 5`, `first(d.a)` gave `6` and now gives `4`. The same applies to a
+  collection with more than `ce.maxCollectionSize` elements.
+
 - **`isEqual()` of two points compares their exact coordinates.** A coordinate
   computed from a fraction made two equal points different: with `y` assigned
   `1/3`, `ce.box(['Tuple', ['Multiply', 3, 'y'], 2]).isEqual(ce.box(['Tuple', 1, 2]))`
