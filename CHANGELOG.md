@@ -40,6 +40,17 @@
 
 ### Resolved Issues
 
+- **`GammaRegularized` and `BetaRegularized` of large parameters are accurate at
+  machine precision and in compiled code** (CE-3396), and so is a `CDF` that
+  uses them. With `ce.precision = 'machine'`,
+  `GammaRegularized(100001, 100000)` gave `0.50162…` and now gives
+  `0.5008410430993401`. Compiled `GammaRegularized(a, z)` at `a = 1000001`,
+  `z = 1000000` gave `0.65855…` and now gives `0.5002659614862837`.
+  `BetaRegularized(1/2, 50000, 50001)` was right to 10 digits and now is to 13.
+  The last digits of other machine-precision values can change: of
+  `GammaRegularized` with an order of 100 or more, and of `BetaRegularized` with
+  any parameters.
+
 - **Epsil: a function declared `-> real` can return the literal `NaN`**
   (CE-3339). `g(x) -> real = NaN` gave a static error, although a computed
   `NaN` was accepted there. Now it gives no diagnostic and `g(1)` is `NaN`.

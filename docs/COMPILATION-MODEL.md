@@ -246,11 +246,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `1 - (1 - p)^(k + 1)`, which cancel next to 0:
   `CDF(ExponentialDistribution(1), x)` at `x = 10^-10` gives
   `1.000000082740371e-10`; the interpreter gives `9.9999999995e-11`.
-- `javascript` (crafted), `a: real`, `z: real`: `GammaRegularized(a, z)` of an
-  order near 100,000 is wrong in its third digit, and so is the CDF of a
-  Poisson distribution of that mean: `GammaRegularized(a, z)` at
-  `a = 100001`, `z = 100000` gives `0.5016237300729863`; the interpreter
-  gives `0.5008410430993401`. CE-3396.
 - `plausible?` — `interval-js`, `r: real`: `Real(r)`, `Imaginary(r)` and
   `Conjugate(r)` decline (`cplx (the operation cplx) on interval-js`). Their
   compiled form takes a complex operand, also for an operand of type `real`,
