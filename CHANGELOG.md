@@ -376,6 +376,12 @@
 
 ### Performance
 
+- **Reuse calculations across JavaScript samples.** With
+  `compile(expr, { frameInputs: ['t'] })`, synchronous `broadcast()` can
+  compute terms such as `sin(t)` once per batch and `sin(k t)` once per
+  index of a bounded sum. A column or grid index for `t` still varies.
+  Each batch refreshes the values.
+
 - **High-precision decimal exponentials take about half the time.** At
   5,000 digits, `BigDecimal.exp()` went from 1.73 to 0.87 ms on V8 and
   from 2.62 to 1.29 ms on JavaScriptCore. At the same precision, logarithms,

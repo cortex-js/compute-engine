@@ -567,6 +567,9 @@ split of optimized IR on six Tycho documents. Run the controls with
 `node --import tsx benchmarks/frame/check.mjs`. The document capture and
 timings require the shared lock.
 
+Run `node benchmarks/frame/capture.mjs --broadcast` under the same lock
+to compare the public synchronous API with and without `frameInputs`.
+
 ## Numeric selection fusion
 
 `numeric-selection.mjs` compares the 200² Game of Life rule between two source

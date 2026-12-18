@@ -3447,6 +3447,37 @@ over `[2, 4]` is `partial` over `[0, 3]` (the hull with `empty` keeps the mark
 `expected-present` where the verdict is `'true'`, which `run()` answers with
 `entire`, and `x` otherwise, already `partial` where it is `'maybe'`.
 
+## Batch preparation
+
+When `frameInputs` is given, the strict JS adapter can request a second
+emission for synchronous broadcasts. The existing two-axis grid path has
+priority. The first eligible batch of at least two cells builds the plan
+after shape validation. The plan and scratch buffer belong to this
+compilation. A nested broadcast uses the original function, and a finally
+block releases the buffer on success or failure. No prepared values are
+stored in the serialized artifact.
+
+`frame.ts` analyzes the optimized Program after folding, bounded inlining,
+CSE and local loop motion. Each scalar recipe has a mask for sample,
+frame and individual loop indices. Unknown means immovable. Caller-first
+intersection requires identical ordered operands across all calls. A
+loop carry, branch result, effect, possible failure or missing value gives
+no recipe. Only pure scalar operations with total JS spellings can move
+from an arm. Calls, reductions and their guards stay in place. One fixed
+integer loop index can address a table. No two-index products are built.
+The backwards walk materializes only roots used in the remaining program.
+The verifier checks that program and its effect trace is compared with
+the original. This analysis does not replace the existing loop pass and
+its distinct guarantees for instructions that might fail.
+
+`frame-js.ts` uses the same arithmetic spellings for setup and evaluation.
+The JS path requires an expensive math operation in preparation. It skips
+arbitrary host text, host calls, mutable arrays, assignments and recursion.
+A simple `_.name` read from `vars` stays in the residual code. The table is
+a Float64Array, with at most 16,384 elements and 256 roots. A table spans
+at most 1,024 consecutive indices. Each refresh overwrites all used slots,
+including when the host reuses the same inputs object.
+
 ## Effects
 
 A call of a function of the host (a definition with an `evaluate` function that

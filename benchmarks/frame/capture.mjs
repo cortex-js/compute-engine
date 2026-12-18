@@ -5,12 +5,15 @@ import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { fields } from './fields.mjs';
+import { compareBatches } from './broadcast.mjs';
 import { serialize } from 'node:v8';
 
 const documents = ['voronoi-diagram', 'kelvin-wake', 'underwater-caustics',
   'joukowsky-airfoil', 'lagrange-points', 'exoplanet-transit'];
 const tycho = resolve(process.env.TYCHO ?? homedir() + '/dev/tycho');
 const file = resolve('benchmarks/frame/.audit-' + process.pid + '.mjs');
+const live = process.argv[2] === '--broadcast';
 const destination = resolve(process.argv[2]);
 const bundle = await build({
   entryPoints: [resolve(tycho, 'scripts/audit-ce-codegen.mts')],
@@ -26,7 +29,7 @@ const bundle = await build({
           globalThis.program = undefined;
           let r = rawCompile(expr, options);
           if (rec.target === 'javascript' && r.success && rec.cellId?.startsWith('series:'))
-            globalThis.collect(rec, r, globalThis.program, options.vars);
+            globalThis.collect(rec, r, globalThis.program, options.vars, frameInputs => rawCompile(expr, {...options, frameInputs}));
         `) + '\nexport {runShowcase, enableCompileTelemetry};'
     }));
     b.onLoad({filter: /compilation\/ir\/print-js\.ts$/}, ({path}) => ({
@@ -36,9 +39,14 @@ const bundle = await build({
   }}]
 });
 const cases = new Map();
-globalThis.collect = ({doc, cellId, memberId}, r, p, vars) => {
+globalThis.collect = ({doc, cellId, memberId}, r, p, vars, specialize) => {
   const key = [doc, cellId, memberId].filter(Boolean).join('/');
-  if (p && !cases.has(key)) cases.set(key, {p, vars, code: r.code, pre: r.preamble});
+  if (!p || cases.has(key)) return;
+  if (!live) cases.set(key, {p, vars, code: r.code, pre: r.preamble});
+  else {
+    const field = fields.find(([name,n]) => doc === name && cellId === 'series:'+n);
+    if (field) cases.set(key, {field, base:r, candidate:specialize(field[6])});
+  }
 };
 writeFileSync(file, bundle.outputFiles[0].contents, {flag:'wx'});
 try {
@@ -49,7 +57,8 @@ try {
     await audit.runShowcase(doc);
     if (![...cases.keys()].some(key => key.startsWith(doc + '/'))) throw Error(doc);
   }
-  writeFileSync(destination, serialize(cases), {flag:'wx'});
+  if (live) compareBatches(cases);
+  else writeFileSync(destination, serialize(cases), {flag:'wx'});
 } finally {
   unlinkSync(file);
 }

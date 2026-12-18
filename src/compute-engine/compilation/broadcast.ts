@@ -585,6 +585,13 @@ function numberOf(r: unknown): number {
   return NaN;
 }
 
+/** A synchronous specialization owns one reusable table. Nested calls
+ * during evaluation or preparation must use the ordinary scalar body. */
+export interface BroadcastFrame {
+  busy: boolean;
+  prepare(shape: BroadcastShape): ((vars: Record<string, unknown>) => unknown) | undefined;
+}
+
 export type GridLoop = (x: Float64Array, y: Float64Array, out: Float64Array) => void;
 
 /**
@@ -606,7 +613,8 @@ export function broadcastNumbers(
   options?: BroadcastOptions,
   defaultOutputs?: number,
   batch?: BroadcastBatchBody,
-  gridLoop?: (x: string, y: string) => GridLoop | undefined
+  gridLoop?: (x: string, y: string) => GridLoop | undefined,
+  frame?: BroadcastFrame
 ): Float64Array {
   const shape = readShape(
     inputs,
@@ -633,9 +641,11 @@ export function broadcastNumbers(
       }
     }
   }
+  const owner = frame && !frame.busy && shape.count > 1 ? frame : undefined;
+  if (owner) owner.busy = true;
   try {
     broadcastNumbersRange(
-      call,
+      owner?.prepare(shape) ?? call,
       entry,
       shape,
       out,
@@ -648,6 +658,8 @@ export function broadcastNumbers(
     );
   } catch (e) {
     throw e instanceof BatchTimeout ? e.error : e;
+  } finally {
+    if (owner) owner.busy = false;
   }
   return out;
 }

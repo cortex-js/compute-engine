@@ -10,8 +10,8 @@ for both local loops and host samples, with separate rules for legality,
 storage and profitability. Keep the current LICM pass as the reference for
 effects, dominance and guaranteed execution. Start with explicit fixed
 parameters, add inference from validated batches later, and keep the scalar
-path free of analysis, preparation and dispatch. Nothing here changes a
-public API.
+path free of analysis, preparation and dispatch. These initial results cover the prototype. The follow-up below measures
+the public API.
 
 ## What moved
 
@@ -124,3 +124,33 @@ in JSC. No WASM performance follows from this experiment. Before adoption,
 measure the public batch path in Tycho, especially samples per refresh and
 the fraction already served by a shader. Keep a cost threshold and skip
 cheap recipes. Avoid hard-coding these crossover points.
+
+## Follow-up on synchronous JavaScript broadcast
+
+CE 1c59de5cb plus the frame integration, same machine and Node/V8 as above.
+Run `node benchmarks/frame/capture.mjs --broadcast` under the shared lock.
+Load averaged 9.4 / 15.0 / 13.9 at acquisition and 8.6 / 14.6 / 13.8 at
+release. No Jest workers were detected at either check.
+[Raw times in ms](broadcast-samples.json).
+
+Each pair uses the same Tycho reader with and without `frameInputs`.
+After six warmups, alternate call order for 12 timed pairs over four
+snapshots. Compare median times for 16,384 samples (128 × 128 or one line).
+Times include batch setup, frame refresh, traversal and writing a reused
+output buffer. They exclude document setup, compilation, first-use code
+generation and rendering.
+
+| Reader | Ordinary ms | With hint ms | Speedup |
+| --- | ---: | ---: | ---: |
+| Voronoi Diagram | 47.470 | 8.348 | 5.69× |
+| Kelvin Wake heatmap | 95.601 | 41.250 | 2.32× |
+| Kelvin Wake line | 0.0207 | 0.0211 | 0.98× |
+| Underwater Caustics | 173.324 | 14.031 | 12.35× |
+| Joukowsky Airfoil | 1.067 | 0.755 | 1.41× |
+| Lagrange Points | 0.168 | 0.170 | 0.99× |
+| Exoplanet Transit | 4.107 | 3.331 | 1.23× |
+
+All 65,536 values per reader agreed exactly across the four snapshots.
+The warmed Voronoi grid made 32 sine and cosine calls in total with Tycho's
+iteration budget enabled. The two fastest controls showed small slowdowns
+with overlapping middle samples. Keep specialization opt-in.
