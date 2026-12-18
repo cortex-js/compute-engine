@@ -288,21 +288,33 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           const layout = type(i.out).object;
           const call = p.arrays?.objects?.[constant(i.args[1]) ?? -1];
           if (
-            !layout || call?.layout !== layout || !isRecord(payload) ||
-            payload.names || payload.fields?.length !== layout.fields.length ||
+            !layout ||
+            call?.layout !== layout ||
+            !isRecord(payload) ||
+            payload.names ||
+            payload.fields?.length !== layout.fields.length ||
             layout.fields.some((f, k) => !isSubType(payload.fields![k], f))
           )
             fail('invalid object constructor');
           return;
         }
-        if (i.op === 'obj.array' || i.op === 'obj.integer' || i.op === 'obj.store') {
+        if (
+          i.op === 'obj.array' ||
+          i.op === 'obj.integer' ||
+          i.op === 'obj.store'
+        ) {
           const layout = type(i.args[0]).object;
           const key = strings.get(i.args[1]);
-          const field = layout && key !== undefined
-            ? layout.fields[layout.names.indexOf(key)] : undefined;
-          if (!field || !equal(field, type(i.out)) ||
-              field.lane !== (i.op === 'obj.array' ? 'array' : 'integer') ||
-              (i.op === 'obj.store' && !equal(field, type(i.args[2]))))
+          const field =
+            layout && key !== undefined
+              ? layout.fields[layout.names.indexOf(key)]
+              : undefined;
+          if (
+            !field ||
+            !equal(field, type(i.out)) ||
+            field.lane !== (i.op === 'obj.array' ? 'array' : 'integer') ||
+            (i.op === 'obj.store' && !equal(field, type(i.args[2])))
+          )
             fail('invalid object field access');
           return;
         }

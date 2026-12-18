@@ -1159,15 +1159,16 @@ export function runtimeOf(
       value: Object.freeze({
         refs: Object.freeze([...arrays.refs]),
         objects: Object.freeze(
-          arrays.objects?.map(({ name, pinned, layout }) =>
-            (values: (Expression | number)[]) => {
-              const slots = new Map<string, Expression>();
-              layout.names.forEach((field, k) => {
-                const x = values[k];
-                slots.set(field, typeof x === 'number' ? ce.number(x) : x);
-              });
-              return ce._object(name, slots, undefined, pinned);
-            }
+          arrays.objects?.map(
+            ({ name, pinned, layout }) =>
+              (values: (Expression | number)[]) => {
+                const slots = new Map<string, Expression>();
+                layout.names.forEach((field, k) => {
+                  const x = values[k];
+                  slots.set(field, typeof x === 'number' ? ce.number(x) : x);
+                });
+                return ce._object(name, slots, undefined, pinned);
+              }
           ) ?? []
         ),
         storeField(o: ObjectInterface, name: string, x: number) {

@@ -1,7 +1,11 @@
 /** JavaScript objects live inside one run. Only an engine constructor
  *  creates a reference. Helpers receive that same reference. */
 import { arrayCellType } from '../../../common/type/array-storage.js';
-import type { ObjectType, Type, TypeReference } from '../../../common/type/types.js';
+import type {
+  ObjectType,
+  Type,
+  TypeReference,
+} from '../../../common/type/types.js';
 import { recordKey } from '../../scoped-registry.js';
 import { isFunction, isString } from '../../boxed-expression/type-guards.js';
 import { argsOf, entryOf, regionsOf, scalarType } from './ir.js';
@@ -9,7 +13,9 @@ import type { Program, Region, V } from './ir.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
 import type { arrayLowering } from './lower-arrays.js';
 
-export function objectReference(t: Type): t is TypeReference & { def: ObjectType } {
+export function objectReference(
+  t: Type
+): t is TypeReference & { def: ObjectType } {
   return (
     typeof t === 'object' &&
     t.kind === 'reference' &&
@@ -29,7 +35,8 @@ export function objectLowering(
   const { b, type } = cx;
   const construct = (e: Fn): V | undefined => {
     if (!javascript) return undefined;
-    const od = e.operatorDefinition as { _mintedTypeConstructor?: string } | undefined;
+    const od = e.operatorDefinition as
+      { _mintedTypeConstructor?: string } | undefined;
     if (od?._mintedTypeConstructor !== 'nominal') return undefined;
     const t = e.type.type;
     if (!objectReference(t) || t.name !== e.operator) return undefined;
@@ -54,11 +61,15 @@ export function objectLowering(
         f.array?.type === cell
       )
         return f;
-      return decline(e, `an unsupported or unproven object field \`${names[k]}\``);
+      return decline(
+        e,
+        `an unsupported or unproven object field \`${names[k]}\``
+      );
     });
     const payload = cx.pack(e, values);
     const layout = { key: recordKey(t), names, fields };
-    const index = arrays.objects.push({ name: t.name, pinned: e.type, layout }) - 1;
+    const index =
+      arrays.objects.push({ name: t.name, pinned: e.type, layout }) - 1;
     return b.op('obj.new', [payload, b.constant(index, 'integer')], {
       lane: 'object',
       shape: [],
@@ -69,7 +80,10 @@ export function objectLowering(
   const read = (e: Fn, v: V, name: string | undefined): V => {
     arrays.site(e);
     const layout = type(v).object!;
-    const field = name === undefined ? undefined : layout.fields[layout.names.indexOf(name)];
+    const field =
+      name === undefined
+        ? undefined
+        : layout.fields[layout.names.indexOf(name)];
     if (!field || name === undefined) decline(e, 'an unknown object field');
     return b.op(
       field.lane === 'array' ? 'obj.array' : 'obj.integer',
@@ -103,7 +117,11 @@ export function objectLowering(
     const x = cx.value(e.ops[1])!;
     if (type(x).lane !== 'integer' || type(x).shape.length)
       decline(e, 'a non-integer store to an integer field');
-    return b.op('obj.store', [v, b.constant(name, 'string'), x], scalarType('integer'));
+    return b.op(
+      'obj.store',
+      [v, b.constant(name, 'string'), x],
+      scalarType('integer')
+    );
   };
 
   // An object may cross a call between compiled functions. It never
@@ -118,7 +136,10 @@ export function objectLowering(
           !(i.k === 'op' && i.op.startsWith('obj.')) &&
           argsOf(i).some(object)
         )
-          decline(cx.root, 'a local object used outside a field access or helper call');
+          decline(
+            cx.root,
+            'a local object used outside a field access or helper call'
+          );
         for (const inner of regionsOf(i)) {
           if (inner.yields.some(object))
             decline(cx.root, 'a local object leaving a nested region');

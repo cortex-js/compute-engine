@@ -9235,7 +9235,9 @@ function lowerOnce(
           // it open and does not already prove the declaration (CE-3348).
           // For example, `2a` in `let b: number = 2a` may be a list.
           const statedName = typeName;
-          const widen = written ? (t: Type) => widenLocalType(ce, t) : undefined;
+          const widen = written
+            ? (t: Type) => widenLocalType(ce, t)
+            : undefined;
           let toProve: Type | undefined;
           const proveStated = (v: V): void => {
             if (toProve === undefined) return;
@@ -10535,7 +10537,11 @@ function lowerOnce(
     options.glsl === true && cx.wide !== 'complex'
   );
 
-  const objects = objectLowering(cx, arrays, javascript && cx.wide !== 'complex');
+  const objects = objectLowering(
+    cx,
+    arrays,
+    javascript && cx.wide !== 'complex'
+  );
   const {
     local,
     asRecordType,

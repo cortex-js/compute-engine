@@ -529,10 +529,10 @@ A destructuring `Declare`, whose name is a pattern
 (`Declare(Tuple(a, b), {value: p})`, `let (a, b) = p`), binds its names as the
 interpreter does (`destructure()`): a `Tuple` value of the length of a `Tuple`
 pattern binds each element to the pattern at its position
-(`Tuple(Tuple(a, b), c)` of `Tuple(Tuple(1, 2), 3)`); a point of the length
-of the pattern binds a name to the scalar at each index. In JavaScript a
-positional record of matching arity with a known `Tuple` origin also binds
-each field through `records.field`. In all cases `_` binds nothing. Every element is
+(`Tuple(Tuple(a, b), c)` of `Tuple(Tuple(1, 2), 3)`); a point of the length of
+the pattern binds a name to the scalar at each index. In JavaScript a positional
+record of matching arity with a known `Tuple` origin also binds each field
+through `records.field`. In all cases `_` binds nothing. Every element is
 lowered, in order, before a name is bound, so an element that reads a name of
 the pattern reads its binding from before the statement. Each name is then a
 local as above, of no stated type. The interpreter gives an `incompatible-type`
@@ -542,21 +542,20 @@ do a nested pattern over a point, a name twice in the pattern, a stated type
 block then writes, and every pattern in the interval mode. On GLSL a point is a
 `vecN`, so the declaration of a point compiles.
 
-JavaScript records these facts by value in `cx.tupleProofs`. A record
-gets the marker `record` only from a tuple. A numeric point keeps a bit
-for each integer component before widening. Destructuring recovers a
-proved component with `tuple.int`, an identity operation. Dynamic indexing
-still reads the common lane. A completed nonrecursive helper can forward
-either proof from its result. A new value at a control flow join inherits
-neither.
+JavaScript records these facts by value in `cx.tupleProofs`. A record gets the
+marker `record` only from a tuple. A numeric point keeps a bit for each integer
+component before widening. Destructuring recovers a proved component with
+`tuple.int`, an identity operation. Dynamic indexing still reads the common
+lane. A completed nonrecursive helper can forward either proof from its result.
+A new value at a control flow join inherits neither.
 
-`lower-objects.ts` gives a local JavaScript object its own scalar lane.
-Its layout includes the scoped type key and the fields proved at the
-constructor. The positional payload feeds an effectful `obj.new`.
-Field reads and integer stores are effectful too. The array restrictions
-apply to these operations. Before returning the program, `objects.check`
-walks every function and region to restrict object uses to field operations
-and calls between helpers and to reject escaping references.
+`lower-objects.ts` gives a local JavaScript object its own scalar lane. Its
+layout includes the scoped type key and the fields proved at the constructor.
+The positional payload feeds an effectful `obj.new`. Field reads and integer
+stores are effectful too. The array restrictions apply to these operations.
+Before returning the program, `objects.check` walks every function and region to
+restrict object uses to field operations and calls between helpers and to reject
+escaping references.
 
 A root `Tuple`, or the last operand of a root `Block` that is one, whose
 elements are tuples or are not of one shape (`Tuple(H)` of a list of run-time
