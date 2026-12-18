@@ -28,6 +28,7 @@ import type {
   FunctionSignature,
   Type,
 } from '../common/type/types.js';
+import { hasRecordField, requiredFieldKeys } from '../common/type/types.js';
 import {
   ascribedValueType,
   collectionElementType,
@@ -40,6 +41,7 @@ import {
   stripMissingFromType,
   stripNumericRanges,
   typeContainsMissing,
+  unionMembers,
 } from '../common/type/utils.js';
 import { isSubtype, provablyDisjoint } from '../common/type/subtype.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
@@ -82,6 +84,11 @@ import {
   matchCaseNarrowing,
   withNarrowing,
 } from '../compute-engine/boxed-expression/type-test-narrowing.js';
+import {
+  acceptsAbsentOrNaNTypeAt,
+  listElementType,
+} from '../compute-engine/collection-utils.js';
+import { typeAcceptsValue } from '../compute-engine/boxed-expression/value-membership.js';
 import { diagnosticFlow, disjointForAssignment } from './diagnostic-flow.js';
 import {
   conditionalConformanceLiterals,
@@ -937,7 +944,9 @@ function listForTupleValue(
  * integer { "a" }`), and the body of the constructor function of a nominal
  * type (`function sp(k) -> sp { {n: k} }`), whose value is the payload, is
  * not judged. A statement at the end of the body (`x = 2`) is not judged
- * either.
+ * either. `NaN` is accepted at a numeric type (`resultFitsWithNaN`):
+ * `function g(x) -> real { NaN }` has no mismatch, but the declaration
+ * `let y: real = NaN` has one, because the run time refuses that value.
  */
 function declaredResultMismatches(
   ce: ComputeEngine,
@@ -997,6 +1006,7 @@ function declaredResultMismatches(
       if (isFunction(value, 'Assign') || isFunction(value, 'Declare')) continue;
       const compared = compareWithDeclaredType(ce, value, declared);
       if (compared === undefined || !compared.mismatch) continue;
+      if (resultFitsWithNaN(ce, value, t)) continue;
       reported.add(key);
       const snippet = epsilSnippet(value.json);
       const shown = snippet.includes('`')
@@ -1047,6 +1057,79 @@ function declaredResultMismatches(
   };
   visit(boxed);
   return result;
+}
+
+/**
+ * Whether `value`, whose type as a whole does not fit the declared result
+ * type `declared`, fits it when `NaN` is accepted at a numeric type, as the
+ * check at run time accepts it (`ascriptionViolation`).
+ *
+ * A dictionary, a tuple, a set or a list is judged by its components, as it is
+ * at run time: `(NaN, sqrt(x))` fits `tuple<real, real>` because `NaN` is accepted at
+ * `real` and the type of `sqrt(x)` overlaps `real`, and `{a: NaN, b: 5}` does
+ * not fit `record{a: real, b: string}`. A plain collection never fits a
+ * nominal type.
+ *
+ * The check at run time accepts a `NaN` result at every type. Here a `NaN`
+ * at a type that is not numeric (`string`), or at a nominal type (`type
+ * meters = real`), which only its constructor makes, stays a mismatch.
+ */
+function resultFitsWithNaN(
+  ce: ComputeEngine,
+  value: ReturnType<ComputeEngine['box']>,
+  declared: Type
+): boolean {
+  const fits = (x: ReturnType<ComputeEngine['box']>, t: Type): boolean => {
+    // Only a declaration reads a string literal as a character: the run
+    // refuses the result `(NaN, "a")` at `tuple<real, character>`, and accepts
+    // it at `tuple<real, character | "a">`.
+    if (isString(x) && expectsCharacterNotString(t))
+      return typeAcceptsValue(x, t);
+    const compared = compareWithDeclaredType(ce, x, ce.type(t));
+    return (
+      compared === undefined ||
+      !compared.mismatch ||
+      resultFitsWithNaN(ce, x, t)
+    );
+  };
+  return resolvedUnionMembers(declared).some((member) => {
+    if (acceptsAbsentOrNaNTypeAt(value.type.type, member)) return true;
+    if (typeof member === 'string') return false;
+    if (isDictionary(value)) {
+      const { keys } = value;
+      if (member.kind === 'dictionary')
+        return keys.every((k) => fits(value.get(k)!, member.values));
+      return (
+        member.kind === 'record' &&
+        requiredFieldKeys(member).every((k) => keys.includes(k)) &&
+        keys.every(
+          (k) =>
+            hasRecordField(member, k) && fits(value.get(k)!, member.elements[k])
+        )
+      );
+    }
+    if (isFunction(value, 'Tuple'))
+      return (
+        member.kind === 'tuple' &&
+        member.elements.length === value.nops &&
+        value.ops.every((x, i) => fits(x, member.elements[i].type))
+      );
+    if (isFunction(value, 'Set'))
+      return (
+        (member.kind === 'set' || member.kind === 'collection') &&
+        value.ops.every((x) => fits(x, member.elements))
+      );
+    if (isFunction(value, 'List')) {
+      const elementTypes =
+        member.kind === 'list'
+          ? listElementType(member, value.ops)
+          : member.kind === 'collection' || member.kind === 'indexed_collection'
+            ? [member.elements]
+            : [];
+      return elementTypes.some((t) => value.ops.every((x) => fits(x, t)));
+    }
+    return false;
+  });
 }
 
 /**
@@ -4324,13 +4407,10 @@ function plainStructureAtNominal(
   );
 }
 
-/** The members of `t` with their aliases resolved: of a union, each member;
- * else `t` itself. */
+/** The members of `t` with their aliases resolved: of a union, each member,
+ * and the members of a member that is an alias of a union; else `t` itself. */
 function resolvedUnionMembers(t: Type): Type[] {
-  const resolved = resolveTypeAlias(t);
-  return typeof resolved === 'object' && resolved.kind === 'union'
-    ? resolved.types.map((member) => resolveTypeAlias(member))
-    : [resolved];
+  return unionMembers(t).map((member) => resolveTypeAlias(member));
 }
 
 type DeclaredTypeMismatch = {

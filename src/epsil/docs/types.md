@@ -189,6 +189,17 @@ half(5)   // Error(ErrorCode("incompatible-type", "integer", "rational<2.5..2.5>
 A returned value whose type could still be the return type passes: with
 `function h(n) -> integer { n / 2 }`, `h(x)` gives `1/2 * x`.
 
+`NaN` is accepted as a result at `real`, `integer` and the other numeric types,
+so a function declared `-> real` can return it to say "no value":
+
+```epsil
+function root(x: real) -> real { if x >= 0 { sqrt(x) } else { NaN } }
+root(-4)   // NaN
+```
+
+A variable is stricter: `let y: real = NaN` is an error
+([Absence values](#absence-values)).
+
 ### 2. To choose between clauses
 
 When a function has several clauses, parameter types are how a call finds the

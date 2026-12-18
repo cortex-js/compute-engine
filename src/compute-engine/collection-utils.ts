@@ -62,7 +62,7 @@ import {
   isValueDef,
 } from './boxed-expression/definition-guards.js';
 import { typeToString } from '../common/type/serialize.js';
-import { Type } from '../common/type/types.js';
+import { ListType, Type } from '../common/type/types.js';
 import type { EvaluateOptions, Scope } from './types-evaluation.js';
 import {
   CancellationError,
@@ -3542,6 +3542,44 @@ export function shapedOrPlainListType(
       }),
     };
   return nestedPlainListType(cell, dims.length);
+}
+
+/**
+ * The type of the elements `elements` of a list value under the list type
+ * `t`, in an array of one type, or an empty array when the length of `t` is
+ * not the number of elements. The element of a tensor of rank 2 or more is a tensor
+ * of the remaining axes: a row of a `matrix<integer^(2x3)>` is a
+ * `vector<integer^3>`. An open length of a row is the length of the first
+ * row, so that the rows have one length: `[[1], [2, 3]]` is not
+ * a `matrix<integer>`. A tensor of unknown rank whose first element is a
+ * list has rows of the shape of that element; otherwise it gives its cell
+ * type, which is the element type at rank 1.
+ */
+export function listElementType(
+  t: ListType,
+  elements: ReadonlyArray<Expression>
+): Type[] {
+  const dims = t.dimensions;
+  if (dims === undefined || (dims !== null && dims.length === 0))
+    return [t.elements];
+  // The lengths of the axes of the first row, along its first elements.
+  const firstRowShape: number[] = [];
+  for (
+    let row: Expression | undefined = elements[0];
+    row !== undefined && isFunction(row, 'List');
+    row = row.ops[0]
+  )
+    firstRowShape.push(row.nops);
+  if (dims === null)
+    return firstRowShape.length === 0
+      ? [t.elements]
+      : [{ kind: 'list', elements: t.elements, dimensions: firstRowShape }];
+  if (dims[0] !== -1 && dims[0] !== elements.length) return [];
+  if (dims.length === 1) return [t.elements];
+  const rowDims = dims
+    .slice(1)
+    .map((d, i) => (d === -1 ? (firstRowShape[i] ?? -1) : d));
+  return [{ kind: 'list', elements: t.elements, dimensions: rowDims }];
 }
 
 /**

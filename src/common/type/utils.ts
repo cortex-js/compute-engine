@@ -1490,6 +1490,28 @@ export function resolveTypeAlias(t: Readonly<Type>): Type {
   return result;
 }
 
+/**
+ * The members of a union type, with those of a member that is a union or an
+ * alias of a union, or the type itself when it is not a union. The members
+ * are not resolved. A member that is an alias already being unfolded adds no
+ * value to the union, so it is left out: with `a = real | b` and `b = string |
+ * a`, the members of `a` are `real` and `string`.
+ */
+export function unionMembers(
+  type: Type,
+  unfolding: ReadonlyArray<TypeReference> = []
+): Type[] {
+  const isAlias =
+    typeof type === 'object' &&
+    type.kind === 'reference' &&
+    type.alias === true;
+  if (isAlias && unfolding.includes(declarationOf(type))) return [];
+  const t = resolveTypeAlias(type);
+  if (typeof t === 'string' || t.kind !== 'union') return [type];
+  const path = isAlias ? [...unfolding, declarationOf(type)] : unfolding;
+  return t.types.flatMap((member) => unionMembers(member, path));
+}
+
 /** Whether `t` is a nominal type: a reference to a type definition that is
  * not an alias. An alias is not resolved here (see {@link resolveTypeAlias}),
  * and a reference with no definition yet is not a nominal type. */

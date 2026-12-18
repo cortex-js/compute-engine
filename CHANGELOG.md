@@ -40,6 +40,19 @@
 
 ### Resolved Issues
 
+- **Epsil: a function declared `-> real` can return the literal `NaN`**
+  (CE-3339). `g(x) -> real = NaN` gave a static error, although a computed
+  `NaN` was accepted there. Now it gives no diagnostic and `g(1)` is `NaN`.
+  The same holds for the other numeric types, for a union with a numeric type,
+  and for a list, a set, a record or a tuple with a `NaN` in it: `[1, NaN]` is a
+  result of a function declared `-> list<real>`. The declaration
+  `let y: real = NaN` is still an error: declare `number`, or `real | nan`.
+
+- **Epsil: a declared result type made of two union aliases that name each other
+  no longer gives a `recursion-depth-exceeded` error** (CE-3339). With
+  `type alias a = list<real> | type b` and `type alias b = string | a`, a
+  function declared `-> a` that returns `[1, NaN]` now gives that list.
+
 - **The product of a list with a conditional that holds an error prints no
   failed assertion** (CE-3382). The evaluation of
   `2·[If(0 < x, Error("bad"), 0), 1]` gave `[Error("bad"), 2]` and printed
