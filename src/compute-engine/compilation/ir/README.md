@@ -4216,18 +4216,21 @@ operands, which the walk converts.
 The `PDF` of the Poisson, binomial, negative binomial, chi-square, gamma, beta
 and F distributions has no such closed form (`λ^k e^(−λ) / k!` at
 `λ = k = 150`). On JavaScript it is a call of a kernel of the runtime, of the
-point and the parameters of the constructor (`DENSITY_KERNELS` of `lower.ts`,
-the rows with no head of `operators.ts`, `numerics/densities.ts`):
+point and the parameters of the constructor (`DISTRIBUTION_KERNELS` of
+`lower.ts`, the rows with no head of `operators.ts`, `numerics/densities.ts`):
 `PDF(PoissonDistribution(a), k)` is `_SYS.ir.poissonmass(_.k, _.a)`. The kernel
 is 0 off the support and `NaN` for a parameter outside the domain. The
 parameters are lowered before the point, the order in which the interpreter
 evaluates them, so a seeded draw in each has the interpreter's value. A symbol
 that holds such a distribution is replaced by its value through `closedForm()`
-(`densityOfHeldKernel()`), and the application of the constructor is then
-lowered as that call. GLSL, the interval mode and the `bigint` mode decline. A
-`PDF` or a `CDF` declines when a name that it reads, itself or through the
-values it reaches (`calledNames()`), holds a value that is not pure: the closed
-form and the value of the symbol are read at compile time.
+(`heldDistributionKernel()`), and the application of the constructor is then
+lowered as that call. GLSL, the interval mode and the `bigint` mode decline. The
+`CDF` of a gamma or a chi-square distribution is a call of a kernel in the same
+way (`gammacdf`, `chisquarecdf`): its closed form `1 - GammaRegularized(α, x/θ)`
+cancels in the lower tail. A `PDF` or a `CDF` declines when a name that it
+reads, itself or through the values it reaches (`calledNames()`), holds a value
+that is not pure: the closed form and the value of the symbol are read at
+compile time.
 
 For `Apply(Derivative(g, k), a)`, JavaScript can use the same region over `g(t)`
 with `k` in place of 1 (CE-1945). The order must be a literal 1, 2 or 3, and `g`

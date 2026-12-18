@@ -2410,8 +2410,6 @@ const CDFS_IN_DOUBLES: readonly string[] = [
   'PoissonDistribution',
   'BinomialDistribution',
   'NegativeBinomialDistribution',
-  'ChiSquareDistribution',
-  'GammaDistribution',
   'BetaDistribution',
   'FRatioDistribution',
 ];
@@ -2425,8 +2423,9 @@ const CDFS_IN_DOUBLES: readonly string[] = [
  * application does not evaluate to a closed form. A distribution held by a
  * symbol is read from its value, as `PDF` reads it.
  *
- * The `PDF` of a distribution of `DENSITY_KERNELS` has no such closed form:
- * compiled code calls the kernel (`densityKernel()`).
+ * The `PDF` of a distribution of `DENSITY_KERNELS` has no such closed form,
+ * and the closed form of the `CDF` of one of `CDF_KERNELS` cancels: compiled
+ * code calls a kernel (`distributionKernel()`).
  *
  * The closed form does not test the parameters: one outside the domain of
  * its distribution (`σ ≤ 0`) is an error of the interpreter that the type of
@@ -2450,28 +2449,45 @@ export function distributionFormInDoubles(
     : closed;
 }
 
-/** The head of the distribution of `app` when `app` is the `PDF` of a
- * constructor of `DENSITY_KERNELS`, which compiled code computes with the
- * kernel of that head; `undefined` otherwise. */
-export function densityKernel(app: Expression): string | undefined {
-  if (!isFunction(app, 'PDF') || app.nops !== 2) return undefined;
+/** The distributions whose `CDF` compiled code computes with a kernel
+ * (`gammaCumulative()`): the closed form `1 − Q(α, x/θ)` cancels in the lower
+ * tail, where `distributionCDF()` calls `gammaP` at a literal point. */
+const CDF_KERNELS: readonly string[] = [
+  'ChiSquareDistribution',
+  'GammaDistribution',
+];
+
+/** The head of the distribution of `app` when compiled code computes `app`
+ * with a kernel of that head: the `PDF` of a constructor of
+ * `DENSITY_KERNELS`, or the `CDF` of one of `CDF_KERNELS`; `undefined`
+ * otherwise. */
+export function distributionKernel(app: Expression): string | undefined {
+  if (!isFunction(app) || app.nops !== 2) return undefined;
   const dist = app.ops[0];
-  return isFunction(dist) &&
-    dist.operator in DENSITY_KERNELS &&
-    isDistributionExpression(dist) &&
-    dist.isValid
+  if (!isFunction(dist)) return undefined;
+  const kernel =
+    app.operator === 'PDF'
+      ? dist.operator in DENSITY_KERNELS
+      : app.operator === 'CDF' && CDF_KERNELS.includes(dist.operator);
+  return kernel && isDistributionExpression(dist) && dist.isValid
     ? dist.operator
     : undefined;
 }
 
-/** `PDF(dist, x)` for `app`, a `PDF(d, x)` of a symbol `d` that holds the
- * constructor `dist` of a distribution of `DENSITY_KERNELS`; `undefined`
- * otherwise. The point is not evaluated. */
-export function densityOfHeldKernel(app: Expression): Expression | undefined {
-  if (!isFunction(app, 'PDF') || app.nops !== 2 || !isSymbol(app.ops[0]))
+/** `PDF(dist, x)` or `CDF(dist, x)` for `app`, the same application of a
+ * symbol `d` that holds the constructor `dist` of a distribution with a
+ * kernel (`distributionKernel()`); `undefined` otherwise. The point is not
+ * evaluated. */
+export function heldDistributionKernel(
+  app: Expression
+): Expression | undefined {
+  if (!isFunction(app) || app.nops !== 2 || !isSymbol(app.ops[0]))
     return undefined;
-  const held = app.engine.function('PDF', [app.ops[0].evaluate(), app.ops[1]]);
-  return densityKernel(held) === undefined ? undefined : held;
+  const held = app.engine.function(app.operator, [
+    app.ops[0].evaluate(),
+    app.ops[1],
+  ]);
+  return distributionKernel(held) === undefined ? undefined : held;
 }
 
 /** Digits of the bignum CDF that confirms a float discrete quantile: enough

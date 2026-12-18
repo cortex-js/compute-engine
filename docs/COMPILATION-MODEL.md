@@ -240,11 +240,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
   each a float, so its relative error is about 1e-7 times the larger
   logarithm: `Pochhammer(x, 1/2)` at `x = 1000` gives `31.6144`; the
   interpreter and the `javascript` target give `31.6188`.
-- `plausible?` — `javascript`, `x: real`: the CDF of a gamma or chi-square
-  distribution compiles as `1 - GammaRegularized(α, x/θ)`,
-  which cancels in the lower tail: `CDF(GammaDistribution(2, 1), x)` at
-  `x = 10^-10` gives `0`; the interpreter gives `4.99999999966667e-21` from
-  the lower-tail kernel. CE-1590.
 - `javascript` and `glsl` (crafted), `x: real`: the CDF of an exponential
   distribution compiles as `1 - e^(-λx)` and that of a geometric one as
   `1 - (1 - p)^(k + 1)`, which cancel next to 0:
@@ -254,7 +249,8 @@ interpreter's value. A line is removed when the case declines or is fixed.
   gamma or an F distribution is `NaN` where the quotient of the point and a
   parameter is outside the doubles: `PDF(GammaDistribution(a, b), x)` at
   `a = 0.5`, `b = 10^200`, `x = 10^-200` gives `NaN`; the interpreter gives
-  `0.5641895835477563`.
+  `0.5641895835477563`. So is the `CDF` of a gamma distribution there, where
+  the interpreter gives `1.1283791670955126e-200`.
 - `plausible?` — `interval-js`, `r: real`: `Real(r)`, `Imaginary(r)` and
   `Conjugate(r)` decline (`cplx (the operation cplx) on interval-js`). Their
   compiled form takes a complex operand, also for an operand of type `real`,
@@ -3734,11 +3730,12 @@ a distribution as the result).
 | Distribution                                                          | `PDF`               | `CDF`    |
 | --------------------------------------------------------------------- | ------------------- | -------- |
 | `Normal`, `Uniform`, `Exponential`, `Geometric`, `StudentT`           | closed form         | closed form |
-| `Poisson`, `Binomial`, `NegativeBinomial`, `ChiSquare`, `Gamma`, `Beta`, `FRatio` | kernel, `javascript` | closed form |
+| `Poisson`, `Binomial`, `NegativeBinomial`, `Beta`, `FRatio`           | kernel, `javascript` | closed form |
+| `ChiSquare`, `Gamma`                                                  | kernel, `javascript` | kernel, `javascript` |
 | `Hypergeometric`                                                      | declines            | declines |
 
-The closed form of the `PDF` of the seven distributions of the second row
-multiplies and divides factors that leave the doubles where the value does
+The closed form of the `PDF` of the seven distributions of the second and
+third rows multiplies and divides factors that leave the doubles where the value does
 not: the Poisson mass `λ^k e^(-λ) / k!` is `0.0326` at `λ = k = 150`, and
 `λ^k` is then above the largest double. Their `PDF` is a call of a kernel
 of the runtime (`numerics/densities.ts`, the saddle-point form of Loader),
@@ -3750,6 +3747,13 @@ the points of `test/compute-engine/numerics/densities.test.ts`). It gives 0
 off the support, as the interpreter does. The
 `CDF` of a normal distribution is written with `Erfc`, which keeps the
 digits of the lower tail.
+
+The closed form of the `CDF` of a gamma or a chi-square distribution,
+`1 - GammaRegularized(α, x/θ)`, has no digit left where the value is below
+`2^-53`. That `CDF` is a call of a kernel too, the lower regularized
+incomplete gamma function that the interpreter computes at a literal point:
+`CDF(GammaDistribution(a, b), x)` is `_SYS.ir.gammacdf(_.x, _.a, _.b)`, and
+at `a = 2`, `b = 1`, `x = 10^-10` it gives `4.9999999996666536e-21`.
 
 Each closed form compiles on the targets that have its operators: all of
 them on `javascript`; on `glsl` and `interval-js` those of elementary

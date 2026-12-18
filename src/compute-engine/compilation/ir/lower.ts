@@ -250,9 +250,9 @@ import {
 } from '../compiler-tables.js';
 import { derivativeClosedForm } from '../derivative-closed-form.js';
 import {
-  densityKernel,
-  densityOfHeldKernel,
   distributionFormInDoubles,
+  distributionKernel,
+  heldDistributionKernel,
 } from '../../library/distributions.js';
 import {
   hasTypedCompileInput,
@@ -507,18 +507,27 @@ const CLOSED_SIZE = 10_000;
 const SKIP = ' skip';
 const DONE = ' done';
 
-/** The function of the runtime that computes the `PDF` of each distribution
- *  whose closed form leaves the doubles where the value does not
- *  (`densityKernel()`): of the point, then the parameters of the
- *  constructor. JavaScript only. */
-const DENSITY_KERNELS: Readonly<Record<string, string>> = {
-  PoissonDistribution: 'poissonmass',
-  BinomialDistribution: 'binomialmass',
-  NegativeBinomialDistribution: 'nbinomialmass',
-  ChiSquareDistribution: 'chisquaredensity',
-  GammaDistribution: 'gammadensity',
-  BetaDistribution: 'betadensity',
-  FRatioDistribution: 'fratiodensity',
+/** The function of the runtime that computes a `PDF` or a `CDF` with a
+ *  kernel (`distributionKernel()`), by the head of the distribution: of the
+ *  point, then the parameters of the constructor. A `PDF` whose closed form
+ *  leaves the doubles where the value does not, and a `CDF` whose closed
+ *  form cancels in the lower tail. JavaScript only. */
+const DISTRIBUTION_KERNELS: Readonly<
+  Record<string, Readonly<Record<string, string>>>
+> = {
+  PDF: {
+    PoissonDistribution: 'poissonmass',
+    BinomialDistribution: 'binomialmass',
+    NegativeBinomialDistribution: 'nbinomialmass',
+    ChiSquareDistribution: 'chisquaredensity',
+    GammaDistribution: 'gammadensity',
+    BetaDistribution: 'betadensity',
+    FRatioDistribution: 'fratiodensity',
+  },
+  CDF: {
+    ChiSquareDistribution: 'chisquarecdf',
+    GammaDistribution: 'gammacdf',
+  },
 };
 
 const NO_CLOSED_FORM = `a derivative with no closed form of at most ${CLOSED_SIZE} nodes in radians at compile time`;
@@ -6022,10 +6031,11 @@ function lowerOnce(
    *  closed form adds none.
    *
    *  A density whose closed form leaves the doubles where its value does not
-   *  (a Poisson mass) is a call of its kernel instead, which reads its
-   *  operands once as any function does: the parameters, then the point, as
-   *  the interpreter evaluates them. A symbol that holds such a distribution
-   *  is first replaced by its value.
+   *  (a Poisson mass), or a distribution function whose closed form cancels
+   *  (that of a gamma distribution), is a call of its kernel instead, which
+   *  reads its operands once as any function does: the parameters, then the
+   *  point, as the interpreter evaluates them. A symbol that holds such a
+   *  distribution is first replaced by its value.
    *
    *  Not when a name that the application reads, itself or through the values
    *  it reaches, holds a value with an effect: the closed form, or the
@@ -6039,19 +6049,22 @@ function lowerOnce(
     if ([...facts(e).names, ...calledNames(e)].some(drawn))
       decline(e, `a \`${e.operator}\` of a draw`);
     const ofValue = isSymbol(e.ops[0])
-      ? closedForm(e, () => densityOfHeldKernel(e), true, [], true)
+      ? closedForm(e, () => heldDistributionKernel(e), true, [], true)
       : undefined;
     if (ofValue !== undefined) return value(ofValue, want);
-    const kernel = densityKernel(e);
-    const op = kernel && DENSITY_KERNELS[kernel];
+    const kernel = distributionKernel(e);
+    const op = kernel && DISTRIBUTION_KERNELS[e.operator]?.[kernel];
     if (op !== undefined && isFunction(e.ops[0])) {
       // The kernel is that of the library's constructor.
       if (!isLibrary(e.ops[0]))
-        decline(e, `the \`PDF\` of a \`${kernel}\` that is not the library's`);
+        decline(
+          e,
+          `the \`${e.operator}\` of a \`${kernel}\` that is not the library's`
+        );
       if (!javascript)
         decline(
           e,
-          `the \`PDF\` of a \`${kernel}\`, which only JavaScript computes, and not in the \`bigint\` mode`
+          `the \`${e.operator}\` of a \`${kernel}\`, which only JavaScript computes, and not in the \`bigint\` mode`
         );
       const parameters = e.ops[0].ops.map(scalar);
       return apply(e, ofOp(op), [scalar(e.ops[1]), ...parameters]);

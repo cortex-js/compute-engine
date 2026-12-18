@@ -15,8 +15,10 @@ import { negativePolygamma } from '../numerics/negative-polygamma.js';
 import {
   betaDensity,
   binomialMass,
+  chiSquareCumulative,
   chiSquareDensity,
   fRatioDensity,
+  gammaCumulative,
   gammaDensity,
   negativeBinomialMass,
   poissonMass,
@@ -1961,6 +1963,10 @@ export const REAL_FUNCTIONS = Object.freeze({
   gammadensity: gammaDensity,
   betadensity: betaDensity,
   fratiodensity: fRatioDensity,
+  // The `CDF` of a distribution whose closed form cancels in a lower tail,
+  // with the same operands.
+  chisquarecdf: chiSquareCumulative,
+  gammacdf: gammaCumulative,
   // A pole is +∞ (the interpreter's `~oo`).
   digamma: (x: number): number => SYS_HELPERS.digamma(x),
   trigamma: (x: number): number => SYS_HELPERS.trigamma(x),

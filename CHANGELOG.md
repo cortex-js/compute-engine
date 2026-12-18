@@ -25,6 +25,14 @@
 
 ### Resolved Issues
 
+- **The compiled `CDF` of a gamma or a chi-square distribution keeps its digits
+  in the lower tail.** With `a`, `b` and `x` declared `real`,
+  `compile(ce.expr(['CDF', ['GammaDistribution', 'a', 'b'], 'x'])).run({ a: 2, b: 1, x: 1e-10 })`
+  gave `0` and now gives `4.9999999996666536e-21`, as the interpreter does. The
+  code calls the lower regularized incomplete gamma function and no longer
+  computes `1 - GammaRegularized(a, x/b)`. It gives `NaN` for a parameter
+  outside the domain of the distribution.
+
 - **`Print` (`print` in Epsil) writes the elements of a finite lazy collection
   whose function has an effect** (CE-3356). With `let c = 0` and
   `function bump(x: integer) scope -> integer { c = c + x; c }`,

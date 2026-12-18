@@ -118,10 +118,10 @@ const CASES: [name: string, json: Json, points: Point[], tolerance?: number][] =
   ['CDF, negative binomial', ['CDF', ['NegativeBinomialDistribution', 'n', 'a'], 'k'], grid({ n: [1, 5, 12], a: PROBABILITY, k: K })],
   ['CDF, F', ['CDF', ['FRatioDistribution', 'a', 'b'], 'x'], grid({ a: POSITIVE, b: POSITIVE, x: X })],
   ['CDF, beta', ['CDF', ['BetaDistribution', 'a', 'b'], 'x'], grid({ a: POSITIVE, b: POSITIVE, x: [-0.5, 0, 0.2, 0.5, 0.9, 1, 2.5] })],
-  // `1 - GammaRegularized(α, x/θ)`: the digits of a lower tail are a known
-  // limitation (`docs/COMPILATION-MODEL.md`), so the points are not in one.
-  ['CDF, chi-square', ['CDF', ['ChiSquareDistribution', 'a'], 'x'], grid({ a: POSITIVE, x: [-3, 0, 1, 2.5, 8, 40] })],
-  ['CDF, gamma', ['CDF', ['GammaDistribution', 'a', 'b'], 'x'], grid({ a: [0.5, 1, 2.5], b: POSITIVE, x: [-3, 0, 1, 2.5, 8, 40] })],
+  // The kernel `gammaCumulative()` of `numerics/densities.ts`, the lower
+  // regularized incomplete gamma function, also in the lower tail.
+  ['CDF, chi-square', ['CDF', ['ChiSquareDistribution', 'a'], 'x'], grid({ a: POSITIVE, x: [-3, 0, 1e-10, 1, 2.5, 8, 40] })],
+  ['CDF, gamma', ['CDF', ['GammaDistribution', 'a', 'b'], 'x'], grid({ a: [0.5, 1, 2.5], b: POSITIVE, x: [-3, 0, 1e-10, 1, 2.5, 8, 40] })],
   // The kernels of `numerics/densities.ts`: a few ulps next to the mode, and
   // about 1e-16 times the logarithm of the value in a tail.
   ['PDF, Poisson', ['PDF', ['PoissonDistribution', 'a'], 'k'], grid({ a: [...POSITIVE, 200, 1000], k: [...K, 200, 1000] }), 1e-12],
@@ -514,6 +514,45 @@ describe('PDF and CDF on the other targets', () => {
       ['PDF', ['StudentTDistribution', 'a'], 'x'],
     ])
       expect(declined(json, { to: 'glsl' })).toBeUndefined();
+  });
+
+  test('the CDF of a gamma or chi-square distribution is a call of a kernel', () => {
+    // `1 - GammaRegularized(α, x/θ)` has no digit left in the lower tail.
+    // The reference is mpmath at 50 digits, `gammainc(2, 0, 1e-10)/Γ(2)`.
+    const gamma = compiled(['CDF', ['GammaDistribution', 'a', 'b'], 'x']);
+    expect(gamma.code).toBe('_SYS.ir.gammacdf(_.x, _.a, _.b)');
+    const tail = (gamma.run as unknown as Run)({ a: 2, b: 1, x: 1e-10 });
+    expect(
+      Math.abs((tail as number) / 4.999999999666667031e-21 - 1)
+    ).toBeLessThan(1e-13);
+    const chi = compiled(['CDF', ['ChiSquareDistribution', 'a'], 'x']);
+    expect(chi.code).toBe('_SYS.ir.chisquarecdf(_.x, _.a)');
+    // `P(2, 5·10^-11)`
+    expect(
+      Math.abs(
+        ((chi.run as unknown as Run)({ a: 4, x: 1e-10 }) as number) /
+          1.2499999999583333e-21 -
+          1
+      )
+    ).toBeLessThan(1e-13);
+    // 0 off the support, and NaN for a parameter outside the domain.
+    expect((gamma.run as unknown as Run)({ a: 2, b: 1, x: -1 })).toBe(0);
+    expect((gamma.run as unknown as Run)({ a: -2, b: 1, x: 1 })).toBeNaN();
+    // Also through a symbol that holds the distribution.
+    const engine = new ComputeEngine();
+    engine.declare('x', 'real');
+    engine.declare('g', 'expression');
+    engine.assign('g', engine.box(['GammaDistribution', 2, 1]));
+    const held = compile(engine.box(['CDF', 'g', 'x']), { fallback: false });
+    expect(held.code).toBe('_SYS.ir.gammacdf(_.x, 2, 1)');
+    expect((held.run as unknown as Run)({ x: 1e-10 })).toBe(tail);
+    // The kernel is a function of the JavaScript runtime.
+    for (const to of ['glsl', 'interval-js'])
+      expect(
+        declined(['CDF', ['GammaDistribution', 'a', 'b'], 'x'], { to })
+      ).toContain(
+        'the `CDF` of a `GammaDistribution`, which only JavaScript computes'
+      );
   });
 
   test('GLSL declines a CDF that is a regularized incomplete function', () => {
