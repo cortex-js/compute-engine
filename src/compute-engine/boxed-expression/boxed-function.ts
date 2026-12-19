@@ -26715,7 +26715,11 @@ function* finalResultSteps(
   const listed = value.isLazyCollection
     ? value
     : yield* finalResultSteps(
-        value, nestedMaterialization(result, options), route, seen, done
+        value,
+        nestedMaterialization(result, options),
+        route,
+        seen,
+        done
       );
   done.set(result, listed);
   return listed;
@@ -28309,7 +28313,8 @@ function nestedMaterialization(
   return {
     ...options,
     _materializationDepth: listingDepth(
-      view, options?._materializationDepth ?? 0
+      view,
+      options?._materializationDepth ?? 0
     ),
   };
 }

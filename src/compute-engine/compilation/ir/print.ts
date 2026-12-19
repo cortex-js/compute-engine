@@ -1100,7 +1100,11 @@ export function printProgram(
           const size = use(i.args[0]);
           line(guard(size));
           line(
-            syntax.declare(type(i.outs[0]), list, own(use(grown.list), grown.seed))
+            syntax.declare(
+              type(i.outs[0]),
+              list,
+              own(use(grown.list), grown.seed)
+            )
           );
           const { literal, tail } = grown;
           if (literal !== undefined) {

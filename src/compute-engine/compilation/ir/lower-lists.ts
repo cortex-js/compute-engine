@@ -2553,11 +2553,7 @@ export function listLowering(
 
   /** Concatenate the lists and single elements in operand order. With `sum`,
    *  elements of two types (an integer and a list) make a list of sums. */
-  const joined = (
-    e: Fn,
-    parts: readonly (Source | V)[],
-    sum = false
-  ): V => {
+  const joined = (e: Fn, parts: readonly (Source | V)[], sum = false): V => {
     const length = (x: Source | V) =>
       typeof x === 'number' ? integer(1) : x.length;
     const ends: V[] = [];
@@ -3159,12 +3155,10 @@ export function listLowering(
       decline(e, 'too many literal set members');
     const literal = list
       ? literals.get(l)
-      : isSymbol(topic) ? bindingOf(topic.symbol)?.exact : undefined;
-    if (
-      !text &&
-      !doubles(topic) &&
-      !(literal && searchLiteral(literal, list))
-    )
+      : isSymbol(topic)
+        ? bindingOf(topic.symbol)?.exact
+        : undefined;
+    if (!text && !doubles(topic) && !(literal && searchLiteral(literal, list)))
       decline(e, 'membership may compare an exact value with its double');
     const members = stage.ops.map((x) => {
       const y = interval && open(x) ? x.op1 : x;
@@ -3586,7 +3580,13 @@ export function listLowering(
       const key = keys[0](s.at(k));
       const take = precedes(e, key, score);
       return [
-        cx.branch(e, take, () => k, () => best, true)!,
+        cx.branch(
+          e,
+          take,
+          () => k,
+          () => best,
+          true
+        )!,
         cx.apply(e, op('select'), [take, key, score]),
       ];
     });
@@ -3605,7 +3605,14 @@ export function listLowering(
       return readRow(e, rows, index);
     if (s.list !== undefined) return cx.at(e, s.list, index);
     if (!real(elementOf(s))) decline(e, 'a nonnumeric ordered source');
-    return when(e, 'Equal', s.length, zero, () => nan, () => s.at(i));
+    return when(
+      e,
+      'Equal',
+      s.length,
+      zero,
+      () => nan,
+      () => s.at(i)
+    );
   };
 
   /** Both a unary Sort callback and a single By key use the stable
@@ -3636,7 +3643,10 @@ export function listLowering(
     )
       decline(e, 'an ordering with unresolved `Missing` positions');
     if (!l.ops.some(isAbsentSymbol)) return undefined;
-    return cx.list(e, l.ops.map((x) => integer(isAbsentSymbol(x) ? 1 : 0)));
+    return cx.list(
+      e,
+      l.ops.map((x) => integer(isAbsentSymbol(x) ? 1 : 0))
+    );
   };
 
   const ordered = (
@@ -3688,10 +3698,23 @@ export function listLowering(
         true
       )!;
     };
-    const [order] = cx.region('sortby', [s.length], [i, j], () => [compare(0)], e);
+    const [order] = cx.region(
+      'sortby',
+      [s.length],
+      [i, j],
+      () => [compare(0)],
+      e
+    );
     const indices = listSource(order);
     if (e.operator === 'Ordering')
-      return over(e, indices, '', (k) => int(e, 'Add', k, integer(1)), false, e);
+      return over(
+        e,
+        indices,
+        '',
+        (k) => int(e, 'Add', k, integer(1)),
+        false,
+        e
+      );
     return reindexed(e, s, s.length, indices.at);
   };
 
@@ -3734,7 +3757,8 @@ export function listLowering(
         if (missing !== undefined) {
           const key = (x: V) => {
             const v = applied(params, [x], body);
-            if (!real(v)) decline(e, '`Sort` by a key that is not a real number');
+            if (!real(v))
+              decline(e, '`Sort` by a key that is not a real number');
             return v;
           };
           return ordered(e, s, [key], missing);

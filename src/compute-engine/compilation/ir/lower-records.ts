@@ -978,7 +978,8 @@ export function recordLowering(
     // position.
     if (t.head === 'Dictionary') {
       const key = b.constants.get(i);
-      if (typeof key === 'string' && t.names?.includes(key)) return named(e, r, key);
+      if (typeof key === 'string' && t.names?.includes(key))
+        return named(e, r, key);
       const lane = dictionaryLane(t);
       if (lane && type(i).lane === 'string' && !type(i).shape.length)
         return b.op('lookup.' + lane, [r, i], scalarType(lane));

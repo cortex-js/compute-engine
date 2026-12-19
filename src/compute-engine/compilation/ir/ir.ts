@@ -2157,7 +2157,11 @@ export function scanScratch(
       reads(i);
       if (i.k !== 'loop') continue;
       for (const { array, read } of cellRecurrences(i, f.body, index, sites))
-        if (fills.has(array) && array !== output && soleRead.get(array) === read)
+        if (
+          fills.has(array) &&
+          array !== output &&
+          soleRead.get(array) === read
+        )
           buffers.push(array);
     }
     if (buffers.length) slots.set(f.name, buffers);

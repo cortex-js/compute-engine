@@ -518,14 +518,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
           e,
           '`AddTo` of an element of a list that is not a list local written in place'
         );
-      return listWrite(
-        e,
-        owned,
-        target.ops[1],
-        increment,
-        true,
-        want
-      );
+      return listWrite(e, owned, target.ops[1], increment, true, want);
     }
     const binding = writable(e, target);
     if (binding.sum !== undefined) sumWrite(e);
@@ -739,11 +732,17 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     const base = lists.listSource(l);
     const n = base.length;
     const int = (x: number) => b.constant(x, 'integer');
-    if (isFunction(index, '_IndexSpan') && index.nops === 3 && cx.isLibrary(index)) {
+    if (
+      isFunction(index, '_IndexSpan') &&
+      index.nops === 3 &&
+      cx.isLibrary(index)
+    ) {
       const walk = context.spanWalk(e, index, n);
-      return lists.listSource(lists.built(e, walk.length, (k) =>
-        b.op('wix', [n, walk.at(k)], scalarType('integer'))
-      ));
+      return lists.listSource(
+        lists.built(e, walk.length, (k) =>
+          b.op('wix', [n, walk.at(k)], scalarType('integer'))
+        )
+      );
     }
     if (i === undefined && !isFunction(index, '_IndexSpan')) {
       const snapshot = lists.listSource(listCopy(l, type(l).lane));
@@ -754,24 +753,30 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     const indices = lists.listSource(i);
     if (type(i).lane === 'boolean') {
       const length = lists.shortest(e, [base, indices]);
-      return lists.listSource(lists.over(
-        e, { length, at: (k) => k }, '', indices.at, true, e
-      ));
+      return lists.listSource(
+        lists.over(e, { length, at: (k) => k }, '', indices.at, true, e)
+      );
     }
     if (!isSubLane(type(i).lane, 'real'))
       decline(index, 'expected numeric positions or a boolean mask');
     const size = constant(n);
     const fixed = knownElements.get(i)?.map(constant);
     if (size !== undefined && fixed?.every((x) => x !== undefined)) {
-      const keys = fixed.map((x) => elementIndex(size, x) ??
-        decline(index, 'out-of-range selection position'));
+      const keys = fixed.map(
+        (x) =>
+          elementIndex(size, x) ??
+          decline(index, 'out-of-range selection position')
+      );
       if (new Set(keys).size !== keys.length)
         decline(index, 'duplicate selection position');
       if (keys.length > 0) return lists.listSource(list(e, keys.map(int)));
     }
-    return lists.listSource(b.op('wixs', [n, i], {
-      lane: 'integer', shape: type(i).shape,
-    }));
+    return lists.listSource(
+      b.op('wixs', [n, i], {
+        lane: 'integer',
+        shape: type(i).shape,
+      })
+    );
   };
 
   const listWrite = (
@@ -787,34 +792,55 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       decline(e, 'a write in a loop to a local declared outside it');
     const l = owned.binding.v;
     const t = type(l);
-    const predicate = isFunction(index, 'Function') ||
-      (isSymbol(index) && !lookup(index.symbol) &&
-        !options.vars?.includes(index.symbol) && index.type.matches('function'));
-    const i = isFunction(index, '_IndexSpan') || predicate
-      ? undefined : value(index)!;
+    const predicate =
+      isFunction(index, 'Function') ||
+      (isSymbol(index) &&
+        !lookup(index.symbol) &&
+        !options.vars?.includes(index.symbol) &&
+        index.type.matches('function'));
+    const i =
+      isFunction(index, '_IndexSpan') || predicate ? undefined : value(index)!;
     if (i === undefined || type(i).shape.length) {
       if (!lists.checks || !isSubLane(t.lane, 'real'))
-        decline(e, 'selection writes require a numeric list local on JavaScript');
+        decline(
+          e,
+          'selection writes require a numeric list local on JavaScript'
+        );
       context.requireListed(e, initialLists.get(l)!);
       const name = context.accumulator(l);
       if (name && (predicate || mentions(index, name) || mentions(rhs, name)))
-        decline(e, 'a selection reads its parallel accumulator (parallel-accumulator-read)');
+        decline(
+          e,
+          'a selection reads its parallel accumulator (parallel-accumulator-read)'
+        );
       const keys = positions(e, l, index, i);
       // Reading a mutable local takes a snapshot. Lower the entire right
       // side once, before the first get/add/set of the commit loop.
       const x = value(rhs)!;
-      if (tuples.has(x) || type(x).shape.length > 1 ||
-          !isSubLane(type(x).lane, 'real'))
+      if (
+        tuples.has(x) ||
+        type(x).shape.length > 1 ||
+        !isSubLane(type(x).lane, 'real')
+      )
         decline(rhs, 'expected a number or a flat numeric replacement');
       const values = type(x).shape.length ? lists.listSource(x) : undefined;
-      const length = values ? lists.broadcastLength(e, [keys, values]) : keys.length;
+      const length = values
+        ? lists.broadcastLength(e, [keys, values])
+        : keys.length;
       const k = b.newValue(scalarType('integer'));
       const hi = lists.int(e, 'Subtract', length, b.constant(1, 'integer'));
       const body = b.region([k], () => {
-        store(e, l, keys.at(k), () => values ? values.at(k) : x, add);
+        store(e, l, keys.at(k), () => (values ? values.at(k) : x), add);
         return [];
       });
-      b.emit({ k: 'loop', lo: b.constant(0, 'integer'), hi, init: [], outs: [], body });
+      b.emit({
+        k: 'loop',
+        lo: b.constant(0, 'integer'),
+        hi,
+        init: [],
+        outs: [],
+        body,
+      });
       return undefined;
     }
     if (!isSubLane(type(i).lane, 'real'))
