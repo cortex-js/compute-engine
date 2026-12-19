@@ -1173,6 +1173,66 @@ describe('SUBTRACT PATTERN MATCHING', () => {
   });
 });
 
+// CE-3427: the canonical form of the pattern `_a - _b` is
+// `Add(_a, Negate(_b))`, and the canonical form of `x - 2y` is
+// `Add(x, Multiply(-2, y))`, with no `Negate`
+describe('CANONICAL DIFFERENCE PATTERN MATCHING', () => {
+  const show = (result: Record<string, Expression> | null) =>
+    result === null
+      ? null
+      : Object.fromEntries(
+          Object.entries(result).map(([k, v]) => [k, v.canonical.toString()])
+        );
+  const AB: MathJsonExpression = ['Subtract', '_a', '_b'];
+
+  test('the witness of the issue', () => {
+    const ce = new ComputeEngine();
+    expect(show(ce.parse('x-y').match(AB))).toEqual({ _a: 'x', _b: 'y' });
+    expect(show(ce.parse('x-2y').match(AB))).toEqual({ _a: 'x', _b: '2y' });
+    expect(show(ce.parse('x-3').match(AB))).toEqual({ _a: 'x', _b: '3' });
+    expect(show(ce.parse('x-2y').match('p-q'))).toEqual({ p: 'x', q: '2y' });
+  });
+
+  test.each([
+    ['x-\\frac{y}{2}', 'x', '1/2 * y'],
+    ['x-\\frac{1}{3}', 'x', '1/3'],
+    ['x-2\\sin(y)', 'x', '2sin(y)'],
+    ['-y-2z', '-2z', 'y'],
+  ])('%s', (latex, a, b) => {
+    const ce = new ComputeEngine();
+    const expected = { _a: a, _b: b };
+    expect(show(ce.parse(latex).match(AB))).toEqual(expected);
+    expect(show(ce.parse(latex).match(AB, { useVariations: true }))).toEqual(
+      expected
+    );
+    expect(
+      show(ce.parse(latex).match(['Add', '_a', ['Negate', '_b']]))
+    ).toEqual(expected);
+  });
+
+  test('a sum with no subtracted term, or with another number of terms', () => {
+    const ce = new ComputeEngine();
+    expect(ce.parse('x+2y').match(AB)).toBeNull();
+    expect(ce.parse('x+3').match(AB)).toBeNull();
+    expect(ce.parse('x-2y-3').match(AB)).toBeNull();
+  });
+
+  test('a rule with a difference pattern', () => {
+    const ce = new ComputeEngine();
+    const rule = { match: AB, replace: ['Multiply', '_a', '_b'] };
+    expect(ce.parse('x-2y').replace(rule)?.toString()).toBe('2x * y');
+    expect(
+      ce
+        .parse('\\sin(x-3)')
+        .replace(
+          { match: ['Sin', AB], replace: ['Cos', ['Add', '_a', '_b']] },
+          { recursive: true }
+        )
+        ?.toString()
+    ).toBe('cos(x + 3)');
+  });
+});
+
 // Power pattern matching with canonicalized forms
 describe('POWER PATTERN MATCHING', () => {
   it('should match Power(x, -1) which becomes Divide(1, x)', () => {

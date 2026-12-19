@@ -52,6 +52,15 @@
 
 ### Resolved Issues
 
+- **A pattern `["Subtract", "_a", "_b"]` matches `x - 2y` and `x - 3`**
+  (CE-3427). `match()` puts such a pattern in canonical form,
+  `["Add", "_a", ["Negate", "_b"]]`, and that form did not match a term with
+  a negative coefficient. `ce.parse("x-2y").match(["Subtract", "_a", "_b"])`
+  gave `null` and now gives `{ _a: x, _b: 2y }`, and the LaTeX pattern
+  `"p-q"` gives `{ p: x, q: 2y }` in place of `{ p: x - 2y, q: 0 }`. A
+  `Negate` term of every sum pattern is read in this way. A pattern
+  `["Negate", "_a"]` alone still does not match `-2y` (CE-3555).
+
 - **The result of `dot` or `linearSolve` is accepted where a list is
   expected, in a function whose parameters have no matrix type** (CE-3346).
   With `energy(S, n) = dot(dot(S, n), n)`, `energy([[2, 0], [0, 3]], [1, 1])`
