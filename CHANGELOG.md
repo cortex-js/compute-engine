@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **A divergent infinite sum is `+oo` or `-oo` also without compilation**
+  (CE-3531). With `ce.jit = 'off'`, which the engine sets by itself on a page
+  whose content security policy forbids generated code,
+  `\sum_{k=1}^{\infty}\frac{1}{k}` and `\sum_{k=2}^{\infty}\frac{1}{k\ln(k)}`
+  stayed unevaluated, and now give `+oo`, as with compilation. The same
+  applies to a sum whose term does not compile, also with `ce.jit = 'auto'`.
+  Without compilation, this applies only to a sum whose lower bound is at
+  most 100 and whose term binds no variable (no nested sum or product).
+
 - **A list that spreads a call that stays unevaluated keeps the call**
   (CE-3553). In Epsil, `[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]` (a
   singular matrix) gave `[1]`, and is now `[1, ...linearSolve([[1, 2], [2,
