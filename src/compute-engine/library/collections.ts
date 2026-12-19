@@ -52,6 +52,7 @@ import {
 } from '../effects-registry.js';
 import {
   elementMemoAt,
+  elementMemoCanKeep,
   memoDepsStillValid,
   snapshotMemoDeps,
 } from '../boxed-expression/collection-element-memo.js';
@@ -20816,6 +20817,13 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           // callback that is not pure (`countWalkEvaluatesElements()`): the
           // count of `map(bump, filter(xs, p))` applies only `p`, and its
           // `at()` applies `bump` to the element it reads only.
+          // An instance that is finite and whose element memo can keep its
+          // walk (`elementMemoCanKeep()`) is not read this way: its `at()`
+          // reads one complete walk that the memo keeps, so every read by
+          // position gives an element of the same draw set
+          // (`docs/RANDOMNESS-MODEL.md` §6). The walk here stops at the
+          // largest position, and the memo keeps no partial walk of an
+          // impure instance, so each read would draw again.
           //
           // A position that the walk does not give is outside the collection,
           // and the walk then gave every element: `walked` keeps their count
@@ -20830,7 +20838,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             key === undefined &&
             !apartComprehension &&
             impureCountIsReadByWalk(expr) &&
-            countWalkEvaluatesElements(expr);
+            countWalkEvaluatesElements(expr) &&
+            !(expr.isFiniteCollection === true && elementMemoCanKeep(expr));
           const gatherByOneWalk = (positions: ReadonlySet<number>) => {
             if (!walkCounts)
               return impureComprehensionElementsAt(expr, positions);
