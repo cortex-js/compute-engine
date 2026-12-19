@@ -1933,7 +1933,10 @@ function getUnknowns(expr: Expression, result: Set<string>): void {
 
 type DocumentReferenceNames = {
   values: ReadonlySet<string>;
-  callables: ReadonlySet<string>;
+  /** The rows that hold a function: a call of such a name reads the row. The
+   * test can read the body of the row, so it runs only for the heads of the
+   * walk. */
+  callables: Pick<ReadonlySet<string>, 'has'>;
 };
 
 /** A raw walk knows the draft's accepted head roles before CE owns slots. */
@@ -2246,11 +2249,13 @@ function collectReferences(
   // yet, so a lookup of the name still finds the library operator.
   // `Function` is left out: it is also the head of each row that is walked.
   // A qualified call (`Apply(Module("D"), …)`) names the library operator.
+  // `box()` binds an `ErrorCode` node to the library in every form, so the
+  // binding of such a node does not tell that the call is already resolved.
   if (
     !qualifiedFormula &&
-    memo.documentNames?.callables.has(expr.operator) &&
-    expr.baseDefinition === undefined &&
-    expr.operator !== 'Function'
+    (expr.baseDefinition === undefined || expr.operator === 'ErrorCode') &&
+    expr.operator !== 'Function' &&
+    memo.documentNames?.callables.has(expr.operator)
   ) {
     refFns.add(expr.operator);
     for (const op of expr.ops) getReferences(op, freeVars, refFns, memo, mode);

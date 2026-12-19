@@ -28,6 +28,17 @@
 
 ### Resolved Issues
 
+- **A document row that calls a value named `D` or `Sin` gives the same result
+  above and below the row that defines the value.** With
+  `createDocumentEnvironment()` and the value row `D`, whose value is the
+  function `t ↦ 2t`, the row `W = D(3)` gave an unevaluated derivative when it
+  was above `D`, and now gives `6`, as below it. The function row
+  `V(i) = D(i) + 1` gave `2` for `V(3)` when it was above `D`. It is now the
+  same row error in both orders, as for a value named `Q`. A call of a row named
+  `ErrorCode` also no longer depends on the order of the rows. The result can
+  still depend on the order when the function is computed, as in
+  `D = If(c, t ↦ 2t, t ↦ 3t)`, or when the row `D` has an error.
+
 - **The error for a default value `missing` or `nothing` names forms that a
   function definition accepts.** For `f(n: integer, start: list = missing)`, it
   said to leave the parameter optional, which Epsil has no syntax for. It now
