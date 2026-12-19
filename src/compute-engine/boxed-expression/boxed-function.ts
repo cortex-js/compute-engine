@@ -1961,6 +1961,9 @@ export class BoxedFunction
     value: null,
     generation: -1,
   };
+  /** The type that the first computation of `type` gives without a walk of
+   * the operands (`_seedType()`), or `undefined`. */
+  private _typeSeed: Type | undefined;
   private _isFinite: CachedValue<boolean | undefined> = {
     value: null,
     generation: -1,
@@ -5729,10 +5732,12 @@ export class BoxedFunction
       // The `List` type handler receives operand DESCRIPTORS, which the
       // framework builds from boxed operands, so a store-backed list is typed
       // here, from its numbers, before the handler would box them.
+      const seed = this._typeSeed;
+      this._typeSeed = undefined;
       const derived =
         this._numericStore !== undefined
           ? numericStoreType(this._numericStore)
-          : type(this);
+          : (seed ?? type(this));
       const t = derived instanceof BoxedType ? derived.type : derived;
       const stored = isInternedType(t) ? t : internType(boundTypeSize(t));
       return derived instanceof BoxedType && stored === t
@@ -6664,6 +6669,19 @@ export class BoxedFunction
     if (needed === 0) return false;
     this._computeDataLevels();
     return this._valueData! >= needed;
+  }
+
+  /**
+   * Give the type that the first computation of `type` answers, in place of
+   * the walk of the operands by the type handler. Only for a new node that
+   * holds written-out data, whose type its maker knows from the types of
+   * parts that it already typed: the `List` that `snapshotListJoin` makes
+   * from the lists of a join (CE-3494). The seed is used once: a later
+   * computation (after a declaration) walks the operands.
+   */
+  _seedType(type: Type): void {
+    if (this._type.generation === -1 && this._type.value === null)
+      this._typeSeed = type;
   }
 
   /** Compute `_literalData` and `_valueData` once, in one walk of the
@@ -15901,7 +15919,10 @@ function* threadConditionalOperands(
  * out, and only the operator knows whether it maps over the cells.
  */
 function regroupRestrictedCells(ce: ComputeEngine, x: Expression): Expression {
-  if (!isFunction(x, 'List') || x.nops === 0) return x;
+  // A list with a numeric store holds no restricted cell, and a read of its
+  // operands would box each number.
+  if (!isFunction(x, 'List') || x.nops === 0 || x._numericStore !== undefined)
+    return x;
   let guard: Expression | undefined;
   const bodies: Expression[] = [];
   for (const op of x.ops) {

@@ -470,6 +470,12 @@ function refusedInLiteral(
   // elements are all machine numbers) holds no failed element, whatever the
   // declared type: `array` answers a store without boxing its elements.
   if (isFunction(held, 'List') && held.array !== undefined) return undefined;
+  // Nor does valid written-out data: its leaves are number and string
+  // literals, and a valid node holds no `Error`. Both answers are kept on
+  // each node, so a list that a loop extends by one element at each turn
+  // reads only the new element (CE-3494).
+  if (isFunction(held) && held.isValid && held._isLiteralData())
+    return undefined;
   const resolved = resolveTypeAlias(declared);
   if (typeof resolved === 'object' && resolved.kind === 'union') {
     const valueType = held.type.type;

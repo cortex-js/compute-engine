@@ -5925,10 +5925,17 @@ export function snapshotRunVariables(
   value: Expression,
   only?: { scope: Scope; locals: ReadonlyArray<string> }
 ): Expression {
+  // Written-out data (`_isLiteralData()`, decided once per node) holds no
+  // symbol, and a list with a numeric store holds numbers only: a read of
+  // its operands would box each one. A loop that appends to a list stores a
+  // new list at each turn, whose elements were all decided at the turns
+  // before (CE-3494).
   if (
     (!isFunction(value) && !isDictionary(value)) ||
     isConstructedQuotation(value) ||
-    value.isLazyCollection
+    value.isLazyCollection ||
+    (isFunction(value) &&
+      (value._numericStore !== undefined || value._isLiteralData()))
   )
     return value;
   const writesOf = namesWrittenBy();
@@ -6733,7 +6740,8 @@ function holdsStore(expr: Expression): boolean {
     if ((!isFunction(e) && !isDictionary(e)) || seen.has(e)) return false;
     seen.add(e);
     if (isDictionary(e)) return e.keys.some((k) => visit(e.get(k)!));
-    if (e.operator === 'Function') return false;
+    if (e.operator === 'Function' || e._numericStore !== undefined)
+      return false;
     if (e.operator === 'Assign' || e.operator === 'AddTo') return true;
     return e.ops.some(visit);
   };

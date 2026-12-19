@@ -4,6 +4,10 @@ import { registerProvedAbsentDomain } from '../boxed-expression/proved-absent-do
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
 import { storedValue } from '../boxed-expression/stored-value-hook.js';
 import {
+  isExactNonInteger,
+  machineNumberOf,
+} from '../boxed-expression/machine-number.js';
+import {
   appliesAsyncOnlyOperator,
   awaitAsyncOnlyDescendants,
   hasAsyncOnlyApplication,
@@ -29999,12 +30003,19 @@ function foldLiteralListAppend(
  *
  * Under a numeric approximation each element that an operand enumerates is
  * approximated too, as `List` approximates each of its elements.
+ *
+ * A join of lists of machine numbers is a list with a numeric store
+ * (`machineNumberJoin`).
  */
 function snapshotListJoin(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   numericApproximation: boolean
 ): Expression | undefined {
+  if (!numericApproximation) {
+    const numbers = machineNumberJoin(ce, ops);
+    if (numbers !== undefined) return numbers;
+  }
   const budget: SnapshotBudget = { used: 0, max: ce.maxCollectionSize };
   const elements: Expression[] = [];
   let reserved: number | undefined;
@@ -30077,7 +30088,18 @@ function snapshotListJoin(
       // within its budget (`listedLiteralElements`). Here it is kept as it
       // is. Only the elements that a spread operand enumerates are listed.
       const isListLiteral = isFunction(op, 'List') && op.isCanonical;
-      for (const x of op.each()) {
+      // The elements of a `List` literal are its operands: they are read
+      // from the array, not through its iterator, which costs more than the
+      // copy (CE-3494). A store is read through the iterator, which boxes
+      // each number without keeping it. A `List` of the host, with an
+      // iterator of its own, is read through that iterator.
+      const source =
+        isListLiteral &&
+        op._numericStore === undefined &&
+        hasLibraryListElements(op)
+          ? op.ops
+          : op.each();
+      for (const x of source) {
         if (reserved === undefined) {
           if (budget.used >= budget.max) return undefined;
           budget.used += 1;
@@ -30104,7 +30126,139 @@ function snapshotListJoin(
     if (isDebugHookFailure(e)) throw e;
     return undefined;
   }
-  return ce._fn('List', elements);
+  const list = ce._fn('List', elements);
+  if (!numericApproximation && isFunction(list)) {
+    const seed = joinedDataListType(ce, ops);
+    if (seed !== undefined) list._seedType(seed);
+  }
+  return list;
+}
+
+/**
+ * The type of the `List` that `snapshotListJoin` makes from `ops`, read from
+ * the types of the operands, or `undefined` when the operands do not decide
+ * it without a walk of their elements.
+ *
+ * Each operand must be a valid `List` of written-out data (`_isLiteralData()`)
+ * whose type is a list of one dimension, and all of them must have the same
+ * element type `T`: the list is then a list of `T` whose length is the sum
+ * of the lengths (`cellListType()`, as the type handler of `List` gives it).
+ * A loop that appends with `out = [...out, v]` joins the list of the previous
+ * turn, already typed, with a list of one element. The type handler read the
+ * type of every element at each turn: 1.3 s for 2,000 turns that append a
+ * pair (CE-3494).
+ */
+function joinedDataListType(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): Type | undefined {
+  let elements: Type | undefined;
+  let inner: number[] | undefined;
+  let key: string | undefined;
+  let length = 0;
+  for (const op of ops) {
+    if (
+      !isFunction(op, 'List') ||
+      !op.isCanonical ||
+      !op.isValid ||
+      !op._isLiteralData()
+    )
+      return undefined;
+    const t = op.type.type;
+    if (
+      typeof t !== 'object' ||
+      t.kind !== 'list' ||
+      !t.dimensions ||
+      t.dimensions.length === 0 ||
+      t.dimensions[0] !== op.nops
+    )
+      return undefined;
+    // The dimensions after the first and the element type, which every
+    // operand must have.
+    const [, ...rest] = t.dimensions;
+    const name = `${typeToString(t.elements)}^${rest.join('x')}`;
+    if (key === undefined) {
+      key = name;
+      elements = t.elements;
+      inner = rest;
+    } else if (name !== key) return undefined;
+    length += op.nops;
+  }
+  if (elements === undefined || inner === undefined) return undefined;
+  return cellListType(elements, [length, ...inner], kindTypeNames(ce));
+}
+
+/**
+ * Whether the elements of the `List` node `op` are its operands: its
+ * definition runs the code of the standard library (`_standardLibrary`),
+ * also for its collection handlers. A host can declare its own `List`, or
+ * extend the library's with an iterator of its own.
+ */
+function hasLibraryListElements(op: Expression): boolean {
+  return op.operatorDefinition?._standardLibrary === true;
+}
+
+/**
+ * The list a `ListJoin` gives when each operand is a `List` literal of
+ * machine numbers (`machineNumberOf`) or a machine number: a list with a
+ * numeric store (`ce._list()`), which holds the same elements. Else
+ * `undefined`, and `snapshotListJoin` takes its general route.
+ *
+ * A loop that appends with `out = [...out, v]` joins the list of the
+ * previous turn with one element at each turn. An ordinary `List` has its
+ * elements boxed, and each new one was read element by element again, by the
+ * copy and by every check of the store that follows (its type, its
+ * admission, the snapshot of the variables of the run): 2 s for 2,000 turns.
+ * A store answers these from its numbers (CE-3494).
+ *
+ * Not taken when an element is an exact number that a double does not hold
+ * with its exactness (`1/2`, `2^70`: `isExactNonInteger`), or when an
+ * exact integer and a float with an integer value are both elements: one
+ * `floats` flag cannot record both (`integerExactnessClass`).
+ */
+function machineNumberJoin(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): Expression | undefined {
+  const parts: (readonly number[])[] = [];
+  let exactInteger = false;
+  let floatInteger = false;
+  let total = 0;
+  for (const op of ops) {
+    let values: readonly number[];
+    let floats: boolean;
+    if (isFunction(op, 'List') && op.isCanonical) {
+      // A `List` of the host can have elements other than its operands.
+      if (!hasLibraryListElements(op)) return undefined;
+      // `_machineFloats` is `undefined` when an element is not a machine
+      // number, is an exact non-integer, or when the two kinds of integer
+      // are mixed.
+      const array = op.array;
+      const kind = op._machineFloats;
+      if (array === undefined || kind === undefined) return undefined;
+      values = array;
+      floats = kind;
+    } else {
+      const x = machineNumberOf(op);
+      if (x === undefined || isExactNonInteger(op, x)) return undefined;
+      values = [x === 0 ? 0 : x];
+      floats = isNumber(op) && !op.isExact;
+    }
+    for (const v of values)
+      if (Number.isSafeInteger(v)) {
+        if (floats) floatInteger = true;
+        else exactInteger = true;
+      }
+    if (exactInteger && floatInteger) return undefined;
+    total += values.length;
+    if (total > ce.maxCollectionSize) return undefined;
+    parts.push(values);
+  }
+  if (total === 0) return undefined;
+  const store = new Array<number>(total);
+  let i = 0;
+  for (const values of parts) for (const v of values) store[i++] = v;
+  return ce._list(store, floatInteger);
 }
 
 /**

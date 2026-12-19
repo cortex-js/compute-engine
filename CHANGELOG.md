@@ -514,6 +514,17 @@
   `replaceAll(x^n, Rule(x, 2))` and `polynomialQuotient(x^n, x, x)`, and to a
   `const` or a parameter that holds the `map`.
 
+- **Epsil: a loop that appends to a list with `out = [...out, v]` no longer
+  checks each element of the list again at each turn** (CE-3494). 2,000 turns
+  of `for k in 1..n { out = [...out, k * k] }` took 2.0 s, and now take
+  0.16 s; with a pair `(k, k * k)` in place of `k * k`, 7.6 s and now 0.3 s.
+  The time was multiplied by about 4 when the number of turns doubled, and
+  now by about 2. This applies when the elements are numbers, strings, or
+  tuples or lists of these, and the list has at most `ce.maxCollectionSize`
+  elements. Each turn still copies the list, which is a small part of the
+  time at these lengths. The compiled JavaScript of such a loop still takes
+  a time that grows with the square of the length (CE-3585).
+
 ## 0.228.0 _2026-12-18_
 
 ### New Features

@@ -3635,9 +3635,10 @@ export interface FunctionInterface {
   /**
    * Internal. Is this node written-out DATA: a canonical `List` or `Tuple`
    * bound to the standard library whose every element is a number literal,
-   * a failed cell, or such a `List` or `Tuple` in turn? A failed cell is an
-   * `Error` node with no symbol in it, and is data too. Such a node holds no
-   * symbol and evaluates to itself. The answer is computed once per node.
+   * a string literal, a failed cell, or such a `List` or `Tuple` in turn? A
+   * failed cell is an `Error` node with no symbol in it, and is data too.
+   * Such a node holds no symbol and evaluates to itself. The answer is
+   * computed once per node.
    */
   _isLiteralData(): boolean;
   /**
@@ -3649,6 +3650,12 @@ export interface FunctionInterface {
    * heads.
    */
   _isValueData(): boolean;
+  /**
+   * Internal. Give the type that the first computation of `type` answers,
+   * for a new node of written-out data whose maker knows its type from
+   * parts that it already typed. See `BoxedFunction._seedType()`.
+   */
+  _seedType(type: Type): void;
   readonly op1: Expression;
   readonly op2: Expression;
   readonly op3: Expression;
