@@ -1,0 +1,160 @@
+---
+title: Epsil Pipelines
+sidebar_label: Pipelines
+slug: /epsil/pipelines/
+description: "Read a calculation from left to right, select elements, and rewrite formulas with Epsil pipelines."
+hide_title: true
+date: Last Modified
+---
+# Pipelines
+
+Five sensors report a reading. Two readings fall outside the valid range
+of 0 through 100. What is the average of the rest?
+
+```epsil-live
+[12, 250, 18, -4, 15]
+  |> x => x >= 0 and x <= 100
+  |> mean
+// ➔ 15
+```
+
+Read from the top. The first stage keeps 12, 18 and 15. The second stage
+receives all three readings together. Each `|>` passes one result to the
+next stage. A name for an intermediate result is useful when you want to
+inspect it or use it twice.
+
+## What does a function receive?
+
+Start with the parameter of the function. If it accepts the whole value,
+as `mean` does above, it gets that value. Otherwise a list or a range can
+supply one element at a time. A predicate keeps the elements for which it
+returns true. A transformation supplies a new value for each element.
+
+```epsil-live
+1..5 |> isPrime
+// ➔ [2, 3, 5]
+```
+
+To get the verdicts themselves, ask for a map explicitly.
+
+```epsil-live
+1..5 |> map(isPrime)
+// ➔ [false, true, true, false, true]
+```
+
+Here the square is computed once per number, then `sum` consumes the squares.
+
+```epsil-live
+1..5 |> _^2 |> sum
+// ➔ 55
+```
+
+Use `filter(p)` or `map(f)` to state the traversal explicitly. A call
+`f(_)` always passes the entire value to `f`. The
+[operator reference](/epsil/operators/#pipe) gives the exact type rules.
+
+## Where does the input go?
+
+In a call, write `_` where the result of the previous stage belongs.
+Here `take` receives the sorted list first and the count second.
+
+```epsil-live
+[3, 1, 4, 2] |> sort |> take(_, 2)
+// ➔ [1, 2]
+```
+
+For a built-in like `map`, the pipe can fill a missing argument when
+the types fit. With several possible positions, the last fitting one wins.
+Write the slot explicitly when the choice matters. A call to a user-defined
+function without a slot must itself produce a stage.
+
+## Select by value or by position
+
+Brackets let you ask a question about each element. In the next example,
+the first `_` is the entire list. The second `_` belongs to the test inside
+the brackets. It stands for one number.
+
+```epsil-live
+[3, 1, 4, 2] |> _[_ > 2]
+// ➔ [3, 4]
+```
+
+You can write the same test as `filter(x => x > 2)`. A set in brackets
+keeps its members in input order.
+
+```epsil-live
+[3, 1, 4, 2][set(1, 4)]
+// ➔ [1, 4]
+```
+
+A lone `_` in brackets can take the piped index. Here the input is 2,
+so the result is the **second** number.
+
+```epsil-live
+2 |> [3, 1, 4, 2][_]
+// ➔ 1
+```
+
+A list of positions can reorder and repeat values. A boolean mask keeps
+positions in their original order.
+
+```epsil-live
+[10, 20, 30][[3, 1, 3]]
+// ➔ [30, 10, 30]
+```
+
+```epsil-live
+[10, 20, 30][[true, false, true]]
+// ➔ [10, 30]
+```
+
+If a test needs both the list and an element, give the list a name.
+For the last element use `xs |> x => x[length(x)]`. In
+`xs |> _[length(_)]`, the inner slot introduces a predicate and
+`length` returns a number. See [Selecting elements](/epsil/reference/collections/#selecting-elements).
+
+## Rewrite a formula
+
+The two arrows answer different questions. Use `=>` to name a function
+parameter, as in the sensor example. Use `->` to replace a matching part
+of a formula.
+
+```epsil-live
+x^2 + 2x + 1 |> x -> 1
+// ➔ 4
+```
+
+A list of rules makes one pass. The new `y` produced by the first rule
+survives that pass.
+
+```epsil-live
+[x, y] |> [x -> y, y -> 2]
+// ➔ [y, 2]
+```
+
+Two stages make two passes. The second visits both occurrences of `y`.
+
+```epsil-live
+[x, y] |> x -> y |> y -> 2
+// ➔ [2, 2]
+```
+
+In a rule pattern, `_` is a wildcard and `_x` captures a match.
+See [Rule](/epsil/reference/core/#rule) for conditions and
+[evaluation](/epsil/evaluation/) for when a stage sees a formula before
+it evaluates.
+
+## How much work runs?
+
+A range and the views produced by `map` and `filter` can supply values on
+demand. You can start with an infinite range if the consumer stops.
+
+```epsil-live
+1..oo |> isPrime |> take(_, 4)
+// ➔ [2, 3, 5, 7]
+```
+
+Keep callbacks pure when possible. A lazy view can read a variable when
+you consume it, and another traversal can run the callback again. To
+keep a finite result before changing a variable, use `listFrom`. Bound
+an infinite input before trying to sort it or compute its total.

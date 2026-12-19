@@ -156,6 +156,8 @@ precedence is that of the spaced form: `2^-x^2` is `2 ^ -(x^2)`.
 
 ## Pipe: `|>` and `~>` {#pipe}
 
+For a worked introduction, start with [Pipelines](/epsil/pipelines/).
+
 `x |> f` gives the value `x` to the function `f`: `16 |> sqrt` is `sqrt(16)`.
 Chained, it lets a sequence of transformations be read in the order they
 happen instead of inside-out:

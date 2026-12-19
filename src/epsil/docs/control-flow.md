@@ -1732,6 +1732,9 @@ See the
 
 ## Pipelines
 
+See [Pipelines](/epsil/pipelines/) for a tour of function stages, bracket
+selectors and symbolic replacement rules.
+
 `x |> f` gives the value `x` to the function `f`: `2 |> sqrt` is `sqrt(2)`.
 For a single call that is a wash — `sqrt(2)` says it better than
 `2 |> sqrt`. What the pipe buys you is **reading order** once several
