@@ -65,6 +65,24 @@
 
 ### Resolved Issues
 
+- **`Solve` over an interval or a range with a symbolic bound no longer keeps
+  a root that is outside the numeric bound** (CE-3487).
+  `Solve(u^2 == 4, Element(u, Interval(0, a)))` gave `[2, -2]`. It now gives
+  `[2]`: `-2` is below the lower bound `0` for each value of `a`, and `Solve`
+  now decides the membership of a root as `Element` does. A root whose
+  membership depends on `a`, such as `2`, is still kept.
+
+- **A `Range` with no step that counts down is no longer read as an
+  ascending range** in a membership test or an assumption (CE-3487).
+  `Range(0, -3)` holds `-2`, but `Element(-2, Range(0, a))` gave `False`,
+  and `assume(Element(x, Range(0, -3)))` gave `contradiction`. The first now
+  stays unevaluated, because `Range(0, a)` counts down when `a < 0`, and the
+  second gives `ok`, with `-3 <= x <= 0`. For the same reason,
+  `assume(Element(x, Range(1, n)))` with `n` free no longer records
+  `x >= 1`: write `Range(1, n, 1)`, or assume `n >= 1` first, to keep the
+  bound. A range that starts at a non-integer, such as `Range(0.5, 2.5)`,
+  no longer gives `True` for an integer between its bounds.
+
 - **A lazy collection given to the constructor of an object or to
   `arrayFrom` no longer changes when a variable that it reads is assigned
   later** (CE-3485). With `let k = 3`,

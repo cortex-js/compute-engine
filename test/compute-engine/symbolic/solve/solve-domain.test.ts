@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 import type { Expression } from '../../../../src/compute-engine/global-types';
 import type { MathJsonExpression } from '../../../../src/math-json/types.ts';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.ts';
 
 import { engine } from '../../../utils';
 
@@ -2864,5 +2865,107 @@ describe('SOLVE A SYSTEM WITH A COMPARISON CHAIN', () => {
       [2, 8],
       [0, 10],
     ]);
+  });
+});
+
+describe('SOLVE OVER A DOMAIN WITH A SYMBOLIC BOUND', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+
+  test('a root below the numeric lower bound is removed', () => {
+    // -2 is not in Interval(0, a) for any value of a. Whether 2 is in it
+    // depends on a, and a root with an undecided membership is kept.
+    expect(run('Solve(u^2 == 4, Element(u, Interval(0, a)))')).toBe('[2]');
+    expect(run('Solve(u^2 == 4, Element(u, 0..a))')).toBe('[2]');
+  });
+
+  test('a root above the numeric upper bound is removed', () => {
+    expect(run('Solve(u^2 == 9, Element(u, Interval(a, 0)))')).toBe('[-3]');
+  });
+
+  test('a root whose membership depends on each bound is kept', () => {
+    expect(run('Solve(u^2 == 4, Element(u, Interval(-a, a)))')).toBe('[2,-2]');
+  });
+
+  test('a range with no step can count down, so each root is kept', () => {
+    // Range(0, a) holds -2 when a <= -2: [...Range(0, -3)] is [0, -1, -2, -3].
+    const solve = (domain: MathJsonExpression) =>
+      ce
+        .box(['Solve', ['Equal', ['Square', 'u'], 4], ['Element', 'u', domain]])
+        .evaluate()
+        .toString();
+    expect(solve(['Range', 0, 'a'])).toBe('[2,-2]');
+    expect(ce.box(['Element', -2, ['Range', 0, 'a']]).evaluate().operator).toBe(
+      'Element'
+    );
+    expect(ce.box(['Element', -2, ['Range', 0, -3]]).evaluate().json).toBe(
+      'True'
+    );
+  });
+
+  test('a range with no step that counts down is decomposed with swapped bounds', () => {
+    const engine = new ComputeEngine();
+    engine.pushScope();
+    expect(engine.assume(engine.box(['Element', 'x', ['Range', 0, -3]]))).toBe(
+      'ok'
+    );
+    expect(engine.box(['LessEqual', 'x', 0]).evaluate().json).toBe('True');
+    expect(engine.box(['GreaterEqual', 'x', -3]).evaluate().json).toBe('True');
+    engine.assume(engine.box(['Less', 'b', -3]));
+    expect(engine.box(['Element', 2, ['Range', 0, 'b']]).evaluate().json).toBe(
+      'False'
+    );
+    engine.popScope();
+  });
+
+  test('a range with no step and a free end gives no bound, unless its direction is known', () => {
+    const engine = new ComputeEngine();
+    engine.assume(engine.box(['Element', 'x', ['Range', 1, 'n']]));
+    expect(engine.box(['GreaterEqual', 'x', 1]).evaluate().json).not.toBe(
+      'True'
+    );
+    engine.assume(engine.box(['GreaterEqual', 'm', 1]));
+    engine.assume(engine.box(['Element', 'y', ['Range', 1, 'm']]));
+    expect(engine.box(['GreaterEqual', 'y', 1]).evaluate().json).toBe('True');
+    engine.assume(engine.box(['Element', 'z', ['Range', 1, 'p', 1]]));
+    expect(engine.box(['GreaterEqual', 'z', 1]).evaluate().json).toBe('True');
+    // `q <= 0` decides that Range(0, q) counts down, also when `q = 0`
+    engine.assume(engine.box(['LessEqual', 'q', 0]));
+    engine.assume(engine.box(['Element', 'w', ['Range', 0, 'q']]));
+    expect(engine.box(['LessEqual', 'w', 0]).evaluate().json).toBe('True');
+    expect(engine.box(['Element', 2, ['Range', 0, 'q']]).evaluate().json).toBe(
+      'False'
+    );
+    expect(
+      engine
+        .box([
+          'Solve',
+          ['Equal', ['Square', 'u'], 4],
+          ['Element', 'u', ['Range', 0, 'q']],
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('[-2]');
+  });
+
+  test('an integer between the bounds of a range that starts at a non-integer is not decided an element', () => {
+    // Range(0.5, 2.5) and Range(2.5, 0.5) hold 0.5, 1.5 and 2.5.
+    const engine = new ComputeEngine();
+    engine.declare('k', 'integer');
+    engine.assume(engine.box(['LessEqual', 1, 'k']));
+    engine.assume(engine.box(['LessEqual', 'k', 2]));
+    for (const range of [
+      ['Range', 0.5, 2.5],
+      ['Range', 2.5, 0.5],
+    ] as MathJsonExpression[])
+      expect(engine.box(['Element', 'k', range]).evaluate().json).not.toBe(
+        'True'
+      );
+    expect(engine.box(['Element', 'k', ['Range', 0, 3]]).evaluate().json).toBe(
+      'True'
+    );
+    expect(engine.box(['Element', 'k', ['Range', 3, 0]]).evaluate().json).toBe(
+      'True'
+    );
   });
 });

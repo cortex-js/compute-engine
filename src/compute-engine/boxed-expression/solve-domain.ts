@@ -5863,7 +5863,10 @@ function keepInDomain(
 
 /**
  * Whether the evaluated root `value` is an element of `domain`: `true` or
- * `false` when this is decided, `undefined` otherwise.
+ * `false` when this is decided, `undefined` otherwise. The answer is that of
+ * `domain.contains()`, of `contains()` for the numeric value, or else that
+ * of the `Element` operator: `-2` is not in `Interval(0, a)`, and `2` is not
+ * decided.
  */
 function domainMembership(
   domain: Expression,
@@ -5878,7 +5881,17 @@ function domainMembership(
   // is a finite real number; a truly symbolic value (with free variables) still
   // yields `NaN` and is not decided.
   const n = value.N();
-  if (Number.isFinite(n.re) && n.im === 0) return domain.contains(n);
+  if (Number.isFinite(n.re) && n.im === 0) {
+    const numeric = domain.contains(n);
+    if (numeric !== undefined) return numeric;
+  }
+  // The `Element` operator decides more than `contains()`: it compares the
+  // value with each bound of an `Interval` or a `Range` on its own, so `-2`
+  // is not in `Interval(0, a)` for each value of `a`, as it is below the
+  // lower bound.
+  const element = sym(value.engine._fn('Element', [value, domain]).evaluate());
+  if (element === 'True') return true;
+  if (element === 'False') return false;
   return undefined;
 }
 
