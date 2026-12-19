@@ -2277,10 +2277,11 @@ const STRING_ARM_IN_UNION: Type = {
  * (`boxed-expression/boxed-function.ts`) builds a `Dictionary` for a view
  * whose `elttype` is an entry tuple. Without this handler, the view was
  * listed as a `Set` of entry tuples (`Set(("a", 1))`), which the type
- * `dictionary<integer>` does not hold. The answer is read from the static
- * type only, as an `elttype` handler must: a union type with a dictionary
- * arm is decided by the value of the source in `materialize()`
- * (`keyedByHeldSource`).
+ * `dictionary<integer>` does not hold. A view whose type leaves the kind
+ * open (`any`, `collection`) is keyed when its source holds a dictionary or
+ * a record now (`producesKeyed`), as the `elttype` handler of `Join` answers.
+ * A union type with a dictionary arm is decided by the value of the source
+ * in `materialize()` (`keyedByHeldSource`).
  */
 function keyedViewElementType(expr: Expression): Type | undefined {
   if (!isFunction(expr) || !producesKeyed(expr)) return undefined;
@@ -19635,6 +19636,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         }
         return ce.function('At', [base, field]).evaluate();
       }
+      // A lazy view that is a dictionary (`u.b` with `u := Filter(d, p)` and
+      // `d` holding a dictionary) is read as `u["b"]` is: `At` lists it.
+      if (base.isLazyCollection && producesKeyed(base))
+        return ce.function('At', [base, field]).evaluate();
 
       // A color: a built-in member, which stays unevaluated while the color
       // or one of its channels has no value. A built-in member is chosen
@@ -20968,6 +20973,24 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             // absent key and answer with the absence marker. Decline the
             // dispatch instead, leaving the expression unevaluated.
             if (isString(expr)) return undefined;
+            // A lazy view that is a dictionary (`producesKeyed()`: a
+            // `Filter` or a `Dedup` of a dictionary, a `Join` of
+            // dictionaries) has `at` handlers that read positions only, and
+            // a key read through them always missed: with `u :=
+            // Filter(d, e ↦ e[2] > 3)` and `d` holding `{a: 1, b: 6}`,
+            // `u["b"]` was `Missing`. The view is listed as the dictionary
+            // that it is, and the key is read there, by the dictionary branch
+            // above, with its absence marker.
+            if (expr.isLazyCollection && producesKeyed(expr)) {
+              const listed = libraryFn(ce, 'DictionaryFrom', [expr]).evaluate();
+              // An error of the listing (a predicate whose argument fails
+              // its declared type) is the value of the read, as it is the
+              // value of the view.
+              if (isFunction(listed, 'Error')) return listed;
+              if (!isDictionary(listed)) return undefined;
+              expr = listed;
+              continue;
+            }
             const v = at(expr, key);
             if (v === undefined)
               return index + 1 < ops.length

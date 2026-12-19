@@ -178,6 +178,7 @@ import {
   listedBroadcastCells,
   listedHostArguments,
   producesKeyed,
+  producesSet,
 } from '../boxed-expression/listed-element.js';
 import { setStoredValueHook } from '../boxed-expression/stored-value-hook.js';
 
@@ -5618,10 +5619,12 @@ function listedAssignedValueUncached(
   if (!isWalkableFiniteCollection(value)) return kept();
   // The kind of the stored value: a list for an indexed collection, read
   // from the VALUE (the type of a `Filter` over a local whose type was
-  // inferred `collection<any>` does not say `list`), a set for a value typed
-  // as a set, and a dictionary for a view of a dictionary that has an effect.
-  // Anything else is left lazy.
-  const isSet = !value.isIndexedCollection && value.type.matches('set<any>');
+  // inferred `collection<any>` does not say `list`), a set for a value that
+  // is a set (`producesSet()`: its type says so, or its type leaves the kind
+  // open and its source holds a set, as `Filter(d, p)` with `d` declared
+  // `any` and holding `Set(1, 6)`), and a dictionary for a view of a
+  // dictionary that has an effect. Anything else is left lazy.
+  const isSet = !value.isIndexedCollection && producesSet(value);
   const isKeyed =
     !isSet &&
     !value.isIndexedCollection &&

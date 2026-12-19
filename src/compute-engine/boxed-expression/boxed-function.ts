@@ -28924,8 +28924,9 @@ function* materializationLoop(
  * `Dedup(v)`, with `v: tuple<integer, missing> | dictionary<integer>`
  * holding a dictionary, select entries of that dictionary, and their value
  * is a dictionary of the kept entries, as the dictionary arm of their type
- * says. Their `elttype` handler reads the static type only, which states no
- * entry type for the union, so without this test the entries were listed
+ * says. Their `elttype` handler (`producesKeyed`) reads the value of the
+ * source only for a type that leaves the kind open, and a union with a keyed
+ * arm does not, so without this test the entries were listed
  * as a `Set` of tuples, which the type does not hold. A view whose static
  * type is keyed as a whole is decided by its `elttype` handler.
  */

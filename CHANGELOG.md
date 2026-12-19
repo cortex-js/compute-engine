@@ -95,6 +95,18 @@
 
 ### Resolved Issues
 
+- **Epsil: a `filter` of a dictionary is a dictionary, also when the
+  variable is declared `any`, and a key of it can be read** (CE-3529). After
+  `let d: any = {a: 1, b: 6}`, `filter(d, e => e[2] > 3)` is `{"b" -> 6}`; it
+  was the set `Set(("b", 6))`. `dedup(d)` is the dictionary too. A key read
+  of a filtered dictionary gave `Missing` with any type: after
+  `let u = filter(d, e => e[2] > 3)`, `u["b"]` and `u.b` are now `6`, and a
+  key that the filter leaves out reads as in a dictionary. A `filter` of a
+  set in a variable declared `any` or `collection` is now a set when it is
+  assigned, so a predicate with an effect runs once for each element and not
+  again at each read: with a predicate that counts its calls,
+  `(length(u), length(u), c)` is `(1, 1, 2)`, where it was `(1, 1, 4)`.
+
 - **A numeric integral of a parameter that holds a list is a list**
   (CE-3495). After `F(x,p):=\int_0^x p t dt + p`, `F(1,[10,100]).N()` gave
   the matrix `[[15,60],[105,150]]`, where `evaluate()` gives `[15,150]`. The

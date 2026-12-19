@@ -16,6 +16,7 @@ import {
 } from '../collection-utils.js';
 import {
   isAbstractCollectionTypeOf,
+  isKindOpenOperandType,
   sourceValueDecidesKind,
 } from './broadcast-lift-type.js';
 import { hasAsyncOnlyApplication } from './async-only-descendants.js';
@@ -556,7 +557,9 @@ export function listedElement(
     // a walk that calls `keep`.
     if (!pure && (!allowImpure || bound === undefined)) return x;
     if (!isWalkableFiniteCollection(x)) return x;
-    isSet = !x.isIndexedCollection && x.type.matches('set<any>');
+    // A set by its type, or by the value of its source when its type leaves
+    // the kind open (`producesSet`: `Filter(d, p)` with `d` declared `any`).
+    isSet = !x.isIndexedCollection && producesSet(x);
     isKeyed =
       !isSet &&
       !x.isIndexedCollection &&
@@ -1199,11 +1202,15 @@ export function holdsAsyncOnlyOperator(x: Expression): boolean {
  * enumerated) does not make the node a set: its kind is not known, and the
  * facts the handlers derive then are the ones that hold for a list. The
  * count of `Join(Range(1, ∞), xs)` stays `∞`, which is true whatever `xs`
- * holds. */
+ * holds.
+ *
+ * A `Filter` or a `Dedup` keeps the kind of its source, also when its type
+ * says nothing (`any`, the type of `Filter(d, p)` with `d` declared `any`):
+ * its kind is then the kind of the value its source holds
+ * (`kindFollowsHeldSources`). */
 export function producesSet(expr: Expression): boolean {
   if (expr.type.matches(BARE_SET_STRUCTURAL_TYPE)) return true;
-  if (!isAbstractCollectionTypeOf(expr.type.type) || expr.isIndexedCollection)
-    return false;
+  if (!kindFollowsHeldSources(expr) || expr.isIndexedCollection) return false;
   if (producesKeyed(expr)) return false;
   return collectionSourceOperands(expr).some(
     (op) =>
@@ -1229,31 +1236,56 @@ export function producesSet(expr: Expression): boolean {
  * evaluated (the evaluation rebuilds the join over the values, whose type is
  * a dictionary), but a `Set` of entry tuples when evaluated with
  * `materialization: true`. The rule reads the held values of `Join` and
- * `Append` only: they are the operators that adopt the kind of their
- * operands. */
+ * `Append`, which adopt the kind of their operands, and of `Filter` and
+ * `Dedup`, which keep the kind of their source (`kindFollowsHeldSources`).
+ * With `d` declared `any` and holding `{a: 1, b: 6}`, `Filter(d, p)` is typed
+ * `any`, and it is a dictionary of the kept entries. */
 export function producesKeyed(expr: Expression): boolean {
   return producesKeyedAt(expr, 0);
 }
 
+/**
+ * Whether the kind of `expr` (a list, a set or a dictionary) is the kind of
+ * the values its sources hold now, and not the kind its type states: a node
+ * typed with an abstract collection type, or a `Filter` or a `Dedup` whose
+ * type leaves the kind open (`isKindOpenOperandType`: an abstract
+ * collection type, `any`, `unknown` or `value`). The type of `Filter` and
+ * `Dedup` echoes the type of the source (`filterResultType`,
+ * `dedupResultType`), so a source declared `any` gives a result typed
+ * `any`.
+ */
+function kindFollowsHeldSources(expr: Expression): boolean {
+  if (isFunction(expr, 'Filter') || isFunction(expr, 'Dedup'))
+    return isKindOpenOperandType(expr.type.type);
+  return isAbstractCollectionTypeOf(expr.type.type);
+}
+
 /** `producesKeyed` at a depth of the descent through the values of symbols
- * and nested joins (see `holdsKeyedValue`). */
+ * and nested views (see `holdsKeyedValue`). */
 function producesKeyedAt(expr: Expression, depth: number): boolean {
   if (
     isRecordShapedType(expr.type.type) ||
     expr.type.matches(DICTIONARY_SHAPE_TYPE)
   )
     return true;
-  if (!isFunction(expr, 'Join') && !isFunction(expr, 'Append')) return false;
-  if (!isAbstractCollectionTypeOf(expr.type.type)) return false;
+  if (
+    !isFunction(expr, 'Join') &&
+    !isFunction(expr, 'Append') &&
+    !isFunction(expr, 'Filter') &&
+    !isFunction(expr, 'Dedup')
+  )
+    return false;
+  if (!kindFollowsHeldSources(expr)) return false;
   return collectionSourceOperands(expr).some(
     (op) => sourceValueDecidesKind(op) && holdsKeyedValue(op, depth + 1)
   );
 }
 
 /** Whether `op` holds a keyed collection (a dictionary or a record) now: its
- * type is keyed, or it is a symbol whose value holds one, or it is a `Join`
- * or an `Append` that is keyed by the values its own sources hold. The
- * descent through symbol values and nested joins is bounded: a chain deeper
+ * type is keyed, or it is a symbol whose value holds one, or it is a `Join`,
+ * an `Append`, a `Filter` or a `Dedup` that is keyed by the values its own
+ * sources hold. The descent through symbol values and nested views is
+ * bounded: a chain deeper
  * than the bound, or a cycle of symbols that hold each other
  * (`a := Append(b, 1)` with `b := a`), answers `false`. */
 function holdsKeyedValue(op: Expression, depth: number): boolean {
