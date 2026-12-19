@@ -8,7 +8,11 @@ import type {
 } from '../../math-json.js';
 
 import { mul, div } from './arithmetic-mul-div.js';
-import { libraryFn, qualifyHiddenHeads } from '../library-shadowing.js';
+import {
+  libraryFn,
+  libraryFunction,
+  qualifyHiddenHeads,
+} from '../library-shadowing.js';
 import { isApplicableDef } from '../function-utils.js';
 
 import { canonicalInteger, gcd, SMALL_INTEGER } from '../numerics/numeric.js';
@@ -718,7 +722,15 @@ export class BoxedNumber
         )
           return ce.NaN;
       } else if (rhs.isZero && this.isFinite === false) return ce.NaN;
-      return ce.number(rhs.mul(this._value, ce.precision));
+      const product = rhs.mul(this._value, ce.precision);
+      // As for a number literal below: an exact product with no exact value
+      // stays a product.
+      if (this.isExact && rhs.isExact && !product.isExact && !product.isNaN)
+        return libraryFunction<Expression>(ce, 'Multiply', [
+          this,
+          ce.number(rhs),
+        ]);
+      return ce.number(product);
     }
 
     if (isNumber(rhs)) {
@@ -733,9 +745,15 @@ export class BoxedNumber
       // `0.0`).
       if ((this.isExact && this.isSame(0)) || (rhs.isExact && rhs.isSame(0)))
         return ce.Zero;
-      return ce.number(
-        ce._numericValue(this._value).mul(rhs.numericValue, ce.precision)
-      );
+      const product = ce
+        ._numericValue(this._value)
+        .mul(rhs.numericValue, ce.precision);
+      // The product of two exact numbers can have no exact value: an exact
+      // value holds one radical, and `√1009·√1013` has no radicand up to
+      // 10⁶. It stays a product, as the `Multiply` operator keeps it.
+      if (this.isExact && rhs.isExact && !product.isExact && !product.isNaN)
+        return libraryFunction<Expression>(ce, 'Multiply', [this, rhs]);
+      return ce.number(product);
     }
 
     return mul(this, rhs);

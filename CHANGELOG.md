@@ -14,6 +14,19 @@
 
 ### Behavior Changes
 
+- **The `mul()` method and a dot product keep the product of two square roots
+  exact when it has no single root with a radicand up to 10⁶** (CE-3435).
+  `ce.parse('\\sqrt{1009}').mul(ce.parse('\\sqrt{1013}'))` returned the
+  number `1010.998…`. It now returns the expression `√1009·√1013`, a
+  `Multiply`, as the `Multiply` operator does; `.N()` gives the number.
+  `Dot([√1009, 1], [√1013, 1])` now evaluates to `1 + √1009·√1013`. The dot
+  product, the product, the power, the determinant and the inverse of vectors
+  and matrices whose cells hold at most two distinct square roots stay exact
+  too: the determinant of `[[√1009, 1], [1, √1013]]` is `√1009·√1013 − 1`,
+  not `1009.998…`. With more distinct roots, as in
+  `Dot([√1009, √1013], [√1019, 1])`, these products are still computed as
+  floats, so that the size of the result stays small.
+
 - **A `where T is P` constraint accepts a type that has a subtype that
   conforms, and the value decides when the call runs** (CE-3142). When only
   `integer` conforms to `Ordered`, a call with `7.5` gave

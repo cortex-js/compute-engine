@@ -173,7 +173,12 @@ export abstract class AbstractTensor<
     this.rank = this.shape.length;
     this._strides = getStrides(this.shape);
     this.holdsFloat = tensorData.holdsFloat === true;
-    this.field = makeTensorField<DT>(ce, tensorData.dtype, this.holdsFloat);
+    this.field = makeTensorField<DT>(
+      ce,
+      tensorData.dtype,
+      this.holdsFloat,
+      tensorData.data
+    );
   }
 
   abstract get dtype(): DT;

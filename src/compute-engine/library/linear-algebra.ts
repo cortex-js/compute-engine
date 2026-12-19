@@ -129,6 +129,7 @@ import { smallCount } from '../boxed-expression/collection-count.js';
 import { hasInexactLiteral } from '../boxed-expression/rational-body.js';
 import { angularChainFactor } from '../symbolic/angular-unit.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
+import { cellProduct, holdsFewRadicals } from '../tensor/tensor-fields.js';
 
 /**
  * A determinant computed with a float entry holds exact and float constants
@@ -4622,6 +4623,24 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         const shapeA = A.shape;
         const shapeB = B.shape;
 
+        // The product of two cells. With many distinct square roots in the
+        // cells, two exact roots whose product has no exact value are
+        // multiplied as floats, as in the determinant: an exact product of
+        // the cells of a `MatrixPower` grew at each step
+        // (`holdsFewRadicals()`).
+        const exactProducts = holdsFewRadicals(
+          [aTensor, bTensor].flatMap((t) =>
+            t.dtype === 'expression' ? (t.data as Expression[]) : []
+          )
+        );
+        const times = (a: unknown, b: unknown): Expression =>
+          cellProduct(
+            ce,
+            tensorCellExpression(ce, a, aTensor.holdsFloat),
+            tensorCellExpression(ce, b, bTensor.holdsFloat),
+            exactProducts
+          );
+
         // Handle vector × vector (inner product / dot product)
         if (shapeA.length === 1 && shapeB.length === 1) {
           if (shapeA[0] !== shapeB[0])
@@ -4639,11 +4658,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           for (let i = 0; i < n; i++) {
             const aVal = aTensor.at(i + 1) ?? ce.Zero;
             const bVal = bTensor.at(i + 1) ?? ce.Zero;
-            terms.push(
-              tensorCellExpression(ce, aVal, aTensor.holdsFloat).mul(
-                tensorCellExpression(ce, bVal, bTensor.holdsFloat)
-              )
-            );
+            terms.push(times(aVal, bVal));
           }
           return add(...terms).evaluate();
         }
@@ -4667,11 +4682,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             for (let k = 0; k < n; k++) {
               const aVal = aTensor.at(i + 1, k + 1) ?? ce.Zero;
               const bVal = bTensor.at(k + 1) ?? ce.Zero;
-              terms.push(
-                tensorCellExpression(ce, aVal, aTensor.holdsFloat).mul(
-                  tensorCellExpression(ce, bVal, bTensor.holdsFloat)
-                )
-              );
+              terms.push(times(aVal, bVal));
             }
             result.push(add(...terms).evaluate());
           }
@@ -4698,11 +4709,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             for (let k = 0; k < m; k++) {
               const aVal = aTensor.at(k + 1) ?? ce.Zero;
               const bVal = bTensor.at(k + 1, j + 1) ?? ce.Zero;
-              terms.push(
-                tensorCellExpression(ce, aVal, aTensor.holdsFloat).mul(
-                  tensorCellExpression(ce, bVal, bTensor.holdsFloat)
-                )
-              );
+              terms.push(times(aVal, bVal));
             }
             result.push(add(...terms).evaluate());
           }
@@ -4737,11 +4744,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
               for (let k = 0; k < n; k++) {
                 const aVal = aTensor.at(i + 1, k + 1) ?? ce.Zero;
                 const bVal = bTensor.at(k + 1, j + 1) ?? ce.Zero;
-                terms.push(
-                  tensorCellExpression(ce, aVal, aTensor.holdsFloat).mul(
-                    tensorCellExpression(ce, bVal, bTensor.holdsFloat)
-                  )
-                );
+                terms.push(times(aVal, bVal));
               }
               row.push(add(...terms).evaluate());
             }
@@ -8433,15 +8436,19 @@ function matrixSqrt2x2Exact(
 const MAX_EXACT_MATRIX_EXP_ORDER = 8;
 
 /** The product of two `n × n` matrices of expressions, each entry
- * evaluated. */
+ * evaluated. The cells are multiplied with `cellProduct()`. */
 function expressionMatrixProduct(
+  ce: ComputeEngine,
   x: Expression[][],
-  y: Expression[][]
+  y: Expression[][],
+  exactProducts: boolean
 ): Expression[][] {
   const n = x.length;
   return x.map((row) =>
     Array.from({ length: n }, (_, j) =>
-      addAll(row.map((v, k) => v.mul(y[k][j]))).evaluate()
+      addAll(
+        row.map((v, k) => cellProduct(ce, v, y[k][j], exactProducts))
+      ).evaluate()
     )
   );
 }
@@ -8476,6 +8483,8 @@ function nilpotentExp(
   );
   let power = N;
   let coefficient: Expression = ce.One;
+  // The cells of each power hold only the square roots of the cells of `N`
+  const exactProducts = holdsFewRadicals(N.flat());
   for (let k = 1; k <= n; k++) {
     if (power.every((row) => row.every(isExactZero)))
       return terms.map((row) =>
@@ -8495,7 +8504,7 @@ function nilpotentExp(
       for (let j = 0; j < n; j++)
         if (!isExactZero(power[i][j]))
           terms[i][j].push(coefficient.mul(power[i][j]));
-    power = expressionMatrixProduct(power, N);
+    power = expressionMatrixProduct(ce, power, N, exactProducts);
   }
   return undefined;
 }
