@@ -4,12 +4,64 @@
 
 The original comparison below used CE before it incorporated private zero
 fills. To reproduce those numbers with the historical compiler, use commit
-`8fb17f213`. For private zero fills alone use `4a8d8a541`. On current source,
-`ce` and `--baseline` include both private zero fills and forwarding of
-shifted lists. The `local` control still bypasses the engine's bookkeeping
+`8fb17f213`. For private zero fills alone use `4a8d8a541`. Commit `8561f1c38`
+also forwards shifted lists. Current `ce` and `--baseline` additionally
+carry previous stores in locals for private real arrays.
+The `local` control still bypasses the engine's bookkeeping
 to estimate its cost. It shares the compiler's IR analysis. The historical
 `fuse` edit has been retired. All heat variants now use the compiler's
 forwarding, including `combined`.
+
+## Carrying previous stores in locals
+
+On 18 December 2026, run `node benchmarks/pde/driver.mjs --baseline`
+under one box lock on isolated checkouts in the order 8561f1c38, change,
+change, 8561f1c38. The load went from 12.6 / 11.8 / 14.6 to
+12.4 / 11.8 / 14.6 on 18 cores. The machine, engines and sampling
+procedure are as below. Each cell gives two fresh process medians in µs.
+Hand comes from the two runs of the change.
+
+| Engine | Kernel | n | 8561f1c38 | Carried | Hand |
+|---|---|---:|---:|---:|---:|
+| V8 | thomas | 21 | 0.6701 / 0.699 | 0.6458 / 0.6946 | 0.113 / 0.11 |
+| V8 | thomas | 256 | 2.697 / 2.654 | 2.421 / 2.577 | 1.642 / 1.636 |
+| V8 | thomas | 4097 | 36.08 / 36 | 31.2 / 30.59 | 27.25 / 26.87 |
+| V8 | thomas | 32768 | 286.1 / 283.3 | 224.1 / 223.5 | 211.6 / 211.4 |
+| V8 | thetaMethod | 21 | 6.514 / 6.608 | 6.102 / 6.69 | 1.018 / 1.019 |
+| V8 | thetaMethod | 256 | 32.78 / 31.46 | 28.22 / 27.07 | 14.93 / 15 |
+| V8 | thetaMethod | 4097 | 410.8 / 408.6 | 357.4 / 359.7 | 241.1 / 243.1 |
+| V8 | thetaMethod | 32768 | 3410 / 3279 | 2716 / 2777 | 1924 / 1930 |
+| JSC | thomas | 21 | 0.4517 / 0.5664 | 0.3516 / 0.354 | 0.1257 / 0.1263 |
+| JSC | thomas | 256 | 2.178 / 2.109 | 2.012 / 2.002 | 1.694 / 1.655 |
+| JSC | thomas | 4097 | 32.5 / 32.5 | 30.63 / 31.41 | 28.44 / 28.36 |
+| JSC | thomas | 32768 | 278.7 / 273.7 | 191.9 / 196.9 | 206.3 / 208.1 |
+| JSC | thetaMethod | 21 | 3.105 / 3.086 | 2.852 / 2.773 | 1.05 / 1.06 |
+| JSC | thetaMethod | 256 | 24.77 / 25 | 25 / 25.16 | 14.45 / 14.53 |
+| JSC | thetaMethod | 4097 | 380 / 376.2 | 317.5 / 307.5 | 237.5 / 235 |
+| JSC | thetaMethod | 32768 | 2510 / 2710 | 2390 / 2380 | 1870 / 1870 |
+
+The forward sweep now takes the preceding cp and dp from locals, and
+the reverse sweep takes x from a third local. The stores still run.
+Each array gets one test before its loop. When the engine supplied
+a boxed array, each read still fetches the current cell. This matters
+when the host retains an array and changes a cell between iterations.
+
+At 32768 points Thomas took 21–22% less time on V8 and 28–31% less
+on JSC. Heat took 15–20% less on V8 and 5–12% less on JSC. At 4097
+the reductions for heat were 12–13% on V8 and 16–18% on JSC. The small
+cases varied. Heat on V8 at 21 was faster once and slower once. JSC
+at 256 took about 1% longer in both heat runs. Two runs cannot resolve
+small changes reliably. At 21 the remaining heat gap was 6.0–6.6× hand
+on V8 and 2.6–2.7× on JSC. At 32768 it was 1.41–1.44× and 1.27–1.28×.
+
+A separate pair of runs of `node benchmarks/pde/driver.mjs` at 8561f1c38
+measured the historical unconditional edit. Load went from 7.6 / 11.0 / 15.1
+to 8.5 / 10.9 / 15.0 under the lock. At 4097, V8 Thomas took 36.19 / 35.71
+µs with `local` and 29.94 / 29.38 with `locals`. JSC took 24.84 / 24.69
+and 24.69 / 24.84. Those controls bypass some allocation bookkeeping.
+The paired compiler runs measure the whole guarded change, including
+any JIT effects. The difference between experiments cannot isolate
+the price of a guard.
 
 ## Forwarding shifted lists
 
@@ -158,7 +210,8 @@ does not change the public compiler.
   The caches assume synchronous calls without reentry or hooks.
 - **checks** assumes in-bounds positive indices and matching broadcast
   lengths. Entry validation, chunk ticks and version increments remain.
-- **locals** forwards the last cp, dp and x stores through scalar variables.
+- **locals** forwards the last cp, dp and x stores unconditionally.
+  On current source the edit removes the selection of the boxed read.
   It keeps the arrays and all stores for later reads.
 - **direct** removes the final ListFrom pass. Thomas writes a fresh ordinary
   list directly. Heat keeps typed x internally. This also changes storage

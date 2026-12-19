@@ -2300,6 +2300,19 @@ export function printJavaScript(
   // Not under an `entry` wrapper (the bigint mode): a value computed once
   // is outside its catch of a pole.
   const once = onceLists(p, rows, syntax.entry === undefined);
+  const privateFills = p.arrays?.makers.length ? privateZeroFills(p) : undefined;
+  if (privateFills?.size)
+    syntax = {
+      ...syntax,
+      cells: {
+        sites: privateFills,
+        // A hook or budget gives a BoxedArray, which always has _store.
+        guard: (array, previous) =>
+          `const ${previous}_boxed = '_store' in ${array};`,
+        read: (previous, fallback) =>
+          `(${previous}_boxed ? ${fallback} : (+${previous}))`,
+      },
+    };
   const printed = printProgram(
     p,
     budget === undefined
@@ -2388,7 +2401,7 @@ export function printJavaScript(
         pending,
         sync,
         p.record,
-        p.arrays?.makers.length ? privateZeroFills(p) : undefined
+        privateFills
       );
       const raw = (
         literal

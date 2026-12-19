@@ -5676,6 +5676,22 @@ How an array reaches the code (`lower-arrays.ts`, `adapter.ts`):
   has the same construction serial cost and store notifications as a boxed
   array. It cannot become stale, so only the other arrays need synchronization.
 
+For those private fills, `cellRecurrences()` recognizes a scan over the
+array's own count `n`. A store to cell 1 seeds the traversal `2..n`,
+and a store to cell `n` seeds `Range(n - 1, 1, -1)`. In a flat serial
+loop with a single store to that array at `k`, a read of the preceding
+cell before the store can use the value of the last store. Both indices
+are in range when the private allocation succeeds. A singleton has no
+iterations. The proof relies on real cells storing the full machine value.
+
+The effectful read remains in the IR. The JavaScript printer tests once
+before the loop whether the maker returned a boxed array (it has `_store`).
+The boxed case reads the cell at the original point, since a creation
+hook can retain the array and a host call can change it. On the private
+path the read takes a local initialized from the seed and updated at
+the end of each iteration, across chunk boundaries. Both paths keep all
+stores, version increments and ticks.
+
 A local `ArrayFrom` with the literal type `"integer"` and an integer list or
 repeated integer uses expression cells. The effectful operations `arr.get.boxed`
 and `arr.set.boxed` call the engine's `_read` and `_store`. The latter owns

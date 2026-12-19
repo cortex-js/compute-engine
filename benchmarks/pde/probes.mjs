@@ -24,17 +24,9 @@ export function probe(kind, make, text) {
     if (heat) text = edit(text, /_agree\(\w+, \w+\)/g, 2, '0');
   }
   if (kind === 'locals' || kind === 'combined') {
-    const arrays = [...text.matchAll(/const (v\d+) = _SYS.arrays.make/g)];
-    for (const [, a] of arrays) {
-      const carried = 'prev_' + a;
-      text = text.replace('const ' + a + ' = ', 'let ' + carried + ';\n  const ' + a + ' = ');
-      text = edit(text, new RegExp(a + '\\._cells\\[[^\\]]+\\] = ', 'g'), 2,
-        match => match + carried + ' = ');
-      // First read in each recurrence is the previous iteration's store.
-      const read = new RegExp('\\(\\+' + a + '\\._cells\\[[^\\]]+\\]\\)');
-      if (!read.test(text)) throw Error('Missing recurrence read');
-      text = text.replace(read, carried);
-    }
+    // Optimistic control for the remaining host-visible fallback.
+    text = edit(text, /\(v\d+_prev_boxed \? \(\+v\d+\._cells\[[^\]]+\]\) : \(\+(v\d+_prev)\)\)/g,
+      3, '$1');
   }
   if (kind === 'direct' || kind === 'combined') {
     // Standalone Thomas must return an ordinary array. Inside heat, x can

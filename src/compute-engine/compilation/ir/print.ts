@@ -14,6 +14,7 @@ import { effects, type Effects, type TraceEntry } from './effects.js';
 import { rowOfOp, type OperatorRow } from './operators.js';
 import {
   argsOf,
+  cellRecurrences,
   argumentIndex,
   entryOf,
   outsOf,
@@ -109,6 +110,12 @@ export type Syntax = {
    *  lengths, `body` gives the text of one element from its index
    *  variables. Absent: the target has no element-wise operations. */
   map?(lengths: string[], body: (index: string[]) => string): string;
+  /** Select the carried store only when the allocation stayed private. */
+  cells?: {
+    sites: ReadonlySet<number>;
+    guard(array: string, previous: string): string;
+    read(previous: string, fallback: string): string;
+  };
   /** A private list with its first element at the end of storage. */
   prefix?: {
     start(seed: string): string;
@@ -343,6 +350,7 @@ export function printProgram(
   const fx = effects(p, rows);
   const inlined = inlinedValues(p, syntax, rows, fx, index);
   once?.forEach((v) => inlined.delete(v));
+  const previous = new Map<V, string>();
   const reversed = new Map<V, ReadonlyMap<V, V>>();
   const prefixes = new Map<Instr, PrefixUpdate | null>();
   const onceText = new Map<V, readonly [string, string]>();
@@ -627,6 +635,11 @@ export function printProgram(
       case 'call':
         return syntax.call(i.fn, i.args.map(use), i.args.map(type));
       case 'op': {
+        const carried = i.op === 'arr.get' && previous.get(i.out);
+        if (carried)
+          return syntax.cells!.read(
+            carried, spell(i.op, (k) => use(i.args[k]), i)
+          );
         // In a reversed list the same one-based read counts from the
         // opposite end. Zero and out-of-range indices still miss.
         if ((i.op === 'at' || i.op === 'atu') && reversed.has(i.args[0]))
@@ -831,6 +844,15 @@ export function printProgram(
         nested(i.else, i.outs.map(name), false, waiting, i.outs);
         line('}');
       } else if (i.k === 'loop') {
+        const cells = syntax.cells
+          ? cellRecurrences(i, r, index, syntax.cells.sites)
+          : [];
+        for (const { array, read, seed } of cells) {
+          const local = `${name(read)}_prev`;
+          previous.set(read, local);
+          line(syntax.cells!.guard(use(array), local));
+          line(syntax.declare(type(seed), local, use(seed), true));
+        }
         const plan = syntax.prefix && prefixPlan(i, p, index);
         if (plan) {
           reversed.set(i.body.params[2], plan.takes);
@@ -942,6 +964,8 @@ export function printProgram(
             waiting && !i.parallel,
             i.outs
           );
+        for (const { read, store } of cells)
+          line(`${previous.get(read)} = ${use(store)};`, depth + 1);
         line('}');
         if (short?.close !== undefined) line(short.close);
         if (plan)

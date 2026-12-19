@@ -1010,6 +1010,11 @@
 
 ### Performance
 
+- **Compiled JavaScript can reuse the previous value in an array scan.**
+  Forward and backward loops over private real arrays can keep the last
+  store in a local variable. Arrays visible to a host callback still read
+  the current cell.
+
 - **Compiled JavaScript can read neighboring list elements in one loop.**
   A heat solver that pads a list and drops two entries from opposite ends
   can now compute both neighbors without constructing three temporary lists

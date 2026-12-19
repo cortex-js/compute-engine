@@ -518,6 +518,73 @@ let g = (n: integer) => do { let z = arrayFrom([1, 2, n], "Byte"); let y = array
     expect(interpreted(ce, 'mk', 1000)).toBe(5);
   });
 
+  describe('private real cell recurrences', () => {
+    function scan(seed: string, body: string, range = '2..n') {
+      const { ce } = engine(`let f = (n: integer) => do {
+        let a = arrayFrom(repeat(0.0, n), "real")
+        a[${seed}] = 3
+        for k in ${range} { ${body} }
+        listFrom(a)
+      }`);
+      return { ce, ...compiled(ce, 'f') };
+    }
+
+    test('forward and backward scans keep the stored cells across chunks', () => {
+      const forward = scan('1', 'a[k] = a[k - 1] + 2');
+      const reverse = scan('n', 'a[k] = a[k + 1] + 2', 'Range(n - 1, 1, -1)');
+      for (const { result } of [forward, reverse])
+        expect(result.code).toContain('_prev_boxed');
+      for (const n of [1, 2, 2051]) {
+        const expected = Array.from({ length: n }, (_, k) => 3 + 2 * k);
+        expect(forward.run(n)).toEqual(expected);
+        expect(reverse.run(n)).toEqual(expected.reverse());
+      }
+      expect(() =>
+        forward.ce.withStepBudget({ steps: 1 }, () => forward.run(4097))
+      ).toThrow(/step/i);
+    });
+
+    test.each([
+      ['1', '2..n', 'k - 1', [3, 5, 7], [10, 20, 22]],
+      ['n', 'Range(n - 1, 1, -1)', 'k + 1', [7, 5, 3], [22, 20, 30]],
+    ] as const)('a late hook can change the preceding cell in %s / %s', (
+      seed, range, previous, plain, hooked
+    ) => {
+      const { ce } = engine('');
+      let saved: Arr | undefined;
+      ce.declare('touchCell', {
+        signature: '(integer) -> nothing',
+        evaluate: ([k]) => {
+          saved?._store(k.re, ce.number(10 * k.re));
+          return ce.symbol('Nothing');
+        },
+      });
+      executeEpsil(ce, `let f = (n: integer) => do {
+        let a = arrayFrom(repeat(0.0, n), "real")
+        a[${seed}] = 3
+        for k in ${range} { touchCell(${previous}); a[k] = a[${previous}] + 2 }
+        listFrom(a)
+      }`);
+      const { result, run } = compiled(ce, 'f');
+      expect(result.code).toContain('_prev_boxed');
+      expect(run(3)).toEqual(plain);
+      ce.arrayCreated = (a) => void (saved = a);
+      expect(run(3)).toEqual(hooked);
+      ce.arrayCreated = undefined;
+      expect(run(3)).toEqual(plain);
+    });
+
+    test.each([
+      ['2', 'a[k] = a[k - 1] + 2', [0, 2, 4]],
+      ['1', 'a[k - 1] = 7; a[k] = a[k - 1] + 2', [7, 7, 9]],
+      ['1', 'a[k] = a[k - 2] + 2', [3, NaN, 5]],
+    ] as const)('keeps the reads for seed %s and body %s', (seed, body, expected) => {
+      const { result, run } = scan(seed, body);
+      expect(result.code).not.toContain('_prev_boxed');
+      expect(run(3)).toEqual(expected);
+    });
+  });
+
   test('private real zero fills have fresh storage and honor late hooks', () => {
     const { ce } = engine(`let f = (n: integer) => do {
       let a = arrayFrom(repeat(0.0, n), "real")

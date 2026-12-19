@@ -1906,3 +1906,95 @@ export function privateZeroFills(p: Program): ReadonlySet<number> {
   for (const k of excluded) sites.delete(k);
   return sites;
 }
+
+/** A private array filled from one end, reading the previous cell before
+ *  storing the next. The stored values can supply that read on a target
+ *  with private, unrounded real cells. Keep the original read in the IR:
+ *  a host hook can require visible storage at run time. */
+export function cellRecurrences(
+  loop: Instr & { k: 'loop' },
+  region: Region,
+  { def }: UseIndex,
+  sites: ReadonlySet<number>
+): { array: V; read: V; seed: V; store: V }[] {
+  if (
+    !sites.size || loop.parallel || loop.window || loop.init.length ||
+    !loop.passes || loop.body.body.some((x) => regionsOf(x).length)
+  )
+    return [];
+  const literal = (v: V) => {
+    const x = def.get(v);
+    return x?.k === 'const' ? x.value.value : undefined;
+  };
+  const args = (v: V, op: string) => {
+    const x = def.get(v);
+    return x?.k === 'op' && x.op === op ? x.args : undefined;
+  };
+  // For a private allocation n is a positive machine count. Traversing
+  // 2..n or (n-1)..1 by unit steps visits only valid one-based cells.
+  const hi = args(loop.hi, 'sub.int');
+  if (literal(loop.lo) !== 0 || !hi || literal(hi[1]) !== 1) return [];
+  const range = args(hi[0], 'rangecount');
+  if (!range) return [];
+  const [start, end, step] = range;
+  const forward = literal(step) === 1;
+  let n = end;
+  if (forward) {
+    if (literal(start) !== 2) return [];
+  } else {
+    const last = args(start, 'add.int');
+    if (
+      literal(step) !== -1 || literal(end) !== 1 ||
+      !last || literal(last[1]) !== -1
+    )
+      return [];
+    n = last[0];
+  }
+  // A direct write before the loop seeds the first read. Stop at a
+  // nested region that could write again. Private receivers never escape.
+  const seeds = new Map<V, Instr>();
+  for (let j = region.body.indexOf(loop) - 1; j >= 0; j--) {
+    const x = region.body[j];
+    if (regionsOf(x).length) break;
+    if (x.k === 'op' && x.op === 'arr.set' && !seeds.has(x.args[0]))
+      seeds.set(x.args[0], x);
+  }
+  const k = loop.body.params[0];
+  const stores = new Map<V, Instr | null>();
+  const result = [];
+  for (const x of loop.body.body) {
+    if (x.k !== 'op' || x.op !== 'arr.set') continue;
+    const a = x.args[0];
+    stores.set(a, stores.has(a) ? null : x);
+  }
+  for (const x of loop.body.body) {
+    if (x.k !== 'op') continue;
+    const a = x.args[0];
+    if (x.op === 'arr.set') stores.delete(a);
+    if (x.op !== 'arr.get') continue;
+    const store = stores.get(a);
+    if (store?.k !== 'op') continue;
+    const fill = args(a, 'arr.from.fill');
+    if (!fill || fill[1] !== n) continue;
+    const site = literal(fill[2]);
+    if (typeof site !== 'number' || !sites.has(site)) continue;
+    const at = args(store.args[1], 'add.int');
+    const prev = args(x.args[1], 'add.int');
+    if (
+      !at || at[0] !== start || !prev || prev[0] !== store.args[1] ||
+      literal(prev[1]) !== (forward ? -1 : 1)
+    )
+      continue;
+    if (forward) {
+      if (at[1] !== k) continue;
+    } else {
+      const offset = args(at[1], 'mul.int');
+      if (!offset || offset[0] !== k || literal(offset[1]) !== -1) continue;
+    }
+    const seed = seeds.get(a);
+    if (seed?.k !== 'op') continue;
+    if (forward ? literal(seed.args[1]) === 1 : seed.args[1] === n)
+      result.push({ array: a, read: x.out, seed: seed.out, store: store.out });
+  }
+  return result;
+}
