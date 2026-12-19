@@ -401,7 +401,10 @@ export const JS: Syntax = deepFreeze({
     'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
     'lookup.integer': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
     'lookup.real': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
-    'lookup.string': { text: '_lookup($0, $1, undefined)', helpers: ['_lookup'] },
+    'lookup.string': {
+      text: '_lookup($0, $1, undefined)',
+      helpers: ['_lookup'],
+    },
     'obj.array': '$0._field($1)',
     'obj.real': '_SYS.arrays.readRealField($0, $1)',
     'obj.store.array': '_SYS.arrays.storeArrayField($0, $1, $2)',
@@ -1324,7 +1327,10 @@ export function runtimeOf(
               before?.();
               if (local) {
                 const cells = privateRealCells(
-                  ce, args[0], args[1], args[2] === true
+                  ce,
+                  args[0],
+                  args[1],
+                  args[2] === true
                 );
                 if (cells !== undefined) {
                   // No host can retain or mark this array stale. Other

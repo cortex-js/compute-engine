@@ -2455,18 +2455,25 @@ function canonicalizationDiagnostics(
         if (
           (code === 'callback-arity' || code === 'incompatible-type') &&
           operator(located.call ?? statement) === 'At' &&
-          (frame?.name === 'Filter' || code === 'callback-arity' ||
+          (frame?.name === 'Filter' ||
+            code === 'callback-arity' ||
             diagnostic.args?.[0]?.includes('-> boolean'))
         )
           notes.push({
-            message: 'A selector takes one element and returns a boolean. Use `xs |> f` to map a function over the elements.',
+            message:
+              'A selector takes one element and returns a boolean. Use `xs |> f` to map a function over the elements.',
           });
         // A stride requires an upper bound. Here by was read as
         // the start of a bound and resolved to the built-in function.
-        if (code === 'incompatible-type' && source.slice(from, to) === 'by' &&
-            /\[\s*\.\.\s*$/.test(source.slice(0, from)) &&
-            /^\s*-\s*1\s*\]/.test(source.slice(to)))
-          notes.push({ message: 'To reverse the sequence write `xs[..1 by -1]`.' });
+        if (
+          code === 'incompatible-type' &&
+          source.slice(from, to) === 'by' &&
+          /\[\s*\.\.\s*$/.test(source.slice(0, from)) &&
+          /^\s*-\s*1\s*\]/.test(source.slice(to))
+        )
+          notes.push({
+            message: 'To reverse the sequence write `xs[..1 by -1]`.',
+          });
         const firstDeclaration =
           code === 'variable-redeclaration'
             ? declarationRefusalSite(firstTwin(error))
@@ -7153,13 +7160,23 @@ function listAppendDiagnostics(
     if (range && (x.operator === 'AddTo' || x.operator === 'Assign')) {
       const assign = x.operator === 'Assign';
       const path = assign ? ops[1] : ops[0];
-      if (path && isFunction(path, assign ? 'ReplaceAt' : 'At') &&
-          (!assign || (isSymbol(ops[0]) && isSymbol(path.op1, ops[0].symbol)))) {
+      if (
+        path &&
+        isFunction(path, assign ? 'ReplaceAt' : 'At') &&
+        (!assign || (isSymbol(ops[0]) && isSymbol(path.op1, ops[0].symbol)))
+      ) {
         const selectors = path.ops.slice(1, assign ? -1 : undefined);
         const report = (reason: string) =>
-          result.push({ range, severity: 'error', message: ['selection-write', reason] });
+          result.push({
+            range,
+            severity: 'error',
+            message: ['selection-write', reason],
+          });
         for (const p of selectors) {
-          if (isFunction(p, 'By') || (isFunction(p, 'List') && p.ops.some(isString))) {
+          if (
+            isFunction(p, 'By') ||
+            (isFunction(p, 'List') && p.ops.some(isString))
+          ) {
             report('Orderings and field projections are read-only');
             break;
           }
@@ -7168,12 +7185,22 @@ function listAppendDiagnostics(
             const name = path.op1.symbol;
             const writes = (e: typeof x): boolean => {
               if (!isFunction(e)) return false;
-              if ((e.operator === 'Assign' || e.operator === 'AddTo') &&
-                  (isSymbol(e.op1, name) || (isFunction(e.op1, 'At') && isSymbol(e.op1.op1, name))))
+              if (
+                (e.operator === 'Assign' || e.operator === 'AddTo') &&
+                (isSymbol(e.op1, name) ||
+                  (isFunction(e.op1, 'At') && isSymbol(e.op1.op1, name)))
+              )
                 return true;
-              if (e.operator === 'Function' && e.ops.slice(1).some((s) => isSymbol(s, name))) return false;
-              if (e.operator === 'Loop' || e.operator === 'ParallelLoop' ||
-                  e.operator === 'Comprehension') {
+              if (
+                e.operator === 'Function' &&
+                e.ops.slice(1).some((s) => isSymbol(s, name))
+              )
+                return false;
+              if (
+                e.operator === 'Loop' ||
+                e.operator === 'ParallelLoop' ||
+                e.operator === 'Comprehension'
+              ) {
                 for (const clause of e.ops.slice(1)) {
                   if (isFunction(clause, 'Element')) {
                     if (writes(clause.op2)) return true;
@@ -7184,7 +7211,11 @@ function listAppendDiagnostics(
               }
               if (e.operator === 'Block') {
                 for (const statement of e.ops) {
-                  if (isFunction(statement, 'Declare') && isSymbol(statement.op1, name)) break;
+                  if (
+                    isFunction(statement, 'Declare') &&
+                    isSymbol(statement.op1, name)
+                  )
+                    break;
                   if (writes(statement)) return true;
                 }
                 return false;
@@ -7192,7 +7223,9 @@ function listAppendDiagnostics(
               return e.ops.some(writes);
             };
             if (selectors.some(writes) || writes(ops[1])) {
-              report('An expression in this selection write also assigns ' + name);
+              report(
+                'An expression in this selection write also assigns ' + name
+              );
               break;
             }
           }
@@ -7240,8 +7273,12 @@ function listAppendDiagnostics(
         value?.operator === 'List' &&
         opsOf(value).length === 1 &&
         isList(target) &&
-        !(isFunction(target, 'At') && target.ops.slice(1).some((p) =>
-          p.type.matches('list | function | set')))
+        !(
+          isFunction(target, 'At') &&
+          target.ops
+            .slice(1)
+            .some((p) => p.type.matches('list | function | set'))
+        )
       ) {
         const element = text(opsOf(value)[0]);
         if (element !== undefined) {

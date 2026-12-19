@@ -1,6 +1,12 @@
 import type { Token } from './tokens.js';
 import type { MathJsonExpression } from '../math-json/types.js';
-import { nops, operand, operands, operator, symbol } from '../math-json/utils.js';
+import {
+  nops,
+  operand,
+  operands,
+  operator,
+  symbol,
+} from '../math-json/utils.js';
 
 function start(node: MathJsonExpression | null): number | undefined {
   return node && typeof node === 'object' && 'sourceOffsets' in node
@@ -23,7 +29,9 @@ export function needsAtCall(node: MathJsonExpression): boolean {
 }
 
 /** Only the implicit predicate spans exactly its body. */
-export function selectorBody(node: MathJsonExpression): MathJsonExpression | null {
+export function selectorBody(
+  node: MathJsonExpression
+): MathJsonExpression | null {
   if (operator(node) !== 'Function') return null;
   const body = operand(node, 1);
   if (!body || start(node) === undefined || start(body) !== start(node))
@@ -36,7 +44,8 @@ export function selectorBody(node: MathJsonExpression): MathJsonExpression | nul
   const restore = (x: MathJsonExpression): MathJsonExpression => {
     if (typeof x !== 'object') return x;
     if ('sym' in x && x.sym === name) return { ...x, sym: '_' };
-    if ('fn' in x) return { ...x, fn: [x.fn[0], ...x.fn.slice(1).map(restore)] };
+    if ('fn' in x)
+      return { ...x, fn: [x.fn[0], ...x.fn.slice(1).map(restore)] };
     return x;
   };
   return restore(body);
@@ -73,14 +82,14 @@ export function strideSlot(tokens: readonly Token[], at: number): boolean {
     if (t.type.startsWith('CLOSE_')) depth++;
     else if (t.type.startsWith('OPEN_')) {
       if (!depth)
-        return range && t.type === 'OPEN_BRACKET' && i > 0 &&
-          !t.precededByWhitespace;
+        return (
+          range && t.type === 'OPEN_BRACKET' && i > 0 && !t.precededByWhitespace
+        );
       depth--;
     } else if (!depth && !range) {
       if (t.type === 'COMMA') return false;
       if (t.text === '..' || t.text === '‥') range = i < at - 1;
-      if (t.text === 'by' && i > 0 && tokens[i - 1].text !== '..')
-        return false;
+      if (t.text === 'by' && i > 0 && tokens[i - 1].text !== '..') return false;
     }
   }
   return false;
@@ -97,13 +106,17 @@ export function isOrderingSlot(
   if (symbol(node) === '_') return bound && start(node) === offset;
   const head = operator(node);
   if (!head) return false;
-  const key = (head === 'by' || head === 'By') && isBuiltin(head, start(node) ?? 0);
+  const key =
+    (head === 'by' || head === 'By') && isBuiltin(head, start(node) ?? 0);
   return operands(node).some((op, i) =>
-    isOrderingSlot(op, offset, isBuiltin,
-      key || (bound && head !== 'Function' && !(head === 'Pipe' && i > 0)))
+    isOrderingSlot(
+      op,
+      offset,
+      isBuiltin,
+      key || (bound && head !== 'Function' && !(head === 'Pipe' && i > 0))
+    )
   );
 }
-
 
 /** A closing bracket inside an assignment path, before the parser
  * flattens it into ReplaceAt or AddTo. Keep the parsed MathJSON shape
@@ -115,5 +128,8 @@ export function endInnerBracket(last: MathJsonExpression): void {
 }
 
 export function endsInnerBracket(p: MathJsonExpression): boolean {
-  return (typeof p === 'object' && innerEnds.has(p)) || operator(p) === '_ScalarIndex';
+  return (
+    (typeof p === 'object' && innerEnds.has(p)) ||
+    operator(p) === '_ScalarIndex'
+  );
 }

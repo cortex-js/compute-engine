@@ -641,11 +641,16 @@ export function printProgram(
         return syntax.call(i.fn, i.args.map(use), i.args.map(type));
       case 'op': {
         if (output && i.op === 'arr.from.fill' && i.out === output.array)
-          return syntax.cells!.list(use(i.args[0]), use(i.args[1]), use(i.args[2]));
+          return syntax.cells!.list(
+            use(i.args[0]),
+            use(i.args[1]),
+            use(i.args[2])
+          );
         if (output && i.op === 'arr.set' && i.args[0] === output.array)
           return spell(
             i.op,
-            (k) => k === 2 ? syntax.cells!.number(use(i.args[k])) : use(i.args[k]),
+            (k) =>
+              k === 2 ? syntax.cells!.number(use(i.args[k])) : use(i.args[k]),
             i
           );
         const carried = i.op === 'arr.get' && previous.get(i.out);
@@ -1002,8 +1007,7 @@ export function printProgram(
           line(`_run.finishLoop(${pooled.id});`);
         }
       } else if (i.k === 'region') {
-        if (output?.copy === i)
-          line(syntax.cells!.finish(use(output.array)));
+        if (output?.copy === i) line(syntax.cells!.finish(use(output.array)));
         const step = prefixes.get(i);
         if (step === null) continue; // A tail consumed by the update.
         if (step) {

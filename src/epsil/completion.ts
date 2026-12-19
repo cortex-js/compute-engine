@@ -548,9 +548,22 @@ export function epsilCompletions(
   const i = before.length;
   const prev = before[i - 1];
   if ('by'.startsWith(prefix) && prev?.end < start && strideSlot(before, i))
-    return { range, replaceEnd, items: finish([{
-      label: 'by', kind: 'keyword', detail: 'Span step (nonzero integer)', rank: 1, tier: 0,
-    }], prefix) };
+    return {
+      range,
+      replaceEnd,
+      items: finish(
+        [
+          {
+            label: 'by',
+            kind: 'keyword',
+            detail: 'Span step (nonzero integer)',
+            rank: 1,
+            tier: 0,
+          },
+        ],
+        prefix
+      ),
+    };
   const inUnit =
     tokens[i]?.type === 'SYMBOL' &&
     tokens[i].start === start &&
@@ -806,14 +819,33 @@ export function epsilCompletions(
     piped && path !== undefined
       ? operand(path.nodes[path.nodes.length - 2], 1)
       : null;
-  if (piped && left && prefix && (operator(left) === 'Quantity' ||
-      (operator(left) === 'Apply' && operator(operand(left, 1)) === 'Module' &&
-       symbol(operand(operand(left, 1), 1)) === 'quantity') ||
-      staticTypeOf(context, left) === 'quantity')) {
-    for (const label of new Set([...unitRegistrySymbols(), ...Object.keys(UNIT_ALIASES)]))
-      if (label.startsWith(prefix) && unitName(label) && !context.visible.has(label) &&
-          ce.lookupDefinition(label) === undefined)
-        items.push({ label, kind: 'value', detail: 'unit conversion', rank: 1, tier: 0 });
+  if (
+    piped &&
+    left &&
+    prefix &&
+    (operator(left) === 'Quantity' ||
+      (operator(left) === 'Apply' &&
+        operator(operand(left, 1)) === 'Module' &&
+        symbol(operand(operand(left, 1), 1)) === 'quantity') ||
+      staticTypeOf(context, left) === 'quantity')
+  ) {
+    for (const label of new Set([
+      ...unitRegistrySymbols(),
+      ...Object.keys(UNIT_ALIASES),
+    ]))
+      if (
+        label.startsWith(prefix) &&
+        unitName(label) &&
+        !context.visible.has(label) &&
+        ce.lookupDefinition(label) === undefined
+      )
+        items.push({
+          label,
+          kind: 'value',
+          detail: 'unit conversion',
+          rank: 1,
+          tier: 0,
+        });
   }
   // `callables` are the signatures of the function, for the slot of the
   // piped value: without them, no snippet after `|>`.
@@ -823,9 +855,14 @@ export function epsilCompletions(
     callables?: readonly Callable[]
   ): { snippet?: string } => {
     if (called || passed || required === undefined) return {};
-    if (path && operator(path.nodes[path.nodes.length - 2]) === 'At' &&
-        path.indices[path.indices.length - 1] > 0 &&
-        callables?.some((arm) => arm.result === 'boolean' && arm.params.length === 1))
+    if (
+      path &&
+      operator(path.nodes[path.nodes.length - 2]) === 'At' &&
+      path.indices[path.indices.length - 1] > 0 &&
+      callables?.some(
+        (arm) => arm.result === 'boolean' && arm.params.length === 1
+      )
+    )
       return {};
     let fields: readonly Parameter[] | undefined = required;
     if (piped) {
@@ -874,7 +911,11 @@ export function epsilCompletions(
     if (type === expectedType) return 'match';
     const t = parseTypeString(ce, type);
     if (t === undefined || admitted === undefined) return 'maybe';
-    if (pipe && typeof t === 'object' && ['dictionary', 'record', 'tuple', 'set'].includes(t.kind))
+    if (
+      pipe &&
+      typeof t === 'object' &&
+      ['dictionary', 'record', 'tuple', 'set'].includes(t.kind)
+    )
       return 'match';
     const fit = fitValue(ce, t, admitted, { pipe, openArity });
     if (isFunctionType(admitted) || !isFunctionType(t)) return fit;
@@ -3069,7 +3110,8 @@ function expectedTypeAt(context: Context, k: number): string | undefined {
 
   if (head === '_IndexSpan') return 'integer';
   if (head === 'At' && index > 0) {
-    const source = index === 1 ? staticTypeOf(context, operand(parent, 1)) : undefined;
+    const source =
+      index === 1 ? staticTypeOf(context, operand(parent, 1)) : undefined;
     const element = source && collectionElementType(source);
     const param = element ? typeToString(element) : 'unknown';
     return `number | string | character | boolean | indexed_collection | set | expression<By> | ((${param}) any -> boolean)`;
@@ -4483,9 +4525,16 @@ function admittedTypeAt(
       effects: 'any',
     };
   else if (
-    ['At', 'KeyValuePair', 'List', 'Assign', 'Program', '', 'If', 'Element'].includes(
-      head
-    ) ||
+    [
+      'At',
+      'KeyValuePair',
+      'List',
+      'Assign',
+      'Program',
+      '',
+      'If',
+      'Element',
+    ].includes(head) ||
     GRAMMAR_CONSTRUCTS.has(head)
   )
     type = parseTypeString(ce, expected);

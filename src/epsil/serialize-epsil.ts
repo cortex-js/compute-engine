@@ -1,4 +1,8 @@
-import { needsAtCall, selectorBody, endsInnerBracket } from './selector-syntax.js';
+import {
+  needsAtCall,
+  selectorBody,
+  endsInnerBracket,
+} from './selector-syntax.js';
 import {
   operand,
   operands,
@@ -315,9 +319,16 @@ export function serializeEpsil(
         const args = operands(path);
         let base = args[0];
         const positions = args.slice(1, assignment ? -1 : undefined);
-        if ((!assignment || (symbol(base) && symbol(base) === symbol(operand(expr, 1)))) &&
-            positions.some((p) => endsInnerBracket(p) ||
-              (assignment && (operator(p) === '_IndexSpan' || selectorBody(p) !== null)))) {
+        if (
+          (!assignment ||
+            (symbol(base) && symbol(base) === symbol(operand(expr, 1)))) &&
+          positions.some(
+            (p) =>
+              endsInnerBracket(p) ||
+              (assignment &&
+                (operator(p) === '_IndexSpan' || selectorBody(p) !== null))
+          )
+        ) {
           let group: MathJsonExpression[] = [];
           for (const p of positions) {
             group.push(operator(p) === '_ScalarIndex' ? operand(p, 1)! : p);
@@ -328,9 +339,16 @@ export function serializeEpsil(
           }
           const rhs = assignment ? args[args.length - 1] : operand(expr, 2)!;
           const subtract = !assignment && operator(rhs) === 'Negate';
-          const head = assignment ? 'Assign' : subtract ? 'SubtractFrom' : 'AddTo';
-          const write: MathJsonExpression = [head, ['At', base, ...group],
-            subtract ? operand(rhs, 1)! : rhs];
+          const head = assignment
+            ? 'Assign'
+            : subtract
+              ? 'SubtractFrom'
+              : 'AddTo';
+          const write: MathJsonExpression = [
+            head,
+            ['At', base, ...group],
+            subtract ? operand(rhs, 1)! : rhs,
+          ];
           return serializeOperator(write) ?? serializeGenericFunction(write);
         }
       }
@@ -1058,10 +1076,15 @@ export function serializeEpsil(
         if (symbol(x) === 'Nothing') return fmt.line('');
         const value = serializeExpression(x);
         return (operatorInfo(x)?.precedence ?? Infinity) <= 65
-          ? fmt.line('(', value, ')') : value;
+          ? fmt.line('(', value, ')')
+          : value;
       };
-      return fmt.line(bound(lo), '..', bound(hi),
-        symbol(step) === 'Nothing' ? '' : fmt.line(' by ', bound(step)));
+      return fmt.line(
+        bound(lo),
+        '..',
+        bound(hi),
+        symbol(step) === 'Nothing' ? '' : fmt.line(' by ', bound(step))
+      );
     },
 
     At: (expr: MathJsonExpression): FormattingBlock => {

@@ -1,5 +1,16 @@
-import { PER_ELEMENT_SUPPLY, BOOLEAN_PREDICATE, selectorError, isMultiPosition, selectionWrite, isBooleanMask } from './selection-write.js';
-import { runOperandSteps, runOperandStepsAsync, type OperandSteps } from './operand-steps.js';
+import {
+  PER_ELEMENT_SUPPLY,
+  BOOLEAN_PREDICATE,
+  selectorError,
+  isMultiPosition,
+  selectionWrite,
+  isBooleanMask,
+} from './selection-write.js';
+import {
+  runOperandSteps,
+  runOperandStepsAsync,
+  type OperandSteps,
+} from './operand-steps.js';
 import { isProvablyNonIntegerIndex, spanPositions } from './index-span.js';
 import { qualifiedProtocolKey } from '../protocol-member-index.js';
 import { cacheOff } from '../../common/cache-switches.js';
@@ -1211,7 +1222,8 @@ const AT_SELECTION_SIGNATURE = parseType(
   '(value: indexed_collection<any> | dictionary<any> | tuple, index: (number|string|character|boolean|indexed_collection<any>|function|set|expression<By>)+) -> unknown'
 );
 
-const REVERSE_SEQUENCE = '((T) -> T where T: string) & ((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T: any)';
+const REVERSE_SEQUENCE =
+  '((T) -> T where T: string) & ((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T: any)';
 const REVERSE_SEQUENCE_SIGNATURE = parseType(REVERSE_SEQUENCE);
 const REVERSED_SEQUENCE_TYPE = parseType('list | string');
 const BY_TYPE = parseType('expression<By>');
@@ -1235,15 +1247,22 @@ function mayFilter(t: Type): boolean {
 }
 
 function projectionList(t: Type | undefined): boolean {
-  return typeof t === 'object' && t.kind === 'list' &&
-    t.elements !== 'never' && isSubtype(t.elements, 'string');
+  return (
+    typeof t === 'object' &&
+    t.kind === 'list' &&
+    t.elements !== 'never' &&
+    isSubtype(t.elements, 'string')
+  );
 }
 
 /** A nonempty list of names is a projection. A plain empty list
  * keeps its positional meaning. Never inspect a generator to decide. */
 function projectionKeys(index: Expression): string[] | undefined {
-  if (!isFunction(index, 'List') || !index.nops ||
-      !index.ops.every((v) => isString(v) || isCharacter(v)))
+  if (
+    !isFunction(index, 'List') ||
+    !index.nops ||
+    !index.ops.every((v) => isString(v) || isCharacter(v))
+  )
     return undefined;
   return index.ops.map((v) => v.string!);
 }
@@ -1256,26 +1275,40 @@ function invalidProjection(index: Expression): Expression | undefined {
     if (isNumber(cell)) number = true;
     if (!isString(cell) && !isCharacter(cell)) continue;
     if (keys.has(cell.string))
-      return index.engine.error(['invalid-projection',
-        `The field "${cell.string}" occurs twice. List each field only once.`]);
+      return index.engine.error([
+        'invalid-projection',
+        `The field "${cell.string}" occurs twice. List each field only once.`,
+      ]);
     keys.add(cell.string);
   }
   if (number && keys.size)
-    return index.engine.error(['invalid-projection',
-      'Use either field names or integer positions in a selector.']);
+    return index.engine.error([
+      'invalid-projection',
+      'Use either field names or integer positions in a selector.',
+    ]);
   return undefined;
 }
 
-function projectionType(source: Type, selector: OperandDescriptor): Type | undefined {
+function projectionType(
+  source: Type,
+  selector: OperandDescriptor
+): Type | undefined {
   const names = selector.structureOf?.();
-  const literal = names?.kind === 'list-literal' && names.elements.length > 0
-    ? names.elements.map(stringLiteralOf) : undefined;
-  const many = literal?.every((s) => s !== undefined) ||
-    projectionList(selector.type);
+  const literal =
+    names?.kind === 'list-literal' && names.elements.length > 0
+      ? names.elements.map(stringLiteralOf)
+      : undefined;
+  const many =
+    literal?.every((s) => s !== undefined) || projectionList(selector.type);
   if (!many && !isSubtype(selector.type, 'string')) return undefined;
   const rows = isSubtype(source, INDEXED_COLLECTION_SHAPE_TYPE);
   const row = rows ? collectionElementType(source) : source;
-  if (!row || row === 'never' || !isSubtype(row, DICTIONARY_SHAPE_TYPE) || (!rows && !many))
+  if (
+    !row ||
+    row === 'never' ||
+    !isSubtype(row, DICTIONARY_SHAPE_TYPE) ||
+    (!rows && !many)
+  )
     return undefined;
   const field = (key: string | undefined): Type => {
     if (typeof row === 'string') return 'any';
@@ -1288,11 +1321,15 @@ function projectionType(source: Type, selector: OperandDescriptor): Type | undef
     if (row.kind === 'dictionary') return withMarker(row.values);
     return 'any';
   };
-  const projected: Type = !many ? field(stringLiteralOf(selector))
+  const projected: Type = !many
+    ? field(stringLiteralOf(selector))
     : literal?.every((s) => s !== undefined)
-      ? {kind: 'record', elements: Object.fromEntries(literal.map((k) => [k, field(k)]))}
-      : {kind: 'dictionary', values: field(undefined)};
-  return rows ? {kind: 'list', elements: projected} : projected;
+      ? {
+          kind: 'record',
+          elements: Object.fromEntries(literal.map((k) => [k, field(k)])),
+        }
+      : { kind: 'dictionary', values: field(undefined) };
+  return rows ? { kind: 'list', elements: projected } : projected;
 }
 
 /** A set arrives here as a value, once, before the predicate is built.
@@ -4570,7 +4607,10 @@ function canonicalFunctionSlot(
   supply?: CallbackSupply | ReadonlyArray<CallbackSupply>
 ): Expression {
   const xs = flatten(ops);
-  const fn = xs[index] && isOrderingType(xs[index].type.type) ? undefined : shorthandFunctionOperand(xs[index]);
+  const fn =
+    xs[index] && isOrderingType(xs[index].type.type)
+      ? undefined
+      : shorthandFunctionOperand(xs[index]);
   const args = fn === undefined ? xs : xs.map((x, i) => (i === index ? fn : x));
 
   // The declared signature, read from the definition rather than restated
@@ -20069,17 +20109,20 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   _ScalarIndex: {
     signature: '(integer) -> integer',
     invokes: false,
-    canonical: ([raw], {engine: ce}) => {
+    canonical: ([raw], { engine: ce }) => {
       if (!raw) return null;
       const p = raw.canonical;
       if (isSubtype(p.type.type, 'number')) return p;
-      if (isMultiPosition(p))
-        return ce.typeError('integer', p.type, p);
+      if (isMultiPosition(p)) return ce.typeError('integer', p.type, p);
       return ce._fn('_ScalarIndex', [p]);
     },
-    evaluate: ([p], {engine: ce}) => isMultiPosition(p)
-      ? ce.error(['selection-write', 'Only the final bracket can select multiple elements'])
-      : p,
+    evaluate: ([p], { engine: ce }) =>
+      isMultiPosition(p)
+        ? ce.error([
+            'selection-write',
+            'Only the final bracket can select multiple elements',
+          ])
+        : p,
   },
 
   // Private positional selector. At resolves the length separately for
@@ -20192,7 +20235,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // result shape follows until the selector is known.
       if (ops.length === 2) {
         const projected = projectionType(ops[0].type, ops[1]);
-        if (projected) return BoxedType.forResult(projected, context.engine._typeResolver);
+        if (projected)
+          return BoxedType.forResult(projected, context.engine._typeResolver);
       }
       const selecting = ops[1] && isFilterSelectorType(ops[1].type);
       if (ops[1] && !selecting && mayFilter(ops[1].type))
@@ -20597,7 +20641,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           // an indexed collection too), and the index is not a string.
           if (
             i + 1 < ops.length &&
-            (isOrderingType(ops[i].type) || isFilterSelectorType(ops[i].type) ||
+            (isOrderingType(ops[i].type) ||
+              isFilterSelectorType(ops[i].type) ||
               (isGatherIndex(ops[i]) &&
                 !isSubtype(ops[i].type, 'string') &&
                 (isArrayType(current.type) ||
@@ -20646,8 +20691,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (ops.length >= 2 && isRingConstant(ops[0]))
         return ce._fn('Adjoin', ops);
 
-      if (ops.length >= 2 && isFunction(ops[1], '_IndexSpan') &&
-          isSubtype(ops[0].type.type, DICTIONARY_SHAPE_TYPE))
+      if (
+        ops.length >= 2 &&
+        isFunction(ops[1], '_IndexSpan') &&
+        isSubtype(ops[0].type.type, DICTIONARY_SHAPE_TYPE)
+      )
         return ce.typeError('indexed_collection', ops[0].type, ops[0]);
 
       // A read of a key that the record type of the operand does not list
@@ -20690,8 +20738,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (error) return error;
         // Request the names once, before reading any row. ListFrom also
         // awaits an asynchronous producer on the async evaluation route.
-        if (!isNumber(index) && !isFunction(index, 'List') &&
-            !isFunction(index, 'ListFrom') && projectionList(index.type.type)) {
+        if (
+          !isNumber(index) &&
+          !isFunction(index, 'List') &&
+          !isFunction(index, 'ListFrom') &&
+          projectionList(index.type.type)
+        ) {
           const normalized = [...ops];
           normalized[i] = libraryFunction(ce, 'ListFrom', [index]);
           return libraryFunction(ce, 'At', normalized);
@@ -20960,13 +21012,18 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 
           let opAtIndex = ops[index];
           if (isFunction(opAtIndex, '_IndexSpan')) {
-            if (isDictionary(expr) || isSubtype(expr.type.type, DICTIONARY_SHAPE_TYPE))
+            if (
+              isDictionary(expr) ||
+              isSubtype(expr.type.type, DICTIONARY_SHAPE_TYPE)
+            )
               return ce.typeError('indexed_collection', expr.type, expr);
             // Read the count only for a decided span that needs it. A
             // length probe can itself run an effectful filter predicate.
             const positions = spanPositions(opAtIndex, () => {
-              const apart = countIsApartFromWalk(expr) ||
-                (impureCountIsReadByWalk(expr) && expr.isFiniteCollection === true);
+              const apart =
+                countIsApartFromWalk(expr) ||
+                (impureCountIsReadByWalk(expr) &&
+                  expr.isFiniteCollection === true);
               if (!apart) {
                 const n = expr.count;
                 if (n !== undefined) return Number(n);
@@ -20980,7 +21037,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               return listed.length;
             });
             if (!Array.isArray(positions)) return positions;
-            opAtIndex = ce._fn('List', positions.map((k) => ce.number(k)));
+            opAtIndex = ce._fn(
+              'List',
+              positions.map((k) => ce.number(k))
+            );
           }
 
           // An absent INDEX (`Missing`/`NaN`) is absorbing too (`At` strips its
@@ -21018,7 +21078,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
               !provablyDisjoint(expr.type.type, DICTIONARY_SHAPE_TYPE)
             )
               return undefined;
-            const filtered = ordering ? sortBy(ce, expr, opAtIndex)
+            const filtered = ordering
+              ? sortBy(ce, expr, opAtIndex)
               : filterSelection(ce, expr, opAtIndex);
             if (!filtered.isValid) return filtered.errors[0] ?? filtered;
             if (index + 1 === ops.length) return filtered.evaluate();
@@ -21046,30 +21107,60 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 
           const invalid = invalidProjection(opAtIndex);
           if (invalid) return invalid;
-          const emptyProjection = isFunction(opAtIndex, 'List') && opAtIndex.nops === 0 &&
-            isFunction(expression) && projectionList(expression.ops[index]?.type.type);
+          const emptyProjection =
+            isFunction(opAtIndex, 'List') &&
+            opAtIndex.nops === 0 &&
+            isFunction(expression) &&
+            projectionList(expression.ops[index]?.type.type);
           const names = emptyProjection ? [] : projectionKeys(opAtIndex);
           if (names && isDictionary(expr)) {
             const source = expr;
-            expr = libraryFunction(ce, 'Dictionary', names.map((name) =>
-              ce._fn('Tuple', [ce.string(name), source.get(name) ??
-                optionalFieldAbsenceMarker(ce, writtenRecordAt(index), name) ??
-                absenceMarker(ce, source)])));
+            expr = libraryFunction(
+              ce,
+              'Dictionary',
+              names.map((name) =>
+                ce._fn('Tuple', [
+                  ce.string(name),
+                  source.get(name) ??
+                    optionalFieldAbsenceMarker(
+                      ce,
+                      writtenRecordAt(index),
+                      name
+                    ) ??
+                    absenceMarker(ce, source),
+                ])
+              )
+            );
             index++;
             continue;
           }
-          if ((names || key !== undefined) && expr.isIndexedCollection &&
-              !isString(expr) && !isMutableArray(expr)) {
+          if (
+            (names || key !== undefined) &&
+            expr.isIndexedCollection &&
+            !isString(expr) &&
+            !isMutableArray(expr)
+          ) {
             const element = collectionElementType(expr.type.type);
-            const row = element === 'never' ? declaredElementType(index) : element;
-            if ((row && row !== 'never' && isSubtype(row, DICTIONARY_SHAPE_TYPE)) ||
-                (isFunction(expr, 'List') && expr.nops && expr.ops.every(isDictionary))) {
+            const row =
+              element === 'never' ? declaredElementType(index) : element;
+            if (
+              (row &&
+                row !== 'never' &&
+                isSubtype(row, DICTIONARY_SHAPE_TYPE)) ||
+              (isFunction(expr, 'List') &&
+                expr.nops &&
+                expr.ops.every(isDictionary))
+            ) {
               const body = emptyProjection
                 ? libraryFunction<Expression>(ce, 'Dictionary', [])
                 : ce._fn('At', [ce.symbol('_'), ...ops.slice(index)]);
               return libraryFunction<Expression>(ce, 'Map', [
-                libraryFunction<Expression>(ce, 'Function',
-                  emptyProjection ? [body, ce.symbol('row')] : [body]), expr,
+                libraryFunction<Expression>(
+                  ce,
+                  'Function',
+                  emptyProjection ? [body, ce.symbol('row')] : [body]
+                ),
+                expr,
               ]).evaluate();
             }
           }
@@ -22437,7 +22528,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   },
 
   By: {
-    description: 'Build a reusable ordering from keys, orderings or one two-argument comparison.',
+    description:
+      'Build a reusable ordering from keys, orderings or one two-argument comparison.',
     examples: ['By(Length)'],
     signature: '((function | expression<By>)+) -> expression<By>',
     lazy: true,
@@ -22478,7 +22570,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   // APL: rotate ⌽
   Reverse: {
     examples: ['Reverse([1, 2, 3])'],
-    description: 'Reverse a sequence, or reverse an ordering while preserving ties and keeping absent values last.',
+    description:
+      'Reverse a sequence, or reverse an ordering while preserving ties and keeping absent values last.',
     complexity: 8200,
     // Per-kind result rule (`docs/STRING_ROADMAP.md`, "Signature refinement",
     // Phase 0b). A single `(T) -> T where T: indexed_collection` bound would
@@ -22526,14 +22619,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // Keep the sequence contract for ordinary calls. In particular,
       // Reverse(x) still types an unannotated x as an indexed collection.
       const adjusted = validateArguments(
-        ce, args, REVERSE_SEQUENCE_SIGNATURE, false, false, () => true
+        ce,
+        args,
+        REVERSE_SEQUENCE_SIGNATURE,
+        false,
+        false,
+        () => true
       );
       return ce._fn('Reverse', adjusted ?? args);
     },
-    type: ([source], {engine: ce}) => {
+    type: ([source], { engine: ce }) => {
       if (!source) return undefined;
-      if (isOrderingType(source.type)) return BoxedType.forResult(BY_TYPE, ce._typeResolver);
-      if (source.type === 'error') return BoxedType.forResult('string', ce._typeResolver);
+      if (isOrderingType(source.type))
+        return BoxedType.forResult(BY_TYPE, ce._typeResolver);
+      if (source.type === 'error')
+        return BoxedType.forResult('string', ce._typeResolver);
       if (source.type === 'unknown' || source.type === 'any')
         return BoxedType.forResult(REVERSED_SEQUENCE_TYPE, ce._typeResolver);
       return undefined;
@@ -22546,7 +22646,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
     ],
     collection: refusingUnindexedSource({
-      isCollection: (expr) => isFunction(expr) && !isOrderingType(expr.op1.type.type),
+      isCollection: (expr) =>
+        isFunction(expr) && !isOrderingType(expr.op1.type.type),
       isEnumerable: enumerableFromSmallSource,
       isLazy: (_expr) => true,
       count: (expr) => {
@@ -23024,8 +23125,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (written !== undefined)
           return BoxedType.forResult(written, ce._typeResolver);
       }
-      const retained = ops.slice(1, -1).filter((p) => isFilterSelectorType(p.type) ||
-          (isSubtype(p.type, INDEXED_COLLECTION_SHAPE_TYPE) && !isSubtype(p.type, 'string')));
+      const retained = ops
+        .slice(1, -1)
+        .filter(
+          (p) =>
+            isFilterSelectorType(p.type) ||
+            (isSubtype(p.type, INDEXED_COLLECTION_SHAPE_TYPE) &&
+              !isSubtype(p.type, 'string'))
+        );
       if (retained.length) {
         if (provablyDisjoint(source, 'list'))
           return BoxedType.forResult('error', ce._typeResolver);
@@ -23034,10 +23141,17 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // type exactly as for a scalar write along the same path.
         let leaf = value;
         for (let i = 0; i < retained.length; i++) {
-          if (isSubtype(leaf, 'string') || !isSubtype(leaf, INDEXED_COLLECTION_SHAPE_TYPE)) break;
+          if (
+            isSubtype(leaf, 'string') ||
+            !isSubtype(leaf, INDEXED_COLLECTION_SHAPE_TYPE)
+          )
+            break;
           leaf = collectionElementType(leaf) ?? 'any';
         }
-        return BoxedType.forResult(replaceAtPathType(source, ops.length - 2, leaf), ce._typeResolver);
+        return BoxedType.forResult(
+          replaceAtPathType(source, ops.length - 2, leaf),
+          ce._typeResolver
+        );
       }
       if (
         ops
@@ -23053,7 +23167,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           : replaceAtPathType(source, ops.length - 2, value);
       return result && BoxedType.forResult(result, ce._typeResolver);
     },
-    evaluate: (ops, {engine}) => runOperandSteps(replaceAtSteps(engine, ops)),
+    evaluate: (ops, { engine }) => runOperandSteps(replaceAtSteps(engine, ops)),
     evaluateAsync: (ops, options) =>
       runOperandStepsAsync(replaceAtSteps(options.engine, ops), options),
     // The handlers read a view with one position. A form with more than one
@@ -23830,7 +23944,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   // Mathematica: `Ordering`
   Ordering: {
     examples: ['Ordering([30, 10, 20])'],
-    description: 'Return the one-based positions in sorted order. A reusable ordering from `by` preserves input order for ties.',
+    description:
+      'Return the one-based positions in sorted order. A reusable ordering from `by` preserves input order for ties.',
     complexity: 8200,
     // A restricted collection, `[1,2]{c}`, is ONE held restriction over the list
     // and is threaded whole (user decision 2026-09-25): the result is computed
@@ -23902,9 +24017,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       '((T, order: (((character) any -> unknown) | ((character, character) any -> number | boolean))?) -> T where T: string) & ((indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> number | boolean))?) -> list<T> where T: any) & ((T, order: expression<By>) -> T where T: string) & ((indexed_collection<T>, order: expression<By>) -> list<T> where T: any)',
     // A string also fits the indexed character arm. A callback with
     // unresolved parameter types must not make the result a list.
-    type: (ops, {engine: ce}) => sliceOfStringTypeD(ops)
-      ? BoxedType.forResult('string', ce._typeResolver)
-      : undefined,
+    type: (ops, { engine: ce }) =>
+      sliceOfStringTypeD(ops)
+        ? BoxedType.forResult('string', ce._typeResolver)
+        : undefined,
     // By position: a name on the first slot would break the positional-only
     // case of `named-arguments.test.ts`, which is built on it.
     parameters: [
@@ -32452,12 +32568,19 @@ function* sortedIndicesWalk(
   return f === undefined && undeterminedDefault ? undefined : indices;
 }
 
-function orderingPartError(fn: Expression, count: number): Expression | undefined {
+function orderingPartError(
+  fn: Expression,
+  count: number
+): Expression | undefined {
   if (isFunction(fn, 'Error')) return fn;
   if (isOrderingType(fn.type.type)) return undefined;
   if (provablyDisjoint(fn.type.type, 'function') && !fn.type.isUnknown)
     return fn.engine.typeError('function', fn.type, fn);
-  const arity = callbackArityError(fn, 'By', count === 1 ? SORT_SUPPLY : SORT_SUPPLY[0]);
+  const arity = callbackArityError(
+    fn,
+    'By',
+    count === 1 ? SORT_SUPPLY : SORT_SUPPLY[0]
+  );
   if (arity) return arity;
   if (requiredArity(fn.type.type) === 2) {
     const result = functionResult(fn.type.type);
@@ -32468,7 +32591,11 @@ function orderingPartError(fn: Expression, count: number): Expression | undefine
 }
 
 /** Brackets and pipe stages use the library sort even under a local sort binding. */
-export function sortBy(ce: ComputeEngine, xs: Expression, order: Expression): Expression {
+export function sortBy(
+  ce: ComputeEngine,
+  xs: Expression,
+  order: Expression
+): Expression {
   if (xs.type.matches('tuple') || xs.type.matches('set'))
     return ce.typeError('indexed_collection', xs.type, xs);
   return libraryFunction(ce, 'Sort', [xs, order]);
@@ -32476,7 +32603,10 @@ export function sortBy(ce: ComputeEngine, xs: Expression, order: Expression): Ex
 
 /** Flatten only for execution. Retain the written groups in the value. */
 function* orderedIndices(
-  xs: Expression, indices: number[], order: Expression, route: CallbackRoute
+  xs: Expression,
+  indices: number[],
+  order: Expression,
+  route: CallbackRoute
 ): Generator<PromiseLike<unknown>, number[] | Expression | undefined, unknown> {
   const parts: {
     fn: NonNullable<ReturnType<typeof applicable>>;
@@ -32501,7 +32631,7 @@ function* orderedIndices(
   for (const i of indices) {
     const x = xs.at(i)!;
     if (isAbsentSymbol(x)) continue;
-    for (const {keys, fn} of parts) {
+    for (const { keys, fn } of parts) {
       if (!keys) continue;
       const key = yield* applyCallback(fn, [x], route);
       if (key === undefined) return undefined;
@@ -32522,9 +32652,10 @@ function* orderedIndices(
       const right = part.keys?.[j] ?? y;
       // Reverse only present values, never the absence order. A NaN
       // compares after even a text key, regardless of the direction.
-      const absent = left.isNaN || right.isNaN
-        ? Number(left.isNaN === true) - Number(right.isNaN === true)
-        : nanLastOrder(left, right);
+      const absent =
+        left.isNaN || right.isNaN
+          ? Number(left.isNaN === true) - Number(right.isNaN === true)
+          : nanLastOrder(left, right);
       if (absent !== undefined) {
         if (absent) return absent;
         continue;
@@ -32533,7 +32664,10 @@ function* orderedIndices(
       const b = part.reverse ? left : right;
       if (part.keys) {
         const cmp = elementOrder(a, b);
-        if (cmp === undefined) { undecided = true; return 0; }
+        if (cmp === undefined) {
+          undecided = true;
+          return 0;
+        }
         if (typeof cmp !== 'number') {
           failure = unorderedValueError(cmp.unordered);
           return 0;
@@ -32552,7 +32686,8 @@ function* orderedIndices(
         const back = yield* applyCallback(part.fn, [b, a], route);
         if (sym(back) === 'True') return 1;
         if (sym(back) === 'False') continue;
-        failure = errorValue(back) ?? (back && comparatorResultError(xs.engine, back));
+        failure =
+          errorValue(back) ?? (back && comparatorResultError(xs.engine, back));
       } else if (r?.isNaN || r?.isSame(0)) continue;
       else if (r?.isNegative) return -1;
       else if (r?.isPositive) return 1;
@@ -35877,7 +36012,6 @@ function isEmptySource(x: Expression): boolean | undefined {
   return typeof n === 'number' ? n === 0 : undefined;
 }
 
-
 /** ReplaceAt is eager. Only an invoked predicate can need an async step. */
 function* replaceAtSteps(
   ce: ComputeEngine,
@@ -35894,7 +36028,7 @@ function* replaceAtSteps(
     return yield* selectionWrite(xs, ops.slice(1, -1), ops[ops.length - 1]);
   // toInteger rounds a real. A scalar write requires an exact position,
   // including a real argument that was unknown at canonicalization.
-  if (ops.slice(1, -1).some(p => isNumber(p) && !Number.isSafeInteger(p.re)))
+  if (ops.slice(1, -1).some((p) => isNumber(p) && !Number.isSafeInteger(p.re)))
     return undefined;
   if (ops.length > 3) return evaluateReplaceAtPath(ce, ops);
   if (!isWalkableFiniteCollection(xs)) return undefined;

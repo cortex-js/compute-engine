@@ -173,9 +173,13 @@ export function parallelLoopDiagnostics(
         report(write, ['parallel-outer-write', name]);
       for (const update of result.accumulators) {
         const target = operands(update.node)[0];
-        if (context.selecting.has(rangeKey(update.node)) ||
-            (operator(target) === 'At' && operands(target).slice(1).some((p) =>
-              operator(p) === 'Function' || operator(p) === 'Set')))
+        if (
+          context.selecting.has(rangeKey(update.node)) ||
+          (operator(target) === 'At' &&
+            operands(target)
+              .slice(1)
+              .some((p) => operator(p) === 'Function' || operator(p) === 'Set'))
+        )
           report(update.node, ['parallel-accumulator-read', update.name]);
       }
       const accumulators = new Set(result.accumulators.map((w) => w.name));
@@ -234,8 +238,12 @@ function parallelContexts(boxed: Expression | undefined): ParallelContexts {
   const visit = (e: Expression, scope: Scope): void => {
     if (!e.isCanonical) return;
     const range = e.sourceOffsets;
-    if (range && isFunction(e, 'AddTo') && isFunction(e.op1, 'At') &&
-        e.op1.ops.slice(1).some((p) => p.type.matches('function | set')))
+    if (
+      range &&
+      isFunction(e, 'AddTo') &&
+      isFunction(e.op1, 'At') &&
+      e.op1.ops.slice(1).some((p) => p.type.matches('function | set'))
+    )
       selecting.add(range[0] + ':' + range[1]);
     if (
       range !== undefined &&

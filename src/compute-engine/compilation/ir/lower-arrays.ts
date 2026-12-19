@@ -637,9 +637,7 @@ export function arrayLowering(
     if (parts === undefined) mismatch();
     // Each part is tested before the first byte is written (`icell`), so
     // a part that is not finite leaves the cell as it was.
-    const tested = parts!.map((x) =>
-      b.op('icell', [x], scalarType('integer'))
-    );
+    const tested = parts!.map((x) => b.op('icell', [x], scalarType('integer')));
     b.op('arr.touch', [a], scalarType('integer'));
     tested.forEach((x, j) =>
       b.op(

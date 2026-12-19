@@ -2063,8 +2063,11 @@ export function scanOutput(
   const r = f.body;
   const copy = r.body.at(-1);
   if (
-    f.tuple || copy?.k !== 'region' || copy.op !== 'build' ||
-    r.yields.length !== 1 || r.yields[0] !== copy.outs[0]
+    f.tuple ||
+    copy?.k !== 'region' ||
+    copy.op !== 'build' ||
+    r.yields.length !== 1 ||
+    r.yields[0] !== copy.outs[0]
   )
     return undefined;
   const { def, uses } = index;
@@ -2076,9 +2079,14 @@ export function scanOutput(
   const [at, read] = inner.body;
   if (
     inner.body.length !== 2 ||
-    at.k !== 'op' || at.op !== 'add.int' || at.args[0] !== inner.params[0] ||
-    read.k !== 'op' || read.op !== 'arr.get' || read.args[0] !== array ||
-    read.args[1] !== at.out || inner.yields[0] !== read.out
+    at.k !== 'op' ||
+    at.op !== 'add.int' ||
+    at.args[0] !== inner.params[0] ||
+    read.k !== 'op' ||
+    read.op !== 'arr.get' ||
+    read.args[0] !== array ||
+    read.args[1] !== at.out ||
+    inner.yields[0] !== read.out
   )
     return undefined;
   const one = def.get(at.args[1]);

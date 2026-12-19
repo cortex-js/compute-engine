@@ -416,11 +416,7 @@ function functionFieldRefusal(p: Program): Refusal | undefined {
   };
   const walk = (r: Region): Refusal | undefined => {
     for (const i of r.body) {
-      if (
-        i.k === 'op' &&
-        !FUNCTION_FIELD_READS.has(i.op) &&
-        i.args.some(held)
-      )
+      if (i.k === 'op' && !FUNCTION_FIELD_READS.has(i.op) && i.args.some(held))
         return refusal;
       for (const x of regionsOf(i)) {
         const m = walk(x);

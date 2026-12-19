@@ -3558,8 +3558,7 @@ function lowerOnce(
       return node(call, want, entryResult, expected, helper.captures);
     }
     const direct = namedCall(e);
-    if (direct !== undefined)
-      return node(direct, want, entryResult, expected);
+    if (direct !== undefined) return node(direct, want, entryResult, expected);
     const user = callbackBinding(e) ?? userBinding(e);
     // The value kind `enclosure`: a call that the kind cannot lower
     // declines (`enclosureRefusal()`).
@@ -11493,7 +11492,9 @@ function lowerOnce(
         literal,
         // Read after the arguments, which can write a captured name.
         captures: () => helperCaptures(e, helper),
-        callback: literal.ops.slice(1).map((_, i) => statedParameter(literal, i)),
+        callback: literal.ops
+          .slice(1)
+          .map((_, i) => statedParameter(literal, i)),
       };
     const callback = callbackTypes(e, literal, arity);
     let key: object = literal;
@@ -11901,13 +11902,13 @@ function lowerOnce(
     const helper = host === undefined ? helperOf(op) : undefined;
     if (helper !== undefined) return helperArgument(op, helper);
     return javascript &&
-    host === undefined &&
-    (isFunction(op, 'Function') ||
-      (isSymbol(op) &&
-        op.operatorDefinition !== undefined &&
-        lookup(op.symbol) === undefined &&
-        options.vars?.includes(op.symbol) !== true &&
-        isSubtype(op.type.type, 'function')))
+      host === undefined &&
+      (isFunction(op, 'Function') ||
+        (isSymbol(op) &&
+          op.operatorDefinition !== undefined &&
+          lookup(op.symbol) === undefined &&
+          options.vars?.includes(op.symbol) !== true &&
+          isSubtype(op.type.type, 'function')))
       ? functionArgument(op)
       : hostArgument(op, host);
   };

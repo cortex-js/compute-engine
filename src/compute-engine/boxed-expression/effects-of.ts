@@ -1901,7 +1901,10 @@ function valueHeadEffects(
  * Reading a dictionary with a nonfunction field is a lookup instead. */
 export function pipeBranches(stage: Expression): readonly Expression[] {
   if (isFunction(stage, 'Tuple')) return stage.ops;
-  if (isDictionary(stage) && stage.values.every((v) => v.type.matches('function')))
+  if (
+    isDictionary(stage) &&
+    stage.values.every((v) => v.type.matches('function'))
+  )
     return stage.values;
   return [];
 }

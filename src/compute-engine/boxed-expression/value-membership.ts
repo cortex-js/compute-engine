@@ -304,8 +304,7 @@ function admissionByComponents(
         t.dimensions !== undefined &&
         v.ops.some(
           (x) =>
-            isFunction(x, 'List') ||
-            !provablyDisjoint(x.type.type, LIST_OF_ANY)
+            isFunction(x, 'List') || !provablyDisjoint(x.type.type, LIST_OF_ANY)
         )
       )
         return 'undecidable';

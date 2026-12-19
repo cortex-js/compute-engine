@@ -959,7 +959,12 @@ export function resolveLibraryNames(
         unitHeads.add(keyOf(occurrence.start, group.name));
     }
   }
-  if (targets.size === 0 && unitHeads.size === 0 && !source.includes('::') && !source.includes(']'))
+  if (
+    targets.size === 0 &&
+    unitHeads.size === 0 &&
+    !source.includes('::') &&
+    !source.includes(']')
+  )
     return ast;
 
   const offsetsOf = (node: object): [number, number] | undefined =>
@@ -1070,13 +1075,24 @@ export function resolveLibraryNames(
         // Resolve by binding before introducing a key scope. In a call
         // of a user-defined by, a slot belongs to the surrounding pipe
         // or selector. A library ordering binds each key separately.
-        if (op === 'By' && (head !== op || byHeads.has(offsets?.[0] ?? -1)) &&
-            operator(args[index]) !== 'Function' &&
-            mentionsWildcard(args[index], undefined, (slot) => symbol(slot) === '_')) {
-          args[index] = {fn: ['Function', args[index]]};
+        if (
+          op === 'By' &&
+          (head !== op || byHeads.has(offsets?.[0] ?? -1)) &&
+          operator(args[index]) !== 'Function' &&
+          mentionsWildcard(
+            args[index],
+            undefined,
+            (slot) => symbol(slot) === '_'
+          )
+        ) {
+          args[index] = { fn: ['Function', args[index]] };
           keyCount++;
         }
-        if ((op === 'At' || (op === 'ReplaceAt' && i < fn.length - 1)) && i > 1 && before !== keyCount) {
+        if (
+          (op === 'At' || (op === 'ReplaceAt' && i < fn.length - 1)) &&
+          i > 1 &&
+          before !== keyCount
+        ) {
           // The parser provisionally gave the selector all free slots.
           const body = selectorBody(args[index]);
           if (body && !mentionsWildcard(body)) args[index] = body;
@@ -1088,16 +1104,26 @@ export function resolveLibraryNames(
       // needed by the editor. Ordinary numeric positions fold away.
       if (op === 'Assign' || op === 'AddTo') {
         const path = fn[op === 'Assign' ? 2 : 1];
-        if (typeof path === 'object' && 'fn' in path &&
-            path.fn[0] === (op === 'Assign' ? 'ReplaceAt' : 'At')) {
+        if (
+          typeof path === 'object' &&
+          'fn' in path &&
+          path.fn[0] === (op === 'Assign' ? 'ReplaceAt' : 'At')
+        ) {
           const args = path.fn;
           let prefix = false;
           for (let j = args.length - (op === 'Assign' ? 3 : 2); j >= 2; j--) {
             const left = args[j];
             if (endsInnerBracket(left)) prefix = true;
-            if (prefix && !isNumberExpression(left) && operator(left) !== '_ScalarIndex')
-              args[j] = {fn: ['_ScalarIndex', left], sourceOffsets:
-                typeof left === 'object' ? offsetsOf(left) : undefined};
+            if (
+              prefix &&
+              !isNumberExpression(left) &&
+              operator(left) !== '_ScalarIndex'
+            )
+              args[j] = {
+                fn: ['_ScalarIndex', left],
+                sourceOffsets:
+                  typeof left === 'object' ? offsetsOf(left) : undefined,
+              };
           }
         }
       }

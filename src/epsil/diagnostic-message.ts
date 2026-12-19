@@ -209,7 +209,9 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
     case 'span-in-expression':
       return 'Write a span directly inside brackets, as in `xs[2..6 by 2]`. For a range value, write `Range(2, 6, 2)`';
     case 'invalid-span':
-      return args[0] === 'step' ? 'A span step must be a nonzero integer' : 'A span bound must be an integer';
+      return args[0] === 'step'
+        ? 'A span step must be a nonzero integer'
+        : 'A span bound must be an integer';
     case 'range-empty':
       return `The range \`${args[0]}..${args[1]}\` is empty: a range written with \`..\` counts up. To count down, write \`Range(${args[0]}, ${args[1]}, -1)\``;
     case 'floor-division-comment':

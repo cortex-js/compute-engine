@@ -325,7 +325,8 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
               ? layout.fields[layout.names.indexOf(key)]
               : undefined;
           const store = i.op.startsWith('obj.store');
-          const lane = i.op === 'obj.store' ? 'integer' : i.op.split('.').at(-1);
+          const lane =
+            i.op === 'obj.store' ? 'integer' : i.op.split('.').at(-1);
           if (
             !field ||
             field.lane !== lane ||

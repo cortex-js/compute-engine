@@ -1363,12 +1363,24 @@ export class Parser {
     if (Array.isArray(value)) {
       // The parameter list can follow the body (Function(body, _)).
       // An explicit parameter named _ owns its uses in brackets.
-      if (value[0] === 'Function' && value.length > 2 &&
-          value.slice(2).some((p) => symbol(p) === '_' ||
-            (operator(p) === 'Typed' && symbol(operand(p, 1)) === '_')))
+      if (
+        value[0] === 'Function' &&
+        value.length > 2 &&
+        value
+          .slice(2)
+          .some(
+            (p) =>
+              symbol(p) === '_' ||
+              (operator(p) === 'Typed' && symbol(operand(p, 1)) === '_')
+          )
+      )
         restoreBoundSlots(value[1]);
-      if (value[0] === 'Loop' || value[0] === 'ParallelLoop' ||
-          value[0] === 'Comprehension' || value[0] === 'ParallelComprehension') {
+      if (
+        value[0] === 'Loop' ||
+        value[0] === 'ParallelLoop' ||
+        value[0] === 'Comprehension' ||
+        value[0] === 'ParallelComprehension'
+      ) {
         // Each index binds its guard, later clauses and the body, but
         // not the collection that supplies its values.
         for (let i = 2; i < value.length; i++) {
@@ -8258,9 +8270,17 @@ export class Parser {
       for (let i = 0; i < op.tokenCount; i++) this.advance();
       const opEnd = this.previousEnd();
 
-      if (def.name === 'Range' && this.inIndex() &&
-          (this.check('CLOSE_BRACKET') || this.check('COMMA'))) {
-        left = this.indexSpan(left, null, null, this.outerStart(left) ?? opStart);
+      if (
+        def.name === 'Range' &&
+        this.inIndex() &&
+        (this.check('CLOSE_BRACKET') || this.check('COMMA'))
+      ) {
+        left = this.indexSpan(
+          left,
+          null,
+          null,
+          this.outerStart(left) ?? opStart
+        );
         break;
       }
       const rightMin =
@@ -8824,12 +8844,17 @@ export class Parser {
     const rightWS = this.peek(tokenCount).precededByWhitespace;
     // In a selector '.. by -1' has an upper bound named by minus one.
     // There is no bound before by, so it cannot introduce a stride.
-    if (this.inIndex() && (
-      (def.name === 'Range' && (this.peek().text === 'by' ||
-        this.peek().type === 'COMMA' || this.peek().type === 'CLOSE_BRACKET')) ||
-      (token.text === '-' && this.tokens[this.pos - 1]?.text === 'by' &&
-        this.tokens[this.pos - 2]?.text === '..')
-    )) return { def, tokenCount, asymmetric: false };
+    if (
+      this.inIndex() &&
+      ((def.name === 'Range' &&
+        (this.peek().text === 'by' ||
+          this.peek().type === 'COMMA' ||
+          this.peek().type === 'CLOSE_BRACKET')) ||
+        (token.text === '-' &&
+          this.tokens[this.pos - 1]?.text === 'by' &&
+          this.tokens[this.pos - 2]?.text === '..'))
+    )
+      return { def, tokenCount, asymmetric: false };
     if (leftWS === rightWS) return { def, tokenCount, asymmetric: false };
     if (leftWS && !rightWS) return null; // `a +b`: expression ends here
     return { def, tokenCount, asymmetric: true }; // `a+ b`
@@ -9199,17 +9224,40 @@ export class Parser {
       );
     }
 
-    if ((def.name === 'Assign' || def.name === 'AddTo' || def.name === 'SubtractFrom') &&
-        operator(left) === 'At') {
+    if (
+      (def.name === 'Assign' ||
+        def.name === 'AddTo' ||
+        def.name === 'SubtractFrom') &&
+      operator(left) === 'At'
+    ) {
       // Flattening the path into ReplaceAt would lose the distinction
       // between a row of a selection and a selection in each row.
       let base = operand(left, 1);
       while (base && operator(base) === 'At') {
         const last = operands(base).at(-1);
         if (last) endInnerBracket(last);
-        if (operands(base).slice(1).some((p) =>
-            ['List', 'Range', 'Function', '_IndexSpan', 'Set', 'set'].includes(operator(p)))) {
-          this.error(['selection-write', 'Only the last bracket may select several elements. Put the positions in one bracket, separated by commas.'], start, end);
+        if (
+          operands(base)
+            .slice(1)
+            .some((p) =>
+              [
+                'List',
+                'Range',
+                'Function',
+                '_IndexSpan',
+                'Set',
+                'set',
+              ].includes(operator(p))
+            )
+        ) {
+          this.error(
+            [
+              'selection-write',
+              'Only the last bracket may select several elements. Put the positions in one bracket, separated by commas.',
+            ],
+            start,
+            end
+          );
           return this.wrap({ sym: 'Nothing' }, start, end);
         }
         base = operand(base, 1);
@@ -9308,8 +9356,12 @@ export class Parser {
   ): MathJsonExpression {
     const lo = rangeBoundValue(left);
     const hi = rangeBoundValue(right);
-    if (lo !== undefined && hi !== undefined && lo > hi &&
-        !(this.inIndex() && this.strideWord())) {
+    if (
+      lo !== undefined &&
+      hi !== undefined &&
+      lo > hi &&
+      !(this.inIndex() && this.strideWord())
+    ) {
       const text = (bound: MathJsonExpression): string =>
         this.source.slice(
           this.localStart(bound) ?? start,
@@ -9318,9 +9370,11 @@ export class Parser {
       this.diagnostics.push({
         severity: 'warning',
         message: ['range-empty', lo, hi],
-        ...(this.inIndex() && hi === -1 && lo > 0 ? {
-          notes: [{ message: `For the suffix write \`xs[${lo}..]\`.` }],
-        } : {}),
+        ...(this.inIndex() && hi === -1 && lo > 0
+          ? {
+              notes: [{ message: `For the suffix write \`xs[${lo}..]\`.` }],
+            }
+          : {}),
         range: [this.baseOffset + start, this.baseOffset + end],
         fixits: [
           [
@@ -10376,12 +10430,19 @@ export class Parser {
     const { values, end } = this.parseBracketedList('CLOSE_BRACKET', ']');
     // A bounded positive prefix works without the size of the source.
     const limit = operator(base) === 'Range' ? operand(base, 2) : null;
-    if (limit && rangeBoundValue(limit) === Infinity &&
-        values.length > 0 && operator(values[0]) === '_IndexSpan') {
+    if (
+      limit &&
+      rangeBoundValue(limit) === Infinity &&
+      values.length > 0 &&
+      operator(values[0]) === '_IndexSpan'
+    ) {
       const [lo, hi, step] = operands(values[0]);
-      if (symbol(hi) === 'Nothing' || (rangeBoundValue(lo) ?? 0) < 0 ||
-          (rangeBoundValue(hi) ?? 0) < 0 ||
-          (symbol(lo) === 'Nothing' && (rangeBoundValue(step) ?? 1) < 0))
+      if (
+        symbol(hi) === 'Nothing' ||
+        (rangeBoundValue(lo) ?? 0) < 0 ||
+        (rangeBoundValue(hi) ?? 0) < 0 ||
+        (symbol(lo) === 'Nothing' && (rangeBoundValue(step) ?? 1) < 0)
+      )
         this.error('infinite-span', this.localStart(values[0]) ?? start, end);
     }
     // A literal index 0 is the zero-based-indexing reflex; `At` is 1-based
@@ -10402,15 +10463,21 @@ export class Parser {
   }
 
   private strideWord(): boolean {
-    return this.current.type === 'SYMBOL' && this.current.text === 'by' &&
+    return (
+      this.current.type === 'SYMBOL' &&
+      this.current.text === 'by' &&
       this.current.precededByWhitespace &&
-      !['CLOSE_BRACKET', 'CLOSE_PAREN', 'COMMA', 'EOF'].includes(this.peek().type);
+      !['CLOSE_BRACKET', 'CLOSE_PAREN', 'COMMA', 'EOF'].includes(
+        this.peek().type
+      )
+    );
   }
 
   private parseStride(): MathJsonExpression | null {
     const keyword = this.advance();
     const step = this.parseExpression(0);
-    if (step === null) this.error(['expression-expected'], keyword.start, keyword.end);
+    if (step === null)
+      this.error(['expression-expected'], keyword.start, keyword.end);
     return step;
   }
 
@@ -10424,11 +10491,20 @@ export class Parser {
     for (const part of [lower, upper, step]) {
       if (!part) continue;
       const n = rangeBoundValue(part);
-      if ((n !== undefined && (!Number.isInteger(n) || (part === step && n === 0))) ||
-          isStringNode(part) || ['Range', 'Tuple', 'List'].includes(operator(part)) ||
-          ['True', 'False', 'nothing', 'Nothing', 'NaN', 'missing'].includes(symbol(part) ?? ''))
-        this.error(['invalid-span', part === step ? 'step' : 'bound'],
-          this.outerStart(part) ?? start, this.outerEnd(part) ?? end);
+      if (
+        (n !== undefined &&
+          (!Number.isInteger(n) || (part === step && n === 0))) ||
+        isStringNode(part) ||
+        ['Range', 'Tuple', 'List'].includes(operator(part)) ||
+        ['True', 'False', 'nothing', 'Nothing', 'NaN', 'missing'].includes(
+          symbol(part) ?? ''
+        )
+      )
+        this.error(
+          ['invalid-span', part === step ? 'step' : 'bound'],
+          this.outerStart(part) ?? start,
+          this.outerEnd(part) ?? end
+        );
     }
     return this.wrap(
       ['_IndexSpan', lower ?? 'Nothing', upper ?? 'Nothing', step ?? 'Nothing'],
@@ -11663,26 +11739,45 @@ export class Parser {
           this.callArgumentStarts.set(open.start, this.current.start);
         const spanStart = this.current.start;
         let expr: MathJsonExpression | null;
-        if (this.inIndex() && ['..', '‥'].includes(this.current.text) &&
-            this.current.type === 'OPERATOR') {
+        if (
+          this.inIndex() &&
+          ['..', '‥'].includes(this.current.text) &&
+          this.current.type === 'OPERATOR'
+        ) {
           this.advance();
-          const upper = this.check('COMMA') || this.check(closeType)
-            ? null : this.parseExpression(0);
+          const upper =
+            this.check('COMMA') || this.check(closeType)
+              ? null
+              : this.parseExpression(0);
           const step = upper && this.strideWord() ? this.parseStride() : null;
           expr = this.indexSpan(null, upper, step, spanStart);
         } else {
           expr = this.parseExpression(0, dictionary);
-          if (expr && operator(expr) === 'Range' && this.strideWord() &&
-              (this.inIndex() || this.brackets.some((b) => this.indexOpens.has(b)))) {
+          if (
+            expr &&
+            operator(expr) === 'Range' &&
+            this.strideWord() &&
+            (this.inIndex() ||
+              this.brackets.some((b) => this.indexOpens.has(b)))
+          ) {
             const step = this.parseStride();
             // Only the parser's a..b has an implicit step without offsets.
             // A grouped range or Range(a,b,s) is already a complete value.
             const implicit = operand(expr, 3);
-            if (!this.inIndex() || implicit === null ||
-                this.localStart(implicit) !== undefined ||
-                (typeof expr === 'object' && this.redundantlyParenthesized.has(expr)))
+            if (
+              !this.inIndex() ||
+              implicit === null ||
+              this.localStart(implicit) !== undefined ||
+              (typeof expr === 'object' &&
+                this.redundantlyParenthesized.has(expr))
+            )
               this.error(['span-in-expression'], spanStart, this.previousEnd());
-            expr = this.indexSpan(operand(expr, 1), operand(expr, 2), step, spanStart);
+            expr = this.indexSpan(
+              operand(expr, 1),
+              operand(expr, 2),
+              step,
+              spanStart
+            );
           }
         }
         if (expr === null) {
@@ -13079,8 +13174,7 @@ function restoreBoundSlots(node: MathJsonExpression): void {
   const args = nodeArgs(node);
   if (!args) return;
   for (let i = 1; i < args.length; i++) {
-    if (args[0] === 'At' && i > 1)
-      args[i] = selectorBody(args[i]) ?? args[i];
+    if (args[0] === 'At' && i > 1) args[i] = selectorBody(args[i]) ?? args[i];
     restoreBoundSlots(args[i]);
   }
 }
@@ -13108,7 +13202,8 @@ export function mentionsWildcard(
     return (
       (s === '_' ||
         (s.length === 2 && s[0] === '_' && s[1] >= '1' && s[1] <= '9')) &&
-      !bound?.has(s) && (accept === undefined || accept(node))
+      !bound?.has(s) &&
+      (accept === undefined || accept(node))
     );
   const args = nodeArgs(node);
   if (args === undefined) return false;

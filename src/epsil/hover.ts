@@ -1,6 +1,10 @@
 import { getUnitDimension } from '../compute-engine/numerics/unit-data.js';
 import { UNIT_ALIASES } from '../compute-engine/numerics/unit-aliases.js';
-import { isSelectorSlot, strideSlot, isOrderingSlot } from './selector-syntax.js';
+import {
+  isSelectorSlot,
+  strideSlot,
+  isOrderingSlot,
+} from './selector-syntax.js';
 import type { ComputeEngine } from '../compute-engine.js';
 import { lookupRecord } from '../compute-engine/scoped-registry.js';
 import type { MathJsonExpression } from '../math-json/types.js';
@@ -226,14 +230,20 @@ export function epsilHover(
   if (source.slice(Math.max(0, offset - 2), offset + 2).includes('by')) {
     const tokens = codeTokens(source, 0, source.length);
     const i = nameTokenAt(tokens, offset);
-    if (i >= 0 && tokens[i].text === 'by' && tokens[i].precededByWhitespace &&
-        strideSlot(tokens, i))
+    if (
+      i >= 0 &&
+      tokens[i].text === 'by' &&
+      tokens[i].precededByWhitespace &&
+      strideSlot(tokens, i)
+    )
       return {
         range: [tokens[i].start, tokens[i].end],
         name: 'by',
         kind: 'keyword',
         detail: 'Span step (nonzero integer)',
-        description: ['Walk to the inclusive endpoint. A negative step counts down.'],
+        description: [
+          'Walk to the inclusive endpoint. A negative step counts down.',
+        ],
         reference: 'https://epsil.dev/reference/collections/#spans',
       };
   }
@@ -241,9 +251,16 @@ export function epsilHover(
   if (at === undefined) return null;
   const { range, written, group, ast } = at;
 
-  if (at.name === '_' && isOrderingSlot(ast, range[0], (name, offset) =>
-      !isNameVisibleAt(at.groups, name, offset) &&
-      (name === 'By' || ce.lookupDefinition(name) === undefined)))
+  if (
+    at.name === '_' &&
+    isOrderingSlot(
+      ast,
+      range[0],
+      (name, offset) =>
+        !isNameVisibleAt(at.groups, name, offset) &&
+        (name === 'By' || ce.lookupDefinition(name) === undefined)
+    )
+  )
     return {
       range,
       name: '_',
@@ -259,7 +276,9 @@ export function epsilHover(
       name: '_',
       kind: 'variable',
       detail: 'Element of the collection',
-      description: ['The predicate runs on each element. A true result keeps that element.'],
+      description: [
+        'The predicate runs on each element. A true result keeps that element.',
+      ],
       reference: 'https://epsil.dev/reference/collections/#at',
     };
 
@@ -300,13 +319,22 @@ export function epsilHover(
     };
   }
 
-  if (group?.kind === 'free' && /(?:\|>|~>)\s*$/u.test(source.slice(0, range[0])) &&
-      !at.qualified && (getUnitDimension(at.name) || Object.hasOwn(UNIT_ALIASES, at.name)) &&
-      ce.lookupDefinition(at.name) === undefined &&
-      canonicalLibraryName(at.name) === undefined)
+  if (
+    group?.kind === 'free' &&
+    /(?:\|>|~>)\s*$/u.test(source.slice(0, range[0])) &&
+    !at.qualified &&
+    (getUnitDimension(at.name) || Object.hasOwn(UNIT_ALIASES, at.name)) &&
+    ce.lookupDefinition(at.name) === undefined &&
+    canonicalLibraryName(at.name) === undefined
+  )
     return {
-      range, name: written, kind: 'library-constant', detail: 'Unit conversion',
-      description: ['Convert the piped quantity to this unit. The dimensions must agree.'],
+      range,
+      name: written,
+      kind: 'library-constant',
+      detail: 'Unit conversion',
+      description: [
+        'Convert the piped quantity to this unit. The dimensions must agree.',
+      ],
       reference: 'https://epsil.dev/operators/#pipe',
     };
 

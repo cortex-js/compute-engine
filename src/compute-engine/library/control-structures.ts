@@ -7893,11 +7893,18 @@ function canonicalLoopLike(
     // has ordinary sequential semantics, including predicate writes.
     const visit = (node: Expression): void => {
       if (!isFunction(node) || node.operator === 'Function') return;
-      if (isFunction(node, 'AddTo') && isFunction(node.op1, 'At') &&
-          isSymbol(node.op1.op1)) {
+      if (
+        isFunction(node, 'AddTo') &&
+        isFunction(node.op1, 'At') &&
+        isSymbol(node.op1.op1)
+      ) {
         const name = node.op1.op1;
         const outer = ce.lookupDefinition(name.symbol);
-        if (outer && 'value' in outer && sameBindingDef(outer.value, name.valueDefinition))
+        if (
+          outer &&
+          'value' in outer &&
+          sameBindingDef(outer.value, name.valueDefinition)
+        )
           parallelUpdates.add(node.op1);
       }
       for (const child of node.ops) visit(child);
@@ -8328,9 +8335,20 @@ function* addToSteps(
     // positions are evaluated: the base of a store is read first, as for
     // `Assign` (`cellAssignSteps()`, `library/core.ts`).
     const held = list.value;
-    if (held !== undefined && !isDictionary(held) && target.ops.slice(1).some(isMultiPosition)) {
+    if (
+      held !== undefined &&
+      !isDictionary(held) &&
+      target.ops.slice(1).some(isMultiPosition)
+    ) {
       const parallel = parallelUpdates.has(target);
-      const result = yield* selectionWrite(held, target.ops.slice(1), value, true, list, parallel);
+      const result = yield* selectionWrite(
+        held,
+        target.ops.slice(1),
+        value,
+        true,
+        list,
+        parallel
+      );
       if (parallel) return result;
       if (!result.isValid) return result;
       return yield ce._fn('Assign', [list, result]);

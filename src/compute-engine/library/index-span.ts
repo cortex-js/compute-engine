@@ -1,11 +1,19 @@
 import type { Expression } from '../global-types.js';
-import { isFunction, isNumber, isSymbol } from '../boxed-expression/type-guards.js';
+import {
+  isFunction,
+  isNumber,
+  isSymbol,
+} from '../boxed-expression/type-guards.js';
 
 /** A positive bounded walk does not need to count its source. */
 function spanNeedsLength(span: Expression): boolean {
   if (!isFunction(span, '_IndexSpan')) return false;
-  return isSymbol(span.op2, 'Nothing') || span.op2.re < 0 ||
-    span.op1.re < 0 || (isSymbol(span.op1, 'Nothing') && span.op3.re < 0);
+  return (
+    isSymbol(span.op2, 'Nothing') ||
+    span.op2.re < 0 ||
+    span.op1.re < 0 ||
+    (isSymbol(span.op1, 'Nothing') && span.op3.re < 0)
+  );
 }
 
 /**
@@ -22,8 +30,10 @@ export function spanPositions(
   for (const op of span.ops) {
     if (isSymbol(op, 'Nothing')) continue;
     if (!isNumber(op)) {
-      if (op.type.isDisjointFrom('integer') ||
-          (op.isPure && isProvablyNonIntegerIndex(op)))
+      if (
+        op.type.isDisjointFrom('integer') ||
+        (op.isPure && isProvablyNonIntegerIndex(op))
+      )
         return ce.typeError('integer', op.type, op);
       return undefined;
     }
@@ -38,7 +48,11 @@ export function spanPositions(
     if (count === undefined) return undefined;
     length = count;
     if (length === Infinity)
-      return ce.error(['out-of-range', 'a finite length (use drop or an explicit end)', 'infinity']);
+      return ce.error([
+        'out-of-range',
+        'a finite length (use drop or an explicit end)',
+        'infinity',
+      ]);
     if (!Number.isSafeInteger(length)) return undefined;
   }
   const endpoint = (x: Expression, fallback: number): number =>
@@ -48,7 +62,11 @@ export function spanPositions(
   const result: number[] = [];
   for (let k = first; step > 0 ? k <= last : k >= last; k += step) {
     if (result.length >= ce.maxCollectionSize)
-      return ce.error(['out-of-range', 'a shorter span', String(ce.maxCollectionSize)]);
+      return ce.error([
+        'out-of-range',
+        'a shorter span',
+        String(ce.maxCollectionSize),
+      ]);
     result.push(Math.max(0, k));
   }
   return result;

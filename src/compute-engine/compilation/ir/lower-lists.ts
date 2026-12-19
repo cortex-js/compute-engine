@@ -1991,10 +1991,12 @@ export function listLowering(
     const source = next.op2.op1;
     if (
       !isSymbol(source, name) &&
-      !(isFunction(source, 'ListJoin') &&
+      !(
+        isFunction(source, 'ListJoin') &&
         cx.isLibrary(source) &&
         isSymbol(source.op1, name) &&
-        source.ops.slice(1).every((x) => !x.has(name) && cx.canReuseValue(x)))
+        source.ops.slice(1).every((x) => !x.has(name) && cx.canReuseValue(x))
+      )
     )
       return false;
     return true;
@@ -2017,14 +2019,20 @@ export function listLowering(
       return undefined;
     const body = value.op1;
     if (
-      !(isFunction(body, 'At') && cx.isLibrary(body) &&
-        copiedArray(block, index, name)) &&
-      !(isFunction(body, 'Tuple') && cx.isLibrary(body) &&
+      !(
+        isFunction(body, 'At') &&
+        cx.isLibrary(body) &&
+        copiedArray(block, index, name)
+      ) &&
+      !(
+        isFunction(body, 'Tuple') &&
+        cx.isLibrary(body) &&
         body.nops === 2 &&
-        body.ops.every((x) =>
-          isFunction(x, 'Random') && x.nops === 0 && cx.isLibrary(x)
+        body.ops.every(
+          (x) => isFunction(x, 'Random') && x.nops === 0 && cx.isLibrary(x)
         ) &&
-        hasListingEffect(value))
+        hasListingEffect(value)
+      )
     )
       return undefined;
     const outer = assigned;

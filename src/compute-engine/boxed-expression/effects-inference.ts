@@ -3834,10 +3834,13 @@ class Walker {
             // An unresolved local index (e.g. histogram[c]) gives no
             // evidence of invocation. Project predicates identified by
             // their local type as well as the bindings checked above.
-            (start !== 0 ? acceptsCallable(def)
+            (start !== 0
+              ? acceptsCallable(def)
               : head === 'At' || head === 'ReplaceAt'
-                ? i > 0 && (head === 'At' || i < ops.length - 1) && isCallableType(op.type.type)
-              : acceptsCallableAt(def, i))
+                ? i > 0 &&
+                  (head === 'At' || i < ops.length - 1) &&
+                  isCallableType(op.type.type)
+                : acceptsCallableAt(def, i))
           ))
       )
         continue;

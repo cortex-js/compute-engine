@@ -291,9 +291,9 @@ each store, in a channel of a `color` cell, of a value computed from a remainder
 that kept its check: the typed array stores 0 for NaN. It follows the remainder
 through operations, locals, branches, loops, calls, lists and regions, not
 through a cell of an array or a field of an object. A store in another integer
-cell has the test of `dropCellChecks()` (below). On GLSL
-`mod()` of a value beyond 2^24 is the remainder of the float, unspecified. The
-remedy for the host is the `bigint` mode.
+cell has the test of `dropCellChecks()` (below). On GLSL `mod()` of a value
+beyond 2^24 is the remainder of the float, unspecified. The remedy for the host
+is the `bigint` mode.
 
 A product with a rational constant `p/q` whose denominator is not a power of two
 (the canonical form of `x/49`, `29k/50`) is `(p · factors) / q`: a
@@ -583,14 +583,13 @@ reboxed as a string. Before optimization, `objects.check` follows the cell
 through branches and helper returns to restrict its uses to results, text
 equality or inequality and missing tests.
 
-A statement can replace a boxed number array with the result of
-`arr.from.list`. The effectful `obj.store.array` calls the object's
-`_store` after allocation. A previous read of the field keeps the
-original reference. For a comprehension of numeric cells,
-`lists.assignedComprehension` checks the next statement for a consuming
-`ArrayFrom` and excludes later references. The emitted build and any
-index helper must pass the read-only check. Their reads stay effectful
-so the optimizer cannot move them past the store.
+A statement can replace a boxed number array with the result of `arr.from.list`.
+The effectful `obj.store.array` calls the object's `_store` after allocation. A
+previous read of the field keeps the original reference. For a comprehension of
+numeric cells, `lists.assignedComprehension` checks the next statement for a
+consuming `ArrayFrom` and excludes later references. The emitted build and any
+index helper must pass the read-only check. Their reads stay effectful so the
+optimizer cannot move them past the store.
 
 All field reads and stores are effectful. The array restrictions apply to these
 operations. Before returning the program, `objects.check` walks every function
@@ -1063,41 +1062,41 @@ digit list and base do. An untyped helper receiving a whole numeric list keeps
 its lane and the actual static type of the list separately. `StringJoin(L)` and
 `StringJoin(L, sep)` of a list are `text.joinl` and `text.joinl.sep`
 (`_SYS.tjoinl`: each element conditioned, then joined). Each read of an element
-preserves an absent element and conditions a present string. `text.elem` (`_SYS.tel`, from 0) is the element of
-`listSource()`, which every list operator reads at an index in range (the
-comment of `listSource()` names each caller), and `text.at` (`_SYS.tat`) is
-`At`, `First` and `Last` (`at()` of `lower.ts`) of an index that is not a
-constant in range of a constant length: from 1, from the end when negative,
-`undefined` when the index is 0, not an integer or out of range. So an input
-list is passed as the host gave it, with no walk and no copy at the entry; a
-string for it throws (`plan.lists`). A value of `text.at` is used only by `text.isundef`, as the operand 1 of `text.present`,
-as the yield of the `else` arm of an `if` whose condition is `text.isundef` of
-it (`Coalesce`), or as a result of the entry. For `At(s, i)` on a string, the
-source of `text.at` is the list from `text.chars`, as for
-`At(Characters(s), i)`. These character reads can also feed `text.eq` and
-`text.ne` directly. Any other use refuses ("a string read of a list that can be
-out of range"; the remedy is `Coalesce(At(L, i), "")`). This is a check of the
-program after the passes, not of the passes: no pass makes `text.elem` or
-`text.at`, and a pass that speculates an operation computes on a present string.
-`scalarize` writes an element-wise operation of a short static list
-(`Equal(["a", s], "a")`) with `elem` reads, which `fold` replaces with the
-elements; with `constantFold: false` they remain and refuse. `ListJoin` of a
-string declines: the interpreter spreads its characters, where `source(x, true)`
-makes one element. `Sort(L)` of a list of strings is the build of the elements
-at the indices of `text.ordering` (`_SYS.tord`: the indices from 0 of the
-conditioned elements, sorted stably by `cmpu`), and of characters
-(`Characters(s)`) of `text.ordering.cp` (by `cmpc`); a list that holds both
-declines. `Unique(L)` is the `filter` that `Unique` of numbers is ("Lists"),
-with `text.eq` as its test (CE-1574). The elements of a list result are
-JavaScript strings. Declined (the remedy is the interpreter): `Max`, `Contains`,
-`IndexOf`, `Find`, `Reduce` and `Fold` of a list of strings; an element-wise
-operation on one; a list of lists of strings; an input list returned as the
-result. A constructed list can be carried in a loop, joined in a branch or
-returned from a helper. Raw parameters and field reads must first pass through a
-conditioning read. A field of a record (a `list` instruction of the lane
-`record`) and an argument of a function of the host (`call.host<k>`) hold a list
-of strings as it is: the host receives its `List` (`boxValue()` of
-`print-js.ts`; CE-1906).
+preserves an absent element and conditions a present string. `text.elem`
+(`_SYS.tel`, from 0) is the element of `listSource()`, which every list operator
+reads at an index in range (the comment of `listSource()` names each caller),
+and `text.at` (`_SYS.tat`) is `At`, `First` and `Last` (`at()` of `lower.ts`) of
+an index that is not a constant in range of a constant length: from 1, from the
+end when negative, `undefined` when the index is 0, not an integer or out of
+range. So an input list is passed as the host gave it, with no walk and no copy
+at the entry; a string for it throws (`plan.lists`). A value of `text.at` is
+used only by `text.isundef`, as the operand 1 of `text.present`, as the yield of
+the `else` arm of an `if` whose condition is `text.isundef` of it (`Coalesce`),
+or as a result of the entry. For `At(s, i)` on a string, the source of `text.at`
+is the list from `text.chars`, as for `At(Characters(s), i)`. These character
+reads can also feed `text.eq` and `text.ne` directly. Any other use refuses ("a
+string read of a list that can be out of range"; the remedy is
+`Coalesce(At(L, i), "")`). This is a check of the program after the passes, not
+of the passes: no pass makes `text.elem` or `text.at`, and a pass that
+speculates an operation computes on a present string. `scalarize` writes an
+element-wise operation of a short static list (`Equal(["a", s], "a")`) with
+`elem` reads, which `fold` replaces with the elements; with
+`constantFold: false` they remain and refuse. `ListJoin` of a string declines:
+the interpreter spreads its characters, where `source(x, true)` makes one
+element. `Sort(L)` of a list of strings is the build of the elements at the
+indices of `text.ordering` (`_SYS.tord`: the indices from 0 of the conditioned
+elements, sorted stably by `cmpu`), and of characters (`Characters(s)`) of
+`text.ordering.cp` (by `cmpc`); a list that holds both declines. `Unique(L)` is
+the `filter` that `Unique` of numbers is ("Lists"), with `text.eq` as its test
+(CE-1574). The elements of a list result are JavaScript strings. Declined (the
+remedy is the interpreter): `Max`, `Contains`, `IndexOf`, `Find`, `Reduce` and
+`Fold` of a list of strings; an element-wise operation on one; a list of lists
+of strings; an input list returned as the result. A constructed list can be
+carried in a loop, joined in a branch or returned from a helper. Raw parameters
+and field reads must first pass through a conditioning read. A field of a record
+(a `list` instruction of the lane `record`) and an argument of a function of the
+host (`call.host<k>`) hold a list of strings as it is: the host receives its
+`List` (`boxValue()` of `print-js.ts`; CE-1906).
 
 Code that reads or gives a string, or a list of strings, has `strings: true` and
 `shippable: false`: `broadcast()`, `broadcastAsync()` and the batch loaders of
@@ -1960,17 +1959,16 @@ type `list<integer>`; arms that are all `List()`, of type `list<never>`, take
 the integer lane); so is `List()` at a parameter of `Apply` declared such a list
 (`Typed(xs, 'list<integer>')`).
 
-JavaScript also carries the outer count for lists of numeric points
-with a common fixed width. Both arms must mark axis 1 as the tuple.
-For a point beside an explicit `Missing` outside a sum, `branch()`
-can build the missing point from NaNs after `nanForAbsent()` checks
-the readers. This applies to a single point, never a list of points.
+JavaScript also carries the outer count for lists of numeric points with a
+common fixed width. Both arms must mark axis 1 as the tuple. For a point beside
+an explicit `Missing` outside a sum, `branch()` can build the missing point from
+NaNs after `nanForAbsent()` checks the readers. This applies to a single point,
+never a list of points.
 
-A `List()` in the value of a free name
-(`captured()`) takes the lane of its place in the type of the name
-(`contextualLane()` in `lower.ts`, CE-1808). The place can be a flat list of no
-stated length, of integers, reals, booleans or strings
-(`let x: list<string> = []`), an operand of a `Tuple` at the type of its
+A `List()` in the value of a free name (`captured()`) takes the lane of its
+place in the type of the name (`contextualLane()` in `lower.ts`, CE-1808). The
+place can be a flat list of no stated length, of integers, reals, booleans or
+strings (`let x: list<string> = []`), an operand of a `Tuple` at the type of its
 position, and an operand of the constructor of a nominal tuple type at the type
 of its field (`Figure("circle", [])`), even when the constructor is inside a
 list literal (CE-1891). A list of no stated element type (`let pts = []`, of
@@ -2542,12 +2540,12 @@ local boolean table (see `checkGuards()` below). On JavaScript,
 `assignedComprehension` also recognizes the cell copy described under
 `obj.store.array` and a pair of zero-argument draws. For the latter,
 `hasListingEffect` establishes that the interpreter lists the assigned
-collection (CE-3190). The unguarded range build must contain both
-draws. Repeated reads reuse the pairs. A call of a user
-function that has no effect, also of a recursive one (`may-fail`), is not one:
-the instructions of the function's body, among them its recursive call, whose
-effect is not known while the body is lowered, are not counted as the caller's
-(`Builder.define()`), so `Comprehension(r(i), Element(i, Range(0, 5)))` of
+collection (CE-3190). The unguarded range build must contain both draws.
+Repeated reads reuse the pairs. A call of a user function that has no effect,
+also of a recursive one (`may-fail`), is not one: the instructions of the
+function's body, among them its recursive call, whose effect is not known while
+the body is lowered, are not counted as the caller's (`Builder.define()`), so
+`Comprehension(r(i), Element(i, Range(0, 5)))` of
 `r(k) := Which(k ≤ 0, 0, True, s + r(k − 1))` compiles. The compiled elements
 are computed eagerly, as those of any `may-fail` body: an element that the
 interpreter does not read is computed too
@@ -4414,30 +4412,31 @@ to the engine, with the checks of `hostArgument()`. The argument index
 type that each argument of the call is checked against: the narrower of the one
 that the parameter states and the one that the literal states. The literal keys
 the callback body, with these types when the parameter narrows them
-(`typedKeys`). A result annotation declines. A named function whose signature
-is inferred, and that reads only its own names, constants and other functions,
-is called as its literal. `namedCall()` rewrites a call of any other named
-function, of the library too, as a direct call of it. For a unary `Map` over numbers,
-`resolveCallback()` uses the same identity check on the function parameter.
-Lower the list in the caller and the pure callback in an isolated frame.
+(`typedKeys`). A result annotation declines. A named function whose signature is
+inferred, and that reads only its own names, constants and other functions, is
+called as its literal. `namedCall()` rewrites a call of any other named
+function, of the library too, as a direct call of it. For a unary `Map` over
+numbers, `resolveCallback()` uses the same identity check on the function
+parameter. Lower the list in the caller and the pure callback in an isolated
+frame.
 
-A local function of a block (`localFunction()`) is bound by `bindHelper()` to the
-index of its literal. `resolveCallback()` lowers a call of it as a call of the
-literal, and `helperArgument()` passes it on. Both read its captures at that
-place (`helperCaptures()`), with the frames inside the declaring block put aside,
-so that a name is the one of that block. `readsLate()` makes `call()` lower such
-an argument after the others, as a literal. `facts()` gives a call of it, and the
-name as an operand, the reads and writes of its literal, and excludes it and its
-parents from reuse. For a join of comprehensions of
-local calls, `localCallSource()` allows a tentative lowering as rows. The IR
-must still prove that every operand supplies numeric rows.
+A local function of a block (`localFunction()`) is bound by `bindHelper()` to
+the index of its literal. `resolveCallback()` lowers a call of it as a call of
+the literal, and `helperArgument()` passes it on. Both read its captures at that
+place (`helperCaptures()`), with the frames inside the declaring block put
+aside, so that a name is the one of that block. `readsLate()` makes `call()`
+lower such an argument after the others, as a literal. `facts()` gives a call of
+it, and the name as an operand, the reads and writes of its literal, and
+excludes it and its parents from reuse. For a join of comprehensions of local
+calls, `localCallSource()` allows a tentative lowering as rows. The IR must
+still prove that every operand supplies numeric rows.
 
-In a raw nominal record argument, a function field carries the index of
-a pure literal in `IRType.engine` (`closedLiteral()`). The same
-`callbackConstant()` check applies to the constants it reads. The specialization key and `sameFields()` distinguish
-those indices even though the run-time slot is `nothing`. `Apply` evaluates its operands in the caller and
-lowers the selected body in an isolated frame, including when it maps over a
-list.
+In a raw nominal record argument, a function field carries the index of a pure
+literal in `IRType.engine` (`closedLiteral()`). The same `callbackConstant()`
+check applies to the constants it reads. The specialization key and
+`sameFields()` distinguish those indices even though the run-time slot is
+`nothing`. `Apply` evaluates its operands in the caller and lowers the selected
+body in an isolated frame, including when it maps over a list.
 
 A parameter that holds a literal can also be the value of a field
 (`fieldFunction()`), as in a constructor function. `withFunctions()` makes the
@@ -4912,10 +4911,10 @@ field of variable length reads its own length on that path. An indexed read can
 miss, so the match requires evidence of presence. The absence marker is
 `undefined`. A nullary variant can use `null`.
 
-A pattern can read a scalar field declared `number` as real when every
-value comes from the compiled program. `constructVariant` checks each
-operand. After lowering the entire entry, `checkFields` rejects this
-projection if the program has any entry parameters or host calls.
+A pattern can read a scalar field declared `number` as real when every value
+comes from the compiled program. `constructVariant` checks each operand. After
+lowering the entire entry, `checkFields` rejects this projection if the program
+has any entry parameters or host calls.
 
 `readVariantField()` resolves the source name in each reachable raw declaration
 before comparing storage keys. A positional key cannot prove a source name.
@@ -5387,40 +5386,39 @@ tuple, the discharges of `absent()`.
   `If` whose arms have two sets of keys declines ("arms of two types").
   `Field(d, "w")` (`d.w`) and `At(d, "w")` (`d["w"]`) give the field of that
   name. `Keys` builds a list of the names and `Length` counts the fields. `At`
-  of a run-time string uses `dictionaryLane` to prove that every field of
-  a nonempty dictionary literal is a scalar with a common representation
-  (strings, integers or reals). The verifier checks this proof again.
-  `_lookup` reads an own key and returns the lane's absence marker on a
-  miss. A numeric index (`d[1]`), `First` and `Last` of a dictionary
-  decline, as does a missing constant key and a
-  dictionary with the key `__proto__` (an object literal of the result would set
-  the prototype). `MatchesType` of a dictionary is not decided by its IR type
-  (`valueTypeOf()` gives `undefined`). A parameter of no stated type or `any`
-  holds a dictionary as it holds another record, and so does a parameter of a
-  `dictionary` type (CE-1911), which takes the record of a dictionary literal
-  only (`held()`): another record declines there. A `for k in keys(d)` of such a
-  record is unrolled, a pass per key with `k` the string constant of the key
-  (`loop()` of `lower.ts`; CE-1920), unless the body has a `Break` or a
-  `Continue` or the loop is parallel; `d[k]` then reads the field by its
-  constant key, and a number read so, given to a parameter of type `any`, keeps
-  its lane (`held()`), so a test of its type is decided by the lane as for a
-  field itself. `Element` of a string in a `List` literal of strings is the `Or`
-  of `Equal`s (`search()` of `lower-lists.ts`). A structural record parameter,
-  including a transparent alias, accepts a dictionary whose static type proves
-  the fields. The specialization keeps their order (CE-3232). As the result of
-  the code a dictionary is an object of its keys, and at a function of the host
-  it is the engine's dictionary of its keys (`boxValue()` of `print-js.ts`). The
-  values of a dictionary are nodes of the program (`readers` of `lower.ts`, with
-  the dictionary as their reader), so a `List` or a `Tuple` literal that is a
-  value of a dictionary is listed (`Listed`) and a function of the host receives
-  it (`figureDraw({p -> (t, 1)})`). A value of a dictionary is not a place where
-  a list of NaN stands for an absent list (`nanForAbsent()`). A value `Nothing`
-  is a field of the lane `nothing` (`null`), as in a named tuple: the
-  interpreter keeps the key (`{a -> 1, alpha -> Nothing}`). `DictionaryFrom` of
-  a list whose elements are known when the code is emitted (`knownElements` of
-  `lower.ts`: a `List` or a `Tuple` literal, and the `ListJoin` of
-  `knownJoin()`), each a pair whose key is a string known then, is the
-  dictionary record of these keys (`dictionaryFrom()` of `lower.ts`,
+  of a run-time string uses `dictionaryLane` to prove that every field of a
+  nonempty dictionary literal is a scalar with a common representation (strings,
+  integers or reals). The verifier checks this proof again. `_lookup` reads an
+  own key and returns the lane's absence marker on a miss. A numeric index
+  (`d[1]`), `First` and `Last` of a dictionary decline, as does a missing
+  constant key and a dictionary with the key `__proto__` (an object literal of
+  the result would set the prototype). `MatchesType` of a dictionary is not
+  decided by its IR type (`valueTypeOf()` gives `undefined`). A parameter of no
+  stated type or `any` holds a dictionary as it holds another record, and so
+  does a parameter of a `dictionary` type (CE-1911), which takes the record of a
+  dictionary literal only (`held()`): another record declines there. A
+  `for k in keys(d)` of such a record is unrolled, a pass per key with `k` the
+  string constant of the key (`loop()` of `lower.ts`; CE-1920), unless the body
+  has a `Break` or a `Continue` or the loop is parallel; `d[k]` then reads the
+  field by its constant key, and a number read so, given to a parameter of type
+  `any`, keeps its lane (`held()`), so a test of its type is decided by the lane
+  as for a field itself. `Element` of a string in a `List` literal of strings is
+  the `Or` of `Equal`s (`search()` of `lower-lists.ts`). A structural record
+  parameter, including a transparent alias, accepts a dictionary whose static
+  type proves the fields. The specialization keeps their order (CE-3232). As the
+  result of the code a dictionary is an object of its keys, and at a function of
+  the host it is the engine's dictionary of its keys (`boxValue()` of
+  `print-js.ts`). The values of a dictionary are nodes of the program (`readers`
+  of `lower.ts`, with the dictionary as their reader), so a `List` or a `Tuple`
+  literal that is a value of a dictionary is listed (`Listed`) and a function of
+  the host receives it (`figureDraw({p -> (t, 1)})`). A value of a dictionary is
+  not a place where a list of NaN stands for an absent list (`nanForAbsent()`).
+  A value `Nothing` is a field of the lane `nothing` (`null`), as in a named
+  tuple: the interpreter keeps the key (`{a -> 1, alpha -> Nothing}`).
+  `DictionaryFrom` of a list whose elements are known when the code is emitted
+  (`knownElements` of `lower.ts`: a `List` or a `Tuple` literal, and the
+  `ListJoin` of `knownJoin()`), each a pair whose key is a string known then, is
+  the dictionary record of these keys (`dictionaryFrom()` of `lower.ts`,
   `dictionaryOf()` of `lower-records.ts`; CE-1925). A local declared
   `let pairs = []` that a write gives a `List` literal with an element that a
   list local written whole cannot hold (a string, a record, a tuple with an
@@ -5799,18 +5797,18 @@ array and a host call can change it. On the private path the read takes a local
 initialized from the seed and updated at the end of each iteration, across chunk
 boundaries. Both paths keep all stores, version increments and ticks.
 
-`scanOutput()` recognizes a complete scan followed by a final `ListFrom`.
-It counts five uses of the private array. The seed, the read of the
-preceding cell and the store account for three. The count and indexed
-read in the final copy account for the other two. No other read can see
-an unwritten cell. Both assignments must have unused results, so the
-printer can apply the same numeric conversion as a real cell at each store.
+`scanOutput()` recognizes a complete scan followed by a final `ListFrom`. It
+counts five uses of the private array. The seed, the read of the preceding cell
+and the store account for three. The count and indexed read in the final copy
+account for the other two. No other read can see an unwritten cell. Both
+assignments must have unused results, so the printer can apply the same numeric
+conversion as a real cell at each store.
 
-JavaScript passes a third argument to the maker at that allocation only.
-The private path allocates a fresh ordinary array of the required length,
-fills it with the scan and returns it directly. A hook or budget selects
-the boxed path, which still copies the cells and charges the copy ticks.
-The IR retains the full copy for that path.
+JavaScript passes a third argument to the maker at that allocation only. The
+private path allocates a fresh ordinary array of the required length, fills it
+with the scan and returns it directly. A hook or budget selects the boxed path,
+which still copies the cells and charges the copy ticks. The IR retains the full
+copy for that path.
 
 A local `ArrayFrom` with the literal type `"integer"` and an integer list or
 repeated integer uses expression cells. The effectful operations `arr.get.boxed`
@@ -5865,10 +5863,10 @@ part that throws leaves the cell as it was. After the passes, `dropCellChecks()`
 of `dividends.ts` gives back `arr.set.int`, or `icell.ok` (the value itself),
 where the value is finite: a finite constant, the index of a loop or a build, a
 length, a parameter of the entry on the integer lane, an input of a declared
-real type, and the arithmetic of such values whose range (`rangeAnalysis()`,
-the analysis of `dropDividendChecks()`) is finite; a value that depends on
-itself is not proved. A tuple cell is four bytes at `4k` to `4k + 3`: the read of
-one field is one `arr.byte`, and the read of the cell is a record of its nominal
+real type, and the arithmetic of such values whose range (`rangeAnalysis()`, the
+analysis of `dropDividendChecks()`) is finite; a value that depends on itself is
+not proved. A tuple cell is four bytes at `4k` to `4k + 3`: the read of one
+field is one `arr.byte`, and the read of the cell is a record of its nominal
 type (or a tuple of the code for a type with no name). A `color` cell
 (`ArrayCells.color`) has the same four bytes. Its read is `color.rgb` of the
 three `arr.byte` and of `arr.alpha` (the alpha byte, 255 where the index names

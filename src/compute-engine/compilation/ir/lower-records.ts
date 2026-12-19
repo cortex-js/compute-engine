@@ -982,10 +982,7 @@ export function recordLowering(
       const lane = dictionaryLane(t);
       if (lane && type(i).lane === 'string' && !type(i).shape.length)
         return b.op('lookup.' + lane, [r, i], scalarType(lane));
-      decline(
-        e,
-        '`At` of a dictionary at an index that is not a constant key'
-      );
+      decline(e, '`At` of a dictionary at an index that is not a constant key');
     }
     const k = elementIndex(t.fields!.length, cx.constant(i));
     if (k === undefined)

@@ -1,13 +1,27 @@
 import { assertAssignable } from '../engine-declarations.js';
-import { isTypeCompatibilityError, typeCompatibilityErrorValue } from '../boxed-expression/type-compatibility-error.js';
-import { callbackArityError, type CallbackSupply } from '../boxed-expression/callback-arity.js';
+import {
+  isTypeCompatibilityError,
+  typeCompatibilityErrorValue,
+} from '../boxed-expression/type-compatibility-error.js';
+import {
+  callbackArityError,
+  type CallbackSupply,
+} from '../boxed-expression/callback-arity.js';
 import { functionResult } from '../../common/type/utils.js';
 import { parseType } from '../../common/type/parse.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
 import { selectionUnchanged } from '../boxed-expression/selection-versions.js';
-import type { IComputeEngine as ComputeEngine, Expression } from '../global-types.js';
+import type {
+  IComputeEngine as ComputeEngine,
+  Expression,
+} from '../global-types.js';
 import { isValueDef } from '../boxed-expression/definition-guards.js';
-import { isAbsentValue, isFunction, isNumber, isSymbol } from '../boxed-expression/type-guards.js';
+import {
+  isAbsentValue,
+  isFunction,
+  isNumber,
+  isSymbol,
+} from '../boxed-expression/type-guards.js';
 import { isWalkableFiniteCollection } from '../collection-utils.js';
 import { spanPositions } from './index-span.js';
 import type { OperandSteps } from './operand-steps.js';
@@ -43,14 +57,26 @@ type Selection = {
 
 export function isMultiPosition(p: Expression): boolean {
   if (isNumber(p)) return false;
-  if (isFunction(p, 'List') || isFunction(p, 'Range') || isFunction(p, '_IndexSpan')) return true;
-  return p.type.matches('function | set | list') || (p.isIndexedCollection && !p.type.matches('string | character'));
+  if (
+    isFunction(p, 'List') ||
+    isFunction(p, 'Range') ||
+    isFunction(p, '_IndexSpan')
+  )
+    return true;
+  return (
+    p.type.matches('function | set | list') ||
+    (p.isIndexedCollection && !p.type.matches('string | character'))
+  );
 }
 
 /** As in At, an empty index or one containing only absences is a gather. */
 export function isBooleanMask(entries: readonly Expression[]): boolean {
-  const boolean = (m: Expression) => isSymbol(m, 'True') || isSymbol(m, 'False');
-  return entries.some(boolean) && entries.every((m) => boolean(m) || isAbsentValue(m));
+  const boolean = (m: Expression) =>
+    isSymbol(m, 'True') || isSymbol(m, 'False');
+  return (
+    entries.some(boolean) &&
+    entries.every((m) => boolean(m) || isAbsentValue(m))
+  );
 }
 
 function finiteEntries(x: Expression): Expression[] | undefined {
@@ -70,20 +96,25 @@ function refusal(ce: ComputeEngine, reason: string): Expression {
 /** Resolve the shape before evaluating the RHS. Each row owns its own
  * relative positions and set of visited destinations, including ragged rows. */
 function* capture(
-  source: Expression, positions: readonly Expression[], depth: number,
+  source: Expression,
+  positions: readonly Expression[],
+  depth: number,
   gathers: Map<number, Expression[]>
 ): OperandSteps<Selection | Expression> {
   const ce = source.engine;
   if (depth === positions.length) return { original: source, retained: false };
-  if (!isFunction(source, 'List')) return refusal(ce, 'A selection write requires a list or matrix');
+  if (!isFunction(source, 'List'))
+    return refusal(ce, 'A selection write requires a list or matrix');
   const n = source.nops;
   const selector = positions[depth];
-  if (selector.type.matches('expression<By>')) return refusal(ce, 'An ordering is read-only');
+  if (selector.type.matches('expression<By>'))
+    return refusal(ce, 'An ordering is read-only');
   let keys: number[] = [];
   if (isNumber(selector)) keys.push(selector.re);
   else if (isFunction(selector, '_IndexSpan')) {
     const span = spanPositions(selector, n);
-    if (!Array.isArray(span)) return span ?? refusal(ce, 'The span must have integer bounds');
+    if (!Array.isArray(span))
+      return span ?? refusal(ce, 'The span must have integer bounds');
     keys = span;
   } else if (selector.type.matches('function | set')) {
     const membership = selector.type.matches('set');
@@ -94,11 +125,16 @@ function* capture(
         : ce.function('Apply', [selector, item]);
       if (!keep.isValid) return keep;
       if (isSymbol(keep, 'True')) keys.push(i + 1);
-      else if (!isSymbol(keep, 'False')) return ce.typeError('boolean', keep.type, keep);
+      else if (!isSymbol(keep, 'False'))
+        return ce.typeError('boolean', keep.type, keep);
     }
   } else {
     const entries = gathers.get(depth) ?? finiteEntries(selector);
-    if (!entries) return refusal(ce, 'Use a finite list of integer positions or a boolean mask');
+    if (!entries)
+      return refusal(
+        ce,
+        'Use a finite list of integer positions or a boolean mask'
+      );
     gathers.set(depth, entries);
     if (isBooleanMask(entries)) {
       for (let i = 0; i < Math.min(entries.length, n); i++)
@@ -114,9 +150,18 @@ function* capture(
   for (const key of keys) {
     const index = key < 0 ? n + key : key - 1;
     if (!Number.isSafeInteger(index) || index < 0 || index >= n)
-      return refusal(ce, 'Position ' + key + ' is outside a list of length ' + n);
-    if (children.has(index)) return refusal(ce, 'Position ' + (index + 1) + ' was selected twice');
-    const child = yield* capture(source.ops[index], positions, depth + 1, gathers);
+      return refusal(
+        ce,
+        'Position ' + key + ' is outside a list of length ' + n
+      );
+    if (children.has(index))
+      return refusal(ce, 'Position ' + (index + 1) + ' was selected twice');
+    const child = yield* capture(
+      source.ops[index],
+      positions,
+      depth + 1,
+      gathers
+    );
     if (!('original' in child)) return child;
     children.set(index, child);
   }
@@ -126,13 +171,22 @@ function* capture(
 /** Build private copies only. No selected cell becomes visible until the
  * ordinary assignment commits the single result. */
 function* replace(
-  selection: Selection, value: Expression, broadcast: boolean, add: boolean,
-  contributions?: Contribution[], path: number[] = []
+  selection: Selection,
+  value: Expression,
+  broadcast: boolean,
+  add: boolean,
+  contributions?: Contribution[],
+  path: number[] = []
 ): OperandSteps<Expression> {
   const { original, children, retained } = selection;
   const ce = original.engine;
-  if (!children && !broadcast && value.isIndexedCollection && !value.type.matches('string') &&
-      !original.isIndexedCollection)
+  if (
+    !children &&
+    !broadcast &&
+    value.isIndexedCollection &&
+    !value.type.matches('string') &&
+    !original.isIndexedCollection
+  )
     return refusal(ce, 'The replacement has too many dimensions');
   if (!children && contributions) {
     // Check the scalar operation as well as the shape before emitting
@@ -147,15 +201,28 @@ function* replace(
   if (!isFunction(original, 'List')) return refusal(ce, 'Expected a list');
   let entries: Expression[] | undefined;
   if (retained && !broadcast) {
-    entries = value.isIndexedCollection && !value.type.matches('string') ? finiteEntries(value) : undefined;
+    entries =
+      value.isIndexedCollection && !value.type.matches('string')
+        ? finiteEntries(value)
+        : undefined;
     if (entries?.length !== children.size)
-      return refusal(ce, 'The replacement must have ' + children.size + ' elements at this level');
+      return refusal(
+        ce,
+        'The replacement must have ' + children.size + ' elements at this level'
+      );
   }
   const result = [...original.ops];
   let i = 0;
   for (const [key, child] of children) {
     path.push(key + 1);
-    const v = yield* replace(child, entries ? entries[i++] : value, broadcast, add, contributions, path);
+    const v = yield* replace(
+      child,
+      entries ? entries[i++] : value,
+      broadcast,
+      add,
+      contributions,
+      path
+    );
     path.pop();
     if (!v.isValid) return v;
     result[key] = v;
@@ -164,13 +231,21 @@ function* replace(
 }
 
 export function* selectionWrite(
-  source: Expression, positions: readonly Expression[], value: Expression,
-  add = false, root?: Expression, parallel = false
+  source: Expression,
+  positions: readonly Expression[],
+  value: Expression,
+  add = false,
+  root?: Expression,
+  parallel = false
 ): OperandSteps<Expression> {
   const ce = source.engine;
-  const binding = root && isSymbol(root) ? ce.lookupDefinition(root.symbol) : undefined;
+  const binding =
+    root && isSymbol(root) ? ce.lookupDefinition(root.symbol) : undefined;
   const def = isValueDef(binding) ? binding.value : undefined;
-  const unchanged = def && !parallel ? selectionUnchanged(def, ce.context.lexicalScope) : undefined;
+  const unchanged =
+    def && !parallel
+      ? selectionUnchanged(def, ce.context.lexicalScope)
+      : undefined;
   const indices: Expression[] = [];
   for (const p of positions) {
     const index = root ? yield p : p;
@@ -186,9 +261,16 @@ export function* selectionWrite(
   if (!('original' in selected)) return selected;
   const replacement = root ? yield value : value;
   if (!replacement.isValid) return replacement;
-  const broadcast = !replacement.isCollection || replacement.type.matches('string | character');
+  const broadcast =
+    !replacement.isCollection || replacement.type.matches('string | character');
   const contributions: Contribution[] | undefined = parallel ? [] : undefined;
-  const result = yield* replace(selected, replacement, broadcast, add, contributions);
+  const result = yield* replace(
+    selected,
+    replacement,
+    broadcast,
+    add,
+    contributions
+  );
   if (!result.isValid) return result;
   if (contributions && root && isSymbol(root)) {
     // A valid addition may still violate the accumulator's declared type.
@@ -196,13 +278,17 @@ export function* selectionWrite(
     try {
       assertAssignable(ce, root.symbol, result);
     } catch (e) {
-      if (isTypeCompatibilityError(e)) return typeCompatibilityErrorValue(ce, e);
+      if (isTypeCompatibilityError(e))
+        return typeCompatibilityErrorValue(ce, e);
       throw e;
     }
     // Position and shape validation is complete. Delegate each contribution
     // to scalar AddTo, which owns the reduction, never rebind the snapshot.
     for (const entry of contributions) {
-      const target = ce._fn('At', [root, ...entry.path.map((k) => ce.number(k))]);
+      const target = ce._fn('At', [
+        root,
+        ...entry.path.map((k) => ce.number(k)),
+      ]);
       const update = yield ce._fn('AddTo', [target, entry.value]);
       if (!update.isValid) return update;
     }

@@ -247,9 +247,12 @@ The verbatim form always works: the name wrapped in backquote characters, "let \
 
 The spacing rule is what lets line breaks alone separate statements: the parser decides where an expression ends from the spacing, so a program without semicolons still parses exactly one way. The same abutment idea splits postfix from prefix \`!\`: \`x!\` (abutting) is Factorial, while \`x !y\` ends the expression \`x\` and starts the prefix Not \`!y\`.`,
 
-  'infinite-span': 'Use `drop` for a suffix of an infinite sequence or write a bounded prefix such as `xs[..10]`.',
-  'span-in-expression': 'Only a selector can omit a bound or use a stride. Use `Range(start, end, step)` to construct a range anywhere.',
-  'invalid-span': 'Bounds are integer positions. A stride advances by a nonzero integer, for example `xs[..1 by -1]` reads the elements in reverse order.',
+  'infinite-span':
+    'Use `drop` for a suffix of an infinite sequence or write a bounded prefix such as `xs[..10]`.',
+  'span-in-expression':
+    'Only a selector can omit a bound or use a stride. Use `Range(start, end, step)` to construct a range anywhere.',
+  'invalid-span':
+    'Bounds are integer positions. A stride advances by a nonzero integer, for example `xs[..1 by -1]` reads the elements in reverse order.',
   'range-empty': `A range written with \`..\` has two literal bounds, and the first is greater than the second: \`5..1\`. The range \`a..b\` counts up from \`a\` by 1, so this one has no element: a \`for\` loop over it does not run, and a slice with it is the empty list.
 
 To count down, write the step: \`Range(5, 1, -1)\` is 5, 4, 3, 2, 1. The quick fix writes this call. The call \`Range(5, 1)\` with no step counts down too: a \`Range\` with no step counts toward its end in either direction.`,

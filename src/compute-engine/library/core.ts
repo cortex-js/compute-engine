@@ -1,4 +1,8 @@
-import { isMultiPosition, selectionWrite, selectorError } from './selection-write.js';
+import {
+  isMultiPosition,
+  selectionWrite,
+  selectorError,
+} from './selection-write.js';
 import { getUnitDimension, parseUnitDSL } from '../numerics/unit-data.js';
 import { unitSpelling } from '../numerics/unit-aliases.js';
 import {
@@ -1273,7 +1277,11 @@ function declaredTypeOfSymbol(
 const ORDERING_STAGE = parseType('expression<By>');
 function orderingStage(ce: ComputeEngine, stage: Expression): boolean {
   if (isFunction(stage, 'By') && isLibraryOperator(stage)) return true;
-  if (isFunction(stage, 'Reverse') && isLibraryOperator(stage) && stage.nops === 1)
+  if (
+    isFunction(stage, 'Reverse') &&
+    isLibraryOperator(stage) &&
+    stage.nops === 1
+  )
     return orderingStage(ce, stage.op1);
   if (!isSymbol(stage)) return false;
   const t = heldOperandType(typeHandlerContext(ce), describe(stage));
@@ -2655,24 +2663,33 @@ function pipeCompletedCall(
 
 /** A unit stage is syntax. Resolve its factors without evaluating their
  * product, which can simplify or give a bound variable a value. */
-function pipeUnit(ce: ComputeEngine, stage: Expression): Expression | undefined {
+function pipeUnit(
+  ce: ComputeEngine,
+  stage: Expression
+): Expression | undefined {
   if (isSymbol(stage)) {
     if (ce.lookupDefinition(stage.symbol) !== undefined) return undefined;
     const unit = parseUnitDSL(unitSpelling(stage.symbol, false));
-    if (!unit || (typeof unit === 'string' && !getUnitDimension(unit))) return undefined;
-    return ce.box(unit, {form: 'raw'});
+    if (!unit || (typeof unit === 'string' && !getUnitDimension(unit)))
+      return undefined;
+    return ce.box(unit, { form: 'raw' });
   }
   if (!isFunction(stage)) return undefined;
-  if (isFunction(stage, 'Power') && stage.nops === 2 && isNumber(stage.op2) &&
-      Number.isInteger(stage.op2.re) && stage.op2.im === 0) {
+  if (
+    isFunction(stage, 'Power') &&
+    stage.nops === 2 &&
+    isNumber(stage.op2) &&
+    Number.isInteger(stage.op2.re) &&
+    stage.op2.im === 0
+  ) {
     const base = pipeUnit(ce, stage.op1);
-    return base && ce._fn('Power', [base, stage.op2], {canonical: false});
+    return base && ce._fn('Power', [base, stage.op2], { canonical: false });
   }
   if (!['Multiply', 'Divide'].includes(stage.operator) || stage.nops < 2)
     return undefined;
   const factors = stage.ops.map((op) => pipeUnit(ce, op));
   if (factors.some((v) => !v)) return undefined;
-  return ce._fn(stage.operator, factors as Expression[], {canonical: false});
+  return ce._fn(stage.operator, factors as Expression[], { canonical: false });
 }
 
 /** Arithmetic on an untyped argument can infer a number even when the
@@ -2686,47 +2703,79 @@ function knownUnitlessNumber(ce: ComputeEngine, input: Expression): boolean {
   const def = binding.value;
   if (!def._blockLocal) return true;
   let scope = ce.context.lexicalScope;
-  while (scope.parent && !scope.bindings.has(input.symbol)) scope = scope.parent;
-  const statements = programVariableStatementsOf(def) ?? blockStatementsOf(scope);
-  const declaration = statements?.find(s =>
-    isFunction(s, 'Declare') && isSymbol(s.op1, input.symbol));
+  while (scope.parent && !scope.bindings.has(input.symbol))
+    scope = scope.parent;
+  const statements =
+    programVariableStatementsOf(def) ?? blockStatementsOf(scope);
+  const declaration = statements?.find(
+    (s) => isFunction(s, 'Declare') && isSymbol(s.op1, input.symbol)
+  );
   if (!declaration || !isFunction(declaration)) return false;
   const init = rawDeclaredValue(declaration.ops);
   const numeric = (x: Expression): boolean =>
-    isNumber(x) || (isFunction(x) &&
-      ['Negate', 'Add', 'Subtract', 'Multiply', 'Divide', 'Power'].includes(x.operator) &&
+    isNumber(x) ||
+    (isFunction(x) &&
+      ['Negate', 'Add', 'Subtract', 'Multiply', 'Divide', 'Power'].includes(
+        x.operator
+      ) &&
       x.ops.every(numeric));
   return init === undefined || numeric(init);
 }
 
-function unitlessPipe(ce: ComputeEngine, input: Expression, stage: Expression): Expression {
-  return ce.error(['unitless-pipe',
-    `Conversion requires a quantity. To attach a unit, write \`${input} ${sym(stage) ?? stage}\`.`]);
+function unitlessPipe(
+  ce: ComputeEngine,
+  input: Expression,
+  stage: Expression
+): Expression {
+  return ce.error([
+    'unitless-pipe',
+    `Conversion requires a quantity. To attach a unit, write \`${input} ${sym(stage) ?? stage}\`.`,
+  ]);
 }
 
 function invalidPipeBranches(stage: Expression): Expression | undefined {
-  if (!isFunction(stage, 'Tuple') && !isFunction(stage, 'Dictionary') && !isDictionaryNode(stage))
+  if (
+    !isFunction(stage, 'Tuple') &&
+    !isFunction(stage, 'Dictionary') &&
+    !isDictionaryNode(stage)
+  )
     return undefined;
   if (freeAnonymousSlots(stage).size > 0)
-    return stage.engine.error(['invalid-pipe-branch',
-      'A branch receives the whole input. Write xs => take(xs, 3) instead of take(_, 3).']);
+    return stage.engine.error([
+      'invalid-pipe-branch',
+      'A branch receives the whole input. Write xs => take(xs, 3) instead of take(_, 3).',
+    ]);
   if (!isFunction(stage, 'Tuple')) {
     const dict = stage.canonical;
-    if (isDictionaryNode(dict) && dict.values.every((v) => v.type.matches('function'))) {
+    if (
+      isDictionaryNode(dict) &&
+      dict.values.every((v) => v.type.matches('function'))
+    ) {
       const i = dict.values.findIndex((v) => pipeStageArityError(v));
-      if (i >= 0) return stage.engine.error(['invalid-pipe-branch',
-        `Branch "${dict.keys[i]}" must be a unary function.`]);
+      if (i >= 0)
+        return stage.engine.error([
+          'invalid-pipe-branch',
+          `Branch "${dict.keys[i]}" must be a unary function.`,
+        ]);
     }
     return undefined;
   }
-  if (!stage.nops) return stage.engine.error(['invalid-pipe-branch',
-    'A pipe needs at least one branch.']);
+  if (!stage.nops)
+    return stage.engine.error([
+      'invalid-pipe-branch',
+      'A pipe needs at least one branch.',
+    ]);
   for (const [i, op] of stage.ops.entries()) {
     const value = op.canonical;
     if (value.type.isUnknown) continue;
-    if (provablyDisjoint(value.type.type, 'function') || pipeStageArityError(value))
-      return stage.engine.error(['invalid-pipe-branch',
-        `Branch ${i + 1} must be a unary function. Write xs => take(xs, 3) for a call.`]);
+    if (
+      provablyDisjoint(value.type.type, 'function') ||
+      pipeStageArityError(value)
+    )
+      return stage.engine.error([
+        'invalid-pipe-branch',
+        `Branch ${i + 1} must be a unary function. Write xs => take(xs, 3) for a call.`,
+      ]);
   }
   return undefined;
 }
@@ -2736,8 +2785,12 @@ const PIPE_SET = parseType('set<any>');
 /** A stage value distinct from a function. Never lift a branch container
  * into a function by treating its free names as parameters. */
 function pipeContainerType(t: Type): boolean {
-  return t !== 'unknown' && t !== 'never' && (
-    isTupleShapedType(t) || isSubtype(t, DICTIONARY_SHAPE_TYPE) || isSubtype(t, PIPE_SET)
+  return (
+    t !== 'unknown' &&
+    t !== 'never' &&
+    (isTupleShapedType(t) ||
+      isSubtype(t, DICTIONARY_SHAPE_TYPE) ||
+      isSubtype(t, PIPE_SET))
   );
 }
 
@@ -2754,15 +2807,20 @@ function pipeContainerResult(
     const result = (type: Type, i: number): Type => {
       const branch = st?.kind === 'tuple' ? st.elements[i] : undefined;
       const fn = branch?.structureOf?.();
-      if (fn?.kind === 'symbol' && fn.lookupByName !== false &&
-          resolvesToSystemBinding(context.engine, fn.name)) {
+      if (
+        fn?.kind === 'symbol' &&
+        fn.lookupByName !== false &&
+        resolvesToSystemBinding(context.engine, fn.name)
+      ) {
         const derived = context.derive(fn.name, [describeBoundSymbol(x)]);
         if (derived && derived !== 'unknown') return derived;
       }
       return functionResult(type) ?? 'unknown';
     };
-    return { kind: 'tuple', elements: t.elements.map(({ type }, i) =>
-      ({ type: result(type, i) })) };
+    return {
+      kind: 'tuple',
+      elements: t.elements.map(({ type }, i) => ({ type: result(type, i) })),
+    };
   }
   if (isSubtype(t, PIPE_SET)) {
     if (x === 'unknown' || x === 'any') return 'unknown';
@@ -2773,20 +2831,48 @@ function pipeContainerResult(
   }
   if (typeof t !== 'string' && t.kind === 'record') {
     const fields = Object.entries(t.elements);
-    if (fields.length && fields.every(([, type]) => isSubtype(type, 'function')))
-      return { kind: 'record', elements: Object.fromEntries(fields.map(([name, type]) =>
-        [name, functionResult(type) ?? 'unknown'])) };
+    if (
+      fields.length &&
+      fields.every(([, type]) => isSubtype(type, 'function'))
+    )
+      return {
+        kind: 'record',
+        elements: Object.fromEntries(
+          fields.map(([name, type]) => [
+            name,
+            functionResult(type) ?? 'unknown',
+          ])
+        ),
+      };
   }
-  if (typeof t !== 'string' && t.kind === 'dictionary' && isSubtype(t.values, 'function'))
-    return { kind: 'dictionary', values: functionResult(t.values) ?? 'unknown' };
+  if (
+    typeof t !== 'string' &&
+    t.kind === 'dictionary' &&
+    isSubtype(t.values, 'function')
+  )
+    return {
+      kind: 'dictionary',
+      values: functionResult(t.values) ?? 'unknown',
+    };
   if (!provablyDisjoint(t, DICTIONARY_SHAPE_TYPE) && typeof t !== 'string') {
-    const fields = t.kind === 'record' ? Object.values(t.elements) :
-      t.kind === 'dictionary' ? [t.values] : [];
+    const fields =
+      t.kind === 'record'
+        ? Object.values(t.elements)
+        : t.kind === 'dictionary'
+          ? [t.values]
+          : [];
     if (fields.some((type) => provablyDisjoint(type, 'function'))) {
       const key = input.structureOf?.();
-      if (key?.kind === 'string' && t.kind === 'record' && Object.hasOwn(t.elements, key.text))
+      if (
+        key?.kind === 'string' &&
+        t.kind === 'record' &&
+        Object.hasOwn(t.elements, key.text)
+      )
         return t.elements[key.text];
-      const lookup = context.derive('At', [describeBoundSymbol(t), describeBoundSymbol('string')]);
+      const lookup = context.derive('At', [
+        describeBoundSymbol(t),
+        describeBoundSymbol('string'),
+      ]);
       if (lookup && lookup !== 'error' && isSubtype(x, 'list'))
         return { kind: 'list', elements: lookup };
       if (isSubtype(x, 'string')) return lookup;
@@ -2798,7 +2884,10 @@ function pipeContainerResult(
 /** Execute branches as ordinary unary calls, including when their input is
  * a collection. Both evaluation drivers stop on the first propagated error. */
 function* pipeContainerSteps(
-  ce: ComputeEngine, topic: Expression, stage: Expression, literal = false
+  ce: ComputeEngine,
+  topic: Expression,
+  stage: Expression,
+  literal = false
 ): OperandSteps<Expression | undefined> {
   if (isSubtype(stage.type.type, PIPE_SET)) {
     if (topic.isIndexedCollection || isString(topic))
@@ -2806,11 +2895,18 @@ function* pipeContainerSteps(
     return yield libraryFunction(ce, 'Element', [topic, stage]);
   }
   const dict = isDictionaryNode(stage) ? stage : undefined;
-  const branches = dict?.values ?? (isFunction(stage, 'Tuple') ? stage.ops : undefined);
+  const branches =
+    dict?.values ?? (isFunction(stage, 'Tuple') ? stage.ops : undefined);
   if (!branches) return undefined;
   const functions = branches.map((branch) => branch.type.matches('function'));
-  if (branches.some((branch, i) =>
-    !functions[i] && isSymbol(branch) && !provablyDisjoint(branch.type.type, 'function')))
+  if (
+    branches.some(
+      (branch, i) =>
+        !functions[i] &&
+        isSymbol(branch) &&
+        !provablyDisjoint(branch.type.type, 'function')
+    )
+  )
     return undefined;
   if (dict && (!branches.length || functions.includes(false))) {
     if (topic.isIndexedCollection && !isString(topic)) {
@@ -2821,32 +2917,46 @@ function* pipeContainerSteps(
     return yield ce._fn('At', [dict, topic]);
   }
   if (!branches.length)
-    return ce.error(['invalid-pipe-branch', 'A pipe needs at least one branch.']);
+    return ce.error([
+      'invalid-pipe-branch',
+      'A pipe needs at least one branch.',
+    ]);
   let input = topic;
   if (input.isLazyCollection && input.isIndexedCollection) {
     const count = listingCountUpperBound(input) ?? countBeforeListing(input);
-    if (typeof count === 'number' && count <= ce.maxCollectionSize &&
-        isWalkableFiniteCollection(input)) {
+    if (
+      typeof count === 'number' &&
+      count <= ce.maxCollectionSize &&
+      isWalkableFiniteCollection(input)
+    ) {
       input = yield libraryFunction(ce, 'ListFrom', [input]);
       if (!input.isValid) return errorValue(input) ?? input;
     } else if (!isTransitivelyPure(input))
-      return ce.error(['invalid-pipe-branch',
-        'Bound and materialize the input before sharing it between branches, for example with listFrom(take(xs, 100)).']);
+      return ce.error([
+        'invalid-pipe-branch',
+        'Bound and materialize the input before sharing it between branches, for example with listFrom(take(xs, 100)).',
+      ]);
   }
   const results: Expression[] = [];
   for (const [i, provider] of branches.entries()) {
     const branch = literal ? yield provider : provider;
     if (!branch.isValid) return errorValue(branch) ?? branch;
     if (!branch.type.matches('function'))
-      return ce.error(['invalid-pipe-branch',
-        `Branch ${i + 1} must be a unary function. Write xs => take(xs, 3) for a call.`]);
+      return ce.error([
+        'invalid-pipe-branch',
+        `Branch ${i + 1} must be a unary function. Write xs => take(xs, 3) for a call.`,
+      ]);
     const arity = pipeStageArityError(branch);
     if (arity !== undefined) return arity;
     const result = yield libraryFunction(ce, 'Apply', [branch, input]);
     if (!result.isValid) return errorValue(result) ?? result;
-    results.push(dict ? ce._fn('Tuple', [ce.string(dict.keys[i]), result]) : result);
+    results.push(
+      dict ? ce._fn('Tuple', [ce.string(dict.keys[i]), result]) : result
+    );
   }
-  return dict ? libraryFunction(ce, 'Dictionary', results) : ce._fn('Tuple', results);
+  return dict
+    ? libraryFunction(ce, 'Dictionary', results)
+    : ce._fn('Tuple', results);
 }
 
 function pipeStep(
@@ -2866,12 +2976,21 @@ function pipeStep(
     const convert = (value: Expression): PipeFinalStep =>
       isNumber(value)
         ? { kind: 'value', value: unitlessPipe(ce, value, rawStage) }
-        : { kind: 'evaluate', expr: libraryFunction(ce, 'UnitConvert', [value, unit]),
-            embeddedError: true };
-    return evaluated ? convert(x) : { kind: 'evaluateTopic', topic: x, next: convert };
+        : {
+            kind: 'evaluate',
+            expr: libraryFunction(ce, 'UnitConvert', [value, unit]),
+            embeddedError: true,
+          };
+    return evaluated
+      ? convert(x)
+      : { kind: 'evaluateTopic', topic: x, next: convert };
   }
   if (orderingStage(ce, rawStage))
-    return {kind: 'evaluate', expr: sortBy(ce, x, rawStage.canonical), embeddedError: true};
+    return {
+      kind: 'evaluate',
+      expr: sortBy(ce, x, rawStage.canonical),
+      embeddedError: true,
+    };
   if (knownRuleStage(ce, rawStage))
     return {
       kind: 'evaluate',
@@ -2998,14 +3117,24 @@ function pipeStep(
   // A literal tuple always denotes branches. A dictionary does too once
   // its types establish that each field produces a function. Evaluate a
   // provider just before its branch so an error skips all later work.
-  if (isFunction(f, 'Tuple') || (isDictionaryNode(f) && f.values.length &&
-      f.values.every((v) => v.type.matches('function')))) {
+  if (
+    isFunction(f, 'Tuple') ||
+    (isDictionaryNode(f) &&
+      f.values.length &&
+      f.values.every((v) => v.type.matches('function')))
+  ) {
     const branches = (input: Expression): PipeFinalStep =>
-      !input.isValid ? { kind: 'value', value: errorValue(input) ?? input }
+      !input.isValid
+        ? { kind: 'value', value: errorValue(input) ?? input }
         : { kind: 'rewrite', steps: pipeContainerSteps(ce, input, f, true) };
-    return evaluated ? branches(x) : { kind: 'evaluateTopic', topic: x, next: branches };
+    return evaluated
+      ? branches(x)
+      : { kind: 'evaluateTopic', topic: x, next: branches };
   }
-  if (pipeContainerType(f.type.type) && freeAnonymousSlots(stageForMap).size === 0)
+  if (
+    pipeContainerType(f.type.type) &&
+    freeAnonymousSlots(stageForMap).size === 0
+  )
     return dynamic();
   if (isSymbol(f) && f.valueDefinition && !f.type.matches('function'))
     return dynamic();
@@ -3048,7 +3177,11 @@ function pipeEvaluatedStageStep(
 ): PipeFinalStep {
   if (isFunction(callee, 'Error')) return { kind: 'value', value: callee };
   if (orderingStage(ce, callee))
-    return {kind: 'evaluate', expr: sortBy(ce, x, callee), embeddedError: true};
+    return {
+      kind: 'evaluate',
+      expr: sortBy(ce, x, callee),
+      embeddedError: true,
+    };
   if (
     isRuleCall(callee) ||
     ((isFunction(callee, 'List') || isFunction(callee, 'Set')) &&
@@ -10068,7 +10201,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const unit = pipeUnit(ce, ops[1]);
         if (unit) {
           const input = ops[0].canonical;
-          if (knownUnitlessNumber(ce, input)) return unitlessPipe(ce, input, ops[1]);
+          if (knownUnitlessNumber(ce, input))
+            return unitlessPipe(ce, input, ops[1]);
           if (!input.type.matches('quantity') && !isFunction(input, 'Quantity'))
             return ce._fn('Pipe', [input, ops[1]]);
           return libraryFunction(ce, 'UnitConvert', [input, unit]);
@@ -11102,8 +11236,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           restoreCtor?.();
         }
 
-        if (symbolName && isFunction(canonRhs, 'ReplaceAt') &&
-            sym(canonRhs.op1) === symbolName) {
+        if (
+          symbolName &&
+          isFunction(canonRhs, 'ReplaceAt') &&
+          sym(canonRhs.op1) === symbolName
+        ) {
           for (const selector of canonRhs.ops.slice(1, -1)) {
             const error = selectorError(selector);
             if (error) return error;
@@ -18792,8 +18929,18 @@ function* assignSteps(
     isSymbol(op2.op1)
   ) {
     const held = op2.op1.value;
-    if (held !== undefined && !isDictionary(held) && op2.ops.slice(1, -1).some(isMultiPosition)) {
-      const result = yield* selectionWrite(held, op2.ops.slice(1, -1), op2.ops[op2.nops - 1], false, op2.op1);
+    if (
+      held !== undefined &&
+      !isDictionary(held) &&
+      op2.ops.slice(1, -1).some(isMultiPosition)
+    ) {
+      const result = yield* selectionWrite(
+        held,
+        op2.ops.slice(1, -1),
+        op2.ops[op2.nops - 1],
+        false,
+        op2.op1
+      );
       if (!result.isValid) return result;
       selectionResult = result;
     } else if (held !== undefined && isMutableArray(held))
