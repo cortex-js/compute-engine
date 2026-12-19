@@ -366,24 +366,6 @@ describe('a view that stays a list', () => {
     expect(arrays(filtered.code)).toBe(1);
   });
 
-  test('a loop over the length of another list (Dot)', () => {
-    // `Dot` reads its second list over the length of the first, after it
-    // compares the two lengths: lengths that differ throw a `RangeError`,
-    // the interpreter's `incompatible-dimensions`.
-    const ce = new ComputeEngine();
-    ce.declare('A', 'list<real>');
-    ce.declare('B', 'list<real>');
-    for (const body of [['If', ['Greater', 'x', 0], 'x', 0], 1]) {
-      const dot = compile(
-        ce.box(['Dot', 'A', ['Map', ['Function', body, 'x'], 'B']]),
-        { to: 'javascript', fallback: false } as any
-      );
-      expect(arrays(dot.code)).toBe(1);
-      expect(() => dot.run!({ A: [1, 2, 3], B: [5] })).toThrow(RangeError);
-      expect(dot.run!({ A: [1, 2], B: [5, -1] })).toBe(body === 1 ? 3 : 5);
-    }
-  });
-
   test('a reduction whose initial value or step reads the count', () => {
     // The loop over the source gives the count after it: a loop whose
     // initial value reads it keeps the list. A step that reads the count and

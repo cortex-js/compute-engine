@@ -1190,9 +1190,6 @@ line, and the programs have short lists.
 `norm(xs - ys)`, `any` and `first(filter(xs, p))` compile to one loop with no
 list. These cases do not:
 
-- **CE-3498.3** An element-wise operation in the body of a loop or as an
-  argument of `dot` is a list: `[sum(row^2) for row in A]` copies each row and
-  builds its squares, and `dot(xs - 1, 2 * ys)` builds `2 * ys`.
 - **CE-3498.4** `take`, `drop` and a slice are copies:
   `drop(xs, 1) - take(xs, n - 1)` makes three arrays where one is needed. 64
   functions in 19 programs use one of them.

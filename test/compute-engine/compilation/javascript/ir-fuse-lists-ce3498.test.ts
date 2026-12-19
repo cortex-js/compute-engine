@@ -7,6 +7,8 @@
  *   filter.
  * - CE-3498.2: a build whose body holds a loop is computed where it is
  *   read; the product of two matrices is computed only at the elements read.
+ * - CE-3498.3: an element-wise operation in the body of a loop, or of the
+ *   second operand of `Dot`, is computed at the element read.
  *
  * Each program is compared with the interpreter.
  */
@@ -244,3 +246,83 @@ function checkFunction(
   const count = (s: string) => code!.split(s).length - 1;
   return [count('new Array(') + count('= [];'), count('_SYS.tick(')];
 }
+
+describe('CE-3498.3: an element-wise operation in the body of a loop', () => {
+  const rows: Value[][] = [
+    [[[1, 2], [3, 4]]],
+    [[[1.5, -2, 0.25]]],
+    [[[2], [-3], [0.5]]],
+  ];
+  test.each([
+    ['[sum(row^2) for row in A]', 'matrix<real>'],
+    ['[sum(row^2) for row in A]', 'list<list<real>>'],
+    ['[max(abs(row - 1)) for row in A]', 'matrix<real>'],
+    ['[sum(2 * row + 1) for row in A]', 'list<list<real>>'],
+  ])('%s of a %s makes the result only', (body, type) =>
+    expect(
+      checkFunction(`function f(A: ${type}) { ${body} }`, [type], rows)
+    ).toEqual([1, 2])
+  );
+
+  test('rows of two lengths', () =>
+    expect(
+      checkFunction(
+        'function f(A: list<list<real>>) { [sum(row^2) for row in A] }',
+        ['list<list<real>>'],
+        [[[[1, 2, 3], [4]]], [[[0.5], [1, 2]]]]
+      )
+    ).toEqual([1, 2]));
+
+  const PAIRS: Inputs[] = [
+    { xs: [1, 2, 3], ys: [4, -5, 0.5] },
+    { xs: [2], ys: [3] },
+  ];
+  test.each([
+    'dot(xs - 1, 2 * ys)',
+    'dot(xs, map(y => y * y, ys))',
+    'dot(map(x => x + 1, xs), map(y => y * y, ys))',
+  ])('%s makes no list', (src) =>
+    expect(check(src, PAIRS)).toEqual([0, 1])
+  );
+
+  test('lists of two lengths are refused', () => {
+    const ce = new ComputeEngine();
+    ce.declare('xs', 'list<real>');
+    ce.declare('ys', 'list<real>');
+    const src = 'dot(xs - 1, 2 * ys)';
+    const { run } = compile(
+      ce.box(resolveLibraryNames(parseEpsil(src)[0], src, ce)),
+      { to: 'javascript', fallback: false } as any
+    );
+    expect(() => run!({ xs: [1, 2], ys: [1, 2, 3] } as any)).toThrow(
+      /incompatible-dimensions/
+    );
+  });
+
+  test('a factor of every row is computed once', () =>
+    expect(
+      checkFunction(
+        'function f(A: matrix<real>, v: list<real>) { [dot(row - 1, 2 * v) for row in A] }',
+        ['matrix<real>', 'list<real>'],
+        [[[[1, 2], [3, 4]], [5, 6]]]
+      )
+    ).toEqual([2, 3]));
+
+  test('a loop over the length of another list (Dot)', () => {
+    // `Dot` reads its second list over the length of the first, after it
+    // compares the two lengths: lengths that differ throw a `RangeError`,
+    // the interpreter's `incompatible-dimensions`.
+    const ce = new ComputeEngine();
+    ce.declare('A', 'list<real>');
+    ce.declare('B', 'list<real>');
+    for (const body of [['If', ['Greater', 'x', 0], 'x', 0], 1]) {
+      const dot = compile(
+        ce.box(['Dot', 'A', ['Map', ['Function', body, 'x'], 'B']]),
+        { to: 'javascript', fallback: false } as any
+      );
+      expect(dot.code).not.toMatch(/new Array\(|= \[\];/);
+      expect(() => dot.run!({ A: [1, 2, 3], B: [5] })).toThrow(RangeError);
+      expect(dot.run!({ A: [1, 2], B: [5, -1] })).toBe(body === 1 ? 3 : 5);
+    }
+  });
+});

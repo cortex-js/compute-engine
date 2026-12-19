@@ -1499,8 +1499,17 @@ const dce: Pass = (p, rows) => {
   return { changed, resolve: (v) => v };
 };
 
+/** The operations whose value is the length of an array that exists. */
+const ARRAY_LENGTHS = new Set([
+  'rows.count',
+  'rows.len',
+  'rows.width',
+  'rows.rowlen',
+]);
+
 /** The integer values of `p` below 2^32, which a build or a filter of that
  *  length does not refuse: a length parameter (of a list that exists), the
+ *  length of the list of a call and of a row (`ARRAY_LENGTHS`), the
  *  count of a filter, a constant, the value of a `listlen` (which refuses
  *  the others), and the least of two of them. The guard of a loop of `n`
  *  passes refuses more than 2^32 passes, where a build of `n` elements
@@ -1522,7 +1531,17 @@ function boundedLengths(p: Program): Set<V> {
       )
         bounded.add(i.out);
       if (i.k === 'region' && i.op === 'filter') bounded.add(i.outs[0]);
-      if (i.k === 'op' && i.op === 'listlen') bounded.add(i.out);
+      if (i.k === 'op' && (i.op === 'listlen' || ARRAY_LENGTHS.has(i.op)))
+        bounded.add(i.out);
+      // A call with a list result: its length, then the list.
+      if (
+        i.k === 'call' &&
+        i.outs.length === 2 &&
+        p.types[i.outs[1]].shape.some(
+          (n) => typeof n !== 'number' && n.v === i.outs[0]
+        )
+      )
+        bounded.add(i.outs[0]);
       if (
         i.k === 'op' &&
         i.op === 'min.int' &&
@@ -2195,11 +2214,23 @@ const forward = (
       (typeof a === 'number' && typeof b === 'number' && a <= b)
     );
   };
+  /** The lengths `m` and `n` are equal where the loop `x` runs: one of its
+   *  initial values is the check that compares them (`Dot`). */
+  const agreed = (x: Instr & { k: 'loop' }, m: V, n: V): boolean =>
+    x.init.some((v) => {
+      const d = def.get(v);
+      return (
+        d?.k === 'op' &&
+        d.op === 'rows.agree' &&
+        d.args.includes(m) &&
+        d.args.includes(n)
+      );
+    });
   // Whether the read `i`, inside the instructions `between` from the region
   // of its build of `n` elements, computes each element at most once per
   // run of the build, at an index below `n`: a loop from 0 to `m - 1`, or a
   // build or a filter of `m` elements, with `m` at most `n` (`Dot` reads its
-  // second list over the length of the first).
+  // second list over the length of the first, which its check compares).
   const reads = (i: Instr & { k: 'op' }, between: Instr[], n: V): boolean => {
     const loops = between.filter((x) => x.k !== 'if');
     if (i.op === 'at') {
@@ -2246,7 +2277,7 @@ const forward = (
       ((last?.k === 'op' &&
         last.op === 'sub.int' &&
         constants.get(last.args[1]) === 1 &&
-        atMost(last.args[0], n)) ||
+        (atMost(last.args[0], n) || agreed(x, last.args[0], n))) ||
         (typeof hi === 'number' && typeof top === 'number' && hi < top))
     );
   };
