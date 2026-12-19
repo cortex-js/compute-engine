@@ -1143,9 +1143,11 @@ was written), and 0 changed values.
 
 ### CE-3496. Function arguments of user functions: the cases that still decline
 
-**Status:** ready; capability, L. Approved 2026-12-18. A plan document comes
-first: the limits below are those of `docs/COMPILATION-MODEL.md`, "Function
-values". **Witness:** corpus; in the benchmark of the Epsil application
+**Status:** waits for user (design); capability, L. Plan:
+`docs/plans/2026-12-18-ce3496-function-arguments.md`, whose measurements correct
+the counts below: most functions with the message of CE-3496.1 have a local
+helper, not an annotated parameter. The limits below are those of
+`docs/COMPILATION-MODEL.md`, "Function values". **Witness:** corpus; in the benchmark of the Epsil application
 programs (`benchmarks/epsil-applications.mts`, at
 `b66b44a9bf859ddae4e99db651f243f1de2765a9`), 40 of 733 functions, with 10.1% of
 the interpreter time, decline because a function is passed as a value.
