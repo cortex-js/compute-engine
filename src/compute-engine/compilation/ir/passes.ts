@@ -36,8 +36,10 @@
  *   body computes is computed once, before the loop (`invariants` below);
  *   so is a pure one of the body of an integrand, a numeric derivative or a
  *   comparison of a sort (`CALLBACK_REGIONS`).
- * - `forward`: a pure build or filter that one instruction reads is read
- *   where it is, with no list. GLSL runs the statically bounded cases
+ * - `matrixRows`: rows of one length that only reads of a row or of an
+ *   element read are a build of rank 2, which `forward` reads.
+ * - `forward`: a build or filter with no effect and no failure that one
+ *   instruction reads is read where it is, with no list. GLSL runs the statically bounded cases
  *   before scalarization.
  * - `fuseLoops`: independent scalar reductions with the same bounds use
  *   one loop, so CSE can share their work at each index.
@@ -185,6 +187,8 @@ export function runPasses(
   const has = (test: (i: Instr) => boolean) =>
     p.functions.some((f) => f.body.body.some((i) => some(i, test)));
   const gatherMaps = options.forward && has(isGather);
+  const rowsBuilt =
+    options.forward && has((i) => i.k === 'region' && i.op === 'rows.build');
   if (
     options.staticForward &&
     has(
@@ -251,6 +255,7 @@ export function runPasses(
             options.idleInfiniteIntegrals === true
           )
         ) || changed;
+    if (rowsBuilt) changed = run('matrix rows', matrixRows) || changed;
     if (options.forward)
       changed =
         run('forward', (q, r) => forward(q, r, undefined, budget)) || changed;
@@ -1234,7 +1239,8 @@ function guard(p: Program, x: Instr, passes: V): Instr {
  *   pass if it fails before the loop;
  * - out of a loop that can run no pass, a build with a pure body over the
  *   elements of a list that exists, and with `listLoops` a loop over them:
- *   each runs once, no longer than the list took to make;
+ *   each runs once, no longer than the list took to make (not where it
+ *   reads rows that a check of lengths proves to exist, `checkedRows()`);
  * - out of a loop that can run no pass (not a `Loop`, at the same place as
  *   the one that can fail), a check of lengths (`lengthCheck()`), under the
  *   guard that the loop runs a pass (`guard()`): the pure sum or build that
@@ -1316,6 +1322,30 @@ const invariants = (
       integer(hi.args[1]) === 1
     );
   };
+  /** `x` reads a row of a list of lists, and its length or its initial
+   *  value reads a check of lengths. Where the loop around it runs no pass,
+   *  the check compares nothing (`guard()`), so the row may not exist: an
+   *  element past the end of a list is a value, one of a missing row is an
+   *  error. */
+  const checkedRows = (x: Instr): boolean => {
+    const checked = (v: V): boolean => {
+      const d = defs.get(v);
+      return (
+        zeros.has(v) ||
+        (d?.k === 'op' &&
+          (d.op === 'add.int' || d.op === 'sub.int') &&
+          d.args.some(checked))
+      );
+    };
+    return (
+      argsOf(x).some(checked) &&
+      some(
+        x,
+        (y) =>
+          y.k === 'op' && y.op === 'elem' && p.types[y.out].shape.length > 0
+      )
+    );
+  };
   let changed = false;
   /** The instructions that move out of `body`, the body of `loop`. */
   const moveOut = (loop: Instr, body: Region, pureOnly = false): Instr[] => {
@@ -1369,7 +1399,11 @@ const invariants = (
         ((e === 'pure' && !risky) ||
           (!pureOnly &&
             failing &&
-            (runs || (overList(x) && !risky && regionsOf(x).every(pure)))));
+            (runs ||
+              (overList(x) &&
+                !risky &&
+                regionsOf(x).every(pure) &&
+                !checkedRows(x)))));
       if (ok) moved.push(x);
       else if (
         !pureOnly &&
@@ -1504,6 +1538,12 @@ function boundedLengths(p: Program): Set<V> {
         if (bounded.has(a) && zeros.has(b)) bounded.add(i.out);
       }
       regionsOf(i).forEach(walk);
+      // Each arm gives a length (that of a row, or 0 for no row).
+      if (i.k === 'if')
+        i.outs.forEach((o, k) => {
+          if (bounded.has(i.then.yields[k]) && bounded.has(i.else.yields[k]))
+            bounded.add(o);
+        });
     });
   for (const f of p.functions) {
     f.lengthOf.forEach((l, k) => l && bounded.add(f.body.params[k]));
@@ -1512,27 +1552,66 @@ function boundedLengths(p: Program): Set<V> {
   return bounded;
 }
 
-/** A `build` whose body `forward` copies: one index and one element, and a
- *  body of pure operations, conditionals and calls (no loop or region,
- *  which `copyBody()` does not copy). */
-const forwardable = (
+/** Whether an instruction has no effect and cannot fail, so that it can be
+ *  evaluated at another place: a pure one, and a loop, a build or a filter
+ *  of such instructions whose count is known to be below 2^32
+ *  (`bounded`, `boundedLengths()`), which its guard accepts. A `Loop`
+ *  (`passes`) counts its passes, and a loop of the pool keeps its place. */
+function totality(
+  p: Program,
   fx: ReturnType<typeof effects>,
+  bounded: ReadonlySet<V>,
+  def: ReadonlyMap<V, Instr> = useIndex(p).def
+): (i: Instr) => boolean {
+  const constant = (v: V) => {
+    const d = def.get(v);
+    return d?.k === 'const' ? d.value.value : undefined;
+  };
+  const counted = (i: Instr & { k: 'loop' }): boolean => {
+    const lo = constant(i.lo);
+    const hi = constant(i.hi);
+    const last = def.get(i.hi);
+    return (
+      !i.passes &&
+      !i.parallel &&
+      i.window === undefined &&
+      typeof lo === 'number' &&
+      lo >= 0 &&
+      ((typeof hi === 'number' && hi < 2 ** 32) ||
+        (last?.k === 'op' &&
+          last.op === 'sub.int' &&
+          constant(last.args[1]) === 1 &&
+          bounded.has(last.args[0])))
+    );
+  };
+  const total = (i: Instr): boolean =>
+    fx.of(i) === 'pure' ||
+    ((i.k === 'if' ||
+      (i.k === 'loop' && counted(i)) ||
+      (i.k === 'region' &&
+        (i.op === 'build' || i.op === 'filter') &&
+        bounded.has(i.args[0]))) &&
+      regionsOf(i).every((r) => r.body.every(total)));
+  return total;
+}
+
+/** A `build` whose body `forward` copies: one index and one element, and a
+ *  body of instructions that have no effect and cannot fail (`total`,
+ *  `totality()`), which `copyBody()` copies. */
+const forwardable = (
+  total: (i: Instr) => boolean,
   i: Instr
 ): i is Instr & { k: 'region' } => {
   if (i.k !== 'region' || i.op !== 'build' || i.outs.length !== 1) return false;
   const [r] = i.regions;
-  const flat = (x: Instr): boolean =>
-    x.k === 'op' ||
-    x.k === 'const' ||
-    x.k === 'list' ||
-    x.k === 'numbers' ||
-    x.k === 'call' ||
-    (x.k === 'if' && regionsOf(x).every((y) => y.body.every(flat)));
+  const copied = (x: Instr): boolean =>
+    (x.k !== 'region' || x.op === 'build' || x.op === 'filter') &&
+    regionsOf(x).every((y) => y.body.every(copied));
   return (
     i.regions.length === 1 &&
     r.params.length === 1 &&
     r.yields.length === 1 &&
-    r.body.every((x) => flat(x) && fx.of(x) === 'pure')
+    r.body.every((x) => copied(x) && total(x))
   );
 };
 
@@ -1550,15 +1629,16 @@ const isGather = (i: Instr): i is Instr & { k: 'region' } =>
  *  available for the next operation in a chain of binary operations. */
 const fuseGatherMaps: Pass = (p, rows) => {
   const fx = effects(p, rows);
-  const { uses } = useIndex(p);
+  const { uses, def } = useIndex(p);
   const bounded = boundedLengths(p);
+  const total = totality(p, fx, bounded, def);
   const replacements = new Map<Instr, Instr[]>();
   const walk = (r: Region) => {
     type Build = Instr & { k: 'region' };
     const available = new Map<V, { site: Instr; build: Build }>();
     for (const i of r.body) {
       regionsOf(i).forEach(walk);
-      if (isGather(i) && forwardable(fx, i)) {
+      if (isGather(i) && forwardable(total, i)) {
         // Only the length guard can fail. Keep an unproved guard after
         // all earlier guards and before any later failure or effect.
         if (!bounded.has(i.args[0])) available.clear();
@@ -1613,24 +1693,30 @@ function copyBody(p: Program, r: Region, k: V): { body: Instr[]; y: V } {
   return copyFlat(p, r, new Map([[r.params[0], k]]));
 }
 
-/** Copy a region without loops or nested builds, retaining its renaming
+/** Copy a region, with its loops and nested builds, retaining its renaming
  *  so a later copy can use the same outer values. */
 function copyFlat(p: Program, r: Region, m: Map<V, V>) {
   const v = (x: V) => m.get(x) ?? x;
   const out = (x: V) => m.set(x, fresh(p, mapLengths(p.types[x], v))).get(x)!;
-  const copy = (q: Region): Region => ({
-    params: [],
+  // The values of the nested regions first: a length that the type of a
+  // result names can only be a value around the instruction or another of
+  // its results (the count of a filter), which come in order.
+  const copy = (q: Region, params: V[]): Region => ({
+    params,
     body: q.body.map((x) => {
       const c = { ...x };
       mapDirectArgs(c, v);
-      if (c.k === 'if') [c.then, c.else] = [copy(c.then), copy(c.else)];
+      if (c.k === 'if') [c.then, c.else] = [copy(c.then, []), copy(c.else, [])];
+      if (c.k === 'loop') c.body = copy(c.body, c.body.params.map(out));
+      if (c.k === 'region')
+        c.regions = c.regions.map((y) => copy(y, y.params.map(out)));
       if ('outs' in c) c.outs = c.outs.map(out);
       else c.out = out(c.out);
       return c;
     }),
     yields: q.yields.map(v),
   });
-  const { body, yields } = copy(r);
+  const { body, yields } = copy(r, []);
   return { body, y: yields[0] };
 }
 
@@ -1642,6 +1728,7 @@ function copyFlat(p: Program, r: Region, m: Map<V, V>) {
 function forwardViews(
   p: Program,
   fx: ReturnType<typeof effects>,
+  total: (i: Instr) => boolean,
   index: ReturnType<typeof siteIndex>,
   budget: { left: number }
 ): ReturnType<Pass> {
@@ -1684,7 +1771,7 @@ function forwardViews(
     const consumer = between(reads[0], site)[0];
     if (
       !consumer ||
-      !forwardable(fx, consumer) ||
+      !forwardable(total, consumer) ||
       !usesLength(consumer.args[0], length)
     )
       continue;
@@ -1725,7 +1812,7 @@ function forwardViews(
     const g = helpers.get(call.fn)!;
     const build = g.body.at(-1);
     if (
-      !build || !forwardable(fx, build) || build.outs[0] !== g.yields[0] ||
+      !build || !forwardable(total, build) || build.outs[0] !== g.yields[0] ||
       !sameLane(p, list, build.outs[0]) ||
       g.params.some(
         (a, j) => p.types[a].shape.length > 0 && !sameLane(p, a, call.args[j])
@@ -2096,6 +2183,7 @@ const forward = (
   const bounded = boundedLengths(p);
   const index = siteIndex(p);
   const { constants, def, sites, only, between } = index;
+  const total = totality(p, fx, bounded, def);
   /** The value `m` is at most `n`: `n`, the least of values one of which
    *  is `n`, or a constant at most the constant `n`. */
   const atMost = (m: V, n: V): boolean => {
@@ -2280,7 +2368,7 @@ const forward = (
       )
         scalar.set(read.i, i);
     }
-    if (!forwardable(fx, i)) continue;
+    if (!forwardable(total, i)) continue;
     if (staticOnly && !bounded.has(i.args[0])) continue;
     const readers = only(i.outs[0]) ?? [];
     const [read] = readers;
@@ -2312,7 +2400,7 @@ const forward = (
   for (const [x, hi] of lasts) x.hi = hi;
   if (plan.size === 0 && scalar.size === 0)
     return budget && budget.left > 0 && p.functions.length > 1
-      ? forwardViews(p, fx, index, budget)
+      ? forwardViews(p, fx, total, index, budget)
       : { changed: false, resolve: (v) => v };
   const done = new Set<Instr>();
   return rewrite(p, (i, { subst }) => {
@@ -2357,6 +2445,73 @@ function guardFor(p: Program, n: V, out: Instr[]): V {
   return g;
 }
 
+/** The index from 0 of `k`, an index from 1 or from the end when negative
+ *  (the constant `c`, when it is one), in a list of the length `n`, and
+ *  whether it is in range, appended to `code`: `undefined` for a constant
+ *  that is in range of no list. */
+function indexIn(
+  p: Program,
+  n: V,
+  k: V,
+  c: Constant | undefined,
+  code: Instr[]
+): { j: V; ok: V } | undefined {
+  const op = (o: string, args: V[], lane: 'boolean' | 'integer'): V => {
+    const v = fresh(p, scalarType(lane));
+    code.push({ k: 'op', out: v, op: o, args });
+    return v;
+  };
+  if (c !== undefined) {
+    if (typeof c !== 'number' || !Number.isInteger(c) || c === 0)
+      return undefined;
+    if (c > 0) {
+      const j = integer(p, c - 1, code);
+      return { j, ok: op('lt', [j, n], 'boolean') };
+    }
+    const j = op('sub.int', [n, integer(p, -c, code)], 'integer');
+    return { j, ok: op('le', [integer(p, 0, code), j], 'boolean') };
+  }
+  // A real index is read where it is an integer (`At(L, 1.5)` is NaN).
+  let whole: V | undefined;
+  let m = k;
+  if (p.types[k].lane !== 'integer') {
+    m = op('floor', [k], 'integer');
+    whole = op('eq', [k, m], 'boolean');
+  }
+  const zero = integer(p, 0, code);
+  const one = integer(p, 1, code);
+  const positive = op('lt', [zero, m], 'boolean');
+  const [down, back] = [
+    fresh(p, scalarType('integer')),
+    fresh(p, scalarType('integer')),
+  ];
+  const j = fresh(p, scalarType('integer'));
+  code.push({
+    k: 'if',
+    outs: [j],
+    cond: positive,
+    then: {
+      params: [],
+      body: [{ k: 'op', out: down, op: 'sub.int', args: [m, one] }],
+      yields: [down],
+    },
+    else: {
+      params: [],
+      body: [{ k: 'op', out: back, op: 'add.int', args: [n, m] }],
+      yields: [back],
+    },
+  });
+  const within = op(
+    'and',
+    [op('le', [zero, j], 'boolean'), op('lt', [j, n], 'boolean')],
+    'boolean'
+  );
+  return {
+    j,
+    ok: whole === undefined ? within : op('and', [whole, within], 'boolean'),
+  };
+}
+
 /** The instructions that give `out` the value of `At` of a list of reals of
  *  the length `n` at the index `k` (the constant `c`, when it is one):
  *  `element(j)` at its index from 0 `j` where it is in range, and NaN
@@ -2370,76 +2525,171 @@ function atElement(
   element: (j: V) => { body: Instr[]; y: V }
 ): Instr[] {
   const code: Instr[] = [];
-  const op = (o: string, args: V[], lane: 'boolean' | 'integer'): V => {
-    const v = fresh(p, scalarType(lane));
-    code.push({ k: 'op', out: v, op: o, args });
-    return v;
-  };
   const nan = (v: V): Instr => ({
     k: 'const',
     out: v,
     value: { lane: 'real', value: NaN },
   });
-  let j: V;
-  let ok: V;
-  if (c !== undefined) {
-    if (typeof c !== 'number' || !Number.isInteger(c) || c === 0)
-      return [nan(out)];
-    if (c > 0) {
-      j = integer(p, c - 1, code);
-      ok = op('lt', [j, n], 'boolean');
-    } else {
-      j = op('sub.int', [n, integer(p, -c, code)], 'integer');
-      ok = op('le', [integer(p, 0, code), j], 'boolean');
-    }
-  } else {
-    // A real index is read where it is an integer (`At(L, 1.5)` is NaN).
-    let whole: V | undefined;
-    let m = k;
-    if (p.types[k].lane !== 'integer') {
-      m = op('floor', [k], 'integer');
-      whole = op('eq', [k, m], 'boolean');
-    }
-    const zero = integer(p, 0, code);
-    const one = integer(p, 1, code);
-    const positive = op('lt', [zero, m], 'boolean');
-    const [down, back] = [
-      fresh(p, scalarType('integer')),
-      fresh(p, scalarType('integer')),
-    ];
-    j = fresh(p, scalarType('integer'));
-    code.push({
-      k: 'if',
-      outs: [j],
-      cond: positive,
-      then: {
-        params: [],
-        body: [{ k: 'op', out: down, op: 'sub.int', args: [m, one] }],
-        yields: [down],
-      },
-      else: {
-        params: [],
-        body: [{ k: 'op', out: back, op: 'add.int', args: [n, m] }],
-        yields: [back],
-      },
-    });
-    const within = op(
-      'and',
-      [op('le', [zero, j], 'boolean'), op('lt', [j, n], 'boolean')],
-      'boolean'
-    );
-    ok = whole === undefined ? within : op('and', [whole, within], 'boolean');
-  }
-  const { body, y } = element(j);
+  const read = indexIn(p, n, k, c, code);
+  if (read === undefined) return [nan(out)];
+  const { body, y } = element(read.j);
   const none = fresh(p, scalarType('real'));
   code.push({
     k: 'if',
     outs: [out],
-    cond: ok,
+    cond: read.ok,
     then: { params: [], body, yields: [y] },
     else: { params: [], body: [nan(none)], yields: [none] },
   });
   return code;
+}
+
+/** The operations that read a value of the lane `rows` by its number of
+ *  rows, a length of a row or an element. */
+const ROW_READS = new Set([
+  'rows.count',
+  'rows.len',
+  'rows.row',
+  'rows.rowlen',
+  'rows.rowlen.nan',
+  'rows.get',
+  'rows.get.int',
+]);
+
+/**
+ * A `rows.build` whose rows have one length known before it (the product of
+ * two matrices) and that only `ROW_READS` and `rows.matrix` read is a
+ * `build` of rank 2: its count, the length of a row and the index of a row
+ * are arithmetic on the two lengths, and an element is an `elem` of a row.
+ * `forward` can then compute the elements read where they are read, so that
+ * `Trace(Dot(A, B))` makes no matrix.
+ */
+const matrixRows: Pass = (p) => {
+  const { constants, def, sites, only } = siteIndex(p);
+  const replaced = new Map<Instr, () => Instr[]>();
+  // The value that replaces each read that needs no instruction.
+  const alias = new Map<V, V>();
+  for (const [g] of sites) {
+    if (g.k !== 'region' || g.op !== 'rows.build') continue;
+    const [n] = g.args;
+    const [row] = g.regions[0].yields;
+    const t = p.types[row];
+    const readers = only(g.outs[0]);
+    if (
+      readers === undefined ||
+      t.shape.length !== 1 ||
+      (t.lane !== 'real' && t.lane !== 'integer')
+    )
+      continue;
+    const w = t.shape[0];
+    // The length of a row is a value that the body does not compute.
+    if (typeof w !== 'number') {
+      const d = def.get(w.v);
+      if (
+        w.v === g.regions[0].params[0] ||
+        (d !== undefined && g.regions[0].body.some((x) => some(x, (y) => y === d)))
+      )
+        continue;
+    }
+    const shape = [{ v: n }, w];
+    if (
+      !readers.every(({ i }) =>
+        i.k === 'region'
+          ? (i.op === 'rows.matrix' || i.op === 'rows.matrix.int') &&
+            sameShape(p.types[i.outs[0]].shape, shape) &&
+            p.types[i.outs[0]].lane === t.lane
+          : i.k === 'op' &&
+            ROW_READS.has(i.op) &&
+            (!i.op.startsWith('rows.get') || p.types[i.out].lane === t.lane)
+      )
+    )
+      continue;
+    const matrix = fresh(p, { ...t, shape });
+    replaced.set(g, () => [{ ...g, op: 'build', outs: [matrix] }]);
+    for (const { i } of readers)
+      replaced.set(i, () => {
+        if (i.k !== 'op') {
+          alias.set(outsOf(i)[0], matrix);
+          return [];
+        }
+        const code: Instr[] = [];
+        const width = () => (typeof w === 'number' ? integer(p, w, code) : w.v);
+        if (i.op === 'rows.count' || i.op === 'rows.len') {
+          alias.set(i.out, i.op === 'rows.count' ? n : width());
+          return code;
+        }
+        if (i.op.startsWith('rows.get')) {
+          const r = fresh(p, elementType(p.types[matrix]));
+          return [
+            { k: 'op', out: r, op: 'elem', args: [matrix, i.args[1]] },
+            { k: 'op', out: i.out, op: 'elem', args: [r, i.args[2]] },
+          ];
+        }
+        const choose = (cond: V, yes: V, other: Literal) => {
+          const no = fresh(p, scalarType('integer'));
+          code.push({
+            k: 'if',
+            outs: [i.out],
+            cond,
+            then: { params: [], body: [], yields: [yes] },
+            else: {
+              params: [],
+              body: [{ k: 'const', out: no, value: other }],
+              yields: [no],
+            },
+          });
+          return code;
+        };
+        // The index of the row from 0, and -1 out of range.
+        if (i.op === 'rows.row') {
+          const read = indexIn(p, n, i.args[1], constants.get(i.args[1]), code);
+          if (read !== undefined)
+            return choose(read.ok, read.j, { lane: 'integer', value: -1 });
+          alias.set(i.out, integer(p, -1, code));
+          return code;
+        }
+        const within = fresh(p, scalarType('boolean'));
+        const m = width();
+        code.push({
+          k: 'op',
+          out: within,
+          op: 'le',
+          args: [integer(p, 0, code), i.args[1]],
+        });
+        return choose(within, m, {
+          lane: 'integer',
+          value: i.op === 'rows.rowlen' ? 0 : NaN,
+        });
+      });
+  }
+  if (replaced.size === 0) return { changed: false, resolve: (v) => v };
+  return rewrite(p, (i, { subst }) => {
+    const out = replaced.get(i)?.();
+    if (out === undefined) return undefined;
+    for (const [from, to] of alias) subst.set(from, to);
+    alias.clear();
+    return out;
+  });
+};
+
+/** A constant of the type `t`, for an arm whose value is not read:
+ *  `undefined` for a list and for a lane that has none. */
+function absentConstant(t: IRType): Literal | undefined {
+  if (t.shape.length > 0) return undefined;
+  switch (t.lane) {
+    case 'real':
+      return { lane: 'real', value: NaN };
+    case 'integer':
+      return { lane: 'integer', value: 0 };
+    case 'boolean':
+      return { lane: 'boolean', value: false };
+    case 'complex':
+      return { lane: 'complex', value: { re: NaN, im: NaN } };
+    case 'string':
+      return { lane: 'string', value: '' };
+    default:
+      return undefined;
+  }
 }
 
 /**
@@ -2458,7 +2708,11 @@ function atElement(
  *   that index, of a pure body that does not read the count: `Sum`, `Mean`,
  *   `Max`) is that loop over the source, whose body runs where an element
  *   is kept, and which counts them; nothing between the two reads the list
- *   or the count.
+ *   or the count;
+ * - a list that one build of the same count after it in its region reads,
+ *   at its index and nothing else at that index (`Map` of a `Filter`), is
+ *   the list of that build: the filter stores the element of the build
+ *   where an element is kept (`imageFilter()`).
  * A loop over the source has as many passes as the filter; one that stops
  * has the guard of a loop with an exit (`print-js.ts`). The length of the
  * source, where it is not known to be below 2^32, is a `listlen` where the
@@ -2472,6 +2726,7 @@ const filters = (
   const fx = effects(p, rows);
   const bounded = boundedLengths(p);
   const { uses, def, constants, readers, sites, only, between } = siteIndex(p);
+  const total = totality(p, fx, bounded, def);
   /** `x` or an instruction of its regions reads `v`, yields it, or has a
    *  value whose type names it as a length. */
   const mentions = (x: Instr, v: V): boolean =>
@@ -2494,6 +2749,108 @@ const filters = (
     out.push({ k: 'op', out: hi, op: 'sub.int', args: [m, one] });
     return { zero, one, hi };
   };
+  /** The filter `x` stores the elements of the build `b` of its count, whose
+   *  `read` reads the list of `x` at the index of `b`. The filter stays at
+   *  its place: an instruction between the two that the body of `b` reads (a
+   *  factor that `invariants` moved out of it) goes before the filter, so it
+   *  is pure and reads neither the list nor the count. */
+  const imageFilter = (
+    x: Instr & { k: 'region' },
+    region: Region,
+    b: Instr & { k: 'region' },
+    read: Instr & { k: 'op' }
+  ) => {
+    const [count, list] = x.outs;
+    const [body] = x.regions;
+    const [keep, value] = body.yields;
+    const [image] = b.regions;
+    const [from, to] = [region.body.indexOf(x), region.body.indexOf(b)];
+    if (
+      from < 0 ||
+      to < from ||
+      b.args[0] !== count ||
+      !forwardable(total, b) ||
+      read.args[1] !== image.params[0] ||
+      uses.get(image.params[0]) !== 1 ||
+      image.body.some((y) => mentions(y, count)) ||
+      image.yields.includes(count)
+    )
+      return;
+    // The instructions between the two that the body of `b` needs.
+    const needed = new Set<V>();
+    const need = (y: Instr) => {
+      argsOf(y).forEach((v) => needed.add(v));
+      outsOf(y).forEach((v) =>
+        lengthValues(p.types[v]).forEach((n) => needed.add(n))
+      );
+      regionsOf(y).forEach((r) => {
+        r.body.forEach(need);
+        r.yields.forEach((v) => needed.add(v));
+      });
+    };
+    need(b);
+    const moved: Instr[] = [];
+    for (let k = to - 1; k > from; k--) {
+      const y = region.body[k];
+      if (!outsOf(y).some((v) => needed.has(v))) continue;
+      if (
+        !fx.speculatable(y) ||
+        mentions(y, count) ||
+        mentions(y, list) ||
+        some(y, (z) => replaced.has(z) || renamed.has(z))
+      )
+        return;
+      need(y);
+      moved.unshift(y);
+    }
+    // The element is computed only where it is kept: in an arm, whose other
+    // value the filter does not store. A list or a record has no constant,
+    // so it is written in the body, where the printer makes it at its one
+    // use, the store: not for a body that repeats, branches or calls.
+    const t = p.types[image.yields[0]];
+    const none = absentConstant(t);
+    if (
+      none === undefined &&
+      !image.body.every((y) => y.k !== 'call' && regionsOf(y).length === 0)
+    )
+      return;
+    let y = image.yields[0];
+    let code = image.body;
+    if (none !== undefined) {
+      const other = fresh(p, t);
+      y = fresh(p, t);
+      code = [
+        {
+          k: 'if',
+          outs: [y],
+          cond: keep,
+          then: { params: [], body: image.body, yields: image.yields },
+          else: {
+            params: [],
+            body: [{ k: 'const', out: other, value: none }],
+            yields: [other],
+          },
+        },
+      ];
+    }
+    moved.forEach((z) => replaced.set(z, []));
+    replaced.set(b, []);
+    replaced.set(x, [
+      ...moved.map((z) => ({ ...z })),
+      {
+        ...x,
+        outs: [count, b.outs[0]],
+        regions: [
+          {
+            params: body.params,
+            body: [...body.body, ...code],
+            yields: [keep, y],
+          },
+        ],
+      },
+    ]);
+    renamed.set(read, value);
+  };
   for (const [x, site] of sites) {
     const { region } = site;
     if (x.k !== 'region' || x.op !== 'filter' || x.outs.length !== 2) continue;
@@ -2502,7 +2859,7 @@ const filters = (
       x.regions.length !== 1 ||
       body.params.length !== 1 ||
       body.yields.length !== 2 ||
-      !body.body.every((y) => fx.of(y) === 'pure')
+      !body.body.every(total)
     )
       continue;
     const [count, list] = x.outs;
@@ -2640,6 +2997,10 @@ const filters = (
     // A reduction: the loop `l` whose body reads the element at its index.
     if (lists.length !== 1 || !op(read.i, 'elem')) continue;
     const [l, ...ifs] = between(read, site);
+    if (!staticOnly && l?.k === 'region') {
+      if (ifs.every((y) => y.k === 'if')) imageFilter(x, region, l, read.i);
+      continue;
+    }
     if (
       l === undefined ||
       l.k !== 'loop' ||
@@ -2653,7 +3014,7 @@ const filters = (
       uses.get(read.i.args[1]) !== 1 ||
       constants.get(l.lo) !== 0 ||
       uses.get(l.hi) !== 1 ||
-      !l.body.body.every((y) => fx.of(y) === 'pure') ||
+      !l.body.body.every(total) ||
       l.body.body.some((y) => mentions(y, count)) ||
       // The loop gives the count: its initial values, its yields and its
       // operands other than its last index do not read it.

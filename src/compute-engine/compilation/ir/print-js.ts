@@ -227,6 +227,10 @@ const builds = (z: Ints, count: Wrap): Syntax['regions'] => {
         '}',
         `const ${c} = ${count(out)};`,
       ],
+      kept: {
+        store: (y: string) => `${out}.push(${y});`,
+        close: ['}', `const ${c} = ${count(out)};`],
+      },
     }),
     // A list of lists of run-time length (the lane `rows`): an array whose
     // element `k` is the array of the row `k`.

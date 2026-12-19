@@ -1190,15 +1190,6 @@ line, and the programs have short lists.
 `norm(xs - ys)`, `any` and `first(filter(xs, p))` compile to one loop with no
 list. These cases do not:
 
-- **CE-3498.1** A filter then a map (`[x * x for x in xs if x > 0]`) fills one
-  array with the elements kept, then a second with their images. One loop that
-  stores the image does the same. 22 functions in 13 programs have a
-  comprehension with an `if`.
-- **CE-3498.2** A build whose body holds a loop is not read where it is
-  (`forwardable()` in `compilation/ir/passes.ts` excludes it).
-  `sum(map(row => sum(row), A))` keeps the list of the sums of the rows, and
-  `trace(dot(A, B))`, `diagonal(dot(A, B))` and `dot(A, B)[i][j]` compute the
-  whole product.
 - **CE-3498.3** An element-wise operation in the body of a loop or as an
   argument of `dot` is a list: `[sum(row^2) for row in A]` copies each row and
   builds its squares, and `dot(xs - 1, 2 * ys)` builds `2 * ys`.

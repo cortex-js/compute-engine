@@ -53,6 +53,10 @@ export type RegionSpelling = (r: {
   open: string[];
   between?: (yields: string[]) => string[];
   close: (yields: string[]) => string[];
+  /** Of a filter whose body ends with the `if` that computes the element
+   *  where it is kept: the statement that stores it, in that arm, and the
+   *  lines after the body, in place of `close`. */
+  kept?: { store: (element: string) => string; close: string[] };
 };
 
 export type Syntax = {
@@ -706,6 +710,20 @@ export function printProgram(
       ? awaited(syntax.call(`${i.fn}$async`, i.args.map(use)))
       : text(i);
 
+  /** The last instruction of the body `r` of a filter, when it is the `if`
+   *  that computes the element under the condition of the filter and only
+   *  the filter reads its value (`imageFilter()` of `passes.ts`). */
+  const keptImage = (r: Region): (Instr & { k: 'if' }) | undefined => {
+    const i = r.body.at(-1);
+    return i?.k === 'if' &&
+      i.outs.length === 1 &&
+      i.cond === r.yields[0] &&
+      i.outs[0] === r.yields[1] &&
+      index.uses.get(i.outs[0]) === 1
+      ? i
+      : undefined;
+  };
+
   /** `waiting`: the asynchronous text (`wait`), at a waiting position. */
   const body = (
     r: Region,
@@ -986,6 +1004,20 @@ export function printProgram(
           ...(i.regions.length > 1 ? { closed: true } : {}),
         });
         s.open.forEach((x) => line(x));
+        const image = s.kept && keptImage(inner);
+        if (image !== undefined) {
+          const before = inner.body.slice(0, -1);
+          lines.push(...body({ ...inner, body: before }, depth + 1));
+          line(`if (${use(image.cond)}) {`, depth + 1);
+          const facts = guards(image.cond).filter((v) => !guarded.has(v));
+          facts.forEach((v) => guarded.add(v));
+          lines.push(...body(image.then, depth + 2));
+          line(s.kept!.store(use(image.then.yields[0])), depth + 2);
+          facts.forEach((v) => guarded.delete(v));
+          line('}', depth + 1);
+          s.kept!.close.forEach((x) => line(x));
+          continue;
+        }
         lines.push(...body(inner, depth + 1));
         const last = i.regions[i.regions.length - 1];
         if (last !== inner) {
