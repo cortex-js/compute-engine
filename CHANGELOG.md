@@ -65,6 +65,14 @@
 
 ### Resolved Issues
 
+- **Epsil: `epsil check` checks the result and the declarations of a
+  function in a conformance block** (CE-3527). In `type P2 is Q { function
+  q(self: Self, k: string) -> integer { k } }`, the check gave no
+  diagnostic, and the run gave an `incompatible-type` error. The check now
+  reports `k`, as it does for the same function outside a conformance block.
+  A `let` declaration in such a function whose value does not fit its
+  declared type is reported too.
+
 - **Two calls of functions whose bodies hold a decimal number are compared
   with no tolerance** (CE-3483). With `f = t ↦ 0.5t` and
   `h = t ↦ 0.5t + 0.0000000000001`, `h(3).isEqual(f(3))` gave `true`,

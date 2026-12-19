@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../src/compute-engine';
+import { checkEpsil } from '../../src/epsil/check-epsil';
 import { executeEpsil } from '../../src/epsil/execute-epsil';
 
 //
@@ -243,5 +244,86 @@ type list<T> is Firsty where T is Sized { function head(self: list<T>) -> T { se
     );
     expect(result.diagnostics).toEqual([]);
     expect(String(result.value)).toBe('["many",1.5]');
+  });
+});
+
+//
+// CE-3527: the declared result and the declarations of a member are checked
+// as those of a function outside a conformance block
+// (`declaredResultMismatches` and `nestedDeclaredTypeMismatches`).
+//
+
+/** The text at the range of each `incompatible-type` diagnostic. */
+function sites(source: string): string[] {
+  return checkEpsil(new ComputeEngine(), source)
+    .diagnostics.filter((d) => d.code === 'incompatible-type')
+    .map((d) => source.slice(d.range[0], d.range[1]));
+}
+
+const P2 = 'type P2 = object{n: integer}';
+const Q = 'protocol Q { function q(self: Self, k: string) -> integer }';
+
+describe('CE-3527: the declared result of a member of a conformance block', () => {
+  test('the witness', () => {
+    const source = `${P2}\n${Q}\ntype P2 is Q { function q(self: Self, k: string) -> integer { k } }\nP2(n: 1).q("a")`;
+    const diagnostics = checkEpsil(new ComputeEngine(), source).diagnostics;
+    expect(
+      diagnostics.map((d) => [
+        d.code,
+        source.slice(d.range[0], d.range[1]),
+        d.message[1],
+      ])
+    ).toEqual([
+      [
+        'incompatible-type',
+        'k',
+        'The value `k` of type `string` is not compatible with the declared result type `integer`',
+      ],
+    ]);
+  });
+
+  test.each([
+    // A parameter of the grounded `Self`.
+    [
+      `${P2}\nprotocol Q { function q(self: Self) -> integer }\ntype P2 is Q { function q(self: Self) -> integer { self } }`,
+      ['self'],
+    ],
+    // A declaration in the body.
+    [
+      `${P2}\n${Q}\ntype P2 is Q { function q(self: Self, k: string) -> integer {\n  let m: integer = k\n  1\n} }`,
+      ['let m: integer = k'],
+    ],
+    // The second member of the block.
+    [
+      `${P2}\nprotocol R { function q(self: Self, k: string) -> integer\n function r(self: Self, k: string) -> integer }\ntype P2 is R {\n  function q(self: Self, k: string) -> integer { 2 }\n  function r(self: Self, k: string) -> integer { k }\n}`,
+      ['k'],
+    ],
+    // A sum: one diagnostic for the copies of the member for each variant.
+    [
+      `type sh = circle(r: real) | square(s: real)\n${Q}\ntype sh is Q { function q(self: Self, k: string) -> integer { k } }`,
+      ['k'],
+    ],
+    // A conditional conformance.
+    [
+      `${Q}\ntype list<T> is Q where T is Q { function q(self: Self, k: string) -> integer { k } }`,
+      ['k'],
+    ],
+    // A literal, which the check of the statement already sees, is reported
+    // once.
+    [
+      `${P2}\n${Q}\ntype P2 is Q { function q(self: Self, k: string) -> integer { if self.n > 0 { 1 } else { "x" } } }`,
+      ['"x"'],
+    ],
+  ])('%s', (source, expected) => {
+    expect(sites(source)).toEqual(expected);
+  });
+
+  test.each([
+    `${P2}\nprotocol Q { function q(self: Self) -> Self }\ntype P2 is Q { function q(self: Self) -> Self { self } }`,
+    `${P2}\nprotocol Q { function q(self: Self, x: real) -> real }\ntype P2 is Q { function q(self: Self, x: real) -> real { 2 * x } }`,
+    `${P2}\n${Q}\ntype P2 is Q { function q(self: Self, k: string) -> integer { self.n } }`,
+    `${Q}\ntype list<T> is Q where T is Q { function q(self: Self, k: string) -> integer { 1 } }`,
+  ])('no mismatch: %s', (source) => {
+    expect(sites(source)).toEqual([]);
   });
 });

@@ -2133,6 +2133,56 @@ function canonicalizationDiagnostics(
         initializers,
         byCase
       );
+      // The same checks for each member of a conformance block, which
+      // `boxed` holds uncanonicalized, read in the member as written. The
+      // checks of the statement already see a literal in the raw block
+      // (`function q(self: Self) -> integer { "a" }`), and the copies of one
+      // member for the variants of a sum have the source ranges of that
+      // member, so a mismatch at a range already reported is left out. The
+      // message of a mismatch of a sum is that of the first variant that
+      // gives it: `self` is of type `circle` in `type sh is Q { function
+      // q(self: Self) -> integer { self } }`, where `sh` = `circle(…) |
+      // square(…)`.
+      const rawMembers = rawConformanceMembers(statement);
+      const memberMismatchRanges = new Set(
+        [...nestedDeclMismatches, ...resultMismatches].map(
+          ({ range }) => `${range[0]}:${range[1]}`
+        )
+      );
+      const isNewMemberMismatch = ({ range }: { range: [number, number] }) => {
+        const key = `${range[0]}:${range[1]}`;
+        if (memberMismatchRanges.has(key)) return false;
+        memberMismatchRanges.add(key);
+        return true;
+      };
+      for (const member of members) {
+        const written =
+          rawMembers[memberSources.indexOf(member.source)] ?? statement;
+        const memberInitializers = localInitializers(
+          ce,
+          member.boxed,
+          written,
+          byCase
+        );
+        nestedDeclMismatches.push(
+          ...nestedDeclaredTypeMismatches(
+            ce,
+            member.boxed,
+            written,
+            memberInitializers,
+            byCase
+          ).filter(isNewMemberMismatch)
+        );
+        resultMismatches.push(
+          ...declaredResultMismatches(
+            ce,
+            member.boxed,
+            written,
+            memberInitializers,
+            byCase
+          ).filter(isNewMemberMismatch)
+        );
+      }
       if (
         errors.length === 0 &&
         declMismatch === undefined &&
