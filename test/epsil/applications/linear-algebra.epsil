@@ -236,8 +236,7 @@ reflector(v, k, m, scale) = [
   for i in 1..m
 ]
 
-// workaround (CE-3364): with `x` alone, `norm(x)` in the conditional makes `v[1] = …` an error
-function householder(x: list, k, m) {
+function householder(x, k, m) {
   let alpha = -norm(x) if x[1] >= 0 else norm(x)
   let v = x
   v[1] = x[1] - alpha

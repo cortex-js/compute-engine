@@ -41,7 +41,6 @@ import {
   provablyAdmits,
   provablyDisjoint,
   resolveTypeReference,
-  widenAll,
 } from '../../common/type/subtype.js';
 import { callbackArityError } from './callback-arity.js';
 import { callbackIncompatibility } from '../../common/type/compatibility.js';
@@ -177,6 +176,8 @@ import {
   indexReadSlotsAdmitCollections,
   indexReadTupleAtCollectionSlot,
   indexReadTupleExtension,
+  isIndexReadTuple,
+  unionOfResults,
 } from './index-read-tuple.js';
 
 // Parsed once: the type of an indexed collection whose every element is a
@@ -4255,35 +4256,46 @@ function evidenceGuardedNarrow(
  *   Without this, the result of a program depended on the order of the
  *   uses: `(Sort(s), ToUpperCase(s))` was accepted and
  *   `(ToUpperCase(s), Sort(s))` was refused.
+ * - When the parameter is a UNION, the target also holds each of its arms
+ *   that the current type admits. `xs` inferred `collection` by
+ *   `Length(xs)`, then used by `First(xs)`, whose parameter is
+ *   `indexed_collection | tuple`, narrows to `indexed_collection`: a tuple
+ *   is not a collection. `x` inferred `dictionary<any> |
+ *   indexed_collection<any> | tuple` by `x[1]`, then used by `Norm(x)`,
+ *   narrows to `tensor | tuple | list<tuple>`: without the arms `tensor` and
+ *   `list<tuple>`, which `indexed_collection<any>` admits, `x` was a tuple
+ *   only, and a later `ReplaceAt(x, 1, a)` was refused.
  *
- * Only whole members are kept, so the target is always a subtype of both
- * the current type and the parameter. A member that the parameter admits
- * only in part (`list<number>` at `list<integer>`) is dropped, not
- * sharpened. The caller applies this only to an inferred type: a DECLARED
+ *   When the current type is a union and the parameter admits none of its
+ *   members, nothing is narrowed, and the call is checked when it is
+ *   evaluated. After `x[1]`, a call `g(x)` with `g: (integer | string) -> …`
+ *   in one branch of a conditional would type `x` as `string`, and a call
+ *   `h(x)` with `h: (list<number> | number) -> …` in the other branch would
+ *   then be refused.
+ *
+ * Only whole members and whole arms are kept, so the target is always a
+ * subtype of both the current type and the parameter. A member that the
+ * parameter admits only in part, and that holds no arm of it, is dropped,
+ * not sharpened. The caller applies this only to an inferred type: a DECLARED
  * union is a contract, and a parameter that does not admit all of it is
  * still an error.
  */
 function inferredNarrowTarget(current: Type, param: Type): Type | undefined {
   if (isSubtype(param, current)) return param;
-  // A union parameter whose arms the current type admits in part: the
-  // target is the union of those arms. `xs` inferred `collection` by
-  // `Length(xs)`, then used by `First(xs)`, whose parameter is
-  // `indexed_collection | tuple` (`docs/plans/2026-11-29-tuple-as-value.md`,
-  // decision D6), narrows to `indexed_collection`: a tuple is not a
-  // collection.
-  if (
-    typeof param !== 'string' &&
-    param.kind === 'union' &&
-    (typeof current === 'string' || current.kind !== 'union')
-  ) {
-    const arms = param.types.filter((arm) => isSubtype(arm, current));
-    if (arms.length > 0) return widenAll(arms);
-  }
-  if (typeof current === 'string' || current.kind !== 'union') return undefined;
-  const admitted = current.types.filter((member) => isSubtype(member, param));
-  if (admitted.length === 0 || admitted.length === current.types.length)
-    return undefined;
-  return widenAll(admitted);
+  if (isSubtype(current, param)) return undefined;
+  const membersOf = (t: Type): Type[] =>
+    typeof t !== 'string' && t.kind === 'union' ? t.types : [t];
+  const members = membersOf(current);
+  const admitted = members.filter((member) => isSubtype(member, param));
+  if (members.length > 1 && admitted.length === 0) return undefined;
+  const kept = [
+    ...admitted,
+    ...membersOf(param).filter((arm) => isSubtype(arm, current)),
+  ];
+  if (kept.length === 0) return undefined;
+  // Not `widenAll`: it joins `tensor` and `list<tuple>` into the type
+  // `list<number | tensor | tuple>`, which the parameter does not admit.
+  return unionOfResults(kept, kept.filter(isIndexReadTuple));
 }
 
 /**

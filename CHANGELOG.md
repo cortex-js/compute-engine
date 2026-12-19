@@ -16,6 +16,12 @@
 
 ### Resolved Issues
 
+- **A function can read `x[1]`, call `norm(x)` and then replace an element of
+  `x` when the parameter `x` has no type.** In Epsil, with
+  `let a = norm(x) if x[1] >= 0 else 1` and then `replaceAt(x, 1, a)` in the
+  body of `f(x)`, `f([3, 4])` gave an error that `replaceAt` got a `tuple`, and
+  now gives `[5, 4]`. The assignment `v[1] = a` after `let v = x` works too.
+
 - **Arithmetic on a symbol made from a string is accepted.** In Epsil,
   `symbol("x") + 1` gave the error ``expected `number`, got `symbol` ``, and
   now gives `x + 1`. Functions, derivatives and integrals accept it too:

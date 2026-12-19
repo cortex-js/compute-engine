@@ -265,7 +265,10 @@ function mentionsTuple(t: Readonly<Type>, seen: Set<object>): boolean {
  * index-read mark of a tuple in `marked` is put back on the member that
  * spells it.
  */
-function unionOfResults(types: Type[], marked: ReadonlyArray<Type>): Type {
+export function unionOfResults(
+  types: Type[],
+  marked: ReadonlyArray<Type>
+): Type {
   if (types.length === 1) return types[0];
   const reduced = reduceType({ kind: 'union', types });
   const remark = (t: Type): Type =>
