@@ -1,5 +1,49 @@
 # JavaScript for Thomas and Crank–Nicolson
 
+## Reading the results
+
+The original comparison below used CE before it incorporated private zero
+fills. To reproduce those numbers with the historical compiler, use commit
+`8fb17f213`. On current source, `ce` and `--baseline` include the production
+optimization. The `local` control still bypasses the engine's bookkeeping
+to estimate its cost. It shares the compiler's IR analysis.
+
+## Compiler comparison
+
+On 18 December 2026, under one box lock, run
+`node benchmarks/pde/driver.mjs --baseline` on the parent (8fb17f213),
+then the change twice, then the parent again. Each invocation uses fresh
+processes. This mode installs no printer overrides. The emitted JS was
+byte-identical. The runtime changed how it supplies the three arrays.
+Load went from 10.3 / 16.7 / 13.7 to 9.0 / 16.2 / 13.6 on 18 cores.
+The machine, engines and sampling procedure are the same as below.
+Each cell gives the two medians in µs. Hand is the handwritten control
+from the two runs of the change.
+
+| Engine | Kernel | n | Parent | Private zero fills | Hand |
+|---|---|---:|---:|---:|---:|
+| V8 | thomas | 21 | 2.845 / 2.804 | 0.6394 / 0.6776 | 0.1036 / 0.1064 |
+| V8 | thomas | 256 | 5.215 / 5.326 | 2.655 / 2.542 | 1.645 / 1.565 |
+| V8 | thomas | 4097 | 47.31 / 48.46 | 35.07 / 35.08 | 26.25 / 25.34 |
+| V8 | thomas | 32768 | 336.3 / 342.7 | 276.1 / 300.1 | 207.2 / 219.2 |
+| V8 | thetaMethod | 21 | 27.35 / 26.58 | 6.542 / 6.546 | 1.034 / 0.9573 |
+| V8 | thetaMethod | 256 | 62.22 / 60.41 | 33.65 / 33.04 | 14.7 / 14.21 |
+| V8 | thetaMethod | 4097 | 625.4 / 603.6 | 512.1 / 474.1 | 242.8 / 227.6 |
+| V8 | thetaMethod | 32768 | 4277 / 4406 | 4213 / 3550 | 2026 / 1827 |
+| JSC | thomas | 21 | 1.396 / 1.543 | 0.4224 / 0.4028 | 0.1251 / 0.116 |
+| JSC | thomas | 256 | 3.037 / 3.262 | 2.158 / 1.973 | 1.621 / 1.572 |
+| JSC | thomas | 4097 | 32.19 / 31.88 | 30.47 / 24.14 | 27.58 / 26.8 |
+| JSC | thomas | 32768 | 273.7 / 276.3 | 261.2 / 205.6 | 200.6 / 195.6 |
+| JSC | thetaMethod | 21 | 13.75 / 14.53 | 3.789 / 3.574 | 0.9863 / 1.03 |
+| JSC | thetaMethod | 256 | 39.06 / 40.78 | 30.39 / 29.92 | 13.67 / 14.34 |
+| JSC | thetaMethod | 4097 | 431.3 / 437.5 | 402.5 / 426.2 | 226.9 / 236.9 |
+| JSC | thetaMethod | 32768 | 2750 / 3030 | 2720 / 2700 | 1770 / 1855 |
+
+At 21 points ten heat steps run 4.1–4.2× faster on V8 and 3.6–4.1×
+faster on JSC. They still take 6.3–6.8× and 3.5–3.8× the handwritten time
+respectively. At 32768 the heat gains vary considerably between runs.
+Neither engine shows a reliable large speedup there.
+
 ## Reproduction
 
 Use the [benchmark commands](../README.md#epsil-tridiagonal-and-heat-solvers).

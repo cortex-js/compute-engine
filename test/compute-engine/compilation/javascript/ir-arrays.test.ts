@@ -12,6 +12,7 @@ import { ComputeEngine } from '../../../../src/compute-engine.js';
 import type { Expression } from '../../../../src/compute-engine.js';
 import type { ArrayInterface } from '../../../../src/compute-engine/types-expression.js';
 import { isFunction, isMutableArray } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
+import { peekNextSerial } from '../../../../src/compute-engine/boxed-expression/boxed-object.js';
 import { implicitCompile } from '../../../../src/compute-engine/implicit-compile.js';
 import { executeEpsil } from '../../../../src/epsil.js';
 import { createJavaScriptRuntime } from '../../../../src/runtime.js';
@@ -515,6 +516,66 @@ let g = (n: integer) => do { let z = arrayFrom([1, 2, n], "Byte"); let y = array
     fn.mockRestore();
     expect(listed).toEqual([]);
     expect(interpreted(ce, 'mk', 1000)).toBe(5);
+  });
+
+  test('private real zero fills have fresh storage and honor late hooks', () => {
+    const { ce } = engine(`let f = (n: integer) => do {
+      let a = arrayFrom(repeat(0.0, n), "real")
+      a[1] = a[1] + 1
+      listFrom(a)
+    }`);
+    const run = compiled(ce, 'f').run;
+    const serial = peekNextSerial(ce);
+    const make = jest.spyOn(ce, '_array');
+    try {
+      const first = run(3) as number[];
+      first[1] = 9;
+      expect(run(3)).toEqual([1, 0, 0]);
+      expect(first).toEqual([1, 9, 0]);
+      expect(make).not.toHaveBeenCalled();
+      expect(peekNextSerial(ce)).toBe(serial + 2);
+      ce.arrayCreated = (a) => void a._store(1, ce.number(7));
+      expect(run(2)).toEqual([8, 0]);
+      expect(make).toHaveBeenCalledTimes(1);
+      ce.arrayCreated = undefined;
+      ce.arrayAllocation = () => false;
+      expect(() => run(2)).toThrow(/array-allocation-refused/);
+      ce.arrayAllocation = undefined;
+      expect(run(1)).toEqual([1]);
+    } finally {
+      make.mockRestore();
+    }
+  });
+
+  test('real zero fills respect budgets, empty lengths and allocation limits', () => {
+    const { ce } = engine(
+      `let f = (n: integer) => length(arrayFrom(repeat(0.0, n), "real"))`
+    );
+    const run = compiled(ce, 'f').run;
+    expect([run(0), run(-1), run(4)]).toEqual([0, 0, 4]);
+    expect(() => run(2 ** 28 + 1)).toThrow(/array-allocation-refused/);
+    ce._deadlineFrame = {
+      at: Infinity,
+      spans: [],
+      allocation: { left: 1000, limit: 1000 },
+    };
+    try {
+      expect(run(600)).toBe(600);
+      expect(() => run(600)).toThrow(/allocation limit/i);
+    } finally {
+      ce._deadlineFrame = undefined;
+    }
+  });
+
+  test('a real zero fill passed to a host remains an engine array', () => {
+    const { ce, drawn } = engine(`let show = (n: integer) => do {
+      let a = arrayFrom(repeat(0.0, n), "real")
+      a[1] = 7
+      draw(a)
+    }`);
+    compiled(ce, 'show').run(3);
+    expect(isMutableArray(drawn[0])).toBe(true);
+    expect((drawn[0] as Arr)._read(1).re).toBe(7);
   });
 
   test('ArrayFrom of a Repeat of no cells, compiled', () => {

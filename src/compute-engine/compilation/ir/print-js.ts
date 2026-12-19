@@ -50,6 +50,7 @@ import {
   entryOf,
   isRecord,
   loopPasses,
+  privateZeroFills,
   recursiveFunctions,
   regionsOf,
   useIndex,
@@ -65,7 +66,13 @@ import {
   type V,
 } from './ir.js';
 import { CompiledRecord } from './compiled-record.js';
-import { evaluateArrayFrom } from '../../library/collections.js';
+import { nextSerial } from '../../boxed-expression/boxed-object.js';
+import { noteObjectConstructed } from '../../boxed-expression/object-deps.js';
+import {
+  arrayAllocationRefused,
+  DEFAULT_MAX_ARRAY_BYTES,
+  evaluateArrayFrom,
+} from '../../library/collections.js';
 import {
   keyName,
   liveRecordScope,
@@ -1108,7 +1115,8 @@ export function runtimeOf(
   assigns?: readonly Assigned[],
   pending?: ReturnType<typeof assignmentState>,
   sync?: ArraySync,
-  record?: RecordPlan
+  record?: RecordPlan,
+  privateFills?: ReadonlySet<number>
 ): SysHelpers {
   if (ce === undefined) {
     if (hosts !== undefined)
@@ -1236,10 +1244,22 @@ export function runtimeOf(
           return x;
         },
         make: Object.freeze(
-          arrays.makers.map((m) => {
+          arrays.makers.map((m, k) => {
             const make = arrayMaker(ce, m);
+            const type = isFunction(m.call) ? m.call.ops[1] : undefined;
+            const local =
+              privateFills?.has(k) && isString(type) && type.string === 'real';
             return (...args: unknown[]) => {
               before?.();
+              if (local) {
+                const cells = privateRealCells(ce, args[0], args[1]);
+                if (cells !== undefined) {
+                  // No host can retain or mark this array stale. Other
+                  // arrays still synchronize at the usual boundary.
+                  sync?.after();
+                  return cells;
+                }
+              }
               const a = make(...args);
               // The allocation function and `ce.arrayCreated` of the host
               // ran: the new array and the arrays of the code, as after a
@@ -1564,6 +1584,42 @@ export function arrayNote(ce: ComputeEngine): () => void {
   };
 }
 
+/**
+ * A private array needs only the fields read by arr.get, arr.set and
+ * arr.len. Keep the engine's construction order and object tracking. Hooks
+ * can change between calls, and a budget also covers asynchronous runs.
+ */
+function privateRealCells(ce: ComputeEngine, fill: unknown, n: unknown) {
+  if (
+    ce.arrayAllocation !== undefined ||
+    ce.arrayCreated !== undefined ||
+    ce._deadlineFrame !== undefined ||
+    ce._allocationFrame !== undefined ||
+    !Object.is(fill, 0) ||
+    typeof n !== 'number' ||
+    !Number.isInteger(n) ||
+    n < 1 ||
+    n > DEFAULT_MAX_ARRAY_BYTES / Float64Array.BYTES_PER_ELEMENT
+  )
+    return undefined;
+  let cells: Float64Array;
+  try {
+    cells = new Float64Array(n);
+  } catch (e) {
+    if (!(e instanceof RangeError)) throw e;
+    throw arrayConstructionError(arrayAllocationRefused(ce, n));
+  }
+  nextSerial(ce);
+  noteObjectConstructed(ce);
+  return { _cells: cells, _count: n, _version: 0 };
+}
+
+function arrayConstructionError(r: Expression | undefined): Error {
+  return new Error(
+    `\`ArrayFrom\` of compiled code gives ${r?.toString() ?? 'no value'}, not an array`
+  );
+}
+
 /** The construction `m` (`ArrayFrom(xs, type)` of the program) of the
  *  engine: the construction of the interpreter (`evaluateArrayFrom()`)
  *  over the engine's value of the source that the code gives (a `List` of
@@ -1601,9 +1657,7 @@ function arrayMaker(
             );
     const r = evaluateArrayFrom(ce, source, type, staticType);
     if (r === undefined || !isMutableArray(r))
-      throw new Error(
-        `\`ArrayFrom\` of compiled code gives ${r?.toString() ?? 'no value'}, not an array`
-      );
+      throw arrayConstructionError(r);
     return r;
   };
 }
@@ -2296,7 +2350,8 @@ export function printJavaScript(
         p.assigns,
         pending,
         sync,
-        p.record
+        p.record,
+        p.arrays?.makers.length ? privateZeroFills(p) : undefined
       );
       const raw = (
         literal

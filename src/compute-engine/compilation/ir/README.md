@@ -5643,7 +5643,14 @@ How an array reaches the code (`lower-arrays.ts`, `adapter.ts`):
   `_SYS.arrays.refs[k]`, bound in `runtimeOf()` as `_SYS.hosts` is, with the
   name in `captures`;
 - `ArrayFrom`: a call of `_SYS.arrays.make[k]`, which evaluates the engine's
-  `ArrayFrom` with the binding of the node.
+  `ArrayFrom` with the binding of the node. For a private zero fill of
+  literal type `"real"`, `privateRealCells()` can supply fresh storage
+  directly. `privateZeroFills()` compares all uses of each result with
+  direct receiver uses of `arr.get`, `arr.set` and `arr.len`. A yield,
+  alias or call rules out the maker site across all copies. JavaScript
+  checks for hooks and budgets at construction time. The private storage
+  has the same construction serial cost and store notifications as a boxed
+  array. It cannot become stale, so only the other arrays need synchronization.
 
 A local `ArrayFrom` with the literal type `"integer"` and an integer list or
 repeated integer uses expression cells. The effectful operations `arr.get.boxed`

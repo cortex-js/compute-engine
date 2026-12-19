@@ -6320,8 +6320,13 @@ another thread or a timer, is unspecified.
 - A parameter declared `array<T>` of a user function called by its name, a
   field of a record, a block local, and the two arms of an `If` of one cell
   type. An array is one shape whatever its length.
-- `ArrayFrom(xs, type)` calls the engine to make the array. The allocation
-  and creation hooks see earlier writes. The compiled function reloads its
+- `ArrayFrom(xs, type)` calls the engine to make the array. For
+  `ArrayFrom(Repeat(0, n), "real")` with a positive integer count within
+  the default allocation limit, JavaScript can allocate fresh zeroed storage
+  directly when every use is a cell read, cell store or length. This requires
+  that no allocation or creation hook, deadline frame or allocation budget
+  is active when the array is made. The allocation and creation hooks see
+  earlier writes. The compiled function reloads its
   array bindings afterward. An expression entry that allocates an array
   and also reads a mutable array binding declines. A root function literal
   can carry the binding across the allocation. The restrictions for host

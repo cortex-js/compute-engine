@@ -1865,3 +1865,41 @@ export function useIndex(p: Program): UseIndex {
   for (const f of p.functions) walk(f.body);
   return { uses, def };
 }
+
+/**
+ * Maker indices whose zero-filled real arrays never leave cell operations.
+ * Count direct receivers against all uses, including yields, loop arguments
+ * and calls. After inlining, every copy of a site must pass the same test.
+ */
+export function privateZeroFills(p: Program): ReadonlySet<number> {
+  const { uses, def } = useIndex(p);
+  const receivers = new Map<V, number>();
+  for (const i of def.values()) {
+    if (i.k !== 'op') continue;
+    if (i.op !== 'arr.len' && i.op !== 'arr.get' && i.op !== 'arr.set')
+      continue;
+    const a = i.args[0];
+    receivers.set(a, (receivers.get(a) ?? 0) + 1);
+  }
+
+  const sites = new Set<number>();
+  const excluded = new Set<number>();
+  for (const i of def.values()) {
+    if (i.k !== 'op' || i.op !== 'arr.from.fill') continue;
+    const fill = def.get(i.args[0]);
+    const site = def.get(i.args[2]);
+    if (site?.k !== 'const' || typeof site.value.value !== 'number')
+      return new Set();
+    const k = site.value.value;
+    if (
+      p.types[i.out].array?.cell === 'real' &&
+      fill?.k === 'const' &&
+      Object.is(fill.value.value, 0) &&
+      receivers.get(i.out) === uses.get(i.out)
+    )
+      sites.add(k);
+    else excluded.add(k);
+  }
+  for (const k of excluded) sites.delete(k);
+  return sites;
+}

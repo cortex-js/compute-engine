@@ -169,6 +169,21 @@ function controls(ce, kernels) {
   body.yields.push(3);
   if (privateFills(program).size) throw Error('Returned array classified private');
 
+  body.yields.pop();
+  // Two instances of one maker after inlining. A single escaping copy
+  // must force ordinary construction even for the length-only instance.
+  body.body.push({ ...body.body[2], out: 5 });
+  program.types[5] = program.types[3];
+  for (const escape of [
+    { k: 'call', fn: 'consume', args: [5], outs: [6] },
+    { k: 'loop', lo: 0, hi: 1, init: [5], outs: [6],
+      body: { params: [7, 8], body: [], yields: [8] } },
+  ]) {
+    body.body.push(escape);
+    if (privateFills(program).size) throw Error('Missed escape through ' + escape.k);
+    body.body.pop();
+  }
+
   // A result must survive another call with the same scratch size.
   for (const [name, group] of Object.entries(kernels)) {
     const input = [0, -1, 3, 2, 0];

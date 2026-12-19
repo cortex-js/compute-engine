@@ -994,6 +994,11 @@
 
 ### Performance
 
+- **Compiled JavaScript creates temporary real arrays faster.** A solver
+  that uses `arrayFrom(repeat(0.0, n), "real")` for local scratch space
+  can allocate zeroed storage directly. Each call still gets fresh storage,
+  and allocation and creation hooks still run when installed.
+
 - **Reuse calculations across JavaScript samples.** With
   `compile(expr, { frameInputs: ['t'] })`, synchronous `broadcast()` can compute
   terms such as `sin(t)` once per batch and `sin(k t)` once per index of a
