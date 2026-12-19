@@ -111,6 +111,22 @@ print(map(bump, [1, 6, 12]))`);
     expect(logged).toEqual(['[1,7,19]']);
   });
 
+  test('CE-3471: prints the elements of a repeated map', () => {
+    const { diagnostics } = run('print(repeat(map(x => x + 1, [1, 6]), 2))');
+    expect(diagnostics).toEqual([]);
+    expect(logged).toEqual(['[[2,7],[2,7]]']);
+  });
+
+  test('CE-3471: the effects of a repeated map happen once for each copy', () => {
+    const { diagnostics } = run(`let c = 0
+function bump(x: integer) scope -> integer { c = c + x; c }
+print(repeat(map(bump, [1, 6]), 2))
+print(c)`);
+    expect(diagnostics).toEqual([]);
+    // The list literal `[map(bump, [1, 6]), map(bump, [1, 6])]` gives the same.
+    expect(logged).toEqual(['[[1,7],[8,14]]', '14']);
+  });
+
   test('CE-3356: the effects of a printed collection happen once, in order', () => {
     const { diagnostics } = run(`let c = 0
 function bump(x: integer) scope -> integer { c = c + x; c }

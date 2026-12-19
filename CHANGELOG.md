@@ -9,6 +9,22 @@
   when one of its axes is declared as a list or is not declared. In a field
   definition, each axis is a `real`. The default is unchanged.
 
+### Behavior Changes
+
+- **A very long `repeat` of a `map` keeps the elements at the time of the
+  `repeat`** (CE-3471). This applies to a count larger than
+  `maxCollectionSize`; a shorter one did so already. With `let k = 1`,
+  `let r = repeat(map(x => x + k, [1, 6]), 20000)` and then `k = 5`, `r[1]` was
+  `[6,11]` and is now `[2,7]`.
+
+### Resolved Issues
+
+- **A `repeat` of a `map` or of another lazy collection gives the values**
+  (CE-3471). `print(repeat(map(x => x + 1, [1, 6]), 2))` wrote
+  `[Map((x) => x + 1, [1,6]),Map((x) => x + 1, [1,6])]` and now writes
+  `[[2,7],[2,7]]`. The same holds for `arrayFrom`, `setFrom` and `tupleFrom` of
+  such a `repeat`.
+
 
 ## 0.228.0 _2026-12-18_
 

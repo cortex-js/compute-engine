@@ -419,6 +419,14 @@ t.num
 // ➔ [2, 3]
 ```
 
+`repeat(v, n)` holds the elements of a finite collection `v` too, as the list
+literal of `n` copies of `v` does:
+
+```epsil
+repeat(map(x => x + 1, [1, 6]), 2)
+// ➔ [[2, 7], [2, 7]]
+```
+
 A spread inside a list literal, `[...xs, k]`, is a snapshot too: the literal
 holds the elements of each finite spread operand, also of a lazy one such as
 `take(xs, 2)`. Only an infinite spread (`[...1..oo]`) stays a lazy list. See

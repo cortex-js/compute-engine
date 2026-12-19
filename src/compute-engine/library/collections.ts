@@ -152,6 +152,7 @@ import {
   incompleteWalkCount,
   noteIncompleteWalk,
   noteUndecidedElement,
+  takeBackIncompleteWalks,
   unlessWalkMissedElements,
 } from '../boxed-expression/incomplete-walks.js';
 import { staticViewDiverges } from '../static-typing-view.js';
@@ -546,6 +547,49 @@ function linspaceSample(
  */
 function repeatElement(value: Expression): Expression {
   return value.isPure ? value : value.evaluate();
+}
+
+/**
+ * The evaluated elements `elements` of a `Repeat`, with each finite lazy
+ * collection replaced by the list (or the set) of its elements, as a list
+ * literal does (`listedLiteralElements()`).
+ *
+ * An element whose walk misses elements stays a view, and an element that a
+ * `Filter` cannot decide is left out, so the answer is correct in both
+ * cases. The incomplete walks of the listing are taken back, because
+ * otherwise the evaluator would discard the result of the handler. The
+ * evaluation of a list literal takes them back too.
+ */
+function listedRepeatElements(
+  ce: ComputeEngine,
+  elements: ReadonlyArray<Expression>,
+  numericApproximation: boolean | undefined
+): ReadonlyArray<Expression> {
+  const walks = incompleteWalkCount();
+  const listed = listedLiteralElements(
+    ce,
+    elements,
+    numericApproximation ?? false
+  );
+  takeBackIncompleteWalks(walks);
+  return listed ?? elements;
+}
+
+/**
+ * The pure value `value` of a `Repeat`, evaluated and listed once for all the
+ * copies. The copies share that list, so it uses the budget of one element.
+ *
+ * A symbol is pure, but its value can be a view with an effect. Such a view is
+ * returned as it is, because each copy must be listed on its own.
+ */
+function repeatedValue(
+  ce: ComputeEngine,
+  value: Expression,
+  { numericApproximation }: Partial<EvaluateOptions>
+): Expression {
+  const element = value.evaluate({ numericApproximation });
+  if (hasLazyEffect(element)) return element;
+  return listedRepeatElements(ce, [element], numericApproximation)[0];
 }
 
 /**
@@ -1550,7 +1594,10 @@ function repeatSource(
   const count = isNumber(n) && n.isInteger ? toInteger(n) : null;
   if (!xs.op1.isPure || count === null || count < 1)
     return withOperands(xs, [xs.op1, n]).evaluate(options);
-  return withOperands(xs, [xs.op1.evaluate(options), n]);
+  const value = repeatedValue(xs.engine, xs.op1, options);
+  const repeat = withOperands(xs, [value, n]);
+  // One fill value cannot hold the elements of copies that differ.
+  return hasLazyEffect(value) ? repeat.evaluate(options) : repeat;
 }
 
 /** The application `x` over the operands `ops`, of the same definition, also
@@ -24944,7 +24991,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const held = () =>
         pure
           ? engine._fn('Repeat', [
-              value.evaluate({ numericApproximation }),
+              repeatedValue(engine, value, { numericApproximation }),
               ...ops.slice(1),
             ])
           : undefined;
@@ -24981,13 +25028,27 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         const elements: Expression[] = [];
         for (let i = 0; i < n; i++)
           elements.push(value.evaluate({ numericApproximation }));
-        return engine._fn('List', elements);
+        // As in a list literal, the elements are listed after all of them
+        // were evaluated, and they share one budget.
+        return engine._fn(
+          'List',
+          listedRepeatElements(engine, elements, numericApproximation)
+        );
       }
       if (n === 0) return engine._fn('List', []);
-      const element = value.evaluate({ numericApproximation });
+      const element = repeatedValue(engine, value, { numericApproximation });
       return (
         machineListOfCopies(engine, element, n) ??
-        engine._fn('List', Array(n).fill(element))
+        engine._fn(
+          'List',
+          hasLazyEffect(element)
+            ? listedRepeatElements(
+                engine,
+                Array(n).fill(element),
+                numericApproximation
+              )
+            : Array(n).fill(element)
+        )
       );
     },
     // A repeat count that is not a safe integer is read exactly, with
