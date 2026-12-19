@@ -19,6 +19,16 @@
 
 ### Resolved Issues
 
+- **A `filter` of a dictionary whose function has an effect is computed once**
+  (CE-3469), when it is assigned, passed to a function or to `print`, or is
+  an element of a literal, as a `filter` of a list is. With `let c = 0`,
+  `function keep(v: integer) scope -> boolean { c = c + 1; v > 3 }` and
+  `let u = filter({a: 1, b: 6}, e => keep(e[2]))`, each read of `u` called
+  `keep` again: `(length(u), length(u), c)` gave `(1, 1, 4)` and now gives
+  `(1, 1, 2)`. `print` of the `filter` wrote the call and now writes
+  `{"b" -> 6}`. The same holds for a `join` of such a `filter` with a
+  dictionary.
+
 - **A `repeat` of a `map` or of another lazy collection gives the values**
   (CE-3471). `print(repeat(map(x => x + 1, [1, 6]), 2))` wrote
   `[Map((x) => x + 1, [1,6]),Map((x) => x + 1, [1,6])]` and now writes

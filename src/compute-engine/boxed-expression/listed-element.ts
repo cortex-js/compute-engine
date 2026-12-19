@@ -497,21 +497,26 @@ function canHoldFilter(
  *
  * An element is kept as it is when it is not known to be finite, when its
  * elements cannot be computed, when it is neither indexed nor a set (a
- * keyed view), when it is a held conditional (`Which`, `If`: a
+ * keyed view, see below), when it is a held conditional (`Which`, `If`: a
  * restricted collection, not a view), when its elements would use more
  * than the rest of the budget, when the walk misses elements
  * (`incomplete-walks.ts`), or when the walk throws. Two exceptions of the
  * walk are thrown again: a cancellation other than an iteration limit, and
  * the exception of a debugger hook (`isDebugHookFailure()`).
  *
- * With `admitKeyed`, a keyed view (a view typed as a dictionary or a record,
- * such as a `Filter` of a dictionary, or a `Join` or an `Append` that adopts
- * the keyed kind of an operand, `producesKeyed`) is listed too, into a
- * `Dictionary` of the entries its iterator yields. The accumulator of a
- * fold is listed this way (`settledAccumulator`, `library/collections.ts`):
- * it is the whole value of a step, so each kind of view it can be must have
- * a literal. An element of a list literal is not: there a keyed view stays
- * a view, as before.
+ * A keyed view (a view typed as a dictionary or a record, such as a `Filter`
+ * of a dictionary, or a `Join` or an `Append` that adopts the keyed kind of
+ * an operand, `producesKeyed`) is listed into a `Dictionary` of the entries
+ * its iterator yields in two cases:
+ *
+ * - it has an effect. Kept as a view, it would make the effect again at each
+ *   read, wherever it is: an argument, an element of a literal, an element of
+ *   another view;
+ * - with `admitKeyed`. The accumulator of a fold is listed this way
+ *   (`settledAccumulator`, `library/collections.ts`): it is the whole value
+ *   of a step, so each kind of view it can be must have a literal.
+ *
+ * Any other keyed view stays a view.
  */
 export function listedElement(
   ce: ComputeEngine,
@@ -553,7 +558,10 @@ export function listedElement(
     if (!isWalkableFiniteCollection(x)) return x;
     isSet = !x.isIndexedCollection && x.type.matches('set<any>');
     isKeyed =
-      !isSet && !x.isIndexedCollection && admitKeyed && producesKeyed(x);
+      !isSet &&
+      !x.isIndexedCollection &&
+      (admitKeyed || !pure) &&
+      producesKeyed(x);
     if (!isSet && !isKeyed && !x.isIndexedCollection) return x;
     const fits = bound !== undefined && bound <= budget.max - budget.used;
     if (!pure && (!allowImpure || !fits)) return x;
@@ -631,9 +639,10 @@ export function listedElement(
  * Each element is listed with `listedElement`, so the rules are those of a
  * spread: an element is kept as it is when it is not known to be finite
  * (`filter(1..oo, p)`), when it is neither indexed nor typed as a set (a
- * keyed view over a dictionary), when it is a held conditional, or when the
- * walk throws. An indexed element becomes a `List`, and an element typed as
- * a set becomes a `Set`.
+ * view over a dictionary) and has no effect, when it is a held conditional,
+ * or when the walk throws. An indexed element becomes a `List`, an element
+ * typed as a set becomes a `Set`, and a view over a dictionary that has an
+ * effect becomes a `Dictionary`.
  *
  * One budget of `ce.maxCollectionSize` elements is shared by all the
  * elements of the literal, at every depth. It counts only the elements
@@ -700,10 +709,10 @@ export function listedLiteralElements(
  *
  * With `effectsOnly`, the arguments of a call of a function of the program
  * (a function literal, a function of several clauses), only an argument
- * that has an effect (`hasListingEffect()`) is listed, an indexed one or a
- * set: the function reads its parameter as one value, so the effects of
- * its elements happen once, at the call, and not again at each read in the
- * body (CE-3190). An argument with no effect stays lazy. `Print` lists its
+ * that has an effect (`hasListingEffect()`) is listed, an indexed one, a set
+ * or a view of a dictionary: the function reads its parameter as one value,
+ * so the effects of its elements happen once, at the call, and not again at
+ * each read in the body (CE-3190). An argument with no effect stays lazy. `Print` lists its
  * operands in the same way.
  */
 export function listedHostArguments(

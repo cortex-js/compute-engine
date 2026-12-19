@@ -173,6 +173,7 @@ import {
   listingCountUpperBound,
   listedBroadcastCells,
   listedHostArguments,
+  producesKeyed,
 } from '../boxed-expression/listed-element.js';
 
 import { fromDigits } from '../numerics/strings.js';
@@ -5397,12 +5398,14 @@ function randomListType(
  *   filter of a billion numbers answers its first element at once. When they
  *   do not (the callback reads an array), it is listed;
  * - a collection that is not known to be finite;
- * - a lazy collection that is neither indexed (a list) nor typed as a set:
- *   a `Filter` over a dictionary is a dictionary, and listing it would
- *   store a list of key-value pairs, which no keyed read understands;
+ * - a lazy collection that is neither indexed (a list) nor typed as a set,
+ *   such as a `Filter` over a dictionary, when it has no effect. A view of a
+ *   dictionary or a record that has an effect is replaced by the dictionary
+ *   of its entries;
  * - a collection whose elements could not be listed: the enumeration threw
- *   (a predicate that does not answer a boolean) or did not answer a list or
- *   a set. The failure is reported when the collection is read, as before.
+ *   (a predicate that does not answer a boolean) or did not answer a list, a
+ *   set or a dictionary. The failure is reported when the collection is
+ *   read, as before.
  *
  * A lazy collection that is an element of a list, tuple or set literal
  * (`let r = [Map(h, xs)]`), a value of a dictionary
@@ -5595,10 +5598,16 @@ function listedAssignedValueUncached(
   if (!isWalkableFiniteCollection(value)) return kept();
   // The kind of the stored value: a list for an indexed collection, read
   // from the VALUE (the type of a `Filter` over a local whose type was
-  // inferred `collection<any>` does not say `list`), and a set for a value
-  // typed as a set. Anything else is left lazy.
+  // inferred `collection<any>` does not say `list`), a set for a value typed
+  // as a set, and a dictionary for a view of a dictionary that has an effect.
+  // Anything else is left lazy.
   const isSet = !value.isIndexedCollection && value.type.matches('set<any>');
-  if (!isSet && !value.isIndexedCollection) return kept();
+  const isKeyed =
+    !isSet &&
+    !value.isIndexedCollection &&
+    hasListingEffect(value) &&
+    producesKeyed(value);
+  if (!isSet && !isKeyed && !value.isIndexedCollection) return kept();
   // A long collection stays lazy when the saved values decide its elements.
   // The bound reads the length of the source and runs no function.
   if (
@@ -5609,9 +5618,14 @@ function listedAssignedValueUncached(
     return kept();
   try {
     const elements = ce
-      .function(isSet ? 'SetFrom' : 'ListFrom', [value])
+      .function(isKeyed ? 'DictionaryFrom' : isSet ? 'SetFrom' : 'ListFrom', [
+        value,
+      ])
       .evaluate();
-    if (!isFunction(elements, isSet ? 'Set' : 'List')) return kept();
+    const isListed = isKeyed
+      ? isDictionaryNode(elements)
+      : isFunction(elements, isSet ? 'Set' : 'List');
+    if (!isListed) return kept();
     // An element of the list can itself be a lazy collection that reads a
     // variable (the rows of a grid built with nested `Map`s).
     return listed(elements);

@@ -516,7 +516,8 @@ A collection that reads no variable and has no effect (`map(f, 1..1000000)`)
 stays lazy whatever its length: nothing can change it. The elements that a
 read computes are kept (up to 100 000 of them), so a second read of the same
 `let` or `const` does not call the function again. A `filter` over a
-dictionary also stays lazy, with the values of its variables.
+dictionary that has no effect also stays lazy, with the values of its
+variables. One that has an effect is stored as a dictionary.
 
 To store the elements of a part of an infinite collection, list them with
 `listFrom`:
