@@ -58,6 +58,7 @@ import {
   numericValue,
   readBinding,
 } from './type-guards.js';
+import { isIterationLimitCancellation } from '../../common/interruptible.js';
 import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
 import { isTransitivelyPure } from './transitive-purity.js';
 import { isLibraryOperator, isShadowedSymbol } from '../library-shadowing.js';
@@ -1999,6 +2000,11 @@ function mapOperandsUnderBinders(
  * `resolveBoundSymbols()` explains. With `a := [n + 1]`,
  * `Expand(Sum(n·a[1], Limits(n, 1, 3)))` keeps `a[1]`.
  *
+ * A read by position of another collection (`At(Range(1, 2), 1)`, a
+ * comprehension, `Reverse([1, 2])`) has no element written out to hand back.
+ * When no variable can occur in it, its evaluation cannot substitute one, and
+ * the read is replaced by its value (`closedReadValue()`).
+ *
  * Every other read is left as it is: an index out of range, an absent key,
  * and a `Field` of a value that is not a dictionary (a nominal type, a
  * color, a list of records).
@@ -2037,7 +2043,80 @@ function reduceStructuralReads(
     ? expr
     : rebuildCall(expr, reduced);
 
-  return structuralRead(self, keyedOnly, binderNames) ?? self;
+  const element = structuralRead(self, keyedOnly, binderNames);
+  if (element !== undefined) return element;
+  return (keyedOnly ? undefined : closedReadValue(self, binderNames)) ?? self;
+}
+
+/**
+ * The value of a read by position (`At`, `First`, `Last`) that no variable
+ * can occur in: each free symbol is a constant whose value is a number
+ * (`Pi`), and each call is a call of a library operator. `undefined` for every
+ * other expression, for a read with an effect or a random value, and when the
+ * value is not a number expression (an absent element, a list of elements).
+ *
+ * A call of a host operator or of a user function that is not inlined can
+ * give a formula in a variable that the caller must keep: with `x := 5` and
+ * `Out(2)` whose handler gives `[x²]`, the value of `At(Out(2), 1)` is `25`.
+ *
+ * A symbol with a value (`c[1]` with `let c = 1..2`) is not a constant: the
+ * callers that read the values of symbols replace it first
+ * (`resolveBoundSymbols()`), and the others keep its name.
+ */
+function closedReadValue(
+  expr: Expression,
+  binderNames: ReadonlySet<string>
+): Expression | undefined {
+  const operator = expr.operator;
+  if (operator !== 'At' && operator !== 'First' && operator !== 'Last')
+    return undefined;
+  if (!isFunction(expr) || !callsOnlyLibraryOperators(expr)) return undefined;
+  if (!isTransitivelyPure(expr)) return undefined;
+
+  let closed = true;
+  _freeNames(expr, (sym) => {
+    const def = valueDefinitionOfOccurrence(sym);
+    if (!def?.isConstant || !def.value || !isNumber(def.value)) closed = false;
+  });
+  if (!closed) return undefined;
+  // `selectedElement()` refuses a complex index too.
+  if (expr.ops.some((op, i) => i > 0 && isNumber(op) && op.isComplex))
+    return undefined;
+
+  let value: Expression;
+  try {
+    value = expr.evaluate();
+  } catch (e) {
+    // The preparation of an operand does not fail for an element that is far
+    // in a collection: the read can be in a branch that is not taken.
+    if (isIterationLimitCancellation(e)) return undefined;
+    throw e;
+  }
+  if (value.operator === operator || !value.type.matches('number'))
+    return undefined;
+  if (isNumber(value) && value.isNaN) return undefined;
+  return capturedUnder(value, binderNames) ? undefined : value;
+}
+
+/**
+ * Whether each call in `expr` is a call of a library operator. A dictionary
+ * answers `false`: its values are not operands, and they are not walked. A
+ * node that occurs more than once in the tree is walked once.
+ */
+function callsOnlyLibraryOperators(expr: Expression): boolean {
+  const seen = new Set<Expression>();
+  const pending: Expression[] = [expr];
+  while (pending.length > 0) {
+    const e = pending.pop()!;
+    if (isDictionaryNode(e)) return false;
+    if (!isFunction(e) || seen.has(e)) continue;
+    seen.add(e);
+    if (!isLibraryOperator(e)) return false;
+    // A store-backed list holds numbers only, and reading its `ops` would box
+    // every element.
+    if (e._numericStore === undefined) for (const op of e.ops) pending.push(op);
+  }
+  return true;
 }
 
 /**

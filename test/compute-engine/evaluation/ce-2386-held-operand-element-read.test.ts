@@ -63,11 +63,7 @@ describe('CE-2386: a held operand that reads an element', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
     const degree = ce
-      .box([
-        'PolynomialDegree',
-        ['First', ['List', ['Power', 'x', 3], 1]],
-        'x',
-      ])
+      .box(['PolynomialDegree', ['First', ['List', ['Power', 'x', 3], 1]], 'x'])
       .evaluate();
     expect(degree.json).toBe(3);
   });
@@ -78,6 +74,101 @@ describe('CE-2386: a held operand that reads an element', () => {
       .box(['Expand', ['At', ['List', ['Power', 'x', 2]], 3]])
       .evaluate();
     expect(outOfRange.json).toEqual(['At', ['List', ['Power', 'x', 2]], 3]);
+  });
+
+  describe('CE-3362: a collection with no element written out', () => {
+    const F = 'f(xs, t) = (t - xs[1]) * (t - xs[2])\n';
+    const text = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).value?.toString();
+
+    test('expand of a call whose argument is a range', () => {
+      expect(text(`${F}(expand(f(1..2, x)), expand(f([1, 2], x)))`)).toBe(
+        '(x^2 - 3x + 2, x^2 - 3x + 2)'
+      );
+    });
+
+    test.each([
+      [`${F}let c = 1..2\nexpand(f(c, x))`, 'x^2 - 3x + 2'],
+      [`${F}expand(f([k for k in 1..2], x))`, 'x^2 - 3x + 2'],
+      [`${F}expand(f(reverse([1, 2]), x))`, 'x^2 - 3x + 2'],
+      [`${F}factor(f(1..2, x))`, '(x - 2) * (x - 1)'],
+      [`${F}coefficientList(f(1..2, x), x)`, '[1,-3,2]'],
+      ['expand((x - first(1..2)) * (x - last(1..2)))', 'x^2 - 3x + 2'],
+      ['expand(x * ((1..3)[-1] + 1))', '4x'],
+      ['expand(x * ([1..3, 4..6][1, 2] + 1))', '3x'],
+      ['expand(x * ([k * pi for k in 1..2][2] + 1))', 'x + 2pi * x'],
+    ])('%s', (source, expected) => {
+      expect(text(source)).toBe(expected);
+    });
+
+    test.each([
+      // No element at the index.
+      ['expand(x * ((1..2)[7] + 1))', 'x + x * At(1..2, 7)'],
+      // The bound has no value.
+      ['expand(x * ((1..n)[1] + 1))', 'x * At(1..n, 1) + x'],
+      // An evaluation here would draw one value, not one for each use.
+      [
+        'expand(x * [random() for k in 1..2][2])',
+        'x * At(Comprehension(Random(), Element(k, 1..2)), 2)',
+      ],
+      // A complex index is not a position.
+      ['expand(x * ([1, 2, 3][1 + 2i] + 1))', 'x + x * At([1,2,3], (1 + 2i))'],
+      // The body of the function draws a random number.
+      [
+        'function h(k) { let r = random(); r * k }\nexpand(x * [h(k) for k in 1..2][1])',
+        'x * At(Comprehension(h(k), Element(k, 1..2)), 1)',
+      ],
+      // `solve` keeps the name of a variable that has a value.
+      ['let c = 1..2\nsolve(c[2] * x == 3, x)', '[3 / At(c, 2)]'],
+    ])('stays as it is: %s', (source, expected) => {
+      expect(text(source)).toBe(expected);
+    });
+
+    test('a read over the iteration limit stays, with no error', () => {
+      const ce = new ComputeEngine();
+      ce.iterationLimit = 100;
+      const read = [
+        'At',
+        [
+          'Comprehension',
+          ['Power', 'k', 2],
+          ['Element', 'k', ['Range', 1, 1000]],
+        ],
+        999,
+      ];
+      expect(() => ce.box(read as any).evaluate()).toThrow();
+      expect(
+        ce
+          .box(['Expand', ['Multiply', 'x', read]] as any)
+          .evaluate()
+          .toString()
+      ).toBe('x * At(Comprehension(k^2, Element(k, Range(1, 1000))), 999)');
+    });
+
+    test('an element of a list that a host operator gives stays', () => {
+      // With `x := 5`, the value of the read is 25, a constant in `x`.
+      const ce = new ComputeEngine();
+      ce.assign('x', 5);
+      ce.declare('Out', {
+        signature: '(integer) -> list<real>',
+        evaluate: () => ce.box(['List', ['Power', 'x', 2]]).evaluate(),
+      });
+      const read = ['At', ['Out', 2], 1];
+      expect(
+        ce.box(['PolynomialDegree', read, 'x'] as any).evaluate().json
+      ).toEqual(['PolynomialDegree', read, 'x']);
+    });
+
+    test('a function that reads the variable is not evaluated', () => {
+      // With `x := 5`, the value of `h(1)` would be 5, a constant in `x`.
+      expect(
+        text(
+          'let x = 5\nh(k) = k * x\npolynomialDegree([h(k) for k in 1..2][1], x)'
+        )
+      ).toBe(
+        'PolynomialDegree(At(Comprehension(h(k), Element(k, 1..2)), 1), x)'
+      );
+    });
   });
 
   test('D reads an entry under another function and preserves absence', () => {
@@ -98,7 +189,10 @@ describe('CE-2386: a held operand that reads an element', () => {
     ce.assign('a', ce.box(['List', ['Add', 'n', 1]]));
     const sum = (term: unknown) =>
       ce
-        .box(['Expand', ['Sum', ['Multiply', 'n', term], ['Limits', 'n', 1, 3]]] as any)
+        .box([
+          'Expand',
+          ['Sum', ['Multiply', 'n', term], ['Limits', 'n', 1, 3]],
+        ] as any)
         .evaluate().json;
     expect(sum(['At', 'a', 1])).toEqual([
       'Sum',
@@ -119,7 +213,11 @@ describe('CE-2386: a held operand that reads an element', () => {
     const inner = ['Dictionary', entry('q', ['Add', 'n', 1])];
     ce.assign(
       'r',
-      ce.box(['Dictionary', entry('k', ['Add', 'n', 1]), entry('p', inner)] as any)
+      ce.box([
+        'Dictionary',
+        entry('k', ['Add', 'n', 1]),
+        entry('p', inner),
+      ] as any)
     );
     for (const read of [
       ['Field', 'r', { str: 'k' }],

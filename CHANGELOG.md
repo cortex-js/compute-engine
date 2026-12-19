@@ -22,6 +22,14 @@
   `D(symbol("x")^2, x)` is `2x`. A name that is computed, as in
   `symbol("x{k}") + 1`, is still an error.
 
+- **`Expand`, `Factor` and the polynomial operators read an element of a
+  range.** In Epsil, with `f(xs, t) = (t - xs[1]) * (t - xs[2])`,
+  `expand(f(1..2, x))` gave
+  `x^2 - x * At(1..2, 2) - x * At(1..2, 1) + At(1..2, 1) * At(1..2, 2)`, and now
+  gives `x^2 - 3x + 2`, as with the list `[1, 2]`. The same applies to `First`
+  and `Last`, and to other collections that hold no variable, such as
+  `[k for k in 1..2]` and `reverse([1, 2])`.
+
 - **The error of `Count` with a function that does not give `True` or `False`
   names `Count`, the element and the value.** It named a `Filter` that the
   program does not have. `count(["a"], x => x < 0)` in Epsil gave the message
