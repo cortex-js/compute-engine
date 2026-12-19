@@ -38,6 +38,15 @@
   `k = 5`, `first(d.a)` gave `6` and now gives `4`. The same applies to a
   collection with more than `ce.maxCollectionSize` elements.
 
+- **The comparison methods compare a finite sum by its exact value.** The
+  rounding of the terms made a sum different from its value:
+  `ce.parse('\\sum_{n=1}^{40} 3^{-n}').isEqual(ce.parse('\\frac{1-3^{-40}}{2}'))`
+  was `false`, and is now `true`; `isLess()` was `true`, and is now `false`.
+  With `y` assigned `1/3`, the same applies to `y·ln 6` and `ln(6)/3`, to
+  `y·(3+3i)` and `1+i`, and to `If(True, 3y, 0)` and `1`. Only two exact
+  expressions whose numeric values agree within the tolerance are evaluated
+  exactly. For a sum of many terms, such a comparison is slower.
+
 - **`isEqual()` of two points compares their exact coordinates.** A coordinate
   computed from a fraction made two equal points different: with `y` assigned
   `1/3`, `ce.box(['Tuple', ['Multiply', 3, 'y'], 2]).isEqual(ce.box(['Tuple', 1, 2]))`

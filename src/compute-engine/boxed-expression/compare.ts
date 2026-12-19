@@ -21,6 +21,7 @@ import {
   factsAreAbout,
   isExactRealLiteral,
   mergeTightestBounds,
+  readsRecordedParameter,
   relationFromChains,
 } from './constraint-subject.js';
 import { intervalOfType } from '../numerics/interval-arithmetic.js';
@@ -1513,11 +1514,18 @@ function eqImpl(
   // that is we want 0.9 and 9/10 to be considered equal
   //
   if (isNumber(a) && isNumber(b)) {
-    if (a.isFinite && b.isFinite)
+    if (a.isFinite && b.isFinite) {
+      // Two values that rounding can separate, or make equal, are compared by
+      // their exact values
+      const order = withinTolerance
+        ? undefined
+        : exactOrderOfNearPair(aExact, bExact, a, b);
+      if (order !== undefined) return order === 0;
       return (
         equalValues(a, b, aExact, bExact, withinTolerance) &&
         !exactValuesDiffer(aExact, bExact)
       );
+    }
     if (a.isNaN || b.isNaN) return false;
     if (a.isInfinity && b.isInfinity && a.sgn === b.sgn) return true;
     return false;
@@ -3198,6 +3206,14 @@ function orderByValue(
   const bN = b.N();
   if (!isNumber(aN) || !isNumber(bN)) return undefined;
   if (aN.isNaN === true || bN.isNaN === true) return undefined;
+  // Two values that rounding can separate, or make equal, are ordered by
+  // their exact values, as in `eq()`. Only `cmp()` with no tolerance argument
+  // gives a `tolerance` of 0 without `strict`.
+  if (!strict && tolerance === 0) {
+    const order = exactOrderOfNearPair(a, b, aN, bN);
+    if (order === 'unordered') return undefined;
+    if (order !== undefined) return order < 0 ? '<' : order > 0 ? '>' : '=';
+  }
   if (aN.isComplex || bN.isComplex) {
     // With no tolerance, a computed zero can be the rounding of a value that
     // is not zero, so only an EXACT zero difference is a tie.
@@ -4080,6 +4096,133 @@ function exactValueOfExpression(x: Expression): Expression | undefined {
   return exactRealValueOf(x);
 }
 
+/**
+ * The order of the exact values of `a` and `b`, when their numeric values `x`
+ * and `y` (from `.N()`) are too close to decide the comparison: they agree
+ * within the engine tolerance (`agreeWithinTolerance()`). `'unordered'` for
+ * two different values of which one is complex. `undefined` when the numeric
+ * values are not close, when an operand has no exact value, when no exact
+ * order is known, and when the caller compares the two operands exactly
+ * already (`isExactOperand()`).
+ *
+ * The terms of `∑_{n=1}^{40} 3^{-n}` are rounded one by one under `.N()`, so
+ * its last digit is not the one of `(1 − 3^{-40})/2`, which is its exact
+ * value. An exact value is an exact number, real or complex, or an exact
+ * constant expression (`y·ln 6` with `y := 1/3` is `ln(6)/3`). The result
+ * never comes from the tolerance: two constants that `exactConstantOrder()`
+ * does not order (`LambertW(1)/3` and `LambertW(1)/3 + 10⁻¹⁵`) give
+ * `undefined`, and the caller compares their values at the working precision.
+ *
+ * An exact evaluation can cost much more than a numeric one
+ * (`∑_{n=1}^{10000} 1/n`), so it is done only for such a pair, and not for
+ * two operands that are the same expression. A comparison of the same pair
+ * made during that evaluation gives `undefined`: this stops a recursion with
+ * no end. Another pair compared during it is not affected.
+ */
+function exactOrderOfNearPair(
+  a: Expression,
+  b: Expression,
+  x: Expression,
+  y: Expression
+): -1 | 0 | 1 | 'unordered' | undefined {
+  if (isNumber(a) && isNumber(b)) return undefined;
+  if (!isNumber(x) || !isNumber(y) || !agreeWithinTolerance(x, y))
+    return undefined;
+  if (isExactOperand(a) && isExactOperand(b)) return undefined;
+  if (!hasNoInexactLeaf(a) || !hasNoInexactLeaf(b)) return undefined;
+  if (a.isSame(b)) return undefined;
+  if (
+    activeNearPairs.some(
+      ([c, d]) => (a.isSame(c) && b.isSame(d)) || (a.isSame(d) && b.isSame(c))
+    )
+  )
+    return undefined;
+  activeNearPairs.push([a, b]);
+  try {
+    const u = exactFormOfOperand(a);
+    if (u === undefined) return undefined;
+    const v = exactFormOfOperand(b);
+    if (v === undefined) return undefined;
+    if (u.isSame(v)) return 0;
+    if (isNumber(u) && isNumber(v))
+      return exactCompareNumbers(u, v) ?? 'unordered';
+    return exactConstantOrder(u, v);
+  } finally {
+    activeNearPairs.pop();
+  }
+}
+
+/** The pairs that `exactOrderOfNearPair()` is evaluating exactly. */
+const activeNearPairs: [Expression, Expression][] = [];
+
+/** The exact value of `x` as a finite exact number or an exact constant
+ *  expression, or `undefined`: see `exactOrderOfNearPair()`. */
+function exactFormOfOperand(x: Expression): Expression | undefined {
+  const exactNumberOrNone = (v: Expression) =>
+    isNumber(v) && v.isExact && v.isFinite === true ? v : undefined;
+  if (isNumber(x)) return exactNumberOrNone(x);
+  if (!isTransitivelyPure(x)) return undefined;
+  // A parameter bound to the float of its argument: an evaluation of `x`
+  // reads that float.
+  if (readsRecordedParameter(x)) return exactRealValueOf(x);
+  const value = x.evaluate();
+  if (isNumber(value)) return exactNumberOrNone(value);
+  return isExactConstantExpression(value) && hasOnlyExactValues(value)
+    ? value
+    : undefined;
+}
+
+/**
+ * True when the finite numbers `x` and `y` agree within the engine
+ * tolerance, part by part, relative to the largest part when it is above 1.
+ *
+ * Below 1, the tolerance is absolute: the terms of a sum can cancel, and the
+ * rounding error of its value is then relative to the terms, not to the
+ * value (`∑_{n=1}^{40} 3^{-n} − (1 − 3^{-40})/2` is `−10⁻²¹`, and its exact
+ * value is 0). The cost is that two values below the tolerance are always
+ * evaluated exactly.
+ */
+function agreeWithinTolerance(x: Expression, y: Expression): boolean {
+  let scale = BigDecimal.ONE;
+  const differences: BigDecimal[] = [];
+  for (const part of ['re', 'im'] as const) {
+    const u = valueAtWorkingPrecision(x, part);
+    const v = valueAtWorkingPrecision(y, part);
+    if (u === undefined || v === undefined) return false;
+    if (u.abs().gt(scale)) scale = u.abs();
+    if (v.abs().gt(scale)) scale = v.abs();
+    differences.push(u.sub(v).abs());
+  }
+  const limit = scale.mul(x.engine._bignumTolerance);
+  return differences.every((d) => d.lte(limit));
+}
+
+/**
+ * True when no number that `x` shows is a float: in its literals and in the
+ * values of its symbols, followed to any depth. A bound name (the index of a
+ * sum, the parameter of a function literal) has no value of its own. The body
+ * of a function that `x` calls is not read. `seen` holds the values that the
+ * walk read.
+ */
+function hasNoInexactLeaf(
+  x: Expression,
+  bound?: BinderMap,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (isNumber(x)) return x.isExact;
+  if (isSymbol(x)) {
+    if (isBoundHere(bound?.get(x.symbol), x.valueDefinition)) return true;
+    if (isExactSymbol(x)) return true;
+    const value = x.value;
+    if (value === undefined || seen.has(value)) return true;
+    seen.add(value);
+    return hasNoInexactLeaf(value, undefined, seen);
+  }
+  if (!isFunction(x)) return true;
+  const inner = extendBinders(bound, boundVariableBindings(x));
+  return x.ops.every((op) => hasNoInexactLeaf(op, inner, seen));
+}
+
 /** True when every number literal of `x` is exact and every symbol of `x`
  *  has an exact value (`isExactSymbol()`). */
 function hasOnlyExactValues(x: Expression): boolean {
@@ -4399,6 +4542,9 @@ function isLibraryTuple(x: Expression): x is Expression & {
  * - its evaluated form when that is an exact constant: `y·ln 6` is `ln(6)/3`,
  *   which `eqImpl()` compares by enclosures. The evaluated form is tested,
  *   not only `x`: a call `f(3)` does not show a float in the body of `f`;
+ * - `x` itself when it shows no float and has a bound name or a condition (a
+ *   finite sum): `eqImpl()` evaluates it exactly only when its value is close
+ *   to the other one (`exactOrderOfNearPair()`);
  * - its evaluated form when its value is of another kind (a quantity), and
  *   `x` itself for a dictionary, which compares its own entries;
  * - otherwise its value, as `operandForComparison()` gives it: a float, a
@@ -4416,7 +4562,7 @@ function comparedComponent(x: Expression): Expression {
   if (value === x || containsNaNLeaf(value) || !isTransitivelyPure(x))
     return value;
   if (isNumber(value)) {
-    if (!hasOnlyExactValues(x)) return value;
+    if (!hasOnlyExactValues(x)) return hasNoInexactLeaf(x) ? x : value;
     const evaluated = x.evaluate();
     const isExact = isNumber(evaluated)
       ? evaluated.isExact
