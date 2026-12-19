@@ -571,6 +571,15 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      3,          [[['array', R, R], R, 'arr.set'], [['array', R, I], I, 'arr.set.int'], [['array', R, R], R, 'arr.set.r'], [['array', R, I], I, 'arr.set.int.r']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, I], I, 'arr.byte'], [['array', R, I], I, 'arr.byte.r']], { ...list, effect: 'effectful' }),
   row(undefined,      4,          [[['array', R, I, I], I, 'arr.setbyte'], [['array', R, I, I], I, 'arr.setbyte.r']], { ...list, effect: 'effectful' }),
+  // The store of an integer that throws `incompatible-type` for a value
+  // that is not finite (a typed array would store 0), with `.chk` after the
+  // name of the store; the test of one byte of a tuple cell, made for each
+  // part before the first byte is written, whose value is its operand
+  // (`icell`; `icell.ok` with no test). `dropCellChecks()` of
+  // `dividends.ts` gives back the store, or `icell.ok`, where the value is
+  // finite.
+  row(undefined,      3,          [[['array', R, I], I, 'arr.set.int.chk'], [['array', R, I], I, 'arr.set.int.chk.r']], { ...list, effect: 'effectful' }),
+  row(undefined,      1,          [[[I], I, 'icell'], [[I], I, 'icell.ok']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[['array'], I, 'arr.touch'], [['array'], I, 'arr.len']], { ...list, effect: 'effectful' }),
   // A `color` cell, four bytes R, G, B, A of sRGB (`lower-arrays.ts`): the
   // alpha byte of a cell, 255 where the index names no cell, so that the

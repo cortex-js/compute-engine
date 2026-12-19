@@ -95,6 +95,17 @@
 
 ### Resolved Issues
 
+- **Compiled code: a store in an array of a ranged integer type throws for a
+  value that is not finite** (CE-3500). A random number generator that fills
+  an `arrayFrom(…, "integer<0..32767>")` with
+  `floor(x / 65536)` after `x = (1103515245 * x + 12345) % 2147483648` gave
+  `[19564, 0, 0, 0, 0]` in JavaScript for `lcg(7, 5)`, where the interpreter
+  gives `[19564, 9806, 10868, 22674, 32531]`: the remainder of a product past
+  2^53 is `NaN`, and the typed array stored `0`. The store now throws
+  `incompatible-type`, as the store in an `array<integer>` does. A byte of a
+  tuple cell has the same test. The code leaves the test out where it
+  proves the value finite, for example a constant or the index of a loop.
+
 - **Epsil: an element read of a `filter` over a function that writes a
   variable applies the function once for each element** (CE-3491). With
   `function bump(x: integer) scope -> integer { c = c + x; c }`,

@@ -423,6 +423,16 @@ export const JS: Syntax = deepFreeze({
       '(+$0._cells[Number.isInteger($1) ? ($1 > 0 ? $1 - 1 : $0._cells.length + $1) : -1])',
     'arr.set.int.r':
       '($0._version++, $0._cells[Number.isInteger($1) ? ($1 > 0 ? $1 - 1 : $0._cells.length + $1) : -1] = $2)',
+    'arr.set.int.chk': {
+      text: '($0._version++, $0._cells[$1 > 0 ? $1 - 1 : $0._cells.length + $1] = _icell($2))',
+      helpers: ['_icell'],
+    },
+    'arr.set.int.chk.r': {
+      text: '($0._version++, $0._cells[Number.isInteger($1) ? ($1 > 0 ? $1 - 1 : $0._cells.length + $1) : -1] = _icell($2))',
+      helpers: ['_icell'],
+    },
+    'icell': { text: '_icell($0)', helpers: ['_icell'] },
+    'icell.ok': '$0',
     'arr.byte': '(+$0._cells[4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + $2])',
     'arr.byte.r':
       '(+$0._cells[Number.isInteger($1) ? 4 * ($1 > 0 ? $1 - 1 : $0._count + $1) + $2 : -1])',
@@ -847,6 +857,12 @@ export const JS: Syntax = deepFreeze({
     // and unevaluated past the safe integers (`1e20`): both throw.
     _count:
       "const _count = (x) => { if (!Number.isSafeInteger(x)) throw new Error('incompatible-type: a count that is not an integer'); return x; };",
+    // The value of a store in integer cells: a typed array stores 0 for
+    // NaN and for ±∞. The code throws instead, as the store of NaN in an
+    // `array<integer>` does: NaN is the value of a remainder whose dividend
+    // the double lost (`safemod`), where the interpreter has the integer.
+    _icell:
+      "const _icell = (x) => { if (!Number.isFinite(x)) throw new Error('incompatible-type: a value that is not a finite integer in an integer cell'); return x; };",
     // The count of `Linspace` and its element `k` from 0 of `d + 1`, the
     // interpreter's `linspaceSample()` (`library/collections.ts`).
     _lincount:

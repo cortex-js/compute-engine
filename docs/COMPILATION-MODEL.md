@@ -3307,9 +3307,11 @@ product of the index and a constant. Only the dividend is tested: the double
 of `n·n − n·n + k` can be small and have lost digits, an unspecified value.
 Any other dividend is the double that the code computed
 (`Mod(x, 7)` of a real `x`, `Mod(2^n, 7)` of an integer `n`, whose power is a
-rational at `n < 0`). An `array<integer>` holds no `NaN`: the store
+rational at `n < 0`). An array of integers holds no `NaN`: the store
 `a[i] = (1812433253 * a[i - 1]) % 4294967296` of a lost dividend throws
-`incompatible-type`. On GLSL and on the interval target there is no test:
+`incompatible-type`, in an `array<integer>` and in machine cells of a ranged
+integer (`integer<0..32767>`), whose typed array would store `0`. On GLSL
+and on the interval target there is no test:
 the value is the remainder of the float or of the double, an unspecified
 value. On the JavaScript target, `GCD` and `LCM` of two
 integers, one of them of magnitude 2^53 or more, give `NaN`; an operand
@@ -6522,9 +6524,18 @@ compile(ce.box('dim').evaluate()).run(1);   // the bytes are 128, 64, 0, 255
   end when negative, `NaN` for an index that is 0, not an integer or out of
   range. The code makes no range test: a read outside the cells of a typed
   array is `undefined`, which it converts to a number.
-- A store maps a negative index from the end and makes no other test (see
+- A store maps a negative index from the end and makes no range test (see
   "Caveats of compiled code"). An index on the real lane is tested for an
   integer, since `n + i` can round to one.
+- A store in integer cells, or in a byte of a tuple cell, throws
+  `incompatible-type` for a value that is `NaN` or `±∞`, where a typed array
+  would store `0`: the `NaN` of a remainder whose dividend the double lost
+  (`floor(x / 65536)` after `x = (1103515245 * x + 12345) % 2147483648`), or
+  of a read out of range (`a[i] = b[i]`). The test is left out where the
+  code proves the value finite: a constant, the index of a loop, a length, a
+  parameter of the root function literal of an integer type, an input of a
+  declared real type, and sums, products, extrema, roundings, quotients and
+  remainders by a constant of such values whose range is finite.
 - A value of another lane declines with `lane-mismatch`: a real for integer
   cells, a boolean or a complex number. A parameter with no type is a real,
   so a helper that stores its parameter in integer cells declares it

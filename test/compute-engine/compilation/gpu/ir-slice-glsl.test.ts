@@ -134,6 +134,8 @@ describe('IR slice: GLSL text', () => {
       // JavaScript only; GLSL reads a cell and the count of an input.
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('arr.') &&
         !['arr.get', 'arr.get.int', 'arr.get.r', 'arr.get.int.r', 'arr.len', 'arr.get4', 'arr.getcolor'].includes(op)),
+      // The test of a byte of a tuple cell, before its store (CE-3500).
+      'icell', 'icell.ok',
       // The bitwise operators of a real operand (CE-3102); those of an
       // integer are functions of `REAL_FUNCTIONS`, below.
       'rbitand', 'rbitor', 'rbitxor', 'rbitnot', 'rbitshiftleft', 'rbitshiftright', 'rbitget', 'rbitlength',
