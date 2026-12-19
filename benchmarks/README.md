@@ -570,6 +570,10 @@ timings require the shared lock.
 Run `node benchmarks/frame/capture.mjs --broadcast` under the same lock
 to compare the public synchronous API with and without `frameInputs`.
 
+[Placement study](frame/PLACEMENT.md) compares stock loop motion with a
+local consumer of frame dependencies before and after optimization. Run
+`node --import tsx benchmarks/frame/placement.mjs check` for the controls.
+
 ## Numeric selection fusion
 
 `numeric-selection.mjs` compares the 200² Game of Life rule between two source
