@@ -6,6 +6,7 @@
  * counted loops, and `Map`, `Filter` and `Comprehension` as builds.
  */
 
+import { hasListingEffect } from '../../boxed-expression/listed-element.js';
 import {
   isFunction,
   isNumber,
@@ -1968,6 +1969,92 @@ export function listLowering(
     return isSymbol(p) && isSymbol(param(b.op2), p.symbol) ? f : undefined;
   };
 
+  // A local list used only to initialize an array in the next statement
+  // is consumed before the field store. ListJoin can pad that copy, but
+  // evaluating the padding must not change the source.
+  const copiedArray = (block: Fn, index: number, name: string): boolean => {
+    const next = block.ops[index + 1];
+    if (
+      !isFunction(next, 'Assign') ||
+      !cx.isLibrary(next) ||
+      !isFunction(next.op1, 'Field') ||
+      !cx.isLibrary(next.op1) ||
+      !isSymbol(next.op1.op1) ||
+      !isString(next.op1.op2) ||
+      !isFunction(next.op2, 'ArrayFrom') ||
+      !cx.isLibrary(next.op2) ||
+      !isString(next.op2.op2) ||
+      next.op2.op2.string !== 'number' ||
+      block.ops.slice(index + 2).some((x) => x.has(name))
+    )
+      return false;
+    const source = next.op2.op1;
+    if (
+      !isSymbol(source, name) &&
+      !(isFunction(source, 'ListJoin') &&
+        cx.isLibrary(source) &&
+        isSymbol(source.op1, name) &&
+        source.ops.slice(1).every((x) => !x.has(name) && cx.canReuseValue(x)))
+    )
+      return false;
+    return true;
+  };
+
+  // CE-3190 lists an assigned effectful collection at the declaration,
+  // even if it is never read. Inline comprehensions can still be lazy.
+  let assigned: Expression | undefined;
+  const assignedComprehension = (
+    block: Fn,
+    index: number,
+    name: string,
+    value: Expression
+  ): V | undefined => {
+    if (
+      !isFunction(value, 'Comprehension') ||
+      value.nops !== 2 ||
+      !cx.isLibrary(value)
+    )
+      return undefined;
+    const body = value.op1;
+    if (
+      !(isFunction(body, 'At') && cx.isLibrary(body) &&
+        copiedArray(block, index, name)) &&
+      !(isFunction(body, 'Tuple') && cx.isLibrary(body) &&
+        body.nops === 2 &&
+        body.ops.every((x) =>
+          isFunction(x, 'Random') && x.nops === 0 && cx.isLibrary(x)
+        ) &&
+        hasListingEffect(value))
+    )
+      return undefined;
+    const outer = assigned;
+    assigned = value;
+    try {
+      return cx.value(value)!;
+    } finally {
+      assigned = outer;
+    }
+  };
+
+  // A straight-line index helper can read fields and lengths. Never
+  // move a draw, a write or a host call to the point of declaration.
+  const readOnly = (r: Region, helper = true): boolean =>
+    r.body.every((i) => {
+      if (i.k === 'const') return true;
+      if (helper && i.k === 'call') {
+        const f = b.functions.find((x) => x.name === i.fn);
+        return !!f && readOnly(f.body, false);
+      }
+      return (
+        i.k === 'op' &&
+        (i.op === 'arr.len' ||
+          i.op === 'obj.array' ||
+          i.op === 'obj.integer' ||
+          i.op === 'arr.get.number' ||
+          rowOfOp(cx.rows, i.op)?.row.effect === 'pure')
+      );
+    });
+
   const productEffect =
     'a `Comprehension` of several clauses with an effect (the interpreter evaluates a list once for each element of the clauses before it, and its elements lazily)';
 
@@ -2104,6 +2191,28 @@ export function listLowering(
         (direct === 'Sum' && read.op === 'getat'))
     )
       before++;
+    if (
+      assigned === e &&
+      c.nops === 2 &&
+      isFunction(c.op2, 'Range') &&
+      cx.isLibrary(c.op2) &&
+      build?.k === 'region' &&
+      build.op === 'build'
+    ) {
+      const loop = build.regions[0];
+      if (isFunction(e.op1, 'Tuple')) {
+        if (
+          isSymbol(c.op1) &&
+          b.changes() === before + 2 &&
+          loop.body.filter((i) => i.k === 'op' && i.op === 'draw').length === 2
+        )
+          return v;
+      } else if (
+        b.defs.get(loop.yields[0])?.op === 'arr.get.number' &&
+        readOnly(loop)
+      )
+        return v;
+    }
     // rowList() checks for one fresh allocation and no other effect.
     if (!assignedRows && b.changes() > before)
       decline(
@@ -5320,6 +5429,7 @@ export function listLowering(
     stringSet,
     checkSets,
     checkGuards,
+    assignedComprehension,
     snapshot: (e: Fn, table: V, read: (row: V) => V): V => {
       const v = over(e, listSource(table), '', read, false, e);
       const build = b.producers.get(v);

@@ -401,6 +401,7 @@ export const JS: Syntax = deepFreeze({
     'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
     'obj.array': '$0._field($1)',
     'obj.real': '_SYS.arrays.readRealField($0, $1)',
+    'obj.store.array': '_SYS.arrays.storeArrayField($0, $1, $2)',
     'obj.store.real': '_SYS.arrays.storeRealField($0, $1, $2)',
     'obj.integer': '$0._field($1).re',
     'obj.store': '_SYS.arrays.storeField($0, $1, $2)',
@@ -1233,6 +1234,10 @@ export function runtimeOf(
           if (!isNumber(x) || x.isComplex)
             throw new TypeError('Expected a real numeric field.');
           return x.re;
+        },
+        storeArrayField(o: ObjectInterface, name: string, x: Expression) {
+          o._store(name, x);
+          return x;
         },
         storeRealField(o: ObjectInterface, name: string, x: number) {
           // Only number admits infinities and NaN.

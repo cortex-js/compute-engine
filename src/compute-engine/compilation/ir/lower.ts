@@ -4469,7 +4469,7 @@ function lowerOnce(
         );
       }
       case 'Assign':
-        if (isFunction(e.ops[0], 'Field')) return objects.store(e);
+        if (isFunction(e.ops[0], 'Field')) return objects.store(e, want);
         return assign(e, want);
       case 'AddTo':
         return addTo(e, want);
@@ -9691,6 +9691,10 @@ function lowerOnce(
             rebuilt && layout !== undefined
               ? tupleOrInputType(layout)
               : undefined;
+          const assignedList = () =>
+            javascript && !written
+              ? lists.assignedComprehension(e, i, name.symbol, value)
+              : undefined;
           // Records, lists that are never written and scalar unions can
           // bind the initializer directly once it proves the stated type.
           // A writable union also keeps its sum type for later assignments.
@@ -9714,7 +9718,7 @@ function lowerOnce(
             const v = recordLocal
               ? cx.value(value, true, stated)!
               : list
-                ? wholeRows(value, stated)
+                ? (assignedList() ?? wholeRows(value, stated))
                 : cx.value(moved(value))!;
             if (recordLocal && type(v).lane !== 'record')
               decline(
@@ -9800,12 +9804,14 @@ function lowerOnce(
           // type (`let b: list<string> = []`, `Figure(…, [])`; CE-1918).
           // The value of a local of no stated type can be a sum
           // (`moved()`).
-          const v = wholeRows(
-            typeName === 'unknown' ? initializer(value) : value,
-            typeName === 'unknown'
-              ? (tupleContext ?? value.type.type)
-              : ce.type(typeName).type
-          );
+          const v =
+            (typeName === 'unknown' ? assignedList() : undefined) ??
+            wholeRows(
+              typeName === 'unknown' ? initializer(value) : value,
+              typeName === 'unknown'
+                ? (tupleContext ?? value.type.type)
+                : ce.type(typeName).type
+            );
           proveStated(v);
           // A whole replacement can change both dimensions. Do not
           // carry the initial width into the next iteration (CE-3244).

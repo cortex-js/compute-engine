@@ -617,7 +617,7 @@ interpreter's value. A line is removed when the case declines or is fixed.
   at `D = [1, 2, 3]` gives `[3, 0.4613875814927787]`; the interpreter gives
   `(3, 0.9834569781146947)`. Its `Map` is a lazy view and `Length` draws
   nothing, where the compiled `Map` builds every element. The result carries
-  the warning `seeded-draw-order`. A `Comprehension` with an effect declines.
+  the warning `seeded-draw-order`. An inline comprehension of draws declines.
 - `javascript` (crafted: the host changes a setting after the compilation),
   `hostSum` a function of the host: the code passes `hostSum(1..6)` a `List`
   when `ce.maxCollectionSize` was at least 6 at the compilation; the
@@ -2234,6 +2234,14 @@ where the interpreter has one. A matrix as the source, multiple sources
 and other targets decline.
 
 ### Lists of numeric tuples
+
+On JavaScript, a local declaration such as
+`let pairs = [(random(), random()) for k in 1..n]` draws twice per
+iteration at the declaration, even if the list is never read (CE-3190).
+The local must stay unchanged after the declaration. The range must
+have no effects and the comprehension must have no guard. An inline
+comprehension of draws can be lazy and still declines. Seeded code
+retains the `seeded-draw-order` warning.
 
 JavaScript follows transparent aliases of a list and its tuple element for
 a local written whole and for a function result. The list has a variable
@@ -6246,8 +6254,20 @@ or inequality through a conditional or helper return. Passing it to
 a host function, returning the list and writing the field decline.
 
 Array cells can change through the shared array reference.
-Replacing the array field, using a computed property, passing a host
-object or returning the object from the entry function declines.
+An assignment statement can replace an `array<number>` field with
+a fresh `ArrayFrom` of a numeric list. An alias of the original array
+still refers to that array. Assigning another object's array directly,
+using a computed property, passing a host object or returning the
+object from the entry function declines.
+
+A ring buffer can copy its cells before replacing the field. A local
+comprehension with one unguarded range can read a boxed numeric cell
+at each position if the next statement consumes that local as the
+source of the replacement or as the first operand of a `ListJoin`
+that supplies it. The other operands must be safe to evaluate without
+changing the source. A straight-line index helper can read fields and
+array lengths. A write in the helper, an intervening statement or a
+later use of the local prevents this optimization.
 Objects in containers, callbacks and parallel loops also decline.
 Other targets still decline object construction and mutation.
 

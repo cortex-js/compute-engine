@@ -69,6 +69,7 @@ describe('IR slice: GLSL text', () => {
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('slots.')),
       'isundef', 'present.int', 'present', 'cpresent', 'present.bool', 'count.int', 'tuple.int',
       'obj.new', 'obj.ref', 'obj.array', 'obj.integer', 'obj.real', 'obj.store', 'obj.store.real',
+      'obj.store.array',
       'obj.characterList', 'chars.length', 'chars.at', 'chars.join',
       'obj.integerDictionary', 'dict.integer',
       // The length of a list that the pass `forward` does not build (CE-1806).

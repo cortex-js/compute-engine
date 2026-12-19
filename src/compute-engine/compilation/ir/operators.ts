@@ -559,7 +559,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[['object', S], 'integerDictionary', 'obj.integerDictionary']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['integerDictionary', S], I, 'dict.integer']], { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['object', S], 'array', 'obj.array'], [['object', S], I, 'obj.integer'], [['object', S], R, 'obj.real']], { ...list, effect: 'effectful' }),
-  row(undefined,      3,          [[['object', S, I], I, 'obj.store'], [['object', S, R], R, 'obj.store.real']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['object', S, I], I, 'obj.store'], [['object', S, R], R, 'obj.store.real'], [['object', S, 'array'], 'array', 'obj.store.array']], { ...list, effect: 'effectful' }),
   // The engine reads and stores boxed cells at either index lane.
   row(undefined,      2,          [[['array', R], B, 'arr.get.bool']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['array', R, B], B, 'arr.set.bool']], { ...list, effect: 'effectful' }),

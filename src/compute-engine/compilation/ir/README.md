@@ -577,6 +577,15 @@ reboxed as a string. Before optimization, `objects.check` follows the cell
 through branches and helper returns to restrict its uses to results, text
 equality or inequality and missing tests.
 
+A statement can replace a boxed number array with the result of
+`arr.from.list`. The effectful `obj.store.array` calls the object's
+`_store` after allocation. A previous read of the field keeps the
+original reference. For a comprehension of numeric cells,
+`lists.assignedComprehension` checks the next statement for a consuming
+`ArrayFrom` and excludes later references. The emitted build and any
+index helper must pass the read-only check. Their reads stay effectful
+so the optimizer cannot move them past the store.
+
 All field reads and stores are effectful. The array restrictions apply to these
 operations. Before returning the program, `objects.check` walks every function
 and region to restrict object uses to field operations and calls between helpers
@@ -2515,8 +2524,13 @@ of `L` by `cond`, then a build of `body` over the elements kept. The
 interpreter's list is lazy: it evaluates the condition and the body of an
 element only when the element is read (`Length` reads none), so a condition or a
 body with an effect declines (`Length(Comprehension(Random(), Element(z, D)))`
-draws nothing in the interpreter). The exception is one stable read of a local
-boolean table in the condition (see `checkGuards()` below). A call of a user
+draws nothing in the interpreter). A condition can make one stable read of a
+local boolean table (see `checkGuards()` below). On JavaScript,
+`assignedComprehension` also recognizes the cell copy described under
+`obj.store.array` and a pair of zero-argument draws. For the latter,
+`hasListingEffect` establishes that the interpreter lists the assigned
+collection (CE-3190). The unguarded range build must contain both
+draws. Repeated reads reuse the pairs. A call of a user
 function that has no effect, also of a recursive one (`may-fail`), is not one:
 the instructions of the function's body, among them its recursive call, whose
 effect is not known while the body is lowered, are not counted as the caller's

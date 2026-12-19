@@ -2,6 +2,15 @@
 
 ### New Features
 
+- **JavaScript can draw random pairs for a simulation.** A local
+  list of pairs drawn over one range consumes both draws per step
+  at the declaration. Later reads reuse the same samples.
+
+- **JavaScript can grow a ring buffer in a compiled call.** A procedure
+  can copy the occupied cells in logical order into a fresh
+  `array<number>` field. Other references to the old array keep its
+  original cells.
+
 - **JavaScript can compile a function that reads a name of its caller.** In
   `function root(c: real) { bisect(t => t * t - c, 0, 10) }`, the literal reads
   `c`, and the call previously declined. The literal can read locals and
