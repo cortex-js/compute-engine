@@ -42,6 +42,7 @@
  */
 
 import type { FitScanProblemOf } from './fit-scan.js';
+import type { FrameSource } from './compilation/broadcast.js';
 import type { StoredBatchBody } from './compilation/types.js';
 
 export type KernelKind = 'javascript' | 'interval-js';
@@ -117,7 +118,7 @@ export type WireFitProblem = FitScanProblemOf<StoredKernel>;
 
 export type MainToWorkerMessage =
   /** Rebuild the function of `kernel` under `id`; the worker keeps it. */
-  | { type: 'load'; id: number; kernel: StoredKernel }
+  | { type: 'load'; id: number; kernel: StoredKernel; frame?: FrameSource }
   /** Rebuild the functions of the fit `problem` under `id`; the worker
    * keeps it. The pool sends it once per worker and per fit. */
   | { type: 'fit-load'; id: number; problem: WireFitProblem }

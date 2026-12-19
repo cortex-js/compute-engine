@@ -3611,13 +3611,23 @@ over `[2, 4]` is `partial` over `[0, 3]` (the hull with `empty` keeps the mark
 ## Batch preparation
 
 When `frameInputs` is given, the strict JS adapter can request a second emission
-for synchronous broadcasts. Intersect the hints with the optimized entry
-parameters before checking the batch shape. An empty intersection permits
-index-only tables. The existing two-axis grid path has priority. The
-first eligible batch of at least two cells builds the plan after shape
-validation. The plan and scratch buffer belong to this compilation. A nested
-broadcast uses the original function, and a finally block releases the buffer on
-success or failure. No prepared values are stored in the serialized artifact.
+for synchronous and asynchronous broadcasts. Intersect the hints with the
+optimized entry parameters before checking the batch shape. An empty
+intersection permits index-only tables. The synchronous two-axis grid path
+has priority. Each eligible batch or slice of at least two cells refreshes
+its table after shape validation. A nested broadcast uses the original
+function. A finally block releases the table even if a cell throws.
+
+The first inline use or pool dispatch can emit the program. The pool sends
+it as an optional field of the kernel load message alongside the original
+code. Ordinary and prepared loads have separate cache keys so an initial
+column batch cannot disable a later scalar batch. An older worker can
+ignore the field. No table crosses threads.
+Each worker builds its own function and scratch buffer on first eligible
+use. It refreshes that buffer from each task's inputs. Inline slices
+release it before yielding, including when the pool declines and the
+caller finishes the remaining cells. No preparation code or values
+are added to the public stored result.
 
 `frame.ts` analyzes the optimized Program after folding, bounded inlining, CSE
 and local loop motion. Each scalar recipe has a mask for sample, frame and

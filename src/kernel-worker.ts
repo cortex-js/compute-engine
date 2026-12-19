@@ -44,7 +44,8 @@
 // messages are in `src/compute-engine/kernel-protocol.ts`.
 
 import {
-  createJavaScriptRuntime,
+  createSysRuntime,
+  loadJavaScriptSlice,
   RUNTIME_VERSION,
 } from './compute-engine/compilation/javascript-runtime.js';
 import { createIntervalRuntime } from './compute-engine/compilation/interval-runtime.js';
@@ -58,6 +59,8 @@ import type {
   BroadcastOptions,
 } from './compute-engine/compilation/types.js';
 import {
+  makeBroadcastFrame,
+  type FrameSource,
   plainSharedArray,
   sharedInputsReadInPlace,
   type BroadcastSlice,
@@ -150,7 +153,7 @@ async function openPort(): Promise<Port> {
 }
 
 const port = await openPort();
-const jsRuntime = createJavaScriptRuntime({});
+const jsRuntime = createSysRuntime();
 const defaultIterationLimit = jsRuntime.iterationLimit;
 const intervalRuntime = createIntervalRuntime();
 const kernels = new Map<number, Kernel>();
@@ -158,7 +161,7 @@ const kernels = new Map<number, Kernel>();
  * a `call` task on that kernel fails with it. */
 const refusals = new Map<number, string>();
 
-function loadKernel(kernel: StoredKernel): Kernel {
+function loadKernel(kernel: StoredKernel, frame?: FrameSource): Kernel {
   if (kernel.kind === 'interval-js')
     return {
       slice: intervalRuntime.loadBroadcastSlice(kernel),
@@ -185,12 +188,16 @@ function loadKernel(kernel: StoredKernel): Kernel {
   return {
     // `loadBroadcastSlice` refuses a stored `broadcastOutputs` that is not a
     // positive integer.
-    slice: jsRuntime.loadBroadcastSlice({
-      ...kernel,
-      entryPlan: kernel.entryPlan as Parameters<
-        typeof jsRuntime.loadBroadcastSlice
-      >[0]['entryPlan'],
-    }),
+    slice: loadJavaScriptSlice(
+      jsRuntime,
+      {
+        ...kernel,
+        entryPlan: kernel.entryPlan as Parameters<
+          typeof jsRuntime.loadBroadcastSlice
+        >[0]['entryPlan'],
+      },
+      frame && makeBroadcastFrame(frame.fixed, () => frame, () => jsRuntime)
+    ),
     call: undefined,
     interval: false,
     perCellOut: kernel.broadcastOutputs ?? 1,
@@ -295,7 +302,7 @@ port.on((m) => {
   switch (m.type) {
     case 'load':
       try {
-        kernels.set(m.id, loadKernel(m.kernel));
+        kernels.set(m.id, loadKernel(m.kernel, m.frame));
         port.post({ type: 'loaded', id: m.id });
       } catch (e) {
         refusals.set(m.id, messageOf(e));

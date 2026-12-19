@@ -3630,7 +3630,7 @@ a list of colours as an input, `ColorToString` of a colour that can be of
 several spaces or of a colour input, and `ColorFromColorspace` decline.
 
 **Frame inputs.** `frameInputs` is an optional array of names. In strict
-JavaScript, a synchronous `broadcast()` of an expression may share pure
+JavaScript, `broadcast()` and `broadcastAsync()` may share pure
 numeric work across a batch. The compiler ignores hints outside the entry
 parameters, including unused names and names read only through `vars`.
 Every remaining name must have a scalar number in the validated layout.
@@ -3640,8 +3640,10 @@ and modes, and nested batches all retain ordinary evaluation. A prepared
 call keeps the same iteration budget per cell. A new batch always reads the current numbers.
 An empty hint permits tables indexed only by a bounded loop variable.
 The compiler may decline the optimization without declining compilation.
-It leaves `run()`, stored code, asynchronous and worker evaluation, GLSL
-and interval results unchanged. See the IR README, “Batch preparation”.
+Each async slice prepares its own values, whether on the calling thread
+or a worker. A smaller `chunk` can repeat more preparation. No table stays
+active across a yield. The hint leaves `run()`, stored and reloaded code,
+GLSL and interval results unchanged. See the IR README, “Batch preparation”.
 
 With `to: 'glsl'` the compiler takes a scalar
 or a list result of stated length (a point `vec2(cos(t), sin(t))`; a list of

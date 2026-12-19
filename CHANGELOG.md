@@ -2,6 +2,11 @@
 
 ### New Features
 
+- **JavaScript `broadcastAsync()` reuses calculations within each chunk**
+  (CE-3492). With `frameInputs: ['t']`, a worker or the calling thread
+  can compute `sin(t)` once for the chunk and reuse it at every point.
+  The same hint works for index tables in bounded sums.
+
 - **JavaScript can compile a comprehension of several generators with a
   condition after the last one.** For example,
   `[i * j for i in 1..n, j in 1..n if i < j]` previously declined.
