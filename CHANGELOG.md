@@ -95,6 +95,15 @@
 
 ### Resolved Issues
 
+- **An integral whose bound is a matrix gives one integral for each number of
+  the matrix** (CE-3499). `\int_0^{[[1,2],[3,4]]} t\,dt` evaluated to
+  `[[7/2,5],[15/2,11]]`, the matrix power in the antiderivative `t²/2`, and
+  is now `[[1/2,2],[9/2,8]]`, as `N()` already gave. A matrix that is not
+  square gave no value under `evaluate()`. The rows of the bound are paired
+  with the elements of the other list bounds, as list bounds are paired. A
+  tuple integrand gives one tuple for each number, and the type of such an
+  integral is now a list of lists.
+
 - **A sum over a list parameter that stays unevaluated keeps the list**
   (CE-3493). With `f = r ↦ Sum(x, Element(x, r, x > t))` and `t` with no
   value, `f([1, 5])` stays unevaluated. After `t := 0`, its value gave `15`,
