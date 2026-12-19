@@ -546,4 +546,14 @@ describe('A SUM WITH A SYMBOL OF UNKNOWN TYPE', () => {
     const f = engine.parse('x \\mapsto d([x, x])');
     expect(f.type.toString()).toBe('(x: unknown) -> any');
   });
+
+  it('an element of a list of unknown type beside an integer term is not an integer', () => {
+    // The join is neutral in `unknown`: `a[1] + 1` must not be typed
+    // `integer`, since `d([0.5, 0.5])` is 1.5.
+    const engine = new ComputeEngine();
+    engine.parse('d(a) := a[1] + 1').evaluate();
+    const f = engine.parse('x \\mapsto d([x, x])');
+    expect(f.type.toString()).not.toMatch(/integer/);
+    expect(f.type.toString()).toBe('(x: unknown) -> any');
+  });
 });

@@ -5493,8 +5493,20 @@ function addTypeOnTypes(
   // `Power` and `Divide` already keep the range of such operands.
   //
   // A symbol typed `unknown` is read as `number`, and any other operand
-  // typed `unknown` keeps it (`isUnknownSymbolOperand`).
+  // typed `unknown` keeps it (`isUnknownSymbolOperand`). The join is neutral
+  // in `unknown`, so such an operand leaves the whole sum `unknown`: with
+  // `d(a) := a[1] + 1`, `d([x, x])` is not an `integer` (`d([0.5, 0.5])` is
+  // 1.5).
   const unknownSymbol = isUnknownSymbolOperand;
+  if (
+    args.some(
+      (x) =>
+        !unknownSymbol(x) &&
+        (resolveTypeAlias(x.type) === 'unknown' ||
+          topTypeBesideAbsence(x.type) === 'unknown')
+    )
+  )
+    return 'unknown';
   const present = args.map((x) =>
     unknownSymbol(x) ? 'number' : withoutNaN(x.type)
   );

@@ -62,6 +62,24 @@
 
 ### Resolved Issues
 
+- **A sum with an element of a list of unknown type is not typed as a
+  number.** With `d(a) := a[1] + 1`, the type of `x ↦ d([x, x])` was
+  `(x: unknown) -> number`, but `d([[1, 2], [3, 4]])` is the list `[2, 3]`. It
+  is now `(x: unknown) -> any`, as for `d(a) := a[1] + a[2]`. A symbol of
+  unknown type is still read as a number: the type of `x + 1` is `number`.
+
+- **A read of several positions of a finite filter takes its elements from
+  one walk again.** For a filter whose predicate draws a random number and
+  calls host code that states no purity, `At(xs, [2, 1, 3])` walked the filter
+  once for each position, so the elements could come from different walks
+  and the host code ran again for each one. It now reads every position from
+  one walk, and after the memo refuses a complete walk of the filter, a later
+  read walks it only up to the largest position it reads.
+
+- **Compiled code declines a local declared `real`, `integer`, `boolean` or
+  `complex` whose value is a tuple, a record or a union.** The interpreter
+  reports `incompatible-type` for such a value; compiled code bound it.
+
 - **After a program defines its own function `Add`, `Negate`, `Power`, `Sqrt`
   or `Root`, a sum, negation, power or root that the arithmetic methods build
   is the library operator** (CE-3559). With `q = ce.parse("x+1")` made before

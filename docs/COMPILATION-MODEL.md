@@ -261,6 +261,13 @@ interpreter's value. A line is removed when the case declines or is fixed.
   float: `PDF(GammaDistribution(a, b), x)` at `a = 0.5`, `b = 10^30`,
   `x = 10^-10` gives `NaN`; the `javascript` target gives
   `5.641895835477569e-11`.
+- `plausible?` — `javascript`, `n: integer`: a local declared with a union
+  that has a bounded arm keeps a written value outside the bound.
+  `Apply(Function(Block(Declare(u, 'integer<0..5> | string', 3), Assign(u, Max(4, n) + 3), u), n), 3)`
+  gives `7`; the interpreter gives `incompatible-type`. A written local of a
+  union keeps its sum type and its writes are checked by lane, not by range,
+  and the static proof of the records, lists and sums branch of `statement()`
+  (`src/compute-engine/compilation/ir/lower.ts`) does not widen the type.
 - `plausible?` — `interval-js`, `r: real`: `Real(r)`, `Imaginary(r)` and
   `Conjugate(r)` decline (`cplx (the operation cplx) on interval-js`). Their
   compiled form takes a complex operand, also for an operand of type `real`,

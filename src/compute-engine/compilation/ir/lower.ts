@@ -9713,6 +9713,18 @@ function lowerOnce(
           frame.names.set(n, { v, role: 'constant' });
           return void (result = v);
         }
+        // A local declared of a scalar type holds no record, sum or folded
+        // tree: the interpreter refuses such a value.
+        if (
+          typeName !== 'unknown' &&
+          (type(v).variant ||
+            ['record', 'nothing', 'sum', 'held'].includes(type(v).lane))
+        )
+          decline(
+            s,
+            `a value of type \`${typeToString(type(v), -1)}\` for a local declared \`${typeName}\``,
+            UNSETTLED_SHAPE
+          );
         // A record (README, "Records") that no later statement writes is a
         // constant. One that the later statements write with whole values
         // only (`out = Figure(…)`, `rebuiltOnly()`) is a local, of the type
