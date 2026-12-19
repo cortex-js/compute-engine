@@ -568,11 +568,22 @@ non-finite value. Only `number` accepts it.
 
 The direct argument layout lists just the supported fields of the pinned
 declaration. A field omitted here declines at a read or write. For a
-`dictionary<integer>`, only a direct lookup is allowed. The effectful
-`obj.integerDictionary` reads the boxed dictionary before evaluating the key.
-The `integerDictionary` lane stays inside this operation and `dict.integer`,
-which returns an integer or `NaN` for an absent key. This producer proves the
+`dictionary<integer>`, the effectful `obj.integerDictionary` reads the
+boxed dictionary before evaluating the key. A lookup (`dict.integer`)
+returns an integer or `NaN` for an absent key. This producer proves the
 absence representation even when the inferred type of the lookup is `number`.
+
+For a statement assigning a copy to an integer dictionary field,
+`dict.replace` and `dict.delete` use the same copy functions as the
+interpreter. The effectful `obj.store.integerDictionary` publishes the
+result only after the copy succeeds. The boxed value stays private
+to these operations. A key expression can change the object without
+changing the dictionary that supplies the copy.
+
+For a `list<string>` field, the effectful `obj.stringList` captures the
+source before evaluation of the singleton suffix. `strings.append` uses
+the interpreter's list snapshot operation and keeps a lazy join when the
+snapshot exceeds its budget. Only `obj.store.stringList` publishes it.
 
 For a direct argument's `list<character>` field, `obj.characterList` reads the
 current boxed list before the index expression. Only `chars.length`, `chars.at`

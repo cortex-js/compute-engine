@@ -49,6 +49,7 @@ export type Lane =
   | 'array'
   | 'object'
   // Boxed collections held only between a field read and its consumer.
+  | 'stringList'
   | 'characterList'
   | 'integerDictionary'
   // Immutable values that the program moves without inspecting their

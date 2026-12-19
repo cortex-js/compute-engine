@@ -73,7 +73,10 @@ import { noteObjectConstructed } from '../../boxed-expression/object-deps.js';
 import {
   arrayAllocationRefused,
   DEFAULT_MAX_ARRAY_BYTES,
+  deleteDictionaryKey,
   evaluateArrayFrom,
+  snapshotListJoin,
+  writeDictionaryKey,
 } from '../../library/collections.js';
 import {
   keyName,
@@ -397,7 +400,13 @@ export const JS: Syntax = deepFreeze({
     'chars.length': '$0.length',
     'chars.join': "_SYS.tjoinl(_SYS.arrays.characterSlice($0, $1), '')",
     'chars.at': '_SYS.arrays.characterAt($0, $1)',
+    'obj.stringList': '$0._field($1)',
+    'strings.append': '_SYS.arrays.appendString($0, $1)',
+    'obj.store.stringList': '_SYS.arrays.storeBoxedField($0, $1, $2)',
     'obj.integerDictionary': '$0._field($1)',
+    'dict.delete': '_SYS.arrays.editDictionary($0, $1, null)',
+    'dict.replace': '_SYS.arrays.editDictionary($0, $1, $2)',
+    'obj.store.integerDictionary': '_SYS.arrays.storeBoxedField($0, $1, $2)',
     'dict.integer': '_SYS.arrays.lookupInteger($0, $1)',
     'lookup.integer': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
     'lookup.real': { text: '_lookup($0, $1, NaN)', helpers: ['_lookup'] },
@@ -407,7 +416,7 @@ export const JS: Syntax = deepFreeze({
     },
     'obj.array': '$0._field($1)',
     'obj.real': '_SYS.arrays.readRealField($0, $1)',
-    'obj.store.array': '_SYS.arrays.storeArrayField($0, $1, $2)',
+    'obj.store.array': '_SYS.arrays.storeBoxedField($0, $1, $2)',
     'obj.store.real': '_SYS.arrays.storeRealField($0, $1, $2)',
     'obj.integer': '$0._field($1).re',
     'obj.store': '_SYS.arrays.storeField($0, $1, $2)',
@@ -1260,13 +1269,37 @@ export function runtimeOf(
             throw new TypeError('Expected an integer.');
           return x.re;
         },
+        appendString(xs: Expression, item: string) {
+          if (typeof item !== 'string')
+            throw new TypeError('Expected a string.');
+          const extra = ce.function('List', [ce.string(item)]);
+          const parts = [xs, extra];
+          return (
+            snapshotListJoin(ce, parts, false) ?? ce.function('ListJoin', parts)
+          );
+        },
+        editDictionary(d: Expression, key: string, value: number | null) {
+          if (!isDictionary(d) || typeof key !== 'string')
+            throw new TypeError('Expected a dictionary and string key.');
+          if (value !== null && !Number.isInteger(value))
+            throw new TypeError('Expected an integer.');
+          const k = ce.string(key);
+          const result =
+            value === null
+              ? deleteDictionaryKey(ce, d, k)
+              : writeDictionaryKey(ce, d, k, ce.number(value));
+          // An invalid key must not replace the field with an error.
+          if (!result || !isDictionary(result))
+            throw new TypeError(result?.toString() ?? 'Expected a dictionary.');
+          return result;
+        },
         readRealField(o: ObjectInterface, name: string) {
           const x = o._field(name);
           if (!isNumber(x) || x.isComplex)
             throw new TypeError('Expected a real numeric field.');
           return x.re;
         },
-        storeArrayField(o: ObjectInterface, name: string, x: Expression) {
+        storeBoxedField(o: ObjectInterface, name: string, x: Expression) {
           o._store(name, x);
           return x;
         },

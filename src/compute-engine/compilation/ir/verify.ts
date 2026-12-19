@@ -143,6 +143,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'nothing',
           'array',
           'object',
+          'stringList',
           'characterList',
           'integerDictionary',
           'held',
@@ -309,11 +310,14 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           return;
         }
         if (
+          i.op === 'obj.store.stringList' ||
+          i.op === 'obj.stringList' ||
           i.op === 'obj.characterList' ||
           i.op === 'obj.integerDictionary' ||
           i.op === 'obj.array' ||
           i.op === 'obj.integer' ||
           i.op === 'obj.real' ||
+          i.op === 'obj.store.integerDictionary' ||
           i.op === 'obj.store.array' ||
           i.op === 'obj.store.real' ||
           i.op === 'obj.store'

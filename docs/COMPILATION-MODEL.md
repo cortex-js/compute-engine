@@ -6300,7 +6300,19 @@ so values outside the safe integer range may be rounded. Interpolating an
 integer into a key uses the same text as `String` of the double,
 including any rounding or exponential notation. The lookup can use a
 string that a call proves for an unannotated parameter in an interpolation.
-Returning, storing or replacing the dictionary itself still declines.
+An assignment statement can replace an integer dictionary field with
+`ReplaceAt` or `DeleteAt` of an integer dictionary field. It evaluates the
+receiver and source first, then the string key and any integer value.
+The engine builds the copy before the store. Aliases of the object see
+the new field and aliases of the original dictionary keep its entries.
+Deleting an absent key leaves the dictionary unchanged. An invalid
+replacement such as an empty key throws before the store. Returning a
+dictionary or assigning a dictionary directly still declines.
+
+A statement can append one string to a `list<string>` field of a direct
+argument with `t.errors = [...t.errors, msg]`. It reads the list before
+evaluating the message. The interpreter's snapshot budget applies to
+the join. Returning the list or using it as a general list still declines.
 
 A direct argument's `list<character>` field supports `Length`, an integer
 index and `StringJoin` of a range of integer indexes. The field must hold

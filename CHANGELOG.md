@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### New Features
+
+- **JavaScript can update integer dictionaries on live objects.** An
+  assignment can add, replace or delete an entry without changing the
+  original dictionary. A compiled cache can now evict a key and reuse
+  its slot. A procedure can also append a string to a
+  `list<string>` field, for example to record a parser error.
+
 ## 0.229.0 _2026-12-19_
 
 ### New Features

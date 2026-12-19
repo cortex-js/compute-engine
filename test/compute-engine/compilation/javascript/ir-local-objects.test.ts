@@ -1,3 +1,4 @@
+import { isObject } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
 import { ComputeEngine, compile } from '../../../../src/compute-engine.js';
 import { executeEpsil } from '../../../../src/epsil.js';
 
@@ -378,7 +379,80 @@ describe('String keys in live integer dictionaries', () => {
       expect(() => compile(call, options)).toThrow(/Could not compile/);
     }
     const write = engine.function('put', [table, engine.string('x'), engine.One]);
-    expect(() => compile(write, options)).toThrow(/Could not compile/);
+    expect(compile(write, options).run!({})).toBeNaN();
+    expect(engine.function('byKey', [table, engine.string('x')]).evaluate().re)
+      .toBe(1);
+  });
+
+  test.each([true, false])('copy and store with constantFold=%s', (constantFold) => {
+    const engine = new ComputeEngine();
+    engine.jit = 'off';
+    const setup = executeEpsil(engine, `
+      type Index = object{slots: dictionary<integer>}
+      function write(t: Index, k: string, v: integer) {
+        t.slots = replaceAt(t.slots, k, v)
+        t.slots[k] ?? -1
+      }
+      function badKey(t: Index, s: string) {
+        t.slots = replaceAt(t.slots, s[1] ?? "", 1)
+        1
+      }
+      function erase(t: Index, k: string) {
+        t.slots = deleteAt(t.slots, k)
+        t.slots[k] ?? -1
+      }
+      function change(t: Index) -> string {
+        t.slots = replaceAt(t.slots, "during", 9)
+        "outside"
+      }
+      function ordered(t: Index) {
+        t.slots = replaceAt(t.slots, change(t), 3)
+        t.slots["during"] ?? -1
+      }
+      let left = Index(slots: {})
+      let right = Index(slots: {})
+    `);
+    expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const left = engine.expr('left').evaluate();
+    const right = engine.expr('right').evaluate();
+    if (!isObject(left) || !isObject(right)) throw new Error('Expected objects');
+    const options = { fallback: false, constantFold };
+    const slots = () => right._field('slots');
+    const badKey = engine.function('badKey', [right, engine.string('abc')]);
+    const initial = slots();
+    expect(badKey.evaluate().operator).toBe('Error');
+    expect(() => compile(badKey, options)).toThrow(/proven string key/);
+    expect(slots()).toBe(initial);
+    const update = (k: string, v?: number) => {
+      const args = [engine.string(k)];
+      if (v !== undefined) args.push(engine.number(v));
+      const name = v === undefined ? 'erase' : 'write';
+      const before = slots();
+      const code = compile(engine.function(name, [right, ...args]), options);
+      expect(slots()).toBe(before);
+      const expected = engine.function(name, [left, ...args]).evaluate();
+      expect(code.run!({})).toBe(expected.re);
+      expect(slots().json).toEqual(left._field('slots').json);
+    };
+    const original = slots();
+    update('a', 2);
+    expect(original.json).toEqual({ dict: {} });
+    update('__proto__', 0);
+    update('a', -3);
+    const before = slots();
+    update('absent');
+    expect(slots()).toBe(before);
+    update('a');
+    update('__proto__');
+    const order = compile(engine.function('ordered', [right]), options);
+    expect(order.run!({})).toBe(engine.function('ordered', [left]).evaluate().re);
+    expect(slots().json).toEqual({ dict: { outside: 3 } });
+    const bad = compile(engine.function('write', [
+      right, engine.string(''), engine.One,
+    ]), options);
+    const saved = slots();
+    expect(() => bad.run!({})).toThrow(/non-empty string key/);
+    expect(slots()).toBe(saved);
   });
 });
 
@@ -563,4 +637,48 @@ describe('copying a ring before replacing its storage', () => {
       ]);
     }
   );
+});
+
+test.each([true, false])('append a message to a live string list with constantFold=%s', (constantFold) => {
+  const engine = new ComputeEngine();
+  engine.jit = 'off';
+  const setup = executeEpsil(engine, `
+    type LogBook = object{errors: list<string>}
+    function addMessage(t: LogBook, msg: string) {
+      t.errors = [...t.errors, msg]
+      msg
+    }
+    function badMessage(t: LogBook, s: string) {
+      t.errors = [...t.errors, s[1] ?? ""]
+      1
+    }
+    function during(t: LogBook) -> string { addMessage(t, "inner"); "outer" }
+    function ordered(t: LogBook) {
+      t.errors = [...t.errors, during(t)]
+      1
+    }
+    let left = LogBook(errors: [])
+    let right = LogBook(errors: [])
+  `);
+  expect(setup.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const left = engine.expr('left').evaluate();
+  const right = engine.expr('right').evaluate();
+  if (!isObject(left) || !isObject(right)) throw new Error('Expected objects');
+  const errors = () => right._field('errors');
+  const before = errors();
+  const add = (t: typeof right) => engine.function('addMessage', [t, engine.string('oops')]);
+  const options = { fallback: false, constantFold };
+  const bad = engine.function('badMessage', [right, engine.string('abc')]);
+  expect(bad.evaluate().operator).toBe('Error');
+  expect(() => compile(bad, options)).toThrow(/scalar string/);
+  const code = compile(add(right), options);
+  expect(errors()).toBe(before);
+  for (let i = 0; i < 2; i++) {
+    expect(code.run!({})).toBe(add(left).evaluate().string);
+    expect(errors().json).toEqual(left._field('errors').json);
+  }
+  expect(before.nops).toBe(0);
+  const ordered = compile(engine.function('ordered', [right]), options);
+  expect(ordered.run!({})).toBe(1);
+  expect([...errors().each()].map((x) => x.string)).toEqual(['oops', 'oops', 'outer']);
 });
