@@ -41,6 +41,8 @@
  * - `forward`: a build or filter with no effect and no failure that one
  *   instruction reads is read where it is, with no list. GLSL runs the statically bounded cases
  *   before scalarization.
+ * - `constantSums`: a sum of an integer constant over a length is their
+ *   product.
  * - `fuseLoops`: independent scalar reductions with the same bounds use
  *   one loop, so CSE can share their work at each index.
  * - `dce`: an instruction whose values are not read (by an instruction, a
@@ -262,6 +264,8 @@ export function runPasses(
     if (gatherMaps)
       changed = run('fuse gather maps', fuseGatherMaps) || changed;
     if (options.forward) changed = run('filters', filters) || changed;
+    if (options.forward)
+      changed = run('constant sums', constantSums) || changed;
     if (options.fuseLoops) changed = run('fuse loops', fuseLoops) || changed;
     if (options.dce) changed = run('dce', dce) || changed;
     if (!changed) break;
@@ -1510,7 +1514,7 @@ const ARRAY_LENGTHS = new Set([
 /** The integer values of `p` below 2^32, which a build or a filter of that
  *  length does not refuse: a length parameter (of a list that exists), the
  *  length of the list of a call and of a row (`ARRAY_LENGTHS`), the
- *  count of a filter, a constant, the value of a `listlen` (which refuses
+ *  count of a filter (also as the loop that counts it), a constant, the value of a `listlen` (which refuses
  *  the others), and the least or the largest of two values that the signs
  *  and bounds of their operands keep in that range (`Min(Abs(k), n)` and
  *  `Max(n - k, 0)`, the counts of `Take` and `Drop`). The guard of a loop of `n`
@@ -1527,8 +1531,37 @@ function boundedLengths(p: Program): Set<V> {
   const small = new Set<V>();
   const isNatural = (v: V) => bounded.has(v) || natural.has(v);
   const isSmall = (v: V) => bounded.has(v) || small.has(v);
+  const literals = new Map<V, Constant>();
+  // A bounded length less 1: the last index of a loop over a list.
+  const lasts = new Set<V>();
+  /** The carried value `k` of the loop `i` counts some of its passes, from
+   *  0 (the count that `filters` makes of a filter): it is at most the
+   *  length that the loop runs over. */
+  const counts = (i: Instr & { k: 'loop' }, k: number): boolean => {
+    const c = i.body.params[k + 1];
+    const next = i.body.body.find((x) => outsOf(x)[0] === i.body.yields[k]);
+    const more = (y: V, r: Region): boolean =>
+      r.body.some(
+        (x) =>
+          x.k === 'op' &&
+          x.op === 'add.int' &&
+          x.out === y &&
+          x.args[0] === c &&
+          literals.get(x.args[1]) === 1
+      );
+    return (
+      literals.get(i.lo) === 0 &&
+      literals.get(i.init[k]) === 0 &&
+      lasts.has(i.hi) &&
+      next?.k === 'if' &&
+      next.outs.length === 1 &&
+      more(next.then.yields[0], next.then) &&
+      next.else.yields[0] === c
+    );
+  };
   const walk = (r: Region) =>
     r.body.forEach((i) => {
+      if (i.k === 'const') literals.set(i.out, i.value.value);
       if (
         i.k === 'const' &&
         typeof i.value.value === 'number' &&
@@ -1562,6 +1595,8 @@ function boundedLengths(p: Program): Set<V> {
         }
         if (op === 'sub.int' && isSmall(args[0]) && isNatural(args[1]))
           small.add(out);
+        if (op === 'sub.int' && bounded.has(args[0]))
+          if (literals.get(args[1]) === 1) lasts.add(out);
         if (natural.has(out) && small.has(out)) bounded.add(out);
       }
       // The value 0 of a check of lengths, and a length plus it (the
@@ -1573,6 +1608,8 @@ function boundedLengths(p: Program): Set<V> {
         if (bounded.has(a) && zeros.has(b)) bounded.add(i.out);
       }
       regionsOf(i).forEach(walk);
+      if (i.k === 'loop')
+        i.outs.forEach((o, k) => counts(i, k) && bounded.add(o));
       // Each arm gives a length (that of a row, or 0 for no row).
       if (i.k === 'if')
         i.outs.forEach((o, k) => {
@@ -2123,8 +2160,77 @@ const shaderRecurrences: Pass = (p, rows) => {
   return { changed, resolve: (v) => v };
 };
 
+/** The largest magnitude of the term and of the initial value of a sum that
+ *  `constantSums` writes as a product: with fewer than 2^32 terms, each
+ *  partial sum is an integer below 2^53, so the product is the sum. */
+const MAX_CONSTANT_TERM = 2 ** 20;
+
+/** A loop that adds one integer constant at each pass, from 0 to a length
+ *  less 1, is the product of the constant and the length:
+ *  `sum([1 for x in xs if p(x)])` is the count that the filter left. */
+const constantSums: Pass = (p) => {
+  const { constants, def, sites } = siteIndex(p);
+  const bounded = boundedLengths(p);
+  const small = (v: V): number | undefined => {
+    const c = constants.get(v);
+    return typeof c === 'number' &&
+      Number.isInteger(c) &&
+      Math.abs(c) <= MAX_CONSTANT_TERM
+      ? c
+      : undefined;
+  };
+  const replacements = new Map<Instr, Instr[]>();
+  for (const [x] of sites) {
+    if (
+      x.k !== 'loop' ||
+      x.passes ||
+      x.parallel ||
+      x.window !== undefined ||
+      x.exit !== undefined ||
+      x.outs.length !== 1
+    )
+      continue;
+    const add = def.get(x.body.yields[0]);
+    const last = def.get(x.hi);
+    if (
+      add?.k !== 'op' ||
+      (add.op !== 'add' && add.op !== 'add.int') ||
+      p.types[add.out].shape.length > 0 ||
+      !x.body.body.every((i) => i === add || i.k === 'const') ||
+      !x.body.body.includes(add) ||
+      !add.args.includes(x.body.params[1]) ||
+      constants.get(x.lo) !== 0 ||
+      last?.k !== 'op' ||
+      last.op !== 'sub.int' ||
+      constants.get(last.args[1]) !== 1 ||
+      !bounded.has(last.args[0]) ||
+      small(x.init[0]) === undefined
+    )
+      continue;
+    const term = small(add.args[add.args[0] === x.body.params[1] ? 1 : 0]);
+    if (term === undefined) continue;
+    const code: Instr[] = [];
+    let sum = last.args[0];
+    if (term !== 1) {
+      const product = fresh(p, scalarType('integer'));
+      code.push({
+        k: 'op',
+        out: product,
+        op: 'mul.int',
+        args: [integer(p, term, code), sum],
+      });
+      sum = product;
+    }
+    code.push({ k: 'op', out: x.outs[0], op: add.op, args: [x.init[0], sum] });
+    replacements.set(x, code);
+  }
+  if (replacements.size === 0) return { changed: false, resolve: (v) => v };
+  return rewrite(p, (i) => replacements.get(i));
+};
+
 /** Keep both reduction orders, sharing the index and exposing their common
- *  calculations to CSE. Move across pure scalar instructions, deferring
+ *  calculations to CSE. Move across pure scalar operations and
+ *  conditionals, deferring
  *  those that read the first reduction until both have finished. The
  *  second reduction must not read any of those values. */
 const fuseLoops: Pass = (p, rows) => {
@@ -2179,11 +2285,16 @@ const fuseLoops: Pass = (p, rows) => {
           i.outs.forEach((v) => unavailable.add(v));
         }
       } else if (first !== undefined && i.k !== 'const') {
-        if (i.k !== 'op' || p.types[i.out].shape.length !== 0 || !pure(i)) {
+        // A conditional too: `Max` of a list tests that it is not empty.
+        if (
+          (i.k !== 'op' && i.k !== 'if') ||
+          outsOf(i).some((v) => p.types[v].shape.length !== 0) ||
+          !pure(i)
+        ) {
           first = undefined;
         } else if (readsValue(p, i, reads)) {
           deferred.push(i);
-          unavailable.add(i.out);
+          outsOf(i).forEach((v) => unavailable.add(v));
         }
       }
     }

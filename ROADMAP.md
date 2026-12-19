@@ -1190,9 +1190,6 @@ line, and the programs have short lists.
 `norm(xs - ys)`, `any` and `first(filter(xs, p))` compile to one loop with no
 list. These cases do not:
 
-- **CE-3498.5** Two reductions of one list that are not both sums run two
-  loops (`max(xs) - min(xs)`), and `sum([1 for x in xs if p(x)])` counts, then
-  adds 1 that many times in a second loop.
 - **CE-3498.6** A comprehension of several generators with a condition
   (`[i * j for i in 1..n, j in 1..n if i < j]`) or with a bound that reads an
   earlier index (`j in i + 1..n`) declines: 7 functions, 0.34% of the

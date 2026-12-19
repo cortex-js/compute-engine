@@ -10,6 +10,8 @@
  * - CE-3498.3: an element-wise operation in the body of a loop, or of the
  *   second operand of `Dot`, is computed at the element read.
  * - CE-3498.4: a slice (`Take`, `Drop`, `xs[a..b]`) is read where it is.
+ * - CE-3498.5: two reductions of one list are one loop, also `Max` and `Min`;
+ *   a sum of a constant is a product.
  *
  * Each program is compared with the interpreter.
  */
@@ -394,4 +396,28 @@ describe('CE-3498.4: a slice read by one consumer is no copy', () => {
       /a list of more than/
     );
   });
+});
+
+describe('CE-3498.5: the reductions of one list', () => {
+  test.each([
+    'max(xs) - min(xs)',
+    '(max(xs), min(xs), sum(xs), mean(xs))',
+    'sum([1 for x in xs if x > 0])',
+    'sum([-3 for x in xs if x > 0])',
+  ])('%s is one loop', (src) =>
+    expect(check(src, LISTS.slice(1))).toEqual([0, 1])
+  );
+
+  test('a constant that is not an integer is added at each pass', () =>
+    expect(
+      check('sum([0.1 for x in xs if x > 0])', LISTS)
+    ).toEqual([0, 2]));
+
+  test('a sum of ones over a list is its length', () =>
+    expect(check('sum([1 for x in xs])', LISTS)).toEqual([0, 0]));
+
+  test('a reduction that reads the first one is a second loop', () =>
+    expect(
+      check('let m = max(xs); sum([x / m for x in xs])', LISTS.slice(2))[1]
+    ).toBe(2));
 });
