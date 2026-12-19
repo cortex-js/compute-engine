@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+### New Features
+
 - **A Document host that samples one point at a time can get `callSiteTypes`
   for an argument that reads a field axis** (CE-3076). Set the new option
   `fieldSamples: 'scalar'` of `DocumentSyntax`. With the field axes `u` and
@@ -9,6 +11,30 @@
   when one of its axes is declared as a list or is not declared. In a field
   definition, each axis is a `real`. The default is unchanged.
 
+- **JavaScript can compile a function that reads a name of its caller.** In
+  `function root(c: real) { bisect(t => t * t - c, 0, 10) }`, the literal reads
+  `c`, and the call previously declined. The literal can read locals and
+  parameters, and it can call user functions.
+
+- **JavaScript can compile a call through a parameter of a function type.** For
+  example, `function slope(g: (real) -> real, x: real) { (g(x + 1) - g(x)) }`
+  compiles in `slope(t => t * t, 3)`. The literal can annotate its parameters.
+  Inside a user function the argument can also be the name of a function, as in
+  `slope(sin, x)` or `solve(decay, 0, 1)`.
+
+- **JavaScript can compile more local functions.** A function such as
+  `let score = (i, j) => if a[i] == b[j] { 1 } else { -1 }` can read lists,
+  strings and tuples of the code around it, and locals that change between two
+  calls. It can also be written `function score(i, j) { … }`, passed to another
+  function, and called by another local function.
+
+### Resolved Issues
+
+- **The options `symbolic` and `inputs` apply to a function that the expression
+  names and does not call.** With `let gain: real = 2` and
+  `function scaleBy(x) { x * gain }`, `compile()` of `sum(map(scaleBy, [1, 2, 3]))`
+  with `symbolic: ['gain']` used the stored value and gave `12` for `gain = 5`.
+  It now gives `30`.
 
 ## 0.228.0 _2026-12-18_
 

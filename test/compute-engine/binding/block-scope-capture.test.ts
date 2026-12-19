@@ -666,9 +666,7 @@ describe('a lazy collection that leaves an Epsil block or function', () => {
   test('a function body with a parameter that has no declared type', () => {
     const src = 'function f(xs) { let h = (k) => k + 1; map(h, xs) }\nf([1, 2])';
     expect(run(src)).toBe('[2,3]');
-    expect(() => compiled(src)).toThrow(
-      /a function value that is not the program or the literal of a `Map`, a `Filter` or an `Apply`/
-    );
+    expect(compiled(src)).toEqual([2, 3]);
   });
 
   test('a reduce', () => {

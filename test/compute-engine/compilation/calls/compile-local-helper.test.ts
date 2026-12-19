@@ -127,15 +127,31 @@ describe('JavaScript direct calls to a block-local helper', () => {
   });
 
   test.each([
-    'let size=5; let f=x=>size*x; size=9; f(2)',
     'let f=x=>x+1; f=x=>x+3; f(2)',
     'let f=x=>x+1; (f(2),f)',
-    'let f=x=>random(); f(2)',
-    'let f=(x: real)=>x+1; f(2)',
     'let f=(x,y)=>x+y; f(2)',
   ])('declines an unsupported helper in %s', (body) => {
     const call = example(body);
     expect(() => compile(call, options)).toThrow(/function|argument/);
+  });
+
+  test.each([
+    ['let size=5; let f=x=>size*x; size=9; f(2)', 18],
+    ['let f=(x: real)=>x+1; f(2)', 3],
+    ['let n=2; let f=x=>sum([x*j for j in 1..n]); n=3; f(1)', 6],
+    ['let f=x=>{let y=x; y=3; y}; f(1)', 3],
+    ['let a=2; let f=x=>count([1,2], v=>v<a); a=3; f(1)', 2],
+  ])('a call reads the current value of a local: %s', (body, expected) => {
+    const call = example(body);
+    expect(call.evaluate().re).toBe(expected);
+    expect(compile(call, options).run!()).toBe(expected);
+  });
+
+  test('a random draw in a helper runs at each call', () => {
+    const call = example('let f=x=>{let y=random(); x+y}; [f(1), f(1)]');
+    const [x, y] = compile(call, options).run!() as unknown as number[];
+    for (const v of [x, y]) expect(v >= 1 && v < 2).toBe(true);
+    expect(x).not.toBe(y);
   });
 
   test.each([{ to: 'glsl' }, { to: 'interval-js' }, { mode: 'bigint' }])(
@@ -193,7 +209,15 @@ function both(n: integer) {
     expect(compile(call, options).run!()).toEqual(expected);
   });
 
-  test.each(['x => random()', '(x, y) => x + y', '(x: integer) => x'])(
+  test('a mapped callback with an annotated parameter', () => {
+    const ce = program('function transform(f) { map(f, [1, 2]) }');
+    const call = ce.function('transform', [
+      executeEpsil(ce, '(x: integer) => 2 * x').value,
+    ]);
+    expect(compile(call, options).run!()).toEqual([2, 4]);
+  });
+
+  test.each(['x => random()', '(x, y) => x + y'])(
     'declines an unsupported callback %s',
     (callback) => {
       const ce = program('function transform(f) { map(f, [1, 2]) }');
@@ -327,14 +351,5 @@ describe('Bindings inside a local helper', () => {
     expect([...call.evaluate().each()].map((x) => x.re)).toEqual(expected);
     for (const constantFold of [true, false])
       expect(compile(call, { ...options, constantFold }).run!()).toEqual(expected);
-  });
-
-  test.each([
-    'let n=2; let f=x=>sum([x*j for j in 1..n]); n=3; f(1)',
-    'let f=x=>{let y=random(); x+y}; f(1)',
-    'let f=x=>{let y=x; y=3; y}; f(1)',
-    'let a=2; let f=x=>count([1,2], v=>v<a); a=3; f(1)',
-  ])('rejects effects or mutable captures in %s', (body) => {
-    expect(() => compile(example(body), options)).toThrow(/function|argument/);
   });
 });

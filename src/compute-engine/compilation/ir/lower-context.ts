@@ -182,6 +182,22 @@ export abstract class LowerAgain extends Decline {
   }
 }
 
+/** A literal given to a user function reaches a function of the host
+ *  (`engineArgument()` of `lower.ts`): `lowerWide()` lowers the program
+ *  again with every such literal also given as a value of the engine, with
+ *  the checks and the record of compiled code that the host needs. */
+export class NeedsHostFunctions extends LowerAgain {}
+
+/** A local or a parameter of the code that a function literal given to a
+ *  user function reads (`Lowering.closures`): its name and definition where
+ *  the literal is written, a read of it, and its value at the call. */
+export type Capture = {
+  readonly name: string;
+  readonly definition: object;
+  readonly op: Expression;
+  readonly v: V;
+};
+
 /** The decline of a real written to an inferred integer scalar or a list local written in place whose
  *  integer lane comes from its value (`listWrite()` of `lower-assignments.ts`), or of
  *  reals written to a local that holds a list of lists of run-time length
@@ -594,6 +610,10 @@ export type Binding = {
   /** Lexical identity for a call through a parameter or a capture by
    *  a block-local helper. */
   parameter?: object;
+  /** A local function of the block of the frame `owner`, written once
+   *  (`bindHelper()` of `lower.ts`; CE-3496). `v` names the literal. Each
+   *  call reads the captures of the literal again. */
+  helper?: { readonly literal: Fn; readonly owner: Frame };
   /** A literal argument usable in a flat numeric search. The same
    *  function body can serve several calls, including recursive ones. */
   search?: { argument?: Expression; used: boolean };
@@ -930,6 +950,17 @@ export type Lowering = {
    *  (CE-1988); otherwise it declines: the engine does not see the value of
    *  that name. */
   engineArgument(op: Expression): V | undefined;
+  /** Whether the argument `op` is a function that reads its captures when it
+   *  is called: a function literal or a local function. It has no effect, so
+   *  it is lowered after the other arguments, which can write a name that it
+   *  captures. */
+  readsLate(op: Expression): boolean;
+  /** The captures of each function value that has some, by its value
+   *  (`engineArgument()`; CE-3496): a call that takes the value, or that
+   *  calls it, passes them as arguments after its own (`call()` of
+   *  `lower-functions.ts`). The type of the value names the literal
+   *  (`IRType.engine`), not its captures. */
+  readonly closures: Map<V, readonly Capture[]>;
   /** Before the arguments of a call of a user function or of a protocol
    *  method are lowered: the function that emits, after the last one and
    *  before the call, the stores of the record of compiled code of their
@@ -1303,8 +1334,7 @@ export function readsOnlyAllowedNames(
   ce: IComputeEngine,
   x: Expression,
   parameters?: ReadonlySet<object>,
-  constant?: (x: Expression & { symbol: string }) => boolean,
-  nestedParameters = false
+  constant?: (x: Expression & { symbol: string }) => boolean
 ): boolean {
   const system = ce.contextStack[0]?.lexicalScope.bindings;
   const walk = (x: Expression): boolean => {
@@ -1319,47 +1349,6 @@ export function readsOnlyAllowedNames(
     }
     if (isFunction(x)) {
       const d = system?.get(x.operator);
-      // A comprehension binds its index in the element only. Check
-      // the range in the outer scope, before admitting that index.
-      if (nestedParameters && isFunction(x, 'Comprehension') && x.nops === 2) {
-        const clause = x.op2;
-        const element = system?.get('Element');
-        if (
-          !d ||
-          !('operator' in d) ||
-          d.operator !== x.operatorDefinition ||
-          !isFunction(clause, 'Element') ||
-          !element ||
-          !('operator' in element) ||
-          element.operator !== clause.operatorDefinition ||
-          clause.nops !== 2 ||
-          !isSymbol(clause.op1) ||
-          !clause.op1.valueDefinition ||
-          !isFunction(clause.op2, 'Range') ||
-          !walk(clause.op2)
-        )
-          return false;
-        const inner = new Set(parameters);
-        inner.add(clause.op1.valueDefinition);
-        return readsOnlyAllowedNames(ce, x.op1, inner, constant, true);
-      }
-      // A predicate inside a local helper can bind its own parameters.
-      // Extend the allowed definitions only while walking that body.
-      if (nestedParameters && isFunction(x, 'Function')) {
-        if (
-          !x.nops ||
-          !d ||
-          !('operator' in d) ||
-          d.operator !== x.operatorDefinition
-        )
-          return false;
-        const inner = new Set(parameters);
-        for (const p of x.ops.slice(1)) {
-          if (!isSymbol(p) || !p.valueDefinition) return false;
-          inner.add(p.valueDefinition);
-        }
-        return readsOnlyAllowedNames(ce, x.op1, inner, constant, true);
-      }
       return (
         d !== undefined &&
         'operator' in d &&

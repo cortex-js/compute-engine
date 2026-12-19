@@ -1143,10 +1143,8 @@ was written), and 0 changed values.
 
 ### CE-3496. Function arguments of user functions: the cases that still decline
 
-**Status:** waits for user (design); capability, L. Plan:
-`docs/plans/2026-12-18-ce3496-function-arguments.md`, whose measurements correct
-the counts below: most functions with the message of CE-3496.1 have a local
-helper, not an annotated parameter. The limits below are those of
+**Status:** waits for user (design); capability, M. Plan:
+`docs/plans/2026-12-18-ce3496-function-arguments.md`. The limits below are those of
 `docs/COMPILATION-MODEL.md`, "Function values". **Witness:** corpus; in the benchmark of the Epsil application
 programs (`benchmarks/epsil-applications.mts`, at
 `b66b44a9bf859ddae4e99db651f243f1de2765a9`), 40 of 733 functions, with 10.1% of
@@ -1154,27 +1152,19 @@ the interpreter time, decline because a function is passed as a value.
 
 On JavaScript a user function that calls a parameter compiles as a copy for
 each function it receives, so the passes see the body of the argument where
-the callee calls it. This holds when the parameter has no type annotation and
-the argument is a function literal with no annotation that reads no name of
-its caller: `apply(g, x)` called as `apply(t => 2t, c)` compiles, also through
-two levels of calls, with two call sites and with a loop in the callee. These
-decline, each with a function of the corpus:
+the callee calls it. The argument can be a function literal, which can read
+names of its caller, or the name of a function, and the parameter can have a
+function type. These decline, each with a function of the corpus:
 
-- **CE-3496.1** A parameter with a function type (`g: (real) -> real`): "a
-  function value that is not the program or the literal of a `Map`, a `Filter`
-  or an `Apply`". The annotation turns a function that compiles into one that
-  declines (27 functions, 3.0% of the interpreter time, have this message).
-- **CE-3496.2** A literal that reads a local or a parameter of its caller
-  (`x => x * x - c`): "a call of parameter `g` without a closed, unannotated
-  function of matching arity" (`quantitative-finance/bisect`,
-  `chemistry/bisect`).
-- **CE-3496.3** A named user function as the argument inside a user function:
-  "a call through the captured function" (`ode-solvers/stages`, `sdirkStep`
-  and `solveFixed`, `search-and-puzzles/astar`).
 - **CE-3496.4** A call of a function held in a field of a record, outside the
-  case that the document accepts (`ev.g(t, y)` in `ode-solvers/solveIVP`, 3.6%
-  of the interpreter time: "`Apply` of a value that is not a function literal
-  of one parameter per argument").
+  case that the document accepts. The corpus functions are `solveIVP` and
+  `gillespie` (14.4 s and 4.6 s of interpreter time), and both read the field
+  from the elements of a list. A record passed directly
+  (`orthogonal`) would not compile either: it declines on "a computed list in
+  a parallel assignment" when its function is a plain parameter. So the
+  useful case is a list of records written as a literal, each with a known
+  function, called by a branch on the index. Recommended: design that case, or
+  close the entry.
 
 A function that a function returns and a list of functions stay declines.
 

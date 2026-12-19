@@ -4370,27 +4370,39 @@ declines after about 9 s. There is no forward-mode lowering and no vector
 stencil (a body that is a list or a point). On JavaScript, a call through a
 parameter can use the function value recorded by `engineArgument()`. The
 parameter definition must match the call head. The argument identifies a literal
-or a named definition whose body reads only its own bare parameters, system
-bindings and finite real constants verified by `callbackConstant()`. A declared
-signature or a result annotation requires a separate check and declines. The
-argument index (`IRType.engine`) is part of the caller's lane key. A name
-captured inside a user function has a distinct index from the same definition
-supplied at entry. Only the latter can be called through the parameter. The
-literal itself keys the callback body. For a unary `Map` over numbers,
+or a named definition. `capturesOf()` checks what its body reads: its own names,
+system bindings, finite real constants verified by `callbackConstant()`, user
+functions that it calls, and, for a literal, the locals and parameters of the
+code around it, its captures. `Lowering.closures` keeps the captures of each
+function value with the value of each one at the call, and `call()` passes them
+as arguments after its own, at parameters of no stated type (`passedCaptures()`,
+`withCaptures()`): in the call that receives the function value, in the call of
+the function itself, and in each call that passes it on. So the lane key holds
+their types, and the printed code has no function value. The literals of a call
+are lowered after its other arguments, which can write a captured name. A
+literal is first lowered for calls only. When it reaches a function of the host,
+`NeedsHostFunctions` lowers the program again with each such literal also given
+to the engine, with the checks of `hostArgument()`. The argument index
+(`IRType.engine`) is part of the caller's lane key. `callbackTypes()` gives the
+type that each argument of the call is checked against: the narrower of the one
+that the parameter states and the one that the literal states. The literal keys
+the callback body, with these types when the parameter narrows them
+(`typedKeys`). A result annotation declines. A named function whose signature
+is inferred, and that reads only its own names, constants and other functions,
+is called as its literal. `namedCall()` rewrites a call of any other named
+function, of the library too, as a direct call of it. For a unary `Map` over numbers,
 `resolveCallback()` uses the same identity check on the function parameter.
 Lower the list in the caller and the pure callback in an isolated frame.
 
-For a local helper, `localHelper()` checks the block's declarations and links
-direct calls by definition identity to a literal and its captured bindings.
-Captured locals must be numeric scalars written only at declaration. A numeric
-scalar or vector parameter of the enclosing function must match the captured
-definition stored in the binding, even if the call shadows its name. For a
-comprehension with one unfiltered `Range` clause, `readsOnlyAllowedNames()`
-checks the bounds in the outer scope and binds the index only in the element.
-`Apply` binds arguments in order and isolates the body from the caller's names.
-A call can read a binding absent from its operands, so `facts()` excludes it and
-its parents from reuse across unrolled iterations. For a join of comprehensions
-of local calls, `localCallSource()` allows a tentative lowering as rows. The IR
+A local function of a block (`localFunction()`) is bound by `bindHelper()` to the
+index of its literal. `resolveCallback()` lowers a call of it as a call of the
+literal, and `helperArgument()` passes it on. Both read its captures at that
+place (`helperCaptures()`), with the frames inside the declaring block put aside,
+so that a name is the one of that block. `readsLate()` makes `call()` lower such
+an argument after the others, as a literal. `facts()` gives a call of it, and the
+name as an operand, the reads and writes of its literal, and excludes it and its
+parents from reuse. For a join of comprehensions of
+local calls, `localCallSource()` allows a tentative lowering as rows. The IR
 must still prove that every operand supplies numeric rows.
 
 For a raw nominal record argument, `callbackField()` checks each receiving

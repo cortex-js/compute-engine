@@ -21,7 +21,9 @@ when it compiles. A difference that this list does not name is a defect.
   The RK4 weights sum to 1 exactly. A double dot product with a vector
   of ones can leave a residual of −1.1102230246251565e−16 after
   subtracting 1. Testing that residual for equality to zero can give
-  order 0 in place of 4.
+  order 0 in place of 4. An observed order is a quotient of two errors
+  near the rounding of a double: for Dormand–Prince compiled code gives
+  4.79005 and the interpreter 4.79000.
 - A value where the interpreter stops at `ce.iterationLimit`. With no
   `iterationBudget`, a compiled `Loop` counts no passes and gives its value
   where the interpreter throws `iteration-limit-exceeded` (see "A limit on
@@ -4398,46 +4400,69 @@ defined function: the code is the closed form of the derivative
 (`f := t ↦ t^3` gives `3 * (_.x * _.x)` for `f'(x)`).
 
 On JavaScript, a user function can call a parameter directly when the
-argument identifies a function literal or a named user function
-with an inferred signature. A named callback must be
-supplied at the entry. A free function name passed as an argument inside
-a user function is a capture and declines. For example,
-`function invoke(f, x) { f(x) }` accepts
-`invoke(t => t*t, 3)`. The callback takes one unannotated name per argument
-and can read those parameters, system definitions and the numeric
-constants described below. An explicit
-result annotation or a signature on the receiving parameter declines.
+argument identifies a function literal, a user function or a library
+function. For example, `function invoke(f, x) { f(x) }` accepts
+`invoke(t => t*t, 3)`, `invoke(h, 3)` for a function `h` of the program, and
+`invoke(sin, 3)`, also when the call is in a user function. A call through the
+parameter of a function given by its name is a call of that function: its
+signature and its default values are those of a direct call. It can read a
+variable of the program that the compiled program does not assign. A function
+that reads or writes an assigned variable declines at such a call. A literal can read its parameters, system
+definitions and the numeric constants described below, and can call user
+functions. A literal with an explicit result annotation declines.
 Arguments are evaluated once, in order, even unused ones. Passing
 a callback through another such parameter preserves its identity. Calls
 with different callbacks specialize separately. A callback chosen at run
-time, a variable holding a function, or a callback that captures a local
-declines.
+time, or a variable holding a function, declines.
+
+The receiving parameter can have a function type, and a literal can annotate
+its parameters (CE-3496). In `function slope(g: (real) -> real, x: real)`, the
+call `g(x)` needs an argument that is a `real`. Where both the parameter and
+the literal state a type, the narrower one applies. A call whose argument is
+not proved to have that type declines, because the interpreter gives an
+`incompatible-type` error: `(integer) -> real` called at 2.5. A number type of
+the result is not checked, as in the interpreter. An argument that is not a
+known function declines.
+
+A callback written as a literal can also read the locals and the parameters
+of the code around it, its captures (CE-3496). In
+`function root(c: real) { bisect(t => t * t - c, 0, 10) }`, the call passes
+`c` to the copy of `bisect` made for this literal, as an argument after its
+own. The code holds no function value. A capture has any type that a
+parameter of no stated type takes. It is read after every argument of the call
+is evaluated, so `invoke(t => t + d, do { d = 10; c })` reads the new `d`. Two
+calls with one literal whose captures have the same types call the same copy;
+each other literal makes a copy of the function that receives it. A name is the
+one of the place where the literal is written, also where the function that
+receives it has a local of that name. These decline:
+
+- a callback that assigns a capture, or a program that writes in place a list
+  that a callback reads (`xs[1] = 5`, with `t => t + xs[1]`);
+- a callback that reads a variable of the program that is not a constant;
+- a recursive function that passes itself a callback that holds the one it
+  received (`w(t => f(t) + n, n - 1)` in `w(f, n)`): each level would be
+  another function.
 
 For a single list of real or integer elements, `Map` can use such a
 parameter as a pure unary callback. The list expression sees the
 caller's bindings. Each callback sees its own argument and its defining
-scope. A typed callback parameter, an impure body or an unknown callback
-still declines.
+scope. An impure body or an unknown callback still declines.
 
-A direct call of a local helper in JavaScript can use the same lowering
-as `Apply`. The block must initialize the helper once with a pure literal
-with plain parameters and no result annotation. Every use must call it
-with the right number of arguments. In addition to parameters and system
-names, the body can read numeric scalar or vector parameters of the
-enclosing function. Earlier locals in the same block must be real or
-integer scalars written only at declaration. For example, with
-`let offset = n + 1` and `let shift = x => x + offset`, the comprehension
-`[shift(k) for k in 1..3]` gives `[6, 7, 8]` at n = 4. Arguments see the
-caller's bindings. The body sees the bindings at the declaration.
+A local function of a block follows the same rule (CE-3496): `let f = x => …`,
+or a `function f(x) { … }` inside a function, that no other statement writes.
+It can be called, given to a user function, given to `map`, and called by
+another local function. Each call reads the captures at that call, so in
+`let d = 1; let f = t => t + d; d = 5; f(1)` the value is 6. A name is the one
+of the block that declares the function: in
+`let size = t; let f = x => size * x; [f(size) for size in 1..3]`, the body
+reads the `size` of the block and the argument reads the index. These decline:
 
-Inside the helper, a sequence of simple local declarations with pure
-initializers can precede a pure result. Each initializer sees the earlier
-bindings. A nested literal such as the predicate in `count(s, v => v <= t)`
-introduces its own plain parameters only within its body. The capture
-rules still apply to `t` if it comes from outside the helper.
-For a comprehension with one unfiltered `Range` clause, the compiler
-checks the bounds in the outer scope. Only the element expression
-sees the new index.
+- a local function that calls itself, or that assigns a name of the code
+  around it;
+- one declared with a type, a result annotation or a default value;
+- one read as a value (`let g = f`), or given to a function of the host;
+- one that reads a list that the block writes in place, or a variable of the
+  program that is not a constant.
 
 When a function joins comprehensions that call local helpers, the
 inferred result can be `list<unknown>`. JavaScript can return numeric

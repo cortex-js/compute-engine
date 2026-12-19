@@ -73,11 +73,11 @@ function sample(n:integer) { pair((a,b)=>10*a+b,(a,b)=>a+a,n) }`);
     expect(compile(expression, { fallback: false }).run!()).toEqual(reference);
   });
 
-  test('an explicit argument cannot authorize a captured name in the same program', () => {
+  test('a function passed by its name at the root and in a user function', () => {
     const ce = program(invoke + `function plusOne(x) { x+1 }
 function capture(n:integer) { invoke(plusOne,n) }`);
     const expression = ce.expr(['List', ['invoke', 'plusOne', 2], ['capture', 3]]);
-    expect(() => compile(expression, { fallback: false })).toThrow(/captured function/);
+    expect(compile(expression, { fallback: false }).run!()).toEqual([3, 4]);
   });
 
   const ode = readFileSync('test/epsil/applications/ode-solvers.epsil', 'utf8');
@@ -183,27 +183,62 @@ function inline(n) { relay(x=>x+gain,n) }`);
     }
   });
 
-  test.each(['let gain=2', 'const gain=unknownZ+1', 'const gain=1/0'])(
-    'declines live or nonnumeric callback dependency %s',
-    (declaration) => {
-      const ce = program(invoke + declaration + '\nscaleBy(x)=x*gain');
-      const expr = ce.expr(['invoke', 'scaleBy', 'inputN']);
-      expect(() => compile(expr, { fallback: false })).toThrow(/closed/);
-    }
-  );
+  test('a callback reads the current value of a program variable', () => {
+    const ce = program(invoke + 'let gain=2\nscaleBy(x)=x*gain');
+    const expr = ce.expr(['invoke', 'scaleBy', 'inputN']);
+    const symbolDeps = new Set<string>();
+    const js = compile(expr, { fallback: false, symbolDeps });
+    expect(js.run!({ inputN: 3 } as never)).toBe(6);
+    expect(symbolDeps).toEqual(new Set(['invoke', 'scaleBy', 'gain']));
+    executeEpsil(ce, 'gain = 9');
+    expect(
+      compile(expr, { fallback: false }).run!({ inputN: 3 } as never)
+    ).toBe(27);
+  });
+
+  test('a callback that reads a name with no number is NaN, as a direct call', () => {
+    const ce = program(invoke + 'const gain=unknownZ+1\nscaleBy(x)=x*gain');
+    for (const call of [['invoke', 'scaleBy', 'inputN'], ['scaleBy', 'inputN']])
+      expect(
+        compile(ce.expr(call as never), { fallback: false }).run!({
+          inputN: 3,
+        } as never)
+      ).toBeNaN();
+  });
+
+  test('a callback that reads a complex infinity declines', () => {
+    const ce = program(invoke + 'const gain=1/0\nscaleBy(x)=x*gain');
+    expect(() =>
+      compile(ce.expr(['invoke', 'scaleBy', 'inputN']), { fallback: false })
+    ).toThrow(/infinite part/);
+  });
+
+  // The option makes the name an input in the body of a function that the
+  // expression names and does not call.
+  test.each([
+    ['a callback', ['invoke', 'scaleBy', 3], 15],
+    ['Map', ['Sum', ['Map', 'scaleBy', ['List', 1, 2, 3]]], 30],
+  ])('the option symbolic applies to a function given to %s', (_, e, value) => {
+    const ce = program(invoke + 'let gain=2\nfunction scaleBy(x) { x*gain }');
+    const js = compile(ce.expr(e as never), {
+      fallback: false,
+      symbolic: ['gain'],
+    });
+    expect(js.run!({ gain: 5 } as never)).toBe(value);
+  });
 
   test('a host input or another constant of the same name cannot replace a capture', () => {
     const ce = program(invoke + 'const gain=2\nscaleBy(x)=x*gain');
     const expr = ce.expr(['invoke', 'scaleBy', 3]);
     expect(compile(expr, { fallback: false }).run!()).toBe(6);
-    expect(() => compile(expr, { fallback: false, symbolic: ['gain'] })).toThrow(/closed/);
+    expect(() => compile(expr, { fallback: false, symbolic: ['gain'] })).toThrow(/is a constant/);
     expect(() => compile(expr, {
       fallback: false, vars: { gain: 'gain' }, hideValues: ['gain'],
     })).toThrow(/gain/);
     ce.pushScope();
     try {
       ce.declare('gain', { value: 8, isConstant: true });
-      expect(() => compile(expr, { fallback: false })).toThrow(/closed/);
+      expect(() => compile(expr, { fallback: false })).toThrow(/a capture/);
     } finally {
       ce.popScope();
     }
@@ -213,8 +248,8 @@ function inline(n) { relay(x=>x+gain,n) }`);
     const ce = program(invoke + `const gain=2
 function sample(n) { const gain=n; invoke(x=>x*gain,3) }`);
     expect(ce.expr(['sample', 7]).evaluate().re).toBe(21);
-    expect(() => compile(ce.expr(['sample', 'inputN']), { fallback: false }))
-      .toThrow(/closed|capture/);
+    const js = compile(ce.expr(['sample', 'inputN']), { fallback: false });
+    for (const n of [7, 8]) expect(js.run!({ inputN: n } as never)).toBe(3 * n);
   });
 
   test('capturing a constant preserves argument effects', () => {
@@ -275,7 +310,10 @@ function sample(n:integer) { fem1d(t => ${load}, n) }`);
     });
   });
 
-  test('keeps captured ODE callbacks interpreted (CE-3252)', () => {
+  // The order is a quotient of two errors near the rounding of a double: at
+  // machine precision the interpreter gives 3.998376278037401 and
+  // 4.790027385722385 (`docs/COMPILATION-MODEL.md`, "Allowed differences").
+  test('the order of a solver that calls a named derivative (CE-3252)', () => {
     const source = readFileSync('test/epsil/applications/ode-solvers.epsil', 'utf8');
     const ce = program(
       source.slice(source.indexOf('type tableau'), source.indexOf('const explicitMethods')) +
@@ -283,7 +321,8 @@ function sample(n:integer) { fem1d(t => ${load}, n) }`);
     );
     for (const name of ['rk4', 'dopri']) {
       const call = ce.function('observedOrder', [ce.expr(name).evaluate(), ce.expr(16)]);
-      expect(() => compile(call, { fallback: false })).toThrow(/captured function/);
+      const value = compile(call, { fallback: false }).run!();
+      expect(value).toBeCloseTo(call.evaluate().N().re, 3);
     }
   });
 
@@ -292,11 +331,10 @@ function sample(n:integer) { fem1d(t => ${load}, n) }`);
 function sample(n:integer) { invoke(half,n) }`);
     expect(ce.expr(['sample', 3]).evaluate().isValid).toBe(false);
     expect(() => compile(ce.expr(['invoke', 'half', 'inputN']), { fallback: false }))
-      .toThrow(/unannotated/);
+      .toThrow(/a body of `half` that is not `integer`/);
   });
 
   test.each([
-    'invoke(t=>t+n,3)',
     'invoke(if n>1 {t=>t+1} else {t=>t*2},n)',
     'invoke((a,b)=>a+b,n)',
   ])('declines %s', (call) => {

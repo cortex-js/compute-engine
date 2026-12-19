@@ -1,6 +1,9 @@
 # CE-3496 — Functions passed to user functions
 
-**Status:** waits for user approval. No code is written.
+**Status:** approved 2026-12-18, with the three recommendations of "Decisions
+for the user": CE-3496.2 first, the local helpers included, and `solveIVP` with
+events a decline. Steps 1 to 4 are done. Step 5 is not started: a record passed
+directly compiles no function of the corpus (`ROADMAP.md`, CE-3496.4).
 **Target:** JavaScript, outside the bigint and interval modes. Other targets do
 not change.
 **Contract that changes:** `docs/COMPILATION-MODEL.md`, "Function values".

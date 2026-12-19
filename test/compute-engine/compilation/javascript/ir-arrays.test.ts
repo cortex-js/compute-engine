@@ -984,7 +984,7 @@ describe('A LOCAL HELPER IN A CALLBACK', () => {
 let f = (n: integer) => do { let get = (k) => a[k]; let L = map(k => get(k), 1..n); a[1] = 9; L[1] }`;
     const { ce } = engine(source);
     expect(declined(ce, 'f')).toMatch(
-      /a function value that is not the program or the literal of a `Map`/
+      /a local function that reads `a`, a name of the program/
     );
     const ref = engine(source).ce;
     expect(interpreted(ref, 'f', 3)).toBe(1);
@@ -1565,12 +1565,12 @@ describe('Local expression arrays', () => {
   });
 
   test.each([
-    ['a[1] += 1; a[1] <= n', 'a = arrayFrom([1], "number")', 'k'],
-    ['k += 1; k <= n', 'a[1] += 1', 'k'],
-    ['a[1] += 1; a[1] <= n', 'k += 1', 'advance()'],
-    ['a[1] += 1; a[1] <= n', 'k += 1', 'map(i => advance(), 1..n)'],
+    ['a[1] += 1; a[1] <= n', 'a = arrayFrom([1], "number")', 'k', /a store of an array/],
+    ['k += 1; k <= n', 'a[1] += 1', 'k', /a write to a name that is not a local/],
+    ['a[1] += 1; a[1] <= n', 'k += 1', 'advance()', /a store of an array/],
+    ['a[1] += 1; a[1] <= n', 'k += 1', 'map(i => advance(), 1..n)', /a store of an array/],
   ])('declines changed captures and other uses of a loop test: %s %s %s',
-    (test, body, result) => {
+    (test, body, result, message) => {
       const { ce } = engine(`function probe(n: integer) {
         let a = arrayFrom([0], "number")
         let k = 0
@@ -1579,7 +1579,7 @@ describe('Local expression arrays', () => {
         ${result}
       }`);
       expect(compile(ce.expr(['probe', 3])).diagnostic?.message)
-        .toMatch(/function definition/);
+        .toMatch(message);
     }
   );
 

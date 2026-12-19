@@ -172,6 +172,7 @@ import {
 import {
   Decline,
   LowerAgain,
+  NeedsHostFunctions,
   SettleLength,
   WidenList,
   BIGINT_LANE,
@@ -202,6 +203,7 @@ import {
   readsOnlyAllowedNames,
   userBinding,
   type Binding,
+  type Capture,
   type Fn,
   type Frame,
   type Lowering,
@@ -677,8 +679,9 @@ export function lower(
 
 /** `lowerOnce()`, again with one more local on the real lane at each
  *  `WidenList`, with the `Listed` of the values tracked after a
- *  `NeedsListed`, and with a call of a function being lowered taken as
- *  `effectful` after another decline of a lowering that took such a call
+ *  `NeedsListed`, with the literals given to user functions also given to
+ *  the engine after a `NeedsHostFunctions`, and with a call of a function
+ *  being lowered taken as `effectful` after another decline of a lowering that took such a call
  *  as `may-fail` (`EffectAssumption`, CE-2255): the first assumption lets a
  *  recursive call be an element of a list (`Comprehension`), and the
  *  second is that of a function whose final effect is `effectful`. Also
@@ -704,6 +707,7 @@ function lowerWide(
   const lengths = new Map<object, Map<string, number>>();
   let settled = 0;
   let track = false;
+  let hostFunctions = false;
   const assumption: EffectAssumption = {
     optimistic: true,
     assumed: false,
@@ -725,11 +729,16 @@ function lowerWide(
         tryIntegers,
         track,
         assumption,
-        lengths
+        lengths,
+        hostFunctions
       );
     } catch (error) {
       if (error instanceof NeedsListed && !track) {
         track = true;
+        continue;
+      }
+      if (error instanceof NeedsHostFunctions && !hostFunctions) {
+        hostFunctions = true;
         continue;
       }
       if (error instanceof SettleLength && settled < MAX_SETTLED) {
@@ -829,7 +838,8 @@ function lowerOnce(
   tryIntegers: boolean,
   trackListed = false,
   assumption?: EffectAssumption,
-  lengths?: ResultLengths
+  lengths?: ResultLengths,
+  hostFunctions = false
 ): Program {
   const ce = root.engine;
   const bigint = options.mode === 'bigint';
@@ -1756,6 +1766,31 @@ function lowerOnce(
         ? p.ops.flatMap(patternNames)
         : [];
 
+  // The literals of the local functions of the blocks (`let f = x => …`,
+  // `function f(x) { … }`), by the definition of the local.
+  const helperLiterals = new Map<object, Fn>();
+  const visitedHelpers = new Set<Fn>();
+  const noteHelpers = (block: Fn): void => {
+    if (!javascript) return;
+    for (const s of block.ops) {
+      const f = localFunction(block, s);
+      if (f !== undefined) helperLiterals.set(f.definition, f.literal);
+    }
+  };
+  /** The facts of the literal of the local function that the symbol or the
+   *  head of `e` names. */
+  const helperFacts = (e: Expression): Facts | undefined => {
+    const d = helperLiterals.size > 0 ? e.valueDefinition : undefined;
+    const literal = d && helperLiterals.get(d);
+    if (literal === undefined || visitedHelpers.has(literal)) return undefined;
+    visitedHelpers.add(literal);
+    try {
+      return facts(literal);
+    } finally {
+      visitedHelpers.delete(literal);
+    }
+  };
+
   const facts = (e: Expression): Facts => {
     // One object for every number: the facts of a node are not changed
     // (CE-1946: the cost of a long list of numbers).
@@ -1770,6 +1805,15 @@ function lowerOnce(
       answered: false,
     });
     if (isSymbol(e)) {
+      // A local function named as an operand reads what its literal does.
+      const local = helperFacts(e);
+      if (local !== undefined)
+        return {
+          ...leaf(new Set([e.symbol, ...local.names]), false),
+          writes: local.writes,
+          indexedWrites: local.indexedWrites,
+          localCall: true,
+        };
       // A user function named as an operand (`Map(f, L)`) reads and
       // writes the variables of the engine that its body does (CE-1776).
       const s = stateUses.size > 0 ? namedUser(e) : undefined;
@@ -1844,6 +1888,17 @@ function lowerOnce(
       const s = stateOf(key);
       for (const x of s.uses) info.names.add(x.name);
       for (const n of s.writes) info.writes.add(n);
+    }
+    if (h === 'Block') noteHelpers(e);
+    // A call of a local function reads and writes what its literal does.
+    const local = helperFacts(e);
+    if (local !== undefined) {
+      info.loop = true;
+      local.names.forEach((n) => info.names.add(n));
+      local.writes.forEach((n) => info.writes.add(n));
+      local.indexedWrites?.forEach((n) =>
+        (info.indexedWrites ??= new Set()).add(n)
+      );
     }
     // A call of a function of the host reads and writes each variable of
     // `assigns` (`hostCall()`).
@@ -3439,8 +3494,8 @@ function lowerOnce(
     });
   };
 
-  // A local function is called only at the sites proved by localHelper.
-  // Each lowering of its block supplies its own scalar bindings.
+  // The call of a local function that `loopTest()` runs in place, as the test
+  // of its loop.
   const localCalls = new WeakMap<
     Fn,
     { owner: Frame; literal: Fn; captures: Map<string, Binding> }
@@ -3502,6 +3557,9 @@ function lowerOnce(
         decline(e, 'a local call that changes when boxed as Apply');
       return node(call, want, entryResult, expected, helper.captures);
     }
+    const direct = namedCall(e);
+    if (direct !== undefined)
+      return node(direct, want, entryResult, expected);
     const user = callbackBinding(e) ?? userBinding(e);
     // The value kind `enclosure`: a call that the kind cannot lower
     // declines (`enclosureRefusal()`).
@@ -5524,7 +5582,8 @@ function lowerOnce(
       // Evaluate the list in the caller. The callback sees only its
       // own parameter and the same constants as in a direct call.
       const f = callback.literal;
-      const p = f.ops[1];
+      const p = isFunction(f.ops[1], 'Typed') ? f.ops[1].op1 : f.ops[1];
+      const stated = callback.callback[0];
       if (
         !isSymbol(p) ||
         !f.op1.isPure ||
@@ -5534,12 +5593,29 @@ function lowerOnce(
       )
         decline(e, 'an impure or invalid function parameter in Map');
       const s = lists.source(moved(xs));
+      const captures = callback.captures?.();
       const element = (x: V) => {
         if (type(x).shape.length !== 0 || !isSubLane(type(x).lane, 'real'))
           decline(e, 'a mapped function parameter requires numeric elements');
+        if (
+          stated !== undefined &&
+          !isUntyped(stated) &&
+          !isSubtype(type(x).lane === 'integer' ? 'integer' : 'real', stated)
+        )
+          decline(
+            e,
+            `a mapped function parameter of type \`${engineTypeToString(stated)}\`, which the elements do not prove`
+          );
         return withFrame(
           true,
           (frame) => {
+            captures?.forEach(({ name, definition, v }) =>
+              frame.names.set(name, {
+                v,
+                role: 'index',
+                parameter: definition as BoxedValueDefinition,
+              })
+            );
             frame.names.set(p.symbol, { v: x, role: 'index' });
             return value(moved(f.op1))!;
           },
@@ -9055,122 +9131,66 @@ function lowerOnce(
     return xs.some(power) ? 'real' : t;
   };
 
-  // A direct call of a local literal can use Apply. Only capture scalars
-  // bound once in this block or numeric scalar or vector parameters. An index
-  // at the call site must not replace one of these bindings.
-  const localHelper = (
+  /** The local function that the statement `s` of `block` makes: an untyped
+   *  `let f = x => …` or a `function f(x) { … }`, which nothing else in the
+   *  block writes. */
+  const localFunction = (
     block: Fn,
-    frame: Frame,
-    at: number,
-    name: string,
-    literal: Fn
-  ): boolean => {
+    s: Expression
+  ): { name: string; definition: object; literal: Fn } | undefined => {
     const scope = block.localScope;
-    const definition = scope?.bindings.get(name);
-    const captures = new Map<string, Binding>();
+    if (!scope || !isFunction(s) || s.nops !== 2 || !isSymbol(s.op1))
+      return undefined;
+    const literal =
+      s.operator === 'DefineFunction'
+        ? s.op2
+        : s.operator === 'Declare' &&
+            isDictionary(s.op2) &&
+            s.op2.keys.length === 1
+          ? s.op2.get('value')
+          : undefined;
+    if (!isFunction(literal, 'Function')) return undefined;
+    const name = s.op1.symbol;
+    const d = scope.bindings.get(name);
+    return d !== undefined &&
+      'value' in d &&
+      d.value._blockLocal &&
+      blockLocalWrittenOnce(name, scope)
+      ? { name, definition: d.value, literal }
+      : undefined;
+  };
+  /** Bind the local function that the statement `s` makes (CE-3496): a call
+   *  of it, also through a function that receives it, is a call of its
+   *  literal with the captures read at that call. */
+  const bindHelper = (block: Fn, frame: Frame, s: Expression): boolean => {
+    const f = javascript ? localFunction(block, s) : undefined;
     if (
-      !scope ||
-      !definition ||
-      !('value' in definition) ||
-      !definition.value._blockLocal ||
-      !blockLocalWrittenOnce(name, scope) ||
-      !isLibrary(literal) ||
-      !literal.isValid ||
-      literal.type.type === 'error' ||
-      functionLiteralReturnMarker(literal) !== undefined ||
-      !literal.ops.slice(1).every((p) => isSymbol(p) && p.valueDefinition)
+      f === undefined ||
+      !isLibrary(f.literal) ||
+      !f.literal.isValid ||
+      f.literal.type.type === 'error'
     )
       return false;
-    const body = literal.op1;
-    const bindings = new Set(
-      literal.ops.slice(1).map((p) => p.valueDefinition!)
-    );
-    // A declaration writes its own local. Check the initializer before
-    // admitting that binding, and never treat the target as a read.
-    const allowed = (expr: Expression) =>
-      expr.isPure &&
-      readsOnlyAllowedNames(
-        ce,
-        expr,
-        bindings,
-        (x) => {
-          const d = scope.bindings.get(x.symbol);
-          const binding = frame.names.get(x.symbol);
-          if (!binding && x.valueDefinition) {
-            const arg = lookup(x.symbol)?.binding;
-            if (
-              arg?.parameter !== x.valueDefinition ||
-              arg.role !== 'index' ||
-              type(arg.v).shape.length > 1 ||
-              !isSubLane(type(arg.v).lane, 'real')
-            )
-              return false;
-            captures.set(x.symbol, arg);
-            return true;
-          }
-          if (
-            !d ||
-            !('value' in d) ||
-            d.value !== x.valueDefinition ||
-            !binding ||
-            !blockLocalWrittenOnce(x.symbol, scope) ||
-            type(binding.v).shape.length !== 0 ||
-            !isSubLane(type(binding.v).lane, 'real')
-          )
-            return false;
-          captures.set(x.symbol, binding);
-          return true;
-        },
-        true
+    helperLiterals.set(f.definition, f.literal);
+    const k = indexOfValue(f.literal);
+    if (hostFunctions)
+      notHeld.set(
+        k,
+        new Decline(
+          f.name,
+          'a local function given to a function of the host',
+          undefined,
+          undefined,
+          f.literal
+        )
       );
-    if (isFunction(body, 'Block') && body.localScope && !body.isPure) {
-      for (const stmt of body.ops.slice(0, -1)) {
-        if (
-          !isFunction(stmt, 'Declare') ||
-          !isLibrary(stmt) ||
-          !isSymbol(stmt.op1) ||
-          stmt.nops !== 2 ||
-          !isDictionary(stmt.op2) ||
-          stmt.op2.keys.length !== 1
-        )
-          return false;
-        const key = stmt.op1.symbol;
-        const local = body.localScope.bindings.get(key);
-        const init = stmt.op2.get('value');
-        if (
-          !local ||
-          !('value' in local) ||
-          !local.value._blockLocal ||
-          !blockLocalWrittenOnce(key, body.localScope) ||
-          !init ||
-          !allowed(init)
-        )
-          return false;
-        bindings.add(local.value);
-      }
-      if (!body.nops || !allowed(body.ops[body.nops - 1])) return false;
-    } else if (!allowed(body)) return false;
-    const calls = new Set<Fn>();
-    const seen = new Set<Expression>();
-    const direct = (x: Expression): boolean => {
-      if (seen.has(x)) return true;
-      seen.add(x);
-      if (isDictionary(x)) return x.values.every(direct);
-      if (!isFunction(x)) return !isSymbol(x, name);
-      if (x.operator === name) {
-        if (
-          x.valueDefinition !== definition.value ||
-          x.nops !== literal.nops - 1
-        )
-          return false;
-        calls.add(x);
-      }
-      return x.ops.every(direct);
-    };
-    if (!block.ops.slice(at + 1).every(direct) || calls.size === 0)
-      return false;
-    for (const call of calls)
-      localCalls.set(call, { owner: frame, literal, captures });
+    else callOnly.add(k);
+    frame.names.set(f.name, {
+      v: b.op('nothing', [], { lane: 'nothing', shape: [], engine: k }),
+      role: 'constant',
+      parameter: f.definition,
+      helper: { literal: f.literal, owner: frame },
+    });
     return true;
   };
 
@@ -9531,7 +9551,7 @@ function lowerOnce(
             javascript &&
             !declared &&
             isFunction(value, 'Function') &&
-            localHelper(e, frame, i, name.symbol, value)
+            bindHelper(e, frame, s)
           )
             return void (result = undefined);
           if (!declared) {
@@ -9906,6 +9926,7 @@ function lowerOnce(
             loopTest(e, frame, i, name.symbol, literal)
           )
             return void (result = undefined);
+          if (bindHelper(e, frame, s)) return void (result = undefined);
           const calls = (x: Expression): Fn[] =>
             isFunction(x) && x !== literal
               ? [
@@ -10803,6 +10824,7 @@ function lowerOnce(
     bound,
     listed: new Map(),
     trackListed,
+    closures: new Map(),
     known: (v) => {
       // A subject that is not a constant, which a kept constant could make
       // known (a constant subject is decided in every lowering).
@@ -10812,6 +10834,8 @@ function lowerOnce(
     mayHoldKnown: (v) => knowable.add(v),
     keepsStrings: strings.keep,
     engineArgument: (op) => engineArgument(op),
+    readsLate: (op) =>
+      javascript && (isFunction(op, 'Function') || helperOf(op) !== undefined),
     recordStores: () => recordStores(),
     keepKnown,
     holdKnown: (v, value, place) => knownStrings.set(v, { value, place }),
@@ -11099,10 +11123,6 @@ function lowerOnce(
   // The function values that the code gives to a function of the host
   // (`engineArgument()`), by the index of `IRType.engine`.
   const engineValues: Expression[] = [];
-  // A named callback supplied by the entry can be forwarded unchanged.
-  // A free function name read inside a user body is a capture, even if
-  // the named function itself has no free names. Keep the two distinct.
-  const capturedFunctions = new Set<number>();
   // The symbol must read the very definition that nameValue will
   // capture. A constant local can have a different value per activation,
   // and a constant expression can still read a live variable.
@@ -11188,57 +11208,438 @@ function lowerOnce(
   // in the specialization key. Lower the literal as a separate
   // function, so its parameters never see names in the calling frame.
   const callbackBinding = (e: Fn) => resolveCallback(e, e.operator, e.nops);
-  const resolveCallback = (e: Expression, name: string, arity: number) => {
+  /** The function value that the parameter `name` holds, when it is the
+   *  parameter that the head of `e` (or the symbol `e`) names. */
+  const heldFunction = (e: Expression, name: string) => {
     if (!javascript || !e.valueDefinition) return undefined;
     const binding = lookup(name)?.binding;
     if (binding?.parameter !== e.valueDefinition) return undefined;
     const k = type(binding.v).engine;
-    if (k === undefined) return undefined;
-    const argument = engineValues[k];
+    return k === undefined
+      ? undefined
+      : {
+          k,
+          v: binding.v,
+          argument: engineValues[k],
+          helper: binding.helper,
+        };
+  };
+  /** The local function that the symbol `op` names. */
+  const helperOf = (op: Expression) =>
+    isSymbol(op) ? heldFunction(op, op.symbol)?.helper : undefined;
+  /** The captures of the local function `helper` at the call or at the
+   *  argument `e`. */
+  const helperCaptures = (
+    e: Expression,
+    helper: NonNullable<Binding['helper']>
+  ): Capture[] => {
+    const captures = capturesOf(helper.literal, helper.owner);
+    return typeof captures === 'string'
+      ? decline(e, `a local function that reads ${captures}`)
+      : captures;
+  };
+  /** The local function `helper`, named by `e`, as the argument of a call
+   *  (`functionArgument()`). */
+  const helperArgument = (
+    e: Expression,
+    helper: NonNullable<Binding['helper']>
+  ): V => {
+    const captures = helperCaptures(e, helper);
+    const v = b.newValue({
+      lane: 'nothing',
+      shape: [],
+      engine: indexOfValue(helper.literal),
+    });
+    b.emit({ k: 'op', out: v, op: 'nothing', args: [] });
+    if (captures.length > 0) cx.closures.set(v, captures);
+    return v;
+  };
+  /** The key of a literal called through a parameter of a declared function
+   *  type that narrows the types of its parameters (`callbackTypes()`). */
+  const typedKeys = new Map<Fn, Map<string, { readonly callback: Fn }>>();
+  /** The type that the function `f` states for its parameter `i`. */
+  const statedParameter = (f: Expression, i: number): Type | undefined => {
+    if (
+      isFunction(f, 'Function')
+        ? !isFunction(f.ops[i + 1], 'Typed')
+        : f.operatorDefinition?.inferredSignature === true
+    )
+      return undefined;
+    const t = isFunction(f)
+      ? f.type.type
+      : (f.operatorDefinition?.signature?.type ?? f.type.type);
+    return typeof t === 'object' && t.kind === 'signature'
+      ? (t.args?.[i]?.type ?? t.variadicArg?.type)
+      : undefined;
+  };
+  /** The types that the interpreter checks the arguments of a call against,
+   *  where the head of the call is the parameter `head`, which holds `f`: of
+   *  the declared type of `head` and of the type that `f` states, the
+   *  narrower one, or `undefined` where neither states one. */
+  const callbackTypes = (
+    head: Expression,
+    f: Expression,
+    arity: number
+  ): (Type | undefined)[] => {
+    const t = head.valueDefinition!.type.type;
+    const formal =
+      typeof t === 'object' && t.kind === 'signature' ? t : undefined;
+    if (
+      formal !== undefined &&
+      (formal.args?.length !== arity ||
+        formal.optArgs !== undefined ||
+        formal.variadicArg !== undefined)
+    )
+      decline(
+        head,
+        `a call with ${arity} arguments of a parameter of type \`${engineTypeToString(t)}\``
+      );
+    const own = f.type.type;
+    const result =
+      typeof own === 'object' && own.kind === 'signature'
+        ? own.result
+        : undefined;
+    if (
+      formal !== undefined &&
+      result !== undefined &&
+      !isUntyped(result) &&
+      !isUntyped(formal.result) &&
+      !isSubtype(result, formal.result) &&
+      !isSubtype(formal.result, result)
+    )
+      decline(
+        head,
+        `a function of the result type \`${engineTypeToString(result)}\` for a parameter of type \`${engineTypeToString(t)}\``
+      );
+    return Array.from({ length: arity }, (_, i) => {
+      const a = formal?.args?.[i].type;
+      const c = statedParameter(f, i);
+      if (a === undefined || isUntyped(a)) return c;
+      if (c === undefined || isUntyped(c) || isSubtype(a, c)) return a;
+      if (isSubtype(c, a)) return c;
+      return decline(
+        head,
+        `a function whose parameter of type \`${engineTypeToString(c)}\` is called through a parameter of type \`${engineTypeToString(t)}\``
+      );
+    });
+  };
+  /** The call `e` through a parameter that holds a named function, as the
+   *  call of that function (`f(x)` as `sin(x)` or as `rk4(x)`), which has the
+   *  signature, the result and the dependencies of any call of it. */
+  const namedCall = (e: Fn): Fn | undefined => {
+    const f = heldFunction(e, e.operator)?.argument;
+    if (f === undefined || !isSymbol(f) || f.operatorDefinition === undefined)
+      return undefined;
+    // The interpreter does not check an argument against an inferred
+    // signature (a list at a parameter read by the pattern `(x, y)`), so the
+    // function is called as its literal (`resolveCallback()`), when the
+    // literal needs no more than its arguments.
+    const own = f.operatorDefinition.inferredSignature
+      ? namedUser(f)?.literal
+      : undefined;
+    if (
+      own !== undefined &&
+      own.nops === e.nops + 1 &&
+      functionLiteralReturnMarker(own) === undefined &&
+      capturesOf(own).length === 0
+    )
+      return undefined;
+    const call = ce.function(f.symbol, [...e.ops]);
+    if (
+      !isFunction(call, f.symbol) ||
+      call.operatorDefinition !== f.operatorDefinition ||
+      // The canonical form supplies the arguments that have a default.
+      call.nops < e.nops ||
+      e.ops.some((x, i) => x !== call.ops[i])
+    )
+      return undefined;
+    // The function that has the parameter was scanned without its argument
+    // (`assignedNames()`): it does not return a variable that the argument
+    // writes, and two equal calls of the parameter share one value
+    // (`facts()`), also with a write between them.
+    const user = userBinding(call);
+    const state = user && stateOf(user.key).uses[0];
+    if (state !== undefined)
+      decline(
+        e,
+        `a call through a parameter of \`${f.symbol}\`, which reads or writes \`${state.name}\`, a variable of the engine that the program assigns`
+      );
+    // The call checks each argument against the type that the function
+    // states. A narrower type of the parameter that holds it is checked
+    // here, where it is one of numbers: the lane of an argument does not
+    // show it.
+    callbackTypes(e, f, e.nops).forEach((t, i) => {
+      if (
+        t !== undefined &&
+        isSubtype(t, 'number') &&
+        !isSubtype('real', t) &&
+        t !== statedParameter(f, i)
+      )
+        decline(
+          e.ops[i],
+          `an argument of the function \`${f.symbol}\`, called through a parameter that requires \`${engineTypeToString(t)}\``
+        );
+    });
+    const places = readers.get(e);
+    if (places !== undefined) readers.set(call, places);
+    return call;
+  };
+  const resolveCallback = (e: Expression, name: string, arity: number) => {
+    const held = heldFunction(e, name);
+    if (held === undefined) return undefined;
+    const { k, v, argument, helper } = held;
+    const refused = uncallable.get(k);
+    if (refused !== undefined)
+      decline(
+        e,
+        `a call of parameter \`${name}\` without a closed, unannotated function of matching arity: it reads ${refused}`
+      );
     // A declared function has a fixed operator binding. A variable
     // holding a function could be rebound before the call.
-    let literal: Expression | undefined = argument;
-    if (isSymbol(argument)) {
-      if (capturedFunctions.has(k))
-        decline(
-          e,
-          `a call through the captured function \`${argument.symbol}\``
-        );
-      const named = namedUser(argument);
-      const current = ce.lookupDefinition(argument.symbol);
-      literal =
-        named &&
-        named.key === argument.operatorDefinition &&
-        current &&
-        'operator' in current &&
-        current.operator === named.key &&
-        argument.operatorDefinition?.inferredSignature
-          ? named.literal
-          : undefined;
-    }
-    // signatureTypes reads the call head, which here is the formal.
-    // Never discard a result annotation or reuse a literal under a
-    // signature imposed by another caller.
-    const formal = e.valueDefinition.type.type;
+    const named = isSymbol(argument) ? namedUser(argument) : undefined;
+    const current = isSymbol(argument)
+      ? ce.lookupDefinition(argument.symbol)
+      : undefined;
+    const literal = !isSymbol(argument)
+      ? argument
+      : named?.key === argument.operatorDefinition &&
+          current !== undefined &&
+          'operator' in current &&
+          current.operator === named?.key &&
+          argument.operatorDefinition?.inferredSignature
+        ? named?.literal
+        : undefined;
+    // A result annotation is not discarded.
     if (
-      typeof formal === 'object' ||
       !isFunction(literal, 'Function') ||
       functionLiteralReturnMarker(literal) !== undefined ||
       literal.nops !== arity + 1 ||
-      !literal.ops.slice(1).every((p) => isSymbol(p) && p.valueDefinition) ||
-      !readsOnlyAllowedNames(
-        ce,
-        literal.ops[0],
-        new Set(literal.ops.slice(1).map((p) => p.valueDefinition!)),
-        callbackConstant
-      )
+      !literal.ops
+        .slice(1)
+        .every((p) => (isFunction(p, 'Typed') ? p.op1 : p).valueDefinition) ||
+      (named !== undefined && capturesOf(literal).length !== 0)
     )
       decline(
         e,
         `a call of parameter \`${name}\` without a closed, unannotated function of matching arity`
       );
     if (isSymbol(argument)) b.captures.add(argument.symbol);
-    return { key: literal, literal };
+    if (helper !== undefined)
+      return {
+        key: literal,
+        literal,
+        // Read after the arguments, which can write a captured name.
+        captures: () => helperCaptures(e, helper),
+        callback: literal.ops.slice(1).map((_, i) => statedParameter(literal, i)),
+      };
+    const callback = callbackTypes(e, literal, arity);
+    let key: object = literal;
+    if (callback.some((t, i) => t !== statedParameter(literal, i))) {
+      const types = callback
+        .map((t) => (t === undefined ? '' : engineTypeToString(t)))
+        .join(', ');
+      const keys = typedKeys.get(literal) ?? new Map();
+      typedKeys.set(literal, keys);
+      if (!keys.has(types)) keys.set(types, { callback: literal });
+      key = keys.get(types)!;
+    }
+    const captures = cx.closures.get(v);
+    return {
+      key,
+      literal,
+      captures: captures && (() => captures),
+      callback,
+    };
+  };
+  // Why a call of a function value declines, by its index: the name that it
+  // reads and that a call cannot pass (`capturesOf()`).
+  const uncallable = new Map<number, string>();
+  // The function values given to a user function only, which the engine was
+  // not checked to hold (`engineArgument()`), and, in a lowering with
+  // `hostFunctions`, why it does not hold each of the others.
+  const callOnly = new Set<number>();
+  const notHeld = new Map<number, Decline>();
+  // The index of such a value, not the one of the same function where the
+  // engine holds it: a callee lowered for one is not called with the other.
+  const notHeldIndex = new Map<Expression, number>();
+  /** The captures of the function literal `f`, with their values here
+   *  (`Lowering.closures`; CE-3496), or the name that `f` reads and that a
+   *  call cannot pass. `f` reads the names that it binds, the library, the
+   *  user functions that it calls, the constants of `callbackConstant()`,
+   *  and the locals and parameters of the code around it, its captures. A
+   *  capture is a parameter of the code of `f`, so a write of one declines
+   *  as a write of a parameter does. `owner`: the frame of the block where
+   *  `f` is a local function, called from a frame inside it. */
+  const capturesOf = (f: Fn, owner?: Frame): Capture[] | string => {
+    if (capturing.has(f)) return `itself, through another local function`;
+    capturing.add(f);
+    // A name is the one of the block of the local function, also where the
+    // call is in a frame that binds that name again.
+    const inner =
+      owner === undefined ? [] : frames.splice(frames.indexOf(owner) + 1);
+    try {
+      return capturesIn(f);
+    } finally {
+      frames.push(...inner);
+      capturing.delete(f);
+    }
+  };
+  const capturing = new Set<Fn>();
+  const capturesIn = (f: Fn): Capture[] | string => {
+    const library = ce.contextStack[0]?.lexicalScope.bindings;
+    const around = f.ops[0].localScope?.parent ?? f.localScope?.parent;
+    const ambient = callerScopeOf(ce);
+    // The definition of the name `n` in a scope of the code around `f`.
+    const local = (n: string): object | undefined => {
+      for (let s: Scope | null | undefined = around; s; s = s.parent) {
+        if (chainContains(ambient, s)) return undefined;
+        const d = s.bindings.get(n);
+        if (d !== undefined) return 'value' in d ? d.value : d.operator;
+      }
+      return undefined;
+    };
+    const own = new Set<object>();
+    const ownNames = new Set<string>();
+    const bind = (x: Expression): void => {
+      if (isDictionary(x)) x.values.forEach(bind);
+      if (!isFunction(x)) return;
+      for (const [n, b] of x.localScope?.bindings ?? []) {
+        const d = 'value' in b ? b.value : b.operator;
+        // A scope of `f` can hold the binding of a name around `f`.
+        if (local(n) === d) continue;
+        own.add(d);
+        ownNames.add(n);
+      }
+      if (x.operator === 'Function')
+        for (const p of x.ops.slice(1)) {
+          const n = isFunction(p, 'Typed') ? p.op1 : p;
+          if (!isSymbol(n)) continue;
+          ownNames.add(n.symbol);
+          if (n.valueDefinition) own.add(n.valueDefinition);
+        }
+      x.ops.forEach(bind);
+    };
+    bind(f);
+    const captured = new Map<object, Capture>();
+    // The name `x.symbol`, or the head of the call `x`, when it is refused.
+    const name = (x: Expression, n: string): string | undefined => {
+      const d = x.valueDefinition ?? x.operatorDefinition;
+      if (d === undefined ? ownNames.has(n) : own.has(d)) return undefined;
+      const there = local(n);
+      if (there !== undefined && (d === undefined || there === d)) {
+        if (captured.has(there)) return undefined;
+        const known = lookup(n)?.binding;
+        const engine = known && type(known.v).engine;
+        if (engine !== undefined) {
+          const holds = (v: V): boolean =>
+            engineValues[type(v).engine ?? -1] === f ||
+            (cx.closures.get(v) ?? []).some((c) => holds(c.v));
+          if (holds(known!.v))
+            return `\`${n}\`, a function that holds this function`;
+          captured.set(there, {
+            name: n,
+            definition: there,
+            op: x,
+            v: known!.helper ? helperArgument(x, known!.helper) : known!.v,
+          });
+          return undefined;
+        }
+        if (
+          !isSymbol(x) ||
+          (known === undefined
+            ? !(
+                cx.inFunction === undefined &&
+                isFunction(root, 'Function') &&
+                root.ops.some(
+                  (p) =>
+                    (isFunction(p, 'Typed') ? p.op1 : p).valueDefinition ===
+                    there
+                )
+              )
+            : type(known.v).lane === 'nothing')
+        )
+          return `\`${n}\`, a local that the code does not hold`;
+        captured.set(there, {
+          name: n,
+          definition: there,
+          op: x,
+          v: value(moved(x))!,
+        });
+        return undefined;
+      }
+      const system = library?.get(n);
+      if (isFunction(x) && isLibrary(x)) return undefined;
+      if (
+        system !== undefined &&
+        ('value' in system
+          ? system.value === x.valueDefinition
+          : system.operator === x.operatorDefinition)
+      )
+        return undefined;
+      if (isFunction(x) && userBinding(x) !== undefined) return undefined;
+      // A user function given to a function that the body calls.
+      if (isSymbol(x) && d === x.operatorDefinition && namedUser(x))
+        return undefined;
+      if (isSymbol(x) && callbackConstant(x)) return undefined;
+      return `\`${n}\`, a name of the program`;
+    };
+    const seen = new Set<Expression>();
+    const read = (x: Expression): string | undefined => {
+      if (seen.has(x)) return undefined;
+      seen.add(x);
+      if (isSymbol(x)) return name(x, x.symbol);
+      const parts = isFunction(x) ? x.ops : isDictionary(x) ? x.values : [];
+      return parts.reduce<string | undefined>(
+        (r, y) => r ?? read(y),
+        isFunction(x) ? name(x, x.operator) : undefined
+      );
+    };
+    return read(f) ?? [...captured.values()];
+  };
+  const indexOfValue = (op: Expression): number => {
+    const k = engineValues.findIndex(
+      (x) =>
+        x === op ||
+        (isSymbol(x) &&
+          isSymbol(op) &&
+          x.symbol === op.symbol &&
+          x.valueDefinition === op.valueDefinition &&
+          x.operatorDefinition === op.operatorDefinition)
+    );
+    return k < 0 ? engineValues.push(op) - 1 : k;
+  };
+  /** The function literal or the named function `f`, the argument of a call
+   *  of a user function or of a protocol method. The call specializes the function for `f`, so
+   *  the code holds no function value: the value names `f` and its captures.
+   *  When it reaches a function of the host, the program is lowered again
+   *  with `hostFunctions`, and `f` is also given as `hostArgument()` gives
+   *  it. */
+  const functionArgument = (f: Expression): V => {
+    let given: V | undefined;
+    let k = indexOfValue(f);
+    if (hostFunctions) {
+      const pending = pendingStores.length;
+      try {
+        given = hostArgument(f);
+      } catch (error) {
+        if (!(error instanceof Decline) || error instanceof LowerAgain)
+          throw error;
+        pendingStores.length = pending;
+        k = notHeldIndex.get(f) ?? engineValues.push(f) - 1;
+        notHeldIndex.set(f, k);
+        notHeld.set(k, error);
+      }
+    } else callOnly.add(k);
+    const captures = isFunction(f) ? capturesOf(f) : [];
+    if (typeof captures === 'string') uncallable.set(k, captures);
+    const t: IRType = { lane: 'nothing', shape: [], engine: k };
+    if (typeof captures === 'string' || captures.length === 0)
+      return given ?? b.op('nothing', [], t);
+    // A value of its own: the captures are those of this call.
+    const v = b.newValue(t);
+    b.emit({ k: 'op', out: v, op: 'nothing', args: [] });
+    cx.closures.set(v, captures);
+    return v;
   };
   // The definitions of the system scope (`engineArgument()`), made once.
   let libraryDefinitions: Set<object> | undefined;
@@ -11434,13 +11835,43 @@ function lowerOnce(
    *  host whose argument `op` is (`hostCall()`); none for an argument of a
    *  user function or of a protocol method. */
   const engineArgument = (op: Expression, host?: Fn): V | undefined => {
+    const helper = host === undefined ? helperOf(op) : undefined;
+    if (helper !== undefined) return helperArgument(op, helper);
+    return javascript &&
+    host === undefined &&
+    (isFunction(op, 'Function') ||
+      (isSymbol(op) &&
+        op.operatorDefinition !== undefined &&
+        lookup(op.symbol) === undefined &&
+        options.vars?.includes(op.symbol) !== true &&
+        isSubtype(op.type.type, 'function')))
+      ? functionArgument(op)
+      : hostArgument(op, host);
+  };
+
+  const hostArgument = (op: Expression, host?: Fn): V | undefined => {
     if (!javascript) return undefined;
     const given = (n: string) =>
       lookup(n) !== undefined || (options.vars?.includes(n) ?? false);
     if (isSymbol(op)) {
       const known = lookup(op.symbol);
       if (known !== undefined) {
-        if (type(known.binding.v).engine === undefined) return undefined;
+        const k = type(known.binding.v).engine;
+        if (k === undefined) return undefined;
+        if (host !== undefined) {
+          if (callOnly.has(k))
+            throw new NeedsHostFunctions(
+              new Decline(
+                op.symbol,
+                'a function value given to a function of the host',
+                undefined,
+                undefined,
+                op
+              )
+            );
+          const error = notHeld.get(k);
+          if (error !== undefined) throw error;
+        }
         if (
           known.binding.parameter &&
           known.binding.parameter !== op.valueDefinition
@@ -11528,11 +11959,15 @@ function lowerOnce(
         if (!isFunction(x)) return;
         if (x.operator === 'Function')
           x.ops.slice(1).forEach((p) => names.add(parameterName(p) ?? ''));
-        else if (
-          ['Declare', 'Element', 'Limits'].includes(x.operator) &&
-          isSymbol(x.ops[0])
-        )
-          names.add(x.ops[0].symbol);
+        else if (['Declare', 'Element', 'Limits'].includes(x.operator)) {
+          // A name, or a pattern of names (`let (r, c) = p`).
+          const bind = (p: Expression): void => {
+            if (isSymbol(p)) names.add(p.symbol);
+            else if (isFunction(p, 'Tuple') || isFunction(p, 'List'))
+              p.ops.forEach(bind);
+          };
+          bind(x.ops[0]);
+        }
         x.ops.forEach(walk);
       };
       walk(f);
@@ -11627,19 +12062,7 @@ function lowerOnce(
         op,
         `a function value given to a function that reads ${n}, a name of the compiled code or an input, which the engine does not hold`
       );
-    const capturedName = isSymbol(op) && cx.inFunction !== undefined;
-    let k = engineValues.findIndex(
-      (x, i) =>
-        capturedFunctions.has(i) === capturedName &&
-        (x === op ||
-          (isSymbol(x) &&
-            isSymbol(op) &&
-            x.symbol === op.symbol &&
-            x.valueDefinition === op.valueDefinition &&
-            x.operatorDefinition === op.operatorDefinition))
-    );
-    if (k < 0) k = engineValues.push(op) - 1;
-    if (capturedName) capturedFunctions.add(k);
+    const k = indexOfValue(op);
     if (captures.size > 0) recordLiteral(op, k, captures, host);
     return b.op('nothing', [], { lane: 'nothing', shape: [], engine: k });
   };
