@@ -80,6 +80,15 @@
 
 ### Resolved Issues
 
+- **A limit with a coefficient that has a value gives a value** (CE-3497).
+  With `G(x) := lim_{t→∞} t/(t+x)`, `G(2)` stayed unevaluated and its `N()`
+  was `NaN`; it is now `1`. With `x := 2`, `lim_{t→∞} t/(t+x)` is `1`, and
+  `lim_{t→0} sin(x t)/t` is `2`. When the limit has no closed form in its
+  coefficients and each coefficient that has a value has a number as its
+  value, the limit is computed with these values. A closed form in the
+  coefficients is kept as before: with `x := 2`, `lim_{t→1} sin(x t)/t` is
+  `sin(x)`.
+
 - **`solve` removes a root outside the range of the type of the unknown**
   (CE-3489). After `let u: real<0..>`, `solve(u^2 == 4, u)` gave `[2, -2]`,
   and now gives `[2]`. The same holds for `integer<0..>`, for an upper bound

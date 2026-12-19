@@ -3128,6 +3128,36 @@ export function withValueShield<T>(
   );
 }
 
+/**
+ * The values that `withValueShield(ce, names, fn, mode)` hides, by name, when
+ * each of them is a number literal; `undefined` when no name is hidden or when
+ * a hidden value is not a number literal.
+ *
+ * A binder that computes a formula with its coefficients hidden can compute it
+ * again with these values in place when the formula has no closed form in the
+ * symbols.
+ */
+export function shieldedNumericValues(
+  ce: ComputeEngine,
+  names: Iterable<string>,
+  mode?: 'formula'
+): Map<string, Expression> | undefined {
+  const values = new Map<string, Expression>();
+  for (const name of names) {
+    if (values.has(name)) continue;
+    const def = assignedBindingOutsideBinders(ce, name, mode);
+    if (def === undefined || !('value' in def)) continue;
+    // A constant with a value provider is computed at the current precision:
+    // it is not a coefficient with a value of its own.
+    if (def.value._hasValueProvider) return undefined;
+    const value = def.value.value;
+    if (value === undefined || value === null || !isNumber(value))
+      return undefined;
+    values.set(name, value);
+  }
+  return values.size === 0 ? undefined : values;
+}
+
 /** The first binding of `name` up the current scope chain that is not the
  * valueless variable of a binder, when it holds a user-assigned, non-constant
  * value; otherwise `undefined`. */
