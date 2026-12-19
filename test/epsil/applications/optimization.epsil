@@ -419,7 +419,7 @@ function evalAt(e, vars: list, p: list) {
 valueAt(ob: objective, p: list) = evalAt(ob.expr, ob.vars, p)
 gradAt(ob: objective, p: list) = evalAt(ob.grad, ob.vars, p)
 
-function outer(u: list, v: list) { [[a * b for b in v] for a in u] }
+function outer(u: list<real>, v: list<real>) { [[a * b for b in v] for a in u] }
 function eye(n: integer) { [[1 if i == j else 0 for j in 1..n] for i in 1..n] }
 
 /// BFGS (Nocedal-Wright, Algorithm 6.1) on the inverse Hessian H, with a
