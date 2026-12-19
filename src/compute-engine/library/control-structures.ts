@@ -706,6 +706,25 @@ const LAZY_VALUE_OPERATORS = new Set([
   'GreaterEqual',
 ]);
 
+/** Whether `t` is the type of a list of numbers, or of nested lists whose
+ * innermost elements are numbers (`list<list<number>>`, `matrix<integer>`). A
+ * list of points is not one, nor is a list with elements of several kinds
+ * (`list<number | list<number>>`). */
+function isListOfNumbers(t: Type): boolean {
+  let element: Type | undefined = t;
+  // The bound stops a self-referential alias.
+  for (let depth = 0; depth < 8 && element !== undefined; depth++) {
+    element = collectionElementType(element);
+    if (element === undefined) return false;
+    if (isSubtype(element, 'number')) return true;
+    const r = resolveTypeAlias(element);
+    if (r === 'tuple') return false;
+    if (typeof r === 'object' && (r.kind === 'union' || r.kind === 'tuple'))
+      return false;
+  }
+  return false;
+}
+
 /** Whether the canonical form of `body`, the raw body of a case of a `Match`,
  * can give the type of the case (`recordTypedCaseBodies()`): a tree of
  * literals, names, lists, tuples and calls of library operators that evaluate
@@ -727,10 +746,10 @@ const LAZY_VALUE_OPERATORS = new Set([
  *   literal (`HOISTED_WITH_TYPE`).
  * - The name of a function is refused: a case that gives a function keeps the
  *   type `unknown`.
- * - A product of two operands that can be lists is refused, and a sum or a
- *   difference of two collections of which one is not a list of numbers: the
- *   static type of these operators for a matrix and a vector is not the type
- *   of their value (CE-3447).
+ * - A product, a sum or a difference of two collections is refused unless each
+ *   is a list of numbers at every level (`isListOfNumbers()`): the static type
+ *   of a product of a list of points and a range, for example, does not hold
+ *   its value.
  *
  * `seen` holds the nodes already accepted: a node shared by several parents is
  * read once. */
@@ -783,12 +802,7 @@ function isTypableCaseBody(
     const lists = body.ops
       .map((x) => x.canonical.type.type)
       .filter((t) => !isSubtype(t, 'number'));
-    const isNested = (t: Type) => {
-      const cell = collectionElementType(t);
-      return cell === undefined || !isSubtype(cell, 'number');
-    };
-    if (lists.length > 1 && (head === 'Multiply' || lists.some(isNested)))
-      return false;
+    if (lists.length > 1 && !lists.every(isListOfNumbers)) return false;
   }
   seen.add(body);
   return true;

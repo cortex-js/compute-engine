@@ -36,10 +36,8 @@ describe('CE-1841: an indexed collection beside a list under Multiply and Divide
     [['Divide', 'u', ['List', 1, 2]], 'list<number>'],
     [['Multiply', 'u', 'w'], 'list<number>'],
     [['Divide', 'u', 'v'], 'list<number>'],
-    [
-      ['Multiply', 'u', M],
-      'indexed_collection<number> | matrix<integer^(2x2)>',
-    ],
+    // A list of numbers times a matrix is the matrix product (CE-3447).
+    [['Multiply', 'u', M], 'vector<2>'],
     // Beside a union of a list of numbers and a list of points, the product
     // is typed arm by arm: the points of `a` are scaled by the numbers of
     // `u`. A quotient by a point is an error, so `u / a` has no point arm.

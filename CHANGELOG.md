@@ -38,6 +38,18 @@
 
 ### Resolved Issues
 
+- **The product, the sum or the difference of a matrix in a variable and a
+  vector can be stored in a list variable** (CE-3447). In Epsil, with
+  `let L = [[1, 2], [3, 4]]` and `let z = [1]`, `z = L * [1, 2]` gave the error
+  "`z` has the type `list<number>`, and the value has the type
+  `list<integer | list<number>>`", and now gives `[5, 11]`. With
+  `let z = [[1]]`, `z = L + [1, 2]` gives `[[2, 3], [5, 6]]`. For
+  `L: list<list<number>>` and a vector `v`, the type of `L + v` is now
+  `list<list<number>>`, and the type of `L * v` is
+  `list<list<number>> | list<number>`, because the rows of `L` can have
+  different lengths: with `L = [[1, 2], [3]]`, `L * [1, 2]` is `[[1, 2], [6]]`.
+  The same holds for the sum of a list of points and a list of lists of points.
+
 - **A `let` variable that holds an integer is accepted by a `where T is P`
   constraint that `integer` meets** (CE-3142). When `integer` conforms to
   `Ordered` and `smaller(a: T, b: T) -> T where T is Ordered` calls `compare`,

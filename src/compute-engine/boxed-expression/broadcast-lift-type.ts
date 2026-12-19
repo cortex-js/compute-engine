@@ -1999,6 +1999,50 @@ function handlerTypedPointsBesideDeeperNumbers(
   return leaf.rank === deepest;
 }
 
+/** Whether `t` is a list whose elements are numbers, or lists of numbers at
+ * any depth (`list<list<number> | number>`, `matrix<integer>`). The bound
+ * stops a self-referential alias. */
+function isListOfNumbers(t: Type, depth = 0): boolean {
+  if (depth > 8) return false;
+  const r = resolveTypeAlias(t);
+  if (typeof r === 'object' && r.kind === 'union')
+    return r.types.every((arm) => isListOfNumbers(arm, depth));
+  if (typeof r === 'object' && r.kind === 'list')
+    return isListOfNumbers(r.elements, depth + 1);
+  return depth > 0 && r !== 'never' && isSubtype(r, 'number');
+}
+
+/** Whether the triggers `types` are all unions of a point and lists of points
+ * of any rank (`tuple<…> | list<list<tuple<…>>>`), and the handler's answer
+ * `answer` is a list of points whose rank is that of a collection of points
+ * among the other operands `others`, and higher than the rank of every arm of
+ * the triggers. The ranks are read down to the point leaves
+ * (`pointLeafArity`). */
+function handlerTypedPointsBesideShallowerUnions(
+  answer: Type,
+  types: ReadonlyArray<Type>,
+  others: ReadonlyArray<Type>
+): boolean {
+  if (types.length === 0 || !types.every((t) => hasTupleBranch(t)))
+    return false;
+  const leaf = pointLeafArity(answer, 0);
+  if (leaf === null || leaf.arity === undefined) return false;
+  const deepest = others.some((t) => {
+    const x = pointLeafArity(t, 0);
+    return x !== null && x.arity !== undefined && x.rank === leaf.rank;
+  });
+  if (!deepest) return false;
+  return types.every(
+    (t) =>
+      scalarOrCollectionUnionBranches(t)?.every((b) => {
+        const r = resolveTypeAlias(b);
+        if (typeof r !== 'string' && r.kind === 'tuple') return true;
+        const x = pointLeafArity(b, 0);
+        return x !== null && x.arity !== undefined && x.rank < leaf.rank;
+      }) ?? false
+  );
+}
+
 /** Whether a type is a tuple, or a union with a tuple branch (an alias is
  * unfolded first). */
 /**
@@ -3255,6 +3299,24 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // of points.
     if (handlerTypedPointsBesideDeeperNumbers(sigResult, types))
       return resolveTypeAlias(sigResult);
+    // A collection of points of a fixed shape beside triggers that are
+    // point-or-point-list unions of a lower rank (`Q + p` with
+    // `Q: matrix<tuple<…>^(2x1)>` and `p: tuple<…> | list<tuple<…>>`): the
+    // value has the shape of that collection whichever arm a trigger holds,
+    // and a handler that owns its collection typing answers that shape. The
+    // typing below reads the cell of that answer and wraps it in the list
+    // arm of the trigger, which loses the levels of the deeper collection.
+    if (
+      deferToHandler &&
+      handlerTypedPointsBesideShallowerUnions(
+        sigResult,
+        types,
+        views
+          .filter((v, i) => mappable(i) && !broadcasting.includes(v))
+          .map((v) => v.type)
+      )
+    )
+      return resolveTypeAlias(sigResult);
     // A point-or-point-list operand (a symbol declared
     // `tuple<number, number> | list<tuple<number, number>>` and left
     // valueless) is a lone scalar-or-collection union whose scalar branch is
@@ -3507,13 +3569,24 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
     // A handler that owns its collection typing and answered a SHAPED
     // collection (`Negate` of a matrix IS the operand's matrix) is not
     // re-wrapped; a shapeless collection result (`indexed_collection<…>` of
-    // `-Range(1,5)`) is upgraded by the wrapper below.
+    // `-Range(1,5)`) is upgraded by the wrapper below. An answer that is a
+    // union of shaped collections is one too: the product of a
+    // `list<list<number>>` and a vector is `list<number> |
+    // list<list<number>>`, a vector when the rows have one length. Only a
+    // union of lists of numbers is read this way: the arms of another union
+    // (`list<integer | list<list<integer>>> | list<list<tuple<…>>>`) can be
+    // the types of the factors, joined, and the value is in neither.
+    const answer = resolveTypeAlias(sigResult);
     if (
       deferToHandler &&
       isSubtype(sigResult, COLLECTION_SHAPE_TYPE) &&
-      handlerAnswerStatesShape(sigResult)
+      (typeof answer !== 'string' && answer.kind === 'union'
+        ? answer.types.every(
+            (arm) => handlerAnswerStatesShape(arm) && isListOfNumbers(arm)
+          )
+        : handlerAnswerStatesShape(sigResult))
     )
-      return resolveTypeAlias(sigResult);
+      return answer;
 
     // A list of points under a tuple-broadcasting head: each cell is a
     // tuple of the per-component result. A per-component result that is a

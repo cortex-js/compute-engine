@@ -8,6 +8,7 @@ import {
 import { parseType } from '../../../../src/common/type/parse';
 import { typeToString } from '../../../../src/common/type/serialize';
 import { expectTypeBetween } from '../../../utils';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 
 const ce = new ComputeEngine();
 
@@ -805,18 +806,19 @@ describe('PRODUCT OF ROWS OF POINTS AND NUMBERS', () => {
   });
 });
 
-describe('a vector beside a list of lists keeps the integer arm', () => {
+describe('a vector beside a list of lists holds the value for a matrix', () => {
   // `L: list<list<integer>>` can hold a rectangular matrix. Then `[2, 3] * L`
   // is the matrix product, `[11, 16]`, a list of integers, not a list of
-  // rows. So the type must keep the `integer` arm: `list<list<integer>>`
-  // would not hold this value.
-  test.each<[string, string]>([
-    ['Multiply', '[11,16]'],
-    ['Add', '[[3,4],[6,7]]'],
-  ])('%s', (op, evaluated) => {
+  // rows. So the type of the product has the arm `list<integer>`:
+  // `list<list<integer>>` alone would not hold this value. A sum is always a
+  // list of rows.
+  test.each<[string, string, string]>([
+    ['Multiply', 'list<integer> | list<list<integer>>', '[11,16]'],
+    ['Add', 'list<list<integer>>', '[[3,4],[6,7]]'],
+  ])('%s', (op, type, evaluated) => {
     ce.declare('L', 'list<list<integer>>');
     const e = ce.box([op, ['List', 2, 3], 'L']);
-    expect(e.type.toString()).toBe('list<integer | list<integer>>');
+    expect(e.type.toString()).toBe(type);
     ce.assign('L', ce.box(['List', ['List', 1, 2], ['List', 3, 4]]));
     const v = e.evaluate();
     expect(v.toString()).toBe(evaluated);
@@ -999,4 +1001,372 @@ describe('CE-2248: a union of a number and a collection beside a broadcastable',
       'list<number> | number'
     );
   });
+});
+
+//
+// A nested list beside a list of another rank. `list<list<number>>` holds a
+// matrix, whose product with a vector is a vector, and also rows of different
+// lengths, whose product with a vector is a list of rows. The join of the two
+// operand types, `list<integer | list<number>>`, is the type of neither.
+//
+describe('a nested list beside a list of another rank (CE-3447)', () => {
+  const run = (source: string) => {
+    const r = executeEpsil(new ComputeEngine(), source);
+    return {
+      errors: r.diagnostics.filter((d) => d.severity === 'error'),
+      value: r.value?.json,
+    };
+  };
+
+  test('the product of a matrix and a vector can be stored in a list variable', () => {
+    // The witnesses of the issue, as written.
+    expect(
+      run('let L = [[1, 2], [3, 4]]\nlet z = [1]\nz = L * [1, 2]\nz')
+    ).toEqual({ errors: [], value: ['List', 5, 11] });
+    expect(
+      run(
+        'let L = [[1, 2], [3, 4]]\nlet z = [1]\nz = if 1 == 1 { L * [1, 2] } else { [1] }\nz'
+      )
+    ).toEqual({ errors: [], value: ['List', 5, 11] });
+  });
+
+  test('the sum of a matrix and a vector can be stored in a matrix variable', () => {
+    // The witness of the issue, as written.
+    expect(
+      run('let L = [[1, 2], [3, 4]]\nlet z = [[1]]\nz = L + [1, 2]\nz')
+    ).toEqual({
+      errors: [],
+      value: ['List', ['List', 2, 3], ['List', 5, 6]],
+    });
+  });
+
+  test.each([
+    ['[1]', '[1, 2] * L', ['List', 7, 10]],
+    ['[1]', 'L * (1..2)', ['List', 5, 11]],
+    ['[1]', 'L * L * [1, 2]', ['List', 27, 59]],
+    ['[1]', 'L * [1, 2] + [1, 1]', ['List', 6, 12]],
+    ['[[1]]', 'L - [1, 2]', ['List', ['List', 0, 1], ['List', 1, 2]]],
+    ['[[1]]', '[1, 2] - L', ['List', ['List', 0, -1], ['List', -1, -2]]],
+  ])('with `let z = %s`, `z = %s` is valid', (initial, source, value) => {
+    expect(
+      run(`let L = [[1, 2], [3, 4]]\nlet z = ${initial}\nz = ${source}\nz`)
+    ).toEqual({ errors: [], value });
+  });
+
+  test.each([
+    ['Q + [(1, 2), (1, 1)]', [2, 4], [4, 5]],
+    ['Q - [(1, 2), (1, 1)]', [0, 0], [2, 3]],
+  ])(
+    'lists of points of different ranks: `z = %s` is valid',
+    (source, first, second) => {
+      const value = [
+        'List',
+        ['List', ['Tuple', ...first]],
+        ['List', ['Tuple', ...second]],
+      ];
+      const start = 'let Q = [[(1, 2)], [(3, 4)]]\nlet z = [[(1, 1)]]\n';
+      expect(run(`${start}z = ${source}\nz`)).toEqual({ errors: [], value });
+      expect(
+        run(`${start}z = match 1 { 1 => ${source}; _ => [[(1, 1)]] }\nz`)
+      ).toEqual({ errors: [], value });
+    }
+  );
+
+  test('a case of a match that multiplies a list of points can be stored', () => {
+    expect(
+      run(
+        'let Q = [[(1, 2)], [(3, 4)]]\nlet z = [[(1, 1)]]\nz = match 1 { 1 => Q * (1..2); _ => [[(1, 1)]] }\nz'
+      )
+    ).toEqual({
+      errors: [],
+      value: ['List', ['List', ['Tuple', 1, 2]], ['List', ['Tuple', 6, 8]]],
+    });
+    expect(
+      run(
+        'let L = [[1, 2], [3, 4]]\nlet P = [(1, 2), (1, 1)]\nlet z = [(1, 1)]\nz = match 1 { 1 => L * [1, 2] * P; _ => [(1, 1)] }\nz'
+      )
+    ).toEqual({
+      errors: [],
+      value: ['List', ['Tuple', 5, 10], ['Tuple', 11, 11]],
+    });
+  });
+
+  test('a product of a list of mixed ranks and rows of points can be stored', () => {
+    const b = '[[(1, 2), (3, 4)], [(5, 6), (7, 8)]]';
+    expect(
+      run(
+        `let a = [1, [2, 3]]\nlet b = ${b}\nlet z = ${b}\nz = a * b * [1, 2]\nz`
+      )
+    ).toEqual({
+      errors: [],
+      value: [
+        'List',
+        ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]],
+        ['List', ['Tuple', 20, 24], ['Tuple', 42, 48]],
+      ],
+    });
+  });
+
+  test('the sum of a matrix of points and a point or a list of points has the shape of the matrix', () => {
+    const ce = new ComputeEngine();
+    ce.declare({
+      Q: 'matrix<tuple<number, number>^(2x1)>',
+      p: 'tuple<number, number> | list<tuple<number, number>>',
+    });
+    for (const [x, y] of [
+      ['Q', 'p'],
+      ['p', 'Q'],
+    ]) {
+      const type = ce.box(['Add', x, y]).type;
+      expect(type.toString()).toBe('matrix<tuple<number, number>^(2x1)>');
+      ce.assign(
+        'Q',
+        ce.box(['List', ['List', ['Tuple', 1, 2]], ['List', ['Tuple', 3, 4]]])
+      );
+      for (const p of [
+        ['Tuple', 1, 1],
+        ['List', ['Tuple', 1, 1], ['Tuple', 2, 2]],
+      ]) {
+        ce.assign('p', ce.box(p));
+        const value = ce.box(['Add', x, y]).evaluate();
+        expect(value.type.matches(type)).toBe(true);
+      }
+    }
+  });
+
+  test('the type of a sum of a tensor of points and a point or rows of points holds its value', () => {
+    const ce = new ComputeEngine();
+    ce.declare({
+      Q: 'tensor<tuple<number, number>^(2x1x1)>',
+      p: 'tuple<number, number> | list<list<tuple<number, number>>>',
+    });
+    const type = ce.box(['Add', 'Q', 'p']).type;
+    expect(type.toString()).toBe('tensor<tuple<number, number>^(2x1x1)>');
+    ce.assign(
+      'Q',
+      ce.box([
+        'List',
+        ['List', ['List', ['Tuple', 1, 2]]],
+        ['List', ['List', ['Tuple', 3, 4]]],
+      ])
+    );
+    for (const p of [
+      ['Tuple', 1, 1],
+      ['List', ['List', ['Tuple', 1, 1]], ['List', ['Tuple', 2, 2]]],
+    ]) {
+      ce.assign('p', ce.box(p));
+      const value = ce.box(['Add', 'Q', 'p']).evaluate();
+      expect(value.type.matches(type)).toBe(true);
+    }
+  });
+
+  test('the product of a list of mixed ranks and rows of points holds its value', () => {
+    const ce = new ComputeEngine();
+    ce.declare({
+      a: 'list<integer | list<list<integer>>>',
+      b: 'list<list<tuple<integer, integer>>>',
+    });
+    const type = ce.box(['Multiply', 'a', 'b']).type;
+    ce.assign(
+      'a',
+      ce.box(['List', 1, ['List', ['List', 2, 3], ['List', 4, 5]]])
+    );
+    ce.assign(
+      'b',
+      ce.box([
+        'List',
+        ['List', ['Tuple', 1, 2]],
+        ['List', ['Tuple', 5, 6], ['Tuple', 7, 8]],
+      ])
+    );
+    const value = ce.box(['Multiply', 'a', 'b']).evaluate();
+    expect(value.isValid).toBe(true);
+    expect(value.type.matches(type)).toBe(true);
+  });
+
+  test('a product that is not a string is refused before the program runs', () => {
+    const r = run('let L = [[1, 2], [3, 4]]\nlet z = "a"\nz = L * [1, 2]\nz');
+    expect(r.errors.map((d) => d.code)).toEqual(['assignment-type-mismatch']);
+  });
+
+  const LL = 'list<list<number>>';
+  // `[head, type of a, type of b, static type, pairs of values of a and b]`.
+  // The static type is exact: a wider type is the join above, and a narrower
+  // one does not hold the value for rows of different lengths.
+  const square = [
+    [1, 2],
+    [3, 4],
+  ];
+  const ragged = [[1, 2], [3]];
+  const cube = [
+    [
+      [1, 2],
+      [3, 4],
+    ],
+    [
+      [5, 6],
+      [7, 8],
+    ],
+  ];
+  test.each([
+    [
+      'Multiply',
+      LL,
+      'list<number>',
+      `${LL} | list<number>`,
+      [
+        [square, [1, 2]],
+        [ragged, [1, 2]],
+      ],
+    ],
+    [
+      'Multiply',
+      LL,
+      'vector<2>',
+      `${LL} | list<number>`,
+      [
+        [square, [1, 2]],
+        [ragged, [1, 2]],
+      ],
+    ],
+    [
+      'Multiply',
+      'list<number>',
+      LL,
+      `${LL} | list<number>`,
+      [
+        [[1, 2], square],
+        [[1, 2], ragged],
+      ],
+    ],
+    [
+      'Multiply',
+      LL,
+      'number | list<number>',
+      `${LL} | list<number>`,
+      [
+        [square, 2],
+        [square, [1, 2]],
+        [ragged, 2],
+      ],
+    ],
+    [
+      'Multiply',
+      'matrix<2x3>',
+      'list<number>',
+      'vector<2>',
+      [
+        [
+          [
+            [1, 2, 3],
+            [4, 5, 6],
+          ],
+          [1, 2, 3],
+        ],
+      ],
+    ],
+    [
+      'Multiply',
+      'list<vector<2>>',
+      'list<number>',
+      'list<number>',
+      [[square, [1, 2]]],
+    ],
+    [
+      'Multiply',
+      'list<number | list<number>>',
+      'list<list<list<number>>>',
+      'list<list<list<number> | number> | number>',
+      [[[1, [2, 3]], cube]],
+    ],
+    // The product of a row is a list of rows or a vector.
+    [
+      'Multiply',
+      'list<list<list<number>>>',
+      LL,
+      'list<list<list<number> | number>>',
+      [[[square, ragged], square]],
+    ],
+    // The rows of a `list<vector>` can have different lengths.
+    [
+      'Multiply',
+      'list<vector<number>>',
+      'vector<2>',
+      `${LL} | list<number>`,
+      [
+        [square, [1, 2]],
+        [ragged, [1, 2]],
+      ],
+    ],
+    ['Add', 'list<vector<number>>', 'vector<2>', LL, [[ragged, [1, 2]]]],
+    // Two empty lists: the length of the rows is not the length of the result.
+    [
+      'Multiply',
+      'list<number>',
+      'list<vector<2>>',
+      'list<number>',
+      [
+        [[1, 2], square],
+        [[], []],
+      ],
+    ],
+    ['Add', 'vector', 'list<vector<2>>', 'list<vector<2>>', [[[1, 2], square]]],
+    // A matrix whose number of columns is not stated can have empty rows,
+    // which are paired with the numbers of the vector.
+    [
+      'Multiply',
+      'matrix',
+      'list<number>',
+      'list<number> | list<vector>',
+      [
+        [square, [1, 2]],
+        [
+          [[], []],
+          [1, 2],
+        ],
+      ],
+    ],
+    [
+      'Add',
+      LL,
+      'list<number>',
+      LL,
+      [
+        [square, [1, 2]],
+        [ragged, [1, 2]],
+      ],
+    ],
+    ['Add', 'matrix<2x2>', 'list<number>', 'matrix<2x2>', [[square, [1, 2]]]],
+    [
+      'Add',
+      'list<vector<2>>',
+      'list<number>',
+      'list<vector<2>>',
+      [[square, [1, 2]]],
+    ],
+    [
+      'Add',
+      'list<list<list<number>>>',
+      LL,
+      'list<list<list<number>>>',
+      [[cube, square]],
+    ],
+  ] as [string, string, string, string, [unknown, unknown][]][])(
+    '%s of `%s` and `%s` is `%s`',
+    (head, a, b, type, values) => {
+      const json = (x: unknown): any =>
+        Array.isArray(x) ? ['List', ...x.map(json)] : x;
+      const ce = new ComputeEngine();
+      ce.declare({ a, b });
+      const staticType = ce.box([head, 'a', 'b']).type;
+      expect(staticType.toString()).toBe(type);
+      for (const [x, y] of values) {
+        ce.assign('a', ce.box(json(x)));
+        ce.assign('b', ce.box(json(y)));
+        const value = ce.box([head, 'a', 'b']).evaluate();
+        expect(value.isValid).toBe(true);
+        expect(value.type.matches(staticType)).toBe(true);
+      }
+    }
+  );
 });
