@@ -352,6 +352,20 @@ describe('CE-3498.4: a slice read by one consumer is no copy', () => {
     expect(check(src, withN([-7, -2, -1, 0, 1, 3, 5, 9]))).toEqual([0, 1])
   );
 
+  test('a prefix of a pure map feeds the reduction directly', () => {
+    expect(check('xs |> map(t => t^2) |> take(2) |> sum', LISTS)).toEqual([0, 1]);
+  });
+
+  test('taking a prefix preserves the size guard of the mapped list', () => {
+    const ce = new ComputeEngine();
+    ce.declare('n', 'integer');
+    const src = '1..n |> map(t => t^2) |> take(2) |> sum';
+    const expr = ce.box(resolveLibraryNames(parseEpsil(src)[0], src, ce));
+    const { run } = compile(expr, { to: 'javascript', fallback: false });
+    expect(run!({ n: 3 })).toBe(5);
+    expect(() => run!({ n: 2 ** 32 })).toThrow(/a list of more than/);
+  });
+
   test('a slice read by several reductions is no copy', () => {
     const src = 'let t = drop(xs, 1); sum(t) / length(t) + max(t)';
     expect(check(src, [{ xs: XS }, { xs: [1, 2] }])[0]).toBe(0);
@@ -401,6 +415,26 @@ describe('CE-3498.4: a slice read by one consumer is no copy', () => {
 });
 
 describe('CE-3498.5: the reductions of one list', () => {
+  test.each([
+    'let ps = xs[_ >= 0]; (min(ps), max(ps))',
+    'let ps = xs[_ >= 0]; (min(ps), mean(ps), max(ps))',
+    'xs[_ >= 0] |> (sum, max)',
+    'xs[_ >= 0] |> (min, mean, max)',
+    'xs |> (_^2) |> (sum, max)',
+  ])('%s needs no intermediate list', (src) => {
+    expect(check(src, [...LISTS, { xs: [3, 3, 8] }])).toEqual([0, 1]);
+  });
+
+  test('an empty test used before the reductions stays before them', () => {
+    const src = `
+      let ps = xs[_ > 0]
+      let empty = length(ps) == 0
+      let v = 4 if empty else 8
+      (min(ps), max(ps), v)
+    `;
+    check(src, LISTS);
+  });
+
   test.each([
     'max(xs) - min(xs)',
     '(max(xs), min(xs), sum(xs), mean(xs))',

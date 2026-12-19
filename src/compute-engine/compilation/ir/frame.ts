@@ -3,8 +3,8 @@
  * whether two callers supply the *same* invariant value. Missing facts
  * are barriers, including every loop carry and every branch join. */
 import {
-  argsOf,
   entryOf,
+  motionInputs,
   recursiveFunctions,
   regionsOf,
   type Instr,
@@ -246,7 +246,6 @@ export function splitFrame(
   const extended = [...rows];
   let size = 0;
   function rewrite(r: Region): boolean {
-    r.yields.forEach((v) => live.add(v));
     const kept: Instr[] = [];
     for (const i of r.body.slice().reverse()) {
       const n = (i.k === 'const' || i.k === 'op') && values.get(i.out);
@@ -273,13 +272,19 @@ export function splitFrame(
         }
       }
       kept.push(i);
-      argsOf(i).forEach((v) => live.add(v));
+      // A prepared read now depends on its index alone. Mark child
+      // yields before visiting their definitions in reverse order.
+      motionInputs(p, i).forEach((v) => live.add(v));
       if (!regionsOf(i).every(rewrite)) return false;
     }
     r.body = kept.reverse();
     return true;
   }
-  if (!p.functions.every((f) => rewrite(f.body)) || !size) return undefined;
+  for (const f of p.functions) {
+    f.body.yields.forEach((v) => live.add(v));
+    if (!rewrite(f.body)) return undefined;
+  }
+  if (!size) return undefined;
   verify(p, extended);
   if (!sameTrace(before, effectTrace(p, extended, ids)))
     throw new SliceInternalError('Frame preparation changed the effect trace');

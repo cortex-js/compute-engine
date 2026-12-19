@@ -1,0 +1,13 @@
+// A zero time means the runner did not finish. Rank by laps, then by time.
+// Equal times retain the order in which the runners crossed the line.
+let results = [
+  {runner: "Jo", laps: 4, seconds: 72},
+  {runner: "Bo", laps: 5, seconds: 93},
+  {runner: "Li", laps: 5, seconds: 88},
+  {runner: "Ana", laps: 5, seconds: 93},
+  {runner: "Mo", laps: 5, seconds: 0},
+]
+let rank = by(reverse(by(_.laps)), _.seconds)
+let finishers = results[_.seconds > 0]
+finishers[rank][..3]["runner"]
+// ➔ ["Li", "Bo", "Ana"]

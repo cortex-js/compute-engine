@@ -1,5 +1,37 @@
 ## [Unreleased]
 
+### New Features
+
+- **JavaScript can update integer dictionaries on live objects.** An
+  assignment can add, replace or delete an entry without changing the
+  original dictionary. A compiled cache can now evict a key and reuse
+  its slot. A procedure can also append a string to a
+  `list<string>` field, for example to record a parser error.
+
+### Improvements
+
+- **Compile Epsil spans and numeric columns.** JavaScript can read
+  `xs[..k]`, reverse a list with `xs[..1 by -1]` and extract a column
+  with `pairs[.., 2]`. A sum can consume the selected values in one
+  loop. A short prefix of a large range computes only the terms it reads.
+
+- **Compile several summaries of one list together.** In Epsil,
+  `xs[_ > 0] |> (min, mean, max)` can now compute all three results in
+  one pass over a real list. JavaScript also accepts named results such
+  as `xs |> {count: length, total: sum}`. Taking a fixed prefix of a
+  pure map before summing it can avoid building the entire mapped list.
+
+- **Compile restrictions on arithmetic with several lists.** JavaScript
+  can now compile `If(c, L + K)` and `Which(c, L + K)` for input lists of
+  runtime length. It checks that the lengths match only when `c` is true.
+
+### Performance
+
+- **Compiled JavaScript can reuse work arrays between loop iterations.**
+  A function that overwrites a private real array in a complete scan can
+  reuse its storage when the length stays the same. Each call to the
+  enclosing function still gets its own buffers.
+
 ### Resolved Issues
 
 - **A function that copies a variable into a local follows a new declaration

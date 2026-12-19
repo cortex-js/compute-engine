@@ -1692,6 +1692,23 @@ uses the real lane because the empty list gives `NaN`. For instance,
 flattened pairs of integer endpoints. The result alone gives a caller
 no proof of a present integer.
 
+A bracket span on a flat list of real numbers or integers has a list
+result even when its length depends on the input. JavaScript resolves
+signed integer endpoints and a nonzero integer step once. The count
+is checked against the compilation engine's `maxCollectionSize` before
+the walk, including when a reduction consumes it. Static violations
+decline and a dynamic violation throws. Out-of-range positions give
+`NaN`. A complete unstepped range still gathers its literal indices.
+For example, `xs[2..-1]` is empty and `xs[2..-1 by 1]` reads a suffix.
+
+A full row span and a scalar numeric index project one column of a
+numeric matrix or list of numeric tuples. JavaScript also accepts rows
+of unequal length, resolving negative column indices per row. A partial
+row span with a column index, a lazy source with observable effects and
+span assignments decline. The interval and shader targets require a
+static walk and their usual supported shapes. For example, with
+`vec: list<real^3>`, both accept `vec[..2]` and `vec[..1 by -1]`.
+
 **R4. A declared union of shapes declines at an input; at a parameter of a
 user function, the argument of each call settles it.**
 Compiled code does not test the shape of an input today: with
@@ -5645,7 +5662,10 @@ name or the body of a user function that the program reaches has the name
 derivative has the places of the derivative that it replaces, and the body of
 a function literal applied to arguments that it is not mapped over has the
 places of the `Apply`: with `f(u) = (u·L)\{u > 0\}`, `D(f(x), x)`, `f'(x)`
-and `f(x) / f'(x)` compile, and `Length(f'(x))` declines. A length that the
+and `f(x) / f'(x)` compile, and `Length(f'(x))` declines. On JavaScript,
+`If(c, L + K)` and `Which(c, L + K)` with a scalar condition and two real
+input lists use an input length for the list of `NaN`. Only the selected
+sum checks that the lengths agree. A length that the
 restricted value makes itself (`Range(1, ⌊x⌋)\{x > 0\}`) declines too. A
 restriction of one point gives the point of `NaN`; written as an `If`, the
 interpreter gives that point too, and written as a `Which`
@@ -5700,6 +5720,19 @@ does not test the shape of a value at run time, so that compilation declines:
 numbers (the stage filters) or lists (`k > 2` is then a list, and the stage
 maps). The host declares the type of the elements (`list<real>`), or the
 program writes `Filter(L, f)`.
+
+A literal tuple of branches such as `xs |> (sum, max)` can compile on
+all three targets where the corresponding tuple of calls compiles.
+JavaScript also accepts a literal dictionary such as
+`xs |> {count: length, total: sum}`. Each branch receives the same
+whole list. The compiler lowers the input once and preserves the order
+of the fields. This case requires a flat real or integer list with no
+observable effects and branches named by the library's `Sum`, `Min`,
+`Max`, `Mean`, `Length`, `First` or `Last`. A tuple with `First` or `Last`
+must also include `Length`. Otherwise the tuple of two `Missing` values
+from an empty list could appear to be an absent point. The usual target limits on
+shapes apply. Bigint mode, shadowed names, computed branches and stored
+branch containers decline.
 
 A symbol declared `any` or `value` can hold a number or a list, and compiled
 code does not test the shape of a value at run time. The JavaScript
@@ -6300,7 +6333,19 @@ so values outside the safe integer range may be rounded. Interpolating an
 integer into a key uses the same text as `String` of the double,
 including any rounding or exponential notation. The lookup can use a
 string that a call proves for an unannotated parameter in an interpolation.
-Returning, storing or replacing the dictionary itself still declines.
+An assignment statement can replace an integer dictionary field with
+`ReplaceAt` or `DeleteAt` of an integer dictionary field. It evaluates the
+receiver and source first, then the string key and any integer value.
+The engine builds the copy before the store. Aliases of the object see
+the new field and aliases of the original dictionary keep its entries.
+Deleting an absent key leaves the dictionary unchanged. An invalid
+replacement such as an empty key throws before the store. Returning a
+dictionary or assigning a dictionary directly still declines.
+
+A statement can append one string to a `list<string>` field of a direct
+argument with `t.errors = [...t.errors, msg]`. It reads the list before
+evaluating the message. The interpreter's snapshot budget applies to
+the join. Returning the list or using it as a general list still declines.
 
 A direct argument's `list<character>` field supports `Length`, an integer
 index and `StringJoin` of a range of integer indexes. The field must hold

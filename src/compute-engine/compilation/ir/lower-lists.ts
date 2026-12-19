@@ -1300,6 +1300,12 @@ export function listLowering(
         : e.operator === 'Sum' && e.nops === 1 && isFunction(l, 'Comprehension')
           ? [consume(e, () => operand(l))]
           : (literal ?? e.ops).map(operand);
+    return reduceItems(e, r, items);
+  };
+
+  // A pipe with several reductions supplies the same lowered source to each.
+  const reduceItems = (e: Fn, r: OperatorRow, items: (Source | V)[]): V => {
+    const red = REDUCTIONS.get(e.operator)!;
     if (!red.indexed && items.every((x) => typeof x === 'number')) {
       // `Max(x)` of one real is `x`; of a boolean or a complex number the
       // interpreter leaves it unevaluated (a decline of `apply()`).
@@ -3486,8 +3492,7 @@ export function listLowering(
   /** The operands of `Mean` and of a variance, read the same way: the
    *  elements of each list and each scalar, their sum from 0 in order, and
    *  their count. */
-  const meanParts = (e: Fn) => {
-    const items = e.ops.map((x) => source(x, true));
+  const meanParts = (e: Fn, items = e.ops.map((x) => source(x, true))) => {
     const sum = reduce(e, rowOfHead(cx.rows, 'Add')!, items, integer(0));
     if (type(sum).lane === 'complex')
       decline(e, `\`${e.operator}\` of complex numbers`);
@@ -3495,6 +3500,11 @@ export function listLowering(
       .map((x) => (typeof x === 'number' ? integer(1) : x.length))
       .reduce((a, c) => int(e, 'Add', a, c));
     return { items, sum, n };
+  };
+
+  const mean = (e: Fn, items?: (Source | V)[]): V => {
+    const { sum, n } = meanParts(e, items);
+    return cx.apply(e, 'Divide', [sum, n]);
   };
 
   /** `Variance`, `PopulationVariance`, `StandardDeviation` and
@@ -5335,8 +5345,7 @@ export function listLowering(
     if (h === 'Mean') {
       // The sum from 0, in order, over the count of the elements and of
       // the scalars: the interpreter's `mean()` (NaN of no element).
-      const { sum, n } = meanParts(e);
-      return cx.apply(e, 'Divide', [sum, n]);
+      return mean(e);
     }
     if (VARIANCES.includes(h)) return variance(e);
     if (h === 'Count' && e.nops === 2)
@@ -5404,7 +5413,10 @@ export function listLowering(
           : (h === 'Take' ? c < 0 : c >= 0)
             ? tail
             : zero;
-      return reindexed(e, s, length, (k) => int(e, 'Add', start, k));
+      // Keep a prefix's index so forward can read a mapped element at k.
+      return reindexed(e, s, length, (k) =>
+        start === zero ? k : int(e, 'Add', start, k)
+      );
     }
     if (h === 'RotateLeft' || h === 'RotateRight') {
       // The element at `k` is the element at `k + m`, modulo the length
@@ -5461,6 +5473,8 @@ export function listLowering(
     knownLength,
     reduce,
     reduction,
+    reduceItems,
+    mean,
     build,
     mapLists,
     shortest,

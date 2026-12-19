@@ -553,11 +553,17 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // Object identity, reads and mutations are observable through aliases.
   row(undefined,      1,          [[[I], 'object', 'obj.ref']], list),
   row(undefined,      2,          [[['record', I], 'object', 'obj.new']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['object', S], 'stringList', 'obj.stringList']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['stringList', S], 'stringList', 'strings.append']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['object', S, 'stringList'], 'stringList', 'obj.store.stringList']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['object', S], 'characterList', 'obj.characterList']], { ...list, effect: 'effectful' }),
   row(undefined,      1,          [[['characterList'], I, 'chars.length']], list),
   row(undefined,      2,          [[['characterList', I], S, 'chars.at']], { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['characterList', 'list'], S, 'chars.join']], { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['object', S], 'integerDictionary', 'obj.integerDictionary']], { ...list, effect: 'effectful' }),
+  row(undefined,      2,          [[['integerDictionary', S], 'integerDictionary', 'dict.delete']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['integerDictionary', S, I], 'integerDictionary', 'dict.replace']], { ...list, effect: 'may-fail' }),
+  row(undefined,      3,          [[['object', S, 'integerDictionary'], 'integerDictionary', 'obj.store.integerDictionary']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['integerDictionary', S], I, 'dict.integer']], { ...list, effect: 'may-fail' }),
   row(undefined,      2,          [[['object', S], 'array', 'obj.array'], [['object', S], I, 'obj.integer'], [['object', S], R, 'obj.real']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['object', S, I], I, 'obj.store'], [['object', S, R], R, 'obj.store.real'], [['object', S, 'array'], 'array', 'obj.store.array']], { ...list, effect: 'effectful' }),
@@ -758,6 +764,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // readers of the lane `rows` read it (README, "Matrices").
   row(undefined,      1,          [[['list'], 'rows', 'rows.of']], list),
   row(undefined,      1,          [[['record'], 'rows', 'rows.record']], list),
+  // Check a dynamic bracket walk once before allocating or reducing it.
+  row(undefined,      3,          [[[I, I, I], I, 'span.count']], { ...list, effect: 'may-fail' }),
   // Two lengths that an operation reads, which the lowering does not prove
   // equal (`lower-lists.ts`, `agree()`): of two flat lists of an
   // element-wise operation, of a call mapped over lists or of `Dot`, the

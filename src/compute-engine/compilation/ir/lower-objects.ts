@@ -41,11 +41,14 @@ function scalarField(t: Type): 'integer' | 'real' | undefined {
   return undefined;
 }
 
-function characterList(t: Type | undefined): boolean {
+function textList(
+  t: Type | undefined,
+  element: 'character' | 'string'
+): boolean {
   return (
     typeof t === 'object' &&
     t.kind === 'list' &&
-    t.elements === 'character' &&
+    t.elements === element &&
     !t.dimensions?.length
   );
 }
@@ -152,7 +155,9 @@ export function objectLowering(
             lane: cell === 'integer' ? 'integer' : 'real',
           })
         );
-      else if (characterList(d)) fields.push(scalarType('characterList'));
+      else if (textList(d, 'character'))
+        fields.push(scalarType('characterList'));
+      else if (textList(d, 'string')) fields.push(scalarType('stringList'));
       else if (integerDictionary(d))
         fields.push(scalarType('integerDictionary'));
       else continue;
@@ -178,6 +183,7 @@ export function objectLowering(
       !field ||
       name === undefined ||
       field.lane === 'characterList' ||
+      field.lane === 'stringList' ||
       field.lane === 'integerDictionary'
     )
       decline(e, `an unsupported object field \`${name}\``);
@@ -186,7 +192,10 @@ export function objectLowering(
 
   // Keep the boxed list private. Reading a cell must not copy the list or
   // split the concatenated text into a different set of graphemes.
-  const characters = (f: Expression): V | undefined => {
+  const textField = (
+    f: Expression,
+    element: 'character' | 'string'
+  ): V | undefined => {
     if (
       !javascript ||
       !isFunction(f, 'Field') ||
@@ -194,7 +203,7 @@ export function objectLowering(
       f.nops !== 2 ||
       !isString(f.op2) ||
       !objectReference(f.op1.type.type) ||
-      !characterList(f.op1.type.type.def.elements[f.op2.string])
+      !textList(f.op1.type.type.def.elements[f.op2.string], element)
     )
       return undefined;
     arrays.site(f);
@@ -202,9 +211,34 @@ export function objectLowering(
     const layout = type(v).object;
     const name = f.op2.string;
     const field = layout?.fields[layout.names.indexOf(name)];
-    if (field?.lane !== 'characterList')
-      decline(f, 'an unproven character list field');
-    return b.op('obj.characterList', [v, b.constant(name, 'string')], field);
+    if (field?.lane !== element + 'List')
+      decline(f, 'an unproven ' + element + ' list field');
+    return b.op('obj.' + field.lane, [v, b.constant(name, 'string')], field);
+  };
+
+  const characters = (f: Expression) => textField(f, 'character');
+
+  const dictionaryEntry = (
+    f: Fn & { readonly op2: Expression & StringInterface },
+    index: Expression
+  ): [V, V] => {
+    const name = f.op2.string;
+    arrays.site(f);
+    const v = cx.value(f.op1)!;
+    const layout = type(v).object;
+    const field = layout?.fields[layout.names.indexOf(name)];
+    if (field?.lane !== 'integerDictionary')
+      decline(f, 'an unproven integer dictionary field');
+    // Read before the key. Evaluating it can replace the field.
+    const dict = b.op(
+      'obj.integerDictionary',
+      [v, b.constant(name, 'string')],
+      field
+    );
+    const key = cx.value(index)!;
+    if (type(key).shape.length || type(key).lane !== 'string')
+      decline(f, 'a dictionary key other than a string');
+    return [dict, key];
   };
 
   let readsCharacter = false;
@@ -219,22 +253,7 @@ export function objectLowering(
     }
     const f = e.op1;
     if (!javascript || !isIntegerDictionaryField(cx, f)) return undefined;
-    const name = f.op2.string;
-    arrays.site(f);
-    const v = cx.value(f.op1)!;
-    const layout = type(v).object;
-    const field = layout?.fields[layout.names.indexOf(name)];
-    if (field?.lane !== 'integerDictionary')
-      decline(e, 'an unproven integer dictionary field');
-    // Read before the key. Evaluating it can replace the field.
-    const dict = b.op(
-      'obj.integerDictionary',
-      [v, b.constant(name, 'string')],
-      field
-    );
-    const key = cx.value(e.op2)!;
-    if (type(key).shape.length || type(key).lane !== 'string')
-      decline(e, 'a dictionary key other than a string');
+    const [dict, key] = dictionaryEntry(f, e.op2);
     return b.op('dict.integer', [dict, key], scalarType('integer'));
   };
 
@@ -279,6 +298,73 @@ export function objectLowering(
     const name = target.ops[1].string;
     const layout = type(v).object;
     const field = layout?.fields[layout.names.indexOf(name)];
+    // Keep the boxed dictionary private. Capture the source before
+    // computing the key or value, which may replace the field again.
+    const rhs = e.op2;
+    if (
+      !want &&
+      field?.lane === 'integerDictionary' &&
+      isFunction(rhs) &&
+      cx.isLibrary(rhs) &&
+      ((rhs.operator === 'DeleteAt' && rhs.nops === 2) ||
+        (rhs.operator === 'ReplaceAt' && rhs.nops === 3)) &&
+      isIntegerDictionaryField(cx, rhs.op1)
+    ) {
+      // A character shares the string lane but is not a dictionary key.
+      if (rhs.op2.type.type !== 'string')
+        decline(rhs, 'a dictionary update without a proven string key');
+      const [dict, key] = dictionaryEntry(rhs.op1, rhs.op2);
+      const args = [dict, key];
+      if (rhs.nops === 3) {
+        const item = cx.value(rhs.ops[2])!;
+        if (type(item).lane !== 'integer' || type(item).shape.length)
+          decline(rhs, 'a dictionary value other than an integer');
+        args.push(item);
+      }
+      const copy = b.op(
+        rhs.nops === 3 ? 'dict.replace' : 'dict.delete',
+        args,
+        field
+      );
+      return b.op(
+        'obj.store.integerDictionary',
+        [v, b.constant(name, 'string'), copy],
+        field
+      );
+    }
+    // An append snapshots the source before evaluating the new element.
+    // The list itself never crosses a call or becomes a JavaScript array.
+    if (
+      !want &&
+      field?.lane === 'stringList' &&
+      isFunction(rhs, 'ListJoin') &&
+      cx.isLibrary(rhs) &&
+      rhs.nops === 2 &&
+      isFunction(rhs.op2, 'List') &&
+      cx.isLibrary(rhs.op2) &&
+      rhs.op2.nops === 1
+    ) {
+      const old = textField(rhs.op1, 'string');
+      if (old === undefined)
+        decline(rhs, 'an append without a string list field');
+      // The string lane also carries characters. Reboxing one as a
+      // string would let an invalid field assignment succeed.
+      const message = rhs.op2.op1;
+      const item = cx.value(message)!;
+      if (
+        message.type.type !== 'string' ||
+        type(item).lane !== 'string' ||
+        type(item).shape.length ||
+        type(item).mayMiss
+      )
+        decline(rhs, 'an append without a scalar string');
+      const copy = b.op('strings.append', [old, item], field);
+      return b.op(
+        'obj.store.stringList',
+        [v, b.constant(name, 'string'), copy],
+        field
+      );
+    }
     // A fresh boxed array replaces the field. Existing aliases still
     // refer to the old array. Keep the assignment in statement position.
     if (

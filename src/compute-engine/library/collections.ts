@@ -26796,7 +26796,7 @@ function deleteFieldType(t: Type, key: string | undefined): Type | undefined {
  * key that is not there gives `xs`. A key that is not a string is an
  * `incompatible-type` error.
  */
-function deleteDictionaryKey(
+export function deleteDictionaryKey(
   ce: ComputeEngine,
   xs: Expression,
   key: Expression | undefined
@@ -26869,7 +26869,7 @@ function writeFieldType(
  * `xs` does not change. A key that is not a string is an `incompatible-type`
  * error.
  */
-function writeDictionaryKey(
+export function writeDictionaryKey(
   ce: ComputeEngine,
   xs: Expression,
   key: Expression | undefined,
@@ -30520,7 +30520,7 @@ function foldLiteralListAppend(
  * A join of lists of machine numbers is a list with a numeric store
  * (`machineNumberJoin`).
  */
-function snapshotListJoin(
+export function snapshotListJoin(
   ce: ComputeEngine,
   ops: ReadonlyArray<Expression>,
   numericApproximation: boolean

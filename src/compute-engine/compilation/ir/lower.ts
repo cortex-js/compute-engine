@@ -4661,13 +4661,17 @@ function lowerOnce(
         return apply(e, 'Boole', [same]);
       }
       case 'Pipe': {
+        if (
+          e.nops === 2 &&
+          (isFunction(e.op2, 'Tuple') || isDictionary(e.op2))
+        )
+          return pipeBranches(e);
         // `Pipe(x, f)` is the call that the interpreter evaluates
         // (`pipeStep()` of `library/core.ts`): a stage that takes the topic
         // as an implicit argument (`Take(10)`) is that completed call; a
         // unary function literal or a name is `Filter(x, f)`, `Map(f, x)`
         // or the call `f(x)`, as the static types decide
-        // (`pipeFunctionCall()`), and declines when they do not. Any other
-        // stage declines.
+        // (`pipeFunctionCall()`), and declines when they do not.
         const call = pipeCall(e);
         if (call === undefined)
           decline(
@@ -5068,7 +5072,133 @@ function lowerOnce(
     return region('choice', [count], [], () => [], e)[1];
   };
 
+  /** A bracket span walks one-based positions. Unlike Range, its default
+   *  step is always +1. Resolve negative endpoints once, then map positions
+   *  before the beginning to zero so At cannot wrap them a second time. */
+  const spanWalk = (e: Fn, span: Fn, n: V): Source & { full: boolean } => {
+    const int = (x: number) => b.constant(x, 'integer');
+    const zero = int(0);
+    const one = int(1);
+    const [start, end, stride] = span.ops.map((x) => {
+      if (isSymbol(x, 'Nothing')) return undefined;
+      const v = scalar(x);
+      const c = constant(v);
+      if (type(v).lane !== 'integer' || (c !== undefined && !Number.isSafeInteger(c)))
+        decline(x, 'a span requires integer bounds and step');
+      return v;
+    });
+    const step = stride ?? one;
+    const by = constant(step);
+    if (by === 0) decline(span, 'a zero span step');
+    const add = (x: V, y: V) => lists.int(e, 'Add', x, y);
+    const signed = (x: V, negative: () => V, positive: V): V => {
+      const c = constant(x);
+      if (c !== undefined) return c < 0 ? negative() : positive;
+      if (!javascript) decline(span, 'a dynamic signed span operand');
+      return branch(e, apply(e, 'Less', [x, zero]), negative, () => positive, true)!;
+    };
+    const endpoint = (x: V) => signed(x, () => add(n, add(x, one)), x);
+    const first = start === undefined ? signed(step, () => n, one) : endpoint(start);
+    const last = end === undefined ? n : endpoint(end);
+    const full = start === undefined && end === undefined && by === 1;
+    const a = constant(first);
+    const z = constant(last);
+    const limit = e.engine.maxCollectionSize;
+    let length: V;
+    if (a !== undefined && z !== undefined && by !== undefined) {
+      const count = Math.max(0, Math.floor((z - a) / by) + 1);
+      if (count > limit || !Number.isSafeInteger(count))
+        decline(span, 'too many positions in a span');
+      length = int(count);
+    } else {
+      if (!javascript) decline(span, 'a span of dynamic length');
+      const count = full
+        ? n
+        : apply(e, ofOp('rangecount'), [first, last, step]);
+      length = apply(e, ofOp('span.count'), [
+        count,
+        step,
+        int(Math.min(limit, Number.MAX_SAFE_INTEGER)),
+      ]);
+    }
+    return {
+      length,
+      full,
+      at: (k) => {
+        const offset = by === 1 ? k : apply(e, 'Multiply', [k, step]);
+        return lists.int(e, 'Max', zero, add(first, offset));
+      },
+    };
+  };
+
+  const spanRead = (e: Fn, span: Fn): V => {
+    const before = b.changes();
+    const base = e.ops[0];
+    // A prefix of a large Range must not allocate the entire range.
+    const l = isFunction(base, 'Range') && isLibrary(base)
+      ? undefined
+      : wholeRows(base);
+    const column = e.nops === 3;
+    const lane = l === undefined ? undefined : rowsElements.get(l);
+    if (l === undefined) {
+      if (column) decline(e, 'a column of a range');
+    } else {
+      const t = type(l);
+      const numeric = isSubLane(t.lane, 'real');
+      if (column) {
+        const rows = t.lane === 'rows' && lane !== undefined;
+        const grid = numeric && t.shape.length === 2 &&
+          (!tuples.has(l) || tuples.get(l) === 1);
+        if (!rows && !grid) decline(e, 'a column requires numeric rows or points');
+      } else if (!numeric || t.shape.length !== 1 || tuples.has(l))
+        decline(e, 'a span requires a flat numeric list');
+    }
+    const source = l === undefined ? lists.source(base) : lists.listSource(l);
+    // A mutable list local is already eager. Its read makes a snapshot
+    // before the bounds run. A lazy base might skip observable work.
+    if (
+      b.changes() !== before &&
+      !(isSymbol(base) && lookup(base.symbol)?.binding.role === 'list')
+    )
+      decline(e, 'a span over a base with an effect');
+    const walk = spanWalk(e, span, source.length);
+    if (column && !walk.full) decline(span, 'a column with a partial row span');
+    const j = column ? scalar(e.ops[2]) : undefined;
+    if (j !== undefined && !isSubLane(type(j).lane, 'real'))
+      decline(e, 'a column requires a numeric index');
+    const one = b.constant(1, 'integer');
+    const read = (k: V): V => {
+      if (j !== undefined && l !== undefined)
+        return lane === undefined
+          ? at(e, source.at(k), j)
+          : cellAt(l, lane, lists.int(e, 'Add', k, one), j);
+      if (walk.full) return source.at(k);
+      const i = walk.at(k);
+      if (l !== undefined) return at(e, l, i);
+      // Range has no backing list. Only compute a term inside its bounds.
+      const inside = apply(e, 'And', [
+        apply(e, 'LessEqual', [one, i]),
+        apply(e, 'LessEqual', [i, source.length]),
+      ]);
+      return branch(
+        e, inside,
+        () => source.at(lists.int(e, 'Subtract', i, one)),
+        () => b.constant(NaN, 'real'),
+        true
+      )!;
+    };
+    return lists.over(e, { length: walk.length, at: read }, '', (x) => x, false, e);
+  };
+
   const atCall = (e: Fn): V => {
+    const span = e.ops[1];
+    if (
+      (e.nops === 2 || e.nops === 3) &&
+      isFunction(span, '_IndexSpan') &&
+      span.nops === 3 &&
+      isLibrary(span)
+    )
+      return spanRead(e, span);
     // Two scalar indices read a cell even when the rows differ in
     // length. A collection index selects several elements instead.
     if (javascript && e.nops === 3) {
@@ -8097,6 +8227,26 @@ function lowerOnce(
     return want ? out : undefined;
   };
 
+  // The value 0 of a check of lengths (`agree()` of `lower-lists.ts`), and
+  // the length `n` without such values added (`agreedLength()`).
+  const isZero = (z: V): boolean => {
+    const d = b.defs.get(z);
+    return (
+      d !== undefined &&
+      (d.op === 'rows.agree' ||
+        d.op === 'rows.square' ||
+        (d.op === 'add.int' && d.args.every(isZero)))
+    );
+  };
+  const uncheckedLength = (n: Length): Length => {
+    if (typeof n === 'number') return n;
+    let v = n.v;
+    let d = b.defs.get(v);
+    while (d?.op === 'add.int' && isZero(d.args[1]))
+      d = b.defs.get((v = d.args[0]));
+    return v === n.v ? n : (constant(v) ?? { v });
+  };
+
   /** `c` is a list of booleans by its static type: a condition of an `If`
    *  or a `Which` that selects at each position. */
   const mask = (c: Expression) => c.type.matches('list<boolean>');
@@ -8136,25 +8286,6 @@ function lowerOnce(
       decline(node, 'a selection at each position that writes a name');
     // The length of the mask, which exists: below 2^32.
     const masked = type(first).shape[0];
-    // The value 0 of a check of lengths (`agree()` of `lower-lists.ts`), and
-    // the length `n` without such values added (`agreedLength()`).
-    const isZero = (z: V): boolean => {
-      const d = b.defs.get(z);
-      return (
-        d !== undefined &&
-        (d.op === 'rows.agree' ||
-          d.op === 'rows.square' ||
-          (d.op === 'add.int' && d.args.every(isZero)))
-      );
-    };
-    const unchecked = (n: Length): Length => {
-      if (typeof n === 'number') return n;
-      let v = n.v;
-      let d = b.defs.get(v);
-      while (d?.op === 'add.int' && isZero(d.args[1]))
-        d = b.defs.get((v = d.args[0]));
-      return v === n.v ? n : (constant(v) ?? { v });
-    };
     // `x` lowered, which declines when it emits an instruction that is not
     // pure, other than a `build` of a length that `safe()` accepts (a build
     // fails only for a length of 2^32 or more), and a check of two lengths
@@ -8168,7 +8299,10 @@ function lowerOnce(
     ): V => {
       const start = b.impure.length;
       const v = value(x)!;
-      const ok = (n: Length) => safe(unchecked(n), v, unchecked(n) !== n);
+      const ok = (n: Length) => {
+        const base = uncheckedLength(n);
+        return safe(base, v, base !== n);
+      };
       for (const i of b.impure.slice(start))
         if (
           !(i.k === 'op' && i.op === 'rows.agree') &&
@@ -8328,7 +8462,7 @@ function lowerOnce(
     if (!restriction && lists.checks)
       for (const v of [...conds.slice(1), ...values]) {
         const n = type(v).shape[0];
-        if (!listed(v) || same([unchecked(n)], [masked!])) continue;
+        if (!listed(v) || same([uncheckedLength(n)], [masked!])) continue;
         const w = typeof n === 'number' ? b.constant(n, 'integer') : n.v;
         const [k, m] = [lists.knownLength(length), lists.knownLength(w)];
         if (k !== undefined && m !== undefined && k !== m)
@@ -8538,7 +8672,12 @@ function lowerOnce(
             axis === 1 &&
             typeof t.shape[1] === 'number'))
       ) {
-        const [n, m] = t.shape;
+        // The selected arm checks broadcast lengths. The missing arm
+        // needs only the underlying length and must not run those checks.
+        const [size, m] = t.shape;
+        const local = (n: Length) =>
+          typeof n !== 'number' && n.v >= start && !inputLengths.has(n.v);
+        const n = local(size) ? uncheckedLength(size) : size;
         // The interpreter's value is `Missing`, which a discharge, `Length`
         // or `Rest` reads as absent; a list is never absent in compiled
         // code (`absent()`), so the list of NaN is the value only where no
@@ -8548,7 +8687,7 @@ function lowerOnce(
         // (`bodies`), which a later held value does not change: a name that
         // a reached body reads is never a holder (`heldAsAbsent()`).
         if (bodies.size === 0) nanAccepted.add(node);
-        if (typeof n !== 'number' && n.v >= start && !inputLengths.has(n.v))
+        if (local(n))
           decline(
             node,
             `${node.operator === 'Which' ? 'a `Which` of one clause and no `True` clause' : 'an `If` with no else'} whose list arm has a length made in the arm`
@@ -8841,6 +8980,80 @@ function lowerOnce(
     )
       decline(node, `\`${node.operator}\` of a colour`);
     return b.constant(false, 'boolean');
+  };
+
+  /** Literal branches receive the whole topic, even when a single stage
+   *  would map or filter. Lower it once and let the usual loop passes
+   *  combine independent reductions. A dictionary of prices, a stored
+   *  function or a shadowed name needs the interpreter's dispatch. */
+  const pipeBranches = (e: Fn): V => {
+    const stage = e.op2;
+    const branches = isDictionary(stage)
+      ? stage.values
+      : isFunction(stage, 'Tuple') && isLibrary(stage)
+        ? stage.ops
+        : [];
+    if (bigint) decline(e, 'Pipe branches cannot compile in `bigint` mode');
+    if (!branches.length)
+      decline(e, 'Expected a nonempty tuple or dictionary of pipe branches');
+    const scope = scopes.at(-1);
+    const calls = () => {
+      const topic = e.op1.canonical;
+      return branches.map((f) => {
+        if (
+          !isSymbol(f) ||
+          !['Sum', 'Min', 'Max', 'Mean', 'Length', 'First', 'Last'].includes(
+            f.symbol
+          ) ||
+          lookup(f.symbol) ||
+          options.vars?.includes(f.symbol) ||
+          isShadowedSymbol(f as never) ||
+          shadowsLibraryName(ce as never, f.symbol)
+        )
+          decline(
+            f,
+            'Expected a built-in list reduction or accessor as a pipe branch'
+          );
+        const call = ce._fn(f.symbol, [topic]) as Fn;
+        if (!isLibrary(call) || !call.isValid || call.type.type === 'error')
+          decline(f, 'The pipe branch cannot be called with this list');
+        return call;
+      });
+    };
+    const reductions = scope ? ce._inScope(scope, calls) : calls();
+    // First and Last of an empty list give Missing. A tuple containing
+    // Missing is present, but the point of all NaNs is absent. Length
+    // supplies a coordinate that is always present, even for an empty list.
+    if (
+      !isDictionary(stage) &&
+      reductions.some((x) => x.operator === 'First' || x.operator === 'Last') &&
+      !reductions.some((x) => x.operator === 'Length')
+    )
+      decline(e, 'A tuple of pipe branches with `First` or `Last` needs `Length`');
+    const before = b.changes();
+    const input = value(reductions[0].op1)!;
+    const t = type(input);
+    if (
+      b.changes() !== before ||
+      t.shape.length !== 1 ||
+      tuples.has(input) ||
+      !isSubLane(t.lane, 'real')
+    )
+      decline(e, 'Pipe branches require a pure flat list of real numbers');
+    const s = lists.listSource(input);
+    const parts = reductions.map((call) => {
+      const h = call.operator;
+      if (h === 'Length') return s.length;
+      if (h === 'First' || h === 'Last')
+        return at(call, input, b.constant(h === 'First' ? 1 : -1, 'integer'));
+      if (h === 'Mean') return lists.mean(call, [s]);
+      const row = rowOfHead(rows, REDUCTIONS.get(h)!.row, 1)!;
+      return lists.reduceItems(call, row, [s]);
+    });
+    if (isDictionary(stage)) return records.dictionaryOf(e, stage.keys, parts);
+    const result = tuple(e, parts);
+    knownElements.set(result, parts);
+    return result;
   };
 
   /** The call that `Pipe(x, f)` evaluates, or `undefined` for a stage that

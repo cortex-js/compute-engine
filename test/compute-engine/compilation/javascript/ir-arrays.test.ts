@@ -584,6 +584,83 @@ let g = (n: integer) => do { let z = arrayFrom([1, 2, n], "Byte"); let y = array
       expect(run(3)).toEqual(plain);
     });
 
+    function repeated(seed: string, size = 'n') {
+      const { ce } = engine(`function step(m: integer, x: real) -> real {
+        let a = arrayFrom(repeat(0.0, m), "real")
+        a[1] = ${seed}
+        for k in 2..m { a[k] = a[k - 1] + 1 }
+        a[m]
+      }
+      let f = (n: integer) => do {
+        let sum = 0.0
+        for j in 1..n { sum = sum + step(${size}, j) }
+        sum
+      }`);
+      return { ce, ...compiled(ce, 'f') };
+    }
+
+    test('scratch for repeated scans respects length and late hooks', () => {
+      const { ce, result, run } = repeated('x');
+      expect(result.code).toContain('_scratch');
+      const serial = peekNextSerial(ce);
+      expect(run(3)).toBe(12);
+      expect(peekNextSerial(ce)).toBe(serial + 3);
+      expect(run(1)).toBe(1);
+      const made: Arr[] = [];
+      ce.arrayCreated = (a) => void made.push(a);
+      expect(run(3)).toBe(12);
+      expect(made.map((a) => a._read(3).re)).toEqual([3, 4, 5]);
+      ce.arrayCreated = undefined;
+      expect(run(3)).toBe(12);
+      const growing = repeated('x', 'j');
+      expect(growing.result.code).toContain('_scratch');
+      expect(growing.run(3)).toBe(9);
+      ce.arrayAllocation = () => false;
+      expect(() => run(3)).toThrow(/array-allocation-refused/);
+      ce.arrayAllocation = undefined;
+      expect(run(3)).toBe(12);
+    });
+
+    test('a reentrant call has its own scratch', () => {
+      const { ce } = engine('');
+      let enter: (() => void) | undefined;
+      ce.declare('visit', {
+        signature: '(integer) -> nothing',
+        evaluate: () => {
+          enter?.();
+          return ce.symbol('Nothing');
+        },
+      });
+      executeEpsil(ce, `function step(m: integer, x: real) -> real {
+        let a = arrayFrom(repeat(0.0, m), "real")
+        a[1] = x
+        for k in 2..m { a[k] = a[k - 1] + 1 }
+        visit(m)
+        a[m]
+      }
+      let f = (n: integer, offset: real) => do {
+        let sum = 0.0
+        for j in 1..n { sum = sum + step(n, offset + j) }
+        sum
+      }`);
+      const { result, run } = compiled(ce, 'f');
+      expect(result.code).toContain('_scratch');
+      let nested: unknown;
+      enter = () => {
+        enter = undefined;
+        nested = run(3, 10);
+      };
+      expect(run(3, 0)).toBe(12);
+      expect(nested).toBe(42);
+    });
+
+    test('scratch must not supply an unwritten cell to the seed', () => {
+      const { result, run } = repeated('a[m] + x');
+      expect(result.code).toContain('_prev_boxed');
+      expect(result.code).not.toContain('_scratch');
+      expect(run(3)).toBe(12);
+    });
+
     test('a seed that reads an unwritten cell needs the zero fill', () => {
       const { ce } = engine(`let f = (n: integer) => do {
         let a = arrayFrom(repeat(0.0, n), "real")

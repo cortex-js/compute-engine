@@ -49,6 +49,7 @@ export type Lane =
   | 'array'
   | 'object'
   // Boxed collections held only between a field read and its consumer.
+  | 'stringList'
   | 'characterList'
   | 'integerDictionary'
   // Immutable values that the program moves without inspecting their
@@ -820,6 +821,25 @@ export function regionsOf(i: Instr): Region[] {
   if (i.k === 'if') return [i.then, i.else];
   if (i.k === 'loop') return [i.body];
   return i.k === 'region' ? i.regions : [];
+}
+
+/** SSA reads at one instruction for code motion. In addition to its
+ *  operands, keep the lengths its results name and the values its child
+ *  regions yield (even an empty arm can return a capture). The caller
+ *  visits child instructions separately. Only argsOf gives call positions
+ *  or the ordered operands of a recipe. */
+export function motionInputs(p: Program, i: Instr): readonly V[] {
+  const args = argsOf(i);
+  if ('out' in i && p.types[i.out].shape.length === 0) return args;
+  let inputs: V[] | undefined;
+  for (const out of outsOf(i)) {
+    const type = p.types[out];
+    if (type.shape.length)
+      for (const v of lengthValues(type)) (inputs ??= args.slice()).push(v);
+  }
+  for (const r of regionsOf(i))
+    for (const v of r.yields) (inputs ??= args.slice()).push(v);
+  return inputs ?? args;
 }
 
 /** Replace each value that `i` reads directly with `f(value)`. */
@@ -2101,4 +2121,46 @@ export function scanOutput(
     }
   }
   return undefined;
+}
+
+/** Private buffers of a function called directly in a serial loop.
+ *  Each top-level fill runs at most once per call. Its scan must finish
+ *  before any read other than the preceding cell in that scan. */
+export function scanScratch(
+  p: Program,
+  index: UseIndex,
+  sites: ReadonlySet<number>
+): Map<string, V[]> {
+  const repeated = new Set<string>();
+  for (const f of p.functions)
+    for (const i of f.body.body)
+      if (i.k === 'loop' && !i.parallel && !i.window)
+        for (const call of i.body.body)
+          if (call.k === 'call') repeated.add(call.fn);
+
+  const slots = new Map<string, V[]>();
+  for (const f of p.functions) {
+    if (!f.source || !repeated.has(f.name)) continue;
+    const output = scanOutput(f, index, sites)?.array;
+    const fills = new Set<V>();
+    // Count all reads through the end of the scan, including reads
+    // in nested regions. Later reads see only this call's stores.
+    const soleRead = new Map<V, V | null>();
+    const buffers: V[] = [];
+    const reads = (i: Instr) => {
+      if (i.k === 'op' && i.op === 'arr.get')
+        soleRead.set(i.args[0], soleRead.has(i.args[0]) ? null : i.out);
+      for (const r of regionsOf(i)) r.body.forEach(reads);
+    };
+    for (const i of f.body.body) {
+      if (i.k === 'op' && i.op === 'arr.from.fill') fills.add(i.out);
+      reads(i);
+      if (i.k !== 'loop') continue;
+      for (const { array, read } of cellRecurrences(i, f.body, index, sites))
+        if (fills.has(array) && array !== output && soleRead.get(array) === read)
+          buffers.push(array);
+    }
+    if (buffers.length) slots.set(f.name, buffers);
+  }
+  return slots;
 }

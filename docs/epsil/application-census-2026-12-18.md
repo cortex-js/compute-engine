@@ -1253,3 +1253,87 @@ four gains, typed proofs, flags, whole-program results and edge
 counts above held. There are now 205 diagnostic suffixes, 40 shared
 across programs. A potentially out-of-range index also accounts for
 nine calls across six programs.
+
+## Updating collections on live objects, December 19
+
+The paired run at `688def762` used one box lock, three children,
+Node 26.13.0, default precision and no timing passes. Both sides ran
+the same 26 application files. We used the previous substitutions
+and selected call 1 for `fourierCoefficients` and `murmur3` because
+their historical ordinals were no longer reached. Both runs matched
+682 historical pins. All 789 rows agreed across the pair on ordinal,
+argument hash, signature and callees. Only the invocation count of
+chemistry's `channel` varied (1,900 to 1,926).
+
+| 733 calls after excluding check helpers | Baseline | Candidate |
+| --- | ---: | ---: |
+| Closed compilations | 297 | 299 |
+| Closed declines | 436 | 434 |
+| Ordinary matches | 237 | 237 |
+| Live object replays | 35 | 37 |
+| Typed compilations | 120 | 120 |
+
+Both automatic execution and the interpreter passed 1,595 checks on
+each side. All 26 whole programs still declined. The same seven flags,
+two stateful calls and 16 other uncompared calls remain.
+
+### Evidence for the two gains
+
+The ordinary comparison skips live objects. We saved their fields and
+numeric array cells at call entry and replayed each call on fresh
+copies. The interpreter reproduced the original final state. Both
+folding modes matched its return and state without fallback or free
+symbols. We compared numeric cells at target precision with the
+benchmark tolerance. Comparing MathJSON literally also flagged
+`heapPush`, `stepSection` and `pidStep` on both sides. After numeric
+conversion only the last differed, by about 1e-16.
+
+- The first `set` in data structures put key 1 in slot 2 of an empty
+  two-entry cache. It returned `Nothing` (JavaScript `NaN`). A separate
+  eight-entry cache replay checked all fields and recency against the
+  interpreter and checked results and order against an independent
+  map after each of 47 writes and 103 reads (46 hits and 57 misses).
+- Monkey's `fail` appended “no prefix parse function for = found” to
+  the existing error and returned a tagged `badNode` with that message.
+  The five tokens and position 2 stayed unchanged.
+
+Neither typed signature proves a live object at entry. The first
+inputs are `LRUCache` and `Parser`. Both still decline. During review,
+an empty key and a character selected by `s[1] ?? ""` exposed invalid
+updates. An invalid dictionary copy now throws before the store.
+The compiler requires a proven string for the key or appended message
+because a character shares its JavaScript representation.
+
+### Joint opportunities
+
+The 210 direct edges connect 153 callers to 129 callees, leaving 281
+declines without a declining callee. Across all invocations 251 edges
+fell to 250 (159 callers, 152 callees, 275 leaves). Of 205 diagnostic
+suffixes, 40 span programs. Four groups have nine calls each.
+
+| First diagnostic | Programs | Calls without a declining callee across all invocations |
+| --- | ---: | ---: |
+| String conversion | 5 | 7 |
+| Possibly out-of-range index | 6 | 4 |
+| Incompatible branches | 7 | 6 |
+| Loop writing a list with statically known elements | 5 | 8 |
+
+Two conversion leaves, `fixed2` and `money`, both format
+`floor(cents / 100)` and the remainder. The loop group includes
+`parseFasta` and `findOrfs`, which append records to initially empty
+lists. No first diagnostic names a list of declared records or an
+unsupported boxed value. The six function-value declines in five
+programs are all leaves. They include two scalers that return closures.
+
+Of the ten object stores, eight remain in three programs. The trie
+needs boolean and integer lists. Monkey needs symbols, objects, scopes
+and frames. Supporting the failure string alone would still leave the
+stack write in `push` and both callers that reach it. The counter in
+`adaptiveSimpson` is numeric, but its captured receiver lacks the
+object layout inside the closure.
+
+`simpleGraph` remains outside the ordinary comparison. In both folding
+modes its closed result agreed with the interpreter's tagged record
+and the source pairs for the karate and Petersen graphs, including
+all 78 and 15 edges respectively, their order and unit weights.
+The typed `pairs: list` still leaves the element shape unknown.

@@ -54,3 +54,31 @@ export function copyProbe(kind, text) {
         '(+' + array + '._cells[' + k + '])');
     });
 }
+
+// Give each diagnostic the same wrapper around the production maker.
+// In check mode poison reused cells and count distinct buffers per call.
+export function scratchProbe(kind, sys) {
+  const seen = new Set();
+  let fills = 0;
+  const make = sys.arrays.make.map(original => (x, n, output, slot) => {
+    if (!slot) return original(x, n, output);
+    if (kind === 'fresh') slot = undefined;
+    else if (kind === 'zero') slot.cells?.fill(0);
+    else if (kind === 'poison') {
+      if ((fills < 2) !== (slot.cells === undefined))
+        throw Error('Expected fresh slots only on the first step');
+      slot.cells?.fill(NaN);
+    }
+    const a = original(x, n, output, slot);
+    if (kind === 'poison') {
+      seen.add(a._cells);
+      if (++fills === 20) {
+        if (seen.size !== 2) throw Error('Expected two work buffers');
+        seen.clear();
+        fills = 0;
+      }
+    }
+    return a;
+  });
+  return Object.create(sys, { arrays: { value: { ...sys.arrays, make } } });
+}

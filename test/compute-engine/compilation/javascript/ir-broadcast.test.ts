@@ -568,6 +568,21 @@ describe('frameInputs on JavaScript batches', () => {
     expect(out).toEqual(xs.map(x => x + sin(0.25)));
   });
 
+  test('a prepared value used only as a nested arm result remains live', () => {
+    const column = new Float64Array([-1.5, 0, 0.25, 0.5, 2]);
+    const expr = ['If', ['Greater', 'x', 0],
+      ['If', ['Less', 'x', 1], ['Sin', 't'], 'x'], 0];
+    const plain = ir(expr);
+    const prepared = ir(expr, { frameInputs: ['t'] });
+    for (const t of [-0, 0.5]) {
+      const expected = new Float64Array([0, 0, sin(t), sin(t), 2]);
+      const check = (r: JsResult) =>
+        expect(r.broadcast!({ x: column, t })).toEqual(expected);
+      expect(countSin(() => check(plain))).toBe(2);
+      expect(countSin(() => check(prepared))).toBe(1);
+    }
+  });
+
   test('a reduction keeps its order and tabulates only the index and frame terms', () => {
     const sum = ['Sum', ['Multiply', ['Sin', ['Multiply', 't', 'k']],
       ['Cos', ['Multiply', 'k', 'x']]], ['Limits', 'k', 1, 300]];

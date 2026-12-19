@@ -70,8 +70,10 @@ describe('IR slice: GLSL text', () => {
       'isundef', 'present.int', 'present', 'cpresent', 'present.bool', 'count.int', 'tuple.int',
       'obj.new', 'obj.ref', 'obj.array', 'obj.integer', 'obj.real', 'obj.store', 'obj.store.real',
       'obj.store.array',
+      'obj.stringList', 'strings.append', 'obj.store.stringList',
       'obj.characterList', 'chars.length', 'chars.at', 'chars.join',
       'obj.integerDictionary', 'dict.integer',
+      'dict.replace', 'dict.delete', 'obj.store.integerDictionary',
       'lookup.integer', 'lookup.real', 'lookup.string',
       // The length of a list that the pass `forward` does not build (CE-1806).
       'listlen',
@@ -90,7 +92,7 @@ describe('IR slice: GLSL text', () => {
       'rows.count', 'rows.len', 'rows.get', 'rows.get.int', 'rows.get.pair',
       // The length of the rows of a matrix input, and the run-time checks
       // of two lengths of the matrix operators.
-      'rows.width', 'rows.agree', 'rows.square',
+      'span.count', 'rows.width', 'rows.agree', 'rows.square',
       // A matrix input of the entry, a list of rank 2, read as its rows.
       'rows.of',
       // A positional list of numeric rows read from a record (CE-3248).

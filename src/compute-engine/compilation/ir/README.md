@@ -568,11 +568,22 @@ non-finite value. Only `number` accepts it.
 
 The direct argument layout lists just the supported fields of the pinned
 declaration. A field omitted here declines at a read or write. For a
-`dictionary<integer>`, only a direct lookup is allowed. The effectful
-`obj.integerDictionary` reads the boxed dictionary before evaluating the key.
-The `integerDictionary` lane stays inside this operation and `dict.integer`,
-which returns an integer or `NaN` for an absent key. This producer proves the
+`dictionary<integer>`, the effectful `obj.integerDictionary` reads the
+boxed dictionary before evaluating the key. A lookup (`dict.integer`)
+returns an integer or `NaN` for an absent key. This producer proves the
 absence representation even when the inferred type of the lookup is `number`.
+
+For a statement assigning a copy to an integer dictionary field,
+`dict.replace` and `dict.delete` use the same copy functions as the
+interpreter. The effectful `obj.store.integerDictionary` publishes the
+result only after the copy succeeds. The boxed value stays private
+to these operations. A key expression can change the object without
+changing the dictionary that supplies the copy.
+
+For a `list<string>` field, the effectful `obj.stringList` captures the
+source before evaluation of the singleton suffix. `strings.append` uses
+the interpreter's list snapshot operation and keeps a lazy join when the
+snapshot exceeds its budget. Only `obj.store.stringList` publishes it.
 
 For a direct argument's `list<character>` field, `obj.characterList` reads the
 current boxed list before the index expression. Only `chars.length`, `chars.at`
@@ -2751,7 +2762,9 @@ the mask and the arm (`If(3 < L, K)` is `[1, 2]` at `L = [5, 5, 5]`,
 list of numbers or a list of points has, where the condition is false, the list
 of NaN (of points of NaN) of the length of the arm; a length made in the arm
 (`If(0 < x, Range(1, Floor(x)))`) is not visible in the other arm, and declines.
-The length of an input list is not made in the arm, also where a user function
+For a broadcast such as `If(c, L + K)`, `uncheckedLength()` recovers the
+input length for the false arm. The check that the lengths agree stays in
+the true arm. The length of an input list is also available when a user function
 first reads the input in the arm: it is then a parameter of the body
 (`capture()`, `Lowering.inputLengths`; CE-3032). The interpreter's value there
 is `Missing`, which `IsMissing`, `Coalesce`, `AssertPresent`, `Length` and
@@ -3646,6 +3659,17 @@ slices release it before yielding, including when the pool declines and the
 caller finishes the remaining cells. No preparation code or values are added to
 the public stored result.
 
+Local motion and frame preparation share `motionInputs()` in `ir.ts`.
+It reports operands (including loop bounds, initial values and worker
+windows), the lengths named by result shapes and the yields of immediate
+child regions. A region can yield an outer value without an instruction
+that reads it. Local motion checks these inputs throughout the candidate
+subtree against definitions that must remain in the body. Frame preparation
+walks backwards, marking inputs only after replacing a live recipe by a
+slot read, so the original operands of that recipe need no residual
+definition. Only explicit arguments participate in ordered recipe identity
+and call-site matching. A scalar compile builds no frame graph.
+
 `frame.ts` analyzes the optimized Program after folding, bounded inlining, CSE
 and local loop motion. Each scalar recipe has a mask for sample, frame and
 individual loop indices. Unknown means immovable. Caller-first intersection
@@ -4468,7 +4492,15 @@ a sort key, 2 for a comparator of `Sort`), or more whose parameters after the
 canonical form completes with the defaults, when that call resolves to the same
 definition (`operatorLiteral()`); of another arity, at the root, as the combiner
 of a `Reduce`, a shadowed name and a `chain` row (`Less`) decline as before.
-`Pipe(x, f)` is the call that the interpreter evaluates (`pipeStep()` of
+For a literal tuple or dictionary of supported list functions,
+`pipeBranches()` lowers the topic once. Each branch reads the same list
+value through the ordinary reductions and accessors. The `fuseLoops`
+pass can then combine reductions. For example, in
+`xs[_ > 0] |> (min, mean, max)`, the extrema share a test for an empty
+list. When only the results need that test, `filters` moves it after the
+loop that counts the elements kept. The loop needs no filtered list.
+
+For a single function, `Pipe(x, f)` is the call that the interpreter evaluates (`pipeStep()` of
 `library/core.ts`), lowered in its place: of a canonical function literal of one
 parameter (also Epsil's shorthand `x |> _ + 1`) or of a name (`x |> Sin`, a user
 function), the call that the static types select (`pipeFunctionCall()`):
@@ -5804,11 +5836,25 @@ account for the other two. No other read can see an unwritten cell. Both
 assignments must have unused results, so the printer can apply the same numeric
 conversion as a real cell at each store.
 
-JavaScript passes a third argument to the maker at that allocation only. The
+JavaScript passes `true` as the third maker argument for direct output. The
 private path allocates a fresh ordinary array of the required length, fills it
 with the scan and returns it directly. A hook or budget selects the boxed path,
 which still copies the cells and charges the copy ticks. The IR retains the full
 copy for that path.
+
+`scanScratch()` recognizes private real work arrays in a named function
+called directly by a serial loop. A top-level fill and a complete scan
+must run in the same function. Through the end of the scan the only read
+of the array may be the preceding cell, even in nested regions. Later
+reads therefore see the current call's stores. A direct result list is
+never a work array.
+
+The JavaScript caller reserves a slot per eligible fill at each repeated
+call site before the loop. A reentrant call gets its own slots. The maker
+receives a slot as its fourth argument and can reuse its typed storage
+when the length matches. Every logical construction still checks for
+hooks and budgets and keeps its serial and object tracking. A call without
+slots allocates normally.
 
 A local `ArrayFrom` with the literal type `"integer"` and an integer list or
 repeated integer uses expression cells. The effectful operations `arr.get.boxed`
