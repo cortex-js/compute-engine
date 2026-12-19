@@ -1493,7 +1493,10 @@ function bytesPerCell(t: Type): number {
 
 /** The error of an allocation that the host refused, or that JavaScript
  * could not make. */
-export function arrayAllocationRefused(ce: ComputeEngine, count: number): Expression {
+export function arrayAllocationRefused(
+  ce: ComputeEngine,
+  count: number
+): Expression {
   return ce.error([
     'array-allocation-refused',
     `the storage of an array of ${count} cells could not be allocated`,

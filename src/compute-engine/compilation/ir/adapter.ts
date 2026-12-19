@@ -916,6 +916,7 @@ function compileIr(
   const asyncSpec: BroadcastAsyncSpec = {
     kind: 'javascript',
     stored: result,
+    frame,
     lists: shared as string[],
     booleans: plan.booleans as string[],
     shippable,
@@ -929,7 +930,9 @@ function compileIr(
           opts,
           out,
           cells,
-          result.broadcastOutputs
+          result.broadcastOutputs,
+          undefined,
+          frame
         )
       ),
     workers: () => engine.workers,

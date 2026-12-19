@@ -1844,7 +1844,9 @@ function forwardViews(
       const x = def.get(v);
       if (
         x?.k === 'op' &&
-        ['rows.agree', 'add.int', 'sub.int', 'max.int', 'listlen'].includes(x.op)
+        ['rows.agree', 'add.int', 'sub.int', 'max.int', 'listlen'].includes(
+          x.op
+        )
       )
         for (const a of x.args) pending.add(a);
     }
@@ -1875,8 +1877,11 @@ function forwardViews(
       const { i } = read;
       const path = between(read, site);
       if (
-        path.length !== 1 || path[0] !== consumer ||
-        i.k !== 'op' || i.op !== 'elem' || i.args[0] !== list
+        path.length !== 1 ||
+        path[0] !== consumer ||
+        i.k !== 'op' ||
+        i.op !== 'elem' ||
+        i.args[0] !== list
       )
         break;
       const at = i.args[1];
@@ -1886,8 +1891,12 @@ function forwardViews(
         const start = def.get(j.args[0]);
         if (
           constants.get(j.args[0]) !== 0 &&
-          !(start?.k === 'op' && start.op === 'sub.int' &&
-            start.args[0] === length && usesLength(consumer.args[0], start.args[1]))
+          !(
+            start?.k === 'op' &&
+            start.op === 'sub.int' &&
+            start.args[0] === length &&
+            usesLength(consumer.args[0], start.args[1])
+          )
         )
           break;
       }
@@ -1896,14 +1905,17 @@ function forwardViews(
     if (positions.length !== reads.length) continue;
     const region = site.region.body;
     if (
-      region.slice(region.indexOf(call) + 1, region.indexOf(consumer))
+      region
+        .slice(region.indexOf(call) + 1, region.indexOf(consumer))
         .some((x) => !fx.crossable(x))
     )
       continue;
     const g = helpers.get(call.fn)!;
     const build = g.body.at(-1);
     if (
-      !build || !forwardable(total, build) || build.outs[0] !== g.yields[0] ||
+      !build ||
+      !forwardable(total, build) ||
+      build.outs[0] !== g.yields[0] ||
       !sameLane(p, list, build.outs[0]) ||
       g.params.some(
         (a, j) => p.types[a].shape.length > 0 && !sameLane(p, a, call.args[j])
@@ -1916,18 +1928,27 @@ function forwardViews(
     const cost = prefix.length + size(body) * reads.length;
     if (
       cost > Math.min(INLINE_SIZE, budget.left) ||
-      !result || !(result.k === 'if' || (result.k === 'op' && result.op === 'elem')) ||
-      outsOf(result)[0] !== body.yields[0] || !sameLane(p, list, body.yields[0]) ||
-      !prefix.every((x) =>
-        simple(x) && x.k !== 'if' && !(x.k === 'op' && x.op === 'elem') &&
-        fx.speculatable(x)
+      !result ||
+      !(result.k === 'if' || (result.k === 'op' && result.op === 'elem')) ||
+      outsOf(result)[0] !== body.yields[0] ||
+      !sameLane(p, list, body.yields[0]) ||
+      !prefix.every(
+        (x) =>
+          simple(x) &&
+          x.k !== 'if' &&
+          !(x.k === 'op' && x.op === 'elem') &&
+          fx.speculatable(x)
       ) ||
       body.body.some((x) => some(x, (y) => !simple(y)))
     )
       continue;
     budget.left -= cost;
     const bindings = new Map(g.params.map((a, j) => [a, call.args[j]]));
-    const setup = copyFlat(p, { params: [], body: prefix, yields: build.args }, bindings);
+    const setup = copyFlat(
+      p,
+      { params: [], body: prefix, yields: build.args },
+      bindings
+    );
     setup.body.push({ k: 'op', op: 'listlen', out: length, args: [setup.y] });
     replacements.set(call, { body: setup.body });
     for (const { read, at } of positions) {
@@ -2833,7 +2854,8 @@ const matrixRows: Pass = (p) => {
       const d = def.get(w.v);
       if (
         w.v === g.regions[0].params[0] ||
-        (d !== undefined && g.regions[0].body.some((x) => some(x, (y) => y === d)))
+        (d !== undefined &&
+          g.regions[0].body.some((x) => some(x, (y) => y === d)))
       )
         continue;
     }

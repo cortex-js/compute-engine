@@ -421,13 +421,14 @@ export interface CompilationOptions {
   constantFold?: boolean;
 
   /**
-   * Hint for synchronous JavaScript `broadcast()`. These numeric inputs
-   * are normally fixed across a batch. Each call checks the layout and
+   * Hint for JavaScript `broadcast()` and `broadcastAsync()`. These
+   * numeric inputs are normally fixed across a batch. Each synchronous
+   * batch or async chunk (including on a worker) checks the layout and
    * refreshes reusable calculations. A column or index in their place
    * takes the ordinary path. Use `[]` for index-only reduction tables.
    * Names outside the compiled parameters, including names read only
    * through `vars`, are ignored. No effect on scalar calls, stored code,
-   * other targets or workers.
+   * or other targets.
    */
   frameInputs?: readonly string[];
 

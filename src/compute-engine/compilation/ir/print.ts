@@ -638,7 +638,8 @@ export function printProgram(
         const carried = i.op === 'arr.get' && previous.get(i.out);
         if (carried)
           return syntax.cells!.read(
-            carried, spell(i.op, (k) => use(i.args[k]), i)
+            carried,
+            spell(i.op, (k) => use(i.args[k]), i)
           );
         // In a reversed list the same one-based read counts from the
         // opposite end. Zero and out-of-range indices still miss.

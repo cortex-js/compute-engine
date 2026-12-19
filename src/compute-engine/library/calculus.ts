@@ -466,8 +466,7 @@ function apartFromCallees(
 ): NonNullable<EvaluateHandlerOptions['inherited']> {
   return (ops, options) => {
     const { engine: ce, expression, numericApproximation } = options;
-    const renamed =
-      expression && renamedApartFromCallees(ce, expression, ops);
+    const renamed = expression && renamedApartFromCallees(ce, expression, ops);
     if (!expression || !renamed) return evaluate(ops, options);
     const value = renamed.evaluate({ numericApproximation });
     const written = [...(pointVariableNames(expression) ?? [])];

@@ -1193,7 +1193,8 @@ export function runtimeOf(
                   if (
                     typeof x === 'number' &&
                     !Number.isFinite(x) &&
-                    objectLayoutOfType(pinned.type)?.elements[field] !== 'number'
+                    objectLayoutOfType(pinned.type)?.elements[field] !==
+                      'number'
                   )
                     throw new TypeError('Expected a finite real.');
                   slots.set(field, typeof x === 'number' ? ce.number(x) : x);
@@ -1693,8 +1694,7 @@ function arrayMaker(
               Array.from(x as ArrayLike<number>, (y) => ce.number(y))
             );
     const r = evaluateArrayFrom(ce, source, type, staticType);
-    if (r === undefined || !isMutableArray(r))
-      throw arrayConstructionError(r);
+    if (r === undefined || !isMutableArray(r)) throw arrayConstructionError(r);
     return r;
   };
 }
@@ -2300,7 +2300,9 @@ export function printJavaScript(
   // Not under an `entry` wrapper (the bigint mode): a value computed once
   // is outside its catch of a pole.
   const once = onceLists(p, rows, syntax.entry === undefined);
-  const privateFills = p.arrays?.makers.length ? privateZeroFills(p) : undefined;
+  const privateFills = p.arrays?.makers.length
+    ? privateZeroFills(p)
+    : undefined;
   if (privateFills?.size)
     syntax = {
       ...syntax,

@@ -1918,8 +1918,12 @@ export function cellRecurrences(
   sites: ReadonlySet<number>
 ): { array: V; read: V; seed: V; store: V }[] {
   if (
-    !sites.size || loop.parallel || loop.window || loop.init.length ||
-    !loop.passes || loop.body.body.some((x) => regionsOf(x).length)
+    !sites.size ||
+    loop.parallel ||
+    loop.window ||
+    loop.init.length ||
+    !loop.passes ||
+    loop.body.body.some((x) => regionsOf(x).length)
   )
     return [];
   const literal = (v: V) => {
@@ -1944,8 +1948,10 @@ export function cellRecurrences(
   } else {
     const last = args(start, 'add.int');
     if (
-      literal(step) !== -1 || literal(end) !== 1 ||
-      !last || literal(last[1]) !== -1
+      literal(step) !== -1 ||
+      literal(end) !== 1 ||
+      !last ||
+      literal(last[1]) !== -1
     )
       return [];
     n = last[0];
@@ -1981,7 +1987,10 @@ export function cellRecurrences(
     const at = args(store.args[1], 'add.int');
     const prev = args(x.args[1], 'add.int');
     if (
-      !at || at[0] !== start || !prev || prev[0] !== store.args[1] ||
+      !at ||
+      at[0] !== start ||
+      !prev ||
+      prev[0] !== store.args[1] ||
       literal(prev[1]) !== (forward ? -1 : 1)
     )
       continue;

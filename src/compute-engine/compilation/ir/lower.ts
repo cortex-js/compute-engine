@@ -1787,7 +1787,9 @@ function lowerOnce(
       return {
         ...leaf(new Set(parts.flatMap((t) => [...t.names])), false),
         writes: new Set(parts.flatMap((t) => [...t.writes])),
-        indexedWrites: new Set(parts.flatMap((t) => [...(t.indexedWrites ?? [])])),
+        indexedWrites: new Set(
+          parts.flatMap((t) => [...(t.indexedWrites ?? [])])
+        ),
         loop: parts.some((t) => t.loop),
         localCall: parts.some((t) => t.localCall),
       };
@@ -1860,7 +1862,9 @@ function lowerOnce(
       info.size = Math.min(CLOSED_SIZE + 1, info.size + t.size);
       t.names.forEach((n) => info.names.add(n));
       t.writes.forEach((n) => info.writes.add(n));
-      t.indexedWrites?.forEach((n) => (info.indexedWrites ??= new Set()).add(n));
+      t.indexedWrites?.forEach((n) =>
+        (info.indexedWrites ??= new Set()).add(n)
+      );
     }
     if (h === 'Block')
       for (const op of e.ops)
@@ -4798,7 +4802,8 @@ function lowerOnce(
   // its own (`compile-deep-nesting.test.ts`).
   const lengthCall = (e: Fn): V => {
     const xs = e.nops === 1 ? objects.characters(e.op1) : undefined;
-    if (xs !== undefined) return b.op('chars.length', [xs], scalarType('integer'));
+    if (xs !== undefined)
+      return b.op('chars.length', [xs], scalarType('integer'));
     // The count of the cells of an array.
     const array = e.nops === 1 ? arrayBase(e.ops[0]) : undefined;
     if (array !== undefined) return arrays.length(e, array);
@@ -9077,7 +9082,9 @@ function lowerOnce(
     )
       return false;
     const body = literal.op1;
-    const bindings = new Set(literal.ops.slice(1).map((p) => p.valueDefinition!));
+    const bindings = new Set(
+      literal.ops.slice(1).map((p) => p.valueDefinition!)
+    );
     // A declaration writes its own local. Check the initializer before
     // admitting that binding, and never treat the target as a read.
     const allowed = (expr: Expression) =>

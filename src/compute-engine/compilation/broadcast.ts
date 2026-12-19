@@ -420,7 +420,7 @@ function isBooleanColumn(
  * of an interval batch must be a plain array, not a `Float64Array`, which
  * an interval batch reads as `lo, hi` pairs (see "Shared inputs" above).
  */
-function readShape(
+export function readShape(
   inputs: BroadcastInputs,
   options: BroadcastOptions | undefined,
   perCell: 1 | 2,
@@ -585,13 +585,100 @@ function numberOf(r: unknown): number {
   return NaN;
 }
 
-/** A synchronous specialization owns one reusable table. Nested calls
- * during evaluation or preparation must use the ordinary scalar body. */
+/** The private worker load message carries code, never a live table. */
+export interface FrameSource {
+  source: string;
+  size: number;
+  fixed: readonly string[];
+}
+
+type FrameKernel = {
+  refresh: (params: Record<string, number>) => void;
+  call: (vars: Record<string, unknown>) => unknown;
+};
+
+/** A slice runs synchronously. No ownership survives an async yield. */
 export interface BroadcastFrame {
   busy: boolean;
-  prepare(
+  source(shape: BroadcastShape): FrameSource | undefined;
+  prepare(shape: BroadcastShape): FrameKernel['call'] | undefined;
+}
+
+/** Compile the optional second body once per thread. The worker uses the
+ * same scalar checks and refresh as the caller, on its own slice inputs. */
+export function makeBroadcastFrame(
+  fixed: readonly string[],
+  emit: () => FrameSource | undefined,
+  runtime: () => unknown
+): BroadcastFrame {
+  let program: FrameSource | undefined;
+  let emitted = false;
+  let kernel: FrameKernel | undefined;
+  let attempted = false;
+  function source(): FrameSource | undefined {
+    if (!emitted) {
+      try {
+        program = emit();
+      } catch (e) {
+        // Cloning or walking the IR may hit a host limit. Preserve
+        // cancellations and verifier errors.
+        if (
+          !(e instanceof Error && e.name === 'DataCloneError') &&
+          !(e instanceof RangeError && /call stack/.test(e.message))
+        )
+          throw e;
+      }
+      emitted = true;
+    }
+    return program;
+  }
+  function parameters(
     shape: BroadcastShape
-  ): ((vars: Record<string, unknown>) => unknown) | undefined;
+  ): Record<string, number> | undefined {
+    if (shape.shared.length || (emitted && !program)) return undefined;
+    const params: Record<string, number> = Object.create(null);
+    for (const name of fixed) {
+      const k = shape.names.indexOf(name);
+      const value = shape.scalars[k];
+      if (
+        k < 0 ||
+        shape.arrays[k] ||
+        shape.indexes[k] ||
+        typeof value !== 'number'
+      )
+        return undefined;
+      params[name] = value;
+    }
+    return params;
+  }
+  return {
+    busy: false,
+    source: (shape) => parameters(shape) && source(),
+    prepare(shape) {
+      if (attempted && !kernel) return undefined;
+      const params = parameters(shape);
+      if (!params) return undefined;
+      if (!attempted) {
+        const program = source();
+        if (program) {
+          try {
+            const make = new Function('_SYS', '_frame', program.source);
+            const table = new Float64Array(program.size);
+            kernel = make(runtime(), table) as FrameKernel;
+          } catch (e) {
+            if (
+              !(e instanceof EvalError) &&
+              !(e instanceof RangeError && /call stack/.test(e.message))
+            )
+              throw e;
+          }
+        }
+        attempted = true;
+      }
+      kernel?.refresh(params);
+      return kernel?.call;
+    },
+  };
 }
 
 export type GridLoop = (
@@ -740,24 +827,6 @@ const DEADLINE_CHECK_EVERY = 1024;
 const STOP_CHECK_EVERY = 64;
 
 /**
- * Validate `inputs` and return the cell count of the batch, without
- * evaluating anything. `perCell` is 1 for `javascript`, 2 for `interval-js`.
- * `lists` is the `lists` of a `javascript` entry plan: those variables are
- * shared inputs, which do not count. `validated` collects the boolean
- * columns it scanned, for the slices of the same batch.
- */
-export function broadcastCellCount(
-  inputs: BroadcastInputs,
-  options: BroadcastOptions | undefined,
-  perCell: 1 | 2,
-  lists?: readonly string[],
-  booleans?: readonly string[],
-  validated?: WeakMap<object, number>
-): number {
-  return readShape(inputs, options, perCell, lists, booleans, validated).count;
-}
-
-/**
  * The slice form of `broadcastNumbers`: evaluate the cells `[from, to)` of
  * the batch `inputs` describe and write them at the START of `out` (cell
  * `from` at index 0, `outputs` values per cell). Returns the number of cells
@@ -777,7 +846,8 @@ export function broadcastNumbersSlice(
   out: Float64Array,
   slice: BroadcastSlice,
   defaultOutputs?: number,
-  batch?: BroadcastBatchBody
+  batch?: BroadcastBatchBody,
+  frame?: BroadcastFrame
 ): number {
   const shape = readShape(
     inputs,
@@ -788,9 +858,19 @@ export function broadcastNumbersSlice(
     slice.validated
   );
   rescanBooleanSlice(shape, slice);
+  const owner =
+    frame && !frame.busy && slice.to - slice.from > 1 ? frame : undefined;
+  if (owner) {
+    if (
+      slice.stop?.() ||
+      (slice.deadline !== undefined && Date.now() > slice.deadline)
+    )
+      return 0;
+    owner.busy = true;
+  }
   try {
     return broadcastNumbersRange(
-      call,
+      owner?.prepare(shape) ?? call,
       entry,
       shape,
       out,
@@ -805,6 +885,8 @@ export function broadcastNumbersSlice(
   } catch (e) {
     if (e instanceof BatchTimeout) return e.done;
     throw e;
+  } finally {
+    if (owner) owner.busy = false;
   }
 }
 

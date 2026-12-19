@@ -8808,11 +8808,7 @@ function closeFormula(
         const value = isSymbol(op) ? valueOf(op) : undefined;
         return value !== undefined && freeNamesOf(value, false).size === 0;
       });
-    if (
-      computed ||
-      head === 'JacobianMatrix' ||
-      !requests.every(closedRequest)
-    )
+    if (computed || head === 'JacobianMatrix' || !requests.every(closedRequest))
       return 'captured';
     next = replaced(renamedPart(formula), freshVariables);
   }

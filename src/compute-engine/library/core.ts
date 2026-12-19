@@ -1,4 +1,7 @@
-import { activeQuotationOperands, PIPE_RULE_TYPE } from '../boxed-expression/quotation-operands.js';
+import {
+  activeQuotationOperands,
+  PIPE_RULE_TYPE,
+} from '../boxed-expression/quotation-operands.js';
 import {
   hasQuotationRequests,
   isFormulaHead,
@@ -1289,7 +1292,9 @@ function knownRuleStage(
     ? ce.lookupDefinition(stage.operator)
     : undefined;
   const signature =
-    binding && 'operator' in binding ? binding.operator.signature.type : undefined;
+    binding && 'operator' in binding
+      ? binding.operator.signature.type
+      : undefined;
   const arms = signatureArms(signature);
   if (arms && isFunction(stage) && implicitTopicArityFits(arms, stage.nops))
     return false;
@@ -1312,9 +1317,10 @@ function ruleStageCall(
   input: Expression,
   provider: Expression
 ): Expression {
-  const target = isSymbol(input) || isFunction(input, 'Pipe')
-    ? libraryFunction<Expression>(ce, 'Evaluate', [input])
-    : input;
+  const target =
+    isSymbol(input) || isFunction(input, 'Pipe')
+      ? libraryFunction<Expression>(ce, 'Evaluate', [input])
+      : input;
   return libraryFunction(ce, 'ReplaceAll', [target, provider]);
 }
 
@@ -9881,7 +9887,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           const input = pending
             ? await inContext(() =>
                 pending.evaluateAsync(
-                  awaitedOperandOptions(options, { numericApproximation: false })
+                  awaitedOperandOptions(options, {
+                    numericApproximation: false,
+                  })
                 )
               )
             : topic;

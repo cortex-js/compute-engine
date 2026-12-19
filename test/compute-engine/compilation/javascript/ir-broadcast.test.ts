@@ -328,6 +328,57 @@ describe('broadcastAsync() of the profile ir with a pool', () => {
     expect(Array.from(res.out)).toEqual(Array.from(r.broadcast!(inputs)));
   }, 30_000);
 
+  test('a worker refreshes once per task and rechecks columns (CE-3492)', async () => {
+    // Count in the actual worker. Output parity alone also passes if the
+    // worker ignores the optional preparation program on its load message.
+    const calls = new Int32Array(new SharedArrayBuffer(4));
+    const bootstrap = `
+      import { workerData } from 'node:worker_threads';
+      const sin = Math.sin;
+      Math.sin = x => { Atomics.add(workerData, 0, 1); return sin(x); };
+      await import(${JSON.stringify(WORKER_URL.href)});
+    `;
+    const loads: boolean[] = [];
+    const counted = createKernelPool({
+      size: 1,
+      create: () => {
+        const w = new Worker(new URL('data:text/javascript,' + encodeURIComponent(bootstrap)), {
+          execArgv: ['--import', 'tsx'],
+          workerData: calls,
+        });
+        return {
+          postMessage: (m: unknown, transfer?: ArrayBuffer[]) => {
+            const msg = m as { type: string; frame?: unknown };
+            if (msg.type === 'load') loads.push(!!msg.frame);
+            w.postMessage(m, transfer ?? []);
+          },
+          terminate: () => w.terminate(),
+          on: (event, handler) => w.on(event as 'message', handler),
+        };
+      },
+    });
+    const ce = makeEngine();
+    ce.workers = counted;
+    try {
+      const r = compile(box(['Add', 'x', ['Sin', 't']], ce), {
+        frameInputs: ['t'], fallback: false,
+      });
+      await counted.prewarm();
+      for (const t of [big, 0.25, big, 1.5]) {
+        const before = Atomics.load(calls, 0);
+        const result = await r.broadcastAsync!({ x: big, t }, { chunk: 25000 });
+        expect(result.route).toBe('pool');
+        expect(result.done).toBe(big.length);
+        expect(Atomics.load(calls, 0) - before).toBe(t === big ? big.length : 4);
+        expect(result.out).toEqual(big.map((x, i) =>
+          x + Math.sin(typeof t === 'number' ? t : t[i])));
+      }
+      expect(loads).toEqual([false, true]);
+    } finally {
+      counted.dispose();
+    }
+  }, 30000);
+
   test('a result with a draw stays on the calling thread', async () => {
     const r = compile(box(['Add', 'x', ['Random']], engine), {
       profile: 'ir',
@@ -431,7 +482,7 @@ test('a conditional grid does not speculate an unused axis expression', () => {
   }
 });
 
-describe('frameInputs on synchronous JavaScript batches', () => {
+describe('frameInputs on JavaScript batches', () => {
   const wave = ['Add', 'x', ['Sin', 't']];
   const sin = Math.sin;
   function countSin(run: () => void): number {
@@ -476,6 +527,33 @@ describe('frameInputs on synchronous JavaScript batches', () => {
           xs.map(x => sin(0.5) + x * k)
         );
       })).toBe(1);
+    }
+  });
+
+  test('overlapping inline calls refresh each slice after yielding (CE-3492)', async () => {
+    const r = ir(wave, { frameInputs: ['t'] });
+    let calls = 0;
+    try {
+      Math.sin = t => { calls++; return sin(t); };
+      const rows = await Promise.all([1, 2].map(t =>
+        r.broadcastAsync!({ x: xs, t }, { chunk: 2 })));
+      expect(calls).toBe(4);
+      for (const [i, row] of rows.entries()) {
+        expect(row.route).toBe('calling-thread');
+        expect(row.done).toBe(xs.length);
+        expect(row.out).toEqual(xs.map(x => x + sin(i + 1)));
+      }
+      const controller = new AbortController();
+      const pending = r.broadcastAsync!({ x: xs, t: 3 }, { signal: controller.signal });
+      controller.abort();
+      expect((await pending).done).toBe(0);
+      expect(calls).toBe(4);
+      expect((await r.broadcastAsync!({ x: xs, t: 4 },
+        { layout: 'grid', indexes: ['t'] })).out)
+        .toEqual(r.broadcast!({ x: xs, t: 4 }, { layout: 'grid', indexes: ['t'] }));
+      expect(calls).toBe(36);
+    } finally {
+      Math.sin = sin;
     }
   });
 

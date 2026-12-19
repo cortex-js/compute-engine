@@ -212,6 +212,7 @@ import {
   broadcastNumbers,
   broadcastNumbersSlice,
   type BroadcastBatchBody,
+  type BroadcastFrame,
   type BroadcastSlice,
 } from './broadcast.js';
 import type {
@@ -3761,38 +3762,7 @@ export function createSysRuntime(
       },
     },
     loadBroadcastSlice: {
-      value: (
-        stored: StoredJavaScript
-      ): ((
-        inputs: BroadcastInputs,
-        options: BroadcastOptions | undefined,
-        out: Float64Array,
-        slice: BroadcastSlice
-      ) => number) => {
-        const { fn, plan, digits, outputs, batch } = storedExpressionRunner(
-          sys,
-          stored
-        );
-        // One function for every slice (see `loadBroadcast`).
-        const call = (vars: Record<string, unknown>): unknown => fn(vars);
-        return (inputs, options, out, slice) => {
-          const previous = setReconstructionDigits(digits);
-          try {
-            return broadcastNumbersSlice(
-              call,
-              plan,
-              inputs,
-              options,
-              out,
-              slice,
-              outputs,
-              batch
-            );
-          } finally {
-            setReconstructionDigits(previous);
-          }
-        };
-      },
+      value: (stored: StoredJavaScript) => loadJavaScriptSlice(sys, stored),
     },
     loadBroadcastAsync: {
       value: (
@@ -4119,4 +4089,37 @@ export function twoStageRunner(
     `${hoisted}return function (${params.join(', ')}) { ${perCallCode} };`
   ) as (sys: SysHelpers) => (...args: unknown[]) => unknown;
   return stage(sys);
+}
+
+/** The worker can attach its own preparation table. Loading the public
+ * stored result alone always uses the ordinary scalar body. */
+export function loadJavaScriptSlice(
+  sys: SysHelpers,
+  stored: StoredJavaScript,
+  frame?: BroadcastFrame
+): ReturnType<JavaScriptRuntime['loadBroadcastSlice']> {
+  const { fn, plan, digits, outputs, batch } = storedExpressionRunner(
+    sys,
+    stored
+  );
+  // One function for every slice (see `loadBroadcast`).
+  const call = (vars: Record<string, unknown>): unknown => fn(vars);
+  return (inputs, options, out, slice) => {
+    const previous = setReconstructionDigits(digits);
+    try {
+      return broadcastNumbersSlice(
+        call,
+        plan,
+        inputs,
+        options,
+        out,
+        slice,
+        outputs,
+        batch,
+        frame
+      );
+    } finally {
+      setReconstructionDigits(previous);
+    }
+  };
 }

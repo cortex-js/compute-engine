@@ -1291,7 +1291,8 @@ export function listLowering(
         ? gridOf(l)
         : undefined;
     if (sole?.matrix !== undefined) return columns(e, r, sole.matrix);
-    const operand = (x: Expression) => boundedComprehension(x) ?? source(x, true);
+    const operand = (x: Expression) =>
+      boundedComprehension(x) ?? source(x, true);
     const items =
       sole !== undefined
         ? [sole.source]
@@ -2217,14 +2218,7 @@ export function listLowering(
       };
       const all = { length: total, at: (k: V) => k };
       const kept = over(e, all, '', (k) => at(k, keep), true, e);
-      const v = over(
-        e,
-        listSource(kept),
-        '',
-        (k) => at(k, element),
-        false,
-        e
-      );
+      const v = over(e, listSource(kept), '', (k) => at(k, element), false, e);
       if (b.changes() > before) decline(e, productEffect);
       return v;
     }

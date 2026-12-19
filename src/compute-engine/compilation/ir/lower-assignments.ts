@@ -856,9 +856,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         // The interpreter reads the list before the index, so a write to
         // it in the index is not seen by the read.
         if (x.nops === 2 && own(x.ops[0]))
-          return writesList(x.ops[1], name)
-            ? 'write'
-            : inPlace(x.ops[1], name);
+          return writesList(x.ops[1], name) ? 'write' : inPlace(x.ops[1], name);
         break;
       case 'AddTo':
       case 'Assign': {

@@ -424,7 +424,9 @@ type LibraryIndex = {
   common: string[];
 };
 
-const RULE_STAGE_TYPE = parseType('expression<Rule> | collection<expression<Rule>>');
+const RULE_STAGE_TYPE = parseType(
+  'expression<Rule> | collection<expression<Rule>>'
+);
 const LIBRARY_ENTRIES = new WeakMap<ComputeEngine, LibraryIndex>();
 
 /**
@@ -1239,24 +1241,23 @@ export function epsilCompletions(
   ]) {
     const ruleStage =
       piped && entry.kind === 'library-function' && entry.label === 'Rule';
-    const fit: Fit | undefined =
-      ruleStage
-        ? 'match'
-        : expectedType === undefined
-          ? undefined
-          : admitted === undefined
-            ? 'maybe'
-            : entry.arms !== undefined
-              ? fitOfFunction(
-                  ce,
-                  entry.arms.map(callableOf),
-                  entry.broadcastable === true,
-                  admitted,
-                  { union: entry.union === true, pipe, openArity }
-                )
-              : entry.type !== undefined
-                ? fitValue(ce, entry.type, admitted, { pipe, openArity })
-                : 'maybe';
+    const fit: Fit | undefined = ruleStage
+      ? 'match'
+      : expectedType === undefined
+        ? undefined
+        : admitted === undefined
+          ? 'maybe'
+          : entry.arms !== undefined
+            ? fitOfFunction(
+                ce,
+                entry.arms.map(callableOf),
+                entry.broadcastable === true,
+                admitted,
+                { union: entry.union === true, pipe, openArity }
+              )
+            : entry.type !== undefined
+              ? fitValue(ce, entry.type, admitted, { pipe, openArity })
+              : 'maybe';
     const library = entry.kind.startsWith('library-');
     const spelling = escapeSymbol(entry.label);
     items.push({

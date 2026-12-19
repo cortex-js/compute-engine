@@ -6,7 +6,11 @@ import type {
   Type,
   TypeReference,
 } from '../../../common/type/types.js';
-import type { Expression, ObjectInterface, StringInterface } from '../../global-types.js';
+import type {
+  Expression,
+  ObjectInterface,
+  StringInterface,
+} from '../../global-types.js';
 import { recordKey } from '../../scoped-registry.js';
 import { isFunction, isString } from '../../boxed-expression/type-guards.js';
 import { argsOf, entryOf, isSubLane, regionsOf, scalarType } from './ir.js';
@@ -48,9 +52,7 @@ function characterList(t: Type | undefined): boolean {
 
 function integerDictionary(t: Type | undefined): boolean {
   return (
-    typeof t === 'object' &&
-    t.kind === 'dictionary' &&
-    t.values === 'integer'
+    typeof t === 'object' && t.kind === 'dictionary' && t.values === 'integer'
   );
 }
 
@@ -179,11 +181,7 @@ export function objectLowering(
       field.lane === 'integerDictionary'
     )
       decline(e, `an unsupported object field \`${name}\``);
-    return b.op(
-      'obj.' + field.lane,
-      [v, b.constant(name, 'string')],
-      field
-    );
+    return b.op('obj.' + field.lane, [v, b.constant(name, 'string')], field);
   };
 
   // Keep the boxed list private. Reading a cell must not copy the list or
@@ -197,7 +195,8 @@ export function objectLowering(
       !isString(f.op2) ||
       !objectReference(f.op1.type.type) ||
       !characterList(f.op1.type.type.def.elements[f.op2.string])
-    ) return undefined;
+    )
+      return undefined;
     arrays.site(f);
     const v = cx.value(f.op1)!;
     const layout = type(v).object;
@@ -248,7 +247,8 @@ export function objectLowering(
       at.nops !== 2 ||
       !isFunction(at.op2, 'Range') ||
       !cx.isLibrary(at.op2)
-    ) return undefined;
+    )
+      return undefined;
     const xs = characters(at.op1);
     if (xs === undefined) return undefined;
     const indexes = cx.value(at.op2)!;
@@ -326,7 +326,9 @@ export function objectLowering(
           if (i.k === 'call') link(bodies.get(i.fn)!, i.outs);
           if (
             i.k !== 'op' ||
-            (i.op !== 'text.eq' && i.op !== 'text.ne' && i.op !== 'text.isundef')
+            (i.op !== 'text.eq' &&
+              i.op !== 'text.ne' &&
+              i.op !== 'text.isundef')
           )
             for (const v of argsOf(i)) blocked.add(v);
           if (i.k === 'if') {

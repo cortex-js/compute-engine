@@ -1,5 +1,9 @@
 import type { IComputeEngine } from '../../global-types.js';
-import type { BroadcastFrame } from '../broadcast.js';
+import {
+  makeBroadcastFrame,
+  type BroadcastFrame,
+  type FrameSource,
+} from '../broadcast.js';
 import { entryOf, type Program, type V } from './ir.js';
 import type { OperatorRow } from './operators.js';
 import { splitFrame, type FrameNode, type FramePlan } from './frame.js';
@@ -57,11 +61,6 @@ export function emitFrame(plan: FramePlan, ops: Syntax['ops']): string {
   return lines.join('\n');
 }
 
-type Kernel = {
-  refresh: (params: Record<string, number>) => void;
-  call: (vars: Record<string, unknown>) => unknown;
-};
-
 export function frameKernel(
   p: Program,
   names: readonly string[],
@@ -87,7 +86,7 @@ export function frameKernel(
   const hints = new Set(names);
   const fixed = entry.paramNames.filter((name) => hints.has(name));
   // Wait for a matching batch before paying for a second emission.
-  function build(): Kernel | undefined {
+  function build(): FrameSource | undefined {
     const plan = splitFrame(p, fixed, rows);
     if (
       !plan ||
@@ -110,45 +109,7 @@ export function frameKernel(
     const source = `${sample.preambleOnce}
       return { refresh: function(_) { ${setup} },
                call: function(_) { return (${sample.code}); } };`;
-    const make = new Function('_SYS', '_frame', source);
-    return make(runtimeOf(ce), new Float64Array(plan.size)) as Kernel;
+    return { source, size: plan.size, fixed };
   }
-  let kernel: Kernel | undefined;
-  let attempted = false;
-  return {
-    busy: false,
-    prepare(shape) {
-      if (shape.shared.length || (attempted && !kernel)) return undefined;
-      const params: Record<string, number> = Object.create(null);
-      for (const name of fixed) {
-        const k = shape.names.indexOf(name);
-        const value = shape.scalars[k];
-        if (
-          k < 0 ||
-          shape.arrays[k] ||
-          shape.indexes[k] ||
-          typeof value !== 'number'
-        )
-          return undefined;
-        params[name] = value;
-      }
-      if (!attempted) {
-        try {
-          kernel = build();
-        } catch (e) {
-          // A host restriction or a stack limit can prevent the second
-          // emission. Keep cancellations and verifier failures visible.
-          if (!(
-            e instanceof EvalError ||
-            (e instanceof Error && e.name === 'DataCloneError') ||
-            (e instanceof RangeError && /call stack/.test(e.message))
-          ))
-            throw e;
-        }
-        attempted = true;
-      }
-      kernel?.refresh(params);
-      return kernel?.call;
-    },
-  };
+  return makeBroadcastFrame(fixed, build, () => runtimeOf(ce));
 }

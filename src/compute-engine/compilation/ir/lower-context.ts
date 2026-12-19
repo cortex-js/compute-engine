@@ -1321,11 +1321,7 @@ export function readsOnlyAllowedNames(
       const d = system?.get(x.operator);
       // A comprehension binds its index in the element only. Check
       // the range in the outer scope, before admitting that index.
-      if (
-        nestedParameters &&
-        isFunction(x, 'Comprehension') &&
-        x.nops === 2
-      ) {
+      if (nestedParameters && isFunction(x, 'Comprehension') && x.nops === 2) {
         const clause = x.op2;
         const element = system?.get('Element');
         if (
