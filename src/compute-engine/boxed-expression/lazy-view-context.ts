@@ -16,12 +16,6 @@ import type { Expression, IComputeEngine, Scope } from '../global-types.js';
 import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 import { holdsActivation, isActivatedDefinition } from './ambient-chain.js';
 import { withSetBuilderNames } from './binding-sites.js';
-import {
-  isInitializingCollection,
-  ownElementError,
-  shareInitialization,
-  whileReadingCollection,
-} from './uninitialized-read.js';
 
 /** One frame of the engine's evaluation-context stack. */
 type EvalContext = IComputeEngine['_evalContextStack'][number];
@@ -138,8 +132,6 @@ export function recordLazyViewContext(
   stack: ReadonlyArray<EvalContext>
 ): Expression {
   if (!isFunction(result) || !result.isLazyCollection) return result;
-  // The result of a read of a stored collection is that collection.
-  shareInitialization(source, result);
   const known = RECORDS.get(result);
   if (known != null) return result;
   const own = RECORDS.get(source);
@@ -431,14 +423,11 @@ function contextOfScope(
 /**
  * Run `fn`, a read of the collection `expr`, with the activation of `expr`
  * as the lexical scope. A collection with no activation runs `fn` in the
- * current context. A read of a variable that `expr` initializes is an error
- * while `fn` runs (`whileReadingCollection()`).
+ * current context.
  */
 export function inLazyViewContext<T>(expr: Expression, fn: () => T): T {
   const ce = expr.engine as unknown as IComputeEngine;
-  return whileReadingCollection(expr, () =>
-    inContext(ce, readContext(expr, ce._evalContextStack), fn)
-  );
+  return inContext(ce, readContext(expr, ce._evalContextStack), fn);
 }
 
 /** Run `fn` with `scope` as the lexical scope: the scope of the body of a
@@ -485,21 +474,20 @@ export function lazyViewContextStack(
  * The elements of the collection `expr`, as `make` enumerates them, with
  * each step of the enumeration run in the activation of `expr` (see
  * `inLazyViewContext`). The activation is in place only while a step runs,
- * not between two steps, when the reader runs. An element that holds its
- * own collection is an error (`ownElementError()`).
+ * not between two steps, when the reader runs.
  */
 export function eachInLazyViewContext(
   expr: Expression,
   make: () => Generator<Expression>
 ): Generator<Expression> {
-  if (!RECORDS.get(expr) && !isInitializingCollection(expr)) return make();
+  if (!RECORDS.get(expr)) return make();
   return (function* () {
     const inner = inLazyViewContext(expr, make);
     try {
       while (true) {
         const step = inLazyViewContext(expr, () => inner.next());
         if (step.done) return;
-        yield ownElementError(expr, step.value) ?? step.value;
+        yield step.value;
       }
     } finally {
       // A reader that stops early (`break`) closes the inner enumeration

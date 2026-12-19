@@ -7479,9 +7479,8 @@ const MAX_SAVED_VIEW_DEPTH = 4;
  * applies to a collection that has an effect, and to a function or a collection
  * that is the value of a variable that the function reads. It does not apply
  * to a function defined with `function`, to a `let` function that calls itself,
- * to a function or a collection held in a list or a tuple, or to a call `v(x)`:
- * such a read gives the collection itself, and an element that holds it is
- * the error (`noteInitializingCollection()`, CE-3507).
+ * to a function or a collection held in a list or a tuple, or to a call `v(x)`
+ * (CE-3507).
  *
  * `complete` is also false when a value inserted in a function is itself a
  * lazy collection other than a range, or when the collections are nested

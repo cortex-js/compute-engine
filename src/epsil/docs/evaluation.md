@@ -636,20 +636,23 @@ To get the elements with the value of `n` at the `let`, write the function
 inline, or make a list literal of the elements:
 `let v = [...map(scale, 1..3)]` gives `[1, 2, 3]` after `n = 10`.
 
-Such a function can also read the variable that the statement initializes.
-When an element is computed, the variable holds the collection: an element
-of it or its length is a value, but an element that holds the collection
-itself (`x + v`, `v` alone, or a view over it such as `take(v, 1)`) is the
-error `read-before-initialization`, because its value would hold itself with
-no end:
+Such a function can also read the collection that the statement assigns.
+By the time the function runs, the variable holds the collection. For
+example, the second element below needs only the first element.
 
 ```epsil
-function f(x) { x + v }
+function f(x) { if x == 1 { 42 } else { take(v, 1) } }
 let v: any
 v = map(f, 1..oo)
-v[1]
-// ➔ Error(ErrorCode("read-before-initialization", "v"))
+v[2][1]
+// ➔ 42
 ```
+
+A single read can finish even when displaying the entire result would
+never finish. With `function f(x) { x + v }`, displaying `v[1]` expands
+another view of `v` at every step. The engine stops the expansion with
+`recursion-depth-exceeded`. Calling the collection as `v(x)` gives
+`incompatible-type` because a collection is not a function.
 
 ## Arrays: cells that change in place {#arrays}
 
@@ -1094,8 +1097,10 @@ A host that wants a count-based bound assigns `ce.iterationLimit` before it
 runs a program. An assigned limit is kept and applies to Epsil programs: a
 loop that exceeds it stops with `iteration-limit-exceeded`, and the host must
 then surface `diagnostics` with `value`, because the variables the loop
-assigned hold a partial result. The recursion limit (256 nested calls of user
-functions by default) always applies.
+assigned hold a partial result. The recursion limit defaults to 256 nested
+calls of user functions. The engine also checks this limit when it lists
+nested lazy collections. Each element gets the same remaining depth as its
+siblings. Expansion stops at 256 levels even if the host sets a higher limit.
 
 These limits are cooperative. A browser that evaluates untrusted or potentially
 unbounded programs should run Epsil in a Web Worker it can terminate from the

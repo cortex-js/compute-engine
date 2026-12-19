@@ -196,6 +196,7 @@ import {
   evaluatedSetLiteralAsync,
   listedBroadcastCells,
   listedHostArguments,
+  listingDepth,
   listedLiteralElements,
   mayBeSetComprehension,
   producesKeyed,
@@ -659,11 +660,6 @@ import {
   noteNodeScope,
   recordLazyViewContext,
 } from './lazy-view-context.js';
-import {
-  isInitializingCollection,
-  ownElementError,
-  readsOwnInitialization,
-} from './uninitialized-read.js';
 import { isInferredTypedParameter } from './inferred-annotations.js';
 import {
   absentScalarMarker,
@@ -9085,9 +9081,7 @@ export class BoxedFunction
         // An enumeration can be unbounded: respect the deadline of the
         // evaluation, as `each()` does.
         if ((++i & 0xff) === 0) checkDeadline(ce._deadlineFrame);
-        // An element that holds its own collection holds itself with no end
-        // (CE-3507).
-        return ownElementError(this, element) ?? element;
+        return element;
       },
       owned
     );
@@ -9263,29 +9257,9 @@ export class BoxedFunction
    * A collection of the host has no `atSteps` handler: its element is read
    * with its `atAsync` handler, when it has one.
    *
-   * As in `at()`, an element that holds its own collection is an error
-   * (`ownElementError()`, CE-3507).
-   *
    * @internal
    */
   _atSteps(
-    index: number,
-    route: ApplyOptions
-  ):
-    | Generator<PromiseLike<unknown>, Expression | undefined, unknown>
-    | undefined {
-    const steps = this._uncheckedAtSteps(index, route);
-    if (steps === undefined || !isInitializingCollection(this)) return steps;
-    return (function* (
-      view: BoxedFunction
-    ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
-      const element = yield* steps;
-      return ownElementError(view, element) ?? element;
-    })(this);
-  }
-
-  /** `_atSteps()` with no test of the element. */
-  private _uncheckedAtSteps(
     index: number,
     route: ApplyOptions
   ):
@@ -9490,12 +9464,7 @@ export class BoxedFunction
   at(index: number): Expression | undefined {
     if (this.engine._opensOperation(false))
       return this.engine._withOperation(this, () => this.at(index));
-    const element = inLazyViewContext(this, () =>
-      this._atInReadingContext(index)
-    );
-    // An element that holds its own collection holds itself with no end
-    // (CE-3507).
-    return ownElementError(this, element) ?? element;
+    return inLazyViewContext(this, () => this._atInReadingContext(index));
   }
 
   private _atInReadingContext(index: number): Expression | undefined {
@@ -21051,13 +21020,10 @@ function applyFunctionLiteralWith(
   evaluatedOps?: Expression[],
   awaitBody = false
 ): Expression | Promise<Expression> {
-  // A head read in an element of the collection that initializes `def` reads
-  // the collection itself (CE-3507).
   if (
+    value === undefined &&
     def._requiresInitialization &&
-    (value === undefined
-      ? def.storedValue === undefined
-      : readsOwnInitialization(def)) &&
+    def.storedValue === undefined &&
     !valueIsHidden(def)
   ) {
     const binding = callableBindingInContext(expr.engine, expr.operator, {
@@ -21071,7 +21037,12 @@ function applyFunctionLiteralWith(
     // is the callback of `Map`. (CE-108.1)
     if (isFunction(value, 'Error')) return value;
     if (!value.isValid) return expr;
-    return expr.engine.typeError('function', value.type, value.toString());
+    // Formatting a lazy callee can call it again (CE-3507).
+    return expr.engine.typeError(
+      'function',
+      value.type,
+      value.isLazyCollection ? expr.operator : value.toString()
+    );
   }
 
   // The variable holds the name of an operator (`g := Floor`, or a lazy
@@ -26579,7 +26550,7 @@ function materializeLazyResult(
     result,
     runMaterialization(
       lazyResultSteps(result, options, elementsMaterialized),
-      options,
+      nestedMaterialization(result, options),
       failure
     ),
     failure
@@ -26604,7 +26575,7 @@ function materializeLazyResultAsync(
       elementsMaterialized,
       asyncWalkRoute(options)
     ),
-    options,
+    nestedMaterialization(result, options),
     failure
   ).then((value) => unlessWalkFailed(result, value, failure));
 }
@@ -26743,7 +26714,9 @@ function* finalResultSteps(
   // `viewOverListedSource()`) is the result.
   const listed = value.isLazyCollection
     ? value
-    : yield* finalResultSteps(value, options, route, seen, done);
+    : yield* finalResultSteps(
+        value, nestedMaterialization(result, options), route, seen, done
+      );
   done.set(result, listed);
   return listed;
 }
@@ -27134,7 +27107,7 @@ function materialize(
     expr,
     runMaterialization(
       materializationSteps(expr, def, options),
-      options,
+      nestedMaterialization(expr, options),
       failure
     ),
     failure
@@ -28300,7 +28273,7 @@ function materializeAsync(
   return runMaterializationAsync(
     expr.engine,
     materializationSteps(expr, def, options, asyncWalkRoute(options)),
-    options,
+    nestedMaterialization(expr, options),
     failure
   ).then((value) => unlessWalkFailed(expr, value, failure));
 }
@@ -28324,6 +28297,22 @@ type MaterializationSteps<R = Expression> = Generator<
  * the same protocol as `MaterializationSteps`, with `undefined` as the
  * result when there is nothing to lift. */
 type ConditionalThreadingSteps = MaterializationSteps<Expression | undefined>;
+
+/** Options for evaluating the elements. Siblings share the same depth.
+ * Separate evaluations, including ones suspended at an await, keep their
+ * own depth. */
+function nestedMaterialization(
+  view: Expression,
+  options: Partial<EvaluateOptions> | undefined
+): Partial<EvaluateOptions> {
+  if (!view.isLazyCollection) return options ?? {};
+  return {
+    ...options,
+    _materializationDepth: listingDepth(
+      view, options?._materializationDepth ?? 0
+    ),
+  };
+}
 
 /** Run the steps of a materialization, and evaluate each element that they
  * yield with `evaluate(options)`. */

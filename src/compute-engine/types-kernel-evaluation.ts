@@ -170,6 +170,9 @@ export type EvaluateOptions = {
    */
   materialization: boolean | number | readonly [number, number];
 
+  /** Depth of the lazy views being listed on this branch. @internal */
+  _materializationDepth: number;
+
   /** Cancellation signal for long-running evaluations. */
   signal: AbortSignal;
 
