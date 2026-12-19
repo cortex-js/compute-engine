@@ -614,6 +614,15 @@ export class EngineConfigurationLifecycle {
    * event, and the dispatch functions decide which versions advance.
    */
   noteStateEvent(e: StateEvent): void {
+    // A store invalidates evaluations on every write. Its other
+    // dependencies are per object. Keep the full dispatch for the
+    // diagnostic that also advances the any and type versions.
+    if (e.kind === 'object-store' && !OBJECT_STORE_BUMPS_ANY) {
+      this._evaluationVersion += 1;
+      this._persistentEvaluationVersion += 1;
+      return;
+    }
+
     // A value-type inference changes the type of a symbol that expressions
     // built earlier have cached types from (`l = List(x)` keeps `vector<1>`
     // after a use narrows `x` to `real`). A NARROWING does not advance the

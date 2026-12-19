@@ -47,6 +47,10 @@
   with a tagged value, 3.3 s and now 0.84 s. The time of a list of tagged
   values still grows with the square of the length.
 
+- **Array-heavy JavaScript calls spend less time processing store events.**
+  In a 21-point heat solver, ten Crank–Nicolson steps took 33% less time on
+  V8 and 18% less on JavaScriptCore. Results on larger grids varied.
+
 - **Compiled JavaScript can reuse work arrays between loop iterations.** A
   function that overwrites a private real array in a complete scan can reuse its
   storage when the length stays the same. Each call to the enclosing function

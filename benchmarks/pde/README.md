@@ -14,6 +14,168 @@ to estimate its cost. It shares the compiler's IR analysis. The historical
 `fuse` edit has been retired. All heat variants now use the compiler's
 forwarding, including `combined`.
 
+## Checks and state events
+
+On 19 December 2026, compare `fb63dce65` with the early return in
+`EngineConfigurationLifecycle.noteStateEvent`. The two checkouts use
+the same harness. Each `object-store` event advances the evaluation
+and persistent evaluation versions. In the usual configuration that
+finishes the work. `CE_OBJECT_STORE_BUMPS_ANY` retains the full dispatch
+so it also advances the any and type versions. This changes no emitted
+JS. The guards, construction serials, hooks and synchronization remain.
+
+Run `node benchmarks/pde/driver.mjs --baseline` in two isolated checkouts
+under one box lock. Each letter is a fresh process for each engine. A is
+the parent and B is the change. The order was ABBA BAAB BAAB ABBA.
+The one-minute load on 18 cores was 5.6 at the start, 5.0 halfway through
+and 5.9 at the end. The Apple M5 Max, Node 26.13.0, JavaScriptCore shell,
+binary64 inputs, calibration, three warmup rounds and nine measured rounds
+are as in [Reproduction](#reproduction) and the original comparison.
+Times are medians of eight process medians in µs. Hand comes from B.
+Negative means less time. Wins counts adjacent pairs in which B took
+less time.
+
+| Engine | Kernel | n | Parent | Change | Hand | Time change | Change / hand | Wins |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| V8 | thomas | 21 | 0.5091 | 0.3869 | 0.1023 | -24.0% | 3.78× | 8/8 |
+| V8 | thomas | 256 | 1.862 | 1.716 | 1.5 | -7.8% | 1.14× | 8/8 |
+| V8 | thomas | 4097 | 23.95 | 23.8 | 24.3 | -0.6% | 0.98× | 6/8 |
+| V8 | thomas | 32768 | 178 | 177.4 | 193.2 | -0.3% | 0.92× | 4/8 |
+| V8 | thetaMethod | 21 | 3.236 | 2.18 | 0.9398 | -32.6% | 2.32× | 8/8 |
+| V8 | thetaMethod | 256 | 19.47 | 18.43 | 13.72 | -5.3% | 1.34× | 8/8 |
+| V8 | thetaMethod | 4097 | 283.4 | 281.5 | 222 | -0.7% | 1.27× | 4/8 |
+| V8 | thetaMethod | 32768 | 2170 | 2182 | 1783 | +0.6% | 1.22× | 3/8 |
+| JSC | thomas | 21 | 0.3101 | 0.26 | 0.1086 | -16.2% | 2.39× | 8/8 |
+| JSC | thomas | 256 | 1.667 | 1.599 | 1.502 | -4.1% | 1.06× | 7/8 |
+| JSC | thomas | 4097 | 24.69 | 25.2 | 25.98 | +2.0% | 0.97× | 3/8 |
+| JSC | thomas | 32768 | 184.1 | 181.9 | 189.4 | -1.2% | 0.96× | 6/8 |
+| JSC | thetaMethod | 21 | 2.344 | 1.919 | 0.9742 | -18.1% | 1.97× | 8/8 |
+| JSC | thetaMethod | 256 | 18.55 | 18.44 | 13.44 | -0.6% | 1.37× | 4/8 |
+| JSC | thetaMethod | 4097 | 252.5 | 266.2 | 218.1 | +5.4% | 1.22× | 1/8 |
+| JSC | thetaMethod | 32768 | 1990 | 1990 | 1728 | +0.0% | 1.15× | 5/8 |
+
+The clearest gain was at 21 points. An allocation is a fixed cost per
+scan, so the number of events per element falls as the grid grows.
+The large cases moved in both directions. At 4097 points JSC heat took
+5.4% more time, losing seven pairs. The earlier run below did not
+reproduce this loss. The runs establish no cause for that variation.
+
+### Where the time went
+
+Use the harness of this change on the engine at `f684dbe6c`, which
+already reuses scratch within a call. All controls ran under the box
+lock on the same machine. Each time below is the median of four process
+medians in µs. The controls deliberately depend on the two fixtures and
+on their emitted code. They need valid inputs and no hooks or budgets.
+
+`node benchmarks/pde/driver.mjs --guards` uses the usual makers. Lists
+replaces the two checked one-based reads of the right-hand side with
+direct reads. Cells assumes positive indices for the thirteen cell
+accesses, including the boxed and copy fallbacks. Indices does both.
+Agree replaces just the two broadcast length checks in the heat loop
+with their successful result (zero). These variants rotate within
+one process. The one-minute load at the four round ends was 9.8,
+9.8, 9.7 and 8.4.
+
+| Engine | Kernel | n | CE | Lists | Cells | Indices | Agree |
+|---|---|---:|---:|---:|---:|---:|---:|
+| V8 | thomas | 21 | 0.5435 | 0.5151 | 0.5396 | 0.5209 | — |
+| V8 | thomas | 256 | 2.011 | 2.002 | 1.99 | 1.922 | — |
+| V8 | thomas | 4097 | 26.62 | 27.06 | 29.73 | 26.13 | — |
+| V8 | thomas | 32768 | 196.1 | 189.7 | 202.5 | 188.7 | — |
+| V8 | thetaMethod | 21 | 3.382 | 3.285 | 3.303 | 3.208 | 3.377 |
+| V8 | thetaMethod | 256 | 20.87 | 20.54 | 20.34 | 19.84 | 20.94 |
+| V8 | thetaMethod | 4097 | 308.2 | 305.1 | 334.7 | 307.4 | 310.1 |
+| V8 | thetaMethod | 32768 | 2457 | 2326 | 2524 | 2378 | 2416 |
+| JSC | thomas | 21 | 0.3235 | 0.3089 | 0.3064 | 0.3039 | — |
+| JSC | thomas | 256 | 1.789 | 1.758 | 1.768 | 1.775 | — |
+| JSC | thomas | 4097 | 23.01 | 23.01 | 23.12 | 22.86 | — |
+| JSC | thomas | 32768 | 174.4 | 175.9 | 173.8 | 175 | — |
+| JSC | thetaMethod | 21 | 2.53 | 2.519 | 2.46 | 2.569 | 2.5 |
+| JSC | thetaMethod | 256 | 19.77 | 20.35 | 19.96 | 20.43 | 20.35 |
+| JSC | thetaMethod | 4097 | 271.2 | 278.8 | 268.1 | 278.8 | 278.1 |
+| JSC | thetaMethod | 32768 | 2180 | 2145 | 2135 | 2190 | 2180 |
+
+Removing both kinds of index checks helped V8 heat at 21 and 256 points, but
+slowed JSC heat at every size. Cells alone slowed V8 Thomas by 11.7%
+at 4097 points. The two length checks run once per step and removing
+them saved under 2% in each case where it helped. These controls
+give no consistent reason to add new index or shape proofs for this case.
+
+For the maker controls each column uses a separate fresh bundle. Run
+`node benchmarks/pde/driver.mjs` with each option below, rotating their
+order over four rounds. Each series includes its own `--baseline`.
+The omission modes run the baseline runner and its numerical checks
+without the extra variants of `--check`. Compare columns only within
+each series. Here are the 21-point results.
+
+| Engine | Kernel | Baseline A | Guards | Tracking | Both calls | Baseline B | Before | After | Event |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| V8 | thomas | 0.5468 | 0.5734 | 0.5165 | 0.4201 | 0.5253 | 0.4112 | 0.53 | 0.3709 |
+| V8 | thetaMethod | 3.389 | 3.412 | 3.15 | 2.139 | 3.39 | 2.118 | 3.31 | 2.127 |
+| JSC | thomas | 0.4041 | 0.387 | 0.3894 | 0.3271 | 0.4126 | 0.3247 | 0.3919 | 0.271 |
+| JSC | thetaMethod | 2.54 | 2.519 | 2.47 | 1.826 | 2.5 | 1.894 | 2.422 | 1.855 |
+
+- Series A ran alongside the index controls. `--omit-guards` skips
+  the maker's checks for hooks, budgets, fill and count.
+  `--omit-tracking` drops the construction serial and object tracking.
+  `--omit-boundary` skips both calls described below.
+- Series B ran under a separate lock with one-minute loads of 8.1,
+  7.7, 7.1 and 8.2 after the rounds. `--omit-before` drops notification
+  before each allocation, including the store epoch increment.
+  `--omit-after` drops the stale-array check after a private allocation.
+  `--omit-event` keeps the epoch increment and suppresses the event in
+  `arrayNote`, including the one on return.
+
+The two calls together account for a much larger time difference than
+the maker guards. Omitting the event alone cut heat time by 37% on V8
+and 26% on JSC in series B. This is a diagnostic. The [compiled array
+contract](../../docs/COMPILATION-MODEL.md) requires these events.
+`--check` counts four for Thomas and 31 for ten heat steps, even when
+the maker reuses storage.
+
+### Choosing where to return
+
+On `f684dbe6c`, compare the parent, a return after computing the usual
+mask and advancing the evaluation versions, and the early return at
+the start of `noteStateEvent`. Run `--baseline` in all six orders in
+isolated checkouts, under one lock. At 21 points V8 heat took 3.556,
+3.208 and 2.470 µs respectively. JSC took 2.627, 2.705 and 2.158 µs.
+The early return also slowed JSC Thomas at 4097 and 32768 by 10.0%
+and 8.6% in this series. The one-minute load was high after the
+preceding suite (19.9 after the first triplet and 15.4 at the end).
+See the separate comparison above for the repeat on a newer compiler.
+
+An independent Node control used `stepSection` from
+`test/epsil/applications/signal-processing.epsil` with a fresh
+`delays(0, 0)` object per process, a fixed biquad with coefficients
+`[0.125, 0.25, 0.125, -0.75, 0.25]` and one real input. It checked
+2048 samples of `sin(0.07 * i)` against the direct JS recurrence to
+1e-11 before timing 50000 samples of `i % 16` per batch. Three warmup
+and nine measured batches, six orders under the box lock, gave medians
+of 1.626, 1.635 and 1.569 µs per sample. The one-minute load ended at
+12.5. This one filter gives weak evidence of a gain outside the solvers.
+
+### Wider numerical checks
+
+Run the application harness on `fb63dce65` and the change under the
+box lock. Both runs passed 480 application checks. Across 176 functions
+the same 30 typed wrappers and 89 calls with fixed operands compiled.
+Of those 89, 78 agreed with the interpreter, ten were excluded from
+comparison and one reproduced the documented [Dormand–Prince precision
+case](../../docs/COMPILATION-MODEL.md) in `observedOrder` on both builds
+(4.790000626817823 interpreted, 4.790050552986543 compiled).
+The harness selects the slowest interpreted call of each function.
+The recorded call text differed for 42 functions, including 24 of
+the 89 compiled calls. These runs compare verdicts and give no timing
+claim for the corpus.
+
+```sh
+node --import tsx benchmarks/epsil-applications.mts --no-timing \
+  linear-algebra interpolation-quadrature ode-solvers signal-processing \
+  statistics sparse-matrices pde-and-structures
+```
+
 ## Reuse within one call
 
 On 19 December 2026, compare `eb9d844d9` with the scratch change alone.

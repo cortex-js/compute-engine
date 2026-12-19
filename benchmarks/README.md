@@ -628,8 +628,13 @@ node benchmarks/pde/driver.mjs --dump
 node benchmarks/pde/driver.mjs --baseline
 node benchmarks/pde/driver.mjs --copies
 node benchmarks/pde/driver.mjs --scratch
+node benchmarks/pde/driver.mjs --guards
 node benchmarks/pde/driver.mjs
 ```
+
+The [allocation and state-event controls](pde/README.md#checks-and-state-events)
+use separate bundles for each omission. Run them under the same lock as
+the baseline. They assume the fixed inputs and a host without hooks.
 
 ## Tycho CPU heatmap sampling
 
