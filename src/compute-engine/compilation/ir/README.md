@@ -3563,7 +3563,9 @@ over `[2, 4]` is `partial` over `[0, 3]` (the hull with `empty` keeps the mark
 ## Batch preparation
 
 When `frameInputs` is given, the strict JS adapter can request a second emission
-for synchronous broadcasts. The existing two-axis grid path has priority. The
+for synchronous broadcasts. Intersect the hints with the optimized entry
+parameters before checking the batch shape. An empty intersection permits
+index-only tables. The existing two-axis grid path has priority. The
 first eligible batch of at least two cells builds the plan after shape
 validation. The plan and scratch buffer belong to this compilation. A nested
 broadcast uses the original function, and a finally block releases the buffer on

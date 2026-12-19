@@ -46,6 +46,11 @@
 
 ### Resolved Issues
 
+- **JavaScript batches can reuse calculations even when some named sliders
+  are unused** (CE-3490). Supply the same `frameInputs` list to several
+  formulas. Each compile ignores names outside its parameters, including
+  names read only through `vars`.
+
 - **An equation that `Solve` or `NSolve` cannot solve takes the values of the
   function, block or iteration it leaves** (CE-3474). With
   `f(a) = solve(cos(x) == a*x, x)`, `f(1)` and `f(2)` both gave the equation

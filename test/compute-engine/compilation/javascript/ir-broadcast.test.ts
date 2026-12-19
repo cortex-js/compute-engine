@@ -464,6 +464,21 @@ describe('frameInputs on synchronous JavaScript batches', () => {
     expect(r.run!({ x: 2, t: 3 })).toBe(2 + sin(3));
   });
 
+  test('unused inputs and vars do not suppress preparation (CE-3490)', () => {
+    const r = ir(['Add', ['Sin', 't'], ['Multiply', 'x', 'k']], {
+      inputs: { x: 'real', t: 'real', b: 'real' },
+      vars: { k: '_.k' },
+      frameInputs: ['b', 't', 'k'],
+    });
+    for (const k of [2, 3]) {
+      expect(countSin(() => {
+        expect(r.broadcast!({ x: xs, t: 0.5, k })).toEqual(
+          xs.map(x => sin(0.5) + x * k)
+        );
+      })).toBe(1);
+    }
+  });
+
   test('a column or index overrides the hint, including after a prepared batch', () => {
     const r = ir(wave, { frameInputs: ['t'] });
     r.broadcast!({ x: xs, t: 1 });
@@ -492,10 +507,12 @@ describe('frameInputs on synchronous JavaScript batches', () => {
     const sum = ['Sum', ['Multiply', ['Sin', 'k'], ['Cos', ['Multiply', 'k', 'x']]],
       ['Limits', 'k', -5, 300]];
     const expected = ir(sum).broadcast!({ x: xs });
-    const r = ir(sum, { frameInputs: [] });
-    expect(countSin(() => {
-      expect(r.broadcast!({ x: xs })).toEqual(expected);
-    })).toBe(306);
+    for (const frameInputs of [[], ['unused']]) {
+      const r = ir(sum, { frameInputs });
+      expect(countSin(() => {
+        expect(r.broadcast!({ x: xs })).toEqual(expected);
+      })).toBe(306);
+    }
   });
 
   test('arbitrary host code disables preparation and stays guarded', () => {

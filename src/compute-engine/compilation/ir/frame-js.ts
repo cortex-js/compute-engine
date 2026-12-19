@@ -79,11 +79,13 @@ export function frameKernel(
         t.mayMiss ||
         (t.lane !== 'real' && t.lane !== 'integer')
       );
-    }) ||
-    names.some((name) => !entry.paramNames.includes(name))
+    })
   )
     return undefined;
-  const fixed = [...new Set(names)];
+  // A host can supply all its sliders before it knows which ones survive
+  // lowering. An empty intersection still permits index-only tables.
+  const hints = new Set(names);
+  const fixed = entry.paramNames.filter((name) => hints.has(name));
   // Wait for a matching batch before paying for a second emission.
   function build(): Kernel | undefined {
     const plan = splitFrame(p, fixed, rows);

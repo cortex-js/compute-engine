@@ -3630,9 +3630,11 @@ several spaces or of a colour input, and `ColorFromColorspace` decline.
 
 **Frame inputs.** `frameInputs` is an optional array of names. In strict
 JavaScript, a synchronous `broadcast()` of an expression may share pure
-numeric work across a batch when each named input is a scalar number in
-the validated layout. A grid index is varying even though the host gives
-its length as a number. Absent names, varying inputs, unsupported shapes
+numeric work across a batch. The compiler ignores hints outside the entry
+parameters, including unused names and names read only through `vars`.
+Every remaining name must have a scalar number in the validated layout.
+A grid index is varying even though the host gives its length as a number.
+Missing parameter values, varying hinted inputs, unsupported shapes
 and modes, and nested batches all retain ordinary evaluation. A prepared
 call keeps the same iteration budget per cell. A new batch always reads the current numbers.
 An empty hint permits tables indexed only by a bounded loop variable.
