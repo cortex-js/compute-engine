@@ -932,7 +932,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     if (e !== undefined && e < 0 && Number.isInteger(e))
       return libraryFn(ce, 'Divide', [ce.One, this.root(-e)]);
 
-    return ce._fn('Root', [this, ce.expr(n)]);
+    return libraryFn(ce, 'Root', [this, ce.expr(n)]);
   }
 
   sqrt(): Expression {
@@ -943,7 +943,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     // into the structure this method builds. A number-valued symbol reduces
     // via BoxedNumber.sqrt() when it is evaluated.
 
-    return ce._fn('Sqrt', [this]);
+    return libraryFn<Expression>(ce, 'Sqrt', [this]);
   }
 
   ln(semiBase?: number | Expression): Expression {

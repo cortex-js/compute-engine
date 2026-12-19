@@ -5207,7 +5207,21 @@ export class BoxedFunction
     if (e === 0) return this.engine.NaN;
     if (e === 1) return this;
     if (e === -1) return this.inv();
-    if (e === 2) return this.engine.function('Sqrt', [this]);
+    if (e === 2)
+      return libraryFunction<Expression>(this.engine, 'Sqrt', [this]);
+
+    // The rewrites below select the node by its operator name. A call bound
+    // to a user definition of a library name (a user function `Power`) is a
+    // value: its root is not taken apart. A negative index is still the
+    // reciprocal of a root (#13).
+    if (shadowsLibraryOperator(this)) {
+      if (e !== undefined && e < 0 && Number.isInteger(e))
+        return libraryFn(this.engine, 'Divide', [
+          this.engine.One,
+          this.root(-e),
+        ]);
+      return libraryFn(this.engine, 'Root', [this, this.engine.expr(exp)]);
+    }
 
     // The rewrites below keep the value of the root only for some operands.
     // An odd integer index of a real radicand is the real root (`Root(-8, 3)`
@@ -5311,7 +5325,7 @@ export class BoxedFunction
     if (e !== undefined && e < 0 && Number.isInteger(e))
       return libraryFn(this.engine, 'Divide', [this.engine.One, this.root(-e)]);
 
-    return this.engine._fn('Root', [this, this.engine.expr(exp)]);
+    return libraryFn(this.engine, 'Root', [this, this.engine.expr(exp)]);
   }
 
   sqrt(): Expression {
@@ -14371,7 +14385,7 @@ function finishMatrixPower(
 ): Expression {
   if (evaluate === true) return result.evaluate(options);
   if (evaluate === false || !isFunction(result)) return result;
-  return result.engine._fn('Power', [
+  return libraryFn(result.engine, 'Power', [
     result.op1.evaluate(operandOptions(options)),
     result.op2,
   ]);
@@ -14384,7 +14398,7 @@ async function finishMatrixPowerAsync(
 ): Promise<Expression> {
   if (evaluate === true) return result.evaluateAsync(options);
   if (evaluate === false || !isFunction(result)) return result;
-  return result.engine._fn('Power', [
+  return libraryFn(result.engine, 'Power', [
     await result.op1.evaluateAsync(operandOptions(options)),
     result.op2,
   ]);
@@ -14555,7 +14569,7 @@ function squareMatrixPower(
   // here are not evaluated again: the broadcast reads their values.
   const elementWise = (): MatrixPowerResult | undefined =>
     isFunction(base, 'List') && value !== base && !value.isSame(base)
-      ? { result: ce._fn('Power', [value, exponent]), evaluate: true }
+      ? { result: libraryFn(ce, 'Power', [value, exponent]), evaluate: true }
       : undefined;
   // The shape is read before the exponent: a base that is not a matrix (a
   // vector) has no matrix power, whatever the exponent. The type of a
@@ -14581,7 +14595,7 @@ function squareMatrixPower(
     // asynchronous path.
     if (!integer)
       return {
-        result: ce._fn('Power', [value, exponent]),
+        result: libraryFn(ce, 'Power', [value, exponent]),
         evaluate: value === base ? 'base' : false,
       };
     if (shape === 'square')

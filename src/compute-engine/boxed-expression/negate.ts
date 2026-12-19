@@ -105,7 +105,7 @@ export function canonicalNegate(expr: Expression): Expression {
   )
     return negateProduct(expr.engine, expr.ops);
 
-  return expr.engine._fn('Negate', [expr]);
+  return libraryFn(expr.engine, 'Negate', [expr]);
 }
 
 /**
@@ -116,9 +116,15 @@ export function canonicalNegate(expr: Expression): Expression {
  * `-3x` -> ["Negate, ["Multiply", 3, "x"]] -> ["Multiply, -3, x]
  */
 export function negate(expr: Expression): Expression {
-  // Negate(Negate(x)) -> x
+  // Negate(Negate(x)) -> x. A call of a user function `Negate` or `Add` is
+  // not a negation or a sum (`callsLibraryReplacement()`): it is negated
+  // whole, and the negation and the sum built here are calls of the library
+  // operators (`libraryFn()`).
   let sign = -1;
-  while (isFunction(expr, 'Negate')) {
+  while (
+    isFunction(expr, 'Negate') &&
+    !callsLibraryReplacement(expr, 'Negate')
+  ) {
     expr = expr.op1;
     sign = -sign;
   }
@@ -138,14 +144,14 @@ export function negate(expr: Expression): Expression {
 
     // Distribute over addition
     // Negate(Add(a, b)) -> Add(Negate(a), Negate(b))
-    if (expr.operator === 'Add') {
+    if (expr.operator === 'Add' && !callsLibraryReplacement(expr, 'Add')) {
       const negated = expr.ops.map((x) => withSourceOffsetsOf(negate(x), x));
       // A sum with a continuation operand (`1 + 2 + … + n`) is notational:
       // the order of its terms is the order of the pattern, so the negated
       // terms are not sorted (CE-163: the sorted form was `−n − 2 − 1 − …`).
       if (expr.ops.some((x) => isContinuationOperand(x)))
-        return ce._fn('Add', negated);
-      return ce._fn('Add', sortAddTerms(negated));
+        return libraryFn(ce, 'Add', negated);
+      return libraryFn(ce, 'Add', sortAddTerms(negated));
     }
 
     // Distribute over multiplication
@@ -162,7 +168,7 @@ export function negate(expr: Expression): Expression {
     if (expr.operator === 'Divide') return negate(expr.op1).div(expr.op2);
   }
 
-  return ce._fn('Negate', [expr]);
+  return libraryFn(ce, 'Negate', [expr]);
 }
 
 /**
@@ -213,9 +219,14 @@ export function negateProduct(
   // 3/ Literal numbers
 
   let done = false;
-  // If there is `Negate` as one of the args, remove it
+  // If there is `Negate` as one of the args, remove it. A call of a user
+  // function `Negate` is a value, not a negation.
   for (const arg of args) {
-    if (!done && isFunction(arg, 'Negate')) {
+    if (
+      !done &&
+      isFunction(arg, 'Negate') &&
+      !callsLibraryReplacement(arg, 'Negate')
+    ) {
       done = true;
       if (!arg.op1.isSame(1)) result.push(arg.op1);
     } else result.push(arg);
@@ -251,7 +262,7 @@ export function negateProduct(
 
   if (done) return libraryFn(ce, 'Multiply', sortProductOperands(result));
 
-  return ce._fn('Negate', [
+  return libraryFn(ce, 'Negate', [
     libraryFn(ce, 'Multiply', sortProductOperands([...args])),
   ]);
 }

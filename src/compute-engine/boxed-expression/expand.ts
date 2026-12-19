@@ -332,7 +332,7 @@ export function expandFunction(
     // (MAX_EXACT_POW_DIGITS); if it stays symbolic, the power is returned
     // unchanged.
     if (result === null && exp !== null && isNumber(ops[0]))
-      result = ce._fn('Power', [ops[0], ops[1]]).evaluate();
+      result = libraryFn(ce, 'Power', [ops[0], ops[1]]).evaluate();
   }
 
   return result;

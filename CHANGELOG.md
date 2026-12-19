@@ -62,6 +62,20 @@
 
 ### Resolved Issues
 
+- **After a program defines its own function `Add`, `Negate`, `Power`, `Sqrt`
+  or `Root`, a sum, negation, power or root that the arithmetic methods build
+  is the library operator** (CE-3559). With `q = ce.parse("x+1")` made before
+  `ce.assign("Add", ce.parse("(a, b) \\mapsto a b"))`,
+  `q.add(ce.parse("y")).subs({ x: 10, y: 5 }).N()` gave `NaN`: the sum was a
+  call of the user function with three arguments. It now gives `16`. The same
+  applies to `neg()`, `pow()`, `sqrt()` and `root()`, and to the canonical
+  forms that they make. In such a scope these calls serialize as calls of the
+  library operator (`["Apply", ["Module", "Add"], …]`). A call `Add(2, x)` or
+  `Negate(x)` that the program writes is still a call of the user function,
+  and `add()`, `neg()` and `root()` read it as one value (they read its
+  operands as terms or factors before). The engine code outside the arithmetic methods (for example
+  the derivative table) can still build a call of the user function: CE-3599.
+
 - **The `evaluate` of `expr.operatorDefinition` is typed with `inherited`**
   (#716, #717, contributed by [enumeratio](https://github.com/enumeratio)). The
   `options` of `ce.box(["Gamma", "x"]).operatorDefinition.evaluate` had no

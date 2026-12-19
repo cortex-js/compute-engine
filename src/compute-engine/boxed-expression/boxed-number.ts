@@ -838,7 +838,7 @@ export class BoxedNumber
         if (isSubtype(r.type, 'integer')) return this.engine.number(r);
       }
     }
-    return this.engine._fn('Root', [this, this.engine.expr(exp)]);
+    return libraryFn(this.engine, 'Root', [this, this.engine.expr(exp)]);
   }
 
   sqrt(): Expression {
@@ -875,7 +875,7 @@ export class BoxedNumber
             ? ce.number(
                 ce._numericValue({ rational: [0, 1], imRational: [r.re, 1] })
               )
-            : ce._fn('Sqrt', [this]);
+            : libraryFn<Expression>(ce, 'Sqrt', [this]);
         }
         // Large integer: exact only when it is a perfect square; otherwise
         // stay symbolic (never numericize an exact argument — the exactness
@@ -887,7 +887,7 @@ export class BoxedNumber
                 ce._numericValue({ rational: [0, 1], imRational: [root, 1] })
               )
             : ce.number(root);
-        return ce._fn('Sqrt', [this]);
+        return libraryFn<Expression>(ce, 'Sqrt', [this]);
       }
 
       // Inexact machine float: numericize (inexact in → inexact out).
@@ -905,7 +905,7 @@ export class BoxedNumber
     // root pass as exact (`√(10^30 + 1)` answered `10^15`).
     const root = this._value.sqrt(ce.precision);
     if (this.isExact && !(root instanceof ExactNumericValue))
-      return ce._fn('Sqrt', [this]);
+      return libraryFn<Expression>(ce, 'Sqrt', [this]);
     return ce.number(root);
   }
 

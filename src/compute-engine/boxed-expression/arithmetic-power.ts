@@ -402,8 +402,12 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
 
   const fullyCanonical =
     (a.isCanonical || a.isStructural) && (b.isCanonical || b.isStructural);
+  // A canonical power is a call of the library `Power`, also in a scope
+  // where a user function `Power` shadows it (`libraryFn()`)
   const unchanged = () =>
-    ce._fn('Power', [a, b], { canonical: fullyCanonical });
+    fullyCanonical
+      ? libraryFn(ce, 'Power', [a, b])
+      : ce._fn('Power', [a, b], { canonical: false });
 
   // An operand with the EMPTY type `never` (e.g. a symbol declared
   // `integer<2<..<3>`) has no value — but the bottom type matches every
@@ -477,7 +481,7 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
       }
       if (fullyCanonical && isExactLiteral(exponent, 0))
         return canonicalPower(base, exponent);
-      return ce._fn('Power', [base, exponent]);
+      return libraryFn(ce, 'Power', [base, exponent]);
     }
     // Unsafe to combine — leave as nested Power, fall through
   }
@@ -991,8 +995,8 @@ export function canonicalRoot(
   // A root of a residue class is kept as it is (see `canonicalPower()`).
   if (holdsKindValue(a) || (typeof b !== 'number' && holdsKindValue(b)))
     return b === 2
-      ? ce._fn('Sqrt', [a])
-      : ce._fn('Root', [a, typeof b === 'number' ? ce.number(b) : b]);
+      ? libraryFn(ce, 'Sqrt', [a])
+      : libraryFn(ce, 'Root', [a, typeof b === 'number' ? ce.number(b) : b]);
   let exp: number | undefined = undefined;
   if (typeof b === 'number') exp = b;
   else {
@@ -1020,7 +1024,9 @@ export function canonicalRoot(
         }
       }
     }
-    return ce._fn('Sqrt', [a], { canonical: a.isCanonical || a.isStructural });
+    return a.isCanonical || a.isStructural
+      ? libraryFn(ce, 'Sqrt', [a])
+      : ce._fn('Sqrt', [a], { canonical: false });
   }
 
   // Exact NON-INTEGER rational radicand with an integer index ≥ 3: extract
@@ -1055,7 +1061,7 @@ export function canonicalRoot(
           const radExpr = ce.number(radicand);
           const rootExpr = radExpr.isSame(1)
             ? ce.One
-            : ce._fn('Root', [radExpr, ce.number(exp)], { canonical: true });
+            : libraryFn(ce, 'Root', [radExpr, ce.number(exp)]);
           return libraryFunction(ce, 'Multiply', [factorExpr, rootExpr]);
         }
       }
@@ -1087,11 +1093,11 @@ export function canonicalRoot(
       return canonicalPower(a, ce.number([r[1], r[0]] as Rational));
   }
 
-  return ce._fn('Root', [a, typeof b === 'number' ? ce.number(b) : b], {
-    canonical:
-      (a.isCanonical || a.isStructural) &&
-      (typeof b === 'number' || b.isCanonical || b.isStructural),
-  });
+  const index = typeof b === 'number' ? ce.number(b) : b;
+  return (a.isCanonical || a.isStructural) &&
+    (typeof b === 'number' || b.isCanonical || b.isStructural)
+    ? libraryFn(ce, 'Root', [a, index])
+    : ce._fn('Root', [a, index], { canonical: false });
 }
 
 // Maximum number of decimal digits allowed in a *materialized* exact
@@ -1393,7 +1399,9 @@ function eulerSplit(
   if (realTerms.length === 0 || imagFactors.length === 0) return undefined;
 
   const theta =
-    imagFactors.length === 1 ? imagFactors[0] : ce.function('Add', imagFactors);
+    imagFactors.length === 1
+      ? imagFactors[0]
+      : libraryFunction(ce, 'Add', imagFactors);
   const iTheta = libraryFunction(ce, 'Multiply', [ce.I, theta]);
   // The angle is given to `pow()` as its raw exponent too, so that its
   // structure (`0.5·π`) is read before any numeric evaluation.
@@ -1411,7 +1419,9 @@ function eulerSplit(
     return undefined;
 
   const real =
-    realTerms.length === 1 ? realTerms[0] : ce.function('Add', realTerms);
+    realTerms.length === 1
+      ? realTerms[0]
+      : libraryFunction(ce, 'Add', realTerms);
   const magnitude = pow(ce.E, real, { numericApproximation });
   // Assemble with the canonical constructor: the `.mul()` method folds
   // exact literals to machine floats.
@@ -1454,13 +1464,15 @@ function exactEulerN(raw: Expression): Expression | undefined {
   }
   if (imaginary.length === 0) return undefined;
   const theta =
-    imaginary.length === 1 ? imaginary[0] : ce.function('Add', imaginary);
+    imaginary.length === 1
+      ? imaginary[0]
+      : libraryFunction(ce, 'Add', imaginary);
   const euler = exactUnitCircle(theta);
   if (euler === undefined || !isNumber(euler)) return undefined;
   if (real.length === 0) return euler;
-  const magnitude = ce
-    .function('Exp', [real.length === 1 ? real[0] : ce.function('Add', real)])
-    .N();
+  const magnitude = libraryFunction(ce, 'Exp', [
+    real.length === 1 ? real[0] : libraryFunction(ce, 'Add', real),
+  ]).N();
   if (!isNumber(magnitude)) return undefined;
   const m = magnitude.numericValue;
   const e = euler.numericValue;
@@ -2065,7 +2077,7 @@ export function pow(
         // floats, which would violate the evaluate-vs-N exactness contract.
         // Canonicalization folds the degenerate cases structurally
         // (`e^{iπ/2}→i`, `e^{iπ}→-1`).
-        return ce.function('Add', [
+        return libraryFunction(ce, 'Add', [
           cosVal,
           libraryFunction(ce, 'Multiply', [sinVal, ce.I]),
         ]);
@@ -2583,5 +2595,5 @@ export function root(
     }
   }
 
-  return a.engine._fn('Root', [a, b]);
+  return libraryFn(a.engine, 'Root', [a, b]);
 }

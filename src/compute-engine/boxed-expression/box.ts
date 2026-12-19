@@ -1156,7 +1156,7 @@ function boxFunctionInternal(
         (real.type.matches(COMPLEX_COMPONENT_TYPE) &&
           imaginary.type.matches(COMPLEX_COMPONENT_TYPE))
       )
-        return ce.function('Add', [
+        return libraryFunction(ce, 'Add', [
           real,
           libraryFunction(ce, 'Multiply', [imaginary, ce.I]),
         ]);
