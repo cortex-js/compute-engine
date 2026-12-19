@@ -920,7 +920,7 @@ function card(i, note) {
   return '<article class="card" data-id="' + esc(id) + '" data-note="' + esc(note ?? '') + '">' +
     '<div class="meta"><span class="id">' + esc(id) + '</span>' +
       '<span class="badge ' + esc(f.priority) + '">' + esc(f.priority ?? '?') + '</span>' + originBadge +
-      '<span>' + esc(f.state) + '</span><span>size ' + esc(f.size) + '</span><span>' + src + '</span>' + tags +
+      '<span>' + esc(f.state) + '</span><span>size ' + esc(f.size) + '</span>' + (f.area ? '<span>' + esc(f.area) + '</span>' : '') + '<span>' + src + '</span>' + tags +
       (note ? '<span class="note">' + inline(note) + '</span>' : '') + '</div>' +
     '<div class="title">' + inline(i.title) + '</div>' +
     (f.ask ? '<div class="ask">' + inline(f.ask) + '</div>' : '') + lint +
@@ -952,7 +952,7 @@ function list(title, refs, map, total) {
 const matches = (i) => {
   if (!filter) return true;
   const q = filter.toLowerCase();
-  return [i.id, i.title, i.fields.source, i.fields['source-ref']].some((s) => String(s ?? '').toLowerCase().includes(q));
+  return [i.id, i.title, i.fields.source, i.fields['source-ref'], i.fields.area].some((s) => String(s ?? '').toLowerCase().includes(q));
 };
 
 /**
@@ -1006,7 +1006,7 @@ const filtering = () => !!(filter || prioFilter || stateFilter || chips.size);
 function refineTools() {
   const opt = (v, label, cur) => '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(label) + '</option>';
   return '<div class="tools" id="refine-tools">' +
-    '<input type="search" id="filter" placeholder="Filter on id, title or source" value="' + esc(filter) + '">' +
+    '<input type="search" id="filter" placeholder="Filter on id, title, area or source" value="' + esc(filter) + '">' +
     '<label>Sort <select id="sort">' + SORTS.map(([v, l]) => opt(v, l, sort)).join('') + '</select></label>' +
     '<label>Priority <select id="prio-filter">' + opt('', 'any', prioFilter) + data.priorities.map((p) => opt(p, p, prioFilter)).join('') + '</select></label>' +
     '<label>State <select id="state-filter">' + opt('', 'any', stateFilter) + data.states.map((s) => opt(s, s, stateFilter)).join('') + '</select></label>' +
@@ -1053,7 +1053,7 @@ function renderMain() {
     if (bad.length) html += list('Files with lint errors', bad, map);
     for (const [k, title] of SECTIONS) html += list(title, refine(data.board.sections[k], map), map, data.board.sections[k].length);
   } else if (view === 'backlog') {
-    html += '<div class="tools"><input type="search" id="filter" placeholder="Filter on id, title or source" value="' + esc(filter) + '"></div>';
+    html += '<div class="tools"><input type="search" id="filter" placeholder="Filter on id, title, area or source" value="' + esc(filter) + '"></div>';
     const keep = (refs) => refs.filter((r) => map.get(r.id) && matches(map.get(r.id)));
     if (data.backlog.p0.length) {
       html += '<div class="banner">A confirmed P0 is open: no other work starts.</div>' + list('Confirmed P0', keep(data.backlog.p0), map);

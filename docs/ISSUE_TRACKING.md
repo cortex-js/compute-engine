@@ -98,6 +98,7 @@ source: tycho               # tycho | github | agent | user
 source-ref: Tycho row 600
 instrument: scripts/repros/2026-11-06-ce901-interval-sum-no-budget-repro.mts
 size: S                     # S | M | L
+area: documents-compilation # the part of the engine; the list is below
 release:                    # the release the board assigned the item to; empty for the pool
 owner:                      # the session that works on it, when in-progress
 started:                    # the date the work started, when in-progress
@@ -141,6 +142,25 @@ Rules for the body:
   that prints the reading, so that the fix can be verified on the production
   route. The `## CE answer` section holds CE's replies, newest last, each as
   `CE (<date>): …`.
+- The `area` field names the part of the engine, so that issues that share code
+  or a cause go in one batch. An issue has one area, the one where the fix goes;
+  lint warns when it is missing. A `## Related` section at the end of the body
+  (before `## CE answer` when there is one) names the issues with the same cause
+  or the same code and says what they share. The areas:
+  - `checks`: the check of an argument, a field or an assigned value against a
+    declared type;
+  - `result-types`: the type computed for an expression, and the type relations;
+  - `redeclaration`: a type or an effect that is stale or derived again after a
+    new declaration;
+  - `shadowing`: a user definition with the name of a library function;
+  - `collections`: sets, lazy collections, pipes and broadcasting;
+  - `linear-algebra`, `numerics` (limits, integrals, special functions, number
+    equality), `solve-simplify` (also assumptions and patterns);
+  - `symbolic`: held and symbolic forms, substitution, computed names;
+  - `documents-compilation`: the Document API and compiled code;
+  - `nesting`: the stack depth of a deep expression;
+  - `latex`: parsing and serialization;
+  - `epsil-tools`: the static check of Epsil programs, and its tests.
 - A change by hand to the header or the body also sets `updated` to the date.
 - An item that asks something of the board (`needs-review`, `needs-decision`,
   `needs-design`) has an `ask` line: one sentence, at most about 30 words, that
@@ -396,7 +416,7 @@ order, and the files that have lint errors), **Backlog** (the lists of
 `CLOSED.md`).
 
 Board and All have a toolbar that sorts and filters the cards: a text filter
-(id, title, source), a sort order (default, most recent by `updated` or
+(id, title, area, source), a sort order (default, most recent by `updated` or
 `opened`, newest opened, least recently touched, priority then most recent),
 a priority and a state, and chips (Tycho, GitHub, not reviewed, in a release,
 and each flag) that must all match. On Board they apply inside each section,
