@@ -24592,9 +24592,10 @@ function zipLiftingUnindexed(
 }
 
 /**
- * True when `expr`, an eager producer whose evaluation declined, has an
+ * True when `expr`, an application whose evaluation declined, has an
  * element at `position` (1-based, from either end) by the count that its
- * `elementCount` handler states.
+ * `elementCount` handler states, or else by the count of its static shape
+ * (below).
  *
  * `Sort([3, x, 1])` has 3 elements, but it cannot order `x`, so its
  * evaluation stays unevaluated and has no element to give. A read or a walk
@@ -24604,15 +24605,25 @@ function zipLiftingUnindexed(
  * (`Reverse`, `Most`, `Take`) walked no element, and
  * `Reverse(Sort([3, x, 1])) + 1` was `[]`.
  *
- * Only an `elementCount` handler is read. The count of an arithmetic
- * broadcast comes from its operands (`2P` for a point `P` with no value has
- * the count 2) and does not tell that elements were missed.
+ * An operator with no `elementCount` handler and with a result type that
+ * names a length is read by the count of its static shape (`staticShape`).
+ * `LinearSolve([[1, 2], [2, 4]], [1, 1])` has the type `vector<real^2>`,
+ * but the matrix is singular, so the call stays unevaluated. Without this,
+ * the list literal `[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]` was
+ * listed as `[1]`.
+ *
+ * The count of an arithmetic broadcast comes from its operands (`2P` for a
+ * point `P` with no value has the count 2) and does not tell that elements
+ * were missed, so it is not read.
  */
 function declinedWithElements(expr: BoxedFunction, position: number): boolean {
   if (position < 1) return false;
-  if (expr.operatorDefinition?.elementCount === undefined) return false;
+  const def = expr.operatorDefinition;
+  if (def === undefined) return false;
   // A count that is not a safe integer is a `bigint`, and finite.
-  const count = expr.count;
+  let count: number | bigint | undefined;
+  if (def.elementCount !== undefined) count = expr.count;
+  else if (def._mapsEveryOperand !== true) count = expr.staticShape?.count;
   if (typeof count === 'bigint') return BigInt(position) <= count;
   return count !== undefined && Number.isFinite(count) && position <= count;
 }

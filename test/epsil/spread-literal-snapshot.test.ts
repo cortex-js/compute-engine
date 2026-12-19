@@ -293,3 +293,59 @@ describe('a ListJoin snapshots a finite lazy operand (MathJSON)', () => {
     expect(e.evaluate().operator).toBe('Join');
   });
 });
+
+//
+// CE-3553: a call whose evaluation declines, and whose result type names a
+// length (`LinearSolve` of a singular matrix has the type `vector<real^2>`),
+// has elements that cannot be computed now. A walk of it records an
+// incomplete walk (`declinedWithElements()` in `boxed-function.ts`), so a
+// list literal that spreads it stays a `ListJoin` view. Before, the view was
+// listed without the elements of the call: `[1]`. The issue expects an
+// error for the witness; that is a decision of the board. The value below
+// is the unevaluated view, as for `[1, ...foo(2)]`.
+//
+describe('CE-3553 a spread of a declined call stays a view', () => {
+  const VIEW = 'ListJoin([1], LinearSolve([[1,2],[2,4]], [1,1]))';
+  const value = (source: string): string => run(source).value.toString();
+
+  test.each([
+    // The witness
+    ['[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]', VIEW],
+    [
+      'f(A: matrix, b: vector) = [1, ...linearSolve(A, b)]\nf([[1, 2], [2, 4]], [1, 1])',
+      VIEW,
+    ],
+    ['f(A, b) = [1, ...linearSolve(A, b)]\nf([[1, 2], [2, 4]], [1, 1])', VIEW],
+    [
+      '[1, ...inverse([[1, 2], [2, 4]])]',
+      'ListJoin([1], Inverse([[1,2],[2,4]]))',
+    ],
+    [
+      'join([1], linearSolve([[1, 2], [2, 4]], [1, 1]))',
+      'Join([1], LinearSolve([[1,2],[2,4]], [1,1]))',
+    ],
+    // A regular matrix: the solution is spread.
+    ['[1, ...linearSolve([[1, 2], [3, 4]], [1, 1])]', '[1,-1,1]'],
+  ])('%s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
+
+  test('the materialization of the view keeps the declined call', () => {
+    const ce = new ComputeEngine();
+    const view = ce
+      .box([
+        'List',
+        1,
+        [
+          'Spread',
+          [
+            'LinearSolve',
+            ['List', ['List', 1, 2], ['List', 2, 4]],
+            ['List', 1, 1],
+          ],
+        ],
+      ])
+      .evaluate({ materialization: true });
+    expect(view.toString()).toBe(VIEW);
+  });
+});

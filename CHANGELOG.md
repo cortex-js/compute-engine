@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Resolved Issues
+
+- **A list that spreads a call that stays unevaluated keeps the call**
+  (CE-3553). In Epsil, `[1, ...linearSolve([[1, 2], [2, 4]], [1, 1])]` (a
+  singular matrix) gave `[1]`, and is now `[1, ...linearSolve([[1, 2], [2,
+  4]], [1, 1])]`. The same applies to `join()` and to other calls with a
+  result of known length, such as `inverse()` of a singular matrix. This case
+  is not yet an error: CE-3553 stays open for that decision.
+
 ## 0.229.0 _2026-12-19_
 
 ### New Features
